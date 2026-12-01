@@ -19,10 +19,17 @@ import path from 'node:path';
 import { MODEL, MODEL_INFO, LAB_MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { buildSite, serveSite } from './site.mjs';
 import { defaultChrome, CHROME_PATHS, startChrome, openPage as openTarget } from '../host/chrome.mjs';
+import { parseArgs } from '../checks/lib/args.mjs';
+import { exitFor } from '../checks/lib/env.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const argv = process.argv.slice(2);
-const opt = (k, d = null) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
+let args;
+try {
+  args = parseArgs('sitegate.mjs', argv, [{ opt: '--bin', type: 'path', metavar: 'FILE' }, { opt: '--chrome', type: 'path', metavar: 'PATH' },
+    { opt: '--prefix', type: 'str', metavar: '/NAME/' }, { opt: '--keep', type: 'flag' }]);
+} catch (e) { process.exit(exitFor('sitegate.mjs', e)); }
+const opt = (k, d = null) => args[k.slice(2).replaceAll('-', '_')] ?? d;
 const BIN = (() => { const b = opt('--bin', process.env.OM_BIN || (process.env.OM_FW_DIR ? path.join(process.env.OM_FW_DIR, MODEL_INFO.bin) : null)); return b ? path.resolve(b) : null; })();
 const PREFIX = opt('--prefix', '/om-emu/');
 const CHROME = opt('--chrome', defaultChrome());

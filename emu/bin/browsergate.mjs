@@ -32,10 +32,18 @@ import { MODEL, MODEL_INFO, LAB_MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs'
 import { MODELS } from '../src/fw/models.mjs';
 import { buildSite, serveSite } from './site.mjs';
 import { startBrowser, BROWSERS, KEYS } from '../host/webdriver.mjs';
+import { parseArgs } from '../checks/lib/args.mjs';
+import { exitFor } from '../checks/lib/env.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
-const argv = process.argv.slice(2);
-const opt = (k, d = null) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
+let args;
+try {
+  args = parseArgs('browsergate.mjs', process.argv.slice(2), [{ opt: '--browser', type: 'str', metavar: 'firefox|webkit|webkit-storage|all' },
+    { opt: '--bin', type: 'path', metavar: 'FILE' }, { opt: '--other', type: 'str', metavar: 'CODE|none' }, { opt: '--other-bin', type: 'path', metavar: 'FILE' },
+    { opt: '--driver', type: 'path', metavar: 'PATH' }, { opt: '--binary', type: 'path', metavar: 'PATH' }, { opt: '--prefix', type: 'str', metavar: '/NAME/' },
+    { opt: '--keep', type: 'flag' }]);
+} catch (e) { process.exit(exitFor('browsergate.mjs', e)); }
+const opt = (k, d = null) => args[k.slice(2).replaceAll('-', '_')] ?? d;
 const fwFile = (name) => (process.env.OM_FW_DIR ? path.resolve(process.env.OM_FW_DIR, name) : null);
 const binArg = opt('--bin', process.env.OM_BIN || fwFile(MODEL_INFO.bin) || '');
 const BIN = binArg ? path.resolve(binArg) : '';
@@ -57,7 +65,7 @@ const usage = (m) => { console.error(`browsergate: ${m}`); process.exit(2); };
 if (!ON_LAB_MODEL) usage(`the gate runs on ${LAB_MODEL} only (OM_EMU_MODEL is ${MODEL})`);
 if (!/^\/[\w.-]+\/$/.test(PREFIX)) usage(`--prefix must look like /name/ (${PREFIX})`);
 for (const b of LIST) if (!BROWSERS[b]) usage(`--browser: ${b} is not one of ${Object.keys(BROWSERS).join(', ')}, all`);
-if (LIST.length > 1 && (argv.includes('--driver') || argv.includes('--binary'))) usage('--driver and --binary need one --browser');
+if (LIST.length > 1 && (args.driver !== undefined || args.binary !== undefined)) usage('--driver and --binary need one --browser');
 if (!fs.existsSync(BIN) || !fs.statSync(BIN).isFile()) usage(`no firmware .BIN (${BIN || 'set --bin, OM_BIN or OM_FW_DIR'})`);
 if (OTHER !== 'none') {
   if (!MODELS[OTHER] || OTHER === LAB_MODEL) usage(`--other: ${OTHER} is not another model of src/fw/models.mjs`);
@@ -73,7 +81,7 @@ let session = null;
 const cleanup = () => {
   session?.kill();
   server.close();
-  if (argv.includes('--keep')) console.log(`kept ${TMP}`); else fs.rmSync(TMP, { recursive: true, force: true });
+  if (args.keep) console.log(`kept ${TMP}`); else fs.rmSync(TMP, { recursive: true, force: true });
 };
 process.on('exit', cleanup);
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { process.exit(code); });

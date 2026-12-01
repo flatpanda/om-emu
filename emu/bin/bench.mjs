@@ -25,18 +25,23 @@ import { runScenarios, osdDoc, loadImage, loadBlock, CALLS_DIR, STAGE1, STAGE2 }
 import { callFrames } from '../src/lab/hle.mjs';
 import { blobs, languages } from '../src/lab/resources.mjs';
 import { SESSIONS } from '../scenarios/kernel.mjs';
+import { parseArgs } from '../checks/lib/args.mjs';
+import { exitFor } from '../checks/lib/env.mjs';
 
-const args = process.argv.slice(2);
-const which = args[0];
-const passes = args.includes('--passes') ? +args[args.indexOf('--passes') + 1] : 10;
-const jsonOut = args.includes('--json') ? args[args.indexOf('--json') + 1] : null;
-const calls = args.includes('--calls') ? path.resolve(args[args.indexOf('--calls') + 1]) : CALLS_DIR;
-const slice = args.includes('--slice') ? +args[args.indexOf('--slice') + 1] : undefined;
-const names = which === 'kernel' ? SESSIONS : which === 'osd' ? ['osd'] : STAGE1.includes(which) || STAGE2.includes(which) ? [which] : null;
-if (!names) { console.error(`usage: bench.mjs kernel|osd|${[...STAGE1, ...STAGE2].join('|')} [--passes N] [--json FILE] [--calls DIR] [--slice N]`); process.exit(2); }
-// The steady statistics are passes 2.. (passes 0 and 1 are V8 warm-up): fewer than 3 passes leave no steady set.
-if (!Number.isInteger(passes) || passes < 3) { console.error(`bench.mjs: --passes must be an integer >= 3 (passes 2.. are the steady set), got ${args[args.indexOf('--passes') + 1]}`); process.exit(2); }
-if (slice !== undefined && !(Number.isInteger(slice) && slice >= 1)) { console.error('bench.mjs: --slice N: a positive instruction count'); process.exit(2); }
+const SPEC = [{ opt: '--passes', type: 'int', default: 10, metavar: 'N' }, { opt: '--json', type: 'path', default: null, metavar: 'FILE' },
+  { opt: '--calls', type: 'path', default: CALLS_DIR, metavar: 'DIR' }, { opt: '--slice', type: 'int', metavar: 'N' },
+  { name: 'scenario', positional: true, metavar: 'kernel|osd|SCENARIO' }];
+let which, passes, jsonOut, calls, slice, names;
+try {
+  const a = parseArgs('bench.mjs', process.argv.slice(2), SPEC);
+  ({ scenario: which, passes, json: jsonOut, slice } = a);
+  calls = path.resolve(a.calls);
+  names = which === 'kernel' ? SESSIONS : which === 'osd' ? ['osd'] : STAGE1.includes(which) || STAGE2.includes(which) ? [which] : null;
+  if (!names) a.error(`${which}: not a scenario bench.mjs measures`);
+  // The steady statistics are passes 2.. (passes 0 and 1 are V8 warm-up): fewer than 3 passes leave no steady set.
+  if (passes < 3) a.error(`--passes must be >= 3 (passes 2.. are the steady set), got ${passes}`);
+  if (slice !== undefined && slice < 1) a.error('--slice N: a positive instruction count');
+} catch (e) { process.exit(exitFor('bench.mjs', e)); }
 const stage1 = STAGE1.includes(which) || STAGE2.includes(which);      // a replayed session scenario: bring-up / rest split
 // pass 0's labs, digests and outcome count: every pass must repeat them
 let first = null;

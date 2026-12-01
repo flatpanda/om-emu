@@ -38,6 +38,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { parseArgs, UsageError } from '../checks/lib/args.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname), REPO = path.dirname(J);
 const FILE = path.join(J, 'golden.json'), OUT = path.join(J, 'out/golden');
@@ -138,19 +139,23 @@ function firstDiff(a, b) {
   return null;
 }
 
+const SPEC = [{ opt: '--reason', type: 'str', default: null, metavar: 'TEXT' }, { opt: '--evidence', type: 'str', choices: EVIDENCE, default: null },
+  { opt: '--tooling-only', type: 'flag' }, { opt: '--jobs', type: 'int', default: 6, metavar: 'N' },
+  { name: 'mode', positional: true, metavar: 'check|record' }, { name: 'names', positional: true, rest: true, metavar: 'SCENARIO|GROUP|check/RUN|run/ID' }];
+
 async function main(argv) {
-  const mode = argv[0];
-  if (mode !== 'check' && mode !== 'record') { process.stderr.write('usage: golden.mjs check|record [--reason TEXT] [--evidence LEVEL | --tooling-only] [SCENARIO|GROUP ...]\n'); return 2; }
-  let reason = null, evidence = null, jobs = 6, toolingOnly = false;
-  const names = [];
-  for (let i = 1; i < argv.length; i++) {
-    if (argv[i] === '--reason') reason = argv[++i];
-    else if (argv[i] === '--evidence') evidence = argv[++i];
-    else if (argv[i] === '--jobs') jobs = Number(argv[++i]);
-    else if (argv[i] === '--tooling-only') toolingOnly = true;
-    else names.push(argv[i]);
+  let a;
+  try {
+    a = parseArgs('golden.mjs', argv, SPEC);
+    if (a.mode !== 'check' && a.mode !== 'record') a.error(`${a.mode}: not check or record`);
+    if (a.jobs < 1) a.error(`--jobs ${a.jobs}: a positive count`);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    process.stderr.write(`golden.mjs: ${e.message}\n${e.usage}\n`);
+    return 2;
   }
-  if (evidence !== null && !EVIDENCE.includes(evidence)) { process.stderr.write(`golden: --evidence ${evidence}: one of ${EVIDENCE.join(', ')}\n`); return 2; }
+  const { mode, reason, jobs, names } = a, toolingOnly = a.tooling_only ?? false;
+  let { evidence } = a;
   if (toolingOnly && (mode !== 'record' || !reason || (evidence ?? 'tooling') !== 'tooling')) { process.stderr.write('golden: --tooling-only is a record with --reason TEXT (its evidence is tooling)\n'); return 2; }
   if (toolingOnly) evidence = 'tooling';
   const image = createHash('sha256').update(fs.readFileSync(IMAGE)).digest('hex');

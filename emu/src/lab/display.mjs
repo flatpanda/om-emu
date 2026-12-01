@@ -219,7 +219,8 @@ export class ThRequest {
       this[k] = Array.isArray(v) ? [...v] : v;
     }
   }
-  replace(f) { const r = new ThRequest(this.device_type, this.address); for (const k of TH_FIELDS) r[k] = this[k]; for (const [k, v] of Object.entries(f)) r[k] = Array.isArray(v) ? [...v] : v; return r; }
+  // a copy with the fields of f replaced: the constructor validates f's keys and copies every array field
+  replace(f) { return new ThRequest(this.device_type, this.address, { ...this.toJSON(), ...f }); }
   toJSON() { return Object.fromEntries(TH_FIELDS.map((k) => [k, this[k]])); }
   pack() {
     const r = new Uint8Array(TH_REQUEST_SIZE);

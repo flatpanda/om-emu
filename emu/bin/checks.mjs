@@ -22,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { childEnv } from '../checks/lib/refenv.mjs';
+import { parseArgs, UsageError } from '../checks/lib/args.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
 const J = path.join(REPO, 'emu');
@@ -176,18 +177,13 @@ function measure(sels, n) {
   }
 }
 
+const SPEC = [{ opt: '--jobs', type: 'int', default: 4, metavar: 'N' }, { opt: '--keep', type: 'flag' }, { opt: '--measure', type: 'int', metavar: 'N' },
+  { name: 'names', positional: true, rest: true, metavar: 'CHECK|RUN' }];
+
 async function main(argv) {
-  const names = [];
-  let keep = false, measureN = 0, jobs = 4;
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--keep') keep = true;
-    else if (argv[i] === '--measure' || argv[i] === '--jobs') {
-      const v = Number(argv[i + 1]);
-      if (!Number.isInteger(v) || v < 1) throw new Refusal(`${argv[i]} ${argv[i + 1]}: a positive count`);
-      if (argv[i++] === '--jobs') jobs = v; else measureN = v;
-    } else if (argv[i].startsWith('--')) throw new Refusal(`unknown option ${argv[i]}`);
-    else names.push(argv[i]);
-  }
+  const a = parseArgs('checks.mjs', argv, SPEC);
+  for (const k of ['jobs', 'measure']) if (a[k] !== undefined && a[k] < 1) a.error(`--${k} ${a[k]}: a positive count`);
+  const { names, keep = false, measure: measureN = 0, jobs } = a;
   const doc = loadRuns();
   checkFiles(doc);
   const sels = select(doc, names);
@@ -214,8 +210,8 @@ async function main(argv) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   main(process.argv.slice(2)).then((rc) => { process.exitCode = rc; }, (e) => {
-    if (!(e instanceof Refusal)) throw e;
-    console.error(`checks.mjs: ${e.message}`);
+    if (!(e instanceof Refusal || e instanceof UsageError)) throw e;
+    console.error(`checks.mjs: ${e.message}${e.usage ? `\n${e.usage}` : ''}`);
     process.exitCode = 2;
   });
 }

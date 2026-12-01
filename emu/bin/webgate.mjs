@@ -61,11 +61,20 @@ import { dump as dumpTrace } from '../src/trace/tracer.mjs';
 import { createHash as nodeHash } from 'node:crypto';
 import { asTracer } from '../checks/lib/tracecmp.mjs';
 import { defaultChrome, CHROME_PATHS, startChrome, openPage as openTarget } from '../host/chrome.mjs';
+import { parseArgs } from '../checks/lib/args.mjs';
+import { exitFor } from '../checks/lib/env.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const STAGE0 = ['kernel-1', 'kernel-5b', 'kernel-5c', 'kernel-6', 'kernel-7', 'kernel-7b', 'osd'];
 const argv = process.argv.slice(2);
-const opt = (k, d = null) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
+let args;
+try {
+  args = parseArgs('webgate.mjs', argv, [{ opt: '--bin', type: 'path', metavar: 'FILE' }, { opt: '--other-bin', type: 'path', metavar: 'FILE' },
+    { opt: '--chrome', type: 'path', metavar: 'PATH' }, { opt: '--calls', type: 'path', metavar: 'DIR' }, { opt: '--png', type: 'path', metavar: 'DIR' },
+    { opt: '--rounds', type: 'int', metavar: 'N' }, { opt: '--skip-page', type: 'flag' }, { opt: '--quick', type: 'flag' }, { opt: '--page-only', type: 'flag' },
+    { opt: '--keep', type: 'flag' }]);
+} catch (e) { process.exit(exitFor('webgate.mjs', e)); }
+const opt = (k, d = null) => args[k.slice(2).replaceAll('-', '_')] ?? d;
 // absolute: Chrome's DOM.setFileInputFiles does not resolve a relative path against the gate's directory (seen on macOS:
 // the page then finds no OE block in the file)
 const absolute = (p) => (p ? path.resolve(p) : null);
@@ -73,8 +82,8 @@ const BIN = absolute(opt('--bin', process.env.OM_BIN || (process.env.OM_FW_DIR ?
 const REF = path.resolve(opt('--calls', CALLS_DIR));
 const OUT = path.join(EMU, 'out/web');
 const PNG = path.resolve(opt('--png', path.join(OUT, 'png')));
-const ROUNDS = Number(opt('--rounds', '1'));
-const QUICK = argv.includes('--quick'), PAGE_ONLY = argv.includes('--page-only');
+const ROUNDS = opt('--rounds', 1);
+const QUICK = args.quick ?? false, PAGE_ONLY = args.page_only ?? false;
 const TMP_ROOT = path.join(os.homedir(), '.cache/om-emu-tmp');     // Chrome's profile: a webgate-* directory of its own
 const CHROME = opt('--chrome', defaultChrome());   // the usual places of Chrome and Chromium on Linux and macOS
 const load = () => os.loadavg()[0].toFixed(2);

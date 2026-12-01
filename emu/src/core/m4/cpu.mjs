@@ -293,8 +293,8 @@ export class CortexM4 {
     return this.raise(f.exc, pc);
   }
   // take a synchronous exception now if it can preempt, else escalate to HardFault; a fault at priority -1 or below
-  // locks up
-  raise(exc, ret) {
+  // locks up. push false takes it on the frame already stacked (ExceptionTaken alone: exception return's INVPC)
+  raise(exc, ret, push = true) {
     const s = this.sys, exec = s.executionPriority();
     let n = exc;
     if (n !== EXC_HARDFAULT && (!s.faultEnabled(n) || s.group(s.priority(n)) >= exec)) {
@@ -302,12 +302,14 @@ export class CortexM4 {
       s.hfsr |= exc === EXC_DEBUGMON ? HFSR_DEBUGEVT : HFSR_FORCED;
     }
     if (n === EXC_HARDFAULT && exec <= -1) { this.halted = STEP_LOCKUP; return STEP_LOCKUP; }
-    this.enter(n, ret);
+    if (push) this.enter(n, ret); else this.taken(n);
     return STEP_OK;
   }
 
   // ExceptionEntry: PushStack, then ExceptionTaken
-  enter(n, ret) {
+  enter(n, ret) { this.pushStack(n, ret, this.ipsr); this.taken(n); }
+  // PushStack for exception n returning to ret, the frame's IPSR field ipsr; SP and LR follow
+  pushStack(n, ret, ipsr) {
     const s = this.sys;
     const fpca = (this.control >>> 2) & 1;
     const frame = fpca ? 0x68 : 0x20, force = fpca ? 1 : (s.ccr >>> 9) & 1;
@@ -315,7 +317,7 @@ export class CortexM4 {
     const sp = this.r[SP];
     const align = (sp >>> 2) & 1 & force;
     const fp = ((sp - frame) & ~(force << 2)) | 0;
-    const xpsr = (this.xpsr() & ~(1 << 9)) | (align << 9);
+    const xpsr = (this.xpsr() & ~0x3ff) | (ipsr & 0x1ff) | (align << 9);
     try {
       this.st32(fp, this.r[0]); this.st32(fp + 4, this.r[1]); this.st32(fp + 8, this.r[2]); this.st32(fp + 12, this.r[3]);
       this.st32(fp + 16, this.r[12]); this.st32(fp + 20, this.r[LR]); this.st32(fp + 24, ret); this.st32(fp + 28, xpsr);
@@ -330,6 +332,10 @@ export class CortexM4 {
     this.r[SP] = fp;
     const excRet = this.ipsr !== 0 ? 0xfffffff1 : psp ? 0xfffffffd : 0xfffffff9;
     this.r[LR] = (excRet & ~(fpca << 4)) | 0;
+  }
+  // ExceptionTaken: the vector, handler mode on SP_main, the exception active
+  taken(n) {
+    const s = this.sys;
     let vec;
     try { vec = this.ld32((s.vtor + 4 * n) >>> 0); } catch (e) {
       if (e instanceof BusError) throw new Unimplemented(`a bus error on the vector fetch of exception ${n}`);
@@ -365,21 +371,20 @@ export class CortexM4 {
     s.fpccr &= ~1;
   }
 
-  // ExceptionReturn (B1.5.8)
+  // ExceptionReturn (B1.5.8). Each integrity failure is DeActivate (done first, as the pseudocode orders it),
+  // UFSR.INVPC, LR = EXC_RETURN and ExceptionTaken(UsageFault) with no PushStack: the handler finds the returning
+  // frame still on its stack, and returning with that LR retries the return
   exceptionReturn(er) {
     const s = this.sys, ret = this.ipsr;
-    const invalid = () => {
-      s.cfsr |= CFSR.INVPC;
-      this.r[LR] = er;                                    // (the pseudocode's 0xf0000000 + EXC_RETURN<27:0>)
-      return this.raise(EXC_USAGEFAULT, this.pc);
-    };
+    const invalid = () => { this.deActivate(ret); return this.invpc(er); };
     if ((er & 0x0fffffe0) !== 0x0fffffe0 || !s.active[ret]) return invalid();
     const mode = er & 15, nested = s.activeCount();
     let toPsp = false, toHandler = false;
+    // (the pseudocode has no nesting check on 0001, it relies on the IPSR check after PopStack; this one is kept)
     if (mode === 1) { if (nested === 1) return invalid(); toHandler = true; }
     else if (mode === 9 || mode === 13) { if (nested !== 1 && !(s.ccr & 1)) return invalid(); toPsp = mode === 13; }
     else return invalid();
-    s.deactivate(ret);
+    this.deActivate(ret);
     // PopStack
     const fpFrame = ((er >>> 4) & 1) === 0;
     const frame = fpFrame ? 0x68 : 0x20, force = fpFrame ? 1 : (s.ccr >>> 9) & 1;
@@ -400,7 +405,8 @@ export class CortexM4 {
     const spNew = ((fp + frame) | (((psr >>> 9) & 1 & force) << 2)) | 0;
     this.r[0] = v[0]; this.r[1] = v[1]; this.r[2] = v[2]; this.r[3] = v[3]; this.r[12] = v[4]; this.r[LR] = v[5];
     this.pc = v[6] & ~1;
-    // mode and stack: handler mode keeps SP_main; thread mode selects by EXC_RETURN
+    // mode and stack: handler mode keeps SP_main; thread mode selects by EXC_RETURN. ipsr carries the mode here (the
+    // core has no separate one); the stacked IPSR, psr<8:0>, is checked against it below
     this.msp = toPsp ? this.r[SP] : spNew;
     if (toPsp) this.psp = spNew;
     this.ipsr = toHandler ? (psr & 0x1ff) : 0;
@@ -411,14 +417,28 @@ export class CortexM4 {
     this.ge = (psr >>> 16) & 15;
     this.t = (psr >>> 24) & 1;
     this.it = (((psr >>> 10) & 0x3f) << 2) | ((psr >>> 25) & 3);
-    if (toHandler && (psr & 0x1ff) === 0) return invalid();
-    if (!toHandler && (psr & 0x1ff) !== 0) return invalid();
+    if (toHandler === ((psr & 0x1ff) === 0)) {
+      // the return IPSR is inconsistent with the mode: PushStack() to negate PopStack (the frame back where it was,
+      // its IPSR field as popped), then INVPC as above
+      this.pushStack(EXC_USAGEFAULT, this.pc, psr);
+      return this.invpc(er);
+    }
     this.excl = -1;
-    if (ret !== EXC_NMI) this.faultmask = 0;
     this.event = 1;
     this.irqDirty = true;
     if (!toHandler && (s.scr & 2)) this.sleeping = true;   // SLEEPONEXIT
     return STEP_OK;
+  }
+  // DeActivate: the exception inactive, FAULTMASK cleared on any return but NMI's
+  deActivate(n) {
+    this.sys.deactivate(n);
+    if (n !== EXC_NMI) this.faultmask = 0;
+  }
+  // exception return's integrity failure, after DeActivate (and PopStack / PushStack): UsageFault on the stacked frame
+  invpc(er) {
+    this.sys.cfsr |= CFSR.INVPC;
+    this.r[LR] = er | 0;                                  // the pseudocode's '1111':EXC_RETURN<27:0>
+    return this.raise(EXC_USAGEFAULT, 0, false);
   }
 
   // the FP instructions' check (B1.6 ExecuteFPCheck): CPACR, then the lazy save and the FP context flag

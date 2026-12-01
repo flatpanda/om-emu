@@ -3,8 +3,9 @@
 // - m4Units: hand-written vectors on each tier: the decoder on encodings from the ARMv7-M ARM, the executor on short
 //   programs (flags, shifts, IT blocks, PUSH / POP, TBB, divide, LDREX / STREX), and the exception model (SVC entry
 //   and return on MSP and PSP, PendSV, SysTick, PRIMASK and BASEPRI, fault escalation and the enabled UsageFault,
-//   lockup, WFI, BKPT, the lazy FP context); then the two tiers in lockstep, compared after every instruction
-//   (registers, flags, the special and system registers, SysTick, the cycle count, the bus writes) on those programs
+//   lockup, exception return's INVPC, WFI, BKPT, the lazy FP context); then the two tiers in lockstep, compared after
+//   every instruction (registers, flags, the special and system registers, SysTick, the cycle count, the bus writes)
+//   on those programs
 //   and on the cache's hazards: code in SRAM that stores over itself (an instruction already run, a 32-bit
 //   instruction's second halfword, an instruction across a page boundary), code run at the flash alias and written at
 //   0x08000000, a write behind the bus reported with bus.written, and one 16-bit ADDS run inside and outside an IT
@@ -228,6 +229,26 @@ function unitChecks(tier) {
     steps(m.cpu, 1);
     eq('udf with USGFAULTENA: UsageFault', m.cpu.ipsr, 6); eq('udf with USGFAULTENA: HFSR', m.cpu.sys.hfsr, 0);
   }
+  for (const ena of [4, 0]) { // an illegal EXC_RETURN: INVPC before PopStack, taken on the frame still stacked
+    const { cpu, ram } = machine([0xdf00, 0xe7fe], { handlers: { 11: [0x4708] } });   // svc; handler: bx r1
+    cpu.sys.shcsrEna = ena; cpu.r[0] = 0x1234; cpu.r[1] = 0xfffffff5 | 0;
+    steps(cpu, 2);
+    const w = ena ? 'INVPC (illegal EXC_RETURN)' : 'INVPC escalated';
+    eq(`${w}: exception`, cpu.ipsr, ena ? 6 : 3); eq(`${w}: CFSR.INVPC`, cpu.sys.cfsr, 1 << 18); eq(`${w}: HFSR`, cpu.sys.hfsr, ena ? 0 : 1 << 30);
+    eq(`${w}: lr is the EXC_RETURN`, cpu.r[14], 0xfffffff5 | 0); eq(`${w}: no second frame`, cpu.r[13], 0x20003fe0);
+    eq(`${w}: SVCall deactivated`, cpu.sys.active[11], 0); eq(`${w}: stacked r0 kept`, rd32(ram, 0x3fe0), 0x1234);
+  }
+  { // a return to thread whose stacked IPSR is not 0: INVPC after PopStack, PushStack puts the frame back
+    // svc; handler: ldr r2, [sp, #28]; orrs r2, r3; str r2, [sp, #28]; bx lr
+    const { cpu, ram } = machine([0xdf00, 0xe7fe], { handlers: { 11: [0x9a07, 0x431a, 0x9207, 0x4770] } });
+    cpu.sys.shcsrEna = 4; cpu.r[0] = 0x1234; cpu.r[3] = 3; cpu.r[14] = 0x77;
+    steps(cpu, 5);
+    eq('INVPC (stacked IPSR): UsageFault', cpu.ipsr, 6); eq('INVPC (stacked IPSR): CFSR.INVPC', cpu.sys.cfsr, 1 << 18);
+    eq('INVPC (stacked IPSR): lr is the EXC_RETURN', cpu.r[14], 0xfffffff9 | 0); eq('INVPC (stacked IPSR): sp', cpu.r[13], 0x20003fe0);
+    eq('INVPC (stacked IPSR): SVCall deactivated', cpu.sys.active[11], 0);
+    eq('INVPC (stacked IPSR): stacked r0', rd32(ram, 0x3fe0), 0x1234); eq('INVPC (stacked IPSR): stacked lr', rd32(ram, 0x3ff4), 0x77);
+    eq('INVPC (stacked IPSR): stacked pc', rd32(ram, 0x3ff8), 0x102); eq('INVPC (stacked IPSR): stacked IPSR', rd32(ram, 0x3ffc) & 0x1ff, 3);
+  }
   { // an unaligned LDM: UsageFault UNALIGNED, escalated
     const { cpu } = machine([0xc802, 0xe7fe]);
     cpu.r[0] = 0x20000101;
@@ -344,6 +365,10 @@ const PROGRAMS = [
   { name: 'UDF to HardFault, UDF in HardFault to lockup', code: [0xde00, 0xe7fe], handlers: { 3: [0xde01] }, steps: 4 },
   { name: 'UDF to the enabled UsageFault', code: [0xde00, 0xe7fe], steps: 3, setup: ({ cpu }) => { cpu.sys.shcsrEna = 4; } },
   { name: 'an unaligned LDM', code: [0xc802, 0xe7fe], steps: 3, setup: set({ 0: 0x20000101 }) },
+  { name: 'an illegal EXC_RETURN (INVPC)', code: [0xdf00, 0xe7fe], handlers: { 11: [0x4708] }, steps: 4,
+    setup: ({ cpu }) => { cpu.sys.shcsrEna = 4; set({ 1: 0xfffffff5 })({ cpu }); } },
+  { name: 'a stacked IPSR inconsistent with the return (INVPC)', code: [0xdf00, 0xe7fe], handlers: { 11: [0x9a07, 0x431a, 0x9207, 0x4770] },
+    steps: 7, setup: ({ cpu }) => { cpu.sys.shcsrEna = 4; set({ 3: 3 })({ cpu }); } },
   { name: 'BKPT', code: [0xbe00, 0xe7fe], steps: 2 },
   { name: 'MSR / MRS PSP, BASEPRI_MAX', code: [0xf380, 0x8809, 0xf3ef, 0x8109, 0xf382, 0x8812, 0xf383, 0x8812, 0xe7fe], steps: 5,
     setup: set({ 0: 0x20001000, 2: 0x80, 3: 0xc0 }) },

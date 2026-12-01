@@ -128,12 +128,13 @@ function slotFacts() {
 // The HLS side where the rule reads it (card_fs.hls 'rule': the E118 family and the E144 family but E148):
 // src/fw/facts.mjs mediaHls (fact 'media') with the library's numbers (MEDIA_LIB) and the module event post, the
 // port's place of E143's 0x50025095 (the post S-LONGTIMER publishes through on every body). No S-MDACTRL part: the
-// application starts the media control itself there (src/lab/media.mjs S-MDAEND)
+// application starts the media control itself there (src/lab/media.mjs S-MDAEND). The MODELS entry's card_fs.cab adds
+// what the rule does not read: the copy all's command (copy_all, E139 and E125)
 function mediaFacts() {
   const m = fact('media', undefined);
   if (!m) throw new StorageError(`${MODEL}: src/fw/models.mjs card_fs.hls is 'rule' but src/fw/facts.mjs mediaHls read no HLS media side`);
   return { ...m, mount: { ...m.mount, ...MEDIA_LIB.mount }, switch_event: MEDIA_LIB.switch_event, publish: A(MODULE_EVENT_POST), ctrl: null,
-    cab: { ...m.cab, ...MEDIA_LIB.cab } };
+    cab: { ...m.cab, ...MEDIA_LIB.cab, ...MODEL_INFO.card_fs.cab } };
 }
 export const STORAGE = storageFacts();
 

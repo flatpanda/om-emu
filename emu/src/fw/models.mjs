@@ -963,8 +963,10 @@ export const MODELS = {
     panels: { tft: [720, 480], evf: [1024, 768] },
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
-    // second_slot: the second card slot, its detect UI_IN's level alone (docs/hle-gaps/4.8.md 4.8.17)
-    card_fs: { native: true, hls: 'rule', second_slot: true },
+    // second_slot: the second card slot, its detect UI_IN's level alone (docs/hle-gaps/4.8.md 4.8.17). cab.copy_all: the
+    // media control's command 2, whose case of the application's switch (0x5080624c..) calls the picture file API's copy
+    // all (0x502dcc55, D); S-MDAEND takes its end (docs/hle-gaps/4.8.md 4.8.30; X: test/test_copyall.mjs)
+    card_fs: { native: true, hls: 'rule', second_slot: true, cab: { copy_all: 2 } },
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'E-M1MarkIII')
     rec_native: true,
@@ -1164,8 +1166,10 @@ export const MODELS = {
     panels: { tft: [720, 480], evf: [1024, 768] },
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
-    // second_slot: the second card slot, its detect UI_IN's level alone (docs/hle-gaps/4.8.md 4.8.17)
-    card_fs: { native: true, hls: 'rule', second_slot: true },
+    // second_slot: the second card slot, its detect UI_IN's level alone (docs/hle-gaps/4.8.md 4.8.17). cab.copy_all: the
+    // media control's command 2, whose case of the application's switch (0x507a0c24..) calls the picture file API's copy
+    // all (0x502e8bf8, D); S-MDAEND takes its end (docs/hle-gaps/4.8.md 4.8.30; X: test/test_copyall.mjs)
+    card_fs: { native: true, hls: 'rule', second_slot: true, cab: { copy_all: 2 } },
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'E-M1MarkII')
     rec_native: true,

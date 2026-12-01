@@ -352,8 +352,9 @@ the survey table.
   and Erase All's Save, the rating-exclusive erase all 6, natively on E143 and E148, a rated picture kept (on E146 and
   E147 too since 2026-12-01, their DRAM 512 MiB); since
   2026-11-23, hle-gaps/4.8.md 4.8.23, Copy All's copy all 2 natively on E143, card 2 read back; since 2026-11-24,
-  hle-gaps/4.8.md 4.8.27, on E146 too; open: the copy all on E139, E134 and E125, whose switch-form media control
-  has command 2 but no stand-in);
+  hle-gaps/4.8.md 4.8.27, on E146 too; since 2026-12-01, hle-gaps/4.8.md 4.8.30, on E139 and E125 by the
+  application's own switch-form media control, its end S-MDAEND's; open: the copy all on E134, whose second card is
+  the slave ASIC's);
   an SDXC card (done
   2026-10-29, hle-gaps/4.8.md 4.8.6: S-SDCARD's card SDXC above 32 GiB by `OM_EMU_CARD_SIZE`, an independent exFAT
   reader `refs/exfat.mjs`; the firmware formats a blank 64 or 128 GiB card exFAT in an MBR partition and mounts it,

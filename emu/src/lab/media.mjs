@@ -73,7 +73,12 @@
 //              calls the closure once its request is done is I (its handler passes the closure on with a request
 //              of its own, not read, ?); an event without a closure function (the format's first, 12986 on E122,
 //              611 on E144) is logged and left, the camera base's work for it not done (?). The process's sends on
-//              its other path (another command's end or an error, f.cab.other) stop the session
+//              its other path (another command's end or an error, f.cab.other) stop the session, but the copy all's
+//              end where the model gives its command (f.cab.copy_all: E139 and E125, docs/hle-gaps/4.8.md 4.8.30):
+//              the process runs the copy natively (the picture file API's copy all from its switch, FILECLBK code
+//              38, its own end check), and at a result of kind 72, status 0, its call event's function (the
+//              format's closure's: the result callback's post, the media lock's end) runs with its argument,
+//              natively, without the DCF numbering mount; any other result stops the session
 import { FirmwareError, disasm, runtime, where } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { RTOS } from './rtos.mjs';
@@ -104,6 +109,11 @@ export const MEDIA_NO_MOUNT = 0, MEDIA_NOT_PRESENT = 0x1001, MEDIA_OK = 0xF000;
 // picture file API's call of each in the fact 'erase' (src/fw/facts.mjs pictureErase)
 const WHAT = { format: 'format', erase_all: 'erase all', unlock_all: 'unlock all', rating_erase: 'rating-exclusive erase all', copy_all: 'copy all' };
 const FACT = { [WHAT.erase_all]: 'erase_all', [WHAT.unlock_all]: 'unlock_all', [WHAT.rating_erase]: 'rating_erase' };
+// S-MDAEND's copy all (E139 and E125, f.cab.copy_all): the call event the process sends at the end of every command but
+// the format (E139 0x507f2511, E125 0x5078cb7a: +28 the function, +32 its argument, D) and the argument, the result
+// callback's event (E139 0x507f30e6 by 0x507f33e0: +20 the status, +24 the kind, D), whose kind is 72 at the end and
+// 70, 71 or 118 at an error (the process, E139 0x50805c47..0x50805d1d, D)
+const CALL_ARG = 32, RESULT_STATUS = 20, RESULT_KIND = 24, KIND_DONE = 72;
 
 export class HlsMedia {
   // session: the PlaySession; storage: its Storage (storage.mjs), whose facts carry hls
@@ -155,10 +165,20 @@ export class HlsMedia {
   _install_end() {
     const lab = this.lab, c = this.f.cab, sites = new Set(c.sites.map(runtime)), other = new Set(c.other.map(runtime));
     const seen = (r) => {
-      if (other.has(r.mdr >>> 0)) throw new MediaError(`S-MDAEND: the media control's request to the camera base from ${where(r.mdr)}, the path of another command or an error: not modelled`);
+      const sim = lab.sim, ev = r.a0 >>> 0, idb = sim.read(ev + 4, 2), id = idb[0] | idb[1] << 8;
+      if (other.has(r.mdr >>> 0)) {
+        // the copy all's end (the path of every command but the format, D): a call event {+28 the function, +32 its
+        // argument, the result callback's event}; its result {+20 the status, +24 the kind} the end's (72, 0) alone
+        const fn = sim.u32(ev + c.closure) >>> 0, arg = sim.u32(ev + CALL_ARG) >>> 0;
+        const status = arg ? sim.u32(arg + RESULT_STATUS) >>> 0 : null, kind = arg ? sim.u32(arg + RESULT_KIND) >>> 0 : null;
+        if (this.mda?.what !== WHAT.copy_all) throw new MediaError(`S-MDAEND: the media control's request ${id} to the camera base from ${where(r.mdr)}, the path of another command or an error, after the ${this.mda?.what ?? 'no'} start: not modelled`);
+        if (!fn || kind !== KIND_DONE || status !== 0) throw new MediaError(`S-MDAEND: the ${this.mda.what}'s end: request ${id} from ${where(r.mdr)}, its function ${h8(fn)}, the result's kind ${kind} and status ${status === null ? null : h8(status)}, not the end (${KIND_DONE}, 0): the application's error path is not modelled`);
+        this.ends.push({ ev, id, fn, arg, from: where(r.mdr) });
+        return;
+      }
       if (!sites.has(r.mdr >>> 0)) return;
-      const sim = lab.sim, ev = r.a0 >>> 0, clo = sim.u32(ev + c.closure) >>> 0, idb = sim.read(ev + 4, 2);
-      this.ends.push({ ev, id: idb[0] | idb[1] << 8, clo, fn: clo ? sim.u32(clo + c.fn) >>> 0 : 0, from: where(r.mdr) });
+      const clo = sim.u32(ev + c.closure) >>> 0;
+      this.ends.push({ ev, id, clo, fn: clo ? sim.u32(clo + c.fn) >>> 0 : 0, from: where(r.mdr) });
     };
     if (lab.hooks.has(runtime(c.post))) lab.wrap(c.post, (prev) => (h, r) => { seen(r); return prev(h, r); });
     else lab.hook(c.post, (h, r) => { seen(r); lab.passthrough(r); }, 'S-MDAEND');
@@ -166,9 +186,11 @@ export class HlsMedia {
       const cmd = r.d0 & 0xFF, media = r.d1 & 0xFFFF;
       this.log.push(['control', `command ${cmd}, media ${media} (the application's own start)`]);
       this.started = { cmd, media };
-      if (cmd !== c.format) throw new MediaError(`S-MDAEND: the media control's command ${cmd} (media ${media}): only the format's (${c.format}) end is stood in`);
-      if (this.mda !== null) throw new MediaError('S-MDAEND: a second media control start while the format runs');
-      this.mda = { cmd, media };
+      const what = cmd === c.format ? WHAT.format : c.copy_all !== undefined && cmd === c.copy_all ? WHAT.copy_all : null;
+      if (what === null) throw new MediaError(`S-MDAEND: the media control's command ${cmd} (media ${media}): only the format's (${c.format})${c.copy_all !== undefined ? ` and the copy all's (${c.copy_all})` : ''} end is stood in`);
+      if (what === WHAT.copy_all && (!this.storage.f.slots || media > SECOND)) throw new MediaError(`S-MDAEND: the media control's command ${cmd} (copy all, media ${media}): a copy between the lab's two slots only`);
+      if (this.mda !== null) throw new MediaError(`S-MDAEND: a second media control start while the ${this.mda.what} runs`);
+      this.mda = { cmd, media, what };
     };
     if (lab.hooks.has(runtime(c.start))) lab.wrap(c.start, (prev) => (h, r) => { start(r); return prev(h, r); });
     else lab.hook(c.start, (h, r) => { start(r); lab.passthrough(r); }, 'S-MDAEND (start)');
@@ -177,6 +199,20 @@ export class HlsMedia {
     const lab = this.lab;
     if (!e.fn) { this.log.push(['end', `request ${e.id} to the camera base from ${e.from}: no closure function, its handling not done`]); return; }
     if (this.mda === null) throw new MediaError(`S-MDAEND: request ${e.id} to the camera base from ${e.from} with no media control start seen`);
+    // the copy all's call event: its function with its argument, natively, as the event's destructor calls them
+    // (E139 0x507f2533, E125 0x5078cb9c, D; that the camera base disposes of the event once it is handled is I). The
+    // function (E139 0x50805924, E125's at the port's place) is the format's closure's: the result callback's post and
+    // the media lock's end. No DCF numbering mount: the copy adds pictures to the card copied to and leaves the
+    // numbering of the card the application records on (I, as S-MDACTRL's copy all)
+    if (e.arg !== undefined) {
+      this.log.push(['end', `request ${e.id} to the camera base from ${e.from}: the ${this.mda.what}'s end, its function ${h8(disasm(e.fn))} run with ${h8(e.arg)}`]);
+      this.mda = null;
+      lab.calls(disasm(e.fn), { a0: e.arg }, undefined, undefined, LIMIT);
+      this.s.settle('S-MDAEND');
+      this.ended += 1;
+      this.copies += 1;
+      return;
+    }
     this.storage.renumber('S-MDAEND');
     const call = disasm(lab.sim.u32(lab.sim.u32(e.clo)));
     this.log.push(['end', `request ${e.id} to the camera base from ${e.from}: its closure ${h8(e.clo)} (${h8(disasm(e.fn))}) run through ${h8(call)}`]);

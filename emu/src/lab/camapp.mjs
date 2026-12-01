@@ -1540,8 +1540,9 @@ export class CamApp {
         if (lab.sim.read(mr.rate, 1)[0] !== 0) { lab.passthrough(r); return; }
         this.movie_rate_answered += 1;
         if (this.movie_rate_answered === 1) this.log.push(['card', `movie record time's divu at ${where(r.pc)}: frame rate 0, quotient 0 (dividend ${hex(r.d1)})`]);
+        // past the divu with its quotient 0; the run loop's continue takes the next instruction (a passthrough here
+        // would single-step it with the breakpoints off, past any hook there)
         if (lab.sim.packet('G' + packRegs({ ...r, d1: 0, pc: (r.pc + 2) >>> 0, fault: 0 })) !== 'OK') throw new AssertionError('');
-        lab.passthrough(r);
       }, 'S-MOVRATE');
     }
     lab.hook(TRA_EXEC_CALLS, (h, r) => tra(h, r, true), 'S-TRAACK (calls)');

@@ -6,6 +6,7 @@
 // Node-only (host/).
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeFileAtomic } from './atomic.mjs';
 import { SdCard, cardImage, cardFromImage, cardSectors, memoryCard } from '../src/lab/sdcard.mjs';
 
 // sectors: the capacity a new card gets (null: the default card's); a saved card of another capacity is refused, so
@@ -25,9 +26,7 @@ export function fileCard(file, { sectors = null } = {}) {
     },
     save(card) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.tmp`;
-      fs.writeFileSync(tmp, cardImage(card));
-      fs.renameSync(tmp, file);
+      writeFileAtomic(file, cardImage(card));
     },
   };
 }

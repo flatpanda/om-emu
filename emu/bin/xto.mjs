@@ -6,14 +6,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { MODELS } from '../src/fw/models.mjs';
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+const usage = (why) => { process.stderr.write(`xto.mjs: ${why}\nusage: node emu/bin/xto.mjs MODEL ADDRESS...\n`); process.exit(2); };
 const [model, ...addrs] = process.argv.slice(2);
+// MODEL: a ported model (MODELS, not E143, the port's reference); ADDRESS: hex, 0x optional
+if (!model || !addrs.length) usage('a MODEL and at least one ADDRESS');
+if (!Object.hasOwn(MODELS, model) || model === 'E143') usage(`${model}: not a ported model (${Object.keys(MODELS).filter((m) => m !== 'E143').join(', ')})`);
+for (const s of addrs) if (!/^(0x)?[0-9a-f]{1,8}$/i.test(s)) usage(`${s}: not a hex address`);
+const revFile = path.join(REPO, 'emu/out/port', model, 'rev.bin');
+let revBytes;
+try { revBytes = new Uint8Array(fs.readFileSync(revFile)); } catch (e) { process.stderr.write(`xto.mjs: ${revFile}: cannot read it (${e.code ?? e.message}); node emu/bin/port.mjs ${model} writes it\n`); process.exit(1); }
+const rev = new Int32Array(revBytes.buffer);
+// an address is a run-time one when it falls in the source's run-time image: its block, or as far as the map reaches
+// past it (its preload rows; the same rule in bin/xwhere.mjs and bin/xto.mjs), else disassembly notation at 0x50000000
+const runtime = (m, span) => (v) => v >= m.image_base && v - m.image_base < Math.max(m.rom_len, span);
 const from = MODELS.E143, to = MODELS[model];
-const rev = new Int32Array(new Uint8Array(fs.readFileSync(path.join(REPO, 'emu/out/port', model, 'rev.bin'))).buffer);
 let n = 0; for (const o of rev) if (o > n) n = o;
 const fwd = new Int32Array(n + 1).fill(-1);
 for (let o = 0; o < rev.length; o++) if (rev[o] >= 0 && fwd[rev[o]] === -1) fwd[rev[o]] = o;
+const inImage = runtime(from, fwd.length);       // fwd spans E143's offsets the map pairs
 for (const s of addrs) {
-  const v = parseInt(s, 16) >>> 0, rt = v >= from.image_base && v < from.image_base + from.rom_len;
+  const v = parseInt(s, 16) >>> 0, rt = inImage(v);
   const base = rt ? from.image_base : 0x50000000, out = rt ? to.image_base : 0x50000000, o = v - base;
   let k = o; while (k >= 0 && o - k < 0x400 && fwd[k] < 0) k--;
   console.log(s, k >= 0 && fwd[k] >= 0 ? `${model} ${(out + fwd[k] + (o - k)).toString(16)}${o === k ? '' : ` (paired at -0x${(o - k).toString(16)})`}` : 'unpaired');

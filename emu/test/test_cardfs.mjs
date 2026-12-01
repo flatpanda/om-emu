@@ -267,7 +267,7 @@ export function cardCliTests() {
       fs.mkdirSync(ro); fs.copyFileSync(file, rc); fs.chmodSync(ro, 0o555);
       const was = fs.readFileSync(rc), x = cardTool('put', rc, local, 'RO.BIN');
       fs.chmodSync(ro, 0o755);
-      ok(x.status === 1 && /^card\.mjs: .*card\.omsd: cannot save it \(EACCES\)\n$/.test(text(x)) && fs.readFileSync(rc).equals(was) && !fs.existsSync(`${rc}.tmp`),
+      ok(x.status === 1 && /^card\.mjs: .*card\.omsd: cannot save it \(EACCES\)\n$/.test(text(x)) && fs.readFileSync(rc).equals(was) && !fs.readdirSync(ro).some((f) => f.endsWith('.tmp')),
         `put on a card in a read-only directory: exit ${x.status}, ${text(x).trim().slice(0, 200)}`);
     }
     for (const args of [[], ['format', file], ['get', file], ['put', file, local, 'X.TXT', '--stamp', 'yesterday'], ['ls', file, '--bogus']]) {

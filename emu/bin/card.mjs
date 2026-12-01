@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { takeModel } from '../host/modelarg.mjs';
+import { writeFileAtomic } from '../host/atomic.mjs';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
 import { cardImage, cardFromImage, cardSectors, SECTOR } from '../src/lab/sdcard.mjs';
 import { openCardFs, cardDevice, fatStamp, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
@@ -46,14 +47,9 @@ const readCard = (file) => {
   try { bytes = new Uint8Array(fs.readFileSync(file)); } catch (e) { throw new Refused(`${file}: cannot read it (${e.code ?? e.message})`); }
   try { return cardFromImage(bytes); } catch (e) { throw new Refused(`${file}: ${e.message}`); }
 };
-// CARD saved through a temporary file and a rename, so a failed save leaves the card as it was (and no .tmp behind)
+// CARD saved through a temporary file and a rename (host/atomic.mjs), so a failed save leaves the card as it was (and no .tmp behind)
 const saveCard = (file, card) => {
-  const tmp = `${file}.tmp`;
-  try {
-    fs.writeFileSync(tmp, cardImage(card));
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    try { fs.rmSync(tmp, { force: true }); } catch { /* the reason below is the save's */ }
+  try { writeFileAtomic(file, cardImage(card)); } catch (e) {
     throw new Refused(`${file}: cannot save it (${e.code ?? e.message})`);
   }
 };

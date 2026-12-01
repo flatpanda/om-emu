@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writeFileAtomic } from './atomic.mjs';
 import { nvramDecode, nvramSave, nvramSaveScpu, nvramSaveScpuMemory, hostNow } from '../src/lab/nvramdoc.mjs';
 
 export function fileNvram(file) {
@@ -15,9 +16,7 @@ export function fileNvram(file) {
   };
   const write = (j) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(j));
-    fs.renameSync(tmp, file);
+    writeFileAtomic(file, JSON.stringify(j));
   };
   return {
     file,

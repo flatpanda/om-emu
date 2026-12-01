@@ -14,6 +14,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { romPath, resPath, nandPath } from '../src/fw/models.mjs';
 import { REPO, binPin, blocksPresent } from './blobs.mjs';
+import { writeFileAtomic } from './atomic.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { labBlocks, blockName } from '../src/fw/olyfw.mjs';
 import { resPrefix } from '../src/fw/resprefix.mjs';
@@ -35,7 +36,7 @@ async function download(pin, say) {
   if (data.length !== size) throw new Error(`the download has ${data.length} bytes, the reply says ${size}`);
   const file = path.join(REPO, pin.rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, data);
+  writeFileAtomic(file, data);
   return file;
 }
 
@@ -80,8 +81,9 @@ export async function provision(prog, { make = true, verify = false, bin = null 
     }
     checkFirmware(sha(blocks.rom.data), sha(resPrefix(blocks.res.data, { load: blocks.res.block.load })));
     if (nand) extract = (await labNand(read, blocks.blocks, createHash, blocks.res.block.load)).bytes;
-    // a file already there with these bytes is left as it is (another process may be reading it)
-    const put = (f, b) => { if (!fs.existsSync(f) || !Buffer.from(b.buffer, b.byteOffset, b.length).equals(fs.readFileSync(f))) fs.writeFileSync(f, b); };
+    // a file already there with these bytes is left as it is (another process may be reading it); one written goes in
+    // whole, by a rename (host/atomic.mjs), so a reader never sees a part
+    const put = (f, b) => { if (!fs.existsSync(f) || !Buffer.from(b.buffer, b.byteOffset, b.length).equals(fs.readFileSync(f))) writeFileAtomic(f, b); };
     fs.mkdirSync(path.dirname(rom), { recursive: true });
     put(rom, blocks.rom.data);
     put(res, blocks.res.data);

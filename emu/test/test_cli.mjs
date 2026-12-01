@@ -13,10 +13,12 @@
 //         a copy of the generated osd inputs).
 //   cli5  inputs whose labs the run does not open are refused, naming both lists;
 //         run.mjs --trace writes one trace per lab of a multi-lab session; playperf.mjs refuses bad arguments.
-//   cli6  the permanent controls J7 (the S-CPU2 reply index w0 + 1), J8 (a dial step record's word + 1) and
-//         J7b (the IPI handler counted twice): golden reports the scenario on its output layer (the replayed calls'
-//         outcome digests); an inputs file in another format (an earlier recorded-calls format, om1-stage2-calls/2) is
-//         refused before its first action (NC-FMT).
+//   cli6  the permanent controls J7 (the S-CPU2 record of a post left to native CPU 2: post_d0 + 1), J8 (a dial step
+//         record's word + 1) and J7b (the IPI handler counted twice): golden reports the scenario on its output layer
+//         (the replayed calls' outcome digests, whose play.xcpu carries every lab.xcpu_log record); an inputs file in
+//         another format (an earlier recorded-calls format, om1-stage2-calls/2) is refused before its first action
+//         (NC-FMT). J7 once mutated the stand-in's reply record (index w0 + 1), but CPU 2 runs natively by default on
+//         E143 (--cpu2 auto), switch-scp included, so that record was never made and the control was vacuous.
 // Needs emu/golden.json; writes its files to emu/out/test-cli*/ (gitignored, firmware-derived) and removes them.
 //   node emu/test/test_cli.mjs
 import fs from 'node:fs';
@@ -191,9 +193,10 @@ export function cli6() {
   const root = path.join(J, 'out/test-cli6');
   fs.rmSync(root, { recursive: true, force: true });
   fs.mkdirSync(root, { recursive: true });
-  // Each harness-side change golden must report.
+  // Each harness-side change golden must report. J7: switch-scp's GUI posts to CPU 2, which runs natively (--cpu2
+  // auto on E143), so its harness-side record is the native one (play.mjs _s_cpu2), not the stand-in's reply record.
   const controls = [
-    ['j7', 'switch-scp', 'index: w0, bit: bit0 };', 'index: w0 + 1, bit: bit0 };', ['output']],
+    ['j7', 'switch-scp', 'native: true, post_d0: r.d0 });', 'native: true, post_d0: r.d0 + 1 });', ['output']],
     ['j8', 'inputs', 'dial: { slot, word: h8(word), count: 1 }', 'dial: { slot, word: h8(word + 1), count: 1 }', ['output']],
     ['j7b', 'switch-scp', 'lab.ipi_handler_runs += 1;', 'lab.ipi_handler_runs += 2;', ['output']],
   ];

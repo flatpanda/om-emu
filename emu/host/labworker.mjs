@@ -23,7 +23,7 @@ import { CARD_VIEW } from '../web/cardfiles.mjs';
 
 const { args: a, flags, port, out, argv, patches, nvram: nvramFile, cardFiles, loaded, secReady } = workerData;
 const post = (m, transfer) => parentPort.postMessage(m, transfer);
-export const wallClock = () => Number(process.hrtime.bigint()) / 1e9;    // monotonic seconds, one clock on every thread
+const wallClock = () => Number(process.hrtime.bigint()) / 1e9;    // monotonic seconds, one clock on every thread
 // an input as the main thread posted it: its JSON text plus seq and t_wall
 const decode = (m) => ({ ...JSON.parse(m.text), seq: m.seq, t_wall: m.t_wall });
 const queue = new PortQueue(port, flags, decode);

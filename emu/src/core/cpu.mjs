@@ -527,14 +527,6 @@ export function step(refetch = false) {
   S.insns++;
 }
 
-export function udfCmpFlags(dn, dm, pc) {
-  if (!normalOrZero(dm) || !normalOrZero(dn)) throw new Fault(1, pc);
-  FBI[0] = dm; FBI[1] = dn;
-  return (FB[0] === FB[1] ? Z : 0) | (FB[0] < FB[1] ? N : 0);
-}
-export function i2f(x) { FB[0] = x; return FBI[0]; }
-export function f2i(x, pc) { return udfFloatToInt(x, pc); }
-
 // ---- execInterrupt: maskable interrupt acceptance at a main-loop visit -------------------------------------------
 // mutant values of the interrupt/UDF negative controls (check_irq), read from S.mutant (the machine's
 // mutant option).

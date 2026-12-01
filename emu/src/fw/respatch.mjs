@@ -2,15 +2,13 @@
 // either a raw unpacked block or an Olympus .BIN firmware container, diffs it against the stock resource block, and
 // produces a structured summary for resource-only patches (such as E148 English menu overrides).
 // Worker-safe: no node API; the hash comes in as an argument.
-import { TYPES, walkBytes, decodeBlock, ContainerRefused } from './olyfw.mjs';
-import { PatchRefused } from './patch.mjs';
+import { isHead, walkBytes, decodeBlock, ContainerRefused } from './olyfw.mjs';
+import { PatchRefused, plural } from './patch.mjs';
 
 export { PatchRefused };
 
 const RES_FLAGS = 0x0101;
 const hex = (v, n) => v.toString(16).padStart(n, '0');
-const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
-const isHead = (u8) => u8.length >= 2 && TYPES.includes(String.fromCharCode(u8[0], u8[1]));
 
 // Extracts the descrambled 0x0101 resource block from either a raw unpacked resource block or an Olympus .BIN
 // container. Returns a fresh Uint8Array, or throws PatchRefused if the input is invalid or the container is malformed

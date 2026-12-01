@@ -44,7 +44,7 @@ function looseToken(b, o, L) {
   return Math.imul(h, 0x01000193) >>> 0;
 }
 // the used length of a block (trailing 0xff erased flash cut off)
-function usedLength(b) { let n = b.length; while (n > 0 && b[n - 1] === 0xff) n--; return n; }
+export function usedLength(b) { let n = b.length; while (n > 0 && b[n - 1] === 0xff) n--; return n; }
 
 // Per-offset tokens and lengths of a whole block (every byte offset, since instruction starts are not known).
 function tokenize(b) {

@@ -91,15 +91,6 @@ export class Rsp {
   async writeAll(hex) { const r = await this.request(`G${hex}`); if (r !== 'OK') throw new Error(`gdbstub: G: ${r}`); }
   async breakAt(a) { const r = await this.request(`Z0,${a.toString(16)},2`); if (r !== 'OK') throw new Error(`gdbstub: Z0 0x${a.toString(16)}: ${r}`); }
   async unbreak(a) { await this.request(`z0,${a.toString(16)},2`); }
-  async xfer(object, annex) {
-    let out = '', off = 0;
-    for (;;) {
-      const r = await this.request(`qXfer:${object}:read:${annex}:${off.toString(16)},800`);
-      out += r.slice(1); off += r.length - 1;
-      if (r[0] === 'l') return out;
-      if (r[0] !== 'm') throw new Error(`gdbstub: qXfer ${annex}: ${r.slice(0, 16)}`);
-    }
-  }
   close() { this.sock.destroy(); }
 }
 

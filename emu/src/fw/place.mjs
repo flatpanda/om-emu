@@ -3,12 +3,10 @@
 // placed in), so that one port can place E143's addresses in a model (bin/port.mjs) and a reference model's addresses
 // in another (a chained port, MODELS port_via). The images are Buffers: a as the map reads it (E143's raw block, or a
 // model's run-time image), b as the model's run-time image (its preload rows at their run-time addresses).
-import { dataBest, callBest, CODE_BASE } from './xmap.mjs';
+import { dataBest, callBest, CODE_BASE, usedLength } from './xmap.mjs';
 import { insnLength } from '../core/cpu.mjs';
 import { cached, alias, callAt, valueAt } from './facts.mjs';
 
-// a block's used length: its bytes up to the 0xff fill at the end
-export const usedLength = (img) => { let n = img.length; while (n > 0 && img[n - 1] === 0xff) n--; return n; };
 // a target of a's paired calls that the pairs send to b at least twice in all (map.calls, map.ext entries)
 export const pairedTwice = (m) => { let n = 0; for (const k of m.values()) n += k; return n >= 2; };
 // whether an address lies in a build's DRAM, in both views (cached 0x60000000.., uncached 0xa0000000..), for a DRAM of

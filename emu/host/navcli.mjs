@@ -212,4 +212,3 @@ function run(a) {
   say(`${file} (${doc.seconds.toFixed(1)} s)`);
   return rc;
 }
-export { ValueError };

@@ -156,7 +156,6 @@ export const TAKE_MAIN_E143 = {
   mbx_received: 0x50399725,   // its mailbox receive's (0x502ce7c8) return: d0 0 for a message, (28,sp) as TAKE_POST's
   handler: 0x503998D0,        // its call of a TAKE_EXEC command's handler (a1) in its state's table
   state: 0x62A3F018,
-  imd_send_return: 0x502CE8A8, // TAKE's synchronous request 0x502ce86d's call of TAKE's send helper 0x502ce57b
 };
 const TAKE_EXEC = 0x5A, TAKE_POST = 0x63;
 const TAKE_MAIN_QUEUES = { 0x5A: 'TAKE_EXEC', 0x63: 'TAKE_POST', 0xA8: 'TAKE_IMDFUNC', 0xB8: 'TAKE_MAIN_CP' };

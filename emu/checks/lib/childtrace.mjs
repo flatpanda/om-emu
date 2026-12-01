@@ -50,9 +50,10 @@ export function childName(argv) {
   return (out ? path.basename(out) : 'noout') + '@' + sha(spacedJson(norm)).slice(0, 8);
 }
 
-// The traced drawing(): a 'frame' event per bracket, in the lab's own trace (OsdLab and its subclasses).
+// The traced drawing(): a 'frame' event per bracket, in the lab's own trace (OsdLab and its subclasses); once per
+// process or thread (bin/checktrace.mjs calls it too)
 let framesPatched = false;
-function patchFrames() {
+export function patchFrames() {
   if (framesPatched) return;
   framesPatched = true;
   const P = OsdLab.prototype, enter0 = P.drawing_enter, exit0 = P.drawing_exit;
@@ -107,7 +108,7 @@ export function installChildTrace({ name = null, argv = null, install = true } =
       const b = reserve();
       const s = new Session(sessions.length ? `${b}#${sessions.length + 1}` : b, createHash, true);
       const fmt = lab instanceof DisplayLab ? FORMAT4 : FORMAT;
-      Object.assign(s.tracer, { fmt, fmt3: fmt === FORMAT4, fmt4: fmt === FORMAT4 });
+      Object.assign(s.tracer, { fmt, fmt4: fmt === FORMAT4 });
       sessions.push(s);
       return s;
     },

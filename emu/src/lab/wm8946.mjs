@@ -151,7 +151,7 @@ export class CodecLink {
     if (read) sim.write(rxBuf, back);
     this.transfers += 1;
     if (core) this.transfers2 += 1;
-    this.ends.push({ rx: read ? rxCb : 0, tx: txCb, desc: r.a0 >>> 0, arg: txArg, core });
+    this.ends.push({ rx: read ? rxCb : 0, tx: txCb, desc: r.a0 >>> 0, arg: txArg });
     ret.finish(0);
   }
   _close(r, ret) {

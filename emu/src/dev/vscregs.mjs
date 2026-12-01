@@ -43,11 +43,11 @@ export function readTable(image, offset, expected) {
 
 // A kind-3 VSC (the E118 family, src/fw/board.mjs) has no name table in its firmware: its register file is the board's
 // list of the offsets the family's code names, each called by the role its code shows (vsc.regs) or R<offset>
-// otherwise, and its latched copies (vsc.latch + offset, vsc.latched) <name>_VL
+// otherwise
 function boardTable(v) {
   const roles = new Map(Object.entries(v.regs).map(([name, off]) => [off, name]));
   const name = (off) => roles.get(off) ?? 'R' + off.toString(16).toUpperCase().padStart(3, '0');
-  return { chan: v.registers.map((off) => [off, name(off)]), latched: v.latched.map((off) => [v.latch + off, name(off) + '_VL']), out: [] };
+  return { chan: v.registers.map((off) => [off, name(off)]), out: [] };
 }
 
 const cache = new WeakMap();

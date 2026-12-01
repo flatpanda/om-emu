@@ -18,7 +18,6 @@ export const CORE_INDEX = 0x8050;
 // finish_calls_after's frame below the hooked function's return address: the 4-byte slot fn's `calls` writes, with
 // room above it for what fn may store there (16 bytes; that fn needs no more than 12 is I)
 const CALLS_AFTER_FRAME = 16;
-export const HLE_WINDOW = 0x89A30000;
 export { FirmwareError, REGS, SP, BASE };
 
 const le32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) | 0;

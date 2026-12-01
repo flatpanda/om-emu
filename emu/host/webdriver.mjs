@@ -23,7 +23,7 @@ const which = (names) => {
 const webkit = (features) => ({
   driver: ['WebKitWebDriver'], binary: ['/usr/lib/webkitgtk-6.0/MiniBrowser', '/usr/libexec/webkitgtk-6.0/MiniBrowser', '/usr/lib/x86_64-linux-gnu/webkitgtk-6.0/MiniBrowser', '/usr/lib/aarch64-linux-gnu/webkitgtk-6.0/MiniBrowser'],
   args: (port) => [`--port=${port}`],
-  caps: (binary, { dir, extraArgs }) => ({ 'webkitgtk:browserOptions': { binary, args: ['--automation', '--enable-write-console-messages-to-stdout=true',
+  caps: (binary, { extraArgs }) => ({ 'webkitgtk:browserOptions': { binary, args: ['--automation', '--enable-write-console-messages-to-stdout=true',
     ...(features.length ? [`--features=${features.join(',')}`] : []), ...extraArgs] } }),
   display: true,
 });

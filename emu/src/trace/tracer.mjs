@@ -23,11 +23,10 @@ import * as IRQ from '../lab/irq.mjs';
 import {
   DEBUG_BASE as INTC_DEBUG, D as INTC_D, RING_SLOTS as INTC_RING_SLOTS, XCPU_RING_SLOTS as INTC_XCPU_RING_SLOTS,
 } from '../dev/intc-abi.mjs';
-import { pack, bytesHex } from '../util/bytes.mjs';
+import { pack } from '../util/bytes.mjs';
 import { norm, normOut, canonJson } from '../util/tracejson.mjs';
 
 export const FORMAT = 'om1-stage0-ref/2';
-export const FORMAT3 = 'om1-stage0-ref/3';
 export const FORMAT4 = 'om1-stage0-ref/4';
 export const STAGE1_SCENARIOS = ['shoot-tft', 'shoot-evf', 'menu-tft', 'nav-a', 'nav-evf'];
 // The Stage 2 scenarios (replayed at the Player boundary by scenarios/session_replay.mjs)
@@ -101,8 +100,9 @@ export class Tracer extends HarnessDigest {
     this.presented_seen = 0; this.accepted_seen = 0;
     this.final = null;
     this.fmt = fmtOf(name);
-    this.fmt3 = this.fmt === FORMAT4;   // the /3 extras: devices summaries with the vsc and stub blocks, ...
-    this.fmt4 = this.fmt === FORMAT4;   // ... and /4's: dstep / dnote events, ipi blocks, final.lab and planes
+    // the /3 extras (devices summaries with the vsc and stub blocks, compose counts, the inventory) and /4's (dstep /
+    // dnote events, ipi blocks, final.lab and planes): /4 carries both
+    this.fmt4 = this.fmt === FORMAT4;
     this.stub_hits = null; this.final_lab = null;
   }
   sha(data) { return this.createHash('sha256').update(data).digest('hex'); }
@@ -172,7 +172,7 @@ export class Tracer extends HarnessDigest {
       timer: { ie: sim.u32(IRQ.TIMER_DEBUG + IRQ.T_IE), errors: sim.u32(IRQ.TIMER_DEBUG + IRQ.T_ERR_TOTAL),
         ch1: new IRQ.TimerDebug(sim).channel(1) },
       engine: Object.fromEntries(ENGINE_FIELDS.map(([k, off]) => [k, sim.u32(OSD_DEBUG + off)])),
-      ...(this.fmt3 ? { vsc: vscSummary(sim), stub: { log_total: sim.u32(STUB_WINDOW + 8), denied: sim.u32(STUB_WINDOW + 12) } } : {}),
+      ...(this.fmt4 ? { vsc: vscSummary(sim), stub: { log_total: sim.u32(STUB_WINDOW + 8), denied: sim.u32(STUB_WINDOW + 12) } } : {}),
       ...(this.fmt4 ? { ipi: this.ipiSummary() } : {}),
     };
   }
@@ -256,15 +256,14 @@ export function dump(tr, createHash, extra) {
   const stops = tr.events.filter((e) => e[0] === 'stop');
   const kinds = { c: 0, s: 0, b: 0 };
   for (const e of stops) kinds[e[2]]++;
-  const fmt3 = tr.fmt3, n = (kind) => tr.events.filter((e) => e[0] === kind).length;
+  const fmt4 = tr.fmt4, n = (kind) => tr.events.filter((e) => e[0] === kind).length;
   return {
     format: tr.fmt, scenario: tr.name, source: extra.source, rc: extra.rc, env: extra.env,
     counts: { events: tr.events.length, stops: stops.length, kinds, hooks: stops.filter((e) => e[3]).length,
       frames: n('frame'), checks: n('check'),
-      ...(fmt3 ? { composes: n('compose') } : {}), ...(tr.fmt4 ? { dsteps: n('dstep'), dnotes: n('dnote') } : {}) },
+      ...(fmt4 ? { composes: n('compose'), dsteps: n('dstep'), dnotes: n('dnote') } : {}) },
     digests: { full: sha(JSON.stringify(tr.events)), logical: sha(JSON.stringify(logical(tr.events))) },
-    final: { ...tr.final, devices: tr.final_devices, planes: tr.final_planes, ...(tr.fmt4 ? { lab: tr.final_lab } : {}) },
-    stdout: extra.stdout ?? [], ...(fmt3 ? { inventory: inventory(tr) } : {}), events: tr.events,
+    final: { ...tr.final, devices: tr.final_devices, planes: tr.final_planes, ...(fmt4 ? { lab: tr.final_lab } : {}) },
+    stdout: extra.stdout ?? [], ...(fmt4 ? { inventory: inventory(tr) } : {}), events: tr.events,
   };
 }
-export { bytesHex };

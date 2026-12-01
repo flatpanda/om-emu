@@ -37,7 +37,7 @@ export class Timer2 {
   // word]}}; readClock(addr): the clock block's word as the CPU would read it (the machine's stub, without a side effect)
   constructor(machine, clock, intc, cfg, readClock) {
     this.m = machine; this.clock = clock; this.intc = intc; this.cfg = cfg; this.readClock = readClock;
-    this.ch = Array.from({ length: cfg.channels }, () => ({ ctl: 0, reload: null, word8: null, running: false, period: 0, next: 0, expiries: 0 }));
+    this.ch = Array.from({ length: cfg.channels }, () => ({ ctl: 0, reload: null, running: false, period: 0, next: 0, expiries: 0 }));
     this.status = 0; this.ie = 0; this.mask = (1 << cfg.channels) - 1;
     this.errors = [];
     const { base } = cfg, first = base + cfg.ctl, span = cfg.stride * cfg.channels;
@@ -114,8 +114,7 @@ export class Timer2 {
     } else if (r === 4) {
       if (value > 0x3ff) return this.unknown('write (reload above 1023)', off, size, value, dbg);
       c.reload = value;
-    } else if (value === 0) c.word8 = 0;
-    else return this.unknown('write (ctl + 8)', off, size, value, dbg);
+    } else if (value !== 0) return this.unknown('write (ctl + 8)', off, size, value, dbg);
   }
   // the debugger's view (tests, probes)
   info() {

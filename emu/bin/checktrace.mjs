@@ -60,8 +60,6 @@ process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
 const { traceLabs, exitFor } = await import('../checks/lib/env.mjs');
 const { Session, dump, FORMAT, FORMAT4 } = await import('../src/trace/tracer.mjs');
 const { DisplayLab } = await import('../src/lab/display.mjs');
-const { OsdLab } = await import('../src/lab/osd.mjs');
-const { spacedJson } = await import('../src/util/tracejson.mjs');
 
 // Design D16: a session function's return value (check_menu's run_lab and g2_session, check_nav's run_script,
 // run_long_wait and run_language) as ['result', fn, value] in the trace of the last lab created, normalised
@@ -72,7 +70,7 @@ const { show } = await import('../src/util/show.mjs');
 const { Tally } = await import('../src/util/tally.mjs');
 const byCp = (a, b) => { const x = [...a], y = [...b]; for (let i = 0; i < Math.min(x.length, y.length); i++) { const d = x[i].codePointAt(0) - y[i].codePointAt(0); if (d) return d; } return x.length - y.length; };
 const keyOf = (k) => (typeof k === 'string' ? k : show(k));
-export function resultNorm(v, key = null) {
+function resultNorm(v, key = null) {
   if (v === undefined || v === null) return null;
   if (typeof v === 'boolean' || typeof v === 'string') return key === 'png' && typeof v === 'string' ? v.slice(v.lastIndexOf('/') + 1) : v;
   if (typeof v === 'number') { if (!Number.isInteger(v)) throw new TypeError(`resultNorm: float ${v} under ${key}`); return v; }
@@ -106,7 +104,7 @@ traceLabs({
   beginSession(lab) {
     const name = sessions.length ? `${run.id}#${sessions.length + 1}` : run.id;
     const s = new Session(name, createHash, true), fmt = lab instanceof DisplayLab ? FORMAT4 : FORMAT;
-    Object.assign(s.tracer, { fmt, fmt3: fmt === FORMAT4, fmt4: fmt === FORMAT4 });
+    Object.assign(s.tracer, { fmt, fmt4: fmt === FORMAT4 });
     const close0 = s.close.bind(s);
     s.close = (hle, closeSim) => { open--; return close0(hle, closeSim); };
     if (open++) overlap++;
@@ -115,31 +113,8 @@ traceLabs({
   },
 });
 // The traced drawing(): a 'frame' event per bracket, in the lab's own trace (OsdLab and its subclasses)
-const P = OsdLab.prototype, enter0 = P.drawing_enter, exit0 = P.drawing_exit, sha = (b) => createHash('sha256').update(b).digest('hex');
-const trOf = (lab) => lab.session?.tracer ?? null;
-const raisedFrame = (lab, e, expect) => {
-  const tr = trOf(lab);
-  if (tr) tr.events.push(['frame', { raised: e.constructor.name, expect: [...expect], planes: tr.planes() }]);
-};
-P.drawing_enter = function (expect = [], errlog = 0) {
-  const tr = trOf(this);
-  if (tr) tr.lab = this;
-  this.engine.lastRaw = null;
-  try { return enter0.call(this, expect, errlog); } catch (e) { raisedFrame(this, e, expect); throw e; }
-};
-P.drawing_exit = function (st, error = null) {
-  let frame;
-  try { frame = exit0.call(this, st, error); } catch (e) { raisedFrame(this, e, st.expect); throw e; }
-  const tr = trOf(this);
-  if (tr) {
-    const rows = this.engine.lastRaw ?? [];
-    tr.events.push(['frame', { result: frame.result, command_total: frame.command_total, error_total: frame.error_total,
-      errors: frame.errors.map((e) => e.name), key_hits: frame.key_hits,
-      errlog: frame.errlog.map(([c]) => '0x' + c.toString(16).padStart(8, '0')), logged: rows.length,
-      exec_rows_sha: sha(spacedJson(rows)), expect: [...st.expect], planes: tr.planes() }]);
-  }
-  return frame;
-};
+const { patchFrames } = await import('../checks/lib/childtrace.mjs');
+patchFrames();
 
 // run the check (its stdout collected)
 const args = run.args.map((a) => a.replaceAll('{out}', tmp));

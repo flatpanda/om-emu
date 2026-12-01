@@ -9,6 +9,8 @@
 // byte for byte against the blocks in unpacked/E143.
 export const PERM = [1, 3, 0, 2, 6, 4, 7, 5, 11, 10, 9, 8, 13, 14, 12, 15];
 export const TYPES = ['OE', 'OM', 'OA', 'OL'];
+// bytes that start with a container head (one of TYPES)
+export const isHead = (u8) => u8.length >= 2 && TYPES.includes(String.fromCharCode(u8[0], u8[1]));
 const hex = (v, n) => v.toString(16).padStart(n, '0');
 // What the container refuses (a block missing, a body that overruns the file, a checksum), told apart by type from a
 // reader's own failure, which passes through as it came (src/fw/labfw.mjs)

@@ -40,7 +40,7 @@
 //   length as a candidate. That it is one of theirs is not shown (another program's block of that length would
 //   answer the same), so a caller that patches against a stock block (mainPatches) still compares bytes.
 // Worker-safe: no node API; the hash comes in as an argument.
-import { walk, walkBytes, decodeBlock, TYPES } from './olyfw.mjs';
+import { walk, walkBytes, decodeBlock, TYPES, isHead } from './olyfw.mjs';
 import { patchLayout } from './patch.mjs';
 import { MODELS } from './models.mjs';
 
@@ -125,7 +125,6 @@ function classifyBlock(size, sha256, candidates, MODELS) {
   return answer('modified', 'block', `a block of the length of ${list(candidates)} main code block (${size} bytes) whose sha256 (${sha256.slice(0, 16)}...) is ${one ? 'not its' : 'none of theirs'}: ` +
     `a modified main code block${one ? '' : ' of one of them'}, as far as a bare block shows (it names no body)`, { model: one, version: one ? MODELS[one].version : null, candidates, rom_sha256: sha256 });
 }
-const isHead = (u8) => u8.length >= 2 && TYPES.includes(String.fromCharCode(u8[0], u8[1]));
 const failed = (e) => answer('unknown', null, `a file that could not be read (${e?.message ?? e})`);
 
 export function identifyBytes(u8, createHash, models = MODELS) {

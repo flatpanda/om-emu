@@ -422,7 +422,7 @@ export function mainPatches(stock, block, source) {
 }
 
 const RES_FLAGS = 0x0101;
-const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+export const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 // --main FILE's bytes as patches against the stock blocks: a main code block as unpacked, or the .BIN container that
 // holds one. id: what the file is (src/fw/identify.mjs identifyBytes' answer); code: the run's model; res: the stock

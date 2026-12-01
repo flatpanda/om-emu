@@ -12,7 +12,7 @@ import { parseArgs } from '../checks/lib/args.mjs';
 import { exitFor } from '../checks/lib/env.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
-export const SCPU_IMAGE = path.join(REPO, 'unpacked/E143/OLY_E_143_1900_0000_0000.BIN.blk0e560000.OE.0107.bin');
+const SCPU_IMAGE = path.join(REPO, 'unpacked/E143/OLY_E_143_1900_0000_0000.BIN.blk0e560000.OE.0107.bin');
 const SPEC = [{ opt: '--limit', type: 'int', default: 5000000 }, { opt: '--tier', type: 'str', choices: TIERS, default: 'cached' },
   { name: 'image', positional: true, required: false }];
 let opts;

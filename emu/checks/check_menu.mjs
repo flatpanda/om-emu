@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { REPO, FIXTURES, labEnv, loadImage, loadBlock, runMain, SystemExit, resultHook } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
@@ -21,6 +21,7 @@ import { flushCoverage } from './lib/coverage.mjs';
 import { eq, fault } from './lib/eq.mjs';
 import { isValueError, hasStack } from './lib/errors.mjs';
 import { encode, decode } from './lib/wire.mjs';
+import { poolMap } from './lib/pool.mjs';
 import { Stats } from '../src/lab/sim.mjs';
 import * as CD from './check_display.mjs';
 import * as D from '../src/lab/display.mjs';
@@ -436,39 +437,7 @@ function read_notes(file = NOTES_FILE) {
   return out;
 }
 
-// ---- --jobs: worker_threads
-async function* pool_map(jobs, workers) {
-  const n = Math.min(workers, jobs.length);
-  const pending = new Map();
-  let next = 0;
-  const results = jobs.map(() => { let resolve; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; });
-  const pool = [];
-  const dispatch = (w) => {
-    if (next >= jobs.length) { w.terminate(); return; }
-    const k = next++;
-    pending.set(w, k);
-    w.postMessage({ k, job: encode(jobs[k]) });
-  };
-  for (let i = 0; i < n; i++) {
-    const w = new Worker(new URL(import.meta.url), { env: { ...process.env, OM_STATS: '' }, workerData: { entry: 'check_menu' }, stdout: false, stderr: false });
-    w.on('message', (m) => { results[m.k].resolve(m); pending.delete(w); dispatch(w); });
-    w.on('error', (e) => { for (const k of [...pending.values()]) results[k].resolve({ k, crash: String(e?.stack ?? e) }); pending.delete(w); });
-    w.on('exit', (code) => { if (pending.has(w)) { const k = pending.get(w); pending.delete(w); results[k].resolve({ k, died: code }); } });
-    pool.push(w);
-    dispatch(w);
-  }
-  try {
-    for (let k = 0; k < jobs.length; k++) {
-      const m = await results[k].p;
-      if (m.died !== undefined) {
-        const first = jobs[k][2][0];
-        throw new SystemExit(`FAILED: a --jobs worker process died before job ${jobs[k][1]} ${Array.isArray(first) ? first[0] : first} returned (exit ${m.died})`);
-      }
-      if (m.crash !== undefined) throw new Error(`--jobs worker: ${m.crash}`);
-      yield [decode(m.value), m.out, m.err, m.guard];
-    }
-  } finally { for (const w of pool) w.terminate(); }
-}
+// ---- --jobs: worker_threads (checks/lib/pool.mjs)
 const JOB_FUNCTIONS = { run_lab, g2_session };
 // One lab job in a worker: [['ok', value] or ['error', message], stdout, stderr, whether a reference module was
 // imported in the worker before or after the job].
@@ -530,7 +499,7 @@ export async function check(mode = 'default', write_notes = false) {
     const jobs = specs.map((spec) => ['check_menu', 'run_lab', [spec, mutant]]);
     if (mode !== 'quick') for (const device of ['tft', 'evf']) jobs.push(['check_menu', 'g2_session', [device]]);
     let k = 0;
-    for await (const [[status, value], out, err, guard] of pool_map(jobs, JOBS)) {
+    for await (const [[status, value], out, err, guard] of poolMap(jobs, JOBS, { url: import.meta.url, entry: 'check_menu', env: { OM_STATS: '' } })) {
       const [, name, args] = jobs[k++];
       process.stdout.write(out);
       process.stderr.write(err);

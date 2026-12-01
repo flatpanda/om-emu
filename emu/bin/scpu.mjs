@@ -19,7 +19,7 @@ import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { scpuPath } from '../src/fw/models.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
-export const SCPU_IMAGE = MODEL_INFO.scpu_lle ? path.join(REPO, scpuPath(MODEL_INFO)) : null;
+const SCPU_IMAGE = MODEL_INFO.scpu_lle ? path.join(REPO, scpuPath(MODEL_INFO)) : null;
 const SPEC = [
   { opt: '--line', type: 'str', repeat: true, metavar: 'TEXT' },
   { opt: '--boot', type: 'number', default: 5, metavar: 'S' },           // the most SCPU time to the first prompt

@@ -114,7 +114,8 @@ report, has no row.
 (`src/lab/scene.mjs`, `docs/om1-shutter-spec.md`). It renders a synthetic scene (static, moving or a test chart; three
 layers at their own distances and speeds) through a thin lens on a Four Thirds sensor (focal length, aperture, focus
 distance: depth of field from the circle of confusion) at an exposure (EV, shutter, ISO, compensation; auto or
-manual), and the firmware's own through-image API shows it on the live-view plane under the GUI. S1 focuses on the
+manual; in auto the Shutter control is off and shows the time the auto exposure chose, in manual it follows the set
+time, at the nearest of its options), and the firmware's own through-image API shows it on the live-view plane under the GUI. S1 focuses on the
 layer under the AF point, S2 records a capture with the exposure in use and REC starts and ends a clip; all three are
 the stand-in's, because the camera modules that would run AF, the release and the movie recording do not run in the
 lab. Its inputs are session-log inputs, so `--replay` repeats them.

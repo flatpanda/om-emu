@@ -5,11 +5,14 @@
 //   - executes the real exported cardPanelSteps() against a mock DOM/card state for both normal
 //     Take out / Put in round-trips and refused-eject models, verifying the card is never left
 //     ejected and both cardpanel.open and active tab state are restored
+//   - checks the scene panel's Shutter sync (shutterSync): manual takes the exact or nearest option,
+//     auto disables the select on its 'auto' entry and shows the computed time
 //   node emu/test/test_web_selftest.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { cardPanelSteps } from '../web/ui.mjs';
+import { cardPanelSteps, shutterSync, SHUTTERS } from '../web/ui.mjs';
+import { defaultScene, applySceneChange, sceneReport } from '../src/lab/scene.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const tester = () => {
@@ -191,6 +194,28 @@ export async function webSelftestUnits() {
     const mainScript = scripts[scripts.length - 1].code;
     ok(mainScript.includes("from './ui.mjs'"), `${page}: imports shared UI from ./ui.mjs`);
     ok(mainScript.includes('/api/pagetest'), `${page}: wires postPagetest to /api/pagetest`);
+  }
+
+  // 2b. The scene panel's Shutter sync, against the reports src/lab/scene.mjs makes (sceneReport: the time in use)
+  ok(uiSrc.includes("put('sc-sh', sh.value, sh.text, sh.disabled)"), 'ui.mjs: sceneSync() syncs #sc-sh through shutterSync');
+  ok(uiSrc.includes('<option value="" disabled>auto</option>'), "ui.mjs: #sc-sh carries the 'auto' entry shutterSync's auto value selects");
+  const shOpts = SHUTTERS.map(([, v]) => v), report = (change) => sceneReport(applySceneChange(defaultScene(), change));
+  const shCases = [
+    [{ mode: 'manual', shutter_s: 1 / 125 }, { value: String(1 / 125), disabled: false, text: '1/125' }],   // the exact option
+    [{ mode: 'manual', shutter_s: 1 / 100 }, { value: String(1 / 125), disabled: false, text: '1/100' }],   // nearest in stops
+    [{ mode: 'manual', shutter_s: 1 / 45 }, { value: String(1 / 60), disabled: false, text: '1/45' }],
+    [{ mode: 'manual', shutter_s: 1 / 32000 }, { value: String(1 / 8000), disabled: false, text: '1/32000' }],   // past the list's ends
+    [{ mode: 'manual', shutter_s: 30 }, { value: '2', disabled: false, text: '30"' }],
+  ];
+  for (const [change, want] of shCases) {
+    const got = shutterSync(report(change).exposure, shOpts);
+    ok(JSON.stringify(got) === JSON.stringify(want), `shutterSync ${JSON.stringify(change)}: ${JSON.stringify(got)} (want ${JSON.stringify(want)})`);
+    ok(shOpts.some((v) => String(v) === got.value), `shutterSync ${JSON.stringify(change)}: the value is one of the select's options`);
+  }
+  for (const ev of [12, 6, 18]) {
+    const ex = report({ ev, shutter_s: 1 / 125 }).exposure, got = shutterSync(ex, shOpts);
+    ok(ex.mode === 'auto' && got.value === '' && got.disabled === true && got.text === `auto 1/${Math.round(1 / ex.shutter_s)}`,
+      `shutterSync auto at EV ${ev}: the 'auto' entry, disabled, the computed time shown: ${JSON.stringify(got)}`);
   }
 
   // 3. Behavioral test A: closed panel, default tab, normal Take out -> Put in round-trip

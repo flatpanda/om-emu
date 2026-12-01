@@ -75,6 +75,24 @@ export async function cardPanelSteps(step, env) {
     { open: getEl('cardpanel').open, wasOpen, activeTab, prevTab, present: cEnd?.slot?.present ?? null });
 }
 
+// The Shutter control's options, [label, seconds]
+export const SHUTTERS = [8000, 4000, 2000, 1000, 500, 250, 125, 60, 30, 15, 8, 4, 2].map((d) => [`1/${d}`, 1 / d]).concat([['1"', 1], ['2"', 2]]);
+// A shutter time as the Shutter control and its output write it: 1/250, 2".
+export const shutterText = (t) => (t >= 1 ? `${t}"` : `1/${Math.round(1 / t)}`);
+
+// The Shutter control against the scene the server reports (its exposure's mode, and shutter_s, the time in use: see
+// src/lab/scene.mjs exposureOf). Manual: the time in use is the set one, so the select takes the option nearest it in
+// stops (the exact one when the list has it) and the output shows the time itself. Auto: the time in use is the auto
+// exposure's (a continuous value, or the camera's plan) and no option of the list, so the select is off on its 'auto'
+// entry (value '') and the output shows the computed time.
+export function shutterSync(exposure, options) {
+  const t = exposure.shutter_s;
+  if (exposure.mode === 'auto') return { value: '', disabled: true, text: `auto ${shutterText(t)}` };
+  let best = options[0];
+  for (const v of options) if (Math.abs(Math.log(v / t)) < Math.abs(Math.log(best / t))) best = v;
+  return { value: String(best), disabled: false, text: shutterText(t) };
+}
+
 // The session line: what the session was started with, and whether the lab runs it (the stand-ins in use)
 export function formatSessionText(d, s = {}, sessionHow = '') {
   const used = new Set(s.stand_ins || []);
@@ -421,13 +439,13 @@ export function createPlayerUI(host) {
 
   // ---- S-SCENE controls ------------------------------------------------------------------------------------------------
   const STOPS = [1.2, 1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11, 16, 22];
-  const SHUTTERS = [8000, 4000, 2000, 1000, 500, 250, 125, 60, 30, 15, 8, 4, 2].map((d) => [`1/${d}`, 1 / d]).concat([['1"', 1], ['2"', 2]]);
   const ISOS = [64, 100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600];
   const focusOf = (v) => +(0.25 * Math.pow(4000, v / 100)).toPrecision(3);          // the slider: 0.25 m .. 1 km, logarithmic
   const sliderOf = (m) => Math.round(100 * Math.log(m / 0.25) / Math.log(4000));
   const opt = (el, items) => { el.innerHTML = items.map(([l, v]) => `<option value="${v}">${l}</option>`).join(''); };
   opt($('sc-ap'), STOPS.map((n) => [`f/${n}`, n])); $('sc-ap').value = '2.8';
   opt($('sc-sh'), SHUTTERS); $('sc-sh').value = String(1 / 125);
+  $('sc-sh').insertAdjacentHTML('afterbegin', '<option value="" disabled>auto</option>');   // shown while the mode is auto
   opt($('sc-iso'), ISOS.map((n) => [String(n), n])); $('sc-iso').value = '200';
   let sceneTimer = null, scenePending = {};
   function sceneSend(change, now) {
@@ -449,7 +467,7 @@ export function createPlayerUI(host) {
   sceneWire('sc-ap', 'aperture', Number, (v) => `f/${v}`);
   sceneWire('sc-focus', 'focus_m', (v) => focusOf(Number(v)), (v) => `${v} m`);
   sceneWire('sc-mode', 'mode', (v) => v, () => '');
-  sceneWire('sc-sh', 'shutter_s', Number, (v) => (v >= 1 ? `${v}"` : `1/${Math.round(1 / v)}`));
+  sceneWire('sc-sh', 'shutter_s', Number, shutterText);
   sceneWire('sc-iso', 'iso', Number, (v) => `ISO ${v}`);
   sceneWire('sc-comp', 'comp_ev', Number, (v) => `${v > 0 ? '+' : ''}${v} EV`);
   for (const ax of ['x', 'y']) {
@@ -480,7 +498,11 @@ export function createPlayerUI(host) {
   // is on its way
   function sceneSync(sc) {
     if (sceneTimer !== null && Object.keys(scenePending).length) return;
-    const put = (id, v, text) => { const el = $(id); if (document.activeElement === el) return; el.value = String(v); const o = el.parentElement.querySelector('output'); if (o) o.textContent = text; };
+    const put = (id, v, text, disabled) => {
+      const el = $(id); if (document.activeElement === el) return;
+      el.value = String(v); if (disabled !== undefined) el.disabled = disabled;
+      const o = el.parentElement.querySelector('output'); if (o) o.textContent = text;
+    };
     put('sc-lv', sc?.liveview ? '1' : '0', sc?.liveview ? 'on' : 'off');   // a new session (restart) has no scene
     if (!sc) return;
     put('sc-preset', sc.preset, '');
@@ -491,6 +513,8 @@ export function createPlayerUI(host) {
     put('sc-afx', sc.af_point[0], sc.af_point[0]);
     put('sc-afy', sc.af_point[1], sc.af_point[1]);
     put('sc-mode', sc.exposure.mode, '');
+    const sh = shutterSync(sc.exposure, SHUTTERS.map(([, v]) => v));
+    put('sc-sh', sh.value, sh.text, sh.disabled);
     put('sc-iso', sc.exposure.iso, `ISO ${sc.exposure.iso}`);
     put('sc-comp', sc.exposure.comp_ev, `${sc.exposure.comp_ev > 0 ? '+' : ''}${sc.exposure.comp_ev} EV`);
   }

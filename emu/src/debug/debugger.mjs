@@ -338,7 +338,10 @@ export class Debugger {
     this.m.restore(this.snaps.get(h));
   }
   drop(h) { if (!this.snaps.delete(h)) throw new ValueError(`drop: no snapshot ${h}`); }
-  snapshotBytes(h) { return this.m.snapshotBytes(this.snaps.get(h)); }
+  snapshotBytes(h) {
+    if (!this.snaps.has(h)) throw new ValueError(`snapshotBytes: no snapshot ${h}`);
+    return this.m.snapshotBytes(this.snaps.get(h));
+  }
 
   // ---- misc
   // stack: up to `words` words upward from SP, one line per word (no facade accounting). top: the address tagged

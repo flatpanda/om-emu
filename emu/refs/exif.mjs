@@ -15,6 +15,9 @@ export function jpegSegments(b) {
   for (let i = 2; i + 4 <= b.length;) {
     if (b[i] !== 0xFF) throw new Error(`jpegSegments: no marker at ${i}`);
     const marker = b[i + 1], length = b[i + 2] << 8 | b[i + 3];
+    // the length field counts itself: below 2 the segment would end inside its own head
+    if (length < 2) throw new Error(`jpegSegments: segment 0x${marker.toString(16)} at ${i} has length ${length}`);
+    if (i + 2 + length > b.length) throw new Error(`jpegSegments: segment 0x${marker.toString(16)} at ${i} overruns the file`);
     out.push({ marker, at: i, length });
     if (marker === SOS) return out;
     i += 2 + length;

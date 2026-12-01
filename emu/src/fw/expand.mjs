@@ -8,7 +8,9 @@ import { lz4Block } from '../lab/resources.mjs';
 import { BOARD } from './board.mjs';
 import { IMAGE_BASE } from './model.mjs';
 
-const MAGIC = new TextEncoder().encode('olycompress');
+// The full 16-byte magic: 'olycompress' padded with five spaces (every container in the 33 bodies' blocks, X), so a
+// stray 'olycompress' in code or data is not taken for a container head.
+const MAGIC = new TextEncoder().encode('olycompress     ');
 
 function find(b, from) {
   outer: for (let p = b.indexOf(MAGIC[0], from); p >= 0 && p + MAGIC.length <= b.length; p = b.indexOf(MAGIC[0], p + 1)) {
@@ -50,8 +52,11 @@ function expand(rom) {
   let p = find(rom, 0);
   if (p < 0) return rom;
   const out = new Uint8Array(rom);
-  for (; p >= 0; p = find(rom, p + 1)) {
-    const packed = u32(rom, p + 16), raw = u32(rom, p + 20);
+  // The next container is searched for past this one's stored bytes (p + 32 + packed), so an LZ4 block's bytes are
+  // never read as a head; the next one sits at the end of this one's span (p + raw) or later.
+  for (let packed; p >= 0; p = find(rom, p + 32 + packed)) {
+    packed = u32(rom, p + 16);
+    const raw = u32(rom, p + 20);
     if (p + 32 + packed > rom.length || p + raw > rom.length) throw new Error(`expandImage: container at 0x${p.toString(16)} overruns the block`);
     const data = lz4Block(rom.subarray(p + 32, p + 32 + packed), raw);
     if (data.length !== raw) throw new Error(`expandImage: container at 0x${p.toString(16)} decodes to ${data.length} bytes, header says ${raw}`);

@@ -24,11 +24,14 @@ export function demand(code, time) {
 `;
 }
 
-// The reply for a code ('E143'), or null when the API serves no firmware for it
+// The reply for a code ('E143'), or null when the API serves no firmware for it: for a code it does not know the API
+// answers HTTP 200 with a firmware_result that names no file_name (E100, X), so a non-200 status is a failure of the
+// request, and throws with that status.
 export async function ask(code) {
   const now = new Date(), p = (n) => String(n).padStart(2, '0');
   const time = `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
   const r = await fetch(UPDATER_API, { method: 'POST', body: demand(code, time), headers: { 'User-Agent': 'Olympus', 'Content-Type': 'text/xml; Charset=UTF-8' } });
+  if (!r.ok) throw new Error(`updater API: HTTP ${r.status} for ${code}`);
   const reply = await r.text();
   return replyTag(reply, 'file_name') ? reply : null;
 }

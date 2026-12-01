@@ -39,10 +39,14 @@ export function decodeJpeg(bytes) {
   const qt = [], dc = [], ac = [];
   let frame = null, o = 2;
   for (;;) {
+    if (o + 4 > bytes.length) throw new ValueError('decodeJpeg: the data ends before a scan');
     if (bytes[o] !== 0xff) throw new ValueError(`decodeJpeg: no marker at ${o}`);
     const m = bytes[o + 1];
     if (m === 0xd9) throw new ValueError('decodeJpeg: EOI before a scan');
     const len = u16(o + 2), body = o + 4, end = o + 2 + len;
+    // the length field counts itself, so below 2 the segment is corrupt (it would end inside its own head)
+    if (len < 2) throw new ValueError(`decodeJpeg: segment 0x${m.toString(16)} at ${o} has length ${len}`);
+    if (end > bytes.length) throw new ValueError(`decodeJpeg: the data ends inside segment 0x${m.toString(16)} at ${o}`);
     if (m === 0xdb) {
       for (let p = body; p < end;) {
         const pq = bytes[p] >> 4, tq = bytes[p] & 15;

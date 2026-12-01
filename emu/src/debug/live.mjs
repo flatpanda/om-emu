@@ -92,7 +92,8 @@
 // Worker-safe.
 import { Debugger } from './debugger.mjs';
 import { Protocol, BadRequest, outcome, list, dict, addr, count, watchList } from './protocol.mjs';
-import { REGS, regsHex, hex8 } from './regs.mjs';
+import { REGS, regsHex } from './regs.mjs';
+import { hex8, hexU32 } from '../util/hex.mjs';
 import { TCB_SP, NativeKernel } from '../lab/kernel.mjs';
 import { callSpec, runCall } from './call.mjs';
 import { IMAGE_BASE, IMAGE_END } from '../fw/model.mjs';
@@ -284,26 +285,25 @@ export class LiveDebug {
       case 'dml': {
         const d = this.sim.m.devices.dml;
         if (!d) throw new BadRequest('dml: the board has no DML engine (src/fw/board.mjs dml)');
-        const l = d.last(), hex = (v) => '0x' + (v >>> 0).toString(16);
+        const l = d.last();
         return { runs: d.runs, busy: d.busy(), status: hex8(d.status), dropped: d.dropped,
-          last: l === null ? null : { n: l.n, t_ns: l.t_ns, regs: Object.fromEntries(Object.entries(l.regs).map(([o, v]) => [hex(+o), hex8(v)])), out: [hex8(l.out[0]), l.out[1]] } };
+          last: l === null ? null : { n: l.n, t_ns: l.t_ns, regs: Object.fromEntries(Object.entries(l.regs).map(([o, v]) => [hexU32(+o), hex8(v)])), out: [hex8(l.out[0]), l.out[1]] } };
       }
       case 'pdt': {
         const d = this.sim.m.devices.pdt;
         if (!d) throw new BadRequest('pdt: the board has no PDT / TRC unit (src/fw/board.mjs pdt)');
-        const hex = (v) => '0x' + (v >>> 0).toString(16);
         return Object.fromEntries(Object.entries(d.e).map(([name, x]) => {
           const l = d.last(name);
           return [name, { runs: x.runs, busy: d.busy(name), status: hex8(x.status), dropped: x.dropped,
-            last: l === null ? null : { n: l.n, t_ns: l.t_ns, params: Object.fromEntries(Object.entries(l.params).map(([o, v]) => [hex(+o), hex8(v)])), result: l.result } }];
+            last: l === null ? null : { n: l.n, t_ns: l.t_ns, params: Object.fromEntries(Object.entries(l.params).map(([o, v]) => [hexU32(+o), hex8(v)])), result: l.result } }];
         }));
       }
       case 'ems1': {
         const d = this.sim.m.devices.ems1;
         if (!d) throw new BadRequest('ems1: the board has no EMS1 engine (src/fw/board.mjs ems1)');
-        const l = d.last(), hex = (v) => '0x' + (v >>> 0).toString(16);
+        const l = d.last();
         return { runs: d.runs, busy: d.busy(), status: hex8(d.status), dropped: d.dropped,
-          last: l === null ? null : { n: l.n, t_ns: l.t_ns, start: hex8(l.start), channels: l.channels, params: Object.fromEntries(Object.entries(l.params).map(([o, v]) => [hex(+o), hex8(v)])) } };
+          last: l === null ? null : { n: l.n, t_ns: l.t_ns, start: hex8(l.start), channels: l.channels, params: Object.fromEntries(Object.entries(l.params).map(([o, v]) => [hexU32(+o), hex8(v)])) } };
       }
       case 'cpu2': return this._cpu2();
       default: throw new BadRequest(`unknown op ${JSON.stringify(q.op)}`);

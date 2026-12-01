@@ -4,6 +4,7 @@
 import { BUS, K_MMIO, K_ROMD, addRegion, allocWindow, buf, ctx } from '../core/mem.mjs';
 import { IRQ_TIMER } from './intc.mjs';
 import { BOARD } from '../fw/board.mjs';
+import { hex8 } from '../util/hex.mjs';
 
 export const CLOCK_NONE = Infinity;
 
@@ -45,7 +46,6 @@ const D = { MAGIC: 0x000, VERSION: 0x004, T_LO: 0x008, IE: 0x010, STATUS: 0x014,
   USMODE: 0x030, ERR_RING: 0x040, ERR_SLOTS: 8, CH: 0x100, CH_SIZE: 0x40 };
 const CH = { CTL: 0x00, RELOAD: 0x04, RUNNING: 0x08, T0: 0x0C, PERIOD: 0x14, NEXT: 0x1C, EXPIRIES: 0x24,
   OVERRUNS: 0x28, UNWRITTEN_READ: 0x2C };
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 // mutant values of check_irq's negative controls, from the machine's mutant option
 const MUT_PERIOD_RELOAD = 28, MUT_STATUS_IGNORED = 29, MUT_USLAB_NO_TIME = 30;

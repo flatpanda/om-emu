@@ -16,8 +16,8 @@ import { ValueError, IndexError, RuntimeError, AssertionError, lookup } from './
 import { vscTables } from '../dev/vscregs.mjs';
 import { show } from '../util/show.mjs';
 import { deepEqual } from '../util/equal.mjs';
-import { pack, unpack, unpackFrom, bytesHex } from '../util/bytes.mjs';
-import { hex, hexDigits as fx } from '../util/hex.mjs';
+import { pack, unpack, unpackFrom, bytesHex, u32, u16 } from '../util/bytes.mjs';
+import { hex, hexDigits as fx, hex8 as h8 } from '../util/hex.mjs';
 import { gui_palette } from './osdfmt.mjs';
 import { TOUCH_ARGS_E143, DISPLAY_START_E143 } from '../fw/facts-const.mjs';
 
@@ -328,11 +328,8 @@ export function aspect_code(width, height) {
 // the stub's pages and presets: the board's (src/fw/board.mjs stub_pages, stub_presets)
 export const STUB_PAGES = BOARD.stub_pages, STUB_PRESETS = BOARD.stub_presets;
 
-const h8 = (v) => '0x' + fx(v >>> 0, 8);
 const inRange = (v, [a, b]) => v >= a && v < b;
 export class TaskDone extends Error {}          // _TaskDone: the task body reached its second OlyQeRd
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
-const u16 = (b, o) => b[o] | b[o + 1] << 8;
 const words = (b, n) => { const out = []; for (let i = 0; i < n; i++) out.push(u32(b, 4 * i)); return out; };
 const counter = (m, k, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
 export { counter };

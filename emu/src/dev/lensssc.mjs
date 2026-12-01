@@ -56,8 +56,8 @@
 // 0x502c0ad4); +4 and +8 are storage (the GIO init that would configure the pin does not run), and a store to +0
 // (an input) is UNKNOWN. The lab sets whether a lens is on the mount (mount()).
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
+import { hex8 } from '../util/hex.mjs';
 
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 export const SIZE = 0x220;
 export const STATUS = 0x008, ENABLE = 0x00c, DMA_COUNT = 0x018, DMA_ABORT = 0x01c, DMA_ADDR = 0x020, MODE = 0x034, START = 0x038, RX_COUNT = 0x040;
 export const TX_COUNT = 0x044, HEADER = 0x048, COUNT = 0x054, TX_FIFO = 0x05c, RX_FIFO = 0x0e4, FIFO_BYTES = 128;

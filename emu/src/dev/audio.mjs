@@ -67,8 +67,8 @@
 // both 128-byte aligned (the converter table 0x6035e59c, 0x50aa8278) and to mix two players (0x50aa7b73), neither
 // modelled. Its interrupt stays low.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
+import { hex8 } from '../util/hex.mjs';
 
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 export const PORT_SIZE = 0x1000, SCA_SIZE = 0x1000;
 export const CTRL = 0x00, RX_CTRL = 0x0c, RX_STATUS = 0x20, RX_IE = 0x2c, TX_CTRL = 0x30, TX_ADDR = [0x34, 0x38], TX_LEN = [0x3c, 0x40];
 export const TX_STATUS = 0x44, TX_IE = 0x50, TX_FMT_A = 0x04;

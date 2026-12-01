@@ -28,8 +28,8 @@
 // a read is UNKNOWN. Channels 10..14 and their words stay the stub's (no start of them seen, X). Built by the machine
 // on a board that gives timer2 (src/machine.mjs), the last of the lab clock's sources.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
+import { hex8 } from '../util/hex.mjs';
 
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const NS = 1e9;
 
 export class Timer2 {

@@ -35,8 +35,8 @@ import { packRegs } from './sim.mjs';
 import { Unported } from '../core/mem.mjs';
 import { show } from '../util/show.mjs';
 import { decimalInt } from '../util/parse.mjs';
-import { pack, unpack, bytesHex } from '../util/bytes.mjs';
-import { hex, hexDigits as fx } from '../util/hex.mjs';
+import { pack, unpack, bytesHex, bytesBase64 as base64 } from '../util/bytes.mjs';
+import { hex, hexDigits as fx, hex8 as h8, hex4 as h4 } from '../util/hex.mjs';
 import { spacedJson } from '../util/tracejson.mjs';
 import { Tally } from '../util/tally.mjs';
 import { displayed_windows } from './windows.mjs';
@@ -49,17 +49,6 @@ import { AudioHw } from './audiohw.mjs';
 import { Cpu2, CPU2_QUANTUM, initQueueFlagTables } from './cpu2.mjs';
 import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
-
-// base64.b64encode(bytes).decode()
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-function base64(b) {
-  let out = '';
-  for (let i = 0; i < b.length; i += 3) {
-    const n = b[i] << 16 | (b[i + 1] ?? 0) << 8 | (b[i + 2] ?? 0);
-    out += B64[n >> 18 & 63] + B64[n >> 12 & 63] + (i + 1 < b.length ? B64[n >> 6 & 63] : '=') + (i + 2 < b.length ? B64[n & 63] : '=');
-  }
-  return out;
-}
 
 export const UIIN_VARIANT = A(0xA32DAB38), XLAT = A(0x60E48E60), XLAT_SWITCH = A(0x60E49560), SWITCH_STATE = A(0x50424F9A);
 export const EV_NAMES = A(0x60DD3150), MSG_NAMES = A(0x6159A3A4), EV_MAP = MM.EV_MAP;
@@ -327,10 +316,8 @@ export function a15_text(verdict) {
   return `A15 assumed: CTRL3 0x41 after ${(verdict ?? {}).pairs ?? 0} closed 0x501e04b7 bracket(s) since the channel's OPEN (${w}); CTRL3 bit 6 meaning unknown`;
 }
 
-const h8 = (v) => '0x' + fx(v >>> 0, 8);
 // v (a finite number) truncated to an integer and clamped to 0..hi.
 const clampInt = (v, hi) => Math.max(0, Math.min(hi, Math.trunc(v)));
-const h4 = (v) => '0x' + fx(v >>> 0, 4);
 
 // ---- CONTROLS (the rows the inputs pair with; notes omitted)
 const row = (id, name, kind, uiin, gui, more = {}) => ({ id, name, kind, uiin, gui, ...more });

@@ -51,8 +51,8 @@
 // progress are UNKNOWN (a bus error, printed for a CPU access). Built by the machine on a board that gives imgpro
 // (src/machine.mjs); passive until the firmware writes it.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
+import { hex8 } from '../util/hex.mjs';
 
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 export const IMGPRO_SIZE = 0x1000;
 export const OFF = 0x000, ON = 0x004, STOP = 0x008, ARM = 0x00c, START = 0x018, STATUS = 0x020, ENABLE = 0x028;
 export const OP = 0x108, MODE = 0x380, RESULT = 0x3b0;

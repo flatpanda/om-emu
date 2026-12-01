@@ -1,5 +1,24 @@
 // Bytes: hex text of a Uint8Array and back, base64 text and back, and little-endian struct packing (pack / unpack /
 // unpackFrom) of the formats the lab reads and writes guest memory in.
+
+// Little-endian reads at offset o of a byte array: u16 / u32 unsigned, i16 / i32 signed (a read past the end takes the
+// missing bytes as 0); pack32(...words) the words as consecutive little-endian u32s (each wrapped to 32 bits, unlike
+// pack('<I')), cat(...parts) the parts concatenated into one Uint8Array.
+export const u16 = (b, o) => b[o] | b[o + 1] << 8;
+export const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
+export const i16 = (b, o) => ((b[o] | b[o + 1] << 8) << 16) >> 16;
+export const i32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) | 0;
+export function pack32(...w) {
+  const b = new Uint8Array(4 * w.length), dv = new DataView(b.buffer);
+  w.forEach((v, i) => dv.setUint32(4 * i, v >>> 0, true));
+  return b;
+}
+export function cat(...parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
 export function bytesHex(b) { let s = ''; for (let i = 0; i < b.length; i++) s += HEX[b[i]]; return s; }
 export function hexBytes(s) {

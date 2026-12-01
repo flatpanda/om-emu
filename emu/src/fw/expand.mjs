@@ -7,6 +7,7 @@
 import { lz4Block } from '../lab/resources.mjs';
 import { BOARD } from './board.mjs';
 import { IMAGE_BASE } from './model.mjs';
+import { u32 } from '../util/bytes.mjs';
 
 // The full 16-byte magic: 'olycompress' padded with five spaces (every container in the 33 bodies' blocks, X), so a
 // stray 'olycompress' in code or data is not taken for a container head.
@@ -19,7 +20,6 @@ function find(b, from) {
   }
   return -1;
 }
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 
 // The run-time image: the expanded block, or rom itself when it holds no container and the board copies no data out
 // of it. base and preload default to the model this process runs (src/fw/model.mjs, src/fw/board.mjs); given, they

@@ -31,6 +31,7 @@ import { BOARD } from '../fw/board.mjs';
 import { FirmwareError, ISR_CALLER, ISR_SP, disasm, where } from './hle.mjs';
 import * as K from './kernel.mjs';
 import { bytesHex } from '../util/bytes.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export class LinkError extends FirmwareError {}
 
@@ -38,7 +39,6 @@ export class LinkError extends FirmwareError {}
 export const PER_SCPU_TASK = A(0x5005B424);
 export const SIO_OPEN = A(0x5005F0F7), SIO_CONFIG = A(0x5005F4AE), SIO_TRANSFER = A(0x5005F587), SIO_CLOSE = A(0x5005F25F);
 export const GIO_SLOTS = A(0x50002B5D);
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const DESC_BYTES = 28, CONFIG_BYTES = 16;
 
 export class ScpuLink {

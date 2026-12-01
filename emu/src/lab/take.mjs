@@ -78,10 +78,10 @@ import { OLYQEWR } from './display.mjs';
 import { HotShoe } from './shoe.mjs';
 import { CPU2_TASKS } from './cpu2.mjs';
 import { CamFe } from '../dev/camfe.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export class TakeError extends FirmwareError {}
 
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 export const TAKE_E143 = {
   init: 0x502CCFF8,
   ustart2: 0xA32D6D58,        // USTART2's stage word (0x5012abe6 reads it, 0x5012abef sets it, H-TAKEINIT)

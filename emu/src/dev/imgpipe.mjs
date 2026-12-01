@@ -94,8 +94,8 @@
 // (src/machine.mjs); passive until the firmware writes it.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { decodeJpeg } from '../lab/jpeg.mjs';
+import { hex8 } from '../util/hex.mjs';
 
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 export const PIPE_SIZE = 0x25000, CODEC_SIZE = 0x2000;
 // the block's words the model gives a behaviour
 export const COMMIT = 0x2f8, GO = [[0x0c8, 0x102], [0x0cc, 5], [0x0e8, 0x100000], [0x0f4, 5]];

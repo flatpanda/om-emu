@@ -4,8 +4,8 @@
 // sees but the image does not hold, which on a body whose reset head copies data there means a copy missing from its
 // board's preload (src/fw/board.mjs).
 import { ValueError } from '../lab/errors.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // a ValueError, as the lab's table readers raised for an address outside the image before this module
 export class ImageRangeError extends ValueError {}
 

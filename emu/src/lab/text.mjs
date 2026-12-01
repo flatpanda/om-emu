@@ -13,8 +13,8 @@ import { decode_command } from './osdfmt.mjs';
 import { SP } from './sim.mjs';
 import { show } from '../util/show.mjs';
 import { deepEqual } from '../util/equal.mjs';
-import { pack, unpack, bytesHex } from '../util/bytes.mjs';
-import { hexDigits as fx } from '../util/hex.mjs';
+import { pack, unpack, bytesHex, u32 } from '../util/bytes.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export const POOL_INIT = A(0x510BAD63), POOL_TABLE = A(0x613292D0), LANG_LOADER = A(0x51257BFB), GENIFA_INIT = A(0x510B93DA);
 export const SETTINGS_READ = A(0x50B7B618), SETTINGS_READ_RA = A(0x50B4E88A);
@@ -58,7 +58,6 @@ export const STAND_INS = {
   bracket: 'exec_start/exec_end around each drawing call',
   colours: 'text 10, edge 7 in palette 63',
 };
-const h8 = (v) => '0x' + fx(v >>> 0, 8);
 // UTF-16-LE of a str plus the NUL unit
 export function utf16(text) {
   const units = [];
@@ -66,7 +65,6 @@ export function utf16(text) {
   units.push(0);
   return pack(`<${units.length}H`, ...units);
 }
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 const latin1 = (b) => { let s = ''; for (const c of b) s += String.fromCharCode(c); return s; };
 
 // The engine execution log as entries: [{seq, source, result, command}] (the raw

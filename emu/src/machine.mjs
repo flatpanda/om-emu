@@ -30,6 +30,7 @@ import { DpcTriggers } from './dev/dpc.mjs';
 import { Timer2 } from './dev/timer2.mjs';
 import { Adc } from './dev/adc.mjs';
 import { Cores } from './core/cores.mjs';
+import { hex8 } from './util/hex.mjs';
 
 export { Unported, TbUndecidable };
 export class HostStopped extends Error {       // a run or write call after a host error stopped the machine mid-instruction
@@ -46,7 +47,6 @@ export class RspError extends Error {          // the debug stub's error reply (
 export class UnloadedCode extends Error {
   constructor(message, pc, gap) { super(message); this.name = 'UnloadedCode'; this.pc = pc >>> 0; this.gap = gap; }
 }
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const HLE_BASE = 0x89A30000, HLE_SIZE = 0x4000, HLE_MAGIC = 0x31454C48;
 // the lab's doorbell of the SCPU interface (src/dev/scpu.mjs): the input levels of its ports
 export const SCPU_DOORBELL = 0x89A40000;

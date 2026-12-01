@@ -25,10 +25,10 @@
 import { R, S, PC, PSW, admits, execInterrupt, trapLines } from './cpu.mjs';
 import { run, coreInterp, setCoreInterp, setLocalPage, stepAny, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './interp.mjs';
 import { Fault, K_RAM, U8, addRegion, allocWindow, markDirty, pageState, setPageState, IO, CST, dbgRead, dbgWrite } from './mem.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 const CORE_S = ['insns', 'irqReq', 'irqWait', 'kick', 'exitReq', 'limit', 'fault'];
 export const CORE_PAGE = 0x0000, LOCAL_PAGE = 0x5000, CORE_ID = 0x8050;
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 class Ctx {
   constructor(n) {

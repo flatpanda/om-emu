@@ -292,10 +292,10 @@ import { K_CFLUSH } from './menu.mjs';
 import { MODEL_INFO, fact, A } from '../fw/model.mjs';
 import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143 } from '../fw/facts-const.mjs';
 import { geometry as rawGeometry, rawFrame } from './rawframe.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export class RecError extends FirmwareError {}
 
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // REC_FILE natively on a body that gives rec_native (src/fw/models.mjs), at the addresses and layouts the rule reads
 // (fact 'rec_file', src/fw/facts.mjs recFile, with their evidence): E143's REC_FILE_E143 there, the EXIF init
 // 0x504298bd with its cache flush's return 0x504298f6 (H-EXIFINIT), the template 0x62a6c358 (0x504298c6) and TAKE's

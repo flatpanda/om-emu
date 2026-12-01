@@ -4,11 +4,11 @@
 // Worker-safe: no node API; the hash comes in as an argument.
 import { isHead, walkBytes, decodeBlock, ContainerRefused } from './olyfw.mjs';
 import { PatchRefused, plural } from './patch.mjs';
+import { hexDigits as hex } from '../util/hex.mjs';
 
 export { PatchRefused };
 
 const RES_FLAGS = 0x0101;
-const hex = (v, n) => v.toString(16).padStart(n, '0');
 
 // Extracts the descrambled 0x0101 resource block from either a raw unpacked resource block or an Olympus .BIN
 // container. Returns a fresh Uint8Array, or throws PatchRefused if the input is invalid or the container is malformed

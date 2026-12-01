@@ -23,7 +23,7 @@ import * as IRQ from '../lab/irq.mjs';
 import {
   DEBUG_BASE as INTC_DEBUG, D as INTC_D, RING_SLOTS as INTC_RING_SLOTS, XCPU_RING_SLOTS as INTC_XCPU_RING_SLOTS,
 } from '../dev/intc-abi.mjs';
-import { pack } from '../util/bytes.mjs';
+import { pack, u32 } from '../util/bytes.mjs';
 import { norm, normOut, canonJson } from '../util/tracejson.mjs';
 
 export const FORMAT = 'om1-stage0-ref/2';
@@ -46,7 +46,6 @@ const HLE_WIN = [0x89A30000, 0x89A34000];
 const BASE_STUBS = new Set(['memset', 'memcpy']);
 const OSD_DEBUG = 0x8E000000;
 const ENGINE_FIELDS = [['starts', 0x18], ['cmds_executed', 0x1C], ['err_total', 0x08], ['exec_total', 0x2C], ['irq_line', 0x0C]];
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 
 // The per-HLE session: Stats always (g_digest is checked on every pass), the tracer when tracing, else the harness
 // digest alone, so that a run with tracing off (bench.mjs) still checks the harness's own writes: final is then

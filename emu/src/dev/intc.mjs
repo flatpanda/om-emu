@@ -10,6 +10,7 @@ import {
   GATE_OFF, GATE_PC, GATE_ANY, TEST_ONCE,
   ERR_UNKNOWN, ERR_LEVEL_VALUE, ERR_TEST_DRIVEN, ERR_DEBUG_CPU, ERR_DOORBELL,
 } from './intc-abi.mjs';
+import { hex8 } from '../util/hex.mjs';
 
 // the model's controller (src/fw/board.mjs; E143: 4 banks, 356 IRQs, the offsets named below)
 const B = BOARD.intc;
@@ -28,7 +29,6 @@ const PRESENTED = B.presented, IPI_SET = B.ipi_set, IPI_CLEAR = B.ipi_clear, KIC
 const W = (IRQS + 31) >>> 5;
 const ctz32 = (x) => 31 - Math.clz32(x & -x);
 const MUT_HIGHEST_LEVEL = 23, MUT_HIGHEST_IRQ = 27, MUT_IPI_NO_CLEAR = 31;
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // The debugger's interrupt trace (src/debug/): IT(0, irq, level, pc, insns) at every presentation the presented ring
 // records (a CPU read of bank 0's +0x700 register that names an IRQ), IT(1, level, pc, insns) at every acceptance
 // (cpu.mjs execInterrupt). insns is the full count; the rings keep its low word (presented) or both words (accepted).

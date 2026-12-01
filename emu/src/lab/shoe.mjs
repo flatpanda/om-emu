@@ -46,10 +46,10 @@ import { STUB } from './display.mjs';
 import * as K from './kernel.mjs';
 import * as N from './nav.mjs';
 import { pack, bytesHex } from '../util/bytes.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export class ShoeError extends FirmwareError {}
 
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 export const SHOE_E143 = {
   channel: 11, index: 6,     // PER_SIO's channel and the controller index its map gives it (map 0x6011be1c + 22, D)
   regs: 0x6011B614,          // the driver's register-address table, 136 bytes (34 words) an index

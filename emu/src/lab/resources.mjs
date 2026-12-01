@@ -5,7 +5,7 @@
 // files.
 import { ValueError, IndexError, UnicodeDecodeError } from './errors.mjs';
 import { show } from '../util/show.mjs';
-import { unpackFrom } from '../util/bytes.mjs';
+import { unpackFrom, u32 } from '../util/bytes.mjs';
 import { A, MODEL, ON_LAB_MODEL, IMAGE_BASE, fact, refuseUnmapped } from '../fw/model.mjs';
 import { imageView } from '../fw/image.mjs';
 import { INDEX_READ } from '../fw/facts.mjs';
@@ -71,7 +71,6 @@ export function lz4Block(src, size) {
 }
 
 const MAGIC = new TextEncoder().encode('olycompress');
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 
 // The block's index area: the firmware reads the block's 32-byte head and the index together, INDEX_READ bytes from
 // the block's load address (E143 0x501a8dc7: mov <load>,a0; mov 2048,d0; D; the same read on every body,

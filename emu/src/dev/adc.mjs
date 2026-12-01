@@ -24,8 +24,8 @@
 // Any other offset, width or value, a mode-0 (single sample) or channel >= 10 start, and a debugger access, are UNKNOWN.
 // Built by the machine on a board that gives adc (src/machine.mjs), passive until the firmware starts a conversion.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
+import { hex8 } from '../util/hex.mjs';
 
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // A-ADC-2 (I): one sample every 10 us of lab time; the firmware gives the converter's clock (its rate argument, the
 // divider) but no conversion time
 export const SAMPLE_NS = 10000;

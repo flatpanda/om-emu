@@ -4,12 +4,12 @@
 // and their mask (rd(off, size) / wr(off, value, mask)), so a register with write side effects (write-1-to-clear,
 // set / reset, data FIFOs) sees exactly the bytes the access carried. An offset a model does not implement throws
 // Unmodelled: the run stops there, naming the peripheral, rather than reading a guess.
+import { hexU32 as hex } from '../../../util/hex.mjs';
 
 export class Unmodelled extends Error {
   constructor(what) { super(`STM32L4: not modelled: ${what}`); this.name = 'Unmodelled'; this.what = what; }
 }
 
-export const hex = (v) => '0x' + (v >>> 0).toString(16);
 // a plain register's write: the written bytes replace the old ones under mask, within the register's writable bits
 export const merge = (old, v, mask, writable = 0xffffffff) => ((old & ~(mask & writable)) | (v & mask & writable)) >>> 0;
 

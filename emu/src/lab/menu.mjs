@@ -20,7 +20,7 @@ import { ValueError, RuntimeError, AssertionError } from './errors.mjs';
 import { packRegs, sectionsFact } from './sim.mjs';
 import { show } from '../util/show.mjs';
 import { pack, unpack, unpackFrom, bytesHex } from '../util/bytes.mjs';
-import { hex, hexDigits as fx } from '../util/hex.mjs';
+import { hex, hexDigits as fx, hex8 as h8, hex4 as h4 } from '../util/hex.mjs';
 import { Tally } from '../util/tally.mjs';
 import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, objectNameId } from '../fw/facts.mjs';
 import { bootLoads } from '../fw/sections.mjs';
@@ -201,13 +201,11 @@ export const RPC_ENTRIES = [[A(0x50AF8487), A(0x50AF848C)], [A(0x50AC7347), A(0x
 export const RPC_ORIGINS = [['finder-style', [A(0x5120CC98), A(0x5120CC9A)]], ['background-jpeg', [A(0x512504F1), A(0x512504F8)]]];
 export const RES_BITMAPS_CALLERS = [A(0x51251C22), A(0x51251C53)];   // the bitmaps record's loads (E143 record 37)
 
-const h8 = (v) => '0x' + fx(v >>> 0, 8);
 // S-SASIC (_sync_send): the slave ASIC's queue and the task that reads it, by their names in the object-name table
 // (E134: queue 221, task 145, entry 0x5003994a, which the boot starts at 0x500218aa and logs as "SASIC"; D,
 // docs/hle-gaps/4.8.md 4.8.29), and a task's dormant state (kernel.mjs TTS)
 export const SASIC_SLAVE_NAMES = ['SASIC_SLAVE', 'SYS_SASIC_SLAVE'];
 const TTS_DMT = 0x10;
-const h4 = (v) => '0x' + fx(v >>> 0, 4);
 const RT = IMAGE_BASE;
 const u16i = (img, a) => img[a - RT] | img[a - RT + 1] << 8;
 const u32i = (img, a) => { const o = a - RT; return (img[o] | img[o + 1] << 8 | img[o + 2] << 16 | img[o + 3] << 24) >>> 0; };

@@ -43,16 +43,16 @@ import { FACTS } from '../fw/ports.mjs';
 import { DataCache } from '../core/dcache.mjs';
 import { STRICT_ALLOW } from '../fw/strict-allow.mjs';
 import { PatchRanges } from './patchaudit.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
+import { u32 } from '../util/bytes.mjs';
 
 const sectionEndsFor = (model) => (model === 'E143' ? SECTIONS_E143 : FACTS[model]?.sections)?.ends ?? null;
 
 const CODE = 0x50000000;
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // the classes a finding names (its `class`)
 export const STRICT_CLASSES = ['misaligned', 'image-store', 'cave-store', 'init-read', 'unloaded-read'];
 export const STRICT_CACHE_CLASSES = ['cache-stale-read', 'cache-lost-write', 'cache-uncached-stale'];
 export const STRICT_SITES_MAX = 256;           // distinct new sites kept per class; more are counted (dropped)
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 
 // The mode from an option value ('on', 'cache', 'off', true, false, undefined) and the environment's OM_STRICT ('1',
 // 'on' or 'cache'): the option wins when given. strictCache: the mode with the data-cache model

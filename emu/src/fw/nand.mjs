@@ -21,6 +21,8 @@
 // Worker-safe: the container reader read(offset, length) -> Uint8Array is synchronous for nandSource (fs.readSync, the
 // tests) and may answer a Promise for nandSourceAsync (File.slice in the browser, provisioning).
 import { descramble, sum32 } from './olyfw.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
+import { u32 } from '../util/bytes.mjs';
 
 export const NAND_HEAD = 32;                          // a stored block's head before its body, its tail after
 export const NAND_WINDOW = [0x40000000, 0x50000000];  // the logical space served from the container's blocks
@@ -32,9 +34,6 @@ export const SOUND_INDEX = 1024, SOUND_ALIGN = 512, SOUND_FLAGS = 0x0103;
 export const SOUND_LOAD_E143 = 0x4E420000;
 
 export class NandError extends Error { get name() { return 'NandError'; } }
-
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 
 // The NAND areas of a walked container (src/fw/olyfw.mjs walk's blocks): [{load, size (head + body + tail), len (the
 // body's), off (the block's file offset), flags, ver}] in load order. Two areas that overlap are refused.

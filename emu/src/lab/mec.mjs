@@ -14,8 +14,8 @@
 // against the camera state read and write the port places; a body where they differ does not count.
 import { A, isUnmapped } from '../fw/model.mjs';
 import { runtime, FirmwareError } from './hle.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 export const MEC_COUNT_READ = A(0x5010F00F), MEC_COUNT_STEP = A(0x5010F8FE);
 export const STATE_READ = A(0x500417DA), STATE_WRITE = A(0x5004188B);
 // {kind, counter, read_site, step, read, write, frame} or {why}

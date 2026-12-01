@@ -5,9 +5,9 @@
 // change both, as caduceus-om3 raises section 6's end word (their report), so the values are read here from the image
 // in use at the places the fact pins, never from src/fw/ports.mjs; the image must still have the pinned forms there.
 import { headCopies, sectionEnds, cached, SECTION_ROW, FLASH_VIEW, BASE_PAGE_OFFSET } from './facts.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
+import { u32 } from '../util/bytes.mjs';
 
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // The byte S-STALERAM fills the unloaded ranges with (src/machine.mjs): the camera holds whatever RAM held there
 // before (caduceus-om3's camera probes summed the gaps to values that changed between power-ons, their report), so no
 // value is right; 0xA5 is neither the file's 0xFF padding nor zero

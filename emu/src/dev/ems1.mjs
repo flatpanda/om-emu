@@ -43,8 +43,8 @@
 // progress are UNKNOWN (a bus error, printed for a CPU access). Built by the machine on a board that gives ems1
 // (src/machine.mjs); passive until the firmware writes it.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
+import { hex8 } from '../util/hex.mjs';
 
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 export const EMS1_SIZE = 0xC000;
 export const STATE = 0x000, STATUS = 0x004, START = 0x008, ERR_ACK = 0x010, CONTROL1 = 0x014, TRIGGER = 0x018;
 export const CHANNELS = 5;

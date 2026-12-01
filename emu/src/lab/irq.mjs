@@ -4,7 +4,7 @@ import { A } from '../fw/model.mjs';
 import { RuntimeError } from './errors.mjs';
 import { BOARD, timerIrq } from '../fw/board.mjs';
 import { show } from '../util/show.mjs';
-import { pack as spack } from '../util/bytes.mjs';
+import { pack as spack, u32 } from '../util/bytes.mjs';
 import { hexDigits as fx } from '../util/hex.mjs';
 import {
   DEBUG_BASE, DOORBELL_BASE, DEBUG_MAGIC,
@@ -48,7 +48,6 @@ export {
   GATE_OFF, GATE_PC, GATE_ANY, TEST_OFF, TEST_LEVEL, TEST_ONCE, ERRORS,
 };
 
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 const pack = (...vs) => { const b = new Uint8Array(4 * vs.length); const d = new DataView(b.buffer); vs.forEach((v, i) => d.setUint32(4 * i, v >>> 0, true)); return b; };
 
 export function cpu_store(sim, address, value, stub = STORE_STUB) {

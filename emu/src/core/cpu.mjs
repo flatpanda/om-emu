@@ -3,6 +3,7 @@
 // memory accesses before it writes a register, so a fault leaves the registers as they were; a faulting
 // instruction counts in insns, a code-fetch fault does not.
 import { Fault, MmioFetch, FETCH, cb, ld8, ld16, ld32, st8, st16, st32 } from './mem.mjs';
+import { hex8 as hx } from '../util/hex.mjs';
 export { Fault };
 
 export const Z = 1, N = 2, C = 4, V = 8;
@@ -613,6 +614,5 @@ export function limitFault() {
   return new Fault(7, pc);
 }
 // The lines written on every CPU fault (the note, if any, then the trap line), each prefixed with the program name.
-const hx = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 export const trapLines = (f, pc) => [...(f.note ? [`om-emu: ${f.note}`] : []),
   `om-emu: MN10300 trap reason=${f.code} pc=${hx(pc)} address=${hx(f.addr)}`];

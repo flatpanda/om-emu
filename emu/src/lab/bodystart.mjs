@@ -10,9 +10,7 @@ import * as IRQ from './irq.mjs';
 import * as K from './kernel.mjs';
 import { SioBus } from './sio.mjs';
 import { show } from '../util/show.mjs';
-import { hexDigits as fx } from '../util/hex.mjs';
-
-const h8 = (v) => '0x' + fx(v >>> 0, 8);
+import { hex8 as h8 } from '../util/hex.mjs';
 
 // H-DPCINIT: the deferred calls' init (fact 'dpc.init', src/fw/facts.mjs deferredCalls), which the boot head runs
 // before the kernel and the lab does not, natively on a board with the deferred-call triggers (src/dev/dpc.mjs, board

@@ -31,6 +31,8 @@
 //             first); a replaced file's set is written anew
 // Each operation is all or nothing: the sectors it changes are kept here and written to the card only when it ends
 // without an error (a full card, a name refused, a broken chain); each reads the card afresh.
+import { u32, u16 } from '../util/bytes.mjs';
+
 export class CardFsError extends Error {}
 
 export const SECTOR = 512;
@@ -50,8 +52,6 @@ export function fatStamp(when) {
 // No constant here is written in eight hex digits: bin/port.mjs takes every such literal under src/ for an E143
 // address to port
 const U32_MAX = 2 ** 32 - 1;
-const u16 = (b, o) => b[o] | b[o + 1] << 8;
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 const u64 = (b, o) => u32(b, o) + u32(b, o + 4) * 0x100000000;
 const put16 = (b, o, v) => { b[o] = v & 255; b[o + 1] = v >> 8 & 255; };
 const put32 = (b, o, v) => { for (let i = 0; i < 4; i++) b[o + i] = (v >>> (8 * i)) & 255; };

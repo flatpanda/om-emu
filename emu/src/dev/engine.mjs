@@ -4,6 +4,8 @@
 import { BUS, K_MMIO, K_ROMD, addRegion, allocWindow, buf, ctx } from '../core/mem.mjs';
 import { IRQ_OSD_ENGINE } from './intc.mjs';
 import { BOARD } from '../fw/board.mjs';
+import { hex8Digits } from '../util/hex.mjs';
+import { u32 as le32 } from '../util/bytes.mjs';
 
 // the model's engine (src/fw/board.mjs; E144: base 0x9c100000, registers 0x00..0x50 only, the list base a byte
 // address, 16 guard slots: the first 8 at 0x040, the rest at 0x8000)
@@ -26,7 +28,6 @@ const D = { MAGIC: 0x000, VERSION: 0x004, ERR_TOTAL: 0x008, IRQ_LINE: 0x00C, STA
   KEY_MODE: 0x030, KEY_HITS: 0x034, GUARD: 0x040, GUARDS: BE.guards, GUARD_HI: 0x8000, ERR_RING: 0x100, ERR_SLOTS: 64, EXEC_LOG: 0x1000,
   EXEC_SLOTS: 256 };
 const FIFO_SOURCE = 0xF1F0, LIST_LIMIT = 0x10000, END_WORD = 0xff;
-const hex8 = (v) => (v >>> 0).toString(16).padStart(8, '0');
 
 export class Engine {
   constructor(machine, bus, intc) {
@@ -57,8 +58,8 @@ export class Engine {
     for (let i = 0; i < 8; i++) this.dset(slot + 4 * i, rec[i]);
     this.dset(D.ERR_TOTAL, total + 1);
     this.failures[NAMES[code]] = (this.failures[NAMES[code]] ?? 0) + 1;
-    let line = `om-emu: osd-engine ERROR ${NAMES[code]} pc 0x${hex8(pc)} arg 0x${hex8(arg)} value 0x${hex8(value)} words`;
-    for (let i = 0; i < n; i++) line += ' ' + hex8(words[i]);
+    let line = `om-emu: osd-engine ERROR ${NAMES[code]} pc 0x${hex8Digits(pc)} arg 0x${hex8Digits(arg)} value 0x${hex8Digits(value)} words`;
+    for (let i = 0; i < n; i++) line += ' ' + hex8Digits(words[i]);
     this.m.stderr(line);
   }
   recordExec(source, w, n, result) {
@@ -408,4 +409,3 @@ function knownOffset(off) {
   return BE.lut && off >= 0x88 && off < 0x100 && ((off - 0x88) & 0x1f) < 0x18;
 }
 function cpuReadable(off) { return off === 0x00 || off === 0x04 || off === 0x5C || off === 0x88 || off === 0xA8 || off === 0xC8 || off === 0xE8; }
-function le32(b, o) { return (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0; }

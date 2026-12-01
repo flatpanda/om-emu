@@ -26,8 +26,8 @@
 // status & enable is set, and only the ready pin's can be). Any other offset, width or alignment, a status bit outside
 // bits on a dedicated slot, and a debugger write are UNKNOWN (bus error, printed for a CPU access).
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
+import { hex8 } from '../util/hex.mjs';
 
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 export const PIN_WORDS = 12;            // +0 level, +4 configuration, +8 the handler registration's word
 export const LINK_INPUTS = ['ready'], LINK_OUTPUTS = ['request', 'reset'];
 

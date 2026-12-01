@@ -8,6 +8,7 @@ import { hexDigits as fx } from '../util/hex.mjs';
 import { A, refuseUnmapped, MODEL_INFO, IMAGE_BASE } from '../fw/model.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { PatchRanges } from './patchaudit.mjs';
+import { i32 as le32, i16 as le16s, cat } from '../util/bytes.mjs';
 
 export const CALLER = A(0xA2100000), RETURN = A(0xA2100100), ISR_CALLER = A(0xA2100200), ISR_SP = A(0xA2180000);
 export const DATA = A(0xA2201000), DATA_END = A(0xA2300000);
@@ -20,15 +21,7 @@ export const CORE_INDEX = 0x8050;
 const CALLS_AFTER_FRAME = 16;
 export { FirmwareError, REGS, SP, BASE };
 
-const le32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) | 0;
-const le16s = (b, o) => ((b[o] | b[o + 1] << 8) << 16) >> 16;
 const bytes = (...xs) => new Uint8Array(xs);
-function cat(...parts) {
-  const n = parts.reduce((s, p) => s + p.length, 0), out = new Uint8Array(n);
-  let o = 0;
-  for (const p of parts) { out.set(p, o); o += p.length; }
-  return out;
-}
 export const i32le = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setInt32(0, v, true); return b; };
 export const u32le = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, true); return b; };
 export { cat, bytes };

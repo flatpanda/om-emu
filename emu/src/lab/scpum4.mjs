@@ -48,7 +48,7 @@ import { Stm32l4 } from '../core/m4/periph/stm32l4.mjs';
 import { PORT_NAMES } from '../core/m4/periph/gpio.mjs';
 import { SRAM, SRAM_SIZE } from '../core/m4/boot.mjs';
 import { ScpuError, SCAN_PORTS, SCAN_IDLE, CONTEXT_BYTES, RX_BYTES, CHUNK } from './scpudev.mjs';
-import { bytesHex } from '../util/bytes.mjs';
+import { bytesHex, cat } from '../util/bytes.mjs';
 
 // A-SCPUM4-1: the answer windows, in seconds of the sub-CPU's own time: after an input of the MN's, and after its
 // power-on or the release of its reset
@@ -61,7 +61,6 @@ export const LINES = ['ready', 'message'];
 // how many instructions a run goes between looks at the link lines (a change stops it within that many)
 const LOOK_EVERY = 64;
 const hx = (v) => '0x' + (v >>> 0).toString(16).padStart(2, '0');
-const concat = (parts) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
 
 // A-SCPUM4-1's clock: lab time (ns) against the sub-CPU's (seconds), from the pair at which the link was made, and the
 // end of the answer windows opened so far
@@ -102,11 +101,11 @@ export class WireFrames {
     if (!t.length) return null;
     const [first] = t[0], len = first[0], cmd = first[1];
     let f;
-    if (cmd === CHUNK) f = { cmd: hx(first[6]), data: bytesHex(concat(t.slice(1).map(([tx]) => tx))), reply: null, long: true };
+    if (cmd === CHUNK) f = { cmd: hx(first[6]), data: bytesHex(cat(...t.slice(1).map(([tx]) => tx))), reply: null, long: true };
     else {
       const ctx = new Uint8Array(CONTEXT_BYTES);
       ctx.set(first.subarray(0, Math.min(first.length, RX_BYTES)));
-      const back = concat(t.slice(1).map(([, rx]) => rx));
+      const back = cat(...t.slice(1).map(([, rx]) => rx));
       f = { cmd: hx(cmd), data: bytesHex(ctx.slice(2, Math.max(2, Math.min(len, CONTEXT_BYTES)))), reply: back.length ? bytesHex(back.subarray(0, back[0])) : null };
     }
     this.frames.push(f);

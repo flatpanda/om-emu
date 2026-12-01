@@ -10,8 +10,7 @@
 // call). Any other value, width or offset, and a debugger write, are UNKNOWN. Built by the machine on a board that
 // gives dpc (src/machine.mjs).
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
-
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
+import { hex8 } from '../util/hex.mjs';
 
 export class DpcTriggers {
   // cfg: the board's dpc {triggers (the first word's address), irqs (one per word)}

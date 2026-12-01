@@ -14,8 +14,8 @@ import { ValueError, IndexError, lookup } from './errors.mjs';
 import { Unported } from '../core/mem.mjs';
 import { show } from '../util/show.mjs';
 import { decimalInt, intLiteral, decimalNumber } from '../util/parse.mjs';
-import { pack, bytesHex } from '../util/bytes.mjs';
-import { hexDigits as fx } from '../util/hex.mjs';
+import { pack, bytesHex, u16 } from '../util/bytes.mjs';
+import { hexDigits as fx, hex8 as h8, hex4 as h4 } from '../util/hex.mjs';
 import { Tally } from '../util/tally.mjs';
 import { dispsyncFacts, observeDispsync, releaseDispsync } from './dispsync.mjs';
 
@@ -43,8 +43,6 @@ export const MESSAGES = new Map([[8, 0x9004], [9, 0x9036], [10, 0x9005], [11, 0x
   [OPEN, 0x9624], [CLOSE, 0x9625]]);
 export const REDISPLAY = A(0x510BD84B), HELP_FLAG = 2421;
 
-const h4 = (v) => '0x' + fx(v >>> 0, 4);
-const h8 = (v) => '0x' + fx(v >>> 0, 8);
 // H-GUICONNECT (NavSession gui_connect): the TFT's lOutput in the connect message (the application's start's, X on
 // E118), and the span before the GUI task's take its gate is read in (E118's gate 0x39 bytes before the take
 // 0x50b93379, E120's 0x509140a9 before 0x509140e2, D)
@@ -77,7 +75,6 @@ function integer(t, x) {
 }
 const utf16 = new TextDecoder('utf-16le');
 const zstr = (b) => utf16.decode(b).split('\0')[0];
-const u16 = (b, o) => b[o] | b[o + 1] << 8;
 export const dial_counters = (slot) => MM.DIAL_COUNTERS + 16 * slot;
 
 export class NavError extends FirmwareError {}

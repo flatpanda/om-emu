@@ -30,8 +30,8 @@
 // and the feature maps the stage descriptors address (0x9xxxxxxx) are not read. Built by the machine on a board that
 // gives dml (src/machine.mjs); passive until the firmware writes it.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
+import { hex8 } from '../util/hex.mjs';
 
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 export const DML_SIZE = 0x2000;
 export const CTRL = 0x000, STATUS = 0x004, START = 0x010, OUT_ADDR = 0x1118, OUT_COUNT = 0x111c;
 export const S_DONE = 0x4000, CLASSES = 9, RECORD = 16;

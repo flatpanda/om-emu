@@ -36,9 +36,9 @@ import { R, MDR, insnLength } from '../core/cpu.mjs';
 import { dbgRead } from '../core/mem.mjs';
 import { cached } from '../fw/facts.mjs';
 import { bootLoads, stagedUnloadedRanges, StagedLoadSchedule } from '../fw/sections.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
+import { u32 } from '../util/bytes.mjs';
 
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 const s32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) | 0;
 const s16 = (b, o) => ((b[o] | b[o + 1] << 8) << 16) >> 16;
 const s8 = (x) => (x << 24) >> 24;

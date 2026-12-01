@@ -8,6 +8,7 @@
 import { A, IMAGE_BASE, refuseUnmapped } from '../fw/model.mjs';
 import { ValueError, KeyError, AssertionError } from './errors.mjs';
 import * as R from './resources.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export const RT = IMAGE_BASE, DIS = 0x50000000;
 export const TAB_COUNT = 8, TAB_IDS = A(0x61527174), TAB_TABLE = A(0x6152722C);
@@ -21,7 +22,6 @@ export const LUT_TABLE = A(0x6147F318);
 export const PANEL_SWITCH = A(0x613382DC), CREATOR_HASH = A(0x613372DC), MENU_PANEL = 329;
 export const PANEL329_CHILDREN = A(0x6036BB44), PANEL329_CHILD_COUNT = 150, VAR226_SIZE = 2428, IMAGE_TABLE_SLOT = A(0x60370AF8);
 
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i);
 const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 

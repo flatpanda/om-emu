@@ -3,7 +3,8 @@
 // reference raster and the bitmap decoder live with the checks (refs/osdfmt.mjs).
 import { A, IMAGE_BASE } from '../fw/model.mjs';
 import { ValueError } from './errors.mjs';
-import { pack } from '../util/bytes.mjs';
+import { pack, u32 } from '../util/bytes.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export const M32 = 0xFFFFFFFF;
 // the engine model's error names (src/dev/engine.mjs), indexed by its error code; src/lab/osd.mjs re-exports them
@@ -53,7 +54,6 @@ export function bitmap_header(data) {
 }
 
 export const GUI_PALETTE_TABLE = A(0x603708EC);
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 const PAL_CACHE = new WeakMap();
 // The colours 0xAARRGGBB of GUI palette pid; ValueError for an entry that is not a palette.
 // Results (and refusals) are cached per image: the lookups are pure reads of the image.
@@ -68,7 +68,6 @@ export function gui_palette(image, pid) {
   if (r.err !== undefined) throw new ValueError(r.err);
   return r.ok;
 }
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 function guiPalette(image, pid) {
   const table = GUI_PALETTE_TABLE - IMAGE_BASE + 4 * pid;
   if (pid < 0 || table + 4 > image.length) throw new ValueError(`GUI palette ${pid}: outside the palette table`);

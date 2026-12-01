@@ -43,9 +43,9 @@
 import { walk, walkBytes, decodeBlock, TYPES, isHead } from './olyfw.mjs';
 import { patchLayout } from './patch.mjs';
 import { MODELS } from './models.mjs';
+import { hexDigits as hex } from '../util/hex.mjs';
 
 const MAIN_FLAGS = 0x0100, RES_FLAGS = 0x0101;
-const hex = (v, n) => v.toString(16).padStart(n, '0');
 const list = (codes) => codes.map((c) => `${c}'s`).join(codes.length > 2 ? ', ' : ' and ').replace(/, ([^,]*)$/, ' and $1');
 
 // The body whose stock main code block has this sha256, or null

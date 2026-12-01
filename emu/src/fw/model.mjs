@@ -6,6 +6,7 @@
 import { MODELS } from './models.mjs';
 import { PORTS, FACTS, KNOBS } from './ports.mjs';
 import { valueAt } from './facts-const.mjs';
+import { hex8 } from '../util/hex.mjs';
 
 const envModel = globalThis.OM_EMU_MODEL ?? Reflect.get(globalThis, 'process')?.env?.OM_EMU_MODEL
   ?? (typeof location !== 'undefined' ? new URLSearchParams(location.search).get('model') : null);
@@ -44,9 +45,9 @@ export function fact(path, e143) {
 // (the sentinel keeps the low 24 bits only: the E143 address is the unplaced entry of PORTS with them)
 export function refuseUnmapped(address, what) {
   if (!isUnmapped(address)) return;
-  const low = address & 0xFFFFFF, hex = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
+  const low = address & 0xFFFFFF;
   const e143 = Object.keys(PORT ?? {}).map(Number).filter((k) => PORT[k] === null && (k & 0xFFFFFF) === low);
-  throw new Error(`${what}: the E143 address ${e143.map(hex).join(' or ') || hex(low)} has no place in ${MODEL}'s build (emu/out/port/${MODEL}/port.json)`);
+  throw new Error(`${what}: the E143 address ${e143.map(hex8).join(' or ') || hex8(low)} has no place in ${MODEL}'s build (emu/out/port/${MODEL}/port.json)`);
 }
 // A MODELS knob (src/fw/knobs.mjs: one that holds firmware addresses): the model's own value (src/fw/models.mjs), or
 // the one bin/port.mjs carried from its reference (src/fw/ports.mjs KNOBS, MODELS port_via and carry), or `dflt` when

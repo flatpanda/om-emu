@@ -43,10 +43,10 @@ import { resTables } from '../fw/facts.mjs';
 import { withBody, NandError } from '../fw/nand.mjs';
 import { loadAddress } from './resources.mjs';
 import { runtime, where, FirmwareError } from './hle.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export class ResNandError extends FirmwareError {}
 
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // E143's table pointers the loader sets (D, 0x501a8cd2..0x501a8de3): [buffer, table] per type, and the twelve
 // sub-tables. The lab reads each body's from its loader (src/fw/facts.mjs resTables: E146's and E147's have eleven
 // sub-indexes, E146's resource table at 0xa32db30c and its sub-tables at 0xa32db1f0, E147's all elsewhere; D); these

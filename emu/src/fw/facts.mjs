@@ -24,11 +24,11 @@ import {
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
   API_SEND_RETURN_E143, API_TARGETS_E143, PC_PD_NAME, PLAY_TASK_NAMES, PLAY_DECODE_E143, PLAY_ISSUE_E143,
 } from './facts-const.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
+import { u32 } from '../util/bytes.mjs';
 export * from './facts-const.mjs';
 
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 const s32 = (b, o) => u32(b, o) | 0;
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // The call at offset o of img, in its four forms (call d16 / d32, calls d16 / d32): {len, to}, to the callee's offset
 // (o + the displacement), or null. The rules here, src/fw/place.mjs and src/fw/knobs.mjs decode calls with it;
 // src/fw/xmap.mjs transferTarget decodes the same forms and the jumps for the map, a copy of its own because its bytes

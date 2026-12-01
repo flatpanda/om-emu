@@ -33,6 +33,7 @@ import { PORTS, FACTS } from '../fw/ports.mjs';
 import { SECTIONS_E143, BOOT_E143 } from '../fw/facts.mjs';
 import { bootLoads } from '../fw/sections.mjs';
 import { SecReadyAudit, secLayout, secOrder, secReadyLine, secReadyReport } from './secready.mjs';
+import { hex8 } from '../util/hex.mjs';
 
 // The build's section loader (fact 'sections', src/fw/facts.mjs sectionLoader), or null where its rule reads none
 export const sectionsFact = () => fact('sections', SECTIONS_E143) ?? null;
@@ -62,7 +63,6 @@ export function secReadyWatch(env) {
 export class PatchHooked extends FirmwareError {}
 
 const CODE = 0x50000000;
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 // The changed ranges of one overlay over an image (the run-time image whose offset 0 is the main block's byte 0, base
 // its run-time address)

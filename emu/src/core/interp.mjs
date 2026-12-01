@@ -21,6 +21,7 @@
 // fetched from the lab stub's MMIO is a one-shot TB, looked at before it runs (when a request is pending) and after;
 // and a pc whose fetch faults never has a TB, so an arrival there passes the main loop, which looks before the fetch.
 import { Fault, TbUndecidable, CODEPG, TOTAL, IO, CST, MmioFetch, FETCH, codePhys, cb, setSmcHook, ld8, ld16, ld32, st8, st16, st32, WHIT } from './mem.mjs';
+import { hex8Digits as hex } from '../util/hex.mjs';
 import { R, S, D0, A0, SP, PC, PSW, LIR, LAR, FAULT, UNDEF, HAZ, Z, N, C, V, CC_USES, ccEval, cv, s8, s16, insnLength,
   step, CV, FG } from './cpu.mjs';
 
@@ -222,7 +223,6 @@ function inlineAt(pc) {
   }
   return ckind[i] !== K.FB && ckind[i] !== K.FBM;
 }
-const hex = (v) => (v >>> 0).toString(16).padStart(8, '0');
 const CHUNK = 8;                                   // 256-byte physical chunks
 // Per-256-byte physical chunk version numbers for O(1) precise SMC invalidation: 0 means no code has been decoded in
 // that chunk (except chunk 0, which is kept >= 1 so empty slots with cch0=0, cver0=0 never match even for pc -1).

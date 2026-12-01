@@ -59,10 +59,10 @@
 // Worker-safe: no node API; the hash comes in as an argument.
 import { base64Bytes, hexBytes } from '../util/bytes.mjs';
 import { walkBytes, decodeBlock } from './olyfw.mjs';
+import { hex8, hex4 } from '../util/hex.mjs';
 
 export class PatchRefused extends Error { get name() { return 'PatchRefused'; } }
 
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const BLK = /blk([0-9a-f]{8})/i;
 
 // The blocks a patch may target on a model (src/fw/models.mjs entry): key, file name, container offset and the length
@@ -196,7 +196,6 @@ function readEdits(doc, source) {
     return { source, n, unit: 'edit', label: hex8(addr), block, offset: null, addr, old, new: nw, why: e.why ?? null };
   });
 }
-const hex4 = (v) => '0x' + v.toString(16).padStart(4, '0');
 
 const MOD_KEYS = ['id', 'title', 'description', 'camera', 'requires', 'stock_sha256', 'edits', 'generator', 'options'];
 

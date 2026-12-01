@@ -29,6 +29,7 @@
 // written.
 import { FirmwareError, runtime, where } from './hle.mjs';
 import { ValueError } from './errors.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export class AccError extends FirmwareError {}
 
@@ -37,7 +38,6 @@ export class AccError extends FirmwareError {}
 // orientation, which is then not modelled. With PER_ROTATE (the default where the body has it) any attitude: roll all the way round the lens
 // axis, pitch up to the lens pointing straight up or down
 export const TILT_MAX_DEG = 45, ROLL_MAX_DEG = 180, PITCH_MAX_DEG = 90;
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const s16 = (v) => (v << 16) >> 16;
 
 // The body's reading of a camera turned by roll and pitch (degrees) with 1 g = g, in the remap's output axes

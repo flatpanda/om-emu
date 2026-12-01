@@ -32,8 +32,8 @@
 // engine runs are UNKNOWN (a bus error, printed for a CPU access). The YC frames the parameters address are not read.
 // Built by the machine on a board that gives pdt (src/machine.mjs); passive until the firmware writes it.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
+import { hex8 } from '../util/hex.mjs';
 
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 export const PDT_SIZE = 0x4000;
 export const RESET = 0x000, HOLD = 0x004, FLUSH = 0x010;
 const LLF = [[0x108, 0x11c], [0x148, 0x15c], [0x16c, 0x16c]];

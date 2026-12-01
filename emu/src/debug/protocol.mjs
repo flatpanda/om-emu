@@ -62,7 +62,8 @@
 //   an exec trace's jsonl record carries pc, op, sp, d0-d3, a0-a3, mdr, psw and insns (its QEMU line the first seven)
 import { A } from '../fw/model.mjs';
 import { Debugger } from './debugger.mjs';
-import { regsHex, hex8 } from './regs.mjs';
+import { regsHex } from './regs.mjs';
+import { hex8 } from '../util/hex.mjs';
 import { execLine, mmioLine, mmioPcLine, irqLine, jsonLine } from './trace.mjs';
 
 const WATCH_LOG_LIMIT = 100000;                  // watchLog's entries per response by default (about 13 MB of JSON)

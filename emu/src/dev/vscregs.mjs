@@ -7,14 +7,13 @@
 // with the committed header).
 import { A, IMAGE_BASE } from '../fw/model.mjs';
 import { BOARD } from '../fw/board.mjs';
+import { u32 } from '../util/bytes.mjs';
 
 // the tables' run-time addresses (body offset + IMAGE_BASE: 0x331da0 and 0x332d60 at E143), so a ported model's
 // copy of this module names its own (bin/port.mjs); the entry counts are the board's (a VSC without an output block
 // has no second table)
 const [NCHAN, NOUT] = BOARD.vsc.names ?? [0, 0];
 export const TABLES = { chan: [A(0x60352DC0) - IMAGE_BASE, NCHAN], out: NOUT ? [A(0x60353D80) - IMAGE_BASE, NOUT] : null };
-
-const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 
 // [[register offset, name], ...] in table order; exactly `expected` entries with strictly increasing offsets.
 export function readTable(image, offset, expected) {

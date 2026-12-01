@@ -55,7 +55,8 @@
 // refused before the call (BadRequest, the range named), so the session goes on; a callee that reaches one answers UnloadedCode, its detail
 // with restored false: every later run or write of the session fails (HostStopped).
 import { BadRequest, num, addr, word, count, list, dict } from './protocol.mjs';
-import { regsHex, hex8, REGS } from './regs.mjs';
+import { regsHex, REGS } from './regs.mjs';
+import { hex8 } from '../util/hex.mjs';
 import { IMAGE_BASE, IMAGE_END } from '../fw/model.mjs';
 import { CALLER, RETURN, ISR_SP, SP as SP_TOP, DATA, DATA_END, BASE, runtime, disasm, BUILTIN_STUBS } from '../lab/hle.mjs';
 import { LabError } from '../lab/errors.mjs';

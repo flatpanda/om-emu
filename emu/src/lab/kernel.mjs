@@ -9,6 +9,7 @@ import { SP, packRegs } from './sim.mjs';
 import { ValueError, AssertionError } from './errors.mjs';
 import { show } from '../util/show.mjs';
 import { hex, hexDigits as fx } from '../util/hex.mjs';
+import { u16 } from '../util/bytes.mjs';
 
 export const KCB_TABLE = BOARD.sram + 4;                // the kcb pointer per CPU (on-chip SRAM, src/fw/board.mjs)
 // one per CPU, as many as the kernel has (src/fw/facts.mjs kernelCpus, its entry's stubs; E143 4, D): E144 and the
@@ -35,7 +36,6 @@ class Idle extends Error {}           // _Idle: control flow out of kernel init
 class LabHome extends Error {}        // _LabHome: the lab task reached LAB_HOME
 export const s32 = (v) => v | 0;
 export function disasm_of(address) { return address >= IMAGE_BASE && address < IMAGE_END ? disasm(address) : address; }
-const u16 = (b, o) => b[o] | b[o + 1] << 8;
 const tts = (s) => TTS[s] ?? hex(s);
 
 export class NativeKernel {

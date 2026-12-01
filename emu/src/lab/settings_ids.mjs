@@ -3,10 +3,10 @@
 import { A, IMAGE_BASE } from '../fw/model.mjs';
 import { disasm } from './hle.mjs';
 import { ValueError } from './errors.mjs';
+import { hex8Digits as h8 } from '../util/hex.mjs';
 
 const RT = IMAGE_BASE, DESCRIPTORS = A(0x60615DE4), N_DESCRIPTORS = 1607, CUSTOM = A(0x605C4680), N_CUSTOM = 262;
 const KEY_SELECTORS = new Map([[A(0x603E68BB), 64], [A(0x603E68D9), 141]]);
-const h8 = (v) => (v >>> 0).toString(16).padStart(8, '0');
 
 export class SettingsIds {
   constructor(image) {

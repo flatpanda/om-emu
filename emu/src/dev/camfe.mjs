@@ -65,8 +65,8 @@
 // A start while a run is in progress, or with a count of 0 or above 120, is UNKNOWN.
 // Built on demand by the probe (src/lab/take.mjs H-CAMINIT2), not by the machine.
 import { BUS, K_MMIO, addRegion, findRegion, ctx } from '../core/mem.mjs';
+import { hex8 } from '../util/hex.mjs';
 
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // [64 KiB block base, [[offset, value...]...]]: the second init's writes (X, 2026-11-10)
 export const PROGRAM = [
   [0x98280000, [[0x198, 0x1]]],

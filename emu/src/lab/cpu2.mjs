@@ -36,10 +36,10 @@ import { A } from '../fw/model.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
-import { hexDigits as fx } from '../util/hex.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
+import { i32, i16 } from '../util/bytes.mjs';
 
 export const CPU2_QUANTUM = 2000;
-const h8 = (v) => '0x' + fx(v >>> 0, 8);
 const D = (v) => runtime(A(v));                  // a code address in the disassembly notation, at run time
 
 export const CPU2_ENTRY = A(0x50008F01), RELEASE = A(0xA3258360);
@@ -129,9 +129,8 @@ export class Cpu2 {
   call_frame(api) {
     const R = api.R, mdr = R[11] >>> 0, here = R[9] >>> 0;
     const b = api.read(mdr - 7, 7), s = b.subarray(2);
-    const le32 = (x, o) => (x[o] | x[o + 1] << 8 | x[o + 2] << 16 | x[o + 3] << 24) | 0, le16 = (x, o) => ((x[o] | x[o + 1] << 8) << 16) >> 16;
-    if (b[0] === 0xDD && ((mdr - 7 + le32(b, 1)) >>> 0) === here) return [b[5], b[6]];
-    if (s[0] === 0xCD && ((mdr - 5 + le16(s, 1)) >>> 0) === here) return [s[3], s[4]];
+    if (b[0] === 0xDD && ((mdr - 7 + i32(b, 1)) >>> 0) === here) return [b[5], b[6]];
+    if (s[0] === 0xCD && ((mdr - 5 + i16(s, 1)) >>> 0) === here) return [s[3], s[4]];
     throw new FirmwareError(`cpu2: the stop at ${h8(disasm(here))} was not reached by CALL (mdr ${h8(mdr)})`);
   }
   // finish the function core 2 stopped at as if it called fn (a run-time address, reached by `calls`, with the

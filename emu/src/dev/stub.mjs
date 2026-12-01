@@ -7,10 +7,10 @@
 // and see only allowed ranges; debugger writes are refused. Ring entry: {pc, addr, value, info = size | write << 4 |
 // denied << 5 | preset << 6 | unwritten << 7}.
 import { BUS, K_ROMD, addRegion, allocWindow, buf, ctx, setStub } from '../core/mem.mjs';
+import { hex8 } from '../util/hex.mjs';
 
 export const STUB_DEBUG_BASE = 0x89900000, STUB_DEBUG_SIZE = 0x100000;
 const ALLOW = 0x100, NALLOW = 32, PRESET = 0x400, NPRESET = 128, RING = 0x10000, CAP = (STUB_DEBUG_SIZE - RING) / 16;
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 export class Stub {
   constructor(machine) {

@@ -5,6 +5,7 @@
 // carries that order; play.mjs keeps its own lab-side rows (without the page fields) and test_web.mjs checks that the
 // two agree on every shared field.
 // Worker-safe.
+import { hex4 } from '../util/hex.mjs';
 
 // CONTROLS: one row per control, keys in the API's order (uiin and gui as lists).
 export const CONTROL_ROWS = [
@@ -280,7 +281,6 @@ export const STAND_INS = {
   "S-CPU2": "(M10B; retired by default on E143 under --cpu2 auto, opt-in via --cpu2 stand-in) CPU 2 is not in the lab: when the GUI's post to CPU 2 (0x50aa9d4e) returns with exactly bank-2 bit 8 pending and one new ring [2][0] entry {0x60acb193, 0}, the stand-in acks the bit, drains the entry, does task 0x200e's command 3 (copy 28 bytes 0x62ee9408 -> 0xa33da484, (0xa33da778) -> 0xa33da49c) and posts CPU 2's reply as 0x50035afd(0, 0x60acbfb7, 0) would (ring [0][2], bank-0 bit 0x20); CPU 0 then takes IRQ 324 natively and the reply wakes the GUI. Anything else is an error, among it the swap path 0x50aaad0e taken when (0x62ee93e8) != 0. Task 0x200e is the audio sequencer (aud_seq strings, D) and the snapshot words are its level (peak) data (0x50aaab36..c8 keeps the maxima and increments 0x62ee93e8): lab RAM CPU 2 never wrote, so they read 0; on the camera the swap path is the usual one. Lifted by default on E143 (--cpu2 auto / native): the post goes to CPU 2 (bank 2's IRQ 324), whose AUD_LEVEL_MONITOR answers it natively (docs/hle-gaps/4.6.md 4.6.1)",
 };
 
-const hex4 = (v) => '0x' + v.toString(16).padStart(4, '0');
 // /api/controls: each row with uiin as an object and the EV names and GUI message names the
 // image's tables give (tables: play.mjs Tables of the image); live: {id: fields} that replace a row's (the position
 // switches and the keys only some bodies have, as the model's UI_IN tables wire them, playapi.mjs liveRows)

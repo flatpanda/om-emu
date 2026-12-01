@@ -11,6 +11,7 @@
 // code fetch from a live-view range (Unported). At every remap the machine drops the decode-cache slots of window pcs
 // (onRemap) and the next TB start is a main-loop visit that looks at a pending interrupt (S.exitReq, interp.mjs).
 import { Unported, BUS, K_MMIO, K_RAM, addRegion, remapPages, ioMark, U8, DRAM_OFF, DRAM_SIZE, invalidateRange, markDirty, ctx } from '../core/mem.mjs';
+import { hex8Digits } from '../util/hex.mjs';
 
 export const BUS_DRAM = 0xA0000000;
 const LV = [[0x95F6C000, 0xA0000000], [0xEE087000, 0xF533A000]];
@@ -18,7 +19,6 @@ const LV = [[0x95F6C000, 0xA0000000], [0xEE087000, 0xF533A000]];
 const WINREG = 0x98100000, WINREG_OFF = 0x58, WINREG_RESET = 0x17161514, WINDOW = 0xB8000000, WINDOW_SIZE = 0x08000000;
 const SEGMENT = 2 ** 27, PAGE = 0x10000;
 const WIN_BUF = new Uint8Array(4);
-const hex8 = (v) => (v >>> 0).toString(16).padStart(8, '0');
 export class Bus {
   constructor(machine = null) {
     this.m = machine;
@@ -40,7 +40,7 @@ export class Bus {
   }
   // the window register's read and write
   unknown(kind, off, size, value, dbg, why = '') {
-    if (!dbg && this.m) this.m.stderr(`om-emu: buswin UNKNOWN ${kind} 0x${hex8(WINREG + off)} size ${size} value 0x${hex8(value)} pc 0x${hex8(ctx.pc())}${why}`);
+    if (!dbg && this.m) this.m.stderr(`om-emu: buswin UNKNOWN ${kind} 0x${hex8Digits(WINREG + off)} size ${size} value 0x${hex8Digits(value)} pc 0x${hex8Digits(ctx.pc())}${why}`);
     throw BUS;
   }
   winregRead(off, size, dbg) {
@@ -115,7 +115,7 @@ export class Bus {
   // a code fetch through the window outside bus DRAM: a live-view range, not modelled here
   windowFetch(a) {
     const b = this.busOf(a);
-    if (b < 2 ** 32 && this.span(b, 1)) throw new Unported(`bus window: code fetch onto a live-view range (CPU 0x${hex8(a)}, bus 0x${hex8(b)})`);
+    if (b < 2 ** 32 && this.span(b, 1)) throw new Unported(`bus window: code fetch onto a live-view range (CPU 0x${hex8Digits(a)}, bus 0x${hex8Digits(b)})`);
     return -1;
   }
   // addr .. addr + len - 1 inside one backed range

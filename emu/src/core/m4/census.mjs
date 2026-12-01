@@ -12,9 +12,7 @@
 // rest of the code range (the gaps the descent leaves, decoded as if code) is reported apart: what the descent may
 // have missed, with data decoded as code in it. Pure: the image comes in as bytes.
 import { decode, thumbLength, ALU_CMP } from './decode.mjs';
-
-const u16 = (img, o) => img[o] | (img[o + 1] << 8);
-const u32 = (img, o) => (img[o] | (img[o + 1] << 8) | (img[o + 2] << 16) | (img[o + 3] << 24)) >>> 0;
+import { u16, u32 } from '../../util/bytes.mjs';
 
 // the instruction at address a: { d, a, hw1, hw2 } or null outside the image
 function at(img, base, a) {

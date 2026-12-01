@@ -94,6 +94,7 @@ import { A, MODEL, MODEL_INFO, fact } from '../fw/model.mjs';
 import { RecFile, REC_NATIVE } from './rec.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { STORAGE_E143, STORAGE_LIB, CARD_DETECT_E143, CARD_SLOTS_E143, RECORDER_E143, MEDIA_LIB } from '../fw/facts-const.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export class StorageError extends FirmwareError {}
 // The card slots of a body with the second slot's facts (docs/hle-gaps/4.8.md 4.8.12, D): slot n is drive n, the SD host's
@@ -138,7 +139,6 @@ function mediaFacts() {
 }
 export const STORAGE = storageFacts();
 
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const OLYQEWR = [...RTOS].find(([, n]) => n === 'OlyQeWr')[0];
 const ALLOW = 0x100, NALLOW = 32, PRESET = 0x400, NPRESET = 128;   // the lab stub's tables (src/dev/stub.mjs)
 const WAI = 4, REQUEST_SLICE_MS = 5, REQUEST_LIMIT_MS = 10000, FOREVER = -1 >>> 0;

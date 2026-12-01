@@ -38,11 +38,10 @@ import { OLYQEWR } from './display.mjs';
 import * as K from './kernel.mjs';
 import * as N from './nav.mjs';
 import { LensMcu, LENS_1240, frameName } from './lensmcu.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
+import { pack32 } from '../util/bytes.mjs';
 
 export class NativeLensError extends FirmwareError {}
-
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
-const pack32 = (...w) => { const b = new Uint8Array(4 * w.length); const dv = new DataView(b.buffer); w.forEach((v, i) => dv.setUint32(4 * i, v >>> 0, true)); return b; };
 
 // the lab time the bring-up gives the lens's start, at most, and the step it runs it in
 export const LENS_START_MS = 1000, LENS_STEP_MS = 10;

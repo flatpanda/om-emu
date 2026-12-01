@@ -55,10 +55,10 @@ import { dhtTables } from './jpeg.mjs';
 import { A, fact, ON_LAB_MODEL, MODEL } from '../fw/model.mjs';
 import { PLAY_TASKS_E143, PLAY_DECODE_E143, valueAt } from '../fw/facts-const.mjs';
 import { FACTS } from '../fw/ports.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export class PlayModError extends FirmwareError {}
 
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // E143's play module (D):
 //   tasks   USTART5's starts in order: [the id word, the name its log gives] (0x501e9f10..0x501e9fab; src/fw/facts.mjs
 //           PLAY_TASKS_E143, playTasks)

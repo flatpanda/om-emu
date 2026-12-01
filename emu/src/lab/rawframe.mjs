@@ -40,6 +40,8 @@
 // reader can tell rows, columns and the colour sites apart; it is no scene and no white balance)
 import { A, isUnmapped } from '../fw/model.mjs';
 import { runtime, FirmwareError } from './hle.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
+import { u16 } from '../util/bytes.mjs';
 
 // a Bayer buffer or MM block the fill cannot use, found on the body at run time
 export class RawFrameError extends FirmwareError {}
@@ -77,9 +79,7 @@ function poolCount(b) {
   return base > c && block > base ? b[c + 1] | b[c + 2] << 8 : null;
 }
 
-const h8 = (v) => `0x${(v >>> 0).toString(16).padStart(8, '0')}`;
 const matches = (b, form) => form.every((v, i) => v === null || b[i] === v);
-const u16 = (b, o) => b[o] | b[o + 1] << 8;
 
 // The Bayer buffer's geometry by the firmware's own reader on this body, or {skip: reason} where its bytes differ or
 // MM's block is not the lab's memory ({skip, again: true} where MM's bank 0 has no pool yet)

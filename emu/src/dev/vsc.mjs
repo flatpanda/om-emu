@@ -14,6 +14,7 @@ import { vscTables } from './vscregs.mjs';
 import { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, STORE_BASE, chanDbg, udiv } from './vscdefs.mjs';
 import { compose, histMeasure } from './vsccompose.mjs';
 import { compose2 } from './vsccompose2.mjs';
+import { hex8, hexU32 as hex } from '../util/hex.mjs';
 
 export { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, STORE_BASE, chanDbg, udiv };
 
@@ -71,8 +72,6 @@ const HIST_IDLE = 0, HIST_ARMED = 1, HIST_RUNNING = 2;
 const BINS_NONE = 0, BINS_NO_SOURCE = 1, BINS_UNKNOWN = 2, BINS_MEASURED = 3;
 // the read's discard condition (A-VSCHIST-2): the written bank's DMAEN bit 5 (IMG1) clear and HIST2[17:16] 0
 const histDiscards = (w) => !(w[DMAEN / 4] & 0x20) && ((w[HIST2 / 4] >>> 16) & 3) === 0;
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
-const hex = (v) => '0x' + (v >>> 0).toString(16);
 const liveRegister = (off) => off === R.INTEN1 || off === R.INTST1 || off === R.MONI3 || off === R.INTEN2 || off === R.INTST2;
 
 export class Vsc {

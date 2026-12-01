@@ -44,6 +44,7 @@ import { FirmwareError } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { LV_SCALED } from './display.mjs';
 import * as SC from './scene.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export class SubjectError extends FirmwareError {}
 
@@ -53,7 +54,6 @@ export const KINDS = { 1: 'motorsports', 2: 'airplanes', 3: 'trains', 4: 'birds'
 // EVF's 800-wide plane shown at 1600 x 1200)
 export const PLANE_SCALE = { tft: 1, evf: 2 };
 const STATE_SHOOTING = 0x0108, FRAME_MODE_FACE = 1;   // the GUI's shooting screen (camapp.mjs S-EXPOSE's); TAKE's bit
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 // The transform DISP_FRAME applies to a frame record (0x500259bd) as {num, den, off, clip} per axis, from its 24 bytes
 export function transformOf(bytes) {

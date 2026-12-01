@@ -6,9 +6,9 @@
 // storage of any aligned offset, and the clock, the event word and the ports as the CPU reads them.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { BOARD } from '../fw/board.mjs';
+import { hex8 } from '../util/hex.mjs';
 
 export const SCPU_BASE = 0x98E00000;
-const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // the model's offsets (src/fw/board.mjs: E143's above; a later SCPU compacts its map, e.g. E144 command 0xa4, clock 0x98/0x9c)
 const { command: COMMAND, clock: [CLK0, CLK1], ticks: TICKS } = BOARD.scpu, RANGES = BOARD.scpu.storage;
 const EV = BOARD.scpu.events ?? null;

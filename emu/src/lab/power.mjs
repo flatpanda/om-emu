@@ -59,6 +59,7 @@ import { STEP_HOOKS, STORM, WAIT_HOOKS_PER_MS, WAIT_STORM_PER_MS } from './nav.m
 import { STORAGE } from './storage.mjs';
 import { FLASH_SAVE } from './menu.mjs';
 import { EXPECTED_ERRLOG } from './display.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export class PowerError extends FirmwareError {}
 class SequenceEnd extends Error {}    // control flow: the firmware reached the power-off's last write
@@ -85,7 +86,6 @@ export const POWER_OFF_MS = 10000;
 const POLL_STEPS = 64, POLL_LIMIT = 1000;
 // the SCPU window's request word (src/fw/board.mjs scpu.storage), which the power-off's last write sets to 127
 const REQUEST_WORD = 0x9c;
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 // S-IOEXP: the IO expanders' requests, from the bring-up on
 export class IoExpanders {

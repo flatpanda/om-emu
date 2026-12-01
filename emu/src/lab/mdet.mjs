@@ -105,11 +105,11 @@ import { TASK_STACKS, TASK_CALLERS, EXPECTED_ERRLOG } from './display.mjs';
 import { packRegs } from './sim.mjs';
 import { pack } from '../util/bytes.mjs';
 import { KINDS } from './subject.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export class MdetError extends FirmwareError {}
 class TurnDone extends Error {}
 
-const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const rtosAt = (name) => [...RTOS].find(([, n]) => n === name)[0];
 const OLY = { set: rtosAt('OlyEvSt'), iset: rtosAt('iOlyEvSt'), wait: rtosAt('OlyEvWt'), clear: rtosAt('OlyEvCl'),
   qrd: rtosAt('OlyQeRd'), qwr: rtosAt('OlyQeWr') };

@@ -14,36 +14,76 @@
 // clears the bits it names only where their level no longer holds; the IRQ is high while status & enable is not 0.
 // The key init arms the type of the level the pin is not at (its table's entry for the read level gives the type
 // through 0x60224904, D), so an armed pin's IRQ rises at its next change. On a group slot the words also hold the
-// group's other pins' bits, as storage (I: those pins are not modelled; nothing sets them). Any other offset, width or
-// alignment, a status or enable bit outside the pin's two on a dedicated slot, and a debugger write are UNKNOWN (bus
-// error, printed for a CPU access).
+// group's other pins' bits: a modelled pin's are its own, the unmodelled pins' are storage (I: nothing sets them).
+// Modelled pins of one group share its words and IRQ (one region each, the IRQ high while any pin's status & enable
+// bit is set; no E143 pin shares a group with another: 49, 108 and 164 are each the only modelled pin of theirs).
+// Any other offset, width or alignment, a status or enable bit outside the pin's two on a dedicated slot, and a
+// debugger write are UNKNOWN (bus error, printed for a CPU access).
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 
 const hex8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 export const PIN_WORDS = 12;            // +0 level, +4 configuration, +8 the handler registration's word
 
 export class GioKeyPins {
-  // cfg: the board's gio_keys {pins: [{pin, word, status, enable, bits: [type 0, type 1], irq, shared}]}
+  // cfg: the board's gio_keys {pins: [{pin, word, status, enable, bits: [type 0, type 1], irq, shared}]}. Pins whose
+  // records name the same status word are one group: one status and one enable word, one IRQ, each pin's bits its own
+  // in them (the group handler 0x500525ee's slots, D). A group's pins must agree on its enable word and IRQ and be
+  // group (shared) pins with bits no other pin of it has; a dedicated pin is a group of its own; two groups on one IRQ
+  // or one enable word are not modelled (each refused at construction)
   constructor(machine, intc, cfg) {
     this.m = machine;
     this.intc = intc;
     this.pins = cfg.pins.map((p) => ({ ...p, bits: [...p.bits], shared: !!p.shared }));
     this.byPin = new Map(this.pins.map((p, i) => [p.pin, i]));
+    if (this.byPin.size !== this.pins.length) throw new Error(`gio-key-pins: a pin is given twice (${this.pins.map((p) => p.pin).join(', ')})`);
+    // the groups, in the order of their first pins: {status, enable, irq, pins: [pin index], bits: the pins' bits}
+    this.groups = [];
+    this.groupOf = new Int32Array(this.pins.length);
+    const byStatus = new Map();
+    this.pins.forEach((p, i) => {
+      let g = byStatus.get(p.status);
+      if (g === undefined) {
+        g = this.groups.length;
+        byStatus.set(p.status, g);
+        this.groups.push({ status: p.status, enable: p.enable, irq: p.irq, pins: [], bits: 0 });
+      }
+      const G = this.groups[g], mine = (p.bits[0] | p.bits[1]) >>> 0, at = `gio-key-pins: pin ${p.pin} in the group of status ${hex8(p.status)}`;
+      if (G.pins.length) {
+        if (p.enable !== G.enable || p.irq !== G.irq) throw new Error(`${at}: enable ${hex8(p.enable)} IRQ ${p.irq}, the group's ${hex8(G.enable)} IRQ ${G.irq}`);
+        if (!p.shared || !this.pins[G.pins[0]].shared) throw new Error(`${at}: a dedicated slot shared with pin ${this.pins[G.pins[0]].pin}`);
+        if (G.bits & mine) throw new Error(`${at}: its bits ${hex8(mine)} overlap the group's ${hex8(G.bits)}`);
+      }
+      if (!mine || (p.bits[0] & p.bits[1])) throw new Error(`gio-key-pins: pin ${p.pin}'s bits ${p.bits.map(hex8).join(', ')}`);
+      G.pins.push(i);
+      G.bits = (G.bits | mine) >>> 0;
+      this.groupOf[i] = g;
+    });
+    for (const [what, key] of [['IRQ', 'irq'], ['enable word', 'enable']]) {
+      const seen = new Map();
+      for (const G of this.groups) {
+        const other = seen.get(G[key]);
+        if (other) throw new Error(`gio-key-pins: the groups of status ${hex8(other.status)} and ${hex8(G.status)} share ${what} ${key === 'irq' ? G.irq : hex8(G.enable)} (not modelled)`);
+        seen.set(G[key], G);
+      }
+    }
     const n = this.pins.length;
     this.level = new Uint8Array(n);
     this.words = new Uint32Array(2 * n);          // +4, +8 of each pin
-    this.status = new Uint32Array(n);
-    this.enable = new Uint32Array(n);
+    this.status = new Uint32Array(this.groups.length);   // each group's status and enable word (groupOf[pin index])
+    this.enable = new Uint32Array(this.groups.length);
     this.log = [];                                // [pin, level] of every level change the lab makes, in order
     this.pins.forEach((p, i) => {
       addRegion({ base: p.word, size: PIN_WORDS, kind: K_MMIO, name: `om1.gio-key-pin-${p.pin}`,
         dev: { read: (a, w, dbg) => this.wordRead(i, a - p.word, w, dbg), write: (a, v, w, dbg) => this.wordWrite(i, a - p.word, v, w, dbg) } });
+    });
+    this.groups.forEach((G, g) => {
+      G.name = `om1.gio-key-pin${G.pins.length > 1 ? 's' : ''}-${G.pins.map((i) => this.pins[i].pin).join('-')}`;
       for (const word of ['status', 'enable']) {
-        addRegion({ base: p[word], size: 4, kind: K_MMIO, name: `om1.gio-key-pin-${p.pin}-${word}`,
-          dev: { read: (a, w, dbg) => this.irqRead(i, word, w, dbg), write: (a, v, w, dbg) => this.irqWrite(i, word, v, w, dbg) } });
+        addRegion({ base: G[word], size: 4, kind: K_MMIO, name: `${G.name}-${word}`,
+          dev: { read: (a, w, dbg) => this.irqRead(g, word, w, dbg), write: (a, v, w, dbg) => this.irqWrite(g, word, v, w, dbg) } });
       }
-      intc.drive(p.irq);
-      this.hold(i);
+      intc.drive(G.irq);
+      this.hold(g);
     });
   }
   unknown(what, kind, a, size, value, dbg) {
@@ -59,14 +99,24 @@ export class GioKeyPins {
     if (v === this.level[i]) return;
     this.level[i] = v;
     this.log.push([pin, v]);
-    this.hold(i);
+    this.hold(this.groupOf[i]);
   }
   getLevel(pin) { return this.level[this.byPin.get(pin)]; }
+  // pin i's bits of its group's status and enable words: armed (an enable bit of its set) and pending (status & enable)
+  pinBits(i) { return (this.pins[i].bits[0] | this.pins[i].bits[1]) >>> 0; }
+  pinStatus(i) { return (this.status[this.groupOf[i]] & this.pinBits(i)) >>> 0; }
+  pinEnable(i) { return (this.enable[this.groupOf[i]] & this.pinBits(i)) >>> 0; }
+  pinArmed(i) { return this.pinEnable(i) !== 0; }
+  pinPending(i) { return (this.pinStatus(i) & this.pinEnable(i)) !== 0; }
   // the status bit pin i's level holds set (A-LINKPINS-1)
   held(i) { return this.pins[i].bits[this.level[i] ? 0 : 1]; }
-  hold(i) {
-    this.status[i] = (this.status[i] | this.held(i)) >>> 0;
-    this.intc.setLine(this.pins[i].irq, (this.status[i] & this.enable[i]) !== 0);
+  // group g's status bits its pins' levels hold set, and its IRQ
+  hold(g) {
+    const G = this.groups[g];
+    let s = this.status[g];
+    for (const i of G.pins) s |= this.held(i);
+    this.status[g] = s >>> 0;
+    this.intc.setLine(G.irq, (this.status[g] & this.enable[g]) !== 0);
   }
   wordRead(i, off, size, dbg) {
     const p = this.pins[i];
@@ -79,16 +129,16 @@ export class GioKeyPins {
     if (dbg || size !== 4 || (off & 3) || off === 0) return this.unknown(`om1.gio-key-pin-${p.pin}`, 'write', p.word + off, size, value, dbg);
     this.words[2 * i + (off >> 2) - 1] = value >>> 0;
   }
-  irqRead(i, word, size, dbg) {
-    const p = this.pins[i];
-    if (size !== 4) return this.unknown(`om1.gio-key-pin-${p.pin}-${word}`, 'read', p[word], size, 0, dbg);
-    return word === 'status' ? this.status[i] : this.enable[i];
+  irqRead(g, word, size, dbg) {
+    const G = this.groups[g];
+    if (size !== 4) return this.unknown(`${G.name}-${word}`, 'read', G[word], size, 0, dbg);
+    return word === 'status' ? this.status[g] : this.enable[g];
   }
-  irqWrite(i, word, value, size, dbg) {
-    const p = this.pins[i], bits = p.shared ? 0xFFFFFFFF : p.bits[0] | p.bits[1];
-    if (dbg || size !== 4 || (value & ~bits)) return this.unknown(`om1.gio-key-pin-${p.pin}-${word}`, 'write', p[word], size, value, dbg);
-    if (word === 'status') this.status[i] = (this.status[i] & ~value) >>> 0;
-    else this.enable[i] = value >>> 0;
-    this.hold(i);
+  irqWrite(g, word, value, size, dbg) {
+    const G = this.groups[g], bits = this.pins[G.pins[0]].shared ? 0xFFFFFFFF : G.bits;
+    if (dbg || size !== 4 || (value & ~bits)) return this.unknown(`${G.name}-${word}`, 'write', G[word], size, value, dbg);
+    if (word === 'status') this.status[g] = (this.status[g] & ~value) >>> 0;
+    else this.enable[g] = value >>> 0;
+    this.hold(g);
   }
 }

@@ -65,6 +65,7 @@
 // pins (test_stages.mjs stagesUnits, A-STAGEJOB).
 // bin/test.mjs runs all of these too, with everything else (and checks that every unit imported here is called there).
 // Also here and there, the small units: the memory map's rules at addRegion (test_mem.mjs memUnits).
+// The GIO key pins' groups on made-up pins (test_giokeys.mjs gioGroupUnits).
 // What a firmware file is, --main's patches from a .BIN container and the gate's reasons, on made-up bodies
 // (test_identify.mjs identifyUnits).
 // E-M1-Miii mods.json packs, --main's resource block and a container whose only change is its version field, on
@@ -82,6 +83,7 @@ import { sceneUnits } from '../test/test_scene.mjs';
 import { factsTests } from '../test/test_facts.mjs';
 import { argsTests } from '../test/test_args.mjs';
 import { memUnits } from '../test/test_mem.mjs';
+import { gioGroupUnits } from '../test/test_giokeys.mjs';
 import { identifyUnits } from '../test/test_identify.mjs';
 import { modsUnits } from '../test/test_mods.mjs';
 import { standinsUnits } from '../test/test_standins.mjs';
@@ -202,6 +204,7 @@ report('the resource tables\' NAND: blocks at their load addresses, the extract,
 report('S-NVRAM: bin/play.mjs\'s choice, the document, the record and its replay (host/nvram.mjs, src/lab/nvramdoc.mjs)', await nvramUnits());
 report('command-line parser', argsTests());
 report('the memory map\'s rules at addRegion: offset alignment, the physical space, overlaps (src/core/mem.mjs)', await memUnits());
+report('the GIO key pins\' groups: two pins in one group share its words and IRQ; mismatched groups refused (src/dev/gio.mjs)', await gioGroupUnits());
 report('what a firmware file is: stock, another version, modified, unknown; --main on a .BIN container; the gate\'s reasons (src/fw/identify.mjs)', await identifyUnits());
 report('E-M1-Miii mods.json packs on the run-time image, --main\'s resource block, a container whose only change is its version field (test_mods.mjs)', modsUnits());
 report('the Stand-ins tab: a row for every label a session can report in use (src/lab/playapi.mjs standInRows)', await standinsUnits());

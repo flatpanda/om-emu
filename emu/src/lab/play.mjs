@@ -1805,13 +1805,14 @@ export class PlaySession extends N.NavSession {
     return { ...k, pins, expanders, gio };
   }
   // H-GIOKEYS' check after the init: the group's old state holds each modelled pin's level at its bit, and each pin is
-  // armed (its enable word set) with no interrupt pending (status & enable 0: armed for the level it is not at)
+  // armed (one of its bits set in its GIO group's enable word) with no interrupt pending (its status & enable bits 0:
+  // armed for the level it is not at)
   gio_keys_check(k) {
     const sim = this.lab.sim, old = sim.read(k.old, 2), bad = [];
     for (const { bit, phys, level } of k.pins) {
       const i = k.gio.byPin.get(phys), got = (old[bit >> 3] >> (bit & 7)) & 1;
       if (got !== level) bad.push(`bit ${bit} (pin ${phys}) ${got} in the old state, its level ${level}`);
-      if (!k.gio.enable[i] || (k.gio.status[i] & k.gio.enable[i])) bad.push(`pin ${phys} enable ${h8(k.gio.enable[i])} status ${h8(k.gio.status[i])}`);
+      if (!k.gio.pinArmed(i) || k.gio.pinPending(i)) bad.push(`pin ${phys} enable ${h8(k.gio.pinEnable(i))} status ${h8(k.gio.pinStatus(i))}`);
     }
     if (bad.length) throw new PlayError(`H-GIOKEYS: after UI_IN's key init: ${bad.join('; ')}`);
     k.old_state = bytesHex(old);

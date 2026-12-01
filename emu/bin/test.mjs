@@ -1259,14 +1259,15 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   [...uu.bad, ...us.bad].forEach((x) => console.log('  ', x));
   bad += uu.bad.length + us.bad.length;
 }
-// UI_IN's GIO key pins (H-GIOKEYS, src/dev/gio.mjs; test_giokeys.mjs, E143): the board's pins against the driver's
-// tables; the key init reads and arms them at the idle levels; a tap still accepted; OK through its pin decoded natively
+// UI_IN's GIO key pins (H-GIOKEYS, src/dev/gio.mjs; test_giokeys.mjs, E143): the device's GIO groups on made-up pins;
+// the board's pins against the driver's tables; the key init reads and arms them at the idle levels; a tap still
+// accepted; OK through its pin decoded natively
 {
-  const { gioKeysUnits, gioKeysSession } = await import('../test/test_giokeys.mjs');
-  const gu = await gioKeysUnits(), gs = await gioKeysSession();
-  console.log(`UI_IN's GIO key pins: units ${gu.checks - gu.bad.length}/${gu.checks}; in play ${gs.checks - gs.bad.length}/${gs.checks}`);
-  [...gu.bad, ...gs.bad].forEach((x) => console.log('  ', x));
-  bad += gu.bad.length + gs.bad.length;
+  const { gioGroupUnits, gioKeysUnits, gioKeysSession } = await import('../test/test_giokeys.mjs');
+  const gg = await gioGroupUnits(), gu = await gioKeysUnits(), gs = await gioKeysSession();
+  console.log(`UI_IN's GIO key pins: groups ${gg.checks - gg.bad.length}/${gg.checks}; units ${gu.checks - gu.bad.length}/${gu.checks}; in play ${gs.checks - gs.bad.length}/${gs.checks}`);
+  [...gg.bad, ...gu.bad, ...gs.bad].forEach((x) => console.log('  ', x));
+  bad += gg.bad.length + gu.bad.length + gs.bad.length;
 }
 // the 12-40 on the mount (S-LENS, or natively with S-LENSMCU) and the camera's own exposure plan (S-EXPOSE)
 {

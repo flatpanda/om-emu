@@ -5,7 +5,8 @@
 // and setsockerr records byte for byte; isc_cgi's GET and POST exchange field by field (the A53 also sends stack bytes
 // and its own user address, which the MN does not read), the info block it writes and the reply it assembles. Then
 // the refusals: unobserved ports, kinds and ops throw, a thirteenth concurrent socket op is dropped as the A53 drops
-// it, a CGI message out of order throws.
+// it, a CGI message out of order throws (and leaves the request to go on), and no CGI step that throws leaks a pool
+// buffer.
 //   node emu/test/test_a53isc.mjs
 import {
   A53Isc, PORT, NODE_CPU0, NODE_CPU1, SOCK, PENDING, SLOTS,
@@ -314,6 +315,88 @@ export function a53iscUnits() {
     let repMatch = true;
     for (let i = 0; i < totalRep; i++) if (res.data[i] !== repData[i]) repMatch = false;
     ok(repMatch, '3-chunk reply bytes reassembled verbatim');
+  }
+
+  { // isc_cgi: no step that throws leaks a pool buffer (a pool that counts its live handles and refuses a double free)
+    const counting = (out) => {
+      const mem = new Map(), live = new Set(); let next = 0, room = Infinity, sendFails = false;
+      const pool = { live, alloc: (size) => { if (!room--) return null; const h = { block: ++next, size, addr: POOL_MN + next * 0x4000 }; live.add(h); return h; },
+        free: (h) => { if (!live.delete(h)) throw new Error('double free'); }, set room(n) { room = n; } };
+      const read = (a, n) => Uint8Array.from({ length: n }, (_, i) => mem.get(a + i) ?? 0);
+      const write = (a, b) => b.forEach((x, i) => mem.set(a + i, x));
+      const svc = new A53Isc({ send: (node, port, b) => { if (sendFails) throw new Error('send'); out.push({ node, port, b: Uint8Array.from(b) }); }, mem: { read, write }, pool });
+      return { svc, pool, write, failSend: (v) => { sendFails = v; } };
+    };
+    const reply = (s, total) => { const R = new Uint8Array(CGI_DATA + s.length), v = new DataView(R.buffer); v.setUint32(4, total, true); v.setUint32(8, s.length, true); R.set(Uint8Array.from(s, (c) => c.charCodeAt(0)), CGI_DATA); return R; };
+    const toChunk = (svc, out) => { svc.receive(PORT.CGI_ACK, out.at(-1).b); svc.receive(PORT.CGI_RESULT, new Uint8Array(32)); };
+
+    { // a message out of place changes nothing: the request goes on with the one buffer and frees it at the end
+      const out = [], { svc, pool, write } = counting(out);
+      let res = null;
+      svc.cgiRequest({ method: 'GET', uri: '/a.cgi' }, (r) => { res = r; });
+      ok(throws(() => svc.receive(PORT.CGI_RESULT, new Uint8Array(32))) && throws(() => svc.receive(PORT.CGI_ACK, new Uint8Array(16))),
+        'a wrong port or length on the inquiry throws');
+      ok(pool.live.size === 1 && svc.cgi && svc.cgi.state === 'ack', 'the out-of-place message leaves the request and its one buffer in flight');
+      toChunk(svc, out);
+      const h = svc.cgi.h, wrong = Uint8Array.from(out[0].b); wrong[0] ^= 0xff;
+      ok(throws(() => svc.receive(PORT.CGI_HANDLE, wrong)) && pool.live.size === 1 && svc.cgi.state === 'chunk', 'a reply for another block throws and changes nothing');
+      write(h.addr, reply('ok', 2)); svc.receive(PORT.CGI_HANDLE, out[0].b); svc.receive(PORT.CGI_DATA, out[0].b.subarray(0, 16));
+      ok(res && latin1(res.data) === 'ok' && pool.live.size === 0 && svc.cgi === null, 'the request still completes and frees its buffer');
+    }
+
+    { // a request the service cannot encode throws up front, idle or queued, and never takes a buffer
+      const out = [], { svc, pool, write } = counting(out);
+      ok(throws(() => svc.cgiRequest({ method: 'GET', uri: '/a.cgi', remote: '一' }, null)) && pool.live.size === 0 && svc.cgi === null,
+        'a non-latin1 REMOTE_ADDR throws from cgiRequest with no buffer taken');
+      ok(throws(() => svc.cgiRequest({ method: 'GET' }, null)) && pool.live.size === 0, 'a request with no URI throws with no buffer taken');
+      let res = null;
+      svc.cgiRequest({ method: 'GET', uri: '/a.cgi' }, (r) => { res = r; });
+      ok(throws(() => svc.cgiRequest({ method: 'PUT', uri: '/b.cgi' }, null)) && throws(() => svc.cgiRequest({ method: 'GET', uri: '/一' }, null)),
+        'a bad request behind one in flight throws at once');
+      toChunk(svc, out);
+      write(svc.cgi.h.addr, reply('ok', 2)); svc.receive(PORT.CGI_HANDLE, out[0].b); svc.receive(PORT.CGI_DATA, out[0].b.subarray(0, 16));
+      ok(res && pool.live.size === 0 && svc.cgi === null && svc.cgiQueue.length === 0, 'the request in flight completes, frees its buffer, and nothing bad is left queued');
+    }
+
+    { // a reply chunk longer than the buffer ends the request: its buffer freed, the next request started
+      const out = [], { svc, pool, write } = counting(out);
+      svc.cgiRequest({ method: 'GET', uri: '/a.cgi' }, null);
+      svc.cgiRequest({ method: 'GET', uri: '/b.cgi' }, null);
+      toChunk(svc, out);
+      const first = svc.cgi.h;
+      write(first.addr, reply('', CGI_REPLY)); write(first.addr + 8, Uint8Array.of(0, 0x40));   // chunk length 0x4000
+      svc.receive(PORT.CGI_HANDLE, out[0].b);
+      ok(throws(() => svc.receive(PORT.CGI_DATA, out[0].b.subarray(0, 16))), 'a reply chunk over 0x3070 bytes throws');
+      ok(!pool.live.has(first) && pool.live.size === 1 && svc.cgi && svc.cgi.h !== first && out.at(-1).port === PORT.CGI_HANDLE,
+        'the oversized chunk frees the request\'s buffer and starts the queued one with a buffer of its own');
+    }
+
+    { // a refusal whose next request finds the pool empty: both buffers accounted for, nothing in flight
+      const out = [], { svc, pool } = counting(out);
+      svc.cgiRequest({ method: 'GET', uri: '/a.cgi' }, null);
+      svc.cgiRequest({ method: 'GET', uri: '/b.cgi' }, null);
+      pool.room = 0;
+      const bad = Uint8Array.from(out[0].b); put32(bad, 0x18, 1);
+      ok(throws(() => svc.receive(PORT.CGI_ACK, bad)) && pool.live.size === 0 && svc.cgi === null, 'a refused inquiry frees its buffer even when the next request cannot start');
+    }
+
+    { // completion: the done callback runs even when the next request cannot start
+      const out = [], { svc, pool, write } = counting(out);
+      let res = null;
+      svc.cgiRequest({ method: 'GET', uri: '/a.cgi' }, (r) => { res = r; });
+      svc.cgiRequest({ method: 'GET', uri: '/b.cgi' }, null);
+      toChunk(svc, out);
+      write(svc.cgi.h.addr, reply('ok', 2)); svc.receive(PORT.CGI_HANDLE, out[0].b);
+      pool.room = 0;
+      ok(throws(() => svc.receive(PORT.CGI_DATA, out[0].b.subarray(0, 16))) && res && latin1(res.data) === 'ok' && pool.live.size === 0 && svc.cgi === null,
+        'a completed request reports its data and frees its buffer though the next one finds no buffer');
+    }
+
+    { // a failed send of the inquiry frees the buffer that step took
+      const out = [], { svc, pool, failSend } = counting(out);
+      failSend(true);
+      ok(throws(() => svc.cgiRequest({ method: 'GET', uri: '/a.cgi' }, null)) && pool.live.size === 0 && svc.cgi === null, 'an inquiry whose send throws frees its buffer');
+    }
   }
 
   { // isc_cgi: error on chunk ack / chunk result frees buffer and advances queue

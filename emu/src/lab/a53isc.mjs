@@ -266,24 +266,46 @@ export class A53Isc {
   }
 
   // --- isc_cgi ------------------------------------------------------------------------------------------------------
+  // Errors: a request the service cannot encode throws from cgiRequest and is never queued, so no later step fails
+  // on it. A message that does not fit the exchange (wrong port, wrong length, a reply for another block) throws and
+  // changes nothing: the request stays in flight with its buffer, and the right message continues it. A message
+  // that ends the request (the MN's refusal on p16 or p13, a reply chunk longer than the buffer) frees its buffer,
+  // starts the next queued request and throws. A step that allocated a buffer and then failed frees that buffer.
   cgiRequest(req, done) {
-    this.cgiQueue.push({ req, done });
+    const method = CGI_METHOD[req.method];
+    if (!method) fail(`CGI method ${req.method}`);
+    if (typeof req.uri !== 'string') fail(`CGI URI ${req.uri}`);
+    const body = req.body ? (typeof req.body === 'string' ? ascii(req.body) : Uint8Array.from(req.body)) : null;
+    const uri = ascii(req.uri).subarray(0, 0x3ff);
+    const remote = req.remote ? ascii(req.remote).subarray(0, 16) : null;
+    const log = req.log ? ascii(req.log).subarray(0, 32) : null;
+    if (!this.pool || !this.mem) fail('CGI without a pool or memory');
+    this.cgiQueue.push({ req, done, method, body, uri, remote, log });
     if (!this.cgi) this.cgiNext();
   }
 
   cgiNext() {
+    this.cgi = null;
     const job = this.cgiQueue.shift();
-    if (!job) { this.cgi = null; return; }
-    const { req } = job;
-    const method = CGI_METHOD[req.method];
-    if (!method) fail(`CGI method ${req.method}`);
-    const body = req.body ? (typeof req.body === 'string' ? ascii(req.body) : Uint8Array.from(req.body)) : null;
-    if (!this.pool || !this.mem) fail('CGI without a pool or memory');
+    if (!job) return;
     const h = this.pool.alloc(CGI_BUF);
     if (!h) fail('CGI: the pool has no 16 KiB');
-    this.cgi = { ...job, method, body, h, state: 'ack', sent: 0, chunkLen: 0, got: [], total: -1 };
-    const rec = new Uint8Array(32); rec.set(this.handle(false));
-    this.send(NODE_CPU1, PORT.CGI_HANDLE, rec);
+    this.cgi = { ...job, h, state: 'ack', sent: 0, chunkLen: 0, got: [], total: -1 };
+    try {
+      const rec = new Uint8Array(32); rec.set(this.handle(false));
+      this.send(NODE_CPU1, PORT.CGI_HANDLE, rec);
+    } catch (e) {
+      this.pool.free(h); this.cgi = null;
+      throw e;
+    }
+  }
+
+  // The request in flight cannot go on: free its buffer, start the next one, throw (with the next one's error too).
+  cgiAbort(what) {
+    this.pool.free(this.cgi.h); this.cgi = null;
+    let next = null;
+    try { this.cgiNext(); } catch (e) { next = e; }
+    fail(next ? `${what} (and the next request: ${next.message})` : what);
   }
 
   // isc_cgi's 24-byte handle: +0 u16 block, +4 u32 size; after its attach +8 u64 the A53 physical address (and +0x10
@@ -296,7 +318,7 @@ export class A53Isc {
   }
 
   info() {
-    const { req, method, body, sent } = this.cgi, b = new Uint8Array(CGI_INFO);
+    const { method, body, sent, uri, remote, log } = this.cgi, b = new Uint8Array(CGI_INFO);
     const first = sent === 0;
     put32(b, 0, first ? 1 : 2);
     if (body) {
@@ -310,12 +332,11 @@ export class A53Isc {
     }
     put32(b, 0xc, method);
     if (first) {
-      const uri = ascii(req.uri).subarray(0, 0x3ff);
       put32(b, 0x10, uri.length);
       b.set(uri, 0x14);
     }
-    if (req.remote) b.set(ascii(req.remote).subarray(0, 16), 0x3414);
-    if (req.log) b.set(ascii(req.log).subarray(0, 32), 0x3424);
+    if (remote) b.set(remote, 0x3414);
+    if (log) b.set(log, 0x3424);
     return b;
   }
 
@@ -326,24 +347,14 @@ export class A53Isc {
     if (port !== want) fail(`CGI port ${port} in state ${c.state} (expected ${want})`);
     if (c.state === 'ack') {                       // the MN took the inquiry
       if (d.length !== 32) fail(`CGI p16 of ${d.length} bytes`);
-      if (u32(d, 0x18) !== 0) {
-        const err = u32(d, 0x18);
-        this.pool.free(c.h);
-        this.cgiNext();
-        fail(`CGI inquiry refused: ${err}`);
-      }
+      if (u32(d, 0x18) !== 0) this.cgiAbort(`CGI inquiry refused: ${u32(d, 0x18)}`);
       this.mem.write(c.h.addr, this.info());
       c.state = 'accepted';
       return this.send(NODE_CPU1, PORT.CGI_DATA, this.handle(true).subarray(0, 16));
     }
     if (c.state === 'accepted') {                  // the MN accepted the request chunk
       if (d.length !== 32) fail(`CGI p13 of ${d.length} bytes`);
-      if (u32(d, 4) !== 0) {
-        const err = u32(d, 4);
-        this.pool.free(c.h);
-        this.cgiNext();
-        fail(`CGI request refused: ${err}`);
-      }
+      if (u32(d, 4) !== 0) this.cgiAbort(`CGI request refused: ${u32(d, 4)}`);
       c.sent += c.chunkLen;
       if (c.body && c.sent < c.body.length) {
         c.state = 'ack';
@@ -364,16 +375,15 @@ export class A53Isc {
     if (d.length !== 16) fail(`CGI p11 of ${d.length} bytes`);
     const R = this.mem.read(c.h.addr, CGI_REPLY);
     const total = u32(R, 4), n = u32(R, 8);
-    if (n > CGI_REPLY - CGI_DATA) fail(`CGI chunk of ${n} bytes`);
+    if (n > CGI_REPLY - CGI_DATA) this.cgiAbort(`CGI chunk of ${n} bytes`);   // the MN wrote it and waits for p13
     c.total = total; c.slot = u32(R, 0xc); c.got.push(R.slice(CGI_DATA, CGI_DATA + n));
     this.send(NODE_CPU1, PORT.CGI_RESULT, new Uint8Array(32));
     const have = c.got.reduce((a, x) => a + x.length, 0);
     if (have < total) { c.state = 'chunk'; return; }
     const data = new Uint8Array(have); let o = 0;
     for (const x of c.got) { data.set(x, o); o += x.length; }
-    this.pool.free(c.h);
+    this.pool.free(c.h); this.cgi = null;
     const { done } = c;
-    this.cgiNext();
-    if (done) done({ slot: c.slot, data });
+    try { this.cgiNext(); } finally { if (done) done({ slot: c.slot, data }); }
   }
 }

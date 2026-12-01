@@ -1,18 +1,19 @@
 // The VSC's histogram unit in play (E143, control camapp 3; docs/hle-gaps/4.2.md 4.2.7, docs/om1-vsc-spec.md section 13;
 // the device's own units are test_dev.mjs vscHistUnits):
-//   histLiveSession  the live histogram with S-SCENE's live view, without and with --cpu2 native: the session runs on
+//   histLiveSession  the live histogram with S-SCENE's live view, with --cpu2 stand-in and with --cpu2 native (E143's
+//                  default since 2026-11-26): the session runs on
 //                  where it stopped at the first end with IMG1 on (HIST_UNMODELLED at 0x501e153d); the run the live
 //                  view starts under has no source and its bins, which the firmware keeps, read 0 (A-VSCHIST-5); from
 //                  then on the firmware's read (0x501e150e) returns the unit's bins, 128 a run, the full area and
 //                  the spot area in turn; the unit's bins are the histogram of IMG1 as the TFT's composite shows it
 //                  inside the area, scaled and clipped as HIST3 says (A-VSCHIST-4), counted here from the composite;
 //                  they reach the GUI's drawHistogram request (the two series the GUI copies for OSD_DRAW_CPU2);
-//                  without CPU 2 the box stays as the GUI cleared it (S-MODACK answers the send), with --cpu2 native
+//                  with the stand-in the box stays as the GUI cleared it (S-MODACK answers the send), with CPU 2 native
 //                  OSD_DRAW_CPU2 draws every column from them (0x51015fe9..0x51016087: the spot series from the
 //                  bottom, the full series above it); with a moving scene the bins change from run to run with no
 //                  composite taken in between (the unit asks S-SCENE for the frame of its time)
-//   histInfoSession  playback's histogram with the play module native (the Player's camapp_play_native), without and
-//                  with --cpu2 native: INFO's detail view runs the unit four times on the picture's plane (IMG1, found
+//   histInfoSession  playback's histogram with the play module native (the Player's camapp_play_native), with --cpu2
+//                  stand-in and native: INFO's detail view runs the unit four times on the picture's plane (IMG1, found
 //                  by its DMA address), HIST2[25:24] 0, 1, 2, 3 for Y, R, G, B, 32 bins each; the bins are the
 //                  histograms of a test pattern the test writes into the plane at the first start (S-PLAYDEC, the
 //                  lab's stand-in for the decode, writes no pixel), counted here by the lab's PNG conversion
@@ -69,7 +70,9 @@ async function setup() {
   const { ycc_to_rgb } = await import('../src/lab/display.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const player = (opts = {}, a15 = 'on') => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15, out: '<out>', no_wait_on_error: true, ...(opts.cpu2 ? { cpu2: 'native' } : {}) }, env);
+    // opts.cpu2: true --cpu2 native, false --cpu2 stand-in, absent the model's default (native on E143)
+    const cpu2 = opts.cpu2 === undefined ? {} : { cpu2: opts.cpu2 ? 'native' : 'stand-in' };
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15, out: '<out>', no_wait_on_error: true, ...cpu2 }, env);
     pl.camapp_components = true; pl.camapp_native_tra = true;
     if (opts.play) pl.camapp_play_native = true;
     pl.open_session();
@@ -102,7 +105,7 @@ export async function histLiveSession() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { player, tools } = await setup();
   for (const cpu2 of [false, true]) {
-    const tag = `live${cpu2 ? ' --cpu2 native' : ''}`;
+    const tag = `live --cpu2 ${cpu2 ? 'native' : 'stand-in'}`;
     let pl = null;
     try {
       pl = player({ cpu2 });
@@ -153,14 +156,14 @@ export async function histLiveSession() {
       const series = DRAW_SERIES.map((a) => words(a, LIVE.bins));
       ok(n === LIVE.bins && same(series[0], want.full) && same(series[1], want.spot),
         `${tag}: the GUI's drawHistogram request (${n} bins) carries them: the series at +12 the full area's (${same(series[0], want.full)}), at +16 the spot's (${same(series[1], want.spot)})`);
-      // the box in GUI layer 1: untouched without CPU 2; with it every column drawn from the two series
+      // the box in GUI layer 1: untouched under the stand-in; with CPU 2 native every column drawn from the two series
       const box = { x: q16(4), y: q16(6), w: q16(8), h: q16(10), scale: (req[20] | req[21] << 8 | req[22] << 16 | req[23] << 24) >>> 0 };
       const base = (ch.m[R.OSD2_SADR / 4] << 4) >>> 0, px = lab.sim.read(base + OSD_STRIDE * box.y, OSD_STRIDE * box.h);
       const at = (x, row) => px[OSD_STRIDE * row + box.x + x];
       if (!cpu2) {
         const values = new Set();
         for (let row = 0; row < box.h; row++) for (let x = 0; x < box.w; x++) values.add(at(x, row));
-        ok(box.w === 256 && box.h === 63 && values.size === 1, `${tag}: no CPU 2: the ${box.w} x ${box.h} box at {${box.x}, ${box.y}} holds one value (${[...values]}): S-MODACK answers the send, nothing is drawn`);
+        ok(box.w === 256 && box.h === 63 && values.size === 1, `${tag}: the ${box.w} x ${box.h} box at {${box.x}, ${box.y}} holds one value (${[...values]}): S-MODACK answers the send, nothing is drawn`);
       } else {
         const o = s.cpu2.osd, limits = [q16(26), q16(28)], colours = { low: req[31], mid: req[32], high: req[33], spot: req[34] };
         let wrong = 0, drawn = 0;
@@ -197,7 +200,7 @@ export async function histInfoSession() {
   // the test's picture, in place of the decode S-PLAYDEC does not make: Y x / 2 in column x, Cb 96, Cr 176
   const pattern = (x) => [Math.min(255, x >> 1), 96, 176];
   for (const cpu2 of [false, true]) {
-    const tag = `INFO${cpu2 ? ' --cpu2 native' : ''}`;
+    const tag = `INFO --cpu2 ${cpu2 ? 'native' : 'stand-in'}`;
     let pl = null;
     try {
       pl = player({ cpu2, play: true });

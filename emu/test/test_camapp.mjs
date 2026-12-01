@@ -568,7 +568,8 @@ export async function traRoutingSession() {
 // A-VSCHIST-3 (src/dev/vsccompose.mjs histForm) the TFT composes at the shooting screen, in the menu and its close,
 // in playback and its return; the menu shows the through image's bank as IMG2 (DISPLAY cmd 5, unscaled, the imgpro
 // fill's rectangle), which the harness's IMG edge guard lets pass (src/lab/display.mjs unscaled), and whose pixels are
-// the background's (the fill's Y 11, Cb and Cr 128: the composite without IMG2 is the same, X); with --cpu2 native
+// the background's (the fill's Y 11, Cb and Cr 128: the composite without IMG2 is the same, X); these passes, and
+// camapp 1's below, run with --cpu2 stand-in (S-MODACK answers the GUI's histogram sends); with --cpu2 native
 // OSD_DRAW_CPU2's histogram adds bin 5's column (the firmware's 64 in bin 5 for an IMG1 that is off, A-VSCHIST-2)
 // and nothing else: two columns of the histogram box (FRAMES_HIST_COLUMN)
 // Against camapp 1 (docs/hle-gaps/4.3.md 4.3.8, which supersedes 4.3.7's AF item; X): the shooting screen's focus mode is
@@ -612,8 +613,9 @@ export async function camapp3FramesSession() {
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const shooting = {}, pinned = {};
   for (const [camapp, cpu2] of [[3, false], [1, false], [3, true]]) {          // the --cpu2 pass last: it breaks
+    // the passes without CPU 2 pin --cpu2 stand-in (native is E143's default since 2026-11-26)
     const tag = `camapp ${camapp}${cpu2 ? ' --cpu2 native' : ''}`;
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(cpu2 ? { cpu2: 'native' } : {}) }, env);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, cpu2: cpu2 ? 'native' : 'stand-in' }, env);
     pl.camapp_components = camapp === 3; pl.camapp_native_tra = camapp === 3;
     const pin = pinned[tag] = {};
     try {

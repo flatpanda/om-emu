@@ -6,7 +6,7 @@
 //                proxy) created and its init task's starts made, USTART_L2 returning at its entry (H-CPU2LOADER) with
 //                no cross-core call, its first device accesses as recorded; WB_MOV, MVR_MAIN, SDET and OSD_DRAW_CPU2
 //                started through OlyTaSt from CPU 0 (H-CPU2TASKS) and waiting at their own waits with no device
-//                access; AUD_WAKEUP and AUD_LEVEL_MONITOR started on it through CPUCONN's proxy at AUD_MAIN's start,
+//                access but the kernel's ISC lock byte; AUD_WAKEUP and AUD_LEVEL_MONITOR started on it through CPUCONN's proxy at AUD_MAIN's start,
 //                AUD_WAKEUP's power-on list written to S-WM8946 from core 2 and its reply posted by it, with no
 //                S-AUDCPU2 (the control cpu2-no-audwakeup: the stand-in answers again), and the Super
 //                Control Panel's posts answered by it with the frame and the reply bytes of the default session's
@@ -18,7 +18,8 @@
 //                its halt when the interrupt that woke it returns)
 //   cpu2Histogram  under control camapp 3 the GUI's drawHistogram sends go to OSD_DRAW_CPU2 on core 2, which draws
 //                bin 5's column (the firmware's bins with IMG1 off) in both histogram buffers and answers each through
-//                CPU 0's CPUCONN, where a camapp 3 session without CPU 2 leaves the background; the control cpu2-loader
+//                CPU 0's CPUCONN (the reply's cross-core send its only device accesses besides the kernel's lock),
+//                where a camapp 3 session with --cpu2 stand-in leaves the background; the control cpu2-loader
 //                (USTART_L2 natively) stops the session at the flash DMA 0x98d00200
 //   coresUnits   (no firmware) the machine's second core on a blank image: each core reads its own core number at
 //                0x8050, core 2 stores into its local RAM at 0x50000000 while core 0's flash view refuses a store, the
@@ -176,10 +177,13 @@ export async function cpu2Session() {
       ok(after.turns > st.turns && after.wakes > 0 && !after.parked && after.accepted === after.presented,
         `native: core 2 takes its interrupts and sleeps between them (${JSON.stringify({ turns: after.turns, wakes: after.wakes, presented: after.presented, accepted: after.accepted })})`);
       // the halt word set, the loop halts itself every pass (H-CPU2POLL not used); no device access in the four tasks'
-      // contexts; the GUI's histogram sends stay S-MODACK's under camapp 1 (nothing writes their bins there)
+      // contexts but the kernel's ISC lock byte, which their service calls take (run_locks: each of the four has some,
+      // so the accesses are put down to the running task); the GUI's histogram sends stay S-MODACK's under camapp 1
+      // (nothing writes their bins there)
       const own = TASKS.filter(([, id]) => c2.run_devices.has('0x' + id.toString(16))).map(([n]) => n);
-      ok(!after.polling && after.pc === '0x50038b09' && after.polled === 0 && !own.length && after.osd.routed === false && after.osd.taken === 0,
-        `native: core 2 halts natively at 0x50038b09 (${after.pc}, polling ${after.polling}, H-CPU2POLL ${after.polled}), device accesses of ${own}, histogram ${JSON.stringify(after.osd)}`);
+      const locks = TASKS.map(([, id]) => c2.run_locks.get('0x' + id.toString(16)) ?? 0);
+      ok(!after.polling && after.pc === '0x50038b09' && after.polled === 0 && !own.length && locks.every((n) => n > 0) && after.osd.routed === false && after.osd.taken === 0,
+        `native: core 2 halts natively at 0x50038b09 (${after.pc}, polling ${after.polling}, H-CPU2POLL ${after.polled}), device accesses of ${own} (${JSON.stringify(own.map((n) => c2.run_devices.get('0x' + TASKS.find(([x]) => x === n)[1].toString(16))))}), kernel lock accesses ${locks}, histogram ${JSON.stringify(after.osd)}`);
       // the halt commands in CPU 2's slot [1] of 0x97f000f0: the halt word 0x97f000fc, the pass word 0x97f00108
       const u32 = (a) => { const b = lab.sim.read(a, 4); return (b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24) >>> 0; };
       const words = () => [u32(0x97F000F4), u32(0x97F00100), u32(0x97F0010C)].map((x) => x.toString(16)).join(',');
@@ -221,6 +225,9 @@ export async function cpu2Session() {
 // requests: rectangle x 4, y 110, 256 x 63, stride 1664), and the firmware's bins with IMG1 off (0, and 64 in bin 5:
 // the VSC histogram's cmd 16, docs/hle-gaps/4.2.md 4.2.1), whose column is bins 5's two columns x 14, 15
 const HIST_BUFFERS = [0xB7493000, 0xB767A800], HIST_STRIDE = 1664, HIST_COLUMNS = [14, 15], HIST_ROWS = [110, 172];
+// the device accesses of a cpu_conn send from core 2 to CPU 0 (OSD_DRAW_CPU2's reply): [R/W, address, pc]
+const OSD_SEND_ACCESSES = ['R 0x97000040 0x5003b310', 'W 0x97000040 0x5003b310', 'R 0x97000040 0x5003b31a', 'W 0x97000040 0x5003b31a',
+  'W 0x99200808 0x5002d6dc'];
 export async function cpu2Histogram() {
   const bad = [];
   let checks = 0;
@@ -268,8 +275,13 @@ export async function cpu2Histogram() {
       const proxies = lab.lt.started.filter((e) => disasm(e) === 0x5002CF6E).length;
       ok(replies.length === o.sent && replies.every((p) => p.path === 'cpu_conn' && p.kind === 1 && p.object === q) && proxies >= o.sent,
         `${tag}: the replies go to CPU 0's queue ${q} by cpu_conn kind 1 (${replies.length} of ${o.sent}; ${JSON.stringify(replies[0])}), CPU 0's proxies ${proxies}`);
-      ok(px.every((b) => b.column === '54') && ref !== null && px.every((b, k) => b.edge === ref[k].edge) && !c2.run_devices.has('0x2015'),
-        `${tag}: OSD_DRAW_CPU2 draws bin 5's column in both buffers with no device access (${JSON.stringify(px)} vs ${JSON.stringify(ref)})`);
+      // its device accesses besides the kernel's lock are its replies' cross-core sends alone, 9 a reply (X): the
+      // send's ISC semaphore (group 1, 0x97000040) taken and released twice (0x5003b310 / 0x5003b31a) and the doorbell
+      // to CPU 0, bank 0 +0x808 = 1 (0x5002d6dc)
+      const dev = c2.run_devices.get('0x2015'), send = new Set(OSD_SEND_ACCESSES);
+      const sendOnly = dev && dev.n === 9 * o.replies.length && dev.first.every(([d, a, , , , pc]) => send.has(`${d} ${a} ${pc}`));
+      ok(px.every((b) => b.column === '54') && ref !== null && px.every((b, k) => b.edge === ref[k].edge) && sendOnly && c2.run_locks.get('0x2015') > 0,
+        `${tag}: OSD_DRAW_CPU2 draws bin 5's column in both buffers, its device accesses its replies' sends alone (${JSON.stringify(px)} vs ${JSON.stringify(ref)}; ${JSON.stringify(dev ?? null)} for ${o.replies.length} replies, kernel lock accesses ${c2.run_locks.get('0x2015')})`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); }
     pl.close_session();
   }

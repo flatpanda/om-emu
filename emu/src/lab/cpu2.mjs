@@ -54,6 +54,8 @@ export const RETURN2 = A(0xA2100600);
 // core 2's call-then-return trampoline (finish_after), beside it
 export const AFTER2 = A(0xA2100640);
 export const KCB2 = A(0x60043B34);
+// the ISC lock byte the kernel's locks take (group 0; docs/om1-kernel-spec.md: ids with bit 15)
+const ISC_LOCK = A(0x97000000);
 const STARTBITS = A(0x97F00000), TICK_MAGIC = A(0x97F00088), MAGIC = 0x77777777;
 export const CMD_BLOCK = A(0x97F0009C), CMD_BLOCK_SIZE = 0x78, IDLE_LOOP = A(0x5003883A);
 // the task entries core 2 may start: its init task's starts (D: 0x50008fbb..0x50009079)
@@ -104,6 +106,7 @@ export class Cpu2 {
     this.posts = [];                 // core 2's cross-core calls (sys_callrequest, CREQ, cpu_conn)
     this.devices = [];               // core 2's first device accesses [R/W, address, value, size, region, pc]
     this.run_devices = new Map();    // and after its boot, by context: {n, first [..., the bus error]}
+    this.run_locks = new Map();      // the kernel's ISC lock byte's accesses after its boot, by context: count
     this.cpu0_tids = null;           // H-CPUCONN0: CPU 0's [tid, name]
     this.tasks_started = [];         // H-CPU2TASKS: [id, name]
     this.osd = null;                 // OSD_DRAW_CPU2's queue: {queue, routed, sent, taken, replies}
@@ -256,12 +259,16 @@ export class Cpu2 {
     cores.interleave = true;
     this.lab.lt.idle_steps.push(() => this.idle_step());
     // core 2's device accesses after its boot, by its context (a task's id, or 'interrupt' while the kernel's nesting
-    // byte, KCB +28's pointer, is not 0): the first TASK_DEVICES of each, and the count
+    // byte, KCB +28's pointer, is not 0): the first TASK_DEVICES of each, and the count; the kernel's own lock and
+    // unlock of the ISC lock byte (0x50017bcb / 0x50017bd8, which its service calls and dispatch make) counted
+    // apart, in run_locks
+    const lockPcs = [D(0x50017BCB), D(0x50017BD8)];
     m.setMmioTrace((dir, a, v, w, name, cpu, err) => {
       if (cores.cur !== 2 || cpu !== 0) return;
       const sim = lab.sim, nest = sim.read(sim.u32(KCB2 + 28), 1)[0];
       const tcb = nest ? 0 : sim.u32(sim.u32(KCB2 + 96));
       const key = nest ? 'interrupt' : tcb ? '0x' + (sim.read(tcb + 16, 2).reduce((x, y, k) => x | y << 8 * k, 0)).toString(16) : '0x0';
+      if (a >>> 0 === ISC_LOCK && lockPcs.includes(cores.regs()[9] >>> 0)) { this.run_locks.set(key, (this.run_locks.get(key) ?? 0) + 1); return; }
       let e = this.run_devices.get(key);
       if (!e) this.run_devices.set(key, e = { n: 0, first: [] });
       e.n += 1;

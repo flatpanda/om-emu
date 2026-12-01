@@ -9,7 +9,12 @@
 //                  own queue and task 168 goes on (its cmd 17, the display manager's cmd 18 from 0x503eba07, whose
 //                  reply S-CAMAPP's pump takes to queue 6); PLAY shows No Picture, the same frame as PLAY after 2 s
 //                  of idle, and PLAY returns. Control: the dispq-at-once mutant (the lab's discipline before 4.1.9)
-//                  runs cmd 4 inside cmd 15's run and stops at the cmd 18 post (depth 1), as 4.2.4 recorded
+//                  runs cmd 4 inside cmd 15's run and stops at the cmd 18 post (depth 1), as 4.2.4 recorded.
+//                  These sessions pin --cpu2 stand-in: whether task 168 is ready while cmd 15 waits is timing (4.1.9),
+//                  and under CPU 2 native (the E143 default since 2026-11-26) the start ends ~0.25 s later and task
+//                  168's cmd 4 / 17 / 18 comes only after PLAY's cmd 10 / 18 / 6 / 7, with no DISPLAY run open, so
+//                  nothing is kept. A fourth session runs PLAY at the start's end under CPU 2 native and checks what
+//                  holds whatever the order: No Picture, PLAY back to shooting, no DISPLAY run inside another
 //   node emu/test/test_dispq.mjs
 import { fileURLToPath } from 'node:url';
 
@@ -94,8 +99,11 @@ export async function dispqSession() {
   const D = await import('../src/lab/display.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const frames = {};
-  for (const [tag, mutant, wait] of [['PLAY at the start\'s end', null, 0], ['control dispq-at-once', 'dispq-at-once', 0], ['PLAY after 2 s', null, 2000]]) {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant }, env);
+  // [tag, mutant, idle before PLAY (ms), --cpu2, the race checks (task 168's cmd 4 sent while cmd 15 waits)]
+  for (const [tag, mutant, wait, cpu2, race] of [['PLAY at the start\'s end', null, 0, 'stand-in', true],
+    ['control dispq-at-once', 'dispq-at-once', 0, 'stand-in', true], ['PLAY after 2 s', null, 2000, 'stand-in', false],
+    ['PLAY at the start\'s end, CPU 2 native', null, 0, 'native', false]]) {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant, cpu2 }, env);
     pl.camapp_components = true; pl.camapp_native_tra = true;
     try {
       pl.open_session();
@@ -128,7 +136,7 @@ export async function dispqSession() {
       const back = (() => { s.key('play', 'down'); s.camapp.pump(); idle(100); s.key('play', 'up'); s.camapp.pump(); idle(800); return s.status().gui; })();
       ok(back === GUI_SHOOTING, `${tag}: PLAY again returns to the shooting screen (${back})`);
       ok(runs.every((x) => x.depth === 0), `${tag}: no DISPLAY run starts inside another (${JSON.stringify(runs.filter((x) => x.depth > 0).map((x) => [x.label, x.task, x.depth]))})`);
-      if (wait) continue;
+      if (!race) continue;
       // cmd 15's run, then the kept cmd 4 on the same task once it has ended, nothing between them
       const kept = recs.filter((x) => x.kept);
       const k = kept[0], w0 = runs[1]?.words?.[0];

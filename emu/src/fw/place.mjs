@@ -11,12 +11,21 @@ import { cached, alias, callAt, valueAt } from './facts.mjs';
 export const usedLength = (img) => { let n = img.length; while (n > 0 && img[n - 1] === 0xff) n--; return n; };
 // a target of a's paired calls that the pairs send to b at least twice in all (map.calls, map.ext entries)
 export const pairedTwice = (m) => { let n = 0; for (const k of m.values()) n += k; return n >= 2; };
-export const inDram = (v) => (v >= 0x60000000 && v < 0x78000000) || (v >= 0xa0000000 && v < 0xb8000000);   // 384 MiB, both views
+// whether an address lies in a build's DRAM, in both views (cached 0x60000000.., uncached 0xa0000000..), for a DRAM of
+// size bytes: the build's src/fw/board.mjs dram_size (512 MiB on the E143 family and the 0x60400020 bodies, 256 MiB on
+// E144; bin/port.mjs passes the size of the build the addresses are written against, a). At most 512 MiB, where the
+// cached view meets 0x80000000.
+export function dramTest(size) {
+  if (!Number.isInteger(size) || size <= 0 || size > 0x20000000) throw new Error(`src/fw/place.mjs: DRAM size ${size} is not 1..512 MiB`);
+  const cachedEnd = 0x60000000 + size, uncachedEnd = 0xa0000000 + size;
+  return (v) => (v >= 0x60000000 && v < cachedEnd) || (v >= 0xa0000000 && v < uncachedEnd);
+}
 
 // The map's seeds in a for a set of a's addresses (bin/port.mjs: the lab's literals; a chained port: the reference's
-// own placements), and the entries of a's called functions (alignPlace): {seeds, entries}.
-export function seedsFor(a, baseA, addrs) {
-  const aUsed = usedLength(a);
+// own placements), and the entries of a's called functions (alignPlace): {seeds, entries}. dramSize: a's DRAM size
+// (dramTest).
+export function seedsFor(a, baseA, addrs, dramSize) {
+  const aUsed = usedLength(a), inDram = dramTest(dramSize);
   // an address in its disassembly notation (CODE_BASE + offset) or in its run-time copy (baseA + offset)
   const inCode = (v) => v > CODE_BASE && v < CODE_BASE + aUsed, inCopy = (v) => v > baseA && v < baseA + aUsed;
   const seeds = [0];
@@ -69,20 +78,21 @@ const skel = (b, o) => { const op = b[o]; return (op >= 0xf0 && op <= 0xfe && op
 // -> {to: hex or null}), then the rules (the resource loader's pairs, loaderPairs: address -> address; the other
 // rules' pairs, rulePairs: address -> {to, how}, bin/port.mjs; the lab's scratch, scratch: src/fw/board.mjs scratch or
 // null), then a reference's override carried over (carried: address -> {to: number or null, how}, carryOverrides'),
-// then mapPlace, what the map answers. entries: seedsFor's.
-// What the map answers outside the scratch is a function of the two images, their bases, the map and the entries: each
-// answer is found once for every placer of that map with the same images, bases and entries (bin/port.mjs places
-// through the direct map in the chained port and in the body's own placement, and several bodies in one process
-// through a reference's map again); the answers are shared, not to be changed.
-const answers = new WeakMap();                     // map -> [{a, b, baseA, baseB, entries, known: address -> answer}]
-function answersOf({ a, b, baseA, baseB, map, entries }) {
+// then mapPlace, what the map answers. entries: seedsFor's. dramSize: a's DRAM size (dramTest), which bounds the
+// addresses of a placed as DRAM data.
+// What the map answers outside the scratch is a function of the two images, their bases, the map, the entries and a's
+// DRAM size: each answer is found once for every placer of that map with the same images, bases, entries and size
+// (bin/port.mjs places through the direct map in the chained port and in the body's own placement, and several bodies
+// in one process through a reference's map again); the answers are shared, not to be changed.
+const answers = new WeakMap();                     // map -> [{a, b, baseA, baseB, entries, dramSize, known: address -> answer}]
+function answersOf({ a, b, baseA, baseB, map, entries, dramSize }) {
   let l = answers.get(map); if (!l) answers.set(map, l = []);
-  let m = l.find((x) => x.a === a && x.b === b && x.baseA === baseA && x.baseB === baseB && x.entries === entries);
-  if (!m) l.push(m = { a, b, baseA, baseB, entries, known: new Map() });
+  let m = l.find((x) => x.a === a && x.b === b && x.baseA === baseA && x.baseB === baseB && x.entries === entries && x.dramSize === dramSize);
+  if (!m) l.push(m = { a, b, baseA, baseB, entries, dramSize, known: new Map() });
   return m.known;
 }
-export function placer({ a, b, baseA, baseB, map, entries, scratch = null, loaderPairs = new Map(), rulePairs = new Map(), overrides = new Map(), carried = new Map() }) {
-  const aUsed = usedLength(a);
+export function placer({ a, b, baseA, baseB, map, entries, dramSize, scratch = null, loaderPairs = new Map(), rulePairs = new Map(), overrides = new Map(), carried = new Map() }) {
+  const aUsed = usedLength(a), inDram = dramTest(dramSize);
   const inCode = (v) => v > CODE_BASE && v < CODE_BASE + aUsed, inCopy = (v) => v > baseA && v < baseA + aUsed;
   // The flash library (memcpy, memset, the core-id getter, ...) is outside the image: E143 runs it from flash
   // 0x5000xxxx, E144 from RAM 0x4700xxxx (src/fw/board.mjs library). The lab names it in the disassembly notation
@@ -272,7 +282,7 @@ export function placer({ a, b, baseA, baseB, map, entries, scratch = null, loade
     return e !== undefined && e !== o;
   }
   const inScratch = (v) => scratch !== null && v >= scratch.from && v < scratch.from + scratch.size;
-  const known = answersOf({ a, b, baseA, baseB, map, entries });
+  const known = answersOf({ a, b, baseA, baseB, map, entries, dramSize });
   function place(v) {
     if (overrides.has(v)) { const o = overrides.get(v); return { to: o.to === null ? null : parseInt(o.to, 16) >>> 0, how: 'override' }; }
     if (loaderPairs.has(v)) return { to: loaderPairs.get(v), how: 'res-loader' };

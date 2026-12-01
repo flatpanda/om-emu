@@ -136,7 +136,7 @@ export class StagedLoadSchedule {
   constructor(layout, { initialMask = 0 } = {}) {
     this.layout = layout;
     this.fullMask = layout.sections.reduce((m, s) => { const bit = s.n - 1; return bit >= 0 && bit < 32 ? (m | (1 << bit)) >>> 0 : m; }, 0);
-    this.mask = (initialMask >>> 0) & this.fullMask;
+    this.mask = ((initialMask >>> 0) & this.fullMask) >>> 0;
   }
   isReady(section) {
     if (section === 0) return true;
@@ -145,18 +145,18 @@ export class StagedLoadSchedule {
   }
   readySection(n) {
     const bit = n - 1;
-    if (bit >= 0 && bit < 32) this.mask = (this.mask | (1 << bit)) & this.fullMask;
-    return this.mask >>> 0;
+    if (bit >= 0 && bit < 32) this.mask = ((this.mask | (1 << bit)) & this.fullMask) >>> 0;
+    return this.mask;
   }
   setStageMask(mask) {
-    this.mask = (mask >>> 0) & this.fullMask;
+    this.mask = ((mask >>> 0) & this.fullMask) >>> 0;
     return this.mask;
   }
   advanceTier(tierIdx) {
     const t = STAGE_TIERS[tierIdx];
     if (!t) throw new RangeError(`StagedLoadSchedule: unknown tier ${tierIdx}`);
-    this.mask = (this.mask | t.mask) & this.fullMask;
-    return this.mask >>> 0;
+    this.mask = ((this.mask | t.mask) & this.fullMask) >>> 0;
+    return this.mask;
   }
   unloadedRanges(mask = this.mask) {
     return stagedUnloadedRanges(this.layout, mask);

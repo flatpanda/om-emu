@@ -18,7 +18,7 @@ function place(votes, walks = []) {
   const code = new Int32Array(SIZE).fill(-1);
   for (const [oa, ob] of walks) code[oa] = ob;
   const map = { code, data: new Map(votes.map(([v, m]) => [v >>> 0, new Map(m)])), calls: new Map(), ext: new Map() };
-  return placer({ a, b, baseA: BASE_A, baseB: BASE_B, map, entries: [] }).mapPlace;
+  return placer({ a, b, baseA: BASE_A, baseB: BASE_B, map, entries: [], dramSize: 512 << 20 }).mapPlace;
 }
 
 export function placeUnits() {

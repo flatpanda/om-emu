@@ -45,6 +45,9 @@ const resA = fs.readFileSync(path.join(REPO, resPath(MODELS.E143)));
 // the run-time bases (src/fw/models.mjs image_base), each checked against its reset head's jump (here and in body()):
 // E143's literals are classified at E143's, every address written for the model is at the model's
 const BASE_A = MODELS.E143.image_base;
+// the DRAM sizes the placement bounds a build's DRAM addresses by (src/fw/place.mjs dramTest): E143's from its board,
+// a body's (as a chained port's reference) from what the rules read (facts.board.dram_size), as its preload rows
+const DRAM_A = boardOf('E143').dram_size;
 const checkBase = (c, img, base) => {
   const r = imageBase(img);
   if (r.base !== base) throw new Error(`${c}: src/fw/models.mjs image_base 0x${base.toString(16)}, the reset head's jump at 0x${(CODE_BASE + r.at).toString(16)} gives 0x${r.base.toString(16)}`);
@@ -74,7 +77,8 @@ function body(c) {
   }
   const rulePairs = rulePlaces(facts);
   const img = Buffer.from(expandImage(new Uint8Array(raw), { base: m.image_base, preload: facts.board?.preload ?? board.preload }));
-  const b = { code: c, base: m.image_base, res, board, facts, loaderPairs, rulePairs, img };
+  const dram = facts.board?.dram_size ?? board.dram_size;
+  const b = { code: c, base: m.image_base, res, board, facts, loaderPairs, rulePairs, img, dram };
   bodies.set(c, b);
   return b;
 }
@@ -104,7 +108,7 @@ for (const [, t] of portedText) for (const m of t.matchAll(LIT)) lits.add(parseI
 // at the play bring-up (X, 2026-11-02, the direct maps with and without them; that the 0x501e950b pair is the wrong
 // one is I: the other one is the pair the settings DB init's placement and modelcheck's runs rest on)
 const UNSEEDED = new Set([0x501e950b, 0x501e94fd]);
-const { seeds, entries } = seedsFor(A, BASE_A, [...lits].filter((v) => !UNSEEDED.has(v)));
+const { seeds, entries } = seedsFor(A, BASE_A, [...lits].filter((v) => !UNSEEDED.has(v)), DRAM_A);
 
 // A map depends only on its two images, their bases, its seeds and xmap.mjs: cached under emu/out/port-cache as
 // <name>-<key>.json (a re-port after a change to the lab or the overrides skips the minutes the walks take). The
@@ -161,14 +165,14 @@ function effective(c) {
   }
   const legAddrs = [...new Set([...[...ref.values()].filter((o) => o.to !== null).map((o) => o.to),
     ...Object.entries(refKnobs).flatMap(([k, v]) => knobAddresses(k, v))])].sort((x, y) => x - y);
-  const leg = seedsFor(rb.img, rb.base, legAddrs);
+  const leg = seedsFor(rb.img, rb.base, legAddrs, rb.dram);
   const legMap = cachedMap(`${R}-${c}`, rb.img, tb.img, rb.base, tb.base, leg.seeds);
-  const legP = placer({ a: rb.img, b: tb.img, baseA: rb.base, baseB: tb.base, map: legMap, entries: leg.entries });
-  const dirP = placer({ a: A, b: tb.img, baseA: BASE_A, baseB: tb.base, map: directMap(c), entries });
+  const legP = placer({ a: rb.img, b: tb.img, baseA: rb.base, baseB: tb.base, map: legMap, entries: leg.entries, dramSize: rb.dram });
+  const dirP = placer({ a: A, b: tb.img, baseA: BASE_A, baseB: tb.base, map: directMap(c), entries, dramSize: DRAM_A });
   const refOverrides = new Map([...ref].filter(([v]) => !own.has(v)));
   const r = carryOverrides({ overrides: refOverrides, leg: legP.mapPlace, direct: dirP.mapPlace, factsRef: rb.facts, factsTgt: tb.facts });
   const knobs = Object.fromEntries(carry.map((k) => [k, carryKnob(k, refKnobs[k], { a: rb.img, b: tb.img, map: legMap, mapPlace: legP.mapPlace })]));
-  const refDirect = placer({ a: A, b: rb.img, baseA: BASE_A, baseB: rb.base, map: directMap(R), entries }).mapPlace;
+  const refDirect = placer({ a: A, b: rb.img, baseA: BASE_A, baseB: rb.base, map: directMap(R), entries, dramSize: DRAM_A }).mapPlace;
   const f = fillUnplaced({ addrs: lits, skip: new Set([...own.keys(), ...ref.keys()]), leg: legP.mapPlace, direct: dirP.mapPlace, refDirect });
   chains.set(c, { ref: R, map: legMap.stats, report: { ...r.report, filled: f.report }, knobs });
   for (const [v, o] of r.carried) eff.set(v, o);
@@ -213,8 +217,9 @@ function writePorts() {
   fs.writeFileSync(PORTS_FILE, portLines.join('\n'));
 }
 // region constants of the address map itself, never translated: the notation's base, E143's run-time base (the lab
-// uses IMAGE_BASE, src/fw/model.mjs), the two DRAM views
-const FIXED = new Set([CODE_BASE, BASE_A, 0x60000000, 0xa0000000]);
+// uses IMAGE_BASE, src/fw/model.mjs), the two DRAM views, and the CPU window's base (src/dev/bus.mjs WINDOW), inside
+// E143's 512 MiB of DRAM
+const FIXED = new Set([CODE_BASE, BASE_A, 0x60000000, 0xa0000000, 0xb8000000]);
 
 // One body's port: its PORTS, FACTS and KNOBS entries, and emu/out/port/<code>. The placed rules add to copies of the
 // body's facts and rule pairs, which a later body's chained port reads as the reference's (body()).
@@ -229,7 +234,7 @@ function port(code) {
   const overrides = ownOverrides(code);
   const carried = new Map([...effective(code)].filter(([v]) => !overrides.has(v)));
   const chain = chains.get(code) ?? null;
-  const { place, mapPlace } = placer({ a: A, b: B, baseA: BASE_A, baseB: BASE_B, map, entries, scratch: BOARD_B.scratch, loaderPairs, rulePairs, overrides, carried });
+  const { place, mapPlace } = placer({ a: A, b: B, baseA: BASE_A, baseB: BASE_B, map, entries, dramSize: DRAM_A, scratch: BOARD_B.scratch, loaderPairs, rulePairs, overrides, carried });
   // the rules that read code relative to an E143 function, at its place here (src/fw/facts.mjs readPlacedFacts), and the
   // E143 addresses they place (src/fw/facts.mjs placedRulePlaces)
   Object.assign(facts, readPlacedFacts({ img: B, at: (v) => place(v)?.to ?? null }));

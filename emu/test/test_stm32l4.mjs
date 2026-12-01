@@ -104,6 +104,18 @@ export function stm32Units() {
     eq('RCC a reset bit resets its peripheral once', resets, 1);
     r.write(0x94, 4, 1 << 23);
     eq('RCC CSR RMVF clears the reset flags', r.read(0x94, 4) >>> 24, 0);
+    let seen = 0;
+    r.clockUsers.push({ before: () => seen++, after: () => seen++ });
+    r.write(0x94, 4, (r.read(0x94, 4) & ~0xf00) | (7 << 8));             // CSR.MSISRANGE 8 MHz
+    eq('RCC a CSR.MSISRANGE change notifies the clock users', seen, 2);
+    r.write(0x94, 4, r.read(0x94, 4) | 1);                                // LSION
+    eq('RCC a CSR.LSION change notifies the clock users', seen, 4);
+    r.write(0x94, 4, r.read(0x94, 4));
+    eq('RCC a CSR write of the same value does not', seen, 4);
+    r.write(0x88, 4, 1 << 12);                                            // CCIPR.I2C1SEL SYSCLK
+    eq('RCC a CCIPR change notifies the clock users', seen, 6);
+    r.write(0x88, 4, 1 << 12);
+    eq('RCC a CCIPR write of the same value does not', seen, 6);
   }
 
   // ---- FLASH: the unlock and lock, page and mass erase, double-word and fast programming, BSY / EOP, the error flags
@@ -355,6 +367,25 @@ export function stm32Units() {
     eq('I2C the bytes and the STOP reached the device', got.join(','), '17,34,P');
     eq('I2C STOPF after AUTOEND', (i2c.read(0x18, 4) >>> 5) & 1, 1);
     eq('I2C the log', JSON.stringify(i2c.log.map((t) => [t.addr, t.ack])), '[[9,false],[107,true]]');
+    // RELOAD: one byte, TCR holding the bus, then a second chunk of one byte with AUTOEND
+    got.length = 0;
+    i2c.write(0x1c, 4, 0x20);
+    i2c.write(0x00, 4, 1 | (1 << 4) | (1 << 5) | (1 << 6));             // PE NACKIE STOPIE TCIE
+    i2c.write(0x04, 4, (0x6b << 1) | (1 << 16) | (1 << 24) | (1 << 13)); // 1 byte, RELOAD, START
+    c.pass(10000);
+    i2c.write(0x28, 4, 0x33);
+    c.pass(10000);
+    eq('I2C RELOAD: TCR after NBYTES, BUSY, no STOP', [(i2c.read(0x18, 4) >>> 7) & 1, (i2c.read(0x18, 4) >>> 15) & 1, got.join()].join(), '1,1,51');
+    eq('I2C RELOAD: the event IRQ with TCIE', irq.get(31), true);
+    i2c.write(0x04, 4, (0x6b << 1) | (1 << 24));                         // NBYTES 0: TCR stays
+    c.pass(10000);
+    eq('I2C RELOAD: NBYTES 0 leaves TCR set', (i2c.read(0x18, 4) >>> 7) & 1, 1);
+    i2c.write(0x04, 4, (0x6b << 1) | (1 << 16) | (1 << 25));             // NBYTES 1, RELOAD clear, AUTOEND
+    eq('I2C RELOAD: a non-zero NBYTES clears TCR, TXIS asks for the byte', [(i2c.read(0x18, 4) >>> 7) & 1, (i2c.read(0x18, 4) >>> 1) & 1].join(), '0,1');
+    i2c.write(0x28, 4, 0x44);
+    c.pass(10000);
+    eq('I2C RELOAD: the second chunk and the AUTOEND STOP', [got.join(), (i2c.read(0x18, 4) >>> 5) & 1, (i2c.read(0x18, 4) >>> 15) & 1].join(), '51,68,P,1,0');
+    eq('I2C RELOAD: one transfer in the log', JSON.stringify(i2c.log.at(-1).bytes), '[51,68]');
   }
   // ---- I2C as a slave: a board master's write of two bytes, then a repeated START and a read of one, at 100 kHz
   {
@@ -508,6 +539,26 @@ export function stm32Units() {
     eq('RTC wake-up timer WUTF after 1 s', (rtc.read(0x0c, 4) >>> 10) & 1, 1);
     eq('RTC wake-up raises EXTI line 20', ex.includes('20:1'), true);
     eq('RTC a wake-up source for standby', rtc.wakeSource(), true);
+  }
+  // ---- RTC: the wake-up timer across an HCLK change keeps the part of its period already counted
+  {
+    const c = clock();
+    let hclk = 16e6;
+    const rtc = new Rtc({ sched: c.sched, exti: { line: () => {} }, rtcHz: () => 32768, hclkHz: () => hclk, dbp: () => true });
+    rtc.write(0x24, 4, 0xca); rtc.write(0x24, 4, 0x53);
+    rtc.write(0x14, 4, 0);                                                // WUTR 0
+    rtc.write(0x08, 4, (1 << 10) | 4);                                    // WUTE, 1 Hz
+    c.pass(8e6);                                                          // half a second at 16 MHz
+    rtc.advance(); hclk = 4e6; rtc.clockChanged();                        // RCC's clock users around the change
+    c.pass(2e6 - 10);
+    eq('RTC wake-up not yet before the other half second at 4 MHz', (rtc.read(0x0c, 4) >>> 10) & 1, 0);
+    c.pass(20);
+    eq('RTC wake-up after the other half second at 4 MHz', (rtc.read(0x0c, 4) >>> 10) & 1, 1);
+    rtc.write(0x0c, 4, 0);                                                // WUTF cleared (10 cycles after it set)
+    c.pass(4e6 - 30);
+    eq('RTC wake-up: the next period whole at the new clock', (rtc.read(0x0c, 4) >>> 10) & 1, 0);
+    c.pass(20);
+    eq('RTC wake-up: the next period ends 1 s later', (rtc.read(0x0c, 4) >>> 10) & 1, 1);
   }
 
   // ---- ADC: the power-up sequence and a single conversion

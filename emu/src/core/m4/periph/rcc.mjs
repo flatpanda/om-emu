@@ -10,7 +10,7 @@
 import { PlainRegs, merge } from './regs.mjs';
 
 export const MSI_HZ = [100e3, 200e3, 400e3, 800e3, 1e6, 2e6, 4e6, 8e6, 16e6, 24e6, 32e6, 48e6];
-export const HSI16_HZ = 16e6, LSE_HZ = 32768, LSI_HZ = 32000, HSI48_HZ = 48e6;
+export const HSI16_HZ = 16e6, LSE_HZ = 32768, LSI_HZ = 32000;
 const AHB_DIV = [1, 1, 1, 1, 1, 1, 1, 1, 2, 4, 8, 16, 64, 128, 256, 512];
 const APB_DIV = [1, 1, 1, 1, 2, 4, 8, 16];
 
@@ -69,10 +69,17 @@ export class Rcc extends PlainRegs {
   }
 
   wr(off, v, mask) {
-    if (off !== CR && off !== CFGR && off !== PLLCFGR && off !== BDCR) return this.write1(off, v, mask);
+    if (off !== CR && off !== CFGR && off !== PLLCFGR && off !== BDCR && !this.clockWrite(off, v, mask)) return this.write1(off, v, mask);
     for (const u of this.clockUsers) u.before();
     this.write1(off, v, mask);
     for (const u of this.clockUsers) u.after();
+  }
+  // a CSR write that changes MSISRANGE or LSION, or a CCIPR write that changes a kernel clock selection: the clock
+  // users see it as a clock change (only when the value changes, so a write of the same value leaves time alone)
+  clockWrite(off, v, mask) {
+    if (off === CSR) return ((merge(this.get(CSR), v, mask, 0x00800f01) ^ this.get(CSR)) & 0xf01) !== 0;
+    if (off === CCIPR) return merge(this.get(CCIPR), v, mask) !== this.get(CCIPR);
+    return false;
   }
   write1(off, v, mask) {
     if (off === CR) return this.writeCr(merge(this.get(CR), v, mask, 0x0f0f0bfd));

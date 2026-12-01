@@ -38,6 +38,7 @@ export class Rtc extends Regs {
     this.acc = 0;                                 // RTC clock periods not yet an ck_apre period
     this.at = this.sched ? this.sched.now() : 0;
     this.wuEv = this.sched ? this.sched.cancel(this.wuEv) : null;
+    this.wu = null;                               // the running wake-up count (wakeTimer)
     this.rsfEv = this.sched ? this.sched.cancel(this.rsfEv) : null;
     this.secEv = this.sched ? this.sched.cancel(this.secEv) : null;
     this.isr |= RSF;
@@ -67,7 +68,15 @@ export class Rtc extends Regs {
     const per = this.apre() * this.hclkHz() / this.rtcHz();
     return Math.max(1, Math.ceil((this.spre() - this.sub) * per - this.acc * this.hclkHz() / this.rtcHz()));
   }
-  clockChanged() { this.advance(); this.schedule(); }
+  // a clock change (RCC): the calendar caught up, the alarm check and a running wake-up timer rescheduled at the new
+  // rates, the timer keeping the part of its period already counted
+  clockChanged() {
+    this.advance(); this.schedule();
+    const w = this.wu;
+    if (!this.wuEv || !w) return;
+    if (this.hclkHz() === w.hclk && this.rtcHz() === w.rtc) return;
+    this.wakeTimer(Math.max(0, w.left - (this.sched.now() - w.at) / w.cycles));
+  }
 
   // ---- the calendar as registers
   date() { return new Date(Date.UTC(2000, 0, 1) + this.secs * 1000); }
@@ -184,15 +193,18 @@ export class Rtc extends Regs {
     this.lines();
     this.schedule();
   }
-  // the wake-up timer: (WUTR + 1) periods of its clock to each WUTF
-  wakeTimer() {
+  // the wake-up timer: (WUTR + 1) periods of its clock to each WUTF; left, the fraction of that still to count (1 for a
+  // full period, less when a clock change reschedules it); this.wu, the running count's rates for clockChanged
+  wakeTimer(left = 1) {
     this.wuEv = this.sched.cancel(this.wuEv);
+    this.wu = null;
     if (!(this.cr & (1 << 10)) || !this.rtcHz()) return;
     const sel = this.cr & 7;
     const hz = sel < 4 ? this.rtcHz() / (16 >> sel) : this.rtcHz() / (this.apre() * this.spre());
     const periods = (this.wutr + 1) + (sel >= 6 ? 0x10000 : 0);
     const cycles = Math.max(1, Math.round(periods * this.hclkHz() / hz));
-    this.wuEv = this.sched.after(cycles, () => { this.wuEv = null; this.isr |= WUTF; this.lines(); this.wakeTimer(); }, 'RTC wake-up');
+    this.wu = { at: this.sched.now(), cycles, left, hclk: this.hclkHz(), rtc: this.rtcHz() };
+    this.wuEv = this.sched.after(Math.max(1, Math.round(cycles * left)), () => { this.wuEv = null; this.wu = null; this.isr |= WUTF; this.lines(); this.wakeTimer(); }, 'RTC wake-up');
   }
   // the alarms are checked at each second while one is enabled
   schedule() {

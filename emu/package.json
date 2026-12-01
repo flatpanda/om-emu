@@ -7,8 +7,8 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "test": "node bin/test.mjs",
-    "test:pure": "node bin/test-pure.mjs",
-    "test:fast": "node bin/test-pure.mjs --no-facts",
+    "test:pure": "node bin/test-pure.mjs --facts",
+    "test:fast": "node bin/test-pure.mjs",
     "test:facts": "node test/test_facts.mjs",
     "golden": "node bin/golden.mjs check",
     "play": "sh play.sh",

@@ -64,7 +64,7 @@ path/offset as below.
 | `uartsh.mjs` | types timed commands into the A53's console shell (`SHCMDS=` for `run-isc.sh`) |
 | `om-isc.c` | the QEMU sysbus device: backs the ISC windows (one backing for both pool views) + irqcon banks, bridges doorbells, models the `mn_sio_uart` console (TX to stderr, RX from a chardev, both interrupts) |
 | `om-isc-qemu.patch` | the board hook (`hw/arm/virt.c`) + `hw/misc/meson.build` line for the device |
-| `build-qemu.sh` | fetch + patch + build the aarch64 QEMU with the device (into `$HOME/qemu-om`) |
+| `build-qemu.sh` | fetch + patch + build the aarch64 QEMU with the device (in `$HOME/qemu-src/qemu-11.1.2/build`, not installed) |
 | `run-isc.sh` | boot the A53 live and run the MN peer; capture the ISC traffic |
 
 ## Prerequisites (inside the VM only)
@@ -95,7 +95,7 @@ Put `Image`, `rootfs.sqfs`, `nep1.dts` in one dir; `export IMG=<that dir>`.
 ## Reproduce
 
 ```
-# build the patched QEMU with the om-isc device (into $HOME/qemu-om)
+# build the patched QEMU with the om-isc device (in $HOME/qemu-src/qemu-11.1.2/build)
 bash build-qemu.sh
 
 # bring ISC up LIVE: boot the A53, run the MN peer, exchange messages.

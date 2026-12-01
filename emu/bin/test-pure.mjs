@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The firmware-free tier of bin/test.mjs: the tests that need no firmware image and nothing under emu/out/, so they run
-// on any checkout with node (npm run test:pure, a few seconds). The recorded ISA vectors
+// on any checkout with node (npm run test:fast, a few seconds; npm run test:pure adds --facts). The recorded ISA vectors
 // (test/fixtures/isa_vectors.json) on both engines, the core's two tiers in lockstep and its length tables
 // (test_core.mjs), the pure sha256, the router's request bodies, the browser player's driver, result box and page
 // after a stop, the players' Card panel and session options (the card's reader, the card routes on a headless
@@ -63,7 +63,7 @@
 // the caduceus-om3 release pins' checks on made-up folders (test_caduceus.mjs caduceusUnits), and the session's
 // card:out / card:in tokens (test_nocard.mjs nocardUnits), and the still's stage builders' read-set bookkeeping and
 // pins (test_stages.mjs stagesUnits, A-STAGEJOB).
-// bin/test.mjs runs all of these too, with everything else.
+// bin/test.mjs runs all of these too, with everything else (and checks that every unit imported here is called there).
 // Also here and there, the small units: the memory map's rules at addRegion (test_mem.mjs memUnits).
 // What a firmware file is, --main's patches from a .BIN container and the gate's reasons, on made-up bodies
 // (test_identify.mjs identifyUnits).

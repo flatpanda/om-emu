@@ -1525,6 +1525,45 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
     bad += r.bad.length;
   }
 }
+// bin/test-pure.mjs's units whose firmware sessions run above but whose firmware-free halves ran only there: the
+// session tool's call token, S-CAMFE's control plane, the second core on a blank image, HALF_AF's rule, and the
+// session CLI's --cpu2 / --camapp / --play-native, the resource-block patch, the live cpu2 op, the browser's URL args
+{
+  const { callTokenUnits } = await import('../test/test_call.mjs');
+  const { camFeUnits } = await import('../test/test_camfe.mjs');
+  const { coresUnits } = await import('../test/test_cpu2.mjs');
+  const { fnLeverUnits } = await import('../test/test_fnlever.mjs');
+  const { sessionCliUnits } = await import('../test/test_session_cli.mjs');
+  const { resPatchUnits } = await import('../test/test_respatch.mjs');
+  const { debugCpu2Units } = await import('../test/test_debug_cpu2.mjs');
+  const { webArgsUnits } = await import('../test/test_web_args.mjs');
+  for (const [label, r] of [
+    ['session call token units (host/session.mjs)', callTokenUnits()],
+    ['S-CAMFE control plane units', camFeUnits()],
+    ['second core units on a blank image (src/core/cores.mjs)', await coresUnits()],
+    ['S-RELSEQ / S-SEQSTANDBY units (HALF_AF)', await fnLeverUnits()],
+    ['session CLI --cpu2 / --camapp / --play-native units', sessionCliUnits()],
+    ['resource-block (0101) patch units (src/fw/respatch.mjs)', resPatchUnits()],
+    ['live debug API cpu2 op units', debugCpu2Units()],
+    ['browser player cpu2 / camapp / play_native URL args', webArgsUnits()],
+  ]) {
+    console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    bad += r.bad.length;
+  }
+}
+// bin/test-pure.mjs is the firmware-free tier of this file: every function it imports from a test module is called
+// here too, so a suite added only there fails this check instead of silently dropping out of the full run
+{
+  const here = fs.readFileSync(new URL(import.meta.url), 'utf8');
+  const pure = fs.readFileSync(new URL('./test-pure.mjs', import.meta.url), 'utf8');
+  const names = [...pure.matchAll(/^import \{([^}]*)\} from '\.\.\/test\/test_\w+\.mjs';$/gm)].flatMap((m) => m[1].split(',').map((s) => s.trim()).filter(Boolean));
+  const missing = names.filter((n) => !new RegExp(`\\b${n}\\(`).test(here));
+  const checks = names.length ? names.length : 1, miss = names.length ? missing : ['no test module imports found in bin/test-pure.mjs'];
+  console.log(`bin/test-pure.mjs's suites run here too: ${checks - miss.length}/${checks}`);
+  miss.forEach((n) => console.log('   not called in bin/test.mjs:', n));
+  bad += miss.length;
+}
 const fa = factsTests();
 console.log(`firmware facts (${fa.models} unpacked main blocks): ${fa.checks - fa.bad.length}/${fa.checks}`);
 fa.bad.forEach((x) => console.log('  ', x));

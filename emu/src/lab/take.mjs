@@ -80,9 +80,9 @@ import { CPU2_TASKS } from './cpu2.mjs';
 import { CamFe } from '../dev/camfe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
-export class TakeError extends FirmwareError {}
+class TakeError extends FirmwareError {}
 
-export const TAKE_E143 = {
+const TAKE_E143 = {
   init: 0x502CCFF8,
   ustart2: 0xA32D6D58,        // USTART2's stage word (0x5012abe6 reads it, 0x5012abef sets it, H-TAKEINIT)
   // the tasks' tid words, entries and the return of their receive (a2 the message)
@@ -106,7 +106,7 @@ const CP_POST = 0x61;
 // send's return in TAKE's reply function 0x502ce619 ({u16 status, token, word 3} to the request's word 0)
 const T_REPLY = 0x502CE63B;
 // S-TAKEREQ's queues: id -> name (the object-name table's, CPU 2's from its own table, docs/hle-gaps/4.1.md 4.1.1)
-export const TAKE_REQ_QUEUES = {
+const TAKE_REQ_QUEUES = {
   0x09: 'BC_EXEC', 0x57: 'STB_EXTERNAL', 0x5B: 'TAKE_EXPOSE', 0x5D: 'TAKE_FOCUS', 0xD7: 'TAKE_POWER_MANAGER_EXEC',
   0x2001: 'MOV_COMMAND', 0x2005: 'SDET_EXEC', 0x2006: 'WB_MOV',
 };
@@ -147,7 +147,7 @@ const LIMIT = 2000000;
 // Round 2 (H-TAKEMAIN, S-THRTAKEOVER; the header's round-2 paragraph). TAKE_MAIN's loop (0x503996c3) waits on its flag
 // and takes, by the bits, its internal mailbox (bit 1, 0x502ce7c8), TAKE_EXEC (bit 2, 16 bytes) and TAKE_POST (bit 4,
 // 12 bytes), each through its state's command table (0x605bfbc8, 20 bytes a state; its state the u16 0x62a3f018)
-export const TAKE_MAIN_E143 = {
+const TAKE_MAIN_E143 = {
   init: 0x50399619,
   main: { tid: 0x60042DFC, entry: 0x503996C3 },
   cp: { tid: 0x60042E0A, entry: 0x5039A09E, received: 0x5039A0BC },   // TAKE_MAIN_CP's receive's return, a2 the message
@@ -160,7 +160,7 @@ export const TAKE_MAIN_E143 = {
 const TAKE_EXEC = 0x5A, TAKE_POST = 0x63;
 const TAKE_MAIN_QUEUES = { 0x5A: 'TAKE_EXEC', 0x63: 'TAKE_POST', 0xA8: 'TAKE_IMDFUNC', 0xB8: 'TAKE_MAIN_CP' };
 // S-THRTAKEOVER: CapThr's state word, its setter and the value the boot take-over's kinds 1 and 2 write
-export const THR_TAKEOVER = { set: 0x50BCECB8, word: 0x60362B38, value: 0x01010202 };
+const THR_TAKEOVER = { set: 0x50BCECB8, word: 0x60362B38, value: 0x01010202 };
 // S-TAKEREQ's queues for TAKE_MAIN's requests: CPU 3's FACE_FD (queue 2 of CPU 3's run in the object-name table,
 // pointer at 0x6034d0d4 + 0x20 * 5 + 4 * 3)
 Object.assign(TAKE_REQ_QUEUES, { 0x3002: 'FACE_FD' });
@@ -729,7 +729,7 @@ export class TakeProbe {
 // on TAKE's requests asks it (X)
 // (STB_EXTERNAL's loop receives 16 bytes {reply queue, token, command, parameter} into (44,sp) with OlyQeRd, its return
 // at 0x501b759b with d0 0 for a message, 0x501b7585..0x501b7594)
-export const STB_E143 = {
+const STB_E143 = {
   tasks: {
     handler: { name: 'STB_HANDLER_PROC', tid: 0x60042E3C, entry: 0x501BB24A },
     external: { name: 'STB_EXTERNAL', tid: 0x60042DF0, entry: 0x501B7465 },
@@ -755,7 +755,7 @@ const STB_ANSWER_MS = 1000, STB_STEP_MS = 10;
 //               queue and logs any other before it sends it synchronously all the same (0x506eab3a..0x506eab75)
 // Natively too, recorded: TAKE's event post 0x502ce5e6 to API_EVENT (the application's queue 6) and TAKE_MAIN's reply
 // to the take request's requester (0x50399c4f). S-TAKECAM takes the camera driver's request 144 as it takes 148
-export const FOCUS_E143 = {
+const FOCUS_E143 = {
   name: 'TAKE_FOCUS', tid: 0x60042DF6, entry: 0x509A0EBE, queue: 0x5D,
   received: 0x509A0EF5,       // its receive's (0x506ea9a8 at 0x509a0eee) return: the 16-byte message at sp + 4
   reply: 0x506EA9A5,          // its reply's (0x506ea985) OlyQeWr return
@@ -815,7 +815,7 @@ CAM_REQUESTS[144] = 'TAKE_MAIN RdyFcsRdy1, 0x503c2e21';
 // (hle-gaps/4.2.md 4.2.6). So S-TAKECAM keeps answering requests 6 and 5 (the power-off's first
 // event sends the front end a kind-7 request, 0x5019cf56), and cam_install only records the sequences' events and
 // rail steps for a test that makes the request itself (test_expcb.mjs camFrontEndSession)
-export const CAM_E143 = {
+const CAM_E143 = {
   init: 0x502A49EC,
   init2: 0x50155357,          // cam.c's second init (USTART's call at 0x50024d80; H-CAMINIT2, round 5)
   pool: 0x6299726C,           // the request pool's free-list head (u16; 0xffff: empty)

@@ -294,7 +294,7 @@ import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE
 import { geometry as rawGeometry, rawFrame } from './rawframe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
-export class RecError extends FirmwareError {}
+class RecError extends FirmwareError {}
 
 // REC_FILE natively on a body that gives rec_native (src/fw/models.mjs), at the addresses and layouts the rule reads
 // (fact 'rec_file', src/fw/facts.mjs recFile, with their evidence): E143's REC_FILE_E143 there, the EXIF init
@@ -336,7 +336,7 @@ export const REC_NATIVE = MODEL_INFO.rec_native === true;
 //             observed, the release and the create's handle, at id in the image (the packet's ImgProID[0], the dump's
 //             +36; on E146 and E147 the image record's +0; checked against the handle ImageParam hands the set in
 //             d0); packet: ImageParam's frame slot of its a0, the packet (0x50542528), at the set's call
-export const recImageFacts = () => fact('rec_image', REC_IMAGE_E143);
+const recImageFacts = () => fact('rec_image', REC_IMAGE_E143);
 // the shot's EXIF parameter block (S-EXIFPRM): the fields the lab writes are the rule's (exif: E143's the EXIF module's
 // tag table at body 0x6058e0, {u16 tag, u16 type, u32 bytes, u32 offset}, gives DateTime 0x0132 +1364, DateTimeOriginal
 // 0x9003 +4089, CreateDate 0x9004 +4109, DigitalZoomRatio 0xa404 +4228)
@@ -393,7 +393,7 @@ export const HEADER = REC_FILE_E143.jpeg.header;
 // runs the same function)
 const PRECON_INIT = 0x502A49B3;
 // the rule's facts for this model (E143's given at REC_FILE_E143); throws on a body without them
-export const recFacts = () => fact('rec_file', REC_FILE_E143);
+const recFacts = () => fact('rec_file', REC_FILE_E143);
 
 export class RecFile {
   // storage: src/lab/storage.mjs Storage (its session, its fnode and name layouts, the recorder's clock read)

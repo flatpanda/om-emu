@@ -32,7 +32,7 @@
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
-export const DML_SIZE = 0x2000;
+const DML_SIZE = 0x2000;
 export const CTRL = 0x000, STATUS = 0x004, START = 0x010, OUT_ADDR = 0x1118, OUT_COUNT = 0x111c;
 export const S_DONE = 0x4000, CLASSES = 9, RECORD = 16;
 const POWER_UP = new Set([0x1408, 0x1418, 0x140c, 0x141c]), POWER_DOWN = new Set([0x1400, 0x1410, 0x1404, 0x1414]);
@@ -40,7 +40,7 @@ const POWER_UP = new Set([0x1408, 0x1418, 0x140c, 0x141c]), POWER_DOWN = new Set
 // without a timeout, so only the lab's pace depends on it)
 export const RUN_NS = 10e6;
 // the runs whose register images are kept (the newest; older ones are counted and dropped)
-export const IMAGES_KEPT = 16;
+const IMAGES_KEPT = 16;
 
 export class Dml {
   // cfg: the board's dml {base, irq}

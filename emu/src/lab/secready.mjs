@@ -50,7 +50,7 @@ const PCS = 8;          // the run-time watch's first pcs kept per record
 // `mov d0,d2; mov d2,d0; call TEST`, sleeps between): their image offsets, or null where the image holds no test of
 // the word (test/test_bootstage.mjs reads the same pair)
 const TEST_TAIL = [0x28, 0xff, 0x8a, 0x01, 0xf2, 0x92, 0x88, 0xf2, 0x04, 0xc8, 0x06, 0x80, 0x01, 0xca, 0x03, 0x00, 0xde, 0x80, 0x04];
-export function stageGates(img, stage) {
+function stageGates(img, stage) {
   let test = null;
   for (let o = img.indexOf(0xfc); o >= 0 && o + 6 + TEST_TAIL.length <= img.length; o = img.indexOf(0xfc, o + 1)) {
     if (img[o + 1] !== 0xa5 || u32(img, o + 2) !== stage) continue;
@@ -80,7 +80,7 @@ export function sectionOf(layout, a) {
 // The changed ranges (sorted [offset, length] of the main block) cut at the sections' bounds: [{lo, hi, n}],
 // run-time, only the pieces inside a section's loaded range (the head's copies are in place from the reset, and a
 // gap is S-STALERAM's)
-export function patchedPieces(layout, changed) {
+function patchedPieces(layout, changed) {
   const out = [];
   for (const [off, len] of changed) {
     const lo = layout.base + off, hi = lo + len;

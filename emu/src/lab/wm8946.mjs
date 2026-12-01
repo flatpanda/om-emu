@@ -41,7 +41,7 @@ import { SIO_OPEN, SIO_CONFIG, SIO_TRANSFER, SIO_CLOSE } from './scpulink.mjs';
 
 export class Wm8946Error extends FirmwareError {}
 
-export const WM8946_CHANNEL = 14;
+const WM8946_CHANNEL = 14;
 export const VOLUME_REGS = [0x0a, 0x0b, 0x28, 0x29, 0x47];
 const READ = 0x80, DESC_BYTES = 28, CONFIG_BYTES = 16, LOG_KEPT = 64;
 

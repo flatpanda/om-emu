@@ -100,13 +100,13 @@ export function readBody(raw) {
 }
 const isDict = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Uint8Array) && !(v instanceof Map);
 // the largest side /api/card/image draws (web/cardfiles.mjs IMAGE_MAX), and how long a card read waits by default (s)
-export const CARD_IMAGE_MAX = 4096, CARD_TIMEOUT_S = 60;
+const CARD_IMAGE_MAX = 4096, CARD_TIMEOUT_S = 60;
 // a file name as a quoted-string of Content-Disposition: printable ASCII, without quotes and backslashes
 const dispositionName = (name) => name.replace(/[^ -~]|["\\]/g, '_');
 
 // A request path split at its first '?', and its query as an object (later keys win, a bare key maps to '').
 // Values are taken as they are (no percent-decoding).
-export function parseQuery(p) {
+function parseQuery(p) {
   const i = p.indexOf('?');
   const path = i < 0 ? p : p.slice(0, i), q = i < 0 ? '' : p.slice(i + 1);
   const args = {};

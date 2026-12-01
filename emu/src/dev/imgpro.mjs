@@ -53,20 +53,22 @@
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
-export const IMGPRO_SIZE = 0x1000;
+const IMGPRO_SIZE = 0x1000;
 export const OFF = 0x000, ON = 0x004, STOP = 0x008, ARM = 0x00c, START = 0x018, STATUS = 0x020, ENABLE = 0x028;
-export const OP = 0x108, MODE = 0x380, RESULT = 0x3b0;
-export const S_END = 1;
+const OP = 0x108;
+export const MODE = 0x380;
+const RESULT = 0x3b0;
+const S_END = 1;
 // the words written 1 by the init, the starts and the end (their meaning I)
 const CONTROLS = new Set([0x030, 0x040, 0x044, 0x048, 0x04c, 0x070, 0x074]);
 // every parameter word an absolute operand of the driver names (0x5050af26..0x5050b547, the handler 0x5048bfe3)
 const PARAMS = new Set([...Array.from({ length: 19 }, (_, i) => 0x080 + 4 * i), 0x0fc, 0x108, ...Array.from({ length: 12 }, (_, i) => 0x380 + 4 * i)]);
 // a fill mode's words, each of which kind 14's set-up writes before every start of that mode (0x5050b118..b5)
 const FILL_WORDS = { 4: [0x084, 0x384, 0x390, 0x398], 5: [0x084, 0x0b8, 0x390, 0x394, 0x398, 0x39c] };
-export const OP_FILL = 3, LINEAR = 4, RECT = 5;
+const OP_FILL = 3, LINEAR = 4, RECT = 5;
 // A-IMGPRO-1: 1 ms of lab time a run
 export const RUN_NS = 1e6;
-export const RUNS_KEPT = 16;
+const RUNS_KEPT = 16;
 
 export class Imgpro {
   // cfg: the board's imgpro {base, irq}; bus: the machine's om1.bus (src/dev/bus.mjs)

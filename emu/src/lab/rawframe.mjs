@@ -44,9 +44,9 @@ import { hex8 as h8 } from '../util/hex.mjs';
 import { u16 } from '../util/bytes.mjs';
 
 // a Bayer buffer or MM block the fill cannot use, found on the body at run time
-export class RawFrameError extends FirmwareError {}
+class RawFrameError extends FirmwareError {}
 
-export const RAWFRAME_E143 = {
+const RAWFRAME_E143 = {
   geometry: 0x505492E6,     // rec_ImgProCtrl_Src_Bayer's normal-still branch
   banks: 0x50534A90,        // MM's allocation: the bank table's entry of a kind
   mm_addr: 0x50534DD1,      // MM's handle-to-address (d0 the handle; the address in d0)
@@ -106,7 +106,7 @@ export function geometry(sim, R = RAWFRAME_E143) {
   if (!mapped(sim, base) || !mapped(sim, base + bytes - 1)) return { skip: `MM's Bayer block ${h8(base)}..${h8(base + bytes)} (bank 0, its block 0x${(sim.u32(pool + POOL_BLOCK) >>> 0).toString(16)} bytes) lies outside the lab's DRAM` };
   return G;
 }
-export const frameBytes = (G) => G.stride * 3 / 2 * G.height;
+const frameBytes = (G) => G.stride * 3 / 2 * G.height;
 // whether an address is memory of the lab's (a read of an unmapped address is refused)
 function mapped(sim, a) {
   try { sim.read(a >>> 0, 1); return true; } catch { return false; }

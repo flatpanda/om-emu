@@ -16,11 +16,11 @@ export const BLOB_LOADS = [A(0xA403D000), A(0xA45FD000)];
 // 0x501a917e/0x501a9197, D); another model's limits are its MODELS res facts
 export const FONT_SLOT = [A(0xA4F63680), fact('res.font_limit', 0xC7C00)];
 export const STRING_SLOT = [A(0xA502B680), fact('res.string_limit', 0x5FC00)];
-export const STRING_RECORD_MAP = A(0x615A16A0), FONT_RECORD_MAP = A(0x615A1740);
+const STRING_RECORD_MAP = A(0x615A16A0), FONT_RECORD_MAP = A(0x615A1740);
 // the strings per language in E143's tables, checked on the lab's model only; another model's count is not listed, its
 // tables are checked for agreement with each other (layout)
-export const STRING_COUNT = 4702, FONT_RECORD_SIZE = 74;
-export const WIN_TAGS = { chs: 'zh-CN', cht: 'zh-TW', csy: 'cs', deu: 'de', enu: 'en', esp: 'es', fin: 'fi', fra: 'fr',
+const STRING_COUNT = 4702, FONT_RECORD_SIZE = 74;
+const WIN_TAGS = { chs: 'zh-CN', cht: 'zh-TW', csy: 'cs', deu: 'de', enu: 'en', esp: 'es', fin: 'fi', fra: 'fr',
   ita: 'it', jpn: 'ja', nld: 'nl', nor: 'no', plk: 'pl', ptg: 'pt', rus: 'ru', sky: 'sk', sve: 'sv', tha: 'th' };
 // the tags later bodies' firmware adds (OM-3: Turkish; the 34-language bodies the rest). A table's tag must be one of
 // the two; the lab's model has WIN_TAGS' set exactly (languages), another model's set is not listed (unknown)

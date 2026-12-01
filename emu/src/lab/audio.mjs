@@ -38,7 +38,7 @@
 // after=-1 answers the newest seq with no events, where a page starts.
 import { bytesBase64 } from '../util/bytes.mjs';
 
-export const AUDIO_RATES = [8000, 192000];      // the rates an event may have (frames per second)
+const AUDIO_RATES = [8000, 192000];      // the rates an event may have (frames per second)
 export const AUDIO_MAX_S = 10;                  // the longest event, in seconds
 export const AUDIO_PENDING = 256;               // events a session queues between two drains
 export const AUDIO_KEEP = 64;                   // events a ring keeps for GET /api/audio

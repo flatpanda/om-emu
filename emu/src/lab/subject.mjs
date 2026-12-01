@@ -46,13 +46,13 @@ import { LV_SCALED } from './display.mjs';
 import * as SC from './scene.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
-export class SubjectError extends FirmwareError {}
+class SubjectError extends FirmwareError {}
 
 // MDET's kinds (0x50338100: 0 OFF, 1 MOTOR_SPORTS, 2 AIRPLANE, 3 TRAIN, 4 BIRD, 5 ANIMAL, D) for scene.mjs's classes
 export const KINDS = { 1: 'motorsports', 2: 'airplanes', 3: 'trains', 4: 'birds', 5: 'animals' };
 // DISP_FRAME's plane in the panel's coordinates: the scale (X, docs/om1-vsc-spec.md A19: the TFT's plane 1:1, the
 // EVF's 800-wide plane shown at 1600 x 1200)
-export const PLANE_SCALE = { tft: 1, evf: 2 };
+const PLANE_SCALE = { tft: 1, evf: 2 };
 const STATE_SHOOTING = 0x0108, FRAME_MODE_FACE = 1;   // the GUI's shooting screen (camapp.mjs S-EXPOSE's); TAKE's bit
 
 // The transform DISP_FRAME applies to a frame record (0x500259bd) as {num, den, off, clip} per axis, from its 24 bytes

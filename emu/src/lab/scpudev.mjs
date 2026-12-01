@@ -128,18 +128,22 @@ import { bytesHex } from '../util/bytes.mjs';
 export class ScpuError extends FirmwareError {}
 export const SCPUDEV_LABELS = ['S-SCPUDEV', 'A-SCPUDEV-1'];     // the labels a session with the sub-CPU's model reports
 
-export const DATE_BYTES = 9, RX_BYTES = 10, CONTEXT_BYTES = 20;
-export const SET_DATE = 0x01, GET_DATE = 0x81, WRITE_WORD = 0x06, READ_WORD = 0x86, SYSCTRL = 0x85, POLL = 0x8f, CHUNK = 0x0f, GIO_WRITE = 0x02;
-export const PORT_SCAN = 0x88, SCAN_REPORT = 0x08, GIO_READ = 0x82, PWR_WRITE = 0x12, PWR_SOURCES = 0x14, BAT_INFO = 0x11;
+const DATE_BYTES = 9;
+export const RX_BYTES = 10, CONTEXT_BYTES = 20;
+const SET_DATE = 0x01, GET_DATE = 0x81, WRITE_WORD = 0x06, READ_WORD = 0x86, SYSCTRL = 0x85;
+export const POLL = 0x8f, CHUNK = 0x0f;
+const GIO_WRITE = 0x02;
+const PORT_SCAN = 0x88, SCAN_REPORT = 0x08, GIO_READ = 0x82, PWR_WRITE = 0x12, PWR_SOURCES = 0x14;
+export const BAT_INFO = 0x11;
 // the battery information's answer for kinds 0..2 (0x8019d38..0x8019d4a): its form byte 0x33 (the record's 51 bytes
 // follow the result), the result of an exchange no pack answered (0x80143d8), and the message's size (0x8019cf0)
-export const BAT_RECORD = 0x33, BAT_NO_ANSWER = 1, BAT_INFO_BYTES = 57;
+const BAT_RECORD = 0x33, BAT_NO_ANSWER = 1, BAT_INFO_BYTES = 57;
 // the power manager's handshake: the MN's 0x12 {5} becomes its message 12 (0x801570b -> 0x801534c), whose handler
 // answers with the message 0x12 {5} (0x801a53c -> 0x801526e), D (docs/om1-scpu-spec.md 3.3, 3.4)
 const PWR_SYNC = 5;
 // the power manager's two source slots (0x14's bytes 1 + slot and 3 + slot; its object's 10 bytes a slot) and the
 // byte it keeps for a value it does not know, both bytes' value after the image's start (X)
-export const SOURCE_SLOTS = ['body', 'PBH'], SOURCE_UNKNOWN = 0xff;
+const SOURCE_SLOTS = ['body', 'PBH'], SOURCE_UNKNOWN = 0xff;
 // the sub-CPU image the 0x14 handler and message 11 are read from: E143's SCPU block (src/fw/models.mjs scpu_lle)
 export const SOURCES_IMAGE = '2d930ac588014c250391d6af3a49fe7372852fc5eafbac5d2ac73df04be94807';
 const blankSources = () => SOURCE_SLOTS.map(() => ({ inserted: SOURCE_UNKNOWN, second: SOURCE_UNKNOWN }));
@@ -156,12 +160,14 @@ export const SCAN_PORTS = { PC13: { gio: 45, bit: 0 }, PC5: { gio: 37, bit: 1 } 
 // the model to standby (docs/hle-gaps/4.10.md 4.10.3, X)
 export const SCAN_IDLE = { PC13: 0, PC5: 0 };
 // the power states (the system-control task's, by number) and the message each 0x85 mode posts it (0x80130c0..)
-export const POWER_STATES = ['steady', 'steady_wait', 'bkground', 'pwr_save', 'hibernation', 'standby'];
+const POWER_STATES = ['steady', 'steady_wait', 'bkground', 'pwr_save', 'hibernation', 'standby'];
 const SYSCTRL_MESSAGE = { 1: 6, 2: 5, 3: 9, 4: 7, 5: 5 };
 // the longest message the poll's reply carries: its length byte is length + 2 (0x8012e40..0x8012e54)
-export const MESSAGE_MAX = 253;
+const MESSAGE_MAX = 253;
 // the date a get answers while the RTC is not valid, and its status (0x80114ec, 0x8011540: 2019-01-01 00:00:00, 10501)
-export const RTC_DEFAULT = [2019, 1, 1, 0, 0, 0], RTC_INVALID = 10501, RTC_VALID_REG = 1;
+const RTC_DEFAULT = [2019, 1, 1, 0, 0, 0];
+export const RTC_INVALID = 10501;
+const RTC_VALID_REG = 1;
 const hx = (v, n = 2) => '0x' + (v >>> 0).toString(16).padStart(n, '0');
 
 // The 9 date bytes {u16 year, month, day, hour, minute, second, u16 status} <-> seconds since 1970 (calendar arithmetic

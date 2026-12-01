@@ -69,7 +69,7 @@ import { BOARD } from '../fw/board.mjs';
 import { hex8 } from '../util/hex.mjs';
 
 export const W_MAGIC = 0x00, W_CABLE = 0x04, W_DDC_READS = 0x08, W_EDID_LEN = 0x0c, W_SCDC_WRITES = 0x10, EDID = 0x100, EDID_MAX = 0x400;
-export const WINDOW_SIZE = 0x1000, MAGIC = [...'HDMI'].reduce((v, c, i) => v | c.charCodeAt(0) << (8 * i), 0) >>> 0;
+const WINDOW_SIZE = 0x1000, MAGIC = [...'HDMI'].reduce((v, c, i) => v | c.charCodeAt(0) << (8 * i), 0) >>> 0;
 // the doorbell's commands (bits 31..24)
 export const PLUG = 1, UNPLUG = 2;
 // 0x92's bits a change of the sink's lines sets (A-HDMI-1): the hot-plug detect pair 0..1 and the receiver sense

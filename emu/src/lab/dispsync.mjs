@@ -11,7 +11,7 @@ import { unpack } from '../util/bytes.mjs';
 // fact's, displaySync's comment) and image-event flag (a0, as stopRecView passes it). On E120's record form (the
 // fact's record) the request's type and device code and the release's code and device are fields of the record a0
 // points to, and the synced type is the record's
-export const DISPSYNC_REQUEST = 3, DISPSYNC_OFF = 0, DISPSYNC_IMAGE = 1, DISPSYNC_RECORD = 8;
+const DISPSYNC_REQUEST = 3, DISPSYNC_OFF = 0, DISPSYNC_IMAGE = 1, DISPSYNC_RECORD = 8;
 
 // The build's display sync functions: {request, image_sync, sync_set, kind, panels, record?}, or undefined where the
 // rule reads none

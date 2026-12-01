@@ -1322,7 +1322,7 @@ export function timerSleep(img) {
 // Throws for two errlog sites or a tail that is neither.
 const TIMER_NO_CALLBACK = [0xfc, 0xcc, 0x01, 0x04, 0x00, 0x19];
 const RELOAD_CLAMP = [0xba, 0x01, 0xc6, 0x04, 0x9a, 0x01], RELOAD_LESS_ONE = [0xba, 0x01, 0xc4, 0x06, 0x80, 0x01, 0xf1, 0x22];
-export function timerReloadLessOne(img) {
+function timerReloadLessOne(img) {
   const at = [];
   for (let o = img.indexOf(0xfc); o >= 0; o = img.indexOf(0xfc, o + 1)) if (bytesAt(img, o, TIMER_NO_CALLBACK)) at.push(o);
   if (!at.length) return undefined;
@@ -1366,7 +1366,7 @@ export function errlogEntry(img) {
 // 0x50011691, 3 stubs, D, with kcb[380] = 3). The E143 family has 4, the 12 E144-family and the 3 E118-family bodies 3
 // (X, a byte scan of each expanded image). Throws unless the stubs found are one run.
 const CPU_STUB = [0x24, 0x00, 0x02, 0xfc, 0xd0, null, null, null, null, 0xf2, 0xf0];
-export function kernelCpus(img) {
+function kernelCpus(img) {
   const at = [];
   for (let o = img.indexOf(0x24); o >= 0 && o + CPU_STUB.length <= img.length; o = img.indexOf(0x24, o + 1)) if (bytesAt(img, o, CPU_STUB)) at.push(o);
   // each stub is 11 bytes and its bra (2) or jmp (3)

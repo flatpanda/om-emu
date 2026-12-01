@@ -16,7 +16,7 @@ const BE = BOARD.engine, ENC2 = BE.enc === 2;
 const hiDst = (w0, at) => (ENC2 ? (w0 & 0x60000000) : ((w0 >>> at) & 7) << 29) >>> 0;
 const hiSrc = (w0) => (ENC2 ? ((w0 >>> 26) & 3) << 29 : ((w0 >>> 24) & 7) << 29) >>> 0;
 const bus = (a) => (ENC2 ? (a | 0x80000000) : a) >>> 0;
-export const ENGINE_BASE = BE.base, ENGINE_SIZE = 0x1000, DEBUG_BASE = 0x8E000000, DEBUG_SIZE = 0x10000;
+const ENGINE_BASE = BE.base, ENGINE_SIZE = 0x1000, DEBUG_BASE = 0x8E000000, DEBUG_SIZE = 0x10000;
 const E = { REG_UNKNOWN: 1, REG_READ_UNUSED: 2, START_MODE: 3, TRIGGER: 4, FIFO_OVERFLOW: 5, LIST_NO_END: 6,
   OPCODE_UNKNOWN: 7, OPCODE_UNMODELED: 8, WORD_BITS: 9, DEPTH: 10, COLOR_HIGH: 11, SIZE_4096: 12, DMA_RANGE: 13,
   GUARD: 14, COPY_OVERLAP: 15, BMP_FORMAT: 16, BMP_SCALE: 17, BMP_LUT: 18, BMP_TOKEN: 19, BMP_TRANSPARENCY: 20,

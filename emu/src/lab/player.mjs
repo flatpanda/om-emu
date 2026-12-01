@@ -55,12 +55,15 @@ import { CPU2_STAND_INS } from './cpu2.mjs';
 import { PLAY_NATIVE, PLAY_NATIVE_STAND_INS } from './playmod.mjs';
 import { sceneKey } from './scene.mjs';
 
-export const PNG_CACHE = 8, SLICE_NS = 50000000, GATE_SLICE_NS = 10000000, GATE_LIMIT_NS = 2000000000, BEHIND_NS = 250000000;
-export const DIAL_CAP = 8, TOUCH_MIN_NS = 20000000, TOUCH_GAP_CAP_NS = 2000000000, TOUCH_TAP_CAP_NS = 320000000;
-export const ORDER_WAIT_S = 0.3, TRIM_EVERY = 100;
-export const TIMER_MAX_MS = 2 ** 31 - 1;                // the longest setTimeout delay
+export const PNG_CACHE = 8, SLICE_NS = 50000000;
+const GATE_SLICE_NS = 10000000, GATE_LIMIT_NS = 2000000000;
+export const BEHIND_NS = 250000000;
+const DIAL_CAP = 8, TOUCH_MIN_NS = 20000000, TOUCH_GAP_CAP_NS = 2000000000, TOUCH_TAP_CAP_NS = 320000000;
+const ORDER_WAIT_S = 0.3;
+export const TRIM_EVERY = 100;
+const TIMER_MAX_MS = 2 ** 31 - 1;                // the longest setTimeout delay
 // An input the JS lab cannot run and refuses before anything ran (env.refuseUnported): not a LabError.
-export class RefusedInput extends Error { constructor(m) { super(m); this.name = 'RefusedInput'; } }
+class RefusedInput extends Error { constructor(m) { super(m); this.name = 'RefusedInput'; } }
 
 // The input queue of a loop nothing can feed while it runs (the gates, the replays, the browser's Worker): get never
 // waits. An Array, so the gates and the browser driver read its length and items as before.
@@ -168,23 +171,23 @@ export function integer(inp, key) {
   if (!Number.isInteger(v)) throw new ValueError(`${typeOf(inp)} ${key}: ${brief(v)} is not an integer`);
   return v + 0;
 }
-export function detents_of(inp) {
+function detents_of(inp) {
   const v = has(inp, 'detents') ? inp.detents : 1;
   return Number.isInteger(v) ? v + 0 : null;
 }
-export function bit_value(inp, key = 'value') {
+function bit_value(inp, key = 'value') {
   const v = integer(inp, key);
   if (v !== 0 && v !== 1) throw new ValueError(`${typeOf(inp)} ${key}: ${field(inp, key, 40)} is not 0 or 1`);
   return v;
 }
 // The page an input comes from when it says which and its place in that page's order: client (1 to 64 characters)
 // and cseq (a positive integer).
-export function client_key(inp) {
+function client_key(inp) {
   const c = get(inp, 'client'), n = get(inp, 'cseq');
   if (typeof c === 'string' && [...c].length > 0 && [...c].length <= 64 && Number.isSafeInteger(n) && n > 0) return c;
   return null;
 }
-export function control_of(inp) {
+function control_of(inp) {
   const cid = get(inp, 'id');
   if (typeof cid !== 'string' || !BY_ID.has(cid)) throw new ValueError(`${typeOf(inp)}: unknown control id ${field(inp, 'id')}`);
   return BY_ID.get(cid);
@@ -219,7 +222,7 @@ class Counts extends Map {
 // A --replay file: one document {inputs: [entry, ...]} when its name ends in .json (session.json), else one entry per
 // non-blank line (session.jsonl). An entry is {input: {...}, lab_ns?, idx?}; lab_ns, when given, an integer. A
 // malformed file is a ValueError.
-export function replayEntries(file, text) {
+function replayEntries(file, text) {
   const name = String(file).split('/').at(-1);
   const parse = (t, where) => {
     try { return JSON.parse(t); } catch (e) { throw new ValueError(`--replay ${file}${where}: ${e.message}`); }

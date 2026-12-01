@@ -33,12 +33,12 @@ import * as K from './kernel.mjs';
 import { bytesHex } from '../util/bytes.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
-export class LinkError extends FirmwareError {}
+class LinkError extends FirmwareError {}
 
 // PER_SCPU's task entry (its static task, act_tsk at 0x50024079); PER_SIO's channel API; the GIO init's slot reset
 export const PER_SCPU_TASK = A(0x5005B424);
 export const SIO_OPEN = A(0x5005F0F7), SIO_CONFIG = A(0x5005F4AE), SIO_TRANSFER = A(0x5005F587), SIO_CLOSE = A(0x5005F25F);
-export const GIO_SLOTS = A(0x50002B5D);
+const GIO_SLOTS = A(0x50002B5D);
 const DESC_BYTES = 28, CONFIG_BYTES = 16;
 
 export class ScpuLink {

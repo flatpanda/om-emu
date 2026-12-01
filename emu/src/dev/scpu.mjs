@@ -8,7 +8,7 @@ import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { hex8 } from '../util/hex.mjs';
 
-export const SCPU_BASE = 0x98E00000;
+const SCPU_BASE = 0x98E00000;
 // the model's offsets (src/fw/board.mjs: E143's above; a later SCPU compacts its map, e.g. E144 command 0xa4, clock 0x98/0x9c)
 const { command: COMMAND, clock: [CLK0, CLK1], ticks: TICKS } = BOARD.scpu, RANGES = BOARD.scpu.storage;
 const EV = BOARD.scpu.events ?? null;

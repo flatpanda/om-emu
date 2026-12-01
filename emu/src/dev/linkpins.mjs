@@ -28,8 +28,8 @@
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
-export const PIN_WORDS = 12;            // +0 level, +4 configuration, +8 the handler registration's word
-export const LINK_INPUTS = ['ready'], LINK_OUTPUTS = ['request', 'reset'];
+const PIN_WORDS = 12;            // +0 level, +4 configuration, +8 the handler registration's word
+const LINK_INPUTS = ['ready'], LINK_OUTPUTS = ['request', 'reset'];
 
 export class LinkPins {
   // cfg: the board's scpu_link {ready: {pin, word, status, enable, bits, irq}, request: {pin, word}, reset: {pin, word}}

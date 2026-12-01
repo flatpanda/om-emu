@@ -26,7 +26,7 @@
 // Worker-safe.
 import { LabError } from './errors.mjs';
 
-export class MenuWalkError extends LabError {}
+class MenuWalkError extends LabError {}
 
 export const TEXT_LAYER = 1, CLEAR_COLOUR = 255;
 const STRIP = [10, 3], INSET = 6, MIN_BAND = 4, LEARN_ROWS = 3;

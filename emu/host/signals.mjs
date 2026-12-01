@@ -3,8 +3,8 @@
 // tick or within 20 ms (next_input's q.get). A second signal ends at once (exit 130): onSecond. Node-only.
 import { F_SIGNAL, F_KILL } from './portqueue.mjs';
 
-export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
-export function makeSignalHandler(flags, onSecond) {
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+function makeSignalHandler(flags, onSecond) {
   let count = 0;
   return (sig) => {
     count += 1;

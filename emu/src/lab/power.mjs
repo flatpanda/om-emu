@@ -66,7 +66,7 @@ class SequenceEnd extends Error {}    // control flow: the firmware reached the 
 
 // This body's power-off facts (src/fw/facts.mjs powerOff, in the model's disassembly notation), or null where its
 // MODELS entry does not run the power-off natively (power_native)
-export function powerFacts() {
+function powerFacts() {
   if (!MODEL_INFO.power_native) return null;
   const f = fact('power.off', POWER_OFF_E143);
   if (!f) throw new PowerError(`${MODEL}: src/fw/models.mjs gives power_native, but src/fw/facts.mjs powerOff found no power-off in its firmware`);
@@ -81,7 +81,7 @@ const IOEXP_WRITE = POWER_OFF_LIB.ioexp_write;
 // shows as one of them or as this deadline. Under control camapp 3 startShutDown's TRA 586 waits for the HLS's answer
 // up to 10 s itself (0x50af6829: the exec's timeout 10000, then 0xf0000043; D), so this deadline, counted from the
 // call, ends first when the components do not answer (docs/hle-gaps/4.3.md 4.3.6)
-export const POWER_OFF_MS = 10000;
+const POWER_OFF_MS = 10000;
 // the sub-CPU's steps per poll of pin 102 (H-SCPUPOLL), and the polls before the lab gives up on the pin
 const POLL_STEPS = 64, POLL_LIMIT = 1000;
 // the SCPU window's request word (src/fw/board.mjs scpu.storage), which the power-off's last write sets to 127

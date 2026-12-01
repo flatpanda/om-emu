@@ -55,7 +55,7 @@ import { AUDIO_MAX_S } from './audio.mjs';
 import { CodecLink } from './wm8946.mjs';
 import { bootFacts } from './menu.mjs';
 
-export class AudioHwError extends FirmwareError {}
+class AudioHwError extends FirmwareError {}
 
 export const NATIVE_SOURCE = 'native';
 const CPU2 = 2, TIME_STEPS_MAX = 100000, WAKEUP_MS = 1000;

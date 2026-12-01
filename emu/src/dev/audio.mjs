@@ -69,20 +69,22 @@
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
-export const PORT_SIZE = 0x1000, SCA_SIZE = 0x1000;
+const PORT_SIZE = 0x1000, SCA_SIZE = 0x1000;
 export const CTRL = 0x00, RX_CTRL = 0x0c, RX_STATUS = 0x20, RX_IE = 0x2c, TX_CTRL = 0x30, TX_ADDR = [0x34, 0x38], TX_LEN = [0x3c, 0x40];
 export const TX_STATUS = 0x44, TX_IE = 0x50, TX_FMT_A = 0x04;
-export const C_ENABLE = 0x10, C_TX_RUN = 0x20, C_RX_RUN = 0x40, TX_ENABLE = 0x04;
-export const S_DONE = [0x01, 0x02], S_READY = 0x10, S_SLOT = 0x20, ARM = [0x400, 0x800], S_BITS = 0x3f;
+const C_ENABLE = 0x10, C_TX_RUN = 0x20, C_RX_RUN = 0x40, TX_ENABLE = 0x04;
+export const S_DONE = [0x01, 0x02], S_READY = 0x10, S_SLOT = 0x20, ARM = [0x400, 0x800];
+const S_BITS = 0x3f;
 // the RX words a TX path never writes (the RX configuration 0x50aa9472 and its slots); +0x20 takes the ISR's write-back
 const RX_WORDS = new Set([RX_CTRL, 0x10, 0x14, 0x18, 0x1c]);
 const RX_B24 = 0x01000000;      // +0x20: the bit the port enable writes without +0x00 bit 0
 // the TX formats modelled: the configuration's bits (+0x04 bits 20..24, +0x30 bits 3..6) as the driver's template
 // writes them
-export const TX_FORMATS = [{ name: 's16 stereo 48 kHz', fmt04: 0x01, fmt30: 0x8, rate: 48000, channels: 2, bytes: 2 },
+const TX_FORMATS = [{ name: 's16 stereo 48 kHz', fmt04: 0x01, fmt30: 0x8, rate: 48000, channels: 2, bytes: 2 },
   { name: 's16 stereo 48 kHz (direct)', fmt04: 0x01, fmt30: 0x0, rate: 48000, channels: 2, bytes: 2 }];
-export const BLOCKS_KEPT = 4096;
-export const SCA_START = 0xa0, SCA_STATUS = 0x04;
+const BLOCKS_KEPT = 4096;
+export const SCA_START = 0xa0;
+const SCA_STATUS = 0x04;
 
 export class AudioPort {
   constructor(machine, clock, intc, bus, cfg) {

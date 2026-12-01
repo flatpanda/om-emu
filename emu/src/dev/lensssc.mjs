@@ -59,10 +59,15 @@ import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
 export const SIZE = 0x220;
-export const STATUS = 0x008, ENABLE = 0x00c, DMA_COUNT = 0x018, DMA_ABORT = 0x01c, DMA_ADDR = 0x020, MODE = 0x034, START = 0x038, RX_COUNT = 0x040;
-export const TX_COUNT = 0x044, HEADER = 0x048, COUNT = 0x054, TX_FIFO = 0x05c, RX_FIFO = 0x0e4, FIFO_BYTES = 128;
-export const DONE = 0x80, DMA_DONE = 0x100, STOPPED = 0x200, RX_DATA = 0x800;
-export const MODES = new Set([7, 33, 81, 1057, 9761, 14113, 22561, 37921]), TX_MODES = new Set([9761, 22561]);
+export const STATUS = 0x008, ENABLE = 0x00c;
+const DMA_COUNT = 0x018, DMA_ABORT = 0x01c, DMA_ADDR = 0x020;
+export const MODE = 0x034, START = 0x038;
+const RX_COUNT = 0x040;
+const TX_COUNT = 0x044, HEADER = 0x048;
+export const COUNT = 0x054;
+const TX_FIFO = 0x05c, RX_FIFO = 0x0e4, FIFO_BYTES = 128;
+const DONE = 0x80, DMA_DONE = 0x100, STOPPED = 0x200, RX_DATA = 0x800;
+const MODES = new Set([7, 33, 81, 1057, 9761, 14113, 22561, 37921]), TX_MODES = new Set([9761, 22561]);
 // the words the driver names, the FIFOs apart
 const STORAGE = [0x000, 0x004, 0x010, 0x014, 0x030, 0x03c, 0x164, 0x168, 0x16c, 0x170, 0x174, 0x178, 0x17c,
   0x180, 0x184, 0x188, 0x18c, 0x190, 0x19c, 0x1a0, 0x1a4, 0x1a8, 0x1b4, 0x1b8, 0x200, 0x204, 0x208, 0x20c, 0x210, 0x214,

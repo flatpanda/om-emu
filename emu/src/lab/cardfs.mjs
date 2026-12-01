@@ -168,7 +168,7 @@ export function shortName(name) {
   return base.padEnd(8) + ext.padEnd(3);
 }
 
-export class FatWriter extends Writer {
+class FatWriter extends Writer {
   constructor(dev, start, b) {
     super();
     this.dev = dev; this.start = start; this.sec = new Sectors(dev);
@@ -353,7 +353,7 @@ const FORBIDDEN = /[\u0000-\u001f"*/:<>?\\|]/;
 const rotate16 = (c, v) => ((c & 1 ? 0x8000 : 0) + (c >>> 1) + v) & 0xffff;
 const rotate32 = (c, v) => ((c & 1 ? 2 ** 31 : 0) + (c >>> 1) + v) >>> 0;
 
-export class ExfatWriter extends Writer {
+class ExfatWriter extends Writer {
   constructor(dev, start, b) {
     super();
     this.dev = dev; this.start = start; this.sec = new Sectors(dev);

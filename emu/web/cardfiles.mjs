@@ -14,11 +14,11 @@ import { ycc_to_rgb } from '../src/lab/display.mjs';
 import { bytesBase64 } from '../src/util/bytes.mjs';
 
 // the listing's bounds: directories below the root it walks into, entries it lists; the largest file read whole
-export const LIST_DEPTH = 4, LIST_MAX = 2000, FILE_MAX = 16 << 20;
+const LIST_DEPTH = 4, LIST_MAX = 2000, FILE_MAX = 16 << 20;
 // FSInfo's free count when the volume does not know it (FAT specification section 5)
 const FREE_UNKNOWN = -1 >>> 0;
 // the largest side of a decoded picture (the viewer's; a thumbnail asks for less)
-export const IMAGE_MAX = 4096;
+const IMAGE_MAX = 4096;
 
 // The volume's free clusters where it keeps the count: FAT32's FSInfo (the count the firmware wrote, null when it says
 // it does not know), exFAT's allocation bitmap (one bit a cluster, read whole); null for FAT12 / FAT16, whose count

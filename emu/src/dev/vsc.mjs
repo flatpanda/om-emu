@@ -11,12 +11,12 @@ import { BUS, K_MMIO, K_ROMD, addRegion, allocWindow, buf, U8, ctx } from '../co
 import { CLOCK_NONE } from './timer.mjs';
 import { IRQ_VSC } from './intc.mjs';
 import { vscTables } from './vscregs.mjs';
-import { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, STORE_BASE, chanDbg, udiv } from './vscdefs.mjs';
+import { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, chanDbg, udiv } from './vscdefs.mjs';
 import { compose, histMeasure } from './vsccompose.mjs';
 import { compose2 } from './vsccompose2.mjs';
 import { hex8, hexU32 as hex } from '../util/hex.mjs';
 
-export { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, STORE_BASE, chanDbg, udiv };
+export { E, NOTE, D, CH, chanDbg };
 
 // The model's VSC (src/fw/board.mjs). Kind 1 (E143, E147): what this header says. Kind 2 (E144): two channels of
 // 0x4000, the register file 0x000..reg_end with the latched copies of some registers named *_VL at +0x400 (read-only;
@@ -35,11 +35,13 @@ export { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, STORE_BAS
 const V = BOARD.vsc, GEN2 = V.kind === 2, K3 = V.kind === 3, LATER = GEN2 || K3;
 const LINE_MASK = K3 ? (1 << V.line_bits) - 1 : GEN2 ? 0x3FFF : 0x7FFF;
 const LINE_IRQ = V.line_irq ?? null;
-export const VSC_BASE = V.base, VSC_SIZE = V.size, CHANNELS = V.channels, CHAN_STRIDE = V.stride;
-export const REG_WORDS = V.reg_end / 4, PAL_WORDS = 0x1800 / 4, LUT_BASE = 0x5C00, LUT_WORDS = 0xC00 / 4;
-export const OUT_SRAM = 0x4000, OSRAM_WORDS = 0x1000 / 4;
-export const OUTPUT_BASE = 0x89000000;
-export const DEBUG_BASE = 0x89800000, DEBUG_SIZE = 0x10000, DOORBELL_BASE = 0x89810000;
+const VSC_BASE = V.base, VSC_SIZE = V.size, CHANNELS = V.channels;
+export const CHAN_STRIDE = V.stride;
+export const REG_WORDS = V.reg_end / 4;
+const PAL_WORDS = 0x1800 / 4, LUT_BASE = 0x5C00, LUT_WORDS = 0xC00 / 4;
+const OUT_SRAM = 0x4000, OSRAM_WORDS = 0x1000 / 4;
+const OUTPUT_BASE = 0x89000000;
+const DEBUG_BASE = 0x89800000, DEBUG_SIZE = 0x10000, DOORBELL_BASE = 0x89810000;
 const ERROR_NAMES = [];
 for (const [k, v] of Object.entries(E)) ERROR_NAMES[v] = k;
 const CMD_ADVANCE = 1, CMD_RUN_TO_FRAME = 2, CMD_COMPOSE = 3, CMD_CLEAR = 4, CMD_RUN_TO_EVENT = 5;

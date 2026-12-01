@@ -42,7 +42,8 @@ import { i32, i16 } from '../util/bytes.mjs';
 export const CPU2_QUANTUM = 2000;
 const D = (v) => runtime(A(v));                  // a code address in the disassembly notation, at run time
 
-export const CPU2_ENTRY = A(0x50008F01), RELEASE = A(0xA3258360);
+const CPU2_ENTRY = A(0x50008F01);
+export const RELEASE = A(0xA3258360);
 // per-CPU queue-to-flag binding table initializer (D: 0x5002bfb9 sets 0xa3258350[0..3] to each core's own table
 // 0xa3256e80, 0xa3257c90, 0xa3257f90, 0xa32581d0; without it both CPU 0 and CPU 2 dereference NULL + (q-1)*12 in low
 // RAM and CPU 2's queue 0x200a clobbers CPU 0's queue 0x000a, PWR_MAIN)
@@ -50,14 +51,14 @@ const QUEUE_FLAG_INIT = A(0x5002BFB9);
 export function initQueueFlagTables(lab) { lab.call(QUEUE_FLAG_INIT, null, null, null, 20000); }
 // core 2's return trampoline: an offset of the lab's CALLER page no other harness code uses (0x400 is display.mjs's
 // DOORBELL_STUB, 0x480 irq.mjs's STORE_STUB)
-export const RETURN2 = A(0xA2100600);
+const RETURN2 = A(0xA2100600);
 // core 2's call-then-return trampoline (finish_after), beside it
-export const AFTER2 = A(0xA2100640);
+const AFTER2 = A(0xA2100640);
 export const KCB2 = A(0x60043B34);
 // the ISC lock byte the kernel's locks take (group 0; docs/om1-kernel-spec.md: ids with bit 15)
 const ISC_LOCK = A(0x97000000);
 const STARTBITS = A(0x97F00000), TICK_MAGIC = A(0x97F00088), MAGIC = 0x77777777;
-export const CMD_BLOCK = A(0x97F0009C), CMD_BLOCK_SIZE = 0x78, IDLE_LOOP = A(0x5003883A);
+const CMD_BLOCK = A(0x97F0009C), CMD_BLOCK_SIZE = 0x78, IDLE_LOOP = A(0x5003883A);
 // the task entries core 2 may start: its init task's starts (D: 0x50008fbb..0x50009079)
 export const CPU2_TASKS = new Map([[A(0x50008FBB), 'BOOT_CPU2'], [A(0x5002CED4), 'CPUCONN2'], [A(0x50036489), 'CPUCALL2'],
   [A(0x5002E2CB), 'CONTEST_CPU2'], [A(0x50024572), 'USTART_L2'],
@@ -72,30 +73,30 @@ const BOOT_TURNS = 200, IDLE_TURNS = 500, DEVICE_LOG = 64, TASK_DEVICES = 8;
 // CPU 0's side of the link (H-CPUCONN0): CPUCONN_CPU0 and CPUCALL_CPU0, which CPU 0's init task starts with act_tsk
 // (0x5002cd0c..0x5002cd2d: the id words 0x60042e50, 0x60042e52), [id word, entry, name]; and the proxy CPU 0's CPUCONN
 // creates for a call from CPU 2 (cores spec 5.1: entries 0x5002cf2d/4d/6e/8f by source)
-export const CPU0_LINK = [[A(0x60042E50), A(0x5002CED4), 'CPUCONN_CPU0'], [A(0x60042E52), A(0x50036353), 'CPUCALL_CPU0']];
-export const CPU0_PROXY2 = A(0x5002CF6E);
+const CPU0_LINK = [[A(0x60042E50), A(0x5002CED4), 'CPUCONN_CPU0'], [A(0x60042E52), A(0x50036353), 'CPUCALL_CPU0']];
+const CPU0_PROXY2 = A(0x5002CF6E);
 // USTART_L2, the overlay loader BOOT_CPU2 starts (H-CPU2LOADER)
 export const USTART_L2 = A(0x50024572);
 // OlyTaSt, which sends a start of another core's task to that core (cpu_conn kind 9, cores spec 3.7)
-export const OLY_TA_ST = A(0x5002C546);
+const OLY_TA_ST = A(0x5002C546);
 // H-CPU2TASKS: the CPU 2 tasks CPU 0's boot stages start (0x501e8f09..0x501ea7a9, USTART2..5, cores spec 3.7), in the
 // stages' order, [task id word, its start site, entry, name, the site of the module init the stage calls before it]:
 // TAKE's CPU 2 readers WB_MOV (queue 0x2006; init 0x5046aa2b), MVR_MAIN (MOV_COMMAND 0x2001; init 0x5045fed3, which
 // binds MVR's queues to its flag 0x2003) and SDET (SDET_EXEC 0x2005; the init 0x50510afd, among SDET's functions,
 // which the stage calls before FACE_MAIN's and FACE_BEAUTY's starts on CPUs 3 and 1, D), and OSD_DRAW_CPU2 (no init)
-export const CPU2_STARTS = [
+const CPU2_STARTS = [
   [A(0x60043604), A(0x501E9157), A(0x5046AAB2), 'WB_MOV', A(0x501E9150)],
   [A(0x600435EA), A(0x501E9233), A(0x5045FCDD), 'MVR_MAIN', A(0x501E91EE)],
   [A(0x60043606), A(0x501E96F1), A(0x5050CC2A), 'SDET', A(0x501E96A0)],
   [A(0x60043610), A(0x501EA04C), A(0x51015F1D), 'OSD_DRAW_CPU2', null]];
 // the halt word of core 2's idle loop (0x97f000fc[core - 1], in the command block): H-CPU2POLL sleeps while it is 0
-export const HALT_WORD2 = A(0x97F00100);
+const HALT_WORD2 = A(0x97F00100);
 // OSD_DRAW_CPU2's queue (the id word 0x60043698, 0x2013), the GUI's synchronous send to it (OSDControl::drawHistogram
 // 0x50ae9f5f -> 0x510149a2, its send's return 0x51014a64), and OSD_DRAW_CPU2's loop: after its receive (0x51015f63,
 // the message at sp + 72: reply queue, word, command, parameter) and at its reply's send (0x510160b8: d0 the reply
 // queue, a2 the reply {u16 status, word, parameter})
-export const OSD_QUEUE_WORD = A(0x60043698), OSD_SEND_RETURN = A(0x51014A64);
-export const OSD_TAKEN = A(0x51015F63), OSD_REPLY = A(0x510160B8);
+const OSD_QUEUE_WORD = A(0x60043698), OSD_SEND_RETURN = A(0x51014A64);
+const OSD_TAKEN = A(0x51015F63), OSD_REPLY = A(0x510160B8);
 
 export class Cpu2 {
   constructor(session) {

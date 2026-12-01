@@ -14,7 +14,8 @@
 // still / movie switch moves, with MODE_ACTION_DIAL 2188; MODE_EXPOSE 24 reads the mode; MODE_SLEEP 32 the value SET
 // wrote). A name longer than 51 characters is cut to 51 in its record, so several ids can read one name (E147's 1120 and
 // 1125..1129): such a name is refused by name, its ids still name it. Worker-safe: pure functions of the block's bytes.
-export const NAME_RECORD = 52, NAME_FIRST = 'MODE_DRIVE', NAME_LAST = 'MODE_LABEL_PLAT_END', NAME_PREFIX = 'MODE_';
+export const NAME_RECORD = 52;
+const NAME_FIRST = 'MODE_DRIVE', NAME_LAST = 'MODE_LABEL_PLAT_END', NAME_PREFIX = 'MODE_';
 export const NAMES_BLOCK_FLAGS = 0x0106;
 const NAME_CHARS = /^[A-Z][A-Z0-9_]*$/;
 const hx = (v) => '0x' + v.toString(16);

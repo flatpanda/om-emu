@@ -28,10 +28,13 @@ import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 // an om1.scpu command line on stderr (src/dev/scpu.mjs): its value, pc and count
 const SCPU_COMMAND = /^om-emu: scpu command 0x([0-9a-f]+) pc 0x([0-9a-f]+) #([0-9]+)(?: |$)/;
 
-export const GUI_CREATOR = A(0x5108BC37), GUI_TASK = A(0x5115BA0C), GENIFA_TIMER_TASK = A(0x510C1D01), EMPTY_TASK = A(0x50023A0C);
+const GUI_CREATOR = A(0x5108BC37);
+export const GUI_TASK = A(0x5115BA0C), GENIFA_TIMER_TASK = A(0x510C1D01), EMPTY_TASK = A(0x50023A0C);
 export const EYEFI_TASK = A(0x50ABA579), CHANGE_TASK = D.CHANGE_LOOP;
 export const SEND_EVENT = A(0x5115B286), MENU_EVENT = 0x87, EV_MAP = A(0x614B5A14), SET_EVENT = A(0x510BA2C2), DISPATCH = A(0x510C2A2E);
-export const STATE_LOG = A(0x5124BA59), GUICALLER = A(0x60368B88), STATE_TABLE = A(0x61596FB8);
+const STATE_LOG = A(0x5124BA59);
+export const GUICALLER = A(0x60368B88);
+const STATE_TABLE = A(0x61596FB8);
 // the state table's parents, as many as the firmware's name lookup searches (src/fw/facts.mjs stateTableBound: E143's
 // 12, D; read when the names are first built)
 const stateParents = () => fact('gui_states.parents', STATE_PARENTS_E143);
@@ -44,31 +47,34 @@ const stateLogRegs = () => fact('state_log.regs', ['a0', 'a1']);
 export const STATE_POWER_ON = 0x0102, STATE_MENU = fact('gui_states.menu', 0x0B02);
 export const MODULE_STATE_SET = A(0x50AB6299), MODULE_STATE_GET = A(0x50AB5780), TAKEOVER_MODULE = 9, TAKEOVER_STATE = 2;
 export const TAKEOVER_READERS = [A(0x50ABCFD7), A(0x50ABCFE2)];
-export const CONNECT_EVENT = 0x83, CONNECT_LOUTPUT = 7, LAYOUT_BYTE = A(0x60368BA4), CCOMMON = A(0x60368BAC);
-export const B2_OBSERVED = [[A(0x510C412A), 'ConnectChangePlay'], [A(0x50AFCD3A), 'vt+20'], [A(0x510C4946), 'SetConnectState'],
+export const CONNECT_EVENT = 0x83, CONNECT_LOUTPUT = 7, LAYOUT_BYTE = A(0x60368BA4);
+const CCOMMON = A(0x60368BAC);
+const B2_OBSERVED = [[A(0x510C412A), 'ConnectChangePlay'], [A(0x50AFCD3A), 'vt+20'], [A(0x510C4946), 'SetConnectState'],
   [A(0x510C812D), 'ChangeFinderStyle'], [A(0x510C2DB4), 'SetLayoutMode'], [A(0x501E04B7), 'ctrl_or']];
-export const B2_RETURNS = new Set([A(0x50AFCD3A)]);
-export const GATE_WORD = A(0x60375A9C);
-export const B2_POINTS = [[A(0x510C9232), ['vt+56', 'a1']], [A(0x510C9234), ['vt+56 ret', 'd0']], [A(0x510C4235), ['0x510c91eb ret', 'd0']]];
-export const DRAW_TEXT = A(0x510AB0F9);
-export const GPI_DRAW_BITMAP = A(0x510BD223), GPI_DRAW_RECT = A(0x510BCEBA), GPI_DRAW_COPY = A(0x510BD0B7);
-export const GPI_DRAW_CHAR = A(0x510BD32F), GPI_SET_PALETTE = A(0x510BCB4F), GPI_UPDATE = A(0x510BD4EE);
-export const SET_PALETTE_KIND = A(0x51241FD5), PALETTE_PENDING = A(0x510BCC16), EXEC_START = A(0x5101393F), EXEC_END = A(0x5101395B);
-export const GPIFONT_FILE = new TextEncoder().encode('gpifont.c\0');
+const B2_RETURNS = new Set([A(0x50AFCD3A)]);
+const GATE_WORD = A(0x60375A9C);
+const B2_POINTS = [[A(0x510C9232), ['vt+56', 'a1']], [A(0x510C9234), ['vt+56 ret', 'd0']], [A(0x510C4235), ['0x510c91eb ret', 'd0']]];
+const DRAW_TEXT = A(0x510AB0F9);
+const GPI_DRAW_BITMAP = A(0x510BD223), GPI_DRAW_RECT = A(0x510BCEBA), GPI_DRAW_COPY = A(0x510BD0B7);
+const GPI_DRAW_CHAR = A(0x510BD32F), GPI_SET_PALETTE = A(0x510BCB4F), GPI_UPDATE = A(0x510BD4EE);
+const SET_PALETTE_KIND = A(0x51241FD5), PALETTE_PENDING = A(0x510BCC16), EXEC_START = A(0x5101393F), EXEC_END = A(0x5101395B);
+const GPIFONT_FILE = new TextEncoder().encode('gpifont.c\0');
 export const SETUP_TAB = 7;
-export const PROP_GUI_SITES = [A(0x503EFF61)];
+const PROP_GUI_SITES = [A(0x503EFF61)];
 export const DROPPED_SENDS = [[A(0x600431D8), 10, A(0x50045474)]];
-export const LAB_PRI = 60, GUI_START_MS = 2000, GUI_START_SLICE_MS = 100;
+export const LAB_PRI = 60;
+const GUI_START_MS = 2000, GUI_START_SLICE_MS = 100;
 // the kernel prints a bring-up may make after the power module's start (power_start): the USB charger detection's
 // result, which the GUI's read of the power source makes (E129 0x50003132: "USBTOP_MAC_IF:" with the USB block's word
 // 0x98f20038 at 0x500031d5, then "BC:SDP" at 0x500031f7 for its bit 16 clear, D); the block is a lab-stub page
 // (src/fw/board.mjs FAMILIES.E144 stub_pages), and a play session's start prints the same two (X, E129)
 export const POWER_START_PRINTS = [['printf_d', 'USBTOP_MAC_IF:'], ['puts2', 'BC:SDP\n']];
-export const EV_WRAPPERS = new Set(['OlyEvSt', 'iOlyEvSt', 'OlyEvWt', 'OlyEvCl', 'OlyEvDl']);
+const EV_WRAPPERS = new Set(['OlyEvSt', 'iOlyEvSt', 'OlyEvWt', 'OlyEvCl', 'OlyEvDl']);
 // the boot's state the lab's start leaves unset (src/fw/facts.mjs bootState): UI_IN's boot key (S-BOOTKEY,
 // src/lab/play.mjs) and the stages' ready word (S-BOOTSTAGE); read where used
 export const bootFacts = () => fact('boot', BOOT_E143);
-export const REGISTRY_INIT = A(0x50040AEB), SETTINGS_DB_INIT = A(0x503C5473), GETTER = A(0x503C49AB), PROP_SET = A(0x503EE412);
+const REGISTRY_INIT = A(0x50040AEB), SETTINGS_DB_INIT = A(0x503C5473);
+export const GETTER = A(0x503C49AB), PROP_SET = A(0x503EE412);
 // the property store's module init and its three object words (src/fw/facts.mjs propStore; H-STOREINIT): read where the
 // store starts
 export const propStoreInit = () => fact('prop_store', PROP_STORE_E143);
@@ -81,33 +87,37 @@ export function settingsChainOf(rom) {
   if (ON_LAB_MODEL && JSON.stringify(chain) !== JSON.stringify(SETTINGS_CHAIN_E143)) throw new MenuError(`settingsChain: E143's chain read as ${show(chain)}, not ${show(SETTINGS_CHAIN_E143)}`);
   return chain ?? null;
 }
-export const API_SET = A(0x50AC4AFE), API_WRITE = A(0x50B4F28B), DESC_LOOKUP = A(0x503DA999), CUSTOM_LOOKUP = A(0x503C681F);
+export const API_SET = A(0x50AC4AFE), API_WRITE = A(0x50B4F28B);
+const DESC_LOOKUP = A(0x503DA999), CUSTOM_LOOKUP = A(0x503C681F);
 export const KEY_SELECTORS = new Map([[A(0x503C589B), 64], [A(0x503C58B9), 141]]);
-export const DIAL_INIT = A(0x5014B7C7), DIAL_TABLE_PTR = A(0xA32DAAB0), DIAL_BOARD = BOARD.core_byte;
+const DIAL_INIT = A(0x5014B7C7), DIAL_TABLE_PTR = A(0xA32DAAB0), DIAL_BOARD = BOARD.core_byte;
 // the dial-table select (src/fw/facts.mjs dialSelect, or dialStore for the forms it does not read; read when the
 // dial init runs): E143's is DIAL_INIT itself, its pointer store 0x1a bytes in, board 0's id table 0x60223DBC
-export const dialSelect = () => fact('dial', { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC });
+const dialSelect = () => fact('dial', { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC });
 export const DIAL_COUNTERS = A(0xA32DAAB4), SCPU = 0x98E00000;
 // the SCPU's clock counter word (src/fw/board.mjs scpu.clock: E143's 0xe8, the E144 family's 0x98)
 export const SCPU_CLOCK = SCPU + BOARD.scpu.clock[0];
-export const K_CFLUSH = A(0x5004E68A), K_CFLUSH_RETURN = A(0x5004086A), K_CRT_134D = A(0x3FFE134D);
+export const K_CFLUSH = A(0x5004E68A), K_CFLUSH_RETURN = A(0x5004086A);
+const K_CRT_134D = A(0x3FFE134D);
 // K-CRT-134D: the C-runtime window call K_CRT_134D, which the lab does not map, is `mov (SCPU_CLOCK),d0; retf`
 // (docs/om1-cores-spec.md 8; the E144 family's window reads its own clock word, src/fw/board.mjs scpu): it reads
 // the SCPU counter, and the hook reads the same word. E143 calls it once,
 // to keep the counter at a start (return 0x5005a6d2, after its 7-byte call); a later body also reads it to count the
 // time since that start (E137, docs/om1-settings-spec.md K-CRT-134D)
 // SCPU_REQUEST: the firmware's SCPU request API, which posts each request to PER_SCPU (observed; src/lab/scpulink.mjs)
-export const FLASH_SAVE = A(0x503EEE94), FLASH_SAVE_RETURN = A(0x503C5537), SCPU_REQUEST = A(0x5005CD17);
+export const FLASH_SAVE = A(0x503EEE94);
+const FLASH_SAVE_RETURN = A(0x503C5537);
+export const SCPU_REQUEST = A(0x5005CD17);
 // the requesters' waits for their completion flags, {flag id word -> the wait's return}: the backed-up word write
 // (0xf5) and read (0xf6), the date set (0xf7) and get (0xf8); they run natively, observed as they return
-export const SCPU_WAITS = new Map([[A(0x6004315A), A(0x5005A7F9)], [A(0x6004315C), A(0x5005A85F)], [A(0x6004315E), A(0x5012C87D)], [A(0x60043160), A(0x5012C8D3)]]);
+const SCPU_WAITS = new Map([[A(0x6004315A), A(0x5005A7F9)], [A(0x6004315C), A(0x5005A85F)], [A(0x6004315E), A(0x5012C87D)], [A(0x60043160), A(0x5012C8D3)]]);
 // whether the SCPU keeps the camera's backup words and clock, which the store init requests through SCPU_REQUEST
 // (src/fw/facts.mjs scpuBackup, its request names; E143's do, D); the request API, its senders and PER_SCPU's
 // completion call are E143's on E146, E147, E139 and E134, the bodies with them (X: their disassembly)
-export const SCPU_BACKUP = fact('scpu.backup', true);
+const SCPU_BACKUP = fact('scpu.backup', true);
 // the readers of the replies (the backed-up word, the date), observed
-export const SCPU_REPLY_READERS = new Map([[A(0x5005A86C), [A(0xA32C6502), 4]], [A(0x5012C8E0), [A(0xA32D7290), 8]]]);
-export const STORE_PROP_SITES = [A(0x503D72C5), A(0x503D2551)];
+const SCPU_REPLY_READERS = new Map([[A(0x5005A86C), [A(0xA32C6502), 4]], [A(0x5012C8E0), [A(0xA32D7290), 8]]]);
+const STORE_PROP_SITES = [A(0x503D72C5), A(0x503D2551)];
 export const REGISTRY_PRINTS = ['FlD.', 'BlD.', 'ElD.', 'MlD.'];
 // S-NVRAM (env.nvram: a host that keeps the camera's non-volatile state between sessions; the players' default, a
 // replay's from its log, src/lab/nvramdoc.mjs; nvramUnsupported below names the bodies it cannot run on). The stores'
@@ -118,14 +128,14 @@ export const REGISTRY_PRINTS = ['FlD.', 'BlD.', 'ElD.', 'MlD.'];
 // store through 0x5003d9da(d0 size, d1 0x10100, a0 source, a1 mirror), or posts it to the flash task (0x5003d95c, the
 // callback a stack argument, which the task calls with the write's result: 0x5003d8eb); 0x5003d9da programs the NAND
 // (controller 0x98d01800) and reads the page back into the mirror (D)
-export const NAND_WRITE = A(0x5003D9DA), NAND_POST = A(0x5003D95C), STORE_SAVE_CFLUSH_RETURN = A(0x5003F67E), NAND_WRITE_OP = 0x10100;
-export const STORE_MIRRORS = { M: [A(0xA36FD280), 0x40000], E: [A(0xA377D280), 0x30000] };
+const NAND_WRITE = A(0x5003D9DA), NAND_POST = A(0x5003D95C), STORE_SAVE_CFLUSH_RETURN = A(0x5003F67E), NAND_WRITE_OP = 0x10100;
+const STORE_MIRRORS = { M: [A(0xA36FD280), 0x40000], E: [A(0xA377D280), 0x30000] };
 // the replace-info state 0x5003e4da leaves for a NAND whose M log has no replaced area (the pointer pair and the
 // empty page it points to, D)
-export const REPLACE_INFO = [[A(0xA32A9788), A(0xA3212700)], [A(0xA32A978C), A(0xA3212704)], [A(0xA3212700), 0]];
+const REPLACE_INFO = [[A(0xA32A9788), A(0xA3212700)], [A(0xA32A978C), A(0xA3212704)], [A(0xA3212700), 0]];
 // the SCPU words the camera keeps across power-off: the clock signature 0x00 (bits 7..2 = 42 once a clock set was
 // verified, 0x5005a59e) and the B store 0x08..0x3c
-export const SCPU_BACKED = [0x00, ...Array.from({ length: 14 }, (_, i) => 0x08 + 4 * i)];
+const SCPU_BACKED = [0x00, ...Array.from({ length: 14 }, (_, i) => 0x08 + 4 * i)];
 // The B store has no NAND mirror: its 56 bytes (the registry bootstrap's `mov 56,d0` at 0x50040ba4) are the SCPU
 // window's words 0x08..0x3c. The bootstrap's B load 0x5003f578 reads them (0x5003f918 -> 0x5004e4de, word i at
 // 0x98e00008 + 4 i) into a buffer and checks them (0x5003f389 -> 0x5003f831): the first u16 equals the store's format
@@ -156,7 +166,7 @@ export function nvramUnsupported() {
 // the SCPU's date requests (Sctime, through 0x5005cd17): 0x01 sets it (0x5012c7d9), 0x81 gets it (0x5012c88d), in
 // 9 bytes {u16 year, month, day, hour, minute, second, u16 status} (D); the sub-CPU's RTC keeps it (src/lab/scpudev.mjs
 // ScpuMemory), in S-NVRAM's file when there is one
-export const PANEL_FLAG = A(0x60043188);                                   // the panel driver's serial completion flag id (E143's EVF panel; S-PANELDONE)
+const PANEL_FLAG = A(0x60043188);                                   // the panel driver's serial completion flag id (E143's EVF panel; S-PANELDONE)
 // uITRON event-flag wait modes (OlyEvWt's a1, low byte; D: wai_flg / twai_flg, as in mdet.mjs and scenarios/kernel.mjs)
 export const TWF_ANDW = 0, TWF_ORW = 1;
 // Whether a uITRON event-flag wait (waiptn, wfmode) is already satisfied by flgptn and returns without blocking.
@@ -189,7 +199,7 @@ export function readFlagPattern(nk, sim, flgid) {
   if ((hdr[0] | hdr[1] << 8) === 0) return null;
   return sim.u32(flgcb + FLGCB_PTN);
 }
-export const NATIVE_HOOK_LIMIT = 2000000;
+const NATIVE_HOOK_LIMIT = 2000000;
 // the static constructor tables the lab runs after the memory managers' (src/lab/osd.mjs mm_ctors), as [table, count]
 // (src/fw/facts.mjs ctorTables): the modules' tables after the first and before the last, E143's modules 6 and 7 (the
 // last, E143's module 8, the lab's start does not load). The counts are the loader's: E143 48 and 64, E122 39 and 63,
@@ -198,8 +208,8 @@ export const NATIVE_HOOK_LIMIT = 2000000;
 export const CTOR_TABLES = fact('ctors', CTORS_E143).slice(1, -1);
 if (ON_LAB_MODEL && CTOR_TABLES.map(([t]) => t).join() !== [A(0x60EF9AD0), A(0x615C71D4)].join()) throw new Error('CTOR_TABLES: not E143\'s tables of modules 6 and 7');
 export const RPC_ENTRIES = [[A(0x50AF8487), A(0x50AF848C)], [A(0x50AC7347), A(0x50AC734C)]];
-export const RPC_ORIGINS = [['finder-style', [A(0x5120CC98), A(0x5120CC9A)]], ['background-jpeg', [A(0x512504F1), A(0x512504F8)]]];
-export const RES_BITMAPS_CALLERS = [A(0x51251C22), A(0x51251C53)];   // the bitmaps record's loads (E143 record 37)
+const RPC_ORIGINS = [['finder-style', [A(0x5120CC98), A(0x5120CC9A)]], ['background-jpeg', [A(0x512504F1), A(0x512504F8)]]];
+const RES_BITMAPS_CALLERS = [A(0x51251C22), A(0x51251C53)];   // the bitmaps record's loads (E143 record 37)
 
 // S-SASIC (_sync_send): the slave ASIC's queue and the task that reads it, by their names in the object-name table
 // (E134: queue 221, task 145, entry 0x5003994a, which the boot starts at 0x500218aa and logs as "SASIC"; D,
@@ -216,12 +226,12 @@ export const s16 = (v) => { v &= 0xFFFF; return v & 0x8000 ? v - 0x10000 : v; };
 // Whether the menus are the ListMenu framework whose tab and page tables menudata.mjs decodes (src/fw/facts.mjs
 // listMenu; E143: its tab menu's class strings, 0x68 bytes past the tab table, D). A build on the older Menu_Viewer /
 // Cursor_2CNL framework has no such tables: no tab entries to persist, no experiment inputs.
-export const LIST_MENU = fact('menu.list_menu', true);
+const LIST_MENU = fact('menu.list_menu', true);
 // [tab, page]: the store ids of the tab and page the ListMenu open starts at, which the experiment inputs set
 // (src/fw/facts.mjs menuMemory; E143's 1881 and 1882, D); null without ListMenu (not identified there)
 export const MENU_MEMORY = LIST_MENU ? [fact('menu.tab_memory', 1881), fact('menu.page_memory', 1882)] : null;
 // the ids S-PERSIST takes besides the tab entries' cursor memories: the language and the menu memory
-export const PERSIST_FIXED = [T.LANG_SETTING, ...(MENU_MEMORY ?? [])];
+const PERSIST_FIXED = [T.LANG_SETTING, ...(MENU_MEMORY ?? [])];
 // S-PERSIST's listed ids: PERSIST_FIXED and every tab entry's cursor-memory list.
 export function persist_ids(img) {
   const out = new Set(PERSIST_FIXED);

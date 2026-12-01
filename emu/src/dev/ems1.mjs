@@ -45,9 +45,9 @@
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
-export const EMS1_SIZE = 0xC000;
+const EMS1_SIZE = 0xC000;
 export const STATE = 0x000, STATUS = 0x004, START = 0x008, ERR_ACK = 0x010, CONTROL1 = 0x014, TRIGGER = 0x018;
-export const CHANNELS = 5;
+const CHANNELS = 5;
 // a channel's completion bit in the status and its run bit in the start word: 5k + 4 (D: the handler's mask 0x01084210
 // and the start's 0x10, 0x200, 0x4000, 0x80000, 0x1000000)
 export const chBit = (k) => (1 << (5 * k + 4)) >>> 0;
@@ -61,11 +61,12 @@ const AREA = [0x40, 0x44, 0x48, 0x4c, 0x50, ...Array.from({ length: 20 }, (_, i)
 const COMMON = [[0x014, 0x014], [0x01c, 0x020], [0x0d4, 0x0f8], [0x104, 0x170], [0x188, 0x1a8], [0x1b0, 0x1d0], [0x210, 0x248],
   [0x2a4, 0x2a8], [0x30c, 0x328], [0x1808, 0x181c], [0x1848, 0x185c], [0x186c, 0x186c]];
 export const TABLES = [[0x4000, 936], [0x5000, 936], [0x6000, 256], [0x6400, 256]];
-export const RESULT = 0x7000, RESULT_STRIDE = 0x1000, RESULT_WORDS = 1024;
+export const RESULT = 0x7000, RESULT_STRIDE = 0x1000;
+const RESULT_WORDS = 1024;
 // A-EMS1-1: a run takes 1 ms of lab time (I: the engine's time per frame is not known; the driver waits for the
 // interrupt, so only the lab's pace depends on it)
 export const RUN_NS = 1e6;
-export const IMAGES_KEPT = 16;
+const IMAGES_KEPT = 16;
 const inRanges = (off, rs) => rs.some(([a, b]) => off >= a && off <= b);
 
 export class Ems1 {

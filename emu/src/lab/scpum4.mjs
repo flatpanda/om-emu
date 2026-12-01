@@ -56,8 +56,8 @@ export const LEAD_S = 0.05, BOOT_S = 0.5;
 // the link's clock when the MN's transfer gives none (E143's PER_SIO channel 2, clock word 6,000,000, X)
 export const LINK_HZ = 6e6;
 // A-SCPUM4-2: the level the MN reads on a line the sub-CPU does not drive (S-SCPUDEV's while its reset is held)
-export const UNDRIVEN = { ready: 0, message: 1 };
-export const LINES = ['ready', 'message'];
+const UNDRIVEN = { ready: 0, message: 1 };
+const LINES = ['ready', 'message'];
 // how many instructions a run goes between looks at the link lines (a change stops it within that many)
 const LOOK_EVERY = 64;
 const hx = (v) => '0x' + (v >>> 0).toString(16).padStart(2, '0');

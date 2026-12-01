@@ -27,7 +27,7 @@ export function regsHex(r16) {
   const b = new Uint8Array(r16.buffer, r16.byteOffset, 64);
   return bytesHex(b);
 }
-export function hexRegs(text) {
+function hexRegs(text) {
   const b = hexBytes(text);
   return new Uint32Array(b.buffer, 0, 16);
 }
@@ -39,7 +39,7 @@ export function packRegs(regs) {
 const u32le = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 const le4 = (v) => new Uint8Array([v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff]);
 
-export { sectionsFact, loadedRanges, secReadyWatch };
+export { sectionsFact, loadedRanges };
 
 export class Simulator {
   // env: { rom, createHash, clock?, stats? (a Stats or null), slice? (instructions per continue slice), onSlice?,

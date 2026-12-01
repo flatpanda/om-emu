@@ -96,17 +96,17 @@ import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { decodeJpeg } from '../lab/jpeg.mjs';
 import { hex8 } from '../util/hex.mjs';
 
-export const PIPE_SIZE = 0x25000, CODEC_SIZE = 0x2000;
+const PIPE_SIZE = 0x25000, CODEC_SIZE = 0x2000;
 // the block's words the model gives a behaviour
-export const COMMIT = 0x2f8, GO = [[0x0c8, 0x102], [0x0cc, 5], [0x0e8, 0x100000], [0x0f4, 5]];
+const COMMIT = 0x2f8, GO = [[0x0c8, 0x102], [0x0cc, 5], [0x0e8, 0x100000], [0x0f4, 5]];
 export const STATUS = [0x10c, 0x110, 0x11c, 0x120, 0x12c];
-export const IRQ_PAIRS = [[0x110, 0x134], [0x120, 0x13c], [0x12c, 0x140]];
-export const END_STATUS = 0x120, END_BIT = 0x100000, RSZ_ENABLE = 0xb478, RSZ_STATUS = 0xb47c, RSZ_END = 1;
+const IRQ_PAIRS = [[0x110, 0x134], [0x120, 0x13c], [0x12c, 0x140]];
+const END_STATUS = 0x120, END_BIT = 0x100000, RSZ_ENABLE = 0xb478, RSZ_STATUS = 0xb47c, RSZ_END = 1;
 // the decode's unit masks, in the words the set-up writes them to
-export const MASKS = [[0x004, 0x80301], [0x014, 0x100001], [0x01c, 0x107]];
+const MASKS = [[0x004, 0x80301], [0x014, 0x100001], [0x01c, 0x107]];
 // the block's own words the decode's set-up, go, handler and end write (X; the others are UNKNOWN: a start word the
 // lab does not know, such as the handler's +0x1b4, must not pass for storage)
-export const OWN = new Set([0x000, 0x004, 0x010, 0x014, 0x018, 0x01c, 0x020, 0x024, 0x030, 0x034, 0x038, 0x03c, 0x0c8,
+const OWN = new Set([0x000, 0x004, 0x010, 0x014, 0x018, 0x01c, 0x020, 0x024, 0x030, 0x034, 0x038, 0x03c, 0x0c8,
   0x0cc, 0x0e8, 0x0f4, ...STATUS, 0x130, 0x134, 0x13c, 0x140, 0x150, 0x154, 0x228, 0x248, 0x24c, 0x250, 0x254, 0x260,
   0x264, 0x268, 0x26c, 0x2b4, 0x2d8, 0x2dc, 0x2e0, 0x2e4, 0x2e8, 0x2f0, 0x2f4, 0x2f8]);
 // the units' pages the decode's set-up and end write (storage)
@@ -123,15 +123,15 @@ export const P = { stream_mode: 0xae00, stream: 0xae04, limit0: 0xae0c, limit1: 
 // the codec's words: the reset, the mode select, the init's, and the decode's
 export const J = { reset: 0x000c, encode: 0x0008, on: 0x0004, init: 0x1004, mode: 0x1000, mode2: 0x100c, lim0: 0x1028, lim1: 0x102c };
 const J_OFFS = new Set(Object.values(J));
-export const J_DECODE = 0x8004, J_START = 1, J_MODE2 = 0x8002, J_LIMIT = 0xffff;
+const J_DECODE = 0x8004, J_START = 1, J_MODE2 = 0x8002, J_LIMIT = 0xffff;
 const FORMAT_3074 = 2, PITCH_UNIT = 64, STREAM_ONE = 2, MODE_422 = 1;
 // the prefilter's mode: 0x500 with bit 0 (x) and bit 1 (y), or 0x100 with neither (0x504e23fd); its taps make 128
-export const PF_ON = 0x500, PF_OFF = 0x100, PF_SUM = 128;
+const PF_ON = 0x500, PF_OFF = 0x100, PF_SUM = 128;
 // the stream is read from memory in pieces of this size until its EOI, up to the limit
 const CHUNK = 1 << 18, STREAM_MAX = 1 << 26;
 // A-IMGPIPE-1: 1 ms of lab time a run
 export const RUN_NS = 1e6;
-export const RUNS_KEPT = 16;
+const RUNS_KEPT = 16;
 
 const s32 = (v) => v | 0;
 const clamp8 = (v) => (v < 0 ? 0 : v > 255 ? 255 : v);

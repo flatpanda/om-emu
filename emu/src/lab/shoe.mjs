@@ -48,9 +48,9 @@ import * as N from './nav.mjs';
 import { pack, bytesHex } from '../util/bytes.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
-export class ShoeError extends FirmwareError {}
+class ShoeError extends FirmwareError {}
 
-export const SHOE_E143 = {
+const SHOE_E143 = {
   channel: 11, index: 6,     // PER_SIO's channel and the controller index its map gives it (map 0x6011be1c + 22, D)
   regs: 0x6011B614,          // the driver's register-address table, 136 bytes (34 words) an index
   records: 0xA32C957C,       // the driver's index records, 20 bytes an index: +0 kind, +1 mode, +2 direction, +3 open

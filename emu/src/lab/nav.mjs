@@ -25,38 +25,40 @@ export const WAIT_STORM_PER_MS = 0.4, WAIT_HOOKS_PER_MS = 9;
 export let WAIT_SLICE_MS = 10000;
 export function setNavPri(v) { NAV_PRI = v; }
 export function setWaitSliceMs(v) { WAIT_SLICE_MS = v; }
-export const SHOW_PANEL = A(0x5124F726), VAR_SET = A(0x51090EA1), VAR_MENU = 226, VAR_SIZE = 2428, MENU_PANEL = M.MENU_PANEL;
+const SHOW_PANEL = A(0x5124F726), VAR_SET = A(0x51090EA1), VAR_MENU = 226, VAR_SIZE = 2428, MENU_PANEL = M.MENU_PANEL;
 // sendEvent's indices of the keys (on; on + 1 long; on + 2 off), INFO, the dials ([index, the S-DIAL counter slot]),
 // the menu's open and close: E143's (D: its event map EV_MAP). A session posts each at its build's index of E143's
 // message (MESSAGES; NavSession.index_of, the rule of S-TOUCHMAP, src/lab/play.mjs): the event maps of E137, E142,
 // E140, E125, E130, E133 and the E118 family lack E143's 107 and 108, so from there on each message sits two indices
 // lower (OPEN's 0x9624 at 0x85, E143's 0x87 being 0x9628 there; X, each image's map, docs/model-survey.md findings 75
 // and 160), while the keys', INFO's and the dials' indices are E143's on every body (X)
-export const KEYS = { UP: 8, DOWN: 11, LEFT: 14, RIGHT: 17, OK: 20, MENU: 23 };
+const KEYS = { UP: 8, DOWN: 11, LEFT: 14, RIGHT: 17, OK: 20, MENU: 23 };
 export const INFO = [37, 38];
 export const DIALS = { MAIN: [59, 2], SUB: [60, 3] };
-export const OPEN = 0x87, CLOSE = 0x88, NO_MESSAGE = 0x7FFF, STATE_CLOSED = 0x0104;
+export const OPEN = 0x87, CLOSE = 0x88;
+const NO_MESSAGE = 0x7FFF;
+export const STATE_CLOSED = 0x0104;
 // E143's message of each index above
-export const MESSAGES = new Map([[8, 0x9004], [9, 0x9036], [10, 0x9005], [11, 0x9006], [12, 0x9037], [13, 0x9007],
+const MESSAGES = new Map([[8, 0x9004], [9, 0x9036], [10, 0x9005], [11, 0x9006], [12, 0x9037], [13, 0x9007],
   [14, 0x9008], [15, 0x9034], [16, 0x9009], [17, 0x900A], [18, 0x9035], [19, 0x900B], [20, 0x900C], [21, 0x903E],
   [22, 0x900D], [23, 0x900E], [24, 0x9040], [25, 0x900F], [37, 0x9014], [38, 0x9015], [59, 0x9032], [60, 0x9031],
   [OPEN, 0x9624], [CLOSE, 0x9625]]);
-export const REDISPLAY = A(0x510BD84B), HELP_FLAG = 2421;
+const REDISPLAY = A(0x510BD84B), HELP_FLAG = 2421;
 
 // H-GUICONNECT (NavSession gui_connect): the TFT's lOutput in the connect message (the application's start's, X on
 // E118), and the span before the GUI task's take its gate is read in (E118's gate 0x39 bytes before the take
 // 0x50b93379, E120's 0x509140a9 before 0x509140e2, D)
-export const CONNECT_TFT = 2, CONNECT_GATE_SPAN = 0x60;
+const CONNECT_TFT = 2, CONNECT_GATE_SPAN = 0x60;
 // The connect message on a build without the gate: E143's message at sendEvent index MM.CONNECT_EVENT (131, play's
 // H-CONNECT index), 0x9601, posted at the build's index of it (two lower on the shifted maps, 129, X)
 export const CONNECT_MESSAGE = 0x9601;
 // S-DISPSYNC (NavSession dispsync_release): the releases one step may make (play's bound, src/lab/camapp.mjs pump)
-export const DISPSYNC_RELEASES = 20;
+const DISPSYNC_RELEASES = 20;
 const GATE = [0xfa, 0xb4, 0x8c, 0x01, 0xfc, 0xc8], GATE_TAIL = [0x00, 0x00, 0xc9];
 // The message the GUI task's gate waits for: `mov (396,sp),d0; cmp imm32,d0; bne` (fa b4 8c 01, fc c8 imm32, c9)
 // within CONNECT_GATE_SPAN bytes before the take (src/lab/menu.mjs DISPATCH, fact 'menu.take'); null where there is
 // none, or where the take is the lab's own (E143)
-export function connect_gate(image) {
+function connect_gate(image) {
   if (ON_LAB_MODEL) return null;
   const take = MM.DISPATCH - 0x50000000, at = (o, bytes) => bytes.every((b, k) => image[o + k] === b);
   const found = [];
@@ -80,7 +82,7 @@ export const dial_counters = (slot) => MM.DIAL_COUNTERS + 16 * slot;
 export class NavError extends FirmwareError {}
 
 // 108-byte value/label record (0x51188203).
-export function decode_record(raw) {
+function decode_record(raw) {
   const lit = zstr(raw.subarray(12, 108));
   return { type: u16(raw, 0), image: u16(raw, 2), string: u16(raw, 4), style: u16(raw, 6), edge: u16(raw, 8), literal: lit || null };
 }

@@ -11,12 +11,14 @@ import { show } from '../util/show.mjs';
 import { hex, hexDigits as fx } from '../util/hex.mjs';
 import { u16 } from '../util/bytes.mjs';
 
-export const KCB_TABLE = BOARD.sram + 4;                // the kcb pointer per CPU (on-chip SRAM, src/fw/board.mjs)
+const KCB_TABLE = BOARD.sram + 4;                // the kcb pointer per CPU (on-chip SRAM, src/fw/board.mjs)
 // one per CPU, as many as the kernel has (src/fw/facts.mjs kernelCpus, its entry's stubs; E143 4, D): E144 and the
 // other E144- and E118-family bodies have three (E144: D kcb[380])
 export const KCB = [A(0x6004381C), A(0x600439A8), A(0x60043B34), A(0x60043CC0)].slice(0, fact('kernel.cpus', 4));
-export const KENTRY = A(0x50011883), KSTART = A(0x500119AB), IDLE = [A(0x500159F3), A(0x500159F8)], BOOTSYNC = A(0x50015A61);
-export const SELFTEST = A(0x50012691), IPI = A(0x50012651), INTC_INIT = A(0x5002CC69), XCPU_WAIT = A(0x5001258B), KBREAK = A(0x50017B86);
+const KENTRY = A(0x50011883), KSTART = A(0x500119AB);
+export const IDLE = [A(0x500159F3), A(0x500159F8)], BOOTSYNC = A(0x50015A61);
+export const SELFTEST = A(0x50012691), IPI = A(0x50012651);
+const INTC_INIT = A(0x5002CC69), XCPU_WAIT = A(0x5001258B), KBREAK = A(0x50017B86);
 export const SVC = {
   acre_tsk: A(0x5000F76F), act_tsk: A(0x5000F879), ext_tsk: A(0x500107E8), ter_tsk: A(0x50015E87),
   chg_pri: A(0x5000F9AA), sus_tsk: A(0x50017718), frsm_tsk: A(0x50017242), dly_tsk: A(0x50010561),
@@ -30,11 +32,13 @@ export const SVC = {
 };
 export const E_OK = 0, E_QOVR = -43, E_TMOUT = -50, E_CTX = -25;
 export const TTS = { 1: 'RUN', 2: 'RDY', 4: 'WAI', 8: 'SUS', 0xC: 'WAS', 0x10: 'DMT' };
-export const TCB_STATE = 12, TCB_ID = 16, TCB_SP = 24, TCB_TMO_NODE = 28, TCB_CTSK = 68;
+export const TCB_STATE = 12, TCB_ID = 16, TCB_SP = 24;
+const TCB_TMO_NODE = 28;
+export const TCB_CTSK = 68;
 
 class Idle extends Error {}           // _Idle: control flow out of kernel init
 class LabHome extends Error {}        // _LabHome: the lab task reached LAB_HOME
-export const s32 = (v) => v | 0;
+const s32 = (v) => v | 0;
 export function disasm_of(address) { return address >= IMAGE_BASE && address < IMAGE_END ? disasm(address) : address; }
 const tts = (s) => TTS[s] ?? hex(s);
 
@@ -162,9 +166,11 @@ export class NativeKernel {
   }
 }
 
-export const IDLE_DONE = A(0xA2300080), LAB_HOME = A(0xA2300100), IDLE_SP = A(0xA2318000), LAB_EXINF = 0x1AB;
-export const TASK_START = A(0x50011825), DISPATCH = A(0x50014DA8), LOCK = A(0x50017BDD), UNLOCK = A(0x50017C54);
-export const INIT_TASK_ENTRY = A(0x5002CCA5);
+export const IDLE_DONE = A(0xA2300080);
+const LAB_HOME = A(0xA2300100), IDLE_SP = A(0xA2318000), LAB_EXINF = 0x1AB;
+export const TASK_START = A(0x50011825), DISPATCH = A(0x50014DA8), LOCK = A(0x50017BDD);
+const UNLOCK = A(0x50017C54);
+const INIT_TASK_ENTRY = A(0x5002CCA5);
 
 export class LabTask {
   constructor(nk, pri = 1, stack_top = null, stack_size = 0x60000, allow_tasks = []) {
@@ -391,7 +397,8 @@ export function isr_call(lab, fn, regs = null) {
   const r = hle._loop(ISR_CALLER + 7, ISR_SP, 5000);
   return s32(r.d0);
 }
-export const ISIG_TIM = A(0x50011043), TICK = A(0x500156C5);
+const ISIG_TIM = A(0x50011043);
+export const TICK = A(0x500156C5);
 export function tick(lab, count = 1) {
   const sim = lab.sim, nk = lab.nk, hle = lab.hle;
   const body = () => {

@@ -41,13 +41,13 @@ import { LensMcu, LENS_1240, frameName } from './lensmcu.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { pack32 } from '../util/bytes.mjs';
 
-export class NativeLensError extends FirmwareError {}
+class NativeLensError extends FirmwareError {}
 
 // the lab time the bring-up gives the lens's start, at most, and the step it runs it in
-export const LENS_START_MS = 1000, LENS_STEP_MS = 10;
+const LENS_START_MS = 1000, LENS_STEP_MS = 10;
 // H-LENSON's command, TAKE_FUNC's camera-on: word 2 of its request to LENS_EXEC, `mov 1,d0; mov d0,(24,sp)` before
 // the post (0x502cd9c7..0x502cd9f2, D; E146's and E147's TAKE_FUNC the same, D)
-export const LENS_CAMERA_ON = 1;
+const LENS_CAMERA_ON = 1;
 
 export class NativeLens {
   // session: the PlaySession; llpsw: LLPSW's entry of the body's UI_IN tables [group, byte, bit, code, type, polarity]
@@ -157,4 +157,3 @@ export class NativeLens {
   status() { return { started: this.started, flags: this.flags(), frames: this.mcu.frames.length, counts: Object.fromEntries(this.mcu.counts), zoom: this.mcu.focal() }; }
   take_log() { return this.log.splice(0); }
 }
-export { frameName };

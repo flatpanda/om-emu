@@ -51,19 +51,20 @@ import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
 
 export const UIIN_VARIANT = A(0xA32DAB38), XLAT = A(0x60E48E60), XLAT_SWITCH = A(0x60E49560), SWITCH_STATE = A(0x50424F9A);
-export const EV_NAMES = A(0x60DD3150), MSG_NAMES = A(0x6159A3A4), EV_MAP = MM.EV_MAP;
+const EV_NAMES = A(0x60DD3150), MSG_NAMES = A(0x6159A3A4), EV_MAP = MM.EV_MAP;
 export const UI_IN = A(0x5014B736), UI_IN_PUSH = A(0x5014CB74), UI_IN_RING_INIT = A(0x5014CB5F);
-export const UI_IN_RING = [A(0xA32DAB9C), A(0xA32DABA0), A(0xA32DAB54)], UI_IN_FLAG = A(0x60043010);
+const UI_IN_RING = [A(0xA32DAB9C), A(0xA32DABA0), A(0xA32DAB54)], UI_IN_FLAG = A(0x60043010);
 // the DISPLAY queue's id word and its static id (src/fw/facts.mjs displayQueue; given by hand before the rule, which
 // gives them back: E143 0x88, E146 and E147 0x89, E144 0x8c from the queue name table and 0x60514cb8, D)
-export const displayQueue = () => [fact('display.queue_word', 0x600432D4), fact('display.queue_id', 0x88)];
-export const UI_IN_POST = A(0x5014C956), UI_IN_FWD = A(0x5014C3EB), UI_IN_SINK = A(0xA32DABA4), UI_IN_POST_EXT = A(0x50025095);
+const displayQueue = () => [fact('display.queue_word', 0x600432D4), fact('display.queue_id', 0x88)];
+const UI_IN_POST = A(0x5014C956), UI_IN_FWD = A(0x5014C3EB), UI_IN_SINK = A(0xA32DABA4), UI_IN_POST_EXT = A(0x50025095);
 // where the post passes a code on to the sink (src/fw/facts.mjs uiInForward): E143's forward, called at three places of
 // its post with the code in d0 (D); a build that inlines the forward (the E118 family) has the sink's test at three
 // places of its post, each with the code in a register of its own (D)
 const uiInForward = () => fact('ui_in.forward', [{ at: UI_IN_FWD, reg: 'd0' }]);
-export const UI_IN_DIRECT = new Map([[A(0x5014BC0C), 'dial step'], [A(0x5014E374), 'joystick']]);
-export const G4_IMAGE = A(0x629887E4), JS_DIR_CODE = 0x1234, JS_QUERY = A(0x50425355);
+const UI_IN_DIRECT = new Map([[A(0x5014BC0C), 'dial step'], [A(0x5014E374), 'joystick']]);
+export const G4_IMAGE = A(0x629887E4);
+const JS_DIR_CODE = 0x1234, JS_QUERY = A(0x50425355);
 // H-G4SET: whether group 4 (E143: HDMI, CEC, lens) goes through the firmware's own group-4 producer G4_SET, read when
 // a session is brought up: E143's does (X); a model's MODELS g4set gives its own with its evidence, and a model
 // without one is refused there
@@ -74,14 +75,14 @@ const g4set = () => fact('g4set', true);
 // UI_IN's callback (H-SCPUIRQ, H-UIINPORT) and a group-0 input sets the ports' levels (H-SCPUPORT), so the IRQ's
 // handler, UI_IN's callback, its push and its flag run natively; a body without it pushes group 0 with S-KEYBITS
 const scpuPort = () => (BOARD.scpu.events && MODEL_INFO.scpu_port) || null;
-export const SCPU_PORT_GROUP = 0;
+const SCPU_PORT_GROUP = 0;
 // H-UIINSCAN: UI_IN's module init (not run) asks the sub-CPU for its port scan, 0x5005d36a at 0x5014bfb2: the request
 // 0x88 over the link (retried while the reply's busy byte is set, errlog 0x19002710 after 5000), and the reply's bit 0
 // into group 4's switch 0x0400 through the group-4 producer (0x5005d44c -> 0x5014d537), D. The lab runs it in the
 // init's place on a body whose sub-CPU link runs and whose UI_IN has the request (fact scpu.port_scan): the sub-CPU
 // (S-SCPUDEV) answers from its scan's levels and enables its report, so later changes of the switch come as the
 // sub-CPU's message 0x08, which PER_SCPU's poll takes and its handler 0x5005d43e gives the same producer (D)
-export const UIIN_PORT_SCAN = A(0x5005D36A);
+const UIIN_PORT_SCAN = A(0x5005D36A);
 const uiinScan = () => fact('scpu.port_scan', true);
 // Host environment lookup: prefer an explicit value from env, falling back to Node's process.env for CLI and tests.
 export function envVar(env, key, name, fallback = undefined) {
@@ -146,9 +147,10 @@ export const WAKE_POWER_BUTTON = 1;
 //   OM_POWER_LATER=on). What a body reads there is ? (the temperature step's bands, 0x5004675c: above 3024,
 //   2501..3024, 1663..2500, below; its 'inserted' test 0x500467e8: below 3766, D)
 // Any other channel has no value: its conversion's start is UNKNOWN (src/dev/adc.mjs)
-export const AD_DIAL_CHANNEL = 12, AD_POWER_CHANNELS = [1, 2, 3, 4, 5], AD_POWER_VALUE = 0;
-export const AD_DIAL_THRESHOLDS = A(0x6298877C), AD_DIAL_POSITIONS = 10, AD_MAX_CHANNELS = 10;
-export const AD_ERRLOG = 0x28001511;
+const AD_DIAL_CHANNEL = 12, AD_POWER_CHANNELS = [1, 2, 3, 4, 5], AD_POWER_VALUE = 0;
+const AD_DIAL_THRESHOLDS = A(0x6298877C), AD_DIAL_POSITIONS = 10;
+export const AD_MAX_CHANNELS = 10;
+const AD_ERRLOG = 0x28001511;
 export const AD_BODIES = new Set(['E143', 'E146']);
 const adInit = () => {
   if (!boardKnows('adc') || !AD_BODIES.has(MODEL)) return null;
@@ -200,7 +202,7 @@ export function uiinKeyPins(image, keys, groups) {
 // pin's interrupt, starts the transmitter, reads and parses the sink's EDID over the DDC and reports the connection to
 // UI_IN natively (X: 1.4 ms of lab time on E143). The port's switch 0x0501 is then the firmware's, so the fw_0501
 // input is refused
-export const HDMI_PLUG_MS = 100, HDMI_SWITCH = 0x0501;
+const HDMI_PLUG_MS = 100, HDMI_SWITCH = 0x0501;
 // a tilt input's wait (src/lab/acc.mjs): ACC_MAIN's next 80 ms cycle and PER_SLOPE's 20 ms (X: the gauge's getter
 // reads the new tilt at the end of it; the GUI's redraw of the gauge follows up to about 50 ms later)
 export const TILT_MS = 250;
@@ -213,61 +215,72 @@ export const rotateOn = (v) => { const r = v ?? 'auto'; return r === 'on' || (r 
 // a card input's wait (src/lab/media.mjs S-MEDIA, src/lab/storage.mjs): the card's change runs in the step (the
 // insertion's requests take about 0.8 s of lab time, logsec's 740 ms wait after the card switch's change included,
 // X), then CARD_MS more for the application's redraw
-export const CARD_MS = 300;
-export const JS_EV = [369, 370, 371, 372, 373, 374, 375, 376, 377];
-export const OLYQEWR = A(0x5002C151), TSND_DTQ = A(0x50016578);
+const CARD_MS = 300;
+const JS_EV = [369, 370, 371, 372, 373, 374, 375, 376, 377];
+export const OLYQEWR = A(0x5002C151);
+const TSND_DTQ = A(0x50016578);
 // every call of tsnd_dtq, which the guard on blocked sends observes: E143's 11 (a byte scan, D); a ported model's read by
 // a rule at the place of tsnd_dtq (fact rtos.tsnd_sites, src/fw/facts.mjs tsndSites: E145 has 9)
-export const TSND_SITES = fact('rtos.tsnd_sites', [0x5002C187, 0x5002C1F1, 0x5002D516, 0x50031662, 0x509B242A, 0x509B2473, 0x5100B7EC,
+const TSND_SITES = fact('rtos.tsnd_sites', [0x5002C187, 0x5002C1F1, 0x5002D516, 0x50031662, 0x509B242A, 0x509B2473, 0x5100B7EC,
   0x5100B880, 0x518013FA, 0x5180A529, 0x518919FA]);
-export const DISPQ_SEND_RETURN = A(0x503EBA07), DISPQ_REPLY_RETURNS = [A(0x501C4913), A(0x501C4974)], APP_QUEUE = 6;
+const DISPQ_SEND_RETURN = A(0x503EBA07);
+export const DISPQ_REPLY_RETURNS = [A(0x501C4913), A(0x501C4974)], APP_QUEUE = 6;
 // S-DISPQ's sends: E143's, the display manager's request (its lab list); a ported model's, every asynchronous DISPLAY
 // request of its build too (fact dispq.sends, src/fw/facts.mjs displaySends: E137's cmd 19 after about 5 s of idle)
-export const DISPQ_SEND_RETURNS = [DISPQ_SEND_RETURN, ...fact('dispq.sends', [])];
+const DISPQ_SEND_RETURNS = [DISPQ_SEND_RETURN, ...fact('dispq.sends', [])];
 // S-DISPQ's queue (src/lab/dispq.mjs, docs/hle-gaps/4.1.md 4.1.9): the synchronous send's own post, OlyQeWr(target,
 // {msg, 16}, -1) at 0x5002e40c (a 5-byte call) with msg {its reply queue, get_tid's id, cmd, param}, after which it
 // waits for the reply on that queue (OlyQeRd(queue, -1) at 0x5002e422) and deletes it (0x5002bfec), D: the send's own
 // task waits while the DISPLAY task runs the command
-export const SYNC_SEND_POST_RETURN = A(0x5002E411);
+const SYNC_SEND_POST_RETURN = A(0x5002E411);
 // H-TPINIT's step (the boot's call of the touch init, E143's from 0x50024ca6)
 const H_TPINIT = 'H-TPINIT touch init 0x501e3dca (boot call from 0x50024ca6) from the lab task';
-export const TOUCH_INIT = A(0x501E3DCA), TOUCH_TASK = A(0x501E3EAC), TOUCH_TASK_ID = A(0x60042DCC), TP_OPEN = A(0x501E40DA), TP_MASK = A(0x501E41D1);
+const TOUCH_INIT = A(0x501E3DCA), TOUCH_TASK = A(0x501E3EAC), TOUCH_TASK_ID = A(0x60042DCC);
+export const TP_OPEN = A(0x501E40DA), TP_MASK = A(0x501E41D1);
 // S-TPSEND's touch task queue: its flag and queue words and the queue's bit in the flag (src/fw/facts.mjs
 // touchQueue, which also places TP_FLAG), none on a build without a touch task
-export const TOUCH_QUEUE = isUnmapped(TOUCH_TASK) ? null : fact('touch_task', TOUCH_TASK_QUEUE_E143);
-export const HFW_CALLBACK = A(0x50B76E60), TP_MASK_ALL = 0x11F1, TP_MASK_WORD = A(0x62A3EBC0), TP_FLAG = A(0x6004306C), OLYEVST = A(0x5002BD01);
-export const HFW_STATUS = [[A(0x50B76FE3), [16, 225]], [A(0x50B7706B), [128, 226]], [A(0x50B770F3), [1, 227]], [A(0x50B7717C), [32, 228]],
+const TOUCH_QUEUE = isUnmapped(TOUCH_TASK) ? null : fact('touch_task', TOUCH_TASK_QUEUE_E143);
+const HFW_CALLBACK = A(0x50B76E60), TP_MASK_ALL = 0x11F1;
+export const TP_MASK_WORD = A(0x62A3EBC0);
+const TP_FLAG = A(0x6004306C), OLYEVST = A(0x5002BD01);
+const HFW_STATUS = [[A(0x50B76FE3), [16, 225]], [A(0x50B7706B), [128, 226]], [A(0x50B770F3), [1, 227]], [A(0x50B7717C), [32, 228]],
   [A(0x50B77205), [256, 229]], [A(0x50B77297), [64, 230]], [A(0x50B77320), [4096, 300]]];
-export const GPIO_TP = [[48, 0x9B880E00], [49, 0x9B880E40], [108, 0x9B883E80]], GPIO_TP_PAGE = 0x9B880000;
+const GPIO_TP = [[48, 0x9B880E00], [49, 0x9B880E40], [108, 0x9B883E80]], GPIO_TP_PAGE = 0x9B880000;
 // S-GPIO-TP where the board's GIO key pins model 48, 49 and 108 (gio_keys, E143; src/dev/gio.mjs): there the pins
 // hold UI_IN's levels (H-GIOKEYS: the idle image's 0, 1, 0 for 0x2403, 0x2402, 0x2401), at which the touch driver
 // accepts no touch, and the stub's presets would not be read. The driver's four reads of them, the pin read
 // 0x5000297f called at 0x501e485a, 0x501e4864, 0x501e486e (`mov 48 / 49 / 108,d0` before each) and 0x501e4bbd (49),
 // the only calls of it with these pins in the image (D: a byte scan), are answered 1 at the call instead
-export const GPIO_TP_READS = [[A(0x501E485A), 48], [A(0x501E4864), 49], [A(0x501E486E), 108], [A(0x501E4BBD), 49]], PIN_READ = A(0x5000297F);
-export const GESTURES = new Map([[1, 'LIFTOFF'], [16, 'PRESS'], [32, 'CLICK'], [64, 'DCLICK'], [128, 'LONGPRESS'], [256, 'SLIDE'], [4096, 'FLICK']]);
-export const BGDRAW = A(0x50B3DCCA), BGDRAW_CALLERS = [A(0x510C9A07), A(0x510C9CF5)];
-export const CA_CALL = A(0x51084994), CA_TOUCH_EVENT = 35, CAFWD_CALLERS = [A(0x5124F6AE), A(0x5124F5CC)];
-export const B7_GATE = A(0x603710F8), STATE_SHOOTING = 0x0108, SHOOT_PANEL = 10, DATE_PROMPT_PANEL = 324;
-export const CONNECT_INDEX = MM.CONNECT_EVENT;
-export const LOUTPUT = { tft: 2, evf: 7 }, CONNECT_STATE = { tft: 2, evf: 5 };
-export const CTRL_OR = A(0x501E04B7);
-export const XCPU_POST_RETURN = A(0x50AA9D55), XCPU_WAIT_RETURN = A(0x50AA9D6E), XCPU_FUNC = A(0x50AAA173);
-export const XCPU_REPLY_SITE = A(0x50AAAD56), XCPU_REPLY_FUNC = A(0x50AAAF97);
-export const XCPU_SWAP_FLAG = A(0x62EE93E8), XCPU_SRC = A(0x62EE9408), XCPU_DST = A(0xA33DA484), XCPU_N = 28;
-export const XCPU_WORD_SRC = A(0xA33DA778), XCPU_WORD_DST = A(0xA33DA49C), XCPU_FLAG = A(0x600430E4), CPU2 = 2;
+const GPIO_TP_READS = [[A(0x501E485A), 48], [A(0x501E4864), 49], [A(0x501E486E), 108], [A(0x501E4BBD), 49]], PIN_READ = A(0x5000297F);
+const GESTURES = new Map([[1, 'LIFTOFF'], [16, 'PRESS'], [32, 'CLICK'], [64, 'DCLICK'], [128, 'LONGPRESS'], [256, 'SLIDE'], [4096, 'FLICK']]);
+export const BGDRAW = A(0x50B3DCCA);
+const BGDRAW_CALLERS = [A(0x510C9A07), A(0x510C9CF5)];
+const CA_CALL = A(0x51084994), CA_TOUCH_EVENT = 35;
+export const CAFWD_CALLERS = [A(0x5124F6AE), A(0x5124F5CC)];
+export const B7_GATE = A(0x603710F8), STATE_SHOOTING = 0x0108;
+const SHOOT_PANEL = 10, DATE_PROMPT_PANEL = 324;
+const CONNECT_INDEX = MM.CONNECT_EVENT;
+const LOUTPUT = { tft: 2, evf: 7 }, CONNECT_STATE = { tft: 2, evf: 5 };
+const CTRL_OR = A(0x501E04B7);
+const XCPU_POST_RETURN = A(0x50AA9D55), XCPU_WAIT_RETURN = A(0x50AA9D6E), XCPU_FUNC = A(0x50AAA173);
+const XCPU_REPLY_SITE = A(0x50AAAD56), XCPU_REPLY_FUNC = A(0x50AAAF97);
+const XCPU_SWAP_FLAG = A(0x62EE93E8), XCPU_SRC = A(0x62EE9408), XCPU_DST = A(0xA33DA484), XCPU_N = 28;
+const XCPU_WORD_SRC = A(0xA33DA778), XCPU_WORD_DST = A(0xA33DA49C), XCPU_FLAG = A(0x600430E4);
+export const CPU2 = 2;
 // H-AEINIT: the AE interpolation's init (bin/port.mjs places it by src/fw/facts.mjs aeInit), the regions its opening
 // memsets clear, and whether the interpolation divides by a step table the init fills (fact 'ae'), read when a
 // session is brought up; E143's step table, step and base are AE_TABLE, AE_STEP and AE_BASE
-export const AE_INIT = A(0x50560B29), AE_REGIONS = [[A(0x62A919DC), 80], [A(0x62A91A2C), 88], [A(0x62A91A84), 16], [A(0x62A91ABA), 104]];
-export const AE_STEP = A(0x62A91ABA), AE_BASE = A(0x62A91ABC), AE_TABLE = A(0x62A91ABE);
+const AE_INIT = A(0x50560B29), AE_REGIONS = [[A(0x62A919DC), 80], [A(0x62A91A2C), 88], [A(0x62A91A84), 16], [A(0x62A91ABA), 104]];
+const AE_STEP = A(0x62A91ABA), AE_BASE = A(0x62A91ABC), AE_TABLE = A(0x62A91ABE);
 const aeLayout = () => [fact('ae.regions', AE_REGIONS), fact('ae.table', true)];
-export const DIAL_WRITE = A(0x5014BAE6), UIIN_INJECT = A(0x5014C12E), MODE_DIAL_INDEX = A(0xA32DABA8), G4_SET = A(0x5014D537);
+const DIAL_WRITE = A(0x5014BAE6), UIIN_INJECT = A(0x5014C12E);
+export const MODE_DIAL_INDEX = A(0xA32DABA8), G4_SET = A(0x5014D537);
 // the mode dial's UI_IN code: UI_IN's dispatcher sends it (`cmp 6401,d0` at 0x5014c074) to the dial-index reader
 // 0x5014c0de, which loops over its group's entries with `cmp 6401,d2` (D); on each of the 18 bodies the multi-model
 // survey read, the dial is one group of 0x1901 entries (X)
-export const MODE_DIAL_CODE = 0x1901;
-export const SCP_STATES = [0x0401, 0x0403, 0x0404], CONTROL_SETTINGS_ID = 330;
+const MODE_DIAL_CODE = 0x1901;
+export const SCP_STATES = [0x0401, 0x0403, 0x0404];
+const CONTROL_SETTINGS_ID = 330;
 // the second reads of the module-9 tests that read the state twice, a 2 first and then a 3 or a 1 (D): ChangeOutline's
 // at 0x50abcfe2 (menu.mjs TAKEOVER_READERS) and the application's in 0x50abb032 at 0x50abb044. S-TAKEOVER's 2 ends
 // each test at its first read; the components' 0 (control camapp 3, 0x50ca4ae1) reaches the second (X: switch-scp's
@@ -275,7 +288,7 @@ export const SCP_STATES = [0x0401, 0x0403, 0x0404], CONTROL_SETTINGS_ID = 330;
 const MODULE9_SECOND_READS = [MM.TAKEOVER_READERS[1], A(0x50ABB044)];
 // S-USBCABLE: the module-9 readers the USB switch's code reaches (X, E143 2026-10-25: docs/hle-gaps/4.7.md 4.7, the
 // inbound path in play) and the lab time a cable step runs
-export const USB_MODULE9_READERS = [A(0x50ABB01D), A(0x50B7A2DE)], USB_SETTLE_MS = 1500;
+const USB_MODULE9_READERS = [A(0x50ABB01D), A(0x50B7A2DE)], USB_SETTLE_MS = 1500;
 // the further module-9 readers a plug reaches under control camapp 3, where module 9 is the components' 0 and the
 // code goes past the first read (X, E143 2026-11-23/24: docs/hle-gaps/4.10.md 4.10.2, 4.10.4): the code filter's
 // second read 0x50abb028, 0x50b7a2c4's second 0x50b7a2ee, the two of 0x50d78440.. (0x50d78459, 0x50d78469) and, once
@@ -289,8 +302,10 @@ export const USB_CMP_MODULE9_READERS = [A(0x50ABB028), A(0x50B7A2EE), A(0x50D784
 // where the send's status is not 0. The receiver, task 127 (entry 0x5102b2a4, the strings "PCPDC" and "USB
 // SCPU_CONN"), dispatches command 8 to 0x5102b7fa, which passes the request to the sub-CPU (PER_SCPU command 0x40 from
 // 0x5102b8f7, waiting on the flag 0x60043134 for the answer written into the request) and clears +2 when that fails
-export const USB_STATE_CALL = A(0x5102B585), USB_STATE_RETURN = A(0x5102B58C), USB_STATE_CMD = 8;
-export const USB_STATE_QUEUE_WORD = A(0x60043362), USB_STATE_WORD = A(0x62B2D9F4), USB_STATE_HOST = 1;
+const USB_STATE_CALL = A(0x5102B585), USB_STATE_RETURN = A(0x5102B58C), USB_STATE_CMD = 8;
+const USB_STATE_QUEUE_WORD = A(0x60043362);
+export const USB_STATE_WORD = A(0x62B2D9F4);
+const USB_STATE_HOST = 1;
 // S-TOUCHMAP: HFW status -> GUI touch kind, by name (I)
 export const TOUCHMAP = new Map([[225, [1, 'TOUCH']], [226, [2, 'LONG TOUCH']], [227, [3, 'RELEASE']], [228, [4, 'TAP']],
   [230, [5, 'DOUBLE TAP']], [229, [6, 'SLIDE']], [300, [7, 'FLICK -> 7 (unnamed)']]]);
@@ -298,19 +313,19 @@ export const TOUCHMAP = new Map([[225, [1, 'TOUCH']], [226, [2, 'LONG TOUCH']], 
 // map's indices are per build: E137's, E142's, E140's, E125's, E130's and E133's lack E143's 107 and 108 (messages
 // 0xf839, 0xf83a), so 0x9100 is their 107 and their 109 is 0x9201, which their GUI took without drawing anything
 // (X). The session posts at the first index whose message is 0x9100 in the build's map (PlaySession.touch_index)
-export const TOUCH_MESSAGE = 0x9100;
+const TOUCH_MESSAGE = 0x9100;
 // M10B display switches: the GUI-busy note, H-EYESTATE / H-STOREFIRST addresses
-export const GUI_BUSY_NOTE = 'e.g. Level Adjust -> Adjust: 0x5004ad13 sleeps for about 1 s while it takes 12 sensor samples';
+const GUI_BUSY_NOTE = 'e.g. Level Adjust -> Adjust: 0x5004ad13 sleeps for about 1 s while it takes 12 sensor samples';
 // H-CHAINREST's slice and bound of lab time (PlaySession.chain_rest)
-export const CHAIN_SLICE_NS = 1000000, CHAIN_LIMIT_NS = 200000000;
-export const EYE_SET = A(0x50050EFD), EYE_STATE = { evf: 2, tft: 1 }, EYE_WORD = A(0xA32C1F44), EYE_CALLBACK = A(0xA32C1F48), EYE_TIMER = A(0xA32C1F4C);
+const CHAIN_SLICE_NS = 1000000, CHAIN_LIMIT_NS = 200000000;
+const EYE_SET = A(0x50050EFD), EYE_STATE = { evf: 2, tft: 1 }, EYE_WORD = A(0xA32C1F44), EYE_CALLBACK = A(0xA32C1F48), EYE_TIMER = A(0xA32C1F4C);
 // the property the eye callback's registration reads for the EVF's burn-in timer (docs/om1-vsc-spec.md section 9 item
 // 10: armed only at 0) and, under control camapp 3, the one at whose 0 the application's eye handler asks for no
 // output (X, native_switch; I: the EVF auto switch)
 const EYE_SWITCH_PROPERTY = 1947;
 
 // The status line while a frame rests on A15 under the bracket guard.
-export function a15_text(verdict) {
+function a15_text(verdict) {
   const last = (verdict ?? {}).closed_last ?? null;
   const w = last ? `last ${last[0]}..${last[1]}` : 'none recorded';
   return `A15 assumed: CTRL3 0x41 after ${(verdict ?? {}).pairs ?? 0} closed 0x501e04b7 bracket(s) since the channel's OPEN (${w}); CTRL3 bit 6 meaning unknown`;
@@ -381,12 +396,12 @@ CONTROLS.push(row('lock', 'Lock lever', 'none', null, [null, null, null], { stat
 // value of an input is a position, from 0, in entry order. What each position selects is the body's own reading
 // (MODELS creative_dial, with its evidence: E147's, a setting each turn sets natively); a body whose tables hold the
 // code and whose MODELS entry names nothing has the dial decoded only (E122)
-export const CREATIVE_DIAL_CODE = 0x1906;
+const CREATIVE_DIAL_CODE = 0x1906;
 CONTROLS.push(row('creative_dial', 'Creative dial', 'posswitch', null, [null, null, null], { posswitch: CREATIVE_DIAL_CODE, positions: null, labels: null,
   status: 'not-wired', reason: "0x1906 is not in E143's UI_IN tables" }));
 // The OM-3's still / movie switch: UI_IN's position switch 0x1909, wired as the creative dial is, its positions named
 // by the body's MODELS still_movie (E147's, with its evidence); a session starts it at the body's switch_idle position
-export const STILL_MOVIE_CODE = 0x1909;
+const STILL_MOVIE_CODE = 0x1909;
 CONTROLS.push(row('still_movie', 'Still / movie switch', 'posswitch', null, [null, null, null], { posswitch: STILL_MOVIE_CODE, positions: null, labels: null,
   status: 'not-wired', reason: "0x1909 is not in E143's UI_IN tables" }));
 // The PEN-F's two picture-function inputs (E122): UI_IN keys 0x122b and 0x122c, type 2 at polarity 0 in its group 1
@@ -395,7 +410,7 @@ CONTROLS.push(row('still_movie', 'Still / movie switch', 'posswitch', null, [nul
 // no table of theirs holds either code (X). A row of bodykey is wired by apply_uiin_layout where the body's tables hold
 // the code, a key as any other (the camera application maps the code itself); what the camera does with the press is
 // the body's own (not read here)
-export const PICFUNCTION_CODES = [0x122B, 0x122C];
+const PICFUNCTION_CODES = [0x122B, 0x122C];
 CONTROLS.push(
   row('picfn_left', 'Picture function left', 'key', null, [null, null, null], { bodykey: 0x122B, status: 'not-wired', reason: "0x122b is not in E143's UI_IN tables" }),
   row('picfn_right', 'Picture function right', 'key', null, [null, null, null], { bodykey: 0x122C, status: 'not-wired', reason: "0x122c is not in E143's UI_IN tables" }),
@@ -420,13 +435,13 @@ export const FW_KEYS = [
   [4, 1, 0, 0x3008, 2, 1], [4, 1, 1, 0x3009, 2, 1], [4, 1, 2, 0x300A, 1, 1], [4, 1, 3, 0x2202, 2, 1],
   [4, 1, 4, 0x1519, 1, 1], [4, 1, 5, 0x0400, 1, 0], [4, 1, 6, 0x2003, 1, 0],
 ];
-export const FW_GUI = new Map([[0x3001, 118], [0x3002, 114], [0x3003, 115], [0x3004, 116], [0x3005, 117], [0x3006, 111], [0x3007, 113], [0x3008, 112], [0x3009, 110]]);
-export const FW_SWITCH_GUI = new Map([[0x2403, 208], [0x1711, 209]]);
+const FW_GUI = new Map([[0x3001, 118], [0x3002, 114], [0x3003, 115], [0x3004, 116], [0x3005, 117], [0x3006, 111], [0x3007, 113], [0x3008, 112], [0x3009, 110]]);
+const FW_SWITCH_GUI = new Map([[0x2403, 208], [0x1711, 209]]);
 // the lens lock pin switch, whose release lets the lens power on (src/lab/lens.mjs)
 export const LLPSW = 0x121C;
-export const SWITCH_PICK = new Map([[0x121C, { EV_PRESS_LLPSW: 66, EV_RELEASE_LLPSW: 67 }], [0x0501, { EV_HDMI_CONNECTED: 121, EV_HDMI_DISCONNECTED: 121 }]]);
-export const SWITCH_PICK_GUI = new Map([[0x121C, [66, null, 67]], [0x0501, [121, null, null]]]);
-export const NO_EV = new Set([0x1229, 0x2007, 0x1506, 0x1518, 0x1712, 0x2006, 0x0400]);
+const SWITCH_PICK = new Map([[0x121C, { EV_PRESS_LLPSW: 66, EV_RELEASE_LLPSW: 67 }], [0x0501, { EV_HDMI_CONNECTED: 121, EV_HDMI_DISCONNECTED: 121 }]]);
+const SWITCH_PICK_GUI = new Map([[0x121C, [66, null, 67]], [0x0501, [121, null, null]]]);
+const NO_EV = new Set([0x1229, 0x2007, 0x1506, 0x1518, 0x1712, 0x2006, 0x0400]);
 for (const [g, b, bit, code, t, p] of FW_KEYS) {
   if (CONTROLS.some((c) => c.uiin?.[3] === code)) continue;          // a named button above
   const gui = SWITCH_PICK_GUI.get(code) ?? [FW_GUI.get(code) ?? FW_SWITCH_GUI.get(code) ?? null, null, null];
@@ -437,9 +452,9 @@ for (const [g, b, bit, code, t, p] of FW_KEYS) {
 }
 for (const c of CONTROLS) { c.status ??= 'wired'; c.reason ??= null; }
 export const BY_ID = new Map(CONTROLS.map((c) => [c.id, c]));
-export const GROUP_BYTES = [1, 2, 2, 5, 2];
+const GROUP_BYTES = [1, 2, 2, 5, 2];
 // the groups with entries, the ones bring-up pushes (the firmware skips a group whose list is null: 0x5014cd3d, D)
-export const GROUP_LIVE = GROUP_BYTES.map(() => true);
+const GROUP_LIVE = GROUP_BYTES.map(() => true);
 export const UIIN_ENTRIES = new Map();
 for (const c of CONTROLS) if (c.uiin && c.uiin[3] !== MODE_DIAL_CODE) UIIN_ENTRIES.set(c.uiin.slice(0, 3).join(','), c.uiin);
 export const CODE0_KEYS = [[0, 0, 3], [0, 0, 4], [0, 0, 5]];
@@ -450,7 +465,7 @@ export const CODE0_KEYS = [[0, 0, 3], [0, 0, 4], [0, 0, 5]];
 // start (FIDELITY-NOTES 7.7: E122's 0x122b / 0x122c, E147's 0x120b, one to nine on twelve other ported bodies)
 export const TYPE2_KEYS = [...UIIN_ENTRIES.values()].filter((e) => e[4] === 2).map(([g, b, bit, , , pol]) => [g, b, bit, pol])
   .concat(CODE0_KEYS.map(([g, b, bit]) => [g, b, bit, 0]));
-export const MONITOR_OPEN = [1, 0, 4];
+const MONITOR_OPEN = [1, 0, 4];
 
 // Tables: the firmware's EV names, code -> EV translations, switch table, GUI message names (cached per image)
 const TABLES = new WeakMap();
@@ -495,7 +510,7 @@ export class Tables {
   }
 }
 
-export function set_bit(img, b, bit, v) {
+function set_bit(img, b, bit, v) {
   if (v) img[b] |= 1 << bit;
   else img[b] &= ~(1 << bit) & 0xFF;
 }
@@ -553,8 +568,9 @@ export const POSITION_SWITCHES = [];
 // _DISCONNECTED, D) with no cable (state 1): at state 0 E122's application took the composite output as connected
 // (getCompositeState: the switch query on 0x0500, docs/model-survey.md finding 31, D), so its output choice answered
 // VIDEO where the GUI had the TFT, and it asked the GUI for an output change after every panel refresh, for good (X)
-export const IDLE_SWITCH_STATES = [[0x000C, 0], [0x0400, 1], [0x0500, 1]], PRODUCER_CODE = 0x0501;
-export const STATE_SWITCHES = [];             // [[group, byte, bit, level]] of IDLE_SWITCH_STATES, apply_uiin_layout
+export const IDLE_SWITCH_STATES = [[0x000C, 0], [0x0400, 1], [0x0500, 1]];
+const PRODUCER_CODE = 0x0501;
+const STATE_SWITCHES = [];             // [[group, byte, bit, level]] of IDLE_SWITCH_STATES, apply_uiin_layout
 // The dial's position at the session's start: P's (position 0 where the build names no P). The start takes its mode
 // from the store, P on the blank store (setting 24 MODE_EXPOSE 3, the P screen; X), and no changeMode runs before the
 // first input although the application polls the dial from the start (X); the GUI's dial handler calls the changeMode
@@ -590,7 +606,7 @@ function set_lever(imgs, state) {
   set_bit(imgs[g], b, bit, state === 0 ? pol : 1 - pol);
 }
 // the dial group's image at position k: k's bit at its polarity, every other position's at the other value
-export function mode_image(k) {
+function mode_image(k) {
   const img = new Uint8Array(GROUP_BYTES[MODE_DIAL.group]);
   MODE_DIAL.positions.forEach(([b, bit, pol], i) => set_bit(img, b, bit, i === k ? pol : 1 - pol));
   return img;
@@ -599,7 +615,8 @@ export function mode_image(k) {
 // (dd rel32 ...), `extbu d0` (14), `mov d0,a1` (f1 e1), `mov 0,a0` (90 00), `clr d1` (04), `mov kind,d0` (2c lo hi),
 // the call of the camera state write (dd rel32 ...): {code, key_state, kind, write, read}, or {why} where the port
 // does not place the site or its bytes differ. read is the camera state read 0x500417da(kind, index)
-export const START_KEY_SITE = A(0x501EA096), STATE_READ = A(0x500417DA);
+export const START_KEY_SITE = A(0x501EA096);
+const STATE_READ = A(0x500417DA);
 export function startKeySite(v) {
   if (isUnmapped(START_KEY_SITE)) return { why: 'the port does not place USTART5\'s MENU state step (E143 0x501ea096)' };
   if (isUnmapped(STATE_READ)) return { why: 'the port does not place the camera state read (E143 0x500417da)' };
@@ -630,7 +647,7 @@ export function idle_images() {
 // with a null list exactly when it has no entries (X: on the survey's 18 bodies). The reads go through the run-time
 // image (src/fw/image.mjs): a list in RAM the image does not hold throws instead of reading zeros. {groups: [{bytes,
 // bits, entries: [[byte, bit, code, type, polarity]]}]}, empty groups kept.
-export const UIIN_GROUPS = A(0x60224774), UIIN_COUNT_LOAD = A(0x5014CD1E);
+const UIIN_GROUPS = A(0x60224774), UIIN_COUNT_LOAD = A(0x5014CD1E);
 export function uiin_layout(image) {
   refuseUnmapped(UIIN_COUNT_LOAD, 'UI_IN record count');
   const v = imageView(image, IMAGE_BASE, MODEL), load = runtime(UIIN_COUNT_LOAD);
@@ -725,7 +742,7 @@ export function is_call_to(image, site, target) {
   return image[o] === 0xDD && ((site + (image[o + 1] | image[o + 2] << 8 | image[o + 3] << 16 | image[o + 4] << 24)) >>> 0) === target;
 }
 // the 5-byte form, `call d16,[regs],imm8` (0xcd)
-export function is_call16_to(image, site, target) {
+function is_call16_to(image, site, target) {
   const o = site - 0x50000000;
   return image[o] === 0xCD && ((site + ((image[o + 1] | image[o + 2] << 8) << 16 >> 16)) >>> 0) === target;
 }

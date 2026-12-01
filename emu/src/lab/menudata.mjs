@@ -11,16 +11,19 @@ import * as R from './resources.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 export const RT = IMAGE_BASE, DIS = 0x50000000;
-export const TAB_COUNT = 8, TAB_IDS = A(0x61527174), TAB_TABLE = A(0x6152722C);
-export const GROUP_LIST = A(0x6152D6B8), CUSTOM_VALUE = A(0x6152D6C0), ROW_ORDER = A(0x614DA31C), MODE_ALIAS = A(0x60373F64);
-export const ALIAS_HANDLER = A(0x511BF0A6), NO_ALIAS = 3200, NULL_DESC = A(0x615273E4), SETUP_TAB = 6;
-export const TYPE_IMAGE_FIELD = new Set([3, 12, 8, 7]), TYPE_STRING_FIELD = new Set([4, 1, 2, 10, 11, 9]);
-export const TYPE_LITERAL = new Set([1, 2, 7, 8, 5, 6, 10, 11, 9]);
-export const TYPE_RENDER_TYPES = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);     // the descriptor types render handles
-export const STYLE_TABLE = A(0x61587FD0), THEME_TABLE = A(0x61587F58), THEME_ROWBG = A(0x603751C8), TAB_THEME = A(0x613A0CA8);
+const TAB_COUNT = 8, TAB_IDS = A(0x61527174), TAB_TABLE = A(0x6152722C);
+const GROUP_LIST = A(0x6152D6B8), CUSTOM_VALUE = A(0x6152D6C0), ROW_ORDER = A(0x614DA31C), MODE_ALIAS = A(0x60373F64);
+export const ALIAS_HANDLER = A(0x511BF0A6), NO_ALIAS = 3200;
+const NULL_DESC = A(0x615273E4);
+export const SETUP_TAB = 6;
+const TYPE_IMAGE_FIELD = new Set([3, 12, 8, 7]), TYPE_STRING_FIELD = new Set([4, 1, 2, 10, 11, 9]);
+const TYPE_LITERAL = new Set([1, 2, 7, 8, 5, 6, 10, 11, 9]);
+const TYPE_RENDER_TYPES = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);     // the descriptor types render handles
+const STYLE_TABLE = A(0x61587FD0), THEME_TABLE = A(0x61587F58), THEME_ROWBG = A(0x603751C8), TAB_THEME = A(0x613A0CA8);
 export const LUT_TABLE = A(0x6147F318);
-export const PANEL_SWITCH = A(0x613382DC), CREATOR_HASH = A(0x613372DC), MENU_PANEL = 329;
-export const PANEL329_CHILDREN = A(0x6036BB44), PANEL329_CHILD_COUNT = 150, VAR226_SIZE = 2428, IMAGE_TABLE_SLOT = A(0x60370AF8);
+const PANEL_SWITCH = A(0x613382DC), CREATOR_HASH = A(0x613372DC);
+export const MENU_PANEL = 329;
+const PANEL329_CHILDREN = A(0x6036BB44), PANEL329_CHILD_COUNT = 150, VAR226_SIZE = 2428, IMAGE_TABLE_SLOT = A(0x60370AF8);
 
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i);
 const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -66,7 +69,7 @@ export function descriptor(img, a) {
   return { type: t, id: i, literal: lit };
 }
 // n x 12-byte {u32 key, descriptor}.
-export function keyed_list(img, a, n) {
+function keyed_list(img, a, n) {
   return range(0, n).map((k) => ({ key: img.u32(a + 12 * k), ...descriptor(img, a + 12 * k + 4) }));
 }
 const GROUPS = new WeakMap();
@@ -89,7 +92,7 @@ export function groups(img) {
   return out;
 }
 // 28-byte page record {n, label list, help list, n2, value lists, n3, value lists (2nd layer)}.
-export function page_record(img, a) {
+function page_record(img, a) {
   const [n, labels, helps, n2, vals, n3, vals2] = range(0, 7).map((i) => img.u32(a + 4 * i));
   const lab = keyed_list(img, labels, n), hlp = keyed_list(img, helps, n);
   const vl = new Map();
@@ -155,7 +158,7 @@ export function store_reads(img, pageId) {
   return out;
 }
 // cursor kind -> Map sub-key -> mode ids in row order (0x51170afb).
-export function row_order(img) {
+function row_order(img) {
   const out = new Map();
   for (let a = ROW_ORDER; ; a += 8) {
     const k = img.u16(a), c = img.u16(a + 2), p = img.u32(a + 4);
@@ -255,7 +258,7 @@ export function lut(img, lutId) {
 }
 // The n bytes at p, read one at a time: the first byte outside the image raises ValueError, so a garbage
 // count n (a u32) raises instead of allocating n bytes first.
-export function bytes_at(img, p, n) {
+function bytes_at(img, p, n) {
   let o = 0;
   if (n > 0) {
     o = img.off(p);
@@ -266,7 +269,7 @@ export function bytes_at(img, p, n) {
 
 // ---- panel
 // Panel number -> [panel id, panel descriptor] from the case code.
-export function panel_case(img, n) {
+function panel_case(img, n) {
   const t = img.u32(PANEL_SWITCH + 4 * n);
   const o = img.off(t, 24), code = img.d.subarray(o, o + 24);
   if (code[9] !== 0x2C || code[12] !== 0xFC || code[13] !== 0xDD) throw new ValueError(`panel ${n}: unexpected case code ${Array.from(code, (b) => b.toString(16).padStart(2, '0')).join('')}`);

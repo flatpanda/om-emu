@@ -14,7 +14,10 @@ export const RTOS = new Map([
   [A(0x5002C6E5), 'OlyTaSS'], [A(0x5002C701), 'OlyTaSE'],
   [A(0x5002BC86), 'OlyEvDl'], [A(0x5002BFEC), 'OlyQeDl'], [A(0x5002C2C3), 'OlySmDl'], [A(0x5002C4CB), 'OlyTaDl'],
 ]);
-export const IRQ_ATTACH = A(0x50053F76), HANDLER_TABLE = A(0xA32600C0), CLK_CTRL = A(0x50061C3A), ERRLOG = A(0x50047313);
+const IRQ_ATTACH = A(0x50053F76);
+export const HANDLER_TABLE = A(0xA32600C0);
+const CLK_CTRL = A(0x50061C3A);
+export const ERRLOG = A(0x50047313);
 export const PRINTS = new Map([[A(0x50002F6D), 'printf_x'], [A(0x50002F46), 'printf_d'], [A(0x50002EE6), 'puts'], [A(0x50002DD8), 'puts2']]);
 export const DRAW_PATH_RTOS = new Set(['OlySmWt', 'OlySmSi', 'OlyEvWt', 'iOlyEvSt']);
 const s32 = (v) => v | 0;

@@ -43,7 +43,7 @@ export function seedsFor(a, baseA, addrs, dramSize) {
 // the functions an image's code calls (call / calls d16 / d32 targets, by byte scan with src/fw/facts.mjs callAt):
 // offset -> number of calls; found once per image (the Map is shared, not to be changed)
 const calledOf = new WeakMap();
-export function calledOffsets(img) {
+function calledOffsets(img) {
   if (calledOf.has(img)) return calledOf.get(img);
   const used = usedLength(img), n = new Map();
   calledOf.set(img, n);

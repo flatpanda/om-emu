@@ -6,7 +6,7 @@ import { ValueError } from './errors.mjs';
 import { pack, u32 } from '../util/bytes.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
-export const M32 = 0xFFFFFFFF;
+const M32 = 0xFFFFFFFF;
 // the engine model's error names (src/dev/engine.mjs), indexed by its error code; src/lab/osd.mjs re-exports them
 export const ERRORS = ['NONE', 'REG_UNKNOWN', 'REG_READ_UNUSED', 'START_MODE', 'TRIGGER', 'FIFO_OVERFLOW', 'LIST_NO_END',
   'OPCODE_UNKNOWN', 'OPCODE_UNMODELED', 'WORD_BITS', 'DEPTH', 'COLOR_HIGH', 'SIZE_4096', 'DMA_RANGE', 'GUARD',
@@ -53,7 +53,7 @@ export function bitmap_header(data) {
   return [(((data[1] >> 4) | data[2] << 4) + 1), ((data[0] | (data[1] & 0x0F) << 8) + 1), data[3]];
 }
 
-export const GUI_PALETTE_TABLE = A(0x603708EC);
+const GUI_PALETTE_TABLE = A(0x603708EC);
 const PAL_CACHE = new WeakMap();
 // The colours 0xAARRGGBB of GUI palette pid; ValueError for an entry that is not a palette.
 // Results (and refusals) are cached per image: the lookups are pure reads of the image.

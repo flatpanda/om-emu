@@ -14,8 +14,10 @@ import { hex8 } from '../util/hex.mjs';
 
 // the model's controller (src/fw/board.mjs; E143: 4 banks, 356 IRQs, the offsets named below)
 const B = BOARD.intc;
-export const IRQS = B.irqs, LEVELS = 7, BANKS = B.banks.length;
-export const IRQ_OSD_ENGINE = B.irq_osd_engine, IRQ_IPI = B.irq_ipi;
+const IRQS = B.irqs, LEVELS = 7;
+export const BANKS = B.banks.length;
+export const IRQ_OSD_ENGINE = B.irq_osd_engine;
+const IRQ_IPI = B.irq_ipi;
 // the kick's IRQ (A-KICK, a second core only): the one after IRQ_IPI; E143's 325, whose level register is a bank's
 // +0x514 (the CPU entries write 0x40 there, the kernel's INTC inits 0, D) and whose handler 0x50003faf writes 1 to its
 // +0x814

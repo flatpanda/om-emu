@@ -37,11 +37,13 @@ export class Clock {
 // microsecond free-run (only its counter is read). A model may group the IE and status bits in several registers
 // (bit n - first of its group) and share one IRQ per group; the debug window keeps bit n-1 of channel n.
 const L = BOARD.timer;
-export const TIMER_BASE = 0x98900000, TIMER_SIZE = 0x1000, CHANNELS = L.channels;
+export const TIMER_BASE = 0x98900000;
+const TIMER_SIZE = 0x1000;
+export const CHANNELS = L.channels;
 const RELOAD = L.reload, COUNTER = L.counter, US = L.us_channel, GROUPS = L.groups;
 const LAST = Math.max(...GROUPS.map((g) => g[1]));
 const groupMask = ([lo, hi]) => (hi - lo === 31 ? 0xffffffff : ((1 << (hi - lo + 1)) - 1) << (lo - 1)) >>> 0;
-export const TIMER_DEBUG_BASE = 0x89A10000, TIMER_DEBUG_SIZE = 0x1000;
+const TIMER_DEBUG_BASE = 0x89A10000, TIMER_DEBUG_SIZE = 0x1000;
 const D = { MAGIC: 0x000, VERSION: 0x004, T_LO: 0x008, IE: 0x010, STATUS: 0x014, ERR_TOTAL: 0x018, NOTE_TOTAL: 0x01C,
   USMODE: 0x030, ERR_RING: 0x040, ERR_SLOTS: 8, CH: 0x100, CH_SIZE: 0x40 };
 const CH = { CTL: 0x00, RELOAD: 0x04, RUNNING: 0x08, T0: 0x0C, PERIOD: 0x14, NEXT: 0x1C, EXPIRIES: 0x24,

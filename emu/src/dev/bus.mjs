@@ -13,7 +13,7 @@
 import { Unported, BUS, K_MMIO, K_RAM, addRegion, remapPages, ioMark, U8, DRAM_OFF, DRAM_SIZE, invalidateRange, markDirty, ctx } from '../core/mem.mjs';
 import { hex8Digits } from '../util/hex.mjs';
 
-export const BUS_DRAM = 0xA0000000;
+const BUS_DRAM = 0xA0000000;
 const LV = [[0x95F6C000, 0xA0000000], [0xEE087000, 0xF533A000]];
 
 const WINREG = 0x98100000, WINREG_OFF = 0x58, WINREG_RESET = 0x17161514, WINDOW = 0xB8000000, WINDOW_SIZE = 0x08000000;

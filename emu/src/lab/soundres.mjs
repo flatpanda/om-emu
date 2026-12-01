@@ -22,10 +22,11 @@
 import { soundArea, SOUND_LOAD_E143 } from '../fw/nand.mjs';
 
 export const STAND_IN = 'S-SOUNDRES';
-export const BEEP_RATE = 48000, BEEP_CHANNELS = 2;
+export const BEEP_RATE = 48000;
+const BEEP_CHANNELS = 2;
 // the AF beep: two bursts of BEEP_HZ, each BURST_FRAMES long with RAMP_FRAMES raised-cosine edges, GAP_FRAMES apart,
 // at BEEP_PEAK of full scale: 2 x 52 ms + 24 ms = 128 ms, 6144 frames (32 periods of the play path's 192 frames)
-export const BEEP_HZ = 2700, BURST_FRAMES = 2496, GAP_FRAMES = 1152, RAMP_FRAMES = 240, BEEP_PEAK = 0.25;
+const BEEP_HZ = 2700, BURST_FRAMES = 2496, GAP_FRAMES = 1152, RAMP_FRAMES = 240, BEEP_PEAK = 0.25;
 export const BEEP_FRAMES = 2 * BURST_FRAMES + GAP_FRAMES;
 
 // The lab-made AF beep's samples: an Int16Array of BEEP_FRAMES stereo frames (left and right the same), the same at
@@ -48,8 +49,8 @@ export function afBeepPcm() {
 // sends the data in place to the audio port, whose slot address registers hold the address >> 4 (the TX open
 // 0x50aa9379 and its re-arm 0x50aa9652 write it so, D), so samples off a 16-byte boundary would play from the boundary
 // below them (X: with the samples at +140 the port played 12 bytes of the header first)
-export const DATA_ALIGN = 16;
-export function infoWav(samples, { rate = BEEP_RATE, channels = BEEP_CHANNELS, name, key }) {
+const DATA_ALIGN = 16;
+function infoWav(samples, { rate = BEEP_RATE, channels = BEEP_CHANNELS, name, key }) {
   const enc = new TextEncoder(), sub = (id, text, extra = 0) => {
     const b = new Uint8Array(enc.encode(text).length + 1 + extra), n = b.length + (b.length & 1), out = new Uint8Array(8 + n);
     b.set(enc.encode(text));
@@ -79,7 +80,7 @@ export function infoWav(samples, { rate = BEEP_RATE, channels = BEEP_CHANNELS, n
 // confirmation's key in the driver's wave-type table (aud_ikey_to_wavetype_is_short_sound 0x50aaa824 compares the IKEY
 // with the 18 names at 0x60dbf174; "PRM_AUD_AFOK_VOL" is the TG-7's AF sound's IKEY, X, and the OM-1 table's 13th name,
 // D), which picks how the driver plays and ends it (0x50aacb14: 0x62af27d6)
-export const BEEP_NAME = 'om-emu lab-made AF beep (not the camera\'s sound)', BEEP_KEY = 'PRM_AUD_AFOK_VOL';
+const BEEP_NAME = 'om-emu lab-made AF beep (not the camera\'s sound)', BEEP_KEY = 'PRM_AUD_AFOK_VOL';
 
 // The lab-made sound area: {image, sounds: [{id, name, pcm, wav}]}, the image in the TG-7's format at E143's address.
 export function labSoundArea({ load = SOUND_LOAD_E143 } = {}) {

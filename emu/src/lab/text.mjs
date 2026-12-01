@@ -16,36 +16,45 @@ import { deepEqual } from '../util/equal.mjs';
 import { pack, unpack, bytesHex, u32 } from '../util/bytes.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
-export const POOL_INIT = A(0x510BAD63), POOL_TABLE = A(0x613292D0), LANG_LOADER = A(0x51257BFB), GENIFA_INIT = A(0x510B93DA);
-export const SETTINGS_READ = A(0x50B7B618), SETTINGS_READ_RA = A(0x50B4E88A);
-export const RES_GET = A(0x50B4ECF3), RES_GET_CALLERS = [A(0x51257C5A), A(0x51257CBA), A(0x51257D3D)];
-export const GC_CREATE = A(0x510B998E), GC_SET_DEVICE = A(0x510BA02C), GC_SET_BACKGROUND = A(0x510B9B39), GC_SET_FONT_BY_ID = A(0x510B9F70);
-export const GET_STRING = A(0x510BB079), DRAW_TEXT_BY_ID = A(0x510AE820), DRAW_TEXT = A(0x510AB0F9), GPIFONT_LOG = A(0x5124B173);
-export const API_VTABLE = A(0x60E38124), CUR_FONT = A(0x62B3E36C), STRING_LIST = A(0x60370858), FONT_LIST = A(0x603708A4);
-export const ICON_TABLE = A(0x62B3E364), ICON_AUX = A(0x60370AF8), DEVICES = A(0x62B3DC94), GPI_TEXT_CALLBACK = A(0x510BC7D8);
+const POOL_INIT = A(0x510BAD63), POOL_TABLE = A(0x613292D0), LANG_LOADER = A(0x51257BFB), GENIFA_INIT = A(0x510B93DA);
+export const SETTINGS_READ = A(0x50B7B618);
+const SETTINGS_READ_RA = A(0x50B4E88A);
+export const RES_GET = A(0x50B4ECF3);
+const RES_GET_CALLERS = [A(0x51257C5A), A(0x51257CBA), A(0x51257D3D)];
+const GC_CREATE = A(0x510B998E), GC_SET_DEVICE = A(0x510BA02C), GC_SET_BACKGROUND = A(0x510B9B39);
+export const GC_SET_FONT_BY_ID = A(0x510B9F70);
+export const GET_STRING = A(0x510BB079);
+const DRAW_TEXT_BY_ID = A(0x510AE820);
+export const DRAW_TEXT = A(0x510AB0F9), GPIFONT_LOG = A(0x5124B173);
+const API_VTABLE = A(0x60E38124), CUR_FONT = A(0x62B3E36C), STRING_LIST = A(0x60370858), FONT_LIST = A(0x603708A4);
+const ICON_TABLE = A(0x62B3E364), ICON_AUX = A(0x60370AF8), DEVICES = A(0x62B3DC94), GPI_TEXT_CALLBACK = A(0x510BC7D8);
 // GUI_BUFFER_TABLES: GUI layer L's table of its buffers' records, one word per record of kind (L + 1) % 3 in their order
 // (E143's two a kind, the E144 family's four where its banks hold four: src/lab/osd.mjs GUI.banks; X, the words after
 // the GUI's creation on every body, docs/model-survey.md finding 160)
-export const GUI_BUFFER_TABLES = [A(0x62B3DFDC), A(0x62B3DFE4), A(0x62B3DFEC)], OFFSCREEN_RECORD = A(0x62B3DFF4);
+const GUI_BUFFER_TABLES = [A(0x62B3DFDC), A(0x62B3DFE4), A(0x62B3DFEC)], OFFSCREEN_RECORD = A(0x62B3DFF4);
 // The icon words' contents (src/fw/facts.mjs iconStores, fact 'icons'): ICON_TABLE holds the icons record's word at
 // table_at, or the record's own address ('record'), ICON_AUX its word at aux_at. E143's word 0 and word 4 (the stores
 // after the resource get's return 0x51257d3d, D); the E144 and E118 families' the record and its word 16
-export const ICON_WORDS = fact('icons', { table: 0x62B3E364, table_at: 0, aux: 0x60370AF8, aux_at: 4 });
+const ICON_WORDS = fact('icons', { table: 0x62B3E364, table_at: 0, aux: 0x60370AF8, aux_at: 4 });
 // The GUI's device records at DEVICES (src/fw/facts.mjs guiDevices, fact 'gui_devices'): count records of stride bytes,
 // the GUI's text callback GPI_TEXT_CALLBACK at callback_at in each. E143's 3 of 168, +108 (D: the set-up's loop,
 // src/fw/facts.mjs); 164 and 160 on the bodies whose callbacks struct is shorter
-export const GUI_DEVICES = fact('gui_devices', { devices: 0x62B3DC94, stride: 168, count: 3, callback_at: 108 });
-export const FONT_ENABLE = A(0x603657C5), STRING_BANK = A(0x603671C4), FRONT_BACK = A(0x603672F0), DRAW_OFFSET = A(0x6036731C);
+const GUI_DEVICES = fact('gui_devices', { devices: 0x62B3DC94, stride: 168, count: 3, callback_at: 108 });
+const FONT_ENABLE = A(0x603657C5), STRING_BANK = A(0x603671C4), FRONT_BACK = A(0x603672F0);
+export const DRAW_OFFSET = A(0x6036731C);
 // LANG_SETTING: the language's store id, the one the language loader LANG_LOADER reads (E143 3009, D; another model's
 // read from its loader, src/fw/facts.mjs langSetting: E147 renumbered it 3011)
-export const ATTR_TABLE = A(0x62B3E3BC), LANG_SETTING = fact('text.lang_setting', 3009), SENTINEL = 0xC0000000, KIND3_BASE = A(0xB6ECC800);
+const ATTR_TABLE = A(0x62B3E3BC);
+export const LANG_SETTING = fact('text.lang_setting', 3009);
+const SENTINEL = 0xC0000000, KIND3_BASE = A(0xB6ECC800);
 
 // H-STACK: DrawText 0x510ab0f9 never initialises its iterator's skip count; the harness hands each DrawText call a
 // zeroed stack window of STACK_CLEAR bytes below SP (check_text's no-h-stack mutant sets it to 0: setStackClear).
-export let STACK_CLEAR = 0x1000;
+let STACK_CLEAR = 0x1000;
 export function setStackClear(n) { STACK_CLEAR = n; }
-export const DEFAULT_COLOUR = 10, DEFAULT_EDGE = 7, TEXT_LAYER = 1, PANEL_LAYER = 0, PANEL_COLOUR = 35;
-export const DEMO = [['en', [1020, 4414, 2872]], ['ja', [1020, 4414, 2872]], ['zh-CN', [1020, 4414, 2872]]];
+export const DEFAULT_COLOUR = 10, DEFAULT_EDGE = 7, TEXT_LAYER = 1;
+const PANEL_LAYER = 0, PANEL_COLOUR = 35;
+const DEMO = [['en', [1020, 4414, 2872]], ['ja', [1020, 4414, 2872]], ['zh-CN', [1020, 4414, 2872]]];
 export const STAND_INS = {
   'S-SET': 'settings read 0x50b7b618 returns the language setting-3009 value (experiment input)',
   'S-RES': 'resource get 0x50b4ecf3 copies the raw record to its link slot and returns it',
@@ -59,7 +68,7 @@ export const STAND_INS = {
   colours: 'text 10, edge 7 in palette 63',
 };
 // UTF-16-LE of a str plus the NUL unit
-export function utf16(text) {
+function utf16(text) {
   const units = [];
   for (let i = 0; i < text.length; i++) units.push(text.charCodeAt(i));
   units.push(0);
@@ -338,7 +347,7 @@ export class TextDisplayLab extends GuiMixin(D.DisplayLab) {
 // ---- demo
 // One block of three 64-px lines per language at x = 24, y = 12 + 64 * line; H-SWITCH between blocks; a translucent
 // panel behind each block on GUI layer 0.
-export function demo_blocks(lab, gc, content, colour, edge) {
+function demo_blocks(lab, gc, content, colour, edge) {
   const drawn = [];
   let line = 0;
   for (const [lang, items] of content) {

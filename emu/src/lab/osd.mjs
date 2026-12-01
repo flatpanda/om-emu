@@ -15,13 +15,13 @@ import { CTORS_E143 } from '../fw/facts-const.mjs';
 import { BOARD } from '../fw/board.mjs';
 
 export { EngineError };
-export const MM_CTORS = [A(0x50533B80), A(0x50533D1E), A(0x50533EBF), A(0x5053405E), A(0x50534202), A(0x505343B8), A(0x5053454A),
+const MM_CTORS = [A(0x50533B80), A(0x50533D1E), A(0x50533EBF), A(0x5053405E), A(0x50534202), A(0x505343B8), A(0x5053454A),
   A(0x505346C1), A(0x50534883), A(0x50535769), A(0x50535D3B), A(0x50535D7F), A(0x50535EBA), A(0x50535FE7), A(0x50536482)];
 // The image's static constructor list for the memory managers (run-time pointers), which MM_CTORS lists for E143; a
 // later model's list differs in length (E147 has 13), so the lab runs the image's own: the first of the modules'
 // constructor tables as the module loader runs them, with its count (src/fw/facts.mjs ctorTables: E143's module 2,
 // E122's module 3, whose table the map did not place, D; each ended by 0xFFFFFFFF after its count)
-export const MM_CTOR_TABLE = A(0x60714E78);
+const MM_CTOR_TABLE = A(0x60714E78);
 export function mm_ctors(image) {
   const [[table, n]] = fact('ctors', CTORS_E143), out = [];
   if (ON_LAB_MODEL && table !== MM_CTOR_TABLE) throw new Error('mm_ctors: the E143 table is not MM_CTOR_TABLE');
@@ -30,20 +30,34 @@ export function mm_ctors(image) {
   return out;
 }
 export const OSDDRAW_INIT = A(0x510126F1), EXEC_START = A(0x5101393F), EXEC_END = A(0x5101395B), DISPATCH = A(0x5101121F);
-export const EXEC_RECT = A(0x51012B5D), GPI_DRAW_OSD_RECTANGLE = A(0x510BCEBA), GPI_DRAW_OSD_LINE = A(0x510BCDAF);
-export const GPI_DRAW_OSD_BLOCK_COPY = A(0x510BD0B7), GPI_DRAW_BITMAP = A(0x510BD223), GPI_SET_PALETTE = A(0x510BCB4F);
+const EXEC_RECT = A(0x51012B5D);
+export const GPI_DRAW_OSD_RECTANGLE = A(0x510BCEBA);
+const GPI_DRAW_OSD_LINE = A(0x510BCDAF);
+const GPI_DRAW_OSD_BLOCK_COPY = A(0x510BD0B7);
+export const GPI_DRAW_BITMAP = A(0x510BD223), GPI_SET_PALETTE = A(0x510BCB4F);
 export const ENGINE_ISR = A(0x51011636);
-export const DRV_OPEN = A(0x62B26500), DRV_BUSY = A(0x62B26502), DRV_MODE = A(0x62B26504), DRV_POINTER = A(0x62B2650C), DRV_COUNT = A(0x62B26510);
-export const DRV_CMDBUF = A(0x62B265D0), REGISTRY = A(0x62B26528), KIND3_RECORD = A(0x62B265C0), LAYER_TABLE = A(0x613286C4);
+const DRV_OPEN = A(0x62B26500), DRV_BUSY = A(0x62B26502);
+export const DRV_MODE = A(0x62B26504);
+const DRV_POINTER = A(0x62B2650C), DRV_COUNT = A(0x62B26510);
+export const DRV_CMDBUF = A(0x62B265D0), REGISTRY = A(0x62B26528), KIND3_RECORD = A(0x62B265C0);
+const LAYER_TABLE = A(0x613286C4);
 export const PALETTE_ARRAYS = { 0: A(0x62B275E1), 1: A(0x62B26DE1), 2: A(0x62B265E1) };
-export const ENGINE_SURFACE = A(0xB72AB800), CMDBUF = A(0xB729B800), CMDBUF_SIZE = 0x10000;
+const ENGINE_SURFACE = A(0xB72AB800);
+export const CMDBUF = A(0xB729B800);
+const CMDBUF_SIZE = 0x10000;
 export const IRQ_ENGINE = BOARD.intc.irq_osd_engine;   // E143 310 (src/fw/board.mjs)
-export const ENGINE = 0x9BC00000, DEBUG = 0x8E000000;
-export const DBG_MAGIC = 0x00, DBG_ERR_TOTAL = 0x08, DBG_IRQ_LINE = 0x0C, DBG_STARTS = 0x18;
-export const DBG_CMDS_EXECUTED = 0x1C, DBG_FIFO_WORDS = 0x20, DBG_LUT_ADDR = 0x24, DBG_EXEC_TOTAL = 0x2C;
-export const DBG_VERSION = 0x04, DBG_KEY_MODE = 0x30, DBG_KEY_HITS = 0x34;
-export const KEY_MODES = new Map([['refuse', 0], ['skip', 1], ['write', 2]]);
-export const DBG_GUARD = 0x40, DBG_ERR_RING = 0x100, DBG_EXEC_LOG = 0x1000, ERR_SLOTS = 64, EXEC_SLOTS = 256;
+const ENGINE = 0x9BC00000;
+export const DEBUG = 0x8E000000;
+const DBG_MAGIC = 0x00;
+export const DBG_ERR_TOTAL = 0x08;
+const DBG_IRQ_LINE = 0x0C, DBG_STARTS = 0x18;
+const DBG_CMDS_EXECUTED = 0x1C, DBG_FIFO_WORDS = 0x20, DBG_LUT_ADDR = 0x24, DBG_EXEC_TOTAL = 0x2C;
+const DBG_VERSION = 0x04, DBG_KEY_MODE = 0x30, DBG_KEY_HITS = 0x34;
+const KEY_MODES = new Map([['refuse', 0], ['skip', 1], ['write', 2]]);
+const DBG_GUARD = 0x40;
+export const DBG_ERR_RING = 0x100;
+const DBG_EXEC_LOG = 0x1000;
+export const ERR_SLOTS = 64, EXEC_SLOTS = 256;
 // ERRORS: the engine model's error names (src/dev/engine.mjs), defined once in osdfmt.mjs
 export { ERRORS };
 
@@ -141,7 +155,7 @@ export const KIND3_AREA = GUI.kind3;
 // MENU), which a guard of one record refused (GUARD), leaving the menu over the shooting screen's last frame (X)
 export const GUI_GUARDS = [...GUI.banks.flatMap(([base, size, count]) => Array.from({ length: count }, (_, e) => [(base + e * size) >>> 0, (count - e) * HEIGHT])), KIND3_AREA];
 export const NRECORDS = EXPECTED_RECORDS.length;
-export const KN_LAB_PRI = 60, KN_TASKS = [A(0x50023A0C), A(0x501C6D8C)];
+const KN_LAB_PRI = 60, KN_TASKS = [A(0x50023A0C), A(0x501C6D8C)];
 
 // OSD_DEFAULTS.kernel: the kernel a lab built without one runs on (check_display, check_liveview and check_text set
 // it from --kernel)

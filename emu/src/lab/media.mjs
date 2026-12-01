@@ -85,7 +85,7 @@ import { RTOS } from './rtos.mjs';
 import { MODEL } from '../fw/model.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
-export class MediaError extends FirmwareError {}
+class MediaError extends FirmwareError {}
 
 const OLYQEWR = [...RTOS].find(([, n]) => n === 'OlyQeWr')[0];
 const LIMIT = 50000000, REPLY_LIMIT_MS = 30000, PROGRESS_DONE = 100, LEVEL_OUT = 1;

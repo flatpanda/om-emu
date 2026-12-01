@@ -143,7 +143,7 @@ export const SSG = {
 // 0x5019e47c, so only the lab's pace depends on it)
 export const RUN_NS = 10e3, ENTRY_NS = 1e3;
 // the command runs whose entries are kept (the newest)
-export const RUNS_KEPT = 64;
+const RUNS_KEPT = 64;
 // SSG1's command unit's words, named in a refusal
 const SENSOR_SERIAL = (a) => (a >= 0x9B000A00 && a < 0x9B000A68) || a === 0x9B00060C || (a >= 0x9B003000 && a < 0x9B004000);
 const REFUSED = {

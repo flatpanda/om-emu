@@ -8,11 +8,11 @@ import { pack as spack, u32 } from '../util/bytes.mjs';
 import { hexDigits as fx } from '../util/hex.mjs';
 import {
   DEBUG_BASE, DOORBELL_BASE, DEBUG_MAGIC,
-  D_MAGIC, D_VERSION, D_GATE_MODE, D_GATE_PC,
+  D_MAGIC, D_VERSION, D_GATE_MODE,
   D_PRESENTED_TOTAL, D_ACCEPTED_TOTAL, D_REQUEST, D_LEVEL_MASK, D_ERR_TOTAL,
   D_IPI_WRITES, D_DOORBELL_RESULT, D_IPI_REPEATS, D_PRESENT_NOW,
   D_PENDING, D_IPI_REQ, D_XCPU_TOTAL, D_XCPU_RING,
-  D_ERR_RING, ERR_SLOTS, D_LINES, D_LEVELS, D_TEST,
+  D_ERR_RING, ERR_SLOTS, D_LINES, D_TEST,
   D_PRESENTED_RING, D_ACCEPTED_RING, RING_SLOTS, XCPU_RING_SLOTS,
   GATE_OFF, GATE_PC, GATE_ANY, TEST_OFF, TEST_LEVEL, TEST_ONCE, ERRORS,
 } from '../dev/intc-abi.mjs';
@@ -22,29 +22,33 @@ import {
 // place); a body's level slots must lie in it (NativeKernel.boot)
 export const VECTOR_PAGE = BOARD.vector_page;
 export const LEVEL_SLOTS = { 0: A(0x5000F000), 1: A(0x5000F038), 2: A(0x5000F040), 3: A(0x5000F048), 4: A(0x5000F050), 5: A(0x5000F058), 6: A(0x5000F060) };
-export const VECINIT = A(0x5000F068), IVAR = 0x8000, GXICR = 0x8940, IAGR = 0x8A00;
-export const ENTRY = A(0x50017D41), ENTRY_END = A(0x50017E83), SAVE = A(0x5000F259), RESTORE = A(0x5000F26E);
+export const VECINIT = A(0x5000F068), IVAR = 0x8000;
+const GXICR = 0x8940;
+export const IAGR = 0x8A00;
+export const ENTRY = A(0x50017D41);
+const ENTRY_END = A(0x50017E83);
+export const SAVE = A(0x5000F259), RESTORE = A(0x5000F26E);
 export const LEVEL_HANDLERS = { 0: A(0x5002E7DE), 1: A(0x5002E79B), 2: A(0x5002E758), 3: A(0x5002E715), 4: A(0x5002E6D2), 5: A(0x5002E68F), 6: A(0x5002E64C) };
 export const ATTACH = A(0x5002E84E), ATTACH_WRAPPER = A(0x50053F76), HANDLER_TABLE = A(0xA32600C0), SHADOW_MASK = A(0xA325EA80);
 export const DEFAULT_HANDLER = A(0x5002EAF2), IDLE_PSW = 0x0F00;
 // the model's controller and timer block (src/fw/board.mjs; E143: these four banks, 356 IRQs, OSD engine 310, IPI 324,
 // timer channel n on IRQ 137 + n, 34 channels)
 export const BANKS = BOARD.intc.banks;
-export const IRQS = BOARD.intc.irqs, LEVELS = 7, IRQ_OSD_ENGINE = BOARD.intc.irq_osd_engine;
+const IRQS = BOARD.intc.irqs, LEVELS = 7;
+export const IRQ_OSD_ENGINE = BOARD.intc.irq_osd_engine;
 // inter-CPU doorbell (M10B)
 export const IRQ_IPI = BOARD.intc.irq_ipi, IPI_INIT = A(0x5002CE4D), IPI_POOL = A(0xA325A998), IPI_POOL_SIZE = 256 * 64;
-export const IPI_POST = A(0x50035AFD), IPI_STORE = A(0x50035BD1), IPI_DESC = A(0x60092CD4), IPI_REGS = A(0x60092DD4), IPI_HANDLER0 = A(0x5002D83A);
+export const IPI_POST = A(0x50035AFD), IPI_STORE = A(0x50035BD1), IPI_DESC = A(0x60092CD4);
+const IPI_REGS = A(0x60092DD4);
+export const IPI_HANDLER0 = A(0x5002D83A);
 // the drain routine per descriptor bit
 export const IPI_DRAIN = { 8: A(0x50035BE0), 16: A(0x50035C34), 32: A(0x50035C88), 64: A(0x50035CDC) };
 export const irq_timer = timerIrq;
-export const DEBUG = DEBUG_BASE, DOORBELL = DOORBELL_BASE, STORE_STUB = A(0xA2100480);
+export const DEBUG = DEBUG_BASE, DOORBELL = DOORBELL_BASE;
+const STORE_STUB = A(0xA2100480);
 export {
-  D_MAGIC, D_GATE_MODE, D_GATE_PC,
-  D_PRESENTED_TOTAL, D_ACCEPTED_TOTAL, D_REQUEST, D_LEVEL_MASK, D_ERR_TOTAL,
-  D_IPI_WRITES, D_DOORBELL_RESULT, D_IPI_REPEATS, D_PRESENT_NOW,
-  D_PENDING, D_IPI_REQ, D_XCPU_TOTAL, D_XCPU_RING,
-  D_ERR_RING, D_LINES, D_LEVELS, D_TEST,
-  D_PRESENTED_RING, D_ACCEPTED_RING, RING_SLOTS, XCPU_RING_SLOTS,
+  D_MAGIC, D_PRESENTED_TOTAL, D_ACCEPTED_TOTAL, D_REQUEST, D_IPI_WRITES, D_IPI_REPEATS,
+  RING_SLOTS, XCPU_RING_SLOTS,
   GATE_OFF, GATE_PC, GATE_ANY, TEST_OFF, TEST_LEVEL, TEST_ONCE, ERRORS,
 };
 
@@ -136,8 +140,12 @@ export class IntcDebug {
 }
 
 export const TIMER = 0x98900000, TIMER_DEBUG = 0x89A10000;
-export const T_MAGIC = 0x000, T_T = 0x008, T_IE = 0x010, T_STATUS = 0x014, T_ERR_TOTAL = 0x018, T_NOTE_TOTAL = 0x01C,
-  T_ERR_RING = 0x040, T_CH = 0x100, T_USMODE = 0x030, TIMER_CHANNELS = BOARD.timer.channels;
+export const T_MAGIC = 0x000, T_T = 0x008, T_IE = 0x010;
+const T_STATUS = 0x014;
+export const T_ERR_TOTAL = 0x018;
+const T_NOTE_TOTAL = 0x01C, T_ERR_RING = 0x040, T_CH = 0x100;
+export const T_USMODE = 0x030;
+const TIMER_CHANNELS = BOARD.timer.channels;
 
 export class TimerDebug {
   constructor(sim) {
@@ -170,8 +178,10 @@ export class TimerDebug {
   }
 }
 
-export const VSC_DEBUG = 0x89800000, VSC_DOORBELL = 0x89810000;
-export const CLOCK_ARG0 = 0x20, CLOCK_LAST_RESULT = 0x1C, CLOCK_EVENT_SOURCES = 0x30, CMD_RUN_TO_EVENT = 5;
+export const VSC_DEBUG = 0x89800000;
+const VSC_DOORBELL = 0x89810000;
+const CLOCK_ARG0 = 0x20, CLOCK_LAST_RESULT = 0x1C, CLOCK_EVENT_SOURCES = 0x30;
+export const CMD_RUN_TO_EVENT = 5;
 
 export function run_to_event(sim, limit, stub = STORE_STUB) {
   sim.write(VSC_DEBUG + CLOCK_ARG0, pack(limit % 4294967296, Math.floor(limit / 4294967296)));

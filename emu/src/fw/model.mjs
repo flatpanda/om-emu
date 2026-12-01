@@ -22,7 +22,7 @@ export const MODEL_INFO = MODELS[MODEL];
 // code up to IMAGE_END (E143: 0x60021020..0x62020FE0); the disassembly notation is 0x50000000 + the same offset.
 if (!Number.isInteger(MODEL_INFO.image_base)) throw new Error(`${MODEL}: src/fw/models.mjs gives no image_base (src/fw/facts.mjs imageBase reads it from the block)`);
 export const IMAGE_BASE = MODEL_INFO.image_base >>> 0, IMAGE_END = (IMAGE_BASE + MODEL_INFO.rom_len) >>> 0;
-export const UNMAPPED = (address) => (0xFE000000 | (address & 0xFFFFFF)) >>> 0;
+const UNMAPPED = (address) => (0xFE000000 | (address & 0xFFFFFF)) >>> 0;
 export const isUnmapped = (address) => ((address >>> 24) & 0xFF) === 0xFE;
 const PORT = ON_LAB_MODEL ? null : PORTS[MODEL] ?? null;
 export function A(address) {

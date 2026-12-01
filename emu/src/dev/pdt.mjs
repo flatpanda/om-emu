@@ -34,8 +34,8 @@
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
-export const PDT_SIZE = 0x4000;
-export const RESET = 0x000, HOLD = 0x004, FLUSH = 0x010;
+const PDT_SIZE = 0x4000;
+const RESET = 0x000, HOLD = 0x004, FLUSH = 0x010;
 const LLF = [[0x108, 0x11c], [0x148, 0x15c], [0x16c, 0x16c]];
 // an engine's page: its base, its words, its parameter ranges and its result range [first, last] (D: the drivers'
 // operands, 0x9be02000..0x9be0225c and 0x9be03000..0x9be0362c, 558 addresses in all with the common page's)
@@ -44,13 +44,13 @@ export const ENGINES = {
   trc: { page: 0x3000, params: [[0x301c, 0x3334], [0x35c0, 0x362c]], result: [0x3338, 0x35a4] },
 };
 const ENGINE_LIST = Object.entries(ENGINES);
-export const E_RESET = 0x000, E_WRITE = 0x004, E_STATUS = 0x008, E_CLEAR = 0x00c, E_CLOSE = 0x010, E_OPEN = 0x014, E_START = 0x018;
+const E_RESET = 0x000, E_WRITE = 0x004, E_STATUS = 0x008, E_CLEAR = 0x00c, E_CLOSE = 0x010, E_OPEN = 0x014, E_START = 0x018;
 export const S_DONE = 0x1;
 // A-PDT-1: a run of either engine takes 2 ms of lab time (I: neither engine's time per frame is known; the drivers
 // wait for the interrupt, so only the lab's pace depends on it)
 export const RUN_NS = 2e6;
 // the runs whose images are kept per engine (the newest)
-export const IMAGES_KEPT = 16;
+const IMAGES_KEPT = 16;
 const inRanges = (off, rs) => rs.some(([a, b]) => off >= a && off <= b);
 
 export class Pdt {

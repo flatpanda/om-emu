@@ -16,11 +16,11 @@
 // camera has planned (camapp.mjs S-EXPOSE sets exposure.camera), the shutter time, f-number and ISO are the camera's:
 // the firmware's own exposure plan for the scene's EV, and the scene's aperture, ISO and compensation are not used.
 
-export const SENSOR_MM = [17.4, 13.0];                  // Four Thirds image area (17.4 x 13.0 mm)
-export const MIN_FOCUS_M = 0.25;
+const SENSOR_MM = [17.4, 13.0];                  // Four Thirds image area (17.4 x 13.0 mm)
+const MIN_FOCUS_M = 0.25;
 export const LIVE_VIEW_SHUTTER = [1 / 8000, 1 / 30];    // the auto exposure's shutter range for the live view
 
-export const PRESETS = {
+const PRESETS = {
   // a park: sky and hills far away, a tree line in the middle, a signpost close by
   static: [
     { name: 'background', depth_m: 200, speed: 0, pattern: 'sky' },
@@ -125,7 +125,7 @@ export function exposureOf(scene) {
 }
 
 // The lens as it is used: the f-number of the exposure in use (the camera's in auto once it has planned).
-export const lensInUse = (scene) => ({ ...scene.lens, aperture: exposureOf(scene).aperture });
+const lensInUse = (scene) => ({ ...scene.lens, aperture: exposureOf(scene).aperture });
 // The circle of confusion of a layer at z (m), in mm on the sensor.
 export function cocMm(lens, z) {
   const f = lens.focal_mm, s = Math.max(lens.focus_m * 1000, f + 1), zz = z * 1000;

@@ -23,7 +23,7 @@ export { FirmwareError, REGS, SP, BASE };
 
 const bytes = (...xs) => new Uint8Array(xs);
 export const i32le = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setInt32(0, v, true); return b; };
-export const u32le = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, true); return b; };
+const u32le = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, true); return b; };
 export { cat, bytes };
 
 const FRAMES = new WeakMap();      // image -> Map(body offset of a CALL target -> Map("mask,size" -> [mask, size]))
@@ -345,6 +345,6 @@ export function malloc(hle, r) {
 }
 export function free(hle, r) { hle.finish(r); }
 // the flash library's get-core-id of a later model: the core index the SRAM word holds (install_core_index)
-export function core_id(hle, r) { hle.finish(r, { d0: hle.sim.u32(BOARD.core_byte) }); }
+function core_id(hle, r) { hle.finish(r, { d0: hle.sim.u32(BOARD.core_byte) }); }
 export const BUILTIN_STUBS = [memset, memcpy];
 

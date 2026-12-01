@@ -29,7 +29,7 @@ import { hex8 } from '../util/hex.mjs';
 // A-ADC-2 (I): one sample every 10 us of lab time; the firmware gives the converter's clock (its rate argument, the
 // divider) but no conversion time
 export const SAMPLE_NS = 10000;
-export const ADC_SIZE = 0x78;
+const ADC_SIZE = 0x78;
 const CTL = 0x00, START = 0x04, DIV = 0x08, IE = 0x10, STATUS = 0x14, CH10_STATUS = 0x1c, SCAN = 0x28, SCAN_STATUS = 0x34,
   READY = 0x38, DATA = 0x3c, DATA8 = 0x70, DATA9 = 0x74, CHANNELS = 10;
 

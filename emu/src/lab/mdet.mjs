@@ -107,7 +107,7 @@ import { pack } from '../util/bytes.mjs';
 import { KINDS } from './subject.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
-export class MdetError extends FirmwareError {}
+class MdetError extends FirmwareError {}
 class TurnDone extends Error {}
 
 const rtosAt = (name) => [...RTOS].find(([, n]) => n === name)[0];

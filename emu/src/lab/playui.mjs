@@ -83,9 +83,9 @@ export const CONTROL_ROWS = [
   {"id": "fw_0400", "name": "raw key 0x0400", "key": "", "kind": "fwswitch", "uiin": [4, 1, 5, 1024, 1, 0], "gui": [null, null, null], "status": "decoded", "reason": "UI_IN decodes it natively; the code has no EV name (no row in 0x60e48e60 or the switch table), so nothing pairs with it", "note": null},
   {"id": "fw_2003", "name": "raw key 0x2003", "key": "", "kind": "fwswitch", "uiin": [4, 1, 6, 8195, 1, 0], "gui": [null, null, null], "status": "decoded", "reason": "UI_IN decodes it natively; its EV name has no GUI message by the pairing rule and no explicit row is chosen (which GUI input the camera application makes of it is ?)", "note": null},
 ];
-export const JS_EV_CENTRE = 377;          // JS_EV[8]: EV_JOYSTICK_RELEASE_KEY's id
+const JS_EV_CENTRE = 377;          // JS_EV[8]: EV_JOYSTICK_RELEASE_KEY's id
 // NOT_OFFERED: (screen, why) pairs.
-export const NOT_OFFERED = [
+const NOT_OFFERED = [
   ["Live Control, live guide, ART / SCN variants of the control panel", "settings 109 and 44 have no descriptor list (SET refuses them); the camera's mode handling does not run"],
   ["163 with data 10", "starts the firmware task 0x50ab83f4, which is not modelled"],
   ["Index, zoom, histogram and the other playback views", "only single-frame playback is modelled (S-PLAYSEQ, S-PLAYCOMP)"],

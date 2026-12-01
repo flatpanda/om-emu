@@ -24,12 +24,12 @@ import { descramble, sum32 } from './olyfw.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';
 
-export const NAND_HEAD = 32;                          // a stored block's head before its body, its tail after
-export const NAND_WINDOW = [0x40000000, 0x50000000];  // the logical space served from the container's blocks
-export const INDEX_ENTRY = 16;                        // {u32 address, u32 size, u32 0, u32 0}
+const NAND_HEAD = 32;                          // a stored block's head before its body, its tail after
+const NAND_WINDOW = [0x40000000, 0x50000000];  // the logical space served from the container's blocks
+const INDEX_ENTRY = 16;                        // {u32 address, u32 size, u32 0, u32 0}
 // the type-2 area (E143: MODELS res_nand.sound): its index read (1024 bytes, 0x501a8cc8, D), the alignment of its
 // entries' data and the TG-7 block's flags
-export const SOUND_INDEX = 1024, SOUND_ALIGN = 512, SOUND_FLAGS = 0x0103;
+const SOUND_INDEX = 1024, SOUND_ALIGN = 512, SOUND_FLAGS = 0x0103;
 // E143's sound area: the loader's first read (0x501a8cc0: mov 0x4e420000,a0, D)
 export const SOUND_LOAD_E143 = 0x4E420000;
 
@@ -53,7 +53,7 @@ export function nandAreas(blocks) {
   return areas;
 }
 // The area that holds all of [addr, addr + n), or null.
-export function areaOf(areas, addr, n) {
+function areaOf(areas, addr, n) {
   for (const a of areas) if (addr >= a.load && addr + n <= a.load + a.size) return a;
   return null;
 }
@@ -83,11 +83,11 @@ function assemble(n, parts, raws) {
   });
   return out;
 }
-export function areaBytes(read, area, at, n) {
+function areaBytes(read, area, at, n) {
   const parts = areaPlan(area, at, n);
   return assemble(n, parts, parts.map((p) => read(p.off, p.len)));
 }
-export async function areaBytesAsync(read, area, at, n) {
+async function areaBytesAsync(read, area, at, n) {
   const parts = areaPlan(area, at, n), raws = [];
   for (const p of parts) raws.push(await read(p.off, p.len));
   return assemble(n, parts, raws);
@@ -149,7 +149,8 @@ export function withBody(source, load, body) {
 // not kept: a read of it from the extract throws. skip: the load addresses of areas whose body the lab holds itself
 // (the resource block, env.resBlock), whose head and tail only are kept. read(addr, n): a NAND reader (nandSource's or
 // nandSourceAsync's). {areas, spans: [[addr, bytes]]}, the spans in address order, merged where they overlap.
-export const RECORD_MAX = 0x10000, INDEX_MAX = 0x10000;
+export const RECORD_MAX = 0x10000;
+const INDEX_MAX = 0x10000;
 export async function nandExtract(areas, read, { skip = [] } = {}) {
   const ranges = [];
   const add = (a, n) => { if (n > 0) ranges.push([a, a + n]); };
@@ -188,7 +189,7 @@ export async function nandExtract(areas, read, { skip = [] } = {}) {
 }
 // An extract as bytes, and back: 'OMNX', u32 the JSON's length, the JSON ({version, areas, spans: [[addr, length]]}),
 // then the spans' bytes in order.
-export const EXTRACT_VERSION = 1;
+const EXTRACT_VERSION = 1;
 export function encodeExtract(x) {
   const meta = new TextEncoder().encode(JSON.stringify({ version: EXTRACT_VERSION, areas: x.areas, spans: x.spans.map(([a, b]) => [a, b.length]) }));
   const total = 8 + meta.length + x.spans.reduce((t, [, b]) => t + b.length, 0), out = new Uint8Array(total);
@@ -256,7 +257,7 @@ export function nandIndex(bytes) {
 // ---- the sound area
 
 // A RIFF WAVE file's format and data (a fmt chunk, a data chunk), or a NandError naming what is missing.
-export function wavInfo(wav) {
+function wavInfo(wav) {
   const tag = (o) => String.fromCharCode(wav[o], wav[o + 1], wav[o + 2], wav[o + 3]);
   if (wav.length < 12 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new NandError('not a RIFF WAVE file');
   const end = Math.min(wav.length, 8 + u32(wav, 4));

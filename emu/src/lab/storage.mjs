@@ -101,12 +101,15 @@ import { BOARD } from '../fw/board.mjs';
 import { STORAGE_E143, STORAGE_LIB, CARD_DETECT_E143, CARD_SLOTS_E143, RECORDER_E143, MEDIA_LIB } from '../fw/facts-const.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
-export class StorageError extends FirmwareError {}
+class StorageError extends FirmwareError {}
 // The card slots of a body with the second slot's facts (docs/hle-gaps/4.8.md 4.8.12, D): slot n is drive n, the SD host's
 // port n (the drive-to-port map 0x508accba gives 0 and 1 themselves) and the file layer's letter 'C' + n (0x508a8149,
 // X for C and D); the detect pin's level without a card (the detect answers 1, no card, for a pin that does not read
 // 0, 0x508b0859); the drive status of a slot whose detect answers so (0x508a835f)
-export const SLOTS = 2, SECOND = 1, PIN_NO_CARD = 1, DRIVE_NO_CARD = 1;
+const SLOTS = 2;
+export const SECOND = 1;
+const PIN_NO_CARD = 1;
+export const DRIVE_NO_CARD = 1;
 const MODULE_EVENT_POST = 0x50025095;      // E143's module event post (mediaFacts)
 
 // The facts of this body's file system, or null where its MODELS entry does not run it (card_fs, each body's with its
@@ -114,7 +117,7 @@ const MODULE_EVENT_POST = 0x50025095;      // E143's module event post (mediaFac
 // (STORAGE_LIB there, with their evidence), the card driver's detect table (fact 'card.detect'), its board's SD host
 // pages (src/fw/board.mjs sd), the HLS side (src/lab/media.mjs) where the entry gives it, and REC's recorder (fact
 // 'recorder', null where the rule reads none)
-export function storageFacts() {
+function storageFacts() {
   const cf = MODEL_INFO.card_fs;
   if (!cf?.native) return null;
   const f = fact('storage', STORAGE_E143);

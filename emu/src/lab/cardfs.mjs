@@ -65,10 +65,12 @@ export function cardDevice(card) {
   return {
     read: (lba, n) => card.read(lba, n),
     write(lba, bytes) {
+      // the whole range checked before anything is stored: a refused write leaves the card as it was, and clean
+      const n = Math.ceil(bytes.length / SECTOR);
+      if (!Number.isInteger(lba) || lba < 0 || lba + n > card.sectors) throw new CardFsError(`sectors ${lba}..${lba + n - 1} are outside the card's 0..${card.sectors - 1}`);
       card.dirty = true;
-      for (let i = 0; i * SECTOR < bytes.length; i++) {
+      for (let i = 0; i < n; i++) {
         const s = bytes.slice(i * SECTOR, (i + 1) * SECTOR);
-        if (lba + i >= card.sectors) throw new CardFsError(`sector ${lba + i} is past the card's ${card.sectors}`);
         if (s.every((v) => v === 0)) card.data.delete(lba + i); else card.data.set(lba + i, s);
       }
     },
@@ -180,6 +182,7 @@ export class FatWriter extends Writer {
     if (this.clusters < 65525 || rootEntries || fat16) throw new CardFsError(`FAT: ${this.clusters} clusters, a FAT12 or FAT16 volume (the firmware formats an SDHC card FAT32): not written here`);
     if (this.fatSize * SECTOR < 4 * (this.clusters + 2)) throw new CardFsError(`FAT: a FAT of ${this.fatSize} sectors for ${this.clusters} clusters`);
     const flags = u16(b, 40);
+    if (flags & 0x80 && (flags & 0xf) >= this.nfats) throw new CardFsError(`FAT: the BPB's active FAT ${flags & 0xf} (mirroring off) of ${this.nfats} FATs`);
     this.fats = flags & 0x80 ? [flags & 0xf] : Array.from({ length: this.nfats }, (_, i) => i);
     this.rootCluster = u32(b, 44); this.fsinfo = u16(b, 48);
     this.type = 'FAT32';

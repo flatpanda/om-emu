@@ -37,7 +37,7 @@ export function utf16Text(bytes) {
 
 // One LZ4 block; decoding stops when the input ends or at least `size` bytes are out. The
 // output is not cut at `size` (a run or match past it is kept and the caller checks the length), and reading
-// past the input's end is IndexError.
+// past the input's end (a length byte, an offset or a literal run) is IndexError.
 export function lz4Block(src, size) {
   let out = new Uint8Array(size), o = 0;
   const room = (k) => {
@@ -52,6 +52,7 @@ export function lz4Block(src, size) {
     const token = src[i++];
     let length = token >> 4;
     if (length === 15) { let b; do { b = byte(i++); length += b; } while (b === 255); }
+    if (i + length > n) throw new IndexError(`LZ4 literals of ${length} bytes at input ${i} run past its end (${n})`);
     const lit = src.subarray(i, i + length);
     room(lit.length); out.set(lit, o); o += lit.length; i += length;
     if (i >= n || o >= size) break;

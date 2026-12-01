@@ -9,7 +9,7 @@ import { EngineError, ValueError, RuntimeError, LabError } from './errors.mjs';
 import { show } from '../util/show.mjs';
 import { pack, unpack } from '../util/bytes.mjs';
 import { hexDigits as fx } from '../util/hex.mjs';
-import { gui_palette } from './osdfmt.mjs';
+import { gui_palette, ERRORS } from './osdfmt.mjs';
 import { A, ON_LAB_MODEL, IMAGE_BASE, fact } from '../fw/model.mjs';
 import { CTORS_E143 } from '../fw/facts-const.mjs';
 import { BOARD } from '../fw/board.mjs';
@@ -44,10 +44,8 @@ export const DBG_CMDS_EXECUTED = 0x1C, DBG_FIFO_WORDS = 0x20, DBG_LUT_ADDR = 0x2
 export const DBG_VERSION = 0x04, DBG_KEY_MODE = 0x30, DBG_KEY_HITS = 0x34;
 export const KEY_MODES = new Map([['refuse', 0], ['skip', 1], ['write', 2]]);
 export const DBG_GUARD = 0x40, DBG_ERR_RING = 0x100, DBG_EXEC_LOG = 0x1000, ERR_SLOTS = 64, EXEC_SLOTS = 256;
-// ERRORS: the engine model's error names (src/dev/engine.mjs)
-export const ERRORS = ['NONE', 'REG_UNKNOWN', 'REG_READ_UNUSED', 'START_MODE', 'TRIGGER', 'FIFO_OVERFLOW', 'LIST_NO_END',
-  'OPCODE_UNKNOWN', 'OPCODE_UNMODELED', 'WORD_BITS', 'DEPTH', 'COLOR_HIGH', 'SIZE_4096', 'DMA_RANGE', 'GUARD',
-  'COPY_OVERLAP', 'BMP_FORMAT', 'BMP_SCALE', 'BMP_LUT', 'BMP_TOKEN', 'BMP_TRANSPARENCY', 'SEQUENCE', 'DEBUG_CPU_WRITE'];
+// ERRORS: the engine model's error names (src/dev/engine.mjs), defined once in osdfmt.mjs
+export { ERRORS };
 
 export class EngineDebug {
   constructor(sim) {
@@ -221,10 +219,15 @@ export class OsdLab extends HLE {
     const [opened, busy, mode] = unpack('<HHH', this.sim.read(DRV_OPEN, 6));
     return { open: opened, busy, mode, pointer: this.sim.u32(DRV_POINTER), count: this.sim.u32(DRV_COUNT) };
   }
+  // A scratch ring over DATA..DATA_END (1 MiB): an allocation that does not fit past the last one starts over at DATA.
+  // The wrap is relied on: the callers (the drawing calls' requests, the GUI's and play's packets and strings) use
+  // their block for the native call they build and keep no pointer to it, and a long play session can allocate more
+  // than the region holds. A block must not outlive the next MiB of allocations; one larger than the region is refused.
   alloc(data, align = 64) {
     const up = (v) => Math.ceil(v / align) * align;
     let address = up(this.data);
     if (address + data.length > DATA_END) address = up(DATA);
+    if (address + data.length > DATA_END) throw new LabError(`alloc: ${data.length} bytes do not fit the lab's scratch region of ${DATA_END - up(DATA)}`);
     this.sim.write(address, data);
     this.data = address + data.length;
     return address;

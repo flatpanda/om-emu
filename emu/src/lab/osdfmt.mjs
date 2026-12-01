@@ -6,6 +6,7 @@ import { ValueError } from './errors.mjs';
 import { pack } from '../util/bytes.mjs';
 
 export const M32 = 0xFFFFFFFF;
+// the engine model's error names (src/dev/engine.mjs), indexed by its error code; src/lab/osd.mjs re-exports them
 export const ERRORS = ['NONE', 'REG_UNKNOWN', 'REG_READ_UNUSED', 'START_MODE', 'TRIGGER', 'FIFO_OVERFLOW', 'LIST_NO_END',
   'OPCODE_UNKNOWN', 'OPCODE_UNMODELED', 'WORD_BITS', 'DEPTH', 'COLOR_HIGH', 'SIZE_4096', 'DMA_RANGE', 'GUARD',
   'COPY_OVERLAP', 'BMP_FORMAT', 'BMP_SCALE', 'BMP_LUT', 'BMP_TOKEN', 'BMP_TRANSPARENCY', 'SEQUENCE', 'DEBUG_CPU_WRITE'];

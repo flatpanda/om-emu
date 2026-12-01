@@ -156,6 +156,7 @@ export class Accelerometer {
     return sensorOf(bodyReading(roll, pitch, this.g), this.axes);
   }
   set(roll, pitch) {
+    if (!this.level) throw new AccError('tilt before H-ACCINIT: the accelerometer is not brought up (no level reference)');
     const why = tiltRefusal(roll, pitch, this.rotate);
     if (why) throw new ValueError(`tilt ${why}`);
     this.tilt = [roll, pitch];
@@ -213,8 +214,9 @@ export class Accelerometer {
     const exif = lab.call(r.get, null, null, null, 200).d0 & 0xFFFF;
     return { pose: lab.sim.u32(r.pose) & 0xFFFF, index: lab.sim.u32(r.index), exif };
   }
+  // (before bring_up: sample null, as the model holds it, and the registers WHO_AM_I alone)
   status() {
-    return { tilt: this.tilt.slice(), sample: this.sample.slice(), samples: this.samples, counter: this.lab.sim.u32(this.f.counter), registers: Object.fromEntries([...this.regs].map(([k, v]) => [`0x${k.toString(16)}`, v])),
+    return { tilt: this.tilt.slice(), sample: this.sample && this.sample.slice(), samples: this.samples, counter: this.lab.sim.u32(this.f.counter), registers: Object.fromEntries([...this.regs].map(([k, v]) => [`0x${k.toString(16)}`, v])),
       ...(this.rotate ? { rotation: this.rotation() } : {}) };
   }
 }

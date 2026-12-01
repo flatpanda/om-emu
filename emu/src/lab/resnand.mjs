@@ -86,6 +86,10 @@ export class ResNand {
     // the guard window's bytes as the firmware may rewrite them (erased, or the host's image)
     this.window = new Uint8Array(guard[1] - guard[0]).fill(0xFF);
     if (image) this.window.set(image.subarray(guard[0] - load, guard[1] - load));
+    // the counters status() reports: reads, the reads served from the container (the update's blocks); writes and
+    // erases, the sound area's (the only place that takes them). The sound area's reads are not counted, only logged
+    // ('sound' rows of take_log): of the loader's 16 reads (X, E143) 15 are counted, the sound index's logged. The
+    // count is kept as it was: it is in the bring-up's recorded step (play.mjs resnand)
     this.reads = 0; this.writes = 0; this.erases = 0;
     this.log = [];
     this.tables = null;

@@ -39,7 +39,10 @@
 // The pattern: R = 4095 x / (width - 1), B = 4095 y / (height - 1), both greens 2048 (a ramp in each channel, so a
 // reader can tell rows, columns and the colour sites apart; it is no scene and no white balance)
 import { A, isUnmapped } from '../fw/model.mjs';
-import { runtime } from './hle.mjs';
+import { runtime, FirmwareError } from './hle.mjs';
+
+// a Bayer buffer or MM block the fill cannot use, found on the body at run time
+export class RawFrameError extends FirmwareError {}
 
 export const RAWFRAME_E143 = {
   geometry: 0x505492E6,     // rec_ImgProCtrl_Src_Bayer's normal-still branch
@@ -140,14 +143,14 @@ export function rawFrame(lab, shot, G) {
   const sim = lab.sim, e0 = lab.kernel.errors.length;
   const handle = lab.call(G.bayer, { d0: shot.id }, null, null, 2000000).d0 & 0xFFFF;
   const address = lab.call(G.mm_addr, { d0: handle }, null, null, 2000000).d0 >>> 0;
-  if (!handle || !address || lab.kernel.errors.length !== e0) throw new Error(`S-RAWFRAME: the shot ${shot.id}'s Bayer handle 0x${handle.toString(16)}, MM's address ${h8(address)} (error logs: ${lab.kernel.errors.slice(e0).map(([c]) => h8(c)).join(' ') || 'none'})`);
+  if (!handle || !address || lab.kernel.errors.length !== e0) throw new RawFrameError(`S-RAWFRAME: the shot ${shot.id}'s Bayer handle 0x${handle.toString(16)}, MM's address ${h8(address)} (error logs: ${lab.kernel.errors.slice(e0).map(([c]) => h8(c)).join(' ') || 'none'})`);
   const pool = sim.u32(G.banks + 8 * (handle >>> 8) + 4) >>> 0, method = pool ? sim.u32(sim.u32(pool) + 8) >>> 0 : 0;
-  if (!pool || method !== G.pool_addr) throw new Error(`S-RAWFRAME: the Bayer handle 0x${handle.toString(16)}'s pool ${h8(pool)} has the address method ${h8(method)}, not bank 0's class's ${h8(G.pool_addr)}`);
+  if (!pool || method !== G.pool_addr) throw new RawFrameError(`S-RAWFRAME: the Bayer handle 0x${handle.toString(16)}'s pool ${h8(pool)} has the address method ${h8(method)}, not bank 0's class's ${h8(G.pool_addr)}`);
   const n = handle & 0xFF, count = sim.read(pool + G.pool_count, 2), block = sim.u32(pool + POOL_BLOCK) >>> 0, base = sim.u32(pool + POOL_BASE) >>> 0;
-  if (n > u16(count, 0) || address !== (base + block * (n - 1)) >>> 0) throw new Error(`S-RAWFRAME: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${u16(count, 0)} blocks)`);
+  if (n > u16(count, 0) || address !== (base + block * (n - 1)) >>> 0) throw new RawFrameError(`S-RAWFRAME: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${u16(count, 0)} blocks)`);
   const data = pattern(G);
-  if (!mapped(sim, address) || !mapped(sim, address + data.length - 1)) throw new Error(`S-RAWFRAME: MM's block ${h8(address)}..${h8(address + data.length)} of the handle 0x${handle.toString(16)} lies outside the lab's DRAM`);
-  if (data.length > block) throw new Error(`S-RAWFRAME: the frame's ${data.length} bytes do not fit MM's block of 0x${block.toString(16)}`);
+  if (!mapped(sim, address) || !mapped(sim, address + data.length - 1)) throw new RawFrameError(`S-RAWFRAME: MM's block ${h8(address)}..${h8(address + data.length)} of the handle 0x${handle.toString(16)} lies outside the lab's DRAM`);
+  if (data.length > block) throw new RawFrameError(`S-RAWFRAME: the frame's ${data.length} bytes do not fit MM's block of 0x${block.toString(16)}`);
   sim.write(address, data);
   return { handle, address, size: data.length, block, base, geometry: { src: G.src, bits: G.bits, stride: G.stride, width: G.width, height: G.height, crop: G.crop } };
 }

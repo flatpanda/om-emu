@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The published site's gate: bin/site.mjs builds the tree .github/workflows/pages.yml publishes, a plain static server
 // serves it under a sub-path (/om-emu/, as https://<user>.github.io/om-emu/; GitHub Pages' content types, no custom
-// headers: no COOP/COEP, nothing but files), and headless Chrome (driven over the DevTools protocol, as
-// bin/webgate.mjs drives it) checks:
+// headers: no COOP/COEP, nothing but files), and headless Chrome (driven over the DevTools protocol by host/chrome.mjs,
+// as bin/webgate.mjs drives it) checks:
 // - the landing page (emu/index.html) at the prefix, its player link resolving under the prefix;
 // - the player opened by that link: the firmware help names the model's .BIN and the download command; the .BIN chosen
 //   through the file input; the session running on the shooting screen (GUI 0x0108) with a frame drawn;
@@ -16,18 +16,16 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { MODEL, MODEL_INFO, LAB_MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { buildSite, serveSite } from './site.mjs';
+import { defaultChrome, CHROME_PATHS, startChrome, openPage as openTarget } from '../host/chrome.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const argv = process.argv.slice(2);
 const opt = (k, d = null) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const BIN = (() => { const b = opt('--bin', process.env.OM_BIN || (process.env.OM_FW_DIR ? path.join(process.env.OM_FW_DIR, MODEL_INFO.bin) : null)); return b ? path.resolve(b) : null; })();
 const PREFIX = opt('--prefix', '/om-emu/');
-const CHROME_PATHS = ['/usr/bin/google-chrome-stable', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium'];
-const CHROME = opt('--chrome', CHROME_PATHS.find((p) => fs.existsSync(p)) ?? null);
+const CHROME = opt('--chrome', defaultChrome());
 const PNG = path.join(EMU, 'out/web/site');
 const TMP_ROOT = path.join(os.homedir(), '.cache/om-emu-tmp');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -49,71 +47,21 @@ log(`site: ${built.files} files, ${(built.bytes / 2 ** 20).toFixed(2)} MiB (bin/
 // ---- the static server: the tree under PREFIX, as GitHub Pages serves a project site (bin/site.mjs serveSite)
 const { server, served, base: BASE } = await serveSite(SITE, PREFIX);
 
-// ---- Chrome, as webgate starts it (own process group, fresh profile, killed and removed at the end)
-const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${PROF}`, '--no-first-run', '--no-default-browser-check',
-  '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--window-size=1400,1300', 'about:blank'],
-{ detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
-let chromeErr = '';
-chrome.stderr.on('data', (d) => { chromeErr = (chromeErr + d).slice(-20000); });
-let closed = false;
-const cleanup = () => {
-  if (closed) return;
-  closed = true;
-  try { process.kill(-chrome.pid, 'SIGKILL'); } catch { /* gone */ }
+// ---- Chrome, as webgate starts it (host/chrome.mjs: own process group, fresh profile, killed and removed at the end)
+const { send, listeners, ws, cleanup } = await startChrome({ chrome: CHROME, prof: PROF, name: 'sitegate', onCleanup: () => {
   server.close();
   if (argv.includes('--keep')) console.log(`kept ${TMP}`); else fs.rmSync(TMP, { recursive: true, force: true });
-};
-process.on('exit', cleanup);
-for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { cleanup(); process.exit(code); });
-let wsUrl = null;
-for (let i = 0; i < 400 && !wsUrl; i++) {
-  try { const [p, w] = fs.readFileSync(path.join(PROF, 'DevToolsActivePort'), 'utf8').split('\n'); if (w) wsUrl = `ws://127.0.0.1:${p}${w}`; } catch { /* not yet */ }
-  if (!wsUrl) await sleep(50);
-}
-if (!wsUrl) { console.error(`sitegate: Chrome did not start: ${chromeErr.slice(0, 2000)}`); process.exit(2); }
-const ws = new WebSocket(wsUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let msgId = 0;
-const pending = new Map(), listeners = new Set();
-ws.onmessage = (m) => {
-  const msg = JSON.parse(m.data);
-  if (msg.id && pending.has(msg.id)) { const { res, rej } = pending.get(msg.id); pending.delete(msg.id); msg.error ? rej(new Error(JSON.stringify(msg.error))) : res(msg.result); }
-  else for (const l of listeners) l(msg);
-};
-const send = (method, params = {}, sessionId) => new Promise((res, rej) => { const i = ++msgId; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) })); });
+} });
 log(`Chrome ${(await send('Browser.getVersion')).product}, site ${BASE}`);
 
 // A page target with its Workers auto-attached, every request and exception recorded
 const requests = [], thrown = [];
 async function openPage(url) {
-  const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
-  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-  const S = (m, p) => send(m, p, sessionId);
-  const sessions = new Set([sessionId]);
-  listeners.add(async (m) => {
-    if (m.method === 'Target.attachedToTarget' && sessions.has(m.sessionId)) {
-      const w = m.params.sessionId;
-      sessions.add(w);
-      try {
-        await send('Network.enable', {}, w);
-        await send('Runtime.enable', {}, w);
-        await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, w);
-      } finally { await send('Runtime.runIfWaitingForDebugger', {}, w).catch(() => {}); }
-    }
-    if (!sessions.has(m.sessionId)) return;
+  const onEvent = (m) => {
     if (m.method === 'Network.requestWillBeSent') requests.push({ url: m.params.request.url, method: m.params.request.method, post: !!m.params.request.hasPostData });
     if (m.method === 'Runtime.exceptionThrown') thrown.push(JSON.stringify(m.params.exceptionDetails).slice(0, 800));
-  });
-  await S('Network.enable');
-  await S('Runtime.enable');
-  await S('Page.enable');
-  await S('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
-  await S('Page.navigate', { url });
-  const ev = async (expr, timeout = 600000) => {
-    const x = await S('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true, timeout });
-    if (x.exceptionDetails) throw new Error(`evaluate ${expr.slice(0, 80)}: ${JSON.stringify(x.exceptionDetails).slice(0, 1500)}`);
-    return x.result.value;
   };
+  const { S, ev, screenshot, close } = await openTarget({ send, listeners }, url, { onEvent });
   // the value of expr once it is truthy (a navigation in between answers with an error: tried again), or null
   const until = async (expr, ms) => {
     const end = performance.now() + ms;
@@ -123,8 +71,8 @@ async function openPage(url) {
     }
     return null;
   };
-  const shot = async (name) => { const { data } = await S('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(PNG, `${name}.png`), Buffer.from(data, 'base64')); };
-  return { S, ev, until, shot, close: () => send('Target.closeTarget', { targetId }) };
+  const shot = (name) => screenshot(path.join(PNG, `${name}.png`));
+  return { S, ev, until, shot, close };
 }
 const READY = `!!window.__playPage && document.readyState === 'complete'`;
 const SHOOTING = `(() => { const p = window.__playPage, s = p && p.status, d = p && p.drawn; return s && d && s.phase === 'running' && s.gui === '0x0108' && d.seq >= 1 ? { gui: s.gui, gui_name: s.gui_name, seq: d.seq, lab_s: s.lab_ns / 1e9, fwstatus: document.getElementById('fwstatus').textContent } : null; })()`;

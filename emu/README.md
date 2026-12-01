@@ -1558,7 +1558,8 @@ repository's Pages source must be set to "GitHub Actions".
 (GitHub Pages' content types, nothing else). In headless Chrome it then opens the landing page, follows its link,
 checks the firmware panel, chooses the `.BIN` through the file input and waits for the shooting screen (GUI `0x0108`).
 A second page started by dropping the `.BIN` must reach it too. Every request must be a body-less GET under the
-prefix, every answer a 200, and no page or Worker may throw. Screenshots go to `emu/out/web/site/`.
+prefix, every answer a 200, and no page or Worker may throw. Screenshots go to `emu/out/web/site/`. Both sitegate and
+webgate drive Chrome over the DevTools protocol through `host/chrome.mjs` (node's built-in WebSocket, no npm packages).
 
 **Other browsers.** `OM_FW_DIR=fw node emu/bin/browsergate.mjs` runs the same site in headless Firefox and in WebKit
 (WebKitGTK's MiniBrowser, the engine Safari is built on), driven over W3C WebDriver (`host/webdriver.mjs`, node's

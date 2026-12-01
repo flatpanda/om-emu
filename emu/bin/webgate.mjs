@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Gates B5-B7 of the browser player in headless Chrome, driven over the DevTools protocol with node's built-in
-// WebSocket (no npm packages), and B2's runner half in node. On the lab model only (src/fw/model.mjs LAB_MODEL, E143):
+// WebSocket (host/chrome.mjs, no npm packages), and B2's runner half in node. On the lab model only (src/fw/model.mjs LAB_MODEL, E143):
 // the scenario inputs it replays were recorded on E143, and the pages it opens take the default model.
 //   node emu/bin/webgate.mjs [--bin FILE] [--other-bin FILE] [--chrome PATH] [--calls DIR] [--png DIR] [--rounds N] [--skip-page] [--quick | --page-only] [--keep]
 // --quick: only node's and the Worker's shoot-tft from the file (the negative controls' short run); --page-only: only
@@ -42,7 +42,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { spawn, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { createHash } from '../src/util/sha256.mjs';
 import { labFirmware, labNand } from '../src/fw/labfw.mjs';
 import { extractSource, decodeExtract } from '../src/fw/nand.mjs';
@@ -60,6 +60,7 @@ import { firstDivergence, runScenarios, osdDoc, loadImage, loadBlock, CALLS_DIR 
 import { dump as dumpTrace } from '../src/trace/tracer.mjs';
 import { createHash as nodeHash } from 'node:crypto';
 import { asTracer } from '../checks/lib/tracecmp.mjs';
+import { defaultChrome, CHROME_PATHS, startChrome, openPage as openTarget } from '../host/chrome.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const STAGE0 = ['kernel-1', 'kernel-5b', 'kernel-5c', 'kernel-6', 'kernel-7', 'kernel-7b', 'osd'];
@@ -75,10 +76,7 @@ const PNG = path.resolve(opt('--png', path.join(OUT, 'png')));
 const ROUNDS = Number(opt('--rounds', '1'));
 const QUICK = argv.includes('--quick'), PAGE_ONLY = argv.includes('--page-only');
 const TMP_ROOT = path.join(os.homedir(), '.cache/om-emu-tmp');     // Chrome's profile: a webgate-* directory of its own
-// the usual places of Chrome and Chromium on Linux and macOS
-const CHROME_PATHS = ['/usr/bin/google-chrome-stable', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium'];
-const CHROME = opt('--chrome', CHROME_PATHS.find((p) => fs.existsSync(p)) ?? null);
+const CHROME = opt('--chrome', defaultChrome());   // the usual places of Chrome and Chromium on Linux and macOS
 const load = () => os.loadavg()[0].toFixed(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const problems = [];
@@ -187,39 +185,12 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 // ---- Chrome
 const TMP = fs.mkdtempSync(path.join(TMP_ROOT, 'webgate-')), PROF = path.join(TMP, 'chrome');
 fs.mkdirSync(PROF);
-const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${PROF}`, '--no-first-run', '--no-default-browser-check',
-  '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--window-size=1400,1300', 'about:blank'],
-{ detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
-let chromeErr = '';
-chrome.stderr.on('data', (d) => { chromeErr = (chromeErr + d).slice(-20000); });
-let closed = false;
-const cleanup = () => {
-  if (closed) return;
-  closed = true;
-  try { process.kill(-chrome.pid, 'SIGKILL'); } catch { /* gone */ }
+// Chrome (host/chrome.mjs) in its own process group, killed with the server stopped and the profile removed however
+// the gate ends
+const { chrome, send, listeners, ws, cleanup } = await startChrome({ chrome: CHROME, prof: PROF, name: 'webgate', onCleanup: () => {
   server.close();
   if (!argv.includes('--keep')) fs.rmSync(TMP, { recursive: true, force: true });
-};
-// Chrome runs in its own process group (detached), which a signal to the gate does not reach: every way the gate
-// ends kills it. Node exits on SIGTERM and SIGHUP without 'exit' unless they are handled.
-process.on('exit', cleanup);
-for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { cleanup(); process.exit(code); });
-let wsUrl = null;
-for (let i = 0; i < 400 && !wsUrl; i++) {
-  try { const [p, w] = fs.readFileSync(path.join(PROF, 'DevToolsActivePort'), 'utf8').split('\n'); if (w) wsUrl = `ws://127.0.0.1:${p}${w}`; } catch { /* not yet */ }
-  if (!wsUrl) await sleep(50);
-}
-if (!wsUrl) { console.error(`webgate: Chrome did not start: ${chromeErr.slice(0, 2000)}`); process.exit(2); }
-const ws = new WebSocket(wsUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let msgId = 0;
-const pending = new Map(), listeners = new Set();
-ws.onmessage = (m) => {
-  const msg = JSON.parse(m.data);
-  if (msg.id && pending.has(msg.id)) { const { res, rej } = pending.get(msg.id); pending.delete(msg.id); msg.error ? rej(new Error(JSON.stringify(msg.error))) : res(msg.result); }
-  else for (const l of listeners) l(msg);
-};
-const send = (method, params = {}, sessionId) => new Promise((res, rej) => { const i = ++msgId; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) })); });
+} });
 const version = await send('Browser.getVersion');
 log(`Chrome ${version.product}, origin ${ORIGIN}`);
 
@@ -259,38 +230,12 @@ async function sampled(fn) {
 // past it: its top-level await of the model import delays the file input's listener and window.__playPage).
 const requests = [], consoleLines = [];
 async function openPage(url, ready = null) {
-  const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
-  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-  const S = (m, p) => send(m, p, sessionId);
-  const sessions = new Set([sessionId]);
-  const onMsg = async (m) => {
-    if (m.method === 'Target.attachedToTarget' && sessions.has(m.sessionId)) {
-      const ws2 = m.params.sessionId;
-      sessions.add(ws2);
-      try {
-        await send('Network.enable', {}, ws2);
-        await send('Runtime.enable', {}, ws2);
-        await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, ws2);
-      } finally { await send('Runtime.runIfWaitingForDebugger', {}, ws2).catch(() => {}); }
-    }
-    if (!sessions.has(m.sessionId)) return;
-    if (m.method === 'Network.requestWillBeSent') requests.push({ url: m.params.request.url, method: m.params.request.method, post: !!m.params.request.hasPostData, target: m.sessionId === sessionId ? 'page' : 'worker' });
+  const onEvent = (m, fromPage) => {
+    if (m.method === 'Network.requestWillBeSent') requests.push({ url: m.params.request.url, method: m.params.request.method, post: !!m.params.request.hasPostData, target: fromPage ? 'page' : 'worker' });
     if (m.method === 'Runtime.exceptionThrown') consoleLines.push('EXCEPTION ' + JSON.stringify(m.params.exceptionDetails).slice(0, 800));
     if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type)) consoleLines.push(`${m.params.type} ${m.params.args.map((a) => a.value ?? a.description).join(' ').slice(0, 800)}`);
   };
-  listeners.add(onMsg);
-  await S('Network.enable');
-  await S('Runtime.enable');
-  await S('Page.enable');
-  await S('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
-  const loaded = new Promise((res) => { const l = (m) => { if (m.method === 'Page.loadEventFired' && m.sessionId === sessionId) { listeners.delete(l); res(); } }; listeners.add(l); });
-  await S('Page.navigate', { url });
-  await loaded;
-  const ev = async (expr, timeout = 600000) => {
-    const x = await S('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true, timeout });
-    if (x.exceptionDetails) throw new Error(`evaluate ${expr.slice(0, 80)}: ${JSON.stringify(x.exceptionDetails).slice(0, 1500)}`);
-    return x.result.value;
-  };
+  const { S, ev, detach, close: closeTarget, sessionId } = await openTarget({ send, listeners }, url, { onEvent, waitLoad: true });
   if (ready !== null) {
     const end = performance.now() + 60000;
     while (!await ev(ready)) {
@@ -305,7 +250,7 @@ async function openPage(url, ready = null) {
   };
   // an evaluate that gives up after ms (a page whose main thread never yields does not answer at all): null then
   const evWithin = (expr, ms) => Promise.race([ev(expr, ms), sleep(ms).then(() => null)]);
-  const close = async () => { listeners.delete(onMsg); await send('Target.closeTarget', { targetId }); };
+  const close = async () => { detach(); await closeTarget(); };
   return { S, ev, evWithin, setFile, close, sessionId };
 }
 

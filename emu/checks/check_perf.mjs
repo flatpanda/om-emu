@@ -47,7 +47,7 @@ import { RuntimeError, AssertionError, LabError } from '../src/lab/errors.mjs';
 import { deepEqual } from '../src/util/equal.mjs';
 import { show, asText } from '../src/util/show.mjs';
 import { pack, unpack, hexBytes, bytesHex } from '../src/util/bytes.mjs';
-import { playWorkload } from '../bin/playperf.mjs';
+import { playWorkload } from '../scenarios/play_workload.mjs';
 
 const CODE = I.CODE, SP0 = I.SP0;
 const LOW_END = 0x40000;

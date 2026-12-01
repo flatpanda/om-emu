@@ -8,7 +8,7 @@ import { Session, dump } from '../src/trace/tracer.mjs';
 import * as K from '../scenarios/kernel.mjs';
 import * as S1 from '../scenarios/session_replay.mjs';
 import { replay as osdReplay } from '../scenarios/osd_replay.mjs';
-import { Player } from '../src/lab/player.mjs';
+import { PLAY_SCRIPT, playWorkload as runWorkload } from '../scenarios/play_workload.mjs';
 
 export const TRACE_ENV = { emu: true, runner: 'emu/web/runner.mjs' };
 const SOURCES = { kernel: 'emu/scenarios/kernel.mjs main()', osd: 'emu/scenarios/osd_replay.mjs', replay: 'emu/scenarios/session_replay.mjs' };
@@ -55,48 +55,14 @@ export function runScenario(name, env, calls = null) {
   }) };
 }
 
-// check_perf's play workload (bin/playperf.mjs playWorkload without its node parts): phases, startup and the digest.
-export const PLAY_SCRIPT = [['shoot 3 s lab', 'idle', 3000], ['MENU open', 'key', 'menu'], ['menu 2 s lab', 'idle', 2000],
-  ['MENU close', 'key', 'menu'], ['OK -> SCP', 'key', 'ok'], ['SCP 2 s lab', 'idle', 2000], ['MENU close', 'key', 'menu']];
+// check_perf's play workload (scenarios/play_workload.mjs, as bin/playperf.mjs runs it): phases (without their stop
+// counts), startup, the digest, lab time, hook-log length, the sum of the phases' wall seconds and the frame count.
+export { PLAY_SCRIPT };
 export function playWorkload(env, script = PLAY_SCRIPT) {
-  const wall = () => performance.now() / 1000;
-  const a = { ...S1.PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'auto', out: '<out>', no_wait_on_error: true };
-  const pl = new Player(a, { rom: env.rom, resBlock: env.resBlock, ...(env.nand ? { nand: env.nand } : {}), createHash: env.createHash, ...(env.slice ? { slice: env.slice } : {}), wallClock: wall });
-  const res = { phases: [], frames: [] };
-  const t0 = performance.now();
-  pl.open_session();
-  res.startup = Math.round(performance.now() - t0) / 1000;
-  const s = pl.session, st = () => s.lab.sim.m.stats;
-  const published = () => res.frames.push(pl.frame ? pl.frame[3] : null);
-  let seq = 0;
-  try {
-    for (const [name, kind, arg] of script) {
-      const w0 = performance.now(), l0 = s.lab.lab_time(), i0 = st().insns;
-      if (kind === 'idle') {
-        for (let k = 0; k < Math.floor(arg / 50); k++) {
-          const m = pl.marks();
-          s.idle_slice(s.lab.lab_time() + 50000000);
-          pl.after_lab_time(m);
-          published();
-        }
-      } else {
-        for (const action of ['down', 'up']) {
-          seq += 1;
-          pl.apply({ type: 'key', id: arg, action, seq, t_wall: wall() });
-          if (pl.error) throw new Error(`play workload: ${JSON.stringify(pl.error).slice(0, 2000)}`);
-          published();
-        }
-      }
-      res.phases.push({ name, wall: Math.round(performance.now() - w0) / 1000, lab_ns: s.lab.lab_time() - l0, insns: st().insns - i0 });
-    }
-    const lab = s.lab;
-    res.digest = S1.workloadDigest(res.frames, lab, (t) => env.createHash('sha256').update(t).digest('hex'));
-    res.lab_ns = lab.lab_time();
-    res.hook_log = lab.log.length;
-    res.phase_sum = Math.round(res.phases.reduce((x, p) => x + p.wall * 1000, 0)) / 1000;
-  } finally {
-    pl.close_session();
-  }
+  const res = runWorkload({ rom: env.rom, resBlock: env.resBlock, ...(env.nand ? { nand: env.nand } : {}), createHash: env.createHash, ...(env.slice ? { slice: env.slice } : {}) }, script);
+  delete res.hashed;
+  res.phases = res.phases.map(({ name, wall, lab_ns, insns }) => ({ name, wall, lab_ns, insns }));
+  res.phase_sum = Math.round(res.phases.reduce((x, p) => x + p.wall * 1000, 0)) / 1000;
   res.frames = res.frames.length;
   return res;
 }

@@ -3,7 +3,8 @@
 //                      manual over- and underexposes), the circle of confusion (zero at the focus distance, growing
 //                      away from it, smaller stopped down), the S1 focus on the layer under the AF point, every change
 //                      checked (a refused change names its field), a frame the same for the same lab time and frame
-//                      number and another for another time when a layer moves
+//                      number and another for another time when a layer moves, the scene key (sceneKey) by value and
+//                      recomputed after touchScene
 //   sceneSession       bin/play.mjs with --a15 on: a scene input turns the live view on and the composite stays clean,
 //                      the frame changes; S1 focuses (AF ok), S2 records a capture, REC twice a clip; a bad change is refused; the
 //                      session log holds the accepted scene inputs, and --replay of it ends on the same frame
@@ -52,6 +53,17 @@ export function sceneUnits() {
   ok(sha(a) === sha(b), 'the same scene, time and frame number give the same frame');
   const moving = SC.applySceneChange(base, { preset: 'moving' });
   ok(sha(SC.renderFrame(moving, 162, 108, 0.5, 3, 1)) !== sha(SC.renderFrame(moving, 162, 108, 1.5, 3, 1)), 'a moving layer: another frame at another time');
+  // the scene's key: by value, recomputed after touchScene, the version kept off the object
+  const ks = SC.applySceneChange(base, {}), k0 = SC.sceneKey(ks);
+  ok(k0 === JSON.stringify([ks.preset, ks.layers, ks.ev, ks.lens, ks.exposure]) && SC.sceneKey(ks, 'subject') === JSON.stringify([ks.preset, ks.layers, ks.lens]), 'sceneKey is the JSON of the fields a frame depends on');
+  ks.lens.focus_m = 1.5;
+  ok(SC.sceneKey(ks) === k0, 'an in-place change without touchScene keeps the cached key');
+  SC.touchScene(ks);
+  const k1 = SC.sceneKey(ks);
+  ok(k1 !== k0 && k1 === JSON.stringify([ks.preset, ks.layers, ks.ev, ks.lens, ks.exposure]), 'touchScene: the key follows the change');
+  SC.touchScene(ks);
+  ok(SC.sceneKey(ks) === k1, 'touchScene with the same values: an equal key');
+  ok(!JSON.stringify(ks).includes('"v"') && Object.keys(ks).join() === Object.keys(base).join(), 'the version is not on the scene object');
   return { checks, bad };
 }
 

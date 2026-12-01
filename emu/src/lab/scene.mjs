@@ -95,6 +95,22 @@ export function applySceneChange(scene, change) {
   return s;
 }
 
+// A scene's version: a count kept beside the object (not on it, so it stays out of records, spreads and clones),
+// bumped by touchScene. Code that changes a scene object in place (play.mjs scene_key's S1 focus, camapp.mjs
+// S-EXPOSE's exposure.camera) calls touchScene after the change; applySceneChange returns a new object, which starts
+// at version 0. sceneKey(scene, kind) is JSON of the fields a frame depends on ('frame': preset, layers, ev, lens,
+// exposure; 'subject': preset, layers, lens), recomputed only when the object or its version changed: the live view
+// and the player compare it every frame and every idle slice. The comparison stays by value (an in-place write of
+// the same values, e.g. S-EXPOSE's plan again, gives an equal key and no new frame).
+const versions = new WeakMap(), keys = new WeakMap();
+export function touchScene(scene) { versions.set(scene, (versions.get(scene) ?? 0) + 1); }
+export function sceneKey(scene, kind = 'frame') {
+  const v = versions.get(scene) ?? 0;
+  let c = keys.get(scene);
+  if (c === undefined || c.v !== v) { c = { v }; keys.set(scene, c); }
+  return c[kind] ??= JSON.stringify(kind === 'subject' ? [scene.preset, scene.layers, scene.lens] : [scene.preset, scene.layers, scene.ev, scene.lens, scene.exposure]);
+}
+
 // The exposure in use: { shutter_s, aperture, iso, exposure (relative to mid-grey), clipped: 'under' | 'over' | null }.
 // Auto: the shutter time that puts mid-grey at mid-grey (plus compensation) at the set aperture and ISO, held to the
 // live view's range; manual: the set shutter time.
@@ -116,65 +132,67 @@ export function cocMm(lens, z) {
   return f * f / (lens.aperture * (s - f)) * Math.abs(zz - s) / zz;
 }
 
-// ---- patterns: reflectance [r, g, b] in 0..1 and opacity, at world coordinates (m) on the layer's plane
+// ---- patterns: reflectance [r, g, b] in 0..1 and opacity, at world coordinates (m) on the layer's plane, written
+// into o[0..3] (r, g, b, opacity; a transparent point writes 0, 0, 0, 0). They write into a caller's buffer rather
+// than return arrays: renderFrame calls them once per pixel per layer.
 const hash = (x) => { let h = Math.imul(x | 0, 0x9E3779B1) ^ 0x85EBCA6B; h = Math.imul(h ^ (h >>> 15), 0x2C1B3C6D); return ((h ^ (h >>> 13)) >>> 0) / 4294967296; };
+const put = (o, r, g, b, a) => { o[0] = r; o[1] = g; o[2] = b; o[3] = a; };
+const ring = (X, Y, cx, cy, r0, r1) => { const d = Math.hypot(X - cx, Y - cy); return d < r1 && d > r0; };
 const PATTERNS = {
-  sky(X, Y) {
+  sky(X, Y, o) {
     const hill = 18 * Math.sin(X / 37) + 9 * Math.sin(X / 13 + 1.7) - 6;
-    if (Y < hill) return [[0.18, 0.32 + 0.06 * Math.sin(X / 5), 0.12], 1];
+    if (Y < hill) return put(o, 0.18, 0.32 + 0.06 * Math.sin(X / 5), 0.12, 1);
     const k = clamp((Y - hill) / 120, 0, 1);
-    return [[0.45 - 0.2 * k, 0.6 - 0.15 * k, 0.85], 1];
+    put(o, 0.45 - 0.2 * k, 0.6 - 0.15 * k, 0.85, 1);
   },
-  trees(X, Y) {
+  trees(X, Y, o) {
     const cell = Math.floor(X / 2.2), cx = (cell + 0.5) * 2.2 + (hash(cell) - 0.5);
     const h = 1.4 + 1.6 * hash(cell + 77), r = 0.7 + 0.5 * hash(cell + 13);
     const trunk = Math.abs(X - cx) < 0.15 && Y > -1.6 && Y < h - r;
     const dx = X - cx, dy = Y - (h - r * 0.4);
     const crown = dx * dx + dy * dy < r * r;
-    if (!(trunk || crown) || Y < -1.6) return [[0, 0, 0], 0];
-    if (trunk && !crown) return [[0.25, 0.17, 0.1], 1];
+    if (!(trunk || crown) || Y < -1.6) return put(o, 0, 0, 0, 0);
+    if (trunk && !crown) return put(o, 0.25, 0.17, 0.1, 1);
     const leaf = 0.5 + 0.5 * Math.sin(X * 9 + Y * 7) * Math.sin(X * 5 - Y * 11);
-    return [[0.08 + 0.06 * leaf, 0.28 + 0.15 * leaf, 0.07], 1];
+    put(o, 0.08 + 0.06 * leaf, 0.28 + 0.15 * leaf, 0.07, 1);
   },
-  post(X, Y) {
-    if (Math.abs(X - 0.35) < 0.04 && Y > -1 && Y < 0.25) return [[0.35, 0.3, 0.28], 1];
+  post(X, Y, o) {
+    if (Math.abs(X - 0.35) < 0.04 && Y > -1 && Y < 0.25) return put(o, 0.35, 0.3, 0.28, 1);
     if (Math.abs(X - 0.35) < 0.22 && Y >= 0.1 && Y < 0.3) {
       const stripe = Math.floor((X + 1) * 30) % 2;
-      return [stripe ? [0.85, 0.85, 0.82] : [0.7, 0.12, 0.1], 1];
+      return stripe ? put(o, 0.85, 0.85, 0.82, 1) : put(o, 0.7, 0.12, 0.1, 1);
     }
-    return [[0, 0, 0], 0];
+    put(o, 0, 0, 0, 0);
   },
-  rider(X, Y) {
-    const wheel = (cx) => { const d = Math.hypot(X - cx, Y + 1.25); return d < 0.35 && d > 0.29; };
-    if (wheel(-0.55) || wheel(0.55)) return [[0.08, 0.08, 0.08], 1];
-    if (Math.abs(Y + 0.85) < 0.04 && Math.abs(X) < 0.55) return [[0.75, 0.15, 0.1], 1];
-    if (Math.hypot(X - 0.05, Y - 0.15) < 0.14) return [[0.85, 0.7, 0.55], 1];
-    if (Math.abs(X + 0.05) < 0.17 && Y > -0.85 && Y < 0.02) return [[0.15, 0.35, 0.75], 1];
-    if (Y < -1.6) return [[0.32, 0.3, 0.28], 1];
-    return [[0, 0, 0], 0];
+  rider(X, Y, o) {
+    if (ring(X, Y, -0.55, -1.25, 0.29, 0.35) || ring(X, Y, 0.55, -1.25, 0.29, 0.35)) return put(o, 0.08, 0.08, 0.08, 1);   // the wheels
+    if (Math.abs(Y + 0.85) < 0.04 && Math.abs(X) < 0.55) return put(o, 0.75, 0.15, 0.1, 1);
+    if (Math.hypot(X - 0.05, Y - 0.15) < 0.14) return put(o, 0.85, 0.7, 0.55, 1);
+    if (Math.abs(X + 0.05) < 0.17 && Y > -0.85 && Y < 0.02) return put(o, 0.15, 0.35, 0.75, 1);
+    if (Y < -1.6) return put(o, 0.32, 0.3, 0.28, 1);
+    put(o, 0, 0, 0, 0);
   },
   // a motorcycle with its rider, side on: two tyres, the fairing, the rider's suit and helmet (its visor dark)
-  racer(X, Y) {
-    const tyre = (cx) => { const d = Math.hypot(X - cx, Y + 1.28); return d < 0.32 && d > 0.2; };
-    if (tyre(-0.7) || tyre(0.7)) return [[0.06, 0.06, 0.06], 1];
-    if (Math.hypot(X - 0.22, Y + 0.12) < 0.15) return [Y > -0.15 && Y < -0.06 && X > 0.24 ? [0.08, 0.08, 0.1] : [0.92, 0.92, 0.9], 1];
-    if ((X / 0.75) ** 2 + ((Y + 0.98) / 0.24) ** 2 < 1) return [[0.9, 0.55, 0.08], 1];
-    if (Math.abs(X + 0.05) < 0.2 && Y > -0.85 && Y < -0.26) return [[0.12, 0.15, 0.4], 1];
-    if (Y < -1.6) return [[0.32, 0.3, 0.28], 1];
-    return [[0, 0, 0], 0];
+  racer(X, Y, o) {
+    if (ring(X, Y, -0.7, -1.28, 0.2, 0.32) || ring(X, Y, 0.7, -1.28, 0.2, 0.32)) return put(o, 0.06, 0.06, 0.06, 1);      // the tyres
+    if (Math.hypot(X - 0.22, Y + 0.12) < 0.15) return Y > -0.15 && Y < -0.06 && X > 0.24 ? put(o, 0.08, 0.08, 0.1, 1) : put(o, 0.92, 0.92, 0.9, 1);
+    if ((X / 0.75) ** 2 + ((Y + 0.98) / 0.24) ** 2 < 1) return put(o, 0.9, 0.55, 0.08, 1);
+    if (Math.abs(X + 0.05) < 0.2 && Y > -0.85 && Y < -0.26) return put(o, 0.12, 0.15, 0.4, 1);
+    if (Y < -1.6) return put(o, 0.32, 0.3, 0.28, 1);
+    put(o, 0, 0, 0, 0);
   },
-  ball(X, Y) {
+  ball(X, Y, o) {
     const d = Math.hypot(X, Y + 0.2);
-    if (d > 0.11) return [[0, 0, 0], 0];
+    if (d > 0.11) return put(o, 0, 0, 0, 0);
     const seam = Math.abs(Math.sin((X + Y) * 40)) < 0.2;
-    return [seam ? [0.1, 0.1, 0.1] : [0.9, 0.8, 0.2], 1];
+    seam ? put(o, 0.1, 0.1, 0.1, 1) : put(o, 0.9, 0.8, 0.2, 1);
   },
-  chart(X, Y) {
+  chart(X, Y, o) {
     const sq = (Math.floor(X * 10 + 100) + Math.floor(Y * 10 + 100)) % 2;
     const ramp = clamp((X + 0.6) / 1.2, 0, 1);
-    if (Y < -0.25) return [[ramp, ramp, ramp], 1];
-    if (Y > 0.3) return [[0.18, 0.18, 0.18], 1];
-    return [sq ? [0.9, 0.9, 0.9] : [0.05, 0.05, 0.05], 1];
+    if (Y < -0.25) return put(o, ramp, ramp, ramp, 1);
+    if (Y > 0.3) return put(o, 0.18, 0.18, 0.18, 1);
+    sq ? put(o, 0.9, 0.9, 0.9, 1) : put(o, 0.05, 0.05, 0.05, 1);
   },
 };
 
@@ -206,7 +224,7 @@ export function renderFrame(scene, width, height, t_s, frame, scale = 2) {
   const w = Math.ceil(width / scale), h = Math.ceil(height / scale), np = w * h;
   const R = new Float32Array(np), G = new Float32Array(np), B = new Float32Array(np);
   const lr = new Float32Array(np), lg = new Float32Array(np), lb = new Float32Array(np), la = new Float32Array(np);
-  const tmp = new Float32Array(Math.max(w, h));
+  const tmp = new Float32Array(Math.max(w, h)), px = new Float64Array(4);
   const { focal_mm: f } = scene.lens, exp = exposureOf(scene), lens = { ...scene.lens, aperture: exp.aperture };
   const mmPerPx = SENSOR_MM[0] / w;
   for (const layer of scene.layers) {
@@ -221,8 +239,9 @@ export function renderFrame(scene, width, height, t_s, frame, scale = 2) {
       for (let x = 0; x < w; x++) {
         let X = (x - w / 2) * mPerPx - shift;
         if (layer.speed) X = ((X % span) + span * 1.5) % span - span / 2;
-        const [c, a] = pat(X, Y), i = y * w + x;
-        lr[i] = c[0] * a; lg[i] = c[1] * a; lb[i] = c[2] * a; la[i] = a;
+        pat(X, Y, px);
+        const a = px[3], i = y * w + x;
+        lr[i] = px[0] * a; lg[i] = px[1] * a; lb[i] = px[2] * a; la[i] = a;
       }
     }
     // defocus (box blur x3 ~ a Gaussian of the circle of confusion's radius) and motion smear over the exposure
@@ -267,14 +286,15 @@ export function renderFrame(scene, width, height, t_s, frame, scale = 2) {
 // nothing is there closer than infinity that the lens can focus on (nearer than the minimum focus distance). aspect:
 // the rendered frame's height over its width.
 export function focusAt(scene, t_s = 0, aspect = 2 / 3) {
-  const [fx, fy] = scene.af_point;
+  const [fx, fy] = scene.af_point, px = new Float64Array(4);
   for (const layer of [...scene.layers].reverse()) {
     const width = SENSOR_MM[0] * layer.depth_m / scene.lens.focal_mm;      // the frame's width on this layer, m
     let X = (fx - 0.5) * width - (layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s);
     const span = width * 1.25;
     if (layer.speed) X = ((X % span) + span * 1.5) % span - span / 2;
     const Y = (0.5 - fy) * width * aspect;
-    if (PATTERNS[layer.pattern](X, Y)[1] > 0.5) return layer.depth_m >= MIN_FOCUS_M ? layer.depth_m : null;
+    PATTERNS[layer.pattern](X, Y, px);
+    if (px[3] > 0.5) return layer.depth_m >= MIN_FOCUS_M ? layer.depth_m : null;
   }
   return null;
 }

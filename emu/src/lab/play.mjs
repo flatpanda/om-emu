@@ -1383,7 +1383,7 @@ export class PlaySession extends N.NavSession {
     this.switches = 0;
     this.chain_rests = 0;          // the steps H-CHAINREST ran lab time in (chain_rest)
     this.scene = null;             // S-SCENE, once a scene input turns the live view on
-    this.lv = null;                // the live view's attach: { device, address, key }
+    this.lv = null;                // the live view's attach: { device, address, key, step }
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
     this.capture_frame = null; this.recview_hold = false;   // S-RECVIEW: the last capture's frame, held during the rec view
     this.playview_hold = false;    // S-PLAYVIEW: a card image's frame shown
@@ -3058,7 +3058,7 @@ export class PlaySession extends N.NavSession {
     if (cid === 's1') {
       const z = SC.focusAt(sc, t);
       if (z === null) sc.af = 'ng';
-      else { sc.lens.focus_m = z; sc.af = 'ok'; }
+      else { sc.lens.focus_m = z; sc.af = 'ok'; SC.touchScene(sc); }
       return { af: sc.af, focus_m: sc.lens.focus_m };
     }
     if (cid === 's2') {
@@ -3106,9 +3106,9 @@ export class PlaySession extends N.NavSession {
       return;
     }
     const { step, t } = this.scene_step();
-    const key = JSON.stringify([sc.preset, sc.layers, sc.ev, sc.lens, sc.exposure, step]);
-    if (key === lv.key) return;
-    lv.key = key;
+    const key = SC.sceneKey(sc);                   // the scene's fields (recomputed only after a change) and the step
+    if (key === lv.key && step === lv.step) return;
+    lv.key = key; lv.step = step;
     this.lab.load_lv_frame(this.scene_render(t), SCENE_BANK, 1, D.LV_SCALED_CROP, direct);
   }
   // S-RECVIEW (camapp mode, at the application's START_RECVIEW / END_RECVIEW callbacks): while the GUI shows its rec
@@ -3156,7 +3156,7 @@ export class PlaySession extends N.NavSession {
     const [src, dst, at] = D.LV_SCALED[dev];
     const th = lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, D.LV_SCALED_CROP, src, dst, at));
     if (th.img0 !== th.start) throw new PlayError(`S-SCENE: the TH API left img[0] = ${h8(th.img0)}, not the request's start ${h8(th.start)}`);
-    this.lv = { device: dev, address, key: this.through_off ? 'through off' : null };
+    this.lv = { device: dev, address, key: this.through_off ? 'through off' : null, step: null };
     // the VSC's histogram unit reads the bank at the end of the frame it measures: the scene's frame of that time
     lab.sim.m.devices.vsc.histSource = () => this.scene_frame(true);
   }

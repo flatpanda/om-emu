@@ -1113,7 +1113,7 @@ export class CamApp {
     const at = (k) => { const v = lab.sim.read(AE_PLAN + PLAN[k], 2); return ((v[0] | v[1] << 8) << 16) >> 16; };
     const tv = at('tv'), av = at('av'), sv = at('sv');
     this.plan = { bv, tv, av, sv, shutter_s: 2 ** (-tv / 256), aperture: 2 ** (av / 512), iso: 3.125 * 2 ** (sv / 256) };
-    if (s.scene) s.scene.exposure.camera = { shutter_s: this.plan.shutter_s, aperture: this.plan.aperture, iso: this.plan.iso };
+    if (s.scene) { s.scene.exposure.camera = { shutter_s: this.plan.shutter_s, aperture: this.plan.aperture, iso: this.plan.iso }; SC.touchScene(s.scene); }
     return this.plan;
   }
   // S-DISPFRAME: DISP_FRAME's start on the lab CPU and the TFT channel's face-plane colours (see DF_COLOUR_INIT)

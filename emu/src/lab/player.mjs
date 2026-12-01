@@ -53,6 +53,7 @@ import { patchAudit } from './patchaudit.mjs';
 import { recordNvram, replayNvram, nvramRecord } from './nvramdoc.mjs';
 import { CPU2_STAND_INS } from './cpu2.mjs';
 import { PLAY_NATIVE, PLAY_NATIVE_STAND_INS } from './playmod.mjs';
+import { sceneKey } from './scene.mjs';
 
 export const PNG_CACHE = 8, SLICE_NS = 50000000, GATE_SLICE_NS = 10000000, GATE_LIMIT_NS = 2000000000, BEHIND_NS = 250000000;
 export const DIAL_CAP = 8, TOUCH_MIN_NS = 20000000, TOUCH_GAP_CAP_NS = 2000000000, TOUCH_TAP_CAP_NS = 320000000;
@@ -974,9 +975,10 @@ export class Player {
     const sc = this.session?.scene;
     if (!sc || !sc.liveview) return false;
     const moving = sc.layers.some((l) => l.speed);
-    const k = JSON.stringify([sc.preset, sc.layers, sc.ev, sc.lens, sc.exposure, moving ? Math.floor(this.session.lab.lab_time() / (1e9 / 15)) : 0]);
-    if (k === this.scene_published) return false;
+    const k = sceneKey(sc), step = moving ? Math.floor(this.session.lab.lab_time() / (1e9 / 15)) : 0;
+    if (k === this.scene_published && step === this.scene_published_step) return false;
     this.scene_published = k;
+    this.scene_published_step = step;
     return true;
   }
   after_lab_time(m, force = false) {

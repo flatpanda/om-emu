@@ -102,8 +102,8 @@ export class SubjectFrames {
     const sc = s.scene, { step: n, t } = s.scene_step();
     const kind = this.kind();
     if (!Object.hasOwn(KINDS, kind)) { if (this.key !== null) this.clear(`the setting is ${kind}`); return; }
-    const step = JSON.stringify([kind, sc.preset, sc.layers, sc.lens, n, s.device]);
-    if (step === this.step) return;
+    const step = [kind, SC.sceneKey(sc, 'subject'), n, s.device];   // the scene's part recomputed only after a change
+    if (this.step !== null && step.every((v, i) => v === this.step[i])) return;
     this.step = step;
     const frames = this.frames(kind, t);
     const key = JSON.stringify([kind, s.device, frames.boxes, frames.aspect]);

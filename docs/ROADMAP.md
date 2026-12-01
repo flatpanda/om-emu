@@ -349,10 +349,11 @@ the survey table.
   the playback menu's Erase All sends command 3, S-MDACTRL calls the picture file API's erase all natively and FILECLBK
   runs the DCF edit's ALL_DELETE, a locked picture kept, the card read back, on E143, E146, E147 and E148; since
   2026-11-22, hle-gaps/4.8.md 4.8.16, Reset Protect's unlock all 5 natively on the four, its Wi-Fi notification native,
-  and Erase All's Save, the rating-exclusive erase all 6, natively on E143 and E148, a rated picture kept; since
+  and Erase All's Save, the rating-exclusive erase all 6, natively on E143 and E148, a rated picture kept (on E146 and
+  E147 too since 2026-12-01, their DRAM 512 MiB); since
   2026-11-23, hle-gaps/4.8.md 4.8.23, Copy All's copy all 2 natively on E143, card 2 read back; since 2026-11-24,
   hle-gaps/4.8.md 4.8.27, on E146 too; open: the copy all on E139, E134 and E125, whose switch-form media control
-  has command 2 but no stand-in, and command 6 on E146 and E147, whose DCF edit's 64 KiB buffer lies past the lab's 384 MiB DRAM);
+  has command 2 but no stand-in);
   an SDXC card (done
   2026-10-29, hle-gaps/4.8.md 4.8.6: S-SDCARD's card SDXC above 32 GiB by `OM_EMU_CARD_SIZE`, an independent exFAT
   reader `refs/exfat.mjs`; the firmware formats a blank 64 or 128 GiB card exFAT in an MBR partition and mounts it,

@@ -28,7 +28,7 @@
 //              Images' Reset Protect, f.ctrl.unlock_all): executeUnlockAllStart's notification of the Wi-Fi remote
 //              take component natively (f.ctrl.wifi), then the picture file API's unlock all (fact
 //              erase.unlock_all), which posts FILECLBK the DCF edit's OBJ_UNLOCK of every object, natively; and the
-//              rating-exclusive erase all (command 6, Erase All's Save, f.ctrl.rating_erase, on E143 and E148):
+//              rating-exclusive erase all (command 6, Erase All's Save, f.ctrl.rating_erase, on E143 and E148, E146 and E147 since 2026-12-01):
 //              the API's ALL_DELETE with the option 0x10 (fact erase.rating_erase), whose walk keeps every picture
 //              with an Exif Rating of 1 or more, natively; both with the erase all's progress and end (the unlock all
 //              erases nothing, S-CARD's records stay). Since 2026-11-22 too (docs/hle-gaps/4.8.md 4.8.21) the copy

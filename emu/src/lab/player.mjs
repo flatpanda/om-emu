@@ -393,6 +393,7 @@ export class Player {
     this.patch_tasks = new Set();
     this.scene_used = false;         // a scene input turned S-SCENE's live view on in any session (stays: S-SCENE in use)
     this.scene_published = null;     // the session's S-SCENE state at its last published frame (scene_moved)
+    this.scene_published_step = 0;   // the moving layers' 1/15 s step at that frame
     this.audio = new AudioRing();    // the sessions' sound as published (publish_audio), for GET /api/audio
     if (env.flags) {                 // the node host: stop and signalled live in shared memory (host/labworker.mjs)
       const f = env.flags;
@@ -463,6 +464,7 @@ export class Player {
       try { this.session.close(); } finally { this.session = null; }
     }
     this.scene_published = null;                       // the next session's scene is its own
+    this.scene_published_step = 0;
   }
   anchor() {
     this.w_a = this.wall();

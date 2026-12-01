@@ -134,6 +134,10 @@ export class Cores {
   run0(budget, resumed) {
     for (;;) {
       if (!this.interleave) return run(budget, resumed);
+      // a quantum that ended on a visit, breakpoint or fault return (below) takes its turn here, before core 0's next
+      // instruction: the turn's place must not depend on how often run() returns to visit (the one-instruction mode
+      // visits after every instruction while a masked request is pending; the TB mode does not)
+      if (this.q0 >= this.quantum) { this.q0 = 0; this.turn(this.quantum); }
       const slice = Math.min(budget, Math.max(1, this.quantum - this.q0)), i0 = S.insns;
       const r = run(slice, resumed);
       const n = S.insns - i0;

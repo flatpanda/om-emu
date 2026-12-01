@@ -25,7 +25,9 @@
 //                0x8050, core 2 stores into its local RAM at 0x50000000 while core 0's flash view refuses a store, the
 //                interleave gives core 2 a turn of the quantum per quantum of core 0, a doorbell on bank 2 and then
 //                its level raise core 2's request (the level write recomputes it) and not core 0's, and the machine
-//                refuses a snapshot
+//                refuses a snapshot; an IPI core 2 raises for core 0 in its turn is taken after core 0's next
+//                instruction (insns 1001) with the TB mode, the one-instruction mode and budget pauses alike, and
+//                one core 0 raises for core 2 between core 2's turns after core 2's next instruction in both modes
 //   node emu/test/test_cpu2.mjs
 import { fileURLToPath } from 'node:url';
 
@@ -68,6 +70,48 @@ export function coresUnits() {
     const stAfter = m.cores.state();
     ok(stAfter.insns === beforeInsns && stAfter.turns === st.turns && stAfter.irqReq === true && m.getRegs()[9] === r2[9] - 0 || stAfter.insns === beforeInsns && stAfter.turns === st.turns && stAfter.irqReq === true,
       `snapshot/restore preserves core 2 state: insns ${stAfter.insns} (want ${beforeInsns}), turns ${stAfter.turns} (want ${st.turns})`);
+    // a request core 2 raises for core 0 in its turn (bank 0's IPI bit; IRQ 324 at level 2 on bank 0, gate mode 2):
+    // core 0, in an inline loop that never looks by itself, takes it after its next instruction (Cores.run0's kick0),
+    // as the one-instruction mode does; slices of 1000 put the turn at a budget pause, 997 inside a resumed slice
+    for (const oneInsn of [false, true]) {
+      for (const slice of [Infinity, 997, 1000]) {
+        const mk = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, oneInsn, cores: { second: 2, quantum: 1000 } });
+        const H = 0x60030400;                                // the board's vector page | IVAR2 0x0400
+        mk.dbgWrite(P0, Uint8Array.from([...IMM(4), ...ST(0x99200510), 0x44, 0xCA, 0xFF]));
+        mk.dbgWrite(P2, Uint8Array.from([...IMM(1), ...ST(0x99200808), 0xCA, 0x00]));
+        mk.dbgWrite(0x8008, Uint8Array.from([0x00, 0x04]));
+        mk.dbgWrite(0x89A00008, Uint8Array.from([2, 0, 0, 0]));
+        const rk = mk.getRegs(); rk[9] = P0; rk[10] = 0xF00; rk[15] = 0; mk.setRegs(rk);
+        mk.setBreakpoints([H]);
+        mk.cores.start(P2, 0);
+        mk.cores.interleave = true;
+        let r = mk.cont({ budget: slice === Infinity ? 5000 : slice });
+        for (let used = slice; r === 'paused' && used < 5000; used += slice) r = mk.resume({ budget: slice });
+        if (mk.paused()) mk.halt();
+        const g = mk.getRegs();
+        ok(r === 'stop' && (g[9] >>> 0) === H && g[15] === 1001,
+          `core 2's IPI for core 0 (oneInsn ${oneInsn}, slice ${slice}): ${r} at ${(g[9] >>> 0).toString(16)} after ${g[15]} instructions (want the handler after 1001)`);
+      }
+      // the other way: core 2's first turn ends at its budget in an inline loop (its next turn resumes that run());
+      // core 0 then raises bank 2's IPI (IRQ 324 at level 2 on bank 2), which core 2 takes after the next turn's
+      // first instruction (its handler a stop that parks it)
+      const mk = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, oneInsn, cores: { second: 2, quantum: 1000 } });
+      const L0 = 0xA3000040, H = 0x60030400;
+      mk.dbgWrite(L0, Uint8Array.from([0x44, 0xCA, 0xFF]));
+      mk.dbgWrite(P0, Uint8Array.from([...IMM(4), ...ST(0x99B00510), ...IMM(8), ...ST(0x99B00808), 0x44, 0xCA, 0xFF]));
+      mk.dbgWrite(P2, Uint8Array.from([...IMM(0x400), ...ST(0x8008), 0x44, 0xCA, 0xFF]));
+      const rk = mk.getRegs(); rk[9] = L0; rk[10] = 0; rk[15] = 0; mk.setRegs(rk);
+      let hit = null;
+      mk.cores.onStop = (pc, api) => { hit = [pc, api.insns()]; return api.park('core 2 in its handler'); };
+      mk.cores.start(P2, 0xF00, { stops: [H] });
+      mk.cores.regs()[8] = 0x50002800;                       // core 2's SP: its local RAM
+      mk.cores.interleave = true;
+      mk.cont({ budget: 1500 }); mk.halt();
+      const r0 = mk.getRegs(); r0[9] = P0; mk.setRegs(r0);
+      mk.cont({ budget: 4000 }); if (mk.paused()) mk.halt();
+      ok(hit !== null && hit[0] === H && hit[1] === 1001,
+        `core 0's IPI for core 2 (oneInsn ${oneInsn}): core 2's handler ${hit ? `at ${hit[0].toString(16)} after ${hit[1]} instructions` : 'not reached'} (want after 1001)`);
+    }
     return { checks, bad };
   });
 }

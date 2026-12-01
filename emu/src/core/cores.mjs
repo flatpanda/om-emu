@@ -46,7 +46,7 @@ export class Cores {
   constructor(m, intc, { second = 2, quantum = 2000 } = {}) {
     if (!Number.isInteger(quantum) || quantum < 1) throw new RangeError(`cores: quantum ${quantum}: a positive instruction count`);
     this.m = m; this.intc = intc; this.second = second; this.quantum = quantum;
-    this.cur = 0; this.q0 = 0; this.interleave = false;
+    this.cur = 0; this.q0 = 0; this.kick0 = false; this.interleave = false;
     this.ctx = { 0: new Ctx(0), [second]: new Ctx(second) };
     this.onStop = null;
     this.stats = { turns: 0, insns: 0, switches: 0, halts: 0, wakes: 0, skipped: 0 };
@@ -130,23 +130,36 @@ export class Cores {
     const c = this.ctx[this.second];
     return c.started && !c.parked && (!c.halted || c.S.irqReq || this._polled(c));
   }
-  // core 0's run (machine.mjs _run): run() in slices of the quantum, with a turn of the second core after each
+  // core 0's run (machine.mjs _run): run() in slices of the quantum, with a turn of the second core after each.
+  // A request the turn raised for core 0 (an IPI, the kick, a device line: _request's S.kick, which run() would clear)
+  // is handed to core 0's next run() call, through a budget pause too, so core 0 looks after its next instruction as
+  // after an instruction of its own that raised it, and as the one-instruction mode does; a continue's start (not
+  // resumed) has just looked (machine.mjs _run), so a kick from before it is spent.
   run0(budget, resumed) {
+    if (!resumed) this.kick0 = false;
     for (;;) {
-      if (!this.interleave) return run(budget, resumed);
+      if (!this.interleave) { const k = this.kick0; this.kick0 = false; return run(budget, resumed, k); }
       // a quantum that ended on a visit, breakpoint or fault return (below) takes its turn here, before core 0's next
       // instruction: the turn's place must not depend on how often run() returns to visit (the one-instruction mode
       // visits after every instruction while a masked request is pending; the TB mode does not)
-      if (this.q0 >= this.quantum) { this.q0 = 0; this.turn(this.quantum); }
-      const slice = Math.min(budget, Math.max(1, this.quantum - this.q0)), i0 = S.insns;
-      const r = run(slice, resumed);
+      if (this.q0 >= this.quantum) this._turn0();
+      const slice = Math.min(budget, Math.max(1, this.quantum - this.q0)), i0 = S.insns, k = this.kick0;
+      this.kick0 = false;
+      const r = run(slice, resumed, k);
       const n = S.insns - i0;
       this.q0 += n;
       if (r !== RUN_LIMIT || (S.limit && S.insns >= S.limit)) return r;
-      if (this.q0 >= this.quantum) { this.q0 = 0; this.turn(this.quantum); }
+      if (this.q0 >= this.quantum) this._turn0();
       if (n >= budget) return r;
       budget -= n; resumed = true;
     }
+  }
+  // the turn at core 0's quantum; core 0's S.kick, clear before it (run() consumed its own kicks; a visit's leftover
+  // is spent), says whether the turn raised a request for core 0
+  _turn0() {
+    this.q0 = 0; S.kick = false;
+    this.turn(this.quantum);
+    if (S.kick) { this.kick0 = true; S.kick = false; }
   }
   // One turn of the second core: up to budget instructions, ending at its stop, halt, fault or park. Returns
   // {kind: 'limit' | 'halt' | 'halted' (asleep, skipped) | 'parked' | 'idle' (not started), pc}.
@@ -162,7 +175,9 @@ export class Cores {
     finally { this.stats.insns += S.insns - i0; this.select(0); }
   }
   _turn(c, budget) {
-    let visit = !c.resumable, resumed = c.resumable, used = 0;
+    // a turn that goes on with the last one's paused run() hands it the request core 0 raised for this core since then
+    // (its saved S.kick, which run() would clear): it looks after its next instruction, as in the one-instruction mode
+    let visit = !c.resumable, resumed = c.resumable, used = 0, kick = c.resumable && S.kick;
     c.resumable = false;
     const api = this._api(c);
     if (c.halted) {
@@ -181,9 +196,9 @@ export class Cores {
         if (visit && S.irqReq) execInterrupt();
         visit = false;
         const i0 = S.insns;
-        r = run(Math.max(0, budget - used), resumed);
+        r = run(Math.max(0, budget - used), resumed, kick);
         used += S.insns - i0;
-        resumed = false;
+        resumed = false; kick = false;
       } catch (e) {
         if (!(e instanceof Fault)) throw e;
         return this._fault(c, e);
@@ -254,13 +269,13 @@ export class Cores {
       woken: new Set(c.woken),
     });
     return {
-      q0: this.q0, interleave: this.interleave, stats: { ...this.stats }, problems: this.problems.slice(),
+      q0: this.q0, kick0: this.kick0, interleave: this.interleave, stats: { ...this.stats }, problems: this.problems.slice(),
       ctx: { 0: copyCtx(this.ctx[0]), [this.second]: copyCtx(this.ctx[this.second]) },
     };
   }
   restore(snap) {
     if (this.cur !== 0) throw new Error('cores.restore: must be on core 0');
-    this.q0 = snap.q0; this.interleave = snap.interleave;
+    this.q0 = snap.q0; this.kick0 = snap.kick0; this.interleave = snap.interleave;
     Object.assign(this.stats, snap.stats);
     this.problems.length = 0; this.problems.push(...snap.problems);
     for (const id of [0, this.second]) {

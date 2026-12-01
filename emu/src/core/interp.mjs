@@ -502,12 +502,14 @@ export function stepAny() {
 // Run from R[PC] until a breakpoint, a fault, the instruction limit (or the optional budget of instructions, a test
 // aid: RUN_LIMIT with insns below the limit) or a needed main-loop visit. resumed: this call goes on with a budgeted
 // continue paused by the previous call's budget return (no main-loop visit between: the TB start it knew still holds).
-export function run(budget = Infinity, resumed = false) {
+// kick: a set_irq(true) raised outside run() since the last look (a second core's turn, src/core/cores.mjs run0); it is
+// looked at after this call's first instruction as an instruction's own kick is (kickLook, the one-instruction TB).
+export function run(budget = Infinity, resumed = false, kick = false) {
   const limit = S.limit ? S.limit : Infinity, i0 = S.insns, bud = S.insns + budget, lim = Math.min(limit, bud);
   // forced one-instruction mode: every instruction is its own TB; analog 4: no near-limit zone
   const nearLimit = MUT === 4 ? Infinity : limit - NEAR_LIMIT, near = ONE ? -1 : nearLimit;
   const ver = chunkVer;
-  S.kick = false; S.exitReq = false;
+  S.kick = kick; S.exitReq = false;
   let tbPc = R[PC], tbAt = S.insns;                   // the last known TB start (refusal c)
   if (resumed) { tbPc = TB_PC; tbAt = TB_AT; } else { IO.n = -1; CST.k = 0; LOOKED_PC = R[PC]; LOOKED_N = S.insns; }
   try {

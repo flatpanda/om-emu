@@ -2302,7 +2302,7 @@ export class PlaySession extends N.NavSession {
       throw new ValueError(`${c.name}: not a switch (kind ${c.kind}); keys take {type: key}, dials {type: dial}, LV and the eye sensor {type: key}`);
     }
     const positions = c.kind === 'posswitch' ? c.positions.length : MODE_DIAL.positions.length, dial = c.kind === 'modedial' || c.kind === 'posswitch';
-    if (c.kind === 'modedial' && !(value >= 0 && value < positions)) throw new ValueError(`mode dial position ${value}: 0..${positions - 1}`);
+    if (c.kind === 'modedial' && !(Number.isInteger(value) && value >= 0 && value < positions)) throw new ValueError(`mode dial position ${show(value).slice(0, 40)}: 0..${positions - 1}`);
     if (c.kind === 'posswitch' && !(Number.isInteger(value) && value >= 0 && value < positions)) throw new ValueError(`${c.name} position ${show(value).slice(0, 40)}: 0..${positions - 1} (${c.labels.join(', ')})`);
     if (!dial && value !== 0 && value !== 1) throw new ValueError(`${c.name}: value ${show(value).slice(0, 40)} is not 0 or 1`);
     if (this.hdmi_port && c.uiin[3] === HDMI_SWITCH) throw new ValueError(`${c.name}: with --hdmi on the HDMI switch is the firmware's own (input hdmi)`);

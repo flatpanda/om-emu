@@ -1430,9 +1430,16 @@ MenuLab.KEEP_STDERR = true;
 
 // A seed value is accepted only for a store mode a row of this page reads through the getter (M.store_reads) and only
 // if it is a key of that row's decoded value list; anything else raises. seed: Map (or [[mode, value]]); returns a Map.
+// pageId null (a build whose menus are not ListMenu, inputs_for) has no page to read through: an empty seed passes,
+// any other raises.
 export function validate_seed(img, pageId, seed) {
-  const reads = M.store_reads(img, pageId);
   const out = new Map();
+  if (pageId === null) {
+    const given = [...seed];
+    if (given.length) throw new ValueError(`seed ${show(given[0][0])} = ${show(given[0][1])}: this build's menus are not ListMenu; no page reads a seed`);
+    return out;
+  }
+  const reads = M.store_reads(img, pageId);
   for (const [mode, value] of seed) {
     if (!Number.isSafeInteger(mode) || !Number.isSafeInteger(value)) throw new ValueError(`seed ${show(mode)} = ${show(value)}: not integers`);
     if (!reads.has(mode)) throw new ValueError(`seed ${mode}: not read through the getter by a row of page 0x${pageId.toString(16)} (readable: ${show([...reads.keys()].sort((a, b) => a - b))})`);

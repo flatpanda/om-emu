@@ -27,15 +27,16 @@ const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]
 
 export class Image {
   constructor(d) { this.d = d; }
-  off(a) {
+  // The image offset of the n bytes at a, all of which must lie in the image.
+  off(a, n = 1) {
     const o = a - RT;
-    if (!(o >= 0 && o < this.d.length)) throw new ValueError(`address ${h8(a)} outside the image`);
+    if (!(o >= 0 && o + n <= this.d.length)) throw new ValueError(`address ${h8(a)} outside the image`);
     return o;
   }
   u8(a) { return this.d[this.off(a)]; }
-  u16(a) { const o = this.off(a); return this.d[o] | this.d[o + 1] << 8; }
+  u16(a) { const o = this.off(a, 2); return this.d[o] | this.d[o + 1] << 8; }
   s16(a) { const v = this.u16(a); return v & 0x8000 ? v - 0x10000 : v; }
-  u32(a) { const o = this.off(a), d = this.d; return (d[o] | d[o + 1] << 8 | d[o + 2] << 16 | d[o + 3] << 24) >>> 0; }
+  u32(a) { const o = this.off(a, 4), d = this.d; return (d[o] | d[o + 1] << 8 | d[o + 2] << 16 | d[o + 3] << 24) >>> 0; }
   isptr(v) { return RT <= v && v < RT + this.d.length; }
   cstr(a) {
     const o = this.off(a), z = this.d.indexOf(0, o);
@@ -267,7 +268,7 @@ export function bytes_at(img, p, n) {
 // Panel number -> [panel id, panel descriptor] from the case code.
 export function panel_case(img, n) {
   const t = img.u32(PANEL_SWITCH + 4 * n);
-  const code = img.d.subarray(img.off(t), img.off(t) + 24);
+  const o = img.off(t, 24), code = img.d.subarray(o, o + 24);
   if (code[9] !== 0x2C || code[12] !== 0xFC || code[13] !== 0xDD) throw new ValueError(`panel ${n}: unexpected case code ${Array.from(code, (b) => b.toString(16).padStart(2, '0')).join('')}`);
   return [u16b(code, 10), u32b(code, 14)];
 }
@@ -278,7 +279,7 @@ export function widget(img, p) {
   const cls = img.u16(p), wid = img.u16(p + 2);
   const w = { desc: p, cls, id: wid, rects: rects(img, img.u32(p + 4)), h8: img.u32(p + 8), h12: img.u32(p + 12), h16: img.u16(p + 16) };
   if (cls === 0x8003 || cls === 0x8010) {
-    const o = img.off(p) + 24, st = img.d.subarray(o, o + 24);
+    const o = img.off(p, 48) + 24, st = img.d.subarray(o, o + 24);
     const s16b = (b, k) => { const v = u16b(b, k); return v & 0x8000 ? v - 0x10000 : v; };
     Object.assign(w, { text_id: img.u16(p + 20), font: img.u16(p + 48),
       style: { colour: u32b(st, 0), s4: u32b(st, 4), s8: u32b(st, 8), halign: st[12], valign: st[13],

@@ -190,7 +190,8 @@ export function control_of(inp) {
 }
 // The integer after the colon of a token (WAIT_UNTIL:ns, GET:id), by parse (src/util/parse.mjs), or ValueError.
 function tokenInt(tok, parse) {
-  const [name, text = ''] = tok.split(':');
+  const [name, text = '', ...rest] = tok.split(':');
+  if (rest.length) throw new ValueError(`${name}: ${show(tok.slice(name.length + 1))} is not an integer`);
   const v = parse(text);
   if (v === null) throw new ValueError(`${name}: ${show(text)} is not an integer`);
   return v;
@@ -389,6 +390,8 @@ export class Player {
     this.card_out_record = false;    // the first slot empty at the first session's start: session.json's card_out
     this.opened = false;             // a session was opened (the first one's start is the log's)
     this.patch_tasks = new Set();
+    this.scene_used = false;         // a scene input turned S-SCENE's live view on in any session (stays: S-SCENE in use)
+    this.scene_published = null;     // the session's S-SCENE state at its last published frame (scene_moved)
     this.audio = new AudioRing();    // the sessions' sound as published (publish_audio), for GET /api/audio
     if (env.flags) {                 // the node host: stop and signalled live in shared memory (host/labworker.mjs)
       const f = env.flags;
@@ -458,6 +461,7 @@ export class Player {
       this.a15_frames_closed += this.session.a15_frames;
       try { this.session.close(); } finally { this.session = null; }
     }
+    this.scene_published = null;                       // the next session's scene is its own
   }
   anchor() {
     this.w_a = this.wall();

@@ -109,6 +109,12 @@ export class Fifo {
 }
 
 // Memory backends -------------------------------------------------------------
+// The file offset of n bytes at a when they lie in one mapped region, else -1 (the caller then goes byte by byte).
+function spanOffset(map, a, n) {
+  const x = BigInt(a);
+  for (const [base, off, len] of map) if (x >= base && x + BigInt(n) <= base + BigInt(len)) return off + Number(x - base);
+  return -1;
+}
 class BufMem {               // flat buffer with an address->offset map (selftest)
   constructor(bytes) { this.b = Buffer.alloc(bytes); this.map = []; }
   region(addr, off, len) { this.map.push([BigInt(addr), off, len]); }
@@ -123,6 +129,16 @@ class BufMem {               // flat buffer with an address->offset map (selftes
   setU16(a, v) { this.b.writeUInt16LE(v & 0xffff, this._o(a)); }
   getU32(a) { return this.b.readUInt32LE(this._o(a)); }
   setU32(a, v) { this.b.writeUInt32LE(v >>> 0, this._o(a)); }
+  getBytes(a, n) {
+    const o = spanOffset(this.map, a, n);
+    if (o < 0) { const b = Buffer.alloc(n); for (let i = 0; i < n; i++) b[i] = this.getU8(a + i); return b; }
+    return Buffer.from(this.b.subarray(o, o + n));
+  }
+  setBytes(a, buf) {
+    const o = spanOffset(this.map, a, buf.length);
+    if (o < 0) { for (let i = 0; i < buf.length; i++) this.setU8(a + i, buf[i]); return; }
+    this.b.set(buf, o);
+  }
 }
 // memory-backend-file shared with QEMU; the address->file-offset map MUST match
 // the om-isc device's backend layout (hw/misc/om-isc.c: O_LOCK/O_SCC/O_CB/O_MEM).
@@ -154,6 +170,14 @@ class FileMem {
   setU16(a, v) { const b = Buffer.alloc(2); b.writeUInt16LE(v & 0xffff); this._wr(a, b); }
   getU32(a) { return this._rd(a, 4).readUInt32LE(0); }
   setU32(a, v) { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0); this._wr(a, b); }
+  getBytes(a, n) {
+    if (spanOffset(this.map, a, n) < 0) { const b = Buffer.alloc(n); for (let i = 0; i < n; i++) b[i] = this.getU8(a + i); return b; }
+    return this._rd(a, n);
+  }
+  setBytes(a, buf) {
+    if (spanOffset(this.map, a, buf.length) < 0) { for (let i = 0; i < buf.length; i++) this.setU8(a + i, buf[i]); return; }
+    this._wr(a, Buffer.from(buf));
+  }
 }
 
 // Per-node receive FIFO: the cb+8 array holds a u16 offset *relative to the
@@ -317,8 +341,8 @@ export class MnPeer {
   freeMem(h) { this.pool.free(h.block, h.nblocks ?? ((h.size + 0xfff) >> 12)); }
   // Read/write the bytes of a shared buffer (so the peer can fill a CGI reply or
   // read what the A53 wrote), by the handle's addr.
-  bufWrite(h, off, buf) { for (let i = 0; i < buf.length; i++) this.m.setU8(h.addr + off + i, buf[i]); }
-  bufRead(h, off, len) { const b = Buffer.alloc(len); for (let i = 0; i < len; i++) b[i] = this.m.getU8(h.addr + off + i); return b; }
+  bufWrite(h, off, buf) { this.m.setBytes(h.addr + off, buf); }
+  bufRead(h, off, len) { return this.m.getBytes(h.addr + off, len); }
 }
 
 // Socket op records (D, isc_socket: receive loop 0x10e48, dispatch 0x11068, one

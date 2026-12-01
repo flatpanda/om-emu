@@ -140,9 +140,12 @@ export class NativeKernel {
   entry(tid) { const p = this.tcb(tid); return p ? disasm_of(this.hle.sim.u32(p + TCB_CTSK + 8)) : null; }
   priority(tid) { return u16(this.hle.sim.read(this.tcb(tid) + TCB_CTSK + 12, 2), 0); }
   tasks() {
-    const out = new Map();
-    for (let tid = 1; tid <= this.task_count(); tid++) {
-      if (this.tcb(tid) && this.entry(tid)) out.set(tid, [this.entry(tid), tts(this.state(tid))]);
+    const out = new Map(), sim = this.hle.sim;
+    for (let tid = 1, n = this.task_count(); tid <= n; tid++) {
+      const p = this.tcb(tid);
+      if (!p) continue;
+      const entry = disasm_of(sim.u32(p + TCB_CTSK + 8));       // as entry(tid), state(tid), from the one TCB read
+      if (entry) out.set(tid, [entry, tts(u16(sim.read(p + TCB_STATE, 2), 0))]);
     }
     return out;
   }

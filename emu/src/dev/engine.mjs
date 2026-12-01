@@ -232,25 +232,35 @@ export class Engine {
     const keyMode = this.dget(D.KEY_MODE), skipKeys = keyMode === 1, refuse = keyMode !== 1 && keyMode !== 2;
     let hit = false;
     const row = new Uint8Array(width);
-    for (let y = 0; y < lines && !hit && !code; y++) {
-      this.bus.read(dst + y * stride, row);
-      for (let x = 0; x < width; x++) {
-        const idx = px[y * width + x], v = map[idx];
-        if ((idx === 0 || v === 0) && row[x] !== v) {
-          hit = true;
-          if (refuse) code = this.fail(E.BMP_TRANSPARENCY, dst + y * stride + x, row[x]);
-          break;
+    if (skipKeys) {
+      // keys skipped: each row is read once, checked and merged in one pass (a key keeps the destination's
+      // byte). The guard holds width <= stride, so rows never overlap and a row's write cannot reach the next
+      for (let y = 0; y < lines && !code; y++) {
+        this.bus.read(dst + y * stride, row);
+        for (let x = 0; x < width; x++) {
+          const idx = px[y * width + x], v = map[idx];
+          if (idx === 0 || v === 0) { if (row[x] !== v) hit = true; } else row[x] = v;
+        }
+        this.bus.write(dst + y * stride, row);
+      }
+      if (hit) this.dinc(D.KEY_HITS);
+    } else {
+      for (let y = 0; y < lines && !hit && !code; y++) {
+        this.bus.read(dst + y * stride, row);
+        for (let x = 0; x < width; x++) {
+          const idx = px[y * width + x], v = map[idx];
+          if ((idx === 0 || v === 0) && row[x] !== v) {
+            hit = true;
+            if (refuse) code = this.fail(E.BMP_TRANSPARENCY, dst + y * stride + x, row[x]);
+            break;
+          }
         }
       }
-    }
-    if (hit) this.dinc(D.KEY_HITS);
-    for (let y = 0; y < lines && !code; y++) {
-      if (skipKeys) this.bus.read(dst + y * stride, row);
-      for (let x = 0; x < width; x++) {
-        const idx = px[y * width + x], v = map[idx];
-        if (!(skipKeys && (idx === 0 || v === 0))) row[x] = v;
+      if (hit) this.dinc(D.KEY_HITS);
+      for (let y = 0; y < lines && !code; y++) {
+        for (let x = 0; x < width; x++) row[x] = map[px[y * width + x]];
+        this.bus.write(dst + y * stride, row);
       }
-      this.bus.write(dst + y * stride, row);
     }
     if (!code) this.wraps += wraps;                // the runs A-BMPWRAP drew (the player's stand-in list)
     return code;

@@ -68,6 +68,8 @@ export class Timer {
     this.d32 = new Uint32Array(buf, off, TIMER_DEBUG_SIZE / 4);
     this.dset(D.MAGIC, 0x524D4954); this.dset(D.VERSION, 2);
     this.dset(D.USMODE, 1);                                        // A-USLAB from the reset; 0 is H-USCOUNT
+    // a ring offset is the address - TIMER_BASE mod 2^32 (the ring's u32): a window write records 0xf111xxxx, outside
+    // the block's 0..0xfff, and TIMER_BASE + offset gives its address back, as error()'s message prints it
     addRegion({ base: TIMER_DEBUG_BASE, size: TIMER_DEBUG_SIZE, kind: K_ROMD, off, name: 'om1.lab-timer-debug',
       dev: { romdWrite: (a, v, w) => this.error('write (lab debug window)', a - TIMER_BASE, w, v, false) } });
     clock.add({ next: () => this.clockNext(), fire: (at) => this.clockFire(at), publish: () => this.publish() });

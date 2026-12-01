@@ -220,7 +220,11 @@ export function discover(img, { base, log = () => {}, seeds = [] } = {}) {
     // the end of phase 3 and is then taken only with two or more call sites (a lone call into the middle of nowhere
     // is more often a misdecoded caller than a function that follows data)
     if (kind === 'call' && state[o] === 0 && !prologue(img, o) && boundary(img, o) === null) { weakCalls.add(o); return; }
-    if (kind === 'ptr-data' && !prologue(img, o) && /^(bra|jmp16|jmp32|ijmp)$/.test(boundary(img, o) ?? '')) entry = false;
+    // after a jump (bra, jmp, jmp (An)) and without a prologue a data word's target is taken for a case label of a
+    // jump table not tied to its jmp (An): code, but not a function entry (direct call targets follow a jump in
+    // 0.4% of cases, a ret in 92%)
+    const caseLabel = kind === 'ptr-data' && !prologue(img, o) && /^(bra|jmp16|jmp32|ijmp)$/.test(boundary(img, o) ?? '');
+    if (caseLabel) entry = false;
     if (state[o] === 1) {
       if (entry && (!ptr || !fallsInto(o))) addEntry(o, kind); else labels.add(o);
       return;
@@ -230,11 +234,7 @@ export function discover(img, { base, log = () => {}, seeds = [] } = {}) {
       // a pointer target must look like a function start: a frame prologue or a function end before it
       const pro = prologue(img, o), bk = boundary(img, o), bnd = bk !== null;
       if (!(pro || bnd)) { reject(kind, 'no prologue, no function end before it'); return; }
-      // after a jump (bra, jmp, jmp (An)) and without a prologue a data word's target is taken for a case label of a
-      // jump table not tied to its jmp (An): code, but not a function entry (direct call targets follow a jump in
-      // 0.4% of cases, a ret in 92%)
-      if (kind === 'ptr-data' && !pro && (bk === 'bra' || bk === 'jmp16' || bk === 'jmp32' || bk === 'ijmp')) entry = false;
-      else quality.set(o, pro && bnd ? 'prologue+end' : pro ? 'prologue' : 'end');
+      if (!caseLabel) quality.set(o, pro && bnd ? 'prologue+end' : pro ? 'prologue' : 'end');
     }
     const t = trial(o, TOLERANT.has(kind));
     if (!t.ok) { reject(kind, t.reason); return; }

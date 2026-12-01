@@ -27,7 +27,8 @@
 //                  Creator writes 0x100, X; what the chip does with another level is ?)
 //   palette q      128 words at +0x800 + 0x800 q, the second bank +0x200 when bit 4 of OSD14 / OSD16 / OSD18 is set
 //                  (the writer 0x50023685 fills the other bank, the commit 0x50187eda flips the bit, D); a word is
-//                  tra << 24 | Cr << 16 | Cb << 8 | Y with tra 0..31 as on E143 (X)
+//                  tra << 24 | Cr << 16 | Cb << 8 | Y with tra 0..31 as on E143 (X); a word with
+//                  bits 31..29 set is not drawn and is counted (PAL_FIELD, as E143's)
 //   pixel index    the low 7 bits of the 8-bit pixel (I: the GUI fills with 255 and 127, entry 127 is transparent in
 //                  all three palettes, X)
 //   mix            OSD4 must hold 0x111111 (the value every open writes, X)
@@ -245,7 +246,7 @@ export function compose2(v, c) {
       v.dset(info, 0x100);
       [x0, y0, pw, ph, base, stride, BOARD.vsc.base + BOARD.vsc.stride * c + bankOff].forEach((x, i) => v.dset(info + 4 + 4 * i, x));
       const row = new Uint8Array(sw);
-      let unwritten = 0, firstUnwritten = 0, outside = 0, firstOutside = 0;
+      let unwritten = 0, firstUnwritten = 0, outside = 0, firstOutside = 0, field = 0, firstField = 0;
       for (let j = 0; j < ph; j++) {
         v.bus.read((base + Math.floor(j * sv / 4096) * stride) >>> 0, row, 0, sw);
         const d0 = (y0 + j) * vw + x0;
@@ -254,13 +255,16 @@ export function compose2(v, c) {
           if (P.mask !== null) idx &= P.mask;
           else if (idx >= P.entries) { if (!outside++) firstOutside = idx; continue; }
           if (!v.dbg[pf + idx]) { if (!unwritten++) firstUnwritten = idx; continue; }
-          const word = pal[first + idx], tr = ((word >>> 24) & 0x1F) << 16, dst = out[d0 + i];
+          const word = pal[first + idx];
+          if (word >>> 29) { if (!field++) firstField = word; continue; }  // bits above tra: refused as on E143
+          const tr = ((word >>> 24) & 0x1F) << 16, dst = out[d0 + i];
           out[d0 + i] = L[tr | (word & 0xFF) << 8 | (dst & 0xFF)] | L[tr | (word >>> 8 & 0xFF) << 8 | (dst >>> 8 & 0xFF)] << 8
             | L[tr | (word >>> 16 & 0xFF) << 8 | (dst >>> 16 & 0xFF)] << 16;
         }
       }
       if (unwritten) { cerror(E.PAL_UNWRITTEN, bankOff, unwritten, p, firstUnwritten, 0); palUnwritten = (palUnwritten + unwritten) >>> 0; }
       if (outside) cerror(E.PAL_FIELD, bankOff, outside, p, firstOutside, 0);
+      if (field) cerror(E.PAL_FIELD, bankOff, field, p, firstField, 0);
       hdr[HDR.DRAWN] |= 1 << p;
     }
   }

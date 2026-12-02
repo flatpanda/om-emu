@@ -466,6 +466,8 @@ const REQUEST_DELETE_SLOT = 1;
 // its dispatchEvent is the reactive's vtable slot 33 (0x50bea64b)
 const TRA_OUTPUT_DEVICE = 588, OUTPUT_HDMI = 8, IOD_INSTANCE = A(0x50BE92CA), IOD_EVENT_NEW = A(0x50BF2F4E);
 const IOD_EVENT_BYTES = 40, IOD_STATE_READY = 6, RX_DISPATCH_SLOT = 33;
+// the lab time S-OUTDEV's dispatch may run at its idle points (above the display's 1 s guard between two device changes)
+const OUTDEV_MS = 2000;
 // the property setter CapIod writes the output-device property through (0x50ab4f75 -> 0x503c4b2f, d0 id, d1 value)
 const OUTDEV_PROP_SET = A(0x503C4B2F);
 // S-OUTDEV's rule (docs/hle-gaps/4.9.md 4.9.2): it runs on a body where the three HLS addresses it calls are placed
@@ -1750,7 +1752,23 @@ export class CamApp {
     lab.sim.write(iod + RX_EVENT, pack('<I', ev));
     this.log.push(['outdev', `TRA ${TRA_OUTPUT_DEVICE}: event 224 {${device}, ${second}, ${third}} to CapIod ${h8(iod)}`]);
     this.outdev_prop = null;
-    try { lab.calls(disasm(dispatch), { a0: iod }, undefined, undefined, 500000000); } finally { lab.sim.write(iod + RX_EVENT, pack('<I', old)); }
+    // the firmware's tasks keep their clock while the dispatch runs on the lab task: at an idle point with every task
+    // waiting and one of them in a timed wait, lab time runs to the next event (as S-SHUTDOWN's call does, power.mjs),
+    // up to OUTDEV_MS. E146's and E147's OXF thread (task 167 on E146) yields one tick (dly_tsk(0), 0x503e64d0) before a
+    // deferred event its loop finds pending, which it does under --irq any; without a tick the idle found every task
+    // blocked
+    const lt = lab.lt, idlePrev = lt.on_idle, deadline = lab.lab_time() + OUTDEV_MS * 1e6;
+    lt.on_idle = (x) => {
+      const p = idlePrev ? idlePrev(x) : false;
+      if (p !== false || !lab.nk.timed_waiters().some((t) => t !== lt.tid)) return p;
+      if (lab.lab_time() >= deadline) throw new FirmwareError(`S-OUTDEV: CapIod's dispatch had not returned after ${OUTDEV_MS} ms of lab time; tasks ${JSON.stringify([...lab.task_states()])}`);
+      lab.run_to_event(deadline);
+      return 'again';
+    };
+    try { lab.calls(disasm(dispatch), { a0: iod }, undefined, undefined, 500000000); } finally {
+      lab.sim.write(iod + RX_EVENT, pack('<I', old));
+      lt.on_idle = idlePrev;
+    }
     this.outdev_done.push([device, second, lab.sim.u32(iod + RX_STATE)]);
     // S-PROP follows the output-device property CapIod wrote (X: 16 for HDMI, 0x50bea474), so that the application's
     // reads of it at S-PROP's sites see the device the firmware opened, not the lab's last open

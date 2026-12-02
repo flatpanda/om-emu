@@ -486,6 +486,7 @@ export class DisplayLab extends OsdLab {
     this.props = new Map(opts.props ? Object.entries(opts.props).map(([k, v]) => [+k, v]) : [[this.prop_device, 1]]);
     this.prop_reads = new Map();
     this.i2c = []; this.change_msgs = []; this.depth = 0;
+    this.run_task = null;                // the TCB of the task a display run (task_message) is on; null: none or no lab task
     this.steps = [];
     this.notes = [];
     this.time_log = [];
@@ -740,6 +741,8 @@ export class DisplayLab extends OsdLab {
         hle.finish(r, { d0: 0 });
       }, `OlyEvWt(${label})`);
     }
+    const outerTask = this.run_task;
+    this.run_task = runner;
     this.depth += 1;
     try {
       // a fourth nested run raises IndexError (TASK_STACKS has three levels); undefined here would fall back to
@@ -751,6 +754,7 @@ export class DisplayLab extends OsdLab {
       if (!(e instanceof TaskDone)) throw e;
     } finally {
       this.depth -= 1;
+      this.run_task = outerTask;
       if (saved === undefined) this.hooks.delete(key); else this.hooks.set(key, saved);
       if (wait !== null) { if (evSaved === undefined) this.hooks.delete(evKey); else this.hooks.set(evKey, evSaved); }
     }

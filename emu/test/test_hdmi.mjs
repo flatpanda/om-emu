@@ -130,6 +130,11 @@ export async function hdmiSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  // a session that throws is one failed check, not the end of bin/test.mjs's run (as test_camapp.mjs's sessions)
+  try { await sessionBody(ok, bad); } catch (e) { ok(false, `${(await import('../src/fw/model.mjs')).MODEL}: session: ${e.message.slice(0, 600)}`); }
+  return { checks, bad };
+}
+async function sessionBody(ok, bad) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -228,7 +233,6 @@ export async function hdmiSession() {
   // the application still asks for the HDMI output (S-OUTDEV), and CapIod opens nothing (X)
   if (opens) ok(s.camapp.outdev_done.length === 1 && lab.sim.u32(OPENED_WORD) === 1, `${MODEL}: after a failed EDID read CapIod opens nothing: ${JSON.stringify(s.camapp.outdev_done)}, opened 0x${lab.sim.u32(OPENED_WORD).toString(16)}`);
   pl.close_session();
-  return { checks, bad };
 }
 
 // Control camapp 3 (E143; docs/hle-gaps/4.9.md 4.9.3): setOutputType's branch for the device state 12, "HDMI&ANOTHER
@@ -245,11 +249,16 @@ export async function hdmiCamapp3Session() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  // a session that throws is one failed check, not the end of bin/test.mjs's run (as test_camapp.mjs's sessions)
+  try { await camapp3Body(ok, bad); } catch (e) { ok(false, `session: ${e.message.slice(0, 600)}`); }
+  return { checks, bad };
+}
+async function camapp3Body(ok, bad) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL } = await import('../src/fw/model.mjs');
-  if (MODEL !== 'E143') return { checks, bad: [`control camapp 3's HDMI output is E143's here, not ${MODEL}'s`] };
+  if (MODEL !== 'E143') { bad.push(`control camapp 3's HDMI output is E143's here, not ${MODEL}'s`); return; }
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, hdmi: 'on' }, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;
@@ -328,7 +337,6 @@ export async function hdmiCamapp3Session() {
       `control, S-PROP not following: no HDMI layout (${hdmi2}, other branch ${other2}), channel 0 without planes: ${c2.status} ${JSON.stringify(c2.header)}`);
   }
   cl.close_session();
-  return { checks, bad };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

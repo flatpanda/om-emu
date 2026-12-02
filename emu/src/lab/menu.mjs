@@ -364,6 +364,15 @@ export class MenuLab extends T.TextDisplayLab {
   // ---- RTOS routing on K-native
   // (with K-DISPTASK, src/lab/disptask.mjs, the DISPLAY task's own running is one too)
   in_display_run() { return (this.depth ?? 0) > 0 || this.display_runs > 0 || !!this.display_task?.running(); }
+  // S-LABSLEEP's display-run case (OlyTaSS on the lab clock) holds for the run's own task only: a native task that
+  // preempts it (an interrupt's dispatch inside the run, which --irq any allows anywhere) sleeps natively. On the lab
+  // clock such a task never blocks: E143's PER_SLOPE (task 78, OlyTaSS(20) in a loop), dispatched inside the HDMI
+  // open's run, looped 40,000 times while the interrupts' handlers filled the handler-proc queue (0x50053505, 32
+  // entries); its full path (0x50053600) returns with ssc lock 0x15 still taken, and the next post spun on it (fault 7)
+  sleeps_on_lab_clock() {
+    if (this.lab_task_call() || this.display_runs > 0 || this.display_task?.running()) return true;
+    return (this.depth ?? 0) > 0 && (this.run_task == null || this.lt.current() === this.run_task);
+  }
   // S-LABSLEEP: the lab task runs a harness call of its own (not a settle, where it waits for the firmware's tasks):
   // a sleep there (OlyTaSS) is the lab clock's, as in a display run. Natively the lab task would wait for kernel ticks
   // that no lab time brings inside the call, and the idle would find every task blocked (E145's HighLevel create
@@ -447,7 +456,7 @@ export class MenuLab extends T.TextDisplayLab {
       }, name + '(scoped)');
       else if (EV_WRAPPERS.has(name)) this.wrap(address, (stub) => scoped(name, stub, (r) => vsync.has(r.d0 & 0xFFFF)), name + '(scoped)');
       else if (name === 'OlyQeWr') this.wrap(address, (stub) => scoped(name, stub, (r) => (r.d0 & 0xFFFF) === change), name + '(scoped)');
-      else if (name === 'OlyTaSS') this.wrap(address, (stub) => scoped(name, stub, () => this.in_display_run() || this.lab_task_call()), name + '(scoped)');
+      else if (name === 'OlyTaSS') this.wrap(address, (stub) => scoped(name, stub, () => this.sleeps_on_lab_clock()), name + '(scoped)');
       else this.observe(address, (lab, r) => lab._native_call(name, r), name + '(native)', true);
     }
     // S-TPINTWAIT (the touch driver of the E118 and E144 families, src/fw/facts.mjs touchIntWait): the touch panel

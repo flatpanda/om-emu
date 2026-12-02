@@ -53,6 +53,7 @@ import { patchAudit } from './patchaudit.mjs';
 import { recordNvram, replayNvram, nvramRecord } from './nvramdoc.mjs';
 import { CPU2_STAND_INS } from './cpu2.mjs';
 import { CPU3_STAND_INS } from './cpu3.mjs';
+import { CPU1_STAND_INS } from './cpu1.mjs';
 import { PLAY_NATIVE, PLAY_NATIVE_STAND_INS } from './playmod.mjs';
 import { sceneKey } from './scene.mjs';
 import { cpuFaultMode, cpuFaultsDoc } from '../core/cpufaults.mjs';
@@ -434,6 +435,7 @@ export class Player {
       ...((a.cpu3 ?? 'stand-in') !== 'stand-in' ? { cpu3: a.cpu3 } : {}),   // CPU 3 natively (cpu3.mjs); absent by default
       ...((a.irq ?? 'tb') !== 'tb' ? { irq: a.irq } : {}),   // interrupt acceptance at any boundary (play.mjs PlaySession); absent by default
       ...((a.cpu3 ?? 'auto') !== 'auto' ? { cpu3: a.cpu3 } : {}),   // CPU 3 natively (cpu3.mjs); absent when auto (native on E143 with CPU 2)
+      ...((a.cpu1 ?? 'stand-in') !== 'stand-in' ? { cpu1: a.cpu1 } : {}),   // CPU 1 natively (cpu1.mjs); absent by default
       ...((a.creative_dial ?? null) !== null ? { creative_dial: a.creative_dial } : {}),   // the creative dial's start position
       ...((a.held ?? []).length ? { held: a.held } : {}),   // keys held down at power-on (play.mjs PlaySession: opts.held)
       ...(this.off_positions !== null ? { carried: this.off_positions } : {}),   // a power-on after the lever's off (power)
@@ -534,6 +536,7 @@ export class Player {
     const used = [this.session?.uiin_init ? 'H-UIININIT' : 'H-UIINRING', 'H-UIIN', 'S-KEYBITS', 'H-G4SET', 'H-DIALSTEP', 'H-JSINJECT', 'SWITCH', 'H-POWER', 'S-HEAP',
       'S-TAKEOVER', 'H-CONNECT', 'H-EYESTATE', 'H-IPIINIT', 'A-IPI', ...(this.session?.cpu2 ? CPU2_STAND_INS : ['S-CPU2']),
       ...(this.session?.cpu3 ? CPU3_STAND_INS.filter((x) => x !== 'S-DISPQ3' || !this.session.lab?.display_task) : [])];
+      ...(this.session?.cpu3 ? CPU3_STAND_INS : []), ...(this.session?.cpu1 ? CPU1_STAND_INS : [])];
     if (a.x_mutant !== 'no-aeinit') used.push('H-AEINIT');
     if ((a.a15 ?? 'auto') !== 'off') used.push('A15');
     if (this.session?.lab) used.push(this.session.lab.sim?.m?.acceptAny ? 'H-IRQSTUB' : 'H-IRQGATE');   // --irq any (the default; machine.mjs acceptAny) or tb

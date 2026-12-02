@@ -471,6 +471,15 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   c3.bad.forEach((x) => console.log('  ', x));
   bad += c3.bad.length;
 }
+// CPU 1 natively (--cpu1 native, off by default): its boot to the idle loop beside CPU 2, segment 8's constructors and
+// the boot stages' CPU 1 starts on it, the frames as the default session's (docs/hle-gaps/4.6.md 4.6.16)
+{
+  const { cpu1Session } = await import('../test/test_cpu1.mjs');
+  const c1 = await cpu1Session();
+  console.log(`CPU 1 natively (--cpu1 native) in play, its boot-stage tasks waiting: ${c1.checks - c1.bad.length}/${c1.checks}`);
+  c1.bad.forEach((x) => console.log('  ', x));
+  bad += c1.bad.length;
+}
 // the firmware's start tasks (bin/ustart.mjs, docs/hle-gaps/4.6.md 4.6.3): the start conditions' call sites in the image,
 // and the start probe's record of each start task run natively in a bare lab of its own (no session runs it)
 {
@@ -1607,12 +1616,14 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   const { mtimeUnits } = await import('../test/test_mtime.mjs');
   const { cores3Units } = await import('../test/test_cpu3.mjs');
   const { disptaskUnits } = await import('../test/test_disptask.mjs');
+  const { cores1Units } = await import('../test/test_cpu1.mjs');
   for (const [label, r] of [
     ['session call token units (host/session.mjs)', callTokenUnits()],
     ['S-CAMFE control plane units', camFeUnits()],
     ['second core units on a blank image (src/core/cores.mjs)', await coresUnits()],
     ['the machine\'s third core: core numbers, a turn each, bank 3\'s request, snapshot (src/core/cores.mjs, src/dev/intc.mjs)', await cores3Units()],
     ['machine-owned time: the device event scheduler, the timer units on it, the cores on it (src/dev/sched.mjs)', await mtimeUnits()],
+    ['the machine\'s core 1: core numbers, a turn each, bank 1\'s request (src/core/cores.mjs, src/dev/intc.mjs)', await cores1Units()],
     ['machine-owned time: the device event scheduler, the timer units on it (src/dev/sched.mjs)', await mtimeUnits()],
     ['K-DISPTASK\'s option (src/lab/disptask.mjs)', await disptaskUnits()],
     ['S-RELSEQ / S-SEQSTANDBY units (HALF_AF)', await fnLeverUnits()],

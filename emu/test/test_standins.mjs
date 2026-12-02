@@ -2,7 +2,7 @@
 // can report in use (src/lab/player.mjs stand_ins_in_use):
 //   standinsUnits    (firmware-free, over the tables) every label stand_ins_in_use() can return has a row with a text:
 //                    the label literals of its source, and the labels it takes from elsewhere, each from its own
-//                    table (CPU 2's, CPU 3's and the native play module's lists, the sub-CPU's two, PER_SIO's devices', the
+//                    table (CPU 1's, CPU 2's, CPU 3's and the native play module's lists, the sub-CPU's two, PER_SIO's devices', the
 //                    recorder's by its two forms, and every MODELS body's own return_stubs and call_skips). The
 //                    function's sources are pinned: a label pushed in a form this test does not read (a new list, a
 //                    computed name) fails it until the test enumerates that source. Controls: the check reports a
@@ -33,6 +33,7 @@ export async function standinsUnits() {
   const { CAMAPP_STAND_INS } = await import('../src/lab/camapp.mjs');
   const { CPU2_STAND_INS } = await import('../src/lab/cpu2.mjs');
   const { CPU3_STAND_INS } = await import('../src/lab/cpu3.mjs');
+  const { CPU1_STAND_INS } = await import('../src/lab/cpu1.mjs');
   const { PLAY_NATIVE_STAND_INS } = await import('../src/lab/playmod.mjs');
   const { SCPUDEV_LABELS } = await import('../src/lab/scpudev.mjs');
   const { SCPUM4_LABELS } = await import('../src/lab/scpum4.mjs');
@@ -52,13 +53,13 @@ export async function standinsUnits() {
   const without = code.replace(/'[^'\n]*'/g, "''");
   const spreads = [...without.matchAll(/\.\.\.\(?([A-Za-z_][\w.?]*(?:\([^)]*\))?)/g)].map((m) => m[1]).filter((x) => !x.startsWith('this.camapp_') && !/^(?:mdet|stb|vsc|imgpro|ems1|media)\b/.test(x) && x !== 'a.touch');
   const other = [...new Set([...spreads.filter((x) => /STAND_INS|labels|recStandIns/.test(x)), ...[...without.matchAll(/used\.push\(([a-z]\w*)\)/g)].map((m) => `push(${m[1]})`),
-    ...[...without.matchAll(/\b(CPU2_STAND_INS|CPU3_STAND_INS|PLAY_NATIVE_STAND_INS|recStandIns)\b/g)].map((m) => m[1])])].sort();
-  const KNOWN = ['CPU2_STAND_INS', 'CPU3_STAND_INS', 'PLAY_NATIVE_STAND_INS', 'push(name)', 'recStandIns', 'this.session.lab.scpu_dev.labels', 'this.session.sio.labels'];
+    ...[...without.matchAll(/\b(CPU1_STAND_INS|CPU2_STAND_INS|CPU3_STAND_INS|PLAY_NATIVE_STAND_INS|recStandIns)\b/g)].map((m) => m[1])])].sort();
+  const KNOWN = ['CPU1_STAND_INS', 'CPU2_STAND_INS', 'CPU3_STAND_INS', 'PLAY_NATIVE_STAND_INS', 'push(name)', 'recStandIns', 'this.session.lab.scpu_dev.labels', 'this.session.sio.labels'];
   ok(JSON.stringify(other) === JSON.stringify(KNOWN), `stand_ins_in_use takes labels from the sources this test reads: ${JSON.stringify(other)}, read ${JSON.stringify(KNOWN)}`);
   ok((without.match(/MODEL_INFO\.(return_stubs|call_skips)/g) ?? []).join() === 'MODEL_INFO.return_stubs,MODEL_INFO.call_skips', 'the two loops over the model\'s own stand-ins');
   // those sources, each from its own table
   const rec = (image, precon, imgpro) => recStandIns({ image, precon_by_rec: () => precon, imgpro_by_rec: () => imgpro });
-  const elsewhere = { 'CPU 2': CPU2_STAND_INS, 'CPU 3': CPU3_STAND_INS, 'the play module': PLAY_NATIVE_STAND_INS, 'the sub-CPU\'s model': SCPUDEV_LABELS, 'the SCPU\'s firmware': SCPUM4_LABELS, 'PER_SIO\'s devices': sioDeviceLabels(),
+  const elsewhere = { 'CPU 1': CPU1_STAND_INS, 'CPU 2': CPU2_STAND_INS, 'CPU 3': CPU3_STAND_INS, 'the play module': PLAY_NATIVE_STAND_INS, 'the sub-CPU\'s model': SCPUDEV_LABELS, 'the SCPU\'s firmware': SCPUM4_LABELS, 'PER_SIO\'s devices': sioDeviceLabels(),
     'the recorder': [...rec(true, true, true), ...rec(true, false, false), ...rec(false, false, false)] };
   for (const [what, list] of Object.entries(elsewhere)) {
     ok(list.length > 0 && list.every((x) => LABEL.test(x)), `${what}: ${list.join(' ')}`);

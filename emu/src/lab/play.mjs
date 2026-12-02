@@ -48,6 +48,7 @@ import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
 import { Cpu2, CPU2_QUANTUM, initQueueFlagTables } from './cpu2.mjs';
 import { Cpu3 } from './cpu3.mjs';
+import { Cpu1 } from './cpu1.mjs';
 import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
 import { DisplayTask, displayTaskOption } from './disptask.mjs';
@@ -1322,8 +1323,17 @@ export class PlaySession extends N.NavSession {
     if (cpu3 === 'native' && !ON_LAB_MODEL) throw new ValueError(`--cpu3 native: ${MODEL}'s CPU 3 addresses are not read (E143 only, src/lab/cpu3.mjs)`);
     if (cpu3 === 'native' && !cpu2Native) throw new ValueError('--cpu3 native: needs CPU 2 native (--cpu2 auto or native, not under --strict cache)');
     const cpu3Native = cpu3 === 'native' || (cpu3 === 'auto' && ON_LAB_MODEL && cpu2Native);
+    const cpu3Native = cpu3 === 'native';
+    // CPU 1 natively (--cpu1 stand-in|native, E143 only, off by default; src/lab/cpu1.mjs, docs/hle-gaps/4.6.md
+    // 4.6.16): a further core beside CPU 2's (and CPU 3's), which it needs native
+    const cpu1 = opts.cpu1 ?? 'stand-in';
+    if (!['stand-in', 'native'].includes(cpu1)) throw new ValueError(`cpu1 ${show(cpu1)}: stand-in or native`);
+    if (cpu1 === 'native' && !ON_LAB_MODEL) throw new ValueError(`--cpu1 native: ${MODEL}'s CPU 1 addresses are not read (E143 only, src/lab/cpu1.mjs)`);
+    if (cpu1 === 'native' && !cpu2Native) throw new ValueError('--cpu1 native: needs CPU 2 native (--cpu2 auto or native, not under --strict cache)');
+    const cpu1Native = cpu1 === 'native';
     if (cpu2Native) {
-      env = { ...env, machine: { ...(env.machine ?? {}), cores: { second: 2, ...(cpu3Native ? { more: [3] } : {}), quantum: CPU2_QUANTUM } } };
+      const more = [...(cpu3Native ? [3] : []), ...(cpu1Native ? [1] : [])];
+      env = { ...env, machine: { ...(env.machine ?? {}), cores: { second: 2, ...(more.length ? { more } : {}), quantum: CPU2_QUANTUM } } };
     }
     // interrupt acceptance (--irq any|tb): any, the default since 2026-12-02, the machine's acceptAny: a look at every
     // instruction boundary and the gate open anywhere PSW IE and IM allow (phase 3, emu/ARCHITECTURE.md F03, ISA spec
@@ -1429,6 +1439,8 @@ export class PlaySession extends N.NavSession {
     this.cpu2 = null;              // --cpu2 native (cpu2.mjs): CPU 2 on the machine's second core, from the bring-up on
     this.cpu3_native = cpu3Native;
     this.cpu3 = null;              // --cpu3 native (cpu3.mjs): CPU 3 on a third core, from the bring-up on
+    this.cpu1_native = cpu1Native;
+    this.cpu1 = null;              // --cpu1 native (cpu1.mjs): CPU 1 on a further core, from the bring-up on
     // the session's sound for the host (audio.mjs): only where the host plays it (env.onAudio, the players' pages)
     this.audio = typeof env.onAudio === 'function' ? new AudioOut() : null;
     this.acc = null;               // the accelerometer (acc.mjs) on a body that gives it (models.mjs acc)
@@ -1518,6 +1530,12 @@ export class PlaySession extends N.NavSession {
       const log = this.cpu3.take_log();
       if (log.length) rec.cpu3 = log;
     }
+    if (this.cpu1 !== null) {
+      const p = this.cpu1.problem();
+      if (p) throw new PlayError(`after step ${token}: ${p}`);
+      const log = this.cpu1.take_log();
+      if (log.length) rec.cpu1 = log;
+    }
     return rec;
   }
   check_xcpu(w) {
@@ -1603,6 +1621,7 @@ export class PlaySession extends N.NavSession {
     this.ipi_bring_up();
     if (this.cpu2_native) this.cpu2_bring_up();          // --cpu2 native: core 2 from its entry to its idle loop
     if (this.cpu3_native) this.cpu3_bring_up();          // --cpu3 native: core 3 the same, after core 2
+    if (this.cpu1_native) this.cpu1_bring_up();          // --cpu1 native: core 1 the same, after cores 2 and 3
     if (o.mutant !== 'no-aeinit') this.aeinit_bring_up();   // without it the interpolation's div fault comes back
     if (MODEL_INFO.acc) this.acc_bring_up();
     if (MODEL_INFO.ui_out) this.ui_out_bring_up();         // before the file layer (E134) and the application (E143)
@@ -1980,6 +1999,13 @@ export class PlaySession extends N.NavSession {
     this.cpu3 = new Cpu3(this);
     this.cpu3.boot();
     this.lab.xcpu_served.add(3);                     // S-CPU2 leaves bank 3 to core 3
+  }
+  // --cpu1 native (cpu1.mjs): core 1 from its entry to its idle loop, then beside the other cores; the CPU 1 tasks of
+  // its boot stages' starts it can run (H-CPU1TASKS)
+  cpu1_bring_up() {
+    this.cpu1 = new Cpu1(this);
+    this.cpu1.boot();
+    this.lab.xcpu_served.add(1);                     // S-CPU2 leaves bank 1 to core 1
   }
   ipi_bring_up() {
     const lab = this.lab;

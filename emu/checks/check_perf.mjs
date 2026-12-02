@@ -753,8 +753,11 @@ function p10aPin() {
 // until the store's module init ran before the DB init (H-STOREINIT, src/lab/menu.mjs): 3.5 M fewer (X), as the DB
 // init's reset then reaches the mode store's objects through their pointer words, not by a registry lookup per access (I);
 // 124_043_591 until the settings init chain ran whole in place of H-STOREINIT's store init alone (src/lab/menu.mjs
-// settings_chain, docs/hle-gaps/4.6.md 4.6.9): 18,016 more (X: OM_EMU_SETTINGS_CHAIN=0 gives that count)
-const FIXED_INSNS = 124_061_607;
+// settings_chain, docs/hle-gaps/4.6.md 4.6.9): 18,016 more (X: OM_EMU_SETTINGS_CHAIN=0 gives that count);
+// 124_061_607 until interrupts were accepted at any instruction boundary by default (src/machine.mjs acceptAny,
+// 2026-12-02): 5,690 fewer, register digest 5603caba973cab31 (X: OM_MACHINE=acceptAny=0 gives that count and the
+// earlier digest 4b4fc460d0ef2f10)
+const FIXED_INSNS = 124_055_917;
 const CHECK_MENU = path.join(path.dirname(new URL(import.meta.url).pathname), 'check_menu.mjs');
 // check_menu --quick in a child with OM_STATS and OM_COMPOSITES, these machine options added to the run's:
 // [exit code, stdout without timings, stats, {session label: sha256 of its composite words}].

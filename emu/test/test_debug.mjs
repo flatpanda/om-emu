@@ -98,9 +98,11 @@ function watchUnitsBody() {
   d2.abort();
   // a log entry must not cause an interrupt look: gate mode 1 at a pc that is not a breakpoint, a request pending
   // that only the gate refuses, and a loop whose store (log-watched) comes right before the gate pc: the arrival is
-  // mid-TB, which is not a look point, so the request stays pending (3,000 instructions); an extra look would accept
+  // mid-TB, which is not a look point, so the request stays pending (3,000 instructions); an extra look would accept.
+  // Look points are the TB-layout model's (acceptAny 0, --irq tb): under the acceptAny default every boundary looks,
+  // so the gate pc arrival accepts at once (IVAR 0 here: fault 1 after one instruction) with or without the log watch
   const gated = (log) => {
-    const g = Debugger.create({ rom: rom(), createHash }, { insnLimit: 0 });
+    const g = Debugger.create({ rom: rom(), createHash, machine: { acceptAny: false } }, { insnLimit: 0 });
     g.write(0xa3000000, Uint8Array.from([0x60, 0xcb, 0xca, 0xfe]));          // mov d0,(a0); nop (the gate pc); bra back
     g.reset({ pc: 0xa3000000 });
     g.cpuStore(0x99200000 + 4 * 100, 1 << 3);                               // IRQ 100 at level 3

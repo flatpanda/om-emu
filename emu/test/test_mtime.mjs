@@ -18,7 +18,7 @@
 //                 the queue and the instruction count back, and a RUN_TO_EVENT whose limit the instructions passed
 //                 moves nothing (H-RUNTOPAST) where without the option it is refused
 //   coresTimeUnits  the cores option with machine time (A-CORETIME, A-COREWAKE; below)
-//   mtimeSession  (E143's firmware) the open, S1 / S2, the menu and playback with --time machine, also with --irq any
+//   mtimeSession  (E143's firmware) the open, S1 / S2, the menu and playback with --time machine, also with --irq tb
 //                 (below)
 //   node emu/test/test_mtime.mjs [--session]
 import { fileURLToPath } from 'node:url';
@@ -294,9 +294,11 @@ export async function coresTimeUnits() {
 
 // E143's targeted sessions with --time machine, through bin/session.mjs in a child (the model is fixed per process):
 // the open (the shooting screen), S1 and S2 (a picture on the card), the menu and back, playback and back; with CPU 2
-// native (E143's default) and with --irq any too. Each step's GUI state and published frame equal the default's (the
-// control without the option, which reports no time and none of the labels); the summary's time counts CPU 2's
-// instructions (A-CORETIME), the wake events fired (A-COREWAKE) and the scheduler's events (the timer's expiries)
+// and CPU 3 native (E143's defaults, CPU 3 since f8b7860a), under --irq any (the default since c0a1cd20, H-IRQSTUB)
+// and pinned to --irq tb (H-IRQGATE). Each step's GUI state and published frame equal the default's (the control
+// without the option, which reports no time and none of the labels); the summary's time counts every native core's
+// instructions (A-CORETIME; per covers cores 0, 2 and 3), the wake events fired (A-COREWAKE) and the scheduler's
+// events (the timer's expiries)
 const TOKENS = ['wait:1500', 's1', 's2', 'wait:1000', 'expect:card:DCIM/100OMSYS/P*.JPG', 'menu', 'wait:500', 'expect:gui=SS_MENU/ID_ST_MENU',
   'menu', 'wait:500', 'play', 'wait:1000', 'expect:gui=SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE', 'play', 'wait:500', 'expect:gui=SS_COMMON/ID_ST_CA_REQ_DISP'];
 export function mtimeSession() {
@@ -306,19 +308,20 @@ export function mtimeSession() {
     const docs = r.stdout.trim().split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
     return { status: r.status, steps: docs.filter((d) => !d.summary), summary: docs.find((d) => d.summary) ?? null, err: r.stderr };
   };
-  const off = run([]), on = run(['--time', 'machine']), any = run(['--time', 'machine', '--irq', 'any']);
+  const off = run([]), any = run(['--time', 'machine']), tb = run(['--time', 'machine', '--irq', 'tb']);
   const view = (x) => JSON.stringify(x.steps.map((s) => [s.token, s.ok, s.gui, s.frame]));
   ok(off.status === 0 && off.steps.length === TOKENS.length + 1 && off.steps[0].gui === 'SS_COMMON/ID_ST_CA_REQ_DISP',
     `control: status ${off.status}, ${view(off)} ${off.status ? off.err.slice(-400) : ''}`);
   ok(off.summary && !('time' in off.summary) && !off.summary.stand_ins.includes('A-INSNTIME') && !off.summary.stand_ins.includes('A-CORETIME'), `control: time ${JSON.stringify(off.summary?.time)}`);
-  for (const [name, x] of [['--time machine', on], ['--time machine --irq any', any]]) {
+  for (const [name, x] of [['--time machine', any], ['--time machine --irq tb', tb]]) {
     ok(x.status === 0 && view(x) === view(off), `${name}: the steps' GUI states and frames equal the control's: status ${x.status}, ${view(x)} ${x.status ? x.err.slice(-400) : ''}`);
     const tm = x.summary?.time;
     ok(tm && tm.nsPerInsn === 2 && tm.cores === 'all' && tm.retired > 1e8 && tm.ns === 2 * tm.retired && tm.events > 10000 && tm.t === x.steps[x.steps.length - 1].lab_ns
-      && tm.per[2] > 1e6 && tm.per[0] + tm.per[2] === tm.retired && tm.wakes > 0, `${name}: the summary's time ${JSON.stringify(tm)}`);
+      && tm.per[2] > 1e6 && tm.per[3] > 1e6 && Object.values(tm.per).reduce((a, n) => a + n, 0) === tm.retired && tm.wakes > 0, `${name}: the summary's time ${JSON.stringify(tm)}`);
     ok(['A-INSNTIME', 'A-TIMESLICE', 'H-RUNTOPAST', 'A-CORETIME', 'A-COREWAKE'].every((l) => x.summary?.stand_ins.includes(l)), `${name}: its labels in stand_ins`);
   }
-  ok(any.summary?.stand_ins.includes('H-IRQSTUB') && !on.summary?.stand_ins.includes('H-IRQSTUB'), '--irq any: H-IRQSTUB');
+  ok(any.summary?.stand_ins.includes('H-IRQSTUB') && !any.summary.stand_ins.includes('H-IRQGATE')
+    && tb.summary?.stand_ins.includes('H-IRQGATE') && !tb.summary.stand_ins.includes('H-IRQSTUB'), 'the default: H-IRQSTUB; --irq tb: H-IRQGATE');
   return { checks: t.checks, bad: t.bad };
 }
 

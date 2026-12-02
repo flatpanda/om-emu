@@ -432,8 +432,6 @@ export class Player {
       ...((a.take ?? 'stand-in') !== 'stand-in' ? { take: a.take } : {}),   // the TAKE probe (take.mjs); absent by default
       ...((a.cpu2 ?? 'auto') !== 'auto' ? { cpu2: a.cpu2 } : {}),   // CPU 2 natively (cpu2.mjs); absent when auto (native on E143)
       ...((a.irq ?? 'any') !== 'any' ? { irq: a.irq } : {}),   // tb: the TB-layout look model (play.mjs PlaySession); absent by default (any)
-      ...((a.cpu3 ?? 'stand-in') !== 'stand-in' ? { cpu3: a.cpu3 } : {}),   // CPU 3 natively (cpu3.mjs); absent by default
-      ...((a.irq ?? 'tb') !== 'tb' ? { irq: a.irq } : {}),   // interrupt acceptance at any boundary (play.mjs PlaySession); absent by default
       ...((a.cpu3 ?? 'auto') !== 'auto' ? { cpu3: a.cpu3 } : {}),   // CPU 3 natively (cpu3.mjs); absent when auto (native on E143 with CPU 2)
       ...((a.cpu1 ?? 'stand-in') !== 'stand-in' ? { cpu1: a.cpu1 } : {}),   // CPU 1 natively (cpu1.mjs); absent by default
       ...((a.creative_dial ?? null) !== null ? { creative_dial: a.creative_dial } : {}),   // the creative dial's start position
@@ -650,7 +648,7 @@ export class Player {
     // the model's own stand-ins (src/fw/models.mjs return_stubs and call_skips, src/lab/play.mjs), each by its name
     for (const [, , name] of MODEL_INFO.return_stubs ?? []) used.push(name);
     for (const [, name] of MODEL_INFO.call_skips ?? []) used.push(name);
-    return used;
+    return [...new Set(used)];   // (CPU 3 and CPU 1 name the shared core rules CPU 2 already listed)
   }
   // Compose and publish (PERF2's raw path: the frame is the sha of the raw composite); a composite error other than
   // PAL_UNWRITTEN keeps the previous frame and shows the error.

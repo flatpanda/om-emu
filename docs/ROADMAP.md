@@ -769,10 +769,24 @@ baseline update with a recorded reason.
   Groundwork done (2026-12-01), opt-in: `createMachine`'s `time` option and `bin/session.mjs --time machine`
   (A-INSNTIME at 2 ns per instruction of CPU 0, not measured; A-TIMESLICE; H-RUNTOPAST), the device event scheduler
   `src/dev/sched.mjs` with both timer units on it, E143 to the shooting screen with it (`test/test_mtime.mjs`;
-  `docs/om1-intc-timer-spec.md` section 6). Next: the player and `--replay` (the logs do not record the mode), the
-  VSC, DML, PDT, EMS1, imgpro, imgpipe, audio and A/D sources onto the scheduler, then the default and its baselines.
+  `docs/om1-intc-timer-spec.md` section 6). Across cores (2026-12-02), still opt-in: every core's instructions move
+  the clock (A-CORETIME, the machine's time option `cores: 'all'`; `'core0'` keeps the first rule for comparison),
+  another core's turn is sliced at the events, and a request rising for an asleep core (an IPI, a device line) is a
+  scheduled event that ends CPU 0's slice and runs the woken core's turn at once (A-COREWAKE, `src/core/cores.mjs`
+  runWoken, `src/core/interp.mjs` cutRun); E143 with CPU 2 native passes the open, S1 / S2, the menu and playback
+  with it, also with `--irq any`, every step's GUI state and frame equal to the default's (X,
+  `emu/test/test_mtime.mjs` coresTimeUnits and mtimeSession). The pull sources (VSC, DML, PDT, EMS1, imgpro,
+  imgpipe, audio, A/D) already run on machine time through the clock's `next()` and the commits, so moving them onto
+  the scheduler would change no behaviour, only the RUN_TO_EVENT result's source bits, which `src/lab/display.mjs`
+  run_to_event, `checks/check_irq.mjs` and the debug API read by position; it waits for them to name sources. SD and DDC complete at once (S-SDHOST, the HDMI port's I), with no
+  firmware timeout to schedule. Next: the player and `--replay` (the logs do not record the mode), `--cpu3 native`
+  with it (play only; untested), then the default and its baselines.
 - Native delivery (F27): interrupts reach the firmware through its own vector only; the HLE delivery path and the
-  OlyTaSS and vsync stand-ins go.
+  OlyTaSS and vsync stand-ins go. Inventory (2026-12-02, `emu/FIDELITY-NOTES.md` 2.4, `emu/ARCHITECTURE.md` F27):
+  the kernel stand-in's lab-delivered sources (VSC vsync 48 / 50, OSD engine 310, audio 43, DML 285) inside the
+  OlyTaSS and vsync OlyEvWt stand-ins are the IRQs with two mechanisms, and they stay until DISPLAY is a kernel task
+  (C04, next bullet); the handler calls standing in for unmodelled devices (PER_SIO, the slave ASIC's file side, the
+  power task, the hot shoe, CPU 3's MDET service) stay until those devices are modelled.
 - DISPLAY as a kernel task (C04), then the other stand-ins one by one, each removal moving work from the harness to the
   firmware. This is the road to the full-boot LLE below.
 

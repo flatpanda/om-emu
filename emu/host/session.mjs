@@ -30,6 +30,11 @@
 //   time 'lab' (the default) | 'machine' (machine-owned time: CPU 0's
 //   instructions move the lab clock at insnNs ns each, 2 by default, and the timer units run on the device event
 //   scheduler; src/dev/sched.mjs, A-INSNTIME; the summary's time), lang CODE (play's --lang; default 'en', validated against the model's supported
+//   (play's --cpu2, --camapp and --play-native), irq 'tb'|'any' (interrupt acceptance: tb, the default, the TB-layout
+//   look model at the idle point; any, at every instruction boundary PSW allows, the machine's acceptAny),
+//   time 'lab' (the default) | 'machine' (machine-owned time: every core's
+//   instructions move the lab clock at insnNs ns each, 2 by default, and the timer units and the cores' wakes run on
+//   the device event scheduler; src/dev/sched.mjs, A-INSNTIME, A-CORETIME; the summary's time), lang CODE (play's --lang; default 'en', validated against the model's supported
 //   languages and kept across restart), osdErrors 'fail' (a step with an OSD engine refusal fails; the default on OSD_FAIL_BODIES) |
 //   'report' (the default on the other bodies), out DIR (session-N.json logs; relative paths of the tokens resolve
 //   against it), settle MS (the lab time after a press, a dial or a switch; default 600), tokens [TEXT...]
@@ -556,7 +561,7 @@ export async function openSession(o = {}) {
     take: 'stand-in', cpu2: cpu2Arg, camapp: camappArg, play_native: playNativeArg, creative_dial: o.creativeDial ?? null, held: o.held ?? [], a15: a15Arg, device: deviceArg, lang: langArg,
     ...(irqArg !== 'any' ? { irq: irqArg } : {}) };
   let frame = null, sessionNo = 0, cpu2Said = false;
-  if (timeOpt) say(`time: machine (${timeOpt.nsPerInsn} ns per instruction of CPU 0, A-INSNTIME; the timer units on the device event scheduler; src/dev/sched.mjs)`);
+  if (timeOpt) say(`time: machine (${timeOpt.nsPerInsn} ns per instruction of every core, A-INSNTIME and A-CORETIME; the timer units and the cores' wakes on the device event scheduler; src/dev/sched.mjs)`);
   const baseEnv = { rom, resBlock, nand: E.loadNand(), createHash: E.createHash, ...E.scpuEnv(), ...(timeOpt ? { machine: { time: timeOpt } } : {}),
     ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: E.loadImage() } : {}), loaded: o.loaded ?? 'auto', cpuFaults: cpuFaultsArg, ...(secReady ? { secReady } : {}), ...(strictLog ? { strict: strictLog } : { strict: 'off' }),
     deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),

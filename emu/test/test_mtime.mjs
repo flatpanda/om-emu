@@ -17,7 +17,9 @@
 //                 and raises its line, the slices end where events fall due, a snapshot and restore bring the clock,
 //                 the queue and the instruction count back, and a RUN_TO_EVENT whose limit the instructions passed
 //                 moves nothing (H-RUNTOPAST) where without the option it is refused
-//   mtimeSession  (E143's firmware) a play session to the shooting screen with --time machine (below)
+//   coresTimeUnits  the cores option with machine time (A-CORETIME, A-COREWAKE; below)
+//   mtimeSession  (E143's firmware) the open, S1 / S2, the menu and playback with --time machine, also with --irq any
+//                 (below)
 //   node emu/test/test_mtime.mjs [--session]
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -211,35 +213,123 @@ export async function machineUnits() {
   return { checks: t.checks, bad: t.bad };
 }
 
-// E143 to the shooting screen with --time machine, through bin/session.mjs in a child (the model is fixed per process):
-// the shooting screen's GUI state with a published frame, the summary's time (instructions counted, their lab time,
-// the scheduler's events: the timer's expiries) and the labels in use; control: the same session without the option
-// reports no time and none of the labels
+// Machine time with the cores option (src/core/cores.mjs; A-CORETIME, A-COREWAKE), on a blank image:
+//   - every core's instructions move the clock ('all'): a continue of 10,000 instructions of core 0 with core 2
+//     looping takes 20,000 instructions' time, the per-core split in timeState; 'core0' (the first round's rule) 10,000
+//   - a turn is sliced at the events: a timer expiry routed to core 2's bank inside its turn is taken there, a few
+//     instructions after its time; the control (the turn not sliced: Cores.time null) takes it a turn later
+//   - an IPI core 0 raises for a halted core 2 wakes it at that instant (the scheduler's event): its handler runs
+//     before core 0's next instructions; the control (no wake events: Cores.wakeAt null) waits for core 0's quantum
+//   - a snapshot and restore bring the wake device and the clock back
+const BANK0 = 0x99200000, BANK2 = 0x99B00000, IVAR2 = 0x8008, H2 = 0x60030400;
+export async function coresTimeUnits() {
+  const t = tester(), { ok } = t;
+  const { createMachine } = await import('../src/machine.mjs');
+  const P2 = 0xA3000100;
+  const mk = (time) => createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, cores: { second: 2, quantum: 1000 }, time });
+  for (const rule of ['all', 'core0']) {
+    const m = mk({ nsPerInsn: 3, cores: rule });
+    load(m, LOOP);
+    m.dbgWrite(P2, Uint8Array.from([0x48, 0xCA, 0xFF]));
+    m.cores.start(P2, 0); m.cores.interleave = true;
+    m.cont({ budget: 10000 }); m.halt();
+    const st = m.timeState(), c2 = m.cores.state().insns;
+    const want = rule === 'all' ? 3 * (10000 + c2) : 30000;
+    ok(c2 === 10000 && m.devices.clock.t === want && st.retired === want / 3 && st.per[2] === c2 && st.per[0] === (rule === 'all' ? 10000 : want / 3),
+      `cores ${rule}: core 2 ran ${c2}, t ${m.devices.clock.t} (want ${want}), ${JSON.stringify(st)}`);
+  }
+  // a timer expiry (channel 1, reload 4: every 5 us) presented on bank 2 at level 2 while core 2 runs its turn
+  for (const sliced of [true, false]) {
+    const m = mk({ nsPerInsn: 1 });
+    const clock = m.devices.clock, tm = m.devices.timer;
+    if (!sliced) m.cores.time = null;
+    load(m, [...IMM(4), ...ST(BANK2 + 4 * 138), ...IMM(4), ...ST(0x98900104), ...IMM(1), ...ST(0x98900300), ...IMM(0x80), ...ST(0x98900004), ...LOOP]);
+    m.dbgWrite(P2, Uint8Array.from([...IMM(0x400), ...ST(IVAR2), 0x48, 0xCA, 0xFF]));
+    let hit = null;
+    m.cores.onStop = (pc, api) => { m.devices.time.sync(); hit = { pc, t: clock.t }; return api.park('core 2 in its handler'); };
+    m.cores.start(P2, 0xF00, { stops: [H2] });
+    m.cores.regs()[8] = 0x50002800;
+    m.cores.interleave = true;
+    m.cont({ budget: 8000 }); m.halt();
+    const first = tm.ch[1].t0 + 5000;
+    const lag = hit === null ? null : hit.t - first;
+    ok(sliced ? lag !== null && lag >= 0 && lag <= 4 && hit.pc === H2 : lag !== null && lag >= 900,
+      `timer expiry at ${first} ns in core 2's turn (${sliced ? 'sliced' : 'control, not sliced'}): handler ${hit ? `at ${hit.t} ns, ${lag} ns after` : 'not reached'}`);
+  }
+  // A-COREWAKE: core 2 halts after its set-up; core 0 then raises bank 2's IPI (IRQ 324 at level 2)
+  for (const wake of [true, false]) {
+    const m = mk({ nsPerInsn: 1 });
+    const clock = m.devices.clock;
+    if (!wake) m.cores.wakeAt = null;
+    const HALT = P2 + 12;
+    load(m, LOOP);
+    m.dbgWrite(P2, Uint8Array.from([...IMM(0x400), ...ST(IVAR2), 0xCB, 0xCA, 0xFF]));
+    let hit = null;
+    m.cores.onStop = (pc, api) => { m.devices.time.sync(); hit = { pc, t: clock.t, c0: m.cores.ctx[0].S.insns }; return api.park('core 2 in its handler'); };
+    m.cores.start(P2, 0xF00, { stops: [H2], halts: [HALT] });
+    m.cores.regs()[8] = 0x50002800;
+    m.cores.interleave = true;
+    m.cont({ budget: 1000 }); m.halt();
+    const halted = m.cores.state().halted;
+    const P0b = 0xA3000200;
+    m.dbgWrite(P0b, Uint8Array.from([...IMM(4), ...ST(BANK2 + 0x510), ...IMM(8), ...ST(BANK2 + 0x808), 0x44, 0xCA, 0xFF]));
+    const r = m.getRegs(); r[9] = P0b; m.setRegs(r);
+    const t0 = clock.t;
+    m.cont({ budget: 500 }); if (m.paused()) m.halt();
+    // the IPI's store is core 0's fourth instruction: t0 + 4 ns; the woken turn runs after core 0's next one
+    ok(halted && (wake ? hit !== null && hit.pc === H2 && hit.t - t0 <= 12 && m.timeState().wakes === 1 && m.cores.evWakes[2] === 1 : hit === null && m.timeState().wakes === 0),
+      `IPI for the halted core 2 (${wake ? 'wake events' : 'control, none'}): halted ${halted}, handler ${hit ? `at ${hit.t - t0} ns after core 0's start` : 'not reached in 500 instructions'}, wakes ${m.timeState().wakes}`);
+    if (wake) {
+      const snap = m.snapshot(), st0 = JSON.stringify(m.timeState()), t1 = clock.t;
+      m.devices.corewake.due.push(2); m.devices.corewake.events += 5;
+      m.cont({ budget: 3000 }); m.halt();
+      m.restore(snap);
+      ok(clock.t === t1 && JSON.stringify(m.timeState()) === st0 && m.devices.corewake.due.length === 0 && m.cores.evWakes[2] === 1,
+        `restore with the wake device: t ${clock.t} (${t1}), ${JSON.stringify(m.timeState())} (${st0})`);
+    }
+  }
+  ok(throws(() => createMachine({ rom: new Uint8Array(0x1000), time: { cores: 'some' } })), 'an unknown cores rule is refused');
+  return { checks: t.checks, bad: t.bad };
+}
+
+// E143's targeted sessions with --time machine, through bin/session.mjs in a child (the model is fixed per process):
+// the open (the shooting screen), S1 and S2 (a picture on the card), the menu and back, playback and back; with CPU 2
+// native (E143's default) and with --irq any too. Each step's GUI state and published frame equal the default's (the
+// control without the option, which reports no time and none of the labels); the summary's time counts CPU 2's
+// instructions (A-CORETIME), the wake events fired (A-COREWAKE) and the scheduler's events (the timer's expiries)
+const TOKENS = ['wait:1500', 's1', 's2', 'wait:1000', 'expect:card:DCIM/100OMSYS/P*.JPG', 'menu', 'wait:500', 'expect:gui=SS_MENU/ID_ST_MENU',
+  'menu', 'wait:500', 'play', 'wait:1000', 'expect:gui=SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE', 'play', 'wait:500', 'expect:gui=SS_COMMON/ID_ST_CA_REQ_DISP'];
 export function mtimeSession() {
   const t = tester(), { ok } = t;
   const run = (args) => {
-    const r = spawnSync(process.execPath, [path.join(EMU, 'bin/session.mjs'), '--model', 'E143', ...args, 'wait:1500'], { encoding: 'utf8', env: { ...process.env, OM_EMU_MODEL: 'E143' } });
+    const r = spawnSync(process.execPath, [path.join(EMU, 'bin/session.mjs'), '--model', 'E143', ...args, ...TOKENS], { encoding: 'utf8', env: { ...process.env, OM_EMU_MODEL: 'E143' } });
     const docs = r.stdout.trim().split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
     return { status: r.status, steps: docs.filter((d) => !d.summary), summary: docs.find((d) => d.summary) ?? null, err: r.stderr };
   };
-  const on = run(['--time', 'machine']), off = run([]);
-  const shooting = (x) => x.status === 0 && x.steps.length === 2 && x.steps.every((s) => s.ok && s.gui === 'SS_COMMON/ID_ST_CA_REQ_DISP' && typeof s.frame === 'string');
-  ok(shooting(on), `--time machine: the shooting screen with a frame: status ${on.status}, ${JSON.stringify(on.steps.map((s) => [s.token, s.ok, s.gui, s.frame, s.error ?? null]))} ${on.status ? on.err.slice(-400) : ''}`);
-  const tm = on.summary?.time;
-  ok(tm && tm.nsPerInsn === 2 && tm.retired > 1e7 && tm.ns === 2 * tm.retired && tm.events > 1000 && tm.t === on.steps[1].lab_ns, `--time machine: the summary's time ${JSON.stringify(tm)}`);
-  ok(['A-INSNTIME', 'A-TIMESLICE', 'H-RUNTOPAST'].every((l) => on.summary?.stand_ins.includes(l)), '--time machine: its labels in stand_ins');
-  ok(shooting(off) && off.summary && !('time' in off.summary) && !off.summary.stand_ins.includes('A-INSNTIME'), `control, time lab: status ${off.status}, time ${JSON.stringify(off.summary?.time)}`);
+  const off = run([]), on = run(['--time', 'machine']), any = run(['--time', 'machine', '--irq', 'any']);
+  const view = (x) => JSON.stringify(x.steps.map((s) => [s.token, s.ok, s.gui, s.frame]));
+  ok(off.status === 0 && off.steps.length === TOKENS.length + 1 && off.steps[0].gui === 'SS_COMMON/ID_ST_CA_REQ_DISP',
+    `control: status ${off.status}, ${view(off)} ${off.status ? off.err.slice(-400) : ''}`);
+  ok(off.summary && !('time' in off.summary) && !off.summary.stand_ins.includes('A-INSNTIME') && !off.summary.stand_ins.includes('A-CORETIME'), `control: time ${JSON.stringify(off.summary?.time)}`);
+  for (const [name, x] of [['--time machine', on], ['--time machine --irq any', any]]) {
+    ok(x.status === 0 && view(x) === view(off), `${name}: the steps' GUI states and frames equal the control's: status ${x.status}, ${view(x)} ${x.status ? x.err.slice(-400) : ''}`);
+    const tm = x.summary?.time;
+    ok(tm && tm.nsPerInsn === 2 && tm.cores === 'all' && tm.retired > 1e8 && tm.ns === 2 * tm.retired && tm.events > 10000 && tm.t === x.steps[x.steps.length - 1].lab_ns
+      && tm.per[2] > 1e6 && tm.per[0] + tm.per[2] === tm.retired && tm.wakes > 0, `${name}: the summary's time ${JSON.stringify(tm)}`);
+    ok(['A-INSNTIME', 'A-TIMESLICE', 'H-RUNTOPAST', 'A-CORETIME', 'A-COREWAKE'].every((l) => x.summary?.stand_ins.includes(l)), `${name}: its labels in stand_ins`);
+  }
+  ok(any.summary?.stand_ins.includes('H-IRQSTUB') && !on.summary?.stand_ins.includes('H-IRQSTUB'), '--irq any: H-IRQSTUB');
   return { checks: t.checks, bad: t.bad };
 }
 
 export async function mtimeUnits() {
-  const parts = [schedUnits(), await timerUnits(), await machineUnits()];
+  const parts = [schedUnits(), await timerUnits(), await machineUnits(), await coresTimeUnits()];
   return { checks: parts.reduce((n, p) => n + p.checks, 0), bad: parts.flatMap((p) => p.bad) };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const r = process.argv.includes('--session') ? mtimeSession() : await mtimeUnits();
-  console.log(`machine-owned time (src/dev/sched.mjs)${process.argv.includes('--session') ? ', E143 to the shooting screen' : ''}: ${r.checks - r.bad.length}/${r.checks}`);
+  console.log(`machine-owned time (src/dev/sched.mjs)${process.argv.includes('--session') ? ', E143\'s targeted sessions' : ''}: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   process.exit(r.bad.length ? 1 : 0);
 }

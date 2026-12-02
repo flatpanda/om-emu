@@ -536,12 +536,12 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   [...su.bad, ...ss.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += su.bad.length + ss.bad.length + (r.status === 0 ? 0 : 1);
 }
-// machine-owned time (src/dev/sched.mjs, --time machine): E143 to the shooting screen with it and without (the units
-// are test-pure's)
+// machine-owned time (src/dev/sched.mjs, --time machine): E143's open, S1 / S2, menu and playback with it (also with
+// --irq any) and without (the units are test-pure's)
 {
   const { mtimeSession } = await import('../test/test_mtime.mjs');
   const r = mtimeSession();
-  console.log(`machine-owned time, E143 to the shooting screen: ${r.checks - r.bad.length}/${r.checks}`);
+  console.log(`machine-owned time, E143's targeted sessions: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
 }
@@ -1602,7 +1602,7 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
     ['S-CAMFE control plane units', camFeUnits()],
     ['second core units on a blank image (src/core/cores.mjs)', await coresUnits()],
     ['the machine\'s third core: core numbers, a turn each, bank 3\'s request, snapshot (src/core/cores.mjs, src/dev/intc.mjs)', await cores3Units()],
-    ['machine-owned time: the device event scheduler, the timer units on it (src/dev/sched.mjs)', await mtimeUnits()],
+    ['machine-owned time: the device event scheduler, the timer units on it, the cores on it (src/dev/sched.mjs)', await mtimeUnits()],
     ['S-RELSEQ / S-SEQSTANDBY units (HALF_AF)', await fnLeverUnits()],
     ['session CLI --cpu2 / --camapp / --play-native units', sessionCliUnits()],
     ['resource-block (0101) patch units (src/fw/respatch.mjs)', resPatchUnits()],

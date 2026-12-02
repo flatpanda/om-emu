@@ -11,7 +11,7 @@ import { run, resetInterp, configureInterp, setBreakpoints, setWatch, windowRema
 import { Intc, setIrqTrace } from './dev/intc.mjs';
 import { snapshotDevices, restoreDevices, devicesBytes } from './debug/snapshot.mjs';
 import { Clock, Timer } from './dev/timer.mjs';
-import { Scheduler, MachineTime } from './dev/sched.mjs';
+import { Scheduler, MachineTime, CoreWake } from './dev/sched.mjs';
 import { Vsc } from './dev/vsc.mjs';
 import { Bus } from './dev/bus.mjs';
 import { Engine } from './dev/engine.mjs';
@@ -101,8 +101,10 @@ export function onMachine(fn) {
 // to a look at the next boundary; the labs' kernels open the gate anywhere, src/lab/kernel.mjs; true, the default
 // since 2026-12-02; false: the TB-layout look model with the gate at the idle point, H-IRQGATE, kept selectable).
 // time (machine-owned time, src/dev/sched.mjs: {nsPerInsn,
-// quantum}: CPU 0's instructions move the lab clock, the device event scheduler is devices.sched and the timer units'
-// expiries are its events; null, the default: the lab clock moves only by the lab's doorbells, nothing changes).
+// quantum, cores: 'all' | 'core0'}: the instructions move the lab clock, every core's by default (A-CORETIME), the
+// device event scheduler is devices.sched and the timer units' expiries are its events, and with the cores option a
+// request rising for an asleep core is its event too (devices.corewake, A-COREWAKE); null, the default: the lab clock
+// moves only by the lab's doorbells, nothing changes).
 export const WATCH_LOG_MAX = 200000;
 export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'strict', acceptAny = true, time = null } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
@@ -224,8 +226,25 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // setStubCode), where an admitted interrupt waits as for undefined flags (irq_wait) until the stub has left; null: none
   let stubCode = null;
   // machine-owned time (the time option): CPU 0's instruction counter, core 0's saved one during the second core's turn
-  const mtime = time === null ? null : new MachineTime(lclock, time, () => (cores !== null && cores.cur !== 0 ? cores.ctx[0].S.insns : S.insns));
+  // ('core0': CPU 0's counter, core 0's saved one during another core's turn; 'all': the running core's and every
+  // other core's saved one)
+  const countInsns = (rule) => {
+    if (cores === null) return S.insns;
+    if (rule === 'core0') return cores.cur !== 0 ? cores.ctx[0].S.insns : S.insns;
+    let n = S.insns;
+    for (const id of cores.ids) if (id !== cores.cur) n += cores.ctx[id].S.insns;
+    return n;
+  };
+  const mtime = time === null ? null : new MachineTime(lclock, time, countInsns);
   mem.ctx.io = mtime === null ? null : () => mtime.sync();
+  // A-COREWAKE: with the cores option, a request rising for an asleep core is the scheduler's event at that instant,
+  // and another core's turn is sliced at the events as core 0's continue is
+  const coreWake = mtime !== null && cores !== null ? new CoreWake() : null;
+  if (coreWake !== null) {
+    cores.time = mtime;
+    cores.wakeAt = (n) => sched.at(lclock.t, coreWake, n);
+    cores.wakeDue = coreWake.due;
+  }
   S.intc = {
     level: () => intc.irqLevel(R[PC]), accepted: (level, pc, insns) => intc.irqAccepted(level, pc, insns),
     held: () => {
@@ -295,10 +314,23 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     devices: { intc, timer, engine, vsc, bus, stub, scpu, clock: lclock, ...(hdmiPort ? { hdmi: hdmiPort } : {}), ...(audioPort ? { audio: audioPort } : {}), ...(linkPins ? { linkpins: linkPins } : {}), ...(gioKeys ? { gio_keys: gioKeys } : {}),
       ...(lensSsc ? { lens: lensSsc } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
       ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}),
-      ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}) },
-    // the time option's state: {nsPerInsn, quantum, retired (CPU 0's instructions the machine counted), ns (the lab
-    // time they took), slices, t (the lab time), events (the scheduler's events fired)}; null without it
-    timeState() { live(); return mtime === null ? null : { ...mtime.state(), events: sched.fired }; },
+      ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}), ...(coreWake ? { corewake: coreWake } : {}) },
+    // the time option's state: {nsPerInsn, quantum, cores (the rule), retired (the instructions the machine counted
+    // by the rule), ns (the lab time they took), slices, t (the lab time), events (the scheduler's events fired),
+    // with the cores option wakes (the A-COREWAKE events fired) and per (each core's instructions in the lab's turns;
+    // with the 'core0' rule core 0's alone move the clock)}; null without it
+    timeState() {
+      live();
+      if (mtime === null) return null;
+      const st = { ...mtime.state(), events: sched.fired };
+      if (coreWake !== null) {
+        st.wakes = coreWake.events;
+        // (the other cores' turn instructions, Cores.stats; core 0's the rest of the counted ones)
+        const other = cores.others.map((id) => [id, cores.statsOf[id].insns]);
+        st.per = Object.fromEntries([[0, mtime.cores === 'all' ? st.retired - other.reduce((a, [, n]) => a + n, 0) : st.retired], ...other]);
+      }
+      return st;
+    },
     getRegs() { live(); return getRegs(); },
     // 'p' / 'P' (registers 0..15 as cpu.mjs getRegs / setRegs, and the lab registers 16..19: HI, unit C,
     // unit D, unit V); null for a register the stub does not have.
@@ -395,6 +427,15 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
             // through a budget pause too
             if (!resumed) timeKick = false;
             for (;;) {
+              // the woken cores' turns (A-COREWAKE) first, before core 0's next instruction; a request they raise for
+              // core 0 is its kick
+              if (coreWake !== null && coreWake.due.length) {
+                if (cores.runWoken()) timeKick = true;
+                const k0 = S.kick;
+                S.kick = false; mtime.sync();
+                if (S.kick) timeKick = true;
+                S.kick = k0;
+              }
               const i0 = S.insns, b = mtime.budget(budget), k = timeKick;
               timeKick = false;
               r = cores === null ? run(b, resumed, k) : cores.run0(b, resumed, k);

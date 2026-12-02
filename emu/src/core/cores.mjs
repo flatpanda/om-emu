@@ -20,13 +20,16 @@
 // More cores (the option's more: CPU 3 behind --cpu3 native, docs/hle-gaps/4.6.md 4.6.13) are each a core like the
 // second: their own pages, bank and stops, a turn each after every quantum of core 0, in the order given (the second
 // core first). The calls that name a core take its number and default to the second core.
-// Lab time does not move in a turn (FIDELITY 1.1). The harness talks to core 0 only: every turn ends on core 0.
+// Lab time does not move in a turn (FIDELITY 1.1), but with the machine's time option (src/dev/sched.mjs): there a
+// turn's instructions move the lab clock (A-CORETIME), a turn is sliced where the scheduler's next event falls due
+// (time), and an interrupt request rising for an asleep core calls wakeAt(n), the scheduler's wake event, whose firing
+// puts the core on wakeDue for runWoken (A-COREWAKE). The harness talks to core 0 only: every turn ends on core 0.
 // Another core's stop at one of its own breakpoints calls the lab's onStops[core] or onStop(pc, api), which returns 'go' (the handler
 // moved the pc), 'step' (run the instruction at the stop, then go on), or 'park' (with api.park(why): the core runs no
 // more; the lab reports it). A fault parks the core with its trap line. Any error the handler throws parks it too, with
 // the error kept (problem()), so that a firmware outcome on core 2 never stops core 0 mid-instruction.
 import { R, S, PC, PSW, admits, execInterrupt, trapLines } from './cpu.mjs';
-import { run, coreInterp, setCoreInterp, setLocalPage, stepAny, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './interp.mjs';
+import { run, cutRun, coreInterp, setCoreInterp, setLocalPage, stepAny, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './interp.mjs';
 import { Fault, K_RAM, U8, addRegion, allocWindow, markDirty, pageState, setPageState, IO, CST, dbgRead, dbgWrite } from './mem.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
@@ -50,7 +53,10 @@ export class Cores {
     if (!Number.isInteger(quantum) || quantum < 1) throw new RangeError(`cores: quantum ${quantum}: a positive instruction count`);
     const others = [second, ...more];
     if (others.some((n) => !Number.isInteger(n) || n < 1) || new Set(others).size !== others.length) throw new RangeError(`cores: cores ${others}: distinct core numbers above 0`);
-    this.m = m; this.intc = intc; this.second = second; this.others = others; this.quantum = quantum;
+    this.m = m; this.intc = intc; this.second = second; this.others = others; this.ids = [0, ...others]; this.quantum = quantum;
+    // the machine's time option (machine.mjs): its MachineTime (budget, sync), the wake event's scheduling and the
+    // woken cores (CoreWake.due, the machine's device); null / [] without it
+    this.time = null; this.wakeAt = null; this.wakeDue = []; this.evWakes = {};   // evWakes: core -> its woken turns
     this.cur = 0; this.q0 = 0; this.kick0 = false; this.interleave = false;
     this.ctx = { 0: new Ctx(0) };
     for (const n of others) this.ctx[n] = new Ctx(n);
@@ -81,8 +87,30 @@ export class Cores {
   // a core's request line (the controller's callbacks): the running core's S, else its saved fields
   _request(n, req) {
     const s = this.cur === n ? S : this.ctx[n].S;
+    const rose = req && !s.irqReq;
     s.irqReq = req;
     if (req) s.kick = true; else s.irqWait = false;
+    // A-COREWAKE: a request that rises for another core that is asleep (halted, or sleeping at a poll) wakes it at
+    // this instant, through the scheduler
+    if (rose && this.wakeAt !== null && this.interleave && n !== 0 && n !== this.cur) {
+      const c = this.ctx[n];
+      if (c.started && !c.parked && c.halted) {
+        this.wakeAt(n);
+        if (this.cur === 0) cutRun();               // core 0's slice ends after the raising instruction (run0)
+      }
+    }
+  }
+  // the turns of the cores the wake events put on wakeDue (A-COREWAKE), from core 0 at one of its slice boundaries
+  // (machine.mjs _run); true when they raised a request for core 0 (its kick, as _turn0's). A woken core's turn is a
+  // quantum at most; core 0's quantum count is unchanged.
+  runWoken() {
+    if (this.cur !== 0) throw new Error('cores.runWoken: must be on core 0');
+    const due = this.wakeDue.splice(0), k0 = S.kick;
+    S.kick = false;
+    for (const n of due) if (this.interleave) { this.evWakes[n] = (this.evWakes[n] ?? 0) + 1; this.turn(this.quantum, n); }
+    const k = S.kick;
+    S.kick = k0;
+    return k;
   }
   select(n) {
     if (n === this.cur) return;
@@ -169,7 +197,7 @@ export class Cores {
       this.q0 += n;
       if (r !== RUN_LIMIT || (S.limit && S.insns >= S.limit)) return r;
       if (this.q0 >= this.quantum) this._turn0();
-      if (n >= budget) return r;
+      if (n >= budget || n < slice) return r;       // n < slice: cut (cutRun), for the machine's wake turns
       budget -= n; resumed = true;
     }
   }
@@ -190,8 +218,13 @@ export class Cores {
     this.select(n);
     st.turns += 1;
     const i0 = S.insns;
-    try { return this._turn(c, budget, st); }
+    let res;
+    try { res = this._turn(c, budget, st); }
     finally { st.insns += S.insns - i0; this.select(0); }
+    // machine time: the turn's instructions committed at its end, also for a turn the lab runs outside core 0's runs
+    // (the bring-up's), whose uncommitted rest the next run's start would drop
+    if (this.time !== null) this.time.sync();
+    return res;
   }
   _turn(c, budget, st) {
     // a turn that goes on with the last one's paused run() hands it the request core 0 raised for this core since then
@@ -214,10 +247,26 @@ export class Cores {
       try {
         if (visit && S.irqReq) execInterrupt();
         visit = false;
-        const i0 = S.insns;
-        r = run(Math.max(0, budget - used), resumed, kick);
+        const i0 = S.insns, left = Math.max(0, budget - used);
+        // with machine time a turn's run ends where the next event falls due, as core 0's slices do (the time
+        // committed first: core 0's slice before the turn, or this turn's last slice, may not be)
+        let slice = left;
+        if (this.time !== null && left > 0) {
+          const k0 = S.kick;
+          this.time.sync();
+          if (S.kick) kick = true;
+          S.kick = k0;
+          slice = this.time.budget(left);
+        }
+        r = run(slice, resumed, kick);
         used += S.insns - i0;
         resumed = false; kick = false;
+        if (r === RUN_LIMIT && this.time !== null && used < budget) {
+          // commit the slice (the events due fire), and go on with the paused run, a request the events raised for
+          // this core handed to it as a kick (machine.mjs _run's slices)
+          S.kick = false; this.time.sync(); kick = S.kick; S.kick = false;
+          resumed = true; continue;
+        }
       } catch (e) {
         if (!(e instanceof Fault)) throw e;
         return this._fault(c, e);
@@ -289,13 +338,13 @@ export class Cores {
       woken: new Set(c.woken),
     });
     return {
-      q0: this.q0, kick0: this.kick0, interleave: this.interleave, stats: Object.fromEntries(this.others.map((n) => [n, { ...this.statsOf[n] }])),
+      q0: this.q0, kick0: this.kick0, interleave: this.interleave, evWakes: { ...this.evWakes }, stats: Object.fromEntries(this.others.map((n) => [n, { ...this.statsOf[n] }])),
       problems: this.problems.slice(), ctx: Object.fromEntries([0, ...this.others].map((n) => [n, copyCtx(this.ctx[n])])),
     };
   }
   restore(snap) {
     if (this.cur !== 0) throw new Error('cores.restore: must be on core 0');
-    this.q0 = snap.q0; this.kick0 = snap.kick0; this.interleave = snap.interleave;
+    this.q0 = snap.q0; this.kick0 = snap.kick0; this.interleave = snap.interleave; this.evWakes = { ...snap.evWakes };
     for (const n of this.others) Object.assign(this.statsOf[n], snap.stats[n]);
     this.problems.length = 0; this.problems.push(...snap.problems);
     for (const id of [0, ...this.others]) {

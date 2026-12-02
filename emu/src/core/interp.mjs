@@ -514,8 +514,14 @@ export function stepAny() {
 // continue paused by the previous call's budget return (no main-loop visit between: the TB start it knew still holds).
 // kick: a set_irq(true) raised outside run() since the last look (a second core's turn, src/core/cores.mjs run0); it is
 // looked at after this call's first instruction as an instruction's own kick is (kickLook, the one-instruction TB).
+// cutRun(): the running run() returns RUN_LIMIT at its next instruction boundary, as at its budget (the machine's time
+// option: a wake event of src/core/cores.mjs ends core 0's slice at the request that raised it); a run() that starts
+// clears it.
+let CUT = false;
+export function cutRun() { CUT = true; }
 export function run(budget = Infinity, resumed = false, kick = false) {
   const limit = S.limit ? S.limit : Infinity, i0 = S.insns, bud = S.insns + budget, lim = Math.min(limit, bud);
+  CUT = false;
   // forced one-instruction mode: every instruction is its own TB; analog 4: no near-limit zone
   const nearLimit = MUT === 4 ? Infinity : limit - NEAR_LIMIT, near = ONE ? -1 : nearLimit;
   const ver = chunkVer;
@@ -533,7 +539,7 @@ export function run(budget = Infinity, resumed = false, kick = false) {
         }
         if (PROBE_FN !== null && S.insns < lim && PROBE.has(pc)) probeAt(pc);   // before the fetch (setProbes)
       }
-      if (S.insns >= lim && !(MUT === 4 && S.insns < bud && inlineAt(pc))) { TB_PC = tbPc; TB_AT = tbAt; return RUN_LIMIT; }
+      if ((S.insns >= lim || CUT) && !(MUT === 4 && S.insns < bud && inlineAt(pc))) { CUT = false; TB_PC = tbPc; TB_AT = tbAt; return RUN_LIMIT; }
       if (((R[HAZ] !== 0 || S.irqWait) && MUT !== 5) || S.insns > near) {    // one-instruction TB
         const zone = R[HAZ] === 0 && !S.irqWait && !ONE;      // one instruction per TB only for the near-limit zone
         stepAny();

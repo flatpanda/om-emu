@@ -9,18 +9,30 @@
 // snapshot (src/debug/snapshot.mjs) copies the queue whole: the owners are devices, kept by identity. A device that
 // publishes a debug window registers with publishers, and the scheduler's clock source publishes it with the others.
 //
-// MachineTime: executed instructions advance the lab clock at a stated rate, nsPerInsn ns per instruction of CPU 0
+// MachineTime: executed instructions advance the lab clock at a stated rate, nsPerInsn ns per instruction
 // (A-INSNTIME, a named assumption until measured on a camera: the default 2 ns is I, a core of a few hundred MHz
-// retiring about one instruction a cycle). The machine counts CPU 0's instructions itself, from the instruction
-// counter's value at the start of each run or step (mark), so a harness that rewrites register 15 between runs moves
-// no time (F26). The time is committed into the clock (sync) at every device access of the CPU (src/core/mem.mjs
-// ctx.io), so a device sees the lab time of the accessing instruction and every event due by then has fired; and at
-// the end of each slice of a continue: the machine runs a continue in slices that end at the instruction at or past
-// which the next event is due, and at most `quantum` instructions long (A-TIMESLICE: an event a device schedules
-// inside a slice for a time before the slice's end fires at the next device access or at the slice's end, at most
-// quantum instructions late). The second core's instructions take no time of their own: its turn runs at core 0's
-// instant (A-INTERLEAVE). The lab's doorbells (ADVANCE, RUN_TO_FRAME, RUN_TO_EVENT) still move the clock too; the
-// lab time is their jumps plus the instructions' time.
+// retiring about one instruction a cycle). Which instructions count is the option's `cores` rule:
+//   'all' (the default, A-CORETIME): every core's. The machine runs its cores one at a time on one interpreter
+//     (src/core/cores.mjs, A-INTERLEAVE), so they share one timeline: a turn of another core moves the clock by its
+//     own instructions from the instant core 0 stopped at, and its device accesses see the lab time of their own
+//     instruction, as core 0's do. Against the camera, whose cores run side by side, each of k busy cores runs at 1/k
+//     of the rate per lab ns (a halted or sleeping core takes no turn, so moves no time); the rule keeps the lab
+//     clock monotonic and every device access at a time no event has passed, which a parallel rule (a turn replaying
+//     the interval core 0 has just run) would not.
+//   'core0' (the first round's rule, kept for comparison): CPU 0's alone; another core's turn runs at core 0's
+//     instant and moves nothing.
+// The machine counts the instructions itself, from the counters' value at the start of each run or step (mark), so a
+// harness that rewrites register 15 between runs moves no time (F26). The time is committed into the clock (sync) at
+// every device access of any core (src/core/mem.mjs ctx.io), so a device sees the lab time of the accessing
+// instruction and every event due by then has fired; and at the end of each slice of a continue: the machine runs a
+// continue in slices that end at the instruction at or past which the next event is due, and at most `quantum`
+// instructions long, and another core's turn is sliced the same way (A-TIMESLICE: an event a device schedules inside a
+// slice for a time before the slice's end fires at the next device access or at the slice's end, at most quantum
+// instructions late). An interrupt request that rises for a core that is asleep (halted, or sleeping at a poll) is an
+// event of the scheduler at the instant it rises (CoreWake below, A-COREWAKE): it ends core 0's slice there, and the
+// woken core takes a turn before core 0's next instruction instead of at the end of core 0's quantum. The lab's
+// doorbells (ADVANCE, RUN_TO_FRAME, RUN_TO_EVENT) still move the clock too; the lab time is their jumps plus the
+// instructions' time.
 import { CLOCK_NONE } from './timer.mjs';
 
 export class Scheduler {
@@ -59,27 +71,29 @@ export class Scheduler {
   }
 }
 
-export const INSN_NS_DEFAULT = 2, QUANTUM_DEFAULT = 1000;
+export const INSN_NS_DEFAULT = 2, QUANTUM_DEFAULT = 1000, CORE_RULES = ['all', 'core0'];
 export class MachineTime {
-  // clock: the lab clock; insns0(): CPU 0's instruction counter (the running core's S.insns, or core 0's saved one
-  // while the second core runs a turn)
-  constructor(clock, { nsPerInsn = INSN_NS_DEFAULT, quantum = QUANTUM_DEFAULT } = {}, insns0) {
+  // clock: the lab clock; insns(rule): the instructions the rule counts, as one running total (the running core's
+  // S.insns and the other cores' saved ones)
+  constructor(clock, { nsPerInsn = INSN_NS_DEFAULT, quantum = QUANTUM_DEFAULT, cores = 'all' } = {}, insns) {
     if (!Number.isInteger(nsPerInsn) || nsPerInsn < 1) throw new RangeError(`time: nsPerInsn ${nsPerInsn}: a positive integer of ns`);
     if (!Number.isInteger(quantum) || quantum < 1) throw new RangeError(`time: quantum ${quantum}: a positive instruction count`);
-    this.clock = clock; this.nsPerInsn = nsPerInsn; this.quantum = quantum; this.insns0 = insns0;
-    this.mark = 0;                                // CPU 0's counter at the last commit
-    this.retired = 0;                             // CPU 0's instructions since the machine's creation (machine-owned)
+    if (!CORE_RULES.includes(cores)) throw new RangeError(`time: cores ${cores}: one of ${CORE_RULES.join(', ')}`);
+    this.clock = clock; this.nsPerInsn = nsPerInsn; this.quantum = quantum; this.cores = cores;
+    this.insns = () => insns(cores);
+    this.mark = 0;                                // the counted total at the last commit
+    this.retired = 0;                             // the counted instructions since the machine's creation
     this.ns = 0;                                  // lab ns the instructions moved the clock by
     this.slices = 0;                              // continue slices the time model ended
     this.inSync = false;
   }
-  // a run or step begins: count from the counter as it is (a harness write of register 15 before it moves no time)
-  begin() { this.mark = this.insns0(); }
+  // a run or step begins: count from the counters as they are (a harness write of register 15 before it moves no time)
+  begin() { this.mark = this.insns(); }
   // commit the instructions since the mark: advance the clock by their time, firing what falls due (publishing the
   // devices' windows only then; publish() does it at a run's end)
   sync() {
     if (this.inSync) return;
-    const now = this.insns0(), n = now - this.mark;
+    const now = this.insns(), n = now - this.mark;
     this.mark = now;
     if (n <= 0) return;                           // (a rewritten counter: no time)
     this.retired += n;
@@ -97,5 +111,14 @@ export class MachineTime {
     return Math.min(k, max);
   }
   publish() { this.clock.publish(); }
-  state() { return { nsPerInsn: this.nsPerInsn, quantum: this.quantum, retired: this.retired, ns: this.ns, slices: this.slices, t: this.clock.t }; }
+  state() { return { nsPerInsn: this.nsPerInsn, quantum: this.quantum, cores: this.cores, retired: this.retired, ns: this.ns, slices: this.slices, t: this.clock.t }; }
+}
+
+// A-COREWAKE: the scheduler's owner of the wake events (src/core/cores.mjs Cores.wakeAt): an interrupt request that
+// rises for an asleep core is an event at that instant (key: the core), and its firing puts the core on `due`, whose
+// turns the machine runs at the next slice boundary of core 0 (Cores.runWoken). A device of its own (devices.corewake),
+// so that the machine's snapshot keeps the queue's reference to it and copies `due`.
+export class CoreWake {
+  constructor() { this.due = []; this.events = 0; }
+  onEvent(n) { this.events++; if (!this.due.includes(n)) this.due.push(n); }
 }

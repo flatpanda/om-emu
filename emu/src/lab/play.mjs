@@ -50,6 +50,7 @@ import { Cpu2, CPU2_QUANTUM, initQueueFlagTables } from './cpu2.mjs';
 import { Cpu3 } from './cpu3.mjs';
 import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
+import { DisplayTask, displayTaskOption } from './disptask.mjs';
 
 export const UIIN_VARIANT = A(0xA32DAB38), XLAT = A(0x60E48E60), XLAT_SWITCH = A(0x60E49560), SWITCH_STATE = A(0x50424F9A);
 const EV_NAMES = A(0x60DD3150), MSG_NAMES = A(0x6159A3A4), EV_MAP = MM.EV_MAP;
@@ -795,7 +796,10 @@ export class PlayLab extends N.NavLab {
   // replay outcomes (X), so E143 keeps the lab's order. The touch task's start stays in the play bring-up, and the
   // panel's open (H-TPSTART) there only where H-TPINIT keeps the lab's order (touch_bring_up)
   kernel_display(device = 'tft', ctors = true, before_open = null) {
+    // K-DISPTASK (OM_EMU_DISPLAY=task, src/lab/disptask.mjs): the DISPLAY task started before the start's OPEN
+    this.display_task = displayTaskOption(envVar(this.env, 'display_task', 'OM_EMU_DISPLAY', 'lab')) === 'task' ? new DisplayTask(this) : null;
     super.kernel_display(device, ctors, () => {
+      if (this.display_task) this.step('K-DISPTASK act_tsk(DISPLAY task)', () => this.display_task.start());
       if (before_open) before_open();
       if (this.touch_init_early) this.step(H_TPINIT, () => this.call(TOUCH_INIT, null, null, null, 20000));
     });
@@ -864,7 +868,7 @@ export class PlayLab extends N.NavLab {
     // dispq-at-once mutant is the lab's discipline before it (another task's send run at once inside the open run, a
     // post there refused)
     if (!is_call16_to(image, SYNC_SEND_POST_RETURN - 5, OLYQEWR)) throw new PlayError(`S-DISPQ: ${h8(SYNC_SEND_POST_RETURN)} does not follow a 5-byte call of OlyQeWr ${h8(OLYQEWR)}`);
-    this.dq = ['no-dispq', 'dispq-at-once'].includes(opts.mutant) ? null : new DisplayQueue();
+    this.dq = ['no-dispq', 'dispq-at-once'].includes(opts.mutant) || this.display_task ? null : new DisplayQueue();   // K-DISPTASK: the kernel's queue
     this.dispq_open = null;
     if (opts.mutant !== 'no-dispq') {                // :894, without it the queue fills and the guard reports it
       this._qewr_prev = this.hooks.get(runtime(OLYQEWR));
@@ -915,6 +919,8 @@ export class PlayLab extends N.NavLab {
   _s_dispq(hle, r) {
     const q = r.d0 & 0xFFFF, ra = disasm(r.mdr);
     const open = this.dq?.open ?? false, request = this.dispq_sends.includes(ra), sync = ra === SYNC_SEND_POST_RETURN;
+    // K-DISPTASK: every post to the DISPLAY queue goes to the kernel, which keeps it for the DISPLAY task
+    if (q === this.display_queue && this.display_task) { this._qewr_prev[0](hle, r); return; }
     if (q === this.display_queue && ((request && (this.depth === 0 || open)) || (sync && open))) {
       const [p, n] = unpack('<II', this.sim.read(r.a0, 8));
       if (n !== 16) throw new PlayError(`S-DISPQ: a ${n}-byte DISPLAY message from ${where(r.mdr)}`);
@@ -925,7 +931,7 @@ export class PlayLab extends N.NavLab {
       hle.finish(r, { d0: 0 });
       return;
     }
-    if (q === APP_QUEUE && this.dispq_returns.includes(ra) && this.depth > 0) {
+    if (q === APP_QUEUE && this.dispq_returns.includes(ra) && (this.depth > 0 || this.display_task?.running())) {
       const [p, n] = unpack('<II', this.sim.read(r.a0, 8));
       const msg = Uint8Array.from(this.sim.read(p, n));
       const reply = { step: this.step_tag, queue: q, msg: bytesHex(msg), caller: h8(ra) };

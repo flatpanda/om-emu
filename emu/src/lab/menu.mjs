@@ -362,7 +362,8 @@ export class MenuLab extends T.TextDisplayLab {
     this.surfaces = [];
   }
   // ---- RTOS routing on K-native
-  in_display_run() { return (this.depth ?? 0) > 0 || this.display_runs > 0; }
+  // (with K-DISPTASK, src/lab/disptask.mjs, the DISPLAY task's own running is one too)
+  in_display_run() { return (this.depth ?? 0) > 0 || this.display_runs > 0 || !!this.display_task?.running(); }
   // S-LABSLEEP: the lab task runs a harness call of its own (not a settle, where it waits for the firmware's tasks):
   // a sleep there (OlyTaSS) is the lab clock's, as in a display run. Natively the lab task would wait for kernel ticks
   // that no lab time brings inside the call, and the idle would find every task blocked (E145's HighLevel create

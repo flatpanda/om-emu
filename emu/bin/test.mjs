@@ -553,6 +553,15 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
 }
+// K-DISPTASK (src/lab/disptask.mjs, OM_EMU_DISPLAY=task): the DISPLAY task as a kernel task, the frames of the lab's
+// runs (the start, S1, S2, playback, the menu; 4.1.9's race; --cpu3 native)
+{
+  const { disptaskSession } = await import('../test/test_disptask.mjs');
+  const r = await disptaskSession();
+  console.log(`K-DISPTASK, the DISPLAY task as a kernel task: ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // the strict mode (src/lab/strict.mjs, src/core/mem.mjs setStrict, src/fw/strict-allow.mjs): the units, then the stock
 // sessions and the patched routines, each model in a bin/session.mjs child of the test's own
 {
@@ -1597,12 +1606,15 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   const { irqRouteUnits, irqRouteFirmware } = await import('../test/test_irqroute.mjs');
   const { mtimeUnits } = await import('../test/test_mtime.mjs');
   const { cores3Units } = await import('../test/test_cpu3.mjs');
+  const { disptaskUnits } = await import('../test/test_disptask.mjs');
   for (const [label, r] of [
     ['session call token units (host/session.mjs)', callTokenUnits()],
     ['S-CAMFE control plane units', camFeUnits()],
     ['second core units on a blank image (src/core/cores.mjs)', await coresUnits()],
     ['the machine\'s third core: core numbers, a turn each, bank 3\'s request, snapshot (src/core/cores.mjs, src/dev/intc.mjs)', await cores3Units()],
     ['machine-owned time: the device event scheduler, the timer units on it, the cores on it (src/dev/sched.mjs)', await mtimeUnits()],
+    ['machine-owned time: the device event scheduler, the timer units on it (src/dev/sched.mjs)', await mtimeUnits()],
+    ['K-DISPTASK\'s option (src/lab/disptask.mjs)', await disptaskUnits()],
     ['S-RELSEQ / S-SEQSTANDBY units (HALF_AF)', await fnLeverUnits()],
     ['session CLI --cpu2 / --camapp / --play-native units', sessionCliUnits()],
     ['resource-block (0101) patch units (src/fw/respatch.mjs)', resPatchUnits()],

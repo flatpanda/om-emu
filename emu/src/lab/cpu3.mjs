@@ -223,6 +223,8 @@ export class Cpu3 {
     if (this.s.opts.mutant === 'cpu3-no-dispq3') return;
     lab.wrap(TSND_DTQ, (prev) => (h, r) => {
       if (disasm(r.mdr) !== PROXY_TSND_RETURN || (r.d0 & 0xFFFF) !== lab.display_queue) { prev(h, r); return; }
+      // K-DISPTASK (src/lab/disptask.mjs): the DISPLAY task runs and takes the message from its queue itself
+      if (lab.display_task) { self.display_msgs.push({ cmd: unpack('<4I', lab.sim.read(r.a0 >>> 0, 16))[2], native: true, lab_ns: lab.lab_time() }); prev(h, r); return; }
       if (r.d1 !== 16) throw new FirmwareError(`S-DISPQ3: a ${r.d1}-byte DISPLAY message through CPU 0's CPUCONN proxy`);
       const msg = Uint8Array.from(lab.sim.read(r.a0 >>> 0, 16)), words = unpack('<4I', msg), open = lab.dq?.open ?? false;
       if (lab.dq === null || lab.dq === undefined) throw new FirmwareError('S-DISPQ3: S-DISPQ is off (a mutant), so the DISPLAY message from core 3 has no run');

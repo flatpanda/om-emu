@@ -789,6 +789,11 @@ baseline update with a recorded reason.
   power task, the hot shoe, CPU 3's MDET service) stay until those devices are modelled.
 - DISPLAY as a kernel task (C04), then the other stand-ins one by one, each removal moving work from the harness to the
   firmware. This is the road to the full-boot LLE below.
+  Done (2026-12-02), opt-in on E143: `OM_EMU_DISPLAY=task` (K-DISPTASK, H-DISPSEND; `src/lab/disptask.mjs`): the
+  DISPLAY task activated after the display task init, every DISPLAY message through its kernel queue (S-DISPQ's runs
+  and S-DISPQ3 not used, S-DISPQ's queue-6 replies kept), the same frames for the start, S1, S2, playback, the menu,
+  4.1.9's race and `--cpu3 native` (`test/test_disptask.mjs`; `docs/hle-gaps/4.1.md` 4.1.9). Next: the default and its
+  golden re-record, `--hdmi on` with it, the touch task's loop (S-TPSEND) and DISPLAY_CHANGE's stand-in as tasks.
 
 **Phase 5: hardware evidence (S to start; needs a camera).**
 - A hardware report (C03): capture fixed screens from an OM-1 on v1.9 (HDMI or photos, defaults reset) and compare

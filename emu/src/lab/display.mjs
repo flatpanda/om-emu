@@ -685,6 +685,7 @@ export class DisplayLab extends OsdLab {
   _sync_send(hle, r) {
     const q = r.d0 & 0xFFFF;
     this.kernel.events.push(['send', `queue ${q} cmd ${r.d1}`, `param 0x${r.a0.toString(16)}`, where(r.mdr)]);
+    if (q === this._queue(DISPLAY_QUEUE) && this.display_task) { this.display_task.sync_send(r); return; }   // K-DISPTASK
     if (q === this._queue(DISPLAY_QUEUE)) {
       const saved = { ...r };
       this.display_sends.push([r.d1, r.a0 ? this.sim.read(r.a0, 16) : new Uint8Array(0), disasm(r.mdr)]);
@@ -756,6 +757,7 @@ export class DisplayLab extends OsdLab {
   }
   display_cmd(cmd, param) {
     const address = param !== null ? this.alloc(param, 16) : 0;
+    if (this.display_task) return this.display_task.send(cmd, address);   // H-DISPSEND (src/lab/disptask.mjs)
     this.task_message(DISPLAY_LOOP, DISPLAY_QUEUE, pack('<IIII', 0, 0, cmd, address), `DISPLAY cmd ${cmd}`);
   }
   drain_display_change() {

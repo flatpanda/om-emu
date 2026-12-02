@@ -154,3 +154,131 @@ export function rawFrame(lab, shot, G) {
   sim.write(address, data);
   return { handle, address, size: data.length, block, base, geometry: { src: G.src, bits: G.bits, stride: G.stride, width: G.width, height: G.height, crop: G.crop } };
 }
+
+// S-RAWTHUMB (with OM_EMU_REC_WB=on, src/lab/rec.mjs H-RECWB; docs/hle-gaps/4.3.md 4.3.18): the shot's thumbnail
+// buffer, which REC_PREPRO's white-balance step reads (its work record's +0: MM's address of TAKE's thumbnail handle,
+// 0x5053838d..0x5053839a), filled with a reduction of S-RAWFRAME's pattern. On the camera the capture fills it (which
+// unit is not read, ?); in the lab nothing did, and the step's auto white balance (0x50392d64) averaged zeros, took
+// the logarithm of 0 (0x50027b89: -FLT_MAX) and faulted in the float multiply 0x5002b18d (udf04: the product's
+// overflow; X, docs/hle-gaps/4.3.md 4.3.18). Where each value comes from (E143, D unless tagged):
+//   the buffer   the shot entry's +10, the handle TAKE's thumbnail lookup THUMB gives (0x503afb12: the entry's flag 1),
+//                which the white-balance step asks (0x5053838d) and hands MM_ADDR; MM's block from the handle's pool
+//                as for S-RAWFRAME, the address (12,pool) x (n - 1) + (8,pool); bank 1's pool is of a class of one
+//                region (poolOne, E143 0x5053711e; X on E143: its block 0x11c00 bytes at 0xb53cdf80, handle 0x101)
+//   the size     the computation's choice SIZE (0x5039106a..0x5039108c): a row of 10 bytes {u16 width, u16 height,
+//                ...} of the table T1 (run-time 0x605bd520) where the work record's +37 is 1, else T0 (0x605bd480), at
+//                the index of its +36's low four bits. The step's WORK (0x5053841f..0x50538431) clears +36 and sets +37
+//                to 1 where the shot record's +38764 is 12, so a still takes row 0 (E143's T0 row 0: 128 x 62, X)
+//   the planes   the computation's plane pointers (E143 0x50391611..0x50391657, after SIZE in the same function; E146
+//                0x50391615..0x5039165b, E147 0x5039b615..0x5039b65b, the same arithmetic in other registers): the
+//                width and height stored at +116 and +120, their product, and four stores at +148, +152, +156 and
+//                +160, each 2 x width x height on from the last, the first the buffer's address + 2wh - 2w: four
+//                planes of width x height halfwords back to back, rows of 2 x width bytes (each pointer at its
+//                plane's last row; planesAt reads the stores' order, not the arithmetic); its brightness loop
+//                (0x50393b4e..0x50393bed) averages planes 1 and 2 after a black level and a gain each (I: the two
+//                greens), so the planes are the Bayer's four sites
+//   A-RAWTHUMB-1 (I) the planes are R, Gr, Gb, B (the frame's RGGB sites), on the frame's 12-bit scale, each value the
+//                mean of S-RAWFRAME's pattern at that site over a cell of the frame (width x height cells over its
+//                G.width x G.height pixels, cell i spanning floor(i W / w) .. floor((i + 1) W / w)); how the camera
+//                reduces the frame, its window and its scale are not read
+const THUMB_E143 = {
+  thumb: 0x503AFB12,        // TAKE's lookup of a shot's thumbnail handle (d0 the id)
+  work: 0x5053841F,         // the white-balance step's +36 clear and +37 test of the record's +38764
+  size: 0x5039106A,         // the computation's choice of the size table (and, within PLANES_SPAN after it, its plane pointers)
+};
+// clr d0; movbu d0,(52,sp); movhu (OFF,a3),d0; movbu d0,(57,sp); movbu (MODE,a3),d0; cmp 12,d0 (MODE at bytes 13..16)
+const WORK_FORM = [0x00, 0xf8, 0x92, 0x34, 0xfa, 0x63, null, null, 0xf8, 0x92, 0x39, 0xfc, 0x43, null, null, null, null, 0xa0, 0x0c];
+const WORK_MODE = 13, WORK_STILL = 0, WORK_MODE_T1 = 12;
+// add 37,d0; mov d0,(16,sp); mov d0,a0; movbu (a0),d1; mov d3,d0; udfu01 10,d0; add T1,d0; mov d0,(20,sp); cmp 1,d1;
+// beq; mov d3,d0; udfu01 10,d0; add T0,d0; mov d0,(20,sp) (T1 at bytes 14..17, T0 at 30..33)
+const SIZE_FORM = [0x28, 0x25, 0x42, 0x10, 0xf1, 0xe0, 0xf0, 0x44, 0x8c, 0xf9, 0x14, 0x0a, 0xfc, 0xc0, null, null, null, null,
+  0x42, 0x14, 0xa5, 0x01, 0xc8, 0x0e, 0x8c, 0xf9, 0x14, 0x0a, 0xfc, 0xc0, null, null, null, null, 0x42, 0x14];
+const SIZE_T1 = 14, SIZE_T0 = 30;
+// the plane pointers, within PLANES_SPAN bytes after SIZE (E143 +0x5a7, E146 and E147 +0x5a7): `add 116,aN` and `add
+// 120,aN` (the width's and height's stores, 2x 74 / 2x 78), within 0x20 bytes on the multiply `udf01` (f6 1x), and
+// within 0x10 bytes on the four stores `mov Dn,(148,a0)`, (152,a0), (156,a0), (160,a0) (fa 1x 94 00 .. a0 00), each
+// within 0x10 bytes of the last
+const PLANES = 4, PLANES_SPAN = 0x700, PLANE_AT = [148, 152, 156, 160];
+function planesAt(b) {
+  const find = (from, span, f) => { for (let k = from; k < Math.min(from + span, b.length - 4); k++) if (f(k)) return k; return -1; };
+  const add = (k, v) => (b[k] & 0xfc) === 0x20 && b[k + 1] === v;
+  for (let i = 0; i < b.length - 4; i++) {
+    if (!add(i, 116)) continue;
+    const h = find(i + 2, 0x10, (k) => add(k, 120)), m = h < 0 ? -1 : find(h + 2, 0x20, (k) => b[k] === 0xf6 && (b[k + 1] & 0xf0) === 0x10);
+    let at = m;
+    for (const o of PLANE_AT) at = at < 0 ? -1 : find(at + 1, 0x10, (k) => b[k] === 0xfa && (b[k + 1] & 0xf0) === 0x10 && b[k + 2] === o && b[k + 3] === 0);
+    if (at >= 0) return i;
+  }
+  return -1;
+}
+// a pool class of one region (E143's bank 1, 0x5053711e; E146 0x5051434c, E147 0x5052348c; D): `cmp MAX,d2` (the
+// handle's low byte: 192 on E143, 256 on E146 and E147) and, after it, `mov (12,aP),d0; mov (8,aP),d1; udf01 d0,Dn`
+// (block, base, the multiply), with no load of a region's count. Returns MAX, or null for another form
+function poolOne(b) {
+  const lim = b.findIndex((x, i) => x === 0xfa && b[i + 1] === 0xca);
+  const at = b.findIndex((x, i) => i > lim && x === 0xf8 && (b[i + 1] & 0xf0) === 0x00 && b[i + 2] === POOL_BLOCK && b[i + 3] === 0xf8 && (b[i + 4] & 0xf0) === 0x00 && b[i + 5] === POOL_BASE && b[i + 6] === 0xf6 && (b[i + 7] & 0xf0) === 0x10);
+  return lim >= 0 && at > lim && poolCount(b) === null ? b[lim + 2] | b[lim + 3] << 8 : null;
+}
+const u32le = (b, i) => (b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24) >>> 0;
+
+// The thumbnail's reading on this body, or {skip: reason} where its bytes differ
+export function thumbGeometry(sim, R = THUMB_E143) {
+  const none = Object.entries(R).find(([, a]) => isUnmapped(A(a)));
+  if (none) return { skip: `the port places no ${none[0]} (E143 ${h8(none[1])}) on this body` };
+  const read = (k, form) => { const b = sim.read(runtime(A(R[k])), form.length); return matches(b, form) ? b : null; };
+  const w = read('work', WORK_FORM), s = read('size', SIZE_FORM), p = s && planesAt(sim.read(runtime(A(R.size)), PLANES_SPAN));
+  if (!w) return { skip: `the white-balance step's work record ${h8(A(R.work))} has another form on this body` };
+  if (!s) return { skip: `the white-balance computation's size choice ${h8(A(R.size))} has another form on this body` };
+  if (p < 0) return { skip: `the white-balance computation's plane pointers are not found within 0x${PLANES_SPAN.toString(16)} bytes after ${h8(A(R.size))} on this body` };
+  return { thumb: A(R.thumb), mode: u32le(w, WORK_MODE), t0: u32le(s, SIZE_T0), t1: u32le(s, SIZE_T1) };
+}
+
+// the four planes (A-RAWTHUMB-1) of a w x h thumbnail of the frame G, made once per geometry
+let thumbCached = null;
+export function thumbPattern(G, w, h) {
+  const key = `${G.width}:${G.height}:${w}:${h}`;
+  if (thumbCached?.key === key) return thumbCached.data;
+  // the mean of round(4095 v / (n - 1)) over the v of parity `odd` in [lo, hi)
+  const mean = (lo, hi, odd, n) => {
+    let s = 0, c = 0;
+    for (let v = lo + ((lo & 1) !== odd ? 1 : 0); v < hi; v += 2) { s += Math.round(4095 * v / (n - 1)); c++; }
+    return c ? Math.round(s / c) : 0;
+  };
+  const cells = (n, k) => Array.from({ length: k }, (_, i) => [Math.floor(i * n / k), Math.floor((i + 1) * n / k)]);
+  const xs = cells(G.width, w), ys = cells(G.height, h);
+  const R = xs.map(([lo, hi]) => mean(lo, hi, 0, G.width)), B = ys.map(([lo, hi]) => mean(lo, hi, 1, G.height));
+  const data = new Uint8Array(PLANES * w * h * 2), dv = new DataView(data.buffer);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const at = (y * w + x) * 2, plane = w * h * 2;
+      dv.setUint16(at, R[x], true); dv.setUint16(plane + at, 2048, true); dv.setUint16(2 * plane + at, 2048, true); dv.setUint16(3 * plane + at, B[y], true);
+    }
+  }
+  thumbCached = { key, data };
+  return data;
+}
+
+// S-RAWTHUMB on a shot {id, record} after S-RAWFRAME (G its geometry, T thumbGeometry's): TAKE's thumbnail handle and
+// MM's address natively, the size by the record's mode as the white-balance step picks it, the planes written. Returns
+// {handle, address, size, block, width, height}; throws where the buffer is missing or the planes do not fit MM's block
+export function rawThumb(lab, shot, G, T) {
+  const sim = lab.sim, e0 = lab.kernel.errors.length;
+  const handle = lab.call(T.thumb, { d0: shot.id }, null, null, 2000000).d0 & 0xFFFF;
+  const address = lab.call(G.mm_addr, { d0: handle }, null, null, 2000000).d0 >>> 0;
+  if (!handle || !address || lab.kernel.errors.length !== e0) throw new RawFrameError(`S-RAWTHUMB: the shot ${shot.id}'s thumbnail handle 0x${handle.toString(16)}, MM's address ${h8(address)} (error logs: ${lab.kernel.errors.slice(e0).map(([c]) => h8(c)).join(' ') || 'none'})`);
+  const pool = sim.u32(G.banks + 8 * (handle >>> 8) + 4) >>> 0, method = pool ? sim.u32(sim.u32(pool) + 8) >>> 0 : 0;
+  // bank 0's class (the first region's count at G.pool_count), or a class of one region (poolOne: n 1..MAX at
+  // (12,pool) x (n - 1) + (8,pool), D), read by its loads
+  const one = method && method !== G.pool_addr ? poolOne(sim.read(method, POOL_SPAN)) : null;
+  if (!pool || (method !== G.pool_addr && !one)) throw new RawFrameError(`S-RAWTHUMB: the thumbnail handle 0x${handle.toString(16)}'s pool ${h8(pool)} has the address method ${h8(method)}, neither bank 0's class ${h8(G.pool_addr)} nor one of one region`);
+  const n = handle & 0xFF, count = one ?? u16(sim.read(pool + G.pool_count, 2), 0), block = sim.u32(pool + POOL_BLOCK) >>> 0, base = sim.u32(pool + POOL_BASE) >>> 0;
+  if (n < 1 || n > count || address !== (base + block * (n - 1)) >>> 0) throw new RawFrameError(`S-RAWTHUMB: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${count} blocks)`);
+  // the size table's row 0 (the step's +36 cleared), T1 where the record's mode byte is 12
+  const mode = sim.read(shot.record + T.mode, 1)[0], row = sim.read(mode === WORK_MODE_T1 ? T.t1 : T.t0, 4), width = u16(row, 0), height = u16(row, 2);
+  if (mode !== WORK_STILL && mode !== WORK_MODE_T1) throw new RawFrameError(`S-RAWTHUMB: the shot record's +${T.mode} is ${mode}, neither a still's ${WORK_STILL} nor ${WORK_MODE_T1}: its thumbnail is not read`);
+  const data = thumbPattern(G, width, height);
+  if (!width || !height || data.length > block) throw new RawFrameError(`S-RAWTHUMB: the thumbnail's ${width} x ${height} x ${PLANES} halfwords do not fit MM's block of 0x${block.toString(16)}`);
+  if (!mapped(sim, address) || !mapped(sim, address + data.length - 1)) throw new RawFrameError(`S-RAWTHUMB: MM's block ${h8(address)}..${h8(address + data.length)} lies outside the lab's DRAM`);
+  sim.write(address, data);
+  return { handle, address, size: data.length, block, width, height };
+}

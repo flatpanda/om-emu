@@ -1188,6 +1188,18 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   console.log(lines.find((l) => /^H-SHOTALLOC over/.test(l)) ?? 'H-SHOTALLOC over 2 pictures (E143, 384 MiB): FAILED');
   if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `E143 384 MiB: ${l.trim()}`)); bad += 1; }
 }
+// H-RECWB with S-RAWTHUMB (test_shotalloc.mjs --wb, OM_EMU_REC_WB=on, off by default): the shot's thumbnail filled,
+// REC_PREPRO's white-balance step natively with non-zero gains and the image library's parameter set natively with
+// the status 0, over 3 pictures on E143, E146 and E147
+{
+  const { spawnSync } = await import('node:child_process');
+  for (const m of ['E143', 'E146', 'E147']) {
+    const r = spawnSync(process.execPath, [new URL('../test/test_shotalloc.mjs', import.meta.url).pathname, '--session', '--wb', '--shots', '3'], { env: { ...process.env, OM_EMU_MODEL: m }, encoding: 'utf8' });
+    const lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(lines.find((l) => /^H-SHOTALLOC over/.test(l)) ?? `H-SHOTALLOC over 3 pictures (${m}, H-RECWB): FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${m} H-RECWB: ${l.trim()}`)); bad += 1; }
+  }
+}
 // H-TAKEFILLS (test_takefills.mjs): TAKE's own fills of the shot natively against S-EXIFPRM's copies, the record
 // compared byte for byte, on E143, E146 and E147, each in a process of its own (takepic, the lens fill and the third
 // fill with S-AFMKNT among them, and StlRdy1's strobe request after H-STBPROP, Sv filled); on E143 also S-AFMKNT's

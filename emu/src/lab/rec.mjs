@@ -96,6 +96,15 @@
 //               In use only where that block is memory of the lab's (rec.raw_skip says why not): MM's bank 0 starts at
 //               0xb8000000, inside the E143 family's 512 MiB of DRAM since 2026-11-23 (src/fw/board.mjs dram_size;
 //               before, 384 MiB, it was not in use by default; docs/hle-gaps/4.3.md 4.3.17)
+//   S-RAWTHUMB  (with S-RAWFRAME and OM_EMU_REC_WB=on, off by default; E143, E146, E147 where the forms rawframe.mjs
+//               thumbGeometry reads are found; docs/hle-gaps/4.3.md 4.3.18) the shot's thumbnail, which REC_PREPRO's
+//               white-balance step reads: its handle by TAKE's thumbnail lookup and its address by MM's, natively, its
+//               size the step's table row (128 x 62), four planes of a reduction of S-RAWFRAME's pattern (A-RAWTHUMB-1)
+//   H-RECWB     (with S-RAWTHUMB) REC_PREPRO's white-balance step natively in REC_PREPRO's place, after TAKE's fills
+//               and before REC_IMAGE's post: rec_precon_wb_exec (0x5054eeeb) on the shot's record, HandleTarget and Mode,
+//               as rec_precon_exec calls it for a still; its gains (the record's +37810..) must not be 0, and with them
+//               the image library's parameter set runs natively in REC_IMAGE's task (S-JPEGENC's skip of it dropped;
+//               its status must be 0), which calls REC's white-balance callback into the maker notes' WB_RBLevels
 //   H-TAKEFILLS (where the rule reads them, fact 'take_fills', src/fw/facts.mjs takeFills: E143, E146, E147, with
 //               H-SHOTALLOC's shot; docs/hle-gaps/4.3.md 4.3.13) TAKE's own fills of the shot natively, before the rest of
 //               S-EXIFPRM, in the still states' order on TAKE's context (0x62a4a358) and a take-picture packet of the
@@ -259,7 +268,8 @@
 //               (0x50542c97 to 0x50491c9f) is skipped with the status 0, the run returns 0, and Jpeg_Result writes the
 //               stream and Size. The set divides the request's white balance R and B gains by the smaller of its two
 //               G gains (0x505099e0 from 0x50509ac9), which ImageParam copies from the shot record's +37810.. and
-//               REC_PREPRO's rec_precon_wb_exec fills on the camera: 0 here (X, D). ImageParam's body natively asks
+//               REC_PREPRO's rec_precon_wb_exec fills on the camera: 0 here (X, D; with H-RECWB, OM_EMU_REC_WB=on, the
+//               step's gains, and the set runs natively: docs/hle-gaps/4.3.md 4.3.18). ImageParam's body natively asks
 //               TAKE's shot table for its four sources' buffers (rec_ImgProCtrl_Src_Bayer, _Thumb, _ThumbICam1,
 //               _ThumbICam2, by HandleTarget): with H-SHOTALLOC's shot each finds its handle and MM its buffer, and
 //               nothing is logged from the post to the parameter set's call (X; the record's errlog); with no shot
@@ -289,9 +299,9 @@
 import { FirmwareError, runtime, disasm, where } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { K_CFLUSH } from './menu.mjs';
-import { MODEL_INFO, fact, A } from '../fw/model.mjs';
+import { MODEL_INFO, fact, A, isUnmapped } from '../fw/model.mjs';
 import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143 } from '../fw/facts-const.mjs';
-import { geometry as rawGeometry, rawFrame } from './rawframe.mjs';
+import { geometry as rawGeometry, rawFrame, thumbGeometry, rawThumb } from './rawframe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 class RecError extends FirmwareError {}
@@ -392,6 +402,14 @@ export const HEADER = REC_FILE_E143.jpeg.header;
 // IMG_PRECON's module init (H-RECPRECON), E143's, at its place in the build (bin/port.mjs; src/lab/take.mjs's H-EXPINIT
 // runs the same function)
 const PRECON_INIT = 0x502A49B3;
+// H-RECWB (OM_EMU_REC_WB=on; docs/hle-gaps/4.3.md 4.3.18), E143's, each taken through A() and its bytes checked:
+// rec_precon_wb_exec (REC's trace id 39; a0 the shot's record, d0 HandleTarget, d1 Mode), which rec_precon_exec calls
+// for a still whose record's +7626 is 0 (0x5054f784, D) and which calls the white-balance step 0x5053823f with the
+// record, HandleTarget and (Mode & 0xf000) == 0x2000 (0x5054ef09..0x5054ef19, D); the step's write of its block into the
+// record (`mov (8,sp),a3; add GAINS,a2; mov -18,d1`, 0x50538948: 18 halfwords at GAINS, the record's +37810.., of which
+// ImageParam hands the parameter set +37810, +37816, +37812 and +37814, docs/hle-gaps/4.3.md 4.3.4)
+const RECWB_E143 = { exec: 0x5054EEEB, call: 0x5054EF19, step: 0x5053823F, gains: 0x50538948 };
+const RECWB_GAINS_FORM = [0x5f, 0x08, 0xfc, 0xd2, null, null, null, null, 0x85, 0xee], RECWB_GAINS = 4, RECWB_BLOCK = 18;
 // the rule's facts for this model (E143's given at REC_FILE_E143); throws on a body without them
 const recFacts = () => fact('rec_file', REC_FILE_E143);
 
@@ -428,6 +446,11 @@ export class RecFile {
     // src/fw/facts.mjs takeFills)
     this.fills = this.exposure && this.shot ? fact('take_fills', TAKE_FILLS_E143) : null;
     this.raw = undefined;          // S-RAWFRAME's geometry with H-SHOTALLOC's shot (raw_geometry(): read at first use)
+    // H-RECWB with S-RAWTHUMB, and the parameter set natively (OM_EMU_REC_WB=on, with S-RAWFRAME: wb_geometry())
+    // (the session's env.rec_wb, else OM_EMU_REC_WB: 'on'; off by default, src/lab/play.mjs rec_wb)
+    this.wb_on = !!this.image && !!this.s.rec_wb?.();
+    this.wb = undefined; this.wb_skip = null;
+    this.wb_runs = 0;
     this.images = [];              // each picture's REC_IMAGE run {task, encoded, reply, alive, fills, take, shot, raw: S-RAWFRAME's fill}
     // the E118 family's REC version (recFileFrame): REC_FILE's file context is rec_file_record's frame's, so each
     // picture's file is read from the registration's block at FILECLBK's reply, and REC_FILE's reply is taken (the
@@ -518,6 +541,38 @@ export class RecFile {
       if (G.again) { this.raw = undefined; return null; }     // (before MM's init: asked again later)
     }
     return this.raw;
+  }
+  // H-RECWB's and S-RAWTHUMB's reading where OM_EMU_REC_WB is on, S-RAWFRAME in use and the body's bytes have the forms
+  // they read, else null (wb_skip the reason)
+  wb_geometry() {
+    if (this.wb === undefined) {
+      if (!this.wb_on) return null;
+      const why = (skip) => { this.wb = null; this.wb_skip = skip; return null; };
+      if (!this.raw_geometry()) return this.raw === undefined ? null : why(`S-RAWFRAME is not in use (${this.raw_skip})`);
+      const T = thumbGeometry(this.lab.sim);
+      if (T.skip) return why(T.skip);
+      const none = Object.entries(RECWB_E143).find(([, a]) => isUnmapped(A(a)));
+      if (none) return why(`the port places no ${none[0]} (E143 ${h8(none[1])}) on this body`);
+      const W = Object.fromEntries(Object.entries(RECWB_E143).map(([k, a]) => [k, A(a)]));
+      const c = this.lab.sim.read(runtime(W.call), 7), g = this.lab.sim.read(runtime(W.gains), RECWB_GAINS_FORM.length);
+      if (c[0] !== 0xDD || ((W.call + (c[1] | c[2] << 8 | c[3] << 16 | c[4] << 24)) >>> 0) !== W.step) return why(`${h8(W.call)} is not rec_precon_wb_exec's call of the white-balance step ${h8(W.step)}`);
+      if (!RECWB_GAINS_FORM.every((v, i) => v === null || g[i] === v)) return why(`the white-balance step's write of its block ${h8(W.gains)} has another form on this body`);
+      this.wb = { ...W, gains: (g[RECWB_GAINS] | g[RECWB_GAINS + 1] << 8 | g[RECWB_GAINS + 2] << 16 | g[RECWB_GAINS + 3] << 24) >>> 0, thumb: T };
+    }
+    return this.wb;
+  }
+  // H-RECWB: REC_PREPRO's white-balance step natively on the shot, in REC_PREPRO's place (after TAKE's fills and the
+  // EXIF set, before REC_IMAGE's post), as rec_precon_exec calls it for a still: rec_precon_wb_exec(record, HandleTarget,
+  // Mode). Requires no error log and the four gains ImageParam hands the parameter set not 0 (the set divides by the
+  // smaller G gain). Returns {gains: the record's 18 halfwords at GAINS}
+  wb_step(shot) {
+    const W = this.wb, lab = this.lab, sim = lab.sim, e0 = lab.kernel.errors.length;
+    lab.call(W.exec, { a0: shot.record, d0: shot.id, d1: STILL }, null, null, 50000000);
+    const b = sim.read(shot.record + W.gains, 2 * RECWB_BLOCK), gains = Array.from({ length: RECWB_BLOCK }, (_, i) => b[2 * i] | b[2 * i + 1] << 8);
+    const logs = lab.kernel.errors.slice(e0).map(([c]) => h8(c));
+    if (logs.length || gains.slice(0, 4).some((v) => v === 0)) throw new RecError(`H-RECWB: rec_precon_wb_exec ${h8(W.exec)} left the record's +${W.gains}.. ${gains.slice(0, 4).join(' ')} (error logs: ${logs.join(' ') || 'none'})`);
+    this.wb_runs += 1;
+    return { gains };
   }
   // H-SHOTALLOC's end: the application's free of the shot (api_rec's free natively), after which TAKE's entry is free
   shot_free(shot) {
@@ -674,7 +729,11 @@ export class RecFile {
     const shot = this.shot_alloc();
     // S-RAWFRAME: the shot's Bayer buffer filled with the lab's pattern, before S-EXIFPRM and REC_PREPRO's place
     const raw = shot && this.raw_geometry() ? rawFrame(lab, shot, this.raw) : null;
+    // S-RAWTHUMB: the shot's thumbnail, a reduction of S-RAWFRAME's pattern, for REC_PREPRO's white-balance step
+    const wb = raw && this.wb_geometry() ? { thumb: rawThumb(lab, shot, this.raw, this.wb.thumb) } : null;
     const { x, clock, date, take, exposure } = this.exif_param(shot);
+    // H-RECWB: REC_PREPRO's white-balance step in its place, after TAKE's fills and before REC_IMAGE
+    if (wb) Object.assign(wb, this.wb_step(shot));
     // Dual Independent (RecordMediaMode 2, 3): REC_IMAGE's double-slot test (0x5053dd22, D, docs/hle-gaps/4.8.md 4.8.14)
     // makes a second image for the second slot where the shot record's second-slot image settings (+38000, +38016,
     // +38020; TAKE's shot record fill writes them for 2 and 3, 0x503bbb6f..0x503bbc23) differ from the first slot's
@@ -710,8 +769,9 @@ export class RecFile {
       if (P.RecordDevice !== null) put('RecordDevice', '<H', CARD);
       put('FileType', '<B', JPEG);
     }
-    const { header, size, size2 = size } = this.image ? this.image_native(pk, stream, take, exposure, shot, second) : this.image_lab(pk, stream);
+    const { header, size, size2 = size } = this.image ? this.image_native(pk, stream, take, exposure, shot, second, !!wb) : this.image_lab(pk, stream);
     if (raw) this.images[this.images.length - 1].raw = raw;
+    if (wb) this.images[this.images.length - 1].wb = wb;
     if (shot) this.shot_free(shot);
     // the file, from REC_FILE's context of the packet's Media (rec_file_record picks it by Media's value, the second
     // for 1: 0x5053ff29..0x5053ff37, D; its fnode and DCF block, storage.mjs REC's layouts); where rec_make_file keeps
@@ -793,8 +853,9 @@ export class RecFile {
   // second time for the second slot (docs/hle-gaps/4.8.md 4.8.24: its switch sets SlotNo 1 and puts the second slot's
   // settings in the shot record's first-slot fields, then the image's make and mode step run again), so S-JPEGENC
   // encodes twice, the second time with SlotNo 1, and REC_FILE's packet has the second image at BuffAddrDoubleSlot /
-  // BuffSizeDoubleSlot (returned as size2)
-  image_native(pk, stream, take, exposure, shot, two = false) {
+  // BuffSizeDoubleSlot (returned as size2). set: the image library's parameter set natively (after H-RECWB's gains, the
+  // divisor it needs), its status required 0; else skipped with the status 0 (S-JPEGENC)
+  image_native(pk, stream, take, exposure, shot, two = false, set = false) {
     const lab = this.lab, sim = lab.sim, R = this.R, J = R.jpeg, P = R.packet.fields, I = this.image, who = 'S-RECREQ';
     const imgpro = lab.sim.m.devices.imgpro, runs0 = imgpro?.runs ?? 0;
     const alive = lab.alloc(new Uint8Array(4), 4);
@@ -811,7 +872,7 @@ export class RecFile {
     const slotNo = (at) => sim.read((DS.slot.record === null ? at : sim.u32(at + DS.slot.record) >>> 0) + DS.slot.at, 1)[0];
     const c = sim.read(runtime(E.set_call), 7);
     if (c[0] !== 0xDD || ((E.set_call + (c[1] | c[2] << 8 | c[3] << 16 | c[4] << 24)) >>> 0) !== E.set) throw new RecError(`S-JPEGENC: ${h8(E.set_call)} is not ImageParam's call of the parameter set ${h8(E.set)}`);
-    const run = { task: null, encoded: 0, set: 0, run: 0, id: 0, handle: 0, released: 0, addr: null, reply: null, errlog: null, encodes: [] };
+    const run = { task: null, encoded: 0, set: 0, set_status: [], run: 0, id: 0, handle: 0, released: 0, addr: null, reply: null, errlog: null, encodes: [] };
     const ours = (at, what) => { if (u32(at, 'pExifParam') !== u32(pk, 'pExifParam')) throw new RecError(`S-JPEGENC: ${what} on a packet ${h8(at)} that is not S-RECREQ's`); };
     // the image: the packet, or REC_IMAGE's image record the packet points at
     const image = (at) => (M.record ? sim.u32(at + M.record.at) >>> 0 : at);
@@ -824,7 +885,7 @@ export class RecFile {
       // (each encode's SlotNo: read only where a second image is made)
       run.encodes.push({ addr, size: J.header + stream.length, slot: two ? slotNo(at) : null, task: run.task });
     };
-    const hooked = [I.reply.fn, E.set_call, E.run, E.result, E.release];
+    const hooked = [I.reply.fn, E.set_call, E.run, E.result, E.release, ...(set ? [E.set_call + 7] : [])];
     // the firmware's error logs from the post to the parameter set's call (ImageParam's sources, docs/hle-gaps/4.3.md
     // 4.3.4): [code, caller] each; and the handle ImageParam hands the set (d0, loaded from the image right before the
     // call, the rule's form), which the run's read at the rule's id must match
@@ -833,8 +894,11 @@ export class RecFile {
       ours(sim.u32(r.sp + E.packet) >>> 0, "ImageParam's call of the parameter set");
       run.set += 1; run.handle = r.d0 >>> 0;
       run.errlog = lab.kernel.errors.slice(e0).map(([c, , , w]) => [h8(c), /disasm (0x[0-9a-f]+)/.exec(w)?.[1] ?? w]);
-      h.skip_call({ ...r, d0: 0 });
-    }, 'S-JPEGENC');
+      if (set) lab.passthrough(r);
+      else h.skip_call({ ...r, d0: 0 });
+    }, set ? 'obs-rec-set' : 'S-JPEGENC');
+    // (natively: the set's status where ImageParam takes it back, the instruction after the call)
+    if (set) lab.observe(E.set_call + 7, (l, r) => { run.set_status.push(r.d0 & 0xFFFF); }, 'obs-rec-set-status');
     lab.hook(E.run, (h, r) => { const at = r.a0 >>> 0; ours(at, 'the run'); run.run += 1; run.id = sim.u32(image(at) + E.id) >>> 0; h.finish(r, { d0: 0 }); }, 'S-JPEGENC');
     lab.observe(E.release, (l, r) => { ours(r.a0 >>> 0, 'the release'); run.released += 1; }, 'obs-rec-release');
     lab.hook(E.result, (h, r) => { const at = r.a0 >>> 0; ours(at, 'rec_ImgPro_Jpeg_Result'); encode(at); h.finish(r); }, 'S-JPEGENC');
@@ -859,7 +923,7 @@ export class RecFile {
     } finally { for (const a of hooked) lab.hooks.delete(runtime(a)); }
     const y = run.reply, fills = (imgpro?.log ?? []).filter((f) => f.n > runs0);
     // S-JPEGENC's steps
-    const steps = { set: run.set, run: run.run, result: run.encoded, id: run.id, handle: run.handle, released: run.released };
+    const steps = { set: run.set, ...(set && { set_status: run.set_status }), run: run.run, result: run.encoded, id: run.id, handle: run.handle, released: run.released };
     const record = { task: run.task, encoded: run.encoded, steps, errlog: run.errlog, reply: y, alive: sim.u32(alive) >>> 0, fills: fills.map((f) => ({ mode: f.mode, dst: f.dst, bytes: f.bytes, rows: f.rows, value: f.value })), take, exposure,
       shot: shot && { id: shot.id, record: shot.record, flags: shot.flags, entry: shot.entry } };
     this.images.push(record);
@@ -868,7 +932,7 @@ export class RecFile {
     const n = two ? 2 : 1, [e1, e2] = run.encodes;
     record.encodes = run.encodes;
     const second = !two || (e1?.slot === 0 && e2?.slot === 1 && y.addr2 === e2.addr && y.size2 === y.header + stream.length && e2.addr !== e1.addr);
-    if (run.encoded !== n || run.set !== n || run.run !== n || !run.id || run.id !== run.handle || run.released !== n || run.encodes.some((e) => e.task !== I.task.id) || y.status !== 0 || y.header !== J.header || y.addr !== e1?.addr || y.size !== y.header + stream.length || !second || record.alive !== 0) {
+    if (run.encoded !== n || run.set !== n || (set && (run.set_status.length !== n || run.set_status.some((v) => v !== 0))) || run.run !== n || !run.id || run.id !== run.handle || run.released !== n || run.encodes.some((e) => e.task !== I.task.id) || y.status !== 0 || y.header !== J.header || y.addr !== e1?.addr || y.size !== y.header + stream.length || !second || record.alive !== 0) {
       throw new RecError(`${who}: REC_IMAGE encoded ${run.encoded} times (want ${n})${run.task === I.task.id ? ' in its task' : ''} (S-JPEGENC's steps ${JSON.stringify(steps)}, the encodes ${JSON.stringify(run.encodes)}), REC_FILE replied status 0x${y.status.toString(16)}, HeaderSize ${y.header}, BuffAddr1 ${h8(y.addr)}, BuffSize1 ${y.size}${two ? `, BuffAddrDoubleSlot ${h8(y.addr2)}, BuffSizeDoubleSlot ${y.size2}` : ''} (the stream ${stream.length} bytes), pAlive ${record.alive}`);
     }
     return { header: y.header, size: y.size, ...(two && { size2: y.size2 }) };
@@ -955,9 +1019,10 @@ export class RecFile {
 // The stand-ins a RecFile uses (src/lab/player.mjs's list): with REC_IMAGE natively (H-RECIMGPRO where the
 // application's start did not run the image library's init; H-RECPRECON where the EXIF set runs natively and
 // H-EXPINIT did not run IMG_PRECON's init; S-RAWFRAME and A-RAWFRAME-1 with H-SHOTALLOC where its geometry and MM's
-// block are found), the E144 family's and recFileInline's with S-RECIMAGE
+// block are found; S-RAWTHUMB, A-RAWTHUMB-1 and H-RECWB with it where OM_EMU_REC_WB is on and their forms are found),
+// the E144 family's and recFileInline's with S-RECIMAGE
 export function recStandIns(rec) {
-  return rec.image ? ['H-EXIFINIT', ...(rec.precon_by_rec() ? ['H-RECPRECON'] : []), 'H-RECINIT', 'H-RECSHARED', ...(rec.imgpro_by_rec() ? ['H-RECIMGPRO'] : []), 'H-RECFILE', 'H-RECIMAGE', ...(rec.shot ? ['H-SHOTALLOC'] : []), ...(rec.shot && rec.raw_geometry() ? ['S-RAWFRAME', 'A-RAWFRAME-1'] : []), ...(rec.fills ? ['H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT'] : []), 'S-EXIFPRM', 'S-RECREQ', 'S-JPEGENC']
+  return rec.image ? ['H-EXIFINIT', ...(rec.precon_by_rec() ? ['H-RECPRECON'] : []), 'H-RECINIT', 'H-RECSHARED', ...(rec.imgpro_by_rec() ? ['H-RECIMGPRO'] : []), 'H-RECFILE', 'H-RECIMAGE', ...(rec.shot ? ['H-SHOTALLOC'] : []), ...(rec.shot && rec.raw_geometry() ? ['S-RAWFRAME', 'A-RAWFRAME-1'] : []), ...(rec.shot && rec.wb_geometry() ? ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB'] : []), ...(rec.fills ? ['H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT'] : []), 'S-EXIFPRM', 'S-RECREQ', 'S-JPEGENC']
     : ['H-EXIFINIT', 'H-RECINIT', 'H-RECFILE', 'S-EXIFPRM', 'S-RECIMAGE', 'S-JPEGENC'];
 }
 // The lab's JPEG as the encoder's stream: without the JFIF APP0 that follows its SOI (the file's APPn segments are the

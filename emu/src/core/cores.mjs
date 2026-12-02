@@ -17,8 +17,11 @@
 // A core 2 at one of its poll pcs (a loop that only reads the words of a range and does nothing else until they change)
 // sleeps the same way, and also wakes when a byte of that range changes, going on from the poll pc (H-CPU2POLL); a
 // poll's predicate on the range can keep it from sleeping (the loop then runs on to its own halt).
+// More cores (the option's more: CPU 3 behind --cpu3 native, docs/hle-gaps/4.6.md 4.6.13) are each a core like the
+// second: their own pages, bank and stops, a turn each after every quantum of core 0, in the order given (the second
+// core first). The calls that name a core take its number and default to the second core.
 // Lab time does not move in a turn (FIDELITY 1.1). The harness talks to core 0 only: every turn ends on core 0.
-// A second core's stop at one of its own breakpoints calls the lab's onStop(pc, api), which returns 'go' (the handler
+// Another core's stop at one of its own breakpoints calls the lab's onStops[core] or onStop(pc, api), which returns 'go' (the handler
 // moved the pc), 'step' (run the instruction at the stop, then go on), or 'park' (with api.park(why): the core runs no
 // more; the lab reports it). A fault parks the core with its trap line. Any error the handler throws parks it too, with
 // the error kept (problem()), so that a firmware outcome on core 2 never stops core 0 mid-instruction.
@@ -43,29 +46,37 @@ class Ctx {
 }
 
 export class Cores {
-  constructor(m, intc, { second = 2, quantum = 2000 } = {}) {
+  constructor(m, intc, { second = 2, more = [], quantum = 2000 } = {}) {
     if (!Number.isInteger(quantum) || quantum < 1) throw new RangeError(`cores: quantum ${quantum}: a positive instruction count`);
-    this.m = m; this.intc = intc; this.second = second; this.quantum = quantum;
+    const others = [second, ...more];
+    if (others.some((n) => !Number.isInteger(n) || n < 1) || new Set(others).size !== others.length) throw new RangeError(`cores: cores ${others}: distinct core numbers above 0`);
+    this.m = m; this.intc = intc; this.second = second; this.others = others; this.quantum = quantum;
     this.cur = 0; this.q0 = 0; this.kick0 = false; this.interleave = false;
-    this.ctx = { 0: new Ctx(0), [second]: new Ctx(second) };
-    this.onStop = null;
-    this.stats = { turns: 0, insns: 0, switches: 0, halts: 0, wakes: 0, skipped: 0 };
+    this.ctx = { 0: new Ctx(0) };
+    for (const n of others) this.ctx[n] = new Ctx(n);
+    this.onStop = null;              // the stop handler of a core without its own (onStops)
+    this.onStops = {};               // core -> its stop handler
+    this.stats = { turns: 0, insns: 0, switches: 0, halts: 0, wakes: 0, skipped: 0 };   // the second core's
+    this.statsOf = { [second]: this.stats };
+    for (const n of more) this.statsOf[n] = { turns: 0, insns: 0, switches: 0, halts: 0, wakes: 0, skipped: 0 };
     this.problems = [];
-    const c0 = this.ctx[0], c2 = this.ctx[second];
+    const c0 = this.ctx[0];
     for (const p of [CORE_PAGE, LOCAL_PAGE]) c0.pages.set(p, pageState(p));
-    // the second core's own pages: RAM, zero but for its core number (the hardware's register, which no code writes,
+    // each other core's own pages: RAM, zero but for its core number (the hardware's register, which no code writes,
     // cores spec 2; A-COREID)
-    for (const [p, name] of [[CORE_PAGE, `om1.cpu${second}-sysregs`], [LOCAL_PAGE, `om1.cpu${second}-local-ram`]]) {
-      const keep = pageState(p), off = allocWindow(0x10000);
-      setPageState(p, { list: null, rp: -1, wp: -1, wpl: -1 });
-      addRegion({ base: p * 0x10000, size: 0x10000, kind: K_RAM, off, name });
-      c2.pages.set(p, pageState(p));
-      setPageState(p, keep);
-      if (p === CORE_PAGE) { U8[off + CORE_ID] = second; markDirty(off, 0x10000); }
+    for (const n of others) {
+      for (const [p, name] of [[CORE_PAGE, `om1.cpu${n}-sysregs`], [LOCAL_PAGE, `om1.cpu${n}-local-ram`]]) {
+        const keep = pageState(p), off = allocWindow(0x10000);
+        setPageState(p, { list: null, rp: -1, wp: -1, wpl: -1 });
+        addRegion({ base: p * 0x10000, size: 0x10000, kind: K_RAM, off, name });
+        this.ctx[n].pages.set(p, pageState(p));
+        setPageState(p, keep);
+        if (p === CORE_PAGE) { U8[off + CORE_ID] = n; markDirty(off, 0x10000); }
+      }
     }
     setLocalPage(LOCAL_PAGE);
     intc.setIrq = (req) => this._request(0, req);
-    intc.enableSecond(second, (req) => this._request(second, req));
+    for (const n of others) intc.enableSecond(n, (req) => this._request(n, req));
   }
   // a core's request line (the controller's callbacks): the running core's S, else its saved fields
   _request(n, req) {
@@ -88,15 +99,15 @@ export class Cores {
     for (const [p, st] of to.pages) setPageState(p, st);
     IO.n = to.io.n; IO.pc = to.io.pc;
     CST.n.set(to.cst.n); CST.o.set(to.cst.o); CST.k = to.cst.k;
+    this.statsOf[n === 0 ? this.cur : n].switches += 1;   // the other core's count
     this.intc.cur = n;
     this.cur = n;
-    this.stats.switches += 1;
   }
   // The second core out of reset at pc with psw (A-CPU2RESET: every other register 0), its stops and halt pcs.
   // polls: [[pc, address, length, when]]; when(bytes), if given, says whether an unchanged range may sleep there
-  start(pc, psw, { stops = [], halts = [], polls = [] } = {}) {
-    const c = this.ctx[this.second];
-    if (c.started) throw new Error(`cores: core ${this.second} already started`);
+  start(pc, psw, { stops = [], halts = [], polls = [] } = {}, n = this.second) {
+    const c = this._ctx(n);
+    if (c.started) throw new Error(`cores: core ${n} already started`);
     c.R.fill(0); c.R[PC] = pc | 0; c.R[PSW] = psw & 0xffff;
     c.halts = new Set(halts.map((x) => x >>> 0)); c.stops = stops.map((x) => x >>> 0);
     c.polls = new Map(polls.map(([p, a, n, when]) => [p >>> 0, [a >>> 0, n, when ?? null]]));
@@ -104,18 +115,23 @@ export class Cores {
     c.started = true;
   }
   // More stops for the second core (the lab's hooks after its bring-up); while it does not run, so in its saved state.
-  addStops(pcs) {
-    const c = this.ctx[this.second];
-    if (this.cur === this.second) throw new Error('cores: addStops while core 2 runs');
+  addStops(pcs, n = this.second) {
+    const c = this._ctx(n);
+    if (this.cur === n) throw new Error(`cores: addStops while core ${n} runs`);
     for (const pc of pcs) if (!c.stops.includes(pc >>> 0)) c.stops.push(pc >>> 0);
     c.interp.bp = [...c.stops, ...c.halts, ...c.polls.keys()];
   }
-  state() {
-    const c = this.ctx[this.second], r = this.cur === this.second ? R : c.R, s = this.cur === this.second ? S : c.S;
-    return { started: c.started, halted: c.halted, polling: c.poll !== null, parked: c.parked, pc: r[PC] >>> 0, psw: r[PSW] & 0xffff, insns: s.insns,
-      irqReq: s.irqReq, interleave: this.interleave, quantum: this.quantum, ...this.stats };
+  _ctx(n) {
+    const c = n === 0 ? undefined : this.ctx[n];
+    if (c === undefined) throw new RangeError(`cores: no core ${n} (the machine's other cores: ${this.others})`);
+    return c;
   }
-  regs() { const c = this.ctx[this.second]; return this.cur === this.second ? R : c.R; }
+  state(n = this.second) {
+    const c = this._ctx(n), r = this.cur === n ? R : c.R, s = this.cur === n ? S : c.S;
+    return { started: c.started, halted: c.halted, polling: c.poll !== null, parked: c.parked, pc: r[PC] >>> 0, psw: r[PSW] & 0xffff, insns: s.insns,
+      irqReq: s.irqReq, interleave: this.interleave, quantum: this.quantum, ...this.statsOf[n] };
+  }
+  regs(n = this.second) { const c = this._ctx(n); return this.cur === n ? R : c.R; }
   problem() { return this.problems.length ? this.problems[0] : null; }
   // the polled range changed since the core began to sleep on it
   _polled(c) {
@@ -126,8 +142,8 @@ export class Cores {
     return false;
   }
   // would a turn run the second core (started, not parked, awake or with a reason to wake)
-  runnable() {
-    const c = this.ctx[this.second];
+  runnable(n = this.second) {
+    const c = this._ctx(n);
     return c.started && !c.parked && (!c.halted || c.S.irqReq || this._polled(c));
   }
   // core 0's run (machine.mjs _run): run() in slices of the quantum, with a turn of the second core after each.
@@ -161,23 +177,23 @@ export class Cores {
   // is spent), says whether the turn raised a request for core 0
   _turn0() {
     this.q0 = 0; S.kick = false;
-    this.turn(this.quantum);
+    for (const n of this.others) this.turn(this.quantum, n);
     if (S.kick) { this.kick0 = true; S.kick = false; }
   }
   // One turn of the second core: up to budget instructions, ending at its stop, halt, fault or park. Returns
   // {kind: 'limit' | 'halt' | 'halted' (asleep, skipped) | 'parked' | 'idle' (not started), pc}.
-  turn(budget) {
-    const c = this.ctx[this.second];
+  turn(budget, n = this.second) {
+    const c = this._ctx(n), st = this.statsOf[n];
     if (!c.started) return { kind: 'idle' };
     if (c.parked) return { kind: 'parked', pc: c.R[PC] >>> 0 };
-    if (c.halted && !c.S.irqReq && !this._polled(c)) { this.stats.skipped += 1; return { kind: 'halted', pc: c.R[PC] >>> 0 }; }
-    this.select(this.second);
-    this.stats.turns += 1;
+    if (c.halted && !c.S.irqReq && !this._polled(c)) { st.skipped += 1; return { kind: 'halted', pc: c.R[PC] >>> 0 }; }
+    this.select(n);
+    st.turns += 1;
     const i0 = S.insns;
-    try { return this._turn(c, budget); }
-    finally { this.stats.insns += S.insns - i0; this.select(0); }
+    try { return this._turn(c, budget, st); }
+    finally { st.insns += S.insns - i0; this.select(0); }
   }
-  _turn(c, budget) {
+  _turn(c, budget, st) {
     // a turn that goes on with the last one's paused run() hands it the request core 0 raised for this core since then
     // (its saved S.kick, which run() would clear): it looks after its next instruction, as in the one-instruction mode
     let visit = !c.resumable, resumed = c.resumable, used = 0, kick = c.resumable && S.kick;
@@ -185,8 +201,8 @@ export class Cores {
     const api = this._api(c);
     if (c.halted) {
       const irq = admits(this.intc.irqLevel(R[PC])), changed = !irq && this._polled(c);
-      if (!irq && !changed) { this.stats.skipped += 1; return { kind: 'halted', pc: R[PC] >>> 0 }; }
-      c.halted = false; c.poll = null; visit = irq; resumed = false; this.stats.wakes += 1;
+      if (!irq && !changed) { st.skipped += 1; return { kind: 'halted', pc: R[PC] >>> 0 }; }
+      c.halted = false; c.poll = null; visit = irq; resumed = false; st.wakes += 1;
       if (irq && c.halts.has(R[PC] >>> 0)) c.woken.add(R[PC] >>> 0);   // the handler's return here goes on (_turn)
       if (changed) {                                         // go on from the poll pc: off its breakpoint by a step
         try { stepAny(); } catch (e) { if (!(e instanceof Fault)) throw e; return this._fault(c, e); }
@@ -218,7 +234,7 @@ export class Cores {
           try { stepAny(); } catch (e) { if (!(e instanceof Fault)) throw e; return this._fault(c, e); }
           used += 1; visit = true; continue;
         }
-        c.halted = true; this.stats.halts += 1; return { kind: 'halt', pc };
+        c.halted = true; st.halts += 1; return { kind: 'halt', pc };
       }
       const pl = c.polls.get(pc);
       if (pl !== undefined) {
@@ -226,7 +242,7 @@ export class Cores {
         const bytes = dbgRead(pl[0], pl[1]), last = c.pollSeen.get(pc);
         if (bytes === null) throw new Error(`cores: the poll range ${h8(pl[0])}+${pl[1]} is not readable`);
         if (last !== undefined && last.every((v, i) => v === bytes[i]) && (pl[2] === null || pl[2](bytes))) {
-          c.poll = { addr: pl[0], bytes }; c.halted = true; this.stats.halts += 1;
+          c.poll = { addr: pl[0], bytes }; c.halted = true; st.halts += 1;
           return { kind: 'halt', pc, poll: true };
         }
         c.pollSeen.set(pc, bytes);
@@ -234,8 +250,9 @@ export class Cores {
         used += 1; visit = true; continue;
       }
       let act;
-      try { act = this.onStop ? this.onStop(pc, api) : 'park'; } catch (e) {
-        this.problems.push(e); c.parked = `core ${this.second} at ${h8(pc)}: ${e.message}`;
+      const h = this.onStops[c.n] ?? this.onStop;
+      try { act = h ? h(pc, api) : 'park'; } catch (e) {
+        this.problems.push(e); c.parked = `core ${c.n} at ${h8(pc)}: ${e.message}`;
         return { kind: 'parked', pc };
       }
       if (act === 'go') { visit = true; continue; }
@@ -244,14 +261,14 @@ export class Cores {
         used += 1; visit = true; continue;
       }
       if (act !== 'park') throw new Error(`cores: onStop returned ${act}`);
-      if (!c.parked) c.parked = `core ${this.second} stopped at ${h8(pc)} (no handler)`;
+      if (!c.parked) c.parked = `core ${c.n} stopped at ${h8(pc)} (no handler)`;
       return { kind: 'parked', pc };
     }
   }
   _fault(c, f) {
-    const lines = trapLines(f, R[PC]).map((l) => l.replace(/^om-emu: /, `om-emu: cpu${this.second} `));
+    const lines = trapLines(f, R[PC]).map((l) => l.replace(/^om-emu: /, `om-emu: cpu${c.n} `));
     for (const l of lines) this.m.stderr(l);
-    c.parked = `core ${this.second} fault ${f.code} at ${h8(R[PC])} address ${h8(f.addr)}`;
+    c.parked = `core ${c.n} fault ${f.code} at ${h8(R[PC])} address ${h8(f.addr)}`;
     this.problems.push(new Error(c.parked));
     return { kind: 'parked', pc: R[PC] >>> 0, fault: f.code };
   }
@@ -272,16 +289,16 @@ export class Cores {
       woken: new Set(c.woken),
     });
     return {
-      q0: this.q0, kick0: this.kick0, interleave: this.interleave, stats: { ...this.stats }, problems: this.problems.slice(),
-      ctx: { 0: copyCtx(this.ctx[0]), [this.second]: copyCtx(this.ctx[this.second]) },
+      q0: this.q0, kick0: this.kick0, interleave: this.interleave, stats: Object.fromEntries(this.others.map((n) => [n, { ...this.statsOf[n] }])),
+      problems: this.problems.slice(), ctx: Object.fromEntries([0, ...this.others].map((n) => [n, copyCtx(this.ctx[n])])),
     };
   }
   restore(snap) {
     if (this.cur !== 0) throw new Error('cores.restore: must be on core 0');
     this.q0 = snap.q0; this.kick0 = snap.kick0; this.interleave = snap.interleave;
-    Object.assign(this.stats, snap.stats);
+    for (const n of this.others) Object.assign(this.statsOf[n], snap.stats[n]);
     this.problems.length = 0; this.problems.push(...snap.problems);
-    for (const id of [0, this.second]) {
+    for (const id of [0, ...this.others]) {
       const c = this.ctx[id], s = snap.ctx[id];
       c.R.set(s.R);
       Object.assign(c.S, s.S);
@@ -299,7 +316,7 @@ export class Cores {
   _api(c) {
     const self = this;
     return {
-      core: this.second, R,
+      core: c.n, R,
       read(a, n) { const b = dbgRead(a >>> 0, n); if (b === null) throw new Error(`cores: debugger read ${h8(a)}+${n} failed`); return b; },
       u32(a) { const b = this.read(a, 4); return (b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24) >>> 0; },
       write(a, bytes) { dbgWrite(a >>> 0, bytes); },

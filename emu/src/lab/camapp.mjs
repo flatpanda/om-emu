@@ -984,7 +984,8 @@ export class CamApp {
     if (rv) lab.sim.write(rv.word, pack('<I', rv.standby));                         // (null: no rec view word read, facts.mjs)
     // S-DISPFRAME, where the port places DISP_FRAME's start and loop (the E118 family's three cores run no CPU 3 task
     // and the port places only some of them, X; whether and where it draws its AF frames is ?)
-    if (DF_FUNCTIONS.every((a) => !isUnmapped(a))) this.dispframe_start();
+    if (this.s.cpu3) this.dispframe_native();                                      // --cpu3 native: on core 3
+    else if (DF_FUNCTIONS.every((a) => !isUnmapped(a))) this.dispframe_start();
     if (this.slens()) this.lens_mount();                                            // S-LENS
     if (LENS_FOCAL?.zoom) lab.sim.write(LENS_FOCAL.zoom.word, Uint8Array.of(1));    // S-ZOOMNO
     // the event broker's init before the HighLevel steps, as the boot runs them: its wrapper is called from a start
@@ -1123,6 +1124,14 @@ export class CamApp {
     lab.wrap(OLYTASS, (prev) => (h, r) => (DF_SWAP_SLEEPS.has(disasm(r.mdr)) ? lab._sleep(h, r) : prev(h, r)), 'S-DISPFRAME (swap wait)');
     lab.call(DF_COLOUR_INIT, null, null, null, 2000000);
     for (const [id, at] of DF_SETTINGS) lab.sim.write(at, pack('<I', lab.call(PROP_DATA, { d0: id }, null, null, 5000000).a0 >>> 0));
+    this.face_colours();
+    s.settle('S-DISPFRAME start');
+    this.df_state = 0;
+  }
+  // the TFT and EVF channels' eight face-plane colours from DISP_FRAME's colour table (see DF_COLOUR_INIT) and the TFT
+  // frame-state byte (S-DISPFRAME's start; H-DFCOLOURS with --cpu3 native)
+  face_colours() {
+    const lab = this.s.lab;
     const rgb = lab.alloc(new Uint8Array(8), 4), word = lab.alloc(new Uint8Array(4), 4);
     for (let i = 0; i < FACE_COLOURS; i++) {
       lab.call(DF_COLOUR, { d0: i, a0: rgb, a1: rgb + 1, d1: rgb + 2 }, null, null, 200000);
@@ -1133,8 +1142,19 @@ export class CamApp {
       for (const ch of [EVF_CHANNEL, TFT_CHANNEL]) lab.call(FACE_COLOUR_SET, { d0: ch, d1: i, a0: word }, null, null, 200000);
     }
     lab.sim.write(TFT_FRAME_STATE, Uint8Array.of(0));
-    s.settle('S-DISPFRAME start');
-    this.df_state = 0;
+  }
+  // --cpu3 native (cpu3.mjs): DISP_FRAME started on core 3 as USTART5 starts it (H-CPU3TASKS), which runs its own start
+  // (the frame colour table, the settings objects' data pointers) and then waits on its flag; the posts to it go to core
+  // 3 natively. H-DFCOLOURS: the TFT and EVF channels' face-plane colours from that table, as S-DISPFRAME's start sets
+  // them (the channel setup's conversion, 0x501db1b4, which the lab's TFT bring-up ran on a table not yet filled), and
+  // the TFT frame-state byte as S-DISPFRAME's, under the A19 opt-in. K-CFLUSH3 answers DISP_FRAME's flushes on core 3,
+  // and its swap waits (0x5100d398..) sleep on core 3's own tick
+  dispframe_native() {
+    const s = this.s, lab = s.lab;
+    lab.assume('A19', true, [EVF_CHANNEL, TFT_CHANNEL]);
+    s.cpu3.start_disp_frame();
+    this.face_colours();
+    s.settle('H-DFCOLOURS');
   }
   // One turn of DISP_FRAME's loop for the flag bits a2 (0x5100d0a5..0x5100d150), its calls native.
   dispframe_turn(a2) {
@@ -1963,6 +1983,7 @@ export class CamApp {
   // other function is an error. nested: the drain runs inside a harness call (the MDET poster's return path), where
   // DISP_FRAME's turn, a harness call of its own, would reuse that call's stack: its bits wait for the next drain
   drain_cpu3(nested = false) {
+    if (this.s.cpu3) return;                                                       // --cpu3 native: core 3 takes them
     const lab = this.s.lab, intc = lab.nk.intc;
     if (intc === null || (!intc.ipi_pending(CPU3) && !this.df_bits)) return;   // nothing posted, nothing left
     const [wp, rp, ring, bit] = lab.ipi_desc(CPU3, 0);

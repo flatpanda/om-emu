@@ -470,6 +470,9 @@ export class MdetDl {
     if (step !== this.step) { this.step = step; this.offer(); }
   }
   request(name, kind) {
+    // --cpu3 native (cpu3.mjs): MDET's tasks are S-MDETDL's on the lab CPU, not started on core 3, which would take
+    // MDET's posts to ring [3][0] natively (docs/hle-gaps/4.6.md 4.6.13)
+    if (this.s.cpu3) throw new MdetError(`S-TAKEMDET: mdet_dl_${name}(${kind}) with --cpu3 native: MDET's tasks do not run on core 3 (S-MDETDL is the lab CPU's)`);
     if (!this.installed) this.install();
     const lab = this.lab();
     if (lab.sim.read(this.f.post.slot, 1)[0]) throw new MdetError(`S-TAKEMDET: MDET's request slot is busy before ${name}`);

@@ -59,6 +59,7 @@ export const ACTIONS = [
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--take', type: 'str', choices: ['stand-in', 'probe'], default: 'stand-in' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
+  { opt: '--cpu3', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },
   { opt: '--camapp', type: 'str', choices: ['1', '2', '3'], default: '1' },
   { opt: '--play-native', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' },
   { opt: '--creative-dial', type: 'int', default: null, metavar: 'K' },

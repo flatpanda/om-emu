@@ -47,15 +47,17 @@ export class Intc {
     this.line = new Uint8Array(IRQS); this.test = new Uint8Array(IRQS); this.driven = new Uint8Array(IRQS);
     this.presentedMask = 0;
     this.act = new Uint32Array(LEVELS * W);  // bank 0's presentable IRQs per level (W above)
-    this.act2 = new Uint32Array(LEVELS * W); // the second core's bank's, kept while b2 is set
     this.setIrq = null;                      // the machine's set_irq callback
-    // A second core (src/core/cores.mjs, createMachine's cores option; null, the default: bank 0 alone presents): its
-    // bank b2 presents to it as bank 0 to CPU 0, with IRQ 324's line its own pending bits and IRQ 325's line its own
-    // kick (A-KICK: +0x810 = 1 raises it, +0x814 = 1 clears it); cur names the core the CPU model runs (0 or b2),
-    // whose bank the CPU side's calls read; the second core takes its interrupts at any instruction (H-CPU2GATE).
-    // Its presentations and acceptances are counted and kept here, not in the lab window's rings.
-    this.b2 = null; this.cur = 0; this.mask2 = 0; this.setIrq2 = null; this.kick = new Uint8Array(BANKS);
-    this.log2 = { presented: 0, accepted: 0, first: [] };
+    // The other cores (src/core/cores.mjs, createMachine's cores option; none, the default: bank 0 alone presents):
+    // each one's bank b presents to it as bank 0 to CPU 0, with IRQ 324's line its own pending bits and IRQ 325's line
+    // its own kick (A-KICK: +0x810 = 1 raises it, +0x814 = 1 clears it); cur names the core the CPU model runs (0 or
+    // one of those banks), whose bank the CPU side's calls read; the other cores take their interrupts at any
+    // instruction (H-CPU2GATE). Their presentations and acceptances are counted and kept per bank here (log), not in
+    // the lab window's rings. secs: their records {b, act (the presentable IRQs per level, as act), mask, setIrq, log}
+    // in the order enabled (one array, no second reference to a record: the machine's snapshot walker copies each
+    // field on its own, src/debug/snapshot.mjs); b2 / log2: the first one's bank and log (CPU 2's,
+    // docs/hle-gaps/4.6.md 4.6.1).
+    this.secs = []; this.cur = 0; this.kick = new Uint8Array(BANKS);
     this.kicks = [];                         // with a second core: every +0x810 write of 1 {bank, pc, insns}
     const off = allocWindow(DEBUG_SIZE);
     this.dbg = U8.subarray(off, off + DEBUG_SIZE);
@@ -74,6 +76,10 @@ export class Intc {
     addRegion({ base: DOORBELL_BASE, size: 4, kind: K_MMIO, name: 'om1.lab-intc-doorbell',
       dev: { read: (a, w, dbg) => this.doorbellRead(a, w, dbg), write: (a, v, w, dbg) => this.doorbellWrite(a - DOORBELL_BASE, v, w, dbg) } });
   }
+  get b2() { return this.secs.length ? this.secs[0].b : null; }
+  get log2() { return this.secs.length ? this.secs[0].log : null; }
+  // another core's bank b's record, or undefined
+  secOf(b) { for (const e of this.secs) if (e.b === b) return e; return undefined; }
   dget(o) { return this.d32[o >> 2]; }
   dset(o, v) { this.d32[o >> 2] = v; }
   recordError(kind, addr, value, what) {
@@ -84,9 +90,8 @@ export class Intc {
   }
   // ---- presentation
   high(irq) { return this.line[irq] !== 0 || this.test[irq] !== 0; }
-  // The second core's bank (src/core/cores.mjs): IRQ 324 high while its pending bits are, IRQ 325 while its kick is.
-  high2(irq) {
-    const b = this.b2;
+  // Another core's bank b (src/core/cores.mjs): IRQ 324 high while its pending bits are, IRQ 325 while its kick is.
+  highB(b, irq) {
     return irq === IRQ_IPI ? this.pending[b] !== 0 : irq === IRQ_KICK ? this.kick[b] !== 0 : this.line[irq] !== 0 || this.test[irq] !== 0;
   }
   // irq's bit in a set of per-level bitsets: up in level l's alone while lv is 1 << l (bankWrite admits 0 or one-hot
@@ -98,7 +103,7 @@ export class Intc {
   }
   // the sets after a change of irq's request or level register
   upd(irq) { Intc.place(this.act, irq, this.level[0][irq], this.high(irq)); }
-  upd2(irq) { if (this.b2 !== null) Intc.place(this.act2, irq, this.level[this.b2][irq], this.high2(irq)); }
+  upd2(irq) { for (const e of this.secs) Intc.place(e.act, irq, this.level[e.b][irq], this.highB(e.b, irq)); }
   static first(act, level) {
     for (let w = 0, o = level * W; w < W; w++, o++) if (act[o] !== 0) return (w << 5) + ctz32(act[o]);
     return -1;
@@ -110,24 +115,29 @@ export class Intc {
     }
     return Intc.first(this.act, level);
   }
-  presented2(level) { return Intc.first(this.act2, level); }
   lineByte(irq) { this.dbg[D.LINES + irq] = (this.line[irq] ? 1 : 0) | (this.test[irq] ? 2 : 0) | (this.driven[irq] ? 0x80 : 0); }
-  recompute2() {
+  recomputeB(e) {
     let mask = 0;
-    for (let l = 0; l < LEVELS; l++) if (this.presented2(l) >= 0) mask |= 1 << l;
-    this.mask2 = mask;
-    if (this.setIrq2) this.setIrq2(mask !== 0);
+    for (let l = 0; l < LEVELS; l++) if (Intc.first(e.act, l) >= 0) mask |= 1 << l;
+    e.mask = mask;
+    e.setIrq(mask !== 0);
   }
-  enableSecond(b, setIrq2) {
-    this.b2 = b; this.setIrq2 = setIrq2; this.driven[IRQ_KICK] = 1; this.dbg[D.LINES + IRQ_KICK] |= 0x80;
-    this.act2.fill(0);                       // the bank's level registers were stored while it presented to no one
-    for (let irq = 0; irq < IRQS; irq++) this.upd2(irq);
-    this.recompute2();
+  recompute2() { for (const e of this.secs) this.recomputeB(e); }
+  // another core's bank b, presenting to it from now on (setIrq: its request line)
+  enableSecond(b, setIrq) {
+    if (b === 0 || b >= BANKS || this.secOf(b)) throw new RangeError(`intc: bank ${b} cannot present to another core`);
+    const e = { b, act: new Uint32Array(LEVELS * W), mask: 0, setIrq, log: { presented: 0, accepted: 0, first: [] } };
+    this.secs.push(e);
+    this.driven[IRQ_KICK] = 1; this.dbg[D.LINES + IRQ_KICK] |= 0x80;
+    // the bank's level registers were stored while it presented to no one
+    for (let irq = 0; irq < IRQS; irq++) Intc.place(e.act, irq, this.level[b][irq], this.highB(b, irq));
+    this.recomputeB(e);
   }
-  // A-KICK: bank 0's kick drives IRQ 325's line as bank 0's pending bits drive IRQ 324's; the second core's, its bank
+  // A-KICK: bank 0's kick drives IRQ 325's line as bank 0's pending bits drive IRQ 324's; another core's, its bank
   kickUpdate(b) {
-    if (b === this.b2) this.upd2(IRQ_KICK);
-    if (b === 0) this.setLine(IRQ_KICK, this.kick[0] !== 0); else if (b === this.b2) this.recompute2();
+    const e = this.secOf(b);
+    if (e) { Intc.place(e.act, IRQ_KICK, this.level[b][IRQ_KICK], this.highB(b, IRQ_KICK)); this.recomputeB(e); }
+    if (b === 0) this.setLine(IRQ_KICK, this.kick[0] !== 0);
   }
   // The lab window's line bytes follow each change of a line or test line where it is made (lineByte), all of them
   // after the doorbell's test lines and at connect; recompute below derives the request from the sets alone.
@@ -144,7 +154,7 @@ export class Intc {
     this.dset(D.REQUEST, mask !== 0 ? 1 : 0);
     // every set_irq(true) is a CPU kick: the machine's callback sets S.kick.
     if (this.setIrq) this.setIrq(mask !== 0);
-    if (this.b2 !== null) this.recompute2();
+    if (this.secs.length) this.recompute2();
   }
   setLine(irq, level) {
     const v = level ? 1 : 0;
@@ -158,9 +168,9 @@ export class Intc {
   // xcpu ring {bank, value, pc, insns lo} (their CPUs are not modelled). A set whose bits are pending already counts.
   ipiUpdate(b) {
     this.dset(D.PENDING + 4 * b, this.pending[b]);
-    if (b === this.b2) this.upd2(IRQ_IPI);
+    const e = this.secOf(b);
+    if (e) { Intc.place(e.act, IRQ_IPI, this.level[b][IRQ_IPI], this.highB(b, IRQ_IPI)); this.recomputeB(e); }
     if (b === 0) this.setLine(IRQ_IPI, this.pending[0] !== 0);
-    else if (b === this.b2) this.recompute2();
   }
   ipiSet(b, value) {
     if (this.pending[b] & value) this.dset(D.IPI_REPEATS, this.dget(D.IPI_REPEATS) + 1);
@@ -178,7 +188,7 @@ export class Intc {
   }
   // ---- CPU side (cpu.mjs execInterrupt): the level to present now, gate applied, or -1
   irqLevel(pc) {
-    if (this.cur !== 0) { const m2 = this.mask2; return m2 ? 31 - Math.clz32(m2 & -m2) : -1; }   // H-CPU2GATE
+    if (this.cur !== 0) { const m2 = this.secOf(this.cur).mask; return m2 ? 31 - Math.clz32(m2 & -m2) : -1; }   // H-CPU2GATE
     const mode = this.dget(D.GATE_MODE), mask = this.presentedMask;
     if (!mask || mode === GATE_OFF || (mode === GATE_PC && (pc >>> 0) !== this.dget(D.GATE_PC))) return -1;
     if (mode !== GATE_PC && mode !== GATE_ANY) return -1;
@@ -187,14 +197,14 @@ export class Intc {
   }
   // The level irqLevel would name with the gate open (the kick refusals), and the gate.
   levelAny() {
-    const mask = this.cur !== 0 ? this.mask2 : this.presentedMask;
+    const mask = this.cur !== 0 ? this.secOf(this.cur).mask : this.presentedMask;
     if (!mask) return -1;
     return this.m.mutant === MUT_HIGHEST_LEVEL ? 31 - Math.clz32(mask) : 31 - Math.clz32(mask & -mask);
   }
   gateMode() { return this.cur !== 0 ? GATE_ANY : this.dget(D.GATE_MODE); }
   gatePc() { return this.dget(D.GATE_PC) | 0; }
   irqAccepted(level, pc, insns) {
-    if (this.cur !== 0) { this.log2.accepted += 1; return; }
+    if (this.cur !== 0) { this.secOf(this.cur).log.accepted += 1; return; }
     if (IT !== null) IT(1, level, pc >>> 0, insns);
     const total = this.dget(D.ACCEPTED_TOTAL), slot = D.ACCEPTED_RING + (total % D.RING_SLOTS) * 16;
     this.dset(slot, level); this.dset(slot + 4, pc); this.dset(slot + 8, insns % 4294967296);
@@ -206,10 +216,11 @@ export class Intc {
     if (size === 4 && !(off & 3)) {
       if (off < 4 * IRQS) return this.level[b][off >> 2];
       if (off >= PRESENTED && off < PRESENTED + 4 * LEVELS) {
-        const level = (off - PRESENTED) >> 2, irq = b === 0 ? this.presented(level) : b === this.b2 ? this.presented2(level) : -1;
+        const e = b === 0 ? null : this.secOf(b) ?? null;
+        const level = (off - PRESENTED) >> 2, irq = b === 0 ? this.presented(level) : e !== null ? Intc.first(e.act, level) : -1;
         const data = irq < 0 ? 0 : (irq + 1) * 4;
-        if (irq >= 0 && !dbg && b !== 0) {                     // the second core's: counted, the first 64 kept
-          const l2 = this.log2;
+        if (irq >= 0 && !dbg && b !== 0) {                     // another core's: counted, the first 64 kept
+          const l2 = e.log;
           l2.presented += 1;
           if (l2.first.length < 64) l2.first.push([irq, level, ctx.pc() >>> 0, ctx.insns()]);
         } else if (irq >= 0 && !dbg) {
@@ -238,20 +249,22 @@ export class Intc {
           throw BUS;
         }
         this.level[b][off >> 2] = value;
-        if (b === 0) this.upd(off >> 2);
-        if (b === this.b2) this.upd2(off >> 2);
-        if (b === 0) { this.dset(D.LEVELS + off, value); this.recompute(); }
-        else if (b === this.b2) this.recompute2();     // the second core's bank: its request follows the new level
+        if (b === 0) { this.upd(off >> 2); this.dset(D.LEVELS + off, value); this.recompute(); return; }
+        const e = this.secOf(b);
+        if (e) {                                       // another core's bank: its request follows the new level
+          Intc.place(e.act, off >> 2, value, this.highB(b, off >> 2));
+          this.recomputeB(e);
+        }
         return;
       }
       if (off === CTL) { this.r884[b] = value; return; }
       if (off === OFF) { this.off[b] = value; return; }
       if (off === KICK) {
         this.r810[b] = value; this.dset(D.IPI_WRITES, this.dget(D.IPI_WRITES) + 1);
-        if (this.b2 !== null && value === 1) { this.kick[b] = 1; this.kicks.push([b, ctx.pc() >>> 0, ctx.insns()]); this.kickUpdate(b); }
+        if (this.secs.length && value === 1) { this.kick[b] = 1; this.kicks.push([b, ctx.pc() >>> 0, ctx.insns()]); this.kickUpdate(b); }
         return;
       }
-      if (off === KICK + 4 && this.b2 !== null && value === 1) { this.kick[b] = 0; this.kickUpdate(b); return; }
+      if (off === KICK + 4 && this.secs.length && value === 1) { this.kick[b] = 0; this.kickUpdate(b); return; }
       if (off === IPI_SET) { this.ipiSet(b, value); return; }
       if (off === IPI_CLEAR) { this.ipiClear(b, value); return; }
     }

@@ -494,6 +494,10 @@ node emu/bin/play.mjs --cpu2 native              # CPU 2 on the machine's second
                                                  # (H-CPU2LOADER) and CPU 2's queue tasks (H-CPU2TASKS), among them
                                                  # OSD_DRAW_CPU2, which draws the histogram under control camapp 3
                                                  # (4.6.2)
+node emu/bin/play.mjs --cpu3 native              # CPU 3 on a third core beside CPU 2 (off by default; needs CPU 2
+                                                 # native): its kernel and idle loop, DISP_FRAME on it in place of
+                                                 # S-DISPFRAME and S-CPU3; subject detection (MDET) refused
+                                                 # (docs/hle-gaps/4.6.md 4.6.13)
 OM_EMU_LENS=stand-in sh emu/play.sh              # S-LENS in place of the native lens (S-LENSMCU, the default on
                                                  # E143, E146 and E147)
 OM_EMU_SCPU=native sh emu/play.sh                # E143's and E146's sub-CPU as its own firmware on the STM32L4 machine

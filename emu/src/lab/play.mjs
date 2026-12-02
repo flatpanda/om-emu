@@ -47,6 +47,7 @@ import { MecCount } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
 import { Cpu2, CPU2_QUANTUM, initQueueFlagTables } from './cpu2.mjs';
+import { Cpu3 } from './cpu3.mjs';
 import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
 
@@ -1300,8 +1301,15 @@ export class PlaySession extends N.NavSession {
     if (cpu2 === 'native' && !ON_LAB_MODEL) throw new ValueError(`--cpu2 native: ${MODEL}'s CPU 2 addresses are not read (E143 only, src/lab/cpu2.mjs)`);
     const strictCacheOn = !!env.strict?.cacheOpts || env.strict === 'cache';
     const cpu2Native = cpu2 === 'native' || (cpu2 === 'auto' && ON_LAB_MODEL && !strictCacheOn);
+    // CPU 3 natively (--cpu3 stand-in|native, E143 only, off by default; src/lab/cpu3.mjs, docs/hle-gaps/4.6.md
+    // 4.6.13): a third core beside CPU 2's, which it needs native
+    const cpu3 = opts.cpu3 ?? 'stand-in';
+    if (!['stand-in', 'native'].includes(cpu3)) throw new ValueError(`cpu3 ${show(cpu3)}: stand-in or native`);
+    if (cpu3 === 'native' && !ON_LAB_MODEL) throw new ValueError(`--cpu3 native: ${MODEL}'s CPU 3 addresses are not read (E143 only, src/lab/cpu3.mjs)`);
+    if (cpu3 === 'native' && !cpu2Native) throw new ValueError('--cpu3 native: needs CPU 2 native (--cpu2 auto or native, not under --strict cache)');
+    const cpu3Native = cpu3 === 'native';
     if (cpu2Native) {
-      env = { ...env, machine: { ...(env.machine ?? {}), cores: { second: 2, quantum: CPU2_QUANTUM } } };
+      env = { ...env, machine: { ...(env.machine ?? {}), cores: { second: 2, ...(cpu3Native ? { more: [3] } : {}), quantum: CPU2_QUANTUM } } };
     }
     // interrupt acceptance (--irq tb|any): tb, the default, the TB-layout look model with the gate at the idle point
     // (H-IRQGATE); any, the machine's acceptAny: a look at every instruction boundary and the gate open anywhere PSW IE
@@ -1404,6 +1412,8 @@ export class PlaySession extends N.NavSession {
     this.camapp = null;            // S-CAMAPP (camapp.mjs), from the bring-up on
     this.cpu2_native = cpu2Native;
     this.cpu2 = null;              // --cpu2 native (cpu2.mjs): CPU 2 on the machine's second core, from the bring-up on
+    this.cpu3_native = cpu3Native;
+    this.cpu3 = null;              // --cpu3 native (cpu3.mjs): CPU 3 on a third core, from the bring-up on
     // the session's sound for the host (audio.mjs): only where the host plays it (env.onAudio, the players' pages)
     this.audio = typeof env.onAudio === 'function' ? new AudioOut() : null;
     this.acc = null;               // the accelerometer (acc.mjs) on a body that gives it (models.mjs acc)
@@ -1484,6 +1494,12 @@ export class PlaySession extends N.NavSession {
       if (p) throw new PlayError(`after step ${token}: ${p}`);
       const log = this.cpu2.take_log();
       if (log.length) rec.cpu2 = log;
+    }
+    if (this.cpu3 !== null) {
+      const p = this.cpu3.problem();
+      if (p) throw new PlayError(`after step ${token}: ${p}`);
+      const log = this.cpu3.take_log();
+      if (log.length) rec.cpu3 = log;
     }
     return rec;
   }
@@ -1569,6 +1585,7 @@ export class PlaySession extends N.NavSession {
     this.takeover_bring_up();
     this.ipi_bring_up();
     if (this.cpu2_native) this.cpu2_bring_up();          // --cpu2 native: core 2 from its entry to its idle loop
+    if (this.cpu3_native) this.cpu3_bring_up();          // --cpu3 native: core 3 the same, after core 2
     if (o.mutant !== 'no-aeinit') this.aeinit_bring_up();   // without it the interpolation's div fault comes back
     if (MODEL_INFO.acc) this.acc_bring_up();
     if (MODEL_INFO.ui_out) this.ui_out_bring_up();         // before the file layer (E134) and the application (E143)
@@ -1939,6 +1956,13 @@ export class PlaySession extends N.NavSession {
     this.cpu2.boot();
     lab.xcpu_native = true;                          // S-CPU2 lifted: the GUI's post goes to core 2
     lab.xcpu_served.add(2);
+  }
+  // --cpu3 native (cpu3.mjs): core 3 from its entry to its idle loop, then beside CPUs 0 and 2; DISP_FRAME starts on
+  // it at the camera application's start (camapp.mjs dispframe_native)
+  cpu3_bring_up() {
+    this.cpu3 = new Cpu3(this);
+    this.cpu3.boot();
+    this.lab.xcpu_served.add(3);                     // S-CPU2 leaves bank 3 to core 3
   }
   ipi_bring_up() {
     const lab = this.lab;

@@ -115,6 +115,7 @@ export class Cpu2 {
     this.polled = 0;                 // H-CPU2POLL's sleeps (only while the halt word is clear)
     this.boot_result = null;
     this.idle_runs = 0;
+    this.run_trace = null;           // core 2's MMIO trace hook after its boot
   }
   note(kind, detail) { this.log.push([kind, detail]); }
   take_log() { const out = this.log; this.log = []; return out; }
@@ -263,7 +264,8 @@ export class Cpu2 {
     // unlock of the ISC lock byte (0x50017bcb / 0x50017bd8, which its service calls and dispatch make) counted
     // apart, in run_locks
     const lockPcs = [D(0x50017BCB), D(0x50017BD8)];
-    m.setMmioTrace((dir, a, v, w, name, cpu, err) => {
+    // run_trace: the hook, which core 3's (cpu3.mjs) calls before its own
+    m.setMmioTrace(this.run_trace = (dir, a, v, w, name, cpu, err) => {
       if (cores.cur !== 2 || cpu !== 0) return;
       const sim = lab.sim, nest = sim.read(sim.u32(KCB2 + 28), 1)[0];
       const tcb = nest ? 0 : sim.u32(sim.u32(KCB2 + 96));

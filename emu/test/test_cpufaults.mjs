@@ -2,12 +2,16 @@
 // firmware: one case per assumption, run on a blank machine through step() ('port') and the interpreter's run(1)
 // ('cached'), in the strict mode (the fault as before, nothing counted) and the lenient mode (the assumption's value,
 // exactly that assumption counted at the case's pc), and test_core's lockstep of the two in the lenient mode. Plus the registry's own rules: the default mode is strict, the
-// option is validated, every assumption is documented in FIDELITY-NOTES.
-//   node emu/test/test_cpufaults.mjs
+// option is validated, every assumption is documented in FIDELITY-NOTES. The memory-model artefacts (FIDELITY 3.6): a
+// store into CPU 0's page 0x5000 and beyond it, a fetch through the bus window onto a live-view range, and the interrupt
+// entry's pushes with SP in the flash view, in both modes. lenientSession (firmware, bin/test.mjs): an E143 session
+// from boot through S1, S2, the menu and playback under both modes, every record equal and no assumption hit; control:
+// a call that divides by 0 reports A-CPU-DIV0 in its step's record and the summary.
+//   node emu/test/test_cpufaults.mjs [--session]
 import fs from 'node:fs';
 import { createMachine } from '../src/machine.mjs';
-import { R, S, PC, PSW, MDR, FAULT, UNDEF, HAZ, SP, step } from '../src/core/cpu.mjs';
-import { run } from '../src/core/interp.mjs';
+import { R, S, PC, PSW, MDR, FAULT, UNDEF, HAZ, SP, step, execInterrupt } from '../src/core/cpu.mjs';
+import { run, stepAny } from '../src/core/interp.mjs';
 import { Fault } from '../src/core/mem.mjs';
 import { lockstep } from './test_core.mjs';
 import { CPU_ASSUMPTIONS, cpuFaults, cpuFaultMode, cpuFaultsDoc, cpuFaultsLine, resetCpuFaultHits } from '../src/core/cpufaults.mjs';
@@ -108,6 +112,81 @@ function go(engine, c) {
   return { pc: R[PC] >>> 0, d: [R[0], R[1], R[2], R[3]], mdr: R[MDR], psw: R[PSW], undef: R[UNDEF], sp: R[SP] >>> 0, fault: R[FAULT] };
 }
 
+// ---- the memory-model artefacts (A-FLASHRAM, A-LVFETCH; FIDELITY 3.6) ----
+const MEM_IDS = ['A-FLASHRAM', 'A-LVFETCH'];
+const le = (v) => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+const movA0 = (v) => [0xfc, 0xdc, ...le(v)], movD2 = (v) => [0xfc, 0xce, ...le(v)], ST_D2_A0 = 0x68;   // mov imm32,a0 / d2; mov d2,(a0)
+const LV_BUS = 0x95f6c000, LV_CPU = 0xbdf6c000;          // a live-view bank's first byte, and the window's address of it at segment 0x12
+function runTo(engine, n) {
+  for (let k = 0; k < n && R[FAULT] === 0; k++) {
+    if (engine === 'port') { try { stepAny(); } catch (e) { if (!(e instanceof Fault)) throw e; } } else run(1);
+  }
+}
+function memoryCases(m, mode, engine, ok) {
+  const tag = `${mode} ${engine}`;
+  const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
+  const word = (a) => { const b = m.dbgRead(a, 4); return (b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24) >>> 0; };
+  // a store into CPU 0's page 0x5000: fault 2 (strict), the page's RAM (lenient, A-FLASHRAM)
+  for (const [addr, inPage] of [[0x50002000, true], [0x50010000, false]]) {
+    resetCpuFaultHits();
+    setup(m, { code: [...movA0(addr), ...movD2(0x12345678), ST_D2_A0, 0xcb], regs: {} });
+    runTo(engine, 3);
+    const hits = cpuFaultsDoc().hits, at = CODE + 12;
+    if (mode === 'lenient' && inPage) {
+      ok(R[FAULT] === 0 && R[PC] === at + 1, `${tag} A-FLASHRAM store to ${h8(addr)}: fault ${R[FAULT]} pc ${hex(R[PC])}, want none, ${hex(at + 1)}`);
+      ok(word(addr) === 0x12345678, `${tag} A-FLASHRAM: ${h8(addr)} reads ${h8(word(addr))}, want 0x12345678`);
+      ok(hits['A-FLASHRAM']?.count === 1 && hits['A-FLASHRAM'].first_pc === h8(at), `${tag} A-FLASHRAM hits ${JSON.stringify(hits)}, want 1 at ${h8(at)}`);
+    } else {
+      ok(R[FAULT] === 2 && R[PC] === at, `${tag} store to ${h8(addr)}: fault ${R[FAULT]} pc ${hex(R[PC])}, want 2 at ${hex(at)}`);
+      ok(!Object.keys(hits).length, `${tag} store to ${h8(addr)}: hits ${JSON.stringify(hits)}, want none`);
+    }
+  }
+  // a fetch through the bus window onto a live-view range: Unported (strict), the range's bytes (lenient, A-LVFETCH):
+  // a nop, then 0xff (break, fault 5) at the next byte, both fetched from the range, so two instructions counted
+  resetCpuFaultHits();
+  m.devices.bus.write(LV_BUS, Uint8Array.from([0xcb, 0xff]));
+  setup(m, { code: [...movA0(0x98100058), ...movD2(0x12161514), ST_D2_A0, ...movA0(LV_CPU), 0xf0, 0xf4], regs: {} });
+  let err = null;
+  try { runTo(engine, 8); } catch (e) { err = e; }
+  const hits = cpuFaultsDoc().hits;
+  if (mode === 'strict') {
+    ok(err?.name === 'Unported' && /live-view/.test(err.message), `${tag} live-view fetch: ${err ? err.message : `fault ${R[FAULT]} at ${hex(R[PC])}`}, want Unported`);
+  } else {
+    ok(err === null && R[FAULT] === 5 && (R[PC] >>> 0) === LV_CPU + 1, `${tag} A-LVFETCH: ${err ? err.message : `fault ${R[FAULT]} at ${hex(R[PC])}`}, want fault 5 at ${hex(LV_CPU + 1)}`);
+    ok(hits['A-LVFETCH']?.count === 2 && hits['A-LVFETCH'].first_pc === h8(LV_CPU), `${tag} A-LVFETCH hits ${JSON.stringify(hits)}, want 2 from ${h8(LV_CPU)}`);
+  }
+  m.devices.bus.write(LV_BUS, Uint8Array.from([0, 0]));
+  R[FAULT] = 0;
+}
+// The interrupt entry's pushes with SP in the flash view (execInterrupt, a level-5 request presented by a stand-in
+// controller): strict drops them (the QEMU parity, mn10300-isa-spec 11.2); lenient stores them as step()'s stores, into
+// CPU 0's page 0x5000 (A-FLASHRAM, one hit per push), and faults 2 beyond it.
+function entryCases(m, mode, ok) {
+  const intc0 = S.intc;
+  const word = (a) => { const b = m.dbgRead(a, 4); return (b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24) >>> 0; };
+  S.intc = { level: () => 5, held: () => false, accepted() {} };
+  try {
+    m.dbgWrite(0x8000 + 4 * 5, Uint8Array.from([0x40, 0x00]));
+    for (const sp of [0x50001000, 0x50020000]) {
+      const tag = `${mode} entry with SP ${hex(sp)}`;
+      resetCpuFaultHits();
+      setup(m, { code: [0xcb], regs: { psw: 0x0f00 } });
+      R[SP] = sp;
+      let f = null, took = false;
+      try { took = execInterrupt(); } catch (e) { if (!(e instanceof Fault)) throw e; f = e; }
+      const hits = cpuFaultsDoc().hits;
+      if (mode === 'strict' || sp === 0x50001000) {
+        ok(took && f === null && (R[SP] >>> 0) === sp - 8, `${tag}: accepted ${took} fault ${f?.code} sp ${hex(R[SP])}, want accepted, sp ${hex(sp - 8)}`);
+        const pushed = word(sp - 4) === CODE;
+        if (mode === 'strict') ok(!pushed && !Object.keys(hits).length, `${tag}: the pushed pc ${pushed ? 'stored' : 'dropped'}, hits ${JSON.stringify(hits)}; want dropped, none`);
+        else ok(pushed && word(sp - 8) === 0x0f00 && hits['A-FLASHRAM']?.count === 2, `${tag}: frame {${hex(word(sp - 8))}, ${hex(word(sp - 4))}}, hits ${JSON.stringify(hits)}; want {0xf00, ${hex(CODE)}}, A-FLASHRAM 2`);
+      } else {
+        ok(!took && f?.code === 2 && f.addr === sp - 8 && (R[SP] >>> 0) === sp && !Object.keys(hits).length, `${tag}: accepted ${took} fault ${f?.code} at ${hex(f?.addr ?? 0)} sp ${hex(R[SP])} hits ${JSON.stringify(hits)}; want fault 2 at ${hex(sp - 8)}, SP kept, none`);
+      }
+    }
+  } finally { S.intc = intc0; R[FAULT] = 0; }
+}
+
 export function cpuFaultUnits() {
   const bad = [];
   let checks = 0;
@@ -122,7 +201,7 @@ export function cpuFaultUnits() {
   const notes = fs.readFileSync(new URL('../FIDELITY-NOTES.md', import.meta.url), 'utf8');
   for (const a of CPU_ASSUMPTIONS) {
     ok(notes.includes(a.id), `${a.id} not documented in emu/FIDELITY-NOTES.md`);
-    ok(CASES.some((c) => c.id === a.id), `${a.id} has no test case`);
+    ok(CASES.some((c) => c.id === a.id) || MEM_IDS.includes(a.id), `${a.id} has no test case`);
   }
   // the cases
   for (const mode of ['strict', 'lenient']) {
@@ -151,6 +230,12 @@ export function cpuFaultUnits() {
       }
     }
   }
+  // the memory-model artefacts (FIDELITY 3.6)
+  for (const mode of ['strict', 'lenient']) {
+    const m = createMachine({ rom: new Uint8Array(0), cpuFaults: mode });
+    for (const engine of ['port', 'cached']) memoryCases(m, mode, engine, ok);
+    entryCases(m, mode, ok);
+  }
   // the two tiers agree in the lenient mode too, on random states (undefined flags and the PSW window among them), and
   // fewer of those states fault than in the strict mode
   const ls = lockstep({ cases: 10000, seed: 5 }), ll = lockstep({ cases: 10000, seed: 5, cpuFaults: 'lenient' });
@@ -163,9 +248,48 @@ export function cpuFaultUnits() {
   return { checks, bad };
 }
 
+// A full E143 session under both modes (needs the firmware): the open (boot to the shooting screen), S1 and S2 (a
+// picture on the card), the menu and back, playback, the next picture and back. Every record (token, ok, gui, frame,
+// lab_ns) equal in the two modes and no assumption hit: lenient changes nothing on a path strict completes. Control: a
+// last step calling muldiv (0x5048368a, emu/refs/isafw.mjs) with a divisor of 0: strict fails it with fault 6,
+// lenient completes it with A-CPU-DIV0 in that step's record and the summary.
+const SESSION = ['wait:1500', 's1', 's2', 'wait:1000', 'expect:card:DCIM/100OMSYS/P*.JPG', 'menu', 'wait:500', 'expect:gui=SS_MENU/ID_ST_MENU',
+  'menu', 'wait:500', 'play', 'wait:1000', 'expect:gui=SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE', 'right', 'wait:500', 'play', 'wait:500'];
+const DIV0 = 'call:0x5048368a:d0=5,d1=7,a0=0';
+export async function lenientSession() {
+  const bad = [];
+  const { openSession } = await import('../host/session.mjs');
+  const runs = {};
+  for (const mode of ['strict', 'lenient']) {
+    const s = await openSession({ model: 'E143', cpuFaults: mode, tokens: [...SESSION, DIV0], say: () => {} });
+    const recs = [s.first, ...(s.first.ok ? s.run(SESSION) : [])];
+    const ctl = recs.every((r) => r.ok) ? s.step(DIV0) : null;
+    const sum = s.close();
+    runs[mode] = { recs: recs.map((r) => ({ token: r.token, ok: r.ok, gui: r.gui, frame: r.frame, lab_ns: r.lab_ns, ...(r.cpu_faults ? { cpu_faults: r.cpu_faults } : {}) })), ctl, sum };
+  }
+  const { strict: st, lenient: le } = runs;
+  if (!st.recs.every((r) => r.ok) || !le.recs.every((r) => r.ok)) bad.push(`a step failed: strict ${JSON.stringify(st.recs.filter((r) => !r.ok))} lenient ${JSON.stringify(le.recs.filter((r) => !r.ok))}`);
+  if (JSON.stringify(st.recs) !== JSON.stringify(le.recs)) bad.push(`records differ: strict ${JSON.stringify(st.recs)} lenient ${JSON.stringify(le.recs)}`);
+  if ('cpu_faults' in st.sum) bad.push('strict: the summary has cpu_faults');
+  const hitsBefore = le.recs.filter((r) => r.cpu_faults);
+  if (hitsBefore.length) bad.push(`lenient: assumption hits before the control: ${JSON.stringify(hitsBefore)}`);
+  if (!st.ctl || st.ctl.ok || !/fault|6/.test(st.ctl.error ?? '')) bad.push(`control strict: ${JSON.stringify(st.ctl && { ok: st.ctl.ok, error: st.ctl.error })}, want a failed step with fault 6`);
+  if (!le.ctl?.ok || JSON.stringify(le.ctl.cpu_faults) !== '{"A-CPU-DIV0":1}') bad.push(`control lenient: ${JSON.stringify(le.ctl && { ok: le.ctl.ok, error: le.ctl.error, cpu_faults: le.ctl.cpu_faults })}, want ok with {A-CPU-DIV0: 1}`);
+  const sh = le.sum.cpu_faults?.hits ?? {};
+  if (le.sum.cpu_faults?.mode !== 'lenient' || Object.keys(sh).join() !== 'A-CPU-DIV0' || sh['A-CPU-DIV0'].count !== 1) bad.push(`lenient summary cpu_faults ${JSON.stringify(le.sum.cpu_faults)}, want A-CPU-DIV0 once`);
+  return { checks: 8, bad, note: `${le.recs.length} steps each; lenient hits before the control: ${hitsBefore.length}; control ${le.ctl?.cpu_faults ? JSON.stringify(le.ctl.cpu_faults) : 'none'} at ${sh['A-CPU-DIV0']?.first_pc ?? '-'}` };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const r = cpuFaultUnits();
   console.log(`cpu strictness faults (src/core/cpufaults.mjs): ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
-  process.exit(r.bad.length ? 1 : 0);
+  let sb = [];
+  if (process.argv.includes('--session')) {
+    const t = await lenientSession();
+    console.log(`lenient E143 session: ${t.checks - t.bad.length}/${t.checks} (${t.note})`);
+    t.bad.forEach((x) => console.log('  ', x));
+    sb = t.bad;
+  }
+  process.exit(r.bad.length || sb.length ? 1 : 0);
 }

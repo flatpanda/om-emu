@@ -8,10 +8,11 @@
 // accesses of width 1, 2 and 4 onto a live-view range as RAM accesses (an alias of a RAM region: no I/O, no TB
 // end), an unbacked range as a bus error (fault 2, an unassigned access), debugger reads and writes onto backed ranges
 // in bulk (a read that meets an unbacked range fails, E14; a write skips it), and refuses a
-// code fetch from a live-view range (Unported). At every remap the machine drops the decode-cache slots of window pcs
+// code fetch from a live-view range (Unported; read as RAM under --cpu-faults lenient, A-LVFETCH). At every remap the machine drops the decode-cache slots of window pcs
 // (onRemap) and the next TB start is a main-loop visit that looks at a pending interrupt (S.exitReq, interp.mjs).
 import { Unported, BUS, K_MMIO, K_RAM, addRegion, remapPages, ioMark, U8, DRAM_OFF, DRAM_SIZE, invalidateRange, markDirty, ctx } from '../core/mem.mjs';
 import { hex8Digits } from '../util/hex.mjs';
+import { cpuFaults } from '../core/cpufaults.mjs';
 
 const BUS_DRAM = 0xA0000000;
 const LV = [[0x95F6C000, 0xA0000000], [0xEE087000, 0xF533A000]];
@@ -35,6 +36,7 @@ export class Bus {
       dbgRead: (a, n) => this.windowDbgRead(a, n),
       dbgWrite: (a, bytes) => this.windowDbgWrite(a, bytes),
       fetch: (a) => this.windowFetch(a),
+      fetchByte: (a) => this.windowFetchByte(a),
     };
     this.remap();
   }
@@ -112,11 +114,19 @@ export class Bus {
       i += k;
     }
   }
-  // a code fetch through the window outside bus DRAM: a live-view range, not modelled here
+  // a code fetch through the window outside bus DRAM: a live-view range is not modelled in the strict mode (Unported);
+  // under --cpu-faults lenient mem.mjs cbIo reads its bytes through windowFetchByte (A-LVFETCH, FIDELITY 3.6)
   windowFetch(a) {
     const b = this.busOf(a);
-    if (b < 2 ** 32 && this.span(b, 1)) throw new Unported(`bus window: code fetch onto a live-view range (CPU 0x${hex8Digits(a)}, bus 0x${hex8Digits(b)})`);
+    if (b < 2 ** 32 && this.span(b, 1) && cpuFaults() !== 'lenient') throw new Unported(`bus window: code fetch onto a live-view range (CPU 0x${hex8Digits(a)}, bus 0x${hex8Digits(b)})`);
     return -1;
+  }
+  // the byte a live-view range holds at CPU address a, or -1 (unbacked: the fetch faults 2)
+  windowFetchByte(a) {
+    const b = this.busOf(a);
+    if (!(b < 2 ** 32 && this.span(b, 1)) || cpuFaults() !== 'lenient') return -1;
+    this.read(b, WIN_BUF, 0, 1);
+    return WIN_BUF[0];
   }
   // addr .. addr + len - 1 inside one backed range
   span(addr, len) {

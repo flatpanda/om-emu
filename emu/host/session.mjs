@@ -42,7 +42,8 @@
 // --out it cannot make; a local file a step cannot write is that step's failure, 'FILE: cannot write it (CODE)');
 // a lab error during the boot is the first step's failure, not a throw.
 // The session's methods (each step's record is the JSON line bin/session.mjs prints):
-//   step(text)   one token -> {step, token, ok, phase, lab_ns, gui, frame, ...its result, error?}; after a failed step
+//   step(text)   one token -> {step, token, ok, phase, lab_ns, gui, frame, ...its result, cpu_faults? (lenient: the
+//                assumptions the step hit, {id: count}), error?}; after a failed step
 //                (a firmware or lab error, a refused input, a failed expect) the session takes no more steps; a step
 //                that met a debug stop returns the record that ran last (resume's), the others went to onRecord
 //   run(texts)   the tokens in order until one fails; their records (a debug stop takes its tokens from texts)
@@ -379,7 +380,7 @@ export async function openSession(o = {}) {
   const { startUnloaded, unloadedLine, startSecReady } = await import('../src/lab/patchaudit.mjs');
   const { secReadyLine, secReadyReport } = await import('../src/lab/secready.mjs');
   const { StrictLog, strictOn, strictCache, strictLine } = await import('../src/lab/strict.mjs');
-  const { cpuFaultMode, cpuFaultsDoc, resetCpuFaultHits } = await import('../src/core/cpufaults.mjs');
+  const { cpuFaultMode, cpuFaultsDoc, cpuFaultCounts, resetCpuFaultHits } = await import('../src/core/cpufaults.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { INSN_NS_DEFAULT } = await import('../src/dev/sched.mjs');
   const { codePc, notationOf } = await import('../src/debug/live.mjs');
@@ -462,6 +463,15 @@ export async function openSession(o = {}) {
   let cpuFaultsArg;
   try { cpuFaultsArg = cpuFaultMode(o.cpuFaults); } catch (e) { throw new TokenError(`--${e.message}`); }
   resetCpuFaultHits();                          // the run's hits, over every session (cpu_faults in the summary)
+  // lenient: a step's record carries cpu_faults, {id: count} of the assumptions it hit, when it hit one
+  let faultCounts = {};
+  const stepFaults = (rec) => {
+    if (cpuFaultsArg !== 'lenient') return;
+    const now = cpuFaultCounts(), d = {};
+    for (const [id, n] of Object.entries(now)) if (n !== (faultCounts[id] ?? 0)) d[id] = n - (faultCounts[id] ?? 0);
+    faultCounts = now;
+    if (Object.keys(d).length) rec.cpu_faults = d;
+  };
   const irqArg = o.irq ?? 'tb';
   if (!['tb', 'any'].includes(irqArg)) throw new TokenError(`--irq ${irqArg}: tb or any`);
   const cpu2Arg = validateCpu2(o.cpu2), camappArg = validateCamapp(o.camapp), playNativeArg = validatePlayNative(o.playNative);
@@ -803,6 +813,7 @@ export async function openSession(o = {}) {
     } catch (e) { if (BUG(e)) throw e; }
     const st2 = pl?.status_doc ?? {};
     Object.assign(rec, { phase: pl?.phase ?? null, lab_ns: pl?.session?.lab?.lab_time() ?? null, gui: pl?.session ? st2.gui_name ?? null : null, frame: pl?.frame?.[3] ?? null });
+    stepFaults(rec);
     if (kind === 'restart') {
       rec.nvram = st2.nvram ?? null;          // the stores the new session restored (S-NVRAM)
       rec.carried = st2.carried ?? null;      // the controls' positions carried from power:off (null: a fresh start)
@@ -911,6 +922,7 @@ export async function openSession(o = {}) {
     if (pl?.session) pl.publish_status();
     Object.assign(rec, { phase: pl?.phase ?? null, lab_ns: pl?.session?.lab?.lab_time() ?? null, gui: pl?.session ? pl.status_doc.gui_name ?? null : null, frame: pl?.frame?.[3] ?? null,
       session: sessionNo, ...(pl?.status_doc?.nvram ? { nvram: pl.status_doc.nvram } : {}) });
+    stepFaults(rec);
     const osd = osdErrors();
     if (osd) osdFail(rec, osd);
     note();

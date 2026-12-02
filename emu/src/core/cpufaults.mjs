@@ -7,6 +7,10 @@
 // Evidence tags as in docs/README: D read from code or data, X executed, I inference, M the MN103 manual.
 // The hot paths do not pay for this: every call sits on the branch that used to throw.
 //
+// Since 2026-12-02 also the memory-model artefacts (FIDELITY 3.6): a store into CPU 0's page 0x5000 (A-FLASHRAM, mem.mjs
+// slowSt, and the interrupt entry's pushes, cpu.mjs execInterrupt) and a fetch through the bus window onto a live-view
+// range (A-LVFETCH, mem.mjs cbIo, src/dev/bus.mjs); their `fault` is the stop they replace (2, or 'unported').
+//
 // Counts are realm-wide (one machine per realm, F01) since the last resetCpuFaultHits(); a machine's creation does not
 // reset them, so a player's sessions add up. They are diagnostics: snapshots do not carry them.
 
@@ -46,8 +50,18 @@ export const CPU_ASSUMPTIONS = [
     cases: 'udf14 128 (float to int32) of a NaN, an infinity, or a finite value below -2^31 (udf spec row 13)',
     value: '0x7fffffff',
     evidence: 'D: (unsigned)f at 0x5002b114 on E143 takes its software path only when udf14 128 returns 0x7fffffff, and that path classifies NaN (result 0) and infinity (result 0xffffffff) (0x5002b194), so the code expects those inputs to come back as 0x7fffffff (as a MIPS-style invalid result does); X-backed for finite x >= 2^31 already (udf spec); the negative overflow is I' },
+  // The memory-model artefacts (FIDELITY 3.6, 2026-12-02): where the lab's memory map, not the ISA, stopped the CPU.
+  { id: 'A-FLASHRAM', fault: 2,
+    cases: 'a CPU store (step(), an inline form, or the interrupt entry\'s pushes) into 0x50000000..0x5000ffff on CPU 0, where the lab maps the flash view (FIDELITY 3.6); the rest of the flash view, 0x50010000..0x51ffffff, still faults 2 in both modes, the entry\'s pushes there too in this mode (strict keeps their silent drop, a QEMU artefact)',
+    value: 'the store writes the page, which from then on reads back what was stored: CPU 0\'s local RAM, as the other cores\' (A-COREPAGE), its bytes before the first store the flash view\'s',
+    evidence: 'D: every core stores into that page on the camera (docs/om1-cores-spec.md 3.4: CPU 0\'s reset sp 0x500007fc and its 4 KiB copy to 0x50002000 at 0x500001fe, PWR_STANDBY\'s stack 0x50000080..0x50000880; the NMI path\'s store to 0x50000008, docs/mn10300-isa-spec.md 11.2), so it is writable there; the page\'s size (64 KiB, as A-COREPAGE) and its bytes before a store are I' },
+  { id: 'A-LVFETCH', fault: 'unported',
+    cases: 'a code fetch through the bus window 0xB8000000 onto a live-view bank range (src/dev/bus.mjs; FIDELITY 3.6)',
+    value: 'the range\'s bytes, as a data load through the window reads them (the window\'s RAM alias, A17); each such instruction runs on its own, through step(), never cached (as an instruction on the lab stub\'s readable range), and counts once',
+    evidence: 'I: the window is an alias of bus memory for loads and stores (D, its register 0x98100058, A17), and nothing distinguishes a fetch from a load there; no firmware path is known to execute from it' },
 ];
 export const A_UNDEF = 0, A_PSWDELAY = 1, A_PSWRSV = 2, A_DIV0 = 3, A_DIVOVF = 4, A_UDF_IEEE = 5, A_UDF_FCMP = 6, A_UDF_F2I = 7;
+export const A_FLASHRAM = 8, A_LVFETCH = 9;
 CPU_ASSUMPTIONS.forEach((a, k) => { a.k = k; });
 
 let LENIENT = false;
@@ -71,6 +85,13 @@ export function assume(k, pc) {
   if (HITS[k]++ === 0) FIRST[k] = pc;
   LAST[k] = pc;
   return true;
+}
+
+// {id: count} of the assumptions hit so far (the per-step deltas of host/session.mjs).
+export function cpuFaultCounts() {
+  const out = {};
+  for (let k = 0; k < N; k++) if (HITS[k]) out[CPU_ASSUMPTIONS[k].id] = HITS[k];
+  return out;
 }
 
 // {mode, hits: {id: {count, first_pc, last_pc}}}: only the assumptions hit (session status, session.json).

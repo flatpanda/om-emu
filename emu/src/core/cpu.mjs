@@ -4,7 +4,7 @@
 // instruction counts in insns, a code-fetch fault does not.
 import { Fault, MmioFetch, FETCH, cb, ld8, ld16, ld32, st8, st16, st32 } from './mem.mjs';
 import { hex8 as hx } from '../util/hex.mjs';
-import { assume, A_UNDEF, A_PSWDELAY, A_PSWRSV, A_DIV0, A_DIVOVF, A_UDF_IEEE, A_UDF_FCMP, A_UDF_F2I } from './cpufaults.mjs';
+import { assume, cpuFaults as cpuFaultsMode, A_UNDEF, A_PSWDELAY, A_PSWRSV, A_DIV0, A_DIVOVF, A_UDF_IEEE, A_UDF_FCMP, A_UDF_F2I } from './cpufaults.mjs';
 export { Fault };
 
 export const Z = 1, N = 2, C = 4, V = 8;
@@ -575,6 +575,7 @@ export function admits(level) {
 }
 // Returns true when accepted. Not an instruction: insns and insn-limit are unaffected. A fault here (misaligned SP:
 // 3, IVAR 0: 1) is thrown with done set (not counted) and stops the continue.
+const lenientFaults = () => cpuFaultsMode() === 'lenient';
 export function execInterrupt() {
   const level = S.intc.level();
   S.irqWait = false;
@@ -594,9 +595,10 @@ export function execInterrupt() {
     f.note = `MN10300 interrupt level ${level} accepted at pc=${hx(pc)}: IVAR${level} (0x${(0x8000 + 4 * level).toString(16).padStart(4, '0')}) is 0, vector not initialised`;
     throw f;
   }
-  // the entry stores are not step()'s stores, so no flash-view fault: the flash view is a ROM region and a store to
-  // it is discarded.
-  const entrySt32 = (a, v) => { if ((a >>> 0) < 0x50000000 || (a >>> 0) >= 0x52000000) st32(a, v); };
+  // strict: the entry stores are not step()'s stores, so no flash-view fault: the flash view is a ROM region and a store
+  // to it is discarded (QEMU's TLB_DISCARD_WRITE, kept for parity). Lenient: they are stores as step()'s, so CPU 0's
+  // page 0x5000 takes them (A-FLASHRAM) and the rest of the flash view faults 2 (FIDELITY 3.6).
+  const entrySt32 = (a, v) => { if (lenientFaults() || (a >>> 0) < 0x50000000 || (a >>> 0) >= 0x52000000) st32(a, v); };
   try {
     entrySt32((sp - 8) | 0, psw & 0xffff);
     entrySt32((sp - 4) | 0, pc);

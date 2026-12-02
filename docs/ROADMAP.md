@@ -739,7 +739,24 @@ baseline update with a recorded reason.
   (`emu/src/core/cpufaults.mjs`, `--cpu-faults strict|lenient`, FIDELITY 3.2); strict stays the default until the
   gates' baselines are rerun under lenient and its changes recorded.
 - The memory-model artefacts of FIDELITY 3.6: replaced by the documented behaviour, or by an explicit assumption where
-  nothing is documented.
+  nothing is documented. Done behind `--cpu-faults lenient` (2026-12-02, FIDELITY 3.6): A-FLASHRAM (CPU 0's page
+  0x5000 is writable local RAM; D, cores spec 3.4), the entry's pushes as ordinary stores, A-LVFETCH (a fetch onto a
+  live-view range reads it; I). Kept as errors by the evidence rule: stores to the rest of the flash view (fault 2) and
+  code fetches from device registers (Unported). The trap-line prefix is a host diagnostic, closed with no change.
+  Per-step `cpu_faults` in `bin/session.mjs` records; E143 boot, S1/S2, menu and playback equal under both modes with
+  no hit (`test/test_cpufaults.mjs` lenientSession), E146, E147, E144, E118 no hit on the same tokens (X).
+- Lenient as the default (judged 2026-12-02, not flipped): the case is good for the player, `bin/session.mjs` and the
+  golden play sessions. Every assumption sits on the branch that used to stop, so a path strict completes runs the
+  same instructions under lenient (D by construction, X on the E143 session above); the one place lenient differs on
+  a completed path is the entry's push into the flash view, which no stock session reaches (no A-FLASHRAM hit). What
+  must happen first: (1) pin `strict` where faults are the point: check_isa's vectors (67 expect fault 6, 672 fault
+  1), `test_core` lockstep's strict half, check_irq's mutants, `test_cpufaults`' default check, reverse-engineering
+  runs (`bin/debug.mjs`); (2) move the tests that pin a strict stop: `test_cpu2.mjs`' core-0 store into
+  `0x50002000` (fault 2, which becomes an A-FLASHRAM store) and `test_fieldfail.mjs` KNOWN_SUMMARY (the summary gains
+  `cpu_faults`); (3) one central golden check under lenient, expected to change no screen or devices layer (tooling:
+  only the play status and session.json gain `cpu_faults`); (4) the E144 exFAT divide (FIDELITY 3.2) then completes
+  with A-CPU-DIV0's value instead of stopping, so its session becomes an unverified result rather than a stop, and
+  S-MOVRATE (which skips E118's divide in both modes) can be re-judged against A-CPU-DIV0.
 
 **Phase 4: time and the HLE boundary (L, months).**
 - A machine-owned time model (F06, F26): instructions advance time at a documented or measured rate, devices schedule

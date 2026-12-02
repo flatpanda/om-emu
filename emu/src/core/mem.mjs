@@ -13,6 +13,8 @@
 // page and enables WP (same result: ramWrite is the fast path's store). Zeroing only those pages keeps never-touched
 // pages uncommitted (a fill of the whole buffer commits all 432 MiB).
 
+import { assume, A_FLASHRAM, A_LVFETCH } from './cpufaults.mjs';
+
 export class Fault {                 // a CPU fault, thrown inside an instruction
   constructor(code, addr) { this.code = code; this.addr = addr >>> 0; }
 }
@@ -198,7 +200,7 @@ export function initMemory(dramBytes) {
   CODEPG = new Uint8Array((TOTAL >>> 12) + 1);
   winNext = DRAM_OFF + dramBytes;
   stub = null;
-  IO.n = -1; IO.pc = 0; CST.k = 0;
+  IO.n = -1; IO.pc = 0; CST.k = 0; LV.pc = -1; LV.n = -1;
 }
 // Physical space for a ROM device's RAM (64 KiB aligned, so a window of whole pages maps for CPU reads).
 export function allocWindow(size) {
@@ -312,8 +314,12 @@ function slowLd(a, w) {
   return v;
 }
 function slowSt(a, v, w) {
-  // the flash view; a page of it a core's own RAM covers (src/core/cores.mjs: CPU 2's local RAM) stores as RAM
-  if ((a >>> 0) >= 0x50000000 && (a >>> 0) < 0x52000000 && findRegion(a)?.kind !== K_RAM) throw new Fault(2, a);
+  // the flash view; a page of it a core's own RAM covers (src/core/cores.mjs: CPU 2's local RAM) stores as RAM, and
+  // under --cpu-faults lenient CPU 0's page 0x5000 too (A-FLASHRAM, FIDELITY 3.6)
+  if ((a >>> 0) >= 0x50000000 && (a >>> 0) < 0x52000000 && findRegion(a)?.kind !== K_RAM) {
+    if ((a >>> 16) !== FLASH_RAM_PAGE || !assume(A_FLASHRAM, ctx.pc())) throw new Fault(2, a);
+    return flashRamSt(findRegion(a), a, v, w);
+  }
   const r = findRegion(a);
   try {
     if (r === null) {
@@ -348,6 +354,17 @@ function slowSt(a, v, w) {
     }
     throw new Fault(2, a);                      // ROM outside the flash view: none in this map
   } catch (e) { if (e === BUS) throw new Fault(2, a); throw e; }
+}
+// A-FLASHRAM's store: the flash view's bytes in that page are its RAM (the slow path each time: the page keeps no fast
+// store entry, so every store is counted); a mutated ROM page is snapshotted and restored as a debugger write's is.
+const FLASH_RAM_PAGE = 0x5000;
+function flashRamSt(r, a, v, w) {
+  if (r === null || r.kind !== K_ROM) throw new Fault(2, a);
+  const o = r.off + ((a >>> 0) - r.base);
+  touchRomMut(o, w);
+  markDirty(o, w);
+  if (WON) watchCheck(a, w, 1, w === 4 ? v : v & (w === 2 ? 0xffff : 0xff));
+  ramWrite(o, v, w);
 }
 export function ld8(a) { const b = RP[a >>> 16]; return b >= 0 ? U8[b + (a & 0xffff)] : slowLd(a, 1) & 0xff; }
 export function ld16(a) {
@@ -401,6 +418,7 @@ export function cb(a) {
 // registers would execute their reads: not modelled (Unported). Anything else is fault 2.
 export class MmioFetch { constructor(a) { this.addr = a >>> 0; } }
 export const FETCH = { io: false };
+const LV = { pc: -1, n: -1 };                // the last instruction A-LVFETCH counted
 function cbIo(a) {
   const r = findRegion(a);
   if (r === null && inStub(a) && stub !== null) {
@@ -411,6 +429,17 @@ function cbIo(a) {
     try { v = stub.read(a >>> 0, 1, false) & 0xff; } catch (e) { if (e === BUS) { if (MT !== null) MT(0, a >>> 0, 0, 1, 'om1.lab-stub', 0, true); throw new Fault(2, a); } throw e; }
     if (MT !== null) MT(0, a >>> 0, v, 1, 'om1.lab-stub', 0, false);
     return v;
+  }
+  // A-LVFETCH (--cpu-faults lenient): the bus window's live-view ranges, which its fetch hook refuses in the strict
+  // mode, are read as the window's loads read them, one instruction at a time as on the lab stub's range
+  if (r !== null && r.dev.fetchByte) {
+    const v = r.dev.fetchByte(a >>> 0);
+    if (v >= 0) {
+      if (!FETCH.io) throw new MmioFetch(a);
+      const pc = ctx.pc(), n = ctx.insns();
+      if (pc !== LV.pc || n !== LV.n) { LV.pc = pc; LV.n = n; assume(A_LVFETCH, pc); }   // once per instruction
+      return v;
+    }
   }
   if (r !== null && r.kind === K_MMIO && !r.dev.fetch) throw new Unported(`code fetch from the device registers of ${r.name} at 0x${(a >>> 0).toString(16).padStart(8, '0')} (executing their reads is not modelled)`);
   throw new Fault(2, a);

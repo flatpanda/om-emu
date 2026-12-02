@@ -545,6 +545,14 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
 }
+// --cpu-faults lenient on a full E143 session (boot, S1/S2, menu, playback) against strict, and its hit control
+{
+  const { lenientSession } = await import('../test/test_cpufaults.mjs');
+  const r = await lenientSession();
+  console.log(`--cpu-faults lenient, E143 boot to playback: ${r.checks - r.bad.length}/${r.checks} (${r.note})`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // the strict mode (src/lab/strict.mjs, src/core/mem.mjs setStrict, src/fw/strict-allow.mjs): the units, then the stock
 // sessions and the patched routines, each model in a bin/session.mjs child of the test's own
 {

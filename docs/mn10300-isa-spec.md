@@ -743,7 +743,7 @@ The CPU looks at a visit (10.4), between instructions, before the breakpoint che
 4. u16 (0x8a00) = (16 + L) * 4 (A-IAGR).
 5. PC = `0x60030000 | mem16[0x8000 + 4L]` (A-VEC); an IVAR of 0 faults 1 ("vector not initialised") with nothing pushed.
 
-Acceptance is not an instruction: `insns` and insn-limit are unaffected. A bus fault while pushing stops with fault 2 at the interrupted pc. The accepted ring of the controller's lab window logs {level, pc, insns}.
+Acceptance is not an instruction: `insns` and insn-limit are unaffected. A bus fault while pushing stops with fault 2 at the interrupted pc. The pushes skip the flash view (0x50000000..0x51ffffff) in the strict mode, as QEMU discarded them; under `--cpu-faults lenient` they are stores as `step()`'s, CPU 0's page 0x5000 taking them as local RAM (A-FLASHRAM) and the rest of the flash view faulting 2 (`emu/FIDELITY-NOTES.md` 3.6). The accepted ring of the controller's lab window logs {level, pc, insns}.
 
 ### 11.3 Waiting requests
 

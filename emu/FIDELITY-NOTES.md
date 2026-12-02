@@ -177,6 +177,8 @@ Not covered, and still stops in both modes: undefined encodings (fault 1), `ff` 
 
 **Expected / concern:** If the loop instruction buffer works the way LIR suggests, hardware executes the latched bytes. The two differ only when the loop head is modified after SETLB.
 
+Phase 3 review (2026-12-02): kept, no option. It is not a stop, so `--cpu-faults` has nothing to replace; the manual gives LIR's byte order only for the AM30 and leaves it core-dependent otherwise (`docs/mn10300-isa-spec.md` 4.12, 8 item 5), and a profiling run over the check_menu and check_nav runs counted no guest store into executed code (isa spec 10.2), so the two models cannot be told apart on any known path.
+
 **Confidence:** low
 
 ### 3.5 Debugger and harness register writes define all flags; insns is 32-bit on write
@@ -187,17 +189,30 @@ Not covered, and still stops in both modes: undefined encodings (fault 1), `ff` 
 
 **Expected / concern:** It does not move guest-visible state away from hardware, which has no undefined-flag concept. It does mean every HLE boundary silently turns off the undefined-flag checker. The truncated count also affects the insn-limit and TB-position bookkeeping, both of which depend on `S.insns`.
 
+Phase 3 review (2026-12-02): kept. Under `--cpu-faults lenient` the same clearing makes A-CPU-UNDEF's count a lower bound (a flag left undefined before an HLE boundary and read after it is not counted); the values are unaffected, since lenient reads the kept value either way. Keeping the undefinedness across the harness's `G` writes (and the high half of `insns`) changes the debugger's documented semantics (isa spec 10.6) and would need its own tests; it is not a memory-model artefact and is left for the C01 work.
+
 **Confidence:** low
 
-### 3.6 Flash-view stack stores, the trap-line prefix and unmodelled fetches
+### 3.6 Flash-view stores, the trap-line prefix and unmodelled fetches
 
-**Where:** `emu/src/core/cpu.mjs:540-546`, `emu/src/core/cpu.mjs:580-583`, `emu/src/dev/bus.mjs:114-118`, `emu/src/core/mem.mjs:289-301`
+**Where:** `emu/src/core/cpu.mjs:601` (the interrupt entry's pushes), `emu/src/core/cpu.mjs:648` (`trapLines`), `emu/src/core/mem.mjs:316-361` (`slowSt`, `flashRamSt`), `emu/src/core/mem.mjs:422-444` (`cbIo`), `emu/src/dev/bus.mjs:119-131` (`windowFetch`, `windowFetchByte`), `emu/src/core/cpufaults.mjs` (A-FLASHRAM, A-LVFETCH)
 
-**Emulator:** On interrupt entry, stack stores that land in the flash view 0x50000000-0x51FFFFFF are silently dropped (`cpu.mjs:552`). Ordinary stores there raise fault 2 (`mem.mjs:203`). Trap lines are printed with the prefix `om-emu:` (`cpu.mjs:592-593`). Two kinds of code fetch throw `Unported` instead of being modelled: a fetch through the bus window from a live-view range (`bus.mjs:115-118`), and a fetch from device registers other than the lab stub (`mem.mjs:300`).
+**Emulator:** By default (`--cpu-faults strict`) nothing changed: a CPU store into the flash view 0x50000000-0x51FFFFFF raises fault 2 (`slowSt`), except where a core's own local RAM covers the page (CPU 2's and CPU 3's 0x5000 page, A-COREPAGE); the interrupt entry's two pushes into the flash view are silently dropped (QEMU's discarded ROM write, kept for parity); a code fetch through the bus window onto a live-view range, and a code fetch from device registers other than the lab stub's readable range, throw `Unported`. Trap lines are printed with the prefix `om-emu:`.
 
-**Expected / concern:** Nothing documents the dropped stores; the hardware might fault or write somewhere else. The `Unported` cases stop the machine on paths the firmware might really take.
+**Expected / concern:** The flash view is the lab's construct (the QEMU board's ROM region over the descrambled main block), not a documented memory: the firmware writes into its first page on the camera, every core alike, so a fault there is the lab's map and not the hardware (D, `docs/om1-cores-spec.md` 3.4: CPU 0's reset sp `0x500007fc` and its 4 KiB copy to `0x50002000` at `0x500001fe`; PWR_STANDBY's stack `0x50000080..0x50000880`; the NMI path's store to `0x50000008`, `docs/mn10300-isa-spec.md` 11.2). The dropped pushes were inconsistent with that fault: the same address faulted from `mov` and vanished from the entry. What the hardware does on a store elsewhere in 0x50000000-0x51FFFFFF is not documented (?), and the flash chip there is read by DMA (`docs/om1-cores-spec.md` 3.6, FLASH_CS1), not shown to be CPU-mapped at all.
 
-**Confidence:** medium
+**Named assumptions (2026-12-02, `--cpu-faults lenient`, `emu/src/core/cpufaults.mjs`; tests `emu/test/test_cpufaults.mjs`, both modes, `step()` and the interpreter):**
+
+| Assumption | Replaces | Lenient value | Evidence |
+|---|---|---|---|
+| A-FLASHRAM | fault 2 on a CPU store into 0x50000000..0x5000ffff on CPU 0; the entry's silently dropped pushes there | the store writes the page, which then reads back what was stored: CPU 0's local RAM as the other cores' (A-COREPAGE), its bytes before a store the flash view's; each store counted | D: the firmware stores there on every core (above); the page's size, 64 KiB as A-COREPAGE, and its bytes before the boot's own stores are I |
+| A-LVFETCH | `Unported` on a code fetch through the bus window onto a live-view bank range | the range's bytes, as the window's loads read them; the instruction runs on its own through `step()`, never cached, as one on the lab stub's readable range does, and counts once | I: the window is an alias of bus memory for loads and stores (A17), and a fetch is not told apart from a load there |
+
+In the lenient mode the entry's pushes are stores like `step()`'s: into CPU 0's page 0x5000 they take A-FLASHRAM (one hit per push), and anywhere else in the flash view they fault 2 at the interrupted pc, as `docs/mn10300-isa-spec.md` 11.2 states for a bus fault while pushing. Lenient is stricter than strict there on purpose: the drop had no source but the QEMU port. No stock session meets either case: E143 from boot through S1, S2, the menu and playback reports no hit, and E146, E147, E144 and E118 on the same tokens and E143 with `--irq any --play-native on` or `--time machine` report none either (X, 2026-12-02, `bin/session.mjs --cpu-faults lenient`).
+
+Not changed, by the evidence rule: a store into 0x50010000..0x51FFFFFF stays fault 2 in both modes, and a code fetch from device registers (outside the lab stub's range) stays `Unported` in both modes. Nothing in the firmware is known to do either, and executing a device's reads as code has no source (QEMU's double read of the lab stub's range is a parity artefact, not hardware). The trap-line prefix is not a model artefact: it is the host program's name on its diagnostic line (as QEMU prints its own), which the firmware cannot observe, so it is closed with no change.
+
+**Confidence:** medium (A-FLASHRAM's writability is D; what lies in the page before a store, and the rest of the flash view, are not known)
 
 ## 4. Memory, bus and address map
 

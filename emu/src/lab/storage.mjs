@@ -45,6 +45,10 @@
 //               and E125 (since 2026-11-22, docs/hle-gaps/4.8.md 4.8.17) the detect reads that UI_IN level alone (D), so
 //               the switch in S-KEYBITS' image is the slot's detect and no pin is written. On the other bodies the
 //               one card answers every port and no pin is written, as before
+//   S-SASICFILE (E134, src/fw/models.mjs card_fs.slave_file; since 2026-12-01, docs/hle-gaps/4.8.md 4.8.31) the second
+//               slot's card is the slave ASIC's: the file layer sends drive 1's requests to the slave over its
+//               mailbox and moves the data over CCI, so port 1 gets no command; src/lab/sasicfile.mjs answers them
+//               with the second slot's card
 //   S-FSNAND    the file system's NAND area (storage.nand.area: 512 KiB of NAND on E143, 384 or 256 KiB of the E144
 //               family's flash, the E118 family's two file-layer records in flash) behind its access
 //               (storage.nand.access): it reads erased (0xff) on a camera that
@@ -92,6 +96,7 @@ import { STUB } from './display.mjs';
 import { SdCard, SECTOR, NO_RESPONSE } from './sdcard.mjs';
 import { A, MODEL, MODEL_INFO, fact } from '../fw/model.mjs';
 import { RecFile, REC_NATIVE } from './rec.mjs';
+import { SlaveFile } from './sasicfile.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { STORAGE_E143, STORAGE_LIB, CARD_DETECT_E143, CARD_SLOTS_E143, RECORDER_E143, MEDIA_LIB } from '../fw/facts-const.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -116,7 +121,7 @@ export function storageFacts() {
   if (!f) throw new StorageError(`${MODEL}: src/fw/models.mjs card_fs is native but src/fw/facts.mjs fileSystem found no file system`);
   const { drive, ...lib } = STORAGE_LIB;
   return { ...f, ...lib, names: { ...f.names, drive }, detect: fact('card.detect', CARD_DETECT_E143).table, host: BOARD.sd, hls: cf.hls === 'rule' ? mediaFacts() : cf.hls ?? null,
-    recorder: fact('recorder', RECORDER_E143) ?? null, slots: cf.second_slot ? slotFacts() : null };
+    recorder: fact('recorder', RECORDER_E143) ?? null, slots: cf.second_slot ? slotFacts() : null, slave: cf.slave_file ?? null };
 }
 // The second card slot where the MODELS entry gives it (card_fs.second_slot): the rule's facts (src/fw/facts.mjs
 // cardSlots, fact 'card.slots'; a body whose forms the rule does not read has none, and fact() throws here)
@@ -214,6 +219,7 @@ export class Storage {
     this.next_file = null;         // S-RECFILE: the next picture's file number
     this.files = [];               // S-RECFILE: the pictures' files written, {path, size}
     this.drive_status = null;
+    this.slave = null;             // S-SASICFILE (f.slave: E134), from the bring-up
     this.tag = 0;                  // the lab's dosfat requests read by the reply: the last one's tag and its status
     this.reply = null;
     // REC_FILE natively where the body gives rec_native (src/lab/rec.mjs; MODELS), in S-RECFILE's place
@@ -262,6 +268,8 @@ export class Storage {
       lab.lt.allow.add(entries.get(t));
     }
     if (f.slots) this.detect_pins();                                 // before logsec's init asks the detect
+    // S-SASICFILE: the second slot's card behind the slave ASIC (E134; src/lab/sasicfile.mjs)
+    if (f.slave && this.second) this.slave = new SlaveFile(this, f.slave).install();
     lab.call(f.init, null, null, null, 2000000);
     for (const t of tids) this._task(entries.get(t), 'H-FILEINIT');
     this.s.settle('H-FILEINIT');
@@ -438,11 +446,11 @@ export class Storage {
     if (!st?.card?.present) throw new StorageError(`${who}: drive ${SECOND}: the insertion's request with no card in the second slot`);
     this.renumber(who, SECOND);
     this.refresh(SECOND);
-    // A card whose first sector holds a partition table (the MBR's 0x55aa) is one the firmware's mount takes (X: E139
-    // and E125 here, test/test_slot2_rule.mjs; E143 and E146 in test_storage.mjs --slot2's two cards). Left unmounted,
-    // the drive's file requests went a way the lab does not run: on E134 the file layer forwards drive 1's requests to the slave ASIC over CCI (file_cci_com.c's
-    // command 0x81 through sys_sasic_cmd_snd 0x5003a38c, which refuses with the slave's link flag 0; X, with no
-    // command on port 1; docs/hle-gaps/4.8.md 4.8.29), so the session stops here rather than show the card unmounted
+    // A card whose first sector holds a partition table (the MBR's 0x55aa) is one the firmware's mount takes (X: E139,
+    // E134 and E125 here, test/test_slot2_rule.mjs; E143 and E146 in test_storage.mjs --slot2's two cards). Left
+    // unmounted, the drive's file requests went a way the lab does not run (as E134's went to the slave ASIC over CCI
+    // before S-SASICFILE, docs/hle-gaps/4.8.md 4.8.29, 4.8.31), so the session stops here rather than show the card
+    // unmounted
     const mbr = st.card.data.get(0);
     if (!st.mounted && mbr && mbr[510] === 0x55 && mbr[511] === 0xaa) {
       throw new StorageError(`${who}: drive ${SECOND}: the firmware left the second card unmounted (drive status ${h8(st.drive_status)}, ${this.port_commands[SECOND]} commands on its port) though it holds a partition table: its file requests do not reach the lab's card`);

@@ -291,7 +291,10 @@ information, S2 the capture display and the rec view. What runs below it is stoo
   card of its own or the input `{"type": "card", "action": "insert", "slot": 2}` puts a blank one in; each slot's
   card-detect pin and card switch follow its card, the firmware mounts each card from its own port, and S2's picture
   goes to the card the firmware's save settings name (the save slot; in Dual Same both cards, through REC_FILE's own
-  double-slot record; Auto Switch moves the save slot off a full card; Dual Independent stops the session: 4.8.14). The
+  double-slot record; Auto Switch moves the save slot off a full card; Dual Independent stops the session: 4.8.14).
+  E139, E134 and E125 have the two slots too, the second card given at the start only (4.8.17); E134's second slot is
+  its slave ASIC's, whose file side S-SASICFILE answers (`src/lab/sasicfile.mjs`, 4.8.31), and there the second card
+  must have the first slot's card's capacity. The
   card stays in the slot across a player's power cycles; `OM_EMU_CARD=FILE` keeps it between sessions (`host/card.mjs`),
   and the host puts files on that card and takes them off between sessions with `bin/card.mjs`, or before the first
   session's mount with `--card-put` (The card's files, below). `OM_EMU_CARD_SIZE=GiB` (the browser player's Card start

@@ -3322,7 +3322,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    start mounted from port 1 and S2 on the save slot's card on E139 and E125; E134's second card stops at a
    synchronous send to queue 221 from the access lamp's callback (open). Since 2026-11-24 (4.8.29): queue 221 is the
    slave ASIC's (`SASIC_SLAVE`, task 145 `SYS_SASIC_SLAVE`, D), answered by S-SASIC; the second card's file requests
-   go to the slave ASIC over CCI (`file_cci_com.c` command `0x81`, X), which the lab does not run (open).
+   go to the slave ASIC over CCI (`file_cci_com.c` command `0x81`, X), which the lab does not run (open). Since
+   2026-12-01 (4.8.31): S-SASICFILE (`src/lab/sasicfile.mjs`) answers them, the second card mounted and S2 on it (X).
 
 162. **`bin/nav.mjs` on E145, E129, E132, E118 and E120** (2026-11-22, `src/lab/menu.mjs` power_start and gui_sleep,
    `src/lab/nav.mjs` gui_connect, `src/lab/bodystart.mjs`; hle-gaps/4.7.md 4.7.9). Answers finding 160's open items for

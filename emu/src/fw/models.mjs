@@ -1028,8 +1028,23 @@ export const MODELS = {
     // 0x506595b8), and with UI_OUT not run the 54th send blocked FILECLBK in S-RECFILE's first fopen (X: 53 sends, no
     // read in 10 s of lab time). E143's and E144's file layers make no such request (X). Its HLS media side by the
     // rule as E144's (hls 'rule', X: test/test_storage.mjs --hls)
-    // second_slot: the second card slot, its detect UI_IN's level alone (docs/hle-gaps/4.8.md 4.8.17)
-    card_fs: { native: true, hls: 'rule', second_slot: true },
+    // second_slot: the second card slot, its detect UI_IN's level alone (docs/hle-gaps/4.8.md 4.8.17). slave_file: the
+    // second slot is the slave ASIC's, whose file side S-SASICFILE stands in for (src/lab/sasicfile.mjs, with the
+    // protocol; docs/hle-gaps/4.8.md 4.8.31; D): sys_sasic_cmd_snd (its log name) and the return of file_cci_com's
+    // send of a request (0x50657570's call); the handler of the slave's answers, the receive table's type 1 (the
+    // table 0x5005f82c's row {1, 0x60679be6}); the CCI transfers to and from the slave and the returns of 0x50657400's
+    // calls; the slave address of its card information (0x50657781); sdmem's three per-drive records the master
+    // copies it into, [first drive's address, size] (0x50657357 through 0x50678751, 0x5067a902, 0x5067873b: drive d
+    // at base + size x d); the master's table of the slave buffers (35 entries of 32 bytes: 0x50658b96's loop)
+    card_fs: {
+      native: true, hls: 'rule', second_slot: true,
+      slave_file: {
+        send: 0x5003A38C, send_ret: 0x5065757D, reply: 0x50658BC6,
+        cci: { write: 0x5003761C, write_ret: 0x5065748C, read: 0x50037928, read_ret: 0x506574C7 },
+        card_info: 0xA9E380C0, sdmem: [[0xA282B6E0, 340], [0xA282BFD8, 92], [0xA282BC40, 3]],
+        buffers: { table: 0xA29107EC, count: 35, size: 32 },
+      },
+    },
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'E-M1X')
     rec_native: true,

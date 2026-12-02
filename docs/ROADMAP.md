@@ -342,9 +342,10 @@ the survey table.
   alike S2 on both cards) and 2026-11-23 on E143 (4.8.24: with them different REC_IMAGE's second image, each card its own
   file and header), on E146 since 2026-11-24 (4.8.28: the offsets by the rule dualSlot; open: RAW or TIFF on a slot); E139, E134 and E125, the other two-slot bodies, since 2026-11-22, hle-gaps/4.8.md
   4.8.17: their detect UI_IN's level alone, the second slot empty by default, a second card at the start mounted
-  from its own port and S2 on the save slot's card on E139 and E125; open there: E134's second card, which since 2026-11-24
-  (4.8.29) passes queue 221, the slave ASIC's (S-SASIC), and stops at its file requests, which go to the slave ASIC over
-  CCI, the run-time change of the second slot, RecordMediaMode);
+  from its own port and S2 on the save slot's card on E139 and E125; E134's second card, the slave ASIC's, since
+  2026-12-01 (4.8.31: its file requests over the slave's mailbox and CCI answered by S-SASICFILE, the card mounted and
+  S2 on it; open: the slave's card records where the first slot is empty or the capacities differ); open there: the
+  run-time change of the second slot, RecordMediaMode);
   the media control's other commands (erase all, copy, unlock; the erase all done 2026-11-16, hle-gaps/4.8.md 4.8.15:
   the playback menu's Erase All sends command 3, S-MDACTRL calls the picture file API's erase all natively and FILECLBK
   runs the DCF edit's ALL_DELETE, a locked picture kept, the card read back, on E143, E146, E147 and E148; since

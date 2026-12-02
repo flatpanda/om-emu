@@ -761,9 +761,9 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
   bad += runs.filter(([, rc]) => rc !== 0).length;
 }
-// the second card slot on the bodies whose slots the rule reads (test_slot2_rule.mjs: E139 and E125 one card and two,
-// S2 on each card; E134's second card stops at the slave ASIC's CCI after S-SASIC; docs/hle-gaps/4.8.md 4.8.17,
-// 4.8.29), each body in a process of its own
+// the second card slot on the bodies whose slots the rule reads (test_slot2_rule.mjs: E139, E134 and E125 one card and
+// two, S2 on each card; E134's second card through the slave ASIC, S-SASIC and S-SASICFILE; docs/hle-gaps/4.8.md
+// 4.8.17, 4.8.29, 4.8.31), each body in a process of its own
 {
   const { spawnSync } = await import('node:child_process');
   const runs = ['E139', 'E134', 'E125'].map((m) => {

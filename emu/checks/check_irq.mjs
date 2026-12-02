@@ -2,7 +2,8 @@
 // The interrupt checks I1..I10 on the JS lab (Simulator,
 // HLE, NativeKernel, LabTask, the INTC and timer debug views, MenuLab for I4's menu session), with the check's
 // references from refs/irq.mjs (the image's static data, the ISA-manual and lab-assumption arithmetic) and its seeded
-// draws from refs/mt19937.mjs. --mutants runs the harness mutant (gate mode 2 on the I4 menu session) and each
+// draws from refs/mt19937.mjs. --mutants runs the harness mutant (gate mode 2 on the I4 menu session under acceptAny 0,
+// the TB-layout model whose idle-point assertion it targets) and each
 // machine mutant 20..31 (the machine option mutant, passed to every lab of the group); --only runs the
 // named groups. A Group's eq compares with deepEqual and prints both values with show().
 //   node emu/checks/check_irq.mjs [--mutants] [--only I1,I2,...]
@@ -10,7 +11,7 @@ import { labEnv, loadImage, loadBlock, runMain } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { newRandom } from './lib/rngtape.mjs';
 import { Simulator, LAND, SP as SIM_SP } from '../src/lab/sim.mjs';
-import { HLE, FirmwareError, disasm, install_core_index, runtime } from '../src/lab/hle.mjs';
+import { HLE, FirmwareError, disasm, install_core_index, runtime, CALLER } from '../src/lab/hle.mjs';
 import { IDLE_DONE, LabTask, NativeKernel, SVC, TTS, system_time } from '../src/lab/kernel.mjs';
 import { PRINTS, ERRLOG } from '../src/lab/rtos.mjs';
 import { MenuLab } from '../src/lab/menu.mjs';
@@ -360,7 +361,16 @@ function i4Menu(machine, gate = null) {
     const osd = mlab.nk.intc.sync().filter((x) => x === IRQ.IRQ_OSD_ENGINE).length;
     const [, acc] = mlab.nk.intc.accepted(acc0);
     const where = new Set(acc.map(([, pc]) => (pc !== IDLE_DONE ? disasm(pc) : 'IDLE_DONE')));
-    g.eq('menu entry: every acceptance at the idle point IDLE_DONE (H-IRQGATE)', [...where].sort(), ['IDLE_DONE']);
+    if (!mlab.sim.m.acceptAny || gate !== null) {
+      g.eq('menu entry: every acceptance at the idle point IDLE_DONE (H-IRQGATE)', [...where].sort(), ['IDLE_DONE']);
+    } else {
+      // the machine's acceptAny (the default since 2026-12-02): the gate open anywhere PSW admits, never inside the
+      // harness's stub code (H-IRQSTUB, src/lab/kernel.mjs: CALLER's 0x800 bytes and the idle point's code beside
+      // IDLE_DONE, not IDLE_DONE itself)
+      const stub = (pc) => (pc >= CALLER && pc < CALLER + 0x800) || (pc >= IDLE_DONE - 0x80 && pc < IDLE_DONE + 0x100 && pc !== IDLE_DONE);
+      g.eq('menu entry: gate mode 2 (acceptAny)', mlab.nk.intc.gate()[0], IRQ.GATE_ANY);
+      g.eq('menu entry: no acceptance inside the harness stub code (H-IRQSTUB)', acc.filter(([, pc]) => stub(pc >>> 0)).map(([, pc]) => disasm(pc)), []);
+    }
     const n0 = mlab.nk.intc.sync().length;
     mlab.run_to_frame(2, 'check_irq I4');
     const line = mlab.vsc.irq_line(2);
@@ -835,7 +845,7 @@ function main(argv) {
   const secs = () => Math.round((performance.now() - t0) / 1000);
   if (a.mutants) {
     const missed = [];
-    let g = i4({}, true, IRQ.GATE_ANY);
+    let g = i4({ acceptAny: false }, true, IRQ.GATE_ANY);   // the TB-layout model's idle-point assertion (H-IRQGATE)
     let caught = g.problems.length > 0;
     console.log(`[${caught ? 'ok' : 'FAIL'}] harness mutant gate mode 2 (acceptance anywhere) on the I4 menu session: ${g.problems.length} problem(s)${g.problems.length ? ': ' + g.problems[0].slice(0, 160) : ''}`);
     if (!caught) missed.push('gate-any');

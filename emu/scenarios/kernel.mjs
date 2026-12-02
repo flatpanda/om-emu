@@ -82,7 +82,8 @@ export function kernel1(env, c) {
     c.eq('stand-ins', nk.skipped.map(([s]) => s), ['H-VECINIT', 'K-BOOTSYNC', 'K-IPI', 'kernel start (not run)']);
     c.eq('K-INTC 0x5002cc69 ran on the controller model: 0x99200884, level register of IRQ 325',
       [sim.u32(IRQ.BANKS[0] + 0x884), nk.intc.level(325)], [1, 0]);
-    c.eq('gate (H-IRQGATE)', nk.intc.gate(), [IRQ.GATE_PC, IDLE_DONE]);
+    // the machine's acceptAny (the default since 2026-12-02) opens the gate anywhere; acceptAny 0 keeps H-IRQGATE's
+    c.eq(sim.m.acceptAny ? 'gate (acceptAny, H-IRQSTUB)' : 'gate (H-IRQGATE)', nk.intc.gate(), [sim.m.acceptAny ? IRQ.GATE_ANY : IRQ.GATE_PC, IDLE_DONE]);
     c.eq('nest/ctx bytes', bytesHex(sim.read(nk.kcb(28), 4)), '00000000');
     const counts = unpack('<30H', sim.read(nk.kcb(56), 60));
     c.eq('kcb[56] first pairs (next free id, static count) tsk/sem/flg/dtq', counts.slice(0, 8), [160, 159, 146, 145, 297, 296, 6, 5]);

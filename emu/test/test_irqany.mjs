@@ -3,8 +3,9 @@
 // boundary the one-instruction mode (a look after every instruction) accepts at, unsliced and in slices of 1 and 3,
 // with no refusal; A-ACCEPT's wait for undefined flags and H-IRQSTUB's wait in the lab's stub code, with the control
 // that accepts at once without the stub range. Session: an E143 play session to the shooting screen, S1 and S2 (a
-// picture on the card) with --irq any, every record equal to the default's, the gate open anywhere and CPU 0's
-// interrupts accepted inside the firmware's tasks, not only at the idle point; control: the same without H-IRQSTUB fails.
+// picture on the card) with --irq any (the default since 2026-12-02), every record equal to --irq tb's, the gate open
+// anywhere and CPU 0's interrupts accepted inside the firmware's tasks, not only at the idle point, and H-IRQGATE
+// reported under tb; control: the same without H-IRQSTUB fails.
 //   node emu/test/test_irqany.mjs [--units]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -63,13 +64,19 @@ export async function acceptAnyUnits() {
   ];
   let n = 0;
   for (const [id, c, want] of cases) {
-    for (const [name, machine] of [['acceptAny', { acceptAny: true }], ['oneInsn', { oneInsn: true }]]) {
+    for (const [name, machine] of [['acceptAny', { acceptAny: true }], ['oneInsn', { oneInsn: true, acceptAny: false }]]) {
       for (const slice of name === 'acceptAny' ? [null, 1, 3] : [null]) {
         n++;
         const got = run(machine, c, slice);
         if (got !== want) bad.push(`${id} (${name}${slice ? `, slices of ${slice}` : ''}): ${got}, want ${want}`);
       }
     }
+  }
+  // the default (no machine option) is acceptAny since 2026-12-02: the same as asking for it
+  for (const [id, c, want] of cases.slice(0, 3)) {
+    n++;
+    const got = run({}, c, null);
+    if (got !== want) bad.push(`${id} (the default): ${got}, want ${want}`);
   }
   // H-IRQSTUB: the instructions after the store are stub code ([0x100e, 0x1010)); the request waits until pc leaves it
   const stubCase = { gate: 2, code: [0x40, ...store, 0xcb, 0xcb, 0x40, 0xff] };
@@ -82,7 +89,7 @@ export async function acceptAnyUnits() {
   }
   n++;
   {
-    const sim = new S.Simulator({ rom, createHash }, 200);
+    const sim = new S.Simulator({ rom, createHash, machine: { acceptAny: false } }, 200);
     let threw = false;
     try { sim.m.setStubCode([[0x1000, 0x1010]]); } catch { threw = true; }
     if (!threw) bad.push('setStubCode without acceptAny did not throw');
@@ -101,7 +108,7 @@ export async function acceptAnySession() {
   // nc-stub (the control): --irq any with H-IRQSTUB's ranges dropped (setStubCode a no-op) must fail: an interrupt taken
   // at a stand-in's return stub, whose bytes a hook in the handler rewrites (hle.mjs RETURN), resumes on other code
   for (const run of ['tb', 'any', 'nc-stub']) {
-    const irq = run === 'tb' ? 'tb' : 'any';
+    const irq = run === 'tb' ? { irq: 'tb' } : {};          // any: the default, no option
     const acc = { idle: 0, task: 0, pcs: new Set() };
     let gate = null, mach = null;
     const off = onMachine((m) => {
@@ -114,11 +121,11 @@ export async function acceptAnySession() {
       };
     });
     try {
-      const s = await openSession({ model: 'E143', irq, tokens: TOKENS, say: () => {} });
+      const s = await openSession({ model: 'E143', ...irq, tokens: TOKENS, say: () => {} });
       const recs = [s.first, ...(s.first.ok ? s.run(TOKENS) : [])];
       gate = mach.devices.intc.gateMode();
       const sum = s.close();
-      runs[run] = { recs: recs.map((r) => ({ token: r.token, ok: r.ok, gui: r.gui, frame: r.frame, lab_ns: r.lab_ns })), ok: sum.ok, acc, gate, stub: sum.stand_ins.includes('H-IRQSTUB') };
+      runs[run] = { recs: recs.map((r) => ({ token: r.token, ok: r.ok, gui: r.gui, frame: r.frame, lab_ns: r.lab_ns })), ok: sum.ok, acc, gate, stub: sum.stand_ins.includes('H-IRQSTUB'), gateStandIn: sum.stand_ins.includes('H-IRQGATE') };
     } finally { off(); }
   }
   const { tb, any } = runs, nc = runs['nc-stub'];
@@ -128,9 +135,10 @@ export async function acceptAnySession() {
   if (JSON.stringify(tb.recs) !== JSON.stringify(any.recs)) bad.push(`records differ: tb ${JSON.stringify(tb.recs)} any ${JSON.stringify(any.recs)}`);
   if (tb.gate !== 1 || any.gate !== 2) bad.push(`gate modes tb ${tb.gate} (want 1), any ${any.gate} (want 2)`);
   if (tb.stub || !any.stub) bad.push(`H-IRQSTUB in the summary's stand-ins: tb ${tb.stub} (want false), any ${any.stub} (want true)`);
+  if (!tb.gateStandIn || any.gateStandIn) bad.push(`H-IRQGATE in the summary's stand-ins: tb ${tb.gateStandIn} (want true), any ${any.gateStandIn} (want false)`);
   if (!(any.acc.task > 0)) bad.push(`any: no CPU 0 acceptance outside the idle point (${any.acc.idle} at it)`);
   if (tb.acc.task !== 0) bad.push(`tb: ${tb.acc.task} CPU 0 acceptance(s) outside the idle point (H-IRQGATE admits it alone)`);
-  return { checks: 8, bad, note: `CPU 0 acceptances: tb ${tb.acc.idle} at the idle point + ${tb.acc.task} elsewhere; any ${any.acc.idle} + ${any.acc.task} at ${any.acc.pcs.size} pcs` };
+  return { checks: 9, bad, note: `CPU 0 acceptances: tb ${tb.acc.idle} at the idle point + ${tb.acc.task} elsewhere; any ${any.acc.idle} + ${any.acc.task} at ${any.acc.pcs.size} pcs` };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

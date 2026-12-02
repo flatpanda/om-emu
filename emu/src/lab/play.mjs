@@ -1318,12 +1318,13 @@ export class PlaySession extends N.NavSession {
     if (cpu2Native) {
       env = { ...env, machine: { ...(env.machine ?? {}), cores: { second: 2, ...(cpu3Native ? { more: [3] } : {}), quantum: CPU2_QUANTUM } } };
     }
-    // interrupt acceptance (--irq tb|any): tb, the default, the TB-layout look model with the gate at the idle point
-    // (H-IRQGATE); any, the machine's acceptAny: a look at every instruction boundary and the gate open anywhere PSW IE
-    // and IM allow (phase 3, emu/ARCHITECTURE.md F03, ISA spec 11.6)
-    const irq = opts.irq ?? 'tb';
-    if (!['tb', 'any'].includes(irq)) throw new ValueError(`irq ${show(irq)}: tb or any`);
-    if (irq === 'any') env = { ...env, machine: { ...(env.machine ?? {}), acceptAny: true } };
+    // interrupt acceptance (--irq any|tb): any, the default since 2026-12-02, the machine's acceptAny: a look at every
+    // instruction boundary and the gate open anywhere PSW IE and IM allow (phase 3, emu/ARCHITECTURE.md F03, ISA spec
+    // 11.6); tb, the TB-layout look model with the gate at the idle point (H-IRQGATE). Absent: the env's machine
+    // option (OM_MACHINE acceptAny=0 is tb), else any
+    const irq = opts.irq ?? (env.machine?.acceptAny === false ? 'tb' : 'any');
+    if (!['any', 'tb'].includes(irq)) throw new ValueError(`irq ${show(irq)}: any or tb`);
+    env = { ...env, machine: { ...(env.machine ?? {}), acceptAny: irq === 'any' } };
     // defaults for the keys kw does not give (a key given as null keeps it)
     const setdefault = (key, v) => { if (!Object.hasOwn(k, key)) k[key] = v; };
     setdefault('time', true);

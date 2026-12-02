@@ -42,9 +42,9 @@ const TB_MIN = 16;      // refusal (c): a TB has at least this many instructions
 // an undefined-flag wait (one-instruction mode, already a visit after each), or, in gate mode 1, on arriving at the
 // gate pc. So the kick looks at the very next boundary (before a breakpoint or a builtin pc too), an arrival at the
 // gate pc with an admitted request looks, and none of the refusals a-e is thrown: each of their cases is the next
-// boundary's look.
-let MUT = 0, ONE = false, ANY = false;
-export function configureInterp({ mutant = 0, oneInsn = false, acceptAny = false } = {}) { MUT = mutant | 0; ONE = !!oneInsn; ANY = !!acceptAny; }
+// boundary's look. The machine's default since 2026-12-02 (createMachine acceptAny); false keeps the TB-layout model.
+let MUT = 0, ONE = false, ANY = true;
+export function configureInterp({ mutant = 0, oneInsn = false, acceptAny = true } = {}) { MUT = mutant | 0; ONE = !!oneInsn; ANY = !!acceptAny; }
 // The debugger's native-timing exec trace: every decoded form runs through step() (K.FB; K.FBM keeps its main-loop
 // exit), so every instruction reaches the exec hook while the interrupt looks stay those of the inline run.
 let FORCE_FB = false;
@@ -245,7 +245,7 @@ export function resetInterp() {
   chunkVer[0] = 1;
   ctag.fill(-1); ckind.fill(K.FB); cch0.fill(0); cver0.fill(0); cch1.fill(-1); BP.clear(); BPH.fill(0);
   PROBE.clear(); PROBE_FN = null; P_PC = -1; P_N = -1;
-  WATCH = -1; BUILTIN = new Set(); MUT = 0; ONE = false; ANY = false; TB_PC = 0; TB_AT = 0; TB_START = 0; SEGS = new Set([0x17]); FORCE_FB = false;
+  WATCH = -1; BUILTIN = new Set(); MUT = 0; ONE = false; ANY = true; TB_PC = 0; TB_AT = 0; TB_START = 0; SEGS = new Set([0x17]); FORCE_FB = false;
   MMIO = false; LOOKED_PC = -1; LOOKED_N = -1;
   LOCAL_PAGE = -1; localSlots.length = 0;
   cacheMisses = 0;

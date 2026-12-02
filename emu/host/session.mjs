@@ -25,8 +25,8 @@
 //   the start is done: H-STARTKEY reads MENU's), a15 'auto'|'off'|'on' and device 'tft'|'evf' (play's --a15
 //   and --device), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
 //   has it: E143, E146, E147), cpu2 'auto'|'stand-in'|'native', camapp '1'|'2'|'3', playNative 'auto'|'on'|'off'
-//   (play's --cpu2, --camapp and --play-native), irq 'tb'|'any' (interrupt acceptance: tb, the default, the TB-layout
-//   look model at the idle point; any, at every instruction boundary PSW allows, the machine's acceptAny),
+//   (play's --cpu2, --camapp and --play-native), irq 'any'|'tb' (play's --irq, interrupt acceptance: any, the default,
+//   at every instruction boundary PSW allows, the machine's acceptAny; tb, the TB-layout look model at the idle point),
 //   time 'lab' (the default) | 'machine' (machine-owned time: CPU 0's
 //   instructions move the lab clock at insnNs ns each, 2 by default, and the timer units run on the device event
 //   scheduler; src/dev/sched.mjs, A-INSNTIME; the summary's time), lang CODE (play's --lang; default 'en', validated against the model's supported
@@ -474,6 +474,8 @@ export async function openSession(o = {}) {
   };
   const irqArg = o.irq ?? 'tb';
   if (!['tb', 'any'].includes(irqArg)) throw new TokenError(`--irq ${irqArg}: tb or any`);
+  const irqArg = o.irq ?? 'any';
+  if (!['any', 'tb'].includes(irqArg)) throw new TokenError(`--irq ${irqArg}: any or tb`);
   const cpu2Arg = validateCpu2(o.cpu2), camappArg = validateCamapp(o.camapp), playNativeArg = validatePlayNative(o.playNative);
   const timeArg = o.time ?? 'lab', insnNs = o.insnNs ?? null;
   if (!['lab', 'machine'].includes(timeArg)) throw new TokenError(`--time ${timeArg}: lab or machine`);
@@ -552,7 +554,7 @@ export async function openSession(o = {}) {
   // the Player's options and env, as play's lab worker makes them (host/labworker.mjs), idle off
   const a = { ...PLAYER_PARSER, no_browser: true, idle: 'off', debug_api: true, out: out ?? '<out>', no_wait_on_error: true, hdmi: 'off', audio: 'auto', rotate: rotateArg,
     take: 'stand-in', cpu2: cpu2Arg, camapp: camappArg, play_native: playNativeArg, creative_dial: o.creativeDial ?? null, held: o.held ?? [], a15: a15Arg, device: deviceArg, lang: langArg,
-    ...(irqArg !== 'tb' ? { irq: irqArg } : {}) };
+    ...(irqArg !== 'any' ? { irq: irqArg } : {}) };
   let frame = null, sessionNo = 0, cpu2Said = false;
   if (timeOpt) say(`time: machine (${timeOpt.nsPerInsn} ns per instruction of CPU 0, A-INSNTIME; the timer units on the device event scheduler; src/dev/sched.mjs)`);
   const baseEnv = { rom, resBlock, nand: E.loadNand(), createHash: E.createHash, ...E.scpuEnv(), ...(timeOpt ? { machine: { time: timeOpt } } : {}),

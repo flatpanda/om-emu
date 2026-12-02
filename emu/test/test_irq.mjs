@@ -1,5 +1,6 @@
 // The kick model's TB-layout refusals (gate modes 1 and 2, src/core/interp.mjs refusals a..e), unsliced and in
-// continue slices of 1 and 3, and their permanent control NC-REF-e (refusal e removed in a copy of src/).
+// continue slices of 1 and 3, and their permanent control NC-REF-e (refusal e removed in a copy of src/). The model is
+// the machine's with acceptAny false (--irq tb); the default since 2026-12-02 throws none (test_irqany.mjs).
 //   node emu/test/test_irq.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,7 +18,7 @@ export async function kickRefusals(src = path.join(REPO, 'emu/src')) {
   const level = 0x99200000 + 4 * 210, store = [0xfc, 0xdc, ...le(level), 0xfc, 0xce, ...le(1 << 5), 0x68];
   const remap = [0xfc, 0xdc, ...le(0x98100058), 0xfc, 0xce, ...le(0x14161514), 0x68];   // the window to segment 0x14
   const run = ({ gate, gatePc = 0, pre = false, code, at = 0x1000, insns = 0, stops = [], builtins = [] }, slice) => {
-    const sim = new S.Simulator({ rom, createHash, ...(slice ? { slice } : {}) }, 200);
+    const sim = new S.Simulator({ rom, createHash, machine: { acceptAny: false }, ...(slice ? { slice } : {}) }, 200);
     sim.write(0x8000 + 4 * 5, new Uint8Array([0xf0, 0xf0]));
     const intc = new I.IntcDebug(sim);
     intc.set_gate(gate, gatePc);

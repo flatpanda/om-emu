@@ -98,13 +98,13 @@ export function onMachine(fn) {
 // assumption's value and is counted).
 // acceptAny (interrupt acceptance at any instruction boundary,
 // src/core/interp.mjs configureInterp and the ISA spec 11.6: the looks of the TB-layout model and its refusals give way
-// to a look at the next boundary; the labs' kernels open the gate anywhere, src/lab/kernel.mjs; false, the default:
-// the TB-layout look model, nothing changes).
+// to a look at the next boundary; the labs' kernels open the gate anywhere, src/lab/kernel.mjs; true, the default
+// since 2026-12-02; false: the TB-layout look model with the gate at the idle point, H-IRQGATE, kept selectable).
 // time (machine-owned time, src/dev/sched.mjs: {nsPerInsn,
 // quantum}: CPU 0's instructions move the lab clock, the device event scheduler is devices.sched and the timer units'
 // expiries are its events; null, the default: the lab clock moves only by the lab's doorbells, nothing changes).
 export const WATCH_LOG_MAX = 200000;
-export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'strict', acceptAny = false, time = null } = {}) {
+export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'strict', acceptAny = true, time = null } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();

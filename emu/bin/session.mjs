@@ -6,14 +6,14 @@
 //   node emu/bin/session.mjs [--model CODE] [--patch FILE... | --main FILE] [--card FILE] [--no-card]
 //                            [--card-put DOS/PATH=LOCAL]... [--card-get DOS/PATH=LOCAL]... [--nvram off|FILE]
 //                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--a15 auto|off|on] [--device tft|evf]
-//                            [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--irq tb|any] [--time lab|machine [--insn-ns NS]]
+//                            [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--irq any|tb] [--time lab|machine [--insn-ns NS]]
 //                            [--camapp 1|2|3] [--play-native auto|on|off] [--lang CODE]
 //                            [--osd-errors fail|report] [--settle MS] [--out DIR] [--script FILE]... [TOKEN...]
 // --rotate runs PER_ROTATE natively (play's --rotate, H-ROTINIT; auto by default: on where the body has it, E143,
 // E146 and E147; off keeps the orientation at 0), and tilt:roll=R[,pitch=P] is the
 // play input tilt (degrees), which waits its own lab time.
-// --irq any accepts interrupts at every instruction boundary where PSW IE and IM allow it (the machine's acceptAny,
-// emu/ARCHITECTURE.md F03 phase 3); tb, the default, keeps the TB-layout look model with the gate at the idle point.
+// --irq any, the default, accepts interrupts at every instruction boundary where PSW IE and IM allow it (the machine's
+// acceptAny, emu/ARCHITECTURE.md F03 phase 3); tb keeps the TB-layout look model with the gate at the idle point.
 // --osd-errors fail fails a step in which the OSD engine refused a picture; report only lists them. The default is
 // fail on E143, E146 and E147, whose stock flows were measured with none, and report on the other bodies.
 // --nvram is off by default (a blank camera at each start), unlike play's: a scripted verification starts from a known
@@ -69,7 +69,7 @@ const SPEC = [
   { opt: '--device', type: 'str', choices: ['tft', 'evf'], default: 'tft' },
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
-  { opt: '--irq', type: 'str', choices: ['tb', 'any'], default: 'tb' },
+  { opt: '--irq', type: 'str', choices: ['any', 'tb'], default: 'any' },
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'lab' },   // machine: src/dev/sched.mjs
   { opt: '--insn-ns', type: 'int', metavar: 'NS' },                               // --time machine's rate (A-INSNTIME)
   { opt: '--camapp', type: 'str', choices: ['1', '2', '3'], default: '1' },

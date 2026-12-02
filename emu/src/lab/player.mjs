@@ -430,7 +430,7 @@ export class Player {
       ...((a.rotate ?? 'auto') !== 'auto' ? { rotate: a.rotate } : {}),   // absent when auto (the default since 2026-11-23)
       ...((a.take ?? 'stand-in') !== 'stand-in' ? { take: a.take } : {}),   // the TAKE probe (take.mjs); absent by default
       ...((a.cpu2 ?? 'auto') !== 'auto' ? { cpu2: a.cpu2 } : {}),   // CPU 2 natively (cpu2.mjs); absent when auto (native on E143)
-      ...((a.irq ?? 'tb') !== 'tb' ? { irq: a.irq } : {}),   // interrupt acceptance at any boundary (play.mjs PlaySession); absent by default
+      ...((a.irq ?? 'any') !== 'any' ? { irq: a.irq } : {}),   // tb: the TB-layout look model (play.mjs PlaySession); absent by default (any)
       ...((a.cpu3 ?? 'stand-in') !== 'stand-in' ? { cpu3: a.cpu3 } : {}),   // CPU 3 natively (cpu3.mjs); absent by default
       ...((a.creative_dial ?? null) !== null ? { creative_dial: a.creative_dial } : {}),   // the creative dial's start position
       ...((a.held ?? []).length ? { held: a.held } : {}),   // keys held down at power-on (play.mjs PlaySession: opts.held)
@@ -534,7 +534,7 @@ export class Player {
       ...(this.session?.cpu3 ? CPU3_STAND_INS : [])];
     if (a.x_mutant !== 'no-aeinit') used.push('H-AEINIT');
     if ((a.a15 ?? 'auto') !== 'off') used.push('A15');
-    if (this.session?.lab?.sim?.m?.acceptAny) used.push('H-IRQSTUB');                         // --irq any (machine.mjs acceptAny)
+    if (this.session?.lab) used.push(this.session.lab.sim?.m?.acceptAny ? 'H-IRQSTUB' : 'H-IRQGATE');   // --irq any (the default; machine.mjs acceptAny) or tb
     if (a.x_mutant !== 'no-dispq') used.push('S-DISPQ');                                     // :2519
     used.push('H-GUIBYAPP', 'S-CAMAPP', 'S-MODACK', 'S-RVSTANDBY', ...(this.camapp_native_tra ? [] : ['S-TRAACK']), 'S-RELSEQ', 'S-CARD', ...(this.session?.lens ? [] : ['S-LENS']), 'S-EXPOSE', 'S-LONGTIMER', ...(this.session?.cpu3 ? [] : ['S-DISPFRAME']), 'S-TAKEFRAME', 'S-AFOSD', ...(this.session?.cpu3 ? [] : ['S-CPU3']), 'S-RECVIEW', this.env.nvram ? 'S-NVRAM' : 'S-SETSAVE', ...(this.session?.lab?.store_chain ? [] : ['H-STOREINIT']), 'S-OUTDISP', 'S-THROUGH', ...(this.session?.camapp?.play_native ? PLAY_NATIVE_STAND_INS : ['S-PLAYSEQ', 'S-PLAYCOMP', 'S-PLAYVIEW']), ...(this.camapp_components && !this.camapp_native_tra ? ['S-BOOTDONE'] : []));   // the camera application runs natively
     if ((a.device ?? 'tft') === 'evf' && a.x_mutant !== 'evf-store-after-open') used.push('H-STOREFIRST');   // :2521

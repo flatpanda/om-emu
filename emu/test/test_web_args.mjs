@@ -4,7 +4,10 @@
 //   - valid values for cpu2 (auto|stand-in|native), camapp (1|2|3), play_native (auto|on|off) matching host/playcli.mjs
 //   - rejection (ValueError) of invalid values (empty string, out-of-range, wrong type, unknown text)
 //   - session text includes cpu2 / camapp / play_native when non-default and omits them when default
+//   - irq (play's --irq): any by default, tb on request, the same choices and default as host/playcli.mjs, in the
+//     session text only when tb
 //   node emu/test/test_web_args.mjs
+import fs from 'node:fs';
 import { playerArgs } from '../web/args.mjs';
 import { formatSessionText } from '../web/ui.mjs';
 import { ValueError } from '../src/lab/errors.mjs';
@@ -70,6 +73,22 @@ export function webArgsUnits() {
   const customText = formatSessionText({ ...base, cpu2: 'stand-in', camapp: '3', play_native: 'on' }, {}, 'HOW');
   ok(customText.includes('cpu2 stand-in') && customText.includes('camapp 3') && customText.includes('play_native on'),
     `non-default sessionText includes cpu2/camapp/play_native: ${customText}`);
+
+  // 5. irq: the default any, tb on request, refused otherwise; its choices and default those of play's --irq
+  {
+    ok(playerArgs({}).irq === 'any' && playerArgs({ irq: 'tb' }).irq === 'tb' && playerArgs({ irq: 'any' }).irq === 'any',
+      `irq default and choices: ${JSON.stringify([playerArgs({}).irq, playerArgs({ irq: 'tb' }).irq])}`);
+    for (const v of ['', 'TB', 'idle', 1, null]) {
+      const e = thrown(() => playerArgs({ irq: v }));
+      ok(e instanceof ValueError && e.message.includes('irq'), `irq=${JSON.stringify(v)} refused with ValueError: ${e ? e.message : 'accepted'}`);
+    }
+    for (const f of ['../host/playcli.mjs', '../bin/session.mjs']) {
+      const src = fs.readFileSync(new URL(f, import.meta.url), 'utf8');
+      ok(/\{ opt: '--irq', type: 'str', choices: \['any', 'tb'\], default: 'any' \}/.test(src), `${f}'s --irq: choices any, tb and default any, as web/args.mjs`);
+    }
+    ok(!formatSessionText({ ...base, irq: 'any' }, {}, 'HOW').includes('irq') && formatSessionText({ ...base, irq: 'tb' }, {}, 'HOW').includes('irq tb'),
+      'sessionText names irq tb only');
+  }
 
   return t;
 }

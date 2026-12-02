@@ -1,5 +1,5 @@
 // control camapp 3 against what keeps it from being the player's default (docs/hle-gaps/4.3.md 4.3.6, 4.3.10; E143):
-//   powerOffSession  the lever's off: S-SHUTDOWN's shutDown sends TRA 586 (startShutDown 0x50af6865, a 10 s wait),
+//   powerOffSession  with the cable in (usb_idle 'in', camapp 3's default before 4.3.19) the lever's off: S-SHUTDOWN's shutDown sends TRA 586 (startShutDown 0x50af6865, a 10 s wait),
 //                  which the camera base takes by tearing the shoot mode down; the shooting component's state 20 sends
 //                  the flash capability (its +908) event 422 and waits for the flash's stop notification (event 25
 //                  through its observer at +468, which CapFls_Flash's +228 list holds), which CapFls sends only for a
@@ -8,12 +8,18 @@
 //                  TRA 987's path at PLAY stops it) the component reaches its state 3 and CmpSdw_ShutdownComponent,
 //                  created by the teardown in both runs, is started (state 5 at the deadline, not 3), and 586 is still
 //                  unanswered (the next stop)
-//   leverSession   the lever's off without S-SHUTDOWN: under camapp 3 CmpSqp_SequencePartsBase's APPEVENT_CAMST_POWER
+//   leverSession   the lever's off with the cable in, without S-SHUTDOWN: under camapp 3 CmpSqp_SequencePartsBase's APPEVENT_CAMST_POWER
 //                  handler (0x50c94612) takes the switch's code, and in standby starts nothing: its method at +4980
 //                  takes the branch of the sequence word 0x60364980 = 0, where the power code asks the method at +4736
 //                  (the byte 0x60364950), which returns 0, and the error sequence's step (0x50cbd6a1) returns at its
 //                  +216 test (0x50cbd6c9: no error sequence set). Nothing follows in 1.5 s: no transaction 586, no
-//                  CameraCommon::shutDown, the sequence still in its standby phase 101. Camapp 1 has no sequence parts
+//                  CameraCommon::shutDown, the sequence still in its standby phase 101. Camapp 1 has no sequence parts.
+//                  In both camapps the reason (4.3.19): item 8130 holds 0xA55A, so UI_IN's level getter answers the
+//                  power switch with the USB switch's level, 0 with the cable in; the application gets
+//                  OLY_POWER_SW_ON and no handler of its shooting state takes it
+//   noCableSession camapp 3's default with no cable (play.mjs usbIdle): the lever's off is OLY_POWER_SW_OFF, the
+//                  application's handler 0x51066f89 sends TRA 987 (CapFls stopped) before it calls shutDown(1, 1);
+//                  588 and 586 are answered and the power-off reaches its last write, S-SHUTDOWN not listed
 //   evfSwitchSession  LV and the eye sensor under camapp 3 are the firmware's own output change (play.mjs
 //                  native_switch, 4.3.10): the lab sets the eye sensor's state and S-OUTDISP's answer, the application
 //                  stops the VSC histogram (TRA 937) before it sends the GUI 131, the GUI's output change sends TRA
@@ -33,7 +39,7 @@
 //                  0x60364954 is set: at a lens attach (LLPSW) after a shot it reads the components' own 0, which the
 //                  session's S-TAKEOVER scope allows under camapp 3 (CMP_MODULE9_READERS); without the entry the same
 //                  step stops at the scope guard
-//   node emu/test/test_c3power.mjs [power|lever|evf|standby]
+//   node emu/test/test_c3power.mjs [power|lever|evf|standby|nocable]
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 
 // the objects, by their vtables (run-time addresses; D): the shooting component CmpSht_ShootingComponent_NEW, the
@@ -83,6 +89,29 @@ const SQP_ERRSEQ_UNSET = 0x50CBD6C9, SQP_WORD = 0x60364980, SHUT_DOWN = 0x50AFD2
 const SEQ_CONTROLLER = 0x6035F024, SEQ_PHASE = 0x60364A1C, PHASE_STANDBY = 101;
 // the sequence parts' standby entry's module-9 read (camapp.mjs CMP_MODULE9_READERS) and the word that gates it
 const STANDBY_READ = 0x50C8A335, STANDBY_WORD = 0x60364954;
+// the lever's off in the application (docs/hle-gaps/4.3.md 4.3.19; D): the HFW's switch-level getter 0x50424f9a
+// (its return 0x50424fb2) maps the power switch 0x0202000c through UI_IN's level getter 0x5014c015, which for code 12
+// answers the USB switch's (0x0400) level instead, asked at 0x5014c0cd, while the settings item 8130 (read through
+// 0x500417da) holds 0xA55A, its default in the image's table (the record at 0x600bd3d0); the application's event table
+// lookup 0x5107e5ed (d0 the event) then dispatches through 0x5107e653 (a2 the handler): OLY_POWER_SW_OFF to the
+// shooting state's power-off 0x51066f89 (EndProc, endShootingService's TRA 987, shutDown(1, 1)), OLY_POWER_SW_ON to none
+const LEVEL_GET = 0x50424F9A, LEVEL_RET = 0x50424FB2, LEVEL_USB_ASKED = 0x5014C0CD, POWER_SWITCH = 0x0202000C;
+const SETTING_GET = 0x500417DA, ITEM_USB_POWER = 8130, ITEM_USB_POWER_ON = 0xA55A, ITEM_DEFAULT = 0x600BD3D0;
+const APP_LOOKUP = 0x5107E5ED, APP_HANDLER = 0x5107E653, OLY_POWER_SW_ON = 0x010000C3, OLY_POWER_SW_OFF = 0x010000C4;
+const APP_POWER_OFF = 0x51066F89, TRA_END_SHOOTING = 987;
+
+// the power switch's level as the HFW reads it, the USB switch asked by UI_IN's getter, and the application's events
+// and handlers, from now on
+function leverTrace(lab, watch, disasm) {
+  const t = { levels: [], usb_asked: 0, events: [], handlers: [] };
+  let on = false;
+  watch(lab, LEVEL_GET, (l, r) => { on = (r.d0 >>> 0) === POWER_SWITCH; }, 'test: the switch level getter');
+  watch(lab, LEVEL_RET, (l, r) => { if (on) t.levels.push(r.d0 & 0xFFFF); on = false; }, 'test: the switch level');
+  watch(lab, LEVEL_USB_ASKED, () => { if (on) t.usb_asked += 1; }, 'test: the USB switch asked for the power switch');
+  watch(lab, APP_LOOKUP, (l, r) => { const e = r.d0 >>> 0; if (e >> 24 === 1 && (e & 0xFFFF) >= 0xC3 && (e & 0xFFFF) <= 0xC4) t.events.push(e); }, 'test: the application\'s event lookup');
+  watch(lab, APP_HANDLER, (l, r) => t.handlers.push(disasm(r.a2 >>> 0)), 'test: the application\'s event handler');
+  return t;
+}
 
 async function setup() {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -90,8 +119,9 @@ async function setup() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { runtime, disasm } = await import('../src/lab/hle.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const player = (camapp3, a15) => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15, out: '<out>', no_wait_on_error: true }, env);
+  // idle: the USB cable at the start (play.mjs usbIdle: 'out' under camapp 3 on E143 by default, 'in' otherwise)
+  const player = (camapp3, a15, idle = null) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15, out: '<out>', no_wait_on_error: true }, idle ? { ...env, usb_idle: idle } : env);
     if (camapp3) { pl.camapp_components = true; pl.camapp_native_tra = true; }
     pl.open_session();
     return pl;
@@ -119,7 +149,7 @@ export async function powerOffSession() {
   const { player, objects } = await setup();
   for (const control of [false, true]) {
     const tag = control ? 'control (the flash stopped first)' : 'camapp 3';
-    const pl = player(true, 'off'), s = pl.session, lab = s.lab, ca = s.camapp;
+    const pl = player(true, 'off', 'in'), s = pl.session, lab = s.lab, ca = s.camapp;
     try {
       const [cmp] = objects(lab, CMP_SHT_VT), [fls] = objects(lab, CAP_FLS_VT), sdw0 = objects(lab, CMP_SDW_VT);
       const flsList = lab.sim.u32(fls + FLS_STOPPED + 20), n = lab.sim.u32(fls + FLS_STOPPED + 12);
@@ -262,10 +292,10 @@ export async function leverSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { player, watch } = await setup();
+  const { player, watch, disasm } = await setup();
   for (const camapp3 of [true, false]) {
     const tag = camapp3 ? 'camapp 3' : 'camapp 1';
-    const pl = player(camapp3, 'off'), s = pl.session, lab = s.lab, ca = s.camapp;
+    const pl = player(camapp3, 'off', 'in'), s = pl.session, lab = s.lab, ca = s.camapp;
     const hits = { power: 0, standby: 0, nothing: 0, unset: 0, shut: 0 };
     try {
       s.idle_slice(lab.lab_time() + 500e6);
@@ -275,7 +305,7 @@ export async function leverSession() {
       watch(lab, SQP_ERRSEQ_UNSET, () => { hits.unset += 1; }, 'test: no error sequence set');
       watch(lab, SHUT_DOWN, () => { hits.shut += 1; }, 'test: CameraCommon::shutDown');
       const phase = () => (lab.sim.u32(SEQ_CONTROLLER) ? lab.sim.u32(SEQ_PHASE) : null);
-      const p0 = phase(), w0 = lab.sim.u32(SQP_WORD);
+      const p0 = phase(), w0 = lab.sim.u32(SQP_WORD), lever = leverTrace(lab, watch, disasm);
       const rec = s.switch_input('power', 1 - s.bit_of('power'));
       ca.pump();
       for (let k = 0; k < 30; k++) s.idle_slice(lab.lab_time() + 50e6);
@@ -288,9 +318,54 @@ export async function leverSession() {
         ok(codes.join() === '0x0202000c' && all === '0,0,0,0,0' && p0 === null,
           `${tag}: the lever's off (${codes}) with no sequence parts (phase ${p0}): handler, branches and shutDown ${all}`);
       }
+      // why: with the cable in the power switch reads as on (item 8130's 0xA55A), so the application gets
+      // OLY_POWER_SW_ON, which its shooting state's table does not take
+      const lv = lever, item = lab.call(SETTING_GET, { d0: ITEM_USB_POWER, d1: 0, a0: 0 }, null, null, 200000).d0 >>> 0;
+      ok(item === ITEM_USB_POWER_ON && lv.levels.join() === '0' && lv.usb_asked >= 1 && lv.events.includes(OLY_POWER_SW_ON) && !lv.events.includes(OLY_POWER_SW_OFF)
+        && !lv.handlers.includes(APP_POWER_OFF),
+        `${tag}: with the cable in, item ${ITEM_USB_POWER} ${h8(item)} (want ${h8(ITEM_USB_POWER_ON)}): the switch's level ${lv.levels} (want 0), the USB switch asked ${lv.usb_asked} time(s), the application's events ${lv.events.map(h8)} (want ${h8(OLY_POWER_SW_ON)}), handlers ${lv.handlers.map(h8)}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 600)}`); }
     try { pl.close_session(); } catch { /* the session stopped */ }
   }
+  return { checks, bad };
+}
+
+// camapp 3's default (play.mjs usbIdle: no cable on E143): the lever's off reaches the application as
+// OLY_POWER_SW_OFF, whose shooting-state handler ends the shooting service (TRA 987, which stops CapFls) before it
+// calls shutDown(1, 1) itself; the components answer 588 and 586 and the power-off reaches its last write with the
+// sub-CPU in standby; S-SHUTDOWN is not listed (docs/hle-gaps/4.3.md 4.3.19)
+export async function noCableSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { player, watch, objects, disasm } = await setup();
+  const pl = player(true, 'off'), s = pl.session, lab = s.lab, ca = s.camapp;
+  try {
+    const used = pl.stand_ins_in_use(), rec0 = Array.from(lab.sim.read(ITEM_DEFAULT, 8), (b) => b.toString(16).padStart(2, '0')).join('');
+    ok(s.usb_idle === 'out' && !used.includes('S-SHUTDOWN') && used.includes('H-POWER') && rec0 === 'c21f01005aa50000',
+      `camapp 3 starts with no cable (${s.usb_idle}), S-SHUTDOWN not listed (${used.filter((x) => /POWER|SHUTDOWN/.test(x))}); item ${ITEM_USB_POWER}'s default record ${rec0} (want c21f01005aa50000)`);
+    const [cmp] = objects(lab, CMP_SHT_VT), [fls] = objects(lab, CAP_FLS_VT), lever = leverTrace(lab, watch, disasm), n0 = ca.tra_native.length;
+    const fls0 = [];
+    // CapFls's state at each TRA's exec (TRA_EXEC's first entry is the one camapp 3's TRAs take, X)
+    for (const a of TRA_EXEC) watch(lab, a, (l, r) => fls0.push([l.sim.u32((r.a1 >>> 0) + 4) & 0xFFFF, l.sim.u32(fls + RX_STATE)]), 'test: TRA and CapFls');
+    let rec = null, err = null;
+    try { rec = pl.power('off'); } catch (e) { err = e; }
+    const off = rec?.power_off, follow = off?.follow ?? [], tras = ca.tra_native.slice(n0).filter(([id]) => id !== 944 && id !== 994);
+    const ids = tras.map(([id]) => id), at = (id) => ids.indexOf(id), flsAt = (id) => fls0.find(([t]) => t === id)?.[1];
+    ok(!err && lever.levels.join() === '1' && lever.usb_asked === 1 && lever.events.length && lever.events.every((x) => x === OLY_POWER_SW_OFF) && lever.handlers.includes(APP_POWER_OFF),
+      `camapp 3 no cable: the switch's level ${lever.levels} (want 1, the USB switch asked once: ${lever.usb_asked}), the application's events ${lever.events.map(h8)} (want ${h8(OLY_POWER_SW_OFF)} at each of the state's two tables) to ${lever.handlers.map(h8)} (want ${h8(APP_POWER_OFF)}) ${err?.message.split('\n')[0] ?? ''}`);
+    ok(at(TRA_END_SHOOTING) >= 0 && at(TRA_END_SHOOTING) < at(TRA_OUTPUT) && at(TRA_OUTPUT) < at(TRA_SHUTDOWN) && tras.every(([, , res]) => res === 0)
+      && flsAt(TRA_END_SHOOTING) === FLS_RUNNING && flsAt(TRA_SHUTDOWN) === FLS_STOPPED_STATE,
+      `camapp 3 no cable: TRA ${TRA_END_SHOOTING} before ${TRA_OUTPUT} before ${TRA_SHUTDOWN}, all answered 0: ${JSON.stringify(tras.map(([id, , res]) => [id, res]))}; CapFls at 987 ${flsAt(TRA_END_SHOOTING)} (want ${FLS_RUNNING}), at 586 ${flsAt(TRA_SHUTDOWN)} (want ${FLS_STOPPED_STATE})`);
+    const sd = follow.filter((c) => c.fn === 'shutDown'), st = follow.filter((c) => c.fn === 'startShutDown');
+    ok(sd.length === 1 && st.length === 1 && sd[0].mode === 1 && sd[0].reason === 1 && /disasm 0x5107f160/.test(sd[0].from) && off?.request_word === 127
+      && off?.scpu.power === 'standby' && pl.session === null && pl.phase === 'off',
+      `camapp 3 no cable: the application's shutDown(1, 1) from 0x5107f160 followed to the last write (the request word ${off?.request_word}, the sub-CPU ${off?.scpu.power}, the Player ${pl.phase}): ${JSON.stringify(follow)}`);
+    let cmpState = null;
+    try { cmpState = lab.sim.u32(cmp + RX_STATE); } catch { /* the lab closed */ }
+    ok(cmpState === null || cmpState === CMP_ENDED, `camapp 3 no cable: the shooting component ends in state ${cmpState} (want ${CMP_ENDED})`);
+  } catch (e) { bad.push(`camapp 3 no cable: ${e.message.slice(0, 600)}`); }
+  try { pl.close_session(); } catch { /* closed by the power-off */ }
   return { checks, bad };
 }
 
@@ -326,7 +401,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const only = process.argv[2];
   const run = async (name, fn) => (!only || only === name ? fn() : { checks: 0, bad: [] });
   const p = await run('power', powerOffSession), l = await run('lever', leverSession), e = await run('evf', evfSwitchSession), b = await run('standby', standbySession);
-  console.log(`camapp 3's power-off: ${p.checks - p.bad.length}/${p.checks}; the lever's off in the components: ${l.checks - l.bad.length}/${l.checks}; camapp 3's display switch: ${e.checks - e.bad.length}/${e.checks}; the standby entry's module-9 read: ${b.checks - b.bad.length}/${b.checks}`);
-  [...p.bad, ...l.bad, ...e.bad, ...b.bad].forEach((x) => console.log('  ', x));
-  process.exit(p.bad.length || l.bad.length || e.bad.length || b.bad.length ? 1 : 0);
+  const n = await run('nocable', noCableSession);
+  console.log(`camapp 3's power-off: ${p.checks - p.bad.length}/${p.checks}; the lever's off in the components: ${l.checks - l.bad.length}/${l.checks}; camapp 3's display switch: ${e.checks - e.bad.length}/${e.checks}; the standby entry's module-9 read: ${b.checks - b.bad.length}/${b.checks}; camapp 3's power-off with no cable: ${n.checks - n.bad.length}/${n.checks}`);
+  [...p.bad, ...l.bad, ...e.bad, ...b.bad, ...n.bad].forEach((x) => console.log('  ', x));
+  process.exit(p.bad.length || l.bad.length || e.bad.length || b.bad.length || n.bad.length ? 1 : 0);
 }

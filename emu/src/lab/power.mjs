@@ -24,9 +24,12 @@
 //               (I: that the task's completion calls it alike). What the expanders' pins do is not modelled; any other
 //               request stops the session. A body whose power-off sends no expander a command (E147) has none in the
 //               lab
-//   S-SHUTDOWN  the HLS component that turns EV_POWER_SW_OFF into the shutdown, the camera-common component
-//               (CmpCCom_CameraCommonComponent), is not created in the lab (no HLS component in camapp 1, and camapp
-//               2's bring-up does not create it: X, it never ran). In its place the lab calls the HFW's CameraCommon
+//   S-SHUTDOWN  with the USB cable in (the lab's idle but under control camapp 3 on E143, play.mjs usbIdle) the
+//               lever's off reaches the application as OLY_POWER_SW_ON: UI_IN's level getter 0x5014c015 answers the
+//               power switch with the USB switch's level while the settings item 8130 holds its default 0xA55A, and
+//               no handler of the shooting state takes it, so the application makes no shutdown of its own (D, X;
+//               docs/hle-gaps/4.3.md 4.3.19, which corrects the camera-common component named here before). In its
+//               place the lab calls the HFW's CameraCommon
 //               object's shutDown(mode, reason) through the object's own vtable slot, as the shell's "sdk api
 //               shutdown" does, with API_SHUTDOWN_NORMAL and API_SHUTDOWN_REASON_BUTTON (the values its usage text
 //               gives; 1 and 1 are what the application passes itself where it makes the call, E143 0x5107f149..5e,

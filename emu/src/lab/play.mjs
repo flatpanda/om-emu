@@ -95,10 +95,17 @@ export function envVar(env, key, name, fallback = undefined) {
 // low, D): 'in' (PC13 low, the default) or 'out' (PC13 high, no cable), opts.usb_idle, env.usb_idle or OM_USB_IDLE. The sub-CPU's
 // model (S-SCPUDEV, or its own firmware with OM_EMU_SCPU=native) starts its port scan at that level, so UI_IN's module
 // init takes it from the scan's first report; S-USBCABLE's first step is then a plug. With 'out' the lever's off makes
-// the application call startShutDown itself, and S-SHUTDOWN follows that call (src/lab/power.mjs)
+// the application call startShutDown itself, and S-SHUTDOWN follows that call (src/lab/power.mjs). Why the cable
+// decides (D, docs/hle-gaps/4.3.md 4.3.19): UI_IN's level getter 0x5014c015 answers the power switch (code 12) with
+// the USB switch's level (0x0400) while the settings item 8130 holds 0xA55A, its default in the image's table, so with
+// the cable in the lever's off reaches the application as OLY_POWER_SW_ON. Under control camapp 3 (opts
+// camapp_native_tra) on a body that runs UI_IN's module init natively, the default is 'out': there the HLS components
+// answer the application's own power-off natively, and S-SHUTDOWN's call with the cable in finds the shooting service
+// still up (TRA 586 unanswered, 4.3.6); an explicit usb_idle or OM_USB_IDLE still wins
 export const USB_IDLE = { in: 0, out: 1 };
 export function usbIdle(o, env = null) {
-  const v = o?.usb_idle ?? envVar(env, 'usb_idle', 'OM_USB_IDLE', 'in');
+  const v = o?.usb_idle ?? envVar(env, 'usb_idle', 'OM_USB_IDLE')
+    ?? (o?.camapp_native_tra && uiinInit() !== null && o?.mutant !== 'no-uiininit' ? 'out' : 'in');
   if (!Object.hasOwn(USB_IDLE, v)) throw new ValueError(`usb_idle ${show(v)}: in or out`);
   // (X, E146: H-UIINSCAN in UI_IN's init's place decodes the scan's 0x0400 at state 1 against the lab's idle image,
   // which keeps it at 0: the image's start with no cable is not read there)

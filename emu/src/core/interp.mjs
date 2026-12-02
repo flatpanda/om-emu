@@ -36,8 +36,15 @@ const TB_MIN = 16;      // refusal (c): a TB has at least this many instructions
 // 7 asl2 defines V and C, 8 a later instruction crossing a page fetched at the decode of the run's first instruction
 // (crossFault), 9 the window pcs' slots kept at a remap back to a segment shown before) and the forced
 // one-instruction mode (oneInsn: every instruction its own TB, a visit after each).
-let MUT = 0, ONE = false;
-export function configureInterp({ mutant = 0, oneInsn = false } = {}) { MUT = mutant | 0; ONE = !!oneInsn; }
+// acceptAny (phase 3, emu/ARCHITECTURE.md F03, ISA spec 11.6): the look at every instruction boundary instead of the
+// TB-layout model. A request can only become acceptable at a kick (the instruction that raised it, a second core's
+// turn, a watch stop), after RTI and the PSW writes (K.FBM, already a visit), at the end of the PSW write window or of
+// an undefined-flag wait (one-instruction mode, already a visit after each), or, in gate mode 1, on arriving at the
+// gate pc. So the kick looks at the very next boundary (before a breakpoint or a builtin pc too), an arrival at the
+// gate pc with an admitted request looks, and none of the refusals a-e is thrown: each of their cases is the next
+// boundary's look.
+let MUT = 0, ONE = false, ANY = false;
+export function configureInterp({ mutant = 0, oneInsn = false, acceptAny = false } = {}) { MUT = mutant | 0; ONE = !!oneInsn; ANY = !!acceptAny; }
 // The debugger's native-timing exec trace: every decoded form runs through step() (K.FB; K.FBM keeps its main-loop
 // exit), so every instruction reaches the exec hook while the interrupt looks stay those of the inline run.
 let FORCE_FB = false;
@@ -155,6 +162,7 @@ function refuse(what) {
 function kickLook() {
   S.kick = false;
   if (WHIT !== null) return true;            // a debugger watchpoint stopped the continue (machine.mjs: no visit)
+  if (ANY) { S.exitReq = false; return true; }   // acceptAny: the next boundary looks, whatever pc it is at
   const pc = R[PC];
   if (S.exitReq) {                // a bus window remap: the next TB start exits to the main loop (windowRemapped)
     S.exitReq = false;
@@ -166,7 +174,7 @@ function kickLook() {
   return false;
 }
 function nearZone(kicked) {
-  if (!S.irqReq) return;
+  if (!S.irqReq || ANY) return;
   const pc = R[PC];
   if (kicked && isBP(pc) && S.intc.admitted(pc, false)) refuse(`a request raised in the near-limit zone before the breakpoint 0x${hex(pc)} (refusal a)`);
   if (S.intc.gateMode() === 1 && S.intc.admitted(pc, false)) refuse(`a near-limit-zone visit at the gate pc 0x${hex(pc)} (refusal b)`);
@@ -237,7 +245,7 @@ export function resetInterp() {
   chunkVer[0] = 1;
   ctag.fill(-1); ckind.fill(K.FB); cch0.fill(0); cver0.fill(0); cch1.fill(-1); BP.clear(); BPH.fill(0);
   PROBE.clear(); PROBE_FN = null; P_PC = -1; P_N = -1;
-  WATCH = -1; BUILTIN = new Set(); MUT = 0; ONE = false; TB_PC = 0; TB_AT = 0; TB_START = 0; SEGS = new Set([0x17]); FORCE_FB = false;
+  WATCH = -1; BUILTIN = new Set(); MUT = 0; ONE = false; ANY = false; TB_PC = 0; TB_AT = 0; TB_START = 0; SEGS = new Set([0x17]); FORCE_FB = false;
   MMIO = false; LOOKED_PC = -1; LOOKED_N = -1;
   LOCAL_PAGE = -1; localSlots.length = 0;
   cacheMisses = 0;
@@ -519,7 +527,10 @@ export function run(budget = Infinity, resumed = false, kick = false) {
       const pc = R[PC];
       if (BPH[pc & 0xffff] !== 0) {
         if (BP.has(pc)) return RUN_BP;
-        if (pc === WATCH && S.insns !== i0) watchArrival(pc, tbPc, tbAt);  // refusal (c): a plain arrival
+        if (pc === WATCH && S.insns !== i0) {
+          if (!ANY) watchArrival(pc, tbPc, tbAt);                        // refusal (c): a plain arrival
+          else if (S.irqReq && S.intc.admitted(pc, false)) { TB_PC = tbPc; TB_AT = tbAt; return RUN_VISIT; }   // acceptAny: it looks
+        }
         if (PROBE_FN !== null && S.insns < lim && PROBE.has(pc)) probeAt(pc);   // before the fetch (setProbes)
       }
       if (S.insns >= lim && !(MUT === 4 && S.insns < bud && inlineAt(pc))) { TB_PC = tbPc; TB_AT = tbAt; return RUN_LIMIT; }

@@ -724,6 +724,10 @@ baseline update with a recorded reason.
   it, as the MN103 manual describes. The TB-layout look model, its refusals, `tbPosition`, the IO and code-store rings
   and `LOOKED_PC` go, which also makes the interpreter simpler and faster. A-ACCEPT, A-ENTRY and A-RTI-WINDOW ("Open
   unknowns" below) are settled from the manual where it speaks and kept as named assumptions where it does not.
+  Opt-in done (2026-12-01): the machine option `acceptAny` (`bin/session.mjs --irq any`) with gate mode 2 and
+  H-IRQSTUB, the three assumptions settled in the ISA spec 11.6, `emu/test/test_irqany.mjs`. Open: `--irq` on
+  `bin/play.mjs` and the web player, `acceptAny` as the default (golden and check_irq I4's idle-point assertion move),
+  then removing the look model.
 - Strictness faults (C01, FIDELITY 3.1-3.2): every place where the CPU faults on something the ISA defines or leaves
   unspecified (undefined flags, reserved PSW bits, DIV results, UDF special values) becomes a named assumption with a
   manual-backed default. A strict mode keeps today's stops for reverse-engineering runs; the player and the gates run

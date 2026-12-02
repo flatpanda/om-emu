@@ -76,6 +76,8 @@ Each note was checked against the cited code. Paths are relative to the reposito
 
 **Expected / concern:** Real hardware accepts an unmasked interrupt at any instruction boundary where PSW IE and IM allow it. Interrupts that arrive in the middle of task code, as well as nesting and preemption races, are never exercised. Firmware runs as if interrupts happen only while it is idle.
 
+**Phase 3 (2026-12-01, opt-in):** with the machine option `acceptAny` (`bin/session.mjs --irq any`, `OM_MACHINE=acceptAny=1`) the native kernel boot sets GATE_ANY instead of GATE_PC (`emu/src/lab/kernel.mjs`), so CPU 0 accepts wherever PSW admits the level, except in the code the harness writes for its stand-ins (H-IRQSTUB, ISA spec 11.6). On an E143 session (start to the shooting screen, S1, S2, a picture on the card, the menu in and out) every step's GUI state, frame and lab time equal the default's; on the five-step part 181 of 10,580 CPU 0 acceptances are taken at 8 task pcs (97 at `0x5101141d`, the GUI task pc check_irq's harness mutant named), none waited for undefined flags and 37 waited one instruction in a stub (X, `emu/test/test_irqany.mjs`). E146 and E147 sessions with playback and the menu pass too; on E147 the frames and GUI states are equal and four wait steps end up to 16.7 ms of lab time apart (X). The default stays H-IRQGATE.
+
 **Confidence:** high
 
 ### 2.2 Interrupt looks follow a translation-block model, and undecidable cases end the continue
@@ -86,6 +88,8 @@ Each note was checked against the cited code. Paths are relative to the reposito
 
 **Expected / concern:** These sampling points are not hardware behaviour. Hardware takes the interrupt at the next instruction boundary. Some legitimate firmware states also end the run instead of continuing.
 
+**Phase 3 (2026-12-01, opt-in):** under `acceptAny` (`emu/src/core/interp.mjs` configureInterp) the look is at the next instruction boundary: a request raised by an instruction is looked at after it, before a breakpoint or a builtin pc too, and an arrival at a gate-1 pc with an admitted request looks. No refusal a-e is thrown; each of their cases, and the sequential gate-pc arrival the model passes without a look, accepts where the forced one-instruction mode does (`emu/test/test_irqany.mjs`, unsliced and in slices of 1 and 3). A request raised during CPU 2's turn is still looked at after CPU 0's first instruction of its next run (A-INTERLEAVE fixes that order anyway). The TB-layout model, `tbPosition` and the rings stay for the default.
+
 **Confidence:** high
 
 ### 2.3 Undefined-flag tracking delays interrupt acceptance
@@ -95,6 +99,8 @@ Each note was checked against the cited code. Paths are relative to the reposito
 **Emulator:** Shifts, MUL, the UDF multiply form and interrupt entry mark some PSW flags as undefined (`R[UNDEF]`). If any undefined bit is set when an interrupt would be accepted, `execInterrupt` sets `irqWait` and declines. The run loop then single-steps and looks again after each instruction until all flags are defined. Interrupt entry sets `R[UNDEF] = 15` (`cpu.mjs:550`), so the start of every handler also cannot be preempted until the flags are written.
 
 **Expected / concern:** Hardware does not track whether flags are defined. Acceptance is delayed by a number of instructions that has no hardware equivalent, which changes which instruction is interrupted.
+
+**Phase 3 (2026-12-01):** kept under `acceptAny` as part of A-ACCEPT (ISA spec 11.6): accepting with undefined flags would push a frame whose flag bits the RTI pops as defined, so a later consumer would read a guessed bit without the fault 6 the evidence rule asks for. The delay equals a device line seen that many instructions later, which the lab does not define either while CPU execution takes no lab time (I). Measured: no acceptance waited for undefined flags on the E143 session above (X).
 
 **Confidence:** high
 

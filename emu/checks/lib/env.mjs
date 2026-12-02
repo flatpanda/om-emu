@@ -147,7 +147,8 @@ export function labEnv(extra = {}) {
 }
 
 // The machine options of a run (src/lab/sim.mjs env.machine): OM_MACHINE, white-space separated NAME=VALUE pairs,
-// mutant=N (a negative control, a non-negative integer) and oneInsn=0|1 (the one-instruction mode). Parsed and checked
+// mutant=N (a negative control, a non-negative integer), oneInsn=0|1 (the one-instruction mode) and acceptAny=0|1
+// (interrupt acceptance at any instruction boundary, src/machine.mjs). Parsed and checked
 // at the first use; formatMachine writes the same form for a child's environment. With OM_COVERAGE set, also the
 // realm's coverage collector (checks/lib/coverage.mjs).
 let MACHINE = null;
@@ -155,15 +156,15 @@ export function envMachine() { return MACHINE ??= { ...parseMachine(process.env.
 export function parseMachine(text) {
   const out = {};
   for (const item of text.split(/\s+/).filter(Boolean)) {
-    const m = /^(mutant|oneInsn)=(.*)$/.exec(item);
+    const m = /^(mutant|oneInsn|acceptAny)=(.*)$/.exec(item);
     if (m && m[1] === 'mutant' && /^\d+$/.test(m[2])) out.mutant = Number(m[2]);
-    else if (m && m[1] === 'oneInsn' && (m[2] === '0' || m[2] === '1')) out.oneInsn = m[2] === '1';
-    else throw new UsageError(`OM_MACHINE: ${item}: mutant=N or oneInsn=0|1`);
+    else if (m && (m[1] === 'oneInsn' || m[1] === 'acceptAny') && (m[2] === '0' || m[2] === '1')) out[m[1]] = m[2] === '1';
+    else throw new UsageError(`OM_MACHINE: ${item}: mutant=N, oneInsn=0|1 or acceptAny=0|1`);
   }
   return out;
 }
-export const formatMachine = ({ mutant, oneInsn }) => [...(mutant !== undefined ? [`mutant=${mutant}`] : []),
-  ...(oneInsn !== undefined ? [`oneInsn=${oneInsn ? 1 : 0}`] : [])].join(' ');
+export const formatMachine = ({ mutant, oneInsn, acceptAny }) => [...(mutant !== undefined ? [`mutant=${mutant}`] : []),
+  ...(oneInsn !== undefined ? [`oneInsn=${oneInsn ? 1 : 0}`] : []), ...(acceptAny !== undefined ? [`acceptAny=${acceptAny ? 1 : 0}`] : [])].join(' ');
 
 // A check's exit: SystemExit(code) exits with code, SystemExit(message) prints the message on stderr and exits 1.
 export class SystemExit extends Error {

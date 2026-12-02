@@ -5,7 +5,7 @@
 // (test_infra.mjs), the VSC register tables, class tables, blend table and histogram unit (test_dev.mjs), the kind-3
 // VSC's COMPOSE
 // on E122's board (test_vsc3.mjs), kind 2's IMG planes on E137's (test_vsc2img.mjs), the E118 family's second timer unit (test_timer2.mjs), the kick model's TB-layout
-// refusals (test_irq.mjs), the replayer's argument binding and PlaySession.trim (test_lab.mjs), the check runner and
+// refusals (test_irq.mjs) and acceptance at any instruction boundary (test_irqany.mjs), the replayer's argument binding and PlaySession.trim (test_lab.mjs), the check runner and
 // the checks' controls (test_checks.mjs) and their command-line parser (test_args.mjs), the debug API's units
 // (test_debug.mjs) and its live route to a play session (test_live.mjs) with its call op (test_call.mjs: mid-function
 // calls with stop pcs too, and through bin/session.mjs on E143 and E147), the firmware's setting names and the setting
@@ -102,6 +102,7 @@ import { vsc3Units } from '../test/test_vsc3.mjs';
 import { vsc2ImgUnits } from '../test/test_vsc2img.mjs';
 import { timer2Units } from '../test/test_timer2.mjs';
 import { kickRefusals, refusalControl } from '../test/test_irq.mjs';
+import { acceptAnyUnits, acceptAnySession } from '../test/test_irqany.mjs';
 import { infra } from '../test/test_infra.mjs';
 import { labTests, trimTests } from '../test/test_lab.mjs';
 import { checksTests } from '../test/test_checks.mjs';
@@ -156,6 +157,10 @@ const kr = await kickRefusals(), kn = await refusalControl();
 console.log(`TB-layout refusals: ${kr.cases - kr.bad.length}/${kr.cases}; refusal control (NC-REF-e): ${kn.checks - kn.bad.length}/${kn.checks}`);
 [...kr.bad, ...kn.bad].forEach((x) => console.log('  ', x));
 bad += kr.bad.length + kn.bad.length;
+const aa = await acceptAnyUnits(), as = await acceptAnySession();
+console.log(`acceptAny (test_irqany.mjs): units ${aa.cases - aa.bad.length}/${aa.cases}; E143 session ${as.checks - as.bad.length}/${as.checks} (${as.note})`);
+[...aa.bad, ...as.bad].forEach((x) => console.log('  ', x));
+bad += aa.bad.length + as.bad.length;
 const lt = labTests(), tt = trimTests();
 console.log(`replayer binding and Player refusals (test_lab.mjs): ${lt.checks - lt.bad.length}/${lt.checks}; PlaySession.trim bounds an idling session: ${tt.checks - tt.bad.length}/${tt.checks}`);
 [...lt.bad.slice(0, 20), ...tt.bad].forEach((x) => console.log('  ', x));

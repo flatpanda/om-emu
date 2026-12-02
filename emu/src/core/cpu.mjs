@@ -12,7 +12,8 @@ export const D0 = 0, A0 = 4, SP = 8, PC = 9, PSW = 10, MDR = 11, LIR = 12, LAR =
   UNDEF = 16, HAZ = 17, HI = 18, UC = 19, UD = 20, UV = 21;
 export const R = new Int32Array(24);
 // insns: the 64-bit instruction counter (a Number); irqReq: the hard interrupt request; irqWait: the irq_wait flag;
-// limit: the insn-limit property (0 = none); intc: { level(), accepted(level, pc, insns) } (src/dev/intc.mjs).
+// limit: the insn-limit property (0 = none); intc: { level(), accepted(level, pc, insns), held() } (src/dev/intc.mjs,
+// src/machine.mjs).
 // fault: the Fault that ended the last interp run() (RUN_FAULT), for the machine's stderr line.
 // vectorPage: the high half of an accepted interrupt's vector (execInterrupt; resetCpu sets VECTOR_PAGE, the machine
 // the board's).
@@ -580,7 +581,9 @@ export function execInterrupt() {
   const psw = R[PSW];
   if (level < 0 || !(psw & 0x800) || R[HAZ] !== 0) return false;
   if (S.mutant !== MUT_ACCEPT_IM && level >= ((psw & 0x700) >> 8)) return false;
-  if (R[UNDEF] !== 0) { S.irqWait = true; return false; }
+  // undefined flags (A-ACCEPT, ISA spec 11.2) or a pc in the lab's stub code (H-IRQSTUB, 11.6): wait, looking after
+  // every instruction (irq_wait)
+  if (R[UNDEF] !== 0 || S.intc.held()) { S.irqWait = true; return false; }
   const sp = R[SP], pc = R[PC];
   if (sp & 3) { R[FAULT] = 3; const f = new Fault(3, sp); f.done = true; throw f; }
   let ivar;

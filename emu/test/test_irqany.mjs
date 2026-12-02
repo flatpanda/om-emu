@@ -1,0 +1,148 @@
+// Interrupt acceptance at any instruction boundary (the machine's acceptAny, emu/ARCHITECTURE.md F03 phase 3, ISA
+// spec 11.6). Units: the cases of the TB-layout refusals (test_irq.mjs) and a few more, each accepted at the
+// boundary the one-instruction mode (a look after every instruction) accepts at, unsliced and in slices of 1 and 3,
+// with no refusal; A-ACCEPT's wait for undefined flags and H-IRQSTUB's wait in the lab's stub code, with the control
+// that accepts at once without the stub range. Session: an E143 play session to the shooting screen, S1 and S2 (a
+// picture on the card) with --irq any, every record equal to the default's, the gate open anywhere and CPU 0's
+// interrupts accepted inside the firmware's tasks, not only at the idle point; control: the same without H-IRQSTUB fails.
+//   node emu/test/test_irqany.mjs [--units]
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+
+const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+const IMAGE = path.join(REPO, 'unpacked/E143/OLY_E_143_1900_0000_0000.BIN.blk00000000.OE.0100.bin');
+const h = (v) => `0x${(v >>> 0).toString(16)}`;
+
+export async function acceptAnyUnits() {
+  const S = await import(path.join(REPO, 'emu/src/lab/sim.mjs')), I = await import(path.join(REPO, 'emu/src/lab/irq.mjs'));
+  const { BOARD } = await import(path.join(REPO, 'emu/src/fw/board.mjs'));
+  const rom = new Uint8Array(fs.readFileSync(IMAGE)), bad = [];
+  const le = (v) => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+  const level = 0x99200000 + 4 * 210, store = [0xfc, 0xdc, ...le(level), 0xfc, 0xce, ...le(1 << 5), 0x68];
+  const remap = [0xfc, 0xdc, ...le(0x98100058), 0xfc, 0xce, ...le(0x14161514), 0x68];   // the window to segment 0x14
+  const VEC = (BOARD.vector_page | 0xf0f0) >>> 0, SP0 = 0x20100;
+  // The run's end: 'accepted at PC' (the vector's break, with the pushed frame {PSW, PC} below SP0) or its stop.
+  const run = (machine, { gate, gatePc = 0, pre = false, code, at = 0x1000, insns = 0, stops = [], builtins = [], stub = null }, slice) => {
+    const sim = new S.Simulator({ rom, createHash, machine, ...(slice ? { slice } : {}) }, 200);
+    sim.write(0x8000 + 4 * 5, new Uint8Array([0xf0, 0xf0]));
+    sim.write(VEC, new Uint8Array([0xff]));                       // the level-5 vector: a break
+    if (stub) sim.m.setStubCode(stub);
+    const intc = new I.IntcDebug(sim);
+    intc.set_gate(gate, gatePc);
+    intc.set_test(new Map([[210, 1]]));
+    if (pre) I.cpu_store(sim, level, 1 << 5);
+    sim.write(at, new Uint8Array(code));
+    sim.reset({ pc: at, sp: SP0, psw: 0x0F00, insns });
+    try {
+      const r = sim.run(stops, false, null, builtins);
+      if (r.pc >>> 0 === VEC && r.sp >>> 0 === SP0 - 8) return `accepted at ${h(sim.u32(SP0 - 4))}`;
+      return `stop pc ${h(r.pc)} fault ${r.fault}`;
+    } catch (e) { return `${e.name}: ${e.message}`; }
+  };
+  const cases = [
+    // the refusals' cases (test_irq.mjs), each now the next boundary's look
+    ['a', { gate: 2, code: [0x40, ...store, 0x40, 0xff], insns: 150, stops: [0x100e] }, 'accepted at 0x100e'],
+    ['b', { gate: 1, gatePc: 0x1001, pre: true, code: [0x40, 0x40, 0xff], insns: 150 }, 'accepted at 0x1001'],
+    ['c', { gate: 1, gatePc: 0x1006, pre: true, code: [0x40, 0xca, 0x05, 0xcb, 0xcb, 0xcb, 0x40, 0xff] }, 'accepted at 0x1006'],
+    ['c-page', { gate: 1, gatePc: 0x2000, pre: true, at: 0x1ffe, code: [0x40, 0x40, 0x40, 0xff] }, 'accepted at 0x2000'],
+    // the TB-layout model takes no look here (a TB runs through the gate pc); every boundary looks
+    ['c-seq', { gate: 1, gatePc: 0x1002, pre: true, code: [0x40, 0x40, 0x40, 0xff] }, 'accepted at 0x1002'],
+    ['c-seq-prefix', { gate: 1, gatePc: 0x1006, pre: true, code: [0xfc, 0xcc, 1, 2, 3, 4, 0x40, 0xff] }, 'accepted at 0x1006'],
+    ['c-quiet', { gate: 1, gatePc: 0x1006, code: [0x40, 0xca, 0x05, 0xcb, 0xcb, 0xcb, 0x40, 0xff] }, 'stop pc 0x1007 fault 5'],
+    ['d', { gate: 2, code: [0x40, ...store, 0x40, 0xff], stops: [0x100e], builtins: [0x100e] }, 'accepted at 0x100e'],
+    // the TB-layout model stops at the breakpoint without a look (the next continue's look accepts there)
+    ['d-plain', { gate: 2, code: [0x40, ...store, 0x40, 0xff], stops: [0x100e] }, 'accepted at 0x100e'],
+    ['e', { gate: 1, gatePc: 0x100e, pre: true, code: [0x40, ...remap, 0x40, 0xff], stops: [0x100e] }, 'accepted at 0x100e'],
+    // a request raised mid-run with nothing after it: the next boundary
+    ['raise', { gate: 2, code: [0x40, ...store, 0x40, 0x40, 0xff] }, 'accepted at 0x100e'],
+    // IE clear: no acceptance; IM 5 masks level 5
+    ['ie-off', { gate: 2, code: [0xfa, 0xfc, 0xff, 0xf7, ...store, 0x40, 0xff] }, 'stop pc 0x1012 fault 5'],
+    // A-ACCEPT: asl2 d0 leaves V and C undefined; the request waits for inc d0, which defines them
+    ['undef', { gate: 2, code: [0x54, ...store, 0x40, 0x40, 0xff] }, 'accepted at 0x100f'],
+  ];
+  let n = 0;
+  for (const [id, c, want] of cases) {
+    for (const [name, machine] of [['acceptAny', { acceptAny: true }], ['oneInsn', { oneInsn: true }]]) {
+      for (const slice of name === 'acceptAny' ? [null, 1, 3] : [null]) {
+        n++;
+        const got = run(machine, c, slice);
+        if (got !== want) bad.push(`${id} (${name}${slice ? `, slices of ${slice}` : ''}): ${got}, want ${want}`);
+      }
+    }
+  }
+  // H-IRQSTUB: the instructions after the store are stub code ([0x100e, 0x1010)); the request waits until pc leaves it
+  const stubCase = { gate: 2, code: [0x40, ...store, 0xcb, 0xcb, 0x40, 0xff] };
+  for (const [what, stub, want] of [['H-IRQSTUB', [[0x100e, 0x1010]], 'accepted at 0x1010'], ['H-IRQSTUB control (no stub range)', null, 'accepted at 0x100e']]) {
+    for (const slice of [null, 1, 3]) {
+      n++;
+      const got = run({ acceptAny: true }, { ...stubCase, stub }, slice);
+      if (got !== want) bad.push(`${what}${slice ? ` (slices of ${slice})` : ''}: ${got}, want ${want}`);
+    }
+  }
+  n++;
+  {
+    const sim = new S.Simulator({ rom, createHash }, 200);
+    let threw = false;
+    try { sim.m.setStubCode([[0x1000, 0x1010]]); } catch { threw = true; }
+    if (!threw) bad.push('setStubCode without acceptAny did not throw');
+  }
+  return { cases: n, bad };
+}
+
+// The E143 play session: open (the shooting screen), wait, S1, S2 (a picture), wait, with --irq tb and --irq any
+const TOKENS = ['wait:1500', 's1', 's2', 'wait:1000', 'expect:card:DCIM/100OMSYS/P*.JPG'];
+export async function acceptAnySession() {
+  const bad = [];
+  const { onMachine } = await import(path.join(REPO, 'emu/src/machine.mjs'));
+  const { openSession } = await import(path.join(REPO, 'emu/host/session.mjs'));
+  const { IDLE_DONE } = await import(path.join(REPO, 'emu/src/lab/kernel.mjs'));
+  const runs = {};
+  // nc-stub (the control): --irq any with H-IRQSTUB's ranges dropped (setStubCode a no-op) must fail: an interrupt taken
+  // at a stand-in's return stub, whose bytes a hook in the handler rewrites (hle.mjs RETURN), resumes on other code
+  for (const run of ['tb', 'any', 'nc-stub']) {
+    const irq = run === 'tb' ? 'tb' : 'any';
+    const acc = { idle: 0, task: 0, pcs: new Set() };
+    let gate = null, mach = null;
+    const off = onMachine((m) => {
+      mach = m;
+      if (run === 'nc-stub') m.setStubCode = () => {};
+      const intc = m.devices.intc, orig = intc.irqAccepted.bind(intc);
+      intc.irqAccepted = (lv, pc, insns) => {
+        if (intc.cur === 0) { if ((pc >>> 0) === IDLE_DONE) acc.idle++; else { acc.task++; acc.pcs.add(pc >>> 0); } }
+        orig(lv, pc, insns);
+      };
+    });
+    try {
+      const s = await openSession({ model: 'E143', irq, tokens: TOKENS, say: () => {} });
+      const recs = [s.first, ...(s.first.ok ? s.run(TOKENS) : [])];
+      gate = mach.devices.intc.gateMode();
+      const sum = s.close();
+      runs[run] = { recs: recs.map((r) => ({ token: r.token, ok: r.ok, gui: r.gui, frame: r.frame, lab_ns: r.lab_ns })), ok: sum.ok, acc, gate, stub: sum.stand_ins.includes('H-IRQSTUB') };
+    } finally { off(); }
+  }
+  const { tb, any } = runs, nc = runs['nc-stub'];
+  if (nc.ok) bad.push('nc-stub: --irq any without H-IRQSTUB passed (the control did not fail)');
+  if (!tb.ok || !any.ok) bad.push(`session not ok: tb ${tb.ok}, any ${any.ok}`);
+  if (any.recs[0].gui !== 'SS_COMMON/ID_ST_CA_REQ_DISP') bad.push(`any: the open reached ${any.recs[0].gui}, not the shooting screen`);
+  if (JSON.stringify(tb.recs) !== JSON.stringify(any.recs)) bad.push(`records differ: tb ${JSON.stringify(tb.recs)} any ${JSON.stringify(any.recs)}`);
+  if (tb.gate !== 1 || any.gate !== 2) bad.push(`gate modes tb ${tb.gate} (want 1), any ${any.gate} (want 2)`);
+  if (tb.stub || !any.stub) bad.push(`H-IRQSTUB in the summary's stand-ins: tb ${tb.stub} (want false), any ${any.stub} (want true)`);
+  if (!(any.acc.task > 0)) bad.push(`any: no CPU 0 acceptance outside the idle point (${any.acc.idle} at it)`);
+  if (tb.acc.task !== 0) bad.push(`tb: ${tb.acc.task} CPU 0 acceptance(s) outside the idle point (H-IRQGATE admits it alone)`);
+  return { checks: 8, bad, note: `CPU 0 acceptances: tb ${tb.acc.idle} at the idle point + ${tb.acc.task} elsewhere; any ${any.acc.idle} + ${any.acc.task} at ${any.acc.pcs.size} pcs` };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const u = await acceptAnyUnits();
+  console.log(`acceptAny units ${u.cases - u.bad.length}/${u.cases}`);
+  u.bad.forEach((x) => console.log('  ', x));
+  let sb = [];
+  if (!process.argv.includes('--units')) {
+    const s = await acceptAnySession();
+    console.log(`acceptAny E143 session ${s.checks - s.bad.length}/${s.checks} (${s.note})`);
+    s.bad.forEach((x) => console.log('  ', x));
+    sb = s.bad;
+  }
+  process.exit(u.bad.length || sb.length ? 1 : 0);
+}

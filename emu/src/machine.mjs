@@ -95,8 +95,13 @@ export function onMachine(fn) {
 // setStrict's; null, the default: off, nothing changes), cpuFaults (the CPU's strictness faults, src/core/cpufaults.mjs:
 // 'strict', the default, every such case is the fault it always was; 'lenient', each completes with its named
 // assumption's value and is counted).
+// setStrict's; null, the default: off, nothing changes), acceptAny (interrupt acceptance at any instruction boundary,
+// src/core/interp.mjs configureInterp and the ISA spec 11.6: the looks of the TB-layout model and its refusals give way
+// to a look at the next boundary; the labs' kernels open the gate anywhere, src/lab/kernel.mjs; false, the default:
+// the TB-layout look model, nothing changes).
 export const WATCH_LOG_MAX = 200000;
 export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'strict' } = {}) {
+export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, acceptAny = false } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();
@@ -106,7 +111,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   S.mutant = mutant | 0;
   setCpuFaults(cpuFaultMode(cpuFaults));
   S.vectorPage = BOARD.vector_page;              // the board's interrupt vectors' page (src/fw/board.mjs)
-  configureInterp({ mutant, oneInsn });
+  configureInterp({ mutant, oneInsn, acceptAny });
   setCoverage(coverage === null ? null : coverage.mark);
   const stderrLines = [];
   let stderrBase = 0;                           // global index of stderrLines[0] (older lines are dropped)
@@ -116,6 +121,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const stats = { insns: 0, guestMs: 0, engineMs: 0, composeMs: 0, conts: 0, steps: 0, longInsns: 0, longMs: 0, longEngineMs: 0, createMs: 0 };
   const m = {
     gen: myGen, clock, stats, mutant: mutant | 0, oneInsn: !!oneInsn, cpuFaults: cpuFaultMode(cpuFaults),
+    gen: myGen, clock, stats, mutant: mutant | 0, oneInsn: !!oneInsn, acceptAny: !!acceptAny,
     stderr(line) { stderrLines.push(line); if (!keepStderr && stderrLines.length > 2000) { stderrLines.splice(0, 1000); stderrBase += 1000; } },
     stderrCount() { return stderrBase + stderrLines.length; },
     // The device and trap lines from global index k on (test aid: the lines between two device-vector snapshots).
@@ -208,8 +214,17 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   intc.connect((requested) => { S.irqReq = requested; if (requested) S.kick = true; else S.irqWait = false; });
   // the second core (src/core/cores.mjs), which takes over the controller's request callbacks
   const cores = coresOpt === null ? null : new Cores(m, intc, coresOpt);
+  // H-IRQSTUB (acceptAny, ISA spec 11.6): the pcs of the lab's own stub code ([lo, hi) ranges the lab gives with
+  // setStubCode), where an admitted interrupt waits as for undefined flags (irq_wait) until the stub has left; null: none
+  let stubCode = null;
   S.intc = {
     level: () => intc.irqLevel(R[PC]), accepted: (level, pc, insns) => intc.irqAccepted(level, pc, insns),
+    held: () => {
+      if (stubCode === null) return false;
+      const pc = R[PC] >>> 0;
+      for (let k = 0; k < stubCode.length; k += 2) if (pc >= stubCode[k] && pc < stubCode[k + 1]) return true;
+      return false;
+    },
     // the kick refusals: would a look at pc take (or wait for) the request, with the gate (or ignoring it)
     admitted: (pc, ignoreGate) => admits(ignoreGate ? intc.levelAny() : intc.irqLevel(pc)),
     gateMode: () => intc.gateMode(),
@@ -295,6 +310,14 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     // The breakpoints that are PERF2 builtin pcs (src/lab/hle.mjs's builtin stubs): an instruction raising a request
     // right before one is refusal (d).
     setBuiltins(pcs) { live(); if (pcs.length || builtins.size) builtins = new Set(pcs); },
+    // H-IRQSTUB: the lab's stub code as [[lo, hi], ...] (pcs lo <= pc < hi), where an interrupt is not accepted (the
+    // interrupt waits, looked at after every instruction, until pc leaves it); only with acceptAny, whose looks reach
+    // such pcs (the TB-layout model's gate admits the idle point alone). [] or null: none.
+    setStubCode(ranges) {
+      live();
+      if (ranges !== null && !this.acceptAny) throw new Error('setStubCode: only with acceptAny');
+      stubCode = ranges === null || !ranges.length ? null : ranges.flatMap(([lo, hi]) => [lo >>> 0, hi >>> 0]);
+    },
     // cont({budget}): a continue that pauses after about `budget` instructions (at the first instruction boundary
     // at or past it, never inside a one-instruction-TB run's visit) and returns 'paused'; resume({budget}) goes on with
     // it and abort() ends it and the machine at once (only a paused continue can be aborted; every later call throws

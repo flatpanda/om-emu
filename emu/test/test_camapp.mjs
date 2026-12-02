@@ -115,7 +115,11 @@ export async function camappSession() {
       ok(s.camapp?.started === true, `the application runs from the start: ${JSON.stringify(s.camapp ?? null)}`);
       // the lens: S-LENS's values, or the native lens on the mount (src/lab/lens.mjs, S-LENSMCU) on a body that has it
       const native_lens = s.stand_ins.includes('S-LENSMCU');
-      ok(['S-CAMAPP', 'S-MODACK', 'S-TRAACK', 'S-RELSEQ', 'S-CARD', native_lens ? 'S-LENSMCU' : 'S-LENS', 'S-LONGTIMER', 'S-DISPFRAME', 'S-TAKEFRAME', 'S-AFOSD', 'S-CPU3', 'S-RECVIEW'].every((x) => s.stand_ins.includes(x)) && !s.stand_ins.includes('S-CAMSEQ') && !s.stand_ins.includes('S-KEYMAP'),
+      // CPU 3: DISP_FRAME on core 3 (H-CPU3TASKS) in place of S-DISPFRAME and S-CPU3 where CPU 3 is native, the default
+      // on E143 since 2026-12-02 (--cpu3 auto; docs/hle-gaps/4.6.md 4.6.15), else the two stand-ins
+      const cpu3 = s.stand_ins.includes('H-CPU3TASKS') ? ['H-CPU3TASKS'] : ['S-DISPFRAME', 'S-CPU3'];
+      ok(['S-CAMAPP', 'S-MODACK', 'S-TRAACK', 'S-RELSEQ', 'S-CARD', native_lens ? 'S-LENSMCU' : 'S-LENS', 'S-LONGTIMER', 'S-TAKEFRAME', 'S-AFOSD', 'S-RECVIEW', ...cpu3].every((x) => s.stand_ins.includes(x))
+        && !s.stand_ins.includes('S-CAMSEQ') && !s.stand_ins.includes('S-KEYMAP') && (cpu3.length === 2 || !['S-DISPFRAME', 'S-CPU3'].some((x) => s.stand_ins.includes(x))),
         `the stand-ins: ${s.stand_ins}`);
       ok(s.gui === '0x0108', `the application takes the GUI to its screen: ${s.gui} ${s.gui_name}`);
       ok(s.camapp?.components === false && !s.stand_ins.includes('S-BOOTDONE'), `the HLS components are not started (${s.camapp?.components})`);
@@ -236,7 +240,8 @@ export async function camappSession() {
     await withPlay('camapp-components', ['--idle', 'off', '--a15', 'on', '--debug-api'], async (pl) => {
       await pl.input({ type: 'control', op: 'camapp', value: 2 });
       const s = await pl.status();
-      ok(s.camapp_components === true && s.camapp?.components === true && ['S-BOOTDONE', 'S-CPU3'].every((x) => s.stand_ins.includes(x)),
+      const cpu3 = s.stand_ins.includes('H-CPU3TASKS') ? 'H-CPU3TASKS' : 'S-CPU3';   // CPU 3 native or stood in, as above
+      ok(s.camapp_components === true && s.camapp?.components === true && ['S-BOOTDONE', cpu3].every((x) => s.stand_ins.includes(x)),
         `camapp 2: the shoot mode, the still-shooting category and its components run on the OXF main thread (${s.camapp?.components}, ${s.stand_ins})`);
     });
   } catch (e) { bad.push(`session: ${e.message.slice(0, 600)}`); }
@@ -1036,10 +1041,15 @@ export async function modeDialSession() {
     key('ok'); key('menu');
     ok(s.status().gui === '0x0b02', `at S, MENU opens the menu: ${s.status().gui}`);
     key('menu');
-    // negative control: the mode store's object words cleared, as before H-STOREINIT: the next change zeroes the kept settings
+    // negative control: the mode store's object words cleared, as before H-STOREINIT: the next change zeroes the kept settings.
+    // Read 100 ms after the change, not 2 s: the change has zeroed them by the first 50 ms (X, --irq any and tb). Left to
+    // run, the store with its words cleared has the firmware read zero bracket counts (MODE_BRACKET_ISO 216, 1763, 1764)
+    // and divide by their product (0x5040e0ca, fault 6) about 450 ms after the change under --irq any, the default since
+    // 2026-12-02, and not within 2 s under --irq tb (X): which reader meets the zeroed settings when depends on the task
+    // interleaving; without the clear neither faults
     const { objects } = propStoreInit();
     lab.sim.write(objects, new Uint8Array(12));
-    s.switch_input('mode_dial', names.indexOf('A')); s.camapp.pump(); idle(2000);
+    s.switch_input('mode_dial', names.indexOf('A')); s.camapp.pump(); idle(100);
     const lost = KEPT.map(([id]) => lab.get(id));
     ok(lost.every((v) => v === 0), `control: with the object words cleared a change reads settings ${KEPT.map(([id]) => id).join(', ')} as ${lost}, want 0`);
   } catch (e) { bad.push(`session: ${e.message.slice(0, 600)}`); }

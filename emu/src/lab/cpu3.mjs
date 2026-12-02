@@ -1,4 +1,5 @@
-// CPU 3 natively (--cpu3 native, E143, off by default, with CPU 2 native; docs/hle-gaps/4.6.md 4.6.13): the machine's
+// CPU 3 natively (--cpu3 auto, the default since 2026-12-02: native on E143 with CPU 2 native; docs/hle-gaps/4.6.md
+// 4.6.13, 4.6.15): the machine's
 // third core (src/core/cores.mjs, the cores option's more: [3]) run from CPU 3's entry through its kernel to its idle
 // loop, then beside CPUs 0 and 2 for the session, as CPU 2's (src/lab/cpu2.mjs), and DISP_FRAME on it as a task
 // instead of S-DISPFRAME's single call sites (src/lab/camapp.mjs dispframe_native).
@@ -29,8 +30,11 @@
 //                  CPU 0's CPUCONN proxy for a call from CPU 3 (0x5002cf8f) allowed
 // Core 3's task starts are guarded (CPU3_TASKS; any other entry parks it), its cross-core calls recorded and run
 // natively, its device accesses recorded by context, as core 2's. The posts to ring [3][0] (DISP_FRAME's remote call
-// 0x5002587a, which sets its flag) go to core 3's IRQ 324 natively: S-CPU3 and S-DISPFRAME are not used. MDET's tasks
-// (S-MDETDL) are not started on core 3: a session that would start MDET stops (mdet.mjs).
+// 0x5002587a, which sets its flag) go to core 3's IRQ 324 natively: S-CPU3 and S-DISPFRAME are not used.
+//   H-CPU3MDET     MDET's six tasks (MDET_STARTS) started through the boot stage's OlyTaSt sites at MDET's first
+//                  request (mdet.mjs install_native, which adds its own stops here: add_stops); MDET then runs on
+//                  core 3 natively and S-MDETDL is not used
+// Core 3's error logs (the logger 0x50047313) are recorded by a stop (errlogs) and run natively.
 import { A } from '../fw/model.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
@@ -51,7 +55,10 @@ const CMD_BLOCK = A(0x97F0009C), CMD_BLOCK_SIZE = 0x78, IDLE_LOOP = A(0x5003883A
 // the task entries core 3 may start: its init task's starts (D: 0x50009347..0x50009482: act_tsk of the id words
 // 0x600436c0 / c2 / a6, OlyTaSt of 0x600436be), CPUCONN's proxy for a call from CPU 0 (cores spec 5.1) and DISP_FRAME
 export const CPU3_TASKS = new Map([[A(0x50009347), 'BOOT_CPU3'], [A(0x5002CED4), 'CPUCONN3'], [A(0x50036524), 'CPUCALL3'],
-  [A(0x5002E2D5), 'CONTEST_CPU3'], [A(0x5002440B), 'USTART_L3'], [A(0x5002CF2D), 'CPUCONN proxy (CPU 0)'], [A(0x5100D05A), 'DISP_FRAME']]);
+  [A(0x5002E2D5), 'CONTEST_CPU3'], [A(0x5002440B), 'USTART_L3'], [A(0x5002CF2D), 'CPUCONN proxy (CPU 0)'], [A(0x5100D05A), 'DISP_FRAME'],
+  // H-CPU3MDET: MDET's six tasks, which the boot stage starts with OlyTaSt (MDET_STARTS)
+  [A(0x5080BAE8), 'MDET_DL_REQ'], [A(0x5080C8A1), 'MDET_DL_LDL'], [A(0x50800B03), 'MDET_CALC_MAIN_CPU3'], [A(0x50800FE2), 'MDET_E_SEND_CPU3'],
+  [A(0x50842033), 'MDET_PDT_CPU3'], [A(0x50848822), 'MDET_TRC_CPU3']]);
 export const USTART_L3 = A(0x5002440B);
 // H-CPU3JOBS: [call site, its length, the job]
 const JOBS = [[A(0x50009404), 5, 'AJ flash read 0x400a0000 -> 0xa34fd280 (0x500022c2)'], [A(0x5000941F), 7, 'MLS 0x5003e0a1'],
@@ -67,6 +74,16 @@ const PROXY_TSND_RETURN = A(0x5002D51D), TSND_DTQ = A(0x50016578);
 const DF_WOKEN = A(0x5100D0A5);
 // H-CPU3TASKS: [task id word, its start site, entry, name, the site of the module init the stage calls before it]
 export const DISP_FRAME_START = [A(0x600436BC), A(0x501EA06E), A(0x5100D05A), 'DISP_FRAME', A(0x501EA067)];
+// H-CPU3MDET: MDET's tasks as the boot stage starts them after its MDET inits (0x501e9719..0x501e972e, H-MDETINIT's
+// on CPU 0), in its order, each `movhu (word),d0; exth d0; call OlyTaSt` (D 0x501e9750..0x501e97e2; the log marks
+// 0x5002cdb7 between are not run): [task id word, its start site, entry, name]
+export const MDET_STARTS = [
+  [A(0x600436AA), A(0x501E9750), A(0x5080BAE8), 'MDET_DL_REQ'],
+  [A(0x600436AC), A(0x501E976B), A(0x5080C8A1), 'MDET_DL_LDL'],
+  [A(0x600436AE), A(0x501E9786), A(0x50800B03), 'MDET_CALC_MAIN_CPU3'],
+  [A(0x600436B0), A(0x501E97A1), A(0x50800FE2), 'MDET_E_SEND_CPU3'],
+  [A(0x600436B6), A(0x501E97BC), A(0x50842033), 'MDET_PDT_CPU3'],
+  [A(0x600436B8), A(0x501E97D7), A(0x50848822), 'MDET_TRC_CPU3']];
 export const CPU3_STAND_INS = ['H-CPU3RELEASE', 'H-CPU3CACHE', 'H-CPU3UART', 'K-BOOTSYNC3', 'K-STARTBITS', 'H-CPU3JOBS', 'H-CPU3LOADER',
   'K-CFLUSH3', 'H-CPU3POLL', 'H-CPU3TASKS', 'H-DFCOLOURS', 'S-DISPQ3', 'A-CPU2RESET', 'A-COREPAGE', 'A-COREID', 'A-INTERLEAVE', 'A-KICK', 'H-CPU2GATE'];
 // IDLE_TURNS: DISP_FRAME's erase of its plane runs some million instructions at one idle point (X)
@@ -92,6 +109,7 @@ export class Cpu3 {
     this.df_tid = null;              // DISP_FRAME's id once started
     this.df_turns = [];              // DISP_FRAME's turns: [the flag bits its wait returned, lab ns]
     this.display_msgs = [];          // S-DISPQ3: core 3's DISPLAY messages {cmd, reply queue, kept, lab_ns}
+    this.errlogs = [];               // the error logs core 3's code makes (the logger 0x50047313, run natively): [code, caller, task]
   }
   note(kind, detail) { this.log.push([kind, detail]); }
   take_log() { const out = this.log; this.log = []; return out; }
@@ -128,6 +146,8 @@ export class Cpu3 {
       t.set(runtime(site), ['H-CPU3JOBS', (api) => { self.note('skip', `H-CPU3JOBS: ${what}`); api.R[9] += len; return 'go'; }]);
     }
     t.set(D(0x50017B86), ['kbreak', (api) => api.park(`core 3: kernel break(${api.R[0]}) from ${h8(disasm(api.R[11]))}`)]);
+    // the error logger (CPU 0's is the lab kernel's hook, rtos.mjs ERRLOG): core 3's logs recorded, run natively
+    t.set(D(0x50047313), ['errlog', (api) => { if (self.errlogs.length < 256) self.errlogs.push([api.R[0] >>> 0, h8(disasm(api.R[11] >>> 0)), self.current_task(api)]); return 'step'; }]);
     t.set(D(0x5001258B), ['xcpu_wait', (api) => api.park(`core 3: inter-CPU handshake with CPU ${api.R[0]} from ${h8(disasm(api.R[11]))}`)]);
     const post = (name, fmt) => (api) => {
       self.posts.push({ path: name, ...fmt(api), caller: h8(disasm(api.R[11] >>> 0)), task: self.current_task(api), insns: api.insns(), lab_ns: self.lab.lab_time() });
@@ -237,27 +257,46 @@ export class Cpu3 {
   }
   // H-CPU3TASKS: DISP_FRAME started as USTART5 starts it (cpu2.mjs start_task's rule, on core 3)
   start_disp_frame() {
-    const [word, site, entry, name, initSite] = DISP_FRAME_START, lab = this.lab, k3 = new NativeKernel(lab, CORE);
-    const b = lab.sim.read(word, 2), id = b[0] | b[1] << 8, s = lab.sim.read(runtime(site), 6);
-    if (s[0] !== 0xFC || s[1] !== 0xAC || (s[2] | s[3] << 8 | s[4] << 16 | s[5] << 24) >>> 0 !== word >>> 0) {
-      throw new FirmwareError(`H-CPU3TASKS: ${name}'s start site ${h8(site)} does not load the id word ${h8(word)}`);
-    }
-    if (id >> 12 !== CORE || k3.entry(id) !== entry || k3.state(id) !== 0x10) {
-      throw new FirmwareError(`H-CPU3TASKS: ${name}'s task 0x${id.toString(16)} on CPU 3: entry ${h8(k3.entry(id) ?? 0)}, state 0x${k3.state(id).toString(16)}: not ${h8(entry)}, dormant`);
-    }
-    const c = lab.sim.read(runtime(initSite), 7);
-    if (c[0] !== 0xDD) throw new FirmwareError(`H-CPU3TASKS: ${name}'s init site ${h8(initSite)} is not a call d32`);
-    const init = disasm((runtime(initSite) + (c[1] | c[2] << 8 | c[3] << 16 | c[4] << 24)) >>> 0);
-    lab.call(init, null, null, [c[5], c[6]], 200000);
-    this.note('init', `H-CPU3TASKS: ${name}'s init ${h8(init)} (the call at ${h8(initSite)}) on CPU 0`);
-    const r = lab.call(OLY_TA_ST, { d0: id }, null, null, 200000);
-    if ((r.d0 | 0) !== 0) throw new FirmwareError(`H-CPU3TASKS: OlyTaSt(0x${id.toString(16)}) = ${r.d0 | 0}`);
-    this.s.settle(`H-CPU3TASKS ${name}`);
-    if ((k3.state(id) & 0xF) !== 4) throw new FirmwareError(`H-CPU3TASKS: ${name} (0x${id.toString(16)}) is ${k3.state(id)} after its start, not waiting`);
-    this.tasks_started.push([`0x${id.toString(16)}`, name]);
-    this.note('start', `H-CPU3TASKS: ${name} 0x${id.toString(16)} through OlyTaSt from CPU 0`);
+    const id = this.start_task(DISP_FRAME_START, 'H-CPU3TASKS');
     this.df_tid = id;
     return id;
+  }
+  // one row [id word, start site, entry, name, init site or null]: the module init the stage calls before the start
+  // natively on CPU 0, then OlyTaSt(id) from the lab task (cpu_conn kind 9 to CPU 3's CPUCONN, whose proxy starts it);
+  // the task then waits on core 3. tag: the stand-in that makes the start
+  start_task([word, site, entry, name, initSite = null], tag) {
+    const lab = this.lab, k3 = new NativeKernel(lab, CORE);
+    const b = lab.sim.read(word, 2), id = b[0] | b[1] << 8, s = lab.sim.read(runtime(site), 6);
+    if (s[0] !== 0xFC || s[1] !== 0xAC || (s[2] | s[3] << 8 | s[4] << 16 | s[5] << 24) >>> 0 !== word >>> 0) {
+      throw new FirmwareError(`${tag}: ${name}'s start site ${h8(site)} does not load the id word ${h8(word)}`);
+    }
+    if (id >> 12 !== CORE || k3.entry(id) !== entry || k3.state(id) !== 0x10) {
+      throw new FirmwareError(`${tag}: ${name}'s task 0x${id.toString(16)} on CPU 3: entry ${h8(k3.entry(id) ?? 0)}, state 0x${k3.state(id).toString(16)}: not ${h8(entry)}, dormant`);
+    }
+    if (initSite !== null) {
+      const c = lab.sim.read(runtime(initSite), 7);
+      if (c[0] !== 0xDD) throw new FirmwareError(`${tag}: ${name}'s init site ${h8(initSite)} is not a call d32`);
+      const init = disasm((runtime(initSite) + (c[1] | c[2] << 8 | c[3] << 16 | c[4] << 24)) >>> 0);
+      lab.call(init, null, null, [c[5], c[6]], 200000);
+      this.note('init', `${tag}: ${name}'s init ${h8(init)} (the call at ${h8(initSite)}) on CPU 0`);
+    }
+    const r = lab.call(OLY_TA_ST, { d0: id }, null, null, 200000);
+    if ((r.d0 | 0) !== 0) throw new FirmwareError(`${tag}: OlyTaSt(0x${id.toString(16)}) = ${r.d0 | 0}`);
+    this.s.settle(`${tag} ${name}`);
+    if ((k3.state(id) & 0xF) !== 4) throw new FirmwareError(`${tag}: ${name} (0x${id.toString(16)}) is ${k3.state(id)} after its start, not waiting`);
+    this.tasks_started.push([`0x${id.toString(16)}`, name]);
+    this.note('start', `${tag}: ${name} 0x${id.toString(16)} through OlyTaSt from CPU 0`);
+    return id;
+  }
+  // H-CPU3MDET: MDET's tasks (MDET_STARTS), at MDET's first request (mdet.mjs, after H-MDETINIT's inits)
+  start_mdet() { return MDET_STARTS.map((row) => [row[3], this.start_task(row, 'H-CPU3MDET')]); }
+  // more stops for core 3 after its boot (another module's seam): [run-time pc, name, handler(api)]
+  add_stops(rows) {
+    for (const [pc, name, fn] of rows) {
+      if (this.table.has(pc)) throw new FirmwareError(`cpu3: a second stop at ${h8(disasm(pc))} (${name}; ${this.table.get(pc)[0]})`);
+      this.table.set(pc, [name, fn]);
+    }
+    this.cores.addStops(rows.map(([pc]) => pc), CORE);
   }
   // the idle step: at CPU 0's idle point core 3 runs while it is awake; 'again' when it ran
   idle_step() {
@@ -279,6 +318,6 @@ export class Cpu3 {
     const st = this.cores.state(CORE), e = this.lab.sim.m.devices.intc.secOf(CORE);
     return { ...st, pc: h8(disasm(st.pc)), boot: this.boot_result, started: this.started, posts: this.posts.length, idle_runs: this.idle_runs,
       presented: e.log.presented, accepted: e.log.accepted, polled: this.polled, tasks: this.tasks_started, flushes: this.flushes.length,
-      df_turns: this.df_turns.length, display_msgs: this.display_msgs.length };
+      df_turns: this.df_turns.length, display_msgs: this.display_msgs.length, errlogs: this.errlogs.length };
   }
 }

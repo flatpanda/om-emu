@@ -196,6 +196,10 @@ export async function subjectSession() {
       await offer(1);
       await pl.input({ type: 'token', token: 'SET:1682=4' });
       await pl.input({ type: 'token', token: 'WAIT:200' });
+      // with MDET and DISP_FRAME on core 3 (the default since 2026-12-02) the change of kind made at the WAIT's tick is
+      // drawn at DISP_FRAME's next turn, after the swap of the frame it drew last (a display frame later, X): one more
+      // short WAIT
+      await pl.input({ type: 'token', token: 'WAIT:50' });
       [f] = await pl.frame();
       s = await pl.status();
       ok(absent(edgeCover(png(f), still, GREY)) && s.camapp?.subject?.frames === 0, `setting 4 (BIRD): no frame on the rider (${fmt(edgeCover(png(f), still, GREY))}), ${JSON.stringify(s.camapp?.subject ?? null)}`);
@@ -217,7 +221,9 @@ export async function subjectSession() {
         const t = s.camapp?.subject?.t ?? null;
         if (!s.camapp?.subject?.frames || t === null) continue;
         const cand = [t, t - 1 / 15, t - 2 / 15].map((u) => [u, panelBox(3, u)]).filter(([, b]) => b && b[0] >= 50 && b[2] <= 850);
-        if (cand.length < 2) continue;
+        // a sample whose newest candidate (the offer's own time) lies outside the 4:3 area cannot be judged: with DISP_FRAME
+        // on core 3 (the default since 2026-12-02) the frame drawn is most often that offer's
+        if (cand.length < 2 || cand[0][0] !== t) continue;
         const covers = cand.map(([u, b]) => [u, b, edgeCover(png(f), b, GREY)]), hit = covers.find(([, , c]) => drawn(c));
         ok(hit, `moving ${seen.length}: the frame lies on the rider at scene time ${t} or one or two offers before: ${covers.map(([u, b, c]) => `${u.toFixed(3)} box ${JSON.stringify(b.map(Math.round))} edges ${fmt(c)}`).join('; ')}`);
         if (hit) seen.push(`${Math.round(hit[1][0])}..${Math.round(hit[1][2])}`);

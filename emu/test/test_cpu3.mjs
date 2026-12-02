@@ -1,21 +1,32 @@
-// CPU 3 natively (--cpu3 native, src/lab/cpu3.mjs, src/core/cores.mjs; docs/hle-gaps/4.6.md 4.6.13), E143:
+// CPU 3 natively (--cpu3 auto, the default on E143 since 2026-12-02, or native; src/lab/cpu3.mjs, src/core/cores.mjs;
+// docs/hle-gaps/4.6.md 4.6.13, 4.6.15), E143:
 //   cores3Units  (no firmware) a machine with the cores option's more: [3]: each core reads its own core number at
 //                0x8050 and stores into its own local RAM at 0x50000000; core 0's quantum gives core 2 and core 3 a turn
 //                each; a doorbell and a level on bank 3 raise core 3's request and neither core 2's nor core 0's; a
 //                snapshot and restore keep core 3's state, and after the restore a doorbell on bank 3 again raises core
 //                3's request alone (the controller's per-bank records survive the machine's snapshot walker); the
 //                option refuses core 0 and a core given twice
-//   cpu3Session  a default session has no third core (the machine's other cores [2], S-DISPFRAME and S-CPU3 in use);
-//                with --cpu3 native the third core runs CPU 3 from its entry 0x5000928d through its kernel
+//   cpu3Session  a session with --cpu3 stand-in has no third core (the machine's other cores [2], S-DISPFRAME and
+//                S-CPU3 in use), nor one with --cpu2 stand-in (auto follows CPU 2); in a default session the third
+//                core runs CPU 3 from its entry 0x5000928d through its kernel
 //                (K-BOOTSYNC3, K-STARTBITS) to its idle loop's halt 0x50038b09, BOOT_CPU3's boot jobs skipped
 //                (H-CPU3JOBS) and USTART_L3 returning at its entry (H-CPU3LOADER), its 18 static tasks created;
 //                DISP_FRAME starts on it through OlyTaSt from CPU 0 (H-CPU3TASKS) and waits on its flag; the shooting
 //                screen with the live scene, S1 down (the AF frame and indicator) and S1 up give the frames of the
-//                default session's S-DISPFRAME, the frame mode's and the AF upload's posts reaching DISP_FRAME through
+//                stand-in session's S-DISPFRAME, the frame mode's and the AF upload's posts reaching DISP_FRAME through
 //                core 3's IRQ 324 (no S-CPU3 drain, no S-DISPFRAME turn), its DISPLAY cmd 6 served by S-DISPQ3, and
 //                its first device accesses the log mark's us clock read and the VSC registers its swap wait reads;
 //                the control cpu3-no-dispq3 leaves DISP_FRAME waiting for DISPLAY's reply and the AF frame undrawn;
-//                --cpu3 native without native CPU 2 is refused
+//                --cpu3 native without native CPU 2 is refused. MDET on core 3 (H-CPU3MDET), in the default session
+//                after those frames: subject detection at MOTOR_SPORTS starts MDET's six tasks on core 3 through
+//                OlyTaSt (each waiting there), its requests go to core 3 natively (no S-MDETDL turn, no S-CPU3
+//                serve), every offer runs the engine once and its IRQ 285 reaches core 3's handler and callback; the
+//                rider is reported by MDET from the run after its stabilisation's hits, LAF's frame table holds its
+//                box as S-DML placed it, the rider is LAF's candidate in the AF area; TAKE's message 81 served starts
+//                LAF's PDT and TRC sides (LAF's state 1, the unit opened by CPU 3's deferred calls on core 3) and,
+//                at OFF, ends them (state 0, the unit closed), with no error log from MDET's code on either core
+//                (core 3's logger recorded by its stop) and the session running; the
+//                stand-ins list H-CPU3MDET and neither S-MDETDL nor S-CPU3
 //   node emu/test/test_cpu3.mjs [--units]
 import { fileURLToPath } from 'node:url';
 
@@ -115,25 +126,36 @@ export async function cpu3Session() {
   };
   let ref = null;
   {
-    const pl = new Player(args, env);
+    const pl = new Player({ ...args, cpu3: 'stand-in' }, env);
     try {
       pl.open_session();
       const s = pl.session, used = pl.stand_ins_in_use();
-      ok(s.lab.sim.m.cores.others.join() === '2' && s.cpu3 === null && !('cpu3' in pl.opts()) && used.includes('S-DISPFRAME') && used.includes('S-CPU3')
-        && !used.includes('H-CPU3TASKS'), `default: no third core (${s.lab.sim.m.cores.others}), S-DISPFRAME and S-CPU3 in use`);
+      ok(s.lab.sim.m.cores.others.join() === '2' && s.cpu3 === null && pl.opts().cpu3 === 'stand-in' && used.includes('S-DISPFRAME') && used.includes('S-CPU3')
+        && !used.includes('H-CPU3TASKS'), `stand-in: no third core (${s.lab.sim.m.cores.others}), S-DISPFRAME and S-CPU3 in use`);
       ref = shoot(pl);
-      ok(new Set(ref.frames).size === 3, `default: S1 down and up change the frame (${ref.frames})`);
-    } catch (e) { bad.push(`default: ${e.message.slice(0, 600)}`); }
+      ok(new Set(ref.frames).size === 3, `stand-in: S1 down and up change the frame (${ref.frames})`);
+    } catch (e) { bad.push(`stand-in: ${e.message.slice(0, 600)}`); }
     pl.close_session();
   }
   {
-    const pl = new Player({ ...args, cpu3: 'native' }, env);
+    // auto follows CPU 2: with --cpu2 stand-in there is no third core and no error
+    const pl = new Player({ ...args, cpu2: 'stand-in' }, env);
+    try {
+      pl.open_session();
+      const s = pl.session;
+      ok(s.lab.sim.m.cores === null && s.cpu3 === null && !('cpu3' in pl.opts()) && pl.stand_ins_in_use().includes('S-CPU3'),
+        `auto with --cpu2 stand-in: no third core (cores ${s.lab.sim.m.cores}), S-CPU3 in use`);
+    } catch (e) { bad.push(`auto with --cpu2 stand-in: ${e.message.slice(0, 600)}`); }
+    pl.close_session();
+  }
+  {
+    const pl = new Player(args, env);
     try {
       pl.open_session();
       const s = pl.session, c3 = s.cpu3, lab = s.lab, st = c3.status(), used = pl.stand_ins_in_use();
       const boot = s.steps.flatMap((x) => x.cpu3 ?? []).map(([k, d]) => `${k} ${d}`);
-      ok(pl.opts().cpu3 === 'native' && CPU3_STAND_INS.every((x) => used.includes(x)) && !used.includes('S-DISPFRAME') && !used.includes('S-CPU3'),
-        `native: the option and the stand-ins (${used.filter((x) => /CPU3|DFCOL|DISPQ3|DISPFRAME|CFLUSH3|BOOTSYNC3/.test(x))})`);
+      ok(!('cpu3' in pl.opts()) && CPU3_STAND_INS.every((x) => used.includes(x)) && !used.includes('S-DISPFRAME') && !used.includes('S-CPU3'),
+        `native by default: the option and the stand-ins (${used.filter((x) => /CPU3|DFCOL|DISPQ3|DISPFRAME|CFLUSH3|BOOTSYNC3/.test(x))})`);
       ok(st.boot.kind === 'halt' && st.boot.pc === '0x50038b09' && !st.parked && st.interleave && s.lab.sim.m.cores.others.join() === '2,3',
         `native: core 3 boots to the idle loop's halt 0x50038b09 (${JSON.stringify(st.boot)}, parked ${st.parked})`);
       ok(JSON.stringify(boot) === JSON.stringify(BOOT_LOG), `native: the boot's record ${JSON.stringify(boot)}`);
@@ -148,6 +170,7 @@ export async function cpu3Session() {
       ok(dev && [...devs].every((x) => DF_DEVICES.has(x)) && c3.flushes.every(([from, t]) => from === '0x5100d2a7' && t === '0x300d') && c3.run_locks.get('0x300d') > 0,
         `native: DISP_FRAME's first device accesses the us clock and the VSC's reads (${[...devs]}; ${dev?.n} in all), K-CFLUSH3 from its draw (${JSON.stringify(c3.flushes)})`);
       ok(after.presented === after.accepted && after.wakes > 0 && !after.parked && after.pc === '0x50038b09', `native: core 3 takes its interrupts and halts between them (${JSON.stringify({ presented: after.presented, accepted: after.accepted, wakes: after.wakes, pc: after.pc })})`);
+      mdetOnCore3(pl, ok, NativeKernel);
     } catch (e) { bad.push(`native: ${e.message.slice(0, 800)}`); }
     pl.close_session();
   }
@@ -168,6 +191,60 @@ export async function cpu3Session() {
     ok(err !== null && /--cpu3 native: needs CPU 2 native/.test(err), `--cpu3 native with --cpu2 stand-in is refused (${err?.slice(0, 200)})`);
   }
   return { checks, bad };
+}
+
+// MDET on core 3 (H-CPU3MDET, docs/hle-gaps/4.6.md 4.6.15) in an open default session: the rider at MOTOR_SPORTS, then
+// TAKE's message 81 served at the rider's tracking (LAF's start) and again at OFF (LAF's end), as test_mdet.mjs serves
+// it on the S-MDETDL path
+const MDET_TASKS = [[0x3004, 'MDET_DL_REQ'], [0x3005, 'MDET_DL_LDL'], [0x3006, 'MDET_CALC_MAIN_CPU3'], [0x3007, 'MDET_E_SEND_CPU3'],
+  [0x300A, 'MDET_PDT_CPU3'], [0x300B, 'MDET_TRC_CPU3']];
+// LAF's state (1 after its start, 0 after its end) and the PDT / TRC unit's reset words (the unit's and each engine's,
+// 1 while closed; test_mdet.mjs)
+const LAF_STATE = 0xA33458C4, PDT_RESETS = [0x000, 0x004, 0x2000, 0x3000];
+function mdetOnCore3(pl, ok, NativeKernel) {
+  const s = pl.session, lab = s.lab, c3 = s.cpu3, m = s.camapp.mdet, pdt = lab.sim.m.devices.pdt, dml = lab.sim.m.devices.dml;
+  const idle = (ms) => s.idle_slice(lab.lab_time() + ms * 1e6);
+  const e0 = lab.kernel.errors.length, l0 = c3.errlogs.length;
+  s.scene_input({ preset: 'moving', layer: { index: 1, speed: 0 } });
+  s.step('SET:1682=1');
+  for (let n = 0; n < 30 && !(m.installed && m.subjects().length); n++) idle(70);
+  const k3 = new NativeKernel(lab, 3), st = s.camapp.status().mdet;
+  const states = MDET_TASKS.map(([id]) => k3.state(id) & 0xF);
+  ok(m.native && JSON.stringify(m.mdet_tids) === JSON.stringify(MDET_TASKS.map(([id, name]) => [name, id])) && states.every((x) => x === 4),
+    `MDET: its six tasks started on core 3 through OlyTaSt and waiting there: ${JSON.stringify(m.mdet_tids)}, states ${states}`);
+  ok(st.serves === 0 && Object.keys(st.turns).length === 0 && st.offers > 6 && st.dml_runs >= st.offers - 1 && st.dml_runs <= st.offers &&
+    st.irqs >= st.dml_runs - 1 && st.callbacks === st.irqs && JSON.stringify(m.loads) === '[0]',
+    `MDET: requests to core 3 natively (no S-MDETDL turn or serve), an engine run per offer, IRQ 285 to core 3's handler and callback, learning item 0 answered: ${JSON.stringify(st)}`);
+  const got = m.subjects(), box = m.boxes[0];
+  const want = box ? [(box[0] + box[2]) >> 1, (box[1] + box[3]) >> 1, (box[2] - box[0]) & ~1, (box[3] - box[1]) & ~1, 223, 1] : null;
+  ok(got.length === 1 && got[0].sbj_kind === 6 && JSON.stringify(got[0].body) === JSON.stringify(want) && st.laf.candidates[0] === 1 && st.laf.tracking === 1,
+    `MDET: the rider reported (sbj_kind 6, the body ${JSON.stringify(want)}), LAF's candidate in the AF area: ${JSON.stringify(got)} ${JSON.stringify(st.laf)}`);
+  idle(70);
+  const sub = s.camapp.status().subject;
+  ok(sub?.source === 'mdet' && sub.frames === 1 && JSON.stringify(sub.boxes) === JSON.stringify([m.boxes[0]]) && sub.writes > 0 && sub.t !== null,
+    `MDET: its frame table holds the rider's box, written by its writer on core 3: ${JSON.stringify(sub ?? null)}`);
+  const resets = () => PDT_RESETS.map((o) => pdt.read(o, 4, true));
+  let stop = null;
+  try { m.take_serve(); } catch (e) { stop = e.message; }
+  const lafPosts = c3.posts.filter((p) => p.path === 'sys_callrequest' && p.target === 3 && p.task === '0x3006').map((p) => p.fn);
+  ok(stop === null && JSON.stringify(m.take_msgs) === '[[1024,16]]' && lab.sim.u32(LAF_STATE) === 1 && resets().every((v) => v === 0) &&
+    lafPosts.includes('0x50841edd') && lafPosts.includes('0x508486c6'),
+    `TAKE's message 81: LAF's start on core 3, PDT's and TRC's dispatches posted on core 3 (${lafPosts}), the unit opened (${resets()}), state ${lab.sim.u32(LAF_STATE)} ${stop?.slice(0, 300) ?? ''}`);
+  s.step('SET:1682=0');
+  idle(200);
+  stop = null;
+  try { m.take_serve(); } catch (e) { stop = e.message; }
+  const runs = dml.runs;
+  idle(300);
+  ok(stop === null && JSON.stringify(m.take_msgs.at(-1)) === '[0,0]' && lab.sim.u32(LAF_STATE) === 0 && resets().every((v) => v === 1) &&
+    m.kind === null && dml.runs === runs && m.requests.at(-1)?.[0] === 'end' && s.camapp.status().subject.frames === 0 && pl.phase === 'running',
+    `OFF: mdet_dl_end, then message 81 again: LAF's end on core 3, the unit closed (${resets()}), state ${lab.sim.u32(LAF_STATE)}, no more runs (${runs} -> ${dml.runs}), the session ${pl.phase} ${stop?.slice(0, 300) ?? ''}`);
+  // the error logs MDET's code makes (0x507f0000..0x5085ffff: its drivers, MDET_DL, LAF, PDT and TRC; the session's
+  // other logs, the same on the S-MDETDL path, X, are CPU 0's)
+  const mdetCode = (w) => { const a = parseInt(/disasm 0x([0-9a-f]+)/.exec(w)?.[1] ?? '0', 16); return a >= 0x507F0000 && a < 0x50860000; };
+  const used = pl.stand_ins_in_use(), errs = [...lab.kernel.errors.slice(e0).filter(([, , , w]) => mdetCode(w)), ...c3.errlogs.slice(l0)];
+  ok(!errs.length && ['H-CPU3MDET', 'S-TAKEMDET', 'S-DML', 'S-LEARNDATA', 'H-MDETINIT'].every((x) => used.includes(x)) && !used.includes('S-MDETDL') && !used.includes('S-CPU3'),
+    `MDET on core 3: no error log (${JSON.stringify(errs)}), H-CPU3MDET listed, neither S-MDETDL nor S-CPU3 (${used.filter((x) => /MDET|CPU3|DML|LEARN/.test(x))})`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

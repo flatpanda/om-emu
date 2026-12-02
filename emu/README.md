@@ -502,6 +502,11 @@ node emu/bin/play.mjs --cpu3 native              # CPU 3 on a third core beside 
                                                  # native): its kernel and idle loop, DISP_FRAME on it in place of
                                                  # S-DISPFRAME and S-CPU3; subject detection (MDET) refused
                                                  # (docs/hle-gaps/4.6.md 4.6.13)
+node emu/bin/play.mjs --cpu3 native              # CPU 3 on a third core beside CPU 2 (default on E143 via
+                                                 # --cpu3 auto when CPU 2 is native; --cpu3 stand-in restores
+                                                 # S-CPU3, S-DISPFRAME and S-MDETDL): its kernel and idle loop,
+                                                 # DISP_FRAME and MDET's tasks on it (docs/hle-gaps/4.6.md 4.6.13,
+                                                 # 4.6.15)
 OM_EMU_LENS=stand-in sh emu/play.sh              # S-LENS in place of the native lens (S-LENSMCU, the default on
                                                  # E143, E146 and E147)
 OM_EMU_SCPU=native sh emu/play.sh                # E143's and E146's sub-CPU as its own firmware on the STM32L4 machine

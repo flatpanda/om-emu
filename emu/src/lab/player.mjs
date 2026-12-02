@@ -432,6 +432,8 @@ export class Player {
       ...((a.cpu2 ?? 'auto') !== 'auto' ? { cpu2: a.cpu2 } : {}),   // CPU 2 natively (cpu2.mjs); absent when auto (native on E143)
       ...((a.irq ?? 'any') !== 'any' ? { irq: a.irq } : {}),   // tb: the TB-layout look model (play.mjs PlaySession); absent by default (any)
       ...((a.cpu3 ?? 'stand-in') !== 'stand-in' ? { cpu3: a.cpu3 } : {}),   // CPU 3 natively (cpu3.mjs); absent by default
+      ...((a.irq ?? 'tb') !== 'tb' ? { irq: a.irq } : {}),   // interrupt acceptance at any boundary (play.mjs PlaySession); absent by default
+      ...((a.cpu3 ?? 'auto') !== 'auto' ? { cpu3: a.cpu3 } : {}),   // CPU 3 natively (cpu3.mjs); absent when auto (native on E143 with CPU 2)
       ...((a.creative_dial ?? null) !== null ? { creative_dial: a.creative_dial } : {}),   // the creative dial's start position
       ...((a.held ?? []).length ? { held: a.held } : {}),   // keys held down at power-on (play.mjs PlaySession: opts.held)
       ...(this.off_positions !== null ? { carried: this.off_positions } : {}),   // a power-on after the lever's off (power)
@@ -579,7 +581,7 @@ export class Player {
     if (this.session?.camapp?.dispsync_released) used.push('S-DISPSYNC');                   // a body whose GUI synced its display updates
     if (this.session?.camapp?.subject?.used) used.push('S-SUBJECT');                         // subject detection's frames drawn (subject.mjs)
     const mdet = this.session?.camapp?.mdet;                                                 // CPU 3's MDET_DL natively with the DML's model (mdet.mjs)
-    if (mdet?.used) used.push('S-TAKEMDET', 'S-MDETDL', 'S-DML', 'A-DML-1', ...(mdet.loads.length ? ['S-LEARNDATA'] : []), ...(mdet.installed ? ['H-FCSAF', 'H-MDETINIT', 'S-PDT'] : []),
+    if (mdet?.used) used.push('S-TAKEMDET', ...(mdet.native ? ['H-CPU3MDET'] : ['S-MDETDL']), 'S-DML', 'A-DML-1', ...(mdet.loads.length ? ['S-LEARNDATA'] : []), ...(mdet.installed ? ['H-FCSAF', 'H-MDETINIT', 'S-PDT'] : []),
       ...(mdet.installed && Object.values(mdet.pdt.e).some((x) => x.runs) ? ['A-PDT-1'] : []));
     const ems1 = this.session?.lab?.sim?.m?.devices?.ems1;                                  // the EMS1 engine (ems1.mjs)
     if (ems1?.touched) used.push('S-EMS1', ...(ems1.runs ? ['A-EMS1-1'] : []));

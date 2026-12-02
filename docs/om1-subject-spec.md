@@ -604,6 +604,10 @@ subject; 5.4 adds the scene's boxes as its records (5.2.1). Code: `emu/src/lab/m
 firmware's side with its evidence in `emu/src/fw/models.mjs` `mdet` and the board's `dml`; test
 `emu/test/test_mdet.mjs`.
 
+Since 2026-12-02 the default on E143 runs these tasks on CPU 3's own core instead (`--cpu3 auto`,
+`docs/hle-gaps/4.6.md` 4.6.15): the requests, flags, queue, engine IRQs and LAF's events below are then core 3's,
+natively, and S-MDETDL is the `--cpu3 stand-in` path, which `test_mdet.mjs` pins.
+
 **The request path (D).** Each of TAKE's calls goes through the poster `0x5080ad65`: it copies the request into MDET's
 slot `0xa3375b98` (its kind byte the slot's busy mark) and posts `0x5080b987` with the slot to CPU 3 (sys_callrequest at
 `0x5080aed5`, ring [3][0]); a busy slot arms a 50 ms software timer that posts later (`0x5080ade0..0x5080adfa`,

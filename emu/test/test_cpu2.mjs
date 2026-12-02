@@ -150,7 +150,8 @@ export async function cpu2Session() {
   const { NativeKernel } = await import('../src/lab/kernel.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
-  const sha = (words) => createHash('sha256').update(new Uint8Array(words.buffer, words.byteOffset, words.byteLength)).digest('hex').slice(0, 16);
+  // the frame's words (s.frame() gives a plain array of RGB words) hashed; a check of the hash compares the frames
+  const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);
   // the shooting screen, 1 s, then OK opens the Super Control Panel, whose GUI posts to CPU 2 every ~210 ms (X)
   const scp = (s) => {
     const lab = s.lab;
@@ -215,7 +216,7 @@ export async function cpu2Session() {
       const replies = c2.posts.filter((p) => p.path === 'sys_callrequest' && p.target === 0 && p.fn === '0x50aaaf97' && p.task === '0x200e').length;
       ok(got.gui === '0x0403' && got.native === got.posts && got.posts > 0 && replies === got.posts && got.waiting === 0,
         `native: AUD_LEVEL_MONITOR on core 2 answers every post (${JSON.stringify(got)}, replies ${replies})`);
-      ok(ref !== null && got.frame === ref.frame && got.reply === ref.reply,
+      ok(ref !== null && got.frame === ref.frame && got.frame !== sha([]) && got.reply === ref.reply,
         `native: the panel's frame and reply bytes as S-CPU2's (${got.frame} ${got.reply} vs ${ref?.frame} ${ref?.reply})`);
       const after = c2.status();
       ok(after.turns > st.turns && after.wakes > 0 && !after.parked && after.accepted === after.presented,

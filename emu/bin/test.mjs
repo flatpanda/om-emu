@@ -462,12 +462,12 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   ch.bad.forEach((x) => console.log('  ', x));
   bad += ch.bad.length;
 }
-// CPU 3 natively (--cpu3 native, off by default): its boot to the idle loop beside CPU 2, DISP_FRAME on it drawing the
-// AF frame as S-DISPFRAME drew it (docs/hle-gaps/4.6.md 4.6.13)
+// CPU 3 natively (--cpu3 auto, the default on E143): its boot to the idle loop beside CPU 2, DISP_FRAME on it drawing the
+// AF frame as S-DISPFRAME drew it, MDET's tasks on it (docs/hle-gaps/4.6.md 4.6.13, 4.6.15)
 {
   const { cpu3Session } = await import('../test/test_cpu3.mjs');
   const c3 = await cpu3Session();
-  console.log(`CPU 3 natively (--cpu3 native) in play, DISP_FRAME on it: ${c3.checks - c3.bad.length}/${c3.checks}`);
+  console.log(`CPU 3 natively (--cpu3 auto) in play, DISP_FRAME and MDET on it: ${c3.checks - c3.bad.length}/${c3.checks}`);
   c3.bad.forEach((x) => console.log('  ', x));
   bad += c3.bad.length;
 }

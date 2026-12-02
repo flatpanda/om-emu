@@ -2,6 +2,10 @@
 // (docs/om1-subject-spec.md 5.3 to 5.7, step C's parts; src/fw/models.mjs mdet has the firmware's side with its
 // evidence, src/dev/dml.mjs the engine's model).
 //
+// With CPU 3 native (--cpu3 auto on E143, the default since 2026-12-02; cpu3.mjs) MDET's tasks run on core 3 instead
+// (install_native, H-CPU3MDET; docs/hle-gaps/4.6.md 4.6.15): what follows about the lab CPU, S-MDETDL and S-CPU3 is the
+// --cpu3 stand-in path; S-TAKEMDET, S-DML, S-LEARNDATA, H-FCSAF and H-MDETINIT serve both.
+//
 // On the camera, TAKE (CPU 0) starts subject detection with mdet_dl_start(kind), changes the kind with
 // mdet_dl_change_mode and take_mov offers each live-view YC frame with mdet_dl_offer_yc_data; each call posts a
 // request to CPU 3 (sys_callrequest, ring [3][0]), whose MDET_DL_REQ task takes it: START and CHANGE_MODE wake
@@ -177,6 +181,8 @@ export class MdetDl {
     this.counts = {};          // observed entries of LAF's frame steps (mdet.laf.observe): name -> runs
     this.laf_waits = 0;        // S-CPU3: CPU 0 waits for LAF's answer preceded by a drain
     this.take_msgs = [];       // TAKE's messages 81 served (take_serve): [tracking-source bits, take_mov's LAF mode]
+    this.native = false;       // --cpu3 native: MDET's tasks on core 3 (install_native)
+    this.mdet_tids = [];       // H-CPU3MDET: [name, task id]
   }
   get used() { return this.requests.length > 0; }
   lab() { return this.s.lab; }
@@ -184,6 +190,7 @@ export class MdetDl {
   log(kind, what) { this.camapp.log.push([kind, what]); }
   // The hooks, at MDET's first request (a session that never turns subject detection on runs as before)
   install() {
+    if (this.s.cpu3) { this.install_native(); return; }                            // --cpu3 native: on core 3
     const lab = this.lab(), f = this.f;
     this.ids = new Set(f.flags.map((w) => this.u16(w)));
     for (const id of this.ids) if ((id & 0x3000) !== 0x3000) throw new MdetError(`S-MDETDL: flag id ${h8(id)} is not a CPU 3 object`);
@@ -248,6 +255,60 @@ export class MdetDl {
     this.mdet_init();                                                                // H-MDETINIT
     this.take_init();                                                                // S-TAKEMDET
     this.log('mdet', `installed: CPU 3 flags ${[...this.ids].map(h8).join(', ')}, queue ${[...this.queues.keys()].map(h8).join(', ')}, the YC buffer ${h8(this.yc)}`);
+  }
+  // --cpu3 native (cpu3.mjs, docs/hle-gaps/4.6.md 4.6.15): MDET's tasks on core 3. H-FCSAF, H-MDETINIT and TAKE's
+  // callback as above on CPU 0, then MDET's six tasks started through the boot stage's OlyTaSt sites (H-CPU3MDET), each
+  // to its first wait on core 3. From then on S-TAKEMDET's requests post to ring [3][0] as on the camera and core 3's
+  // IRQ 324 takes them: MDET's function, its tasks, their flags and queue, the engine's deferred start (IRQ 53 on bank
+  // 3), the engine's IRQ 285 (attached on core 3 by MDET's lazy init, so bank 3 presents it) and LAF's events all run
+  // natively on core 3, with lab time moving between them. S-MDETDL, S-CPU3's MDET service, the lab-kept flags and
+  // queue and the nested turns are not used. Core 3's stops: S-LEARNDATA's answer, the YC buffer manager's answers for
+  // S-TAKEMDET's id, and the counting observers of the engine's IRQ handler and callback, MDET's table writer and LAF's
+  // steps; the lock, which the CPU 0 offer makes, stays CPU 0's hook
+  install_native() {
+    const lab = this.lab(), f = this.f, c3 = this.s.cpu3;
+    this.native = true;
+    this.ids = new Set(f.flags.map((w) => this.u16(w)));
+    for (const id of this.ids) if ((id & 0x3000) !== 0x3000) throw new MdetError(`H-CPU3MDET: flag id ${h8(id)} is not a CPU 3 object`);
+    this.dml = lab.sim.m.devices.dml;
+    if (!this.dml) throw new MdetError('H-CPU3MDET: the machine has no DML engine (src/fw/board.mjs dml)');
+    this.pdt = lab.sim.m.devices.pdt;
+    if (!this.pdt) throw new MdetError('H-CPU3MDET: the machine has no PDT / TRC unit (src/fw/board.mjs pdt)');
+    lab.hook(f.post.busy, (h, r) => { throw new MdetError(`S-TAKEMDET: MDET's request slot is busy at a post from ${where(r.mdr)}: its retry timer is not modelled`); }, 'S-TAKEMDET busy');
+    this.yc = this.heap_block(YC_BYTES, YC_ALIGN);
+    this.learn_rec = this.heap_block(8, 4);
+    lab.sim.write(this.learn_rec, pack('<II', f.learning.dest, f.learning.size));
+    const yc = (answer) => (h, r) => ((r.d0 & 0xFFFF) === YC_ID ? h.finish(r, { d0: answer() }) : lab.passthrough(r));
+    lab.hook(f.yc.lock, yc(() => 0), 'S-TAKEMDET lock');
+    const count = (fn) => () => { fn(); return 'step'; };
+    const yc3 = (answer) => (api) => ((api.R[0] & 0xFFFF) === YC_ID ? c3.finish(api, answer()) : 'step');
+    c3.add_stops([
+      [runtime(f.dml.irq_handler), 'obs-dml-irq', count(() => { this.irqs += 1; })],
+      [runtime(f.dml.callback), 'obs-dml-callback', count(() => { this.callbacks += 1; })],
+      [runtime(f.table_writer), 'obs-mdet-table', count(() => { this.table_writes += 1; })],
+      ...Object.entries(f.laf.observe).map(([name, at]) => [runtime(at), `obs-mdet-${name}`, count(() => { this.counts[name] = (this.counts[name] ?? 0) + 1; })]),
+      [runtime(f.learning.read), 'S-LEARNDATA', (api) => this.learning_read3(api)],
+      [runtime(f.yc.address), 'S-TAKEMDET address', yc3(() => this.yc)],
+      [runtime(f.yc.release), 'S-TAKEMDET release', yc3(() => 0)]]);
+    this.installed = true;
+    this.fcs_init();                                                                 // H-FCSAF
+    this.mdet_init();                                                                // H-MDETINIT
+    this.take_init();                                                                // S-TAKEMDET
+    this.mdet_tids = c3.start_mdet();                                                // H-CPU3MDET
+    this.log('mdet', `installed on core 3: ${this.mdet_tids.map(([n, id]) => `${n} ${h8(id)}`).join(', ')}, the YC buffer ${h8(this.yc)}`);
+  }
+  // S-LEARNDATA on core 3 (as learning_read): the reader's record {address, size} in a0, nothing copied
+  learning_read3(api) {
+    const R = api.R, L = this.f.learning;
+    if ((R[0] & 0xFFFF) !== L.group) return 'step';
+    const item = R[1] & 0xFFFF;
+    if ((R[4] >>> 0) !== L.dest || item >= Object.keys(KINDS).length) {
+      return api.park(`S-LEARNDATA: read of group ${h8(L.group)} item ${item} to ${h8(R[4])} on core 3 from ${h8(disasm(R[11] >>> 0))}: not learning_data_load's`);
+    }
+    this.loads.push(item);
+    this.log('learndata', `item ${item} (${KINDS[item + 1]}): ${L.size} bytes to ${h8(L.dest)} answered on core 3, not copied`);
+    R[4] = this.learn_rec | 0;
+    return this.s.cpu3.finish(api);
   }
   // H-FCSAF: the AF library's init steps that give LAF's FCS call its record (src/fw/models.mjs mdet.fcs), natively
   // and in the init's order; any error log they make stops the session
@@ -470,11 +531,13 @@ export class MdetDl {
     if (step !== this.step) { this.step = step; this.offer(); }
   }
   request(name, kind) {
-    // --cpu3 native (cpu3.mjs): MDET's tasks are S-MDETDL's on the lab CPU, not started on core 3, which would take
-    // MDET's posts to ring [3][0] natively (docs/hle-gaps/4.6.md 4.6.13)
-    if (this.s.cpu3) throw new MdetError(`S-TAKEMDET: mdet_dl_${name}(${kind}) with --cpu3 native: MDET's tasks do not run on core 3 (S-MDETDL is the lab CPU's)`);
     if (!this.installed) this.install();
     const lab = this.lab();
+    // --cpu3 native: while the engine runs, MDET_DL_REQ on core 3 waits in the offer for its IRQ, and the request
+    // (start, change_mode and end wait for MDET's answer on a CPU 0 flag) would wait inside a lab call, where lab time
+    // does not move: the lab clock first runs to the run's completion, as the S-MDETDL path's engine wait runs it (the
+    // camera's TAKE waits with time moving; core 3 then takes IRQ 285 and the request at CPU 0's idle point)
+    if (this.native && this.dml.busy()) lab.advance(this.dml.due - lab.lab_time(), `S-DML run ${this.dml.runs} before ${name}`);
     if (lab.sim.read(this.f.post.slot, 1)[0]) throw new MdetError(`S-TAKEMDET: MDET's request slot is busy before ${name}`);
     this.requests.push([name, kind]);
     const e0 = lab.kernel.errors.length;
@@ -499,8 +562,10 @@ export class MdetDl {
     this.requests.push(['offer', this.offers]);
     const records = this.records(), e0 = lab.kernel.errors.length;
     this.dml.source = () => records;                                               // S-DML's output, this run
+    // with --cpu3 native the engine starts on core 3 after the call returns: the records stay the source until the next
+    // offer's
     let rc;
-    try { rc = lab.call(this.f.api.offer, { a0: lab.alloc(rec, 4) }, null, null, LIMIT).d0 & 0xFFFF; } finally { this.dml.source = null; }
+    try { rc = lab.call(this.f.api.offer, { a0: lab.alloc(rec, 4) }, null, null, LIMIT).d0 & 0xFFFF; } finally { if (!this.native) this.dml.source = null; }
     this.errlog_check(e0, 'offer_yc_data');
     this.s.settle('S-TAKEMDET offer');
     if (rc !== 0) throw new MdetError(`S-TAKEMDET: mdet_dl_offer_yc_data(frame ${this.offers}) returned ${rc}`);

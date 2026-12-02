@@ -4,7 +4,8 @@
 //                    down, the register image kept per start, the output area zeroed, the completion after RUN_NS of
 //                    lab time with status bit 14 and IRQ 285, the write-1-to-clear status, the lab's records written
 //                    packed per class, the refusals
-//   mdetSession      a headless Player on E143 with S-SCENE's live view: no request and no engine run while subject
+//   mdetSession      a headless Player on E143 with --cpu3 stand-in (S-MDETDL's path; MDET's tasks on core 3, the
+//                    default since 2026-12-02, are test_cpu3.mjs cpu3Session's) with S-SCENE's live view: no request and no engine run while subject
 //                    detection is OFF; with no subject in the scene, at each kind 1..5 the chain mdet_dl_start /
 //                    change_mode -> learning_data_load -> offer_yc_data -> dml_start -> IRQ 285 -> dml_start_callback
 //                    runs natively (offers, runs, IRQs and callbacks counted alike, the kind's learning item answered),
@@ -158,7 +159,7 @@ export async function mdetSession() {
   const { MODEL_INFO } = await import('../src/fw/model.mjs');
   const results = new Map();
   let seq = 0;
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true },
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, cpu3: 'stand-in' },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, onResult: (n, r) => results.set(n, r) });
   const f = MODEL_INFO.mdet;
   try {

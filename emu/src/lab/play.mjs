@@ -1314,13 +1314,14 @@ export class PlaySession extends N.NavSession {
     if (cpu2 === 'native' && !ON_LAB_MODEL) throw new ValueError(`--cpu2 native: ${MODEL}'s CPU 2 addresses are not read (E143 only, src/lab/cpu2.mjs)`);
     const strictCacheOn = !!env.strict?.cacheOpts || env.strict === 'cache';
     const cpu2Native = cpu2 === 'native' || (cpu2 === 'auto' && ON_LAB_MODEL && !strictCacheOn);
-    // CPU 3 natively (--cpu3 stand-in|native, E143 only, off by default; src/lab/cpu3.mjs, docs/hle-gaps/4.6.md
-    // 4.6.13): a third core beside CPU 2's, which it needs native
-    const cpu3 = opts.cpu3 ?? 'stand-in';
-    if (!['stand-in', 'native'].includes(cpu3)) throw new ValueError(`cpu3 ${show(cpu3)}: stand-in or native`);
+    // CPU 3 natively (--cpu3 auto|stand-in|native, E143 only; src/lab/cpu3.mjs, docs/hle-gaps/4.6.md 4.6.13, 4.6.15):
+    // a third core beside CPU 2's, which it needs native; auto (the default since 2026-12-02) is native where CPU 2 is
+    // native on E143 and stand-in otherwise
+    const cpu3 = opts.cpu3 ?? 'auto';
+    if (!['auto', 'stand-in', 'native'].includes(cpu3)) throw new ValueError(`cpu3 ${show(cpu3)}: auto, stand-in or native`);
     if (cpu3 === 'native' && !ON_LAB_MODEL) throw new ValueError(`--cpu3 native: ${MODEL}'s CPU 3 addresses are not read (E143 only, src/lab/cpu3.mjs)`);
     if (cpu3 === 'native' && !cpu2Native) throw new ValueError('--cpu3 native: needs CPU 2 native (--cpu2 auto or native, not under --strict cache)');
-    const cpu3Native = cpu3 === 'native';
+    const cpu3Native = cpu3 === 'native' || (cpu3 === 'auto' && ON_LAB_MODEL && cpu2Native);
     if (cpu2Native) {
       env = { ...env, machine: { ...(env.machine ?? {}), cores: { second: 2, ...(cpu3Native ? { more: [3] } : {}), quantum: CPU2_QUANTUM } } };
     }

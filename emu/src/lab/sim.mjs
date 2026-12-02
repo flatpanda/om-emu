@@ -46,10 +46,13 @@ export class Simulator {
   // machine? (the machine options passed to createMachine: mutant, a negative control's number, oneInsn, the
   // one-instruction mode, coverage, an execution-coverage collector, hdmi, the HDMI port's devices, and acceptAny,
   // interrupt acceptance at any instruction boundary; absent, none) };
+  // one-instruction mode, coverage, an execution-coverage collector, hdmi, the HDMI port's devices, and time, machine-owned
+  // time, src/dev/sched.mjs; absent, none) };
   // insnLimit: None keeps 1,000,000, 0 disables. keepStderr: every stderr line is kept (stderrLines()).
   constructor(env, insnLimit = null, keepStderr = false) {
     this.env = env;
     const { mutant = 0, oneInsn = false, coverage = null, hdmi = false, audio = false, cores = null, acceptAny = false } = env.machine ?? {};
+    const { mutant = 0, oneInsn = false, coverage = null, hdmi = false, audio = false, cores = null, time = null } = env.machine ?? {};
     // S-STALERAM (loadedRanges): the unloaded ranges and those not shown loaded filled, an instruction there refused
     // with its range named; unloaded: that option (src/debug/call.mjs checks a call's target against it), or null
     this.loads = loadedRanges(env);
@@ -70,6 +73,7 @@ export class Simulator {
       fetchAudit: this.secReady?.guard ?? null, strict, cpuFaults: env.cpuFaults ?? 'strict' });   // --cpu-faults (src/core/cpufaults.mjs)
     this.m = createMachine({ rom: env.rom, insnLimit: insnLimit === null ? 1000000 : insnLimit, ...(env.clock ? { clock: env.clock } : {}), mutant, oneInsn, keepStderr, coverage, hdmi, audio, cores, unloaded, acceptAny,
       fetchAudit: this.secReady?.guard ?? null, strict });
+      fetchAudit: this.secReady?.guard ?? null, strict, time });
     this.breakpoints = new Set();
     this._bpRef = null;
     this._bpDebug = null;

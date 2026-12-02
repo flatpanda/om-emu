@@ -135,8 +135,11 @@ export class Cores {
   // is handed to core 0's next run() call, through a budget pause too, so core 0 looks after its next instruction as
   // after an instruction of its own that raised it, and as the one-instruction mode does; a continue's start (not
   // resumed) has just looked (machine.mjs _run), so a kick from before it is spent.
-  run0(budget, resumed) {
+  // kick: a request raised between two slices of the same continue (the machine's time option), handed to core 0's
+  // next run() call as a turn's is
+  run0(budget, resumed, kick = false) {
     if (!resumed) this.kick0 = false;
+    if (kick) this.kick0 = true;
     for (;;) {
       if (!this.interleave) { const k = this.kick0; this.kick0 = false; return run(budget, resumed, k); }
       // a quantum that ended on a visit, breakpoint or fault return (below) takes its turn here, before core 0's next

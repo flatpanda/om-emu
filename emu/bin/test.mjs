@@ -518,6 +518,15 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   [...su.bad, ...ss.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += su.bad.length + ss.bad.length + (r.status === 0 ? 0 : 1);
 }
+// machine-owned time (src/dev/sched.mjs, --time machine): E143 to the shooting screen with it and without (the units
+// are test-pure's)
+{
+  const { mtimeSession } = await import('../test/test_mtime.mjs');
+  const r = mtimeSession();
+  console.log(`machine-owned time, E143 to the shooting screen: ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // the strict mode (src/lab/strict.mjs, src/core/mem.mjs setStrict, src/fw/strict-allow.mjs): the units, then the stock
 // sessions and the patched routines, each model in a bin/session.mjs child of the test's own
 {

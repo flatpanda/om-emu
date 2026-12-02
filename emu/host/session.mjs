@@ -27,6 +27,9 @@
 //   has it: E143, E146, E147), cpu2 'auto'|'stand-in'|'native', camapp '1'|'2'|'3', playNative 'auto'|'on'|'off'
 //   (play's --cpu2, --camapp and --play-native), irq 'tb'|'any' (interrupt acceptance: tb, the default, the TB-layout
 //   look model at the idle point; any, at every instruction boundary PSW allows, the machine's acceptAny), lang CODE (play's --lang; default 'en', validated against the model's supported
+//   (play's --cpu2, --camapp and --play-native), time 'lab' (the default) | 'machine' (machine-owned time: CPU 0's
+//   instructions move the lab clock at insnNs ns each, 2 by default, and the timer units run on the device event
+//   scheduler; src/dev/sched.mjs, A-INSNTIME; the summary's time), lang CODE (play's --lang; default 'en', validated against the model's supported
 //   languages and kept across restart), osdErrors 'fail' (a step with an OSD engine refusal fails; the default on OSD_FAIL_BODIES) |
 //   'report' (the default on the other bodies), out DIR (session-N.json logs; relative paths of the tokens resolve
 //   against it), settle MS (the lab time after a press, a dial or a switch; default 600), tokens [TEXT...]
@@ -378,6 +381,7 @@ export async function openSession(o = {}) {
   const { StrictLog, strictOn, strictCache, strictLine } = await import('../src/lab/strict.mjs');
   const { cpuFaultMode, cpuFaultsDoc, resetCpuFaultHits } = await import('../src/core/cpufaults.mjs');
   const { Player } = await import('../src/lab/player.mjs');
+  const { INSN_NS_DEFAULT } = await import('../src/dev/sched.mjs');
   const { codePc, notationOf } = await import('../src/debug/live.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { BY_ID } = await import('../src/lab/play.mjs');
@@ -461,6 +465,10 @@ export async function openSession(o = {}) {
   const irqArg = o.irq ?? 'tb';
   if (!['tb', 'any'].includes(irqArg)) throw new TokenError(`--irq ${irqArg}: tb or any`);
   const cpu2Arg = validateCpu2(o.cpu2), camappArg = validateCamapp(o.camapp), playNativeArg = validatePlayNative(o.playNative);
+  const timeArg = o.time ?? 'lab', insnNs = o.insnNs ?? null;
+  if (!['lab', 'machine'].includes(timeArg)) throw new TokenError(`--time ${timeArg}: lab or machine`);
+  if (insnNs !== null && (timeArg !== 'machine' || !Number.isInteger(insnNs) || insnNs < 1)) throw new TokenError(`--insn-ns ${insnNs}: a positive integer of ns, with --time machine`);
+  const timeOpt = timeArg === 'machine' ? { nsPerInsn: insnNs ?? INSN_NS_DEFAULT } : null;
   if (!['fail', 'report'].includes(osdPolicy)) throw new TokenError(`--osd-errors ${osdPolicy}: fail or report`);
   if (!['auto', 'off', 'on'].includes(a15Arg)) throw new TokenError(`--a15 ${a15Arg}: auto, off or on`);
   if (!['auto', 'off', 'on'].includes(rotateArg)) throw new TokenError(`--rotate ${rotateArg}: auto, off or on`);
@@ -538,6 +546,9 @@ export async function openSession(o = {}) {
   let frame = null, sessionNo = 0, cpu2Said = false;
   const baseEnv = { rom, resBlock, nand: E.loadNand(), createHash: E.createHash, ...E.scpuEnv(),
     ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: E.loadImage() } : {}), loaded: o.loaded ?? 'auto', cpuFaults: cpuFaultsArg, ...(secReady ? { secReady } : {}), ...(strictLog ? { strict: strictLog } : { strict: 'off' }),
+  if (timeOpt) say(`time: machine (${timeOpt.nsPerInsn} ns per instruction of CPU 0, A-INSNTIME; the timer units on the device event scheduler; src/dev/sched.mjs)`);
+  const baseEnv = { rom, resBlock, nand: E.loadNand(), createHash: E.createHash, ...E.scpuEnv(), ...(timeOpt ? { machine: { time: timeOpt } } : {}),
+    ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: E.loadImage() } : {}), loaded: o.loaded ?? 'auto', ...(secReady ? { secReady } : {}), ...(strictLog ? { strict: strictLog } : { strict: 'off' }),
     deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),
     wallClock: () => Number(process.hrtime.bigint()) / 1e9, debugHost: { holdStop: (r) => holdStop(r), settingNames: () => settingNames(MODEL) },
     onFrame: (w, h, raw, meta) => { frame = { w, h, raw: raw.slice(), sha16: meta.sha16, device: meta.device }; }, onAudio: () => {} };
@@ -914,6 +925,8 @@ export async function openSession(o = {}) {
       card: cardRows, card_file: cardFile, nvram: nv.file, errors: [...errors], steps: records.length, failed, ...(strictLog ? { strict: strictLog.doc() } : {}),
       ...(cpuFaultsArg === 'lenient' ? { cpu_faults: cpuFaultsDoc() } : {}),
       traces: armedLog.length ? { armed: armedLog, now: describe(), counts: Object.fromEntries(hitTotals), hits_dropped: hitsDropped, stops: stopCount } : null, ended_at_stop: ended };
+      traces: armedLog.length ? { armed: armedLog, now: describe(), counts: Object.fromEntries(hitTotals), hits_dropped: hitsDropped, stops: stopCount } : null, ended_at_stop: ended,
+      ...(timeOpt ? { time: pl?.session?.lab?.sim?.m?.timeState() ?? null } : {}) };
   };
   return {
     model: MODEL,

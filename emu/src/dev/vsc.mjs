@@ -495,6 +495,9 @@ export class Vsc {
       case CMD_CLEAR: this.dset(D.ERR_TOTAL, 0); this.dset(D.NOTE_TOTAL, 0); break;
       case CMD_RUN_TO_EVENT: {
         const limit = this.dget(D.ARG1) * 4294967296 + this.dget(D.ARG0);
+        // H-RUNTOPAST (the machine's time option): the instructions since the lab read the time may have taken the
+        // clock past the limit; the command then moves nothing and reports no source
+        if (limit < this.clock.t && this.m.machineTime) { this.dset(D.EVENT_SOURCES, 0); break; }
         if (limit < this.clock.t) {
           this.recordError(E.DOORBELL, c, off, data, size, limit % 4294967296, this.clock.t % 4294967296);
           this.dset(D.LAST_RESULT, E.DOORBELL);

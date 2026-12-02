@@ -8,10 +8,18 @@ import { hex8 } from '../util/hex.mjs';
 
 export const CLOCK_NONE = Infinity;
 
-// The lab clock: one ns time line shared by the VSC model and the timer block, moved only by lab doorbell commands.
+// The lab clock: one ns time line shared by the VSC model and the timer block, moved by lab doorbell commands and,
+// with the machine's time option, by the CPU's instructions (src/dev/sched.mjs MachineTime).
 export class Clock {
   constructor() { this.t = 0; this.src = []; }
   add(s) { this.src.push(s); }
+  // the first event any source has (CLOCK_NONE: none)
+  next() {
+    let at = CLOCK_NONE;
+    for (const s of this.src) { const n = s.next(); if (n < at) at = n; }
+    return at;
+  }
+  publish() { for (const s of this.src) if (s.publish) s.publish(); }
   advance(target, firstOnly) {
     let fired = 0;
     for (;;) {
@@ -27,7 +35,7 @@ export class Clock {
       if (firstOnly) break;
     }
     if (!firstOnly || !fired) this.t = target;
-    for (const s of this.src) if (s.publish) s.publish();
+    this.publish();
     return fired;
   }
 }
@@ -51,9 +59,11 @@ const CH = { CTL: 0x00, RELOAD: 0x04, RUNNING: 0x08, T0: 0x0C, PERIOD: 0x14, NEX
 
 // mutant values of check_irq's negative controls, from the machine's mutant option
 const MUT_PERIOD_RELOAD = 28, MUT_STATUS_IGNORED = 29, MUT_USLAB_NO_TIME = 30;
+// sched: the device event scheduler (src/dev/sched.mjs, the machine's time option): the channels' expiries are its
+// events (key: the channel) in place of the timer's own source on the lab clock; null, the default: the pull source
 export class Timer {
-  constructor(machine, clock, intc) {
-    this.m = machine; this.clock = clock; this.intc = intc;
+  constructor(machine, clock, intc, sched = null) {
+    this.m = machine; this.clock = clock; this.intc = intc; this.sched = sched;
     this.ch = [];
     for (let n = 0; n < CHANNELS; n++) {
       this.ch.push({ ctl: 0, reload: 0, ctlWritten: false, running: false, t0: 0, period: 0, next: 0, expiries: 0, overruns: 0 });
@@ -74,7 +84,8 @@ export class Timer {
     // the block's 0..0xfff, and TIMER_BASE + offset gives its address back, as error()'s message prints it
     addRegion({ base: TIMER_DEBUG_BASE, size: TIMER_DEBUG_SIZE, kind: K_ROMD, off, name: 'om1.lab-timer-debug',
       dev: { romdWrite: (a, v, w) => this.error('write (lab debug window)', a - TIMER_BASE, w, v, false) } });
-    clock.add({ next: () => this.clockNext(), fire: (at) => this.clockFire(at), publish: () => this.publish() });
+    if (sched === null) clock.add({ next: () => this.clockNext(), fire: (at) => this.clockFire(at), publish: () => this.publish() });
+    else sched.publishers.push(this);
     this.publish();
   }
   dget(o) { return this.d32[o >> 2]; }
@@ -114,16 +125,22 @@ export class Timer {
     return at;
   }
   clockFire(at) {
-    for (let n = 1; n <= LAST; n++) {
-      const c = this.ch[n];
-      if (c.running && c.next === at) {
-        const bit = (1 << (n - 1)) >>> 0;
-        if (this.status & bit) c.overruns = (c.overruns + 1) >>> 0;
-        this.status = (this.status | bit) >>> 0;
-        c.expiries = (c.expiries + 1) >>> 0;
-        c.next += c.period;
-      }
-    }
+    for (let n = 1; n <= LAST; n++) if (this.ch[n].running && this.ch[n].next === at) this.expire(n);
+    this.updateLines();
+  }
+  expire(n) {
+    const c = this.ch[n], bit = (1 << (n - 1)) >>> 0;
+    if (this.status & bit) c.overruns = (c.overruns + 1) >>> 0;
+    this.status = (this.status | bit) >>> 0;
+    c.expiries = (c.expiries + 1) >>> 0;
+    c.next += c.period;
+  }
+  // the scheduler's event of channel n (sched mode): the expiry, as clockFire's, and the channel's next one
+  onEvent(n, at) {
+    const c = this.ch[n];
+    if (!c.running || c.next !== at) throw new Error(`timer: channel ${n}'s event at ${at} ns, the channel ${c.running ? `due at ${c.next}` : 'stopped'} (model bug)`);
+    this.expire(n);
+    this.sched.at(c.next, this, n);
     this.updateLines();
   }
   start(n) {
@@ -135,6 +152,7 @@ export class Timer {
       c.period = counts * 1000;                                    // A-TMR-2
       if (!c.period) { c.running = false; return; }
       c.next = c.t0 + c.period;
+      if (this.sched !== null) this.sched.at(c.next, this, n);
     }
   }
   // The us clock (channel 33 on E143): a down-counter from its reload, one count per lab microsecond since its load
@@ -177,7 +195,7 @@ export class Timer {
       if (value & ~0xC0) return this.error('write (ctl value)', off, size, value, dbg);
       c.ctl = value; c.ctlWritten = true;
       if ((value & 0x80) && !was) this.start(n);
-      else if (!(value & 0x80)) c.running = false;
+      else if (!(value & 0x80)) { c.running = false; if (this.sched !== null) this.sched.cancel(this, n); }
       this.publish();
       return;
     }

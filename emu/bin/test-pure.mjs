@@ -36,7 +36,7 @@
 // trace filters and live-route units (test_live.mjs liveUnits: a machine on a blank image), the call op's argument
 // checks and the exec trace's registers (test_call.mjs callUnits) and the session tool's call token's mid-function
 // forms (callTokenUnits), the machine's second core
-// on a blank image (test_cpu2.mjs coresUnits), its trace rules and edge
+// on a blank image (test_cpu2.mjs coresUnits), machine-owned time (test_mtime.mjs), its trace rules and edge
 // cases (test_debug.mjs traceRuleUnits: halfword device accesses, code on the lab stub, the bus window, code-fetch
 // faults, a watch hit in an interrupt entry) and the publication
 // audit's rules on a throwaway repository (test_pubaudit.mjs), and the SCPU's Cortex-M4 core: its decoder, executor and
@@ -119,6 +119,7 @@ import { sioUnits } from '../test/test_sio.mjs';
 import { liveUnits } from '../test/test_live.mjs';
 import { callUnits, callTokenUnits } from '../test/test_call.mjs';
 import { coresUnits } from '../test/test_cpu2.mjs';
+import { mtimeUnits } from '../test/test_mtime.mjs';
 import { traceRuleUnits } from '../test/test_debug.mjs';
 import { pubauditTests } from '../test/test_pubaudit.mjs';
 import { m4Units, m4Vectors } from '../test/test_m4.mjs';
@@ -256,6 +257,7 @@ report('debug API: argument checks, halt, trace filters, live route', await live
 report('debug API: the call op\'s argument checks, the exec trace\'s registers (src/debug/call.mjs)', callUnits());
 report('the session tool\'s call token: entry=, stop=, frame= and call:@FILE (host/session.mjs)', callTokenUnits());
 report('the machine\'s second core: core numbers, local RAM, interleave, bank 2\'s request (src/core/cores.mjs)', await coresUnits());
+report('machine-owned time: the device event scheduler, the timer units on it, instructions moving the lab clock (src/dev/sched.mjs)', await mtimeUnits());
 report('debug API: trace rules and edge cases (halfword device accesses, stub code, bus window, fetch faults, interrupt entry)', traceRuleUnits());
 report('publication audit (throwaway repository, made-up firmware)', await pubauditTests());
 report('Cortex-M4 core: decoder, executor, exceptions (hand-written)', m4Units());

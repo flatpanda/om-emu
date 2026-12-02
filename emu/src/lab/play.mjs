@@ -1118,8 +1118,11 @@ export class PlayLab extends N.NavLab {
     if (isUnmapped(CTRL_OR)) { this.brackets = null; return; }   // no CTRL3 OR placed (src/lab/menu.mjs B2 observers): no brackets
     this.brackets = new Map();
     const prev = this.hooks.get(runtime(CTRL_OR));
+    // with machine-owned time (src/dev/sched.mjs) a bracket's instructions take lab time: the guard then asks for no
+    // frame boundary of the channel inside it (the channel's frame count), the narrowed A15 statement's condition
+    const machineTime = this.sim.m.machineTime;
     const rec = (hle, r) => {
-      const ch = r.d0 & 0xFF, en = r.d1 & 0xFF, t = this.lab_time(), ra = disasm(r.mdr);
+      const ch = r.d0 & 0xFF, en = r.d1 & 0xFF, t = this.lab_time(), ra = disasm(r.mdr), f = machineTime ? this.vsc.channel(ch).frames : 0;
       if (!this.brackets.has(ch)) this.brackets.set(ch, this.constructor._bracket_state());
       const b = this.brackets.get(ch);
       b.calls += 1;
@@ -1127,9 +1130,10 @@ export class PlayLab extends N.NavLab {
       if (b.last.length > 16) b.last.shift();
       if (en === 0) {
         if (b.open !== null && b.bad === null) b.bad = `(ch ${ch}, 0) from ${h8(ra)} inside the open bracket from ${b.open[1]}`;
-        b.open = [t, h8(ra)];
+        b.open = machineTime ? [t, h8(ra), f] : [t, h8(ra)];
       } else if (b.open !== null) {
-        if (t !== b.open[0] && b.bad === null) b.bad = `bracket ${b.open[1]}..${h8(ra)} spans ${t - b.open[0]} ns of lab time`;
+        if (machineTime) { if (f !== b.open[2] && b.bad === null) b.bad = `bracket ${b.open[1]}..${h8(ra)} spans ${f - b.open[2]} frame boundaries of channel ${ch}`; }
+        else if (t !== b.open[0] && b.bad === null) b.bad = `bracket ${b.open[1]}..${h8(ra)} spans ${t - b.open[0]} ns of lab time`;
         b.closed_last = [b.open[1], h8(ra)];
         b.open = null;
         b.pairs += 1;

@@ -741,6 +741,11 @@ baseline update with a recorded reason.
 **Phase 4: time and the HLE boundary (L, months).**
 - A machine-owned time model (F06, F26): instructions advance time at a documented or measured rate, devices schedule
   their own events, and lab time no longer moves only through VSC doorbells.
+  Groundwork done (2026-12-01), opt-in: `createMachine`'s `time` option and `bin/session.mjs --time machine`
+  (A-INSNTIME at 2 ns per instruction of CPU 0, not measured; A-TIMESLICE; H-RUNTOPAST), the device event scheduler
+  `src/dev/sched.mjs` with both timer units on it, E143 to the shooting screen with it (`test/test_mtime.mjs`;
+  `docs/om1-intc-timer-spec.md` section 6). Next: the player and `--replay` (the logs do not record the mode), the
+  VSC, DML, PDT, EMS1, imgpro, imgpipe, audio and A/D sources onto the scheduler, then the default and its baselines.
 - Native delivery (F27): interrupts reach the firmware through its own vector only; the HLE delivery path and the
   OlyTaSS and vsync stand-ins go.
 - DISPLAY as a kernel task (C04), then the other stand-ins one by one, each removal moving work from the harness to the

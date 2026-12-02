@@ -35,8 +35,10 @@ const NS = 1e9;
 export class Timer2 {
   // cfg: the board's timer2 {base, ctl, stride, channels, status, ie, irq, clock: {select, slow: [hz, word], fast: [hz,
   // word]}}; readClock(addr): the clock block's word as the CPU would read it (the machine's stub, without a side effect)
-  constructor(machine, clock, intc, cfg, readClock) {
-    this.m = machine; this.clock = clock; this.intc = intc; this.cfg = cfg; this.readClock = readClock;
+  // sched: the device event scheduler (src/dev/sched.mjs, the machine's time option), whose events (key: the channel)
+  // replace the unit's own source on the lab clock; null, the default: the pull source
+  constructor(machine, clock, intc, cfg, readClock, sched = null) {
+    this.m = machine; this.clock = clock; this.intc = intc; this.cfg = cfg; this.readClock = readClock; this.sched = sched;
     this.ch = Array.from({ length: cfg.channels }, () => ({ ctl: 0, reload: null, running: false, period: 0, next: 0, expiries: 0 }));
     this.status = 0; this.ie = 0; this.mask = (1 << cfg.channels) - 1;
     this.errors = [];
@@ -46,7 +48,7 @@ export class Timer2 {
     addRegion({ base: base + cfg.status, size: 4, kind: K_MMIO, name: 'om1.timer2-status', dev });
     addRegion({ base: base + cfg.ie, size: 4, kind: K_MMIO, name: 'om1.timer2-ie', dev });
     intc.drive(cfg.irq);
-    clock.add({ next: () => this.clockNext(), fire: (at) => this.clockFire(at) });
+    if (sched === null) clock.add({ next: () => this.clockNext(), fire: (at) => this.clockFire(at) });
   }
   unknown(kind, off, size, value, dbg) {
     if (!dbg) {
@@ -75,6 +77,14 @@ export class Timer2 {
     });
     this.updateLine();
   }
+  // the scheduler's event of channel n (sched mode): the expiry, as clockFire's, and the channel's next one
+  onEvent(n, at) {
+    const c = this.ch[n];
+    if (!c.running || c.next !== at) throw new Error(`timer2: channel ${n}'s event at ${at} ns, the channel ${c.running ? `due at ${c.next}` : 'stopped'} (model bug)`);
+    this.status |= 1 << n; c.expiries++; c.next += c.period;
+    this.sched.at(c.next, this, n);
+    this.updateLine();
+  }
   // the channel's period in lab ns: reload counts of clock 19 (A-TMR2-1)
   start(n, off, dbg) {
     const c = this.ch[n];
@@ -83,6 +93,7 @@ export class Timer2 {
     if (hz === null) return this.unknown('write (ctl 1: the clock block is not readable)', off, 4, 1, dbg);
     c.period = Math.round(c.reload * NS / hz);
     c.running = true; c.next = this.clock.t + c.period;
+    if (this.sched !== null) this.sched.at(c.next, this, n);
   }
   read(off, size, dbg) {
     if (size !== 4 || (off & 3)) return this.unknown('read', off, size, 0, dbg);
@@ -109,7 +120,7 @@ export class Timer2 {
     if (r === 0) {
       if (value > 1) return this.unknown('write (ctl value)', off, size, value, dbg);
       if (value && !c.running) this.start(n, off, dbg);
-      else if (!value) c.running = false;
+      else if (!value) { c.running = false; if (this.sched !== null) this.sched.cancel(this, n); }
       c.ctl = value;
     } else if (r === 4) {
       if (value > 0x3ff) return this.unknown('write (reload above 1023)', off, size, value, dbg);

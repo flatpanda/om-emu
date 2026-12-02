@@ -11,6 +11,7 @@ import { run, resetInterp, configureInterp, setBreakpoints, setWatch, windowRema
 import { Intc, setIrqTrace } from './dev/intc.mjs';
 import { snapshotDevices, restoreDevices, devicesBytes } from './debug/snapshot.mjs';
 import { Clock, Timer } from './dev/timer.mjs';
+import { Scheduler, MachineTime } from './dev/sched.mjs';
 import { Vsc } from './dev/vsc.mjs';
 import { Bus } from './dev/bus.mjs';
 import { Engine } from './dev/engine.mjs';
@@ -99,9 +100,13 @@ export function onMachine(fn) {
 // src/core/interp.mjs configureInterp and the ISA spec 11.6: the looks of the TB-layout model and its refusals give way
 // to a look at the next boundary; the labs' kernels open the gate anywhere, src/lab/kernel.mjs; false, the default:
 // the TB-layout look model, nothing changes).
+// setStrict's; null, the default: off, nothing changes), time (machine-owned time, src/dev/sched.mjs: {nsPerInsn,
+// quantum}: CPU 0's instructions move the lab clock, the device event scheduler is devices.sched and the timer units'
+// expiries are its events; null, the default: the lab clock moves only by the lab's doorbells, nothing changes).
 export const WATCH_LOG_MAX = 200000;
 export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'strict' } = {}) {
 export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, acceptAny = false } = {}) {
+export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, time = null } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();
@@ -122,6 +127,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const m = {
     gen: myGen, clock, stats, mutant: mutant | 0, oneInsn: !!oneInsn, cpuFaults: cpuFaultMode(cpuFaults),
     gen: myGen, clock, stats, mutant: mutant | 0, oneInsn: !!oneInsn, acceptAny: !!acceptAny,
+    gen: myGen, clock, stats, mutant: mutant | 0, oneInsn: !!oneInsn, machineTime: time !== null,
     stderr(line) { stderrLines.push(line); if (!keepStderr && stderrLines.length > 2000) { stderrLines.splice(0, 1000); stderrBase += 1000; } },
     stderrCount() { return stderrBase + stderrLines.length; },
     // The device and trap lines from global index k on (test aid: the lines between two device-vector snapshots).
@@ -186,7 +192,9 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const dpc = boardKnows('dpc') ? new DpcTriggers(m, intc, BOARD.dpc) : null;
   const engine = new Engine(m, bus, intc);
   const vsc = new Vsc(m, lclock, intc, bus, rom);
-  const timer = new Timer(m, lclock, intc);
+  // the device event scheduler (the time option), in the timer's place among the lab clock's sources
+  const sched = time !== null ? new Scheduler(lclock) : null;
+  const timer = new Timer(m, lclock, intc, sched);
   // after the timer, so that the lab clock's sources keep their order (the RUN_TO_EVENT result's bits)
   const audioPort = audio ? new AudioPort(m, lclock, intc, bus, BOARD.audio) : null;
   // the DML engine, on a board that gives it (src/dev/dml.mjs; passive until the firmware writes it), last of the lab
@@ -206,7 +214,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // the E118 family's second timer unit, on a board that gives it (src/dev/timer2.mjs; passive until the firmware starts
   // a channel), before the A/D converter among the lab clock's sources; it reads clock 19's divider words from the stub as the CPU would
   const stubWord = (a) => { try { return stub.read(a, 4, true); } catch (e) { if (e === BUS) return null; throw e; } };
-  const timer2 = boardKnows('timer2') ? new Timer2(m, lclock, intc, BOARD.timer2, stubWord) : null;
+  const timer2 = boardKnows('timer2') ? new Timer2(m, lclock, intc, BOARD.timer2, stubWord, sched) : null;
   // the A/D converter, on a board that gives it (src/dev/adc.mjs; passive until the firmware starts a conversion),
   // after the second timer unit: the last of the lab clock's sources
   const adc = boardKnows('adc') ? new Adc(m, lclock, intc, BOARD.adc) : null;
@@ -217,6 +225,9 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // H-IRQSTUB (acceptAny, ISA spec 11.6): the pcs of the lab's own stub code ([lo, hi) ranges the lab gives with
   // setStubCode), where an admitted interrupt waits as for undefined flags (irq_wait) until the stub has left; null: none
   let stubCode = null;
+  // machine-owned time (the time option): CPU 0's instruction counter, core 0's saved one during the second core's turn
+  const mtime = time === null ? null : new MachineTime(lclock, time, () => (cores !== null && cores.cur !== 0 ? cores.ctx[0].S.insns : S.insns));
+  mem.ctx.io = mtime === null ? null : () => mtime.sync();
   S.intc = {
     level: () => intc.irqLevel(R[PC]), accepted: (level, pc, insns) => intc.irqAccepted(level, pc, insns),
     held: () => {
@@ -272,6 +283,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // TB-layout refusal (TbUndecidable) is thrown at an instruction boundary instead: the continue ends with lastStop
   // kind 'undecidable' and the machine stays runnable; the error still reaches the caller.
   let failed = null;
+  let timeKick = false;                         // the time option: a request raised at a slice's end, for the next
   const runnable = (what) => { if (failed !== null) throw new HostStopped(what, failed); };
   const budgetOk = (b) => b === Infinity || (Number.isInteger(b) && b >= 1);
   const notPaused = (what) => { if (chain !== null) throw new Error(`${what}: a continue is paused (resume or abort it first)`); };
@@ -284,7 +296,11 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     cores,
     devices: { intc, timer, engine, vsc, bus, stub, scpu, clock: lclock, ...(hdmiPort ? { hdmi: hdmiPort } : {}), ...(audioPort ? { audio: audioPort } : {}), ...(linkPins ? { linkpins: linkPins } : {}), ...(gioKeys ? { gio_keys: gioKeys } : {}),
       ...(lensSsc ? { lens: lensSsc } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
-      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}) },
+      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}),
+      ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}) },
+    // the time option's state: {nsPerInsn, quantum, retired (CPU 0's instructions the machine counted), ns (the lab
+    // time they took), slices, t (the lab time), events (the scheduler's events fired)}; null without it
+    timeState() { live(); return mtime === null ? null : { ...mtime.state(), events: sched.fired }; },
     getRegs() { live(); return getRegs(); },
     // 'p' / 'P' (registers 0..15 as cpu.mjs getRegs / setRegs, and the lab registers 16..19: HI, unit C,
     // unit D, unit V); null for a register the stub does not have.
@@ -362,6 +378,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     _run(budget, visit) {
       const t0 = clock();
       let result = 'stop';
+      if (mtime !== null) mtime.begin();
       lastWatch = null; mem.clearWatchHit();
       inCont = true;
       try {
@@ -370,9 +387,28 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
           // a stopping watchpoint hit (a debugger watch, mem.mjs): the continue ends after the accessing instruction,
           // without the main-loop visit, which the next continue makes (cont visits first), as after a breakpoint
           if (mem.WHIT !== null) { result = 'watch'; lastStop = { kind: 'watch', code: 0 }; break; }
-          const resumed = !visit;                 // resume(): the paused continue goes on, no visit between
+          let resumed = !visit;                   // resume(): the paused continue goes on, no visit between
           visit = false;
-          const r = cores === null ? run(budget, resumed) : cores.run0(budget, resumed);
+          let r;
+          if (mtime === null) r = cores === null ? run(budget, resumed) : cores.run0(budget, resumed);
+          else {
+            // machine time: slices that end where the next event falls due (MachineTime.budget), the time committed
+            // after each; a request an event raised is handed to the next slice as a kick (run()'s, Cores.run0's),
+            // through a budget pause too
+            if (!resumed) timeKick = false;
+            for (;;) {
+              const i0 = S.insns, b = mtime.budget(budget), k = timeKick;
+              timeKick = false;
+              r = cores === null ? run(b, resumed, k) : cores.run0(b, resumed, k);
+              const n = S.insns - i0;
+              S.kick = false;
+              mtime.sync();
+              mtime.slices++;
+              timeKick = S.kick; S.kick = false;
+              if (r !== RUN_LIMIT || (S.limit && S.insns >= S.limit) || n >= budget) break;
+              budget -= n; resumed = true;
+            }
+          }
           if (r === RUN_VISIT) { if (mem.WHIT !== null) continue; visit = true; continue; }
           if (r === RUN_LIMIT) {
             if (S.limit && S.insns >= S.limit) lastStop = limitStop();
@@ -389,6 +425,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
         trap(e);
       }
       inCont = false;
+      if (mtime !== null) { mtime.sync(); mtime.publish(); }
       if (mem.WHIT !== null) { if (result === 'watch') lastWatch = mem.WHIT; mem.clearWatchHit(); }
       chain.ms += clock() - t0;
       if (result === 'paused') return result;
@@ -410,6 +447,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       lastStop = { kind: 'break', code: 0 };
       if (pendingDebug) { pendingDebug = false; return; }
       const account = () => { stats.insns += S.insns - i0; stats.guestMs += clock() - t0; };
+      if (mtime !== null) mtime.begin();
       if (S.limit && S.insns + 1 > S.limit) lastStop = limitStop();
       else try { probeStep(); stepAny(); } catch (e) {          // (an instruction fetched from MMIO: interp.mjs)
         if (!(e instanceof Fault)) { account(); failed = e; mem.clearWatchHit(); throw e; }
@@ -418,6 +456,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       }
       // a watchpoint hit by the stepped instruction is reported (watchHit), with no other effect (no S.kick)
       if (mem.WHIT !== null) { if (lastStop.kind === 'break') { lastWatch = mem.WHIT; lastStop = { kind: 'watch', code: 0 }; pendingDebug = true; } mem.clearWatchHit(); }
+      if (mtime !== null) { mtime.sync(); mtime.publish(); }
       account();
     },
     dbgRead(a, n) {

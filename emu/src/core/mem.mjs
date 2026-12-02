@@ -63,7 +63,8 @@ let winNext = 0;
 let stub = null;                                                         // the lab stub (src/dev/stub.mjs)
 let smcHook = (o) => {};
 export function setSmcHook(f) { smcHook = f; }
-export const ctx = { pc: () => 0, insns: () => 0, mdr: () => 0 };       // current_cpu pc / insns / MDR for device logs, strict
+export const ctx = { pc: () => 0, insns: () => 0, mdr: () => 0, io: null }; // current_cpu pc / insns / MDR for device logs, strict;
+// io: called at each CPU device access before the device sees it (the machine's time option, src/dev/sched.mjs sync)
 // ---- debug hooks (src/debug/, machine.mjs): off unless a debugger installs them, and tested only on slow paths.
 // MT, the MMIO trace: MT(dir 0 read / 1 write, addr, value, size, region name, cpu 0 (the CPU) / -1 (the debugger), err).
 // The memory_region_ops_read/write lines: a read after the device returned (a bus error with value
@@ -157,7 +158,7 @@ function strictMisaligned(a, w, dir) { if (SON) SREP('misaligned', a >>> 0, w, d
 // count and pc of the accessing instruction. An I/O access from an instruction that is not its TB's last ends the
 // TB there, so the next instruction starts a TB either way (interp.mjs refusal c).
 export const IO = { n: -1, pc: 0 };
-function ioAccess() { IO.n = ctx.insns(); IO.pc = ctx.pc() | 0; }
+function ioAccess() { IO.n = ctx.insns(); IO.pc = ctx.pc() | 0; if (ctx.io !== null) ctx.io(); }
 // For a device on a region marked ram (the bus window, whose backed ranges are RAM): an access the device
 // treats as I/O (an unbacked bus range) marks itself.
 export function ioMark() { ioAccess(); }

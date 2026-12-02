@@ -9,6 +9,8 @@
 //                            [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--camapp 1|2|3] [--play-native auto|on|off] [--lang CODE]
 //                            [--loaded auto|on|off] [--sec-ready] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--a15 auto|off|on] [--device tft|evf]
 //                            [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--irq tb|any] [--camapp 1|2|3] [--play-native auto|on|off] [--lang CODE]
+//                            [--loaded auto|on|off] [--sec-ready] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--a15 auto|off|on] [--device tft|evf]
+//                            [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--time lab|machine [--insn-ns NS]] [--camapp 1|2|3] [--play-native auto|on|off] [--lang CODE]
 //                            [--osd-errors fail|report] [--settle MS] [--out DIR] [--script FILE]... [TOKEN...]
 // --rotate runs PER_ROTATE natively (play's --rotate, H-ROTINIT; auto by default: on where the body has it, E143,
 // E146 and E147; off keeps the orientation at 0), and tilt:roll=R[,pitch=P] is the
@@ -71,6 +73,8 @@ const SPEC = [
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--irq', type: 'str', choices: ['tb', 'any'], default: 'tb' },
+  { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'lab' },   // machine: src/dev/sched.mjs
+  { opt: '--insn-ns', type: 'int', metavar: 'NS' },                               // --time machine's rate (A-INSNTIME)
   { opt: '--camapp', type: 'str', choices: ['1', '2', '3'], default: '1' },
   { opt: '--play-native', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' },
   { opt: '--lang', type: 'str', default: 'en', metavar: 'CODE' },
@@ -105,6 +109,8 @@ async function main(argv) {
       creativeDial: a.creative_dial, held: a.held, a15: a.a15, device: a.device, rotate: a.rotate, cpu2: a.cpu2, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
     s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, secReady: a.sec_ready, strict: a.strict ?? undefined,
       creativeDial: a.creative_dial, held: a.held, a15: a.a15, device: a.device, rotate: a.rotate, cpu2: a.cpu2, irq: a.irq, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
+    s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, secReady: a.sec_ready, strict: a.strict ?? undefined,
+      creativeDial: a.creative_dial, held: a.held, a15: a.a15, device: a.device, rotate: a.rotate, cpu2: a.cpu2, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
   } catch (e) {
     if (!(e instanceof SessionRefused)) throw e;
     err(e.message);

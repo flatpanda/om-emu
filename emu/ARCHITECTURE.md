@@ -122,7 +122,8 @@ In order of authority:
   `setLine`. Session logs record `lab_ns` per input, and `--replay` turns idle off and replays by lab time
   (`src/lab/player.mjs`).
 - **Clock model.** The lab clock is a pull-based discrete-event model (`next` / `fire` / `publish`) in integer ns with
-  an "event in the past" assertion (`src/dev/timer.mjs`).
+  an "event in the past" assertion (`src/dev/timer.mjs`); with the `time` option, a device event scheduler is one of
+  its sources and the instructions move it (`src/dev/sched.mjs`).
 - **Reflective device snapshots.** New fields are covered automatically, unknown class instances are refused with a
   field path, and restore writes in place so external references stay valid (`src/debug/snapshot.mjs`).
 - **Narrow device interface.** `{read, write, romdWrite, fetch, dbgRead, dbgWrite}` plus a BUS sentinel turned into a
@@ -157,7 +158,7 @@ planned in `docs/ROADMAP.md` "Emulator architecture".
 | F03 interrupt delivery follows a TB-layout look model, not instruction boundaries | defect fixed (an undecidable case no longer kills the machine); phase 3 opt-in (2026-12-01): the machine option `acceptAny` (`bin/session.mjs --irq any`, `OM_MACHINE=acceptAny=1`) looks at every instruction boundary with no TB-layout refusal, and the labs' kernels open the gate wherever PSW IE and IM allow, CPU 0's stand-in stubs excepted (H-IRQSTUB); A-ACCEPT, A-ENTRY and A-RTI-WINDOW settled in the ISA spec 11.6. On E143 (start, S1, S2) every record equals the default's and 181 of 10,580 CPU 0 acceptances move into the tasks (X, `test/test_irqany.mjs`). The TB-layout model stays the default this round; making `acceptAny` the default and removing the model are open |
 | F04 harness device commands travel through a single-stepped guest store | open, phase 2 |
 | F05 device configuration lives in debug-window bytes without write notification | fixed (2026-11-26): `src/dev/vsc.mjs` tracks `curLineNs` per channel and rebases `frameStart` in `chanSync` when `LINE_NS` or `LINE_NS_EVF` changes on a running channel (`test/test_vsc_rebase.mjs`) |
-| F06 the machine owns no simulated time; the lab clock moves only through VSC doorbells | open, phase 4 |
+| F06 the machine owns no simulated time; the lab clock moves only through VSC doorbells | partly fixed (2026-12-01), opt-in: with `createMachine`'s `time` option (`bin/session.mjs --time machine`) CPU 0's instructions move the lab clock at a stated rate (A-INSNTIME), the device event scheduler (`src/dev/sched.mjs`) holds the devices' own events and the timer units (`src/dev/timer.mjs`, `src/dev/timer2.mjs`) run on it; E143 reaches the shooting screen with it (`test/test_mtime.mjs`, `docs/om1-intc-timer-spec.md` section 6). Open: the default, the other devices on the scheduler, the rate measured (phase 5), the player and `--replay` |
 | F07 the product runtime reproduces CPython, glibc and http.server behaviour | fixed: plain JS values throughout (`src/util/py*` is gone, `test/test_pure.mjs` keeps it so), plain JSON on the HTTP API and in the session logs, node's own errors and stacks |
 | F08 the checks report bare boolean predicates (`checks/lib/pred.mjs`) | fixed: every comparison is `eq(got, want)` (`checks/lib/eq.mjs`); per site results with the first failing pairs, beside the RNG tape, in each run's output directory (`bin/checks.mjs`) |
 | F09 no firmware-free test tier | fixed: `bin/test-pure.mjs` |
@@ -177,7 +178,7 @@ planned in `docs/ROADMAP.md` "Emulator architecture".
 | F23 no single owner of machine state | open, conditional |
 | F24 snapshots are live object graphs; lab sessions have no checkpoints | open: measure start-up cost first |
 | F25 every snapshot copies the ROM view and all eagerly dirtied windows | fixed (2026-11-26): `memSnapshot` / `memRestore` skip unmutated read-only `K_ROM` pages (`test/test_mem_snapshot.mjs`) |
-| F26 the only instruction clock is a register the harness rewrites | open, phase 4 |
+| F26 the only instruction clock is a register the harness rewrites | partly fixed (2026-12-01), opt-in: with the `time` option the machine counts CPU 0's instructions itself (`timeState().retired`) from the counter's value at each run's or step's start, so a harness write of register 15 moves no time (`test/test_mtime.mjs`); register 15 itself is unchanged |
 | F27 one device interrupt can be delivered by two different mechanisms | open, phase 4 (native delivery) |
 | F28 the decode cache helps only inlined forms | partly fixed (2026-11-26): `src/core/interp.mjs` replaces SMC reverse lists with 256-byte chunk version numbers, paired with `HLE` incremental breakpoint caching and `Simulator`'s binary register fast path (~1.4x–2x speedup); expanding cached forms stays open |
 | F29 error classification uses several overlapping mechanisms | fixed (`FirmwareError` is a `RuntimeError`; the class tree is tested) |

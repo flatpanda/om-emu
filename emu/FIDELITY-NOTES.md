@@ -14,6 +14,8 @@ Each note was checked against the cited code. Paths are relative to the reposito
 
 **Expected / concern:** On hardware, timers, raster position and frame interrupts run in step with CPU time. A firmware loop that busy-waits on a timer status bit or on MONI3 cannot end unless the harness steps in. The relative timing between the CPU and devices, such as how many instructions run per frame, is not represented. One exception is the us clock (channel 33's counter at 0x284 on E143): within one lab instant each CPU read still takes one count, so a busy wait on it ends without lab time moving (see 1.2).
 
+**Opt-in since 2026-12-01:** with machine-owned time (`createMachine`'s `time` option, `bin/session.mjs --time machine`; `src/dev/sched.mjs`, `docs/om1-intc-timer-spec.md` section 6) every instruction of CPU 0 moves the lab clock by a stated rate (A-INSNTIME, 2 ns by default, not measured), committed at each CPU device access and at each continue slice's end, so timers expire, frame boundaries fall and MONI3 changes while the firmware runs. The rate is an assumption, CPU 2's instructions take no time of their own and interrupt acceptance is unchanged (H-IRQGATE): the relative timing is represented, not yet validated. The default stays as described above.
+
 **Confidence:** high
 
 ### 1.2 Timer period and channel-33 counter are lab assumptions

@@ -414,7 +414,8 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   bad += tu.bad.length + ts.bad.length;
 }
 // S-TAKEPIC (test_takepic.mjs, camapp 3 without the probe, opt-in): the take-picture request answered with TAKE_MAIN's
-// reply once the lab's picture of the application's own shot is recorded; 791 and the rec view natively, phase 106
+// reply once the lab's picture of the application's own shot is recorded; 791 and the rec view natively; S-TAKECMPL's
+// take-complete event brings 790, and the native sequence returns to STANDBY with no S-RELSEQ callback at S2
 {
   const { takePicSession } = await import('../test/test_takepic.mjs');
   const tp = await takePicSession();

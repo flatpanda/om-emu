@@ -1587,10 +1587,14 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   const { debugCpu2Units } = await import('../test/test_debug_cpu2.mjs');
   const { webArgsUnits } = await import('../test/test_web_args.mjs');
   const { irqRouteUnits, irqRouteFirmware } = await import('../test/test_irqroute.mjs');
+  const { mtimeUnits } = await import('../test/test_mtime.mjs');
+  const { cores3Units } = await import('../test/test_cpu3.mjs');
   for (const [label, r] of [
     ['session call token units (host/session.mjs)', callTokenUnits()],
     ['S-CAMFE control plane units', camFeUnits()],
     ['second core units on a blank image (src/core/cores.mjs)', await coresUnits()],
+    ['the machine\'s third core: core numbers, a turn each, bank 3\'s request, snapshot (src/core/cores.mjs, src/dev/intc.mjs)', await cores3Units()],
+    ['machine-owned time: the device event scheduler, the timer units on it (src/dev/sched.mjs)', await mtimeUnits()],
     ['S-RELSEQ / S-SEQSTANDBY units (HALF_AF)', await fnLeverUnits()],
     ['session CLI --cpu2 / --camapp / --play-native units', sessionCliUnits()],
     ['resource-block (0101) patch units (src/fw/respatch.mjs)', resPatchUnits()],

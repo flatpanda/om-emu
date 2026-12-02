@@ -96,17 +96,15 @@ export function onMachine(fn) {
 // setStrict's; null, the default: off, nothing changes), cpuFaults (the CPU's strictness faults, src/core/cpufaults.mjs:
 // 'strict', the default, every such case is the fault it always was; 'lenient', each completes with its named
 // assumption's value and is counted).
-// setStrict's; null, the default: off, nothing changes), acceptAny (interrupt acceptance at any instruction boundary,
+// acceptAny (interrupt acceptance at any instruction boundary,
 // src/core/interp.mjs configureInterp and the ISA spec 11.6: the looks of the TB-layout model and its refusals give way
 // to a look at the next boundary; the labs' kernels open the gate anywhere, src/lab/kernel.mjs; false, the default:
 // the TB-layout look model, nothing changes).
-// setStrict's; null, the default: off, nothing changes), time (machine-owned time, src/dev/sched.mjs: {nsPerInsn,
+// time (machine-owned time, src/dev/sched.mjs: {nsPerInsn,
 // quantum}: CPU 0's instructions move the lab clock, the device event scheduler is devices.sched and the timer units'
 // expiries are its events; null, the default: the lab clock moves only by the lab's doorbells, nothing changes).
 export const WATCH_LOG_MAX = 200000;
-export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'strict' } = {}) {
-export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, acceptAny = false } = {}) {
-export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, time = null } = {}) {
+export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'strict', acceptAny = false, time = null } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();
@@ -125,8 +123,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // continues of LONG_CONT instructions or more; createMs: this createMachine call.
   const stats = { insns: 0, guestMs: 0, engineMs: 0, composeMs: 0, conts: 0, steps: 0, longInsns: 0, longMs: 0, longEngineMs: 0, createMs: 0 };
   const m = {
-    gen: myGen, clock, stats, mutant: mutant | 0, oneInsn: !!oneInsn, cpuFaults: cpuFaultMode(cpuFaults),
-    gen: myGen, clock, stats, mutant: mutant | 0, oneInsn: !!oneInsn, acceptAny: !!acceptAny,
+    gen: myGen, clock, stats, mutant: mutant | 0, oneInsn: !!oneInsn, cpuFaults: cpuFaultMode(cpuFaults), acceptAny: !!acceptAny,
+    machineTime: time !== null,
     gen: myGen, clock, stats, mutant: mutant | 0, oneInsn: !!oneInsn, machineTime: time !== null,
     stderr(line) { stderrLines.push(line); if (!keepStderr && stderrLines.length > 2000) { stderrLines.splice(0, 1000); stderrBase += 1000; } },
     stderrCount() { return stderrBase + stderrLines.length; },

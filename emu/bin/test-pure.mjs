@@ -36,8 +36,7 @@
 // trace filters and live-route units (test_live.mjs liveUnits: a machine on a blank image), the call op's argument
 // checks and the exec trace's registers (test_call.mjs callUnits) and the session tool's call token's mid-function
 // forms (callTokenUnits), the machine's second core
-// on a blank image (test_cpu2.mjs coresUnits), machine-owned time (test_mtime.mjs), its trace rules and edge
-// on a blank image (test_cpu2.mjs coresUnits) and the third (test_cpu3.mjs cores3Units), its trace rules and edge
+// on a blank image (test_cpu2.mjs coresUnits), the third (test_cpu3.mjs cores3Units), machine-owned time (test_mtime.mjs), its trace rules and edge
 // cases (test_debug.mjs traceRuleUnits: halfword device accesses, code on the lab stub, the bus window, code-fetch
 // faults, a watch hit in an interrupt entry) and the publication
 // audit's rules on a throwaway repository (test_pubaudit.mjs), and the SCPU's Cortex-M4 core: its decoder, executor and

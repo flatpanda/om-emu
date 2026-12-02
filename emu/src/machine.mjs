@@ -27,6 +27,7 @@ import { Pdt } from './dev/pdt.mjs';
 import { Ems1 } from './dev/ems1.mjs';
 import { Imgpro } from './dev/imgpro.mjs';
 import { ImgPipe } from './dev/imgpipe.mjs';
+import { Imgpro11 } from './dev/imgpro11.mjs';
 import { DpcTriggers } from './dev/dpc.mjs';
 import { Timer2 } from './dev/timer2.mjs';
 import { Adc } from './dev/adc.mjs';
@@ -210,6 +211,9 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // the image library's pipeline block and the JPEG codec, on a board that gives them (src/dev/imgpipe.mjs; passive
   // until the firmware writes them), after the imgpro unit
   const imgpipe = boardKnows('imgpipe') ? new ImgPipe(m, lclock, intc, bus, BOARD.imgpipe) : null;
+  // the image library's unit 11 at 0x9c400000, on a board that gives it (src/dev/imgpro11.mjs; passive until the firmware
+  // writes it), after the pipeline block
+  const imgpro11 = boardKnows('imgpro11') ? new Imgpro11(m, lclock, intc, BOARD.imgpro11) : null;
   const stub = new Stub(m);
   // the E118 family's second timer unit, on a board that gives it (src/dev/timer2.mjs; passive until the firmware starts
   // a channel), before the A/D converter among the lab clock's sources; it reads clock 19's divider words from the stub as the CPU would
@@ -331,6 +335,11 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       }
       return st;
     },
+      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}),
+      ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}) },
+    // the time option's state: {nsPerInsn, quantum, retired (CPU 0's instructions the machine counted), ns (the lab
+    // time they took), slices, t (the lab time), events (the scheduler's events fired)}; null without it
+    timeState() { live(); return mtime === null ? null : { ...mtime.state(), events: sched.fired }; },
     getRegs() { live(); return getRegs(); },
     // 'p' / 'P' (registers 0..15 as cpu.mjs getRegs / setRegs, and the lab registers 16..19: HI, unit C,
     // unit D, unit V); null for a register the stub does not have.

@@ -1484,8 +1484,11 @@ export class PlaySession extends N.NavSession {
     this.app_touch = this.lens !== null;
   }
   storage_runs() { return !!STORAGE && !envVar(this.env, 'no_storage', 'OM_NO_STORAGE'); }
-  // H-RECWB with S-RAWTHUMB and the parameter set natively (src/lab/rec.mjs): env.rec_wb or OM_EMU_REC_WB 'on' (off by default)
-  rec_wb() { return envVar(this.env, 'rec_wb', 'OM_EMU_REC_WB', 'off') === 'on'; }
+  // H-RECWB with S-RAWTHUMB and the parameter set natively (src/lab/rec.mjs): env.rec_wb or OM_EMU_REC_WB 'on' (off by
+  // default); 'run' also lets the image library's run go natively past the set (H-WINDOW, S-IMGPRO11), as far as it
+  // goes: a probe, whose picture stops at the pipeline block (docs/hle-gaps/4.3.md 4.3.20)
+  rec_wb() { return ['on', 'run'].includes(envVar(this.env, 'rec_wb', 'OM_EMU_REC_WB', 'off')); }
+  rec_wb_run() { return envVar(this.env, 'rec_wb', 'OM_EMU_REC_WB', 'off') === 'run'; }
   // the lens option (env.lens, node's OM_EMU_LENS): 'native' (the default) or 'stand-in' (S-LENS)
   lens_option() {
     const v = envVar(this.env, 'lens', 'OM_EMU_LENS', 'native');

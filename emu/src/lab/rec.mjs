@@ -269,7 +269,9 @@
 //               stream and Size. The set divides the request's white balance R and B gains by the smaller of its two
 //               G gains (0x505099e0 from 0x50509ac9), which ImageParam copies from the shot record's +37810.. and
 //               REC_PREPRO's rec_precon_wb_exec fills on the camera: 0 here (X, D; with H-RECWB, OM_EMU_REC_WB=on, the
-//               step's gains, and the set runs natively: docs/hle-gaps/4.3.md 4.3.18). ImageParam's body natively asks
+//               step's gains, and the set runs natively: docs/hle-gaps/4.3.md 4.3.18; with OM_EMU_REC_WB=run, a probe,
+//               the run natively too, H-WINDOW and S-IMGPRO11 for its first unit, which stops at the pipeline block's
+//               set-up in the request's phase 5: 4.3.20). ImageParam's body natively asks
 //               TAKE's shot table for its four sources' buffers (rec_ImgProCtrl_Src_Bayer, _Thumb, _ThumbICam1,
 //               _ThumbICam2, by HandleTarget): with H-SHOTALLOC's shot each finds its handle and MM its buffer, and
 //               nothing is logged from the post to the parameter set's call (X; the record's errlog); with no shot
@@ -296,7 +298,7 @@
 // {Status, Number, Packet} to the ObjResponse queue (+32, 0x5053984b) and posts the HandleTarget's events (0x50025095,
 // 0x5054059e..0x505405ae), which only a requester (TAKE through api_rec, which does not run) would take: REC_IMAGE
 // sets Free, so S-RECREQ takes the reply (the events' 0x50025095 returns at once unless 0xa31f1d26 is 119, D).
-import { FirmwareError, runtime, disasm, where } from './hle.mjs';
+import { FirmwareError, MEMCPY, runtime, disasm, where } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { K_CFLUSH } from './menu.mjs';
 import { MODEL_INFO, fact, A, isUnmapped } from '../fw/model.mjs';
@@ -412,6 +414,53 @@ const PRECON_INIT = 0x502A49B3;
 // ImageParam hands the parameter set +37810, +37816, +37812 and +37814, docs/hle-gaps/4.3.md 4.3.4)
 const RECWB_E143 = { exec: 0x5054EEEB, call: 0x5054EF19, step: 0x5053823F, gains: 0x50538948 };
 const RECWB_GAINS_FORM = [0x5f, 0x08, 0xfc, 0xd2, null, null, null, null, 0x85, 0xee], RECWB_GAINS = 4, RECWB_BLOCK = 18;
+// H-WINDOW and S-IMGPRO11 (OM_EMU_REC_WB=on; docs/hle-gaps/4.3.md 4.3.20): the image library's run natively as far as
+// its first pixel unit, unit 11 at 0x9c400000 (src/dev/imgpro11.mjs). Its go (E143 0x5050bb99) enables IRQ 296, writes
+// +0x028 = 1 (GO11_FORM) and with interrupts off calls the flash library's window code (E143 0x3ffe1bbd), which the
+// lab does not hold at the window's run-time 0x50002000.. (its flash view is the main block): the boot copies the
+// window's 4 KiB from the main block (docs/om1-cores-spec.md section 2: E143 T + 0x11a8f000), where the code is
+// WIN11_FORM, `+0x020 = 7, +0x00c = 1, +0x018 = 1; retf` (E143 0x51a70bbd, D). The forms are read on each body: the
+// go's form once in the block, its second call's target T, the window code's form once in the block at S, S - T a
+// multiple of 4 KiB, and the flash library's memcpy (hle.mjs MEMCPY, the port's) at the same distance holding
+// memcpy's head as the window copy holds it (MEMCPY_HEAD, E143 0x51a708ea: so S - T is the window's copy). X: E143
+// 0x51a70bbd (T + 0x11a8f000), E146 0x51a82bbd (0x3ffe1bbd + 0x11aa1000), E147 0x51a8cd22 (0x3ffe1d22 + 0x11aab000)
+const GO11_FORM = [0x80, 0x01, 0xfc, 0x81, 0x28, 0x00, 0x40, 0x9c];
+const WIN11_FORM = [0x80, 0x07, 0xfc, 0x81, 0x20, 0x00, 0x40, 0x9c, 0x80, 0x01, 0xfc, 0x81, 0x0c, 0x00, 0x40, 0x9c,
+  0xfc, 0x81, 0x18, 0x00, 0x40, 0x9c, 0xde, 0x00, 0x00];
+const MEMCPY_HEAD = [0x43, 0x00, 0xa0, 0x00, 0xc9, 0x05];
+function findForm(img, form, from = 0) {
+  const at = [];
+  for (let p = img.indexOf(form[0], from); p >= 0 && p + form.length <= img.length; p = img.indexOf(form[0], p + 1)) {
+    let k = 1;
+    while (k < form.length && img[p + k] === form[k]) k++;
+    if (k === form.length) at.push(p);
+  }
+  return at;
+}
+// {form: the go's +0x028 write, call: T, window: S, delta} in the disassembly notation, or {skip: the reason}
+export function unit11Window(img, memcpy = MEMCPY) {
+  const gos = findForm(img, GO11_FORM);
+  if (gos.length !== 1) return { skip: `unit 11's go (mov 1,d0; mov d0,(0x9c400028)) found ${gos.length} times in the main block, want 1` };
+  const g = gos[0], calls = [];
+  for (let p = g + GO11_FORM.length, k = 0; k < 3; k++, p += 7) {
+    if (img[p] !== 0xDD) return { skip: `unit 11's go at ${h8(0x50000000 + g)}: no three d32 calls after its +0x028 write` };
+    calls.push((0x50000000 + p + (img[p + 1] | img[p + 2] << 8 | img[p + 3] << 16 | img[p + 4] << 24)) >>> 0);
+  }
+  const T = calls[1], wins = findForm(img, WIN11_FORM);
+  if (wins.length !== 1) return { skip: `the window code's start of unit 11 found ${wins.length} times in the main block, want 1` };
+  const S = (0x50000000 + wins[0]) >>> 0, delta = (S - T) >>> 0, m = (memcpy + delta - 0x50000000) >>> 0;
+  if (delta & 0xfff) return { skip: `the window code ${h8(S)} lies ${h8(delta)} from the go's call ${h8(T)}, not a multiple of 4 KiB` };
+  if (!MEMCPY_HEAD.every((v, i) => img[m + i] === v)) return { skip: `the window's copy at ${h8(delta)} from its run-time notation holds no memcpy at ${h8(memcpy + delta)}` };
+  return { form: (0x50000000 + g) >>> 0, call: T, window: S, delta };
+}
+// H-WINDOW: the go's call of the window code W.call (unit11Window's) runs the code at its source W.window in the
+// run-time image (its form checked there: a range S-STALERAM fills would not hold it); onCall at each call. The hook
+// stays until the caller deletes it (lab.hooks.delete(runtime(W.call)))
+export function hookWindow(lab, W, onCall = () => {}) {
+  const win = runtime(W.window), form = lab.sim.read(win, WIN11_FORM.length);
+  if (!WIN11_FORM.every((v, i) => form[i] === v)) throw new RecError(`H-WINDOW: the run-time image's ${h8(win)} (disasm ${h8(W.window)}) does not hold the window code's form`);
+  lab.hook(W.call, (h, r) => { onCall(); lab.sim.set_registers({ ...r, pc: win, fault: 0 }); }, 'H-WINDOW');
+}
 // the rule's facts for this model (E143's given at REC_FILE_E143); throws on a body without them
 const recFacts = () => fact('rec_file', REC_FILE_E143);
 
@@ -566,6 +615,16 @@ export class RecFile {
       this.wb = { ...W, gains: (g[RECWB_GAINS] | g[RECWB_GAINS + 1] << 8 | g[RECWB_GAINS + 2] << 16 | g[RECWB_GAINS + 3] << 24) >>> 0, thumb: T };
     }
     return this.wb;
+  }
+  // H-WINDOW's and S-IMGPRO11's reading (unit11Window) where OM_EMU_REC_WB is 'run', else null (unit11_skip the
+  // reason): the image library's run then runs natively after the parameter set (a probe: the run's request stops at
+  // the pipeline block's set-up in its phase 5, docs/hle-gaps/4.3.md 4.3.20)
+  run_window() {
+    if (this.unit11 === undefined) {
+      const W = this.wb_on && this.s.rec_wb_run?.() ? unit11Window(this.lab.image) : { skip: `OM_EMU_REC_WB not 'run'` };
+      this.unit11 = W.skip ? null : W; this.unit11_skip = W.skip ?? null;
+    }
+    return this.unit11;
   }
   // H-RECWB: REC_PREPRO's white-balance step natively on the shot, in REC_PREPRO's place (after TAKE's fills and the
   // EXIF set, before REC_IMAGE's post), as rec_precon_exec calls it for a still: rec_precon_wb_exec(record, HandleTarget,
@@ -878,7 +937,7 @@ export class RecFile {
     const slotNo = (at) => sim.read((DS.slot.record === null ? at : sim.u32(at + DS.slot.record) >>> 0) + DS.slot.at, 1)[0];
     const c = sim.read(runtime(E.set_call), 7);
     if (c[0] !== 0xDD || ((E.set_call + (c[1] | c[2] << 8 | c[3] << 16 | c[4] << 24)) >>> 0) !== E.set) throw new RecError(`S-JPEGENC: ${h8(E.set_call)} is not ImageParam's call of the parameter set ${h8(E.set)}`);
-    const run = { task: null, encoded: 0, set: 0, set_status: [], run: 0, id: 0, handle: 0, released: 0, addr: null, reply: null, errlog: null, encodes: [] };
+    const run = { task: null, encoded: 0, set: 0, set_status: [], run: 0, run_status: [], window: 0, backs: [], id: 0, handle: 0, released: 0, addr: null, reply: null, errlog: null, encodes: [] };
     const ours = (at, what) => { if (u32(at, 'pExifParam') !== u32(pk, 'pExifParam')) throw new RecError(`S-JPEGENC: ${what} on a packet ${h8(at)} that is not S-RECREQ's`); };
     // the image: the packet, or REC_IMAGE's image record the packet points at
     const image = (at) => (M.record ? sim.u32(at + M.record.at) >>> 0 : at);
@@ -905,7 +964,20 @@ export class RecFile {
     }, set ? 'obs-rec-set' : 'S-JPEGENC');
     // (natively: the set's status where ImageParam takes it back, the instruction after the call)
     if (set) lab.observe(E.set_call + 7, (l, r) => { run.set_status.push(r.d0 & 0xFFFF); }, 'obs-rec-set-status');
-    lab.hook(E.run, (h, r) => { const at = r.a0 >>> 0; ours(at, 'the run'); run.run += 1; run.id = sim.u32(image(at) + E.id) >>> 0; h.finish(r, { d0: 0 }); }, 'S-JPEGENC');
+    // the run: S-JPEGENC's (returning 0), or natively where H-RECWB's set runs and H-WINDOW's forms are read
+    // (S-IMGPRO11 for its first pixel unit; its status taken where the run returns, docs/hle-gaps/4.3.md 4.3.20)
+    const native = set ? this.run_window() : null, unit11 = sim.m.devices.imgpro11, u11runs0 = unit11?.runs ?? 0;
+    if (native) {
+      if (!unit11) throw new RecError('S-IMGPRO11: the board has no unit 11 (src/fw/board.mjs imgpro11)');
+      hookWindow(lab, native, () => { run.window += 1; });
+      hooked.push(native.call);
+      lab.observe(E.run, (l, r) => {
+        const at = r.a0 >>> 0; ours(at, 'the run'); run.run += 1; run.id = sim.u32(image(at) + E.id) >>> 0;
+        const back = r.mdr >>> 0;
+        run.backs.push(back);
+        lab.hook_rt(back, (h, rr) => { run.run_status.push(rr.d0 & 0xFFFF); lab.hooks.delete(back); lab.passthrough(rr); }, 'obs-rec-run-status', true);
+      }, 'obs-rec-run');
+    } else lab.hook(E.run, (h, r) => { const at = r.a0 >>> 0; ours(at, 'the run'); run.run += 1; run.id = sim.u32(image(at) + E.id) >>> 0; h.finish(r, { d0: 0 }); }, 'S-JPEGENC');
     lab.observe(E.release, (l, r) => { ours(r.a0 >>> 0, 'the release'); run.released += 1; }, 'obs-rec-release');
     lab.hook(E.result, (h, r) => { const at = r.a0 >>> 0; ours(at, 'rec_ImgPro_Jpeg_Result'); encode(at); h.finish(r); }, 'S-JPEGENC');
     // S-RECREQ: REC_FILE's reply at its handler's end, taken as the requester would take it
@@ -926,10 +998,10 @@ export class RecFile {
         if (lab.lab_time() - t0 > LIMIT_MS * 1e6) throw new RecError(`${who}: no reply from REC_FILE after ${LIMIT_MS} ms of lab time (REC_IMAGE state 0x${lab.nk.state(I.task.id).toString(16)}, encoded ${run.encoded})`);
         lab.elapse(SLICE_MS, `${who} REC_IMAGE`);
       }
-    } finally { for (const a of hooked) lab.hooks.delete(runtime(a)); }
+    } finally { for (const a of hooked) lab.hooks.delete(runtime(a)); for (const b of run.backs) lab.hooks.delete(b); }
     const y = run.reply, fills = (imgpro?.log ?? []).filter((f) => f.n > runs0);
     // S-JPEGENC's steps
-    const steps = { set: run.set, ...(set && { set_status: run.set_status }), run: run.run, result: run.encoded, id: run.id, handle: run.handle, released: run.released };
+    const steps = { set: run.set, ...(set && { set_status: run.set_status }), run: run.run, ...(native && { run_status: run.run_status, window: run.window, unit11: (unit11?.runs ?? 0) - u11runs0 }), result: run.encoded, id: run.id, handle: run.handle, released: run.released };
     const record = { task: run.task, encoded: run.encoded, steps, errlog: run.errlog, reply: y, alive: sim.u32(alive) >>> 0, fills: fills.map((f) => ({ mode: f.mode, dst: f.dst, bytes: f.bytes, rows: f.rows, value: f.value })), take, exposure,
       shot: shot && { id: shot.id, record: shot.record, flags: shot.flags, entry: shot.entry } };
     this.images.push(record);
@@ -1025,10 +1097,11 @@ export class RecFile {
 // The stand-ins a RecFile uses (src/lab/player.mjs's list): with REC_IMAGE natively (H-RECIMGPRO where the
 // application's start did not run the image library's init; H-RECPRECON where the EXIF set runs natively and
 // H-EXPINIT did not run IMG_PRECON's init; S-RAWFRAME and A-RAWFRAME-1 with H-SHOTALLOC where its geometry and MM's
-// block are found; S-RAWTHUMB, A-RAWTHUMB-1 and H-RECWB with it where OM_EMU_REC_WB is on and their forms are found),
+// block are found; S-RAWTHUMB, A-RAWTHUMB-1 and H-RECWB with it where OM_EMU_REC_WB is on and their forms are found;
+// H-WINDOW and S-IMGPRO11 where it is 'run' and unit 11's forms are found, A-IMGPRO11-1 once unit 11 ran),
 // the E144 family's and recFileInline's with S-RECIMAGE
 export function recStandIns(rec) {
-  return rec.image ? ['H-EXIFINIT', ...(rec.precon_by_rec() ? ['H-RECPRECON'] : []), 'H-RECINIT', 'H-RECSHARED', ...(rec.imgpro_by_rec() ? ['H-RECIMGPRO'] : []), 'H-RECFILE', 'H-RECIMAGE', ...(rec.shot ? ['H-SHOTALLOC'] : []), ...(rec.shot && rec.raw_geometry() ? ['S-RAWFRAME', 'A-RAWFRAME-1'] : []), ...(rec.shot && rec.wb_geometry() ? ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB'] : []), ...(rec.fills ? ['H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT'] : []), 'S-EXIFPRM', 'S-RECREQ', 'S-JPEGENC']
+  return rec.image ? ['H-EXIFINIT', ...(rec.precon_by_rec() ? ['H-RECPRECON'] : []), 'H-RECINIT', 'H-RECSHARED', ...(rec.imgpro_by_rec() ? ['H-RECIMGPRO'] : []), 'H-RECFILE', 'H-RECIMAGE', ...(rec.shot ? ['H-SHOTALLOC'] : []), ...(rec.shot && rec.raw_geometry() ? ['S-RAWFRAME', 'A-RAWFRAME-1'] : []), ...(rec.shot && rec.wb_geometry() ? ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB'] : []), ...(rec.unit11 ? ['H-WINDOW', 'S-IMGPRO11', ...(rec.lab.sim.m.devices.imgpro11?.runs ? ['A-IMGPRO11-1'] : [])] : []), ...(rec.fills ? ['H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT'] : []), 'S-EXIFPRM', 'S-RECREQ', 'S-JPEGENC']
     : ['H-EXIFINIT', 'H-RECINIT', 'H-RECFILE', 'S-EXIFPRM', 'S-RECIMAGE', 'S-JPEGENC'];
 }
 // The lab's JPEG as the encoder's stream: without the JFIF APP0 that follows its SOI (the file's APPn segments are the

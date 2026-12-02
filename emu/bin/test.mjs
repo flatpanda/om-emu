@@ -331,6 +331,20 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   iu.bad.forEach((x) => console.log('  ', x));
   bad += iu.bad.length;
 }
+// unit 11's model (S-IMGPRO11) on a bare machine; its window code (H-WINDOW) on E143, E146 and E147, the firmware's
+// driver natively on it and the run's probe under OM_EMU_REC_WB=run (E143) in a process of its own
+{
+  const { imgpro11Units } = await import('../test/test_imgpro11.mjs');
+  const iu = imgpro11Units();
+  console.log(`unit 11 (S-IMGPRO11), its units: ${iu.checks - iu.bad.length}/${iu.checks}`);
+  iu.bad.forEach((x) => console.log('  ', x));
+  bad += iu.bad.length;
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, [new URL('../test/test_imgpro11.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E143' }, encoding: 'utf8' });
+  const lines = (r.stdout + r.stderr).trim().split('\n');
+  for (const re of [/^unit 11's window code/, /^unit 11's driver natively/]) console.log(lines.find((l) => re.test(l)) ?? `${re.source.slice(1)}: FAILED`);
+  if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `unit 11: ${l.trim()}`)); bad += 1; }
+}
 // the pipeline block's and the JPEG codec's model (S-IMGPIPE) on a bare machine and the lab's baseline JPEG decoder
 // against the independent one; the firmware's driver on the model runs in playDecodeSession above
 {

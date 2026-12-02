@@ -1,0 +1,151 @@
+// S-IMGPRO11: the image library's unit 11 at 0x9c400000 (board imgpro11; docs/hle-gaps/4.3.md 4.3.20), the first pixel
+// unit the still's run (0x50542407, rec_jpeg_make_image's) starts. Its driver has the shape of unit 7's at 0x9c600000
+// (src/dev/imgpro.mjs, docs/om1-imgpro-spec.md): an init, a start that powers the unit up and writes the request's
+// parameter block, a go, an interrupt handler and an end; the library's records name the unit 11 (0x50483474(11, ...)
+// in the start, 0x50481790(11) in the handler). A register file with the behaviour the driver relies on: the start
+// pair, the status and its interrupt. What a run computes is not read (the parameter block's 505 words are not
+// decoded): S-IMGPRO11 ends a run without writing memory, so the run's pixels downstream are not the camera's; the
+// file's image is S-JPEGENC's stream either way (src/lab/rec.mjs). Evidence D unless tagged; addresses E143's.
+//
+//   init 0x5050b735 (from the units' init 0x50481211 at 0x50481330, which the lab does not run): +0x004 = 1, +0x030 =
+//           1, +0x070 = 31 (interrupts off, 0x500640d4 / 0x500640de), +0x000 = 1
+//   start 0x5050bb0f (the request kind's handler 0x5046de3a at 0x5046de70; lock 288): +0x004 = 1 and read back
+//           (0x5050bb27, 0x5050bb28), +0x040 = 1, +0x048 = 1, then with interrupts off +0x074 = 1, 2, 4, 8, 16, each
+//           after a count of 10 (0x5050bb43..72), then the request's parameter block (its +8) word for word into
+//           +0x080..+0x860 (0x5050bafc: 505 words, `lls` inclusive) and the callback registered for unit 11
+//           (0x50483474). A second start 0x5047e1f1 (from 0x5047e2ba) writes the same words before its block, which it
+//           copies into +0x080..+0x864 (0x5047cff2 with 505: 506 words); the lab has not reached it
+//   go 0x5050bb99 (0x5046de9f, 0x5046da6c, 0x5047e2bf): IRQ 296 enabled on the calling core (0x50053ff6), +0x028 = 1,
+//           then with interrupts off (0x50053f46 / 0x50053f50) the flash library's window code 0x3ffe1bbd, which is
+//           the block's 0x51a70bbd (the window copied from 0x51a6ffe0, docs/om1-cores-spec.md section 2: T +
+//           0x11a8f000): +0x020 = 7, +0x00c = 1, +0x018 = 1 (src/lab/rec.mjs H-WINDOW runs it from there)
+//   interrupt 0x5048c159 (IRQ 296, attached by the library's IRQ attach 0x5048c3a0): reads +0x020 and +0x028, writes
+//           their and back to +0x020 and 0 to +0x028; when the and is not 0, by unit 11's record's halfword +44: bit 1
+//           writes 0x9c480028 = 1, bit 2 0x9c200220 = 1 (I: a chained unit's start or enable), else the callback with
+//           phase 12 (0x5048011d)
+//   end 0x5050bbc3 (the record's end pointer 0x5063ef80): +0x020 = 7, +0x008 = 1, +0x070 = 31 (interrupts off),
+//           +0x04c = 1, +0x044 = 1, +0x000 = 1 and read back (0x5050bc08, 0x5050bc09), IRQ 296 disabled, lock 288 freed
+//
+//   +0x000  written 1 by the init and the end, read back by the end: storage; the model's power-down (I: as unit 7's)
+//   +0x004  written 1 by the init and the start, read back by the start: storage; the model's power-up (I)
+//   +0x008  written 1 by the end: storage (I: a stop)
+//   +0x00c, +0x018  written 1, in this order, by the window code: a write of 1 to +0x018 after one to +0x00c since the
+//           last start starts a run (I: unit 7's pair, both always written together); any other value is UNKNOWN
+//   +0x020  status: bit 0 a run's end (I: the handler ands it with the enable, whose bit 0 the go sets); a write clears
+//           the bits it sets (I: the handler's write-back and the window's and the end's 7 before a start and after an
+//           end, as unit 7's 1)
+//   +0x028  interrupt enable, bit 0 (the go writes 1, the handler 0); IRQ imgpro11.irq (296) is high while (status &
+//           enable) bit 0 is set (I, from the handler)
+//   +0x030, +0x040, +0x044, +0x048, +0x04c, +0x070, +0x074  the init's, the start's and the end's control words
+//           (I: set and clear pairs +0x040 / +0x044, +0x048 / +0x04c and +0x074 / +0x070, the start setting the five
+//           bits of +0x074 one at a time and +0x070 = 31 clearing them): storage
+//   +0x080..+0x864  the parameter block: storage; a start needs +0x080..+0x860 written since the last start (the
+//           start 0x5050bb0f writes all 505)
+// A-IMGPRO11-1: a run's end is raised RUN_NS of lab time after its start (I: the unit's time is not known; the
+// request's wait 0x50493617 allows 1000 ms, so only the lab's pace depends on it). Nothing else of a run is computed.
+// A read of any other word, a width other than 4, an unaligned access, a debugger write, a start while powered down
+// or while a run is in progress, and a start without the parameter block are UNKNOWN (a bus error, printed for a CPU
+// access; a refused start takes the start pair back). Built by the machine on a board that gives imgpro11 (src/machine.mjs); passive until the firmware writes it.
+import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
+import { hex8 } from '../util/hex.mjs';
+
+const SIZE = 0x1000;
+const OFF = 0x000, ON = 0x004, STOP = 0x008, ARM = 0x00c, START = 0x018, STATUS = 0x020, ENABLE = 0x028;
+const CONTROLS = new Set([0x030, 0x040, 0x044, 0x048, 0x04c, 0x070, 0x074]);
+// the parameter block: +0x080..+0x864 (the second start's 506 words); a start needs the first start's 505
+const PARAM_LO = 0x080, PARAM_HI = 0x864;
+export const PARAM_NEED = 505;
+const S_END = 1;
+// A-IMGPRO11-1: 1 ms of lab time a run
+export const RUN_NS = 1e6;
+const RUNS_KEPT = 16;
+const isParam = (off) => off >= PARAM_LO && off <= PARAM_HI;
+
+export class Imgpro11 {
+  // cfg: the board's imgpro11 {base, irq}
+  constructor(machine, clock, intc, cfg) {
+    this.m = machine; this.clock = clock; this.intc = intc;
+    this.cfg = { base: cfg.base, irq: cfg.irq };
+    this.regs = new Uint32Array(SIZE / 4);
+    this.status = 0; this.enable = 0;
+    this.powered = false;              // the last of +0x000 / +0x004 written was +0x004 (I)
+    this.armed = false;                // +0x00c written 1 since the last start
+    this.params = new Set();           // the parameter words written since the last start
+    this.due = Infinity; this.pending = null;
+    this.runs = 0; this.touched = false;
+    this.log = [];                     // the newest runs: {n, t_ns, words, digest}
+    this.dropped = 0;
+    intc.drive(this.cfg.irq);
+    addRegion({ base: cfg.base, size: SIZE, kind: K_MMIO, name: 'om1.imgpro11',
+      dev: { read: (a, w, dbg) => this.read(a - cfg.base, w, dbg), write: (a, v, w, dbg) => this.write(a - cfg.base, v, w, dbg) } });
+    clock.add({ next: () => this.due, fire: (at) => this.complete(at) });
+  }
+  unknown(kind, off, size, value, dbg, why = '') {
+    if (!dbg) this.m.stderr(`om-emu: om1.imgpro11 UNKNOWN ${kind} ${hex8(this.cfg.base + off)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}${why ? ` (${why})` : ''}`);
+    throw BUS;
+  }
+  busy() { return this.due !== Infinity; }
+  update() { this.intc.setLine(this.cfg.irq, (this.status & this.enable & S_END) !== 0); }
+  read(off, size, dbg) {
+    if (size !== 4 || (off & 3)) return this.unknown('read', off, size, 0, dbg);
+    // the driver reads +0x000, +0x004 (each right after its write), the status and the enable
+    if (off === STATUS) return this.status;
+    if (off === ENABLE) return this.enable;
+    if (off === OFF || off === ON) return this.regs[off >> 2];
+    return this.unknown('read', off, size, 0, dbg);
+  }
+  write(off, value, size, dbg) {
+    value >>>= 0;
+    if (dbg || size !== 4 || (off & 3)) return this.unknown('write', off, size, value, dbg);
+    const known = off === OFF || off === ON || off === STOP || off === ARM || off === START || off === STATUS || off === ENABLE || CONTROLS.has(off) || isParam(off);
+    if (!known) return this.unknown('write', off, size, value, dbg);
+    this.touched = true;
+    if (off === STATUS) { this.status = (this.status & ~value) >>> 0; this.update(); return; }
+    if (off === ENABLE) {
+      if (value & ~S_END) return this.unknown('write', off, size, value, dbg, 'an enable bit other than bit 0');
+      this.enable = value; this.update(); return;
+    }
+    if (off === ARM || off === START) {
+      if (value !== 1) return this.unknown('write', off, size, value, dbg, 'the start pair writes 1');
+      if (off === ARM) { this.armed = true; this.regs[off >> 2] = value; return; }
+      // (a refused start, a bus error that stops a session, takes the pair back: the next start writes both again)
+      const armed = this.armed;
+      this.armed = false;
+      if (!armed) return this.unknown('write', off, size, value, dbg, '+0x018 without +0x00c since the last start');
+      if (this.busy()) return this.unknown('write', off, size, value, dbg, 'a start while a run is in progress');
+      if (!this.powered) return this.unknown('write', off, size, value, dbg, 'a start while powered down (+0x000 written last)');
+      let need = 0;
+      for (let o = PARAM_LO; o < PARAM_LO + 4 * PARAM_NEED; o += 4) if (!this.params.has(o)) need += 1;
+      if (need) return this.unknown('write', off, size, value, dbg, `${need} of the parameter block's words +0x080..+0x860 not written since the last start`);
+      this.regs[off >> 2] = value;
+      this.start();
+      return;
+    }
+    if (off === ON) this.powered = true;
+    if (off === OFF) this.powered = false;
+    if (isParam(off)) this.params.add(off);
+    this.regs[off >> 2] = value;
+  }
+  // A start: the run's parameter block kept for the record (its words are not decoded), its end due RUN_NS on
+  start() {
+    let h = 0x811c9dc5;
+    for (let o = PARAM_LO; o <= PARAM_HI; o += 4) { h = Math.imul(h ^ this.regs[o >> 2], 0x01000193) >>> 0; }
+    this.runs += 1;
+    this.pending = { n: this.runs, t_ns: this.clock.t, words: this.params.size, digest: h >>> 0, first: this.regs[PARAM_LO >> 2] };
+    this.params.clear();
+    this.due = this.clock.t + RUN_NS;
+  }
+  // the lab clock: the run's end raised (no memory written: S-IMGPRO11)
+  complete(at) {
+    if (this.due > at) return;
+    const p = this.pending;
+    this.due = Infinity; this.pending = null;
+    p.end_ns = at;
+    this.log.push(p);
+    if (this.log.length > RUNS_KEPT) { this.log.shift(); this.dropped += 1; }
+    this.status = (this.status | S_END) >>> 0;
+    this.update();
+  }
+  // the newest run, or null before the first end
+  last() { return this.log.at(-1) ?? null; }
+}

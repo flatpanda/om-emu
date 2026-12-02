@@ -353,6 +353,7 @@ export class Player {
     this.camapp_native_tra = cm === 3;               // control camapp 3: the components with the transaction path native (camapp.mjs TRAACK_KEPT)
     const pn = a.play_native ?? (cm === 3 ? 'auto' : 'off');
     this.camapp_play_native = pn === 'on' || (pn === 'auto' && cm === 3 && PLAY_NATIVE); // with camapp 3: auto-on where PLAY_NATIVE holds
+    this.take_reply = false;         // S-TAKEPIC (camapp.mjs): control camapp 3's take-picture request answered; off by default (set by its tests)
     this.cam_fe = false;             // --take probe: cam.c's second init against S-CAMFE (take.mjs H-CAMINIT2); off by default
     this.usb_start = null;           // 'out': the session starts with no USB cable, PC13 high (play.mjs; set by its tests)
     this.usb_host = false;           // S-USBHOST: a USB host behind the cable answers the driver's state query (set by its tests)
@@ -436,6 +437,7 @@ export class Player {
       ...(this.off_positions !== null ? { carried: this.off_positions } : {}),   // a power-on after the lever's off (power)
       ...(this.camapp_components ? { camapp_components: true } : {}), ...(this.camapp_native_tra ? { camapp_native_tra: true } : {}),
       ...(this.camapp_native_tra && this.camapp_play_native ? { camapp_play_native: true } : {}), ...(this.cam_fe ? { cam_fe: true } : {}),
+      ...(this.camapp_native_tra && this.take_reply ? { camapp_take_reply: true } : {}),
       ...(this.usb_start !== null ? { usb_start: this.usb_start } : {}), ...(this.usb_host ? { usb_host: true } : {}) };
   }
   open_session() {
@@ -562,6 +564,7 @@ export class Player {
     if (this.session?.camapp?.standby_answers) used.push('S-SEQSTANDBY');                    // the standby gate answered (E143)
     if (this.session?.camapp?.modpost_taken) used.push('S-MODPOST');                         // a direct module post taken (E143)
     if (this.session?.camapp?.takerdy_events) used.push('S-TAKERDY');                        // a take-ready finished (E143, camapp 3)
+    if (this.session?.camapp?.takepic_replies) used.push('S-TAKEPIC');                       // a take-picture request answered (camapp 3, opt-in)
     if (this.session?.boot_key !== undefined) used.push('S-BOOTKEY');                       // UI_IN's boot key: the power switch
     if (this.session?.uiin_init) used.push('S-WAKEFACTOR');                                  // the power button's wake factor (play.mjs H-UIININIT)
     if (this.session?.uiin_init?.keys) used.push('H-GIOKEYS');                              // UI_IN's GIO key pins read and armed (play.mjs, src/dev/gio.mjs)

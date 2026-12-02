@@ -413,6 +413,15 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   [...tu.bad, ...ts.bad].forEach((x) => console.log('  ', x));
   bad += tu.bad.length + ts.bad.length;
 }
+// S-TAKEPIC (test_takepic.mjs, camapp 3 without the probe, opt-in): the take-picture request answered with TAKE_MAIN's
+// reply once the lab's picture of the application's own shot is recorded; 791 and the rec view natively, phase 106
+{
+  const { takePicSession } = await import('../test/test_takepic.mjs');
+  const tp = await takePicSession();
+  console.log(`S-TAKEPIC: its units and a full shot answered in play (camapp 3): ${tp.checks - tp.bad.length}/${tp.checks}`);
+  tp.bad.forEach((x) => console.log('  ', x));
+  bad += tp.bad.length;
+}
 // a still under control camapp 3 per body (test_c3take.mjs): S1 to READY (and 103 with S-TAKERDY), S1 released alone
 // back to STANDBY with MENU taken, a full shot left in its phase with MENU untaken; E143 here, E146 and E147 each in a
 // process of its own (E147's still / movie switch at its stills position, src/fw/models.mjs switch_idle)

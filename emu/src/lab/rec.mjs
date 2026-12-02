@@ -392,6 +392,8 @@ const SLICE_MS = 5, LIMIT_MS = 20000, WAI = 4;
 // the take-picture request's packet as H-TAKEFILLS hands it TAKE's fills: the bytes TAKE_MAIN keeps of it (its +0..+63;
 // I: the fills read +0, +8 and +60, D) and the exposure record's word, which StlRdy1's entry keeps at +60 (0x503b12e0)
 const TAKE_PACKET = 64, TAKE_PACKET_RECORD = 60;
+// a shot table entry's flag for the shot's record (TAKE's allocation 0x503afff1, docs/hle-gaps/4.3.md 4.3.13; D)
+const SHOT_RECORD_FLAG = 4;
 // the crop areas' {x, y, xden, yden} as the full frame (I, by REC's arithmetic (x + 1) * width / xden - 1): S-EXIFPRM's,
 // and S-AFMKNT's in the AF maker-note fill's place, which writes them on the camera (docs/hle-gaps/4.3.md 4.3.13)
 const AF_AREA = [0, 0, 1, 1];
@@ -520,17 +522,21 @@ export class RecFile {
   // H-SHOTALLOC: the picture's shot, allocated as the application's CapBuf_TakeBuff allocates it (api_rec's take-buffer
   // allocation natively: TAKE's own allocation by the settings' kind); its record by TAKE's own lookup. Returns {id,
   // record, flags, entry} (the entry's 32 bytes as the allocation left them), or null where no rule reads it
+  // With S-TAKEPIC (camapp.mjs) the shot is the application's own, the one its take-picture request names (CapBuf_TakeBuff
+  // allocated it natively): taken, not allocated, and marked app (its free is the application's)
   shot_alloc() {
     const T = this.shot;
     if (!T) return null;
     const lab = this.lab, sim = lab.sim, e0 = lab.kernel.errors.length;
-    const id = lab.call(T.alloc, null, null, null, 2000000).d0 & 0xFFFF;
+    const app = this.s.camapp?.takepic_shot?.() ?? null;
+    const id = app ?? lab.call(T.alloc, null, null, null, 2000000).d0 & 0xFFFF;
     const logs = () => lab.kernel.errors.slice(e0).map(([c]) => h8(c)).join(' ') || 'none';
-    if (id < 1 || id >= T.record.ids) throw new RecError(`H-SHOTALLOC: api_rec's take-buffer allocation ${h8(T.alloc)} gave the id ${id}, no shot of TAKE's table (its error logs: ${logs()})`);
+    if (id < 1 || id >= T.record.ids) throw new RecError(`H-SHOTALLOC: ${app !== null ? 'the take-picture request names' : `api_rec's take-buffer allocation ${h8(T.alloc)} gave`} the id ${id}, no shot of TAKE's table (its error logs: ${logs()})`);
+    const entry = sim.read(T.record.table + T.record.entry * id, T.record.entry), flags = entry[0] | entry[1] << 8;
+    if (app !== null && !(flags & SHOT_RECORD_FLAG)) throw new RecError(`S-TAKEPIC: the application's shot ${id} has the flags 0x${flags.toString(16)}, no record (flag ${SHOT_RECORD_FLAG})`);
     const record = lab.call(T.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0;
     if (!record || lab.kernel.errors.length !== e0) throw new RecError(`H-SHOTALLOC: TAKE's lookup ${h8(T.record.fn)} gives the shot ${id} the record ${h8(record)} (error logs: ${logs()})`);
-    const entry = sim.read(T.record.table + T.record.entry * id, T.record.entry);
-    return { id, record, flags: entry[0] | entry[1] << 8, entry };
+    return { id, record, flags, entry, ...(app !== null && { app: true }) };
   }
   // S-RAWFRAME (src/lab/rawframe.mjs): the Bayer buffer's geometry by the firmware's own reader where H-SHOTALLOC
   // allocates the shot and the body's bytes have the form rawframe.mjs reads, else null (raw_skip the reason)
@@ -773,6 +779,7 @@ export class RecFile {
     if (raw) this.images[this.images.length - 1].raw = raw;
     if (wb) this.images[this.images.length - 1].wb = wb;
     if (shot) this.shot_free(shot);
+    if (shot && !shot.app) this.shot_free(shot);         // (S-TAKEPIC: the application frees its own shot)
     // the file, from REC_FILE's context of the packet's Media (rec_file_record picks it by Media's value, the second
     // for 1: 0x5053ff29..0x5053ff37, D; its fnode and DCF block, storage.mjs REC's layouts); where rec_make_file keeps
     // the context on its stack (recFileInline: contexts null), from the fnode and the stamp it held at the

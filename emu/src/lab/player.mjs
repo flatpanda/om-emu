@@ -54,6 +54,7 @@ import { recordNvram, replayNvram, nvramRecord } from './nvramdoc.mjs';
 import { CPU2_STAND_INS } from './cpu2.mjs';
 import { PLAY_NATIVE, PLAY_NATIVE_STAND_INS } from './playmod.mjs';
 import { sceneKey } from './scene.mjs';
+import { cpuFaultMode, cpuFaultsDoc } from '../core/cpufaults.mjs';
 
 export const PNG_CACHE = 8, SLICE_NS = 50000000;
 const GATE_SLICE_NS = 10000000, GATE_LIMIT_NS = 2000000000;
@@ -398,6 +399,9 @@ export class Player {
     this.scene_published = null;     // the session's S-SCENE state at its last published frame (scene_moved)
     this.scene_published_step = 0;   // the moving layers' 1/15 s step at that frame
     this.audio = new AudioRing();    // the sessions' sound as published (publish_audio), for GET /api/audio
+    // --cpu-faults (env.cpuFaults, src/core/cpufaults.mjs): lenient, the realm's assumption hits (the host resets them
+    // at its start) in the status and session.json (cpu_faults); strict, the default, neither has the key
+    this.cpu_faults_lenient = cpuFaultMode(env.cpuFaults) === 'lenient';
     if (env.flags) {                 // the node host: stop and signalled live in shared memory (host/labworker.mjs)
       const f = env.flags;
       Object.defineProperty(this, 'stop', { get: () => Atomics.load(f, 1) !== 0, set: (v) => { Atomics.store(f, 1, v ? 1 : 0); }, enumerable: true });
@@ -494,6 +498,7 @@ export class Player {
       ...(this.env.patch ? { patch: this.env.patch } : {}),                                              // a patch overlay only
       ...(this.patch_audit ? { patch_audit: this.patch_audit_doc() } : {}),                              // likewise, once the lab is up
       ...(s?.lab?.sim?.strict ? { strict: s.lab.sim.strict.doc() } : {}),                                // --strict on only (src/lab/strict.mjs)
+      ...(this.cpu_faults_lenient ? { cpu_faults: cpuFaultsDoc() } : {}),                                  // --cpu-faults lenient only
       ...(this.env.nvram && s?.lab?.store_log?.nvram ? { nvram: { loaded: [...s.lab.store_log.nvram.loaded], saves: s.lab.store_log.nvram.saves.length } } : {}) };   // S-NVRAM only: the stores restored, the saves
     if (s !== null && s.lab !== null) {
       try { Object.assign(doc, s.status()); } catch (e) {
@@ -1317,7 +1322,8 @@ export class Player {
       ...(this.patch_audit ? { patch_audit: this.patch_audit_doc() } : {}),   // and its audit (src/lab/patchaudit.mjs)
       ...(this.nvram_record ? { nvram: this.nvram_record } : {}),    // S-NVRAM: what each session started from (--replay)
       ...(this.carried_record ? { carried: this.carried_record } : {}),     // the first session's controls (--replay)
-      ...(this.card_out_record ? { card_out: true } : {}) };              // and its first card slot empty (--replay)
+      ...(this.card_out_record ? { card_out: true } : {}),               // and its first card slot empty (--replay)
+      ...(this.cpu_faults_lenient ? { cpu_faults: cpuFaultsDoc() } : {}) };   // --cpu-faults lenient: the assumption hits
     if (this.env.logSink) this.env.logSink('session.json', JSON.stringify(doc));
   }
   // --replay: the logged inputs at their lab times (idle off between them); internal entries post the touch gestures at

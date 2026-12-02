@@ -58,8 +58,8 @@ function differ(a, b) {
   return out;
 }
 
-export function lockstep({ cases = 30000, seed = 1, mutant = 0 } = {}) {
-  const m = createMachine({ rom: new Uint8Array(0), mutant });
+export function lockstep({ cases = 30000, seed = 1, mutant = 0, cpuFaults = 'strict' } = {}) {
+  const m = createMachine({ rom: new Uint8Array(0), mutant, cpuFaults });
   const g = rng(seed), bad = [];
   let faults = 0;
   for (let i = 0; i < cases; i++) {

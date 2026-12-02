@@ -20,7 +20,8 @@
 //   'off' (the default: a blank camera at each start) | FILE (kept there between sessions and runs, S-NVRAM),
 //   loaded 'auto'|'on'|'off' (S-STALERAM), secReady true (--sec-ready, src/lab/secready.mjs: the static section-order
 //   pass at the start, said and in the audit, and the run-time watch; needs patch or main), strict 'on'|'cache'|'off'
-//   (src/lab/strict.mjs; absent: OM_STRICT), creativeDial K, held [KEY...] (keys held down at power-on, released once
+//   (src/lab/strict.mjs; absent: OM_STRICT), cpuFaults 'strict'|'lenient' (src/core/cpufaults.mjs; the summary's
+//   cpu_faults with lenient), creativeDial K, held [KEY...] (keys held down at power-on, released once
 //   the start is done: H-STARTKEY reads MENU's), a15 'auto'|'off'|'on' and device 'tft'|'evf' (play's --a15
 //   and --device), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
 //   has it: E143, E146, E147), cpu2 'auto'|'stand-in'|'native', camapp '1'|'2'|'3', playNative 'auto'|'on'|'off'
@@ -374,6 +375,7 @@ export async function openSession(o = {}) {
   const { startUnloaded, unloadedLine, startSecReady } = await import('../src/lab/patchaudit.mjs');
   const { secReadyLine, secReadyReport } = await import('../src/lab/secready.mjs');
   const { StrictLog, strictOn, strictCache, strictLine } = await import('../src/lab/strict.mjs');
+  const { cpuFaultMode, cpuFaultsDoc, resetCpuFaultHits } = await import('../src/core/cpufaults.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { codePc, notationOf } = await import('../src/debug/live.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -452,6 +454,9 @@ export async function openSession(o = {}) {
   // play's --a15 and --device: the A15 guard's mode (auto: under play's bracket guard) and the device shown at the start
   // (the eye sensor's or LV's switch tokens change it later; shot: takes the shown device's frame)
   const a15Arg = o.a15 ?? 'auto', rotateArg = o.rotate ?? 'auto', deviceArg = o.device ?? 'tft', langArg = validateLang(o.lang), osdPolicy = o.osdErrors ?? (OSD_FAIL_BODIES.has(MODEL) ? 'fail' : 'report');
+  let cpuFaultsArg;
+  try { cpuFaultsArg = cpuFaultMode(o.cpuFaults); } catch (e) { throw new TokenError(`--${e.message}`); }
+  resetCpuFaultHits();                          // the run's hits, over every session (cpu_faults in the summary)
   const cpu2Arg = validateCpu2(o.cpu2), camappArg = validateCamapp(o.camapp), playNativeArg = validatePlayNative(o.playNative);
   if (!['fail', 'report'].includes(osdPolicy)) throw new TokenError(`--osd-errors ${osdPolicy}: fail or report`);
   if (!['auto', 'off', 'on'].includes(a15Arg)) throw new TokenError(`--a15 ${a15Arg}: auto, off or on`);
@@ -528,7 +533,7 @@ export async function openSession(o = {}) {
     take: 'stand-in', cpu2: cpu2Arg, camapp: camappArg, play_native: playNativeArg, creative_dial: o.creativeDial ?? null, held: o.held ?? [], a15: a15Arg, device: deviceArg, lang: langArg };
   let frame = null, sessionNo = 0, cpu2Said = false;
   const baseEnv = { rom, resBlock, nand: E.loadNand(), createHash: E.createHash, ...E.scpuEnv(),
-    ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: E.loadImage() } : {}), loaded: o.loaded ?? 'auto', ...(secReady ? { secReady } : {}), ...(strictLog ? { strict: strictLog } : { strict: 'off' }),
+    ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: E.loadImage() } : {}), loaded: o.loaded ?? 'auto', cpuFaults: cpuFaultsArg, ...(secReady ? { secReady } : {}), ...(strictLog ? { strict: strictLog } : { strict: 'off' }),
     deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),
     wallClock: () => Number(process.hrtime.bigint()) / 1e9, debugHost: { holdStop: (r) => holdStop(r), settingNames: () => settingNames(MODEL) },
     onFrame: (w, h, raw, meta) => { frame = { w, h, raw: raw.slice(), sha16: meta.sha16, device: meta.device }; }, onAudio: () => {} };
@@ -903,6 +908,7 @@ export async function openSession(o = {}) {
     if (STORAGE) { try { cardRows = listing(); } catch (e) { if (BUG(e)) throw e; cardRows = { error: e.message }; } }
     return { summary: true, ok: failed === null, model: MODEL, osd_errors_policy: osdPolicy, patch: fw ? patchLine(fw.summary) : null, patch_audit: audit ?? startAudit, stand_ins: [...standins], pokes, harness_inputs: harness, calls,
       card: cardRows, card_file: cardFile, nvram: nv.file, errors: [...errors], steps: records.length, failed, ...(strictLog ? { strict: strictLog.doc() } : {}),
+      ...(cpuFaultsArg === 'lenient' ? { cpu_faults: cpuFaultsDoc() } : {}),
       traces: armedLog.length ? { armed: armedLog, now: describe(), counts: Object.fromEntries(hitTotals), hits_dropped: hitsDropped, stops: stopCount } : null, ended_at_stop: ended };
   };
   return {

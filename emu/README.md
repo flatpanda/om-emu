@@ -1208,6 +1208,21 @@ site on bytes the patch changed is listed even when the allowlist names it. A st
 reaches would be listed too, and on other bodies nothing is allowed. Off, the default, it costs nothing: no page
 leaves the memory's fast paths.
 
+### CPU strictness faults
+
+```sh
+node emu/bin/play.mjs --cpu-faults lenient                                  # complete them; status cpu_faults
+node emu/bin/session.mjs --model E143 --cpu-faults lenient 'wait:1500 s1'   # the summary's cpu_faults and a cpu-faults: line
+```
+
+The CPU stops (fault 6, or 1 in the UDF float unit) where the firmware reads an undefined flag, touches PSW inside its
+write window, sets a reserved PSW bit, divides by 0 or overflows a divide, or gives the float unit a NaN, an infinity
+or a subnormal. `--cpu-faults strict`, the default, keeps those stops. `--cpu-faults lenient` (`bin/play.mjs`,
+`bin/session.mjs`; `createMachine`'s `cpuFaults`) completes each with a named assumption's value (A-CPU-UNDEF,
+A-CPU-PSWDELAY, A-CPU-PSWRSV, A-CPU-DIV0, A-CPU-DIVOVF, A-UDF-IEEE, A-UDF-FCMP, A-UDF-F2I; `emu/FIDELITY-NOTES.md`
+3.2 lists the values and their evidence) and counts the hits, with the first and last pc, in the status's and
+session.json's `cpu_faults`. It is not among session.json's args: give it again with `--replay`.
+
 ## The card's files
 
 A modified firmware that reads files from the card (its settings, its tables) needs them there before it starts, and

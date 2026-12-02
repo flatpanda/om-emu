@@ -5,7 +5,7 @@
 // (emu/README.md "Scripted sessions").
 //   node emu/bin/session.mjs [--model CODE] [--patch FILE... | --main FILE] [--card FILE] [--no-card]
 //                            [--card-put DOS/PATH=LOCAL]... [--card-get DOS/PATH=LOCAL]... [--nvram off|FILE]
-//                            [--loaded auto|on|off] [--sec-ready] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--a15 auto|off|on] [--device tft|evf]
+//                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--a15 auto|off|on] [--device tft|evf]
 //                            [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--camapp 1|2|3] [--play-native auto|on|off] [--lang CODE]
 //                            [--osd-errors fail|report] [--settle MS] [--out DIR] [--script FILE]... [TOKEN...]
 // --rotate runs PER_ROTATE natively (play's --rotate, H-ROTINIT; auto by default: on where the body has it, E143,
@@ -57,6 +57,7 @@ const SPEC = [
   { opt: '--card-get', type: 'str', repeat: true, metavar: 'DOS/PATH=LOCAL' },
   { opt: '--nvram', type: 'str', default: 'off', metavar: 'off|FILE' },
   { opt: '--loaded', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' },
+  { opt: '--cpu-faults', type: 'str', choices: ['strict', 'lenient'], default: 'strict' },   // src/core/cpufaults.mjs
   { opt: '--sec-ready', type: 'flag', default: false },
   { opt: '--strict', type: 'str', choices: ['on', 'cache', 'off'] },                 // absent: OM_STRICT (src/lab/strict.mjs)
   { opt: '--creative-dial', type: 'int', metavar: 'K' },
@@ -95,7 +96,7 @@ async function main(argv) {
   if (await provision(PROG, { make: false })) return 1;       // no download here: a model without its blocks is refused
   let s;
   try {
-    s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, secReady: a.sec_ready, strict: a.strict ?? undefined,
+    s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, cpuFaults: a.cpu_faults, secReady: a.sec_ready, strict: a.strict ?? undefined,
       creativeDial: a.creative_dial, held: a.held, a15: a.a15, device: a.device, rotate: a.rotate, cpu2: a.cpu2, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
   } catch (e) {
     if (!(e instanceof SessionRefused)) throw e;
@@ -110,6 +111,10 @@ async function main(argv) {
   if (sum.strict) {
     const { strictLine } = await import('../src/lab/strict.mjs');
     err(strictLine(sum.strict));
+  }
+  if (sum.cpu_faults) {
+    const { cpuFaultsLine } = await import('../src/core/cpufaults.mjs');
+    err(cpuFaultsLine(sum.cpu_faults));
   }
   const f = sum.failed;
   const poked = sum.pokes.length ? `; POKED: ${sum.pokes.length} write(s) (${sum.pokes.map((p) => `step ${p.step} ${p.addr ?? p.token}`).join(', ')}): the run depends on memory the firmware did not write` : '; no poke';

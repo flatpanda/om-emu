@@ -75,9 +75,11 @@
 // The lab's call on a synthetic block of hand-written functions (test_slice.mjs sliceUnits).
 // The interrupt routes of the IRQs several cores attach, their lookup and the INTC-call rule on hand-written bytes
 // (test_irqroute.mjs irqRouteUnits).
+// The CPU's strictness faults as named assumptions in both modes (test_cpufaults.mjs cpuFaultUnits).
 //   node emu/bin/test-pure.mjs [--facts | --no-facts]
 import { vectors } from '../test/test_vectors.mjs';
 import { coreTests } from '../test/test_core.mjs';
+import { cpuFaultUnits } from '../test/test_cpufaults.mjs';
 import { purity } from '../test/test_pure.mjs';
 import { cache } from '../test/test_regress.mjs';
 import { shaTests, bodyTests, driverTests, resultBoxTests, pageTests, cardTests } from '../test/test_web.mjs';
@@ -189,6 +191,7 @@ const co = coreTests();
 console.log(`core: lockstep step() vs run(1) ${co.lockstep.cases - co.lockstep.bad.length}/${co.lockstep.cases} (${co.lockstep.faults} faulting), mutant 7 caught: ${co.mutant.bad.length ? 'yes' : 'NO'}; lengths over ${co.lengths.pairs} (op, p) pairs; udf07 ${co.bsch.checks - co.bsch.bad.length}/${co.bsch.checks}`);
 co.bad.forEach((x) => console.log('  ', x));
 bad += co.bad.length;
+report('CPU strictness faults as named assumptions, strict and lenient (src/core/cpufaults.mjs)', cpuFaultUnits());
 const ca = cache();
 report('decode-cache checks', { checks: ca.checks, bad: ca.bad });
 report('sha256', shaTests());

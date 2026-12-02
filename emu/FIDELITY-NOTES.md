@@ -118,6 +118,8 @@ Each note was checked against the cited code. Paths are relative to the reposito
 
 **Expected / concern:** The MN10300 delivers such conditions to exception vectors, if it raises them at all (see 3.2). Firmware that relies on exception handling, such as recovery, logging or lazy setup, cannot be emulated.
 
+Since 2026-12-01 the faults the hardware does not raise at all have a lenient mode (3.2, `--cpu-faults lenient`); the rest still stop in both modes, and exception vectoring remains open.
+
 **Confidence:** high
 
 ### 3.2 Strictness faults the hardware does not raise
@@ -131,6 +133,21 @@ Each note was checked against the cited code. Paths are relative to the reposito
 One such divide is met in the lab (2026-10-29): E144 with an exFAT card divides by 0 at `0x5032574f` (its movie parameters, with the blank settings store's 4K 60p mode, `docs/hle-gaps/4.8.md` 4.8.7), and the quotient then decides a compare (the quotient kept, or 0). The manual gives that divide V=1 and leaves Dn, MDR, N and Z undefined (`docs/mn10300-isa-spec.md` 4.6 and 8 item 1), so there is no value to model and it stays a stop; a hardware capture of DIVU by 0 would settle it.
 
 A second is met on E118 (2026-10-31): its movie record time divides by the movie recorder's frame rate without a test (`0x50535c40`), and the rate is 0 until a movie take or a movie's playback sets it up, on the camera too (`docs/model-survey.md` finding 59). There the quotient goes only to a field two of the query's seven callers read, none on the lab's paths, so S-MOVRATE stands in for that divide alone: not executed, its quotient taken as 0. The value is the lab's; the same capture would settle it.
+
+**Named assumptions (2026-12-01, `emu/src/core/cpufaults.mjs`):** each of these faults is now a named assumption, behind the option `--cpu-faults strict|lenient` (`bin/play.mjs`, `bin/session.mjs`; `createMachine`'s `cpuFaults`, the Simulator's `env.cpuFaults`). `strict`, the default, keeps every stop exactly as it was, for reverse-engineering runs and the gates. `lenient` completes the instruction with the assumption's value and counts the hit (count, first and last pc) in the play status's and session.json's `cpu_faults` and in `bin/session.mjs`'s summary and its `cpu-faults:` line. The lenient values are not firmware evidence: a session that depends on one has an unverified result, which the counts make visible. Tests: `emu/test/test_cpufaults.mjs` (every case below, on `step()` and the interpreter, in both modes).
+
+| Assumption | Replaces | Lenient value | Evidence |
+|---|---|---|---|
+| A-CPU-UNDEF | fault 6 on a flag consumer (Bcc, Lcc, ADDC, SUBC, ROL, ROR, udf21) reading a flag its producer left undefined | the flag's previous value (it stays marked undefined, so each read counts) | M: the flag is "undefined"; the kept value is I (isa spec 2.3) |
+| A-CPU-PSWDELAY | fault 6 on a flag consumer, `mov psw,Dn` or `and/or imm16,psw` within two instructions of an explicit PSW write | the PSW as written | M ch.3 2.4: "delayed for two instructions at most", old or new; the new value is I |
+| A-CPU-PSWRSV | fault 6 on `mov Dm,psw`, `or imm16,psw` or RTI's popped PSW with a reserved bit (0xC0F0) | the reserved bits stay 0 | M p.5 draws them as 0; not writable is I |
+| A-CPU-DIV0 | fault 6 on DIV/DIVU by 0 | V = 1; Dn and MDR unchanged; N, Z, C kept and marked undefined | M: V = 1, Dn, MDR, N, Z undefined; unchanged registers are I. The E144 and E118 divides above meet it |
+| A-CPU-DIVOVF | fault 6 on a DIV quotient outside int32 (INT64_MIN / -1 included) or a DIVU quotient of 2^32 or more | as A-CPU-DIV0 | M: V = 1, results undefined; unchanged registers are I |
+| A-UDF-IEEE | fault 1 on udf02-05 with a NaN, infinite or subnormal operand, a zero divisor, or an overflowing, underflowing or subnormal result | IEEE 754 binary32, round to nearest even, gradual underflow; a NaN result is 0x7fc00000 | X: binary32 RNE on normal values (`docs/om1-udf-spec.md` rows 7-13); the special cases are I, the NaN encoding I |
+| A-UDF-FCMP | fault 1 on udf06 with a NaN, infinite or subnormal operand | ordered by value; unordered (a NaN): Z = N = V = 0, C = 1 | D: E143's `>` and `>=` stubs (`0x5002b308`, `0x5002b31c`) test C after udf06 and force "less", which makes an unordered `>`/`>=` false; Z = N = V = 0 makes `<`, `<=`, `==` false too. The flags themselves are I |
+| A-UDF-F2I | fault 1 on udf14 128 of a NaN, an infinity or a finite value below -2^31 | 0x7fffffff | D: E143's `(unsigned)f` (`0x5002b114`) takes its software path only on 0x7fffffff, and that path classifies NaN and infinity (`0x5002b194`), so the code expects them back as 0x7fffffff; the negative overflow is I |
+
+Not covered, and still stops in both modes: undefined encodings (fault 1), `ff` (fault 5), misaligned data accesses and SP values (fault 3, M: "not guaranteed" / must be 0), TRAP, bus faults. On hardware those take an exception path, which needs the firmware's exception entry reverse-engineered first (3.1, C01). S-MOVRATE is unchanged: it skips E118's divide in both modes.
 
 **Confidence:** high
 

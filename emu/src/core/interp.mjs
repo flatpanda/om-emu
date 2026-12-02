@@ -22,6 +22,7 @@
 // and a pc whose fetch faults never has a TB, so an arrival there passes the main loop, which looks before the fetch.
 import { Fault, TbUndecidable, CODEPG, TOTAL, IO, CST, MmioFetch, FETCH, codePhys, cb, setSmcHook, ld8, ld16, ld32, st8, st16, st32, WHIT } from './mem.mjs';
 import { hex8Digits as hex } from '../util/hex.mjs';
+import { assume, A_UNDEF } from './cpufaults.mjs';
 import { R, S, D0, A0, SP, PC, PSW, LIR, LAR, FAULT, UNDEF, HAZ, Z, N, C, V, CC_USES, ccEval, cv, s8, s16, insnLength,
   step, CV, FG } from './cpu.mjs';
 
@@ -314,7 +315,8 @@ function shiftf(value, count, kind) {
   R[UNDEF] = (R[UNDEF] & ~15) | undef;
   return result;
 }
-function cond(cc, pc) { if ((R[UNDEF] & CC_USES[cc]) && MUT !== 2) throw new Fault(6, pc); return ccEval(cc, R[PSW]); }
+// An undefined flag read: fault 6, or in the lenient mode A-CPU-UNDEF (cpufaults.mjs), as step()'s readFlags
+function cond(cc, pc) { if ((R[UNDEF] & CC_USES[cc]) && MUT !== 2 && !assume(A_UNDEF, pc)) throw new Fault(6, pc); return ccEval(cc, R[PSW]); }
 function decode(pc, i) {
   cacheMisses++;
   let op, p = 0, len;

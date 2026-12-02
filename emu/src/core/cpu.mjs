@@ -4,6 +4,7 @@
 // instruction counts in insns, a code-fetch fault does not.
 import { Fault, MmioFetch, FETCH, cb, ld8, ld16, ld32, st8, st16, st32 } from './mem.mjs';
 import { hex8 as hx } from '../util/hex.mjs';
+import { assume, A_UNDEF, A_PSWDELAY, A_PSWRSV, A_DIV0, A_DIVOVF, A_UDF_IEEE, A_UDF_FCMP, A_UDF_F2I } from './cpufaults.mjs';
 export { Fault };
 
 export const Z = 1, N = 2, C = 4, V = 8;
@@ -61,7 +62,18 @@ export function pswFlags(value, written, undef) {
 }
 export function nz(v) { return (v === 0 ? Z : 0) | (v < 0 ? N : 0); }
 function flags(v, c, o) { R[PSW] = (R[PSW] & ~15) | (v === 0 ? Z : 0) | (v < 0 ? N : 0) | (c ? C : 0) | (o ? V : 0); R[UNDEF] &= ~15; }
-function readFlags(bits, hazard, pc) { if (hazard || (R[UNDEF] & bits)) throw new Fault(6, pc); }
+// A flag read inside the PSW write window or of an undefined flag: fault 6, or in the lenient mode A-CPU-PSWDELAY /
+// A-CPU-UNDEF (cpufaults.mjs): the PSW's value as it stands.
+function readFlags(bits, hazard, pc) {
+  if (hazard && !assume(A_PSWDELAY, pc)) throw new Fault(6, pc);
+  if ((R[UNDEF] & bits) && !assume(A_UNDEF, pc)) throw new Fault(6, pc);
+}
+// A PSW value with a reserved bit (0xC0F0) written by MOV Dm,PSW, OR imm16,PSW or RTI: fault 6, or in the lenient
+// mode A-CPU-PSWRSV: the reserved bits stay 0.
+function pswValue(value, pc) {
+  if (value & 0xc0f0) { if (!assume(A_PSWRSV, pc)) throw new Fault(6, pc); value &= ~0xc0f0; }
+  return value;
+}
 function add(l, r) { const x = (l + r) | 0; flags(x, (l >>> 0) + (r >>> 0) > 0xffffffff, (~(l ^ r) & (l ^ x)) < 0); return x; }
 function sub(l, r) { const x = (l - r) | 0; flags(x, (l >>> 0) < (r >>> 0), ((l ^ r) & (l ^ x)) < 0); return x; }
 function logic(x) { flags(x, false, false); return x; }
@@ -116,31 +128,41 @@ export function mulhu(a, b) {
 }
 export function mulhs(a, b) { let h = mulhu(a, b); if (a < 0) h = (h - b) | 0; if (b < 0) h = (h - a) | 0; return h; }
 
-// ---- UDF float unit (binary32 RNE, faults on NaN/Inf/subnormal in or out, invalid/overflow/underflow)
+// ---- UDF float unit (binary32 RNE, faults on NaN/Inf/subnormal in or out, invalid/overflow/underflow; in the lenient
+// mode IEEE 754 results instead, A-UDF-IEEE / A-UDF-FCMP / A-UDF-F2I, cpufaults.mjs)
 const FB = new Float32Array(2), FBI = new Int32Array(FB.buffer);
 const MIN_NORMAL = 1.1754943508222875e-38;
+const QNAN = 0x7fc00000;
 export function normalOrZero(v) { const e = (v >>> 23) & 0xff; return e !== 0xff && !(e === 0 && (v & 0x7fffff)); }
 export function udfFloat(nn, dn, dm, pc) {
-  if (!normalOrZero(dn) || !normalOrZero(dm) || (nn === 5 && !(dm & 0x7fffffff))) throw new Fault(1, pc);
+  const special = !normalOrZero(dn) || !normalOrZero(dm) || (nn === 5 && !(dm & 0x7fffffff));
+  if (special && !assume(A_UDF_IEEE, pc)) throw new Fault(1, pc);
   FBI[0] = dn; FBI[1] = dm;
   const x = FB[0], y = FB[1];
   const d = nn === 2 ? x + y : nn === 3 ? x - y : nn === 4 ? x * y : x / y;   // double; exact for +,-,* of f32
   FB[0] = d;                                   // round to binary32 (RNE)
   const r = FBI[0];
+  if (d !== d) return QNAN;                    // only reached lenient (a NaN needs a special operand)
   // overflow -> Inf; underflow (tiny before rounding) or subnormal result -> fault
-  if (!normalOrZero(r) || (d !== 0 && Math.abs(d) < MIN_NORMAL)) throw new Fault(1, pc);
+  if (!special && (!normalOrZero(r) || (d !== 0 && Math.abs(d) < MIN_NORMAL)) && !assume(A_UDF_IEEE, pc)) throw new Fault(1, pc);
   return r;
 }
 function udfFloatToInt(x, pc) {
   const e = (x >>> 23) & 0xff;
   if (e === 0) return 0;
-  if (e === 0xff) throw new Fault(1, pc);
+  if (e === 0xff || (x < 0 && (x & 0x7fffffff) > 0x4f000000)) {
+    if (!assume(A_UDF_F2I, pc)) throw new Fault(1, pc);
+    return 0x7fffffff;
+  }
   if (x >= 0 && x >= 0x4f000000) return 0x7fffffff;
-  if (x < 0 && (x & 0x7fffffff) > 0x4f000000) throw new Fault(1, pc);
   FBI[0] = x; return Math.trunc(FB[0]) | 0;
 }
 function udfCompare(dn, dm, pc) {
-  if (!normalOrZero(dm) || !normalOrZero(dn)) throw new Fault(1, pc);
+  if (!normalOrZero(dm) || !normalOrZero(dn)) {
+    if (!assume(A_UDF_FCMP, pc)) throw new Fault(1, pc);
+    FBI[0] = dm; FBI[1] = dn;
+    if (FB[0] !== FB[0] || FB[1] !== FB[1]) { pswFlags(C, 15, 0); return; }   // unordered
+  }
   FBI[0] = dm; FBI[1] = dn;
   pswFlags((FB[0] === FB[1] ? Z : 0) | (FB[0] < FB[1] ? N : 0), 15, 0);
 }
@@ -284,7 +306,7 @@ export function step(refetch = false) {
           else if (p === 0xfd) {
             const swap = S.mutant === MUT_RTI_SWAP;    // check_irq negative control
             value = (swap ? ld32((R[SP] + 4) | 0) : ld16(R[SP])) & 0xffff; target = ld32(swap ? R[SP] : (R[SP] + 4) | 0);
-            if (value & 0xc0f0) throw new Fault(6, pc);
+            value = pswValue(value, pc);
             R[SP] = (R[SP] + 8) | 0; R[PSW] = value; R[UNDEF] = 0; newHazard = S.mutant === MUT_RTI_WINDOW ? 2 : 0; jump = true;
           } else throw new Fault(1, pc);
           break;
@@ -331,18 +353,23 @@ export function step(refetch = false) {
         case 6: {
           const dividend = (BigInt(R[MDR]) << 32n) | BigInt(R[D0 + dst] >>> 0);
           const divisor = BigInt(R[D0 + src]);
-          if (divisor === 0n || (dividend === -(1n << 63n) && divisor === -1n)) throw new Fault(6, pc);
-          const q = dividend / divisor, r = dividend % divisor;
-          if (q < -(1n << 31n) || q > (1n << 31n) - 1n) throw new Fault(6, pc);
+          const q = divisor === 0n ? 0n : dividend / divisor;
+          if (divisor === 0n || q < -(1n << 31n) || q > (1n << 31n) - 1n) {   // INT64_MIN / -1 included
+            if (!assume(divisor === 0n ? A_DIV0 : A_DIVOVF, pc)) throw new Fault(6, pc);
+            pswFlags(V, V, Z | N | C); break;    // lenient: V = 1, Dn and MDR kept, N Z C undefined
+          }
+          const r = dividend % divisor;
           R[D0 + dst] = Number(q); R[MDR] = Number(BigInt.asIntN(32, r));
           pswFlags(nz(R[D0 + dst]), Z | N | V, C); break;
         }
         case 7: {
           const dividend = (BigInt(R[MDR] >>> 0) << 32n) | BigInt(R[D0 + dst] >>> 0);
           const divisor = BigInt(R[D0 + src] >>> 0);
-          if (divisor === 0n) throw new Fault(6, pc);
-          const q = dividend / divisor;
-          if (q > 0xffffffffn) throw new Fault(6, pc);
+          const q = divisor === 0n ? 0n : dividend / divisor;
+          if (divisor === 0n || q > 0xffffffffn) {
+            if (!assume(divisor === 0n ? A_DIV0 : A_DIVOVF, pc)) throw new Fault(6, pc);
+            pswFlags(V, V, Z | N | C); break;    // lenient: V = 1, Dn and MDR kept, N Z C undefined
+          }
           R[D0 + dst] = Number(BigInt.asIntN(32, q)); R[MDR] = Number(BigInt.asIntN(32, dividend % divisor));
           if (q <= 0x7fffffffn) pswFlags(nz(R[D0 + dst]), Z | N | V, C); else pswFlags(nz(R[D0 + dst]), Z | N, C | V);
           break;
@@ -359,14 +386,14 @@ export function step(refetch = false) {
         case 13: if (p > 0xd3) throw new Fault(1, pc); R[MDR] = R[D0 + dst] < 0 ? -1 : 0; break;
         case 14:
           if (p < 0xe4) R[D0 + dst] = R[MDR];
-          else if (p < 0xe8) { if (hazard) throw new Fault(6, pc); R[D0 + dst] = R[PSW] & 0xffff; }
+          else if (p < 0xe8) { if (hazard && !assume(A_PSWDELAY, pc)) throw new Fault(6, pc); R[D0 + dst] = R[PSW] & 0xffff; }
           else throw new Fault(1, pc);
           break;
         case 15:
           switch (p & 3) {
             case 0: if (R[A0 + src] & 3) throw new Fault(3, R[A0 + src]); R[SP] = R[A0 + src]; break;
             case 2: R[MDR] = R[D0 + src]; break;
-            case 3: value = R[D0 + src] & 0xffff; if (value & 0xc0f0) throw new Fault(6, pc);
+            case 3: value = pswValue(R[D0 + src] & 0xffff, pc);
               R[PSW] = value; R[UNDEF] = 0; newHazard = 2; break;
             default: throw new Fault(1, pc);
           }
@@ -491,9 +518,8 @@ export function step(refetch = false) {
               if (p === 0xfe) R[SP] = (R[SP] + simm) | 0;
               else if (p === 0xff) { st32(R[SP], next); R[MDR] = next; jump = true; target = (pc + simm) | 0; }
               else if (!wide) {
-                if (hazard) throw new Fault(6, pc);
-                value = p === 0xfc ? R[PSW] & imm : R[PSW] | imm;
-                if (value & 0xc0f0) throw new Fault(6, pc);
+                if (hazard && !assume(A_PSWDELAY, pc)) throw new Fault(6, pc);
+                value = pswValue(p === 0xfc ? R[PSW] & imm : R[PSW] | imm, pc);
                 R[PSW] = value; R[UNDEF] &= p === 0xfc ? imm : ~imm; newHazard = 2;
               } else throw new Fault(1, pc);
               break;

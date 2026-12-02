@@ -1519,8 +1519,10 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 {
   const { cycleUnits } = await import('../test/test_cycles.mjs');
   const { magnifyUnits } = await import('../test/test_magnify.mjs');
+  const { cpuFaultUnits } = await import('../test/test_cpufaults.mjs');
   for (const [label, r] of [
     ['static ES dependency cycle gate (emu/src)', cycleUnits()],
+    ['CPU strictness faults as named assumptions, strict and lenient (src/core/cpufaults.mjs)', cpuFaultUnits()],
     ['E147 AEL/AFL control & H-ADINIT E146 units', magnifyUnits()],
   ]) {
     console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);

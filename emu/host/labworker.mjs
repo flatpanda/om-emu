@@ -21,7 +21,7 @@ import { debugHost } from './debughost.mjs';
 import { createMemSampler } from './memprobe.mjs';
 import { CARD_VIEW } from '../web/cardfiles.mjs';
 
-const { args: a, flags, port, out, argv, patches, nvram: nvramFile, cardFiles, loaded, secReady } = workerData;
+const { args: a, flags, port, out, argv, patches, nvram: nvramFile, cardFiles, loaded, secReady, cpuFaults } = workerData;
 const post = (m, transfer) => parentPort.postMessage(m, transfer);
 const wallClock = () => Number(process.hrtime.bigint()) / 1e9;    // monotonic seconds, one clock on every thread
 // an input as the main thread posted it: its JSON text plus seq and t_wall
@@ -46,6 +46,7 @@ const env = {
   rom: fw?.rom ?? loadImage(), resBlock: fw?.resBlock ?? loadBlock(), nand: loadNand(), createHash, ...(trace?.fields ?? {}),
   ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: loadImage() } : {}),
   loaded,                            // --loaded: S-STALERAM (src/lab/sim.mjs loadedRanges)
+  cpuFaults: cpuFaults ?? 'strict',  // --cpu-faults (src/core/cpufaults.mjs)
   ...(secReady ? { secReady } : {}),  // --sec-ready: the main thread's static pass, and the watch (src/lab/secready.mjs)
   deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })),
   wallClock, queue, flags,

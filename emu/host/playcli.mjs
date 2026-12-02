@@ -98,12 +98,16 @@ const LOADED = { opt: '--loaded', type: 'str', choices: ['auto', 'on', 'off'], d
 // a 'play: patch audit: sec-ready: ...' line at the start, and the run-time watch of each session's lab, whose records
 // the status's and session.json's patch_audit.sec_ready carry. The lab's env too, not among session.json's args
 const SEC_READY = { opt: '--sec-ready', type: 'flag', default: false };
+// --cpu-faults strict|lenient: the CPU's strictness faults (src/core/cpufaults.mjs): strict, the default, stops at each
+// as before; lenient completes each with its named assumption's value and counts it in the status and session.json
+// (cpu_faults). The lab's env too, not among session.json's args (give it again with --replay)
+const CPU_FAULTS = { opt: '--cpu-faults', type: 'str', choices: ['strict', 'lenient'], default: 'strict' };
 // The parsed options: every option's key in ACTIONS' order, then no_wait_on_error; the --patch files, if any, as the
 // non-enumerable patch, --main's file (null when not given) as the non-enumerable main, --nvram's value (null when
 // not given) as the non-enumerable nvram, the --card-put items as the non-enumerable card_put ([] when none) and
-// --loaded's as loaded, --sec-ready's as sec_ready.
+// --loaded's as loaded, --sec-ready's as sec_ready, --cpu-faults' as cpu_faults.
 export function parsePlayArgs(argv) {
-  const r = parseArgs(PROG, argv, [...ACTIONS, PATCH, MAIN, NVRAM, CARD_PUT, LOADED, SEC_READY]);
+  const r = parseArgs(PROG, argv, [...ACTIONS, PATCH, MAIN, NVRAM, CARD_PUT, LOADED, SEC_READY, CPU_FAULTS]);
   if (r.sec_ready && r.main === undefined && !r.patch.length) r.error('--sec-ready needs --patch or --main (the overlay it watches)');
   if ((r.x_mutant || r.x_trim_keep !== null) && !r.debug_api) r.error('--x-mutant and --x-trim-keep need --debug-api');
   if (r.main !== undefined && r.patch.length) r.error('--main and --patch exclude each other (--main is the whole change to the main code block)');
@@ -115,6 +119,7 @@ export function parsePlayArgs(argv) {
   Object.defineProperty(a, 'card_put', { value: r.card_put });
   Object.defineProperty(a, 'loaded', { value: r.loaded });
   Object.defineProperty(a, 'sec_ready', { value: r.sec_ready });
+  Object.defineProperty(a, 'cpu_faults', { value: r.cpu_faults });
   for (const x of ACTIONS) {
     const k = x.opt.slice(2).replaceAll('-', '_');
     a[k] = r[k];
@@ -241,6 +246,7 @@ export async function main(argv) {
   const unloaded = overlay ? startUnloaded(overlay, a.loaded) : undefined;
   if (unloaded !== undefined) say(`play: patch audit: ${unloadedLine(unloaded)}`);
   if (secReady) say(`play: patch audit: ${secReadyLine(secReadyReport(secReady.static, null))}`);
+  if (a.cpu_faults === 'lenient') say('play: cpu-faults: lenient (each CPU strictness fault completes with its named assumption, counted in the status\'s cpu_faults; src/core/cpufaults.mjs)');
   if (cardFiles) say(`play: --card-put: ${cardFiles.map((f) => `${f.path} (${f.bytes.length} bytes)`).join(', ')} onto ${process.env.OM_EMU_CARD} before the first session`);
   const rom = overlay?.rom ?? loadImage();
   let switchTo = null, trying = null;
@@ -316,7 +322,7 @@ export async function main(argv) {
   }
   // a 16 MB stack (node's default is 4 MB): headroom for a request body that nests deeply, should a message of the lab
   // show part of it
-  worker = new Worker(new URL('./labworker.mjs', import.meta.url), { workerData: { args: a, flags, port: port2, out, argv, patches, nvram: nv.file, cardFiles, loaded: a.loaded, secReady }, transferList: [port2],
+  worker = new Worker(new URL('./labworker.mjs', import.meta.url), { workerData: { args: a, flags, port: port2, out, argv, patches, nvram: nv.file, cardFiles, loaded: a.loaded, secReady, cpuFaults: a.cpu_faults }, transferList: [port2],
     resourceLimits: { stackSizeMb: 16 } });
   worker.on('message', (m) => proxy.onMessage(m));
   const ended = await new Promise((resolve) => {

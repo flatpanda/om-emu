@@ -30,6 +30,7 @@ import { DpcTriggers } from './dev/dpc.mjs';
 import { Timer2 } from './dev/timer2.mjs';
 import { Adc } from './dev/adc.mjs';
 import { Cores } from './core/cores.mjs';
+import { setCpuFaults, cpuFaultMode } from './core/cpufaults.mjs';
 import { hex8 } from './util/hex.mjs';
 
 export { Unported, TbUndecidable };
@@ -91,9 +92,11 @@ export function onMachine(fn) {
 // watched; null, the default: the whole image in DRAM, nothing changes), fetchAudit (fn(pc, len), called as the fetch
 // guard is, after S-STALERAM's: it records and returns, src/lab/secready.mjs's watch, --sec-ready; null, the default:
 // none, and nothing changes), strict (the strict mode, src/lab/strict.mjs: {stores, reads, report}, src/core/mem.mjs
-// setStrict's; null, the default: off, nothing changes).
+// setStrict's; null, the default: off, nothing changes), cpuFaults (the CPU's strictness faults, src/core/cpufaults.mjs:
+// 'strict', the default, every such case is the fault it always was; 'lenient', each completes with its named
+// assumption's value and is counted).
 export const WATCH_LOG_MAX = 200000;
-export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null } = {}) {
+export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'strict' } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();
@@ -101,6 +104,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   resetCpu(insnLimit);
   resetInterp();
   S.mutant = mutant | 0;
+  setCpuFaults(cpuFaultMode(cpuFaults));
   S.vectorPage = BOARD.vector_page;              // the board's interrupt vectors' page (src/fw/board.mjs)
   configureInterp({ mutant, oneInsn });
   setCoverage(coverage === null ? null : coverage.mark);
@@ -111,7 +115,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // continues of LONG_CONT instructions or more; createMs: this createMachine call.
   const stats = { insns: 0, guestMs: 0, engineMs: 0, composeMs: 0, conts: 0, steps: 0, longInsns: 0, longMs: 0, longEngineMs: 0, createMs: 0 };
   const m = {
-    gen: myGen, clock, stats, mutant: mutant | 0, oneInsn: !!oneInsn,
+    gen: myGen, clock, stats, mutant: mutant | 0, oneInsn: !!oneInsn, cpuFaults: cpuFaultMode(cpuFaults),
     stderr(line) { stderrLines.push(line); if (!keepStderr && stderrLines.length > 2000) { stderrLines.splice(0, 1000); stderrBase += 1000; } },
     stderrCount() { return stderrBase + stderrLines.length; },
     // The device and trap lines from global index k on (test aid: the lines between two device-vector snapshots).

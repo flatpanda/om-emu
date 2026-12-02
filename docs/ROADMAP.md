@@ -728,7 +728,9 @@ baseline update with a recorded reason.
   unspecified (undefined flags, reserved PSW bits, DIV results, UDF special values) becomes a named assumption with a
   manual-backed default. A strict mode keeps today's stops for reverse-engineering runs; the player and the gates run
   the hardware-like default and count assumption hits in status. Exception vectoring follows once the firmware's
-  exception entry is reverse-engineered.
+  exception entry is reverse-engineered. Status (2026-12-01): the registry and the lenient values are in
+  (`emu/src/core/cpufaults.mjs`, `--cpu-faults strict|lenient`, FIDELITY 3.2); strict stays the default until the
+  gates' baselines are rerun under lenient and its changes recorded.
 - The memory-model artefacts of FIDELITY 3.6: replaced by the documented behaviour, or by an explicit assumption where
   nothing is documented.
 

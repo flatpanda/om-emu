@@ -22,6 +22,10 @@ import { dispsyncFacts, observeDispsync, releaseDispsync } from './dispsync.mjs'
 export let NAV_PRI = 50;
 export const POST_HOOKS = 140, STEP_HOOKS = 40000, STORM = 810;
 export const WAIT_STORM_PER_MS = 0.4, WAIT_HOOKS_PER_MS = 9;
+// the GUI's awaited event (B7; src/lab/play.mjs B7_GATE) and how long the lab lets it defer its messages (awaiting):
+// the Player's own gate limit (src/lab/player.mjs GATE_LIMIT_NS)
+const AWAITED = A(0x603710F8);
+export const DEFER_LIMIT_NS = 2000000000;
 export let WAIT_SLICE_MS = 10000;
 export function setNavPri(v) { NAV_PRI = v; }
 export function setWaitSliceMs(v) { WAIT_SLICE_MS = v; }
@@ -143,10 +147,32 @@ export class NavLab extends MM.MenuLab {
     this.posting = false;
     this.step_sets = 0;
     this.step_queued = 0;
+    this.await_since = null;         // [the awaited event, the lab time of the first set while it was awaited, the sets] (awaiting)
     this.pending_events = new Set();
     this.step_storm = STORM;
     this.set_callers = new Tally();
     super.preinit({ ...opts, store: 'native' });
+  }
+  // The B7 deferral (E143 0x5115c4fd..0x5115c5fa, D): while the GUI awaits an event (its word AWAITED != 0, set by a
+  // popup's OK to 0x9ac6 with Genifa timer 522, menu spec), its dispatch puts every other message back on its own
+  // queue (GESetEvent from 0x5115c5f6) unless the message is in the table at 0x614b7864, and the GUI task takes it
+  // again at once: the task spins over the messages that arrived until the awaited event comes (X: b7-gate's popup
+  // OK, MODE_SLEEP written and the application's 0x940d and 0x971d deferred about 10 times per ms of lab time, each
+  // take running the GUI's own observers again, whose database item sets post 0x1900). That is the firmware's own
+  // wait, not a storm, so with lab time running a set made while the word is non-zero is counted apart
+  // (awaiting), and the wait is bounded by lab time: an awaited event not taken within DEFER_LIMIT_NS of lab
+  // time from the first such set is an error. Without lab time nothing ends the wait, and every set counts (check_nav
+  // N3's MENU right after the OK).
+  awaiting() {
+    const w = this.time_mode ? this.sim.u32(AWAITED) : 0;
+    if (w === 0) { this.await_since = null; return false; }
+    const t = this.lab_time();
+    if (this.await_since === null || this.await_since[0] !== w) this.await_since = [w, t, 0];
+    else if (t - this.await_since[1] > DEFER_LIMIT_NS) {
+      throw new NavError(`the GUI awaits event ${h8(w)} for more than ${DEFER_LIMIT_NS / 1000000} ms of lab time, deferring its messages (${this.await_since[2]} sets meanwhile, step ${this.step_tag})`);
+    }
+    this.await_since[2] += 1;
+    return true;
   }
   native_init() {
     super.native_init();
@@ -162,7 +188,8 @@ export class NavLab extends MM.MenuLab {
     // does no work: the lab counts it as pending from its set to its take (I: the dispatch takes it off the list). The
     // E142 lineage's menu open sets 0x1002 about 980 times and takes it 3 times (X), which a count of every call
     // refused as a storm; a GUI that defers an event into itself again (check_nav N3's MENU) takes it before each set,
-    // so every set counts
+    // so every set counts. While the GUI awaits an event with lab time running (B7, awaiting()), its sets are counted
+    // apart and bounded by the wait's lab time instead
     this.wrap(MM.DISPATCH, (take) => (hle, r) => {
       if (this.posting) throw new NavError(`GUI ran during post (dispatch ${h8(MM.DISPATCH)} reached before sendEvent returned): the lab task does not outrank the GUI task`);
       this.pending_events.delete(this.sim.u32(r.sp + 396));
@@ -174,8 +201,10 @@ export class NavLab extends MM.MenuLab {
       const id = this.sim.u32(r.sp + 28);
       if (!this.pending_events.has(id)) {
         this.pending_events.add(id);
-        this.step_queued += 1;
-        if (this.step_queued > this.step_storm) throw new NavError(`event storm: more than ${this.step_storm} GESetEvent calls in step ${this.step_tag}`);
+        if (!this.awaiting()) {
+          this.step_queued += 1;
+          if (this.step_queued > this.step_storm) throw new NavError(`event storm: more than ${this.step_storm} GESetEvent calls in step ${this.step_tag}`);
+        }
       }
       return put(hle, r);
     });

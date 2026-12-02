@@ -314,6 +314,14 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   [...po.bad, ...lv.bad, ...ev.bad, ...sb.bad].forEach((x) => console.log('  ', x));
   bad += po.bad.length + lv.bad.length + ev.bad.length + sb.bad.length;
 }
+// the GUI's wait for an awaited event (B7) against the event storm guard (test_b7defer.mjs, docs/hle-gaps/4.3.md 4.3.21)
+{
+  const { deferSession } = await import('../test/test_b7defer.mjs');
+  const d = await deferSession();
+  console.log(`the GUI's wait for an awaited event against the storm guard: ${d.checks - d.bad.length}/${d.checks}`);
+  d.bad.forEach((x) => console.log('  ', x));
+  bad += d.bad.length;
+}
 // the VSC's histogram unit in play (test_hist.mjs, docs/hle-gaps/4.2.md 4.2.7): the live histogram with S-SCENE's live
 // view and playback's four histograms from the unit's bins, without and with --cpu2 native; the EVF switch under a run
 {

@@ -27,11 +27,6 @@
 //   has it: E143, E146, E147), cpu2 'auto'|'stand-in'|'native', camapp '1'|'2'|'3', playNative 'auto'|'on'|'off'
 //   (play's --cpu2, --camapp and --play-native), irq 'any'|'tb' (play's --irq, interrupt acceptance: any, the default,
 //   at every instruction boundary PSW allows, the machine's acceptAny; tb, the TB-layout look model at the idle point),
-//   time 'lab' (the default) | 'machine' (machine-owned time: CPU 0's
-//   instructions move the lab clock at insnNs ns each, 2 by default, and the timer units run on the device event
-//   scheduler; src/dev/sched.mjs, A-INSNTIME; the summary's time), lang CODE (play's --lang; default 'en', validated against the model's supported
-//   (play's --cpu2, --camapp and --play-native), irq 'tb'|'any' (interrupt acceptance: tb, the default, the TB-layout
-//   look model at the idle point; any, at every instruction boundary PSW allows, the machine's acceptAny),
 //   time 'lab' (the default) | 'machine' (machine-owned time: every core's
 //   instructions move the lab clock at insnNs ns each, 2 by default, and the timer units and the cores' wakes run on
 //   the device event scheduler; src/dev/sched.mjs, A-INSNTIME, A-CORETIME; the summary's time), lang CODE (play's --lang; default 'en', validated against the model's supported
@@ -477,8 +472,6 @@ export async function openSession(o = {}) {
     faultCounts = now;
     if (Object.keys(d).length) rec.cpu_faults = d;
   };
-  const irqArg = o.irq ?? 'tb';
-  if (!['tb', 'any'].includes(irqArg)) throw new TokenError(`--irq ${irqArg}: tb or any`);
   const irqArg = o.irq ?? 'any';
   if (!['any', 'tb'].includes(irqArg)) throw new TokenError(`--irq ${irqArg}: any or tb`);
   const cpu2Arg = validateCpu2(o.cpu2), camappArg = validateCamapp(o.camapp), playNativeArg = validatePlayNative(o.playNative);

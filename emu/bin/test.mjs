@@ -1647,7 +1647,6 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
     ['the machine\'s third core: core numbers, a turn each, bank 3\'s request, snapshot (src/core/cores.mjs, src/dev/intc.mjs)', await cores3Units()],
     ['machine-owned time: the device event scheduler, the timer units on it, the cores on it (src/dev/sched.mjs)', await mtimeUnits()],
     ['the machine\'s core 1: core numbers, a turn each, bank 1\'s request (src/core/cores.mjs, src/dev/intc.mjs)', await cores1Units()],
-    ['machine-owned time: the device event scheduler, the timer units on it (src/dev/sched.mjs)', await mtimeUnits()],
     ['K-DISPTASK\'s option (src/lab/disptask.mjs)', await disptaskUnits()],
     ['S-RELSEQ / S-SEQSTANDBY units (HALF_AF)', await fnLeverUnits()],
     ['session CLI --cpu2 / --camapp / --play-native units', sessionCliUnits()],

@@ -1323,7 +1323,6 @@ export class PlaySession extends N.NavSession {
     if (cpu3 === 'native' && !ON_LAB_MODEL) throw new ValueError(`--cpu3 native: ${MODEL}'s CPU 3 addresses are not read (E143 only, src/lab/cpu3.mjs)`);
     if (cpu3 === 'native' && !cpu2Native) throw new ValueError('--cpu3 native: needs CPU 2 native (--cpu2 auto or native, not under --strict cache)');
     const cpu3Native = cpu3 === 'native' || (cpu3 === 'auto' && ON_LAB_MODEL && cpu2Native);
-    const cpu3Native = cpu3 === 'native';
     // CPU 1 natively (--cpu1 stand-in|native, E143 only, off by default; src/lab/cpu1.mjs, docs/hle-gaps/4.6.md
     // 4.6.16): a further core beside CPU 2's (and CPU 3's), which it needs native
     const cpu1 = opts.cpu1 ?? 'stand-in';

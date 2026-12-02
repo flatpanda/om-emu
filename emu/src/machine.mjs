@@ -317,7 +317,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     cores,
     devices: { intc, timer, engine, vsc, bus, stub, scpu, clock: lclock, ...(hdmiPort ? { hdmi: hdmiPort } : {}), ...(audioPort ? { audio: audioPort } : {}), ...(linkPins ? { linkpins: linkPins } : {}), ...(gioKeys ? { gio_keys: gioKeys } : {}),
       ...(lensSsc ? { lens: lensSsc } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
-      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}),
+      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}),
       ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}), ...(coreWake ? { corewake: coreWake } : {}) },
     // the time option's state: {nsPerInsn, quantum, cores (the rule), retired (the instructions the machine counted
     // by the rule), ns (the lab time they took), slices, t (the lab time), events (the scheduler's events fired),
@@ -335,11 +335,6 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       }
       return st;
     },
-      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}),
-      ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}) },
-    // the time option's state: {nsPerInsn, quantum, retired (CPU 0's instructions the machine counted), ns (the lab
-    // time they took), slices, t (the lab time), events (the scheduler's events fired)}; null without it
-    timeState() { live(); return mtime === null ? null : { ...mtime.state(), events: sched.fired }; },
     getRegs() { live(); return getRegs(); },
     // 'p' / 'P' (registers 0..15 as cpu.mjs getRegs / setRegs, and the lab registers 16..19: HI, unit C,
     // unit D, unit V); null for a register the stub does not have.

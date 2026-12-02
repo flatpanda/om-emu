@@ -2,7 +2,7 @@
 //   cores1Units  (no firmware) a machine with the cores option's more: [3, 1]: each core reads its own core number at
 //                0x8050; core 0's quantum gives cores 2, 3 and 1 a turn each; a doorbell on bank 1 raises core 1's
 //                request and none of the others'; with more: [1] alone the machine has cores 0, 2 and 1
-//   cpu1Session  a default session has no core 1; with --cpu1 native core 1 runs CPU 1 from its entry 0x50008b7c through
+//   cpu1Session  a default session has no core 1 (cores 2 and 3, CPU 3 being native by default); with --cpu1 native core 1 runs CPU 1 from its entry 0x50008b7c through
 //                its kernel (K-BOOTSYNC1, K-STARTBITS) to its idle loop's halt 0x50038b09, the record of its boot as
 //                read, its 97 static tasks created; segment 8's six constructors run on it through CREQ from CPU 0
 //                (H-CPU1SEG8: the doorbell bank 1 +0x808 bit 8, CPUCALL_CPU1 in task context); the tasks of
@@ -90,7 +90,7 @@ export async function cpu1Session() {
     try {
       pl.open_session();
       const s = pl.session, used = pl.stand_ins_in_use();
-      ok(s.lab.sim.m.cores.others.join() === '2' && s.cpu1 === null && !('cpu1' in pl.opts()) && !used.includes('H-CPU1TASKS'),
+      ok(s.lab.sim.m.cores.others.join() === '2,3' && s.cpu1 === null && !('cpu1' in pl.opts()) && !used.includes('H-CPU1TASKS'),
         `default: no core 1 (${s.lab.sim.m.cores.others}), no CPU 1 stand-ins`);
       ref = shoot(pl);
       ok(new Set(ref).size === 3, `default: S1 down and up change the frame (${ref})`);
@@ -104,7 +104,7 @@ export async function cpu1Session() {
       const s = pl.session, c1 = s.cpu1, lab = s.lab, st = c1.status(), used = pl.stand_ins_in_use(), intc = lab.nk.intc;
       const boot = s.steps.flatMap((x) => x.cpu1 ?? []).map(([k, d]) => `${k} ${d}`);
       ok(pl.opts().cpu1 === 'native' && CPU1_STAND_INS.every((x) => used.includes(x)), `native: the option and the stand-ins (${used.filter((x) => /CPU1|BOOTSYNC1|CFLUSH1/.test(x))})`);
-      ok(st.boot.kind === 'halt' && st.boot.pc === '0x50038b09' && !st.parked && st.interleave && lab.sim.m.cores.others.join() === '2,1',
+      ok(st.boot.kind === 'halt' && st.boot.pc === '0x50038b09' && !st.parked && st.interleave && lab.sim.m.cores.others.join() === '2,3,1',
         `native: core 1 boots to the idle loop's halt 0x50038b09 (${JSON.stringify(st.boot)}, parked ${st.parked})`);
       ok(JSON.stringify(boot.slice(0, BOOT_LOG.length)) === JSON.stringify(BOOT_LOG), `native: the boot's record ${JSON.stringify(boot.slice(0, BOOT_LOG.length + 1))}`);
       const k1 = new NativeKernel(lab, 1), tasks = k1.tasks();

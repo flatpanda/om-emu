@@ -1540,6 +1540,7 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   const { resPatchUnits } = await import('../test/test_respatch.mjs');
   const { debugCpu2Units } = await import('../test/test_debug_cpu2.mjs');
   const { webArgsUnits } = await import('../test/test_web_args.mjs');
+  const { irqRouteUnits, irqRouteFirmware } = await import('../test/test_irqroute.mjs');
   for (const [label, r] of [
     ['session call token units (host/session.mjs)', callTokenUnits()],
     ['S-CAMFE control plane units', camFeUnits()],
@@ -1549,6 +1550,8 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
     ['resource-block (0101) patch units (src/fw/respatch.mjs)', resPatchUnits()],
     ['live debug API cpu2 op units', debugCpu2Units()],
     ['browser player cpu2 / camapp / play_native URL args', webArgsUnits()],
+    ['interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits()],
+    ['interrupt routes against E143\'s bytes (src/fw/irqroute.mjs)', irqRouteFirmware()],
   ]) {
     console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

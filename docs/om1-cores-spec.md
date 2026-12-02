@@ -138,7 +138,7 @@ CPU 0's 12 `retf`-entry tasks (D, bytes `de 00 00`): CAM_MAIN `0x0b`, `0x2c`, th
 
 CPU 1 core checks (D): the ARM shell path refuses other cores (`0x5003174f`: `mov (0x8050),d0; cmp 1,d0`, string `Only CPU1 is supported.`), and the CA53 start `0x5003bd93` goes to `0x5003be6f` ("Warning ca53 start cpu:") unless the core is 1 (`0x5003bdab`). The ISC library (`ISC_send/receive/alloc_mem/attach_mem`, `0x5003a06b..0x5003ad40`) and the CPU 1 objects WIFI_ISC_*, BLE_ISC make the A53 the far end of CPU 1's network tasks (I). Whether the A53 runs Linux in production is ? (Linux appears only in debug help text `0x5003c809..`).
 
-Interrupt evidence (D): `0x50053fcd(irq, level, handler, cpu)` attaches IRQ 303-306 to CPU 1 only (AV init `0x50527be3..0x50527c2c`), 278/279 (`0x507f9127`, `0x507fa992`, MDET) and 286/287 (`0x50524c61`, `0x50524d02`, face) to CPU 3 only, 255 and 4 to CPU 0 only. Attach is exclusive: `0x5002e84e` writes the level into the target CPU's bank and 0 into the other three, keeping a per-CPU shadow at `0xa325ea80 + 0x590 * cpu` that enable `0x5002e9f3` writes back. So an IRQ attached "on all four CPUs" in a loop is routed to CPU 3 until some enable runs; which core finally takes 288-302, 307-309, 53/54 and 323-326 is ?.
+Interrupt evidence (D): `0x50053fcd(irq, level, handler, cpu)` attaches IRQ 303-306 to CPU 1 only (AV init `0x50527be3..0x50527c2c`), 278/279 (`0x507f9127`, `0x507fa992`, MDET) and 286/287 (`0x50524c61`, `0x50524d02`, face) to CPU 3 only, 255 and 4 to CPU 0 only. Attach is exclusive: `0x5002e84e` writes the level into the target CPU's bank and 0 into the other three, keeping a per-CPU shadow at `0xa325ea80 + 0x590 * cpu` that enable `0x5002e9f3` writes back. So an IRQ attached "on all four CPUs" in a loop is routed to CPU 3 until some enable or disable runs; which core then takes 282-283, 288-292, 296-302, 307-309, 53/54 and 323-326 is in hle-gaps/4.6.md 4.6.14 (D).
 
 ## 5. Inter-core traffic
 
@@ -251,7 +251,7 @@ What modelling each other core would take (I unless marked):
 
 ## 9. Open questions, ranked
 
-1. **Which core takes each shared IRQ.** Attach is exclusive (section 4), so the enable calls (`0x50054012`, `0x5002ea93`) for 288-292, 296-302, 307-309, 53/54 and 323-326 decide delivery; not scanned.
+1. **Which core takes each shared IRQ.** Answered 2026-12-01 (hle-gaps/4.6.md 4.6.14, D; table `emu/src/fw/irqroute.mjs`): enable-on writes only its own core's bank, so 323-326 (attached and enabled on all four) are taken by every core from its own bank; 53/54 and the imgpro IRQs 282-283, 288-292, 296-302 are disabled on all four at init and enabled on the posting or calling core around each operation; 307-309 (DSP0..2) are written straight into the bank of the core that asked for the transfer.
 2. **Which task executes the GUI creator `0x510609ce`.** Every candidate (CA_MAIN, HIGHLEVEL_MAIN) is a CPU 0 task, so "GUI on CPU 0" is I, not D.
 3. **What OSD_DRAW_CPU2 command 1 computes** (per-pixel arithmetic over a rectangle) and which GUI paths reach `0x50aea03a`; this decides whether a lab GUI session needs CPU 2. Answered 2026-11-09 (hle-gaps/4.6.md 4.6.2): it draws the histogram's two series as columns into the GUI's buffer (D, X), reached from OSDControl::drawHistogram `0x50ae9f5f` at idle, S1 and S2 (X); the debug shell's `cw_drawHistogram` (`0x50b3d0c0`) is the other caller of `0x50ae9f5f` (D).
 4. **The CPU 0 -> CPUs 1..3 command channels** (`0x97f0009c..`, `0x97f000c0..`): who writes them and when (standby, DRAM clock change), and what memory `0x97f00000` is.

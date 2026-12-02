@@ -73,6 +73,8 @@
 // The Stand-ins tab's rows: one for every label a session can report in use (test_standins.mjs standinsUnits).
 // What a picture is, said at the picture: the sentences and the two pages' copies (test_sources.mjs sourcesUnits).
 // The lab's call on a synthetic block of hand-written functions (test_slice.mjs sliceUnits).
+// The interrupt routes of the IRQs several cores attach, their lookup and the INTC-call rule on hand-written bytes
+// (test_irqroute.mjs irqRouteUnits).
 //   node emu/bin/test-pure.mjs [--facts | --no-facts]
 import { vectors } from '../test/test_vectors.mjs';
 import { coreTests } from '../test/test_core.mjs';
@@ -155,6 +157,7 @@ import { sessionCliUnits } from '../test/test_session_cli.mjs';
 import { resPatchUnits } from '../test/test_respatch.mjs';
 import { debugCpu2Units } from '../test/test_debug_cpu2.mjs';
 import { webArgsUnits } from '../test/test_web_args.mjs';
+import { irqRouteUnits } from '../test/test_irqroute.mjs';
 
 let runFacts = false;
 for (const arg of process.argv.slice(2)) {
@@ -273,6 +276,7 @@ report('session CLI --cpu2 / --camapp / --play-native options (bin/session.mjs, 
 report('resource-block (0101) patch extraction, diff and summary (src/fw/respatch.mjs)', resPatchUnits());
 report('live debug API cpu2 inspection op (src/debug/live.mjs)', debugCpu2Units());
 report('browser player cpu2 / camapp / play_native URL args and session text (web/args.mjs, web/ui.mjs)', webArgsUnits());
+report('interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits());
 if (runFacts) {
   const fa = factsTests();
   report(`firmware facts (${fa.models} unpacked main blocks)`, fa);

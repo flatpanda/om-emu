@@ -29,9 +29,9 @@
 //                    runs on the second timer unit, src/dev/timer2.mjs, finding 155). The session is camapp 1's
 //                    (the Player's camapp '1'): S-PLAYSEQ and S-PLAYCOMP are its stand-ins, and under control
 //                    camapp 3 (E143's default) the play module runs natively and installs neither
-//                    (docs/hle-gaps/4.3.md 4.3.37). On E143 a camapp 3 control pins where that path stops today:
-//                    OK in playback, whose first image program (a full-size decode into a buffer off the lab's
-//                    memory) S-IMGPIPE refuses at its go
+//                    (docs/hle-gaps/4.3.md 4.3.37). On E143 a camapp 3 session follows (wizardSession): OK in
+//                    playback opens the wizard over a copy of the picture the native play module makes on S-IMGPIPE
+//                    (a full-size decode into MM's bank 0x22, then a scale into a second view bank, 4.3.38)
 //   node emu/test/test_playinfo.mjs   (with OM_EMU_MODEL=E122 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -169,36 +169,82 @@ export async function playInfoSession() {
     }
   }
   if (MODEL === 'E143') {
-    const c3 = wizardControl(Player, PLAYER_PARSER, env);
+    const c3 = await wizardSession(Player, PLAYER_PARSER, env);
     checks += c3.checks; bad.push(...c3.bad);
   }
   return { checks, bad };
 }
 
-// The control under control camapp 3 (E143's default; docs/hle-gaps/4.3.md 4.3.37): two shots, PLAY's view decoded
-// natively (S-IMGPIPE's decode), then OK in playback. Its first image program is a full-size decode (the unit masks A
-// 0x80001, B 0x100001, C 0x107: the decode's without the prefilter and the resizer's map) of the 1620 x 1080 picture
-// into 0xcfbd5400, which no backed range of om1.bus holds: S-IMGPIPE refuses it at the go and the session stops in
-// ID_ST_DRAWING. When that program is modelled this control fails, and the session above gets its camapp 3
-// counterpart
-const WIZARD_STOP = /om1\.imgpipe UNKNOWN write 0x9c2000f4 size 4 value 0x00000005 .*\(the unit masks 0x00080001, 0x00100001, 0x00000107 are not the decode's/;
-function wizardControl(Player, PLAYER_PARSER, env) {
+// The camapp 3 session (E143's default; docs/hle-gaps/4.3.md 4.3.37, 4.3.38): two shots, PLAY's view decoded natively
+// (S-IMGPIPE's decode), then OK in playback opens the playback wizard, as under camapp 1. Before the wizard is drawn
+// the native play module copies the picture shown into a second view bank in two image programs: a full-size decode
+// (the unit masks A 0x80001, B 0x100001, C 0x107: the decode's without the prefilter and the map) of the play buffer's
+// 1620 x 1080 picture into MM's bank 0x22 (0xcfbd5400, 1664 pixels a row; the codec's work in bank 0x5a,
+// 0xc620f400), then the memory program with the prefilter (A 0x80301, B 0x100001, C 0) scaling it to 900 x 600 into
+// the live-view bank's second element 0x9a43e000, which IMG1 shows under the wizard. Checked: the wizard's state and
+// a changed frame, the two runs' words, the full-size bytes as the independent decoder's samples (3074 pairs), the
+// view bank's as the test's own prefilter and interpolation of them (test_imgpipe.mjs expectedView, the taps of the
+// library's row for 1620 to 900), IMG1 on that bank; PLAY from the wizard back to the shooting screen and PLAY showing
+// the view again with one more view decode
+const PICTURE = [1620, 1080], VIEW = [900, 600], TAPS = [68, 34, -4];
+// MM's bank 0x5a (the codec's work) and bank 0x22's first element (the full-size picture), and the live-view bank
+// 0x0a's second element (the wizard's view): src/fw/board.mjs play_banks; the addresses and pitches X
+const FULL_WORK = 0xC620F400, FULL_DST = 0xCFBD5400, FULL_PITCH = 2 * 1664, WIZARD_VIEW = 0x9A43E000, VIEW_PITCH = 2 * 5568;
+async function wizardSession(Player, PLAYER_PARSER, env) {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { expectedView } = await import('./test_imgpipe.mjs');
+  const { decodeJpeg: refDecode } = await import('../refs/jpeg.mjs');
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '3' }, env);
   pl.open_session();
-  const s = pl.session, lab = s.lab, pipe = lab.sim.m.devices.imgpipe;
+  const s = pl.session, lab = s.lab, pipe = lab.sim.m.devices.imgpipe, bus = lab.sim.m.devices.bus;
   const press = (k) => { s.key(k, 'down'); s.camapp.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); s.camapp.pump(); s.idle_slice(lab.lab_time() + 1200e6); };
-  const name = () => lab.state_names.get(lab.state());
-  s.idle_slice(lab.lab_time() + 1500e6);
-  for (const k of ['s1', 's2', 's1', 's2', 'play']) press(k);
-  const runs = pipe.runs;
-  ok(name() === SINGLE && runs >= 1, `E143 camapp 3: PLAY ${name()}, ${runs} decodes on S-IMGPIPE`);
-  let stop = null;
-  try { press('ok'); } catch (e) { stop = e.message; }
-  ok(stop !== null && WIZARD_STOP.test(stop) && name() === 'SS_PLAY_SINGLE/ID_ST_DRAWING' && pipe.runs === runs,
-    `E143 camapp 3: OK in playback ${stop ? `stopped (${name()}, ${pipe.runs - runs} runs): ${stop.split('\n').find((l) => /om1\.imgpipe/.test(l)) ?? stop.slice(0, 200)}` : `did not stop (${name()}): the full-size decode is modelled, give the session its camapp 3 counterpart`}`);
+  const name = () => lab.state_names.get(lab.state()), digest = () => createHash('sha256').update(s.frame('boundary', true)[2]).digest('hex');
+  const rows = (a, pitch, w, h) => { const row = 2 * w, out = new Uint8Array(row * h); for (let y = 0; y < h; y++) bus.read(a + y * pitch, out, y * row, row); return out; };
+  try {
+    s.idle_slice(lab.lab_time() + 1500e6);
+    for (const k of ['s1', 's2', 's1', 's2']) press(k);
+    const shooting = lab.state();
+    press('play');
+    const runs = pipe.runs, f0 = digest();
+    ok(name() === SINGLE && runs >= 1, `E143 camapp 3: PLAY ${name()}, ${runs} decodes on S-IMGPIPE`);
+    press('ok');
+    const fw = digest(), [full, mem] = pipe.log.slice(-2), added = pipe.runs - runs;
+    ok(name() === WIZARD && fw !== f0 && added === 2, `E143 camapp 3: OK ${name()}, the frame ${fw === f0 ? 'unchanged' : 'changed'}, ${added} runs (the wizard drawn and two runs expected)`);
+    ok(full?.full === true && full.width === PICTURE[0] && full.height === PICTURE[1] && full.work === FULL_WORK && full.dst === FULL_DST && full.pitch === FULL_PITCH
+      && full.dst_width === PICTURE[0] && full.dst_height === PICTURE[1],
+      `E143 camapp 3: OK's first run is the full-size decode into bank 0x22: ${JSON.stringify(full)}`);
+    ok(mem?.memory === true && mem.src === FULL_DST && mem.src_pitch === FULL_PITCH && mem.width === PICTURE[0] && mem.height === PICTURE[1] && mem.dst === WIZARD_VIEW
+      && mem.pitch === VIEW_PITCH && mem.dst_width === VIEW[0] && mem.dst_height === VIEW[1] && JSON.stringify(mem.taps) === JSON.stringify([TAPS, TAPS]),
+      `E143 camapp 3: OK's second run scales it with the prefilter into the view bank 0x9a43e000: ${JSON.stringify(mem)}`);
+    // the bytes: the full-size picture as the independent decoder's samples, the view as the test's own computation
+    const stream = new Uint8Array(full?.bytes ?? 0);
+    if (full) bus.read(full.stream, stream);
+    const pic = full?.full ? refDecode(stream) : null;
+    if (pic && mem?.memory) {
+      const got = rows(FULL_DST, FULL_PITCH, ...PICTURE), [cy, cb, cr] = pic.components, w = PICTURE[0];
+      let wrong = 0;
+      for (let y = 0; y < PICTURE[1]; y++) for (let x = 0; x < w; x += 2) {
+        const o = 2 * (y * w + x), c = y * cb.width + (x >> 1);
+        if (got[o] !== cy.samples[y * w + x] || got[o + 1] !== cb.samples[c] || got[o + 2] !== cy.samples[y * w + x + 1] || got[o + 3] !== cr.samples[c]) wrong++;
+      }
+      ok(wrong === 0, `E143 camapp 3: bank 0x22's full-size picture is the independent decoder's samples as 3074 pairs (${wrong} pairs differ)`);
+      const view = rows(WIZARD_VIEW, VIEW_PITCH, ...VIEW), want = expectedView(pic, ...VIEW, TAPS).out;
+      let off = 0;
+      for (let i = 0; i < view.length; i++) if (view[i] !== want[i]) off++;
+      ok(off === 0, `E143 camapp 3: the wizard's view bank is the test's own computation from those samples (${off} of ${view.length} bytes differ)`);
+    } else ok(false, `E143 camapp 3: no runs to read (${JSON.stringify(full)}, ${JSON.stringify(mem)})`);
+    const img1 = s.last_planes?.planes?.IMG1 ?? {};
+    ok(img1.result === 'drawn' && img1.base === WIZARD_VIEW && img1.stride === VIEW_PITCH && img1.w === VIEW[0] && img1.h === VIEW[1],
+      `E143 camapp 3: IMG1 shows the wizard's view bank: ${JSON.stringify(img1)}`);
+    press('play');
+    ok(lab.state() === shooting, `E143 camapp 3: PLAY from OK's wizard to 0x${lab.state().toString(16)} ${name()}, the shooting screen's 0x${shooting.toString(16)}`);
+    press('play');
+    const last = pipe.last();
+    ok(name() === SINGLE && pipe.runs === runs + 3 && !last?.full && !last?.memory,
+      `E143 camapp 3: PLAY again ${name()}, ${pipe.runs - runs - 2} runs after the wizard's (one view decode expected): ${JSON.stringify(last)}`);
+  } catch (e) { bad.push(`E143 camapp 3: ${e.message.split('\n').find((l) => /om1\.imgpipe|Error/.test(l)) ?? e.message.slice(0, 300)} (${name()})`); }
   return { checks, bad };
 }
 

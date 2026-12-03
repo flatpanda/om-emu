@@ -180,4 +180,4 @@ export class PlayModule {
   }
 }
 // the stand-ins the native play module uses, in place of S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW (src/lab/player.mjs)
-export const PLAY_NATIVE_STAND_INS = ['H-PLAYSTART', 'S-IMGPIPE', 'A-IMGPIPE-1', 'A-IMGPIPE-2', 'S-PLAYDEC', 'A-JPEGDHT-1'];
+export const PLAY_NATIVE_STAND_INS = ['H-PLAYSTART', 'S-IMGPIPE', 'A-IMGPIPE-1', 'A-IMGPIPE-2', 'A-IMGPIPE-5', 'S-PLAYDEC', 'A-JPEGDHT-1'];

@@ -16,8 +16,10 @@
 //   the block's status, IRQ 288 while a status and its enable are set, write 1 to clear;
 //   the refusals, each for its reason: a go without the codec's start, other unit masks (the detail view's), a
 //   program word not written since the last run, the 4:2:0 mode, a crop, a rotation, the image format 3330, a work
-//   buffer on the lab's memory, a stream that is not 4:2:2, a destination off the bus's memory, taps that do not make
-//   128, a pre-reduced source, a start while a run is in progress.
+//   buffer on the lab's DRAM, a stream that is not 4:2:2, a destination off the bus's memory, taps that do not make
+//   128, a pre-reduced source, a start while a run is in progress;
+//   the direct and the memory program (the menu's background), the full-size decode into MM's bank 0x22 (1:1, the
+//   work buffer in bank 0x5a left as it was) and the memory program with the prefilter (OK in playback, camapp 3).
 // The firmware's own driver on the model runs in test_camapp.mjs (playDecodeSession, control camapp 3).
 //   node emu/test/test_imgpipe.mjs
 import { createMachine } from '../src/machine.mjs';
@@ -258,7 +260,7 @@ export function imgpipeUnits() {
     ['a crop', /a crop is not modelled/, { [P.src]: (WORK >>> 4) + 8 }],
     ['a rotation', /cross terms/, { [P.axy]: 0x100 }],
     ['the image format 3330', /only the image format 3074/, { [P.format]: 0x1000102 }],
-    ['a work buffer on the lab\'s memory', /work buffer .* on the lab's memory/, { [P.work]: 0xA0200000 >>> 4, [P.src]: 0xA0200000 >>> 4 }],
+    ['a work buffer on the lab\'s DRAM', /work buffer .* on the lab's DRAM/, { [P.work]: 0xA0200000 >>> 4, [P.src]: 0xA0200000 >>> 4 }],
     ['a destination off the bus\'s memory', /not on the bus's memory/, { [P.dst]: 0x90000000 >>> 4 }],
     ['taps that do not make 128', /do not make 128/, { [P.pfx]: 0x220045, [P.pfx_b]: 0x220045 }],
     ['a pre-reduced source', /centres/, { [P.cx]: (w / 2 - 1) << 3, [P.ccx]: (w / 2 - 1) << 3 }],
@@ -405,6 +407,73 @@ export function imgpipeUnits() {
   ok(refused(/\+0x220/, mgo), `the memory program: a go without +0x220 = 1 is refused: ${said.slice(said.indexOf('('))}`);
   memory({}, { codec: true });
   ok(refused(/codec's start in a program without the codec/, mgo), `the memory program: a codec start in it is refused: ${said.slice(said.indexOf('('))}`);
+
+  // ---- the full-size decode and the memory program with the prefilter (docs/hle-gaps/4.3.md 4.3.38), as OK in
+  // playback runs them under camapp 3: the decode's words without the map's and the prefilter's (A 0x80001), the
+  // destination the source's size in MM's bank 0x22, the codec's work in bank 0x5a (src/fw/board.mjs play_banks);
+  // then A 0x80301 scaling that picture from memory with the prefilter
+  const FWORK = 0xC620F400, FDST = 0xCFBD5400, FPITCH = 192, mapPf = [P.cx, P.cy, P.ccx, P.ccy, P.ax, P.ay, P.axy, P.ayx, P.cax, P.cay,
+    P.pf, P.pfx, P.pfx2, P.pfy, P.pfy2, P.pf_b, P.pfx_b, P.pfx2_b, P.pfy_b, P.pfy2_b];
+  ok(bus.span(FWORK, 0x99C6000) && bus.span(FDST, 4 * 0x99C6000) && !bus.dram(FDST), 'om1.bus backs MM\'s banks 0x5a and 0x22 (the board\'s play_banks), outside its DRAM');
+  bus.write(SRC, ac);
+  const fpic = refDecode(ac), fq = { pic: fpic, stream: SRC, w, h, dw: w, dh: h, dst: FDST, pitch: FPITCH, work: FWORK, taps: null };
+  const fmasks = [0x80001, 0x100001, 0x107];
+  const wsent = new Uint8Array(4096).fill(0x5a), fsent = new Uint8Array(FPITCH * 2 * h + 64).fill(0x5a);
+  bus.write(FWORK, wsent); bus.write(FDST - 32, fsent);
+  t0 = clock.t;
+  const fe = request(fq, {}, { masks: fmasks, skip: mapPf });
+  go(); clock.advance(t0 + RUN_NS);
+  {
+    const got = mem(FDST - 32, fsent.length), rowb = 2 * w;
+    let wrong = 0, spilled = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < rowb; x++) if (got[32 + y * 2 * FPITCH + x] !== fe.out[y * rowb + x]) wrong++;
+    for (let i = 0; i < got.length; i++) { const o = i - 32, inside = o >= 0 && o % (2 * FPITCH) < rowb && Math.floor(o / (2 * FPITCH)) < h; if (!inside && got[i] !== 0x5a) spilled++; }
+    const [cy] = fpic.components, last = u.last();
+    ok(wrong === 0 && spilled === 0 && fe.out.every((b, i) => i & 1 || b === cy.samples[i >> 1]) && last.full === true && last.work === FWORK && last.dst === FDST && last.dst_width === w
+      && mem(FWORK, wsent.length).every((b) => b === 0x5a) && rd(0x120) === 0x100000 && intc.high(irq),
+      `the full-size decode: after RUN_NS the codec's ${w} x ${h} picture is at the destination 1:1 as 3074 pairs (${wrong} bytes differ, ${spilled} beside them), the work buffer untouched (A-IMGPIPE-5), the decode's end raised`);
+  }
+  ack(); end();
+  for (const [name, re, over] of [['a destination of another size', /full-size decode's destination/, { [P.dst_size]: (h << 16) | (w - 2), [P.dst_last]: ((h - 1) << 16) | (w - 3) }],
+    ['the destination\'s centres another\'s', /full-size decode's centres/, { [P.dcx]: -((w - 3) << 11) }],
+    ['a work buffer on the lab\'s DRAM', /work buffer .* on the lab's DRAM/, { [P.work]: 0xA0200000 >>> 4, [P.src]: 0xA0200000 >>> 4 }]]) {
+    request(fq, over, { masks: fmasks, skip: mapPf });
+    ok(refused(re, go), `the full-size decode: ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+  }
+  // the memory program with the prefilter: the full-size picture at FDST to 80 x 48 (a ratio of 2: the library's row
+  // [64, 34, -2] on both axes)
+  const [pdw, pdh] = [80, 48], ptaps = TAPS[2048], pe = expectedView(fpic, pdw, pdh, ptaps), ppitch = 128;
+  const pmem = (over = {}, { skip = [] } = {}) => {
+    wr(0x2d8, 0x400101); wr(0x2e8, 0x400000); wr(0x2e0, 0); wr(0x2f4, 0x200002a); wr(0x2f8, 0x2611); rd(0x2f8);
+    wr(0x004, 0x80301); wr(0x014, 0x100001); wr(0x01c, 0); wr(0x2b4, rd(0x2b4)); wr(0x248, 0x594266); wr(0x250, 0x80301); wr(0x260, 0x100001); wr(0x268, 0);
+    const tw = [(ptaps[1] << 16 | ptaps[0]) >>> 0, ptaps[2] & 0xffff];
+    const words = { 0x46c: (FPITCH / 64) << 3, 0x470: 0x10000, 0x474: 0x76543210, 0x478: 0, 0x47c: 4, 0x480: 1, 0x484: 0x10000,
+      [P.cx]: (w - 1) << 3, [P.cy]: (h - 1) << 3, [P.ccx]: (w - 1) << 3, [P.ccy]: (h - 1) << 3, [P.ax]: pe.ax, [P.ay]: pe.ay, [P.axy]: 0, [P.ayx]: 0, [P.cax]: pe.ax, [P.cay]: pe.ay,
+      [P.pf]: 0x503, [P.pfx]: tw[0], [P.pfx2]: tw[1], [P.pfy]: tw[0], [P.pfy2]: tw[1], [P.pf_b]: 0x503, [P.pfx_b]: tw[0], [P.pfx2_b]: tw[1], [P.pfy_b]: tw[0], [P.pfy2_b]: tw[1],
+      [P.format]: 0x1000002, [P.pitch]: Math.ceil(ppitch / 64) << 3, 0xb478: 0x1a40003, 0xb47c: 0, [P.x0]: Math.trunc((pe.ax * -(pdw - 1)) / 2), [P.y0]: Math.trunc((pe.ay * -(pdh - 1)) / 2),
+      [P.src_size]: h << 16 | w, [P.src]: FDST >>> 4, 0xb554: (FPITCH * h) >>> 4, [P.dst]: MDST >>> 4, [P.dcx]: -((pdw - 1) << 11), [P.dcy]: -((pdh - 1) << 11),
+      [P.dst_size]: pdh << 16 | pdw, [P.dst_last]: (pdh - 1) << 16 | (pdw - 1), 0xb470: 0x47f, ...over };
+    for (const [o, v] of Object.entries(words)) if (!skip.includes(+o)) wr(+o, v);
+    wr(0x034, 0x100001); wr(0x03c, 0); wr(0x0cc, 0); wr(0x024, 0x80000); wr(0x220, 1); wr(0x13c, 0x100000); wr(0x140, 0); wr(0x0e8, 0x100000);
+  };
+  const psent = new Uint8Array(ppitch * 2 * pdh + 64).fill(0x5a);
+  bus.write(MDST - 32, psent);
+  t0 = clock.t;
+  pmem(); mgo(); clock.advance(t0 + RUN_NS);
+  {
+    const got = mem(MDST - 32, psent.length), rowb = 2 * pdw;
+    let wrong = 0, spilled = 0;
+    for (let y = 0; y < pdh; y++) for (let x = 0; x < rowb; x++) if (got[32 + y * 2 * ppitch + x] !== pe.out[y * rowb + x]) wrong++;
+    for (let i = 0; i < got.length; i++) { const o = i - 32, inside = o >= 0 && o % (2 * ppitch) < rowb && Math.floor(o / (2 * ppitch)) < pdh; if (!inside && got[i] !== 0x5a) spilled++; }
+    const last = u.last();
+    ok(wrong === 0 && spilled === 0 && last.memory === true && last.src === FDST && JSON.stringify(last.taps) === JSON.stringify([ptaps, ptaps]) && rd(0x120) === 0x100000,
+      `the memory program with the prefilter: the ${w} x ${h} picture at ${pdw} x ${pdh}, the test's own prefilter and interpolation (${wrong} bytes differ, ${spilled} beside them)`);
+  }
+  ack(); end();
+  pmem({}, { skip: [P.pfy2_b] });
+  ok(refused(/\+0x2e8c not written/, mgo), `the memory program with the prefilter: a prefilter word not written since the last run is refused: ${said.slice(said.indexOf('('))}`);
+  pmem({ [P.pfx]: 0x220045, [P.pfx_b]: 0x220045 });
+  ok(refused(/do not make 128/, mgo), `the memory program with the prefilter: taps that do not make 128 are refused: ${said.slice(said.indexOf('('))}`);
   return { checks: t.checks, bad: t.bad };
 }
 

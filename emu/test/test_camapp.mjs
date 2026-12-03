@@ -940,7 +940,7 @@ export async function playDecodeSession() {
         let wrong = 0;
         for (let i = 0; i < got.length; i++) if (got[i] !== want.out[i]) wrong++;
         ok(gui === GUI_DISP_SIMPLE && run.stream === pm.decodes.at(-1)?.src && run.bytes === file.length && run.width === PD_PICTURE[0] && run.height === PD_PICTURE[1] && run.dst === bank && run.pitch === PD_PITCH
-          && run.dst_width === PD_VIEW[0] && run.dst_height === PD_VIEW[1] && JSON.stringify([run.step, run.from, run.taps]) === JSON.stringify([PD_STEP, PD_FROM, [PD_TAPS, PD_TAPS]]) && !bus.span(run.work, 1),
+          && run.dst_width === PD_VIEW[0] && run.dst_height === PD_VIEW[1] && JSON.stringify([run.step, run.from, run.taps]) === JSON.stringify([PD_STEP, PD_FROM, [PD_TAPS, PD_TAPS]]) && bus.span(run.work, 1) && !bus.dram(run.work),
           `${tag}: ${what} (${gui}) decodes picture ${k}'s file (${file.length} bytes from SOI) to the bank 0x${bank.toString(16)}: ${JSON.stringify(run)}`);
         ok(wrong === 0, `${tag}: ${what}: the bank's ${got.length} bytes are the test's own computation from the independent decoder's samples (${wrong} differ)`);
         const f = shown(), img1 = f.planes.IMG1 ?? {};

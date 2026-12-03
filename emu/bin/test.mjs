@@ -933,8 +933,8 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 // performed or refused where Delete opens it) and INFO's still information, from the picture's own
 // record, camapp 1's session on every body: E143 here (S-PLAYCOMP's answer in the
 // component's struct), and E146, E147, the E118 family (S-PLAYSEQ's answer to the play module's request 3) and the
-// E144 family (S-PLAYCOMP's) each in a process of its own, PLAYINFO_JOBS at once; on E143 also camapp 3's control (OK
-// in playback stops at a full-size decode S-IMGPIPE refuses, docs/hle-gaps/4.3.md 4.3.37)
+// E144 family (S-PLAYCOMP's) each in a process of its own, PLAYINFO_JOBS at once; on E143 also camapp 3's session (OK
+// in playback opens the wizard over a copy of the picture made on S-IMGPIPE, docs/hle-gaps/4.3.md 4.3.38)
 {
   const { playInfoSession } = await import('../test/test_playinfo.mjs');
   const { spawn } = await import('node:child_process');

@@ -149,6 +149,12 @@ export const FAMILIES = {
     // attaches alike with the handler 0x5048bd68 (0x5048c411..0x5048c47b; docs/hle-gaps/4.3.md 4.3.24). E143's (D); E146
     // and E147 sit on the same board, their drivers not read; passive until a start
     imgpipe: { base: 0x9C200000, codec: 0x99900000, irq: 288, irq2: 289 },
+    // the play module's image banks on om1.bus (src/dev/bus.mjs; docs/hle-gaps/4.3.md 4.3.38): MM's bank 0x5a (one
+    // element of 0x99c6000 bytes, 10368 x 7776, at 0xc620f400: the pool construction 0x50534630..0x50534645, D) and
+    // bank 0x22 right after it (four elements of 0x99c6000, 5184 x 3888, at 0xcfbd5400: 0x50533f80..0x50533f95, D),
+    // [bank 0x5a's base, bank 0x22's end). The full-size decode's codec work and destination and the view decode's
+    // work lie in them (X). E146 and E147 give their own (src/fw/models.mjs)
+    play_banks: [0xC620F400, 0xCFBD5400 + 4 * 0x99C6000],
     // the lens mount (src/dev/lensssc.mjs; docs/hle-gaps/4.4.md 4.4.1, 4.4.2): the lens serial controller's registers
     // (every operand of LENS_SSC 0x502c0ea5..0x502c2193) and its IRQ 14 (the open 0x502c0e4e attaches 0x502c12c0 at
     // level 3); the units the lens path writes a few words of: the FCS unit, whose two words the open clears

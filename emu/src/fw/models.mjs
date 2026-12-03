@@ -555,8 +555,9 @@ export const MODELS = {
     res_len: 10176992, res_sha256: 'b05dac40db4a90d93476a46a705611f4653cfde224befd3bdbd46427d4c41a6b',
     panels: { tft: [900, 600], evf: [1600, 1200] },
     // E143's board; the compositor leaves the register blocks VSC_UNAPPLIED unapplied, as on E147 (I: which of them
-    // E146's firmware writes was not read)
-    board: { family: 'E143', vsc: { unapplied: VSC_UNAPPLIED } },
+    // E146's firmware writes was not read). The play banks (src/fw/board.mjs play_banks): MM's bank 0x5a at 0xc917e480
+    // (0x505116aa..0x505116bf) and bank 0x22 at 0xd2b44480 (0x505110a5..0x505110ba), the sizes and counts E143's (D)
+    board: { family: 'E143', vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000] },
     vsc_extra: [0x6800, 0x1400],
     // the touch panel runs (no touch: false) since 2026-11-14, as E147's: E143's driver and controller with a close
     // that waits for the touch task before its release (0x501ea754: OlyEvSt of pattern 4 on its flag at 0x501ea77d,
@@ -851,10 +852,12 @@ export const MODELS = {
     ],
     // E143's board (src/fw/board.mjs) but for the flash library, which E147 runs from its image head linked at
     // 0x3FFDEFE0 (memcpy/memset, the core-id getter: d32 calls from flash into it, X); the compositor leaves the
-    // register blocks VSC_UNAPPLIED unapplied
+    // register blocks VSC_UNAPPLIED unapplied. The play banks (src/fw/board.mjs play_banks): MM's bank 0x5a at
+    // 0xc917e480 (0x50520831..0x50520846) and bank 0x22 at 0xd2b44480 (0x5052022c..0x50520241), the sizes and counts
+    // E143's (D)
     board: {
       family: 'E143', library: { base: 0x3FFD0000, size: 0x30000, image: [0, 0x30000 - 0xEFE0, 0xEFE0] },
-      vsc: { unapplied: VSC_UNAPPLIED },
+      vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000],
     },
   },
   E144: {

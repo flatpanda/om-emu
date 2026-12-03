@@ -1,5 +1,6 @@
 // OM-Emu's DMA bus "om1.bus" as the OSD engine sees it, and its backed ranges:
-// 0xA0000000 + DRAM size = the lab DRAM, and the two live-view bank ranges, RAM allocated lazily (zero until written).
+// 0xA0000000 + DRAM size = the lab DRAM, and the two live-view bank ranges and the play module's banks (the board's
+// play_banks, where it gives them), RAM allocated lazily (zero until written; the ranges may overlap and share pages).
 // The CPU window 0xB8000000..0xBFFFFFFF and its register 0x98100058 (A17): the window aliases om1.bus at (byte 3 of the
 // register) << 27, re-pointed by every valid CPU store to the register (a debugger store is refused). Its reads, bad
 // offsets, widths and values are printed bus errors. A remap re-points the window's 64 KiB pages (mem.mjs remapPages):
@@ -16,16 +17,24 @@ import { cpuFaults } from '../core/cpufaults.mjs';
 
 const BUS_DRAM = 0xA0000000;
 const LV = [[0x95F6C000, 0xA0000000], [0xEE087000, 0xF533A000]];
+const PAGE4K = 0x1000;
 
 const WINREG = 0x98100000, WINREG_OFF = 0x58, WINREG_RESET = 0x17161514, WINDOW = 0xB8000000, WINDOW_SIZE = 0x08000000;
 const SEGMENT = 2 ** 27, PAGE = 0x10000;
 const WIN_BUF = new Uint8Array(4);
 export class Bus {
-  constructor(machine = null) {
+  // play: the board's play_banks [first, end) (src/fw/board.mjs; MM's banks 0x5a and 0x22, which the play module's
+  // image programs use: docs/hle-gaps/4.3.md 4.3.38), rounded out to 4 KiB, or null
+  constructor(machine = null, play = null) {
     this.m = machine;
     this.winreg = WINREG_RESET;
     this.base = [BUS_DRAM, LV[0][0], LV[1][0]];
     this.size = [DRAM_SIZE, LV[0][1] - LV[0][0], LV[1][1] - LV[1][0]];
+    if (play) {
+      const lo = Math.floor(play[0] / PAGE4K) * PAGE4K, hi = Math.ceil(play[1] / PAGE4K) * PAGE4K;
+      if (!(lo >= BUS_DRAM + DRAM_SIZE && hi <= 2 ** 32 && lo < hi)) throw new Error(`om1.bus: the play banks ${play.map((x) => '0x' + hex8Digits(x)).join('..')} are not above the bus DRAM`);
+      this.base.push(lo); this.size.push(hi - lo);
+    }
     this.lvPages = new Map();                 // 4 KiB page number -> Uint8Array
     this.onRemap = null;                      // the machine's: (segment) after every remap
     addRegion({ base: WINREG, size: 0x1000, kind: K_MMIO, name: 'om1.buswin',
@@ -131,13 +140,16 @@ export class Bus {
   // addr .. addr + len - 1 inside one backed range
   span(addr, len) {
     addr >>>= 0;
-    for (let i = 0; i < 3; i++) if (addr >= this.base[i] && (addr - this.base[i]) + len <= this.size[i]) return true;
+    for (let i = 0; i < this.base.length; i++) if (addr >= this.base[i] && (addr - this.base[i]) + len <= this.size[i]) return true;
     return false;
   }
+  // addr in the bus DRAM (the CPU's uncached view of the lab DRAM)
+  dram(addr) { addr >>>= 0; return addr >= BUS_DRAM && addr - BUS_DRAM < DRAM_SIZE; }
   left(addr) {
     addr >>>= 0;
-    for (let i = 0; i < 3; i++) if (addr >= this.base[i] && addr - this.base[i] < this.size[i]) return this.size[i] - (addr - this.base[i]);
-    return 0;
+    let n = 0;
+    for (let i = 0; i < this.base.length; i++) if (addr >= this.base[i] && addr - this.base[i] < this.size[i]) n = Math.max(n, this.size[i] - (addr - this.base[i]));
+    return n;
   }
   // address_space_read / write on om1.bus of a range the caller checked with span() (or left()).
   read(addr, out, at = 0, len = out.length - at) {

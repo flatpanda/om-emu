@@ -134,7 +134,9 @@ const BOOT_LOG = ['start CPU 0: CPUCONN_CPU0 153, CPUCALL_CPU0 154', 'skip H-CPU
 // on 0x2013 (0x51015f4f)
 const TASKS = [['WB_MOV', 0x200F, 0x5046AAE2], ['MVR_MAIN', 0x2002, 0x5045FD4C], ['SDET', 0x2010, 0x5050CD22], ['OSD_DRAW_CPU2', 0x2015, 0x51015F56]];
 const PROXY = 'CPUCONN proxy (CPU 0)';
-const STARTS = ['BOOT_CPU2', 'CPUCONN2', 'CPUCALL2', 'CONTEST_CPU2', 'USTART_L2', ...TASKS.flatMap(([n]) => [PROXY, n]), PROXY, 'AUD_WAKEUP', PROXY, 'AUD_LEVEL_MONITOR'];
+// where CPU 1 is native (E143's default since 2026-12-02) the AV init's AVM2 follows (H-CPU1AVM, docs/hle-gaps/4.6.md 4.6.17)
+const STARTS = (cpu1) => ['BOOT_CPU2', 'CPUCONN2', 'CPUCALL2', 'CONTEST_CPU2', 'USTART_L2', ...TASKS.flatMap(([n]) => [PROXY, n]), ...(cpu1 ? [PROXY, 'AVM2'] : []),
+  PROXY, 'AUD_WAKEUP', PROXY, 'AUD_LEVEL_MONITOR'];
 // AUD_WAKEUP on core 2 (docs/hle-gaps/4.6.md 4.6.7, X): its power-on list's PER_SIO calls of channel 14 served by
 // S-WM8946 at core 2's stops (open, configure, transfer, close: 7 opens and closes, 1356 register writes), its reply
 // 0x50035afd(0, 0x60a83d95, 0) (the call of 0x50a62d75) posted from its own task, 248 ms of lab time after its start
@@ -194,7 +196,7 @@ export async function cpu2Session() {
       ok(st.boot.kind === 'halt' && st.boot.pc === '0x50038b09' && !st.parked && st.interleave,
         `native: core 2 boots to the idle loop's halt 0x50038b09 (${JSON.stringify(st.boot)}, parked ${st.parked})`);
       ok(JSON.stringify(boot.slice(0, BOOT_LOG.length)) === JSON.stringify(BOOT_LOG), `native: the boot's record ${JSON.stringify(boot)}, want ${JSON.stringify(BOOT_LOG)}...`);
-      ok(JSON.stringify(st.started.map(([, n]) => n)) === JSON.stringify(STARTS), `native: core 2's task starts ${JSON.stringify(st.started)}`);
+      ok(JSON.stringify(st.started.map(([, n]) => n)) === JSON.stringify(STARTS(s.cpu1 !== null)), `native: core 2's task starts ${JSON.stringify(st.started)}`);
       const dev = c2.devices.slice(0, DEVICES.length).map(([d, a, , , r, pc]) => [d, a, r, pc]);
       ok(JSON.stringify(dev) === JSON.stringify(DEVICES), `native: core 2's first device accesses ${JSON.stringify(c2.devices.slice(0, 6))}`);
       // H-CPUCONN0: CPU 0's CPUCONN_CPU0 and CPUCALL_CPU0 wait; H-CPU2LOADER: USTART_L2 made no cross-core call and
@@ -329,9 +331,11 @@ export async function cpu2Histogram() {
         `${tag}: the replies go to CPU 0's queue ${q} by cpu_conn kind 1 (${replies.length} of ${o.sent}; ${JSON.stringify(replies[0])}), CPU 0's proxies ${proxies}`);
       // its device accesses besides the kernel's lock are its replies' cross-core sends alone, 9 a reply (X): the
       // send's ISC semaphore (group 1, 0x97000040) taken and released twice (0x5003b310 / 0x5003b31a) and the doorbell
-      // to CPU 0, bank 0 +0x808 = 1 (0x5002d6dc)
-      const dev = c2.run_devices.get('0x2015'), send = new Set(OSD_SEND_ACCESSES);
-      const sendOnly = dev && dev.n === 9 * o.replies.length && dev.first.every(([d, a, , , , pc]) => send.has(`${d} ${a} ${pc}`));
+      // to CPU 0, bank 0 +0x808 = 1 (0x5002d6dc); a take (bset at 0x5003b310, D) is a read and a write more each time
+      // it finds the bit set by another core, which happens with core 1 in the interleave (CPU 1 native, E143's default:
+      // 33 takes for 14 releases in this session, X), so the count is 9 a reply plus such pairs
+      const dev = c2.run_devices.get('0x2015'), send = new Set(OSD_SEND_ACCESSES), extra = dev ? dev.n - 9 * o.replies.length : -1;
+      const sendOnly = dev && extra >= 0 && extra % 2 === 0 && (s.cpu1 !== null || extra === 0) && dev.first.every(([d, a, , , , pc]) => send.has(`${d} ${a} ${pc}`));
       ok(px.every((b) => b.column === '54') && ref !== null && px.every((b, k) => b.edge === ref[k].edge) && sendOnly && c2.run_locks.get('0x2015') > 0,
         `${tag}: OSD_DRAW_CPU2 draws bin 5's column in both buffers, its device accesses its replies' sends alone (${JSON.stringify(px)} vs ${JSON.stringify(ref)}; ${JSON.stringify(dev ?? null)} for ${o.replies.length} replies, kernel lock accesses ${c2.run_locks.get('0x2015')})`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); }

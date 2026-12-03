@@ -35,8 +35,9 @@
 // has made its later starts and waits on its queue. The mutants cpu2-no-audmon and cpu2-no-audwakeup keep the one
 // start stood in (test_cpu2.mjs's controls).
 //
-// H-AUDTIME (time_steps below): while the port plays, the lab's one-jump time moves go from clock event to clock event
-// and deliver IRQ 43 at each slot's end. The debug API's advance and run-to-frame ring the VSC's doorbell directly
+// H-AUDTIME (time_steps below): while the port plays or records (RX since 2026-12-03: its period callback's flag feeds
+// AUD_WATCH_DOG, which resets the camera when RX stalls; docs/hle-gaps/4.1.md 4.1.26), the lab's one-jump time moves go
+// from clock event to clock event and deliver IRQ 43 at each slot's end. The debug API's advance and run-to-frame ring the VSC's doorbell directly
 // (src/debug/debugger.mjs) and are not stepped: one of them past several slot ends while the port plays underruns it.
 // run_to_frame's boundary is computed from the published VSC window (frame_start + length x line_ns), a second copy of
 // src/dev/vsc.mjs nextBoundary's arithmetic; a channel that becomes runnable only at the native command's chanSync
@@ -125,7 +126,8 @@ export class AudioHw {
     this.log.push(['H-AUDSTART', `AUD_MAIN ${main} and the tasks it starts (${this.starts.map(([t]) => t).join(', ')}) wait; port ${show(this.port.status())}`]);
   }
   // H-AUDTIME: the lab's stand-ins that move lab time in one jump while a task holds the CPU (the vsync wait's
-  // run_to_frame and the sleeps' advance, src/lab/display.mjs) go from clock event to clock event while the port plays,
+  // run_to_frame and the sleeps' advance, src/lab/display.mjs) go from clock event to clock event while the port plays
+  // or records (port.busy()),
   // and after each run the kernel's deliveries, IRQ 43 among them (its handler the firmware attached, run as the
   // kernel's lab-delivered sources run, in interrupt context): its re-arm then keeps pace, where one jump past several
   // slot ends left the port to underrun (X: the vsync wait's 16.7 ms jumps, two slot ends with no interrupt between)
@@ -141,7 +143,7 @@ export class AudioHw {
     };
     const advance = lab.advance.bind(lab), runToFrame = lab.run_to_frame.bind(lab);
     lab.advance = (ns, cause) => {
-      if (!port.playing) return advance(ns, cause);
+      if (!port.busy()) return advance(ns, cause);
       step(lab.lab_time() + ns);
       lab.time_log.push([cause, lab.vsc.time()]);
       lab.kernel.deliver();
@@ -149,7 +151,7 @@ export class AudioHw {
     };
     lab.run_to_frame = (c, cause) => {
       const ch = lab.vsc.channel(c);
-      if (!port.playing || !ch.running || !ch.line_ns) return runToFrame(c, cause);
+      if (!port.busy() || !ch.running || !ch.line_ns) return runToFrame(c, cause);
       step(ch.frame_start + ch.length * ch.line_ns);
       lab.vsync_frames.set(c, (lab.vsync_frames.get(c) ?? 0) + 1);
       lab.time_log.push([cause, lab.vsc.time()]);

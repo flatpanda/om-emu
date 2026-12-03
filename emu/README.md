@@ -227,7 +227,7 @@ information, S2 the capture display and the rec view. What runs below it is stoo
   at the bring-up and logs `0x1f000003`, as a camera with an erased area would.
 - On E143 a half press in focus beeps (`docs/hle-gaps/4.5.md` 4.5, `FIDELITY-NOTES.md` 7.14, 7.15). The audio hardware
   runs by default there (`--audio auto`; `--audio off` leaves it out, `--audio on` refuses a body without it): the
-  audio serial port's TX side with IRQ 43 and the SCA's page (`src/dev/audio.mjs`, A-AUDIO-1), the sound IC on
+  audio serial port's TX side with IRQ 43 (its RX since 2026-12-03, A-AUDIO-2) and the SCA's page (`src/dev/audio.mjs`, A-AUDIO-1), the sound IC on
   PER_SIO's channel 14 as a register file (S-WM8946, `src/lab/wm8946.mjs`), AUD_MAIN started at the bring-up
   (H-AUDSTART) with its CPU 2 starts answered (S-AUDCPU2), and the lab's time jumps taken event by event while the
   port plays (H-AUDTIME; `src/lab/audiohw.mjs`). The lamps' and sounds' module UI_OUT runs (H-UIOUTSTART), S-AFLOCK
@@ -396,7 +396,7 @@ information, S2 the capture display and the rec view. What runs below it is stoo
   which the EVF's OSD planes are at level 101 (PLANC `0xca`), drawn under camapp 3's A-EVFLEVEL-1 (the level as the
   OSD's own brightness, I; `docs/hle-gaps/4.3.md` 4.3.29). The AF module's event service SERV_MAIN runs from the
   bring-up (H-SERVSTART, 4.3.31), so a session takes more than four full shots (eight checked; before it, the fifth stopped on its
-  full queue). Known gap of the default (4.3.30): a movie stops at the audio port's RX open (4.1.25). With the
+  full queue). The mode dial's Movie runs on it with the audio port's RX recording silence (A-AUDIO-2, `docs/hle-gaps/4.1.md` 4.1.26; before, it stopped at the RX open, 4.1.25); a movie recording on the route is not read. With the
   Player's `camapp_play_native` (auto: on with camapp 3 where the body's rules read the play module) the play module runs natively too (H-PLAYSTART, `src/lab/playmod.mjs`;
   S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW not installed): PLAY loads and parses the picture and shows its view, decoded
   by the firmware's own request on the model of the image library's pipeline block and JPEG codec (S-IMGPIPE,

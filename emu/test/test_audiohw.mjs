@@ -7,9 +7,9 @@
 //                   underrun; an end whose last interrupt was not taken counts an overrun; TX run cleared lets the
 //                   slot playing play out with no interrupt; a start while that slot plays cuts it, its frames played
 //                   so far handed over; the played slots come out of take() in order with their start times; +0x20
-//                   bit 24 (the port enable's) kept as storage; refused: RX use (+0x00 bit 6, the RX words, an RX
-//                   arm), a start without the port and TX enabled or with another format, an arm of a slot outside
-//                   memory, another +0x44 bit, a halfword, a debugger write, an SCA start; the direct play's template
+//                   bit 24 (the port enable's) kept as storage; refused: an RX start without RX enabled, an RX arm
+//                   of an empty slot, a start without the port and TX enabled or with another format, an arm of a slot
+//                   outside memory, another +0x44 bit, a halfword, a debugger write, an SCA start; the direct play's template
 //                   with the whole sound in slot A and slot B armed empty: one interrupt at A's end with TX enable
 //                   cleared by the port, then none; the SCA page's storage;
 //                   the sound IC's register file (a write kept, a read answering it, a read of an unwritten register
@@ -17,7 +17,18 @@
 //                   event of source 'native', a gap starting another, nothing emitted (but counted) without an audio
 //                   output; H-AUDTIME around a stand-in lab: an idle port leaves the lab's time jumps alone, a vsync
 //                   and a sleep jump while it plays deliver one IRQ 43 per slot end with no underrun, and without it
-//                   the same jump underruns
+//                   the same jump underruns;
+//                   RX (A-AUDIO-2, docs/hle-gaps/4.1.md 4.1.26): the RX open's words (the configuration the driver's
+//                   template 0x60dbf334 writes, the slots, 0x300 arming both) are kept; RX enable and a start record
+//                   slot A, then slot B, one 768-byte slot every 4 ms of lab time, each end writing the slot's bytes as
+//                   silence (zeros) over what memory held and setting its done bit (+0x20 bit 0 / 1), IRQ 43 following
+//                   RX status & +0x2c; the ISR's write-back (the status read, 0x300 masked out) clears them and keeps
+//                   bit 24; a re-arm (0x100 / 0x200) keeps the stream going; an end whose last interrupt was not taken
+//                   counts as late, a slot ending with the other not armed is an overrun and recording stops; RX run
+//                   cleared ends the slot being recorded at once with nothing written; TX and RX run together, each
+//                   with its own slots and status; refused: an RX start with another RX configuration or without the
+//                   port enabled, an RX arm outside memory, another +0x20 bit; H-AUDTIME steps a vsync jump while the
+//                   port only records (one interrupt per RX slot end, no overrun), and without it the jump overruns
 //   audioHwSession  (E143 firmware) a play session with --audio on: H-AUDSTART (AUD_MAIN and AUD_COPY_DATA waiting,
 //                   both CPU 2 starts answered by S-AUDCPU2, IRQ 43 and 45 attached), the status lists H-AUDSTART,
 //                   S-AUDCPU2, S-WM8946, A-AUDIO-1 and H-AUDTIME; then AUD_EXEC posted directly as UI_OUT's sound
@@ -39,7 +50,7 @@
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
-import { CTRL, TX_CTRL, TX_ADDR, TX_LEN, TX_STATUS, TX_IE, RX_IE, TX_FMT_A, ARM, S_READY, S_SLOT, S_DONE, SCA_START } from '../src/dev/audio.mjs';
+import { CTRL, TX_CTRL, TX_ADDR, TX_LEN, TX_STATUS, TX_IE, RX_IE, TX_FMT_A, ARM, S_READY, S_SLOT, S_DONE, SCA_START, RX_CTRL, RX_STATUS, RX_ADDR, RX_LEN, RX_ARM, R_DONE, RX_FMT_A } from '../src/dev/audio.mjs';
 import { Wm8946, Wm8946Error, VOLUME_REGS } from '../src/lab/wm8946.mjs';
 import { AudioHw, NATIVE_SOURCE } from '../src/lab/audiohw.mjs';
 import { AudioOut } from '../src/lab/audio.mjs';
@@ -48,6 +59,9 @@ const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e ==
 const SLOT = 768, PERIOD_NS = 4000000;
 // the TX configuration the driver writes for a 48 kHz 16-bit stereo WAV (X, audioHwSession)
 const FMT04 = 0x0010201f, FMT30 = 0x40;
+// the RX configuration AUD_MAIN's RX open writes on the mode dial's Movie (X, test_moviedial.mjs): +0x04 with the common
+// configuration's bits and bit 25, +0x0c = 0x40 (the template 0x60dbf334's bytes)
+const RFMT04 = 0x0200201f, RFMT0C = 0x40;
 
 function portTests(ok) {
   {
@@ -119,8 +133,7 @@ function portTests(ok) {
   wr(0x20, rd(0x20));
   ok(rd(0x20) === 0x01000000, 'the ISR\'s write-back of it keeps it');
   // refusals
-  for (const [what, fn] of [['+0x00 bit 6 (RX run)', () => wr(CTRL, 0x51)], ['the RX control word', () => wr(0x0c, 4)], ['an RX slot', () => wr(0x10, 1)],
-    ['an RX arm', () => wr(0x20, 0x300)], ['another +0x44 bit', () => wr(TX_STATUS, 0x1000)], ['a halfword read', () => rd(TX_CTRL, 2)], ['an unaligned write', () => wr(0x31, 0)],
+  for (const [what, fn] of [['an RX start without RX enabled', () => wr(CTRL, 0x51)], ['an RX arm of an empty slot', () => wr(0x20, 0x300)], ['another +0x44 bit', () => wr(TX_STATUS, 0x1000)], ['a halfword read', () => rd(TX_CTRL, 2)], ['an unaligned write', () => wr(0x31, 0)],
     ['a debugger write', () => p.write(TX_CTRL, 0, 4, true)], ['an arm outside memory', () => { wr(TX_ADDR[0], 0x01000000); wr(TX_STATUS, ARM[0]); }],
     ['an SCA start', () => p.scaWrite(SCA_START, 1, 4, false)]]) ok(throwsAs(fn, BUS), `${what} is a bus error`);
   wr(0x20, 0);
@@ -180,6 +193,88 @@ function sinkTests(ok) {
   ok(quiet.unplayed === 192 && quiet.events === 0, 'without an audio output nothing is emitted, the frames are counted');
 }
 
+// RX (A-AUDIO-2): the RX open's words, a start, the slots recorded as silence, the ISR's write-back and re-arm
+function rxTests(ok) {
+  const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0, audio: true });
+  const { audio: p, intc, clock } = m.devices, irq = BOARD.audio.irq;
+  const rd = (o, w = 4) => p.read(o, w, false), wr = (o, v, w = 4) => p.write(o, v, w, false);
+  const line = () => intc.line[irq] === 1;
+  const A = 0xA4200000, B = A + SLOT, C = A + 2 * SLOT;
+  const mark = () => m.dbgWrite(A, new Uint8Array(3 * SLOT).fill(0x5a));
+  const silent = (at) => m.dbgRead(at, SLOT).every((v) => v === 0), held = (at) => m.dbgRead(at, SLOT).every((v) => v === 0x5a);
+  mark();
+  wr(RX_IE, 0xf); wr(TX_IE, 0x38);
+  // the RX open 0x50aa9472: the configuration, the slots, 0x300
+  wr(RX_FMT_A, RFMT04); wr(RX_CTRL, RFMT0C);
+  wr(RX_ADDR[0], A >>> 4); wr(RX_ADDR[1], B >>> 4); wr(RX_LEN[0], SLOT); wr(RX_LEN[1], SLOT); wr(RX_STATUS, RX_ARM[0] | RX_ARM[1]);
+  ok(rd(RX_CTRL) === RFMT0C && rd(RX_ADDR[1]) === B >>> 4 && rd(RX_LEN[0]) === SLOT && p.rxArmed[0]?.addr === A && p.rxArmed[1]?.addr === B && rd(RX_STATUS) === 0 && !line(),
+    'the RX open\'s words are kept and 0x300 arms both RX slots, nothing raised');
+  ok(throwsAs(() => wr(CTRL, 0x41), BUS), 'an RX start without the port enabled is a bus error');
+  // the RX start 0x50aa8ea8: the port enable, RX enable, RX run
+  wr(CTRL, 0x11); wr(RX_STATUS, 0x01000000); wr(RX_CTRL, RFMT0C | 4);
+  ok(rd(RX_STATUS) === 0x01000000 && !line(), 'the port enable\'s bit 24 is kept and RX enable raises nothing');
+  const t0 = clock.t;
+  wr(CTRL, 0x51);
+  ok(p.recording?.slot === 0 && p.recording.t0 === t0 && p.rxFormat?.rate === 48000 && p.rxFormat.channels === 2 && held(A), 'an RX start records slot A at once, 48 kHz 16-bit stereo; memory not yet written');
+  clock.advance(t0 + PERIOD_NS - 1, true);
+  ok(rd(RX_STATUS) === 0x01000000 && held(A), 'nothing before 4 ms of lab time');
+  clock.advance(t0 + PERIOD_NS, true);
+  const st1 = rd(RX_STATUS);
+  ok(st1 === (0x01000000 | R_DONE[0]) && line() && silent(A) && held(B) && p.recording?.slot === 1,
+    `slot A ends after 4 ms: its bytes written as silence, done bit 0 (0x${st1.toString(16)}), IRQ 43 high, slot B recording`);
+  // the ISR: write back the status read with 0x300 masked out, then the period callback re-arms slot A (at C)
+  wr(RX_STATUS, st1 & ~0x300); wr(RX_ADDR[0], C >>> 4); wr(RX_LEN[0], SLOT); wr(RX_STATUS, RX_ARM[0]);
+  ok(!line() && rd(RX_STATUS) === 0 && p.rxArmed[0]?.addr === C, 'the ISR\'s write-back clears the done bit, the re-arm reloads slot A (bit 24 taken by the last write, as storage)');
+  clock.advance(t0 + 2 * PERIOD_NS, true);
+  const st2 = rd(RX_STATUS);
+  ok(st2 === R_DONE[1] && line() && silent(B) && held(C) && p.recording?.slot === 0, `slot B ends 4 ms later (0x${st2.toString(16)}), the re-armed slot A recording`);
+  clock.advance(t0 + 3 * PERIOD_NS, true);      // B's interrupt not taken: late; slot B not armed: an overrun
+  ok(p.rxStats.late === 0 && p.rxStats.overruns === 1 && p.recording === null && silent(C) && rd(RX_STATUS) === (R_DONE[0] | R_DONE[1]),
+    `an end with the other slot not armed is an overrun and recording stops: ${JSON.stringify(p.rxStats)}`);
+  clock.advance(t0 + 5 * PERIOD_NS, true);
+  ok(p.rxStats.slots === 3 && p.rxStats.irqs === 3, 'nothing more after the overrun');
+  // RX run cleared: the slot being recorded ends at once, nothing written; a late end counted
+  wr(RX_STATUS, 0xf); wr(CTRL, 0x11); mark();
+  wr(RX_ADDR[0], A >>> 4); wr(RX_ADDR[1], B >>> 4); wr(RX_STATUS, RX_ARM[0] | RX_ARM[1]);
+  const t3 = clock.t;
+  wr(CTRL, 0x51);
+  clock.advance(t3 + PERIOD_NS, true);
+  wr(RX_ADDR[0], C >>> 4); wr(RX_STATUS, RX_ARM[0]);    // re-armed, the done bit not cleared
+  clock.advance(t3 + 2 * PERIOD_NS, true);
+  clock.advance(t3 + 3 * PERIOD_NS, true);              // slot A (at C) ends with its done bit still set
+  ok(p.rxStats.late === 1, `an RX end whose last interrupt was not taken counts as late: ${JSON.stringify(p.rxStats)}`);
+  wr(RX_STATUS, 0xf); wr(RX_ADDR[1], B >>> 4); wr(RX_STATUS, RX_ARM[1]); mark();
+  clock.advance(t3 + 3 * PERIOD_NS + PERIOD_NS / 2, true);
+  const stops = p.rxStats.stops;
+  wr(CTRL, 0x11);
+  clock.advance(t3 + 6 * PERIOD_NS, true);
+  ok(p.recording === null && p.rxStats.stops === stops + 1 && held(B) && rd(RX_STATUS) === 0 && !line(), 'RX run cleared ends the slot being recorded at once: nothing written, no interrupt');
+  // TX and RX together: each its own slots and status
+  mark();
+  const T = 0xA4300000;
+  m.dbgWrite(T, new Uint8Array(2 * SLOT).fill(7));
+  wr(TX_FMT_A, FMT04 | RFMT04); wr(TX_CTRL, FMT30); wr(TX_ADDR[0], T >>> 4); wr(TX_ADDR[1], (T + SLOT) >>> 4); wr(TX_LEN[0], SLOT); wr(TX_LEN[1], SLOT);
+  wr(TX_STATUS, ARM[0] | ARM[1]); wr(TX_CTRL, FMT30 | 4); wr(TX_STATUS, S_READY);
+  wr(RX_ADDR[0], A >>> 4); wr(RX_ADDR[1], B >>> 4); wr(RX_STATUS, RX_ARM[0] | RX_ARM[1]);
+  const t4 = clock.t;
+  wr(CTRL, 0x71);
+  clock.advance(t4 + PERIOD_NS, true);
+  const blocks = p.take();
+  ok(rd(TX_STATUS) === (S_DONE[0] | S_SLOT) && rd(RX_STATUS) === R_DONE[0] && silent(A) && blocks.length === 1 && blocks[0].bytes.every((v) => v === 7),
+    `TX and RX run together: TX status 0x${rd(TX_STATUS).toString(16)}, RX status 0x${rd(RX_STATUS).toString(16)}, the played slot's bytes are TX's own`);
+  wr(TX_STATUS, 0x3f); wr(RX_STATUS, 0xf); wr(CTRL, 0x11); wr(TX_CTRL, 0);
+  clock.advance(t4 + 3 * PERIOD_NS, true); p.take(); wr(TX_STATUS, 0x3f); wr(RX_STATUS, 0xf);
+  // refusals
+  wr(RX_ADDR[0], A >>> 4); wr(RX_ADDR[1], B >>> 4); wr(RX_STATUS, RX_ARM[0] | RX_ARM[1]);
+  wr(RX_CTRL, 0x20 | 4);
+  ok(throwsAs(() => wr(CTRL, 0x51), BUS), 'an RX start with another RX configuration (+0x0c bits 3..6) is a bus error');
+  wr(RX_CTRL, RFMT0C | 4); wr(RX_FMT_A, 0x1200201f);
+  ok(throwsAs(() => wr(CTRL, 0x51), BUS), 'an RX start with another RX configuration (+0x04 bits 25..29 = 0x09, the 24-bit template 0x60dbf34c\'s) is a bus error');
+  wr(RX_FMT_A, RFMT04);
+  for (const [what, fn] of [['an RX arm outside memory', () => { wr(RX_ADDR[0], 0x01000000); wr(RX_STATUS, RX_ARM[0]); }], ['another +0x20 bit', () => wr(RX_STATUS, 0x10)],
+    ['a halfword +0x20 write', () => wr(RX_STATUS, 0, 2)]]) ok(throwsAs(fn, BUS), `${what} is a bus error`);
+}
+
 // H-AUDTIME on a machine's port with a lab stand-in around it: the ISR the firmware attaches stands as one that clears
 // the status and re-arms the finished slot
 function timeTests(ok) {
@@ -229,13 +324,46 @@ function timeTests(ok) {
     lab.run_to_frame(0, 'vsync');
     ok(isr.runs === 0 && p.stats.underruns === 1, `without H-AUDTIME the same jump passes two slot ends with no interrupt and the port underruns: ${JSON.stringify(p.stats)}`);
   }
+  // the port only recording (the mode dial's Movie): H-AUDTIME steps the jump and the RX re-arm keeps pace
+  const rxSetup = () => {
+    const { m, p, clock, lab, ch } = setup(), wr = (o, v) => p.write(o, v, 4, false);
+    let idx = 2;
+    const isr = { runs: 0 };
+    const handler = () => {
+      const st = p.read(RX_STATUS, 4, false);
+      wr(RX_STATUS, st & ~0x300);
+      for (const slot of [0, 1]) {
+        if (!(st & R_DONE[slot])) continue;
+        wr(RX_ADDR[slot], (RING + (idx++ % PERIODS) * SLOT) >>> 4); wr(RX_LEN[slot], SLOT); wr(RX_STATUS, RX_ARM[slot]);
+        isr.runs += 1;
+      }
+    };
+    lab.kernel.deliver = () => { if (lab.kernel.level?.() ?? p.pending()) handler(); };
+    wr(RX_IE, 0xf); wr(RX_FMT_A, RFMT04); wr(RX_CTRL, RFMT0C | 4);
+    wr(RX_ADDR[0], RING >>> 4); wr(RX_ADDR[1], (RING + SLOT) >>> 4); wr(RX_LEN[0], SLOT); wr(RX_LEN[1], SLOT); wr(RX_STATUS, RX_ARM[0] | RX_ARM[1]);
+    return { p, lab, isr, start: () => { wr(CTRL, 0x51); ch.frame_start = clock.t; } };
+  };
+  {
+    const { p, lab, isr, start } = rxSetup(), hw = new AudioHw({ lab, audio: null });
+    hw.time_steps();
+    start();
+    lab.run_to_frame(0, 'vsync');
+    ok(isr.runs === 4 && p.rxStats.overruns === 0 && p.recording !== null && p.playing === null && hw.steps === 1,
+      `H-AUDTIME: a vsync jump while the port only records delivers one IRQ 43 per RX slot end: ${isr.runs} runs, ${JSON.stringify(p.rxStats)}`);
+  }
+  {
+    const { p, lab, isr, start } = rxSetup();
+    start();
+    lab.run_to_frame(0, 'vsync');
+    ok(isr.runs === 0 && p.rxStats.overruns === 1 && p.recording === null, `without H-AUDTIME the same jump overruns RX: ${JSON.stringify(p.rxStats)}`);
+  }
 }
 
 export function audioHwUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  for (const t of [portTests, chipTests, sinkTests, timeTests]) {
+  for (const t of [portTests, rxTests, chipTests, sinkTests, timeTests]) {
     try { t(ok); } catch (e) { bad.push(`${t.name} threw: ${e.stack}`); }
   }
   return { checks, bad };

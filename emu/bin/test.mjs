@@ -491,14 +491,25 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 }
 // S-IOEXP's GIO extension write on either expander (test_ioexp.mjs; docs/hle-gaps/4.1.md 4.1.25): its units, the
 // senders' and completions' bytes on E143, E146 and E147, and the mode dial's Movie under control camapp 3 with
-// S-TAKEPIC: AUD_MAIN's two body pin writes taken with no callback, the stop then at the audio port's RX open; the
-// control (camapp 1) makes no body request
+// S-TAKEPIC: AUD_MAIN's two body pin writes taken with no callback, the session then going on through the audio port's
+// RX open; the control (camapp 1) makes no body request
 {
   const { ioexpUnits, ioexpShapes, ioexpSession } = await import('../test/test_ioexp.mjs');
   const iu = await ioexpUnits(), ib = await ioexpShapes(), is = await ioexpSession();
   console.log(`S-IOEXP's GIO extension write: units ${iu.checks - iu.bad.length}/${iu.checks}; bytes ${ib.checks - ib.bad.length}/${ib.checks}; the dial's Movie in play (camapp 3) ${is.checks - is.bad.length}/${is.checks}`);
   [...iu.bad, ...ib.bad, ...is.bad].forEach((x) => console.log('  ', x));
   bad += iu.bad.length + ib.bad.length + is.bad.length;
+}
+// the mode dial's Movie on E143's default path and the audio port's RX (test_moviedial.mjs; docs/hle-gaps/4.1.md 4.1.26):
+// P to Movie and back with AUD_MAIN's RX recording silence (A-AUDIO-2), no watchdog log, the movie screen camapp 1's
+// but for the histogram's pixels; its control (camapp 1) starts no RX; with the RX interrupt withheld the audio
+// watchdog resets the camera through the SCPU window's +0xdc
+{
+  const { movieDialSession, movieDialControl } = await import('../test/test_moviedial.mjs');
+  const ms = await movieDialSession(), mc = await movieDialControl();
+  console.log(`the mode dial's Movie (E143 default, A-AUDIO-2): ${ms.checks - ms.bad.length}/${ms.checks}; its control (the RX interrupt withheld) ${mc.checks - mc.bad.length}/${mc.checks}`);
+  [...ms.bad, ...mc.bad].forEach((x) => console.log('  ', x));
+  bad += ms.bad.length + mc.bad.length;
 }
 // a still under control camapp 3 per body (test_c3take.mjs): S1 to READY (and 103 with S-TAKERDY), S1 released alone
 // back to STANDBY with MENU taken, a full shot left in its phase with MENU untaken; E143 here, E146 and E147 each in a

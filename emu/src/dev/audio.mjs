@@ -3,15 +3,23 @@
 // machine's audio option is on (src/machine.mjs): without it these addresses stay the lab stub's, as before.
 //
 // The port is the audio driver's serial (I2S-like) port: double-buffered DMA from memory to the sound IC, TX (play)
-// and RX (record). The model is TX only (D: every operand of the driver's TX path, 0x50aa8ce9..0x50aa9715; the bit
-// meanings are I from how the code uses them):
+// and RX (record). The model has both (D: every operand of the driver's TX and RX paths, 0x50aa8ce9..0x50aa9715; the
+// bit meanings are I from how the code uses them; RX since 2026-12-03, docs/hle-gaps/4.1.md 4.1.26):
 //   +0x00   control: bits 0..2 from the common configuration (0x50aa92bc), bit 3 cleared at TX open (0x50aa9612) and
 //           set at the port's stop (0x50aa9631), bit 4 the port's enable (0x50aa9578 sets, 0x50aa9631 clears), bit 5 TX
 //           run (the TX start 0x50aa95be sets it; the ISR clears it once TX is disabled), bit 6 RX run (0x50aa95d7)
-//   +0x0c   RX control (bit 2 RX enable, 0x50aa95b0); +0x10..+0x1c the RX slots; +0x20 the RX status and arm word
-//           (0x300 arms both RX slots at the RX open 0x50aa9472, 0x100 / 0x200 one, 0x50aa9699); its bit 24 is common
-//           to TX and RX: the port enable 0x50aa9578 writes +0x20 = 0x01000000 when +0x00 bit 0 and +0x20 bit 24 read
-//           clear (what it does is ?), kept as storage, read back and written back by the ISR
+//   +0x0c   RX control: bit 2 RX enable (0x50aa95b0 sets, 0x50aa9601 clears), bits 3..6 format bits of the RX
+//           configuration (the RX open 0x50aa9472, from the record's bytes 4..7 as the TX open's +0x30)
+//   +0x10 / +0x14  RX slot A / B address >> 4; +0x18 / +0x1c RX slot A / B length in bytes (the RX open, the RX re-arm
+//           0x50aa9699: 768)
+//   +0x20   RX status and arm: a write of bit 8 / 9 arms RX slot A / B (0x300 at the RX open, 0x100 or 0x200 at the
+//           re-arm, which reloads the slot the ISR recorded as done); the status reads in bits 0..3: 0 / 1 RX slot A / B
+//           done (the ISR 0x50aa90e2 records which in the RX object's byte +4 and calls the RX period callback
+//           0x50aa8fa2, which re-arms it; then, with +0x0c bit 2 clear, clears +0x00 bit 6 and calls the RX stop
+//           0x50aa9013), 2 / 3 error log lines (0x06109007 / 0x06109008); the ISR writes the status it read back with
+//           0x300 masked out, as it does +0x44's (the status bits write 1 to clear, I). Its bit 24 is common to TX and
+//           RX: the port enable 0x50aa9578 writes +0x20 = 0x01000000 when +0x00 bit 0 and +0x20 bit 24 read clear (what
+//           it does is ?), kept as storage of the last write's bit 24, read back and written back by the ISR
 //   +0x30   TX control: bit 2 TX enable (0x50aa95a2 sets, 0x50aa95f0 clears), bits 3..6 format bits of the TX
 //           configuration (0x50aa9379)
 //   +0x34 / +0x38  slot A / B address >> 4; +0x3c / +0x40 slot A / B length in bytes (the open 0x50aa9379, the re-arm
@@ -24,11 +32,11 @@
 //           the status it read back with 0xc00 masked out (0x50aa910b): the status bits are write 1 to clear (I)
 //   +0x2c / +0x50  the RX / TX interrupt enables (the IRQ attach 0x50aa9515 writes 0xf and 0x38): IRQ audio.irq is
 //           high while (TX status & +0x50) | (RX status & +0x2c) is not 0 (I: 0x38 are the TX bits 3, 4 and 5 the ISR
-//           acts on as events; bits 0 and 1 come with bit 5)
+//           acts on as events; bits 0 and 1 come with bit 5; RX has no ready or period bit, its 0xf are the two done
+//           bits the ISR acts on and the two error bits it logs)
 //   the rest (+0x04, +0x08, +0x54, +0x58, +0x6c, +0x70, +0x84, +0x100..+0x11c, the common, TX and clock configuration
 //           words of 0x50aa92bc, 0x50aa9379 and 0x50aa9069): storage, reset 0 (I: their roles are not read)
-// A width other than 4, an unaligned access and a debugger write are UNKNOWN (a bus error, printed for a CPU access);
-// so is any use of RX (+0x00 bit 6, an RX configuration or slot write, an RX arm), which stops the session.
+// A width other than 4, an unaligned access and a debugger write are UNKNOWN (a bus error, printed for a CPU access).
 //
 // TX (A-AUDIO-1, I): a start (+0x00 bit 5 rising) with TX enabled plays slot A, then slot B, and so on, each armed slot
 // in turn: the port fetches the slot's bytes from memory as it starts it and plays them for len / (rate x frame bytes)
@@ -61,6 +69,20 @@
 // the lab as a block {t_ns (its start), rate, channels, bytes} that take() hands over (the lab's sink:
 // src/lab/audiohw.mjs); at most BLOCKS_KEPT wait (the oldest go first, counted).
 //
+// RX (A-AUDIO-2; the timing I as TX's, the input the lab's): a start (+0x00 bit 6 rising) with the port and RX enabled
+// records into RX slot A, then slot B, and so on, each armed slot in turn, for len / (rate x frame bytes) seconds of
+// lab time; at the slot's end its bytes are written to memory, its done bit (0 / 1) is set (one interrupt per slot)
+// and the other slot, if armed, starts at once. The lab has no microphone: the bytes are digital silence, zeros
+// (A-AUDIO-2; signed samples, I as TX's). A slot ending with the other not armed is an overrun: the port stops
+// recording (counted; no status bit is set: which the hardware sets is ?, the ISR only logs bits 2 and 3). Clearing RX
+// run (the ISR's stop, at a done interrupt with RX enable cleared) ends the slot being recorded at once, nothing written
+// and no interrupt (I: the driver's stop callback follows at once and the slots are not read after it). The format is
+// the RX configuration's: the driver copies one of two templates by its format record (0x50aab1eb: the RX words from
+// 0x60dbf334, or 0x60dbf34c where the record's +8 is 24; their bytes 0..7 are those of the TX templates 0x60dbf2b4 and
+// 0x60dbf314, D); modelled: 0x60dbf334's, +0x04 bits 25..29 = 0x01, +0x0c bits 3..6 = 0x8 (X: AUD_MAIN's RX open on
+// the mode dial's Movie), taken as the TX template's same bytes are: 48 kHz 16-bit stereo (I). Another RX configuration
+// at a start, an RX slot armed empty or outside memory, or a start without the port and RX enabled is UNKNOWN.
+//
 // The SCA (0x9bb00000) is the driver's memory-to-memory sample converter and mixer (aud_seq_sca_open / exec strings;
 // its IRQ 45 handler 0x50aab51d). Its page is storage for the init's writes (+0x08 = 0x3e0, +0x3b0 = 1, +0x3b4 = 1,
 // 0x50aaee3c); a start (+0xa0 bit 0 or 4) is UNKNOWN: the firmware uses it to convert a source and destination that are
@@ -71,17 +93,21 @@ import { hex8 } from '../util/hex.mjs';
 
 const PORT_SIZE = 0x1000, SCA_SIZE = 0x1000;
 export const CTRL = 0x00, RX_CTRL = 0x0c, RX_STATUS = 0x20, RX_IE = 0x2c, TX_CTRL = 0x30, TX_ADDR = [0x34, 0x38], TX_LEN = [0x3c, 0x40];
+export const RX_ADDR = [0x10, 0x14], RX_LEN = [0x18, 0x1c], RX_ARM = [0x100, 0x200], R_DONE = [0x01, 0x02];
 export const TX_STATUS = 0x44, TX_IE = 0x50, TX_FMT_A = 0x04;
-const C_ENABLE = 0x10, C_TX_RUN = 0x20, C_RX_RUN = 0x40, TX_ENABLE = 0x04;
+const C_ENABLE = 0x10, C_TX_RUN = 0x20, C_RX_RUN = 0x40, TX_ENABLE = 0x04, RX_ENABLE = 0x04;
 export const S_DONE = [0x01, 0x02], S_READY = 0x10, S_SLOT = 0x20, ARM = [0x400, 0x800];
 const S_BITS = 0x3f;
-// the RX words a TX path never writes (the RX configuration 0x50aa9472 and its slots); +0x20 takes the ISR's write-back
-const RX_WORDS = new Set([RX_CTRL, 0x10, 0x14, 0x18, 0x1c]);
+const R_BITS = 0x0f;            // +0x20: the RX status bits (two done, two error)
 const RX_B24 = 0x01000000;      // +0x20: the bit the port enable writes without +0x00 bit 0
+export const RX_FMT_A = 0x04;   // +0x04 bits 25..29: the RX configuration's bytes 0..3 (0x50aa9472)
 // the TX formats modelled: the configuration's bits (+0x04 bits 20..24, +0x30 bits 3..6) as the driver's template
 // writes them
 const TX_FORMATS = [{ name: 's16 stereo 48 kHz', fmt04: 0x01, fmt30: 0x8, rate: 48000, channels: 2, bytes: 2 },
   { name: 's16 stereo 48 kHz (direct)', fmt04: 0x01, fmt30: 0x0, rate: 48000, channels: 2, bytes: 2 }];
+// the RX formats modelled: the configuration's bits (+0x04 bits 25..29, +0x0c bits 3..6) as the driver's RX template
+// writes them
+const RX_FORMATS = [{ name: 's16 stereo 48 kHz', fmt04: 0x01, fmt0c: 0x8, rate: 48000, channels: 2, bytes: 2 }];
 const BLOCKS_KEPT = 4096;
 export const SCA_START = 0xa0;
 const SCA_STATUS = 0x04;
@@ -93,6 +119,12 @@ export class AudioPort {
     this.reg = new Uint32Array(PORT_SIZE / 4);
     this.txStatus = 0;
     this.rxWord = 0;                 // +0x20 bit 24, the port enable's (storage)
+    this.rxStatus = 0;               // +0x20 bits 0..3
+    this.rxArmed = [null, null];     // per RX slot: {addr, len} latched at its arm
+    this.recording = null;           // the RX slot being recorded: {slot, t0, end, addr, len}
+    this.rxNext = 0;                 // the RX slot the port records next
+    this.rxFormat = null;
+    this.rxStats = { starts: 0, slots: 0, bytes: 0, overruns: 0, late: 0, irqs: 0, stops: 0 };
     this.armed = [null, null];       // per slot: {addr, len} latched at its arm
     this.playing = null;             // the slot playing: {slot, t0, end, bytes}
     this.next = 0;                   // the slot the port plays next
@@ -107,6 +139,7 @@ export class AudioPort {
     intc.drive(cfg.irq);
     intc.drive(cfg.sca_irq);
     clock.add({ next: () => (this.playing ? this.playing.end : Infinity), fire: (at) => this.slotEnd(at) });
+    clock.add({ next: () => (this.recording ? this.recording.end : Infinity), fire: (at) => this.rxSlotEnd(at) });
   }
   unknown(name, kind, a, size, value, dbg, why = '') {
     if (!dbg) this.m.stderr(`om-emu: ${name} UNKNOWN ${kind} ${hex8(a)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}${why}`);
@@ -114,21 +147,32 @@ export class AudioPort {
   }
   portUnknown(kind, off, size, value, dbg, why) { return this.unknown('om1.audio-port', kind, this.cfg.port + off, size, value, dbg, why); }
   // IRQ audio.irq's level
-  pending() { return (this.txStatus & this.reg[TX_IE >> 2]) !== 0; }
+  pending() { return ((this.txStatus & this.reg[TX_IE >> 2]) | (this.rxStatus & this.reg[RX_IE >> 2])) !== 0; }
+  // the port moves data on its own clock: TX plays or RX records (H-AUDTIME steps the lab's time jumps then)
+  busy() { return this.playing !== null || this.recording !== null; }
   update() { this.intc.setLine(this.cfg.irq, this.pending()); }
   read(off, size, dbg) {
     if (size !== 4 || (off & 3)) return this.portUnknown('read', off, size, 0, dbg);
     if (off === TX_STATUS) return this.txStatus;
-    if (off === RX_STATUS) return this.rxWord;             // no RX: no RX status, only bit 24's storage
+    if (off === RX_STATUS) return (this.rxStatus | this.rxWord) >>> 0;
     return this.reg[off >> 2];
   }
   write(off, value, size, dbg) {
     if (dbg || size !== 4 || (off & 3)) return this.portUnknown('write', off, size, value, dbg);
     value >>>= 0;
-    if (RX_WORDS.has(off)) return this.portUnknown('write', off, size, value, dbg, ' (RX is not modelled)');
     if (off === RX_STATUS) {
-      if (value & ~RX_B24) return this.portUnknown('write', off, size, value, dbg, ' (RX is not modelled)');
-      this.rxWord = value;                                 // the port enable's bit 24, or the ISR's write-back of it
+      if (value & ~(R_BITS | RX_ARM[0] | RX_ARM[1] | RX_B24)) return this.portUnknown('write', off, size, value, dbg);
+      const nextArmed = [null, null];
+      for (const s of [0, 1]) {
+        if (!(value & RX_ARM[s])) continue;
+        const addr = this.reg[RX_ADDR[s] >> 2] << 4 >>> 0, len = this.reg[RX_LEN[s] >> 2];
+        if (len === 0 || !this.bus.span(addr, len)) return this.portUnknown('write', off, size, value, dbg, ` (RX slot ${'AB'[s]} at ${hex8(addr)}, ${len} bytes: ${len ? 'not in memory' : 'empty'})`);
+        nextArmed[s] = { addr, len };
+      }
+      this.rxStatus = (this.rxStatus & ~(value & R_BITS)) >>> 0;
+      this.rxWord = (value & RX_B24) >>> 0;                // the port enable's bit 24, or the ISR's write-back of it
+      for (const s of [0, 1]) if (nextArmed[s]) this.rxArmed[s] = nextArmed[s];
+      this.update();
       return;
     }
     if (off === TX_STATUS) {
@@ -147,9 +191,10 @@ export class AudioPort {
       return;
     }
     const old = this.reg[off >> 2];
-    if (off === CTRL && (value & C_RX_RUN)) return this.portUnknown('write', off, size, value, dbg, ' (RX run: RX is not modelled)');
     if (off === CTRL && (value & C_TX_RUN) && !(old & C_TX_RUN)) this.start(value);
+    if (off === CTRL && (value & C_RX_RUN) && !(old & C_RX_RUN)) this.rxStart(value);
     this.reg[off >> 2] = value;
+    if (off === CTRL && !(value & C_RX_RUN) && (old & C_RX_RUN)) this.rxStop();
     if (off === TX_CTRL && (value & TX_ENABLE) && !(old & TX_ENABLE)) {    // TX ready
       this.txStatus = (this.txStatus | S_READY) >>> 0;
       this.stats.readies += 1;
@@ -232,11 +277,63 @@ export class AudioPort {
     this.play(at);
     this.update();
   }
+  // ---- RX (A-AUDIO-2)
+  rxConfig() {
+    const f04 = (this.reg[RX_FMT_A >> 2] >>> 25) & 0x1f, f0c = (this.reg[RX_CTRL >> 2] >>> 3) & 0xf;
+    return RX_FORMATS.find((f) => f.fmt04 === f04 && f.fmt0c === f0c) ?? null;
+  }
+  rxStart(ctrl) {
+    if (!(this.reg[RX_CTRL >> 2] & RX_ENABLE) || !(ctrl & C_ENABLE)) {
+      this.m.stderr(`om-emu: om1.audio-port UNKNOWN RX start with +0x00 ${hex8(ctrl)} +0x0c ${hex8(this.reg[RX_CTRL >> 2])} (port or RX not enabled) pc ${hex8(ctx.pc())}`);
+      throw BUS;
+    }
+    const f = this.rxConfig();
+    if (!f) {
+      this.m.stderr(`om-emu: om1.audio-port UNKNOWN RX start with configuration +0x04 ${hex8(this.reg[RX_FMT_A >> 2])} +0x0c ${hex8(this.reg[RX_CTRL >> 2])}: not a format the model has pc ${hex8(ctx.pc())}`);
+      throw BUS;
+    }
+    this.rxFormat = { ...f };
+    this.rxStats.starts += 1;
+    this.rxNext = 0;
+    this.record(this.clock.t);
+  }
+  // RX run cleared: the slot being recorded ends at once, nothing written, no interrupt
+  rxStop() {
+    this.rxStats.stops += 1;
+    this.recording = null;
+  }
+  // the next RX slot starts recording at t, if armed
+  record(t) {
+    const s = this.rxNext, a = this.rxArmed[s];
+    if (!a) { this.rxStats.overruns += 1; this.recording = null; return; }
+    const frame = this.rxFormat.channels * this.rxFormat.bytes;
+    if (a.len % frame) {
+      this.m.stderr(`om-emu: om1.audio-port UNKNOWN RX slot ${'AB'[s]} of ${a.len} bytes: not whole ${frame}-byte frames pc ${hex8(ctx.pc())}`);
+      throw BUS;
+    }
+    this.rxArmed[s] = null;
+    this.recording = { slot: s, t0: t, end: t + Math.round(a.len / frame * 1e9 / this.rxFormat.rate), addr: a.addr, len: a.len };
+    this.rxNext = 1 - s;
+  }
+  // the clock: the RX slot being recorded ends at `at`: its bytes (silence, A-AUDIO-2) to memory, its done bit set
+  rxSlotEnd(at) {
+    const r = this.recording;
+    this.bus.write(r.addr, new Uint8Array(r.len));
+    this.rxStats.slots += 1; this.rxStats.bytes += r.len;
+    if (this.rxStatus & R_DONE[r.slot]) this.rxStats.late += 1;    // that slot's last interrupt not taken yet
+    this.rxStatus = (this.rxStatus | R_DONE[r.slot]) >>> 0;
+    this.rxStats.irqs += 1;
+    this.record(at);
+    this.update();
+  }
   // the played slots since the last take, oldest first
   take() { const b = this.blocks; this.blocks = []; return b; }
   status() {
     return { running: (this.reg[CTRL >> 2] & C_TX_RUN) !== 0, playing: this.playing ? 'AB'[this.playing.slot] : null, format: this.format?.name ?? null,
-      armed: this.armed.map((a) => a && { addr: hex8(a.addr), len: a.len }), tx_status: hex8(this.txStatus), ...this.stats };
+      armed: this.armed.map((a) => a && { addr: hex8(a.addr), len: a.len }), tx_status: hex8(this.txStatus), ...this.stats,
+      // RX's once it has started (a session that never records keeps the status it had before RX was modelled)
+      ...(this.rxStats.starts > 0 && { rx: { running: (this.reg[CTRL >> 2] & C_RX_RUN) !== 0, recording: this.recording ? 'AB'[this.recording.slot] : null, format: this.rxFormat?.name ?? null,
+        armed: this.rxArmed.map((a) => a && { addr: hex8(a.addr), len: a.len }), status: hex8(this.rxStatus), ...this.rxStats } }) };
   }
   // ---- the SCA page
   scaRead(off, size, dbg) {

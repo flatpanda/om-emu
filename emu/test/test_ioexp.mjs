@@ -14,10 +14,11 @@
 //                  request {word, 0, 0} to the GIO write with callback 0x500519a4
 //   ioexpSession   (E143, a play session) control camapp 3 with S-TAKEPIC (the native route): the mode dial to Movie
 //                  makes AUD_MAIN write the body expander's pin 18 (mask 0x40000) twice through request 1 from
-//                  0x50056058 with no callback, S-IOEXP takes both and leaves nothing due; the session then stops at
-//                  the audio port's RX open (0x50aa94d5, +0x0c = 0x40: RX is not modelled), the next step of the
-//                  movie mode on the route. The control (control camapp 1): the dial's Movie makes no body request
-//                  and the session goes on
+//                  0x50056058 with no callback, S-IOEXP takes both and leaves nothing due; the session then goes on
+//                  through AUD_MAIN's RX open, the next step of the movie mode on the route, with the port's RX
+//                  recording (A-AUDIO-2, 4.1.26; until 2026-12-03 it stopped there, at 0x50aa94d5: RX was not
+//                  modelled). The control (control camapp 1): the dial's Movie makes no body request and the session
+//                  goes on
 //   node emu/test/test_ioexp.mjs [units|shapes|session]
 import { fileURLToPath } from 'node:url';
 
@@ -163,8 +164,9 @@ export async function ioexpSession() {
       if (route) {
         ok(body.length === 2 && body.every((x) => x.cmd === 1 && /disasm 0x50056058/.test(x.from)) && log.length === 2 && log.every((t) => /pins 0x00040000, word \d+\) .*: no callback$/.test(t)) && s.ioexp.pending.length === 0,
           `${tag}: the dial's Movie writes the body expander's pin 18 twice with no callback (${JSON.stringify(body)}, ${JSON.stringify(log)}), nothing due (${s.ioexp.pending.length})`);
-        ok(stop !== null && !/S-IOEXP/.test(stop) && /disasm 0x50aa94d5/.test(stop) && /om1\.audio-port UNKNOWN write 0x9b70000c size 4 value 0x00000040 .*\(RX is not modelled\)/.test(stop),
-          `${tag}: the session then stops at the audio port's RX open, not on S-IOEXP: ${stop?.split('\n').filter((l) => /stopped|audio-port|S-IOEXP/.test(l)).join(' | ').slice(0, 400)}`);
+        const rx = lab.sim.m.devices.audio.status().rx;
+        ok(stop === null && s.status().mode_dial === movie && rx?.starts === 1 && rx.running,
+          `${tag}: the session then goes on through AUD_MAIN's RX open, the port's RX recording (${JSON.stringify(rx)}): ${stop?.split('\n').filter((l) => /stopped|audio-port|S-IOEXP/.test(l)).join(' | ').slice(0, 400)}`);
       } else {
         ok(body.length === 0 && stop === null && s.status().mode_dial === movie, `${tag}: the dial's Movie makes no body request (${JSON.stringify(body)}) and the session goes on (${stop?.slice(0, 200)}), dial ${s.status().mode_dial}`);
       }

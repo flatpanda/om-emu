@@ -331,6 +331,15 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   [...m.bad, ...h.bad].forEach((x) => console.log('  ', x));
   bad += m.bad.length + h.bad.length;
 }
+// the keys queue and keys lose under camapp 3 (test_c3keys.mjs, docs/hle-gaps/4.3.md 4.3.26): the raw HDMI report
+// refused without the HDMI port, queue's slide as a touch release, the arrow keys' functions after changeMode
+{
+  const { hdmiSwitchSession, touchShutterSession, arrowRulesSession } = await import('../test/test_c3keys.mjs');
+  const hs = await hdmiSwitchSession(), ts = await touchShutterSession(), ar = await arrowRulesSession();
+  console.log(`camapp 3's raw HDMI report: ${hs.checks - hs.bad.length}/${hs.checks}; queue's touch as a touch release: ${ts.checks - ts.bad.length}/${ts.checks}; the arrow keys' functions after changeMode: ${ar.checks - ar.bad.length}/${ar.checks}`);
+  [...hs.bad, ...ts.bad, ...ar.bad].forEach((x) => console.log('  ', x));
+  bad += hs.bad.length + ts.bad.length + ar.bad.length;
+}
 // the VSC's histogram unit in play (test_hist.mjs, docs/hle-gaps/4.2.md 4.2.7): the live histogram with S-SCENE's live
 // view and playback's four histograms from the unit's bins, without and with --cpu2 native; the EVF switch under a run
 {

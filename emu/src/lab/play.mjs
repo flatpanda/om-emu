@@ -2419,6 +2419,16 @@ export class PlaySession extends N.NavSession {
     if (c.kind === 'posswitch' && !(Number.isInteger(value) && value >= 0 && value < positions)) throw new ValueError(`${c.name} position ${show(value).slice(0, 40)}: 0..${positions - 1} (${c.labels.join(', ')})`);
     if (!dial && value !== 0 && value !== 1) throw new ValueError(`${c.name}: value ${show(value).slice(0, 40)} is not 0 or 1`);
     if (this.hdmi_port && c.uiin[3] === HDMI_SWITCH) throw new ValueError(`${c.name}: with --hdmi on the HDMI switch is the firmware's own (input hdmi)`);
+    // Under control camapp 3 the HDMI report starts the components' own output change: the application's TRA 588 is
+    // answered natively and CapIod opens the HDMI device (DISPLAY cmd 45), whose transmitter, sink and channel timing
+    // only the HDMI port gives (--hdmi on: S-HDMISINK, DisplayLab.hdmi_line). With the raw switch and no port no key
+    // reaches the GUI after the report, with or without lab time; with an unplug before the open the GUI's
+    // setOutputType wait on the HDMI channel's vsync (0x501de81d, flag 119) stops at K-DISPVSYNC's limit; with the port
+    // the same keys reach the GUI after the plug and the unplug (X; golden's keys, docs/hle-gaps/4.3.md 4.3.26). Under
+    // camapp 1 and 2 S-TRAACK answers TRA 588 and no device opens, so the switch stays theirs
+    if (!this.hdmi_port && this.camapp?.native_tra && c.uiin[3] === HDMI_SWITCH) {
+      throw new ValueError(`${c.name}: under control camapp 3 the HDMI report starts the components' own output change to the HDMI device, which needs the HDMI port (--hdmi on, input hdmi)`);
+    }
     const [g, b, bit, code, , pol] = c.uiin;
     const viaG4 = g === 4 && g4set() && this.opts.mutant !== 'no-g4set';
     // (H-G4SET sets one code's state; a position switch in the producer's group is not modelled)

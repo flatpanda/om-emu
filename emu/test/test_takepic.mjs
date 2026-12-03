@@ -50,7 +50,17 @@
 //                  application frees the first shot at S1 (the rule takeShot's free), S-AFRESULT's event, the
 //                  sequence's START_FOCUS and END_FOCUS(0), two pictures, two take-free events (4.1.21); no TAKE
 //                  error log, S-TAKEPIC, S-TAKECMPL, S-TAKEFREE and S-AFRESULT listed, S-RELSEQ not
-//   node emu/test/test_takepic.mjs [units|session]   (OM_EMU_MODEL=E146 / E147 for the other bodies: the body session alone)
+//   takePicBodyEvents (E146, E147: OM_EMU_MODEL; docs/hle-gaps/4.3.md 4.3.25) the E143 session's events on the body,
+//                  watched at the body's own addresses (BODY_WATCH): two full shots as takePicSession's. S1 to phase
+//                  103 with 794 in phase 102 (and 781 before it where the body has S-AFRESULT's facts, afResult();
+//                  else S-RELSEQ's START_FOCUS and END_FOCUS); S2 824 in phase 103, the application's allocation from
+//                  CapBuf_TakeBuff and its take-picture request, the reply, 791 in phase 106, the rec view, the
+//                  take-complete observer, 790 in phase 106 and 786 in phase 109 in that order (788 between 790 and
+//                  786 where the body has S-TAKEFREE's, takeFree()), REC_EXEC_MAIN's 19 and 16 and their replies;
+//                  the releases 828 / 827 / 793 / 1078 in phases 109 / 110 / 111 / 111 and STANDBY; the menu opens
+//                  and closes; the second shot the same, on shot 1 again freed at its S1 with S-TAKEFREE, else on
+//                  shot 2 with no free; two pictures; no TAKE error log
+//   node emu/test/test_takepic.mjs [units|session]   (OM_EMU_MODEL=E146 / E147 for the other bodies: the body sessions alone)
 import { fileURLToPath } from 'node:url';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
@@ -404,10 +414,121 @@ export async function takePicBodySession() {
   return { checks, bad };
 }
 
+// takePicSession's watch addresses on E146 and E147 (D: bin/xto.mjs's pairing through the port's map,
+// emu/out/port/<body>/rev.bin, 2026-12-03, each the E143 address's paired instruction; X: each fires in the session
+// as on E143). The test's own: the lab names none of them, so src/fw/ports.mjs does not carry them
+const BODY_WATCH = {
+  E146: { seq: 0x50C68DE7, alloc: 0x5040B014, free: 0x5040B108, alloc_return: 0x50B94C5D, free_return: 0x50B94990, recview: 0x50BEA719,
+    complete: 0x50BDAAA5, take_free: 0x50C8F66A, olyqewr: 0x5002C1CB, api_send_return: 0x503E7BF9 },
+  E147: { seq: 0x50C753A0, alloc: 0x5041911B, free: 0x5041920F, alloc_return: 0x50BA0ABC, free_return: 0x50BA07EF, recview: 0x50BE395B,
+    complete: 0x50BEB830, take_free: 0x50C9BD4A, olyqewr: 0x5002C151, api_send_return: 0x503F58FF },
+};
+
+export async function takePicBodyEvents() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { A, MODEL, fact } = await import('../src/fw/model.mjs');
+  const W = BODY_WATCH[MODEL];
+  if (!W) return { checks: 1, bad: [`takePicBodyEvents runs on E146 or E147, not ${MODEL}`] };
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { disasm } = await import('../src/lab/hle.mjs');
+  const { afResult, takeFree } = await import('../src/lab/camapp.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
+  // (S-AFRESULT's and S-TAKEFREE's facts on this body: 781 and 788 are checked where it has them)
+  // the body's TAKE_EXEC and REC_EXEC_MAIN (fact api.queues; E146 and E147: 91 and 71)
+  const Q = fact('api.queues', null), TAKE_Q = Q.TAKE_EXEC, REC_Q = Q.REC_EXEC_MAIN;
+  const PHASE_QUERY = A(0x50AB57E9), AF = !!afResult(), FREE = !!takeFree();
+  const pl = new Player(args, env);
+  pl.camapp_components = true; pl.camapp_native_tra = true; pl.take_reply = true;
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, ca = s.camapp;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const key = (k, d) => { const rec = s.key(k, d); ca.pump(); return rec; };
+    const tap = (k) => { const rec = key(k, 'down'); idle(100); key(k, 'up'); idle(800); return rec; };
+    const phase = () => lab.call(PHASE_QUERY, {}, null, null, 200000).d0;
+    const u16 = (a) => { const b = lab.sim.read(a, 2); return b[0] | b[1] << 8; };
+    const seen = [], allocs = [], frees = [], posts = [], replies = [], relseq = [];
+    lab.observe(W.seq, (l, r) => { const id = u16((r.sp >>> 0) + 16); if (id !== HISTOGRAM) seen.push(`event ${id} in phase ${r.d0}`); }, 'test sequence');
+    lab.observe(W.recview, () => seen.push('rec view'), 'test rec view');
+    lab.observe(W.complete, () => seen.push('take complete'), 'test take complete');
+    lab.observe(W.take_free, (l, r) => seen.push(`788 for shot ${r.d0 & 0xFFFF}`), 'test take free');
+    lab.observe(W.alloc, (l, r) => allocs.push(h8(disasm(r.mdr))), 'test shot allocation');
+    lab.observe(W.free, (l, r) => frees.push([r.d0 & 0xFFFF, h8(disasm(r.mdr))]), 'test shot free');
+    lab.wrap(W.olyqewr, (prev) => (h, r) => {
+      const q = r.d0 & 0xFFFF, m = lab.sim.u32(r.a0 >>> 0) >>> 0, w = [0, 1, 2, 3].map((k) => lab.sim.u32(m + 4 * k) >>> 0);
+      if ((q === TAKE_Q || q === REC_Q) && disasm(r.mdr) === W.api_send_return) posts.push({ q, token: w[1], command: w[2], shot: q === TAKE_Q ? lab.sim.u32(w[3]) & 0xFFFF : null });
+      else if (q === API_EVENT && posts.some((x) => x.token === w[1])) {
+        const p = posts.find((x) => x.token === w[1]);
+        replies.push(`reply to ${p.q === TAKE_Q ? 'TAKE_EXEC' : 'REC_EXEC_MAIN'} ${p.command}`);
+        if (p.q === TAKE_Q && p.command === TAKE_COMMAND) seen.push('reply to the take-picture request');
+      }
+      return prev(h, r);
+    }, 'test posts and replies');
+    const post_all = ca.post_all.bind(ca);
+    ca.post_all = (list) => { relseq.push(...list.map(([name]) => name)); return post_all(list); };
+    idle(2000);
+    tap('menu'); tap('menu');
+    seen.length = 0; relseq.length = 0;
+    key('s1', 'down'); idle(600);
+    const s1 = seen.splice(0), i794 = s1.indexOf('event 794 in phase 102'), i781 = s1.indexOf('event 781 in phase 102');
+    ok(phase() === 103 && ca.takerdy_events === 1 && s1[0] === 'event 826 in phase 101' && i794 > 0
+      && (AF ? i781 > 0 && i781 < i794 && relseq.length === 0 : i781 < 0 && relseq.join() === 'START_FOCUS,END_FOCUS'),
+      `${MODEL}: S1 ${JSON.stringify(s1)}, phase ${phase()} (want 103); ${AF ? 'S-AFRESULT: 781 before 794, no S-RELSEQ post' : 'no S-AFRESULT facts: no 781, S-RELSEQ\'s START_FOCUS and END_FOCUS'} (${JSON.stringify(relseq)})`);
+    seen.length = 0; relseq.length = 0;
+    const p0 = posts.length, r0 = replies.length;
+    key('s2', 'down'); idle(700);
+    const s2 = seen.splice(0), at = (x) => s2.indexOf(x), take = posts.slice(p0).filter((x) => x.q === TAKE_Q), rec = posts.slice(p0).filter((x) => x.q === REC_Q);
+    ok(take.length === 1 && take[0].command === TAKE_COMMAND && take[0].shot === 1 && allocs.length === 1 && allocs[0] === h8(W.alloc_return) && frees.length === 0 && ca.card_images() === 1,
+      `${MODEL}: the application's shot: the take-picture request ${JSON.stringify(take)}, allocations from ${JSON.stringify(allocs)} (want CapBuf_TakeBuff's ${h8(W.alloc_return)}), frees ${JSON.stringify(frees)}, pictures ${ca.card_images()}`);
+    ok(at('event 824 in phase 103') === 0 && at('reply to the take-picture request') > 0 && at('event 791 in phase 106') > at('reply to the take-picture request')
+      && at('rec view') > at('event 791 in phase 106') && at('take complete') > at('reply to the take-picture request')
+      && at('event 790 in phase 106') > at('take complete') && at('event 790 in phase 106') > at('rec view') && at('event 786 in phase 109') > at('event 790 in phase 106') && phase() === 109,
+      `${MODEL}: S2 ${JSON.stringify(s2)} (824, the reply, 791, the rec view, the take-complete observer, 790, 786 in that order), phase ${phase()}`);
+    const i788 = at('788 for shot 1');
+    ok(FREE ? i788 > at('event 790 in phase 106') && i788 < at('event 786 in phase 109') && ca.takefree_events === 1 : !s2.some((x) => /^788/.test(x)) && ca.takefree_events === 0,
+      `${MODEL}: ${FREE ? 'S-TAKEFREE: 788 for shot 1 between 790 and 786' : 'no S-TAKEFREE facts: no 788'} (${JSON.stringify(s2)}; events ${ca.takefree_events})`);
+    ok(relseq.length === 0 && rec.map((x) => x.command).join() === '19,16' && replies.slice(r0).join() === 'reply to TAKE_EXEC 11,reply to REC_EXEC_MAIN 19,reply to REC_EXEC_MAIN 16',
+      `${MODEL}: S-RELSEQ's posts at S2 ${JSON.stringify(relseq)} (want none); REC_EXEC_MAIN's requests ${JSON.stringify(rec)}, the replies ${JSON.stringify(replies.slice(r0))}`);
+    key('s2', 'up'); key('s1', 'up'); idle(2000);
+    const ups = seen.splice(0);
+    ok(ups.join() === 'event 828 in phase 109,event 827 in phase 110,event 793 in phase 111,event 1078 in phase 111' && phase() === 101 && relseq.length === 0 && s.status().gui === GUI_SHOOTING,
+      `${MODEL}: the releases ${JSON.stringify(ups)}, phase ${phase()} (want STANDBY 101), S-RELSEQ's ${JSON.stringify(relseq)}, GUI ${s.status().gui}`);
+    const open = tap('menu'), gui = s.status().gui;
+    tap('menu'); idle(500);
+    ok(open.events.length > 0 && gui !== GUI_SHOOTING && s.status().gui === GUI_SHOOTING && phase() === 101,
+      `${MODEL}: MENU after the shot sets ${open.events.length} GUI events and opens ${gui}; closed ${s.status().gui}, phase ${phase()}`);
+    seen.length = 0;
+    const p2 = posts.length;
+    key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(2000);
+    const second = seen.splice(0), take2 = posts.slice(p2).filter((x) => x.q === TAKE_Q && x.command === TAKE_COMMAND);
+    ok(second.includes('event 791 in phase 106') && second.includes('event 790 in phase 106') && second.includes('event 786 in phase 109') && second.at(-1) === 'event 1078 in phase 111' && phase() === 101
+      && take2.length === 1 && ca.card_images() === 2 && ca.takepic_replies === 2 && ca.takecmpl_events === 2 && relseq.join() === (AF ? '' : 'START_FOCUS,END_FOCUS'),
+      `${MODEL}: a second full shot ${JSON.stringify(second)}, phase ${phase()}; pictures ${ca.card_images()}, replies ${ca.takepic_replies}, take-complete events ${ca.takecmpl_events}, S-RELSEQ's posts ${JSON.stringify(relseq)}`);
+    ok(FREE ? take2[0]?.shot === 1 && frees.length === 1 && frees[0][0] === 1 && frees[0][1] === h8(W.free_return) && second.includes('788 for shot 1')
+      : take2[0]?.shot === 2 && frees.length === 0 && allocs.length === 2,
+      `${MODEL}: ${FREE ? 'S-TAKEFREE: the second shot on shot 1 again, freed through CapBuf_TakeBuff at its S1' : 'no S-TAKEFREE facts: the application frees nothing, the second shot is shot 2'} (request ${JSON.stringify(take2)}, frees ${JSON.stringify(frees)}, allocations ${JSON.stringify(allocs)})`);
+    const errs = lab.kernel.errors.filter(([c]) => (c >>> 24) === 0x25);
+    ok(errs.length === 0, `${MODEL}: TAKE error logs ${errs.map(([c]) => h8(c)).join(' ') || 'none'}`);
+  } catch (e) { bad.push(`${MODEL}: ${e.message.slice(0, 800)}`); }
+  pl.close_session();
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
   const { MODEL } = await import('../src/fw/model.mjs');
-  const r = which === 'units' ? await takePicUnits() : MODEL === 'E143' ? await takePicSession() : await takePicBodySession();
+  let r;
+  if (which === 'units') r = await takePicUnits();
+  else if (MODEL === 'E143') r = await takePicSession();
+  else {
+    const a = await takePicBodySession(), b = await takePicBodyEvents();
+    r = { checks: a.checks + b.checks, bad: [...a.bad, ...b.bad] };
+  }
   console.log(`${which === 'units' ? 'S-TAKEPIC units' : `S-TAKEPIC in play (camapp 3, ${MODEL})`}: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   process.exit(r.bad.length ? 1 : 0);

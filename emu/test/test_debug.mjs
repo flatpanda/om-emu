@@ -229,7 +229,10 @@ function protocolUnitsBody() {
   if (!(sinks.get('e')?.length >= 60 && /^MN10300 pc=a3000000 op=40 /.test(sinks.get('e')[0]))) bad.push(`protocol: exec trace lines ${sinks.get('e')?.length}`);
   expect({ id: 14, op: 'load' }, (r) => r.ok, 'load again after an abort');
   expect({ id: 15, op: 'lab', time: true }, (r) => r.ok && r.time === 0, 'lab time');
-  expect({ id: 16, op: 'lab', advance: 1000000 }, (r) => r.ok && r.time === 1000000 && r.result === 0, 'lab advance');
+  // the standalone advance is a CPU store to the doorbell from the doorbell stub: under machine time, createMachine's
+  // default since 2026-12-03, that store's instruction moves the lab clock by A-INSNTIME's 2 ns before the advance's
+  // 1 ms (on lab time, time null, 1,000,000)
+  expect({ id: 16, op: 'lab', advance: 1000000 }, (r) => r.ok && r.time === 1000002 && r.result === 0, 'lab advance');
   // a refused trace hook opens no file (an earlier trace at that path is kept), and undoes the other hooks it set
   sinks.set('kept', ['an earlier trace']);
   expect({ id: 17, op: 'trace', mmio: 'mm', exec: 'kept', mode: 'one-insn' }, (r) => !r.ok && /oneInsn/.test(r.error.message), 'trace one-insn mode without oneInsn');

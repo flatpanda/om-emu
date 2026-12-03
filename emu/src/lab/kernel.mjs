@@ -187,7 +187,13 @@ export class LabTask {
     this.patch_tasks = [];              // H-PATCHTASK: the entries (disassembly notation) of the tasks a patch made
     this.settle_sem = null; this.settling = false; this.settle_log = []; this._settle_current = null;
     this._irq_open = false; this.native_opens = 0; this._accepted_seen = 0;
-    this.strict_levels = true; this.time_mode = false; this.elapse_log = []; this.idle_again_limit = 1000;
+    // strict_levels: two interrupt levels presented together at the idle point stop the lab. On lab time only the lab's
+    // doorbells move time, between which at most one level is presented in the sessions that keep it (the time mode,
+    // boot_time, clears it); under machine time, createMachine's default since 2026-12-03, the firmware's own
+    // instructions move lab time, so two devices' events can fall due in one stretch between idle points (X: check_nav
+    // N8's OPEN, VSC 50 at level 4 with OSD engine 310 at level 5) and the CPU's level priority decides which is taken
+    // first (MN103 manual; check_irq I3), as in the time mode
+    this.strict_levels = !this.sim?.m?.machineTime; this.time_mode = false; this.elapse_log = []; this.idle_again_limit = 1000;
     // the devices beside the CPU that move on at the idle point (src/lab/scpulink.mjs, the sub-CPU; src/lab/power.mjs,
     // S-IOEXP's completions), in the order they were added: each idle step is called at each idle point with no
     // interrupt presented, before on_idle, until one returns other than false (nothing to do): 'again' (it did

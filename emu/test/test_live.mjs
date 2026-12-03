@@ -113,7 +113,10 @@ export async function liveUnits() {
     d.cont({ budget: 40 });
     d.halt();
     const log = lab.watchLog();
-    ok(log.length === 2 && log.every((e, i) => e.n === i + 1 && e.lab_ns === 0), `lab watch log: n 1.. and lab_ns: ${JSON.stringify(log.slice(0, 2))}`);
+    // lab_ns is the lab clock at the hit: under machine time, createMachine's default since 2026-12-03, each
+    // instruction moves it by A-INSNTIME's 2 ns, so the two hits are 2 ns per instruction apart (on lab time both 0)
+    ok(log.length === 2 && log.every((e, i) => e.n === i + 1) && log[0].lab_ns > 0 && log[1].lab_ns - log[0].lab_ns === 2 * (log[1].insns - log[0].insns),
+      `lab watch log: n 1.. and lab_ns 2 ns per instruction apart: ${JSON.stringify(log.slice(0, 2))}`);
     lab.watch([]);
     const AP = new Protocol({ env: {} }, { attached: lab });
     for (const q of [{ op: 'load' }, { op: 'reset' }, { op: 'snapshot' }, { op: 'cpuStore', addr: 0, value: 0 }, { op: 'lab', advance: 1 }, { op: 'quit' }]) {

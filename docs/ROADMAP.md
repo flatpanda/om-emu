@@ -802,7 +802,7 @@ baseline update with a recorded reason.
   `OM_EMU_DISPLAY=task` (X, `emu/ARCHITECTURE.md` F06); the live player keeps pace 1, a session's wall time is within
   about 15% of lab time's. The default since 2026-12-03 (round 4), `--time lab` kept: `PlaySession` (`src/lab/play.mjs`),
   `bin/play.mjs` (`host/playcli.mjs`), `bin/session.mjs` (`host/session.mjs`) and the web player (`web/args.mjs`) run
-  on machine time; `createMachine`'s own option stays off (nav labs, the checks, golden's nav sessions unchanged).
+  on machine time; `createMachine`'s own option stayed off in that round (round 5 below makes it the default).
   The three blockers: (2) replay is bit-exact: H-LABWAIT (the lab's own wait code, the records' GUI readings and the
   debug API's calls move no time), the lab's RUN_TO_EVENT rung one instruction short of its limit (its store takes
   it) and S-EXPOSE not planning after a wait token make a session's chain of waits and a replay's one wait meet the
@@ -844,6 +844,56 @@ baseline update with a recorded reason.
   digest (`scenarios/session_replay.mjs` WORKLOAD_DIGEST, check_perf's play workload: lab time and the hook log are in
   it); the nav sessions and check runs unchanged. modelcheck's play sessions likewise (tooling). On `--time lab` the
   one change is S-EXPOSE's skipped plan after a wait token (tooling: no lab time, the plan's inputs unchanged).
+  `createMachine`'s default (2026-12-03, round 5), lab time kept: an absent `time` option is `TIME_DEFAULT`
+  (`src/machine.mjs`, every field at its default), `time: null` the lab clock alone; the Simulator passes its env's
+  option through (absent: the default), `PlaySession`'s `--time lab` makes it null and its absent `--time` follows an
+  env's null, and `OM_MACHINE` takes `time=machine|lab` (`checks/lib/env.mjs`), now read by `bin/run.mjs` and
+  `bin/nav.mjs` as well as the checks and `bin/debug.mjs`. So the raw machine, the Simulator's nav labs, every check's
+  labs and golden's nav sessions run on machine time. Fixed at its cause on the way: the kernel lab's stop on two
+  interrupt levels presented together at the idle point (`src/lab/kernel.mjs` `strict_levels`) now holds only on lab
+  time: the firmware's instructions move the clock between idle points, so two devices' events fall due in one
+  stretch and the CPU's level priority takes the higher level first, as the time mode already allowed (X: check_nav's
+  N8 open stopped with VSC 50 at level 4 and the OSD engine's 310 at level 5 presented together). Enumeration (run
+  standalone on E143, X): every check's default run and its `--mutants` (nav, menu, level, text, irq), check_menu
+  `--full` / `--store empty` / `--quick`, check_nav `--quick`, check_display `--seed 2` / `--kernel none` and its
+  fault point, check_irq's xm28, I2 and fault runs, check_text / check_osd / check_liveview variants, check_level L3,
+  check_perf; and the test files that make a machine or a lab outside the player (`test_mtime`, `test_live`,
+  `test_debug`, `test_core`, `test_vectors`, `test_regress`, `test_mem`, `test_infra`, `test_dev`, `test_vsc3`,
+  `test_vsc2img`, `test_vsc_rebase`, `test_irqany`, `test_irq`, `test_timer2`, `test_lab`, `test_nav`,
+  `test_navlayout`, `test_slice`, `test_osdwrap`, `test_mods`, `test_siomap`, `test_cpufaults`, `test_strict`,
+  `test_sections`, `test_secready`, `test_patch`, `test_fwmap`, `test_pdt`, `test_ems1`, `test_imgpro`,
+  `test_imgpro11`, `test_imgpipe`, `test_mdet`, `test_lens`, `test_cpu1`, `test_cpu3`, `test_scpu`,
+  `test_checks_time`, `test_call`, `test_ustart`, `test_hdmi`, `test_camfe`, `test_audiohw`, `test_cpu2`, and
+  `--session` of `test_live`, `test_mods`, `test_patch`, `test_sections`), plus `test-pure` and `bin/run.mjs
+  kernel-6 --slice 3` against the unsliced run (test_cli's cli3: equal). Re-stated at their cause: check_irq I7 and
+  I9 run on lab time (their references, `REF.timerSchedule` and `REF.uslab`, count lab time from the check's
+  RUN_TO_EVENTs alone; on machine time the four channel starts fall 544 to 1,372 ns after t0 and the 1.5 ms read
+  1 us later, X); check_display's first lab (the environment, the register level and the class partition) on lab
+  time (the register level's frame starts at the store's lab instant and the instructions after it move the clock);
+  check_perf P6's pinned count 124,055,917 becomes 124,056,213 (register digest 57566c3022117bdf; `time=lab` gives
+  the old count and 5603caba973cab31, X); check_nav's notes re-recorded (`checks/fixtures/check_nav_notes.txt`: N3T's
+  B7 timing, the long WAIT's idle log with one H-RUNTOPAST move, the open's hook counts; every conclusion of groups
+  0-10 holds); `test_mtime` (the lab-time controls pin `time: null`, a new unit checks the default), `test_live` (a
+  lab watch log's lab_ns is the hit instruction's, 2 ns per instruction apart), `test_debug` (the standalone lab
+  advance's doorbell store takes 2 ns: 1,000,002). Every other file passed unchanged. Not run here: `test_cli` (its
+  golden controls need `golden.json` re-recorded, and its mutant copies fail in a worktree with `emu/out` symlinked)
+  and the player-driven files, which have run on machine time since round 4. check_nd128's CPU checks stop on a store
+  to the flash view (`60` with a0 0x50000000 completes as A-FLASHRAM under the lenient CPU faults) on lab time as
+  well, so that is not this change's (X; not examined further). Golden (re-record centrally; traced here on machine
+  and lab time and compared by golden's own layers, X): every non-Player session moves. Scenarios kernel-1, kernel-5b,
+  kernel-5c, kernel-6, kernel-7, kernel-7b and osd: devices, stops and harness (osd also output: some replayed
+  calls' outcome digests); screen unchanged. Every check/ lab (display, display-knone, liveview and its G3 seeds,
+  text, text-knone, menu, menu-empty-quick, menu-mut-no-ctors, menu-mut-settle-no-irq, nav, nav-mut-pri60,
+  nav-mut-switch-no-resend, nav-mut-b7-no-task16): devices, stops and harness, and the output layer where the
+  check's results or stdout carry lab time or counts (display's and display-knone's labs, menu's, nav's,
+  nav-mut-b7-no-task16 and nav-mut-switch-no-resend); the screen layer of 63 of them moves only in the compose
+  headers' lab time and frame numbers (planes and pixels equal, X). Runs: run/display, display-seed2 and
+  display-knone (the determinism line's lab time, vsync waits and frames), run/nav, nav-quick and nav-jobs4 (the
+  measured settle maximum), run/perf (P6's count); the other checks' stdout is unchanged (X for irq, kernel, isa,
+  osd, text, liveview, level, menu, menu-quick). Player scenarios, run/perf-usage-play and the play workload digest
+  are expected not to move (I: their labs ran on machine time since round 4, and the two-level stop never fired in
+  them, or they would have stopped). Under `OM_MACHINE=time=lab` check_nav's notes now differ (they are pinned to
+  the default).
 - Native delivery (F27): interrupts reach the firmware through its own vector only; the HLE delivery path and the
   OlyTaSS and vsync stand-ins go. Inventory (2026-12-02, `emu/FIDELITY-NOTES.md` 2.4, `emu/ARCHITECTURE.md` F27):
   the kernel stand-in's lab-delivered sources (VSC vsync 48 / 50, OSD engine 310, audio 43, DML 285) inside the

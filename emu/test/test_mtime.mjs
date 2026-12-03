@@ -144,12 +144,22 @@ export async function machineUnits() {
   const { createMachine } = await import('../src/machine.mjs');
   const V = await import('../src/dev/vscdefs.mjs');
   {
-    // off (the default): instructions move no time, no scheduler
-    const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0 });
+    // lab time (time null; the default until 2026-12-03): instructions move no time, no scheduler
+    const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, time: null });
     load(m, LOOP);
     m.cont({ budget: 5000 }); m.halt();
     ok(m.devices.clock.t === 0 && m.timeState() === null && !('sched' in m.devices) && !('time' in m.devices) && !m.machineTime && m.timeHold(true) === false,
       `time off: t ${m.devices.clock.t}, state ${m.timeState()}, devices ${Object.keys(m.devices).join(',')}`);
+  }
+  {
+    // machine time (no time option given; createMachine's default since 2026-12-03): 2 ns per instruction
+    // (A-INSNTIME), the scheduler in devices, the time state kept
+    const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0 });
+    load(m, LOOP);
+    m.cont({ budget: 5000 }); m.halt();
+    const st = m.timeState();
+    ok(m.machineTime && m.devices.clock.t === 10000 && st?.retired === 5000 && st.nsPerInsn === 2 && st.cores === 'all' && 'sched' in m.devices && 'time' in m.devices,
+      `the default: machine time, t ${m.devices.clock.t}, state ${JSON.stringify(st)}`);
   }
   {
     const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, time: { nsPerInsn: 3 } });
@@ -209,8 +219,8 @@ export async function machineUnits() {
     ok(clock.t === tH + 3000 && tm.ch[1].expiries === eH + 3 && m.timeState().held === hH + 4000, `after the hold: t +${clock.t - tH}, expiries +${tm.ch[1].expiries - eH}`);
   }
   {
-    // without the option a RUN_TO_EVENT into the past stays refused (the control)
-    const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0 });
+    // on lab time (time null) a RUN_TO_EVENT into the past stays refused (the control)
+    const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, time: null });
     const v = m.devices.vsc;
     v.dset(V.D.ARG0, 1000); v.dset(V.D.ARG1, 0);
     v.doorbell(0, 5, 4, false);

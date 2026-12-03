@@ -1351,13 +1351,14 @@ export class PlaySession extends N.NavSession {
     // machine-owned time (--time machine|lab, src/dev/sched.mjs; emu/ARCHITECTURE.md F06): machine, the default since
     // 2026-12-03, the machine's time option, every core's instructions moving the lab clock at opts.insn_ns ns each
     // (A-INSNTIME, A-CORETIME; 2 by default; a caller's env.machine.time adds its other fields); lab, none, the lab
-    // clock moving only by the lab's doorbells (kept selectable)
-    const time = opts.time ?? 'machine';
+    // clock moving only by the lab's doorbells (kept selectable). Absent: the env's machine option (OM_MACHINE time=lab
+    // is lab), else machine
+    const time = opts.time ?? (env.machine?.time === null ? 'lab' : 'machine');
     if (!['lab', 'machine'].includes(time)) throw new ValueError(`time ${show(time)}: lab or machine`);
     const insnNs = opts.insn_ns ?? null;
     if (insnNs !== null && (time !== 'machine' || !Number.isInteger(insnNs) || insnNs < 1)) throw new ValueError(`insn_ns ${show(insnNs)}: a positive integer of ns, with time machine`);
     if (time === 'machine') env = { ...env, machine: { ...(env.machine ?? {}), time: { ...(env.machine?.time ?? {}), nsPerInsn: insnNs ?? env.machine?.time?.nsPerInsn ?? INSN_NS_DEFAULT } } };
-    else if (env.machine?.time) { const { time: _, ...rest } = env.machine; env = { ...env, machine: rest }; }
+    else env = { ...env, machine: { ...(env.machine ?? {}), time: null } };   // null: createMachine's lab time
     // defaults for the keys kw does not give (a key given as null keeps it)
     const setdefault = (key, v) => { if (!Object.hasOwn(k, key)) k[key] = v; };
     setdefault('time', true);

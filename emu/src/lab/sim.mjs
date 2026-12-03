@@ -45,11 +45,12 @@ export class Simulator {
   // env: { rom, createHash, clock?, stats? (a Stats or null), slice? (instructions per continue slice), onSlice?,
   // machine? (the machine options passed to createMachine: mutant, a negative control's number, oneInsn, the
   // one-instruction mode, coverage, an execution-coverage collector, hdmi, the HDMI port's devices, acceptAny,
-  // interrupt acceptance at any instruction boundary (the default; false: the TB-layout look model), and time, machine-owned time, src/dev/sched.mjs; absent, none) };
+  // interrupt acceptance at any instruction boundary (the default; false: the TB-layout look model), and time, machine-owned time, src/dev/sched.mjs: absent, the machine's default (machine time since 2026-12-03);
+  // null, lab time) };
   // insnLimit: None keeps 1,000,000, 0 disables. keepStderr: every stderr line is kept (stderrLines()).
   constructor(env, insnLimit = null, keepStderr = false) {
     this.env = env;
-    const { mutant = 0, oneInsn = false, coverage = null, hdmi = false, audio = false, cores = null, acceptAny = true, time = null } = env.machine ?? {};
+    const { mutant = 0, oneInsn = false, coverage = null, hdmi = false, audio = false, cores = null, acceptAny = true, time } = env.machine ?? {};   // time undefined: createMachine's default
     // S-STALERAM (loadedRanges): the unloaded ranges and those not shown loaded filled, an instruction there refused
     // with its range named; unloaded: that option (src/debug/call.mjs checks a call's target against it), or null
     this.loads = loadedRanges(env);

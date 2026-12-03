@@ -616,7 +616,9 @@ does not implement, is refused that way with the reason. An uncaught error print
 `checks/runs.json` lists every run with the exit status it must give, its own environment variables, the output files it
 must write and, for a fault-point run (`OM_FAULT`), a line its output must hold; `bin/checks.mjs` runs them and
 judges each on its own exit status. `OM_MACHINE` sets the machine options of every lab a check makes, as white-space
-separated `mutant=N` (a negative control) and `oneInsn=0|1` (the one-instruction mode); run `irq-xm28` sets `mutant=28`.
+separated `mutant=N` (a negative control), `oneInsn=0|1` (the one-instruction mode), `acceptAny=0|1` and `time=machine|lab`
+(machine-owned time, `createMachine`'s default since 2026-12-03, or the lab clock alone; also honoured by `bin/run.mjs`,
+`bin/nav.mjs` and `bin/debug.mjs`, whose labs take the same options); run `irq-xm28` sets `mutant=28`.
 `--write-notes` writes into `OM_NOTES_DIR` and is refused without it; output files go under `OM_CHECK_OUT` (default
 `emu/out/checks/js/manual/`). A check that declares a notes file compares its observations with
 `checks/fixtures/check_*_notes.txt`, pinned from emu's own run. PNGs are compared by their pixels, never by their bytes.

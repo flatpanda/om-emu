@@ -552,6 +552,13 @@ function i6(machine = {}) {
 }
 
 // ---------------------------------------------------------------- I7
+// I7 and I9 run on lab time (the machine's time option null): their references (REF.timerSchedule, REF.uslab) predict
+// the timer unit from lab instants the check sets by RUN_TO_EVENT alone: every channel started at one t0, each stop
+// at an expiry, each read at the instant the last RUN_TO_EVENT reached. Under machine time, createMachine's default
+// since 2026-12-03, the HLE calls, the stores and the reads move the lab clock too (A-INSNTIME, 2 ns an instruction:
+// X, the four starts at t0 + 544, 820, 1096 and 1372 ns, the 1.5 ms read 1 us later), which those references do not
+// count; the timer units on machine time are test/test_mtime.mjs machineUnits'
+const LAB_TIME = { time: null };
 const PROGRAM = 0x5006449B, START = 0x500644FA;
 const CHAN_TABLE = 0x6011E3D8, MASK_TABLE = 0x6011E240, IRQ_TABLE = 0x6011E680;
 const I7_CHANNELS = new Map([[5, 1], [6, 999], [7, 2000], [8, 12345]]);
@@ -559,7 +566,7 @@ const I7_START = 7_345_678;
 function i7(machine = {}) {
   const g = new Group('I7 timer');
   const img = loadImage();
-  withHle(new HLE(irqEnv({ machine })), (hle) => {
+  withHle(new HLE(irqEnv({ machine: { ...LAB_TIME, ...machine } })), (hle) => {
     const sim = hle.sim;
     install_core_index(sim, 0);
     const timer = new IRQ.TimerDebug(sim), intc = new IRQ.IntcDebug(sim);
@@ -689,7 +696,7 @@ function i8(machine = {}) {
 // ---------------------------------------------------------------- I9
 function i9(machine = {}) {
   const g = new Group('I9 us clock (A-USLAB)');
-  withHle(new HLE(irqEnv({ machine })), (hle) => {
+  withHle(new HLE(irqEnv({ machine: { ...LAB_TIME, ...machine } })), (hle) => {
     const sim = hle.sim;
     install_core_index(sim, 0);
     const reload = 0x7FFFFFFF, td = new IRQ.TimerDebug(sim), us = () => Math.floor(td.time() / 1000);

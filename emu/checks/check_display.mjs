@@ -52,9 +52,13 @@ export const ERRLOG = { tft: new Map([[0x1C005002, 20], [0x37005208, 1]]), evf: 
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const hx = (v) => (regValue(v) >>> 0).toString(16);           // f'{v:x}'
 const h = (s) => new Uint8Array(Buffer.from(s.replaceAll(' ', ''), 'hex'));
-let ENV = null;
+let ENV = null, ENV_LAB = null;
 const env = () => (ENV ??= labEnv());
 const newLab = (opts = {}) => new DisplayLab(env(), opts);
+// lab time (the machine's time option null): register_level's reference counts the VSC's lab time from the check's own
+// doorbells (a frame starts at the store's lab instant and the lab time is still that instant after it); under machine
+// time, createMachine's default since 2026-12-03, the probe programs' instructions after the store move it (A-INSNTIME)
+const labTimeLab = (opts = {}) => new DisplayLab(ENV_LAB ??= labEnv({ machine: { time: null } }), opts);
 const withLab = (lab, fn) => { try { return fn(lab); } finally { lab.close(); } };
 // An assert through the result seam: AssertionError with `what` (a value or a thunk) as its text
 function check(cond, what = null) {
@@ -1018,7 +1022,7 @@ export function check_notes(device, record) {
 export function check_display(seed = 1) {
   const start = performance.now();
   fs.mkdirSync(OUT, { recursive: true });
-  withLab(newLab(), (lab) => {
+  withLab(labTimeLab(), (lab) => {
     console.log(`1 environment: ${environment(lab)} checks passed (debug/stub windows, register table == image tables 0x331da0/0x332d60, IMG region outside every MM bank based in the uncached DRAM view, live-view banks outside both DRAM views)`);
     console.log(`2 register level (channel 0, guest stores/loads): ${register_level(lab)} checks passed`);
     const counts = class_partition(lab);

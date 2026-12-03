@@ -104,10 +104,12 @@ export function onMachine(fn) {
 // time (machine-owned time, src/dev/sched.mjs: {nsPerInsn,
 // quantum, cores: 'all' | 'core0'}: the instructions move the lab clock, every core's by default (A-CORETIME), the
 // device event scheduler is devices.sched and the timer units' expiries are its events, and with the cores option a
-// request rising for an asleep core is its event too (devices.corewake, A-COREWAKE); null, the default: the lab clock
-// moves only by the lab's doorbells, nothing changes).
+// request rising for an asleep core is its event too (devices.corewake, A-COREWAKE); absent, the default since
+// 2026-12-03: TIME_DEFAULT, every field at its default (A-INSNTIME 2 ns, A-TIMESLICE, A-CORETIME 'all'); null: lab
+// time, the lab clock moving only by the lab's doorbells, kept selectable for comparison: OM_MACHINE time=lab).
 export const WATCH_LOG_MAX = 200000;
-export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', acceptAny = true, time = null } = {}) {
+export const TIME_DEFAULT = Object.freeze({});
+export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', acceptAny = true, time = TIME_DEFAULT } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();

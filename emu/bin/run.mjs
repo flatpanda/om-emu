@@ -30,8 +30,7 @@ import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
-import { checkImage, checkBlock, loadNand } from '../checks/lib/env.mjs';
-import { coverageEnv } from '../checks/lib/coverage.mjs';
+import { checkImage, checkBlock, loadNand, envMachine } from '../checks/lib/env.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
 import { MODEL_INFO } from '../src/fw/model.mjs';
 import { romPath, resPath } from '../src/fw/models.mjs';
@@ -76,7 +75,9 @@ export async function runScenarios(names, { rom, resBlock, nand, trace = false, 
   let pending = null, current = null;
   const env = {
     rom, createHash, ...(clock ? { clock } : {}), ...(replayStats ? { replayStats } : {}), ...(slice ? { slice } : {}),
-    ...coverageEnv(),                         // OM_COVERAGE (bin/fwmap.mjs cover): the machine's coverage option
+    // OM_MACHINE (the checks' machine options, e.g. time=lab for the lab clock alone) and OM_COVERAGE (bin/fwmap.mjs
+    // cover): the machine's coverage option
+    machine: envMachine(),
     // the WINDOWS token's zlib (level 6) and the replay's inflate of its 'z' fields (scenarios/session_replay.mjs)
     deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),
     ...(onAction ? { onAction } : {}),

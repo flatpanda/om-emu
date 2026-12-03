@@ -6,7 +6,8 @@
 //                proxy) created and its init task's starts made, USTART_L2 returning at its entry (H-CPU2LOADER) with
 //                no cross-core call, its first device accesses as recorded; WB_MOV, MVR_MAIN, SDET and OSD_DRAW_CPU2
 //                started through OlyTaSt from CPU 0 (H-CPU2TASKS) and waiting at their own waits with no device
-//                access but the kernel's ISC lock byte; AUD_WAKEUP and AUD_LEVEL_MONITOR started on it through CPUCONN's proxy at AUD_MAIN's start,
+//                access but the kernel's ISC lock byte (and, under control camapp 3, E143's default, OSD_DRAW_CPU2's
+//                replies to the GUI's histogram sends, each taken); AUD_WAKEUP and AUD_LEVEL_MONITOR started on it through CPUCONN's proxy at AUD_MAIN's start,
 //                AUD_WAKEUP's power-on list written to S-WM8946 from core 2 and its reply posted by it, with no
 //                S-AUDCPU2 (the control cpu2-no-audwakeup: the stand-in answers again), and the Super
 //                Control Panel's posts answered by it with the frame and the reply bytes of the default session's
@@ -236,10 +237,16 @@ export async function cpu2Session() {
       // the halt word set, the loop halts itself every pass (H-CPU2POLL not used); no device access in the four tasks'
       // contexts but the kernel's ISC lock byte, which their service calls take (run_locks: each of the four has some,
       // so the accesses are put down to the running task); the GUI's histogram sends stay S-MODACK's under camapp 1
-      // (nothing writes their bins there)
-      const own = TASKS.filter(([, id]) => c2.run_devices.has('0x' + id.toString(16))).map(([n]) => n);
+      // (nothing writes their bins there). Under control camapp 3 (E143's default since 2026-12-03) the sends go to
+      // OSD_DRAW_CPU2, each taken and answered, and its accesses are its replies' cross-core sends alone
+      // (cpu2Histogram's OSD_SEND_ACCESSES, X)
+      const c3app = pl.camapp_native_tra, send = new Set(OSD_SEND_ACCESSES);
+      const sendsOnly = (id, e) => c3app && id === 0x2015 && e.first.every(([d, a, , , , pc]) => send.has(`${d} ${a} ${pc}`));
+      const own = TASKS.filter(([, id]) => { const e = c2.run_devices.get('0x' + id.toString(16)); return e && !sendsOnly(id, e); }).map(([n]) => n);
       const locks = TASKS.map(([, id]) => c2.run_locks.get('0x' + id.toString(16)) ?? 0);
-      ok(!after.polling && after.pc === '0x50038b09' && after.polled === 0 && !own.length && locks.every((n) => n > 0) && after.osd.routed === false && after.osd.taken === 0,
+      const hist = c3app ? after.osd.routed === true && after.osd.sent > 0 && after.osd.taken === after.osd.sent && after.osd.replies === after.osd.sent
+        : after.osd.routed === false && after.osd.taken === 0;
+      ok(!after.polling && after.pc === '0x50038b09' && after.polled === 0 && !own.length && locks.every((n) => n > 0) && hist,
         `native: core 2 halts natively at 0x50038b09 (${after.pc}, polling ${after.polling}, H-CPU2POLL ${after.polled}), device accesses of ${own} (${JSON.stringify(own.map((n) => c2.run_devices.get('0x' + TASKS.find(([x]) => x === n)[1].toString(16))))}), kernel lock accesses ${locks}, histogram ${JSON.stringify(after.osd)}`);
       // the halt commands in CPU 2's slot [1] of 0x97f000f0: the halt word 0x97f000fc, the pass word 0x97f00108
       const u32 = (a) => { const b = lab.sim.read(a, 4); return (b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24) >>> 0; };

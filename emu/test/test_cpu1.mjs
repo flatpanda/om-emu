@@ -79,7 +79,11 @@ export async function cpu1Session() {
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
   const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);
-  // the live scene on the shooting screen, 100 ms, S1 down and 600 ms (the AF frame), S1 up and 600 ms
+  // the live scene on the shooting screen, 300 ms, S1 down and 600 ms (the AF frame), S1 up and 600 ms. Under control
+  // camapp 3 (E143's default since 2026-12-03) the GUI's histogram takes the live scene's bins 117 to 150 ms after it
+  // (X, 2026-12-03: its first OSD_DRAW_CPU2 reply then), so a frame at 100 ms, which the idle slices' end puts anywhere
+  // in that span with the cores' instructions on machine time, is before or after it by the session's cores; 300 ms
+  // is past it
   const shoot = (pl) => {
     const s = pl.session, lab = s.lab;
     let seq = 1;
@@ -87,7 +91,7 @@ export async function cpu1Session() {
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) { s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); s.frame(); } };
     const frame = () => { const [, , w] = s.frame(); return sha(w); };
     input({ type: 'scene', change: { liveview: true } });
-    idle(100);
+    idle(300);
     const f0 = frame();
     input({ type: 'key', id: 's1', action: 'down' });
     idle(600);

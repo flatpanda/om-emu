@@ -105,7 +105,8 @@ export async function cpu3Session() {
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
   // the frame's words (a plain array of RGB words) hashed
   const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);
-  // the live scene on the shooting screen, 100 ms, S1 down and 600 ms (the AF frame), S1 up and 600 ms
+  // the live scene on the shooting screen, 300 ms, S1 down and 600 ms (the AF frame), S1 up and 600 ms: 300 ms is past
+  // the histogram's first bins of the live scene under control camapp 3 (test_cpu1.mjs shoot)
   const shoot = (pl) => {
     const s = pl.session, lab = s.lab;
     let seq = 1;
@@ -114,7 +115,7 @@ export async function cpu3Session() {
     const frame = () => { const [, , w] = s.frame(); return sha(w); };
     const logs = [];
     input({ type: 'scene', change: { liveview: true } });
-    idle(100);
+    idle(300);
     const f0 = frame();
     logs.push(...s.camapp.log.filter(([k]) => k === 'dispframe' || k === 'cpu3'));
     input({ type: 'key', id: 's1', action: 'down' });
@@ -126,7 +127,7 @@ export async function cpu3Session() {
     logs.push(...s.steps.flatMap((x) => x.camapp ?? []).filter(([k]) => k === 'dispframe' || k === 'cpu3'));
     return { frames: [f0, f1, f2], s3: logs.length };
   };
-  let ref = null;
+  let ref = null, dfStop = null;
   {
     // CPU 1 pinned to its stand-in: this session's cores are CPU 0's and CPU 2's alone (--cpu1 auto would add core 1)
     const pl = new Player({ ...args, cpu3: 'stand-in', cpu1: 'stand-in' }, env);
@@ -161,11 +162,19 @@ export async function cpu3Session() {
         `native by default: the option and the stand-ins (${used.filter((x) => /CPU3|DFCOL|DISPQ3|DISPFRAME|CFLUSH3|BOOTSYNC3/.test(x))})`);
       ok(st.boot.kind === 'halt' && st.boot.pc === '0x50038b09' && !st.parked && st.interleave && s.lab.sim.m.cores.others.join() === '2,3,1',
         `native: core 3 boots to the idle loop's halt 0x50038b09 (${JSON.stringify(st.boot)}, parked ${st.parked})`);
-      ok(JSON.stringify(boot) === JSON.stringify(BOOT_LOG), `native: the boot's record ${JSON.stringify(boot)}`);
+      // under control camapp 3 (E143's default since 2026-12-03) DISP_FRAME's first turn (flag 0x80, at the camera
+      // application's start) already sends DISPLAY cmd 6, and DISPLAY's reply reaches core 3 through a CPUCONN proxy
+      // started before the record ends (X, 2026-12-03); under camapp 1 that turn sends none and the record is BOOT_LOG's
+      const late = boot.slice(BOOT_LOG.length);
+      ok(JSON.stringify(boot.slice(0, BOOT_LOG.length)) === JSON.stringify(BOOT_LOG) && late.every((x) => x === 'start CPUCONN proxy (CPU 0)')
+        && late.length <= c3.display_msgs.length && (pl.camapp_native_tra || !late.length),
+        `native: the boot's record ${JSON.stringify(boot)} (DISPLAY messages ${c3.display_msgs.length})`);
       const k3 = new NativeKernel(lab, 3), tasks = k3.tasks(), df = 0x300D;
       ok(k3.kcb_addr === KCB3 && tasks.size >= 18 && k3.entry(df) === 0x5100D05A && (k3.state(df) & 0xF) === 4 && k3.state(0x300E) === 0x10 && !c3.posts.some((p) => p.task === '0x300e'),
         `native: CPU 3's kernel has ${tasks.size} tasks, DISP_FRAME waits (${k3.state(df)}), USTART_L3 dormant with no cross-core call (${k3.state(0x300E)})`);
       const got = shoot(pl), after = c3.status();
+      // the turn whose run sent DISPLAY its first message: 2 (S1's) under camapp 1, 1 (the first) under camapp 3
+      dfStop = c3.df_turns.filter(([, t]) => t <= (c3.display_msgs[0]?.lab_ns ?? -1)).length;
       ok(ref !== null && JSON.stringify(got.frames) === JSON.stringify(ref.frames), `native: the frames as S-DISPFRAME's (${got.frames} vs ${ref?.frames})`);
       ok(got.s3 === 0 && c3.df_turns.length >= 3 && c3.df_turns.some(([b]) => b === 0x14) && c3.display_msgs.length >= 1 && c3.display_msgs.every((d) => d.cmd === 6 && /^0x3/.test(d.reply)),
         `native: DISP_FRAME's turns on core 3 (${JSON.stringify(c3.df_turns)}), no S-CPU3 drain or S-DISPFRAME turn (${got.s3}), its DISPLAY messages through S-DISPQ3 ${JSON.stringify(c3.display_msgs)}`);
@@ -179,12 +188,13 @@ export async function cpu3Session() {
   }
   {
     // the control cpu3-no-dispq3: DISP_FRAME's DISPLAY message stays in the kernel's queue, and it waits for the reply
+    // in the turn that sent the default session's first one
     const pl = new Player({ ...args, cpu3: 'native', x_mutant: 'cpu3-no-dispq3' }, env);
     try {
       pl.open_session();
       const got = shoot(pl), c3 = pl.session.cpu3;
-      ok(ref !== null && got.frames[1] !== ref.frames[1] && c3.display_msgs.length === 0 && c3.df_turns.length === 2,
-        `control cpu3-no-dispq3: no AF frame (${got.frames[1]} vs ${ref?.frames[1]}), DISP_FRAME stops after ${c3.df_turns.length} turns`);
+      ok(ref !== null && got.frames[1] !== ref.frames[1] && c3.display_msgs.length === 0 && dfStop > 0 && c3.df_turns.length === dfStop,
+        `control cpu3-no-dispq3: no AF frame (${got.frames[1]} vs ${ref?.frames[1]}), DISP_FRAME stops after ${c3.df_turns.length} turns (want ${dfStop})`);
     } catch (e) { bad.push(`control cpu3-no-dispq3: ${e.message.slice(0, 600)}`); }
     pl.close_session();
   }

@@ -13,7 +13,7 @@
 //                bit 7 sets 0x96 bit 7, the PHY words beside the lane word are storage and the page's other words
 //                refused; the unplug drops the lines and the pin and sets 0x92 bits 0..3, an unplug without the cable
 //                is refused
-//   hdmiSession  (firmware; the model of OM_EMU_MODEL, E143 by default) a play session with --hdmi on lists H-GIOSLOTS,
+//   hdmiSession  (firmware; the model of OM_EMU_MODEL, E143 by default) a control camapp 1 play session with --hdmi on lists H-GIOSLOTS,
 //                S-HDMISINK and A-HDMI-1, has the pin's IRQ 109 attached at level 5 by the display init and IRQ 239
 //                not yet; hdmi plug: the CPU takes IRQ 109 and then IRQ 239 for each of the two E-DDC reads, IRQ 239 is
 //                attached at level 5 (the HDMI init ran), the driver's EDID state reads 0xf0, UI_IN forwards the
@@ -154,8 +154,9 @@ async function sessionBody(ok, bad) {
   const { MODEL } = await import('../src/fw/model.mjs');
   const { HANDLER_TABLE } = await import('../src/lab/irq.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  // control camapp 1 (E143's default is camapp 3 since 2026-12-03): S-OUTDEV is camapp 1's; hdmiCamapp3Session is camapp 3's
   const open = () => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, hdmi: 'on' }, env);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', hdmi: 'on' }, env);
     pl.open_session();
     return pl;
   };

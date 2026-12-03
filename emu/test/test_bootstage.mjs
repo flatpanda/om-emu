@@ -13,7 +13,8 @@
 //                    Controls on copies of the block: the wait before section 8's post made one for stage 6, and that
 //                    post made one to CPU 0, each read as such
 //   bootstageSession (a play session through host/session.mjs) after the open the stage word holds 0x7f, sections 1
-//                    to 7 (0xff with CPU 1 native, E143's default: its segment 8 step sets bit 7), and S-BOOTSTAGE is in use; on E143 (audio auto) H-AUDSTART is in use and leaves the word
+//                    to 7 (0xff with CPU 1 native, E143's default: its segment 8 step sets bit 7; 0x1ff under control
+//                    camapp 3, E143's default too: S-STAGE9 sets bit 8), and S-BOOTSTAGE is in use; on E143 (audio auto) H-AUDSTART is in use and leaves the word
 //                    as it is. The controls, stage_bits on the same lab: section 7's constructors reported failed
 //                    0x3f, section 6's 0x1f, run_static_ctors not run 0x1f (the memory managers' table, section 2's,
 //                    runs at every lab's start)
@@ -126,8 +127,10 @@ export async function bootstageSession() {
   try {
     const lab = s.player.session.lab, word = bootFacts().stage;
     // with CPU 1 native (E143's default since 2026-12-02) segment 8's step sets stage 8's bit on core 1 after S-BOOTSTAGE's
-    // 0x7f (H-CPU1SEG8, docs/hle-gaps/4.6.md 4.6.17)
-    const v = lab.sim.u32(word), used = s.player.stand_ins_in_use(), want = s.player.session.cpu1 ? 0xff : 0x7f;
+    // 0x7f (H-CPU1SEG8, docs/hle-gaps/4.6.md 4.6.17); under control camapp 3 (E143's default since 2026-12-03) S-STAGE9
+    // sets stage 9's bit at the application's start (src/lab/camapp.mjs imgpro_init)
+    const used = s.player.stand_ins_in_use(), v = lab.sim.u32(word);
+    const want = 0x7f | (s.player.session.cpu1 ? 0x80 : 0) | (used.includes('S-STAGE9') ? 0x100 : 0);
     ok(v === want && lab.stage_bits_set === 0x7f && used.includes('S-BOOTSTAGE'), `${MODEL}: the stage word ${h8(word)} reads ${h8(v)} after the open (S-BOOTSTAGE ${lab.stage_bits_set}, in use ${used.includes('S-BOOTSTAGE')}), want ${h8(want)}`);
     if (MODEL === 'E143') ok(used.includes('H-AUDSTART'), 'E143: H-AUDSTART in use (audio auto)');
     // the controls: stage_bits on the lab's own constructor record, one table reported failed or none run

@@ -58,7 +58,8 @@
 // with OM_CADUCEUS (test_lookhooks.mjs), its Grain's camera route to combiner 1's gain and its halation pass on pixels
 // by calls with OM_CADUCEUS (test_lookcode.mjs), E147's still set-up at each creative-dial position and, with
 // OM_CADUCEUS, Caduceus' .hook_su run by S2 at COLOR (test_stillsetup.mjs), TAKE's shot allocated and freed over 20
-// pictures on E143, E146 and E147 (test_shotalloc.mjs), TAKE's own fills of the shot against S-EXIFPRM's copies
+// pictures on E143, E146 and E147 (test_shotalloc.mjs), 8 full shots in a default E143 session with SERV_MAIN
+// started and its control stopping at the fifth (test_servmain.mjs), TAKE's own fills of the shot against S-EXIFPRM's copies
 // on the same three (test_takefills.mjs), the still's stage builders called standalone on stock E122,
 // E143 and E147 on a job the test writes, with their read sets (test_stages.mjs, A-STAGEJOB), every caduceus-om3
 // release against its pins when
@@ -1295,6 +1296,18 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
     const lines = (r.stdout + r.stderr).trim().split('\n');
     console.log(lines.find((l) => /^H-SHOTALLOC over/.test(l)) ?? `H-SHOTALLOC over 20 pictures (${m}): FAILED`);
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ') || !/^H-SHOTALLOC over/.test(l)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
+  }
+}
+// H-SERVSTART over 8 full shots in a default E143 session (test_servmain.mjs): SERV_MAIN takes the AF module's four
+// events of each shot, so the fifth and later shots record; its control (the mutant no-servstart) stops at the fifth
+// S1's send to the full queue 253
+{
+  const { spawnSync } = await import('node:child_process');
+  for (const arg of [[], ['--control']]) {
+    const r = spawnSync(process.execPath, [new URL('../test/test_servmain.mjs', import.meta.url).pathname, '--session', ...arg], { env: { ...process.env, OM_EMU_MODEL: 'E143' }, encoding: 'utf8' });
+    const lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(lines.find((l) => /^H-SERVSTART over/.test(l)) ?? `H-SERVSTART over 8 shots (E143${arg.length ? ', control' : ''}): FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ') || !/^H-SERVSTART over/.test(l)).forEach((l) => console.log('  ', `E143: ${l.trim()}`)); bad += 1; }
   }
 }
 // S-RAWFRAME's control (test_shotalloc.mjs --dram 384): the fill runs in the runs above with the E143 family's 512 MiB

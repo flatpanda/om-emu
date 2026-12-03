@@ -1660,6 +1660,8 @@ export class PlaySession extends N.NavSession {
     if (o.mutant !== 'no-aeinit') this.aeinit_bring_up();   // without it the interpolation's div fault comes back
     if (MODEL_INFO.acc) this.acc_bring_up();
     if (MODEL_INFO.ui_out) this.ui_out_bring_up();         // before the file layer (E134) and the application (E143)
+    // H-SERVSTART, as USTART3 before FILECLBK (3_e, 3_o); the mutant no-servstart leaves it out (camapp 3's fifth shot stops)
+    if (MODEL_INFO.serv_main && o.mutant !== 'no-servstart') this.serv_bring_up();
     if (this.storage_runs()) this.storage_bring_up();
     if (MODEL_INFO.sio_devices) this.sio_bring_up();
     if (fact('power.task', null) != null) this.power_task_bring_up();     // (null or undefined: no power task)
@@ -1808,6 +1810,26 @@ export class PlaySession extends N.NavSession {
     this.settle('H-UIOUTSTART');
     if (lab.nk.state(ids[0]) !== 4) throw new PlayError(`H-UIOUTSTART: UI_OUT's task ${ids[0]} is ${show(lab.task_states())} after its start, not waiting`);
     this.ui_out_tid = ids[0];
+  }
+  // H-SERVSTART: SERV_MAIN, the AF module's event service (MODELS serv_main: E143; docs/hle-gaps/4.3.md 4.3.31), which
+  // the boot starts after its init (USTART3, "3_e") and the lab, ending the init task, did not: its init natively at
+  // the bring-up, then its task started and settled to its wait on its flag. Camapp 3's components post the AF
+  // module's events to its event queue at every shot (a send without a timeout); with nobody reading it the queue
+  // filled after four shots and the fifth S1's send blocked its task (X). It drains the queue and writes each event to
+  // its subscribers' queues; the camera's one subscriber, the adjustment module's task (USTART5's 0x5180472c), is not
+  // started in the lab, so the events go to nobody (its subscription is never made, D: the only call of the command
+  // post 0x509b245e is that init's)
+  serv_bring_up() {
+    const lab = this.lab, { init, task } = MODEL_INFO.serv_main;
+    const ids = [...lab.nk.tasks()].filter(([, [e]]) => e === task).map(([t]) => t);
+    if (ids.length !== 1 || lab.nk.state(ids[0]) !== 0x10) throw new PlayError(`H-SERVSTART: static tasks with entry ${h8(task)}: ${show(ids)}, not one dormant`);
+    lab.call(init, null, null, null, 1000);
+    lab.lt.allow.add(task);
+    const [rc] = lab.nk.svc('act_tsk', { d0: ids[0] });
+    if (rc !== K.E_OK) throw new PlayError(`H-SERVSTART: act_tsk(${ids[0]}) = ${rc}`);
+    this.settle('H-SERVSTART');
+    if (lab.nk.state(ids[0]) !== 4) throw new PlayError(`H-SERVSTART: SERV_MAIN's task ${ids[0]} is ${show(lab.task_states())} after its start, not waiting`);
+    this.serv_tid = ids[0];
   }
   // S-BOOTKEY: UI_IN's boot key (fact 'boot.key', src/fw/facts.mjs bootState), the code of the key that started the
   // camera, which UI_IN's module init records from the sub-CPU's wake factor (its call of the recording init does not

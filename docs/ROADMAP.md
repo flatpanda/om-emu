@@ -101,8 +101,9 @@ not reconciled.
    Since 2026-12-03 control camapp 3 is E143's default session (`--camapp auto`; camapp 1 on every other body and with
    `--camapp 1`), with the play module native and S-TAKEPIC on, so S-RELSEQ is retired on E143's default path; golden's
    Player scenarios run to their end under it and their end states are read to cause (hle-gaps/4.3.md 4.3.30). Open
-   on that path: a movie stops at the audio port's RX open (4.1.25), and a session stops at its fifth full shot
-   (SERV_MAIN's queue 253, which no task of the lab reads, fills with the AF module's per-shot events; 4.3.30).
+   on that path: a movie stops at the audio port's RX open (4.1.25). The stop at a session's fifth full shot
+   (SERV_MAIN's queue 253 full of the AF module's per-shot events, 4.3.30) is fixed since 2026-12-03 by starting
+   SERV_MAIN natively (H-SERVSTART, 4.3.31).
    As of 2026-11-11 (hle-gaps.md, the round of 2026-11-10): S-DISPQ keeps a DISPLAY post made inside a DISPLAY run
    for the run's end (4.1.9); with TAKE native the first take-ready never ends, so a second shot is not taken (4.1.10;
    without the probe past phase 111 since 2026-11-11, 4.1.12);

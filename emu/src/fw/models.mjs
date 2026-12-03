@@ -115,6 +115,9 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // `ui_out`: UI_OUT, the module of the camera's lamps (and on E143 its operation sounds), where the lab runs it
 // (src/lab/play.mjs H-UIOUTSTART: E134, whose file layer asks it for the card's access lamp; E143, whose AF beep is a
 // request to it): init, its init's entry, and task, its static task's entry. A body without it does not run UI_OUT
+// `serv_main`: SERV_MAIN, the AF module's event service, where the lab runs it (src/lab/play.mjs H-SERVSTART: E143,
+// whose camapp 3 posts the AF module's events to it at every shot): init and task as ui_out's. A body without it does
+// not run SERV_MAIN
 // `chain_sleeps`: the body's GUI task and application event tasks sleep inside the chains the lab's steps wait for (the
 // application's start, a display switch's re-entry), so those steps run lab time on while one of them sleeps
 // (src/lab/play.mjs H-CHAINREST): E146 and E147, whose touch driver sleeps 1 ms each time it wakes the controller (D,
@@ -267,6 +270,16 @@ export const MODELS = {
     // message of kind 2 is a sound request (0x5014f7e0). The sound API 0x5041ee45 the AF beep reaches sends to the
     // first (docs/hle-gaps/4.5.md 4.5)
     ui_out: { init: 0x5014F4E9, task: 0x5014F56C },
+    // SERV_MAIN, the AF module's event service (src/lab/play.mjs H-SERVSTART; docs/hle-gaps/4.3.md 4.3.31; D unless
+    // tagged): the boot calls its init 0x509b2281 after its checkpoint "3_e" (0x501e9aa4; the init clears the eight
+    // subscriber slots 0x62af2350.. and their count, the byte 0x62af2370), then starts the task whose id is the
+    // halfword 0x60042d6a (entry 0x509b229f; 0x501e9aab..0x501e9ab2). The task waits on its flag (the halfword
+    // 0x600431b8, bits 0 and 4); bit 0: it drains its event queue (the halfword 0x600433a4, 8-byte messages {event,
+    // parameter}, trcv_dtq with a timeout of 10) and writes each message to every subscriber's queue (OlyQeWr,
+    // 0x509b2321); bit 4: its command queue (0x600433a6), 1 subscribes a queue, 2 unsubscribes it. The post
+    // 0x509b2415 (called only by the AF module's event post 0x5042010f) sends to the event queue without a timeout
+    // and sets bit 0; 0x509b245e (called only by 0x5180df01) sends a command and sets bit 4
+    serv_main: { init: 0x509B2281, task: 0x509B229F },
     // The card's file system runs natively (src/lab/storage.mjs; docs/hle-gaps/4.8.md 4.8.2): its seams are read by
     // src/fw/facts.mjs fileSystem (fact storage; E143's values STORAGE_E143 there, with their evidence), the SD host's
     // pages are the board's (src/fw/board.mjs sd). errlog: the logs its card's queries make in the lab. The movie

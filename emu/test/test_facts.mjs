@@ -1249,7 +1249,8 @@ export function factsTests() {
   // identity and the port's own fields, the knobs not listed in `carry` and the stand-ins that are a body's own by
   // nature (src/fw/knobs.mjs: return_stubs, call_skips, vsync_alias_flags), ui_out, the lamps' module, which the lab
   // runs where the card's file system is native and needs it (E134; E125, ported through it, keeps S-CARD's card) and
-  // where the AF beep asks it for its sound (E143),
+  // where the AF beep asks it for its sound (E143), serv_main, the AF module's event service, which the lab runs where
+  // camapp 3 posts to it at every shot and it was seen to drain them (E143; docs/hle-gaps/4.3.md 4.3.31),
   // res_nand, the resource loader's NAND areas, which lie elsewhere in each body's NAND (E146's and E147's sound index
   // at 0x4e3e0000, D: their loaders) and are given where they were checked (E143, E146, E147), and rec_native, given
   // where the rule reads the body's own REC version (src/fw/facts.mjs recFile, recFileQueue, recFileInline: fact
@@ -1258,7 +1259,7 @@ export function factsTests() {
   // through it, by recFileInline (docs/model-survey.md findings 123, 131 to 136, 156)
   const OWN = new Set(['name', 'bin', 'version', 'res_block', 'rom_len', 'rom_sha256', 'image_base', 'res_len', 'res_sha256',
     'panels', 'card_fs', 'board', 'port_via', 'overrides', 'carry', 'checked', 'return_stubs', 'call_skips',
-    'vsync_alias_flags', 'ui_out', 'res_nand', 'rec_native', ...Object.keys(KNOBS)]);
+    'vsync_alias_flags', 'ui_out', 'serv_main', 'res_nand', 'rec_native', ...Object.keys(KNOBS)]);
   for (const [code, m] of Object.entries(MODELS)) {
     if (!m.port_via) continue;
     const open = Object.keys(MODELS[m.port_via]).filter((k) => !OWN.has(k) && !Object.hasOwn(m, k) && !Object.hasOwn(FACTS[code] ?? {}, k));

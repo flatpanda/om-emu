@@ -727,6 +727,16 @@ caduceus-om3's releases on E147 under the strict mode (X, 2026-11-23, re-pinned 
 
 **Confidence:** high that the lab misses cases 3 and 4 today and catches cases 1 and 2 (each follows from the rule named, X); the failures are their camera reports
 
+### 7.24 The AF module's event service runs with no subscriber (H-SERVSTART)
+
+**Where:** `emu/src/lab/play.mjs` (`serv_bring_up`), `emu/src/fw/models.mjs` (E143 `serv_main`), `emu/test/test_servmain.mjs`, `docs/hle-gaps/4.3.md` 4.3.31
+
+**Emulator:** On E143 SERV_MAIN, the AF module's event service, runs from the play bring-up as USTART3 starts it (its init, which clears its eight subscriber slots, then its static task, which waits on its flag). Under control camapp 3, E143's default session, the AF module's event post sends four events to its event queue (queue 253) at every full shot; SERV_MAIN reads each and writes it to every subscribed queue. The camera's one subscriber, the factory adjustment's task (ADJ, the reader of ADJ_EXEC), subscribes its second queue in its own init, which USTART5 runs; the lab neither runs that init nor starts that task, so SERV_MAIN has no subscriber and the events go nowhere. Without SERV_MAIN the queue was full after four shots (16 events) and the fifth S1's send, which has no timeout, stopped the session (X; the mutant `no-servstart` keeps that as the control).
+
+**Expected / concern:** ADJ keeps the events in a 16-entry ring, overwriting the oldest, and hands the next one out in the answer to one of its requests (D). Its requests come from the factory adjustment, driven from a PC (ADJ_EXEC's callers, `docs/hle-gaps/4.1.md` 4.1.15), so that a camera in use reads the events nowhere else is I (no other subscription call exists, D). A lab that someday runs ADJ gets the subscription with ADJ's own init; SERV_MAIN needs no change for it.
+
+**Confidence:** high (the service and its one subscription are read from the firmware, D; eight shots in a default session, X)
+
 
 ## 8. What the tests establish
 

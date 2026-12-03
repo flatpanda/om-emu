@@ -188,7 +188,11 @@ function sessionE(t, { both, waits, D }) {
   if (l && k) {
     ok(k.opened === l.opened && (k.opened & D.HDMI_MASK) && (k.opened & 1) && JSON.stringify(k.line) === JSON.stringify(l.line) && k.line?.format === 13 && k.gui === l.gui && k.drawn > 0 && k.frames[0] !== null,
       `${tag}: the HDMI device and the TFT open (0x${k.opened.toString(16)}, lab 0x${l.opened.toString(16)}), channel 0's line time ${JSON.stringify(k.line)}, the GUI ${k.gui} and channel 0's planes drawn (${k.drawn}) as with the lab's runs`);
-    ok(k.back === 1 && l.back === 1 && JSON.stringify(k.errs) === JSON.stringify(l.errs) && k.scdc === 1 && l.scdc === 1,
+    // the errlog compared with runs of the movie time query's 0x39000903 collapsed: the query is logged on each of its
+    // periodic calls (models.mjs MOVIE_TIME_ERRLOG; 4.3.md 4.3.5: a session 34.1 ms longer logs it twice more), and
+    // K-DISPVSYNC's settle run-on gives the task's steps more lab time (X: 41 entries against the lab's 37, the same codes)
+    const runs = (e) => e.filter((x, i) => x !== '0x39000903' || e[i - 1] !== x);
+    ok(k.back === 1 && l.back === 1 && JSON.stringify(runs(k.errs)) === JSON.stringify(runs(l.errs)) && k.scdc === 1 && l.scdc === 1,
       `${tag}: back to the TFT at the unplug (0x${k.back.toString(16)}), the errlog as with the lab's runs (${JSON.stringify(k.errs)} vs ${JSON.stringify(l.errs)}), one SCDC write each`);
     ok(k.opens?.length === 1 && k.opens[0].cmd === 45 && waits(k) && k.used.includes('A-HDMIDDCW') && k.used.includes('K-DISPTASK') && !k.harness.length,
       `${tag}: with the task the DISPLAY task ran the HDMI open (cmd 45, ${JSON.stringify(k.opens)}) and waits in its receive, A-HDMIDDCW in use, no harness run`);

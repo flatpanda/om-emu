@@ -453,6 +453,22 @@ export function unit11Window(img, memcpy = MEMCPY) {
   if (!MEMCPY_HEAD.every((v, i) => img[m + i] === v)) return { skip: `the window's copy at ${h8(delta)} from its run-time notation holds no memcpy at ${h8(memcpy + delta)}` };
   return { form: (0x50000000 + g) >>> 0, call: T, window: S, delta };
 }
+// S-PIPESTILL's resizer programs (docs/hle-gaps/4.3.md 4.3.23, 4.3.25): the copy 0x50482e38(n) (E143) writes the
+// program of n 2 (`cmp 2,d0; bne`) or of any other n to 0x9c220000 + n << 16 (`asl 16,d2; add 0x9c220000,d2`), each
+// by a counted loop `mov SRC,a0; setlb; mov (a0),d0; inc d1; mov d0,(a1); inc4 a1; inc4 a0; cmp N,d1; lcs`: N2 an
+// 8-bit immediate (`a5 N2`), N1 a 16-bit one (`fa c9 N1`). Read once in the main block by its form (D): E143
+// 0x50482e38 with 5026 and 32, E146 0x50474dee and E147 0x50483671 with 5029 and 32
+const RESIZER_HEAD = [0x82, 0xf8, 0xc2, 0x10, 0xfc, 0xc2, 0x00, 0x00, 0x22, 0x9c, 0xf1, 0xe9, 0xa0, 0x02, 0xc9, 0x14, 0x04, 0xfc, 0xdc];
+const RESIZER_FORM = [...RESIZER_HEAD, null, null, null, null, 0xdb, 0x70, 0x44, 0x61, 0x51, 0x50, 0xa5, null, 0xd4, 0xca, 0x14,
+  0x04, 0xfc, 0xdc, null, null, null, null, 0xdb, 0x70, 0x44, 0x61, 0x51, 0x50, 0xfa, 0xc9, null, null, 0xd4, 0xde];
+const RESIZER_N2 = 30, RESIZER_N1 = 49;
+// {at: the copy in the disassembly notation, words: {1: N1, 2: N2}} or {skip: the reason}
+export function resizerCopy(img) {
+  const at = findForm(img, RESIZER_HEAD).filter((p) => RESIZER_FORM.every((v, i) => v === null || img[p + i] === v));
+  if (at.length !== 1) return { skip: `the resizers' program copy (0x9c220000 + n << 16) found ${at.length} times in the main block, want 1` };
+  const p = at[0];
+  return { at: (0x50000000 + p) >>> 0, words: { 1: img[p + RESIZER_N1] | img[p + RESIZER_N1 + 1] << 8, 2: img[p + RESIZER_N2] } };
+}
 // H-WINDOW: the go's call of the window code W.call (unit11Window's) runs the code at its source W.window in the
 // run-time image (its form checked there: a range S-STALERAM fills would not hold it); onCall at each call. The hook
 // stays until the caller deletes it (lab.hooks.delete(runtime(W.call)))
@@ -621,7 +637,9 @@ export class RecFile {
   // the pipeline block's set-up in its phase 5, docs/hle-gaps/4.3.md 4.3.20)
   run_window() {
     if (this.unit11 === undefined) {
-      const W = this.wb_on && this.s.rec_wb_run?.() ? unit11Window(this.lab.image) : { skip: `OM_EMU_REC_WB not 'run'` };
+      const W0 = this.wb_on && this.s.rec_wb_run?.() ? unit11Window(this.lab.image) : { skip: `OM_EMU_REC_WB not 'run'` };
+      // (with S-PIPESTILL's resizer programs as the body's copy writes them, 4.3.25)
+      const C = W0.skip ? null : resizerCopy(this.lab.image), W = C?.skip ? { skip: C.skip } : W0.skip ? W0 : { ...W0, resizers: C };
       this.unit11 = W.skip ? null : W; this.unit11_skip = W.skip ?? null;
     }
     return this.unit11;
@@ -973,6 +991,7 @@ export class RecFile {
     if (native) {
       if (!unit11) throw new RecError('S-IMGPRO11: the board has no unit 11 (src/fw/board.mjs imgpro11)');
       if (!unit12 || !pipe) throw new RecError('S-IMGPRO12, S-PIPESTILL: the board has no unit 12 or no pipeline block (src/fw/board.mjs imgpro12, imgpipe)');
+      pipe.still_programs(native.resizers.words);
       pipe.still = true;
       hookWindow(lab, native, () => { run.window += 1; });
       hooked.push(native.call);

@@ -15,11 +15,15 @@
 //                   mode (S-PIPESTILL): outside it the still's pages (+0x1014, +0x2080, +0x30000, +0x40000..), +0x1a4
 //                   and the read-back +0x0cf0 are refused as before; inside it they are storage, the go with +0x0f4 = 0
 //                   is kept (its masks and start words) with no run, no end and IRQ 288 low, a word past the pages
-//                   (+0x2600, +0x50000) and the codec's encode select are still refused
+//                   (+0x2600, +0x50000) and the codec's encode select are still refused; still_programs() (4.3.25)
+//                   moves the first resizer program's end to a body's 5029 words and refuses a size of none
 //   windowForms     (firmware: the main blocks of E143, E146 and E147) unit11Window finds unit 11's go, the window code
 //                   it calls and the window's copy on each body: E143 0x3ffe1bbd at 0x51a70bbd, E146 0x3ffe1bbd at
 //                   0x51a82bbd, E147 0x3ffe1d22 at 0x51a8cd22, the window's memcpy (the port's) at the same distance;
 //                   controls: a block with the window code's form twice, or with the memcpy's head changed, is refused
+//   resizerForms    (firmware: the main blocks of E143, E146 and E147; 4.3.25) resizerCopy finds the resizers'
+//                   program copy once on each body with its counts: E143 0x50482e38 5026 and 32, E146 0x50474dee and
+//                   E147 0x50483671 5029 and 32; control: the copy's form twice is refused
 //   driverSession   (firmware, E143) the firmware's own driver on the model, natively, after one picture with
 //                   OM_EMU_REC_WB=on (whose H-RECIMGPRO attached the library's IRQs, IRQ 296 with the handler
 //                   0x5048c159 among them): the start on a request of the lab's (no callback, the request's chain byte
@@ -33,7 +37,15 @@
 //                   phase 5 at the JPEG codec's encode select, 0x99900008 written 1 by 0x5050a2f2, after the encode
 //                   program's set-up: the next stop (4.3.23). Unit 11's block's words 1 and 2 are the Bayer frame's
 //                   5208 x 3912 (S-RAWFRAME's geometry)
-//   node emu/test/test_imgpro11.mjs [--session] [--no-probe]
+//   bodyRunSession  (firmware, E146 or E147: OM_EMU_MODEL; 4.3.25) the run's probe on the body: the window and the
+//                   resizers read (5029 and 32 words), the run natively past the set stops at the same place as E143's,
+//                   the codec's encode select written 1 by the body's 0x5050a2f2; unit 11 is never written (the job's
+//                   enable byte, E146 +2469, is 0 there, so the request takes no unit 11, X); the still program's masks
+//                   0x80051, 0x640002, 0x900 (C bit 9 clear) and its go +0x034 = B, +0x03c = 0x800, +0x0cc = 0,
+//                   +0x024 = 0x80000 with no +0x0e8 / +0x0f4 (the body's go returns at the job's byte +187 1), so
+//                   S-PIPESTILL keeps no go; the first resizer program's last word (+0x30000 + 4 x 5028) written;
+//                   unit 12 started with the same first five words as on E143 and gone; still mode off after
+//   node emu/test/test_imgpro11.mjs [--session] [--no-probe]   (OM_EMU_MODEL=E146 / E147: --session runs bodyRunSession)
 import fs from 'node:fs';
 import path from 'node:path';
 import { createMachine } from '../src/machine.mjs';
@@ -158,6 +170,12 @@ export function stillUnits() {
   p.jwrite(0x000c, 4, 4, false); p.jwrite(0x000c, 0, 4, false);
   ok(throwsAs(() => p.jwrite(0x0008, 1, 4, false), BUS) && /the codec's encode/.test(said), 'the codec\'s encode select is refused in still mode too (the JPEG encoder: S-JPEGENC\'s)');
   ok(throwsAs(() => pw(0x0f4, 5), BUS) && /only the decode's go/.test(said), 'a go with +0x0f4 = 5 is the decode\'s start, refused without its words');
+  // a body's resizer programs (E146, E147: 5029 words; 4.3.25)
+  p.still_programs({ 1: 5029, 2: 32 });
+  pw(0x30000 + 4 * 5028, 10);
+  ok(p.r(0x30000 + 4 * 5028) === 10 && throwsAs(() => pw(0x30000 + 4 * 5029, 1), BUS) && throwsAs(() => pw(0x40000 + 4 * 32, 1), BUS),
+    'still_programs({1: 5029, 2: 32}): the first program\'s 5029th word is storage, the word after either program refused');
+  ok(throwsAs(() => p.still_programs({ 1: 5029 }), Error) && throwsAs(() => p.still_programs({ 1: 0, 2: 32 }), Error), 'still_programs refuses a program without a size');
   p.still = false;
   ok(throwsAs(() => pw(0x1014, 1), BUS), 'still mode off: the pages refused again');
   return t;
@@ -193,8 +211,24 @@ export async function windowForms() {
   return t;
 }
 
-// one session (E143): a picture with rec_wb, then the steps after it
-async function session(recWb, after) {
+export async function resizerForms() {
+  const t = tester(), { ok } = t;
+  const { resizerCopy } = await import('../src/lab/rec.mjs');
+  const want = { E143: [0x50482e38, 5026, 32], E146: [0x50474dee, 5029, 32], E147: [0x50483671, 5029, 32] };
+  for (const [code, [at, n1, n2]] of Object.entries(want)) {
+    const img = await mainBlock(code), C = resizerCopy(img);
+    ok(!C.skip && C.at === at && C.words[1] === n1 && C.words[2] === n2,
+      `${code}: the resizers' program copy at ${h8(C.at)} (want ${h8(at)}) with ${C.words?.[1]} and ${C.words?.[2]} words (want ${n1} and ${n2})${C.skip ? `: ${C.skip}` : ''}`);
+    if (code !== 'E143') continue;
+    const two = img.slice(); two.set(img.subarray(at - 0x50000000, at - 0x50000000 + 56), 0x100);
+    ok(/found 2 times/.test(resizerCopy(two).skip ?? ''), `control: with the copy's form twice the reading is refused (${resizerCopy(two).skip})`);
+  }
+  return t;
+}
+
+// one session (E143; E146 and E147 for bodyRunSession): a picture with rec_wb, then the steps after it (before(pl)
+// once the session is open, before the inputs)
+async function session(recWb, after, before = () => {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -204,6 +238,7 @@ async function session(recWb, after) {
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} }, rec_wb: recWb });
   try {
     pl.open_session();
+    before(pl);
     const run = (inp) => { pl.run_input(inp); if (pl.error) throw pl.error; };
     let stop = null;
     try {
@@ -264,7 +299,8 @@ export async function driverSession({ probe = true } = {}) {
   // stops at the JPEG codec's encode in unit 12's phase 5 (4.3.23)
   await session('run', async (pl, stop) => {
     const s = pl.session, dev = s.lab.sim.m.devices, u = dev.imgpro11, u12 = dev.imgpro12, p = dev.imgpipe, rec = s.storage.rec;
-    ok(rec.unit11 && rec.unit11.window === 0x51a70bbd, `OM_EMU_REC_WB=run reads unit 11's window (${rec.unit11 ? h8(rec.unit11.window) : rec.unit11_skip})`);
+    ok(rec.unit11 && rec.unit11.window === 0x51a70bbd && rec.unit11.resizers?.words[1] === 5026 && rec.unit11.resizers.words[2] === 32,
+      `OM_EMU_REC_WB=run reads unit 11's window (${rec.unit11 ? h8(rec.unit11.window) : rec.unit11_skip}) and the resizers' programs (${JSON.stringify(rec.unit11?.resizers?.words)}, want 5026 and 32)`);
     ok(!!stop && /\(disasm 0x5050a2f2\)/.test(stop) && /imgpipe UNKNOWN write 0x99900008 size 4 value 0x00000001 .*the codec's encode/.test(stop),
       `the picture's run natively stops at the JPEG codec's encode select 0x99900008 = 1 (0x5050a2f2, the codec's start in unit 12's phase 5): ${stop?.split('\n').filter((l) => /stopped at|UNKNOWN/.test(l)).join(' | ').slice(0, 300)}`);
     ok(u.runs === 1 && u.powered && u.log.length === 0,
@@ -281,6 +317,39 @@ export async function driverSession({ probe = true } = {}) {
   return t;
 }
 
+// the run's probe on E146 or E147 (OM_EMU_MODEL), as far as E143's reaches (4.3.25)
+export async function bodyRunSession() {
+  const t = tester(), { ok } = t;
+  const { MODEL, A } = await import('../src/fw/model.mjs');
+  t.model = MODEL;
+  const want = { E146: { window: 0x51a82bbd }, E147: { window: 0x51a8cd22 } }[MODEL];
+  if (!want) { ok(false, `bodyRunSession runs on E146 or E147, not ${MODEL}`); return t; }
+  const own = [];
+  await session('run', async (pl, stop) => {
+    const s = pl.session, dev = s.lab.sim.m.devices, u = dev.imgpro11, u12 = dev.imgpro12, p = dev.imgpipe, rec = s.storage.rec;
+    ok(rec.unit11?.window === want.window && rec.unit11.resizers?.words[1] === 5029 && rec.unit11.resizers.words[2] === 32,
+      `${MODEL}: OM_EMU_REC_WB=run reads unit 11's window (${rec.unit11 ? h8(rec.unit11.window) : rec.unit11_skip}, want ${h8(want.window)}) and the resizers' programs (${JSON.stringify(rec.unit11?.resizers?.words)}, want 5029 and 32)`);
+    const at = (A(0x5050A2F2) >>> 0).toString(16);
+    ok(!!stop && stop.includes(`(disasm 0x${at})`) && /imgpipe UNKNOWN write 0x99900008 size 4 value 0x00000001 .*the codec's encode/.test(stop),
+      `${MODEL}: the picture's run natively stops at the JPEG codec's encode select 0x99900008 = 1 (0x${at}, E143's 0x5050a2f2): ${stop?.split('\n').filter((l) => /stopped at|UNKNOWN/.test(l)).join(' | ').slice(0, 300)}`);
+    ok(!u.touched && u.runs === 0, `${MODEL}: unit 11 never written (touched ${u.touched}, runs ${u.runs}): the request takes no unit 11 on this body`);
+    const first = own.findIndex(([o]) => o === 0x004), second = own.findIndex(([o, v], i) => i > first && o === 0x004);
+    const prog = own.slice(first, second < 0 ? undefined : second), v = (o) => prog.filter(([x]) => x === o).map(([, y]) => y);
+    ok(first >= 0 && second > first && v(0x004).join() === '524369' && v(0x014).join() === String(0x640002) && v(0x01c).join() === String(0x900)
+      && v(0x034).join() === String(0x640002) && v(0x03c).join() === String(0x800) && v(0x0cc).join() === '0' && v(0x024).join() === String(0x80000)
+      && v(0x0e8).length === 0 && v(0x0f4).length === 0 && p.still_gos.length === 0 && p.runs === 0 && !p.still,
+      `${MODEL}: the still program's masks and go ${JSON.stringify(prog.map(([o, x]) => `+${o.toString(16)}=${x.toString(16)}`))} (A 0x80051, B 0x640002, C 0x900; +0x034 B, +0x03c 0x800, +0x0cc 0, +0x024 0x80000, no +0x0e8 / +0x0f4), kept goes ${p.still_gos.length}, still mode ${p.still}`);
+    ok(p.far.has(0x30000 + 4 * 5028) && !p.far.has(0x30000 + 4 * 5029), `${MODEL}: the first resizer program written to its 5029th word (+0x${(0x30000 + 4 * 5028).toString(16)})`);
+    const w12 = [0x080, 0x084, 0x088, 0x08c, 0x090].map((o) => u12.regs[o >> 2] >>> 0);
+    ok(u12.runs === 1 && u12.powered && u12.log.length === 0 && w12.join() === [0x01010003, 5452, 4165, 5184, 3904].join(),
+      `${MODEL}: unit 12 started with its 949 words and gone (runs ${u12.runs}), its block's first words ${w12.join(', ')}`);
+  }, (pl) => {
+    const p = pl.session.lab.sim.m.devices.imgpipe, write = p.write.bind(p);
+    p.write = (off, value, size, dbg) => { if (!dbg && p.still && off < 0x300) own.push([off, value >>> 0]); return write(off, value, size, dbg); };
+  });
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const u = imgpro11Units(), v = stillUnits();
   console.log(`unit 11 (S-IMGPRO11), its units: ${u.checks - u.bad.length}/${u.checks}`);
@@ -288,10 +357,20 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`unit 12 (S-IMGPRO12) and the pipeline block's still mode (S-PIPESTILL), their units: ${v.checks - v.bad.length}/${v.checks}`);
   v.bad.forEach((x) => console.log('  ', x));
   let bad = u.bad.length + v.bad.length;
-  if (process.argv.includes('--session')) {
+  const { MODEL } = await import('../src/fw/model.mjs');
+  if (process.argv.includes('--session') && MODEL !== 'E143') {
+    const b = await bodyRunSession();
+    console.log(`the still's run under OM_EMU_REC_WB=run (${b.model}): ${b.checks - b.bad.length}/${b.checks}`);
+    b.bad.forEach((x) => console.log('  ', x));
+    bad += b.bad.length;
+  } else if (process.argv.includes('--session')) {
     const f = await windowForms();
     console.log(`unit 11's window code (H-WINDOW) on E143, E146, E147: ${f.checks - f.bad.length}/${f.checks}`);
     f.bad.forEach((x) => console.log('  ', x));
+    const c = await resizerForms();
+    console.log(`the resizers' program copy (S-PIPESTILL) on E143, E146, E147: ${c.checks - c.bad.length}/${c.checks}`);
+    c.bad.forEach((x) => console.log('  ', x));
+    bad += c.bad.length;
     const d = await driverSession({ probe: !process.argv.includes('--no-probe') });
     console.log(`unit 11's driver natively on S-IMGPRO11 (${d.model}): ${d.checks - d.bad.length}/${d.checks}`);
     d.bad.forEach((x) => console.log('  ', x));

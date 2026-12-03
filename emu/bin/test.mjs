@@ -349,7 +349,8 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   bad += iu.bad.length;
 }
 // unit 11's model (S-IMGPRO11) on a bare machine; its window code (H-WINDOW) on E143, E146 and E147, the firmware's
-// driver natively on it and the run's probe under OM_EMU_REC_WB=run (E143) in a process of its own
+// driver natively on it and the run's probe under OM_EMU_REC_WB=run (E143) in a process of its own; the run's probe
+// on E146 and E147 (4.3.25), each in a process of its own
 {
   const { imgpro11Units, stillUnits } = await import('../test/test_imgpro11.mjs');
   const iu = imgpro11Units(), su = stillUnits();
@@ -359,8 +360,14 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   const { spawnSync } = await import('node:child_process');
   const r = spawnSync(process.execPath, [new URL('../test/test_imgpro11.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E143' }, encoding: 'utf8' });
   const lines = (r.stdout + r.stderr).trim().split('\n');
-  for (const re of [/^unit 11's window code/, /^unit 11's driver natively/]) console.log(lines.find((l) => re.test(l)) ?? `${re.source.slice(1)}: FAILED`);
+  for (const re of [/^unit 11's window code/, /^the resizers' program copy/, /^unit 11's driver natively/]) console.log(lines.find((l) => re.test(l)) ?? `${re.source.slice(1)}: FAILED`);
   if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `unit 11: ${l.trim()}`)); bad += 1; }
+  for (const m of ['E146', 'E147']) {
+    const b = spawnSync(process.execPath, [new URL('../test/test_imgpro11.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m }, encoding: 'utf8' });
+    const bl = (b.stdout + b.stderr).trim().split('\n');
+    console.log(bl.find((l) => /^the still's run under/.test(l)) ?? `the still's run under OM_EMU_REC_WB=run (${m}): FAILED`);
+    if (b.status !== 0) { bl.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
+  }
 }
 // the pipeline block's and the JPEG codec's model (S-IMGPIPE) on a bare machine and the lab's baseline JPEG decoder
 // against the independent one; the firmware's driver on the model runs in playDecodeSession above

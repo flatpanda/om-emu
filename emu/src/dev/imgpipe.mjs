@@ -104,6 +104,11 @@
 // no interrupt enable written (the job's byte +183 is 1, 0x50481b47..51). S-PIPESTILL keeps that go as storage: it
 // starts no run, computes nothing and raises no end (what the still program does to the pixels and what +0x024,
 // +0x0e8 and +0x0f4 = 0 start are not read, I); only the decode's go (+0x0f4 = 5) runs.
+// E146 and E147 (docs/hle-gaps/4.3.md 4.3.25; D, X): their copy 0x50482e38(n)'s first program is 5029 words, not
+// 5026 (E146 0x50474dee, E147 0x50483671); src/lab/rec.mjs reads the counts from the body's copy (resizerCopy) and
+// gives them with still_programs(). Their go (E146 0x504738f6) tests the job's byte +186 for 1 before +0x0e8 / +0x0f4
+// and returns without either where it is not 1 and +187 is 1 (E146 0x50473b24..0x50473b4d), as the still's go does
+// there (X), so no still go is kept on those bodies: the still program's words stay storage until the encode's.
 // The second program (X, the request of unit 12, kind 19, in its phase 5: masks A 0x98080, B 0x1190101, C 0x507, the
 // JPEG encode: C bits 1 and 2, the codec's side and stream) writes the pages +0x2000 (A bit 7, the second block at
 // +0x80 and +0x378, the writer 0x504827f1), +0x2a00, +0x3200, +0x3800 (0x50482a82.., 0x50482aef..), +0x9c00 (the
@@ -171,6 +176,9 @@ const RANGES = [[0x400, 0x500], [0x800, 0x900], [0xc00, 0xf00], [0x2400, 0x2600]
 export const STILL_RANGES = [[0x1000, 0x1600], [0x2000, 0x2400], [0x2a00, 0x2b00], [0x3200, 0x3300], [0x3400, 0x3600],
   [0x3800, 0x3900], [0x3a00, 0x3c00], [0x8000, 0x8100], [0x9800, 0x9900], [0x9c00, 0x9d00], [0xa000, 0xa100],
   [0xb800, 0xbd00], [0xc800, 0x10800], [0x14800, 0x14d00], [0x30000, 0x30000 + 4 * 5026], [0x40000, 0x40000 + 4 * 32]];
+// the resizers' programs' place: 0x9c220000 + n << 16 for the copy's n 1 and 2 (the last two of STILL_RANGES, E143's
+// counts; still_programs() sets a body's)
+export const RESIZER_PROGRAM = { 1: 0x30000, 2: 0x40000 };
 // S-PIPESTILL: the block's own words only the encode program's go writes (+0x1a4, read, or'd with 32 and written back
 // at 0x504819da..e4 before the codec's start)
 const STILL_OWN = new Set([0x1a4]);
@@ -269,6 +277,7 @@ export class ImgPipe {
     this.still = false;                // S-PIPESTILL: the still's program accepted as storage (src/lab/rec.mjs)
     this.still_gos = [];               // its newest goes: {n, t_ns, masks: [A, B, C], starts: {0x024, 0x0e8, 0x0f4}, words}
     this.still_n = 0;
+    this.still_ranges = STILL_RANGES;  // S-PIPESTILL's pages, with the body's resizer programs (still_programs)
     this.log = [];                     // the newest runs: {n, t_ns, stream, bytes, width, height, dst, pitch, dst_width, dst_height}
     this.dropped = 0;
     intc.drive(this.cfg.irq);
@@ -285,7 +294,13 @@ export class ImgPipe {
   }
   known(off) {
     if (off < 0x300) return OWN.has(off) || (this.still && STILL_OWN.has(off));
-    return RANGES.some(([lo, hi]) => off >= lo && off < hi) || (this.still && STILL_RANGES.some(([lo, hi]) => off >= lo && off < hi));
+    return RANGES.some(([lo, hi]) => off >= lo && off < hi) || (this.still && this.still_ranges.some(([lo, hi]) => off >= lo && off < hi));
+  }
+  // S-PIPESTILL: the resizers' programs' sizes in words as the body's copy writes them ({1: n1, 2: n2}; E143 5026 and
+  // 32, E146 and E147 5029 and 32: src/lab/rec.mjs resizerCopy)
+  still_programs(words) {
+    for (const n of [1, 2]) if (!Number.isInteger(words?.[n]) || words[n] <= 0 || 4 * words[n] > 0x10000) throw new Error(`S-PIPESTILL: resizer program ${n} of ${words?.[n]} words`);
+    this.still_ranges = [...STILL_RANGES.slice(0, -2), ...[1, 2].map((n) => [RESIZER_PROGRAM[n], RESIZER_PROGRAM[n] + 4 * words[n]])];
   }
   busy() { return this.due !== Infinity; }
   r(off) { return off < REGS_SIZE ? this.regs[off >> 2] : (this.far.get(off) ?? 0); }

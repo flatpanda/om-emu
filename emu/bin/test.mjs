@@ -602,14 +602,20 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
 }
-// K-DISPTASK (src/lab/disptask.mjs, OM_EMU_DISPLAY=task): the DISPLAY task as a kernel task, the frames of the lab's
-// runs (the start, S1, S2, playback, the menu; 4.1.9's race; --cpu3 native)
+// K-DISPTASK (src/lab/disptask.mjs, OM_EMU_DISPLAY auto, the default): the DISPLAY task as a kernel task, the frames of
+// the lab's runs (the start, S1, S2, playback, the menu; 4.1.9's race; --cpu3 native; the HDMI plug), then the default
+// session and the HDMI plug on E146 and E147, each in a process of its own
 {
   const { disptaskSession } = await import('../test/test_disptask.mjs');
+  const { spawnSync } = await import('node:child_process');
   const r = await disptaskSession();
-  console.log(`K-DISPTASK, the DISPLAY task as a kernel task: ${r.checks - r.bad.length}/${r.checks}`);
-  r.bad.forEach((x) => console.log('  ', x));
-  bad += r.bad.length;
+  const others = ['E146', 'E147'].map((m) => {
+    const c = spawnSync(process.execPath, [new URL('../test/test_disptask.mjs', import.meta.url).pathname, '--model'], { env: { ...process.env, OM_EMU_MODEL: m }, encoding: 'utf8' });
+    return [m, c.status, (c.stdout + c.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || c.status !== 0)];
+  });
+  console.log(`K-DISPTASK, the DISPLAY task as a kernel task: E143 ${r.checks - r.bad.length}/${r.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // the strict mode (src/lab/strict.mjs, src/core/mem.mjs setStrict, src/fw/strict-allow.mjs): the units, then the stock
 // sessions and the patched routines, each model in a bin/session.mjs child of the test's own

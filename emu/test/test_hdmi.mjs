@@ -259,7 +259,9 @@ async function camapp3Body(ok, bad) {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL } = await import('../src/fw/model.mjs');
   if (MODEL !== 'E143') { bad.push(`control camapp 3's HDMI output is E143's here, not ${MODEL}'s`); return; }
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  // the lab's display mode (OM_EMU_DISPLAY=lab): with K-DISPTASK, the default, the HDMI open's SCDC-write poll on the
+  // DISPLAY task is refused under control camapp 3 (src/lab/disptask.mjs, test_disptask.mjs (e); docs/hle-gaps/4.1.md 4.1.9)
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, display_task: 'lab' };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, hdmi: 'on' }, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;
   pl.open_session();

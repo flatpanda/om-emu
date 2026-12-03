@@ -51,7 +51,7 @@ import { Cpu3 } from './cpu3.mjs';
 import { Cpu1 } from './cpu1.mjs';
 import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
-import { DisplayTask, displayTaskOption } from './disptask.mjs';
+import { DisplayTask, displayTaskMode } from './disptask.mjs';
 
 export const UIIN_VARIANT = A(0xA32DAB38), XLAT = A(0x60E48E60), XLAT_SWITCH = A(0x60E49560), SWITCH_STATE = A(0x50424F9A);
 const EV_NAMES = A(0x60DD3150), MSG_NAMES = A(0x6159A3A4), EV_MAP = MM.EV_MAP;
@@ -797,8 +797,9 @@ export class PlayLab extends N.NavLab {
   // replay outcomes (X), so E143 keeps the lab's order. The touch task's start stays in the play bring-up, and the
   // panel's open (H-TPSTART) there only where H-TPINIT keeps the lab's order (touch_bring_up)
   kernel_display(device = 'tft', ctors = true, before_open = null) {
-    // K-DISPTASK (OM_EMU_DISPLAY=task, src/lab/disptask.mjs): the DISPLAY task started before the start's OPEN
-    this.display_task = displayTaskOption(envVar(this.env, 'display_task', 'OM_EMU_DISPLAY', 'lab')) === 'task' ? new DisplayTask(this) : null;
+    // K-DISPTASK (OM_EMU_DISPLAY auto, the default, or task; src/lab/disptask.mjs): the DISPLAY task started before the
+    // start's OPEN; lab keeps S-DISPQ's runs
+    this.display_task = displayTaskMode(envVar(this.env, 'display_task', 'OM_EMU_DISPLAY', 'auto'), MODEL, !!(this.lt && this.nk)) === 'task' ? new DisplayTask(this) : null;
     super.kernel_display(device, ctors, () => {
       if (this.display_task) this.step('K-DISPTASK act_tsk(DISPLAY task)', () => this.display_task.start());
       if (before_open) before_open();

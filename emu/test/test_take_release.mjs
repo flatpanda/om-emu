@@ -195,7 +195,8 @@ export async function focusSession() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { disasm } = await import('../src/lab/hle.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  // S-DISPQ's kept messages: the lab's display mode (OM_EMU_DISPLAY=lab; the default, K-DISPTASK, keeps nothing)
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, display_task: 'lab' };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'probe', cpu2: 'native' };
   const pl = new Player(args, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;

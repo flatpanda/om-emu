@@ -1329,7 +1329,7 @@ export class DisplayLab extends OsdLab {
     const mask = deviceMask(device), kind = lookup(RESEND_KIND, device);
     const param = this.alloc(pack('<III', 1, 1, 1), 16);
     const async0 = this.sim.read(DISPIF_ASYNC, 1)[0];
-    const n0 = this.display_sends.length, q0 = this.qewr_posts();
+    const n0 = this.display_sends.length, q0 = this.qewr_posts(), dt = this.display_task, t0 = dt?.taken.length ?? 0;
     this.step(`H-RESEND 0x503e52c7(kind ${kind}, {1, 1, 1}) for ${device} (the request openDevice 0x50d83338 makes after its open; openDevice's caller is not traced)`,
       () => this.call(PALETTE_RESEND, { d0: kind, a0: param }, null, null, 300000));
     const sends = this.display_sends.slice(n0);
@@ -1338,7 +1338,11 @@ export class DisplayLab extends OsdLab {
     const same = got.length === 1 && got[0][0] === 4 && got[0][2] === RESEND_SEND_RETURN && got[0][1].length === want.length && got[0][1].every((b, i) => b === want[i]);
     const problems = [];
     if (!same) problems.push(`DISPLAY sends ${show(got.map(([c, d, r]) => [c, bytesHex(d), hex(r)]))}, expected cmd 4 ${bytesHex(want)} returning to ${h8(RESEND_SEND_RETURN)}`);
-    if (this.qewr_posts() !== q0) problems.push(`${this.qewr_posts() - q0} OlyQeWr post(s): the asynchronous branch ran`);
+    // with K-DISPTASK (src/lab/disptask.mjs) the synchronous send is the kernel's: its own post (0x5002e40c) and the
+    // DISPLAY task's reply to its queue (0x501c490c) are two native OlyQeWr, and the task took the one cmd 4 (D, 4.1.9)
+    const posts = this.qewr_posts() - q0 - (dt ? 2 * sends.length : 0);
+    if (posts !== 0) problems.push(`${posts} OlyQeWr post(s)${dt ? ' besides the synchronous sends\' own' : ''}: the asynchronous branch ran`);
+    if (dt && !(dt.taken.length === t0 + 1 && dt.taken[t0].cmd === 4)) problems.push(`the DISPLAY task took ${show(dt.taken.slice(t0).map((t) => t.cmd))}, not the one cmd 4`);
     if (async0 !== 1 || this.sim.read(DISPIF_ASYNC, 1)[0] !== async0) problems.push(`dispif async byte ${h8(DISPIF_ASYNC)} ${async0} -> ${this.sim.read(DISPIF_ASYNC, 1)[0]} (the image holds 1)`);
     if (problems.length) throw new FirmwareError(`H-RESEND on ${device}: ` + problems.join('; '));
     return sends;

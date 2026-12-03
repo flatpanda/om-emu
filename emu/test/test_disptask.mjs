@@ -1,6 +1,8 @@
 // K-DISPTASK: the DISPLAY task as a real kernel task (src/lab/disptask.mjs; emu/ARCHITECTURE.md C04, docs/hle-gaps/4.1.md
-// 4.1.9, 2026-12-02), E143, opt-in (env.display_task / OM_EMU_DISPLAY 'task'):
-//   disptaskUnits    (firmware-free) the option: 'lab' by default, 'task', any other value refused
+// 4.1.9, 2026-12-02), the default on E143, E146 and E147 (env.display_task / OM_EMU_DISPLAY 'auto'; 'lab' keeps S-DISPQ's
+// runs):
+//   disptaskUnits    (firmware-free) the option: 'auto' by default, 'task', 'lab', any other value refused; auto is the
+//                    task on E143, E146 and E147 with a lab task, the lab's runs elsewhere
 //   disptaskSession  each scenario run twice, OM_EMU_DISPLAY lab and task, the frames compared at each checkpoint:
 //                    (a) the default session: the start, S1 held, S2 (a shot), PLAY (the picture), PLAY back, MENU,
 //                    a row down, MENU back; with the task on, the DISPLAY task (54) is the one that took every DISPLAY
@@ -14,7 +16,15 @@
 //                    (c) --cpu3 native, the live scene and S1 (the AF frame): the lab's frames; DISP_FRAME's cmd 6 from
 //                    core 3 left in the kernel's queue (no S-DISPQ3 run) and taken by the DISPLAY task, its reply
 //                    queue CPU 3's; S-DISPQ3 not in use
-//   node emu/test/test_disptask.mjs [--units]
+//                    (d) --hdmi on, the plug (camapp 1, S-OUTDEV): the TFT frame before it, the GUI state, the HDMI device
+//                    open and channel 0's line time as with the lab's runs; with the task the line time set at DISPLAY
+//                    cmd 45's end (format 13), once
+//                    (e) control camapp 3 with --hdmi on, the plug: with the task the HDMI open's SCDC-write poll is
+//                    refused (K-DISPTASK, IRQ 239 acceptable on the DISPLAY task); with the lab's runs it goes on
+//                    (test_hdmi.mjs hdmiCamapp3Session pins lab)
+//   disptaskModelSession  (a) and (d) on the model of OM_EMU_MODEL (E146, E147: bin/test.mjs runs each in a process of
+//                    its own)
+//   node emu/test/test_disptask.mjs [--units | --model]   (OM_EMU_MODEL=E146 node emu/test/test_disptask.mjs --model)
 import { fileURLToPath } from 'node:url';
 
 const tester = () => {
@@ -25,19 +35,22 @@ const tester = () => {
 
 export async function disptaskUnits() {
   const t = tester(), { ok } = t;
-  const { displayTaskOption } = await import('../src/lab/disptask.mjs');
+  const { displayTaskOption, displayTaskMode } = await import('../src/lab/disptask.mjs');
   const { envVar } = await import('../src/lab/play.mjs');
-  const opt = (env) => displayTaskOption(envVar(env, 'display_task', 'OM_EMU_DISPLAY', 'lab'));
+  const opt = (env) => displayTaskOption(envVar(env, 'display_task', 'OM_EMU_DISPLAY', 'auto'));
   const saved = process.env.OM_EMU_DISPLAY;
   try {
     delete process.env.OM_EMU_DISPLAY;
-    ok(opt({}) === 'lab' && opt(null) === 'lab' && displayTaskOption() === 'lab', 'the default is lab');
-    ok(opt({ display_task: 'task' }) === 'task', 'env.display_task task');
+    ok(opt({}) === 'auto' && opt(null) === 'auto' && displayTaskOption() === 'auto', 'the default is auto');
+    ok(opt({ display_task: 'task' }) === 'task' && opt({ display_task: 'lab' }) === 'lab', 'env.display_task task, lab');
     process.env.OM_EMU_DISPLAY = 'task';
     ok(opt({}) === 'task' && opt({ display_task: 'lab' }) === 'lab', 'OM_EMU_DISPLAY, the env\'s value first');
     let err = null;
     try { opt({ display_task: 'native' }); } catch (e) { err = e.message; }
-    ok(err !== null && /lab or task/.test(err), `another value is refused (${err})`);
+    ok(err !== null && /auto, task or lab/.test(err), `another value is refused (${err})`);
+    ok(['E143', 'E146', 'E147'].every((m) => displayTaskMode('auto', m) === 'task') && ['E144', 'E145', 'E122'].every((m) => displayTaskMode('auto', m) === 'lab'),
+      'auto: the task on E143, E146, E147, the lab\'s runs on the other bodies');
+    ok(displayTaskMode('auto', 'E143', false) === 'lab' && displayTaskMode('task', 'E144') === 'task' && displayTaskMode('lab', 'E143') === 'lab', 'auto without a lab task is lab; task and lab as given');
   } finally {
     if (saved === undefined) delete process.env.OM_EMU_DISPLAY; else process.env.OM_EMU_DISPLAY = saved;
   }
@@ -45,14 +58,18 @@ export async function disptaskUnits() {
 }
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
-const GUI_SHOOTING = '0x0108', GUI_NO_PICTURE = '0x0505', OXF_MAIN = 57, GUI_168 = 168, DISPLAY_TID = 54, TTS_WAI = 4, TTS_DMT = 0x10;
+const GUI_SHOOTING = '0x0108', GUI_NO_PICTURE = '0x0505', OXF_MAIN = 57, GUI_168 = 168, DISPLAY_TIDS = { E143: 54, E146: 55, E147: 55 }, TTS_WAI = 4, TTS_DMT = 0x10;
 
-export async function disptaskSession() {
-  const t = tester(), { ok, bad } = t;
+// the sessions' runner: run(mode, extra, setup, body) one session in a mode (setup(pl) before the start, body(ctx) the
+// scenario; the DISPLAY loop's harness runs after the start counted), both(tag, ...) in each mode with the frames compared
+async function runner(t) {
+  const { ok, bad } = t;
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const D = await import('../src/lab/display.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const tid = DISPLAY_TIDS[MODEL];
   const env0 = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
   const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);
@@ -74,7 +91,7 @@ export async function disptaskSession() {
       const out = body({ pl, s, lab, input, idle, frame, press });
       const dt = lab.display_task;
       return { ...out, harness, used: pl.stand_ins_in_use(), task: dt ? { ...dt.doc(), state: lab.nk.state(dt.tid), waiting: dt.waiting, taken_all: dt.taken } : null,
-        state54: lab.nk.state(DISPLAY_TID) };
+        state54: lab.nk.state(tid) };
     } finally { pl.close_session(); }
   };
   const both = (tag, extra, setup, body) => {
@@ -85,8 +102,12 @@ export async function disptaskSession() {
     if (r.lab && r.task) ok(JSON.stringify(r.lab.frames) === JSON.stringify(r.task.frames), `${tag}: the frames with the task as with the lab's runs (${JSON.stringify(r.task.frames)} vs ${JSON.stringify(r.lab.frames)})`);
     return r;
   };
-  const waits = (x) => x.task && x.task.tid === DISPLAY_TID && x.task.state === TTS_WAI && x.task.waiting && x.task.receives === x.task.taken + 1;
-  // (a) the default session
+  const waits = (x) => x.task && x.task.tid === tid && x.task.state === TTS_WAI && x.task.waiting && x.task.receives === x.task.taken + 1;
+  return { run, both, waits, D };
+}
+// (a) the default session
+function sessionA(t, { both, waits }) {
+  const { ok } = t;
   {
     const tag = 'start, S1, S2, PLAY, MENU';
     const r = both(tag, {}, null, ({ s, input, idle, frame, press }) => {
@@ -111,6 +132,33 @@ export async function disptaskSession() {
       ok(l.task === null && l.state54 === TTS_DMT && l.harness.length >= 10, `control, the lab's runs: the DISPLAY task dormant (${l.state54}) and ${l.harness.length} runs on harness stacks`);
     }
   }
+}
+// (d) --hdmi on: the plug under camapp 1 (S-OUTDEV opens the HDMI device through DISPLAY cmd 45)
+function sessionD(t, { both, waits, D }) {
+  const { ok } = t;
+  const tag = '--hdmi on, the plug';
+  const r = both(tag, { hdmi: 'on' }, null, ({ pl, s, lab, frame }) => {
+    // the TFT's frame before the plug (after it the composite refuses the panel's channel in both modes, X)
+    const f0 = frame();
+    pl.run_input({ type: 'hdmi', action: 'plug' });
+    const to = lab.lab_time() + 1000e6;
+    while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6));
+    return { frames: [f0], gui: pl.session.status().gui, opened: lab.sim.u32(D.OPENED_WORD) >>> 0, line: lab.line_ns.get('hdmi') ?? null, opens: lab.display_task?.hdmi_opens ?? null };
+  });
+  const { lab: l, task: k } = r;
+  if (l && k) {
+    ok(k.gui === l.gui && k.opened === l.opened && (k.opened & D.HDMI_MASK) !== 0 && JSON.stringify(k.line) === JSON.stringify(l.line) && k.line?.format === 13,
+      `${tag}: the HDMI device open (0x${k.opened.toString(16)}, lab 0x${l.opened.toString(16)}) and channel 0's line time ${JSON.stringify(k.line)} as with the lab's runs (${JSON.stringify(l.line)})`);
+    ok(k.opens.length === 1 && k.opens[0].cmd === 45 && k.opens[0].line_ns === k.line.line_ns && waits(k),
+      `${tag}: the line time set once, at DISPLAY cmd 45's end on the DISPLAY task: ${JSON.stringify(k.opens)}`);
+  }
+}
+
+export async function disptaskSession() {
+  const t = tester();
+  const R = await runner(t);
+  const { ok, bad } = t, { run, both, waits } = R;
+  sessionA(t, R);
   // (b) 4.1.9's race: PLAY at the start's end under control camapp 3
   {
     const tag = 'control camapp 3, PLAY at the start\'s end';
@@ -151,12 +199,28 @@ export async function disptaskSession() {
       ok(!k.used.includes('S-DISPQ3') && l.used.includes('S-DISPQ3') && l.msgs.every((m) => !m.native), `${tag}: S-DISPQ3 in use with the lab's runs only`);
     }
   }
-  // the option's refusal with --hdmi on (the HDMI line time after the open is not wired to the task)
+  sessionD(t, R);
+  // (e) control camapp 3 with --hdmi on: the HDMI open's SCDC-write poll on the DISPLAY task at IM 7 is refused
   {
+    const tag = 'control camapp 3 with --hdmi on, the plug';
+    const body = ({ pl }) => { pl.run_input({ type: 'hdmi', action: 'plug' }); return { frames: [] }; };
+    const c3 = (pl) => { pl.camapp_components = true; pl.camapp_native_tra = true; };
     let err = null;
-    try { run('task', { hdmi: 'on' }, null, () => ({ frames: [] })); } catch (e) { err = e.message; }
-    ok(err !== null && /OM_EMU_DISPLAY=task with --hdmi on/.test(err), `--hdmi on is refused with the task (${err?.slice(0, 200)})`);
+    try { run('task', { hdmi: 'on' }, c3, body); } catch (e) { err = e.message; }
+    ok(err !== null && /SCDC-write poll .*\(IM 7\)/.test(err), `${tag}: with the task the SCDC-write poll is refused (${err?.slice(0, 300)})`);
+    let lerr = null;
+    try { run('lab', { hdmi: 'on' }, c3, body); } catch (e) { lerr = e.message; }
+    ok(lerr === null, `${tag}: with the lab's runs the open goes on (${lerr?.slice(0, 300)})`);
   }
+  return { checks: t.checks, bad: t.bad };
+}
+
+// (a) and (d) on the model of OM_EMU_MODEL
+export async function disptaskModelSession() {
+  const t = tester();
+  const R = await runner(t);
+  sessionA(t, R);
+  sessionD(t, R);
   return { checks: t.checks, bad: t.bad };
 }
 
@@ -165,7 +229,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log(`K-DISPTASK option: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
   let s = { checks: 0, bad: [] };
-  if (!process.argv.includes('--units')) {
+  if (process.argv.includes('--model')) {
+    const { MODEL } = await import('../src/fw/model.mjs');
+    s = await disptaskModelSession();
+    console.log(`K-DISPTASK, the DISPLAY task as a kernel task (${MODEL}): ${s.checks - s.bad.length}/${s.checks}`);
+    s.bad.forEach((x) => console.log('  ', x));
+  } else if (!process.argv.includes('--units')) {
     s = await disptaskSession();
     console.log(`K-DISPTASK, the DISPLAY task as a kernel task (E143): ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));

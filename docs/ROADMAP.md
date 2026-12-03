@@ -806,8 +806,15 @@ baseline update with a recorded reason.
   Done (2026-12-02), opt-in on E143: `OM_EMU_DISPLAY=task` (K-DISPTASK, H-DISPSEND; `src/lab/disptask.mjs`): the
   DISPLAY task activated after the display task init, every DISPLAY message through its kernel queue (S-DISPQ's runs
   and S-DISPQ3 not used, S-DISPQ's queue-6 replies kept), the same frames for the start, S1, S2, playback, the menu,
-  4.1.9's race and `--cpu3 native` (`test/test_disptask.mjs`; `docs/hle-gaps/4.1.md` 4.1.9). Next: the default and its
-  golden re-record, `--hdmi on` with it, the touch task's loop (S-TPSEND) and DISPLAY_CHANGE's stand-in as tasks.
+  4.1.9's race and `--cpu3 native` (`test/test_disptask.mjs`; `docs/hle-gaps/4.1.md` 4.1.9).
+  The default (2026-12-02, round 3): `OM_EMU_DISPLAY=auto`, the task on E143, E146 (static id 55) and E147 (55), the
+  lab's runs on the other bodies and with `lab`; the default session's frames on E146 and E147 as on E143, `--hdmi on`
+  wired (the line time at cmd 45's end on the task; the plug on all three as with the runs), S-DISPQ3 unused under CPU
+  3 native, H-RESEND's post count taking the kernel's send (`docs/hle-gaps/4.1.md` 4.1.9, "K-DISPTASK the default").
+  Golden's Stage 2 play scenarios and modelcheck's E146 / E147 sessions to be re-recorded centrally (evidence
+  firmware). Next: control camapp 3 with `--hdmi on` (the HDMI open's SCDC-write poll, refused on the task: the
+  camera's way past IRQ 239's clear is ?), the touch task's loop (S-TPSEND) and DISPLAY_CHANGE's stand-in as tasks,
+  the other bodies' DISPLAY loops.
 
 **Phase 5: hardware evidence (S to start; needs a camera).**
 - A hardware report (C03): capture fixed screens from an OM-1 on v1.9 (HDMI or photos, defaults reset) and compare

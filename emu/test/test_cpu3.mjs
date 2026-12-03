@@ -99,7 +99,9 @@ export async function cpu3Session() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { CPU3_STAND_INS, KCB3 } = await import('../src/lab/cpu3.mjs');
   const { NativeKernel } = await import('../src/lab/kernel.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  // S-DISPQ3 is the lab's display mode's (OM_EMU_DISPLAY=lab); under the default, K-DISPTASK, core 3's DISPLAY message
+  // stays in the kernel's queue for the DISPLAY task (test_disptask.mjs (c))
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, display_task: 'lab' };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
   // the frame's words (a plain array of RGB words) hashed
   const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);

@@ -97,7 +97,9 @@ export async function dispqSession() {
   const { runtime } = await import('../src/lab/hle.mjs');
   const { unpack } = await import('../src/util/bytes.mjs');
   const D = await import('../src/lab/display.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  // S-DISPQ's own runs: the lab's display mode (OM_EMU_DISPLAY=lab); the default, K-DISPTASK, leaves the queue to the
+  // kernel (test_disptask.mjs)
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, display_task: 'lab' };
   const frames = {};
   // [tag, mutant, idle before PLAY (ms), --cpu2, the race checks (task 168's cmd 4 sent while cmd 15 waits)]
   for (const [tag, mutant, wait, cpu2, race] of [['PLAY at the start\'s end', null, 0, 'stand-in', true],

@@ -1,6 +1,7 @@
 // K-DISPTASK: the DISPLAY task as a real kernel task (architecture phase 4, emu/ARCHITECTURE.md C04; docs/hle-gaps/4.1.md
-// 4.1.9, 2026-12-02), E143, opt-in: env.display_task or OM_EMU_DISPLAY 'task' ('lab', the default, keeps S-DISPQ's per-message
-// runs on the sender's task, src/lab/dispq.mjs).
+// 4.1.9, 2026-12-02), the default on E143, E146 and E147: env.display_task or OM_EMU_DISPLAY 'auto' (the default: the task
+// on those bodies, the lab's runs elsewhere), 'task', or 'lab', which keeps S-DISPQ's per-message runs on the sender's
+// task (src/lab/dispq.mjs).
 //
 // What the firmware's own kernel does with it (D unless tagged, E143's addresses): the DISPLAY task is the static task
 // whose entry is 0x501c3035 (id 54, priority 26; its id word 0x60042d92). Its entry makes its start-up call
@@ -29,23 +30,45 @@ import { FirmwareError, where, disasm } from './hle.mjs';
 import { ValueError } from './errors.mjs';
 import { unpack, u16 } from '../util/bytes.mjs';
 import { show } from '../util/show.mjs';
+import { OPENED_WORD, HDMI_MASK } from './display.mjs';
 
 export const DISPLAY_ENTRY = A(0x501C3035), DISPLAY_TID_WORD = A(0x60042D92), DISPLAY_QUEUE_WORD = A(0x600432D4);
 export const RECV_CALL = A(0x501C308B), RECV_RETURN = A(0x501C3092), MSG_AT = 44, DISPLAY_PRI = 26, DISPLAY_STATIC_ID = 54;
 export const SYNC_SEND = A(0x5002E39D);
+// the HDMI open's SCDC write (0x501d5186): after the DDC write command it polls 0x94 for any of bits 5..7 with no
+// timeout, first at 0x501d51c9 (the reads 0x501d55d8(148) at 0x501d51cc / 0x501d51da / 0x501d51ec, D). E146's and
+// E147's copies of the function (0x501db234, 0x501e2b91 by the port) have the same bytes but for the call displacements,
+// so the poll is at the same offset (D)
+export const SCDC_POLL = A(0x501D5186) + 0x43;
+// IRQ 239's level (the HDMI init attaches it at level 5, X: test_hdmi.mjs)
+const HDMI_IRQ_LEVEL = 5;
 const TTS_WAI = 4;
+// the bodies whose DISPLAY task, queue and send the lab reads through the port (E143's addresses carried to E146's and
+// E147's builds by src/fw/ports.mjs; the task's id, priority and dormancy are checked at its start, X)
+export const TASK_MODELS = ['E143', 'E146', 'E147'];
+// the DISPLAY task's static id: 54 on E143, 55 on E146 and E147 (X: the one static task with the loop's entry, and the
+// id word the firmware's task creation filled holds the same id)
+const STATIC_IDS = { E143: 54, E146: 55, E147: 55 };
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
-// the option's value (play.mjs: env.display_task, else OM_EMU_DISPLAY): 'lab' (the default, also for none) or 'task'
-export function displayTaskOption(v = 'lab') {
-  if (v !== 'lab' && v !== 'task') throw new ValueError(`the display option ${show(v)}: lab or task (OM_EMU_DISPLAY)`);
+// the option's value (play.mjs: env.display_task, else OM_EMU_DISPLAY): 'auto' (the default, also for none), 'task' or
+// 'lab'
+export function displayTaskOption(v = 'auto') {
+  if (v !== 'auto' && v !== 'lab' && v !== 'task') throw new ValueError(`the display option ${show(v)}: auto, task or lab (OM_EMU_DISPLAY)`);
   return v;
+}
+// the mode a session runs: 'auto' is the task on the bodies whose loop is read (TASK_MODELS) where the lab has a lab task
+// on the firmware's kernel (K-native), else the lab's runs; 'task' and 'lab' as given ('task' elsewhere is refused by
+// DisplayTask)
+export function displayTaskMode(v, model = MODEL, kNative = true) {
+  const o = displayTaskOption(v);
+  if (o !== 'auto') return o;
+  return TASK_MODELS.includes(model) && kNative ? 'task' : 'lab';
 }
 
 export class DisplayTask {
   constructor(lab) {
-    if (MODEL !== 'E143') throw new ValueError(`OM_EMU_DISPLAY=task: the DISPLAY task's loop is read on E143 only, not ${MODEL}`);
-    if (lab.hdmi) throw new ValueError('OM_EMU_DISPLAY=task with --hdmi on: the HDMI channel\'s line time after the open (play.mjs _dispq_run) is not wired to the task');
+    if (!TASK_MODELS.includes(MODEL)) throw new ValueError(`OM_EMU_DISPLAY=task: the DISPLAY task's loop is read on ${TASK_MODELS.join(', ')} only, not ${MODEL}`);
     if (!lab.lt || !lab.nk) throw new ValueError('OM_EMU_DISPLAY=task needs K-native (a lab task)');
     this.lab = lab;
     this.tid = null;
@@ -54,6 +77,7 @@ export class DisplayTask {
     this.lab_sends = [];           // H-DISPSEND: the lab's own commands {cmd, status}
     this.receives = 0;             // the task's calls of its receive
     this.waiting = false;          // in its receive since the last call of it
+    this.hdmi_opens = [];          // --hdmi on: the HDMI channel's line time set at a command's end {step, cmd, ...line}
   }
   // whether the running task is the DISPLAY task
   running() { return this.tid !== null && this.lab.lt.current() === this.lab.lt.tcb(this.tid); }
@@ -64,13 +88,14 @@ export class DisplayTask {
     for (const [t, [e]] of nk.tasks()) if (e === DISPLAY_ENTRY) ids.push(t);
     if (ids.length !== 1) throw new FirmwareError(`K-DISPTASK: static tasks with entry ${h8(DISPLAY_ENTRY)}: ${show(ids)}`);
     const tid = ids[0], word = u16(lab.sim.read(DISPLAY_TID_WORD, 2), 0);
-    if ((tid & 0xFFF) !== DISPLAY_STATIC_ID || word !== tid) throw new FirmwareError(`K-DISPTASK: the DISPLAY task is ${tid}, its id word ${h8(DISPLAY_TID_WORD)} holds ${word}, not ${DISPLAY_STATIC_ID}`);
+    if ((tid & 0xFFF) !== STATIC_IDS[MODEL] || word !== tid) throw new FirmwareError(`K-DISPTASK: the DISPLAY task is ${tid}, its id word ${h8(DISPLAY_TID_WORD)} holds ${word}, not ${STATIC_IDS[MODEL]}`);
     if (nk.priority(tid) !== DISPLAY_PRI) throw new FirmwareError(`K-DISPTASK: task ${tid}'s priority is ${nk.priority(tid)}, not ${DISPLAY_PRI}`);
     if (nk.state(tid) !== 0x10) throw new FirmwareError(`K-DISPTASK: the DISPLAY task is not dormant before its start (state ${nk.state(tid)})`);
     this.queue = u16(lab.sim.read(DISPLAY_QUEUE_WORD, 2), 0);
     this.tid = tid;
     lab.observe(RECV_CALL, (l, r) => this._recv_call(r), 'obs-disptask-recv');
     lab.observe(RECV_RETURN, (l, r) => this._recv_return(r), 'obs-disptask-taken');
+    if (lab.hdmi) lab.observe(SCDC_POLL, (l, r) => this._scdc_poll(r), 'obs-disptask-scdc');
     lab.lt.allow.add(DISPLAY_ENTRY);
     const [rc] = nk.svc('act_tsk', { d0: tid }, null, 2000000);
     if (rc !== 0) throw new FirmwareError(`K-DISPTASK: act_tsk(${tid}) = ${rc}`);
@@ -86,7 +111,33 @@ export class DisplayTask {
     if ((r.d0 & 0xFFFF) !== this.queue) throw new FirmwareError(`K-DISPTASK: the DISPLAY loop receives on queue ${r.d0 & 0xFFFF}, not ${this.queue}`);
     this.receives += 1;
     this.waiting = true;
-    this.lab.dispq_open = null;                    // the command before has replied
+    const lab = this.lab, rec = lab.dispq_open;
+    lab.dispq_open = null;                         // the command before has replied
+    // the command opened the HDMI device (cmd 45; the opened word's HDMI part): its channel runs from here on at the
+    // format table's timing (DisplayLab.hdmi_line), as S-DISPQ's run end sets it (play.mjs _dispq_run). Here, at the
+    // task's return to its receive, the sender (lower priority) has not yet run on, so the line time is set before
+    // anything waits on the channel's vsync (X under camapp 3: setOutputType's wait at 0x501de81d). The getters run
+    // as a lab call on the DISPLAY task's time (hdmi_line takes the free nested-run slot inside another lab call), and
+    // the task's registers are put back before its receive runs
+    if (lab.hdmi && !lab.line_ns.has('hdmi') && (lab.sim.u32(OPENED_WORD) & HDMI_MASK)) {
+      const line = lab.hdmi_line(lab.sim.u32(OPENED_WORD) & HDMI_MASK);
+      lab.sim.set_registers(r);
+      this.hdmi_opens.push({ step: lab.step_tag, cmd: rec?.cmd ?? null, ...line });
+      if (rec) rec.hdmi_line = line;
+    }
+  }
+  // --hdmi on: the HDMI open's SCDC write polls 0x94 for the DDC's done bits, which the device sets at once (I,
+  // src/dev/hdmi.mjs) and IRQ 239's handler clears (it writes back bits 6 and 7, X). Where the DISPLAY task runs it with
+  // IRQ 239 acceptable (PSW IE, IM above level 5) the handler takes them before the poll's first read and the poll spins
+  // for good (X: control camapp 3, whose application task's send leaves the task at IM 7); the lab's runs, and the
+  // task woken by the lab task inside a harness call, run it at IM 0 and the poll sees them (X). Which of the two the
+  // camera does (the DDC write's time, the handler's order) is ?, so the case is an error, not a guess
+  _scdc_poll(r) {
+    if (!this.running()) return;
+    const ie = (r.psw & 0x800) !== 0, im = (r.psw >>> 8) & 7;
+    if (ie && im > HDMI_IRQ_LEVEL) {
+      throw new FirmwareError(`K-DISPTASK: the HDMI open's SCDC-write poll ${h8(SCDC_POLL)} runs on the DISPLAY task at PSW 0x${(r.psw >>> 0).toString(16)} (IM ${im}): IRQ 239's handler would clear 0x94's done bits before the poll reads them, and the poll has no timeout; how the camera passes it is not known (docs/hle-gaps/4.1.md 4.1.9; OM_EMU_DISPLAY=lab runs it at IM 0)`);
+    }
   }
   _recv_return(r) {
     const lab = this.lab;
@@ -124,6 +175,6 @@ export class DisplayTask {
     this.lab.passthrough(r);
   }
   doc() {
-    return { tid: this.tid, queue: this.queue, receives: this.receives, taken: this.taken.length, lab_sends: this.lab_sends };
+    return { tid: this.tid, queue: this.queue, receives: this.receives, taken: this.taken.length, lab_sends: this.lab_sends, ...(this.hdmi_opens.length ? { hdmi_opens: this.hdmi_opens } : {}) };
   }
 }

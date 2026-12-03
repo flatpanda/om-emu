@@ -17,8 +17,10 @@
 //                  lever sends to S-TRAACK
 //   fnLeverUnits   (firmware-free, bin/test-pure.mjs) HALF_AF's rule on a stub lab, every branch of the sequence parts'
 //                  test 0x50ccef3c: S-AF with MODE_HALF_RELEASE_AF_SAF, the store's MODE_FOCUS 11 or 12 with
-//                  MODE_START_STAR_AF, C-AF with MODE_HALF_RELEASE_AF_CAF, MF and any other mode; S-SEQSTANDBY's rest
-//                  test (no shutter stage held, no release callback pending, no recording)
+//                  MODE_START_STAR_AF, C-AF with MODE_HALF_RELEASE_AF_CAF, MF and any other mode, with E143's ids and
+//                  with E146's and E147's (src/fw/ports.mjs FACTS half_af, the rule halfAf's reads; E147's settings
+//                  1961, 1962 and 2120, docs/hle-gaps/4.1.md 4.1.24), and a body without them (every S1 an AF);
+//                  S-SEQSTANDBY's rest test (no shutter stage held, no release callback pending, no recording)
 //   node emu/test/test_fnlever.mjs [lever|sequence|units]
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
@@ -189,41 +191,50 @@ export async function fnLeverSequenceSession() {
   return { checks, bad };
 }
 
-// the settings HALF_AF reads (camapp.mjs): the store's MODE_FOCUS for 11 and 12, MODE_START_STAR_AF and the half-press
-// AF of C-AF (D: 0x50ccef3c, 0x50bcacce); the property's C-AF and a value the test has no case for
-const STAR_AF_START = 2092, HALF_AF_CAF = 1934, PROP_CAF = 2, PROP_OTHER = 3;
+// the property's C-AF and a value the sequence parts' test has no case for (D: 0x50ccef3c)
+const PROP_CAF = 2, PROP_OTHER = 3;
 export async function fnLeverUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { CamApp } = await import('../src/lab/camapp.mjs');
+  const { CamApp, halfAfIds } = await import('../src/lab/camapp.mjs');
   const { PROP_GET: PROP_GET_AT } = await import('../src/lab/display.mjs');
-  const { ON_LAB_MODEL } = await import('../src/fw/model.mjs');
-  // a CamApp on a stub lab: the property getter answers prop for MODE_FOCUS, the store answers the ids in store; any
-  // other call or id throws, so a read the rule does not make fails the case
-  const app = (prop, store) => {
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { HALF_AF_E143 } = await import('../src/fw/facts.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  // a CamApp on a stub lab: the property getter answers prop for the ids' MODE_FOCUS, the store answers the ids in
+  // store; any other call or id throws, so a read the rule does not make (another body's id among them) fails the case
+  const app = (ids, prop, store) => {
     const c = Object.create(CamApp.prototype);
     c.s = { lab: {
-      call: (fn, regs) => { if (fn !== PROP_GET_AT || regs.d0 !== FOCUS) throw new Error(`call ${h8(fn)} with d0 ${regs.d0}`); return { d0: prop }; },
+      call: (fn, regs) => { if (fn !== PROP_GET_AT || regs.d0 !== ids?.prop) throw new Error(`call ${h8(fn)} with d0 ${regs.d0}`); return { d0: prop }; },
       get: (id) => { if (!(id in store)) throw new Error(`a read of ${id}`); return store[id]; },
     } };
     return c;
   };
-  const half = (prop, store) => { try { return app(prop, store).half_af(); } catch (e) { return e.message; } };
-  if (!ON_LAB_MODEL) {
-    ok(half(PROP_MF, {}) === true, `another body: S1 runs its AF in any focus mode (${half(PROP_MF, {})})`);
-  } else {
+  const half = (ids, prop, store) => { try { return app(ids, prop, store).half_af(ids); } catch (e) { return e.message; } };
+  // the session's body reads its own ids (E143's on E143, the rule's on E146 and E147)
+  const own = MODEL === 'E143' ? HALF_AF_E143 : FACTS[MODEL]?.half_af ?? null;
+  ok(JSON.stringify(halfAfIds()) === JSON.stringify(own), `HALF_AF's ids on ${MODEL}: ${JSON.stringify(halfAfIds())} (want ${JSON.stringify(own)})`);
+  ok(half(null, PROP_MF, {}) === true, `a body without the ids: S1 runs its AF in any focus mode (${half(null, PROP_MF, {})})`);
+  for (const [body, ids] of [['E143', HALF_AF_E143], ['E146', FACTS.E146?.half_af], ['E147', FACTS.E147?.half_af]]) {
+    if (!ids) { ok(false, `HALF_AF: ${body} has no half_af fact`); continue; }
+    const { store: F, saf: SAF, caf: CAF, star_start: STAR, star: [S11, S12] } = ids;
     for (const [prop, store, want, what] of [
-      [PROP_SAF, { [FOCUS]: STORE_SAF, [HALF_AF_SAF]: 1 }, true, 'S-AF with the half-press AF on'],
-      [PROP_SAF, { [FOCUS]: STORE_SAF, [HALF_AF_SAF]: 0 }, false, 'S-AF with the half-press AF off'],
-      [PROP_SAF, { [FOCUS]: 11, [STAR_AF_START]: 0, [HALF_AF_SAF]: 0 }, true, 'S-AF, the store at 11, MODE_START_STAR_AF 0'],
-      [PROP_SAF, { [FOCUS]: 12, [STAR_AF_START]: 1, [HALF_AF_SAF]: 1 }, false, 'S-AF, the store at 12, MODE_START_STAR_AF 1'],
-      [PROP_CAF, { [HALF_AF_CAF]: 1 }, true, 'C-AF with its half-press AF on'],
-      [PROP_CAF, { [HALF_AF_CAF]: 0 }, false, 'C-AF with its half-press AF off'],
+      [PROP_SAF, { [F]: STORE_SAF, [SAF]: 1 }, true, 'S-AF with the half-press AF on'],
+      [PROP_SAF, { [F]: STORE_SAF, [SAF]: 0 }, false, 'S-AF with the half-press AF off'],
+      [PROP_SAF, { [F]: S11, [STAR]: 0, [SAF]: 0 }, true, `S-AF, the store at ${S11}, MODE_START_STAR_AF 0`],
+      [PROP_SAF, { [F]: S12, [STAR]: 1, [SAF]: 1 }, false, `S-AF, the store at ${S12}, MODE_START_STAR_AF 1`],
+      [PROP_CAF, { [CAF]: 1 }, true, 'C-AF with its half-press AF on'],
+      [PROP_CAF, { [CAF]: 0 }, false, 'C-AF with its half-press AF off'],
       [PROP_MF, {}, false, 'MF'],
       [PROP_OTHER, {}, false, 'another focus mode'],
-    ]) ok(half(prop, store) === want, `HALF_AF, ${what}: ${half(prop, store)} (want ${want})`);
+    ]) ok(half(ids, prop, store) === want, `HALF_AF on ${body}, ${what}: ${half(ids, prop, store)} (want ${want})`);
   }
+  // E147's settings are not E143's (D): E143's ids there would read other settings, so its S-AF case asks 1961
+  const e147 = FACTS.E147?.half_af;
+  ok(e147?.saf === 1961 && e147?.caf === 1962 && e147?.star_start === 2120 && /a read of 1961/.test(half(e147, PROP_SAF, { [FOCUS]: STORE_SAF, [HALF_AF_SAF]: 1 })),
+    `HALF_AF on E147: its ids ${JSON.stringify(e147)}, an S-AF store with E143's ${HALF_AF_SAF} alone: ${half(e147, PROP_SAF, { [FOCUS]: STORE_SAF, [HALF_AF_SAF]: 1 })}`);
   // S-SEQSTANDBY's rest: [keys held, pending callbacks, recording since, want]
   for (const [held, timed, recording, want] of [[[], [], null, true], [['s1'], [], null, false], [['s2'], [], null, false],
     [[], [[0, 'END_RECVIEW', 0]], null, false], [[], [], 0, false]]) {

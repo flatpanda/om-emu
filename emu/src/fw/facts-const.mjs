@@ -154,6 +154,12 @@ export const TAKE_COMPLETE_POST_E143 = 0x503B41E1, TAKE_COMPLETE_KEEP_E143 = 0x5
 export const AF_RESULT_E143 = { ok: 0x04040024, ng: 0x04040025 };
 export const AF_RESULT_CB_E143 = 0x509AD97D, AF_RESULT_OK_E143 = 0x509ADE22, AF_RESULT_NG_E143 = 0x509ADE4C;
 export const AF_PUBLISH_E143 = 0x50025088, AF_TAKE_CB_E143 = 0x509AD948;
+// Whether S1 runs an AF, the sequence parts' own focus-mode test (fact 'half_af', src/fw/facts.mjs halfAf; HALF_AF in
+// src/lab/camapp.mjs): E143's ids (the property MODE_FOCUS, the store's MODE_FOCUS and its two star values,
+// MODE_HALF_RELEASE_AF_SAF, MODE_HALF_RELEASE_AF_CAF, MODE_START_STAR_AF), the test (0x50ccef3c), its star-mode test
+// (0x50bcacce) and the property getter the test calls (0x503ee3bf; its setting reads call 0x503c4ba8)
+export const HALF_AF_E143 = { prop: 25, store: 25, star: [11, 12], saf: 1933, caf: 1934, star_start: 2092 };
+export const HALF_AF_TEST_E143 = 0x50CCEF3C, HALF_AF_STAR_E143 = 0x50BCACCE, HALF_AF_PROP_GET_E143 = 0x503EE3BF;
 // REC_IMAGE's take-free event for the still record request (fact 'take_free', src/fw/facts.mjs takeFree; S-TAKEFREE):
 // E143's values (the request's command and the parameter block's HandleTarget and flag offsets), and the three sites
 // the rule reads at: REC_MAIN's receive's 15-word copy of the parameter block (its store 0x50539c5f), the still

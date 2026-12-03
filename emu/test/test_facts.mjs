@@ -50,7 +50,7 @@ import path from 'node:path';
 import { imageBase, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
-  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, TAKE_FREE_E143, takeFree, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
+  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, AD_E143 } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
 import { imageView, ImageRangeError } from '../src/fw/image.mjs';
@@ -632,6 +632,15 @@ const TAKE_COMPLETE_FOUND = {
 // still handler sets HandleTarget +100 from +40 (E146 0x5051782f, E147 0x50526915), and REC_IMAGE publishes
 // 0x040800f0 with HandleTarget where +196 is set (E146 0x5051f3e2..0x5051f465, E147 0x5052e4d2..0x5052e555)
 const AF_RESULT_FOUND = { E143: AF_RESULT_E143, E146: { ok: 0x04040024, ng: 0x04040025 }, E147: { ok: 0x04040024, ng: 0x04040025 } };
+// the ids of the sequence parts' focus-mode test (half_af; src/fw/facts.mjs halfAf) where recFile reads: E143's as
+// HALF_AF's values (docs/hle-gaps/4.3.md 4.3.8), E146's and E147's as read in their code by hand (D, 2026-12-03,
+// docs/hle-gaps/4.1.md 4.1.24): the test E146 0x50cddf7b / E147 0x50ce91e3 reads the property 25 through E146
+// 0x503ea5ec / E147 0x503f82f5 and the settings `mov 1933 / 2092 / 1934,d0` (E146) and `mov 1961 / 2120 / 1962,d0`
+// (E147) through the setting getter E146 0x503c53db / E147 0x503cf37d; the star-mode test E146 0x50bda14c / E147
+// 0x50beaed7 reads the store's 25 and compares 11 and 12. The names are the bodies' own (src/fw/setnames.mjs: E147's
+// 1961 MODE_HALF_RELEASE_AF_SAF, 1962 MODE_HALF_RELEASE_AF_CAF, 2120 MODE_START_STAR_AF; X)
+const HALF_AF_FOUND = { E143: HALF_AF_E143, E146: { prop: 25, store: 25, star: [11, 12], saf: 1933, caf: 1934, star_start: 2092 },
+  E147: { prop: 25, store: 25, star: [11, 12], saf: 1961, caf: 1962, star_start: 2120 } };
 const TAKE_FREE_FOUND = { E143: TAKE_FREE_E143, E146: { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 },
   E147: { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 } };
 // TAKE's exposure for a still's record (take_exposure; src/fw/facts.mjs takeExposure) where recFile reads: E143's as
@@ -1429,6 +1438,19 @@ export function factsTests() {
     // equal S-AFRESULT's and S-TAKEFREE's values there; E146's and E147's as found (docs/hle-gaps/4.1.md 4.1.21)
     if (code === 'E143' || PORTS[code]) ok(same(placed?.af_result, AF_RESULT_FOUND[code]), `${code}: af_result ${hx(placed?.af_result ?? placed)}, found ${hx(AF_RESULT_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.take_free, TAKE_FREE_FOUND[code]), `${code}: take_free ${hx(placed?.take_free ?? placed)}, found ${hx(TAKE_FREE_FOUND[code] ?? 'none')}`);
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.half_af, HALF_AF_FOUND[code]), `${code}: half_af ${hx(placed?.half_af ?? placed)}, found ${hx(HALF_AF_FOUND[code] ?? 'none')}`);
+    // and refuses a form it does not know: E143's image with the test's S-AF compare made `cmp 2,d1` (0x50ccef6e:
+    // a5 01 -> a5 02) and with the star-mode test's setting read going elsewhere (0x50bcacd1: the call's low byte + 1)
+    if (code === 'E143' && placed?.half_af) {
+      const refused = (o, v, re) => {
+        const m = run.slice();
+        m[o - 0x50000000] = v;
+        try { halfAf(m, at); return 'read'; } catch (e) { return re.test(e.message) || e.message; }
+      };
+      const cmp = refused(0x50ccef6e, 0x02, /the focus-mode test at 0x50ccef3c is not E143's form/);
+      const call = refused(0x50bcacd1, (run[0x50bcacd1 - 0x50000000] + 1) & 0xff, /the call at 0x50bcacd0 is not to the setting getter/);
+      ok(cmp === true && call === true, `halfAf: the S-AF compare's other value and the star-mode test's call elsewhere refused: ${cmp}, ${call}`);
+    }
     // and refuse a form they do not know: E143's image with the in-focus publish's `clr d1` made `clr d0` (0x509ade28:
     // 04 -> 00), and with REC_MAIN's store of the packet's +220 taking another offset (0x50539d1c: dc -> de)
     if (code === 'E143' && placed?.af_result && placed?.take_free) {

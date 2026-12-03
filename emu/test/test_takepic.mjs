@@ -60,6 +60,13 @@
 //                  the releases 828 / 827 / 793 / 1078 in phases 109 / 110 / 111 / 111 and STANDBY; the menu opens
 //                  and closes; the second shot the same, on shot 1 again freed at its S1 with S-TAKEFREE, else on
 //                  shot 2 with no free; two pictures; no TAKE error log
+//   takePicBodyHalfAf (E146, E147: OM_EMU_MODEL; docs/hle-gaps/4.1.md 4.1.24) S1 off S-TAKEPIC's route, control camapp
+//                  3 with S-TAKEPIC off, where S-RELSEQ posts S1's focus callbacks by HALF_AF with the body's own ids
+//                  (src/fw/ports.mjs FACTS half_af) where the sequence posted none: in the session's MF (the property
+//                  reads 1) the sequence posts no START_FOCUS and S-RELSEQ neither START_FOCUS nor END_FOCUS, S1 taken
+//                  as no AF (no AF OSD); after MODE_FOCUS 0 through the settings' setter (the property reads 0, the
+//                  body's MODE_HALF_RELEASE_AF_SAF 1) the sequence posts START_FOCUS and S-RELSEQ END_FOCUS, as
+//                  E143's control in takePicSession
 //   node emu/test/test_takepic.mjs [units|session]   (OM_EMU_MODEL=E146 / E147 for the other bodies: the body sessions alone)
 import { fileURLToPath } from 'node:url';
 
@@ -414,6 +421,67 @@ export async function takePicBodySession() {
   return { checks, bad };
 }
 
+// E146 and E147 (OM_EMU_MODEL): S1 by the focus mode off S-TAKEPIC's route (control camapp 3, S-TAKEPIC off),
+// S-RELSEQ's HALF_AF with the body's ids
+export async function takePicBodyHalfAf() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { halfAfIds, CBS } = await import('../src/lab/camapp.mjs');
+  const { PROP_GET } = await import('../src/lab/display.mjs');
+  const MM = await import('../src/lab/menu.mjs');
+  // the body's ids as the rule read them (E147's settings 1961, 1962 and 2120 are not E143's), and HALF_AF takes them
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  const ids = FACTS[MODEL]?.half_af ?? null;
+  if (!ids) return { checks: 1, bad: [`takePicBodyHalfAf: ${MODEL} has no half_af fact`] };
+  ok(JSON.stringify(halfAfIds()) === JSON.stringify(ids), `${MODEL}: HALF_AF's ids ${JSON.stringify(halfAfIds())}, the rule's ${JSON.stringify(ids)}`);
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
+  const pl = new Player(args, env);
+  pl.camapp_components = true; pl.camapp_native_tra = true;      // control camapp 3, S-TAKEPIC off: S-RELSEQ runs
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, ca = s.camapp;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const key = (k, d) => { const rec = s.key(k, d); ca.pump(); return rec; };
+    const tap = (k) => { key(k, 'down'); idle(100); key(k, 'up'); idle(800); };
+    const relseq = [], uploads = [], post_all = ca.post_all.bind(ca), af_upload = ca.af_upload.bind(ca);
+    ca.post_all = (list) => { relseq.push(...list.map(([name]) => name)); return post_all(list); };
+    ca.af_upload = (indicator, frames) => { uploads.push(indicator); return af_upload(indicator, frames); };
+    const focus = () => lab.call(PROP_GET, { d0: ids.prop }, null, null, 20000).d0 & 0xFFFF;
+    // one S1 press and release: S-RELSEQ's focus callbacks, the sequence's own START_FOCUS, S1's AF as key() took it,
+    // the AF OSD's uploads while S1 is held
+    const s1 = () => {
+      relseq.length = 0; uploads.length = 0;
+      const n0 = ca.native_cbs.length;
+      key('s1', 'down'); const af = ca.s1_af; idle(600);
+      const down = relseq.filter((n) => /FOCUS/.test(n)), up0 = uploads.length;
+      const native = ca.native_cbs.slice(n0).filter(([id]) => id === CBS.START_FOCUS).length;
+      key('s1', 'up'); idle(800);
+      return { down, af, native, uploads: uploads.slice(0, up0) };
+    };
+    idle(2000);
+    tap('menu'); tap('menu');
+    ok(ca.takepic_on !== true && !ca.relseq_retired() && focus() === 1,
+      `${MODEL}: control camapp 3 off S-TAKEPIC's route (${ca.takepic_on}), the session starts in MF (the property ${ids.prop} reads ${focus()}, want 1)`);
+    const mf = s1();
+    ok(mf.native === 0 && mf.down.length === 0 && mf.af === false && mf.uploads.length === 0,
+      `${MODEL}: S1 in MF: the sequence's START_FOCUS ${mf.native} (want 0), S-RELSEQ's focus callbacks ${JSON.stringify(mf.down)} (want none), S1's AF ${mf.af}, AF OSD uploads ${JSON.stringify(mf.uploads)}`);
+    lab.call(MM.API_SET, { d0: ids.store, d1: 0 }, null, null, 50000000);
+    s.settle('test S-AF');
+    idle(500);
+    const saf = s1();
+    ok(focus() === 0 && lab.get(ids.saf) === 1 && saf.native === 1 && saf.down.join() === 'END_FOCUS' && saf.af === true && saf.uploads.length === 1,
+      `${MODEL}: S1 in S-AF (the property reads ${focus()}, ${ids.saf} ${lab.get(ids.saf)}): the sequence's START_FOCUS ${saf.native} (want 1), S-RELSEQ's ${JSON.stringify(saf.down)} (want END_FOCUS), S1's AF ${saf.af}, AF OSD uploads ${JSON.stringify(saf.uploads)}`);
+  } catch (e) { bad.push(`${MODEL}: ${e.message.slice(0, 800)}`); }
+  pl.close_session();
+  return { checks, bad };
+}
+
 // takePicSession's watch addresses on E146 and E147 (D: bin/xto.mjs's pairing through the port's map,
 // emu/out/port/<body>/rev.bin, 2026-12-03, each the E143 address's paired instruction; X: each fires in the session
 // as on E143). The test's own: the lab names none of them, so src/fw/ports.mjs does not carry them
@@ -529,8 +597,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (which === 'units') r = await takePicUnits();
   else if (MODEL === 'E143') r = await takePicSession();
   else {
-    const a = await takePicBodySession(), b = await takePicBodyEvents();
-    r = { checks: a.checks + b.checks, bad: [...a.bad, ...b.bad] };
+    const a = await takePicBodySession(), b = await takePicBodyEvents(), c = await takePicBodyHalfAf();
+    r = { checks: a.checks + b.checks + c.checks, bad: [...a.bad, ...b.bad, ...c.bad] };
   }
   console.log(`${which === 'units' ? 'S-TAKEPIC units' : `S-TAKEPIC in play (camapp 3, ${MODEL})`}: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));

@@ -19,7 +19,8 @@ import {
   REC_IMAGE_E143, IMGPRO_UNIT_E143, DUAL_SLOT_E143, TAKE_API_POST_E143, TAKE_SEND_E143, TAKE_CONTROL_40_E143,
   TAKE_FUNC29_E143, TAKE_API_E143, TAKE_PACKET_KEEP_E143, TAKE_EVENT_POST_E143, TAKE_REPLY_E143,
   TAKE_MAIN_E143, TAKE_COMMANDS, TAKE_COMPLETE_POST_E143, TAKE_COMPLETE_KEEP_E143, AF_RESULT_CB_E143, AF_RESULT_OK_E143,
-  AF_RESULT_NG_E143, AF_PUBLISH_E143, AF_TAKE_CB_E143, TAKE_FREE_E143, TAKE_FREE_COPY_E143, TAKE_FREE_HANDLE_E143,
+  AF_RESULT_NG_E143, AF_PUBLISH_E143, AF_TAKE_CB_E143, HALF_AF_TEST_E143, HALF_AF_STAR_E143, HALF_AF_PROP_GET_E143,
+  TAKE_FREE_E143, TAKE_FREE_COPY_E143, TAKE_FREE_HANDLE_E143,
   TAKE_FREE_POST_E143, MODULE_EVENT_POST_E143, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
   dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, AE_INTERP, AE_INIT_E143,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
@@ -4492,6 +4493,47 @@ export function afResult(img, at) {
   return { ok: ok.code, ng: ng.code };
 }
 
+// Whether S1 runs an AF as HALF_AF asks it (fact 'half_af', src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.24), read at
+// the E143 places where recFile reads REC_FILE (E143, E146, E147). D on E143; the sites are E143's instructions with
+// the ids read left open (X: E146 and E147 hold both forms, E147 with other setting ids):
+// - the sequence parts' focus-mode test (HALF_AF_TEST_E143, 0x60 bytes): `mov PROP,d0` (imm8) and a call of the
+//   property getter's place; the switch on 0 and 2; a call, a call of the star-mode test's place and its test; then
+//   `mov SAF,d0`, `mov STAR,d0` and `mov CAF,d0` (imm16), each followed by a call of the setting getter, and E143's
+//   compares (SAF with 1, STAR with 0, CAF with 1)
+// - the star-mode test (HALF_AF_STAR_E143): `mov STORE,d0` (imm8), a call of the setting getter, `cmp A,d0; beq;
+//   cmp B,d0; bne`: star = [A, B]
+// The setting getter is the one function all four setting reads call, not the property getter (E143 0x503c4ba8; the
+// port does not place it, D: E146 0x503c53db, E147 0x503cf37d). Throws where a form is missing or a call goes
+// elsewhere
+const HALF_AF_FORM = [
+  0x80, null, ...Array(7).fill(null),                                   // +0 mov PROP,d0; +2 call the property getter
+  0xa0, 0x00, 0xc8, 0x08, 0xa0, 0x02, 0xc8, 0x39, 0xca, 0x4b,           // +9 the switch on 0 and 2
+  ...Array(14).fill(null),                                              // +19 a call; +26 call the star-mode test
+  0xa0, 0x00, 0xc9, 0x14,                                               // +33
+  0x2c, null, null, ...Array(7).fill(null), 0x81, 0x00, 0xa5, 0x01, 0xc9, 0x2a, 0xca, 0x23,   // +37 SAF, +40 its read
+  0x2c, null, null, ...Array(7).fill(null), 0x81, 0x00, 0xa1, 0xc9, 0x19, 0xca, 0x12,         // +55 STAR, +58 its read
+  0x2c, null, null, ...Array(7).fill(null), 0x81, 0x00, 0xa5, 0x01, 0xc9, 0x07,               // +72 CAF, +75 its read
+  0x80, 0x01, 0xca, 0x03, 0x00, 0xdf, 0x00, 0x04,
+];
+const HALF_AF_STAR_FORM = [0x80, null, ...Array(7).fill(null), 0xa0, null, 0xc8, 0x06, 0xa0, null, 0xc9];
+export function halfAf(img, at) {
+  const rule = 'halfAf', D = (o) => h8(0x50000000 + o), u16 = (o) => img[o] | img[o + 1] << 8;
+  const place = (e143, what) => { const p = at(e143); if (p === null) throw new Error(`${rule}: ${what} (E143 ${h8(e143)}) is not placed`); return p - 0x50000000; };
+  const test = place(HALF_AF_TEST_E143, 'the sequence parts\' focus-mode test'), star = place(HALF_AF_STAR_E143, 'its star-mode test');
+  const propGet = place(HALF_AF_PROP_GET_E143, 'the property getter'), setGet = callAt(img, test + 40)?.to;
+  if (setGet === undefined || setGet === propGet) throw new Error(`${rule}: the S-AF setting read at ${D(test + 40)} is no call of a setting getter`);
+  if (!bytesAt(img, test, HALF_AF_FORM)) throw new Error(`${rule}: the focus-mode test at ${D(test)} is not E143's form`);
+  if (!bytesAt(img, star, HALF_AF_STAR_FORM)) throw new Error(`${rule}: the star-mode test at ${D(star)} is not E143's form`);
+  const calls = [[test + 2, propGet, 'the property getter'], [test + 26, star, 'the star-mode test'], [test + 40, setGet, 'the setting getter'],
+    [test + 58, setGet, 'the setting getter'], [test + 75, setGet, 'the setting getter'], [star + 2, setGet, 'the setting getter']];
+  for (const [o, to, what] of calls) {
+    const c = callAt(img, o);
+    if (!c || c.len !== 7 || c.to !== to) throw new Error(`${rule}: the call at ${D(o)} is not to ${what} ${D(to)}`);
+  }
+  if (callAt(img, test + 19)?.len !== 7) throw new Error(`${rule}: no call at ${D(test + 19)} before the star-mode test's`);
+  return { prop: img[test + 1], store: img[star + 1], star: [img[star + 10], img[star + 14]], saf: u16(test + 38), caf: u16(test + 73), star_start: u16(test + 56) };
+}
+
 // REC_IMAGE's take-free event for the application's still record request as S-TAKEFREE publishes it (fact 'take_free',
 // src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.19, 4.1.21), read at the E143 places where recFile reads REC_FILE (E143,
 // E146, E147). D on E143 unless tagged; the sites are E143's instructions with the offsets read left open (X: E146 and
@@ -6719,6 +6761,8 @@ export function readPlacedFacts({ img, at }) {
   // TAKE_FOCUS's AF result as S-AFRESULT publishes it, and REC_IMAGE's take-free event as S-TAKEFREE publishes it, on
   // the same bodies
   if (recF !== undefined) facts.af_result = afResult(img, at);
+  // whether S1 runs an AF (the ids of the sequence parts' focus-mode test) as HALF_AF asks it, on the same bodies
+  if (recF !== undefined) facts.half_af = halfAf(img, at);
   if (recF !== undefined) facts.take_free = takeFree(img, at);
   // TAKE's exposure for a still's record as S-EXIFPRM gives it, on the same bodies
   if (recF !== undefined) facts.take_exposure = takeExposure(img, at);

@@ -476,9 +476,12 @@ export async function takePicBodyEvents() {
     seen.length = 0; relseq.length = 0;
     key('s1', 'down'); idle(600);
     const s1 = seen.splice(0), i794 = s1.indexOf('event 794 in phase 102'), i781 = s1.indexOf('event 781 in phase 102');
+    // S-AFRESULT publishes only where the sequence posted START_FOCUS in the step (4.1.21): E146 and E147 start in MF
+    // (the focus-mode property reads 1, X), so there no 781 comes and no S-RELSEQ post either; where it does, before 794
+    const AFS = ca.afresult_events;
     ok(phase() === 103 && ca.takerdy_events === 1 && s1[0] === 'event 826 in phase 101' && i794 > 0
-      && (AF ? i781 > 0 && i781 < i794 && relseq.length === 0 : i781 < 0 && relseq.join() === 'START_FOCUS,END_FOCUS'),
-      `${MODEL}: S1 ${JSON.stringify(s1)}, phase ${phase()} (want 103); ${AF ? 'S-AFRESULT: 781 before 794, no S-RELSEQ post' : 'no S-AFRESULT facts: no 781, S-RELSEQ\'s START_FOCUS and END_FOCUS'} (${JSON.stringify(relseq)})`);
+      && (AF ? (AFS > 0 ? i781 > 0 && i781 < i794 : i781 < 0) && relseq.length === 0 : i781 < 0 && relseq.join() === 'START_FOCUS,END_FOCUS'),
+      `${MODEL}: S1 ${JSON.stringify(s1)}, phase ${phase()} (want 103); ${AF ? `S-AFRESULT (${AFS} event(s)): 781 before 794 where published, none else; no S-RELSEQ post` : 'no S-AFRESULT facts: no 781, S-RELSEQ\'s START_FOCUS and END_FOCUS'} (${JSON.stringify(relseq)})`);
     seen.length = 0; relseq.length = 0;
     const p0 = posts.length, r0 = replies.length;
     key('s2', 'down'); idle(700);

@@ -340,6 +340,15 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   [...hs.bad, ...ts.bad, ...ar.bad].forEach((x) => console.log('  ', x));
   bad += hs.bad.length + ts.bad.length + ar.bad.length;
 }
+// camapp 3's end states that differ from camapp 1's: the menu's entry in lab time and the switch from the Super Control
+// Panel (test_c3ends.mjs, docs/hle-gaps/4.3.md 4.3.27)
+{
+  const { menuEntrySession, scpSwitchSession } = await import('../test/test_c3ends.mjs');
+  const me = await menuEntrySession(), sc = await scpSwitchSession();
+  console.log(`camapp 3's menu entry against camapp 1's: ${me.checks - me.bad.length}/${me.checks}; camapp 3's switch from the Super Control Panel: ${sc.checks - sc.bad.length}/${sc.checks}`);
+  [...me.bad, ...sc.bad].forEach((x) => console.log('  ', x));
+  bad += me.bad.length + sc.bad.length;
+}
 // the VSC's histogram unit in play (test_hist.mjs, docs/hle-gaps/4.2.md 4.2.7): the live histogram with S-SCENE's live
 // view and playback's four histograms from the unit's bins, without and with --cpu2 native; the EVF switch under a run
 {

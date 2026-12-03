@@ -322,6 +322,15 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   d.bad.forEach((x) => console.log('  ', x));
   bad += d.bad.length;
 }
+// camapp 3's menu background with the play module on, and the histogram unit per INFO display (test_menubg.mjs,
+// docs/hle-gaps/4.3.md 4.3.22)
+{
+  const { menuBackgroundSession, histDisplaySession } = await import('../test/test_menubg.mjs');
+  const m = await menuBackgroundSession(), h = await histDisplaySession();
+  console.log(`camapp 3's menu background (the play module on): ${m.checks - m.bad.length}/${m.checks}; the histogram unit per INFO display: ${h.checks - h.bad.length}/${h.checks}`);
+  [...m.bad, ...h.bad].forEach((x) => console.log('  ', x));
+  bad += m.bad.length + h.bad.length;
+}
 // the VSC's histogram unit in play (test_hist.mjs, docs/hle-gaps/4.2.md 4.2.7): the live histogram with S-SCENE's live
 // view and playback's four histograms from the unit's bins, without and with --cpu2 native; the EVF switch under a run
 {

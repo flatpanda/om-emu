@@ -15,8 +15,8 @@
 //                  on that file restores M, E and B ('BlR.') and reaches the same screen, on E143 with a setting kept;
 //                  controls: a broken B image starts with 'BlD.', and the mutant nvram-b-unread stops at the check
 //   nvramHost     bin/play.mjs (HOME a fresh directory): by default the state is kept in ~/.om-emu/nvram-E143.json
-//                  and the startup line names it; the second session restores M and E and the first one's settings
-//                  (the STORE digest); --replay of the first session's session.json, and of its session.jsonl,
+//                  and the startup line names it; a setting changed and the menu visited, the second session restores
+//                  M and E and the first one's settings (the STORE digest); --replay of the first session's session.json, and of its session.jsonl,
 //                  repeats it frame for frame from the recorded state without touching the file, and without the
 //                  record it does not (negative control); --nvram off and OM_EMU_NVRAM=off give a blank camera and
 //                  leave the file; OM_EMU_NVRAM=FILE keeps it there; E146 keeps its own file, refuses E143's, and
@@ -234,7 +234,12 @@ export async function nvramHost() {
   const store = async (pl) => (await pl.token_('STORE')).record.info.sha;
   const lineOf = (pl) => pl.lines.find((l) => /^play: (settings|--replay)/.test(l)) ?? '(none)';
   const used = (st) => st.stand_ins.filter((x) => x === 'S-NVRAM' || x === 'S-SETSAVE').join();
-  const visit = async (pl) => {                     // the menu opened and closed: the native menu-close save
+  // a setting changed (SET, the lab test's SID), then the menu opened and closed: the native menu-close save. The
+  // visit alone changes no setting under control camapp 3, E143's default: the store's rules the menu entry re-runs
+  // (property 1446's dependants 51, 53, 1259, 1261) were already applied by the start's changeMode; camapp 1 skipped
+  // that call, so its visit moved them (docs/hle-gaps/4.3.md 4.3.33)
+  const visit = async (pl) => {
+    await pl.token_(`SET:${SID}=${VALUE}`);
     await pl.key('menu'); await pl.token_('WAIT:1000'); await pl.key('menu'); await pl.token_('WAIT:1500');
   };
   const sameInputs = (x, y) => JSON.stringify(x.map((e) => [e.input, e.frame, e.record?.info ?? null])) === JSON.stringify(y.map((e) => [e.input, e.frame, e.record?.info ?? null]));
@@ -251,7 +256,8 @@ export async function nvramHost() {
     d0 = await store(pl);
     await visit(pl);
     d1 = await store(pl);
-    ok(d0 !== d1 && (await pl.status()).nvram?.saves >= 3, `the menu visit changes the settings (STORE ${d0} -> ${d1}) and saves them`);
+    const saves = (await pl.status()).nvram?.saves;
+    ok(d0 !== d1 && saves >= 3, `the setting changed and the menu visit saves it (STORE ${d0} -> ${d1}, ${saves} saves)`);
   } finally { ok(await pl.close() === 0, 'the first session exits 0'); }
   const first = pl.out, firstLog = JSON.parse(fs.readFileSync(path.join(first, 'session.json'), 'utf8'));
   ok(fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).model === 'E143', 'the default file written, naming E143');

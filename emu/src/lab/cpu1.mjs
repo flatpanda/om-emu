@@ -1,7 +1,8 @@
-// CPU 1 natively (--cpu1 native, E143, off by default, with CPU 2 native; docs/hle-gaps/4.6.md 4.6.16): a further
-// core of the machine (src/core/cores.mjs, the cores option's more: [..., 1]) run from CPU 1's entry through its kernel
-// to its idle loop, then beside CPUs 0, 2 (and 3) for the session, as CPU 2's (src/lab/cpu2.mjs) and CPU 3's
-// (src/lab/cpu3.mjs), and the CPU 1 tasks of CPU1_STARTS started on it as CPU 0's boot stages start them.
+// CPU 1 natively (--cpu1 auto, E143's default where CPU 2 is native, or native; docs/hle-gaps/4.6.md 4.6.16,
+// 4.6.17): a further core of the machine (src/core/cores.mjs, the cores option's more: [..., 1]) run from CPU 1's
+// entry through its kernel to its idle loop, then beside CPUs 0, 2 (and 3) for the session, as CPU 2's
+// (src/lab/cpu2.mjs) and CPU 3's (src/lab/cpu3.mjs), and the CPU 1 tasks of CPU1_STARTS and of the AV init started on
+// it as CPU 0's boot stages start them.
 //   H-CPU1RELEASE  core 1 out of reset at its entry 0x50008b7c (the run-time address CPU 0's reset head writes to
 //                  0x98d00140), PSW 0, every register 0 (A-CPU2RESET's rule), after H-CPU2RELEASE has written the
 //                  release flag 0xa3258360 and the tick magic 0x97f00088; and the watchdog magic (0x97f006fc) =
@@ -18,12 +19,29 @@
 //   H-CPU1POLL     the idle command loop's head 0x5003883a, as H-CPU2POLL, on CPU 1's halt word 0x97f000fc
 //   H-CPU1SEG8     the overlay loader's one CPU 1 step, segment 8's (USTART_L2's CREQ(1, 0x50024eda, 8) at
 //                  0x5002480d; H-CPU2LOADER stands in for USTART_L2): CPU 1 has no loader task of its own (its 97
-//                  static tasks name none, D). The step's constructors, the six of segment 8's table at run-time
-//                  0x617d0310 (its hook 0x501e6124, D), are posted from CPU 0 to CPU 1 one by one with CREQ
-//                  0x50036120 and run natively there by CPUCALL_CPU1, as the step's hook runs them; the step's region
-//                  set-up of the block 0x99700000 (0x50039259, its read at 0x5003926e: X, the lab has no such device;
-//                  S-BOOTSTAGE leaves the same set-up out on CPU 0), its highest-section word 0xa32df1fc and its stage
-//                  bit (bit 7 of 0xa32df1f4, which S-BOOTSTAGE leaves clear) are not done
+//                  static tasks name none, D). The lab posts that step from CPU 0 with CREQ 0x50036120 after the
+//                  stages' bits 0..6 (USTART_L2 waits for stage 7 first, D), and CPUCALL_CPU1 runs it natively: the
+//                  highest-section word 0xa32df1fc = 8, the region set-up in the debug support block 0x99700000
+//                  (A-DBGSUP), segment 8's six constructors (its table at run-time 0x617d0310, through the step's hook
+//                  0x501e6124) and stage 8's bit (bit 7 of 0xa32df1f4) (docs/hle-gaps/4.6.md 4.6.17)
+//   A-DBGSUP       the debug support block 0x99700000 (two units, 0x99700000 and 0x99700400, their register
+//                  addresses in the table at 0x600943b8, the string "[DbgSup-function::sys_dbg_sup_setting]" after
+//                  it, D) as a plain register file while the segment step runs: a read gives what was last written
+//                  there, 0 before (the lab stub's allow window, src/dev/stub.mjs). Every read the step makes feeds
+//                  only a write back to the block (read, and / or, write: 0x50039259, 0x5003946c, 0x500390fc..,
+//                  D), so the lab sees no value of it; what the regions do (a check of accesses to the code from
+//                  segment 8's start to segment 10's end, I) is not modelled. The window is closed after the step
+//   A-CA53OFF      the power controller's page 0x98808000 as a plain register file while SYS_CA53_PWR_MNG's init
+//                  0x5003cc38 runs on CPU 0: its power-off of the A53's domain 0x50064057(2, 0) -> 0x5006425d sets bit
+//                  6 of 0x98808048 (read, or, write) and loops while bit 6 of 0x9880804c is set (0x5006426f..0x5006427b,
+//                  no timeout, D); the page reads 0 where unwritten, so the domain reads as off at once, as the lab has
+//                  no A53 (that the bit is the domain's on state is I, from the loop). The window is closed after the
+//                  init: a later power-on (bit set, wait for its status, 0x50064140 for domain 1) is an error
+//   H-CPU1AVM      USTART5's call of the AV middleware init 0x50527bcf (at 0x501ea3c2), made from the lab task on
+//                  CPU 0 after C3D_UPDATE's start and run natively: its four inits, IRQs 303..306 attached to CPU 1 at
+//                  level 5 (bank 1 +0x4bc..+0x4c8 = 0x20, the other banks 0), and its 25 starts (AVM_TASKS) on CPUs
+//                  0, 1 and 2 through OlyTaSt, each task then waiting; no device access but the interrupt controller
+//                  and the ISC lock (X)
 //   H-CPU1TASKS    the CPU 1 tasks of CPU1_STARTS started as CPU 0's boot stages start them (the module init the
 //                  stage calls before each start, natively on CPU 0, then OlyTaSt from the lab task: cpu_conn kind 9
 //                  to CPU 1's CPUCONN, whose proxy for CPU 0 starts it there); the stages' other steps between are
@@ -34,9 +52,10 @@ import { A } from '../fw/model.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
-import { Cpu2, CPU2_QUANTUM } from './cpu2.mjs';
+import { Cpu2, CPU2_QUANTUM, CPU2_TASKS } from './cpu2.mjs';
+import { STUB } from './display.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
-import { i32, i16 } from '../util/bytes.mjs';
+import { i32, i16, pack } from '../util/bytes.mjs';
 
 const CORE = 1;
 const D = (v) => runtime(A(v));
@@ -52,16 +71,42 @@ const K_CFLUSH = A(0x5004E68A);
 const OLY_TA_ST = A(0x5002C546);
 // CPU 0's CPUCONN proxy for a call from CPU 1 (cores spec 5.1: entries 0x5002cf2d/4d/6e/8f by source)
 const CPU0_PROXY1 = A(0x5002CF4D);
-// H-CPU1SEG8: segment 8's constructor table (run-time; its hook 0x501e6124 calls its 24 / 4 entries, D)
+// H-CPU1SEG8: the per-segment step (posted as its run-time address, a1 the segment), segment 8's constructor table
+// (run-time; its hook 0x501e6124 calls its 24 / 4 entries, D), the step's highest-section word and the stages' ready word
+const SEG_STEP = A(0x50024EDA), SEG = 8, SEG_HIGHEST = A(0xA32DF1FC), STAGE_WORD = A(0xA32DF1F4);
 const SEG8_CTORS = A(0x617D0310), SEG8_COUNT = 6, CREQ = A(0x50036120), CREQ_FRAME = [0xF0, 0x38];   // USTART_L2's call at 0x5002480d
+// A-DBGSUP: the debug support block (its register table 0x600943b8 names 0x99700000..0x9970060c, D)
+const DBGSUP = A(0x99700000), DBGSUP_SIZE = 0x800, STUB_ALLOW = 0x100, STUB_NALLOW = 32;
+// H-CPU1AVM: the AV middleware init (USTART5's call at 0x501ea3c2: call d32 with mask 0, frame 4, D), and its starts in
+// its order (0x50527c33..0x50527ecb, D): [id word, or the id itself where the site loads an immediate (mov 0x103f,d0
+// at 0x50527cf0), core, entry, name]; the ids' cores and entries read in a session (X: each dormant there before)
+export const AV_INIT = A(0x50527BCF), AV_INIT_SITE = A(0x501EA3C2);
+const AVM_BACD = (word, entry, name) => [A(word), 1, A(entry), name];
+export const AVM_TASKS = [
+  [A(0x60042CF4), 0, A(0x50527EE1), 'AVM0'], [A(0x600435D0), 2, A(0x50527EE1), 'AVM2'], [A(0x600433AE), 1, A(0x50528D5B), 'AVM_CPUSW'],
+  [A(0x60043472), 1, A(0x5052FDB1), 'AVM_MEDIAPATH_1'], [A(0x60043474), 1, A(0x5052FDB1), 'AVM_MEDIAPATH_2'], [A(0x600433B0), 1, A(0x5052A3B8), 'AVM_FILE'],
+  [A(0x60042CF6), 0, A(0x5052AAAC), 'AVM_FILE_CPUSW'], [0x103F, 1, A(0x5166B267), 'AVM_SCA'],
+  AVM_BACD(0x6004343E, 0x5167F106, 'AVPI_VDE_BACD_TASK0'), AVM_BACD(0x60043440, 0x5167F13B, 'AVPI_VDE_BACD_TASK1'),
+  AVM_BACD(0x60043442, 0x5167F171, 'AVPI_VDE_BACD_TASK2'), AVM_BACD(0x60043444, 0x5167F1A9, 'AVPI_VDE_BACD_TASK3'),
+  AVM_BACD(0x60043446, 0x5167F1E1, 'AVPI_VDE_A_BACD_TASK0'), AVM_BACD(0x60043448, 0x5167F216, 'AVPI_VDE_A_BACD_TASK1'),
+  AVM_BACD(0x6004344A, 0x5167F24E, 'AVPI_VDE_A_BACD_TASK2'), AVM_BACD(0x6004344C, 0x5167F284, 'AVPI_VDE_A_BACD_TASK3'),
+  AVM_BACD(0x6004344E, 0x5168B0C0, 'AVPI_VEN_BACD_TASK0'), AVM_BACD(0x60043450, 0x5168B0F5, 'AVPI_VEN_BACD_TASK1'),
+  AVM_BACD(0x60043452, 0x5168B12B, 'AVPI_VEN_BACD_TASK2'), AVM_BACD(0x60043454, 0x5168B163, 'AVPI_VEN_BACD_TASK3'),
+  AVM_BACD(0x60043456, 0x5168B19B, 'AVPI_VEN_A_BACD_TASK0'), AVM_BACD(0x60043458, 0x5168B1D0, 'AVPI_VEN_A_BACD_TASK1'),
+  AVM_BACD(0x6004345A, 0x5168B208, 'AVPI_VEN_A_BACD_TASK2'), AVM_BACD(0x6004345C, 0x5168B23E, 'AVPI_VEN_A_BACD_TASK3'),
+  [A(0x60043470), 1, A(0x5175B108), 'AVM_MP4']];
+// the IRQs the init attaches to CPU 1 (0x50053fcd(irq, 5, handler, 1) at 0x50527bf0..0x50527c2c, D)
+export const AVM_IRQS = [303, 304, 305, 306];
 // H-CPU1TASKS: the CPU 1 tasks CPU 0's boot stages start (cores spec 3.7; the OlyTaSt sites of the id words, D), in the
 // boot's order, [task id word, its start site, entry, name, the site of the module init the stage calls before it, or
 // null]: SYS_WDT_CPU1 (stage 0, 0x50023fef), the DSP request service's three tasks (USTART2 0x501e917a..0x501e91b0;
 // the driver 0x504266fa drives the engine at 0x9d000000 + ch << 23 on a request, docs/hle-gaps/4.6.md 4.6.14), the
 // AF second stage's four (USTART3 0x501e9570..0x501e962d, after its AF module init 0x508bede6 at 0x501e9533, which
 // sets the AF work buffers' bases 0xa33cf904.. (0x50953235) that FCS_IP_2NDCPU_SUB clears at its start), FACE_BEAUTY
-// (USTART3's SDET stage, its init 0x50512a3c at 0x501e96c2) and the GPU's C3D_EXE and C3D_UPDATE (USTART5
-// 0x501ea1d9, 0x501ea1f4)
+// (USTART3's SDET stage, its init 0x50512a3c at 0x501e96c2), the GPU's C3D_EXE and C3D_UPDATE (USTART5
+// 0x501ea1d9, 0x501ea1f4) and the A53's power manager SYS_CA53_PWR_MNG (USTART_L 0x500243b6 after its stage 8 wait
+// 0x5002435c, its init 0x5003cc38 at 0x500243af with A-CA53OFF's window; its place among USTART5's starts, which also
+// follow stage 8, is I); a row's sixth element is the stub window [base, size, tag] open while its init runs
 export const CPU1_STARTS = [
   [A(0x60043400), A(0x50023FEF), A(0x5003CDBC), 'SYS_WDT_CPU1', null],
   [A(0x60043476), A(0x501E917A), A(0x504266FA), 'DSP0', null],
@@ -73,15 +118,19 @@ export const CPU1_STARTS = [
   [A(0x60043402), A(0x501E962D), A(0x50963B4E), 'FCS_IP_RANGING_SUB', null],
   [A(0x600433D2), A(0x501E96C9), A(0x50512A46), 'FACE_BEAUTY', A(0x501E96C2)],
   [A(0x600433C2), A(0x501EA1D9), A(0x5101AA1C), 'C3D_EXE', null],
-  [A(0x600433C6), A(0x501EA1F4), A(0x5101DC13), 'C3D_UPDATE', null]];
+  [A(0x600433C6), A(0x501EA1F4), A(0x5101DC13), 'C3D_UPDATE', null],
+  [A(0x600433F6), A(0x500243B6), A(0x5003C8F4), 'SYS_CA53_PWR_MNG', A(0x500243AF), [A(0x98808000), 0x1000, 'A-CA53OFF']]];
 // the task entries core 1 may start: its init task's starts (D 0x50008c36..0x50008cf5: act_tsk of the id words
 // 0x60043404 / 06 and 0x600433d0), CPUCONN's proxy for a call from CPU 0, the tasks of CPU1_STARTS and the task
 // C3D_EXE creates at its start (acre_tsk on CPU 1, entry 0x51787abd in segment 8, X)
 export const CPU1_TASKS = new Map([[A(0x50008C36), 'BOOT_CPU1'], [A(0x5002CED4), 'CPUCONN1'], [A(0x500363EE), 'CPUCALL1'],
   [A(0x5002E2C1), 'CONTEST_CPU1'], [A(0x5002CF2D), 'CPUCONN proxy (CPU 0)'], [A(0x5003CDBC), 'SYS_WDT_CPU1'], [A(0x504266FA), 'DSP0..2'],
   [A(0x508F7603), 'FCS_IMG_2NDCPU_MAIN'], [A(0x50966BD2), 'FCS_IP_2'], [A(0x50966AC4), 'FCS_IP_2NDCPU_SUB'], [A(0x50963B4E), 'FCS_IP_RANGING_SUB'],
-  [A(0x50512A46), 'FACE_BEAUTY'], [A(0x5101AA1C), 'C3D_EXE'], [A(0x51787ABD), 'C3D_EXE\'s task'], [A(0x5101DC13), 'C3D_UPDATE']]);
-export const CPU1_STAND_INS = ['H-CPU1RELEASE', 'H-CPU1CACHE', 'H-CPU1UART', 'K-BOOTSYNC1', 'K-STARTBITS', 'K-CFLUSH1', 'H-CPU1POLL', 'H-CPU1SEG8', 'H-CPU1TASKS',
+  [A(0x50512A46), 'FACE_BEAUTY'], [A(0x5101AA1C), 'C3D_EXE'], [A(0x51787ABD), 'C3D_EXE\'s task'], [A(0x5101DC13), 'C3D_UPDATE'],
+  [A(0x5003C8F4), 'SYS_CA53_PWR_MNG']]);
+// H-CPU1AVM: the AV init's CPU 1 tasks (AVM_MEDIAPATH_1 and _2 share an entry)
+for (const [, core, entry, name] of AVM_TASKS) if (core === CORE) CPU1_TASKS.set(entry, CPU1_TASKS.has(entry) ? `${CPU1_TASKS.get(entry)}, ${name}` : name);
+export const CPU1_STAND_INS = ['H-CPU1RELEASE', 'H-CPU1CACHE', 'H-CPU1UART', 'K-BOOTSYNC1', 'K-STARTBITS', 'K-CFLUSH1', 'H-CPU1POLL', 'H-CPU1SEG8', 'A-DBGSUP', 'H-CPU1TASKS', 'A-CA53OFF', 'H-CPU1AVM',
   'A-CPU2RESET', 'A-COREPAGE', 'A-COREID', 'A-INTERLEAVE', 'A-KICK', 'H-CPU2GATE'];
 const BOOT_TURNS = 200, IDLE_TURNS = 2000, DEVICE_LOG = 64, TASK_DEVICES = 8;
 
@@ -99,6 +148,9 @@ export class Cpu1 {
     this.flushes = [];               // K-CFLUSH1: the callers
     this.tasks_started = [];         // H-CPU1TASKS: [id, name]
     this.seg8 = [];                  // H-CPU1SEG8: the constructors run on core 1
+    this.dbgsup = null;              // A-DBGSUP: the block's accesses during the step {reads, writes} by core
+    this.ca53off = null;             // A-CA53OFF: the power controller's accesses during SYS_CA53_PWR_MNG's init
+    this.av_tasks = [];              // H-CPU1AVM: [id, core, name] waiting after the init
     this.table = null;
     this.polled = 0;
     this.boot_result = null;
@@ -151,6 +203,11 @@ export class Cpu1 {
       if (self.flushes.length < 64) self.flushes.push([from, self.current_task(api)]);
       return self.finish(api);
     }]);
+    // H-CPU1SEG8: segment 8's constructors, recorded as the step's hook enters each (run-time addresses, D)
+    for (let i = 0; i < SEG8_COUNT; i++) {
+      const fn = this.lab.sim.u32(SEG8_CTORS + 4 * i) >>> 0;
+      t.set(fn, ['seg8_ctor', () => { self.seg8.push(h8(disasm(fn))); return 'step'; }]);
+    }
     t.set(D(0x50011825), ['task_start', (api) => {
       const entry = disasm(api.R[6] >>> 0), name = CPU1_TASKS.get(entry);
       self.started.push([h8(entry), name ?? null]);
@@ -213,25 +270,80 @@ export class Cpu1 {
     m.setMmioTrace(run);
     this.segment8();
     this.start_tasks();
+    this.av_init();
   }
-  // H-CPU1SEG8: segment 8's constructors, each posted from CPU 0 with CREQ(1, fn, 8) as USTART_L2 posts the step, run
-  // by CPUCALL_CPU1 in its task context
+  // H-CPU1SEG8: the segment step posted from CPU 0 with CREQ(1, step, 8) as USTART_L2 posts it, run by CPUCALL_CPU1
+  // in its task context, with A-DBGSUP's window open while it runs
   segment8() {
-    const lab = this.lab;
-    for (let i = 0; i < SEG8_COUNT; i++) {
-      const fn = lab.sim.u32(SEG8_CTORS + 4 * i);
-      const r = lab.call(CREQ, { d0: CORE, a0: fn, a1: 8 }, null, CREQ_FRAME, 200000);
-      if ((r.d0 | 0) !== 0) throw new FirmwareError(`H-CPU1SEG8: CREQ(1, ${h8(disasm(fn))}, 8) = ${r.d0 | 0}`);
-      this.s.settle(`H-CPU1SEG8 ${h8(disasm(fn))}`);
-      const p = this.problem();
-      if (p) throw new FirmwareError(`H-CPU1SEG8: segment 8's constructor ${h8(disasm(fn))}: ${p}`);
-      this.seg8.push(h8(disasm(fn)));
+    const lab = this.lab, sim = lab.sim, m = this.m;
+    const ready = sim.u32(STAGE_WORD), want = (1 << (SEG - 1)) - 1;
+    if ((ready & want) !== want || (ready & (1 << (SEG - 1))) || sim.u32(SEG_HIGHEST) >= SEG) {
+      throw new FirmwareError(`H-CPU1SEG8: the stage word ${h8(STAGE_WORD)} = ${h8(ready)}, the highest segment ${sim.u32(SEG_HIGHEST)}: not stages 1..7 alone`);
     }
-    this.note('stand-in', `H-CPU1SEG8: segment 8's ${SEG8_COUNT} constructors on CPU 1 (${this.seg8.join(', ')})`);
+    const acc = this.dbgsup = this.with_window('A-DBGSUP', DBGSUP, DBGSUP_SIZE, () => {
+      const r = lab.call(CREQ, { d0: CORE, a0: runtime(SEG_STEP), a1: SEG }, null, CREQ_FRAME, 200000);
+      if ((r.d0 | 0) !== 0) throw new FirmwareError(`H-CPU1SEG8: CREQ(1, ${h8(SEG_STEP)}, ${SEG}) = ${r.d0 | 0}`);
+      this.s.settle('H-CPU1SEG8');
+    });
+    const p = this.problem();
+    if (p) throw new FirmwareError(`H-CPU1SEG8: the segment step: ${p}`);
+    const ctors = [...Array(SEG8_COUNT).keys()].map((i) => h8(disasm(sim.u32(SEG8_CTORS + 4 * i))));
+    if (acc.reads[0] || acc.writes[0]) throw new FirmwareError(`A-DBGSUP: CPU 0 accessed the block during the step (${acc.reads[0]} reads, ${acc.writes[0]} writes)`);
+    if (JSON.stringify(this.seg8) !== JSON.stringify(ctors) || sim.u32(SEG_HIGHEST) !== SEG || !(sim.u32(STAGE_WORD) & (1 << (SEG - 1)))) {
+      throw new FirmwareError(`H-CPU1SEG8: after the step the constructors run ${this.seg8}, the highest segment ${sim.u32(SEG_HIGHEST)}, the stage word ${h8(sim.u32(STAGE_WORD))}`);
+    }
+    this.note('stand-in', `H-CPU1SEG8: segment 8's step on CPU 1: its ${SEG8_COUNT} constructors (${this.seg8.join(', ')}), the stage word ${h8(ready)} -> ${h8(sim.u32(STAGE_WORD))}`);
+    this.note('stand-in', `A-DBGSUP: ${acc.reads[CORE]} reads and ${acc.writes[CORE]} writes of the block ${h8(DBGSUP)} by core 1`);
+  }
+  // the lab stub's allow window [base, base + size) open while fn runs (A-DBGSUP, A-CA53OFF) and closed after: an access
+  // there reads what was last written (0 before) and keeps a write (src/dev/stub.mjs); {reads, writes} by core
+  with_window(tag, base, size, fn) {
+    const sim = this.lab.sim, m = this.m, cores = this.cores;
+    let slot = -1;
+    for (let i = 0; i < STUB_NALLOW && slot < 0; i++) if (!(sim.u32(STUB + STUB_ALLOW + 12 * i + 8) & 1)) slot = i;
+    if (slot < 0) throw new FirmwareError(`${tag}: the lab stub's allow table is full`);
+    const at = STUB + STUB_ALLOW + 12 * slot, prev = this.s.cpu2.run_trace, acc = { reads: [0, 0, 0, 0], writes: [0, 0, 0, 0] };
+    sim.write(at, pack('<III', base, size, 1));
+    m.setMmioTrace((dir, a, v, w, name, cpu, err) => {
+      if (prev) prev(dir, a, v, w, name, cpu, err);
+      if ((a >>> 0) >= base && (a >>> 0) < base + size && cpu === 0) (dir ? acc.writes : acc.reads)[cores.cur] += 1;
+    });
+    try { fn(); } finally {
+      sim.write(at, pack('<III', 0, 0, 0));
+      m.setMmioTrace(prev);
+    }
+    return acc;
+  }
+  // H-CPU1AVM: the AV middleware init on CPU 0 as USTART5 calls it, its starts allowed on their cores
+  av_init() {
+    const lab = this.lab, sim = lab.sim, ks = new Map();
+    const kernel = (core) => { if (!ks.has(core)) ks.set(core, new NativeKernel(lab, core)); return ks.get(core); };
+    const ids = AVM_TASKS.map(([word, core, entry, name]) => {
+      const id = word > 0xFFFF ? (() => { const b = sim.read(word, 2); return b[0] | b[1] << 8; })() : word, k = kernel(core);
+      if (((id >> 12) & 3) !== core || k.entry(id) !== entry || k.state(id) !== 0x10) {
+        throw new FirmwareError(`H-CPU1AVM: ${name}'s task 0x${id.toString(16)} on CPU ${core}: entry ${h8(k.entry(id) ?? 0)}, state 0x${k.state(id).toString(16)}: not ${h8(entry)}, dormant`);
+      }
+      return id;
+    });
+    const c = sim.read(runtime(AV_INIT_SITE), 7);
+    if (c[0] !== 0xDD || disasm((runtime(AV_INIT_SITE) + i32(c, 1)) >>> 0) !== AV_INIT) throw new FirmwareError(`H-CPU1AVM: ${h8(AV_INIT_SITE)} is not the call of ${h8(AV_INIT)}`);
+    const cpu2 = AVM_TASKS.filter(([, core]) => core === 2).map(([, , entry, name]) => [entry, name]).filter(([e]) => !CPU2_TASKS.has(e));
+    for (const [, core, entry] of AVM_TASKS) if (core === 0) lab.lt.allow.add(entry);
+    for (const [e, n] of cpu2) CPU2_TASKS.set(e, n);
+    try {
+      lab.call(AV_INIT, null, null, [c[5], c[6]], 2000000);
+      this.s.settle('H-CPU1AVM');
+    } finally { for (const [e] of cpu2) CPU2_TASKS.delete(e); }
+    const p = this.problem() ?? this.s.cpu2.problem?.();
+    if (p) throw new FirmwareError(`H-CPU1AVM: ${p}`);
+    const bad = AVM_TASKS.map(([, core, , name], i) => [name, kernel(core).state(ids[i])]).filter(([, st]) => (st & 0xF) !== 4);
+    if (bad.length) throw new FirmwareError(`H-CPU1AVM: after the init not waiting: ${JSON.stringify(bad)}`);
+    this.av_tasks = AVM_TASKS.map(([, core, , name], i) => [`0x${ids[i].toString(16)}`, core, name]);
+    this.note('init', `H-CPU1AVM: the AV init ${h8(AV_INIT)} on CPU 0, ${ids.length} tasks waiting (CPU 0 ${AVM_TASKS.filter(([, k]) => k === 0).length}, CPU 1 ${AVM_TASKS.filter(([, k]) => k === 1).length}, CPU 2 ${AVM_TASKS.filter(([, k]) => k === 2).length})`);
   }
   // H-CPU1TASKS: each task of CPU1_STARTS started as its CPU 0 boot stage starts it (cpu2.mjs start_task's rule)
   start_tasks() { for (const row of CPU1_STARTS) this.start_task(row); }
-  start_task([word, site, entry, name, initSite = null]) {
+  start_task([word, site, entry, name, initSite = null, window = null]) {
     const lab = this.lab, k1 = new NativeKernel(lab, CORE);
     const b = lab.sim.read(word, 2), id = b[0] | b[1] << 8, s = lab.sim.read(runtime(site), 6);
     // the site: movhu (word),d0 (fc ac abs32), then exth d0 and the call of OlyTaSt (D)
@@ -245,7 +357,14 @@ export class Cpu1 {
       const c = lab.sim.read(runtime(initSite), 7);
       if (c[0] !== 0xDD) throw new FirmwareError(`H-CPU1TASKS: ${name}'s init site ${h8(initSite)} is not a call d32`);
       const init = disasm((runtime(initSite) + (c[1] | c[2] << 8 | c[3] << 16 | c[4] << 24)) >>> 0);
-      lab.call(init, null, null, [c[5], c[6]], 200000);
+      const run = () => lab.call(init, null, null, [c[5], c[6]], 200000);
+      if (window === null) run();
+      else {
+        const [base, size, tag] = window, acc = this.with_window(tag, base, size, run);
+        if (acc.reads.some((n, k) => k !== 0 && n) || acc.writes.some((n, k) => k !== 0 && n)) throw new FirmwareError(`${tag}: another core than CPU 0 accessed ${h8(base)} during ${name}'s init`);
+        if (tag === 'A-CA53OFF') this.ca53off = acc;
+        this.note('stand-in', `${tag}: ${acc.reads[0]} reads and ${acc.writes[0]} writes of ${h8(base)}..${h8(base + size - 1)} by CPU 0 in ${name}'s init`);
+      }
       this.note('init', `H-CPU1TASKS: ${name}'s init ${h8(init)} (the call at ${h8(initSite)}) on CPU 0`);
     }
     const r = lab.call(OLY_TA_ST, { d0: id }, null, null, 200000);
@@ -277,6 +396,6 @@ export class Cpu1 {
   status() {
     const st = this.cores.state(CORE), e = this.lab.sim.m.devices.intc.secOf(CORE);
     return { ...st, pc: h8(disasm(st.pc)), boot: this.boot_result, started: this.started, posts: this.posts.length, idle_runs: this.idle_runs,
-      presented: e.log.presented, accepted: e.log.accepted, polled: this.polled, seg8: this.seg8.length, tasks: this.tasks_started, flushes: this.flushes.length };
+      presented: e.log.presented, accepted: e.log.accepted, polled: this.polled, seg8: this.seg8.length, tasks: this.tasks_started, av_tasks: this.av_tasks.length, flushes: this.flushes.length };
   }
 }

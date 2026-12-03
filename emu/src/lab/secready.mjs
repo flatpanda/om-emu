@@ -27,8 +27,9 @@
 //                    changed pieces (a changed range cut at the sections' bounds) so run and each piece's first pc
 //                    (up to 8); kind 'before-bootstage', 'never-readied' (a bit S-BOOTSTAGE does not set) or
 //                    'cleared'. The lab's stage word is S-BOOTSTAGE's (src/lab/menu.mjs): clear
-//                    until the settings store's start, then sections 1 to 7; bits 7 to 9 stay clear, as the lab runs
-//                    no CPU 1 (4.6.4). So a record before S-BOOTSTAGE is code the lab runs ahead of its stage steps
+//                    until the settings store's start, then sections 1 to 7; bits 7 to 9 stay clear (4.6.4), but
+//                    where CPU 1 is native (E143's default) its segment 8 step sets bit 7 at the bring-up (4.6.17),
+//                    so a record in section 8 is one made before it. So a record before S-BOOTSTAGE is code the lab runs ahead of its stage steps
 //                    (its start's order is not the camera's), and a record in sections 8 to 10 after it is code in a
 //                    section whose step the lab never stands in for; neither is a camera failure by itself
 // Nothing is refused: the findings are the audit's. Without the flag no guard is installed (zero cost).

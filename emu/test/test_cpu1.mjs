@@ -1,16 +1,21 @@
-// CPU 1 natively (--cpu1 native, src/lab/cpu1.mjs, src/core/cores.mjs; docs/hle-gaps/4.6.md 4.6.16), E143:
+// CPU 1 natively (--cpu1 auto, the default on E143 since 2026-12-02, or native; src/lab/cpu1.mjs, src/core/cores.mjs;
+// docs/hle-gaps/4.6.md 4.6.16, 4.6.17), E143:
 //   cores1Units  (no firmware) a machine with the cores option's more: [3, 1]: each core reads its own core number at
 //                0x8050; core 0's quantum gives cores 2, 3 and 1 a turn each; a doorbell on bank 1 raises core 1's
 //                request and none of the others'; with more: [1] alone the machine has cores 0, 2 and 1
-//   cpu1Session  a default session has no core 1 (cores 2 and 3, CPU 3 being native by default); with --cpu1 native core 1 runs CPU 1 from its entry 0x50008b7c through
+//   cpu1Session  a --cpu1 stand-in session has no core 1 (cores 2 and 3); in a default session (--cpu1 auto, native on
+//                E143 with CPU 2 native since 2026-12-02, docs/hle-gaps/4.6.md 4.6.17) core 1 runs CPU 1 from its entry 0x50008b7c through
 //                its kernel (K-BOOTSYNC1, K-STARTBITS) to its idle loop's halt 0x50038b09, the record of its boot as
-//                read, its 97 static tasks created; segment 8's six constructors run on it through CREQ from CPU 0
-//                (H-CPU1SEG8: the doorbell bank 1 +0x808 bit 8, CPUCALL_CPU1 in task context); the tasks of
-//                CPU1_STARTS start through OlyTaSt from CPU 0 (cpu_conn kind 9: bank 1 +0x808 bit 1, CPU 1's CPUCONN
-//                proxy for CPU 0, the result on bank 0 +0x808 = 2) and each waits; the shooting screen with the live
-//                scene, S1 down and S1 up give the default session's frames; core 1 takes its interrupts and halts
-//                between them; with --cpu3 native as well cores 2, 3 and 1 boot and the frames are the same;
-//                --cpu1 native without native CPU 2 is refused
+//                read, its 97 static tasks created; segment 8's step runs on it through CREQ from CPU 0 (H-CPU1SEG8:
+//                the doorbell bank 1 +0x808 bit 8, CPUCALL_CPU1 in task context; its six constructors, A-DBGSUP's
+//                window closed after it, stage 8's bit set); the tasks of CPU1_STARTS start through OlyTaSt from
+//                CPU 0 (cpu_conn kind 9: bank 1 +0x808 bit 1, CPU 1's CPUCONN proxy for CPU 0, the result on bank 0
+//                +0x808 = 2) and each waits (SYS_CA53_PWR_MNG after its init on CPU 0 with A-CA53OFF's window, closed
+//                after it); the AV middleware init runs on
+//                CPU 0 and its 25 tasks wait on cores 0, 1 and 2, IRQs 303-306 at level 5 on bank 1 (H-CPU1AVM); the shooting screen with the live
+//                scene, S1 down and S1 up give the --cpu1 stand-in session's frames; core 1 takes its interrupts and halts
+//                between them (cores 2, 3 and 1); --cpu1 native with --cpu3 stand-in gives cores 2 and 1 and the same
+//                frames; with --cpu2 stand-in auto gives no core 1; --cpu1 native without native CPU 2 is refused
 //   node emu/test/test_cpu1.mjs [--units]
 import { fileURLToPath } from 'node:url';
 
@@ -50,11 +55,12 @@ export async function cores1Units() {
   return { checks, bad };
 }
 
-// the boot's record on core 1 (cpu1.mjs note), in order, through H-CPU1SEG8
+// the boot's record on core 1 (cpu1.mjs note), in order, through H-CPU1SEG8 and A-DBGSUP
 const BOOT_LOG = ['stand-in H-CPU1RELEASE: (0x97f006fc) = 0x77777777', 'skip H-CPU1CACHE: (0x98100408) = 16', 'skip H-CPU1UART: "1"', 'skip K-BOOTSYNC1: 0x50015a61',
   'stand-in K-STARTBITS: (u16)0x97f00000 0x0 -> 0xd', 'start BOOT_CPU1', 'skip H-CPU1UART: "!"', 'start CPUCONN1', 'start CPUCALL1', 'start CONTEST_CPU1',
   'boot idle at 0x50038b09 after 61807 instructions',
-  'stand-in H-CPU1SEG8: segment 8\'s 6 constructors on CPU 1 (0x516798e9, 0x5167cae9, 0x5167d517, 0x516c11fb, 0x517114ce, 0x51760ef1)'];
+  'stand-in H-CPU1SEG8: segment 8\'s step on CPU 1: its 6 constructors (0x516798e9, 0x5167cae9, 0x5167d517, 0x516c11fb, 0x517114ce, 0x51760ef1), the stage word 0x0000007f -> 0x000000ff',
+  'stand-in A-DBGSUP: 48 reads and 56 writes of the block 0x99700000 by core 1'];
 export async function cpu1Session() {
   const bad = [];
   let checks = 0;
@@ -62,7 +68,7 @@ export async function cpu1Session() {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const { CPU1_STAND_INS, CPU1_STARTS, KCB1 } = await import('../src/lab/cpu1.mjs');
+  const { CPU1_STAND_INS, CPU1_STARTS, KCB1, AVM_TASKS, AVM_IRQS } = await import('../src/lab/cpu1.mjs');
   const { NativeKernel } = await import('../src/lab/kernel.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
@@ -86,25 +92,25 @@ export async function cpu1Session() {
   };
   let ref = null;
   {
-    const pl = new Player(args, env);
+    const pl = new Player({ ...args, cpu1: 'stand-in' }, env);
     try {
       pl.open_session();
       const s = pl.session, used = pl.stand_ins_in_use();
-      ok(s.lab.sim.m.cores.others.join() === '2,3' && s.cpu1 === null && !('cpu1' in pl.opts()) && !used.includes('H-CPU1TASKS'),
-        `default: no core 1 (${s.lab.sim.m.cores.others}), no CPU 1 stand-ins`);
+      ok(s.lab.sim.m.cores.others.join() === '2,3' && s.cpu1 === null && pl.opts().cpu1 === 'stand-in' && !used.includes('H-CPU1TASKS'),
+        `stand-in: no core 1 (${s.lab.sim.m.cores.others}), no CPU 1 stand-ins`);
       ref = shoot(pl);
-      ok(new Set(ref).size === 3, `default: S1 down and up change the frame (${ref})`);
-    } catch (e) { bad.push(`default: ${e.message.slice(0, 600)}`); }
+      ok(new Set(ref).size === 3, `stand-in: S1 down and up change the frame (${ref})`);
+    } catch (e) { bad.push(`stand-in: ${e.message.slice(0, 600)}`); }
     pl.close_session();
   }
   {
-    const pl = new Player({ ...args, cpu1: 'native' }, env);
+    const pl = new Player(args, env);
     try {
       pl.open_session();
       const s = pl.session, c1 = s.cpu1, lab = s.lab, st = c1.status(), used = pl.stand_ins_in_use(), intc = lab.nk.intc;
       const boot = s.steps.flatMap((x) => x.cpu1 ?? []).map(([k, d]) => `${k} ${d}`);
-      ok(pl.opts().cpu1 === 'native' && CPU1_STAND_INS.every((x) => used.includes(x)), `native: the option and the stand-ins (${used.filter((x) => /CPU1|BOOTSYNC1|CFLUSH1/.test(x))})`);
-      ok(st.boot.kind === 'halt' && st.boot.pc === '0x50038b09' && !st.parked && st.interleave && lab.sim.m.cores.others.join() === '2,3,1',
+      ok(!('cpu1' in pl.opts()) && CPU1_STAND_INS.every((x) => used.includes(x)), `native by default: the option and the stand-ins (${used.filter((x) => /CPU1|BOOTSYNC1|CFLUSH1|DBGSUP|CA53OFF/.test(x))})`);
+      ok(st.boot.kind === 'halt' && st.boot.pc === '0x50038b09' && !st.parked && st.interleave && lab.sim.m.cores.others.join() === '2,3,1' && s.cpu3 !== null,
         `native: core 1 boots to the idle loop's halt 0x50038b09 (${JSON.stringify(st.boot)}, parked ${st.parked})`);
       ok(JSON.stringify(boot.slice(0, BOOT_LOG.length)) === JSON.stringify(BOOT_LOG), `native: the boot's record ${JSON.stringify(boot.slice(0, BOOT_LOG.length + 1))}`);
       const k1 = new NativeKernel(lab, 1), tasks = k1.tasks();
@@ -117,21 +123,46 @@ export async function cpu1Session() {
       const proxy = [...c1.run_devices].flatMap(([, e]) => e.first).filter(([d, a, v]) => d === 'W' && a === '0x99200808' && v === '0x00000002');
       ok(c1.seg8.length === 6 && bank1.has(8) && bank1.has(1) && proxy.length > 0,
         `native: the doorbells, bank 1 sets ${[...bank1]}, CPU 1's replies to bank 0 ${proxy.length}, segment 8's constructors ${c1.seg8.length}`);
+      // H-CPU1AVM: the AV init's 25 tasks waiting on CPUs 0, 1 and 2, its IRQs attached to CPU 1 alone; A-DBGSUP's window
+      // closed again and the step's words written (the highest segment 8, stage 8's bit)
+      const avLog = boot.find((x) => x.startsWith('init H-CPU1AVM')), lv = lab.sim.m.devices.intc.level, sim = lab.sim;
+      const avState = c1.av_tasks.map(([id, core]) => new NativeKernel(lab, core).state(Number(id)) & 0xF);
+      const open = (base) => [...Array(32).keys()].some((i) => sim.u32(0x89900100 + 12 * i) === base && (sim.u32(0x89900108 + 12 * i) & 1));
+      const window = open(0x99700000) || open(0x98808000), off = c1.ca53off;
+      ok(avLog === 'init H-CPU1AVM: the AV init 0x50527bcf on CPU 0, 25 tasks waiting (CPU 0 2, CPU 1 22, CPU 2 1)' && c1.av_tasks.length === AVM_TASKS.length && avState.every((x) => x === 4)
+        && AVM_IRQS.every((irq) => lv[1][irq] === 0x20 && lv[0][irq] === 0 && lv[2][irq] === 0 && lv[3][irq] === 0),
+        `native: H-CPU1AVM (${avLog}; states ${avState}; IRQ levels ${AVM_IRQS.map((irq) => [0, 1, 2, 3].map((b) => lv[b][irq]))})`);
+      ok(!window && sim.u32(0xA32DF1FC) === 8 && (sim.u32(0xA32DF1F4) & 0xff) === 0xff && c1.dbgsup.reads.join() === '0,48,0,0' && c1.dbgsup.writes.join() === '0,56,0,0',
+        `native: A-DBGSUP's window closed (${window}), core 1's accesses ${JSON.stringify(c1.dbgsup)}, the highest segment ${sim.u32(0xA32DF1FC)}, the stage word 0x${sim.u32(0xA32DF1F4).toString(16)}`);
+      // A-CA53OFF: SYS_CA53_PWR_MNG's init on CPU 0 read 0x98808048 and the status 0x9880804c and wrote 0x98808048 once
+      ok(off !== null && off.reads.join() === '2,0,0,0' && off.writes.join() === '1,0,0,0' && boot.includes('stand-in A-CA53OFF: 2 reads and 1 writes of 0x98808000..0x98808fff by CPU 0 in SYS_CA53_PWR_MNG\'s init'),
+        `native: A-CA53OFF (${JSON.stringify(off)})`);
       const got2 = shoot(pl), after = c1.status();
-      ok(ref !== null && JSON.stringify(got2) === JSON.stringify(ref), `native: the frames as the default session's (${got2} vs ${ref})`);
-      ok(after.presented === after.accepted && after.wakes > 0 && !after.parked && ids.every((id) => (k1.state(id) & 0xF) === 4),
+      ok(ref !== null && JSON.stringify(got2) === JSON.stringify(ref), `native: the frames as the --cpu1 stand-in session's (${got2} vs ${ref})`);
+      ok(after.presented === after.accepted && after.wakes > 0 && !after.parked && ids.every((id) => (k1.state(id) & 0xF) === 4)
+        && c1.av_tasks.every(([id, core]) => (new NativeKernel(lab, core).state(Number(id)) & 0xF) === 4),
         `native: core 1 takes its interrupts and halts between them, its tasks still wait (${JSON.stringify({ presented: after.presented, accepted: after.accepted, wakes: after.wakes, pc: after.pc })})`);
     } catch (e) { bad.push(`native: ${e.message.slice(0, 800)}`); }
     pl.close_session();
   }
   {
-    const pl = new Player({ ...args, cpu1: 'native', cpu3: 'native' }, env);
+    const pl = new Player({ ...args, cpu1: 'native', cpu3: 'stand-in' }, env);
     try {
       pl.open_session();
       const s = pl.session, got = shoot(pl);
-      ok(s.lab.sim.m.cores.others.join() === '2,3,1' && s.cpu3 !== null && !s.cpu1.status().parked && !s.cpu3.status().parked && JSON.stringify(got) === JSON.stringify(ref),
-        `with --cpu3 native: cores ${s.lab.sim.m.cores.others}, the frames ${got} (${ref})`);
-    } catch (e) { bad.push(`with --cpu3 native: ${e.message.slice(0, 600)}`); }
+      ok(s.lab.sim.m.cores.others.join() === '2,1' && s.cpu3 === null && pl.opts().cpu1 === 'native' && !s.cpu1.status().parked && JSON.stringify(got) === JSON.stringify(ref),
+        `--cpu1 native with --cpu3 stand-in: cores ${s.lab.sim.m.cores.others}, the frames ${got} (${ref})`);
+    } catch (e) { bad.push(`with --cpu3 stand-in: ${e.message.slice(0, 600)}`); }
+    pl.close_session();
+  }
+  {
+    // auto follows CPU 2: with --cpu2 stand-in no core 1 and no error
+    const pl = new Player({ ...args, cpu2: 'stand-in' }, env);
+    try {
+      pl.open_session();
+      const s = pl.session;
+      ok(s.cpu1 === null && !(s.lab.sim.m.cores?.others ?? []).includes(1), `--cpu2 stand-in: no core 1 (${s.lab.sim.m.cores?.others ?? 'no cores'})`);
+    } catch (e) { bad.push(`--cpu2 stand-in: ${e.message.slice(0, 600)}`); }
     pl.close_session();
   }
   {

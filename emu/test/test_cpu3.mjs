@@ -6,7 +6,7 @@
 //                snapshot and restore keep core 3's state, and after the restore a doorbell on bank 3 again raises core
 //                3's request alone (the controller's per-bank records survive the machine's snapshot walker); the
 //                option refuses core 0 and a core given twice
-//   cpu3Session  a session with --cpu3 stand-in has no third core (the machine's other cores [2], S-DISPFRAME and
+//   cpu3Session  a session with --cpu3 stand-in (and --cpu1 stand-in) has no third core (the machine's other cores [2], S-DISPFRAME and
 //                S-CPU3 in use), nor one with --cpu2 stand-in (auto follows CPU 2); in a default session the third
 //                core runs CPU 3 from its entry 0x5000928d through its kernel
 //                (K-BOOTSYNC3, K-STARTBITS) to its idle loop's halt 0x50038b09, BOOT_CPU3's boot jobs skipped
@@ -126,7 +126,8 @@ export async function cpu3Session() {
   };
   let ref = null;
   {
-    const pl = new Player({ ...args, cpu3: 'stand-in' }, env);
+    // CPU 1 pinned to its stand-in: this session's cores are CPU 0's and CPU 2's alone (--cpu1 auto would add core 1)
+    const pl = new Player({ ...args, cpu3: 'stand-in', cpu1: 'stand-in' }, env);
     try {
       pl.open_session();
       const s = pl.session, used = pl.stand_ins_in_use();
@@ -156,7 +157,7 @@ export async function cpu3Session() {
       const boot = s.steps.flatMap((x) => x.cpu3 ?? []).map(([k, d]) => `${k} ${d}`);
       ok(!('cpu3' in pl.opts()) && CPU3_STAND_INS.every((x) => used.includes(x)) && !used.includes('S-DISPFRAME') && !used.includes('S-CPU3'),
         `native by default: the option and the stand-ins (${used.filter((x) => /CPU3|DFCOL|DISPQ3|DISPFRAME|CFLUSH3|BOOTSYNC3/.test(x))})`);
-      ok(st.boot.kind === 'halt' && st.boot.pc === '0x50038b09' && !st.parked && st.interleave && s.lab.sim.m.cores.others.join() === '2,3',
+      ok(st.boot.kind === 'halt' && st.boot.pc === '0x50038b09' && !st.parked && st.interleave && s.lab.sim.m.cores.others.join() === '2,3,1',
         `native: core 3 boots to the idle loop's halt 0x50038b09 (${JSON.stringify(st.boot)}, parked ${st.parked})`);
       ok(JSON.stringify(boot) === JSON.stringify(BOOT_LOG), `native: the boot's record ${JSON.stringify(boot)}`);
       const k3 = new NativeKernel(lab, 3), tasks = k3.tasks(), df = 0x300D;

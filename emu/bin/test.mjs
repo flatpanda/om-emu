@@ -510,12 +510,13 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   c3.bad.forEach((x) => console.log('  ', x));
   bad += c3.bad.length;
 }
-// CPU 1 natively (--cpu1 native, off by default): its boot to the idle loop beside CPU 2, segment 8's constructors and
-// the boot stages' CPU 1 starts on it, the frames as the default session's (docs/hle-gaps/4.6.md 4.6.16)
+// CPU 1 natively (--cpu1 auto, the default on E143): its boot to the idle loop beside CPUs 2 and 3, segment 8's step,
+// the boot stages' CPU 1 starts and the AV init's on it, the frames as a --cpu1 stand-in session's (docs/hle-gaps/4.6.md
+// 4.6.16, 4.6.17)
 {
   const { cpu1Session } = await import('../test/test_cpu1.mjs');
   const c1 = await cpu1Session();
-  console.log(`CPU 1 natively (--cpu1 native) in play, its boot-stage tasks waiting: ${c1.checks - c1.bad.length}/${c1.checks}`);
+  console.log(`CPU 1 natively (--cpu1 auto) in play, its boot-stage tasks waiting: ${c1.checks - c1.bad.length}/${c1.checks}`);
   c1.bad.forEach((x) => console.log('  ', x));
   bad += c1.bad.length;
 }

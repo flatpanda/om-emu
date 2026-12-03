@@ -15,7 +15,10 @@
 //                CPU 0 and its 25 tasks wait on cores 0, 1 and 2, IRQs 303-306 at level 5 on bank 1 (H-CPU1AVM); the shooting screen with the live
 //                scene, S1 down and S1 up give the --cpu1 stand-in session's frames; core 1 takes its interrupts and halts
 //                between them (cores 2, 3 and 1); --cpu1 native with --cpu3 stand-in gives cores 2 and 1 and the same
-//                frames; with --cpu2 stand-in auto gives no core 1; --cpu1 native without native CPU 2 is refused
+//                frames; with --cpu2 stand-in auto gives no core 1; --cpu1 native without native CPU 2 is refused;
+//                4.6.18: the 31 on-demand AV tasks (AV_ON_DEMAND) dormant after the shoot, each start site loading its
+//                id word, the codec IRQs' callback words 0, every core's ISC node record empty (FILEISCAM's blocker,
+//                its init's call site as read), DBG_MESSAGE_CPU1 started from CPU 0 waits
 //   node emu/test/test_cpu1.mjs [--units]
 import { fileURLToPath } from 'node:url';
 
@@ -68,8 +71,11 @@ export async function cpu1Session() {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const { CPU1_STAND_INS, CPU1_STARTS, KCB1, AVM_TASKS, AVM_IRQS } = await import('../src/lab/cpu1.mjs');
+  const { CPU1_STAND_INS, CPU1_STARTS, KCB1, AVM_TASKS, AVM_IRQS, AVM_IRQ_CALLBACKS, AV_ON_DEMAND, ISC_NODE_RECORDS, ISC_NODE_SIZE, ISC_INIT, ISC_INIT_SITE,
+    DBG_MESSAGE_START } = await import('../src/lab/cpu1.mjs');
   const { NativeKernel } = await import('../src/lab/kernel.mjs');
+  const { runtime } = await import('../src/lab/hle.mjs');
+  const { i32 } = await import('../src/util/bytes.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
   const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);
@@ -142,6 +148,26 @@ export async function cpu1Session() {
       ok(after.presented === after.accepted && after.wakes > 0 && !after.parked && ids.every((id) => (k1.state(id) & 0xF) === 4)
         && c1.av_tasks.every(([id, core]) => (new NativeKernel(lab, core).state(Number(id)) & 0xF) === 4),
         `native: core 1 takes its interrupts and halts between them, its tasks still wait (${JSON.stringify({ presented: after.presented, accepted: after.accepted, wakes: after.wakes, pc: after.pc })})`);
+      // 4.6.18: the AV back end's on-demand tasks, each site loading its id word (D), all dormant after the live scene and
+      // S1 (no movie pipeline), the codec IRQs' callback words empty; FILEISCAM's ISC records empty (the init the CA53
+      // start posts, its call site as read); DBG_MESSAGE_CPU1 started from here (USTART3's start) and waiting
+      const site = (pc, word) => { const b = sim.read(runtime(pc), 6); return b[0] === 0xFC && (b[1] & 0xFC) === 0xAC && i32(b, 2) >>> 0 === word >>> 0; };
+      const demand = AV_ON_DEMAND.map(([word, name, pc]) => {
+        const b = sim.read(word, 2), id = b[0] | b[1] << 8;
+        return [name, id, k1.state(id), site(pc, name.startsWith('AVMDL_THREAD') ? AV_ON_DEMAND[0][0] : word)];   // the pool loads the first word
+      });
+      const avmdl = demand.slice(0, 21).map(([, id]) => id), base = avmdl[0];
+      ok(demand.length === 31 && demand.every(([, id, st, s]) => ((id >> 12) & 3) === 1 && st === 0x10 && s) && avmdl.every((id, k) => id === base + k) && base === 0x102a
+        && demand.slice(22).map(([, id]) => id).join() === [0x1051, 0x1052, 0x1056, 0x1053, 0x1057, 0x1054, 0x1058, 0x1055, 0x1059].join(),
+        `native: the 31 on-demand AV tasks dormant, their start sites as read (${JSON.stringify(demand.filter(([, id, st, s]) => st !== 0x10 || !s || ((id >> 12) & 3) !== 1))})`);
+      const cbs = AVM_IRQ_CALLBACKS.flatMap(([, w0, w1]) => [sim.u32(w0), sim.u32(w1)]);
+      ok(cbs.every((v) => v === 0), `native: the codec IRQs' callback words are empty (${cbs.map((v) => v.toString(16))})`);
+      const rec = [0, 1, 2, 3].map((n) => { const r = ISC_NODE_RECORDS + ISC_NODE_SIZE * n; return sim.u32(r + 44 + 4 * sim.read(r, 1)[0]); });
+      const call = sim.read(runtime(ISC_INIT_SITE), 5);
+      ok(rec.every((p) => p === 0) && call[0] === 0xDD && ((runtime(ISC_INIT_SITE) + i32(call, 1)) >>> 0) === runtime(ISC_INIT),
+        `native: the ISC node records empty (${rec.map((p) => p.toString(16))}), the ISC init called at ${ISC_INIT_SITE.toString(16)}`);
+      const dbg = c1.start_task(DBG_MESSAGE_START);
+      ok(dbg === 0x9023 && (k1.state(dbg) & 0xF) === 4 && !c1.status().parked, `native: DBG_MESSAGE_CPU1 started from CPU 0 waits (0x${dbg.toString(16)}, state ${k1.state(dbg)})`);
     } catch (e) { bad.push(`native: ${e.message.slice(0, 800)}`); }
     pl.close_session();
   }

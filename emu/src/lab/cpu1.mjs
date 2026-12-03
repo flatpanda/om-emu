@@ -2,7 +2,8 @@
 // 4.6.17): a further core of the machine (src/core/cores.mjs, the cores option's more: [..., 1]) run from CPU 1's
 // entry through its kernel to its idle loop, then beside CPUs 0, 2 (and 3) for the session, as CPU 2's
 // (src/lab/cpu2.mjs) and CPU 3's (src/lab/cpu3.mjs), and the CPU 1 tasks of CPU1_STARTS and of the AV init started on
-// it as CPU 0's boot stages start them.
+// it as CPU 0's boot stages start them. CPU 1's other tasks wait on a movie pipeline (AV_ON_DEMAND), the A53 (the ISC
+// and wireless side, FILEISCAM) or debug paths, and are not started (docs/hle-gaps/4.6.md 4.6.18).
 //   H-CPU1RELEASE  core 1 out of reset at its entry 0x50008b7c (the run-time address CPU 0's reset head writes to
 //                  0x98d00140), PSW 0, every register 0 (A-CPU2RESET's rule), after H-CPU2RELEASE has written the
 //                  release flag 0xa3258360 and the tick magic 0x97f00088; and the watchdog magic (0x97f006fc) =
@@ -97,6 +98,36 @@ export const AVM_TASKS = [
   [A(0x60043470), 1, A(0x5175B108), 'AVM_MP4']];
 // the IRQs the init attaches to CPU 1 (0x50053fcd(irq, 5, handler, 1) at 0x50527bf0..0x50527c2c, D)
 export const AVM_IRQS = [303, 304, 305, 306];
+// The callback words the handlers of IRQs 303..305 call through (run-time 0x61762d0d, 0x61762c9b, 0x61762cd4; 306's,
+// 0x61762c98, is an empty retf): [irq, core 0's {fn, arg}, the other cores' {fn, arg}], each called only when its fn is
+// not 0 (D 0x51741c7b..0x51741d25; IRQ 303's handler acks (0x995000b8) = 1 first). 0 after the AV init: nothing
+// registers a callback before a codec opens (docs/hle-gaps/4.6.md 4.6.18)
+export const AVM_IRQ_CALLBACKS = [[303, A(0x603956B4), A(0x6039626C)], [304, A(0x603957EC), A(0x603963A4)], [305, A(0x603957F4), A(0x603963AC)]];
+// The AV back end's CPU 1 tasks that no boot stage starts: each is started on demand by an object of a movie
+// pipeline (record or playback), which no lab session builds (docs/hle-gaps/4.6.md 4.6.18). [the id word, name, the
+// site that loads the id word (D: movhu (word),dn), the function it lies in]: AVMDL_THREAD00..20, the AV framework's
+// thread pool 0x51669f44 (a 20-byte slot taken from the pool 0x603919a8, the slots from 0x60391804, gives the task
+// (0x60043410) + its index, act_tsk 0x5000f879), called only from a module method (0x516d288a, in a vtable at
+// run-time 0x617b7f58); 0x1040 by 0x5166a27a (act_tsk), once (the flag 0x63016ea4) from 0x5167c8da, under the AVPI
+// audio and video sinks (CAvpiAsiAudioSink.cpp, CAvpiVsiVideoSink.cpp); MASTER_0, CORE_0..3 and CABAC_0..3 by
+// VCLib's open 0x51730bec (VCLibIFErrorCheck.cpp), in this order, each through 0x516c9828 (act_tsk), then command 8
+// to them (0x5172daa2)
+const AVMDL = (k) => [A(0x60043410 + 2 * k), `AVMDL_THREAD${String(k).padStart(2, '0')}`, A(0x51669F7C), A(0x51669F44)];
+const VCLIB = (word, name, site) => [A(word), name, A(site), A(0x51730BEC)];
+export const AV_ON_DEMAND = [...Array(21).keys()].map(AVMDL).concat([[A(0x6004343C), 'task 0x1040', A(0x5166A27A), A(0x5166A27A)],
+  VCLIB(0x6004345E, 'MASTER_0', 0x51730C3D), VCLIB(0x60043460, 'CORE_0', 0x51730C52), VCLIB(0x60043468, 'CABAC_0', 0x51730C67),
+  VCLIB(0x60043462, 'CORE_1', 0x51730C79), VCLIB(0x6004346A, 'CABAC_1', 0x51730C8B), VCLIB(0x60043464, 'CORE_2', 0x51730C9D),
+  VCLIB(0x6004346C, 'CABAC_2', 0x51730CAF), VCLIB(0x60043466, 'CORE_3', 0x51730CC1), VCLIB(0x6004346E, 'CABAC_3', 0x51730CD3)]);
+// FILEISCAM's blocker: the ISC library's per-node records (0xea8 bytes each from 0xa3251704; byte +0 the current
+// slot, +44 + 4 * slot a pointer to its u16 state, open when bits 0x3000 are 0x2000, which the library's init
+// 0x50aa3b93 sets at 0x50aa4584). The init's one call (0x5003b715, in 0x5003b710) is posted to every core by the CA53
+// start's 0x5003b696 (SYS_CA53_start 0x5003bd93), which A-CA53OFF's power-off leaves out (docs/hle-gaps/4.6.md 4.6.18)
+export const ISC_NODE_RECORDS = A(0xA3251704), ISC_NODE_SIZE = 0xEA8, ISC_INIT = A(0x50AA3B93), ISC_INIT_SITE = A(0x5003B715);
+// DBG_MESSAGE_CPU1 (0x9023): started by USTART3 at 0x501e9ced (its mark 3_r, after F2C), not by the lab's sessions;
+// it takes the 128-byte lines the other cores' task-context prints put in CPU 1's buffer (the id word 0x60043578,
+// 0x50002d55's path 0x50002db1..0x50002dbf) and forwards each to CPU 0's buffer (0x60042d0a), which DBG_OUT (0x8095,
+// entry 0x5012a5e8, dormant in the lab) prints; started from test_cpu1.mjs only (docs/hle-gaps/4.6.md 4.6.18)
+export const DBG_MESSAGE_START = [A(0x600433AC), A(0x501E9CED), A(0x5012A652), 'DBG_MESSAGE_CPU1', null];
 // H-CPU1TASKS: the CPU 1 tasks CPU 0's boot stages start (cores spec 3.7; the OlyTaSt sites of the id words, D), in the
 // boot's order, [task id word, its start site, entry, name, the site of the module init the stage calls before it, or
 // null]: SYS_WDT_CPU1 (stage 0, 0x50023fef), the DSP request service's three tasks (USTART2 0x501e917a..0x501e91b0;
@@ -128,8 +159,9 @@ export const CPU1_TASKS = new Map([[A(0x50008C36), 'BOOT_CPU1'], [A(0x5002CED4),
   [A(0x508F7603), 'FCS_IMG_2NDCPU_MAIN'], [A(0x50966BD2), 'FCS_IP_2'], [A(0x50966AC4), 'FCS_IP_2NDCPU_SUB'], [A(0x50963B4E), 'FCS_IP_RANGING_SUB'],
   [A(0x50512A46), 'FACE_BEAUTY'], [A(0x5101AA1C), 'C3D_EXE'], [A(0x51787ABD), 'C3D_EXE\'s task'], [A(0x5101DC13), 'C3D_UPDATE'],
   [A(0x5003C8F4), 'SYS_CA53_PWR_MNG']]);
-// H-CPU1AVM: the AV init's CPU 1 tasks (AVM_MEDIAPATH_1 and _2 share an entry)
+// H-CPU1AVM: the AV init's CPU 1 tasks (AVM_MEDIAPATH_1 and _2 share an entry); DBG_MESSAGE_START's (no session starts it)
 for (const [, core, entry, name] of AVM_TASKS) if (core === CORE) CPU1_TASKS.set(entry, CPU1_TASKS.has(entry) ? `${CPU1_TASKS.get(entry)}, ${name}` : name);
+CPU1_TASKS.set(DBG_MESSAGE_START[2], DBG_MESSAGE_START[3]);
 export const CPU1_STAND_INS = ['H-CPU1RELEASE', 'H-CPU1CACHE', 'H-CPU1UART', 'K-BOOTSYNC1', 'K-STARTBITS', 'K-CFLUSH1', 'H-CPU1POLL', 'H-CPU1SEG8', 'A-DBGSUP', 'H-CPU1TASKS', 'A-CA53OFF', 'H-CPU1AVM',
   'A-CPU2RESET', 'A-COREPAGE', 'A-COREID', 'A-INTERLEAVE', 'A-KICK', 'H-CPU2GATE'];
 const BOOT_TURNS = 200, IDLE_TURNS = 2000, DEVICE_LOG = 64, TASK_DEVICES = 8;
@@ -350,7 +382,7 @@ export class Cpu1 {
     if (s[0] !== 0xFC || s[1] !== 0xAC || (s[2] | s[3] << 8 | s[4] << 16 | s[5] << 24) >>> 0 !== word >>> 0) {
       throw new FirmwareError(`H-CPU1TASKS: ${name}'s start site ${h8(site)} does not load the id word ${h8(word)}`);
     }
-    if (id >> 12 !== CORE || k1.entry(id) !== entry || k1.state(id) !== 0x10) {
+    if (((id >> 12) & 3) !== CORE || k1.entry(id) !== entry || k1.state(id) !== 0x10) {
       throw new FirmwareError(`H-CPU1TASKS: ${name}'s task 0x${id.toString(16)} on CPU 1: entry ${h8(k1.entry(id) ?? 0)}, state 0x${k1.state(id).toString(16)}: not ${h8(entry)}, dormant`);
     }
     if (initSite !== null) {

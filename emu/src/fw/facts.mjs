@@ -18,7 +18,7 @@ import {
   SHOTS_QUERY_E143, AD_E143, SECTION_SWITCH, STORAGE_LIB, MEDIA_STATUS_E143, MOUNT_STATE_E143, REC_FILE_E143,
   REC_IMAGE_E143, IMGPRO_UNIT_E143, DUAL_SLOT_E143, TAKE_API_POST_E143, TAKE_SEND_E143, TAKE_CONTROL_40_E143,
   TAKE_FUNC29_E143, TAKE_API_E143, TAKE_PACKET_KEEP_E143, TAKE_EVENT_POST_E143, TAKE_REPLY_E143,
-  TAKE_MAIN_E143, TAKE_COMMANDS, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
+  TAKE_MAIN_E143, TAKE_COMMANDS, TAKE_COMPLETE_POST_E143, TAKE_COMPLETE_KEEP_E143, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
   dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, AE_INTERP, AE_INIT_E143,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
@@ -4414,6 +4414,50 @@ export function takeRequests(img, at, qewr) {
     kind_at: img[kind + 5], queue_at: img[keep + 2], event: u32(img, ev + 8) };
 }
 
+// TAKE's take-complete module event as S-TAKECMPL posts it (fact 'take_complete', src/lab/camapp.mjs; docs/hle-gaps/4.1.md
+// 4.1.17, 4.1.19), read at the E143 places where recFile reads REC_FILE (E143, E146, E147). D on E143 unless tagged; each
+// site is E143's instructions with the addresses and values read left open (X: E146 and E147 hold both forms):
+// - the post: StlEnd2's deferred function (0x503b409c) posts the event to the requester's queue, `mov 0,a0; mov
+//   (W),d0; mov EVENT,d1; call` to TAKE's reply helper (TAKE_COMPLETE_POST_E143, TAKE_REPLY_E143: 0x503b41e1..ef), and
+//   is one of the functions StlEnd2's entry registers (`mov F,a0` with F the function's run-time address, in the first
+//   TAKE_CMPL_ENTRY_SPAN bytes of the entry TAKE_MAIN's state table names StlEnd2, the table as takeRequests reads it;
+//   the post TAKE_CMPL_SPAN bytes after F at most)
+// - queue_at: Standby's command 11 handler's keep of the take-picture request packet's queue word, `cmp 11,d0; beq;
+//   cmp 18,d0; beq; jmp; mov (OFF,a3),d0; ..; mov d0,(W)` (TAKE_COMPLETE_KEEP_E143: 0x503b7901..0x503b7911), whose
+//   word W must be the one the post reads
+// Throws where a form is missing or the words differ
+const TAKE_CMPL_STATE = 'StlEnd2', TAKE_CMPL_SPAN = 0x200, TAKE_CMPL_ENTRY_SPAN = 0x100;
+const CMPL_POST_FORM = [0x90, 0x00, 0xfc, 0xa4, null, null, null, null, 0xfc, 0xcd, null, null, null, null, 0xdd];
+const CMPL_KEEP_FORM = [0xa0, 0x0b, 0xc8, 0x09, 0xa0, 0x12, 0xc8, 0x05, 0xcc, null, null, 0xf8, 0x03, null, null, null, 0xfc, 0x81];
+export function takeComplete(img, at) {
+  const rule = 'takeComplete', { base } = imageBase(img), D = (o) => h8(0x50000000 + o);
+  const site = (e143, form, what) => {
+    const p = at(e143);
+    if (p === null) throw new Error(`${rule}: ${what} (E143 ${h8(e143)}) is not placed`);
+    const o = p - 0x50000000;
+    if (!bytesAt(img, o, form)) throw new Error(`${rule}: ${what} at ${D(o)} is not E143's form`);
+    return o;
+  };
+  const post = site(TAKE_COMPLETE_POST_E143, CMPL_POST_FORM, 'StlEnd2\'s take-complete post');
+  const reply = at(TAKE_REPLY_E143), c = callAt(img, post + 14);
+  if (reply === null || !c || c.to !== reply - 0x50000000) throw new Error(`${rule}: the take-complete post's call at ${D(post + 14)} is not to TAKE's reply helper`);
+  const keep = site(TAKE_COMPLETE_KEEP_E143, CMPL_KEEP_FORM, 'Standby\'s keep of the packet\'s queue word');
+  if (u32(img, keep + 18) !== u32(img, post + 4)) throw new Error(`${rule}: the take-complete post ${D(post)} reads ${h8(u32(img, post + 4))}, Standby's keep ${D(keep)} writes ${h8(u32(img, keep + 18))}`);
+  // StlEnd2's entry registers the function that holds the post
+  const main = site(TAKE_MAIN_E143, MAIN_FORM, 'TAKE_MAIN\'s loop'), table = u32(img, main + 17) - base;
+  const str = (a) => { let s = ''; for (let k = a - base; k >= 0 && k < img.length && img[k] && s.length < 32; k++) s += String.fromCharCode(img[k]); return s; };
+  const n = [...Array(TAKE_STATES).keys()].filter((k) => str(u32(img, table + TAKE_STATE_BYTES * k + 4)) === TAKE_CMPL_STATE);
+  if (n.length !== 1) throw new Error(`${rule}: ${n.length} states named ${TAKE_CMPL_STATE} in TAKE_MAIN's table ${h8(table + base)}, want one`);
+  const entry = u32(img, table + TAKE_STATE_BYTES * n[0] + 8) - base, regs = [];
+  for (let o = entry; o < entry + TAKE_CMPL_ENTRY_SPAN; o++) {
+    if (img[o] !== 0xfc || img[o + 1] !== 0xdc) continue;
+    const f = u32(img, o + 2) - base;
+    if (f <= post && post < f + TAKE_CMPL_SPAN && img[f] === 0xcf) regs.push(f);
+  }
+  if (regs.length !== 1) throw new Error(`${rule}: ${TAKE_CMPL_STATE}'s entry ${D(entry)} registers ${regs.length} functions holding the post ${D(post)}, want one`);
+  return { event: u32(img, post + 10), queue_at: img[keep + 13] };
+}
+
 // TAKE's exposure for a still's record as S-EXIFPRM gives it (fact 'take_exposure', src/lab/rec.mjs; docs/hle-gaps/4.3.md
 // 4.3.13), read where recFile reads REC_FILE (E143, E146, E147). D on E143 unless tagged; the single still's TAKE_MAIN
 // states in order are StlRdy1, StlRdy2 and StlTake (the state table as takeRequests reads it, by name):
@@ -6584,6 +6628,8 @@ export function readPlacedFacts({ img, at }) {
   if (recF !== undefined) facts.dual_slot = dualSlot(img, recF);
   // TAKE's requests as S-MODPOST and S-TAKERDY take them, on the same bodies (E143, E146, E147)
   if (recF !== undefined) facts.take_requests = takeRequests(img, at, qewr);
+  // TAKE's take-complete event as S-TAKECMPL posts it, on the same bodies
+  if (recF !== undefined) facts.take_complete = takeComplete(img, at);
   // TAKE's exposure for a still's record as S-EXIFPRM gives it, on the same bodies
   if (recF !== undefined) facts.take_exposure = takeExposure(img, at);
   // TAKE's shot for a still as H-SHOTALLOC allocates it, on the same bodies

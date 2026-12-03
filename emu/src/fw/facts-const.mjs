@@ -142,6 +142,11 @@ export const TAKE_API_POST_E143 = 0x503EBE46, TAKE_SEND_E143 = 0x502CE57B, TAKE_
 export const TAKE_FUNC29_E143 = 0x503A05FB, TAKE_API_E143 = 0x50417CD9, TAKE_PACKET_KEEP_E143 = 0x503C275C;
 export const TAKE_EVENT_POST_E143 = 0x503C3262, TAKE_REPLY_E143 = 0x502CE5E6, TAKE_MAIN_E143 = 0x503996C3;
 export const TAKE_COMMANDS = { Idle: [0, 7], RdyTrig2Wait: [7, 11] };
+// TAKE's take-complete event (fact 'take_complete', src/fw/facts.mjs takeComplete; S-TAKECMPL): E143's values, and the
+// two sites the rule reads at: StlEnd2's deferred post (0x503b41e1) and Standby's keep of the packet's queue word
+// after its command 11 / 18 test (0x503b7901)
+export const TAKE_COMPLETE_E143 = { event: 0x04080033, queue_at: 4 };
+export const TAKE_COMPLETE_POST_E143 = 0x503B41E1, TAKE_COMPLETE_KEEP_E143 = 0x503B7901;
 export const TAKE_EXPOSURE_E143 = { record: { size: 96, fill: 0x503BF619, flags: 0x40000000, reads: [[41002, 6], [41034, 8], [41018, 10], [41082, 12]] },
   range: { fn: 0x50599812, low: 38166, high: 38168 }, copy: [[6, 38164], [8, 38172], [10, 38178], [56, 38170], [60, 38180], [58, 38176]] };
 export const TAKE_COPY_E143 = 0x503BCDAC, TAKE_FILL_E143 = 0x503BBD26;

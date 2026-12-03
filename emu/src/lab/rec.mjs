@@ -837,7 +837,8 @@ export class RecFile {
     const { header, size, size2 = size } = this.image ? this.image_native(pk, stream, take, exposure, shot, second, !!wb) : this.image_lab(pk, stream);
     if (raw) this.images[this.images.length - 1].raw = raw;
     if (wb) this.images[this.images.length - 1].wb = wb;
-    if (shot && !shot.app) this.shot_free(shot);         // (S-TAKEPIC: the application frees its own shot)
+    if (shot && !shot.app) this.shot_free(shot);         // (S-TAKEPIC: the application frees its own shot; on E143
+                                                         // after S-TAKEFREE's event, docs/hle-gaps/4.1.md 4.1.19)
     // the file, from REC_FILE's context of the packet's Media (rec_file_record picks it by Media's value, the second
     // for 1: 0x5053ff29..0x5053ff37, D; its fnode and DCF block, storage.mjs REC's layouts); where rec_make_file keeps
     // the context on its stack (recFileInline: contexts null), from the fnode and the stamp it held at the

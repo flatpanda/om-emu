@@ -1,15 +1,18 @@
-// S-TAKEPIC, TAKE_MAIN's reply to the take-picture request under control camapp 3 on E143 (docs/hle-gaps/4.1.md
-// 4.1.16; src/lab/camapp.mjs, src/lab/rec.mjs H-SHOTALLOC):
+// S-TAKEPIC, TAKE_MAIN's reply to the take-picture request under control camapp 3 (docs/hle-gaps/4.1.md 4.1.16, 4.1.17,
+// 4.1.19; src/lab/camapp.mjs, src/lab/rec.mjs H-SHOTALLOC):
 //   takePicUnits    (no firmware) the held request's life on a stub of the camera application: S-TAKERDY holds the
 //                  take-picture request (command 11) only with S-TAKEPIC on, H-SHOTALLOC gets the packet's shot id
 //                  once, the reply goes to S-MODACK's queue of replies only after the shot was taken for a picture,
 //                  followed by S-TAKECMPL's event {0, 0x04080033, 0} to the queue the packet's +4 named when the
-//                  request was taken, a second request while one is held stops the session
-//   takePicSession  two play sessions of test_take_ready.mjs takeReadySession's configuration (control camapp 3, no
-//                  probe). With S-TAKEPIC on (Player.take_reply): after the menu has restarted the through image, S1
-//                  goes to phase 103 on S-TAKERDY's event; S2 is 824 in phase 103, and the application allocates the
-//                  shot natively (api_rec's API 0x20019 from CapBuf_TakeBuff, its call returning to 0x50b87898) and
-//                  sends the take-picture request naming it (the packet's +0); H-SHOTALLOC takes that shot for the
+//                  request was taken, a second request while one is held stops the session; S-TAKEFREE's rule
+//                  (4.1.19): only the still record request (REC_EXEC_MAIN command 16) whose parameter block names a
+//                  shot S-TAKEPIC answered at +8 and has +86 set, once; S-TAKECMPL's facts on E146 and E147 (the
+//                  rule takeComplete's reads, src/fw/ports.mjs) equal E143's
+//   takePicSession  (E143) two play sessions of test_take_ready.mjs takeReadySession's configuration (control camapp 3,
+//                  no probe). With S-TAKEPIC on (Player.take_reply): after the menu has restarted the through image,
+//                  S1 goes to phase 103 on S-TAKERDY's event; S2 is 824 in phase 103, and the application allocates
+//                  the shot natively (api_rec's API 0x20019 from CapBuf_TakeBuff, its call returning to 0x50b87898)
+//                  and sends the take-picture request naming it (the packet's +0); H-SHOTALLOC takes that shot for the
 //                  lab's picture (no allocation of its own, no free), H-TAKEFILLS fill its record and REC records
 //                  it; then the request's reply {0, token, packet} reaches the application's queue, the sequence
 //                  takes 791 (TakePictureDone) in phase 106, the rec view controller (0x50bdb01a) reads the picture's
@@ -20,12 +23,22 @@
 //                  takes TakePictureComplete (790) in phase 106 and 786 in phase 109; S-RELSEQ posts none of S2's
 //                  callbacks (the native sequence posts END_EXPOSE on 790 and END_SHOOTING_PICTURE at its standby);
 //                  the releases are 828 in phase 109 and 827 in phase 110, then 793 and 1078 in phase 111 and
-//                  STANDBY (101); the menu opens and closes; a second full shot does the same with the application's
-//                  shot 2 (shot 1 stays allocated: the application frees neither, 4.1.17's open item) and the card
-//                  holds two pictures; the player lists S-TAKEPIC and S-TAKECMPL. The control (S-TAKEPIC off): the
-//                  request is taken and not answered, no 791, and H-SHOTALLOC allocates and frees a shot of its own
-//                  beside the application's
-//   node emu/test/test_takepic.mjs [units|session]
+//                  STANDBY (101); the menu opens and closes. S-TAKEFREE (4.1.19): REC_IMAGE's take-free event
+//                  0x040800f0 for the command 16 request, before S-MODACK's reply: the record controller's
+//                  CmpSts_ObserverNotifyTakeFree builds TakeFree (788) after 790 and before 786, and at the next S1
+//                  the application frees the shot natively (api_rec's free from CapBuf_TakeBuff, returning to
+//                  0x50b875cb), so the second full shot does the same on the application's shot 1 again (the card
+//                  holds two pictures, the second shot's own free due at the S1 after it). S-RECVIEW on the native
+//                  route: the sequence's REQUEST_DISPLAY_RECVIEW (294) at the release starts the hold once, its
+//                  END_RECVIEW ends it. The player lists S-TAKEPIC, S-TAKECMPL and S-TAKEFREE. The control
+//                  (S-TAKEPIC off): the request is taken and not answered, no 791, no take-free event, and
+//                  H-SHOTALLOC allocates and frees a shot of its own beside the application's
+//   takePicBodySession (E146, E147: OM_EMU_MODEL) one S-TAKEPIC session, by the counters and the phase query alone
+//                  (the E143 watch addresses above are not ported): S1 to phase 103; S2 answered and S-TAKECMPL's
+//                  event posted on the body's own reads, the sequence in phase 109 with no S-RELSEQ post and its own
+//                  END_EXPOSE, one picture; after the releases STANDBY (101) with its own END_SHOOTING_PICTURE and
+//                  REQUEST_DISPLAY_RECVIEW (S-RECVIEW's hold), no TAKE error log, S-TAKEPIC and S-TAKECMPL listed
+//   node emu/test/test_takepic.mjs [units|session]   (OM_EMU_MODEL=E146 / E147 for the other bodies: the body session alone)
 import { fileURLToPath } from 'node:url';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
@@ -39,6 +52,9 @@ const SHOT_ALLOC = 0x5040F43A, SHOT_FREE = 0x5040F52E, CAPBUF_ALLOC_RETURN = 0x5
 // CapTak_NotifyTakeComplateObserver's notify (vtable 0x60e67cb4 slot 0), which builds CapTak_Take's event 124 from
 // TAKE's take-complete event 0x04080033 (docs/hle-gaps/4.1.md 4.1.17)
 const TAKE_COMPLETE_OBSERVER = 0x50BCB627;
+// TakeFree (788)'s builder, called by CmpSts_ObserverNotifyTakeFree alone (0x50c75752; docs/hle-gaps/4.1.md 4.1.19);
+// CapBuf_TakeBuff's call of api_rec's free returns to 0x50b875cb
+const TAKE_FREE_BUILDER = 0x50C810D2, CAPBUF_FREE_RETURN = 0x50B875CB;
 // the application's queue (6), OlyQeWr and the API sender's return in it, TAKE_EXEC and REC_EXEC_MAIN, the
 // take-picture command
 const API_EVENT = 6, OLYQEWR = 0x5002C151, API_SEND_RETURN = 0x503EBA07, TAKE_EXEC = 0x5A, REC_MAIN = 0x47, TAKE_COMMAND = 11;
@@ -79,6 +95,34 @@ export async function takePicUnits() {
   on.take_ready(q, w);
   try { on.take_ready(q, w); } catch (e) { thrown = e.message; }
   ok(thrown !== null && /still held/.test(thrown), `S-TAKEPIC: a second take-picture request while one is held stops: ${thrown}`);
+  // S-TAKEFREE's rule: the still record request (REC_EXEC_MAIN 16) naming at +8 a shot S-TAKEPIC answered, +86 set
+  const { TAKEFREE_E143 } = await import('../src/lab/camapp.mjs');
+  const P16 = 0x2000, mem = new Map([[P16 + 8, 1], [P16 + 84, 1 << 16]]);
+  const byte = (a) => ((mem.get(a & ~3) ?? 0) >>> (8 * (a & 3))) & 0xFF;
+  const sfree = {
+    takepic_on: true, takepic_shots: new Set([1]), log: [], queue_name: (x) => `queue ${x}`,
+    s: { lab: { sim: { u32: (a) => mem.get(a) ?? 0, read: (a, n) => Uint8Array.from({ length: n }, (_, k) => byte(a + k)) } } },
+  };
+  sfree.take_free = CamApp.prototype.take_free;
+  const Q = { REC_EXEC_MAIN: 0x47, TAKE_EXEC: q };
+  ok(TAKEFREE_E143.command === 16 && TAKEFREE_E143.event === 0x040800F0 && TAKEFREE_E143.handle_at === 8 && TAKEFREE_E143.flag_at === 86,
+    `S-TAKEFREE: E143's request and event ${JSON.stringify(TAKEFREE_E143)}`);
+  const other = [sfree.take_free(Q.TAKE_EXEC, [6, 1, 16, P16], Q), sfree.take_free(Q.REC_EXEC_MAIN, [6, 1, 19, P16], Q)];
+  ok(other.every((x) => x === null) && sfree.takepic_shots.has(1), `S-TAKEFREE: another queue's or command 19's request is not the still record request (${JSON.stringify(other)})`);
+  const got = sfree.take_free(Q.REC_EXEC_MAIN, [6, 2, 16, P16], Q), again = sfree.take_free(Q.REC_EXEC_MAIN, [6, 3, 16, P16], Q);
+  ok(got?.shot === 1 && !sfree.takepic_shots.has(1) && again === null && /not a shot S-TAKEPIC recorded/.test(sfree.log.at(-1)?.[1]),
+    `S-TAKEFREE: the still record request of the answered shot 1 publishes once (${JSON.stringify(got)}, then ${JSON.stringify(again)}; ${sfree.log.at(-1)?.[1]})`);
+  sfree.takepic_shots.add(1); mem.set(P16 + 84, 0);
+  ok(sfree.take_free(Q.REC_EXEC_MAIN, [6, 4, 16, P16], Q) === null && sfree.takepic_shots.has(1) && /\+220 is 0/.test(sfree.log.at(-1)?.[1]),
+    `S-TAKEFREE: a request whose +86 is 0 publishes nothing (${sfree.log.at(-1)?.[1]})`);
+  sfree.takepic_on = false; mem.set(P16 + 84, 1 << 16);
+  ok(sfree.take_free(Q.REC_EXEC_MAIN, [6, 5, 16, P16], Q) === null, 'S-TAKEFREE: nothing without S-TAKEPIC');
+  // S-TAKECMPL's facts on E146 and E147: the rule's reads equal E143's values
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  for (const code of ['E146', 'E147']) {
+    const tc = FACTS[code]?.take_complete;
+    ok(tc?.event === TAKECMPL_E143.event && tc?.queue_at === TAKECMPL_E143.queue_at, `S-TAKECMPL: ${code}'s take_complete ${JSON.stringify(tc)} (E143 ${JSON.stringify(TAKECMPL_E143)})`);
+  }
   return { checks, bad };
 }
 
@@ -91,7 +135,7 @@ export async function takePicSession() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { disasm, runtime } = await import('../src/lab/hle.mjs');
-  const { CBS } = await import('../src/lab/camapp.mjs');
+  const { CBS, CBS_REQUEST_DISPLAY_RECVIEW } = await import('../src/lab/camapp.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
   const session = (tag, reply, run) => {
@@ -112,6 +156,7 @@ export async function takePicSession() {
       watch(SEQ_EVENT, (l, r) => { const id = u16((r.sp >>> 0) + 16); if (id !== HISTOGRAM) seen.push(`event ${id} in phase ${r.d0}`); }, 'test sequence');
       watch(RECVIEW, () => seen.push('rec view'), 'test rec view');
       watch(TAKE_COMPLETE_OBSERVER, () => seen.push('take complete'), 'test take complete');
+      watch(TAKE_FREE_BUILDER, (l, r) => seen.push(`788 for shot ${r.d0 & 0xFFFF}`), 'test take free');
       // S-RELSEQ's posts (its post_all, which every callback it posts goes through)
       const relseq = [], post_all = ca.post_all.bind(ca);
       ca.post_all = (list) => { relseq.push(...list.map(([name]) => name)); return post_all(list); };
@@ -157,6 +202,8 @@ export async function takePicSession() {
     ok(at('take complete') > at('reply to the take-picture request') && at('event 790 in phase 106') > at('take complete') && at('event 790 in phase 106') > at('rec view')
       && at('event 786 in phase 109') > at('event 790 in phase 106') && phase() === 109 && ca.takecmpl_events === 1,
       `S-TAKECMPL: TAKE's take-complete event, CapTak_NotifyTakeComplateObserver, 790 in phase 106, 786 in phase 109: S2 ${JSON.stringify(s2)}; phase ${phase()}, events ${ca.takecmpl_events}`);
+    ok(at('788 for shot 1') > at('event 790 in phase 106') && at('event 786 in phase 109') > at('788 for shot 1') && ca.takefree_events === 1 && frees.length === 0,
+      `S-TAKEFREE: REC_IMAGE's take-free event for shot 1 brings TakeFree (788) after 790 and before 786: S2 ${JSON.stringify(s2)}; events ${ca.takefree_events}, frees so far ${JSON.stringify(frees)}`);
     ok(relseq.length === 0 && native(n0).includes(CBS.START_EXPOSE) && native(n0).includes(CBS.END_EXPOSE) && ca.takepic_due === null,
       `S-TAKEPIC's native route: S-RELSEQ's posts at S2 ${JSON.stringify(relseq)} (want none); the sequence's own ${JSON.stringify(native(n0))} (START_EXPOSE ${CBS.START_EXPOSE} and END_EXPOSE ${CBS.END_EXPOSE} among them)`);
     ok(rec.map((x) => x.command).join() === '19,16' && replies.slice(r0).join() === 'reply to TAKE_EXEC 11,reply to REC_EXEC_MAIN 19,reply to REC_EXEC_MAIN 16',
@@ -167,19 +214,25 @@ export async function takePicSession() {
     ok(ups.join() === 'event 828 in phase 109,event 827 in phase 110,event 793 in phase 111,event 1078 in phase 111' && phase() === 101
       && native(n1).includes(CBS.END_SHOOTING_PICTURE) && relseq.length === 0 && frees.length === 0 && s.status().gui === GUI_SHOOTING,
       `S-TAKECMPL: the releases ${JSON.stringify(ups)}, phase ${phase()} (want STANDBY 101); the sequence's callbacks ${JSON.stringify(native(n1))} (END_SHOOTING_PICTURE ${CBS.END_SHOOTING_PICTURE} among them), S-RELSEQ's ${JSON.stringify(relseq)}; the shot not freed (${JSON.stringify(frees)}); GUI ${s.status().gui}`);
+    ok(native(n1).includes(CBS_REQUEST_DISPLAY_RECVIEW) && ca.recview_native_holds === 1,
+      `S-RECVIEW on the native route: the sequence's REQUEST_DISPLAY_RECVIEW (${CBS_REQUEST_DISPLAY_RECVIEW}) among ${JSON.stringify(native(n1))}, holds ${ca.recview_native_holds}`);
     const open = tap('menu'), gui = s.status().gui;
     tap('menu'); idle(500);
     ok(open.events.length > 0 && gui !== GUI_SHOOTING && s.status().gui === GUI_SHOOTING && phase() === 101,
       `S-TAKECMPL: MENU after the shot sets ${open.events.length} GUI events and opens ${gui}; closed ${s.status().gui}, phase ${phase()}`);
+    ok(native(n1).includes(CBS.END_RECVIEW) && ca.recview_native === false && ca.takepic_route === false && ca.recview_native_holds === 1,
+      `S-RECVIEW on the native route: ended at the sequence's END_RECVIEW (${CBS.END_RECVIEW} in ${JSON.stringify(native(n1))}): holding ${ca.recview_native}, route ${ca.takepic_route}`);
     seen.length = 0;
     const p2 = posts.length;
     key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(2000);
     const second = seen.splice(0), take2 = posts.slice(p2).filter((x) => x.q === TAKE_EXEC && x.command === TAKE_COMMAND);
-    ok(second.includes('event 790 in phase 106') && second.at(-1) === 'event 1078 in phase 111' && phase() === 101 && take2.length === 1 && take2[0].shot === 2
-      && ca.card_images() === 2 && ca.takepic_replies === 2 && ca.takecmpl_events === 2 && relseq.join() === 'END_FOCUS' && frees.length === 0,
-      `S-TAKECMPL: a second full shot ${JSON.stringify(second)}, phase ${phase()}; its request ${JSON.stringify(take2)} (the application's shot 2; shot 1 not freed), pictures ${ca.card_images()}, replies ${ca.takepic_replies}, events ${ca.takecmpl_events}, S-RELSEQ's posts ${JSON.stringify(relseq)} (want S1's END_FOCUS alone)`);
-    const used = pl.stand_ins_in_use();
-    ok(used.includes('S-TAKEPIC') && used.includes('S-TAKECMPL'), `S-TAKEPIC and S-TAKECMPL listed (${used.includes('S-TAKEPIC')}, ${used.includes('S-TAKECMPL')})`);
+    ok(second.includes('event 790 in phase 106') && second.includes('788 for shot 1') && second.at(-1) === 'event 1078 in phase 111' && phase() === 101 && take2.length === 1 && take2[0].shot === 1
+      && ca.card_images() === 2 && ca.takepic_replies === 2 && ca.takecmpl_events === 2 && ca.takefree_events === 2 && relseq.join() === 'END_FOCUS',
+      `S-TAKEFREE: a second full shot ${JSON.stringify(second)}, phase ${phase()}; its request ${JSON.stringify(take2)} (the application's shot 1 again, freed at this S1), pictures ${ca.card_images()}, replies ${ca.takepic_replies}, events ${ca.takecmpl_events} / ${ca.takefree_events}, S-RELSEQ's posts ${JSON.stringify(relseq)} (want S1's END_FOCUS alone)`);
+    ok(frees.length === 1 && frees[0][0] === 1 && frees[0][1] === h8(CAPBUF_FREE_RETURN) && ca.recview_native_holds === 2,
+      `S-TAKEFREE: the application freed shot 1 through CapBuf_TakeBuff (${h8(CAPBUF_FREE_RETURN)}) at the second S1, its second use not yet (frees ${JSON.stringify(frees)}); S-RECVIEW holds ${ca.recview_native_holds}`);
+    const used = pl.stand_ins_in_use(), listed = ['S-TAKEPIC', 'S-TAKECMPL', 'S-TAKEFREE'].map((x) => used.includes(x));
+    ok(listed.every(Boolean), `S-TAKEPIC, S-TAKECMPL and S-TAKEFREE listed (${listed.join(', ')})`);
     ok(!lab.kernel.errors.some(([c]) => (c >>> 24) === 0x25), `S-TAKEPIC: no TAKE error log (${lab.kernel.errors.filter(([c]) => (c >>> 24) === 0x25).map(([c]) => h8(c))})`);
   });
   session('control (S-TAKEPIC off)', false, (t) => {
@@ -189,8 +242,9 @@ export async function takePicSession() {
     key('s1', 'down'); idle(600);
     seen.length = 0; relseq.length = 0;
     key('s2', 'down'); idle(700);
-    ok(relseq.includes('END_SHOOTING_PICTURE') && relseq.includes('END_EXPOSE') && !seen.some((x) => /790|take complete/.test(x)) && ca.takecmpl_events === 0 && !pl.stand_ins_in_use().includes('S-TAKECMPL'),
-      `control: S-RELSEQ's posts at S2 ${JSON.stringify(relseq)} (END_EXPOSE and END_SHOOTING_PICTURE among them), no take-complete event (${JSON.stringify(seen)})`);
+    ok(relseq.includes('END_SHOOTING_PICTURE') && relseq.includes('END_EXPOSE') && !seen.some((x) => /790|788|take complete/.test(x)) && ca.takecmpl_events === 0 && ca.takefree_events === 0
+      && !pl.stand_ins_in_use().includes('S-TAKECMPL') && !pl.stand_ins_in_use().includes('S-TAKEFREE') && ca.recview_native_holds === 0,
+      `control: S-RELSEQ's posts at S2 ${JSON.stringify(relseq)} (END_EXPOSE and END_SHOOTING_PICTURE among them), no take-complete or take-free event, no native rec view hold (${JSON.stringify(seen)})`);
     const take = posts.filter((x) => x.q === TAKE_EXEC && x.command === TAKE_COMMAND);
     ok(ca.takepic_on === false && take.length === 1 && !seen.some((x) => /791|reply to the take-picture/.test(x)) && phase() === 106 && ca.takepic_replies === 0
       && allocs.length === 2 && allocs[0] === h8(CAPBUF_ALLOC_RETURN) && allocs[1] !== allocs[0] && frees.length === 1 && frees[0][0] === take[0].shot + 1 && ca.card_images() === 1,
@@ -199,10 +253,58 @@ export async function takePicSession() {
   return { checks, bad };
 }
 
+// E146 and E147 (OM_EMU_MODEL): one S-TAKEPIC session by the counters, the native callbacks and the phase query
+// (0x50ab57e9 through A(), as test_c3take.mjs reads it)
+// (the units are E143's: its queues and stand-in constants; they run in the E143 process)
+export async function takePicBodySession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { A, MODEL } = await import('../src/fw/model.mjs');
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { CBS, CBS_REQUEST_DISPLAY_RECVIEW } = await import('../src/lab/camapp.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
+  const PHASE_QUERY = A(0x50AB57E9);
+  const pl = new Player(args, env);
+  pl.camapp_components = true; pl.camapp_native_tra = true; pl.take_reply = true;
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, ca = s.camapp;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const key = (k, d) => { const rec = s.key(k, d); ca.pump(); return rec; };
+    const tap = (k) => { key(k, 'down'); idle(100); key(k, 'up'); idle(800); };
+    const phase = () => lab.call(PHASE_QUERY, {}, null, null, 200000).d0;
+    const relseq = [], post_all = ca.post_all.bind(ca);
+    ca.post_all = (list) => { relseq.push(...list.map(([name]) => name)); return post_all(list); };
+    idle(2000);
+    tap('menu'); tap('menu');
+    key('s1', 'down'); idle(600);
+    ok(ca.takepic_on === true && phase() === 103 && ca.takerdy_events === 1, `${MODEL}: S-TAKEPIC on (${ca.takepic_on}); S1 to phase ${phase()} on S-TAKERDY's event (${ca.takerdy_events})`);
+    relseq.length = 0;
+    const n0 = ca.native_cbs.length, native = () => ca.native_cbs.slice(n0).map(([id]) => id);
+    key('s2', 'down'); idle(700);
+    ok(ca.takepic_replies === 1 && ca.takecmpl_events === 1 && phase() === 109 && ca.card_images() === 1 && relseq.length === 0
+      && native().includes(CBS.START_EXPOSE) && native().includes(CBS.END_EXPOSE),
+      `${MODEL}: S2 answered (${ca.takepic_replies}), S-TAKECMPL's event (${ca.takecmpl_events}), phase ${phase()} (want 109), pictures ${ca.card_images()}, S-RELSEQ's posts ${JSON.stringify(relseq)}, the sequence's own ${JSON.stringify(native())}`);
+    key('s2', 'up'); key('s1', 'up'); idle(2500);
+    ok(phase() === 101 && native().includes(CBS.END_SHOOTING_PICTURE) && native().includes(CBS_REQUEST_DISPLAY_RECVIEW) && ca.recview_native_holds === 1 && relseq.length === 0,
+      `${MODEL}: after the releases phase ${phase()} (want STANDBY 101); the sequence's callbacks ${JSON.stringify(native())} (END_SHOOTING_PICTURE ${CBS.END_SHOOTING_PICTURE}, REQUEST_DISPLAY_RECVIEW ${CBS_REQUEST_DISPLAY_RECVIEW}), S-RECVIEW holds ${ca.recview_native_holds}, S-RELSEQ's ${JSON.stringify(relseq)}`);
+    const used = pl.stand_ins_in_use(), take = lab.kernel.errors.filter(([c]) => (c >>> 24) === 0x25);
+    ok(used.includes('S-TAKEPIC') && used.includes('S-TAKECMPL') && !used.includes('S-TAKEFREE') && take.length === 0,
+      `${MODEL}: S-TAKEPIC and S-TAKECMPL listed (${used.includes('S-TAKEPIC')}, ${used.includes('S-TAKECMPL')}), S-TAKEFREE not (E143's only: ${used.includes('S-TAKEFREE')}); TAKE error logs ${take.map(([c]) => h8(c)).join(' ') || 'none'}`);
+  } catch (e) { bad.push(`${MODEL}: ${e.message.slice(0, 800)}`); }
+  pl.close_session();
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const r = which === 'units' ? await takePicUnits() : await takePicSession();
-  console.log(`${which === 'units' ? 'S-TAKEPIC units' : 'S-TAKEPIC in play (camapp 3, E143)'}: ${r.checks - r.bad.length}/${r.checks}`);
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const r = which === 'units' ? await takePicUnits() : MODEL === 'E143' ? await takePicSession() : await takePicBodySession();
+  console.log(`${which === 'units' ? 'S-TAKEPIC units' : `S-TAKEPIC in play (camapp 3, ${MODEL})`}: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   process.exit(r.bad.length ? 1 : 0);
 }

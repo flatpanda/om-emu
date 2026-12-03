@@ -437,13 +437,19 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 }
 // S-TAKEPIC (test_takepic.mjs, camapp 3 without the probe, opt-in): the take-picture request answered with TAKE_MAIN's
 // reply once the lab's picture of the application's own shot is recorded; 791 and the rec view natively; S-TAKECMPL's
-// take-complete event brings 790, and the native sequence returns to STANDBY with no S-RELSEQ callback at S2
+// take-complete event brings 790, and the native sequence returns to STANDBY with no S-RELSEQ callback at S2;
+// S-TAKEFREE's take-free event brings 788 and the application's free; E146 and E147 each in a process of its own
 {
   const { takePicSession } = await import('../test/test_takepic.mjs');
+  const { spawnSync } = await import('node:child_process');
   const tp = await takePicSession();
-  console.log(`S-TAKEPIC: its units and a full shot answered in play (camapp 3): ${tp.checks - tp.bad.length}/${tp.checks}`);
-  tp.bad.forEach((x) => console.log('  ', x));
-  bad += tp.bad.length;
+  const others = ['E146', 'E147'].map((m) => {
+    const r = spawnSync(process.execPath, [new URL('../test/test_takepic.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m }, encoding: 'utf8' });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  });
+  console.log(`S-TAKEPIC: its units and a full shot answered in play (camapp 3): E143 ${tp.checks - tp.bad.length}/${tp.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...tp.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += tp.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // a still under control camapp 3 per body (test_c3take.mjs): S1 to READY (and 103 with S-TAKERDY), S1 released alone
 // back to STANDBY with MENU taken, a full shot left in its phase with MENU untaken; E143 here, E146 and E147 each in a

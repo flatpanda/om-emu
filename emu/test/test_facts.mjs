@@ -50,7 +50,7 @@ import path from 'node:path';
 import { imageBase, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
-  TAKE_REQUESTS_E143, takeRequests, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
+  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, AD_E143 } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
 import { imageView, ImageRangeError } from '../src/fw/image.mjs';
@@ -611,6 +611,16 @@ const TAKE_REQUESTS_FOUND = {
   E143: TAKE_REQUESTS_E143,
   E146: { api_post: 0x503E8063, take_send: 0x502E636F, control_post: 5, func29: { command: 29, param: 0x62A6A23A }, kind_at: 8, queue_at: 4, event: 0x04080032 },
   E147: { api_post: 0x503F5D69, take_send: 0x502F7C35, control_post: 5, func29: { command: 29, param: 0x62A67F9A }, kind_at: 8, queue_at: 4, event: 0x04080032 },
+};
+// TAKE's take-complete event (take_complete; src/fw/facts.mjs takeComplete) where recFile reads: E143's as S-TAKECMPL's
+// E143 value (src/lab/camapp.mjs TAKECMPL_E143; D, docs/hle-gaps/4.1.md 4.1.17), E146's and E147's as read in their code
+// by hand (D, 2026-12-02, docs/hle-gaps/4.1.md 4.1.19): StlEnd2's post `mov 0,a0; mov (W),d0; mov 0x04080033,d1; call`
+// at E146 0x503b4884 / E147 0x503beae9, and Standby's `cmp 11,d0; beq; cmp 18,d0; beq; jmp; mov (4,a3),d0; mov
+// 0,a0; mov d0,(W)` at E146 0x503b8025 / E147 0x503c22b5, W E146 0x62a78e60 / E147 0x62a7509c in both
+const TAKE_COMPLETE_FOUND = {
+  E143: TAKE_COMPLETE_E143,
+  E146: { event: 0x04080033, queue_at: 4 },
+  E147: { event: 0x04080033, queue_at: 4 },
 };
 // TAKE's exposure for a still's record (take_exposure; src/fw/facts.mjs takeExposure) where recFile reads: E143's as
 // S-EXIFPRM gives it, E146's and E147's as read in their code by hand (D, 2026-11-14: StlRdy1's call of the ring's
@@ -1387,6 +1397,21 @@ export function factsTests() {
       const event = refused(0x503c325b - 0x50000000, 0xcc, /TAKE_MAIN's event post at 0x503c3254 is not E143's form/);
       const row = refused(row11, 13, /TAKE_MAIN's RdyTrig2Wait takes the commands .* not 7, 11/);
       ok(event === true && row === true, `takeRequests: the event's load into another register and RdyTrig2Wait without command 11 refused: ${event}, ${row}`);
+    }
+    // TAKE's take-complete event (take_complete, src/fw/facts.mjs takeComplete) where recFile reads: E143's equals the
+    // value S-TAKECMPL uses there; E146's and E147's as found (docs/hle-gaps/4.1.md 4.1.19)
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.take_complete, TAKE_COMPLETE_FOUND[code]), `${code}: take_complete ${hx(placed?.take_complete ?? placed)}, found ${hx(TAKE_COMPLETE_FOUND[code] ?? 'none')}`);
+    // and refuses a form it does not know: E143's image with the post's `mov imm32,d1` made `mov imm32,d0`
+    // (0x503b41ea: fc cd -> fc cc) and with Standby's keep writing another word (0x503b7912: the store's low byte + 4)
+    if (code === 'E143' && placed?.take_complete) {
+      const refused = (o, v, re) => {
+        const m = run.slice();
+        m[o - 0x50000000] = v;
+        try { takeComplete(m, at); return 'read'; } catch (e) { return re.test(e.message) || e.message; }
+      };
+      const post = refused(0x503b41ea, 0xcc, /StlEnd2's take-complete post at 0x503b41e1 is not E143's form/);
+      const word = refused(0x503b7913, run[0x503b7913 - 0x50000000] + 4, /reads 0x62a4b5b4, Standby's keep 0x503b7901 writes 0x62a4b5b8/);
+      ok(post === true && word === true, `takeComplete: the post's load into another register and the keep's other word refused: ${post}, ${word}`);
     }
     // TAKE's exposure for a still's record (take_exposure, src/fw/facts.mjs takeExposure) where recFile reads: E143's
     // equals the values S-EXIFPRM uses there; E146's and E147's as found (docs/hle-gaps/4.3.md 4.3.13)

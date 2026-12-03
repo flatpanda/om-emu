@@ -8,7 +8,8 @@
 //                bytes and words; refused: a plug without an EDID, a second plug, another doorbell store or a read of
 //                it, another DDC command, a read past the EDID, a write to 0x08 or 0x90, an unknown word, a halfword,
 //                another lane word, a write to the pin's level word; the open's registers: command 128 to the SCDC's
-//                TMDS configuration not acknowledged (0x94 bits 7, 6) and counted, another DDC write refused, UPDCTRL
+//                TMDS configuration counted and not acknowledged (0x94 bits 7, 6) at the first CPU read of 0x94 after
+//                it (A-HDMIDDCW; not at a debugger read, a DDC command meanwhile refused), another DDC write refused, UPDCTRL
 //                bit 7 sets 0x96 bit 7, the PHY words beside the lane word are storage and the page's other words
 //                refused; the unplug drops the lines and the pin and sets 0x92 bits 0..3, an unplug without the cable
 //                is refused
@@ -32,7 +33,10 @@
 //                HDMI 1920 x 1080 layout twice, the errlog the palette set's three warnings alone; channel 0 refused
 //                without A15 (CTRL3 0x41) and, with it, the GUI's three OSD planes at 1920 x 1080 and its pixels; the
 //                unplug back to the TFT (TRA 588, property 1, cmd 45, no errlog) and the TFT's GUI; control: with
-//                S-PROP held at the panel's value setOutputType takes its other branch and channel 0 has no plane
+//                S-PROP held at the panel's value setOutputType takes its other branch and channel 0 has no plane.
+//                Under the default K-DISPTASK (since 2026-12-03; OM_EMU_DISPLAY=lab before): the SCDC write's poll ends on
+//                the DISPLAY task at PSW 0xf00 with 0x94's bits 7, 6, IRQ 239 taken after its read (A-HDMIDDCW); control:
+//                the write's bits set at its command, the handler takes them and the poll spins
 //   node emu/test/test_hdmi.mjs [--session] [--camapp3]   (OM_EMU_MODEL=E146 node emu/test/test_hdmi.mjs --session: another body)
 import { createMachine, HDMI_WINDOW, HDMI_DOORBELL } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
@@ -94,7 +98,16 @@ function deviceTests(ok) {
   // the HDMI open's registers: the SCDC write, UPDCTRL's update, the PHY words beside the lane word
   set(0x94, 0xff); set(0xc00, 0); set(0xa80, 0xa8); set(0xa81, 0x20); set(0xa82, 0);
   set(0xa83, 128);
-  ok(hdmi.reg[0x94] === 0xc0 && m.dbgRead(HDMI_WINDOW + W_SCDC_WRITES, 4)[0] === 1, `command 128 to the SCDC's TMDS configuration is not acknowledged: 0x94 bits 7 and 6 (0x${hdmi.reg[0x94].toString(16)}), counted`);
+  // A-HDMIDDCW: the write completes at the first CPU read of 0x94's word, which returns its done bits; a debugger read
+  // does not complete it, and another DDC command while it is in flight is refused
+  ok(hdmi.reg[0x94] === 0 && (rd(0x90) & 0x10) === 0 && intc.line[irq] === 0 && m.dbgRead(HDMI_WINDOW + W_SCDC_WRITES, 4)[0] === 1,
+    `command 128 to the SCDC's TMDS configuration is in flight after the command: 0x94 0x${hdmi.reg[0x94].toString(16)}, IRQ 239 low, counted`);
+  ok(hdmi.read(0x94, 4, true) === 0 && hdmi.reg[0x94] === 0, 'a debugger read of 0x94 does not complete the write');
+  ok(throwsAs(() => set(0xa83, 130), BUS), 'a DDC command while the write is in flight is a bus error');
+  ok((rd(0x94) & 0xff) === 0xc0 && (rd(0x90) & 0x10) && intc.line[irq] === 1,
+    `the first read of 0x94 returns the write not acknowledged: bits 7 and 6 (0x${hdmi.reg[0x94].toString(16)}), with the summary's bit 4 and IRQ 239`);
+  set(0x94, 0xff);
+  ok(hdmi.reg[0x94] === 0 && intc.line[irq] === 0, 'the poll\'s write of 0xff clears them and IRQ 239 drops');
   set(0xa81, 0x21);
   ok(throwsAs(() => set(0xa83, 128), BUS), 'another DDC write is a bus error');
   set(0x9e, 0x80);
@@ -253,15 +266,16 @@ export async function hdmiCamapp3Session() {
   try { await camapp3Body(ok, bad); } catch (e) { ok(false, `session: ${e.message.slice(0, 600)}`); }
   return { checks, bad };
 }
+const SCDC_POLL_END = 0x501D51F7, SCDC_POLL_LOOP = 0x501D51D7, IRQ239_HANDLER = 0x501D508A;
 async function camapp3Body(ok, bad) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL } = await import('../src/fw/model.mjs');
   if (MODEL !== 'E143') { bad.push(`control camapp 3's HDMI output is E143's here, not ${MODEL}'s`); return; }
-  // the lab's display mode (OM_EMU_DISPLAY=lab): with K-DISPTASK, the default, the HDMI open's SCDC-write poll on the
-  // DISPLAY task is refused under control camapp 3 (src/lab/disptask.mjs, test_disptask.mjs (e); docs/hle-gaps/4.1.md 4.1.9)
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, display_task: 'lab' };
+  // the default display mode (K-DISPTASK on E143): the HDMI open runs on the DISPLAY task with IRQ 239 acceptable and
+  // its SCDC write's poll ends at its first read (A-HDMIDDCW; docs/hle-gaps/4.1.md 4.1.22)
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, hdmi: 'on' }, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;
   pl.open_session();
@@ -270,6 +284,11 @@ async function camapp3Body(ok, bad) {
   const own = (e0) => lab.kernel.errors.slice(e0).filter(([c]) => !EXPECTED_ERRLOG.has(c));
   let layouts = 0;
   lab.observe(SET_OUTPUT_HDMI, () => { layouts++; }, 'test: setOutputType\'s HDMI layout');
+  // the SCDC write's poll ends (0x501d51f7, D) on the DISPLAY task at PSW 0xf00 with the bits its read returned, and
+  // IRQ 239's handler (0x501d508a) is taken after that read (A-HDMIDDCW)
+  const scdc = [], irq239 = [];
+  lab.observe(SCDC_POLL_END, (l, r) => { scdc.push({ psw: r.psw >>> 0, d0: r.d0 & 0xff, task: lab.display_task?.running() ?? null, handlers: irq239.length }); }, 'test: the SCDC poll\'s end');
+  lab.observe(IRQ239_HANDLER, (l, r) => { irq239.push(r.psw >>> 0); }, 'test: IRQ 239\'s handler');
   ca.tra_native.splice(0);
   const e0 = lab.kernel.errors.length;
   // the plug; then 2 s, past the display's 1 s guard between two device changes (0x62a3541c, set by the open at
@@ -277,6 +296,11 @@ async function camapp3Body(ok, bad) {
   // vain (errlog 0x37003119, 0x501c3cc1)
   const rec = pl.run_input({ type: 'hdmi', action: 'plug' });
   idle(2000);
+  ok(scdc.length === 1 && scdc[0].psw === 0xf00 && scdc[0].d0 === 0xc0 && scdc[0].task === true && scdc[0].handlers === 3 && irq239.length === 4 && irq239.every((p) => p === 0xd00),
+    `the SCDC write's poll ends on the DISPLAY task at PSW 0xf00 with 0x94's bits 7 and 6, IRQ 239's handler taken (at IM 5) after its read and before its end, the third after the two E-DDC reads, the fourth the update's: ${JSON.stringify({ scdc, irq239 })}`);
+  const dt = lab.display_task;
+  ok(dt !== null && dt.taken.some((x) => x.cmd === 45) && dt.hdmi_opens.length === 1 && dt.hdmi_opens[0].cmd === 45 && pl.stand_ins_in_use().includes('A-HDMIDDCW'),
+    `the DISPLAY task (K-DISPTASK) ran DISPLAY cmd 45 and set channel 0's line time once; A-HDMIDDCW in use: ${JSON.stringify(dt?.hdmi_opens ?? null)}`);
   const tra = ca.tra_native.splice(0).filter(([id]) => id === 588);
   ok(tra.length === 2 && tra.every(([, , res]) => res === 0) && !ca.outdev_done.length && !pl.stand_ins_in_use().includes('S-OUTDEV'),
     `the plug's two TRA 588 (the HDMI output, then HDMI and the TFT) answered 0 by the component, no S-OUTDEV: ${JSON.stringify(tra)}`);
@@ -339,6 +363,21 @@ async function camapp3Body(ok, bad) {
       `control, S-PROP not following: no HDMI layout (${hdmi2}, other branch ${other2}), channel 0 without planes: ${c2.status} ${JSON.stringify(c2.header)}`);
   }
   cl.close_session();
+  // the control for A-HDMIDDCW: the DDC write's done bits set at its command, as the model had them until 2026-12-03:
+  // IRQ 239's handler takes them before the poll's first read and the poll spins (stopped here at its 1000th pass)
+  const cw = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, hdmi: 'on' }, env);
+  cw.camapp_components = true; cw.camapp_native_tra = true;
+  cw.open_session();
+  {
+    const lab3 = cw.session.lab, dev = lab3.sim.m.devices.hdmi, write0 = dev.ddcWrite.bind(dev);
+    dev.ddcWrite = () => { write0(); dev.reg[0x94] |= dev.ddcPending; dev.ddcPending = 0; };
+    let passes = 0, err = null;
+    lab3.observe(SCDC_POLL_LOOP, () => { if (++passes >= 1000) throw new Error(`test: the SCDC poll's ${passes}th pass`); }, 'test: the SCDC poll\'s loop');
+    try { cw.run_input({ type: 'hdmi', action: 'plug' }); } catch (e) { err = e.message; }
+    ok(err !== null && /SCDC poll's 1000th pass/.test(err) && dev.reg[0x94] === 0,
+      `control, the write's bits at its command: the handler clears them (0x94 0x${dev.reg[0x94].toString(16)}) and the poll spins: ${err?.slice(0, 200)}`);
+  }
+  cw.close_session();
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

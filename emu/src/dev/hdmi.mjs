@@ -24,10 +24,11 @@
 //             takes the buffer as the block). Command 128 is a DDC write (D: the HDMI open's SCDC write 0x501d5186
 //             puts slave 0xa8 in 0xa80, offset 0x20 in 0xa81, 0 in 0xa82 and the byte in 0xc00, then waits for any of
 //             0x94's bits 5..7); the model takes only that one, the SCDC's TMDS configuration: the lab sink has no SCDC
-//             (its EDID has no HDMI Forum block, an HDMI 1.4 sink), so the write is not acknowledged and 0x94 bits 7
-//             and 6 are set at once (I: done and failure, the bits the IRQ 239 handler turns into the DDC wait's
-//             pattern 2, "DDC RETRY"; D: the open goes on either way). Any other command or DDC write, or a read past
-//             the sink's EDID, is UNKNOWN
+//             (its EDID has no HDMI Forum block, an HDMI 1.4 sink), so the write is not acknowledged: 0x94 bits 7
+//             and 6 (I: done and failure, the bits the IRQ 239 handler turns into the DDC wait's pattern 2, "DDC
+//             RETRY"; D: the open goes on either way). The write's done bits are set at the first CPU read of the
+//             word holding 0x94 after the command, and that read returns them (A-HDMIDDCW, below). Any other command
+//             or DDC write, a DDC command while a write is in flight, or a read past the sink's EDID, is UNKNOWN
 //   0x11      UPDCTRL (the driver's name, D: "UPDCTRL factor:" 0x501d291c): a write with bit 7 set requests an update
 //             of the factors in its low bits, and the update is done at once: 0x96 bit 7 is set (D: the open's wait
 //             0x501d5149 takes the flag that only 0x96 bit 7 sets, the status reader 0x501d1985, and the open prints
@@ -37,6 +38,22 @@
 //             most of them once per open and reads few, each read back to be modified (D: the reads' callers)
 // Any other word, width or alignment, a write to a read-only register and a lane word of another form are UNKNOWN
 // (bus error, printed for a CPU access).
+//
+// A-HDMIDDCW (docs/hle-gaps/4.1.md 4.1.22): the DDC write completes inside the poll that follows its command. The
+// HDMI open's SCDC write (0x501d5186) stores command 128 and polls 0x94 for any of bits 5..7 with no timeout
+// (0x501d51c9..0x501d51f5), then writes 0xff to it (D). IRQ 239's handler (0x501d508a, level 5) takes the 0x94 bits
+// that 0x9c enables and writes them back (the status reader 0x501d1985, D); the EDID read enabled 0x9c's bits 5..7
+// (0x501d3135, flags 0x70) and nothing disables them before the open (the only disable of all, 0x501d5f17, is in the
+// close, D); neither the driver nor the open masks interrupts (no PSW write in 0x501d1381..0x501d6ad0, D), and the
+// DISPLAY task runs at PSW 0xf00 (the kernel's exit sets it, kernel spec section 9, D; X under control camapp 3). Had
+// the bits been set before the poll's first read, the handler would take them first and the poll would never end; the
+// camera's HDMI output opens (manual), so on the camera the read that sees the write done comes before the interrupt
+// is taken (I from D). A DDC transaction takes bus time (a write of the slave, the offset and one byte is 27 SCL
+// cycles, about 0.3 ms at 100 kHz; the bus rate is not read, ?) while the poll's read comes a few instructions after the
+// command, so the model completes the write at that read: the read returns the bits, IRQ 239 rises with it and is taken
+// after the read where the PSW admits it (the handler then clears the bits and sets the DDC flag's pattern 2), and
+// where it does not (IM 0, the lab's DISPLAY runs) the poll's write of 0xff clears them as before. The E-DDC read
+// (command 130) keeps its completion at once: its caller waits for the interrupt and reads 0x94 only in the handler.
 //
 // The PHY / PLL words beside the lane word (board hdmi.lanes + PHY_WORDS; D: the power step 0x501d174f, the clock
 // steps 0x500640db / 0x500640ec, the format's PLL settings 0x501d5205): storage, reset 0 (I); the lab stub's before
@@ -103,6 +120,7 @@ export class Hdmi {
     this.pin = 0;
     this.status = 0;
     this.enable = 0;
+    this.ddcPending = 0;       // A-HDMIDDCW: a DDC write's done bits, set in 0x94 at the next CPU read of its word
     const off = allocWindow(WINDOW_SIZE);
     this.win = new Uint32Array(buf, off, WINDOW_SIZE / 4);
     this.winBytes = new Uint8Array(buf, off, WINDOW_SIZE);
@@ -142,6 +160,8 @@ export class Hdmi {
     if (r === SUMMARY) return this.summary();
     return this.reg[r];
   }
+  // the SCDC writes the transmitter took (A-HDMIDDCW applies from the first)
+  scdcWrites() { return this.win[W_SCDC_WRITES >> 2]; }
   inBuffer(off) { return off >= DDC_BUFFER && off < DDC_BUFFER_END; }
   read(off, size, dbg) {
     if (this.inBuffer(off) && (size === 1 || (size === 4 && !(off & 3)))) {
@@ -150,6 +170,11 @@ export class Hdmi {
       return v >>> 0;
     }
     if (size !== 4 || (off & 3) || !WORDS.has(off)) return this.txUnknown('read', off, size, 0, dbg);
+    if (!dbg && off === (STATUS[1] & ~3) && this.ddcPending) {     // A-HDMIDDCW: the write completes at this read
+      this.reg[STATUS[1]] |= this.ddcPending;
+      this.ddcPending = 0;
+      this.update();
+    }
     let v = 0;
     for (let i = 0; i < 4; i++) v |= this.byte(off + i) << (8 * i);
     return v >>> 0;
@@ -160,7 +185,7 @@ export class Hdmi {
     for (let i = 0; i < 4; i++) {
       if (keep & (1 << i)) continue;
       const r = off + i, b = (value >>> (8 * i)) & 0xff;
-      if (READ_ONLY.has(r) || (r === DDC_COMMAND && b !== DDC_READ && b !== DDC_WRITE)) return this.txUnknown('write', off, size, value, dbg);
+      if (READ_ONLY.has(r) || (r === DDC_COMMAND && ((b !== DDC_READ && b !== DDC_WRITE) || this.ddcPending))) return this.txUnknown('write', off, size, value, dbg);
     }
     for (let i = 0; i < 4; i++) {
       if (keep & (1 << i)) continue;
@@ -178,14 +203,14 @@ export class Hdmi {
     this.update();
   }
   // the DDC write the command starts: only the SCDC's TMDS configuration, which the lab sink, having no SCDC, does not
-  // acknowledge (done and failure at once)
+  // acknowledge (done and failure), completing at the next CPU read of 0x94's word (A-HDMIDDCW)
   ddcWrite() {
     const r = this.reg;
     if (!this.plugged || r[DDC_SEGMENT] !== SCDC_SLAVE || r[DDC_OFFSET] !== SCDC_TMDS_CONFIG || r[DDC_COUNT] !== 0) {
       this.m.stderr(`om-emu: om1.hdmi UNKNOWN DDC write to slave 0x${r[DDC_SEGMENT].toString(16)} offset 0x${r[DDC_OFFSET].toString(16)} of ${r[DDC_COUNT] + 1} bytes (cable ${this.plugged ? 'in' : 'out'}) pc ${hex8(ctx.pc())}`);
       throw BUS;
     }
-    r[STATUS[1]] |= DDC_DONE_NACK;
+    this.ddcPending = DDC_DONE_NACK;
     this.win[W_SCDC_WRITES >> 2] += 1;
   }
   // the E-DDC read the command starts: the sink's bytes into the buffer, done and success at once

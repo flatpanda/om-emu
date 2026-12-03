@@ -39,13 +39,6 @@ import { packRegs } from './sim.mjs';
 export const DISPLAY_ENTRY = A(0x501C3035), DISPLAY_TID_WORD = A(0x60042D92), DISPLAY_QUEUE_WORD = A(0x600432D4);
 export const RECV_CALL = A(0x501C308B), RECV_RETURN = A(0x501C3092), MSG_AT = 44, DISPLAY_PRI = 26, DISPLAY_STATIC_ID = 54;
 export const SYNC_SEND = A(0x5002E39D);
-// the HDMI open's SCDC write (0x501d5186): after the DDC write command it polls 0x94 for any of bits 5..7 with no
-// timeout, first at 0x501d51c9 (the reads 0x501d55d8(148) at 0x501d51cc / 0x501d51da / 0x501d51ec, D). E146's and
-// E147's copies of the function (0x501db234, 0x501e2b91 by the port) have the same bytes but for the call displacements,
-// so the poll is at the same offset (D)
-export const SCDC_POLL = A(0x501D5186) + 0x43;
-// IRQ 239's level (the HDMI init attaches it at level 5, X: test_hdmi.mjs)
-const HDMI_IRQ_LEVEL = 5;
 const TTS_WAI = 4;
 // K-DISPVSYNC: the lab time one wait of the DISPLAY task for a frame may take before it is an error (a frame is 16.7 ms
 // on the TFT and the EVF, 20 ms at the slowest of display.mjs PERIODS_US)
@@ -107,7 +100,6 @@ export class DisplayTask {
     this.tid = tid;
     lab.observe(RECV_CALL, (l, r) => this._recv_call(r), 'obs-disptask-recv');
     lab.observe(RECV_RETURN, (l, r) => this._recv_return(r), 'obs-disptask-taken');
-    if (lab.hdmi) lab.observe(SCDC_POLL, (l, r) => this._scdc_poll(r), 'obs-disptask-scdc');
     lab.lt.allow.add(DISPLAY_ENTRY);
     this.vsync = lab.mutant !== 'no-dispvsync';
     if (this.vsync) lab.lt.idle_time = () => this.idle_time();
@@ -138,19 +130,6 @@ export class DisplayTask {
       lab.sim.set_registers(r);
       this.hdmi_opens.push({ step: lab.step_tag, cmd: rec?.cmd ?? null, ...line });
       if (rec) rec.hdmi_line = line;
-    }
-  }
-  // --hdmi on: the HDMI open's SCDC write polls 0x94 for the DDC's done bits, which the device sets at once (I,
-  // src/dev/hdmi.mjs) and IRQ 239's handler clears (it writes back bits 6 and 7, X). Where the DISPLAY task runs it with
-  // IRQ 239 acceptable (PSW IE, IM above level 5) the handler takes them before the poll's first read and the poll spins
-  // for good (X: control camapp 3, whose application task's send leaves the task at IM 7); the lab's runs, and the
-  // task woken by the lab task inside a harness call, run it at IM 0 and the poll sees them (X). Which of the two the
-  // camera does (the DDC write's time, the handler's order) is ?, so the case is an error, not a guess
-  _scdc_poll(r) {
-    if (!this.running()) return;
-    const ie = (r.psw & 0x800) !== 0, im = (r.psw >>> 8) & 7;
-    if (ie && im > HDMI_IRQ_LEVEL) {
-      throw new FirmwareError(`K-DISPTASK: the HDMI open's SCDC-write poll ${h8(SCDC_POLL)} runs on the DISPLAY task at PSW 0x${(r.psw >>> 0).toString(16)} (IM ${im}): IRQ 239's handler would clear 0x94's done bits before the poll reads them, and the poll has no timeout; how the camera passes it is not known (docs/hle-gaps/4.1.md 4.1.9; OM_EMU_DISPLAY=lab runs it at IM 0)`);
     }
   }
   _recv_return(r) {

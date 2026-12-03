@@ -21,13 +21,16 @@
 //                    (d) --hdmi on, the plug (camapp 1, S-OUTDEV): the TFT frame before it, the GUI state, the HDMI device
 //                    open and channel 0's line time as with the lab's runs; with the task the line time set at DISPLAY
 //                    cmd 45's end (format 13), once
-//                    (e) control camapp 3 with --hdmi on, the plug: with the task the HDMI open's SCDC-write poll is
-//                    refused (K-DISPTASK, IRQ 239 acceptable on the DISPLAY task); with the lab's runs it goes on
-//                    (test_hdmi.mjs hdmiCamapp3Session pins lab)
-//   disptaskModelSession  (a) and (d) on the model of OM_EMU_MODEL (E146, E147: bin/test.mjs runs each in a process of
-//                    its own)
+//                    (e) control camapp 3 with --hdmi on, the plug and the unplug: channel 0's GUI composite (A15),
+//                    the TFT's frame after the unplug, the opened word, channel 0's line time, the GUI state and the
+//                    errlog as with the lab's runs; with the task the DISPLAY task ran the HDMI open (its SCDC write's
+//                    poll at IM 7 ends at its first read, A-HDMIDDCW; refused by K-DISPTASK until 2026-12-03)
+//   disptaskModelSession  (a), (d) and (e) on the model of OM_EMU_MODEL (E146, E147: bin/test.mjs runs each in a
+//                    process of its own); (e) with the task only, its frames checked for what they show (the lab's
+//                    runs stop in the HDMI open's run there)
 //   node emu/test/test_disptask.mjs [--units | --model]   (OM_EMU_MODEL=E146 node emu/test/test_disptask.mjs --model)
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 
 const tester = () => {
   const bad = [];
@@ -105,7 +108,7 @@ async function runner(t) {
     return r;
   };
   const waits = (x) => x.task && x.task.tid === tid && x.task.state === TTS_WAI && x.task.waiting && x.task.receives === x.task.taken + 1;
-  return { run, both, waits, D };
+  return { run, both, waits, D: { ...D, MODEL } };
 }
 // (a) the default session
 function sessionA(t, { both, waits }) {
@@ -157,6 +160,89 @@ function sessionD(t, { both, waits, D }) {
   }
 }
 
+// (e) control camapp 3 with --hdmi on: the plug, channel 0's GUI, the unplug back to the TFT. With the task the HDMI
+// open runs on the DISPLAY task at IM 7 and its SCDC write's poll ends at its first read (A-HDMIDDCW, src/dev/hdmi.mjs;
+// docs/hle-gaps/4.1.md 4.1.22), where until 2026-12-03 K-DISPTASK refused it
+function sessionE(t, { both, waits, D }) {
+  const { ok } = t;
+  const tag = 'control camapp 3 with --hdmi on, the plug and the unplug';
+  const digest = (px) => createHash('sha256').update(Uint32Array.from(px)).digest('hex').slice(0, 16);
+  const c3 = (pl) => { pl.camapp_components = true; pl.camapp_native_tra = true; };
+  const r = both(tag, { hdmi: 'on' }, c3, ({ pl, s, lab }) => {
+    const rest = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const e0 = lab.kernel.errors.length;
+    pl.run_input({ type: 'hdmi', action: 'plug' });
+    rest(2000);
+    const opened = lab.sim.u32(D.OPENED_WORD) >>> 0, line = lab.line_ns.get('hdmi') ?? null, gui = s.status().gui;
+    lab.vsc.set_assume(0, lab.vsc.assumed(0) | 1);
+    const c = lab.compose('hdmi', true, true);
+    const ch0 = c.raw.length ? digest(c.raw) : null;
+    pl.run_input({ type: 'hdmi', action: 'unplug' });
+    rest(1000);
+    const tft = digest(s.frame('next', true)[2]);
+    const errs = lab.kernel.errors.slice(e0).map(([x]) => h8(x));
+    return { frames: [ch0, tft], opened, line, gui, drawn: c.header?.drawn ?? null, back: lab.sim.u32(D.OPENED_WORD) >>> 0, errs, scdc: lab.sim.m.devices.hdmi.scdcWrites(),
+      opens: lab.display_task?.hdmi_opens ?? null };
+  });
+  const { lab: l, task: k } = r;
+  if (l && k) {
+    ok(k.opened === l.opened && (k.opened & D.HDMI_MASK) && (k.opened & 1) && JSON.stringify(k.line) === JSON.stringify(l.line) && k.line?.format === 13 && k.gui === l.gui && k.drawn > 0 && k.frames[0] !== null,
+      `${tag}: the HDMI device and the TFT open (0x${k.opened.toString(16)}, lab 0x${l.opened.toString(16)}), channel 0's line time ${JSON.stringify(k.line)}, the GUI ${k.gui} and channel 0's planes drawn (${k.drawn}) as with the lab's runs`);
+    ok(k.back === 1 && l.back === 1 && JSON.stringify(k.errs) === JSON.stringify(l.errs) && k.scdc === 1 && l.scdc === 1,
+      `${tag}: back to the TFT at the unplug (0x${k.back.toString(16)}), the errlog as with the lab's runs (${JSON.stringify(k.errs)} vs ${JSON.stringify(l.errs)}), one SCDC write each`);
+    ok(k.opens?.length === 1 && k.opens[0].cmd === 45 && waits(k) && k.used.includes('A-HDMIDDCW') && k.used.includes('K-DISPTASK') && !k.harness.length,
+      `${tag}: with the task the DISPLAY task ran the HDMI open (cmd 45, ${JSON.stringify(k.opens)}) and waits in its receive, A-HDMIDDCW in use, no harness run`);
+  }
+}
+
+// (e) on E146 and E147, with the task only: the lab's DISPLAY runs stop there in the HDMI open's run (a vsync wait on
+// channel 0 before its line time is set, X), so the frames are checked against what they show: channel 0's GUI planes
+// drawn with pixels off its background, the TFT's GUI again after the unplug, and the errlog the palette set's three
+// warnings and the movie time query's log (both E143's too) alone
+// the pixels of a composite (RGBA bytes) off a background colour, and the count of pixels (as test_hdmi.mjs)
+const offBackground = (raw, bg) => {
+  const px = new Uint32Array(raw.buffer, raw.byteOffset, raw.length >> 2);
+  let n = 0;
+  for (const p of px) if ((p & 0xFFFFFF) !== bg) n++;
+  return [n, px.length];
+};
+const PALETTE_AGAIN = 0x3700140c, MOVIE_TIME_ERRLOG = 0x39000903;
+function sessionEModel(t, { run, waits, D }) {
+  const { ok, bad } = t;
+  const { MODEL } = D;
+  const tag = `control camapp 3 with --hdmi on, the plug and the unplug (${MODEL}, the task)`;
+  const c3 = (pl) => { pl.camapp_components = true; pl.camapp_native_tra = true; };
+  let k = null;
+  try {
+    k = run('task', { hdmi: 'on' }, c3, ({ pl, s, lab }) => {
+      const rest = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+      const e0 = lab.kernel.errors.length;
+      pl.run_input({ type: 'hdmi', action: 'plug' });
+      rest(2000);
+      const opened = lab.sim.u32(D.OPENED_WORD) >>> 0, line = lab.line_ns.get('hdmi') ?? null;
+      lab.vsc.set_assume(0, lab.vsc.assumed(0) | 1);
+      const c = lab.compose('hdmi', true, true), bg = lab.vsc.bank(0, true).get('BG') >>> 0;
+      const planes = ['OSD1', 'OSD2', 'OSD3'].map((p) => c.planes?.[p]);
+      const ch0 = c.raw.length ? offBackground(c.raw, bg) : [0, 0];
+      pl.run_input({ type: 'hdmi', action: 'unplug' });
+      rest(1000);
+      const f = s.frame('next', true), tft = [f[0], f[1], ...offBackground(f[2], lab.vsc.bank(2, true).get('BG') >>> 0)];
+      const errs = lab.kernel.errors.slice(e0).map(([x]) => x >>> 0).filter((x) => !D.EXPECTED_ERRLOG.has(x));
+      return { opened, line, planes, ch0, tft, back: lab.sim.u32(D.OPENED_WORD) >>> 0, errs, scdc: lab.sim.m.devices.hdmi.scdcWrites(), opens: lab.display_task?.hdmi_opens ?? null };
+    });
+  } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 600)}`); return; }
+  ok((k.opened & D.HDMI_MASK) && (k.opened & 1) && k.line?.format === 13 && k.opens?.length === 1 && k.opens[0].cmd === 45 && k.scdc === 1,
+    `${tag}: the HDMI device and the TFT open (0x${k.opened.toString(16)}), channel 0's line time set once at cmd 45's end (${JSON.stringify(k.opens)}), one SCDC write`);
+  ok(k.planes.every((p) => p?.result === 'drawn' && p.w === 1920 && p.h === 1080) && k.ch0[0] > k.ch0[1] / 100 && k.ch0[0] < k.ch0[1] / 2,
+    `${tag}: the GUI's three planes on channel 0 at 1920 x 1080 (${JSON.stringify(k.planes)}), ${k.ch0[0]} of ${k.ch0[1]} pixels off the background`);
+  ok(k.back === 1 && k.tft[0] === 900 && k.tft[1] === 600 && k.tft[2] > k.tft[3] / 100,
+    `${tag}: back to the TFT at the unplug (0x${k.back.toString(16)}), its GUI again (${JSON.stringify(k.tft)})`);
+  ok(k.errs.filter((x) => x === PALETTE_AGAIN).length === 3 && k.errs.every((x) => x === PALETTE_AGAIN || x === MOVIE_TIME_ERRLOG),
+    `${tag}: the errlog the palette set's three warnings and the movie time query's log alone: ${JSON.stringify([...new Set(k.errs)].map(h8))}`);
+  ok(waits(k) && k.used.includes('A-HDMIDDCW') && k.used.includes('K-DISPTASK') && !k.harness.length,
+    `${tag}: the DISPLAY task waits in its receive, A-HDMIDDCW and K-DISPTASK in use, no harness run`);
+}
+
 export async function disptaskSession() {
   const t = tester();
   const R = await runner(t);
@@ -206,18 +292,7 @@ export async function disptaskSession() {
     }
   }
   sessionD(t, R);
-  // (e) control camapp 3 with --hdmi on: the HDMI open's SCDC-write poll on the DISPLAY task at IM 7 is refused
-  {
-    const tag = 'control camapp 3 with --hdmi on, the plug';
-    const body = ({ pl }) => { pl.run_input({ type: 'hdmi', action: 'plug' }); return { frames: [] }; };
-    const c3 = (pl) => { pl.camapp_components = true; pl.camapp_native_tra = true; };
-    let err = null;
-    try { run('task', { hdmi: 'on' }, c3, body); } catch (e) { err = e.message; }
-    ok(err !== null && /SCDC-write poll .*\(IM 7\)/.test(err), `${tag}: with the task the SCDC-write poll is refused (${err?.slice(0, 300)})`);
-    let lerr = null;
-    try { run('lab', { hdmi: 'on' }, c3, body); } catch (e) { lerr = e.message; }
-    ok(lerr === null, `${tag}: with the lab's runs the open goes on (${lerr?.slice(0, 300)})`);
-  }
+  sessionE(t, R);
   return { checks: t.checks, bad: t.bad };
 }
 
@@ -227,6 +302,7 @@ export async function disptaskModelSession() {
   const R = await runner(t);
   sessionA(t, R);
   sessionD(t, R);
+  sessionEModel(t, R);
   return { checks: t.checks, bad: t.bad };
 }
 

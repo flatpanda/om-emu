@@ -828,8 +828,8 @@ baseline update with a recorded reason.
   wired (the line time at cmd 45's end on the task; the plug on all three as with the runs), S-DISPQ3 unused under CPU
   3 native, H-RESEND's post count taking the kernel's send (`docs/hle-gaps/4.1.md` 4.1.9, "K-DISPTASK the default").
   Golden's Stage 2 play scenarios and modelcheck's E146 / E147 sessions to be re-recorded centrally (evidence
-  firmware). Next: control camapp 3 with `--hdmi on` (the HDMI open's SCDC-write poll, refused on the task: the
-  camera's way past IRQ 239's clear is ?), the touch task's loop (S-TPSEND) and DISPLAY_CHANGE's stand-in as tasks,
+  firmware). Control camapp 3 with `--hdmi on` runs on the task since 2026-12-03 (A-HDMIDDCW, 4.1.22). Next: the
+  touch task's loop (S-TPSEND) and DISPLAY_CHANGE's stand-in as tasks,
   the other bodies' DISPLAY loops.
 
 **Phase 5: hardware evidence (S to start; needs a camera).**

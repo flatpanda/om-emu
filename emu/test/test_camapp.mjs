@@ -404,9 +404,9 @@ export async function traRoutingSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   for (const hdmi of [false, true]) {
-    // --hdmi on under control camapp 3 in the lab's display mode (OM_EMU_DISPLAY=lab): with K-DISPTASK, the default, the
-    // HDMI open's SCDC-write poll on the DISPLAY task is refused (src/lab/disptask.mjs; docs/hle-gaps/4.1.md 4.1.9)
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(hdmi ? { hdmi: 'on' } : {}) }, { ...env, ...(hdmi ? { display_task: 'lab' } : {}) });
+    // --hdmi on under control camapp 3 in the default display mode (K-DISPTASK): the HDMI open runs on the DISPLAY task
+    // and its SCDC write's poll ends at its first read (A-HDMIDDCW; docs/hle-gaps/4.1.md 4.1.22; OM_EMU_DISPLAY=lab before)
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(hdmi ? { hdmi: 'on' } : {}) }, env);
     pl.camapp_components = true; pl.camapp_native_tra = true;
     const tag = hdmi ? '--hdmi on' : 'camapp 3';
     try {

@@ -88,6 +88,28 @@
 // its x. What would settle it: the resizer's program, or a frame read back from a camera.
 // A-IMGPIPE-1 (I): the destination is written and the end raised RUN_NS of lab time after the start (the units' time
 // is not known).
+// S-PIPESTILL (docs/hle-gaps/4.3.md 4.3.23; opt-in: `still` set, which src/lab/rec.mjs does only for the picture's
+// run under OM_EMU_REC_WB=run): the still's development program as the run's phase 5 sets it up, kept as storage. The
+// still's set-up (X, E143, the default session's picture: masks A 0x80051, B 0x640002, C 0xb00) writes, besides the
+// block's own words above, the pages STILL_RANGES: +0x1000 (A bit 6, the stages' block O at +0x80, the writer
+// 0x50482623), +0x3400 and +0x14800 (the unit page copy 0x504825de: 0x504825ec and 0x5048261a), +0x3a00..+0x3c00,
+// +0x8000 and +0x9800 (the resizer side's writer at 0x50482b62.., one page a pipeline), +0xb800..+0xbd00 (the
+// resizers 1 and 2: +0xb870.., +0xbc70), +0xc800..+0x10800 (the table writer 0x50482e6f: the gamma tables at
+// +0xd000, +0xd800, +0xe000, the luminance LUT at +0xf000, the ten tables of 128 at +0xf400..+0x10600; D, 4.8.13's
+// "development's pages"), and the resizers' programs, which 0x50482e38(n) copies to 0x9c220000 + n << 16: n 1 the
+// 5026 words of 0x6065b060 to +0x30000, n 2 the 32 words of 0x6065fee8 to +0x40000 (D). The block's map is
+// therefore the library's whole operand range 0x9c200000..0x9c26ffff (D, 4.3's scan); outside still mode the pages
+// past the decode's are refused as before. Its go (0x5048198b, C bit 2 clear: no codec start; X): +0x034 = B,
+// +0x03c = 0xa00, +0x0cc = 0, +0x024 = A & 0x86800 (0x80000), +0x0e8 = B & 0x700000 (0x600000) and +0x0f4 = 0, with
+// no interrupt enable written (the job's byte +183 is 1, 0x50481b47..51). S-PIPESTILL keeps that go as storage: it
+// starts no run, computes nothing and raises no end (what the still program does to the pixels and what +0x024,
+// +0x0e8 and +0x0f4 = 0 start are not read, I); only the decode's go (+0x0f4 = 5) runs.
+// The second program (X, the request of unit 12, kind 19, in its phase 5: masks A 0x98080, B 0x1190101, C 0x507, the
+// JPEG encode: C bits 1 and 2, the codec's side and stream) writes the pages +0x2000 (A bit 7, the second block at
+// +0x80 and +0x378, the writer 0x504827f1), +0x2a00, +0x3200, +0x3800 (0x50482a82.., 0x50482aef..), +0x9c00 (the
+// resizer side's third page), +0xa000 (0x504825a6), reads back +0x0cf0 and +0x0cfc (0x504824c2, 0x504824dc: the upper
+// and the lower half kept) and in its go +0x1a4 (or 32); then the go starts the JPEG codec with the encode
+// (0x5050a2ba, `+0x008` = 1 at 0x5050a2f2), which the model refuses: the run's stop, the JPEG encoder (S-JPEGENC's).
 // A width other than 4, an unaligned access, an address outside the map, a read of a word the driver does not read,
 // a write of a block word the decode does not write, a debugger write and a start while a run is in progress are
 // UNKNOWN (a bus error, printed for a CPU access). Built by the machine on a board that gives imgpipe
@@ -96,7 +118,9 @@ import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { decodeJpeg } from '../lab/jpeg.mjs';
 import { hex8 } from '../util/hex.mjs';
 
-const PIPE_SIZE = 0x25000, CODEC_SIZE = 0x2000;
+// the block's map: the library's operand range (D); the register file's array covers the decode's +0x000..+0x25000,
+// the still's words past it (the resizers' programs at +0x30000 and +0x40000) are kept in a map
+const PIPE_SIZE = 0x70000, REGS_SIZE = 0x25000, CODEC_SIZE = 0x2000;
 // the block's words the model gives a behaviour
 const COMMIT = 0x2f8, GO = [[0x0c8, 0x102], [0x0cc, 5], [0x0e8, 0x100000], [0x0f4, 5]];
 export const STATUS = [0x10c, 0x110, 0x11c, 0x120, 0x12c];
@@ -112,6 +136,15 @@ const OWN = new Set([0x000, 0x004, 0x010, 0x014, 0x018, 0x01c, 0x020, 0x024, 0x0
 // the units' pages the decode's set-up and end write (storage)
 const RANGES = [[0x400, 0x500], [0x800, 0x900], [0xc00, 0xf00], [0x2400, 0x2600], [0x2e00, 0x2f00],
   [0x3a00, 0x3b00], [0xae00, 0xaf00], [0xb000, 0xb100], [0xb400, 0xb800], [0x20000, 0x25000]];
+// S-PIPESTILL: the still's set-up pages (X, above), storage in still mode only
+export const STILL_RANGES = [[0x1000, 0x1600], [0x2000, 0x2400], [0x2a00, 0x2b00], [0x3200, 0x3300], [0x3400, 0x3600],
+  [0x3800, 0x3900], [0x3a00, 0x3c00], [0x8000, 0x8100], [0x9800, 0x9900], [0x9c00, 0x9d00], [0xa000, 0xa100],
+  [0xb800, 0xbd00], [0xc800, 0x10800], [0x14800, 0x14d00], [0x30000, 0x30000 + 4 * 5026], [0x40000, 0x40000 + 4 * 32]];
+// S-PIPESTILL: the block's own words only the encode program's go writes (+0x1a4, read, or'd with 32 and written back
+// at 0x504819da..e4 before the codec's start)
+const STILL_OWN = new Set([0x1a4]);
+// S-PIPESTILL: the words the still's set-up reads back, storage (X; read-modify-writes, below)
+const STILL_READS = new Set([0xcf0, 0xcfc, 0x1a4]);
 // the words the driver reads on this path
 const READS = new Set([0x110, 0x120, 0x12c, 0x134, 0x13c, 0x140, 0x228, 0x2b4, COMMIT, RSZ_ENABLE, RSZ_STATUS]);
 // the program's words (above)
@@ -154,13 +187,17 @@ export class ImgPipe {
   constructor(machine, clock, intc, bus, cfg) {
     this.m = machine; this.clock = clock; this.intc = intc; this.bus = bus;
     this.cfg = { base: cfg.base, codec: cfg.codec, irq: cfg.irq };
-    this.regs = new Uint32Array(PIPE_SIZE / 4);
+    this.regs = new Uint32Array(REGS_SIZE / 4);
+    this.far = new Map();              // S-PIPESTILL's words at +0x25000 and past: offset -> value
     this.jregs = new Uint32Array(CODEC_SIZE / 4);
     this.written = new Set();          // the block's words written since the last start
     this.jwritten = new Set();         // the codec's
     this.started = false;              // the codec's start written since the last run
     this.due = Infinity; this.pending = null;
     this.runs = 0; this.touched = false;
+    this.still = false;                // S-PIPESTILL: the still's program accepted as storage (src/lab/rec.mjs)
+    this.still_gos = [];               // its newest goes: {n, t_ns, masks: [A, B, C], starts: {0x024, 0x0e8, 0x0f4}, words}
+    this.still_n = 0;
     this.log = [];                     // the newest runs: {n, t_ns, stream, bytes, width, height, dst, pitch, dst_width, dst_height}
     this.dropped = 0;
     intc.drive(this.cfg.irq);
@@ -174,12 +211,15 @@ export class ImgPipe {
     if (!dbg) this.m.stderr(`om-emu: om1.imgpipe UNKNOWN ${kind} ${hex8(addr)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}${why ? ` (${why})` : ''}`);
     throw BUS;
   }
-  known(off) { return off < 0x300 ? OWN.has(off) : RANGES.some(([lo, hi]) => off >= lo && off < hi); }
+  known(off) {
+    if (off < 0x300) return OWN.has(off) || (this.still && STILL_OWN.has(off));
+    return RANGES.some(([lo, hi]) => off >= lo && off < hi) || (this.still && STILL_RANGES.some(([lo, hi]) => off >= lo && off < hi));
+  }
   busy() { return this.due !== Infinity; }
-  r(off) { return this.regs[off >> 2]; }
+  r(off) { return off < REGS_SIZE ? this.regs[off >> 2] : (this.far.get(off) ?? 0); }
   update() { this.intc.setLine(this.cfg.irq, IRQ_PAIRS.some(([s, e]) => (this.r(s) & this.r(e)) !== 0)); }
   read(off, size, dbg) {
-    if (size !== 4 || (off & 3) || !READS.has(off)) return this.unknown('read', this.cfg.base + off, size, 0, dbg);
+    if (size !== 4 || (off & 3) || !(READS.has(off) || (this.still && STILL_READS.has(off)))) return this.unknown('read', this.cfg.base + off, size, 0, dbg);
     return this.regs[off >> 2];
   }
   write(off, value, size, dbg) {
@@ -193,6 +233,17 @@ export class ImgPipe {
       this.regs[off >> 2] = 0; return;
     }
     if (off === COMMIT) { this.regs[off >> 2] = (value & ~0xff) >>> 0; return; }
+    if (off === GO.at(-1)[0] && this.still && value === 0) {
+      // S-PIPESTILL: the still's go, kept (no run, no end)
+      if (this.busy()) return no('a start while a run is in progress');
+      const r = (o) => this.r(o);
+      this.still_n += 1;
+      this.still_gos.push({ n: this.still_n, t_ns: this.clock.t, masks: [r(0x004), r(0x014), r(0x01c)], starts: { 0x024: r(0x024), 0x0e8: r(0x0e8), 0x0f4: value }, words: this.written.size });
+      if (this.still_gos.length > RUNS_KEPT) this.still_gos.shift();
+      this.written.clear(); this.jwritten.clear(); this.started = false;
+      this.regs[off >> 2] = value;
+      return;
+    }
     if (off === GO.at(-1)[0]) {
       if (this.busy()) return no('a start while a run is in progress');
       const why = this.start(value);
@@ -203,6 +254,7 @@ export class ImgPipe {
       return;
     }
     this.written.add(off);
+    if (off >= REGS_SIZE) { this.far.set(off, value); return; }
     this.regs[off >> 2] = value;
     if (IRQ_PAIRS.some(([, e]) => e === off)) this.update();
   }

@@ -351,11 +351,11 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 // unit 11's model (S-IMGPRO11) on a bare machine; its window code (H-WINDOW) on E143, E146 and E147, the firmware's
 // driver natively on it and the run's probe under OM_EMU_REC_WB=run (E143) in a process of its own
 {
-  const { imgpro11Units } = await import('../test/test_imgpro11.mjs');
-  const iu = imgpro11Units();
-  console.log(`unit 11 (S-IMGPRO11), its units: ${iu.checks - iu.bad.length}/${iu.checks}`);
-  iu.bad.forEach((x) => console.log('  ', x));
-  bad += iu.bad.length;
+  const { imgpro11Units, stillUnits } = await import('../test/test_imgpro11.mjs');
+  const iu = imgpro11Units(), su = stillUnits();
+  console.log(`unit 11 (S-IMGPRO11), its units: ${iu.checks - iu.bad.length}/${iu.checks}; unit 12 and the still mode (S-IMGPRO12, S-PIPESTILL): ${su.checks - su.bad.length}/${su.checks}`);
+  [...iu.bad, ...su.bad].forEach((x) => console.log('  ', x));
+  bad += iu.bad.length + su.bad.length;
   const { spawnSync } = await import('node:child_process');
   const r = spawnSync(process.execPath, [new URL('../test/test_imgpro11.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E143' }, encoding: 'utf8' });
   const lines = (r.stdout + r.stderr).trim().split('\n');

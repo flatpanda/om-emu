@@ -8,6 +8,14 @@
 //                   with a value other than 1, without the whole parameter block and while a run is in progress; the end
 //                   raised RUN_NS of lab time after the start (A-IMGPRO11-1) with no memory written, IRQ 296 while the
 //                   end and the enable are set, the status written to clear
+//   stillUnits      (pure) unit 12 at 0x9c480000 (S-IMGPRO12, unit 11's model with unit 12's layout; 4.3.23) with its
+//                   driver's writes in order: the start 0x5050cad7 (+0x074 = 1..32, the 949 words +0x080..+0xf50), the
+//                   go 0x5050cb7d, the handler 0x5048c1b0's acknowledge, the end 0x5050cba0; a start refused with 948
+//                   words, the second start's +0xf54 storage and +0xf58 refused; IRQ 297. And the pipeline block's still
+//                   mode (S-PIPESTILL): outside it the still's pages (+0x1014, +0x2080, +0x30000, +0x40000..), +0x1a4
+//                   and the read-back +0x0cf0 are refused as before; inside it they are storage, the go with +0x0f4 = 0
+//                   is kept (its masks and start words) with no run, no end and IRQ 288 low, a word past the pages
+//                   (+0x2600, +0x50000) and the codec's encode select are still refused
 //   windowForms     (firmware: the main blocks of E143, E146 and E147) unit11Window finds unit 11's go, the window code
 //                   it calls and the window's copy on each body: E143 0x3ffe1bbd at 0x51a70bbd, E146 0x3ffe1bbd at
 //                   0x51a82bbd, E147 0x3ffe1d22 at 0x51a8cd22, the window's memcpy (the port's) at the same distance;
@@ -19,15 +27,19 @@
 //                   its end raised, IRQ 296 taken by the handler natively, which acknowledges the status and clears the
 //                   enable; the end powers the unit down. Then the run's probe (OM_EMU_REC_WB=run, a second session): the
 //                   picture's run natively past H-RECWB's set reaches unit 11's start (505 parameter words written, the
-//                   unit powered up) and stops before the go, at the pipeline block's 0x9c203440 written 3 by
-//                   0x504825ec in the request's phase 5 (S-IMGPIPE refuses it): the next stop (4.3.20)
+//                   unit powered up), its go after the request's phase 5 sets up the pipeline block's still program
+//                   (S-PIPESTILL: kept once, masks 0x80051, 0x640002, 0xb00, +0x0f4 = 0), unit 12's start (the 949
+//                   words; its first five 0x01010003, 5452, 4165, 5184, 3904) and go natively, and stops in unit 12's
+//                   phase 5 at the JPEG codec's encode select, 0x99900008 written 1 by 0x5050a2f2, after the encode
+//                   program's set-up: the next stop (4.3.23). Unit 11's block's words 1 and 2 are the Bayer frame's
+//                   5208 x 3912 (S-RAWFRAME's geometry)
 //   node emu/test/test_imgpro11.mjs [--session] [--no-probe]
 import fs from 'node:fs';
 import path from 'node:path';
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
-import { RUN_NS, PARAM_NEED } from '../src/dev/imgpro11.mjs';
+import { RUN_NS, PARAM_NEED, UNITS } from '../src/dev/imgpro11.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e === cls || e instanceof cls) return true; throw e; } };
 const tester = () => { const bad = []; let checks = 0; return { bad, get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); } }; };
@@ -94,6 +106,60 @@ export function imgpro11Units() {
   // the end (0x5050bbc3)
   wr(0x020, 7); wr(0x008, 1); wr(0x070, 31); wr(0x04c, 1); wr(0x044, 1); wr(0x000, 1); rd(0x000);
   ok(!u.powered && !u.busy() && !line(), 'the end powers the unit down');
+  return t;
+}
+
+export function stillUnits() {
+  const t = tester(), { ok } = t;
+  const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 });
+  const { imgpro12: u, imgpipe: p, intc, clock } = m.devices, irq = BOARD.imgpro12.irq, need = UNITS[12].need;
+  let said = '';
+  m.stderr = (s) => { said = s; };
+  const rd = (o, w = 4) => u.read(o, w, false), wr = (o, v, w = 4) => u.write(o, v, w, false);
+  ok(u !== undefined && u.cfg.base === 0x9C480000 && irq === 297 && need === 949 && u !== m.devices.imgpro11 && !u.touched, 'the machine builds unit 12 on the E143 board with IRQ 297 and 949 parameter words, untouched');
+  ok(throwsAs(() => rd(0x080), BUS) && /om1\.imgpro12 UNKNOWN read 0x9c480080/.test(said), `unit 12's refusals name it (${said})`);
+  const start = (n = need) => {
+    wr(0x004, 1); rd(0x004); wr(0x040, 1); wr(0x048, 1);
+    for (const v of [1, 2, 4, 8, 16, 32]) wr(0x074, v);
+    for (let i = 0; i < n; i++) wr(0x080 + 4 * i, (0x2000 + i) >>> 0);
+  };
+  const go = () => { wr(0x028, 1); wr(0x020, 7); wr(0x00c, 1); wr(0x018, 1); };
+  start(need - 1); wr(0x00c, 1);
+  ok(throwsAs(() => wr(0x018, 1), BUS) && /1 of the parameter block's words \+0x080\.\.\+0xf50/.test(said) && u.runs === 0, `a start with 948 of the 949 words is refused (${said})`);
+  u.params.clear();
+  wr(0xf54, 5);
+  ok(u.regs[0xf54 >> 2] === 5 && throwsAs(() => wr(0xf58, 1), BUS), 'the second start\'s last word +0xf54 is storage, +0xf58 a bus error');
+  u.params.clear();
+  start();
+  const t0 = clock.t;
+  go();
+  ok(u.runs === 1 && u.busy() && u.pending?.words === need, `the start's 949 words and the go start a run (${u.pending?.words})`);
+  u.complete(t0 + RUN_NS);
+  ok(!u.busy() && intc.line[irq] === 1 && u.last()?.end_ns - u.last()?.t_ns === RUN_NS, `the end RUN_NS on (A-IMGPRO11-1), IRQ ${irq} high`);
+  const st = rd(0x020), en = rd(0x028);
+  wr(0x020, st & en); wr(0x028, 0);
+  wr(0x020, 7); wr(0x008, 1); wr(0x070, 63); wr(0x04c, 1); wr(0x044, 1); wr(0x000, 1); rd(0x000);
+  ok(intc.line[irq] === 0 && !u.powered && m.devices.imgpro11.runs === 0, 'the handler\'s acknowledge and the end: the line low, powered down; unit 11 untouched');
+  // the pipeline block's still mode (S-PIPESTILL)
+  const pw = (o, v) => p.write(o, v >>> 0, 4, false), pr = (o) => p.read(o, 4, false);
+  const still = [[0x1014, 1], [0x2080, 2], [0x3440, 3], [0xa06c, 4], [0xd000, 5], [0x14800, 6], [0x30000, 7], [0x30000 + 4 * 5025, 8], [0x40000 + 4 * 31, 9]];
+  ok(!p.still && still.every(([o, v]) => throwsAs(() => pw(o, v), BUS)) && [0x0cf0, 0x1a4].every((o) => throwsAs(() => pr(o), BUS)) && throwsAs(() => pw(0x1a4, 32), BUS),
+    'outside still mode the still\'s pages, +0x1a4 and the read-backs are refused as before');
+  p.still = true;
+  for (const [o, v] of still) pw(o, v);
+  pw(0x0cf0, 0x12340000); pw(0x1a4, pr(0x1a4) | 32);
+  ok(still.every(([o, v]) => p.r(o) === v) && pr(0x0cf0) === 0x12340000 && pr(0x1a4) === 32, 'in still mode the still\'s pages are storage, +0x0cf0 and +0x1a4 read back');
+  ok([0x2600, 0x30000 + 4 * 5026, 0x40080, 0x50000, 0x6fffc].every((o) => throwsAs(() => pw(o, 1), BUS)), 'a word past the still\'s pages is still refused');
+  for (const [o, v] of [[0x004, 0x80051], [0x014, 0x640002], [0x01c, 0xb00], [0x034, 0x640002], [0x03c, 0xa00], [0x0cc, 0], [0x024, 0x80000], [0x0e8, 0x600000]]) pw(o, v);
+  pw(0x0f4, 0);
+  const g = p.still_gos.at(-1);
+  ok(p.still_n === 1 && g?.masks.join() === [0x80051, 0x640002, 0xb00].join() && g.starts[0x0e8] === 0x600000 && g.starts[0x024] === 0x80000 && p.runs === 0 && !p.busy() && intc.line[BOARD.imgpipe.irq] !== 1,
+    `the still's go (+0x0f4 = 0) is kept with its masks and start words, no run, no end, IRQ 288 low (${JSON.stringify(g)})`);
+  p.jwrite(0x000c, 4, 4, false); p.jwrite(0x000c, 0, 4, false);
+  ok(throwsAs(() => p.jwrite(0x0008, 1, 4, false), BUS) && /the codec's encode/.test(said), 'the codec\'s encode select is refused in still mode too (the JPEG encoder: S-JPEGENC\'s)');
+  ok(throwsAs(() => pw(0x0f4, 5), BUS) && /only the decode's go/.test(said), 'a go with +0x0f4 = 5 is the decode\'s start, refused without its words');
+  p.still = false;
+  ok(throwsAs(() => pw(0x1014, 1), BUS), 'still mode off: the pages refused again');
   return t;
 }
 
@@ -194,23 +260,34 @@ export async function driverSession({ probe = true } = {}) {
     }
   });
   if (!probe) return t;
-  // the run's probe: the picture's run natively past the set stops at the pipeline block in the request's phase 5
+  // the run's probe: the picture's run natively past the set, unit 11, the pipeline block's still program and unit 12
+  // stops at the JPEG codec's encode in unit 12's phase 5 (4.3.23)
   await session('run', async (pl, stop) => {
-    const s = pl.session, u = s.lab.sim.m.devices.imgpro11, rec = s.storage.rec;
+    const s = pl.session, dev = s.lab.sim.m.devices, u = dev.imgpro11, u12 = dev.imgpro12, p = dev.imgpipe, rec = s.storage.rec;
     ok(rec.unit11 && rec.unit11.window === 0x51a70bbd, `OM_EMU_REC_WB=run reads unit 11's window (${rec.unit11 ? h8(rec.unit11.window) : rec.unit11_skip})`);
-    ok(!!stop && /0x504825ec/.test(stop) && /imgpipe UNKNOWN write 0x9c203440 size 4 value 0x00000003/.test(stop),
-      `the picture's run natively stops at the pipeline block's 0x9c203440 written 3 by 0x504825ec (phase 5's set-up): ${stop?.slice(0, 300)}`);
-    ok(u.powered && u.params.size === PARAM_NEED && u.runs === 0 && u.enable === 0,
-      `there unit 11 is started (powered, ${u.params.size} parameter words) and not yet gone (runs ${u.runs}): the stop comes before the go`);
+    ok(!!stop && /\(disasm 0x5050a2f2\)/.test(stop) && /imgpipe UNKNOWN write 0x99900008 size 4 value 0x00000001 .*the codec's encode/.test(stop),
+      `the picture's run natively stops at the JPEG codec's encode select 0x99900008 = 1 (0x5050a2f2, the codec's start in unit 12's phase 5): ${stop?.split('\n').filter((l) => /stopped at|UNKNOWN/.test(l)).join(' | ').slice(0, 300)}`);
+    ok(u.runs === 1 && u.powered && u.log.length === 0,
+      `unit 11 started and gone (runs ${u.runs}, powered ${u.powered}), its end not yet due (no lab time since its go)`);
+    ok(u.regs[0x084 >> 2] === 5208 && u.regs[0x088 >> 2] === 3912 && u.regs[0x08c >> 2] === 256,
+      `unit 11's block: words 1..3 ${[0x084, 0x088, 0x08c].map((o) => u.regs[o >> 2]).join(', ')} (5208 x 3912: the Bayer frame's, S-RAWFRAME; 256)`);
+    const g = p.still_gos;
+    ok(g.length === 1 && g[0].masks.join() === [0x80051, 0x640002, 0xb00].join() && g[0].starts[0x0f4] === 0 && p.runs === 0 && !p.still,
+      `the still program kept once by S-PIPESTILL (${JSON.stringify(g.map((x) => x.masks.map(h8)))}), the decode never run, still mode off after the picture`);
+    const w12 = [0x080, 0x084, 0x088, 0x08c, 0x090].map((o) => u12.regs[o >> 2] >>> 0);
+    ok(u12.runs === 1 && u12.powered && u12.log.length === 0 && w12.join() === [0x01010003, 5452, 4165, 5184, 3904].join(),
+      `unit 12 started with its 949 words and gone (runs ${u12.runs}), its block's first words ${w12.join(', ')}`);
   });
   return t;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const u = imgpro11Units();
+  const u = imgpro11Units(), v = stillUnits();
   console.log(`unit 11 (S-IMGPRO11), its units: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
-  let bad = u.bad.length;
+  console.log(`unit 12 (S-IMGPRO12) and the pipeline block's still mode (S-PIPESTILL), their units: ${v.checks - v.bad.length}/${v.checks}`);
+  v.bad.forEach((x) => console.log('  ', x));
+  let bad = u.bad.length + v.bad.length;
   if (process.argv.includes('--session')) {
     const f = await windowForms();
     console.log(`unit 11's window code (H-WINDOW) on E143, E146, E147: ${f.checks - f.bad.length}/${f.checks}`);

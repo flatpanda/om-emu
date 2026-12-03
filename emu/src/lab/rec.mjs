@@ -966,10 +966,14 @@ export class RecFile {
     // (natively: the set's status where ImageParam takes it back, the instruction after the call)
     if (set) lab.observe(E.set_call + 7, (l, r) => { run.set_status.push(r.d0 & 0xFFFF); }, 'obs-rec-set-status');
     // the run: S-JPEGENC's (returning 0), or natively where H-RECWB's set runs and H-WINDOW's forms are read
-    // (S-IMGPRO11 for its first pixel unit; its status taken where the run returns, docs/hle-gaps/4.3.md 4.3.20)
+    // (S-IMGPRO11 for its first pixel unit; its status taken where the run returns, docs/hle-gaps/4.3.md 4.3.20; the
+    // pipeline block's still program kept as storage, S-PIPESTILL, and unit 12, S-IMGPRO12: 4.3.23)
     const native = set ? this.run_window() : null, unit11 = sim.m.devices.imgpro11, u11runs0 = unit11?.runs ?? 0;
+    const unit12 = sim.m.devices.imgpro12, u12runs0 = unit12?.runs ?? 0, pipe = sim.m.devices.imgpipe, still0 = pipe?.still_n ?? 0;
     if (native) {
       if (!unit11) throw new RecError('S-IMGPRO11: the board has no unit 11 (src/fw/board.mjs imgpro11)');
+      if (!unit12 || !pipe) throw new RecError('S-IMGPRO12, S-PIPESTILL: the board has no unit 12 or no pipeline block (src/fw/board.mjs imgpro12, imgpipe)');
+      pipe.still = true;
       hookWindow(lab, native, () => { run.window += 1; });
       hooked.push(native.call);
       lab.observe(E.run, (l, r) => {
@@ -999,10 +1003,14 @@ export class RecFile {
         if (lab.lab_time() - t0 > LIMIT_MS * 1e6) throw new RecError(`${who}: no reply from REC_FILE after ${LIMIT_MS} ms of lab time (REC_IMAGE state 0x${lab.nk.state(I.task.id).toString(16)}, encoded ${run.encoded})`);
         lab.elapse(SLICE_MS, `${who} REC_IMAGE`);
       }
-    } finally { for (const a of hooked) lab.hooks.delete(runtime(a)); for (const b of run.backs) lab.hooks.delete(b); }
+    } finally {
+      for (const a of hooked) lab.hooks.delete(runtime(a));
+      for (const b of run.backs) lab.hooks.delete(b);
+      if (native) pipe.still = false;
+    }
     const y = run.reply, fills = (imgpro?.log ?? []).filter((f) => f.n > runs0);
     // S-JPEGENC's steps
-    const steps = { set: run.set, ...(set && { set_status: run.set_status }), run: run.run, ...(native && { run_status: run.run_status, window: run.window, unit11: (unit11?.runs ?? 0) - u11runs0 }), result: run.encoded, id: run.id, handle: run.handle, released: run.released };
+    const steps = { set: run.set, ...(set && { set_status: run.set_status }), run: run.run, ...(native && { run_status: run.run_status, window: run.window, unit11: (unit11?.runs ?? 0) - u11runs0, still: pipe.still_n - still0, unit12: unit12.runs - u12runs0 }), result: run.encoded, id: run.id, handle: run.handle, released: run.released };
     const record = { task: run.task, encoded: run.encoded, steps, errlog: run.errlog, reply: y, alive: sim.u32(alive) >>> 0, fills: fills.map((f) => ({ mode: f.mode, dst: f.dst, bytes: f.bytes, rows: f.rows, value: f.value })), take, exposure,
       shot: shot && { id: shot.id, record: shot.record, flags: shot.flags, entry: shot.entry } };
     this.images.push(record);
@@ -1099,10 +1107,11 @@ export class RecFile {
 // application's start did not run the image library's init; H-RECPRECON where the EXIF set runs natively and
 // H-EXPINIT did not run IMG_PRECON's init; S-RAWFRAME and A-RAWFRAME-1 with H-SHOTALLOC where its geometry and MM's
 // block are found; S-RAWTHUMB, A-RAWTHUMB-1 and H-RECWB with it where OM_EMU_REC_WB is on and their forms are found;
-// H-WINDOW and S-IMGPRO11 where it is 'run' and unit 11's forms are found, A-IMGPRO11-1 once unit 11 ran),
+// H-WINDOW, S-IMGPRO11, S-PIPESTILL and S-IMGPRO12 where it is 'run' and unit 11's forms are found, A-IMGPRO11-1 once
+// unit 11 or unit 12 ran),
 // the E144 family's and recFileInline's with S-RECIMAGE
 export function recStandIns(rec) {
-  return rec.image ? ['H-EXIFINIT', ...(rec.precon_by_rec() ? ['H-RECPRECON'] : []), 'H-RECINIT', 'H-RECSHARED', ...(rec.imgpro_by_rec() ? ['H-RECIMGPRO'] : []), 'H-RECFILE', 'H-RECIMAGE', ...(rec.shot ? ['H-SHOTALLOC'] : []), ...(rec.shot && rec.raw_geometry() ? ['S-RAWFRAME', 'A-RAWFRAME-1'] : []), ...(rec.shot && rec.wb_geometry() ? ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB'] : []), ...(rec.unit11 ? ['H-WINDOW', 'S-IMGPRO11', ...(rec.lab.sim.m.devices.imgpro11?.runs ? ['A-IMGPRO11-1'] : [])] : []), ...(rec.fills ? ['H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT'] : []), 'S-EXIFPRM', 'S-RECREQ', 'S-JPEGENC']
+  return rec.image ? ['H-EXIFINIT', ...(rec.precon_by_rec() ? ['H-RECPRECON'] : []), 'H-RECINIT', 'H-RECSHARED', ...(rec.imgpro_by_rec() ? ['H-RECIMGPRO'] : []), 'H-RECFILE', 'H-RECIMAGE', ...(rec.shot ? ['H-SHOTALLOC'] : []), ...(rec.shot && rec.raw_geometry() ? ['S-RAWFRAME', 'A-RAWFRAME-1'] : []), ...(rec.shot && rec.wb_geometry() ? ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB'] : []), ...(rec.unit11 ? ['H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', ...(rec.lab.sim.m.devices.imgpro11?.runs || rec.lab.sim.m.devices.imgpro12?.runs ? ['A-IMGPRO11-1'] : [])] : []), ...(rec.fills ? ['H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT'] : []), 'S-EXIFPRM', 'S-RECREQ', 'S-JPEGENC']
     : ['H-EXIFINIT', 'H-RECINIT', 'H-RECFILE', 'S-EXIFPRM', 'S-RECIMAGE', 'S-JPEGENC'];
 }
 // The lab's JPEG as the encoder's stream: without the JFIF APP0 that follows its SOI (the file's APPn segments are the

@@ -46,25 +46,41 @@
 // A read of any other word, a width other than 4, an unaligned access, a debugger write, a start while powered down
 // or while a run is in progress, and a start without the parameter block are UNKNOWN (a bus error, printed for a CPU
 // access; a refused start takes the start pair back). Built by the machine on a board that gives imgpro11 (src/machine.mjs); passive until the firmware writes it.
+// S-IMGPRO12: unit 12 at 0x9c480000 (board imgpro12; docs/hle-gaps/4.3.md 4.3.23), the same model with unit 12's
+// layout. Its driver is unit 11's in shape (D, E143): the init 0x5050c4b1 (from the units' init at 0x50481337):
+// +0x004 = 1, +0x030 = 1, +0x070 = 63 (interrupts off), +0x000 = 1; the start 0x5050cad7 (from 0x5046deca, which kind
+// 19's handler 0x5046df39 calls, at 0x5046deec; lock 320): +0x004 = 1 and read back (0x5050caef, 0x5050caf0),
+// +0x040 = 1, +0x048 = 1, +0x074 = 1, 2, 4, 8, 16, 32 (0x5050cb04..45), the request's +8 block into +0x080..+0xf50
+// (0x5050cac4: 949 words, `lls` inclusive), +0x028 = 1 where the request's byte +161 is not 2 (0x5050cb5e..66), the callback for unit 12
+// (0x50483474 with 12); a second start 0x5047e78a (from 0x5047e84b) copies 0x5047cff2 with 949 (950 words,
+// +0x080..+0xf54) and writes +0x028 = 1; the go 0x5050cb7d (0x5046da77, 0x5046df1b, 0x5047e850): IRQ 297 enabled on
+// the calling core, +0x020 = 7, +0x00c = 1, +0x018 = 1, written directly (no window); the interrupt 0x5048c1b0:
+// +0x020 and +0x028 read, their and to +0x020, 0 to +0x028, then by unit 12's record's halfword +44 bit 1
+// 0x9c200220 = 1, else the callback with phase 12; the end 0x5050cba0: +0x020 = 7, +0x008 = 1, +0x070 = 63, +0x04c =
+// 1, +0x044 = 1, +0x000 = 1 and read back, IRQ 297 disabled, lock 320 freed. Every operand 0x9c48xxxx of the library
+// is one of these (a scan of 0x50460000..0x50520000). A-IMGPRO11-1 holds for it too (its time is not known).
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
 const SIZE = 0x1000;
 const OFF = 0x000, ON = 0x004, STOP = 0x008, ARM = 0x00c, START = 0x018, STATUS = 0x020, ENABLE = 0x028;
 const CONTROLS = new Set([0x030, 0x040, 0x044, 0x048, 0x04c, 0x070, 0x074]);
-// the parameter block: +0x080..+0x864 (the second start's 506 words); a start needs the first start's 505
-const PARAM_LO = 0x080, PARAM_HI = 0x864;
+// the parameter block from +0x080: up to the second start's last word (unit 11 +0x864, 506 words; unit 12 +0xf54,
+// 950); a start needs the first start's words (unit 11 505, unit 12 949)
+const PARAM_LO = 0x080;
 export const PARAM_NEED = 505;
+export const UNITS = { 11: { name: 'imgpro11', need: PARAM_NEED, hi: 0x864 }, 12: { name: 'imgpro12', need: 949, hi: 0xf54 } };
 const S_END = 1;
 // A-IMGPRO11-1: 1 ms of lab time a run
 export const RUN_NS = 1e6;
 const RUNS_KEPT = 16;
-const isParam = (off) => off >= PARAM_LO && off <= PARAM_HI;
 
 export class Imgpro11 {
-  // cfg: the board's imgpro11 {base, irq}
-  constructor(machine, clock, intc, cfg) {
+  // cfg: the board's imgpro11 or imgpro12 {base, irq}; unit: 11 or 12 (UNITS: the parameter block's extent)
+  constructor(machine, clock, intc, cfg, unit = 11) {
     this.m = machine; this.clock = clock; this.intc = intc;
+    if (!UNITS[unit]) throw new RangeError(`Imgpro11: no layout for unit ${unit}`);
+    this.unit = unit; this.layout = { ...UNITS[unit] };
     this.cfg = { base: cfg.base, irq: cfg.irq };
     this.regs = new Uint32Array(SIZE / 4);
     this.status = 0; this.enable = 0;
@@ -76,15 +92,16 @@ export class Imgpro11 {
     this.log = [];                     // the newest runs: {n, t_ns, words, digest}
     this.dropped = 0;
     intc.drive(this.cfg.irq);
-    addRegion({ base: cfg.base, size: SIZE, kind: K_MMIO, name: 'om1.imgpro11',
+    addRegion({ base: cfg.base, size: SIZE, kind: K_MMIO, name: `om1.${this.layout.name}`,
       dev: { read: (a, w, dbg) => this.read(a - cfg.base, w, dbg), write: (a, v, w, dbg) => this.write(a - cfg.base, v, w, dbg) } });
     clock.add({ next: () => this.due, fire: (at) => this.complete(at) });
   }
   unknown(kind, off, size, value, dbg, why = '') {
-    if (!dbg) this.m.stderr(`om-emu: om1.imgpro11 UNKNOWN ${kind} ${hex8(this.cfg.base + off)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}${why ? ` (${why})` : ''}`);
+    if (!dbg) this.m.stderr(`om-emu: om1.${this.layout.name} UNKNOWN ${kind} ${hex8(this.cfg.base + off)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}${why ? ` (${why})` : ''}`);
     throw BUS;
   }
   busy() { return this.due !== Infinity; }
+  isParam(off) { return off >= PARAM_LO && off <= this.layout.hi; }
   update() { this.intc.setLine(this.cfg.irq, (this.status & this.enable & S_END) !== 0); }
   read(off, size, dbg) {
     if (size !== 4 || (off & 3)) return this.unknown('read', off, size, 0, dbg);
@@ -97,7 +114,7 @@ export class Imgpro11 {
   write(off, value, size, dbg) {
     value >>>= 0;
     if (dbg || size !== 4 || (off & 3)) return this.unknown('write', off, size, value, dbg);
-    const known = off === OFF || off === ON || off === STOP || off === ARM || off === START || off === STATUS || off === ENABLE || CONTROLS.has(off) || isParam(off);
+    const known = off === OFF || off === ON || off === STOP || off === ARM || off === START || off === STATUS || off === ENABLE || CONTROLS.has(off) || this.isParam(off);
     if (!known) return this.unknown('write', off, size, value, dbg);
     this.touched = true;
     if (off === STATUS) { this.status = (this.status & ~value) >>> 0; this.update(); return; }
@@ -115,27 +132,28 @@ export class Imgpro11 {
       if (this.busy()) return this.unknown('write', off, size, value, dbg, 'a start while a run is in progress');
       if (!this.powered) return this.unknown('write', off, size, value, dbg, 'a start while powered down (+0x000 written last)');
       let need = 0;
-      for (let o = PARAM_LO; o < PARAM_LO + 4 * PARAM_NEED; o += 4) if (!this.params.has(o)) need += 1;
-      if (need) return this.unknown('write', off, size, value, dbg, `${need} of the parameter block's words +0x080..+0x860 not written since the last start`);
+      const n = this.layout.need;
+      for (let o = PARAM_LO; o < PARAM_LO + 4 * n; o += 4) if (!this.params.has(o)) need += 1;
+      if (need) return this.unknown('write', off, size, value, dbg, `${need} of the parameter block's words +0x080..+0x${(PARAM_LO + 4 * n - 4).toString(16)} not written since the last start`);
       this.regs[off >> 2] = value;
       this.start();
       return;
     }
     if (off === ON) this.powered = true;
     if (off === OFF) this.powered = false;
-    if (isParam(off)) this.params.add(off);
+    if (this.isParam(off)) this.params.add(off);
     this.regs[off >> 2] = value;
   }
   // A start: the run's parameter block kept for the record (its words are not decoded), its end due RUN_NS on
   start() {
     let h = 0x811c9dc5;
-    for (let o = PARAM_LO; o <= PARAM_HI; o += 4) { h = Math.imul(h ^ this.regs[o >> 2], 0x01000193) >>> 0; }
+    for (let o = PARAM_LO; o <= this.layout.hi; o += 4) { h = Math.imul(h ^ this.regs[o >> 2], 0x01000193) >>> 0; }
     this.runs += 1;
     this.pending = { n: this.runs, t_ns: this.clock.t, words: this.params.size, digest: h >>> 0, first: this.regs[PARAM_LO >> 2] };
     this.params.clear();
     this.due = this.clock.t + RUN_NS;
   }
-  // the lab clock: the run's end raised (no memory written: S-IMGPRO11)
+  // the lab clock: the run's end raised (no memory written: S-IMGPRO11, S-IMGPRO12)
   complete(at) {
     if (this.due > at) return;
     const p = this.pending;

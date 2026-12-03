@@ -63,7 +63,10 @@ async function startAndKeys(mutant) {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { parseToken, stepInputs } = await import('../host/session.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  // the USB cable in for both runs (env's usb_idle): the control (no-uiininit) can only start with it (play.mjs usbIdle),
+  // and since docs/hle-gaps/4.3.md 4.3.28 the default has none, which moves the scan's reply (PC13) and the screens
+  // after; the comparison is of the init against its stand-ins at one cable state
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, usb_idle: 'in' };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab;

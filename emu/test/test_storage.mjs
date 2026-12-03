@@ -97,7 +97,7 @@ const throwsLike = (fn, re) => { try { fn(); return false; } catch (e) { return 
 const cmd = (index, rt, acmd = false) => index | (acmd ? 0x40 : 0) | rt << 8;
 // the remaining-shots and movie time queries (S-CARD's queries before: camapp.mjs SHOTS_QUERY, MOVIE_TIME_QUERY), at
 // the model's addresses (A: src/fw/model.mjs)
-const cardQueries = (A) => ({ SHOTS: A(0x50419164), MOVIE: A(0x5042DA58) });
+export const cardQueries = (A) => ({ SHOTS: A(0x50419164), MOVIE: A(0x5042DA58) });
 // What each body's firmware writes in the file's Exif where REC_FILE runs natively (src/lab/rec.mjs): IFD0's Model
 // and the Exif version (X, read by refs/exif.mjs and exiftool, 2026-11-08; the Model strings are in each image, D:
 // E143 'OM-1' at body 0x76da8, E146 'OM-1MarkII' at 0x8c300, E147 'OM-3' at 0x74a84), the maker notes' 'OM SYSTEM'
@@ -718,11 +718,18 @@ export async function storageSession() {
       }
       const SHOT = [{ type: 'token', token: 'WAIT:100' }, { type: 'key', id: 's1', action: 'down' }, { type: 'key', id: 's2', action: 'down' }, { type: 'token', token: 'WAIT:700' },
         { type: 'key', id: 's2', action: 'up' }, { type: 'key', id: 's1', action: 'up' }];
-      for (const inp of [...(LIVE_VIEW ? [{ type: 'scene', change: { liveview: true } }] : []), ...SHOT]) pl.run_input(inp);
+      // on S-TAKEPIC's route (control camapp 3, E143's default) the shot is the application's, which frees it through
+      // api_rec's free at the next S1 (docs/hle-gaps/4.1.md 4.1.19): an S1 after the shot, so H-SHOTALLOC's checks below
+      // find the entry freed and TAKE's free run once, as where H-SHOTALLOC frees the shot itself
+      const route = !!pl.session.camapp.takepic_on, NEXT_S1 = [{ type: 'token', token: 'WAIT:300' }, { type: 'key', id: 's1', action: 'down' }, { type: 'token', token: 'WAIT:300' }, { type: 'key', id: 's1', action: 'up' }];
+      for (const inp of [...(LIVE_VIEW ? [{ type: 'scene', change: { liveview: true } }] : []), ...SHOT, ...(route ? NEXT_S1 : [])]) pl.run_input(inp);
       const s2 = pl.session, img = s2.camapp.images[0];
       if (rec) ok(rec.started && rec.waiting(), `REC_FILE (task ${rec.R.task.id}) started at the picture and waiting on its input again`);
       ok(img?.file?.path === `${names.drive}:\\${file1.replaceAll('/', '\\')}`, `S2 wrote the picture's file: ${JSON.stringify(img?.file)}`);
-      const jfif = img ? jpegOfFrame(s2.picture_frame(s2.camapp.views.get(img.release) ?? null)) : null;
+      // with the play module natively (control camapp 3, E143's default) the stream carries the firmware's DHT
+      // (A-JPEGDHT-1, src/lab/camapp.mjs record_picture), as S-CARD's file does
+      const dht = s2.camapp.play_native ? { dht: s2.camapp.play_native.dht } : {};
+      const jfif = img ? jpegOfFrame(s2.picture_frame(s2.camapp.views.get(img.release) ?? null), dht) : null;
       // natively the file is the firmware's header and the encoder's stream after it (src/lab/rec.mjs S-JPEGENC)
       const stream = jfif && rec ? encoderStream(jfif) : null, want = jfif && (rec ? { length: HEADER + stream.length } : jfif);
       const vol = new FatVolume((lba, n) => card.read(lba, n), mbrPartition(card.read(0, 1)).start);
@@ -746,7 +753,9 @@ export async function storageSession() {
         if (rec.image) {
           const used = pl.stand_ins_in_use(), run = rec.images[0], y = run?.reply, fill = run?.fills;
           const hx8 = (v) => (v == null ? String(v) : `0x${(v >>> 0).toString(16).padStart(8, '0')}`);
-          ok(['H-RECSHARED', 'H-RECIMGPRO', 'H-RECIMAGE', 'S-RECREQ', 'S-IMGPRO'].every((n) => used.includes(n)) && !used.includes('S-RECIMAGE'), `REC_IMAGE natively, S-RECIMAGE not in use: ${used.filter((n) => /REC|IMGPRO|JPEG/.test(n)).join(' ')}`);
+          // the imgpro unit's init H-RECIMGPRO's at the picture, or H-IMGPROINIT's at the start where control camapp 3
+          // ran it (rec.mjs imgpro_by_rec; docs/hle-gaps/4.3.md 4.3.30)
+          ok(['H-RECSHARED', rec.imgpro_by_rec() ? 'H-RECIMGPRO' : 'H-IMGPROINIT', 'H-RECIMAGE', 'S-RECREQ', 'S-IMGPRO'].every((n) => used.includes(n)) && !used.includes('S-RECIMAGE'), `REC_IMAGE natively, S-RECIMAGE not in use: ${used.filter((n) => /REC|IMGPRO|JPEG/.test(n)).join(' ')}`);
           ok(rec.images.length === 1 && run.task === rec.image.task.id && run.encoded === 1 && rec.waiting(rec.image.task.id), `the encode ran once in REC_IMAGE's task (${rec.image.task.id}), which waits on its queue again: ${JSON.stringify(run && { task: run.task, encoded: run.encoded })}`);
           // S-JPEGENC from ImageParam's parameter set on, at the points the rule reads (fact rec_image encode; E146
           // and E147 since 2026-11-11): CreateParam, the create (its handle in the packet, on E146 and E147 in the
@@ -1287,7 +1296,7 @@ export async function storageSdxc(sizes = [64, 128], hlsSizes = [64]) {
       for (const inp of [...(LIVE_VIEW ? [{ type: 'scene', change: { liveview: true } }] : []), { type: 'token', token: 'WAIT:100' }, { type: 'key', id: 's1', action: 'down' },
         { type: 'key', id: 's2', action: 'down' }, { type: 'token', token: 'WAIT:700' }, { type: 'key', id: 's2', action: 'up' }, { type: 'key', id: 's1', action: 'up' }]) pl.run_input(inp);
       const s = pl.session, lab = s.lab, img = s.camapp.images[0];
-      const want = img ? jpegOfFrame(s.picture_frame(s.camapp.views.get(img.release) ?? null)) : null;
+      const want = img ? jpegOfFrame(s.picture_frame(s.camapp.views.get(img.release) ?? null), s.camapp.play_native ? { dht: s.camapp.play_native.dht } : {}) : null;   // A-JPEGDHT-1
       // with REC_FILE natively (src/lab/rec.mjs): the firmware's header, then the stream but its SOI, which the header's
       // XMP segment ends over
       const { encoderStream } = await import('../src/lab/rec.mjs');

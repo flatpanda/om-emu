@@ -28,7 +28,9 @@
 //                   the writer's files intact (its allocation took the writer's FAT and FSInfo, or bitmap); a
 //                   negative control on both FAT32 (the put-back picture's clusters left free in the FAT) and exFAT
 //                   (cleared in the allocation bitmap) (a writer that did not mark them) is reported by the reader's
-//                   check, and the firmware's S2 on it stops or writes over the picture; bin/card.mjs new (a blank
+//                   check, and the firmware's S2 on it stops, writes over the picture or (the native application,
+//                   control camapp 3, E143's default) is refused: the firmware's remaining shots 0 and no picture;
+//                   bin/card.mjs new (a blank
 //                   card the model's firmware formats,
 //                   saved FAT32 and empty), and bin/play.mjs --card-put on it (the file listed while the session runs
 //                   and on the card it saved; its refusals before the server starts)
@@ -38,7 +40,7 @@ import { openCardFs, cardDevice, cardPut, withCardFiles, fatStamp, shortName, FI
 import { FatVolume } from '../refs/fat.mjs';
 import { ExfatVolume } from '../refs/exfat.mjs';
 import { openVolume } from '../refs/volume.mjs';
-import { buildFat32, buildExfat } from './test_storage.mjs';
+import { buildFat32, buildExfat, cardQueries } from './test_storage.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -308,6 +310,17 @@ export async function cardfsSession() {
     lab.hooks.delete(key);
     try { return lab.call(A(0x503FEEA4), { d0: 0, d1: 1 }, null, null, 2000000).d0; } finally { if (hook) lab.hooks.set(key, hook); }
   };
+  // the firmware's own refusal of the bad card: its remaining shots 0 (the query test_storage.mjs reads) and no picture
+  // recorded. Under control camapp 3 (E143's default) the native application takes no picture with no shots left: on
+  // the FAT32 control (X, 2026-12-03) the media status gains 0x10 (0x3780 -> 0x3790), the shots query answers 0, and
+  // S1 and S2 send no request (no take-ready, no take-picture), where camapp 1's S-RELSEQ shoots regardless and
+  // REC_FILE's reply status 0xa0c stops it
+  const refusal = (pl) => {
+    try {
+      const s = pl.session, n = s.lab.call(cardQueries(A).SHOTS, { d0: 0 }, null, null, 2000000).d0 | 0;
+      return s.camapp.images.length === 0 && n === 0 ? `refused (the firmware's remaining shots ${n}, no picture)` : null;
+    } catch { return null; }
+  };
   const host = bytes(70000, 5);
   // steps 1 to 3 on a blank card of gib GiB (8: SDHC, FAT32; 64: SDXC, the body's choice, exFAT on E143 and E147):
   // {kept: the card as the writer left it before step 3, putName, pic}, or null when the first session made no picture
@@ -392,11 +405,12 @@ export async function cardfsSession() {
     pl.open_session();
     for (const inp of SHOT) pl.run_input(inp);
   } catch (e) { stopped = e.message; }
+  const refused = stopped === null ? refusal(pl) : null;
   try { pl.close_session(); } catch { /* closed */ }
   const v5 = volOf(bad4), e5 = v5.find(`${DIR}/${putName}`), first = e5 ? bad4.read(v5.sectorOf(e5.cluster), v5.spc) : null;
   const overwritten = !first || !same(first, pic.subarray(0, first.length));
-  ok(stopped !== null || overwritten, `negative control: the firmware's S2 on that card stops or writes over the picture: ${stopped ? `stopped (${stopped.slice(0, 160)})` : overwritten ? 'overwritten' : 'neither'}`);
-  notes.push(`${MODEL}: the negative control's S2: ${stopped ? `stopped: ${stopped.slice(0, 200)}` : overwritten ? 'the picture written over' : 'neither'}`);
+  ok(stopped !== null || overwritten || refused !== null, `negative control: the firmware's S2 on that card stops, writes over the picture or is refused: ${stopped ? `stopped (${stopped.slice(0, 160)})` : overwritten ? 'overwritten' : refused ?? 'neither'}`);
+  notes.push(`${MODEL}: the negative control's S2: ${stopped ? `stopped: ${stopped.slice(0, 200)}` : overwritten ? 'the picture written over' : refused ?? 'neither'}`);
   // exFAT negative control: the 64 GiB card with the put-back picture's clusters cleared in the allocation bitmap
   // (a writer that did not mark them): the reader reports it, and the firmware's S2 stops or writes over the picture
   if (r64 && volOf(cardFromImage(r64.kept)).type === 'exFAT') {
@@ -417,6 +431,7 @@ export async function cardfsSession() {
       pl.open_session();
       for (const inp of SHOT) pl.run_input(inp);
     } catch (e) { stopped64 = e.message; }
+    const refused64 = stopped64 === null ? refusal(pl) : null;
     try { pl.close_session(); } catch { /* closed */ }
     let overwritten64 = false;
     try {
@@ -427,8 +442,8 @@ export async function cardfsSession() {
         return !same(bad64.read(v64.sectorOf(c), v64.spc).subarray(0, want.length), want);
       });
     } catch { overwritten64 = true; }
-    ok(stopped64 !== null || overwritten64, `negative control (exFAT): the firmware's S2 on that card stops or writes over the picture: ${stopped64 ? `stopped (${stopped64.slice(0, 160)})` : overwritten64 ? 'overwritten' : 'neither'}`);
-    notes.push(`${MODEL}: the exFAT negative control's S2: ${stopped64 ? `stopped: ${stopped64.slice(0, 200)}` : overwritten64 ? 'the picture written over' : 'neither'}`);
+    ok(stopped64 !== null || overwritten64 || refused64 !== null, `negative control (exFAT): the firmware's S2 on that card stops, writes over the picture or is refused: ${stopped64 ? `stopped (${stopped64.slice(0, 160)})` : overwritten64 ? 'overwritten' : refused64 ?? 'neither'}`);
+    notes.push(`${MODEL}: the exFAT negative control's S2: ${stopped64 ? `stopped: ${stopped64.slice(0, 200)}` : overwritten64 ? 'the picture written over' : refused64 ?? 'neither'}`);
   }
   // 5. bin/card.mjs new: a blank card the model's firmware formats in a headless session, saved, its volume FAT32
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-cardfs-'));

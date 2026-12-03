@@ -465,7 +465,10 @@ the survey table.
   so the lever's off reaches the application as OLY_POWER_SW_OFF only with it out (hle-gaps/4.3.md 4.3.19). Since
   2026-12-03 `out` is E143's default under every control camapp (hle-gaps/4.3.md 4.3.28): nothing in the firmware
   differs by camapp there, the lab's start is the power lever's with no cable as on the ported bodies, and the
-  sub-CPU's firmware pulls PC13 up; S-SHUTDOWN stands in only with the cable in. Open: E146's and E147's no-cable
+  sub-CPU's firmware pulls PC13 up; S-SHUTDOWN stands in only with the cable in. Since 2026-12-03 not under control
+  camapp 3 either: with the cable in the firmware makes no power-off at the lever's off (OLY_POWER_SW_ON), so the
+  session is kept; an unplug from a cable-in start makes the application's own power-off, refused there for now
+  (hle-gaps/4.3.md 4.3.32). Open: E146's and E147's no-cable
   idle (their image holds `0x0400` at state 0); the PC application after "One Moment" (4.10.4).
 - **E137's display sync:** S-DISPSYNC stands in for the camera's release of the start's display sync (stopRecView's
   sync-word clear, then an image sync of the kind the pending state takes). What the camera waits for before the

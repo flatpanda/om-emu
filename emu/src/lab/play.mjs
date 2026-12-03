@@ -16,7 +16,7 @@ import { Storage, STORAGE, SECOND } from './storage.mjs';
 import { SdCard, cardSectors } from './sdcard.mjs';
 import { NativeLens } from './lens.mjs';
 import { ResNand } from './resnand.mjs';
-import { IoExpanders, PowerOff, POWER_OFF, startPowerManager, laterInits } from './power.mjs';
+import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits } from './power.mjs';
 import { SCAN_IDLE } from './scpudev.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
@@ -2478,9 +2478,14 @@ export class PlaySession extends N.NavSession {
   // the link, the firmware's own power-off from the HFW's shutDown to its last write, as a step of its own; null
   // elsewhere (the player closes the session at once, as before). With the USB cable out (USB_IDLE 'out', or an
   // unplug) the application calls shutDown itself in the lever's step, and the lab follows that call (power_arm, before
-  // the step) instead of making its own (docs/hle-gaps/4.10.md 4.10.3)
+  // the step) instead of making its own (docs/hle-gaps/4.10.md 4.10.3). With the cable in under control camapp 3
+  // (power_kept_on) the lab makes none either: the lever's off reaches the application as OLY_POWER_SW_ON, which
+  // neither the application nor the components take (D, X), so the camera stays on (docs/hle-gaps/4.3.md 4.3.32);
+  // S-SHUTDOWN's forced shutDown stands in there under camapp 1 and 2 only (shutdown_stands_in)
   power_runs() { return !!(POWER_OFF && this.lab.scpu_link && this.power_manager); }
   usb_cable_in() { return this.usb_plugged ?? this.usb_idle === 'in'; }   // USB_IDLE at the start, then S-USBCABLE's steps
+  power_kept_on() { return this.power_runs() && this.usb_cable_in() && !!this.camapp?.native_tra; }
+  shutdown_stands_in() { return this.power_runs() && this.usb_cable_in() && !this.camapp?.native_tra; }
   power_arm() {
     if (!this.power_runs() || this.usb_cable_in()) return null;
     this.power_off = new PowerOff(this, POWER_OFF, { follow: true });
@@ -2519,13 +2524,33 @@ export class PlaySession extends N.NavSession {
     if (this.camapp?.native_tra) for (const x of USB_CMP_MODULE9_READERS) lab.takeover_allowed.add(x);
     if (this.opts.usb_host && !this.usb_host) this.usb_host_install();   // S-USBHOST
     const c0 = lab.uiin_codes.length, f0 = dev.frames.length, m0 = lab.module9_reads?.length ?? 0, state0 = lab.state();
+    if (!plug && this.power_runs()) this.unplug_shutdown_refusal();
     dev.port('PC13', plug ? 0 : 1);
     this.usb_plugged = plug;
     this.usb_used = true;
-    return this.wait_until(lab.lab_time() + USB_SETTLE_MS * 1000000, tag, true,
-      { kind: 'usb', extra: () => ({ usb: { cable: plug ? 'in' : 'out', state_before: '0x' + state0.toString(16), state: '0x' + lab.state().toString(16),
-        frames: dev.frames.slice(f0).map((f) => f.cmd), uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => '0x' + (x >>> 0).toString(16)),
-        module9: (lab.module9_reads ?? []).slice(m0).map(([, x]) => h8(x)) } }) });
+    this.unplugging = !plug;
+    try {
+      return this.wait_until(lab.lab_time() + USB_SETTLE_MS * 1000000, tag, true,
+        { kind: 'usb', extra: () => ({ usb: { cable: plug ? 'in' : 'out', state_before: '0x' + state0.toString(16), state: '0x' + lab.state().toString(16),
+          frames: dev.frames.slice(f0).map((f) => f.cmd), uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => '0x' + (x >>> 0).toString(16)),
+          module9: (lab.module9_reads ?? []).slice(m0).map(([, x]) => h8(x)) } }) });
+    } finally { this.unplugging = false; }
+  }
+  // An unplug the application answers with a power-off of its own (docs/hle-gaps/4.3.md 4.3.32, X under control camapp
+  // 3 from a start with the cable in): OLY_USB_DISCONNECTED's shooting-state handler 0x510657db finds no USB selection
+  // (getUsbSelectedInfo 0x51056c90 answers 0; after a plug in the session it answers 1 and logs "It isn't made
+  // poweroff.") and the application calls shutDown(1, 1) from 0x5107f160, as at the lever's off with no cable. H-POWER
+  // does not follow that power-off yet (followed, it stops at S-TAKEOVER's scope and then at its 10 s deadline, X), so
+  // the call is refused where it is made, before startShutDown runs into stand-ins armed only for the lever's step
+  unplug_shutdown_refusal() {
+    if (this.unplug_watch) return;
+    this.unplug_watch = true;
+    const lab = this.lab, entry = POWER_OFF.shutdown.entry;
+    const refuse = (r) => {
+      if (this.unplugging) throw new PowerError(`H-POWER: at the USB unplug the application calls shutDown(${r.d0 >>> 0}, ${r.d1 >>> 0}) from ${where(r.mdr)} (OLY_USB_DISCONNECTED with no USB selection, docs/hle-gaps/4.3.md 4.3.32): the power-off at an unplug is not followed`);
+    };
+    if (lab.hooks.has(runtime(entry))) lab.wrap(entry, (prev) => (h, r) => { refuse(r); return prev(h, r); });
+    else lab.observe(entry, (l, r) => refuse(r), 'obs-unplug-shutdown');
   }
   // S-USBHOST (USB_STATE_CALL's comment; docs/hle-gaps/4.10.md 4.10.4): the USB host behind the cable, at the USB
   // driver's state query. While S-USBCABLE's cable is in, the query's synchronous command 8 to PC_PD_CMD_EXEC (from

@@ -1,5 +1,6 @@
 // control camapp 3 against what keeps it from being the player's default (docs/hle-gaps/4.3.md 4.3.6, 4.3.10; E143):
-//   powerOffSession  with the cable in (usb_idle 'in', camapp 3's default before 4.3.19) the lever's off: S-SHUTDOWN's shutDown sends TRA 586 (startShutDown 0x50af6865, a 10 s wait),
+//   powerOffSession  with the cable in (usb_idle 'in', camapp 3's default before 4.3.19) the lever's off and S-SHUTDOWN's
+//                  shutDown called by hand (the Player no longer calls it under camapp 3, 4.3.32): TRA 586 (startShutDown 0x50af6865, a 10 s wait),
 //                  which the camera base takes by tearing the shoot mode down; the shooting component's state 20 sends
 //                  the flash capability (its +908) event 422 and waits for the flash's stop notification (event 25
 //                  through its observer at +468, which CapFls_Flash's +228 list holds), which CapFls sends only for a
@@ -173,7 +174,9 @@ export async function powerOffSession() {
         ok(lab.sim.u32(fls + RX_STATE) === FLS_STOPPED_STATE, `${tag}: CapFls takes its 422 to state ${lab.sim.u32(fls + RX_STATE)}`);
       }
       let err = null;
-      try { pl.power('down'); } catch (e) { err = e; }
+      // S-SHUTDOWN called by hand after the lever's step: the Player makes no power-off here since 4.3.32 (the cable
+      // in under camapp 3 keeps the camera on), so this is the stand-in's call as the Player made it before
+      try { s.switch_input('power', 1 - s.bit_of('power')); s.power_down(); } catch (e) { err = e; }
       const pending = ca.tra_native.filter(([id, , res]) => id === TRA_SHUTDOWN && res === null);
       const state = lab.sim.u32(cmp + RX_STATE), sdw = objects(lab, CMP_SDW_VT), sdw1 = sdw.map((o) => lab.sim.u32(o + RX_STATE));
       ok(err?.constructor.name === 'PowerError' && /had not reached its last write after 10000 ms/.test(err.message) && pending.length === 1

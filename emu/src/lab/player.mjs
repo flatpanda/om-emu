@@ -475,6 +475,7 @@ export class Player {
   }
   open_session() {
     const a = this.a;
+    this.lever_off_kept = false;                      // power(): the lever's off a session kept on (the USB cable in)
     this.set_phase('starting');
     const tab = a.tab.split(',').map(decimalInt);
     if (tab.length !== 3 || tab.includes(null)) throw new ValueError(`--tab ${show(a.tab)}: three integers T,P,C`);
@@ -637,9 +638,10 @@ export class Player {
     if (this.session?.scpu_port) used.push('H-SCPUIRQ', 'H-UIINPORT', 'H-SCPUPORT');        // a body whose group 0 comes through the SCPU's ports
     if (this.session?.uiin_scan) used.push('H-UIINSCAN');                                    // UI_IN's port scan over the link
     // the power manager natively, its IO expanders' stand-in where the body has them, and the power-off at the lever's
-    // off (power.mjs): S-SHUTDOWN's call of shutDown while the USB cable is in; with it out the application calls it
-    // itself and H-POWER follows that call (play.mjs power_arm)
-    if (this.session?.power_manager) used.push('H-PWRSTART', ...(this.session.ioexp ? ['S-IOEXP'] : []), ...(this.session.usb_cable_in() ? ['S-SHUTDOWN'] : []), 'S-PWRLOG', 'H-SCPUPOLL');
+    // off (power.mjs): S-SHUTDOWN's call of shutDown while the USB cable is in, but under control camapp 3, where the
+    // lever's off then makes no power-off (play.mjs power_kept_on); with it out the application calls it itself and
+    // H-POWER follows that call (play.mjs power_arm)
+    if (this.session?.power_manager) used.push('H-PWRSTART', ...(this.session.ioexp ? ['S-IOEXP'] : []), ...(this.session.shutdown_stands_in?.() ? ['S-SHUTDOWN'] : []), 'S-PWRLOG', 'H-SCPUPOLL');
     if (this.session?.power_manager?.later) used.push('H-PWRLATER');                    // the power manager's later inits (power.mjs, opt-in)
     if (this.session?.lab?.pwr_sends?.length) used.push('H-PWRSEND');                      // the menu entry's queue 10 send to the power manager (menu.mjs)
     if (this.session?.hdmi_port || this.session?.lab?.scpu_link) used.push('H-GIOSLOTS');   // the GIO slots, for the HDMI pin or the link's pin 102
@@ -1298,7 +1300,21 @@ export class Player {
   }
   power(act) {
     const s = this.session;
-    if (act === 'down') act = 'off';
+    if (act === 'down') act = this.lever_off_kept ? 'on' : 'off';   // a press flips the lever
+    // with the USB cable in under control camapp 3 the lever's off makes no power-off (play.mjs power_kept_on;
+    // docs/hle-gaps/4.3.md 4.3.32): the lever's step only, the session kept; the lever's on is then a step as well
+    if (act === 'off' && s.power_kept_on?.()) {
+      if (this.lever_off_kept) return null;
+      const rec = s.switch_input('power', 1 - s.bit_of('power'));
+      rec.power_off = null;
+      rec.kept_on = 'the USB cable in: the application gets OLY_POWER_SW_ON and makes no power-off';
+      this.lever_off_kept = true;
+      return rec;
+    }
+    if (act === 'on' && this.lever_off_kept && s) {
+      this.lever_off_kept = false;
+      return s.switch_input('power', 1 - s.bit_of('power'));
+    }
     if (act === 'off') {
       s.power_arm();                                 // with no USB cable: the application's own shutdown followed (play.mjs)
       const rec = s.switch_input('power', 1 - s.bit_of('power'));

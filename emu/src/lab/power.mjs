@@ -27,8 +27,9 @@
 //               PBH's API also calls it itself while the PBH is in its state 5; docs/hle-gaps/4.1.md 4.1.25). What
 //               the expanders' pins do is not modelled; any other request stops the session. A body whose power-off
 //               sends no expander a command (E147) has none in the lab
-//   S-SHUTDOWN  with the USB cable in (E146's and E147's idle, E143's with usb_idle in or after a plug; play.mjs
-//               usbIdle) the lever's off reaches the application as OLY_POWER_SW_ON: UI_IN's level getter 0x5014c015 answers the
+//   S-SHUTDOWN  with the USB cable in under camapp 1 or 2 (E146's and E147's idle, E143's with usb_idle in or after a
+//               plug; play.mjs usbIdle, shutdown_stands_in; under control camapp 3, E143's default, the lab makes no
+//               power-off there, as the firmware makes none: play.mjs power_kept_on, docs/hle-gaps/4.3.md 4.3.32) the lever's off reaches the application as OLY_POWER_SW_ON: UI_IN's level getter 0x5014c015 answers the
 //               power switch with the USB switch's level while the settings item 8130 holds its default 0xA55A, and
 //               no handler of the shooting state takes it, so the application makes no shutdown of its own (D, X;
 //               docs/hle-gaps/4.3.md 4.3.19, which corrects the camera-common component named here before). In its

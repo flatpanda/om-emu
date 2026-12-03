@@ -39,9 +39,11 @@
 //              the inbound path natively: 0x08 {0} polled and dispatched to the producer, PC13 high reported as 0x08
 //              {1} and decoded by UI_IN as the switch 0x0400; a body without the link's pins stops at its start; on
 //              a body that runs its power manager and power-off (power.mjs: E143, E146, E147): the power manager's start frames
-//              (0x82 {45}, 0x12 {5} and its answer), then the lever's off to the window's last write: 0x85 {1, 0, 0}
-//              answered, the sub-CPU in bkground with pin 102 low, the IO expanders' power-off requests, the session
-//              closed, and the lever's on starting a new one
+//              (0x82 {45}, 0x12 {5} and its answer); with the cable in under control camapp 3 (E143's default) the
+//              lever's off kept on, no power-off (docs/hle-gaps/4.3.md 4.3.32); then, at the body's own start, the
+//              lever's off to the window's last write: 0x85 {1, 0, 0} answered, the sub-CPU in standby (E143, no
+//              cable, the application's shutdown followed) or bkground (E146, E147, the cable in, S-SHUTDOWN) with pin
+//              102 low, the IO expanders' power-off requests, the session closed, and the lever's on starting a new one
 //   node emu/test/test_scpu.mjs [--session]      (OM_EMU_MODEL=E146 node emu/test/test_scpu.mjs --session: another body)
 import { createMachine, SCPU_DOORBELL } from '../src/machine.mjs';
 import { SET_INPUTS } from '../src/dev/scpu.mjs';
@@ -497,16 +499,44 @@ export async function scpuSession() {
   pl.close_session();
   if (MODEL_INFO.power_native) {
     const { POWER_OFF } = await import('../src/lab/power.mjs');
-    // S-SHUTDOWN's path: the cable in (env's usb_idle 'in'; with no cable, E143's default, the lever's off is the
-    // application's own, test_usbcable.mjs usbIdleSessions)
-    powerSession(ok, new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env), MODEL, EXPECTED_ERRLOG, POWER_OFF);
+    const player = (e) => new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, e);
+    // the cable in (env's usb_idle 'in') under the body's default camapp: where that is control camapp 3 (E143) the
+    // lever's off makes no power-off (docs/hle-gaps/4.3.md 4.3.32)
+    keptOnSession(ok, player(env), MODEL);
+    // the power-off at the body's own start: no cable on E143 (the application's shutdown, followed), the cable in on
+    // E146 and E147 (S-SHUTDOWN's call, under camapp 1)
+    const { usb_idle: _, ...own } = env;
+    powerSession(ok, player(own), MODEL, EXPECTED_ERRLOG, POWER_OFF);
   }
   return { checks, bad };
 }
 
+// (firmware) The power lever's off with the USB cable in under control camapp 3 (E143's default; play.mjs
+// power_kept_on; docs/hle-gaps/4.3.md 4.3.32): UI_IN's level getter answers the power switch as on while the cable is
+// in, so the application gets OLY_POWER_SW_ON, which neither it nor the components take (test_c3power.mjs
+// leverSession); the lab makes no power-off either: S-SHUTDOWN not listed, the lever's step only, no frame to the
+// sub-CPU, the session kept and its screen unchanged; the lever's on is a step of the same session. Elsewhere (camapp
+// 1, E146 and E147) nothing is checked here: S-SHUTDOWN's path is powerSession's
+function keptOnSession(ok, pl, MODEL) {
+  pl.open_session();
+  const s = pl.session;
+  if (!s.power_kept_on()) { pl.close_session(); return; }
+  const dev = s.lab.scpu_dev, f0 = dev.frames.length, screen = s.screen(), used = pl.stand_ins_in_use();
+  const rec = pl.power('off');
+  ok(s.usb_cable_in() && !used.includes('S-SHUTDOWN') && rec?.power_off === null && /OLY_POWER_SW_ON/.test(rec?.kept_on) && pl.session === s && pl.phase !== 'off'
+    && dev.frames.slice(f0).every((x) => x.cmd !== '0x85') && dev.power === 'steady' && s.screen() === screen,
+    `${MODEL}: the cable in, control camapp 3: the lever's off keeps the camera on (S-SHUTDOWN ${used.includes('S-SHUTDOWN') ? 'listed' : 'not listed'}, ${rec?.kept_on}, phase ${pl.phase}, frames ${JSON.stringify(dev.frames.slice(f0).map((x) => x.cmd))}, sub-CPU ${dev.power}, screen ${screen} -> ${s.screen()})`);
+  const on = pl.power('on');
+  ok(on && on.power_off === undefined && pl.session === s && s.screen() === screen && pl.power('on') === null,
+    `${MODEL}: the lever's on is a step of the same session (screen ${s.screen()}), a second on nothing`);
+  pl.close_session();
+}
+
 // (firmware) The power lever's off on a body that runs its power-off (power.mjs; docs/hle-gaps/4.7.md 4.7.4; E143, E146,
-// E147): the firmware from the HFW's shutDown to the window's last write, the session closed after it; the sub-CPU's
-// 0x85 {1, 0, 0} answered, the sub-CPU in bkground (PC13 low) with its link stopped (pin 102 low, polled by the MN);
+// E147): the firmware from the HFW's shutDown to the window's last write, the session closed after it; with no cable
+// (E143's start) the application's own shutDown(1, 1), which H-POWER follows, the sub-CPU in standby (PC13 high); with
+// the cable in (E146's and E147's) S-SHUTDOWN's call, the sub-CPU in bkground (PC13 low); the sub-CPU's
+// 0x85 {1, 0, 0} answered, its link stopped (pin 102 low, polled by the MN);
 // the IO expanders' power-off commands on a body with them (E143's and E146's: the GIO extension's two writes from the
 // power manager's start, the body's 6 and the PBH's 5; none on E147); then the lever's on brings up a new session at
 // the first one's screen. The error log may hold only the codes the lab expects (src/lab/display.mjs EXPECTED_ERRLOG):
@@ -515,12 +545,14 @@ export async function scpuSession() {
 function powerSession(ok, pl, MODEL, EXPECTED_ERRLOG, POWER_OFF) {
   pl.open_session();
   const s = pl.session, lab = s.lab, dev = lab.scpu_dev, used = pl.stand_ins_in_use(), screen = s.screen();
-  const stand = ['H-PWRSTART', 'S-SHUTDOWN', 'S-PWRLOG', 'H-SCPUPOLL', ...(POWER_OFF.ioexp ? ['S-IOEXP'] : [])];
-  ok(s.power_manager && lab.nk.state(s.power_manager.tid) === 4 && stand.every((x) => used.includes(x)) && used.includes('S-IOEXP') === !!POWER_OFF.ioexp,
-    `${MODEL}: the power manager waits for its messages, the power-off's stand-ins listed: ${used.filter((x) => /PWR|IOEXP|SHUTDOWN|POLL/.test(x))}`);
+  const cable = s.usb_cable_in(), power = cable ? 'bkground' : 'standby';
+  const stand = ['H-PWRSTART', 'S-PWRLOG', 'H-SCPUPOLL', ...(cable ? ['S-SHUTDOWN'] : []), ...(POWER_OFF.ioexp ? ['S-IOEXP'] : [])];
+  ok(s.power_manager && lab.nk.state(s.power_manager.tid) === 4 && stand.every((x) => used.includes(x)) && used.includes('S-IOEXP') === !!POWER_OFF.ioexp && used.includes('S-SHUTDOWN') === cable,
+    `${MODEL}: the power manager waits for its messages, the power-off's stand-ins listed (the cable ${cable ? 'in' : 'out'}): ${used.filter((x) => /PWR|IOEXP|SHUTDOWN|POLL/.test(x))}`);
   const rec = pl.power('off'), off = rec.power_off, step = s.steps.at(-1).power_off;
-  ok(off && JSON.stringify(off.frames) === JSON.stringify([{ cmd: '0x85', data: '010000', reply: '0585010001' }]) && off.ready === 0 && off.request_word === 127 && off.scpu.power === 'bkground',
-    `${MODEL}: the power-off sends 0x85 {1, 0, 0}, answered; the sub-CPU in bkground with pin 102 low; the window's request word 127: ${JSON.stringify(off)}`);
+  ok(off && JSON.stringify(off.frames) === JSON.stringify([{ cmd: '0x85', data: '010000', reply: '0585010001' }]) && off.ready === 0 && off.request_word === 127 && off.scpu.power === power
+    && !off.follow === cable && (cable || off.follow.filter((c) => c.fn === 'shutDown').length === 1),
+    `${MODEL}: the power-off (${cable ? "S-SHUTDOWN's" : "the application's, followed"}) sends 0x85 {1, 0, 0}, answered; the sub-CPU in ${power} with pin 102 low; the window's request word 127: ${JSON.stringify(off)}`);
   const unexpected = step.errlog.filter((c) => !EXPECTED_ERRLOG.has(Number(c)));
   ok(JSON.stringify(off.pins.slice(-1)) === '["ready 0"]' && step.polls >= 1 && unexpected.length === 0 && pl.session === null && pl.phase === 'off',
     `${MODEL}: the MN polled pin 102 low (${step.polls}), no unexpected errlog (${step.errlog}), the session closed (phase ${pl.phase}): pins ${off.pins.join(' ')}`);
@@ -552,8 +584,12 @@ function inboundSession(ok, s, MODEL, G4_SET, G4_IMAGE) {
   const decoded = lab.uiin_decoded.slice(d0).map(([, c]) => c & 0xFFFF);
   ok(dev.frames.at(-1).reply === '04080100' && JSON.stringify(calls.at(-1)) === '[1024,1]' && g4() !== img0 && decoded.includes(0x0400),
     `${MODEL}: PC13 high: the report 0x08 {1} (${dev.frames.at(-1).reply}), the producer called with ${JSON.stringify(calls.at(-1))}, group 4 ${img0} -> ${g4()}, UI_IN decoded ${JSON.stringify(decoded.map((c) => c.toString(16)))}`);
-  ok(stop === null || /S-TAKEOVER scope: module 9 state read from .*0x50abb01d/.test(stop.message.split('\n')[0]),
-    `${MODEL}: the application's reaction ends at S-TAKEOVER's scope or runs: ${stop?.message.split('\n')[0] ?? 'ran'}`);
+  // the first module-9 reader the switch's code reaches: the application's code filter 0x50abb01d under camapp 1, the
+  // components' 0x50d78459 under control camapp 3 (E143's default), which only S-USBCABLE's steps let through
+  // (play.mjs USB_CMP_MODULE9_READERS; this raw PC13 change is not one of them)
+  const reader = s.camapp?.native_tra ? '0x50d78459' : '0x50abb01d';
+  ok(stop === null || new RegExp(`S-TAKEOVER scope: module 9 state read from .*${reader}`).test(stop.message.split('\n')[0]),
+    `${MODEL}: the application's reaction ends at S-TAKEOVER's scope (at ${reader}) or runs: ${stop?.message.split('\n')[0] ?? 'ran'}`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

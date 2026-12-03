@@ -7,7 +7,8 @@
 // read 0 (A-VSCHIST-2, and A-VSCHIST-5 where the firmware would keep them); a bin read with no run ended, a bin read
 // of a run the model cannot count and a start during a run are HIST_UNMODELLED and a bus error; its registers in a
 // composite under the A-VSCHIST-3 opt-in (vscHistCompose); its bins against histograms computed by hand
-// (vscHistBins: A-VSCHIST-4 and A-VSCHIST-6).
+// (vscHistBins: A-VSCHIST-4 and A-VSCHIST-6). vscEvfLevel: the EVF's OSD planes at a level of its level table under
+// the A-EVFLEVEL-1 opt-in, and the levels, planes and channels that still refuse.
 //   node emu/test/test_dev.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -218,6 +219,117 @@ async function vscHistCompose(createMachine, V) {
   return { checks, bad };
 }
 
+// A-EVFLEVEL-1 (src/dev/vsccompose.mjs EVF_LEVELS, evfLevelWord; docs/om1-vsc-spec.md section 7, docs/hle-gaps/4.3.md
+// 4.3.29): a channel programmed as the panel's open leaves it (the window 64 x 32 at {40, 4}, the A13 values of its
+// column) with IMG1 (16 x 8 of one YC colour, PLANC 0x100) under OSD1 (16 x 8 at the same place: columns 0..3 index 0,
+// transparent; 4..7 index 1, opaque; 8..15 index 2, tra 15). Level 101 (PLANC 0xca) on OSD1 of channel 1 with the
+// opt-in: the opaque pixels are the palette colour scaled toward black by 101 / 128 whatever lies below, the tra-15
+// pixels the scaled colour blended over IMG1, the transparent ones IMG1; header ASSUMED bit 5, an ASSUMED note on the
+// plane's PLANC, LEVEL_ASSUMED counting the composite. EVF_LEVELS are the level table's levels below 128 in E143's image
+// (0x602ae4b4), and each composes. Controls, each PLANC_UNOBSERVED with OSD1 skipped: without the opt-in; level 32 (the
+// burn-in's, not in the table), 127, 0xcb (a table level with bit 0), 0x10ca (bit 12); level 101 on IMG1; level 101 on
+// channel 2 (the TFT) with the same bit set there
+export async function vscEvfLevel() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(`A-EVFLEVEL-1: ${what}`); };
+  const { createMachine } = await import('../src/machine.mjs');
+  const V = await import('../src/dev/vsc.mjs');
+  const { EVF_LEVELS } = await import('../src/dev/vsccompose.mjs');
+  const { level_table } = await import('../refs/display.mjs');
+  const A_LEVEL = 32, IMG = 0xA0100000, OSD = 0xA0110000, OSD1PLANC = 0x62C, IMG1PLANC = 0x620;
+  const IMG_Y = 200, IMG_CB = 0x40, IMG_CR = 0xC0, BG = 0x00808010;
+  const PAL = [0x00000000, 0x1F2A3B4C, 0x0F906020];        // tra << 24 | Cr << 16 | Cb << 8 | Y: 0 transparent, 1 opaque, 2 tra 15
+  // the A13 values of the panel's open (vsccompose.mjs FEATURES: the EVF's column on channel 1, the TFT's on 2)
+  const a13 = (c) => [[0x004, 0x1C0], [0x008, 1], [0x03C, 0x4000], [0x044, 0x4000], [0x428, c === 1 ? 0x29 : 8], [0x580, 0x2E],
+    [0x584, 0x2E], [0x588, 0x2E], [0x58C, 0x2E], [0x590, 0x30], [0x594, 0x32], [0x598, 0x2E], [0x5A0, 0x100], [0x5A8, 0x100],
+    [0x5AC, 0x100], [0x5B0, 0x100], [0x5B4, 0x100]];
+  const fresh = (C, osdPlanc, imgPlanc = 0x100) => {
+    const v = createMachine({ rom: new Uint8Array(fs.readFileSync(IMAGE)) }).devices.vsc, CH = C * V.CHAN_STRIDE;
+    v.dset(V.chanDbg(C, V.CH.LINE_NS), 1000);
+    const reg = (off, value) => v.write(CH + off, value, 4, false);
+    for (const [off, value] of [...a13(C), [0x720, 1 << 24], [0x728, 100], [0x420, 40 << 16 | 64], [0x424, 4 << 16 | 32],
+      [0x63C, BG], [0x61C, 8], [0x638, 0x111111], [0x4C0, 0], [0x40C, 0x111], [0x410, 0x11], [0x4E0, 0], [0x060, 0x24],
+      [0x42C, (40 + 4) << 16 | 16], [0x430, (4 + 2) << 16 | 8], [0x390, IMG >>> 4], [0x3A8, 8], [0x3C0, 8], [0x400, 0],
+      [IMG1PLANC, imgPlanc], [0x4F0, 0],
+      [0x450, (40 + 4) << 16 | 16], [0x454, (4 + 2) << 16 | 8], [0x39C, OSD >>> 4], [0x3B4, 8], [0x3CC, 8],
+      [OSD1PLANC, osdPlanc], [0x534, 0], [0x4D0, 0x10F]]) reg(off, value);
+    PAL.forEach((w, i) => reg(0x4400 + 4 * i, w));
+    const img = new Uint8Array(128 * 8), osd = new Uint8Array(128 * 8);
+    for (let j = 0; j < 8; j++) for (let i = 0; i < 16; i++) {
+      img[128 * j + 2 * i] = IMG_Y; img[128 * j + 2 * i + 1] = i & 1 ? IMG_CR : IMG_CB;
+      osd[128 * j + i] = i < 4 ? 0 : i < 8 ? 1 : 2;
+    }
+    v.bus.write(IMG, img); v.bus.write(OSD, osd);
+    const bell = (cmd) => { v.doorbell(0, cmd | C << 8, 4, false); return v.dget(V.D.LAST_RESULT); };
+    const compose = () => {
+      bell(4); bell(2);
+      const status = bell(3), h = (i) => v.dget(V.D.HDR + 4 * i), errs = [], notes = [];
+      for (let k = 0; k < v.dget(V.D.ERR_TOTAL); k++) errs.push([v.dget(V.D.ERR_RING + 32 * k), v.dget(V.D.ERR_RING + 32 * k + 12), v.dget(V.D.ERR_RING + 32 * k + 16)]);
+      for (let k = 0; k < v.dget(V.D.NOTE_TOTAL); k++) notes.push([v.dget(V.D.NOTE_RING + 16 * k), v.dget(V.D.NOTE_RING + 16 * k + 8) & 0xFFFF, v.dget(V.D.NOTE_RING + 16 * k + 12)]);
+      return { status, errs, notes, assumed: h(14), drawn: h(7), skipped: h(6), words: Array.from(v.out.subarray(0, h(1) * h(2))), counted: v.dget(V.D.LEVEL_ASSUMED) };
+    };
+    return { v, compose, assume: (on) => { v.dbg[V.chanDbg(C, V.CH.ASSUME)] = on ? A_LEVEL : 0; } };
+  };
+  const h = (x) => '0x' + (x >>> 0).toString(16);
+  // the expected words, by hand: the scaled colour (Y L / 128, C - 128 likewise, each rounded half up) and the blend
+  // (a t + b (31 - t) + 15) / 31 per component
+  const scaled = (w, L) => [w & 255, (w >>> 8) & 255, (w >>> 16) & 255].map((x, k) => (k ? 128 : 0) + Math.round(((x - (k ? 128 : 0)) * L) / 128));
+  const mix = (a, b, t) => a.map((x, k) => Math.floor((x * t + b[k] * (31 - t) + 15) / 31));
+  const word = (c) => (c[2] << 16 | c[1] << 8 | c[0]) >>> 0;
+  const at = (c, i, j) => c.words[(2 + j) * 64 + 4 + i];
+  const BELOW = [IMG_Y, IMG_CB, IMG_CR];                 // every IMG1 pixel's Y, Cb, Cr
+  // the table's levels below 128 (E143's image, refs/display.mjs level_table) are EVF_LEVELS
+  const table = level_table(new Uint8Array(fs.readFileSync(IMAGE))).map(([, , l]) => l).filter((l) => l < 128);
+  ok(JSON.stringify([...new Set(table)]) === JSON.stringify(EVF_LEVELS), `the table's levels below 128 ${JSON.stringify(table)} are EVF_LEVELS ${JSON.stringify(EVF_LEVELS)}`);
+  // level 101 on the EVF with the opt-in
+  {
+    const t = fresh(1, 0xCA);
+    t.assume(true);
+    const c = t.compose(), L = 101;
+    const want1 = word(scaled(PAL[1], L)), want2 = word(mix(scaled(PAL[2], L), BELOW, 15)), want0 = word(BELOW);
+    ok(c.status === 0 && !c.errs.length && c.drawn === 0x9 && (c.assumed & A_LEVEL) && c.counted === 1
+      && c.notes.some(([k, off, value]) => k === V.NOTE.ASSUMED && off === OSD1PLANC && value === 0xCA),
+    `level 101 composes: status ${c.status}, errors ${JSON.stringify(c.errs)}, drawn ${h(c.drawn)}, ASSUMED ${h(c.assumed)}, counted ${c.counted}, notes ${JSON.stringify(c.notes)}`);
+    const got = [0, 4, 8].map((i) => at(c, i, 3));
+    ok(got[1] === want1 && got[2] === want2 && got[0] === want0 && c.words[0] === BG,
+      `the pixels: transparent ${h(got[0])} (want ${h(want0)}), opaque ${h(got[1])} (want ${h(want1)}: 0x1f2a3b4c's colour scaled by 101 / 128), tra 15 ${h(got[2])} (want ${h(want2)}), outside ${h(c.words[0])}`);
+    // the opaque pixel hides IMG1: another colour below gives the same word (the reading's difference from an opacity)
+    const u = fresh(1, 0xCA);
+    u.assume(true);
+    u.v.bus.write(IMG, new Uint8Array(128 * 8).fill(0x10));
+    const d = u.compose();
+    ok(at(d, 4, 3) === want1 && at(d, 0, 3) !== want0, `the opaque pixel over another IMG1 colour: ${h(at(d, 4, 3))} (want ${h(want1)})`);
+  }
+  // every table level composes, each pixel as above
+  {
+    const wrong = [];
+    for (const L of EVF_LEVELS) {
+      const t = fresh(1, L << 1);
+      t.assume(true);
+      const c = t.compose();
+      if (c.status || c.errs.length || at(c, 4, 0) !== word(scaled(PAL[1], L)) || at(c, 8, 0) !== word(mix(scaled(PAL[2], L), BELOW, 15))) wrong.push(L);
+    }
+    ok(!wrong.length, `each of the ${EVF_LEVELS.length} table levels composes as by hand: wrong ${JSON.stringify(wrong)}`);
+  }
+  // the controls: PLANC_UNOBSERVED, OSD1 skipped
+  const refused = (what, C, osdPlanc, imgPlanc, on, off, value) => {
+    const t = fresh(C, osdPlanc, imgPlanc);
+    t.assume(on);
+    const c = t.compose(), e = c.errs.filter(([k]) => k === V.E.PLANC_UNOBSERVED);
+    ok(e.length === 1 && e[0][1] === off && e[0][2] === value && !(c.assumed & A_LEVEL) && c.counted === 0,
+      `${what}: PLANC_UNOBSERVED at ${h(off)} with ${h(value)} (errors ${JSON.stringify(c.errs)}, ASSUMED ${h(c.assumed)}, counted ${c.counted})`);
+  };
+  refused('level 101 without the opt-in', 1, 0xCA, 0x100, false, OSD1PLANC, 0xCA);
+  refused('level 32 (the burn-in\'s, not in the table)', 1, 0x40, 0x100, true, OSD1PLANC, 0x40);
+  refused('level 127', 1, 0xFE, 0x100, true, OSD1PLANC, 0xFE);
+  refused('PLANC 0xcb (level 101 with bit 0)', 1, 0xCB, 0x100, true, OSD1PLANC, 0xCB);
+  refused('PLANC 0x10ca (level 101 with bit 12)', 1, 0x10CA, 0x100, true, OSD1PLANC, 0x10CA);
+  refused('level 101 on IMG1', 1, 0x100, 0xCA, true, IMG1PLANC, 0xCA);
+  refused('level 101 on the TFT\'s channel 2 with the bit set there', 2, 0xCA, 0x100, true, OSD1PLANC, 0xCA);
+  return { checks, bad };
+}
+
 // The histogram unit's bins against histograms computed by hand (src/dev/vsccompose.mjs histMeasure, A-VSCHIST-4 and
 // A-VSCHIST-6; docs/om1-vsc-spec.md section 13). Channel 2 with the TFT's window (900 x 600 at {98, 8}) and IMG1 a
 // 16 x 8 plane at {4, 2} of the window, YC 4:2:2 at PLANE, one output pixel per source pixel; each case is a run
@@ -405,13 +517,15 @@ async function vscHistBins(createMachine, V, BUS) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const hu = await vscHistUnits();
+  const hu = await vscHistUnits(), el = await vscEvfLevel();
   console.log(`vsc histogram unit: ${hu.checks - hu.bad.length}/${hu.checks}`);
   hu.bad.forEach((x) => console.log('  ', x));
+  console.log(`vsc EVF OSD level (A-EVFLEVEL-1): ${el.checks - el.bad.length}/${el.checks}`);
+  el.bad.forEach((x) => console.log('  ', x));
   const h = vscRegsHeader(), b = blendTable(), vc = vscClasses();
   console.log(`vsc register tables vs om1-vsc-regs.h: ${h.tables.join(' + ')} entries, ${h.bad.length ? 'DIFFERENT' : 'identical'}`);
   console.log(`blend table: ${b.inputs - b.bad.length}/${b.inputs}`);
   console.log(`vsc-classes (the JS register classes vs om1-vsc.c): ${vc.names - vc.bad.length}/${vc.names}`);
   [...h.bad, ...b.bad, ...vc.bad.slice(0, 10)].forEach((x) => console.log('  ', x));
-  process.exit(h.bad.length + b.bad.length + vc.bad.length + hu.bad.length ? 1 : 0);
+  process.exit(h.bad.length + b.bad.length + vc.bad.length + hu.bad.length + el.bad.length ? 1 : 0);
 }

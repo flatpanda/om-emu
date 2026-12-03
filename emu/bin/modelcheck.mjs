@@ -103,7 +103,9 @@ const SCP = {
 // strictly as PROBE_XFAIL. E143, E146 and E147: the menu's composite has the EVF's dimmed planes, PLANC 0xb2, which
 // E143's compositor refuses (as for playback above): OSD1-3 at level 89 from OlyHfwOpeBGrCtl's DISPLAY cmd 30 mode 2,
 // the firmware's own dim (E143 does the same after an EVF start; X on E143 named, 4.2.9), whose blend is not known
-// (docs/om1-vsc-spec.md section 9 item 12). E122 and E120 were in it until the kind-3 VSC's line compare
+// (docs/om1-vsc-spec.md section 9 item 12). Level 89 is the EVF level table's entry 9, so camapp 3's opt-in A-EVFLEVEL-1
+// draws it (docs/hle-gaps/4.3.md 4.3.29); these runs are camapp 1's, where the evidence rule refuses it. E122 and E120
+// were in it until the kind-3 VSC's line compare
 // (docs/model-survey.md finding 70): before, their press at MENU on the EVF ran to the hook-stop limit
 const PLANC_B2 = [/^error: composite NONE: \["PLANC_UNOBSERVED .* value 0x000000b2/, 'the menu\'s EVF composite has OSD1-3 at PLANC 0xb2 (level 89, DISPLAY cmd 30\'s dim), whose blend E143\'s compositor does not model'];
 const MENU_EVF_XFAIL = {

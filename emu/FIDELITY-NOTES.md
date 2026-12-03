@@ -364,7 +364,11 @@ Pinned to strict where the faults are the point: `checks/check_isa.mjs`'s vector
 **Emulator:** COMPOSE accepts only channels 1 and 2, and on E143 channel 0 in the HDMI open's A13 state (FEATURES_HDMI, since 2026-11-08). It requires progressive mode (`:244`). Each FEATURES register must equal one fixed observed value per channel, and any other written value gives FEATURE_UNOBSERVED (`:273-291`). The mix registers are checked against fixed values (`:262-270`). PLANC must be 0 or 0x100, and the IMG format must be 0 (YC 4:2:2). With the A19 opt-in IMG3 may instead be format 2 at PLANC 0x1000 or 0x1100, the face/AF frame plane (bit 12 the
 format setter's per-pixel alpha bit, the level at 0 or at the full 128; `docs/om1-vsc-spec.md` section 9 item 12). A
 level between 1 and 127, such as the EVF menu's 0xb2 (DISPLAY cmd 30), is refused: how the chip blends it is not
-known. OSDFMT1/OSDFMT2 must be 0x111/0x11. SPOS is supported only in a restricted form, and resize only for the RSZ1 bits 0x11 with no extra resize registers. PEAK/BC must have the observed values. Both IMG planes (`drawImg`, two-tap linear) and OSD planes (8-bit index, nearest sampling, blending through the palette) are implemented.
+known. With the A-EVFLEVEL-1 opt-in (camapp 3, the EVF's channel only) an OSD plane at a level of the EVF level table
+below 128 (126 down to 38; 101 the brightness +-0 entry, 89 the menu's dim) is drawn with its palette colours scaled
+toward black by level / 128, each pixel still blended by its own tra: the reading of the level as the OSD's own
+brightness rather than its opacity is an assumption (`docs/hle-gaps/4.3.md` 4.3.29); every other level (the burn-in's
+32 among them), plane or channel is still refused. OSDFMT1/OSDFMT2 must be 0x111/0x11. SPOS is supported only in a restricted form, and resize only for the RSZ1 bits 0x11 with no extra resize registers. PEAK/BC must have the observed values. Both IMG planes (`drawImg`, two-tap linear) and OSD planes (8-bit index, nearest sampling, blending through the palette) are implemented.
 With the A-VSCHIST-3 opt-in (camapp 3) the histogram unit's six registers, in the forms of their only writers, are
 accepted as leaving the picture unchanged, an assumption (`docs/hle-gaps/4.2.md` 4.2.4).
 The unit's bins are the lab's reading of what it counts, which no code states: the source plane's output pixels in

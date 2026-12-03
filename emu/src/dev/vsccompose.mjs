@@ -5,7 +5,8 @@
 // (8-bit index, nearest sampling, palette bank by OSDCP2, linear blend in tra / 31) and the IMG planes (format 0: YC
 // 4:2:2 Y0 Cb Y1 Cr, two-tap linear, opaque; ycComp, imgRow, drawImg), and with the A19 opt-in the face/AF frame
 // plane: IMG format 2, an 8-bit index into the eight YCbCr words at +0xD00..+0xD1C, index 0 transparent (drawFace);
-// with the A-VSCHIST-3 opt-in the histogram unit's registers in their writers' form (histForm). histMeasure: the
+// with the A-VSCHIST-3 opt-in the histogram unit's registers in their writers' form (histForm); with the A-EVFLEVEL-1
+// opt-in the EVF's OSD planes at a level of its level table (evfLevelWord). histMeasure: the
 // histogram unit's bins of a frame, counted from the IMG plane the unit's source field names, sampled as drawImg
 // samples it (imgRows).
 import { MODEL_INFO } from '../fw/model.mjs';
@@ -67,6 +68,26 @@ const PLANE_NOT_DRAWN = 0x1000;
 // camera shows is drawn by CPU 2's OSD_DRAW_CPU2 into a GUI layer from those bins (D, X); that the unit adds nothing to
 // the output is I (a photo of the panel settles it)
 const A_VSCHIST3_BIT = 16;
+// A-EVFLEVEL-1 (opt-in, CH_ASSUME bit 5; docs/om1-vsc-spec.md section 7, docs/hle-gaps/4.3.md 4.3.29): on the EVF's
+// channel 1, an OSD plane whose PLANC is exactly 2 x a level of the EVF level table 0x602ae4b4 below 128 (EVF_LEVELS;
+// the 15 entries {index, panel, level} read the same on E143, E146 and E147, X) shows its palette colours scaled
+// toward black by level / 128 (evfLevelWord), each pixel still blended by its own tra. The level's writers on these
+// planes are the EVF's brightness path alone: the table pairs a rising panel byte with a falling level, the menu's
+// dim (DISPLAY cmd 30 mode 2) writes level 89 (the table's entry 9) and the burn-in routine 32 beside an SIO brightness
+// send; the TFT's brightness writes no level (D). That the level is the OSD's own brightness, not its opacity, is I
+// (DISPLAY cmd 5 / 6 name the IMG request's field a transmittance). Any other level, plane or channel stays
+// PLANC_UNOBSERVED
+const A_EVFLEVEL_BIT = 32, EVF_CHANNEL = 1;
+export const EVF_LEVELS = [126, 124, 122, 119, 114, 110, 101, 97, 89, 80, 66, 53, 38];
+const EVF_PLANCS = new Set(EVF_LEVELS.map((l) => l << 1));
+// A-EVFLEVEL-1: a palette word's colour (Cr << 16 | Cb << 8 | Y, the tra byte kept) scaled toward black (Y 0, Cb Cr
+// 128) by level / 128, rounded half up: Y' = (Y L + 64) >> 7, C' = 128 + (((C - 128) L + 64) >> 7) (an RGB colour
+// scaled by L / 128 is this in full-range YCbCr, whose offsets are those of black)
+export function evfLevelWord(word, level) {
+  const y = ((word & 0xFF) * level + 64) >> 7;
+  const cb = 128 + ((((word >>> 8) & 0xFF) - 128) * level + 64 >> 7), cr = 128 + ((((word >>> 16) & 0xFF) - 128) * level + 64 >> 7);
+  return ((word & 0xFF000000) | cr << 16 | cb << 8 | y) >>> 0;
+}
 const HIST = { HIST1: 0x04C, HISTAREA1: 0x474, HISTAREA2: 0x478, HISTAREA3: 0x47C, HIST2: 0x748, HIST3: 0x74C };
 const HIST_OFFS = new Set(Object.values(HIST));
 // HIST2's fields the set-up writes in progressive scan: the bin count's code [1:0], the clip and scale enables (bits 4,
@@ -129,6 +150,7 @@ class Compose {
   constructor(v, c) {
     this.v = v; this.c = c; this.m = v.ch[c].m; this.mf = v.mFlags(c); this.out = v.out;
     this.ox = 0; this.oy = 0; this.vw = 0; this.vh = 0; this.errors = 0; this.palUnwritten = 0; this.face = false;
+    this.evfLevel = false; this.levelPlanes = 0;    // A-EVFLEVEL-1: the opt-in on this channel, the planes it drew
     // quiet (histMeasure): the geometry's errors and notes are counted and returned, not recorded: the unit's
     // measurement is no composite, and its refusal is recorded once, at the read of its bins
     this.quiet = false;
@@ -186,6 +208,8 @@ class Compose {
       if (fmt === null) return E.UNWRITTEN;
       if (fmt !== FACE_FMT) { this.cerror(E.FMT_UNMODELLED, R.IMG_FMT + 4 * q, fmt, p, 0, 0); return E.FMT_UNMODELLED; }
       pl.fmt = FACE_FMT;
+    } else if (osd && this.evfLevel && EVF_PLANCS.has(planc)) {      // A-EVFLEVEL-1 (opt-in): the EVF's OSD level
+      pl.level = planc >>> 1;
     } else {
       if (planc !== 0x100) { this.cerror(E.PLANC_UNOBSERVED, plancOff, planc, p, 0, 0); return E.PLANC_UNOBSERVED; }
       if (!osd) {
@@ -311,15 +335,17 @@ class Compose {
     const cols = new Int32Array(pl.w);
     for (let i = 0; i < pl.w; i++) cols[i] = osdCol(i, pl.sh);
     v.dset(D.PLANE + 32 * pl.p + 28, PAL_BASE + 4 * bank);
-    const L = blendLut(), out = this.out, flags = v.dbg;
+    const L = blendLut(), out = this.out, flags = v.dbg, level = pl.level;
     for (let j = 0; j < pl.h; j++) {
       const sy = udiv(j * pl.sv, pl.uv) % 4294967296;
       v.bus.read((pl.base + sy * pl.stride) >>> 0, row, 0, xmax);
       const d0 = (pl.y0 + j) * this.vw + pl.x0;
       for (let i = 0; i < pl.w; i++) {
-        const idx = row[cols[i]], word = pal[bank + idx];
+        const idx = row[cols[i]];
+        let word = pal[bank + idx];
         if (!flags[pf + idx]) { if (!unwritten++) firstUnwritten = idx; continue; }
         if (word >>> 29) { if (!field++) firstField = word; continue; }
+        if (level) word = evfLevelWord(word, level);                // A-EVFLEVEL-1
         const t = ((word >>> 24) & 0x1F) << 16, dst = out[d0 + i];
         out[d0 + i] = L[t | (word & 0xFF) << 8 | (dst & 0xFF)] | L[t | (word >>> 8 & 0xFF) << 8 | (dst >>> 8 & 0xFF)] << 8
           | L[t | (word >>> 16 & 0xFF) << 8 | (dst >>> 16 & 0xFF)] << 16;
@@ -420,6 +446,7 @@ export function compose(v, c) {
     }
     if (hdr[HDR.ASSUMED] & A_VSCHIST3_BIT) v.dset(D.HIST_ASSUMED, v.dget(D.HIST_ASSUMED) + 1);
     k.face = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A19_BIT);
+    k.evfLevel = c === EVF_CHANNEL && !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_EVFLEVEL_BIT);
     if (k.face) { hdr[HDR.ASSUMED] |= A19_BIT; v.noteRecord(NOTE.ASSUMED, c, FACE_FIRST, FACE_FMT); }
     else for (let off = FACE_FIRST; off <= FACE_LAST; off += 4) {
       if (k.mw(off / 4)) { k.cerror(E.FEATURE_UNOBSERVED, off, k.m[off / 4], 1, UNW, 0); status = E.FEATURE_UNOBSERVED; }
@@ -445,7 +472,7 @@ export function compose(v, c) {
     hdr[HDR.WIDTH] = k.vw; hdr[HDR.HEIGHT] = k.vh; hdr[HDR.OX] = k.ox; hdr[HDR.OY] = k.oy;
     k.out.fill(bg, 0, k.vw * k.vh);
     for (let n = 0; n < PLANES; n++) {
-      const pl = { p: order[n], x0: 0, y0: 0, w: 0, h: 0, base: 0, stride: 0, burst: 0, sh: 0, sv: 0, uv: 0, sposBytes: 0 };
+      const pl = { p: order[n], x0: 0, y0: 0, w: 0, h: 0, base: 0, stride: 0, burst: 0, sh: 0, sv: 0, uv: 0, sposBytes: 0, level: 0 };
       const info = D.PLANE + 32 * pl.p;
       if (!(dmaen & (0x20 >>> pl.p)) || !(view & (1 << pl.p))) continue;
       const code = (pl.p >= P_OSD1 && osdCode) ? osdCode : k.planeGeometry(pl);
@@ -454,11 +481,16 @@ export function compose(v, c) {
       if (code) { hdr[HDR.SKIPPED] |= 1 << pl.p; continue; }
       const rec = [pl.x0, pl.y0, pl.w, pl.h, pl.base, pl.stride];
       for (let i = 0; i < 6; i++) v.dset(info + 4 + 4 * i, rec[i]);
-      if (pl.p >= P_OSD1) k.drawOsd(pl, osdcp2);
+      if (pl.p >= P_OSD1) {
+        k.drawOsd(pl, osdcp2);
+        if (pl.level) { k.levelPlanes++; k.cnote(NOTE.ASSUMED, R.OSD_PLANC + 4 * (pl.p - P_OSD1), pl.level << 1); }
+      }
       else if (pl.fmt === FACE_FMT) k.drawFace(pl);
       else k.drawImg(pl);
       hdr[HDR.DRAWN] |= 1 << pl.p;
     }
+    // A-EVFLEVEL-1: the composites that drew a plane at an EVF table level (the player's list)
+    if (k.levelPlanes) { hdr[HDR.ASSUMED] |= A_EVFLEVEL_BIT; v.dset(D.LEVEL_ASSUMED, v.dget(D.LEVEL_ASSUMED) + 1); }
   }
   hdr[HDR.ERRORS] = k.errors;
   hdr[HDR.PAL_UNWRITTEN] = k.palUnwritten;

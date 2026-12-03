@@ -24,9 +24,10 @@
 //                  native_switch, 4.3.10): the lab sets the eye sensor's state and S-OUTDISP's answer, the application
 //                  stops the VSC histogram (TRA 937) before it sends the GUI 131, the GUI's output change sends TRA
 //                  588, CapIod opens the EVF and writes the output-device property, which S-PROP follows; no errlog
-//                  0x37001418. The EVF's composite then stops at the three OSD planes' PLANC 0xca, the level 101 that
-//                  DISPLAY cmd 7 from the OXF main thread sets after the open, from the EVF level table (A7 knows only
-//                  128 and 0). Back to the TFT the application starts the histogram again (TRA 938) and the TFT
+//                  0x37001418. The EVF's three OSD planes then hold PLANC 0xca, the level 101 that DISPLAY cmd 7
+//                  from the OXF main thread sets after the open, from the EVF level table, and the composite draws
+//                  them under A-EVFLEVEL-1, which camapp 3 opts into on the EVF's channel (docs/hle-gaps/4.3.md
+//                  4.3.29): no error, the header's ASSUMED bit 5 (before it, three PLANC_UNOBSERVED). Back to the TFT the application starts the histogram again (TRA 938) and the TFT
 //                  composes. With property 1947 at 0 the application's eye handler asks for no output: the step
 //                  records the switch as not made and the device stays; with 1947 back at 1 and the eye state unchanged
 //                  nothing changes either, which stops the step. From the Super Control Panel the application's change
@@ -39,7 +40,13 @@
 //                  0x60364954 is set: at a lens attach (LLPSW) after a shot it reads the components' own 0, which the
 //                  session's S-TAKEOVER scope allows under camapp 3 (CMP_MODULE9_READERS); without the entry the same
 //                  step stops at the scope guard
-//   node emu/test/test_c3power.mjs [power|lever|evf|standby|nocable]
+//   tokens3bSession  golden's tokens-3b inputs (emu/scenarios/calls/tokens-3b.calls.json: WINDOWS, WINDOWS:800,
+//                  WINDOWS:900 and STORE on the TFT, LV, the same on the EVF) in a Player made with --camapp 3 (the
+//                  play module auto-on, as the 19 scenarios were measured in docs/hle-gaps/4.3.md 4.3.24): every
+//                  input runs without a Player error, the EVF's WINDOWS among them, with the OSD planes at PLANC 0xca
+//                  and A-EVFLEVEL-1 in the stand-ins in use (4.3.29). Control: the opt-in turned off on the EVF's
+//                  channel after the open, the EVF's first WINDOWS stops with the PLANC_UNOBSERVED composite as before
+//   node emu/test/test_c3power.mjs [power|lever|evf|standby|nocable|tokens3b]
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 
 // the objects, by their vtables (run-time addresses; D): the shooting component CmpSht_ShootingComponent_NEW, the
@@ -76,8 +83,9 @@ const APP_TEST_READS = [0x50ABB039, 0x50ABB044];
 const PROP_TFT = 1, PROP_EVF = 8, OPEN_TFT = 1, TRA_HIST_START = 938, GUI_SHOOTING = '0x0108';
 // the OSD planes' level after the firmware's own open of the EVF: PLANC = level 101 << 1, entry 7 of the EVF level
 // table 0x602ae4b4 (docs/om1-vsc-spec.md section 9 items 3 and 12), which DISPLAY cmd 7's index 7 selects (X; sent by
-// the OXF main thread after the open, docs/hle-gaps/4.3.md 4.3.10); the compositor refuses it (A7)
-const EVF_PLANC = 0xCA;
+// the OXF main thread after the open, docs/hle-gaps/4.3.md 4.3.10); the compositor draws it under camapp 3's opt-in
+// A-EVFLEVEL-1 (header ASSUMED bit 5, display.mjs A_EVFLEVEL_BIT) and refuses it without
+const EVF_PLANC = 0xCA, A_EVFLEVEL_BIT = 32;
 // the property at whose 0 the application's eye handler asks for no output (play.mjs EYE_SWITCH_PROPERTY)
 const EYE_SWITCH_PROPERTY = 1947;
 // the lever's off in the components: CmpSqp_SequencePartsBase's APPEVENT_CAMST_POWER handler; in its method at +4980
@@ -202,8 +210,16 @@ export async function evfSwitchSession() {
         && lab.sim.u32(OPENED) === OPEN_EVF && lab.props.get(lab.prop_device) === PROP_EVF && lab.sim.u32(HIST_RUN) === 0 && !hist(e0) && s.device === 'evf',
         `camapp 3: LV with the histogram running (${run0}) is the firmware's own change: TRA ${TRA_HIST_STOP} before TRA ${TRA_OUTPUT} (${t.filter((x) => x !== 944)}), opened ${h8(lab.sim.u32(OPENED))}, property ${lab.props.get(lab.prop_device)}, run word ${lab.sim.u32(HIST_RUN)}, ${h8(HIST_ERRLOG)} logged ${hist(e0)} time(s), device ${s.device}`);
       const a15 = s.a15_apply('evf'), c = lab.compose('evf', true, false), errs = c.errors.filter((e) => e.name !== 'PAL_UNWRITTEN');
-      ok(a15.verdict === 'closed' && errs.length === 3 && errs.every((e) => e.name === 'PLANC_UNOBSERVED' && e.value === EVF_PLANC),
-        `camapp 3: the EVF's composite (A15 ${a15.verdict}) stops at the three OSD planes' PLANC ${h8(EVF_PLANC)}: ${JSON.stringify(errs.map((e) => [e.name, h8(e.value)]))}`);
+      const plancs = [1, 2, 3].map((n) => lab.vsc.bank(1).get(`OSD${n}PLANC`)), drawn = (c.header.drawn >>> 3) & 7;
+      ok(a15.verdict === 'closed' && plancs.every((x) => x === EVF_PLANC) && !errs.length && c.status === 'NONE' && drawn === 7
+        && (c.header.assumed & A_EVFLEVEL_BIT) && lab.vsc.level_assumed() > 0 && pl.stand_ins_in_use().includes('A-EVFLEVEL-1'),
+        `camapp 3: the EVF's composite (A15 ${a15.verdict}) draws the three OSD planes at PLANC ${plancs.map(h8)} under A-EVFLEVEL-1: status ${c.status}, errors ${JSON.stringify(errs.map((e) => [e.name, h8(e.value)]))}, OSD planes drawn ${drawn}, ASSUMED ${h8(c.header.assumed)}, composites ${lab.vsc.level_assumed()}`);
+      // the control: the opt-in off on the EVF's channel, the same bank refused as before it
+      lab.assume('A-EVFLEVEL-1', false, [1]);
+      const r = lab.compose('evf', false, false), rerrs = r.errors.filter((e) => e.name !== 'PAL_UNWRITTEN');
+      lab.assume('A-EVFLEVEL-1', true, [1]);
+      ok(rerrs.length === 3 && rerrs.every((e) => e.name === 'PLANC_UNOBSERVED' && e.value === EVF_PLANC),
+        `camapp 3, the opt-in off (control): the same bank stops at the three OSD planes' PLANC ${h8(EVF_PLANC)}: ${JSON.stringify(rerrs.map((e) => [e.name, h8(e.value)]))}`);
       const back = pl.run_input({ type: 'key', id: 'lv', action: 'down' }), tb = tras(back);
       let frame = null;
       try { frame = s.frame(); } catch (e) { frame = e.message.slice(0, 200); }
@@ -397,12 +413,65 @@ export async function standbySession() {
   return { checks, bad };
 }
 
+// tokens3bSession (the header): golden's tokens-3b inputs under --camapp 3, with the EVF's level drawn and, as the
+// control, refused
+export async function tokens3bSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const zlib = await import('node:zlib');
+  // the WINDOWS token's zlib, as bin/run.mjs gives it
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000,
+    deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)) };
+  const doc = JSON.parse(fs.readFileSync(path.join(new URL('..', import.meta.url).pathname, 'scenarios/calls/tokens-3b.calls.json'), 'utf8'));
+  const [, , , , ctor] = doc.actions[0];
+  const inputs = doc.actions.filter(([, t, m]) => t === 'player' && m === 'submit').map(([, , , [inp]]) => inp);
+  const name = (inp) => (inp.type === 'token' ? inp.token : `${inp.id} ${inp.action}`);
+  for (const control of [false, true]) {
+    const tag = control ? 'tokens-3b under camapp 3, A-EVFLEVEL-1 off (control)' : 'tokens-3b under camapp 3';
+    const pl = new Player({ ...PLAYER_PARSER, ...ctor, out: '<out>', no_browser: true, camapp: 3 }, env);
+    const results = [];
+    try {
+      pl.open_session();
+      const lab = pl.session.lab;
+      if (control) lab.assume('A-EVFLEVEL-1', false, [1]);
+      let device = pl.session.device, plancs = null, drawn = 0;
+      for (const inp of inputs) {
+        const seq = pl.submit(inp);
+        pl.tick();
+        const r = pl.pop_result(seq);
+        // the session as the input left it (an error closes it: no_wait_on_error)
+        if (pl.session) { device = pl.session.device; plancs = [1, 2, 3].map((n) => lab.vsc.bank(1).get(`OSD${n}PLANC`)); drawn = lab.vsc.level_assumed(); }
+        results.push([name(inp), device, r?.error ?? null]);
+        if (r?.error) break;
+      }
+      const err = results.find(([, , e]) => e), evf = results.filter(([, d]) => d === 'evf');
+      const shown = results.map(([n, d, e]) => `${n}@${d}${e ? `: ${String(e).slice(0, 160)}` : ''}`).join('; ');
+      if (!control) {
+        ok(pl.camapp_native_tra && pl.camapp_play_native && !err && results.length === inputs.length && evf.length === 6
+          && plancs.every((x) => x === EVF_PLANC) && pl.stand_ins_in_use().includes('A-EVFLEVEL-1') && drawn > 0,
+          `${tag}: every input runs (${results.length} of ${inputs.length}, ${evf.length} after LV on the EVF), the EVF's OSD planes at ${plancs?.map(h8)}, A-EVFLEVEL-1 in use (composites ${drawn}): ${shown}`);
+      } else {
+        ok(err && err[0] === 'WINDOWS' && err[1] === 'evf' && /no composite/.test(err[2]) && /PLANC_UNOBSERVED/.test(err[2]) && drawn === 0,
+          `${tag}: the EVF's first WINDOWS stops at the refused composite: ${shown}`);
+      }
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 600)}`); }
+    try { pl.close_session(); } catch { /* the session stopped */ }
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const only = process.argv[2];
   const run = async (name, fn) => (!only || only === name ? fn() : { checks: 0, bad: [] });
   const p = await run('power', powerOffSession), l = await run('lever', leverSession), e = await run('evf', evfSwitchSession), b = await run('standby', standbySession);
-  const n = await run('nocable', noCableSession);
-  console.log(`camapp 3's power-off: ${p.checks - p.bad.length}/${p.checks}; the lever's off in the components: ${l.checks - l.bad.length}/${l.checks}; camapp 3's display switch: ${e.checks - e.bad.length}/${e.checks}; the standby entry's module-9 read: ${b.checks - b.bad.length}/${b.checks}; camapp 3's power-off with no cable: ${n.checks - n.bad.length}/${n.checks}`);
-  [...p.bad, ...l.bad, ...e.bad, ...b.bad, ...n.bad].forEach((x) => console.log('  ', x));
-  process.exit(p.bad.length || l.bad.length || e.bad.length || b.bad.length || n.bad.length ? 1 : 0);
+  const n = await run('nocable', noCableSession), t = await run('tokens3b', tokens3bSession);
+  console.log(`camapp 3's power-off: ${p.checks - p.bad.length}/${p.checks}; the lever's off in the components: ${l.checks - l.bad.length}/${l.checks}; camapp 3's display switch: ${e.checks - e.bad.length}/${e.checks}; the standby entry's module-9 read: ${b.checks - b.bad.length}/${b.checks}; camapp 3's power-off with no cable: ${n.checks - n.bad.length}/${n.checks}; tokens-3b under camapp 3: ${t.checks - t.bad.length}/${t.checks}`);
+  [...p.bad, ...l.bad, ...e.bad, ...b.bad, ...n.bad, ...t.bad].forEach((x) => console.log('  ', x));
+  process.exit(p.bad.length || l.bad.length || e.bad.length || b.bad.length || n.bad.length || t.bad.length ? 1 : 0);
 }

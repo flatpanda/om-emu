@@ -248,6 +248,8 @@ export class Vsc {
   histKeptReads() { return this.dget(D.HIST_KEPT_READS); }
   // the composites that applied A-VSCHIST-3 (vsccompose.mjs histForm)
   histAssumed() { return this.dget(D.HIST_ASSUMED); }
+  // the composites that drew an EVF OSD plane at a level of its level table (A-EVFLEVEL-1, vsccompose.mjs)
+  levelAssumed() { return this.dget(D.LEVEL_ASSUMED); }
   // the last ended run's bins on channel c as the unit holds them (the lab's view, no read counted): null where no
   // run ended since the last began, else { source, bins } (source false: none, its bins 0) or { why: [code, a0, a1] }
   histBins(c) {

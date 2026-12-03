@@ -2,7 +2,7 @@
 // The test gate in one command: the recorded ISA vectors on both engines (the CPU's own step and the decoded-cache
 // interpreter), the core's two tiers in lockstep, the decode-cache regression (test_regress.mjs), the command-line
 // tools and the regression net's permanent controls (test_cli.mjs: mutants golden.mjs must report), infrastructure
-// (test_infra.mjs), the VSC register tables, class tables, blend table and histogram unit (test_dev.mjs), the kind-3
+// (test_infra.mjs), the VSC register tables, class tables, blend table, histogram unit and the EVF OSD level (test_dev.mjs), the kind-3
 // VSC's COMPOSE
 // on E122's board (test_vsc3.mjs), kind 2's IMG planes on E137's (test_vsc2img.mjs), the E118 family's second timer unit (test_timer2.mjs), the kick model's TB-layout
 // refusals (test_irq.mjs) and acceptance at any instruction boundary (test_irqany.mjs), the replayer's argument binding and PlaySession.trim (test_lab.mjs), the check runner and
@@ -97,7 +97,7 @@ import { purity } from '../test/test_pure.mjs';
 import { factsTests } from '../test/test_facts.mjs';
 import { cache } from '../test/test_regress.mjs';
 import { cli, cli2, cli3, cli4, cli5, cli6 } from '../test/test_cli.mjs';
-import { vscClasses, vscRegsHeader, blendTable, vscHistUnits } from '../test/test_dev.mjs';
+import { vscClasses, vscRegsHeader, blendTable, vscHistUnits, vscEvfLevel } from '../test/test_dev.mjs';
 import { vsc3Units } from '../test/test_vsc3.mjs';
 import { vsc2ImgUnits } from '../test/test_vsc2img.mjs';
 import { timer2Units } from '../test/test_timer2.mjs';
@@ -138,10 +138,10 @@ const ca = cache(), cl = cli(), c2 = cli2();
 console.log(`decode-cache checks: ${ca.checks - ca.bad.length}/${ca.checks}; command-line checks: ${cl.checks - cl.bad.length}/${cl.checks} (round 1), ${c2.checks - c2.bad.length}/${c2.checks} (round 2)`);
 [...ca.bad, ...cl.bad, ...c2.bad].forEach((x) => console.log('  ', x));
 bad += ca.bad.length + cl.bad.length + c2.bad.length;
-const inf = infra(), hd = vscRegsHeader(), bl = blendTable(), vc = vscClasses(), v3 = vsc3Units(), v2i = vsc2ImgUnits(), c3 = cli3(), vh = await vscHistUnits();
-console.log(`infrastructure: ${inf.checks - inf.bad.length}/${inf.checks}; vsc register tables vs header: ${hd.bad.length ? 'DIFFERENT' : 'identical'}; blend table: ${bl.inputs - bl.bad.length}/${bl.inputs}; vsc-classes: ${vc.names} names, ${vc.bad.length} differences; kind-3 VSC compose: ${v3.checks - v3.bad.length}/${v3.checks}; kind-2 IMG planes: ${v2i.checks - v2i.bad.length}/${v2i.checks}; Stage 1 tooling checks: ${c3.checks - c3.bad.length}/${c3.checks}; vsc histogram unit: ${vh.checks - vh.bad.length}/${vh.checks}`);
-[...inf.bad, ...hd.bad, ...bl.bad, ...vc.bad, ...v3.bad, ...v2i.bad, ...c3.bad, ...vh.bad].forEach((x) => console.log('  ', x));
-bad += inf.bad.length + hd.bad.length + bl.bad.length + vc.bad.length + v3.bad.length + v2i.bad.length + c3.bad.length + vh.bad.length;
+const inf = infra(), hd = vscRegsHeader(), bl = blendTable(), vc = vscClasses(), v3 = vsc3Units(), v2i = vsc2ImgUnits(), c3 = cli3(), vh = await vscHistUnits(), el = await vscEvfLevel();
+console.log(`infrastructure: ${inf.checks - inf.bad.length}/${inf.checks}; vsc register tables vs header: ${hd.bad.length ? 'DIFFERENT' : 'identical'}; blend table: ${bl.inputs - bl.bad.length}/${bl.inputs}; vsc-classes: ${vc.names} names, ${vc.bad.length} differences; kind-3 VSC compose: ${v3.checks - v3.bad.length}/${v3.checks}; kind-2 IMG planes: ${v2i.checks - v2i.bad.length}/${v2i.checks}; Stage 1 tooling checks: ${c3.checks - c3.bad.length}/${c3.checks}; vsc histogram unit: ${vh.checks - vh.bad.length}/${vh.checks}; vsc EVF OSD level (A-EVFLEVEL-1): ${el.checks - el.bad.length}/${el.checks}`);
+[...inf.bad, ...hd.bad, ...bl.bad, ...vc.bad, ...v3.bad, ...v2i.bad, ...c3.bad, ...vh.bad, ...el.bad].forEach((x) => console.log('  ', x));
+bad += inf.bad.length + hd.bad.length + bl.bad.length + vc.bad.length + v3.bad.length + v2i.bad.length + c3.bad.length + vh.bad.length + el.bad.length;
 // the E118 family's second timer unit on the lab clock, without firmware (test_timer2.mjs)
 {
   const t2 = timer2Units();
@@ -306,13 +306,13 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 }
 // control camapp 3 against the golden sessions (test_c3power.mjs, docs/hle-gaps/4.3.md 4.3.6, 4.3.10): where the power-off
 // stops and why, the lever's off in the components, the display switch as the firmware's own output change, the
-// sequence parts' module-9 read
+// sequence parts' module-9 read, tokens-3b's inputs with the EVF's level drawn (A-EVFLEVEL-1, 4.3.29)
 {
-  const { powerOffSession, leverSession, evfSwitchSession, standbySession } = await import('../test/test_c3power.mjs');
-  const po = await powerOffSession(), lv = await leverSession(), ev = await evfSwitchSession(), sb = await standbySession();
-  console.log(`camapp 3's power-off (TRA 586, the flash's stop): ${po.checks - po.bad.length}/${po.checks}; the lever's off in the components: ${lv.checks - lv.bad.length}/${lv.checks}; camapp 3's display switch (the firmware's own): ${ev.checks - ev.bad.length}/${ev.checks}; the standby entry's module-9 read: ${sb.checks - sb.bad.length}/${sb.checks}`);
-  [...po.bad, ...lv.bad, ...ev.bad, ...sb.bad].forEach((x) => console.log('  ', x));
-  bad += po.bad.length + lv.bad.length + ev.bad.length + sb.bad.length;
+  const { powerOffSession, leverSession, evfSwitchSession, standbySession, tokens3bSession } = await import('../test/test_c3power.mjs');
+  const po = await powerOffSession(), lv = await leverSession(), ev = await evfSwitchSession(), sb = await standbySession(), t3 = await tokens3bSession();
+  console.log(`camapp 3's power-off (TRA 586, the flash's stop): ${po.checks - po.bad.length}/${po.checks}; the lever's off in the components: ${lv.checks - lv.bad.length}/${lv.checks}; camapp 3's display switch (the firmware's own): ${ev.checks - ev.bad.length}/${ev.checks}; the standby entry's module-9 read: ${sb.checks - sb.bad.length}/${sb.checks}; tokens-3b under camapp 3: ${t3.checks - t3.bad.length}/${t3.checks}`);
+  [...po.bad, ...lv.bad, ...ev.bad, ...sb.bad, ...t3.bad].forEach((x) => console.log('  ', x));
+  bad += po.bad.length + lv.bad.length + ev.bad.length + sb.bad.length + t3.bad.length;
 }
 // the GUI's wait for an awaited event (B7) against the event storm guard (test_b7defer.mjs, docs/hle-gaps/4.3.md 4.3.21)
 {

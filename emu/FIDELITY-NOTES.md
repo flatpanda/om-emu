@@ -68,6 +68,16 @@ Each note was checked against the cited code. Paths are relative to the reposito
 
 **Confidence:** high that the sleeps are in these chains (D, X); medium for the end condition
 
+### 1.7 A step runs lab time on through the camera application's one-tick yields (H-YIELDREST)
+
+**Where:** `emu/src/lab/play.mjs` (PlaySession `yield_rest`, `yielders`, the dly_tsk observer in `play_bring_up`; called from `end`)
+
+**Emulator:** The OXF loop of the camera application's task `0x50abbf0c` (the reader of its queue 6) yields one tick before an event it did not take from its queue (D: `0x503ea2e3` jumps on a non-zero event from `0x503eb42f` to `0x503ea38b`, which calls the sleep wrapper `0x503ec074(0)`, OlyTaSS(0), the kernel's dly_tsk(0); the event is dispatched from `0x503ea391`). A step's settle ends at the idle point with that task in the kernel's timeout queue, and with no idle time after the step (idle off: the tests, replays) the event never ran. Each step now ends with lab time run on in 1 ms slices (the kernel tick: X, a yield at 3288515540 ns was released at 3289000000), the stand-ins' replies delivered after each, while one of the application's tasks is in a dly_tsk(0), at most 200 ms; the step's record keeps the rest (`yield_rest`). Found under control camapp 3 with the DISPLAY task (K-DISPTASK, 2026-12-03): at S2 the task yielded with the shot's second TRA 944 and DISPLAY cmd 18 still to come, so the shot did not end and a later lens attach did not enter the sequence's STANDBY (X, `test/test_c3power.mjs` standbySession); with the lab's DISPLAY runs the same yield fell in the lens attach's step, after the STANDBY read.
+
+**Expected / concern:** On the camera the event runs a tick later while the other tasks run; in the lab the slice runs what lab time brings, as an idle slice does, so the interleaving is the lab's. A yield is told from another timed wait by its dly_tsk(0) and the lab time of it (a timed wait of the task after the tick is not one). Under camapp 1 the default session makes no dly_tsk(0) (X, E143).
+
+**Confidence:** high that the loop yields there (D) and that the step otherwise ends with the event not run (X); medium for the end condition
+
 ## 2. Interrupt delivery
 
 ### 2.1 No interrupts by default, and only at one gate PC when enabled (until 2026-12-02; now `--irq tb` only)

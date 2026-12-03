@@ -42,7 +42,7 @@ import { Tally } from '../util/tally.mjs';
 import { displayed_windows } from './windows.mjs';
 import { SettingsIds } from './settings_ids.mjs';
 import * as SC from './scene.mjs';
-import { CamApp, CA_MODULE9_READERS, pcPdQueue } from './camapp.mjs';
+import { CamApp, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue } from './camapp.mjs';
 import { MecCount } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
@@ -329,6 +329,10 @@ const TOUCH_MESSAGE = 0x9100;
 const GUI_BUSY_NOTE = 'e.g. Level Adjust -> Adjust: 0x5004ad13 sleeps for about 1 s while it takes 12 sensor samples';
 // H-CHAINREST's slice and bound of lab time (PlaySession.chain_rest)
 const CHAIN_SLICE_NS = 1000000, CHAIN_LIMIT_NS = 200000000;
+// H-YIELDREST (PlaySession.yield_rest): the kernel tick a dly_tsk(0) waits for (X: the camera application's event task's
+// yield at lab time 3288515540 ns was released at 3289000000, the next 1 ms boundary), the slice the rest runs and its
+// bound
+const YIELD_TICK_NS = 1000000, YIELD_LIMIT_NS = 200000000;
 const EYE_SET = A(0x50050EFD), EYE_STATE = { evf: 2, tft: 1 }, EYE_WORD = A(0xA32C1F44), EYE_CALLBACK = A(0xA32C1F48), EYE_TIMER = A(0xA32C1F4C);
 // the property the eye callback's registration reads for the EVF's burn-in timer (docs/om1-vsc-spec.md section 9 item
 // 10: armed only at 0) and, under control camapp 3, the one at whose 0 the application's eye handler asks for no
@@ -1440,6 +1444,8 @@ export class PlaySession extends N.NavSession {
     this.a15_last = null;
     this.switches = 0;
     this.chain_rests = 0;          // the steps H-CHAINREST ran lab time in (chain_rest)
+    this.yields = new Map();       // H-YIELDREST: a native task's last dly_tsk(0), task id -> lab time (yield_rest)
+    this.yield_rests = 0;          // the steps H-YIELDREST ran lab time in
     this.scene = null;             // S-SCENE, once a scene input turns the live view on
     this.lv = null;                // the live view's attach: { device, address, key, step }
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
@@ -1518,8 +1524,10 @@ export class PlaySession extends N.NavSession {
   }
   end(token, kind, indices, hooks, extra = null) {
     if (this.camapp !== null && this.camapp.started) this.camapp.tick();   // S-MODACK replies, a due END_RECVIEW
+    const rest = this.yield_rest(`step ${token}`);                         // H-YIELDREST
     this.audio_hw?.drain();                                                 // the audio port's PCM to the host
     const rec = super.end(token, kind, indices, hooks, extra);
+    if (rest.slices) rec.yield_rest = rest;
     if (this.camapp !== null) rec.camapp = this.camapp.take_log();
     rec.n = this.step_no;
     this.step_no += 1;
@@ -1586,6 +1594,11 @@ export class PlaySession extends N.NavSession {
   play_bring_up() {
     const lab = this.lab, o = this.opts;
     lab.play_init(o);
+    // H-YIELDREST's record: each native task's dly_tsk(0) (the kernel's SVC, K.SVC.dly_tsk; OlyTaSS passes its ms there,
+    // D 0x5002c6e5), by task, at the lab time of the call
+    const yieldMark = () => { const t = lab._tsnd_task() & 0xFFF; if (t !== (lab.lt.tid & 0xFFF)) this.yields.set(t, lab.lab_time()); };
+    if (lab.hooks.has(runtime(K.SVC.dly_tsk))) lab.wrap(K.SVC.dly_tsk, (prev) => (h, r) => { if ((r.d0 | 0) === 0) yieldMark(); return prev(h, r); });
+    else lab.observe(K.SVC.dly_tsk, (l, r) => { if ((r.d0 | 0) === 0) yieldMark(); }, 'obs-yield');
     this.begin('play-bring-up');
     const ad = o.mutant !== 'no-adinit' ? adInit() : null;
     // H-DPCINIT here, and with the native lens too where H-ADINIT runs: a request's completion is a deferred call
@@ -2715,6 +2728,49 @@ export class PlaySession extends N.NavSession {
     }
     if (slices) this.chain_rests += 1;
     return { ns: lab.lab_time() - t0, slices, asleep: this.chain_sleepers() };
+  }
+  // The camera application's tasks (camapp.mjs CA_TASK_ENTRIES) that are in a dly_tsk(0) now: in the kernel's timeout
+  // queue, with lab time not yet past the tick of their last dly_tsk(0) (a later timed wait of theirs is not a yield)
+  yielders() {
+    const lab = this.lab, now = lab.lab_time(), timed = lab.nk.timed_waiters().map((t) => t & 0xFFF), out = [];
+    if (this.camapp === null || !this.yields.size) return out;
+    for (const [t, [e]] of lab.nk.tasks()) {
+      const id = t & 0xFFF;
+      if (CA_TASK_ENTRIES.includes(e) && this.yields.has(id) && now - this.yields.get(id) < YIELD_TICK_NS && timed.includes(id)) out.push(id);
+    }
+    return out;
+  }
+  // H-YIELDREST: a step ends with lab time run on, in kernel-tick slices with the stand-ins' replies delivered after
+  // each (camapp.tick, as after an idle slice), while one of the camera application's tasks is in a dly_tsk(0), at
+  // most YIELD_LIMIT_NS. The OXF loop of the task with entry 0x50abbf0c (the one that reads the application's queue 6)
+  // yields one tick before an event it did not take from its queue (D: 0x503ea2c3 asks 0x503eb42f for one, 0x503ea2e3
+  // jumps on a non-zero one to 0x503ea38b, which calls the sleep wrapper 0x503ec074 with 0, OlyTaSS(0), and the event
+  // is dispatched from 0x503ea391 on; with none it receives on its queue at 0x503ea303; that the event is a deferred
+  // one is I). A settle runs the firmware at one lab time and ends at the idle point with that task in the timeout
+  // queue, so with no idle time after the step (idle off: tests, replays) the event, and everything it starts, never
+  // ran. X, control camapp 3 with the DISPLAY task (K-DISPTASK): at S2 the task (164) yielded with the shot's second
+  // TRA 944 and DISPLAY cmd 18 still to come, the shot did not end, and a later lens attach did not enter the
+  // sequence's STANDBY (test/test_c3power.mjs standbySession). On the camera the event runs a tick later; which other
+  // tasks run in that tick there is not modelled (the lab's idle runs them as lab time allows). Returns {ns, slices,
+  // tasks: the yielding tasks at the start}
+  yield_rest(label) {
+    const lab = this.lab, t0 = lab.lab_time(), tasks = lab.lt?.time_mode ? this.yielders() : [];
+    let slices = 0;
+    while (tasks.length && this.yielders().length) {
+      if (lab.lab_time() - t0 >= YIELD_LIMIT_NS) {
+        throw new PlayError(`${label}: H-YIELDREST: the camera application's event task(s) ${show(this.yielders())} still yield in dly_tsk(0) after ${(lab.lab_time() - t0) / 1e6} ms of lab time (${slices} slices)\n` + this.diagnose());
+      }
+      try {
+        lab.lt.elapse_until(lab.lab_time() + YIELD_TICK_NS, () => lab.lab_time(), (t) => lab.run_to_event(t), (this.settle_hooks ?? N.STEP_HOOKS) + N.WAIT_HOOKS_PER_MS);
+      } catch (e) {
+        if (e instanceof FirmwareError) throw new N.NavError(`${label}: H-YIELDREST: ${e.message.slice(0, 600)}\n` + this.diagnose());
+        throw e;
+      }
+      if (this.camapp?.started) this.camapp.tick();
+      slices += 1;
+    }
+    if (slices) this.yield_rests += 1;
+    return { ns: lab.lab_time() - t0, slices, tasks };
   }
   // SWITCH (M10B): DISPLAY cmd 2 OPEN of want, H-RESEND, H-EYESTATE, H-CONNECT 131 with the sender's lOutput, then the
   // post-conditions; the camera application ends and re-enters the screen itself (with S-OUTDISP).

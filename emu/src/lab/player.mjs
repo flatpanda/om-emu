@@ -262,6 +262,20 @@ export function replayPatchRefusal(file, text, patch) {
   return `--replay ${file}: the session ran on patched firmware (${what}): refused without --patch (give the same --patch FILE, or --main FILE, again)`;
 }
 
+// A --replay document's time model against this run's (play's --time, src/dev/sched.mjs): the reason to refuse the
+// replay, or null. Under machine time the instructions move the lab clock, so the logged lab times of the inputs
+// fall elsewhere in the firmware's run under the other model; a session.json whose args name a time other than this
+// run's is refused. A log that names none (a session.jsonl, a session.json made before --time was recorded) is not
+// checked.
+export function replayTimeRefusal(file, text, time) {
+  const name = String(file).split('/').at(-1);
+  if (!name.endsWith('.json') || name === '.json') return null;
+  let doc;
+  try { doc = JSON.parse(text); } catch { return null; }
+  const logged = isDict(doc) && isDict(doc.args) ? doc.args.time ?? null : null;
+  if (logged === null || logged === time) return null;
+  return `--replay ${file}: the session ran with --time ${show(logged)}: refused with --time ${time} (give --time ${show(logged)} again)`;
+}
 // A --replay file's record of the camera's kept state (S-NVRAM, src/lab/nvramdoc.mjs recordNvram): session.json's nvram
 // field; for a session.jsonl, the session.nvram.json beside it (the Player writes it at each session's start, so a log
 // whose session.json was never written replays too). null: the session ran without S-NVRAM, a blank camera at each
@@ -434,6 +448,8 @@ export class Player {
       ...((a.irq ?? 'any') !== 'any' ? { irq: a.irq } : {}),   // tb: the TB-layout look model (play.mjs PlaySession); absent by default (any)
       ...((a.cpu3 ?? 'auto') !== 'auto' ? { cpu3: a.cpu3 } : {}),   // CPU 3 natively (cpu3.mjs); absent when auto (native on E143 with CPU 2)
       ...((a.cpu1 ?? 'auto') !== 'auto' ? { cpu1: a.cpu1 } : {}),   // CPU 1 natively (cpu1.mjs); absent when auto (native on E143 with CPU 2)
+      ...((a.time ?? 'lab') !== 'lab' ? { time: a.time } : {}),   // machine-owned time (play.mjs PlaySession, src/dev/sched.mjs); absent when lab
+      ...((a.insn_ns ?? null) !== null ? { insn_ns: a.insn_ns } : {}),   // its rate (A-INSNTIME); absent: 2 ns
       ...((a.creative_dial ?? null) !== null ? { creative_dial: a.creative_dial } : {}),   // the creative dial's start position
       ...((a.held ?? []).length ? { held: a.held } : {}),   // keys held down at power-on (play.mjs PlaySession: opts.held)
       ...(this.off_positions !== null ? { carried: this.off_positions } : {}),   // a power-on after the lever's off (power)
@@ -529,6 +545,8 @@ export class Player {
     const [w0, l0] = this.pace[0], [w1, l1] = this.pace[this.pace.length - 1];
     return w1 > w0 ? round((l1 - l0) / 1e6 / Math.max(1e-6, (w1 - w0) * 1000), 3) : null;
   }
+  // machine-owned time in use (--time machine; src/dev/sched.mjs): the session's machine, else the options and the env
+  machine_time() { return this.session?.lab?.sim?.m?.machineTime ?? ((this.a.time ?? 'lab') === 'machine' || !!this.env.machine?.time); }
   stand_ins_in_use() {
     const a = this.a;
     const used = [this.session?.uiin_init ? 'H-UIININIT' : 'H-UIINRING', 'H-UIIN', 'S-KEYBITS', 'H-G4SET', 'H-DIALSTEP', 'H-JSINJECT', 'SWITCH', 'H-POWER', 'S-HEAP',
@@ -546,8 +564,9 @@ export class Player {
     if (a.touch !== 'off') used.push('H-TPINIT', ...(this.session?.tp_start === false ? [] : ['H-TPSTART']), 'S-TPREG', 'S-TPINT', 'S-GPIO-TP', 'H-TOUCHGAP');
     if (a.touch === 'gui' && !this.session?.app_touch) used.push('S-CAFWD', 'S-TOUCHMAP');   // not where the application forwards them (play.mjs app_touch)
     used.push(a.us_clock === 'reads' ? 'H-USCOUNT' : 'A-USLAB');                              // the us clock from the reset
-    if (this.env.machine?.time) used.push('A-INSNTIME', 'A-TIMESLICE', 'H-RUNTOPAST');           // machine-owned time (--time machine)
-    if (this.env.machine?.time && this.session?.cpu2) used.push('A-CORETIME', 'A-COREWAKE');   // ... with the other cores
+    const mtime = this.machine_time();
+    if (mtime) used.push('A-INSNTIME', 'A-TIMESLICE', 'H-RUNTOPAST');           // machine-owned time (--time machine)
+    if (mtime && this.session?.cpu2) used.push('A-CORETIME', 'A-COREWAKE');   // ... with the other cores
     if (this.session?.lab?.sim?.m?.devices?.timer2) used.push('A-TMR2');                    // the E118 family's second timer unit
     if (this.scene_used) used.push('S-SCENE', 'H-REQ');                                      // the image sensor stand-in's live view
     if (this.session?.dpc_init && !this.session?.lens) used.push('H-DPCINIT', 'A-DPC-1');  // the deferred calls' init at the bring-up (the lens's below)
@@ -888,6 +907,8 @@ export class Player {
     const text = this.a.replay ? this.env.readReplay(this.a.replay) : null;
     const why = text !== null ? replayPatchRefusal(this.a.replay, text, this.env.patch ?? null) : null;
     if (why !== null) throw new ValueError(why);
+    const whyTime = text !== null ? replayTimeRefusal(this.a.replay, text, this.a.time ?? 'lab') : null;
+    if (whyTime !== null) throw new ValueError(whyTime);
     const replay = text !== null ? replayEntries(this.a.replay, text) : null;
     // a replay's camera starts from what the log's sessions started from, held in memory (the host's own kept state,
     // if it passed one, is neither read nor written), or blank when the log kept none

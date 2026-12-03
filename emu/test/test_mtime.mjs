@@ -325,13 +325,82 @@ export function mtimeSession() {
   return { checks: t.checks, bad: t.bad };
 }
 
+// The player's --time (host/playcli.mjs, web/args.mjs, host/session.mjs): Player.opts() names time only when it is
+// not lab and insn_ns only when given (PlaySession turns them into the machine's time option); a --replay of a
+// session.json whose args name another time is refused, one that names none (a session.jsonl, an older log) is not
+export async function playerTimeUnits() {
+  const t = tester(), { ok } = t;
+  const { Player, replayTimeRefusal } = await import('../src/lab/player.mjs');
+  const opts = (more) => new Player({ idle: 'off', out: '/tmp', tab: '7,1,1', ...more }, { wallClock: () => 0 }).opts();
+  const o0 = opts({}), o1 = opts({ time: 'lab' }), o2 = opts({ time: 'machine' }), o3 = opts({ time: 'machine', insn_ns: 5 });
+  ok(!('time' in o0) && !('time' in o1) && !('insn_ns' in o0) && o2.time === 'machine' && !('insn_ns' in o2) && o3.time === 'machine' && o3.insn_ns === 5,
+    `Player.opts(): ${JSON.stringify([o0.time, o1.time, o2.time, o3.time, o3.insn_ns])}`);
+  const doc = (args) => JSON.stringify({ args, inputs: [] });
+  ok(replayTimeRefusal('d/session.json', doc({ time: 'machine' }), 'machine') === null && replayTimeRefusal('d/session.json', doc({ time: 'lab' }), 'lab') === null,
+    'a log of the same time replays');
+  ok(/ran with --time "machine": refused with --time lab/.test(replayTimeRefusal('d/session.json', doc({ time: 'machine' }), 'lab') ?? '')
+    && /ran with --time "lab": refused with --time machine/.test(replayTimeRefusal('d/session.json', doc({ time: 'lab' }), 'machine') ?? ''), 'a log of the other time is refused');
+  ok(replayTimeRefusal('d/session.json', doc({}), 'machine') === null && replayTimeRefusal('d/session.jsonl', '{"input":{}}\n', 'machine') === null
+    && replayTimeRefusal('d/session.json', '{', 'lab') === null, 'a log naming no time (and a malformed one, replayEntries\' to report) is not checked');
+  return { checks: t.checks, bad: t.bad };
+}
+
+// --replay under machine time (E143's firmware): a scripted session with --time machine logs time in session.json's
+// args; Player.run replays it with --time machine (machine time's labels in use): the key inputs in the same order
+// with the same GUI states before and after, each at its logged lab time or at most REPLAY_LATE_NS after it (X,
+// 2026-12-02: 3,620 ns, the same for all four; the replay's one idle slice to the first input ends at an instruction
+// boundary past the logged time, where the session's chain of 50 ms waits ended at another, and the firmware's ticks
+// keep the shift), and the replay's published frames include each of the session's; control: with --time lab the
+// replay is refused before a session starts
+const REPLAY_LATE_NS = 100000;
+export async function mtimeReplay() {
+  const t = tester(), { ok } = t;
+  const fs = await import('node:fs'), os = await import('node:os');
+  const { openSession } = await import('../host/session.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const E = await import('../checks/lib/env.mjs');
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'mtime-replay-'));
+  try {
+    const s = await openSession({ model: 'E143', time: 'machine', out, say: () => {} });
+    const recs = s.run(['wait:1500', 's1', 's2', 'wait:500']);
+    s.close();
+    const text = fs.readFileSync(path.join(out, 'session-1.json'), 'utf8'), logged = JSON.parse(text);
+    ok(recs.every((r) => r.ok) && logged.args.time === 'machine', `the session: ${JSON.stringify(recs.map((r) => [r.token, r.ok]))}, args.time ${logged.args.time}`);
+    const keys = (doc) => doc.inputs.filter((e) => e.input.type === 'key').map((e) => ({ id: `${e.input.id}:${e.input.action}`, lab_ns: e.lab_ns, before: e.record?.state_before ?? null, after: e.record?.state_after ?? null }));
+    const replay = (time) => {
+      const frames = new Set();
+      let doc = null;
+      const env = { rom: E.loadImage(), resBlock: E.loadBlock(), nand: E.loadNand(), createHash: E.createHash, ...E.scpuEnv(), wallClock: () => performance.now() / 1000,
+        readReplay: () => text, logSink: (name, body) => { if (name === 'session.json') doc = JSON.parse(body); }, onFrame: (w, h, raw, meta) => { frames.add(meta.sha16); } };
+      const p = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, replay: 'log/session.json', ...(time !== 'lab' ? { time } : {}) }, env);
+      let used = [];
+      const close = p.close_session.bind(p);
+      p.close_session = () => { if (p.session?.lab && !used.length) used = p.stand_ins_in_use(); close(); };
+      p.submit({ type: 'control', op: 'quit' });
+      try { p.run(); } catch (e) { return { error: e.message }; }
+      return { frames, doc, used, error: p.error?.message ?? null };
+    };
+    const m = replay('machine'), want = keys(logged), got = m.doc ? keys(m.doc) : [];
+    const late = got.map((k, i) => k.lab_ns - (want[i]?.lab_ns ?? NaN));
+    ok(!m.error && want.length === 4 && got.length === want.length && got.every((k, i) => k.id === want[i].id && k.before === want[i].before && k.after === want[i].after),
+      `--replay with --time machine: the key inputs ${JSON.stringify(got.map((k) => [k.id, k.after]))}, the session's ${JSON.stringify(want.map((k) => [k.id, k.after]))} ${m.error ?? ''}`);
+    ok(late.length === 4 && late.every((d) => d >= 0 && d <= REPLAY_LATE_NS), `--replay with --time machine: the inputs' lab times after the logged ones by ${JSON.stringify(late)} ns`);
+    ok(recs.every((r) => !r.frame || m.frames?.has(r.frame)) && m.used.includes('A-INSNTIME'), `--replay with --time machine: frames ${[...(m.frames ?? [])]}, the session's ${recs.map((r) => r.frame)}; A-INSNTIME ${m.used.includes('A-INSNTIME')}`);
+    const l = replay('lab');
+    ok(/ran with --time "machine": refused with --time lab/.test(l.error ?? ''), `control: --replay with --time lab refused: ${l.error}`);
+  } finally { fs.rmSync(out, { recursive: true, force: true }); }
+  return { checks: t.checks, bad: t.bad };
+}
+
 export async function mtimeUnits() {
-  const parts = [schedUnits(), await timerUnits(), await machineUnits(), await coresTimeUnits()];
+  const parts = [schedUnits(), await timerUnits(), await machineUnits(), await coresTimeUnits(), await playerTimeUnits()];
   return { checks: parts.reduce((n, p) => n + p.checks, 0), bad: parts.flatMap((p) => p.bad) };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const r = process.argv.includes('--session') ? mtimeSession() : await mtimeUnits();
+  const both = (a, b) => ({ checks: a.checks + b.checks, bad: [...a.bad, ...b.bad] });
+  const r = process.argv.includes('--session') ? both(mtimeSession(), await mtimeReplay()) : await mtimeUnits();
   console.log(`machine-owned time (src/dev/sched.mjs)${process.argv.includes('--session') ? ', E143\'s targeted sessions' : ''}: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   process.exit(r.bad.length ? 1 : 0);

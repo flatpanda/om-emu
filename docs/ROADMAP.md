@@ -793,14 +793,30 @@ baseline update with a recorded reason.
   imgpipe, audio, A/D) already run on machine time through the clock's `next()` and the commits, so moving them onto
   the scheduler would change no behaviour, only the RUN_TO_EVENT result's source bits, which `src/lab/display.mjs`
   run_to_event, `checks/check_irq.mjs` and the debug API read by position; it waits for them to name sources. SD and DDC complete at once (S-SDHOST, the HDMI port's I), with no
-  firmware timeout to schedule. Next: the player and `--replay` (the logs do not record the mode), `--cpu3 native`
-  with it (play only; untested), then the default and its baselines.
+  firmware timeout to schedule. The player and `--replay` (2026-12-02): `bin/play.mjs --time machine`, the web
+  player's `?time=machine` and the scripted sessions pass it as a Player option, session.json's args record it and a
+  `--replay` naming another time is refused; a machine-time replay keeps the inputs' order and GUI states, each up to
+  a few us late (X: 3,620 ns), not bit-exact (`test/test_mtime.mjs` playerTimeUnits, mtimeReplay). With CPU 3 native
+  (the default) and on E146, E147, E118 and E129, every kind tried gives the lab-time GUI states and frames: open,
+  S1 / S2, menu, playback, the EVF, dials and the mode dial, power off and restart, a menu walk, `--camapp 3`,
+  `OM_EMU_DISPLAY=task` (X, `emu/ARCHITECTURE.md` F06); the live player keeps pace 1, a session's wall time is within
+  about 15% of lab time's. Still opt-in. Blockers to the default: (1) about 98 test files drive the player (`PlaySession`, `Player`,
+  `openSession`, `bin/play.mjs`) and the golden player scenarios record lab times; under machine time every lab time
+  after the first instruction moves (A-INSNTIME, tooling), but which tests pin a lab time, a frame at a lab time or
+  an instruction count (check_perf's P6) is not enumerated without the full suite; (2) a replay is not bit-exact
+  (above), so a log replayed under the other slicing lands its inputs later; (3) the rate is an assumption (phase 5).
+  Next: one central run of `bin/test.mjs` and golden with the Player default flipped (PlaySession's `time` default
+  in `src/lab/play.mjs`, `host/playcli.mjs`, `bin/session.mjs`, `web/args.mjs`) to list the changes, then the flip.
 - Native delivery (F27): interrupts reach the firmware through its own vector only; the HLE delivery path and the
   OlyTaSS and vsync stand-ins go. Inventory (2026-12-02, `emu/FIDELITY-NOTES.md` 2.4, `emu/ARCHITECTURE.md` F27):
   the kernel stand-in's lab-delivered sources (VSC vsync 48 / 50, OSD engine 310, audio 43, DML 285) inside the
   OlyTaSS and vsync OlyEvWt stand-ins are the IRQs with two mechanisms, and they stay until DISPLAY is a kernel task
   (C04, next bullet); the handler calls standing in for unmodelled devices (PER_SIO, the slave ASIC's file side, the
-  power task, the hot shoe, CPU 3's MDET service) stay until those devices are modelled.
+  power task, the hot shoe, CPU 3's MDET service) stay until those devices are modelled. Re-measured (X, 2026-12-02,
+  current defaults, E143's open to playback): only VSC 50 and 48 are lab-delivered (83: the vsync OlyEvWt stand-in 80,
+  OlyTaSS 3), all in display runs, on lab time and with `--time machine` alike (80 with `OM_EMU_DISPLAY=task` too);
+  310 and 43 come only through their vectors. Machine time closes none of them: next is the vsync wait running
+  natively in a K-DISPTASK display run, the DISPLAY task's work.
 - DISPLAY as a kernel task (C04), then the other stand-ins one by one, each removal moving work from the harness to the
   firmware. This is the road to the full-boot LLE below.
   Done (2026-12-02), opt-in on E143: `OM_EMU_DISPLAY=task` (K-DISPTASK, H-DISPSEND; `src/lab/disptask.mjs`): the

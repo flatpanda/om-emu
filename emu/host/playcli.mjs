@@ -19,7 +19,7 @@ import { RuntimeError, ValueError } from '../src/lab/errors.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { Tables } from '../src/lab/play.mjs';
-import { replayPatchRefusal, replayNvramRecord } from '../src/lab/player.mjs';
+import { replayPatchRefusal, replayTimeRefusal, replayNvramRecord } from '../src/lab/player.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { nvramChoice, fileNvram } from './nvram.mjs';
 import { PlayApi } from '../src/lab/playapi.mjs';
@@ -62,6 +62,8 @@ export const ACTIONS = [
   { opt: '--irq', type: 'str', choices: ['any', 'tb'], default: 'any' },     // interrupt acceptance (src/lab/play.mjs)
   { opt: '--cpu3', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--cpu1', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
+  { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'lab' },     // machine-owned time (src/dev/sched.mjs)
+  { opt: '--insn-ns', type: 'int', default: null, metavar: 'NS' },                 // --time machine's rate (A-INSNTIME)
   { opt: '--camapp', type: 'str', choices: ['1', '2', '3'], default: '1' },
   { opt: '--play-native', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' },
   { opt: '--creative-dial', type: 'int', default: null, metavar: 'K' },
@@ -113,6 +115,7 @@ export function parsePlayArgs(argv) {
   const r = parseArgs(PROG, argv, [...ACTIONS, PATCH, MAIN, NVRAM, CARD_PUT, LOADED, SEC_READY, CPU_FAULTS]);
   if (r.sec_ready && r.main === undefined && !r.patch.length) r.error('--sec-ready needs --patch or --main (the overlay it watches)');
   if ((r.x_mutant || r.x_trim_keep !== null) && !r.debug_api) r.error('--x-mutant and --x-trim-keep need --debug-api');
+  if (r.insn_ns !== null && (r.time !== 'machine' || r.insn_ns < 1)) r.error('--insn-ns NS: a positive integer of ns, with --time machine');
   if (r.main !== undefined && r.patch.length) r.error('--main and --patch exclude each other (--main is the whole change to the main code block)');
   const a = {};
   Object.defineProperty(a, 'patch', { value: r.patch });
@@ -189,6 +192,12 @@ export async function main(argv) {
       return 1;
     }
   }
+  // and of a session whose session.json names another --time (replayTimeRefusal, which the Player applies again)
+  const whyTime = replayText === null ? null : replayTimeRefusal(a.replay, replayText, a.time);
+  if (whyTime !== null) {
+    report(`${PROG}: ${whyTime}`);
+    return 1;
+  }
   // the camera's non-volatile state (S-NVRAM): kept by default in the model's file, --nvram / OM_EMU_NVRAM to choose,
   // checked here (a file of another model, or one that does not parse, is refused before the server starts); a
   // --replay's is its log's (the Player's: replayNvramRecord, in memory), never a file's
@@ -250,6 +259,7 @@ export async function main(argv) {
   if (unloaded !== undefined) say(`play: patch audit: ${unloadedLine(unloaded)}`);
   if (secReady) say(`play: patch audit: ${secReadyLine(secReadyReport(secReady.static, null))}`);
   if (a.cpu_faults === 'strict') say('play: cpu-faults: strict (each CPU strictness fault stops the lab as before, no assumption taken; src/core/cpufaults.mjs)');
+  if (a.time === 'machine') say(`play: time: machine (${a.insn_ns ?? 2} ns per instruction of every core, A-INSNTIME and A-CORETIME; the timer units and the cores' wakes on the device event scheduler; src/dev/sched.mjs)`);
   if (cardFiles) say(`play: --card-put: ${cardFiles.map((f) => `${f.path} (${f.bytes.length} bytes)`).join(', ')} onto ${process.env.OM_EMU_CARD} before the first session`);
   const rom = overlay?.rom ?? loadImage();
   let switchTo = null, trying = null;

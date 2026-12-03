@@ -588,11 +588,11 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 // machine-owned time (src/dev/sched.mjs, --time machine): E143's open, S1 / S2, menu and playback with it (also with
 // --irq any) and without (the units are test-pure's)
 {
-  const { mtimeSession } = await import('../test/test_mtime.mjs');
-  const r = mtimeSession();
-  console.log(`machine-owned time, E143's targeted sessions: ${r.checks - r.bad.length}/${r.checks}`);
-  r.bad.forEach((x) => console.log('  ', x));
-  bad += r.bad.length;
+  const { mtimeSession, mtimeReplay } = await import('../test/test_mtime.mjs');
+  const r = mtimeSession(), rr = await mtimeReplay();
+  console.log(`machine-owned time, E143's targeted sessions: ${r.checks - r.bad.length}/${r.checks}; --replay ${rr.checks - rr.bad.length}/${rr.checks}`);
+  [...r.bad, ...rr.bad].forEach((x) => console.log('  ', x));
+  bad += r.bad.length + rr.bad.length;
 }
 // --cpu-faults lenient on a full E143 session (boot, S1/S2, menu, playback) against strict, and its hit control
 {

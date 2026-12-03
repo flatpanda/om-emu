@@ -90,6 +90,22 @@ export function webArgsUnits() {
       'sessionText names irq tb only');
   }
 
+  // 6. time (play's --time): lab or machine, refused otherwise; the default that of play's and session's --time
+  {
+    const defaults = ['../host/playcli.mjs', '../bin/session.mjs'].map((f) => {
+      const m = /\{ opt: '--time', type: 'str', choices: \['lab', 'machine'\], default: '(lab|machine)' \}/.exec(fs.readFileSync(new URL(f, import.meta.url), 'utf8'));
+      return m ? m[1] : null;
+    });
+    ok(defaults[0] !== null && defaults.every((d) => d === playerArgs({}).time), `time default: web ${playerArgs({}).time}, playcli and session ${JSON.stringify(defaults)}`);
+    ok(playerArgs({ time: 'machine' }).time === 'machine' && playerArgs({ time: 'lab' }).time === 'lab', 'time choices lab and machine');
+    for (const v of ['', 'Machine', 'wall', 1, null]) {
+      const e = thrown(() => playerArgs({ time: v }));
+      ok(e instanceof ValueError && e.message.includes('time'), `time=${JSON.stringify(v)} refused with ValueError: ${e ? e.message : 'accepted'}`);
+    }
+    ok(!formatSessionText({ ...base, time: 'lab' }, {}, 'HOW').includes('time ') && formatSessionText({ ...base, time: 'machine' }, {}, 'HOW').includes('time machine'),
+      'sessionText names time machine only');
+  }
+
   return t;
 }
 

@@ -145,9 +145,10 @@ export const FAMILIES = {
     // the image library's pipeline block and the JPEG codec (src/dev/imgpipe.mjs, S-IMGPIPE; docs/hle-gaps/4.8.md 4.8.13):
     // the words the play module's view decode writes (the units' set-up 0x5048134d, the go 0x504814d2, the end
     // 0x504814ef, the codec's start 0x5050a2ba) and IRQ 288, which the library's init attaches with the handler
-    // 0x5048bb88 at level 5 on CPUs 0..3 (0x5048c3a0..0x5048c40a). E143's (D); E146 and E147 sit on the same board,
-    // their drivers not read; passive until a start
-    imgpipe: { base: 0x9C200000, codec: 0x99900000, irq: 288 },
+    // 0x5048bb88 at level 5 on CPUs 0..3 (0x5048c3a0..0x5048c40a), and IRQ 289, the codec-only program's end, which it
+    // attaches alike with the handler 0x5048bd68 (0x5048c411..0x5048c47b; docs/hle-gaps/4.3.md 4.3.24). E143's (D); E146
+    // and E147 sit on the same board, their drivers not read; passive until a start
+    imgpipe: { base: 0x9C200000, codec: 0x99900000, irq: 288, irq2: 289 },
     // the lens mount (src/dev/lensssc.mjs; docs/hle-gaps/4.4.md 4.4.1, 4.4.2): the lens serial controller's registers
     // (every operand of LENS_SSC 0x502c0ea5..0x502c2193) and its IRQ 14 (the open 0x502c0e4e attaches 0x502c12c0 at
     // level 3); the units the lens path writes a few words of: the FCS unit, whose two words the open clears

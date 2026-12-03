@@ -1,5 +1,5 @@
 // camapp 3's menu entry with the play module on, and the histogram unit's runs per INFO display (docs/hle-gaps/4.3.md
-// 4.3.22; E143):
+// 4.3.22, 4.3.24; E143):
 //   menuBackgroundSession  control camapp 3 as the Player makes it (the play module native), MENU from the shooting
 //                 screen. The sequence parts' menu set-up asks the image player for display background 44
 //                 (CapImg_ImagePlayer::app_disp_background 0x50b950f1, called at 0x50ca4077 with d0 44), whose handler
@@ -7,17 +7,18 @@
 //                 PLAY_LOAD's play_rom_main_exec takes command 0, "load ROM image" (0x518bd97f), and the play module
 //                 has the image library run the picture through 0x50493824 (called at 0x5048f2c0): the source is a
 //                 baseline 800 x 600 4:2:2 JPEG whose every sample is Y 0, Cb 128, Cr 128 (a black picture). The
-//                 units' set-up then takes the branch of a job mode below 2 with the record's bit 16 clear (0x50481c21),
-//                 whose write of 1 to the pipeline block's +0x168 S-IMGPIPE does not know: the step stops at 0x50481c23
-//                 with that write refused, or, once S-IMGPIPE has the program, the menu opens (0x0b02). Either is
-//                 accepted, so the check holds across S-IMGPIPE's work; the cause before it is pinned.
+//                 units' set-up then takes the branch of a job mode below 2 with the record's bit 16 clear (0x50481c21)
+//                 and writes +0x168 = 1 (0x50481c23). Since 4.3.24 S-IMGPIPE runs it: the direct program decodes the
+//                 picture 1:1 into the job's 3074 buffer 0xb6d6cf00 (pitch 832), the memory program scales it from
+//                 there into the through image's bank 0x98d4d800 (900 x 600, pitch 5568), the bank is black in every
+//                 row, and the menu opens (0x0b02) with no error.
 //   histDisplaySession  control camapp 3 with the play module off: the VSC histogram unit's start (0x501e14a4) runs
 //                 while the shooting screen's histogram display is shown (the start's display, and again after three
 //                 INFO presses) and not on the two displays between (the level gauge, the image alone).
 // Run alone: node emu/test/test_menubg.mjs (exit 1 on a failed check).
 const DISP_BACKGROUND = 0x50B950F1, BG_CALL = 0x50CA4077, ROM_MSG_STORE = 0x50404BD0, ROM_EXEC_CMD = 0x518BD97F;
 const LIB_CALL = 0x5048F2C0, SETUP_BRANCH = 0x50481C21, SETUP_STOP = 0x50481C23, HIST_START = 0x501E14A4;
-const BACKGROUND = 44, ROM_MSG = 0x25F, ROM_PICTURE = 0x301, GUI_MENU = 0x0B02;
+const BACKGROUND = 44, ROM_MSG = 0x25F, ROM_PICTURE = 0x301, GUI_MENU = 0x0B02, BG_DECODE = 0xB6D6CF00, BANK = 0x98D4D800;
 
 async function base() {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -78,9 +79,18 @@ export async function menuBackgroundSession() {
       && pic.components[0].h === 2 && pic.components[0].v === 1 && pic.components.slice(1).every((c) => c.h === 1 && c.v === 1)
       && pic.components.every((c, k) => c.samples.every((v) => v === (k ? 128 : 0)));
     ok(seen.job.length === 1 && black, `the library's job from 0x5048f2c0: a black 800 x 600 4:2:2 JPEG at its source (${seen.job.length} jobs; ${typeof pic === 'string' ? pic : pic ? `${pic.width} x ${pic.height}` : 'none'})`);
-    const stopped = err && new RegExp(`disasm 0x${SETUP_STOP.toString(16)}\\b`).test(err[1]) && /UNKNOWN write 0x9c200168 size 4 value 0x00000001/.test(err[1]);
-    ok(seen.branch === 1 && (stopped || (!err && lab.state() === GUI_MENU)),
-      `the units' set-up takes the mode-below-2 branch (${seen.branch}) and either stops at S-IMGPIPE's +0x168 = 1 or opens the menu (${err ? String(err[1]).slice(0, 300) : `GUI 0x${lab.state().toString(16)}`})`);
+    ok(seen.branch === 1 && !err && lab.state() === GUI_MENU,
+      `the units' set-up takes the mode-below-2 branch (${seen.branch}, +0x168 = 1 at 0x${SETUP_STOP.toString(16)}) and the menu opens (${err ? String(err[1]).slice(0, 300) : `GUI 0x${lab.state().toString(16)}`})`);
+    // S-IMGPIPE's direct and memory programs (4.3.24): the codec decodes the picture 1:1 into the job's 3074
+    // destination (0xb6d6cf00, pitch 832), then the resizer scales it from there into the through image's bank
+    // (0x98d4d800, 900 x 600 at a pitch of 5568), which then holds black (Y 0, Cb 128, Cr 128) everywhere
+    const { imgpipe, bus } = lab.sim.m.devices, runs = imgpipe.log.slice(-2), [d, mm] = runs;
+    const okDirect = d?.direct && d.dst === BG_DECODE && d.pitch === 1664 && d.width === 800 && d.height === 600;
+    const okMemory = mm?.memory && mm.src === BG_DECODE && mm.src_pitch === 1664 && mm.dst === BANK && mm.dst_width === 900 && mm.dst_height === 600 && mm.pitch === 5568 * 2;
+    let blackRows = 0;
+    if (okMemory) for (let y = 0; y < 600; y++) { const r = new Uint8Array(1800); bus.read(BANK + y * 5568 * 2, r); if (r.every((v, i) => v === (i & 1 ? 128 : 0))) blackRows++; }
+    ok(runs.length === 2 && okDirect && okMemory && blackRows === 600,
+      `the background's two runs: the direct decode 800 x 600 into 0xb6d6cf00 and the memory resize into the bank 900 x 600, black in ${blackRows} of 600 rows (${JSON.stringify(runs.map((x) => ({ direct: x.direct, memory: x.memory, src: x.src, dst: x.dst, w: x.dst_width, h: x.dst_height, pitch: x.pitch })))})`);
   } catch (e) { bad.push(`menu background: ${e.message.slice(0, 600)}`); }
   try { pl.close_session(); } catch { /* the session stopped */ }
   return { checks, bad };

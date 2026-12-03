@@ -110,6 +110,22 @@
 // resizer side's third page), +0xa000 (0x504825a6), reads back +0x0cf0 and +0x0cfc (0x504824c2, 0x504824dc: the upper
 // and the lower half kept) and in its go +0x1a4 (or 32); then the go starts the JPEG codec with the encode
 // (0x5050a2ba, `+0x008` = 1 at 0x5050a2f2), which the model refuses: the run's stop, the JPEG encoder (S-JPEGENC's).
+// The direct and the memory program (docs/hle-gaps/4.3.md 4.3.24; X: camapp 3's menu background, the black ROM picture
+// 0x301 decoded 1:1 to a 3074 buffer at 0xb6d6cf00, then scaled from there into the through image's bank 0x98d4d800):
+//   direct  masks A 0, B 0, C 7. The go 0x504814d2 calls 0x50481bd1 where B has none of bits 20, 21 and 23: for a
+//           job mode below 2 with the record's +168 bit 16 clear it writes +0x168 = 1 (IRQ 289's enable of +0x12c bit 0;
+//           the handler 0x5048bd68 ands +0x110 with +0x15c and +0x12c with +0x168, clears both enables and takes bits
+//           0x6d as phase 12), starts the codec's decode, then +0x0c8 = 2, +0x03c = C, +0x0cc = 5, +0x0f4 = 5. The codec
+//           writes the picture to +0xb00c << 4, rows +0xb010 << 4 bytes apart (the packing's branch for +0xb000 0 takes
+//           the request's destination record: its address and its pitch in pixels times 2, 0x504773dc..ee); A-IMGPIPE-3
+//           reads its output as 3074 pairs and its end as +0x12c bit 0. Other +0x168 values (the 4 / 8 of a mode of 2 or
+//           more) and +0x17c (bit 16 set) are refused.
+//   memory  masks A 0x80201 (the input unit +0x400, the map +0x2400, bit 19), B 0x100001, C 0. The go 0x5048198b
+//           without the codec: +0x034 = B, +0x03c = 0, +0x0cc = 0, +0x024 = 0x80000, +0x220 = 1 (the job's byte +182 0,
+//           0x50481b83), +0x13c = 0x100000, +0x140 = 0, +0x0e8 = 0x100000, +0x0f4 = 0. The input unit reads the 3074
+//           source at +0xb550 << 4, its pitch in +0x46c bits 16..3 (units of 64 pixels, 0x504798f4..0x50479912), its
+//           size +0xb548 and +0xb554 = pitch x height >> 4 (0x50479c20..31); the resizer's map and output are the
+//           decode's, no prefilter (A bit 8 clear: a ratio of 1 or less). Its end is the decode's (A-IMGPIPE-4).
 // A width other than 4, an unaligned access, an address outside the map, a read of a word the driver does not read,
 // a write of a block word the decode does not write, a debugger write and a start while a run is in progress are
 // UNKNOWN (a bus error, printed for a CPU access). Built by the machine on a board that gives imgpipe
@@ -126,13 +142,28 @@ const COMMIT = 0x2f8, GO = [[0x0c8, 0x102], [0x0cc, 5], [0x0e8, 0x100000], [0x0f
 export const STATUS = [0x10c, 0x110, 0x11c, 0x120, 0x12c];
 const IRQ_PAIRS = [[0x110, 0x134], [0x120, 0x13c], [0x12c, 0x140]];
 const END_STATUS = 0x120, END_BIT = 0x100000, RSZ_ENABLE = 0xb478, RSZ_STATUS = 0xb47c, RSZ_END = 1;
+// S-IMGPIPE's direct program (the codec alone, docs/hle-gaps/4.3.md 4.3.24): the go 0x50481bd1's words, the unit
+// masks, IRQ 289's enables (its handler 0x5048bd68 ands +0x110 with +0x15c and +0x12c with +0x168) and the end, +0x12c
+// bit 0 (the one bit the set-up enables, +0x168 = 1 at 0x50481c23; the handler takes bits 0x6d as phase 12)
+const DIRECT_GO = [[0x0c8, 2], [0x03c, 7], [0x0cc, 5]], DIRECT_MASKS = [[0x004, 0], [0x014, 0], [0x01c, 7]];
+const IRQ2_PAIRS = [[0x110, 0x15c], [0x12c, 0x168]], DIRECT_ENABLE = 0x168, DIRECT_STATUS = 0x12c, DIRECT_END = 1;
+// the codec's output words of the direct program (0x504772af..0x504773ee, the packing; X: 0, 50, 104, 0, 60000, 0x100
+// for the menu's background): +0xb000 0 (the branch that takes the request's destination record, 0x504773dc), +0xb008
+// the MCUs a row again, +0xb010 the destination's pitch in bytes >> 4 (its halfword +10 times 2, 0x504773e7..ee),
+// +0xb014 0, +0xb018 the output's size, ((MCUs a row + 1) >> 1) * MCU rows << 5 (0x50477376..9c; I: bytes / 16), and
+// +0xb020 bits 9..8 = 1 (0x50477326..3a)
+export const D = { out_mode: 0xb000, out_cols: 0xb008, out_pitch: 0xb010, out_b014: 0xb014, out_size: 0xb018, out_b020: 0xb020 };
 // the decode's unit masks, in the words the set-up writes them to
 const MASKS = [[0x004, 0x80301], [0x014, 0x100001], [0x01c, 0x107]];
 // the block's own words the decode's set-up, go, handler and end write (X; the others are UNKNOWN: a start word the
 // lab does not know, such as the handler's +0x1b4, must not pass for storage)
 const OWN = new Set([0x000, 0x004, 0x010, 0x014, 0x018, 0x01c, 0x020, 0x024, 0x030, 0x034, 0x038, 0x03c, 0x0c8,
   0x0cc, 0x0e8, 0x0f4, ...STATUS, 0x130, 0x134, 0x13c, 0x140, 0x150, 0x154, 0x228, 0x248, 0x24c, 0x250, 0x254, 0x260,
-  0x264, 0x268, 0x26c, 0x2b4, 0x2d8, 0x2dc, 0x2e0, 0x2e4, 0x2e8, 0x2f0, 0x2f4, 0x2f8]);
+  0x264, 0x268, 0x26c, 0x2b4, 0x2d8, 0x2dc, 0x2e0, 0x2e4, 0x2e8, 0x2f0, 0x2f4, 0x2f8,
+  // the direct program's: IRQ 289's enables (the set-up's +0x168, the handler's clears of both)
+  0x15c, DIRECT_ENABLE,
+  // the memory program's go: +0x220 = 1 (0x50481b83)
+  0x220]);
 // the units' pages the decode's set-up and end write (storage)
 const RANGES = [[0x400, 0x500], [0x800, 0x900], [0xc00, 0xf00], [0x2400, 0x2600], [0x2e00, 0x2f00],
   [0x3a00, 0x3b00], [0xae00, 0xaf00], [0xb000, 0xb100], [0xb400, 0xb800], [0x20000, 0x25000]];
@@ -146,7 +177,7 @@ const STILL_OWN = new Set([0x1a4]);
 // S-PIPESTILL: the words the still's set-up reads back, storage (X; read-modify-writes, below)
 const STILL_READS = new Set([0xcf0, 0xcfc, 0x1a4]);
 // the words the driver reads on this path
-const READS = new Set([0x110, 0x120, 0x12c, 0x134, 0x13c, 0x140, 0x228, 0x2b4, COMMIT, RSZ_ENABLE, RSZ_STATUS]);
+const READS = new Set([0x110, 0x120, 0x12c, 0x134, 0x13c, 0x140, 0x15c, DIRECT_ENABLE, 0x228, 0x2b4, COMMIT, RSZ_ENABLE, RSZ_STATUS]);
 // the program's words (above)
 export const P = { stream_mode: 0xae00, stream: 0xae04, limit0: 0xae0c, limit1: 0xae10, mode: 0xb004, codec: 0xb088,
   mcu_cols: 0xb08c, mcu_rows: 0xb080, work: 0xb00c, src: 0xb550, src_size: 0xb548, cx: 0x249c, cy: 0x24a0, ccx: 0x24a4,
@@ -156,6 +187,22 @@ export const P = { stream_mode: 0xae00, stream: 0xae04, limit0: 0xae0c, limit1: 
 // the codec's words: the reset, the mode select, the init's, and the decode's
 export const J = { reset: 0x000c, encode: 0x0008, on: 0x0004, init: 0x1004, mode: 0x1000, mode2: 0x100c, lim0: 0x1028, lim1: 0x102c };
 const J_OFFS = new Set(Object.values(J));
+// the direct program's words, each written since the last run: the stream's and the codec's of the decode, and D
+const DIRECT_NEED = [P.stream_mode, P.stream, P.limit0, P.limit1, P.mode, P.codec, P.mcu_cols, P.mcu_rows, P.work, DIRECT_ENABLE, ...Object.values(D)];
+const OUT_B020 = 0x100;
+// S-IMGPIPE's memory program (docs/hle-gaps/4.3.md 4.3.24): the unit masks (A bits 0, 9 and 19: the input unit, the
+// resizer's map; B the output and the resizer; C 0, no codec), the go's words (0x5048198b: +0x034 = B, +0x03c = C,
+// +0x0cc = 0, +0x024 = A & 0x86800, +0x220 = 1 for the job's byte +182 0, 0x50481b83, +0x13c the resizer's end, +0x0e8
+// = B & 0x700000, then +0x0f4 = 0), the input unit's words (its block's writer 0x504799f9 for a source of class 3 with
+// no second address: 0x50479c0f with the code 4, 0x50479c59; X: 0x10000, 0x76543210, 4, 1, 0x10000), its pitch
+// +0x46c (bits 16..3 the source record's halfword +10 over its byte +61, 64: 0x504798f4..0x50479912) and +0xb554, the
+// source's pitch times its height >> 4 (0x50479c20..31)
+const MEM_MASKS = [[0x004, 0x80201], [0x014, 0x100001], [0x01c, 0]];
+const MEM_GO = [[0x034, 0x100001], [0x03c, 0], [0x0cc, 0], [0x024, 0x80000], [0x220, 1], [0x13c, END_BIT], [0x0e8, 0x100000]];
+const MEM_INPUT = [[0x470, 0x10000], [0x474, 0x76543210], [0x47c, 4], [0x480, 1], [0x484, 0x10000]];
+const MEM_PITCH = 0x46c, MEM_HALF = 0xb554;
+const MEM_NEED = [P.src, P.src_size, P.cx, P.cy, P.ccx, P.ccy, P.ax, P.ay, P.axy, P.ayx, P.cax, P.cay, P.x0, P.y0, P.dcx, P.dcy,
+  P.dst_size, P.dst_last, P.dst, P.format, P.pitch, MEM_PITCH, MEM_HALF, ...MEM_INPUT.map(([o]) => o)];
 const J_DECODE = 0x8004, J_START = 1, J_MODE2 = 0x8002, J_LIMIT = 0xffff;
 const FORMAT_3074 = 2, PITCH_UNIT = 64, STREAM_ONE = 2, MODE_422 = 1;
 // the prefilter's mode: 0x500 with bit 0 (x) and bit 1 (y), or 0x100 with neither (0x504e23fd); its taps make 128
@@ -182,11 +229,34 @@ function prefilter(s, w, h, [c0, c1, c2], along_x) {
   return out;
 }
 
+// A-IMGPIPE-2: the planes (Y of w a row, Cb and Cr of cw) sampled at the map's positions by linear interpolation between
+// the four neighbours, the chroma at the even pixel of each destination pair at half its x; the 3074 rows out
+function resample(ys, cbs, crs, w, cw, { dw, dh, ax, ay, x0, y0, bytes }) {
+  const out = new Uint8Array(bytes * dh);
+  const lerp = (s, x, fx, row0, row1, fy) => {
+    const xb = fx ? x + 1 : x;
+    const top = s[row0 + x] * (4096 - fx) + s[row0 + xb] * fx, bottom = s[row1 + x] * (4096 - fx) + s[row1 + xb] * fx;
+    return (top * (4096 - fy) + bottom * fy + (1 << 23)) / (1 << 24) | 0;
+  };
+  for (let y = 0; y < dh; y++) {
+    const sy = y0 + y * ay, yi = sy >>> 12, fy = sy & 4095, yb = fy ? yi + 1 : yi;
+    for (let x = 0; x < dw; x++) {
+      const sx = x0 + x * ax, o = y * bytes + 2 * x;
+      out[o] = lerp(ys, sx >>> 12, sx & 4095, yi * w, yb * w, fy);
+      if (x & 1) continue;
+      const sc = sx >>> 1, ci = sc >>> 12, fc = ci + 1 < cw ? sc & 4095 : 0;
+      out[o + 1] = lerp(cbs, ci, fc, yi * cw, yb * cw, fy);
+      out[o + 3] = lerp(crs, ci, fc, yi * cw, yb * cw, fy);
+    }
+  }
+  return out;
+}
+
 export class ImgPipe {
   // cfg: the board's imgpipe {base, codec, irq}; bus: the machine's om1.bus (src/dev/bus.mjs)
   constructor(machine, clock, intc, bus, cfg) {
     this.m = machine; this.clock = clock; this.intc = intc; this.bus = bus;
-    this.cfg = { base: cfg.base, codec: cfg.codec, irq: cfg.irq };
+    this.cfg = { base: cfg.base, codec: cfg.codec, irq: cfg.irq, irq2: cfg.irq2 ?? null };
     this.regs = new Uint32Array(REGS_SIZE / 4);
     this.far = new Map();              // S-PIPESTILL's words at +0x25000 and past: offset -> value
     this.jregs = new Uint32Array(CODEC_SIZE / 4);
@@ -195,12 +265,14 @@ export class ImgPipe {
     this.started = false;              // the codec's start written since the last run
     this.due = Infinity; this.pending = null;
     this.runs = 0; this.touched = false;
+    this.direct_runs = 0; this.memory_runs = 0;   // the direct and the memory program's runs (A-IMGPIPE-3, A-IMGPIPE-4)
     this.still = false;                // S-PIPESTILL: the still's program accepted as storage (src/lab/rec.mjs)
     this.still_gos = [];               // its newest goes: {n, t_ns, masks: [A, B, C], starts: {0x024, 0x0e8, 0x0f4}, words}
     this.still_n = 0;
     this.log = [];                     // the newest runs: {n, t_ns, stream, bytes, width, height, dst, pitch, dst_width, dst_height}
     this.dropped = 0;
     intc.drive(this.cfg.irq);
+    if (this.cfg.irq2 !== null) intc.drive(this.cfg.irq2);
     addRegion({ base: cfg.base, size: PIPE_SIZE, kind: K_MMIO, name: 'om1.imgpipe',
       dev: { read: (a, w, dbg) => this.read(a - cfg.base, w, dbg), write: (a, v, w, dbg) => this.write(a - cfg.base, v, w, dbg) } });
     addRegion({ base: cfg.codec, size: CODEC_SIZE, kind: K_MMIO, name: 'om1.jpegcodec',
@@ -217,7 +289,10 @@ export class ImgPipe {
   }
   busy() { return this.due !== Infinity; }
   r(off) { return off < REGS_SIZE ? this.regs[off >> 2] : (this.far.get(off) ?? 0); }
-  update() { this.intc.setLine(this.cfg.irq, IRQ_PAIRS.some(([s, e]) => (this.r(s) & this.r(e)) !== 0)); }
+  update() {
+    this.intc.setLine(this.cfg.irq, IRQ_PAIRS.some(([s, e]) => (this.r(s) & this.r(e)) !== 0));
+    if (this.cfg.irq2 !== null) this.intc.setLine(this.cfg.irq2, IRQ2_PAIRS.some(([s, e]) => (this.r(s) & this.r(e)) !== 0));
+  }
   read(off, size, dbg) {
     if (size !== 4 || (off & 3) || !(READS.has(off) || (this.still && STILL_READS.has(off)))) return this.unknown('read', this.cfg.base + off, size, 0, dbg);
     return this.regs[off >> 2];
@@ -233,6 +308,15 @@ export class ImgPipe {
       this.regs[off >> 2] = 0; return;
     }
     if (off === COMMIT) { this.regs[off >> 2] = (value & ~0xff) >>> 0; return; }
+    if (off === GO.at(-1)[0] && value === 0 && MEM_MASKS.every(([o, v]) => this.written.has(o) && this.r(o) === v)) {
+      // the memory program's go
+      if (this.busy()) return no('a start while a run is in progress');
+      const why = this.startMemory();
+      this.written.clear(); this.jwritten.clear(); this.started = false;
+      if (why) return no(why);
+      this.regs[off >> 2] = value;
+      return;
+    }
     if (off === GO.at(-1)[0] && this.still && value === 0) {
       // S-PIPESTILL: the still's go, kept (no run, no end)
       if (this.busy()) return no('a start while a run is in progress');
@@ -256,7 +340,7 @@ export class ImgPipe {
     this.written.add(off);
     if (off >= REGS_SIZE) { this.far.set(off, value); return; }
     this.regs[off >> 2] = value;
-    if (IRQ_PAIRS.some(([, e]) => e === off)) this.update();
+    if (IRQ_PAIRS.some(([, e]) => e === off) || IRQ2_PAIRS.some(([, e]) => e === off)) this.update();
   }
   jread(off, size, dbg) {
     if (size !== 4 || off !== J.mode) return this.unknown('read', this.cfg.codec + off, size, 0, dbg);
@@ -293,6 +377,7 @@ export class ImgPipe {
   }
   // The go's last word: the run the words written since the last one describe, or the reason it is refused
   start(value) {
+    if (DIRECT_MASKS.every(([o, v]) => this.written.has(o) && this.r(o) === v)) return this.startDirect(value);
     const r = (o) => this.r(o), bad = [];
     for (const [off, want] of GO.slice(0, -1)) if (!this.written.has(off) || r(off) !== want) bad.push(`+0x${off.toString(16)} ${hex8(r(off))}`);
     if (value !== GO.at(-1)[1] || bad.length) return `the go's words ${bad.join(', ')} and ${hex8(value)}: only the decode's go is modelled`;
@@ -314,6 +399,29 @@ export class ImgPipe {
     const { width: w, height: h, components: [cy, cb, cr] } = pic;
     if (pic.components.length !== 3 || cy.h !== 2 || cy.v !== 1 || [cb, cr].some((c) => c.h !== 1 || c.v !== 1)) return `the stream's sampling ${pic.components.map((c) => `${c.h}x${c.v}`)} is not 4:2:2`;
     if (r(P.src_size) !== ((h << 16) | w) >>> 0 || r(P.mcu_cols) !== Math.ceil(w / 16) || r(P.mcu_rows) !== Math.ceil(h / 8)) return `the stream's ${w} x ${h} against the words' size ${hex8(r(P.src_size))} and MCUs ${r(P.mcu_cols)} x ${r(P.mcu_rows)}`;
+    const map = this.map(w, h);
+    if (typeof map === 'string') return map;
+    // the prefilter's mode and taps, both sets alike
+    const pf = r(P.pf), taps = (lo, hi) => [r(lo) & 0xffff, r(lo) >>> 16, (r(hi) << 16) >> 16];
+    if ([[P.pf, P.pf_b], [P.pfx, P.pfx_b], [P.pfx2, P.pfx2_b], [P.pfy, P.pfy_b], [P.pfy2, P.pfy2_b]].some(([a, b]) => r(a) !== r(b))) return 'the prefilter\'s two sets of words differ: not modelled';
+    if (pf !== PF_OFF && (pf & ~3) !== PF_ON) return `the prefilter's mode ${hex8(pf)}`;
+    const fx = pf & 1 ? taps(P.pfx, P.pfx2) : null, fy = pf & 2 ? taps(P.pfy, P.pfy2) : null;
+    for (const f of [fx, fy]) if (f && f[0] + 2 * f[1] + 2 * f[2] !== PF_SUM) return `the prefilter's taps ${f} do not make ${PF_SUM}`;
+    // A-IMGPIPE-2: the prefilter, then linear interpolation at the mapped position
+    for (const c of [cy, cb, cr]) {
+      if (fx) c.samples = prefilter(c.samples, c.width, c.height, fx, true);
+      if (fy) c.samples = prefilter(c.samples, c.width, c.height, fy, false);
+    }
+    this.runs += 1;
+    this.pending = { rec: { n: this.runs, t_ns: this.clock.t, stream: r(P.stream) >>> 0, bytes: pic.bytes, width: w, height: h, work, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
+      step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [fx, fy] }, out: resample(cy.samples, cb.samples, cr.samples, w, cb.width, map), row: map.bytes };
+    this.due = this.clock.t + RUN_NS;
+    return null;
+  }
+  // The resizer's map and the output unit's words for a source of w x h (the decode's and the memory program's): the
+  // map's steps and start, the destination's address, size, format and pitch, or the reason they are refused
+  map(w, h) {
+    const r = (o) => this.r(o);
     const dw = r(P.dst_size) & 0xffff, dh = r(P.dst_size) >>> 16, ax = r(P.ax), ay = r(P.ay);
     if (!dw || !dh || (dw & 1) || r(P.dst_last) !== (((dh - 1) << 16) | (dw - 1)) >>> 0) return `the destination's size ${hex8(r(P.dst_size))} and last pixel ${hex8(r(P.dst_last))}`;
     if (r(P.axy) || r(P.ayx)) return `the map's cross terms ${hex8(r(P.axy))}, ${hex8(r(P.ayx))}: a rotation is not modelled`;
@@ -330,37 +438,86 @@ export class ImgPipe {
     if (pitch < bytes) return `rows of ${bytes} bytes at a pitch of ${pitch}`;
     const last = dst + (dh - 1) * pitch;
     if (!this.bus.span(dst, bytes) || !this.bus.span(last, bytes) || !this.bus.span(dst, last + bytes - dst)) return `the destination's ${dh} rows of ${bytes} bytes from ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
-    // the prefilter's mode and taps, both sets alike
-    const pf = r(P.pf), taps = (lo, hi) => [r(lo) & 0xffff, r(lo) >>> 16, (r(hi) << 16) >> 16];
-    if ([[P.pf, P.pf_b], [P.pfx, P.pfx_b], [P.pfx2, P.pfx2_b], [P.pfy, P.pfy_b], [P.pfy2, P.pfy2_b]].some(([a, b]) => r(a) !== r(b))) return 'the prefilter\'s two sets of words differ: not modelled';
-    if (pf !== PF_OFF && (pf & ~3) !== PF_ON) return `the prefilter's mode ${hex8(pf)}`;
-    const fx = pf & 1 ? taps(P.pfx, P.pfx2) : null, fy = pf & 2 ? taps(P.pfy, P.pfy2) : null;
-    for (const f of [fx, fy]) if (f && f[0] + 2 * f[1] + 2 * f[2] !== PF_SUM) return `the prefilter's taps ${f} do not make ${PF_SUM}`;
-    // A-IMGPIPE-2: the prefilter, then linear interpolation at the mapped position
-    for (const c of [cy, cb, cr]) {
-      if (fx) c.samples = prefilter(c.samples, c.width, c.height, fx, true);
-      if (fy) c.samples = prefilter(c.samples, c.width, c.height, fy, false);
-    }
-    const out = new Uint8Array(bytes * dh), cw = cb.width;
-    const lerp = (s, x, fx, row0, row1, fy) => {
-      const xb = fx ? x + 1 : x;
-      const top = s[row0 + x] * (4096 - fx) + s[row0 + xb] * fx, bottom = s[row1 + x] * (4096 - fx) + s[row1 + xb] * fx;
-      return (top * (4096 - fy) + bottom * fy + (1 << 23)) / (1 << 24) | 0;
-    };
-    for (let y = 0; y < dh; y++) {
-      const sy = y0 + y * ay, yi = sy >>> 12, fy = sy & 4095, yb = fy ? yi + 1 : yi;
-      for (let x = 0; x < dw; x++) {
-        const sx = x0 + x * ax, o = y * bytes + 2 * x;
-        out[o] = lerp(cy.samples, sx >>> 12, sx & 4095, yi * w, yb * w, fy);
-        if (x & 1) continue;
-        const sc = sx >>> 1, ci = sc >>> 12, fc = ci + 1 < cw ? sc & 4095 : 0;
-        out[o + 1] = lerp(cb.samples, ci, fc, yi * cw, yb * cw, fy);
-        out[o + 3] = lerp(cr.samples, ci, fc, yi * cw, yb * cw, fy);
+    return { dw, dh, ax, ay, x0, y0, dst, pitch, bytes };
+  }
+  // The memory program's go (0x5048198b with the mask C 0: no codec; the job's byte +182 0, so +0x220 = 1 at
+  // 0x50481b83, and +0x0f4 = 0, a3 set only with the codec's start): the input unit reads a picture of the image format
+  // 3074 from memory and the resizer scales it into the destination (A-IMGPIPE-4)
+  startMemory() {
+    const r = (o) => this.r(o);
+    const bad = MEM_GO.filter(([o, v]) => !this.written.has(o) || r(o) !== v);
+    if (bad.length || this.written.has(0x0c8)) return `the memory program's go ${bad.map(([o]) => `+0x${o.toString(16)} ${hex8(r(o))}`).join(', ')}${this.written.has(0x0c8) ? ', +0xc8 written' : ''}: only 0x5048198b's go without the codec is modelled`;
+    if (this.started) return 'the codec\'s start in a program without the codec';
+    const need = MEM_NEED.filter((o) => !this.written.has(o));
+    if (need.length) return `the memory program's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
+    if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
+    const ibad = MEM_INPUT.filter(([o, v]) => r(o) !== v);
+    if (ibad.length) return `the input unit's ${ibad.map(([o]) => `+0x${o.toString(16)} ${hex8(r(o))}`).join(', ')}: only a 3074 picture from memory is modelled`;
+    const w = r(P.src_size) & 0xffff, h = r(P.src_size) >>> 16, ppx = ((r(MEM_PITCH) >>> 3) & 0x3fff) * PITCH_UNIT, src = (r(P.src) << 4) >>> 0;
+    if (!w || !h || (w & 1) || ppx < w) return `the source's ${w} x ${h} at a pitch of ${ppx} pixels`;
+    if (r(MEM_HALF) !== (ppx * h) >>> 4) return `the source's +0xb554 ${hex8(r(MEM_HALF))} is not its pitch times its height / 16 (${hex8((ppx * h) >>> 4)})`;
+    const spitch = ppx * 2, sbytes = w * 2;
+    if (!this.bus.span(src, (h - 1) * spitch + sbytes)) return `the source's ${h} rows of ${sbytes} bytes from ${hex8(src)} (pitch ${spitch}) are not on the bus's memory`;
+    const map = this.map(w, h);
+    if (typeof map === 'string') return map;
+    // the 3074 pairs Y Cb Y Cr into planes at their own resolution
+    const row = new Uint8Array(sbytes), sy = new Uint8Array(w * h), sb = new Uint8Array((w >> 1) * h), sr = new Uint8Array((w >> 1) * h);
+    for (let y = 0; y < h; y++) {
+      this.bus.read(src + y * spitch, row);
+      for (let x = 0; x < w; x += 2) {
+        const o = 2 * x, c = y * (w >> 1) + (x >> 1);
+        sy[y * w + x] = row[o]; sb[c] = row[o + 1]; sy[y * w + x + 1] = row[o + 2]; sr[c] = row[o + 3];
       }
     }
     this.runs += 1;
-    this.pending = { rec: { n: this.runs, t_ns: this.clock.t, stream: r(P.stream) >>> 0, bytes: pic.bytes, width: w, height: h, work, dst, pitch, dst_width: dw, dst_height: dh,
-      step: [ax, ay], from: [x0, y0], taps: [fx, fy] }, out, row: bytes };
+    this.memory_runs += 1;
+    this.pending = { rec: { n: this.runs, t_ns: this.clock.t, memory: true, src, src_pitch: spitch, width: w, height: h, work: null, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
+      step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [null, null] }, out: resample(sy, sb, sr, w, w >> 1, map), row: map.bytes };
+    this.due = this.clock.t + RUN_NS;
+    return null;
+  }
+  // The direct program's go (0x50481bd1, the go 0x504814d2 takes where the mask B has none of bits 20, 21 and 23): the
+  // codec decodes the stream into the request's destination, no unit after it. A-IMGPIPE-3: its output is the 4:2:2
+  // picture as the image format 3074's pairs Y Cb Y Cr, rows +0xb010 << 4 bytes apart from +0xb00c << 4, and its end
+  // is +0x12c bit 0 (IRQ 289 while +0x168 enables it)
+  startDirect(value) {
+    const r = (o) => this.r(o);
+    if (this.cfg.irq2 === null) return 'the direct program\'s end, IRQ 289, is not on this board';
+    const bad = DIRECT_GO.filter(([o, v]) => !this.written.has(o) || r(o) !== v);
+    if (value !== GO.at(-1)[1] || bad.length || this.written.has(0x0e8)) return `the codec-only go's words ${DIRECT_GO.map(([o]) => `+0x${o.toString(16)} ${hex8(r(o))}`).join(', ')}${this.written.has(0x0e8) ? ', +0xe8 written' : ''} and ${hex8(value)}: only 0x50481bd1's go is modelled`;
+    if (!this.started) return 'a go without the codec\'s start: only the decode is modelled';
+    const jbad = [[J.mode2, J_MODE2], [J.lim0, J_LIMIT], [J.lim1, J_LIMIT]].filter(([o, v]) => !this.jwritten.has(o) || this.jregs[o >> 2] !== v);
+    if (jbad.length) return `the codec's ${jbad.map(([o]) => `+0x${o.toString(16)} ${hex8(this.jregs[o >> 2])}`).join(', ')}: not the decode's words`;
+    const need = DIRECT_NEED.filter((o) => !this.written.has(o));
+    if (need.length) return `the direct program's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
+    if (r(DIRECT_ENABLE) !== DIRECT_END) return `IRQ 289's enable +0x168 ${hex8(r(DIRECT_ENABLE))}: only the 4:2:2 decode's 1 is modelled`;
+    if (r(P.stream_mode) !== STREAM_ONE || r(P.limit0) !== 0xffffffff || r(P.limit1) !== 0xffffffff) return `the stream's mode ${r(P.stream_mode)} and limits ${hex8(r(P.limit0))}, ${hex8(r(P.limit1))}`;
+    if (r(P.mode) !== MODE_422 || (r(P.codec) & 7) !== MODE_422) return `the codec's sampling mode ${r(P.mode)} / ${r(P.codec) & 7}: only the 4:2:2 mode is modelled`;
+    if (r(D.out_mode) !== 0 || r(D.out_b014) !== 0 || r(D.out_b020) !== OUT_B020) return `the codec's output words +0xb000 ${hex8(r(D.out_mode))}, +0xb014 ${hex8(r(D.out_b014))}, +0xb020 ${hex8(r(D.out_b020))}: not the direct decode's`;
+    const pic = this.decode(r(P.stream));
+    if (typeof pic === 'string') return pic;
+    const { width: w, height: h, components: [cy, cb, cr] } = pic;
+    if (pic.components.length !== 3 || cy.h !== 2 || cy.v !== 1 || [cb, cr].some((c) => c.h !== 1 || c.v !== 1)) return `the stream's sampling ${pic.components.map((c) => `${c.h}x${c.v}`)} is not 4:2:2`;
+    // the codec writes whole MCUs: a picture whose size is not a whole number of them would write the padding (not read)
+    if (w % 16 || h % 8) return `the stream's ${w} x ${h} is not a whole number of 16 x 8 MCUs: the codec's padding is not modelled`;
+    const cols = w / 16, rows = h / 8;
+    if (r(P.mcu_cols) !== cols || r(D.out_cols) !== cols || r(P.mcu_rows) !== rows || r(D.out_size) !== (((cols + 1) >> 1) * rows << 5) >>> 0) {
+      return `the stream's ${w} x ${h} against the words' MCUs ${r(P.mcu_cols)} / ${r(D.out_cols)} x ${r(P.mcu_rows)} and size ${hex8(r(D.out_size))}`;
+    }
+    const dst = (r(P.work) << 4) >>> 0, pitch = (r(D.out_pitch) << 4) >>> 0, bytes = w * 2;
+    if (pitch < bytes) return `rows of ${bytes} bytes at a pitch of ${pitch}`;
+    const last = dst + (h - 1) * pitch;
+    if (!this.bus.span(dst, last + bytes - dst)) return `the destination's ${h} rows of ${bytes} bytes from ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
+    const out = new Uint8Array(bytes * h), cw = cb.width;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x += 2) {
+        const o = y * bytes + 2 * x, c = y * cw + (x >> 1);
+        out[o] = cy.samples[y * w + x]; out[o + 1] = cb.samples[c]; out[o + 2] = cy.samples[y * w + x + 1]; out[o + 3] = cr.samples[c];
+      }
+    }
+    this.runs += 1;
+    this.direct_runs += 1;
+    this.pending = { rec: { n: this.runs, t_ns: this.clock.t, direct: true, stream: r(P.stream) >>> 0, bytes: pic.bytes, width: w, height: h, work: null, dst, pitch, dst_width: w, dst_height: h }, out, row: bytes };
     this.due = this.clock.t + RUN_NS;
     return null;
   }
@@ -372,8 +529,11 @@ export class ImgPipe {
     for (let y = 0; y < rec.dst_height; y++) this.bus.write(rec.dst + y * rec.pitch, out, y * row, row);
     this.log.push(rec);
     if (this.log.length > RUNS_KEPT) { this.log.shift(); this.dropped += 1; }
-    this.regs[RSZ_STATUS >> 2] |= RSZ_END;
-    this.regs[END_STATUS >> 2] = (this.regs[END_STATUS >> 2] | END_BIT) >>> 0;
+    if (rec.direct) this.regs[DIRECT_STATUS >> 2] = (this.regs[DIRECT_STATUS >> 2] | DIRECT_END) >>> 0;
+    else {
+      this.regs[RSZ_STATUS >> 2] |= RSZ_END;
+      this.regs[END_STATUS >> 2] = (this.regs[END_STATUS >> 2] | END_BIT) >>> 0;
+    }
     this.update();
   }
   // the newest run, or null before the first end

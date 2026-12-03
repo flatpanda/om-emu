@@ -280,6 +280,131 @@ export function imgpipeUnits() {
   const e = request(q0);
   go(); clock.advance(t0 + RUN_NS);
   ok(!u.busy() && mem(DST, 160).every((b, i) => b === e.out[i]) && intc.high(irq), 'after the refusals a decode runs as before');
+  ack(); end();
+
+  // ---- the direct program (the codec alone, the go 0x50481bd1; docs/hle-gaps/4.3.md 4.3.24), in the driver's order as
+  // the menu's background runs it: masks A 0, B 0, C 7, the codec's output words, the stream's, the MCUs', +0x168 = 1,
+  // the codec's start, the go +0x0c8 = 2, +0x03c = 7, +0x0cc = 5, +0x0f4 = 5; IRQ 289's handler 0x5048bd68
+  const irq2 = BOARD.imgpipe.irq2, OUT = 0xA0300000, OPITCH = 832;
+  ok(irq2 === 289 && u.cfg.irq2 === 289, `the board gives the direct program's end IRQ 289 (${irq2})`);
+  const direct = (dw, dh, over = {}, { codec = true, skip = [], extra = {} } = {}) => {
+    const cols = Math.ceil(dw / 16), rows = Math.ceil(dh / 8);
+    wr(0x2d8, 0); wr(0x2e8, 0); wr(0x2e0, 7); wr(0x2f4, 0x2000000); wr(0x2f8, 0x2611); rd(0x2f8);
+    wr(0x004, 0); wr(0x014, 0); wr(0x01c, 7); wr(0x248, 0x1820000); wr(0x250, 0); wr(0x260, 0); wr(0x268, 7);
+    const words = { 0xb000: 0, 0xb004: 1, 0xb008: cols, 0xb00c: OUT >>> 4, 0xb010: (OPITCH * 2) >>> 4, 0xb014: 0, 0xb018: ((cols + 1) >> 1) * rows << 5, 0xb020: 0x100,
+      0xae00: 2, 0xae04: SRC, 0xae0c: 0xffffffff, 0xae10: 0xffffffff, 0xb080: rows, 0xb084: 0, 0xb088: 0x30001, 0xb08c: cols, 0x168: 1, ...over };
+    for (const [o, v] of Object.entries(words)) if (!skip.includes(+o)) wr(+o, v);
+    if (codec) { jwr(J.reset, 4); jwr(J.reset, 0); jwr(J.encode, 0); jwr(J.mode, 0x8004); jwr(J.mode2, 0x8002); jwr(J.lim0, 0xffff); jwr(J.lim1, 0xffff); jwr(J.mode, jrd(J.mode) | 1); }
+    for (const [o, v] of Object.entries(extra)) wr(+o, v);
+    wr(0x0c8, 2); wr(0x03c, 7); wr(0x0cc, 5);
+  };
+  const [dw2, dh2] = [160, 96], dpic = refDecode(ac);
+  bus.write(SRC, ac);
+  const dsent = new Uint8Array(OPITCH * 2 * dh2 + 64).fill(0x5a);
+  bus.write(OUT - 32, dsent);
+  t0 = clock.t;
+  direct(dw2, dh2);
+  go();
+  const dbusy = u.busy() && !intc.high(irq2) && mem(OUT, 4).every((b) => b === 0x5a);
+  clock.advance(t0 + RUN_NS);
+  {
+    const got = mem(OUT - 32, dsent.length), [cy, cb, cr] = dpic.components;
+    let wrong = 0, spilled = 0;
+    for (let y = 0; y < dh2; y++) for (let x = 0; x < dw2; x += 2) {
+      const o = 32 + y * OPITCH * 2 + 2 * x, c = y * cb.width + (x >> 1);
+      if (got[o] !== cy.samples[y * dw2 + x] || got[o + 1] !== cb.samples[c] || got[o + 2] !== cy.samples[y * dw2 + x + 1] || got[o + 3] !== cr.samples[c]) wrong++;
+    }
+    for (let i = 0; i < got.length; i++) { const o = i - 32, inside = o >= 0 && o % (OPITCH * 2) < dw2 * 2 && Math.floor(o / (OPITCH * 2)) < dh2; if (!inside && got[i] !== 0x5a) spilled++; }
+    const last = u.last();
+    ok(dbusy && !u.busy() && wrong === 0 && spilled === 0 && last.direct === true && last.dst === OUT && last.pitch === OPITCH * 2 && last.width === dw2 && last.dst_height === dh2,
+      `the direct program: after RUN_NS the codec's ${dw2} x ${dh2} 4:2:2 picture is at the destination as 3074 pairs Y Cb Y Cr, rows ${OPITCH * 2} bytes apart (${wrong} pairs differ from the independent decoder's samples, ${spilled} bytes beside them)`);
+  }
+  ok(rd(0x12c) === 1 && intc.high(irq2) && !intc.high(irq) && rd(0x120) === 0, `the direct program's end: +0x12c bit 0 (0x${rd(0x12c).toString(16)}), IRQ 289 high (${intc.high(irq2)}), IRQ 288 (${intc.high(irq)}) and +0x120 (0x${rd(0x120).toString(16)}) not`);
+  {
+    // IRQ 289's handler: +0x110 & +0x15c, +0x12c & +0x168, written back; both enables cleared
+    const s1 = rd(0x110) & rd(0x15c), s3 = rd(0x12c) & rd(0x168);
+    wr(0x110, s1); wr(0x12c, s3); wr(0x15c, 0); wr(0x168, 0);
+    ok(s3 === 1 && (s3 & 0x6d) && !intc.high(irq2) && rd(0x12c) === 0, 'IRQ 289\'s handler reads bit 0 (one of the bits 0x6d it takes as phase 12) and its acknowledge clears the line');
+  }
+  // the end 0x504814ef's writes for this job
+  wr(0x10c, 0); wr(0x11c, 0); wr(0x120, 0); wr(0x020, 0); wr(0x12c, 7); wr(0x030, 0); wr(0x038, 7); wr(0x12c, 0x3c); wr(0x140, 0); jwr(J.reset, 5);
+  wr(0x000, 0); wr(0x010, 0); wr(0x018, 7);
+  const dcases = [
+    ['IRQ 289\'s enable for another mode (+0x168 = 4)', /\+0x168 0x00000004/, { 0x168: 4 }],
+    ['a picture of whole MCUs but the output size word another', /size 0x/, { 0xb018: 1234 }],
+    ['the codec output\'s +0xb000 1 (the work buffer\'s branch)', /output words/, { 0xb000: 1 }],
+    ['the 4:2:0 mode', /only the 4:2:2 mode/, { 0xb004: 0, 0xb088: 0x30000 }],
+    ['a destination off the bus\'s memory', /not on the bus's memory/, { 0xb00c: 0x90000000 >>> 4 }],
+    ['rows narrower than the picture', /at a pitch of/, { 0xb010: 8 }],
+  ];
+  for (const [name, re, over] of dcases) {
+    direct(dw2, dh2, over);
+    ok(refused(re, go), `the direct program: ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+  }
+  direct(dw2, dh2, {}, { codec: false });
+  ok(refused(/without the codec's start/, go), `the direct program: a go without the codec's start is refused: ${said.slice(said.indexOf('('))}`);
+  direct(dw2, dh2, {}, { skip: [0x168] });
+  ok(refused(/\+0x168 not written/, go), `the direct program: a go without +0x168 written since the last run is refused: ${said.slice(said.indexOf('('))}`);
+  direct(dw2, dh2, {}, { extra: { 0x0e8: 0x100000 } });
+  ok(refused(/\+0xe8 written/, go), `the direct program: a go with +0x0e8 written (the full go's) is refused: ${said.slice(said.indexOf('('))}`);
+  bus.write(SRC, encodeJpeg(150, 70, picture(150, 70), [2, 1], 3));
+  direct(150, 70);
+  ok(refused(/whole number of 16 x 8 MCUs/, go), `the direct program: a picture that is not whole MCUs is refused: ${said.slice(said.indexOf('('))}`);
+
+  // ---- the memory program (the go 0x5048198b without the codec, +0x220 = 1 and +0x0f4 = 0), as the menu's background
+  // runs it after the direct one: the input unit reads the 3074 picture at OUT (the direct program's output above) and
+  // the resizer scales it to 180 x 96 (a ratio below 1 in x, so no prefilter: A bit 8 clear)
+  const MDST = 0x98D4D800, mdw = 180, mdh = 96, mpitch = 256;
+  const mpic = { width: dw2, height: dh2, components: dpic.components.map((c) => ({ ...c, samples: Uint8Array.from(c.samples) })) };
+  const memory = (over = {}, { skip = [], codec = false } = {}) => {
+    const e = expectedView(mpic, mdw, mdh, null);
+    wr(0x2d8, 0x400101); wr(0x2e8, 0x400000); wr(0x2e0, 0); wr(0x2f4, 0x200002a); wr(0x2f8, 0x2611); rd(0x2f8);
+    wr(0x004, 0x80201); wr(0x014, 0x100001); wr(0x01c, 0); wr(0x2b4, rd(0x2b4)); wr(0x248, 0x594266); wr(0x250, 0x80201); wr(0x260, 0x100001); wr(0x268, 0);
+    const words = { 0x46c: (OPITCH / 64) << 3, 0x470: 0x10000, 0x474: 0x76543210, 0x478: 0, 0x47c: 4, 0x480: 1, 0x484: 0x10000,
+      [P.cx]: (dw2 - 1) << 3, [P.cy]: (dh2 - 1) << 3, [P.ccx]: (dw2 - 1) << 3, [P.ccy]: (dh2 - 1) << 3, [P.ax]: e.ax, [P.ay]: e.ay, [P.axy]: 0, [P.ayx]: 0, [P.cax]: e.ax, [P.cay]: e.ay,
+      [P.format]: 0x1000002, [P.pitch]: Math.ceil(mpitch / 64) << 3, 0xb478: 0x1a40003, 0xb47c: 0, [P.x0]: Math.trunc((e.ax * -(mdw - 1)) / 2), [P.y0]: Math.trunc((e.ay * -(mdh - 1)) / 2),
+      [P.src_size]: dh2 << 16 | dw2, [P.src]: OUT >>> 4, 0xb554: (OPITCH * dh2) >>> 4, [P.dst]: MDST >>> 4, [P.dcx]: -((mdw - 1) << 11), [P.dcy]: -((mdh - 1) << 11),
+      [P.dst_size]: mdh << 16 | mdw, [P.dst_last]: (mdh - 1) << 16 | (mdw - 1), 0xb470: 0x47f, ...over };
+    for (const [o, v] of Object.entries(words)) if (!skip.includes(+o)) wr(+o, v);
+    if (codec) { jwr(J.reset, 4); jwr(J.reset, 0); jwr(J.encode, 0); jwr(J.mode, 0x8004); jwr(J.mode2, 0x8002); jwr(J.lim0, 0xffff); jwr(J.lim1, 0xffff); jwr(J.mode, jrd(J.mode) | 1); }
+    wr(0x034, 0x100001); wr(0x03c, 0); wr(0x0cc, 0); wr(0x024, 0x80000);
+    if (!skip.includes(0x220)) wr(0x220, 1);
+    wr(0x13c, 0x100000); wr(0x140, 0); wr(0x0e8, 0x100000);
+    return e;
+  };
+  const mgo = () => wr(0x0f4, 0);
+  const msent = new Uint8Array(mpitch * 2 * mdh + 64).fill(0x5a);
+  bus.write(MDST - 32, msent);
+  t0 = clock.t;
+  const me = memory();
+  mgo();
+  const mbusy = u.busy() && !intc.high(irq) && mem(MDST, 4).every((b) => b === 0x5a);
+  clock.advance(t0 + RUN_NS);
+  {
+    const got = mem(MDST - 32, msent.length), rowb = 2 * mdw;
+    let wrong = 0, spilled = 0;
+    for (let y = 0; y < mdh; y++) for (let x = 0; x < rowb; x++) if (got[32 + y * 2 * mpitch + x] !== me.out[y * rowb + x]) wrong++;
+    for (let i = 0; i < got.length; i++) { const o = i - 32, inside = o >= 0 && o % (2 * mpitch) < rowb && Math.floor(o / (2 * mpitch)) < mdh; if (!inside && got[i] !== 0x5a) spilled++; }
+    const last = u.last();
+    ok(mbusy && !u.busy() && wrong === 0 && spilled === 0 && last.memory === true && last.src === OUT && last.src_pitch === OPITCH * 2 && last.dst === MDST && last.dst_width === mdw,
+      `the memory program: after RUN_NS the ${dw2} x ${dh2} 3074 picture read from memory is at ${mdw} x ${mdh}, the test's own interpolation (${wrong} bytes differ, ${spilled} beside them)`);
+  }
+  ok(rd(0xb47c) === 1 && rd(0x120) === 0x100000 && intc.high(irq) && !intc.high(irq2), 'the memory program\'s end: the resizer\'s end and +0x120 bit 20, IRQ 288 high (the decode\'s end)');
+  ack(); end();
+  const mcases = [
+    ['the work buffer\'s input code 3', /input unit's \+0x47c/, { 0x47c: 3 }],
+    ['+0xb554 other than the pitch times the height / 16', /\+0xb554/, { 0xb554: 1 }],
+    ['a source off the bus\'s memory', /source's .* not on the bus's memory/, { [P.src]: 0x90000000 >>> 4 }],
+    ['a pitch narrower than the source', /at a pitch of 64 pixels/, { 0x46c: 1 << 3 }],
+  ];
+  for (const [name, re, over] of mcases) {
+    memory(over);
+    ok(refused(re, mgo), `the memory program: ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+  }
+  memory({}, { skip: [0x220] });
+  ok(refused(/\+0x220/, mgo), `the memory program: a go without +0x220 = 1 is refused: ${said.slice(said.indexOf('('))}`);
+  memory({}, { codec: true });
+  ok(refused(/codec's start in a program without the codec/, mgo), `the memory program: a codec start in it is refused: ${said.slice(said.indexOf('('))}`);
   return { checks: t.checks, bad: t.bad };
 }
 

@@ -26,7 +26,12 @@
 //                    performs it (test/test_erase.mjs has the erase's checks: here one picture left, counted and on
 //                    the card), on the others it refuses it (findings 110 and 140): the session stops with that
 //                    refusal and both pictures stay on the card (the E118 family's OK acts on a GUI timer, which
-//                    runs on the second timer unit, src/dev/timer2.mjs, finding 155)
+//                    runs on the second timer unit, src/dev/timer2.mjs, finding 155). The session is camapp 1's
+//                    (the Player's camapp '1'): S-PLAYSEQ and S-PLAYCOMP are its stand-ins, and under control
+//                    camapp 3 (E143's default) the play module runs natively and installs neither
+//                    (docs/hle-gaps/4.3.md 4.3.37). On E143 a camapp 3 control pins where that path stops today:
+//                    OK in playback, whose first image program (a full-size decode into a buffer off the lab's
+//                    memory) S-IMGPIPE refuses at its go
 //   node emu/test/test_playinfo.mjs   (with OM_EMU_MODEL=E122 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -68,7 +73,7 @@ export async function playInfoSession() {
   const { decodeJpeg } = await import('../refs/jpeg.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000,
     deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)) };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft' }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '1' }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab;
   // the converter's calls: the GUI's record as the converter leaves it, read at its return (the record is the
@@ -163,6 +168,37 @@ export async function playInfoSession() {
       ok(kept.length === 2 && cam.card_images() === 2, `${MODEL}: after the refusal ${kept.length} of the 2 files on the card, ${cam.card_images()} counted`);
     }
   }
+  if (MODEL === 'E143') {
+    const c3 = wizardControl(Player, PLAYER_PARSER, env);
+    checks += c3.checks; bad.push(...c3.bad);
+  }
+  return { checks, bad };
+}
+
+// The control under control camapp 3 (E143's default; docs/hle-gaps/4.3.md 4.3.37): two shots, PLAY's view decoded
+// natively (S-IMGPIPE's decode), then OK in playback. Its first image program is a full-size decode (the unit masks A
+// 0x80001, B 0x100001, C 0x107: the decode's without the prefilter and the resizer's map) of the 1620 x 1080 picture
+// into 0xcfbd5400, which no backed range of om1.bus holds: S-IMGPIPE refuses it at the go and the session stops in
+// ID_ST_DRAWING. When that program is modelled this control fails, and the session above gets its camapp 3
+// counterpart
+const WIZARD_STOP = /om1\.imgpipe UNKNOWN write 0x9c2000f4 size 4 value 0x00000005 .*\(the unit masks 0x00080001, 0x00100001, 0x00000107 are not the decode's/;
+function wizardControl(Player, PLAYER_PARSER, env) {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '3' }, env);
+  pl.open_session();
+  const s = pl.session, lab = s.lab, pipe = lab.sim.m.devices.imgpipe;
+  const press = (k) => { s.key(k, 'down'); s.camapp.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); s.camapp.pump(); s.idle_slice(lab.lab_time() + 1200e6); };
+  const name = () => lab.state_names.get(lab.state());
+  s.idle_slice(lab.lab_time() + 1500e6);
+  for (const k of ['s1', 's2', 's1', 's2', 'play']) press(k);
+  const runs = pipe.runs;
+  ok(name() === SINGLE && runs >= 1, `E143 camapp 3: PLAY ${name()}, ${runs} decodes on S-IMGPIPE`);
+  let stop = null;
+  try { press('ok'); } catch (e) { stop = e.message; }
+  ok(stop !== null && WIZARD_STOP.test(stop) && name() === 'SS_PLAY_SINGLE/ID_ST_DRAWING' && pipe.runs === runs,
+    `E143 camapp 3: OK in playback ${stop ? `stopped (${name()}, ${pipe.runs - runs} runs): ${stop.split('\n').find((l) => /om1\.imgpipe/.test(l)) ?? stop.slice(0, 200)}` : `did not stop (${name()}): the full-size decode is modelled, give the session its camapp 3 counterpart`}`);
   return { checks, bad };
 }
 

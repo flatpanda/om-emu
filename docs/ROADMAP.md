@@ -400,8 +400,8 @@ the survey table.
   warning after it was the USB select the calibration word's template set off, and A-HDMICAL now runs in every camapp
   session, 4.8.26),
   and E143's INFO composite, refused for its highlight and shadow registers (`0x48c..0x4cc`, `0x5d0..0x5dc`,
-  never-written class). The built-in lenses' focal length since 2026-11-16 (survey finding 158): the getter the EXIF
-  set stores FocalLength from (rule builtinFocal, fact `lens.focal`) runs natively at a capture, 4.5 mm on E145, E129
+  never-written class; held strictly by modelcheck with E143 named, hle-gaps/4.2.md 4.2.9). The built-in lenses'
+  focal length since 2026-11-16 (survey finding 158): the getter the EXIF set stores FocalLength from (rule builtinFocal, fact `lens.focal`) runs natively at a capture, 4.5 mm on E145, E129
   and E132 (0 mm before), the TG-5's zoom number by S-ZOOMNO (its variable init's first store; the init is not run).
   Open there: a zoom other than the wide end, and the files' Exif FocalLength on the three (their EXIF set does not
   run).

@@ -75,7 +75,14 @@ if (OVERLAY && want.length !== 1) { console.error(`modelcheck: ${OVERLAY.main ? 
 const badModel = want.find((k) => !Object.hasOwn(MODELS, k));
 if (badModel) { console.error(`modelcheck: unknown model ${badModel}`); process.exit(2); }
 const noPort = args.includes('--no-port') || OVERLAY !== null;
-const models = (want.length ? want : Object.keys(MODELS).filter((k) => k !== 'E143' && MODELS[k].checked))
+// The reference body, E143: every other body's table is ported from its addresses (bin/port.mjs, which refuses it), so
+// it has no port step here and no `checked` flag, and the default set leaves it out. Its sessions are checked by
+// golden and bin/test.mjs (the play path's INFO in test/test_playinfo.mjs, test/test_hist.mjs histInfoSession and
+// test/test_camapp.mjs playNativeSession, the menu and the card in their own tests). Named, it runs the path like any
+// body, its port step skipped, with its known refusals held strictly (FRAME_XFAIL, MENU_EVF_XFAIL;
+// docs/hle-gaps/4.2.md 4.2.9)
+const REFERENCE = 'E143';
+const models = (want.length ? want : Object.keys(MODELS).filter((k) => k !== REFERENCE && MODELS[k].checked))
   .filter((k) => fs.existsSync(path.join(REPO, romPath(MODELS[k]))));
 
 // [key, GUI state name after it, card images after it]
@@ -93,14 +100,28 @@ const SCP = {
   E148: ['SS_MENU_LV/ID_ST_MENU_DTL_SCP', 'SS_MENU_LV/ID_ST_DIRECT_PICTUREMODE_ART', 'SS_MENU/ID_ST_MENU', 'SS_COMMON/ID_ST_CA_REQ_DISP'],
 };
 // the bodies whose menu is known not to run on the EVF: model -> [what the step's error must hold, the reason], held
-// strictly as PROBE_XFAIL. E146 and E147: the menu's composite has the EVF's dimmed planes, PLANC 0xb2, which E143's
-// compositor refuses (as for playback above): OSD1-3 at level 89 from OlyHfwOpeBGrCtl's DISPLAY cmd 30 mode 2, the
-// firmware's own dim (E143 does the same after an EVF start), whose blend is not known (docs/om1-vsc-spec.md section 9
-// item 12). E122 and E120 were in it until the kind-3 VSC's line compare
+// strictly as PROBE_XFAIL. E143, E146 and E147: the menu's composite has the EVF's dimmed planes, PLANC 0xb2, which
+// E143's compositor refuses (as for playback above): OSD1-3 at level 89 from OlyHfwOpeBGrCtl's DISPLAY cmd 30 mode 2,
+// the firmware's own dim (E143 does the same after an EVF start; X on E143 named, 4.2.9), whose blend is not known
+// (docs/om1-vsc-spec.md section 9 item 12). E122 and E120 were in it until the kind-3 VSC's line compare
 // (docs/model-survey.md finding 70): before, their press at MENU on the EVF ran to the hook-stop limit
 const PLANC_B2 = [/^error: composite NONE: \["PLANC_UNOBSERVED .* value 0x000000b2/, 'the menu\'s EVF composite has OSD1-3 at PLANC 0xb2 (level 89, DISPLAY cmd 30\'s dim), whose blend E143\'s compositor does not model'];
 const MENU_EVF_XFAIL = {
-  E146: PLANC_B2, E147: PLANC_B2,
+  E143: PLANC_B2, E146: PLANC_B2, E147: PLANC_B2,
+};
+// the bodies whose composite is known to be refused from a step of the path on: model -> {device: {from, the first
+// step's key; kind, the error's kind; range [lo, hi], the VSC offsets every error of the refusal must lie in; why}},
+// held strictly as PROBE_XFAIL: from that step on each frame must be refused with errors of that kind in that range
+// alone (a frame drawn, or refused for another register, fails the run). Those steps' GUI states and card counts are
+// checked as on any body, the menu's steps by their states (open: another state than the shooting screen's; move:
+// the menu's state kept; close: the shooting screen's back), their frames' digests not. E143: INFO's detail view
+// writes the highlight unit's window HIAREA1-3 (0x48c..0x494; 0x501e1c14, 0x501e1c47, 0x501e1c51, D), which the
+// reference's compositor refuses as A13's never-written class; the window stays written, so every frame after it is
+// refused too (X: 0x00620384, 0x00080258, 0x00000008 on the TFT). The ported bodies leave the block unapplied (A21,
+// src/fw/models.mjs VSC_UNAPPLIED, I); E143 does not take that assumption (docs/hle-gaps/4.2.md 4.2.7, 4.2.9)
+const FRAME_XFAIL = {
+  E143: { tft: { from: 'info', kind: 'FEATURE_UNOBSERVED', range: [0x48c, 0x494],
+    why: 'INFO\'s detail view writes HIAREA1-3 (the highlight unit\'s window), A13\'s never-written class on the reference\'s compositor; the window stays written after it' } },
 };
 const PROBE_NS = 1200e6, PROBE_SHOTS = 777, WINDOW = 6, WINDOW_NS = 300e6;
 // the remaining-shots query (E143's, src/lab/camapp.mjs SHOTS_QUERY; the child places it through A())
@@ -184,15 +205,18 @@ const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'o
 pl.open_session();
 const s = pl.session, lab = s.lab, out = [];
 // a step's record: [key, GUI state, its name, card images, the frame's size (or its error), its digest, its distinct
-// values]
+// values, a refused composite's errors as [kind, VSC offset] (the whole list, which the frame's text cuts; FRAME_XFAIL)]
 const rec = (k) => {
-  let frame = null, digest = null, values = 0;
+  let frame = null, digest = null, values = 0, errs = null;
   try {
     const [w, h, raw] = s.frame('boundary', true);
     frame = w + 'x' + h; digest = createHash('sha256').update(raw).digest('hex').slice(0, 16);
     values = new Set(new Uint32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + 4 * w * h))).size;
-  } catch (e) { frame = 'error: ' + e.message.split('\\n')[0].slice(0, 120); }
-  out.push([k, lab.state(), lab.state_names.get(lab.state()) ?? '?', s.camapp.status().card_images, frame, digest, values]);
+  } catch (e) {
+    frame = 'error: ' + e.message.split('\\n')[0].slice(0, 120);
+    errs = [...e.message.matchAll(/"([A-Z_]+) pc 0x[0-9a-f]+ ch \\d+ off 0x([0-9a-f]+) /g)].map((m) => [m[1], parseInt(m[2], 16)]);
+  }
+  out.push([k, lab.state(), lab.state_names.get(lab.state()) ?? '?', s.camapp.status().card_images, frame, digest, values, errs]);
 };
 // idle to lab time t in slices that end at each of the camera's timed events due before t: src/lab/camapp.mjs tick
 // posts them only at an idle slice's end, so one slice to t would post them as late as the step's end (X: E146's and
@@ -281,7 +305,7 @@ console.log(JSON.stringify({ steps: out, probe, card: s.storage ? card : null, .
 `;
 let bad = 0;
 for (const m of models) {
-  if (!noPort) {
+  if (!noPort && m !== REFERENCE) {
     const p = spawnSync(process.execPath, ['--max-old-space-size=10240', path.join(REPO, 'emu/bin/port.mjs'), m], { encoding: 'utf8' });
     if (p.status !== 0) { console.log(`${m}: port failed: ${p.stderr.slice(-400)}`); bad++; continue; }
   }
@@ -306,19 +330,40 @@ for (const m of models) {
   if (refused) { console.log(`${m} (${MODELS[m].name}): FAILED ${OVERLAY.main ? '--main' : '--patch'} refused: ${refused}`); bad++; break; }
   if (patch && device === 'tft') console.log(`${m} (${MODELS[m].name}): patched: ${patchLine(patch)}`);
   const problems = [], notes = [];
+  // FRAME_XFAIL: from its step on, each frame must be refused with its kind of error in its range alone
+  const fx = FRAME_XFAIL[m]?.[device], fromAt = fx ? path_.findIndex((p) => p[0] === fx.from) : -1;
+  const held = (i) => fromAt >= 0 && i >= fromAt;
+  const expected = (errs) => Array.isArray(errs) && errs.length > 0 && errs.every(([kind, off]) => kind === fx.kind && off >= fx.range[0] && off <= fx.range[1]);
+  const drawn = (k, frame) => `${k}: frame ${frame} drawn, expected refused from ${fx.from.toUpperCase()} on (${fx.why}); update FRAME_XFAIL`;
+  let xfailed = 0;
+  if (fx && fromAt < 0) problems.push(`FRAME_XFAIL: no step ${fx.from} on the ${device}'s path`);
   if (prompt && steps[0][1] !== prompt.state) problems.push(`start: GUI state 0x${steps[0][1].toString(16)}, want the prompt 0x${prompt.state.toString(16)} (START_PROMPT: ${prompt.why})`);
-  steps.forEach(([k, state, name, images, frame, , values], i) => {
+  steps.forEach(([k, state, name, images, frame, , values, errs], i) => {
     const [, wantState, wantImages] = path_[i];
     if (wantState !== null && name !== wantState) problems.push(`${k}: GUI state 0x${state.toString(16)} ${name}, want ${wantState}`);
     if (images !== wantImages) problems.push(`${k}: ${images} images, want ${wantImages}`);
-    if (k !== 'start' && i < menuAt && !/^\d+x\d+$/.test(frame)) problems.push(`${k}: frame ${frame}`);
+    if (k !== 'start' && i < menuAt && held(i)) {
+      if (/^\d+x\d+$/.test(frame)) problems.push(drawn(k, frame));
+      else if (!expected(errs)) problems.push(`${k}: frame ${frame}`);
+      else xfailed++;
+    } else if (k !== 'start' && i < menuAt && !/^\d+x\d+$/.test(frame)) problems.push(`${k}: frame ${frame}`);
     else if (k === 's2' && values < 2) problems.push(`s2: the frame holds ${values} value(s) after the rec view, want the shooting screen back`);
   });
   // the menu (MENU_PATH): each step against the state and frame before it, held against MENU_EVF_XFAIL on the EVF; a
   // step not run because an earlier one stopped the session is that one's problem
   const menuMissed = [], shoot = steps[menuAt - 1];
-  steps.slice(menuAt).forEach(([k, state, , , frame, digest], j) => {
+  steps.slice(menuAt).forEach(([k, state, , , frame, digest, , errs], j) => {
     const prev = steps[menuAt + j - 1], what = MENU_PATH[j][3];
+    // a step FRAME_XFAIL holds: its frame refused as expected, the step judged by its GUI state alone
+    if (held(menuAt + j)) {
+      if (/^\d+x\d+$/.test(frame)) { problems.push(drawn(`menu ${k.toUpperCase()}`, frame)); return; }
+      if (!expected(errs)) { menuMissed.push(`menu ${k.toUpperCase()} (${what}): frame ${frame}`); return; }
+      xfailed++;
+      if (what === 'open' && state === shoot[1]) menuMissed.push(`menu ${k.toUpperCase()}: GUI state 0x${state.toString(16)}, want the menu over the shooting screen's 0x${shoot[1].toString(16)}`);
+      if (what === 'move' && state !== prev[1]) menuMissed.push(`menu ${k.toUpperCase()}: GUI state 0x${state.toString(16)}, want the menu's 0x${prev[1].toString(16)}`);
+      if (what === 'close' && state !== shoot[1]) menuMissed.push(`menu ${k.toUpperCase()}: GUI state 0x${state.toString(16)}, want the shooting screen's 0x${shoot[1].toString(16)} back`);
+      return;
+    }
     if (!/^\d+x\d+$/.test(frame)) { menuMissed.push(`menu ${k.toUpperCase()} (${what}): frame ${frame}`); return; }
     if (what === 'open' && (state === shoot[1] || digest === shoot[5])) menuMissed.push(`menu ${k.toUpperCase()}: GUI state 0x${state.toString(16)}${digest === shoot[5] ? ', the frame unchanged' : ''}, want the menu over the shooting screen's 0x${shoot[1].toString(16)}`);
     if (what === 'move' && (state !== prev[1] || digest === prev[5])) menuMissed.push(`menu ${k.toUpperCase()}: GUI state 0x${state.toString(16)}${digest === prev[5] ? ', the frame unchanged' : ''}, want the menu's 0x${prev[1].toString(16)} with the frame changed`);
@@ -329,6 +374,7 @@ for (const m of models) {
   else if (menuMissed.some((x) => mx[0].test(x.replace(/^menu \S+ \(\w+\): frame /, '')))) notes.push(`xfail ${menuMissed.join('; ').slice(0, 200)} (${mx[1]})`);
   else if (!menuMissed.length && steps.length === path_.length) problems.push(`menu: passes on the EVF, expected to fail (${mx[1]}); update MENU_EVF_XFAIL`);
   else problems.push(...menuMissed);
+  if (xfailed) notes.push(`xfail ${xfailed} frame(s) from ${fx.from.toUpperCase()} refused, ${fx.kind} at 0x${fx.range[0].toString(16)}..0x${fx.range[1].toString(16)} alone (${fx.why})`);
   const box = (b) => b.join(',');
   const missed = [];                     // the count probe's own failures, held against PROBE_XFAIL
   if (!probe) problems.push('count probe: not run');

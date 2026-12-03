@@ -3,7 +3,8 @@
 // runs):
 //   disptaskUnits    (firmware-free) the option: 'auto' by default, 'task', 'lab', any other value refused; auto is the
 //                    task on E143, E146 and E147 with a lab task, the lab's runs elsewhere
-//   disptaskSession  each scenario run twice, OM_EMU_DISPLAY lab and task, the frames compared at each checkpoint:
+//   disptaskSession  each scenario run twice, OM_EMU_DISPLAY lab and task, on lab time (--time lab, runner's both),
+//                    the frames compared at each checkpoint:
 //                    (a) the default session: the start, S1 held, S2 (a shot), PLAY (the picture), PLAY back, MENU,
 //                    a row down, MENU back; with the task on, the DISPLAY task (54) is the one that took every DISPLAY
 //                    message (the start's OPEN through H-DISPSEND on the lab task, status 0), no DISPLAY loop ran on a
@@ -99,10 +100,16 @@ async function runner(t) {
         state54: lab.nk.state(tid) };
     } finally { pl.close_session(); }
   };
+  // both modes on lab time (--time lab): the two paths run different instructions (S-DISPQ's runs on harness stacks,
+  // the stand-in's vsync waits running the clock inside them; the task's dispatch), so on machine time (the default
+  // since 2026-12-03) their lab times part and a frame taken at a boundary may show another screen (X, 2026-12-03, E143:
+  // the start ends 6,626 ns earlier with the lab's runs, whose start frame then shows the shooting screen's next frame,
+  // 0xff37..., where the task's and both lab-time runs show 0xde68..., in (a) and in (d)). The task's path on machine
+  // time is the players' default and runs in the other tests
   const both = (tag, extra, setup, body) => {
     const r = {};
     for (const mode of ['lab', 'task']) {
-      try { r[mode] = run(mode, extra, setup, body); } catch (e) { bad.push(`${tag}, ${mode}: ${e.message.slice(0, 600)}`); }
+      try { r[mode] = run(mode, { time: 'lab', ...extra }, setup, body); } catch (e) { bad.push(`${tag}, ${mode}: ${e.message.slice(0, 600)}`); }
     }
     if (r.lab && r.task) ok(JSON.stringify(r.lab.frames) === JSON.stringify(r.task.frames), `${tag}: the frames with the task as with the lab's runs (${JSON.stringify(r.task.frames)} vs ${JSON.stringify(r.lab.frames)})`);
     return r;

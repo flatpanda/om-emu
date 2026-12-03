@@ -70,7 +70,7 @@ const SPEC = [
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--irq', type: 'str', choices: ['any', 'tb'], default: 'any' },
-  { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'lab' },   // machine: src/dev/sched.mjs
+  { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine (the default since 2026-12-03): src/dev/sched.mjs
   { opt: '--insn-ns', type: 'int', metavar: 'NS' },                               // --time machine's rate (A-INSNTIME)
   { opt: '--camapp', type: 'str', choices: ['1', '2', '3'], default: '1' },
   { opt: '--play-native', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' },

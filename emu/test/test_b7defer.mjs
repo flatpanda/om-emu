@@ -10,7 +10,10 @@
 //                 shooting screen. With the vsync stand-in's wait (the mutant no-dispvsync) the wait lasted about
 //                 0.8 s and made more than the guard's 810 sets in the step, which 4.3.21's rule lets through; the
 //                 control there (the lab's awaiting() answering no, the count before 4.3.21) stops the same OK at
-//                 the guard, as golden's camapp 1 recording did.
+//                 the guard, as golden's camapp 1 recording did. Those two run on lab time (--time lab), where the
+//                 GUI's deferral loop moves no time; on machine time (the default since 2026-12-03) the loop's own
+//                 instructions move the clock and timer 522's event comes after 476 sets (X, 2026-12-03), under the
+//                 guard, so neither the rule nor its control would be reached.
 // Run alone: node emu/test/test_b7defer.mjs (exit 1 on a failed check).
 const SET_EVENT = 0x510BA2C2, DEFER_RET = 0x5115C5FD, AWAITED_EVENT = 0x9AC6, MODE_SLEEP = 32, GUI_MENU = 0x0B02, GUI_SHOOTING = 0x0108;
 // timer 522's 100 ms (menu spec M9) and a TFT frame
@@ -31,10 +34,10 @@ export async function deferSession() {
   const own = NavLab.prototype.awaiting;
   // [camapp 3, control, the vsync stand-in (mutant no-dispvsync)]
   for (const [camapp3, control, standIn] of [[false, false, false], [true, false, false], [false, false, true], [false, true, true]]) {
-    const tag = `${camapp3 ? 'camapp 3 (play module off)' : 'camapp 1'}${standIn ? ', no-dispvsync' : ''}${control ? ', control (every set counted)' : ''}`;
+    const tag = `${camapp3 ? 'camapp 3 (play module off)' : 'camapp 1'}${standIn ? ', no-dispvsync, --time lab' : ''}${control ? ', control (every set counted)' : ''}`;
     if (control) NavLab.prototype.awaiting = () => false;
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'off', start: 'menu', tab: '7,5,1', no_camseq: true, debug_api: true,
-      out: '<out>', no_wait_on_error: true, ...(standIn ? { x_mutant: 'no-dispvsync' } : {}) }, env);
+      out: '<out>', no_wait_on_error: true, ...(standIn ? { x_mutant: 'no-dispvsync', time: 'lab' } : {}) }, env);
     if (camapp3) { pl.camapp_components = true; pl.camapp_native_tra = true; pl.camapp_play_native = false; }
     try {
       pl.open_session();

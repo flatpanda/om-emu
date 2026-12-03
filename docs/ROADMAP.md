@@ -800,13 +800,50 @@ baseline update with a recorded reason.
   (the default) and on E146, E147, E118 and E129, every kind tried gives the lab-time GUI states and frames: open,
   S1 / S2, menu, playback, the EVF, dials and the mode dial, power off and restart, a menu walk, `--camapp 3`,
   `OM_EMU_DISPLAY=task` (X, `emu/ARCHITECTURE.md` F06); the live player keeps pace 1, a session's wall time is within
-  about 15% of lab time's. Still opt-in. Blockers to the default: (1) about 98 test files drive the player (`PlaySession`, `Player`,
-  `openSession`, `bin/play.mjs`) and the golden player scenarios record lab times; under machine time every lab time
-  after the first instruction moves (A-INSNTIME, tooling), but which tests pin a lab time, a frame at a lab time or
-  an instruction count (check_perf's P6) is not enumerated without the full suite; (2) a replay is not bit-exact
-  (above), so a log replayed under the other slicing lands its inputs later; (3) the rate is an assumption (phase 5).
-  Next: one central run of `bin/test.mjs` and golden with the Player default flipped (PlaySession's `time` default
-  in `src/lab/play.mjs`, `host/playcli.mjs`, `bin/session.mjs`, `web/args.mjs`) to list the changes, then the flip.
+  about 15% of lab time's. The default since 2026-12-03 (round 4), `--time lab` kept: `PlaySession` (`src/lab/play.mjs`),
+  `bin/play.mjs` (`host/playcli.mjs`), `bin/session.mjs` (`host/session.mjs`) and the web player (`web/args.mjs`) run
+  on machine time; `createMachine`'s own option stays off (nav labs, the checks, golden's nav sessions unchanged).
+  The three blockers: (2) replay is bit-exact: H-LABWAIT (the lab's own wait code, the records' GUI readings and the
+  debug API's calls move no time), the lab's RUN_TO_EVENT rung one instruction short of its limit (its store takes
+  it) and S-EXPOSE not planning after a wait token make a session's chain of waits and a replay's one wait meet the
+  firmware at the same instruction (X: E143's S1 / S2 keys at exactly their logged lab times, `test/test_mtime.mjs`
+  mtimeReplay; a live session's replay is not checked: its idle slices also run `camapp.tick`); (3) the rate stays
+  A-INSNTIME at 2 ns (I), the firmware's clock code read as far as `docs/om1-intc-timer-spec.md` section 6 says
+  (PLL K 576 MHz, D; the CPU clock and the cycles per instruction ?); (1) the enumeration: the 96 test files
+  `bin/test.mjs` imports that drive the player were run standalone (and with `--session` where they take it) on
+  E143, plus `bin/test.mjs`'s 78 per-body children (E146, E147, E139, E134, E142, E144, E148, E137, E125, E130, E133,
+  E129, E132, E145, E122, E118, E120). What moved, each fixed at its cause or re-stated (evidence tooling unless
+  said): `test_mtime` (the defaults' control pins `--time lab`; replay exact), `test_web_args` (session text names
+  `time lab`), `test_camfe` (the 20 ms delay measures 21.08 ms with the work in it), `test_audiohw` (IRQ 43's
+  callbacks 0 to 130 ns from each slot's place, checked at 1 us), `test_cpu2` (AUD_WAKEUP's reply at 257.6 ms, not
+  248; the cpu2-loader control pinned to lab time: on machine time the open stops earlier with every task blocked, X,
+  not examined), `test_b7defer` (with the vsync stand-in's wait, the mutant no-dispvsync, timer 522's event comes
+  after 476 deferral sets on machine time, under the guard's 810: those 4.3.21 runs pinned to lab time, X; the
+  default runs, K-DISPVSYNC's 100 ms wait, pass on machine time), `test_irqany` (on machine time a task's
+  instructions take time, so --irq any takes a request at once in the task and --irq tb at the idle point, 187 us
+  later at the open's first, and the open ends 16.68 ms apart: the exact comparison pinned to lab time, a machine-time
+  pair compared in tokens, results, GUI states and frames, X), `test_disptask` (its lab / task comparisons pinned to
+  lab time: the two display paths run different instructions, and on machine time the start ends 6,626 ns earlier
+  with the lab's runs and their start frame is the next screen, X), `test_nvram` (the date prompt witnessed by panel
+  324 as well as the start's frame), `test_trace` (a RAM hit's lab time now its instruction's, the stop 2 ns later;
+  `src/debug/debugger.mjs` commits the time first), `test_call` and `test_tools` (the debug API's call op held: a run
+  after a call is the run without it), `test_mtime` (mtimeReplay also checks that the session's WAIT steps settled
+  on with the DISPLAY task's vsync wait open, K-DISPVSYNC, and the replay still meets every key at its logged lab
+  time). Re-run 2026-12-03 on master with K-DISPVSYNC (`docs/hle-gaps/4.1.md` 4.1.20): every function `bin/test.mjs`
+  imports from a test file (but `test_cli` and `test_checks`) and its E143 / E146 / E147 children; K-DISPVSYNC's idle
+  moves are RUN_TO_EVENT's runs to the next device event (`emu/ARCHITECTURE.md` F06), so they keep replay exact.
+  Under K-DISPVSYNC `test_c3take`'s MENU after a full shot sets no GUI event on machine time either (E143, E146,
+  E147, X), so its first-round allowance was dropped, and `test_take_ready` keeps K-DISPVSYNC's tighter check (no
+  0x14 before the cyclic-check byte is set). Every other file passed unchanged. Found and fixed on the way:
+  holding the doorbell stores (instead of the shortened RUN_TO_EVENT) stopped E142's open and E120's menu format
+  with an IRQ presented and not accepted at the idle point (X; why is ?). Golden (re-record centrally, evidence
+  tooling: A-INSNTIME moves every lab time after the first instruction): every Player scenario of
+  `scenarios/calls` (a15-open, b7-gate, evf-idle, eye-burn, inputs, keys, menu-open, menu-open-any, menu-tft, nav-a,
+  nav-evf, pace-wall, play-perf, playback, power, power-replay, queue, scp-edge, scp-replay, scp-timeout,
+  shoot-evf, shoot-tft, switch-scp, switch-shoot, tokens, tokens-3b), `run/perf-usage-play`, and the play workload
+  digest (`scenarios/session_replay.mjs` WORKLOAD_DIGEST, check_perf's play workload: lab time and the hook log are in
+  it); the nav sessions and check runs unchanged. modelcheck's play sessions likewise (tooling). On `--time lab` the
+  one change is S-EXPOSE's skipped plan after a wait token (tooling: no lab time, the plan's inputs unchanged).
 - Native delivery (F27): interrupts reach the firmware through its own vector only; the HLE delivery path and the
   OlyTaSS and vsync stand-ins go. Inventory (2026-12-02, `emu/FIDELITY-NOTES.md` 2.4, `emu/ARCHITECTURE.md` F27):
   the kernel stand-in's lab-delivered sources (VSC vsync 48 / 50, OSD engine 310, audio 43, DML 285) inside the

@@ -478,7 +478,10 @@ export class NavSession {
       seconds: Math.round((performance.now() - this.t0) / 10) / 100 };   // wall seconds to 0.01 (every comparison strips them)
     if (this.dispsync_released.length > released) rec.dispsync = this.dispsync_released.slice(released).map(([, c]) => c);
     Object.assign(rec, extra ?? {});
-    rec.state = this.state();
+    // the record's reading of the GUI state (property getters the lab calls) is the lab's own code: under machine time
+    // it moves no lab time (H-LABWAIT, src/lab/kernel.mjs; nothing changes without machine time)
+    const m0 = lab.sim.m, held = m0?.machineTime ? m0.timeHold(true) : false;
+    try { rec.state = this.state(); } finally { if (m0?.machineTime) m0.timeHold(held); }
     this.steps.push(rec);
     return rec;
   }

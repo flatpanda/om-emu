@@ -204,10 +204,12 @@ async function e143({ ok }, { T, step }) {
     `E143 a break: rc ${b.rc} ${JSON.stringify(bs).slice(0, 400)}`);
   ok(step(b, 'read:0x60360bec:4').phase === 'debug' && step(b, 'read:0x60360bec:4').hex === '00f00000' && rs.resumed?.step === bs.step && rs.phase === 'running' && rs.lab_ns > bs.lab_ns && b.sum?.traces?.stops === 1,
     `E143 reads at the stop, then resume: ${JSON.stringify(step(b, 'read:0x60360bec:4'))} ${JSON.stringify(rs)} ${JSON.stringify(b.sum?.traces)}`);
-  // a stopping write watchpoint stops where the logging trace's first write hit is
+  // a stopping write watchpoint stops where the logging trace's first write hit is (the hit at its instruction's
+  // time, the stop after the instruction: under machine time, the default since 2026-12-03, one instruction's 2 ns
+  // later, A-INSNTIME; the same lab time on lab time)
   const lw = cli(['--model', 'E143', STACK, 'wait:300']), first = step(lw, 'wait:300').hits?.find((x) => x.kind === 'mem');
   const sw = first ? cli(['--model', 'E143', `break:mem:${first.addr}:${first.size}:w`, 'wait:300']) : null, ws = sw ? step(sw, 'wait:300').stopped : null;
-  ok(first && ws?.kind === 'watch' && ws.watch.pc === first.pc && ws.watch.addr === first.addr && ws.watch.value === first.value && ws.lab_ns === first.lab_ns && sw.rc === 0 && sw.sum?.ended_at_stop?.kind === 'watch',
+  ok(first && ws?.kind === 'watch' && ws.watch.pc === first.pc && ws.watch.addr === first.addr && ws.watch.value === first.value && ws.lab_ns - first.lab_ns === 2 && sw.rc === 0 && sw.sum?.ended_at_stop?.kind === 'watch',
     `E143 a write watchpoint's stop is the trace's first hit: ${JSON.stringify(first && { ...first, regs: undefined })} | ${JSON.stringify(ws && { ...ws, regs: undefined })}`);
   // refusals and the ends of a run at a stop
   const hk = cli(['--model', 'E143', `break:${MALLOC}`, 'wait:1500']);     // the stop before the hook answers (test_tools.mjs)

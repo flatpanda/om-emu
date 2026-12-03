@@ -880,7 +880,13 @@ export class DisplayLab extends OsdLab {
   // ---- lab time (M9)
   lab_time() { return this.vsc.time(); }
   run_to_event(limit) {
-    if (this.doorbell(CMD_RUN_TO_EVENT, 0, limit)) throw new FirmwareError(`RUN_TO_EVENT(${limit}) refused at lab time ${this.vsc.time()}`);
+    // under machine time the doorbell's own store instruction takes nsPerInsn after the jump (A-INSNTIME): the lab
+    // rings for that much less, so a run to a limit no event comes before ends at the limit, not one instruction past
+    // it (a wait cut into slices then ends where one wait does; an event in between still fires at its time, at the
+    // store's commit); a limit closer than that is rung as it is (H-RUNTOPAST may then move nothing)
+    const st = this.sim.m.timeState?.() ?? null, k = st === null ? 0 : st.nsPerInsn;
+    const ring = k && limit - k > this.vsc.time() ? limit - k : limit;
+    if (this.doorbell(CMD_RUN_TO_EVENT, 0, ring)) throw new FirmwareError(`RUN_TO_EVENT(${limit}) refused at lab time ${this.vsc.time()}`);
     const sources = this.vsc.u32(DBG_EVENT_SOURCES);
     this.time_log.push([`RUN_TO_EVENT ${limit}`, this.vsc.time()]);
     return sources;

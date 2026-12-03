@@ -148,7 +148,7 @@ export async function machineUnits() {
     const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0 });
     load(m, LOOP);
     m.cont({ budget: 5000 }); m.halt();
-    ok(m.devices.clock.t === 0 && m.timeState() === null && !('sched' in m.devices) && !('time' in m.devices) && !m.machineTime,
+    ok(m.devices.clock.t === 0 && m.timeState() === null && !('sched' in m.devices) && !('time' in m.devices) && !m.machineTime && m.timeHold(true) === false,
       `time off: t ${m.devices.clock.t}, state ${m.timeState()}, devices ${Object.keys(m.devices).join(',')}`);
   }
   {
@@ -197,6 +197,16 @@ export async function machineUnits() {
     v.dset(V.D.ARG0, clock.t + 5000);
     v.doorbell(0, 5, 4, false);
     ok(clock.t === due && v.dget(V.D.EVENT_SOURCES) === 2, `RUN_TO_EVENT ahead: t ${clock.t} (due ${due}), sources ${v.dget(V.D.EVENT_SOURCES)}`);
+    // H-LABWAIT: instructions run under the hold move no time and fire nothing (counted in held, the slices not cut
+    // at the events); the hold's end goes on from the same lab time, and the events then fall due as before
+    const tH = clock.t, eH = tm.ch[1].expiries, nH = m.timeState().retired, hH = m.timeState().held;
+    ok(m.timeHold(true) === false, 'timeHold(true): no hold before');
+    m.cont({ budget: 4000 }); m.halt();
+    ok(clock.t === tH && tm.ch[1].expiries === eH && m.timeState().retired === nH && m.timeState().held === hH + 4000,
+      `held: t ${clock.t} (${tH}), expiries ${tm.ch[1].expiries} (${eH}), retired +${m.timeState().retired - nH}, held +${m.timeState().held - hH}`);
+    ok(m.timeHold(false) === true, 'timeHold(false): the hold before');
+    m.cont({ budget: 1000 }); m.halt();
+    ok(clock.t === tH + 3000 && tm.ch[1].expiries === eH + 3 && m.timeState().held === hH + 4000, `after the hold: t +${clock.t - tH}, expiries +${tm.ch[1].expiries - eH}`);
   }
   {
     // without the option a RUN_TO_EVENT into the past stays refused (the control)
@@ -308,12 +318,13 @@ export function mtimeSession() {
     const docs = r.stdout.trim().split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
     return { status: r.status, steps: docs.filter((d) => !d.summary), summary: docs.find((d) => d.summary) ?? null, err: r.stderr };
   };
-  const off = run([]), any = run(['--time', 'machine']), tb = run(['--time', 'machine', '--irq', 'tb']);
+  // (machine time the default since 2026-12-03: the control pins --time lab)
+  const off = run(['--time', 'lab']), any = run([]), tb = run(['--irq', 'tb']);
   const view = (x) => JSON.stringify(x.steps.map((s) => [s.token, s.ok, s.gui, s.frame]));
   ok(off.status === 0 && off.steps.length === TOKENS.length + 1 && off.steps[0].gui === 'SS_COMMON/ID_ST_CA_REQ_DISP',
     `control: status ${off.status}, ${view(off)} ${off.status ? off.err.slice(-400) : ''}`);
   ok(off.summary && !('time' in off.summary) && !off.summary.stand_ins.includes('A-INSNTIME') && !off.summary.stand_ins.includes('A-CORETIME'), `control: time ${JSON.stringify(off.summary?.time)}`);
-  for (const [name, x] of [['--time machine', any], ['--time machine --irq tb', tb]]) {
+  for (const [name, x] of [['the default (--time machine)', any], ['--irq tb (--time machine)', tb]]) {
     ok(x.status === 0 && view(x) === view(off), `${name}: the steps' GUI states and frames equal the control's: status ${x.status}, ${view(x)} ${x.status ? x.err.slice(-400) : ''}`);
     const tm = x.summary?.time;
     ok(tm && tm.nsPerInsn === 2 && tm.cores === 'all' && tm.retired > 1e8 && tm.ns === 2 * tm.retired && tm.events > 10000 && tm.t === x.steps[x.steps.length - 1].lab_ns
@@ -326,14 +337,14 @@ export function mtimeSession() {
 }
 
 // The player's --time (host/playcli.mjs, web/args.mjs, host/session.mjs): Player.opts() names time only when it is
-// not lab and insn_ns only when given (PlaySession turns them into the machine's time option); a --replay of a
+// not machine (the default since 2026-12-03) and insn_ns only when given (PlaySession turns them into the machine's time option); a --replay of a
 // session.json whose args name another time is refused, one that names none (a session.jsonl, an older log) is not
 export async function playerTimeUnits() {
   const t = tester(), { ok } = t;
   const { Player, replayTimeRefusal } = await import('../src/lab/player.mjs');
   const opts = (more) => new Player({ idle: 'off', out: '/tmp', tab: '7,1,1', ...more }, { wallClock: () => 0 }).opts();
   const o0 = opts({}), o1 = opts({ time: 'lab' }), o2 = opts({ time: 'machine' }), o3 = opts({ time: 'machine', insn_ns: 5 });
-  ok(!('time' in o0) && !('time' in o1) && !('insn_ns' in o0) && o2.time === 'machine' && !('insn_ns' in o2) && o3.time === 'machine' && o3.insn_ns === 5,
+  ok(!('time' in o0) && o1.time === 'lab' && !('insn_ns' in o0) && !('time' in o2) && !('insn_ns' in o2) && !('time' in o3) && o3.insn_ns === 5,
     `Player.opts(): ${JSON.stringify([o0.time, o1.time, o2.time, o3.time, o3.insn_ns])}`);
   const doc = (args) => JSON.stringify({ args, inputs: [] });
   ok(replayTimeRefusal('d/session.json', doc({ time: 'machine' }), 'machine') === null && replayTimeRefusal('d/session.json', doc({ time: 'lab' }), 'lab') === null,
@@ -345,14 +356,18 @@ export async function playerTimeUnits() {
   return { checks: t.checks, bad: t.bad };
 }
 
-// --replay under machine time (E143's firmware): a scripted session with --time machine logs time in session.json's
-// args; Player.run replays it with --time machine (machine time's labels in use): the key inputs in the same order
-// with the same GUI states before and after, each at its logged lab time or at most REPLAY_LATE_NS after it (X,
-// 2026-12-02: 3,620 ns, the same for all four; the replay's one idle slice to the first input ends at an instruction
-// boundary past the logged time, where the session's chain of 50 ms waits ended at another, and the firmware's ticks
-// keep the shift), and the replay's published frames include each of the session's; control: with --time lab the
-// replay is refused before a session starts
-const REPLAY_LATE_NS = 100000;
+// --replay under machine time (E143's firmware): a scripted session on the default time (machine) logs time in
+// session.json's args; Player.run replays it on the default (machine time's labels in use): the key inputs in the
+// same order with the same GUI states before and after, each at exactly its logged lab time (bit-exact since
+// 2026-12-03: H-LABWAIT keeps the lab's own wait code, its doorbell stores and the records' GUI readings out of lab
+// time, and no S-EXPOSE plan follows a wait, so the session's chain of 50 ms waits and the replay's one wait to the
+// input meet the firmware at the same instruction; before, 3,620 ns late, X), and the replay's published frames
+// include each of the session's. With the DISPLAY task's vsync waits in the kernel (K-DISPVSYNC, the default) the
+// session's WAIT steps end with such a wait open and settle on (vsync_rest), where the replay's one wait runs through
+// it: the idle point's moves of lab time (disptask.mjs idle_time) are RUN_TO_EVENT's run to the device scheduler's
+// next event, as the waits' own runs are, so both meet the firmware at the same instruction (X, 2026-12-03: 74 blocked
+// waits, 785 idle moves, each ending at the clock's next event plus the doorbell's one instruction, as an ELAPSE run
+// that an event stops does). Control: with --time lab the replay is refused before a session starts
 export async function mtimeReplay() {
   const t = tester(), { ok } = t;
   const fs = await import('node:fs'), os = await import('node:os');
@@ -362,9 +377,16 @@ export async function mtimeReplay() {
   const E = await import('../checks/lib/env.mjs');
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'mtime-replay-'));
   try {
-    const s = await openSession({ model: 'E143', time: 'machine', out, say: () => {} });
-    const recs = s.run(['wait:1500', 's1', 's2', 'wait:500']);
-    s.close();
+    // (the session's steps that end with the DISPLAY task's vsync wait open and settle on, play.mjs vsync_rest)
+    const { PlaySession } = await import('../src/lab/play.mjs'), vrestOwn = PlaySession.prototype.vsync_rest;
+    let vrest = 0;
+    PlaySession.prototype.vsync_rest = function (label) { const x = vrestOwn.call(this, label); if (x) vrest++; return x; };
+    let recs;
+    try {
+      const s = await openSession({ model: 'E143', out, say: () => {} });
+      recs = s.run(['wait:1500', 's1', 's2', 'wait:500']);
+      s.close();
+    } finally { PlaySession.prototype.vsync_rest = vrestOwn; }
     const text = fs.readFileSync(path.join(out, 'session-1.json'), 'utf8'), logged = JSON.parse(text);
     ok(recs.every((r) => r.ok) && logged.args.time === 'machine', `the session: ${JSON.stringify(recs.map((r) => [r.token, r.ok]))}, args.time ${logged.args.time}`);
     const keys = (doc) => doc.inputs.filter((e) => e.input.type === 'key').map((e) => ({ id: `${e.input.id}:${e.input.action}`, lab_ns: e.lab_ns, before: e.record?.state_before ?? null, after: e.record?.state_after ?? null }));
@@ -373,7 +395,7 @@ export async function mtimeReplay() {
       let doc = null;
       const env = { rom: E.loadImage(), resBlock: E.loadBlock(), nand: E.loadNand(), createHash: E.createHash, ...E.scpuEnv(), wallClock: () => performance.now() / 1000,
         readReplay: () => text, logSink: (name, body) => { if (name === 'session.json') doc = JSON.parse(body); }, onFrame: (w, h, raw, meta) => { frames.add(meta.sha16); } };
-      const p = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, replay: 'log/session.json', ...(time !== 'lab' ? { time } : {}) }, env);
+      const p = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, replay: 'log/session.json', ...(time !== null ? { time } : {}) }, env);
       let used = [];
       const close = p.close_session.bind(p);
       p.close_session = () => { if (p.session?.lab && !used.length) used = p.stand_ins_in_use(); close(); };
@@ -381,12 +403,13 @@ export async function mtimeReplay() {
       try { p.run(); } catch (e) { return { error: e.message }; }
       return { frames, doc, used, error: p.error?.message ?? null };
     };
-    const m = replay('machine'), want = keys(logged), got = m.doc ? keys(m.doc) : [];
+    const m = replay(null), want = keys(logged), got = m.doc ? keys(m.doc) : [];
     const late = got.map((k, i) => k.lab_ns - (want[i]?.lab_ns ?? NaN));
     ok(!m.error && want.length === 4 && got.length === want.length && got.every((k, i) => k.id === want[i].id && k.before === want[i].before && k.after === want[i].after),
       `--replay with --time machine: the key inputs ${JSON.stringify(got.map((k) => [k.id, k.after]))}, the session's ${JSON.stringify(want.map((k) => [k.id, k.after]))} ${m.error ?? ''}`);
-    ok(late.length === 4 && late.every((d) => d >= 0 && d <= REPLAY_LATE_NS), `--replay with --time machine: the inputs' lab times after the logged ones by ${JSON.stringify(late)} ns`);
+    ok(late.length === 4 && late.every((d) => d === 0), `--replay with --time machine: the inputs at their logged lab times (off by ${JSON.stringify(late)} ns)`);
     ok(recs.every((r) => !r.frame || m.frames?.has(r.frame)) && m.used.includes('A-INSNTIME'), `--replay with --time machine: frames ${[...(m.frames ?? [])]}, the session's ${recs.map((r) => r.frame)}; A-INSNTIME ${m.used.includes('A-INSNTIME')}`);
+    ok(m.used.includes('K-DISPVSYNC') && m.used.includes('H-LABWAIT') && vrest > 0, `--replay with --time machine: K-DISPVSYNC and H-LABWAIT in use (${m.used.includes('K-DISPVSYNC')}, ${m.used.includes('H-LABWAIT')}), the session's steps that settled on with the DISPLAY task's vsync wait open: ${vrest}`);
     const l = replay('lab');
     ok(/ran with --time "machine": refused with --time lab/.test(l.error ?? ''), `control: --replay with --time lab refused: ${l.error}`);
   } finally { fs.rmSync(out, { recursive: true, force: true }); }

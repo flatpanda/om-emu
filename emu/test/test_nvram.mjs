@@ -130,11 +130,13 @@ export async function nvramSessions() {
   };
   const frame = (s) => Buffer.from(s.frame('boundary', true)[2]).toString('base64');
   const press = (s, k) => { s.key(k, 'down'); s.camapp.pump(); s.idle_slice(s.lab.lab_time() + 150e6); s.key(k, 'up'); s.camapp.pump(); s.idle_slice(s.lab.lab_time() + 1200e6); };
-  const plain = frame(open(null, 0));
+  // the date prompt is the GUI's panel 324 (src/lab/play.mjs display_input), witnessed with the start's frame
+  const prompted = (s) => s.lab.panels.some(([, p]) => p === 324);
+  const s0 = open(null, 0), plain = frame(s0), plainPrompt = prompted(s0);
   ok(last.nvram_record === null, 'without S-NVRAM the Player records nothing');
   const nvram = fileNvram(file);
   let s = open(nvram, 0);
-  ok(frame(s) !== plain, 'S-NVRAM: the first session starts without the date prompt a session without it shows');
+  ok(plainPrompt && !prompted(s) && frame(s) !== plain, `S-NVRAM: the first session starts without the date prompt a session without it shows (panel 324: without S-NVRAM ${plainPrompt}, with it ${prompted(s)})`);
   s.idle_slice(s.lab.lab_time() + 1500e6);
   ok(JSON.stringify(s.lab.store_log.nvram.loaded) === '[]', `a fresh file restores nothing: ${JSON.stringify(s.lab.store_log.nvram.loaded)}`);
   const rec = last.nvram_record;

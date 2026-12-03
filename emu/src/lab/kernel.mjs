@@ -272,6 +272,7 @@ export class LabTask {
     throw new LabHome();
   }
   _idle(hle, r) {
+    this._wait_hold(false);                      // H-LABWAIT: the lab task's way to the idle point ends here
     this.idle_events.push(hle.log.length);
     const intc = this.nk.intc;
     let moves = 0, steps = 0, madeReady;
@@ -324,6 +325,23 @@ export class LabTask {
     }
     throw new FirmwareError(`all tasks blocked (lab task ${this.tid} state ${tts(this.state(this.tid))}) and no interrupt made one ready`);
   }
+  // H-LABWAIT (machine-owned time, src/dev/sched.mjs MachineTime.hold): the lab's waits (settle, elapse_until) are
+  // its own code, which the camera does not run: the signal at the idle point, the lab task's return from twai_sem
+  // and, when nothing has run since the last wait ended (the machine's counted instructions and lab time as that
+  // wait left them, so the lab task is the only task ready), its call of twai_sem up to the idle point, move no lab
+  // time; so a wait the lab cuts into slices ends where one long wait would, and a --replay that waits once to an
+  // input's lab time meets it where the session's waits did. Nothing changes without machine time.
+  _wait_mark() {
+    const st = this.sim.m.timeState?.() ?? null;
+    return st === null ? null : `${st.retired},${st.t}`;
+  }
+  _wait_untouched() { return this._wait_left !== null && this._wait_left !== undefined && this._wait_left === this._wait_mark(); }
+  _wait_hold(on) { if (this.sim.m.machineTime) this.sim.m.timeHold(on); }
+  _wait_end() {
+    if (!this.sim.m.machineTime) return;
+    this.sim.m.timeHold(false);
+    this._wait_left = this._wait_mark();
+  }
   make_settle_sem() {
     const pk = new Uint8Array(12), dv = new DataView(pk.buffer);
     pk[0] = 1; dv.setUint32(4, 0, true); dv.setUint32(8, 1, true);
@@ -336,6 +354,7 @@ export class LabTask {
     if (this.settle_sem === null) this.make_settle_sem();
     const log = [];
     const onIdle = (lt) => {
+      this._wait_hold(false);
       if (pending()) { in_interrupt(lt, deliver); log.push('irq'); return true; }
       if (this.idle_time?.()) { log.push('vsync'); return 'again'; }           // K-DISPVSYNC: the DISPLAY task waits for a frame
       const timed = this.nk.timed_waiters().filter((t) => t !== this.tid);
@@ -343,6 +362,7 @@ export class LabTask {
       else if (timed.length) {
         throw new FirmwareError(`settle: task(s) ${show(timed)} in a timed wait (${show(timed.map((t) => hex(this.nk.entry(t))))}): time model needed`);
       }
+      this._wait_hold(true);                     // H-LABWAIT: the signal and the lab task's return
       const rc = in_interrupt(lt, () => isr_call(lt, SVC.isig_sem, { d0: this.settle_sem }));
       if (rc === E_QOVR) throw new FirmwareError('settle: isig_sem E_QOVR: the lab task is blocked elsewhere');
       if (rc !== E_OK) throw new FirmwareError(`settle: isig_sem = ${rc}`);
@@ -354,8 +374,9 @@ export class LabTask {
     this._settle_current = log;
     if (this.nk.intc !== null) this._accepted_seen = this.nk.intc.u32(IRQ.D_ACCEPTED_TOTAL);
     let rc;
+    this._wait_hold(this._wait_untouched());
     try { [rc] = this.nk.svc('twai_sem', { d0: this.settle_sem, d1: 0xFFFFFFFF }, null, limit); }
-    finally { this.on_idle = previous; this.settling = false; this._settle_current = null; }
+    finally { this.on_idle = previous; this.settling = false; this._settle_current = null; this._wait_end(); }
     if (rc !== E_OK) throw new FirmwareError(`settle: twai_sem = ${rc}`);
     this.settle_log.push(log);
     return log;
@@ -364,9 +385,11 @@ export class LabTask {
     if (this.settle_sem === null) this.make_settle_sem();
     const log = [];
     const onIdle = (lt) => {
+      this._wait_hold(false);
       const t = now();
       if (t < target) { runToEvent(target); log.push('time'); return 'again'; }
       if (t !== target) log.push(`past ${t - target}`);
+      this._wait_hold(true);                     // H-LABWAIT: the signal and the lab task's return
       const rc = in_interrupt(lt, () => isr_call(lt, SVC.isig_sem, { d0: this.settle_sem }));
       if (rc !== E_OK) throw new FirmwareError(`elapse: isig_sem = ${rc}`);
       log.push('signal');
@@ -377,8 +400,9 @@ export class LabTask {
     this._settle_current = log;
     if (this.nk.intc !== null) this._accepted_seen = this.nk.intc.u32(IRQ.D_ACCEPTED_TOTAL);
     let rc;
+    this._wait_hold(this._wait_untouched());
     try { [rc] = this.nk.svc('twai_sem', { d0: this.settle_sem, d1: 0xFFFFFFFF }, null, limit); }
-    finally { this.on_idle = previous; this.settling = false; this._settle_current = null; }
+    finally { this.on_idle = previous; this.settling = false; this._settle_current = null; this._wait_end(); }
     if (rc !== E_OK) throw new FirmwareError(`elapse: twai_sem = ${rc}`);
     this.elapse_log.push([target, log]);
     return log;

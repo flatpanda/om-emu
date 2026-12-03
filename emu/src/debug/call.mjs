@@ -222,10 +222,13 @@ export function runCall(lab, dbg, spec, { atStop = false } = {}) {
     const regs = Object.fromEntries(Object.entries(spec.regs).map(([k, v]) => [k, val(v)]));
     const stack = spec.stack.length ? new Uint8Array(4 * spec.stack.length) : null;
     spec.stack.forEach((v, i) => stack.set(le4(val(v)), 4 * i));
+    // under machine time the call's instructions move no lab time (H-LABWAIT, src/lab/kernel.mjs): a debugger's probe
+    // stands outside the session's timeline, so the run after it is the run without it (its writes aside)
+    const held = m.machineTime ? m.timeHold(true) : false;
     try { result = lab.call(spec.entry?.notation ?? fn, { ...regs, insns: start }, stack, frame, limit, callEnds); } catch (e) {
       if (!(e instanceof LabError)) throw e;
       failure = e;
-    }
+    } finally { if (m.machineTime) m.timeHold(held); }
     const now = m.getRegs(), steps = now[15] - start, pc = hex8(now[9]);
     const regsNow = () => regsHex(Object.fromEntries(REGS.slice(0, 15).map((k, i) => [k, now[i]])));     // insns aside
     out.steps = steps;

@@ -62,7 +62,7 @@ export const ACTIONS = [
   { opt: '--irq', type: 'str', choices: ['any', 'tb'], default: 'any' },     // interrupt acceptance (src/lab/play.mjs)
   { opt: '--cpu3', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--cpu1', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
-  { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'lab' },     // machine-owned time (src/dev/sched.mjs)
+  { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine-owned time (src/dev/sched.mjs; the default since 2026-12-03)
   { opt: '--insn-ns', type: 'int', default: null, metavar: 'NS' },                 // --time machine's rate (A-INSNTIME)
   { opt: '--camapp', type: 'str', choices: ['1', '2', '3'], default: '1' },
   { opt: '--play-native', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' },
@@ -259,7 +259,8 @@ export async function main(argv) {
   if (unloaded !== undefined) say(`play: patch audit: ${unloadedLine(unloaded)}`);
   if (secReady) say(`play: patch audit: ${secReadyLine(secReadyReport(secReady.static, null))}`);
   if (a.cpu_faults === 'strict') say('play: cpu-faults: strict (each CPU strictness fault stops the lab as before, no assumption taken; src/core/cpufaults.mjs)');
-  if (a.time === 'machine') say(`play: time: machine (${a.insn_ns ?? 2} ns per instruction of every core, A-INSNTIME and A-CORETIME; the timer units and the cores' wakes on the device event scheduler; src/dev/sched.mjs)`);
+  if (a.time === 'lab') say('play: time: lab (the lab clock moves only by the lab\'s doorbells; machine-owned time, src/dev/sched.mjs, is the default)');
+  else if (a.insn_ns !== null) say(`play: time: machine at ${a.insn_ns} ns per instruction of every core (--insn-ns; A-INSNTIME, A-CORETIME; src/dev/sched.mjs)`);
   if (cardFiles) say(`play: --card-put: ${cardFiles.map((f) => `${f.path} (${f.bytes.length} bytes)`).join(', ')} onto ${process.env.OM_EMU_CARD} before the first session`);
   const rom = overlay?.rom ?? loadImage();
   let switchTo = null, trying = null;

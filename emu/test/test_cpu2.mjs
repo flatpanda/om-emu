@@ -140,7 +140,10 @@ const STARTS = (cpu1) => ['BOOT_CPU2', 'CPUCONN2', 'CPUCALL2', 'CONTEST_CPU2', '
 // AUD_WAKEUP on core 2 (docs/hle-gaps/4.6.md 4.6.7, X): its power-on list's PER_SIO calls of channel 14 served by
 // S-WM8946 at core 2's stops (open, configure, transfer, close: 7 opens and closes, 1356 register writes), its reply
 // 0x50035afd(0, 0x60a83d95, 0) (the call of 0x50a62d75) posted from its own task, 248 ms of lab time after its start
-const WAKEUP_CALLS = { open: 7, configure: 1356, transfer: 1356, close: 7, transfers: 1356 }, WAKEUP_MS = 248;
+// on lab time; on machine time (the default since 2026-12-03) the cores' instructions move the clock too and AUD_MAIN
+// goes on in the lab's 1 ms wait slice that ends past 257.6 ms (A-INSNTIME, A-CORETIME: 257,596,364 ns, X,
+// 2026-12-03), so the check takes the lab-time floor and at most 20 ms more
+const WAKEUP_CALLS = { open: 7, configure: 1356, transfer: 1356, close: 7, transfers: 1356 }, WAKEUP_MS = 248, WAKEUP_SLACK_MS = 20;
 // a CPU 2 task waits with the return address ret on its stack (the first 64 words above its TCB's saved sp)
 function waitsAt(lab, k2, id, ret) {
   const sp = lab.sim.u32(k2.tcb(id) + 24) >>> 0, at = (ret + 0x10021020) >>> 0;
@@ -204,7 +207,7 @@ export async function cpu2Session() {
       // AUD_WAKEUP natively on core 2: no S-AUDCPU2, its list's writes to the sound IC, its own reply
       const au = s.audio_hw.status(), wk = au.cpu2_native?.['0x2017'], used = pl.stand_ins_in_use();
       const wkReply = c2.posts.filter((p) => p.path === 'sys_callrequest' && p.task === '0x2017').map((p) => [p.target, p.fn]);
-      ok(au.cpu2_native?.['0x200e'] === true && wk?.lab_ns === WAKEUP_MS * 1e6 && wk.reply?.fn === '0x50a62d75'
+      ok(au.cpu2_native?.['0x200e'] === true && wk?.lab_ns >= WAKEUP_MS * 1e6 && wk.lab_ns < (WAKEUP_MS + WAKEUP_SLACK_MS) * 1e6 && wk.reply?.fn === '0x50a62d75'
         && JSON.stringify(wkReply) === JSON.stringify([[0, '0x50a62d75']]) && (lab.nk.state(au.main_tid) & 0xF) === 4,
         `native: AUD_WAKEUP on core 2 posts its own reply and AUD_MAIN goes on (${JSON.stringify(au.cpu2_native)}, posts ${JSON.stringify(wkReply)})`);
       ok(JSON.stringify(au.codec.cpu2) === JSON.stringify(WAKEUP_CALLS) && au.codec.writes === WAKEUP_CALLS.transfers && au.codec.open === false
@@ -342,9 +345,11 @@ export async function cpu2Histogram() {
     pl.close_session();
   }
   // the control cpu2-loader: USTART_L2 natively gets FLASH_CS1 through CPU 0's CPUCONN, and its copy of segment 1
-  // stops at the flash DMA (0x50001c4c, a bus error): the session stops
+  // stops at the flash DMA (0x50001c4c, a bus error): the session stops. On lab time (pinned here); on machine time
+  // (the default since 2026-12-03) the open stops before that, every CPU 0 task blocked with no interrupt to make one
+  // ready (X, 2026-12-03, also with H-LABWAIT off: machine time's own order of the cores' work, not examined further)
   {
-    const pl = new Player({ ...args, cpu2: 'native', x_mutant: 'cpu2-loader' }, env);
+    const pl = new Player({ ...args, cpu2: 'native', x_mutant: 'cpu2-loader', time: 'lab' }, env);
     let err = null;
     try { pl.open_session(); } catch (e) { err = e.message; }
     ok(err !== null && /core 2 fault 2 at 0x60022c6c address 0x98d00200/.test(err), `control cpu2-loader: USTART_L2 stops at the flash DMA (${err?.slice(0, 300)})`);

@@ -86,6 +86,20 @@ export class MachineTime {
     this.ns = 0;                                  // lab ns the instructions moved the clock by
     this.slices = 0;                              // continue slices the time model ended
     this.inSync = false;
+    // H-LABWAIT (the lab's own waits): while held, the instructions run move no time (sync drops them, counted in
+    // held) and a slice is not cut at the next event (none can fall due on a clock that does not move); the lab holds
+    // only around its own wait code (src/lab/kernel.mjs elapse_until and settle), the lab task's and the kernel's on
+    // its behalf, which the camera does not have, so that how the lab slices a wait moves no time
+    this.held = false;
+    this.heldInsns = 0;                           // the instructions run while held
+  }
+  // the lab's own code begins (true) or ends (false): the instructions so far are committed first, as they were
+  // counted (held or not)
+  hold(on) {
+    const was = this.held;
+    this.sync();
+    this.held = !!on;
+    return was;
   }
   // a run or step begins: count from the counters as they are (a harness write of register 15 before it moves no time)
   begin() { this.mark = this.insns(); }
@@ -96,6 +110,7 @@ export class MachineTime {
     const now = this.insns(), n = now - this.mark;
     this.mark = now;
     if (n <= 0) return;                           // (a rewritten counter: no time)
+    if (this.held) { this.heldInsns += n; return; }   // H-LABWAIT: the lab's own instructions move no time
     this.retired += n;
     const dt = n * this.nsPerInsn, target = this.clock.t + dt;
     this.ns += dt;
@@ -105,13 +120,14 @@ export class MachineTime {
   }
   // the instructions of the next slice: to the first at or past the next event, at most quantum, at most max
   budget(max) {
+    if (this.held) return Math.min(this.quantum, max);
     const next = this.clock.next();
     let k = this.quantum;
     if (next !== CLOCK_NONE) k = Math.min(k, Math.max(1, Math.ceil((next - this.clock.t) / this.nsPerInsn)));
     return Math.min(k, max);
   }
   publish() { this.clock.publish(); }
-  state() { return { nsPerInsn: this.nsPerInsn, quantum: this.quantum, cores: this.cores, retired: this.retired, ns: this.ns, slices: this.slices, t: this.clock.t }; }
+  state() { return { nsPerInsn: this.nsPerInsn, quantum: this.quantum, cores: this.cores, retired: this.retired, ns: this.ns, slices: this.slices, t: this.clock.t, held: this.heldInsns }; }
 }
 
 // A-COREWAKE: the scheduler's owner of the wake events (src/core/cores.mjs Cores.wakeAt): an interrupt request that

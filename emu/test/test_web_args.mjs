@@ -102,8 +102,8 @@ export function webArgsUnits() {
       const e = thrown(() => playerArgs({ time: v }));
       ok(e instanceof ValueError && e.message.includes('time'), `time=${JSON.stringify(v)} refused with ValueError: ${e ? e.message : 'accepted'}`);
     }
-    ok(!formatSessionText({ ...base, time: 'lab' }, {}, 'HOW').includes('time ') && formatSessionText({ ...base, time: 'machine' }, {}, 'HOW').includes('time machine'),
-      'sessionText names time machine only');
+    ok(!formatSessionText({ ...base, time: 'machine' }, {}, 'HOW').includes('time ') && formatSessionText({ ...base, time: 'lab' }, {}, 'HOW').includes('time lab'),
+      'sessionText names time lab only (machine the default since 2026-12-03)');
   }
 
   return t;

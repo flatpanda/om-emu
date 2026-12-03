@@ -508,10 +508,11 @@ node emu/bin/play.mjs --cpu1 native              # CPU 1 on a further core besid
                                                  # out): its kernel and idle loop, segment 8's step, its boot-stage
                                                  # tasks, the A53's power manager (A53 off) and the AV middleware
                                                  # init with its tasks waiting (docs/hle-gaps/4.6.md 4.6.16, 4.6.17)
-node emu/bin/play.mjs --time machine             # machine-owned time (off by default; src/dev/sched.mjs): every
-                                                 # core's instructions move the lab clock, --insn-ns NS each (2 by
-                                                 # default, A-INSNTIME); the web player's ?time=machine; session.json's
-                                                 # args record it and a --replay naming the other time is refused
+node emu/bin/play.mjs --time lab                 # the lab clock alone; machine-owned time is the default since
+                                                 # 2026-12-03 (src/dev/sched.mjs): every core's instructions move
+                                                 # the lab clock, --insn-ns NS each (2 by default, A-INSNTIME); the
+                                                 # web player's ?time=lab; session.json's args record it and a
+                                                 # --replay naming the other time is refused
 OM_EMU_LENS=stand-in sh emu/play.sh              # S-LENS in place of the native lens (S-LENSMCU, the default on
                                                  # E143, E146 and E147)
 OM_EMU_SCPU=native sh emu/play.sh                # E143's and E146's sub-CPU as its own firmware on the STM32L4 machine
@@ -1323,12 +1324,12 @@ Options: `--model`, `--patch FILE...` or `--main FILE`, `--loaded auto|on|off`, 
 (A15's guard: `auto`, the default, assumes A15 under play's bracket guard, `on` always, `off` never, so a composite that
 needs it is not published) and `--device tft|evf` (the display shown at the start; the `eye` and `lv` tokens and
 `switch:eye=1|0` switch it later) as on `bin/play.mjs`, and `--rotate auto|off|on` (PER_ROTATE natively, H-ROTINIT, auto by default: on where the body has it; the
-`tilt:roll=R[,pitch=P]` token tilts the body in degrees, play's tilt input). `--irq any|tb` as on `bin/play.mjs` (`any` by default: interrupts at every instruction boundary PSW allows; `tb` the TB-layout model with the idle-point gate, H-IRQGATE). `--time lab|machine` (`lab` by default): `machine` makes the
+`tilt:roll=R[,pitch=P]` token tilts the body in degrees, play's tilt input). `--irq any|tb` as on `bin/play.mjs` (`any` by default: interrupts at every instruction boundary PSW allows; `tb` the TB-layout model with the idle-point gate, H-IRQGATE). `--time machine|lab` (`machine` by default since 2026-12-03; `lab` the lab clock alone): `machine` makes the
 machine own simulated time (`src/dev/sched.mjs`, `docs/om1-intc-timer-spec.md` section 6): every instruction of every
 core moves the lab clock by `--insn-ns NS` (2 by default, A-INSNTIME, not measured; A-CORETIME), the timer units and the
 other cores' wakes run on the device event scheduler (A-COREWAKE), and the summary's `time` gives the instructions
 counted (`per` core), their lab time, the events fired and the wakes; session.json's args record it, and play's
-`--replay` of such a log needs `--time machine` again (refused otherwise). `--strict on|off` (absent: `OM_STRICT`) reports the strict
+`--replay` of such a log needs the same `--time` again (refused otherwise), and replays its inputs at exactly their logged lab times (H-LABWAIT). `--strict on|off` (absent: `OM_STRICT`) reports the strict
 classes (Patch overlays, Strict mode) under the summary's `strict`. `--osd-errors fail|report`: a step in which the OSD engine
 refused a picture fails (`fail`, the default on E143, E146 and E147) or only lists the refusals (`report`, the default
 on the other bodies, below). `--card FILE` is the card in the first slot, kept in FILE as play's `OM_EMU_CARD` keeps it:

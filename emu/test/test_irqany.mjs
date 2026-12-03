@@ -3,7 +3,8 @@
 // boundary the one-instruction mode (a look after every instruction) accepts at, unsliced and in slices of 1 and 3,
 // with no refusal; A-ACCEPT's wait for undefined flags and H-IRQSTUB's wait in the lab's stub code, with the control
 // that accepts at once without the stub range. Session: an E143 play session to the shooting screen, S1 and S2 (a
-// picture on the card) with --irq any (the default since 2026-12-02), every record equal to --irq tb's, the gate open
+// picture on the card) with --irq any (the default since 2026-12-02), every record equal to --irq tb's on lab time
+// (on machine time, the players' default, the tokens, results, GUI states and frames; the lab times part), the gate open
 // anywhere and CPU 0's interrupts accepted inside the firmware's tasks, not only at the idle point, and H-IRQGATE
 // reported under tb; control: the same without H-IRQSTUB takes interrupts inside the stand-ins' code.
 //   node emu/test/test_irqany.mjs [--units]
@@ -97,7 +98,8 @@ export async function acceptAnyUnits() {
   return { cases: n, bad };
 }
 
-// The E143 play session: open (the shooting screen), wait, S1, S2 (a picture), wait, with --irq tb and --irq any
+// The E143 play session: open (the shooting screen), wait, S1, S2 (a picture), wait, with --irq tb and --irq any on lab
+// time, and the two again on machine time (the default)
 const TOKENS = ['wait:1500', 's1', 's2', 'wait:1000', 'expect:card:DCIM/100OMSYS/P*.JPG'];
 export async function acceptAnySession() {
   const bad = [];
@@ -111,8 +113,10 @@ export async function acceptAnySession() {
   // (S-CAMAPP's start stopped with fault 3 after the third at RETURN: a stand-in in the handler's path rewrote the stub's
   // bytes, X); with the DISPLAY task (K-DISPTASK, the default) the session's 80 or so at RETURN met no such rewrite and it
   // passes (X, 2026-12-03), so the control counts the acceptances themselves
-  for (const run of ['tb', 'any', 'nc-stub']) {
-    const irq = run === 'tb' ? { irq: 'tb' } : {};          // any: the default, no option
+  // tb, any and nc-stub run on lab time (--time lab), the records' exact comparison below being a lab-time claim;
+  // tb-m and any-m on machine time (the default since 2026-12-03)
+  for (const run of ['tb', 'any', 'nc-stub', 'tb-m', 'any-m']) {
+    const irq = { ...(run.startsWith('tb') ? { irq: 'tb' } : {}), ...(run.endsWith('-m') ? {} : { time: 'lab' }) };   // any: the default, no option
     const acc = { idle: 0, task: 0, pcs: new Set(), stub: 0 };
     let gate = null, mach = null, ranges = [];
     const off = onMachine((m) => {
@@ -136,7 +140,7 @@ export async function acceptAnySession() {
       runs[run] = { recs: recs.map((r) => ({ token: r.token, ok: r.ok, gui: r.gui, frame: r.frame, lab_ns: r.lab_ns })), ok: sum.ok, acc, gate, stub: sum.stand_ins.includes('H-IRQSTUB'), gateStandIn: sum.stand_ins.includes('H-IRQGATE') };
     } finally { off(); }
   }
-  const { tb, any } = runs, nc = runs['nc-stub'];
+  const { tb, any } = runs, nc = runs['nc-stub'], tbm = runs['tb-m'], anym = runs['any-m'];
   if (!(nc.acc.stub > 0) || any.acc.stub !== 0) bad.push(`CPU 0's acceptances inside the stand-ins' code: nc-stub ${nc.acc.stub} (want some: the control), any ${any.acc.stub} (want 0: H-IRQSTUB)`);
   if (!tb.ok || !any.ok) bad.push(`session not ok: tb ${tb.ok}, any ${any.ok}`);
   if (any.recs[0].gui !== 'SS_COMMON/ID_ST_CA_REQ_DISP') bad.push(`any: the open reached ${any.recs[0].gui}, not the shooting screen`);
@@ -145,12 +149,19 @@ export async function acceptAnySession() {
   // (the mutant no-dispvsync) an interrupt due in the wait was taken inside the task by --irq any and at the next idle
   // point by --irq tb, and s1 ended 317 us apart (X 2026-12-03; FIDELITY-NOTES 1.8)
   if (JSON.stringify(tb.recs) !== JSON.stringify(any.recs)) bad.push(`records differ: tb ${JSON.stringify(tb.recs)} any ${JSON.stringify(any.recs)}`);
+  // on machine time a task's instructions take lab time, so an interrupt raised while a task runs is taken there by
+  // --irq any and only when the kernel reaches its idle point by --irq tb (X, 2026-12-03: the open's first such level 5
+  // request at 440,559,372 ns, accepted at once at 0x603fbdc4 by any, at the idle point 187 us later by tb), and the
+  // runs' lab times part (the open's end 16.68 ms apart, any's 114,123 more instructions in all); the steps' tokens,
+  // results, GUI states and frames stay the same
+  const shape = (r) => r.recs.map(({ token, ok, gui, frame }) => ({ token, ok, gui, frame }));
+  if (!tbm.ok || !anym.ok || JSON.stringify(shape(tbm)) !== JSON.stringify(shape(anym)) || JSON.stringify(shape(anym)) !== JSON.stringify(shape(any))) bad.push(`machine time: the records' tokens, results, GUI states and frames differ: tb ${JSON.stringify(tbm.recs)} any ${JSON.stringify(anym.recs)} (lab time any ${JSON.stringify(any.recs)})`);
   if (tb.gate !== 1 || any.gate !== 2) bad.push(`gate modes tb ${tb.gate} (want 1), any ${any.gate} (want 2)`);
   if (tb.stub || !any.stub) bad.push(`H-IRQSTUB in the summary's stand-ins: tb ${tb.stub} (want false), any ${any.stub} (want true)`);
   if (!tb.gateStandIn || any.gateStandIn) bad.push(`H-IRQGATE in the summary's stand-ins: tb ${tb.gateStandIn} (want true), any ${any.gateStandIn} (want false)`);
   if (!(any.acc.task > 0)) bad.push(`any: no CPU 0 acceptance outside the idle point (${any.acc.idle} at it)`);
   if (tb.acc.task !== 0) bad.push(`tb: ${tb.acc.task} CPU 0 acceptance(s) outside the idle point (H-IRQGATE admits it alone)`);
-  return { checks: 9, bad, note: `CPU 0 acceptances: tb ${tb.acc.idle} at the idle point + ${tb.acc.task} elsewhere; any ${any.acc.idle} + ${any.acc.task} at ${any.acc.pcs.size} pcs; nc-stub ${nc.acc.stub} in the stand-ins' code, its session ${nc.ok ? 'ok' : 'failed'}` };
+  return { checks: 10, bad, note: `CPU 0 acceptances: tb ${tb.acc.idle} at the idle point + ${tb.acc.task} elsewhere; any ${any.acc.idle} + ${any.acc.task} at ${any.acc.pcs.size} pcs; nc-stub ${nc.acc.stub} in the stand-ins' code, its session ${nc.ok ? 'ok' : 'failed'}` };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

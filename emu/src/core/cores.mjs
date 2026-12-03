@@ -185,7 +185,9 @@ export class Cores {
     if (!resumed) this.kick0 = false;
     if (kick) this.kick0 = true;
     for (;;) {
-      if (!this.interleave) { const k = this.kick0; this.kick0 = false; return run(budget, resumed, k); }
+      // (H-LABWAIT, src/dev/sched.mjs: the lab's own wait code under machine time is no core 0 time either, so the
+      // other cores take no turn in it and the quantum does not count it)
+      if (!this.interleave || (this.time !== null && this.time.held)) { const k = this.kick0; this.kick0 = false; return run(budget, resumed, k); }
       // a quantum that ended on a visit, breakpoint or fault return (below) takes its turn here, before core 0's next
       // instruction: the turn's place must not depend on how often run() returns to visit (the one-instruction mode
       // visits after every instruction while a masked request is pending; the TB mode does not)

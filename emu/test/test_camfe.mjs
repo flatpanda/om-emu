@@ -153,9 +153,12 @@ export async function camFeSsgSession() {
     ok(JSON.stringify(first) === JSON.stringify([0x60000000, 0x81, 0x60000000, 0x01FC0081, 0x60000000, 0x39030081])
       && JSON.stringify(singles) === JSON.stringify([[0x60000000, 0x00010081], [0x60000000, 0x005A0081]]),
       `the entries: the first batch's ${first.map(h8)}, the single ones ${singles.map((e) => e.map(h8))}`);
-    const ms = (a, b) => Math.round((at.get(b) - at.get(a)) / 1e6);
-    ok(ms(0x10004000, 0x10008000) === 20 && Math.round((g.runs[12].t_ns - g.runs[11].t_ns) / 1e6) === 20,
-      `the last batch waits for 0x10004000's delay: ${ms(0x10004000, 0x10008000)} ms (want 20)`);
+    // the firmware's 20 ms delay, plus under machine time (the default since 2026-12-03) the instructions' time
+    // of the firmware's work during the delay (A-INSNTIME: 21.08 ms and 21.10 ms with K-DISPVSYNC, X, 2026-12-03; 20 on lab time)
+    const ns = (a, b) => at.get(b) - at.get(a), runNs = g.runs[12].t_ns - g.runs[11].t_ns;
+    const inDelay = (d) => d >= 20e6 && d < 22e6;
+    ok(inDelay(ns(0x10004000, 0x10008000)) && inDelay(runNs),
+      `the last batch waits for 0x10004000's delay: ${ns(0x10004000, 0x10008000)} ns, the batches ${runNs} ns apart (want 20 ms and less than 2 ms more)`);
     ok([[0x9B000000, 0x40], [0x9B000A00, 0], [0x9B000A04, 0x2100], [0x9B000A08, 0x10100020], [0x9B000A18, 0x12D50001], [0x9B000A20, 0x10101], [0x9B000A64, 10]].every(([a, v]) => fe.regs.get(a) === v),
       `the unit's words after the power-on's batches: ${[0x9B000000, 0x9B000A04, 0x9B000A08, 0x9B000A14, 0x9B000A18].map((a) => `${h8(a)} ${h8(fe.regs.get(a) ?? 0xFFFFFFFF)}`)}`);
     ok(stop !== null && SSG_STOP.test(stop) && !hits.sender && !hits.completion && take.cam.errlogs.length === e0,

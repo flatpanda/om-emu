@@ -228,21 +228,25 @@ export class Debugger {
       return { id: { [PROBE]: i }, lo, hi, kind: KINDS[w.kind ?? 'w'], stop: false };
     });
     const on = sink !== null && (pcs.length > 0 || ranges.length > 0);
-    const clock = this.m.devices.clock, set = new Set(pcs.map((x) => x >>> 0));
+    const set = new Set(pcs.map((x) => x >>> 0));
     this.probeSink = on ? sink : null;
-    this.m.setProbes(on ? [...set] : [], on && set.size ? (pc) => sink({ kind: 'pc', pc, regs: this.regs(), lab_ns: clock.t }) : null);
-    this.lab.probeHook = on && set.size ? (pc, hook) => { if (set.has(pc >>> 0)) sink({ kind: 'hook', pc: pc >>> 0, hook, regs: this.regs(), lab_ns: clock.t }); } : null;
+    this.m.setProbes(on ? [...set] : [], on && set.size ? (pc) => sink({ kind: 'pc', pc, regs: this.regs(), lab_ns: this._now() }) : null);
+    this.lab.probeHook = on && set.size ? (pc, hook) => { if (set.has(pc >>> 0)) sink({ kind: 'hook', pc: pc >>> 0, hook, regs: this.regs(), lab_ns: this._now() }); } : null;
     this.probed = on ? ranges : [];
     this._setWatch();
   }
+  // The lab clock at a hit or probe, inside the running instruction: under machine time the instructions before it
+  // are committed first (src/dev/sched.mjs MachineTime.sync, as a device access commits them), so a RAM access's hit
+  // has its own instruction's time and not the last commit's
+  _now() { this.m.devices.time?.sync(); return this.m.devices.clock.t; }
   // A lab's log hit: stamped with the lab clock and its number, kept as the machine keeps its own (src/machine.mjs).
   _logHit(rec) {
     const p = rec.id?.[PROBE];
     if (p !== undefined) {
-      if (this.probeSink !== null) this.probeSink({ kind: 'mem', range: p, addr: rec.addr, size: rec.size, dir: rec.dir, value: rec.value, pc: rec.pc, regs: this.regs(), lab_ns: this.m.devices.clock.t });
+      if (this.probeSink !== null) this.probeSink({ kind: 'mem', range: p, addr: rec.addr, size: rec.size, dir: rec.dir, value: rec.value, pc: rec.pc, regs: this.regs(), lab_ns: this._now() });
       return;
     }
-    rec.lab_ns = this.m.devices.clock.t; rec.n = ++this.hits;
+    rec.lab_ns = this._now(); rec.n = ++this.hits;
     this.log.push(rec);
     if (this.log.length >= WATCH_LOG_MAX) { this.log.splice(0, WATCH_LOG_MAX / 2); this.logDropped += WATCH_LOG_MAX / 2; }
   }

@@ -1348,10 +1348,11 @@ export class PlaySession extends N.NavSession {
     const irq = opts.irq ?? (env.machine?.acceptAny === false ? 'tb' : 'any');
     if (!['any', 'tb'].includes(irq)) throw new ValueError(`irq ${show(irq)}: any or tb`);
     env = { ...env, machine: { ...(env.machine ?? {}), acceptAny: irq === 'any' } };
-    // machine-owned time (--time lab|machine, src/dev/sched.mjs; emu/ARCHITECTURE.md F06): machine, the machine's time
-    // option, every core's instructions moving the lab clock at opts.insn_ns ns each (A-INSNTIME, A-CORETIME; 2 by
-    // default); lab, none. Absent: the env's machine option (OM_MACHINE, a caller's env), else lab
-    const time = opts.time ?? (env.machine?.time ? 'machine' : 'lab');
+    // machine-owned time (--time machine|lab, src/dev/sched.mjs; emu/ARCHITECTURE.md F06): machine, the default since
+    // 2026-12-03, the machine's time option, every core's instructions moving the lab clock at opts.insn_ns ns each
+    // (A-INSNTIME, A-CORETIME; 2 by default; a caller's env.machine.time adds its other fields); lab, none, the lab
+    // clock moving only by the lab's doorbells (kept selectable)
+    const time = opts.time ?? 'machine';
     if (!['lab', 'machine'].includes(time)) throw new ValueError(`time ${show(time)}: lab or machine`);
     const insnNs = opts.insn_ns ?? null;
     if (insnNs !== null && (time !== 'machine' || !Number.isInteger(insnNs) || insnNs < 1)) throw new ValueError(`insn_ns ${show(insnNs)}: a positive integer of ns, with time machine`);

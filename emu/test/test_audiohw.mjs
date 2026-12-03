@@ -335,7 +335,12 @@ export async function audioHwSession() {
   const ps = port.status();
   const slots = periods.map((t, i) => (i ? t - periods[i - 1] : PERIOD_NS));
   ok(isr.length === periods.length + 1, `IRQ 43's handler runs once for TX ready and once per period: ${isr.length} runs, ${periods.length} periods`);
-  ok(periods.length === FRAMES / 192 - 1 && slots.every((d) => d === PERIOD_NS), `IRQ 43 every 4 ms of lab time with a period callback each: ${periods.length} callbacks, gaps ${JSON.stringify([...new Set(slots)])}`);
+  // the slot ends every 4 ms; under machine time (the default since 2026-12-03) each callback runs as many ns after
+  // its slot end as the instructions before the handler's take (X, 2026-12-03, with K-DISPVSYNC: 0 to 130 ns after
+  // the first callback's place), so each callback is checked within 1 us of its slot's place, with no drift (exactly
+  // on it on lab time)
+  const late = periods.map((t, i) => t - periods[0] - i * PERIOD_NS);
+  ok(periods.length === FRAMES / 192 - 1 && late.every((d) => Math.abs(d) < 1000), `IRQ 43 every 4 ms of lab time with a period callback each: ${periods.length} callbacks, gaps ${JSON.stringify([...new Set(slots)])}, ns from the slots' places ${JSON.stringify([Math.min(...late), Math.max(...late)])}`);
   ok(cmd3 === periods.length, `one AUD_COPY_DATA cmd 3 per period: ${cmd3} for ${periods.length}`);
   ok(copies === FRAMES / 192 && JSON.stringify([...gains]) === '[0]', `every period copied through the memcpy converter (${copies}), the gain stage at 0 dB (${JSON.stringify([...gains])})`);
   ok(!ps.running && ps.slots === FRAMES / 192 && ps.underruns === 0 && ps.overruns === 0 && ps.stops === 1, `the firmware stops the port at the sound's end: ${JSON.stringify(ps)}`);

@@ -10,7 +10,7 @@ const CHOICES = {
   camapp: ['1', '2', '3'],
   play_native: ['auto', 'on', 'off'],
 };
-const DEFAULTS = { cpu2: 'auto', irq: 'any', time: 'lab', camapp: '1', play_native: 'auto' };
+const DEFAULTS = { cpu2: 'auto', irq: 'any', time: 'machine', camapp: '1', play_native: 'auto' };
 
 // q: the page's options (web/index.html ARGS, strings as the query gives them)
 export function playerArgs(q = {}) {

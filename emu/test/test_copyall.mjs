@@ -6,8 +6,9 @@
 //                   and E125's menu takes it on no page, X, and the walker takes the tabs there), the walker (with the
 //                   OSD planes' scaler) to Copy All, OK on the copy
 //                   screen's choice and the walker to the confirm's Yes (its cursor starts there, X): the media control's start with the copy all's command, the copy run by the file module
-//                   natively (on E139 and E125 by the application's own media control process, its end S-MDAEND's),
-//                   and card 2 read back by the independent reader (refs/volume.mjs, as bin/card.mjs ls
+//                   natively (on E139 and E125 by the application's own media control process, its end S-MDAEND's;
+//                   under control camapp 3, E143's default, by the function component, which runs, start to end, no
+//                   stand-in: docs/hle-gaps/4.3.md 4.3.35), and card 2 read back by the independent reader (refs/volume.mjs, as bin/card.mjs ls
 //                   reads a card): the same DCF file names with the same bytes as card 1's.
 //   node emu/test/test_copyall.mjs [--model E146]   (exit 1 on a failure; --model sets OM_EMU_MODEL before the lab
 //                                                    loads, as OM_EMU_MODEL=E146 does)
@@ -62,7 +63,10 @@ export async function copyAllSession() {
   // (the File page draws the row as 'Copy All ', with a trailing space, X)
   const texts = () => screenTexts(lab.draw_log, s.frame('boundary')).map((t) => t.text);
   s.idle_slice(lab.lab_time() + 1500e6);
-  ok(files(card2).size === 0 && s.storage.second.mounted, `${MODEL}: card 2 formatted, empty and mounted (${files(card2).size} files, mounted ${s.storage.second.mounted})`);
+  // (the slot's mount read from the drive status natively: under control camapp 3 the firmware's own media manager
+  // mounts the second slot, and the storage's record of it is read back only on a refresh, storage.mjs; 4.3.35)
+  const mounted2 = cam.slot_mounted(1);
+  ok(files(card2).size === 0 && mounted2, `${MODEL}: card 2 formatted, empty and mounted (${files(card2).size} files, mounted ${mounted2})`);
   for (const k of ['s1', 's2', 's1', 's2']) press(k);
   const src = files(card1);
   ok(src.size === 2, `${MODEL}: two pictures on card 1: ${[...src.keys()].join(' ')}`);
@@ -88,21 +92,27 @@ export async function copyAllSession() {
   notes.push(`the confirm: ${confirm.join('; ')} ${refused ?? ''}`);
   ok(refused === null && !confirm.some((l) => /^(up|down):/.test(l)),
     `${MODEL}: the confirm's cursor starts on Yes and the walker takes it (${refused ?? confirm.join('; ')})`);
+  // (under control camapp 3 the function component runs the copy all natively, S-MDACTRL takes none: its end is the
+  // application back on the menu's page, docs/hle-gaps/4.3.md 4.3.35)
+  const native = media.manager();
+  const copied = () => (native ? media.native_copies >= 1 && name() === 'SS_MENU/ID_ST_MENU' : media.copies >= 1);
   let stop = null;
   try {
-    for (let i = 0; i < 400 && media.copies < 1; i++) s.idle_slice(lab.lab_time() + 50e6);
+    for (let i = 0; i < 400 && !copied(); i++) s.idle_slice(lab.lab_time() + 50e6);
     s.idle_slice(lab.lab_time() + 1000e6);
   } catch (e) { stop = e.message; }
   notes.push(`log: ${JSON.stringify(taken.concat(media.log).slice(-12))}`);
   ok(name() === 'SS_MENU/ID_ST_MENU' && texts().some((t) => t.trim() === 'Copy All'), `${MODEL}: after the copy all the application back on the menu's page: ${name()} ${JSON.stringify(texts())}`);
   ok(stop === null, `${MODEL}: the copy all ran: ${stop?.slice(0, 400)}`);
-  // (S-MDAEND's start is the application's own: d1 the media, 1 on E139 and E125 too, X)
-  const stand = media.f.cab ? 'S-MDAEND' : 'S-MDACTRL';
-  ok(media.started?.cmd === COPY_ALL_CMD && media.started.media === 1 && media.mda === null && media.ctrl === null, `${MODEL}: Copy All, Yes: the media control's start ${JSON.stringify(media.started)} (command ${COPY_ALL_CMD}, media 1, slot 2's card, expected) and its end ${stand}'s`);
+  // (S-MDAEND's start is the application's own: d1 the media, 1 on E139 and E125 too, X; under control camapp 3 the
+  // function component's own, no stand-in)
+  const stand = media.f.cab ? 'S-MDAEND' : native ? null : 'S-MDACTRL';
+  ok(media.started?.cmd === COPY_ALL_CMD && media.started.media === 1 && media.mda === null && media.ctrl === null, `${MODEL}: Copy All, Yes: the media control's start ${JSON.stringify(media.started)} (command ${COPY_ALL_CMD}, media 1, slot 2's card, expected) and its end ${stand ?? 'the function component'}'s`);
   const dst = files(card2);
-  ok(media.copies === 1 && dst.size === src.size && [...src].every(([n, h]) => dst.get(n) === h),
-    `${MODEL}: card 2 holds card 1's DCF files with their bytes: ${[...dst.keys()].join(' ')} (card 1: ${[...src.keys()].join(' ')})`);
-  ok(pl.stand_ins_in_use().includes(stand), `${MODEL}: the player lists ${stand}`);
+  ok((native ? media.native_copies === 1 && media.copies === 0 : media.copies === 1) && dst.size === src.size && [...src].every(([n, h]) => dst.get(n) === h),
+    `${MODEL}: card 2 holds card 1's DCF files with their bytes, copied once: ${[...dst.keys()].join(' ')} (card 1: ${[...src.keys()].join(' ')}; copies ${media.copies}, the component's ${media.native_copies})`);
+  const listed = pl.stand_ins_in_use();
+  ok(stand ? listed.includes(stand) : !listed.includes('S-MDACTRL'), `${MODEL}: the player lists ${stand ?? 'no S-MDACTRL'}`);
   return { checks, bad, notes };
 }
 

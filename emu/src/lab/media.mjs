@@ -34,7 +34,8 @@
 //              erases nothing, S-CARD's records stay). Since 2026-11-22 too (docs/hle-gaps/4.8.md 4.8.21) the copy
 //              all (command 2, f.ctrl.copy_all, E143 and E146, 4.8.27): the picture file API's copy all between the two slots
 //              natively, with its own progress function and the component's end check of the record's media's
-//              count. Any other command (the copy all 2 where f.ctrl has no copy_all, and command 6 where f.ctrl
+//              count; under control camapp 3, where the function component runs and takes TRA 1511 natively, the
+//              copy all is the component's alone (X, docs/hle-gaps/4.3.md 4.3.35). Any other command (the copy all 2 where f.ctrl has no copy_all, and command 6 where f.ctrl
 //              has no rating_erase), and an error status, stops the session: the component's other starts
 //              and its error kinds (70 / 71 / 118) are not modelled. The ids are E143's: a later build renumbers them
 //              (src/fw/models.mjs card_fs.hls of E146, E147 and E148), and the log names each event by the id its
@@ -125,6 +126,7 @@ export class HlsMedia {
     this.erases = 0;                // S-MDACTRL: erase alls finished (the rating-exclusive one too)
     this.unlocks = 0;               // S-MDACTRL: unlock alls finished
     this.copies = 0;                // S-MDACTRL: copy alls finished
+    this.native_copies = 0;         // copy alls started and left to the function component natively (control camapp 3)
     this.switched = false;          // S-MEDIA: the slot's card switch changed, not yet handled
     this.switched2 = false;         // S-MEDIA: the second slot's (a body whose second slot the lab models)
     this.notified = [];             // the notifications delivered, [id or 711 state, the reception's answer]
@@ -275,7 +277,18 @@ export class HlsMedia {
     this.log.push(['control', `command ${cmd}, media ${media}, option ${option}`]);
     this.started = { cmd, media };
     const what = WHAT[Object.keys(WHAT).find((k) => c[k] !== undefined && c[k] === cmd)];
-    const api = what === WHAT.format ? c.api : what === WHAT.copy_all ? this._copy_all_api(cmd, media, option) : what ? this._file_api(cmd, media, what) : null;
+    // under control camapp 3 the function component runs and the exec hands it the start natively (camapp.mjs
+    // tra_through): its copy all runs end to end on its own (executeCopyAllStart, the file module's copy, its end
+    // check, 1513, 697 and 1514, X), so the stand-in starts no second copy, which put card 1's pictures on card 2
+    // twice, the second time in a new folder (docs/hle-gaps/4.3.md 4.3.35). The erase alls and the unlock all the
+    // component runs there too (X), and the stand-in's second run finds nothing left to do; it is kept for S-CARD's
+    // records and the card input's refusal, which follow it (the format's native run not read)
+    if (what === WHAT.copy_all && this.manager()) {
+      this.native_copies += 1;
+      this.log.push(['control', `the ${what}: the function component's own (control camapp 3), no stand-in`]);
+      return;
+    }
+    const api =what === WHAT.format ? c.api : what === WHAT.copy_all ? this._copy_all_api(cmd, media, option) : what ? this._file_api(cmd, media, what) : null;
     if (api === null) throw new MediaError(`S-MDACTRL: the media control's command ${cmd} (media ${media}): only ${Object.keys(WHAT).filter((k) => c[k] !== undefined).map((k) => `the ${WHAT[k]} (${c[k]})`).join(', ')} are stood in`);
     if (this.ctrl !== null) throw new MediaError(`S-MDACTRL: a second media control start while command ${this.ctrl.cmd} runs`);
     this.ctrl = { cmd, what, api, media, option, count0: null, cbc: null, token: null, queue: null, t0: null, progress: 0, sent: 0, reply: null };

@@ -136,7 +136,10 @@ const EVF_PLAY = new Set(['E118', 'E120', 'E122', 'E148', 'E144', 'E139', 'E134'
 // blank store's movie mode, UHD 4K at 60p, has no rate in E144's table, so the first rate query fails and leaves its
 // size 0, which this build does not test (E143's, E139's, E137's and E125's do); the second query answers from
 // constants for an exFAT volume, so the exFAT branch runs and divides by that size. The manual leaves a divide by 0's
-// result undefined (docs/mn10300-isa-spec.md 4.6, 8 item 1), so emu stops there (Fault 6, emu/FIDELITY-NOTES.md 3.2)
+// result undefined (docs/mn10300-isa-spec.md 4.6, 8 item 1), so emu stops there (Fault 6, emu/FIDELITY-NOTES.md 3.2).
+// These runs pin --cpu-faults strict (the child's 6th argument): the lenient default completes that divide with
+// A-CPU-DIV0's value, which is not evidence (X, 2026-12-02: E144 with a 64 GiB exFAT card runs the open, S1, S2, the
+// menu and playback, A-CPU-DIV0 45 times at 0x5032574f; FIDELITY 3.6)
 const SDXC_XFAIL = { E144: [/stopped at 0x[0-9a-f]+ \(disasm 0x5032574f\) fault=6/, 'its movie parameters divide by the 4K 60p rate query\'s size 0 at 0x5032574f with an exFAT card (Fault 6; the result is undefined)'] };
 // the bodies whose start waits for the user at a prompt S1 does not take to the shooting screen: model -> {state, the
 // prompt's GUI state; key, the key that answers it, or keys, the keys in their order; after, the GUI state's name
@@ -176,7 +179,7 @@ if (OVERLAY) {
   }
 }
 const env = { rom: fw?.rom ?? loadImage(), resBlock: fw?.resBlock ?? loadBlock(), nand: loadNand(), createHash, ...(SECTORS === null ? {} : { card: memoryCard({ sectors: SECTORS }) }), deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),
-  ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: loadImage() } : {}) };
+  ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: loadImage() } : {}), ...(process.argv[6] ? { cpuFaults: process.argv[6] } : {}) };
 const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: DEVICE }, { ...env, wallClock: () => performance.now() / 1000 });
 pl.open_session();
 const s = pl.session, lab = s.lab, out = [];
@@ -289,8 +292,8 @@ for (const m of models) {
   const full = [PATH[0], ...answer, ...PATH.slice(1)];
   const scp = device === 'tft' && SCP[m] ? SCP[m].map((state, i) => [SCP_KEYS[i], state, 1]) : [];
   const path_ = [...(device === 'evf' && !EVF_PLAY.has(m) ? full.slice(0, full.indexOf(PATH[2]) + 1) : full), ...scp, ...MENU_PATH], menuAt = path_.length - MENU_PATH.length;
-  const r = spawnSync(process.execPath, ['--max-old-space-size=6144', '--input-type=module', '-e', CHILD, path.join(REPO, 'emu'), device, JSON.stringify(path_.slice(1).map((p) => p[0])), PROBE_REDRAW[m] ?? '', JSON.stringify(OVERLAY)], { encoding: 'utf8', env: { ...process.env, OM_EMU_MODEL: m }, maxBuffer: 1 << 26 });
   const xs = SDXC ? SDXC_XFAIL[m] : null;
+  const r = spawnSync(process.execPath, ['--max-old-space-size=6144', '--input-type=module', '-e', CHILD, path.join(REPO, 'emu'), device, JSON.stringify(path_.slice(1).map((p) => p[0])), PROBE_REDRAW[m] ?? '', JSON.stringify(OVERLAY), xs ? 'strict' : ''], { encoding: 'utf8', env: { ...process.env, OM_EMU_MODEL: m }, maxBuffer: 1 << 26 });
   if (xs) {
     const stopped = r.status !== 0 && xs[0].test(r.stdout + r.stderr);
     console.log(`${m} (${MODELS[m].name}) ${device}: ${stopped ? 'xfail' : 'FAILED, expected to stop (update SDXC_XFAIL):'} with a ${SECTORS / 2097152} GiB SDXC card: ${xs[1]}${stopped ? '' : ` | ${(r.stderr || r.stdout).split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 400)}`}`);

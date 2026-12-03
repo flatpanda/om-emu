@@ -67,7 +67,7 @@ export class Simulator {
     if (this.strict?.cacheOpts && cores) throw new Error('strict cache: the data-cache model is CPU 0\'s; a second core (--cpu2 native) is not modelled with it');
     const strict = this.strict?.arm({ rom: env.rom, base: IMAGE_BASE, end: IMAGE_END, preload: BOARD.preload ?? [], loads: this.loads, patchRanges: env.patchRanges ?? null, stock: env.stockRom ?? null, dram: BOARD.dram_size }) ?? null;
     this.m = createMachine({ rom: env.rom, insnLimit: insnLimit === null ? 1000000 : insnLimit, ...(env.clock ? { clock: env.clock } : {}), mutant, oneInsn, keepStderr, coverage, hdmi, audio, cores, unloaded, acceptAny,
-      fetchAudit: this.secReady?.guard ?? null, strict, time, cpuFaults: env.cpuFaults ?? 'strict' });   // --cpu-faults (src/core/cpufaults.mjs)
+      fetchAudit: this.secReady?.guard ?? null, strict, time, cpuFaults: env.cpuFaults ?? 'lenient' });   // --cpu-faults (src/core/cpufaults.mjs)
     this.breakpoints = new Set();
     this._bpRef = null;
     this._bpDebug = null;

@@ -20,8 +20,8 @@
 //   'off' (the default: a blank camera at each start) | FILE (kept there between sessions and runs, S-NVRAM),
 //   loaded 'auto'|'on'|'off' (S-STALERAM), secReady true (--sec-ready, src/lab/secready.mjs: the static section-order
 //   pass at the start, said and in the audit, and the run-time watch; needs patch or main), strict 'on'|'cache'|'off'
-//   (src/lab/strict.mjs; absent: OM_STRICT), cpuFaults 'strict'|'lenient' (src/core/cpufaults.mjs; the summary's
-//   cpu_faults with lenient), creativeDial K, held [KEY...] (keys held down at power-on, released once
+//   (src/lab/strict.mjs; absent: OM_STRICT), cpuFaults 'lenient'|'strict' (src/core/cpufaults.mjs; lenient,
+//   the default, gives the summary's cpu_faults), creativeDial K, held [KEY...] (keys held down at power-on, released once
 //   the start is done: H-STARTKEY reads MENU's), a15 'auto'|'off'|'on' and device 'tft'|'evf' (play's --a15
 //   and --device), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
 //   has it: E143, E146, E147), cpu2 'auto'|'stand-in'|'native', camapp '1'|'2'|'3', playNative 'auto'|'on'|'off'

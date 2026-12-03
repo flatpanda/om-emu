@@ -53,7 +53,11 @@ class Group {
   }
 }
 // the Simulator / HLE with ORIGINAL; `with` closes it. machine: the machine options of the group's labs (labEnv)
-function withSim(machine, limit, fn) { const sim = new Simulator(labEnv({ machine }), limit); try { return fn(sim); } finally { sim.close(); } }
+// Every lab of the check runs --cpu-faults strict: I1 wants fault 6 for an RTI that pops reserved PSW bits, and the
+// mutant 24 (RTI opens a PSW write window) is caught by the fault it causes (X: under the lenient default I1 fails
+// and mutant 24 is missed; the default completes those with A-CPU-PSWRSV and A-CPU-PSWDELAY, FIDELITY 3.2)
+const irqEnv = (extra) => labEnv({ cpuFaults: 'strict', ...extra });
+function withSim(machine, limit, fn) { const sim = new Simulator(irqEnv({ machine }), limit); try { return fn(sim); } finally { sim.close(); } }
 function withHle(hle, fn) { try { return fn(hle); } finally { hle.close(); } }
 const regsDict = (r, keys) => Object.fromEntries(keys.map((k) => [k, r[k]]));
 
@@ -158,7 +162,7 @@ function i2(machine = {}, seed = 2) {
 
 // ---------------------------------------------------------------- K-native helpers
 function session(machine) {
-  const hle = new HLE(labEnv({ machine }));
+  const hle = new HLE(irqEnv({ machine }));
   hle.install_base_stubs();
   const prints = [];
   const pr = (name) => (hh, r) => {
@@ -349,7 +353,7 @@ function i4Menu(machine, gate = null) {
   let lab = null;
   const pattern = new Uint8Array(0x2000).fill(0xa5);
   try {
-    const mlab = new MenuLab(labEnv({ machine, resBlock: loadBlock() }), { key_mode: 'skip' });
+    const mlab = new MenuLab(irqEnv({ machine, resBlock: loadBlock() }), { key_mode: 'skip' });
     lab = mlab;
     const base = mlab.nk.kcb(112), size = mlab.nk.kcb(116);
     g.eq('kernel interrupt stack (kcb[112] base, kcb[116] size)', [base, size], [0x62E7FA00, 0x2000]);
@@ -454,7 +458,7 @@ function i5(machine = {}) {
     }
     g.eq('T2 HI across the firmware save/restore with HI and the unit clobbered in between', good, pairs.length);
   });
-  withHle(new HLE(labEnv({ machine })), (hle) => {
+  withHle(new HLE(irqEnv({ machine })), (hle) => {
     try {
       const r = hle.call(0x50012691, null, null, [0, 0], 10);
       g.eq('T3 self-test 0x50012691 natively (break(-112) on a mismatch)', [r.fault, r.insns > 50], [0, true]);
@@ -472,7 +476,7 @@ function i6(machine = {}) {
   const img = loadImage();
   const [op, clamp] = REF.attachClamp(img);
   g.eq('attach clamp constant (0x5002e947 mov imm8,d0)', [op, clamp], [0x80, 6]);
-  withHle(new HLE(labEnv({ machine })), (hle) => {
+  withHle(new HLE(irqEnv({ machine })), (hle) => {
     const sim = hle.sim;
     install_core_index(sim, 0);
     const intc = new IRQ.IntcDebug(sim);
@@ -555,7 +559,7 @@ const I7_START = 7_345_678;
 function i7(machine = {}) {
   const g = new Group('I7 timer');
   const img = loadImage();
-  withHle(new HLE(labEnv({ machine })), (hle) => {
+  withHle(new HLE(irqEnv({ machine })), (hle) => {
     const sim = hle.sim;
     install_core_index(sim, 0);
     const timer = new IRQ.TimerDebug(sim), intc = new IRQ.IntcDebug(sim);
@@ -685,7 +689,7 @@ function i8(machine = {}) {
 // ---------------------------------------------------------------- I9
 function i9(machine = {}) {
   const g = new Group('I9 us clock (A-USLAB)');
-  withHle(new HLE(labEnv({ machine })), (hle) => {
+  withHle(new HLE(irqEnv({ machine })), (hle) => {
     const sim = hle.sim;
     install_core_index(sim, 0);
     const reload = 0x7FFFFFFF, td = new IRQ.TimerDebug(sim), us = () => Math.floor(td.time() / 1000);
@@ -790,7 +794,7 @@ function i10(machine = {}) {
     intc.ipi_request(3, 0, 0xFFFFFFFF);
     g.eq('no controller error', intc.errors()[0], 0);
   });
-  withHle(new HLE(labEnv({ machine })), (hle2) => {
+  withHle(new HLE(irqEnv({ machine })), (hle2) => {
     const sim = hle2.sim;
     install_core_index(sim, 0);
     const intc = new IRQ.IntcDebug(sim);

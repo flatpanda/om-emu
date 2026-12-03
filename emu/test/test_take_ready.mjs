@@ -274,9 +274,9 @@ export async function takeReadySession() {
   const { TAKERDY_E143 } = await import('../src/lab/camapp.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
-  // one session: opened, the observers set, run(t) inside a try, closed
-  const session = (tag, run) => {
-    const pl = new Player(args, env);
+  // one session: opened, the observers set, run(t) inside a try, closed; extra: env fields of its own
+  const session = (tag, run, extra = {}) => {
+    const pl = new Player(args, { ...env, ...extra });
     pl.camapp_components = true; pl.camapp_native_tra = true;
     try {
       pl.open_session();
@@ -393,7 +393,8 @@ export async function takeReadySession() {
       && posts.length === 1 && ca.takerdy_events === 0 && rec.events.length === 0 && refused.length >= 1 && refused.every((p) => p === 102),
       `control: with S-TAKERDY off S1 ${JSON.stringify(down)} gets ${JSON.stringify(replies)} and no 794, S2 ${JSON.stringify(s2)}, the sequence in phase ${phase()}, MENU refused in phases ${refused}`);
   });
-  // control 2: the take-picture request answered as S-MODACK answers: 791, then the rec view's divide
+  // control 2: the take-picture request answered as S-MODACK answers: 791, then the rec view's divide (fault 6 under
+  // --cpu-faults strict, pinned here; the lenient default completes it with A-CPU-DIV0, FIDELITY 3.6)
   const take = TAKERDY_E143.take;
   TAKERDY_E143.take = null;                                    // (until the session closes)
   session('control (take picture answered)', (t) => {
@@ -406,7 +407,7 @@ export async function takeReadySession() {
     try { key('s2', 'down'); idle(700); } catch (e) { stop = e.message; }
     ok(stop !== null && RECVIEW_DIVIDE.test(stop) && seen.includes('event 791 in phase 106') && replies.at(-1) === 'reply to command 11' && phase() === 106,
       `control: with the take-picture request answered at once (${replies.at(-1)}) the sequence takes ${JSON.stringify(seen.filter((x) => /791/.test(x)))} and the session stops in the rec view's divide: ${stop?.slice(0, 160)}`);
-  });
+  }, { cpuFaults: 'strict' });
   TAKERDY_E143.take = take;
   return { checks, bad };
 }

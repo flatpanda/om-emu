@@ -323,7 +323,7 @@ else Dn = (int32)trunc(x);
 **Lenient mode (2026-12-01):** with `--cpu-faults lenient` the float faults above give IEEE 754 results instead
 (A-UDF-IEEE: binary32 RNE, gradual underflow, NaN 0x7fc00000), udf06 orders infinities and subnormals by value and
 gives Z = N = V = 0, C = 1 for an unordered compare (A-UDF-FCMP, from the `>`/`>=` stubs' `bcs`), and udf14 128 gives
-0x7fffffff for NaN, an infinity and x < -2^31 (A-UDF-F2I, from `(unsigned)f`'s software path); strict, the default,
+0x7fffffff for NaN, an infinity and x < -2^31 (A-UDF-F2I, from `(unsigned)f`'s software path); lenient is the default since 2026-12-02; strict, the default before,
 faults as above (`emu/src/core/cpufaults.mjs`, `emu/FIDELITY-NOTES.md` 3.2).
 
 **Exact encodings only:** `F9 E0..E3 40` and `FB E0..E3 80 00`. Any other udf14 shape

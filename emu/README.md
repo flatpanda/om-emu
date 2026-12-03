@@ -673,7 +673,9 @@ module, and `test/test_fwmap.mjs` fails until both are empty. Only E143 is suppo
 block and the patches in `artifacts/nd128/manifest.json` as a patch overlay, below; `--patch FILE` runs the stock main
 block with a patch file's patches instead). It also has
 `--watch ADDR:LEN[:r|w|rw]`, `--exec-trace PATH` with `--trace-mode native|one-insn`, `--mmio-trace PATH`,
-`--irq-trace PATH`, `--disasm ADDR:LEN` (through `tools/mn10300-objdump` or `$OM_OBJDUMP`) and `--max-ms N`.
+`--irq-trace PATH`, `--disasm ADDR:LEN` (through `tools/mn10300-objdump` or `$OM_OBJDUMP`), `--max-ms N` and
+`--cpu-faults strict|lenient` (strict, this tool's default unlike the lab's: a run stops where the firmware relies on
+an unspecified result; CPU strictness faults below).
 `node emu/bin/debug.mjs --serve` reads one JSON request per line and answers one per line, for scripts, for
 example:
 
@@ -1224,21 +1226,26 @@ leaves the memory's fast paths.
 ### CPU strictness faults
 
 ```sh
-node emu/bin/play.mjs --cpu-faults lenient                                  # complete them; status cpu_faults
-node emu/bin/session.mjs --model E143 --cpu-faults lenient 'wait:1500 s1'   # the summary's cpu_faults and a cpu-faults: line
+node emu/bin/session.mjs --model E143 'wait:1500 s1'                       # lenient, the default: the summary's cpu_faults and a cpu-faults: line
+node emu/bin/play.mjs --cpu-faults strict                                   # stop at each, as before 2026-12-02
+node emu/bin/debug.mjs --entry ADDR --cpu-faults lenient                    # debug.mjs stays strict unless told
 ```
 
-The CPU stops (fault 6, or 1 in the UDF float unit) where the firmware reads an undefined flag, touches PSW inside its
-write window, sets a reserved PSW bit, divides by 0 or overflows a divide, or gives the float unit a NaN, an infinity
-or a subnormal. `--cpu-faults strict`, the default, keeps those stops. `--cpu-faults lenient` (`bin/play.mjs`,
-`bin/session.mjs`; `createMachine`'s `cpuFaults`) completes each with a named assumption's value (A-CPU-UNDEF,
+Where the firmware reads an undefined flag, touches PSW inside its write window, sets a reserved PSW bit, divides by 0
+or overflows a divide, or gives the float unit a NaN, an infinity or a subnormal, the ISA leaves the result open.
+`--cpu-faults lenient`, the default since 2026-12-02 (`bin/play.mjs`, `bin/session.mjs`, the web player;
+`createMachine`'s `cpuFaults`, the Simulator's `env.cpuFaults`), completes each with a named assumption's value (A-CPU-UNDEF,
 A-CPU-PSWDELAY, A-CPU-PSWRSV, A-CPU-DIV0, A-CPU-DIVOVF, A-UDF-IEEE, A-UDF-FCMP, A-UDF-F2I; `emu/FIDELITY-NOTES.md`
 3.2 lists the values and their evidence) and counts the hits, with the first and last pc, in the status's and
 session.json's `cpu_faults`. It is not among session.json's args: give it again with `--replay`. Lenient also lifts
 two stops of the lab's memory map (`emu/FIDELITY-NOTES.md` 3.6): a store into CPU 0's page `0x50000000..0x5000ffff`
 writes it as local RAM (A-FLASHRAM; the interrupt entry's pushes there too, which strict drops), and a code fetch
 through the bus window onto a live-view range reads it (A-LVFETCH). In `bin/session.mjs` a step's record carries
-`cpu_faults`, `{id: count}`, when the step hit an assumption.
+`cpu_faults`, `{id: count}`, when the step hit an assumption. A run with a hit rests on that assumption's value, not
+on evidence. `--cpu-faults strict` keeps the stops (fault 6, or 1 in the UDF float unit; fault 2 and `Unported` for
+the two memory-map cases): `bin/debug.mjs` and `bin/ustart.mjs`'s start probe default to it, and the checks and tests
+that test the faults pin it (check_isa's vectors, check_irq, check_perf's stepped runs and P10a, test_vectors,
+test_core's lockstep and bsch flags, and a few probes and controls whose record is a firmware stop).
 
 ## The card's files
 
@@ -1733,7 +1740,7 @@ firmware the run warns and skips that rule. `--explain N` prints what each firmw
 | `node emu/test/test_nocard.mjs [--units] [--session]` | also in both suites above (E147 in a process of its own): the session's `card:out` / `card:in` tokens; a start with the first slot empty (no insertion request, the media status word NOT_PRESENT, "No Card" on the shooting screen), the card put in (OK) and taken out (NOT_PRESENT, the screen the card-less start's), a power cycle with the slot still empty, and `--no-card` through `host/session.mjs` with no poke, its logs' `card_out` record and `--replay` of a session that started card-less (control: the record dropped, the card in); `OM_EMU_MODEL` picks the body | the firmware for `--session` |
 | `node emu/test/test_smswitch.mjs` (`OM_EMU_MODEL=E147` for the OM-3) | also in `bin/test.mjs` (E147 in a process of its own): E147's still / movie switch as a player input (`still_movie`): its three positions and labels, the movie mode (setting 44) each gives after a move, a step and a key press, a position past the last refused, a power cycle on the kept state carrying it and a restart not, the carried record taken by `--replay`'s reader, `switch:still_movie=1` through `bin/session.mjs`; on E143 the input refused with its reason | the E147 firmware (E143's for the refusal) |
 | `node emu/test/test_shortcut.mjs` (`OM_EMU_MODEL=E142` for the E-P7) | also in `bin/test.mjs` (E142 in a process of its own): the E-P7's Shortcut button (`shortcut`, UI_IN key `0x1224`) wired at UI_IN's own entry, and a press after the start and a half press taking the GUI to the Colour Profile page (SS_MENU_LV/ID_ST_PROFILE_SELECT_MENU; control: not there before the press); on E143 the control not wired and a press refused with its reason | the E142 firmware (and E143's) |
-| `node emu/test/test_cpufaults.mjs [--session]` | the CPU's strictness faults as named assumptions (`src/core/cpufaults.mjs`; `emu/FIDELITY-NOTES.md` 3.2, 3.6). Without `--session` (firmware-free, also in both suites above): every assumption's case on `step()` and the interpreter in both modes (the fault in strict, the value and exactly that hit in lenient), a store into CPU 0's page `0x5000` and beyond it, a fetch through the bus window onto a live-view range, the interrupt entry's pushes with SP in the flash view, the lenient lockstep of the two tiers, the registry documented. With `--session` (also in `bin/test.mjs`): E143 from boot through S1, S2, the menu and playback under strict and lenient, every record equal and no hit; control: a call to muldiv with a divisor of 0 fails under strict and reports A-CPU-DIV0 in its step's record and the summary under lenient. About 40 s | the E143 firmware for `--session` |
+| `node emu/test/test_cpufaults.mjs [--session]` | the CPU's strictness faults as named assumptions (`src/core/cpufaults.mjs`; `emu/FIDELITY-NOTES.md` 3.2, 3.6). Without `--session` (firmware-free, also in both suites above): every assumption's case on `step()` and the interpreter in both modes (the fault in strict, the value and exactly that hit in lenient), a store into CPU 0's page `0x5000` and beyond it, a fetch through the bus window onto a live-view range, the interrupt entry's pushes with SP in the flash view, the lenient lockstep of the two tiers, the registry documented and its default lenient. With `--session` (also in `bin/test.mjs`): E143 from boot through S1, S2, the menu and playback under strict and lenient, every record equal and no hit; control: a call to muldiv with a divisor of 0 fails under strict and reports A-CPU-DIV0 in its step's record and the summary under lenient. About 40 s | the E143 firmware for `--session` |
 | `node emu/test/test_mtime.mjs [--session]` | machine-owned time (`src/dev/sched.mjs`; `docs/om1-intc-timer-spec.md` section 6). Without `--session` (firmware-free, also in both suites above): the device event scheduler's order, replacement, cancel, same-instant and past-event rules; both timer units on it against their own pull sources (the same states, debug window included); on a blank image the clock unmoved without the option and moved by every instruction with it (pauses as one continue, register 15 rewritten between runs moving no time, a CPU store starting a channel at its own instruction's time, the expiry at the first instruction at or past it, snapshot and restore), H-RUNTOPAST and its control; with a second core every core's instructions counted ('all' against 'core0'), a timer expiry taken inside core 2's sliced turn (control: the turn not sliced), an IPI waking a halted core 2 at once (control: no wake events), snapshot and restore of the wake device. `--session` (also in `bin/test.mjs`): E143's open, S1 / S2, the menu and playback with `--time machine` (under the default `--irq any`) and with `--time machine --irq tb`, every step's GUI state and frame equal to the control's (without the option, no `time`), the summary's `time` (CPU 2's and CPU 3's instructions, wakes), its labels and H-IRQSTUB / H-IRQGATE | the E143 firmware for `--session` |
 | `node emu/test/test_disptask.mjs [--units]` | K-DISPTASK, the DISPLAY task as a kernel task (`OM_EMU_DISPLAY=task`, off by default; `src/lab/disptask.mjs`, `docs/hle-gaps/4.1.md` 4.1.9). `--units` (firmware-free, also in both suites above): the option's default, values and refusal. Without it (also in `bin/test.mjs`), each scenario with the lab's runs and with the task, the frames compared: the start, S1, S2, PLAY, PLAY back, MENU, a row down, MENU back (the task took every DISPLAY message, the OPEN through H-DISPSEND, none on a harness stack, it waits in its receive at the end; control: with the lab's runs it stays dormant); 4.1.9's race under control camapp 3 (cmd 15 and task 168's cmd 4 through its queue, each word 1 its sender's id); `--cpu3 native` with the live scene and S1 (core 3's cmd 6 taken from the queue, no S-DISPQ3); `--hdmi on` refused with it | the E143 firmware |
 | `node emu/test/test_mem.mjs` | also in both suites above: the memory map's rules at `addRegion` (`src/core/mem.mjs`): a RAM-like region whose physical offset is not its base's modulo 4 (its word view would not show its bytes' words), one outside the machine's physical space (stores were dropped, loads read nothing) and one that overlaps a mapped region (the fast path and the slow path took different regions) are each a `RangeError` and map nothing; the regions the rules allow (an offset inside a page, two views of one physical range, device registers side by side, a remapped page) and the machine's own map with the `cores` option and, where the body's board has them, the `hdmi` and `audio` options as controls (`OM_EMU_MODEL` picks the body: the map builds under the rules on all 19) | nothing |

@@ -402,8 +402,8 @@ export class Player {
     this.scene_published = null;     // the session's S-SCENE state at its last published frame (scene_moved)
     this.scene_published_step = 0;   // the moving layers' 1/15 s step at that frame
     this.audio = new AudioRing();    // the sessions' sound as published (publish_audio), for GET /api/audio
-    // --cpu-faults (env.cpuFaults, src/core/cpufaults.mjs): lenient, the realm's assumption hits (the host resets them
-    // at its start) in the status and session.json (cpu_faults); strict, the default, neither has the key
+    // --cpu-faults (env.cpuFaults, src/core/cpufaults.mjs): lenient, the default, the realm's assumption hits (the host
+    // resets them at its start) in the status and session.json (cpu_faults); strict, neither has the key
     this.cpu_faults_lenient = cpuFaultMode(env.cpuFaults) === 'lenient';
     if (env.flags) {                 // the node host: stop and signalled live in shared memory (host/labworker.mjs)
       const f = env.flags;

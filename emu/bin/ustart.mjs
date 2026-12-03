@@ -126,7 +126,9 @@ export class StartProbe {
   // env: the lab's (rom, resBlock, createHash, ...)
   constructor(env) {
     if (!ON_LAB_MODEL) throw new StartProbeError(`the start probe reads E143's addresses only, not ${MODEL}'s`);
-    this.env = env;
+    // a reverse-engineering run: --cpu-faults strict unless env says otherwise, so a task stops where the firmware
+    // relies on an unspecified result (USRSTART3's divide by 0 at 0x50578db0) rather than run on with an assumption
+    this.env = { cpuFaults: 'strict', ...env };
     this.S = START_E143;
   }
   // the start tasks (all, or those named), each in a lab of its own: [record]. before: functions (their addresses)

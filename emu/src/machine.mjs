@@ -95,8 +95,8 @@ export function onMachine(fn) {
 // guard is, after S-STALERAM's: it records and returns, src/lab/secready.mjs's watch, --sec-ready; null, the default:
 // none, and nothing changes), strict (the strict mode, src/lab/strict.mjs: {stores, reads, report}, src/core/mem.mjs
 // setStrict's; null, the default: off, nothing changes), cpuFaults (the CPU's strictness faults, src/core/cpufaults.mjs:
-// 'strict', the default, every such case is the fault it always was; 'lenient', each completes with its named
-// assumption's value and is counted).
+// 'lenient', the default since 2026-12-02, each completes with its named assumption's value and is counted; 'strict',
+// every such case is the fault it always was, kept selectable and pinned where a check tests the faults).
 // acceptAny (interrupt acceptance at any instruction boundary,
 // src/core/interp.mjs configureInterp and the ISA spec 11.6: the looks of the TB-layout model and its refusals give way
 // to a look at the next boundary; the labs' kernels open the gate anywhere, src/lab/kernel.mjs; true, the default
@@ -107,7 +107,7 @@ export function onMachine(fn) {
 // request rising for an asleep core is its event too (devices.corewake, A-COREWAKE); null, the default: the lab clock
 // moves only by the lab's doorbells, nothing changes).
 export const WATCH_LOG_MAX = 200000;
-export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'strict', acceptAny = true, time = null } = {}) {
+export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', acceptAny = true, time = null } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();

@@ -13,7 +13,8 @@ import { WINDOWS, REGS as NAMES, windowBytes } from '../checks/lib/isa.mjs';
 const REPO = new URL('../../', import.meta.url).pathname;
 export function vectors(engine) {
   const doc = JSON.parse(fs.readFileSync(REPO + 'emu/test/fixtures/isa_vectors.json', 'utf8'));
-  const m = createMachine({ rom: new Uint8Array(0) });
+  // the vectors record the strictness faults: --cpu-faults strict, whose stops they test (check_isa.mjs pins it too)
+  const m = createMachine({ rom: new Uint8Array(0), cpuFaults: 'strict' });
   let pass = 0, fail = 0;
   const fails = {};
   doc.cases.forEach((c, i) => {

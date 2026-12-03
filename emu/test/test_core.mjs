@@ -106,10 +106,11 @@ export function lengths({ samples = 4, seed = 2 } = {}) {
 // not d1; mov d1,d0; extbu d0 (its rets left out). Its callers (0x5048ba86, 0x5048e190) set bit r of the word when
 // r < 32 and treat r >= 32 as a full word, so r must be the number of a 0 bit of the word, or >= 32 when there is none;
 // the reference here is the highest 0 bit, 255 for a full word. Then the flags: C is defined after udf07 (bcc reads
-// it), V, N and Z are not (bvc faults 6). Both engines: step() and the interpreter one instruction at a time.
+// it), V, N and Z are not (bvc faults 6, so --cpu-faults strict here). Both engines: step() and the interpreter one
+// instruction at a time.
 const HELPER = [0xf2, 0x30, 0x04, 0xf6, 0x71, 0xc6, 0x04, 0xf2, 0x31, 0x84, 0x14, 0xcb];
 export function bschUnits({ cases = 2000, seed = 3 } = {}) {
-  const m = createMachine({ rom: new Uint8Array(0) });
+  const m = createMachine({ rom: new Uint8Array(0), cpuFaults: 'strict' });
   const g = rng(seed), bad = [];
   let checks = 0;
   const go = (engine, code, regs, psw, until) => {

@@ -1,9 +1,11 @@
 // The CPU's strictness faults as named assumptions (emu/ARCHITECTURE.md C01, emu/FIDELITY-NOTES.md 3.2): every place
 // where step() (cpu.mjs) or an inline form (interp.mjs) stopped on something the ISA defines loosely or leaves
 // unspecified. Two modes, set per machine (createMachine's cpuFaults option):
-//   - strict (the default): each such case is the fault it always was (code 6 for the base ISA, code 1 for the UDF
-//     float unit), so a reverse-engineering run stops where the firmware relies on an unspecified result;
-//   - lenient: the instruction completes with the assumption's value, and the hit is counted (first and last pc).
+//   - lenient (the default since 2026-12-02, FIDELITY 3.6): the instruction completes with the assumption's value, and
+//     the hit is counted (first and last pc);
+//   - strict: each such case is the fault it always was (code 6 for the base ISA, code 1 for the UDF float unit), so a
+//     reverse-engineering run stops where the firmware relies on an unspecified result (bin/debug.mjs and the checks
+//     that test the faults, check_isa's vectors among them, pin it).
 // Evidence tags as in docs/README: D read from code or data, X executed, I inference, M the MN103 manual.
 // The hot paths do not pay for this: every call sits on the branch that used to throw.
 //
@@ -64,13 +66,13 @@ export const A_UNDEF = 0, A_PSWDELAY = 1, A_PSWRSV = 2, A_DIV0 = 3, A_DIVOVF = 4
 export const A_FLASHRAM = 8, A_LVFETCH = 9;
 CPU_ASSUMPTIONS.forEach((a, k) => { a.k = k; });
 
-let LENIENT = false;
+let LENIENT = true;
 const N = CPU_ASSUMPTIONS.length;
 const HITS = new Float64Array(N), FIRST = new Int32Array(N), LAST = new Int32Array(N);
 
-// The mode from an option value: 'strict', 'lenient', or undefined / null (strict).
+// The mode from an option value: 'strict', 'lenient', or undefined / null (lenient, the default).
 export function cpuFaultMode(opt) {
-  if (opt === undefined || opt === null) return 'strict';
+  if (opt === undefined || opt === null) return 'lenient';
   if (!CPU_FAULT_MODES.includes(opt)) throw new Error(`cpu-faults ${opt}: one of ${CPU_FAULT_MODES.join(', ')}`);
   return opt;
 }

@@ -96,7 +96,7 @@ export function classifyError(msg, token = '') {
   return 'error';
 }
 
-const KNOWN_SUMMARY = new Set(['summary', 'ok', 'model', 'osd_errors_policy', 'patch', 'patch_audit', 'stand_ins', 'pokes', 'harness_inputs', 'calls', 'card', 'card_file', 'nvram', 'errors', 'steps', 'failed', 'traces', 'ended_at_stop', 'strict']);
+const KNOWN_SUMMARY = new Set(['summary', 'ok', 'model', 'osd_errors_policy', 'patch', 'patch_audit', 'stand_ins', 'pokes', 'harness_inputs', 'calls', 'card', 'card_file', 'nvram', 'errors', 'steps', 'failed', 'traces', 'ended_at_stop', 'strict', 'cpu_faults']);
 const KNOWN_AUDIT = new Set(['hooks', 'ported', 'unloaded', 'tasks', 'sec_ready']);
 const nonEmpty = (v) => v !== null && v !== undefined && v !== false && v !== 0 && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
 // A session's close summary and records -> the observation the detectors read (the child prints it). findings: the
@@ -107,6 +107,8 @@ export function observe(sum, records) {
   const a = sum.patch_audit;
   const extra = {};
   for (const [k, v] of Object.entries(sum)) if (!KNOWN_SUMMARY.has(k) && nonEmpty(v)) extra[k] = v;
+  // --cpu-faults lenient, the default: the summary always has cpu_faults; its hits, if any, are the run's assumptions
+  if (nonEmpty(sum.cpu_faults?.hits)) extra.cpu_faults = sum.cpu_faults.hits;
   for (const [k, v] of Object.entries(a ?? {})) if (!KNOWN_AUDIT.has(k) && nonEmpty(v)) extra[`patch_audit.${k}`] = v;
   const findings = [...(sum.strict?.findings ?? []), ...(a?.sec_ready?.findings ?? [])].map((f) => ({ class: f.class, site: f.site, disasm: f.disasm, ...(f.addr ? { addr: f.addr } : {}) }));
   return { ok: sum.ok, failed: sum.failed ? { step: sum.failed.step, token: sum.failed.token, kind: classifyError(sum.failed.message, sum.failed.token ?? ''), message: String(sum.failed.message).slice(0, 2000) } : null,
@@ -335,6 +337,11 @@ export function fieldfailUnits() {
     `firedDetectors: a report's detector by its classes' findings, not by an allowed stock site: ${JSON.stringify(sr)}`);
   const o2 = observe(sumOf({ strict: { model: 'E142', findings: [], allowed: [{ kind: 'image-store', at: 'any', addr: 'any', why: 'stock', n: 9 }], dropped: 0 } }), []);
   ok(Object.keys(firedDetectors(o2)).length === 0, `firedDetectors: a report with no finding fires nothing: ${JSON.stringify(firedDetectors(o2))}`);
+  // the default --cpu-faults lenient's summary: no hit is nothing extra, a hit is the run's assumption in extra
+  const o3 = observe(sumOf({ cpu_faults: { mode: 'lenient', hits: {} } }), []);
+  const o4 = observe(sumOf({ cpu_faults: { mode: 'lenient', hits: { 'A-CPU-DIV0': { count: 1, first_pc: '0x6034676f', last_pc: '0x6034676f' } } } }), []);
+  ok(Object.keys(o3.extra).length === 0 && Object.keys(o4.extra).join() === 'cpu_faults' && o4.extra.cpu_faults['A-CPU-DIV0']?.count === 1,
+    `observe: cpu_faults with no hit is not extra, a hit is: ${JSON.stringify(o3.extra)} / ${JSON.stringify(o4.extra)}`);
   // the rule
   const C = { id: 'x', detector: 'lab-error', needs: [] };
   const caps = { 'section-ready': { ok: false, why: 'not in this tree' }, have: { ok: true } };

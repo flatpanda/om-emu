@@ -101,10 +101,10 @@ const LOADED = { opt: '--loaded', type: 'str', choices: ['auto', 'on', 'off'], d
 // a 'play: patch audit: sec-ready: ...' line at the start, and the run-time watch of each session's lab, whose records
 // the status's and session.json's patch_audit.sec_ready carry. The lab's env too, not among session.json's args
 const SEC_READY = { opt: '--sec-ready', type: 'flag', default: false };
-// --cpu-faults strict|lenient: the CPU's strictness faults (src/core/cpufaults.mjs): strict, the default, stops at each
-// as before; lenient completes each with its named assumption's value and counts it in the status and session.json
-// (cpu_faults). The lab's env too, not among session.json's args (give it again with --replay)
-const CPU_FAULTS = { opt: '--cpu-faults', type: 'str', choices: ['strict', 'lenient'], default: 'strict' };
+// --cpu-faults lenient|strict: the CPU's strictness faults (src/core/cpufaults.mjs): lenient, the default since
+// 2026-12-02, completes each with its named assumption's value and counts it in the status and session.json
+// (cpu_faults); strict stops at each as before. The lab's env too, not among session.json's args (give it again with --replay)
+const CPU_FAULTS = { opt: '--cpu-faults', type: 'str', choices: ['strict', 'lenient'], default: 'lenient' };
 // The parsed options: every option's key in ACTIONS' order, then no_wait_on_error; the --patch files, if any, as the
 // non-enumerable patch, --main's file (null when not given) as the non-enumerable main, --nvram's value (null when
 // not given) as the non-enumerable nvram, the --card-put items as the non-enumerable card_put ([] when none) and
@@ -249,7 +249,7 @@ export async function main(argv) {
   const unloaded = overlay ? startUnloaded(overlay, a.loaded) : undefined;
   if (unloaded !== undefined) say(`play: patch audit: ${unloadedLine(unloaded)}`);
   if (secReady) say(`play: patch audit: ${secReadyLine(secReadyReport(secReady.static, null))}`);
-  if (a.cpu_faults === 'lenient') say('play: cpu-faults: lenient (each CPU strictness fault completes with its named assumption, counted in the status\'s cpu_faults; src/core/cpufaults.mjs)');
+  if (a.cpu_faults === 'strict') say('play: cpu-faults: strict (each CPU strictness fault stops the lab as before, no assumption taken; src/core/cpufaults.mjs)');
   if (cardFiles) say(`play: --card-put: ${cardFiles.map((f) => `${f.path} (${f.bytes.length} bytes)`).join(', ')} onto ${process.env.OM_EMU_CARD} before the first session`);
   const rom = overlay?.rom ?? loadImage();
   let switchTo = null, trying = null;

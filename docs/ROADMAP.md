@@ -741,8 +741,8 @@ baseline update with a recorded reason.
   manual-backed default. A strict mode keeps today's stops for reverse-engineering runs; the player and the gates run
   the hardware-like default and count assumption hits in status. Exception vectoring follows once the firmware's
   exception entry is reverse-engineered. Status (2026-12-01): the registry and the lenient values are in
-  (`emu/src/core/cpufaults.mjs`, `--cpu-faults strict|lenient`, FIDELITY 3.2); strict stays the default until the
-  gates' baselines are rerun under lenient and its changes recorded.
+  (`emu/src/core/cpufaults.mjs`, `--cpu-faults strict|lenient`, FIDELITY 3.2); lenient is the default since
+  2026-12-02 (below).
 - The memory-model artefacts of FIDELITY 3.6: replaced by the documented behaviour, or by an explicit assumption where
   nothing is documented. Done behind `--cpu-faults lenient` (2026-12-02, FIDELITY 3.6): A-FLASHRAM (CPU 0's page
   0x5000 is writable local RAM; D, cores spec 3.4), the entry's pushes as ordinary stores, A-LVFETCH (a fetch onto a
@@ -750,8 +750,8 @@ baseline update with a recorded reason.
   code fetches from device registers (Unported). The trap-line prefix is a host diagnostic, closed with no change.
   Per-step `cpu_faults` in `bin/session.mjs` records; E143 boot, S1/S2, menu and playback equal under both modes with
   no hit (`test/test_cpufaults.mjs` lenientSession), E146, E147, E144, E118 no hit on the same tokens (X).
-- Lenient as the default (judged 2026-12-02, not flipped): the case is good for the player, `bin/session.mjs` and the
-  golden play sessions. Every assumption sits on the branch that used to stop, so a path strict completes runs the
+- Lenient as the default (judged 2026-12-02, flipped the same day, below): the case is good for the player,
+  `bin/session.mjs` and the golden play sessions. Every assumption sits on the branch that used to stop, so a path strict completes runs the
   same instructions under lenient (D by construction, X on the E143 session above); the one place lenient differs on
   a completed path is the entry's push into the flash view, which no stock session reaches (no A-FLASHRAM hit). What
   must happen first: (1) pin `strict` where faults are the point: check_isa's vectors (67 expect fault 6, 672 fault
@@ -762,6 +762,20 @@ baseline update with a recorded reason.
   only the play status and session.json gain `cpu_faults`); (4) the E144 exFAT divide (FIDELITY 3.2) then completes
   with A-CPU-DIV0's value instead of stopping, so its session becomes an unverified result rather than a stop, and
   S-MOVRATE (which skips E118's divide in both modes) can be re-judged against A-CPU-DIV0.
+  Done (2026-12-02, FIDELITY 3.6): `cpuFaults` defaults to lenient in `createMachine`, the Simulator, `bin/play.mjs`,
+  `bin/session.mjs` and the web player; `--cpu-faults strict` stays selectable. The hits (X, `bin/session.mjs`): none
+  on E143, E146, E147, E144, E118 and E140 over the open, S1, S2, the menu and playback, nor on E143 under `--irq tb`,
+  `--time machine`, `OM_EMU_DISPLAY=task` or `--camapp 3`; no A-FLASHRAM or A-LVFETCH hit anywhere; E144 with a 64 GiB
+  exFAT card hits A-CPU-DIV0 45 times at `0x5032574f` and runs the path strict stops at the open; USRSTART3's start
+  probe hits A-CPU-DIV0 780 times. (1) and (2) done: strict pinned in check_isa and `test/test_vectors.mjs`,
+  check_irq (I1 and mutant 24 fail under lenient, X), check_perf's stepped runs and P10a, `test/test_core.mjs`'s
+  bsch flags, `bin/debug.mjs` (default strict, new `--cpu-faults`), `bin/ustart.mjs`'s probe, `bin/modelcheck.mjs`'s
+  SDXC_XFAIL run (4), `test/test_expcb.mjs`' probe and `test/test_take_ready.mjs`' control 2 (both record a divide by
+  0); `test/test_cpu2.mjs`, `test/test_slice.mjs`, `test/test_cpufaults.mjs` and `test/test_fieldfail.mjs` follow the
+  default. (3) expected: golden unchanged in every gating layer (no stock session hits a case, and the check runs
+  that test the faults are pinned; tooling evidence for any summary or status difference). Open: re-judge S-MOVRATE
+  and E144's SDXC xfail against A-CPU-DIV0, and whether the debug stepping note in `emu/README.md` (an interrupt only
+  at the idle point) still describes stepping under `--irq any`.
 
 **Phase 4: time and the HLE boundary (L, months).**
 - A machine-owned time model (F06, F26): instructions advance time at a documented or measured rate, devices schedule

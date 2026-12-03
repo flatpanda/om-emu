@@ -67,9 +67,11 @@ const h = (s) => [...hexBytes(s.replaceAll(' ', ''))];
 class TimeoutError extends LabError {}
 // check_perf.simulator(): a Simulator with these machine options added to the run's. A continue runs in slices of
 // 1 M instructions and stops with TimeoutError past LOST_LIMIT (a mutant that loses the insn-limit would never stop).
+// --cpu-faults strict: P1 compares with the vectors' recorded faults, P4 and the analogs of P8 (an inline Bcc / Lcc
+// without the undefined-flag test) are about the faults (src/core/cpufaults.mjs; P10a's stub path pins it too)
 function simulator(machine, limit) {
   let used = 0;
-  const env = labEnv({ machine, slice: 1_000_000, onSlice() { used += 1_000_000; if (used > LOST_LIMIT) throw new TimeoutError('continue past the lost-limit budget'); } });
+  const env = labEnv({ cpuFaults: 'strict', machine, slice: 1_000_000, onSlice() { used += 1_000_000; if (used > LOST_LIMIT) throw new TimeoutError('continue past the lost-limit budget'); } });
   const sim = new Simulator(env, limit);
   const run = sim.run.bind(sim);
   sim.run = (...a) => { used = 0; return run(...a); };
@@ -692,7 +694,7 @@ function p10aCases() {
 }
 function p10Hle() {
   const stats = new Stats(createHash);
-  const env = labEnv({ beginSession: () => ({ stats, attach() {}, close(hle, closeSim) { closeSim(); } }) });
+  const env = labEnv({ cpuFaults: 'strict', beginSession: () => ({ stats, attach() {}, close(hle, closeSim) { closeSim(); } }) });   // its faulting stores: 0x50001000 is fault 2 only under strict (A-FLASHRAM)
   const hle = new HLE(env);
   hle.install_base_stubs();
   return [hle, stats];

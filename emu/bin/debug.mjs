@@ -36,6 +36,9 @@
 //   --irq-trace PATH            every interrupt presentation and acceptance
 //   --disasm ADDR:LEN           disassembly at the stop (tools/mn10300-objdump, or $OM_OBJDUMP), added as "disasm"
 //   --max-ms N                  pause the continue after N ms of wall time (adds "paused": true)
+//   --cpu-faults strict|lenient the CPU's strictness faults (src/core/cpufaults.mjs): strict, this tool's default (a
+//                               reverse-engineering run stops where the firmware relies on an unspecified result);
+//                               lenient, the lab's default elsewhere, completes each with its named assumption
 import http from 'node:http';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -77,6 +80,7 @@ const ACTIONS = [
   { opt: '--irq-trace', type: 'path', metavar: 'PATH' },
   { opt: '--disasm', type: 'str', repeat: true, metavar: 'ADDR:LEN' },
   { opt: '--max-ms', type: 'int', metavar: 'N' },
+  { opt: '--cpu-faults', type: 'str', choices: ['strict', 'lenient'], default: 'strict' },
 ];
 let overlay = null;          // --patch or --main: {label, raw, summary, unloaded (src/lab/patchaudit.mjs startUnloaded)}
 function loadImage(p) {
@@ -148,12 +152,12 @@ function main(argv) {
   overlay = patchOverlay(args);
   if (overlay) process.stderr.write(`${PROG}: patched: ${patchLine(overlay.summary)}\n`);
   if (overlay?.unloaded !== undefined) process.stderr.write(`${PROG}: patch audit: ${unloadedLine(overlay.unloaded)}\n`);
-  if (serve) { startServe(args.loaded); return 0; }
+  if (serve) { startServe(args.loaded, args.cpu_faults); return 0; }
   if (args.trace !== undefined && args.exec_trace !== undefined) args.error('--trace and --exec-trace exclude each other');
   const { regs, writes, reads, watches, disasms } = items(args);       // all checked before the machine starts
   const oneInsn = args.trace !== undefined || args.trace_mode === 'one-insn' && args.exec_trace !== undefined;
   const env = { rom: loadImage(overlay?.label ?? args.image ?? PATCHED), createHash, machine: { ...envMachine(), ...(oneInsn ? { oneInsn } : {}) },
-    ...(overlay ? { patch: overlay.summary } : {}), loaded: args.loaded };
+    ...(overlay ? { patch: overlay.summary } : {}), loaded: args.loaded, cpuFaults: args.cpu_faults };
   const sim = new Simulator(env, args.insn_limit ?? null);
   const dbg = Debugger.attach(sim, { disasm });
   const sinks = [];
@@ -204,8 +208,8 @@ function main(argv) {
   }
 }
 
-function startServe(loaded) {
-  const proto = new Protocol({ env: { createHash, machine: envMachine(), ...(overlay ? { patch: overlay.summary } : {}), loaded }, defaultImage: overlay?.label ?? PATCHED, loadImage, openSink, disasm, resolvePath: (p) => path.resolve(p) });
+function startServe(loaded, cpuFaults) {
+  const proto = new Protocol({ env: { createHash, machine: envMachine(), ...(overlay ? { patch: overlay.summary } : {}), loaded, cpuFaults }, defaultImage: overlay?.label ?? PATCHED, loadImage, openSink, disasm, resolvePath: (p) => path.resolve(p) });
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false });
   rl.on('line', (line) => {
     if (proto.done || !line.trim()) return;

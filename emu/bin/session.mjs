@@ -60,7 +60,7 @@ const SPEC = [
   { opt: '--card-get', type: 'str', repeat: true, metavar: 'DOS/PATH=LOCAL' },
   { opt: '--nvram', type: 'str', default: 'off', metavar: 'off|FILE' },
   { opt: '--loaded', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' },
-  { opt: '--cpu-faults', type: 'str', choices: ['strict', 'lenient'], default: 'strict' },   // src/core/cpufaults.mjs
+  { opt: '--cpu-faults', type: 'str', choices: ['strict', 'lenient'], default: 'lenient' },   // src/core/cpufaults.mjs
   { opt: '--sec-ready', type: 'flag', default: false },
   { opt: '--strict', type: 'str', choices: ['on', 'cache', 'off'] },                 // absent: OM_STRICT (src/lab/strict.mjs)
   { opt: '--creative-dial', type: 'int', metavar: 'K' },

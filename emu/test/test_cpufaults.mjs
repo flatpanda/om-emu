@@ -1,7 +1,7 @@
 // The CPU's strictness faults as named assumptions (src/core/cpufaults.mjs, emu/FIDELITY-NOTES.md 3.2), with no
 // firmware: one case per assumption, run on a blank machine through step() ('port') and the interpreter's run(1)
 // ('cached'), in the strict mode (the fault as before, nothing counted) and the lenient mode (the assumption's value,
-// exactly that assumption counted at the case's pc), and test_core's lockstep of the two in the lenient mode. Plus the registry's own rules: the default mode is strict, the
+// exactly that assumption counted at the case's pc), and test_core's lockstep of the two in the lenient mode. Plus the registry's own rules: the default mode is lenient (since 2026-12-02), the
 // option is validated, every assumption is documented in FIDELITY-NOTES. The memory-model artefacts (FIDELITY 3.6): a
 // store into CPU 0's page 0x5000 and beyond it, a fetch through the bus window onto a live-view range, and the interrupt
 // entry's pushes with SP in the flash view, in both modes. lenientSession (firmware, bin/test.mjs): an E143 session
@@ -193,7 +193,7 @@ export function cpuFaultUnits() {
   const ok = (cond, msg) => { checks++; if (!cond) bad.push(msg); };
   // the registry and the option
   createMachine({ rom: new Uint8Array(0) });
-  ok(cpuFaults() === 'strict', `default mode ${cpuFaults()}, want strict`);
+  ok(cpuFaults() === 'lenient' && cpuFaultMode(undefined) === 'lenient', `default mode ${cpuFaults()}, want lenient`);
   let threw = false;
   try { cpuFaultMode('loose'); } catch { threw = true; }
   ok(threw, 'cpuFaultMode(\'loose\') did not throw');
@@ -244,7 +244,7 @@ export function cpuFaultUnits() {
   // the report line
   resetCpuFaultHits();
   ok(cpuFaultsLine() === 'cpu-faults: lenient; no assumption hit', `line ${cpuFaultsLine()}`);
-  createMachine({ rom: new Uint8Array(0) });          // leave the realm strict
+  createMachine({ rom: new Uint8Array(0) });          // leave the realm in the default mode
   return { checks, bad };
 }
 

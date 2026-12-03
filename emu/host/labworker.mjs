@@ -46,7 +46,7 @@ const env = {
   rom: fw?.rom ?? loadImage(), resBlock: fw?.resBlock ?? loadBlock(), nand: loadNand(), createHash, ...(trace?.fields ?? {}),
   ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: loadImage() } : {}),
   loaded,                            // --loaded: S-STALERAM (src/lab/sim.mjs loadedRanges)
-  cpuFaults: cpuFaults ?? 'strict',  // --cpu-faults (src/core/cpufaults.mjs)
+  cpuFaults: cpuFaults ?? 'lenient',  // --cpu-faults (src/core/cpufaults.mjs)
   ...(secReady ? { secReady } : {}),  // --sec-ready: the main thread's static pass, and the watch (src/lab/secready.mjs)
   deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })),
   wallClock, queue, flags,

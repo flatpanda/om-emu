@@ -655,7 +655,7 @@ byte, read for F0-FE except F7; F7 keeps length 1 there).
 6. TRAP, F0C0 "syscall", F0FF "rtm", FF "break", F7 xx, the UDF/UDFU forms `om1-udf-spec.md` does not define, and every encoding marked undefined in section 3. (RTI is defined since M9, section 11.)
 7. Misaligned values written to SP (MOV Am,SP / MOV (d8,An),SP).
 
-Since 2026-12-01 items 1-4 fault only in the strict mode, the default; `--cpu-faults lenient` completes them with the
+Since 2026-12-01 items 1-4 fault only in the strict mode (the default until 2026-12-02); `--cpu-faults lenient`, the default since, completes them with the
 named assumptions A-CPU-DIV0 / A-CPU-DIVOVF (item 1), A-CPU-PSWRSV (2), A-CPU-UNDEF (3) and A-CPU-PSWDELAY (4), and
 counts each hit (`emu/src/core/cpufaults.mjs`, `emu/FIDELITY-NOTES.md` 3.2).
 

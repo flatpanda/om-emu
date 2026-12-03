@@ -76,8 +76,9 @@ export async function sliceUnits() {
     const r4b = call(CLOBBER, { d2: 0 }, null, [0, 0]);
     ok(!(r4b instanceof Error) && r4b.pc === CALLER + 7 && r4b.d2 === 0, 'control: with d2 given as the callee leaves it, the call returns');
     // the typed faults; the machine callable after each
-    const r5 = call(STORE, { d0: 1, a0: BASE + 0x800 });
-    ok(r5 instanceof FirmwareError && r5.message.startsWith(`stopped at ${h8(runtime(STORE))} (disasm ${h8(STORE)}) fault=2:`) && r5.message.includes(`address=${h8(BASE + 0x800)}`) && rom[0x800] === 0,
+    // (past CPU 0's page 0x5000, which takes the store under the default --cpu-faults lenient, A-FLASHRAM)
+    const r5 = call(STORE, { d0: 1, a0: BASE + 0x10800 });
+    ok(r5 instanceof FirmwareError && r5.message.startsWith(`stopped at ${h8(runtime(STORE))} (disasm ${h8(STORE)}) fault=2:`) && r5.message.includes(`address=${h8(BASE + 0x10800)}`),
       `a store into the flash view: ${String(r5.message ?? 'returned').split('\n')[0]}`);
     const r6 = call(LOOP, {}, null, [0, 0]);
     ok(r6 instanceof FirmwareError && /fault=7/.test(r6.message) && r6.message.includes(`(disasm ${h8(LOOP)})`), `a loop ends at the instruction limit: ${String(r6.message ?? 'returned').split('\n')[0]}`);

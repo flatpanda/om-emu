@@ -22,7 +22,8 @@
 //                where a camapp 3 session with --cpu2 stand-in leaves the background; the control cpu2-loader
 //                (USTART_L2 natively) stops the session at the flash DMA 0x98d00200
 //   coresUnits   (no firmware) the machine's second core on a blank image: each core reads its own core number at
-//                0x8050, core 2 stores into its local RAM at 0x50000000 while core 0's flash view refuses a store, the
+//                0x8050, core 2 stores into its local RAM at 0x50000000 while core 0's store there is its own page's
+//                (A-FLASHRAM, the default --cpu-faults lenient) and its flash view past that page refuses one, the
 //                interleave gives core 2 a turn of the quantum per quantum of core 0, a doorbell on bank 2 and then
 //                its level raise core 2's request (the level write recomputes it) and not core 0's, and the machine
 //                refuses a snapshot; an IPI core 2 raises for core 0 in its turn is taken after core 0's next
@@ -30,6 +31,7 @@
 //                one core 0 raises for core 2 between core 2's turns after core 2's next instruction in both modes
 //   node emu/test/test_cpu2.mjs
 import { fileURLToPath } from 'node:url';
+import { cpuFaultCounts, resetCpuFaultHits } from '../src/core/cpufaults.mjs';
 
 // MN10300 code: mov (0x8050),d0; mov d0,(abs32); mov imm32,d0; inc d1 / d2; bra to the inc
 const MOV_ID = [0x30, 0x50, 0x80], ST = (a) => [0xFC, 0x81, a & 0xff, (a >>> 8) & 0xff, (a >>> 16) & 0xff, a >>> 24];
@@ -60,11 +62,16 @@ export function coresUnits() {
     ok(m.dbgRead(0x50002000, 4).every((b) => b === 0), 'core 0 sees its flash view at 0x50002000 (the blank image), not core 2\'s RAM');
     // snapshot / restore with a second core: core 2's registers, local RAM and stats round-trip cleanly
     const snap = m.snapshot();
-    const st0 = [...ST(0x50002000)], at = 0xA3000200;
+    // core 0's store into its page 0x5000 is A-FLASHRAM's (the default --cpu-faults lenient: counted, no fault); one
+    // past that page is still fault 2 (FIDELITY 3.6)
+    const st0 = [...ST(0x50002000), ...ST(0x50012000)], at = 0xA3000200;
     m.dbgWrite(at, Uint8Array.from(st0));
     const r2 = m.getRegs(); r2[9] = at; m.setRegs(r2);
+    resetCpuFaultHits();
     m.step();
-    ok(m.lastStop().kind === 'fault' && m.lastStop().code === 2, `core 0's store into the flash view: ${JSON.stringify(m.lastStop())}`);
+    ok(m.lastStop().kind !== 'fault' && JSON.stringify(cpuFaultCounts()) === '{"A-FLASHRAM":1}', `core 0's store into its page 0x5000: ${JSON.stringify(m.lastStop())}, hits ${JSON.stringify(cpuFaultCounts())}`);
+    m.step();
+    ok(m.lastStop().kind === 'fault' && m.lastStop().code === 2, `core 0's store into the flash view past that page: ${JSON.stringify(m.lastStop())}`);
     const beforeInsns = st.insns;
     m.restore(snap);
     const stAfter = m.cores.state();

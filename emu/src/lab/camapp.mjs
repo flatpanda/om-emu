@@ -1828,20 +1828,21 @@ export class CamApp {
         h.finish(r, { d0: PHASE_STANDBY });
       } else lab.passthrough(r);
     }, 'S-RELSEQ (shooting phase)');
-    // S-THRTAKEOVER on S-TAKEPIC's route (E143, the default session since 2026-12-03; docs/hle-gaps/4.3.md 4.3.30):
+    // S-THRTAKEOVER on S-TAKEPIC's route (E143, the default session since 2026-12-03; docs/hle-gaps/4.3.md 4.3.30;
+    // E146 and E147 under --camapp 3, their setter and word by the port, 4.3.36):
     // CapThr's state word as the boot take-over's kinds 1 and 2 write it beside module 9's state 2, which S-TAKEOVER
     // writes, so the sequence parts' S1 guard passes from the start as it does after the menu (4.1.7); without it the
-    // first S1 before a menu or playback took no picture on the route (X). E146 and E147: the setter is not ported
-    if (ON_LAB_MODEL && this.takepic_on) this.thr_takeover();
+    // first S1 before a menu or playback took no picture on the route (X)
+    if (this.takepic_on) this.thr_takeover();
     // the TAKE probe (take.mjs, --take probe): TAKE_FUNC's queue leaves S-MODACK, S-TAKEREQ on top of its hooks
     if ((this.s.opts.take ?? 'stand-in') === 'probe') { this.take = new TakeProbe(this.s, this); this.take.install(); }
   }
   // S-THRTAKEOVER (above; take.mjs for the probe's): CapThr's state word set through its own setter before the
   // application starts
   thr_takeover() {
-    const lab = this.s.lab, T = THR_TAKEOVER, was = lab.sim.u32(T.word) >>> 0;
-    lab.call(T.set, { d0: T.value }, null, null, 2000000);
-    if ((lab.sim.u32(T.word) >>> 0) !== T.value) throw new FirmwareError(`S-THRTAKEOVER: CapThr's state ${h8(lab.sim.u32(T.word))} after its setter, not ${h8(T.value)}`);
+    const lab = this.s.lab, T = THR_TAKEOVER, set = A(T.set), word = A(T.word), was = lab.sim.u32(word) >>> 0;
+    lab.call(set, { d0: T.value }, null, null, 2000000);
+    if ((lab.sim.u32(word) >>> 0) !== T.value) throw new FirmwareError(`S-THRTAKEOVER: CapThr's state ${h8(lab.sim.u32(word))} at ${h8(word)} after its setter ${h8(set)}, not ${h8(T.value)}`);
     this.thr_takeover_set = true;
     this.log.push(['init', `S-THRTAKEOVER: CapThr's state ${h8(was)} -> ${h8(T.value)}`]);
   }

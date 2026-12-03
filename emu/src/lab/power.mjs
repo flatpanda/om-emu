@@ -27,8 +27,8 @@
 //               PBH's API also calls it itself while the PBH is in its state 5; docs/hle-gaps/4.1.md 4.1.25). What
 //               the expanders' pins do is not modelled; any other request stops the session. A body whose power-off
 //               sends no expander a command (E147) has none in the lab
-//   S-SHUTDOWN  with the USB cable in (the lab's idle but under control camapp 3 on E143, play.mjs usbIdle) the
-//               lever's off reaches the application as OLY_POWER_SW_ON: UI_IN's level getter 0x5014c015 answers the
+//   S-SHUTDOWN  with the USB cable in (E146's and E147's idle, E143's with usb_idle in or after a plug; play.mjs
+//               usbIdle) the lever's off reaches the application as OLY_POWER_SW_ON: UI_IN's level getter 0x5014c015 answers the
 //               power switch with the USB switch's level while the settings item 8130 holds its default 0xA55A, and
 //               no handler of the shooting state takes it, so the application makes no shutdown of its own (D, X;
 //               docs/hle-gaps/4.3.md 4.3.19, which corrects the camera-common component named here before). In its
@@ -43,8 +43,8 @@
 //               window's ports and wake word, the sub-CPU's 0x85 power-off over the link
 //               (PER_SCPU natively, to S-SCPUDEV or the sub-CPU's own firmware) and, last, 127 into the window's
 //               request word. The session ends at the instruction after that write's call (power.off end). Only
-//               while the USB cable is in (the sub-CPU's PC13 low, play.mjs USB_IDLE 'in', the default): with it out
-//               the application calls shutDown(1, 1) itself in the lever's step (E143 from 0x5107f160, X), whose
+//               while the USB cable is in (the sub-CPU's PC13 low, play.mjs USB_IDLE 'in'; E143's default is 'out'):
+//               with it out the application calls shutDown(1, 1) itself in the lever's step (E143 from 0x5107f160, X), whose
 //               0x50abe7e0 calls startShutDown (power.off start_shutdown), and H-POWER follows that call: the
 //               stand-ins below and the end are armed before the lever's step, two observers count the
 //               application's shutDown and startShutDown (once each, or an error), and the lab task waits in lab

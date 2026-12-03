@@ -17,8 +17,8 @@
 //                  In both camapps the reason (4.3.19): item 8130 holds 0xA55A, so UI_IN's level getter answers the
 //                  power switch with the USB switch's level, 0 with the cable in; the application gets
 //                  OLY_POWER_SW_ON and no handler of its shooting state takes it
-//   noCableSession camapp 3's default with no cable (play.mjs usbIdle): the lever's off is OLY_POWER_SW_OFF, the
-//                  application's handler 0x51066f89 sends TRA 987 (CapFls stopped) before it calls shutDown(1, 1);
+//   noCableSession the default with no cable (play.mjs usbIdle, under every camapp since 4.3.28): the lever's off
+//                  is OLY_POWER_SW_OFF, the application's handler 0x51066f89 sends TRA 987 (CapFls stopped) before it calls shutDown(1, 1);
 //                  588 and 586 are answered and the power-off reaches its last write, S-SHUTDOWN not listed
 //   evfSwitchSession  LV and the eye sensor under camapp 3 are the firmware's own output change (play.mjs
 //                  native_switch, 4.3.10): the lab sets the eye sensor's state and S-OUTDISP's answer, the application
@@ -119,7 +119,7 @@ async function setup() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { runtime, disasm } = await import('../src/lab/hle.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  // idle: the USB cable at the start (play.mjs usbIdle: 'out' under camapp 3 on E143 by default, 'in' otherwise)
+  // idle: the USB cable at the start (play.mjs usbIdle: 'out' on E143 by default, under every camapp since 4.3.28)
   const player = (camapp3, a15, idle = null) => {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15, out: '<out>', no_wait_on_error: true }, idle ? { ...env, usb_idle: idle } : env);
     if (camapp3) { pl.camapp_components = true; pl.camapp_native_tra = true; }
@@ -330,8 +330,8 @@ export async function leverSession() {
   return { checks, bad };
 }
 
-// camapp 3's default (play.mjs usbIdle: no cable on E143): the lever's off reaches the application as
-// OLY_POWER_SW_OFF, whose shooting-state handler ends the shooting service (TRA 987, which stops CapFls) before it
+// E143's default (play.mjs usbIdle: no cable, under every camapp since 4.3.28): the lever's off reaches the
+// application as OLY_POWER_SW_OFF, whose shooting-state handler ends the shooting service (TRA 987, which stops CapFls) before it
 // calls shutDown(1, 1) itself; the components answer 588 and 586 and the power-off reaches its last write with the
 // sub-CPU in standby; S-SHUTDOWN is not listed (docs/hle-gaps/4.3.md 4.3.19)
 export async function noCableSession() {

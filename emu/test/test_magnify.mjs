@@ -5,6 +5,7 @@
 import { AEL_CODE, AD_BODIES, AD_MAX_CHANNELS, BY_ID, CONTROLS, envVar, usbIdle } from '../src/lab/play.mjs';
 import { CONTROL_ROWS, controlsDoc } from '../src/lab/playui.mjs';
 import { FACTS } from '../src/fw/ports.mjs';
+import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 
 const tester = () => {
   const bad = [];
@@ -30,6 +31,12 @@ export function magnifyUnits() {
       let err = null;
       try { usbIdle({}, { usb_idle: 'bogus' }); } catch (e) { err = e; }
       ok(err !== null && /in or out/.test(err.message), `usbIdle rejects invalid value: ${err?.message ?? 'accepted'}`);
+      // the default does not follow the control camapp (docs/hle-gaps/4.3.md 4.3.28): no cable on a body that runs
+      // UI_IN's module init natively (E143), the cable in elsewhere and under the mutant that drops that init
+      const want = MODEL_INFO.uiin_init ? 'out' : 'in';
+      const byCamapp = [{}, { camapp_native_tra: true }].map((o) => usbIdle(o, {}));
+      ok(byCamapp.every((v) => v === want), `${MODEL}: usbIdle's default under camapp 1 and camapp 3 is ${want}: ${byCamapp}`);
+      ok(usbIdle({ mutant: 'no-uiininit' }, {}) === 'in', `${MODEL}: usbIdle's default without UI_IN's native init is in`);
     } finally {
       if (prev === undefined) delete process.env.OM_USB_IDLE;
       else process.env.OM_USB_IDLE = prev;

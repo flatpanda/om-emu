@@ -94,21 +94,24 @@ export function envVar(env, key, name, fallback = undefined) {
   if (fromEnv !== undefined) return fromEnv;
   return globalThis.process?.env?.[name] ?? fallback;
 }
-// USB_IDLE (docs/hle-gaps/4.10.md 4.10.2, 4.10.3): the USB cable at a session's start, as the sub-CPU's PC13 (active
-// low, D): 'in' (PC13 low, the default) or 'out' (PC13 high, no cable), opts.usb_idle, env.usb_idle or OM_USB_IDLE. The sub-CPU's
-// model (S-SCPUDEV, or its own firmware with OM_EMU_SCPU=native) starts its port scan at that level, so UI_IN's module
-// init takes it from the scan's first report; S-USBCABLE's first step is then a plug. With 'out' the lever's off makes
-// the application call startShutDown itself, and S-SHUTDOWN follows that call (src/lab/power.mjs). Why the cable
-// decides (D, docs/hle-gaps/4.3.md 4.3.19): UI_IN's level getter 0x5014c015 answers the power switch (code 12) with
-// the USB switch's level (0x0400) while the settings item 8130 holds 0xA55A, its default in the image's table, so with
-// the cable in the lever's off reaches the application as OLY_POWER_SW_ON. Under control camapp 3 (opts
-// camapp_native_tra) on a body that runs UI_IN's module init natively, the default is 'out': there the HLS components
-// answer the application's own power-off natively, and S-SHUTDOWN's call with the cable in finds the shooting service
-// still up (TRA 586 unanswered, 4.3.6); an explicit usb_idle or OM_USB_IDLE still wins
+// USB_IDLE (docs/hle-gaps/4.10.md 4.10.2, 4.10.3; docs/hle-gaps/4.3.md 4.3.28): the USB cable at a session's start, as
+// the sub-CPU's PC13 (active low, D): 'out' (PC13 high, no cable) or 'in' (PC13 low), opts.usb_idle, env.usb_idle or
+// OM_USB_IDLE. The sub-CPU's model (S-SCPUDEV, or its own firmware with OM_EMU_SCPU=native) starts its port scan at
+// that level, so UI_IN's module init takes it from the scan's first report; S-USBCABLE's first step is then a plug.
+// With 'out' the lever's off makes the application call startShutDown itself, and H-POWER follows that call
+// (src/lab/power.mjs); with 'in' S-SHUTDOWN makes the call. Why the cable decides (D, docs/hle-gaps/4.3.md 4.3.19):
+// UI_IN's level getter 0x5014c015 answers the power switch (code 12) with the USB switch's level (0x0400) while the
+// settings item 8130 holds 0xA55A, its default in the image's table, so with the cable in the lever's off reaches the
+// application as OLY_POWER_SW_ON. The default is 'out' on every body that runs UI_IN's module init natively (E143),
+// under every control camapp: the lab's start is the power lever's with no cable (the ported bodies' idle image,
+// IDLE_SWITCH_STATES), and the sub-CPU's firmware pulls PC13 up (PUCRC 0x2020, D: docs/om1-scpu-spec.md), so with
+// nothing driving it the scan reads no cable (4.3.28). Until 2026-12-03 it was 'out' under control camapp 3 alone
+// (4.3.19). A body whose UI_IN init does not run natively (E146, E147) keeps 'in', and 'out' is refused there (below);
+// an explicit usb_idle or OM_USB_IDLE still wins
 export const USB_IDLE = { in: 0, out: 1 };
 export function usbIdle(o, env = null) {
   const v = o?.usb_idle ?? envVar(env, 'usb_idle', 'OM_USB_IDLE')
-    ?? (o?.camapp_native_tra && uiinInit() !== null && o?.mutant !== 'no-uiininit' ? 'out' : 'in');
+    ?? (uiinInit() !== null && o?.mutant !== 'no-uiininit' ? 'out' : 'in');
   if (!Object.hasOwn(USB_IDLE, v)) throw new ValueError(`usb_idle ${show(v)}: in or out`);
   // (X, E146: H-UIINSCAN in UI_IN's init's place decodes the scan's 0x0400 at state 1 against the lab's idle image,
   // which keeps it at 0: the image's start with no cable is not read there)
@@ -577,8 +580,9 @@ export const POSITION_SWITCHES = [];
 // SCPU port scan's, reported through that producer (docs/hle-gaps/4.7.md 4.7, the 0x88 reply), which does not run, and the
 // lab's level would be undone by the producer's next push (X: E146, E147). So the E143 family keeps 0x0400 at state
 // 0, as E143's own idle image above does; its starts publish no USB connection (X). State 0 is a cable in there too
-// (the sub-CPU's PC13 low, D: docs/hle-gaps/4.10.md 4.10.2), the default (USB_IDLE 'in'); E143's start with no cable
-// takes the state from the port scan through UI_IN's own init (USB_IDLE 'out', 4.10.3). The
+// (the sub-CPU's PC13 low, D: docs/hle-gaps/4.10.md 4.10.2), USB_IDLE 'in', their only one; E143's start takes the
+// state from the port scan through UI_IN's own init, with no cable by default (USB_IDLE 'out', 4.10.3; 4.3.md
+// 4.3.28). The
 // composite video cable 0x0500 (the E118 family's; its switch-table names EV_CONPOSITE_CONNECTED for state 0 and
 // _DISCONNECTED, D) with no cable (state 1): at state 0 E122's application took the composite output as connected
 // (getCompositeState: the switch query on 0x0500, docs/model-survey.md finding 31, D), so its output choice answered
@@ -2473,8 +2477,9 @@ export class PlaySession extends N.NavSession {
   // is the sub-CPU's port scan: PC13 (GIO port 45) is active low, and its change posts the MN the message 0x08 {level}
   // (scpudev.mjs port, D), PER_SCPU's dispatch 0x5005d43e gives it to UI_IN's group-4 producer as the switch 0x0400
   // (H-UIINSCAN's path, X), whose state 0 the application's USB test 0x50abb032 takes as connected (D). The plug drops
-  // PC13, the unplug raises it. The cable's state starts at the sub-CPU's PC13 level, USB_IDLE's: 'in' (S-SCPUDEV's
-  // SCAN_IDLE, low) by default, so a session's first cable step is an unplug, a plug with 'out'. The application's code filter 0x50abafce reads module 9
+  // PC13, the unplug raises it. The cable's state starts at the sub-CPU's PC13 level, USB_IDLE's: 'out' (high) by
+  // default on E143, so a session's first cable step is a plug, an unplug with 'in' (S-SCPUDEV's SCAN_IDLE, low; E146,
+  // E147). The application's code filter 0x50abafce reads module 9
   // (0x50abb01d) and drops the code at S-TAKEOVER's state 2 (X 2026-11-23); the readers USB_MODULE9_READERS are let
   // through S-TAKEOVER's guard from the first cable step on. Refused: a session without the sub-CPU's model, a scan
   // report not yet enabled (no 0x88 read), a plug with the cable in, an unplug with it out

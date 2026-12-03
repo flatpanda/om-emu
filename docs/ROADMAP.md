@@ -446,7 +446,8 @@ the survey table.
   PC13, reported through the group-4 producer: since 2026-10-25 the port scan runs natively at the bring-up
   (H-UIINSCAN) with PC13 low in the model, which keeps state 0, and a change of PC13 arrives as the sub-CPU's
   message `0x08` (hle-gaps/4.7.md 4.7.1). PC13 is active low and state 0 is the application's "connected", so the
-  lab's sessions start with a cable in (D, hle-gaps/4.10.md 4.10.2); S-USBCABLE follows it (first step an unplug).
+  lab's sessions started with a cable in (D, hle-gaps/4.10.md 4.10.2; E146's and E147's still do); S-USBCABLE follows
+  it (first step an unplug there, a plug on E143 since 2026-12-03).
   The code's two consumers end at S-TAKEOVER's module 9 state 2 (X). The idle at PC13 high is opt-in on E143 since
   2026-11-24 (`OM_USB_IDLE=out`): the application calls shutDown itself at the lever's off, and H-POWER follows that
   call to the last write, with the sub-CPU in standby (4.10.3). Since 2026-11-24 S-USBHOST answers the USB driver's
@@ -454,9 +455,11 @@ the survey table.
   cable out a plug issues PC_START_PC_USB_SELECT, the GUI shows "One Moment" and the PC application's startPc runs
   (X, 4.10.4). Since 2026-12-01 `out` is the default under control camapp 3 on E143: with the cable in, UI_IN's level
   getter answers the power switch with the USB switch's level while the settings item 8130 holds its default `0xA55A`,
-  so the lever's off reaches the application as OLY_POWER_SW_ON (hle-gaps/4.3.md 4.3.19). Open: `out` as every
-  session's default (golden's power sessions under camapp 1 would change, and E146 and E147 have no no-cable idle
-  image); the PC application after "One Moment" (4.10.4).
+  so the lever's off reaches the application as OLY_POWER_SW_OFF only with it out (hle-gaps/4.3.md 4.3.19). Since
+  2026-12-03 `out` is E143's default under every control camapp (hle-gaps/4.3.md 4.3.28): nothing in the firmware
+  differs by camapp there, the lab's start is the power lever's with no cable as on the ported bodies, and the
+  sub-CPU's firmware pulls PC13 up; S-SHUTDOWN stands in only with the cable in. Open: E146's and E147's no-cable
+  idle (their image holds `0x0400` at state 0); the PC application after "One Moment" (4.10.4).
 - **E137's display sync:** S-DISPSYNC stands in for the camera's release of the start's display sync (stopRecView's
   sync-word clear, then an image sync of the kind the pending state takes). What the camera waits for before the
   release is not known (I: once its through image shows; finding 100 reads it on the E118 family, the display's first

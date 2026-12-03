@@ -444,7 +444,9 @@ export async function scpuSession() {
   const { EXPECTED_ERRLOG } = await import('../src/lab/display.mjs');
   const { G4_SET, G4_IMAGE } = await import('../src/lab/play.mjs');
   const { MODEL_INFO } = await import('../src/fw/model.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  // the cable in at the start (usb_idle 'in', PC13 low), the level inboundSession's 0x08 {0} repeats and its PC13 high
+  // changes; E143's default has no cable since docs/hle-gaps/4.3.md 4.3.28 (test_usbcable.mjs usbIdleSessions)
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, usb_idle: 'in' };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
   if (!boardKnows('scpu_link')) {
     let e = null;
@@ -495,6 +497,8 @@ export async function scpuSession() {
   pl.close_session();
   if (MODEL_INFO.power_native) {
     const { POWER_OFF } = await import('../src/lab/power.mjs');
+    // S-SHUTDOWN's path: the cable in (env's usb_idle 'in'; with no cable, E143's default, the lever's off is the
+    // application's own, test_usbcable.mjs usbIdleSessions)
     powerSession(ok, new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env), MODEL, EXPECTED_ERRLOG, POWER_OFF);
   }
   return { checks, bad };

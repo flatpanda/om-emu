@@ -1,7 +1,8 @@
 // The USB cable at the event level (S-USBCABLE; play.mjs usb_input and USB_IDLE; docs/hle-gaps/4.10.md 4.10.1 to
 // 4.10.3):
-//   usbSession  (firmware; OM_EMU_MODEL, E143 by default) a play session: the cable starts in (S-SCPUDEV's PC13 low,
-//               active low), so a plug is refused first; usb unplug raises PC13, which posts 0x08 {1}; UI_IN decodes
+//   usbSession  (firmware; OM_EMU_MODEL, E143 by default) a play session started with the cable in (usb_idle 'in':
+//               S-SCPUDEV's PC13 low, active low; E143's default is 'out' since 4.3.md 4.3.28), so a plug is refused
+//               first; usb unplug raises PC13, which posts 0x08 {1}; UI_IN decodes
 //               the switch 0x0400 (0x02020400) and the code's two consumers, the application's code filter
 //               (0x50abb01d) and 0x50b7a2c4's test (0x50b7a2de), each read module 9 once, where S-TAKEOVER's state 2
 //               ends them (E143: the GUI stays in its state, no USB select screen); usb plug
@@ -21,7 +22,9 @@ export async function usbSession() {
   const { MODEL } = await import('../src/fw/model.mjs');
   const { ValueError } = await import('../src/lab/errors.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+  // the cable in at the start (usb_idle 'in': E146's and E147's only idle, E143's by choice since its default has no
+  // cable, docs/hle-gaps/4.3.md 4.3.28)
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, { ...env, usb_idle: 'in' });
   pl.open_session();
   const s = pl.session, lab = s.lab, state0 = lab.state();
   ok(lab.scpu_dev.scan.PC13 === 0 && throwsAs(() => s.usb_input('plug'), ValueError), `${MODEL}: the cable starts in (PC13 low) and a plug is refused`);

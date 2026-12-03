@@ -149,8 +149,9 @@ export const SOURCES_IMAGE = '2d930ac588014c250391d6af3a49fe7372852fc5eafbac5d2a
 const blankSources = () => SOURCE_SLOTS.map(() => ({ inserted: SOURCE_UNKNOWN, second: SOURCE_UNKNOWN }));
 // the port scan's inputs, by the GIO port the scan reads (0x80128e0) and the result bit it gives (D)
 export const SCAN_PORTS = { PC13: { gio: 45, bit: 0 }, PC5: { gio: 37, bit: 1 } };
-// The levels the model starts with (a model choice): PC13 low gives the result bit 0, which the MN turns into UI_IN's
-// switch 0x0400 at state 0, the state the lab's idle image of the E143 family keeps it in (src/lab/play.mjs
+// The levels the model starts with unless the session gives its own (a model choice; src/lab/play.mjs USB_IDLE gives
+// PC13 high, no cable, on E143 by default, docs/hle-gaps/4.3.md 4.3.28): PC13 low gives the result bit 0, which the
+// MN turns into UI_IN's switch 0x0400 at state 0, the state the lab's idle image of the E143 family keeps it in (src/lab/play.mjs
 // IDLE_SWITCH_STATES); PC5's level is ? (the MN masks its bit off). PC13 is active low, so this is a USB cable in
 // (docs/hle-gaps/4.10.md 4.10.2, D): its message 10 carries the inverted level (0x80126a2), the handler 0x801a436
 // sends 0x08 {0} for PC13 low with 0x8015d44(1), PC13 low wakes the sub-CPU from standby (WKUP2) and selects

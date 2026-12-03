@@ -1452,6 +1452,7 @@ export class PlaySession extends N.NavSession {
     this.chain_rests = 0;          // the steps H-CHAINREST ran lab time in (chain_rest)
     this.yields = new Map();       // H-YIELDREST: a native task's last dly_tsk(0), task id -> lab time (yield_rest)
     this.yield_rests = 0;          // the steps H-YIELDREST ran lab time in
+    this.rest_off = false;         // a --replay's wait to an input's logged lab time ends at it (replay_wait)
     this.scene = null;             // S-SCENE, once a scene input turns the live view on
     this.lv = null;                // the live view's attach: { device, address, key, step }
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
@@ -1530,8 +1531,8 @@ export class PlaySession extends N.NavSession {
   }
   end(token, kind, indices, hooks, extra = null) {
     if (this.camapp !== null && this.camapp.started) this.camapp.tick();   // S-MODACK replies, a due END_RECVIEW
-    const vrest = this.vsync_rest(`step ${token}`);                        // K-DISPVSYNC
-    const rest = this.yield_rest(`step ${token}`);                         // H-YIELDREST
+    const vrest = this.rest_off ? null : this.vsync_rest(`step ${token}`);                                 // K-DISPVSYNC
+    const rest = this.rest_off ? { ns: 0, slices: 0, tasks: [] } : this.yield_rest(`step ${token}`);   // H-YIELDREST
     this.audio_hw?.drain();                                                 // the audio port's PCM to the host
     const rec = super.end(token, kind, indices, hooks, extra);
     if (rest.slices) rec.yield_rest = rest;
@@ -2798,6 +2799,18 @@ export class PlaySession extends N.NavSession {
       if (CA_TASK_ENTRIES.includes(e) && this.yields.has(id) && now - this.yields.get(id) < YIELD_TICK_NS && timed.includes(id)) out.push(id);
     }
     return out;
+  }
+  // --replay (player.mjs run_replay): lab time to an input's logged lab time t_ns, a wait step that ends at it with no
+  // rest after it (K-DISPVSYNC's vsync_rest, H-YIELDREST's yield_rest). The session's step before the input ran its
+  // rests before the input's lab time was logged, so the replay's one wait meets the firmware there already; a rest of
+  // its own could only run past the logged time. X, 2026-12-03, control camapp 3 the default on E143: the session's
+  // WAIT before S1's release ended at its frame's boundary through the Player's frame (an idle slice, which ends at its
+  // target with the DISPLAY task's vsync wait open), so the replay's wait to that time found the wait open and settled
+  // on to the next frame, its release 16,642,058 ns late (test/test_mtime.mjs mtimeReplay). The mutant
+  // replay-wait-rest keeps the rests (that test's control)
+  replay_wait(t_ns, mutant = null) {
+    this.rest_off = mutant !== 'replay-wait-rest';
+    try { return this.wait_until(t_ns, 'replay'); } finally { this.rest_off = false; }
   }
   // K-DISPVSYNC (src/lab/disptask.mjs): a step that ends with the DISPLAY task waiting for a frame in the kernel (its
   // wait began in an idle slice or a rest, which end at their target) settles on: a settle runs lab time at the idle

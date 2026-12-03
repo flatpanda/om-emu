@@ -342,6 +342,9 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     // H-LABWAIT (src/dev/sched.mjs MachineTime.hold): the lab's own wait code begins (true) or ends (false); its
     // instructions move no time. Returns the hold before the call; false (and nothing) without the time option.
     timeHold(on) { live(); return mtime === null ? false : mtime.hold(on); },
+    // the lab clock's next event (ns; CLOCK_NONE when none is due), null without the time option (src/lab/display.mjs
+    // run_to_event)
+    timeNext() { live(); return mtime === null ? null : lclock.next(); },
     getRegs() { live(); return getRegs(); },
     // 'p' / 'P' (registers 0..15 as cpu.mjs getRegs / setRegs, and the lab registers 16..19: HI, unit C,
     // unit D, unit V); null for a register the stub does not have.

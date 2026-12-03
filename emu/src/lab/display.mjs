@@ -886,9 +886,15 @@ export class DisplayLab extends OsdLab {
     // under machine time the doorbell's own store instruction takes nsPerInsn after the jump (A-INSNTIME): the lab
     // rings for that much less, so a run to a limit no event comes before ends at the limit, not one instruction past
     // it (a wait cut into slices then ends where one wait does; an event in between still fires at its time, at the
-    // store's commit); a limit closer than that is rung as it is (H-RUNTOPAST may then move nothing)
+    // store's commit); a limit closer than that is rung as it is (H-RUNTOPAST may then move nothing). An event due
+    // after limit - k and at most at the limit is not rung short of either: the run stops at the event and ends one
+    // instruction past it, as a run to a later limit does, so a run to an event's own time (play.mjs to_boundary's
+    // idle slice, to the frame's event) and a --replay's run through it meet the firmware at the same instruction
+    // (rung short, the event fired at the store's commit at the limit, one instruction before the run through it took
+    // it: X, 2026-12-03, test/test_mtime.mjs mtimeReplay, S1's release 2 ns late)
     const st = this.sim.m.timeState?.() ?? null, k = st === null ? 0 : st.nsPerInsn;
-    const ring = k && limit - k > this.vsc.time() ? limit - k : limit;
+    const nx = k ? this.sim.m.timeNext() : null, atLimit = nx !== null && nx > limit - k && nx <= limit;
+    const ring = k && limit - k > this.vsc.time() && !atLimit ? limit - k : limit;
     if (this.doorbell(CMD_RUN_TO_EVENT, 0, ring)) throw new FirmwareError(`RUN_TO_EVENT(${limit}) refused at lab time ${this.vsc.time()}`);
     const sources = this.vsc.u32(DBG_EVENT_SOURCES);
     this.time_log.push([`RUN_TO_EVENT ${limit}`, this.vsc.time()]);

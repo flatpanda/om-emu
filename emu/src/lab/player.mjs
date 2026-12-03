@@ -1438,7 +1438,7 @@ export class Player {
         this.replay_limit = lab_ns || s.lab.lab_time();
         if (lab_ns && lab_ns > s.lab.lab_time()) {
           const m = this.marks();
-          s.wait_until(lab_ns, 'replay');
+          s.replay_wait(lab_ns, this.a.x_mutant);    // ends at the logged lab time, no step rest after it (play.mjs)
           if (this.a.x_mutant === 'replay-frame-wait') this.publish_frame();     // a frame after each wait
           else if (this.replay_m === null) this.replay_m = m;
         }

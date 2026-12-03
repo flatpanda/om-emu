@@ -5,7 +5,7 @@
 // that accepts at once without the stub range. Session: an E143 play session to the shooting screen, S1 and S2 (a
 // picture on the card) with --irq any (the default since 2026-12-02), every record equal to --irq tb's, the gate open
 // anywhere and CPU 0's interrupts accepted inside the firmware's tasks, not only at the idle point, and H-IRQGATE
-// reported under tb; control: the same without H-IRQSTUB fails.
+// reported under tb; control: the same without H-IRQSTUB takes interrupts inside the stand-ins' code.
 //   node emu/test/test_irqany.mjs [--units]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -105,18 +105,26 @@ export async function acceptAnySession() {
   const { openSession } = await import(path.join(REPO, 'emu/host/session.mjs'));
   const { IDLE_DONE } = await import(path.join(REPO, 'emu/src/lab/kernel.mjs'));
   const runs = {};
-  // nc-stub (the control): --irq any with H-IRQSTUB's ranges dropped (setStubCode a no-op) must fail: an interrupt taken
-  // at a stand-in's return stub, whose bytes a hook in the handler rewrites (hle.mjs RETURN), resumes on other code
+  // nc-stub (the control): --irq any with H-IRQSTUB's ranges dropped (setStubCode records them and does nothing) takes
+  // CPU 0's interrupts inside the stand-ins' code (the return stub hle.mjs RETURN and the others), which --irq any with
+  // them never does. Under the lab's DISPLAY runs (OM_EMU_DISPLAY=lab) one of those interrupts also broke the session
+  // (S-CAMAPP's start stopped with fault 3 after the third at RETURN: a stand-in in the handler's path rewrote the stub's
+  // bytes, X); with the DISPLAY task (K-DISPTASK, the default) the session's 80 or so at RETURN met no such rewrite and it
+  // passes (X, 2026-12-03), so the control counts the acceptances themselves
   for (const run of ['tb', 'any', 'nc-stub']) {
     const irq = run === 'tb' ? { irq: 'tb' } : {};          // any: the default, no option
-    const acc = { idle: 0, task: 0, pcs: new Set() };
-    let gate = null, mach = null;
+    const acc = { idle: 0, task: 0, pcs: new Set(), stub: 0 };
+    let gate = null, mach = null, ranges = [];
     const off = onMachine((m) => {
       mach = m;
-      if (run === 'nc-stub') m.setStubCode = () => {};
+      const set = m.setStubCode.bind(m);
+      m.setStubCode = (r) => { ranges = r ?? []; if (run !== 'nc-stub') set(r); };
       const intc = m.devices.intc, orig = intc.irqAccepted.bind(intc);
       intc.irqAccepted = (lv, pc, insns) => {
-        if (intc.cur === 0) { if ((pc >>> 0) === IDLE_DONE) acc.idle++; else { acc.task++; acc.pcs.add(pc >>> 0); } }
+        if (intc.cur === 0) {
+          if ((pc >>> 0) === IDLE_DONE) acc.idle++; else { acc.task++; acc.pcs.add(pc >>> 0); }
+          if (ranges.some(([a, b]) => (pc >>> 0) >= a && (pc >>> 0) < b)) acc.stub++;
+        }
         orig(lv, pc, insns);
       };
     });
@@ -129,7 +137,7 @@ export async function acceptAnySession() {
     } finally { off(); }
   }
   const { tb, any } = runs, nc = runs['nc-stub'];
-  if (nc.ok) bad.push('nc-stub: --irq any without H-IRQSTUB passed (the control did not fail)');
+  if (!(nc.acc.stub > 0) || any.acc.stub !== 0) bad.push(`CPU 0's acceptances inside the stand-ins' code: nc-stub ${nc.acc.stub} (want some: the control), any ${any.acc.stub} (want 0: H-IRQSTUB)`);
   if (!tb.ok || !any.ok) bad.push(`session not ok: tb ${tb.ok}, any ${any.ok}`);
   if (any.recs[0].gui !== 'SS_COMMON/ID_ST_CA_REQ_DISP') bad.push(`any: the open reached ${any.recs[0].gui}, not the shooting screen`);
   if (JSON.stringify(tb.recs) !== JSON.stringify(any.recs)) bad.push(`records differ: tb ${JSON.stringify(tb.recs)} any ${JSON.stringify(any.recs)}`);
@@ -138,7 +146,7 @@ export async function acceptAnySession() {
   if (!tb.gateStandIn || any.gateStandIn) bad.push(`H-IRQGATE in the summary's stand-ins: tb ${tb.gateStandIn} (want true), any ${any.gateStandIn} (want false)`);
   if (!(any.acc.task > 0)) bad.push(`any: no CPU 0 acceptance outside the idle point (${any.acc.idle} at it)`);
   if (tb.acc.task !== 0) bad.push(`tb: ${tb.acc.task} CPU 0 acceptance(s) outside the idle point (H-IRQGATE admits it alone)`);
-  return { checks: 9, bad, note: `CPU 0 acceptances: tb ${tb.acc.idle} at the idle point + ${tb.acc.task} elsewhere; any ${any.acc.idle} + ${any.acc.task} at ${any.acc.pcs.size} pcs` };
+  return { checks: 9, bad, note: `CPU 0 acceptances: tb ${tb.acc.idle} at the idle point + ${tb.acc.task} elsewhere; any ${any.acc.idle} + ${any.acc.task} at ${any.acc.pcs.size} pcs; nc-stub ${nc.acc.stub} in the stand-ins' code, its session ${nc.ok ? 'ok' : 'failed'}` };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

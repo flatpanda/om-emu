@@ -78,6 +78,16 @@ Each note was checked against the cited code. Paths are relative to the reposito
 
 **Confidence:** high that the loop yields there (D) and that the step otherwise ends with the event not run (X); medium for the end condition
 
+### 1.8 The DISPLAY task's vsync waits run lab time inside the task (K-DISPTASK with the vsync stand-in)
+
+**Where:** `emu/src/lab/display.mjs` (DisplayLab `_wait`, `run_to_frame`), `emu/src/lab/menu.mjs` (`route_rtos`: OlyEv* on the VSC vsync flags go to the host-side stand-ins for every task), `emu/src/lab/disptask.mjs` (K-DISPTASK)
+
+**Emulator:** The lab keeps the three VSC vsync flags host-side. A wait on one whose flag is clear runs the lab clock to the channel's next frame boundary inside the waiting task and returns: no other task runs in that time, and the interrupts that fall due in it are presented together when the wait returns. With K-DISPTASK (the default on E143, E146, E147) the DISPLAY task is a native kernel task, and its command handlers' waits (E143's `0x501de8ba`, DISPLAY cmd 17 waits one or two frames) take that path. Under `--irq any` the interrupts that fell due are accepted at the wait's return inside the DISPLAY task (X: level 3 and level 5 at `0x601ff8da`, the call's return), under `--irq tb` (H-IRQGATE) at the next idle point, so the two modes order the tasks differently after such a wait (X, 2026-12-03: in `test_irqany.mjs`'s session the GUI's draw task posted cmd 17 at 3679839000 ns under any and at 3681840000 ns under tb; cmd 17 then waited one frame and two frames, the second wait's jump ran 16.7 ms past an idle slice's end, and the S1 step ended 317 µs apart). A jump that ends past a slice's target also moves later steps' phase against lab-time paced work (S-TAKEMDET's offers).
+
+**Expected / concern:** On the camera the DISPLAY task blocks in the kernel's wai_flg, the other tasks and the interrupts' handlers run in their order while it waits, and the frame's handler releases it. A prototype that lets the DISPLAY task's wait block in the kernel (its pattern taken from the host flag, the frame handler's set passed to the kernel) and runs a step on while it waits made the tb and any records equal (X), but changed the start's step (the open now ends before the shooting screen without such a rest) and broke three control camapp 3 and `--cpu3 native` sessions (`test_disptask.mjs`, `test_c3power.mjs` evfSwitchSession), so it is not in the tree (docs/hle-gaps/4.1.md 4.1.9).
+
+**Confidence:** high that the jump happens in the DISPLAY task and that the acceptance point differs by mode (X); medium that native blocking is the whole fix (one session measured)
+
 ## 2. Interrupt delivery
 
 ### 2.1 No interrupts by default, and only at one gate PC when enabled (until 2026-12-02; now `--irq tb` only)

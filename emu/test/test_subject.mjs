@@ -210,7 +210,26 @@ export async function subjectSession() {
       // it was composed at, and the published status can follow an offer made in the tick at that boundary, whose
       // buffer awaits the next one (spec 5.5), or of the one before that: an offer at which LAF's tracking status
       // changes (the rider entering or leaving the AF area) writes no table, so the table can hold the result of the
-      // offer before it (spec 5.7); the frame moving with it, until it has stood at three places
+      // offer before it (spec 5.7); the frame moving with it, until it has stood at three places. On the rider: its top
+      // and bottom edges on the rider's, its two sides centred on the rider's (within 6 pixels) and its width the rider's
+      // or up to 15 % less: MDET keeps a track's size from its registration (spec 5.6, tracks across a change of scene),
+      // and a track registered as the rider comes in at the panel's left edge can take the size of a detection of the
+      // rider partly outside MDET's frame (X, 2026-12-03: 218 wide for the rider's 232 for the whole pass, its sides 10
+      // panel pixels inside the rider's), which of the offers registers it following their phase against the scene's time
+      const sides = (p, b) => {
+        const [w, , rows] = p, y0 = Math.round(b[1]) + 10, y1 = Math.round(b[3]) - 10, xs = [];
+        for (let x = Math.max(0, Math.round(b[0]) - 40); x < Math.min(w, Math.round(b[2]) + 40); x++) {
+          let n = 0;
+          for (let y = y0; y < y1; y++) if (rows[y][3 * x] === GREY[0] && rows[y][3 * x + 1] === GREY[1] && rows[y][3 * x + 2] === GREY[2]) n++;
+          if (n >= 0.7 * (y1 - y0)) xs.push(x);
+        }
+        return xs.length ? [xs[0], xs[xs.length - 1] + 1] : null;
+      };
+      const onRider = (p, b) => {
+        const c = edgeCover(p, b, GREY), sd = sides(p, b), bw = b[2] - b[0];
+        const ok = c[1] >= 0.7 && c[3] >= 0.7 && sd !== null && Math.abs((sd[0] + sd[1]) / 2 - (b[0] + b[2]) / 2) <= 6 && sd[1] - sd[0] <= bw + 8 && sd[1] - sd[0] >= 0.85 * bw;
+        return [ok, c, sd];
+      };
       await pl.input({ type: 'token', token: 'SET:1682=1' });
       await pl.input({ type: 'scene', change: { layer: { index: 1, speed: 3 } } });
       const seen = [];
@@ -224,8 +243,8 @@ export async function subjectSession() {
         // a sample whose newest candidate (the offer's own time) lies outside the 4:3 area cannot be judged: with DISP_FRAME
         // on core 3 (the default since 2026-12-02) the frame drawn is most often that offer's
         if (cand.length < 2 || cand[0][0] !== t) continue;
-        const covers = cand.map(([u, b]) => [u, b, edgeCover(png(f), b, GREY)]), hit = covers.find(([, , c]) => drawn(c));
-        ok(hit, `moving ${seen.length}: the frame lies on the rider at scene time ${t} or one or two offers before: ${covers.map(([u, b, c]) => `${u.toFixed(3)} box ${JSON.stringify(b.map(Math.round))} edges ${fmt(c)}`).join('; ')}`);
+        const p = png(f), covers = cand.map(([u, b]) => [u, b, ...onRider(p, b)]), hit = covers.find(([, , r]) => r);
+        ok(hit, `moving ${seen.length}: the frame lies on the rider at scene time ${t} or one or two offers before: ${covers.map(([u, b, , c, sd]) => `${u.toFixed(3)} box ${JSON.stringify(b.map(Math.round))} edges ${fmt(c)} sides ${JSON.stringify(sd)}`).join('; ')}`);
         if (hit) seen.push(`${Math.round(hit[1][0])}..${Math.round(hit[1][2])}`);
       }
       ok(new Set(seen).size === 3, `the frame moves with the rider: its sides at ${JSON.stringify(seen)}`);

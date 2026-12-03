@@ -19,11 +19,14 @@
 //               and their interrupt lines are not modelled; the boot's inits that start them do not run): each request
 //               their APIs post is taken off at the post and completed at the next idle point as the task completes it,
 //               in interrupt context: a request without data by its completion flag's bit 1, which its caller waits
-//               for; the GIO extension's write (the PBH's request 1 with the pins' mask, its word, a callback and its
-//               argument) by the callback with the argument, which the API calls itself while the PBH is in its state 5
-//               (I: that the task's completion calls it alike). What the expanders' pins do is not modelled; any other
-//               request stops the session. A body whose power-off sends no expander a command (E147) has none in the
-//               lab
+//               for; the GIO extension's write (either expander's request 1 with the pins' mask, the port byte, the
+//               level word, a callback and its argument; nobody waits for it) by the callback with the argument, or
+//               by nothing where the callback is 0: the task's state machine takes request 1 in its idle state,
+//               writes the chip and, at the transfer's end (request 10), defers a call of the callback when it is not
+//               0 (body: 0x500563e1, 0x500568f3, 0x50056907; the PBH's deferred call 0x50054ba3 the same bytes; the
+//               PBH's API also calls it itself while the PBH is in its state 5; docs/hle-gaps/4.1.md 4.1.25). What
+//               the expanders' pins do is not modelled; any other request stops the session. A body whose power-off
+//               sends no expander a command (E147) has none in the lab
 //   S-SHUTDOWN  with the USB cable in (the lab's idle but under control camapp 3 on E143, play.mjs usbIdle) the
 //               lever's off reaches the application as OLY_POWER_SW_ON: UI_IN's level getter 0x5014c015 answers the
 //               power switch with the USB switch's level while the settings item 8130 holds its default 0xA55A, and
@@ -115,13 +118,14 @@ export class IoExpanders {
         if (rc !== K.E_OK) throw new PowerError(`S-IOEXP: iset_flg(${id}, 1) = ${rc}`);
       });
       this.log.push(['ioexp', `${name} request ${cmd} from ${where(r.mdr)}: completed (flag ${id} bit 1)`]);
-    } else if (name === 'pbh' && cmd === IOEXP_WRITE) {
-      // the GIO extension's write: {+0 the pins' mask, +4 a byte, +8 the request's first word, +16 its callback, +20
-      // the callback's argument} (IOEXP_WRITE)
+    } else if (cmd === IOEXP_WRITE) {
+      // the GIO extension's write, on either expander (IOEXP_WRITE; the senders E143 0x50056006 body, 0x500541f3 PBH):
+      // {+0 the pins' mask, +4 the port (the mask's lowest non-zero byte), +8 the level word (not 0: the pins set),
+      // +16 its callback, +20 the callback's argument}. The task calls the callback, where it is not 0, once the
+      // chip's write is done (docs/hle-gaps/4.1.md 4.1.25); AUD_MAIN's pin writes pass none (0x50a62dc8)
       const pins = lab.sim.u32(data) >>> 0, word = lab.sim.u32(data + 8) >>> 0, cb = lab.sim.u32(data + 16) >>> 0, arg = lab.sim.u32(data + 20) >>> 0;
-      if (!cb) throw new PowerError(`S-IOEXP: the GIO extension's write from ${where(r.mdr)} has no callback`);
-      this.pending.push(() => lab.calls(disasm(cb), { a0: arg }, ISR_SP, ISR_CALLER, 5000));
-      this.log.push(['ioexp', `${name} request ${cmd} (the GIO extension's write, pins ${h8(pins)}, word ${word}) from ${where(r.mdr)}: its callback ${h8(disasm(cb))}`]);
+      if (cb) this.pending.push(() => lab.calls(disasm(cb), { a0: arg }, ISR_SP, ISR_CALLER, 5000));
+      this.log.push(['ioexp', `${name} request ${cmd} (the GIO extension's write, pins ${h8(pins)}, word ${word}) from ${where(r.mdr)}: ${cb ? `its callback ${h8(disasm(cb))}` : 'no callback'}`]);
     } else throw new PowerError(`S-IOEXP: ${name} request ${cmd} with data ${h8(data)} from ${where(r.mdr)}: not modelled (the expanders' tasks do not run)`);
     h.finish(r, { d0: 0 });
   }

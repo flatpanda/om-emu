@@ -470,6 +470,17 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   [...tp.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += tp.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// S-IOEXP's GIO extension write on either expander (test_ioexp.mjs; docs/hle-gaps/4.1.md 4.1.25): its units, the
+// senders' and completions' bytes on E143, E146 and E147, and the mode dial's Movie under control camapp 3 with
+// S-TAKEPIC: AUD_MAIN's two body pin writes taken with no callback, the stop then at the audio port's RX open; the
+// control (camapp 1) makes no body request
+{
+  const { ioexpUnits, ioexpShapes, ioexpSession } = await import('../test/test_ioexp.mjs');
+  const iu = await ioexpUnits(), ib = await ioexpShapes(), is = await ioexpSession();
+  console.log(`S-IOEXP's GIO extension write: units ${iu.checks - iu.bad.length}/${iu.checks}; bytes ${ib.checks - ib.bad.length}/${ib.checks}; the dial's Movie in play (camapp 3) ${is.checks - is.bad.length}/${is.checks}`);
+  [...iu.bad, ...ib.bad, ...is.bad].forEach((x) => console.log('  ', x));
+  bad += iu.bad.length + ib.bad.length + is.bad.length;
+}
 // a still under control camapp 3 per body (test_c3take.mjs): S1 to READY (and 103 with S-TAKERDY), S1 released alone
 // back to STANDBY with MENU taken, a full shot left in its phase with MENU untaken; E143 here, E146 and E147 each in a
 // process of its own (E147's still / movie switch at its stills position, src/fw/models.mjs switch_idle)

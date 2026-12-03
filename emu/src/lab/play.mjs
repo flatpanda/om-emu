@@ -1524,10 +1524,12 @@ export class PlaySession extends N.NavSession {
   }
   end(token, kind, indices, hooks, extra = null) {
     if (this.camapp !== null && this.camapp.started) this.camapp.tick();   // S-MODACK replies, a due END_RECVIEW
+    const vrest = this.vsync_rest(`step ${token}`);                        // K-DISPVSYNC
     const rest = this.yield_rest(`step ${token}`);                         // H-YIELDREST
     this.audio_hw?.drain();                                                 // the audio port's PCM to the host
     const rec = super.end(token, kind, indices, hooks, extra);
     if (rest.slices) rec.yield_rest = rest;
+    if (vrest) rec.vsync_rest = vrest;
     if (this.camapp !== null) rec.camapp = this.camapp.take_log();
     rec.n = this.step_no;
     this.step_no += 1;
@@ -2739,6 +2741,16 @@ export class PlaySession extends N.NavSession {
       if (CA_TASK_ENTRIES.includes(e) && this.yields.has(id) && now - this.yields.get(id) < YIELD_TICK_NS && timed.includes(id)) out.push(id);
     }
     return out;
+  }
+  // K-DISPVSYNC (src/lab/disptask.mjs): a step that ends with the DISPLAY task waiting for a frame in the kernel (its
+  // wait began in an idle slice or a rest, which end at their target) settles on: a settle runs lab time at the idle
+  // point while that wait is open (kernel.mjs idle_time), so the step ends with the task back in its receive or past
+  // its waits, as the stand-in's wait ended it. Returns {ns} or null (no such wait)
+  vsync_rest(label) {
+    const lab = this.lab, t0 = lab.lab_time();
+    if (!lab.display_task?.vsync_waiting) return null;
+    this.settle(`${label}: K-DISPVSYNC`);
+    return { ns: lab.lab_time() - t0 };
   }
   // H-YIELDREST: a step ends with lab time run on, in kernel-tick slices with the stand-ins' replies delivered after
   // each (camapp.tick, as after an idle slice), while one of the camera application's tasks is in a dly_tsk(0), at

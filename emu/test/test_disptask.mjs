@@ -7,11 +7,13 @@
 //                    (a) the default session: the start, S1 held, S2 (a shot), PLAY (the picture), PLAY back, MENU,
 //                    a row down, MENU back; with the task on, the DISPLAY task (54) is the one that took every DISPLAY
 //                    message (the start's OPEN through H-DISPSEND on the lab task, status 0), no DISPLAY loop ran on a
-//                    harness stack, and it waits in its receive at the end; its labels are in use. Control: with the
+//                    harness stack, its vsync waits blocked in the kernel (K-DISPVSYNC), and it waits in its receive
+//                    at the end; its labels are in use. Control: with the
 //                    lab's runs the task stays dormant and the loop runs on harness stacks.
 //                    (b) control camapp 3 with --cpu2 stand-in, PLAY at the start's end (4.1.9's race): No Picture
 //                    with the lab's frame, PLAY back; with the task on, task 57's cmd 15 and task 168's cmd 4 both
-//                    taken by the DISPLAY task through its queue, cmd 4 after cmd 15, each message's word 1 its
+//                    taken by the DISPLAY task through its queue, cmd 4 after cmd 15 (only the GUI's cmd 17 queued
+//                    before the key ahead of cmd 15), each message's word 1 its
 //                    sender's own task id (the lab's runs gave 168's kept cmd 4 the DISPLAY task's 54, 4.1.9).
 //                    (c) --cpu3 native, the live scene and S1 (the AF frame): the lab's frames; DISP_FRAME's cmd 6 from
 //                    core 3 left in the kernel's queue (no S-DISPQ3 run) and taken by the DISPLAY task, its reply
@@ -129,6 +131,7 @@ function sessionA(t, { both, waits }) {
       ok(waits(k) && k.task.taken >= 10 && k.task.taken_all[0].cmd === 2 && JSON.stringify(k.task.lab_sends) === JSON.stringify([{ cmd: 2, status: 0 }]) && !k.harness.length,
         `${tag}: the DISPLAY task took the ${k.task.taken} DISPLAY messages (the OPEN first, through H-DISPSEND: ${JSON.stringify(k.task.lab_sends)}), none ran on a harness stack (${JSON.stringify(k.harness)}), and it waits in its receive (state ${k.task.state}, ${k.task.receives} receives)`);
       ok(k.used.includes('K-DISPTASK') && k.used.includes('H-DISPSEND') && !l.used.includes('K-DISPTASK'), `${tag}: K-DISPTASK and H-DISPSEND in use with the task only`);
+      ok(k.task.vsync_waits > 0 && k.used.includes('K-DISPVSYNC') && !l.used.includes('K-DISPVSYNC'), `${tag}: K-DISPVSYNC, the DISPLAY task's vsync waits blocked in the kernel (${k.task.vsync_waits}, ${k.task.vsync_ms} ms of lab time)`);
       ok(l.task === null && l.state54 === TTS_DMT && l.harness.length >= 10, `control, the lab's runs: the DISPLAY task dormant (${l.state54}) and ${l.harness.length} runs on harness stacks`);
     }
   }
@@ -171,8 +174,11 @@ export async function disptaskSession() {
     const { lab: l, task: k } = r;
     if (l && k) {
       ok(l.play === GUI_NO_PICTURE && k.play === GUI_NO_PICTURE && k.back === GUI_SHOOTING && l.back === GUI_SHOOTING, `${tag}: No Picture and back (${k.play}, ${k.back}; lab ${l.play}, ${l.back})`);
+      // before cmd 15 only the GUI's cmd 17 still in the queue from before the key (K-DISPVSYNC: the Player's idle slice
+      // after the start ends at its target with the DISPLAY task waiting for a frame, and the kernel's queue keeps
+      // what 168 posted meanwhile, X; with the stand-in's wait, mutant no-dispvsync, the task had taken it before)
       const w = (x) => x.words.map(Number), i15 = k.taken.findIndex((x) => x.cmd === 15), i4 = k.taken.findIndex((x) => x.cmd === 4);
-      ok(i15 === 0 && w(k.taken[0])[1] === OXF_MAIN && i4 > i15 && w(k.taken[i4])[1] === GUI_168 && !k.harness.length && waits(k),
+      ok(i15 >= 0 && k.taken.slice(0, i15).every((x) => x.cmd === 17 && w(x)[1] === GUI_168) && w(k.taken[i15])[1] === OXF_MAIN && i4 > i15 && w(k.taken[i4])[1] === GUI_168 && !k.harness.length && waits(k),
         `${tag}: cmd 15 from task ${OXF_MAIN} and then task ${GUI_168}'s cmd 4 taken by the DISPLAY task, each word 1 its sender's id, no harness run (${JSON.stringify(k.taken.map((x) => [x.cmd, x.words[1]]))}; ${k.harness.length} harness runs)`);
       ok(k.taken.some((x) => x.cmd === 18 && w(x)[0] === 6), `${tag}: the display manager's request cmd 18 (reply to queue 6) through the queue too`);
     }

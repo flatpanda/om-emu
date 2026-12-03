@@ -14,9 +14,9 @@
 //                  command table is empty).
 //                  The power manager's 0x14 (docs/hle-gaps/4.7.md 4.7.6): at S1 TAKE_MAIN's RdyFcsRdy1 clears and then
 //                  sets the power manager's cyclic-check byte (0x50043c6c: 0 from the state's entry, 1 from its
-//                  handler 0x503c2d08), so the manager's next cyclic tick (731.7 ms after S1
-//                  since H-AUDSTART runs AUD_WAKEUP's 248 ms; the rest of the timer's period, which is 1.08 to 1.63
-//                  s, docs/hle-gaps/4.7.md 4.7.6), runs a source check, the
+//                  handler 0x503c2d08), so the manager's next cyclic tick (35 ms after S1 since K-DISPVSYNC;
+//                  731.7 ms with the vsync stand-in's wait and H-AUDSTART's 248 ms of AUD_WAKEUP; the rest of the
+//                  timer's period, which is 1.08 to 1.63 s, docs/hle-gaps/4.7.md 4.7.6), runs a source check, the
 //                  session's first: the body's battery reads as inserted, its recommend byte becomes 3, and the notice
 //                  0x500444b3 sends the sub-CPU 0x14 {0, 1, 0, 3, 0} from the manager's task (task 10). It is the
 //                  link's only transfer from S1 on and nothing comes back, with S-SCPUDEV, which keeps the two slots'
@@ -144,7 +144,7 @@ export async function secondShotSession() {
       const hex = (a, n) => Buffer.from(lab.sim.read(a >>> 0, n)).toString('hex');
       watch(UNRESPONSIVE, (l, r) => refused.push(l.sim.u32((r.sp >>> 0) + 8)), 'test refusal');
       watch(PWR_14, (l, r) => pwr.push({ task: lab.nk.entry(task()), from: disasm(r.mdr), t: lab.lab_time(), bytes: hex(r.a0, 2) + hex(r.a1, 2) }), 'test power 0x14');
-      watch(PWR_CYCLIC_SET, (l, r) => cyclic.push([r.d0 & 0xFF, disasm(r.mdr), lab.nk.entry(task())]), 'test power cyclic byte');
+      watch(PWR_CYCLIC_SET, (l, r) => cyclic.push([r.d0 & 0xFF, disasm(r.mdr), lab.nk.entry(task()), lab.lab_time()]), 'test power cyclic byte');
       watch(PWR_NOTICE, (l, r) => notices.push([r.a0, r.a1].map((a) => [22, 30, 64].map((o) => lab.sim.read((a >>> 0) + o, 1)[0]))), 'test power notice');
       const posts = [];
       lab.wrap(OLYQEWR, (prev) => (h, r) => {
@@ -168,8 +168,11 @@ export async function secondShotSession() {
         `${tag}: S1 in phase 101, the take request, 794 built in Com_EvSenderManager's case for 0x04080032 and taken in phase 102: ${JSON.stringify(seen1)}`);
       ok(main() === 'RdyFcsRdy3 0x200 0x5' && held() === 0 && (lab.nk.state(take.exp_tid) & 0xF) === 4,
         `${tag}: TAKE_MAIN waits in ${main()} (want RdyFcsRdy3, pending 0x200, pattern 0x5), TAKE_EXEC holds ${held()}, EXP_MOVIE's state ${lab.nk.state(take.exp_tid)}`);
-      ok(JSON.stringify(cyclic.map(([v, from]) => [v, from])) === JSON.stringify(CYCLIC_CALLS) && cyclic.every(([, , entry]) => entry === TAKE_MAIN_TASK) && !pwr.length,
-        `${tag}: at S1 TAKE_MAIN's RdyFcsRdy1 clears and sets the power manager's cyclic-check byte: ${JSON.stringify(cyclic.map(([v, from, entry]) => [v, h8(from), h8(entry)]))}; no 0x14 yet (${pwr.length})`);
+      // the manager's next tick may fall inside S1's 600 ms (K-DISPVSYNC moved its phase, X: 35 ms after S1, 728 ms
+      // with the vsync stand-in's wait; its count's unit is ?, docs/hle-gaps/4.7.md 4.7.6): no 0x14 before the byte is set
+      const setAt = cyclic.at(-1)?.[3] ?? Infinity;
+      ok(JSON.stringify(cyclic.map(([v, from]) => [v, from])) === JSON.stringify(CYCLIC_CALLS) && cyclic.every(([, , entry]) => entry === TAKE_MAIN_TASK) && pwr.every((x) => x.t > setAt),
+        `${tag}: at S1 TAKE_MAIN's RdyFcsRdy1 clears and sets the power manager's cyclic-check byte: ${JSON.stringify(cyclic.map(([v, from, entry]) => [v, h8(from), h8(entry)]))}; no 0x14 before the set (${JSON.stringify(pwr.map((x) => x.t - setAt))})`);
       // S1's release: the stop, command 7, left in TAKE_EXEC; the sequence in phase 111
       posts.length = 0;
       key('s1', 'up');
@@ -185,10 +188,11 @@ export async function secondShotSession() {
       // the power manager's 0x14 at its next cyclic tick: the session's first source check finds the body's
       // battery inserted (pwr_ins 0 -> 1) and sets its recommend byte 3, which the notice sends
       idle(800);
-      const p = pwr.at(-1), ms = p ? (p.t - t0) / 1e6 : null, nt = notices.at(-1);
+      // the first notice is the change; a later tick's source check finds nothing new and sends nothing
+      const p = pwr.at(-1), ms = p ? (p.t - t0) / 1e6 : null, nt = notices[0];
       ok(pwr.length === 1 && p.task === PWR_TASK && p.from === PWR_14_FROM && ms > 0 && ms < 1400 && p.bytes === '01000300'
-        && notices.length === 1 && JSON.stringify(nt) === JSON.stringify([[0, 0, 0], [1, 3, 0]]),
-        `${tag}: the power manager's task (${h8(p?.task)}) builds 0x14 from its notice (${h8(p?.from)}) ${ms?.toFixed(1)} ms after S1 with the bits and bytes ${p?.bytes}; the records' pwr_ins and recommend bytes, published and new: ${JSON.stringify(nt)}`);
+        && notices.length >= 1 && JSON.stringify(nt) === JSON.stringify([[0, 0, 0], [1, 3, 0]]) && notices.slice(1).every((x) => JSON.stringify(x) === JSON.stringify([[1, 3, 0], [1, 3, 0]])),
+        `${tag}: the power manager's task (${h8(p?.task)}) builds 0x14 from its notice (${h8(p?.from)}) ${ms?.toFixed(1)} ms after S1 with the bits and bytes ${p?.bytes}; the records' pwr_ins and recommend bytes, published and new: ${JSON.stringify(notices)}`);
       idle(1000);
       const link = lab.scpu_link.transfers.slice(x0).map((x) => x.tx), frames = lab.store_log.scpu_frames.slice(f0), dev = lab.scpu_dev;
       const kept = native ? [0, 10].map((o) => [...dev.m.sram.subarray(SCPU_PWR_OBJECT - SRAM + o, SCPU_PWR_OBJECT - SRAM + o + 2)]) : dev.sources.map((x) => [x.inserted, x.second]);

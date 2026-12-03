@@ -11,7 +11,7 @@
 //                      process: with the touch task not run (touch off, the bodies' state until 2026-11-14) the
 //                      switch to the EVF fails its re-entry check, the application's event task waiting in the touch
 //                      close; without H-CHAINREST (the mutant no-chain-rest) the open ends at the power-on state
-//                      with no frame to compose, the switch to the EVF passes and the one back to the TFT fails its
+//                      (with no frame to compose, except on E147 since K-DISPVSYNC), the switch to the EVF passes and the one back to the TFT fails its
 //                      re-entry check. E143 (bin/test.mjs's process), which has neither difference: the switch both
 //                      ways with a shot on each runs with no lab time of H-CHAINREST's and does not list it. On every
 //                      body, in this process: LV 100 ms after S2, in its rec view (the GUI's panel 0), lands on the
@@ -138,7 +138,9 @@ export async function dispswitchSession() {
   {
     const pl = open({ x_mutant: 'no-chain-rest' }), s = pl.session;
     const at = s.lab.state_names.get(s.lab.state()), f0 = frameOf(pl);
-    ok(at === POWER_ON && /composite NONE/.test(f0), `${MODEL} control, no chain rest: the open ends at ${at} with ${f0.slice(0, 120)}`);
+    // (the frame there: none to compose with the vsync stand-in's wait; on E147 since K-DISPVSYNC the start's settles
+    // run the DISPLAY task past its frame waits and a power-on frame composes, X, so only the state is checked)
+    ok(at === POWER_ON, `${MODEL} control, no chain rest: the open ends at ${at} with ${f0.slice(0, 120)}`);
     idle(pl, 1500);
     const up = thrown(() => s.display_input('eye', 1));
     idle(pl, 600);

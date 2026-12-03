@@ -253,6 +253,9 @@ export async function camDriverSession() {
       lab.sim.write(rec, Uint8Array.of(id & 0xFF, id >> 8, 0, 1));
       lab.sim.write(rec + 72, pack('<I', CAM.completion - 0x50000000 + 0x60021020));
       const d0 = deferred.length, i0 = items.length, e0 = errlogs.length;
+      // the idle slice before may end with the DISPLAY task waiting for a frame (K-DISPVSYNC), whose settle would run
+      // the frame's interrupts here: settled first, so the trace is the request's
+      s.settle(`camdrv before request ${id}`);
       mmio = [];
       const r = lab.call(CAM.sw, { a0: rec }, null, null, 20000000).d0 & 0xFFFF;
       s.settle(`camdrv request ${id}`);

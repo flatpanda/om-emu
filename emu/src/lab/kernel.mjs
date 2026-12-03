@@ -194,6 +194,10 @@ export class LabTask {
     // something: look at the interrupts again) or 'ready' (it ran firmware code in interrupt context that may have
     // made a task ready: dispatch)
     this.idle_steps = []; this.idle_step_limit = 10000;
+    // K-DISPVSYNC (src/lab/disptask.mjs idle_time): a function run at the idle point while the DISPLAY task waits for a
+    // frame in the kernel, in a settle (after its interrupt sources) and where nothing else made a task ready, that runs
+    // lab time to the next device event and returns true (false: no such wait); null without the DISPLAY task
+    this.idle_time = null;
   }
   tcb(tid) { return this.nk.tcb(tid); }
   state(tid) { return this.nk.state(tid); }
@@ -305,6 +309,7 @@ export class LabTask {
         if (step !== false) throw new AssertionError(`idle_step returned ${show(step)}`);
       }
       madeReady = this.on_idle ? this.on_idle(this) : false;
+      if (madeReady === false && this.idle_time?.()) madeReady = 'again';     // K-DISPVSYNC
       if (madeReady !== 'again') break;
       moves += 1;
       if (moves > this.idle_again_limit) {
@@ -332,6 +337,7 @@ export class LabTask {
     const log = [];
     const onIdle = (lt) => {
       if (pending()) { in_interrupt(lt, deliver); log.push('irq'); return true; }
+      if (this.idle_time?.()) { log.push('vsync'); return 'again'; }           // K-DISPVSYNC: the DISPLAY task waits for a frame
       const timed = this.nk.timed_waiters().filter((t) => t !== this.tid);
       if (timed.length && this.time_mode) log.push(`timed ${show(timed)}`);
       else if (timed.length) {

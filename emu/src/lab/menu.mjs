@@ -183,6 +183,11 @@ export function flagSatisfied(flgptn, waiptn, wfmode) {
 // is absent, the flag belongs to another CPU, the id is out of range, or the slot is unallocated.
 export const KCB_LIMITS = 60, KCB_FLGCB = 212, FLG_LIMIT_OFF = 10, FLGCB_PTN = 20;
 export function readFlagPattern(nk, sim, flgid) {
+  const flgcb = flagControlBlock(nk, sim, flgid);
+  return flgcb === null ? null : sim.u32(flgcb + FLGCB_PTN);
+}
+// The flag's FLGCB address in the native kernel's table, or null as readFlagPattern
+export function flagControlBlock(nk, sim, flgid) {
   if (!nk || !sim || typeof nk.kcb !== 'function') return null;
   const id = flgid & 0xFFFF;
   const cpu = (id >> 12) & 7, idx = id & 0xFFF;
@@ -197,7 +202,7 @@ export function readFlagPattern(nk, sim, flgid) {
   if (!flgcb) return null;
   const hdr = sim.read(flgcb, 2);
   if ((hdr[0] | hdr[1] << 8) === 0) return null;
-  return sim.u32(flgcb + FLGCB_PTN);
+  return flgcb;
 }
 const NATIVE_HOOK_LIMIT = 2000000;
 // the static constructor tables the lab runs after the memory managers' (src/lab/osd.mjs mm_ctors), as [table, count]
@@ -412,6 +417,8 @@ export class MenuLab extends T.TextDisplayLab {
         // are in docs/model-survey.md). Their wait for the channel's grant, on the same flag, which the request's own
         // callback sets before the request returns (D), is answered too
         return (hle, r) => {
+          // K-DISPVSYNC (src/lab/disptask.mjs): the DISPLAY task's own vsync wait blocks in the kernel
+          if (vsync.has(r.d0 & 0xFFFF) && this.display_task?.vsync_wait(r)) { this.route_log.add([name, 'K-DISPVSYNC']); return; }
           // S-FRAMEWAIT (a later model): the display code's wait for frames through a flag its VSC frame callback sets
           // (E144: the callback 0x5018220c, registered by 0x50185044, sets 0x600416ac; the open waits at 0x50181d17):
           // the lab clock runs to the channel's next frame boundary and the wait runs natively, so the frame IRQ's
@@ -453,6 +460,11 @@ export class MenuLab extends T.TextDisplayLab {
           }
           inner(hle, r);
         };
+      }, name + '(scoped)');
+      else if (name === 'OlyEvSt' || name === 'iOlyEvSt') this.wrap(address, (stub) => {
+        const inner = scoped(name, stub, (r) => vsync.has(r.d0 & 0xFFFF));
+        // K-DISPVSYNC: a set of the flag the DISPLAY task waits on in the kernel is the host flags' and the kernel's
+        return (hle, r) => { if (!(vsync.has(r.d0 & 0xFFFF) && this.display_task?.vsync_set(name, r))) inner(hle, r); };
       }, name + '(scoped)');
       else if (EV_WRAPPERS.has(name)) this.wrap(address, (stub) => scoped(name, stub, (r) => vsync.has(r.d0 & 0xFFFF)), name + '(scoped)');
       else if (name === 'OlyQeWr') this.wrap(address, (stub) => scoped(name, stub, (r) => (r.d0 & 0xFFFF) === change), name + '(scoped)');

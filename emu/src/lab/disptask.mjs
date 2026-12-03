@@ -24,13 +24,17 @@
 // dropped where S-CAMAPP stands in for it (camapp 1), as before; and the record (the step's dispq list, here one entry
 // per message the task takes, with its sender's task). The display stand-ins scoped to a display run (the vsync waits,
 // OlyTaSS's display clock, S-PROP, get_tid, S-HISTEND) see the DISPLAY task's own running as a display run
-// (menu.mjs in_display_run).
+// (menu.mjs in_display_run), except its vsync waits while the lab task waits for the firmware: those block in the
+// kernel (K-DISPVSYNC, vsync_wait below; docs/hle-gaps/4.1.md 4.1.20).
 import { A, MODEL } from '../fw/model.mjs';
 import { FirmwareError, where, disasm } from './hle.mjs';
 import { ValueError } from './errors.mjs';
 import { unpack, u16 } from '../util/bytes.mjs';
 import { show } from '../util/show.mjs';
 import { OPENED_WORD, HDMI_MASK } from './display.mjs';
+import { flagControlBlock, FLGCB_PTN } from './menu.mjs';
+import { non_task_context } from './kernel.mjs';
+import { packRegs } from './sim.mjs';
 
 export const DISPLAY_ENTRY = A(0x501C3035), DISPLAY_TID_WORD = A(0x60042D92), DISPLAY_QUEUE_WORD = A(0x600432D4);
 export const RECV_CALL = A(0x501C308B), RECV_RETURN = A(0x501C3092), MSG_AT = 44, DISPLAY_PRI = 26, DISPLAY_STATIC_ID = 54;
@@ -43,6 +47,9 @@ export const SCDC_POLL = A(0x501D5186) + 0x43;
 // IRQ 239's level (the HDMI init attaches it at level 5, X: test_hdmi.mjs)
 const HDMI_IRQ_LEVEL = 5;
 const TTS_WAI = 4;
+// K-DISPVSYNC: the lab time one wait of the DISPLAY task for a frame may take before it is an error (a frame is 16.7 ms
+// on the TFT and the EVF, 20 ms at the slowest of display.mjs PERIODS_US)
+const VSYNC_WAIT_LIMIT_NS = 200000000;
 // the bodies whose DISPLAY task, queue and send the lab reads through the port (E143's addresses carried to E146's and
 // E147's builds by src/fw/ports.mjs; the task's id, priority and dormancy are checked at its start, X)
 export const TASK_MODELS = ['E143', 'E146', 'E147'];
@@ -78,6 +85,11 @@ export class DisplayTask {
     this.receives = 0;             // the task's calls of its receive
     this.waiting = false;          // in its receive since the last call of it
     this.hdmi_opens = [];          // --hdmi on: the HDMI channel's line time set at a command's end {step, cmd, ...line}
+    this.vsync = true;             // K-DISPVSYNC on (start(): off under the mutant no-dispvsync)
+    this.vsync_waiting = null;     // K-DISPVSYNC: the open wait {flag, bits, ra (its return), cb (the flag's FLGCB), at, from}
+    this.vsync_waits = 0;          // K-DISPVSYNC: the waits that blocked in the kernel, their lab time, and the idle
+    this.vsync_ns = 0;             // point's moves of lab time while one was open
+    this.idle_moves = 0;
   }
   // whether the running task is the DISPLAY task
   running() { return this.tid !== null && this.lab.lt.current() === this.lab.lt.tcb(this.tid); }
@@ -97,6 +109,8 @@ export class DisplayTask {
     lab.observe(RECV_RETURN, (l, r) => this._recv_return(r), 'obs-disptask-taken');
     if (lab.hdmi) lab.observe(SCDC_POLL, (l, r) => this._scdc_poll(r), 'obs-disptask-scdc');
     lab.lt.allow.add(DISPLAY_ENTRY);
+    this.vsync = lab.mutant !== 'no-dispvsync';
+    if (this.vsync) lab.lt.idle_time = () => this.idle_time();
     const [rc] = nk.svc('act_tsk', { d0: tid }, null, 2000000);
     if (rc !== 0) throw new FirmwareError(`K-DISPTASK: act_tsk(${tid}) = ${rc}`);
     this.check_waiting('its start');
@@ -174,7 +188,80 @@ export class DisplayTask {
     this.lab.display_sends.push([r.d1, r.a0 ? this.lab.sim.read(r.a0, 16) : new Uint8Array(0), disasm(r.mdr)]);
     this.lab.passthrough(r);
   }
+  // K-DISPVSYNC (the default with the task; the mutant no-dispvsync keeps the stand-in's wait for it): the DISPLAY
+  // task's wait on a VSC vsync flag (OlyEvWt, menu.mjs route_rtos) blocks in the kernel, as on the camera (D: its
+  // command handlers wait with the firmware's OlyEvWt on the flag the channel's frame ISR sets, e.g. DISPLAY cmd 17's
+  // 0x501de8ba), while the lab task waits for the firmware (a settle, an idle slice: the kernel's settling) and outside
+  // a display run. The lab keeps the vsync flags host-side (the rtos.mjs stand-ins); display.mjs _wait would run the lab
+  // clock to the channel's next frame inside the waiting task, with no other task running and the interrupts due in
+  // that time accepted where the mode puts them (inside the task under --irq any, at the next idle point under tb,
+  // emu/FIDELITY-NOTES.md 1.8). Here the kernel's flag is given the host flag's pattern (clear: the stand-in's wait would
+  // have run to the frame) and the native OlyEvWt blocks the task; lab time then moves only at the kernel's idle point
+  // (idle_time), and the frame ISR's set (vsync_set) releases it. Returns false where the stand-in's wait stays: the
+  // flag is already set once the interrupts the lab presents now are taken (it returns at once), or outside those
+  // contexts (a harness call that runs the task, a display run)
+  vsync_wait(r) {
+    const lab = this.lab, lt = lab.lt;
+    if (!this.vsync || !this.running() || !lt.time_mode || !lt.settling || (lab.depth ?? 0) > 0 || (lab.display_runs ?? 0) > 0) return false;
+    if (this.vsync_waiting !== null) throw new FirmwareError(`K-DISPVSYNC: the DISPLAY task waits on vsync flag ${r.d0 & 0xFFFF} from ${where(r.mdr)} while its wait on flag ${this.vsync_waiting.flag} is open`);
+    const flag = r.d0 & 0xFFFF, bits = r.d1 >>> 0, saved = { ...r };
+    lab.kernel.deliver();                                   // as the stand-in's wait: the interrupts the lab presents now
+    if (lab.sim.packet('G' + packRegs(saved)) !== 'OK') throw new FirmwareError('K-DISPVSYNC: registers not restored');
+    const host = lab.kernel.flags.get(flag) ?? 0;
+    if ((host & bits) >>> 0) return false;
+    const cb = flagControlBlock(lab.nk, lab.sim, flag);
+    if (cb === null) throw new FirmwareError(`K-DISPVSYNC: vsync flag ${flag} has no control block in the kernel`);
+    const ra = saved.mdr >>> 0;
+    if (lab.hooks.has(ra)) throw new FirmwareError(`K-DISPVSYNC: the wait's return ${where(ra)} is already hooked`);
+    lab.sim.word(cb + FLGCB_PTN, host);
+    this.vsync_waiting = { flag, bits, ra, cb, at: lab.lab_time(), from: where(ra) };
+    lab.hook_rt(ra, (h, r2) => this._vsync_return(r2), 'K-DISPVSYNC return');
+    lab.sim.run([], true);                                  // the kernel's own OlyEvWt: the task blocks
+    return true;
+  }
+  // K-DISPVSYNC at the kernel's idle point (kernel.mjs LabTask idle_time: in a settle, and where nothing else would make
+  // a task ready): while the DISPLAY task waits for a frame, lab time runs to the next device event (a timer's tick, the
+  // channel's frame), whose interrupt the idle point then takes, as the camera's kernel idles until an interrupt.
+  // Returns whether it moved lab time. A settle so ends with the DISPLAY task's command past its waits, as the
+  // stand-in's wait ended it before, but with the other tasks and the interrupts' handlers run in the kernel's order
+  // while it waits; an idle slice still ends at its target
+  idle_time() {
+    const w = this.vsync_waiting, lab = this.lab;
+    if (w === null || !lab.lt.time_mode) return false;
+    const now = lab.lab_time();
+    if (now - w.at >= VSYNC_WAIT_LIMIT_NS) throw new FirmwareError(`K-DISPVSYNC: the DISPLAY task's wait on vsync flag ${w.flag} from ${w.from} not released after ${(now - w.at) / 1e6} ms of lab time`);
+    lab.run_to_event(w.at + VSYNC_WAIT_LIMIT_NS);
+    this.idle_moves += 1;
+    return true;
+  }
+  // A set of a vsync flag (OlyEvSt, iOlyEvSt) while the DISPLAY task waits on it in the kernel: the host flag as the
+  // stand-in sets it, and the kernel's own set, which releases the task (at the interrupt's end, from an ISR). A set in a
+  // task's context then is not met in the sessions and is refused. Returns false for any other set
+  vsync_set(name, r) {
+    const w = this.vsync_waiting, lab = this.lab, flag = r.d0 & 0xFFFF;
+    if (w === null || flag !== w.flag) return false;
+    if (!non_task_context(lab)) throw new FirmwareError(`K-DISPVSYNC: ${name}(flag ${flag}) from ${where(r.mdr)} in a task's context while the DISPLAY task waits on the flag in the kernel`);
+    lab.kernel.events.push(['rtos', name, `d0=0x${r.d0.toString(16)} d1=0x${r.d1.toString(16)} a0=0x${r.a0.toString(16)}`, where(r.mdr)]);
+    lab.kernel.flags.set(flag, ((lab.kernel.flags.get(flag) ?? 0) | r.d1) >>> 0);
+    lab.sim.run([], true);
+    return true;
+  }
+  // The DISPLAY task back from its wait in the kernel: the host flag consumed as the stand-in's wait consumes it (the
+  // bits waited for cleared) and the kernel's pattern set to it; another task returning through the same call site runs on
+  _vsync_return(r) {
+    const w = this.vsync_waiting, lab = this.lab;
+    if (w === null || !this.running()) { lab.sim.run([], true); return; }
+    lab.hooks.delete(w.ra);
+    this.vsync_waiting = null;
+    const host = lab.kernel.flags.get(w.flag) ?? 0;
+    if ((r.d0 | 0) !== 0 || !((host & w.bits) >>> 0)) throw new FirmwareError(`K-DISPVSYNC: the DISPLAY task's wait on vsync flag ${w.flag} returned ${r.d0 | 0} with the host flag 0x${host.toString(16)} (waited for 0x${w.bits.toString(16)})`);
+    lab.kernel.flags.set(w.flag, (host & ~w.bits) >>> 0);
+    lab.sim.word(w.cb + FLGCB_PTN, (host & ~w.bits) >>> 0);
+    this.vsync_waits += 1;
+    this.vsync_ns += lab.lab_time() - w.at;
+    lab.sim.run([], true);
+  }
   doc() {
-    return { tid: this.tid, queue: this.queue, receives: this.receives, taken: this.taken.length, lab_sends: this.lab_sends, ...(this.hdmi_opens.length ? { hdmi_opens: this.hdmi_opens } : {}) };
+    return { tid: this.tid, queue: this.queue, receives: this.receives, taken: this.taken.length, lab_sends: this.lab_sends, ...(this.vsync_waits ? { vsync_waits: this.vsync_waits, vsync_ms: Math.round(this.vsync_ns / 1e4) / 100 } : {}), ...(this.hdmi_opens.length ? { hdmi_opens: this.hdmi_opens } : {}) };
   }
 }

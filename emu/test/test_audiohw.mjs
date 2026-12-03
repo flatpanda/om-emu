@@ -346,7 +346,10 @@ export async function audioHwSession() {
   const backToBack = native.every((e, i) => !i || e.t_lab_ns === native[i - 1].t_lab_ns + Math.round(native[i - 1].frames * 1e9 / 48000));
   ok(got.length === pcm.length && got.every((v, i) => v === pcm[i]), `the WAV's samples come out of session.audio in order and unchanged: ${got.length} of ${pcm.length}`);
   ok(native.length >= 1 && backToBack && native.every((e) => e.rate === 48000 && e.channels === 2), `as back-to-back 48 kHz stereo events: ${JSON.stringify(native.map((e) => [e.t_lab_ns, e.frames]))}`);
-  ok(hw.status().time_steps > 0, `H-AUDTIME took the lab's time jumps event by event while the port played: ${hw.status().time_steps}`);
+  // with K-DISPVSYNC (the default with the DISPLAY task) the DISPLAY task's vsync waits move lab time at the kernel's
+  // idle point, event by event, so this session makes no one-jump move while the port plays (X): either path keeps pace
+  const vw = lab.display_task?.vsync_waits ?? 0;
+  ok(hw.status().time_steps > 0 || vw > 0, `H-AUDTIME took the lab's time jumps event by event while the port played, or the DISPLAY task's waits went through the kernel's idle (K-DISPVSYNC): ${hw.status().time_steps} steps, ${vw} waits`);
   // the same sound twice more, each after the release UI_OUT sends when a sound's post_end (the descriptor's +68, its
   // 0x5014fc6e) has called it: its end handler 0x5014fb87, cmd 0x49 (command_play_end) and the player's close
   // 0x50aa9795. The post_end does not come here: the period callback's end (0x50aad3c4) would run at the IRQ 43 of

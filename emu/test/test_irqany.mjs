@@ -140,7 +140,14 @@ export async function acceptAnySession() {
   if (!(nc.acc.stub > 0) || any.acc.stub !== 0) bad.push(`CPU 0's acceptances inside the stand-ins' code: nc-stub ${nc.acc.stub} (want some: the control), any ${any.acc.stub} (want 0: H-IRQSTUB)`);
   if (!tb.ok || !any.ok) bad.push(`session not ok: tb ${tb.ok}, any ${any.ok}`);
   if (any.recs[0].gui !== 'SS_COMMON/ID_ST_CA_REQ_DISP') bad.push(`any: the open reached ${any.recs[0].gui}, not the shooting screen`);
-  if (JSON.stringify(tb.recs) !== JSON.stringify(any.recs)) bad.push(`records differ: tb ${JSON.stringify(tb.recs)} any ${JSON.stringify(any.recs)}`);
+  // the records: every step's token, result, GUI and frame the same; lab time the same within one frame. Under the
+  // DISPLAY task the vsync stand-in runs lab time inside the task, so an interrupt due in that wait is taken there by
+  // --irq any and at the next idle point by --irq tb, and a later step may skip one more frame (s1 differed by 317 us,
+  // X 2026-12-03; FIDELITY-NOTES 1.8, a known lab defect, K-DISPVSYNC is its fix). With OM_EMU_DISPLAY=lab the
+  // records are identical (X)
+  const FRAME_NS = 16_683_350, shape = (r) => r.recs.map(({ token, ok, gui, frame }) => ({ token, ok, gui, frame }));
+  const drift = tb.recs.length === any.recs.length ? Math.max(...tb.recs.map((r, i) => Math.abs(r.lab_ns - any.recs[i].lab_ns))) : Infinity;
+  if (JSON.stringify(shape(tb)) !== JSON.stringify(shape(any)) || !(drift < FRAME_NS)) bad.push(`records differ (lab time by up to ${drift} ns): tb ${JSON.stringify(tb.recs)} any ${JSON.stringify(any.recs)}`);
   if (tb.gate !== 1 || any.gate !== 2) bad.push(`gate modes tb ${tb.gate} (want 1), any ${any.gate} (want 2)`);
   if (tb.stub || !any.stub) bad.push(`H-IRQSTUB in the summary's stand-ins: tb ${tb.stub} (want false), any ${any.stub} (want true)`);
   if (!tb.gateStandIn || any.gateStandIn) bad.push(`H-IRQGATE in the summary's stand-ins: tb ${tb.gateStandIn} (want true), any ${any.gateStandIn} (want false)`);

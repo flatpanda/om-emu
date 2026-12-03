@@ -32,7 +32,12 @@
 //                  route: the sequence's REQUEST_DISPLAY_RECVIEW (294) at the release starts the hold once, its
 //                  END_RECVIEW ends it. The player lists S-TAKEPIC, S-TAKECMPL and S-TAKEFREE. The control
 //                  (S-TAKEPIC off): the request is taken and not answered, no 791, no take-free event, and
-//                  H-SHOTALLOC allocates and frees a shot of its own beside the application's
+//                  H-SHOTALLOC allocates and frees a shot of its own beside the application's. S-AFRESULT (4.1.18):
+//                  S1's take-ready is preceded by TAKE_FOCUS's AF result 0x04040024, the sequence takes
+//                  CapAFL_Notify_OK (781) in phase 102 before 794 and posts START_FOCUS and END_FOCUS itself
+//                  (END_FOCUS's parameter 0, the sequence's precedence-take flag), and S-RELSEQ posts nothing at S1
+//                  in either shot (the player lists S-AFRESULT too); the control's S1 keeps S-RELSEQ's END_FOCUS
+//                  and publishes no AF result
 //   takePicBodySession (E146, E147: OM_EMU_MODEL) one S-TAKEPIC session, by the counters and the phase query alone
 //                  (the E143 watch addresses above are not ported): S1 to phase 103; S2 answered and S-TAKECMPL's
 //                  event posted on the body's own reads, the sequence in phase 109 with no S-RELSEQ post and its own
@@ -123,6 +128,38 @@ export async function takePicUnits() {
     const tc = FACTS[code]?.take_complete;
     ok(tc?.event === TAKECMPL_E143.event && tc?.queue_at === TAKECMPL_E143.queue_at, `S-TAKECMPL: ${code}'s take_complete ${JSON.stringify(tc)} (E143 ${JSON.stringify(TAKECMPL_E143)})`);
   }
+  // S-AFRESULT (4.1.18): the take-ready's event carries the AF result's turn only with S-TAKEPIC; the AF result is
+  // published through TAKE_FOCUS's publish with the in-focus or the not-in-focus code, parameter 0, and none where S1
+  // runs no AF; key() then leaves S1's focus callbacks to the sequence
+  const { AFRESULT_E143 } = await import('../src/lab/camapp.mjs');
+  const ready = [6, 0xF0050000, TAKERDY_E143.ready, packet];
+  const rOff = stub(false).take_ready(q, ready), rOn = stub(true).take_ready(q, ready);
+  ok(rOff?.af === undefined && rOn?.af === true && rOn.to === 6 && rOn.msg.join() === [0, TAKERDY_E143.event, 0].join(),
+    `S-AFRESULT: the take-ready's event ${JSON.stringify(rOn)} carries the AF result's turn with S-TAKEPIC alone (off: ${JSON.stringify(rOff)})`);
+  const afStub = (half, focus) => {
+    const st = { log: [], calls: [], settles: [], afresult_events: 0, afresult_step: null, half_af: () => half, focus_ok: () => focus,
+      s: { settle(w) { st.settles.push(w); }, lab: { call(fn, regs) { st.calls.push([fn, regs.d0 >>> 0, regs.d1]); return { d0: 0 }; } } } };
+    st.af_result = CamApp.prototype.af_result;
+    st.af_result();
+    return st;
+  };
+  const inF = afStub(true, true), outF = afStub(true, false), mf = afStub(false, true);
+  ok(inF.calls.length === 1 && inF.calls[0][0] === AFRESULT_E143.publish && inF.calls[0][1] === 0x04040024 && inF.calls[0][2] === 0 && inF.afresult_step?.ok === true && inF.afresult_events === 1 && inF.settles.length === 1
+    && outF.calls[0]?.[1] === 0x04040025 && outF.afresult_step?.ok === false && AFRESULT_E143.ng === 0x04040025,
+    `S-AFRESULT: in focus ${JSON.stringify(inF.calls)}, not in focus ${JSON.stringify(outF.calls)} (publish ${h8(AFRESULT_E143.publish)})`);
+  ok(mf.calls.length === 0 && mf.afresult_step === null && mf.afresult_events === 0, `S-AFRESULT: none where S1 runs no AF (${JSON.stringify(mf.calls)})`);
+  const keyStub = (afr) => {
+    const st = { posts: [], uploads: [], log: [], funcs: [], recording: null, takepic_held: null, shooting: true, s1_af: null, af_stage: null,
+      native_cbs_step: new Set(), native_shot_started: false, afresult_step: afr, s: { scene: null, lab: { lab_time: () => 0 }, pressed: new Set(['s1']) },
+      half_af: () => true, focus_ok: () => true, af_lock() {}, af_lock_post() {}, post(n) { st.posts.push(n); }, af_upload(i, f) { st.uploads.push([i, f.length]); } };
+    st.key = CamApp.prototype.key;
+    st.key(['s1']);
+    return st;
+  };
+  const native = keyStub({ ok: true }), relseq = keyStub(null);
+  ok(native.posts.length === 0 && native.uploads.length === 1 && native.uploads[0][1] === 1 && native.afresult_step === null
+    && relseq.posts.join() === 'START_FOCUS,END_FOCUS',
+    `S-AFRESULT: S1 with the AF result in the step posts ${JSON.stringify(native.posts)} (want none; S-AFOSD ${JSON.stringify(native.uploads)}), without it S-RELSEQ's ${JSON.stringify(relseq.posts)}`);
   return { checks, bad };
 }
 
@@ -184,8 +221,14 @@ export async function takePicSession() {
     const native = (from) => ca.native_cbs.slice(from).map(([id]) => id);
     idle(2000);
     tap('menu'); tap('menu');
+    seen.length = 0; relseq.length = 0;
+    const s1n = ca.native_cbs.length;
     key('s1', 'down'); idle(600);
     ok(ca.takepic_on === true && phase() === 103 && ca.takerdy_events === 1, `S-TAKEPIC on (${ca.takepic_on}); S1 to phase ${phase()} on S-TAKERDY's event (${ca.takerdy_events})`);
+    const s1 = seen.splice(0), s1cbs = ca.native_cbs.slice(s1n), endFocus = s1cbs.filter(([id]) => id === CBS.END_FOCUS);
+    ok(ca.afresult_events === 1 && s1.indexOf('event 781 in phase 102') > 0 && s1.indexOf('event 781 in phase 102') < s1.indexOf('event 794 in phase 102')
+      && s1cbs.some(([id]) => id === CBS.START_FOCUS) && endFocus.length === 1 && endFocus[0][1] === 0 && relseq.length === 0,
+      `S-AFRESULT: S1 ${JSON.stringify(s1)} (781 in phase 102 before 794), AF results ${ca.afresult_events}; the sequence's callbacks ${JSON.stringify(s1cbs)} (START_FOCUS ${CBS.START_FOCUS}, END_FOCUS ${CBS.END_FOCUS} once with 0), S-RELSEQ's ${JSON.stringify(relseq)} (want none)`);
     seen.length = 0; relseq.length = 0;
     const p0 = posts.length, r0 = replies.length, n0 = ca.native_cbs.length;
     key('s2', 'down'); idle(700);
@@ -227,19 +270,22 @@ export async function takePicSession() {
     key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(2000);
     const second = seen.splice(0), take2 = posts.slice(p2).filter((x) => x.q === TAKE_EXEC && x.command === TAKE_COMMAND);
     ok(second.includes('event 790 in phase 106') && second.includes('788 for shot 1') && second.at(-1) === 'event 1078 in phase 111' && phase() === 101 && take2.length === 1 && take2[0].shot === 1
-      && ca.card_images() === 2 && ca.takepic_replies === 2 && ca.takecmpl_events === 2 && ca.takefree_events === 2 && relseq.join() === 'END_FOCUS',
-      `S-TAKEFREE: a second full shot ${JSON.stringify(second)}, phase ${phase()}; its request ${JSON.stringify(take2)} (the application's shot 1 again, freed at this S1), pictures ${ca.card_images()}, replies ${ca.takepic_replies}, events ${ca.takecmpl_events} / ${ca.takefree_events}, S-RELSEQ's posts ${JSON.stringify(relseq)} (want S1's END_FOCUS alone)`);
+      && ca.card_images() === 2 && ca.takepic_replies === 2 && ca.takecmpl_events === 2 && ca.takefree_events === 2 && relseq.length === 0 && second.includes('event 781 in phase 102') && ca.afresult_events === 2,
+      `S-TAKEFREE: a second full shot ${JSON.stringify(second)}, phase ${phase()}; its request ${JSON.stringify(take2)} (the application's shot 1 again, freed at this S1), pictures ${ca.card_images()}, replies ${ca.takepic_replies}, events ${ca.takecmpl_events} / ${ca.takefree_events}, S-AFRESULT's ${ca.afresult_events}, S-RELSEQ's posts ${JSON.stringify(relseq)} (want none)`);
     ok(frees.length === 1 && frees[0][0] === 1 && frees[0][1] === h8(CAPBUF_FREE_RETURN) && ca.recview_native_holds === 2,
       `S-TAKEFREE: the application freed shot 1 through CapBuf_TakeBuff (${h8(CAPBUF_FREE_RETURN)}) at the second S1, its second use not yet (frees ${JSON.stringify(frees)}); S-RECVIEW holds ${ca.recview_native_holds}`);
-    const used = pl.stand_ins_in_use(), listed = ['S-TAKEPIC', 'S-TAKECMPL', 'S-TAKEFREE'].map((x) => used.includes(x));
-    ok(listed.every(Boolean), `S-TAKEPIC, S-TAKECMPL and S-TAKEFREE listed (${listed.join(', ')})`);
+    const used = pl.stand_ins_in_use(), listed = ['S-TAKEPIC', 'S-TAKECMPL', 'S-TAKEFREE', 'S-AFRESULT'].map((x) => used.includes(x));
+    ok(listed.every(Boolean), `S-TAKEPIC, S-TAKECMPL, S-TAKEFREE and S-AFRESULT listed (${listed.join(', ')})`);
     ok(!lab.kernel.errors.some(([c]) => (c >>> 24) === 0x25), `S-TAKEPIC: no TAKE error log (${lab.kernel.errors.filter(([c]) => (c >>> 24) === 0x25).map(([c]) => h8(c))})`);
   });
   session('control (S-TAKEPIC off)', false, (t) => {
     const { pl, ca, idle, key, tap, seen, allocs, frees, posts, relseq, phase } = t;
     idle(2000);
     tap('menu'); tap('menu');
+    seen.length = 0; relseq.length = 0;
     key('s1', 'down'); idle(600);
+    ok(relseq.includes('END_FOCUS') && ca.afresult_events === 0 && !seen.includes('event 781 in phase 102') && !pl.stand_ins_in_use().includes('S-AFRESULT'),
+      `control: S1 keeps S-RELSEQ's END_FOCUS (${JSON.stringify(relseq)}), no AF result (${ca.afresult_events}; ${JSON.stringify(seen)})`);
     seen.length = 0; relseq.length = 0;
     key('s2', 'down'); idle(700);
     ok(relseq.includes('END_SHOOTING_PICTURE') && relseq.includes('END_EXPOSE') && !seen.some((x) => /790|788|take complete/.test(x)) && ca.takecmpl_events === 0 && ca.takefree_events === 0

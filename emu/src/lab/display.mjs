@@ -130,6 +130,8 @@ export const EXPECTED_ERRLOG = new Map([[0x1C005002, 'camera state store 0x50041
 for (const [code, why] of (MODEL_INFO.card_fs?.native && MODEL_INFO.card_fs.errlog) || []) EXPECTED_ERRLOG.set(code, why);
 export const TASK_STACKS = [A(0xA20F0000), A(0xA20C0000), A(0xA2090000)];
 export const TASK_CALLERS = [A(0xA2100300), A(0xA2100340), A(0xA2100380)];
+// S-DISPQ: the lab time a display run on a firmware task may run at its idle points
+const RUN_TIME_MS = 2000;
 export const TIMER_INIT = A(0x50058959);
 export const HW_TIMER_PTR = A(0xA32CA47C);
 // the table the hardware-timer init walks: the one it keeps in HW_TIMER_PTR, or its fixed table where the build has
@@ -743,6 +745,23 @@ export class DisplayLab extends OsdLab {
     }
     const outerTask = this.run_task;
     this.run_task = runner;
+    // S-DISPQ: a run on a firmware task (a native sender, not the lab task) is a loop nested in the lab task's call
+    // (a settle's wait); at an idle point with a task in a timed wait, lab time runs to the next event, as on the
+    // camera, instead of the idle handler beneath (the settle's) waking the lab task, which would return into its own
+    // trampoline under this loop (stopped at CALLER + 7). E122's and E120's EVF playback: the run on task 146 (E122)
+    // wakes a worker (flag 0xae, 0x502f90c3) and waits for its reply (flag 0xf6, 0x502f90db); the worker, task 80,
+    // sleeps 40 ms (OlyTaSS at 0x502f9374), natively since S-LABSLEEP holds for the run's own task only
+    const lt = this.lt, idlePrev = lt?.on_idle ?? null;
+    const onFirmwareTask = runner !== null && runner !== lt.tcb(lt.tid);
+    if (onFirmwareTask) {
+      const deadline = this.lab_time() + RUN_TIME_MS * 1e6;
+      lt.on_idle = (x) => {
+        if (!lt.time_mode || !this.nk.timed_waiters().some((t) => t !== lt.tid)) return idlePrev ? idlePrev(x) : false;
+        if (this.lab_time() >= deadline) throw new FirmwareError(`S-DISPQ: ${label} on task ${h8(runner)} had not ended after ${RUN_TIME_MS} ms of lab time; tasks ${JSON.stringify([...(this.task_states?.() ?? [])])}`);
+        this.run_to_event(deadline);
+        return 'again';
+      };
+    }
     this.depth += 1;
     try {
       // a fourth nested run raises IndexError (TASK_STACKS has three levels); undefined here would fall back to
@@ -755,6 +774,7 @@ export class DisplayLab extends OsdLab {
     } finally {
       this.depth -= 1;
       this.run_task = outerTask;
+      if (onFirmwareTask) lt.on_idle = idlePrev;
       if (saved === undefined) this.hooks.delete(key); else this.hooks.set(key, saved);
       if (wait !== null) { if (evSaved === undefined) this.hooks.delete(evKey); else this.hooks.set(evKey, evSaved); }
     }

@@ -147,6 +147,21 @@ export const TAKE_COMMANDS = { Idle: [0, 7], RdyTrig2Wait: [7, 11] };
 // after its command 11 / 18 test (0x503b7901)
 export const TAKE_COMPLETE_E143 = { event: 0x04080033, queue_at: 4 };
 export const TAKE_COMPLETE_POST_E143 = 0x503B41E1, TAKE_COMPLETE_KEEP_E143 = 0x503B7901;
+// TAKE_FOCUS's AF result (fact 'af_result', src/fw/facts.mjs afResult; S-AFRESULT): E143's codes, the AF library's
+// result callback (0x509ad97d), its in-focus and not-in-focus publishes (0x509ade22, 0x509ade4c: `mov CODE,d0; clr
+// d1; call`), the system's publish they call (0x50025088) and TAKE_FOCUS's result callback the function calls after
+// them (0x509ad948, from 0x509aded9)
+export const AF_RESULT_E143 = { ok: 0x04040024, ng: 0x04040025 };
+export const AF_RESULT_CB_E143 = 0x509AD97D, AF_RESULT_OK_E143 = 0x509ADE22, AF_RESULT_NG_E143 = 0x509ADE4C;
+export const AF_PUBLISH_E143 = 0x50025088, AF_TAKE_CB_E143 = 0x509AD948;
+// REC_IMAGE's take-free event for the still record request (fact 'take_free', src/fw/facts.mjs takeFree; S-TAKEFREE):
+// E143's values (the request's command and the parameter block's HandleTarget and flag offsets), and the three sites
+// the rule reads at: REC_MAIN's receive's 15-word copy of the parameter block (its store 0x50539c5f), the still
+// handler's HandleTarget set (0x5053a339) and REC_IMAGE's publish (0x505421db, before 0x50542219's call of the module
+// event post 0x50025095)
+export const TAKE_FREE_E143 = { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 };
+export const TAKE_FREE_COPY_E143 = 0x50539C5F, TAKE_FREE_HANDLE_E143 = 0x5053A339, TAKE_FREE_POST_E143 = 0x505421DB;
+export const MODULE_EVENT_POST_E143 = 0x50025095;
 export const TAKE_EXPOSURE_E143 = { record: { size: 96, fill: 0x503BF619, flags: 0x40000000, reads: [[41002, 6], [41034, 8], [41018, 10], [41082, 12]] },
   range: { fn: 0x50599812, low: 38166, high: 38168 }, copy: [[6, 38164], [8, 38172], [10, 38178], [56, 38170], [60, 38180], [58, 38176]] };
 export const TAKE_COPY_E143 = 0x503BCDAC, TAKE_FILL_E143 = 0x503BBD26;

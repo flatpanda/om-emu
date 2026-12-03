@@ -448,7 +448,8 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 // reply once the lab's picture of the application's own shot is recorded; 791 and the rec view natively; S-TAKECMPL's
 // take-complete event brings 790, and the native sequence returns to STANDBY with no S-RELSEQ callback at S2;
 // S-TAKEFREE's take-free event brings 788 and the application's free; S-AFRESULT's AF result brings 781 and the
-// sequence's own END_FOCUS, with no S-RELSEQ callback at S1 (4.1.18); E146 and E147 each in a process of its own
+// sequence's own END_FOCUS, with no S-RELSEQ callback at S1 (4.1.18); S-RELSEQ retired on that route (4.1.21); E146
+// and E147 each in a process of its own, S-AFRESULT and S-TAKEFREE there too
 {
   const { takePicSession } = await import('../test/test_takepic.mjs');
   const { spawnSync } = await import('node:child_process');

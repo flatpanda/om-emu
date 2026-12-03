@@ -50,7 +50,7 @@ import path from 'node:path';
 import { imageBase, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
-  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
+  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, TAKE_FREE_E143, takeFree, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, AD_E143 } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
 import { imageView, ImageRangeError } from '../src/fw/image.mjs';
@@ -622,6 +622,18 @@ const TAKE_COMPLETE_FOUND = {
   E146: { event: 0x04080033, queue_at: 4 },
   E147: { event: 0x04080033, queue_at: 4 },
 };
+// TAKE_FOCUS's AF result (af_result; src/fw/facts.mjs afResult) and REC_IMAGE's take-free event (take_free;
+// takeFree) where recFile reads: E143's as S-AFRESULT's and S-TAKEFREE's E143 values (docs/hle-gaps/4.1.md 4.1.18,
+// 4.1.19), E146's and E147's as read in their code by hand (D, 2026-12-03, docs/hle-gaps/4.1.md 4.1.21): the AF
+// library's result callback publishes `mov 0x04040024,d0; clr d1; call` at E146 0x509c6e5c / E147 0x509cbbcd and
+// `mov 0x04040025,d0; clr d1; call` at E146 0x509c6e86 / E147 0x509cbbf7, both to the system's publish (E146
+// 0x50025153, E147 0x500250d2); REC_MAIN's receive copies the parameter block's 15 words from +8 to the packet's +40
+// (E146 0x505171eb..0x505171f9, E147 the same form) and +86 to the packet's +196 (E146 0x50517291..0x50517296), the
+// still handler sets HandleTarget +100 from +40 (E146 0x5051782f, E147 0x50526915), and REC_IMAGE publishes
+// 0x040800f0 with HandleTarget where +196 is set (E146 0x5051f3e2..0x5051f465, E147 0x5052e4d2..0x5052e555)
+const AF_RESULT_FOUND = { E143: AF_RESULT_E143, E146: { ok: 0x04040024, ng: 0x04040025 }, E147: { ok: 0x04040024, ng: 0x04040025 } };
+const TAKE_FREE_FOUND = { E143: TAKE_FREE_E143, E146: { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 },
+  E147: { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 } };
 // TAKE's exposure for a still's record (take_exposure; src/fw/facts.mjs takeExposure) where recFile reads: E143's as
 // S-EXIFPRM gives it, E146's and E147's as read in their code by hand (D, 2026-11-14: StlRdy1's call of the ring's
 // getter E146 0x503bb6f1 / E147 0x503c597f, `udfu01 96,d0`, and of the fill with the record alone, E146 0x503bfe9c /
@@ -1412,6 +1424,22 @@ export function factsTests() {
       const post = refused(0x503b41ea, 0xcc, /StlEnd2's take-complete post at 0x503b41e1 is not E143's form/);
       const word = refused(0x503b7913, run[0x503b7913 - 0x50000000] + 4, /reads 0x62a4b5b4, Standby's keep 0x503b7901 writes 0x62a4b5b8/);
       ok(post === true && word === true, `takeComplete: the post's load into another register and the keep's other word refused: ${post}, ${word}`);
+    }
+    // TAKE_FOCUS's AF result and REC_IMAGE's take-free event (af_result, take_free) where recFile reads: E143's
+    // equal S-AFRESULT's and S-TAKEFREE's values there; E146's and E147's as found (docs/hle-gaps/4.1.md 4.1.21)
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.af_result, AF_RESULT_FOUND[code]), `${code}: af_result ${hx(placed?.af_result ?? placed)}, found ${hx(AF_RESULT_FOUND[code] ?? 'none')}`);
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.take_free, TAKE_FREE_FOUND[code]), `${code}: take_free ${hx(placed?.take_free ?? placed)}, found ${hx(TAKE_FREE_FOUND[code] ?? 'none')}`);
+    // and refuse a form they do not know: E143's image with the in-focus publish's `clr d1` made `clr d0` (0x509ade28:
+    // 04 -> 00), and with REC_MAIN's store of the packet's +220 taking another offset (0x50539d1c: dc -> de)
+    if (code === 'E143' && placed?.af_result && placed?.take_free) {
+      const refused = (fn, o, v, re) => {
+        const m = run.slice();
+        m[o - 0x50000000] = v;
+        try { fn(m, at); return 'read'; } catch (e) { return re.test(e.message) || e.message; }
+      };
+      const af = refused(afResult, 0x509ade28, 0x00, /the in-focus publish at 0x509ade22 is not E143's/);
+      const free = refused(takeFree, 0x50539d1c, 0xde, /0 stores of the packet's \+220 after REC_MAIN's parameter copy/);
+      ok(af === true && free === true, `afResult / takeFree: the publish's other clear and REC_MAIN's store elsewhere refused: ${af}, ${free}`);
     }
     // TAKE's exposure for a still's record (take_exposure, src/fw/facts.mjs takeExposure) where recFile reads: E143's
     // equals the values S-EXIFPRM uses there; E146's and E147's as found (docs/hle-gaps/4.3.md 4.3.13)

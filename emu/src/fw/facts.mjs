@@ -18,7 +18,9 @@ import {
   SHOTS_QUERY_E143, AD_E143, SECTION_SWITCH, STORAGE_LIB, MEDIA_STATUS_E143, MOUNT_STATE_E143, REC_FILE_E143,
   REC_IMAGE_E143, IMGPRO_UNIT_E143, DUAL_SLOT_E143, TAKE_API_POST_E143, TAKE_SEND_E143, TAKE_CONTROL_40_E143,
   TAKE_FUNC29_E143, TAKE_API_E143, TAKE_PACKET_KEEP_E143, TAKE_EVENT_POST_E143, TAKE_REPLY_E143,
-  TAKE_MAIN_E143, TAKE_COMMANDS, TAKE_COMPLETE_POST_E143, TAKE_COMPLETE_KEEP_E143, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
+  TAKE_MAIN_E143, TAKE_COMMANDS, TAKE_COMPLETE_POST_E143, TAKE_COMPLETE_KEEP_E143, AF_RESULT_CB_E143, AF_RESULT_OK_E143,
+  AF_RESULT_NG_E143, AF_PUBLISH_E143, AF_TAKE_CB_E143, TAKE_FREE_E143, TAKE_FREE_COPY_E143, TAKE_FREE_HANDLE_E143,
+  TAKE_FREE_POST_E143, MODULE_EVENT_POST_E143, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
   dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, AE_INTERP, AE_INIT_E143,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
@@ -4458,6 +4460,90 @@ export function takeComplete(img, at) {
   return { event: u32(img, post + 10), queue_at: img[keep + 13] };
 }
 
+// TAKE_FOCUS's AF result as S-AFRESULT publishes it (fact 'af_result', src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.18,
+// 4.1.21), read at the E143 places where recFile reads REC_FILE (E143, E146, E147). D on E143 unless tagged; each site
+// is E143's instructions with the values read left open (X: E146 and E147 hold both forms):
+// - ok / ng: the AF library's result callback (AF_RESULT_CB_E143) publishes `mov CODE,d0; clr d1; call P` at
+//   AF_RESULT_OK_E143 and AF_RESULT_NG_E143 (`call` d32 or d16), both to the place of E143's system publish
+//   (AF_PUBLISH_E143), both within AF_RESULT_SPAN bytes after the callback's entry
+// - the callback then calls TAKE_FOCUS's result callback (the place of AF_TAKE_CB_E143) within AF_RESULT_SPAN bytes
+//   after the not-in-focus publish (`call` d16 or d32), as E143's does at 0x509aded9
+// Throws where a form is missing or a call goes elsewhere
+const AF_RESULT_SPAN = 0x600;
+const AF_PUBLISH_FORM = [0xfc, 0xcc, null, null, null, null, 0x04];
+export function afResult(img, at) {
+  const rule = 'afResult', D = (o) => h8(0x50000000 + o);
+  const place = (e143, what) => { const p = at(e143); if (p === null) throw new Error(`${rule}: ${what} (E143 ${h8(e143)}) is not placed`); return p - 0x50000000; };
+  const cb = place(AF_RESULT_CB_E143, 'the AF library\'s result callback'), publish = place(AF_PUBLISH_E143, 'the system\'s publish');
+  const take = place(AF_TAKE_CB_E143, 'TAKE_FOCUS\'s result callback');
+  const site = (e143, what) => {
+    const o = place(e143, what);
+    if (!bytesAt(img, o, AF_PUBLISH_FORM)) throw new Error(`${rule}: ${what} at ${D(o)} is not E143's \`mov CODE,d0; clr d1\``);
+    const c = callAt(img, o + 7);
+    if (!c || c.to !== publish) throw new Error(`${rule}: ${what}'s call at ${D(o + 7)} is not to the system's publish ${D(publish)}`);
+    if (o < cb || o >= cb + AF_RESULT_SPAN) throw new Error(`${rule}: ${what} at ${D(o)} is not in the result callback ${D(cb)}'s first 0x${AF_RESULT_SPAN.toString(16)} bytes`);
+    return { o, code: u32(img, o + 2) };
+  };
+  const ok = site(AF_RESULT_OK_E143, 'the in-focus publish'), ng = site(AF_RESULT_NG_E143, 'the not-in-focus publish');
+  if (ok.code === ng.code) throw new Error(`${rule}: the in-focus and the not-in-focus publishes both load ${h8(ok.code)}`);
+  let hand = null;
+  for (let o = ng.o + 7; o < ng.o + AF_RESULT_SPAN && hand === null; o++) { const c = callAt(img, o); if (c && c.to === take && (img[o] === 0xcd || img[o] === 0xdd)) hand = o; }
+  if (hand === null) throw new Error(`${rule}: no call of TAKE_FOCUS's result callback ${D(take)} in the 0x${AF_RESULT_SPAN.toString(16)} bytes after the not-in-focus publish ${D(ng.o)}`);
+  return { ok: ok.code, ng: ng.code };
+}
+
+// REC_IMAGE's take-free event for the application's still record request as S-TAKEFREE publishes it (fact 'take_free',
+// src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.19, 4.1.21), read at the E143 places where recFile reads REC_FILE (E143,
+// E146, E147). D on E143 unless tagged; the sites are E143's instructions with the offsets read left open (X: E146 and
+// E147 hold every form; their packets differ, the parameter block's offsets do not):
+// - REC_IMAGE's publish (TAKE_FREE_POST_E143): `mov d2,a0; movhu (a0),d0; add HT,a3; mov (a3),a0` (HT the packet's
+//   HandleTarget), then within TAKE_FREE_SPAN bytes `mov (a3),d1; mov EVENT,d0; mov 0,a0; call` to the place of the
+//   module event post (MODULE_EVENT_POST_E143); the gate before it, the last `movhu (FLAG,a3),d0; cmp 0,d0` within
+//   TAKE_FREE_SPAN bytes, gives the packet's flag offset FLAG (E143 +220, E146 and E147 +196)
+// - REC_MAIN's still handler (TAKE_FREE_HANDLE_E143): `mov HT,a3; add a2,a3; mov (SRC,a2),d0; mov d0,(a3)`, the same
+//   HT, SRC the packet's word it takes HandleTarget from
+// - REC_MAIN's receive (TAKE_FREE_COPY_E143): the copy loop of 15 words from the parameter block's +B to the packet's
+//   +DST (`add B,a1` or `mov B,a1; add a2,a1`, then `mov DST,a0; add a3,a0; setlb; exthu d0; asl2 d0; mov (d0,a1),d1;
+//   inc d2; mov d1,(d0,a0)`), SRC within its 15 words: handle_at = B + SRC - DST; and after it, within TAKE_FREE_COPY_SPAN
+//   bytes, the one store `movhu d0,(FLAG,a3)` of the gate's FLAG, whose `movhu (OFF,aN),d0` at most 6 bytes before
+//   gives flag_at = OFF
+// command (16) stays E143's: the application's API sender asks it (X on each body in play). Throws where a form is
+// missing, found twice or the offsets disagree
+const TAKE_FREE_SPAN = 0x60, TAKE_FREE_COPY_SPAN = 0x200, TAKE_FREE_WORDS = 15;
+const FREE_POST_FORM = [0xf1, 0xe8, 0xf0, 0x60, 0x23, null, 0xf0, 0x03];
+const FREE_COPY_TAIL = [0x90, null, 0xf1, 0x7c, 0xdb, 0x1c, 0x54, 0xf3, 0x11, 0x48, 0xf3, 0x50];
+export function takeFree(img, at) {
+  const rule = 'takeFree', D = (o) => h8(0x50000000 + o);
+  const place = (e143, what) => { const p = at(e143); if (p === null) throw new Error(`${rule}: ${what} (E143 ${h8(e143)}) is not placed`); return p - 0x50000000; };
+  const post = place(TAKE_FREE_POST_E143, 'REC_IMAGE\'s take-free publish'), events = place(MODULE_EVENT_POST_E143, 'the module event post');
+  if (!bytesAt(img, post, FREE_POST_FORM)) throw new Error(`${rule}: REC_IMAGE's take-free publish at ${D(post)} is not E143's form`);
+  const ht = img[post + 5], calls = [];
+  for (let o = post + 8; o < post + TAKE_FREE_SPAN; o++) {
+    if (bytesAt(img, o, [0x77, 0xfc, 0xcc, null, null, null, null, 0x90, 0x00]) && callAt(img, o + 9)?.to === events) calls.push(u32(img, o + 3));
+  }
+  if (calls.length !== 1) throw new Error(`${rule}: ${calls.length} publishes of HandleTarget through the module event post in the 0x${TAKE_FREE_SPAN.toString(16)} bytes after ${D(post)}, want one`);
+  let flagPk = null;
+  for (let o = post - TAKE_FREE_SPAN; o < post; o++) if (bytesAt(img, o, [0xfa, 0x63, null, null, 0xa0, 0x00])) flagPk = img[o + 2] | img[o + 3] << 8;
+  if (flagPk === null) throw new Error(`${rule}: no \`movhu (FLAG,a3),d0; cmp 0,d0\` in the 0x${TAKE_FREE_SPAN.toString(16)} bytes before the publish ${D(post)}`);
+  const hd = place(TAKE_FREE_HANDLE_E143, 'REC_MAIN\'s still handler');
+  if (!bytesAt(img, hd - 4, [0x9f, ht, 0xf1, 0x7b, 0xf8, 0x02, null, 0x63])) throw new Error(`${rule}: REC_MAIN's still handler at ${D(hd)} does not set HandleTarget +${ht} from a packet word`);
+  const src = img[hd + 2];
+  const cp = place(TAKE_FREE_COPY_E143, 'REC_MAIN\'s parameter copy'), loop = cp - 10;
+  if (!bytesAt(img, loop, FREE_COPY_TAIL)) throw new Error(`${rule}: REC_MAIN's parameter copy at ${D(cp)} is not E143's loop`);
+  const dst = img[loop + 1];
+  const b = img[loop - 2] === 0x21 ? img[loop - 1] : bytesAt(img, loop - 4, [0x95, null, 0xf1, 0x79]) ? img[loop - 3] : null;
+  if (b === null) throw new Error(`${rule}: REC_MAIN's parameter copy ${D(loop)} has no source offset (\`add B,a1\` or \`mov B,a1; add a2,a1\`) before it`);
+  if (src < dst || src >= dst + 4 * TAKE_FREE_WORDS || (src - dst) % 4) throw new Error(`${rule}: HandleTarget's source +${src} is not one of the copy's words +${dst}..`);
+  const stores = [];
+  for (let o = cp; o < cp + TAKE_FREE_COPY_SPAN; o++) {
+    if (!bytesAt(img, o, [0xfa, 0x73, flagPk & 0xff, flagPk >> 8])) continue;
+    const r = [6, 5, 4, 3].map((k) => o - k).filter((k) => img[k] === 0xf8 && (img[k + 1] & 0xfc) === 0x60);
+    stores.push(r.length ? img[r.at(-1) + 2] : null);
+  }
+  if (stores.length !== 1 || stores[0] === null) throw new Error(`${rule}: ${stores.length} stores of the packet's +${flagPk} after REC_MAIN's parameter copy ${D(cp)}${stores.length === 1 ? ' with no parameter load before it' : ''}, want one`);
+  return { command: TAKE_FREE_E143.command, handle_at: b + src - dst, flag_at: stores[0], event: calls[0] };
+}
+
 // TAKE's exposure for a still's record as S-EXIFPRM gives it (fact 'take_exposure', src/lab/rec.mjs; docs/hle-gaps/4.3.md
 // 4.3.13), read where recFile reads REC_FILE (E143, E146, E147). D on E143 unless tagged; the single still's TAKE_MAIN
 // states in order are StlRdy1, StlRdy2 and StlTake (the state table as takeRequests reads it, by name):
@@ -6630,6 +6716,10 @@ export function readPlacedFacts({ img, at }) {
   if (recF !== undefined) facts.take_requests = takeRequests(img, at, qewr);
   // TAKE's take-complete event as S-TAKECMPL posts it, on the same bodies
   if (recF !== undefined) facts.take_complete = takeComplete(img, at);
+  // TAKE_FOCUS's AF result as S-AFRESULT publishes it, and REC_IMAGE's take-free event as S-TAKEFREE publishes it, on
+  // the same bodies
+  if (recF !== undefined) facts.af_result = afResult(img, at);
+  if (recF !== undefined) facts.take_free = takeFree(img, at);
   // TAKE's exposure for a still's record as S-EXIFPRM gives it, on the same bodies
   if (recF !== undefined) facts.take_exposure = takeExposure(img, at);
   // TAKE's shot for a still as H-SHOTALLOC allocates it, on the same bodies

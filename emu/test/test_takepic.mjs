@@ -1,5 +1,5 @@
 // S-TAKEPIC, TAKE_MAIN's reply to the take-picture request under control camapp 3 (docs/hle-gaps/4.1.md 4.1.16, 4.1.17,
-// 4.1.19; src/lab/camapp.mjs, src/lab/rec.mjs H-SHOTALLOC):
+// 4.1.19, 4.1.21; src/lab/camapp.mjs, src/lab/rec.mjs H-SHOTALLOC):
 //   takePicUnits    (no firmware) the held request's life on a stub of the camera application: S-TAKERDY holds the
 //                  take-picture request (command 11) only with S-TAKEPIC on, H-SHOTALLOC gets the packet's shot id
 //                  once, the reply goes to S-MODACK's queue of replies only after the shot was taken for a picture,
@@ -37,12 +37,19 @@
 //                  CapAFL_Notify_OK (781) in phase 102 before 794 and posts START_FOCUS and END_FOCUS itself
 //                  (END_FOCUS's parameter 0, the sequence's precedence-take flag), and S-RELSEQ posts nothing at S1
 //                  in either shot (the player lists S-AFRESULT too); the control's S1 keeps S-RELSEQ's END_FOCUS
-//                  and publishes no AF result
+//                  and publishes no AF result. S-RELSEQ retired on the route (4.1.21): the player does not list it
+//                  (its control does); the units: an S1 with no AF result and an S2 with no take-picture request
+//                  post and time nothing on the route, S-RELSEQ's S1 and S2 off it as before, a movie on the route
+//                  stops the session; S-AFRESULT's and S-TAKEFREE's facts on E146 and E147 equal E143's values
 //   takePicBodySession (E146, E147: OM_EMU_MODEL) one S-TAKEPIC session, by the counters and the phase query alone
-//                  (the E143 watch addresses above are not ported): S1 to phase 103; S2 answered and S-TAKECMPL's
-//                  event posted on the body's own reads, the sequence in phase 109 with no S-RELSEQ post and its own
-//                  END_EXPOSE, one picture; after the releases STANDBY (101) with its own END_SHOOTING_PICTURE and
-//                  REQUEST_DISPLAY_RECVIEW (S-RECVIEW's hold), no TAKE error log, S-TAKEPIC and S-TAKECMPL listed
+//                  (the E143 watch addresses above are not ported): S1 in the session's MF to phase 103 with no AF
+//                  result and no focus callback; S2 answered and S-TAKECMPL's event posted on the body's own reads,
+//                  the sequence in phase 109 with no S-RELSEQ post and its own END_EXPOSE, one picture, S-TAKEFREE's
+//                  event; after the releases STANDBY (101) with its own END_SHOOTING_PICTURE and
+//                  REQUEST_DISPLAY_RECVIEW (S-RECVIEW's hold); then S-AF (MODE_FOCUS 0) and a second shot: the
+//                  application frees the first shot at S1 (the rule takeShot's free), S-AFRESULT's event, the
+//                  sequence's START_FOCUS and END_FOCUS(0), two pictures, two take-free events (4.1.21); no TAKE
+//                  error log, S-TAKEPIC, S-TAKECMPL, S-TAKEFREE and S-AFRESULT listed, S-RELSEQ not
 //   node emu/test/test_takepic.mjs [units|session]   (OM_EMU_MODEL=E146 / E147 for the other bodies: the body session alone)
 import { fileURLToPath } from 'node:url';
 
@@ -130,14 +137,17 @@ export async function takePicUnits() {
   }
   // S-AFRESULT (4.1.18): the take-ready's event carries the AF result's turn only with S-TAKEPIC; the AF result is
   // published through TAKE_FOCUS's publish with the in-focus or the not-in-focus code, parameter 0, and none where S1
-  // runs no AF; key() then leaves S1's focus callbacks to the sequence
-  const { AFRESULT_E143 } = await import('../src/lab/camapp.mjs');
+  // runs no AF (4.1.21: where the sequence posted no START_FOCUS in the step, its own focus-mode test); key() then
+  // leaves S1's focus callbacks to the sequence
+  const camapp = await import('../src/lab/camapp.mjs'), { AFRESULT_E143 } = camapp;
   const ready = [6, 0xF0050000, TAKERDY_E143.ready, packet];
   const rOff = stub(false).take_ready(q, ready), rOn = stub(true).take_ready(q, ready);
   ok(rOff?.af === undefined && rOn?.af === true && rOn.to === 6 && rOn.msg.join() === [0, TAKERDY_E143.event, 0].join(),
     `S-AFRESULT: the take-ready's event ${JSON.stringify(rOn)} carries the AF result's turn with S-TAKEPIC alone (off: ${JSON.stringify(rOff)})`);
   const afStub = (half, focus) => {
-    const st = { log: [], calls: [], settles: [], afresult_events: 0, afresult_step: null, half_af: () => half, focus_ok: () => focus,
+    const { CBS } = camapp;
+    const st = { log: [], calls: [], settles: [], afresult_events: 0, afresult_step: null, focus_ok: () => focus,
+      native_cbs_step: new Set(half ? [CBS.START_FOCUS] : []),
       s: { settle(w) { st.settles.push(w); }, lab: { call(fn, regs) { st.calls.push([fn, regs.d0 >>> 0, regs.d1]); return { d0: 0 }; } } } };
     st.af_result = CamApp.prototype.af_result;
     st.af_result();
@@ -148,18 +158,39 @@ export async function takePicUnits() {
     && outF.calls[0]?.[1] === 0x04040025 && outF.afresult_step?.ok === false && AFRESULT_E143.ng === 0x04040025,
     `S-AFRESULT: in focus ${JSON.stringify(inF.calls)}, not in focus ${JSON.stringify(outF.calls)} (publish ${h8(AFRESULT_E143.publish)})`);
   ok(mf.calls.length === 0 && mf.afresult_step === null && mf.afresult_events === 0, `S-AFRESULT: none where S1 runs no AF (${JSON.stringify(mf.calls)})`);
-  const keyStub = (afr) => {
-    const st = { posts: [], uploads: [], log: [], funcs: [], recording: null, takepic_held: null, shooting: true, s1_af: null, af_stage: null,
-      native_cbs_step: new Set(), native_shot_started: false, afresult_step: afr, s: { scene: null, lab: { lab_time: () => 0 }, pressed: new Set(['s1']) },
-      half_af: () => true, focus_ok: () => true, af_lock() {}, af_lock_post() {}, post(n) { st.posts.push(n); }, af_upload(i, f) { st.uploads.push([i, f.length]); } };
-    st.key = CamApp.prototype.key;
-    st.key(['s1']);
+  const keyStub = (afr, { route = false, downs = ['s1'], funcs = [] } = {}) => {
+    const st = { posts: [], timed: [], uploads: [], log: [], funcs: [...funcs], recording: null, takepic_held: null, takepic_due: null, takepic_on: route, shooting: true, s1_af: null, af_stage: null,
+      native_cbs_step: new Set(), native_shot_started: false, afresult_step: afr, release: 0, views: new Map(),
+      s: { scene: null, lab: { lab_time: () => 0 }, pressed: new Set(downs) },
+      half_af: () => true, focus_ok: () => true, af_lock() {}, af_lock_post() {}, post(n) { st.posts.push(n); }, at(t, n) { st.timed.push(n); }, tick() {},
+      af_upload(i, f) { st.uploads.push([i, f.length]); } };
+    for (const m of ['key', 'relseq_retired']) st[m] = CamApp.prototype[m];
+    st.key(downs);
     return st;
   };
   const native = keyStub({ ok: true }), relseq = keyStub(null);
   ok(native.posts.length === 0 && native.uploads.length === 1 && native.uploads[0][1] === 1 && native.afresult_step === null
     && relseq.posts.join() === 'START_FOCUS,END_FOCUS',
     `S-AFRESULT: S1 with the AF result in the step posts ${JSON.stringify(native.posts)} (want none; S-AFOSD ${JSON.stringify(native.uploads)}), without it S-RELSEQ's ${JSON.stringify(relseq.posts)}`);
+  // S-RELSEQ retired on S-TAKEPIC's native route (4.1.21): an S1 with no take-ready in its step and an S2 with no
+  // take-picture request post nothing and time nothing; off the route (S-TAKEPIC off, control camapp 1) S-RELSEQ's
+  // S2 posts its callbacks as before; a movie on the route stops the session
+  const r1 = keyStub(null, { route: true }), r2 = keyStub(null, { route: true, downs: ['s1', 's2'] }), off2 = keyStub(null, { downs: ['s1', 's2'] });
+  ok(r1.posts.length === 0 && r1.uploads.length === 0 && /no AF result in the step .*retired/.test(r1.log.at(-1)?.[1])
+    && r2.posts.length === 0 && r2.timed.length === 0 && r2.release === 0 && /without a take-picture request/.test(r2.log.at(-1)?.[1]),
+    `S-RELSEQ retired on the route: S1 posts ${JSON.stringify(r1.posts)} (${r1.log.at(-1)?.[1]}), S2 posts ${JSON.stringify(r2.posts)} and times ${JSON.stringify(r2.timed)} (${r2.log.at(-1)?.[1]}), want none`);
+  ok(off2.posts.join() === 'START_FOCUS,END_FOCUS,START_SHOOTING_PICTURE,START_EXPOSE' && off2.timed.join() === 'END_EXPOSE,END_SHOOTING_PICTURE,START_RECVIEW,END_RECVIEW,START_THROUGH_IMAGE_PROCESS' && off2.release === 1,
+    `S-RELSEQ off the route: S1 and S2 post ${JSON.stringify(off2.posts)}, time ${JSON.stringify(off2.timed)}`);
+  const { MODEL_INFO } = await import('../src/fw/model.mjs');
+  let movie = null;
+  try { keyStub(null, { route: true, downs: [], funcs: [MODEL_INFO.func_movie ?? 27] }); } catch (e) { movie = e.message; }
+  ok(movie !== null && /RECORDING_MOVIE .* retired/.test(movie), `S-RELSEQ retired on the route: a movie there stops the session (${movie})`);
+  // S-AFRESULT's and S-TAKEFREE's facts on E146 and E147 (the rules afResult and takeFree, src/fw/ports.mjs) equal E143's
+  for (const code of ['E146', 'E147']) {
+    const af = FACTS[code]?.af_result, tf = FACTS[code]?.take_free;
+    ok(af?.ok === AFRESULT_E143.ok && af?.ng === AFRESULT_E143.ng, `S-AFRESULT: ${code}'s af_result ${JSON.stringify(af)}`);
+    ok(['command', 'handle_at', 'flag_at', 'event'].every((k) => tf?.[k] === TAKEFREE_E143[k]), `S-TAKEFREE: ${code}'s take_free ${JSON.stringify(tf)} (E143 ${JSON.stringify(TAKEFREE_E143)})`);
+  }
   return { checks, bad };
 }
 
@@ -275,7 +306,7 @@ export async function takePicSession() {
     ok(frees.length === 1 && frees[0][0] === 1 && frees[0][1] === h8(CAPBUF_FREE_RETURN) && ca.recview_native_holds === 2,
       `S-TAKEFREE: the application freed shot 1 through CapBuf_TakeBuff (${h8(CAPBUF_FREE_RETURN)}) at the second S1, its second use not yet (frees ${JSON.stringify(frees)}); S-RECVIEW holds ${ca.recview_native_holds}`);
     const used = pl.stand_ins_in_use(), listed = ['S-TAKEPIC', 'S-TAKECMPL', 'S-TAKEFREE', 'S-AFRESULT'].map((x) => used.includes(x));
-    ok(listed.every(Boolean), `S-TAKEPIC, S-TAKECMPL, S-TAKEFREE and S-AFRESULT listed (${listed.join(', ')})`);
+    ok(listed.every(Boolean) && !used.includes('S-RELSEQ'), `S-TAKEPIC, S-TAKECMPL, S-TAKEFREE and S-AFRESULT listed (${listed.join(', ')}), S-RELSEQ not (retired: ${used.includes('S-RELSEQ')})`);
     ok(!lab.kernel.errors.some(([c]) => (c >>> 24) === 0x25), `S-TAKEPIC: no TAKE error log (${lab.kernel.errors.filter(([c]) => (c >>> 24) === 0x25).map(([c]) => h8(c))})`);
   });
   session('control (S-TAKEPIC off)', false, (t) => {
@@ -286,6 +317,7 @@ export async function takePicSession() {
     key('s1', 'down'); idle(600);
     ok(relseq.includes('END_FOCUS') && ca.afresult_events === 0 && !seen.includes('event 781 in phase 102') && !pl.stand_ins_in_use().includes('S-AFRESULT'),
       `control: S1 keeps S-RELSEQ's END_FOCUS (${JSON.stringify(relseq)}), no AF result (${ca.afresult_events}; ${JSON.stringify(seen)})`);
+    ok(pl.stand_ins_in_use().includes('S-RELSEQ'), 'control: S-RELSEQ listed');
     seen.length = 0; relseq.length = 0;
     key('s2', 'down'); idle(700);
     ok(relseq.includes('END_SHOOTING_PICTURE') && relseq.includes('END_EXPOSE') && !seen.some((x) => /790|788|take complete/.test(x)) && ca.takecmpl_events === 0 && ca.takefree_events === 0
@@ -325,22 +357,48 @@ export async function takePicBodySession() {
     const phase = () => lab.call(PHASE_QUERY, {}, null, null, 200000).d0;
     const relseq = [], post_all = ca.post_all.bind(ca);
     ca.post_all = (list) => { relseq.push(...list.map(([name]) => name)); return post_all(list); };
+    // api_rec's free of a take buffer (the rule takeShot's free, src/fw/ports.mjs FACTS take_shot), counted
+    const { FACTS } = await import('../src/fw/ports.mjs');
+    const frees = [];
+    lab.observe(FACTS[MODEL].take_shot.free, (l, r) => frees.push(r.d0 & 0xFFFF), 'test shot free');
     idle(2000);
     tap('menu'); tap('menu');
+    const s1n = ca.native_cbs.length;
     key('s1', 'down'); idle(600);
     ok(ca.takepic_on === true && phase() === 103 && ca.takerdy_events === 1, `${MODEL}: S-TAKEPIC on (${ca.takepic_on}); S1 to phase ${phase()} on S-TAKERDY's event (${ca.takerdy_events})`);
+    // the session starts in MF on these bodies (the focus-mode property reads 1, X): the sequence asks no AF, posts
+    // neither START_FOCUS nor END_FOCUS, and S-AFRESULT publishes nothing (4.1.21); S-RELSEQ, retired, nothing
+    const s1cbs = ca.native_cbs.slice(s1n).map(([id]) => id);
+    ok(ca.afresult_events === 0 && !s1cbs.includes(CBS.START_FOCUS) && !s1cbs.includes(CBS.END_FOCUS) && relseq.length === 0,
+      `${MODEL}: S1 in MF: S-AFRESULT's events ${ca.afresult_events} (want 0); the sequence's S1 callbacks ${JSON.stringify(s1cbs)} (no START_FOCUS ${CBS.START_FOCUS} or END_FOCUS ${CBS.END_FOCUS}), S-RELSEQ's ${JSON.stringify(relseq)} (want none)`);
     relseq.length = 0;
     const n0 = ca.native_cbs.length, native = () => ca.native_cbs.slice(n0).map(([id]) => id);
     key('s2', 'down'); idle(700);
     ok(ca.takepic_replies === 1 && ca.takecmpl_events === 1 && phase() === 109 && ca.card_images() === 1 && relseq.length === 0
       && native().includes(CBS.START_EXPOSE) && native().includes(CBS.END_EXPOSE),
       `${MODEL}: S2 answered (${ca.takepic_replies}), S-TAKECMPL's event (${ca.takecmpl_events}), phase ${phase()} (want 109), pictures ${ca.card_images()}, S-RELSEQ's posts ${JSON.stringify(relseq)}, the sequence's own ${JSON.stringify(native())}`);
+    ok(ca.takefree_events === 1 && frees.length === 0, `${MODEL}: S-TAKEFREE's take-free event for the still record request (${ca.takefree_events}), no free yet (${JSON.stringify(frees)})`);
     key('s2', 'up'); key('s1', 'up'); idle(2500);
     ok(phase() === 101 && native().includes(CBS.END_SHOOTING_PICTURE) && native().includes(CBS_REQUEST_DISPLAY_RECVIEW) && ca.recview_native_holds === 1 && relseq.length === 0,
       `${MODEL}: after the releases phase ${phase()} (want STANDBY 101); the sequence's callbacks ${JSON.stringify(native())} (END_SHOOTING_PICTURE ${CBS.END_SHOOTING_PICTURE}, REQUEST_DISPLAY_RECVIEW ${CBS_REQUEST_DISPLAY_RECVIEW}), S-RECVIEW holds ${ca.recview_native_holds}, S-RELSEQ's ${JSON.stringify(relseq)}`);
+    // S-AF (MODE_FOCUS 0 through the settings' own setter, E143's id; X: the property then reads 0): S-AFRESULT's
+    // AF result by the body's own codes, and the sequence posts START_FOCUS and END_FOCUS(0) itself (4.1.21);
+    // S-TAKEFREE: the application frees the shot natively at this S1, and the second full shot runs the same
+    const MM = await import('../src/lab/menu.mjs');
+    lab.call(MM.API_SET, { d0: 25, d1: 0 }, null, null, 50000000);
+    s.settle('test S-AF');
+    idle(500);
+    const s2n = ca.native_cbs.length;
+    key('s1', 'down'); idle(600);
+    const freed = [...frees], af = ca.native_cbs.slice(s2n), endFocus = af.filter(([id]) => id === CBS.END_FOCUS);
+    ok(ca.afresult_events === 1 && af.some(([id]) => id === CBS.START_FOCUS) && endFocus.length === 1 && endFocus[0][1] === 0 && phase() === 103 && relseq.length === 0,
+      `${MODEL}: S1 in S-AF: S-AFRESULT's events ${ca.afresult_events}; the sequence's S1 callbacks ${JSON.stringify(af)} (START_FOCUS ${CBS.START_FOCUS}, END_FOCUS ${CBS.END_FOCUS} once with 0), phase ${phase()}, S-RELSEQ's ${JSON.stringify(relseq)} (want none)`);
+    key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(2500);
+    ok(freed.length === 1 && phase() === 101 && ca.card_images() === 2 && ca.takefree_events === 2 && relseq.length === 0,
+      `${MODEL}: the second S1 frees the shot (${JSON.stringify(freed)}), the second shot to phase ${phase()}, pictures ${ca.card_images()}, take-free events ${ca.takefree_events}, S-RELSEQ's posts ${JSON.stringify(relseq)}`);
     const used = pl.stand_ins_in_use(), take = lab.kernel.errors.filter(([c]) => (c >>> 24) === 0x25);
-    ok(used.includes('S-TAKEPIC') && used.includes('S-TAKECMPL') && !used.includes('S-TAKEFREE') && take.length === 0,
-      `${MODEL}: S-TAKEPIC and S-TAKECMPL listed (${used.includes('S-TAKEPIC')}, ${used.includes('S-TAKECMPL')}), S-TAKEFREE not (E143's only: ${used.includes('S-TAKEFREE')}); TAKE error logs ${take.map(([c]) => h8(c)).join(' ') || 'none'}`);
+    ok(['S-TAKEPIC', 'S-TAKECMPL', 'S-TAKEFREE', 'S-AFRESULT'].every((x) => used.includes(x)) && !used.includes('S-RELSEQ') && take.length === 0,
+      `${MODEL}: S-TAKEPIC, S-TAKECMPL, S-TAKEFREE and S-AFRESULT listed (${['S-TAKEPIC', 'S-TAKECMPL', 'S-TAKEFREE', 'S-AFRESULT'].map((x) => used.includes(x)).join(', ')}), S-RELSEQ not (${used.includes('S-RELSEQ')}); TAKE error logs ${take.map(([c]) => h8(c)).join(' ') || 'none'}`);
   } catch (e) { bad.push(`${MODEL}: ${e.message.slice(0, 800)}`); }
   pl.close_session();
   return { checks, bad };

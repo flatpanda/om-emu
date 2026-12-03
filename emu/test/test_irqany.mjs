@@ -1,7 +1,8 @@
 // Interrupt acceptance at any instruction boundary (the machine's acceptAny, emu/ARCHITECTURE.md F03 phase 3, ISA
 // spec 11.6). Units: the cases of the TB-layout refusals (test_irq.mjs) and a few more, each accepted at the
 // boundary the one-instruction mode (a look after every instruction) accepts at, unsliced and in slices of 1 and 3,
-// with no refusal; A-ACCEPT's wait for undefined flags and H-IRQSTUB's wait in the lab's stub code, with the control
+// with no refusal; on machine time a timer expiry at a slice's end looked at that boundary, also at a breakpoint;
+// A-ACCEPT's wait for undefined flags and H-IRQSTUB's wait in the lab's stub code, with the control
 // that accepts at once without the stub range. Session: an E143 play session to the shooting screen, S1 and S2 (a
 // picture on the card) with --irq any (the default since 2026-12-02), every record equal to --irq tb's on lab time
 // (on machine time, the players' default, the tokens, results, GUI states and frames; the lab times part), the gate open
@@ -25,8 +26,8 @@ export async function acceptAnyUnits() {
   const remap = [0xfc, 0xdc, ...le(0x98100058), 0xfc, 0xce, ...le(0x14161514), 0x68];   // the window to segment 0x14
   const VEC = (BOARD.vector_page | 0xf0f0) >>> 0, SP0 = 0x20100;
   // The run's end: 'accepted at PC' (the vector's break, with the pushed frame {PSW, PC} below SP0) or its stop.
-  const run = (machine, { gate, gatePc = 0, pre = false, code, at = 0x1000, insns = 0, stops = [], builtins = [], stub = null }, slice) => {
-    const sim = new S.Simulator({ rom, createHash, machine, ...(slice ? { slice } : {}) }, 200);
+  const run = (machine, { gate, gatePc = 0, pre = false, code, at = 0x1000, insns = 0, stops = [], builtins = [], stub = null, setup = null, limit = 200 }, slice) => {
+    const sim = new S.Simulator({ rom, createHash, machine, ...(slice ? { slice } : {}) }, limit);
     sim.write(0x8000 + 4 * 5, new Uint8Array([0xf0, 0xf0]));
     sim.write(VEC, new Uint8Array([0xff]));                       // the level-5 vector: a break
     if (stub) sim.m.setStubCode(stub);
@@ -34,6 +35,7 @@ export async function acceptAnyUnits() {
     intc.set_gate(gate, gatePc);
     intc.set_test(new Map([[210, 1]]));
     if (pre) I.cpu_store(sim, level, 1 << 5);
+    if (setup) setup(sim);
     sim.write(at, new Uint8Array(code));
     sim.reset({ pc: at, sp: SP0, psw: 0x0F00, insns });
     try {
@@ -78,6 +80,25 @@ export async function acceptAnyUnits() {
     n++;
     const got = run({}, c, null);
     if (got !== want) bad.push(`${id} (the default): ${got}, want ${want}`);
+  }
+  // machine time (src/dev/sched.mjs): timer channel 1 (period 1 us, IRQ 138 at level 5) started at the run's lab time
+  // expires at the 500th nop's commit (2 ns each), the end of a slice the scheduler cut there; the request is looked at
+  // that boundary, 0x11f4, as an instruction's own raise is (case raise), also when 0x11f4 is a breakpoint (d-plain:
+  // the look before the stop; before 2026-12-03 the slice's request went to the next slice as a kick, accepted one
+  // instruction late at 0x11f5, and at a breakpoint not looked at, the stop at 0x11f4 with it presented: E137's idle
+  // point under the players' machine time)
+  const timer = (sim) => {
+    I.cpu_store(sim, 0x99200000 + 4 * 138, 1 << 5);
+    const tm = sim.m.devices.timer;
+    tm.write(0x104, 0, 4, false); tm.write(0x300, 1, 4, false); tm.write(0x004, 0x80, 4, false);
+  };
+  const nops = [...new Array(600).fill(0xcb), 0xff];
+  for (const [id, stops] of [['mt-raise', []], ['mt-stop', [0x11f4]]]) {
+    for (const slice of [null, 1, 3]) {
+      n++;
+      const got = run({ acceptAny: true, time: { nsPerInsn: 2 } }, { gate: 2, code: nops, stops, setup: timer, limit: 2000 }, slice);
+      if (got !== 'accepted at 0x11f4') bad.push(`${id} (machine time${slice ? `, slices of ${slice}` : ''}): ${got}, want accepted at 0x11f4`);
+    }
   }
   // H-IRQSTUB: the instructions after the store are stub code ([0x100e, 0x1010)); the request waits until pc leaves it
   const stubCase = { gate: 2, code: [0x40, ...store, 0xcb, 0xcb, 0x40, 0xff] };

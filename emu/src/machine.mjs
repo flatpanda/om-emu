@@ -445,6 +445,12 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
                 if (S.kick) timeKick = true;
                 S.kick = k0;
               }
+              // acceptAny (ISA spec 11.6): a request a commit at this slice boundary raised (the last slice's events,
+              // the woken cores' turns) is looked at here, at the boundary after the instruction that reached its
+              // time, as kickLook looks right after an instruction that raised one; handed to run() as a kick it
+              // would be looked at only after core 0's next instruction, and not at all when core 0 stands at a
+              // breakpoint (run() stops there first: the lab's idle point would see it presented, not taken)
+              if (timeKick && acceptAny) { timeKick = false; r = RUN_VISIT; break; }
               const i0 = S.insns, b = mtime.budget(budget), k = timeKick;
               timeKick = false;
               r = cores === null ? run(b, resumed, k) : cores.run0(b, resumed, k);
@@ -453,6 +459,9 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
               mtime.sync();
               mtime.slices++;
               timeKick = S.kick; S.kick = false;
+              // a slice that stopped at a breakpoint arrival whose commit raised a request looks before the stop, as
+              // an instruction's own raise is looked at before the next pc's breakpoint (acceptAny, above)
+              if (r === RUN_BP && timeKick && acceptAny) { timeKick = false; r = RUN_VISIT; }
               if (r !== RUN_LIMIT || (S.limit && S.insns >= S.limit) || n >= budget) break;
               budget -= n; resumed = true;
             }

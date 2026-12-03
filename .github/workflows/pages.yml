@@ -34,7 +34,10 @@ jobs:
         with:
           path: _site
 
+  # A private repository has no Pages site to deploy to (the deployment is refused with a 404), so the site is built
+  # and tested there and published only from a public one.
   deploy:
+    if: ${{ !github.event.repository.private }}
     needs: build
     runs-on: ubuntu-24.04
     permissions:

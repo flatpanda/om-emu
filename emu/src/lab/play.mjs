@@ -2532,12 +2532,8 @@ export class PlaySession extends N.NavSession {
       const c0 = lab.uiin_codes.length;
       lab.cpu_store(HDMI_DOORBELL, (UNPLUG << 24) >>> 0);
       this.hdmi_plugged = false;
-      const follow = !!this.camapp?.native_tra;                    // as at the plug (below)
-      if (follow) this.camapp.prop_follow = true;
-      try {
-        return this.wait_until(lab.lab_time() + HDMI_PLUG_MS * 1000000, tag, true,
-          { kind: 'hdmi', extra: () => ({ hdmi: this.hdmi_status(), uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => h8(x)) }) });
-      } finally { if (follow) this.camapp.prop_follow = false; }
+      return this.wait_until(lab.lab_time() + HDMI_PLUG_MS * 1000000, tag, true,
+        { kind: 'hdmi', extra: () => ({ hdmi: this.hdmi_status(), uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => h8(x)) }) });
     }
     if (this.hdmi_plugged) throw new ValueError('hdmi plug: the cable is in already');
     const lab = this.lab, tag = 'hdmi plug', edid = sinkEdid();
@@ -2548,15 +2544,12 @@ export class PlaySession extends N.NavSession {
     lab.cpu_store(HDMI_DOORBELL, (PLUG << 24) >>> 0);
     this.hdmi_plugged = true;
     // under control camapp 3 the component's TRA 588 opens the device and CapIod writes the output-device property
-    // (16): S-PROP follows its write for the step, as in the display switch (native_switch), so that setOutputType's
-    // read (0x50abd8aa through 0x50ab651a) sees the HDMI output and lays the GUI out for it (X: with the panel's value
-    // it prints "not connected to HDMI"; docs/hle-gaps/4.9.md 4.9.3)
-    const follow = !!this.camapp?.native_tra;
-    if (follow) this.camapp.prop_follow = true;
-    try {
-      return this.wait_until(lab.lab_time() + HDMI_PLUG_MS * 1000000, tag, true,
-        { kind: 'hdmi', extra: () => ({ hdmi: this.hdmi_status(), uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => h8(x)) }) });
-    } finally { if (follow) this.camapp.prop_follow = false; }
+    // (16, then 17 at the second open): S-PROP follows its writes (camapp.mjs prop_follow, on for the whole session,
+    // as the chain runs past the step), so that setOutputType's read (0x50abd8aa through 0x50ab651a) sees the HDMI
+    // output and lays the GUI out for it (X: with the panel's value it prints "not connected to HDMI";
+    // docs/hle-gaps/4.9.md 4.9.3, 4.1.md 4.1.23)
+    return this.wait_until(lab.lab_time() + HDMI_PLUG_MS * 1000000, tag, true,
+      { kind: 'hdmi', extra: () => ({ hdmi: this.hdmi_status(), uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => h8(x)) }) });
   }
   // The camera's tilt (acc.mjs): roll and pitch in degrees, level (0, 0) at the start. ACC_MAIN takes the new sample at
   // its next cycle; the step waits TILT_MS of lab time (ROTATE_TILT_MS with --rotate on) and records the sample, the
@@ -2913,11 +2906,8 @@ export class PlaySession extends N.NavSession {
     lab.call(EYE_SET, { d0: state }, null, null, 20000);           // H-EYESTATE
     const eye = lab.sim.read(EYE_WORD, 1)[0];
     if (eye !== state) throw new PlayError(`H-EYESTATE: ${h8(EYE_SET)}(${state}) left ${h8(EYE_WORD)} = ${eye}`);
-    this.camapp.prop_follow = true;                               // S-PROP follows CapIod's write (camapp.mjs)
-    try {
-      this.settle(`SWITCH:${want}`);
-      this.camapp.pump();
-    } finally { this.camapp.prop_follow = false; }
+    this.settle(`SWITCH:${want}`);                                 // S-PROP follows CapIod's write (camapp.mjs prop_follow)
+    this.camapp.pump();
     lab.harvest();
     const trace = lab.b2_trace.slice(b0), names = trace.map((t) => t[1]);
     const vt20 = trace.filter((t) => t[1] === 'vt+20 ret').map((t) => t[2]);

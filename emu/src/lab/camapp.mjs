@@ -1031,7 +1031,7 @@ export class CamApp {
     this.hdmi_aud_answered = 0;   // S-HDMIAUD: the reply reads answered
     this.calib_answered = 0;   // A-HDMICAL: the predicate's reads of the calibration word answered
     this.outdev_prop = undefined;   // S-OUTDEV: the output-device property CapIod writes in the event (null: none yet)
-    this.prop_follow = false;       // camapp 3's display switch: S-PROP follows the property's writes (install)
+    this.prop_follow = false;       // control camapp 3: S-PROP follows the property's writes (install; set below)
     this.aflock = false;       // S-AFLOCK: installed (E143 with UI_OUT running); af_stage: null, 'ready' (S1 down),
     this.af_stage = null;      // 'focus' (the AF lock holds); aflock_fed: the END_FOCUS(OK)s fed so far (the player
     this.aflock_fed = 0;       // lists the stand-in once one was); 'finish': READY_FINISH with no AF (HALF_AF)
@@ -1041,6 +1041,7 @@ export class CamApp {
     // control camapp 3: the components with the transaction path native (TRAACK_KEPT); tra_native: [id, caller, the
     // exec's result or null where its return was not observed] of each transaction handed to the exec
     this.native_tra = this.components && !!session.opts.camapp_native_tra;
+    this.prop_follow = this.native_tra;
     this.tra_native = [];
     this.tra_returns = new Map();
     this.posting_cbs = false;  // true while S-RELSEQ / S-AFLOCK is calling SHOOT_POST itself
@@ -1679,18 +1680,20 @@ export class CamApp {
     const fd = fact('func_direct.id', { sp: 28 });
     lab.observe(FUNC_DIRECT_RUN, (l, r) => this.funcs.push(fd.reg ? r[fd.reg] >>> 0 : lab.sim.u32((r.sp >>> 0) + fd.sp)), 'S-RELSEQ function direct');
     lab.hook(TRA_EXEC_CALL, (h, r) => tra(h, r, false), 'S-TRAACK');
-    // CapIod's write of the output-device property. S-OUTDEV keeps the one its event makes (output_device). In control
-    // camapp 3's display switch (play.mjs native_switch, which sets prop_follow for its step) CapIod runs the output
-    // change itself (TRA 588 natively), and S-PROP's value follows its write as it is made, so that the application's
-    // reads at S-PROP's sites see the device the firmware opened: with the value of the lab's last open the
-    // application sends the GUI 131 again and again (X; docs/hle-gaps/4.3.md 4.3.10). The HDMI plug and unplug under
-    // camapp 3 follow it too (play.mjs hdmi_input): with the panel's value setOutputType found no HDMI output and laid
-    // nothing out on channel 0 (X; docs/hle-gaps/4.9.md 4.9.3)
+    // CapIod's write of the output-device property. S-OUTDEV keeps the one its event makes (output_device). Under
+    // control camapp 3 (prop_follow: the whole session) CapIod runs every output change itself (TRA 588 natively: the
+    // display switch, play.mjs native_switch; the HDMI plug and unplug, hdmi_input), and S-PROP's value follows its
+    // write as it is made, so that the application's reads at S-PROP's sites see the device the firmware opened: with
+    // the value of the lab's last open the application sends the GUI 131 again and again (X; docs/hle-gaps/4.3.md
+    // 4.3.10), and setOutputType finds no HDMI output and lays nothing out on channel 0 (X; docs/hle-gaps/4.9.md
+    // 4.9.3). It is not scoped to the input's step, since the firmware's chain is not: under K-DISPVSYNC the plug's
+    // second open (TRA 588, CapIod's 17) comes after the plug's 100 ms, and with S-PROP held at 16 there the
+    // application asked for the output change again at each read (X; docs/hle-gaps/4.1.md 4.1.23)
     if (this.outdev !== null || this.native_tra) lab.observe(OUTDEV_PROP_SET, (l, r) => {
       if ((r.d0 & 0xFFFF) !== lab.prop_device) return;
       if (this.prop_follow) {
         const v = r.d1 >>> 0;
-        this.log.push(['outdev', `S-PROP: property ${lab.prop_device} = ${v}, as written from ${where(r.mdr)} (the display switch)`]);
+        this.log.push(['outdev', `S-PROP: property ${lab.prop_device} = ${v}, as written from ${where(r.mdr)} (the firmware's output change)`]);
         lab.props.set(lab.prop_device, v);
       } else if (this.outdev_prop !== undefined) this.outdev_prop = r.d1 >>> 0;
     }, 'S-OUTDEV (output-device property)');

@@ -27,10 +27,18 @@
 //   init-read      none on E142 (no CPU load of a preload row's source after the boot)
 //   unloaded-read  none on E143, E146 and E147 in the loaded-ranges mode
 // The movie scripts and the menu walk add no site on E143, E146 and E147 (X, 2026-11-23).
+// Widened 2026-12-03 for E143 after CPU 1 went native there (segment 8's step and the AV middleware init on CPU 1):
+// stock section 8 code (0x51669b12, 0x51787a7a, 0x516c6a35, 0x516c9671/8f/b8/da, 0x51679633, 0x51680166,
+// 0x5168c0f1: 10 sites in an S1, S2, playback, menu run, 144k..796k instructions in) stores into 0x603919ac..0x60398ae4,
+// inside the range the reset head's third copy (0x5000019b, 0x73d4 bytes in place, src/fw/facts.mjs headCopies, D)
+// puts at 0x60391800..0x60398bd4. Section 8's statics (I: a byte scan of the block for words naming that range finds
+// 1,308 in section 8 and at most 61 in any other section, X), which no stock site wrote while section 8's code did
+// not run. CPU 1 runs natively on E143 alone (--cpu1, src/lab/play.mjs), so no E146 or E147 session meets them (X).
 export const STRICT_ALLOW = {
   E143: [
     { kind: 'image-store', addr: [0x6034d000, 0x60379fc0], why: "the reset head's copy at 0x50000178 puts 0x6034d000..0x60379fc0 in place; stock code writes it from the boot on (in-place statics, I)" },
     { kind: 'image-store', at: [0x510bb074, 0x510bb076], why: 'table setter 0x510bb065: word d1 of the table at word +4 of row d0 of 0x603708ec; a stock row points into section 7 (0x6145b7e0..)' },
+    { kind: 'image-store', addr: [0x60391800, 0x60398bd4], why: "the reset head's copy at 0x5000019b puts 0x60391800..0x60398bd4 in place; section 8's code (segment 8's step and the AV middleware on CPU 1) writes it (its statics, I)" },
   ],
   E147: [
     { kind: 'image-store', addr: [0x60357000, 0x60387094], why: "the reset head's copy at 0x50000167 puts 0x60357000..0x60387094 in place; stock code writes it from the boot on (in-place statics, I)" },

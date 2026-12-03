@@ -66,7 +66,7 @@ export async function shotAllocSession(shots = SHOTS) {
   const { pattern, pixel, thumbPattern } = await import('../src/lab/rawframe.mjs');
   if (DRAM) (await import('../src/fw/board.mjs')).BOARD.dram_size = DRAM << 20;
   const card = new SdCard();
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true },
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, camapp: '1' },   // H-SHOTALLOC's own allocation and free (camapp 1's release; on S-TAKEPIC's route the shot is the application's, docs/hle-gaps/4.3.md 4.3.30)
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} }, rec_wb: WB ? 'on' : 'off' });
   t.model = MODEL;
   try {

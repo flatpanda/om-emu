@@ -129,7 +129,7 @@ async function setup() {
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   // idle: the USB cable at the start (play.mjs usbIdle: 'out' on E143 by default, under every camapp since 4.3.28)
   const player = (camapp3, a15, idle = null) => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15, out: '<out>', no_wait_on_error: true }, idle ? { ...env, usb_idle: idle } : env);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15, out: '<out>', no_wait_on_error: true, camapp: '1' }, idle ? { ...env, usb_idle: idle } : env);
     if (camapp3) { pl.camapp_components = true; pl.camapp_native_tra = true; }
     pl.open_session();
     return pl;

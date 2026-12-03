@@ -65,11 +65,11 @@ export function sessionCliUnits() {
       `validateCpu2 refuses ${JSON.stringify(bad)}: ${e?.message ?? 'accepted'}`);
   }
 
-  for (const v of ['1', '2', '3']) ok(validateCamapp(v) === v, `validateCamapp accepts ${JSON.stringify(v)}`);
+  for (const v of ['auto', '1', '2', '3']) ok(validateCamapp(v) === v, `validateCamapp accepts ${JSON.stringify(v)}`);
   for (const v of [1, 2, 3]) ok(validateCamapp(v) === String(v), `validateCamapp accepts numeric ${v}`);
-  for (const bad of ['0', '4', '', null, 4, 'auto']) {
+  for (const bad of ['0', '4', '', null, 4, 'AUTO']) {
     const e = thrown(() => validateCamapp(bad));
-    ok(e instanceof TokenError && e instanceof UsageError && /--camapp .*: one of 1, 2, 3/.test(e.message),
+    ok(e instanceof TokenError && e instanceof UsageError && /--camapp .*: one of auto, 1, 2, 3/.test(e.message),
       `validateCamapp refuses ${JSON.stringify(bad)}: ${e?.message ?? 'accepted'}`);
   }
 
@@ -83,7 +83,7 @@ export function sessionCliUnits() {
   // bin/session.mjs header documents the three options
   const head = fs.readFileSync(BIN, 'utf8').split('\nimport ')[0];
   ok(head.includes('[--cpu2 auto|stand-in|native]'), 'bin/session.mjs header documents [--cpu2 auto|stand-in|native]');
-  ok(head.includes('[--camapp 1|2|3]'), 'bin/session.mjs header documents [--camapp 1|2|3]');
+  ok(head.includes('[--camapp auto|1|2|3]'), 'bin/session.mjs header documents [--camapp auto|1|2|3]');
   ok(head.includes('[--play-native auto|on|off]'), 'bin/session.mjs header documents [--play-native auto|on|off]');
 
   // CLI invalid choices & missing values: exit 2 before opening any lab, no stdout
@@ -92,8 +92,8 @@ export function sessionCliUnits() {
     [['--cpu2', 'bogus'], /--cpu2 bogus: one of auto, stand-in, native/, '--cpu2 invalid choice'],
     [['--cpu2=off'], /--cpu2 off: one of auto, stand-in, native/, '--cpu2=off invalid choice'],
     [['--camapp'], /--camapp needs a value/, '--camapp without value'],
-    [['--camapp', '4'], /--camapp 4: one of 1, 2, 3/, '--camapp invalid choice'],
-    [['--camapp=0'], /--camapp 0: one of 1, 2, 3/, '--camapp=0 invalid choice'],
+    [['--camapp', '4'], /--camapp 4: one of auto, 1, 2, 3/, '--camapp invalid choice'],
+    [['--camapp=0'], /--camapp 0: one of auto, 1, 2, 3/, '--camapp=0 invalid choice'],
     [['--play-native'], /--play-native needs a value/, '--play-native without value'],
     [['--play-native', 'yes'], /--play-native yes: one of auto, on, off/, '--play-native invalid choice'],
     [['--play-native=true'], /--play-native true: one of auto, on, off/, '--play-native=true invalid choice'],

@@ -54,7 +54,7 @@ async function setup() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   return (camapp3) => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' }, env);
     pl.camapp_components = camapp3; pl.camapp_native_tra = camapp3;
     pl.open_session();
     const s = pl.session, lab = s.lab;

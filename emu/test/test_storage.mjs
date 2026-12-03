@@ -1380,7 +1380,7 @@ export async function storageSlots() {
   const holder = (card) => ({ open: () => card, save() {} });
   const env = () => ({ rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 });
   const player = (card, card2 = null, camapp = 1) => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true },
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' },
       { ...env(), card: holder(card), ...(card2 ? { card2: holder(card2) } : {}) });
     if (camapp === 3) { pl.camapp_components = true; pl.camapp_native_tra = true; }
     pl.open_session();

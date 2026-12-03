@@ -25,7 +25,7 @@ export function webArgsUnits() {
   // 1. Defaults when omitted
   for (const [label, q] of [['no arg', undefined], ['empty object', {}], ['null', null]]) {
     const a = playerArgs(q);
-    ok(a.cpu2 === 'auto' && a.camapp === '1' && a.play_native === 'auto',
+    ok(a.cpu2 === 'auto' && a.camapp === 'auto' && a.play_native === 'auto',
       `defaults (${label}): cpu2=${JSON.stringify(a.cpu2)}, camapp=${JSON.stringify(a.camapp)}, play_native=${JSON.stringify(a.play_native)}`);
   }
 
@@ -34,7 +34,7 @@ export function webArgsUnits() {
     const a = playerArgs({ cpu2: v });
     ok(a.cpu2 === v, `cpu2=${v}: got ${JSON.stringify(a.cpu2)}`);
   }
-  for (const v of ['1', '2', '3']) {
+  for (const v of ['auto', '1', '2', '3']) {
     const a = playerArgs({ camapp: v });
     ok(a.camapp === v, `camapp=${v}: got ${JSON.stringify(a.camapp)}`);
   }
@@ -65,7 +65,7 @@ export function webArgsUnits() {
 
   // 4. formatSessionText reflects non-default cpu2 / camapp / play_native and omits defaults
   const base = { host: 'browser', lens: 'native', nvram: null, card: null, card_size: null, hdmi: 'off', rotate: 'on' };
-  const defText = formatSessionText({ ...base, cpu2: 'auto', camapp: '1', play_native: 'auto' }, {}, 'HOW');
+  const defText = formatSessionText({ ...base, cpu2: 'auto', camapp: 'auto', play_native: 'auto' }, {}, 'HOW');
   ok(!defText.includes('cpu2') && !defText.includes('camapp') && !defText.includes('play_native'),
     `default sessionText omits cpu2/camapp/play_native: ${defText}`);
   const undefText = formatSessionText(base, {}, 'HOW');

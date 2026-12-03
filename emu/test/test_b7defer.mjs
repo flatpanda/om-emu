@@ -37,7 +37,7 @@ export async function deferSession() {
     const tag = `${camapp3 ? 'camapp 3 (play module off)' : 'camapp 1'}${standIn ? ', no-dispvsync, --time lab' : ''}${control ? ', control (every set counted)' : ''}`;
     if (control) NavLab.prototype.awaiting = () => false;
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'off', start: 'menu', tab: '7,5,1', no_camseq: true, debug_api: true,
-      out: '<out>', no_wait_on_error: true, ...(standIn ? { x_mutant: 'no-dispvsync', time: 'lab' } : {}) }, env);
+      out: '<out>', no_wait_on_error: true, camapp: '1', ...(standIn ? { x_mutant: 'no-dispvsync', time: 'lab' } : {}) }, env);
     if (camapp3) { pl.camapp_components = true; pl.camapp_native_tra = true; pl.camapp_play_native = false; }
     try {
       pl.open_session();

@@ -382,20 +382,22 @@ information, S2 the capture display and the rec view. What runs below it is stoo
   The menu and playback (No Picture) run past udf07 and the imgpro unit `0x9c600000`: its model computes only
   the fills (S-IMGPRO, A-IMGPRO-1; `src/dev/imgpro.mjs`), H-IMGPROINIT attaches its IRQ and S-STAGE9 sets the image
   stage the play buffer waits for (`docs/hle-gaps/4.3.md` 4.3.1). The TFT composes with the histogram's registers under
-  the opt-in A-VSCHIST-3 (`docs/hle-gaps/4.2.md` 4.2.4). It is not the default:
-  keys are no longer taken after a menu pass and a shot, playback shows No Picture with pictures on the
-  card (the next stops, 4.3.1; their causes, 4.3.2; since 2026-11-11 S-TAKERDY follows S-MODACK's answer to the
-  take-ready with TAKE's event, so half-press shots end in STANDBY and a full shot waits in phase 106 for TAKE's
-  capture, 4.1.12), and the first power-off of the golden power and power-replay
-  scenarios ends in S-SHUTDOWN's PowerError where camapp 1's turns off (4.2.4; the cause in 4.3.6: TRA 586 is not
-  answered, the flash capability still running when the shooting component's teardown asks for its stop). Its LV and
+  the opt-in A-VSCHIST-3 (`docs/hle-gaps/4.2.md` 4.2.4). Since 2026-12-03 it is E143's default (`--camapp auto`,
+  the players' and `bin/session.mjs`'s default, and the browser player's: control camapp 3 on E143, 1 on every other
+  body; `src/lab/camapp.mjs` CAMAPP_DEFAULT), with the play module native and S-TAKEPIC on, so a release is the
+  native sequence's from S1 to its standby (S-TAKERDY, S-AFRESULT, S-TAKEPIC, S-TAKECMPL, S-TAKEFREE, and
+  S-THRTAKEOVER for the first S1 after the start) and S-RELSEQ, S-TRAACK, S-AFLOCK and S-SEQSTANDBY are not in use
+  there; `--camapp 1` (or control camapp 1) keeps camapp 1's session for comparison, and a `--replay` of a
+  session.json that names another camapp is refused (a log of play before that day names 1). Golden's Player
+  scenarios run to their end under it; the end states that differ from camapp 1's are read to their causes in
+  `docs/hle-gaps/4.3.md` 4.3.24 to 4.3.30. Its LV and
   eye-sensor switch is the firmware's own output change (the application stops the histogram and sends the GUI 131,
   the GUI's output change sends TRA 588, CapIod opens the device; no OPEN, H-RESEND or H-CONNECT of the lab's), after
-  which the EVF's OSD planes are at level 101 (PLANC `0xca`), drawn since 2026-12-03 under camapp 3's opt-in
-  A-EVFLEVEL-1 (the level as the OSD's own brightness, I; `docs/hle-gaps/4.3.md` 4.3.29) where it stopped the
-  composite before (A7); 16 of golden's 19 Player scenarios ran to their end under camapp 3 then
-  (`docs/hle-gaps/4.3.md` 4.3.10 has the table, measured on its branch before the round's merge). With the
-  Player's `camapp_play_native` (off by default) the play module runs natively too (H-PLAYSTART, `src/lab/playmod.mjs`;
+  which the EVF's OSD planes are at level 101 (PLANC `0xca`), drawn under camapp 3's A-EVFLEVEL-1 (the level as the
+  OSD's own brightness, I; `docs/hle-gaps/4.3.md` 4.3.29). Known gaps of the default (4.3.30): a movie stops at the
+  audio port's RX open (4.1.25), and the fifth full shot of a session stops it, SERV_MAIN's queue 253 (not run in the
+  lab) full of the AF module's per-shot events. With the
+  Player's `camapp_play_native` (auto: on with camapp 3 where the body's rules read the play module) the play module runs natively too (H-PLAYSTART, `src/lab/playmod.mjs`;
   S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW not installed): PLAY loads and parses the picture and shows its view, decoded
   by the firmware's own request on the model of the image library's pipeline block and JPEG codec (S-IMGPIPE,
   `src/dev/imgpipe.mjs`: the lab's baseline decoder, the scaling under A-IMGPIPE-2, the time A-IMGPIPE-1), the lab's

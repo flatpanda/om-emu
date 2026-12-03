@@ -253,7 +253,7 @@ export async function strictSession() {
   // the stock sessions: no new site, some accesses allowed (OM_STRICT_JOBS at once, default 4)
   const runs = SESSION_MODELS.flatMap((model) => scriptsOf(model).map((tokens, i) => ({ model, i, tokens })));
   const queue = [...runs], jobs = Math.max(1, Number(process.env.OM_STRICT_JOBS) || 4);
-  await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length) { const r = queue.shift(); r.s = await sessionAsync(r.model, ['--strict', 'on'], r.tokens); } }));
+  await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length) { const r = queue.shift(); r.s = await sessionAsync(r.model, ['--strict', 'on', ...(r.model === 'E143' ? ['--camapp', '1'] : [])], r.tokens); } }));
   for (const model of SESSION_MODELS) {
     let allowedN = 0;
     for (const { i, s } of runs.filter((r) => r.model === model)) {
@@ -266,7 +266,7 @@ export async function strictSession() {
   // --strict cache under the default --cpu2 auto on E143: CPU 2 stood in, said so, the cache model in the doc, no new
   // site; its control, --cpu2 native asked for, is refused (src/lab/sim.mjs; bin/session.mjs has no --cpu2, so openSession)
   {
-    const c = session('E143', ['--strict', 'cache'], ['wait:1500', 's1']), st = c.sum?.strict;
+    const c = session('E143', ['--strict', 'cache', '--camapp', '1'], ['wait:1500', 's1']), st = c.sum?.strict;
     ok(c.rc === 0 && st?.cache && st.findings.length === 0 && /cpu2: stand-in \(--cpu2 auto under --strict cache/.test(c.err) && c.sum.stand_ins?.includes('S-CPU2'),
       `E143 --strict cache under --cpu2 auto: CPU 2 stood in and said, no new site: rc ${c.rc} ${st ? JSON.stringify({ cache: st.cache, findings: st.findings.length }) : 'no strict'} ${c.err.slice(-300)}`);
     const { openSession } = await import('../host/session.mjs');
@@ -307,7 +307,7 @@ export async function strictSession() {
     // E143: section 6's 0xFF tail (emu/test/test_sections.mjs SIX), a load past its loaded end 0x60f29000
     const e143 = path.join(tmp, 'e143.json'), T = 0x60f28f00;
     patchOf('E143', e143, [[T, LD(0x60f29100), 'gap'], [T + 0x10, LD(0x60f28f80), 'loaded']]);
-    const g = session('E143', ['--strict', 'on', '--patch', e143], ['wait:500', `call:${h8(T)}:frame=0/0`, `call:${h8(T + 0x10)}:frame=0/0`]);
+    const g = session('E143', ['--strict', 'on', '--camapp', '1', '--patch', e143], ['wait:500', `call:${h8(T)}:frame=0/0`, `call:${h8(T + 0x10)}:frame=0/0`]);
     const gs = g.sum?.strict?.findings ?? [];
     ok(g.rc === 0 && gs.length === 1 && gs[0].class === 'unloaded-read' && gs[0].site === h8(T) && /past section 6's loaded end 0x60f29000/.test(gs[0].where),
       `E143 a load past section 6's loaded end (unloaded-read), and its control inside reporting nothing: rc ${g.rc} ${JSON.stringify(gs)} ${g.rc ? g.err.slice(-300) : ''}`);

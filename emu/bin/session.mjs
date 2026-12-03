@@ -7,7 +7,7 @@
 //                            [--card-put DOS/PATH=LOCAL]... [--card-get DOS/PATH=LOCAL]... [--nvram off|FILE]
 //                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--a15 auto|off|on] [--device tft|evf]
 //                            [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--irq any|tb] [--time lab|machine [--insn-ns NS]]
-//                            [--camapp 1|2|3] [--play-native auto|on|off] [--lang CODE]
+//                            [--camapp auto|1|2|3] [--play-native auto|on|off] [--lang CODE]
 //                            [--osd-errors fail|report] [--settle MS] [--out DIR] [--script FILE]... [TOKEN...]
 // --rotate runs PER_ROTATE natively (play's --rotate, H-ROTINIT; auto by default: on where the body has it, E143,
 // E146 and E147; off keeps the orientation at 0), and tilt:roll=R[,pitch=P] is the
@@ -72,7 +72,7 @@ const SPEC = [
   { opt: '--irq', type: 'str', choices: ['any', 'tb'], default: 'any' },
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine (the default since 2026-12-03): src/dev/sched.mjs
   { opt: '--insn-ns', type: 'int', metavar: 'NS' },                               // --time machine's rate (A-INSNTIME)
-  { opt: '--camapp', type: 'str', choices: ['1', '2', '3'], default: '1' },
+  { opt: '--camapp', type: 'str', choices: ['auto', '1', '2', '3'], default: 'auto' },   // auto: 3 on E143, 1 elsewhere (src/lab/camapp.mjs CAMAPP_DEFAULT)
   { opt: '--play-native', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' },
   { opt: '--lang', type: 'str', default: 'en', metavar: 'CODE' },
   { opt: '--osd-errors', type: 'str', choices: ['fail', 'report'] },       // the default: openSession's, per body

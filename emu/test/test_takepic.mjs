@@ -222,7 +222,7 @@ export async function takePicSession() {
   const { disasm, runtime } = await import('../src/lab/hle.mjs');
   const { CBS, CBS_REQUEST_DISPLAY_RECVIEW } = await import('../src/lab/camapp.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
   const session = (tag, reply, run) => {
     const pl = new Player(args, env);
     pl.camapp_components = true; pl.camapp_native_tra = true; pl.take_reply = reply;
@@ -361,7 +361,7 @@ export async function takePicBodySession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { CBS, CBS_REQUEST_DISPLAY_RECVIEW } = await import('../src/lab/camapp.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
   const PHASE_QUERY = A(0x50AB57E9);
   const pl = new Player(args, env);
   pl.camapp_components = true; pl.camapp_native_tra = true; pl.take_reply = true;
@@ -440,7 +440,7 @@ export async function takePicBodyHalfAf() {
   if (!ids) return { checks: 1, bad: [`takePicBodyHalfAf: ${MODEL} has no half_af fact`] };
   ok(JSON.stringify(halfAfIds()) === JSON.stringify(ids), `${MODEL}: HALF_AF's ids ${JSON.stringify(halfAfIds())}, the rule's ${JSON.stringify(ids)}`);
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
   const pl = new Player(args, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;      // control camapp 3, S-TAKEPIC off: S-RELSEQ runs
   try {
@@ -505,7 +505,7 @@ export async function takePicBodyEvents() {
   const { disasm } = await import('../src/lab/hle.mjs');
   const { afResult, takeFree } = await import('../src/lab/camapp.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
   // (S-AFRESULT's and S-TAKEFREE's facts on this body: 781 and 788 are checked where it has them)
   // the body's TAKE_EXEC and REC_EXEC_MAIN (fact api.queues; E146 and E147: 91 and 71)
   const Q = fact('api.queues', null), TAKE_Q = Q.TAKE_EXEC, REC_Q = Q.REC_EXEC_MAIN;

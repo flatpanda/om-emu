@@ -53,7 +53,7 @@ export async function takeFillsSession() {
   const { SdCard } = await import('../src/lab/sdcard.mjs');
   const { runtime } = await import('../src/lab/hle.mjs');
   const card = new SdCard();
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true },
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, camapp: '1' },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
   t.model = MODEL;
   try {

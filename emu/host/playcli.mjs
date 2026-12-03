@@ -19,7 +19,7 @@ import { RuntimeError, ValueError } from '../src/lab/errors.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { Tables } from '../src/lab/play.mjs';
-import { replayPatchRefusal, replayTimeRefusal, replayNvramRecord } from '../src/lab/player.mjs';
+import { replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayNvramRecord } from '../src/lab/player.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { nvramChoice, fileNvram } from './nvram.mjs';
 import { PlayApi } from '../src/lab/playapi.mjs';
@@ -64,7 +64,7 @@ export const ACTIONS = [
   { opt: '--cpu1', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine-owned time (src/dev/sched.mjs; the default since 2026-12-03)
   { opt: '--insn-ns', type: 'int', default: null, metavar: 'NS' },                 // --time machine's rate (A-INSNTIME)
-  { opt: '--camapp', type: 'str', choices: ['1', '2', '3'], default: '1' },
+  { opt: '--camapp', type: 'str', choices: ['auto', '1', '2', '3'], default: 'auto' },   // auto: 3 on E143, 1 elsewhere (src/lab/camapp.mjs CAMAPP_DEFAULT)
   { opt: '--play-native', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' },
   { opt: '--creative-dial', type: 'int', default: null, metavar: 'K' },
   { opt: '--held', type: 'str', repeat: true, metavar: 'KEY' },
@@ -196,6 +196,12 @@ export async function main(argv) {
   const whyTime = replayText === null ? null : replayTimeRefusal(a.replay, replayText, a.time);
   if (whyTime !== null) {
     report(`${PROG}: ${whyTime}`);
+    return 1;
+  }
+  // and of a session whose session.json names another control camapp (replayCamappRefusal, the Player's too)
+  const whyCamapp = replayText === null ? null : replayCamappRefusal(a.replay, replayText, a.camapp);
+  if (whyCamapp !== null) {
+    report(`${PROG}: ${whyCamapp}`);
     return 1;
   }
   // the camera's non-volatile state (S-NVRAM): kept by default in the model's file, --nvram / OM_EMU_NVRAM to choose,

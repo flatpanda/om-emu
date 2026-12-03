@@ -294,7 +294,7 @@ export async function cpu2Histogram() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { disasm } = await import('../src/lab/hle.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
   // the column's pixels and the row above and below it, per buffer: {column: [values], edge: [values]}
   const column = (lab) => HIST_BUFFERS.map((base) => {
     const at = (x, y) => lab.sim.read(base + HIST_STRIDE * y + x, 1)[0], col = [], edge = [];

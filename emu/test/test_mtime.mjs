@@ -426,8 +426,36 @@ export async function mtimeReplay() {
   return { checks: t.checks, bad: t.bad };
 }
 
+// The player's --camapp beside its --time (docs/hle-gaps/4.3.md 4.3.30): the default ('auto', or absent) is control
+// camapp 3 on E143 with the play module and S-TAKEPIC on, camapp 1 on every other body; --camapp 1 keeps camapp 1's
+// session (no HLS component, S-RELSEQ's release) for comparison; a --replay of a session.json whose args name another
+// camapp is refused (a log of play before 2026-12-03 names '1'), one that names none is not checked
+export async function playerCamappUnits() {
+  const t = tester(), { ok } = t;
+  const { Player, replayCamappRefusal } = await import('../src/lab/player.mjs');
+  const { CAMAPP_DEFAULT, camappOf } = await import('../src/lab/camapp.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const flags = (more) => {
+    const pl = new Player({ idle: 'off', out: '/tmp', tab: '7,1,1', ...more }, { wallClock: () => 0 });
+    return [pl.camapp_components, pl.camapp_native_tra, pl.camapp_play_native, pl.take_reply].map(Number).join('');
+  };
+  ok(CAMAPP_DEFAULT === (MODEL === 'E143' ? 3 : 1) && camappOf(undefined) === CAMAPP_DEFAULT && camappOf('auto') === CAMAPP_DEFAULT && camappOf('1') === 1 && camappOf(3) === 3,
+    `CAMAPP_DEFAULT on ${MODEL}: ${CAMAPP_DEFAULT}; camappOf ${[undefined, 'auto', '1', 3].map(camappOf)}`);
+  const c3 = MODEL === 'E143' ? '1111' : null, d = flags({}), a = flags({ camapp: 'auto' }), one = flags({ camapp: '1' }), off = flags({ camapp: '3', play_native: 'off' });
+  ok((c3 === null || (d === c3 && a === c3)) && one === '0000' && off === '1101',
+    `the Player's flags (components, native transactions, play module, S-TAKEPIC): default ${d}, auto ${a}, --camapp 1 ${one}, --camapp 3 --play-native off ${off}`);
+  const doc = (args) => JSON.stringify({ args, inputs: [] });
+  ok(replayCamappRefusal('d/session.json', doc({ camapp: '1' }), '1') === null && replayCamappRefusal('d/session.json', doc({ camapp: 'auto' }), undefined) === null
+    && replayCamappRefusal('d/session.json', doc({ camapp: String(CAMAPP_DEFAULT) }), 'auto') === null, 'a log of the same camapp replays');
+  ok(/control camapp 1 .*refused with control camapp 3 \(give --camapp 1\)/.test(replayCamappRefusal('d/session.json', doc({ camapp: '1' }), '3') ?? '')
+    && /control camapp 3 .*refused with control camapp 1 \(give --camapp 3\)/.test(replayCamappRefusal('d/session.json', doc({ camapp: '3' }), '1') ?? ''), 'a log of another camapp is refused');
+  ok(replayCamappRefusal('d/session.json', doc({}), 'auto') === null && replayCamappRefusal('d/session.jsonl', '{"input":{}}\n', '3') === null
+    && replayCamappRefusal('d/session.json', '{', '1') === null, 'a log naming no camapp (and a malformed one) is not checked');
+  return { checks: t.checks, bad: t.bad };
+}
+
 export async function mtimeUnits() {
-  const parts = [schedUnits(), await timerUnits(), await machineUnits(), await coresTimeUnits(), await playerTimeUnits()];
+  const parts = [schedUnits(), await timerUnits(), await machineUnits(), await coresTimeUnits(), await playerTimeUnits(), await playerCamappUnits()];
   return { checks: parts.reduce((n, p) => n + p.checks, 0), bad: parts.flatMap((p) => p.bad) };
 }
 

@@ -27,7 +27,7 @@ export async function usbSelectSession(host) {
   const { USB_STATE_WORD } = await import('../src/lab/play.mjs');
   if (MODEL !== 'E143') return { checks, bad: [`the USB select path is E143's here, not ${MODEL}'s`] };
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' }, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;
   pl.usb_start = 'out'; pl.usb_host = host;
   pl.open_session();

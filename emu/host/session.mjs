@@ -24,7 +24,7 @@
 //   the default, gives the summary's cpu_faults), creativeDial K, held [KEY...] (keys held down at power-on, released once
 //   the start is done: H-STARTKEY reads MENU's), a15 'auto'|'off'|'on' and device 'tft'|'evf' (play's --a15
 //   and --device), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
-//   has it: E143, E146, E147), cpu2 'auto'|'stand-in'|'native', camapp '1'|'2'|'3', playNative 'auto'|'on'|'off'
+//   has it: E143, E146, E147), cpu2 'auto'|'stand-in'|'native', camapp 'auto'|'1'|'2'|'3' (auto, the default: 3 on E143, 1 elsewhere), playNative 'auto'|'on'|'off'
 //   (play's --cpu2, --camapp and --play-native), irq 'any'|'tb' (play's --irq, interrupt acceptance: any, the default,
 //   at every instruction boundary PSW allows, the machine's acceptAny; tb, the TB-layout look model at the idle point),
 //   time 'machine' (the default since 2026-12-03; machine-owned time: every core's
@@ -91,7 +91,7 @@ export function validateLang(lang, supported) {
   return code;
 }
 export const CPU2_CHOICES = ['auto', 'stand-in', 'native'];
-export const CAMAPP_CHOICES = ['1', '2', '3'];
+export const CAMAPP_CHOICES = ['auto', '1', '2', '3'];
 export const PLAY_NATIVE_CHOICES = ['auto', 'on', 'off'];
 export function validateCpu2(cpu2) {
   const v = cpu2 === undefined ? 'auto' : cpu2;
@@ -99,7 +99,7 @@ export function validateCpu2(cpu2) {
   return v;
 }
 export function validateCamapp(camapp) {
-  const v = camapp === undefined ? '1' : (typeof camapp === 'number' ? String(camapp) : camapp);
+  const v = camapp === undefined ? 'auto' : (typeof camapp === 'number' ? String(camapp) : camapp);
   if (typeof v !== 'string' || !CAMAPP_CHOICES.includes(v)) throw new TokenError(`--camapp ${camapp}: one of ${CAMAPP_CHOICES.join(', ')}`);
   return v;
 }

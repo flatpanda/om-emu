@@ -106,7 +106,7 @@ export function formatSessionText(d, s = {}, sessionHow = '') {
   if (d.cpu2 && d.cpu2 !== 'auto') extra.push(`cpu2 ${d.cpu2}`);
   if (d.irq && d.irq !== 'any') extra.push(`irq ${d.irq}`);
   if (d.time && d.time !== 'machine') extra.push(`time ${d.time}`);
-  if (d.camapp && String(d.camapp) !== '1') extra.push(`camapp ${d.camapp}`);
+  if (d.camapp && String(d.camapp) !== 'auto') extra.push(`camapp ${d.camapp}`);
   if (d.play_native && d.play_native !== 'auto') extra.push(`play_native ${d.play_native}`);
   return `Session: ${d.hdmi === 'on' ? 'the HDMI port' : 'no HDMI port'} · ${d.rotate === 'on' ? 'PER_ROTATE' : 'no PER_ROTATE'}${extra.length ? ' · ' + extra.join(' · ') : ''} · ${lens} · ${nv} · ${card}. ${sessionHow}`;
 }

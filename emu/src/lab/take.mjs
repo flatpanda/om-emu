@@ -160,7 +160,7 @@ const TAKE_MAIN_E143 = {
 const TAKE_EXEC = 0x5A, TAKE_POST = 0x63;
 const TAKE_MAIN_QUEUES = { 0x5A: 'TAKE_EXEC', 0x63: 'TAKE_POST', 0xA8: 'TAKE_IMDFUNC', 0xB8: 'TAKE_MAIN_CP' };
 // S-THRTAKEOVER: CapThr's state word, its setter and the value the boot take-over's kinds 1 and 2 write
-const THR_TAKEOVER = { set: 0x50BCECB8, word: 0x60362B38, value: 0x01010202 };
+export const THR_TAKEOVER = { set: 0x50BCECB8, word: 0x60362B38, value: 0x01010202 };   // E143's (camapp.mjs thr_takeover too)
 // S-TAKEREQ's queues for TAKE_MAIN's requests: CPU 3's FACE_FD (queue 2 of CPU 3's run in the object-name table,
 // pointer at 0x6034d0d4 + 0x20 * 5 + 4 * 3)
 Object.assign(TAKE_REQ_QUEUES, { 0x3002: 'FACE_FD' });
@@ -458,6 +458,7 @@ export class TakeProbe {
   }
   // S-THRTAKEOVER (control camapp 3; the header's round-2 paragraph): before the application starts
   thr_takeover() {
+    if (this.camapp.thr_takeover_set) return;                                   // S-TAKEPIC's route set it (camapp.mjs)
     const lab = this.lab, T = THR_TAKEOVER, was = lab.sim.u32(T.word) >>> 0;
     lab.call(T.set, { d0: T.value }, null, null, LIMIT);
     if ((lab.sim.u32(T.word) >>> 0) !== T.value) throw new TakeError(`S-THRTAKEOVER: CapThr's state ${h8(lab.sim.u32(T.word))} after its setter, not ${h8(T.value)}`);

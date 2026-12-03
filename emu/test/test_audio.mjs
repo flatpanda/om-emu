@@ -210,7 +210,7 @@ export async function afBeepSession() {
   const { A } = await import('../src/fw/model.mjs');
   const { afBeepPcm, BEEP_FRAMES, BEEP_RATE } = await import('../src/lab/soundres.mjs');
   const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, camapp: '1' };   // S-AFLOCK is camapp 1's (not installed under camapp 3)
   const events = [];
   const pl = new Player(args, { ...base, onAudio: (e) => events.push(...e) });
   pl.open_session();

@@ -276,7 +276,7 @@ async function camapp3Body(ok, bad) {
   // the default display mode (K-DISPTASK on E143): the HDMI open runs on the DISPLAY task with IRQ 239 acceptable and
   // its SCDC write's poll ends at its first read (A-HDMIDDCW; docs/hle-gaps/4.1.md 4.1.22)
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, hdmi: 'on' }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', hdmi: 'on' }, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;
   pl.open_session();
   const s = pl.session, lab = s.lab, ca = s.camapp;
@@ -348,7 +348,7 @@ async function camapp3Body(ok, bad) {
   pl.close_session();
   // the control: S-PROP held at the panel's value through the plug (its follow refused): getDisplayDeviceState reads
   // 1, setOutputType takes the branch 0x510c5531 and lays nothing out on channel 0
-  const cl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, hdmi: 'on' }, env);
+  const cl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', hdmi: 'on' }, env);
   cl.camapp_components = true; cl.camapp_native_tra = true;
   cl.open_session();
   {
@@ -365,7 +365,7 @@ async function camapp3Body(ok, bad) {
   cl.close_session();
   // the control for A-HDMIDDCW: the DDC write's done bits set at its command, as the model had them until 2026-12-03:
   // IRQ 239's handler takes them before the poll's first read and the poll spins (stopped here at its 1000th pass)
-  const cw = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, hdmi: 'on' }, env);
+  const cw = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', hdmi: 'on' }, env);
   cw.camapp_components = true; cw.camapp_native_tra = true;
   cw.open_session();
   {

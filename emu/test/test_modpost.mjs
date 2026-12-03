@@ -118,7 +118,7 @@ export async function modpostSession() {
   const { MODPOST_E143 } = await import('../src/lab/camapp.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const open = (mode, control = false) => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' }, env);
     pl.camapp_components = mode === 3; pl.camapp_native_tra = mode === 3;
     const saved = MODPOST_E143.splice(0, control ? MODPOST_E143.length : 0);    // the control: none taken
     const close = () => { pl.close_session(); MODPOST_E143.push(...saved); };       // (until the session closes)

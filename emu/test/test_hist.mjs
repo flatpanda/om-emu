@@ -72,7 +72,7 @@ async function setup() {
   const player = (opts = {}, a15 = 'on') => {
     // opts.cpu2: true --cpu2 native, false --cpu2 stand-in, absent the model's default (native on E143)
     const cpu2 = opts.cpu2 === undefined ? {} : { cpu2: opts.cpu2 ? 'native' : 'stand-in' };
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15, out: '<out>', no_wait_on_error: true, ...cpu2 }, env);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15, out: '<out>', no_wait_on_error: true, camapp: '1', ...cpu2 }, env);
     pl.camapp_components = true; pl.camapp_native_tra = true;
     if (opts.play) pl.camapp_play_native = true;
     pl.open_session();

@@ -116,7 +116,7 @@ export async function stillSession() {
   const { CBS } = await import('../src/lab/camapp.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
   const PHASE_QUERY = A(0x50AB57E9), Q = fact('api.queues', { TAKE_EXEC: 0x5A, TAKE_FUNC: 0x5E }), TAKE_QUEUES = [Q.TAKE_EXEC, Q.TAKE_FUNC];
   if (MODEL === 'E147') {
     ok(POSITION_SWITCHES.length === 0 || POSITION_SWITCHES.some((p) => p.join() === STILL_SWITCH_E147.join()),

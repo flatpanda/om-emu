@@ -69,7 +69,7 @@ async function session(mode) {
   // --cpu-faults strict: mode 1's record is the stop at the divide 0x50398ca5 (the lenient default completes it with
   // A-CPU-DIV0, FIDELITY 3.6)
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, cpuFaults: 'strict' };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'probe', cpu2: 'native' }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'probe', cpu2: 'native' }, env);
   const out = { mode };
   try {
     pl.open_session();
@@ -345,7 +345,7 @@ export async function camFrontEndSession() {
   const { pack } = await import('../src/util/bytes.mjs');
   const { disasm } = await import('../src/lab/hle.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'probe', cpu2: 'native' }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'probe', cpu2: 'native' }, env);
   pl.cam_fe = true;
   try {
     pl.open_session();

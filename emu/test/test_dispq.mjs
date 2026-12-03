@@ -105,7 +105,7 @@ export async function dispqSession() {
   for (const [tag, mutant, wait, cpu2, race] of [['PLAY at the start\'s end', null, 0, 'stand-in', true],
     ['control dispq-at-once', 'dispq-at-once', 0, 'stand-in', true], ['PLAY after 2 s', null, 2000, 'stand-in', false],
     ['PLAY at the start\'s end, CPU 2 native', null, 0, 'native', false]]) {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant, cpu2 }, env);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', x_mutant: mutant, cpu2 }, env);
     pl.camapp_components = true; pl.camapp_native_tra = true;
     try {
       pl.open_session();

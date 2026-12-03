@@ -77,7 +77,7 @@ async function runner(t) {
   const { MODEL } = await import('../src/fw/model.mjs');
   const tid = DISPLAY_TIDS[MODEL];
   const env0 = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
   const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);
   // one session in a mode: setup(pl) before the start, body(ctx) the scenario; the DISPLAY loop's harness runs after
   // the start counted

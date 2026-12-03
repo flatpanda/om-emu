@@ -55,6 +55,7 @@ import { CPU2_STAND_INS } from './cpu2.mjs';
 import { CPU3_STAND_INS } from './cpu3.mjs';
 import { CPU1_STAND_INS } from './cpu1.mjs';
 import { PLAY_NATIVE, PLAY_NATIVE_STAND_INS } from './playmod.mjs';
+import { camappOf } from './camapp.mjs';
 import { sceneKey } from './scene.mjs';
 import { cpuFaultMode, cpuFaultsDoc } from '../core/cpufaults.mjs';
 
@@ -276,6 +277,20 @@ export function replayTimeRefusal(file, text, time) {
   if (logged === null || logged === time) return null;
   return `--replay ${file}: the session ran with --time ${show(logged)}: refused with --time ${time} (give --time ${show(logged)} again)`;
 }
+// A --replay document's control camapp against this run's (play's --camapp; 'auto' and absent are the body's default,
+// camapp.mjs CAMAPP_DEFAULT): the reason to refuse the replay, or null. The camapps run different code for the same
+// inputs, so a session.json whose args name a camapp other than this run's is refused; a log of play before
+// 2026-12-03 names '1', the default then, so on E143 it asks for --camapp 1 (docs/hle-gaps/4.3.md 4.3.30). A log that
+// names none (a session.jsonl, a session.json made before --camapp was recorded) is not checked.
+export function replayCamappRefusal(file, text, camapp) {
+  const name = String(file).split('/').at(-1);
+  if (!name.endsWith('.json') || name === '.json') return null;
+  let doc;
+  try { doc = JSON.parse(text); } catch { return null; }
+  const logged = isDict(doc) && isDict(doc.args) ? doc.args.camapp ?? null : null;
+  if (logged === null || camappOf(logged) === camappOf(camapp)) return null;
+  return `--replay ${file}: the session ran with control camapp ${camappOf(logged)} (--camapp ${show(logged)}): refused with control camapp ${camappOf(camapp)} (give --camapp ${camappOf(logged)})`;
+}
 // A --replay file's record of the camera's kept state (S-NVRAM, src/lab/nvramdoc.mjs recordNvram): session.json's nvram
 // field; for a session.jsonl, the session.nvram.json beside it (the Player writes it at each session's start, so a log
 // whose session.json was never written replays too). null: the session ran without S-NVRAM, a blank camera at each
@@ -363,12 +378,12 @@ export class Player {
     this.stop = false;
     this.stop_seen = false;          // the stop as the ?sync=1 waiters see it (set_stop)
     this.session = null;
-    const cm = Number(a.camapp ?? 1);
+    const cm = camappOf(a.camapp);                   // 'auto' or absent: camapp.mjs CAMAPP_DEFAULT (3 on E143)
     this.camapp_components = cm === 2 || cm === 3;   // S-BOOTDONE / S-CPU3 too (control camapp 2): the HLS components run
     this.camapp_native_tra = cm === 3;               // control camapp 3: the components with the transaction path native (camapp.mjs TRAACK_KEPT)
     const pn = a.play_native ?? (cm === 3 ? 'auto' : 'off');
     this.camapp_play_native = pn === 'on' || (pn === 'auto' && cm === 3 && PLAY_NATIVE); // with camapp 3: auto-on where PLAY_NATIVE holds
-    this.take_reply = false;         // S-TAKEPIC (camapp.mjs): control camapp 3's take-picture request answered; off by default (set by its tests)
+    this.take_reply = cm === 3;      // S-TAKEPIC (camapp.mjs): control camapp 3's take-picture request answered; on with camapp 3 since 2026-12-03 (4.3.30; a test's control sets it false)
     this.cam_fe = false;             // --take probe: cam.c's second init against S-CAMFE (take.mjs H-CAMINIT2); off by default
     this.usb_start = null;           // 'out': the session starts with no USB cable, PC13 high (play.mjs; set by its tests)
     this.usb_host = false;           // S-USBHOST: a USB host behind the cable answers the driver's state query (set by its tests)
@@ -591,7 +606,7 @@ export class Player {
     if (this.session?.camapp?.standby_answers) used.push('S-SEQSTANDBY');                    // the standby gate answered (E143)
     if (this.session?.camapp?.modpost_taken) used.push('S-MODPOST');                         // a direct module post taken (E143)
     if (this.session?.camapp?.takerdy_events) used.push('S-TAKERDY');                        // a take-ready finished (E143, camapp 3)
-    if (this.session?.camapp?.takepic_replies) used.push('S-TAKEPIC');                       // a take-picture request answered (camapp 3, opt-in)
+    if (this.session?.camapp?.takepic_replies) used.push('S-TAKEPIC');                       // a take-picture request answered (camapp 3: E143's default)
     if (this.session?.camapp?.takecmpl_events) used.push('S-TAKECMPL');                      // TAKE's take-complete event posted (with S-TAKEPIC)
     if (this.session?.camapp?.takefree_events) used.push('S-TAKEFREE');                      // REC_IMAGE's take-free event published (with S-TAKEPIC)
     if (this.session?.camapp?.afresult_events) used.push('S-AFRESULT');                      // TAKE_FOCUS's AF result published (with S-TAKEPIC)
@@ -667,7 +682,7 @@ export class Player {
     if (this.session?.camapp?.take?.nb_tids) used.push('H-TAKENBINIT');   // --take probe, round 2 (take.mjs)
     if (this.session?.camapp?.take?.main_tids) used.push('H-TAKEMAIN');                      // --take probe: TAKE_MAIN natively (take.mjs)
     if (this.session?.camapp?.take?.focus_tid) used.push('H-TAKEFOCUS');                     // --take probe: TAKE_FOCUS natively (take.mjs)
-    if (this.session?.camapp?.take?.thr_takeover_set) used.push('S-THRTAKEOVER');            // --take probe under camapp 3 (take.mjs)
+    if (this.session?.camapp?.take?.thr_takeover_set || this.session?.camapp?.thr_takeover_set) used.push('S-THRTAKEOVER');   // --take probe under camapp 3 (take.mjs), S-TAKEPIC's route (camapp.mjs)
     if (this.session?.camapp?.take?.cam_inited) used.push('H-CAMINIT');                      // --take probe (take.mjs)
     if (this.session?.camapp?.take?.cam_fe_inited) used.push('H-CAMINIT2', 'S-CAMFE', 'A-CAMFE-1', 'A-CAMFE-2', 'A-CAMFE-3', 'A-CAMFE-4');   // and cam_fe
     if (this.session?.camapp?.take?.exp_tid != null) used.push('H-EXPINIT');                 // and --cpu2 native
@@ -916,6 +931,8 @@ export class Player {
     if (why !== null) throw new ValueError(why);
     const whyTime = text !== null ? replayTimeRefusal(this.a.replay, text, this.a.time ?? 'machine') : null;
     if (whyTime !== null) throw new ValueError(whyTime);
+    const whyCamapp = text !== null ? replayCamappRefusal(this.a.replay, text, this.a.camapp) : null;
+    if (whyCamapp !== null) throw new ValueError(whyCamapp);
     const replay = text !== null ? replayEntries(this.a.replay, text) : null;
     // a replay's camera starts from what the log's sessions started from, held in memory (the host's own kept state,
     // if it passed one, is neither read nor written), or blank when the log kept none
@@ -1295,7 +1312,8 @@ export class Player {
     return null;
   }
   // restart, power (value 0, false or null off, anything else on; on when absent), camapp (value 2: a new session with
-  // the HLS components running, other values: one without), pause, resume, quit; the status is published before
+  // the HLS components running, 3: with their transactions native too, 'auto': the body's default, camapp.mjs
+  // CAMAPP_DEFAULT; other values, 1 when absent: one without), pause, resume, quit; the status is published before
   // the answer.
   control(inp) {
     const op = get(inp, 'op');
@@ -1303,11 +1321,12 @@ export class Player {
     try {
       const value = has(inp, 'value') ? inp.value : 1;
       if (op === 'camapp') {                         // a new session with (2; 3: their transactions native) or without the components
-        const cm = Number(value);
+        const cm = value === 'auto' ? camappOf(value) : Number(value);
         this.camapp_components = cm === 2 || cm === 3;
         this.camapp_native_tra = cm === 3;
         const pn = this.a.play_native ?? (cm === 3 ? 'auto' : 'off');
         this.camapp_play_native = pn === 'on' || (pn === 'auto' && cm === 3 && PLAY_NATIVE);
+        this.take_reply = cm === 3;                  // S-TAKEPIC with camapp 3 (4.3.30)
         this.close_session();
         this.error = null;
         this.off_positions = null;

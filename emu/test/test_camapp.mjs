@@ -109,7 +109,7 @@ export async function camappSession() {
   const sha = (b) => Buffer.from(b).toString('base64').length + ':' + Buffer.from(b).subarray(-64).toString('hex');
   let last = null, dir = null;
   try {
-    await withPlay('camapp', ['--idle', 'off', '--a15', 'on', '--debug-api'], async (pl) => {
+    await withPlay('camapp', ['--idle', 'off', '--a15', 'on', '--debug-api', '--camapp', '1'], async (pl) => {
       dir = pl.out;
       let s = await pl.status();
       ok(s.camapp?.started === true, `the application runs from the start: ${JSON.stringify(s.camapp ?? null)}`);
@@ -204,12 +204,12 @@ export async function camappSession() {
       [last] = await pl.frame();
     });
     const log = path.join(dir, 'session.json');
-    await withPlay('camapp-replay', ['--a15', 'on', '--debug-api', '--replay', log], async (pl) => {
+    await withPlay('camapp-replay', ['--a15', 'on', '--debug-api', '--camapp', '1', '--replay', log], async (pl) => {
       await pl.wait_phase((st) => st.phase === 'stopped' || st.phase === 'running', 120);
       const [f] = await pl.frame();
       ok(sha(f) === sha(last), 'the replay ends on the same frame');
     });
-    await withPlay('camapp-keys', ['--idle', 'off', '--a15', 'on', '--debug-api'], async (pl) => {
+    await withPlay('camapp-keys', ['--idle', 'off', '--a15', 'on', '--debug-api', '--camapp', '1'], async (pl) => {
       const step = async (k) => { await pl.key(k); await pl.input({ type: 'token', token: 'WAIT:400' }); return pl.status(); };
       let s = await step('ok');
       ok(s.phase === 'running' && s.gui === '0x0403', `OK opens the Super Control Panel (S-CPU2 leaves CPU 3's doorbell to S-CPU3): ${s.phase} ${s.gui}`);
@@ -261,7 +261,7 @@ export async function heapSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   for (const lens of [null, 'stand-in']) {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, { ...env, ...(lens && { lens }) });
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' }, { ...env, ...(lens && { lens }) });
     pl.open_session();
     const s = pl.session, lab = s.lab, name = lens ?? 'the native lens';
     const idle = (to) => { while (lab.lab_time() < to * 1e9) { s.idle_slice(Math.min(to * 1e9, lab.lab_time() + 50e6)); s.frame(); } };
@@ -304,7 +304,7 @@ export async function heapWorkloadSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   for (const mode of ['default', 'components']) {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' }, env);
     pl.camapp_components = mode === 'components';
     try {
       pl.open_session();
@@ -406,7 +406,7 @@ export async function traRoutingSession() {
   for (const hdmi of [false, true]) {
     // --hdmi on under control camapp 3 in the default display mode (K-DISPTASK): the HDMI open runs on the DISPLAY task
     // and its SCDC write's poll ends at its first read (A-HDMIDDCW; docs/hle-gaps/4.1.md 4.1.22; OM_EMU_DISPLAY=lab before)
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(hdmi ? { hdmi: 'on' } : {}) }, env);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', ...(hdmi ? { hdmi: 'on' } : {}) }, env);
     pl.camapp_components = true; pl.camapp_native_tra = true;
     const tag = hdmi ? '--hdmi on' : 'camapp 3';
     try {
@@ -541,7 +541,7 @@ export async function traRoutingSession() {
   // control: PLAY_EXEC's requests answered as S-MODACK answered them before 2026-11-10, their messages left in the
   // kernel's queue: right's request finds it full and the OXF main thread waits for good, which the blocked-send guard
   // reports as a send to PLAY_EXEC by that task (it named queue 6 before, the queue of a later send through the site)
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' }, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;
   try {
     pl.open_session();
@@ -622,7 +622,7 @@ export async function camapp3FramesSession() {
   for (const [camapp, cpu2] of [[3, false], [1, false], [3, true]]) {          // the --cpu2 pass last: it breaks
     // the passes without CPU 2 pin --cpu2 stand-in (native is E143's default since 2026-11-26)
     const tag = `camapp ${camapp}${cpu2 ? ' --cpu2 native' : ''}`;
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, cpu2: cpu2 ? 'native' : 'stand-in' }, env);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', cpu2: cpu2 ? 'native' : 'stand-in' }, env);
     pl.camapp_components = camapp === 3; pl.camapp_native_tra = camapp === 3;
     const pin = pinned[tag] = {};
     try {
@@ -762,7 +762,7 @@ export async function playNativeSession() {
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   for (const control of [false, true]) {
     const tag = control ? 'control (the lab\'s tables)' : 'play native';
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' }, env);
     pl.camapp_components = true; pl.camapp_native_tra = true; pl.camapp_play_native = true;
     try {
       pl.open_session();
@@ -877,7 +877,7 @@ export async function playDecodeSession() {
   let views = null;
   for (const camapp of [1, 3]) {
     const tag = camapp === 1 ? 'camapp 1 (the reference)' : 'play native';
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' }, env);
     if (camapp === 3) { pl.camapp_components = true; pl.camapp_native_tra = true; pl.camapp_play_native = true; }
     try {
       pl.open_session();

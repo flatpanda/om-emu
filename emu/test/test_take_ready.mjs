@@ -103,7 +103,7 @@ export async function secondShotSession() {
   const { S1_EXP, S1_KEY, canon2, PWR_14_FRAME } = await import('./test_take_release.mjs');
   const { SRAM } = await import('../src/core/m4/boot.mjs');
   const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'probe', cpu2: 'native' };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'probe', cpu2: 'native' };
   for (const native of [false, true]) {
     const tag = native ? 'the sub-CPU\'s firmware' : 'S-SCPUDEV';
     let env = { ...base, scpu: 'off' };
@@ -277,7 +277,7 @@ export async function takeReadySession() {
   const { disasm, runtime } = await import('../src/lab/hle.mjs');
   const { TAKERDY_E143 } = await import('../src/lab/camapp.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
   // one session: opened, the observers set, run(t) inside a try, closed; extra: env fields of its own
   const session = (tag, run, extra = {}) => {
     const pl = new Player(args, { ...env, ...extra });

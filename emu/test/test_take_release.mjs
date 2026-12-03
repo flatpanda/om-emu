@@ -61,7 +61,7 @@ export async function releaseSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { disasm } = await import('../src/lab/hle.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
   // (camapp 3 with --take probe: focusSession, round 3)
   for (const [tag, mode, probe] of [['camapp 3', 3, false], ['camapp 1 --take probe', 1, true]]) {
     const pl = new Player({ ...args, ...(probe ? { take: 'probe' } : {}) }, env);
@@ -197,7 +197,7 @@ export async function focusSession() {
   const { disasm } = await import('../src/lab/hle.mjs');
   // S-DISPQ's kept messages: the lab's display mode (OM_EMU_DISPLAY=lab; the default, K-DISPTASK, keeps nothing)
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, display_task: 'lab' };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'probe', cpu2: 'native' };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'probe', cpu2: 'native' };
   const pl = new Player(args, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;
   try {
@@ -306,7 +306,7 @@ export async function camFeSession() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'probe', cpu2: 'native' }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'probe', cpu2: 'native' }, env);
   pl.camapp_components = true; pl.camapp_native_tra = true; pl.cam_fe = true;
   try {
     pl.open_session();

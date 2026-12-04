@@ -20,7 +20,8 @@
 //                its first step, 12 mm), the zoom ring at 40 mm (the state's last step, 80 mm), no error log; a touch
 //                on the shooting screen forwarded to the GUI by the application
 //                itself (from the body's port of E143's forward), the GUI's two answers taken natively and no lab post
-//                (S-TOUCHMAP, S-CAFWD not in use), then OK
+//                (S-TOUCHMAP, S-CAFWD not in use; under control camapp 3, E143's default, the touch is a touch
+//                release that takes a picture, and the test waits for its end), then OK
 //                opening the Super Control Panel and S1 returning (E146 and E147 too, whose touch panel runs since
 //                2026-11-14); the lens lock pin switch
 //                pressed (fw_121c): the lens detached (the data-valid and attach flags 0, the aperture shown as none),
@@ -178,7 +179,7 @@ export async function lensSession() {
   const bringUp = (c) => c === 0x100000ff || (s.resnand && !s.resnand.image && c === SOUND_ERASED_LOG) || uiinLog.has(c);
   const unexpected = (from) => lab.kernel.errors.slice(from).filter(([c]) => !EXPECTED_ERRLOG.has(c) && !(from === 0 && bringUp(c))).map(([c, , , w]) => `0x${c.toString(16)} at ${w}`);
   ok(unexpected(0).length === 0, `no error log: ${unexpected(0)}`);
-  const e0 = lab.kernel.errors.length;
+  let e0 = lab.kernel.errors.length;
   // the zoom ring: the lens reports the step in its state, the driver derives the focal length from it
   s.camapp.lens_zoom(40);
   s.idle_slice(lab.lab_time() + 500e6);
@@ -190,8 +191,12 @@ export async function lensSession() {
   // a touch on the shooting screen: the application forwards it to the GUI itself and takes the GUI's answers (event
   // 35 from PostEventToCA, natively), the lab posts none (no S-TOUCHMAP, S-CAFWD); OK then opens the Super Control
   // Panel, as with S-LENS. The forward's call site is the body's port of E143's (src/lab/play.mjs CAFWD_CALLERS)
+  ok(unexpected(e0).length === 0, `no error log at the zoom ring: ${unexpected(e0)}`);
   ok(s.touch_on, 'the touch panel runs in the session');
   touchChecks(ok, pl, s, lab, used, `0x${A(0x5124f6ae).toString(16)}`);
+  // (from here: the touch release's shot under control camapp 3 logs what an S1 and S2 shot there logs, 0xd090002 and
+  // the 0x1e0... codes, X, which are not the lens's)
+  e0 = lab.kernel.errors.length;
   // the lock pin switch: pressed, the lens detaches; released, it starts again (its bit the body's: E147's group 1 byte
   // 0 bit 6, E143's byte 1 bit 4)
   pl.apply({ type: 'key', id: 'fw_121c', action: 'down', t_wall: pl.wall(), seq: 1 });
@@ -212,12 +217,21 @@ function touchChecks(ok, pl, s, lab, used, caller) {
   const input = (inp) => { const q = seq++; pl.apply({ ...inp, t_wall: pl.wall(), seq: q }); return pl.box.pop(q); };
   const gui = () => lab.state();
   ok(gui() === 0x0108, `the shooting screen before the touch: 0x${gui().toString(16)}`);
-  const c0 = lab.cafwd.length;
+  const c0 = lab.cafwd.length, n0 = s.camapp.images.length, r0 = s.camapp.takepic_replies ?? 0;
   const down = input({ type: 'touch', action: 'down', x: 300, y: 200 }), up = input({ type: 'touch', action: 'up', x: 300, y: 200 });
   s.idle_slice(lab.lab_time() + 300e6);
   const answers = lab.cafwd.slice(c0);
   ok(answers.length === 2 && answers.every((c) => c.event === 35 && c.caller === caller) && !down.record.touch_posted.length && !up.record.touch_posted.length,
     `the GUI answers the application's two forwards, the lab posts none: ${JSON.stringify(answers)} ${JSON.stringify([down.record.touch_posted, up.record.touch_posted])}`);
+  // on S-TAKEPIC's native route (control camapp 3, E143's default) the touch on the live view is a touch release
+  // (TOUCH_START_SHOOTING, docs/hle-gaps/4.3.md 4.3.26): the sequence's own take-picture request, whose capture
+  // S-TAKEPIC starts with no S2 (4.3.40), and one picture; OK is taken once the release is over (X: 1.8 s after the
+  // touch it is not, after an S1 and S2 shot alike; 3.3 s after it is)
+  if (s.camapp.relseq_retired()) {
+    ok(s.camapp.images.length === n0 + 1 && s.camapp.takepic_replies === r0 + 1,
+      `the touch release takes a picture: ${s.camapp.images.length - n0} picture(s), ${s.camapp.takepic_replies - r0} take-picture reply(ies) (want 1 and 1)`);
+    s.idle_slice(lab.lab_time() + 3000e6);
+  }
   input({ type: 'key', id: 'ok', action: 'down' });
   input({ type: 'key', id: 'ok', action: 'up' });
   ok(gui() === 0x0403, `after the touch OK opens the Super Control Panel: 0x${gui().toString(16)}`);

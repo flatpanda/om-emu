@@ -235,9 +235,16 @@ export async function camDriverSession() {
     lab.observe(CAM.power_on, (l, r) => power.push(r.d1 >>> 0), 'camdrv power-on event');
     lab.observe(CAM.mec_request, (l, r) => mec.push(`request ${u16(r.a0 >>> 0)}`), 'camdrv mechanism request');
     for (const [at, what] of [[CAM.mec_34, 'request 34 runs'], [CAM.item_done, 'item 13 done']]) lab.observe(at, () => mec.push(what), `camdrv ${what}`);
-    // the device accesses (the lab's lock registers, which the kernel touches throughout, aside)
+    // the device accesses (the lab's lock registers, which the kernel touches throughout, aside) made by the call: on
+    // the lab CPU (the core register 0x8050 names it; the other cores' timer ticks, each bank's acknowledge 0x...714 and
+    // the timer's clear 0x98900400, come between its instructions), in task context (not in an interrupt's handler, the
+    // nest byte KCB +28 0) and in the lab task (not a task an interrupt's exit dispatched to). The calls run with a
+    // task's PSW (H-TASKPSW), so the lab CPU takes its interrupts inside them, as USTART's calls take them on the camera
     let mmio = [];
-    m.setMmioTrace((dir, a, v, w, name, cpu) => { if (cpu === 0 && name !== 'om1.isc-locks') mmio.push({ dir: dir ? 'W' : 'R', a: a >>> 0, name }); });
+    const u32d = (a) => { const b = m.dbgRead(a, 4); return (b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24) >>> 0; };
+    const core = lab.nk.cpu, nest = lab.nk.kcb(28), cur = lab.nk.kcb(96), mine = lab.lt.tcb(lab.lt.tid);
+    const mine_now = () => u32d(0x8050) === core && m.dbgRead(nest, 1)[0] === 0 && u32d(cur) === mine;
+    m.setMmioTrace((dir, a, v, w, name, cpu) => { if (cpu === 0 && name !== 'om1.isc-locks' && mine_now()) mmio.push({ dir: dir ? 'W' : 'R', a: a >>> 0, name }); });
     phase = 'init';
     const head0 = u16(CAM.pool), base0 = lab.sim.u32(CAM.pool_base) >>> 0;
     const rc = lab.call(CAM.init, null, null, null, 20000000).d0 & 0xFFFF, head1 = u16(CAM.pool), base1 = lab.sim.u32(CAM.pool_base) >>> 0;
@@ -286,10 +293,7 @@ export async function camDriverSession() {
     mmio = [];
     let stop = null;
     try { lab.call(CAM.front_end, null, null, null, 50000000); } catch (e) { stop = e.message; }
-    // the timer interrupts other tasks' timers raise while the call runs (the controller's acknowledge 0x...714 and the
-    // timer's clear 0x98900400 per bank; under control camapp 3, E143's default, three banks') are not the front end's
-    const fe = mmio.filter((x) => x.name !== 'om1.intc' && x.name !== 'om1.timer');
-    ok(stop !== null && /lab-stub DENIED write 0x9b500800/.test(stop) && JSON.stringify(fe.map((x) => `${x.dir} ${h8(x.a)}`)) === JSON.stringify(['W 0x98800340', 'W 0x9b500800']),
+    ok(stop !== null && /lab-stub DENIED write 0x9b500800/.test(stop) && JSON.stringify(mmio.map((x) => `${x.dir} ${h8(x.a)}`)) === JSON.stringify(['W 0x98800340', 'W 0x9b500800']),
       `the front end's init stops at the camera clock gate: ${JSON.stringify(mmio.map((x) => `${x.dir} ${h8(x.a)} ${x.name}`))}, ${String(stop).slice(0, 200)}`);
     m.setMmioTrace(null);
   } catch (e) { bad.push(`camDriverSession (${phase}): ${e.message.slice(0, 600)}`); }

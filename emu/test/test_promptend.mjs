@@ -6,12 +6,19 @@
 //                     halfword), read from the chain by its bytes; its size 300 after the start with the chain, 0
 //                     with the off switch (OM_EMU_SETTINGS_CHAIN=0, the narrow H-STOREINIT). From the start's date
 //                     prompt (0x0108 panel 324) a switch to the EVF builds the prompt again and, with the ring, lands
-//                     on the shooting screen within the step (prompt_ended; on E143 EV_EYESENSOR_STATUS 198
-//                     dispatched through 0x50ab8974 in the step). Control: the ring's size zeroed after the start
-//                     (the narrow path's state of it): the switch ends on the prompt with no 198, and the prompt gives
-//                     way to panel 10 at idle after the step. These are the lab's own switch's prompt rule, camapp
-//                     1's (the Player's camapp '1'). On E143 under control camapp 3, its default, the application's own
-//                     switch from the prompt lands on the shooting screen within its step too, 198 dispatched in it
+//                     on the shooting screen within the step (prompt_ended), EV_EYESENSOR_STATUS 198 dispatched
+//                     through the event object's dispatch in the step (E143 0x50ab8974, E146 0x50ac28f9, E147
+//                     0x50acc97d, by their bytes). Control: the ring's size zeroed after the start (the narrow path's
+//                     state of it): no 198 is dispatched, the switch builds the prompt again, and the prompt gives way
+//                     to panel 10 only after the application's next event, EV_CHANGE_ZOOM_RING 176. Whether that comes
+//                     within the switch's step or at idle after it is the tasks' timing, not the ring's: under PSW 0
+//                     for the lab's calls 176 came after the step on all three; with a task's PSW (H-TASKPSW,
+//                     docs/hle-gaps/4.1.md 4.1.27) it comes 248.38 ms after the open on E146 (266.39 under PSW 0) and
+//                     306.28 on E147 (326.29), while the step's settle still waits on the DISPLAY task's frames
+//                     (K-DISPVSYNC), so panel 10 lands in the step there (X). These are the lab's own switch's prompt
+//                     rule, camapp 1's (the Player's camapp '1'). On E143 under control camapp 3, its default, the
+//                     application's own switch from the prompt lands on the shooting screen within its step too, 198
+//                     dispatched in it
 //   node emu/test/test_promptend.mjs              (OM_EMU_MODEL=E146 or E147 for those bodies)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -52,12 +59,15 @@ export async function promptendSession() {
   const chain = settingsChainOf(env.rom), ring = chain && eventRing(env.rom, chain);
   ok(ring !== null && ring.step === 10, `${MODEL}: the chain's step that sizes the event ring: ${JSON.stringify(ring && { ...ring, init: h8(ring.init), size_at: h8(ring.size_at) })}`);
   if (!ring) return { checks, bad };
-  // E143: the event object's dispatch (a0 the event, its code at +24) and the post of EV_EYESENSOR_STATUS, by bytes
+  // the event object's dispatch (a0 the event, its code at +24) by its bytes, and on E143 the post of
+  // EV_EYESENSOR_STATUS
   const E143 = MODEL === 'E143';
-  const DISPATCH = 0x50AB8974, EV_EYESENSOR_STATUS = 198;
-  if (E143) {
+  const DISPATCH = { E143: 0x50AB8974, E146: 0x50AC28F9, E147: 0x50ACC97D }[MODEL], EV_EYESENSOR_STATUS = 198, EV_CHANGE_ZOOM_RING = 176;
+  {
     const at = (a, hex) => Buffer.from(env.rom.subarray(a - IMG, a - IMG + hex.length / 2)).toString('hex') === hex;
-    ok(at(DISPATCH, 'cf20f8fefc92ba00') && at(0x50B79AAE, 'fac8c600'), 'E143: the dispatch at 0x50ab8974 and the 198 post at 0x50b79aae by their bytes');
+    ok(DISPATCH !== undefined && at(DISPATCH, 'cf20f8fefc92ba00c81bf004f82510f0f191b000c80798f0') && (!E143 || at(0x50B79AAE, 'fac8c600')),
+      `${MODEL}: the dispatch at ${DISPATCH && h8(DISPATCH)}${E143 ? ' and the 198 post at 0x50b79aae' : ''} by their bytes`);
+    if (DISPATCH === undefined) return { checks, bad };
   }
   // camapp: the Player's ('1' for the lab's own switch; null: the body's default, on E143 control camapp 3)
   const open = (more = {}, camapp = '1') => {
@@ -68,10 +78,12 @@ export async function promptendSession() {
   const size = (lab) => lab.sim.u32(ring.size_at) & 0xFFFF;
   const idle = (pl, ms) => { const s = pl.session, lab = s.lab; for (let t = lab.lab_time() + ms * 1e6; lab.lab_time() < t;) s.idle_slice(Math.min(t, lab.lab_time() + 50e6)); };
   const run = (zero, camapp = '1') => {
-    const pl = open({}, camapp), s = pl.session, lab = s.lab, seen = [];
+    const pl = open({}, camapp), s = pl.session, lab = s.lab, seen = [], order = [];
     const at = { state: lab.state(), panel: lab.panels.at(-1)?.[1], size: size(lab) };
-    if (E143) {
-      const f = (r) => seen.push(lab.sim.u32((r.a0 >>> 0) + 24));
+    const np0 = lab.panels.length;
+    {
+      // each dispatched event's code, and in order with the panels shown from the switch on
+      const f = (r) => { const c = lab.sim.u32((r.a0 >>> 0) + 24); seen.push(c); order.push(['ev', c, lab.panels.length - np0]); };
       if (lab.hooks.has(runtime(DISPATCH))) lab.wrap(DISPATCH, (prev) => (h, r) => { f(r); return prev(h, r); });
       else lab.observe(DISPATCH, (l, r) => f(r), 'test: the event dispatch');
     }
@@ -80,23 +92,26 @@ export async function promptendSession() {
     try { rec = s.display_input('eye', 1); } catch (x) { e = x.message.split('\n')[0]; }
     const step = { seen: [...seen], panel: lab.panels.at(-1)?.[1] };
     idle(pl, 400);
-    const after = { panel: lab.panels.at(-1)?.[1], label: lab.panels.at(-1)?.[0] };
+    const after = { panel: lab.panels.at(-1)?.[1], label: lab.panels.at(-1)?.[0], seen: seen.slice(step.seen.length) };
+    // the events dispatched before the first panel 10 from the switch on (an event at k came with k panels shown)
+    const p10 = lab.panels.slice(np0).findIndex(([, p]) => p === 10);
+    const before10 = p10 < 0 ? null : order.filter(([, , k]) => k <= p10).map(([, c]) => c);
     try { pl.close_session(); } catch { /* the session ended */ }
-    return { at, rec, e, step, after, device: s.device };
+    return { at, rec, e, step, after, before10, panels: lab.panels.slice(np0).map(([, p]) => p), device: s.device };
   };
   {
     const r = run(false), sw = r.rec?.switch;
     ok(r.at.state === 0x0108 && r.at.panel === 324 && r.at.size === 300, `${MODEL}: the start ends on the date prompt with the ring sized: ${JSON.stringify(r.at)}`);
     ok(r.e === null && sw?.prompt_ended === true && ['[0,324,10]', '[0,10]'].includes(JSON.stringify(sw.panels_on_connect.slice(sw.panels_on_connect.includes(324) ? -3 : -2))) && r.step.panel === 10,
       `${MODEL}: the switch on the prompt lands on the shooting screen within its step: ${r.e ?? JSON.stringify({ prompt_ended: sw?.prompt_ended, panels: sw?.panels_on_connect, panel: r.step.panel })}`);
-    if (E143) ok(r.step.seen.includes(EV_EYESENSOR_STATUS), `E143: EV_EYESENSOR_STATUS dispatched in the step: ${JSON.stringify(r.step.seen)}`);
+    ok(r.step.seen.includes(EV_EYESENSOR_STATUS), `${MODEL}: EV_EYESENSOR_STATUS dispatched in the step: ${JSON.stringify(r.step.seen)}`);
   }
   {
-    const r = run(true), sw = r.rec?.switch;
-    ok(r.e === null && sw && sw.prompt_ended === undefined && JSON.stringify(sw.panels_on_connect.slice(-2)) === '[0,324]' && r.step.panel === 324
-      && r.after.panel === 10 && r.after.label === 'idle',
-      `${MODEL} control, the ring's size zeroed: the switch ends on the prompt, which gives way at idle: ${r.e ?? JSON.stringify({ prompt_ended: sw?.prompt_ended, panels: sw?.panels_on_connect, step: r.step.panel, after: r.after })}`);
-    if (E143) ok(!r.step.seen.includes(EV_EYESENSOR_STATUS), `E143 control: no EV_EYESENSOR_STATUS in the step: ${JSON.stringify(r.step.seen)}`);
+    const r = run(true), sw = r.rec?.switch, i = r.panels.indexOf(324);
+    ok(r.e === null && sw && i >= 1 && r.panels[i - 1] === 0 && r.panels.indexOf(10) > i && r.after.panel === 10
+      && r.before10?.includes(EV_CHANGE_ZOOM_RING) && r.before10.lastIndexOf(EV_CHANGE_ZOOM_RING) === r.before10.length - 1,
+      `${MODEL} control, the ring's size zeroed: the switch builds the prompt again, which gives way to panel 10 after the next event, 176 (in the step or at idle): ${r.e ?? JSON.stringify({ prompt_ended: sw?.prompt_ended, panels: r.panels, step: r.step.panel, events_before_10: r.before10, after: r.after })}`);
+    ok(![...r.step.seen, ...r.after.seen].includes(EV_EYESENSOR_STATUS), `${MODEL} control: no EV_EYESENSOR_STATUS: ${JSON.stringify([r.step.seen, r.after.seen])}`);
   }
   // E143's default, control camapp 3: the application's own switch (native) from the date prompt
   if (E143) {

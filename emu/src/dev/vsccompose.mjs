@@ -59,8 +59,13 @@ function regClassOf(off) {
 const P_IMG1 = 0, P_IMG2 = 1, P_IMG3 = 2, P_OSD1 = 3, PLANES = 6;
 const HILIGHT1 = 0x5D0, UNAPPLIED = BOARD.vsc.unapplied;
 // A19's PLANC values: bit 12, the per-pixel alpha flag the format setter 0x501e1e95 sets for format 2, with the level
-// field [8:1] at 0 (an EVF or TFT start: planc[2] never set) or at 128, A7's full level (after a cmd 28 or a re-open)
-const A15_BIT = 1, A19_BIT = 4, A20_BIT = 8, FACE_PLANCS = [0x1000, 0x1100], FACE_FMT = 2, FACE_COLOURS = 8;
+// field [8:1] at 0 (an EVF or TFT start: planc[2] never set) or at 128, A7's full level (after a cmd 28 or a re-open),
+// or at 58 (0x1074): the application's face-layer request on the EVF, whose transmittance api_disp's 0x503e69b8 forces
+// to 70 for output 32 (layer 0xFACE, 0x503e6a18..44; E146 0x503e2b4d, E147 0x503f0853), which DISPLAY cmd 6 maps to
+// 128 - 70 (0x501db0f0..0x501db10a; docs/hle-gaps/4.3.md 4.3.41). What the level does to a bit-12 plane is ? (A19
+// draws all three alike)
+export const FACE_PLANCS = [0x1000, 0x1100, 0x1074];
+const A15_BIT = 1, A19_BIT = 4, A20_BIT = 8, FACE_FMT = 2, FACE_COLOURS = 8;
 const PLANE_NOT_DRAWN = 0x1000;
 // A-VSCHIST-3 (opt-in, CH_ASSUME bit 4; docs/om1-vsc-spec.md section 13): the histogram unit's six registers, written
 // in the forms of their only writers (the set-up 0x501e127f, 0x501e1488 and the start 0x501e14a4, D), leave the mixer

@@ -19,11 +19,16 @@
 //                  does natively (movieRecProbe); the sequence takes 794 and RecReady (344) in 113, the recorder starts
 //                  (api_movie's start: TAKE_FUNC 30, S-MODACK's reply), 340 in MOV_READY_FINISH (114) and the sequence
 //                  records (MOV_RECORDING, 115), the GUI's REC mark up and its time not counting (nothing reports the
-//                  recording's progress); no RECORDING_MOVIE function direct. A second REC stops it: 1097 in 115,
+//                  recording's progress); the movie standby's key handler runs RECORDING_MOVIE (function 27) natively,
+//                  no S-RELSEQ callbacks for it (docs/hle-gaps/4.1.md 4.1.27). A second REC stops it: 1097 in 115,
 //                  api_movie's stop (TAKE_FUNC 31, S-MODACK's reply), 341 in 117, back to STANDBY (101) and the
 //                  take-ready's stop (TAKE_EXEC's synchronous command 7), the movie standby screen again. No file on
-//                  the card. Back at P a full shot takes its picture. The stand-ins: S-MODACK, S-TAKERDY, A-AUDIO-2,
-//                  no S-RELSEQ. The controls: the mutant takerdy-no-prepare (S-MODACK's E_OK alone, 4.3.44's state:
+//                  the card. Then eight recordings stopped at the eight 0.5 ms phases of AUD_MAIN's 4 ms RX slot, each
+//                  stop with no RX overrun and back in STANDBY (H-TASKPSW: the stop's tasks take their interrupts, 4.1.27).
+//                  Back at P a full shot takes its picture. The stand-ins: S-MODACK, S-TAKERDY, A-AUDIO-2,
+//                  no S-RELSEQ. The controls: the mutant no-taskpsw (the lab task's calls and the idle point's dispatch
+//                  with PSW 0: a stop of the sweep overruns RX and the audio watchdog's reset stops the session through
+//                  the SCPU window's +0xdc), the mutant takerdy-no-prepare (S-MODACK's E_OK alone, 4.3.44's state:
 //                  no 344, the sequence left in 113, no picture at P), and control camapp 1 (S-RELSEQ's recording,
 //                  RECORDING_MOVIE at the first press, its recording time off S-CARD's movie time, no file on the card
 //                  either, and a picture at P after it)
@@ -152,12 +157,13 @@ export async function movieRecSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { openVolume } = await import('../refs/volume.mjs');
-  for (const [tag, camapp, extra] of [['the default', null, {}], ['the mutant takerdy-no-prepare', null, { x_mutant: 'takerdy-no-prepare' }], ['control camapp 1', '1', {}]]) {
-    const mutant = !!extra.x_mutant;
+  for (const [tag, camapp, extra] of [['the default', null, {}], ['the mutant no-taskpsw', null, { x_mutant: 'no-taskpsw' }],
+    ['the mutant takerdy-no-prepare', null, { x_mutant: 'takerdy-no-prepare' }], ['control camapp 1', '1', {}]]) {
+    const mutant = extra.x_mutant === 'takerdy-no-prepare', nopsw = extra.x_mutant === 'no-taskpsw';
     let x = null;
     try {
       x = await open(camapp, null, extra);
-      const { s, lab, idle, dial, frames } = x, ca = s.camapp;
+      const { s, lab, idle, dial, frames, port, wd } = x, ca = s.camapp;
       const seq = [], hits = { start: 0, mstart: 0, mstop: 0 }, log = [];
       let last = null;
       lab.observe(SEQ_PHASE_EVENT, (l, r) => { last = r.d3 >>> 0; seq.push([last, lab.sim.u32((r.sp >>> 0) + 16) & 0xFFFF]); }, 'test: the sequence\'s phase and event');
@@ -174,6 +180,29 @@ export async function movieRecSession() {
         return out;
       };
       const rec = () => { s.key('rec', 'down'); s.camapp.pump(); idle(100); s.key('rec', 'up'); s.camapp.pump(); };
+      // the stop over AUD_MAIN's RX slot (4 ms, A-AUDIO-2): a recording started, then the second REC's key down k x
+      // 0.5 ms after an RX slot's end, k = 0..7, each followed by 500 ms; a phase whose stop overruns RX runs on to the
+      // watchdog's reset (up to 3 s) and ends the sweep
+      const sweep = () => {
+        const out = [];
+        for (let k = 0; k < 8; k++) {
+          const o = { k, err: null };
+          try {
+            rec(); idle(600);
+            const at = port.recording.end + k * 500000;
+            while (lab.lab_time() < at) s.idle_slice(at);
+            o.t = lab.lab_time();
+            rec(); idle(500);
+          } catch (e) { o.err = e.message; }
+          const rx = port.status().rx;
+          Object.assign(o, { overruns: rx.overruns, late: rx.late, running: rx.running, phase: phase(), wd: wd().length });
+          if (!o.err && rx.overruns) { try { idle(3000); } catch (e) { o.err = e.message; } o.wd = wd().length; }
+          out.push(o);
+          if (o.err || rx.overruns) break;
+        }
+        return out;
+      };
+      const show = (o) => `${o.k}: ${o.overruns} overruns, ${o.late} late, ${o.running ? 'running' : 'stopped'}, phase ${o.phase}, ${o.wd} watchdog codes${o.err ? `, ${o.err.split('\n').filter((l) => /stopped|scpu UNKNOWN|Error/.test(l)).join(' | ').slice(0, 200)}` : ''}`;
       const frame = () => Uint32Array.from(s.frame()[2]);
       // the pixels two frames differ in, all inside the box the lens's focal length shows in at the dial's step (gone
       // by the stop: x 155..222, y 502..529 of the 900 x 600 frame)
@@ -184,6 +213,16 @@ export async function movieRecSession() {
       const has = (list, p, e) => list.some(([pp, ee]) => pp === p && ee === e);
       idle(1000);
       dial('MOVIE'); idle(1500);
+      if (nopsw) {
+        // the control: the lab task's calls and the idle point's dispatch with PSW 0 (docs/hle-gaps/4.1.md 4.1.27's state before), the tasks
+        // they wake running with interrupts off up to the next idle point: a phase of the sweep overruns RX at the stop
+        // and the audio watchdog resets the camera through the SCPU window's +0xdc
+        const out = sweep(), last = out[out.length - 1];
+        ok(out.length < 8 && last.overruns === 1 && last.wd === 2 && /disasm 0x500027aa/.test(last.err ?? '') && /scpu UNKNOWN read 0x98e000dc/.test(last.err ?? ''),
+          `${tag}: a stop in the sweep overruns RX and the session stops at the watchdog's reset: ${out.map(show).join('; ')}`);
+        x.pl.close_session(); x = null;
+        continue;
+      }
       drain(); seq.length = 0;
       const before = files(), standby = frames();
       rec(); idle(1200);
@@ -201,7 +240,12 @@ export async function movieRecSession() {
         const on = first.findIndex(([p, e]) => p === PHASE_STILL && e === MOVIE_ON);
         ok(on >= 0 && first[on + 1]?.[0] === PHASE_MOV_READY, `${tag}: REC is MovieOn in phase 101, then MOV_READY (113): ${JSON.stringify(events(first).slice(0, 8))}`);
         ok(sync(l1, 2).length === 1, `${tag}: the recorder's prepare sends TAKE_EXEC (90) its synchronous command 2 once, answered by S-MODACK: ${JSON.stringify(l1.filter(([k]) => k === 'sync'))}`);
-        ok(funcs.length === 0, `${tag}: no RECORDING_MOVIE function direct: ${funcs}`);
+        // the movie standby's key handler starts RECORDING_MOVIE natively at the first REC (its key events reach the
+        // application before the components' 0x0300001b, with the tasks' interrupts taken inside them, H-TASKPSW);
+        // S-RELSEQ, retired, posts nothing for it
+        const nat = [...l1, ...l2].filter(([k, d]) => k === 'cbs' && /^RECORDING_MOVIE \(function 27\) on S-TAKEPIC's native route/.test(d)).length;
+        ok(funcs.length >= 1 && funcs.every((f) => f === 27) && l1.some(([k]) => k === 'func') && nat === funcs.length,
+          `${tag}: RECORDING_MOVIE (27) runs natively at the first REC, no S-RELSEQ callbacks for it: functions ${funcs}, ${nat} logged`);
         ok(rec1 === null && st.recording_s === null && st.card_used_s === 0, `${tag}: no lab recording time (S-RELSEQ's): ${rec1}, ${st.recording_s}, ${st.card_used_s} s used`);
         const used = x.pl.stand_ins_in_use();
         if (!mutant) {
@@ -229,6 +273,16 @@ export async function movieRecSession() {
       } else {
         ok(funcs[0] === 27 && funcs.every((f) => f === 27) && rec1 >= 2.5 && st.recording_s === null && st.card_used_s >= 2.5 && x.pl.stand_ins_in_use().includes('S-RELSEQ'),
           `${tag}: S-RELSEQ's recording: functions ${funcs}, ${rec1} s recording, then ${st.recording_s}, ${st.card_used_s} s used`);
+      }
+      if (!camapp && !mutant) {
+        // the stop at every phase of the RX slot: no overrun, the sequence back in STANDBY (101), RX running on
+        const out = sweep();
+        for (let k = 0; k < 8; k++) {
+          const o = out[k];
+          ok(o && !o.err && o.overruns === 0 && o.late === 0 && o.running && o.phase === PHASE_STILL && o.wd === 0,
+            `${tag}: the stop ${k * 0.5} ms after an RX slot's end: no RX overrun, back in STANDBY: ${o ? show(o) : 'not reached'}`);
+        }
+        ok(new Set(out.map((o) => Math.round((o.t - out[0].t) / 1e5) % 40)).size === 8, `${tag}: the sweep's stops at 8 distinct phases of the 4 ms slot: ${out.map((o) => ((o.t - out[0].t) / 1e6 % 4).toFixed(2)).join(' ')}`);
       }
       // back at P: a full shot
       dial('P'); idle(1500);

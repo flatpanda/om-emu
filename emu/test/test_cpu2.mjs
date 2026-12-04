@@ -359,7 +359,9 @@ export async function cpu2Histogram() {
     const pl = new Player({ ...args, cpu2: 'native', x_mutant: 'cpu2-loader', time: 'lab' }, env);
     let err = null;
     try { pl.open_session(); } catch (e) { err = e.message; }
-    ok(err !== null && /core 2 fault 2 at 0x60022c6c address 0x98d00200/.test(err), `control cpu2-loader: USTART_L2 stops at the flash DMA (${err?.slice(0, 300)})`);
+    // since H-TASKPSW (docs/hle-gaps/4.1.md 4.1.27) the open on lab time stops before the DMA too, as on machine time
+    // (every CPU 0 task blocked); either stop is the loader's
+    ok(err !== null && /core 2 fault 2 at 0x60022c6c address 0x98d00200|all tasks blocked \(lab task \d+ state WAI\) and no interrupt made one ready/.test(err), `control cpu2-loader: USTART_L2 stops the open (${err?.slice(0, 300)})`);
     pl.close_session();
   }
   return { checks, bad };

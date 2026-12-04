@@ -199,9 +199,12 @@ export async function takePicUnits() {
   ok(off2.posts.join() === 'START_FOCUS,END_FOCUS,START_SHOOTING_PICTURE,START_EXPOSE' && off2.timed.join() === 'END_EXPOSE,END_SHOOTING_PICTURE,START_RECVIEW,END_RECVIEW,START_THROUGH_IMAGE_PROCESS' && off2.release === 1,
     `S-RELSEQ off the route: S1 and S2 post ${JSON.stringify(off2.posts)}, time ${JSON.stringify(off2.timed)}`);
   const { MODEL_INFO } = await import('../src/fw/model.mjs');
-  let movie = null;
-  try { keyStub(null, { route: true, downs: [], funcs: [MODEL_INFO.func_movie ?? 27] }); } catch (e) { movie = e.message; }
-  ok(movie !== null && /RECORDING_MOVIE .* retired/.test(movie), `S-RELSEQ retired on the route: a movie there stops the session (${movie})`);
+  // RECORDING_MOVIE on the route is the application's own, beside the components' movie route (4.1.27): logged, no
+  // S-RELSEQ posts or recording time
+  let movie = null, mv = null;
+  try { mv = keyStub(null, { route: true, downs: [], funcs: [MODEL_INFO.func_movie ?? 27] }); } catch (e) { movie = e.message; }
+  ok(movie === null && mv.posts.length === 0 && mv.timed.length === 0 && mv.recording === null && /^RECORDING_MOVIE .* native route.*retired/.test(mv.log.at(-1)?.[1]),
+    `S-RELSEQ retired on the route: a native RECORDING_MOVIE posts and times nothing: ${movie ?? JSON.stringify({ posts: mv.posts, timed: mv.timed, recording: mv.recording, log: mv.log.at(-1) })}`);
   // S-AFRESULT's and S-TAKEFREE's facts on E146 and E147 (the rules afResult and takeFree, src/fw/ports.mjs) equal E143's
   for (const code of ['E146', 'E147']) {
     const af = FACTS[code]?.af_result, tf = FACTS[code]?.take_free;

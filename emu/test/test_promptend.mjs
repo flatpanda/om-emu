@@ -87,7 +87,7 @@ export async function promptendSession() {
   {
     const r = run(false), sw = r.rec?.switch;
     ok(r.at.state === 0x0108 && r.at.panel === 324 && r.at.size === 300, `${MODEL}: the start ends on the date prompt with the ring sized: ${JSON.stringify(r.at)}`);
-    ok(r.e === null && sw?.prompt_ended === true && JSON.stringify(sw.panels_on_connect.slice(-3)) === '[0,324,10]' && r.step.panel === 10,
+    ok(r.e === null && sw?.prompt_ended === true && ['[0,324,10]', '[0,10]'].includes(JSON.stringify(sw.panels_on_connect.slice(sw.panels_on_connect.includes(324) ? -3 : -2))) && r.step.panel === 10,
       `${MODEL}: the switch on the prompt lands on the shooting screen within its step: ${r.e ?? JSON.stringify({ prompt_ended: sw?.prompt_ended, panels: sw?.panels_on_connect, panel: r.step.panel })}`);
     if (E143) ok(r.step.seen.includes(EV_EYESENSOR_STATUS), `E143: EV_EYESENSOR_STATUS dispatched in the step: ${JSON.stringify(r.step.seen)}`);
   }

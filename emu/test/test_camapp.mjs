@@ -294,7 +294,9 @@ export async function heapSession() {
 // three writes again with S-SEQSTANDBY's standby taken away and the lever moved; docs/hle-gaps/4.3.md 4.3.8)
 const HEAP_KINDS = [['event 294', 32, 0x60EF3504], ['event 0x60dcb42c', 32, 0x60DCB42C], ['S-RPC request', 80, 0x60DE54E8]];
 const HEAP_PASS_KEPT = { default: { 'event 294': 19, 'event 0x60dcb42c': 1, 'S-RPC request': 5 }, components: { 'S-RPC request': 5 } };
-const DISPQ_BUFFER = 0x503EB922, DISPQ_BUFFERS_A_PASS = 6;
+// (8 since H-TASKPSW, docs/hle-gaps/4.1.md 4.1.27: the pass's tasks take their interrupts inside their runs and the
+// display manager sends 8 requests in it; 6 before, X)
+const DISPQ_BUFFER = 0x503EB922, DISPQ_BUFFERS_A_PASS = 8;
 export async function heapWorkloadSession() {
   const bad = [];
   let checks = 0;

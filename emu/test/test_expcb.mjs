@@ -174,8 +174,8 @@ export async function expCallbackSession() {
   return { checks, bad };
 }
 
-// Round 2 (docs/hle-gaps/4.2.md 4.2.3): cam.c natively, in a default session (camapp 1, no probe, so the switch has no
-// stand-in), every step from the test. (1) cam.c's first init 0x502a49ec (USTART's call at 0x50024aa2, H-CAMINIT's):
+// Round 2 (docs/hle-gaps/4.2.md 4.2.3): cam.c natively, in a default session (camapp 1 then, control camapp 3 on E143
+// since 2026-12-03; no probe, so the switch has no stand-in), every step from the test. (1) cam.c's first init 0x502a49ec (USTART's call at 0x50024aa2, H-CAMINIT's):
 // it returns 0, its only device accesses are the interrupt controller's for IRQs 146 and 147 (the attach through the
 // timer API 0x50064323 with 8 and 9, offsets 0x248 / 0x24c of each bank), and it builds the request pool: its base word
 // 0x629a71dc goes from 0 to the pool's block (with it 0 the allocator hands out base + 128 x head, address 0, which
@@ -286,7 +286,10 @@ export async function camDriverSession() {
     mmio = [];
     let stop = null;
     try { lab.call(CAM.front_end, null, null, null, 50000000); } catch (e) { stop = e.message; }
-    ok(stop !== null && /lab-stub DENIED write 0x9b500800/.test(stop) && JSON.stringify(mmio.map((x) => `${x.dir} ${h8(x.a)}`)) === JSON.stringify(['W 0x98800340', 'W 0x9b500800']),
+    // the timer interrupts other tasks' timers raise while the call runs (the controller's acknowledge 0x...714 and the
+    // timer's clear 0x98900400 per bank; under control camapp 3, E143's default, three banks') are not the front end's
+    const fe = mmio.filter((x) => x.name !== 'om1.intc' && x.name !== 'om1.timer');
+    ok(stop !== null && /lab-stub DENIED write 0x9b500800/.test(stop) && JSON.stringify(fe.map((x) => `${x.dir} ${h8(x.a)}`)) === JSON.stringify(['W 0x98800340', 'W 0x9b500800']),
       `the front end's init stops at the camera clock gate: ${JSON.stringify(mmio.map((x) => `${x.dir} ${h8(x.a)} ${x.name}`))}, ${String(stop).slice(0, 200)}`);
     m.setMmioTrace(null);
   } catch (e) { bad.push(`camDriverSession (${phase}): ${e.message.slice(0, 600)}`); }
@@ -419,17 +422,20 @@ export async function camFrontEndSession() {
   return { checks, bad };
 }
 
-// S-EXPOSE's readers in a default session (camapp 1, no probe): every property read of the three AE result objects
+// S-EXPOSE's readers in a session without the probe, under camapp 1 and under control camapp 3 (E143's default):
+// every property read of the three AE result objects
 // 0xc12a / 0xc0ba / 0xc0ca through the getter 0x500417da, every set through 0x5004188b, the application's get by
 // index 0x503ee3c8 for their indices 4011..4013 (the list 0x606239e4 + 2 (index - 4000)) and every run of the plan
 // take_expose_calculate 0x50597e82, over a pass of S-EXPOSE again, an idle, a live view, S1, S2, the menu, a mode
 // change P -> A and playback. The objects are read only by the plan's reader 0x50598688 (its gets at 0x505986c4,
 // 0x505986f2, 0x50598721) and by the index get (its get at 0x503ef275); the plan runs from S-EXPOSE's call and
 // natively through the API 0x20009 (0x50597dc0's call at 0x50597df5) at the mode change, where the index get runs too
-// (called at 0x503eec39); only S-EXPOSE sets them, and the AE result writer 0x50596187 never runs. The records name
-// each call by its return address (mdr), as below
+// (called at 0x503eec39); only S-EXPOSE sets them, and the AE result writer 0x50596187 never runs. Under camapp 3 the
+// application calls the API natively at the idle after S-EXPOSE and in playback as well (X: once at the idle, five
+// times each at the mode change and in playback), still from 0x50597dfa. The records name each call by its return
+// address (mdr), as below
 const READERS = new Set([0x505986CB, 0x505986F9, 0x50598728, 0x503EF27C].map(h8));
-export async function aeReadersSession() {
+export async function aeReadersSession(camapp = '1') {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
@@ -438,8 +444,8 @@ export async function aeReadersSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { disasm, CALLER } = await import('../src/lab/hle.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
-  const IDS = [0xC12A, 0xC0BA, 0xC0CA];
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp }, env);
+  const IDS = [0xC12A, 0xC0BA, 0xC0CA], tag = `camapp ${camapp}`;
   const rec = [];
   let phase = 'start';
   try {
@@ -466,13 +472,13 @@ export async function aeReadersSession() {
   pl.close_session();
   const gets = rec.filter((x) => x.what === 'get'), sets = rec.filter((x) => x.what === 'set');
   const plans = rec.filter((x) => x.what === 'plan'), index = rec.filter((x) => x.what === 'index get');
-  ok(gets.length > 0 && gets.every((x) => READERS.has(x.from)), `the AE result objects are read only by the plan and the index get: ${JSON.stringify([...new Set(gets.map((x) => `${x.phase} ${x.from}`))])}`);
+  ok(gets.length > 0 && gets.every((x) => READERS.has(x.from)), `${tag}: the AE result objects are read only by the plan and the index get: ${JSON.stringify([...new Set(gets.map((x) => `${x.phase} ${x.from}`))])}`);
   ok(sets.length === 3 && sets.every((x) => x.from === 'lab') && !rec.some((x) => x.what === 'writer'),
-    `only S-EXPOSE sets them (${sets.length} sets: ${JSON.stringify([...new Set(sets.map((x) => x.from))])}) and the writer 0x50596187 never runs`);
-  const native = plans.filter((x) => x.from !== 'lab');
-  ok(native.length > 0 && native.every((x) => x.phase === 'mode' && x.from === h8(0x50597DFA)) && plans.filter((x) => x.from === 'lab').length === 1,
-    `the plan runs natively only at the mode change, from 0x50597dfa (${JSON.stringify(plans.map((x) => `${x.phase} ${x.from}`))})`);
-  ok(index.length === 3 && index.every((x) => x.phase === 'mode' && x.from === h8(0x503EEC3E)), `the index get reads them only at the mode change (${JSON.stringify(index)})`);
+    `${tag}: only S-EXPOSE sets them (${sets.length} sets: ${JSON.stringify([...new Set(sets.map((x) => x.from))])}) and the writer 0x50596187 never runs`);
+  const native = plans.filter((x) => x.from !== 'lab'), phases = camapp === '1' ? ['mode'] : ['idle', 'mode', 'play'];
+  ok(native.some((x) => x.phase === 'mode') && native.every((x) => phases.includes(x.phase) && x.from === h8(0x50597DFA)) && plans.filter((x) => x.from === 'lab').length === 1,
+    `${tag}: the plan runs natively only in ${phases}, from 0x50597dfa (${JSON.stringify(plans.map((x) => `${x.phase} ${x.from}`))})`);
+  ok(index.length === 3 && index.every((x) => x.phase === 'mode' && x.from === h8(0x503EEC3E)), `${tag}: the index get reads them only at the mode change (${JSON.stringify(index)})`);
   return { checks, bad };
 }
 
@@ -486,7 +492,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const f = await camFrontEndSession();
   console.log(`cam.c's second init against S-CAMFE: ${f.checks - f.bad.length}/${f.checks}`);
   f.bad.forEach((x) => console.log('  ', x));
-  const a = await aeReadersSession();
+  const a1 = await aeReadersSession('1'), a3 = await aeReadersSession('3');
+  const a = { checks: a1.checks + a3.checks, bad: [...a1.bad, ...a3.bad] };
   console.log(`S-EXPOSE's readers: ${a.checks - a.bad.length}/${a.checks}`);
   a.bad.forEach((x) => console.log('  ', x));
   process.exit(r.bad.length || c.bad.length || f.bad.length || a.bad.length ? 1 : 0);

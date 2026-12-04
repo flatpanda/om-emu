@@ -1458,13 +1458,14 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   ex.bad.forEach((x) => console.log('  ', x));
   bad += ex.bad.length;
 }
-// S-EXPOSE's readers in a default session, and the EXP callback that would write the AE results run natively as far
+// S-EXPOSE's readers under camapp 1 and control camapp 3, and the EXP callback that would write the AE results run natively as far
 // as it goes (test_expcb.mjs, --take probe with --cpu2 native: EXP_MOVIE's AE request stops before the callback);
 // cam.c's inits and requests natively, step by step (camDriverSession); its second init against S-CAMFE, and its
 // request 6 (the sensor's power-on) natively past the sensor's serial unit (camFrontEndSession)
 {
   const { aeReadersSession, expCallbackSession, camDriverSession, camFrontEndSession } = await import('../test/test_expcb.mjs');
-  const ar = await aeReadersSession();
+  const ar1 = await aeReadersSession('1'), ar3 = await aeReadersSession('3');
+  const ar = { checks: ar1.checks + ar3.checks, bad: [...ar1.bad, ...ar3.bad] };
   const ec = await expCallbackSession();
   const cd = await camDriverSession();
   const cf = await camFrontEndSession();
@@ -1687,7 +1688,8 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
     ['memSnapshot ROM skip (F25)', memSnapshotUnits()],
     ['web ?selftest=1 Card panel', await webSelftestUnits()],
     ['slot 2 media status units', slot2StatusUnits()],
-    ['slot 2 media status in play (E143)', await slot2StatusSession()],
+    ['slot 2 media status in play (E143, camapp 1)', await slot2StatusSession('1')],
+    ['slot 2 media status in play (E143, control camapp 3)', await slot2StatusSession('3')],
     ['S-PANELDONE gate units', panelDoneUnits()],
     ['debug API breakpoints/watchpoints inspect', debugInspectUnits()],
   ]) {

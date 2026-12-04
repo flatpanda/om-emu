@@ -2569,14 +2569,15 @@ export class CamApp {
     this.native_cbs_step.clear();
     for (const f of this.funcs) this.log.push(['func', `function direct ${f}`]);
     if (this.relseq_retired() && this.funcs.includes(FUNC_RECORDING_MOVIE)) {
-      // S-RELSEQ's movie on S-TAKEPIC's native route (docs/hle-gaps/4.1.md 4.1.21): the HLS components' movie route
-      // (the sequence's movie phases, TAKE_FUNC's movie commands, REC's movie requests) is not modelled, and the
-      // retired S-RELSEQ makes no movie of its own there; no session has reached this (X: REC at P runs function
-      // 123, not RECORDING_MOVIE, under control camapp 3; at the mode dial's Movie the shooting sub-application's
-      // REC handler 0x5107af70 sends function 27 to the kind-2 dispatcher 0x510699d3, whose table 0x512b6ff4 has no
-      // row for it, so the function direct does not run, and the press reaches the components as MovieOn instead:
-      // docs/hle-gaps/4.3.md 4.3.44, where the movie route stops, in MOV_READY, at TAKE_EXEC's command 2)
-      throw new FirmwareError(`S-RELSEQ: the application started RECORDING_MOVIE (function ${FUNC_RECORDING_MOVIE}) on S-TAKEPIC's native route, where S-RELSEQ is retired and the components' movie route is not modelled (docs/hle-gaps/4.1.md 4.1.21)`);
+      // RECORDING_MOVIE on S-TAKEPIC's native route (docs/hle-gaps/4.1.md 4.1.21, 4.1.27): the application's
+      // own function direct, run natively beside the components' movie route (REC at the dial's Movie: MovieOn, the
+      // sequence's movie phases, 4.3.45). The movie key handler of the movie standby's table (0x51068c1c, reached
+      // from the key dispatch 0x5107e5ed) starts it when the key's events reach the application before the
+      // components' event 0x0300001b moves its table on; with the tasks' interrupts taken inside them (H-TASKPSW)
+      // they do (X). S-RELSEQ, retired on this route, posts nothing and keeps no recording time
+      this.log.push(['cbs', `RECORDING_MOVIE (function ${FUNC_RECORDING_MOVIE}) on S-TAKEPIC's native route: the components' movie route records, no S-RELSEQ callbacks (retired)`]);
+      this.funcs = [];
+      return;
     }
     if (this.recording !== null && (rec_down || this.funcs.includes(FUNC_RECORDING_MOVIE))) {
       this.card_used_ms += Math.floor((this.s.lab.lab_time() - this.recording) / 1e6);

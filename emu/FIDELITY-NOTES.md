@@ -106,6 +106,8 @@ Each note was checked against the cited code. Paths are relative to the reposito
 
 The play workload (`bin/playperf.mjs`) keeps its 148 frame digests, lab times and GUI state under the default; 21 of its last 2,000 hook-log entries change order (an ISR's iOlyEvSt, taken inside a task, now logged before that task's OlyEvWt), so its digest moved from `4562d7fe531f6c21` to `58f8e76be106a51a` (X).
 
+**The tasks' PSW (2026-12-03, H-TASKPSW):** the gate was open in the tasks, but the tasks the lab's own calls woke ran with PSW 0: the harness reset the registers with PSW 0 for its calls and the idle point's dispatch, and the kernel's lock keeps one saved PSW per CPU that its unlock gives the task it switches to (`docs/hle-gaps/4.1.md` 4.1.27, D). That is why most acceptances stayed at the idle point under `acceptAny`. The lab task's calls in its own context and the idle point's dispatch now run with `0x0f00`, the value the kernel's interrupt exit stores there; a long task run takes the kernel tick inside it (X: the longest stretch with no acceptance around a movie's stop 0.98 ms, before 4.6 ms, which overran the audio port's RX). Golden moves with it.
+
 **Confidence:** high
 
 ### 2.2 Interrupt looks follow a translation-block model, and undecidable cases end the continue

@@ -72,6 +72,7 @@ export class IntcDebug {
     if (magic !== DEBUG_MAGIC) throw new RuntimeError(`interrupt controller window magic 0x${fx(magic, 8)}: not emu's interrupt controller model`);
     this.presented_seen = 0;
     this.log = [];
+    this.lost = 0;                     // presentations the ring had overwritten at a sync (null in the log)
   }
   u32(offset) { return this.sim.u32(DEBUG + offset); }
   set_gate(mode, pc = 0) { this.sim.write(DEBUG + D_GATE_MODE, pack(mode, pc)); }
@@ -99,10 +100,15 @@ export class IntcDebug {
     const [total, rows] = this._ring(D_ACCEPTED_TOTAL, D_ACCEPTED_RING, since);
     return [total, rows.map(([lv, pc, lo, hi]) => [lv, pc, lo + hi * 4294967296])];
   }
+  // the presentations since the last sync, oldest first, onto the log. The ring keeps the last RING_SLOTS: more
+  // between two syncs (the lab syncs at the idle point; a task that runs long with interrupts taken inside it, as the
+  // camera's tasks do, H-TASKPSW, docs/hle-gaps/4.1.md 4.1.27) leave the overwritten ones as null entries, counted in
+  // lost, so the log's length stays the presentations' count
   sync() {
     const total = this.u32(D_PRESENTED_TOTAL);
     if (total !== this.presented_seen) {
-      if (total - this.presented_seen > RING_SLOTS) throw new RuntimeError(`${total - this.presented_seen} presentations overflowed the ring`);
+      const gone = total - this.presented_seen - RING_SLOTS;
+      if (gone > 0) { this.lost += gone; for (let k = 0; k < gone; k++) this.log.push(null); }
       const [, rows] = this.presented(this.presented_seen);
       this.presented_seen = total;
       for (const r of rows) this.log.push(r[0]);

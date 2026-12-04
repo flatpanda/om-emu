@@ -86,6 +86,9 @@ export class HLE {
     this.coverage = env.machine?.coverage ?? null;     // the machine's coverage collector: every stand-in that fires
     // a patch overlay's changed bytes (env.patchRanges): a hook reached on them stops the run (src/lab/patchaudit.mjs)
     this.patch = env.patchRanges ? new PatchRanges(env.patchRanges, this.image) : null;
+    // H-TASKPSW (src/lab/kernel.mjs LabTask.task_psw): the PSW a call or calls starts with, () -> PSW; 0 (IE off, IM 0)
+    // until the lab task runs
+    this.call_psw = () => 0;
     if (this.session) this.session.attach(this);
   }
   close() { if (this.session) this.session.close(this, () => this.sim.close()); else this.sim.close(); }
@@ -214,13 +217,13 @@ export class HLE {
     const [caller, sp] = at ?? [CALLER, SP];
     this.sim.write(caller, cat(bytes(0xdd), u32le(runtime(fn) - caller), bytes(mask, size, 0xff)));
     if (stack && stack.length) this.sim.write(sp + 4, stack);
-    this.sim.reset({ pc: caller, sp, ...SAVED, ...(regs ?? {}) });
+    this.sim.reset({ pc: caller, sp, psw: this.call_psw(), ...SAVED, ...(regs ?? {}) });
     return this._loop(caller + 7, sp, limit, regs, ends);
   }
   calls(fn, regs = null, sp = SP, trampoline = CALLER, limit = 5000) {
     refuseUnmapped(fn, 'calls');
     this.sim.write(trampoline, cat(bytes(0xfc, 0xff), u32le(runtime(fn) - trampoline), bytes(0xff)));
-    this.sim.reset({ pc: trampoline, sp, ...SAVED, ...(regs ?? {}) });
+    this.sim.reset({ pc: trampoline, sp, psw: this.call_psw(), ...SAVED, ...(regs ?? {}) });
     return this._loop(trampoline + 6, sp, limit, regs);
   }
   // regs: the registers the call started with; a callee-saved one (SAVED's) given there must come back as given

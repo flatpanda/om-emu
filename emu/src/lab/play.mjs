@@ -1592,6 +1592,7 @@ export class PlaySession extends N.NavSession {
     if (!['lab', 'reads'].includes(us)) throw new ValueError(`us_clock ${show(us)}: lab or reads`);
     if (us === 'reads') lab.sim.write(IRQ.TIMER_DEBUG + IRQ.T_USMODE, pack('<I', 0));
     lab.mutant = this.opts.mutant ?? null;           // (nvram-b-unread: menu.mjs nvram_load)
+    if (lab.mutant === 'no-taskpsw') lab.lt.task_psw = 0;   // H-TASKPSW off from here (test_moviedial.mjs's control)
     this.usb_idle = usbIdle(this.opts, this.env);    // USB_IDLE: the sub-CPU's PC13 at the start (menu.mjs store_init)
     lab.scan_idle = { ...SCAN_IDLE, PC13: USB_IDLE[this.usb_idle] };
     // H-TPINIT before the start's display open (PlayLab.kernel_display) where the driver waits for the INT
@@ -2933,9 +2934,15 @@ export class PlaySession extends N.NavSession {
     // event, EV_CHANGE_ZOOM_RING 176, after the step. The chain is the boot's own init: the end within the step is the
     // firmware's (D; X on E143, E146 and E147: the ring's size zeroed after the start gives the narrow path's run,
     // test/test_promptend.mjs; docs/hle-gaps/4.6.md 4.6.10). The switch holds the re-entry to the prompt rebuilt and
-    // the shooting screen after it.
+    // the shooting screen after it. The event task may take that event before the re-entry has built the prompt again:
+    // with the tasks' interrupts taken inside them (H-TASKPSW, docs/hle-gaps/4.1.md 4.1.27) it posts 198 0.16 ms after
+    // the re-entry's ShowPanelEx(0) and the re-entry builds the shooting screen at once, no prompt between (X: camapp
+    // 1's LV at the start's prompt, test/test_c3power.mjs; 1.4 ms before the prompt's ShowPanelEx(324) came first).
+    // The switch takes either order.
+    const ended = on_connect.lastIndexOf(DATE_PROMPT_PANEL) === on_connect.length - 2 && on_connect.lastIndexOf(0) === on_connect.length - 3;
+    const before = !on_connect.includes(DATE_PROMPT_PANEL) && on_connect.lastIndexOf(0) === on_connect.length - 2;
     const prompt = state0 === STATE_SHOOTING && panel0 === DATE_PROMPT_PANEL && lab.state() === STATE_SHOOTING && panel1 === SHOOT_PANEL
-      && on_connect.lastIndexOf(DATE_PROMPT_PANEL) === on_connect.length - 2 && on_connect.lastIndexOf(0) === on_connect.length - 3;
+      && (ended || before);
     const same = state0 === 0x0401 ? SCP_STATES.includes(lab.state())
       : recview ? lab.state() === STATE_SHOOTING && panel1 === SHOOT_PANEL
         : prompt || (lab.state() === state0 && panel1 === panel0);

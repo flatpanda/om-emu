@@ -571,6 +571,7 @@ export class Player {
     if (a.x_mutant !== 'no-aeinit') used.push('H-AEINIT');
     if ((a.a15 ?? 'auto') !== 'off') used.push('A15');
     if (this.session?.lab) used.push(this.session.lab.sim?.m?.acceptAny ? 'H-IRQSTUB' : 'H-IRQGATE');   // --irq any (the default; machine.mjs acceptAny) or tb
+    if (this.session?.lab?.lt?.task_psw) used.push('H-TASKPSW');                            // kernel.mjs TASK_PSW (the mutant no-taskpsw: 0)
     if (a.x_mutant !== 'no-dispq') used.push('S-DISPQ');                                     // :2519
     if (this.session?.lab?.display_task) used.push('K-DISPTASK', 'H-DISPSEND');            // OM_EMU_DISPLAY=task (disptask.mjs)
     if (this.session?.lab?.display_task?.vsync_waits) used.push('K-DISPVSYNC');            // the DISPLAY task's vsync waits in the kernel (disptask.mjs)

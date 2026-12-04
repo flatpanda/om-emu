@@ -177,6 +177,15 @@ const LAB_HOME = A(0xA2300100), IDLE_SP = A(0xA2318000), LAB_EXINF = 0x1AB;
 export const TASK_START = A(0x50011825), DISPATCH = A(0x50014DA8), LOCK = A(0x50017BDD);
 const UNLOCK = A(0x50017C54);
 const INIT_TASK_ENTRY = A(0x5002CCA5);
+// H-TASKPSW: the PSW of a task (IE 1, IM 7), the kernel lock's saved PSW the interrupt exit stores before its dispatch
+// (`mov 0xf00,d0` .. `mov d0,(a0)` at 0x50017e3b..0x50017e41, a0 = *kcb[12], D). The lock 0x50017bdd saves its
+// caller's PSW there and the unlock 0x50017c54 restores it, so a task the kernel switches to inside a lock (a woken
+// task resuming in its own service call, a new task's start 0x50011825) runs on with the PSW of the context that
+// locked. The lab task's harness calls (hle.mjs call / calls, run with the lab task current and outside interrupt
+// context) and the idle point's dispatch (`call lock; call dispatch; call unlock` beside IDLE_DONE) run with it, as
+// the camera's tasks and its idle loop do; with PSW 0 there (the harness's reset value) every task they woke ran on
+// with interrupts off up to the next idle point (docs/hle-gaps/4.1.md 4.1.27)
+export const TASK_PSW = 0x0F00;
 
 export class LabTask {
   constructor(nk, pri = 1, stack_top = null, stack_size = 0x60000, allow_tasks = []) {
@@ -187,6 +196,9 @@ export class LabTask {
     this.patch_tasks = [];              // H-PATCHTASK: the entries (disassembly notation) of the tasks a patch made
     this.settle_sem = null; this.settling = false; this.settle_log = []; this._settle_current = null;
     this._irq_open = false; this.native_opens = 0; this._accepted_seen = 0;
+    // H-TASKPSW: the PSW of the lab task's calls and of the idle point's dispatch (0, the harness's reset value, under
+    // the mutant no-taskpsw: test_moviedial.mjs's control)
+    this.task_psw = TASK_PSW;
     // strict_levels: two interrupt levels presented together at the idle point stop the lab. On lab time only the lab's
     // doorbells move time, between which at most one level is presented in the sessions that keep it (the time mode,
     // boot_time, clears it); under machine time, createMachine's default since 2026-12-03, the firmware's own
@@ -253,6 +265,9 @@ export class LabTask {
     } catch (e) { if (!(e instanceof LabHome)) throw e; }
     hle.hook_rt(IDLE_DONE, (h, r2) => this._idle(h, r2), 'idle');
     if (this.current() !== this.tcb(this.tid) || this.state(this.tid) !== 1) throw new FirmwareError('lab task is not the running task after act_tsk');
+    // H-TASKPSW: the lab task's calls, made in its own context, run with a task's PSW (TASK_PSW above)
+    const nest = this.nk.kcb(28), cur = this.nk.kcb(96), mine = this.tcb(this.tid), sim = this.sim;
+    this.hle.call_psw = () => (sim.read(nest, 1)[0] === 0 && sim.u32(cur) === mine ? this.task_psw : 0);
     return this.tid;
   }
   // A task whose entry returns at once (`retf [],0` or `ret [],0`) runs no firmware code and is started as the
@@ -325,7 +340,7 @@ export class LabTask {
     }
     if ((this.state(this.tid) & 0xF) === 2 || madeReady) {
       const start = this._dispatch_code();
-      const regs = { ...this.sim.registers(), pc: start, sp: IDLE_SP, fault: 0, ...SAVED };
+      const regs = { ...this.sim.registers(), pc: start, sp: IDLE_SP, psw: this.task_psw, fault: 0, ...SAVED };   // H-TASKPSW
       if (this.sim.packet('G' + packRegs(regs)) !== 'OK') throw new AssertionError('');
       return;
     }

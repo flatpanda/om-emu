@@ -505,14 +505,16 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 // P to Movie and back with AUD_MAIN's RX recording silence (A-AUDIO-2), no watchdog log, the movie screen camapp 1's
 // but for the histogram's pixels; its control (camapp 1) starts no RX; with the RX interrupt withheld the audio
 // watchdog resets the camera through the SCPU window's +0xdc; REC at Movie on the default (docs/hle-gaps/4.3.md
-// 4.3.44): MovieOn to MOV_READY, TAKE_EXEC's synchronous command 2 under S-MODACK, no RecReady, no recording, no card
-// file, the sequence left in MOV_READY; its control (camapp 1) S-RELSEQ's recording, no card file either
+// 4.3.44, 4.3.45): MovieOn to MOV_READY, TAKE_EXEC's synchronous command 2 under S-MODACK with S-TAKERDY's take-ready
+// event, RecReady, the recorder's start (TAKE_FUNC 30), MOV_RECORDING, the second REC's stop (TAKE_FUNC 31) back to
+// STANDBY, no card file, a picture at P after it; its controls (the mutant takerdy-no-prepare: 4.3.44's state, left in
+// MOV_READY; camapp 1: S-RELSEQ's recording); TAKE_MAIN's own answer to the prepare under --take probe (H-TAKEMAIN)
 {
-  const { movieDialSession, movieDialControl, movieRecSession } = await import('../test/test_moviedial.mjs');
-  const ms = await movieDialSession(), mc = await movieDialControl(), mr = await movieRecSession();
-  console.log(`the mode dial's Movie (E143 default, A-AUDIO-2): ${ms.checks - ms.bad.length}/${ms.checks}; its control (the RX interrupt withheld) ${mc.checks - mc.bad.length}/${mc.checks}; REC at Movie ${mr.checks - mr.bad.length}/${mr.checks}`);
-  [...ms.bad, ...mc.bad, ...mr.bad].forEach((x) => console.log('  ', x));
-  bad += ms.bad.length + mc.bad.length + mr.bad.length;
+  const { movieDialSession, movieDialControl, movieRecSession, movieRecProbe } = await import('../test/test_moviedial.mjs');
+  const ms = await movieDialSession(), mc = await movieDialControl(), mr = await movieRecSession(), mp = await movieRecProbe();
+  console.log(`the mode dial's Movie (E143 default, A-AUDIO-2): ${ms.checks - ms.bad.length}/${ms.checks}; its control (the RX interrupt withheld) ${mc.checks - mc.bad.length}/${mc.checks}; REC at Movie ${mr.checks - mr.bad.length}/${mr.checks}; TAKE_MAIN's prepare (--take probe) ${mp.checks - mp.bad.length}/${mp.checks}`);
+  [...ms.bad, ...mc.bad, ...mr.bad, ...mp.bad].forEach((x) => console.log('  ', x));
+  bad += ms.bad.length + mc.bad.length + mr.bad.length + mp.bad.length;
 }
 // a still under control camapp 3 per body (test_c3take.mjs): S1 to READY (and 103 with S-TAKERDY), S1 released alone
 // back to STANDBY with MENU taken, a full shot left in its phase with MENU untaken; E143 here, E146 and E147 each in a

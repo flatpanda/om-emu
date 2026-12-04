@@ -12,16 +12,29 @@
 //                  words as storage): RX records two slots and overruns, and the audio watchdog logs 0x06106002 and
 //                  0x06106005 and resets the camera through the SCPU window's +0xdc (0x500027aa, which the window's
 //                  model refuses: the stop that probe saw)
-//   movieRecSession  (E143) REC at the dial's Movie on the default (docs/hle-gaps/4.3.md 4.3.44): the press reaches the
-//                  shooting sequence as MovieOn (829, phase 101), which enters MOV_READY (113); the movie recorder's
-//                  prepare sends TAKE_EXEC its synchronous command 2 (api_movie API 0x50017), which S-MODACK answers
-//                  E_OK with TAKE_MAIN not running, and no RecReady (344) follows: no recorder start, no api_movie
-//                  start or stop (TAKE_FUNC 30 / 31), no RECORDING_MOVIE function direct, no recording time, no file
-//                  on the card. A second REC is MovieOn and MovieOff (900) in 113, and the sequence stays in 113: back
-//                  at P a full shot takes no picture. The session runs on, S-RELSEQ not among its stand-ins. The
-//                  control (control camapp 1): S-RELSEQ's recording (RECORDING_MOVIE at the first press, its
-//                  recording time off S-CARD's movie time), no file on the card either, and a picture at P after it
-//   node emu/test/test_moviedial.mjs [session|control|rec]
+//   movieRecSession  (E143) REC at the dial's Movie on the default (docs/hle-gaps/4.3.md 4.3.44, 4.3.45): the press
+//                  reaches the shooting sequence as MovieOn (829, phase 101), which enters MOV_READY (113); the movie
+//                  recorder's prepare sends TAKE_EXEC its synchronous command 2 (api_movie API 0x50017), which S-MODACK
+//                  answers E_OK and S-TAKERDY follows with TAKE's take-ready event 0x04080032 to queue 6, as TAKE_MAIN
+//                  does natively (movieRecProbe); the sequence takes 794 and RecReady (344) in 113, the recorder starts
+//                  (api_movie's start: TAKE_FUNC 30, S-MODACK's reply), 340 in MOV_READY_FINISH (114) and the sequence
+//                  records (MOV_RECORDING, 115), the GUI's REC mark up and its time not counting (nothing reports the
+//                  recording's progress); no RECORDING_MOVIE function direct. A second REC stops it: 1097 in 115,
+//                  api_movie's stop (TAKE_FUNC 31, S-MODACK's reply), 341 in 117, back to STANDBY (101) and the
+//                  take-ready's stop (TAKE_EXEC's synchronous command 7), the movie standby screen again. No file on
+//                  the card. Back at P a full shot takes its picture. The stand-ins: S-MODACK, S-TAKERDY, A-AUDIO-2,
+//                  no S-RELSEQ. The controls: the mutant takerdy-no-prepare (S-MODACK's E_OK alone, 4.3.44's state:
+//                  no 344, the sequence left in 113, no picture at P), and control camapp 1 (S-RELSEQ's recording,
+//                  RECORDING_MOVIE at the first press, its recording time off S-CARD's movie time, no file on the card
+//                  either, and a picture at P after it)
+//   movieRecProbe  (E143, --take probe with control camapp 3 and --cpu2 native: TAKE_MAIN natively, H-TAKEMAIN) the
+//                  firmware's own answer to the prepare: the application's synchronous TAKE_EXEC command 2 goes to
+//                  TAKE_MAIN, which takes it in Idle with the handler 0x503a1187 (Idle's command 0's body), replies
+//                  status 0 to the send's own queue and then posts its event 0x04080032 to queue 6; the sequence
+//                  takes 794 and 344 in 113, the recorder starts, TAKE_FUNC takes command 30 natively and asks
+//                  TAKE_FOCUS 0xa03 and TAKE_EXPOSE 0xc00, which asks EXP_MOVIE 1294 and 1289; EXP_MOVIE waits for the
+//                  camera's frames, so TAKE_FUNC 30 does not reply and the sequence stays in 114
+//   node emu/test/test_moviedial.mjs [session|control|rec|probe]
 import { fileURLToPath } from 'node:url';
 
 const MODE_EXPOSE = 24, WD_MISSED = 0x06106002, WD_RESET = 0x06106005;
@@ -32,13 +45,19 @@ const MODE_EXPOSE = 24, WD_MISSED = 0x06106002, WD_RESET = 0x06106005;
 // (an observer here would replace it): its ids come from the camapp log's 'func' lines
 const SEQ_PHASE_EVENT = 0x50c5b313, REC_START = 0x50bf1aad, MOVIE_START = 0x503f1a00, MOVIE_STOP = 0x503f1af9;
 const MOVIE_ON = 829, MOVIE_OFF = 900, REC_READY = 344, PHASE_STILL = 101, PHASE_MOV_READY = 113;
+// the sequence's events after RecReady on the default (X: 340 follows S-MODACK's reply to TAKE_FUNC 30, 341 its reply to
+// 31, 1097 the second REC in 115) and its movie phases (MOV_READY_FINISH, MOV_RECORDING, the stop's 117); TAKE_MAIN's
+// Idle handler of TAKE_EXEC command 2 (its state table 0x605bfbc8 run time, Idle's row +12) and TAKE's take-ready event
+const TAKE_READY_FINISH = 794, REC_STARTED = 340, REC_STOPPED = 341, REC_STOP = 1097;
+const PHASE_MOV_FINISH = 114, PHASE_MOV_RECORDING = 115, PHASE_MOV_STOP = 117, IDLE_PREPARE = 0x503a1187, TAKE_READY_EVENT = 0x04080032;
 
-async function open(camapp, patch = null) {
+async function open(camapp, patch = null, extra = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(camapp ? { camapp } : {}) }, env);
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, ...(extra.take === 'probe' ? { scpu: 'off' } : {}) };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(camapp ? { camapp } : {}), ...extra }, env);
+  if (extra.take === 'probe') { pl.camapp_components = true; pl.camapp_native_tra = true; }
   pl.open_session();
   const s = pl.session, lab = s.lab, port = lab.sim.m.devices.audio;
   if (patch) patch(port);
@@ -133,12 +152,12 @@ export async function movieRecSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { openVolume } = await import('../refs/volume.mjs');
-  for (const camapp of [null, '1']) {
-    const tag = camapp ? 'control camapp 1' : 'the default';
+  for (const [tag, camapp, extra] of [['the default', null, {}], ['the mutant takerdy-no-prepare', null, { x_mutant: 'takerdy-no-prepare' }], ['control camapp 1', '1', {}]]) {
+    const mutant = !!extra.x_mutant;
     let x = null;
     try {
-      x = await open(camapp);
-      const { s, lab, idle, dial } = x, ca = s.camapp;
+      x = await open(camapp, null, extra);
+      const { s, lab, idle, dial, frames } = x, ca = s.camapp;
       const seq = [], hits = { start: 0, mstart: 0, mstop: 0 }, log = [];
       let last = null;
       lab.observe(SEQ_PHASE_EVENT, (l, r) => { last = r.d3 >>> 0; seq.push([last, lab.sim.u32((r.sp >>> 0) + 16) & 0xFFFF]); }, 'test: the sequence\'s phase and event');
@@ -155,30 +174,58 @@ export async function movieRecSession() {
         return out;
       };
       const rec = () => { s.key('rec', 'down'); s.camapp.pump(); idle(100); s.key('rec', 'up'); s.camapp.pump(); };
+      const frame = () => Uint32Array.from(s.frame()[2]);
+      // the pixels two frames differ in, all inside the box the lens's focal length shows in at the dial's step (gone
+      // by the stop: x 155..222, y 502..529 of the 900 x 600 frame)
+      const focal = (i) => i % 900 >= 150 && i % 900 < 230 && Math.floor(i / 900) >= 498 && Math.floor(i / 900) < 534;
+      const like = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && !focal(i)) return false; return true; };
       const phase = () => last;
+      const events = (list) => list.filter(([, e]) => e !== 944);
+      const has = (list, p, e) => list.some(([pp, ee]) => pp === p && ee === e);
       idle(1000);
       dial('MOVIE'); idle(1500);
       drain(); seq.length = 0;
-      const before = files();
-      rec(); idle(3000);
-      const first = seq.splice(0), l1 = drain(), rec1 = s.status().camapp?.recording_s ?? null;
+      const before = files(), standby = frames();
+      rec(); idle(1200);
+      const f1 = frame(); idle(1000);
+      const f2 = frame(); idle(800);
+      const first = seq.splice(0), l1 = drain(), rec1 = s.status().camapp?.recording_s ?? null, p1 = phase();
       rec(); idle(2000);
-      const second = seq.splice(0), l2 = drain(), after = files(), st = s.status().camapp;
+      const second = seq.splice(0), l2 = drain(), after = files(), st = s.status().camapp, p2 = phase(), rx = x.port.status().rx;
+      const stopped = frames();
       const funcs = [...l1, ...l2].filter(([k]) => k === 'func').map(([, d]) => Number(d.replace('function direct ', '')));
+      const sync = (list, cmd) => list.filter(([k, d]) => k === 'sync' && new RegExp(`^queue 90 cmd ${cmd} from .*disasm 0x503ec117`).test(d));
+      const acked = (list, cmd) => list.filter(([k, d]) => k === 'ack' && new RegExp(`^queue 94 \\[0x00000006 0x[0-9a-f]{8} 0x${cmd.toString(16).padStart(8, '0')} `).test(d));
       ok(same(after, before), `${tag}: no file is written to the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
       if (!camapp) {
         const on = first.findIndex(([p, e]) => p === PHASE_STILL && e === MOVIE_ON);
-        ok(on >= 0 && first.slice(on + 1).every(([p]) => p === PHASE_MOV_READY) && phase() === PHASE_MOV_READY,
-          `${tag}: REC is MovieOn in phase 101, then MOV_READY (113) to the end: ${JSON.stringify(first.filter(([, e]) => e !== 944).slice(0, 8))}`);
-        const sync = l1.filter(([k, d]) => k === 'sync' && /^queue 90 cmd 2 from .*disasm 0x503ec117/.test(d));
-        ok(sync.length === 1, `${tag}: the recorder's prepare sends TAKE_EXEC (90) its synchronous command 2, answered by S-MODACK: ${JSON.stringify(l1.filter(([k]) => k === 'sync'))}`);
-        ok([...first, ...second].every(([, e]) => e !== REC_READY) && hits.start === 0 && hits.mstart === 0 && hits.mstop === 0 && funcs.length === 0,
-          `${tag}: no RecReady (344), no recorder start, no api_movie start or stop, no function direct: ${JSON.stringify(hits)}, functions ${funcs}`);
-        ok(rec1 === null && st.recording_s === null && st.card_used_s === 0, `${tag}: no recording time: ${rec1}, ${st.recording_s}, ${st.card_used_s} s used`);
-        ok(second.some(([p, e]) => p === PHASE_MOV_READY && e === MOVIE_ON) && second.some(([p, e]) => p === PHASE_MOV_READY && e === MOVIE_OFF) && phase() === PHASE_MOV_READY,
-          `${tag}: the second REC is MovieOn and MovieOff in 113, the sequence stays there: ${JSON.stringify(second.filter(([, e]) => e !== 944).slice(0, 8))}`);
+        ok(on >= 0 && first[on + 1]?.[0] === PHASE_MOV_READY, `${tag}: REC is MovieOn in phase 101, then MOV_READY (113): ${JSON.stringify(events(first).slice(0, 8))}`);
+        ok(sync(l1, 2).length === 1, `${tag}: the recorder's prepare sends TAKE_EXEC (90) its synchronous command 2 once, answered by S-MODACK: ${JSON.stringify(l1.filter(([k]) => k === 'sync'))}`);
+        ok(funcs.length === 0, `${tag}: no RECORDING_MOVIE function direct: ${funcs}`);
+        ok(rec1 === null && st.recording_s === null && st.card_used_s === 0, `${tag}: no lab recording time (S-RELSEQ's): ${rec1}, ${st.recording_s}, ${st.card_used_s} s used`);
         const used = x.pl.stand_ins_in_use();
-        ok(used.includes('S-MODACK') && used.includes('A-AUDIO-2') && !used.includes('S-RELSEQ'), `${tag}: the stand-ins: S-MODACK, A-AUDIO-2, no S-RELSEQ`);
+        if (!mutant) {
+          const ev = l1.filter(([k, d]) => k === 'takerdy' && d.startsWith(`TAKE's event 0x${TAKE_READY_EVENT.toString(16).padStart(8, '0')} -> queue 6 (the take-ready of synchronous command 2 finished)`));
+          ok(ev.length === 1, `${tag}: S-TAKERDY follows S-MODACK's E_OK with TAKE's take-ready event 0x04080032 to queue 6 once: ${JSON.stringify(l1.filter(([k]) => k === 'takerdy'))}`);
+          ok(has(first, PHASE_MOV_READY, TAKE_READY_FINISH) && has(first, PHASE_MOV_READY, REC_READY), `${tag}: the sequence takes 794 and RecReady (344) in 113: ${JSON.stringify(events(first).slice(0, 10))}`);
+          ok(hits.start === 1 && hits.mstart === 1 && acked(l1, 30).length === 1, `${tag}: the recorder starts once, api_movie's start once, TAKE_FUNC 30 answered by S-MODACK: ${JSON.stringify(hits)}, ${acked(l1, 30).length} reply`);
+          ok(has(first, PHASE_MOV_FINISH, REC_STARTED) && p1 === PHASE_MOV_RECORDING, `${tag}: 340 in MOV_READY_FINISH (114), then MOV_RECORDING (115) to the second REC: ${JSON.stringify(events(first).slice(0, 10))}, phase ${p1}`);
+          ok(standby.every((f) => !like(f, f1)) && same(f1, f2), `${tag}: the GUI's REC screen is up while recording and its time does not count (one frame 1 s apart)`);
+          ok(has(second, PHASE_MOV_RECORDING, REC_STOP) && hits.mstop === 1 && acked(l2, 31).length === 1 && has(second, PHASE_MOV_STOP, REC_STOPPED),
+            `${tag}: the second REC is 1097 in 115, api_movie's stop (TAKE_FUNC 31, S-MODACK's reply), 341 in 117: ${JSON.stringify(events(second).slice(0, 10))}, ${JSON.stringify(hits)}`);
+          ok(p2 === PHASE_STILL && second.findIndex(([p]) => p === PHASE_STILL) > second.findIndex(([p, e]) => p === PHASE_MOV_STOP && e === REC_STOPPED) && sync(l2, 7).length === 1,
+            `${tag}: back to STANDBY (101) and the take-ready's stop (TAKE_EXEC's synchronous command 7): phase ${p2}, ${JSON.stringify(l2.filter(([k]) => k === 'sync'))}`);
+          ok(stopped.every((f) => standby.some((g) => like(f, g))) && stopped.every((f) => !like(f, f1)), `${tag}: after the stop the movie standby screen again, but for the focal length shown at the dial's step (${stopped.length} frames)`);
+          ok(rx.overruns === 0 && rx.running, `${tag}: AUD_MAIN's RX runs on through the recording with no overrun: ${JSON.stringify(rx)}`);
+          ok(used.includes('S-MODACK') && used.includes('S-TAKERDY') && used.includes('A-AUDIO-2') && !used.includes('S-RELSEQ'), `${tag}: the stand-ins: S-MODACK, S-TAKERDY, A-AUDIO-2, no S-RELSEQ: ${used.join(' ')}`);
+        } else {
+          ok(first.slice(on + 1).every(([p]) => p === PHASE_MOV_READY) && p1 === PHASE_MOV_READY, `${tag}: MOV_READY (113) to the end of the press`);
+          ok([...first, ...second].every(([, e]) => e !== REC_READY) && hits.start === 0 && hits.mstart === 0 && hits.mstop === 0,
+            `${tag}: no RecReady (344), no recorder start, no api_movie start or stop: ${JSON.stringify(hits)}`);
+          ok(has(second, PHASE_MOV_READY, MOVIE_ON) && has(second, PHASE_MOV_READY, MOVIE_OFF) && p2 === PHASE_MOV_READY,
+            `${tag}: the second REC is MovieOn and MovieOff in 113, the sequence stays there: ${JSON.stringify(events(second).slice(0, 8))}`);
+          ok(used.includes('S-MODACK') && !used.includes('S-TAKERDY') && !used.includes('S-RELSEQ'), `${tag}: the stand-ins: S-MODACK, no S-TAKERDY, no S-RELSEQ: ${used.join(' ')}`);
+        }
       } else {
         ok(funcs[0] === 27 && funcs.every((f) => f === 27) && rec1 >= 2.5 && st.recording_s === null && st.card_used_s >= 2.5 && x.pl.stand_ins_in_use().includes('S-RELSEQ'),
           `${tag}: S-RELSEQ's recording: functions ${funcs}, ${rec1} s recording, then ${st.recording_s}, ${st.card_used_s} s used`);
@@ -189,8 +236,8 @@ export async function movieRecSession() {
       s.key('s1', 'down'); s.camapp.pump(); idle(600); s.key('s2', 'down'); s.camapp.pump(); idle(700);
       s.key('s2', 'up'); s.camapp.pump(); s.key('s1', 'up'); s.camapp.pump(); idle(2000);
       const pics = ca.card_images() - n0;
-      if (!camapp) ok(pics === 0 && phase() === PHASE_MOV_READY, `${tag}: back at P the sequence is still in MOV_READY and a full shot takes no picture: ${pics}, phase ${phase()}`);
-      else ok(pics === 1, `${tag}: back at P a full shot takes a picture: ${pics}`);
+      if (mutant) ok(pics === 0 && phase() === PHASE_MOV_READY, `${tag}: back at P the sequence is still in MOV_READY and a full shot takes no picture: ${pics}, phase ${phase()}`);
+      else ok(pics === 1, `${tag}: back at P a full shot takes a picture: ${pics}, phase ${phase()}`);
       ok(x.pl.phase === 'running', `${tag}: the session runs on: ${x.pl.phase}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
@@ -198,13 +245,53 @@ export async function movieRecSession() {
   return { checks, bad };
 }
 
+export async function movieRecProbe() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const tag = 'TAKE_MAIN natively (--take probe)';
+  let x = null;
+  try {
+    x = await open('1', null, { take: 'probe', cpu2: 'native' });
+    const { s, lab, idle, dial } = x, take = s.camapp.take;
+    const seq = [], log = [];
+    let last = null;
+    lab.observe(SEQ_PHASE_EVENT, (l, r) => { last = r.d3 >>> 0; seq.push([last, lab.sim.u32((r.sp >>> 0) + 16) & 0xFFFF]); }, 'test: the sequence\'s phase and event');
+    const own = s.camapp.take_log.bind(s.camapp);
+    s.camapp.take_log = () => { const o = own(); log.push(...o); return o; };
+    idle(1000);
+    dial('MOVIE'); idle(1500);
+    const r0 = take.requests.length;
+    seq.length = 0; log.length = 0;
+    s.key('rec', 'down'); s.camapp.pump(); idle(100); s.key('rec', 'up'); s.camapp.pump(); idle(3000);
+    log.push(...s.camapp.log.splice(0));
+    const rq = take.requests.slice(r0), evs = seq.filter(([, e]) => e !== 944);
+    const synced = log.filter(([k, d]) => k === 'take sync' && /synchronous TAKE_EXEC command 2 .* from 0x503ec117: to TAKE_MAIN natively/.test(d));
+    ok(synced.length === 1 && !log.some(([k, d]) => k === 'sync' && /^queue 90 /.test(d)), `${tag}: the prepare's synchronous TAKE_EXEC command 2 goes to TAKE_MAIN, not to S-MODACK: ${JSON.stringify(log.filter(([k]) => /sync/.test(k)))}`);
+    const k2 = rq.findIndex((q) => q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && q.command === 2);
+    const cmd2 = rq[k2];
+    ok(cmd2 && cmd2.state === 0 && cmd2.handler === IDLE_PREPARE, `${tag}: TAKE_MAIN takes command 2 in Idle (0) with the handler 0x503a1187: ${JSON.stringify(cmd2)}`);
+    const reply = rq.findIndex((q, k) => k > k2 && q.dir === 'out' && q.task === 'TAKE_MAIN' && cmd2 && q.queue === cmd2.reply && q.status === 0 && /^native: TAKE's reply/.test(q.answer));
+    const event = rq.findIndex((q, k) => k > k2 && q.dir === 'out' && q.task === 'TAKE_MAIN' && q.queue === 6 && q.event === TAKE_READY_EVENT);
+    ok(reply > k2 && event > reply, `${tag}: TAKE_MAIN replies status 0 to the send's own queue (${cmd2?.reply}), then posts 0x04080032 to queue 6: reply at ${reply}, event at ${event}`);
+    ok(evs.some(([p, e]) => p === PHASE_MOV_READY && e === TAKE_READY_FINISH) && evs.some(([p, e]) => p === PHASE_MOV_READY && e === REC_READY), `${tag}: the sequence takes 794 and RecReady (344) in 113: ${JSON.stringify(evs.slice(0, 10))}`);
+    const t30 = rq.findIndex((q) => q.dir === 'in' && q.task === 'TAKE_FUNC' && q.command === 30);
+    const asks = rq.slice(t30).filter((q) => q.dir === 'out').map((q) => `${q.task}>${q.name}:${q.command}`);
+    ok(t30 >= 0 && asks.includes('TAKE_FUNC>TAKE_FOCUS:2563') && asks.includes('TAKE_FUNC>TAKE_EXPOSE:3072') && asks.includes('TAKE_EXPOSE>EXP_MOVIE:1294') && asks.includes('TAKE_EXPOSE>EXP_MOVIE:1289'),
+      `${tag}: TAKE_FUNC takes command 30 and asks TAKE_FOCUS 0xa03 and TAKE_EXPOSE 0xc00, which asks EXP_MOVIE 1294 and 1289: ${asks.slice(0, 12).join(' ')}`);
+    ok(!rq.slice(t30).some((q) => q.dir === 'out' && q.task === 'TAKE_FUNC' && q.queue === 6) && last === PHASE_MOV_FINISH, `${tag}: TAKE_FUNC 30 does not reply (EXP_MOVIE waits for the frames) and the sequence stays in 114: phase ${last}`);
+  } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+  x?.pl.close_session();
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession };
+  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, probe: movieRecProbe };
   const run = which === 'all' ? Object.keys(parts) : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control or rec`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec or probe`); process.exit(2); }
     const r = await parts[k]();
     console.log(`the mode dial's Movie (E143) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

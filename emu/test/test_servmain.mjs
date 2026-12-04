@@ -1,20 +1,29 @@
-// H-SERVSTART (src/lab/play.mjs; src/fw/models.mjs serv_main; docs/hle-gaps/4.3.md 4.3.31): SERV_MAIN, the AF module's
-// event service, started natively at the bring-up as USTART3 starts it, so a default E143 session (camapp 3 with
-// S-TAKEPIC) takes more than four full shots.
-//   servMainSession  (firmware, E143) a default session (no camapp named: camapp 3), SHOTS (8) full shots at
-//                    test_shotalloc's cadence (S1, S2, 700 ms, the releases, 300 ms). H-SERVSTART is in use and
-//                    SERV_MAIN's task waits after the bring-up. Each shot records its picture; the AF module's event
-//                    post (0x509b2415) sends four events, 0x03010002, 0x03010005 and 0x03010006 twice, and SERV_MAIN's
-//                    event queue read (0x509b22ea) takes each one (8 bytes), ending on its timeout (E_TMOUT, -50) after
-//                    the last; no subscriber is registered (the count 0x62af2370 is 0) and SERV_MAIN writes to no
-//                    subscriber's queue (OlyQeWr at 0x509b2321 not reached); SERV_MAIN waits on its flag after each
-//                    shot
+// H-SERVSTART (src/lab/play.mjs; src/fw/models.mjs serv_main; docs/hle-gaps/4.3.md 4.3.31, 4.3.42): SERV_MAIN, the AF
+// module's event service, started natively at the bring-up as USTART3 starts it, so a session under control camapp 3
+// with S-TAKEPIC (E143's default; E146 and E147 with --camapp 3) takes more than four full shots.
+//   servMainSession  (firmware, OM_EMU_MODEL: E143, E146, E147) a session under control camapp 3 (E143: no camapp
+//                    named, its default; E146, E147: camapp 3), SHOTS (8) full shots at test_shotalloc's cadence (S1,
+//                    S2, 700 ms, the releases, 300 ms). H-SERVSTART is in use and SERV_MAIN's task waits after the
+//                    bring-up. Each shot records its picture; the AF module's event post (E143 0x509b2415) sends four
+//                    events, 0x03010002, 0x03010005 and 0x03010006 twice, and SERV_MAIN's event queue read (E143
+//                    0x509b22ea) takes each one (8 bytes), ending on its timeout (E_TMOUT, -50) after the last; no
+//                    subscriber is registered (E143's count 0x62af2370 is 0) and SERV_MAIN writes to no subscriber's
+//                    queue (OlyQeWr, E143 0x509b2321, not reached); SERV_MAIN waits on its flag after each shot
 //   control          the same session with the mutant no-servstart (H-SERVSTART left out): four pictures, then the
-//                    fifth S1 stops the session at the AF module's send to queue 253 (tsnd_dtq without a timeout on a
-//                    full queue, from 0x509b2431), the stop before 2026-12-03's fix
+//                    fifth S1 stops the session at the AF module's send to its event queue (tsnd_dtq without a timeout
+//                    on a full queue, from E143 0x509b2431), the stop before 2026-12-03's fix
+//   The addresses per body: SERV (E146's and E147's are E143's code instruction for instruction, D; src/fw/models.mjs
+//   serv_main there)
 //   node emu/test/test_servmain.mjs [--session] [--control] [--shots N]
 const SHOTS = process.argv.includes('--shots') ? Number(process.argv[process.argv.indexOf('--shots') + 1]) : 8;
-const POST = 0x509B2415, READ_RET = 0x509B22F1, WRITE = 0x509B2321, SUBS = 0x62AF2370, E_TMOUT = -50;
+// post: the post's entry; read: the return from SERV_MAIN's trcv_dtq; write: its OlyQeWr call; subs: the subscriber
+// count (byte); queue: the halfword holding the event queue's id; send: the return from the post's tsnd_dtq
+const SERV = {
+  E143: { post: 0x509B2415, read: 0x509B22F1, write: 0x509B2321, subs: 0x62AF2370, queue: 0x600433A4, send: 0x509B2431 },
+  E146: { post: 0x509CACD5, read: 0x509CABB1, write: 0x509CABE1, subs: 0x62B4A484, queue: 0x600433E2, send: 0x509CACF1 },
+  E147: { post: 0x509CFA26, read: 0x509CF902, write: 0x509CF932, subs: 0x62B43948, queue: 0x60043354, send: 0x509CFA42 },
+};
+const E_TMOUT = -50;
 const EVENTS = [0x03010002, 0x03010005, 0x03010006, 0x03010006];
 const tester = () => {
   const bad = [];
@@ -31,9 +40,10 @@ export async function servMainSession({ shots = SHOTS, control = false } = {}) {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { SdCard } = await import('../src/lab/sdcard.mjs');
   t.model = MODEL;
-  if (MODEL !== 'E143') { ok(false, `${MODEL}: SERV_MAIN is started on E143 only (MODELS serv_main)`); return t; }
+  const A = SERV[MODEL];
+  if (!A || !MODEL_INFO.serv_main) { ok(false, `${MODEL}: SERV_MAIN is started on E143, E146 and E147 only (MODELS serv_main)`); return t; }
   const card = new SdCard();
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, ...(control && { x_mutant: 'no-servstart' }) },
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, ...(MODEL !== 'E143' && { camapp: '3' }), ...(control && { x_mutant: 'no-servstart' }) },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
   try {
     pl.open_session();
@@ -45,11 +55,13 @@ export async function servMainSession({ shots = SHOTS, control = false } = {}) {
       ok(pl.stand_ins_in_use().includes('H-SERVSTART') && tid && ids.length === 1 && ids[0] === tid && lab.nk.state(tid) === 4,
         `H-SERVSTART in use, SERV_MAIN's task ${tid} (entry ${h8(MODEL_INFO.serv_main.task)}: tasks ${JSON.stringify(ids)}) waiting after the bring-up (state ${tid && lab.nk.state(tid)})`);
     }
+    const [q0, q1] = lab.sim.read(A.queue, 2), qid = q0 | (q1 << 8);   // the event queue's id (E143: 253)
+    t.queue = qid;
     const posts = [], reads = [];
     let writes = 0;
-    lab.observe(POST, (l, r) => posts.push(r.d0 >>> 0), 'obs-test-serv-post');
-    lab.observe(READ_RET, (l, r) => reads.push(r.d0 | 0), 'obs-test-serv-read');
-    lab.observe(WRITE, () => { writes++; }, 'obs-test-serv-write');
+    lab.observe(A.post, (l, r) => posts.push(r.d0 >>> 0), 'obs-test-serv-post');
+    lab.observe(A.read, (l, r) => reads.push(r.d0 | 0), 'obs-test-serv-read');
+    lab.observe(A.write, () => { writes++; }, 'obs-test-serv-write');
     const run = (inp) => { pl.run_input(inp); if (pl.error) throw pl.error; };
     run({ type: 'token', token: 'WAIT:1500' });
     for (let k = 1; k <= shots; k++) {
@@ -60,8 +72,8 @@ export async function servMainSession({ shots = SHOTS, control = false } = {}) {
       } catch (e) {
         const msg = String(e?.message ?? e);
         if (control) {
-          ok(k === 5 && s.camapp.images.length === 4 && /tsnd_dtq with timeout -1 waits on a full queue: queue 253/.test(msg) && /0x509b2431/.test(msg),
-            `control: the session stops at the fifth shot's send to queue 253 (shot ${k}, ${s.camapp.images.length} pictures): ${msg.slice(0, 300)}`);
+          ok(k === 5 && s.camapp.images.length === 4 && msg.includes(`tsnd_dtq with timeout -1 waits on a full queue: queue ${qid}`) && msg.includes(h8(A.send)),
+            `control: the session stops at the fifth shot's send to queue ${qid} from ${h8(A.send)} (shot ${k}, ${s.camapp.images.length} pictures): ${msg.slice(0, 300)}`);
           t.stopped = k;
         } else ok(false, `shot ${k}: the session stopped: ${msg.slice(0, 600)}`);
         break;
@@ -72,11 +84,11 @@ export async function servMainSession({ shots = SHOTS, control = false } = {}) {
       if (control) continue;
       ok(rd.filter((v) => v === 8).length === ev.length && rd.every((v) => v === 8 || v === E_TMOUT) && rd.at(-1) === E_TMOUT,
         `shot ${k}: SERV_MAIN reads each event (8 bytes) and ends on its timeout: ${JSON.stringify(rd)}`);
-      ok(lab.sim.read(SUBS, 1)[0] === 0 && writes === 0 && lab.nk.state(tid) === 4,
-        `shot ${k}: no subscriber (count ${lab.sim.read(SUBS, 1)[0]}), no write to one (${writes}), SERV_MAIN waiting (state ${lab.nk.state(tid)})`);
+      ok(lab.sim.read(A.subs, 1)[0] === 0 && writes === 0 && lab.nk.state(tid) === 4,
+        `shot ${k}: no subscriber (count ${lab.sim.read(A.subs, 1)[0]}), no write to one (${writes}), SERV_MAIN waiting (state ${lab.nk.state(tid)})`);
     }
     if (control) ok(t.stopped === 5, `control: the session stopped at shot 5 (stopped at ${t.stopped ?? 'none'})`);
-    else ok(s.camapp.images.length === shots, `${shots} pictures in one default session (${s.camapp.images.length})`);
+    else ok(s.camapp.images.length === shots, `${shots} pictures in one camapp 3 session (${s.camapp.images.length})`);
   } catch (e) {
     ok(false, `the session stopped: ${String(e?.message ?? e).slice(0, 600)}`);
   } finally {
@@ -88,7 +100,7 @@ export async function servMainSession({ shots = SHOTS, control = false } = {}) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const control = process.argv.includes('--control');
   const s = await servMainSession({ control });
-  console.log(`H-SERVSTART over ${SHOTS} shots (${s.model}${control ? ', control no-servstart' : ''}): ${s.checks - s.bad.length}/${s.checks}`);
+  console.log(`H-SERVSTART over ${SHOTS} shots (${s.model}${control ? ', control no-servstart' : ''}, queue ${s.queue}): ${s.checks - s.bad.length}/${s.checks}`);
   s.bad.forEach((x) => console.log('  ', x));
   process.exit(s.bad.length ? 1 : 0);
 }

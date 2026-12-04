@@ -116,8 +116,8 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // (src/lab/play.mjs H-UIOUTSTART: E134, whose file layer asks it for the card's access lamp; E143, whose AF beep is a
 // request to it): init, its init's entry, and task, its static task's entry. A body without it does not run UI_OUT
 // `serv_main`: SERV_MAIN, the AF module's event service, where the lab runs it (src/lab/play.mjs H-SERVSTART: E143,
-// whose camapp 3 posts the AF module's events to it at every shot): init and task as ui_out's. A body without it does
-// not run SERV_MAIN
+// E146 and E147, whose camapp 3 posts the AF module's events to it at every shot): init and task as ui_out's. A body
+// without it does not run SERV_MAIN
 // `chain_sleeps`: the body's GUI task and application event tasks sleep inside the chains the lab's steps wait for (the
 // application's start, a display switch's re-entry), so those steps run lab time on while one of them sleeps
 // (src/lab/play.mjs H-CHAINREST): E146 and E147, whose touch driver sleeps 1 ms each time it wakes the controller (D,
@@ -565,6 +565,13 @@ export const MODELS = {
     // 15 at 0x501ea480) and the wake's 1 ms sleep (0x501eaa94, OlyTaSS at 0x501eaacd), D; X: test/test_touch.mjs,
     // test/test_dispswitch.mjs
     chain_sleeps: true,
+    // SERV_MAIN, the AF module's event service (src/lab/play.mjs H-SERVSTART; docs/hle-gaps/4.3.md 4.3.42; D): E143's
+    // init and task (0x509b2281, 0x509b229f) instruction for instruction at 0x509cab41 and 0x509cab5f (its flag the
+    // halfword 0x600431f6, its event and command queues 0x600433e2 and 0x600433e4, the subscriber count the byte
+    // 0x62b4a484); the boot calls the init after its checkpoint "3_e" (0x501f00a1) and starts the task whose id is the
+    // halfword 0x60042d94 (0x501f00a8..0x501f00af). The post 0x509cacd5 is called only by the AF module's event post
+    // (0x5041b98b), the command post 0x509cad1e only by the adjustment module's subscription (0x5181a720)
+    serv_main: { init: 0x509CAB41, task: 0x509CAB5F },
     g4set: G4SET_UNCHECKED,
     // the lens on the mount natively, the default (src/lab/lens.mjs; docs/hle-gaps/4.4.md 4.4.3): its driver is E143's
     // but for addresses, the debug log's line numbers and the order of a few instructions (X: its serial layer, init
@@ -850,6 +857,13 @@ export const MODELS = {
     extra_tasks: [
       0x501E3ECA,   // started by the display task init (0x501cfd03, E143 0x501c2f13 starts no task), X
     ],
+    // SERV_MAIN, the AF module's event service (src/lab/play.mjs H-SERVSTART; docs/hle-gaps/4.3.md 4.3.42; D): E143's
+    // init and task (0x509b2281, 0x509b229f) instruction for instruction at 0x509cf892 and 0x509cf8b0 (its flag the
+    // halfword 0x60043168, its event and command queues 0x60043354 and 0x60043356, the subscriber count the byte
+    // 0x62b43948); the boot calls the init after its checkpoint "3_e" (0x501f7e71) and starts the task whose id is the
+    // halfword 0x60042d14 (0x501f7e78..0x501f7e7f). The post 0x509cfa26 is called only by the AF module's event post
+    // (0x50429ae0), the command post 0x509cfa6f only by the adjustment module's subscription (0x51824673)
+    serv_main: { init: 0x509CF892, task: 0x509CF8B0 },
     // E143's board (src/fw/board.mjs) but for the flash library, which E147 runs from its image head linked at
     // 0x3FFDEFE0 (memcpy/memset, the core-id getter: d32 calls from flash into it, X); the compositor leaves the
     // register blocks VSC_UNAPPLIED unapplied. The play banks (src/fw/board.mjs play_banks): MM's bank 0x5a at

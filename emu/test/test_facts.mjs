@@ -1250,7 +1250,8 @@ export function factsTests() {
   // nature (src/fw/knobs.mjs: return_stubs, call_skips, vsync_alias_flags), ui_out, the lamps' module, which the lab
   // runs where the card's file system is native and needs it (E134; E125, ported through it, keeps S-CARD's card) and
   // where the AF beep asks it for its sound (E143), serv_main, the AF module's event service, which the lab runs where
-  // camapp 3 posts to it at every shot and it was seen to drain them (E143; docs/hle-gaps/4.3.md 4.3.31),
+  // camapp 3 posts to it at every shot and it was seen to drain them (E143, E146, E147; docs/hle-gaps/4.3.md 4.3.31,
+  // 4.3.42),
   // res_nand, the resource loader's NAND areas, which lie elsewhere in each body's NAND (E146's and E147's sound index
   // at 0x4e3e0000, D: their loaders) and are given where they were checked (E143, E146, E147), and rec_native, given
   // where the rule reads the body's own REC version (src/fw/facts.mjs recFile, recFileQueue, recFileInline: fact

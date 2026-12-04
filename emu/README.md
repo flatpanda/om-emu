@@ -398,8 +398,8 @@ information, S2 the capture display and the rec view. What runs below it is stoo
   the GUI's output change sends TRA 588, CapIod opens the device; no OPEN, H-RESEND or H-CONNECT of the lab's), after
   which the EVF's OSD planes are at level 101 (PLANC `0xca`), drawn under camapp 3's A-EVFLEVEL-1 (the level as the
   OSD's own brightness, I; `docs/hle-gaps/4.3.md` 4.3.29). The AF module's event service SERV_MAIN runs from the
-  bring-up (H-SERVSTART, 4.3.31), so a session takes more than four full shots (eight checked; before it, the fifth stopped on its
-  full queue). The mode dial's Movie runs on it with the audio port's RX recording silence (A-AUDIO-2, `docs/hle-gaps/4.1.md` 4.1.26; before, it stopped at the RX open, 4.1.25); a movie recording on the route is not read. With the
+  bring-up (H-SERVSTART, 4.3.31; on E146 and E147 too, 4.3.42), so a session takes more than four full shots (eight
+  checked; before it, the fifth stopped on its full queue). The mode dial's Movie runs on it with the audio port's RX recording silence (A-AUDIO-2, `docs/hle-gaps/4.1.md` 4.1.26; before, it stopped at the RX open, 4.1.25); a movie recording on the route is not read. With the
   Player's `camapp_play_native` (auto: on with camapp 3 where the body's rules read the play module) the play module runs natively too (H-PLAYSTART, `src/lab/playmod.mjs`;
   S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW not installed): PLAY loads and parses the picture and shows its view, decoded
   by the firmware's own request on the model of the image library's pipeline block and JPEG codec (S-IMGPIPE,

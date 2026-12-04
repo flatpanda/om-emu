@@ -1814,9 +1814,9 @@ export class PlaySession extends N.NavSession {
     if (lab.nk.state(ids[0]) !== 4) throw new PlayError(`H-UIOUTSTART: UI_OUT's task ${ids[0]} is ${show(lab.task_states())} after its start, not waiting`);
     this.ui_out_tid = ids[0];
   }
-  // H-SERVSTART: SERV_MAIN, the AF module's event service (MODELS serv_main: E143; docs/hle-gaps/4.3.md 4.3.31), which
-  // the boot starts after its init (USTART3, "3_e") and the lab, ending the init task, did not: its init natively at
-  // the bring-up, then its task started and settled to its wait on its flag. Camapp 3's components post the AF
+  // H-SERVSTART: SERV_MAIN, the AF module's event service (MODELS serv_main: E143, E146, E147; docs/hle-gaps/4.3.md
+  // 4.3.31, 4.3.42), which the boot starts after its init (USTART3, "3_e") and the lab, ending the init task, did not:
+  // its init natively at the bring-up, then its task started and settled to its wait on its flag. Camapp 3's components post the AF
   // module's events to its event queue at every shot (a send without a timeout); with nobody reading it the queue
   // filled after four shots and the fifth S1's send blocked its task (X). It drains the queue and writes each event to
   // its subscribers' queues; the camera's one subscriber, the adjustment module's task (USTART5's 0x5180472c), is not

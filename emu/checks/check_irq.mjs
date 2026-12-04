@@ -228,8 +228,10 @@ function runTaskFn(hle, intc) {
   const [code, acceptAt, out] = taskFn();
   hle.sim.write(FN_CODE, code);
   intc.set_gate(IRQ.GATE_ANY);
+  // psw 0: the function opens its own PSW window (`mov 0xf00,d1; mov d1,psw`); the lab task's calls otherwise start
+  // with a task's PSW (H-TASKPSW, kernel.mjs TASK_PSW), which would take the presented levels at its first instruction
   try {
-    hle.call(disasm(FN_CODE), { a0: 0xA0A0A0A0, a1: 0xA1A1A1A1, lir: 0x11111111, lar: 0x1A1A1A1A }, null, [0, 0], 2000);
+    hle.call(disasm(FN_CODE), { a0: 0xA0A0A0A0, a1: 0xA1A1A1A1, lir: 0x11111111, lar: 0x1A1A1A1A, psw: 0 }, null, [0, 0], 2000);
   } finally {
     intc.set_gate(IRQ.GATE_PC, IDLE_DONE);
   }
@@ -762,7 +764,10 @@ function i10(machine = {}) {
     sim.word(LOG, 0xEEEEEEEE);
     const [wp, rp, ring, bit] = desc.get('0,0');
     const w0 = sim.read(wp, 1)[0];
-    r = hle.call(IRQ.IPI_POST, { d0: 0, a0: ISR_CODE, a1: 0x1234ABCD }, null, null, 2000);
+    lab.make_settle_sem();             // before the post: settle's first call is then its twai_sem
+    // psw 0: the post's state before the delivery. With a task's PSW (H-TASKPSW) the lab task takes level 2 inside
+    // the post itself, right after the doorbell write
+    r = hle.call(IRQ.IPI_POST, { d0: 0, a0: ISR_CODE, a1: 0x1234ABCD, psw: 0 }, null, null, 2000);
     g.eq('post(0, f, arg) from core 0: d0 0, ring [0][0] entry {f, arg} at its write index, index + 1, bank-0 pending = the descriptor bit, line 324 high, level 2 presented',
       [r.d0, [...unpack('<II', sim.read(ring + 8 * w0, 8))], sim.read(wp, 1)[0], intc.ipi_pending(0), intc.line(IRQ.IRQ_IPI)[0], intc.present_now().get(2) ?? null],
       [0, [ISR_CODE, 0x1234ABCD], (w0 + 1) % 32, bit, true, IRQ.IRQ_IPI]);
@@ -773,8 +778,11 @@ function i10(machine = {}) {
     const acc0 = intc.accepted()[0];
     lab.settle(() => 0, () => false);
     const [, acc] = intc.accepted(acc0);
-    g.eq('settle: the CPU accepts level 2 once at the idle point; 0x5002d83a, then the drain 0x50035be0 ran',
-      [acc.map(([lv, pc]) => [lv, pc]), seen.map(([n]) => n)], [[[2, IDLE_DONE]], ['handler', 'drain']]);
+    // acceptAny: at settle's own twai_sem, whose first instruction runs with a task's PSW (H-TASKPSW); H-IRQGATE: the
+    // idle point alone
+    const at = sim.m?.acceptAny ? runtime(SVC.twai_sem) : IDLE_DONE;
+    g.eq(`settle: the CPU accepts level 2 once at ${sim.m?.acceptAny ? "twai_sem's entry" : 'the idle point'}; 0x5002d83a, then the drain 0x50035be0 ran`,
+      [acc.map(([lv, pc]) => [lv, pc]), seen.map(([n]) => n)], [[[2, at]], ['handler', 'drain']]);
     g.eq('f ran with a0 = arg; pending 0 (the handler acked through +0x80c), line low, read index = write index',
       [sim.u32(LOG), intc.ipi_pending(0), intc.line(IRQ.IRQ_IPI)[0], sim.read(rp, 1)[0]], [0x1234ABCD, 0, false, (w0 + 1) % 32]);
     hle.hooks.delete(runtime(IRQ.IPI_HANDLER0));

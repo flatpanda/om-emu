@@ -79,9 +79,11 @@ for (let p = 0; p < passes; p++) {
   const did = JSON.stringify({ rc, outcomes: replayStats.outcomes ?? [], labs: sessions.map((s) => [s.name, s.final.g_digest, s.final.harness_sha]) });
   first ??= did;
   const parity = rc === 0 && did === first;
+  // a pass's failure: the scenario's own checks (rc), else digests that differ from pass 0's
+  const verdict = rc !== 0 ? `checks FAILED (rc ${rc})` : did === first ? 'digests ok' : 'digests DIFFERENT';
   const stops = sum.conts + sum.steps;
   const mips = (x) => x.insns / (x.guestMs - x.engineMs - x.composeMs) / 1e3;
-  const row = { pass: p, wall, ...sum, stops, parity, replayCheckMs: replayStats.checkMs,
+  const row = { pass: p, wall, ...sum, stops, parity, verdict, replayCheckMs: replayStats.checkMs,
     mips: mips(sum), mipsWithEngine: sum.insns / sum.guestMs / 1e3,
     mipsLong: sum.longInsns / (sum.longMs - sum.longEngineMs) / 1e3,
     usPerStop: (wall - sum.guestMs - sum.createMs - replayStats.checkMs) * 1e3 / stops };
@@ -110,13 +112,13 @@ console.log(`${which}: node ${process.version}, load ${f(load0, 2)} -> ${f(os.lo
 for (const r of rows) {
   console.log(`  pass ${r.pass}: wall ${f(r.wall, 0)} ms, guest ${f(r.guestMs, 0)} ms (engine ${f(r.engineMs, 1)}, compose ${f(r.composeMs, 1)}), insns ${r.insns}, stops ${r.stops}, ` +
     `MIPS ${f(r.mips)} (with engine ${f(r.mipsWithEngine)}, long continues ${f(r.mipsLong)}), ${f(r.usPerStop)} us/stop, ` +
-    `createMachine ${f(r.createMs, 1)} ms, replay checks ${f(r.replayCheckMs, 1)} ms, digests ${r.parity ? 'ok' : 'DIFFERENT'}` +
+    `createMachine ${f(r.createMs, 1)} ms, replay checks ${f(r.replayCheckMs, 1)} ms, ${r.verdict}` +
     (r.enter ? `; bring-up ${f(r.enter.wall, 0)} ms ${f(r.enter.mips)} MIPS ${f(r.enter.usPerStop)} us/stop, rest ${f(r.rest.wall, 0)} ms ${f(r.rest.mips)} MIPS ${f(r.rest.usPerStop)} us/stop` : ''));
 }
 const s = result.steady;
 console.log(`  passes 2-${passes - 1}: MIPS median ${f(s.mips.median)} [${f(s.mips.min)}..${f(s.mips.max)}], with engine ${f(s.mipsWithEngine.median)}, ` +
   `long continues ${f(s.mipsLong.median)}; ${f(s.usPerStop.median)} us/stop [${f(s.usPerStop.min)}..${f(s.usPerStop.max)}]; wall ${f(s.wall.median, 0)} ms; ` +
   (hasSplit ? `bring-up ${f(s.enterMips.median)} MIPS ${f(s.enterUsPerStop.median)} us/stop, rest ${f(s.restMips.median)} MIPS ${f(s.restUsPerStop.median)} us/stop; compose ${f(s.composeMs.median, 0)} ms; ` : stage1 ? 'no bring-up split (the session opens inside player.run); ' : '') +
-  `${result.repeatsPass0 ? 'every pass repeats pass 0' : 'a pass differs from pass 0: FAILED'}`);
+  `${result.repeatsPass0 ? 'every pass repeats pass 0' : rows.some((r) => r.verdict.startsWith('checks')) ? 'a pass\'s checks failed: FAILED' : 'a pass differs from pass 0: FAILED'}`);
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify(result, null, 1));
 if (!result.repeatsPass0) process.exitCode = 1;

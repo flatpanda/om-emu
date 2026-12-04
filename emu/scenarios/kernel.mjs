@@ -331,8 +331,11 @@ export function kernel7b(env, c) {
     c.eq('presented at level 5 after the test line', nk.intc.present_now(), new Map([[5, TEST_IRQ]]));
     const log = lab.settle(() => null, () => false);
     const [, acc] = nk.intc.accepted(acc0);
-    c.eq('settle log: the CPU accepted once at the idle point, then the signal', log, ['irq', 'signal']);
-    c.eq('accepted (level, pc)', acc.map(([lv, pc]) => [lv, pc]), [[5, IDLE_DONE]]);
+    // acceptAny: the level presented before settle is taken at its twai_sem's first instruction, which the lab task
+    // runs with a task's PSW (H-TASKPSW, kernel.mjs TASK_PSW); H-IRQGATE (acceptAny 0): at the idle point
+    const where = sim.m.acceptAny ? "settle's twai_sem" : 'the idle point';
+    c.eq(`settle log: the CPU accepted once (at ${where}), then the signal`, log, ['irq', 'signal']);
+    c.eq('accepted (level, pc)', acc.map(([lv, pc]) => [lv, pc]), [[5, sim.m.acceptAny ? runtime(SVC.twai_sem) : IDLE_DONE]]);
     c.eq('presented by the level handler', nk.intc.sync().slice(-1), [TEST_IRQ]);
     c.eq('handler isig_sem result; B ran to ext_tsk; lab task running',
       [unpack('<i', sim.read(ISR_RESULT, 4))[0], TTS[lab.state(b)] ?? null, TTS[lab.state(lab.tid)] ?? null],

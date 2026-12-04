@@ -64,7 +64,11 @@
 //               their requests go through S-TAKEREQ as TAKE_FUNC's do (a reply on TAKE_POST only where TAKE_MAIN's
 //               handler for its token was read, MAIN_REPLIES; any other throws), and TAKE's synchronous request
 //               0x502ce86d from TAKE_MAIN to a queue whose task runs natively (TAKE_FUNC; TAKE_MAIN's helper
-//               0x5039a01c, reply queue TAKE_IMDFUNC 0xa8) runs natively
+//               0x5039a01c, reply queue TAKE_IMDFUNC 0xa8) runs natively. Since 2026-12-03 (docs/hle-gaps/4.3.md
+//               4.3.45) the application's synchronous sends to TAKE_EXEC (the kernel's 0x5002e39d; the one reached
+//               is the movie recorder's prepare, command 2, at REC in the dial's Movie, X) go to TAKE_MAIN natively too
+//               and wait for its reply on the send's own queue; until then S-MODACK answered them E_OK and TAKE_MAIN
+//               never saw them
 //   S-THRTAKEOVER (control camapp 3) the through image capability's state word (0x60362b38, CapThr_ThroughImage's
 //               "entryState": a byte scan finds only its getter 0x50bcccc9 and its setter 0x50bcecb8 naming it) set to
 //               0x01010202 through that setter, as the boot take-over (API 70405, 0x50adffda) sets it together with
@@ -211,6 +215,10 @@ export class TakeProbe {
     lab._sync_send = (h, r) => {
       const q = r.d0 & 0xFFFF;
       if (q === 0x5E) return lab.passthrough(r);                       // the application's to TAKE_FUNC: natively
+      if (q === TAKE_EXEC && this.main_tids && !this.task()) {          // H-TAKEMAIN: the application's to TAKE_EXEC
+        this.log.push(['sync', `the application's synchronous TAKE_EXEC command ${r.d1 >>> 0} (parameter ${h8(r.a0)}) from ${h8(disasm(r.mdr))}: to TAKE_MAIN natively`]);
+        return lab.passthrough(r);
+      }
       if (this.tids && this.task()) return this.sync_request(h, r, 'kernel 0x5002e39d');
       return sync(h, r);
     };

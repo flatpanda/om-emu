@@ -1025,7 +1025,9 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
 54. **The menu stops the through image (D, S-THROUGH).** As the menu opens the application calls
    OlyHfwOpeShoot::ctrlAutoThrough (`0x50abd373`) with 0 and as it closes with 1 (its own log). S-SCENE's frames
    followed neither, so the menu stood over the live scene; S-THROUGH stops them and shows black meanwhile (I: what the
-   camera's live-view plane shows while the through image is stopped).
+   camera's live-view plane shows while the through image is stopped). Under control camapp 3 the menu's DISPLAY cmd 28
+   on the EVF also takes IMG1 off (an IMG1 entry of address 0, X); at the restart H-REQ's TH request is sent again
+   where IMG1 no longer holds its frame (`docs/hle-gaps/4.3.md` 4.3.41).
 55. **The TFT layout at the application's start (X, S-ROOTLAYOUT).** The GUI's WinMain runs for every GUI root it
    creates and sets the root's layout with SetLayoutMode(1) (`0x510c2db4`, from `0x510c29cf`), which applies a mode
    (vt+252 `0x510a27c9`, the root's +82, which picks the widgets' 800- or 900-wide rects) only when the global byte

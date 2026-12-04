@@ -16,13 +16,16 @@
 //                        goes; --replay of the session log ends on the same frame
 //   subjectEvfSession    a headless Player on E143 started on the EVF (E143's default, control camapp 3): MDET's
 //                        frame on the rider, the face plane at the application's EVF level (IMG3 FMT 2, PLANC 0x1074:
-//                        api_disp's transmittance 70 for the EVF's face layer, docs/hle-gaps/4.3.md 4.3.41)
+//                        api_disp's transmittance 70 for the EVF's face layer, docs/hle-gaps/4.3.md 4.3.41); after MENU
+//                        in and out IMG1 back on (H-REQ's request sent again at the through image's restart) and the
+//                        frame on the rider again
 //   subjectEvfSwitchSession  a headless Player on E143 under camapp 1 (the lab's own LV switch) started on the TFT,
 //                        LV to the EVF: MDET's table follows, the EVF has no frame plane (the open gap, spec 5.6); MENU
-//                        in and out sets it up natively (PLANC 0x1100) and A19 draws the frame on the rider. A control
-//                        under camapp 3 pins where its switch ends today (4.3.41): no frame plane after LV either; MENU
-//                        in and out sets the plane up at PLANC 0x1074 but leaves IMG1 off (DMAEN bit 5), so the set-up
-//                        shows the face handle's second buffer, which DISP_FRAME does not draw, and no frame is seen
+//                        in and out sets it up natively (PLANC 0x1100) and A19 draws the frame on the rider. The same
+//                        under camapp 3 (4.3.41): no frame plane after LV either; MENU in takes IMG1 off on the EVF
+//                        (the application's cmd 28), MENU out restarts the through image and H-REQ's request puts it
+//                        back (S-THROUGH), so the plane at PLANC 0x1074 shows DISP_FRAME's buffer and the frame lies
+//                        on the rider
 //   subjectRaceSession   a headless Player on E143 with the race preset's two racers held still: no frame after six
 //                        offers, then two frames, each on its racer, MDET's subjects with their helmets; at OFF none
 //   subjectStandInSession  a headless Player on E143 with the mdet facts taken away (a body where MDET_DL does not run
@@ -279,8 +282,8 @@ export async function subjectSession() {
 // fn({pl, s, idle, cover, boxes, ok}): boxes, the subjects' boxes on that output's panel, the larger first; cover(i)
 // composes a frame and gives the share of each edge of box i (default 0) with DISP_FRAME's colour 3 as the composite's
 // word (Cr 128, Cb 128, Y 170) on that output (the EVF's plane drawn at twice its size, its 4:3 area the whole panel);
-// camapp: the Player's camapp (null: the body's default, control camapp 3 on E143)
-async function inProcess(what, { device = 'tft', mdet = true, race = false, camapp = null }, fn) {
+// camapp: the Player's camapp (null: the body's default, control camapp 3 on E143); mutant: the Player's x_mutant
+async function inProcess(what, { device = 'tft', mdet = true, race = false, camapp = null, mutant = null }, fn) {
   const bad = [];
   let checks = 0;
   const ok = (cond, msg) => { checks++; if (!cond) bad.push(msg); };
@@ -289,7 +292,7 @@ async function inProcess(what, { device = 'tft', mdet = true, race = false, cama
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL_INFO } = await import('../src/fw/model.mjs');
   const { LV_SCALED } = await import('../src/lab/display.mjs');
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device, ...(camapp ? { camapp } : {}) },
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device, ...(camapp ? { camapp } : {}), ...(mutant ? { x_mutant: mutant } : {}) },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 });
   const facts = MODEL_INFO.mdet, GREY = (128 << 16) | (128 << 8) | 170;
   try {
@@ -356,6 +359,14 @@ export async function subjectEvfSession() {
     ok(s.device === 'evf' && st?.source === 'mdet' && st.device === 'evf' && st.frames === 1 && c.every((v) => v >= 0.7) && !pl.stand_ins_in_use().includes('S-SUBJECT')
       && f === 2 && p === 0x1074,
       `the EVF: MDET's frame on the rider, IMG3 FMT 2 PLANC 0x1074: edges ${c.map((v) => v.toFixed(2))}, IMG3 FMT ${f} PLANC 0x${p?.toString(16)}, ${JSON.stringify(st ?? null)}`);
+    // MENU in and out: the menu's cmd 28 takes IMG1 off, H-REQ's request after the through image's restart puts it
+    // back (4.3.41), and the frame is on the rider again
+    const press = (k) => { s.key(k, 'down'); s.camapp.pump(); idle(150); s.key(k, 'up'); s.camapp.pump(); idle(300); };
+    press('menu'); press('menu');
+    for (let i = 0; i < 6; i++) idle(70);
+    const c2 = cover(), en2 = s.lab.vsc.bank(1, true).get('DMAEN');
+    ok(s.through_resends === 1 && (en2 & 0x20) && c2.every((v) => v >= 0.7),
+      `the EVF, MENU in and out: IMG1 back on (DMAEN 0x${en2?.toString(16)}, ${s.through_resends} request sent again), MDET's frame on the rider: edges ${c2.map((v) => v.toFixed(2))}`);
   });
 }
 
@@ -364,7 +375,7 @@ export async function subjectEvfSession() {
 // (FMT 0, no frame plane: the switch posts no DISPLAY cmd 18, the open gap); MENU in and out, a shooting-screen
 // transition whose face-layer request clears the EVF's frame-state byte, sets the frame plane up natively (FMT 2, PLANC
 // 0x1100: the per-pixel alpha bit with the level the switch's cmd 28 left at 128), and A19 draws the frame on the rider.
-// The switch is the lab's own, camapp 1's (the Player's camapp '1'); subjectEvfSwitchControl is camapp 3's
+// The switch is the lab's own, camapp 1's (the Player's camapp '1'); subjectEvfSwitchCamapp3 is camapp 3's
 export async function subjectEvfSwitchSession() {
   const r = await inProcess('TFT -> EVF switch', { camapp: '1' }, ({ s, idle, cover, ok }) => {
     const lab = s.lab, img3 = () => { const b = lab.vsc.bank(1, true); return [b.get('IMG3FMT'), b.get('IMG3PLANC')]; };
@@ -385,18 +396,25 @@ export async function subjectEvfSwitchSession() {
     ok(f2 === 2 && p2 === 0x1100 && lab.sim.read(EVF_STATE, 1)[0] === 0 && c2.every((v) => v >= 0.7),
       `MENU in and out on the EVF: the frame plane natively (IMG3 FMT ${f2} PLANC 0x${p2?.toString(16)}), MDET's frame on the rider: edges ${fmt(c2)}`);
   });
-  const c = await subjectEvfSwitchControl();
+  const c = await subjectEvfSwitchCamapp3();
   return { checks: r.checks + c.checks, bad: [...r.bad, ...c.bad] };
 }
 
-// The control under control camapp 3 (E143's default; docs/hle-gaps/4.3.md 4.3.41): the same inputs. After LV the
-// EVF has no frame plane, as under camapp 1 (the application's switch posts no face request either). MENU in turns
-// IMG1 off on the EVF (DMAEN 0x27 -> 0x17; on the TFT it stays on) and MENU out leaves it off (0x1f); the face
-// set-up 0x501dcc5f then shows its handle's second buffer (DMAEN bit 5 clear, 0x501dccb6..c0: 0xb520bf80 /
-// 0xb5337f80), while DISP_FRAME draws the first (0xb5175f80 / 0xb52a1f80): the plane is set up at PLANC 0x1074 and
-// no frame is seen. Pinned so that the open item's fix (the live view back on the EVF after the menu) is noticed
-export async function subjectEvfSwitchControl() {
-  return inProcess('TFT -> EVF switch, control camapp 3', {}, ({ s, idle, cover, ok }) => {
+// The same inputs under control camapp 3 (E143's default; docs/hle-gaps/4.3.md 4.3.41). After LV the EVF has no
+// frame plane, as under camapp 1 (the application's switch posts no face request either). MENU in takes IMG1 off on the
+// EVF (the application's DISPLAY cmd 28 with an IMG1 entry of address 0: DMAEN 0x27 -> 0x17; on the TFT it stays on);
+// MENU out restarts the through image (S-THROUGH's ctrl 1), and H-REQ's TH request, sent again because img[0] no longer
+// holds its frame, puts IMG1 back (DMAEN bit 5). The face set-up 0x501dcc5f then shows the handle's first buffer
+// (0xb5175f80 / 0xb52a1f80, the pair DISP_FRAME draws into, 0x501dccb6..c0) and the frame lies on the rider at PLANC
+// 0x1074. Control: the mutant through-no-resend (the lab before 2026-12-03) leaves IMG1 off after the close (DMAEN
+// 0x1f), the set-up shows the second buffer (0xb520bf80 / 0xb5337f80) and no frame is seen
+export async function subjectEvfSwitchCamapp3() {
+  const r = await evfSwitchCamapp3(null);
+  const c = await evfSwitchCamapp3('through-no-resend');
+  return { checks: r.checks + c.checks, bad: [...r.bad, ...c.bad] };
+}
+function evfSwitchCamapp3(mutant) {
+  return inProcess(`TFT -> EVF switch, control camapp 3${mutant ? `, mutant ${mutant}` : ''}`, { mutant }, ({ s, idle, cover, ok }) => {
     const lab = s.lab, b = () => lab.vsc.bank(1, true), EVF_STATE = 0xa32ddaf4 + 1, fmt = (c) => c.map((v) => v.toFixed(2)).join(' ');
     s.step('SET:1682=1');
     for (let i = 0; i < 9; i++) idle(70);
@@ -404,13 +422,22 @@ export async function subjectEvfSwitchControl() {
     for (let i = 0; i < 6; i++) idle(70);
     const c1 = cover(0, 'evf'), f1 = b().get('IMG3FMT');
     ok(s.device === 'evf' && f1 === 0 && lab.sim.read(EVF_STATE, 1)[0] === 1 && c1.every((v) => v < 0.2),
-      `control camapp 3, after LV: no frame plane (IMG3 FMT ${f1}, the frame-state byte ${lab.sim.read(EVF_STATE, 1)[0]}): edges ${fmt(c1)}`);
+      `camapp 3, after LV: no frame plane (IMG3 FMT ${f1}, the frame-state byte ${lab.sim.read(EVF_STATE, 1)[0]}): edges ${fmt(c1)}`);
     const press = (k) => { s.key(k, 'down'); s.camapp.pump(); idle(150); s.key(k, 'up'); s.camapp.pump(); idle(300); };
-    press('menu'); press('menu');
+    const sent0 = s.through_resends;
+    press('menu');
+    const enIn = b().get('DMAEN');
+    ok(!(enIn & 0x20) && s.through_off, `camapp 3, MENU in on the EVF: IMG1 off, the through image stopped (DMAEN 0x${enIn?.toString(16)}, through off ${s.through_off})`);
+    press('menu');
     for (let i = 0; i < 6; i++) idle(70);
     const c2 = cover(0, 'evf'), f2 = b().get('IMG3FMT'), p2 = b().get('IMG3PLANC'), en = b().get('DMAEN'), sadr = (b().get('IMG3DMASADR') << 4) >>> 0;
-    ok(f2 === 2 && p2 === 0x1074 && !(en & 0x20) && [0xb520bf80, 0xb5337f80].includes(sadr) && c2.every((v) => v < 0.2),
-      `control camapp 3, MENU in and out: the plane at PLANC 0x1074 with IMG1 off shows the second buffer, no frame (IMG3 FMT ${f2} PLANC 0x${p2?.toString(16)}, DMAEN 0x${en?.toString(16)}, IMG3 at 0x${sadr.toString(16)}): edges ${fmt(c2)}`);
+    if (mutant) {
+      ok(s.through_resends === sent0 && !(en & 0x20) && f2 === 2 && p2 === 0x1074 && [0xb520bf80, 0xb5337f80].includes(sadr) && c2.every((v) => v < 0.2),
+        `control ${mutant}, MENU out on the EVF: IMG1 stays off, the set-up shows the second buffer, no frame (IMG3 FMT ${f2} PLANC 0x${p2?.toString(16)}, DMAEN 0x${en?.toString(16)}, IMG3 at 0x${sadr.toString(16)}): edges ${fmt(c2)}`);
+      return;
+    }
+    ok(s.through_resends === sent0 + 1 && (en & 0x20) && f2 === 2 && p2 === 0x1074 && [0xb5175f80, 0xb52a1f80].includes(sadr) && c2.every((v) => v >= 0.7),
+      `camapp 3, MENU out on the EVF: H-REQ's request sent again (${s.through_resends - sent0}), IMG1 back on, the plane at PLANC 0x1074 shows DISP_FRAME's buffer, the frame on the rider (IMG3 FMT ${f2} PLANC 0x${p2?.toString(16)}, DMAEN 0x${en?.toString(16)}, IMG3 at 0x${sadr.toString(16)}): edges ${fmt(c2)}`);
   });
 }
 

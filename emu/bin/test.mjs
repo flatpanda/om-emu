@@ -1073,8 +1073,8 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 }
 // subject detection's frames: the scene's subject boxes and DISP_FRAME's transform without firmware, then a play
 // session on E143 whose DISP_FRAME draws the frames from MDET's own table on the scene's rider while the setting names
-// motorsports, one on the EVF, one switched from the TFT to the EVF under camapp 1 (the frame plane after MENU in and
-// out) with its camapp 3 control, one with
+// motorsports, one on the EVF (with MENU in and out), one switched from the TFT to the EVF under camapp 1 (the frame
+// plane after MENU in and out) and the same under camapp 3 with its control (the mutant through-no-resend), one with
 // the race preset's two racers (two frames), and S-SUBJECT's frames with the mdet facts taken away
 {
   const { subjectUnits, subjectSession, subjectEvfSession, subjectEvfSwitchSession, subjectRaceSession, subjectStandInSession } = await import('../test/test_subject.mjs');

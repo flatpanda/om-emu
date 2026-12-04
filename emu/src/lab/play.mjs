@@ -1454,8 +1454,10 @@ export class PlaySession extends N.NavSession {
     this.yield_rests = 0;          // the steps H-YIELDREST ran lab time in
     this.rest_off = false;         // a --replay's wait to an input's logged lab time ends at it (replay_wait)
     this.scene = null;             // S-SCENE, once a scene input turns the live view on
-    this.lv = null;                // the live view's attach: { device, address, key, step }
+    this.lv = null;                // the live view's attach: { device, address, start, key, step }
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
+    this.through_restart = false;  // S-THROUGH: the application restarted it, H-REQ's request due again (through_resend)
+    this.through_resends = 0;      // the H-REQ requests sent again after a restart (through_resend)
     this.capture_frame = null; this.recview_hold = false;   // S-RECVIEW: the last capture's frame, held during the rec view
     this.playview_hold = false;    // S-PLAYVIEW: a card image's frame shown
     this.camapp = null;            // S-CAMAPP (camapp.mjs), from the bring-up on
@@ -2967,7 +2969,8 @@ export class PlaySession extends N.NavSession {
   // open), the firmware's own open does not.
   native_switch(want, cause) {
     const lab = this.lab, d = lookup(D.DEVICE, want), from = this.device;
-    if (this.opts.mutant) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
+    // (through-no-resend is S-THROUGH's, not a switch's)
+    if (this.opts.mutant && this.opts.mutant !== 'through-no-resend') throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
     if (BOARD.vsc.kind === 3) throw new ValueError(`display switch under control camapp 3 on ${MODEL} (VSC kind 3): the channel's line time at the firmware's own open is not set`);
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
@@ -3366,8 +3369,31 @@ export class PlaySession extends N.NavSession {
   }
   // S-THROUGH (camapp mode, at the application's ctrlAutoThrough 0x50abd373(ctrl)): ctrl 0 (the menu opens) stops the
   // through image, and the live-view plane shows black until ctrl 1 (I: what the camera's plane shows meanwhile). Called
-  // while the firmware runs: the frame changes at the next composite (scene_frame).
-  scene_through(on) { this.through_off = !on; }
+  // while the firmware runs: the frame changes at the next composite (scene_frame). ctrl 1 also makes H-REQ's request
+  // due again, which the step's end sends (through_resend, from CamApp.pump)
+  scene_through(on) {
+    this.through_off = !on;
+    if (on && this.lv !== null) this.through_restart = true;
+  }
+  // H-REQ after S-THROUGH's restart: on the camera MVR_IMG's tasks call the TH API for the through image's frames
+  // (docs/hle-gaps/4.2.md 4.2, D), so once the through image runs again IMG1 holds its frame whatever a request of the
+  // application's did to it meanwhile (I: per frame, from the callers' task code). H-REQ asks the TH API once, at the
+  // attach; so when the channel's img[0] no longer holds the request's frame, its request is sent again. Under control
+  // camapp 3 the menu's DISPLAY cmd 28 on the EVF carries an IMG1 entry with the address 0 (img[0] = 0, IMG1 off) and
+  // the close's carries none (docs/hle-gaps/4.3.md 4.3.41, X); on the TFT and under camapp 1 img[0] is kept and nothing
+  // is sent. Called at a step's end (CamApp.pump), where the harness may call the firmware; true when it sent. The
+  // mutant through-no-resend sends nothing (test/test_subject.mjs's control)
+  through_resend() {
+    if (!this.through_restart) return false;
+    this.through_restart = false;
+    if (this.opts.mutant === 'through-no-resend') return false;
+    const lv = this.lv, sc = this.scene;
+    if (lv === null || sc === null || !sc.liveview || this.through_off || lv.device !== this.device) return false;
+    if (this.lab.sim.u32(D.IMG_STATE + 3112 * lookup(D.DEVICE, lv.device).channel) === lv.start) return false;
+    this.through_resends += 1;
+    this.scene_attach();
+    return true;
+  }
   // S-RECFILE (storage.mjs): the frame of a picture's file, S-SCENE's frame rendered again from the scene kept with the
   // capture (camapp.mjs S-CARD's view), or black for a capture without the live view
   picture_frame(view) {
@@ -3387,7 +3413,7 @@ export class PlaySession extends N.NavSession {
     const [src, dst, at] = D.LV_SCALED[dev];
     const th = lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, D.LV_SCALED_CROP, src, dst, at));
     if (th.img0 !== th.start) throw new PlayError(`S-SCENE: the TH API left img[0] = ${h8(th.img0)}, not the request's start ${h8(th.start)}`);
-    this.lv = { device: dev, address, key: this.through_off ? 'through off' : null, step: null };
+    this.lv = { device: dev, address, start: th.start, key: this.through_off ? 'through off' : null, step: null };
     // the VSC's histogram unit reads the bank at the end of the frame it measures: the scene's frame of that time
     lab.sim.m.devices.vsc.histSource = () => this.scene_frame(true);
   }

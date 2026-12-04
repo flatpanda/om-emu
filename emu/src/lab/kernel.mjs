@@ -4,7 +4,7 @@
 import { A, MODEL_INFO, isUnmapped, IMAGE_BASE, IMAGE_END, fact } from '../fw/model.mjs';
 import { BOARD } from '../fw/board.mjs';
 import * as IRQ from './irq.mjs';
-import { CALLER, DATA, ISR_CALLER, ISR_SP, SAVED, FirmwareError, disasm, install_core_index, runtime, where, cat, bytes, i32le } from './hle.mjs';
+import { CALLER, CORE_INDEX, DATA, ISR_CALLER, ISR_SP, SAVED, FirmwareError, disasm, install_core_index, runtime, where, cat, bytes, i32le } from './hle.mjs';
 import { SP, packRegs } from './sim.mjs';
 import { ValueError, AssertionError } from './errors.mjs';
 import { show } from '../util/show.mjs';
@@ -265,9 +265,14 @@ export class LabTask {
     } catch (e) { if (!(e instanceof LabHome)) throw e; }
     hle.hook_rt(IDLE_DONE, (h, r2) => this._idle(h, r2), 'idle');
     if (this.current() !== this.tcb(this.tid) || this.state(this.tid) !== 1) throw new FirmwareError('lab task is not the running task after act_tsk');
-    // H-TASKPSW: the lab task's calls, made in its own context, run with a task's PSW (TASK_PSW above)
-    const nest = this.nk.kcb(28), cur = this.nk.kcb(96), mine = this.tcb(this.tid), sim = this.sim;
-    this.hle.call_psw = () => (sim.read(nest, 1)[0] === 0 && sim.u32(cur) === mine ? this.task_psw : 0);
+    // H-TASKPSW: the lab task's calls, made in its own context, run with a task's PSW (TASK_PSW above). Only while the
+    // core register (0x8050) names the lab CPU: a call made as another core (S-MDETDL's as_core, LAF's PDT / TRC
+    // sides and the drivers' calls with the register at 3) runs with PSW 0. An interrupt the lab CPU accepted there is
+    // a bank-0 level, but the kernel entry reads its kcb through the core register (`mov (88,a2),a0; mov (d1,a0),a0;
+    // calls (a0)` at 0x50017d99..0x50017dae, a2 = (0x97f00004)[core], D) and CPU 3's kcb[88], never built in the lab,
+    // holds 0 for every level (X: the 2 ms tick's level 3 taken at the PDT get_result's entry went to address 0)
+    const nest = this.nk.kcb(28), cur = this.nk.kcb(96), mine = this.tcb(this.tid), sim = this.sim, core = this.nk.cpu;
+    this.hle.call_psw = () => (sim.u32(CORE_INDEX) === core && sim.read(nest, 1)[0] === 0 && sim.u32(cur) === mine ? this.task_psw : 0);
     return this.tid;
   }
   // A task whose entry returns at once (`retf [],0` or `ret [],0`) runs no firmware code and is started as the

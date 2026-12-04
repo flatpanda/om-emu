@@ -390,12 +390,18 @@ export async function mdetSession() {
 // callback, argument}: the start's register sequence, a run with the lab's result words; after RUN_NS the engine's IRQ
 // through the handler CPU 3's table holds, in interrupt context: the status cleared, the callback called with the
 // argument, the IRQ low; get_result copies the result registers; close (the engine's +0x004 1). No error log. No camera
-// flow makes these calls in a session: the chase cycle that would is not reached (spec 5.8)
+// flow makes these calls in a session: the chase cycle that would is not reached (spec 5.8). The calls made as CPU 3
+// start with PSW 0, the lab task's own with a task's (H-TASKPSW, src/lab/kernel.mjs call_psw): a bank-0 level accepted
+// with the core register at 3 goes through CPU 3's kcb, whose level table the lab never builds (it held 0, and the
+// 2 ms tick taken at get_result's entry jumped to address 0)
 export function pdtDrivers(t, s, f) {
   const { ok } = t, lab = s.lab, pdt = lab.sim.m.devices.pdt, m = s.camapp.mdet, intc = lab.sim.m.devices.intc;
   const calls = [];
   lab.hook_rt(DRV_CALLBACK, (h, r) => { calls.push([r.a0 >>> 0, r.d0 >>> 0]); h.finish_calls(r, { d0: 0 }); }, 'test driver callback');
   const cpu3 = (fn, regs = null) => { let out; m.as_core(true, () => { out = lab.call(fn, regs, null, null, 2000000); }); return out; };
+  let psw3 = null;
+  m.as_core(true, () => { psw3 = lab.call_psw(); });
+  ok(psw3 === 0 && lab.call_psw() === K.TASK_PSW, `a call as CPU 3 starts with PSW 0x${psw3?.toString(16)}, the lab task's with 0x${lab.call_psw().toString(16)} (H-TASKPSW)`);
   for (const [name, D] of Object.entries(DRIVERS)) {
     const E = PDT_ENGINES[name], irq = pdt.cfg.irqs[name], e0 = lab.kernel.errors.length, arg = name === 'trc' ? 0x7c : 0x7d;
     const writes = [], wr0 = pdt.write.bind(pdt);

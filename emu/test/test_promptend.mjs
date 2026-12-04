@@ -9,7 +9,9 @@
 //                     on the shooting screen within the step (prompt_ended; on E143 EV_EYESENSOR_STATUS 198
 //                     dispatched through 0x50ab8974 in the step). Control: the ring's size zeroed after the start
 //                     (the narrow path's state of it): the switch ends on the prompt with no 198, and the prompt gives
-//                     way to panel 10 at idle after the step
+//                     way to panel 10 at idle after the step. These are the lab's own switch's prompt rule, camapp
+//                     1's (the Player's camapp '1'). On E143 under control camapp 3, its default, the application's own
+//                     switch from the prompt lands on the shooting screen within its step too, 198 dispatched in it
 //   node emu/test/test_promptend.mjs              (OM_EMU_MODEL=E146 or E147 for those bodies)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -57,15 +59,16 @@ export async function promptendSession() {
     const at = (a, hex) => Buffer.from(env.rom.subarray(a - IMG, a - IMG + hex.length / 2)).toString('hex') === hex;
     ok(at(DISPATCH, 'cf20f8fefc92ba00') && at(0x50B79AAE, 'fac8c600'), 'E143: the dispatch at 0x50ab8974 and the 198 post at 0x50b79aae by their bytes');
   }
-  const open = (more = {}) => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'auto', out: '<out>', no_wait_on_error: true }, { ...env, ...more });
+  // camapp: the Player's ('1' for the lab's own switch; null: the body's default, on E143 control camapp 3)
+  const open = (more = {}, camapp = '1') => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'auto', out: '<out>', no_wait_on_error: true, ...(camapp ? { camapp } : {}) }, { ...env, ...more });
     pl.open_session();
     return pl;
   };
   const size = (lab) => lab.sim.u32(ring.size_at) & 0xFFFF;
   const idle = (pl, ms) => { const s = pl.session, lab = s.lab; for (let t = lab.lab_time() + ms * 1e6; lab.lab_time() < t;) s.idle_slice(Math.min(t, lab.lab_time() + 50e6)); };
-  const run = (zero) => {
-    const pl = open(), s = pl.session, lab = s.lab, seen = [];
+  const run = (zero, camapp = '1') => {
+    const pl = open({}, camapp), s = pl.session, lab = s.lab, seen = [];
     const at = { state: lab.state(), panel: lab.panels.at(-1)?.[1], size: size(lab) };
     if (E143) {
       const f = (r) => seen.push(lab.sim.u32((r.a0 >>> 0) + 24));
@@ -79,7 +82,7 @@ export async function promptendSession() {
     idle(pl, 400);
     const after = { panel: lab.panels.at(-1)?.[1], label: lab.panels.at(-1)?.[0] };
     try { pl.close_session(); } catch { /* the session ended */ }
-    return { at, rec, e, step, after };
+    return { at, rec, e, step, after, device: s.device };
   };
   {
     const r = run(false), sw = r.rec?.switch;
@@ -95,8 +98,15 @@ export async function promptendSession() {
       `${MODEL} control, the ring's size zeroed: the switch ends on the prompt, which gives way at idle: ${r.e ?? JSON.stringify({ prompt_ended: sw?.prompt_ended, panels: sw?.panels_on_connect, step: r.step.panel, after: r.after })}`);
     if (E143) ok(!r.step.seen.includes(EV_EYESENSOR_STATUS), `E143 control: no EV_EYESENSOR_STATUS in the step: ${JSON.stringify(r.step.seen)}`);
   }
+  // E143's default, control camapp 3: the application's own switch (native) from the date prompt
+  if (E143) {
+    const r = run(false, null), sw = r.rec?.switch;
+    ok(r.at.state === 0x0108 && r.at.panel === 324 && r.e === null && sw?.native === true && r.device === 'evf' && r.step.panel === 10
+      && r.step.seen.includes(EV_EYESENSOR_STATUS),
+      `E143 camapp 3: the application's switch on the prompt lands on the shooting screen within its step, 198 dispatched: ${r.e ?? JSON.stringify({ at: r.at, native: sw?.native, device: r.device, panel: r.step.panel, seen: r.step.seen })}`);
+  }
   {
-    const pl = open({ settings_chain: '0' }), n = size(pl.session.lab);
+    const pl = open({ settings_chain: '0' }, null), n = size(pl.session.lab);
     ok(n === 0, `${MODEL}: with the off switch (the narrow H-STOREINIT) the ring's size stays ${n}`);
     try { pl.close_session(); } catch { /* the session ended */ }
   }

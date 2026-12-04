@@ -14,10 +14,14 @@
 //                      (with no frame to compose, except on E147 since K-DISPVSYNC), the switch to the EVF passes and the one back to the TFT fails its
 //                      re-entry check. E143 (bin/test.mjs's process), which has neither difference: the switch both
 //                      ways with a shot on each runs with no lab time of H-CHAINREST's and does not list it. On every
-//                      body, in this process: LV 100 ms after S2, in its rec view (the GUI's panel 0), lands on the
+//                      body, in this process, under camapp 1 (the lab's own switch and S-RECVIEW's rec view; the
+//                      Player's camapp '1'): LV 100 ms after S2, in its rec view (the GUI's panel 0), lands on the
 //                      shooting screen, panel 10, recorded as from_recview, and LV back after END_RECVIEW keeps it;
 //                      control: the mutant recview-unheld (the check before 2026-11-16) fails that switch's re-entry
-//                      check (docs/ROADMAP.md, Debug API follow-ups item 7)
+//                      check (docs/ROADMAP.md, Debug API follow-ups item 7). On E143 the same under control camapp 3,
+//                      its default: 100 ms after S2 the GUI's rec view screen shows its own panel (477, the native
+//                      rec view), the application's own switch lands on the shooting screen, panel 10, on the EVF,
+//                      and LV back keeps it
 //   node emu/test/test_dispswitch.mjs              (OM_EMU_MODEL=E147 or E146 for those bodies)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,8 +55,10 @@ export async function dispswitchSession() {
   // application's re-entry builds the shooting screen (panel 10), which the switch takes as its screen
   // (play.mjs live_switch; docs/om1-menu-spec.md section 14). Control: the mutant recview-unheld, the check before
   // 2026-11-16, stops the session there
-  const recviewSwitch = (more = {}) => {
-    const pl = open(more), s = pl.session;
+  // The switch's rec view rule and S-RECVIEW are camapp 1's (camapp '1'; null: the body's default, on E143 control
+  // camapp 3)
+  const recviewSwitch = (more = {}, camapp = '1') => {
+    const pl = open({ ...(camapp ? { camapp } : {}), ...more }), s = pl.session;
     idle(pl, 1500);
     s.key('s2', 'down'); s.camapp.pump(); idle(pl, 150); s.key('s2', 'up'); s.camapp.pump(); idle(pl, 100);
     const at = { inside: s.camapp.in_recview, panel: s.lab.panels.at(-1)?.[1] };
@@ -76,6 +82,21 @@ export async function dispswitchSession() {
     const { pl, e } = recviewSwitch({ x_mutant: 'recview-unheld' });
     ok(e !== null && /re-entry landed on GUI state 0x0108 panel 10, not the screen the switch left \(0x0108 panel 0\)/.test(e), `${MODEL} control, recview-unheld: LV in the rec view fails its re-entry check: ${e}`);
     try { pl.close_session(); } catch { /* the session ended on the control's error */ }
+  }
+  // E143's default, control camapp 3: S2's rec view is the application's own, on the GUI's rec view screen with its
+  // panel (477: the screen's panel word, set by 0x511fa2fb, X), and LV is the application's own switch (native), whose
+  // re-entry builds the shooting screen
+  if (MODEL === 'E143') {
+    const { pl, s, at, e, rec } = recviewSwitch({}, null);
+    const sw = rec?.switch, panel = () => s.lab.panels.at(-1)?.[1];
+    ok(s.lab.state() === 0x0108 && JSON.stringify(sw?.screen) === JSON.stringify({ from: ['0x0108', 477], to: ['0x0108', 10] }) && at.panel === 477,
+      `${MODEL} camapp 3: 100 ms after S2 the rec view screen shows panel 477: ${JSON.stringify({ at, screen: sw?.screen })}`);
+    ok(e === null && rec.device === 'evf' && sw?.native === true && panel() === 10,
+      `${MODEL} camapp 3: LV in the rec view, the application's switch, lands on the shooting screen: ${e ?? `${rec.device}, native ${sw?.native}, panel ${panel()}`}`);
+    idle(pl, 600);
+    const back = thrown(() => s.display_input('lv'));
+    ok(back === null && s.device === 'tft' && panel() === 10, `${MODEL} camapp 3: LV back to the TFT keeps panel 10: ${back ?? `${s.device} panel ${panel()}`}`);
+    pl.close_session();
   }
 
   if (!MODEL_INFO.chain_sleeps) {

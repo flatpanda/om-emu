@@ -19,7 +19,10 @@
 //                 harness's single step of a pass-through observer (a pending stop), answers as between ticks and the
 //                 run after it (every step, the harness stack and 64 MiB of DRAM) is the run without it; --a15 off publishes
 //                 no frame where on publishes one; --device evf and the eye sensor's switch: shot: takes the EVF's
-//                 frame; the lv and eye tokens switch the display (eye:down refused); --osd-errors: a step whose engine refused a picture fails by default and only reports
+//                 frame, the same frame after the round trip under camapp 1 (--camapp 1); under control camapp 3,
+//                 E143's default, the application's switch back to the EVF sets OSD1-3 at level 101 (PLANC 0xca,
+//                 DISPLAY cmd 7's level table entry 7) where the start's direct open left 128, so the frame differs
+//                 and A-EVFLEVEL-1 is listed (docs/om1-vsc-spec.md section 9 item 3); the lv and eye tokens switch the display (eye:down refused); --osd-errors: a step whose engine refused a picture fails by default and only reports
 //                 with report (the refusal counted through the module API; test_osdwrap.mjs makes real ones); on
 //                 E118, the default is report and fail fails the step.
 //                 E147 (bin/test.mjs runs it in a child with OM_EMU_MODEL=E147): a 32-word stack capture at the
@@ -227,10 +230,15 @@ async function e143({ ok }, { T, step }) {
   const off = cli(['--model', 'E143', '--out', T('a'), '--a15', 'off', 'wait:1500', 'info', 'wait:300', 'shot:a.png']), on = cli(['--model', 'E143', '--out', T('a'), '--a15', 'on', 'wait:1500', 'info', 'wait:300', 'shot:a.png']);
   ok(off.rc === 1 && /FAILED at step 4 \(shot:a\.png\): no frame published yet/.test(off.last) && !off.sum?.stand_ins?.includes('A15') && on.rc === 0 && step(on, 'shot:a.png').device === 'tft' && on.sum?.stand_ins?.includes('A15'),
     `E143 --a15 off publishes no frame, on does: ${off.last} | ${on.last}`);
-  const ev = cli(['--model', 'E143', '--out', T('e'), '--device', 'evf', 'wait:1500', 'info', 'wait:300', 'shot:a.png', 'switch:eye=0', 'wait:800', 'shot:b.png', 'switch:eye=1', 'wait:800', 'shot:c.png']);
-  const [sa, sb, sc] = ['shot:a.png', 'shot:b.png', 'shot:c.png'].map((x) => step(ev, x));
-  ok(ev.rc === 0 && sa.device === 'evf' && JSON.stringify(sa.size) === '[1600,1200]' && sb.device === 'tft' && JSON.stringify(sb.size) === '[900,600]' && sc.device === 'evf' && sa.frame === sc.frame && ev.sum?.stand_ins?.includes('H-STOREFIRST'),
-    `E143 --device evf and the eye sensor: ${ev.last} ${JSON.stringify([sa, sb, sc].map((x) => [x.device, x.size, x.frame]))}`);
+  // camapp: '1' the lab's own switch (the EVF's frame the same after the round trip), null the default (control camapp
+  // 3: the application's switch back to the EVF takes the level table's 101 for OSD1-3, the start's open 128)
+  for (const camapp of ['1', null]) {
+    const ev = cli(['--model', 'E143', '--out', T('e'), ...(camapp ? ['--camapp', camapp] : []), '--device', 'evf', 'wait:1500', 'info', 'wait:300', 'shot:a.png', 'switch:eye=0', 'wait:800', 'shot:b.png', 'switch:eye=1', 'wait:800', 'shot:c.png']);
+    const [sa, sb, sc] = ['shot:a.png', 'shot:b.png', 'shot:c.png'].map((x) => step(ev, x)), level = ev.sum?.stand_ins?.includes('A-EVFLEVEL-1');
+    ok(ev.rc === 0 && sa.device === 'evf' && JSON.stringify(sa.size) === '[1600,1200]' && sb.device === 'tft' && JSON.stringify(sb.size) === '[900,600]' && sc.device === 'evf' && ev.sum?.stand_ins?.includes('H-STOREFIRST')
+      && (camapp ? sa.frame === sc.frame && !level : sa.frame !== sc.frame && level),
+      `E143 --device evf and the eye sensor (camapp ${camapp ?? 'default'}): ${ev.last} A-EVFLEVEL-1 ${level} ${JSON.stringify([sa, sb, sc].map((x) => [x.device, x.size, x.frame]))}`);
+  }
 
   // the display controls as tokens: lv and eye switch the display at their press (a down and the settle; control,
   // before 2026-11-14: the step failed, the player dropping the key's up), eye:down refused

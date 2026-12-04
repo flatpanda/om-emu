@@ -21,7 +21,8 @@
 //                as decoded (manufacturer, product, serial, date, version, the name, the extension count, the CTA-861
 //                header bits and the VIC list); on E143, E146 and E147 the output switch (S-OUTDEV): TRA 588 for the
 //                HDMI output, DISPLAY cmd 45, the HDMI device alone open in format 13 with its timing, IRQ 239 a third
-//                time for the open's update, one SCDC write, S-PROP's property 16, VSC channel 0 latched for 1080p and
+//                time for the SCDC write's bits 7, 6 (taken inside its poll, the DISPLAY task at PSW 0xf00 under
+//                H-TASKPSW; E143 pins it at the poll's end) and a fourth for the open's update, one SCDC write, S-PROP's property 16, VSC channel 0 latched for 1080p and
 //                its composite (the window, no plane drawn), on E146 and E147 with S-HDMIAUD and A-HDMICAL listed; a
 //                second plug and fw_0501 are refused; the unplug: IRQ 239 alone, the disconnect report, no errlog, no
 //                output change (HDMI stays open), a second unplug refused; a negative control with the base block's
@@ -169,13 +170,26 @@ async function sessionBody(ok, bad) {
   ok(attached(irq)[0] === 0, `${MODEL}: IRQ ${irq} is not attached before the plug`);
   ok(s.hdmi_status().edid_state === '0x0' && s.hdmi_status().cable === 'out', `${MODEL}: before the plug ${JSON.stringify(s.hdmi_status())}`);
   const taken0 = intc.sync().length;
+  // E143: the SCDC write's poll's end and IRQ 239's handler (as hdmiCamapp3Session)
+  const scdc = [];
+  let handled = 0;
+  if (MODEL === 'E143') {
+    lab.observe(SCDC_POLL_END, (l, r) => { scdc.push({ psw: r.psw >>> 0, d0: r.d0 & 0xff, handlers: handled }); }, 'test: the SCDC poll\'s end');
+    lab.observe(IRQ239_HANDLER, () => { handled++; }, 'test: IRQ 239\'s handler');
+  }
   const rec = pl.run_input({ type: 'hdmi', action: 'plug' });
   const taken = intc.sync().slice(taken0).map((x) => x[0] ?? x).filter((n) => n === irq || n === hpd.irq);
   ok(rec.kind === 'hdmi' && rec.hdmi?.edid_state === '0xf0' && rec.hdmi?.ddc_reads === 2 && rec.hdmi?.cable === 'in', `${MODEL}: the plug ends with the EDID read and parsed: ${JSON.stringify(rec.hdmi)}`);
-  // E143, E146, E147 (S-OUTDEV): IRQ 239 a third time for the HDMI open's update (UPDCTRL, "Update Done"); E146 and
-  // E147 with the calibration word taken as set (A-HDMICAL) and AUD_EXEC's reply answered (S-HDMIAUD)
+  // E143, E146, E147 (S-OUTDEV): IRQ 239 a third time for the SCDC write's bits 7, 6 (A-HDMIDDCW), taken inside its
+  // poll since the DISPLAY task runs it at a task's PSW (H-TASKPSW; with PSW 0 it waited and merged with the next), a
+  // fourth for the HDMI open's update (UPDCTRL, "Update Done"); E146 and E147 with the calibration word taken as set
+  // (A-HDMICAL) and AUD_EXEC's reply answered (S-HDMIAUD)
   const opens = ['E143', 'E146', 'E147'].includes(MODEL), calib = MODEL !== 'E143';
-  ok(JSON.stringify(taken) === JSON.stringify([hpd.irq, irq, irq, ...(opens ? [irq] : [])]), `${MODEL}: the CPU takes IRQ ${hpd.irq}, then IRQ ${irq} for each E-DDC read${opens ? ' and for the open\'s update' : ''}: ${JSON.stringify(taken)}`);
+  ok(JSON.stringify(taken) === JSON.stringify([hpd.irq, irq, irq, ...(opens ? [irq, irq] : [])]), `${MODEL}: the CPU takes IRQ ${hpd.irq}, then IRQ ${irq} for each E-DDC read${opens ? ', for the SCDC write and for the open\'s update' : ''}: ${JSON.stringify(taken)}`);
+  if (MODEL === 'E143') {
+    ok(scdc.length === 1 && scdc[0].psw === 0xf00 && scdc[0].d0 === 0xc0 && scdc[0].handlers === 3 && handled === 4,
+      `E143: the SCDC write's poll ends at PSW 0xf00 with 0x94's bits 7 and 6, IRQ 239's handler taken the third time before its end, the fourth after: ${JSON.stringify({ scdc, handled })}`);
+  }
   ok(attached(irq)[0] === 1 << 5 && attached(irq)[1] !== 0, `${MODEL}: the HDMI init attached IRQ ${irq} at level 5: ${attached(irq)}`);
   ok(JSON.stringify(rec.uiin_codes) === '["0x02020501"]', `${MODEL}: UI_IN forwards the connect report: ${JSON.stringify(rec.uiin_codes)}`);
   ok((rec.dispq ?? []).some((d) => d.cmd === 18), `${MODEL}: the camera application sends DISPLAY cmd 18: ${JSON.stringify(rec.dispq ?? [])}`);

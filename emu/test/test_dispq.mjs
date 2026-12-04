@@ -14,7 +14,13 @@
 //                  and under CPU 2 native (the E143 default since 2026-11-26) the start ends ~0.25 s later and task
 //                  168's cmd 4 / 17 / 18 comes only after PLAY's cmd 10 / 18 / 6 / 7, with no DISPLAY run open, so
 //                  nothing is kept. A fourth session runs PLAY at the start's end under CPU 2 native and checks what
-//                  holds whatever the order: No Picture, PLAY back to shooting, no DISPLAY run inside another
+//                  holds whatever the order: No Picture, PLAY back to shooting, no DISPLAY run inside another.
+//                  The race also needs H-TASKPSW off from PLAY on (the lab task's PSW 0, kernel.mjs TASK_PSW): cmd 15's
+//                  histogram wait then blocks with the histogram's end interrupt pending and not accepted, and task
+//                  168 runs in that window. With H-TASKPSW the interrupt is taken at once, task 16's done callback
+//                  sets the flag and cmd 15's run ends before task 168 is ready (its cmd 4 comes ~3 ms after it), so
+//                  a fifth session, PLAY at the start's end with H-TASKPSW, checks that order: nothing kept, cmd 15
+//                  then task 168's cmd 4 at depth 0, and its frame is PLAY after 2 s's too
 //   node emu/test/test_dispq.mjs
 import { fileURLToPath } from 'node:url';
 
@@ -101,10 +107,12 @@ export async function dispqSession() {
   // kernel (test_disptask.mjs)
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, display_task: 'lab' };
   const frames = {};
-  // [tag, mutant, idle before PLAY (ms), --cpu2, the race checks (task 168's cmd 4 sent while cmd 15 waits)]
-  for (const [tag, mutant, wait, cpu2, race] of [['PLAY at the start\'s end', null, 0, 'stand-in', true],
-    ['control dispq-at-once', 'dispq-at-once', 0, 'stand-in', true], ['PLAY after 2 s', null, 2000, 'stand-in', false],
-    ['PLAY at the start\'s end, CPU 2 native', null, 0, 'native', false]]) {
+  // [tag, mutant, idle before PLAY (ms), --cpu2, the race checks (true: task 168's cmd 4 sent while cmd 15 waits;
+  // 'after': cmd 15's run ends first), H-TASKPSW off from PLAY on (the race's window, test header)]
+  for (const [tag, mutant, wait, cpu2, race, psw0] of [['PLAY at the start\'s end, H-TASKPSW off', null, 0, 'stand-in', true, true],
+    ['control dispq-at-once', 'dispq-at-once', 0, 'stand-in', true, true], ['PLAY after 2 s', null, 2000, 'stand-in', false, false],
+    ['PLAY at the start\'s end, CPU 2 native', null, 0, 'native', false, false],
+    ['PLAY at the start\'s end', null, 0, 'stand-in', 'after', false]]) {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', x_mutant: mutant, cpu2 }, env);
     pl.camapp_components = true; pl.camapp_native_tra = true;
     try {
@@ -113,6 +121,7 @@ export async function dispqSession() {
       const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
       const frame = () => { try { return s.frame()[2]; } catch (e) { return e.message.slice(0, 300); } };
       idle(wait);
+      if (psw0) lab.lt.task_psw = 0;     // H-TASKPSW off from here, as the mutant no-taskpsw has it from the start
       // the DISPLAY runs as they start (the label, the task, the open task runs, the message), the status-0 replies
       const runs = [], replies = [], tm = lab.task_message.bind(lab);
       lab.task_message = (loop, qa, msg, label, ...rest) => {
@@ -139,6 +148,13 @@ export async function dispqSession() {
       ok(back === GUI_SHOOTING, `${tag}: PLAY again returns to the shooting screen (${back})`);
       ok(runs.every((x) => x.depth === 0), `${tag}: no DISPLAY run starts inside another (${JSON.stringify(runs.filter((x) => x.depth > 0).map((x) => [x.label, x.task, x.depth]))})`);
       if (!race) continue;
+      if (race === 'after') {
+        // H-TASKPSW: cmd 15's run ends before task 168 sends; its cmd 4 then runs natively on task 168, nothing kept
+        ok(runs[0]?.label === 'DISPLAY cmd 15' && runs[0].task === OXF_MAIN && runs[1]?.label === 'DISPLAY cmd 4' && runs[1].task === GUI_168
+          && runs[1].depth === 0 && !recs.some((x) => x.kept),
+          `${tag}: cmd 15's run (${JSON.stringify(runs[0] ?? null)}), then task ${GUI_168}'s cmd 4 on its own task, nothing kept (${JSON.stringify(runs[1] ?? null)}; kept ${JSON.stringify(recs.filter((x) => x.kept))})`);
+        continue;
+      }
       // cmd 15's run, then the kept cmd 4 on the same task once it has ended, nothing between them
       const kept = recs.filter((x) => x.kept);
       const k = kept[0], w0 = runs[1]?.words?.[0];
@@ -164,9 +180,12 @@ export async function dispqSession() {
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 600)}`); }
     finally { pl.close_session(); }
   }
-  const [a, b] = [frames["PLAY at the start's end"], frames['PLAY after 2 s']];
-  ok(Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]),
-    `No Picture at the start's end is the frame of PLAY after 2 s of idle (${Array.isArray(a) ? 'a frame' : a}, ${Array.isArray(b) ? 'a frame' : b})`);
+  const b = frames['PLAY after 2 s'];
+  for (const tag of ["PLAY at the start's end, H-TASKPSW off", "PLAY at the start's end"]) {
+    const a = frames[tag];
+    ok(Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]),
+      `No Picture at the start's end (${tag}) is the frame of PLAY after 2 s of idle (${Array.isArray(a) ? 'a frame' : a}, ${Array.isArray(b) ? 'a frame' : b})`);
+  }
   return { checks, bad };
 }
 

@@ -796,6 +796,15 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
 }
+// the unplug with the lever off from a session kept on (control camapp 3 on E143): the application's own power-off
+// followed to its last write; with the lever on the firmware's sequence declines it (docs/hle-gaps/4.3.md 4.3.43)
+{
+  const { unplugOffSessions } = await import('../test/test_usbcable.mjs');
+  const r = await unplugOffSessions();
+  console.log(`USB unplug power-off (E143): ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // the USB plug under control camapp 3 from a start with the cable out: without S-USBHOST CA_MAIN's handler ends, with
 // it command 38 PC_START_PC_USB_SELECT, "One Moment" and the PC application's startPc on E143
 {

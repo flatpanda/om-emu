@@ -10,7 +10,9 @@
 //               drops PC13 again (0x08 {0}), decoded and dropped alike; S-USBCABLE is listed; a second plug is refused.
 //               Under control camapp 3 (E143's default) the unplug from that start reaches the application as
 //               OLY_USB_DISCONNECTED, which calls shutDown(1, 1) from 0x5107f160 (no USB selection: no plug in the
-//               session); H-POWER does not follow it and refuses the call (docs/hle-gaps/4.3.md 4.3.32)
+//               session); with the lever on the power-off sequence declines it (the power switch's code 12), and
+//               H-POWER refuses the call (docs/hle-gaps/4.3.md 4.3.32, 4.3.43; with the lever off it is followed,
+//               unplugOffSessions)
 //   usbIdleSessions  (below) sessions started with no cable (USB_IDLE 'out'): the lever's off followed from the
 //               application's own shutdown, plug and unplug from there, and the 'in' control
 //   node emu/test/test_usbcable.mjs
@@ -48,13 +50,14 @@ export async function usbSession() {
   ok(pl.stand_ins_in_use().includes('S-USBCABLE'), `${MODEL}: S-USBCABLE listed`);
   ok(throwsAs(() => s.usb_input('plug'), ValueError), `${MODEL}: a second plug is refused`);
   pl.close_session();
-  // the default (control camapp 3 on E143): the unplug's own power-off, refused where the application calls it
+  // the default (control camapp 3 on E143), the lever on: the unplug's own power-off, which the sequence declines,
+  // refused where the application calls it
   const p3 = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, { ...env, usb_idle: 'in' });
   p3.open_session();
   if (p3.session.camapp?.native_tra && p3.session.power_runs()) {
     let err = null;
     try { p3.session.usb_input('unplug'); } catch (e) { err = e; }
-    ok(/H-POWER: at the USB unplug the application calls shutDown\(1, 1\) from .*0x5107f160/.test(err?.message ?? ''),
+    ok(/H-POWER: at the USB unplug with the power lever on the application calls shutDown\(1, 1\) from .*0x5107f160.*declines with the power switch's code 12/.test(err?.message ?? ''),
       `${MODEL} camapp 3: the unplug from a start with the cable in: the application's shutDown(1, 1) from 0x5107f160, refused by H-POWER: ${err?.message.split('\n')[0] ?? 'no error'}`);
   }
   try { p3.close_session(); } catch { /* the session stopped */ }
@@ -148,9 +151,105 @@ export async function usbIdleSessions() {
   return { checks, bad };
 }
 
+// (firmware; E143's default, control camapp 3, with a body that runs its power-off; docs/hle-gaps/4.3.md 4.3.43) the
+// unplug's power-off, three sessions:
+//   the lever's off with the cable in (usb_idle 'in'): the camera stays on (4.3.32: no S-SHUTDOWN, no 0x85, the
+//     session kept); the unplug then reaches the application as OLY_USB_DISCONNECTED with no USB selection, which calls
+//     shutDown(1, 1) from 0x5107f160 and startShutDown from 0x50abe7e7 in the unplug's step; api_system's power-off
+//     sequence finds no listed code at its active level and H-POWER follows the power-off to its last write: the
+//     unplug's 0x8f, then 0x85 {1, 0, 0} answered, the request word 127, pin 102 low, the sub-CPU in standby, the
+//     session closed (phase off)
+//   the control, the lever on: the same call, which the sequence declines (0x50044ca8's check 0x5014c7ee answers the
+//     power switch's code 12 and the sequence leaves at 0x50044e0a with no 0x85): with H-POWER's refusal let past and
+//     the follow armed by hand, the run stops at the components' module-9 read 0x50ce6f8b on startShutDown's failure
+//     path (S-TAKEOVER's scope), no 0x85 sent; by default the call is refused where it is made (usbSession)
+//   the control, a plug in the session (usb_idle 'out'): plug, the lever's off (kept on), unplug: the plug's USB
+//     selection, so no shutDown and the session kept, the GUI where it was; the lever's on, then its off with the cable
+//     out: the follow armed at the unplug takes the application's shutdown to its last write, its record counted from
+//     the lever's step (0x85 alone)
+export async function unplugOffSessions() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
+  const { POWER_OFF } = await import('../src/lab/power.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  if (!MODEL_INFO.power_native || MODEL !== 'E143') return { checks, bad, skipped: [`${MODEL}: the unplug's power-off is read on E143's default`] };
+  const open = (idle) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, { ...env, usb_idle: idle });
+    pl.open_session();
+    return pl;
+  };
+  const OFF_FRAMES = [{ cmd: '0x85', data: '010000', reply: '0585010001' }];
+  // api_system's power-off sequence: its check's return (0x50044d15: the code at its active level, or 0) and its exit
+  // without the power-off (0x50044e0a)
+  const SEQ_CHECK_RET = 0x50044D15, SEQ_DECLINE = 0x50044E0A;
+  const seqWatch = (lab) => {
+    const t = { checks: [], declined: 0 };
+    lab.observe(SEQ_CHECK_RET, (l, r) => t.checks.push(r.d0 >>> 0), 'test: the sequence\'s check');
+    lab.observe(SEQ_DECLINE, () => { t.declined += 1; }, 'test: the sequence declines');
+    return t;
+  };
+  // the lever's off with the cable in, then the unplug
+  {
+    const pl = open('in'), s = pl.session, seq = seqWatch(s.lab), f0 = s.lab.scpu_dev.frames.length;
+    const lever = pl.power('off'), frames = s.lab.scpu_dev.frames.slice(f0).map((f) => f.cmd);
+    ok(pl.session === s && lever?.kept_on && lever.power_off === null && s.lever_off() && !frames.includes('0x85') && !pl.stand_ins_in_use().includes('S-SHUTDOWN'),
+      `${MODEL}: the lever's off with the cable in keeps the session, no 0x85, S-SHUTDOWN not listed: ${JSON.stringify(lever?.kept_on)} ${s.lever_off()} ${JSON.stringify(frames)} ${pl.stand_ins_in_use().filter((x) => /POWER|SHUTDOWN/.test(x))}`);
+    let rec = null, err = null;
+    try { rec = pl.run_input({ type: 'usb', action: 'unplug' }); } catch (e) { err = e; }
+    const off = rec?.power_off, follow = off?.follow ?? [];
+    console.log(MODEL, 'lever off, unplug', JSON.stringify(off), err?.message.split('\n')[0] ?? '');
+    const sd = follow.filter((c) => c.fn === 'shutDown'), st = follow.filter((c) => c.fn === 'startShutDown');
+    ok(!err && sd.length === 1 && st.length === 1 && sd[0].mode === 1 && sd[0].reason === 1 && /disasm 0x5107f160/.test(sd[0].from) && /disasm 0x50abe7e7/.test(st[0].from),
+      `${MODEL}: the unplug: the application's shutDown(1, 1) from 0x5107f160 and startShutDown from 0x50abe7e7 once each: ${JSON.stringify(follow)} ${err?.message.split('\n')[0] ?? ''}`);
+    ok(JSON.stringify(seq.checks) === '[0]' && seq.declined === 0, `${MODEL}: the sequence's check finds no code at its active level, no decline: ${JSON.stringify(seq)}`);
+    ok(JSON.stringify(off?.frames) === JSON.stringify([{ cmd: '0x8f', data: '', reply: '04080100' }, ...OFF_FRAMES]) && off?.request_word === 127 && off?.ready === 0 && off?.scpu.power === 'standby',
+      `${MODEL}: the unplug's report, then 0x85 {1, 0, 0} answered, the request word 127, pin 102 low, the sub-CPU in standby: ${JSON.stringify(off)}`);
+    ok(rec?.usb?.cable === 'out' && pl.session === null && pl.phase === 'off', `${MODEL}: the session closed after the unplug (${pl.phase})`);
+  }
+  // the control: the lever on
+  {
+    const pl = open('in'), s = pl.session, lab = s.lab, seq = seqWatch(lab);
+    s.unplug_watch = true;                          // H-POWER's refusal let past (play.mjs unplug_power_watch)
+    s.power_arm(true);
+    const f0 = lab.scpu_dev.frames.length;
+    let err = null;
+    try { s.usb_input('unplug'); s.power_down(); } catch (e) { err = e; }
+    const calls = s.power_off.calls.map((c) => c.fn);
+    console.log(MODEL, 'lever on, unplug', JSON.stringify(seq), JSON.stringify(calls), err?.message.split('\n')[0] ?? '');
+    ok(JSON.stringify(calls) === '["shutDown","startShutDown"]' && JSON.stringify(seq.checks) === '[12]' && seq.declined === 1,
+      `${MODEL} lever on: shutDown and startShutDown, the sequence's check answers the power switch's 12 and it declines: ${JSON.stringify(calls)} ${JSON.stringify(seq)}`);
+    ok(/S-TAKEOVER scope: module 9 state read from .*0x50ce6f8b/.test(err?.message ?? '') && !lab.scpu_dev.frames.slice(f0).some((f) => f.cmd === '0x85'),
+      `${MODEL} lever on: the run stops at the module-9 read 0x50ce6f8b on startShutDown's failure path, no 0x85: ${err?.message.split('\n')[0] ?? 'no error'}`);
+    try { pl.close_session(); } catch { /* the session stopped */ }
+  }
+  // the control: a plug in the session
+  {
+    const pl = open('out'), s = pl.session, lab = s.lab, state0 = lab.state(), shut = [];
+    lab.observe(POWER_OFF.shutdown.entry, () => shut.push(lab.lab_time()), 'test: shutDown');
+    const plug = pl.run_input({ type: 'usb', action: 'plug' });
+    const lever = pl.power('off');
+    const unplug = pl.run_input({ type: 'usb', action: 'unplug' });
+    ok(!plug.error && lever?.kept_on && !unplug.error && !unplug.power_off && !shut.length && pl.session === s && lab.state() === state0,
+      `${MODEL} plug: the lever's off kept on, the unplug makes no shutDown, the session kept at 0x${state0.toString(16)}: ${shut.length} 0x${lab.state().toString(16)} ${unplug.error ?? ''}`);
+    const on = pl.power('on');
+    let rec = null, err = null;
+    try { rec = pl.power('off'); } catch (e) { err = e; }
+    const off = rec?.power_off, follow = off?.follow ?? [];
+    console.log(MODEL, 'plug control: lever on, off', JSON.stringify(off), err?.message.split('\n')[0] ?? '');
+    ok(on && !err && follow.length === 2 && shut.length === 1 && JSON.stringify(off?.frames) === JSON.stringify(OFF_FRAMES) && off?.scpu.power === 'standby' && pl.session === null && pl.phase === 'off',
+      `${MODEL} plug: the lever's on, then its off with the cable out: the application's shutdown followed to its last write, 0x85 alone: ${JSON.stringify(off)} ${err?.message.split('\n')[0] ?? ''}`);
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   let n = 0;
-  for (const [name, fn] of [['USB cable', usbSession], ['USB idle out', usbIdleSessions]]) {
+  for (const [name, fn] of [['USB cable', usbSession], ['USB idle out', usbIdleSessions], ['USB unplug power-off', unplugOffSessions]]) {
     const r = await fn();
     for (const b of r.bad) console.log('FAIL', b);
     console.log(`${name}: ${r.checks - r.bad.length}/${r.checks} ok${r.skipped?.length ? ` (skipped: ${r.skipped.join('; ')})` : ''}`);

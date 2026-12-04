@@ -1241,7 +1241,12 @@ export class Player {
       return s.touch(act, x, y);
     }
     if (t === 'hdmi') return s.hdmi_input(get(inp, 'action'));
-    if (t === 'usb') return s.usb_input(get(inp, 'action'));
+    if (t === 'usb') {
+      // an unplug with the lever off from a session kept on: the application's own power-off, followed to its last
+      // write (play.mjs unplug_power_watch, power_off_due; docs/hle-gaps/4.3.md 4.3.43), then the session closed
+      const rec = s.usb_input(get(inp, 'action'));
+      return s.power_off_due() ? this.power_close(rec) : rec;
+    }
     if (t === 'card') {                                              // slot: 1 (the default) or 2; size: a new second card's GiB
       const slot = has(inp, 'slot') ? get(inp, 'slot') : 1, size = has(inp, 'size') ? get(inp, 'size') : null;
       return s.card_input(get(inp, 'action'), slot, size);
@@ -1320,17 +1325,22 @@ export class Player {
     }
     if (act === 'off') {
       s.power_arm();                                 // with no USB cable: the application's own shutdown followed (play.mjs)
-      const rec = s.switch_input('power', 1 - s.bit_of('power'));
-      const off = s.power_down();                    // the firmware's power-off to its last write, where the body runs it
-      if (off !== null) rec.power_off = { lab_ns: off.lab_ns, frames: off.frames, pins: off.pins, ready: off.ready, scpu: off.scpu, request_word: off.request_word, ...(off.follow && { follow: off.follow }) };
-      // the physical controls stay where they are while the camera is off: the next power-on (control power) starts
-      // there; a restart or camapp is a fresh start at the idle positions
-      this.off_positions = s.positions();
-      this.close_session();
-      this.set_phase('off');
-      return rec;
+      return this.power_close(s.switch_input('power', 1 - s.bit_of('power')));
     }
     return null;
+  }
+  // after the step that powers the camera off (the lever's off, or an unplug with the lever off): the firmware's
+  // power-off to its last write, where the body runs it, into the step's record, then the session closed
+  power_close(rec) {
+    const s = this.session;
+    const off = s.power_down();
+    if (off !== null) rec.power_off = { lab_ns: off.lab_ns, frames: off.frames, pins: off.pins, ready: off.ready, scpu: off.scpu, request_word: off.request_word, ...(off.follow && { follow: off.follow }) };
+    // the physical controls stay where they are while the camera is off: the next power-on (control power) starts
+    // there; a restart or camapp is a fresh start at the idle positions
+    this.off_positions = s.positions();
+    this.close_session();
+    this.set_phase('off');
+    return rec;
   }
   // restart, power (value 0, false or null off, anything else on; on when absent), camapp (value 2: a new session with
   // the HLS components running, 3: with their transactions native too, 'auto': the body's default, camapp.mjs

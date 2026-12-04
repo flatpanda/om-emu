@@ -49,7 +49,10 @@
 //               0x50abe7e0 calls startShutDown (power.off start_shutdown), and H-POWER follows that call: the
 //               stand-ins below and the end are armed before the lever's step, two observers count the
 //               application's shutDown and startShutDown (once each, or an error), and the lab task waits in lab
-//               time, as an idle slice, until the last write (docs/hle-gaps/4.10.md 4.10.3)
+//               time, as an idle slice, until the last write (docs/hle-gaps/4.10.md 4.10.3). The same follow takes
+//               the application's shutDown at an unplug with the lever off from a session kept on (control camapp 3,
+//               no USB selection: play.mjs unplug_power_watch, docs/hle-gaps/4.3.md 4.3.43), armed before the
+//               unplug's step
 //   S-PWRLOG    the RAM log's save to the NAND (2 MiB to its own area): the NAND access is answered done, nothing kept
 //               (the controller is not modelled; S-FSNAND keeps the file system's area only)
 //   S-FLASHSAVE the settings' save of startShutDown is listed with the DB init's (without S-NVRAM: skipped, as the
@@ -201,9 +204,9 @@ export function laterInits(session, tid) {
 export class PowerOff {
   // session: the PlaySession, whose lab runs PER_SCPU over the link, the power manager (H-PWRSTART) and, on a body with
   // IO expanders, S-IOEXP; f: the body's power.off facts; follow: the application calls shutDown itself at the lever's
-  // off (a session started with no USB cable, play.mjs USB_IDLE 'out'; docs/hle-gaps/4.10.md 4.10.3), so the lab arms
-  // the power-off's stand-ins before the lever's step (arm) and runs lab time to the last write instead of calling
-  // shutDown
+  // off (a session started with no USB cable, play.mjs USB_IDLE 'out'; docs/hle-gaps/4.10.md 4.10.3) or at an unplug
+  // with the lever off (docs/hle-gaps/4.3.md 4.3.43), so the lab arms the power-off's stand-ins before that step (arm)
+  // and runs lab time to the last write instead of calling shutDown
   constructor(session, f, { follow = false } = {}) {
     this.s = session; this.lab = session.lab; this.f = f; this.follow = follow;
     this.link = this.lab.scpu_link;
@@ -218,21 +221,29 @@ export class PowerOff {
     this.at = { object: f.shutdown.object, entry: f.shutdown.entry, save: f.flash_save, log: f.log.ret, end: f.end, poll: f.poll.at, start: f.start_shutdown };
   }
   // The power-off's stand-ins installed; with follow also observers of the application's shutDown and startShutDown,
-  // before the lever's step in which the application calls them (X, E143: from 0x5107f160 shutDown 0x50afd2d7, whose
-  // 0x50abe7e0 calls startShutDown 0x50af654b)
-  arm() {
-    if (this.armed) return;
-    this.armed = true;
+  // before the step in which the application calls them (the lever's off with no cable, or an unplug with the lever
+  // off, play.mjs unplug_power_watch; X, E143: from 0x5107f160 shutDown 0x50afd2d7, whose 0x50abe7e0 calls
+  // startShutDown 0x50af654b). Armed again with again (play.mjs power_arm: a follow armed at an unplug that made no
+  // power-off, then the next step it is armed for), only the record's marks are taken again
+  arm(again = false) {
+    if (this.armed && !again) return;
     const lab = this.lab, ioexp = this.ioexp;
     ioexp?.take_log();
     // what the power-off's record counts from: the link's frames and pins, lab time, the error log, the expanders'
-    // requests (with follow from before the lever's step, where the application's shutdown starts)
+    // requests (with follow from before the step, where the application's shutdown starts)
     this.marks = { f0: this.link.dev.frames.length, t0: lab.lab_time(), e0: lab.kernel.errors.length, x0: ioexp?.taken.length ?? 0, p0: lab.sim.m.devices.linkpins.log.length };
+    if (this.armed) return;
+    this.armed = true;
     this.install(this.at);
     if (!this.follow) return;
     const at = this.at;
-    lab.observe(at.entry, (l, r) => this.calls.push({ fn: 'shutDown', from: where(r.mdr), lab_ns: lab.lab_time(), mode: r.d0 >>> 0, reason: r.d1 >>> 0 }), 'obs-shutdown');
-    lab.observe(at.start, (l, r) => this.calls.push({ fn: 'startShutDown', from: where(r.mdr), lab_ns: lab.lab_time() }), 'obs-start-shutdown');
+    // (beside a hook already at the entry: the unplug's refusal, play.mjs unplug_power_watch, or a test's observer)
+    const watch = (address, fn, name) => {
+      if (lab.hooks.has(runtime(address))) lab.wrap(address, (prev) => (h, r) => { fn(r); return prev(h, r); });
+      else lab.observe(address, (l, r) => fn(r), name);
+    };
+    watch(at.entry, (r) => this.calls.push({ fn: 'shutDown', from: where(r.mdr), lab_ns: lab.lab_time(), mode: r.d0 >>> 0, reason: r.d1 >>> 0 }), 'obs-shutdown');
+    watch(at.start, (r) => this.calls.push({ fn: 'startShutDown', from: where(r.mdr), lab_ns: lab.lab_time() }), 'obs-start-shutdown');
   }
   run() {
     const lab = this.lab, sd = this.f.shutdown, ioexp = this.ioexp, at = this.at, follow = this.follow;
@@ -243,7 +254,7 @@ export class PowerOff {
     let fn = null, obj = null;
     if (follow) {
       // the application's own calls, in the lever's step: shutDown once, and startShutDown once from it
-      if (count('shutDown') !== 1 || count('startShutDown') !== 1) throw new PowerError(`H-POWER: at the lever's off with no USB cable the application called shutDown ${count('shutDown')} and startShutDown ${count('startShutDown')} times in the lever's step (${JSON.stringify(this.calls)}), not once each`);
+      if (count('shutDown') !== 1 || count('startShutDown') !== 1) throw new PowerError(`H-POWER: the application called shutDown ${count('shutDown')} and startShutDown ${count('startShutDown')} times in the step it was armed for (the lever's off with no USB cable, or an unplug with the lever off) (${JSON.stringify(this.calls)}), not once each`);
     } else {
       obj = lab.call(at.object, null, null, null, 200000).a0 >>> 0;
       fn = disasm(lab.sim.u32(lab.sim.u32(obj) + 4 * sd.slot));

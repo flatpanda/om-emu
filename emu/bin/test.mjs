@@ -431,13 +431,14 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 }
 // the TAKE probe's native route (test_take_native.mjs, --take native, docs/hle-gaps/4.1.md 4.1.28): two full shots with
 // TAKE_MAIN's own take-ready and stop, S-TAKEAE for TAKE_EXPOSE's frame-bound commands and S-TAKEPIC's capture before
-// TAKE_MAIN; the control (the mutant no-takeae) stays in RdyFcsRdy3 and END_WAIT
+// TAKE_MAIN; REC at Movie started and stopped by TAKE natively; the control (the mutant no-takeae) stays in
+// RdyFcsRdy3 and END_WAIT
 {
-  const { nativeSession, nativeControl } = await import('../test/test_take_native.mjs');
-  const ns = await nativeSession(), nc = await nativeControl();
-  console.log(`the TAKE native route (S-TAKEAE, S-TAKEPIC before TAKE_MAIN) in play: ${ns.checks - ns.bad.length}/${ns.checks}; the control no-takeae ${nc.checks - nc.bad.length}/${nc.checks}`);
-  [...ns.bad, ...nc.bad].forEach((x) => console.log('  ', x));
-  bad += ns.bad.length + nc.bad.length;
+  const { nativeSession, recSession, nativeControl } = await import('../test/test_take_native.mjs');
+  const ns = await nativeSession(), nr = await recSession(), nc = await nativeControl();
+  console.log(`the TAKE native route (S-TAKEAE, S-TAKEPIC before TAKE_MAIN) in play: ${ns.checks - ns.bad.length}/${ns.checks}; REC at Movie ${nr.checks - nr.bad.length}/${nr.checks}; the control no-takeae ${nc.checks - nc.bad.length}/${nc.checks}`);
+  [...ns.bad, ...nr.bad, ...nc.bad].forEach((x) => console.log('  ', x));
+  bad += ns.bad.length + nr.bad.length + nc.bad.length;
 }
 // S-DISPQ's queue (test_dispq.mjs, docs/hle-gaps/4.1.md 4.1.9): the discipline's order without firmware, and under
 // control camapp 3 PLAY at the start's end: task 168's synchronous cmd 4, sent while cmd 15 waits, kept and run after

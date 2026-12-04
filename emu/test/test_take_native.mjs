@@ -9,10 +9,15 @@
 //                  38, the camera driver's request 145, its reply), 793 and 1078 and STANDBY; a picture a shot; TAKE_MAIN
 //                  back in Idle; S-MODACK answers neither TAKE_FUNC's nor TAKE_EXEC's queue; S-RELSEQ, S-TAKERDY and
 //                  S-AFRESULT not in use
+//   recSession     REC at the dial's Movie: the movie recorder's prepare (TAKE_EXEC 2, synchronous) is TAKE_MAIN's movie
+//                  take-ready (794, RecReady 344 in 113), TAKE_FUNC 30 starts the recording (340 in 114, phase 115);
+//                  REC again stops it (TAKE_FUNC 31: MOV_COMMAND 17 answered on TAKE_FUNC_POST by S-TAKEREQ, its
+//                  synchronous request to TAKE_FUNC_CP natively; 1097 in 115, 341 in 117, STANDBY); back at P a full
+//                  shot takes a picture; S-TAKERDY not in use
 //   control        the mutant no-takeae: TAKE_EXPOSE 0x500 is posted natively, TAKE_MAIN stays in RdyFcsRdy3 with the
 //                  pending bits 0x200 (TAKE_EXPOSE's token 15, behind EXP_MOVIE's frame wait), so the release's stop
 //                  stays in TAKE_EXEC and the sequence does not leave END_WAIT (111)
-//   node emu/test/test_take_native.mjs [session|control]
+//   node emu/test/test_take_native.mjs [session|rec|control]
 import { fileURLToPath } from 'node:url';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
@@ -45,7 +50,9 @@ async function open(extra = {}) {
     out.state = state();
     return out;
   };
-  return { pl, s, lab, ca, take, idle, shot };
+  const names = s.status().mode_dial_positions.map((p) => p.name);
+  const dial = (name) => { s.switch_input('mode_dial', names.indexOf(name)); ca.pump(); };
+  return { pl, s, lab, ca, take, idle, shot, dial, seq };
 }
 const has = (rq, f) => rq.findIndex(f);
 
@@ -88,6 +95,39 @@ export async function nativeSession() {
   return { checks, bad };
 }
 
+export async function recSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const tag = '--take native, REC at Movie';
+  let x = null;
+  try {
+    x = await open();
+    const { pl, s, ca, take, idle, dial, seq, shot } = x;
+    idle(1000);
+    dial('MOVIE'); idle(1500);
+    const r0 = take.requests.length;
+    seq.length = 0;
+    s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(3000);
+    const start = seq.splice(0), rq = take.requests.slice(r0);
+    ok(['113:794', '113:344', '114:340'].every((e) => start.includes(e)) && start.some((e) => e.startsWith('115:')), `${tag}: the prepare's take-ready (794), RecReady (344) in 113, the recording's start (340) in 114, phase 115: ${start}`);
+    ok(rq.some((q) => q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && q.command === 2) && rq.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC' && q.command === 30),
+      `${tag}: TAKE_MAIN takes the prepare (TAKE_EXEC 2), TAKE_FUNC takes command 30`);
+    const r1 = take.requests.length;
+    s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(2000);
+    const stop = seq.splice(0), rq2 = take.requests.slice(r1);
+    ok(['115:1097', '117:341'].every((e) => stop.includes(e)) && stop.at(-1)?.startsWith('101:'), `${tag}: the stop: 1097 in 115, 341 in 117, back in STANDBY: ${stop}`);
+    ok(rq2.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC' && q.command === 31) && rq2.some((q) => q.dir === 'out' && q.name === 'MOV_COMMAND' && q.command === 17 && /TAKE_FUNC_POST/.test(q.answer)),
+      `${tag}: TAKE_FUNC 31 posts MOV_COMMAND 17, answered on TAKE_FUNC_POST`);
+    dial('P'); idle(1500);
+    const o = shot();
+    ok(o.pics === 1 && o.state === 'Idle', `${tag}: back at P a full shot takes a picture (${o.pics}), TAKE_MAIN in ${o.state}`);
+    ok(!pl.stand_ins_in_use().includes('S-TAKERDY') && pl.phase === 'running', `${tag}: no S-TAKERDY; the session runs on (${pl.phase})`);
+  } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+  x?.pl.close_session();
+  return { checks, bad };
+}
+
 export async function nativeControl() {
   const bad = [];
   let checks = 0;
@@ -111,11 +151,11 @@ export async function nativeControl() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: nativeSession, control: nativeControl };
+  const parts = { session: nativeSession, rec: recSession, control: nativeControl };
   const run = which === 'all' ? Object.keys(parts) : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_take_native.mjs: ${k}: not session or control`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_take_native.mjs: ${k}: not session, rec or control`); process.exit(2); }
     const r = await parts[k]();
     console.log(`the TAKE native route (E143) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((v) => console.log('  ', v));

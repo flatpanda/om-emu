@@ -89,6 +89,8 @@
 //               S-EXPOSE stands in for its result). TAKE_EXPOSE's other commands run natively (0x400 and 0x503 at
 //               API_LEVER_SW_2, X); what TAKE_EXPOSE writes around a reply (the properties 40979 and 40980,
 //               0x505916df, 0x5059171f) is not written (I)
+//   (both routes) S-TAKEREQ answers TAKE_FUNC_POST replies by token (FUNC_POST below), and TAKE_FUNC's synchronous
+//               request to TAKE_FUNC_CP runs natively (sync_request)
 //   S-TAKECAM   (as the probe's) also request 145, which RdyAbort makes after BC_EXEC 38 (X: from TAKE's helper
 //               0x502cd411, with the completion 0x502cd4d0 that request 144 carries; the driver posts its handler
 //               0x501558b8 as a deferred call, 4.2.3)
@@ -371,6 +373,9 @@ export class TakeProbe {
     if (!task) throw new TakeError(`TAKE's synchronous request ${path} from ${where(r.mdr)} outside TAKE's tasks`);
     const q = r.d0 & 0xFFFF;
     if (path === 'TAKE_FUNC_IMDFUNC' && this.nb_queues.has(q)) return this.neighbour_sync(h, r);   // round 2
+    // (4.1.28) TAKE_FUNC's synchronous request to TAKE_FUNC_CP, whose task runs: natively, as to a native neighbour
+    // (TAKE_FUNC 31 at REC's stop, through the request API 0x506d9854, X)
+    if (path === 'TAKE_FUNC_IMDFUNC' && q === 0x5F && task === 'TAKE_FUNC') return this.neighbour_sync(h, r);
     if (this.focus_tid && q === FOCUS_E143.queue) return this.focus_sync(h, r, task, path);       // round 3
     if (this.native.has(q)) throw new TakeError(`${task}'s synchronous request to its own or a native queue ${q} from ${where(r.mdr)}: not read`);
     if (!TAKE_REQ_QUEUES[q]) throw new TakeError(`${task} asks ${this.name(q)} (queue 0x${q.toString(16)}) command ${r.d1 >>> 0} synchronously from ${h8(this.sender(r.mdr))} (${path}): not a queue the probe knows`);

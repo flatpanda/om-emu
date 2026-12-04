@@ -2544,8 +2544,10 @@ export class CamApp {
       // S-RELSEQ's movie on S-TAKEPIC's native route (docs/hle-gaps/4.1.md 4.1.21): the HLS components' movie route
       // (the sequence's movie phases, TAKE_FUNC's movie commands, REC's movie requests) is not modelled, and the
       // retired S-RELSEQ makes no movie of its own there; no session has reached this (X: REC at P runs function
-      // 123, not RECORDING_MOVIE, under control camapp 3, and the mode dial's Movie, past S-IOEXP's body request 1,
-      // stops at the audio port's RX open, 4.1.25)
+      // 123, not RECORDING_MOVIE, under control camapp 3; at the mode dial's Movie the shooting sub-application's
+      // REC handler 0x5107af70 sends function 27 to the kind-2 dispatcher 0x510699d3, whose table 0x512b6ff4 has no
+      // row for it, so the function direct does not run, and the press reaches the components as MovieOn instead:
+      // docs/hle-gaps/4.3.md 4.3.44, where the movie route stops, in MOV_READY, at TAKE_EXEC's command 2)
       throw new FirmwareError(`S-RELSEQ: the application started RECORDING_MOVIE (function ${FUNC_RECORDING_MOVIE}) on S-TAKEPIC's native route, where S-RELSEQ is retired and the components' movie route is not modelled (docs/hle-gaps/4.1.md 4.1.21)`);
     }
     if (this.recording !== null && (rec_down || this.funcs.includes(FUNC_RECORDING_MOVIE))) {

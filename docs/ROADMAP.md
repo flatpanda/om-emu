@@ -105,6 +105,11 @@ not reconciled.
    before, it stopped at the RX open, 4.1.25); a movie recording on the route is not read. The stop at a session's fifth full shot
    (SERV_MAIN's queue 253 full of the AF module's per-shot events, 4.3.30) is fixed since 2026-12-03 by starting
    SERV_MAIN natively (H-SERVSTART, 4.3.31).
+   Since 2026-12-04 (hle-gaps/4.1.md 4.1.28; order item 7) `--take native` (E143, opt-in) runs TAKE natively on that
+   path: full shots and REC at Movie with TAKE_MAIN's own take-ready and stop, S-MODACK off TAKE_FUNC's and TAKE_EXEC's
+   queues and S-TAKERDY, S-AFRESULT and S-RELSEQ unused; S-TAKEAE answers TAKE_EXPOSE's frame-bound commands and
+   S-TAKEPIC keeps the capture. Not the default: at the default lever (SW_1) TAKE waits for the AF library, and the
+   through start (the menu's close, the return from playback) posts FCS_MOVIE_EXEC, neither run in the lab.
    As of 2026-11-11 (hle-gaps.md, the round of 2026-11-10): S-DISPQ keeps a DISPLAY post made inside a DISPLAY run
    for the run's end (4.1.9); with TAKE native the first take-ready never ends, so a second shot is not taken (4.1.10;
    without the probe past phase 111 since 2026-11-11, 4.1.12);

@@ -24,6 +24,11 @@
 //                 pictures in the session: ERASE_NATIVE has the others) the session takes two pictures and checks that
 //                 eraseCurrent is refused at its execute and both files stay. On every body outside ERASE_DIALOG
 //                 Delete is pressed in playback and must open no dialog.
+//                 The session is camapp 1's (the Player's camapp '1'): S-PLAYSEQ and S-PLAYCOMP are its stand-ins, and
+//                 under control camapp 3 (E143's default) the play module erases natively and installs neither
+//                 (docs/hle-gaps/4.3.md 4.3.39). On E143 a camapp 3 session follows (nativeEraseSession): the same
+//                 erases through the dialog, read back on the card, the protected picture kept, No Picture after the
+//                 last and 100-0001 again.
 //   node emu/test/test_erase.mjs   (with OM_EMU_MODEL=E146 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -58,6 +63,14 @@ const DCFED_OBJ_LOCK = 0x23, DCFED_OBJ_UNLOCK = 0x24, READ_ONLY = 0x01;
 const REFUSED_ERASES = [23, 301, 510, 395, 396, 497], REFUSED_SAVES = [120, 131, 142, 164, 173, 186, 281, 284, 331, 404, 408, 456, 477, 533, 535];
 const SYNC_ERASE = 265, RSB_REQUEST = 236;
 
+// the card as the independent reader sees it: the pictures' folder (or null), its entries by name with each one's
+// chain, bytes and their digest, its deleted entries, the FAT's free count and FSInfo's
+function readCard(openVolume, st) {
+  const v = openVolume((lba, n) => st.card.read(lba, n)), dcim = v.find('DCIM'), dir = dcim && v.list(dcim).find((e) => e.dir && /^1\d\d/.test(e.name)) || null;
+  const files = new Map((dir ? v.list(dir) : []).filter((e) => !e.dir).map((e) => { const data = v.data(e); return [e.name, { ...e, chain: v.chain(e.cluster), data, sha: createHash('sha256').update(data).digest('hex') }]; }));
+  return { v, dcim, dir, files, deleted: dir && v.type === 'FAT32' ? v.deleted(dir) : [], free: v.freeClusters(), fsinfo: v.fsInfo() };
+}
+
 export async function eraseSession() {
   const bad = [];
   let checks = 0;
@@ -70,7 +83,7 @@ export async function eraseSession() {
   const { openVolume } = await import('../refs/volume.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000,
     deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)) };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft' }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '1' }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab, cam = s.camapp, st = s.storage;
   const press = (k) => { s.key(k, 'down'); cam.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); cam.pump(); s.idle_slice(lab.lab_time() + 1200e6); };
@@ -79,13 +92,7 @@ export async function eraseSession() {
   const native = ERASE_NATIVE.has(MODEL), dialog = ERASE_DIALOG.has(MODEL);
   ok(cam.erase_native() === native, `${MODEL}: eraseCurrent ${cam.erase_native() ? 'runs natively' : 'is refused'}, ${native ? 'native' : 'refused'} expected (ERASE_NATIVE)`);
   if (!st) return { checks, bad: [...bad, `${MODEL}: no file system in the session`] };
-  // the card as the independent reader sees it: the pictures' folder (or null), its entries by name with each one's
-  // chain and bytes' digest, its deleted entries, the FAT's free count and FSInfo's
-  const card = () => {
-    const v = openVolume((lba, n) => st.card.read(lba, n)), dcim = v.find('DCIM'), dir = dcim && v.list(dcim).find((e) => e.dir && /^1\d\d/.test(e.name)) || null;
-    const files = new Map((dir ? v.list(dir) : []).filter((e) => !e.dir).map((e) => [e.name, { ...e, chain: v.chain(e.cluster), sha: sha(v.data(e)) }]));
-    return { v, dcim, dir, files, deleted: dir && v.type === 'FAT32' ? v.deleted(dir) : [], free: v.freeClusters(), fsinfo: v.fsInfo() };
-  };
+  const card = () => readCard(openVolume, st);
   const fileName = (pic) => [...card().files.keys()].find((n) => new RegExp(`${String(pic.number).padStart(4, '0')}\\.JPG$`).test(n));
   // ERASE_DIALOG held the other way: Delete on a body outside it opens nothing, or is refused where it has no key
   const noDialog = () => {
@@ -213,6 +220,110 @@ export async function eraseSession() {
     try { cam.play_sync(SYNC_ERASE, 0); } catch (e) { sync = e.message; }
     ok(sync !== null && /synchronous play request 265 \(PlayRecord::erase\)/.test(sync) && cam.play_pending.length === n0, `${MODEL}: the synchronous erase 265: ${sync ? 'refused' : 'TAKEN'}, ${cam.play_pending.length - n0} request(s) taken by the refusals`);
   }
+  if (MODEL === 'E143') {
+    const c3 = await nativeEraseSession(Player, PLAYER_PARSER, env);
+    checks += c3.checks; bad.push(...c3.bad);
+  }
+  return { checks, bad };
+}
+
+// The erase under control camapp 3 (E143's default; docs/hle-gaps/4.3.md 4.3.39): the native play module erases with
+// no stand-in (no S-PLAYSEQ, so cam.erased, play_list and play_cur stay the lab's untouched). Three pictures, the
+// first locked by the DCF edit, PLAY; the erase dialog (Delete opens the wizard, UP, OK) twice: after each, settled
+// (X: still ID_ST_DRAWING 1.2 s after OK's release), the single frame with one more view decode on S-IMGPIPE, the
+// picture before the erased one the only file whose sectors the firmware read after OK (the pictures are
+// byte-identical here, so the decode's stream cannot tell them), the DCF database's count and list one fewer, and the
+// card read back by the independent reader as eraseSession reads it. Delete on the protected picture opens no dialog
+// and keeps it; unlocked, PLAY out and in, the last erased: No Picture and the emptied folder removed. PLAY back to
+// the shooting screen, S1 and S2: 100-0001 again
+const SETTLE_NS = 1500e6;
+async function nativeEraseSession(Player, PLAYER_PARSER, env) {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { pack } = await import('../src/util/bytes.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '3' }, env);
+  pl.open_session();
+  const s = pl.session, lab = s.lab, cam = s.camapp, st = s.storage, pipe = lab.sim.m.devices.imgpipe;
+  const press = (k) => { s.key(k, 'down'); cam.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); cam.pump(); s.idle_slice(lab.lab_time() + 1200e6); };
+  const name = () => lab.state_names.get(lab.state()), digest = () => createHash('sha256').update(s.frame('boundary', true)[2]).digest('hex');
+  const card = () => readCard(openVolume, st);
+  const numbers = () => cam.card_list().map((p) => `${p.folder}-${String(p.number).padStart(4, '0')}`).join(' ');
+  // the files whose data the firmware read from the card since the last call (the card's sectors read, by each file's
+  // cluster chain on the card c)
+  const reads = new Set(), sd = st.card, readSector = sd.readSector.bind(sd);
+  sd.readSector = (lba) => { reads.add(lba); return readSector(lba); };
+  const readFiles = (c) => {
+    const got = [...c.files.values()].filter((f) => f.chain.some((k) => { const at = c.v.sectorOf(k); for (let i = 0; i < c.v.spc; i++) if (reads.has(at + i)) return true; return false; }));
+    reads.clear();
+    return got.map((f) => f.name).join(' ') || '-';
+  };
+  const edit = (code, index, label) => {
+    const pic = st.fnode(index, 'test'), blk = lab.alloc(new Uint8Array(128), 4);
+    lab.sim.write(blk + 2, pack('<H', 0));
+    lab.sim.write(blk + 4, pack('<I', pic.fnode));
+    return st.ask(code, blk, 128, label, 'test').status;
+  };
+  const fileOf = (c, n) => [...c.files.keys()].find((x) => x.endsWith(`${String(n).padStart(4, '0')}.JPG`));
+  const erase = () => {
+    press('delete');
+    ok(name() === WIZARD, `E143 camapp 3: Delete ${name()} (the erase dialog)`);
+    press('up');
+    reads.clear();
+    press('ok');
+    s.idle_slice(lab.lab_time() + SETTLE_NS);
+  };
+  try {
+    s.idle_slice(lab.lab_time() + 1500e6);
+    for (const k of ['s1', 's2', 's1', 's2', 's1', 's2']) press(k);
+    const shooting = lab.state();
+    ok(cam.card_images() === 3 && numbers() === '100-0001 100-0002 100-0003', `E143 camapp 3: three pictures counted (${cam.card_images()}: ${numbers()})`);
+    const lock = edit(DCFED_OBJ_LOCK, 1, 'dcf lock'), c0 = card();
+    ok(lock === 0 && (c0.files.get(fileOf(c0, 1)).attr & READ_ONLY) !== 0, `E143 camapp 3: the DCF edit's lock of picture 1: status ${lock}`);
+    readFiles(c0);
+    press('play');
+    const r0 = readFiles(c0);
+    ok(name() === SINGLE && r0 === fileOf(c0, 3), `E143 camapp 3: PLAY ${name()}, ${r0} read (${fileOf(c0, 3)} expected)`);
+    for (const [number, left] of [[3, 2], [2, 1]]) {
+      const before = card(), file = fileOf(before, number), e = before.files.get(file), runs = pipe.runs, frame = digest();
+      erase();
+      const after = card(), gone = after.deleted.find((d) => d.cluster === e.cluster), shown = fileOf(before, number - 1), read = readFiles(before);
+      ok(name() === SINGLE && cam.card_images() === left && cam.card_list().length === left && pipe.runs > runs && read === shown && digest() !== frame,
+        `E143 camapp 3: erase of ${file}: ${name()}, ${cam.card_images()} counted (${left} expected) [${numbers()}], ${pipe.runs - runs} runs, ${read} read (${shown} expected), the frame ${digest() === frame ? 'unchanged' : 'changed'}`);
+      ok(!after.files.has(file) && after.files.size === left && gone && gone.tail === file.slice(1) && gone.size === e.size,
+        `E143 camapp 3: ${file} on the card: ${after.files.has(file) ? 'still listed' : 'gone'}, deleted entry ${gone ? `'${gone.tail}' cluster ${gone.cluster} size ${gone.size}` : 'none'}`);
+      const kept = [...after.files.values()].filter((x) => before.files.get(x.name)?.sha === x.sha).length;
+      ok(e.chain.every((c) => after.v.next(c) === 0) && after.free === before.free + e.chain.length && after.fsinfo?.free === after.free && kept === left,
+        `E143 camapp 3: its ${e.chain.length} clusters free, the free count ${before.free} -> ${after.free}, FSInfo's ${after.fsinfo?.free}, ${kept} of ${left} other files untouched`);
+    }
+    {
+      const before = card(), file = fileOf(before, 1);
+      press('delete');
+      const at = name();
+      s.idle_slice(lab.lab_time() + SETTLE_NS);
+      const after = card();
+      ok(at !== WIZARD && name() === SINGLE && cam.card_images() === 1 && after.files.get(file)?.sha === before.files.get(file)?.sha,
+        `E143 camapp 3: Delete on the protected picture: ${at} (no erase dialog), then ${name()}, ${cam.card_images()} counted, ${file} ${after.files.has(file) ? 'kept' : 'gone'}`);
+      const unlock = edit(DCFED_OBJ_UNLOCK, 1, 'dcf unlock');
+      ok(unlock === 0 && (card().files.get(file).attr & READ_ONLY) === 0, `E143 camapp 3: the DCF edit's unlock: status ${unlock}`);
+      press('play'); press('play');
+      ok(name() === SINGLE, `E143 camapp 3: PLAY again ${name()}`);
+    }
+    {
+      const before = card(), file = fileOf(before, 1), e = before.files.get(file), folder = before.dir;
+      erase();
+      const after = card(), dcim = after.v.deleted(after.dcim);
+      ok(name() === NONE && cam.card_images() === 0 && after.files.size === 0 && after.dir === null && dcim.some((d) => d.cluster === folder.cluster)
+        && after.free === before.free + e.chain.length + 1,
+        `E143 camapp 3: erase of the last picture: ${name()}, ${cam.card_images()} counted, ${folder.name} ${after.dir ? 'still in DCIM' : 'gone'}, the free count ${before.free} -> ${after.free}`);
+    }
+    press('play');
+    ok(lab.state() === shooting, `E143 camapp 3: PLAY back to 0x${lab.state().toString(16)} ${name()}, the shooting screen's 0x${shooting.toString(16)}`);
+    press('s1'); press('s2');
+    const c = card();
+    ok(cam.card_images() === 1 && numbers() === '100-0001' && c.files.size === 1, `E143 camapp 3: the next picture: ${cam.card_images()} counted [${numbers()}], ${[...c.files.keys()].join(' ')} on the card`);
+  } catch (e) { bad.push(`E143 camapp 3: ${e.message.slice(0, 300)} (${name()})`); }
   return { checks, bad };
 }
 

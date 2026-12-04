@@ -957,8 +957,9 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 // The erase in playback (S-PLAYSEQ's eraseCurrent with the firmware's own calls, H-OBJDEL): three pictures, one
 // locked by the DCF edit, each erased through the erase dialog where the body's Delete opens it, the card read back by
 // the independent FAT reader, the protected one refused, No Picture after the last, and the refused erases and edit
-// saves; on a body without the native erase its refusal with the files kept: E143 here, the others each in a
-// process of its own, ERASE_JOBS at once
+// saves; on a body without the native erase its refusal with the files kept (the session camapp 1's, its stand-ins';
+// on E143 a camapp 3 session follows, the native play module's erase, docs/hle-gaps/4.3.md 4.3.39): E143 here, the
+// others each in a process of its own, ERASE_JOBS at once
 {
   const { eraseSession } = await import('../test/test_erase.mjs');
   const { spawn } = await import('node:child_process');

@@ -493,6 +493,11 @@ node emu/bin/play.mjs --take probe               # TAKE_FUNC and TAKE_FUNC_CP na
                                                  # (H-EXPINIT): EXP_MOVIE waits for the frame events (4.2.3);
                                                  # with the Player's cam_fe (no option) cam.c's second init
                                                  # against S-CAMFE (H-CAMINIT2, A-CAMFE-1, A-CAMFE-2; 4.2.5, 4.2.6)
+node emu/bin/play.mjs --take native              # the probe's tasks with S-TAKEAE (TAKE_EXPOSE's frame-bound
+                                                 # commands) and S-TAKEPIC's capture before TAKE_MAIN (E143,
+                                                 # off by default; docs/hle-gaps/4.1.md 4.1.28): full shots with
+                                                 # TAKE_MAIN's own take-ready and stop, the lever at SW_2 (MF);
+                                                 # REC's stop and the return from playback stop (4.1.28)
 node emu/bin/play.mjs --cpu2 native              # CPU 2 on the machine's second core from its entry (default on
                                                  # E143 via --cpu2 auto; --cpu2 stand-in restores S-CPU2;
                                                  # docs/hle-gaps/4.6.md 4.6.1)

@@ -101,7 +101,7 @@ export async function takePicUnits() {
       s: { lab: { lab_time: () => 0, sim: { u32: (a) => (a === packet ? 0x00010001 : a === packet + 4 ? 6 : 0) } } },
       queue_name: (x) => `queue ${x}`, pump() { this.pumped += 1; },
     };
-    for (const m of ['take_ready', 'takepic_shot', 'takepic_reply']) st[m] = CamApp.prototype[m];
+    for (const m of ['take_ready', 'takepic_hold', 'takepic_shot', 'takepic_reply']) st[m] = CamApp.prototype[m];
     return st;
   };
   const off = stub(false);

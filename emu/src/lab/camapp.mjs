@@ -965,6 +965,7 @@ export const CAMAPP_STAND_INS = {
   "H-TAKEINIT": "(--take probe, E143) TAKE_FUNC's module init (0x502ccff8, USTART's call at 0x50024c2d) natively before the application starts, after USTART2's stage word 0xa32d6d58 is set to 1 as USTART2 sets it (0x5012abef; TAKE_FUNC_CP's start polls it), then TAKE_FUNC (task 105) and TAKE_FUNC_CP (task 106) started with act_tsk as USTART starts them after the init; the application's requests to TAKE_FUNC's queue (0x5e) then go to it natively, the synchronous ones included, and leave S-MODACK (src/lab/take.mjs; docs/hle-gaps/4.1.md 4.1.4)",
   "S-TAKEREQ": "(--take probe, E143) the recording stand-in for every queue TAKE_FUNC and TAKE_FUNC_CP post to whose reader the lab does not run (BC_EXEC and CPU 2's MOV_COMMAND, SDET_EXEC, WB_MOV; TAKE_EXPOSE's and TAKE_POWER_MANAGER's queues go natively, H-TAKENBINIT, STB_EXTERNAL's, H-STBINIT, and TAKE_FOCUS's, H-TAKEFOCUS): each request is recorded (queue, command, parameter, token, synchronous or not, the sender) and dropped, and answered only where TAKE waits: a synchronous request returns the status 0 (TAKE_FUNC's own 0x502ce86d returns the reply's u16 status, 0x502ce8ba); a request whose reply queue is TAKE_FUNC_CP_POST (0x61) gets {status 0, its token, 0} there after the step, which TAKE_FUNC_CP's start sequence clears from its pending bits (0x502cdad7..0x502cdae3); BC_EXEC's request is followed by TAKE's own completion callback in its parameter (0x502cdc0b, which posts token 0x80 to 0x61; that BC calls it is I); a request with no reply queue is not answered. Posts to TAKE's own queues, to LENS_EXEC (the native lens) and TAKE's replies to its requesters go natively and are recorded. Any other queue throws (src/lab/take.mjs; docs/hle-gaps/4.1.md 4.1.4)",
   "S-TAKECAM": "(--take probe, E143) the camera driver's request switch (cam.c, 0x502a4a46) from TAKE's tasks. Without its init the request pool 0x6299726c was not built (the allocator handed request 148's handler address 0, which it takes as a failed allocation, logging 0x0a103000, X); with the first init natively (H-CAMINIT) requests 148 and 144 are accepted and queued as items of the driver's sequence engine, which nothing completes in the lab, and request 6 logs 0x0a273000 (X; I: the driver's front end would complete them after its second init, which touches devices the lab does not model). TAKE_FUNC_CP's start makes requests 148 and 6 and waits on flag TAKE_CAM_EVENT bit 1 for each (and, under camapp 3 with H-TAKEFOCUS, TAKE_MAIN's RdyFcsRdy1 request 144, 0x503c2e21, docs/hle-gaps/4.1.md 4.1.8); the stand-in records each, returns 0 and after the step calls the request's completion callback (+72, TAKE's 0x502cd4d0) natively with the status 0 and the request, as the driver calls it (0x502a4b92..0x502a4b96). Nothing the driver would do to the sensor is done (src/lab/take.mjs; docs/hle-gaps/4.1.md 4.1.4)",
+  "S-TAKEAE": "(--take native, E143; docs/hle-gaps/4.1.md 4.1.28) TAKE_EXPOSE's commands that wait on EXP's per-frame AE, which the lab does not run (the camera front end's frame events, docs/hle-gaps/4.2.md 4.2.3): 0x500 (RdyFcsRdy2's: it posts EXP_MOVIE 0x509 and waits on EXP_MOVIE_POST while EXP_MOVIE waits on its flag 21 for the frame event 0x300), 0x600 (RdyFcsTake's, synchronous: its EXP call waits on EXP's semaphore, the id at 0x60042e92, which EXP_MOVIE's frame loop releases, then reads EXP's frame record) and 0x501 (RdyAbort's). From TAKE's tasks they are not posted; after the step the reply TAKE_EXPOSE sends after every command, {u16 status 0, token, parameter} to the request's word 0 (0x505916fd..0x50591717, D), goes there; a synchronous one's reply queue is TAKE_IMDFUNC, where TAKE's imd waits. TAKE_EXPOSE's other commands run natively. The status 0 and the AE it stands for are I (S-EXPOSE stands in for the AE result); the properties 40979 and 40980 TAKE_EXPOSE writes around its reply are not written (I)",
   "H-TAKENBINIT": "(--take probe, E143) TAKE's neighbour tasks TAKE_EXPOSE (task 103) and TAKE_POWER_MANAGER (task 131) natively, started after H-TAKEINIT as USTART2's stage 0x501e8e84 starts them: TAKE_EXPOSE's module init 0x50591220 (its call at 0x501e90bd) natively, then act_tsk of both (0x501e90d8, 0x501e936b); TAKE_POWER_MANAGER's init (0x502ce4d4) is TAKE_FUNC's init's second call, which H-TAKEINIT runs. Their queues (TAKE_EXPOSE 0x5b, TAKE_POWER_MANAGER_EXEC 0xd7, TAKE_POWER_MANAGER_POST 0xd8) leave S-TAKEREQ: TAKE_FUNC's synchronous request to TAKE_EXPOSE (0x502ce86d) runs natively and TAKE_EXPOSE replies on TAKE_FUNC_IMDFUNC itself; what they post to a queue the probe does not know throws. TAKE_EXPOSE's AE result writer 0x50596187 is observed: it does not run in the lab's scenarios, so S-EXPOSE is unchanged (src/lab/take.mjs; docs/hle-gaps/4.1.md 4.1.6)",
   "S-TAKEUSF": "(--take probe, E143) the dust filter's gate-on API (0x50064a69, 'USF GATE CONTROL') from TAKE's tasks: TAKE_FUNC_CP's start asks it with its record {callback 0x502cdc97, 0} and waits on flag TAKE_FUNC_CP bit 1, which that callback's deferred count sets; the API drives the filter through the timer block at 0x9b880000, which the lab does not model. The stand-in records the call and after the step calls the record's callback natively with the status 0 and the record, as the filter's completion does (0x50064d40..0x50064d5b). The filter does not run (src/lab/take.mjs; docs/hle-gaps/4.1.md 4.1.4)",
   "H-STBINIT": "(--take probe, E143) the strobe's tasks natively, after H-TAKEMAIN: STB_HANDLER_PROC (task 139, entry 0x501bb24a) and STB_EXTERNAL (task 101, 0x501b7465) started with act_tsk as USTART2's stage 0x501e8e84 starts them (0x501e8fbd, 0x501e8ff3; STB_CHARGE, which it starts between them, stays dormant: nothing on TAKE's requests asks it, X). STB_EXTERNAL's queue 0x57 leaves S-TAKEREQ: it answers TAKE_FUNC_CP's start's commands 1 and 4 (tokens 4 and 8) itself, over the hot shoe's channel (S-HOTSHOE), and its replies are recorded. A request it takes with a reply queue makes the step run lab time in 10 ms slices until it has replied, at most 1 s (more stops the session), as its requester's wait lets the camera's time run: with nothing on the shoe its own timers make the reply 1 + 64 + 20 ms after command 1 (D; X: 85.4 ms). STB_HANDLER_PROC runs the functions the strobe's timer handlers queue, among them the end of a channel-11 transfer (src/lab/take.mjs; docs/hle-gaps/4.12.md 4.12.1)",
@@ -1031,12 +1032,16 @@ export class CamApp {
     // and not answered [lab ns, token]
     this.take_requests = takeRequests();
     this.takerdy_on = !!this.take_requests && !!session.opts.camapp_components && !!session.opts.camapp_native_tra
-      && (session.opts.take ?? 'stand-in') !== 'probe';
+      && (session.opts.take ?? 'stand-in') === 'stand-in';
+    // the TAKE probe's native route (--take native, E143; take.mjs, docs/hle-gaps/4.1.md 4.1.28): TAKE_MAIN answers the
+    // take-ready and its stop itself, S-TAKEPIC holds the take-picture request before TAKE_MAIN (take_native_post)
+    this.take_native = (session.opts.take ?? 'stand-in') === 'native' && !!this.take_requests
+      && !!session.opts.camapp_components && !!session.opts.camapp_native_tra;
     this.takerdy_events = 0;
     this.takerdy_takes = [];
     // S-TAKEPIC (opt-in, with S-TAKERDY): the take-picture request held for its reply {q, w, id, used} (id the shot the
     // packet names; used once H-SHOTALLOC took it for the lab's picture), and the replies sent so far
-    this.takepic_on = this.takerdy_on && !!session.opts.camapp_take_reply;
+    this.takepic_on = (this.takerdy_on || this.take_native) && !!session.opts.camapp_take_reply;
     this.thr_takeover_set = false;   // S-THRTAKEOVER on S-TAKEPIC's route (install)
     this.takepic_held = null;
     this.takepic_replies = 0;
@@ -1436,14 +1441,7 @@ export class CamApp {
     if (rule === 'ready') return { to: lab.sim.u32((w[3] >>> 0) + tr.queue_at) >>> 0, msg: [0, tr.event, 0], ...(this.takepic_on && afResult() ? { af: true } : {}) };
     if (rule === 'take') {
       this.takerdy_takes.push([lab.lab_time(), w[1] >>> 0]);
-      if (this.takepic_on) {                                                       // S-TAKEPIC: held for the picture
-        if (this.takepic_held) throw new FirmwareError(`S-TAKEPIC: ${what} while the take-picture request of token ${h8(this.takepic_held.w[1])} is still held`);
-        const id = lab.sim.u32(w[3] >>> 0) & 0xFFFF, tc = takeComplete();
-        this.takepic_held = { q, w: [...w], id, used: false };
-        if (tc) this.takepic_held.to = lab.sim.u32((w[3] >>> 0) + tc.queue_at) >>> 0;   // S-TAKECMPL's queue
-        this.log.push(['takerdy', `${what} (take picture): held for the lab's picture of the application's shot ${id} (S-TAKEPIC)`]);
-        return rule;
-      }
+      if (this.takepic_on) { this.takepic_hold(q, w, what); return rule; }       // S-TAKEPIC: held for the picture
       this.log.push(['takerdy', `${what} (take picture): taken, not answered: TAKE's capture is not modelled`]);
       return rule;
     }
@@ -1451,6 +1449,32 @@ export class CamApp {
       this.log.push(['takerdy', `${what} of kind ${h8(kind)}: not the take-ready S-TAKERDY knows, S-MODACK's status alone`]);
     }
     return null;
+  }
+  // S-TAKEPIC: the take-picture request (q its queue, w its four words) held for the lab's picture of the shot its
+  // packet names
+  takepic_hold(q, w, what) {
+    const lab = this.s.lab;
+    if (this.takepic_held) throw new FirmwareError(`S-TAKEPIC: ${what} while the take-picture request of token ${h8(this.takepic_held.w[1])} is still held`);
+    const id = lab.sim.u32(w[3] >>> 0) & 0xFFFF, tc = takeComplete();
+    this.takepic_held = { q, w: [...w], id, used: false };
+    if (tc) this.takepic_held.to = lab.sim.u32((w[3] >>> 0) + tc.queue_at) >>> 0;   // S-TAKECMPL's queue
+    this.log.push(['takerdy', `${what} (take picture): held for the lab's picture of the application's shot ${id} (S-TAKEPIC)`]);
+  }
+  // S-TAKEPIC on the native route (--take native; docs/hle-gaps/4.1.md 4.1.28): the API sender's post (OlyQeWr's r) to
+  // TAKE_EXEC, whose reader TAKE_MAIN runs natively; the take-picture request (take_ready_rule's 'take', command 11) is
+  // taken off before TAKE_MAIN and held as on S-TAKERDY's route: TAKE_MAIN stays in RdyTrig2Wait, the state its still
+  // states' StlEnd2 leaves to where no request is queued (0x503b41fd..0x503b420e), and takes the stop (command 7) there
+  // natively. True when taken. TAKE_MAIN's still states (RdyFcsTake to StlEnd2) wait on what the lab does not run:
+  // TAKE_EXPOSE 0x600's EXP frame state, cam.c's capture request 7 and its events, STB_SEQ, whose init writes the
+  // mechanism unit 0x9b900000 (4.1.28)
+  take_native_post(r, q) {
+    const lab = this.s.lab, T = TAKERDY_E143, tr = this.take_requests, queues = apiQueues();
+    if (!this.take_native || !this.takepic_on || queues[T.queue] !== q) return false;
+    const p = lab.sim.u32(r.a0 >>> 0) >>> 0, w = [0, 1, 2, 3].map((k) => lab.sim.u32(p + 4 * k) >>> 0);
+    if (take_ready_rule(q, w[2], 0, queues, tr) !== 'take') return false;
+    this.takerdy_takes.push([lab.lab_time(), w[1]]);
+    this.takepic_hold(q, w, `${this.queue_name(q)} cmd ${w[2]} [${w.map(h8).join(' ')}]`);
+    return true;
   }
   // S-TAKERDY's synchronous take-ready (TAKERDY_E143's command 2, E143): a synchronous send to S-MODACK's queue q of
   // command d1 with the packet a0; returns the event that follows S-MODACK's E_OK in pump ({to, msg}) or null
@@ -1709,6 +1733,7 @@ export class CamApp {
         h.finish(r, { d0: 0 });                                                    // taken: not left in the queue
         return;
       }
+      if (disasm(r.mdr) === API_SEND_RETURN && this.take_native_post(r, q)) { h.finish(r, { d0: 0 }); return; }   // S-TAKEPIC, native route
       if (this.hdmi_aud && HDMI_AUD_POSTS.has(disasm(r.mdr))) { this.hdmi_aud_post(r, q); h.finish(r, { d0: 0 }); return; }   // S-HDMIAUD
       if (this.module_queues.has(q) && this.modpost(r, q)) { h.finish(r, { d0: 0 }); return; }   // S-MODPOST
       return prev(h, r);
@@ -1877,7 +1902,7 @@ export class CamApp {
     // first S1 before a menu or playback took no picture on the route (X)
     if (this.takepic_on) this.thr_takeover();
     // the TAKE probe (take.mjs, --take probe): TAKE_FUNC's queue leaves S-MODACK, S-TAKEREQ on top of its hooks
-    if ((this.s.opts.take ?? 'stand-in') === 'probe') { this.take = new TakeProbe(this.s, this); this.take.install(); }
+    if ((this.s.opts.take ?? 'stand-in') !== 'stand-in') { this.take = new TakeProbe(this.s, this); this.take.install(); }
   }
   // S-THRTAKEOVER (above; take.mjs for the probe's): CapThr's state word set through its own setter before the
   // application starts

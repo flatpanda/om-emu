@@ -617,7 +617,8 @@ export function mode_start() {
 // decision about the lever: SW_2, where a camera with that store starts in MF (X: control camapp 3 did) while the
 // default session showed S-AF (the gate's refusal, not the lever) and ran an AF at S1. A ported model's lever keeps
 // bit 0: what its start makes of the lever is not read.
-// The TAKE probe's sessions (--take probe) start at API_LEVER_SW_2 instead, the lever every result of the probe was
+// The TAKE probe's sessions (--take probe, and --take native's, docs/hle-gaps/4.1.md 4.1.28: its RdyFcsRdy1 at SW_1 waits
+// for the AF library's result and end, pending bits 0x42) start at API_LEVER_SW_2 instead, the lever every result of the probe was
 // measured at before its position was known to matter (docs/hle-gaps/4.1.md 4.1.10, docs/hle-gaps/4.2.md 4.2.3, docs/hle-gaps/4.2.md 4.2.5): MF under control
 // camapp 3, where TAKE_MAIN's take-ready runs with no request to TAKE_FOCUS and ends (RdyFcsRdy3, event 794), while
 // at API_LEVER_SW_1 it waits for an AF the lab's TAKE_FOCUS does not finish (RdyFcsRdy1, pending 0x5b, X: 4.3.8)
@@ -1315,10 +1316,11 @@ export class PlaySession extends N.NavSession {
     if (!['off', 'on', 'auto'].includes(rotate)) throw new ValueError(`rotate ${show(rotate)}: off, on or auto`);
     if (rotate === 'on' && !MODEL_INFO.acc?.rotate) throw new ValueError(`--rotate on: ${MODEL} has no PER_ROTATE in the lab (src/fw/models.mjs acc.rotate)`);
     // the TAKE probe (--take probe, E143 only; src/lab/take.mjs): TAKE_FUNC and TAKE_FUNC_CP natively with S-TAKEREQ;
-    // off by default
+    // --take native (E143 only; take.mjs's native route, docs/hle-gaps/4.1.md 4.1.28): the probe's tasks with S-TAKEAE
+    // and S-TAKEPIC's capture before TAKE_MAIN; both off by default
     const take = opts.take ?? 'stand-in';
-    if (!['stand-in', 'probe'].includes(take)) throw new ValueError(`take ${show(take)}: stand-in or probe`);
-    if (take === 'probe' && !ON_LAB_MODEL) throw new ValueError(`--take probe: ${MODEL}'s TAKE addresses are not read (E143 only, src/lab/take.mjs)`);
+    if (!['stand-in', 'probe', 'native'].includes(take)) throw new ValueError(`take ${show(take)}: stand-in, probe or native`);
+    if (take !== 'stand-in' && !ON_LAB_MODEL) throw new ValueError(`--take ${take}: ${MODEL}'s TAKE addresses are not read (E143 only, src/lab/take.mjs)`);
     // CPU 2 natively (--cpu2 auto|stand-in|native, E143 only; src/lab/cpu2.mjs, src/core/cores.mjs): the machine gets
     // a second core; auto (the default) is native on E143 and stand-in elsewhere. The data-cache model (--strict cache,
     // src/lab/strict.mjs) is CPU 0's alone, so under it auto is stand-in on E143 as well (cpu2_note says so); native
@@ -1380,7 +1382,7 @@ export class PlaySession extends N.NavSession {
     this.tables = Tables.of(env.rom);
     apply_uiin_layout(env.rom);                    // the model's key matrix (E143: checked against CONTROLS)
     this.images = idle_images();
-    if (take === 'probe') set_lever(this.images, LEVER_PROBE_STATE);   // (E143 only, checked above)
+    if (take !== 'stand-in') set_lever(this.images, LEVER_PROBE_STATE);   // (E143 only, checked above; the native route's too)
     // keys held down at power-on (opts.held: control ids of kind 'key'), in the images before UI_IN starts, released
     // once the start is done (start_keys_release): the user's hold through the power-on, as MENU for the hidden menu
     this.held = [...new Set(opts.held ?? [])];

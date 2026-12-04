@@ -688,6 +688,7 @@ export class Player {
     if (this.session?.acc?.rotate_tid != null) used.push('H-ROTINIT');                       // --rotate on: PER_ROTATE natively (acc.mjs)
     if (this.session?.camapp?.take) used.push('H-TAKEINIT', 'S-TAKEREQ', 'S-TAKECAM', 'S-TAKEUSF');   // --take probe: TAKE_FUNC natively (take.mjs)
     if (this.session?.camapp?.take?.nb_tids) used.push('H-TAKENBINIT');   // --take probe, round 2 (take.mjs)
+    if (this.session?.camapp?.take?.ae_answers) used.push('S-TAKEAE');                      // --take native: TAKE_EXPOSE's frame-bound commands answered (take.mjs)
     if (this.session?.camapp?.take?.main_tids) used.push('H-TAKEMAIN');                      // --take probe: TAKE_MAIN natively (take.mjs)
     if (this.session?.camapp?.take?.focus_tid) used.push('H-TAKEFOCUS');                     // --take probe: TAKE_FOCUS natively (take.mjs)
     if (this.session?.camapp?.take?.thr_takeover_set || this.session?.camapp?.thr_takeover_set) used.push('S-THRTAKEOVER');   // --take probe under camapp 3 (take.mjs), S-TAKEPIC's route (camapp.mjs)

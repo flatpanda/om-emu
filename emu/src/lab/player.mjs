@@ -604,6 +604,8 @@ export class Player {
     if (pipe?.direct_runs) used.push('A-IMGPIPE-3');
     if (pipe?.memory_runs) used.push('A-IMGPIPE-4');
     if (pipe?.full_runs) used.push('A-IMGPIPE-6');                                          // the full-size decode (OK in playback)
+    if (pipe?.planar_runs) used.push('A-IMGPIPE-7');                                        // a run into the format 3079 (E146, E147)
+    if (this.session?.camapp?.play_faces) used.push('S-PLAYFACE', 'A-PLAYFACE-1');           // the play module's face detection answered (E146, E147)
     if (this.session?.camapp?.erased) used.push('H-OBJDEL');                                 // a picture erased in playback (camapp.mjs)
     if (this.session?.camapp?.aflock_fed) used.push('S-AFLOCK');                             // an AF lock fed (E143)
     if (this.session?.camapp?.standby_answers) used.push('S-SEQSTANDBY');                    // the standby gate answered (E143)

@@ -19,7 +19,10 @@
 //   buffer on the lab's DRAM, a stream that is not 4:2:2, a destination off the bus's memory, taps that do not make
 //   128, a pre-reduced source, a start while a run is in progress;
 //   the direct and the memory program (the menu's background), the full-size decode into MM's bank 0x22 (1:1, the
-//   work buffer in bank 0x5a left as it was) and the memory program with the prefilter (OK in playback, camapp 3).
+//   work buffer in bank 0x5a left as it was) and the memory program with the prefilter (OK in playback, camapp 3),
+//   also into the image format 3079's two planes (E146's and E147's face detection, docs/hle-gaps/4.3.md 4.3.42: the
+//   luma a byte a pixel, the chroma plane's rows the even rows' Cb Cr pairs, nothing beside either) and its refusals
+//   (the chroma plane's address not written, the planes overlapping).
 // The firmware's own driver on the model runs in test_camapp.mjs (playDecodeSession, control camapp 3).
 //   node emu/test/test_imgpipe.mjs
 import { createMachine } from '../src/machine.mjs';
@@ -259,7 +262,7 @@ export function imgpipeUnits() {
     ['the 4:2:0 mode', /only the 4:2:2 mode/, { [P.mode]: 0, [P.codec]: 0x30000 }],
     ['a crop', /a crop is not modelled/, { [P.src]: (WORK >>> 4) + 8 }],
     ['a rotation', /cross terms/, { [P.axy]: 0x100 }],
-    ['the image format 3330', /only the image format 3074/, { [P.format]: 0x1000102 }],
+    ['the image format 3330', /only the image formats 3074 and 3079/, { [P.format]: 0x1000102 }],
     ['a work buffer on the lab\'s DRAM', /work buffer .* on the lab's DRAM/, { [P.work]: 0xA0200000 >>> 4, [P.src]: 0xA0200000 >>> 4 }],
     ['a destination off the bus\'s memory', /not on the bus's memory/, { [P.dst]: 0x90000000 >>> 4 }],
     ['taps that do not make 128', /do not make 128/, { [P.pfx]: 0x220045, [P.pfx_b]: 0x220045 }],
@@ -474,6 +477,32 @@ export function imgpipeUnits() {
   ok(refused(/\+0x2e8c not written/, mgo), `the memory program with the prefilter: a prefilter word not written since the last run is refused: ${said.slice(said.indexOf('('))}`);
   pmem({ [P.pfx]: 0x220045, [P.pfx_b]: 0x220045 });
   ok(refused(/do not make 128/, mgo), `the memory program with the prefilter: taps that do not make 128 are refused: ${said.slice(said.indexOf('('))}`);
+  // the same program into the image format 3079 (+0x8b8 0x1000007): the luma plane at MDST, rows of 128 bytes (+0x8ac
+  // in units of 128 pixels), the chroma plane at +0xb574 << 4 with half the rows
+  const ypitch = 128, CDST = MDST + ypitch * pdh + 256, fsent2 = new Uint8Array(CDST + ypitch * (pdh >> 1) + 32 - (MDST - 32)).fill(0x5a);
+  bus.write(MDST - 32, fsent2);
+  t0 = clock.t;
+  pmem({ [P.format]: 0x1000007, [P.pitch]: (ypitch / 128) << 3, 0xb574: CDST >>> 4 }); mgo(); clock.advance(t0 + RUN_NS);
+  {
+    const got = mem(MDST - 32, fsent2.length), at = (a) => a - (MDST - 32);
+    let wy = 0, wc = 0, spilled = 0;
+    const inY = (i) => { const o = i - at(MDST); return o >= 0 && o % ypitch < pdw && Math.floor(o / ypitch) < pdh; };
+    const inC = (i) => { const o = i - at(CDST); return o >= 0 && o % ypitch < pdw && Math.floor(o / ypitch) < pdh >> 1; };
+    for (let y = 0; y < pdh; y++) for (let x = 0; x < pdw; x++) if (got[at(MDST) + y * ypitch + x] !== pe.out[2 * (y * pdw + x)]) wy++;
+    for (let y = 0; y < pdh >> 1; y++) for (let x = 0; x < pdw; x += 2) {
+      const o = 2 * (2 * y * pdw + x), c = at(CDST) + y * ypitch + x;
+      if (got[c] !== pe.out[o + 1] || got[c + 1] !== pe.out[o + 3]) wc++;
+    }
+    for (let i = 0; i < got.length; i++) if (!inY(i) && !inC(i) && got[i] !== 0x5a) spilled++;
+    const last = u.last();
+    ok(wy === 0 && wc === 0 && spilled === 0 && last.format === 3079 && last.dst === MDST && last.dst2 === CDST && last.pitch === ypitch && rd(0x120) === 0x100000,
+      `the memory program into the image format 3079: the luma and the even rows' chroma pairs, the test's own computation (${wy} luma bytes, ${wc} chroma pairs differ, ${spilled} bytes beside them)`);
+  }
+  ack(); end();
+  pmem({ [P.format]: 0x1000007, [P.pitch]: (ypitch / 128) << 3 });
+  ok(refused(/chroma plane \+0xb574 not written/, mgo), `the image format 3079: a go without its chroma plane's address is refused: ${said.slice(said.indexOf('('))}`);
+  pmem({ [P.format]: 0x1000007, [P.pitch]: (ypitch / 128) << 3, 0xb574: (MDST + ypitch * 8) >>> 4 });
+  ok(refused(/overlaps the luma plane/, mgo), `the image format 3079: a chroma plane inside the luma plane is refused: ${said.slice(said.indexOf('('))}`);
   return { checks: t.checks, bad: t.bad };
 }
 

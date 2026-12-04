@@ -69,7 +69,9 @@
 //   +0xb560 the destination's address >> 4 (0x5047ef36..3c, 0x5047f256); +0x8b8 its format: the low nibble 2 with
 //           bit 8 clear for the image format 3074 (0x5047ecbf..0x5047ed04; 3330 sets bit 8 and is refused), bytes Y Cb
 //           Y Cr a pixel pair (as the fill composes its word for 3074, 0x50490c89..a4); +0x8ac bits 16..3 the pitch
-//           in units of 64 pixels (0x5047ef83..b0)
+//           in units of 64 pixels (0x5047ef83..b0). The low nibble 7 for the image format 3079 (0x5047ed32..54;
+//           docs/hle-gaps/4.3.md 4.3.42): a luma plane of a byte a pixel at +0xb560 and a chroma plane at +0xb574 with
+//           half its rows at the same pitch, +0x8ac in units of 128 pixels (0x5047efb4..f7), A-IMGPIPE-7
 //   +0x2e60 the prefilter's mode, 0x500 with bit 0 for x and bit 1 for y, and its taps: +0x2e64 the x filter's centre
 //           tap | the next << 16, +0x2e68 its outer tap; +0x2e6c, +0x2e70 the y filter's; +0x2e7c..+0x2e8c the same
 //           again (0x504e2425: for each axis whose ratio is above 1024, the row 0x504e23a5 finds by the ratio, .10
@@ -233,6 +235,10 @@ const MEM_NEED = [P.src, P.src_size, P.cx, P.cy, P.ccx, P.ccy, P.ax, P.ay, P.axy
   P.dst_size, P.dst_last, P.dst, P.format, P.pitch, MEM_PITCH, MEM_HALF, ...MEM_INPUT.map(([o]) => o)];
 const J_DECODE = 0x8004, J_START = 1, J_MODE2 = 0x8002, J_LIMIT = 0xffff;
 const FORMAT_3074 = 2, PITCH_UNIT = 64, STREAM_ONE = 2, MODE_422 = 1;
+// the image format 3079 (docs/hle-gaps/4.3.md 4.3.42): +0x8b8's low nibble 7 (the set-up's class 3 subtype 7,
+// 0x5047ed32..0x5047ed54), a luma plane of a byte a pixel from +0xb560 << 4 and a chroma plane of half its rows from
+// +0xb574 << 4 at the same pitch, +0x8ac bits 16..3 in units of 128 pixels (0x5047efb4..0x5047eff7); A-IMGPIPE-7
+const FORMAT_3079 = 7, DST2 = 0xb574, PITCH_BYTES = 128;
 // the prefilter's mode: 0x500 with bit 0 (x) and bit 1 (y), or 0x100 with neither (0x504e23fd); its taps make 128
 const PF_ON = 0x500, PF_OFF = 0x100, PF_SUM = 128;
 // the stream is read from memory in pieces of this size until its EOI, up to the limit
@@ -294,6 +300,7 @@ export class ImgPipe {
     this.due = Infinity; this.pending = null;
     this.runs = 0; this.touched = false;
     this.direct_runs = 0; this.memory_runs = 0; this.full_runs = 0;   // the direct and the memory program's runs (A-IMGPIPE-3, A-IMGPIPE-4)
+    this.planar_runs = 0;              // the runs into the image format 3079's two planes (A-IMGPIPE-7)
     this.still = false;                // S-PIPESTILL: the still's program accepted as storage (src/lab/rec.mjs)
     this.still_gos = [];               // its newest goes: {n, t_ns, masks: [A, B, C], starts: {0x024, 0x0e8, 0x0f4}, words}
     this.still_n = 0;
@@ -449,8 +456,8 @@ export class ImgPipe {
       if (fy) c.samples = prefilter(c.samples, c.width, c.height, fy, false);
     }
     this.runs += 1;
-    this.pending = { rec: { n: this.runs, t_ns: this.clock.t, stream: r(P.stream) >>> 0, bytes: pic.bytes, width: w, height: h, work, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
-      step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [fx, fy] }, out: resample(cy.samples, cb.samples, cr.samples, w, cb.width, map), row: map.bytes };
+    this.pend({ n: this.runs, t_ns: this.clock.t, stream: r(P.stream) >>> 0, bytes: pic.bytes, width: w, height: h, work, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
+      step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [fx, fy] }, resample(cy.samples, cb.samples, cr.samples, w, cb.width, map), map);
     this.due = this.clock.t + RUN_NS;
     return null;
   }
@@ -483,14 +490,37 @@ export class ImgPipe {
     return typeof out === 'string' ? out : { ...out, ax, ay, x0, y0 };
   }
   // The output unit's words for a destination of dw x dh: its address, pitch and row bytes, or the reason they are refused
+  // (and for the image format 3079 its chroma plane: c {dst, rows}); `bytes` is a row of the resampled 3074 pairs
   output(dw, dh) {
-    const r = (o) => this.r(o);
-    if ((r(P.format) & 0x10f) !== FORMAT_3074) return `the output's format word ${hex8(r(P.format))}: only the image format 3074 is modelled`;
-    const dst = (r(P.dst) << 4) >>> 0, pitch = ((r(P.pitch) >>> 3) & 0x3fff) * PITCH_UNIT * 2, bytes = dw * 2;
-    if (pitch < bytes) return `rows of ${bytes} bytes at a pitch of ${pitch}`;
-    const last = dst + (dh - 1) * pitch;
-    if (!this.bus.span(dst, bytes) || !this.bus.span(last, bytes) || !this.bus.span(dst, last + bytes - dst)) return `the destination's ${dh} rows of ${bytes} bytes from ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
-    return { dw, dh, dst, pitch, bytes };
+    const r = (o) => this.r(o), fmt = r(P.format) & 0x10f;
+    if (fmt !== FORMAT_3074 && fmt !== FORMAT_3079) return `the output's format word ${hex8(r(P.format))}: only the image formats 3074 and 3079 are modelled`;
+    const dst = (r(P.dst) << 4) >>> 0, pitch = ((r(P.pitch) >>> 3) & 0x3fff) * PITCH_BYTES, bytes = dw * 2;
+    // the bytes a row of a plane takes: 3074's pairs, 3079's luma (and its chroma's Cb Cr pairs) a byte a pixel
+    const used = fmt === FORMAT_3079 ? dw : bytes;
+    const fits = (a, rows) => { const last = a + (rows - 1) * pitch; return this.bus.span(a, used) && this.bus.span(last, used) && this.bus.span(a, last + used - a); };
+    if (pitch < used) return `rows of ${used} bytes at a pitch of ${pitch}`;
+    if (!fits(dst, dh)) return `the destination's ${dh} rows of ${used} bytes from ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
+    if (fmt === FORMAT_3074) return { dw, dh, dst, pitch, bytes };
+    if (!this.written.has(DST2)) return 'the image format 3079\'s chroma plane +0xb574 not written since the last run';
+    const c = { dst: (r(DST2) << 4) >>> 0, rows: (dh + 1) >> 1 };
+    if (!fits(c.dst, c.rows)) return `the chroma plane's ${c.rows} rows of ${used} bytes from ${hex8(c.dst)} (pitch ${pitch}) are not on the bus's memory`;
+    if (c.dst < dst + dh * pitch && dst < c.dst + c.rows * pitch) return `the chroma plane ${hex8(c.dst)} overlaps the luma plane ${hex8(dst)}`;
+    return { dw, dh, dst, pitch, bytes, c };
+  }
+  // The run's writes for the resampled 3074 rows `out` (bytes a row): as they are for 3074; for 3079 the luma plane
+  // and the chroma plane, A-IMGPIPE-7 (I): each chroma row the Cb Cr pairs of the destination's even row (Cb first, as
+  // in 3074's pairs)
+  pend(rec, out, map) {
+    if (!map.c) { this.pending = { rec, out, row: map.bytes }; return; }
+    const { dw, dh, bytes, c } = map, y = new Uint8Array(dw * dh), uv = new Uint8Array(dw * c.rows);
+    for (let j = 0; j < dh; j++) for (let x = 0; x < dw; x++) y[j * dw + x] = out[j * bytes + 2 * x];
+    for (let j = 0; j < c.rows; j++) for (let x = 0; x < dw; x += 2) {
+      const o = 2 * j * bytes + 2 * x;
+      uv[j * dw + x] = out[o + 1]; uv[j * dw + x + 1] = out[o + 3];
+    }
+    Object.assign(rec, { format: 3079, dst2: c.dst });
+    this.planar_runs += 1;
+    this.pending = { rec, out: y, row: dw, c: { dst: c.dst, rows: c.rows, out: uv } };
   }
   // The full-size decode (docs/hle-gaps/4.3.md 4.3.38; the unit masks A 0x80001, B 0x100001, C 0x107: neither the
   // prefilter nor the map): the resizer's destination is the source's size and its centres the destination's, and the
@@ -507,8 +537,8 @@ export class ImgPipe {
     const map = { ...out, ax: 4096, ay: 4096, x0: 0, y0: 0 };
     this.runs += 1;
     this.full_runs += 1;
-    this.pending = { rec: { n: this.runs, t_ns: this.clock.t, full: true, stream: r(P.stream) >>> 0, bytes: pic.bytes, width: w, height: h, work, dst: map.dst, pitch: map.pitch, dst_width: w, dst_height: h,
-      step: [4096, 4096], from: [0, 0], taps: [null, null] }, out: resample(cy.samples, cb.samples, cr.samples, w, cb.width, map), row: map.bytes };
+    this.pend({ n: this.runs, t_ns: this.clock.t, full: true, stream: r(P.stream) >>> 0, bytes: pic.bytes, width: w, height: h, work, dst: map.dst, pitch: map.pitch, dst_width: w, dst_height: h,
+      step: [4096, 4096], from: [0, 0], taps: [null, null] }, resample(cy.samples, cb.samples, cr.samples, w, cb.width, map), map);
     this.due = this.clock.t + RUN_NS;
     return null;
   }
@@ -551,8 +581,8 @@ export class ImgPipe {
     if (fy) { sy = prefilter(sy, w, h, fy, false); sb = prefilter(sb, cw, h, fy, false); sr = prefilter(sr, cw, h, fy, false); }
     this.runs += 1;
     this.memory_runs += 1;
-    this.pending = { rec: { n: this.runs, t_ns: this.clock.t, memory: true, src, src_pitch: spitch, width: w, height: h, work: null, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
-      step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [fx, fy] }, out: resample(sy, sb, sr, w, cw, map), row: map.bytes };
+    this.pend({ n: this.runs, t_ns: this.clock.t, memory: true, src, src_pitch: spitch, width: w, height: h, work: null, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
+      step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [fx, fy] }, resample(sy, sb, sr, w, cw, map), map);
     this.due = this.clock.t + RUN_NS;
     return null;
   }
@@ -604,9 +634,10 @@ export class ImgPipe {
   // the lab clock: the destination's rows written, the resizer's end raised
   complete(at) {
     if (this.due > at) return;
-    const { rec, out, row } = this.pending;
+    const { rec, out, row, c } = this.pending;
     this.due = Infinity; this.pending = null;
     for (let y = 0; y < rec.dst_height; y++) this.bus.write(rec.dst + y * rec.pitch, out, y * row, row);
+    if (c) for (let y = 0; y < c.rows; y++) this.bus.write(c.dst + y * rec.pitch, c.out, y * row, row);
     this.log.push(rec);
     if (this.log.length > RUNS_KEPT) { this.log.shift(); this.dropped += 1; }
     if (rec.direct) this.regs[DIRECT_STATUS >> 2] = (this.regs[DIRECT_STATUS >> 2] | DIRECT_END) >>> 0;

@@ -183,10 +183,10 @@ async function e143({ ok }, { T, step }) {
     gb.length === 64 && gb.subarray(16).every((x) => x === POISON), `E143 a dump across a gap under --loaded on: rc ${gu.rc} ${JSON.stringify(gr).slice(0, 400)}`);
 
   // a breakpoint at a hooked pc: the stop before the hook answers, a dump there, the run after it unchanged
-  const hb = cli(['--model', 'E143', '--out', T('h'), `break:${MALLOC}`, 'wait:1500', 'dump:0x62453800:0x100:stk.bin', 'break:off', 'resume', ...FLOW.slice(1)]);
+  const hb = cli(['--model', 'E143', '--out', T('h'), `break:${MALLOC}`, 'wait:1500', 'dump:0x62458200:0x100:stk.bin', 'break:off', 'resume', ...FLOW.slice(1)]);
   const hs = step(hb, 'wait:1500'), hr = step(hb, 'resume'), b0 = step(base, 'wait:1500');
   ok(hb.rc === 0 && hs.stopped?.kind === 'break' && hs.stopped.pc === MALLOC && hs.stopped.hook === 'S-HEAP malloc' && JSON.stringify(step(hb, `break:${MALLOC}`).hooked_breaks) === `[{"pc":"${MALLOC}","hook":"S-HEAP malloc"}]` &&
-    hs.lab_ns < b0.lab_ns && step(hb, 'dump:0x62453800:0x100:stk.bin').ok, `E143 a break at the malloc hook: rc ${hb.rc} ${JSON.stringify(hs.stopped ?? hs).slice(0, 300)} | ${hb.last}`);
+    hs.lab_ns < b0.lab_ns && step(hb, 'dump:0x62458200:0x100:stk.bin').ok, `E143 a break at the malloc hook: rc ${hb.rc} ${JSON.stringify(hs.stopped ?? hs).slice(0, 300)} | ${hb.last}`);
   ok(hr.lab_ns === b0.lab_ns && hr.frame === b0.frame && JSON.stringify(shape(hb).slice(-(FLOW.length - 1))) === JSON.stringify(shape(base).slice(-(FLOW.length - 1))),
     `E143 the run after the hook's stop is the unstopped run's: ${JSON.stringify([hr.lab_ns, hr.frame])} ${JSON.stringify([b0.lab_ns, b0.frame])}`);
 
@@ -204,7 +204,7 @@ async function e143({ ok }, { T, step }) {
   // step of a pass-through observer (obs-vt4, whose movm pushes: the step leaves a debug stop pending, which the call's
   // own continue would take at once; control, by hand: without the drop the call ends at the trampoline, FirmwareError
   // 'stopped at 0xa2100000'); each answers as between ticks and the run after it is the run without it
-  const lw = cli(['--model', 'E143', 'trace:mem:0x62453800:64:w', 'wait:300']), first = step(lw, 'wait:300').hits?.find((x) => x.kind === 'mem');
+  const lw = cli(['--model', 'E143', 'trace:mem:0x62458200:64:w', 'wait:300']), first = step(lw, 'wait:300').hits?.find((x) => x.kind === 'mem');
   const CW = first ? [`break:mem:${first.addr}:${first.size}:w`, 'wait:300', 'break:off'] : [], CTAIL = ['resume', ...FLOW, RAM];
   const cwa = cli(['--model', 'E143', '--out', T('cwa'), ...CW, ...CTAIL]), cwb = cli(['--model', 'E143', '--out', T('cwb'), ...CW, `call:${GET}:d0=24`, ...CTAIL]);
   const cwc = step(cwb, `call:${GET}:d0=24`), cws = step(cwb, 'wait:300').stopped;

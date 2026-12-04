@@ -1656,10 +1656,11 @@ export async function storageSlots() {
   try { pl?.close_session(); } catch { /* closed */ }
 
   // ---- a new blank card put into the empty second slot while the camera runs; the Player keeps it for its next
-  // session
+  // session. Under camapp 1, as player() above: S-MEDIA takes the second slot's change there, where under control
+  // camapp 3 (E143's default since 2026-12-03) the firmware's media manager does (checked below)
   try {
     for (const c of [cardB]) { c.state = 'idle'; c.selected = false; c.bus4 = false; }
-    pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, { ...env(), card: holder(cardB) });
+    pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' }, { ...env(), card: holder(cardB) });
     pl.open_session();
     let s = pl.session;
     idle(s, 1500);

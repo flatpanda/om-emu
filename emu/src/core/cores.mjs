@@ -210,6 +210,16 @@ export class Cores {
     for (const n of this.others) this.turn(this.quantum, n);
     if (S.kick) { this.kick0 = true; S.kick = false; }
   }
+  // A turn of core n at core 0's idle point (the lab's idle steps, src/lab/cpu1.mjs, cpu2.mjs, cpu3.mjs): when core n
+  // is still awake after it, each other core takes a turn too, as at core 0's quantum (_turn0). Run alone, a core that
+  // spins on a lock another core holds (the kernel's ISC lock 0x97000000, which a core keeps across its turn's end)
+  // would never see it released (X, 2026-12-05: core 2 at 0x50015e27 for 500 turns, core 3 in the lock's drain at
+  // 0x50010c00 with its holder byte set)
+  idleTurn(budget, n) {
+    const r = this.turn(budget, n);
+    if (r.kind === 'limit' || r.kind === 'halt') for (const o of this.others) if (o !== n) this.turn(budget, o);
+    return r;
+  }
   // One turn of the second core: up to budget instructions, ending at its stop, halt, fault or park. Returns
   // {kind: 'limit' | 'halt' | 'halted' (asleep, skipped) | 'parked' | 'idle' (not started), pc}.
   turn(budget, n = this.second) {

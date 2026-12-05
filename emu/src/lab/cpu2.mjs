@@ -30,8 +30,9 @@
 // Core 2's task starts are guarded (CPU2_TASKS; any other entry parks it), its cross-core calls recorded (the post
 // 0x50035afd, CREQ 0x50036120, the cpu_conn sender 0x5002d679) and run natively, its device accesses recorded (the
 // boot's first, then the first of each context). OSD_DRAW_CPU2's queue: osd_route.
-// Lab time does not move on core 2; at CPU 0's idle point core 2 runs until it sleeps (the idle step), and inside
-// CPU 0's runs it takes a turn after every CPU2_QUANTUM instructions of CPU 0 (A-INTERLEAVE, cores.mjs).
+// Lab time does not move on core 2; at CPU 0's idle point core 2 runs until it sleeps, the other cores a turn after
+// each of its (the idle step), and inside CPU 0's runs it takes a turn after every CPU2_QUANTUM instructions of CPU 0
+// (A-INTERLEAVE, cores.mjs).
 import { A } from '../fw/model.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
@@ -344,12 +345,13 @@ export class Cpu2 {
       return lab.passthrough(r);
     };
   }
-  // the idle step (LabTask.idle_steps): at CPU 0's idle point core 2 runs while it is awake; 'again' when it ran
+  // the idle step (LabTask.idle_steps): at CPU 0's idle point core 2 runs while it is awake, the other cores a turn
+  // after each of its turns that did not end in its sleep (cores.mjs idleTurn); 'again' when it ran
   idle_step() {
     const cores = this.cores;
     if (!cores.runnable()) return false;
     for (let k = 0; k < IDLE_TURNS; k++) {
-      const r = cores.turn(CPU2_QUANTUM);
+      const r = cores.idleTurn(CPU2_QUANTUM, cores.second);
       if (r.kind === 'parked') throw new FirmwareError(`--cpu2 native: ${cores.state().parked}`);
       if (r.kind === 'halted') return k ? 'again' : false;           // asleep with a request it does not admit
       if (!cores.runnable()) { this.idle_runs += 1; return 'again'; }

@@ -409,12 +409,13 @@ export class Cpu1 {
     this.note('start', `H-CPU1TASKS: ${name} 0x${id.toString(16)} through OlyTaSt from CPU 0`);
     return id;
   }
-  // the idle step: at CPU 0's idle point core 1 runs while it is awake; 'again' when it ran
+  // the idle step: at CPU 0's idle point core 1 runs while it is awake, the other cores a turn after each of its
+  // turns that did not end in its sleep (cores.mjs idleTurn); 'again' when it ran
   idle_step() {
     const cores = this.cores;
     if (!cores.runnable(CORE)) return false;
     for (let k = 0; k < IDLE_TURNS; k++) {
-      const r = cores.turn(CPU2_QUANTUM, CORE);
+      const r = cores.idleTurn(CPU2_QUANTUM, CORE);
       if (r.kind === 'parked') throw new FirmwareError(`--cpu1 native: ${cores.state(CORE).parked}`);
       if (r.kind === 'halted') return k ? 'again' : false;
       if (!cores.runnable(CORE)) { this.idle_runs += 1; return 'again'; }

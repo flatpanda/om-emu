@@ -109,8 +109,13 @@ async function session(mode) {
     const param = lab.alloc(new Uint8Array(52), 4);
     lab.sim.write(param, Uint8Array.of(mode));
     const msg = lab.alloc(pack('<IIII', 0, 1, 0xA00, param), 4), desc = lab.alloc(pack('<II', msg, 16), 4);
-    out.posted = lab.call(E.olyqewr, { d0: E.take_expose, d1: 0xFFFFFFFF, a0: desc }, null, null, 2000000).d0;
-    try { s.settle('expcb TAKE_EXPOSE 0xa00'); } catch (e) { out.stop = e.message; }
+    // mode 1's stop at the divide comes in the settle or already in the post's call, as CPU 2's answer to the offload
+    // comes before the call's return or after it (the cores' turns at the call's idle points, A-INTERLEAVE): either way
+    // the post was taken (the marks below say how far EXP_MOVIE ran)
+    try {
+      out.posted = lab.call(E.olyqewr, { d0: E.take_expose, d1: 0xFFFFFFFF, a0: desc }, null, null, 2000000).d0;
+      s.settle('expcb TAKE_EXPOSE 0xa00');
+    } catch (e) { out.stop = e.message; }
     out.state = lab.nk.state(tid);
     out.back = s.cpu2.posts.filter((p) => p.fn === h8(0x50573383));
     out.status_word = lab.sim.u32(E.status_word) >>> 0;
@@ -139,7 +144,7 @@ export async function expCallbackSession() {
     ok(r.tid === 88 && r.probe_tid === 88 && r.entry === E.exp_movie.entry && (r.state0 & 0xF) === 4 && r.native
       && E.cpu2_tasks.every(([, , n]) => r.cpu2_starts.includes(n)),
       `mode ${mode}: EXP_MOVIE (task ${r.tid}, ${h8(r.entry)}, state ${r.state0}) waits, EXP_MOVIE2 / 3 run on CPU 2 (${JSON.stringify(r.cpu2_starts)}), EXP's queues are native (${r.native})`);
-    ok(r.posted === 0 && first('launcher')?.kind === 1280 && first('EXP entry')?.kind === 1280 && first('EXP entry')?.callback === h8(0x5059757F),
+    ok((r.posted === 0 || mode === 1 && r.posted === undefined && /fault=6/.test(r.stop ?? '')) && first('launcher')?.kind === 1280 && first('EXP entry')?.kind === 1280 && first('EXP entry')?.callback === h8(0x5059757F),
       `mode ${mode}: command 0xa00 builds the AE request of kind 1280 with the callback 0x5059757f (${JSON.stringify(m.slice(0, 2))})`);
     const off = first('offload to CPU 2');
     ok(off?.fn === h8(0x50556995) && off?.arg === h8(0xA3343900) && r.back.length === 1 && r.back[0].arg === h8(0x2000000) && r.back[0].task === '0x200a',

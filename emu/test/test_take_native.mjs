@@ -33,7 +33,11 @@
 //                   alone, before the shooting screen) has neither (4.1.32); AF-ON's TAKE_EXPOSE reply to TAKE_FOCUS's
 //                   TAKE_FCS_POST natively (4.1.32); the default session stays stand-in, and
 //                   --take stand-in's full shot on S-TAKERDY's route
-//   node emu/test/test_take_native.mjs [session|through|rec|control]
+//   powerSession    the power lever's off and a power-on: TAKE_FUNC_CP's stop asks BC_EXEC command 1 (no completion in its
+//                   parameter; S-TAKEREQ replies alone), LENS_MAIN's camera-off saves the lens cache (S-LENSNAND) and
+//                   sends b1 ff; the power-on's start asks BC_EXEC with TAKE's completion; the mutant bc-completion-all
+//                   stops at the stop's 0xffffffff (4.1.32)
+//   node emu/test/test_take_native.mjs [session|through|rec|power|control]
 import { fileURLToPath } from 'node:url';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
@@ -204,6 +208,52 @@ export async function recSession() {
   return { checks, bad };
 }
 
+// the power lever's off and a power-on on the native route (4.1.32's power-cycle note): TAKE_FUNC_CP's stop (its command
+// 1) asks BC_EXEC command 1, whose parameter holds no completion (BC's command 1 reads none: S-TAKEREQ replies with its
+// token 0x40 alone), and LENS_EXEC 2, LENS_MAIN's camera-off, which saves the lens data cache (S-LENSNAND: two areas
+// erased and written) and sends the lens type 5's b1 ff [01 00]; the power-on's start asks BC_EXEC with TAKE's
+// completion again. Control: the mutant bc-completion-all (the completion called for every BC_EXEC command) stops the
+// power-off at the stop's command 1 and its 0xffffffff
+export async function powerSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  let tag = '--take native power off and on';
+  let x = null;
+  try {
+    x = await open();
+    const { pl, s, take, idle } = x;
+    idle(1000);
+    const r0 = take.requests.length, lens = s.lens;
+    pl.power('off');
+    const rq = take.requests.slice(r0), stop = has(rq, (q) => q.dir === 'in' && q.task === 'TAKE_FUNC_CP' && q.command === 1);
+    const bc = rq.find((q, k) => k > stop && q.task === 'TAKE_FUNC_CP' && q.name === 'BC_EXEC');
+    const saved = lens.log.filter(([k]) => k === 'nand').map(([, d]) => d.split(' from ')[0]);
+    ok(stop >= 0 && bc?.command === 1 && bc.token === 0x40 && /^reply \{0, token 0x40, 0\} to TAKE_FUNC_CP_POST$/.test(bc.answer),
+      `${tag}: TAKE_FUNC_CP's stop asks BC_EXEC command 1 (token 0x40), answered with the reply alone: ${JSON.stringify(bc)}`);
+    ok(['erase 262144 bytes at 0x41720000', 'write 251904 bytes at 0x41720000', 'erase 262144 bytes at 0x416e0000', 'write 2048 bytes at 0x416e0000'].every((d) => saved.includes(d)) && lens.mcu.counts.get('b1 ff') === 1,
+      `${tag}: LENS_MAIN's camera-off saves the lens cache (S-LENSNAND ${saved.join('; ')}) and sends b1 ff (${lens.mcu.counts.get('b1 ff')})`);
+    pl.control({ type: 'control', op: 'power', value: 1 });
+    const t2 = pl.session.camapp.take;
+    pl.session.idle_slice(pl.session.lab.lab_time() + 1500e6);
+    const start = t2.requests.find((q) => q.task === 'TAKE_FUNC_CP' && q.name === 'BC_EXEC');
+    ok(pl.phase === 'running' && [0, 29].includes(start?.command) && /then BC's callback 0x502cdc0b$/.test(start.answer),
+      `${tag}: the power-on's start asks BC_EXEC ${start?.command} with TAKE's completion, the session runs (${pl.phase})`);
+  } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+  x?.pl.close_session();
+  tag = 'the mutant bc-completion-all';
+  x = null;
+  try {
+    x = await open({ x_mutant: 'bc-completion-all' });
+    x.idle(1000);
+    let err = null;
+    try { x.pl.power('off'); } catch (e) { err = e.message; }
+    ok(err !== null && /BC_EXEC's parameter 0x[0-9a-f]+ holds the callback 0xffffffff/.test(err), `${tag}: the power-off stops at the stop's BC_EXEC command 1: ${String(err).slice(0, 200)}`);
+  } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+  if (x?.pl.session) x.pl.close_session();
+  return { checks, bad };
+}
+
 export async function nativeControl() {
   const bad = [];
   let checks = 0;
@@ -350,11 +400,11 @@ export async function nativeControl() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: nativeSession, through: throughSession, rec: recSession, control: nativeControl };
+  const parts = { session: nativeSession, through: throughSession, rec: recSession, power: powerSession, control: nativeControl };
   const run = which === 'all' ? Object.keys(parts) : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_take_native.mjs: ${k}: not session, through, rec or control`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_take_native.mjs: ${k}: not session, through, rec, power or control`); process.exit(2); }
     const r = await parts[k]();
     console.log(`TAKE natively on E143 (--take native) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((v) => console.log('  ', v));

@@ -433,15 +433,16 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 // default lever: two full shots with TAKE_MAIN's own take-ready (the AF's end by S-FCSRESULT) and stop, S-TAKEAE for
 // TAKE_EXPOSE's frame-bound work and S-TAKEPIC's capture before TAKE_MAIN; the through start at the menu's close and the
 // return from playback (S-FCSREQ, S-TAKECAM's through end, H-TAKEMOV) and a shot after each; REC at Movie started and
-// stopped by TAKE natively, after the power-on and after the menu's close (S-THRREADY at the dial's change); the
-// controls (the mutants no-fcsresult, no-takeae, no-fcsreq, no-throughend, no-thrready, no-exposeshoot against the
-// start's events, and --take stand-in's S-TAKERDY route)
+// stopped by TAKE natively, after the power-on and after the menu's close (S-THRREADY at the dial's change); the power
+// lever's off and a power-on (TAKE_FUNC_CP's stop: BC_EXEC command 1, the lens's camera-off; the mutant
+// bc-completion-all); the controls (the mutants no-fcsresult, no-takeae, no-fcsreq, no-throughend, no-thrready,
+// no-exposeshoot against the start's events, and --take stand-in's S-TAKERDY route)
 {
-  const { nativeSession, throughSession, recSession, nativeControl } = await import('../test/test_take_native.mjs');
-  const ns = await nativeSession(), nt = await throughSession(), nr = await recSession(), nc = await nativeControl();
-  console.log(`the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC before TAKE_MAIN) in play: ${ns.checks - ns.bad.length}/${ns.checks}; the through start ${nt.checks - nt.bad.length}/${nt.checks}; REC at Movie ${nr.checks - nr.bad.length}/${nr.checks}; the controls ${nc.checks - nc.bad.length}/${nc.checks}`);
-  [...ns.bad, ...nt.bad, ...nr.bad, ...nc.bad].forEach((x) => console.log('  ', x));
-  bad += ns.bad.length + nt.bad.length + nr.bad.length + nc.bad.length;
+  const { nativeSession, throughSession, recSession, powerSession, nativeControl } = await import('../test/test_take_native.mjs');
+  const ns = await nativeSession(), nt = await throughSession(), nr = await recSession(), np = await powerSession(), nc = await nativeControl();
+  console.log(`the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC before TAKE_MAIN) in play: ${ns.checks - ns.bad.length}/${ns.checks}; the through start ${nt.checks - nt.bad.length}/${nt.checks}; REC at Movie ${nr.checks - nr.bad.length}/${nr.checks}; power off and on ${np.checks - np.bad.length}/${np.checks}; the controls ${nc.checks - nc.bad.length}/${nc.checks}`);
+  [...ns.bad, ...nt.bad, ...nr.bad, ...np.bad, ...nc.bad].forEach((x) => console.log('  ', x));
+  bad += ns.bad.length + nt.bad.length + nr.bad.length + np.bad.length + nc.bad.length;
 }
 // S-DISPQ's queue (test_dispq.mjs, docs/hle-gaps/4.1.md 4.1.9): the discipline's order without firmware, and under
 // control camapp 3 PLAY at the start's end: task 168's synchronous cmd 4, sent while cmd 15 waits, kept and run after

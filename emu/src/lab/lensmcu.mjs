@@ -108,6 +108,7 @@ export class LensMcu {
     const { cls, code, p1, p2 } = f;
     if (cls === 0x00 && code === 0x00 && f.mode === 7) return () => null;                  // the wake-up
     if ((cls === 0xb0 || cls === 0xb1) && code === 0xf2) return () => null;                // type 5's first form
+    if (cls === 0xb1 && code === 0xff && !p2 && p1 <= 1) return this.type5ff;              // type 5's 0xff form
     if ((cls === 0xc0 || cls === 0xc1) && code === 0xf6) return this.version;              // id 1
     if ((cls === 0xc0 || cls === 0xc1) && code === 0xf4) return this.blockMode;            // id 9
     if (cls === 0xa0 && code === 0xf5 && p1 === 1 && p2 === 0) return () => null;          // id 6, sub-code 1
@@ -124,6 +125,11 @@ export class LensMcu {
     if (cls === 0xa0 && ((code === 0xb0 && p1 === 0xfe) || (code === 0xb1 && !p1 && !p2))) return () => null;   // type 1
     return null;
   }
+  // type 5's 0xff form (0x502ba70a..0x502ba71e, [01 00]; 0x502ba78a..0x502ba79c, [00 00]; class 0xb1 with the newer
+  // protocol), which LENS_MAIN's camera-off sends (X: at the power-off on the native TAKE route, docs/hle-gaps/4.1.md
+  // 4.1.32): its completion 0x502ba7d9 reads 5 bytes of the reply (0x502ba802..0x502ba85b): u8 property 20289, u8
+  // 20305, u16 20330, u8 20337 (0x5004188b); what they mean is not read, 0 here (A-LENSMCU-1)
+  type5ff() { return new Out().u8(0).u8(0).u16(0).u8(0).done(); }
   version() { return new Out().u16(this.lens.version).u16(this.lens.clock_khz).done(); }
   blockMode() { return new Out().u16(0).u16(0).done(); }
   identity() { return new Out().bytes(this.lens.id, 6).zeros(12).u16(0).done(); }

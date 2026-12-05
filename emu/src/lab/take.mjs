@@ -25,7 +25,9 @@
 //                 - BC_EXEC's request from that sequence (0x502cd9a8) carries TAKE's completion callback in its
 //                   parameter (+4: 0x502cdc0b, which posts token 0x80 to 0x61, the second of the two bits the sequence
 //                   sets for BC, 0x502cd9b3): the stand-in calls it natively after the reply (I: that BC calls it when
-//                   its start is done; how BC calls it is not read);
+//                   its start is done; how BC calls it is not read); that is BC's commands 0 and 29, whose handler
+//                   reads the parameter's completion; its commands 1 and 28 (TAKE_FUNC_CP's stop) read no
+//                   parameter and get the reply alone, and another BC command throws (BC_COMMANDS, 4.1.32);
 //                 - a request with word 0 = 0 is not answered (nothing waits for it).
 //               Posts to TAKE's own queues, to LENS_EXEC with the native lens and TAKE's replies to its requesters
 //               (TAKE's reply function 0x502ce619) go natively and are recorded too. A queue the probe does not know,
@@ -156,6 +158,17 @@ const TAKE_REQ_QUEUES = {
   0x2001: 'MOV_COMMAND', 0x2005: 'SDET_EXEC', 0x2006: 'WB_MOV',
 };
 const BC_EXEC = 0x09;
+// BC_EXEC's commands as BC's task reads them (2026-12-04, docs/hle-gaps/4.1.md 4.1.32; D): its loop (0x5013e666:
+// receive 16 bytes from BC_EXEC) finds the command's handler in the table 0x60221ef8 ({command + 1, handler}, 64
+// entries, the runtime copy of 0x5013e6c7..) and, after it, replies {u16 the handler's status, token, parameter} to
+// word 0 (0x5014a642 from 0x5013e7b4). Commands 0 and 29 (0x5013e6c7 -> 0x5013ffd0, 0x5013e6e0 -> 0x50140096 ->
+// 0x5013ffd0) hand the handler the message, which reads the parameter's +4 as a completion (0x50140020..0x5014002a;
+// TAKE_FUNC_CP's start sends 0 or 29 with 0x502cdc0b there, 0x502cd970..0x502cd997); commands 1 and 28 (0x5013e6d0 ->
+// 0x5014005f, 0x5013e6d8 -> 0x5014008d -> 0x5014005f) pass no message and read no parameter: TAKE_FUNC_CP's stop
+// (0x503a0c18, TAKE_FUNC_CP command 1) sends 1 with a parameter whose +4 it never writes (0x503a0cdc..0x503a0d17) or
+// 28 with parameter 0 (0x503a0d05..0x503a0d16), sets 0x40 in its pending word (0x503a0d31..0x503a0d3a) and clears
+// the replies' tokens from it until it is 0 (0x503a0f31..0x503a0f76): nothing waits for 0x502cdc0b's token 0x80
+const BC_COMMANDS = { 0: 'completion', 29: 'completion', 1: 'reply', 28: 'reply' };
 // Round 2 (docs/hle-gaps/4.1.md 4.1.6; H-TAKENBINIT): TAKE_EXPOSE and TAKE_POWER_MANAGER natively behind the same probe.
 // USTART2's stage 0x501e8e84 runs TAKE_EXPOSE's module init (0x50591220, its call at 0x501e90bd) and starts it with
 // act_tsk (tid word 0x60042df4, 0x501e90cb..0x501e90d8); it starts TAKE_POWER_MANAGER the same way (0x60042e2c,
@@ -378,7 +391,9 @@ export class TakeProbe {
     if (!TAKE_REQ_QUEUES[q]) throw new TakeError(`${task} sends to ${this.name(q)} (queue 0x${q.toString(16)}) [${w.map(h8).join(' ')}] from ${h8(from)} (via ${h8(via)}): not a queue the probe knows`);
     let answer = 'none: word 0 is 0, nothing waits';
     if (w[0] === CP_POST) {
-      const then = q === BC_EXEC ? lab.sim.u32(w[3] + 4) >>> 0 : null;
+      const bc = q === BC_EXEC ? (this.s.opts.mutant === 'bc-completion-all' ? 'completion' : BC_COMMANDS[w[2]]) : null;
+      if (q === BC_EXEC && !bc) throw new TakeError(`${task} sends BC_EXEC command ${w[2]} [${w.map(h8).join(' ')}] from ${h8(from)}: not a command whose handler was read (BC_COMMANDS)`);
+      const then = bc === 'completion' ? lab.sim.u32(w[3] + 4) >>> 0 : null;
       if (then !== null && disasm(then) !== TAKE_E143.bc_callback) throw new TakeError(`BC_EXEC's parameter ${h8(w[3])} holds the callback ${h8(then)}, not TAKE_FUNC_CP's ${h8(TAKE_E143.bc_callback)}`);
       this.pending.push({ what: `{0, 0x${w[1].toString(16)}, 0} -> TAKE_FUNC_CP_POST (${this.name(q)}'s reply)`, run: () => this.reply(CP_POST, [0, w[1], 0]) });
       // (BC's callback by calls: its own frame is add -16,sp ... ret [],16, D; how BC calls it is not read)

@@ -18,8 +18,9 @@
 //   S-LENSNAND  the lens data caches' NAND (0x416e0000, 7 areas of 256 KiB, the area table 0x602a4a24 the flash area
 //               driver 0x501a921f reads for area 6) behind the NAND access the card's S-FSNAND serves
 //               (src/lab/storage.mjs; S-RESNAND, src/lab/resnand.mjs, layered between them where H-RESINIT runs):
-//               erased on a camera that never saved it, the firmware's writes kept for the
-//               session; the cache load then finds no lens cached (0x50125e24 checks the block's sum, X)
+//               erased on a camera that never saved it, the firmware's writes and erases kept for the
+//               session (since 2026-12-04: before, only reads were modelled and nothing wrote); the cache load then
+//               finds no lens cached (0x50125e24 checks the block's sum, X)
 //   H-LENSON    TAKE_FUNC's lens request at the camera's start (0x502cd9c7..0x502cd9f2: to LENS_EXEC, word 2 the
 //               command 1, word 3 a 12-byte buffer), posted by the lab with no reply queue (word 0 is 0: LENS_MAIN
 //               replies only to a queue it is given, 0x502a5ec0, and TAKE_FUNC, which would take the reply, does not run)
@@ -31,7 +32,7 @@
 // power-on sequence (0x501240b8: the power pin 125, a 10 ms settle, the wake-up frame, the connection request), the
 // init chain (0x50122689 on: the frames of src/lab/lensmcu.mjs) and the state poll. The bring-up runs lab time until
 // the driver's lens-0 data-valid and attach flags are set and the chain has reached the state poll, and checks it.
-import { fact } from '../fw/model.mjs';
+import { fact, MODEL_INFO } from '../fw/model.mjs';
 import { LENS_DRIVER_E143, DPC_E143, STORAGE_E143 } from '../fw/facts-const.mjs';
 import { FirmwareError, where, runtime } from './hle.mjs';
 import { OLYQEWR } from './display.mjs';
@@ -48,6 +49,7 @@ const LENS_START_MS = 1000, LENS_STEP_MS = 10;
 // H-LENSON's command, TAKE_FUNC's camera-on: word 2 of its request to LENS_EXEC, `mov 1,d0; mov d0,(24,sp)` before
 // the post (0x502cd9c7..0x502cd9f2, D; E146's and E147's TAKE_FUNC the same, D)
 const LENS_CAMERA_ON = 1;
+const AREA_WRITE = 0x10108;            // the flash area driver's write (S-LENSNAND below)
 
 export class NativeLens {
   // session: the PlaySession; llpsw: LLPSW's entry of the body's UI_IN tables [group, byte, bit, code, type, polarity]
@@ -56,11 +58,13 @@ export class NativeLens {
     this.s = session;
     this.f = fact('lens_driver', LENS_DRIVER_E143);
     this.dpc_init = fact('dpc', DPC_E143).init;
-    this.nand_read = fact('storage', STORAGE_E143).nand.read;
+    ({ read: this.nand_read, write: this.nand_write } = fact('storage', STORAGE_E143).nand);
+    this.nand_erase = MODEL_INFO.res_nand?.erase ?? null;   // the flash area driver's erase (S-RESNAND's too)
     this.llpsw = llpsw;
     this.mcu = new LensMcu(LENS_1240);
     this.ssc = null;
-    this.nand = new Map();               // S-LENSNAND: written blocks, flash address -> bytes
+    this.area = null;                    // S-LENSNAND: the caches' area once the firmware writes or erases it
+    this.nand_writes = 0; this.nand_erases = 0;
     this.log = [];                       // [kind, detail] of every stand-in action
     this.started = false;
   }
@@ -139,15 +143,30 @@ export class NativeLens {
     // block (src/lab/resnand.mjs, X: 13824 bytes at 0x4709de00 for S-LENSMCU's lens, on E146 and E147 too)
     if (n === 0 && op === this.nand_read) { this.log.push(['nand', `read 0 bytes at ${h8(flash)} from ${where(r.mdr)}`]); return h.finish(r, { d0: 0 }); }
     if (flash < base || flash + n > base + size) return prev(h, r);
-    if (op !== this.nand_read) throw new NativeLensError(`S-LENSNAND: NAND access 0x${op.toString(16)} of ${n} bytes at flash ${h8(flash)} from ${where(r.mdr)}: only reads are modelled`);
-    const out = new Uint8Array(n).fill(0xFF);
-    for (const [at, bytes] of this.nand) {
-      const lo = Math.max(at, flash), hi = Math.min(at + bytes.length, flash + n);
-      if (lo < hi) out.set(bytes.subarray(lo - at, hi - at), lo - flash);
+    const off = flash - base;
+    // the writes and erases kept for the session (2026-12-04, docs/hle-gaps/4.1.md 4.1.32; D unless tagged): the flash
+    // area driver's area write (E143 0x501a9988, the area table 0x602a4a24 + 16 x the index) erases the area (op
+    // 0x10300, 0x501a99a1..0x501a99a7) and writes the buffer to its start (op 0x10108, 0x501a99ce..0x501a99d4; what
+    // its bit 3 selects beside S-FSNAND's write 0x10100 is not read); LENS_MAIN's camera-off, which TAKE_FUNC_CP's stop
+    // asks on the native TAKE route (LENS_EXEC command 2, 0x503a0cbf), saves the cache through it (X)
+    const write = op === this.nand_write || op === AREA_WRITE;
+    if (write || (this.nand_erase !== null && op === this.nand_erase)) {
+      this.area ??= new Uint8Array(size).fill(0xFF);
+      if (write) { this.area.set(lab.sim.read(r.a0 >>> 0, n), off); this.nand_writes += 1; } else { this.area.fill(0xFF, off, off + n); this.nand_erases += 1; }
+      const task = this.task_name();
+      this.log.push(['nand', `${write ? 'write' : 'erase'} ${n} bytes at ${h8(flash)} from ${where(r.mdr)}${task ? ` (${task})` : ''}`]);
+      return h.finish(r, { d0: 0 });
     }
-    lab.sim.write(r.a0 >>> 0, out);
+    if (op !== this.nand_read) throw new NativeLensError(`S-LENSNAND: NAND access 0x${op.toString(16)} of ${n} bytes at flash ${h8(flash)} from ${where(r.mdr)}: reads, writes and erases are modelled`);
+    lab.sim.write(r.a0 >>> 0, this.area ? this.area.subarray(off, off + n) : new Uint8Array(n).fill(0xFF));
     this.log.push(['nand', `read ${n} bytes at ${h8(flash)}`]);
     h.finish(r, { d0: 0 });
+  }
+  // the lens task running (by its entry), else null
+  task_name() {
+    const lab = this.s.lab, cur = lab.lt.current();
+    const t = (this.tids ?? []).find((id) => lab.nk.tcb(id) === cur);
+    return t === undefined ? null : `task ${t} ${h8(lab.nk.entry(t))}`;
   }
   // the zoom ring to the step nearest focal_mm (S-SCENE's focal length): the lens reports it at the driver's next
   // state poll (X: every 100 ms)

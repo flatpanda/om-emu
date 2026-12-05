@@ -117,6 +117,7 @@ export async function osdWrapSession() {
     const recs = s.run(['wait:1500', 's1', 'wait:1200', 'expect:card:OM3MOD/LOOKS.BIN', 'ok', 'ok', 'expect:gui=SS_MENU_LV/ID_ST_DIRECT_PICTUREMODE_ART', 'right', 'right', 'right', 'right', 'down', 'wait:800']);
     ok(recs.every((x) => x.ok), `to the HSL row: ${JSON.stringify(recs.find((x) => !x.ok) ?? null)}`);
     const before = s.player.stand_ins_in_use().includes('A-BMPWRAP');
+    if (!s.player.session) { ok(false, 'the session ended before the pages (a failed step)'); s.close(); return t; }
     const lab = s.player.session.lab, eng = lab.sim.m.devices.engine, w0 = eng.wraps;
     lab.harvest();
     const e0 = lab.exec_history.length;

@@ -246,7 +246,11 @@ async function nativeEraseSession(Player, PLAYER_PARSER, env) {
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '3' }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab, cam = s.camapp, st = s.storage, pipe = lab.sim.m.devices.imgpipe;
-  const press = (k) => { s.key(k, 'down'); cam.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); cam.pump(); s.idle_slice(lab.lab_time() + 1200e6); };
+  // the 1.2 s after a key in 50 ms idle slices, as the Player's own loop runs them: CamApp's tick (S-TAKEPIC's capture,
+  // TAKE's answers) comes at each slice's end, and a release whose S2 meets TAKE_MAIN's take-ready (RdyFastTrig2Wait)
+  // needs more than one tick before the application's stop (docs/hle-gaps/4.1.md 4.1.32)
+  const idle = (ns) => { const to = lab.lab_time() + ns; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const press = (k) => { s.key(k, 'down'); cam.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); cam.pump(); idle(1200e6); };
   const name = () => lab.state_names.get(lab.state()), digest = () => createHash('sha256').update(s.frame('boundary', true)[2]).digest('hex');
   const card = () => readCard(openVolume, st);
   const numbers = () => cam.card_list().map((p) => `${p.folder}-${String(p.number).padStart(4, '0')}`).join(' ');

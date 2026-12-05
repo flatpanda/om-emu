@@ -125,6 +125,8 @@ export async function bootstageSession() {
   const { openSession } = await import('../host/session.mjs');
   const s = await openSession({});
   try {
+    // (a failed boot closes the session: a failed check, not a TypeError)
+    if (!s.player.session) { ok(false, `${MODEL}: no session after the open: ${s.first?.error ?? 'none'}`); return { checks, bad }; }
     const lab = s.player.session.lab, word = bootFacts().stage;
     // with CPU 1 native (E143's default since 2026-12-02) segment 8's step sets stage 8's bit on core 1 after S-BOOTSTAGE's
     // 0x7f (H-CPU1SEG8, docs/hle-gaps/4.6.md 4.6.17); under control camapp 3 (E143's default since 2026-12-03) S-STAGE9

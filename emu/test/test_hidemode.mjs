@@ -63,7 +63,7 @@ export async function hideModeSession() {
         ok(after.every((g) => g === HIDE), `${tag}: the code's keys and RIGHT stay in ${HIDE} (${after.join(', ')})`);
       }
       ok(s.pokes === undefined || s.pokes.length === 0, `${tag}: no poke`);
-    } finally { s.close?.(); }
+    } catch (e) { checks++; bad.push(`${tag}: ${e.message.slice(0, 800)}`); } finally { s.close?.(); }
   }
   return { checks, bad };
 }
@@ -107,6 +107,8 @@ export async function mecCountSession() {
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
   const kind = (s) => { const r = s.step('call:0x500417da:d0=0x8344'); return r.ok ? Number(r.d0) : `refused: ${r.error}`; };
   const shots = (s, n, tag) => { for (let i = 0; i < n; i++) for (const t of ['s2', 'wait:1500']) { const r = s.step(t); if (!r.ok) throw new Error(`${tag}: ${t}: ${r.error}`); } };
+  // H-MECCOUNT's status, or null where the session has ended (a failed step closes it: reported, not dereferenced)
+  const mec = (s) => s.player.session?.mec?.status() ?? null;
   // PAGE 2's MS row after three shots, with MENU held for the hidden screens (4.6.5's recipe)
   {
     const s = await openSession({ held: ['menu'] });
@@ -114,11 +116,11 @@ export async function mecCountSession() {
       ok(s.player.stand_ins_in_use().includes('H-MECCOUNT'), '--held menu: H-MECCOUNT in use');
       shots(s, 3, '--held menu');
       const k = kind(s);
-      ok(k === 3 && s.player.session.mec.status().steps === 3, `--held menu: three S2 shots leave kind 0x8344 at ${k} (${JSON.stringify(s.player.session.mec.status())}), want 3`);
+      ok(k === 3 && mec(s)?.steps === 3, `--held menu: three S2 shots leave kind 0x8344 at ${k} (${JSON.stringify(mec(s))}), want 3`);
       let last = null;
       for (const t of [...TO_OK, ...CODE]) { last = s.step(t); if (!last.ok) throw new Error(`--held menu: ${t}: ${last.error}`); }
       ok(last.gui === HIDE && kind(s) === 3, `--held menu: PAGE 2 (${last.gui}) with kind 0x8344 at ${kind(s)}, want ${HIDE} and 3 (the code's S2 in the hidden screen counts nothing)`);
-    } finally { s.close?.(); }
+    } catch (e) { checks++; bad.push(`--held menu: ${e.message.slice(0, 800)}`); } finally { s.close?.(); }
   }
   // S-NVRAM: the count over a power cycle, and the control without the power-off
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'om-mec-'));
@@ -134,15 +136,15 @@ export async function mecCountSession() {
           ok(p.ok, `${tag}: ${p.error}`);
           const r = s.step('restart');
           ok(r.ok, `${tag}: restart: ${r.error}`);
-          const st = s.player.session.mec.status();
-          ok(st.read === 2 && kind(s) === 2, `${tag}: after the restart the init's read finds ${st.read}, kind 0x8344 ${kind(s)}, want 2`);
+          const st = mec(s);
+          ok(st?.read === 2 && kind(s) === 2, `${tag}: after the restart the init's read finds ${st ? st.read : 'nothing (no session)'}, kind 0x8344 ${kind(s)}, want 2`);
         }
-      } finally { s.close?.(); }
+      } catch (e) { checks++; bad.push(`${tag}: ${e.message.slice(0, 800)}`); } finally { s.close?.(); }
       if (!off) {
         const s2 = await openSession({ nvram: file });
         try {
-          const st = s2.player.session.mec.status();
-          ok(st.read === 0, `${tag}: the next session's init read finds ${st.read}, want 0 (store E not saved without the power-off)`);
+          const st = mec(s2);
+          ok(st?.read === 0, `${tag}: the next session's init read finds ${st ? st.read : 'nothing (no session)'}, want 0 (store E not saved without the power-off)`);
         } finally { s2.close?.(); }
       }
     }

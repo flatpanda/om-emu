@@ -209,7 +209,11 @@ async function wizardSession(Player, PLAYER_PARSER, env, MODEL) {
   pl.open_session();
   const s = pl.session, lab = s.lab, pipe = lab.sim.m.devices.imgpipe, bus = lab.sim.m.devices.bus;
   const [FULL_WORK, FULL_DST] = BANKS[MODEL], face = MODEL !== 'E143', want = face ? 3 : 2;
-  const press = (k) => { s.key(k, 'down'); s.camapp.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); s.camapp.pump(); s.idle_slice(lab.lab_time() + 1200e6); };
+  // the 1.2 s after a key in 50 ms idle slices, as the Player's own loop runs them: CamApp's tick (S-TAKEPIC's capture,
+  // TAKE's answers) comes at each slice's end, and a release whose S2 meets TAKE_MAIN's take-ready (RdyFastTrig2Wait)
+  // needs more than one tick before the application's stop (docs/hle-gaps/4.1.md 4.1.32)
+  const idle = (ns) => { const to = lab.lab_time() + ns; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const press = (k) => { s.key(k, 'down'); s.camapp.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); s.camapp.pump(); idle(1200e6); };
   const name = () => lab.state_names.get(lab.state()), digest = () => createHash('sha256').update(s.frame('boundary', true)[2]).digest('hex');
   const rows = (a, pitch, w, h) => { const row = 2 * w, out = new Uint8Array(row * h); for (let y = 0; y < h; y++) bus.read(a + y * pitch, out, y * row, row); return out; };
   try {

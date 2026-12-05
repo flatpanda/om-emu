@@ -250,6 +250,7 @@ async function e143({ ok }, { T, step }) {
   for (const policy of ['fail', 'report']) {
     const m = await openSession({ model: 'E143', ...(policy === 'report' ? { osdErrors: 'report' } : {}) });
     m.step('wait:300');
+    if (!m.player.session) { ok(false, `E143 --osd-errors ${policy}: no session after wait:300: ${m.first?.error ?? 'none'}`); m.close(); continue; }
     const eng = m.player.session.lab.sim.m.devices.engine;
     eng.failures.BMP_TOKEN = (eng.failures.BMP_TOKEN ?? 0) + 1;
     const r = m.step('wait:100'), next = m.step('wait:100'), sm = m.close();

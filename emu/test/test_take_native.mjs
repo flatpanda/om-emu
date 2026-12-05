@@ -67,6 +67,9 @@ const MAIN_STATE = A(0x62A3F018), MAIN_STATES = A(0x605BFBC8), MAIN_PENDING = MA
 // (D; the port's map does not hold the test's address)
 // TAKE_MAIN's handler of the stop (command 7) in RdyTrig2Wait: E143's, E146's and E147's the same instructions (D)
 const STOP_HANDLER = { E143: 0x503C4047, E146: 0x503C4823, E147: 0x503CE736 }[MODEL];
+// StlEnd2's post of the take-complete event 0x04080033 (its call's return, 0x18 before StlEnd2's exit 0x503b420e, the
+// port's STILL.exp601.stlend2_exit): E143's, E146's and E147's the same instructions (D; 4.1.35)
+const STLEND2_EVENT = { E143: 0x503B41F6, E146: 0x503B4899, E147: 0x503BEAFE }[MODEL];
 const SEQ_PHASE_EVENT = { E143: 0x50C5B313, E146: 0x50C68E08, E147: 0x50C753C1 }[MODEL], HISTOGRAM = 944;
 // the application's event lookup (d0 the event; test_c3keys.mjs's), the lens's zoom change as the application takes it
 // and the GUI timer's event after it (4.1.32)
@@ -127,7 +130,7 @@ const UP = ['109:828', '110:827', '111:793', '111:1078', '101:1168', '101:782'];
 
 // the checks of one full shot at the default lever (o: shot()'s result; held: the mutant takepic-hold's route, and
 // E146's and E147's, where take.mjs's still route is off, 4.1.34)
-function shotChecks(ok, tag, o, first = false, held = !ON_LAB_MODEL) {
+function shotChecks(ok, tag, o, first = false, held = false) {
   const rq = o.rq;
   ok(JSON.stringify(o.s1) === JSON.stringify(S1_AF), `${tag}: S1 is 826 in 101, the AF's 781 and TAKE_MAIN's take-ready 794 in 102: ${o.s1}`);
   const ready = has(rq, (q) => q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && q.command === 0);
@@ -148,7 +151,8 @@ function shotChecks(ok, tag, o, first = false, held = !ON_LAB_MODEL) {
     ok((!first || ae >= 0) && ev > tok3 && ae5 > ev && ae9 > ae5 && r5 > ae9, `${tag}: ${first ? 'TAKE_EXPOSE asks EXP_MOVIE 0x502 (S-TAKEAE), ' : ''}TAKE_MAIN posts 0x04080032, then TAKE_EXPOSE takes 0x500 natively, asks EXP_MOVIE 0x509 (S-TAKEAE) and replies itself: ${ae} ${ev} ${ae5} ${ae9} ${r5}`);
   } else {
     const r5 = has(rq, (q, k) => k > ae5 && q.dir === 'out' && q.task === 'TAKE_EXPOSE' && q.name === 'TAKE_POST' && q.token === rq[ae5]?.token && /^native: TAKE's reply/.test(q.answer ?? ''));
-    ok(ae < 0 && ae9 < 0 && ev > tok3 && ae5 > ev && r5 > ae5, `${tag}: TAKE_MAIN posts 0x04080032, then TAKE_EXPOSE takes 0x500 natively and replies itself on TAKE_POST, asking EXP nothing: ${ae} ${ev} ${ae5} ${ae9} ${r5}`);
+    // (asking EXP nothing before its reply: on the still states StlTake's 0x601 asks EXP_MOVIE 0x509 later, 4.1.35)
+    ok(ae < 0 && (ae9 < 0 || ae9 > r5) && ev > tok3 && ae5 > ev && r5 > ae5, `${tag}: TAKE_MAIN posts 0x04080032, then TAKE_EXPOSE takes 0x500 natively and replies itself on TAKE_POST, asking EXP nothing: ${ae} ${ev} ${ae5} ${ae9} ${r5}`);
   }
   ok(o.after_s1[0] === 'RdyTrig2Wait' && o.after_s1[1] === 0, `${tag}: after S1 TAKE_MAIN waits in RdyTrig2Wait with no pending bit: ${o.after_s1[0]} ${h8(o.after_s1[1])}`);
   if (held) {
@@ -201,7 +205,7 @@ export async function nativeSession() {
     // (E143: the still states, the default since 4.1.33 round 3; E146 and E147: S-TAKEPIC's hold before TAKE_MAIN,
     // take.mjs's still route being E143's alone, 4.1.34)
     const route = take.still ? ['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC'] : ['S-TAKECMPL'];
-    ok(ON_LAB_MODEL === take.still && [...(SW1 ? ['S-FCSRESULT', 'S-AFRESULT'] : []), 'S-TAKEAE', 'S-TAKEPIC', 'H-TAKEMAIN', 'H-TAKEFOCUS', 'H-TAKEINIT', 'S-TAKEREQ', ...route].every((n) => used.includes(n)) && !['S-RELSEQ', 'S-TAKERDY', ...(take.still ? ['S-TAKECMPL'] : ['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC'])].some((n) => used.includes(n)),
+    ok(take.still && [...(SW1 ? ['S-FCSRESULT', 'S-AFRESULT'] : []), 'S-TAKEAE', 'S-TAKEPIC', 'H-TAKEMAIN', 'H-TAKEFOCUS', 'H-TAKEINIT', 'S-TAKEREQ', ...route].every((n) => used.includes(n)) && !['S-RELSEQ', 'S-TAKERDY', ...(take.still ? ['S-TAKECMPL'] : ['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC'])].some((n) => used.includes(n)),
       `${tag}: the stand-ins (the still states ${take.still ? 'on' : 'off'}): ${used.filter((n) => /TAKE|RELSEQ|AFRES|FCS|STB|STL/.test(n)).join(' ')}`);
     ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
   } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
@@ -230,18 +234,6 @@ export async function stillSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  // E146 and E147 (4.1.34): STILL's addresses are E143's alone (not in the port's map), so take_still leaves the still
-  // states off there and the take-picture request on S-TAKEPIC's hold
-  if (!ON_LAB_MODEL) {
-    const tag = `--take native, take_still on ${MODEL}`;
-    let x = null;
-    try {
-      x = await open({}, true);
-      ok(x.pl.take_still && x.take.native_route && !x.take.still, `${tag}: the still states off (E143's alone), the hold route: ${x.take.still}`);
-    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
-    x?.pl.close_session();
-    return { checks, bad };
-  }
   for (const mutant of [null, 'no-takebc']) {
     const tag = `--take native, take_still${mutant ? ` (mutant ${mutant})` : ''}`;
     let x = null;
@@ -278,7 +270,7 @@ export async function stillSession() {
         ok(bcx.every((k) => k > capq), `${tag}: StlTake's BC_EXEC 2 (token 58, then its driver completion) and 25 (token 61) in BC's reply form: ${bcx}`);
         const states = [19, 20].map((st) => took((r) => r.state === st, capq));
         const reply = has(rq, (r, j) => j > capq && r.dir === 'out' && r.task === 'TAKE_MAIN' && r.queue === 6 && /^S-TAKEPIC: TAKE_MAIN's reply/.test(r.answer));
-        const cmpl = has(rq, (r, j) => j > reply && r.dir === 'out' && r.task === 'TAKE_MAIN' && r.event === 0x04080033 && r.from === 0x503b41f6);
+        const cmpl = has(rq, (r, j) => j > reply && r.dir === 'out' && r.task === 'TAKE_MAIN' && r.event === 0x04080033 && r.from === STLEND2_EVENT);
         ok(states.every((k) => k > capq) && reply > capq && cmpl > reply, `${tag}: TAKE_MAIN walks StlEnd1 and StlEnd2, its reply after the lab's picture, StlEnd2's take-complete event 0x04080033 natively: ${states} ${reply} ${cmpl}`);
         ok(ca.card_images() === 1 && seq.includes('106:791') && seq.includes('106:790') && seq.includes('109:786'), `${tag}: the picture on the card; 791, 790 and 786: ${ca.card_images()} ${seq}`);
         try { s.key('s2', 'up'); ca.pump(); s.key('s1', 'up'); ca.pump(); idle(3000); } catch (e) { stop = e.message; }
@@ -313,7 +305,11 @@ export async function stillSession() {
       ok(ca.card_images() === 1 && state() === 'Idle' && fe?.command === 0xE01 && !f401 && lab.sim.read(EXPOSE_STATE, 1)[0] === 1,
         `${tag}: a picture, TAKE_MAIN Idle, StlTake's TAKE_FOCUS RELEASE_END (${h8(fe?.command ?? 0)}), no 0x401, TAKE_EXPOSE back at 1 (${lab.sim.read(EXPOSE_STATE, 1)[0]}): ${ca.card_images()} ${state()}`);
       seq.length = 0; s.key('s1', 'down'); ca.pump(); idle(600);
-      ok(JSON.stringify(seq.splice(0)) === JSON.stringify(S1_AF) && refused() === e0, `${tag}: the next S1 as the first, no 0x0e001f04 (${refused() - e0})`);
+      // (E146 and E147, 4.1.35: the shot's BufferFree 782 comes at this S1, in phase 102 after 826, not at the releases
+      // as on E143: the shot's free at the next S1, 4.1.19's; X, why the bodies differ here is not read)
+      const s1 = seq.splice(0), late782 = ['101:826', '102:782', ...S1_AF.slice(1)];
+      ok((JSON.stringify(s1) === JSON.stringify(S1_AF) || (!ON_LAB_MODEL && JSON.stringify(s1) === JSON.stringify(late782))) && refused() === e0,
+        `${tag}: the next S1 as the first${ON_LAB_MODEL ? '' : ' (782 in 102 at most)'} (${s1}), no 0x0e001f04 (${refused() - e0})`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
   }

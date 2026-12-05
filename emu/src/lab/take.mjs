@@ -192,7 +192,7 @@
 // (ca53_queue: 0x1017 on E146), the hot shoe's channel where STB's init stores it (shoe.mjs: 10 on E147). The route
 // needs CPUs 2 and 3 native there (src/lab/play.mjs E143_FAMILY) and runs at the bodies' lever, API_LEVER_SW_2
 import { FirmwareError, where, disasm } from './hle.mjs';
-import { A, ON_LAB_MODEL } from '../fw/model.mjs';
+import { A, ON_LAB_MODEL, fact } from '../fw/model.mjs';
 import { queueIds } from '../fw/facts.mjs';
 import { pack } from '../util/bytes.mjs';
 import { OLYQEWR } from './display.mjs';
@@ -303,10 +303,9 @@ const CAM_THROUGH = { from: A(0x506DEFA9), stop: A(0x506DEFAD) };
 const TAKE_AE = { queue: 0x5B, commands: new Set([0x600]), commands_still: new Set(), commands_4128: new Set([0x500, 0x501, 0x600]), exp_queue: 0x17, exp_post: 0x18, exp_frame: A(0x5058BF17), exp_frame_wait: A(0x50553A97), exp_still: 0x509 };
 // the still states (take_still; the header's last paragraph): StlRdy2's still request 7 (its call's return), its
 // event-0x100 bits in S-STLCAP's order; STB_SEQ's init, tid word, entry and queue (H-STBSEQ); BC's API and the
-// command S-TAKEBC answers. E143's alone: these addresses are not in the port's map (src/fw/ports.mjs has none of
-// them for E146 or E147, so A() gives E143's own), and TakeProbe's `still` is off on another body, which keeps the
-// hold route there (S-TAKEPIC's hold before TAKE_MAIN; docs/hle-gaps/4.1.md 4.1.34). The queues are QID's
-// (bind_queues: STB_SEQ 0x59 on E146 and E147)
+// command S-TAKEBC answers. On E146 and E147 by the port's map (src/fw/ports.mjs places every one of them since the
+// refresh after 4.1.33: the same instruction streams with their call and data operands moved, D; the still states
+// run there, X; docs/hle-gaps/4.1.md 4.1.35). The queues are QID's (bind_queues: STB_SEQ 0x59 on E146 and E147)
 const STILL = {
   from: A(0x503B846D), bits: [0x10, 0x100],
   stbseq: { name: 'STB_SEQ', init: A(0x501C169D), tid: A(0x60042DF2), entry: A(0x501C15C8), queue: 0x58 },
@@ -400,8 +399,8 @@ export class TakeProbe {
     this.ae_frames = 0;                                   // S-TAKEAE's EXP frame evaluations not run
     // the still states (4.1.33): the session's take_still on the native route (the Player's default since round 3; the
     // mutant takepic-hold is S-TAKEPIC's hold before TAKE_MAIN, round 2's default, the control)
-    // (E143's alone: STILL's addresses are not ported, so E146 and E147 keep the hold route under --take native)
-    this.still = ON_LAB_MODEL && this.native_route && !!session.opts.take_still && session.opts.mutant !== 'takepic-hold';
+    // (E146 and E147 too since 4.1.35: STILL's addresses are in the port's map, D, X their run)
+    this.still = this.native_route && !!session.opts.take_still && session.opts.mutant !== 'takepic-hold';
     this.still_reqs = [];                                 // S-TAKEPIC's StlTake requests {kind, q, t_ns}
     this.afinfo_skips = 0;                                // S-AFINFO's calls not run
     this.exp601_calls = 0;                                // S-TAKEAE's 0x601 callbacks
@@ -825,7 +824,9 @@ export class TakeProbe {
   // takepic): the AF maker-note fill on the record a0, not run; the two crop areas the full frame, as rec.mjs's
   afinfo(h, r) {
     const rec = r.a0 >>> 0;
-    for (const at of TAKE_FILLS_E143.pic.crop) this.lab.sim.write(rec + at, pack('<HHHH', ...STILL.af_area));
+    // (the record's crop offsets by the body's rule, fact take_fills: E146's 0x9d78 and 0x9d80, E143's and E147's
+    // 0x9e80 and 0x9e88)
+    for (const at of fact('take_fills', TAKE_FILLS_E143).pic.crop) this.lab.sim.write(rec + at, pack('<HHHH', ...STILL.af_area));
     this.afinfo_skips += 1;
     this.log.push(['afinfo', `the AF maker-note fill ${h8(STILL.afinfo)} on the record ${h8(rec)} from ${h8(disasm(r.mdr))}: not run, its crop areas the full frame (S-AFMKNT)`]);
     h.finish(r, {});

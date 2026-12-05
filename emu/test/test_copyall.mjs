@@ -55,64 +55,71 @@ export async function copyAllSession() {
   pl.close_session();
   card2.state = 'idle'; card2.selected = false; card2.bus4 = false;
   pl = player(card1, card2);
-  const s = pl.session, lab = s.lab, cam = s.camapp, media = cam.media;
-  // (camapp's pump takes the stand-ins' log: kept here for the notes)
-  const taken = [], take = media.take_log.bind(media);
-  media.take_log = () => { const l = take(); taken.push(...l); return l; };
-  const press = (k) => { s.key(k, 'down'); cam.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); cam.pump(); s.idle_slice(lab.lab_time() + 600e6); };
-  // (the File page draws the row as 'Copy All ', with a trailing space, X)
-  const texts = () => screenTexts(lab.draw_log, s.frame('boundary')).map((t) => t.text);
-  s.idle_slice(lab.lab_time() + 1500e6);
-  // (the slot's mount read from the drive status natively: under control camapp 3 the firmware's own media manager
-  // mounts the second slot, and the storage's record of it is read back only on a refresh, storage.mjs; 4.3.35)
-  const mounted2 = cam.slot_mounted(1);
-  ok(files(card2).size === 0 && mounted2, `${MODEL}: card 2 formatted, empty and mounted (${files(card2).size} files, mounted ${mounted2})`);
-  for (const k of ['s1', 's2', 's1', 's2']) press(k);
-  const src = files(card1);
-  ok(src.size === 2, `${MODEL}: two pictures on card 1: ${[...src.keys()].join(' ')}`);
-  press('menu');
-  for (let i = 0; i < MAX_TABS && !texts().some((t) => t.trim() === 'Copy All'); i++) {
-    const was = texts().join('\n');
-    s.dial_input('sub', 1); cam.pump(); s.idle_slice(lab.lab_time() + 600e6);
-    if (texts().join('\n') === was) break;
-  }
-  const walk = new MenuWalk({ press, frame: () => s.frame('boundary'), draws: () => lab.draw_log, steps: () => s.osd_steps() });
-  walk.to([{ row: ['Copy All ', 'Copy All'] }]);
-  const name = () => lab.state_names.get(lab.state());
-  notes.push(`after Copy All: ${name()} ${JSON.stringify(texts())}`);
-  // OK on the copy screen's choice (drawn without strings: its default, slot 1's card to slot 2's), then the walker
-  // to Yes and OK: the confirm's cursor starts on Yes (X: the walker presses no UP or DOWN; erase all's starts on No)
-  press('ok');
-  notes.push(`after ok: ${name()} ${JSON.stringify(texts())}`);
-  // (the same walker: the menu's list taught it the unselected rows' bar colour, which the two rows alone do not give)
-  const from = walk.log.length;
-  let refused = null;
-  try { walk.to([{ row: ['Yes'] }]); } catch (e) { refused = e.message; }
-  const confirm = walk.log.slice(from);
-  notes.push(`the confirm: ${confirm.join('; ')} ${refused ?? ''}`);
-  ok(refused === null && !confirm.some((l) => /^(up|down):/.test(l)),
-    `${MODEL}: the confirm's cursor starts on Yes and the walker takes it (${refused ?? confirm.join('; ')})`);
-  // (under control camapp 3 the function component runs the copy all natively, S-MDACTRL takes none: its end is the
-  // application back on the menu's page, docs/hle-gaps/4.3.md 4.3.35)
-  const native = media.manager();
-  const copied = () => (native ? media.native_copies >= 1 && name() === 'SS_MENU/ID_ST_MENU' : media.copies >= 1);
-  let stop = null;
+  // (a thrown step, a menu walk that misses its goal among them, is a failed check: bin/test.mjs runs on)
   try {
-    for (let i = 0; i < 400 && !copied(); i++) s.idle_slice(lab.lab_time() + 50e6);
-    s.idle_slice(lab.lab_time() + 1000e6);
-  } catch (e) { stop = e.message; }
-  notes.push(`log: ${JSON.stringify(taken.concat(media.log).slice(-12))}`);
-  ok(name() === 'SS_MENU/ID_ST_MENU' && texts().some((t) => t.trim() === 'Copy All'), `${MODEL}: after the copy all the application back on the menu's page: ${name()} ${JSON.stringify(texts())}`);
-  ok(stop === null, `${MODEL}: the copy all ran: ${stop?.slice(0, 400)}`);
-  // (S-MDAEND's start is the application's own: d1 the media, 1 on E139 and E125 too, X; under control camapp 3 the
-  // function component's own, no stand-in)
-  const stand = media.f.cab ? 'S-MDAEND' : native ? null : 'S-MDACTRL';
-  ok(media.started?.cmd === COPY_ALL_CMD && media.started.media === 1 && media.mda === null && media.ctrl === null, `${MODEL}: Copy All, Yes: the media control's start ${JSON.stringify(media.started)} (command ${COPY_ALL_CMD}, media 1, slot 2's card, expected) and its end ${stand ?? 'the function component'}'s`);
-  const dst = files(card2);
-  ok((native ? media.native_copies === 1 && media.copies === 0 : media.copies === 1) && dst.size === src.size && [...src].every(([n, h]) => dst.get(n) === h),
-    `${MODEL}: card 2 holds card 1's DCF files with their bytes, copied once: ${[...dst.keys()].join(' ')} (card 1: ${[...src.keys()].join(' ')}; copies ${media.copies}, the component's ${media.native_copies})`);
-  const listed = pl.stand_ins_in_use();
-  ok(stand ? listed.includes(stand) : !listed.includes('S-MDACTRL'), `${MODEL}: the player lists ${stand ?? 'no S-MDACTRL'}`);
+    const s = pl.session, lab = s.lab, cam = s.camapp, media = cam.media;
+    // (camapp's pump takes the stand-ins' log: kept here for the notes)
+    const taken = [], take = media.take_log.bind(media);
+    media.take_log = () => { const l = take(); taken.push(...l); return l; };
+    // the 0.6 s after a key in 50 ms idle slices, as the Player's own loop runs them (test_erase.mjs's): the second S2's
+    // release meets TAKE_MAIN's take-ready (RdyFastTrig2Wait), which takes the application's stop only after more than
+    // one CamApp tick; in one slice the stop came at MENU, which was lost (docs/hle-gaps/4.1.md 4.1.32)
+    const idle = (ns) => { const to = lab.lab_time() + ns; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const press = (k) => { s.key(k, 'down'); cam.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); cam.pump(); idle(600e6); };
+    // (the File page draws the row as 'Copy All ', with a trailing space, X)
+    const texts = () => screenTexts(lab.draw_log, s.frame('boundary')).map((t) => t.text);
+    s.idle_slice(lab.lab_time() + 1500e6);
+    // (the slot's mount read from the drive status natively: under control camapp 3 the firmware's own media manager
+    // mounts the second slot, and the storage's record of it is read back only on a refresh, storage.mjs; 4.3.35)
+    const mounted2 = cam.slot_mounted(1);
+    ok(files(card2).size === 0 && mounted2, `${MODEL}: card 2 formatted, empty and mounted (${files(card2).size} files, mounted ${mounted2})`);
+    for (const k of ['s1', 's2', 's1', 's2']) press(k);
+    const src = files(card1);
+    ok(src.size === 2, `${MODEL}: two pictures on card 1: ${[...src.keys()].join(' ')}`);
+    press('menu');
+    for (let i = 0; i < MAX_TABS && !texts().some((t) => t.trim() === 'Copy All'); i++) {
+      const was = texts().join('\n');
+      s.dial_input('sub', 1); cam.pump(); idle(600e6);
+      if (texts().join('\n') === was) break;
+    }
+    const walk = new MenuWalk({ press, frame: () => s.frame('boundary'), draws: () => lab.draw_log, steps: () => s.osd_steps() });
+    walk.to([{ row: ['Copy All ', 'Copy All'] }]);
+    const name = () => lab.state_names.get(lab.state());
+    notes.push(`after Copy All: ${name()} ${JSON.stringify(texts())}`);
+    // OK on the copy screen's choice (drawn without strings: its default, slot 1's card to slot 2's), then the walker
+    // to Yes and OK: the confirm's cursor starts on Yes (X: the walker presses no UP or DOWN; erase all's starts on No)
+    press('ok');
+    notes.push(`after ok: ${name()} ${JSON.stringify(texts())}`);
+    // (the same walker: the menu's list taught it the unselected rows' bar colour, which the two rows alone do not give)
+    const from = walk.log.length;
+    let refused = null;
+    try { walk.to([{ row: ['Yes'] }]); } catch (e) { refused = e.message; }
+    const confirm = walk.log.slice(from);
+    notes.push(`the confirm: ${confirm.join('; ')} ${refused ?? ''}`);
+    ok(refused === null && !confirm.some((l) => /^(up|down):/.test(l)),
+      `${MODEL}: the confirm's cursor starts on Yes and the walker takes it (${refused ?? confirm.join('; ')})`);
+    // (under control camapp 3 the function component runs the copy all natively, S-MDACTRL takes none: its end is the
+    // application back on the menu's page, docs/hle-gaps/4.3.md 4.3.35)
+    const native = media.manager();
+    const copied = () => (native ? media.native_copies >= 1 && name() === 'SS_MENU/ID_ST_MENU' : media.copies >= 1);
+    let stop = null;
+    try {
+      for (let i = 0; i < 400 && !copied(); i++) s.idle_slice(lab.lab_time() + 50e6);
+      idle(1000e6);
+    } catch (e) { stop = e.message; }
+    notes.push(`log: ${JSON.stringify(taken.concat(media.log).slice(-12))}`);
+    ok(name() === 'SS_MENU/ID_ST_MENU' && texts().some((t) => t.trim() === 'Copy All'), `${MODEL}: after the copy all the application back on the menu's page: ${name()} ${JSON.stringify(texts())}`);
+    ok(stop === null, `${MODEL}: the copy all ran: ${stop?.slice(0, 400)}`);
+    // (S-MDAEND's start is the application's own: d1 the media, 1 on E139 and E125 too, X; under control camapp 3 the
+    // function component's own, no stand-in)
+    const stand = media.f.cab ? 'S-MDAEND' : native ? null : 'S-MDACTRL';
+    ok(media.started?.cmd === COPY_ALL_CMD && media.started.media === 1 && media.mda === null && media.ctrl === null, `${MODEL}: Copy All, Yes: the media control's start ${JSON.stringify(media.started)} (command ${COPY_ALL_CMD}, media 1, slot 2's card, expected) and its end ${stand ?? 'the function component'}'s`);
+    const dst = files(card2);
+    ok((native ? media.native_copies === 1 && media.copies === 0 : media.copies === 1) && dst.size === src.size && [...src].every(([n, h]) => dst.get(n) === h),
+      `${MODEL}: card 2 holds card 1's DCF files with their bytes, copied once: ${[...dst.keys()].join(' ')} (card 1: ${[...src.keys()].join(' ')}; copies ${media.copies}, the component's ${media.native_copies})`);
+    const listed = pl.stand_ins_in_use();
+    ok(stand ? listed.includes(stand) : !listed.includes('S-MDACTRL'), `${MODEL}: the player lists ${stand ?? 'no S-MDACTRL'}`);
+  } catch (e) { checks++; bad.push(`${MODEL}: ${e.message.slice(0, 800)}`); }
   return { checks, bad, notes };
 }
 

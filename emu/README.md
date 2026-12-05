@@ -510,11 +510,17 @@ node emu/bin/play.mjs --take native              # the probe's tasks and TAKE_MO
                                                  # request goes to TAKE_MAIN's still states, natively to
                                                  # StlEnd2 with S-TAKEPIC at StlTake's capture (H-STBSEQ,
                                                  # S-STLCAP, S-TAKEBC, S-AFMKNT; 4.1.33)
+node emu/bin/play.mjs --model E146 --take native --camapp 3 --cpu2 native --cpu3 native
+                                                 # the same route on E146 or E147 (4.1.34): CPUs 2 and 3 native
+                                                 # (opt-in there), at their lever's SW_2 (MF); auto gives it
+                                                 # under those options, stand-in with the bodies' defaults;
+                                                 # take_still's still states are E143's alone
 node emu/bin/play.mjs --take stand-in            # S-TAKERDY's route: TAKE's tasks not run, S-MODACK answering
                                                  # TAKE_FUNC's and TAKE_EXEC's queues (E143's default before
                                                  # 2026-12-04; E146's and E147's under auto)
 node emu/bin/play.mjs --cpu2 native              # CPU 2 on the machine's second core from its entry (default on
-                                                 # E143 via --cpu2 auto; --cpu2 stand-in restores S-CPU2;
+                                                 # E143 via --cpu2 auto, opt-in on E146 and E147 with --cpu3
+                                                 # native for TAKE's native route; --cpu2 stand-in restores S-CPU2;
                                                  # docs/hle-gaps/4.6.md 4.6.1)
                                                  # with CPU 0's CPUCONN (H-CPUCONN0), USTART_L2 stood in
                                                  # (H-CPU2LOADER) and CPU 2's queue tasks (H-CPU2TASKS), among them

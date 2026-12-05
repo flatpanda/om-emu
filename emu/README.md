@@ -496,14 +496,19 @@ node emu/bin/play.mjs --take probe               # TAKE_FUNC and TAKE_FUNC_CP na
 node emu/bin/play.mjs --take native              # the probe's tasks and TAKE_MOV (H-TAKEMOV) with S-TAKEAE
                                                  # (TAKE_EXPOSE's frame-bound work), S-FCSREQ (FCS_MOVIE's and
                                                  # FCS_IP's replies), S-FCSRESULT (the AF's end at S1) and
-                                                 # S-TAKEPIC's capture before TAKE_MAIN (E143, off by default;
-                                                 # docs/hle-gaps/4.1.md 4.1.28, 4.1.29): full shots at the
-                                                 # default lever (SW_1, S-AF) with TAKE_MAIN's own take-ready
-                                                 # and stop, the menu's close and the return from playback,
-                                                 # REC at Movie; the power-on's through start (S-THRREADY,
-                                                 # 4.1.31) and the start's S-EXPOSE at the shooting screen
-                                                 # (4.1.32). Not the default: a power-off, subject detection
-                                                 # and three CPU tests fail on it (4.1.32)
+                                                 # S-TAKEPIC's capture before TAKE_MAIN (E143; docs/hle-gaps/
+                                                 # 4.1.md 4.1.28, 4.1.29): full shots at the default lever
+                                                 # (SW_1, S-AF) with TAKE_MAIN's own take-ready and stop, the
+                                                 # menu's close and the return from playback, REC at Movie;
+                                                 # the power-on's through start (S-THRREADY, 4.1.31) and the
+                                                 # start's S-EXPOSE at the shooting screen (4.1.32). E143's
+                                                 # default since 2026-12-04 through --take auto (native under
+                                                 # control camapp 3 with S-TAKEPIC and CPUs 1, 2, 3 native,
+                                                 # else stand-in; 4.1.32); at the lab's monitor position 4 its
+                                                 # frame mode mirrors the subject frames (A-MONPINS-1, 4.7.21)
+node emu/bin/play.mjs --take stand-in            # S-TAKERDY's route: TAKE's tasks not run, S-MODACK answering
+                                                 # TAKE_FUNC's and TAKE_EXEC's queues (E143's default before
+                                                 # 2026-12-04; E146's and E147's under auto)
 node emu/bin/play.mjs --cpu2 native              # CPU 2 on the machine's second core from its entry (default on
                                                  # E143 via --cpu2 auto; --cpu2 stand-in restores S-CPU2;
                                                  # docs/hle-gaps/4.6.md 4.6.1)

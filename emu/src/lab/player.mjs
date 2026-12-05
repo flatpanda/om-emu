@@ -385,7 +385,7 @@ export class Player {
     this.camapp_play_native = pn === 'on' || (pn === 'auto' && cm === 3 && PLAY_NATIVE); // with camapp 3: auto-on where PLAY_NATIVE holds
     this.take_reply = cm === 3;      // S-TAKEPIC (camapp.mjs): control camapp 3's take-picture request answered; on with camapp 3 since 2026-12-03 (4.3.30; a test's control sets it false)
     this.cam_fe = false;             // --take probe: cam.c's second init against S-CAMFE (take.mjs H-CAMINIT2); off by default
-    this.take_still = false;         // --take native: the take-picture request to TAKE_MAIN's still states (take.mjs, 4.1.33); off by default (TAKE_EXPOSE's state after the still, 4.1.33 round 2)
+    this.take_still = true;          // --take native: the take-picture request to TAKE_MAIN's still states (take.mjs, 4.1.33); the default since 4.1.33 round 3 (a test's control sets it false, or the mutant takepic-hold: S-TAKEPIC's hold before TAKE_MAIN)
     this.usb_start = null;           // 'out': the session starts with no USB cable, PC13 high (play.mjs; set by its tests)
     this.usb_host = false;           // S-USBHOST: a USB host behind the cable answers the driver's state query (set by its tests)
     this.phase = 'starting';

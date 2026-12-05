@@ -14,7 +14,14 @@
 //                    on a full queue, from E143 0x509b2431), the stop before 2026-12-03's fix. On the native TAKE route
 //                    (E143's default since 2026-12-04) the queue takes one event more at the start (0x03010000, posted
 //                    from 0x50420165 in task 57, X), so the fourth shot's last event is the one that waits, after its
-//                    picture (docs/hle-gaps/4.1.md 4.1.32)
+//                    picture (docs/hle-gaps/4.1.md 4.1.32). On TAKE_MAIN's still states (the native route's default since
+//                    4.1.33 round 3) a shot's last three events come after StlTake's TAKE_FOCUS command, which the
+//                    still reaches at the pump after the shot's WAIT:300 (each stand-in answer waits for a pump; a
+//                    WAIT token is one step), so they land in the next shot's window, after that shot's S1 (X): a
+//                    window holds the shot before's 0x03010005 and 0x03010006 twice, then its own 0x03010002, the
+//                    first window 0x03010002 alone; over the session, a WAIT:1000 after the last shot, the four
+//                    events a shot in order; the control's waiting event (the fourth shot's last) lands in the fifth
+//                    shot's window
 //   The addresses per body: SERV (E146's and E147's are E143's code instruction for instruction, D; src/fw/models.mjs
 //   serv_main there)
 //   node emu/test/test_servmain.mjs [--session] [--control] [--shots N]
@@ -61,7 +68,8 @@ export async function servMainSession({ shots = SHOTS, control = false } = {}) {
     const [q0, q1] = lab.sim.read(A.queue, 2), qid = q0 | (q1 << 8);   // the event queue's id (E143: 253)
     // (the control's stop: the shot whose post finds the queue full; one shot sooner on the native TAKE route, whose
     // start posts 0x03010000 there first)
-    const stopAt = s.camapp.take?.native_route ? 4 : 5;
+    const still = !!s.camapp.take?.still;   // TAKE_MAIN's still states (4.1.33 round 3)
+    const stopAt = s.camapp.take?.native_route && !still ? 4 : 5;
     t.queue = qid;
     const posts = [], reads = [];
     let writes = 0;
@@ -79,14 +87,15 @@ export async function servMainSession({ shots = SHOTS, control = false } = {}) {
         const msg = String(e?.message ?? e);
         if (control) {
           ok(k === stopAt && s.camapp.images.length === 4 && msg.includes(`tsnd_dtq with timeout -1 waits on a full queue: queue ${qid}`) && msg.includes(h8(A.send)),
-            `control: the session stops at shot ${stopAt}'s send to queue ${qid} from ${h8(A.send)} (shot ${k}, ${s.camapp.images.length} pictures): ${msg.slice(0, 300)}`);
+            `control: the session stops in shot ${stopAt}'s window at the AF module's send to queue ${qid} from ${h8(A.send)} (shot ${k}, ${s.camapp.images.length} pictures): ${msg.slice(0, 300)}`);
           t.stopped = k;
         } else ok(false, `shot ${k}: the session stopped: ${msg.slice(0, 600)}`);
         break;
       }
       const ev = posts.slice(p0), rd = reads.slice(r0);
       ok(s.camapp.images.length === k && s.camapp.images[k - 1]?.file?.size > 0, `shot ${k}: its picture recorded (${s.camapp.images.length} pictures)`);
-      ok(JSON.stringify(ev) === JSON.stringify(EVENTS), `shot ${k}: the AF module posts ${ev.map(h8).join(', ')} (want ${EVENTS.map(h8).join(', ')})`);
+      const want = !still ? EVENTS : k === 1 ? EVENTS.slice(0, 1) : [...EVENTS.slice(1), EVENTS[0]];
+      ok(JSON.stringify(ev) === JSON.stringify(want), `shot ${k}: the AF module posts ${ev.map(h8).join(', ')} (want ${want.map(h8).join(', ')})`);
       if (control) continue;
       ok(rd.filter((v) => v === 8).length === ev.length && rd.every((v) => v === 8 || v === E_TMOUT) && rd.at(-1) === E_TMOUT,
         `shot ${k}: SERV_MAIN reads each event (8 bytes) and ends on its timeout: ${JSON.stringify(rd)}`);
@@ -95,6 +104,11 @@ export async function servMainSession({ shots = SHOTS, control = false } = {}) {
     }
     if (control) ok(t.stopped === stopAt, `control: the session stopped at shot ${stopAt} (stopped at ${t.stopped ?? 'none'})`);
     else ok(s.camapp.images.length === shots, `${shots} pictures in one camapp 3 session (${s.camapp.images.length})`);
+    if (!control && still) {
+      run({ type: 'token', token: 'WAIT:1000' });
+      const all = Array.from({ length: shots }, () => EVENTS).flat();
+      ok(JSON.stringify(posts) === JSON.stringify(all), `the still states: over the session the AF module posts the four events a shot in order (${posts.length} posts, want ${all.length})`);
+    }
   } catch (e) {
     ok(false, `the session stopped: ${String(e?.message ?? e).slice(0, 600)}`);
   } finally {

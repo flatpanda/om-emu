@@ -118,7 +118,8 @@
 //   S-TAKECAM   no completion call for request 8 (CAM_NO_COMPLETION; every route), and the through request's end at
 //               TAKE_FUNC's through stop (CAM_THROUGH, through_end)
 //   (every route) TAKE's tasks' module events through the system's publish go to the application natively (TAKE_EVENT)
-// The still states (docs/hle-gaps/4.1.md 4.1.33; the session's take_still opt-in on the native route, off by default):
+// The still states (docs/hle-gaps/4.1.md 4.1.33; the session's take_still on the native route, the default since round 3;
+// the mutant takepic-hold is round 2's default, S-TAKEPIC's hold before TAKE_MAIN):
 // S-TAKEPIC does not hold the take-picture request, so TAKE_MAIN takes command 11 in RdyTrig2Wait natively and walks
 // RdyFcsTake, StlRdy1 and StlRdy2 into StlTake, and since round 2 StlTake to StlEnd2 (the paragraph after this one),
 // where S-TAKEPIC stands in for the capture at StlTake's capture request 7 (0x503b89f7). On the way:
@@ -142,7 +143,7 @@
 //               0x5013ebee calls it (`calls (a1)` with a0 the record and d0 its u16 status, 0x5013efcb..0x5013efda).
 //               What BC's completion writes into the parameter for command 7 first (0x5013ec34..) is not written (I).
 //               BC's other commands from TAKE's tasks, and command 7 from another task, run natively
-// StlTake to StlEnd2 (docs/hle-gaps/4.1.md 4.1.33, round 2; with the take_still opt-in): StlTake sets its pending words (0x62a3f03c..0x62a3f048,
+// StlTake to StlEnd2 (docs/hle-gaps/4.1.md 4.1.33, round 2; with take_still): StlTake sets its pending words (0x62a3f03c..0x62a3f048,
 // the set 0x5039a192, the clear 0x5039a2bb) and registers continuations on them (0x5039a5ad: a function run when its
 // bits are all clear, a 12-entry table at 0x62a3f050); every bit is cleared by a reply-table handler (STILL.tokens
 // lists who sends each token). S-TAKEPIC (camapp.mjs) stands in for the capture pipeline at StlTake's capture request:
@@ -167,7 +168,18 @@
 //               +45 1, +48 the callback 0x503b7176, which posts TAKE_POST token 84) runs natively; TAKE_EXPOSE keeps the
 //               callback (0x505940e7..0x505940f3) and calls it through 0x5059448b at once only where its still state
 //               0x62abd8d0 is 3 (0x50594132..0x50594150), else from EXP's side of the still's AE (I: the lab runs no
-//               EXP; S-TAKEAE answers EXP_MOVIE). S-TAKEAE calls it after the step
+//               EXP; S-TAKEAE answers EXP_MOVIE). Round 3 (4.1.33): the AE stays open to TAKE_MAIN's still end.
+//               TAKE_EXPOSE's 0x601 posts EXP_MOVIE 0x509 and waits on EXP_MOVIE_POST with +45 and +48 kept, which it
+//               clears after the answer (0x50594202..0x50594228); TAKE_EXPOSE's still end 0x505919db (TAKE_MAIN's
+//               0x503b719f, its one call in the image, from StlTake's continuation 0x503b303f in a single still)
+//               takes TAKE_EXPOSE out of its state 5 only while they are kept (0x50591b10..0x50591b24): argument 0
+//               5 -> 4 (0x50594262), 1 (a stop held) 5 -> 1 (0x50594512); and 0x503b719f's flag 0x62a4b874 has
+//               StlTake's TAKE_FOCUS command at the 0x601's reply (token 82) be 0x501, not RELEASE_END, so that
+//               RdyAbort's 0x401 is called back and sends TAKE_EXPOSE 0x501 (4 -> 1). S-TAKEAE holds the callback
+//               and EXP_MOVIE's answer to the 0x509 until the still end (ae601_release; StlEnd2's exit where none
+//               came) (I: on the camera EXP_MOVIE answers at the front end's frame event, 4.2.3; the order is the
+//               firmware's need, the time not read). RdyFcsTake's 0x600 runs natively under take_still (4 -> 5,
+//               its EXP side as round 2's). The mutant no-aehold answers both after the 0x601's step (the control)
 //   S-AFINFO    TAKE_MAIN's record fill 0x503bcd51 calls the AF library's still information 0x509b08f0 (at
 //               0x503bceee), whose 0x508c9bfe runs the library's per-mode function through 0xa33b262c (0x508c9cdd), an
 //               image-library job on the unit at 0x9c600000 the lab does not model (op 3, mode 0): not run, as the AF
@@ -278,8 +290,9 @@ const USF = { gate_on: 0x50064A69 };
 // (0x503a7bb8, H-TAKEMOV) and waits on its own flag for bit 0x200
 const CAM_THROUGH = { from: 0x506DEFA9, stop: 0x506DEFAD };
 // S-TAKEAE (the native route): TAKE_EXPOSE's queue and the commands answered in its reply form (0x500 and 0x501 native
-// since 4.1.32: their EXP side is take_ae_exp's; commands_4128 is the mutant takeae-500's, 4.1.28's form)
-const TAKE_AE = { queue: 0x5B, commands: new Set([0x600]), commands_4128: new Set([0x500, 0x501, 0x600]), exp_queue: 0x17, exp_post: 0x18, exp_frame: 0x5058BF17, exp_frame_wait: 0x50553A97 };
+// since 4.1.32: their EXP side is take_ae_exp's; commands_4128 is the mutant takeae-500's, 4.1.28's form; with the
+// still states none, commands_still: 0x600 natively, 4.1.33 round 3); exp_still, the EXP_MOVIE kind the 0x601's AE posts
+const TAKE_AE = { queue: 0x5B, commands: new Set([0x600]), commands_still: new Set(), commands_4128: new Set([0x500, 0x501, 0x600]), exp_queue: 0x17, exp_post: 0x18, exp_frame: 0x5058BF17, exp_frame_wait: 0x50553A97, exp_still: 0x509 };
 // the still states (take_still; the header's last paragraph): StlRdy2's still request 7 (its call's return), its
 // event-0x100 bits in S-STLCAP's order; STB_SEQ's init, tid word, entry and queue (H-STBSEQ); BC's API and the
 // command S-TAKEBC answers
@@ -301,7 +314,10 @@ const STILL = {
   sync: { 0x503B9314: 'request 7 of type 9 or 10 (0x503b92c5)', 0x503B92B3: 'request 137 (0x503b928e)' },
   bc_from: { 0x503B2C39: 7 },   // S-TAKEBC's command by its call's return (10 and 23 natively: the header's StlTake paragraph)
   bc_exec: [{ queue: 0x09, command: 2, token: 58, callback: true }, { queue: 0x09, command: 25, token: 61 }],
-  exp601: { handler: 0x505940A7, flag: 45, callback: 48 },
+  // TAKE_EXPOSE 0x601: its handler, the parameter's +45 and +48, TAKE_EXPOSE's still state (3: the handler calls the
+  // callback itself); round 3: TAKE_EXPOSE's still end (0x505919db, from TAKE_MAIN's 0x503b719f at 0x503b71bd, its one
+  // call in the image) and StlEnd2's exit (its call of the state change at 0x503b420e)
+  exp601: { handler: 0x505940A7, flag: 45, callback: 48, still_state: 0x62ABD8D0, end: 0x505919DB, stlend2_exit: 0x503B420E },
   afinfo: 0x509B08F0, af_area: [0, 0, 1, 1],   // (S-AFMKNT's areas, rec.mjs AF_AREA)
 };
 const CAM_REQUESTS = { 148: 'TAKE_FUNC_CP command 0, 0x502cd948', 6: 'TAKE_FUNC_CP command 0, 0x502cda61', 5: 'TAKE_FUNC_CP command 25, 0x506d99db' };
@@ -368,12 +384,13 @@ export class TakeProbe {
     this.ae_answers = 0;                                  // S-TAKEAE's replies so far
     this.fcs_req_answers = 0;                             // S-FCSREQ's replies so far
     this.ae_frames = 0;                                   // S-TAKEAE's EXP frame evaluations not run
-    // the still states (4.1.33): the session's take_still opt-in on the native route (not the default: after the still
-    // TAKE_EXPOSE stays in its state 4, 4.1.33 round 2)
-    this.still = this.native_route && !!session.opts.take_still;
+    // the still states (4.1.33): the session's take_still on the native route (the Player's default since round 3; the
+    // mutant takepic-hold is S-TAKEPIC's hold before TAKE_MAIN, round 2's default, the control)
+    this.still = this.native_route && !!session.opts.take_still && session.opts.mutant !== 'takepic-hold';
     this.still_reqs = [];                                 // S-TAKEPIC's StlTake requests {kind, q, t_ns}
     this.afinfo_skips = 0;                                // S-AFINFO's calls not run
     this.exp601_calls = 0;                                // S-TAKEAE's 0x601 callbacks
+    this.ae601 = null;                                    // S-TAKEAE's open 0x601 AE {items, answer, p} (round 3)
     this.stbseq_tid = null;                               // H-STBSEQ's task
     this.still_caps = [];                                 // S-STLCAP's requests {q, t_ns}
     this.bc_answers = [];                                 // S-TAKEBC's answers {command, record, t_ns}
@@ -492,7 +509,7 @@ export class TakeProbe {
     const q = r.d0 & 0xFFFF, m = lab.sim.u32(r.a0 >>> 0) >>> 0, n = lab.sim.u32((r.a0 >>> 0) + 4) >>> 0;
     const via = disasm(r.mdr) === TAKE_E143.send_return ? this.send_via : disasm(r.mdr), from = this.sender(r.mdr);
     const w = [0, 1, 2, 3].map((k) => (4 * k < n ? lab.sim.u32(m + 4 * k) >>> 0 : 0));
-    if (this.native_route && this.s.opts.mutant !== 'no-takeae' && q === TAKE_AE.queue && (this.s.opts.mutant === 'takeae-500' ? TAKE_AE.commands_4128 : TAKE_AE.commands).has(w[2])) return this.take_ae(h, r, task, w, via, from);   // S-TAKEAE
+    if (this.native_route && this.s.opts.mutant !== 'no-takeae' && q === TAKE_AE.queue && (this.s.opts.mutant === 'takeae-500' ? TAKE_AE.commands_4128 : this.still ? TAKE_AE.commands_still : TAKE_AE.commands).has(w[2])) return this.take_ae(h, r, task, w, via, from);   // S-TAKEAE
     if (this.native_route && this.s.opts.mutant !== 'no-takeae' && task === 'TAKE_EXPOSE' && q === TAKE_AE.exp_queue) return this.take_ae_exp(h, r, task, w, via, from);   // S-TAKEAE (EXP)
     if (this.native_route && FCS_REQ.queues[q] && this.s.opts.mutant !== 'no-fcsreq') return this.fcs_req(h, r, task, q, w, via, from);   // S-FCSREQ
     // S-TAKEPIC at StlTake (the header's StlTake paragraph): TAKE_MAIN's reply to the take-picture request it took
@@ -548,8 +565,10 @@ export class TakeProbe {
   // {u16 0, 0, 0} to word 0 (EXP_MOVIE_POST) after the step
   take_ae_exp(h, r, task, w, via, from) {
     if (w[0] !== TAKE_AE.exp_post) throw new TakeError(`S-TAKEAE: ${task} sends EXP_MOVIE 0x${w[2].toString(16)} with the reply queue ${w[0]}, not EXP_MOVIE_POST, from ${h8(from)}`);
-    this.pending.push({ what: `{0, 0, 0} -> EXP_MOVIE_POST (EXP_MOVIE 0x${w[2].toString(16)}'s answer, S-TAKEAE)`, run: () => { this.reply(w[0], [0, 0, 0]); this.ae_answers += 1; } });
-    this.record({ task, queue: TAKE_AE.exp_queue, name: 'EXP_MOVIE', command: w[2], parameter: w[3], token: w[1], sync: false, from, via, answer: `S-TAKEAE: EXP_MOVIE's answer {0, 0, 0} to EXP_MOVIE_POST` });
+    const item = { what: `{0, 0, 0} -> EXP_MOVIE_POST (EXP_MOVIE 0x${w[2].toString(16)}'s answer, S-TAKEAE)`, run: () => { this.reply(w[0], [0, 0, 0]); this.ae_answers += 1; } };
+    const held = this.ae601 && !this.ae601.answer && w[2] === TAKE_AE.exp_still;   // the 0x601's AE (exp601)
+    if (held) { this.ae601.items.push(item); this.ae601.answer = true; } else this.pending.push(item);
+    this.record({ task, queue: TAKE_AE.exp_queue, name: 'EXP_MOVIE', command: w[2], parameter: w[3], token: w[1], sync: false, from, via, answer: `S-TAKEAE: EXP_MOVIE's answer {0, 0, 0} to EXP_MOVIE_POST${held ? ' at TAKE_MAIN\'s still end (the 0x601\'s AE)' : ''}` });
     h.finish(r, { d0: 0 });
   }
   // S-FCSREQ (the native route; FCS_REQ's comment): a post to FCS_MOVIE_EXEC or FCS_IP_EXEC from TAKE's tasks, w its
@@ -699,6 +718,8 @@ export class TakeProbe {
     this.native.add(STILL.stbseq.queue);
     lab.hook(STILL.bc_api, (h, r) => this.take_bc(h, r), 'S-TAKEBC');
     lab.observe(STILL.exp601.handler, (l, r) => this.exp601(r), 'S-TAKEAE (TAKE_EXPOSE 0x601)');
+    lab.observe(STILL.exp601.end, () => this.ae601_release(`TAKE_EXPOSE's still end ${h8(STILL.exp601.end)}`), 'S-TAKEAE (the still end)');
+    lab.observe(STILL.exp601.stlend2_exit, () => this.ae601_release(`StlEnd2's exit ${h8(STILL.exp601.stlend2_exit)}`), 'S-TAKEAE (StlEnd2\'s exit)');
     lab.hook(STILL.afinfo, (h, r) => this.afinfo(h, r), 'S-AFINFO');
   }
   // S-TAKEPIC at StlTake (from cam_request; the header's StlTake paragraph): TAKE_MAIN's capture, readout and
@@ -755,14 +776,33 @@ export class TakeProbe {
   }
   // S-TAKEAE (the header's StlTake paragraph): TAKE_EXPOSE's 0x601 with a callback at the parameter's +48: called after
   // the step (calls, no argument read by 0x503b7176)
+  // Since 4.1.33 round 3 the AE the 0x601 opens stays open until TAKE_MAIN's still end (E.end): its callback and
+  // EXP_MOVIE's answer to its 0x509 (take_ae_exp) are held in this.ae601 and go after the step of that call
+  // (ae601_release); the mutant no-aehold answers both after the 0x601's step (round 2's order, the control)
   exp601(r) {
-    const p = r.a1 >>> 0, E = STILL.exp601;
+    const p = r.a1 >>> 0, E = STILL.exp601, lab = this.lab;
     if (!p || this.s.opts.mutant === 'no-exp601') return;
-    const cb = this.lab.sim.u32(p + E.callback) >>> 0;
-    if (!cb) return;
-    const at = disasm(cb);
-    this.pending.push({ what: `S-TAKEAE: TAKE_EXPOSE 0x601's callback ${h8(at)}`, run: () => { this.exp601_calls += 1; this.lab.calls(at, { d0: 0 }, undefined, undefined, LIMIT); } });
-    this.log.push(['ae', `TAKE_EXPOSE 0x601 (parameter ${h8(p)}): its callback ${h8(at)} after the step (S-TAKEAE)`]);
+    if (lab.sim.read(E.still_state, 1)[0] === 3) return;   // the handler calls the callback itself (0x50594132..0x50594150)
+    const cb = lab.sim.u32(p + E.callback) >>> 0;
+    if (!cb && lab.sim.read(p + E.flag, 1)[0] !== 1) return;   // no AE launched (0x50594202..0x50594214)
+    const at = cb ? disasm(cb) : null;
+    const items = at === null ? [] : [{ what: `S-TAKEAE: TAKE_EXPOSE 0x601's callback ${h8(at)}`, run: () => { this.exp601_calls += 1; lab.calls(at, { d0: 0 }, undefined, undefined, LIMIT); } }];
+    if (this.s.opts.mutant === 'no-aehold') {
+      this.pending.push(...items);
+      this.log.push(['ae', `TAKE_EXPOSE 0x601 (parameter ${h8(p)}): its callback ${at === null ? 'none' : h8(at)} after the step (S-TAKEAE, the mutant no-aehold)`]);
+      return;
+    }
+    this.ae601 = { items, answer: false, p };
+    this.log.push(['ae', `TAKE_EXPOSE 0x601 (parameter ${h8(p)}): its AE held open, its callback ${at === null ? 'none' : h8(at)} and EXP_MOVIE's answer until TAKE_MAIN's still end (S-TAKEAE)`]);
+  }
+  // S-TAKEAE: the 0x601's AE ends: what exp601 and take_ae_exp held goes after the step (from TAKE_EXPOSE's still end
+  // E.end, TAKE_MAIN's task, or StlEnd2's exit E.stlend2_exit where nothing called it)
+  ae601_release(why) {
+    const a = this.ae601;
+    if (!a) return;
+    this.ae601 = null;
+    this.pending.push(...a.items);
+    this.log.push(['ae', `TAKE_EXPOSE 0x601 (parameter ${h8(a.p)}): its AE ends at ${why}: ${a.items.length} answers after the step (S-TAKEAE)`]);
   }
   // S-AFMKNT on the still states (the header's StlTake paragraph; rec.mjs's, which H-TAKEFILLS installs for its own
   // takepic): the AF maker-note fill on the record a0, not run; the two crop areas the full frame, as rec.mjs's

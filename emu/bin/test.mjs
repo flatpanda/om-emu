@@ -483,7 +483,8 @@ if (take("the release route, rounds 2 and 4")) {
 // lever's off and a power-on (TAKE_FUNC_CP's stop: BC_EXEC command 1, the lens's camera-off; the mutant
 // bc-completion-all); the controls (the mutants no-fcsresult, no-takeae, no-fcsreq, no-throughend, no-thrready,
 // no-exposeshoot against the start's events, and --take stand-in's S-TAKERDY route); E146 and E147 each in a process of
-// its own under control camapp 3 with CPUs 2 and 3 native, at their lever's SW_2 (docs/hle-gaps/4.1.md 4.1.34)
+// its own under control camapp 3 with CPUs 2 and 3 native, at their lever's SW_2 (docs/hle-gaps/4.1.md 4.1.34), S2 on
+// TAKE_MAIN's still states as on E143 (4.1.35)
 if (take("the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC before TAKE_MAIN) in play")) {
   const { nativeSession, throughSession, recSession, powerSession, nativeControl } = await import('../test/test_take_native.mjs');
   const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_take_native.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);

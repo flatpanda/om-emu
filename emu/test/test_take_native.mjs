@@ -6,7 +6,8 @@
 // TAKE_MAIN, at the default lever (API_LEVER_SW_1, S-AF); the boot take-over's kind 0 gives the power-on TAKE's through
 // start (TAKE_FUNC 25, LV_START; 4.1.30) and S-THRREADY answers TAKE_FUNC_CP 85's through-frame wait at a mode change
 // (4.1.31); the start's S-EXPOSE runs where the GUI reaches the shooting screen (4.1.32). Since 2026-12-04 the route is
-// E143's default (--take auto, 4.1.32); --take stand-in (S-TAKERDY's route) is the opt-out and the control
+// E143's default (--take auto, 4.1.32); --take stand-in (S-TAKERDY's route) is the opt-out and the control. On E146 and
+// E147 (OM_EMU_MODEL) the same sessions run opt-in (4.1.34), with the still states since 4.1.35
 //   nativeSession   S-MODACK answers neither TAKE queue; the power-on's through start (module 9 state 1, TAKE_FUNC 25,
 //                   LV_START, no S-THRTAKEOVER); two full
 //                   shots: S1 is TAKE_MAIN's own take-ready with the AF (TAKE_FOCUS's RELEASE_READY_START leaves its
@@ -59,7 +60,8 @@ import { QID } from '../src/lab/take.mjs';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 // E146 and E147 (OM_EMU_MODEL; docs/hle-gaps/4.1.md 4.1.34): the route needs control camapp 3 and CPUs 2 and 3
-// native, each opt-in there (their defaults camapp 1 and stand-in)
+// native, each opt-in there (their defaults camapp 1 and stand-in, which 4.1.35 measured and keeps); the still states
+// run there too since 4.1.35
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };
 // (TAKE_MAIN's context: its state at +0, its pending word at +0x24, 4.1.10)
 const MAIN_STATE = A(0x62A3F018), MAIN_STATES = A(0x605BFBC8), MAIN_PENDING = MAIN_STATE + 0x24;
@@ -128,8 +130,8 @@ const S2 = ['103:824', '106:791', '106:790', '109:786'];
 const S2_STILL = ['103:824', '106:792', '106:1169', '106:789', '106:791', '106:790', '109:786'];
 const UP = ['109:828', '110:827', '111:793', '111:1078', '101:1168', '101:782'];
 
-// the checks of one full shot at the default lever (o: shot()'s result; held: the mutant takepic-hold's route, and
-// E146's and E147's, where take.mjs's still route is off, 4.1.34)
+// the checks of one full shot at the default lever (o: shot()'s result; held: the mutant takepic-hold's route; E146
+// and E147 run the still states as E143 since 4.1.35)
 function shotChecks(ok, tag, o, first = false, held = false) {
   const rq = o.rq;
   ok(JSON.stringify(o.s1) === JSON.stringify(S1_AF), `${tag}: S1 is 826 in 101, the AF's 781 and TAKE_MAIN's take-ready 794 in 102: ${o.s1}`);
@@ -202,8 +204,7 @@ export async function nativeSession() {
       `${tag}: the power-on's through start natively: module 9 in state 1 (kind 0), TAKE_FUNC 25 and TAKE_FOCUS's LV_START, no S-THRTAKEOVER: ${c25} ${lv}`);
     for (const n of [1, 2]) shotChecks(ok, `${tag} shot ${n}`, shot(), n === 1);
     const used = pl.stand_ins_in_use();
-    // (E143: the still states, the default since 4.1.33 round 3; E146 and E147: S-TAKEPIC's hold before TAKE_MAIN,
-    // take.mjs's still route being E143's alone, 4.1.34)
+    // (the still states, the default since 4.1.33 round 3; on E146 and E147 too since 4.1.35)
     const route = take.still ? ['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC'] : ['S-TAKECMPL'];
     ok(take.still && [...(SW1 ? ['S-FCSRESULT', 'S-AFRESULT'] : []), 'S-TAKEAE', 'S-TAKEPIC', 'H-TAKEMAIN', 'H-TAKEFOCUS', 'H-TAKEINIT', 'S-TAKEREQ', ...route].every((n) => used.includes(n)) && !['S-RELSEQ', 'S-TAKERDY', ...(take.still ? ['S-TAKECMPL'] : ['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC'])].some((n) => used.includes(n)),
       `${tag}: the stand-ins (the still states ${take.still ? 'on' : 'off'}): ${used.filter((n) => /TAKE|RELSEQ|AFRES|FCS|STB|STL/.test(n)).join(' ')}`);
@@ -226,7 +227,8 @@ export async function nativeSession() {
   return { checks, bad };
 }
 
-// the still states (take_still, 4.1.33; the default since round 3): S2's take-picture request reaches TAKE_MAIN, which walks RdyFcsTake,
+// the still states (take_still, 4.1.33; the default since round 3; E146 and E147 since 4.1.35, their addresses by the
+// port's map): S2's take-picture request reaches TAKE_MAIN, which walks RdyFcsTake,
 // StlRdy1 and StlRdy2 natively (STB_SEQ's command 1 natively, H-STBSEQ; the still request 7's events, S-STLCAP; BC's
 // command 7, S-TAKEBC) and enters StlTake, where the capture's request 7 (0x503b89f7) stops the run; the mutant
 // no-takebc leaves StlRdy2 waiting on the pending bit 0x20000 (token 55)

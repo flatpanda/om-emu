@@ -173,7 +173,10 @@ export async function traceSession() {
 }
 
 async function e143({ ok }, { T, step }) {
-  const GET = '0x503c49ab', MALLOC = '0x50002fdc', STACK = 'trace:mem:0x62458200:64:w';   // the settings getter; S-HEAP's malloc hook; a task stack
+  // (the task stack: on the native TAKE route, E143's default since 2026-12-04, H-TAKEFOCUS's interface init 0x506ea9d7
+  // takes two 16 KiB blocks from S-HEAP first, 0x506ea8e2 and 0x506ea8fc, so the stacks after them lie 0x8000 higher
+  // than on --take stand-in, where 0x62458200 was this one; docs/hle-gaps/4.1.md 4.1.32)
+  const GET = '0x503c49ab', MALLOC = '0x50002fdc', STACK = 'trace:mem:0x62460200:64:w';   // the settings getter; S-HEAP's malloc hook; a task stack
   const FLOW = ['wait:1500', 's1', 'wait:1200', 's2:down', 'wait:300', 's2:up', 'wait:3000', 'menu', 'wait:800'];
   const base = cli(['--model', 'E143', ...FLOW]);
   const tr = cli(['--model', 'E143', `trace:${GET},${MALLOC}`, STACK, ...FLOW]);
@@ -184,12 +187,12 @@ async function e143({ ok }, { T, step }) {
   const arm = step(tr, `trace:${GET},${MALLOC}`), w = step(tr, 'wait:1500');
   ok(JSON.stringify(arm.armed?.trace?.pcs) === `["${GET}","${MALLOC}"]` && JSON.stringify(arm.hooked) === `[{"pc":"${MALLOC}","hook":"S-HEAP malloc","pass":false}]`, `E143 the arming record: ${JSON.stringify(arm)}`);
   const total = Object.values(w.hit_counts ?? {}).reduce((a, b) => a + b, 0);
-  ok(w.hits?.length === HITS_PER_STEP && w.hits_dropped === total - HITS_PER_STEP && w.hit_counts?.[GET] > 100 && w.hit_counts?.[MALLOC] > 0 && w.hit_counts?.['mem 0x62458200+64:w'] > 0,
+  ok(w.hits?.length === HITS_PER_STEP && w.hits_dropped === total - HITS_PER_STEP && w.hit_counts?.[GET] > 100 && w.hit_counts?.[MALLOC] > 0 && w.hit_counts?.['mem 0x62460200+64:w'] > 0,
     `E143 a record's hits bounded, the rest counted: ${w.hits?.length} ${w.hits_dropped} ${JSON.stringify(w.hit_counts)}`);
   const all = tr.steps.flatMap((x) => x.hits ?? []);
   const hookHit = all.find((x) => x.kind === 'hook'), memHit = all.find((x) => x.kind === 'mem');
-  ok(hookHit?.pc === MALLOC && hookHit.hook === 'S-HEAP malloc' && memHit?.range === '0x62458200+64:w' && memHit.dir === 'w' &&
-    Number(memHit.addr) >= 0x62458200 && Number(memHit.addr) < 0x62458240 && /^0x5/.test(memHit.pc) && typeof memHit.regs?.sp === 'string',
+  ok(hookHit?.pc === MALLOC && hookHit.hook === 'S-HEAP malloc' && memHit?.range === '0x62460200+64:w' && memHit.dir === 'w' &&
+    Number(memHit.addr) >= 0x62460200 && Number(memHit.addr) < 0x62460240 && /^0x5/.test(memHit.pc) && typeof memHit.regs?.sp === 'string',
     `E143 the hits' kinds: ${JSON.stringify([hookHit, memHit].map((x) => x && { ...x, regs: x.regs?.pc }))}`);
   const sums = {};
   for (const x of tr.steps) for (const [k, v] of Object.entries(x.hit_counts ?? {})) sums[k] = (sums[k] ?? 0) + v;

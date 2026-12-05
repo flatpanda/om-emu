@@ -20,9 +20,11 @@
 //                 run after it (every step, the harness stack and 64 MiB of DRAM) is the run without it; --a15 off publishes
 //                 no frame where on publishes one; --device evf and the eye sensor's switch: shot: takes the EVF's
 //                 frame, the same frame after the round trip under camapp 1 (--camapp 1); under control camapp 3,
-//                 E143's default, the application's switch back to the EVF sets OSD1-3 at level 101 (PLANC 0xca,
-//                 DISPLAY cmd 7's level table entry 7) where the start's direct open left 128, so the frame differs
-//                 and A-EVFLEVEL-1 is listed (docs/om1-vsc-spec.md section 9 item 3); the lv and eye tokens switch the display (eye:down refused); --osd-errors: a step whose engine refused a picture fails by default and only reports
+//                 E143's default, with the native TAKE route (the default since 2026-12-04) the start already sends
+//                 DISPLAY cmd 7 (OSD1-3 at level 101, PLANC 0xca, the level table's entry 7) and the application's
+//                 switch back to the EVF sets 101 again, so the frame is the start's after the round trip and
+//                 A-EVFLEVEL-1 is listed (docs/om1-vsc-spec.md section 9 item 3; on --take stand-in the start's
+//                 direct open left 128, docs/hle-gaps/4.1.md 4.1.32); the lv and eye tokens switch the display (eye:down refused); --osd-errors: a step whose engine refused a picture fails by default and only reports
 //                 with report (the refusal counted through the module API; test_osdwrap.mjs makes real ones); on
 //                 E118, the default is report and fail fails the step.
 //                 E147 (bin/test.mjs runs it in a child with OM_EMU_MODEL=E147): a 32-word stack capture at the
@@ -186,10 +188,10 @@ async function e143({ ok }, { T, step }) {
     gb.length === 64 && gb.subarray(16).every((x) => x === POISON), `E143 a dump across a gap under --loaded on: rc ${gu.rc} ${JSON.stringify(gr).slice(0, 400)}`);
 
   // a breakpoint at a hooked pc: the stop before the hook answers, a dump there, the run after it unchanged
-  const hb = cli(['--model', 'E143', '--out', T('h'), `break:${MALLOC}`, 'wait:1500', 'dump:0x62458200:0x100:stk.bin', 'break:off', 'resume', ...FLOW.slice(1)]);
+  const hb = cli(['--model', 'E143', '--out', T('h'), `break:${MALLOC}`, 'wait:1500', 'dump:0x62460200:0x100:stk.bin', 'break:off', 'resume', ...FLOW.slice(1)]);
   const hs = step(hb, 'wait:1500'), hr = step(hb, 'resume'), b0 = step(base, 'wait:1500');
   ok(hb.rc === 0 && hs.stopped?.kind === 'break' && hs.stopped.pc === MALLOC && hs.stopped.hook === 'S-HEAP malloc' && JSON.stringify(step(hb, `break:${MALLOC}`).hooked_breaks) === `[{"pc":"${MALLOC}","hook":"S-HEAP malloc"}]` &&
-    hs.lab_ns < b0.lab_ns && step(hb, 'dump:0x62458200:0x100:stk.bin').ok, `E143 a break at the malloc hook: rc ${hb.rc} ${JSON.stringify(hs.stopped ?? hs).slice(0, 300)} | ${hb.last}`);
+    hs.lab_ns < b0.lab_ns && step(hb, 'dump:0x62460200:0x100:stk.bin').ok, `E143 a break at the malloc hook: rc ${hb.rc} ${JSON.stringify(hs.stopped ?? hs).slice(0, 300)} | ${hb.last}`);
   ok(hr.lab_ns === b0.lab_ns && hr.frame === b0.frame && JSON.stringify(shape(hb).slice(-(FLOW.length - 1))) === JSON.stringify(shape(base).slice(-(FLOW.length - 1))),
     `E143 the run after the hook's stop is the unstopped run's: ${JSON.stringify([hr.lab_ns, hr.frame])} ${JSON.stringify([b0.lab_ns, b0.frame])}`);
 
@@ -207,7 +209,7 @@ async function e143({ ok }, { T, step }) {
   // step of a pass-through observer (obs-vt4, whose movm pushes: the step leaves a debug stop pending, which the call's
   // own continue would take at once; control, by hand: without the drop the call ends at the trampoline, FirmwareError
   // 'stopped at 0xa2100000'); each answers as between ticks and the run after it is the run without it
-  const lw = cli(['--model', 'E143', 'trace:mem:0x62458200:64:w', 'wait:300']), first = step(lw, 'wait:300').hits?.find((x) => x.kind === 'mem');
+  const lw = cli(['--model', 'E143', 'trace:mem:0x62460200:64:w', 'wait:300']), first = step(lw, 'wait:300').hits?.find((x) => x.kind === 'mem');
   const CW = first ? [`break:mem:${first.addr}:${first.size}:w`, 'wait:300', 'break:off'] : [], CTAIL = ['resume', ...FLOW, RAM];
   const cwa = cli(['--model', 'E143', '--out', T('cwa'), ...CW, ...CTAIL]), cwb = cli(['--model', 'E143', '--out', T('cwb'), ...CW, `call:${GET}:d0=24`, ...CTAIL]);
   const cwc = step(cwb, `call:${GET}:d0=24`), cws = step(cwb, 'wait:300').stopped;
@@ -231,12 +233,15 @@ async function e143({ ok }, { T, step }) {
   ok(off.rc === 1 && /FAILED at step 4 \(shot:a\.png\): no frame published yet/.test(off.last) && !off.sum?.stand_ins?.includes('A15') && on.rc === 0 && step(on, 'shot:a.png').device === 'tft' && on.sum?.stand_ins?.includes('A15'),
     `E143 --a15 off publishes no frame, on does: ${off.last} | ${on.last}`);
   // camapp: '1' the lab's own switch (the EVF's frame the same after the round trip), null the default (control camapp
-  // 3: the application's switch back to the EVF takes the level table's 101 for OSD1-3, the start's open 128)
+  // 3 and the native TAKE route: the start already sends DISPLAY cmd 7, the level table's 101 for OSD1-3, and the
+  // application's switch back to the EVF takes 101 again, so the frame is the start's after the round trip with
+  // A-EVFLEVEL-1 in use; on --take stand-in the start's open left 128 and the frames differed; docs/hle-gaps/4.1.md
+  // 4.1.32)
   for (const camapp of ['1', null]) {
     const ev = cli(['--model', 'E143', '--out', T('e'), ...(camapp ? ['--camapp', camapp] : []), '--device', 'evf', 'wait:1500', 'info', 'wait:300', 'shot:a.png', 'switch:eye=0', 'wait:800', 'shot:b.png', 'switch:eye=1', 'wait:800', 'shot:c.png']);
     const [sa, sb, sc] = ['shot:a.png', 'shot:b.png', 'shot:c.png'].map((x) => step(ev, x)), level = ev.sum?.stand_ins?.includes('A-EVFLEVEL-1');
     ok(ev.rc === 0 && sa.device === 'evf' && JSON.stringify(sa.size) === '[1600,1200]' && sb.device === 'tft' && JSON.stringify(sb.size) === '[900,600]' && sc.device === 'evf' && ev.sum?.stand_ins?.includes('H-STOREFIRST')
-      && (camapp ? sa.frame === sc.frame && !level : sa.frame !== sc.frame && level),
+      && sa.frame === sc.frame && level === !camapp,
       `E143 --device evf and the eye sensor (camapp ${camapp ?? 'default'}): ${ev.last} A-EVFLEVEL-1 ${level} ${JSON.stringify([sa, sb, sc].map((x) => [x.device, x.size, x.frame]))}`);
   }
 

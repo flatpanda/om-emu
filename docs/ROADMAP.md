@@ -1047,7 +1047,9 @@ lab's stand-ins for its key mapping, request sequences and display-switch re-ent
 - UI_IN's module init: on E143 it runs natively since 2026-11-23 (H-UIININIT, S-WAKEFACTOR; hle-gaps/4.7.md 4.7.17)
   but for `0x5014d97a` (not read); its key init `0x5014d62e` reads and arms group 1's eight GIO key pins against the
   board's pin model since 2026-11-24 (H-GIOKEYS, 4.7.21; key inputs still S-KEYBITS'); S-BOOTKEY and H-UIINRING are
-  retired there. E146 and E147 still run only the ring init (H-UIINRING) and set the boot key (S-BOOTKEY); the board
+  retired there. On E146 and E147 it runs natively since 2026-12-05 (4.7.23) but for their key inits (no GIO key pins
+  on their boards) and E146's `0x501516db`; E147's A/D open finds none of its four channels (no H-ADINIT there), and
+  both start with no USB cable as E143 does. The board
   byte that selects the bit-table variant is open. The A/D driver's init runs before it on E143 since 2026-11-24
   (H-ADINIT, the converter at `0x98c00000`; hle-gaps/4.7.md 4.7.20), so its channel open reads the mode dial's channel
   through the converter (since 2026-11-26 `om1.adc` also supports channels 8 at `+0x70` and 9 at `+0x74` and refuses the

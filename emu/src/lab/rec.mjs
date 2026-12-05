@@ -57,7 +57,8 @@
 // block's zeros (no crop area, no zoom ratio set)
 //
 //   H-EXIFINIT  the EXIF module's init (0x504298bd, the start function's call at 0x501e9a7c, not run by the lab)
-//               natively before the first picture: the EXIF parameter template (0x62a6c358, 92252 bytes; 0x5042aca2:
+//               natively before the first picture (with TAKE_MAIN's still states natively, at the application's start:
+//               exif_init, take.mjs bring_up): the EXIF parameter template (0x62a6c358, 92252 bytes; 0x5042aca2:
 //               the versions 0231 / 0100, R98, and Make and Model from the settings store, ids 11073 and 25329, through
 //               0x5042ceb5), then the cache flush K-CFLUSH 0x5004e68a (called from 0x504298ef), answered
 //   H-RECINIT   REC's module init (0x50539665, the start function's call at 0x501e9806) natively before the first
@@ -495,6 +496,7 @@ export class RecFile {
     this.reply = null;             // REC_FILE's reply to the last packet's requester, taken (recFileInline's version)
     this.pictures = 0;
     this.started = false;
+    this.exif_make = null;         // H-EXIFINIT run: the template's Make (exif_init)
     // REC_IMAGE natively (the rule's facts) where REC is recFile's version, REC_FILE on its flag (src/fw/facts.mjs
     // readPlacedFacts reads 'rec_image' there); the E144 family's (recFileQueue: REC_FILE on its queue alone, no flag)
     // keeps S-RECIMAGE
@@ -532,17 +534,27 @@ export class RecFile {
   // there, where H-EXPINIT did not run IMG_PRECON's init
   exif_set() { return this.R.exif.set !== undefined; }
   precon_by_rec() { return this.exif_set() && this.s.camapp?.take?.exp_tid == null; }
+  // H-EXIFINIT (once): the EXIF module's init natively, its template's Make returned. At the first picture's bring-up,
+  // or earlier where TAKE_MAIN's still states run natively (take.mjs bring_up, take_still): there StlRdy2's shot-record
+  // fill copies the template into the shot's record before the picture (0x504298f9), and a template the init had not
+  // yet filled left the session's first file with an empty Make and Model (X, 2026-12-05: P1010001.JPG Make '', its
+  // second shot 'OM Digital Solutions')
+  exif_init() {
+    if (this.exif_make !== null) return this.exif_make;
+    const lab = this.lab, X = this.R.exif;
+    if (X.cflush !== null) lab.wrap(K_CFLUSH, (prev) => (h, r) => disasm(r.mdr) === X.cflush ? h.finish(r) : prev(h, r), 'K-CFLUSH');
+    lab.call(X.init, null, null, null, 2000000);
+    const make = this.text(X.template + X.tags.make, 24);
+    if (!make) throw new RecError(`H-EXIFINIT: the EXIF template ${h8(X.template)} has no Make after the init`);
+    return (this.exif_make = make);
+  }
   // H-EXIFINIT, H-RECINIT, H-RECFILE (with REC_IMAGE natively also H-RECSHARED, H-RECIMGPRO, H-RECIMAGE; with the EXIF
   // set natively also H-RECPRECON), at the first picture (I: in the lab nothing reads REC's or the EXIF module's state
   // before it, as TAKE, REC_MAIN and REC_PREPRO do not run; at the bring-up they would shift every later session's
   // instruction counts for no change the firmware sees)
   bring_up() {
     this.started = true;
-    const lab = this.lab, R = this.R, X = R.exif, I = this.image;
-    if (X.cflush !== null) lab.wrap(K_CFLUSH, (prev) => (h, r) => disasm(r.mdr) === X.cflush ? h.finish(r) : prev(h, r), 'K-CFLUSH');
-    lab.call(X.init, null, null, null, 2000000);
-    const make = this.text(X.template + X.tags.make, 24);
-    if (!make) throw new RecError(`H-EXIFINIT: the EXIF template ${h8(X.template)} has no Make after the init`);
+    const lab = this.lab, R = this.R, I = this.image, make = this.exif_init();
     if (this.precon_by_rec()) {
       const rc = lab.call(A(PRECON_INIT), null, null, null, 2000000).d0 & 0xFFFF;
       if (rc !== 0) throw new RecError(`H-RECPRECON: IMG_PRECON's init ${h8(A(PRECON_INIT))} returned ${rc}`);

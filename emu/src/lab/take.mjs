@@ -495,6 +495,8 @@ export class TakeProbe {
     if (this.native_route) this.mov_bring_up();                         // H-TAKEMOV (the native route)
     this.stb_bring_up();                                                // the strobe (below)
     if (this.still) this.stbseq_bring_up();                             // H-STBSEQ (4.1.33)
+    // H-EXIFINIT before TAKE_MAIN's still states: StlRdy2's shot-record fill copies the EXIF template (rec.mjs exif_init)
+    if (this.still) s.storage?.rec?.exif_init();
     this.focus_bring_up();                                              // round 3 (below)
   }
   // the request's sender: the caller of the send helper it went through (TAKE's 0x502ce57b and its wrappers, the

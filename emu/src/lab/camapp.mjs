@@ -1147,7 +1147,7 @@ export class CamApp {
     this.expose_deferred = false;   // S-EXPOSE: the start's step ended before the shooting screen (pump)
     this.shooting = false;     // S-RELSEQ: the shooting service runs
     // S-SHUTTERSND (shuttersnd.mjs): the mechanical shutter's sound at each release, where the host plays sound
-    this.shutter_sound = session.audio ? new ShutterSound(session.audio) : null;
+    this.shutter_sound = session.audio ? new ShutterSound(session.audio, () => session.audio_hw?.drain()) : null;
   }
   // S-CAMAPP: run inside the session's step 'camapp start'.
   start() {

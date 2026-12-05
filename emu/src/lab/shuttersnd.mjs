@@ -77,9 +77,14 @@ export function shutterClick(kind, rate = SHUTTER_RATE) {
 // process and shared (an event keeps its samples, which nothing writes).
 const CLICKS = new Map();
 const click = (kind) => { let c = CLICKS.get(kind); if (!c) CLICKS.set(kind, c = shutterClick(kind)); return c; };
+// before: called ahead of each click (the session's drain of the native audio port's played slots, audiohw.mjs), so
+// that the output's events stay in lab-time order: a click emitted inside a step would otherwise go ahead of the
+// firmware's sound played earlier in that step, which the step's end drains (X, 2026-12-05: with TAKE_MAIN's still
+// states the open click comes in the step whose end drains S1's AF beep, and the beep's event fell between the clicks)
 export class ShutterSound {
-  constructor(out) {
+  constructor(out, before = null) {
     this.out = out;
+    this.before = before;
     this.opened = 0;             // open clicks emitted (the player lists S-SHUTTERSND once one was)
     this.closed = 0;
   }
@@ -88,6 +93,7 @@ export class ShutterSound {
   // it ends at t_ns (END_EXPOSE's due time)
   close(t_ns) { this.emit('close', t_ns); this.closed += 1; }
   emit(kind, t_ns) {
+    this.before?.();
     this.out.emit({ t_lab_ns: Math.round(t_ns), rate: SHUTTER_RATE, channels: 1, samples: click(kind), source: STAND_IN });
   }
 }

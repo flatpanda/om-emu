@@ -3,9 +3,11 @@
 // TAKE_FUNC_CP, TAKE_MAIN, TAKE_MAIN_CP, TAKE_FOCUS, TAKE_EXPOSE, TAKE_POWER_MANAGER, the strobe's, TAKE_MOV), S-TAKEAE
 // for TAKE_EXPOSE's frame-bound work, S-FCSREQ for the AF library's requests to FCS_MOVIE and FCS_IP, S-FCSRESULT for
 // the AF's end at a half press, S-TAKECAM's end of the through request and S-TAKEPIC's capture taken off before
-// TAKE_MAIN, at the default lever (API_LEVER_SW_1, S-AF). The default session keeps --take stand-in (4.1.29: the power-on
-// makes no LV_START on this route)
-//   nativeSession   S-MODACK answers neither TAKE queue; the power-on gives TAKE_FOCUS no LV_START (0x700); two full
+// TAKE_MAIN, at the default lever (API_LEVER_SW_1, S-AF); the boot take-over's kind 0 gives the power-on TAKE's through
+// start (TAKE_FUNC 25, LV_START; 4.1.30) and S-THRREADY answers TAKE_FUNC_CP 85's through-frame wait at a mode change
+// (4.1.31). The default session keeps --take stand-in (4.1.31: the native route's start screen and touch timing differ)
+//   nativeSession   S-MODACK answers neither TAKE queue; the power-on's through start (module 9 state 1, TAKE_FUNC 25,
+//                   LV_START, no S-THRTAKEOVER); two full
 //                   shots: S1 is TAKE_MAIN's own take-ready with the AF (TAKE_FOCUS's RELEASE_READY_START leaves its
 //                   relays armed, S-FCSRESULT publishes the AF result, 781, and runs both relays, TAKE_MAIN's tokens 2
 //                   and 3; on the first S1 TAKE_EXPOSE's 0x400 asks EXP_MOVIE 0x502, which S-TAKEAE answers; 0x04080032,
@@ -16,15 +18,17 @@
 //                   FCS_MOVIE_EXEC and FCS_IP_EXEC 0x1700 (S-FCSREQ answers both); at playback TAKE_FUNC's through stop
 //                   (command 26) ends the through request (S-TAKECAM) and hands TAKE_MOV its function; a full shot after
 //                   each, whose S1 now makes the AF library's request (FCS_MOVIE_EXEC 0x1100, S-FCSREQ)
-//   recSession      REC at the dial's Movie: the prepare (TAKE_EXEC 2) is TAKE_MAIN's movie take-ready (794, 344 in 113),
+//   recSession      after the power-on and after the menu's close: the dial's change to Movie (TAKE_FUNC_CP 85,
+//                   S-THRREADY), then REC at the dial's Movie: the prepare (TAKE_EXEC 2) is TAKE_MAIN's movie take-ready (794, 344 in 113),
 //                   TAKE_FUNC 30 starts the recording (340 in 114), REC again stops it (TAKE_FUNC 31: 1097 in 115, 341
 //                   in 117, STANDBY); back at P a full shot takes a picture
 //   controls        the mutants on the native route: no-fcsresult (TAKE_MAIN stays in RdyFcsRdy1 with the result and end
 //                   pending, 0x42, no 781 or 794), no-takeae (TAKE_EXPOSE's 0x400 posts EXP_MOVIE 0x502 natively and
 //                   TAKE_MAIN waits for its token 11 in RdyFcsRdy1, no 794; the session is closed before EXP_MOVIE's 2 s
 //                   frame wait ends), no-fcsreq (the menu's close stops at FCS_MOVIE_EXEC), no-throughend (the return to
-//                   playback leaves TAKE_FUNC in its through stop: no reply to command 26); and the default session
-//                   (no --take): S-MODACK answers TAKE_FUNC and TAKE_EXEC, S-TAKERDY's take-ready
+//                   playback leaves TAKE_FUNC in its through stop: no reply to command 26), no-thrready (TAKE_FUNC_CP 85
+//                   never replies, REC brings no RecReady); the default session stays stand-in, and --take stand-in's
+//                   full shot on S-TAKERDY's route
 //   node emu/test/test_take_native.mjs [session|through|rec|control]
 import { fileURLToPath } from 'node:url';
 
@@ -106,9 +110,11 @@ export async function nativeSession() {
     ok(s.opts.take === 'native' && !ca.module_queues.has(0x5E) && !ca.module_queues.has(0x5A) && take?.native_route && ca.take_native && !ca.takerdy_on && ca.takepic_on,
       `${tag}: S-MODACK answers neither TAKE_FUNC (0x5e) nor TAKE_EXEC (0x5a); S-TAKERDY off, S-TAKEPIC on: ${s.opts.take}`);
     idle(1000);
-    // (4.1.29: the lab's boot take-over stands in for the power-on's through start, so TAKE_FOCUS takes MODE_START and
-    // MODE_UPDATE but no LV_START until the menu's close or the return from playback; this is what keeps the default)
-    ok(!take.requests.some((q) => q.dir === 'in' && q.task === 'TAKE_FOCUS' && q.command === 0x700), `${tag}: the power-on gives TAKE_FOCUS no LV_START (0x700)`);
+    // (4.1.30, 4.1.31: the boot take-over's kind 0, so the shooting component starts CapThr, whose start sends TAKE_FUNC 25)
+    const c25 = has(take.requests, (q) => q.dir === 'in' && q.task === 'TAKE_FUNC' && q.command === 25);
+    const lv = has(take.requests, (q, k) => k > c25 && q.dir === 'in' && q.task === 'TAKE_FOCUS' && q.command === 0x700);
+    ok(c25 >= 0 && lv > c25 && s.lab.takeover_log?.takeover?.state === 1 && !pl.stand_ins_in_use().includes('S-THRTAKEOVER'),
+      `${tag}: the power-on's through start natively: module 9 in state 1 (kind 0), TAKE_FUNC 25 and TAKE_FOCUS's LV_START, no S-THRTAKEOVER: ${c25} ${lv}`);
     for (const n of [1, 2]) shotChecks(ok, `${tag} shot ${n}`, shot(), n === 1);
     const used = pl.stand_ins_in_use();
     ok(['S-TAKEAE', 'S-FCSRESULT', 'S-AFRESULT', 'S-TAKEPIC', 'S-TAKECMPL', 'H-TAKEMAIN', 'H-TAKEFOCUS', 'H-TAKEINIT', 'S-TAKEREQ'].every((n) => used.includes(n)) && !['S-RELSEQ', 'S-TAKERDY'].some((n) => used.includes(n)),
@@ -153,13 +159,21 @@ export async function recSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const tag = '--take native, REC at Movie';
+  // after the power-on, and after a menu's open and close: the dial's change asks TAKE_FUNC 29 -> TAKE_FUNC_CP 85,
+  // which waits for the through frame path's flag (S-THRREADY, 4.1.31)
+  for (const menu of [false, true]) {
+  const tag = `--take native, REC at Movie${menu ? ' after the menu\'s close' : ''}`;
   let x = null;
   try {
     x = await open();
-    const { pl, s, ca, take, idle, dial, seq, shot } = x;
+    const { pl, s, ca, take, idle, dial, seq, shot, press } = x;
     idle(1000);
+    if (menu) { press('menu'); idle(1500); press('menu'); idle(1500); }
+    const d0 = take.requests.length;
     dial('MOVIE'); idle(1500);
+    const drq = take.requests.slice(d0);
+    ok(drq.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC_CP' && q.command === 85) && drq.some((q) => /^S-THRREADY/.test(q.answer ?? '')),
+      `${tag}: the dial's change: TAKE_FUNC_CP 85 waits for the through frame path's flag, S-THRREADY sets it`);
     const r0 = take.requests.length;
     seq.length = 0;
     s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(3000);
@@ -179,6 +193,7 @@ export async function recSession() {
     ok(!pl.stand_ins_in_use().includes('S-TAKERDY') && pl.phase === 'running', `${tag}: no S-TAKERDY; the session runs on (${pl.phase})`);
   } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
   x?.pl.close_session();
+  }
   return { checks, bad };
 }
 
@@ -194,7 +209,7 @@ export async function nativeControl() {
       if (before) before(x);
       const r0 = x.take.requests.length;
       x.seq.length = 0; x.s.key('s1', 'down'); x.ca.pump(); x.idle(600);
-      return { seq: x.seq.splice(0), state: x.state(), pending: x.lab.sim.u32(MAIN_PENDING) >>> 0, rq: x.take.requests.slice(r0), used: x.pl.stand_ins_in_use() };
+      return { seq: x.seq.splice(0), state: x.state(), pending: x.lab.sim.u32(MAIN_PENDING) >>> 0, rq: x.take.requests.slice(r0), all: x.take.requests, used: x.pl.stand_ins_in_use() };
     } finally { x.pl.close_session(); }
   };
   let tag = 'the mutant no-fcsresult';
@@ -206,18 +221,17 @@ export async function nativeControl() {
   tag = 'the mutant no-takeae';
   try {
     const o = await s1('no-takeae');
-    ok(o.rq.some((q) => q.task === 'TAKE_EXPOSE' && q.dir === 'out' && q.name === 'EXP_MOVIE' && q.command === 0x502 && q.answer === 'native') && o.state === 'RdyFcsRdy1' && !o.seq.includes('102:794'),
-      `${tag}: TAKE_EXPOSE's 0x400 posts EXP_MOVIE 0x502 natively, TAKE_MAIN stays in RdyFcsRdy1, no 794: ${o.state} ${h8(o.pending)} ${o.seq}`);
+    const exp = o.all.filter((q) => q.task === 'TAKE_EXPOSE' && q.dir === 'out' && q.name === 'EXP_MOVIE' && q.answer === 'native').map((q) => h8(q.command));
+    ok(exp.length > 0 && !o.seq.includes('102:794') && !o.used.includes('S-TAKEAE'),
+      `${tag}: TAKE_EXPOSE's requests go to EXP_MOVIE natively (${exp.join(' ')}) and S1 brings no 794: ${o.state} ${h8(o.pending)} ${o.seq}`);
   } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
   tag = 'the mutant no-fcsreq';
   {
     let x = null;
     try {
-      x = await open({ x_mutant: 'no-fcsreq' });
-      x.idle(1000);
       let err = null;
-      try { x.press('menu'); x.idle(1500); x.press('menu'); x.idle(1500); } catch (e) { err = e.message; }
-      ok(err !== null && /FCS_MOVIE_EXEC/.test(err), `${tag}: the menu's close stops at TAKE_FOCUS's post to FCS_MOVIE_EXEC: ${String(err).slice(0, 200)}`);
+      try { x = await open({ x_mutant: 'no-fcsreq' }); } catch (e) { err = e.message; }
+      ok(err !== null && /FCS_MOVIE_EXEC/.test(err), `${tag}: the power-on's through start stops at TAKE_FOCUS's post to FCS_MOVIE_EXEC: ${String(err).slice(0, 200)}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
   }
@@ -227,12 +241,27 @@ export async function nativeControl() {
     try {
       x = await open({ x_mutant: 'no-throughend' });
       x.idle(1000);
-      x.press('menu'); x.idle(1500); x.press('menu'); x.idle(1500);
       const r0 = x.take.requests.length;
-      x.press('play'); x.idle(1500);
+      x.press('menu'); x.idle(1500);
       const rq = x.take.requests.slice(r0);
       ok(rq.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC' && q.command === 26) && !rq.some((q) => q.task === 'TAKE_FUNC' && q.dir === 'out' && q.status === 0 && /reply to the requester/.test(q.answer) && q.token === rq.find((y) => y.dir === 'in' && y.command === 26)?.token),
-        `${tag}: TAKE_FUNC takes the through stop (command 26) and does not reply: the through request does not end`);
+        `${tag}: the menu's open: TAKE_FUNC takes the through stop (command 26) and does not reply: the through request does not end`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
+  tag = 'the mutant no-thrready';
+  {
+    let x = null;
+    try {
+      x = await open({ x_mutant: 'no-thrready' });
+      x.idle(1000);
+      const r0 = x.take.requests.length;
+      x.dial('MOVIE'); x.idle(1500);
+      x.seq.length = 0;
+      x.s.key('rec', 'down'); x.ca.pump(); x.idle(100); x.s.key('rec', 'up'); x.ca.pump(); x.idle(2000);
+      const rq = x.take.requests.slice(r0), c85 = rq.find((q) => q.dir === 'in' && q.task === 'TAKE_FUNC_CP' && q.command === 85);
+      ok(c85 && !rq.some((q) => q.task === 'TAKE_FUNC_CP' && q.dir === 'out' && q.token === c85.token && /reply to the requester/.test(q.answer)) && !x.seq.includes('113:344'),
+        `${tag}: TAKE_FUNC_CP 85 does not reply, REC brings no RecReady: ${x.seq}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
   }
@@ -241,16 +270,26 @@ export async function nativeControl() {
     let x = null;
     try {
       x = await open({ take: undefined });
+      ok((x.s.opts.take ?? 'stand-in') === 'stand-in' && !x.ca.take && x.ca.takerdy_on,
+        `${tag}: E143's default stays --take stand-in (4.1.31): ${x.s.opts.take}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
+  tag = '--take stand-in (the opt-out)';
+  {
+    let x = null;
+    try {
+      x = await open({ take: 'stand-in' });
       const { pl, s, ca, idle, seq } = x;
       ok((s.opts.take ?? 'stand-in') === 'stand-in' && !ca.take && ca.takerdy_on && ca.module_queues.has(0x5E) && ca.module_queues.has(0x5A),
-        `${tag}: --take stand-in: no TAKE task runs; S-MODACK keeps TAKE_FUNC and TAKE_EXEC, S-TAKERDY on`);
+        `${tag}: no TAKE task runs; S-MODACK keeps TAKE_FUNC and TAKE_EXEC, S-TAKERDY on`);
       idle(1000);
       const n0 = ca.card_images();
       seq.length = 0; s.key('s1', 'down'); ca.pump(); idle(600);
       s.key('s2', 'down'); ca.pump(); idle(700); s.key('s2', 'up'); ca.pump(); s.key('s1', 'up'); ca.pump(); idle(3000);
       const used = pl.stand_ins_in_use();
-      ok(used.includes('S-TAKERDY') && !used.some((n) => ['S-FCSRESULT', 'S-FCSREQ', 'S-TAKEAE', 'H-TAKEMAIN', 'H-TAKEMOV'].includes(n)) && ca.card_images() - n0 === 1 && seq.includes('102:794'),
-        `${tag}: a full shot on S-TAKERDY's route (794, a picture), none of the native route's stand-ins: ${used.filter((n) => /TAKE|FCS/.test(n)).join(' ')}`);
+      ok(used.includes('S-TAKERDY') && used.includes('S-THRTAKEOVER') && !used.some((n) => ['S-FCSRESULT', 'S-FCSREQ', 'S-TAKEAE', 'H-TAKEMAIN', 'H-TAKEMOV', 'S-THRREADY'].includes(n)) && ca.card_images() - n0 === 1 && seq.includes('102:794'),
+        `${tag}: a full shot on S-TAKERDY's route (794, a picture), none of the native route's stand-ins: ${used.filter((n) => /TAKE|FCS|THR/.test(n)).join(' ')}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
   }

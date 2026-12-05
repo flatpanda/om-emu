@@ -45,7 +45,7 @@ const stateLogRegs = () => fact('state_log.regs', ['a0', 'a1']);
 // STATE_MENU: the menu's GUI state, the one the firmware's state table names SS_MENU/ID_ST_MENU (src/fw/facts.mjs
 // menuState, fact 'gui_states.menu'): E143's and E148's ListMenu 0x0b02, the Menu_Viewer builds' 0x1102 (D)
 export const STATE_POWER_ON = 0x0102, STATE_MENU = fact('gui_states.menu', 0x0B02);
-export const MODULE_STATE_SET = A(0x50AB6299), MODULE_STATE_GET = A(0x50AB5780), TAKEOVER_MODULE = 9, TAKEOVER_STATE = 2;
+export const MODULE_STATE_SET = A(0x50AB6299), MODULE_STATE_GET = A(0x50AB5780), TAKEOVER_MODULE = 9, TAKEOVER_STATE = 2, TAKEOVER_STATE_KIND0 = 1;
 export const TAKEOVER_READERS = [A(0x50ABCFD7), A(0x50ABCFE2)];
 export const CONNECT_EVENT = 0x83, CONNECT_LOUTPUT = 7, LAYOUT_BYTE = A(0x60368BA4);
 const CCOMMON = A(0x60368BAC);

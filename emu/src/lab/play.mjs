@@ -1316,12 +1316,15 @@ export class PlaySession extends N.NavSession {
     if (!['off', 'on', 'auto'].includes(rotate)) throw new ValueError(`rotate ${show(rotate)}: off, on or auto`);
     if (rotate === 'on' && !MODEL_INFO.acc?.rotate) throw new ValueError(`--rotate on: ${MODEL} has no PER_ROTATE in the lab (src/fw/models.mjs acc.rotate)`);
     // the TAKE probe (--take probe, E143 only; src/lab/take.mjs): TAKE_FUNC and TAKE_FUNC_CP natively with S-TAKEREQ;
-    // --take native (E143 only; take.mjs's native route, docs/hle-gaps/4.1.md 4.1.28, 4.1.29): the probe's tasks with
-    // S-TAKEAE, S-FCSREQ, S-FCSRESULT, H-TAKEMOV and S-TAKEPIC's capture before TAKE_MAIN, at the default lever; both off
-    // by default
+    // --take native (E143 only; take.mjs's native route, docs/hle-gaps/4.1.md 4.1.28 to 4.1.31): the probe's tasks with
+    // S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-THRREADY, H-TAKEMOV and S-TAKEPIC's capture before TAKE_MAIN, the boot
+    // take-over's kind 0, at the default lever; both off by default
     const take = opts.take ?? 'stand-in';
     if (!['stand-in', 'probe', 'native'].includes(take)) throw new ValueError(`take ${show(take)}: stand-in, probe or native`);
     if (take !== 'stand-in' && !ON_LAB_MODEL) throw new ValueError(`--take ${take}: ${MODEL}'s TAKE addresses are not read (E143 only, src/lab/take.mjs)`);
+    // the native route's boot take-over (takeover_bring_up, 4.1.30, 4.1.31): kind 0's state and no S-THRTAKEOVER, so
+    // the power-on's through start reaches TAKE natively
+    const nativeBootThrough = take === 'native' && opts.mutant !== 'takeover-2';
     // CPU 2 natively (--cpu2 auto|stand-in|native, E143 only; src/lab/cpu2.mjs, src/core/cores.mjs): the machine gets
     // a second core; auto (the default) is native on E143 and stand-in elsewhere. The data-cache model (--strict cache,
     // src/lab/strict.mjs) is CPU 0's alone, so under it auto is stand-in on E143 as well (cpu2_note says so); native
@@ -1377,6 +1380,7 @@ export class PlaySession extends N.NavSession {
     if (k.device === 'evf' && opts.mutant !== 'evf-store-after-open') setdefault('store_first', true);
     super(env, k);
     this.opts = opts;
+    this.native_boot_through = nativeBootThrough;
     this.cpu2_note = cpu2 === 'auto' && ON_LAB_MODEL && strictCacheOn ? 'cpu2: stand-in (--cpu2 auto under --strict cache: the data-cache model is CPU 0\'s)' : null;
     // S-CAMAPP: the application's own work in a step (a mode change reloads its settings) is ten times the GUI's budget
     this.settle_hooks = 10 * N.STEP_HOOKS;
@@ -2048,9 +2052,14 @@ export class PlaySession extends N.NavSession {
     if (lab.b2_trace === undefined) lab.install_b2_observers();
     lab.install_brackets();
     const before = lab.b2_snapshot();
-    lab.call(MM.MODULE_STATE_SET, { d0: MM.TAKEOVER_MODULE, d1: MM.TAKEOVER_STATE }, null, null, 200);
-    lab.takeover_log = { before, connect: null, takeover: { module: MM.TAKEOVER_MODULE, state: MM.TAKEOVER_STATE,
-      label: 'S-TAKEOVER 0x50ab6299(9, 2) at play bring-up: the value API 70405 writes on the boot take-over path (0x501e6adb); no live switch writes it' } };
+    // --take native (docs/hle-gaps/4.1.md 4.1.30, 4.1.31): kind 0's state 1 (0x50ae0004..0x50ae000c), the kind the
+    // take-over itself takes from the lab's fast-start words (0xa32ddddc / 0xa32ddddd are 0: no fast-start through
+    // image), so the shooting component starts CapThr and TAKE's through start runs natively (TAKE_FUNC 25, LV_START);
+    // the mutant takeover-2 keeps kinds 1 and 2's state 2 there (the control)
+    const state = this.native_boot_through ? MM.TAKEOVER_STATE_KIND0 : MM.TAKEOVER_STATE;
+    lab.call(MM.MODULE_STATE_SET, { d0: MM.TAKEOVER_MODULE, d1: state }, null, null, 200);
+    lab.takeover_log = { before, connect: null, takeover: { module: MM.TAKEOVER_MODULE, state,
+      label: `S-TAKEOVER 0x50ab6299(9, ${state}) at play bring-up: the value API 70405 writes on the boot take-over path (0x501e6adb) for its kind ${state === 1 ? '0 (0x50ae0008)' : '1 and 2 (0x50ae0048)'}; no live switch writes it` } };
   }
   // --cpu2 native (cpu2.mjs): H-CPU2RELEASE and core 2 from its entry to its idle loop, then beside CPU 0
   cpu2_bring_up() {

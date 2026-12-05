@@ -433,8 +433,9 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 // default lever: two full shots with TAKE_MAIN's own take-ready (the AF's end by S-FCSRESULT) and stop, S-TAKEAE for
 // TAKE_EXPOSE's frame-bound work and S-TAKEPIC's capture before TAKE_MAIN; the through start at the menu's close and the
 // return from playback (S-FCSREQ, S-TAKECAM's through end, H-TAKEMOV) and a shot after each; REC at Movie started and
-// stopped by TAKE natively; the controls (the mutants no-fcsresult, no-takeae, no-fcsreq, no-throughend, and the
-// default session's S-TAKERDY route)
+// stopped by TAKE natively, after the power-on and after the menu's close (S-THRREADY at the dial's change); the
+// controls (the mutants no-fcsresult, no-takeae, no-fcsreq, no-throughend, no-thrready, and --take stand-in's
+// S-TAKERDY route)
 {
   const { nativeSession, throughSession, recSession, nativeControl } = await import('../test/test_take_native.mjs');
   const ns = await nativeSession(), nt = await throughSession(), nr = await recSession(), nc = await nativeControl();

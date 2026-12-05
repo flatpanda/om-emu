@@ -493,11 +493,15 @@ node emu/bin/play.mjs --take probe               # TAKE_FUNC and TAKE_FUNC_CP na
                                                  # (H-EXPINIT): EXP_MOVIE waits for the frame events (4.2.3);
                                                  # with the Player's cam_fe (no option) cam.c's second init
                                                  # against S-CAMFE (H-CAMINIT2, A-CAMFE-1, A-CAMFE-2; 4.2.5, 4.2.6)
-node emu/bin/play.mjs --take native              # the probe's tasks with S-TAKEAE (TAKE_EXPOSE's frame-bound
-                                                 # commands) and S-TAKEPIC's capture before TAKE_MAIN (E143,
-                                                 # off by default; docs/hle-gaps/4.1.md 4.1.28): full shots with
-                                                 # TAKE_MAIN's own take-ready and stop and REC at Movie, the
-                                                 # lever at SW_2 (MF); the return from playback stops (4.1.28)
+node emu/bin/play.mjs --take native              # the probe's tasks and TAKE_MOV (H-TAKEMOV) with S-TAKEAE
+                                                 # (TAKE_EXPOSE's frame-bound work), S-FCSREQ (FCS_MOVIE's and
+                                                 # FCS_IP's replies), S-FCSRESULT (the AF's end at S1) and
+                                                 # S-TAKEPIC's capture before TAKE_MAIN (E143, off by default;
+                                                 # docs/hle-gaps/4.1.md 4.1.28, 4.1.29): full shots at the
+                                                 # default lever (SW_1, S-AF) with TAKE_MAIN's own take-ready
+                                                 # and stop, the menu's close and the return from playback,
+                                                 # REC at Movie. Not the default: the power-on gives TAKE no
+                                                 # through start (no LV_START; the touch shutter differs, 4.1.29)
 node emu/bin/play.mjs --cpu2 native              # CPU 2 on the machine's second core from its entry (default on
                                                  # E143 via --cpu2 auto; --cpu2 stand-in restores S-CPU2;
                                                  # docs/hle-gaps/4.6.md 4.6.1)

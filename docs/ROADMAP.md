@@ -108,8 +108,11 @@ not reconciled.
    Since 2026-12-04 (hle-gaps/4.1.md 4.1.28; order item 7) `--take native` (E143, opt-in) runs TAKE natively on that
    path: full shots and REC at Movie with TAKE_MAIN's own take-ready and stop, S-MODACK off TAKE_FUNC's and TAKE_EXEC's
    queues and S-TAKERDY, S-AFRESULT and S-RELSEQ unused; S-TAKEAE answers TAKE_EXPOSE's frame-bound commands and
-   S-TAKEPIC keeps the capture. Not the default: at the default lever (SW_1) TAKE waits for the AF library, and the
-   through start (the menu's close, the return from playback) posts FCS_MOVIE_EXEC, neither run in the lab.
+   S-TAKEPIC keeps the capture. Since the same day's second round (4.1.29) it runs at the default lever (SW_1, S-AF;
+   S-FCSRESULT answers the AF's end, S-FCSREQ the AF library's requests to FCS_MOVIE and FCS_IP) and across the through
+   start (the menu's close, the return from playback: S-TAKEAE's EXP side, S-TAKECAM's through end, H-TAKEMOV). Not the
+   default yet: the power-on makes no through start for TAKE (no TAKE_FUNC 25, no LV_START; the boot take-over stands
+   in), and the touch shutter differs there (X); the boot's through start comes before the flip.
    As of 2026-11-11 (hle-gaps.md, the round of 2026-11-10): S-DISPQ keeps a DISPLAY post made inside a DISPLAY run
    for the run's end (4.1.9); with TAKE native the first take-ready never ends, so a second shot is not taken (4.1.10;
    without the probe past phase 111 since 2026-11-11, 4.1.12);

@@ -23,7 +23,8 @@
 //                HDMI output, DISPLAY cmd 45, the HDMI device alone open in format 13 with its timing, IRQ 239 a third
 //                time for the SCDC write's bits 7, 6 (taken inside its poll, the DISPLAY task at PSW 0xf00 under
 //                H-TASKPSW; E143 pins it at the poll's end) and a fourth for the open's update, one SCDC write, S-PROP's property 16, VSC channel 0 latched for 1080p and
-//                its composite (the window, no plane drawn), on E146 and E147 with S-HDMIAUD and A-HDMICAL listed; a
+//                its composite (the window, no plane drawn), on E146 and E147 with S-HDMIAUD listed (A-HDMICAL only
+//                after a start with the cable in, not the default since 2026-12-05); a
 //                second plug and fw_0501 are refused; the unplug: IRQ 239 alone, the disconnect report, no errlog, no
 //                output change (HDMI stays open), a second unplug refused; a negative control with the base block's
 //                checksum off by one: six reads of block 0, the errlog 0x37009108 and 0x37008206, EDID state 0xff, the
@@ -163,6 +164,7 @@ async function sessionBody(ok, bad) {
   };
   const { irq, hpd } = BOARD.hdmi;
   let pl = open(), s = pl.session, lab = s.lab;
+  const cableAtStart = s.usb_cable_in();
   const intc = lab.nk.intc, attached = (n) => [intc.level(n), lab.sim.u32(HANDLER_TABLE + 4 * n)];
   const used = pl.stand_ins_in_use();
   ok(['H-GIOSLOTS', 'S-HDMISINK', 'A-HDMI-1'].every((x) => used.includes(x)), `${MODEL}: the stand-ins name the port: ${used.filter((x) => /HDMI|GIO/.test(x))}`);
@@ -182,9 +184,11 @@ async function sessionBody(ok, bad) {
   ok(rec.kind === 'hdmi' && rec.hdmi?.edid_state === '0xf0' && rec.hdmi?.ddc_reads === 2 && rec.hdmi?.cable === 'in', `${MODEL}: the plug ends with the EDID read and parsed: ${JSON.stringify(rec.hdmi)}`);
   // E143, E146, E147 (S-OUTDEV): IRQ 239 a third time for the SCDC write's bits 7, 6 (A-HDMIDDCW), taken inside its
   // poll since the DISPLAY task runs it at a task's PSW (H-TASKPSW; with PSW 0 it waited and merged with the next), a
-  // fourth for the HDMI open's update (UPDCTRL, "Update Done"); E146 and E147 with the calibration word taken as set
-  // (A-HDMICAL) and AUD_EXEC's reply answered (S-HDMIAUD)
-  const opens = ['E143', 'E146', 'E147'].includes(MODEL), calib = MODEL !== 'E143';
+  // fourth for the HDMI open's update (UPDCTRL, "Update Done"); E146 and E147 with AUD_EXEC's reply answered
+  // (S-HDMIAUD), and with the calibration word taken as set (A-HDMICAL) where the start had the USB cable in: the boot
+  // reads the word only while the switch 0x0400 reads 0, a cable in (docs/hle-gaps/4.9.md 4.9.1); with no cable, the
+  // bodies' default since docs/hle-gaps/4.7.md 4.7.23, it is not read and the plug opens HDMI as on E143
+  const opens = ['E143', 'E146', 'E147'].includes(MODEL), aud = MODEL !== 'E143', calib = aud && cableAtStart;
   ok(JSON.stringify(taken) === JSON.stringify([hpd.irq, irq, irq, ...(opens ? [irq, irq] : [])]), `${MODEL}: the CPU takes IRQ ${hpd.irq}, then IRQ ${irq} for each E-DDC read${opens ? ', for the SCDC write and for the open\'s update' : ''}: ${JSON.stringify(taken)}`);
   if (MODEL === 'E143') {
     ok(scdc.length === 1 && scdc[0].psw === 0xf00 && scdc[0].d0 === 0xc0 && scdc[0].handlers === 3 && handled === 4,
@@ -217,7 +221,9 @@ async function sessionBody(ok, bad) {
     const st = s.hdmi_status();
     ok(JSON.stringify(st.open) === JSON.stringify({ period_us: 16683, vtotal: 1125, line_ns: 14829, format: 13 }) && st.scdc_writes === 1, `${MODEL}: the open's format and timing, one SCDC write: ${JSON.stringify(st)}`);
     ok(lab.props.get(lab.prop_device) === 16, `${MODEL}: S-PROP's output-device property follows CapIod's write: ${lab.props.get(lab.prop_device)}`);
-    ok(['S-OUTDEV', ...(calib ? ['S-HDMIAUD', 'A-HDMICAL'] : [])].every((x) => pl.stand_ins_in_use().includes(x)), `${MODEL}: the stand-ins list S-OUTDEV${calib ? ', S-HDMIAUD and A-HDMICAL' : ''}: ${pl.stand_ins_in_use().filter((x) => /OUTDEV|HDMI/.test(x))}`);
+    const useds = pl.stand_ins_in_use();
+    ok(['S-OUTDEV', ...(aud ? ['S-HDMIAUD'] : [])].every((x) => useds.includes(x)) && useds.includes('A-HDMICAL') === calib,
+      `${MODEL}: the stand-ins list S-OUTDEV${aud ? ', S-HDMIAUD' : ''}, ${calib ? 'and' : 'not'} A-HDMICAL (the cable ${cableAtStart ? 'in' : 'out'} at the start): ${useds.filter((x) => /OUTDEV|HDMI/.test(x))}`);
     s.idle_slice(lab.lab_time() + 100e6);
     const b = lab.vsc.bank(0, true), x = (n) => b.get(n) >>> 0;
     ok(x('SYNC1') === 0x1000001 && x('SYNC2') === 1125 && x('SYNC3') === 5 && x('SYNC6') === ((44 << 16) | 2200) && x('VIDEOAREA1') === ((192 << 16) | 1920) && x('VIDEOAREA2') === ((41 << 16) | 1080) && x('DMAEN') === 0,
@@ -261,6 +267,16 @@ async function sessionBody(ok, bad) {
   // the application still asks for the HDMI output (S-OUTDEV), and CapIod opens nothing (X)
   if (opens) ok(s.camapp.outdev_done.length === 1 && lab.sim.u32(OPENED_WORD) === 1, `${MODEL}: after a failed EDID read CapIod opens nothing: ${JSON.stringify(s.camapp.outdev_done)}, opened 0x${lab.sim.u32(OPENED_WORD).toString(16)}`);
   pl.close_session();
+  // A-HDMICAL with the cable in at the start (usb_idle in), E146 and E147: the boot's read of the calibration word
+  // (the switch 0x0400 at 0) is answered, so the stand-in is listed from the start; with no cable it is not (above)
+  if (MODEL !== 'E143') {
+    const p2 = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', hdmi: 'on' }, { ...env, usb_idle: 'in' });
+    p2.open_session();
+    const u2 = p2.stand_ins_in_use();
+    ok(p2.session.usb_cable_in() && u2.includes('A-HDMICAL') && p2.session.camapp.calib_answered > 0,
+      `${MODEL}: with the cable in at the start A-HDMICAL answers the boot's read (${p2.session.camapp.calib_answered}): ${u2.filter((x) => /HDMI/.test(x))}`);
+    p2.close_session();
+  }
 }
 
 // Control camapp 3 (E143; docs/hle-gaps/4.9.md 4.9.3): setOutputType's branch for the device state 12, "HDMI&ANOTHER

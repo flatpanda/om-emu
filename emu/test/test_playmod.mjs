@@ -14,7 +14,9 @@
 //                    mmDramSize; docs/hle-gaps/4.8.md 4.8.18, 4.8.22). With --dram 384 (the DRAM before) PLAY gets
 //                    as far as the decode's go there and the go is refused at its stream, whose address no backed
 //                    range of om1.bus holds: the test then pins that stop (a control). The GUI stays in the view
-//                    on all three (E146 and E147 with the calibration word's read answered, A-HDMICAL; 4.8.26)
+//                    on all three (E146 and E147 with the calibration word's read answered, A-HDMICAL, where the
+//                    session started with the USB cable in; 4.8.26; with no cable, their default since 4.7.23, the
+//                    boot does not read it)
 //   node emu/test/test_playmod.mjs [--dram 384]     (OM_EMU_MODEL=E146 / E147 for the other bodies)
 import { fileURLToPath } from 'node:url';
 
@@ -61,9 +63,11 @@ export async function playBodySession() {
       for (let t = 5; t <= 1000; t += 5) { idle(5); if (t === 100) key(k, 'up'); look(); }
       return seen;
     };
-    // E146 and E147 (src/fw/facts.mjs hdmiCalib): the calibration word's read answered (A-HDMICAL)
-    const used = pl.stand_ins_in_use(), stand_ins = MODEL === 'E143' ? STAND_INS : [...STAND_INS, 'A-HDMICAL'];
-    ok(pm && stand_ins.every((x) => used.includes(x)) && !['S-PLAYSEQ', 'S-PLAYCOMP', 'S-PLAYVIEW'].some((x) => used.includes(x)),
+    // E146 and E147 (src/fw/facts.mjs hdmiCalib): the calibration word's read answered (A-HDMICAL) where the session
+    // started with the USB cable in; the bodies' default has none since docs/hle-gaps/4.7.md 4.7.23, and with no cable
+    // the boot does not read the word (the switch 0x0400 at 1, 4.9.md 4.9.1), so A-HDMICAL is not used
+    const used = pl.stand_ins_in_use(), calib = MODEL !== 'E143' && s.usb_cable_in();
+    ok(pm && STAND_INS.every((x) => used.includes(x)) && used.includes('A-HDMICAL') === calib && !['S-PLAYSEQ', 'S-PLAYCOMP', 'S-PLAYVIEW'].some((x) => used.includes(x)),
       `${MODEL}: the stand-ins ${used.filter((x) => /PLAY|JPEGDHT|IMGPIPE|HDMICAL/.test(x))}`);
     const waiting = pm.tids.map(([t]) => (lab.nk.state(t) & 0xF) === WAI);
     ok(JSON.stringify(pm.tids.map(([, n]) => n)) === JSON.stringify(PLAY_TASK_NAMES) && waiting.every(Boolean),
@@ -96,7 +100,8 @@ export async function playBodySession() {
     ok(MODEL === 'E143' || (dec.src === PLAY_BUFFER_E146 && bus.span(dec.src, file?.length ?? 1)), `${MODEL}: the play buffer ${dec.src?.toString(16)} on om1.bus's DRAM`);
     // the view stays: on E146 and E147 the GUI went on to SS_COMMON/ID_ST_BLACK_SCREEN and SS_COMMON/ID_ST_WARNING
     // until 2026-11-24, the camera application's PC_START_PC_USB_SELECT, which the calibration word's template
-    // brought about (A-HDMICAL, docs/hle-gaps/4.8.md 4.8.26)
+    // brought about with the cable in (A-HDMICAL, docs/hle-gaps/4.8.md 4.8.26; with no cable, since 4.7.md 4.7.23, the
+    // word is not read)
     const after = [DISP_SIMPLE];
     ok(JSON.stringify(states.slice(states.indexOf(DISP_SIMPLE))) === JSON.stringify(after) && pm.decodes.length === 1 && pm.waits === 1 && !dec.stood_in && pm.unit.runs === 1
       && dec.width === PICTURE[0] && dec.height === PICTURE[1] && dec.dst_width === VIEW[0] && dec.dst_height === VIEW[1]

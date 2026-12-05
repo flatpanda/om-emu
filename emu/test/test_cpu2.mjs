@@ -135,9 +135,12 @@ const BOOT_LOG = ['start CPU 0: CPUCONN_CPU0 153, CPUCALL_CPU0 154', 'skip H-CPU
 // on 0x2013 (0x51015f4f)
 const TASKS = [['WB_MOV', 0x200F, 0x5046AAE2], ['MVR_MAIN', 0x2002, 0x5045FD4C], ['SDET', 0x2010, 0x5050CD22], ['OSD_DRAW_CPU2', 0x2015, 0x51015F56]];
 const PROXY = 'CPUCONN proxy (CPU 0)';
-// where CPU 1 is native (E143's default since 2026-12-02) the AV init's AVM2 follows (H-CPU1AVM, docs/hle-gaps/4.6.md 4.6.17)
-const STARTS = (cpu1) => ['BOOT_CPU2', 'CPUCONN2', 'CPUCALL2', 'CONTEST_CPU2', 'USTART_L2', ...TASKS.flatMap(([n]) => [PROXY, n]), ...(cpu1 ? [PROXY, 'AVM2'] : []),
-  PROXY, 'AUD_WAKEUP', PROXY, 'AUD_LEVEL_MONITOR'];
+// where CPU 1 is native (E143's default since 2026-12-02) the AV init's AVM2 follows (H-CPU1AVM, docs/hle-gaps/4.6.md 4.6.17);
+// on TAKE's probe and native routes (--take probe or native, or auto where it resolves to native, 4.1.32) H-EXPINIT
+// then starts EXP_MOVIE2 and EXP_MOVIE3 on CPU 2 through OlyTaSt as USTART2's stage does (D: 0x501e910e, 0x501e912f;
+// src/lab/take.mjs cam_exp_bring_up), which the stand-in route leaves unstarted
+const STARTS = (cpu1, exp) => ['BOOT_CPU2', 'CPUCONN2', 'CPUCALL2', 'CONTEST_CPU2', 'USTART_L2', ...TASKS.flatMap(([n]) => [PROXY, n]), ...(cpu1 ? [PROXY, 'AVM2'] : []),
+  PROXY, 'AUD_WAKEUP', PROXY, 'AUD_LEVEL_MONITOR', ...(exp ? [PROXY, 'EXP_MOVIE2', PROXY, 'EXP_MOVIE3'] : [])];
 // AUD_WAKEUP on core 2 (docs/hle-gaps/4.6.md 4.6.7, X): its power-on list's PER_SIO calls of channel 14 served by
 // S-WM8946 at core 2's stops (open, configure, transfer, close: 7 opens and closes, 1356 register writes), its reply
 // 0x50035afd(0, 0x60a83d95, 0) (the call of 0x50a62d75) posted from its own task, 248 ms of lab time after its start
@@ -200,7 +203,9 @@ export async function cpu2Session() {
       ok(st.boot.kind === 'halt' && st.boot.pc === '0x50038b09' && !st.parked && st.interleave,
         `native: core 2 boots to the idle loop's halt 0x50038b09 (${JSON.stringify(st.boot)}, parked ${st.parked})`);
       ok(JSON.stringify(boot.slice(0, BOOT_LOG.length)) === JSON.stringify(BOOT_LOG), `native: the boot's record ${JSON.stringify(boot)}, want ${JSON.stringify(BOOT_LOG)}...`);
-      ok(JSON.stringify(st.started.map(([, n]) => n)) === JSON.stringify(STARTS(s.cpu1 !== null)), `native: core 2's task starts ${JSON.stringify(st.started)}`);
+      const expInit = ['probe', 'native'].includes(s.opts.take);
+      ok(JSON.stringify(st.started.map(([, n]) => n)) === JSON.stringify(STARTS(s.cpu1 !== null, expInit)) && pl.stand_ins_in_use().includes('H-EXPINIT') === expInit,
+        `native: core 2's task starts (TAKE's route ${s.opts.take ?? 'stand-in'}) ${JSON.stringify(st.started)}`);
       const dev = c2.devices.slice(0, DEVICES.length).map(([d, a, , , r, pc]) => [d, a, r, pc]);
       ok(JSON.stringify(dev) === JSON.stringify(DEVICES), `native: core 2's first device accesses ${JSON.stringify(c2.devices.slice(0, 6))}`);
       // H-CPUCONN0: CPU 0's CPUCONN_CPU0 and CPUCALL_CPU0 wait; H-CPU2LOADER: USTART_L2 made no cross-core call and

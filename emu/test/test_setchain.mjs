@@ -5,7 +5,8 @@
 //                    every unpacked body: E143's chain is SETTINGS_CHAIN_E143, E146's and E147's the ones found by
 //                    their disassembly, E144's, E148's and E139's read in the same form, none on the other bodies
 //   setchainSession  (the process's model, E143, E146 or E147; bin/test.mjs runs each in a process of its own) a
-//                    session with the chain (the default) and one with OM_EMU_SETTINGS_CHAIN's off switch: the store's
+//                    session with the chain (the default) and one with OM_EMU_SETTINGS_CHAIN's off switch, both on
+//                    TAKE's stand-in route (--take stand-in; the native route's start time below): the store's
 //                    phases name the chain and the narrow init, H-STOREINIT reported in use only off; every setting of
 //                    the body's name table by the getter, the frame and the lab time the same at the start and after the
 //                    mode dial's change to C1 (which changes settings); a switch value other than 0 and 1 refused
@@ -99,8 +100,15 @@ export async function setchainSession() {
   const names = settingNames(MODEL);
   const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), wallClock: () => performance.now() / 1000 };
   const C1 = 3;                                      // the mode dial's C1 (MY_MODE1) on E143, E146 and E147
+  // TAKE's stand-in route (--take stand-in): on E143's native route (--take auto under camapp 3, docs/hle-gaps/4.1.md
+  // 4.1.32) the start ends at the first pump that finds the shooting screen, so its lab time follows CPU 0's
+  // instruction count, and the API layer's passes (0x503eaa8b, 0x503eabf2, 0x503eb73d) read step 10's flag
+  // 0xa31f1d24 and list 0x62a5fc78, which the chain sets (1) and the narrow path leaves 0: 404 instructions more per
+  // pass with the chain, the start 814 ns later and the time after 1.5 s 32 ns apart (X, 2026-12-04; the narrow path
+  // with step 10 0x503ea27e run after it gives the chain's times). The comparison here is the chain's against the
+  // narrow call's on the route whose start ends on the lab's own boundary
   const run = (chain) => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, { ...base, ...(chain === null ? {} : { settings_chain: chain }) });
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'stand-in' }, { ...base, ...(chain === null ? {} : { settings_chain: chain }) });
     pl.open_session();
     const s = pl.session, out = { phases: s.lab.store_log.phases.map((p) => p.label), standins: pl.stand_ins_in_use() };
     const look = () => ({ t: s.lab.lab_time(), frame: Buffer.from(s.frame('boundary', true)[2]).toString('base64'), values: Array.from({ length: names.count }, (_, i) => s.get(i)) });

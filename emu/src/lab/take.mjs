@@ -80,7 +80,7 @@
 //               the word's static 0x02010202 (which the take-over's kind 0 writes, 0x50ae000f) every S1 was refused (X)
 // The native route (--take native, E143; docs/hle-gaps/4.1.md 4.1.28): every task of the probe, with two stand-ins more
 // where TAKE waits on what the lab does not run, and S-TAKEPIC's capture (camapp.mjs take_native_post):
-//   S-TAKEAE    TAKE_EXPOSE's commands that wait on EXP's per-frame AE (TAKE_AE.commands: 0x500, RdyFcsRdy2's, which
+//   S-TAKEAE    TAKE_EXPOSE's commands that wait on EXP's per-frame AE (TAKE_AE.commands; until 4.1.32 0x500, RdyFcsRdy2's, which
 //               posts EXP_MOVIE 0x509 and waits for its answer on EXP_MOVIE_POST, while EXP_MOVIE waits on its flag 21
 //               for the front end's frame event 0x300 (docs/hle-gaps/4.2.md 4.2.3); 0x600, RdyFcsTake's synchronous one,
 //               whose EXP call waits on EXP's semaphore (the id at 0x60042e92, 0x5058bf4e -> 0x50585f0f) that EXP_MOVIE's
@@ -90,7 +90,14 @@
 //               OlyQeWr (0x505916fd..0x50591717, D), goes there after the step with status 0 (I: the AE stood in, as
 //               S-EXPOSE stands in for its result). TAKE_EXPOSE's other commands run natively (0x400 and 0x503 at
 //               API_LEVER_SW_2, X); what TAKE_EXPOSE writes around a reply (the properties 40979 and 40980,
-//               0x505916df, 0x5059171f) is not written (I)
+//               0x505916df, 0x5059171f) is not written (I). Since 2026-12-04 (docs/hle-gaps/4.1.md 4.1.32) 0x500 and
+//               0x501 run natively too, their EXP side answered by round 2's take_ae_exp (X: 0x509 to EXP_MOVIE,
+//               answered, then their reply to TAKE_IMDFUNC); only 0x600 is left, which this route does not reach
+//               (S-TAKEPIC holds the take-picture request before TAKE_MAIN). Answered here they left TAKE_EXPOSE's
+//               state byte (0x62abd78a) where 0x503 put it: 0x503 steps 2 to 3 (0x50592ec8..0x50592ee4), 0x500 3 to 4
+//               (0x505932cd..0x505932d9), 0x501 4 or 3 back to 1 (0x50593521..0x5059356b; D). Left at 3, the next
+//               release's 0x400 and 0x503 and the power-off's command 1 each log 0x0e001f04 {line, state 3, command}
+//               (0x50592f16 for 0x503, X) and H-POWER stops on it
 //   (both routes) S-TAKEREQ answers TAKE_FUNC_POST replies by token (FUNC_POST below), and TAKE_FUNC's synchronous
 //               request to TAKE_FUNC_CP runs natively (sync_request)
 //   S-TAKECAM   (as the probe's) also request 145, which RdyAbort makes after BC_EXEC 38 (X: from TAKE's helper
@@ -213,8 +220,9 @@ const USF = { gate_on: 0x50064A69 };
 // calls the completion after the step in which the stop was set. The through stop then hands TAKE_MOV a function
 // (0x503a7bb8, H-TAKEMOV) and waits on its own flag for bit 0x200
 const CAM_THROUGH = { from: 0x506DEFA9, stop: 0x506DEFAD };
-// S-TAKEAE (the native route): TAKE_EXPOSE's queue and the commands answered in its reply form
-const TAKE_AE = { queue: 0x5B, commands: new Set([0x500, 0x501, 0x600]), exp_queue: 0x17, exp_post: 0x18, exp_frame: 0x5058BF17, exp_frame_wait: 0x50553A97 };
+// S-TAKEAE (the native route): TAKE_EXPOSE's queue and the commands answered in its reply form (0x500 and 0x501 native
+// since 4.1.32: their EXP side is take_ae_exp's)
+const TAKE_AE = { queue: 0x5B, commands: new Set([0x600]), exp_queue: 0x17, exp_post: 0x18, exp_frame: 0x5058BF17, exp_frame_wait: 0x50553A97 };
 const CAM_REQUESTS = { 148: 'TAKE_FUNC_CP command 0, 0x502cd948', 6: 'TAKE_FUNC_CP command 0, 0x502cda61', 5: 'TAKE_FUNC_CP command 25, 0x506d99db' };
 const LIMIT = 2000000;
 // Round 2 (H-TAKEMAIN, S-THRTAKEOVER; the header's round-2 paragraph). TAKE_MAIN's loop (0x503996c3) waits on its flag

@@ -50,6 +50,9 @@ import { FirmwareError } from './errors.mjs';
 
 export class LensError extends FirmwareError {}
 
+// the builder 0x502b7f40's codes under class 0xb0 / 0xb1 (LensMcu drive)
+const DRIVE_CODES = new Set([0xd0, 0xd1, 0xd2, 0xd7, 0xdc, 0xdd]);
+
 const hx = (v, n = 2) => (v >>> 0).toString(16).padStart(n, '0');
 export const frameName = (f) => `${hx(f.cls)} ${hx(f.code)} [${hx(f.p1)} ${hx(f.p2)}]${f.tx.length ? ` data ${Array.from(f.tx, (b) => hx(b)).join(' ')}` : ''}`;
 
@@ -123,6 +126,7 @@ export class LensMcu {
     if (cls === 0x60 && code === 0xf0 && f.tx.length === 5) return () => null;             // type 3, command 101
     if (cls === 0xc1 && code === 0x80) return this.state;                                  // id 69, 75
     if (cls === 0xa0 && ((code === 0xb0 && p1 === 0xfe) || (code === 0xb1 && !p1 && !p2))) return () => null;   // type 1
+    if ((cls === 0xb0 || cls === 0xb1) && DRIVE_CODES.has(code)) return this.drive;        // ids 0, 1, 33, 34, 36, 37
     return null;
   }
   // type 5's 0xff form (0x502ba70a..0x502ba71e, [01 00]; 0x502ba78a..0x502ba79c, [00 00]; class 0xb1 with the newer
@@ -130,6 +134,15 @@ export class LensMcu {
   // 4.1.32): its completion 0x502ba7d9 reads 5 bytes of the reply (0x502ba802..0x502ba85b): u8 property 20289, u8
   // 20305, u16 20330, u8 20337 (0x5004188b); what they mean is not read, 0 here (A-LENSMCU-1)
   type5ff() { return new Out().u8(0).u8(0).u16(0).u8(0).done(); }
+  // the builder 0x502b7f40's frames of class 0xb0 or 0xb1 (by the block mode, 0x502b7f96..0x502b7fa7; its id table
+  // 0x602f3010, the request's u16 the two parameter bytes, 0x502b7f6d..0x502b7f82): id 0 code 0xd0, id 33 0xd1, id 34
+  // 0xd2, id 1 0xd7 (or 0xd1 with the value's bit 15 set, 0x502b8029..0x502b8064), id 36 0xdc, id 37 0xdd. The native
+  // TAKE route sends id 33 [fc 04] and then id 1's 0xd7 [00 00] at the preview button (X: front2, function 106;
+  // docs/hle-gaps/4.1.md 4.1.32). Their completion 0x602d9296 (0x502b8276) reads 4 bytes of the reply for every id
+  // but 2 and 96 (0x502b8334..0x502b835c): u16 to the request's +6, u8 +8, u8 +9, and for ids 1, 33, 34, 8192 and
+  // 8193 hands the u16 to 0x502b2bcf, which only records it (0xa32caa8c +16, when 0x50126a08 says so); what the
+  // fields mean is not read, 0 here (A-LENSMCU-1)
+  drive() { return new Out().u16(0).u8(0).u8(0).done(); }
   version() { return new Out().u16(this.lens.version).u16(this.lens.clock_khz).done(); }
   blockMode() { return new Out().u16(0).u16(0).done(); }
   identity() { return new Out().bytes(this.lens.id, 6).zeros(12).u16(0).done(); }

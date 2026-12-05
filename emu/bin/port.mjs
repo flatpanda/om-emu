@@ -10,15 +10,21 @@
 //   node emu/bin/port.mjs E147
 //   node emu/bin/port.mjs E139 E134       several bodies in one process, in the order given
 //   node emu/bin/port.mjs all             every model but E143, in src/fw/models.mjs's order
+//   node emu/bin/port.mjs prune           the map cache down to the newest OM_PORT_CACHE_KEEP files of each name
 // The refresh after a change to the rules, src/lab or the overrides is `all`: one process shares what a run per body
 // redoes (E143's image and seeds, each body's firmware and rules, a reference's chained port, a map's answers and the
 // images' scans) and writes what one run per body writes, byte for byte. For the 17 bodies with every map from the
 // cache it takes 52 s and 3.4 GB of memory, one run per body 119 s (X, 2026-10-20; 247 s before the placement and the
-// rules shared their scans).
+// rules shared their scans). The maps are cached in emu/out/port-cache (OM_PORT_CACHE: another directory), with the
+// memo of their searches (cachedMap below): after a change to src/lab that names a new address, which changes every
+// direct map's seeds, `all` builds the 18 direct maps again from their memos in 3 to 9 s each and takes 288 s in all,
+// against 2233 s with every map built from scratch (X, 2026-12-05, under a load of about 9). Each write keeps the
+// newest OM_PORT_CACHE_KEEP (default 2) maps and memos of its name.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { buildMap, CODE_BASE } from '../src/fw/xmap.mjs';
+import { buildMap, CODE_BASE, memoToJSON, memoFromJSON } from '../src/fw/xmap.mjs';
+import { cacheFile, toEvict, cacheGroups } from '../src/fw/portcache.mjs';
 import { seedsFor, placer, pairedTwice, carryOverrides, fillUnplaced } from '../src/fw/place.mjs';
 import { KNOBS, knobAddresses, carryKnob } from '../src/fw/knobs.mjs';
 import { MODELS, romPath, resPath } from '../src/fw/models.mjs';
@@ -34,9 +40,37 @@ const PORTS_FILE = path.join(EMU, 'src', 'fw', 'ports.mjs');
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const say = (s) => process.stderr.write(`port: ${s}\n`);
 const PORTED = Object.keys(MODELS).filter((k) => k !== 'E143');
+
+// The map cache (src/fw/portcache.mjs names its files): OM_PORT_CACHE, else emu/out/port-cache. Each write keeps the
+// newest OM_PORT_CACHE_KEEP (default 2) maps and memos of its name and removes the older ones, except those changed in
+// the last 10 minutes, which another port run may still be using; `prune` does the same for every name in the cache.
+const CACHE = process.env.OM_PORT_CACHE ? path.resolve(process.env.OM_PORT_CACHE) : path.join(EMU, 'out', 'port-cache');
+const KEEP = Number(process.env.OM_PORT_CACHE_KEEP ?? 2);
+if (!Number.isInteger(KEEP) || KEEP < 1) { process.stderr.write(`port: OM_PORT_CACHE_KEEP ${process.env.OM_PORT_CACHE_KEEP} is not a whole number of at least 1\n`); process.exit(2); }
+const listCache = () => {
+  const out = [];
+  for (const file of fs.existsSync(CACHE) ? fs.readdirSync(CACHE) : []) {
+    try { out.push({ file, mtimeMs: fs.statSync(path.join(CACHE, file)).mtimeMs }); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  }
+  return out;
+};
+const evict = (files, name, kind, current) => {
+  let n = 0;
+  for (const f of toEvict(files, { name, kind, keep: KEEP, now: Date.now(), current })) {
+    try { fs.unlinkSync(path.join(CACHE, f)); n++; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  }
+  return n;
+};
+if (process.argv.length === 3 && process.argv[2] === 'prune') {
+  const files = listCache();
+  let n = 0;
+  for (const g of cacheGroups(files)) n += evict(files, g.name, g.kind, null);
+  say(`prune: ${n} of ${files.length} files removed from ${CACHE} (the newest ${KEEP} of each map name and memo kept)`);
+  process.exit(0);
+}
 const codes = process.argv.length === 3 && process.argv[2] === 'all' ? PORTED : process.argv.slice(2);
 if (!codes.length || codes.some((c) => !PORTED.includes(c)) || new Set(codes).size !== codes.length) {
-  process.stderr.write(`port: usage: port.mjs MODEL... | all (each one of ${PORTED.join(', ')}, once)\n`); process.exit(2);
+  process.stderr.write(`port: usage: port.mjs MODEL... | all (each one of ${PORTED.join(', ')}, once) | prune\n`); process.exit(2);
 }
 
 const A = fs.readFileSync(path.join(REPO, romPath(MODELS.E143)));
@@ -110,26 +144,44 @@ for (const [, t] of portedText) for (const m of t.matchAll(LIT)) lits.add(parseI
 const UNSEEDED = new Set([0x501e950b, 0x501e94fd]);
 const { seeds, entries } = seedsFor(A, BASE_A, [...lits].filter((v) => !UNSEEDED.has(v)), DRAM_A);
 
-// A map depends only on its two images, their bases, its seeds and xmap.mjs: cached under emu/out/port-cache as
-// <name>-<key>.json (a re-port after a change to the lab or the overrides skips the minutes the walks take). The
-// seeds keep the lab literals' order of first occurrence (the file walk, then the text), so a change to src/ that
-// moves one literal's first occurrence ahead of another's also changes the key, with the same literal set (X:
-// a comment of the K-CRT-134D change in src/lab/menu.mjs did, until the order was restored).
+// A map depends on its two images, their bases, xmap.mjs and its seeds in their order (src/fw/xmap.mjs buildMap: a walk
+// stops where an earlier one paired, so the order decides the pairs), and is cached as such: <name>-<key>.json, the
+// key over all of them. A change to src/ that adds a lab literal, or moves one's first occurrence (the file walk, then
+// the text) ahead of another's, changes the key of every direct map. What the minutes of a build go to, the searches
+// (each seed's anchor candidates, each gap fill's window), depends on the images, their bases and xmap.mjs only, and is
+// cached under its own key (<name>-<key>.memo.json): a new seed list's map is built again with it, every walk and vote
+// as from scratch, in a few seconds (E146: 23 s from scratch, 2 s with the memo of the seed list before a new seed).
+const readCache = (file) => {
+  let t;
+  try { t = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+  try { fs.utimesSync(file, new Date(), new Date()); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  try { return JSON.parse(t); } catch { say(`${path.basename(file)} is not JSON: built again`); return null; }
+};
+const writeCache = (file, text) => {
+  fs.mkdirSync(CACHE, { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, text);
+  fs.renameSync(tmp, file);
+};
 function cachedMap(name, a, b, baseA, baseB, mapSeeds) {
-  const key = sha(Buffer.concat([Buffer.from(sha(a) + sha(b) + JSON.stringify([baseA, baseB, mapSeeds])), fs.readFileSync(new URL('../src/fw/xmap.mjs', import.meta.url))]));
-  const file = path.join(EMU, 'out', 'port-cache', `${name}-${key.slice(0, 16)}.json`);
-  if (fs.existsSync(file)) {
-    const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const xmap = fs.readFileSync(new URL('../src/fw/xmap.mjs', import.meta.url)), pair = sha(a) + sha(b);
+  const key = sha(Buffer.concat([Buffer.from(pair + JSON.stringify([baseA, baseB, mapSeeds])), xmap]));
+  const memoKey = sha(Buffer.concat([Buffer.from(pair + JSON.stringify([baseA, baseB])), xmap]));
+  const file = path.join(CACHE, cacheFile(name, key, 'map')), memoFile = path.join(CACHE, cacheFile(name, memoKey, 'memo'));
+  const j = readCache(file);
+  if (j) {
     const maps = (rows) => new Map(rows.map(([k, m]) => [k, new Map(m)]));
     say(`map ${name} from the cache`);
     return { code: new Int32Array(Buffer.from(j.code, 'base64').buffer.slice(0)), data: maps(j.data), calls: maps(j.calls), ext: maps(j.ext), stats: j.stats };
   }
-  const t0 = Date.now();
-  const m = buildMap(a, b, { baseA, baseB, seeds: mapSeeds, log: say });
-  say(`map ${name} built in ${Math.round((Date.now() - t0) / 1000)} s`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const t0 = Date.now(), mj = readCache(memoFile);
+  const m = buildMap(a, b, { baseA, baseB, seeds: mapSeeds, memo: mj ? memoFromJSON(mj) : undefined, log: say });
+  say(`map ${name} built in ${Math.round((Date.now() - t0) / 1000)} s${mj ? ' (with the memo of its searches)' : ''}`);
   const rows = (mm) => [...mm].map(([k, v]) => [k, [...v]]);
-  fs.writeFileSync(file, JSON.stringify({ code: Buffer.from(m.code.buffer, m.code.byteOffset, m.code.byteLength).toString('base64'), data: rows(m.data), calls: rows(m.calls), ext: rows(m.ext), stats: m.stats }));
+  writeCache(file, JSON.stringify({ code: Buffer.from(m.code.buffer, m.code.byteOffset, m.code.byteLength).toString('base64'), data: rows(m.data), calls: rows(m.calls), ext: rows(m.ext), stats: m.stats }));
+  writeCache(memoFile, JSON.stringify(memoToJSON(m.memo)));
+  const files = listCache(), gone = evict(files, name, 'map', path.basename(file)) + evict(files, name, 'memo', path.basename(memoFile));
+  if (gone) say(`map ${name}: ${gone} older cache files removed`);
   return m;
 }
 // E143 -> a body, seeded with the lab's literals

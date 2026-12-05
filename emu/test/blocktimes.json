@@ -138,6 +138,7 @@
  "the power manager's later inits (H-PWRLATER)": 13.4,
  "firmware map": 9.4,
  "port placement (place.mjs)": 0,
+ "port map cache (portcache.mjs, the xmap memo)": 0,
  "replay phase race, memory probe, pacing": 16.7,
  "checks portable time (F40), slot 2 status, inspect ops": 45.2,
  "static ES dependency cycle gate, CPU faults, magnify": 0.9,

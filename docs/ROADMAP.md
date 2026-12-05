@@ -222,7 +222,8 @@ carry their evidence. A body with `port_via` is ported a second time from a refe
 carries the reference's overrides (`carryOverrides`) and fills what the direct map leaves unplaced (`fillUnplaced`). A
 rule's answer wins over a carried one. `node emu/bin/port.mjs all` refreshes all 18 ported bodies in about a minute
 with every map from the cache; the direct map's cache key holds the lab's 8-digit hex literals in their order of first
-occurrence, so a change to `src/lab` that reorders them rebuilds every map.
+occurrence, so a change to `src/lab` that adds or reorders them rebuilds every direct map, from the memo of its
+searches in a few seconds each (about 5 min for `all`, against about 37 min from scratch).
 
 The plan:
 

@@ -79,7 +79,7 @@
 // and E146 (test_scpum4.mjs), the firmware
 // rules of src/fw/facts.mjs (test_facts.mjs) and the firmware map (test_fwmap.mjs:
 // the machine's coverage option, the static map's determinism and pinned headline, the labels' keys, run.mjs under
-// OM_COVERAGE), and the port's placement of a tied vote (test_place.mjs). The fixtures they compare with are emu's own (test/fixtures, checks/fixtures, golden.json): a
+// OM_COVERAGE), the port's placement of a tied vote (test_place.mjs) and its map cache (test_portcache.mjs). The fixtures they compare with are emu's own (test/fixtures, checks/fixtures, golden.json): a
 // deliberate behaviour change that one of them pins is re-recorded from emu with its reason.
 // Also: the memory map's rules at addRegion (test_mem.mjs).
 // What a firmware file is, on made-up bodies and on the .BINs and blocks at hand, and --main with a .BIN container on
@@ -1742,6 +1742,15 @@ if (take("port placement (place.mjs)")) {
   console.log(`port placement (place.mjs): ${pl.checks - pl.bad.length}/${pl.checks}`);
   pl.bad.forEach((x) => console.log('  ', x));
   bad += pl.bad.length;
+}
+// the port's map cache without firmware (test_portcache.mjs): buildMap's search memo against builds from scratch, and
+// the cache's file names and eviction (src/fw/portcache.mjs)
+if (take("port map cache (portcache.mjs, the xmap memo)")) {
+  const { portCacheUnits } = await import('../test/test_portcache.mjs');
+  const pc = portCacheUnits();
+  console.log(`port map cache (portcache.mjs, the xmap memo): ${pc.checks - pc.bad.length}/${pc.checks}`);
+  pc.bad.forEach((x) => console.log('  ', x));
+  bad += pc.bad.length;
 }
 // replay across power cycle phase race, host worker memory probe, VSC LINE_NS rebase (F05), session --lang, Player pacing gates
 if (take("replay phase race, memory probe, pacing")) {

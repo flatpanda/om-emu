@@ -579,6 +579,9 @@ node emu/bin/modelcheck.mjs [MODEL ...]          # the ported models' smoke test
 node emu/bin/modelcheck.mjs --card-size 64       # the same with a blank 64 GiB SDXC card on each native card
 node emu/bin/modelcheck.mjs --patch FILE E147     # the same path on one model's patched firmware (implies --no-port)
 node emu/bin/port.mjs all                        # re-port every model after a change to the rules, src/lab or overrides
+node emu/bin/port.mjs prune                      # the map cache (emu/out/port-cache, OM_PORT_CACHE) down to the newest
+                                                 # OM_PORT_CACHE_KEEP (2) maps and memos of each name; port runs do the
+                                                 # same for the names they write
 node emu/bin/xto.mjs E144 0x501e04b7             # where an E143 code address is in a ported model (xwhere.mjs: back)
 node emu/bin/ustart.mjs [TASK ...]               # the start probe (E143): each of the firmware's start tasks run
                                                  # natively in a bare lab, as far as it goes, with the conditions it
@@ -1673,7 +1676,7 @@ the Develop menu shown from Settings > Advanced); the gate has no Safari entry. 
   machine in `core/m4/periph/`; `dev/` the devices; `machine.mjs` the board and its gdbstub-equivalent API (with budgeted continues: `cont({budget})`, `resume`, `abort`); `lab/` the harness (the HLE layers, the native
   kernel, display, text, menu, navigation, the play session, the Player, the camera application's stand-ins, the
   scene and its subject frames (`subject.mjs`), the accelerometer's stand-in, and the card with the file system: `sdcard.mjs`, `storage.mjs`, `media.mjs`, `jpeg.mjs`, and the host's writer of the card's files `cardfs.mjs`); `fw/` the `.BIN` unpacker, the model table (`models.mjs`), the per-model address tables (`ports.mjs`, written
-  by `bin/port.mjs`), the cross-build map (`xmap.mjs`, `place.mjs`), the firmware rules (`facts.mjs`) and the boards
+  by `bin/port.mjs`), the cross-build map (`xmap.mjs`, `place.mjs`, and `portcache.mjs` for its cache), the firmware rules (`facts.mjs`) and the boards
   (`board.mjs`); `debug/` the debug API; `trace/` the trace writer; `util/` sha256 for the Worker, bytes and hex text
   (`bytes`, `hex`), counts (`tally`), value text and equality for messages and checks (`show`, `equal`), the numbers
   of the lab's text inputs (`parse`) and the trace and digest JSON (`tracejson`). Values are plain JS values
@@ -1845,6 +1848,7 @@ v26.11.1. Medians of alternating runs unless noted; MIPS are instructions per se
 | 2026-10-13 | `bin/test.mjs`, the whole suite | 742 s |
 | 2026-12-05 | `bin/test.mjs`, the whole suite, 16 cores | 4966 s serial (before its per-body children ran in a pool); `bin/test-all.mjs` (8 shards, pool 4) 760 s and 745 s wall, load average up to 38-50 |
 | 2026-10-20 | `bin/port.mjs all`, 17 bodies with every map from the cache | 52 s and 3.4 GB in one process; 119 s as one run per body |
+| 2026-12-05 | `bin/port.mjs all` after a new lab literal (every direct map's seeds changed) | 288 s, the 18 direct maps built again from their searches' memos (3-9 s each) and the legs from the cache; 2233 s with every map built from scratch (load about 9) |
 
 A real-time player needs at least 1.0 lab second per wall second; the slowest phase measured, the Super Control Panel,
 clears it about 2.3 times over unpaced on this host. Under load the figures drop: at a load of 3-6 the OSD session fell

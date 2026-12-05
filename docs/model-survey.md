@@ -3728,7 +3728,8 @@ own map needs no hand copy per body. A rule's answer (`rulePlaces`, `placedRuleP
 The choice of reference is a hand field with its numbers as evidence (each candidate's leg map costs about a minute
 to build). A change to the reference's effective overrides or knobs rebuilds the leg map; a lab change does not, but
 the direct map's cache key holds the lab literals in their order of first occurrence, so a change to `src/lab` that
-reorders them rebuilds every direct map (`bin/port.mjs` `cachedMap`).
+adds or reorders them rebuilds every direct map (`bin/port.mjs` `cachedMap`), from the memo of its searches in a few
+seconds each (the map itself depends on the seeds' order, the searches do not: `src/fw/xmap.mjs` buildMap).
 
 `node emu/bin/port.mjs all` refreshes every body in one process: 52 s for the 17 bodies with every map from the cache,
 119 s as one run per body (X, 2026-10-20). The placement had dominated, not the rules: the content search's

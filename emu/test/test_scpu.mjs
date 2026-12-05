@@ -41,9 +41,9 @@
 //              a body that runs its power manager and power-off (power.mjs: E143, E146, E147): the power manager's start frames
 //              (0x82 {45}, 0x12 {5} and its answer); with the cable in under control camapp 3 (E143's default) the
 //              lever's off kept on, no power-off (docs/hle-gaps/4.3.md 4.3.32); then, at the body's own start, the
-//              lever's off to the window's last write: 0x85 {1, 0, 0} answered, the sub-CPU in standby (E143, no
-//              cable, the application's shutdown followed) or bkground (E146, E147, the cable in, S-SHUTDOWN) with pin
-//              102 low, the IO expanders' power-off requests, the session closed, and the lever's on starting a new one
+//              lever's off to the window's last write: 0x85 {1, 0, 0} answered, the sub-CPU in standby (no cable,
+//              the application's shutdown followed: E143's start, and E146's and E147's since docs/hle-gaps/4.7.md
+//              4.7.23) or bkground (the cable in, S-SHUTDOWN) with pin 102 low, the IO expanders' power-off requests, the session closed, and the lever's on starting a new one
 //   node emu/test/test_scpu.mjs [--session]      (OM_EMU_MODEL=E146 node emu/test/test_scpu.mjs --session: another body)
 import { createMachine, SCPU_DOORBELL } from '../src/machine.mjs';
 import { SET_INPUTS } from '../src/dev/scpu.mjs';
@@ -503,8 +503,8 @@ export async function scpuSession() {
     // the cable in (env's usb_idle 'in') under the body's default camapp: where that is control camapp 3 (E143) the
     // lever's off makes no power-off (docs/hle-gaps/4.3.md 4.3.32)
     keptOnSession(ok, player(env), MODEL);
-    // the power-off at the body's own start: no cable on E143 (the application's shutdown, followed), the cable in on
-    // E146 and E147 (S-SHUTDOWN's call, under camapp 1)
+    // the power-off at the body's own start: no cable on E143, E146 and E147 (the application's shutdown, followed;
+    // docs/hle-gaps/4.7.md 4.7.23 for the bodies, which until then started with the cable in, S-SHUTDOWN's call)
     const { usb_idle: _, ...own } = env;
     powerSession(ok, player(own), MODEL, EXPECTED_ERRLOG, POWER_OFF);
   }
@@ -534,8 +534,8 @@ function keptOnSession(ok, pl, MODEL) {
 
 // (firmware) The power lever's off on a body that runs its power-off (power.mjs; docs/hle-gaps/4.7.md 4.7.4; E143, E146,
 // E147): the firmware from the HFW's shutDown to the window's last write, the session closed after it; with no cable
-// (E143's start) the application's own shutDown(1, 1), which H-POWER follows, the sub-CPU in standby (PC13 high); with
-// the cable in (E146's and E147's) S-SHUTDOWN's call, the sub-CPU in bkground (PC13 low); the sub-CPU's
+// (the bodies' start) the application's own shutDown(1, 1), which H-POWER follows, the sub-CPU in standby (PC13 high);
+// with the cable in (usb_idle in) S-SHUTDOWN's call, the sub-CPU in bkground (PC13 low); the sub-CPU's
 // 0x85 {1, 0, 0} answered, its link stopped (pin 102 low, polled by the MN);
 // the IO expanders' power-off commands on a body with them (E143's and E146's: the GIO extension's two writes from the
 // power manager's start, the body's 6 and the PBH's 5; none on E147); then the lever's on brings up a new session at

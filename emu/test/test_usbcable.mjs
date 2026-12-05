@@ -28,8 +28,8 @@ export async function usbSession() {
   const { MODEL } = await import('../src/fw/model.mjs');
   const { ValueError } = await import('../src/lab/errors.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  // the cable in at the start (usb_idle 'in': E146's and E147's only idle, E143's by choice since its default has no
-  // cable, docs/hle-gaps/4.3.md 4.3.28)
+  // the cable in at the start (usb_idle 'in', by choice: the default has no cable, E143's since docs/hle-gaps/4.3.md
+  // 4.3.28, E146's and E147's since 4.7.md 4.7.23)
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' }, { ...env, usb_idle: 'in' });
   pl.open_session();
   const s = pl.session, lab = s.lab, state0 = lab.state();

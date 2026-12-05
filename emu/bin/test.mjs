@@ -1513,14 +1513,20 @@ if (take("idle key image")) {
   ki.bad.forEach((x) => console.log('  ', x));
   bad += ki.bad.length;
 }
-// UI_IN's module init natively (H-UIININIT, S-WAKEFACTOR; test_uiininit.mjs, E143): its calls from its bytes, the key
-// table at the power button's factor; a start and MENU, down, OK, MENU the same as with S-BOOTKEY's path
+// UI_IN's module init natively (H-UIININIT, S-WAKEFACTOR; test_uiininit.mjs): its calls from its bytes, the key
+// table at the power button's factor; a start and MENU, down, OK, MENU the same as with S-BOOTKEY's path; the default
+// start with no cable. E143 here, E146 and E147 each in a process of its own (docs/hle-gaps/4.7.md 4.7.23)
 if (take("UI_IN's module init")) {
   const { uiinInitUnits, uiinInitSession } = await import('../test/test_uiininit.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_uiininit.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   const uu = await uiinInitUnits(), us = await uiinInitSession();
-  console.log(`UI_IN's module init: units ${uu.checks - uu.bad.length}/${uu.checks}; in play ${us.checks - us.bad.length}/${us.checks}`);
-  [...uu.bad, ...us.bad].forEach((x) => console.log('  ', x));
-  bad += uu.bad.length + us.bad.length;
+  const others = await Promise.all(runs.map(async ([m, p]) => {
+    const r = await p;
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`UI_IN's module init: units ${uu.checks - uu.bad.length}/${uu.checks}; in play ${us.checks - us.bad.length}/${us.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...uu.bad, ...us.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += uu.bad.length + us.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // UI_IN's GIO key pins (H-GIOKEYS, src/dev/gio.mjs; test_giokeys.mjs, E143): the device's GIO groups on made-up pins;
 // the board's pins against the driver's tables; the key init reads and arms them at the idle levels; a tap still

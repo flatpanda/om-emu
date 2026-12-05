@@ -105,28 +105,30 @@ export function envVar(env, key, name, fallback = undefined) {
 // (src/lab/power.mjs); with 'in' S-SHUTDOWN makes the call. Why the cable decides (D, docs/hle-gaps/4.3.md 4.3.19):
 // UI_IN's level getter 0x5014c015 answers the power switch (code 12) with the USB switch's level (0x0400) while the
 // settings item 8130 holds 0xA55A, its default in the image's table, so with the cable in the lever's off reaches the
-// application as OLY_POWER_SW_ON. The default is 'out' on every body that runs UI_IN's module init natively (E143),
-// under every control camapp: the lab's start is the power lever's with no cable (the ported bodies' idle image,
+// application as OLY_POWER_SW_ON. The default is 'out' on every body that runs UI_IN's module init natively (E143, and
+// E146 and E147 since 2026-12-05, docs/hle-gaps/4.7.md 4.7.23), under every control camapp: the lab's start is the power lever's with no cable (the ported bodies' idle image,
 // IDLE_SWITCH_STATES), and the sub-CPU's firmware pulls PC13 up (PUCRC 0x2020, D: docs/om1-scpu-spec.md), so with
 // nothing driving it the scan reads no cable (4.3.28). Until 2026-12-03 it was 'out' under control camapp 3 alone
-// (4.3.19). A body whose UI_IN init does not run natively (E146, E147) keeps 'in', and 'out' is refused there (below);
-// an explicit usb_idle or OM_USB_IDLE still wins
+// (4.3.19). A body whose UI_IN init does not run natively (the mutant no-uiininit; no body with a sub-CPU model since
+// 2026-12-05) keeps 'in', and 'out' is refused there (below); an explicit usb_idle or OM_USB_IDLE still wins
 export const USB_IDLE = { in: 0, out: 1 };
 export function usbIdle(o, env = null) {
   const v = o?.usb_idle ?? envVar(env, 'usb_idle', 'OM_USB_IDLE')
     ?? (uiinInit() !== null && o?.mutant !== 'no-uiininit' ? 'out' : 'in');
   if (!Object.hasOwn(USB_IDLE, v)) throw new ValueError(`usb_idle ${show(v)}: in or out`);
-  // (X, E146: H-UIINSCAN in UI_IN's init's place decodes the scan's 0x0400 at state 1 against the lab's idle image,
-  // which keeps it at 0: the image's start with no cable is not read there)
-  if (v === 'out' && (uiinInit() === null || o?.mutant === 'no-uiininit')) throw new ValueError(`usb_idle out: ${MODEL} does not run UI_IN's module init natively (H-UIININIT, src/fw/models.mjs uiin_init; E143), so its idle image holds the USB switch 0x0400 at a cable in`);
+  // (X, E146 before its H-UIININIT: H-UIINSCAN in UI_IN's init's place decodes the scan's 0x0400 at state 1 against the
+  // lab's idle image, which keeps it at 0: the image's start with no cable is not read there)
+  if (v === 'out' && (uiinInit() === null || o?.mutant === 'no-uiininit')) throw new ValueError(`usb_idle out: ${MODEL} does not run UI_IN's module init natively here (H-UIININIT, src/fw/models.mjs uiin_init${o?.mutant === 'no-uiininit' ? '; the mutant no-uiininit' : ''}), so its idle image holds the USB switch 0x0400 at a cable in`);
   return v;
 }
 // H-UIININIT (src/fw/models.mjs uiin_init; docs/hle-gaps/4.7.md 4.7.17): on a body that gives it, UI_IN's module init
 // runs natively at the bring-up in place of H-UIINRING, S-BOOTKEY and H-UIINSCAN: its calls, read from its bytes, in its
-// order, but for the ones the body's entry leaves out (E143: 0x5014d97a, 4.7.21). Its key
+// order, but for the ones the body's entry leaves out (E143: 0x5014d97a, 4.7.21; E146 its key init and 0x501516db,
+// E147 its key init: no GIO key pins on their boards, 4.7.23). Its key
 // step (E143 0x5014e3ab) stores the boot key from the key table at the wake factor, configures the SCPU's ports from
 // its bit table (0x5004e3fc, A-SCPU-4), clears the SCPU interface's word 0x04 and registers UI_IN's IRQ 320 callback
-// (H-UIINPORT's registration); 0x5014d49e sets group 4's image and old state; the port scan is H-UIINSCAN's request;
+// (H-UIINPORT's registration); 0x5014d49e sets the producer group's image and old state (PRODUCER_GROUP: E143's group
+// 4, E147's group 6); the port scan is H-UIINSCAN's request;
 // the key init (E143 0x5014d62e) reads and arms group 1's GIO key pins (H-GIOKEYS, below uiinKeyPins).
 // S-WAKEFACTOR: the SCPU init, which stores the wake factor, does not run (the halfword stays 0, the factor of a start
 // with the interface's bit 1 of word 0x00 clear, E143 0x5004ddbe..ca, D), so the lab sets it to the power button's,
@@ -586,15 +588,20 @@ export const POSITION_SWITCHES = [];
 // SCPU port scan's, reported through that producer (docs/hle-gaps/4.7.md 4.7, the 0x88 reply), which does not run, and the
 // lab's level would be undone by the producer's next push (X: E146, E147). So the E143 family keeps 0x0400 at state
 // 0, as E143's own idle image above does; its starts publish no USB connection (X). State 0 is a cable in there too
-// (the sub-CPU's PC13 low, D: docs/hle-gaps/4.10.md 4.10.2), USB_IDLE 'in', their only one; E143's start takes the
-// state from the port scan through UI_IN's own init, with no cable by default (USB_IDLE 'out', 4.10.3; 4.3.md
-// 4.3.28). The
+// (the sub-CPU's PC13 low, D: docs/hle-gaps/4.10.md 4.10.2), USB_IDLE 'in'; E143's, E146's and E147's starts take the
+// state from the port scan through UI_IN's own init (H-UIININIT, which sets the lab's image of that group from the
+// firmware's), with no cable by default (USB_IDLE 'out', 4.10.3; 4.3.md 4.3.28; docs/hle-gaps/4.7.md 4.7.23). The
 // composite video cable 0x0500 (the E118 family's; its switch-table names EV_CONPOSITE_CONNECTED for state 0 and
 // _DISCONNECTED, D) with no cable (state 1): at state 0 E122's application took the composite output as connected
 // (getCompositeState: the switch query on 0x0500, docs/model-survey.md finding 31, D), so its output choice answered
 // VIDEO where the GUI had the TFT, and it asked the GUI for an output change after every panel refresh, for good (X)
 export const IDLE_SWITCH_STATES = [[0x000C, 0], [0x0400, 1], [0x0500, 1]];
 const PRODUCER_CODE = 0x0501;
+// The group of the firmware's group-4 producer (G4_SET, image G4_IMAGE): the UI_IN group that holds the HDMI report
+// 0x0501 and the USB switch 0x0400, whose image and old state UI_IN's module init sets (E143 0x5014d49e) and its port
+// scan writes through the producer. E143's and E146's group 4 of 2 bytes; E147's group 6 of 1 byte (its init
+// 0x50158f84 stores the image 0x629b1dfc and group 6's old state 0xa32da080, D), apply_uiin_layout
+export const PRODUCER_GROUP = { group: 4 };
 const STATE_SWITCHES = [];             // [[group, byte, bit, level]] of IDLE_SWITCH_STATES, apply_uiin_layout
 // The dial's position at the session's start: P's (position 0 where the build names no P). The start takes its mode
 // from the store, P on the blank store (setting 24 MODE_EXPOSE 3, the P screen; X), and no changeMode runs before the
@@ -709,6 +716,10 @@ export function apply_uiin_layout(image) {
   if (dials.length !== 1) throw new PlayError(`UI_IN tables: ${dials.length} groups of 0x${fx(MODE_DIAL_CODE, 4)} entries (groups ${dials.join(', ') || 'none'}): no single mode dial`);
   const dial = { group: dials[0], positions: groups[dials[0]].entries.map(([b, bit, , , pol]) => [b, bit, pol]) };
   const live = groups.map((x) => x.entries.length > 0);
+  const producer = groups.flatMap(({ entries }, g) => (entries.some((e) => e[2] === PRODUCER_CODE) ? [g] : []));
+  if (producer.length > 1) throw new PlayError(`UI_IN tables: groups ${producer.join(', ')} hold the producer's 0x${fx(PRODUCER_CODE, 4)}`);
+  if (ON_LAB_MODEL && producer[0] !== PRODUCER_GROUP.group) throw new PlayError(`UI_IN tables: E143's producer group is ${producer[0]}, not ${PRODUCER_GROUP.group}`);
+  if (producer.length) PRODUCER_GROUP.group = producer[0];
   TYPE2_KEYS.splice(0, TYPE2_KEYS.length, ...groups.flatMap(({ entries }, g) => entries.filter((e) => e[3] === 2).map(([b, bit, , , pol]) => [g, b, bit, pol])));
   if (ON_LAB_MODEL) {
     const same = groups.length === GROUP_BYTES.length && groups.map((x) => x.bytes).join() === GROUP_BYTES.join() && live.join() === GROUP_LIVE.join() &&
@@ -1888,7 +1899,7 @@ export class PlaySession extends N.NavSession {
   // the scan's 0x0400 at 0, the init's old state at 1)
   uiin_init_bring_up(f) {
     const lab = this.lab, sim = lab.sim, { stores, calls } = uiinInitCalls(lab.image, f.init), [wp, rp, start] = UI_IN_RING;
-    const [code, adCall] = f.ad_errlog, scan = lab.scpu_link && uiinScan();
+    const [code, adCall, adOpens = 1] = f.ad_errlog, scan = lab.scpu_link && uiinScan();
     if (calls[0] !== UI_IN_RING_INIT || !f.left.every((c) => calls.includes(c)) || !calls.includes(adCall) || calls.includes(UIIN_PORT_SCAN) !== !!scan) {
       throw new PlayError(`H-UIININIT: UI_IN's module init ${h8(f.init)} calls ${calls.map(h8).join(' ')}: not the ring init ${h8(UI_IN_RING_INIT)} first with ${f.left.map(h8).join(', ')}, ${h8(adCall)}${scan ? ` and the port scan ${h8(UIIN_PORT_SCAN)}` : ' and no port scan (no sub-CPU link)'}`);
     }
@@ -1919,19 +1930,21 @@ export class PlaySession extends N.NavSession {
     const key = sim.u32(MM.bootFacts().key), power = BY_ID.get('power').uiin[3];
     if (key !== power) throw new PlayError(`H-UIININIT: UI_IN's boot key ${h8(MM.bootFacts().key)} is 0x${key.toString(16)} after its init with the wake factor ${WAKE_POWER_BUTTON}, not the power switch's 0x${power.toString(16)}`);
     if (register && (regs.length !== 1 || regs[0] !== runtime(callback))) throw new PlayError(`H-UIININIT: IRQ 320 callbacks registered ${regs.map(h8).join(' ') || 'none'}, not UI_IN's ${h8(callback)} once`);
-    // with H-ADINIT the channel open finds its channel and logs nothing; without it, its 'no channel' error alone
-    if (this.ad_init ? errlog.length : errlog.length !== 1 || errlog[0][0] !== code || errlog[0][1] !== adCall) {
-      throw new PlayError(`H-UIININIT: error log ${errlog.map(([c, fn]) => `${h8(c)} in ${fn === null ? 'the settle' : h8(fn)}`).join('; ') || 'none'}, not ${this.ad_init ? 'none (H-ADINIT)' : `${h8(code)} in ${h8(adCall)} alone`}`);
+    // with H-ADINIT the channel opens find their channels and log nothing; without it, each open's 'no channel' error
+    // alone (E143 and E146 open one channel, E147 four)
+    if (this.ad_init ? errlog.length : errlog.length !== adOpens || errlog.some(([c, fn]) => c !== code || fn !== adCall)) {
+      throw new PlayError(`H-UIININIT: error log ${errlog.map(([c, fn]) => `${h8(c)} in ${fn === null ? 'the settle' : h8(fn)}`).join('; ') || 'none'}, not ${this.ad_init ? 'none (H-ADINIT)' : `${h8(code)} in ${h8(adCall)} ${adOpens === 1 ? 'alone' : `${adOpens} times alone`}`}`);
     }
     const frames = lab.scpu_dev?.frames.slice(f0) ?? [];
     if (scan ? frames.length !== 1 || frames[0].cmd !== '0x88' || frames[0].reply?.slice(6, 8) !== '00' : frames.length) {
       throw new PlayError(`H-UIININIT: frames to the sub-CPU ${show(frames)}, not ${scan ? 'one 0x88 answered not busy' : 'none'}`);
     }
-    const g4 = sim.read(G4_IMAGE, 2);
-    this.images[4].set(g4);
+    // the producer's group (PRODUCER_GROUP: E143's and E146's 4, E147's 6), at its own width
+    const pg = PRODUCER_GROUP.group, g4 = sim.read(G4_IMAGE, GROUP_BYTES[pg]);
+    this.images[pg].set(g4);
     for (const id of this.held) {
       const [gg, b, bit, , , pol] = BY_ID.get(id).uiin;
-      if (gg === 4) set_bit(this.images[4], b, bit, pol);
+      if (gg === pg) set_bit(this.images[pg], b, bit, pol);
     }
     if (keys) this.gio_keys_check(keys);
     this.uiin_init = { calls: run.map(h8), left: f.left.map(h8), wake: WAKE_POWER_BUTTON, key: h8(key), group4: bytesHex(g4),

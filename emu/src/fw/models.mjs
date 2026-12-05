@@ -53,12 +53,14 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // `uiin_init`: UI_IN's module init run natively at the play bring-up (src/lab/play.mjs H-UIININIT, S-WAKEFACTOR;
 // docs/hle-gaps/4.7.md 4.7.17), in the model's disassembly notation: init, the module init, whose calls the lab reads
 // from its bytes and runs in its order; left, the calls it leaves out; wake [word, getter], the SCPU init's wake
-// factor halfword and its getter (`movhu (word),d0; retf`); ad_errlog [code, call], the error log the init's A/D
-// channel open makes in the lab without the A/D driver's init (the mutant no-adinit; with H-ADINIT it logs none); keys
+// factor halfword and its getter (`movhu (word),d0; retf`); ad_errlog [code, call, count], the error log the init's A/D
+// channel open makes in the lab without the A/D driver's init (the mutant no-adinit, or a body H-ADINIT does not run on;
+// with H-ADINIT it logs none), and how many times (one for each channel the open opens; 1 when not given); keys
 // [read, list, map], the init's call that reads and arms UI_IN's GIO key pins, the per-variant list of its pin table
 // and the GIO driver's pin map (the lab checks the call's bytes, maps each table pin through the firmware's map and
 // sets the board's gio_keys pins to the idle image's levels before the call runs, H-GIOKEYS), absent where the body
-// leaves that call out. A body without it runs only the ring init (H-UIINRING) and sets the boot key (S-BOOTKEY)
+// leaves that call out (then it is in left). Given on E143, E146 and E147 (2026-12-05). A body without it runs only
+// the ring init (H-UIINRING) and sets the boot key (S-BOOTKEY)
 //
 // `hdmi`: the HDMI port (src/dev/hdmi.mjs with the board's hdmi; src/lab/display.mjs H-GIOSLOTS, src/lab/play.mjs the
 // hdmi input; docs/hle-gaps/4.9.md 4.9), in the model's disassembly notation: gio_slots, the reset of the GIO interrupt
@@ -607,6 +609,16 @@ export const MODELS = {
     // as E143's (D): the SCPU init 0x5004f6d7 attaches 0x5004fc7f at level 5 (0x5004f910..1b); UI_IN's port init
     // registers 0x50152295 (0x5015226f..75); its start stage calls 0x5015227f (0x5014fd27)
     scpu_port: { irq: [0x5004FC7F, 5], register: 0x5004F953, callback: 0x50152295, old_state: 0x5015227F },
+    // UI_IN's module init 0x5014fcf2 is E143's with its calls moved (D, docs/hle-gaps/4.7.md 4.7.23): it clears
+    // 0xa32dab3c and 0xa32daba4 and calls the ring init 0x501508c0, the key step 0x5015210c (variant word 0xa32dab38;
+    // its key table list 0x6034faac[0] = 0x60238dd0, E143's twelve codes, 0x000c at factor 1), the A/D channel open
+    // 0x50150b61 (E143's 0x5014ce00 instruction for instruction but for addresses: one channel, 12; H-ADINIT runs here),
+    // 0x501511ff (group 4's image and old state), the port scan 0x5005edec, the key init 0x5015138f and 0x501516db,
+    // then ret (0x5014fcf2..0x5014fd24). The SCPU init 0x5004f6d7 stores the wake factor halfword 0xa32bff5e (1 for
+    // bit 0 of 0x98e00090 at 0x5004f85c, the store 0x5004f8bd), which 0x5004f94a returns. Left out: the key init
+    // 0x5015138f (E146's board gives no GIO key pins, gio_keys; S-KEYBITS keeps group 1) and 0x501516db (E143's
+    // 0x5014d97a, not read)
+    uiin_init: { init: 0x5014FCF2, left: [0x5015138F, 0x501516DB], wake: [0xA32BFF5E, 0x5004F94A], ad_errlog: [0x28001511, 0x50150B61] },
     // as E143's (D: the module init, ACC_MAIN, the probe, the sampler's completion, the copy, the correction, the
     // register API and PER_SLOPE compare instruction for instruction with E143's but for addresses; the gauge's getter
     // calls the adjust state machine with a 72-byte frame, which has a seventh operation): the init 0x5004999e calls the
@@ -752,6 +764,18 @@ export const MODELS = {
     // its count at 0xa32bff60 (E143's 0xa32bff5c); UI_IN's port init registers 0x501595dc (0x501595b6..bc); its start
     // stage calls 0x501595c6 (0x5015707b)
     scpu_port: { irq: [0x5004F9BC, 5], register: 0x5004F690, callback: 0x501595DC, old_state: 0x501595C6 },
+    // UI_IN's module init 0x5015704b (D, docs/hle-gaps/4.7.md 4.7.23): it clears 0xa32d9ca4 and 0xa32d9d08 and makes
+    // six calls, E143's but for 0x5014d97a, which E147's has no counterpart of: the ring init 0x50157d7d (the ring
+    // 0xa32d9cc4, pointers 0xa32d9d00 / 0xa32d9d04), the key step 0x50159460 (variant word 0xa32d9ca0; its key table
+    // list 0x603595e4[0] = 0x60240814, E143's codes but 0x1506 at factor 5, 0x000c at factor 1), the A/D channel open
+    // 0x50158038, 0x50158f84 (the producer group's image 0x629b1dfc and old state 0xa32da080: UI_IN's group 6 of one
+    // byte, where E143's is group 4 of two), the port scan 0x50059f64 and the key init 0x50159114, then ret
+    // (0x5015704b..0x50157078). The A/D open opens four channels, 12..15 (codes 0x0ffa..0x0ffd, the per-variant
+    // records 0x60359624[0] = 0x60240c00, 16 bytes each), and logs 0x28001511 for each it does not find
+    // (0x501580c3..0x50158179): E147 is not in H-ADINIT's AD_BODIES (src/lab/play.mjs), so all four. The SCPU init
+    // stores the wake factor halfword 0xa32bff62 (1 for bit 0 of 0x98e00090 at 0x5004f5a7, the store 0x5004f608),
+    // which 0x5004f687 returns. Left out: the key init 0x50159114 (no board GIO key pins on E147)
+    uiin_init: { init: 0x5015704B, left: [0x50159114], wake: [0xA32BFF62, 0x5004F687], ad_errlog: [0x28001511, 0x50158038, 4] },
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card). errlog: the file system's first call
     // of the SCPU clock's API (0x50135923 -> 0x5005720a; what it asks is ?) comes at the bring-up before anything ran the
     // SCPU clock's wait 0x50057348, which sets the interface's state field (0x98e00000 bits 2..7) to 42; the API logs

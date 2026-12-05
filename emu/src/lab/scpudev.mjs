@@ -254,10 +254,13 @@ export class ScpuDev {
   constructor(memory, { words, quiet, sources = false, scan = SCAN_IDLE }) {
     this.memory = memory;
     this.words = words;
-    this.takesSources = sources;
+    this.takesSources = sources === true;
+    // A-SCPUSRC-1 (a body whose sub-CPU image is not read, by its MODELS scpu_sources: E147; docs/hle-gaps/4.1.md
+    // 4.1.34): its 0x14 taken as E143's image takes it, the bytes kept and no answer; its 0x11 still refused
+    this.sourcesAssumed = sources === 'assumed';
     for (const c of quiet) if (c & 0x80 || c === CHUNK || [SET_DATE, WRITE_WORD, SYSCTRL, GIO_WRITE, PWR_WRITE, PWR_SOURCES, BAT_INFO].includes(c)) throw new ScpuError(`S-SCPUDEV: quiet command ${hx(c)}: not a write of its own`);
     this.quiet = new Set(quiet);
-    this.labels = SCPUDEV_LABELS;   // what the session's stand-ins name (player.mjs)
+    this.labels = SCPUDEV_LABELS;   // what the session's stand-ins name (player.mjs; A-SCPUSRC-1 once it took a 0x14)
     this.lines = null;
     this.state = S.IDLE;
     this.out = { ready: 1, message: 1 };     // the levels of PC3 and PC2: running, idle, no message
@@ -568,8 +571,9 @@ export class ScpuDev {
     if (cmd === WRITE_WORD) { this.size(cmd, data, 6, 'write backup word'); this.memory.setReg(this.word(data), new DataView(data.buffer, data.byteOffset + 1, 4).getUint32(0, true)); return; }
     if (cmd === PWR_WRITE && data[0] === PWR_SYNC) { this.size(cmd, data, 1, 'power manager sync'); this.post(PWR_WRITE, [PWR_SYNC]); return; }
     if (cmd === PWR_SOURCES) {
-      if (!this.takesSources) this.fail(`command ${hx(cmd)} (data ${bytesHex(data)}): the power manager's source notice is read from E143's sub-CPU image only (its handler 0x8015345, docs/hle-gaps/4.7.md 4.7.6), and this body's image is another`);
+      if (!this.takesSources && !this.sourcesAssumed) this.fail(`command ${hx(cmd)} (data ${bytesHex(data)}): the power manager's source notice is read from E143's sub-CPU image only (its handler 0x8015345, docs/hle-gaps/4.7.md 4.7.6), and this body's image is another`);
       this.size(cmd, data, 1 + 2 * SOURCE_SLOTS.length, 'power sources');
+      if (!this.takesSources && !this.labels.includes('A-SCPUSRC-1')) this.labels = [...this.labels, 'A-SCPUSRC-1'];
       this.setSources(data);
       return;
     }

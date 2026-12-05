@@ -844,7 +844,7 @@ export class MenuLab extends T.TextDisplayLab {
     // that image's: E143 and E146, which carries it byte for byte; docs/hle-gaps/4.7.md 4.7.6)
     if (SCPU_BACKUP) {
       this.scpu_dev = this.scpu_native() ? this.scpu_m4(nvram)
-        : new ScpuDev(this.scpu_memory, { words: fact('scpu.words', [[2, 0]]), quiet: fact('scpu.quiet', []), sources: MODEL_INFO.scpu_lle?.sha256 === SOURCES_IMAGE, scan: this.scan_idle ?? SCAN_IDLE });
+        : new ScpuDev(this.scpu_memory, { words: fact('scpu.words', [[2, 0]]), quiet: fact('scpu.quiet', []), sources: MODEL_INFO.scpu_lle?.sha256 === SOURCES_IMAGE || (MODEL_INFO.scpu_sources === 'A-SCPUSRC-1' && 'assumed'), scan: this.scan_idle ?? SCAN_IDLE });
       this.store_log.scpu_frames = this.scpu_dev.frames;
       this.scpu_link = new ScpuLink(this, this.scpu_dev);
       this.scpu_link.bring_up();

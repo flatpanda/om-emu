@@ -47,6 +47,7 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import { queueIds } from '../src/fw/facts.mjs';
 import { imageBase, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
@@ -182,6 +183,14 @@ const API_FOUND = {
   E122: { table: 0x603F957C, count: 43, queues: { XTC_APP_EXEC: 0x80, TFT_EXEC: 0x6E, LENS_COMMAND: 0x34, FCS_EXEC: 0x1E, PWR_EXEC: 0x86, C3D: 0xA2 } },
   E118: { table: 0x603C5558, count: 43, queues: { XTC_APP_EXEC: 0x80, TFT_EXEC: 0x6E, LENS_COMMAND: 0x34, FCS_EXEC: 0x1E, PWR_EXEC: 0x86, C3D: 0xA2 } },
   E120: { table: 0x603A985C, count: 42, queues: { XTC_APP_EXEC: 0x80, TFT_EXEC: 0x6E, LENS_COMMAND: 0x34, FCS_EXEC: 0x1E, PWR_EXEC: 0x86, C3D: null } },
+};
+// TAKE's CPU 0 queues by name in the body's queue run (src/fw/facts.mjs queueIds at the place of E143's 0x51a220b2;
+// src/lab/take.mjs bind_queues; docs/hle-gaps/4.1.md 4.1.34): from TAKE_FUNC on one id higher on E146 and E147 (X)
+const QUEUE_RUN_E143 = 0x51A220B2;
+const QUEUE_IDS_FOUND = {
+  E143: { BC_EXEC: 0x09, EXP_MOVIE: 0x17, TAKE_EXEC: 0x5A, TAKE_EXPOSE: 0x5B, TAKE_FCS_POST: 0x5C, TAKE_FOCUS: 0x5D, TAKE_FUNC: 0x5E, TAKE_POST: 0x63, TAKE_IMDFUNC: 0xA8 },
+  E146: { BC_EXEC: 0x09, EXP_MOVIE: 0x17, TAKE_EXEC: 0x5B, TAKE_EXPOSE: 0x5C, TAKE_FCS_POST: 0x5D, TAKE_FOCUS: 0x5E, TAKE_FUNC: 0x5F, TAKE_POST: 0x64, TAKE_IMDFUNC: 0xA8 },
+  E147: { BC_EXEC: 0x09, EXP_MOVIE: 0x17, TAKE_EXEC: 0x5B, TAKE_EXPOSE: 0x5C, TAKE_FCS_POST: 0x5D, TAKE_FOCUS: 0x5E, TAKE_FUNC: 0x5F, TAKE_POST: 0x64, TAKE_IMDFUNC: 0xA8 },
 };
 // S-MODACK's PC_PD_CMD_EXEC by its name in the object-name table (api.pc_pd, src/fw/facts.mjs objectNameId): the
 // queue on the seven bodies that hold the name, the same the port's place of E143's id word read; none on E137 and
@@ -1345,6 +1354,15 @@ export function factsTests() {
     const apiFound = API_FOUND[code], api = placed?.api;
     if (apiFound && (code === 'E143' || PORTS[code])) ok(api?.table === apiFound.table && api.count === apiFound.count && Object.entries(apiFound.queues).every(([k, v]) => api.queues[k] === v), `${code}: api ${hx(api ?? placed)}, found ${hx(apiFound)}`);
     if (code in PC_PD_FOUND && (code === 'E143' || PORTS[code])) ok(api?.pc_pd === PC_PD_FOUND[code], `${code}: api.pc_pd ${hx(api?.pc_pd ?? placed)}, found ${hx(PC_PD_FOUND[code])}`);
+    if (QUEUE_IDS_FOUND[code]) {
+      const run = code === 'E143' ? QUEUE_RUN_E143 : PORTS[code]?.[QUEUE_RUN_E143], want = QUEUE_IDS_FOUND[code];
+      let q, off;
+      try { q = queueIds(img, run, Object.keys(want)); } catch (e) { q = e.message; }
+      try { off = queueIds(img, run + 26, ['TAKE_FUNC']); } catch (e) { off = e.message; }
+      ok(same(q, want) && typeof off === 'string', `${code}: queueIds at ${hx(run)} ${hx(q)}, found ${hx(want)}; a record later refused (${typeof off === 'string' ? off.slice(0, 60) : hx(off)})`);
+      // the API sender's table agrees (api.queues' TAKE_EXEC and TAKE_FUNC)
+      if (api?.queues) ok(api.queues.TAKE_EXEC === want.TAKE_EXEC && api.queues.TAKE_FUNC === want.TAKE_FUNC, `${code}: api.queues TAKE_EXEC ${hx(api.queues.TAKE_EXEC)} TAKE_FUNC ${hx(api.queues.TAKE_FUNC)}, queueIds' ${hx(want.TAKE_EXEC)} ${hx(want.TAKE_FUNC)}`);
+    }
     const orderPat = Buffer.from(ORDER_TABLE.flat()), view = Buffer.from(img.buffer, img.byteOffset, img.length);
     let orderTables = 0;
     for (let p = view.indexOf(orderPat); p >= 0; p = view.indexOf(orderPat, p + 1)) orderTables++;

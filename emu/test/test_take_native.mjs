@@ -54,25 +54,35 @@
 //                   5, StlTake's TAKE_FOCUS RELEASE_END, and the next S1's 0x400 logs 0x0e001f04
 //   node emu/test/test_take_native.mjs [session|through|rec|power|still|control]
 import { fileURLToPath } from 'node:url';
+import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
+import { QID } from '../src/lab/take.mjs';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
-const MAIN_STATE = 0x62A3F018, MAIN_STATES = 0x605BFBC8, MAIN_PENDING = 0x62A3F03C;
-const SEQ_PHASE_EVENT = 0x50c5b313, HISTOGRAM = 944;
+// E146 and E147 (OM_EMU_MODEL; docs/hle-gaps/4.1.md 4.1.34): the route needs control camapp 3 and CPUs 2 and 3
+// native, each opt-in there (their defaults camapp 1 and stand-in)
+const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };
+// (TAKE_MAIN's context: its state at +0, its pending word at +0x24, 4.1.10)
+const MAIN_STATE = A(0x62A3F018), MAIN_STATES = A(0x605BFBC8), MAIN_PENDING = MAIN_STATE + 0x24;
+// the sequence's phase and event (d3, (16,sp)) after its log call: E143's, E146's and E147's the same instructions
+// (D; the port's map does not hold the test's address)
+// TAKE_MAIN's handler of the stop (command 7) in RdyTrig2Wait: E143's, E146's and E147's the same instructions (D)
+const STOP_HANDLER = { E143: 0x503C4047, E146: 0x503C4823, E147: 0x503CE736 }[MODEL];
+const SEQ_PHASE_EVENT = { E143: 0x50C5B313, E146: 0x50C68E08, E147: 0x50C753C1 }[MODEL], HISTOGRAM = 944;
 // the application's event lookup (d0 the event; test_c3keys.mjs's), the lens's zoom change as the application takes it
 // and the GUI timer's event after it (4.1.32)
-const APP_LOOKUP = 0x5107E5ED, ZOOM_EVENT = 0x01020001, TIMER_EVENT = 0x03000059;
+const APP_LOOKUP = A(0x5107E5ED), ZOOM_EVENT = 0x01020001, TIMER_EVENT = 0x03000059;
 // TAKE_POWER_MANAGER's slot 1, the A53 (24-byte slots from 0x62a48764: +0 state, +1 target, +3 busy; 4.1.32)
-const TPM_SLOT1 = 0x62A48764 + 24;
+const TPM_SLOT1 = A(0x62A48764) + 24;
 // TAKE_EXPOSE's state byte (1 on; the take-ready's 0x400, 0x503, 0x500 step it 1 -> 2 -> 3 -> 4, 0x501 back to 1,
 // a movie's 0xc00 4 -> 7; 4.1.32) and its refusal of a command in the wrong state, logged through EXP
-const EXPOSE_STATE = 0x62ABD78A, EXPOSE_REFUSED = 0x0E001F04;
+const EXPOSE_STATE = A(0x62ABD78A), EXPOSE_REFUSED = 0x0E001F04;
 
 async function open(extra = {}, still = false) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'native', ...extra }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'native', ...BODY_OPTS, ...extra }, env);
   if (still) pl.take_still = true;
   pl.open_session();
   const s = pl.session, lab = s.lab, ca = s.camapp, take = ca.take;
@@ -104,30 +114,42 @@ async function open(extra = {}, still = false) {
   return { pl, s, lab, ca, take, idle, shot, press, dial, seq, state };
 }
 const has = (rq, f) => rq.findIndex(f);
-const S1_AF = ['101:826', '102:781', '102:794'];
+// E146 and E147 start at the lever's API_LEVER_SW_2 (src/lab/play.mjs idle_images: a ported model's lever keeps bit 0),
+// MF under control camapp 3: RELEASE_READY_START calls TAKE_MAIN's relays at once (4.1.8), so S-FCSRESULT finds none
+// armed and no 781 comes, and TAKE_EXPOSE's 0x500 is a post that it answers itself on TAKE_POST, asking EXP nothing (X,
+// 4.1.34); E143's default lever is SW_1 (S-AF)
+const SW1 = ON_LAB_MODEL;
+const S1_AF = SW1 ? ['101:826', '102:781', '102:794'] : ['101:826', '102:794'];
 const S2 = ['103:824', '106:791', '106:790', '109:786'];
 // S2 on TAKE_MAIN's still states (4.1.33): 792, the capture's 1169 and 789, then 791, 790 and 786
 const S2_STILL = ['103:824', '106:792', '106:1169', '106:789', '106:791', '106:790', '109:786'];
 const UP = ['109:828', '110:827', '111:793', '111:1078', '101:1168', '101:782'];
 
-// the checks of one full shot at the default lever (o: shot()'s result; held: the mutant takepic-hold's route)
-function shotChecks(ok, tag, o, first = false, held = false) {
+// the checks of one full shot at the default lever (o: shot()'s result; held: the mutant takepic-hold's route, and
+// E146's and E147's, where take.mjs's still route is off, 4.1.34)
+function shotChecks(ok, tag, o, first = false, held = !ON_LAB_MODEL) {
   const rq = o.rq;
   ok(JSON.stringify(o.s1) === JSON.stringify(S1_AF), `${tag}: S1 is 826 in 101, the AF's 781 and TAKE_MAIN's take-ready 794 in 102: ${o.s1}`);
   const ready = has(rq, (q) => q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && q.command === 0);
   const rrs = has(rq, (q, k) => k > ready && q.dir === 'in' && q.task === 'TAKE_FOCUS' && q.command === 0x300);
   const tok2 = has(rq, (q, k) => k > rrs && q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'mailbox' && q.token === 2);
   const tok3 = has(rq, (q, k) => k > tok2 && q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'mailbox' && q.token === 3);
-  ok(ready >= 0 && rrs > ready && tok2 > rrs && tok3 > tok2 && o.fcs.length === 1 && o.fcs[0].result && o.fcs[0].end && o.fcs[0].published,
-    `${tag}: TAKE_MAIN takes command 0, TAKE_FOCUS RELEASE_READY_START with its relays armed; S-FCSRESULT publishes the result and TAKE_MAIN takes its tokens 2 and 3: ${ready} ${rrs} ${tok2} ${tok3} ${JSON.stringify(o.fcs)}`);
+  const armed = SW1 ? o.fcs.length === 1 && o.fcs[0].result && o.fcs[0].end && o.fcs[0].published : o.fcs.length === 1 && !o.fcs[0].result && !o.fcs[0].end && !o.fcs[0].published;
+  ok(ready >= 0 && rrs > ready && tok2 > rrs && tok3 > tok2 && armed,
+    `${tag}: TAKE_MAIN takes command 0, TAKE_FOCUS RELEASE_READY_START ${SW1 ? 'with its relays armed; S-FCSRESULT publishes the result' : 'calling the relays itself (MF; S-FCSRESULT finds none armed)'} and TAKE_MAIN takes its tokens 2 and 3: ${ready} ${rrs} ${tok2} ${tok3} ${JSON.stringify(o.fcs)}`);
   // (the first S1 after power-on: TAKE_EXPOSE's 0x400 starts the AE, EXP_MOVIE 0x502, which S-TAKEAE answers; later
   // ones find it started, X)
   const ae = has(rq, (q) => q.dir === 'out' && q.task === 'TAKE_EXPOSE' && q.name === 'EXP_MOVIE' && q.command === 0x502 && /^S-TAKEAE/.test(q.answer ?? ''));
   const ev = has(rq, (q, k) => k > tok3 && q.dir === 'out' && q.task === 'TAKE_MAIN' && q.event === 0x04080032);
   const ae5 = has(rq, (q, k) => k > ev && q.dir === 'out' && q.task === 'TAKE_MAIN' && q.name === 'TAKE_EXPOSE' && q.command === 0x500 && q.answer === 'native');
   const ae9 = has(rq, (q, k) => k > ae5 && q.dir === 'out' && q.task === 'TAKE_EXPOSE' && q.name === 'EXP_MOVIE' && q.command === 0x509 && /^S-TAKEAE/.test(q.answer ?? ''));
-  const r5 = has(rq, (q, k) => k > ae9 && q.dir === 'out' && q.task === 'TAKE_EXPOSE' && q.name === 'TAKE_IMDFUNC' && /^native: TAKE's reply/.test(q.answer ?? ''));
-  ok((!first || ae >= 0) && ev > tok3 && ae5 > ev && ae9 > ae5 && r5 > ae9, `${tag}: ${first ? 'TAKE_EXPOSE asks EXP_MOVIE 0x502 (S-TAKEAE), ' : ''}TAKE_MAIN posts 0x04080032, then TAKE_EXPOSE takes 0x500 natively, asks EXP_MOVIE 0x509 (S-TAKEAE) and replies itself: ${ae} ${ev} ${ae5} ${ae9} ${r5}`);
+  if (SW1) {
+    const r5 = has(rq, (q, k) => k > ae9 && q.dir === 'out' && q.task === 'TAKE_EXPOSE' && q.name === 'TAKE_IMDFUNC' && /^native: TAKE's reply/.test(q.answer ?? ''));
+    ok((!first || ae >= 0) && ev > tok3 && ae5 > ev && ae9 > ae5 && r5 > ae9, `${tag}: ${first ? 'TAKE_EXPOSE asks EXP_MOVIE 0x502 (S-TAKEAE), ' : ''}TAKE_MAIN posts 0x04080032, then TAKE_EXPOSE takes 0x500 natively, asks EXP_MOVIE 0x509 (S-TAKEAE) and replies itself: ${ae} ${ev} ${ae5} ${ae9} ${r5}`);
+  } else {
+    const r5 = has(rq, (q, k) => k > ae5 && q.dir === 'out' && q.task === 'TAKE_EXPOSE' && q.name === 'TAKE_POST' && q.token === rq[ae5]?.token && /^native: TAKE's reply/.test(q.answer ?? ''));
+    ok(ae < 0 && ae9 < 0 && ev > tok3 && ae5 > ev && r5 > ae5, `${tag}: TAKE_MAIN posts 0x04080032, then TAKE_EXPOSE takes 0x500 natively and replies itself on TAKE_POST, asking EXP nothing: ${ae} ${ev} ${ae5} ${ae9} ${r5}`);
+  }
   ok(o.after_s1[0] === 'RdyTrig2Wait' && o.after_s1[1] === 0, `${tag}: after S1 TAKE_MAIN waits in RdyTrig2Wait with no pending bit: ${o.after_s1[0]} ${h8(o.after_s1[1])}`);
   if (held) {
     ok(JSON.stringify(o.s2) === JSON.stringify(S2), `${tag}: S2 is 824 in 103, then 791, 790 and 786 (S-TAKEPIC, S-TAKECMPL): ${o.s2}`);
@@ -145,7 +167,7 @@ function shotChecks(ok, tag, o, first = false, held = false) {
     ok(c11 >= 0 && a6 > c11 && a61 > a6 && e9 > a61 && f5 > e9 && rq[f5].command === 0x501,
       `${tag}: TAKE_MAIN takes TAKE_EXEC 11 in RdyTrig2Wait; TAKE_EXPOSE 0x600 natively, 0x601 with its EXP_MOVIE 0x509 answered at the still end, then TAKE_FOCUS 0x501 (${f5 >= 0 ? h8(rq[f5].command) : 'none'}): ${c11} ${a6} ${a61} ${e9} ${f5}`);
   }
-  const stop = has(rq, (q) => q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && q.command === 7 && q.handler === 0x503C4047);
+  const stop = has(rq, (q) => q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && q.command === 7 && q.handler === STOP_HANDLER);
   ok(stop >= 0, `${tag}: the stop is TAKE_MAIN's command 7 in RdyTrig2Wait (0x503c4047)`);
   // (on the still states 1168 can be missing: the power manager's 1 s poll (0x500441b8 -> 0x500445c8) publishes its
   // status 0x200 (0x040a0074) at the poll after it changes; where that poll falls after the release, as in the through
@@ -166,7 +188,7 @@ export async function nativeSession() {
   try {
     x = await open();
     const { pl, s, ca, take, idle, shot } = x;
-    ok(s.opts.take === 'native' && !ca.module_queues.has(0x5E) && !ca.module_queues.has(0x5A) && take?.native_route && ca.take_native && !ca.takerdy_on && ca.takepic_on,
+    ok(s.opts.take === 'native' && !ca.module_queues.has(QID.TAKE_FUNC) && !ca.module_queues.has(QID.TAKE_EXEC) && take?.native_route && ca.take_native && !ca.takerdy_on && ca.takepic_on,
       `${tag}: S-MODACK answers neither TAKE_FUNC (0x5e) nor TAKE_EXEC (0x5a); S-TAKERDY off, S-TAKEPIC on: ${s.opts.take}`);
     idle(1000);
     // (4.1.30, 4.1.31: the boot take-over's kind 0, so the shooting component starts CapThr, whose start sends TAKE_FUNC 25)
@@ -176,8 +198,11 @@ export async function nativeSession() {
       `${tag}: the power-on's through start natively: module 9 in state 1 (kind 0), TAKE_FUNC 25 and TAKE_FOCUS's LV_START, no S-THRTAKEOVER: ${c25} ${lv}`);
     for (const n of [1, 2]) shotChecks(ok, `${tag} shot ${n}`, shot(), n === 1);
     const used = pl.stand_ins_in_use();
-    ok(['S-TAKEAE', 'S-FCSRESULT', 'S-AFRESULT', 'S-TAKEPIC', 'H-TAKEMAIN', 'H-TAKEFOCUS', 'H-TAKEINIT', 'S-TAKEREQ', 'H-STBSEQ', 'S-STLCAP', 'S-TAKEBC'].every((n) => used.includes(n)) && !['S-RELSEQ', 'S-TAKERDY', 'S-TAKECMPL'].some((n) => used.includes(n)),
-      `${tag}: the stand-ins: ${used.filter((n) => /TAKE|RELSEQ|AFRES|FCS|STB|STL/.test(n)).join(' ')}`);
+    // (E143: the still states, the default since 4.1.33 round 3; E146 and E147: S-TAKEPIC's hold before TAKE_MAIN,
+    // take.mjs's still route being E143's alone, 4.1.34)
+    const route = take.still ? ['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC'] : ['S-TAKECMPL'];
+    ok(ON_LAB_MODEL === take.still && [...(SW1 ? ['S-FCSRESULT', 'S-AFRESULT'] : []), 'S-TAKEAE', 'S-TAKEPIC', 'H-TAKEMAIN', 'H-TAKEFOCUS', 'H-TAKEINIT', 'S-TAKEREQ', ...route].every((n) => used.includes(n)) && !['S-RELSEQ', 'S-TAKERDY', ...(take.still ? ['S-TAKECMPL'] : ['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC'])].some((n) => used.includes(n)),
+      `${tag}: the stand-ins (the still states ${take.still ? 'on' : 'off'}): ${used.filter((n) => /TAKE|RELSEQ|AFRES|FCS|STB|STL/.test(n)).join(' ')}`);
     ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
   } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
   x?.pl.close_session();
@@ -205,6 +230,18 @@ export async function stillSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  // E146 and E147 (4.1.34): STILL's addresses are E143's alone (not in the port's map), so take_still leaves the still
+  // states off there and the take-picture request on S-TAKEPIC's hold
+  if (!ON_LAB_MODEL) {
+    const tag = `--take native, take_still on ${MODEL}`;
+    let x = null;
+    try {
+      x = await open({}, true);
+      ok(x.pl.take_still && x.take.native_route && !x.take.still, `${tag}: the still states off (E143's alone), the hold route: ${x.take.still}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+    return { checks, bad };
+  }
   for (const mutant of [null, 'no-takebc']) {
     const tag = `--take native, take_still${mutant ? ` (mutant ${mutant})` : ''}`;
     let x = null;
@@ -326,7 +363,7 @@ export async function throughSession() {
         `${tag}, ${what}: TAKE_FUNC's through stop (command 26) ends the through request, S-TAKECAM calls its completion`);
       const o = shot();
       shotChecks(ok, `${tag}, after ${what}`, o);
-      ok(o.rq.some((q) => q.name === 'FCS_MOVIE_EXEC' && q.command === 0x1100 && /^S-FCSREQ/.test(q.answer)), `${tag}, after ${what}: S1's RELEASE_READY_START makes the AF library's request FCS_MOVIE_EXEC 0x1100 (S-FCSREQ)`);
+      ok(o.rq.some((q) => q.name === 'FCS_MOVIE_EXEC' && q.command === 0x1100 && /^S-FCSREQ/.test(q.answer)) === SW1, `${tag}, after ${what}: S1's RELEASE_READY_START ${SW1 ? 'makes' : 'makes no (MF)'} AF library's request FCS_MOVIE_EXEC 0x1100 (S-FCSREQ)`);
     }
     ok(pl.stand_ins_in_use().includes('S-FCSREQ') && pl.phase === 'running', `${tag}: S-FCSREQ in use; the session runs on (${pl.phase})`);
   } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
@@ -340,14 +377,18 @@ export async function recSession() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   // after the power-on, and after a menu's open and close: the dial's change asks TAKE_FUNC 29 -> TAKE_FUNC_CP 85,
   // which waits for the through frame path's flag (S-THRREADY, 4.1.31)
-  for (const menu of [false, true]) {
-  const tag = `--take native, REC at Movie${menu ? ' after the menu\'s close' : ''}`;
+  for (const menu of ON_LAB_MODEL ? [false, true] : [false]) {
+  const tag = `--take native, REC at ${ON_LAB_MODEL ? 'Movie' : 'P'}${menu ? ' after the menu\'s close' : ''}`;
   let x = null;
   try {
     x = await open();
     const { pl, s, ca, take, idle, dial, seq, shot, press } = x;
     idle(1000);
     if (menu) { press('menu'); idle(1500); press('menu'); idle(1500); }
+    // (E146 and E147, 4.1.34: REC at P alone. E146's dial to Movie with CPU 2 native waits for CPU 2's reply to the
+    // GUI's post on either TAKE route (X), CPU 2's audio side being E143's (the audio port, A-AUDIO-2); E147's dial has
+    // no Movie, its still / movie switch moves it)
+    if (ON_LAB_MODEL) {
     const d0 = take.requests.length;
     dial('MOVIE'); idle(1500);
     const drq = take.requests.slice(d0);
@@ -369,6 +410,7 @@ export async function recSession() {
     dial('P'); idle(1500);
     const o = shot();
     ok(o.pics === 1 && o.state === 'Idle', `${tag}: back at P a full shot takes a picture (${o.pics}), TAKE_MAIN in ${o.state}`);
+    }
     // REC at P (4.1.32's CA53_POWER_MNG_REQ note): TAKE_FUNC 29 at REC's up asks TAKE_POWER_MANAGER slot 1 (the A53)
     // state 2, whose request to CPU 1's SYS_CA53_PWR_MNG (0x1018) S-TAKEREQ answers in the manager's form; the reply
     // ends the slot's change (state 2, not busy); REC again asks state 0 the same way
@@ -378,6 +420,8 @@ export async function recSession() {
         const r2 = take.requests.length;
         s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(n === 1 ? 3000 : 2000);
         const ca53 = take.requests.slice(r2).filter((q) => q.name === 'CA53_POWER_MNG_REQ'), sl = slot();
+        // (E147: REC at P asks TAKE_POWER_MANAGER nothing, X; which of 4.1.32's settings 61633 and 7729 differs is not read)
+        if (MODEL === 'E147') { ok(ca53.length === 0 && sl.join() === '0,0,0,0', `${tag}: REC ${n} at P: no CA53_POWER_MNG_REQ on E147: ${JSON.stringify(ca53)} slot ${sl}`); continue; }
         ok(ca53.length === 1 && ca53[0].task === 'TAKE_POWER_MANAGER' && ca53[0].command === cmd && ca53[0].token === 1 && /^reply \{1, token 0x1, 0x[0-9a-f]+\} to TAKE_POWER_MANAGER_POST/.test(ca53[0].answer) && sl[0] === st && sl[1] === st && sl[3] === 0,
           `${tag}: REC ${n} at P: TAKE_POWER_MANAGER asks CA53_POWER_MNG_REQ ${cmd}, S-TAKEREQ replies, slot 1 in state ${st} and not busy: ${JSON.stringify(ca53)} slot ${sl}`);
       }
@@ -401,6 +445,9 @@ export async function powerSession() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   let tag = '--take native power off and on';
   let x = null;
+  // (E146 and E147 start with the USB cable in, where under camapp 3 the lever's off makes no power-off, play.mjs
+  // power_kept_on, and a start with no cable needs the sub-CPU's model, E143's alone: not run there, 4.1.34)
+  if (!ON_LAB_MODEL) return { checks, bad };
   try {
     x = await open();
     const { pl, s, take, idle } = x;
@@ -418,7 +465,7 @@ export async function powerSession() {
     const t2 = pl.session.camapp.take;
     pl.session.idle_slice(pl.session.lab.lab_time() + 1500e6);
     const start = t2.requests.find((q) => q.task === 'TAKE_FUNC_CP' && q.name === 'BC_EXEC');
-    ok(pl.phase === 'running' && [0, 29].includes(start?.command) && /then BC's callback 0x502cdc0b$/.test(start.answer),
+    ok(pl.phase === 'running' && [0, 29].includes(start?.command) && new RegExp(`then BC's callback ${h8(A(0x502CDC0B))}$`).test(start.answer),
       `${tag}: the power-on's start asks BC_EXEC ${start?.command} with TAKE's completion, the session runs (${pl.phase})`);
   } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
   x?.pl.close_session();
@@ -451,7 +498,7 @@ export async function nativeControl() {
     } finally { x.pl.close_session(); }
   };
   let tag = 'the mutant no-fcsresult';
-  try {
+  if (SW1) try {
     const o = await s1('no-fcsresult');
     ok(o.state === 'RdyFcsRdy1' && o.pending === 0x42 && !o.seq.includes('102:781') && !o.seq.includes('102:794') && !o.used.includes('S-FCSRESULT'),
       `${tag}: TAKE_MAIN waits in RdyFcsRdy1 for TAKE_FOCUS's result and end (pending 0x42), no 781 or 794: ${o.state} ${h8(o.pending)} ${o.seq}`);
@@ -488,7 +535,7 @@ export async function nativeControl() {
     x?.pl.close_session();
   }
   tag = 'the mutant no-thrready';
-  {
+  if (ON_LAB_MODEL) {
     let x = null;
     try {
       x = await open({ x_mutant: 'no-thrready' });
@@ -518,8 +565,8 @@ export async function nativeControl() {
       const f = (l, r) => events.push(r.d0 >>> 0);
       if (lab.hooks.has(runtime(APP_LOOKUP))) lab.wrap(APP_LOOKUP, (prev) => (hh, r) => { f(lab, r); return prev(hh, r); });
       else lab.observe(APP_LOOKUP, f, 'test: the application\'s event lookup');
-      const plan0 = ca.plan;
       idle(700);
+      const plan0 = ca.plan;
       const got = { take: s.opts.take, native: !!(ca.take?.native_route && ca.take_native && !ca.takerdy_on), iso: plan0?.iso ?? null,
         focal: s.lens?.mcu.focal() ?? null, events: [ZOOM_EVENT, TIMER_EVENT].map((e) => events.includes(e)) };
       ok(JSON.stringify(got) === JSON.stringify(want), `${tag}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
@@ -532,8 +579,9 @@ export async function nativeControl() {
     { take: 'native', native: true, iso: null, focal: 12, events: [false, false] });
   // AF-ON (4.1.32): TAKE_FUNC 42, TAKE_FOCUS 0x100, its post to TAKE_EXPOSE 0xb00 naming TAKE_FCS_POST, whose reply
   // goes there natively (before, the probe stopped at it: not a queue it knew)
+  // (E146 and E147: AF-ON makes no TAKE request at their lever, X; not read why)
   tag = 'AF-ON';
-  {
+  if (SW1) {
     let x = null;
     try {
       x = await open();
@@ -542,21 +590,24 @@ export async function nativeControl() {
       x.press('afon'); x.idle(500);
       const rq = x.take.requests.slice(r0);
       const fcs = has(rq, (q) => q.dir === 'out' && q.task === 'TAKE_FOCUS' && q.name === 'TAKE_EXPOSE' && q.command === 0xB00);
-      const back = has(rq, (q, k) => k > fcs && q.dir === 'out' && q.task === 'TAKE_EXPOSE' && q.queue === 0x5C && /^native: TAKE's reply/.test(q.answer));
+      const back = has(rq, (q, k) => k > fcs && q.dir === 'out' && q.task === 'TAKE_EXPOSE' && q.queue === QID.TAKE_FCS_POST && /^native: TAKE's reply/.test(q.answer));
       ok(rq.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC' && q.command === 42) && fcs >= 0 && back > fcs,
         `${tag}: TAKE_FUNC 42, TAKE_FOCUS's 0xb00 to TAKE_EXPOSE and TAKE_EXPOSE's reply to TAKE_FCS_POST natively: ${fcs} ${back}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
   }
   // --take auto, the default since 2026-12-04 (4.1.32): native on E143 under control camapp 3 with S-TAKEPIC and CPUs
-  // 1, 2 and 3 native; stand-in where one of them is not (here CPU 3: the route's TAKE_FUNC sends to FACE_FD on it)
-  for (const [extra, want] of [[{}, 'native'], [{ cpu3: 'stand-in' }, 'stand-in']]) {
-    tag = `the default session (no --take${extra.cpu3 ? ', --cpu3 stand-in' : ''})`;
+  // 1, 2 and 3 native; stand-in where one of them is not (here CPU 3: the route's TAKE_FUNC sends to FACE_FD on it). On
+  // E146 and E147 (4.1.34) native under camapp 3 with CPUs 2 and 3 native (opt-in there; CPU 1 is E143's alone), so
+  // stand-in by default
+  const autos = [[{}, 'native'], [{ cpu3: 'stand-in' }, 'stand-in'], ...(ON_LAB_MODEL ? [] : [[{ cpu2: undefined, cpu3: undefined }, 'stand-in'], [{ camapp: undefined, cpu2: undefined, cpu3: undefined }, 'stand-in']])];
+  for (const [extra, want] of autos) {
+    tag = `the default session (no --take${extra.cpu3 ? ', --cpu3 stand-in' : ''}${'cpu2' in extra ? ', the body\'s default CPUs' : ''}${'camapp' in extra ? ' and camapp' : ''})`;
     let x = null;
     try {
       x = await open({ take: undefined, ...extra });
       const got = x.s.opts.take ?? 'stand-in';
-      ok(got === want && (want === 'native' ? !!x.ca.take?.native_route && !x.ca.takerdy_on : !x.ca.take && x.ca.takerdy_on),
+      ok(got === want && (want === 'native' ? !!x.ca.take?.native_route && !x.ca.takerdy_on : !x.ca.take && x.ca.takerdy_on === !('camapp' in extra)),
         `${tag}: --take auto resolves to ${want} (4.1.32): ${got}, TAKE's tasks ${x.ca.take ? 'run' : 'do not run'}, S-TAKERDY ${x.ca.takerdy_on ? 'on' : 'off'}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
@@ -567,7 +618,7 @@ export async function nativeControl() {
     try {
       x = await open({ take: 'stand-in' });
       const { pl, s, ca, idle, seq } = x;
-      ok((s.opts.take ?? 'stand-in') === 'stand-in' && !ca.take && ca.takerdy_on && ca.module_queues.has(0x5E) && ca.module_queues.has(0x5A),
+      ok((s.opts.take ?? 'stand-in') === 'stand-in' && !ca.take && ca.takerdy_on && ca.module_queues.has(QID.TAKE_FUNC) && ca.module_queues.has(QID.TAKE_EXEC),
         `${tag}: no TAKE task runs; S-MODACK keeps TAKE_FUNC and TAKE_EXEC, S-TAKERDY on`);
       idle(1000);
       const n0 = ca.card_images();
@@ -590,7 +641,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const k of run) {
     if (!parts[k]) { console.error(`test_take_native.mjs: ${k}: not session, through, rec, power, still or control`); process.exit(2); }
     const r = await parts[k]();
-    console.log(`TAKE natively on E143 (--take native) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
+    console.log(`TAKE natively on ${MODEL} (--take native) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((v) => console.log('  ', v));
     failed += r.bad.length;
   }

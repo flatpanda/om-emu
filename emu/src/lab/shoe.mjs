@@ -39,7 +39,7 @@
 //   it never ends, nor does the first-byte event fire; the index's close drops it. A second receive while one is kept
 //   stops the session.
 // What a flash would answer is not modelled: no byte is ever received.
-import { fact } from '../fw/model.mjs';
+import { A, fact } from '../fw/model.mjs';
 import { SIO_E143 } from '../fw/facts.mjs';
 import { FirmwareError, ISR_CALLER, ISR_SP, disasm, where } from './hle.mjs';
 import { STUB } from './display.mjs';
@@ -52,12 +52,15 @@ class ShoeError extends FirmwareError {}
 
 const SHOE_E143 = {
   channel: 11, index: 6,     // PER_SIO's channel and the controller index its map gives it (map 0x6011be1c + 22, D)
-  regs: 0x6011B614,          // the driver's register-address table, 136 bytes (34 words) an index
-  records: 0xA32C957C,       // the driver's index records, 20 bytes an index: +0 kind, +1 mode, +2 direction, +3 open
-  tx: 0x5005DC2C,            // mode 0's transfer start (0x6011bdb0[0], called by 0x5005dc03)
-  rx: 0x5005DF40,            // mode 0's receive start (0x6011bdc4[0], called by 0x5005def6)
-  tx_done: 0xA32C9658,       // the index's transmit completion, a word an index (0x5005e684 type 1)
-  close: 0x5005E628,         // the index's close (the channel close 0x5005f25f's)
+  // STB's channel store, `mov 11,d0; movbu d0,(rec)` in its init (0x501b6be7, D): E146 the same 11 (0x501bb9d8), E147 10
+  // (0x501c39bc; its map gives channel 10 index 6, 11 none; D, X), read there (2026-12-05, docs/hle-gaps/4.1.md 4.1.34)
+  channel_store: A(0x501B6BE7),
+  regs: A(0x6011B614),          // the driver's register-address table, 136 bytes (34 words) an index
+  records: A(0xA32C957C),       // the driver's index records, 20 bytes an index: +0 kind, +1 mode, +2 direction, +3 open
+  tx: A(0x5005DC2C),            // mode 0's transfer start (0x6011bdb0[0], called by 0x5005dc03)
+  rx: A(0x5005DF40),            // mode 0's receive start (0x6011bdc4[0], called by 0x5005def6)
+  tx_done: A(0xA32C9658),       // the index's transmit completion, a word an index (0x5005e684 type 1)
+  close: A(0x5005E628),         // the index's close (the channel close 0x5005f25f's)
 };
 const REG_WORDS = 34, REG_STRIDE = 136, RECORD = 20, MODE = 1, KIND = 0;
 const ALLOW = 0x100, NALLOW = 32;           // the lab stub's allow table (src/dev/stub.mjs)
@@ -82,8 +85,18 @@ export class HotShoe {
       lab.call(this.f.map_init, null, null, null, 20000);
       this.mapped = true;
     }
-    const map = sim.u32(this.f.channels) >>> 0, index = map ? sim.read(map + 2 * S.channel, 1)[0] : null;
-    if (index !== S.index) throw new ShoeError(`H-SIOMAP: PER_SIO's channel ${S.channel} has the controller index ${index} (map ${h8(map)}), not ${S.index}`);
+    // (2026-12-05, docs/hle-gaps/4.1.md 4.1.34) the body's places by the starts the rule sioDriver reads: the index
+    // records are what the transfer start adds (`add REC,a1` at +11), and mode 0's starts are entry 0 of the tables it
+    // and the receive start load (`mov TX,a1` at +24, +23); A() placed them on E146 and E147 (X), checked here
+    const img = lab.image, at = (a) => (img[a - 0x50000000] | img[a - 0x4FFFFFFF] << 8 | img[a - 0x4FFFFFFE] << 16 | img[a - 0x4FFFFFFD] << 24) >>> 0;
+    const read = { records: at(this.f.tx_start + 11), tx: disasm(sim.u32(at(this.f.tx_start + 24)) >>> 0), rx: disasm(sim.u32(at(this.f.rx_start + 23)) >>> 0) };
+    for (const k of ['records', 'tx', 'rx']) if (read[k] !== S[k]) throw new ShoeError(`S-HOTSHOE: the driver's ${k} by the starts ${h8(this.f.tx_start)} / ${h8(this.f.rx_start)} is ${h8(read[k])}, not ${h8(S[k])}`);
+    const c = img.subarray(S.channel_store - 0x50000000, S.channel_store - 0x50000000 + 4);
+    if (c[0] !== 0x80 || c[2] !== 0xFC || c[3] !== 0x82) throw new ShoeError(`S-HOTSHOE: ${h8(S.channel_store)} is not STB's channel store (mov imm8,d0; movbu d0,(abs32))`);
+    const channel = c[1];
+    this.channel = channel;
+    const map = sim.u32(this.f.channels) >>> 0, index = map ? sim.read(map + 2 * channel, 1)[0] : null;
+    if (index !== S.index) throw new ShoeError(`H-SIOMAP: PER_SIO's channel ${channel} has the controller index ${index} (map ${h8(map)}), not ${S.index}`);
     const regs = [...Array(REG_WORDS).keys()].map((k) => sim.u32(S.regs + REG_STRIDE * S.index + 4 * k) >>> 0).filter((a) => a);
     const pageOf = (a) => (a & ~0xFFF) >>> 0, page = regs.length ? pageOf(regs[0]) : null;
     if (!regs.length || regs.some((a) => pageOf(a) !== page)) throw new ShoeError(`S-HOTSHOE: index ${S.index}'s registers ${regs.map(h8).join(' ')} are not one page`);

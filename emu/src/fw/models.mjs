@@ -745,6 +745,9 @@ export const MODELS = {
     // at 0x50057330 and 0x5005733d pass index 2, byte 0 (D); port_scan: UI_IN's port-scan request 0x50059f64 and the
     // inbound 0x08 handler 0x5005a038 are E143's instruction for instruction (D; src/lab/play.mjs H-UIINSCAN)
     scpu: { words: [[2, 0]], quiet: [], port_scan: true },
+    // the power-source notice 0x14 (src/lab/scpudev.mjs A-SCPUSRC-1; docs/hle-gaps/4.1.md 4.1.34): E147's SCPU block
+    // (blk0e520000, sha256 9a9e7abe...) is not E143's, so its handler is not read; taken as E143's under the assumption
+    scpu_sources: 'A-SCPUSRC-1',
     // as E143's (D): the SCPU init attaches 0x5004f9bc at level 5 (0x5004f64c..57), its registration 0x5004f690 keeps
     // its count at 0xa32bff60 (E143's 0xa32bff5c); UI_IN's port init registers 0x501595dc (0x501595b6..bc); its start
     // stage calls 0x501595c6 (0x5015707b)

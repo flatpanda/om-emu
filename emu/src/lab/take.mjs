@@ -185,7 +185,15 @@
 //               image-library job on the unit at 0x9c600000 the lab does not model (op 3, mode 0): not run, as the AF
 //               library does not run in the lab (S-AFRESULT's reason); the AF fields it writes into the record are not
 //               written (I)
+// E146 and E147 (2026-12-05, docs/hle-gaps/4.1.md 4.1.34): the tables' addresses go through A() (src/fw/ports.mjs, the
+// port's map; each was in it already), checked where a body differs by the code that uses them: the queue ids by name
+// in the body's queue run (QID, bind_queues; one higher from TAKE_FUNC on), TAKE_FOCUS's relay offsets by the relays'
+// own instructions (relay_offsets: +96 / +104 on E146), CA53_POWER_MNG_REQ's id where TAKE_POWER_MANAGER loads it
+// (ca53_queue: 0x1017 on E146), the hot shoe's channel where STB's init stores it (shoe.mjs: 10 on E147). The route
+// needs CPUs 2 and 3 native there (src/lab/play.mjs E143_FAMILY) and runs at the bodies' lever, API_LEVER_SW_2
 import { FirmwareError, where, disasm } from './hle.mjs';
+import { A, ON_LAB_MODEL } from '../fw/model.mjs';
+import { queueIds } from '../fw/facts.mjs';
 import { pack } from '../util/bytes.mjs';
 import { OLYQEWR } from './display.mjs';
 import { HotShoe } from './shoe.mjs';
@@ -197,26 +205,26 @@ import { TAKE_FILLS_E143 } from '../fw/facts-const.mjs';
 class TakeError extends FirmwareError {}
 
 const TAKE_E143 = {
-  init: 0x502CCFF8,
-  ustart2: 0xA32D6D58,        // USTART2's stage word (0x5012abe6 reads it, 0x5012abef sets it, H-TAKEINIT)
+  init: A(0x502CCFF8),
+  ustart2: A(0xA32D6D58),        // USTART2's stage word (0x5012abe6 reads it, 0x5012abef sets it, H-TAKEINIT)
   // the tasks' tid words, entries and the return of their receive (a2 the message)
-  func: { tid: 0x60042DF8, entry: 0x502CD1CA, received: 0x502CD1EC },
-  cp: { tid: 0x60042DFA, entry: 0x502CD604, received: 0x502CD626 },
-  send: 0x502CE57B,           // TAKE's send helper: OlyQeWr(d0 queue, a0 message, d1 size, a1 timeout)
-  send_return: 0x502CE58C,    // its OlyQeWr call's return
-  imd: 0x502CE86D,            // TAKE_FUNC's synchronous request (d0 queue, d1 command, a0 parameter, a1 reply queue)
-  request: 0x506D9854,        // the synchronous request API (d0 queue, d1 command, a0 parameter)
-  request_imd: 0x506D9897,    // its call of imd's return
-  xcpu_send: 0x5002E56E,      // the kernel's synchronous send to another core's queue (queue ids 0x1000..0x3fff)
-  bc_callback: 0x502CDC0B,    // TAKE_FUNC_CP's BC completion callback (BC_EXEC's parameter +4)
+  func: { tid: A(0x60042DF8), entry: A(0x502CD1CA), received: A(0x502CD1EC) },
+  cp: { tid: A(0x60042DFA), entry: A(0x502CD604), received: A(0x502CD626) },
+  send: A(0x502CE57B),           // TAKE's send helper: OlyQeWr(d0 queue, a0 message, d1 size, a1 timeout)
+  send_return: A(0x502CE58C),    // its OlyQeWr call's return
+  imd: A(0x502CE86D),            // TAKE_FUNC's synchronous request (d0 queue, d1 command, a0 parameter, a1 reply queue)
+  request: A(0x506D9854),        // the synchronous request API (d0 queue, d1 command, a0 parameter)
+  request_imd: A(0x506D9897),    // its call of imd's return
+  xcpu_send: A(0x5002E56E),      // the kernel's synchronous send to another core's queue (queue ids 0x1000..0x3fff)
+  bc_callback: A(0x502CDC0B),    // TAKE_FUNC_CP's BC completion callback (BC_EXEC's parameter +4)
   // the helpers whose call of send (by its return address) names the request's real sender one level up
-  helpers: { 0x502CE5D9: 0x502CE5B7, 0x502CE613: 0x502CE5E6, 0x502CE63B: 0x502CE619, 0x506EA982: 0x506EA965 },
-  names: 0x51A220B2,          // the object-name table, {char name[24], u16 id} by id from 1 (ids 1..218)
-  queue_words: 0x600431C6,    // the static queue-id table, id n at +2(n - 1)
+  helpers: { [A(0x502CE5D9)]: A(0x502CE5B7), [A(0x502CE613)]: A(0x502CE5E6), [A(0x502CE63B)]: A(0x502CE619), [A(0x506EA982)]: A(0x506EA965) },
+  names: A(0x51A220B2),          // the object-name table, {char name[24], u16 id} by id from 1 (ids 1..218)
+  queue_words: A(0x600431C6),    // the static queue-id table, id n at +2(n - 1)
 };
 // TAKE's own queues and the reply queues it waits on (read natively)
-const TAKE_QUEUES = { 0x5E: 'TAKE_FUNC', 0x5F: 'TAKE_FUNC_CP', 0x60: 'TAKE_FUNC_CP_APPEVENT', 0x61: 'TAKE_FUNC_CP_POST', 0x62: 'TAKE_FUNC_POST', 0xA7: 'TAKE_FUNC_IMDFUNC' };
-const CP_POST = 0x61;
+let TAKE_QUEUES = { 0x5E: 'TAKE_FUNC', 0x5F: 'TAKE_FUNC_CP', 0x60: 'TAKE_FUNC_CP_APPEVENT', 0x61: 'TAKE_FUNC_CP_POST', 0x62: 'TAKE_FUNC_POST', 0xA7: 'TAKE_FUNC_IMDFUNC' };
+let CP_POST = 0x61;
 // TAKE_FUNC_POST (0x62), where TAKE_FUNC's helpers wait for the replies to their posts (2026-12-04, 4.1.28; D): the
 // through start's MOV_COMMAND 1 (0x506d8751, token 4) and TAKE_FUNC 31's MOV_COMMAND 17 (0x5039d9c0, token 0x4000) each
 // set the token in TAKE_FUNC's pending word 0x62a3f2b0 and then receive 12 bytes from TAKE_FUNC_POST (0x502ce67e at
@@ -225,15 +233,15 @@ const CP_POST = 0x61;
 // and 0x20 (0x506d8845..0x506d887d: a free of its own buffer, a call with its own words) reads nothing else of the reply.
 // The through start's WB_MOV 1 (token 0x10) and MOV_COMMAND 1 (token 4) go through that loop (X). S-TAKEREQ answers a
 // request whose word 0 names TAKE_FUNC_POST with {0, token, 0} there after the step
-const FUNC_POST = 0x62;
+let FUNC_POST = 0x62;
 // send's return in TAKE's reply function 0x502ce619 ({u16 status, token, word 3} to the request's word 0)
-const T_REPLY = 0x502CE63B;
+const T_REPLY = A(0x502CE63B);
 // S-TAKEREQ's queues: id -> name (the object-name table's, CPU 2's from its own table, docs/hle-gaps/4.1.md 4.1.1)
-const TAKE_REQ_QUEUES = {
+let TAKE_REQ_QUEUES = {
   0x09: 'BC_EXEC', 0x57: 'STB_EXTERNAL', 0x5B: 'TAKE_EXPOSE', 0x5D: 'TAKE_FOCUS', 0xD7: 'TAKE_POWER_MANAGER_EXEC',
   0x2001: 'MOV_COMMAND', 0x2005: 'SDET_EXEC', 0x2006: 'WB_MOV',
 };
-const BC_EXEC = 0x09;
+let BC_EXEC = 0x09;
 // BC_EXEC's commands as BC's task reads them (2026-12-04, docs/hle-gaps/4.1.md 4.1.32; D): its loop (0x5013e666:
 // receive 16 bytes from BC_EXEC) finds the command's handler in the table 0x60221ef8 ({command + 1, handler}, 64
 // entries, the runtime copy of 0x5013e6c7..) and, after it, replies {u16 the handler's status, token, parameter} to
@@ -256,25 +264,25 @@ const BC_COMMANDS = { 0: 'completion', 29: 'completion', 1: 'reply', 28: 'reply'
 // through the same hooks as TAKE_FUNC's (task() names them): recorded, and a queue the probe does not know throws
 const NB = {
   tasks: {
-    expose: { name: 'TAKE_EXPOSE', tid: 0x60042DF4, entry: 0x5059145D, init: 0x50591220, queues: [0x5B] },
-    power: { name: 'TAKE_POWER_MANAGER', tid: 0x60042E2C, entry: 0x503A9241, init: null, queues: [0xD7, 0xD8] },
+    expose: { name: 'TAKE_EXPOSE', tid: A(0x60042DF4), entry: A(0x5059145D), init: A(0x50591220), queues: [0x5B] },
+    power: { name: 'TAKE_POWER_MANAGER', tid: A(0x60042E2C), entry: A(0x503A9241), init: null, queues: [0xD7, 0xD8] },
   },
-  imd_send_return: 0x502CE8A8,   // imd's (0x502ce86d) call of TAKE's send helper: the post a native neighbour takes
-  replies: new Set([0x5059171E]),   // TAKE_EXPOSE's reply OlyQeWr's return (0x50591717)
+  imd_send_return: A(0x502CE8A8),   // imd's (0x502ce86d) call of TAKE's send helper: the post a native neighbour takes
+  replies: new Set([A(0x5059171E)]),   // TAKE_EXPOSE's reply OlyQeWr's return (0x50591717)
   // TAKE_EXPOSE's AE result writer (S-EXPOSE's objects 0xc12a / 0xc0ba / 0xc0ca and eight more through the property
   // setter 0x5004188b), called from five callbacks (0x5059757f, 0x5059781d, 0x5059790f, 0x5059794c, 0x505979a5)
   // that the AE launchers (0x505964e7, 0x505943cb, 0x5059699d) put into the requests they build for EXP's 0x505536be
   // (the first and the last hand theirs to it; docs/hle-gaps/4.1.md 4.1.6); not one of TAKE_EXPOSE's command cases.
   // Observed, so that a run that reaches it shows (none does: S-EXPOSE stands in for it)
-  ae_writer: 0x50596187,
+  ae_writer: A(0x50596187),
 };
 // S-TAKECAM: the camera driver's (cam.c) request switch and the request's completion callback (+72, called with d0
 // the status and a0 the request, 0x502a4b92..0x502a4b96, 0x502a4c31..0x502a4c3f); the requests TAKE makes, by id
-const CAM = { request: 0x502A4A46, callback: 72 };
+const CAM = { request: A(0x502A4A46), callback: 72 };
 // S-TAKEUSF: the dust filter's (USF, "USF GATE CONTROL") gate-on API 0x50064a69 (a0 TAKE's record {callback, 0}),
 // whose completion calls the record's callback with d0 0 (0xffff on an error) and a0 the record
 // (0x50064d40..0x50064d5b)
-const USF = { gate_on: 0x50064A69 };
+const USF = { gate_on: A(0x50064A69) };
 // (5: TAKE_FUNC_CP's command 25, 0x506d99db, when its command 0 set 0x62a3f39a, 0x502cdbd8; not reached in the lab)
 // S-TAKECAM's through request (2026-12-04, 4.1.28; D unless tagged): at the through start (back from playback, X) TAKE_FUNC
 // gives cam.c request 7 from 0x506defa2 (its call's return 0x506defa9) with the completion 0x506defc1 and four
@@ -288,18 +296,21 @@ const USF = { gate_on: 0x50064A69 };
 // called from 0x506decd9). The front end would end the request at its next frame after the stop (I); the stand-in
 // calls the completion after the step in which the stop was set. The through stop then hands TAKE_MOV a function
 // (0x503a7bb8, H-TAKEMOV) and waits on its own flag for bit 0x200
-const CAM_THROUGH = { from: 0x506DEFA9, stop: 0x506DEFAD };
+const CAM_THROUGH = { from: A(0x506DEFA9), stop: A(0x506DEFAD) };
 // S-TAKEAE (the native route): TAKE_EXPOSE's queue and the commands answered in its reply form (0x500 and 0x501 native
 // since 4.1.32: their EXP side is take_ae_exp's; commands_4128 is the mutant takeae-500's, 4.1.28's form; with the
 // still states none, commands_still: 0x600 natively, 4.1.33 round 3); exp_still, the EXP_MOVIE kind the 0x601's AE posts
-const TAKE_AE = { queue: 0x5B, commands: new Set([0x600]), commands_still: new Set(), commands_4128: new Set([0x500, 0x501, 0x600]), exp_queue: 0x17, exp_post: 0x18, exp_frame: 0x5058BF17, exp_frame_wait: 0x50553A97, exp_still: 0x509 };
+const TAKE_AE = { queue: 0x5B, commands: new Set([0x600]), commands_still: new Set(), commands_4128: new Set([0x500, 0x501, 0x600]), exp_queue: 0x17, exp_post: 0x18, exp_frame: A(0x5058BF17), exp_frame_wait: A(0x50553A97), exp_still: 0x509 };
 // the still states (take_still; the header's last paragraph): StlRdy2's still request 7 (its call's return), its
 // event-0x100 bits in S-STLCAP's order; STB_SEQ's init, tid word, entry and queue (H-STBSEQ); BC's API and the
-// command S-TAKEBC answers
+// command S-TAKEBC answers. E143's alone: these addresses are not in the port's map (src/fw/ports.mjs has none of
+// them for E146 or E147, so A() gives E143's own), and TakeProbe's `still` is off on another body, which keeps the
+// hold route there (S-TAKEPIC's hold before TAKE_MAIN; docs/hle-gaps/4.1.md 4.1.34). The queues are QID's
+// (bind_queues: STB_SEQ 0x59 on E146 and E147)
 const STILL = {
-  from: 0x503B846D, bits: [0x10, 0x100],
-  stbseq: { name: 'STB_SEQ', init: 0x501C169D, tid: 0x60042DF2, entry: 0x501C15C8, queue: 0x58 },
-  bc_api: 0x5013E7BE,
+  from: A(0x503B846D), bits: [0x10, 0x100],
+  stbseq: { name: 'STB_SEQ', init: A(0x501C169D), tid: A(0x60042DF2), entry: A(0x501C15C8), queue: 0x58 },
+  bc_api: A(0x5013E7BE),
   // round 2 (the header's StlTake paragraph): the capture request (its slots' tokens: event 0xb00 bit 1 -> 28 or 29 by
   // 0x62a4af6c, 0x503b8b4c; event 0x100 by the bit's table 0x605c2324: 0x20 -> 34, 0x2000 -> 33, 0x400 -> 39 or 40
   // by the packet's type, 0x100 -> 38; event 0xb00 bit 2, 0x500, 0x600, 0x700 and 0xc00 bit 2 each clear their bit
@@ -309,16 +320,16 @@ const STILL = {
   // once, not 0x300; not the capture's 0x400 (token 40 clears word 2's 0x8, which is not set: TAKE_MAIN logs
   // 0x25002003, X) or 0x10000 (no token); 0x40000's token 37 clears nothing but its handler makes TAKE's lens fill
   // (0x503b6bd3 -> 0x503bd137: the focal length into the record, H-TAKEFILLS's "StlTake's reply 37"), so it comes
-  capture: { from: 0x503B89F7, type: 1, events: [[0xB00, 1], [0x100, 0x20], [0x100, 0x2000], [0x100, 0x40000], [0xB00, 2], [0x500, 2], [0x600, 2], [0x700, 2], [0xC00, 2], 'completion'] },
-  readout: { from: 0x503B8F7B, type: 6, events: [[0x100, 0x100], [0x100, 0x400], 'completion'] },
-  sync: { 0x503B9314: 'request 7 of type 9 or 10 (0x503b92c5)', 0x503B92B3: 'request 137 (0x503b928e)' },
-  bc_from: { 0x503B2C39: 7 },   // S-TAKEBC's command by its call's return (10 and 23 natively: the header's StlTake paragraph)
+  capture: { from: A(0x503B89F7), type: 1, events: [[0xB00, 1], [0x100, 0x20], [0x100, 0x2000], [0x100, 0x40000], [0xB00, 2], [0x500, 2], [0x600, 2], [0x700, 2], [0xC00, 2], 'completion'] },
+  readout: { from: A(0x503B8F7B), type: 6, events: [[0x100, 0x100], [0x100, 0x400], 'completion'] },
+  sync: { [A(0x503B9314)]: 'request 7 of type 9 or 10 (0x503b92c5)', [A(0x503B92B3)]: 'request 137 (0x503b928e)' },
+  bc_from: { [A(0x503B2C39)]: 7 },   // S-TAKEBC's command by its call's return (10 and 23 natively: the header's StlTake paragraph)
   bc_exec: [{ queue: 0x09, command: 2, token: 58, callback: true }, { queue: 0x09, command: 25, token: 61 }],
   // TAKE_EXPOSE 0x601: its handler, the parameter's +45 and +48, TAKE_EXPOSE's still state (3: the handler calls the
   // callback itself); round 3: TAKE_EXPOSE's still end (0x505919db, from TAKE_MAIN's 0x503b719f at 0x503b71bd, its one
   // call in the image) and StlEnd2's exit (its call of the state change at 0x503b420e)
-  exp601: { handler: 0x505940A7, flag: 45, callback: 48, still_state: 0x62ABD8D0, end: 0x505919DB, stlend2_exit: 0x503B420E },
-  afinfo: 0x509B08F0, af_area: [0, 0, 1, 1],   // (S-AFMKNT's areas, rec.mjs AF_AREA)
+  exp601: { handler: A(0x505940A7), flag: 45, callback: 48, still_state: A(0x62ABD8D0), end: A(0x505919DB), stlend2_exit: A(0x503B420E) },
+  afinfo: A(0x509B08F0), af_area: [0, 0, 1, 1],   // (S-AFMKNT's areas, rec.mjs AF_AREA)
 };
 const CAM_REQUESTS = { 148: 'TAKE_FUNC_CP command 0, 0x502cd948', 6: 'TAKE_FUNC_CP command 0, 0x502cda61', 5: 'TAKE_FUNC_CP command 25, 0x506d99db' };
 const LIMIT = 2000000;
@@ -326,17 +337,17 @@ const LIMIT = 2000000;
 // and takes, by the bits, its internal mailbox (bit 1, 0x502ce7c8), TAKE_EXEC (bit 2, 16 bytes) and TAKE_POST (bit 4,
 // 12 bytes), each through its state's command table (0x605bfbc8, 20 bytes a state; its state the u16 0x62a3f018)
 const TAKE_MAIN_E143 = {
-  init: 0x50399619,
-  main: { tid: 0x60042DFC, entry: 0x503996C3 },
-  cp: { tid: 0x60042E0A, entry: 0x5039A09E, received: 0x5039A0BC },   // TAKE_MAIN_CP's receive's return, a2 the message
-  exec_received: 0x5039985F,  // TAKE_MAIN's TAKE_EXEC receive's return: (32,sp) points to the 16-byte message
-  post_received: 0x50399997,  // its TAKE_POST receive's return: (28,sp) points to the 12-byte message
-  mbx_received: 0x50399725,   // its mailbox receive's (0x502ce7c8) return: d0 0 for a message, (28,sp) as TAKE_POST's
-  handler: 0x503998D0,        // its call of a TAKE_EXEC command's handler (a1) in its state's table
-  state: 0x62A3F018,
+  init: A(0x50399619),
+  main: { tid: A(0x60042DFC), entry: A(0x503996C3) },
+  cp: { tid: A(0x60042E0A), entry: A(0x5039A09E), received: A(0x5039A0BC) },   // TAKE_MAIN_CP's receive's return, a2 the message
+  exec_received: A(0x5039985F),  // TAKE_MAIN's TAKE_EXEC receive's return: (32,sp) points to the 16-byte message
+  post_received: A(0x50399997),  // its TAKE_POST receive's return: (28,sp) points to the 12-byte message
+  mbx_received: A(0x50399725),   // its mailbox receive's (0x502ce7c8) return: d0 0 for a message, (28,sp) as TAKE_POST's
+  handler: A(0x503998D0),        // its call of a TAKE_EXEC command's handler (a1) in its state's table
+  state: A(0x62A3F018),
 };
-const TAKE_EXEC = 0x5A, TAKE_POST = 0x63;
-const TAKE_MAIN_QUEUES = { 0x5A: 'TAKE_EXEC', 0x63: 'TAKE_POST', 0xA8: 'TAKE_IMDFUNC', 0xB8: 'TAKE_MAIN_CP' };
+let TAKE_EXEC = 0x5A, TAKE_POST = 0x63;
+let TAKE_MAIN_QUEUES = { 0x5A: 'TAKE_EXEC', 0x63: 'TAKE_POST', 0xA8: 'TAKE_IMDFUNC', 0xB8: 'TAKE_MAIN_CP' };
 // S-THRTAKEOVER: CapThr's state word, its setter and the value the boot take-over's kinds 1 and 2 write
 export const THR_TAKEOVER = { set: 0x50BCECB8, word: 0x60362B38, value: 0x01010202 };   // E143's (camapp.mjs thr_takeover ports them, A())
 // S-TAKEREQ's queues for TAKE_MAIN's requests: CPU 3's FACE_FD (queue 2 of CPU 3's run in the object-name table,
@@ -353,7 +364,9 @@ Object.assign(TAKE_REQ_QUEUES, { 0x3002: 'FACE_FD' });
 // core 1 faults at 0x60021e52 on 0x98d011c0), so S-TAKEREQ answers in that form. The reply is waited for:
 // TAKE_POWER_MANAGER's POST handler (0x503a9556) takes the token as the slot, sets its state to the target and runs the
 // request a busy slot queued meanwhile (0x503a9460), or calls the slot's callback and clears busy (0x503a95d3..0x503a960b)
-const CA53_PWR = { queue: 0x1018, post: 0xD8, status: 1 };
+// (2026-12-05, 4.1.34) the queue is read where the handler loads it, `movhu (W),d0` at its post's +0x16 (0x503a953b:
+// W 0x600435a6, D): 0x1018 on E143 and E147, 0x1017 on E146 (X, bind_queues)
+const CA53_PWR = { queue: 0x1018, post: 0xD8, status: 1, post_site: A(0x503A9525), load_at: 0x16 };
 Object.assign(TAKE_REQ_QUEUES, { [CA53_PWR.queue]: 'CA53_POWER_MNG_REQ' });
 // S-TAKEREQ's replies on TAKE_POST, only where TAKE_MAIN's handler for the token was read (queue, command, token):
 // TAKE_FOCUS's 0x300 with token 1, whose handler in RdyFcsRdy1 (0x503c2e8d) clears pending bit 0x01, asks TAKE_FUNC
@@ -367,6 +380,7 @@ export class TakeProbe {
   // session: the PlaySession; camapp: its CamApp (S-MODACK's queues, its pump)
   constructor(session, camapp) {
     this.s = session; this.camapp = camapp; this.lab = session.lab;
+    bind_queues(this.lab);                                // (the body's queue ids, QID)
     // the record, in order: {dir 'in', task, command, reply, token, parameter} for each message TAKE takes and {dir
     // 'out', task, queue (null for a driver call), name, command, parameter, token, sync, from, via, answer} for each
     // request it makes
@@ -386,7 +400,8 @@ export class TakeProbe {
     this.ae_frames = 0;                                   // S-TAKEAE's EXP frame evaluations not run
     // the still states (4.1.33): the session's take_still on the native route (the Player's default since round 3; the
     // mutant takepic-hold is S-TAKEPIC's hold before TAKE_MAIN, round 2's default, the control)
-    this.still = this.native_route && !!session.opts.take_still && session.opts.mutant !== 'takepic-hold';
+    // (E143's alone: STILL's addresses are not ported, so E146 and E147 keep the hold route under --take native)
+    this.still = ON_LAB_MODEL && this.native_route && !!session.opts.take_still && session.opts.mutant !== 'takepic-hold';
     this.still_reqs = [];                                 // S-TAKEPIC's StlTake requests {kind, q, t_ns}
     this.afinfo_skips = 0;                                // S-AFINFO's calls not run
     this.exp601_calls = 0;                                // S-TAKEAE's 0x601 callbacks
@@ -413,13 +428,13 @@ export class TakeProbe {
   // before the application starts (CamApp.install): TAKE_FUNC's queue leaves S-MODACK, the stand-ins' hooks
   install() {
     const lab = this.lab, T = TAKE_E143, ca = this.camapp;
-    const lens = this.s.lens ? this.queue_word(0x2E) : null;   // LENS_EXEC: LENS_MAIN's with the native lens
+    const lens = this.s.lens ? this.queue_word(QID.LENS_EXEC) : null;   // LENS_EXEC: LENS_MAIN's with the native lens
     if (lens !== null) this.native.add(lens);
-    ca.module_queues.delete(0x5E);
+    ca.module_queues.delete(QID.TAKE_FUNC);
     const sync = lab._sync_send.bind(lab);
     lab._sync_send = (h, r) => {
       const q = r.d0 & 0xFFFF;
-      if (q === 0x5E) return lab.passthrough(r);                       // the application's to TAKE_FUNC: natively
+      if (q === QID.TAKE_FUNC) return lab.passthrough(r);                       // the application's to TAKE_FUNC: natively
       if (q === TAKE_EXEC && this.main_tids && !this.task()) {          // H-TAKEMAIN: the application's to TAKE_EXEC
         this.log.push(['sync', `the application's synchronous TAKE_EXEC command ${r.d1 >>> 0} (parameter ${h8(r.a0)}) from ${h8(disasm(r.mdr))}: to TAKE_MAIN natively`]);
         return lab.passthrough(r);
@@ -642,7 +657,7 @@ export class TakeProbe {
     if (path === 'TAKE_FUNC_IMDFUNC' && this.nb_queues.has(q)) return this.neighbour_sync(h, r);   // round 2
     // (4.1.28) TAKE_FUNC's synchronous request to TAKE_FUNC_CP, whose task runs: natively, as to a native neighbour
     // (TAKE_FUNC 31 at REC's stop, through the request API 0x506d9854, X)
-    if (path === 'TAKE_FUNC_IMDFUNC' && q === 0x5F && task === 'TAKE_FUNC') return this.neighbour_sync(h, r);
+    if (path === 'TAKE_FUNC_IMDFUNC' && q === QID.TAKE_FUNC_CP && task === 'TAKE_FUNC') return this.neighbour_sync(h, r);
     if (this.focus_tid && q === FOCUS_E143.queue) return this.focus_sync(h, r, task, path);       // round 3
     if (this.native.has(q)) throw new TakeError(`${task}'s synchronous request to its own or a native queue ${q} from ${where(r.mdr)}: not read`);
     if (!TAKE_REQ_QUEUES[q]) throw new TakeError(`${task} asks ${this.name(q)} (queue 0x${q.toString(16)}) command ${r.d1 >>> 0} synchronously from ${h8(this.sender(r.mdr))} (${path}): not a queue the probe knows`);
@@ -1273,18 +1288,18 @@ export class TakeProbe {
 // at 0x501b759b with d0 0 for a message, 0x501b7585..0x501b7594)
 const STB_E143 = {
   tasks: {
-    handler: { name: 'STB_HANDLER_PROC', tid: 0x60042E3C, entry: 0x501BB24A },
-    external: { name: 'STB_EXTERNAL', tid: 0x60042DF0, entry: 0x501B7465 },
+    handler: { name: 'STB_HANDLER_PROC', tid: A(0x60042E3C), entry: A(0x501BB24A) },
+    external: { name: 'STB_EXTERNAL', tid: A(0x60042DF0), entry: A(0x501B7465) },
   },
   queue: 0x57,
-  reply: 0x501B76FB,
-  received: 0x501B759B, message: 44,
+  reply: A(0x501B76FB),
+  received: A(0x501B759B), message: 44,
 };
 const STB_ANSWER_MS = 1000, STB_STEP_MS = 10;
 // H-TAKEMOV: TAKE_MOV's init (USTART2's stage 2_d at 0x501e8f74, before TAKE_MAIN's init) and its task (task 0x70, the
 // tid word 0x60042e06, started at 0x501e8f9c), whose loop (0x506e4326) waits on its flag (0x6004309a) for bit 1
 // (0x506e458b) and bit 2 (0x503a7bd1: the function TAKE_FUNC left at 0x62a48498 through 0x503a7bb8)
-const TAKE_MOV_E143 = { init: 0x506E41FE, tid: 0x60042E06, entry: 0x506E4326 };
+const TAKE_MOV_E143 = { init: A(0x506E41FE), tid: A(0x60042E06), entry: A(0x506E4326) };
 // Round 3, TAKE_FOCUS natively (docs/hle-gaps/4.1.md 4.1.8; `--take probe`, E143):
 //   H-TAKEFOCUS after H-TAKEMAIN: TAKE_FOCUS's two inits natively in the boot's order, its interface's (0x506ea9d7,
 //               USTART2's stage 0x501e8e84 at 0x501e9088: its context pointer 0xa33d9560 -> 0xa33d9564, the ready byte
@@ -1302,16 +1317,16 @@ const TAKE_MOV_E143 = { init: 0x506E41FE, tid: 0x60042E06, entry: 0x506E4326 };
 // Natively too, recorded: TAKE's event post 0x502ce5e6 to API_EVENT (the application's queue 6) and TAKE_MAIN's reply
 // to the take request's requester (0x50399c4f). S-TAKECAM takes the camera driver's request 144 as it takes 148
 const FOCUS_E143 = {
-  name: 'TAKE_FOCUS', tid: 0x60042DF6, entry: 0x509A0EBE, queue: 0x5D,
+  name: 'TAKE_FOCUS', tid: A(0x60042DF6), entry: A(0x509A0EBE), queue: 0x5D,
   // TAKE_FCS_POST: the reply queue TAKE_FOCUS names in its posts to TAKE_EXPOSE (0x509af235..0x509af247, the word
   // 0x6004327c) and reads them back from (0x509af26e..0x509af279: 0x506ea9ba, the receive 0x5002c067, no timeout);
   // TAKE_EXPOSE's reply (0x50591717) goes there natively (docs/hle-gaps/4.1.md 4.1.32: AF-ON's 0xb00)
   post: 0x5C,
-  received: 0x509A0EF5,       // its receive's (0x506ea9a8 at 0x509a0eee) return: the 16-byte message at sp + 4
-  reply: 0x506EA9A5,          // its reply's (0x506ea985) OlyQeWr return
-  inits: [0x506EA9D7, 0x509A0E37],
-  ready: 0xA33D955C,          // the ready byte (0x506ea9d7 clears it, 0x509a0e37 sets it, 0x509a0eb5)
-  ksync_post: 0x5002E411,     // the kernel's synchronous send's own OlyQeWr return (its post of the message)
+  received: A(0x509A0EF5),       // its receive's (0x506ea9a8 at 0x509a0eee) return: the 16-byte message at sp + 4
+  reply: A(0x506EA9A5),          // its reply's (0x506ea985) OlyQeWr return
+  inits: [A(0x506EA9D7), A(0x509A0E37)],
+  ready: A(0xA33D955C),          // the ready byte (0x506ea9d7 clears it, 0x509a0e37 sets it, 0x509a0eb5)
+  ksync_post: A(0x5002E411),     // the kernel's synchronous send's own OlyQeWr return (its post of the message)
 };
 // S-FCSREQ: the AF library's two request queues, by id: their reader, the reply queue the poster names
 const FCS_REQ = {
@@ -1327,21 +1342,21 @@ const FCS_REQ = {
 // 0x506ddb0a, the callbacks TAKE_FUNC's through builder registers (0x506da07a, 0x506da222), which the through
 // request's frame path reaches (I). The guard is cleared at the through's start (0x506d9b3b) and stop (0x503a51a4);
 // the frame path's history word 0x62a4164c stays 0 while no slot of the request has run (X)
-const THR_READY = { wait: 0x5039C828, bit: 0x400000, setter: 0x5039F1BB, guard: 0x62A415BF, history: 0x62A4164C, ready: 0x62A3F392 };
+const THR_READY = { wait: A(0x5039C828), bit: 0x400000, setter: A(0x5039F1BB), guard: A(0x62A415BF), history: A(0x62A4164C), ready: A(0x62A3F392) };
 // S-FCSRESULT: TAKE_FOCUS's context pointer, its result and end relays and the words they call (TAKE_MAIN's tokens 2
 // and 3), and RELEASE_READY_START's command
-const FCS_RESULT = { command: 0x300, ctx: 0xA33D9560, result_at: 108, end_at: 116, result_relay: 0x509AD948, end_relay: 0x509AF010 };
+const FCS_RESULT = { command: 0x300, ctx: A(0xA33D9560), result_at: 108, end_at: 116, result_relay: A(0x509AD948), end_relay: A(0x509AF010) };
 // the replies that go natively to whatever queue the request named: TAKE_FOCUS's, and TAKE_MAIN's to the take
 // request's requester (0x50399c4f: {u16 status, token, parameter} through TAKE's send helper, whose call returns to
 // 0x50399ca6; RdyFcsRdy1's token 5 sends it, 0x503c2c47)
-const FOCUS_REPLIES = new Set([FOCUS_E143.reply, 0x50399CA6]);
+const FOCUS_REPLIES = new Set([FOCUS_E143.reply, A(0x50399CA6)]);
 for (const at of FOCUS_REPLIES) NB.replies.add(at);
 // TAKE's event post 0x502ce5e6 (d0 the queue, d1 the event, a0 the parameter: {u16 0, event, parameter} through TAKE's
 // send helper, whose call returns to 0x502ce613) to API_EVENT (queue 6, the application's)
 // (the native route, 4.1.29) also the system's module event post's own OlyQeWr (0x503eaf3b: {u16, event, parameter}
 // to the queue word 0x600431d0, API_EVENT; its return 0x503eaf6a), which TAKE_EXPOSE's task reaches at S1 at
 // API_LEVER_SW_1 with the event 0x04030021 (X)
-const TAKE_EVENT = { via: 0x502CE613, queue: 0x06, publish: 0x503EAF6A };
+const TAKE_EVENT = { via: A(0x502CE613), queue: 0x06, publish: A(0x503EAF6A) };
 // S-TAKECAM's request 144: RdyFcsRdy1's 0x503c2d08 makes it (0x503c2e21) once tokens 0 and 11 are in; the driver posts
 // its handler 0x5015582d as a deferred call (IRQ 55's ring, 0x502a4b08), which queues a sequence item 144 (24 bytes
 // from the driver's pool, its completion 0x50155a00) through 0x501524c0; what the item drives is not read
@@ -1395,22 +1410,87 @@ const CAM_NO_COMPLETION = new Set([8]);
 // event sends the front end a kind-7 request, 0x5019cf56), and cam_install only records the sequences' events and
 // rail steps for a test that makes the request itself (test_expcb.mjs camFrontEndSession)
 const CAM_E143 = {
-  init: 0x502A49EC,
-  init2: 0x50155357,          // cam.c's second init (USTART's call at 0x50024d80; H-CAMINIT2, round 5)
-  pool: 0x6299726C,           // the request pool's free-list head (u16; 0xffff: empty)
-  errlog: 0x501504D0,         // cam.c's error log (d0 the code, d1 the source line; X: the code reaches the kernel's)
+  init: A(0x502A49EC),
+  init2: A(0x50155357),          // cam.c's second init (USTART's call at 0x50024d80; H-CAMINIT2, round 5)
+  pool: A(0x6299726C),           // the request pool's free-list head (u16; 0xffff: empty)
+  errlog: A(0x501504D0),         // cam.c's error log (d0 the code, d1 the source line; X: the code reaches the kernel's)
   // round 6: cam_seq_power.c's event handlers (a0 the record, d1 the event) and the power rail step (d0 the step)
-  power: { on: 0x5019C8DE, off: 0x5019CEAA, rail: 0x500236FE },
+  power: { on: A(0x5019C8DE), off: A(0x5019CEAA), rail: A(0x500236FE) },
   exp: {
-    inits: [0x502A49B3, 0x50553649],                                  // IMG_PRECON's module init, EXP's init
-    movie: { tid: 0x60042DD6, entry: 0x50553697 },                    // EXP_MOVIE, task 88
-    cpu2: [[0x2009, 0x505536A4, 'EXP_MOVIE2'], [0x200A, 0x505536B1, 'EXP_MOVIE3']],
-    start_cpu: 0x5002C546,    // OlyTaSt: a task start sent to its core
+    inits: [A(0x502A49B3), A(0x50553649)],                                  // IMG_PRECON's module init, EXP's init
+    movie: { tid: A(0x60042DD6), entry: A(0x50553697) },                    // EXP_MOVIE, task 88
+    cpu2: [[0x2009, A(0x505536A4), 'EXP_MOVIE2'], [0x200A, A(0x505536B1), 'EXP_MOVIE3']],
+    start_cpu: A(0x5002C546),    // OlyTaSt: a task start sent to its core
     queues: [0x17, 0x18],     // EXP_MOVIE, EXP_MOVIE_POST
-    frame_wait: 0x50585DC2,   // EXP's wait on a flag (d0 its id, d1 the bits), from 0x5056ba07 for flag 21
-    answer: 0x5057240C,       // EXP_MOVIE's answer on EXP_MOVIE_POST (0x50585ccc)
+    frame_wait: A(0x50585DC2),   // EXP's wait on a flag (d0 its id, d1 the bits), from 0x5056ba07 for flag 21
+    answer: A(0x5057240C),       // EXP_MOVIE's answer on EXP_MOVIE_POST (0x50585ccc)
     // request 7's record 0x62a98a0c (0x5056a6e4): its completion and the callbacks the notifier 0x50155e66 calls by
     // event (slot +76 + 4 (n - 1) for event n << 8, its mask +128 + 4 (n - 1))
-    callbacks: [[0x5056FD44, 'request 7 completion'], [0x5056FD61, 'event 0x200'], [0x5056FFF0, 'event 0x300'], [0x50570024, 'event 0x400']],
+    callbacks: [[A(0x5056FD44), 'request 7 completion'], [A(0x5056FD61), 'event 0x200'], [A(0x5056FFF0), 'event 0x300'], [A(0x50570024), 'event 0x400']],
   },
 };
+
+// The queue ids (2026-12-05, docs/hle-gaps/4.1.md 4.1.34; D): the tables above give E143's. On E146 and E147 the CPU 0
+// queues from TAKE_FUNC on sit one id higher (TAKE_FUNC 0x5f, TAKE_EXEC 0x5b, TAKE_POST 0x64; the api rule's TAKE_EXEC
+// and TAKE_FUNC agree, src/fw/ports.mjs FACTS), the others not, so each is read by its name in the body's queue run
+// (src/fw/facts.mjs queueIds at TAKE_E143.names) once per process, at the first TakeProbe, and the tables re-keyed; on
+// E143 the reading is checked against them. The other cores' queues (MOV_COMMAND 0x2001, SDET_EXEC 0x2005, WB_MOV
+// 0x2006 on CPU 2, FACE_FD 0x3002 on CPU 3, CA53_POWER_MNG_REQ 0x1018 on CPU 1) are not in that run: their ids stay
+// E143's (X: the same posts from the same senders on E146 and E147, test_take_native.mjs)
+export const QID = {
+  TAKE_FUNC: 0x5E, TAKE_FUNC_CP: 0x5F, TAKE_FUNC_CP_APPEVENT: 0x60, TAKE_FUNC_CP_POST: 0x61, TAKE_FUNC_POST: 0x62,
+  TAKE_FUNC_IMDFUNC: 0xA7, BC_EXEC: 0x09, STB_EXTERNAL: 0x57, STB_SEQ: 0x58, TAKE_EXPOSE: 0x5B, TAKE_FCS_POST: 0x5C, TAKE_FOCUS: 0x5D,
+  TAKE_POWER_MANAGER_EXEC: 0xD7, TAKE_POWER_MANAGER_POST: 0xD8, TAKE_EXEC: 0x5A, TAKE_POST: 0x63, TAKE_IMDFUNC: 0xA8,
+  TAKE_MAIN_CP: 0xB8, EXP_MOVIE: 0x17, EXP_MOVIE_POST: 0x18, FCS_MOVIE_EXEC: 0x1C, FCS_MOVIE_POST: 0x1D,
+  FCS_IP_EXEC: 0xA3, FCS_IP_POST: 0xA4, API_EVENT: 0x06, LENS_EXEC: 0x2E,
+};
+// S-FCSRESULT's context offsets by the relays' own code (D): the result relay opens `mov (CTX),a0; mov (R,a0),a0`
+// (fc a0 CTX; f8 20 R), the end relay `mov (CTX),d0; mov E,a0` (fc a4 CTX; 90 E): E143 108 and 116 (0x509ad948,
+// 0x509af010), E146 96 and 104 (0x509c6a08, 0x509c7de7), E147's at its relays; CTX is FCS_RESULT.ctx on each
+function relay_offsets(image) {
+  const at = (a, n) => image.subarray(a - 0x50000000, a - 0x50000000 + n), u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
+  const r = at(FCS_RESULT.result_relay, 9), e = at(FCS_RESULT.end_relay, 8);
+  if (r[0] !== 0xFC || r[1] !== 0xA0 || u32(r, 2) !== FCS_RESULT.ctx || r[6] !== 0xF8 || r[7] !== 0x20) throw new TakeError(`S-FCSRESULT: the result relay ${h8(FCS_RESULT.result_relay)} does not open with mov (${h8(FCS_RESULT.ctx)}),a0; mov (R,a0),a0`);
+  if (e[0] !== 0xFC || e[1] !== 0xA4 || u32(e, 2) !== FCS_RESULT.ctx || e[6] !== 0x90) throw new TakeError(`S-FCSRESULT: the end relay ${h8(FCS_RESULT.end_relay)} does not open with mov (${h8(FCS_RESULT.ctx)}),d0; mov E,a0`);
+  return { result_at: r[8], end_at: e[7] };
+}
+let bound = false;
+function ca53_queue(lab) {
+  const o = CA53_PWR.post_site + CA53_PWR.load_at - 0x50000000, b = lab.image.subarray(o, o + 6);
+  if (b[0] !== 0xFC || b[1] !== 0xAC) throw new TakeError(`CA53_POWER_MNG_REQ: ${h8(CA53_PWR.post_site + CA53_PWR.load_at)} is not TAKE_POWER_MANAGER's movhu (W),d0`);
+  const w = lab.sim.read((b[2] | b[3] << 8 | b[4] << 16 | b[5] << 24) >>> 0, 2);
+  return w[0] | w[1] << 8;
+}
+function bind_queues(lab) {
+  if (bound) return;
+  const image = lab.image, read = queueIds(image, TAKE_E143.names, Object.keys(QID)), off = relay_offsets(image), ca53 = ca53_queue(lab);
+  if (ON_LAB_MODEL) {
+    const bad = Object.keys(QID).filter((n) => read[n] !== QID[n]);
+    if (bad.length) throw new TakeError(`the queue run at ${h8(TAKE_E143.names)} gives ${bad.map((n) => `${n} 0x${read[n].toString(16)}`).join(', ')}, not take.mjs's E143 ids`);
+    if (off.result_at !== FCS_RESULT.result_at || off.end_at !== FCS_RESULT.end_at) throw new TakeError(`S-FCSRESULT: the relays read +${off.result_at} / +${off.end_at}, not FCS_RESULT's`);
+    if (ca53 !== CA53_PWR.queue) throw new TakeError(`CA53_POWER_MNG_REQ: TAKE_POWER_MANAGER's post loads 0x${ca53.toString(16)}, not 0x${CA53_PWR.queue.toString(16)}`);
+    bound = true;
+    return;
+  }
+  Object.assign(FCS_RESULT, off);
+  delete TAKE_REQ_QUEUES[CA53_PWR.queue];
+  CA53_PWR.queue = ca53;
+  TAKE_REQ_QUEUES[ca53] = 'CA53_POWER_MNG_REQ';
+  const to = new Map(Object.keys(QID).map((n) => [QID[n], read[n]]));
+  const re = (id) => to.get(id) ?? id;
+  const rekey = (t) => Object.fromEntries(Object.entries(t).map(([k, v]) => [re(Number(k)), v]));
+  TAKE_QUEUES = rekey(TAKE_QUEUES); TAKE_REQ_QUEUES = rekey(TAKE_REQ_QUEUES); TAKE_MAIN_QUEUES = rekey(TAKE_MAIN_QUEUES);
+  FCS_REQ.queues = Object.fromEntries(Object.entries(FCS_REQ.queues).map(([k, v]) => [re(Number(k)), { ...v, post: re(v.post) }]));
+  CP_POST = re(CP_POST); FUNC_POST = re(FUNC_POST); BC_EXEC = re(BC_EXEC); TAKE_EXEC = re(TAKE_EXEC); TAKE_POST = re(TAKE_POST);
+  for (const t of Object.values(NB.tasks)) t.queues = t.queues.map(re);
+  TAKE_AE.queue = re(TAKE_AE.queue); TAKE_AE.exp_queue = re(TAKE_AE.exp_queue); TAKE_AE.exp_post = re(TAKE_AE.exp_post);
+  CA53_PWR.post = re(CA53_PWR.post);
+  for (const m of MAIN_REPLIES) m.queue = re(m.queue);
+  STB_E143.queue = re(STB_E143.queue);
+  STILL.stbseq.queue = re(STILL.stbseq.queue); for (const x of STILL.bc_exec) x.queue = re(x.queue);
+  FOCUS_E143.queue = re(FOCUS_E143.queue); FOCUS_E143.post = re(FOCUS_E143.post);
+  TAKE_EVENT.queue = re(TAKE_EVENT.queue);
+  CAM_E143.exp.queues = CAM_E143.exp.queues.map(re);
+  Object.assign(QID, read);
+  bound = true;
+}

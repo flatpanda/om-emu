@@ -6551,6 +6551,34 @@ export function objectNameId(img, name) {
   return id;
 }
 
+// The CPU 0 queues by name (src/lab/take.mjs bind_queues; docs/hle-gaps/4.1.md 4.1.34). A name is held by several of
+// objectNameId's records (a task, a flag and a queue may share it), so its queue id is read in the queue run alone: the
+// records {char name[24], u16 id} by id from 1 at `table` (disassembly notation; E143's 0x51a220b2, E146's 0x51a31822,
+// E147's 0x51a3c330, A(): ids 1..218 on E143, X). queueIds(img, table, names) walks the run while each record's id is
+// its ordinal and gives {name: id} for each name of `names` (TAKE_FUNC 0x5e on E143, 0x5f on E146 and E147; X);
+// throws where the run is shorter than QUEUE_RUN_MIN or a name is not in it or twice
+const QUEUE_RUN_MIN = 100;
+export function queueIds(img, table, names) {
+  const at = table - 0x50000000, byName = new Map(), twice = new Set();
+  let n = 0;
+  for (;; n++) {
+    const o = at + OBJECT_RECORD * n;
+    if (o < 0 || o + OBJECT_RECORD > img.length || (img[o + OBJECT_NAME] | img[o + OBJECT_NAME + 1] << 8) !== n + 1) break;
+    let k = 0;
+    while (k < OBJECT_NAME && img[o + k] >= 0x20 && img[o + k] < 0x7f) k++;
+    const name = String.fromCharCode(...img.subarray(o, o + k));
+    if (byName.has(name)) twice.add(name);
+    byName.set(name, n + 1);
+  }
+  if (n < QUEUE_RUN_MIN) throw new Error(`queueIds: ${n} records by id from ${h8(table)}, not a queue run`);
+  const out = {};
+  for (const name of names) {
+    if (!byName.has(name) || twice.has(name)) throw new Error(`queueIds: ${name} ${twice.has(name) ? 'twice' : 'not'} in the run of ${n} at ${h8(table)}`);
+    out[name] = byName.get(name);
+  }
+  return out;
+}
+
 // The play module's start (fact 'play.tasks', src/lab/playmod.mjs H-PLAYSTART; docs/hle-gaps/4.8.md 4.8.11, 4.8.18):
 // USTART5 starts its six tasks one after the other, each as `movhu (W),d0; exth d0; call OlyTaSt` (fc ac W, 18, a
 // 7-byte call) and then logs it by name, `mov <name>,a0` (fc dc) 14 bytes after the movhu, the names the six

@@ -237,6 +237,19 @@ export const THR_TAKEOVER = { set: 0x50BCECB8, word: 0x60362B38, value: 0x010102
 // S-TAKEREQ's queues for TAKE_MAIN's requests: CPU 3's FACE_FD (queue 2 of CPU 3's run in the object-name table,
 // pointer at 0x6034d0d4 + 0x20 * 5 + 4 * 3)
 Object.assign(TAKE_REQ_QUEUES, { 0x3002: 'FACE_FD' });
+// CA53_POWER_MNG_REQ (0x1018, the id word 0x600435a6; 2026-12-04, docs/hle-gaps/4.1.md 4.1.32; D unless tagged):
+// TAKE_POWER_MANAGER's slot 1 is the A53. TAKE_FUNC 29 (0x5039c6a3) asks it state 2 where the settings 61633 and 7729
+// both read 1 (0x506d8cd0), else 0 (0x506d8c72 -> TAKE_POWER_MANAGER_EXEC, no callbacks); the EXEC handler 0x503a949f
+// for slot 1 marks the slot busy (+3 = 1, the target at +1) and posts {TAKE_POWER_MANAGER_POST, token 1, command, word 3
+// unwritten} here (0x503a9525: the command 1 for state 2, else 0, 0x503a9615). The reader is CPU 1's SYS_CA53_PWR_MNG
+// (entry 0x5003c8f4, H-CPU1TASKS): command 1 runs the A53's start (0x5003c9ec -> 0x5003b819's resource reads,
+// SYS_CA53_start 0x5003bd93), command 0 its power-off (0x5003ca4e -> 0x5003beca), and either replies {u16 1, token, word 3}
+// (0x5003ca39 / 0x5003ca43 / 0x5003ca91, the record 0x5003c983) to word 0. The lab has no A53 (X: delivered natively,
+// core 1 faults at 0x60021e52 on 0x98d011c0), so S-TAKEREQ answers in that form. The reply is waited for:
+// TAKE_POWER_MANAGER's POST handler (0x503a9556) takes the token as the slot, sets its state to the target and runs the
+// request a busy slot queued meanwhile (0x503a9460), or calls the slot's callback and clears busy (0x503a95d3..0x503a960b)
+const CA53_PWR = { queue: 0x1018, post: 0xD8, status: 1 };
+Object.assign(TAKE_REQ_QUEUES, { [CA53_PWR.queue]: 'CA53_POWER_MNG_REQ' });
 // S-TAKEREQ's replies on TAKE_POST, only where TAKE_MAIN's handler for the token was read (queue, command, token):
 // TAKE_FOCUS's 0x300 with token 1, whose handler in RdyFcsRdy1 (0x503c2e8d) clears pending bit 0x01, asks TAKE_FUNC
 // 80 and returns the reply's status, reading nothing else of it. Another request with TAKE_POST as its reply queue
@@ -401,6 +414,10 @@ export class TakeProbe {
       answer = `reply {0, token 0x${w[1].toString(16)}, 0} to TAKE_FUNC_CP_POST${then === null ? '' : `, then BC's callback ${h8(disasm(then))}`}`;
     } else if (w[0] === TAKE_POST) {
       answer = this.main_reply(q, w);                                            // (round 2)
+    } else if (q === CA53_PWR.queue && w[0] === CA53_PWR.post) {
+      const rw = [CA53_PWR.status, w[1], w[3]];
+      this.pending.push({ what: `{${rw[0]}, 0x${w[1].toString(16)}, ${h8(w[3])}} -> TAKE_POWER_MANAGER_POST (CA53_POWER_MNG_REQ ${w[2]}'s reply)`, run: () => this.reply(CA53_PWR.post, rw) });
+      answer = `reply {${rw[0]}, token 0x${w[1].toString(16)}, ${h8(w[3])}} to TAKE_POWER_MANAGER_POST (SYS_CA53_PWR_MNG's form; no A53)`;
     } else if (w[0] === FUNC_POST) {
       this.pending.push({ what: `{0, 0x${w[1].toString(16)}, 0} -> TAKE_FUNC_POST (${this.name(q)}'s reply)`, run: () => this.reply(FUNC_POST, [0, w[1], 0]) });
       answer = `reply {0, token 0x${w[1].toString(16)}, 0} to TAKE_FUNC_POST`;

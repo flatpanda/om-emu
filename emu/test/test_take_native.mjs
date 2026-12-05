@@ -22,7 +22,9 @@
 //   recSession      after the power-on and after the menu's close: the dial's change to Movie (TAKE_FUNC_CP 85,
 //                   S-THRREADY), then REC at the dial's Movie: the prepare (TAKE_EXEC 2) is TAKE_MAIN's movie take-ready (794, 344 in 113),
 //                   TAKE_FUNC 30 starts the recording (340 in 114), REC again stops it (TAKE_FUNC 31: 1097 in 115, 341
-//                   in 117, STANDBY); back at P a full shot takes a picture
+//                   in 117, STANDBY); back at P a full shot takes a picture; then (after the power-on) REC at P twice:
+//                   TAKE_POWER_MANAGER's slot 1 (the A53) to state 2 and back to 0 through CA53_POWER_MNG_REQ, which
+//                   S-TAKEREQ answers (4.1.32)
 //   controls        the mutants on the native route: no-fcsresult (TAKE_MAIN stays in RdyFcsRdy1 with the result and end
 //                   pending, 0x42, no 781 or 794), no-takeae (TAKE_EXPOSE's 0x400 posts EXP_MOVIE 0x502 natively and
 //                   TAKE_MAIN waits for its token 11 in RdyFcsRdy1, no 794; the session is closed before EXP_MOVIE's 2 s
@@ -46,6 +48,8 @@ const SEQ_PHASE_EVENT = 0x50c5b313, HISTOGRAM = 944;
 // the application's event lookup (d0 the event; test_c3keys.mjs's), the lens's zoom change as the application takes it
 // and the GUI timer's event after it (4.1.32)
 const APP_LOOKUP = 0x5107E5ED, ZOOM_EVENT = 0x01020001, TIMER_EVENT = 0x03000059;
+// TAKE_POWER_MANAGER's slot 1, the A53 (24-byte slots from 0x62a48764: +0 state, +1 target, +3 busy; 4.1.32)
+const TPM_SLOT1 = 0x62A48764 + 24;
 
 async function open(extra = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -201,6 +205,19 @@ export async function recSession() {
     dial('P'); idle(1500);
     const o = shot();
     ok(o.pics === 1 && o.state === 'Idle', `${tag}: back at P a full shot takes a picture (${o.pics}), TAKE_MAIN in ${o.state}`);
+    // REC at P (4.1.32's CA53_POWER_MNG_REQ note): TAKE_FUNC 29 at REC's up asks TAKE_POWER_MANAGER slot 1 (the A53)
+    // state 2, whose request to CPU 1's SYS_CA53_PWR_MNG (0x1018) S-TAKEREQ answers in the manager's form; the reply
+    // ends the slot's change (state 2, not busy); REC again asks state 0 the same way
+    if (!menu) {
+      const slot = () => [...x.lab.sim.read(TPM_SLOT1, 4)];
+      for (const [n, cmd, st] of [[1, 1, 2], [2, 0, 0]]) {
+        const r2 = take.requests.length;
+        s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(n === 1 ? 3000 : 2000);
+        const ca53 = take.requests.slice(r2).filter((q) => q.name === 'CA53_POWER_MNG_REQ'), sl = slot();
+        ok(ca53.length === 1 && ca53[0].task === 'TAKE_POWER_MANAGER' && ca53[0].command === cmd && ca53[0].token === 1 && /^reply \{1, token 0x1, 0x[0-9a-f]+\} to TAKE_POWER_MANAGER_POST/.test(ca53[0].answer) && sl[0] === st && sl[1] === st && sl[3] === 0,
+          `${tag}: REC ${n} at P: TAKE_POWER_MANAGER asks CA53_POWER_MNG_REQ ${cmd}, S-TAKEREQ replies, slot 1 in state ${st} and not busy: ${JSON.stringify(ca53)} slot ${sl}`);
+      }
+    }
     ok(!pl.stand_ins_in_use().includes('S-TAKERDY') && pl.phase === 'running', `${tag}: no S-TAKERDY; the session runs on (${pl.phase})`);
   } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
   x?.pl.close_session();

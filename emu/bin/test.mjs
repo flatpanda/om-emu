@@ -112,6 +112,23 @@ import { watchUnits, snapshotUnits, protocolUnits, limitUnits, attachUnits, trac
 import { unpackTests } from '../test/test_unpack.mjs';
 import { shaTests, yccTests, controlsTests, hostApiTests, pageInputsTests, driverTests, bodyTests, resultBoxTests, pageTests, cardTests, workerTests } from '../test/test_web.mjs';
 
+// OM_TEST_TIMES=path: each summary line this file prints (not indented, printed here and not by a test module) is
+// written to path with the wall time since the previous one, i.e. its block's time, as "seconds<TAB>line in
+// test.mjs<TAB>text"; the first one's time includes the imports. Standard output stays as it is.
+if (process.env.OM_TEST_TIMES) {
+  const out = process.env.OM_TEST_TIMES, self = new URL(import.meta.url).href, log = console.log;
+  let last = 0;
+  fs.writeFileSync(out, '');
+  console.log = (...a) => {
+    log(...a);
+    const at = new Error().stack.split('\n')[2] ?? '';
+    if (typeof a[0] !== 'string' || /^\s/.test(a[0]) || !at.includes(self)) return;
+    const now = performance.now();
+    fs.appendFileSync(out, `${((now - last) / 1000).toFixed(1)}\t${/:(\d+):\d+\)?$/.exec(at)?.[1] ?? '?'}\t${a[0].slice(0, 160)}\n`);
+    last = now;
+  };
+}
+
 // the temporary OM_CHECK_OUT directories of checktrace runs that ended by a signal, which they could not remove
 {
   const os = await import('node:os'), path = await import('node:path');

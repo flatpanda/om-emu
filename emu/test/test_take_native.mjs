@@ -41,7 +41,10 @@
 //                   parameter; S-TAKEREQ replies alone), LENS_MAIN's camera-off saves the lens cache (S-LENSNAND) and
 //                   sends b1 ff; the power-on's start asks BC_EXEC with TAKE's completion; the mutant bc-completion-all
 //                   stops at the stop's 0xffffffff (4.1.32)
-//   node emu/test/test_take_native.mjs [session|through|rec|power|control]
+//   stillSession    (the take_still opt-in, 4.1.33) S2's take-picture request to TAKE_MAIN: RdyFcsTake, StlRdy1 and StlRdy2
+//                   natively (H-STBSEQ, S-STLCAP, S-TAKEBC), StlTake entered and stopped at the capture's request 7
+//                   (0x503b89f7); the mutant no-takebc leaves StlRdy2 on its pending bit 0x20000
+//   node emu/test/test_take_native.mjs [session|through|rec|power|still|control]
 import { fileURLToPath } from 'node:url';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
@@ -56,12 +59,13 @@ const TPM_SLOT1 = 0x62A48764 + 24;
 // a movie's 0xc00 4 -> 7; 4.1.32) and its refusal of a command in the wrong state, logged through EXP
 const EXPOSE_STATE = 0x62ABD78A, EXPOSE_REFUSED = 0x0E001F04;
 
-async function open(extra = {}) {
+async function open(extra = {}, still = false) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'native', ...extra }, env);
+  if (still) pl.take_still = true;
   pl.open_session();
   const s = pl.session, lab = s.lab, ca = s.camapp, take = ca.take;
   const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
@@ -149,6 +153,54 @@ export async function nativeSession() {
     ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
   } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
   x?.pl.close_session();
+  return { checks, bad };
+}
+
+// the still states (the take_still opt-in, 4.1.33): S2's take-picture request reaches TAKE_MAIN, which walks RdyFcsTake,
+// StlRdy1 and StlRdy2 natively (STB_SEQ's command 1 natively, H-STBSEQ; the still request 7's events, S-STLCAP; BC's
+// command 7, S-TAKEBC) and enters StlTake, where the capture's request 7 (0x503b89f7) stops the run; the mutant
+// no-takebc leaves StlRdy2 waiting on the pending bit 0x20000 (token 55)
+export async function stillSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  for (const mutant of [null, 'no-takebc']) {
+    const tag = `--take native, take_still${mutant ? ` (mutant ${mutant})` : ''}`;
+    let x = null;
+    try {
+      x = await open(mutant ? { x_mutant: mutant } : {}, true);
+      const { pl, s, lab, ca, take, idle, seq, state } = x;
+      const mec = lab.sim.m.devices.mec;
+      ok(take.still && take.stbseq_tid !== null && mec.mec.words.get(0x2c) === 4 && mec.stb.words.get(0x24) === 1 && mec.stb.words.get(0x0) === 1,
+        `${tag}: H-STBSEQ: STB_SEQ's init left the mechanism unit's +0x02c at 4 and the strobe unit's +0x024 at 1 (closed), STB_SEQ waits: ${JSON.stringify(mec.status())}`);
+      idle(1000);
+      seq.length = 0; s.key('s1', 'down'); ca.pump(); idle(600);
+      ok(JSON.stringify(seq.splice(0)) === JSON.stringify(S1_AF) && state() === 'RdyTrig2Wait', `${tag}: S1 as on the default route, TAKE_MAIN in RdyTrig2Wait: ${state()}`);
+      const r0 = take.requests.length;
+      let stop = null;
+      try { s.key('s2', 'down'); ca.pump(); idle(700); } catch (e) { stop = e.message; }
+      const rq = take.requests.slice(r0);
+      const took = (q, k = -1) => has(rq, (r, j) => j > k && r.dir === 'in' && r.task === 'TAKE_MAIN' && q(r));
+      const c11 = took((r) => r.queue === 'TAKE_EXEC' && r.command === 11 && r.state === 5);
+      const stb = has(rq, (r, j) => j > c11 && r.dir === 'out' && r.name === 'STB_SEQ' && r.command === 1 && r.token === 45 && r.answer === 'native');
+      const t45 = took((r) => r.queue === 'TAKE_POST' && r.token === 45 && r.state === 13, stb);
+      ok(c11 >= 0 && stb > c11 && t45 > stb, `${tag}: TAKE_MAIN takes TAKE_EXEC 11 in RdyTrig2Wait; StlRdy2's STB_SEQ command 1 natively, its reply (token 45) taken in StlRdy2: ${c11} ${stb} ${t45}`);
+      const cap = has(rq, (r) => /StlRdy2, the still/.test(r.name ?? '') && /^S-STLCAP/.test(r.answer));
+      const toks = [0x57, 0x17, 0x16].map((t) => took((r) => r.queue === 'mailbox' && r.token === t && r.state === 13, cap));
+      ok(cap > c11 && toks.every((k) => k > cap) && toks[0] < toks[1] && toks[1] < toks[2], `${tag}: S-STLCAP: the still request 7's tokens 87, 23 and 22 taken in StlRdy2 in that order: ${cap} ${toks}`);
+      const bc = has(rq, (r) => r.name === 'BC API command 7');
+      const t55 = took((r) => r.queue === 'mailbox' && r.token === 55 && r.state === 13);
+      if (!mutant) {
+        ok(bc > c11 && /^S-TAKEBC/.test(rq[bc].answer) && t55 > bc, `${tag}: S-TAKEBC answers BC's command 7, TAKE_MAIN takes token 55 in StlRdy2: ${bc} ${t55}`);
+        ok(stop !== null && /request 7/.test(stop) && /0x503b89f7/.test(stop) && state() === 'StlTake', `${tag}: TAKE_MAIN enters StlTake, whose capture request 7 (0x503b89f7) stops the run: ${state()} ${(stop ?? 'no stop').slice(0, 200)}`);
+        const used = pl.stand_ins_in_use();
+        ok(['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC'].every((n) => used.includes(n)), `${tag}: the stand-ins: ${used.filter((n) => /STB|STL|BC/.test(n)).join(' ')}`);
+      } else {
+        ok(bc < 0 && t55 < 0 && stop === null && state() === 'StlRdy2' && (lab.sim.u32(MAIN_PENDING) >>> 0) === 0x20000, `${tag}: BC's command 7 runs natively, no token 55: TAKE_MAIN waits in StlRdy2 on 0x20000: ${state()} ${h8(lab.sim.u32(MAIN_PENDING))} ${stop ?? ''}`);
+      }
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
   return { checks, bad };
 }
 
@@ -432,11 +484,11 @@ export async function nativeControl() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: nativeSession, through: throughSession, rec: recSession, power: powerSession, control: nativeControl };
+  const parts = { session: nativeSession, through: throughSession, rec: recSession, power: powerSession, still: stillSession, control: nativeControl };
   const run = which === 'all' ? Object.keys(parts) : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_take_native.mjs: ${k}: not session, through, rec, power or control`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_take_native.mjs: ${k}: not session, through, rec, power, still or control`); process.exit(2); }
     const r = await parts[k]();
     console.log(`TAKE natively on E143 (--take native) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((v) => console.log('  ', v));

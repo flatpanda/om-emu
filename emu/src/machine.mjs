@@ -22,6 +22,7 @@ import { AudioPort } from './dev/audio.mjs';
 import { LinkPins } from './dev/linkpins.mjs';
 import { GioKeyPins } from './dev/gio.mjs';
 import { LensSsc } from './dev/lensssc.mjs';
+import { MecUnit } from './dev/mec.mjs';
 import { Dml } from './dev/dml.mjs';
 import { Pdt } from './dev/pdt.mjs';
 import { Ems1 } from './dev/ems1.mjs';
@@ -192,6 +193,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // the lens mount's controller, the FCS unit's words and the detect pin, and the deferred-call triggers, on a board
   // that gives them (src/dev/lensssc.mjs, src/dev/dpc.mjs; passive until the lab connects a lens or a post writes)
   const lensSsc = boardKnows('lens') ? new LensSsc(m, intc, bus, BOARD.lens) : null;
+  // the shutter mechanism's unit and the strobe's control unit, on the boards that give them (src/dev/mec.mjs)
+  const mecUnit = boardKnows('mec') ? new MecUnit(m, BOARD.mec) : null;
   const dpc = boardKnows('dpc') ? new DpcTriggers(m, intc, BOARD.dpc) : null;
   const engine = new Engine(m, bus, intc);
   const vsc = new Vsc(m, lclock, intc, bus, rom);
@@ -320,7 +323,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   Object.assign(m, {
     cores,
     devices: { intc, timer, engine, vsc, bus, stub, scpu, clock: lclock, ...(hdmiPort ? { hdmi: hdmiPort } : {}), ...(audioPort ? { audio: audioPort } : {}), ...(linkPins ? { linkpins: linkPins } : {}), ...(gioKeys ? { gio_keys: gioKeys } : {}),
-      ...(lensSsc ? { lens: lensSsc } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
+      ...(lensSsc ? { lens: lensSsc } : {}), ...(mecUnit ? { mec: mecUnit } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
       ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(imgpro12 ? { imgpro12 } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}),
       ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}), ...(coreWake ? { corewake: coreWake } : {}) },
     // the time option's state: {nsPerInsn, quantum, cores (the rule), retired (the instructions the machine counted

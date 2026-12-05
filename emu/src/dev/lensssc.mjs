@@ -43,12 +43,11 @@
 // frame with a DMA count and bit 11 for a reply that is not empty. A reply longer than the FIFO on a frame without
 // DMA is UNKNOWN. The far end's errors (an unknown frame) stop the session where the frame starts.
 //
-// Two units the lens path writes a few words of (board lens.units, {name, base, size, words}): the FCS unit, whose
-// +0x000 and +0x068 the lens open clears (0x502c0e99, 0x502c0e9f; the unit's role, ?), and the mechanism unit at
-// 0x9b900000 (docs/hle-gaps/7.md section 7), which the lens attach powers through the mechanism's reference-counted
-// power-on (0x502c86bb -> 0x5010fd7a -> 0x501090e9 -> 0x5010b937: +0x000 and +0x004 cleared, then 0x5010b996
-// +0x020, +0x024, +0x028 from its table; the power-off 0x5010ba1e writes +0x004 and +0x000). Those words are storage;
-// any other access to the units, and a debugger write, is UNKNOWN.
+// A unit the lens path writes a few words of (board lens.units, {name, base, size, words}): the FCS unit, whose
+// +0x000 and +0x068 the lens open clears (0x502c0e99, 0x502c0e9f; the unit's role, ?). Those words are storage; any
+// other access to the unit, and a debugger write, is UNKNOWN. The mechanism unit at 0x9b900000, which the lens attach
+// powers through the mechanism's reference-counted power-on (0x502c86bb -> 0x5010fd7a -> 0x501090e9 -> 0x5010b937),
+// was a second such unit here until 2026-12-05 and is src/dev/mec.mjs's since.
 //
 // The lens-detect pin (board lens.detect): its GIO word reads the level in bit 4 (every GIO pin's read, 0x50002a35),
 // low while a lens is on the mount (D: the detect poll 0x502c0b1f takes a change of the level read by 0x502c0b0a to

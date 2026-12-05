@@ -157,19 +157,22 @@ export const FAMILIES = {
     play_banks: [0xC620F400, 0xCFBD5400 + 4 * 0x99C6000],
     // the lens mount (src/dev/lensssc.mjs; docs/hle-gaps/4.4.md 4.4.1, 4.4.2): the lens serial controller's registers
     // (every operand of LENS_SSC 0x502c0ea5..0x502c2193) and its IRQ 14 (the open 0x502c0e4e attaches 0x502c12c0 at
-    // level 3); the units the lens path writes a few words of: the FCS unit, whose two words the open clears
-    // (0x502c0e99, 0x502c0e9f; the unit's extent from FCS's operands, 0x50957687..0x5095799e), and the mechanism unit
-    // (0x9b900000, 271 registers, docs/hle-gaps/7.md section 7), whose power-on the lens attach calls (0x5010b957,
-    // 0x5010b978, 0x5010b9bb, 0x5010b9e8, 0x5010ba15); the lens-detect pin 172 (read by 0x502c0b0a, its word
+    // level 3); the unit the lens path writes a few words of: the FCS unit, whose two words the open clears
+    // (0x502c0e99, 0x502c0e9f; the unit's extent from FCS's operands, 0x50957687..0x5095799e) (the mechanism unit,
+    // whose power-on the lens attach calls, is board mec below since 2026-12-05); the lens-detect pin 172 (read by 0x502c0b0a, its word
     // (0x60025ff8)[172], the level in bit 4 as every GIO pin's, 0x50002a35). E143's (D); E146 and E147 sit on the
     // same board, their lens drivers not read (X: a scan of their main blocks finds the controller's base 7 and 9 times
     // from 0x502d8696 and 0x502e9f56, as E143's 8 from 0x502c0ea7, and the trigger words twice each; the devices are
     // passive until a lab connects a lens, which only E143's does)
     lens: {
       ssc: 0x9B980000, irq: 14, detect: { pin: 172, word: 0x9B882C80 },
-      units: [{ name: 'fcs', base: 0x9BF00000, size: 0x770, words: [0x000, 0x068] },
-        { name: 'mec', base: 0x9B900000, size: 0x1000, words: [0x000, 0x004, 0x020, 0x024, 0x028] }],
+      units: [{ name: 'fcs', base: 0x9BF00000, size: 0x770, words: [0x000, 0x068] }],
     },
+    // the shutter mechanism's unit (271 registers, docs/hle-gaps/7.md section 7.2) and the strobe's control unit
+    // (src/dev/mec.mjs, its registers' evidence there; docs/hle-gaps/4.1.md 4.1.33): the words the lens attach's
+    // mechanism power-on and STB_SEQ's module init write. E143's (D); E146 and E147 sit on the same board, their
+    // drivers not read; passive until written
+    mec: { base: 0x9B900000, size: 0x1000, stb: { base: 0x9B800000, size: 0x1000 } },
     // the deferred-call triggers (src/dev/dpc.mjs): the six words the posts write 1 to and the IRQs their init
     // 0x50050279 attaches (53 and 54 on CPUs 0..3 through 0x50053fcd, 55..58 on the calling core through 0x50053f76;
     // the words 0x9b880044..0x9b880058, D; src/fw/facts.mjs deferredCalls reads the same on E143, E146 and E147, X)

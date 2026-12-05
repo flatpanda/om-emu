@@ -37,7 +37,7 @@ const SSC = BOARD.lens.ssc;
 
 function deviceTests(ok) {
   const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 });
-  const { lens, dpc, intc, bus } = m.devices, irq = BOARD.lens.irq;
+  const { lens, dpc, intc, bus, mec } = m.devices, irq = BOARD.lens.irq;
   const rd = (o, w = 4) => lens.read(o, w, false), wr = (o, v, w = 4) => lens.write(o, v, w, false);
   ok(lens.pinRead(0, 4, false) === 0x10, 'a mount with no lens: the detect pin reads high');
   lens.mount(true);
@@ -74,12 +74,19 @@ function deviceTests(ok) {
   ok(throwsAs(() => rd(0x50), BUS) && throwsAs(() => rd(0x08, 2), BUS) && throwsAs(() => wr(0x40, 1), BUS) && throwsAs(() => lens.write(0x0c, 1, 4, true), BUS),
     'an unknown word, a halfword, a write to the count and a debugger write are bus errors');
   const units = Object.fromEntries(BOARD.lens.units.map((u, k) => [u.name, [u, k]]));
-  const [fcs, kf] = units.fcs, [mec, km] = units.mec;
+  const [fcs, kf] = units.fcs;
   lens.unitAccess(kf, 'write', fcs.base + 0x68, 0, 4, false);
-  lens.unitAccess(km, 'write', mec.base + 0x20, 0x05040e0d, 4, false);
-  ok(lens.unitAccess(km, 'read', mec.base + 0x20, 0, 4, true) === 0x05040e0d, 'the mechanism unit\'s word keeps its write (a debugger read)');
-  ok(throwsAs(() => lens.unitAccess(km, 'read', mec.base + 0x20, 0, 4, false), BUS) && throwsAs(() => lens.unitAccess(kf, 'write', fcs.base + 4, 0, 4, false), BUS),
-    'a CPU read of a unit\'s word and a write to another word are bus errors');
+  ok(lens.unitAccess(kf, 'read', fcs.base + 0x68, 0, 4, true) === 0 && throwsAs(() => lens.unitAccess(kf, 'read', fcs.base + 0x68, 0, 4, false), BUS) && throwsAs(() => lens.unitAccess(kf, 'write', fcs.base + 4, 0, 4, false), BUS),
+    'the FCS unit\'s word keeps its write (a debugger read); a CPU read of it and a write to another word are bus errors');
+  // the mechanism unit and the strobe's control unit (src/dev/mec.mjs; docs/hle-gaps/4.1.md 4.1.33)
+  ok(BOARD.lens.units.length === 1 && mec && mec.mec.base === 0x9B900000 && mec.stb.base === 0x9B800000, 'the mechanism unit is board mec\'s, not a lens unit');
+  mec.write(mec.mec, 0x20, 0x05040e0d, 4, false);
+  mec.write(mec.mec, 0x2c, 4, 4, false);
+  mec.write(mec.stb, 0x24, 1, 4, false);
+  ok(mec.read(mec.mec, 0x20, 4, true) === 0x05040e0d && mec.read(mec.mec, 0x2c, 4, true) === 4 && mec.read(mec.stb, 0x24, 4, true) === 1, 'the units\' registers keep their writes (a debugger read)');
+  ok(throwsAs(() => mec.read(mec.mec, 0x2c, 4, false), BUS) && throwsAs(() => mec.write(mec.mec, 0x30, 0, 4, false), BUS) && throwsAs(() => mec.write(mec.mec, 0x2c, 0, 2, false), BUS)
+    && throwsAs(() => mec.write(mec.stb, 0x28, 0, 4, false), BUS) && throwsAs(() => mec.write(mec.stb, 0x24, 0, 4, true), BUS),
+    'a CPU read of a register, another register, a halfword and a debugger write are bus errors');
   // the deferred-call triggers
   const [i53, i54] = BOARD.dpc.irqs;
   dpc.write(4, 1, 4, false);

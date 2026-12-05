@@ -114,7 +114,7 @@ node emu/bin/test-pure.mjs             # or: npm --prefix emu run test:fast
 ```
 
 This runs on any checkout: the ISA vectors, the CPU's two execution tiers in lockstep, and the pure units (pass
-`--facts`, or run `npm --prefix emu run test:pure`, to also run the firmware rules on every body that is unpacked). The full suite (`node emu/bin/test.mjs`, emu's regression reference
+`--facts`, or run `npm --prefix emu run test:pure`, to also run the firmware rules on every body that is unpacked). The full suite (`node emu/bin/test.mjs`, or the same blocks in parallel shards with `node emu/bin/test-all.mjs`, emu's regression reference
 `node emu/bin/golden.mjs check`, the checks, `node emu/bin/modelcheck.mjs`) needs the firmware you fetched;
 [emu/README.md](emu/README.md) "Tests" says what each command covers and what else it needs.
 

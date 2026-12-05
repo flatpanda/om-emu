@@ -367,21 +367,26 @@ export async function playerTimeUnits() {
 }
 
 // --replay under machine time (E143's firmware): a scripted session on the default time (machine) logs time in
-// session.json's args; Player.run replays it on the default (machine time's labels in use): the key inputs in the
-// same order with the same GUI states before and after, each at exactly its logged lab time (bit-exact since
-// 2026-12-03: H-LABWAIT keeps the lab's own wait code, its doorbell stores and the records' GUI readings out of lab
-// time, and no S-EXPOSE plan follows a wait, so the session's chain of 50 ms waits and the replay's one wait to the
-// input meet the firmware at the same instruction; before, 3,620 ns late, X), and the replay's published frames
-// include each of the session's. With the DISPLAY task's vsync waits in the kernel (K-DISPVSYNC, the default) the
-// session's WAIT steps end with such a wait open and settle on (vsync_rest), where the replay's one wait runs through
-// it: the idle point's moves of lab time (disptask.mjs idle_time) are RUN_TO_EVENT's run to the device scheduler's
-// next event, as the waits' own runs are, so both meet the firmware at the same instruction (X, 2026-12-03: 74 blocked
-// waits, 785 idle moves, each ending at the clock's next event plus the doorbell's one instruction, as an ELAPSE run
-// that an event stops does). The replay's wait to an input's lab time ends at it with no step rest after it
-// (play.mjs replay_wait): under control camapp 3 (E143's default) the session's WAIT before S1's release ended at its
-// frame's boundary through the Player's frame (an idle slice, the DISPLAY task's vsync wait open), and a rest settled
-// the replay on to the next frame, 16,642,058 ns late (X, 2026-12-03; the mutant replay-wait-rest keeps the rest: the
-// control); and that idle slice's run to the boundary, where the frame's event is due, ends one instruction past it as
+// session.json's args; Player.run replays it on the default (machine time's labels in use, no --debug-api): the key
+// inputs in the same order with the same GUI states before and after, each at exactly its logged lab time, and the
+// replay's published frames include each of the session's. The replay runs the session's logged waits (its WAIT
+// tokens, player.mjs run_input) as the session ran them: the camera application's stand-ins deliver at each step's
+// end and each idle slice's (play.mjs end, idle_slice: camapp.tick), and under machine time what they run moves lab
+// time, so a replay that waited once to each input delivered at other lab times. X, 2026-12-04, E143's native TAKE
+// route (--take auto): the session's WAIT after S2's press ended at 6,058,719,794 ns, where the tick sent the DISPLAY
+// replies and started S-TAKEPIC's capture (16,490,280 ns of lab time), and its capture end ran at the end of a frame's
+// idle slice (5,658,602 ns); the replay's one wait delivered the replies at the next input's lab time and the capture
+// end at the S2 release's, 5,668,252 ns late, its frames other than the session's (control: the log with its waits
+// dropped, the replay's one wait to each key input: S1's press 34,584,702 ns late, X). That one wait otherwise met the firmware at the session's instruction (bit-exact since 2026-12-03:
+// H-LABWAIT keeps the lab's own wait code, its doorbell stores and the records' GUI readings out of lab time, no
+// S-EXPOSE plan follows a wait, and the idle point's moves of lab time, disptask.mjs idle_time, are RUN_TO_EVENT's run
+// to the device scheduler's next event, as the waits' own runs are). The session's WAIT steps end with the DISPLAY
+// task's vsync wait open and settle on (K-DISPVSYNC, vsync_rest). A replay's wait to an input's lab time ends at it
+// with no step rest after it (play.mjs replay_wait): under control camapp 3 (E143's default) the session's WAIT
+// before S1's release ended at its frame's boundary through the Player's frame (an idle slice, the DISPLAY task's
+// vsync wait open), and a rest settled the replay on to the next frame, 16,642,058 ns late (X, 2026-12-03; control:
+// the mutant replay-wait-rest keeps the rest, on the log with its waits dropped, where the replay waits to S1's
+// release: late there, on time without the mutant); and that idle slice's run to the boundary, where the frame's event is due, ends one instruction past it as
 // the replay's run through the event does (display.mjs run_to_event; before, 2 ns late, X). Control: with --time lab
 // the replay is refused before a session starts
 export async function mtimeReplay() {
@@ -406,11 +411,13 @@ export async function mtimeReplay() {
     const text = fs.readFileSync(path.join(out, 'session-1.json'), 'utf8'), logged = JSON.parse(text);
     ok(recs.every((r) => r.ok) && logged.args.time === 'machine', `the session: ${JSON.stringify(recs.map((r) => [r.token, r.ok]))}, args.time ${logged.args.time}`);
     const keys = (doc) => doc.inputs.filter((e) => e.input.type === 'key').map((e) => ({ id: `${e.input.id}:${e.input.action}`, lab_ns: e.lab_ns, before: e.record?.state_before ?? null, after: e.record?.state_after ?? null }));
-    const replay = (time, mutant = null) => {
+    // the log with its waits dropped (the controls): the replay waits once to each input
+    const nowaits = JSON.stringify({ ...logged, inputs: logged.inputs.filter((e) => !(e.input.type === 'token' && /^WAIT(_UNTIL)?:/.test(e.input.token))) });
+    const replay = (time, mutant = null, log = text) => {
       const frames = new Set();
       let doc = null;
       const env = { rom: E.loadImage(), resBlock: E.loadBlock(), nand: E.loadNand(), createHash: E.createHash, ...E.scpuEnv(), wallClock: () => performance.now() / 1000,
-        readReplay: () => text, logSink: (name, body) => { if (name === 'session.json') doc = JSON.parse(body); }, onFrame: (w, h, raw, meta) => { frames.add(meta.sha16); } };
+        readReplay: () => log, logSink: (name, body) => { if (name === 'session.json') doc = JSON.parse(body); }, onFrame: (w, h, raw, meta) => { frames.add(meta.sha16); } };
       const p = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, replay: 'log/session.json', ...(time !== null ? { time } : {}), ...(mutant ? { x_mutant: mutant } : {}) }, env);
       let used = [];
       const close = p.close_session.bind(p);
@@ -426,8 +433,11 @@ export async function mtimeReplay() {
     ok(late.length === 4 && late.every((d) => d === 0), `--replay with --time machine: the inputs at their logged lab times (off by ${JSON.stringify(late)} ns)`);
     ok(recs.every((r) => !r.frame || m.frames?.has(r.frame)) && m.used.includes('A-INSNTIME'), `--replay with --time machine: frames ${[...(m.frames ?? [])]}, the session's ${recs.map((r) => r.frame)}; A-INSNTIME ${m.used.includes('A-INSNTIME')}`);
     ok(m.used.includes('K-DISPVSYNC') && m.used.includes('H-LABWAIT') && vrest > 0, `--replay with --time machine: K-DISPVSYNC and H-LABWAIT in use (${m.used.includes('K-DISPVSYNC')}, ${m.used.includes('H-LABWAIT')}), the session's steps that settled on with the DISPLAY task's vsync wait open: ${vrest}`);
-    const r = replay(null, 'replay-wait-rest'), rlate = r.doc ? keys(r.doc).map((k, i) => k.lab_ns - (want[i]?.lab_ns ?? NaN)) : [];
-    ok(!r.error && rlate.length === 4 && rlate.some((d) => d > 0), `control: --replay with the replay wait's rests (replay-wait-rest): the inputs off by ${JSON.stringify(rlate)} ns ${r.error ?? ''}`);
+    const lateOf = (x) => (x.doc ? keys(x.doc).map((k, i) => k.lab_ns - (want[i]?.lab_ns ?? NaN)) : []);
+    const d = replay(null, null, nowaits), dlate = lateOf(d);
+    ok(!d.error && dlate.length === 4 && dlate.some((x) => x > 0), `control: --replay of the log with its waits dropped: inputs late (off by ${JSON.stringify(dlate)} ns) ${d.error ?? ''}`);
+    const r = replay(null, 'replay-wait-rest', nowaits), rlate = lateOf(r);
+    ok(!r.error && rlate.length === 4 && rlate[1] > 0 && dlate[1] === 0, `control: --replay of the log with its waits dropped, with the replay wait's rests (replay-wait-rest): S1's release late (off by ${JSON.stringify(rlate)} ns; ${dlate[1]} ns without the rests) ${r.error ?? ''}`);
     const l = replay('lab');
     ok(/ran with --time "machine": refused with --time lab/.test(l.error ?? ''), `control: --replay with --time lab refused: ${l.error}`);
   } finally { fs.rmSync(out, { recursive: true, force: true }); }

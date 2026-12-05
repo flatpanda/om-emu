@@ -1269,8 +1269,13 @@ export class Player {
     }
     if (t === 'request') throw new ValueError('request: the camera application sends the GUI its own requests');
     if (t === 'token') {
-      if (!this.a.debug_api) throw new ValueError('tokens need --debug-api');
       const tok = get(inp, 'token');
+      // a --replay runs a logged wait (WAIT:, WAIT_UNTIL:) without --debug-api too: it moves lab time only, and the
+      // session's step ends are where the camera application's stand-ins delivered (play.mjs end: camapp.tick), so a
+      // replay that dropped them ran one wait to the next input and delivered elsewhere (X, 2026-12-04, E143's native
+      // TAKE route: S-TAKEPIC's capture end ran at the replay's wait end, the S2 release 5,668,252 ns late;
+      // test/test_mtime.mjs mtimeReplay)
+      if (!this.a.debug_api && !(this.replaying && typeof tok === 'string' && /^WAIT(_UNTIL)?:/.test(tok))) throw new ValueError('tokens need --debug-api');
       if (typeof tok !== 'string') throw new ValueError(`token ${field(inp, 'token')}: a string`);
       if (tok.startsWith('EV:') || tok.startsWith('SET:') || tok.startsWith('WAIT:') || tok.startsWith('CLOCK:') || tok === 'OPEN' || tok === 'CLOSE') return s.step(tok);
       if (tok.startsWith('WAIT_UNTIL:')) return s.wait_until(tokenInt(tok, decimalInt), tok);

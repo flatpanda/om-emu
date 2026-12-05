@@ -507,8 +507,9 @@ node emu/bin/play.mjs --take native              # the probe's tasks and TAKE_MO
                                                  # else stand-in; 4.1.32); at the lab's monitor position 4 its
                                                  # frame mode mirrors the subject frames (A-MONPINS-1, 4.7.21);
                                                  # with the Player's take_still (no option) S2's take-picture
-                                                 # request goes to TAKE_MAIN's still states, natively up to
-                                                 # StlTake (H-STBSEQ, S-STLCAP, S-TAKEBC; 4.1.33)
+                                                 # request goes to TAKE_MAIN's still states, natively to
+                                                 # StlEnd2 with S-TAKEPIC at StlTake's capture (H-STBSEQ,
+                                                 # S-STLCAP, S-TAKEBC, S-AFMKNT; 4.1.33)
 node emu/bin/play.mjs --take stand-in            # S-TAKERDY's route: TAKE's tasks not run, S-MODACK answering
                                                  # TAKE_FUNC's and TAKE_EXEC's queues (E143's default before
                                                  # 2026-12-04; E146's and E147's under auto)

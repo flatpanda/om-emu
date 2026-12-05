@@ -739,12 +739,16 @@ export class RecFile {
   // lab's); returns its address and the capture's clock record
   exif_param(shot = null) {
     const lab = this.lab, sim = lab.sim, X = this.R.exif, D = X.date, x = shot ? shot.record : lab.alloc(new Uint8Array(X.size), 64);
-    const fills = this.fills && shot ? this.take_fills(shot) : null;
-    if (!fills) {
+    // TAKE's still states natively (take.mjs, docs/hle-gaps/4.1.md 4.1.33; the application's shot): TAKE_MAIN made its
+    // fills of the record itself before its reply, where S-TAKEPIC records the picture (S-AFMKNT's crop areas among
+    // them), so neither H-TAKEFILLS nor the template: the record is read as TAKE left it
+    const native = !!(shot?.app && this.s.camapp?.take?.still);
+    const fills = !native && this.fills && shot ? this.take_fills(shot) : null;
+    if (!fills && !native) {
       lab.call(X.copy, { a0: x }, null, null, 2000000);
       lab.call(this.clock_read, { a0: x + X.time }, null, null, 2000000);
     }
-    if (!fills) for (const at of X.crop) sim.write(x + at, pack('<HHHH', ...AF_AREA));
+    if (!fills && !native) for (const at of X.crop) sim.write(x + at, pack('<HHHH', ...AF_AREA));
     // the fields REC_IMAGE reads that TAKE's fill takes from the settings store, read as it reads them (where REC_IMAGE
     // runs natively); the EXIF set reads the aspect too (0x5042c356)
     // (an entry [id, at, n, when, other]: other's value instead where id gives when, the picture mode's fill)
@@ -755,10 +759,10 @@ export class RecFile {
       let v = read(id, n);
       take[id] = v;
       if (other !== undefined && v === when) take[other] = v = read(other, n);
-      if (!fills) sim.write(x + at, n === 1 ? Uint8Array.of(v) : pack('<H', v));
+      if (!fills && !native) sim.write(x + at, n === 1 ? Uint8Array.of(v) : pack('<H', v));
       else {
         const b = sim.read(x + at, n), got = n === 1 ? b[0] : b[0] | b[1] << 8;
-        if (got !== v) throw new RecError(`H-TAKEFILLS: the shot-record fill ${h8(this.fills.record.fn)} left the record's +${at} ${got}, the setting ${id} reads ${v}`);
+        if (got !== v) throw new RecError(`${native ? 'S-TAKEPIC: TAKE_MAIN\'s' : 'H-TAKEFILLS: the'} shot-record fill ${h8(this.fills?.record.fn ?? 0)} left the record's +${at} ${got}, the setting ${id} reads ${v}`);
       }
     }
     // TAKE's exposure, in the order of TAKE's still states: StlRdy1's exposure record (a record of the lab's in place
@@ -766,7 +770,10 @@ export class RecFile {
     // shot-record fill's copy of TAKE_EXPOSE's shutter range; takepic's copy of the record into the block (the rule's
     // offsets). The record's values are kept for the picture's record
     const exposure = {};
-    if (this.exposure) {
+    if (this.exposure && native) {
+      // (TAKE_MAIN's takepic made the copy from its own exposure record: the block's fields are read)
+      for (const [from, to] of this.exposure.copy) { const v = sim.read(x + to, 2); exposure[from] = ((v[0] | v[1] << 8) << 16) >> 16; }
+    } else if (this.exposure) {
       const T = this.exposure, r = fills ? fills.record : lab.alloc(new Uint8Array(T.record.size), 4);
       if (!fills) {
         lab.call(T.record.fill, { a0: r, ...(T.record.flags !== null && { d0: T.record.flags }) }, null, null, 2000000);
@@ -780,8 +787,8 @@ export class RecFile {
         exposure[from] = ((v[0] | v[1] << 8) << 16) >> 16;
       }
     }
-    if (fills) {
-      // the EXIF set ran in TAKE's third fill (take_fills)
+    if (fills || native) {
+      // the EXIF set ran in TAKE's third fill (take_fills; natively, TAKE_MAIN's)
     } else if (this.exif_set()) {
       // the EXIF set natively, as takepic calls it once its fill is made: the dates, the zoom ratio, the gains
       lab.call(X.set, { a0: x }, null, null, 2000000);

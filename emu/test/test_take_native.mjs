@@ -42,8 +42,11 @@
 //                   sends b1 ff; the power-on's start asks BC_EXEC with TAKE's completion; the mutant bc-completion-all
 //                   stops at the stop's 0xffffffff (4.1.32)
 //   stillSession    (the take_still opt-in, 4.1.33) S2's take-picture request to TAKE_MAIN: RdyFcsTake, StlRdy1 and StlRdy2
-//                   natively (H-STBSEQ, S-STLCAP, S-TAKEBC), StlTake entered and stopped at the capture's request 7
-//                   (0x503b89f7); the mutant no-takebc leaves StlRdy2 on its pending bit 0x20000
+//                   natively (H-STBSEQ, S-STLCAP, S-TAKEBC), then StlTake to StlEnd2 natively with S-TAKEPIC at
+//                   StlTake's capture and readout requests, BC_EXEC 2 and 25 in BC's reply form, TAKE_EXPOSE 0x601's
+//                   callback and S-AFMKNT: the picture on the card, TAKE_MAIN's reply after it, StlEnd2's take-complete
+//                   event natively, 791, 790, 786 and the standby (round 2); the mutant no-takebc leaves StlRdy2 on
+//                   its pending bit 0x20000
 //   node emu/test/test_take_native.mjs [session|through|rec|power|still|control]
 import { fileURLToPath } from 'node:url';
 
@@ -192,9 +195,22 @@ export async function stillSession() {
       const t55 = took((r) => r.queue === 'mailbox' && r.token === 55 && r.state === 13);
       if (!mutant) {
         ok(bc > c11 && /^S-TAKEBC/.test(rq[bc].answer) && t55 > bc, `${tag}: S-TAKEBC answers BC's command 7, TAKE_MAIN takes token 55 in StlRdy2: ${bc} ${t55}`);
-        ok(stop !== null && /request 7/.test(stop) && /0x503b89f7/.test(stop) && state() === 'StlTake', `${tag}: TAKE_MAIN enters StlTake, whose capture request 7 (0x503b89f7) stops the run: ${state()} ${(stop ?? 'no stop').slice(0, 200)}`);
+        // round 2: StlTake to StlEnd2 natively, S-TAKEPIC at StlTake's capture request
+        const capq = has(rq, (r) => /StlTake, the capture, type 1/.test(r.name ?? '') && /^S-TAKEPIC/.test(r.answer));
+        const rdq = has(rq, (r) => /StlTake, the readout, type 6/.test(r.name ?? '') && /^S-TAKEPIC/.test(r.answer));
+        ok(stop === null && capq > t55 && rdq > capq, `${tag}: S-TAKEPIC takes StlTake's capture request 7 (type 1) and the readout's (type 6): ${capq} ${rdq} ${(stop ?? '').slice(0, 200)}`);
+        const bcx = [[2, 58], [25, 61]].map(([c, t]) => has(rq, (r, j) => j > capq && r.dir === 'out' && r.name === 'BC_EXEC' && r.command === c && r.token === t && /^S-TAKEREQ: BC's reply/.test(r.answer)));
+        ok(bcx.every((k) => k > capq), `${tag}: StlTake's BC_EXEC 2 (token 58, then its driver completion) and 25 (token 61) in BC's reply form: ${bcx}`);
+        const states = [19, 20].map((st) => took((r) => r.state === st, capq));
+        const reply = has(rq, (r, j) => j > capq && r.dir === 'out' && r.task === 'TAKE_MAIN' && r.queue === 6 && /^S-TAKEPIC: TAKE_MAIN's reply/.test(r.answer));
+        const cmpl = has(rq, (r, j) => j > reply && r.dir === 'out' && r.task === 'TAKE_MAIN' && r.event === 0x04080033 && r.from === 0x503b41f6);
+        ok(states.every((k) => k > capq) && reply > capq && cmpl > reply, `${tag}: TAKE_MAIN walks StlEnd1 and StlEnd2, its reply after the lab's picture, StlEnd2's take-complete event 0x04080033 natively: ${states} ${reply} ${cmpl}`);
+        ok(ca.card_images() === 1 && seq.includes('106:791') && seq.includes('106:790') && seq.includes('109:786'), `${tag}: the picture on the card; 791, 790 and 786: ${ca.card_images()} ${seq}`);
+        try { s.key('s2', 'up'); ca.pump(); s.key('s1', 'up'); ca.pump(); idle(3000); } catch (e) { stop = e.message; }
+        ok(stop === null && state() === 'Idle' && seq.includes('101:782'), `${tag}: the releases back to STANDBY, TAKE_MAIN Idle: ${state()} ${seq} ${(stop ?? '').slice(0, 200)}`);
         const used = pl.stand_ins_in_use();
-        ok(['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC'].every((n) => used.includes(n)), `${tag}: the stand-ins: ${used.filter((n) => /STB|STL|BC/.test(n)).join(' ')}`);
+        ok(['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC', 'S-TAKEPIC', 'S-AFMKNT'].every((n) => used.includes(n)) && !used.includes('S-TAKECMPL') && s.storage.rec.take_fill_runs === 0, `${tag}: the stand-ins (no S-TAKECMPL, H-TAKEFILLS not run: TAKE_MAIN's own fills): ${used.filter((n) => /STB|STL|BC|TAKEPIC|TAKECMPL|AFMKNT/.test(n)).join(' ')} ${s.storage.rec.take_fill_runs}`);
+        ok(take.exp601_calls === 1 && take.afinfo_skips === 1, `${tag}: S-TAKEAE's 0x601 callback and S-AFMKNT once each: ${take.exp601_calls} ${take.afinfo_skips}`);
       } else {
         ok(bc < 0 && t55 < 0 && stop === null && state() === 'StlRdy2' && (lab.sim.u32(MAIN_PENDING) >>> 0) === 0x20000, `${tag}: BC's command 7 runs natively, no token 55: TAKE_MAIN waits in StlRdy2 on 0x20000: ${state()} ${h8(lab.sim.u32(MAIN_PENDING))} ${stop ?? ''}`);
       }

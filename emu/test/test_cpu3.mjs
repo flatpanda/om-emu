@@ -26,7 +26,12 @@
 //                LAF's PDT and TRC sides (LAF's state 1, the unit opened by CPU 3's deferred calls on core 3) and,
 //                at OFF, ends them (state 0, the unit closed), with no error log from MDET's code on either core
 //                (core 3's logger recorded by its stop) and the session running; the
-//                stand-ins list H-CPU3MDET and neither S-MDETDL nor S-CPU3
+//                stand-ins list H-CPU3MDET and neither S-MDETDL nor S-CPU3. The same on TAKE's native route (--take
+//                native; src/lab/mdet.mjs S-TAKEMDET, docs/hle-gaps/4.1.md 4.1.32), where TAKE_FUNC makes MDET's
+//                start and end itself and S-TAKEMDET only offers, and TAKE's own calls of take_mov's mode setter
+//                carry the tracking source's bit, held off; the controls takemdet-requests (S-TAKEMDET's start after
+//                TAKE's: all tasks blocked) and takemdet-laf (TAKE's handler of message 81 raises take_mov's LAF mode
+//                natively, and MDET's frame table stops)
 //   node emu/test/test_cpu3.mjs [--units]
 import { fileURLToPath } from 'node:url';
 
@@ -202,6 +207,44 @@ export async function cpu3Session() {
     let err = null;
     try { const pl = new Player({ ...args, cpu2: 'stand-in', cpu3: 'native' }, env); pl.open_session(); pl.close_session(); } catch (e) { err = e.message; }
     ok(err !== null && /--cpu3 native: needs CPU 2 native/.test(err), `--cpu3 native with --cpu2 stand-in is refused (${err?.slice(0, 200)})`);
+  }
+  // TAKE's native route: MDET's requests from TAKE_FUNC (0x506da363 its start, 0x503a43b8 its end), S-TAKEMDET's
+  // offers alone, the LAF mode's bits held off
+  {
+    const pl = new Player({ ...args, take: 'native' }, env);
+    try {
+      pl.open_session();
+      const m = pl.session.camapp.mdet;
+      pl.session.scene_input({ liveview: true });
+      pl.session.idle_slice(pl.session.lab.lab_time() + 300e6);
+      mdetOnCore3(pl, ok, NativeKernel);
+      const takes = pl.session.steps.flatMap((x) => x.camapp ?? []).concat(pl.session.camapp.log).filter(([k]) => k === 'takemdet').map(([, w]) => w);
+      const asked = m.requests.filter(([n]) => n !== 'offer');
+      ok(m.take_native && m.take_seen === asked.length && JSON.stringify(asked) === '[["start",1],["end",0]]' && m.offers > 6 && m.laf_held > 0
+        && takes.some((w) => /^TAKE's start\(1, .*0x506da363/.test(w)) && takes.some((w) => /^TAKE's end\(0\).*0x503a43b8/.test(w)) && takes.some((w) => /registered by TAKE's start/.test(w)),
+        `TAKE's native route: MDET's start and end from TAKE_FUNC (${JSON.stringify(asked)}, ${m.take_seen} seen, ${m.offers} offers), the callback TAKE's, S-TAKEMDET's offers alone, take_mov's tracking-source bits held off ${m.laf_held} times: ${JSON.stringify(takes.filter((w) => !/held off/.test(w)))}`);
+    } catch (e) { bad.push(`TAKE's native route: ${e.message.slice(0, 800)}`); }
+    pl.close_session();
+  }
+  for (const mutant of ['takemdet-requests', 'takemdet-laf']) {
+    const pl = new Player({ ...args, take: 'native', x_mutant: mutant }, env);
+    let err = null, got = null;
+    try {
+      pl.open_session();
+      const s = pl.session, lab = s.lab, m = s.camapp.mdet;
+      s.scene_input({ liveview: true, preset: 'moving', layer: { index: 1, speed: 0 } });
+      s.idle_slice(lab.lab_time() + 300e6);
+      s.step('SET:1682=1');
+      for (let n = 0; n < 30; n++) s.idle_slice(lab.lab_time() + 70e6);
+      got = { laf: lab.sim.read(m.f.take.laf_mode, 1)[0], held: m.laf_held, offers: m.offers, writes: m.table_writes, subjects: m.subjects().length, frames: s.camapp.status().subject?.frames };
+    } catch (e) { err = e.message; }
+    if (mutant === 'takemdet-requests') {
+      ok(err !== null && /all tasks blocked/.test(err), `control takemdet-requests: S-TAKEMDET's start after TAKE's waits for an answer that does not come (${err?.slice(0, 200) ?? JSON.stringify(got)})`);
+    } else {
+      ok(err === null && got.laf === 0x10 && got.held === 0 && got.subjects === 1 && got.offers > 20 && got.writes < got.offers - 10 && got.frames === 0,
+        `control takemdet-laf: TAKE's handler raises take_mov's LAF mode and MDET's frames stop (${err?.slice(0, 300) ?? JSON.stringify(got)})`);
+    }
+    pl.close_session();
   }
   return { checks, bad };
 }

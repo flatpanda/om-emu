@@ -474,7 +474,8 @@ export const MODELS = {
     // mdet_laf_dl_set_tracking_status_force 0x506e6bc6), its copy the status callback keeps, and the main-record state.
     // status_cb: TAKE's start registers TAKE's callback take through mdet_laf_dl_set_status_change_callback set
     // (trace id 21; 0x506d8103..0x506d8109), which fills the record 0xa33458cc {0,
-    // mdet_laf_dl_status_change_callback_exec 0x50802700, 0, (0x8050)} and 0xa33458dc; the status callback posts that
+    // mdet_laf_dl_status_change_callback_exec 0x50802700, 0, (0x8050)} and record 0xa33458dc (take's run-time address;
+    // X: so on the native route before any MDET request, docs/hle-gaps/4.1.md 4.1.32); the status callback posts that
     // record (0x508026a1 -> 0x50801a5b: a deferred call of +4 on the record's core, else a post to it), and take
     // (0x506d98ed) posts TAKE's message 81 to its queue 0x5e once until TAKE's handler clears 0xa32df204
     // (0x506d98f0..0x506d9934). take (docs/om1-subject-spec.md 5.9): that message {0, 0, 81, handler} (posted, the
@@ -489,7 +490,7 @@ export const MODELS = {
     // mdet_laf_start and whose fall makes 0x503a42e5 call mdet_laf_end. lv_kind: the getter (0x62a3f228) the mode
     // setter's other argument comes from at TAKE's live-view start (0x506d895a; I for the rebuild's). laf_wait: the CPU
     // 0 flag word mdet_laf_end 0x50802347 clears, posts LAF's end request against and waits on for bit 4 (OR, 50 ms; a
-    // timeout logs 0x310b000a), which LAF's end on CPU 3 sets. fcs: the AF library's init
+    // timeout logs 0x310b000a), which LAF's end on CPU 3 sets. laf_sources: those four bits. fcs: the AF library's init
     // 0x508bede6 (from the boot chain at 0x501e9533) steps H-FCSAF runs: 0x509748d7 sets the rebuild flag 0xa33d8bea,
     // 0x508c70c0 copies the AF target record target (0xa33b015c, through 0x508c33c0 -> 0x508c51fa), which 0x5097500a
     // builds from the objects 0x88b2 (point, row * 39 + column; 526 the centre), 0x84d1 (mode), 0x9a41, 0x1dd1 (height,
@@ -534,9 +535,9 @@ export const MODELS = {
         offer_data: 0x50829B5E },
         area: 0xA337F050, candidates: 0xA337D948, tracking: 0xA337F085, tracking_seen: 0xA337F087,
         main_state: 0xA337F082 },
-      status_cb: { set: 0x506E68B4, take: 0x506D98ED },
+      status_cb: { set: 0x506E68B4, take: 0x506D98ED, record: 0xA33458DC },
       take: { posted: 0xA32DF204, queue: 0x60043280, message: 81, handler: 0x506D993E, ctx: 0x62A3F148,
-        sources: [0x506D9101, 0x506D913B], mask: 0x750, lv_kind: 0x506D93D0, mode_set: 0x503A47AE, laf_mode: 0x62A41180,
+        sources: [0x506D9101, 0x506D913B], mask: 0x750, laf_sources: 0x710, lv_kind: 0x506D93D0, mode_set: 0x503A47AE, laf_mode: 0x62A41180,
         laf_wait: 0x600430C4 },
       fcs: { init: [0x509748D7, 0x508C70C0, 0x5099CBD9], target: 0xA33B015C },
       dml_done: [0x600436D6, 4], deferred: 53,

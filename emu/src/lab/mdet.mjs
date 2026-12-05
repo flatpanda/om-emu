@@ -34,7 +34,29 @@
 //               TAKE's callback posts at a change of LAF's tracking status, stays in TAKE's queue: take_serve, which
 //               hands it on as TAKE's handler would (take_mov's LAF mode, TAKE_MOV's start, LAF's end), runs only in a
 //               test (spec 5.9: LAF started without the chase requests TAKE_MOV's frame events would bring writes no
-//               frame table)
+//               frame table).
+//               On TAKE's native route (--take native, camapp.mjs take_native; docs/hle-gaps/4.1.md 4.1.32) TAKE_FUNC
+//               runs and makes TAKE's part itself (X): its start has registered the status-change callback before
+//               any MDET request (the record holds take), it calls mdet_dl_start(kind) (0x506da363) at the setting's
+//               change to a kind, mdet_dl_change_mode (0x503a48d5) and mdet_dl_end (0x503a43b8), and its own
+//               frame-mode request sets the subject bit (0x5039f629: 0x95 after the start, 0x84 after the end). There
+//               S-TAKEMDET narrows to take_mov's part: the lab observes TAKE's requests at their entries (the kind
+//               the offers use), installs MDET at the tick after TAKE's first one (TAKE waits for MDET's answer
+//               meanwhile; its post's IRQ 324 work on core 3 has queued the request for MDET_DL_REQ, which takes it
+//               once started) and makes the offers alone, while MDET's request slot is free and LAF is started;
+//               neither the callback's registration, the three requests nor S-TAKEFRAME's subject bit. Made too,
+//               the lab's mdet_dl_start after TAKE's waited forever for MDET's answer on the CPU 0 flag 0x10a (bit
+//               value 8), which TAKE's wait had taken and cleared; core 3 answered once (X: one cpu_conn to 0x10a;
+//               why MDET_DL_REQ gives a second START no answer is not read) and the session stopped with "all tasks
+//               blocked"; the mutant takemdet-requests keeps them.
+//               take_mov's LAF mode is held off there too: TAKE_FUNC takes message 81 natively, and its handler
+//               (X: from 0x5039e951) and any rebuild of TAKE's live-view mode after a setting's change (X: SET 269)
+//               hand take_mov's mode setter the tracking source's bit 0x400 (0x480 under 0x7f8), whose rise starts
+//               LAF's chase through TAKE_MOV; without the chase cycle's frame events (above) MDET's frames then stop
+//               (X: the table writer's runs stop, no frame drawn after the aspect's change). So TAKE's calls of the
+//               setter go on natively with the tracking sources' bits (take.laf_sources) cleared, the rest of the
+//               mode as TAKE gives it (the mutant takemdet-laf lets them through); take_serve, a test's, sets them as
+//               before
 //   S-MDETDL    CPU 3's MDET tasks on the lab CPU: MDET_DL_REQ and MDET_DL_LDL as below, and MDET_E_SEND_CPU3 and
 //               MDET_CALC_MAIN_CPU3 when S-CPU3 serves one of LAF's event setters (mdet.events): the setter runs in
 //               interrupt context and sets MDET_E_SEND's flag, whose turn forwards the event to MDET_CALC_MAIN's queue
@@ -183,6 +205,38 @@ export class MdetDl {
     this.take_msgs = [];       // TAKE's messages 81 served (take_serve): [tracking-source bits, take_mov's LAF mode]
     this.native = false;       // --cpu3 native: MDET's tasks on core 3 (install_native)
     this.mdet_tids = [];       // H-CPU3MDET: [name, task id]
+    // TAKE's native route: TAKE_FUNC makes the start, change of kind and end (watch_take), S-TAKEMDET the offers alone
+    // (the mutant takemdet-requests: S-TAKEMDET's own requests as well, the double start that hangs)
+    this.take_native = !!camapp.take_native && session.opts.mutant !== 'takemdet-requests';
+    this.take_seen = 0;        // TAKE's own requests observed (watch_take)
+    this.laf_held = 0;         // TAKE's native route: TAKE's mode settings whose tracking-source bits were cleared
+    this.serving = false;      // take_serve's own mode setting (not held)
+  }
+  // TAKE's native route: TAKE's requests observed at the API's entries on CPU 0 (TAKE_FUNC's calls, X), each recorded
+  // as S-TAKEMDET's were, with the kind the offers use; installed with the TAKE probe, before TAKE's first request
+  watch_take() {
+    if (!this.take_native) return;
+    const lab = this.lab();
+    for (const name of ['start', 'change_mode', 'end']) {
+      lab.observe(this.f.api[name], (l, r) => {
+        const kind = r.d0 & 0xFF;
+        this.requests.push([name, kind]);
+        this.take_seen += 1;
+        if (name === 'end') { this.kind = null; this.step = null; } else this.kind = kind;
+        this.log('takemdet', `TAKE's ${name}(${kind}${kind ? `, ${KINDS[kind]}` : ''}) from ${where(r.mdr)}`);
+      }, `obs-take-mdet-${name}`);
+    }
+    const T = this.f.take;
+    if (this.s.opts.mutant === 'takemdet-laf') return;
+    lab.hook(T.mode_set, (h, r) => {
+      const bits = (r.d0 & r.d1 & T.laf_sources) >>> 0;
+      if (!this.serving && bits) {
+        this.laf_held += 1;
+        this.log('takemdet', `take_mov's mode ${h8(r.d0)} under ${h8(r.d1)} from ${where(r.mdr)}: tracking-source bits ${h8(bits)} held off`);
+        lab.sim.set_registers({ ...r, d0: (r.d0 & ~T.laf_sources) >>> 0, fault: 0 });
+      }
+      lab.passthrough(r);
+    }, 'S-TAKEMDET LAF mode');
   }
   get used() { return this.requests.length > 0; }
   lab() { return this.s.lab; }
@@ -334,6 +388,13 @@ export class MdetDl {
   // (src/fw/models.mjs mdet.status_cb), natively
   take_init() {
     const lab = this.lab(), cb = this.f.status_cb, e0 = lab.kernel.errors.length;
+    if (this.take_native) {
+      // TAKE's native route: TAKE's start registered it (X); its absence would be a route that did not run that start
+      const got = lab.sim.u32(cb.record);
+      if (got !== runtime(cb.take)) throw new MdetError(`S-TAKEMDET: on TAKE's native route the status-change callback ${h8(cb.record)} holds ${h8(got)}, not TAKE's ${h8(runtime(cb.take))}`);
+      this.log('takemdet', `status-change callback ${h8(cb.take)} registered by TAKE's start`);
+      return;
+    }
     lab.call(cb.set, { a0: runtime(cb.take) }, null, null, LIMIT);
     this.errlog_check(e0, 'set_status_change_callback', 'S-TAKEMDET');
     this.s.settle('S-TAKEMDET callback');
@@ -516,6 +577,7 @@ export class MdetDl {
   tick() {
     const s = this.s, sub = this.camapp.subject;
     if (!this.camapp.started || !sub) return;
+    if (this.take_native) { this.tick_take(); return; }
     const live = sub.live(), kind = live ? sub.kind() : null, run = kind !== null && Object.hasOwn(KINDS, kind);
     if (run) {
       if (this.kind === null) this.request('start', kind);
@@ -528,6 +590,19 @@ export class MdetDl {
     this.camapp.take_subject_frames(live && this.kind !== null);                     // S-TAKEFRAME
     if (!run) return;
     const step = Math.floor(s.lab.lab_time() / OFFER_NS);
+    if (step !== this.step) { this.step = step; this.offer(); }
+  }
+  // TAKE's native route: MDET installed after TAKE's first request, then an offer per step while TAKE has MDET
+  // started at a kind, the live scene is shown, MDET's request slot is free (no request of TAKE's in flight: an offer
+  // then would take the poster's busy branch) and LAF is started (subject.active, which START's LAF start sets and
+  // END's clears)
+  tick_take() {
+    const sub = this.camapp.subject, lab = this.lab();
+    if (!this.take_seen) return;
+    if (!this.installed) this.install();
+    if (this.kind === null || !Object.hasOwn(KINDS, this.kind) || !sub.live()) return;
+    if (lab.sim.read(this.f.post.slot, 1)[0] || lab.sim.read(sub.f.active, 1)[0] !== 1) return;
+    const step = Math.floor(lab.lab_time() / OFFER_NS);
     if (step !== this.step) { this.step = step; this.offer(); }
   }
   request(name, kind) {
@@ -583,6 +658,7 @@ export class MdetDl {
   // without them stops taking MDET's subjects (X): a state the camera does not stay in. So in a session the message
   // stays in TAKE's queue, as it did
   take_serve() {
+    if (this.take_native) { this.take_serve_native(); return; }
     const lab = this.lab(), T = this.f.take;
     if (lab.sim.read(T.posted, 1)[0] !== 1) return;
     const id = this.u16(T.queue), msgs = [];
@@ -600,6 +676,21 @@ export class MdetDl {
     const laf = this.u16(T.laf_mode);
     this.take_msgs.push([bits, laf]);
     this.log('takemdet', `TAKE's message ${T.message}: tracking-source bits ${h8(bits)}, take_mov's LAF mode ${h8(laf)}`);
+    this.camapp.drain_cpu3();                                                       // S-CPU3: LAF's start or end
+  }
+  // TAKE's native route: TAKE_FUNC took message 81 itself (its guard cleared, X) with the tracking-source bits held
+  // off; the step to take_mov as above, without the queue, the bits passing
+  take_serve_native() {
+    const lab = this.lab(), T = this.f.take;
+    const e0 = lab.kernel.errors.length, call = (fn, regs = null) => lab.call(fn, regs, null, null, LIMIT).d0 >>> 0;
+    const bits = (call(T.sources[0], { a0: T.ctx }) | call(T.sources[1])) & T.mask;
+    this.serving = true;
+    try { call(T.mode_set, { d0: bits, d1: T.mask, a0: call(T.lv_kind) & 0xFFFF }); } finally { this.serving = false; }
+    this.errlog_check(e0, 'TAKE\'s message 81', 'S-TAKEMDET');
+    this.s.settle('S-TAKEMDET message 81');
+    const laf = this.u16(T.laf_mode);
+    this.take_msgs.push([bits, laf]);
+    this.log('takemdet', `take_mov's mode as TAKE's message ${T.message}: tracking-source bits ${h8(bits)}, take_mov's LAF mode ${h8(laf)}`);
     this.camapp.drain_cpu3();                                                       // S-CPU3: LAF's start or end
   }
   // one message of TAKE's queue (OlyQeRd / OlyQeWr natively, without waiting): read gives its 16 bytes or null when the

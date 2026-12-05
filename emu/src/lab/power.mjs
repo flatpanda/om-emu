@@ -48,7 +48,9 @@
 //               with it out the application calls shutDown(1, 1) itself in the lever's step (E143 from 0x5107f160, X), whose
 //               0x50abe7e0 calls startShutDown (power.off start_shutdown), and H-POWER follows that call: the
 //               stand-ins below and the end are armed before the lever's step, two observers count the
-//               application's shutDown and startShutDown (once each, or an error), and the lab task waits in lab
+//               application's shutDown and startShutDown (once each, or an error; in the step, or where the
+//               application's power-off waits on a device first in lab time run on after it, SHUTDOWN_WAIT_MS,
+//               docs/hle-gaps/4.1.md 4.1.32), and the lab task waits in lab
 //               time, as an idle slice, until the last write (docs/hle-gaps/4.10.md 4.10.3). The same follow takes
 //               the application's shutDown at an unplug with the lever off from a session kept on (control camapp 3,
 //               no USB selection: play.mjs unplug_power_watch, docs/hle-gaps/4.3.md 4.3.43), armed before the
@@ -92,6 +94,12 @@ const IOEXP_WRITE = POWER_OFF_LIB.ioexp_write;
 // up to 10 s itself (0x50af6829: the exec's timeout 10000, then 0xf0000043; D), so this deadline, counted from the
 // call, ends first when the components do not answer (docs/hle-gaps/4.3.md 4.3.6)
 const POWER_OFF_MS = 10000;
+// H-POWER's follow: the lab time after the lever's step in which the application's shutDown may still come, in slices
+// of SHUTDOWN_SLICE_MS. A step settles the firmware at one lab time, and the application's power-off can wait on a
+// device first: at the dial's Movie the movie standby's TRA 692 asks UI_OUT to close the audio input (op 5), whose
+// AUD_EXEC 0x84 ends at the port's next RX slot interrupt, up to 4 ms on (docs/hle-gaps/4.1.md 4.1.32, D). The limit
+// is the lab's bound (I), far above that wait
+const SHUTDOWN_WAIT_MS = 1000, SHUTDOWN_SLICE_MS = 1;
 // the sub-CPU's steps per poll of pin 102 (H-SCPUPOLL), and the polls before the lab gives up on the pin
 const POLL_STEPS = 64, POLL_LIMIT = 1000;
 // the SCPU window's request word (src/fw/board.mjs scpu.storage), which the power-off's last write sets to 127
@@ -251,10 +259,28 @@ export class PowerOff {
     if (follow && !this.armed) throw new PowerError('H-POWER: the follow of the application\'s shutdown was not armed before the lever\'s step');
     this.arm();
     const dev = this.link.dev, pins = lab.sim.m.devices.linkpins, { f0, t0, e0, x0, p0 } = this.marks;
-    let fn = null, obj = null;
+    let fn = null, obj = null, ended = false;
+    this.waited_ns = 0;
     if (follow) {
-      // the application's own calls, in the lever's step: shutDown once, and startShutDown once from it
-      if (count('shutDown') !== 1 || count('startShutDown') !== 1) throw new PowerError(`H-POWER: the application called shutDown ${count('shutDown')} and startShutDown ${count('startShutDown')} times in the step it was armed for (the lever's off with no USB cable, or an unplug with the lever off) (${JSON.stringify(this.calls)}), not once each`);
+      // the application's own calls: shutDown once, and startShutDown once from it (counted again at the end), in the
+      // step it was armed for or in lab time run on after it, as an idle slice runs it (SHUTDOWN_WAIT_MS: the
+      // application's power-off waiting on a device first); the power-off may reach its last write in that time
+      if (count('shutDown') === 0 && this.s.opts?.mutant !== 'no-shutdown-wait') {   // (the mutant: the step alone)
+        const t1 = lab.lab_time(), wait_end = t1 + SHUTDOWN_WAIT_MS * 1e6;
+        lab.step_storm = STORM + Math.ceil(SHUTDOWN_WAIT_MS * WAIT_STORM_PER_MS);
+        this.running = true;
+        try {
+          while (count('shutDown') === 0 && lab.lab_time() < wait_end) {
+            lab.lt.elapse_until(Math.min(wait_end, lab.lab_time() + SHUTDOWN_SLICE_MS * 1e6), () => lab.lab_time(), (t) => lab.run_to_event(t), STEP_HOOKS * 4 + SHUTDOWN_SLICE_MS * WAIT_HOOKS_PER_MS);
+            if (this.s.camapp?.started) this.s.camapp.tick();   // the stand-ins' replies after each slice, as after an idle slice
+          }
+        } catch (e) {
+          if (!(e instanceof SequenceEnd)) throw e;
+          ended = true;
+        } finally { this.running = false; }
+        this.waited_ns = lab.lab_time() - t1;
+      }
+      if (count('shutDown') !== 1 || count('startShutDown') > 1) throw new PowerError(`H-POWER: the application called shutDown ${count('shutDown')} and startShutDown ${count('startShutDown')} times in the step it was armed for (the lever's off with no USB cable, or an unplug with the lever off) and the ${SHUTDOWN_WAIT_MS} ms of lab time after it (${JSON.stringify(this.calls)}), not once each`);
     } else {
       obj = lab.call(at.object, null, null, null, 200000).a0 >>> 0;
       fn = disasm(lab.sim.u32(lab.sim.u32(obj) + 4 * sd.slot));
@@ -267,12 +293,12 @@ export class PowerOff {
     // not a lab step: a step is a display run, where a sleep is the lab clock's (menu.mjs in_display_run), and here the
     // firmware's tasks sleep natively while the lab task waits, as in an idle slice (kernel.mjs elapse_until, which the
     // follow uses itself: the lab task only waits there); the firmware's error log is checked as a step's is
-    let ended = false;
     this.running = true;
     if (!follow) { lt.on_idle = () => this.idle(deadline); lt.settling = true; }
     try {
-      if (follow) lt.elapse_until(deadline, () => lab.lab_time(), (t) => lab.run_to_event(t), limit);
-      else lab.calls(fn, { a0: obj, d0: sd.mode, d1: sd.reason }, undefined, undefined, limit);
+      // (ended: the last write came while the application's shutDown was waited for)
+      if (follow && !ended) lt.elapse_until(deadline, () => lab.lab_time(), (t) => lab.run_to_event(t), limit);
+      else if (!follow) lab.calls(fn, { a0: obj, d0: sd.mode, d1: sd.reason }, undefined, undefined, limit);
     } catch (e) {
       if (!(e instanceof SequenceEnd)) throw e;
       ended = true;
@@ -293,7 +319,7 @@ export class PowerOff {
       lab_ns: [t0, lab.lab_time()], frames: dev.frames.slice(f0), pins: pins.log.slice(p0).map(([n, v]) => `${n} ${v}`), ready: pins.level.ready,
       scpu: { state: dev.state, power: dev.power ?? null }, request_word: lab.sim.m.devices.scpu.reg[REQUEST_WORD >> 2],
       ioexp: ioexp?.taken.slice(x0) ?? [], polls: this.polls, errlog: errlog.map(([c]) => h8(c)), log: [...this.log, ...(ioexp?.take_log() ?? [])],
-      ...(follow && { follow: this.calls.map((c) => ({ ...c })) }),
+      ...(follow && { follow: this.calls.map((c) => ({ ...c })) }), ...(this.waited_ns && { shutdown_wait_ns: this.waited_ns }),
     };
   }
   // the lab task's idle point while shutDown waits (after the idle steps, the sub-CPU's and S-IOEXP's): lab time to the

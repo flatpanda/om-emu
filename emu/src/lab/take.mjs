@@ -97,7 +97,8 @@
 //               state byte (0x62abd78a) where 0x503 put it: 0x503 steps 2 to 3 (0x50592ec8..0x50592ee4), 0x500 3 to 4
 //               (0x505932cd..0x505932d9), 0x501 4 or 3 back to 1 (0x50593521..0x5059356b; D). Left at 3, the next
 //               release's 0x400 and 0x503 and the power-off's command 1 each log 0x0e001f04 {line, state 3, command}
-//               (0x50592f16 for 0x503, X) and H-POWER stops on it
+//               (0x50592f16 for 0x503, X) and H-POWER stops on it; the mutant takeae-500 answers them here again
+//               (4.1.28's form, the control)
 //   (both routes) S-TAKEREQ answers TAKE_FUNC_POST replies by token (FUNC_POST below), and TAKE_FUNC's synchronous
 //               request to TAKE_FUNC_CP runs natively (sync_request)
 //   S-TAKECAM   (as the probe's) also request 145, which RdyAbort makes after BC_EXEC 38 (X: from TAKE's helper
@@ -221,8 +222,8 @@ const USF = { gate_on: 0x50064A69 };
 // (0x503a7bb8, H-TAKEMOV) and waits on its own flag for bit 0x200
 const CAM_THROUGH = { from: 0x506DEFA9, stop: 0x506DEFAD };
 // S-TAKEAE (the native route): TAKE_EXPOSE's queue and the commands answered in its reply form (0x500 and 0x501 native
-// since 4.1.32: their EXP side is take_ae_exp's)
-const TAKE_AE = { queue: 0x5B, commands: new Set([0x600]), exp_queue: 0x17, exp_post: 0x18, exp_frame: 0x5058BF17, exp_frame_wait: 0x50553A97 };
+// since 4.1.32: their EXP side is take_ae_exp's; commands_4128 is the mutant takeae-500's, 4.1.28's form)
+const TAKE_AE = { queue: 0x5B, commands: new Set([0x600]), commands_4128: new Set([0x500, 0x501, 0x600]), exp_queue: 0x17, exp_post: 0x18, exp_frame: 0x5058BF17, exp_frame_wait: 0x50553A97 };
 const CAM_REQUESTS = { 148: 'TAKE_FUNC_CP command 0, 0x502cd948', 6: 'TAKE_FUNC_CP command 0, 0x502cda61', 5: 'TAKE_FUNC_CP command 25, 0x506d99db' };
 const LIMIT = 2000000;
 // Round 2 (H-TAKEMAIN, S-THRTAKEOVER; the header's round-2 paragraph). TAKE_MAIN's loop (0x503996c3) waits on its flag
@@ -400,7 +401,7 @@ export class TakeProbe {
     const q = r.d0 & 0xFFFF, m = lab.sim.u32(r.a0 >>> 0) >>> 0, n = lab.sim.u32((r.a0 >>> 0) + 4) >>> 0;
     const via = disasm(r.mdr) === TAKE_E143.send_return ? this.send_via : disasm(r.mdr), from = this.sender(r.mdr);
     const w = [0, 1, 2, 3].map((k) => (4 * k < n ? lab.sim.u32(m + 4 * k) >>> 0 : 0));
-    if (this.native_route && this.s.opts.mutant !== 'no-takeae' && q === TAKE_AE.queue && TAKE_AE.commands.has(w[2])) return this.take_ae(h, r, task, w, via, from);   // S-TAKEAE
+    if (this.native_route && this.s.opts.mutant !== 'no-takeae' && q === TAKE_AE.queue && (this.s.opts.mutant === 'takeae-500' ? TAKE_AE.commands_4128 : TAKE_AE.commands).has(w[2])) return this.take_ae(h, r, task, w, via, from);   // S-TAKEAE
     if (this.native_route && this.s.opts.mutant !== 'no-takeae' && task === 'TAKE_EXPOSE' && q === TAKE_AE.exp_queue) return this.take_ae_exp(h, r, task, w, via, from);   // S-TAKEAE (EXP)
     if (this.native_route && FCS_REQ.queues[q] && this.s.opts.mutant !== 'no-fcsreq') return this.fcs_req(h, r, task, q, w, via, from);   // S-FCSREQ
     if (this.focus_tid && this.focus_post(h, r, prev, task, q, via, w, from)) return;   // round 3

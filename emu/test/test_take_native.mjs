@@ -14,8 +14,9 @@
 //                   and 3; on the first S1 TAKE_EXPOSE's 0x400 asks EXP_MOVIE 0x502, which S-TAKEAE answers; 0x04080032,
 //                   794), S2's take-picture request is held by S-TAKEPIC and never reaches TAKE_MAIN, the releases'
 //                   stop is TAKE_MAIN's command 7 in RdyTrig2Wait, a picture a shot, TAKE_MAIN back in Idle; TAKE_EXPOSE's
-//                   0x500 and the release's 0x501 natively (their EXP_MOVIE 0x509 answered by S-TAKEAE), its state
-//                   back at 1 after each shot (4.1.32); S-RELSEQ, S-TAKERDY not in use
+//                   0x500 (its EXP_MOVIE 0x509 answered by S-TAKEAE, then TAKE_EXPOSE's own reply) and RdyAbort's
+//                   0x501 natively, its state back at 1 after each shot, no error log 0x0e001f04 (4.1.32);
+//                   S-RELSEQ, S-TAKERDY not in use
 //   throughSession  the through start at the menu's close and at the return from playback: TAKE_FOCUS's LV_START asks
 //                   FCS_MOVIE_EXEC and FCS_IP_EXEC 0x1700 (S-FCSREQ answers both); at playback TAKE_FUNC's through stop
 //                   (command 26) ends the through request (S-TAKECAM) and hands TAKE_MOV its function; a full shot after
@@ -51,8 +52,9 @@ const SEQ_PHASE_EVENT = 0x50c5b313, HISTOGRAM = 944;
 const APP_LOOKUP = 0x5107E5ED, ZOOM_EVENT = 0x01020001, TIMER_EVENT = 0x03000059;
 // TAKE_POWER_MANAGER's slot 1, the A53 (24-byte slots from 0x62a48764: +0 state, +1 target, +3 busy; 4.1.32)
 const TPM_SLOT1 = 0x62A48764 + 24;
-// TAKE_EXPOSE's state byte: 0x503 steps 2 to 3, 0x500 3 to 4, 0x501 back to 1 (4.1.32)
-const EXPOSE_STATE = 0x62ABD78A;
+// TAKE_EXPOSE's state byte (1 on; the take-ready's 0x400, 0x503, 0x500 step it 1 -> 2 -> 3 -> 4, 0x501 back to 1,
+// a movie's 0xc00 4 -> 7; 4.1.32) and its refusal of a command in the wrong state, logged through EXP
+const EXPOSE_STATE = 0x62ABD78A, EXPOSE_REFUSED = 0x0E001F04;
 
 async function open(extra = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -71,6 +73,7 @@ async function open(extra = {}) {
   // one full shot: the sequence's events by key, the record of TAKE from S1 on, the pictures
   const shot = () => {
     const n0 = ca.card_images(), r0 = take.requests.length, f0 = take.fcs_results.length, out = {};
+    const refused = () => lab.kernel.errors.filter(([c]) => (c >>> 0) === EXPOSE_REFUSED).length, e0 = refused();
     seq.length = 0; s.key('s1', 'down'); ca.pump(); idle(600); out.s1 = seq.splice(0);
     out.after_s1 = [state(), lab.sim.u32(MAIN_PENDING) >>> 0];
     out.fcs = take.fcs_results.slice(f0);
@@ -80,6 +83,7 @@ async function open(extra = {}) {
     out.rq = take.requests.slice(r0);
     out.state = state();
     out.expose = lab.sim.read(EXPOSE_STATE, 1)[0];
+    out.errs = refused() - e0;
     return out;
   };
   const press = (k) => { s.key(k, 'down'); ca.pump(); idle(100); s.key(k, 'up'); ca.pump(); };
@@ -108,7 +112,8 @@ function shotChecks(ok, tag, o, first = false) {
   const ev = has(rq, (q, k) => k > tok3 && q.dir === 'out' && q.task === 'TAKE_MAIN' && q.event === 0x04080032);
   const ae5 = has(rq, (q, k) => k > ev && q.dir === 'out' && q.task === 'TAKE_MAIN' && q.name === 'TAKE_EXPOSE' && q.command === 0x500 && q.answer === 'native');
   const ae9 = has(rq, (q, k) => k > ae5 && q.dir === 'out' && q.task === 'TAKE_EXPOSE' && q.name === 'EXP_MOVIE' && q.command === 0x509 && /^S-TAKEAE/.test(q.answer ?? ''));
-  ok((!first || ae >= 0) && ev > tok3 && ae5 > ev && ae9 > ae5, `${tag}: ${first ? 'TAKE_EXPOSE asks EXP_MOVIE 0x502 (S-TAKEAE), ' : ''}TAKE_MAIN posts 0x04080032, then TAKE_EXPOSE 0x500 natively, whose EXP_MOVIE 0x509 S-TAKEAE answers: ${ae} ${ev} ${ae5} ${ae9}`);
+  const r5 = has(rq, (q, k) => k > ae9 && q.dir === 'out' && q.task === 'TAKE_EXPOSE' && q.name === 'TAKE_IMDFUNC' && /^native: TAKE's reply/.test(q.answer ?? ''));
+  ok((!first || ae >= 0) && ev > tok3 && ae5 > ev && ae9 > ae5 && r5 > ae9, `${tag}: ${first ? 'TAKE_EXPOSE asks EXP_MOVIE 0x502 (S-TAKEAE), ' : ''}TAKE_MAIN posts 0x04080032, then TAKE_EXPOSE takes 0x500 natively, asks EXP_MOVIE 0x509 (S-TAKEAE) and replies itself: ${ae} ${ev} ${ae5} ${ae9} ${r5}`);
   ok(o.after_s1[0] === 'RdyTrig2Wait' && o.after_s1[1] === 0, `${tag}: after S1 TAKE_MAIN waits in RdyTrig2Wait with no pending bit: ${o.after_s1[0]} ${h8(o.after_s1[1])}`);
   ok(JSON.stringify(o.s2) === JSON.stringify(S2), `${tag}: S2 is 824 in 103, then 791, 790 and 786 (S-TAKEPIC, S-TAKECMPL): ${o.s2}`);
   ok(!rq.some((q) => q.dir === 'in' && q.queue === 'TAKE_EXEC' && q.command === 11), `${tag}: the take-picture request (TAKE_EXEC 11) never reaches TAKE_MAIN`);
@@ -117,7 +122,7 @@ function shotChecks(ok, tag, o, first = false) {
   ok(JSON.stringify(o.up) === JSON.stringify(UP), `${tag}: the releases, 793 and 1078, back in STANDBY: ${o.up}`);
   ok(o.pics === 1 && o.state === 'Idle', `${tag}: one picture (${o.pics}), TAKE_MAIN back in Idle (${o.state})`);
   const ab = has(rq, (q) => q.dir === 'out' && q.task === 'TAKE_MAIN' && q.name === 'TAKE_EXPOSE' && q.command === 0x501 && q.answer === 'native');
-  ok(ab >= 0 && o.expose === 1, `${tag}: the release's TAKE_EXPOSE 0x501 runs natively and leaves its state at 1 (${o.expose}; 3 or 4 refuses the next 0x400 and 0x503 and the power-off's command 1)`);
+  ok(ab > stop && o.expose === 1 && o.errs === 0, `${tag}: RdyAbort's TAKE_EXPOSE 0x501 runs natively after the stop and leaves its state at 1 (${o.expose}; 3 or 4 refuses the next 0x400 and 0x503 and the power-off's command 1), no error log 0x0e001f04 (${o.errs})`);
 }
 
 export async function nativeSession() {

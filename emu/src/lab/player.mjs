@@ -1341,7 +1341,7 @@ export class Player {
   power_close(rec) {
     const s = this.session;
     const off = s.power_down();
-    if (off !== null) rec.power_off = { lab_ns: off.lab_ns, frames: off.frames, pins: off.pins, ready: off.ready, scpu: off.scpu, request_word: off.request_word, ...(off.follow && { follow: off.follow }) };
+    if (off !== null) rec.power_off = { lab_ns: off.lab_ns, frames: off.frames, pins: off.pins, ready: off.ready, scpu: off.scpu, request_word: off.request_word, ...(off.follow && { follow: off.follow }), ...(off.shutdown_wait_ns && { shutdown_wait_ns: off.shutdown_wait_ns }) };
     // the physical controls stay where they are while the camera is off: the next power-on (control power) starts
     // there; a restart or camapp is a fresh start at the idle positions
     this.off_positions = s.positions();

@@ -523,13 +523,15 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 // 4.3.44, 4.3.45): MovieOn to MOV_READY, TAKE_EXEC's synchronous command 2 under S-MODACK with S-TAKERDY's take-ready
 // event, RecReady, the recorder's start (TAKE_FUNC 30), MOV_RECORDING, the second REC's stop (TAKE_FUNC 31) back to
 // STANDBY, no card file, a picture at P after it; its controls (the mutant takerdy-no-prepare: 4.3.44's state, left in
-// MOV_READY; camapp 1: S-RELSEQ's recording); TAKE_MAIN's own answer to the prepare under --take probe (H-TAKEMAIN)
+// MOV_READY; camapp 1: S-RELSEQ's recording); the power lever's off at Movie on both TAKE routes (in the standby,
+// after a recording, during one; docs/hle-gaps/4.1.md 4.1.32's 2026-12-04 note) with the mutants takeae-500 and
+// no-shutdown-wait; TAKE_MAIN's own answer to the prepare under --take probe (H-TAKEMAIN)
 {
-  const { movieDialSession, movieDialControl, movieRecSession, movieRecProbe } = await import('../test/test_moviedial.mjs');
-  const ms = await movieDialSession(), mc = await movieDialControl(), mr = await movieRecSession(), mp = await movieRecProbe();
-  console.log(`the mode dial's Movie (E143 default, A-AUDIO-2): ${ms.checks - ms.bad.length}/${ms.checks}; its control (the RX interrupt withheld) ${mc.checks - mc.bad.length}/${mc.checks}; REC at Movie ${mr.checks - mr.bad.length}/${mr.checks}; TAKE_MAIN's prepare (--take probe) ${mp.checks - mp.bad.length}/${mp.checks}`);
-  [...ms.bad, ...mc.bad, ...mr.bad, ...mp.bad].forEach((x) => console.log('  ', x));
-  bad += ms.bad.length + mc.bad.length + mr.bad.length + mp.bad.length;
+  const { movieDialSession, movieDialControl, movieRecSession, moviePowerSession, movieRecProbe } = await import('../test/test_moviedial.mjs');
+  const ms = await movieDialSession(), mc = await movieDialControl(), mr = await movieRecSession(), mw = await moviePowerSession(), mp = await movieRecProbe();
+  console.log(`the mode dial's Movie (E143 default, A-AUDIO-2): ${ms.checks - ms.bad.length}/${ms.checks}; its control (the RX interrupt withheld) ${mc.checks - mc.bad.length}/${mc.checks}; REC at Movie ${mr.checks - mr.bad.length}/${mr.checks}; the lever's off at Movie ${mw.checks - mw.bad.length}/${mw.checks}; TAKE_MAIN's prepare (--take probe) ${mp.checks - mp.bad.length}/${mp.checks}`);
+  [...ms.bad, ...mc.bad, ...mr.bad, ...mw.bad, ...mp.bad].forEach((x) => console.log('  ', x));
+  bad += ms.bad.length + mc.bad.length + mr.bad.length + mw.bad.length + mp.bad.length;
 }
 // a still under control camapp 3 per body (test_c3take.mjs): S1 to READY (and 103 with S-TAKERDY), S1 released alone
 // back to STANDBY with MENU taken, a full shot left in its phase with MENU untaken; E143 here, E146 and E147 each in a

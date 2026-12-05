@@ -41,7 +41,18 @@
 //                  takes 794 and 344 in 113, the recorder starts, TAKE_FUNC takes command 30 natively and asks
 //                  TAKE_FOCUS 0xa03 and TAKE_EXPOSE 0xc00, which asks EXP_MOVIE 1294 and 1289; EXP_MOVIE waits for the
 //                  camera's frames, so TAKE_FUNC 30 does not reply and the sequence stays in 114
-//   node emu/test/test_moviedial.mjs [session|control|rec|probe]
+//   moviePowerSession (E143, --take native and --take stand-in) the power lever's off at the dial's Movie, in the movie
+//                  standby (before REC, and after a recording's start and stop) and during a recording: the application's
+//                  shutDown and startShutDown followed to the power-off's last write, TRA 692 (the movie standby's end)
+//                  answered 0, no error log 0x0e001f04; after a recording (and in the standby on --take stand-in) the
+//                  shutDown comes in lab time after the lever's step (692's UI_OUT close of the audio input waits for
+//                  AUD_MAIN's RX stop at the port's next slot, H-POWER's wait);
+//                  on the native route TAKE_EXPOSE's state byte is 1 in the standby and 7 while recording, and the
+//                  power-off's 0xc01, 0x501 and off reach it natively (docs/hle-gaps/4.1.md 4.1.32's 2026-12-04 note).
+//                  The controls: the mutant takeae-500 (TAKE_EXPOSE's 0x500 and 0x501 answered at its queue, 4.1.28's
+//                  form: the byte left at 3, the power-off during a recording stops on 0x0e001f04) and the mutant
+//                  no-shutdown-wait (the lever's step alone: no shutDown after a recording)
+//   node emu/test/test_moviedial.mjs [session|control|rec|power|probe]
 import { fileURLToPath } from 'node:url';
 
 const MODE_EXPOSE = 24, WD_MISSED = 0x06106002, WD_RESET = 0x06106005;
@@ -303,6 +314,80 @@ export async function movieRecSession() {
   return { checks, bad };
 }
 
+// the power lever's off at the dial's Movie (docs/hle-gaps/4.1.md 4.1.32's 2026-12-04 note), on --take native and
+// --take stand-in: in the movie standby (before any REC, and after a recording's start and stop) and during a
+// recording. TAKE_EXPOSE's state byte and EXP's error log 0x0e001f04 (TAKE_EXPOSE's state checks); TRA 692, the movie
+// standby's end, whose UI_OUT close of the audio input waits for AUD_MAIN's RX stop at the port's next slot
+const EXPOSE_STATE = 0x62ABD78A, EXP_STATE_ERR = 0x0e001f04, TRA_MOVIE_END = 692, APP_SHUTDOWN_FROM = '0x5107f160';
+export async function moviePowerSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  for (const route of ['native', 'stand-in']) {
+    for (const when of ['standby', 'after a recording', 'recording']) {
+      const tag = `--take ${route}, the lever's off at Movie (${when})`;
+      let x = null;
+      try {
+        x = await open(null, null, { take: route });
+        const { pl, s, lab, idle, dial } = x, ca = s.camapp, take = ca.take;
+        const rec = () => { s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); };
+        idle(1000);
+        dial('MOVIE'); idle(1500);
+        if (when !== 'standby') { rec(); idle(3000); }
+        if (when === 'after a recording') { rec(); idle(2000); }
+        const state = lab.sim.read(EXPOSE_STATE, 1)[0], r0 = take?.requests.length ?? 0, t0 = ca.tra_native.length;
+        const errs = () => lab.kernel.errors.filter(([c]) => (c >>> 0) === EXP_STATE_ERR).map(([, , d]) => d?.[1]);
+        if (route === 'native') {
+          // (TAKE_EXPOSE's 0x400, 0x503 and 0x500 natively at the movie take-ready take it 1 -> 2 -> 3 -> 4, and
+          // TAKE_FUNC 30's 0xc00 4 -> 7; the stop's 0xc01 and 0x501 7 -> 4 -> 1)
+          ok(state === (when === 'recording' ? 7 : 1), `${tag}: TAKE_EXPOSE's state byte ${state} before the lever (want ${when === 'recording' ? 7 : 1})`);
+        }
+        const out = pl.power('off');
+        const tra = ca.tra_native.slice(t0).filter(([id]) => id === TRA_MOVIE_END), follow = out?.power_off?.follow ?? [];
+        ok(pl.phase === 'off' && follow.length === 2 && follow[0].fn === 'shutDown' && follow[0].from.includes(APP_SHUTDOWN_FROM) && follow[1].fn === 'startShutDown',
+          `${tag}: the application's shutDown (from ${APP_SHUTDOWN_FROM}) and startShutDown, followed to the last write: ${pl.phase} ${JSON.stringify(follow)}`);
+        ok(errs().length === 0, `${tag}: no error log 0x0e001f04 in the session (lines ${errs()})`);
+        ok(tra.length === 1 && tra[0][2] === 0, `${tag}: the application's TRA 692 answered 0: ${JSON.stringify(tra)}`);
+        // (after a recording the lever's step ends with TRA 692 waiting, X; in the standby before any REC that holds on
+        // --take stand-in, while the native route's step runs on to the shutDown)
+        if (when === 'after a recording' || (when === 'standby' && route === 'stand-in')) {
+          ok(out.power_off.shutdown_wait_ns > 0, `${tag}: the shutDown comes in lab time after the lever's step, ${(out.power_off.shutdown_wait_ns ?? 0) / 1e6} ms on (TRA 692's wait for the RX stop)`);
+        }
+        if (route === 'native' && when === 'recording') {
+          const cmds = take.requests.slice(r0).filter((q) => q.dir === 'out' && q.name === 'TAKE_EXPOSE').map((q) => `${q.task}:${q.command}:${q.answer}`);
+          ok(['TAKE_FUNC:3073:native', 'TAKE_MAIN:1281:native', 'TAKE_FUNC:1:native'].every((c) => cmds.includes(c)),
+            `${tag}: TAKE_EXPOSE takes 0xc01, TAKE_MAIN's 0x501 and the off (1) natively: ${cmds.join(' ')}`);
+        }
+        x = null;
+      } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+      if (x?.pl.session) x.pl.close_session();
+    }
+  }
+  // the controls: the mutant takeae-500 (--take native; S-TAKEAE answering TAKE_EXPOSE's 0x500 and 0x501 at its queue,
+  // 4.1.28's form) leaves the state byte at 3, and the lever's off during a recording stops on 0x0e001f04; the mutant
+  // no-shutdown-wait (--take stand-in; H-POWER takes the lever's step alone) stops after a recording with no shutDown
+  for (const [tag, extra, rec2, want] of [
+    ['the mutant takeae-500, the lever\'s off at Movie (recording)', { take: 'native', x_mutant: 'takeae-500' }, false, /firmware error log: 0x0e001f04 from .*disasm 0x50576a2a/],
+    ['the mutant no-shutdown-wait, the lever\'s off at Movie (after a recording)', { take: 'stand-in', x_mutant: 'no-shutdown-wait' }, true, /called shutDown 0 and startShutDown 0 times/]]) {
+    let x = null;
+    try {
+      x = await open(null, null, extra);
+      const { pl, s, lab, idle, dial } = x, ca = s.camapp;
+      const rec = () => { s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); };
+      idle(1000);
+      dial('MOVIE'); idle(1500);
+      rec(); idle(3000);
+      if (rec2) { rec(); idle(2000); }
+      const state = lab.sim.read(EXPOSE_STATE, 1)[0];
+      let err = null;
+      try { pl.power('off'); } catch (e) { err = e.message; }
+      ok(err !== null && want.test(err) && (rec2 || state === 3), `${tag}: the power-off stops (${rec2 ? '' : `TAKE_EXPOSE's state byte ${state}; `}${String(err).slice(0, 200)})`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    if (x?.pl.session) x.pl.close_session();
+  }
+  return { checks, bad };
+}
+
 export async function movieRecProbe() {
   const bad = [];
   let checks = 0;
@@ -345,11 +430,11 @@ export async function movieRecProbe() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, probe: movieRecProbe };
+  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, power: moviePowerSession, probe: movieRecProbe };
   const run = which === 'all' ? Object.keys(parts) : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec or probe`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec, power or probe`); process.exit(2); }
     const r = await parts[k]();
     console.log(`the mode dial's Movie (E143) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

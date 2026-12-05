@@ -234,18 +234,27 @@ function touchChecks(ok, pl, s, lab, used, caller) {
   ok(gui() === 0x0108, `the shooting screen before the touch: 0x${gui().toString(16)}`);
   const c0 = lab.cafwd.length, n0 = s.camapp.images.length, r0 = s.camapp.takepic_replies ?? 0;
   const down = input({ type: 'touch', action: 'down', x: 300, y: 200 }), up = input({ type: 'touch', action: 'up', x: 300, y: 200 });
-  s.idle_slice(lab.lab_time() + 300e6);
+  for (const end = lab.lab_time() + 300e6; lab.lab_time() < end;) s.idle_slice(Math.min(end, lab.lab_time() + 50e6));
   const answers = lab.cafwd.slice(c0);
   ok(answers.length === 2 && answers.every((c) => c.event === 35 && c.caller === caller) && !down.record.touch_posted.length && !up.record.touch_posted.length,
     `the GUI answers the application's two forwards, the lab posts none: ${JSON.stringify(answers)} ${JSON.stringify([down.record.touch_posted, up.record.touch_posted])}`);
   // on S-TAKEPIC's native route (control camapp 3, E143's default) the touch on the live view is a touch release
   // (TOUCH_START_SHOOTING, docs/hle-gaps/4.3.md 4.3.26): the sequence's own take-picture request, whose capture
   // S-TAKEPIC starts with no S2 (4.3.40), and one picture; OK is taken once the release is over (X: 1.8 s after the
-  // touch it is not, after an S1 and S2 shot alike; 3.3 s after it is)
+  // touch it is not, after an S1 and S2 shot alike; 3.3 s after it is). OK during the rec view ends it and is not
+  // taken for the panel, so the test waits for the rec view's end (S-RECVIEW's, the sequence's END_RECVIEW) and 300 ms
+  // more, in the idle player's 50 ms slices (src/lab/player.mjs SLICE_NS: S-RECVIEW takes the sequence's callbacks up
+  // at a slice's end, camapp.tick; one slice of 3 s held the rec view's start and end to slice ends). X: on TAKE's
+  // native route (E143's default) the rec view, panel 477, runs from about 0.13 s to 0.28 s after the touch; under
+  // control camapp 3 with TAKE stand-in (E146 and E147 with CPUs 2 and 3 stand-in, E143 under --take stand-in) from
+  // about 0.1 s to 3.1 s, which a fixed 3.3 s missed on the bodies (docs/hle-gaps/4.1.md 4.1.36)
   if (s.camapp.relseq_retired()) {
     ok(s.camapp.images.length === n0 + 1 && s.camapp.takepic_replies === r0 + 1,
       `the touch release takes a picture: ${s.camapp.images.length - n0} picture(s), ${s.camapp.takepic_replies - r0} take-picture reply(ies) (want 1 and 1)`);
-    s.idle_slice(lab.lab_time() + 3000e6);
+    const idle = (ms) => { for (const end = lab.lab_time() + ms * 1e6; lab.lab_time() < end;) s.idle_slice(Math.min(end, lab.lab_time() + 50e6)); };
+    for (let i = 0; i < 100 && s.camapp.recview_native; i++) idle(50);
+    ok(!s.camapp.recview_native, 'the touch release\'s rec view ends within 5 s');
+    idle(300);
   }
   input({ type: 'key', id: 'ok', action: 'down' });
   input({ type: 'key', id: 'ok', action: 'up' });

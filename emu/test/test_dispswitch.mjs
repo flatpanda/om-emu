@@ -12,8 +12,11 @@
 //                      switch to the EVF fails its re-entry check, the application's event task waiting in the touch
 //                      close; without H-CHAINREST (the mutant no-chain-rest) the open ends at the power-on state
 //                      (with no frame to compose, except on E147 since K-DISPVSYNC), the switch to the EVF passes and the one back to the TFT fails its
-//                      re-entry check. E143 (bin/test.mjs's process), which has neither difference: the switch both
-//                      ways with a shot on each runs with no lab time of H-CHAINREST's and does not list it. On every
+//                      re-entry check; under control camapp 3, where the switch is the application's own (play.mjs
+//                      native_switch, which runs H-CHAINREST too), the touch off and the mutant leave the switch to
+//                      the EVF with no output change. E143 (bin/test.mjs's process), which has neither difference:
+//                      the switch both ways with a shot on each runs with no lab time of H-CHAINREST's and does not
+//                      list it. On every
 //                      body, in this process, under camapp 1 (the lab's own switch and S-RECVIEW's rec view; the
 //                      Player's camapp '1'): LV 100 ms after S2, in its rec view (the GUI's panel 0), lands on the
 //                      shooting screen, panel 10, recorded as from_recview, and LV back after END_RECVIEW keeps it;
@@ -165,16 +168,20 @@ export async function dispswitchSession() {
   // ---- controls -------------------------------------------------------------------------------------------------
   // the touch task not run (the bodies' state until 2026-11-14): the application's output change closes the panel, and
   // the close waits for the touch task
+  // (under control camapp 3 the switch is the application's own, play.mjs native_switch, and the same wait leaves it
+  // with no output change)
   {
-    const pl = open({ touch: 'off' });
+    const pl = open({ touch: 'off' }), native = !!pl.session.camapp?.native_tra;
     idle(pl, 1500);
     const e = thrown(() => pl.session.display_input('eye', 1));
-    ok(e !== null && /re-entry landed on GUI state/.test(e) && /touch task does not run/.test(e), `${MODEL} control, touch off: the switch to the EVF fails its re-entry check: ${e}`);
+    ok(e !== null && (native ? /made no output change/ : /re-entry landed on GUI state/).test(e) && /touch task does not run/.test(e), `${MODEL} control, touch off: the switch to the EVF fails its ${native ? 'output change' : 're-entry'} check: ${e}`);
     try { pl.close_session(); } catch { /* the session ended on the control's error */ }
   }
-  // H-CHAINREST not run: the start ends before the GUI's first screen, the switch to the TFT before the re-entry
+  // H-CHAINREST not run: the start ends before the GUI's first screen, the switch to the TFT before the re-entry; under
+  // control camapp 3 the application's own switch to the EVF before its output change (its event task in the touch
+  // driver's wake, X: E146's 0x501eaad4, the 1 ms sleep's return)
   {
-    const pl = open({ x_mutant: 'no-chain-rest' }), s = pl.session;
+    const pl = open({ x_mutant: 'no-chain-rest' }), s = pl.session, native = !!s.camapp?.native_tra;
     const at = s.lab.state_names.get(s.lab.state()), f0 = frameOf(pl);
     // (the frame there: none to compose with the vsync stand-in's wait; on E147 since K-DISPVSYNC the start's settles
     // run the DISPLAY task past its frame waits and a power-on frame composes, X, so only the state is checked)
@@ -183,7 +190,8 @@ export async function dispswitchSession() {
     const up = thrown(() => s.display_input('eye', 1));
     idle(pl, 600);
     const down = thrown(() => s.display_input('eye', 0));
-    ok(up === null && down !== null && /re-entry landed on GUI state/.test(down), `${MODEL} control, no chain rest: to the EVF ${up ?? 'passes'}, back to the TFT: ${down}`);
+    if (native) ok(up !== null && /made no output change/.test(up) && /no-chain-rest/.test(up), `${MODEL} control, no chain rest: to the EVF: ${up ?? 'passes'}`);
+    else ok(up === null && down !== null && /re-entry landed on GUI state/.test(down), `${MODEL} control, no chain rest: to the EVF ${up ?? 'passes'}, back to the TFT: ${down}`);
     try { pl.close_session(); } catch { /* the session ended on the control's error */ }
   }
   return { checks, bad };

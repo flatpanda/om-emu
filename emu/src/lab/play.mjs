@@ -2833,7 +2833,8 @@ export class PlaySession extends N.NavSession {
     return [lab.gui_tid, ...(this.camapp?.event_tids() ?? [])].filter((t) => t !== null && timed.includes(t));
   }
   // H-CHAINREST (a body of src/fw/models.mjs chain_sleeps: E146, E147): inside a step whose post-condition is the end
-  // of a chain those tasks run (the display switch's re-entry, the application's start), lab time runs on in
+  // of a chain those tasks run (the display switch's re-entry, under control camapp 3 the application's own output
+  // change, the application's start), lab time runs on in
   // CHAIN_SLICE_NS slices while one of them sleeps, the stand-ins' replies delivered after each slice as after an input
   // (camapp.pump: S-DISPQ's, S-MODACK's), at most CHAIN_LIMIT_NS. A settle runs the firmware at one lab time, so a
   // chain with a sleep in it is not at its end when the settle returns: E146's and E147's touch driver sleeps 1 ms
@@ -3071,10 +3072,14 @@ export class PlaySession extends N.NavSession {
   // stays the one set). No change with 1947 not 0 has no reason read and is an error.
   // A VSC kind 3 body is refused: the lab's OPEN sets such a channel's line time for the device it opens (display.mjs
   // open), the firmware's own open does not.
+  // On E146 and E147 (chain_sleeps) the output change sleeps in the touch driver's wake (the panel's close on the way
+  // to the EVF): after the settle the application's event task is in its 1 ms OlyTaSS (X, E146: returns 0x501eaad4,
+  // 0x501eb0c8, 0x501ea7c3), so H-CHAINREST runs lab time on as for the lab's own switch's re-entry (live_switch);
+  // without it the step saw no output change (docs/hle-gaps/4.1.md 4.1.36).
   native_switch(want, cause) {
     const lab = this.lab, d = lookup(D.DEVICE, want), from = this.device;
-    // (through-no-resend is S-THROUGH's, not a switch's)
-    if (this.opts.mutant && this.opts.mutant !== 'through-no-resend') throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
+    // (through-no-resend is S-THROUGH's, not a switch's; no-chain-rest leaves H-CHAINREST out here as in the lab's own)
+    if (this.opts.mutant && !['through-no-resend', 'no-chain-rest'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
     if (BOARD.vsc.kind === 3) throw new ValueError(`display switch under control camapp 3 on ${MODEL} (VSC kind 3): the channel's line time at the firmware's own open is not set`);
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
@@ -3092,6 +3097,7 @@ export class PlaySession extends N.NavSession {
     if (eye !== state) throw new PlayError(`H-EYESTATE: ${h8(EYE_SET)}(${state}) left ${h8(EYE_WORD)} = ${eye}`);
     this.settle(`SWITCH:${want}`);                                 // S-PROP follows CapIod's write (camapp.mjs prop_follow)
     this.camapp.pump();
+    const chain = this.chain_rest(`SWITCH:${want}`);              // H-CHAINREST: the output change's sleeps
     lab.harvest();
     const trace = lab.b2_trace.slice(b0), names = trace.map((t) => t[1]);
     const vt20 = trace.filter((t) => t[1] === 'vt+20 ret').map((t) => t[2]);
@@ -3107,7 +3113,7 @@ export class PlaySession extends N.NavSession {
     // the screen after it is the firmware's (recorded, not a post-condition: the application's display change picks
     // it, e.g. it leaves the Super Control Panel for the shooting screen on the way to the EVF, X)
     const panel1 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
-    const base = { cause, native: true, opened: [h8(opened0), h8(opened)], property: prop, layout_before: layout0, layout_after: layout,
+    const base = { cause, native: true, ...(chain.slices ? { chain_rest: chain } : {}), opened: [h8(opened0), h8(opened)], property: prop, layout_before: layout0, layout_after: layout,
       screen: { from: [h4(state0), panel0], to: [h4(lab.state()), panel1] },
       connect_trace: shown, module9_reads: reads.map(h8), eye, engine: lab.exec_history.length - e0, panels_on_connect: lab.panels.slice(np0).map(([, p]) => p) };
     if (!names.includes('ConnectChangePlay') && opened === opened0 && prop === prop0 && layout.connect === layout0.connect) {
@@ -3115,7 +3121,10 @@ export class PlaySession extends N.NavSession {
       if (problems.length) throw new PlayError(`SWITCH:${want} (the firmware's own, control camapp 3): ` + problems.join('; '));
       const auto = this.get(EYE_SWITCH_PROPERTY);
       if (auto !== 0) {
-        throw new PlayError(`SWITCH:${want} (the firmware's own, control camapp 3): the application made no output change on the eye sensor's event (state ${eye0} -> ${state}) with property ${EYE_SWITCH_PROPERTY} at ${auto}: no reason read`);
+        throw new PlayError(`SWITCH:${want} (the firmware's own, control camapp 3): the application made no output change on the eye sensor's event (state ${eye0} -> ${state}) with property ${EYE_SWITCH_PROPERTY} at ${auto}` +
+          (chain.asleep.length ? `; task(s) ${show(chain.asleep)} still sleep after ${Math.round(chain.ns / 1e6)} ms of lab time (H-CHAINREST's bound)` : '') +
+          (!this.touch_on && D.HAS_TOUCH ? '; the touch task does not run (touch off): where the touch driver\'s close waits for it (E146, E147), the application\'s event task stays in that close; run with the touch on'
+            : this.opts.mutant === 'no-chain-rest' && MODEL_INFO.chain_sleeps ? '; H-CHAINREST left out (the mutant no-chain-rest): the application\'s event task sleeps in the touch driver\'s wake' : ': no reason read'));
       }
       this.device = from;
       const unmade = `${cause}: the application made no output change to the ${want} on the eye sensor's event (state ${state}); ` +

@@ -12,9 +12,10 @@
 //       the vertical within 0.2 degree of pitch / 3, both valid, body orientation 0, for five tilts; and the TFT
 //       composite of the shooting screen's gauge (INFO) is green on the arc and the bar when level and loses the
 //       arc's green at roll 5 and the bar's at pitch 9 (the GUI redraws it natively, from PER_SLOPE's results)
-//   L4  Level Adjust's Adjust runs to completion: Setup page 6 row 3, Adjust, OK; within 2 s of lab time the GUI is at
-//       its message receive again, back on the shooting screen, and the store's user pose 0 holds the sample of the
-//       tilt it was adjusted at (x, y, z) and 250 (25.0 degC)
+//   L4  Level Adjust's Adjust runs to completion: Setup page 6 row 3, Adjust, OK; within 2 s of lab time (in 50 ms
+//       waits, as the player runs it) the GUI is at its message receive again, after the sampling's 12 samples (about
+//       1 s; E147's 30 ms cycle about 0.4 s), back on the shooting screen, and the store's user pose 0 holds the
+//       sample of the tilt it was adjusted at (x, y, z) and 250 (25.0 degC)
 // With PER_ROTATE natively (H-ROTINIT; --rotate auto, the play default since 2026-11-23, which every group here
 // runs with; R1 and R2 run by --only, not by default):
 //   R1  PER_ROTATE's orientation with its own hysteresis: the session starts reporting index 1 (EXIF code 1); turned
@@ -79,6 +80,14 @@ function withPlayer(mutant, fn, extra = {}) {
   pl.open_session();
   try { ready(pl.session); return fn(pl, pl.session, pl.session.lab); } finally { pl.close_session(); }
 }
+// L4's lab time runs in waits of RUN_SLICE_MS, as the idle player and a scripted session run a wait (src/lab/player.mjs
+// SLICE_NS, host/session.mjs WAIT_SLICE_MS): the stand-ins' replies are delivered at the end of each step (src/lab/
+// play.mjs PlaySession end, camapp.tick), so one long WAIT holds them to its end. After Adjust's sampling the
+// application asks TAKE_FUNC for commands 29 and 25 (S-MODACK's replies, or with TAKE natively the camera driver's
+// request 6 completion, S-TAKEREQ) before it returns the GUI to the shooting screen, so under control camapp 3 the
+// GUI's way back starts at the end of the wait it falls in; on E146 and E147 it ends in the touch driver's wake, whose
+// 1 ms sleep (src/fw/models.mjs chain_sleeps) one long WAIT left the GUI in at its end (X, docs/hle-gaps/4.1.md 4.1.36)
+const RUN_SLICE_MS = 50;
 // lab time in 50 ms waits while the GUI task is not at its message receive (at most 2 s), as a user's next key comes
 // after the screen has settled; and after the open, until the application has the GUI on the shooting screen (at
 // once on E143, X; E146's application takes about 100 ms of lab time)
@@ -184,8 +193,15 @@ function l4(mutant = null) {
     g.eq('Setup page 6 row 3 opens Level Adjust (panel 387)', s.state().panel, 387);
     key(pl, 'down');
     key(pl, 'ok');
-    s.wait(2000);
+    const t0 = lab.lab_time();
+    let back = null;
+    for (let i = 0; i < 2000 / RUN_SLICE_MS; i++) {
+      s.wait(RUN_SLICE_MS);
+      if (back === null && s.gui_busy() === null) back = Math.round((lab.lab_time() - t0) / 1e6);
+    }
     g.true('the GUI is at its message receive again', s.gui_busy() === null, s.gui_busy() ?? '');
+    const cycle = MODEL_INFO.acc.cycle_ms ?? 80;     // the sampling waits for 12 counter moves: more than 10 cycles
+    g.true(`it is back within 2 s, after the sampling's 12 samples (more than 10 of ACC_MAIN's ${cycle} ms cycles)`, back !== null && back > 10 * cycle && back < 2000, `back at ${back} ms`);
     g.eq('the GUI is back on the shooting screen', lab.state(), STATE_SHOOTING);
     const user = USER_POSE.map((k) => (lab.call(STORE_READ, { d0: k, d1: 0, a0: 0 }, null, null, 20000).d0 << 16) >> 16);
     g.eq('the store\'s user pose 0 is the adjusted sample and 25.0 degC', user, [...sample, 250]);

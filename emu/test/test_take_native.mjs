@@ -51,8 +51,9 @@
 //                   callback and S-AFMKNT: the picture on the card, TAKE_MAIN's reply after it, StlEnd2's take-complete
 //                   event natively, 791, 790, 786 and the standby (round 2); the mutant no-takebc leaves StlRdy2 on
 //                   its pending bit 0x20000. Round 3: S1 released during the still: TAKE_EXPOSE's still end 5 -> 1, no
-//                   RdyAbort 0x401; the mutant no-aehold (the 0x601's AE answered after its step) leaves TAKE_EXPOSE in
-//                   5, StlTake's TAKE_FOCUS RELEASE_END, and the next S1's 0x400 logs 0x0e001f04
+//                   RdyAbort 0x401, the shot's 782 after the power manager's status publish where that falls after the
+//                   shot, else at the next S1; the mutant no-aehold (the 0x601's AE answered after its step) leaves
+//                   TAKE_EXPOSE in 5, StlTake's TAKE_FOCUS RELEASE_END, and the next S1's 0x400 logs 0x0e001f04
 //   node emu/test/test_take_native.mjs [session|through|rec|power|still|control]
 import { fileURLToPath } from 'node:url';
 import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
@@ -81,6 +82,9 @@ const TPM_SLOT1 = A(0x62A48764) + 24;
 // TAKE_EXPOSE's state byte (1 on; the take-ready's 0x400, 0x503, 0x500 step it 1 -> 2 -> 3 -> 4, 0x501 back to 1,
 // a movie's 0xc00 4 -> 7; 4.1.32) and its refusal of a command in the wrong state, logged through EXP
 const EXPOSE_STATE = A(0x62ABD78A), EXPOSE_REFUSED = 0x0E001F04;
+// the module event post (src/lab/camapp.mjs MODULE_EVENT_PUBLISH) and the power manager's status event, which its 1 s
+// poll (0x500441b8 -> 0x500445c8) publishes at the poll after the status changes (4.1.33 round 4)
+const MODULE_EVENT_POST = A(0x50025095), POWER_STATUS = 0x040A0074;
 
 async function open(extra = {}, still = false) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -296,22 +300,30 @@ export async function stillSession() {
       x = await open({}, true);
       const { lab, s, ca, take, idle, seq, state } = x;
       const refused = () => lab.kernel.errors.filter(([c]) => (c >>> 0) === EXPOSE_REFUSED).length;
+      // the power manager's status publish (POWER_STATUS through the module event post): whether it fell after the
+      // shot's 786, i.e. in the releases' wait
+      const pubs = [];
+      lab.wrap(MODULE_EVENT_POST, (prev) => (h, r) => { if ((r.d0 >>> 0) === POWER_STATUS) pubs.push(seq.includes('101:786')); return prev(h, r); });
       idle(1000);
       s.key('s1', 'down'); ca.pump(); idle(600);
       const r0 = take.requests.length;
+      const q0 = seq.length;
       s.key('s2', 'down'); ca.pump(); idle(30); s.key('s2', 'up'); ca.pump(); s.key('s1', 'up'); ca.pump(); idle(3000);
-      const rq = take.requests.slice(r0);
+      const rq = take.requests.slice(r0), releases = seq.slice(q0), afterShot = pubs.includes(true);
       const fe = rq.find((q) => q.dir === 'out' && q.task === 'TAKE_MAIN' && q.name === 'TAKE_FOCUS' && q.token === 0x53);
       const f401 = rq.some((q) => q.dir === 'out' && q.task === 'TAKE_MAIN' && q.name === 'TAKE_FOCUS' && q.command === 0x401);
       const e0 = refused();
       ok(ca.card_images() === 1 && state() === 'Idle' && fe?.command === 0xE01 && !f401 && lab.sim.read(EXPOSE_STATE, 1)[0] === 1,
         `${tag}: a picture, TAKE_MAIN Idle, StlTake's TAKE_FOCUS RELEASE_END (${h8(fe?.command ?? 0)}), no 0x401, TAKE_EXPOSE back at 1 (${lab.sim.read(EXPOSE_STATE, 1)[0]}): ${ca.card_images()} ${state()}`);
+      // the shot's BufferFree 782 follows the power manager's status publish when that falls after the shot (786),
+      // else it comes at the next S1, in phase 102 after 826 (4.1.19's free at the next S1); where the publish falls is
+      // the 1 s poll's phase at the test's S1 (X, 4.1.36: E143 after the shot, E146 and E147 before it at S1)
+      const at782 = releases.indexOf('101:782');
+      ok(afterShot ? at782 > releases.indexOf('101:786') : at782 < 0, `${tag}: 782 at the releases ${afterShot ? 'after 786, the status published after the shot' : 'not, the status published before the shot'}: ${releases}`);
       seq.length = 0; s.key('s1', 'down'); ca.pump(); idle(600);
-      // (E146 and E147, 4.1.35: the shot's BufferFree 782 comes at this S1, in phase 102 after 826, not at the releases
-      // as on E143: the shot's free at the next S1, 4.1.19's; X, why the bodies differ here is not read)
-      const s1 = seq.splice(0), late782 = ['101:826', '102:782', ...S1_AF.slice(1)];
-      ok((JSON.stringify(s1) === JSON.stringify(S1_AF) || (!ON_LAB_MODEL && JSON.stringify(s1) === JSON.stringify(late782))) && refused() === e0,
-        `${tag}: the next S1 as the first${ON_LAB_MODEL ? '' : ' (782 in 102 at most)'} (${s1}), no 0x0e001f04 (${refused() - e0})`);
+      const s1 = seq.splice(0), want = afterShot ? S1_AF : ['101:826', '102:782', ...S1_AF.slice(1)];
+      ok(JSON.stringify(s1) === JSON.stringify(want) && refused() === e0,
+        `${tag}: the next S1 as the first${afterShot ? '' : ', 782 in 102 after 826'} (${s1}), no 0x0e001f04 (${refused() - e0})`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
   }

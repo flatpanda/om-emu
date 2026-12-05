@@ -311,7 +311,10 @@ export const CA_PROP_SITE = A(0x50B76DBE);
 // answers non-zero: S1 held on the Super Control Panel's item, X). What they read is the components' own 0
 // (0x50ca4ae1, X), and no call of the setter 0x50ab6299 writes 3 there (docs/hle-gaps/4.1.md 4.1.12)
 export const CMP_MODULE9_READERS = [A(0x50C78BB4), A(0x50ABB044), A(0x50D78808), A(0x50D78815), A(0x50C8A335),
-  A(0x50CA4A37), A(0x50CE6F8B)];   // (0x50ce6f8b: reached with module 9 in state 1, the native route's kind 0, X)
+  A(0x50CA4A37)];
+// --take native's kind 0 alone (4.1.30): 0x50ce6f8b, reached with module 9 in state 1 (X). Elsewhere it stays a scope
+// error: it acts on S-TAKEOVER's 2 (0x50ce6f8b..0x50ce6fab), and the unplug with the lever on stops there (4.3.43)
+export const CMP_MODULE9_READERS_KIND0 = [A(0x50CE6F8B)];
 // the target table at 0x606214a0 (docs/om1-shutter-spec.md 2.2) without DISPLAY (0x88), plus PC_PD_CMD_EXEC (0xcf):
 // E143's module queues by name, each the target table's entry at its target (src/fw/facts.mjs API_TARGETS_E143), which
 // a ported body's fact 'api.queues' gives from its own table (src/fw/facts.mjs apiTargets: its ids differ, E122's
@@ -1150,6 +1153,7 @@ export class CamApp {
     // its application reaches (CA_MODULE9_READERS)
     for (const r of [...CA_MODULE9_READERS, ...fact('app.module9_readers', [])]) lab.takeover_allowed.add(r);
     if (this.native_tra) for (const r of CMP_MODULE9_READERS) lab.takeover_allowed.add(r);
+    if (this.native_tra && s.native_boot_through) for (const r of CMP_MODULE9_READERS_KIND0) lab.takeover_allowed.add(r);
     lab.prop_sites.push(CA_PROP_SITE);
     this.install();
     if (this.native_tra) this.imgpro_init();                                       // H-IMGPROINIT, S-STAGE9

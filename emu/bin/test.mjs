@@ -1345,7 +1345,8 @@ bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + wk.bad.
 }
 // H-SERVSTART over 8 full shots under control camapp 3 (test_servmain.mjs; E143's default, E146 and E147 with camapp
 // 3): SERV_MAIN takes the AF module's four events of each shot, so the fifth and later shots record; its control (the
-// mutant no-servstart) stops at the fifth S1's send to the full queue 253
+// mutant no-servstart) stops at the send to the full queue 253: the fifth S1's, the fourth shot's last on E143's native
+// TAKE route (its start posts one event there first)
 {
   const { spawnSync } = await import('node:child_process');
   for (const m of ['E143', 'E146', 'E147']) for (const arg of [[], ['--control']]) {

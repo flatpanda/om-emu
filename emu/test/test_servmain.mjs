@@ -11,7 +11,10 @@
 //                    queue (OlyQeWr, E143 0x509b2321, not reached); SERV_MAIN waits on its flag after each shot
 //   control          the same session with the mutant no-servstart (H-SERVSTART left out): four pictures, then the
 //                    fifth S1 stops the session at the AF module's send to its event queue (tsnd_dtq without a timeout
-//                    on a full queue, from E143 0x509b2431), the stop before 2026-12-03's fix
+//                    on a full queue, from E143 0x509b2431), the stop before 2026-12-03's fix. On the native TAKE route
+//                    (E143's default since 2026-12-04) the queue takes one event more at the start (0x03010000, posted
+//                    from 0x50420165 in task 57, X), so the fourth shot's last event is the one that waits, after its
+//                    picture (docs/hle-gaps/4.1.md 4.1.32)
 //   The addresses per body: SERV (E146's and E147's are E143's code instruction for instruction, D; src/fw/models.mjs
 //   serv_main there)
 //   node emu/test/test_servmain.mjs [--session] [--control] [--shots N]
@@ -56,6 +59,9 @@ export async function servMainSession({ shots = SHOTS, control = false } = {}) {
         `H-SERVSTART in use, SERV_MAIN's task ${tid} (entry ${h8(MODEL_INFO.serv_main.task)}: tasks ${JSON.stringify(ids)}) waiting after the bring-up (state ${tid && lab.nk.state(tid)})`);
     }
     const [q0, q1] = lab.sim.read(A.queue, 2), qid = q0 | (q1 << 8);   // the event queue's id (E143: 253)
+    // (the control's stop: the shot whose post finds the queue full; one shot sooner on the native TAKE route, whose
+    // start posts 0x03010000 there first)
+    const stopAt = s.camapp.take?.native_route ? 4 : 5;
     t.queue = qid;
     const posts = [], reads = [];
     let writes = 0;
@@ -72,8 +78,8 @@ export async function servMainSession({ shots = SHOTS, control = false } = {}) {
       } catch (e) {
         const msg = String(e?.message ?? e);
         if (control) {
-          ok(k === 5 && s.camapp.images.length === 4 && msg.includes(`tsnd_dtq with timeout -1 waits on a full queue: queue ${qid}`) && msg.includes(h8(A.send)),
-            `control: the session stops at the fifth shot's send to queue ${qid} from ${h8(A.send)} (shot ${k}, ${s.camapp.images.length} pictures): ${msg.slice(0, 300)}`);
+          ok(k === stopAt && s.camapp.images.length === 4 && msg.includes(`tsnd_dtq with timeout -1 waits on a full queue: queue ${qid}`) && msg.includes(h8(A.send)),
+            `control: the session stops at shot ${stopAt}'s send to queue ${qid} from ${h8(A.send)} (shot ${k}, ${s.camapp.images.length} pictures): ${msg.slice(0, 300)}`);
           t.stopped = k;
         } else ok(false, `shot ${k}: the session stopped: ${msg.slice(0, 600)}`);
         break;
@@ -87,7 +93,7 @@ export async function servMainSession({ shots = SHOTS, control = false } = {}) {
       ok(lab.sim.read(A.subs, 1)[0] === 0 && writes === 0 && lab.nk.state(tid) === 4,
         `shot ${k}: no subscriber (count ${lab.sim.read(A.subs, 1)[0]}), no write to one (${writes}), SERV_MAIN waiting (state ${lab.nk.state(tid)})`);
     }
-    if (control) ok(t.stopped === 5, `control: the session stopped at shot 5 (stopped at ${t.stopped ?? 'none'})`);
+    if (control) ok(t.stopped === stopAt, `control: the session stopped at shot ${stopAt} (stopped at ${t.stopped ?? 'none'})`);
     else ok(s.camapp.images.length === shots, `${shots} pictures in one camapp 3 session (${s.camapp.images.length})`);
   } catch (e) {
     ok(false, `the session stopped: ${String(e?.message ?? e).slice(0, 600)}`);

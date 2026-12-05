@@ -94,6 +94,20 @@
 //   S-TAKECAM   (as the probe's) also request 145, which RdyAbort makes after BC_EXEC 38 (X: from TAKE's helper
 //               0x502cd411, with the completion 0x502cd4d0 that request 144 carries; the driver posts its handler
 //               0x501558b8 as a deferred call, 4.2.3)
+// Round 2 of the native route (docs/hle-gaps/4.1.md 4.1.29), at the default lever API_LEVER_SW_1 (S-AF) and across the
+// through start (the menu's close, the return from playback):
+//   S-TAKEAE    also EXP's side of TAKE_EXPOSE's other commands (TAKE_AE.exp_*): a request EXP's API posts to EXP_MOVIE is
+//               not posted and EXP_MOVIE's answer {u16 0, 0, 0} goes to EXP_MOVIE_POST after the step (take_ae_exp); EXP's
+//               frame-synchronous evaluation 0x5058bf17 is not run and returns 0 (take_ae_frame), and the frame loop's
+//               answer TAKE_EXPOSE then waits for on EXP_MOVIE_POST comes after the step (take_ae_wait)
+//   S-FCSREQ    the AF library's posts to FCS_MOVIE_EXEC and FCS_IP_EXEC (FCS_REQ): not posted; the reader's reply
+//               {u16 0, token, parameter} to word 0 after the step (fcs_req)
+//   S-FCSRESULT RELEASE_READY_START's armed result and end relays: S-AFRESULT's publish, then both relays natively after
+//               the step (FCS_RESULT, fcs_result)
+//   H-TAKEMOV   TAKE_MOV's init and task (TAKE_MOV_E143, mov_bring_up)
+//   S-TAKECAM   no completion call for request 8 (CAM_NO_COMPLETION; every route), and the through request's end at
+//               TAKE_FUNC's through stop (CAM_THROUGH, through_end)
+//   (every route) TAKE's tasks' module events through the system's publish go to the application natively (TAKE_EVENT)
 import { FirmwareError, where, disasm } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { OLYQEWR } from './display.mjs';
@@ -178,9 +192,16 @@ const USF = { gate_on: 0x50064A69 };
 // per-frame event slots, 0x500 0x506dfaa0, 0x600 0x506dfcde, 0xb00 0x506df079 (mask 0x10193) and 0xd00 0x506df8f0 (X:
 // the record read in the session). The front end would fire them each frame (4.2.3) and complete the request when
 // it ends (I); the lab runs no frame, so the stand-in accepts it and calls nothing
-const CAM_THROUGH = { from: 0x506DEFA9 };
+// Its end (the native route, 2026-12-04, 4.1.29; D unless tagged): the through stop (TAKE_FUNC's 0x503a40af, at the
+// return to playback) sets the stop word 0x62a41624 through 0x506decc1 -> 0x506defad, which the request's per-frame
+// callbacks read (0x506dffaf), and waits on its flag (0x60043120) bit 1 (0x503a40ee -> 0x503a50a5); the request's
+// completion 0x506defc1 calls the word 0x62a41718's function, 0x506decc9 (X), whose 0x506da4ba sets that bit (X:
+// called from 0x506decd9). The front end would end the request at its next frame after the stop (I); the stand-in
+// calls the completion after the step in which the stop was set. The through stop then hands TAKE_MOV a function
+// (0x503a7bb8, H-TAKEMOV) and waits on its own flag for bit 0x200
+const CAM_THROUGH = { from: 0x506DEFA9, stop: 0x506DEFAD };
 // S-TAKEAE (the native route): TAKE_EXPOSE's queue and the commands answered in its reply form
-const TAKE_AE = { queue: 0x5B, commands: new Set([0x500, 0x501, 0x600]) };
+const TAKE_AE = { queue: 0x5B, commands: new Set([0x500, 0x501, 0x600]), exp_queue: 0x17, exp_post: 0x18, exp_frame: 0x5058BF17, exp_frame_wait: 0x50553A97 };
 const CAM_REQUESTS = { 148: 'TAKE_FUNC_CP command 0, 0x502cd948', 6: 'TAKE_FUNC_CP command 0, 0x502cda61', 5: 'TAKE_FUNC_CP command 25, 0x506d99db' };
 const LIMIT = 2000000;
 // Round 2 (H-TAKEMAIN, S-THRTAKEOVER; the header's round-2 paragraph). TAKE_MAIN's loop (0x503996c3) waits on its flag
@@ -225,7 +246,12 @@ export class TakeProbe {
     this.callers = new Map();  // helper entry -> its caller's return address (the last call)
     this.native = new Set(Object.keys(TAKE_QUEUES).map(Number));
     this.native_route = session.opts.take === 'native';   // --take native (4.1.28): S-TAKEAE
+    this.mov_tid = null;                                  // H-TAKEMOV's task (the native route)
+    this.through_rq = null;                               // S-TAKECAM's open through request {q, cb} (the native route)
+    this.through_ends = 0;
     this.ae_answers = 0;                                  // S-TAKEAE's replies so far
+    this.fcs_req_answers = 0;                             // S-FCSREQ's replies so far
+    this.ae_frames = 0;                                   // S-TAKEAE's EXP frame evaluations not run
   }
   queue_word(n) { const b = this.lab.sim.read(TAKE_E143.queue_words + 2 * (n - 1), 2); return b[0] | b[1] << 8; }
   name(q) {
@@ -273,6 +299,9 @@ export class TakeProbe {
       this.log.push(['command', `${task} takes command ${w[2]} (reply queue ${w[0]}, token ${h8(w[1])}, parameter ${h8(w[3])})`]);
     }, 'S-TAKEREQ (command)');
     lab.hook(CAM.request, (h, r) => this.cam_request(h, r), 'S-TAKECAM');
+    lab.hook(TAKE_AE.exp_frame, (h, r) => this.take_ae_frame(h, r), 'S-TAKEAE (EXP frame)');
+    lab.observe(CAM_THROUGH.stop, () => this.through_end(), 'S-TAKECAM (the through stop)');
+    lab.observe(TAKE_AE.exp_frame_wait, (l, r) => this.take_ae_wait(r), 'S-TAKEAE (EXP frame wait)');
     lab.hook(USF.gate_on, (h, r) => this.usf_gate(h, r), 'S-TAKEUSF');
     lab.wrap(OLYQEWR, (prev) => (h, r) => (this.tids && this.task() ? this.send(h, r, prev) : prev(h, r)), null);
     this.neighbours_install();                                          // round 2 (below)
@@ -303,6 +332,7 @@ export class TakeProbe {
     this.neighbours_bring_up();                                         // round 2 (below)
     this.cam_exp_bring_up();                                            // round 4: H-EXPINIT (--cpu2 native)
     this.bring_up_main();
+    if (this.native_route) this.mov_bring_up();                         // H-TAKEMOV (the native route)
     this.stb_bring_up();                                                // the strobe (below)
     this.focus_bring_up();                                              // round 3 (below)
   }
@@ -334,6 +364,8 @@ export class TakeProbe {
     const via = disasm(r.mdr) === TAKE_E143.send_return ? this.send_via : disasm(r.mdr), from = this.sender(r.mdr);
     const w = [0, 1, 2, 3].map((k) => (4 * k < n ? lab.sim.u32(m + 4 * k) >>> 0 : 0));
     if (this.native_route && this.s.opts.mutant !== 'no-takeae' && q === TAKE_AE.queue && TAKE_AE.commands.has(w[2])) return this.take_ae(h, r, task, w, via, from);   // S-TAKEAE
+    if (this.native_route && this.s.opts.mutant !== 'no-takeae' && task === 'TAKE_EXPOSE' && q === TAKE_AE.exp_queue) return this.take_ae_exp(h, r, task, w, via, from);   // S-TAKEAE (EXP)
+    if (this.native_route && FCS_REQ.queues[q] && this.s.opts.mutant !== 'no-fcsreq') return this.fcs_req(h, r, task, q, w, via, from);   // S-FCSREQ
     if (this.focus_tid && this.focus_post(h, r, prev, task, q, via, w, from)) return;   // round 3
     if (this.native.has(q) || via === T_REPLY || FOCUS_REPLIES.has(via)) {       // natively, recorded (round 3 too)
       const reply = via === T_REPLY || NB.replies.has(via);              // (round 2: TAKE_EXPOSE's own reply too)
@@ -366,6 +398,44 @@ export class TakeProbe {
     this.pending.push({ what: `{0, 0x${w[1].toString(16)}, ${h8(w[3])}} -> queue ${w[0]} (TAKE_EXPOSE 0x${w[2].toString(16)}'s reply, S-TAKEAE)`, run: () => { this.reply(w[0], [0, w[1], w[3]]); this.ae_answers += 1; } });
     this.record({ task, queue: TAKE_AE.queue, name: 'TAKE_EXPOSE', command: w[2], parameter: w[3], token: w[1], sync: via === NB.imd_send_return, from, via, answer: `S-TAKEAE: TAKE_EXPOSE's reply {0, token, parameter} to queue ${w[0]}` });
     h.finish(r, { d0: 0 });
+  }
+  // S-TAKEAE (EXP_MOVIE's side): TAKE_EXPOSE's request to EXP_MOVIE, w its words, not posted; EXP_MOVIE's answer
+  // {u16 0, 0, 0} to word 0 (EXP_MOVIE_POST) after the step
+  take_ae_exp(h, r, task, w, via, from) {
+    if (w[0] !== TAKE_AE.exp_post) throw new TakeError(`S-TAKEAE: ${task} sends EXP_MOVIE 0x${w[2].toString(16)} with the reply queue ${w[0]}, not EXP_MOVIE_POST, from ${h8(from)}`);
+    this.pending.push({ what: `{0, 0, 0} -> EXP_MOVIE_POST (EXP_MOVIE 0x${w[2].toString(16)}'s answer, S-TAKEAE)`, run: () => { this.reply(w[0], [0, 0, 0]); this.ae_answers += 1; } });
+    this.record({ task, queue: TAKE_AE.exp_queue, name: 'EXP_MOVIE', command: w[2], parameter: w[3], token: w[1], sync: false, from, via, answer: `S-TAKEAE: EXP_MOVIE's answer {0, 0, 0} to EXP_MOVIE_POST` });
+    h.finish(r, { d0: 0 });
+  }
+  // S-FCSREQ (the native route; FCS_REQ's comment): a post to FCS_MOVIE_EXEC or FCS_IP_EXEC from TAKE's tasks, w its
+  // words, not posted; its reader's reply {u16 0, token, parameter} to word 0 after the step
+  fcs_req(h, r, task, q, w, via, from) {
+    const Q = FCS_REQ.queues[q];
+    if (w[0] !== Q.post) throw new TakeError(`S-FCSREQ: ${task} sends ${Q.name} 0x${w[2].toString(16)} with the reply queue ${w[0]}, not ${Q.post_name}, from ${h8(from)}: no reading of what waits there`);
+    this.pending.push({ what: `{0, 0x${w[1].toString(16)}, ${h8(w[3])}} -> ${Q.post_name} (${Q.reader} 0x${w[2].toString(16)}'s reply, S-FCSREQ)`, run: () => { this.reply(w[0], [0, w[1], w[3]]); this.fcs_req_answers += 1; } });
+    this.record({ task, queue: q, name: Q.name, command: w[2], parameter: w[3], token: w[1], sync: false, from, via, answer: `S-FCSREQ: ${Q.reader}'s reply {0, token, parameter} to ${Q.post_name}` });
+    h.finish(r, { d0: 0 });
+  }
+  // S-TAKEAE (EXP's frame-synchronous evaluation, TAKE_AE.exp_frame): from TAKE_EXPOSE's task on the native route not
+  // run; it returns 0, and EXP's API posts the request to EXP_MOVIE instead (0x50553805..0x5055380e), which take_ae_exp
+  // answers; from any other task, or off the route, natively
+  take_ae_frame(h, r) {
+    const task = this.tids ? this.task() : null;
+    if (!this.native_route || this.s.opts.mutant === 'no-takeae' || task !== 'TAKE_EXPOSE') return this.lab.passthrough(r);
+    const a = r.a0 >>> 0, b = this.lab.sim.read(a + 24, 2), kind = b[0] | b[1] << 8;
+    this.ae_frames += 1;
+    this.record({ task, queue: null, name: 'EXP frame evaluation', command: kind, parameter: a, token: null, sync: true, from: disasm(r.mdr), via: `EXP ${h8(TAKE_AE.exp_frame)}`, answer: 'S-TAKEAE: not run, 0 (EXP\'s API posts the request to EXP_MOVIE)' });
+    h.finish(r, { d0: 0 });
+  }
+  // S-TAKEAE (EXP's frame path, TAKE_AE.exp_frame_wait): TAKE_EXPOSE about to wait on EXP_MOVIE_POST for EXP_MOVIE's
+  // frame loop's answer to the request EXP's API queued without a post (0x505539bc..0x50553a97); EXP_MOVIE's answer
+  // {u16 0, 0, 0} there after the step
+  take_ae_wait(r) {
+    const task = this.tids ? this.task() : null;
+    if (!this.native_route || this.s.opts.mutant === 'no-takeae' || task !== 'TAKE_EXPOSE') return;
+    const a = r.a3 >>> 0, b = this.lab.sim.read(a + 24, 2), kind = b[0] | b[1] << 8;
+    this.pending.push({ what: `{0, 0, 0} -> EXP_MOVIE_POST (EXP_MOVIE's frame-loop answer to 0x${kind.toString(16)}, S-TAKEAE)`, run: () => { this.reply(TAKE_AE.exp_post, [0, 0, 0]); this.ae_answers += 1; } });
+    this.record({ task, queue: TAKE_AE.exp_post, name: 'EXP_MOVIE_POST', command: kind, parameter: a, token: null, sync: true, from: TAKE_AE.exp_frame_wait, via: 'EXP 0x505539bc', answer: 'S-TAKEAE: EXP_MOVIE\'s frame-loop answer {0, 0, 0} to EXP_MOVIE_POST' });
   }
   // a synchronous request from TAKE: recorded, status 0
   sync_request(h, r, path) {
@@ -401,7 +471,7 @@ export class TakeProbe {
   cam_request(h, r) {
     const lab = this.lab, task = this.tids ? this.task() : null;
     if (!task) return this.cam_native(r);                               // (round 4: recorded, natively)
-    const q = r.a0 >>> 0, b = lab.sim.read(q, 4), id = b[0] | b[1] << 8, cb = lab.sim.u32(q + CAM.callback) >>> 0;
+    const q = r.a0 >>> 0, b = lab.sim.read(q, 4), id = b[0] | b[1] << 8, cb = CAM_NO_COMPLETION.has(id) ? 0 : lab.sim.u32(q + CAM.callback) >>> 0;
     const through = id === 7 && task === 'TAKE_FUNC' && disasm(r.mdr) === CAM_THROUGH.from;   // the through start's frame request
     if (!CAM_REQUESTS[id] && !through) {
       const slots = [];
@@ -409,7 +479,7 @@ export class TakeProbe {
       throw new TakeError(`${task} makes the camera driver's request ${id} (bytes +2 ${b[2]}, +3 ${b[3]}; completion ${cb ? h8(disasm(cb)) : 'none'}, +64 ${h8(lab.sim.u32(q + 64))}, +68 ${h8(lab.sim.u32(q + 68))}${slots.length ? `; ${slots.join(', ')}` : ''}) from ${where(r.mdr)}: not a request the probe knows`);
     }
     let answer = 'none: no completion callback';
-    if (through) answer = 'accepted (0): no completion and no frame event (the front end runs no frame)';
+    if (through) { answer = 'accepted (0): no completion and no frame event (the front end runs no frame)'; this.through_rq = { q, cb }; }
     else if (cb) {
       const at = disasm(cb);
       this.pending.push({ what: `camera driver request ${id}: completion ${h8(at)}(0, request)`, run: () => lab.calls(at, { d0: 0, a0: q }, undefined, undefined, LIMIT) });
@@ -417,6 +487,18 @@ export class TakeProbe {
     }
     this.record({ task, queue: null, name: `camera driver request ${id} (${through ? 'TAKE_FUNC, the through start 0x506defa2' : CAM_REQUESTS[id]})`, command: id, parameter: b[3], token: null, sync: false, from: disasm(r.mdr), via: 'camera driver 0x502a4a46', answer });
     h.finish(r, { d0: 0 });
+  }
+  // S-TAKECAM's end of the through request (the native route; CAM_THROUGH's comment): TAKE_FUNC has set the through
+  // stop (0x506defad); after the step the request's completion natively, with status 0 and the request, as cam.c calls
+  // a request's completion when it ends
+  through_end() {
+    const t = this.through_rq;
+    if (!this.native_route || !t || !t.cb || this.s.opts.mutant === 'no-throughend') return;
+    this.through_rq = null;
+    const lab = this.lab, at = disasm(t.cb);
+    this.through_ends += 1;
+    this.pending.push({ what: `the through request 7's end: its completion ${h8(at)}(0, request) (S-TAKECAM)`, run: () => lab.calls(at, { d0: 0, a0: t.q }, undefined, undefined, LIMIT) });
+    this.record({ task: this.task(), queue: null, name: 'camera driver request 7 (the through start), its end', command: 7, parameter: t.q, token: null, sync: false, from: CAM_THROUGH.stop, via: 'camera driver 0x502a4a46', answer: `S-TAKECAM: its completion ${h8(at)} with status 0 after the step` });
   }
   // S-TAKEUSF
   usf_gate(h, r) {
@@ -560,6 +642,22 @@ export class TakeProbe {
     this.log.push(['init', `TAKE_MAIN task ${tids.main}, TAKE_MAIN_CP task ${tids.cp} waiting`]);
   }
 
+  // H-TAKEMOV (the native route; TAKE_MOV_E143's comment): TAKE_MOV's init natively, then its task started; it waits
+  // on its flag
+  mov_bring_up() {
+    const lab = this.lab, M = TAKE_MOV_E143;
+    lab.call(M.init, null, null, null, LIMIT);
+    const b = lab.sim.read(M.tid, 2), t = b[0] | b[1] << 8, e = lab.nk.entry(t);
+    if (e !== M.entry || lab.nk.state(t) !== 0x10) throw new TakeError(`H-TAKEMOV: task ${t} has entry ${h8(e)} state ${lab.nk.state(t)}, not a dormant ${h8(M.entry)}`);
+    lab.lt.allow.add(e);
+    const [rc] = lab.nk.svc('act_tsk', { d0: t });
+    if (rc !== 0) throw new TakeError(`H-TAKEMOV: act_tsk(${t}) = ${rc}`);
+    this.mov_tid = t;
+    this.s.settle('H-TAKEMOV');
+    if ((lab.nk.state(t) & 0xF) !== 4) throw new TakeError(`H-TAKEMOV: TAKE_MOV (task ${t}) is not waiting after its start (state ${lab.nk.state(t)})`);
+    this.log.push(['init', `TAKE_MOV task ${t} waiting`]);
+  }
+
   // ---- the strobe natively (docs/hle-gaps/4.12.md 4.12.1; H-STBINIT, S-HOTSHOE; STB_E143 below the class) ----
   // install(): STB_EXTERNAL's queue joins the native ones (S-TAKEREQ no longer takes it); its reply to a requester is
   // recorded ({dir 'out', task 'STB_EXTERNAL', status, token}); the hot shoe's channel (shoe.mjs)
@@ -628,7 +726,9 @@ export class TakeProbe {
       const m = (r.sp >>> 0) + 4, w = [0, 1, 2, 3].map((k) => l.sim.u32(m + 4 * k) >>> 0);
       this.requests.push({ dir: 'in', task: F.name, command: w[2], reply: w[0], token: w[1], parameter: w[3] });
       this.log.push(['command', `${F.name} takes command 0x${w[2].toString(16)} (reply queue ${w[0]}, token ${h8(w[1])}, parameter ${h8(w[3])})`]);
+      if (w[2] === FCS_RESULT.command && this.native_route && this.s.opts.mutant !== 'no-fcsresult') this.pending.push({ what: 'S-FCSRESULT: the AF\'s result and end for RELEASE_READY_START', run: () => this.fcs_result() });
     }, 'H-TAKEFOCUS (command)');
+    this.fcs_results = [];
   }
   // H-TAKEFOCUS (from bring_up, after H-TAKEMAIN): the two inits natively, then act_tsk; TAKE_FOCUS waits on its queue
   focus_bring_up() {
@@ -644,6 +744,25 @@ export class TakeProbe {
     this.s.settle('H-TAKEFOCUS');
     if ((lab.nk.state(t) & 0xF) !== 4) throw new TakeError(`H-TAKEFOCUS: task ${t} is not waiting after its start (state ${lab.nk.state(t)})`);
     this.log.push(['init', `TAKE_FOCUS task ${t} waiting`]);
+  }
+  // S-FCSRESULT (the native route; FCS_RESULT's comment): after the step in which TAKE_FOCUS took RELEASE_READY_START,
+  // where it left its result and end relays armed (the context's +108 / +116), the AF result's publish (S-AFRESULT's)
+  // and then both relays natively, result first, as the AF library's completion calls the two callbacks
+  fcs_result() {
+    const lab = this.lab, ctx = lab.sim.u32(FCS_RESULT.ctx) >>> 0;
+    const armed = { result: lab.sim.u32(ctx + FCS_RESULT.result_at) >>> 0, end: lab.sim.u32(ctx + FCS_RESULT.end_at) >>> 0 };
+    const rec = { t_ns: lab.lab_time(), result: armed.result, end: armed.end, published: false };
+    this.fcs_results.push(rec);
+    if (!armed.result && !armed.end) { this.log.push(['fcsresult', 'RELEASE_READY_START left no relay armed: nothing to answer']); return; }
+    const n0 = this.camapp.afresult_events;
+    this.camapp.af_result();
+    rec.published = this.camapp.afresult_events > n0;
+    for (const [k, at] of [['result', FCS_RESULT.result_relay], ['end', FCS_RESULT.end_relay]]) {
+      if (!armed[k]) continue;
+      lab.call(at, null, null, null, LIMIT);                              // (call-form: `call ...,[],4` / `[a2],8`)
+      this.log.push(['fcsresult', `TAKE_FOCUS's ${k} relay ${h8(at)} (TAKE_MAIN's ${h8(disasm(armed[k]))})`]);
+      this.s.settle(`S-FCSRESULT ${k}`);
+    }
   }
   // the kernel's synchronous send (0x5002e39d; TAKE_FOCUS's request API 0x506eab1f sends through it at 0x506ea9cc, with
   // the ready byte 1 every command but 0x601) from a probe task to TAKE_FOCUS's queue: natively, recorded once (its own
@@ -661,7 +780,7 @@ export class TakeProbe {
       prev(h, r);
       return true;
     }
-    if (via !== TAKE_EVENT.via || q !== TAKE_EVENT.queue) return false;
+    if (q !== TAKE_EVENT.queue || (via !== TAKE_EVENT.via && via !== TAKE_EVENT.publish)) return false;
     this.record({ task, queue: q, name: this.name(q), command: null, event: w[1], parameter: w[2], token: null, status: null, sync: false, from, via, answer: `native: TAKE's event 0x${w[1].toString(16).padStart(8, '0')} to the application` });
     prev(h, r);
     return true;
@@ -807,6 +926,10 @@ const STB_E143 = {
   received: 0x501B759B, message: 44,
 };
 const STB_ANSWER_MS = 1000, STB_STEP_MS = 10;
+// H-TAKEMOV: TAKE_MOV's init (USTART2's stage 2_d at 0x501e8f74, before TAKE_MAIN's init) and its task (task 0x70, the
+// tid word 0x60042e06, started at 0x501e8f9c), whose loop (0x506e4326) waits on its flag (0x6004309a) for bit 1
+// (0x506e458b) and bit 2 (0x503a7bd1: the function TAKE_FUNC left at 0x62a48498 through 0x503a7bb8)
+const TAKE_MOV_E143 = { init: 0x506E41FE, tid: 0x60042E06, entry: 0x506E4326 };
 // Round 3, TAKE_FOCUS natively (docs/hle-gaps/4.1.md 4.1.8; `--take probe`, E143):
 //   H-TAKEFOCUS after H-TAKEMAIN: TAKE_FOCUS's two inits natively in the boot's order, its interface's (0x506ea9d7,
 //               USTART2's stage 0x501e8e84 at 0x501e9088: its context pointer 0xa33d9560 -> 0xa33d9564, the ready byte
@@ -831,6 +954,16 @@ const FOCUS_E143 = {
   ready: 0xA33D955C,          // the ready byte (0x506ea9d7 clears it, 0x509a0e37 sets it, 0x509a0eb5)
   ksync_post: 0x5002E411,     // the kernel's synchronous send's own OlyQeWr return (its post of the message)
 };
+// S-FCSREQ: the AF library's two request queues, by id: their reader, the reply queue the poster names
+const FCS_REQ = {
+  queues: {
+    0x1C: { name: 'FCS_MOVIE_EXEC', reader: 'FCS_MOVIE', post: 0x1D, post_name: 'FCS_MOVIE_POST' },
+    0xA3: { name: 'FCS_IP_EXEC', reader: 'FCS_IP', post: 0xA4, post_name: 'FCS_IP_POST' },
+  },
+};
+// S-FCSRESULT: TAKE_FOCUS's context pointer, its result and end relays and the words they call (TAKE_MAIN's tokens 2
+// and 3), and RELEASE_READY_START's command
+const FCS_RESULT = { command: 0x300, ctx: 0xA33D9560, result_at: 108, end_at: 116, result_relay: 0x509AD948, end_relay: 0x509AF010 };
 // the replies that go natively to whatever queue the request named: TAKE_FOCUS's, and TAKE_MAIN's to the take
 // request's requester (0x50399c4f: {u16 status, token, parameter} through TAKE's send helper, whose call returns to
 // 0x50399ca6; RdyFcsRdy1's token 5 sends it, 0x503c2c47)
@@ -838,7 +971,10 @@ const FOCUS_REPLIES = new Set([FOCUS_E143.reply, 0x50399CA6]);
 for (const at of FOCUS_REPLIES) NB.replies.add(at);
 // TAKE's event post 0x502ce5e6 (d0 the queue, d1 the event, a0 the parameter: {u16 0, event, parameter} through TAKE's
 // send helper, whose call returns to 0x502ce613) to API_EVENT (queue 6, the application's)
-const TAKE_EVENT = { via: 0x502CE613, queue: 0x06 };
+// (the native route, 4.1.29) also the system's module event post's own OlyQeWr (0x503eaf3b: {u16, event, parameter}
+// to the queue word 0x600431d0, API_EVENT; its return 0x503eaf6a), which TAKE_EXPOSE's task reaches at S1 at
+// API_LEVER_SW_1 with the event 0x04030021 (X)
+const TAKE_EVENT = { via: 0x502CE613, queue: 0x06, publish: 0x503EAF6A };
 // S-TAKECAM's request 144: RdyFcsRdy1's 0x503c2d08 makes it (0x503c2e21) once tokens 0 and 11 are in; the driver posts
 // its handler 0x5015582d as a deferred call (IRQ 55's ring, 0x502a4b08), which queues a sequence item 144 (24 bytes
 // from the driver's pool, its completion 0x50155a00) through 0x501524c0; what the item drives is not read
@@ -847,6 +983,10 @@ CAM_REQUESTS[145] = 'TAKE_MAIN RdyAbort, after BC_EXEC 38';   // (the native rou
 // request 8 from TAKE_FOCUS's task at the through start back from playback (the AF code's 0x50908a7d, its call's return
 // 0x50908a84; X), with no completion: recorded and accepted, as 8 runs in the caller's task (0x501556fb, 4.2.3)
 CAM_REQUESTS[8] = 'TAKE_FOCUS, the AF code 0x50908a84';
+// requests whose handler calls no completion: 8's (0x501556fb..0x5015572b) reads the request's +12 and gives the movie
+// sequence's dispatcher a kind-3 message, and never the +72 slot, which the AF code's request on its stack leaves
+// unset (X: 0xa33d9591 there after the menu's close, which S-TAKECAM called before 2026-12-04, 4.1.29)
+const CAM_NO_COMPLETION = new Set([8]);
 // Round 4, cam.c and EXP natively (docs/hle-gaps/4.2.md 4.2.3; `--take probe`, E143):
 //   H-CAMINIT  before H-TAKEINIT: cam.c's first init (0x502a49ec, USTART's call at 0x50024aa2) natively: its error log
 //              state (0x501504c0), its four pools (0x501529dc: the request pool's free list at 0x6299726c, not

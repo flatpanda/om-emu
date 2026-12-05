@@ -3311,7 +3311,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "736eec12da263b5a1b836ae68238222a43630de94e3962e9a2b9eed90ce7d101",
+   "output": "5e7baecc4d085f0515790c796b1d06a61cb267cb4cf5ebf582ac6d27b44ea405",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -3339,7 +3339,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "f6790d21c35c5e93c7ff44ddefe879cca589d084190feb4d9653d55e60e3cfd4",
+   "output": "36f673803104244c5780ddef2db04ea49d304cc445b9c1c64c46421d6a0d2afc",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -4343,6 +4343,18 @@
    "sessions": 28,
    "reason": "b118a5aa..c152a9e1: TAKE_MAIN's still states natively to StlEnd2 by default on E143 (take_still), S-TAKEPIC at StlTake's capture request 7, S-TAKEAE holding the still's AE, STB_SEQ and the shutter mechanism unit; H-EXIFINIT before the still states; S-SHUTTERSND drains the audio port before each click; at CPU 0's idle point the other cores take a turn after each turn of an awake core. Screens unchanged; compose frames, final planes (queue), devices, stops and outcomes move with the timing",
    "evidence": "firmware"
+  },
+  {
+   "commit": "33321334",
+   "sessions": 2,
+   "reason": "check_level's L4 runs Level Adjust's 2 s in 50 ms waits and checks the GUI's way back: 5 checks where 4 were (4.1.36)",
+   "evidence": "tooling",
+   "changed": {
+    "output": [
+     "run/level",
+     "run/level-mutants"
+    ]
+   }
   }
  ]
 }

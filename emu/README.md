@@ -500,8 +500,10 @@ node emu/bin/play.mjs --take native              # the probe's tasks and TAKE_MO
                                                  # docs/hle-gaps/4.1.md 4.1.28, 4.1.29): full shots at the
                                                  # default lever (SW_1, S-AF) with TAKE_MAIN's own take-ready
                                                  # and stop, the menu's close and the return from playback,
-                                                 # REC at Movie. Not the default: the power-on gives TAKE no
-                                                 # through start (no LV_START; the touch shutter differs, 4.1.29)
+                                                 # REC at Movie; the power-on's through start (S-THRREADY,
+                                                 # 4.1.31) and the start's S-EXPOSE at the shooting screen
+                                                 # (4.1.32). Not the default: a power-off, subject detection
+                                                 # and three CPU tests fail on it (4.1.32)
 node emu/bin/play.mjs --cpu2 native              # CPU 2 on the machine's second core from its entry (default on
                                                  # E143 via --cpu2 auto; --cpu2 stand-in restores S-CPU2;
                                                  # docs/hle-gaps/4.6.md 4.6.1)

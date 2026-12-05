@@ -110,9 +110,11 @@ not reconciled.
    queues and S-TAKERDY, S-AFRESULT and S-RELSEQ unused; S-TAKEAE answers TAKE_EXPOSE's frame-bound commands and
    S-TAKEPIC keeps the capture. Since the same day's second round (4.1.29) it runs at the default lever (SW_1, S-AF;
    S-FCSRESULT answers the AF's end, S-FCSREQ the AF library's requests to FCS_MOVIE and FCS_IP) and across the through
-   start (the menu's close, the return from playback: S-TAKEAE's EXP side, S-TAKECAM's through end, H-TAKEMOV). Not the
-   default yet: the power-on makes no through start for TAKE (no TAKE_FUNC 25, no LV_START; the boot take-over stands
-   in), and the touch shutter differs there (X); the boot's through start comes before the flip.
+   start (the menu's close, the return from playback: S-TAKEAE's EXP side, S-TAKECAM's through end, H-TAKEMOV). The
+   power-on's through start runs for TAKE since 4.1.30 / 4.1.31 (the boot take-over's kind 0, S-THRREADY), and since
+   4.1.32 the route's start screen and touch timing equal the stand-in route's (the start's S-EXPOSE at the shooting
+   screen). Not the default yet: measured as the default (4.1.32) it fails at a power-off and the power-on after it,
+   in subject detection and in three CPU tests.
    As of 2026-11-11 (hle-gaps.md, the round of 2026-11-10): S-DISPQ keeps a DISPLAY post made inside a DISPLAY run
    for the run's end (4.1.9); with TAKE native the first take-ready never ends, so a second shot is not taken (4.1.10;
    without the probe past phase 111 since 2026-11-11, 4.1.12);

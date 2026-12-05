@@ -758,6 +758,7 @@ export class TakeProbe {
     this.focus_tid = null;
     this.focus_ksync = false;          // the kernel's synchronous send to TAKE_FOCUS recorded, its post not yet seen
     this.native.add(F.queue); this.nb_queues.add(F.queue);
+    this.native.add(F.post);
     lab.observe(F.received, (l, r) => {
       const m = (r.sp >>> 0) + 4, w = [0, 1, 2, 3].map((k) => l.sim.u32(m + 4 * k) >>> 0);
       this.requests.push({ dir: 'in', task: F.name, command: w[2], reply: w[0], token: w[1], parameter: w[3] });
@@ -980,6 +981,10 @@ const TAKE_MOV_E143 = { init: 0x506E41FE, tid: 0x60042E06, entry: 0x506E4326 };
 // to the take request's requester (0x50399c4f). S-TAKECAM takes the camera driver's request 144 as it takes 148
 const FOCUS_E143 = {
   name: 'TAKE_FOCUS', tid: 0x60042DF6, entry: 0x509A0EBE, queue: 0x5D,
+  // TAKE_FCS_POST: the reply queue TAKE_FOCUS names in its posts to TAKE_EXPOSE (0x509af235..0x509af247, the word
+  // 0x6004327c) and reads them back from (0x509af26e..0x509af279: 0x506ea9ba, the receive 0x5002c067, no timeout);
+  // TAKE_EXPOSE's reply (0x50591717) goes there natively (docs/hle-gaps/4.1.md 4.1.32: AF-ON's 0xb00)
+  post: 0x5C,
   received: 0x509A0EF5,       // its receive's (0x506ea9a8 at 0x509a0eee) return: the 16-byte message at sp + 4
   reply: 0x506EA9A5,          // its reply's (0x506ea985) OlyQeWr return
   inits: [0x506EA9D7, 0x509A0E37],

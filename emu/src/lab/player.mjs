@@ -458,7 +458,7 @@ export class Player {
     const a = this.a;
     return { start: a.start, touch: a.touch, us_clock: a.us_clock, bgdraw: !a.no_bgdraw, mutant: a.x_mutant, a15: a.a15 ?? 'auto', hdmi: a.hdmi ?? 'off', audio: a.audio ?? 'auto',
       ...((a.rotate ?? 'auto') !== 'auto' ? { rotate: a.rotate } : {}),   // absent when auto (the default since 2026-11-23)
-      ...((a.take ?? 'stand-in') !== 'stand-in' ? { take: a.take } : {}),   // the TAKE probe (take.mjs); absent by default
+      ...((a.take ?? 'auto') !== 'auto' ? { take: a.take } : {}),   // TAKE's route (take.mjs); absent when auto (play.mjs: native on E143's camapp 3)
       ...((a.cpu2 ?? 'auto') !== 'auto' ? { cpu2: a.cpu2 } : {}),   // CPU 2 natively (cpu2.mjs); absent when auto (native on E143)
       ...((a.irq ?? 'any') !== 'any' ? { irq: a.irq } : {}),   // tb: the TB-layout look model (play.mjs PlaySession); absent by default (any)
       ...((a.cpu3 ?? 'auto') !== 'auto' ? { cpu3: a.cpu3 } : {}),   // CPU 3 natively (cpu3.mjs); absent when auto (native on E143 with CPU 2)

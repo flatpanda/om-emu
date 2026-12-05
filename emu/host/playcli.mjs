@@ -57,7 +57,7 @@ export const ACTIONS = [
   { opt: '--hdmi', type: 'str', choices: ['off', 'on'], default: 'off' },
   { opt: '--audio', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
-  { opt: '--take', type: 'str', choices: ['stand-in', 'probe', 'native'], default: 'stand-in' },
+  { opt: '--take', type: 'str', choices: ['auto', 'stand-in', 'probe', 'native'], default: 'auto' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--irq', type: 'str', choices: ['any', 'tb'], default: 'any' },     // interrupt acceptance (src/lab/play.mjs)
   { opt: '--cpu3', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },

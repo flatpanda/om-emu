@@ -1315,16 +1315,6 @@ export class PlaySession extends N.NavSession {
     const rotate = opts.rotate ?? 'auto';
     if (!['off', 'on', 'auto'].includes(rotate)) throw new ValueError(`rotate ${show(rotate)}: off, on or auto`);
     if (rotate === 'on' && !MODEL_INFO.acc?.rotate) throw new ValueError(`--rotate on: ${MODEL} has no PER_ROTATE in the lab (src/fw/models.mjs acc.rotate)`);
-    // the TAKE probe (--take probe, E143 only; src/lab/take.mjs): TAKE_FUNC and TAKE_FUNC_CP natively with S-TAKEREQ;
-    // --take native (E143 only; take.mjs's native route, docs/hle-gaps/4.1.md 4.1.28 to 4.1.31): the probe's tasks with
-    // S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-THRREADY, H-TAKEMOV and S-TAKEPIC's capture before TAKE_MAIN, the boot
-    // take-over's kind 0, at the default lever; both off by default
-    const take = opts.take ?? 'stand-in';
-    if (!['stand-in', 'probe', 'native'].includes(take)) throw new ValueError(`take ${show(take)}: stand-in, probe or native`);
-    if (take !== 'stand-in' && !ON_LAB_MODEL) throw new ValueError(`--take ${take}: ${MODEL}'s TAKE addresses are not read (E143 only, src/lab/take.mjs)`);
-    // the native route's boot take-over (takeover_bring_up, 4.1.30, 4.1.31): kind 0's state and no S-THRTAKEOVER, so
-    // the power-on's through start reaches TAKE natively
-    const nativeBootThrough = take === 'native' && opts.mutant !== 'takeover-2';
     // CPU 2 natively (--cpu2 auto|stand-in|native, E143 only; src/lab/cpu2.mjs, src/core/cores.mjs): the machine gets
     // a second core; auto (the default) is native on E143 and stand-in elsewhere. The data-cache model (--strict cache,
     // src/lab/strict.mjs) is CPU 0's alone, so under it auto is stand-in on E143 as well (cpu2_note says so); native
@@ -1350,6 +1340,26 @@ export class PlaySession extends N.NavSession {
     if (cpu1 === 'native' && !ON_LAB_MODEL) throw new ValueError(`--cpu1 native: ${MODEL}'s CPU 1 addresses are not read (E143 only, src/lab/cpu1.mjs)`);
     if (cpu1 === 'native' && !cpu2Native) throw new ValueError('--cpu1 native: needs CPU 2 native (--cpu2 auto or native, not under --strict cache)');
     const cpu1Native = cpu1 === 'native' || (cpu1 === 'auto' && ON_LAB_MODEL && cpu2Native);
+    // the TAKE probe (--take probe, E143 only; src/lab/take.mjs): TAKE_FUNC and TAKE_FUNC_CP natively with S-TAKEREQ;
+    // --take native (E143 only; take.mjs's native route, docs/hle-gaps/4.1.md 4.1.28 to 4.1.32): the probe's tasks with
+    // S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-THRREADY, H-TAKEMOV and S-TAKEPIC's capture before TAKE_MAIN, the boot
+    // take-over's kind 0, at the default lever. auto, the default since 2026-12-04 (4.1.32), is native on E143 under
+    // control camapp 3 with S-TAKEPIC (the components, their transactions native, the take-picture reply) and CPUs 2,
+    // 3 and 1 native (X: the route's TAKE_FUNC sends to FACE_FD on CPU 3, queue 0x3002 from 0x50524a63, and with
+    // --cpu3 stand-in S-CPU3 refuses its ring call of 0x50523a95; at S1 the AF debug copy (0x5099e808, docs/
+    // om1-cores-spec.md 5.2) posts to CPU 1 with sys_callrequest, whose doorbell write 0x50035bd1 sets bank 1 +0x808
+    // bit 8 (0x5099e823 on the sender's stack; CPU 3's post follows, 0x5099e83e), which with --cpu1 stand-in no core
+    // takes: the step stops on the unserviced doorbell), and stand-in otherwise; opts.take holds the route taken
+    // (absent for stand-in)
+    const takeAsked = opts.take ?? 'auto';
+    if (!['auto', 'stand-in', 'probe', 'native'].includes(takeAsked)) throw new ValueError(`take ${show(takeAsked)}: auto, stand-in, probe or native`);
+    if (!['auto', 'stand-in'].includes(takeAsked) && !ON_LAB_MODEL) throw new ValueError(`--take ${takeAsked}: ${MODEL}'s TAKE addresses are not read (E143 only, src/lab/take.mjs)`);
+    const take = takeAsked !== 'auto' ? takeAsked
+      : ON_LAB_MODEL && cpu2Native && cpu3Native && cpu1Native && opts.camapp_components && opts.camapp_native_tra && opts.camapp_take_reply ? 'native' : 'stand-in';
+    if (take === 'stand-in') delete opts.take; else opts.take = take;
+    // the native route's boot take-over (takeover_bring_up, 4.1.30, 4.1.31): kind 0's state and no S-THRTAKEOVER, so
+    // the power-on's through start reaches TAKE natively
+    const nativeBootThrough = take === 'native' && opts.mutant !== 'takeover-2';
     if (cpu2Native) {
       const more = [...(cpu3Native ? [3] : []), ...(cpu1Native ? [1] : [])];
       env = { ...env, machine: { ...(env.machine ?? {}), cores: { second: 2, ...(more.length ? { more } : {}), quantum: CPU2_QUANTUM } } };

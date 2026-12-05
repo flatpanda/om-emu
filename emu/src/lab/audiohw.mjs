@@ -13,7 +13,7 @@
 // (0x50aabe14: the SCA's 0x50aaee3c, the port's 0x50aa8ce9, which attaches IRQ 43; 0x50aab67e attaches IRQ 45), starts
 // AUD_COPY_DATA (0x51), AUD_LEVEL_MONITOR (0x200e, CPU 2) and AUD_WATCH_DOG (0x07) and waits on its queue AUD_EXEC
 // (0x08) (D: 0x50a62a05..0x50a62aca). The lab allows the two CPU 0 tasks' starts (their id words
-// MODEL_INFO.audio.starts) and checks after the start that AUD_MAIN and AUD_COPY_DATA wait. USTART3 calls 0x501553fa
+// AUDIO_E143.starts) and checks after the start that AUD_MAIN and AUD_COPY_DATA wait. USTART3 calls 0x501553fa
 // just before (0x501e94fd): that is the still-image and power modules' step (0x50167b3a, 0x50858656), not the audio
 // module's, and the lab does not run it (D). Stage 6's bit is S-BOOTSTAGE's (src/lab/menu.mjs stage_bits), set before
 // the store's start once the lab has run segment 6's constructors, the per-segment step's work; H-AUDSTART checks it
@@ -21,7 +21,7 @@
 //
 // S-AUDCPU2: CPU 2 is not in the lab. AUD_MAIN's starts of its CPU 2 tasks go through OlyTaSt to OlyTaStCpu
 // 0x5002d325 (cpu_conn kind 9, docs/om1-cores-spec.md); the stand-in answers that call, from AUD_MAIN's task and for
-// the two ids AUD_MAIN starts there (their id words MODEL_INFO.audio.cpu2: AUD_WAKEUP 0x2017, AUD_LEVEL_MONITOR
+// the two ids AUD_MAIN starts there (their id words AUDIO_E143.cpu2: AUD_WAKEUP 0x2017, AUD_LEVEL_MONITOR
 // 0x200e), with E_OK, as the remote act_tsk's result (I), and for AUD_WAKEUP posts what that task posts when it ends
 // (0x50a62d5a: the sound IC's power-on list 0x50a62e27, then 0x50035afd(0, 0x60a83d95, 0)): the call of 0x50a62d75
 // (set_flg 0xf9) on ring [0][2] with bank-0's bit, as S-CPU2 posts CPU 2's reply. CPU 0 then takes IRQ 324 natively
@@ -46,7 +46,7 @@
 // The sink: after each step and idle slice the session hands the port's played slots (src/dev/audio.mjs take()) to its
 // audio output as events of source 'native', consecutive slots merged into one event (at most AUDIO_MAX_S each), at the
 // lab time each slot started playing; with no audio output (a host that plays no sound) they are counted and dropped.
-import { MODEL_INFO, refuseUnmapped } from '../fw/model.mjs';
+import { A, MODEL_INFO, refuseUnmapped } from '../fw/model.mjs';
 import { FirmwareError, runtime, where } from './hle.mjs';
 import * as K from './kernel.mjs';
 import { pack } from '../util/bytes.mjs';
@@ -59,13 +59,24 @@ import { bootFacts } from './menu.mjs';
 class AudioHwError extends FirmwareError {}
 
 export const NATIVE_SOURCE = 'native';
+// AUD_MAIN's entry 0x50a62a05 and its id word 0x60042dca (USTART3's OlyTaSt at 0x501e950b); the id words of the CPU 0
+// tasks it starts, AUD_COPY_DATA 0x60042dc8 (0x50a62a72) and AUD_WATCH_DOG 0x60042d34 (0x50a62aa0), and of its CPU 2
+// tasks, AUD_WAKEUP 0x60043614 (0x50a62a14) and AUD_LEVEL_MONITOR 0x60043602 (0x50a62a90); OlyTaStCpu 0x5002d325,
+// which OlyTaSt calls for another core's id (0x5002c552); AUD_WAKEUP's reply 0x50a62d75 (the run-time 0x60a83d95 it
+// posts at 0x50a62d6b); the image stage AUD_MAIN waits for, 6 (0x50024de8(6) at 0x50a62a48); the id word of its queue
+// AUD_EXEC, 0x600431d4 (its receive at 0x50a62aca; UI_OUT's sends at 0x5014f900), D. On E146 and E147 by the port's
+// map (A()): their audio module is E143's (src/fw/models.mjs audio, docs/hle-gaps/4.1.md 4.1.35)
+export const AUDIO_E143 = {
+  main: A(0x50A62A05), main_id: A(0x60042DCA), starts: [A(0x60042DC8), A(0x60042D34)],
+  cpu2: [[A(0x60043614), 'AUD_WAKEUP'], [A(0x60043602), 'AUD_LEVEL_MONITOR']],
+  task_start_cpu: A(0x5002D325), reply: A(0x50A62D75), stage: 6, exec_queue: A(0x600431D4) };
 const CPU2 = 2, TIME_STEPS_MAX = 100000, WAKEUP_MS = 1000;
 
 export class AudioHw {
   // session: the PlaySession, whose machine has the audio option on
   constructor(session) {
     this.s = session; this.lab = session.lab;
-    this.f = MODEL_INFO.audio;
+    this.f = MODEL_INFO.audio ? AUDIO_E143 : null;
     this.port = this.lab.sim.m.devices.audio;
     if (!this.f || !this.port) throw new AudioHwError('--audio on: the model has no audio facts (src/fw/models.mjs audio) or the machine no audio port');
     this.main_tid = null;
@@ -81,7 +92,7 @@ export class AudioHw {
   // H-AUDSTART, with S-AUDCPU2 installed first
   bring_up() {
     const lab = this.lab, f = this.f;
-    for (const a of [f.main, f.task_start_cpu, f.reply]) refuseUnmapped(a, 'H-AUDSTART');
+    for (const a of [f.main, f.main_id, ...f.starts, ...f.cpu2.map(([w]) => w), f.task_start_cpu, f.reply, f.exec_queue]) refuseUnmapped(a, 'H-AUDSTART');
     const tasks = new Map([...lab.nk.tasks()].map(([t, [e]]) => [t, e]));
     const main = this.id(f.main_id);
     if (tasks.get(main) !== f.main || lab.nk.state(main) !== 0x10) throw new AudioHwError(`H-AUDSTART: AUD_MAIN's static task ${main} (the id word ${h8(f.main_id)}): entry ${h8(tasks.get(main) ?? 0)}, state 0x${lab.nk.state(main).toString(16)}: not ${h8(f.main)}, dormant`);

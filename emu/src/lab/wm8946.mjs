@@ -33,7 +33,7 @@
 // 0x50a6435b (iset_flg 0x5002bd77 in interrupt context, else set_flg 0x5002bd01; D), whose id names its core (the list
 // executor's (0x60043664) is CPU 2's 0x2013, exec_data's (0x60042f76) CPU 0's 3, X), and the set reaches core 2
 // natively (X: every wait of AUD_WAKEUP's list ends). Which core PER_SIO's end interrupt reaches is ?.
-import { refuseUnmapped } from '../fw/model.mjs';
+import { MODEL_INFO, refuseUnmapped } from '../fw/model.mjs';
 import { FirmwareError, ISR_CALLER, ISR_SP, disasm, runtime, where } from './hle.mjs';
 import * as K from './kernel.mjs';
 import { bytesHex } from '../util/bytes.mjs';
@@ -41,7 +41,8 @@ import { SIO_OPEN, SIO_CONFIG, SIO_TRANSFER, SIO_CLOSE } from './scpulink.mjs';
 
 export class Wm8946Error extends FirmwareError {}
 
-const WM8946_CHANNEL = 14;
+// PER_SIO's channel of the sound IC: 14 on E143 and E146, 13 on E147 (src/fw/models.mjs audio.codec_channel, D)
+const WM8946_CHANNEL = MODEL_INFO.audio?.codec_channel ?? 14;
 export const VOLUME_REGS = [0x0a, 0x0b, 0x28, 0x29, 0x47];
 const READ = 0x80, DESC_BYTES = 28, CONFIG_BYTES = 16, LOG_KEPT = 64;
 

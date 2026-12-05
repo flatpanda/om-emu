@@ -1314,15 +1314,6 @@ export class PlaySession extends N.NavSession {
       env = { ...env, machine: { ...(env.machine ?? {}), hdmi: true } };
       k.hdmi = true;
     }
-    // the audio hardware (--audio on, a body with src/fw/models.mjs audio; src/lab/audiohw.mjs): the machine gets the
-    // audio port and the SCA page (src/dev/audio.mjs), the bring-up the sound IC on PER_SIO (S-WM8946), S-AUDCPU2 and
-    // H-AUDSTART, and the sound area S-SOUNDRES's lab-made sounds where the host gives none. auto, the default, is on
-    // for a body that has it (E143) and off for the others
-    const audio = opts.audio ?? 'auto';
-    if (!['off', 'on', 'auto'].includes(audio)) throw new ValueError(`audio ${show(audio)}: off, on or auto`);
-    if (audio === 'on' && !MODEL_INFO.audio) throw new ValueError(`--audio on: ${MODEL} has no audio hardware in the lab (src/fw/models.mjs audio)`);
-    const audioOn = audio === 'on' || (audio === 'auto' && !!MODEL_INFO.audio);
-    if (audioOn) env = { ...env, machine: { ...(env.machine ?? {}), audio: true } };
     // PER_ROTATE natively (a body whose fact acc gives rotate: E143, E146, E147; src/lab/acc.mjs H-ROTINIT). auto, the
     // default since 2026-11-23, is on for those bodies and off for the others; off keeps the orientation at 0
     // (A-ACC-2's range)
@@ -1339,6 +1330,20 @@ export class PlaySession extends N.NavSession {
     if (cpu2 === 'native' && !E143_FAMILY.includes(MODEL)) throw new ValueError(`--cpu2 native: ${MODEL}'s CPU 2 addresses are not read (E143, E146 and E147 only, src/lab/cpu2.mjs)`);
     const strictCacheOn = !!env.strict?.cacheOpts || env.strict === 'cache';
     const cpu2Native = cpu2 === 'native' || (cpu2 === 'auto' && ON_LAB_MODEL && !strictCacheOn);
+    // the audio hardware (--audio on, a body with src/fw/models.mjs audio: E143, E146, E147; src/lab/audiohw.mjs): the
+    // machine gets the audio port and the SCA page (src/dev/audio.mjs), the bring-up the sound IC on PER_SIO
+    // (S-WM8946), S-AUDCPU2 and H-AUDSTART, and the sound area S-SOUNDRES's lab-made sounds where the host gives none.
+    // auto, the default, is on for E143, and on E146 and E147 where CPU 2 runs natively: there the GUI's post to CPU
+    // 2 at a screen with the audio level (the movie switch, the dial's Movie, the Super Control Panel) waits for
+    // AUD_LEVEL_MONITOR's reply, a CPU 2 task AUD_MAIN starts (docs/hle-gaps/4.1.md 4.1.35), as on E143 with --audio off
+    // (X); with CPU 2 stood in S-CPU2 answers it, and the bodies' audio stays off by default (their start with it:
+    // AUD_WAKEUP's power-on list on core 2 holds the bring-up 257 ms of lab time, X, which moves what their sessions
+    // meet after the start, 4.1.35)
+    const audio = opts.audio ?? 'auto';
+    if (!['off', 'on', 'auto'].includes(audio)) throw new ValueError(`audio ${show(audio)}: off, on or auto`);
+    if (audio === 'on' && !MODEL_INFO.audio) throw new ValueError(`--audio on: ${MODEL} has no audio hardware in the lab (src/fw/models.mjs audio)`);
+    const audioOn = audio === 'on' || (audio === 'auto' && !!MODEL_INFO.audio && (ON_LAB_MODEL || cpu2Native));
+    if (audioOn) env = { ...env, machine: { ...(env.machine ?? {}), audio: true } };
     // CPU 3 natively (--cpu3 auto|stand-in|native; native E143's default, opt-in on E146 and E147 for TAKE's native
     // route; src/lab/cpu3.mjs, docs/hle-gaps/4.6.md 4.6.13, 4.6.15):
     // a third core beside CPU 2's, which it needs native; auto (the default since 2026-12-02) is native where CPU 2 is

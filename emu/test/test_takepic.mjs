@@ -67,6 +67,9 @@
 //                  as no AF (no AF OSD); after MODE_FOCUS 0 through the settings' setter (the property reads 0, the
 //                  body's MODE_HALF_RELEASE_AF_SAF 1) the sequence posts START_FOCUS and S-RELSEQ END_FOCUS, as
 //                  E143's control in takePicSession
+// Every session here pins --take stand-in: they read S-TAKEPIC's route (S-TAKERDY's take-ready, S-RELSEQ off it), and
+// with CPUs 2 and 3 native on E146 and E147 (opt-in there, docs/hle-gaps/4.1.md 4.1.35) the components' options they
+// set make --take auto native
 //   node emu/test/test_takepic.mjs [units|session]   (OM_EMU_MODEL=E146 / E147 for the other bodies: the body sessions alone)
 import { fileURLToPath } from 'node:url';
 
@@ -366,7 +369,7 @@ export async function takePicBodySession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { CBS, CBS_REQUEST_DISPLAY_RECVIEW } = await import('../src/lab/camapp.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'stand-in' };
   const PHASE_QUERY = A(0x50AB57E9);
   const pl = new Player(args, env);
   pl.camapp_components = true; pl.camapp_native_tra = true; pl.take_reply = true;
@@ -445,7 +448,7 @@ export async function takePicBodyHalfAf() {
   if (!ids) return { checks: 1, bad: [`takePicBodyHalfAf: ${MODEL} has no half_af fact`] };
   ok(JSON.stringify(halfAfIds()) === JSON.stringify(ids), `${MODEL}: HALF_AF's ids ${JSON.stringify(halfAfIds())}, the rule's ${JSON.stringify(ids)}`);
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'stand-in' };
   const pl = new Player(args, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;      // control camapp 3, S-TAKEPIC off: S-RELSEQ runs
   try {
@@ -510,7 +513,7 @@ export async function takePicBodyEvents() {
   const { disasm } = await import('../src/lab/hle.mjs');
   const { afResult, takeFree } = await import('../src/lab/camapp.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'stand-in' };
   // (S-AFRESULT's and S-TAKEFREE's facts on this body: 781 and 788 are checked where it has them)
   // the body's TAKE_EXEC and REC_EXEC_MAIN (fact api.queues; E146 and E147: 91 and 71)
   const Q = fact('api.queues', null), TAKE_Q = Q.TAKE_EXEC, REC_Q = Q.REC_EXEC_MAIN;

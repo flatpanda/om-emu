@@ -207,15 +207,10 @@ export const MODELS = {
     // the GIO init 0x50002a20 ends with 0x50002b5d (0x50002a2d), which marks the 325 slots at 0xa32c1f74 free (255);
     // the EDID state byte 0x62a3c8ec, read by 0x501d30f6 (D)
     hdmi: { gio_slots: 0x50002B5D, state: [0x62A3C8EC, 1] },
-    // the audio hardware (--audio on; src/lab/audiohw.mjs H-AUDSTART, S-AUDCPU2): AUD_MAIN's entry 0x50a62a05 and its
-    // id word 0x60042dca (USTART3's OlyTaSt at 0x501e950b); the id words of the CPU 0 tasks it starts, AUD_COPY_DATA
-    // 0x60042dc8 (0x50a62a72) and AUD_WATCH_DOG 0x60042d34 (0x50a62aa0), and of its CPU 2 tasks, AUD_WAKEUP
-    // 0x60043614 (0x50a62a14) and AUD_LEVEL_MONITOR 0x60043602 (0x50a62a90); OlyTaStCpu 0x5002d325, which OlyTaSt
-    // calls for another core's id (0x5002c552); AUD_WAKEUP's reply 0x50a62d75 (the run-time 0x60a83d95 it posts at
-    // 0x50a62d6b); the image stage AUD_MAIN waits for, 6 (0x50024de8(6) at 0x50a62a48); the id word of its queue
-    // AUD_EXEC, 0x600431d4 (its receive at 0x50a62aca; UI_OUT's sends at 0x5014f900), D
-    audio: { main: 0x50A62A05, main_id: 0x60042DCA, starts: [0x60042DC8, 0x60042D34], cpu2: [[0x60043614, 'AUD_WAKEUP'], [0x60043602, 'AUD_LEVEL_MONITOR']],
-      task_start_cpu: 0x5002D325, reply: 0x50A62D75, stage: 6, exec_queue: 0x600431D4 },
+    // the audio hardware (--audio auto, on; src/lab/audiohw.mjs H-AUDSTART, S-AUDCPU2, whose AUDIO_E143 has the
+    // addresses with their evidence): PER_SIO's channel of the sound IC, which the register access exec_data
+    // 0x50a632c5 opens (`mov 14,d0` before 0x5005f0f7) and its callback 0x50a63385 configures (src/lab/wm8946.mjs), D
+    audio: { codec_channel: 14 },
     // the module init 0x50048cad calls the device part 0x500493ac at 0x50048cb4, stores 0x6034d9d4 and the run-time
     // 0x6006a221 (= 0x50049201) at 0x50048cbf / 0x50048ccb, starts ACC_MAIN through OlyTaSt (0x50048ce2); the probe
     // 0x50048fd1 opens (6, 107), reads register 0x0f, wants 0x6a and writes 0x10 = 0x10, 0x0d = 1, and 0x50048ead then
@@ -694,6 +689,13 @@ export const MODELS = {
     // the word 0x62a67880 its getter 0x501d8647 reads. The hot-plug handler's work runs in the display init's HDMI task
     // 0x501dc568 (extra_tasks), not in task 16 as E143's
     hdmi: { gio_slots: 0x50002B5E, state: [0x62A67880, 4] },
+    // the audio hardware (docs/hle-gaps/4.1.md 4.1.35): E143's audio module and driver (AUD_MAIN 0x50a5b175 and its
+    // inits, AUD_WAKEUP, AUD_LEVEL_MONITOR 0x50ab499e, the port driver 0x50ab2ce9..0x50ab3715 and its seven uses of
+    // the port's base 0x9b700000, the SCA's init 0x50ab8e40 and its 0x9bb00000, the RX period callback, the GUI's
+    // CPU 2 function 0x50ab4173, the codec's register access 0x50a5ba35 and callback 0x50a5baf5) instruction for
+    // instruction with E143's, operands too but the build's addresses (D); the sound IC on PER_SIO's channel 14, as
+    // E143 (exec_data's `mov 14,d0`)
+    audio: { codec_channel: 14 },
     extra_tasks: [
       0x501DC568,   // started by the display task init (E143 0x501c2f13 starts no task; E147 starts 0x501e3eca)
     ],
@@ -855,6 +857,14 @@ export const MODELS = {
     // as E146's (D): the GIO init 0x50002a11 ends with 0x50002b50 (0x50002a1e), slots at 0xa32c1c44; the EDID state
     // word 0x62a655e4 (its getter at 0x501e078a); the hot-plug work runs in the HDMI task 0x501e3eca
     hdmi: { gio_slots: 0x50002B50, state: [0x62A655E4, 4] },
+    // the audio hardware (docs/hle-gaps/4.1.md 4.1.35): E143's audio module and driver (AUD_MAIN 0x50a62a25 and its
+    // inits, AUD_WAKEUP, the port driver 0x50abcce9..0x50abd715 and its seven uses of the port's base 0x9b700000,
+    // the SCA's init 0x50ac2e79 and its 0x9bb00000, the RX period callback, the GUI's CPU 2 function 0x50abe173)
+    // instruction for instruction with E143's, operands too but the build's addresses; AUD_LEVEL_MONITOR 0x50abe99e
+    // E143's but for its register allocation around one load (D). The sound IC is on PER_SIO's channel 13: the
+    // codec's register access 0x50a632e5 and callback 0x50a633a5 are E143's but for `mov 13,d0` where E143 has
+    // `mov 14,d0`, twice in each (D; E147's hot shoe is one channel lower too, 4.1.34)
+    audio: { codec_channel: 13 },
     // E146's layout with E147's own probe and cadence (D; docs/hle-gaps/4.7.md 4.7.3, 2026-11-22): the init 0x50049416
     // clears the enable halfword 0x6298d7b0, calls the device part at 0x5004941d, stores the counter 0x603579d4 and
     // the run-time 0x6006a9c1 (= the copy 0x500499a1) at 0x6298d750 / 0x6298d754, the references 0x5004947d write

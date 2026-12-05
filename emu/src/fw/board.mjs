@@ -100,7 +100,9 @@ export const FAMILIES = {
     // the audio serial port and the SCA (src/dev/audio.mjs, built only with the machine's audio option;
     // docs/hle-gaps/4.5.md 4.5): the port's registers (the audio driver's TX path 0x50aa8ce9..0x50aa9715) and IRQ 43
     // (0x50aa9515 attaches 0x50aa90e2 at level 3), the SCA's page (0x50aaee3c, 0x50aaef36) and IRQ 45 (0x50aab67e
-    // attaches 0x50aab51d at level 5). E143's (D); E146's and E147's audio drivers are not read
+    // attaches 0x50aab51d at level 5). E143's (D); E146's and E147's drivers are E143's instruction for instruction with
+    // the same seven uses of 0x9b700000 and four of 0x9bb00000 (src/fw/models.mjs audio there; docs/hle-gaps/4.1.md
+    // 4.1.35), so the family's board serves them
     audio: { port: 0x9B700000, irq: 43, sca: 0x9BB00000, sca_irq: 45 },
     // the DML engine CPU 3's subject network runs on (src/dev/dml.mjs, S-DML; docs/om1-subject-spec.md 2.1): its
     // registers (every operand of the driver 0x507f68a8..0x507f906b: +0x000..+0x1aac) and IRQ 285, which the driver's

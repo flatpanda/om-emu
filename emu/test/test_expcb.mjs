@@ -453,17 +453,20 @@ export async function aeReadersSession(camapp = '1') {
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp }, env);
   const IDS = [0xC12A, 0xC0BA, 0xC0CA], tag = `camapp ${camapp}`;
   const rec = [];
-  let phase = 'start', takeNative = false;
+  let phase = 'start', takeNative = false, still = false, mainTcb = null;
   try {
     pl.open_session();
     const s = pl.session, lab = s.lab;
     takeNative = s.opts.take === 'native';
+    still = !!s.camapp?.take?.still;
+    const mt = lab.sim.read(0x60042DFC, 2);                                        // TAKE_MAIN's tid word (take.mjs TAKE_E143.main)
+    mainTcb = lab.nk.tcb(mt[0] | mt[1] << 8) >>> 0;
     const harness = (r) => { const d = (r.mdr >>> 0) - (CALLER >>> 0); return d >= 0 && d < 0x100; };   // the lab's own call (S-EXPOSE)
     const from = (r) => (harness(r) ? 'lab' : h8(disasm(r.mdr)));
     lab.observe(0x500417DA, (l, r) => { if (IDS.includes(r.d0 & 0xFFFF)) rec.push({ phase, what: 'get', id: r.d0 & 0xFFFF, from: from(r) }); }, 'expcb get');
     lab.observe(0x5004188B, (l, r) => { if (IDS.includes(r.d0 & 0xFFFF)) rec.push({ phase, what: 'set', id: r.d0 & 0xFFFF, from: from(r) }); }, 'expcb set');
     lab.observe(0x503EE3C8, (l, r) => { const i = r.d0 & 0xFFFF; if (i >= 4011 && i <= 4013) rec.push({ phase, what: 'index get', index: i, from: from(r) }); }, 'expcb index');
-    lab.observe(0x50597E82, (l, r) => rec.push({ phase, what: 'plan', from: from(r) }), 'expcb plan');
+    lab.observe(0x50597E82, (l, r) => rec.push({ phase, what: 'plan', from: from(r), main: (l.sim.u32(l.nk.kcb(96)) >>> 0) === mainTcb }), 'expcb plan');
     lab.observe(0x50596187, (l, r) => rec.push({ phase, what: 'writer', from: from(r) }), 'expcb writer');
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) { s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); s.frame(); } };
     const press = (k, ms) => { s.key(k, 'down'); s.camapp.pump(); idle(100); s.key(k, 'up'); s.camapp.pump(); idle(ms); };
@@ -484,11 +487,18 @@ export async function aeReadersSession(camapp = '1') {
     `${tag}: only S-EXPOSE sets them (${sets.length} sets: ${JSON.stringify([...new Set(sets.map((x) => x.from))])}) and the writer 0x50596187 never runs`);
   // (with TAKE native, docs/hle-gaps/4.1.md 4.1.32, TAKE_EXPOSE's own S1 work runs the plan once more, through
   // 0x50597e29, which only TAKE_EXPOSE's code calls, D: its return 0x50597e63)
+  // (with TAKE_MAIN's still states natively, take_still, the default since docs/hle-gaps/4.1.md 4.1.33 round 3,
+  // TAKE_MAIN itself runs it twice more in the shot through TAKE's 0x5039f656, the function api_rec's API 0x20009
+  // calls (its call 0x50597dc0 returns at 0x5039f683, the plan's call at 0x50597dfa): once at StlTake's end, after
+  // BC_EXEC 25, and once in StlEnd2, after its take-complete event 0x04080033; X, 2026-12-05, TAKE_MAIN's task 107,
+  // entry 0x503996c3. On the hold route TAKE_MAIN runs no still state and no such call)
   const native = plans.filter((x) => x.from !== 'lab'), phases = camapp === '1' ? ['mode'] : ['idle', 'mode', 'play'];
   const takeExpose = native.filter((x) => x.from === h8(0x50597E63));
-  ok(native.some((x) => x.phase === 'mode') && native.every((x) => (phases.includes(x.phase) && x.from === h8(0x50597DFA)) || takeExpose.includes(x))
-    && takeExpose.length === (takeNative ? 1 : 0) && takeExpose.every((x) => x.phase === 'S1 S2') && plans.filter((x) => x.from === 'lab').length === 1,
-    `${tag}: the plan runs natively only in ${phases}, from 0x50597dfa${takeNative ? ', and once at S1 from TAKE_EXPOSE\'s 0x50597e63' : ''} (${JSON.stringify(plans.map((x) => `${x.phase} ${x.from}`))})`);
+  const takeMain = native.filter((x) => x.main && x.from === h8(0x50597DFA));
+  ok(native.some((x) => x.phase === 'mode') && native.every((x) => (phases.includes(x.phase) && x.from === h8(0x50597DFA) && !x.main) || takeExpose.includes(x) || takeMain.includes(x))
+    && takeExpose.length === (takeNative ? 1 : 0) && takeExpose.every((x) => x.phase === 'S1 S2') && takeMain.length === (still ? 2 : 0) && takeMain.every((x) => x.phase === 'S1 S2')
+    && plans.filter((x) => x.from === 'lab').length === 1,
+    `${tag}: the plan runs natively only in ${phases}, from 0x50597dfa${takeNative ? ', and once at S1 from TAKE_EXPOSE\'s 0x50597e63' : ''}${still ? ', and twice in the shot from TAKE_MAIN\'s still states' : ''} (${JSON.stringify(plans.map((x) => `${x.phase} ${x.from}${x.main ? ' TAKE_MAIN' : ''}`))})`);
   ok(index.length === 3 && index.every((x) => x.phase === 'mode' && x.from === h8(0x503EEC3E)), `${tag}: the index get reads them only at the mode change (${JSON.stringify(index)})`);
   return { checks, bad };
 }

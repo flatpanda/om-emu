@@ -299,9 +299,16 @@ export async function cardfsSession() {
   // a player whose card is the host's (env.card: a card, or a provider)
   const player = (card) => new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true },
     { rom, resBlock, nand, createHash, wallClock: () => performance.now() / 1000, card: card instanceof SdCard ? { open: () => card, save() {} } : card });
-  // S2 with S-SCENE's live view on the E143 family (as test_storage.mjs storageSession)
+  // S2 with S-SCENE's live view on the E143 family (as test_storage.mjs storageSession), then a WAIT for the capture's
+  // end. With TAKE_MAIN's still states natively (take_still, E143's default since docs/hle-gaps/4.1.md 4.1.33 round 3)
+  // S-TAKEPIC's capture starts at StlTake's capture request 7, which the still states reach at the pumps after S2's
+  // WAIT:700 (each stand-in answer waits for a pump), not at the take-picture request as on the hold route; it ends
+  // the exposure time later (about 1 ms here), after the key ups' steps, which run less lab time than that (X,
+  // 2026-12-05: the capture at 4423.7 ms of lab time, due 4424.7 ms, the S1 up done at 4424.0 ms; the picture then on
+  // the card after any later step). The picture is on the card once the capture has ended, as on the camera
   const SHOT = [...(BOARD.family === 'E143' ? [{ type: 'scene', change: { liveview: true } }] : []), { type: 'token', token: 'WAIT:100' }, { type: 'key', id: 's1', action: 'down' },
-    { type: 'key', id: 's2', action: 'down' }, { type: 'token', token: 'WAIT:700' }, { type: 'key', id: 's2', action: 'up' }, { type: 'key', id: 's1', action: 'up' }];
+    { type: 'key', id: 's2', action: 'down' }, { type: 'token', token: 'WAIT:700' }, { type: 'key', id: 's2', action: 'up' }, { type: 'key', id: 's1', action: 'up' },
+    { type: 'token', token: 'WAIT:300' }];
   const volOf = (card) => openVolume((lba, n) => card.read(lba, n));
   const pictures = (card) => { const v = volOf(card), d = v.find(DIR); return d ? v.list(v.type === 'exFAT' ? d : d.cluster).filter((e) => !e.dir) : []; };
   // the firmware's own image count (the media API's, type 1), S-CARD's hook on it set aside (test_storage.mjs)

@@ -818,12 +818,15 @@ export async function storageSession() {
           const tags = [[0x011A, 'ifd0'], [0x011B, 'ifd0'], [0xA404, 'exif'], [0x829A, 'exif'], [0x829D, 'exif']].map(([k, d]) => JSON.stringify(x?.[d]?.get(k)));
           // (IMG_PRECON's module init 0x502a49b3, whose white-balance table the set's gains read, runs once before the
           // first picture: on TAKE's native route H-EXPINIT runs it at the start, as USTART2's stage does (0x501e8ec0),
-          // and H-RECPRECON does not run; on the stand-in route H-RECPRECON runs it at the first picture. TAKE_MAIN
-          // never takes the take-picture request on the native route (S-TAKEPIC), so the set runs once either way,
-          // from the lab's S-EXIFPRM, in TAKE's third fill where H-TAKEFILLS runs; docs/hle-gaps/4.1.md 4.1.32)
+          // and H-RECPRECON does not run; on the stand-in route H-RECPRECON runs it at the first picture. The set runs
+          // once either way: from the lab's S-EXIFPRM, in TAKE's third fill where H-TAKEFILLS runs (docs/hle-gaps/4.1.md
+          // 4.1.32); with TAKE_MAIN's still states natively (take_still, E143's default since 4.1.33 round 3) TAKE_MAIN
+          // takes the take-picture request and runs its third fill itself, so the lab's count is 0 and the one run is
+          // the one seen at the set's entry (X, 2026-12-05)
           const precon = rec.precon_by_rec() ? 'H-RECPRECON' : 'H-EXPINIT';
           const preconRan = precon === 'H-RECPRECON' ? rec.precon_init : !rec.precon_init && !used.includes('H-RECPRECON');
-          ok(used.includes(precon) && preconRan && rec.exif_sets === 1 && setRuns.length === 1, `the EXIF set ran natively once, after IMG_PRECON's init by ${precon} (${used.filter((n) => /PRECON|EXPINIT|EXIF/.test(n)).join(' ')}): ${rec.exif_sets} by the lab's count, ${setRuns.length} seen at its entry 0x${rec.R.exif.set.toString(16)}`);
+          const labSets = pl.session.camapp?.take?.still ? 0 : 1;
+          ok(used.includes(precon) && preconRan && rec.exif_sets === labSets && setRuns.length === 1, `the EXIF set ran natively once, after IMG_PRECON's init by ${precon} (${used.filter((n) => /PRECON|EXPINIT|EXIF/.test(n)).join(' ')}): ${rec.exif_sets} by the lab's count, ${setRuns.length} seen at its entry 0x${rec.R.exif.set.toString(16)}`);
           ok(tags.join(' ') === want && x?.exif?.get(0x9010) === x?.exif?.get(0x9011) && /^[+-]\d\d:\d\d$/.test(x?.exif?.get(0x9010) ?? ''),
             `the EXIF set's values: X and Y resolution, DigitalZoomRatio, ExposureTime and FNumber ${tags.join(' ')} (want ${want}), OffsetTime ${x?.exif?.get(0x9010)}`);
           // TAKE's exposure record as S-EXIFPRM copied it: its Tv (+6) and Av (+10) the settings 41002 and 41018 as
@@ -1302,7 +1305,8 @@ export async function storageSdxc(sizes = [64, 128], hlsSizes = [64]) {
       }
       // S2 with S-SCENE's live view (the E143 family): the picture's file through the file module (S-RECFILE)
       for (const inp of [...(LIVE_VIEW ? [{ type: 'scene', change: { liveview: true } }] : []), { type: 'token', token: 'WAIT:100' }, { type: 'key', id: 's1', action: 'down' },
-        { type: 'key', id: 's2', action: 'down' }, { type: 'token', token: 'WAIT:700' }, { type: 'key', id: 's2', action: 'up' }, { type: 'key', id: 's1', action: 'up' }]) pl.run_input(inp);
+        { type: 'key', id: 's2', action: 'down' }, { type: 'token', token: 'WAIT:700' }, { type: 'key', id: 's2', action: 'up' }, { type: 'key', id: 's1', action: 'up' },
+        { type: 'token', token: 'WAIT:300' }]) pl.run_input(inp);   // (the capture's end: test_cardfs.mjs cardfsSession's SHOT)
       const s = pl.session, lab = s.lab, img = s.camapp.images[0];
       const want = img ? jpegOfFrame(s.picture_frame(s.camapp.views.get(img.release) ?? null), s.camapp.play_native ? { dht: s.camapp.play_native.dht } : {}) : null;   // A-JPEGDHT-1
       // with REC_FILE natively (src/lab/rec.mjs): the firmware's header, then the stream but its SOI, which the header's

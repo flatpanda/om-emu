@@ -175,7 +175,8 @@ export async function expCallbackSession() {
 }
 
 // Round 2 (docs/hle-gaps/4.2.md 4.2.3): cam.c natively, in a default session (camapp 1 then, control camapp 3 on E143
-// since 2026-12-03; no probe, so the switch has no stand-in), every step from the test. (1) cam.c's first init 0x502a49ec (USTART's call at 0x50024aa2, H-CAMINIT's):
+// since 2026-12-03) on --take stand-in (no probe, so the switch has no stand-in; the native TAKE route, which
+// docs/hle-gaps/4.1.md 4.1.32 measures as the default, runs the init itself, H-CAMINIT), every step from the test. (1) cam.c's first init 0x502a49ec (USTART's call at 0x50024aa2, H-CAMINIT's):
 // it returns 0, its only device accesses are the interrupt controller's for IRQs 146 and 147 (the attach through the
 // timer API 0x50064323 with 8 and 9, offsets 0x248 / 0x24c of each bank), and it builds the request pool: its base word
 // 0x629a71dc goes from 0 to the pool's block (with it 0 the allocator hands out base + 128 x head, address 0, which
@@ -219,7 +220,7 @@ export async function camDriverSession() {
   const { disasm } = await import('../src/lab/hle.mjs');
   const { pack } = await import('../src/util/bytes.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'stand-in' }, env);
   let phase = 'start';
   try {
     pl.open_session();
@@ -436,8 +437,9 @@ export async function camFrontEndSession() {
 // natively through the API 0x20009 (0x50597dc0's call at 0x50597df5) at the mode change, where the index get runs too
 // (called at 0x503eec39); only S-EXPOSE sets them, and the AE result writer 0x50596187 never runs. Under camapp 3 the
 // application calls the API natively at the idle after S-EXPOSE and in playback as well (X: once at the idle, five
-// times each at the mode change and in playback), still from 0x50597dfa. The records name each call by its return
-// address (mdr), as below
+// times each at the mode change and in playback), still from 0x50597dfa, and with TAKE native (--take native, the
+// default docs/hle-gaps/4.1.md 4.1.32 measures) TAKE_EXPOSE runs it once at S1 through 0x50597e29 (return 0x50597e63;
+// its ten callers are TAKE_EXPOSE's code, 0x50592311..0x50593c27, D). The records name each call by its return address (mdr), as below
 const READERS = new Set([0x505986CB, 0x505986F9, 0x50598728, 0x503EF27C].map(h8));
 export async function aeReadersSession(camapp = '1') {
   const bad = [];
@@ -451,10 +453,11 @@ export async function aeReadersSession(camapp = '1') {
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp }, env);
   const IDS = [0xC12A, 0xC0BA, 0xC0CA], tag = `camapp ${camapp}`;
   const rec = [];
-  let phase = 'start';
+  let phase = 'start', takeNative = false;
   try {
     pl.open_session();
     const s = pl.session, lab = s.lab;
+    takeNative = s.opts.take === 'native';
     const harness = (r) => { const d = (r.mdr >>> 0) - (CALLER >>> 0); return d >= 0 && d < 0x100; };   // the lab's own call (S-EXPOSE)
     const from = (r) => (harness(r) ? 'lab' : h8(disasm(r.mdr)));
     lab.observe(0x500417DA, (l, r) => { if (IDS.includes(r.d0 & 0xFFFF)) rec.push({ phase, what: 'get', id: r.d0 & 0xFFFF, from: from(r) }); }, 'expcb get');
@@ -479,9 +482,13 @@ export async function aeReadersSession(camapp = '1') {
   ok(gets.length > 0 && gets.every((x) => READERS.has(x.from)), `${tag}: the AE result objects are read only by the plan and the index get: ${JSON.stringify([...new Set(gets.map((x) => `${x.phase} ${x.from}`))])}`);
   ok(sets.length === 3 && sets.every((x) => x.from === 'lab') && !rec.some((x) => x.what === 'writer'),
     `${tag}: only S-EXPOSE sets them (${sets.length} sets: ${JSON.stringify([...new Set(sets.map((x) => x.from))])}) and the writer 0x50596187 never runs`);
+  // (with TAKE native, docs/hle-gaps/4.1.md 4.1.32, TAKE_EXPOSE's own S1 work runs the plan once more, through
+  // 0x50597e29, which only TAKE_EXPOSE's code calls, D: its return 0x50597e63)
   const native = plans.filter((x) => x.from !== 'lab'), phases = camapp === '1' ? ['mode'] : ['idle', 'mode', 'play'];
-  ok(native.some((x) => x.phase === 'mode') && native.every((x) => phases.includes(x.phase) && x.from === h8(0x50597DFA)) && plans.filter((x) => x.from === 'lab').length === 1,
-    `${tag}: the plan runs natively only in ${phases}, from 0x50597dfa (${JSON.stringify(plans.map((x) => `${x.phase} ${x.from}`))})`);
+  const takeExpose = native.filter((x) => x.from === h8(0x50597E63));
+  ok(native.some((x) => x.phase === 'mode') && native.every((x) => (phases.includes(x.phase) && x.from === h8(0x50597DFA)) || takeExpose.includes(x))
+    && takeExpose.length === (takeNative ? 1 : 0) && takeExpose.every((x) => x.phase === 'S1 S2') && plans.filter((x) => x.from === 'lab').length === 1,
+    `${tag}: the plan runs natively only in ${phases}, from 0x50597dfa${takeNative ? ', and once at S1 from TAKE_EXPOSE\'s 0x50597e63' : ''} (${JSON.stringify(plans.map((x) => `${x.phase} ${x.from}`))})`);
   ok(index.length === 3 && index.every((x) => x.phase === 'mode' && x.from === h8(0x503EEC3E)), `${tag}: the index get reads them only at the mode change (${JSON.stringify(index)})`);
   return { checks, bad };
 }

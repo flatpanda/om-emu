@@ -9,7 +9,7 @@
 //                  shot S-TAKEPIC answered at +8 and has +86 set, once; S-TAKECMPL's facts on E146 and E147 (the
 //                  rule takeComplete's reads, src/fw/ports.mjs) equal E143's
 //   takePicSession  (E143) two play sessions of test_take_ready.mjs takeReadySession's configuration (control camapp 3,
-//                  no probe). With S-TAKEPIC on (Player.take_reply): after the menu has restarted the through image,
+//                  --take stand-in). With S-TAKEPIC on (Player.take_reply): after the menu has restarted the through image,
 //                  S1 goes to phase 103 on S-TAKERDY's event; S2 is 824 in phase 103, and the application allocates
 //                  the shot natively (api_rec's API 0x20019 from CapBuf_TakeBuff, its call returning to 0x50b87898)
 //                  and sends the take-picture request naming it (the packet's +0); H-SHOTALLOC takes that shot for the
@@ -225,7 +225,9 @@ export async function takePicSession() {
   const { disasm, runtime } = await import('../src/lab/hle.mjs');
   const { CBS, CBS_REQUEST_DISPLAY_RECVIEW } = await import('../src/lab/camapp.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
+  // --take stand-in: S-TAKERDY's route, the default's, named for the flip of docs/hle-gaps/4.1.md 4.1.32 (the native
+  // route's shots are test_take_native.mjs's)
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'stand-in' };
   const session = (tag, reply, run) => {
     const pl = new Player(args, env);
     pl.camapp_components = true; pl.camapp_native_tra = true; pl.take_reply = reply;

@@ -5,7 +5,8 @@
 // the AF's end at a half press, S-TAKECAM's end of the through request and S-TAKEPIC's capture taken off before
 // TAKE_MAIN, at the default lever (API_LEVER_SW_1, S-AF); the boot take-over's kind 0 gives the power-on TAKE's through
 // start (TAKE_FUNC 25, LV_START; 4.1.30) and S-THRREADY answers TAKE_FUNC_CP 85's through-frame wait at a mode change
-// (4.1.31). The default session keeps --take stand-in (4.1.31: the native route's start screen and touch timing differ)
+// (4.1.31); the start's S-EXPOSE runs where the GUI reaches the shooting screen (4.1.32). The default session keeps
+// --take stand-in (4.1.32: the flip's remaining differences)
 //   nativeSession   S-MODACK answers neither TAKE queue; the power-on's through start (module 9 state 1, TAKE_FUNC 25,
 //                   LV_START, no S-THRTAKEOVER); two full
 //                   shots: S1 is TAKE_MAIN's own take-ready with the AF (TAKE_FOCUS's RELEASE_READY_START leaves its
@@ -27,14 +28,20 @@
 //                   TAKE_MAIN waits for its token 11 in RdyFcsRdy1, no 794; the session is closed before EXP_MOVIE's 2 s
 //                   frame wait ends), no-fcsreq (the menu's close stops at FCS_MOVIE_EXEC), no-throughend (the return to
 //                   playback leaves TAKE_FUNC in its through stop: no reply to command 26), no-thrready (TAKE_FUNC_CP 85
-//                   never replies, REC brings no RecReady); the default session stays stand-in, and --take stand-in's
-//                   full shot on S-TAKERDY's route
+//                   never replies, REC brings no RecReady); the start's plan and the lens's zoom event (0x01020001,
+//                   then the GUI timer's 0x03000059) in 0.7 s, where the mutant no-exposeshoot (the start's S-EXPOSE
+//                   alone, before the shooting screen) has neither (4.1.32); AF-ON's TAKE_EXPOSE reply to TAKE_FOCUS's
+//                   TAKE_FCS_POST natively (4.1.32); the default session stays stand-in, and
+//                   --take stand-in's full shot on S-TAKERDY's route
 //   node emu/test/test_take_native.mjs [session|through|rec|control]
 import { fileURLToPath } from 'node:url';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 const MAIN_STATE = 0x62A3F018, MAIN_STATES = 0x605BFBC8, MAIN_PENDING = 0x62A3F03C;
 const SEQ_PHASE_EVENT = 0x50c5b313, HISTOGRAM = 944;
+// the application's event lookup (d0 the event; test_c3keys.mjs's), the lens's zoom change as the application takes it
+// and the GUI timer's event after it (4.1.32)
+const APP_LOOKUP = 0x5107E5ED, ZOOM_EVENT = 0x01020001, TIMER_EVENT = 0x03000059;
 
 async function open(extra = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -265,13 +272,58 @@ export async function nativeControl() {
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
   }
+  // the native route and the mutant no-exposeshoot: the start's S-EXPOSE at the shooting screen (4.1.32). The GUI
+  // leaves ID_ST_POWER_ON only after TAKE's power-on through start, after the start's step: S-EXPOSE runs at the
+  // first pump that finds the screen, its plan (ISO 200) and the lens's zoom ring at S-SCENE's 25 mm, whose state
+  // change the lens driver publishes (0x04060051) and the application takes as 0x01020001, then its GUI timer's
+  // 0x03000059 (the stand-in route's start events, test_c3keys.mjs's touch at 0.6 s). The mutant keeps the start's
+  // call alone: no plan, the lens at 12 mm, neither event
+  const startEvents = async (extra, tag, want) => {
+    let x = null;
+    try {
+      x = await open(extra);
+      const { runtime } = await import('../src/lab/hle.mjs');
+      const { s, lab, ca, idle } = x, events = [];
+      const f = (l, r) => events.push(r.d0 >>> 0);
+      if (lab.hooks.has(runtime(APP_LOOKUP))) lab.wrap(APP_LOOKUP, (prev) => (hh, r) => { f(lab, r); return prev(hh, r); });
+      else lab.observe(APP_LOOKUP, f, 'test: the application\'s event lookup');
+      const plan0 = ca.plan;
+      idle(700);
+      const got = { take: s.opts.take, native: !!(ca.take?.native_route && ca.take_native && !ca.takerdy_on), iso: plan0?.iso ?? null,
+        focal: s.lens?.mcu.focal() ?? null, events: [ZOOM_EVENT, TIMER_EVENT].map((e) => events.includes(e)) };
+      ok(JSON.stringify(got) === JSON.stringify(want), `${tag}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  };
+  await startEvents({}, 'the start\'s S-EXPOSE at the shooting screen: the plan, the lens at 25 mm, 0x01020001 and 0x03000059 in 0.7 s',
+    { take: 'native', native: true, iso: 200, focal: 25, events: [true, true] });
+  await startEvents({ x_mutant: 'no-exposeshoot' }, 'the mutant no-exposeshoot: no plan at the start, the lens at 12 mm, neither event',
+    { take: 'native', native: true, iso: null, focal: 12, events: [false, false] });
+  // AF-ON (4.1.32): TAKE_FUNC 42, TAKE_FOCUS 0x100, its post to TAKE_EXPOSE 0xb00 naming TAKE_FCS_POST, whose reply
+  // goes there natively (before, the probe stopped at it: not a queue it knew)
+  tag = 'AF-ON';
+  {
+    let x = null;
+    try {
+      x = await open();
+      x.idle(1000);
+      const r0 = x.take.requests.length;
+      x.press('afon'); x.idle(500);
+      const rq = x.take.requests.slice(r0);
+      const fcs = has(rq, (q) => q.dir === 'out' && q.task === 'TAKE_FOCUS' && q.name === 'TAKE_EXPOSE' && q.command === 0xB00);
+      const back = has(rq, (q, k) => k > fcs && q.dir === 'out' && q.task === 'TAKE_EXPOSE' && q.queue === 0x5C && /^native: TAKE's reply/.test(q.answer));
+      ok(rq.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC' && q.command === 42) && fcs >= 0 && back > fcs,
+        `${tag}: TAKE_FUNC 42, TAKE_FOCUS's 0xb00 to TAKE_EXPOSE and TAKE_EXPOSE's reply to TAKE_FCS_POST natively: ${fcs} ${back}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
   tag = 'the default session (no --take)';
   {
     let x = null;
     try {
       x = await open({ take: undefined });
       ok((x.s.opts.take ?? 'stand-in') === 'stand-in' && !x.ca.take && x.ca.takerdy_on,
-        `${tag}: E143's default stays --take stand-in (4.1.31): ${x.s.opts.take}`);
+        `${tag}: E143's default stays --take stand-in (4.1.32): ${x.s.opts.take}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
   }

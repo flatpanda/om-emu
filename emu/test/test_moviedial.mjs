@@ -12,7 +12,9 @@
 //                  words as storage): RX records two slots and overruns, and the audio watchdog logs 0x06106002 and
 //                  0x06106005 and resets the camera through the SCPU window's +0xdc (0x500027aa, which the window's
 //                  model refuses: the stop that probe saw)
-//   movieRecSession  (E143) REC at the dial's Movie on the default (docs/hle-gaps/4.3.md 4.3.44, 4.3.45): the press
+//   movieRecSession  (E143) REC at the dial's Movie on --take stand-in (the default; named for the flip of
+//                  docs/hle-gaps/4.1.md 4.1.32, whose native route test_take_native.mjs recSession checks; 4.3.md 4.3.44,
+//                  4.3.45): the press
 //                  reaches the shooting sequence as MovieOn (829, phase 101), which enters MOV_READY (113); the movie
 //                  recorder's prepare sends TAKE_EXEC its synchronous command 2 (api_movie API 0x50017), which S-MODACK
 //                  answers E_OK and S-TAKERDY follows with TAKE's take-ready event 0x04080032 to queue 6, as TAKE_MAIN
@@ -26,9 +28,9 @@
 //                  the card. Then eight recordings stopped at the eight 0.5 ms phases of AUD_MAIN's 4 ms RX slot, each
 //                  stop with no RX overrun and back in STANDBY (H-TASKPSW: the stop's tasks take their interrupts, 4.1.27).
 //                  Back at P a full shot takes its picture. The stand-ins: S-MODACK, S-TAKERDY, A-AUDIO-2,
-//                  no S-RELSEQ. The controls: the mutant no-taskpsw (the lab task's calls and the idle point's dispatch
+//                  no S-RELSEQ. The controls: the mutant no-taskpsw (on the default; the lab task's calls and the idle point's dispatch
 //                  with PSW 0: a stop of the sweep overruns RX and the audio watchdog's reset stops the session through
-//                  the SCPU window's +0xdc), the mutant takerdy-no-prepare (S-MODACK's E_OK alone, 4.3.44's state:
+//                  the SCPU window's +0xdc), the mutant takerdy-no-prepare (--take stand-in; S-MODACK's E_OK alone, 4.3.44's state:
 //                  no 344, the sequence left in 113, no picture at P), and control camapp 1 (S-RELSEQ's recording,
 //                  RECORDING_MOVIE at the first press, its recording time off S-CARD's movie time, no file on the card
 //                  either, and a picture at P after it)
@@ -157,8 +159,10 @@ export async function movieRecSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { openVolume } = await import('../refs/volume.mjs');
-  for (const [tag, camapp, extra] of [['the default', null, {}], ['the mutant no-taskpsw', null, { x_mutant: 'no-taskpsw' }],
-    ['the mutant takerdy-no-prepare', null, { x_mutant: 'takerdy-no-prepare' }], ['control camapp 1', '1', {}]]) {
+  // (S-MODACK's and S-TAKERDY's answers are --take stand-in's, named so that they stay pinned when the default
+  // becomes the native TAKE route, docs/hle-gaps/4.1.md 4.1.32, whose REC at Movie test_take_native.mjs recSession checks)
+  for (const [tag, camapp, extra] of [['--take stand-in', null, { take: 'stand-in' }], ['the mutant no-taskpsw', null, { x_mutant: 'no-taskpsw' }],
+    ['--take stand-in, the mutant takerdy-no-prepare', null, { take: 'stand-in', x_mutant: 'takerdy-no-prepare' }], ['control camapp 1', '1', {}]]) {
     const mutant = extra.x_mutant === 'takerdy-no-prepare', nopsw = extra.x_mutant === 'no-taskpsw';
     let x = null;
     try {

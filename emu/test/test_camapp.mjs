@@ -1017,7 +1017,10 @@ export async function modeDialSession() {
   pl.open_session();
   const s = pl.session, lab = s.lab;
   try {
-    const idle = (ms) => s.idle_slice(lab.lab_time() + ms * 1e6);
+    // idle in the player's slices (player.mjs SLICE_NS, a pump after each): on the native TAKE route (--take native,
+    // docs/hle-gaps/4.1.md 4.1.32) the dial's change to Movie ends through S-TAKEREQ's replies, which a pump delivers;
+    // one 2 s slice left them to its end and the screen still at the last position's (X)
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const key = (k) => { s.key(k, 'down'); s.camapp.pump(); idle(100); s.key(k, 'up'); s.camapp.pump(); idle(500); };
     const shot = () => createHash('sha256').update(Uint32Array.from(s.frame()[2])).digest('hex');
     const names = s.status().mode_dial_positions.map((p) => p.name), n = names.length, p0 = s.mode_index;

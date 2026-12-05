@@ -42,8 +42,8 @@
 //                   TAKE's shot-record fill once (H-TAKEFILLS), takepic never, the per-shot EXIF fill once as the observers'
 //                   control), the header area cleared by the imgpro unit's fill natively, REC_FILE's reply, pAlive
 //                   cleared, the aspect from the setting and the ISO from the record's +38174 0, the EXIF set run
-//                   natively once after H-RECPRECON (its resolution, zoom ratio and its conversions of the template's
-//                   zero exposure in the file; a fresh block with the clock moved gets the new date from the set and
+//                   natively once after IMG_PRECON's init (H-RECPRECON's, H-EXPINIT's on TAKE's native route; its
+//                   resolution, zoom ratio and its conversions of the template's zero exposure in the file; a fresh block with the clock moved gets the new date from the set and
 //                   none without it), on E143, E146 and E147; on the E118 family REC_FILE's own four requests to the file module
 //                   each answered 0, its own cluster allocation of the file's bytes and its reply taken, the whole
 //                   stream after the header, the directory entry's stamp the clock's, then a second picture, PLAY
@@ -795,7 +795,8 @@ export async function storageSession() {
           ok(y?.aspect === run.take[12417] && run.take[40401] === 1, `ImgAspect from the record's aspect, TAKE's setting 12417 (${run?.take?.[12417]}): ${y?.aspect}; the bracket's 40401 ${run?.take?.[40401]}`);
           ok(x?.exif?.get(0x8827) === 200 && x?.exif?.get(0x8831) === 200, `the ISO REC_IMAGE derives from the record's +38174, the strobe decision's Sv (setting 50522, StlRdy1's request since 2026-11-22; 25 when it was 0) (rec_bracket_after_trig 0x5053bfe2: the shot's record's +38174, on E146 and E147 +37826; on E143 also the SvAdj rec_bracket_update_iso 0x5053bca6 sets), ISO and StandardOutputSensitivity: ${x?.exif?.get(0x8827)} ${x?.exif?.get(0x8831)}`);
         }
-        // the EXIF set natively where the rule reads it (E143, E146, E147; src/lab/rec.mjs S-EXIFPRM after H-RECPRECON,
+        // the EXIF set natively where the rule reads it (E143, E146, E147; src/lab/rec.mjs S-EXIFPRM after IMG_PRECON's
+        // init, H-RECPRECON's or on TAKE's native route H-EXPINIT's,
         // docs/hle-gaps/4.3.md 4.3.11): run once for the shot, on the packet's block, seen at its entry; in the file
         // (refs/exif.mjs) what it writes over the template's: X and Y resolution 350/1 (the template's 0/0), the
         // digital zoom ratio from the record's +38028 (100/100 since 2026-11-16: the shot-record fill's 100 where
@@ -815,7 +816,14 @@ export async function storageSession() {
           const F_NUMBER = { E143: '[56,10]', E146: '[63,10]', E147: '[63,10]' }[MODEL];
           const want = `[350,1] [350,1] [100,100] ${EXPOSURE_TIME} ${F_NUMBER}`;
           const tags = [[0x011A, 'ifd0'], [0x011B, 'ifd0'], [0xA404, 'exif'], [0x829A, 'exif'], [0x829D, 'exif']].map(([k, d]) => JSON.stringify(x?.[d]?.get(k)));
-          ok(used.includes('H-RECPRECON') && rec.precon_init && rec.exif_sets === 1 && setRuns.length === 1, `the EXIF set ran natively once, after H-RECPRECON (${used.filter((n) => /PRECON|EXIF/.test(n)).join(' ')}): ${rec.exif_sets} by the lab's count, ${setRuns.length} seen at its entry 0x${rec.R.exif.set.toString(16)}`);
+          // (IMG_PRECON's module init 0x502a49b3, whose white-balance table the set's gains read, runs once before the
+          // first picture: on TAKE's native route H-EXPINIT runs it at the start, as USTART2's stage does (0x501e8ec0),
+          // and H-RECPRECON does not run; on the stand-in route H-RECPRECON runs it at the first picture. TAKE_MAIN
+          // never takes the take-picture request on the native route (S-TAKEPIC), so the set runs once either way,
+          // from the lab's S-EXIFPRM, in TAKE's third fill where H-TAKEFILLS runs; docs/hle-gaps/4.1.md 4.1.32)
+          const precon = rec.precon_by_rec() ? 'H-RECPRECON' : 'H-EXPINIT';
+          const preconRan = precon === 'H-RECPRECON' ? rec.precon_init : !rec.precon_init && !used.includes('H-RECPRECON');
+          ok(used.includes(precon) && preconRan && rec.exif_sets === 1 && setRuns.length === 1, `the EXIF set ran natively once, after IMG_PRECON's init by ${precon} (${used.filter((n) => /PRECON|EXPINIT|EXIF/.test(n)).join(' ')}): ${rec.exif_sets} by the lab's count, ${setRuns.length} seen at its entry 0x${rec.R.exif.set.toString(16)}`);
           ok(tags.join(' ') === want && x?.exif?.get(0x9010) === x?.exif?.get(0x9011) && /^[+-]\d\d:\d\d$/.test(x?.exif?.get(0x9010) ?? ''),
             `the EXIF set's values: X and Y resolution, DigitalZoomRatio, ExposureTime and FNumber ${tags.join(' ')} (want ${want}), OffsetTime ${x?.exif?.get(0x9010)}`);
           // TAKE's exposure record as S-EXIFPRM copied it: its Tv (+6) and Av (+10) the settings 41002 and 41018 as

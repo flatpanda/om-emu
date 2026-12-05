@@ -12,8 +12,9 @@
 //                        writer's runs counted, S-SUBJECT not listed); at 16:9 and 3:4 the frame follows the aspect
 //                        (LAF's pair from the offer's aspect code, the letterbox's clip); on the EVF it lands on the
 //                        rider too; at 4 (BIRD) the frame goes; the rider moving, each frame drawn lies on the rider at
-//                        the scene time of the offer whose result the table holds, and the frame moves with it; at 0 it
-//                        goes; --replay of the session log ends on the same frame
+//                        the scene time of the offer whose result the table holds, and the frame moves with it (on
+//                        E143's default, TAKE's native route at the lab's monitor position 4, on the rider's mirror
+//                        image: A-MONPINS-1); at 0 it goes; --replay of the session log ends on the same frame
 //   subjectEvfSession    a headless Player on E143 started on the EVF (E143's default, control camapp 3): MDET's
 //                        frame on the rider, the face plane at the application's EVF level (IMG3 FMT 2, PLANC 0x1074:
 //                        api_disp's transmittance 70 for the EVF's face layer, docs/hle-gaps/4.3.md 4.3.41); after MENU
@@ -27,7 +28,10 @@
 //                        back (S-THROUGH), so the plane at PLANC 0x1074 shows DISP_FRAME's buffer and the frame lies
 //                        on the rider
 //   subjectRaceSession   a headless Player on E143 with the race preset's two racers held still: no frame after six
-//                        offers, then two frames, each on its racer, MDET's subjects with their helmets; at OFF none
+//                        offers, then two frames, each on its racer, MDET's subjects with their helmets; at OFF none.
+//                        On the default (native) route the monitor's position 4 and the frame mode's mirror bit, the
+//                        frames on the racers' mirror images; under --take stand-in no bit, on the racers; the
+//                        control: the bit cleared by the lab, the frames back on the racers
 //   subjectStandInSession  a headless Player on E143 with the mdet facts taken away (a body where MDET_DL does not run
 //                        natively): S-SUBJECT writes the frame table, the frame drawn on the still rider at once, the
 //                        status's source S-SUBJECT's, no MDET request; at OFF the frame goes
@@ -52,6 +56,15 @@ const raceScene = (name = null) => {
   if (name) s.layers = s.layers.filter((l) => l.name === name);
   return s;
 };
+
+// The monitor's position and the mirrored frames (A-MONPINS-1, docs/hle-gaps/4.7.md 4.7.21; E143's addresses): the
+// lab's idle image holds UI_IN's monitor pins 0x2403, 0x2402, 0x2401 at 0, 1, 0, which the application's
+// MONITOR_POSITION (0x510516d7) composes into position 4, the selfie position (its word 0x6035e87c & 15; 0, 1, 1 gives
+// 3). TAKE's own frame-mode request (the native route) sets the mirror bit 0x80 of the frame mode 0xa3209010 exactly
+// at position 4, and DISP_FRAME then draws each subject frame mirrored about the TFT panel's centre (x -> 900 - x,
+// its 900-wide output); S-TAKEFRAME's mode (the stand-in route) never has the bit
+const MONITOR_POSITION = 0x6035e87c, FRAME_MODE = 0xa3209010, FRAME_MIRROR = 0x80, PANEL_W = 900;
+const mirrored = (b) => [PANEL_W - b[2], b[1], PANEL_W - b[0], b[3]];
 
 // The bounding box [x0, y0, x1, y1] (pixels, x1 / y1 exclusive) of the rider renderFrame draws: its pixels brighter
 // than the empty layer's black (than min: a brighter part of it), above the ground strip (the rows whose first pixel
@@ -189,6 +202,11 @@ export async function subjectSession() {
         `setting 1: MDET's own frame table holds one frame of kind 1 at aspect code 1 (4:3) on the TFT, written by its writer: ${JSON.stringify(sub ?? null)}`);
       ok(!s.stand_ins.includes('S-SUBJECT') && s.stand_ins.includes('S-TAKEMDET') && s.stand_ins.includes('S-TAKEFRAME'),
         `setting 1: S-SUBJECT not listed (it wrote nothing), S-TAKEMDET and S-TAKEFRAME listed: ${s.stand_ins.filter((x) => /SUBJECT|MDET|TAKEFRAME/.test(x))}`);
+      // E143's default runs TAKE natively (H-TAKEINIT listed), whose frame mode at the idle image's monitor position 4
+      // mirrors the frames (A-MONPINS-1; subjectRaceSession pins the bit and its control): the still rider, centred,
+      // is its own mirror image, the moving rider's frame is drawn on its mirror image
+      const mirror = s.stand_ins.includes('H-TAKEINIT');
+      ok(mirror, `the default session runs TAKE's native route (H-TAKEINIT listed): ${s.stand_ins.filter((x) => /TAKE/.test(x))}`);
       ok(drawn(edgeCover(png(f), still, GREY)), `setting 1: DISP_FRAME draws the frame on the rider's box ${JSON.stringify(still.map(Math.round))}: edges ${fmt(edgeCover(png(f), still, GREY))}`);
       // the still aspects 16:9 and 3:4 (settings id 269: DISP_FRAME's aspect codes 3 and 9): LAF's pair follows the
       // offers' code, and the frame the letterbox's clip (the TFT's rows: 16:9 clip y 47..553, 3:4 clip x 225..675)
@@ -248,12 +266,13 @@ export async function subjectSession() {
         s = await pl.status();
         const t = s.camapp?.subject?.t ?? null;
         if (!s.camapp?.subject?.frames || t === null) continue;
-        const cand = [t, t - 1 / 15, t - 2 / 15].map((u) => [u, panelBox(3, u)]).filter(([, b]) => b && b[0] >= 50 && b[2] <= 850);
+        const cand = [t, t - 1 / 15, t - 2 / 15].map((u) => [u, panelBox(3, u)]).filter(([, b]) => b && b[0] >= 50 && b[2] <= 850)
+          .map(([u, b]) => [u, mirror ? mirrored(b) : b]);
         // a sample whose newest candidate (the offer's own time) lies outside the 4:3 area cannot be judged: with DISP_FRAME
         // on core 3 (the default since 2026-12-02) the frame drawn is most often that offer's
         if (cand.length < 2 || cand[0][0] !== t) continue;
         const p = png(f), covers = cand.map(([u, b]) => [u, b, ...onRider(p, b)]), hit = covers.find(([, , r]) => r);
-        ok(hit, `moving ${seen.length}: the frame lies on the rider at scene time ${t} or one or two offers before: ${covers.map(([u, b, , c, sd]) => `${u.toFixed(3)} box ${JSON.stringify(b.map(Math.round))} edges ${fmt(c)} sides ${JSON.stringify(sd)}`).join('; ')}`);
+        ok(hit, `moving ${seen.length}: the frame lies on the rider${mirror ? '\'s mirror image' : ''} at scene time ${t} or one or two offers before: ${covers.map(([u, b, , c, sd]) => `${u.toFixed(3)} box ${JSON.stringify(b.map(Math.round))} edges ${fmt(c)} sides ${JSON.stringify(sd)}`).join('; ')}`);
         if (hit) seen.push(`${Math.round(hit[1][0])}..${Math.round(hit[1][2])}`);
       }
       ok(new Set(seen).size === 3, `the frame moves with the rider: its sides at ${JSON.stringify(seen)}`);
@@ -283,7 +302,7 @@ export async function subjectSession() {
 // composes a frame and gives the share of each edge of box i (default 0) with DISP_FRAME's colour 3 as the composite's
 // word (Cr 128, Cb 128, Y 170) on that output (the EVF's plane drawn at twice its size, its 4:3 area the whole panel);
 // camapp: the Player's camapp (null: the body's default, control camapp 3 on E143); mutant: the Player's x_mutant
-async function inProcess(what, { device = 'tft', mdet = true, race = false, camapp = null, mutant = null }, fn) {
+async function inProcess(what, { device = 'tft', mdet = true, race = false, camapp = null, mutant = null, take = null }, fn) {
   const bad = [];
   let checks = 0;
   const ok = (cond, msg) => { checks++; if (!cond) bad.push(msg); };
@@ -292,7 +311,7 @@ async function inProcess(what, { device = 'tft', mdet = true, race = false, cama
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL_INFO } = await import('../src/fw/model.mjs');
   const { LV_SCALED } = await import('../src/lab/display.mjs');
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device, ...(camapp ? { camapp } : {}), ...(mutant ? { x_mutant: mutant } : {}) },
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device, ...(camapp ? { camapp } : {}), ...(mutant ? { x_mutant: mutant } : {}), ...(take ? { take } : {}) },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 });
   const facts = MODEL_INFO.mdet, GREY = (128 << 16) | (128 << 8) | 170;
   try {
@@ -307,9 +326,11 @@ async function inProcess(what, { device = 'tft', mdet = true, race = false, cama
         .map((r) => [ox + r.box[0] * pw, oy + r.box[1] * ph, ox + r.box[2] * pw, oy + r.box[3] * ph]);
     };
     const boxes = boxesOn(device);
-    const cover = (i = 0, dev = device) => {
-      const [w, h, words] = s.frame('boundary', false), clip = dev === 'evf' ? [0, 0, 1600, 1200] : [50, 0, 850, 600];
-      return edgeCoverBy((x, y) => x >= 0 && y >= 0 && x < w && y < h && words[y * w + x] === GREY, boxesOn(dev)[i], 4, clip);
+    // mirror: the box mirrored about the TFT panel's centre (mirrored above), where DISP_FRAME draws it at the
+    // monitor's position 4
+    const cover = (i = 0, dev = device, mirror = false) => {
+      const [w, h, words] = s.frame('boundary', false), clip = dev === 'evf' ? [0, 0, 1600, 1200] : [50, 0, 850, 600], b = boxesOn(dev)[i];
+      return edgeCoverBy((x, y) => x >= 0 && y >= 0 && x < w && y < h && words[y * w + x] === GREY, mirror ? mirrored(b) : b, 4, clip);
     };
     if (race) {
       s.scene_input({ liveview: true, preset: 'race' });
@@ -328,23 +349,48 @@ async function inProcess(what, { device = 'tft', mdet = true, race = false, cama
 // Two racers (S-SCENE's race preset, held still): no frame after six offers (MDET's stabilisation registers a new
 // track at its seventh run), two frames, each on its racer, after the eighth (the seventh's frame drawn into
 // DISP_FRAME's other buffer, spec 5.5), from MDET's table of two list records (each racer's helmet combined
-// with its body, test_mdet.mjs; the list frames are the bodies'); OFF: both go
+// with its body, test_mdet.mjs; the list frames are the bodies'); OFF: both go. The racers stand apart from the
+// panel's centre, so a mirrored frame misses its racer: on E143's default (the native route, TAKE's frame mode) at
+// the idle image's position 4 each frame is drawn on its racer's mirror image (A-MONPINS-1, above); under
+// --take stand-in (S-TAKEFRAME's mode) on its racer; the control: on the default route with the mirror bit cleared in
+// the frame mode after the frames came (the lab's write, nothing else changed), each frame on its racer at DISP_FRAME's
+// next draws. (The monitor's other positions are no control: there the TFT draws no subject frame at all, X: the
+// rotate switch's 0, 1, 1 gives position 5, 1, 1, 1 position 1, MDET's table still holding both frames)
 export async function subjectRaceSession() {
-  return inProcess('race session', { race: true }, ({ pl, s, idle, cover, boxes, ok }) => {
+  const rs = [await raceSession(null), await raceSession('stand-in'), await raceSession(null, true)];
+  return { checks: rs.reduce((n, r) => n + r.checks, 0), bad: rs.flatMap((r) => r.bad) };
+}
+function raceSession(take, unmirror = false) {
+  const what = `race session${take ? `, --take ${take}` : ''}${unmirror ? ', the control: the mirror bit cleared' : ''}`;
+  return inProcess(what, { race: true, take }, ({ pl, s, idle, cover, boxes, ok }) => {
     const m = s.camapp.mdet, upTo = (n) => { for (let i = 0; i < 20 && m.offers < n; i++) idle(70); return m.offers; };
+    const native = s.opts.take === 'native', fmt = (cs) => cs.map((c) => c.map((v) => v.toFixed(2))).join(' / ');
+    ok(native === (take === null), `${what}: the route ${s.opts.take ?? 'stand-in'} (E143's default native, --take stand-in the stand-in route)`);
     s.step('SET:1682=1');
-    const n6 = upTo(6), c0 = [cover(0), cover(1)], st0 = s.camapp.status().subject;
+    const n6 = upTo(6), c0 = [0, 1].flatMap((i) => [cover(i), cover(i, 'tft', true)]), st0 = s.camapp.status().subject;
     ok(boxes.length === 2 && n6 === 6 && st0?.frames === 0 && c0.every((c) => c.every((v) => v < 0.2)),
-      `the race, ${n6} offers: no frame yet: edges ${c0.map((c) => c.map((v) => v.toFixed(2)))}, ${JSON.stringify(st0 ?? null)}`);
+      `${what}, ${n6} offers: no frame yet: edges ${fmt(c0)}, ${JSON.stringify(st0 ?? null)}`);
     upTo(8);
-    const c1 = [cover(0), cover(1)], st1 = s.camapp.status().subject, subs = s.camapp.mdet.subjects();
-    ok(st1?.source === 'mdet' && st1.frames === 2 && subs.length === 2 && subs.every((x) => x.parts[1][5] === 1) && c1.every((c) => c.every((v) => v >= 0.7)),
-      `the race: two frames, each on its racer ${JSON.stringify(boxes.map((b) => b.map(Math.round)))}: edges ${c1.map((c) => c.map((v) => v.toFixed(2)))}, ${JSON.stringify(st1 ?? null)}, ${subs.length} subjects with parts`);
+    // the firmware's rule: the mirror bit exactly at position 4 on TAKE's own frame mode
+    const pos = s.lab.sim.read(MONITOR_POSITION, 1)[0] & 15, mode = s.lab.sim.read(FRAME_MODE, 1)[0];
+    let mirror = native && pos === 4;
+    ok(pos === 4 && !!(mode & FRAME_MIRROR) === mirror,
+      `${what}: the monitor's position ${pos}, the frame mode 0x${mode.toString(16)}: the mirror bit ${mirror ? 'set' : 'clear'}`);
+    if (unmirror) {
+      s.lab.sim.write(FRAME_MODE, Uint8Array.of(mode & ~FRAME_MIRROR));
+      for (let i = 0; i < 3; i++) idle(70);
+      mirror = false;
+    }
+    const c1 = [cover(0, 'tft', mirror), cover(1, 'tft', mirror)], away = [cover(0, 'tft', !mirror), cover(1, 'tft', !mirror)];
+    const st1 = s.camapp.status().subject, subs = s.camapp.mdet.subjects();
+    ok(st1?.source === 'mdet' && st1.frames === 2 && subs.length === 2 && subs.every((x) => x.parts[1][5] === 1) && c1.every((c) => c.every((v) => v >= 0.7))
+      && away.every((c) => !c.every((v) => v >= 0.7)),
+      `${what}: two frames, each on its racer${mirror ? '\'s mirror image' : ''} ${JSON.stringify(boxes.map((b) => (mirror ? mirrored(b) : b).map(Math.round)))}: edges ${fmt(c1)} (the other side ${fmt(away)}), ${JSON.stringify(st1 ?? null)}, ${subs.length} subjects with parts`);
     s.step('SET:1682=0');
     idle(100);
-    const c2 = [cover(0), cover(1)];
+    const c2 = [0, 1].flatMap((i) => [cover(i), cover(i, 'tft', true)]);
     ok(s.camapp.status().subject?.frames === 0 && c2.every((c) => c.every((v) => v < 0.2)) && !pl.stand_ins_in_use().includes('S-SUBJECT'),
-      `OFF: both frames go: edges ${c2.map((c) => c.map((v) => v.toFixed(2)))}`);
+      `${what}, OFF: both frames go: edges ${fmt(c2)}`);
   });
 }
 

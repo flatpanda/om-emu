@@ -5,8 +5,8 @@
 // the AF's end at a half press, S-TAKECAM's end of the through request and S-TAKEPIC's capture taken off before
 // TAKE_MAIN, at the default lever (API_LEVER_SW_1, S-AF); the boot take-over's kind 0 gives the power-on TAKE's through
 // start (TAKE_FUNC 25, LV_START; 4.1.30) and S-THRREADY answers TAKE_FUNC_CP 85's through-frame wait at a mode change
-// (4.1.31); the start's S-EXPOSE runs where the GUI reaches the shooting screen (4.1.32). The default session keeps
-// --take stand-in (4.1.32: the flip's remaining differences)
+// (4.1.31); the start's S-EXPOSE runs where the GUI reaches the shooting screen (4.1.32). Since 2026-12-04 the route is
+// E143's default (--take auto, 4.1.32); --take stand-in (S-TAKERDY's route) is the opt-out and the control
 //   nativeSession   S-MODACK answers neither TAKE queue; the power-on's through start (module 9 state 1, TAKE_FUNC 25,
 //                   LV_START, no S-THRTAKEOVER); two full
 //                   shots: S1 is TAKE_MAIN's own take-ready with the AF (TAKE_FOCUS's RELEASE_READY_START leaves its
@@ -31,8 +31,8 @@
 //                   never replies, REC brings no RecReady); the start's plan and the lens's zoom event (0x01020001,
 //                   then the GUI timer's 0x03000059) in 0.7 s, where the mutant no-exposeshoot (the start's S-EXPOSE
 //                   alone, before the shooting screen) has neither (4.1.32); AF-ON's TAKE_EXPOSE reply to TAKE_FOCUS's
-//                   TAKE_FCS_POST natively (4.1.32); the default session stays stand-in, and
-//                   --take stand-in's full shot on S-TAKERDY's route
+//                   TAKE_FCS_POST natively (4.1.32); the default session resolves to native (to stand-in with
+//                   --cpu3 stand-in), and --take stand-in's full shot on S-TAKERDY's route
 //   powerSession    the power lever's off and a power-on: TAKE_FUNC_CP's stop asks BC_EXEC command 1 (no completion in its
 //                   parameter; S-TAKEREQ replies alone), LENS_MAIN's camera-off saves the lens cache (S-LENSNAND) and
 //                   sends b1 ff; the power-on's start asks BC_EXEC with TAKE's completion; the mutant bc-completion-all
@@ -367,13 +367,16 @@ export async function nativeControl() {
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
   }
-  tag = 'the default session (no --take)';
-  {
+  // --take auto, the default since 2026-12-04 (4.1.32): native on E143 under control camapp 3 with S-TAKEPIC and CPUs
+  // 1, 2 and 3 native; stand-in where one of them is not (here CPU 3: the route's TAKE_FUNC sends to FACE_FD on it)
+  for (const [extra, want] of [[{}, 'native'], [{ cpu3: 'stand-in' }, 'stand-in']]) {
+    tag = `the default session (no --take${extra.cpu3 ? ', --cpu3 stand-in' : ''})`;
     let x = null;
     try {
-      x = await open({ take: undefined });
-      ok((x.s.opts.take ?? 'stand-in') === 'stand-in' && !x.ca.take && x.ca.takerdy_on,
-        `${tag}: E143's default stays --take stand-in (4.1.32): ${x.s.opts.take}`);
+      x = await open({ take: undefined, ...extra });
+      const got = x.s.opts.take ?? 'stand-in';
+      ok(got === want && (want === 'native' ? !!x.ca.take?.native_route && !x.ca.takerdy_on : !x.ca.take && x.ca.takerdy_on),
+        `${tag}: --take auto resolves to ${want} (4.1.32): ${got}, TAKE's tasks ${x.ca.take ? 'run' : 'do not run'}, S-TAKERDY ${x.ca.takerdy_on ? 'on' : 'off'}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
   }

@@ -161,8 +161,10 @@ export async function usbIdleSessions() {
 //     session closed (phase off)
 //   the control, the lever on: the same call, which the sequence declines (0x50044ca8's check 0x5014c7ee answers the
 //     power switch's code 12 and the sequence leaves at 0x50044e0a with no 0x85): with H-POWER's refusal let past and
-//     the follow armed by hand, the run stops at the components' module-9 read 0x50ce6f8b on startShutDown's failure
-//     path (S-TAKEOVER's scope), no 0x85 sent; by default the call is refused where it is made (usbSession)
+//     the follow armed by hand, startShutDown's failure path reads module 9 at 0x50ce6f8b, which on E143's default
+//     (TAKE's native route, S-TAKEOVER's kind 0 lists it) runs on: no 0x85, the follow ends at its limit with no last
+//     write (the camera stays on); under --take stand-in the run stops at that read (S-TAKEOVER's scope); by default
+//     the call is refused where it is made (usbSession)
 //   the control, a plug in the session (usb_idle 'out'): plug, the lever's off (kept on), unplug: the plug's USB
 //     selection, so no shutDown and the session kept, the GUI where it was; the lever's on, then its off with the cable
 //     out: the follow armed at the unplug takes the application's shutdown to its last write, its record counted from
@@ -178,8 +180,8 @@ export async function unplugOffSessions() {
   const { POWER_OFF } = await import('../src/lab/power.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   if (!MODEL_INFO.power_native || MODEL !== 'E143') return { checks, bad, skipped: [`${MODEL}: the unplug's power-off is read on E143's default`] };
-  const open = (idle) => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, { ...env, usb_idle: idle });
+  const open = (idle, take = null) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(take ? { take } : {}) }, { ...env, usb_idle: idle });
     pl.open_session();
     return pl;
   };
@@ -211,20 +213,25 @@ export async function unplugOffSessions() {
       `${MODEL}: the unplug's report, then 0x85 {1, 0, 0} answered, the request word 127, pin 102 low, the sub-CPU in standby: ${JSON.stringify(off)}`);
     ok(rec?.usb?.cable === 'out' && pl.session === null && pl.phase === 'off', `${MODEL}: the session closed after the unplug (${pl.phase})`);
   }
-  // the control: the lever on
-  {
-    const pl = open('in'), s = pl.session, lab = s.lab, seq = seqWatch(lab);
+  // the control: the lever on, on E143's default (TAKE's native route) and under --take stand-in
+  for (const take of [null, 'stand-in']) {
+    const pl = open('in', take), s = pl.session, lab = s.lab, seq = seqWatch(lab), native = s.opts.take === 'native', tag = `${MODEL} lever on${take ? `, --take ${take}` : ''}`;
+    let m9 = 0;
+    if (native) lab.observe(0x50CE6F8B, () => { m9 += 1; }, 'test: the components\' module-9 read');
     s.unplug_watch = true;                          // H-POWER's refusal let past (play.mjs unplug_power_watch)
     s.power_arm(true);
     const f0 = lab.scpu_dev.frames.length;
     let err = null;
     try { s.usb_input('unplug'); s.power_down(); } catch (e) { err = e; }
     const calls = s.power_off.calls.map((c) => c.fn);
-    console.log(MODEL, 'lever on, unplug', JSON.stringify(seq), JSON.stringify(calls), err?.message.split('\n')[0] ?? '');
+    console.log(tag, 'unplug', JSON.stringify(seq), JSON.stringify(calls), err?.message.split('\n')[0] ?? '');
     ok(JSON.stringify(calls) === '["shutDown","startShutDown"]' && JSON.stringify(seq.checks) === '[12]' && seq.declined === 1,
-      `${MODEL} lever on: shutDown and startShutDown, the sequence's check answers the power switch's 12 and it declines: ${JSON.stringify(calls)} ${JSON.stringify(seq)}`);
-    ok(/S-TAKEOVER scope: module 9 state read from .*0x50ce6f8b/.test(err?.message ?? '') && !lab.scpu_dev.frames.slice(f0).some((f) => f.cmd === '0x85'),
-      `${MODEL} lever on: the run stops at the module-9 read 0x50ce6f8b on startShutDown's failure path, no 0x85: ${err?.message.split('\n')[0] ?? 'no error'}`);
+      `${tag}: shutDown and startShutDown, the sequence's check answers the power switch's 12 and it declines: ${JSON.stringify(calls)} ${JSON.stringify(seq)}`);
+    // on the native route the reader 0x50ce6f8b is in S-TAKEOVER's list (kind 0, docs/hle-gaps/4.1.md 4.1.31), so
+    // startShutDown's failure path runs on and the camera stays on: the follow finds no last write at its limit
+    const stop = native ? /H-POWER \(the application's shutdown\): the power-off had not reached its last write/ : /S-TAKEOVER scope: module 9 state read from .*0x50ce6f8b/;
+    ok(native === !take && stop.test(err?.message ?? '') && (!native || m9 > 0) && !lab.scpu_dev.frames.slice(f0).some((f) => f.cmd === '0x85'),
+      `${tag}: ${native ? 'startShutDown\'s failure path reads module 9 at 0x50ce6f8b (listed on the native route), no power-off: the follow\'s limit (${m9} reads)' : 'the run stops at the module-9 read 0x50ce6f8b on startShutDown\'s failure path'}, no 0x85: ${err?.message.split('\n')[0] ?? 'no error'}`);
     try { pl.close_session(); } catch { /* the session stopped */ }
   }
   // the control: a plug in the session

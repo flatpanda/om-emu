@@ -177,7 +177,15 @@ export async function lensSession() {
   const { SOUND_ERASED_LOG } = await import('../src/lab/resnand.mjs');
   const uiinLog = new Set((s.uiin_init?.errlog ?? []).map(([c]) => parseInt(c, 16)));
   const bringUp = (c) => c === 0x100000ff || (s.resnand && !s.resnand.image && c === SOUND_ERASED_LOG) || uiinLog.has(c);
-  const unexpected = (from) => lab.kernel.errors.slice(from).filter(([c]) => !EXPECTED_ERRLOG.has(c) && !(from === 0 && bringUp(c))).map(([c, , , w]) => `0x${c.toString(16)} at ${w}`);
+  // TAKE's native route (E143's default since 2026-12-04, docs/hle-gaps/4.1.md 4.1.32) adds two of the firmware's
+  // info logs (level 3), X: the GUI sets output 2's palette at the power-on screen and again on reaching the shooting
+  // screen after TAKE's power-on through start, and the second set notes each of the three layers already set
+  // (0x3700140c from 0x501dc7a7, line 4171: the record 0xa32dd90a's bytes 1, 1, 1; the stand-in route sets it once);
+  // at the lens's start again TAKE_FOCUS (now native) finds its context's +20 at 0, which the detach's call left
+  // there from 5888, and logs DBGINFO 0x0f803003 (0x509aef29, through 0x506ea770)
+  const nativeInfo = s.opts.take === 'native' ? [[0x3700140C, 'disasm 0x501dc7a7'], [0x0F803003, 'disasm 0x506ea79c']] : [];
+  const info = (c, w) => nativeInfo.some(([k, at]) => k === c && String(w).includes(at));
+  const unexpected = (from) => lab.kernel.errors.slice(from).filter(([c, , , w]) => !EXPECTED_ERRLOG.has(c) && !(from === 0 && bringUp(c)) && !info(c, w)).map(([c, , , w]) => `0x${c.toString(16)} at ${w}`);
   ok(unexpected(0).length === 0, `no error log: ${unexpected(0)}`);
   let e0 = lab.kernel.errors.length;
   // the zoom ring: the lens reports the step in its state, the driver derives the focal length from it

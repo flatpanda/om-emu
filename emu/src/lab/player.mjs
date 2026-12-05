@@ -690,6 +690,7 @@ export class Player {
     if (this.session?.camapp?.take?.nb_tids) used.push('H-TAKENBINIT');   // --take probe, round 2 (take.mjs)
     if (this.session?.camapp?.take?.ae_answers || this.session?.camapp?.take?.ae_frames) used.push('S-TAKEAE');   // --take native: TAKE_EXPOSE's frame-bound work answered (take.mjs)
     if (this.session?.camapp?.take?.mov_tid != null) used.push('H-TAKEMOV');                 // --take native: TAKE_MOV natively (take.mjs)
+    if (this.session?.camapp?.take?.native_route && this.session?.uiin_init?.keys) used.push('A-MONPINS-1');   // the native route's frame mode reads the idle image's monitor position (4.7.21)
     if (this.session?.camapp?.take?.fcs_req_answers) used.push('S-FCSREQ');
     if (this.session?.camapp?.take?.thr_ready_sets) used.push('S-THRREADY');                 // --take native: TAKE_FUNC_CP's through-frame flag (take.mjs)                  // --take native: FCS_MOVIE's and FCS_IP's replies (take.mjs)
     if (this.session?.camapp?.take?.fcs_results?.some((f) => f.result || f.end)) used.push('S-FCSRESULT');   // --take native: the AF's end at S1 (take.mjs)

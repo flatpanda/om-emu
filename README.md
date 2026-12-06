@@ -153,8 +153,10 @@ System are trademarks of their owners; this project is not affiliated with them.
 
 ## Licence
 
-om-emu's own code and documentation are under the MIT License ([LICENSE](LICENSE)). Three files carry their own notice
+om-emu's own code and documentation are under the MIT License ([LICENSE](LICENSE)). Some files carry their own notice
 and keep it: `tools/a53-oracle/om-isc.c` and `tools/a53-oracle/om-isc-qemu.patch` (GPL-2.0-or-later, as they are built
-into QEMU) and `emu/refs/mt19937.mjs` (the MT19937 authors' notice and the Python Software Foundation License). The
-licence covers this project's work only: it grants no right in the vendor's firmware, which is not part of this
+into QEMU), `emu/refs/mt19937.mjs` (the MT19937 authors' notice and the Python Software Foundation License), and the
+image engine emulator in `emu/src/dev/fenykl/` with its tools in `tools/fenykl/`, a port of atx's
+[fenykl](https://github.com/atx/fenykl) (MIT, Copyright (c) 2026 Josef Gajdusek, `emu/src/dev/fenykl/LICENSE-fenykl`).
+The licence covers this project's work only: it grants no right in the vendor's firmware, which is not part of this
 repository.

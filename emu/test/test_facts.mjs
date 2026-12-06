@@ -1266,10 +1266,11 @@ export function factsTests() {
   // where the rule reads the body's own REC version (src/fw/facts.mjs recFile, recFileQueue, recFileInline: fact
   // rec_file) and its S2 was seen to record so: E142's REC_FILE runs natively by recFileQueue, E130's and E133's,
   // which port through it, by recFileInline, E145's by recFileQueue's inlined form and E129's and E132's, which port
-  // through it, by recFileInline (docs/model-survey.md findings 123, 131 to 136, 156)
+  // through it, by recFileInline (docs/model-survey.md findings 123, 131 to 136, 156), and engine, the image engine's
+  // job facts, read in each body's own firmware where they were checked (E137, host/dspjob.mjs)
   const OWN = new Set(['name', 'bin', 'version', 'res_block', 'rom_len', 'rom_sha256', 'image_base', 'res_len', 'res_sha256',
     'panels', 'card_fs', 'board', 'port_via', 'overrides', 'carry', 'checked', 'return_stubs', 'call_skips',
-    'vsync_alias_flags', 'ui_out', 'serv_main', 'res_nand', 'rec_native', ...Object.keys(KNOBS)]);
+    'vsync_alias_flags', 'ui_out', 'serv_main', 'res_nand', 'rec_native', 'engine', ...Object.keys(KNOBS)]);
   for (const [code, m] of Object.entries(MODELS)) {
     if (!m.port_via) continue;
     const open = Object.keys(MODELS[m.port_via]).filter((k) => !OWN.has(k) && !Object.hasOwn(m, k) && !Object.hasOwn(FACTS[code] ?? {}, k));

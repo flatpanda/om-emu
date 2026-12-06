@@ -22,6 +22,7 @@
 // the OSD engine's picture runs across a row end (test_osdwrap.mjs osdWrapUnits, A-BMPWRAP),
 // the imgpro unit's register file and fills (test_imgpro.mjs imgproUnits, S-IMGPRO),
 // unit 11's register file (test_imgpro11.mjs imgpro11Units, S-IMGPRO11),
+// the image engine's emulator on the words fenykl's own Python ran (test_fenykl.mjs fenyklWordUnits),
 // unit 12's register file and the pipeline block's still mode (test_imgpro11.mjs stillUnits, S-IMGPRO12, S-PIPESTILL),
 // the lab's baseline JPEG decoder and the pipeline block's register file (test_imgpipe.mjs jpegUnits, imgpipeUnits,
 // S-IMGPIPE),
@@ -110,6 +111,7 @@ import { ems1Units } from '../test/test_ems1.mjs';
 import { osdWrapUnits } from '../test/test_osdwrap.mjs';
 import { imgproUnits } from '../test/test_imgpro.mjs';
 import { imgpro11Units, stillUnits } from '../test/test_imgpro11.mjs';
+import { fenyklWordUnits } from '../test/test_fenykl.mjs';
 import { jpegUnits, imgpipeUnits } from '../test/test_imgpipe.mjs';
 import { modpostUnits } from '../test/test_modpost.mjs';
 import { takeReadyUnits } from '../test/test_take_ready.mjs';
@@ -250,6 +252,7 @@ report('the EMS1 engine\'s register file: tables, images, results, completions, 
 report('the OSD engine\'s picture runs across a row end: drawn as one stream, counted, the refusals kept (A-BMPWRAP)', osdWrapUnits());
 report('the imgpro unit\'s register file: the fills, their bytes and ends, refusals (S-IMGPRO)', imgproUnits());
 report('unit 11\'s register file: the start pair, the end and its IRQ, refusals (S-IMGPRO11)', imgpro11Units());
+report('the image engine\'s emulator (src/dev/fenykl/) on fenykl\'s recorded words: notes and states as the Python\'s', fenyklWordUnits());
 report('unit 12\'s register file and the pipeline block\'s still mode: storage, the still\'s go kept, refusals (S-IMGPRO12, S-PIPESTILL)', stillUnits());
 report('the lab\'s baseline JPEG decoder against the independent one (src/lab/jpeg.mjs, refs/jpeg.mjs)', jpegUnits());
 report('the pipeline block\'s and the JPEG codec\'s register file: a decode, its bytes and end, refusals (S-IMGPIPE)', imgpipeUnits());

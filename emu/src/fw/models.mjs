@@ -1168,6 +1168,24 @@ export const MODELS = {
     // Model 'E-M5MarkIII')
     rec_native: true,
     board: { family: 'E144' },
+    // the image engine's jobs 0-10 (src/dev/fenykl/, host/dspjob.mjs). bank: the program table in the .BIN's block
+    // 0x106, one 16-byte entry per job {flash address, size, 0, 0}, the flash address mapped to the block's body as
+    // address - load - 0x20 (D; X: entry 8 placed at its program address runs as job 8's copy, test/test_fenykl.mjs).
+    // The lab's start does not copy them to DRAM (the boot loader's step), so host/dspjob.mjs places them. programs: the DRAM address each job's setter writes to E+0x200010 (X: each setter on a zero
+    // packet, host/dspjob.mjs setters), job 0 after the program list's first entry (its setter writes E+0x400000..
+    // instead, D). wrappers: each job's wrapper (notation), called with a0 = the job's record; it reloads the program
+    // through load (bit 1 << job of the reload mask) and calls submit (job, 0, record, flags), which copies 17 words of
+    // the record into a packet from alloc and posts it to CPU 1 (D). start (a0 = packet + 8, d0 = 0, d1 = 1) calls the
+    // job's setter from the table at setters, status reads the slot, finisher completes it, stop clears it (D, X: job
+    // 8 end to end). slots: the word per engine slot the start and status read the running packet from (D)
+    engine: {
+      bank: 0x45b20020, programs: [0xa411f540, 0xa4170d40, 0xa41cc140, 0xa41e5540, 0xa41f9d40, 0xa420b540, 0xa4217540,
+        0xa421c540, 0xa422b540, 0xa422d140, 0xa4265540],
+      wrappers: [0x502f72e1, 0x502f72ee, 0x502f72fc, 0x502f7343, 0x502f738a, 0x502f73d1, 0x502f7421, 0x502f7471,
+        0x502f74b8, 0x502f755b, 0x502f75a3],
+      load: 0x50146040, submit: 0x502f75cb, alloc: 0x50002327, start: 0x502f8539, status: 0x502f8484,
+      finisher: 0x502f8468, stop: 0x502f8429, setters: 0x61e92ff0, slots: 0x8ff001b0,
+    },
     // the map from E144 pairs 7.94M instructions with 107 conflicts, the one from E139 7.43M with 99; through E144, 119
     // of the overrides carry (66 not null), 14 against the direct map's answer and 12 fail, through E139 109 (64), 15
     // and 8 (X: port.json port_via.map, carried, carry_failed, bin/port.mjs with each; through E144 116 (63), 13 and 12

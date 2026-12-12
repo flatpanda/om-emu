@@ -9,12 +9,14 @@
 //     auto disables the select on its 'auto' entry and shows the computed time
 //   node emu/test/test_web_selftest.mjs
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import vm from 'node:vm';
-import { cardPanelSteps, shutterSync, SHUTTERS } from '../web/ui.mjs';
+import { cardPanelSteps, shutterSync, SHUTTERS, createHoldLatch, isHoldableControl } from '../web/ui.mjs';
+import { BODY_CONTROLS, BODY_ALIASES } from '../src/lab/playui.mjs';
 import { defaultScene, applySceneChange, sceneReport } from '../src/lab/scene.mjs';
 
-const EMU = path.resolve(new URL('..', import.meta.url).pathname);
+const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const tester = () => {
   const bad = [];
   let checks = 0;
@@ -188,9 +190,10 @@ export async function webSelftestUnits() {
       }
     }
 
-    for (const id of ['cardpanel', 'card-remove', 'card-insert', 'card-read', 'card-state', 'card-files']) {
+    for (const id of ['cardpanel', 'card-remove', 'card-insert', 'card-read', 'card-state', 'card-files', 'holdmode', 'holdstatus', 'lbl-isoexp']) {
       ok(html.includes(`id="${id}"`), `${page}: markup contains id="${id}"`);
     }
+    ok(html.includes('data-ctl="shortcut"'), `${page}: markup contains data-ctl="shortcut" (Fn3 / Shortcut)`);
     const mainScript = scripts[scripts.length - 1].code;
     ok(mainScript.includes("from './ui.mjs'"), `${page}: imports shared UI from ./ui.mjs`);
     ok(mainScript.includes('/api/pagetest'), `${page}: wires postPagetest to /api/pagetest`);
@@ -233,6 +236,53 @@ export async function webSelftestUnits() {
     `ui.mjs scenario B (refused remove): all 4 Card panel steps pass: ${JSON.stringify(b.steps)}`);
   ok(b.state.open === true && b.state.activeTab === 'events' && b.state.card?.slot?.present === true && b.state.insertCount === 0,
     `ui.mjs scenario B: restored cardpanel.open=true, activeTab='events', card present=true without extra insert`);
+
+  // 5. E-M5 II (E118) per-body button labels/aliases and Hold/Latch controller (Fn2 + dial rotation)
+  ok(BODY_CONTROLS.E118?.exp?.label === 'Fn2' && BODY_CONTROLS.E118?.afon?.label === 'Fn1'
+    && BODY_CONTROLS.E118?.shortcut?.label === 'Fn3' && BODY_CONTROLS.E118?.afmeter?.label === 'Fn4',
+    'BODY_CONTROLS.E118 labels Fn1..Fn4 on afon/exp/shortcut/afmeter');
+  ok(BODY_ALIASES.E118?.fn2 === 'exp' && BODY_ALIASES.E118?.fn1 === 'afon'
+    && BODY_ALIASES.E118?.fn3 === 'shortcut' && BODY_ALIASES.E118?.fn4 === 'afmeter',
+    'BODY_ALIASES.E118 maps fn1..fn4 to afon/exp/shortcut/afmeter');
+
+  const mockControls = {
+    exp: { id: 'exp', name: 'Fn2', label: 'Fn2', kind: 'key', status: 'wired' },
+    monitor: { id: 'monitor', name: 'Monitor', kind: 'switch', status: 'wired' },
+    bkt: { id: 'bkt', name: 'BKT', kind: 'none', status: 'not-wired', reason: 'no BKT key' },
+  };
+  ok(isHoldableControl(mockControls.exp) && !isHoldableControl(mockControls.monitor) && !isHoldableControl(mockControls.bkt),
+    'isHoldableControl accepts wired keys and rejects switches / not-wired controls');
+  const latchEvents = [], latchNotes = [];
+  const latch = createHoldLatch({
+    getControl: (id) => mockControls[id],
+    onDown: (id) => latchEvents.push(['down', id]),
+    onUp: (id) => latchEvents.push(['up', id]),
+    onNote: (m) => latchNotes.push(m),
+    onUpdate: () => {},
+  });
+  ok(latch.pointerDown('exp', { button: 0, shiftKey: false }) === 'momentary' && !latch.isLatched('exp'),
+    'normal left-click stays momentary');
+  ok(latch.pointerDown('exp', { button: 0, shiftKey: true }) === 'handled' && latch.isLatched('exp')
+    && JSON.stringify(latchEvents) === JSON.stringify([['down', 'exp']]),
+    'Shift+click latches Fn2 down without releasing on pointerup');
+  ok(latch.pointerDown('exp', { button: 0, shiftKey: false }) === 'handled' && !latch.isLatched('exp')
+    && JSON.stringify(latchEvents) === JSON.stringify([['down', 'exp'], ['up', 'exp']]),
+    'clicking a latched button unlatches it and sends up');
+  latchEvents.length = 0;
+  latch.toggleButton();
+  ok(latch.isArmed(), 'Hold button arms latch for next click');
+  ok(latch.pointerDown('exp', { button: 0, shiftKey: false }) === 'handled' && !latch.isArmed() && latch.isLatched('exp'),
+    'next normal click latches Fn2 and disarms');
+  latch.toggleButton();
+  ok(!latch.isLatched('exp') && JSON.stringify(latchEvents) === JSON.stringify([['down', 'exp'], ['up', 'exp']]),
+    'Hold button while latched releases all held buttons');
+  latchEvents.length = 0;
+  ok(latch.pointerDown('exp', { button: 2, shiftKey: false }) === 'handled' && latch.isLatched('exp'),
+    'right-click latches Fn2 down');
+  ok(latch.releaseAll() === true && !latch.isLatched('exp') && JSON.stringify(latchEvents) === JSON.stringify([['down', 'exp'], ['up', 'exp']]),
+    'releaseAll (Escape) releases latched buttons');
+  ok(latch.pointerDown('monitor', { button: 2 }) === 'handled' && !latch.isLatched('monitor') && latchNotes.length === 1,
+    'right-clicking a switch does not latch it and reports why');
 
   return t;
 }

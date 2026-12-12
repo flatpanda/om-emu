@@ -111,6 +111,80 @@ export function formatSessionText(d, s = {}, sessionHow = '') {
   return `Session: ${d.hdmi === 'on' ? 'the HDMI port' : 'no HDMI port'} · ${d.rotate === 'on' ? 'PER_ROTATE' : 'no PER_ROTATE'}${extra.length ? ' · ' + extra.join(' · ') : ''} · ${lens} · ${nv} · ${card}. ${sessionHow}`;
 }
 
+// True when a control can be held down (latched) while another input such as a dial runs.
+export const isHoldableControl = (c) => !!c && c.status !== 'not-wired' && ['key', 'shutter', 'fwkey', 'inject'].includes(c.kind);
+
+// Button Hold / Latch state machine: lets a mouse/trackpad user latch a button (e.g. E-M5 II Fn2) down via Shift+click,
+// right-click, or the "Hold button" toggle, rotate Main/Sub dials freely, and release by clicking the button again,
+// clicking "Release held", or pressing Escape.
+export function createHoldLatch({ getControl, onDown, onUp, onNote, onUpdate }) {
+  const latched = new Set();
+  let armed = false;
+  const notify = () => { if (onUpdate) onUpdate(); };
+  return {
+    isArmed: () => armed,
+    isLatched: (id) => latched.has(id),
+    latchedIds: () => [...latched],
+    toggleButton() {
+      if (latched.size > 0) { this.releaseAll(); return; }
+      armed = !armed;
+      notify();
+    },
+    pointerDown(id, { shiftKey = false, button = 0 } = {}) {
+      if (latched.has(id)) {
+        latched.delete(id);
+        onUp(id);
+        notify();
+        return 'handled';
+      }
+      if (button === 2 || shiftKey || armed) {
+        const wasArmed = armed;
+        armed = false;
+        const c = getControl(id);
+        if (!c) { notify(); return 'handled'; }
+        if (c.status === 'not-wired') {
+          notify();
+          if (onNote) onNote(c.name + ': not wired — ' + c.reason);
+          return 'handled';
+        }
+        if (!isHoldableControl(c)) {
+          notify();
+          if (wasArmed && button === 0 && !shiftKey) return 'momentary';
+          if (onNote) onNote((c.label || c.name) + ': switches toggle on press and cannot be held');
+          return 'handled';
+        }
+        latched.add(id);
+        onDown(id);
+        notify();
+        return 'handled';
+      }
+      if (button !== 0) return 'handled';
+      return 'momentary';
+    },
+    unlatch(id, sendUp = false) {
+      if (!latched.delete(id)) return false;
+      if (sendUp) onUp(id);
+      notify();
+      return true;
+    },
+    releaseAll() {
+      const had = armed || latched.size > 0;
+      armed = false;
+      const ids = [...latched];
+      latched.clear();
+      for (const id of ids) onUp(id);
+      if (had) notify();
+      return had;
+    },
+    resetLocal() {
+      if (!armed && !latched.size) return;
+      armed = false;
+      latched.clear();
+      notify();
+    },
+  };
+}
+
 export function createPlayerUI(host) {
   let CONTROLS = [], BYID = {}, KEYMAP = {}, STATUS = {}, stopped = false, frameSeq = 0, statusSeq = 0;
   const cv = $('cv'), g = host.canvasOpts ? cv.getContext('2d', host.canvasOpts) : cv.getContext('2d');
@@ -161,15 +235,47 @@ export function createPlayerUI(host) {
     if (c.kind === 'power') {
       if (action !== 'down') return;
       if (STATUS.phase === 'off' || STATUS.phase === 'error') send({ type: 'control', op: 'power', value: 1 });
-      else send({ type: 'control', op: 'power', value: 0 });
+      else { latch.resetLocal(); send({ type: 'control', op: 'power', value: 0 }); }
       return;
     }
     if (c.kind === 'modedial') return;
     if (action === 'down') { sentDown.add(id); send({ type: 'key', id, action }); return; }
     if (sentDown.delete(id)) send({ type: 'key', id, action: 'up' });   // a switch's release is ignored by the server
   }
+  function updateHoldUI() {
+    const ids = latch.latchedIds();
+    document.querySelectorAll('[data-ctl], [data-fw]').forEach((b) => {
+      const id = b.dataset.ctl || b.dataset.fw;
+      const on = latch.isLatched(id);
+      b.classList.toggle('latched', on);
+      if (on) b.classList.add('down');
+    });
+    const btn = $('holdmode'), st = $('holdstatus');
+    if (!btn) return;
+    btn.classList.toggle('armed', latch.isArmed() && ids.length === 0);
+    btn.classList.toggle('active', ids.length > 0);
+    if (ids.length > 0) {
+      const names = ids.map((id) => BYID[id]?.label || BYID[id]?.name || id).join(', ');
+      btn.textContent = `Release held (${names})`;
+      if (st) st.textContent = `holding ${names} — turn Main/Sub dial, then click to release`;
+    } else if (latch.isArmed()) {
+      btn.textContent = 'Cancel hold';
+      if (st) st.textContent = 'click a button (e.g. Fn2) to hold it down';
+    } else {
+      btn.textContent = 'Hold button';
+      if (st) st.textContent = '';
+    }
+  }
+  const latch = createHoldLatch({
+    getControl: (id) => BYID[id],
+    onDown: (id) => { press(id, true); control(id, 'down'); },
+    onUp: (id) => { press(id, false); control(id, 'up'); },
+    onNote: (msg) => note(msg),
+    onUpdate: updateHoldUI,
+  });
   addEventListener('keydown', (e) => {
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
+    if (e.code === 'Escape' && (latch.isArmed() || latch.latchedIds().length > 0)) { e.preventDefault(); latch.releaseAll(); return; }
     const k = keyName(e);
     if (e.ctrlKey || e.metaKey) return;
     if (DIALKEYS[k]) { e.preventDefault(); if (!e.repeat) send({ type: 'dial', id: DIALKEYS[k][0], detents: DIALKEYS[k][1] }); return; }
@@ -178,6 +284,7 @@ export function createPlayerUI(host) {
     if (!id) return;
     e.preventDefault();
     if (e.repeat || held.has(k)) return;
+    if (latch.isLatched(id)) { latch.unlatch(id, true); return; }
     held.add(k);
     press(id, true);
     control(id, 'down');
@@ -189,17 +296,20 @@ export function createPlayerUI(host) {
       if (held.has(kk)) {
         held.delete(kk);
         const id = KEYMAP[kk];
-        if (id) { e.preventDefault(); press(id, false); control(id, 'up'); }
+        if (id) { e.preventDefault(); latch.unlatch(id, false); press(id, false); control(id, 'up'); }
       }
     }
   });
   addEventListener('blur', () => {
-    for (const k of held) { const id = KEYMAP[k]; if (id) { press(id, false); control(id, 'up'); } }
+    for (const k of held) { const id = KEYMAP[k]; if (id && !latch.isLatched(id)) { press(id, false); control(id, 'up'); } }
     held.clear();
     for (const f of heldPointers.values()) f({});
     heldPointers.clear();
   });
-  function press(id, on) { document.querySelectorAll(`[data-ctl="${id}"]`).forEach((b) => b.classList.toggle('down', on)); }
+  function press(id, on) {
+    const active = on || latch.isLatched(id);
+    document.querySelectorAll(`[data-ctl="${id}"], [data-fw="${id}"]`).forEach((b) => b.classList.toggle('down', active));
+  }
   function modeStep(d) { send({ type: 'switch', id: 'mode_dial', step: d }); }   // relative: the server adds it to the position it has
   function modePick(k) { if (k !== STATUS.mode_dial) send({ type: 'switch', id: 'mode_dial', value: k }); }   // absolute
 
@@ -233,14 +343,18 @@ export function createPlayerUI(host) {
 
   // ---- buttons ----------------------------------------------------------------------------------------------------------
   function wireButtons() {
+    if (BYID.exp?.label && $('lbl-isoexp')) $('lbl-isoexp').textContent = `${BYID.iso?.label || 'ISO'} / ${BYID.exp.label}`;
     document.querySelectorAll('[data-ctl]').forEach((b) => {
       const c = BYID[b.dataset.ctl];
       if (!c) return;
+      if (c.label) b.textContent = c.label;
       b.classList.add(c.status === 'wired' ? 'wired' : c.status === 'decoded' ? 'decoded' : 'none');
-      b.title = `${c.name} [${c.key || 'click'}] — ${c.status}${c.reason ? ': ' + c.reason : ''}${c.note ? ' (' + c.note + ')' : ''}`;
+      const holdHint = isHoldableControl(c) ? ' — Shift+click or right-click to hold down' : '';
+      b.title = `${c.name} [${c.key || 'click'}] — ${c.status}${c.reason ? ': ' + c.reason : ''}${c.note ? ' (' + c.note + ')' : ''}${holdHint}`;
       if (c.key && c.key.length <= 9 && !b.querySelector('kbd')) { const k = document.createElement('kbd'); k.textContent = c.key.replace('Arrow', '').replace('Shift+', '⇧'); b.appendChild(k); }
       holdButton(b, c.id);
     });
+    if ($('holdmode')) $('holdmode').onclick = () => latch.toggleButton();
     document.querySelectorAll('[data-dial]').forEach((d) => {
       d.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => send({ type: 'dial', id: d.dataset.dial, detents: +b.dataset.d })));
       d.addEventListener('wheel', (e) => { e.preventDefault(); send({ type: 'dial', id: d.dataset.dial, detents: e.deltaY > 0 ? 1 : -1 }); }, { passive: false });
@@ -251,14 +365,19 @@ export function createPlayerUI(host) {
   function capture(el, e) { try { el.setPointerCapture(e.pointerId); } catch (_) { /* a synthetic pointer (selftest) */ } }
   // A pressed page button is released by its pointer's up or cancel wherever the pointer is then (window, capture phase):
   // pointer capture sends it to the button, and the window listener also catches a pointer released off the button
-  // when capture is not available, so no 'down' is left without its 'up'.
+  // when capture is not available, so no 'down' is left without its 'up'. Shift+click, right-click or "Hold button"
+  // latches holdable keys down across pointerup so dials can be turned while the key stays held.
   const heldPointers = new Map();     // pointerId -> release
   function holdButton(b, id) {
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
     b.addEventListener('pointerdown', (e) => {
-      e.preventDefault(); capture(b, e);
+      e.preventDefault();
+      const mode = latch.pointerDown(id, { shiftKey: !!e.shiftKey, button: e.button ?? 0 });
+      if (mode === 'handled') return;
+      capture(b, e);
       if (heldPointers.has(e.pointerId)) return;
       b.classList.add('down'); control(id, 'down');
-      heldPointers.set(e.pointerId, () => { b.classList.remove('down'); control(id, 'up'); });
+      heldPointers.set(e.pointerId, () => { if (!latch.isLatched(id)) { b.classList.remove('down'); control(id, 'up'); } });
     });
   }
   function releasePointer(e) { const f = heldPointers.get(e.pointerId); if (f) { heldPointers.delete(e.pointerId); f(e); } }
@@ -416,6 +535,7 @@ export function createPlayerUI(host) {
     $('eyecup').textContent = s.device === 'evf' ? 'EVF (shown)' : 'EVF';
     document.querySelectorAll('[data-ctl="eye"]').forEach((b) => b.classList.toggle('on', s.device === 'evf'));
     const ov = $('ovl'), mod = host.getModel ? host.getModel() : null;
+    if (s.phase === 'starting' || s.phase === 'off' || s.phase === 'stopped' || s.phase === 'error') { latch.resetLocal(); sentDown.clear(); }
     if (s.phase === 'starting') { ov.textContent = 'starting the lab… (3-5 s)'; $('screen').classList.add('show-ovl'); }
     else if (s.phase === 'off') { ov.textContent = 'power off (H-POWER)\npress O or the power button to start a new session'; $('screen').classList.add('show-ovl'); }
     else if (s.phase === 'stopped') { $('screen').classList.add('show-ovl'); }
@@ -700,7 +820,7 @@ export function createPlayerUI(host) {
       const gui = c.gui.map((i, k) => i == null ? '' : `${['on', 'long', 'off'][k]} ${i} <code>${esc(c.gui_names[k])}</code>`).filter(Boolean).join('<br>');
       return `<tr><td><b>${esc(c.key)}</b></td><td>${esc(c.name)}</td><td class="st-${c.status}">${c.status}</td><td>${ui}</td><td>${gui || '–'}</td><td>${esc(c.reason || c.note || '')}</td></tr>`;
     }).join('');
-    $('tab-keys').innerHTML = `<p class="note">Keys go through the firmware's own key decoder UI_IN (task 84) natively, and the firmware's camera application turns the decoded EV into the GUI's input itself. Dials: [ ] (main), , . (sub), mouse wheel; each detent goes through the firmware's counter writer and UI_IN's dial step. Multi-selector: Shift + arrows, Shift + Home / PageUp / End / PageDown for the diagonals, Shift + Enter to press (the press and the directions go through UI_IN's joystick decoder; the camera application's own query names the direction). Mode dial: PageUp / PageDown (or the arrows under it) turn it one position, wrapping (whether the body's dial stops at its ends is not known); a click on a position turns it there. Each position's name is the firmware's (UI_IN's dial table and the build's names of its codes: S, M, B, C1..C4, Movie, P, A in entry order on the OM-1). The dial starts at P, the mode the camera starts in; turned, the camera application changes its mode (its settings and the shooting screen's mode: P, A, S, M, B, P with C1..C4, the movie screen).</p>
+    $('tab-keys').innerHTML = `<p class="note">Keys go through the firmware's own key decoder UI_IN (task 84) natively, and the firmware's camera application turns the decoded EV into the GUI's input itself. Dials: [ ] (main), , . (sub), mouse wheel; each detent goes through the firmware's counter writer and UI_IN's dial step. To hold a button while turning a dial (e.g. Fn2 + dial on the E-M5 II): hold its keyboard key, or Shift+click / right-click the button (or click "Hold button") to latch it down, turn the Main or Sub dial, then click it again or press Esc to release. Multi-selector: Shift + arrows, Shift + Home / PageUp / End / PageDown for the diagonals, Shift + Enter to press (the press and the directions go through UI_IN's joystick decoder; the camera application's own query names the direction). Mode dial: PageUp / PageDown (or the arrows under it) turn it one position, wrapping (whether the body's dial stops at its ends is not known); a click on a position turns it there. Each position's name is the firmware's (UI_IN's dial table and the build's names of its codes: S, M, B, C1..C4, Movie, P, A in entry order on the OM-1). The dial starts at P, the mode the camera starts in; turned, the camera application changes its mode (its settings and the shooting screen's mode: P, A, S, M, B, P with C1..C4, the movie screen).</p>
       <table><tr><th>Key</th><th>Control</th><th>Status</th><th>UI_IN (group.byte.bit, code, EV)</th><th>GUI (sendEvent index, message)</th><th>Note</th></tr>${rows}</table>`;
     const fw = controls.filter((c) => c.kind.startsWith('fw'));
     $('tab-fw').innerHTML = `<p class="note">Every other entry of UI_IN groups 0-4. Pressing one pushes its bit natively (group 4 through the firmware's own group-4 producer 0x5014d537); the decoded code shows in the status line. The CEC keys have a GUI index by name; the monitor joint 0x2403 and headphone 0x1711 switches go to 208 / 209 by explicit rows; LLPSW 0x121c and HDMI 0x0501 go through the switch table's pick (0x50424f9a, native) to 66 / 67 and 121. The others (grey) are decoded only: no EV name, or no GUI message for it.</p><div class="fw">` +
@@ -725,7 +845,7 @@ export function createPlayerUI(host) {
     const used = new Set(s.stand_ins || []);
     document.querySelectorAll('[data-si]').forEach((td) => { td.textContent = used.has(td.dataset.si) ? 'yes' : ''; });
   }
-  $('restart').onclick = () => send({ type: 'control', op: 'restart' });
+  $('restart').onclick = () => { latch.resetLocal(); sentDown.clear(); send({ type: 'control', op: 'restart' }); };
   $('pause').onclick = () => send({ type: 'control', op: STATUS.idle === 'off' ? 'resume' : 'pause' });
   $('quit').onclick = () => { api('/api/quit', {}).catch(() => {}); };
 

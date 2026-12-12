@@ -192,8 +192,8 @@ function client_key(inp) {
   return null;
 }
 function control_of(inp) {
-  const cid = get(inp, 'id');
-  if (typeof cid !== 'string' || !BY_ID.has(cid)) throw new ValueError(`${typeOf(inp)}: unknown control id ${field(inp, 'id')}`);
+  const raw = get(inp, 'id'), cid = typeof raw === 'string' ? P.controlId(raw) : null;
+  if (cid === null || !BY_ID.has(cid)) throw new ValueError(`${typeOf(inp)}: unknown control id ${field(inp, 'id')}`);
   return BY_ID.get(cid);
 }
 // The integer after the colon of a token (WAIT_UNTIL:ns, GET:id), by parse (src/util/parse.mjs), or ValueError.
@@ -841,9 +841,9 @@ export class Player {
       this.took(inp);
       this.current = inp;
       const t = get(inp, 'type');
-      const cid = typeof get(inp, 'id') === 'string' ? inp.id : null;
+      const cid = typeof get(inp, 'id') === 'string' ? P.controlId(inp.id) : null;
       if (t === 'key' && get(inp, 'action') === 'down' && ['key', 'shutter', 'gui', 'fwkey', 'inject'].includes(BY_ID.get(cid)?.kind)) {
-        if (this.down.has(inp.id)) {               // a held key: the host's auto-repeat is dropped
+        if (this.down.has(cid)) {               // a held key: the host's auto-repeat is dropped
           this.dropped.add('key repeat');
           this.finish(inp, null);
           continue;
@@ -1195,8 +1195,8 @@ export class Player {
       const c = control_of(inp);
       const act = has(inp, 'action') ? inp.action : 'down';
       if (!['down', 'up', 'long'].includes(act)) throw new ValueError(`key ${c.id}: action ${field(inp, 'action', 40)} (down, up, long)`);
-      if (act === 'down') this.down.add(inp.id);
-      else if (act === 'up') this.down.delete(inp.id);
+      if (act === 'down') this.down.add(c.id);
+      else if (act === 'up') this.down.delete(c.id);
       if (c.kind === 'switch' || c.kind === 'fwswitch') {
         if (act !== 'down') return null;
         return s.switch_input(c.id, 1 - s.bit_of(c.id));

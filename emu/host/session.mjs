@@ -386,7 +386,8 @@ export async function openSession(o = {}) {
   const { INSN_NS_DEFAULT } = await import('../src/dev/sched.mjs');
   const { codePc, notationOf } = await import('../src/debug/live.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const { BY_ID } = await import('../src/lab/play.mjs');
+  const { BY_ID, controlId } = await import('../src/lab/play.mjs');
+  const { BODY_ALIASES } = await import('../src/lab/playui.mjs');
   const { STORAGE } = await import('../src/lab/storage.mjs');
   const { nvramUnsupported } = await import('../src/lab/menu.mjs');
   const { LabError, ValueError } = await import('../src/lab/errors.mjs');
@@ -409,8 +410,13 @@ export async function openSession(o = {}) {
 
   // the tokens given up front, checked before the boot: the grammar, then the controls this model has
   const checkStep = (st) => {
-    const id = st.kind === 'power' ? 'power' : st.id;
-    if (id !== undefined && !BY_ID.has(id)) throw new TokenError(`${st.text}: ${MODEL} has no control ${JSON.stringify(id)} (${[...BY_ID.keys()].filter((k) => !k.startsWith('fw_')).join(', ')}, fw_<code>)`);
+    const rawId = st.kind === 'power' ? 'power' : st.id;
+    const id = rawId === undefined ? undefined : controlId(rawId);
+    if (id !== rawId && BY_ID.has(id)) st = { ...st, id };
+    if (id !== undefined && !BY_ID.has(id)) {
+      const aliases = Object.keys(BODY_ALIASES[MODEL] ?? {});
+      throw new TokenError(`${st.text}: ${MODEL} has no control ${JSON.stringify(rawId)} (${[...BY_ID.keys()].filter((k) => !k.startsWith('fw_')).concat(aliases).join(', ')}, fw_<code>)`);
+    }
     if (st.kind === 'dial' && BY_ID.get(id).kind !== 'dial') throw new TokenError(`${st.text}: ${id} is not a dial (main_dial, sub_dial)`);
     // a display control (lv, eye): the Player switches the display at its key's down and takes no up (player.mjs), so
     // the token is the down and the settle (a toggle); an edge or a hold of it is refused
@@ -552,7 +558,7 @@ export async function openSession(o = {}) {
   if (strictLog) say(`strict: on (misaligned accesses, stores into the code image, reads of boot-copied or unloaded image words${strictLog.cacheOpts ? '; the data-cache model: stale cached reads, lost write-backs, stale uncached reads' : ''}; src/lab/strict.mjs)`);
   // the Player's options and env, as play's lab worker makes them (host/labworker.mjs), idle off
   const a = { ...PLAYER_PARSER, no_browser: true, idle: 'off', debug_api: true, out: out ?? '<out>', no_wait_on_error: true, hdmi: 'off', audio: 'auto', rotate: rotateArg,
-    take: 'auto', cpu2: cpu2Arg, camapp: camappArg, play_native: playNativeArg, creative_dial: o.creativeDial ?? null, held: o.held ?? [], a15: a15Arg, device: deviceArg, lang: langArg,
+    take: 'auto', cpu2: cpu2Arg, camapp: camappArg, play_native: playNativeArg, creative_dial: o.creativeDial ?? null, held: (o.held ?? []).map(controlId), a15: a15Arg, device: deviceArg, lang: langArg,
     ...(irqArg !== 'any' ? { irq: irqArg } : {}), time: timeArg, ...(insnNs !== null ? { insn_ns: insnNs } : {}) };
   let frame = null, sessionNo = 0, cpu2Said = false;
   if (!timeOpt) say('time: lab (the lab clock moves only by the lab\'s doorbells; machine-owned time, src/dev/sched.mjs, is the default)');

@@ -242,8 +242,9 @@ export async function webSelftestUnits() {
     && BODY_CONTROLS.E118?.shortcut?.label === 'Fn3' && BODY_CONTROLS.E118?.afmeter?.label === 'Fn4',
     'BODY_CONTROLS.E118 labels Fn1..Fn4 on afon/exp/shortcut/afmeter');
   ok(BODY_ALIASES.E118?.fn2 === 'exp' && BODY_ALIASES.E118?.fn1 === 'afon'
-    && BODY_ALIASES.E118?.fn3 === 'shortcut' && BODY_ALIASES.E118?.fn4 === 'afmeter',
-    'BODY_ALIASES.E118 maps fn1..fn4 to afon/exp/shortcut/afmeter');
+    && BODY_ALIASES.E118?.fn3 === 'shortcut' && BODY_ALIASES.E118?.fn4 === 'afmeter' && BODY_ALIASES.E118?.hdr === 'afmeter'
+    && BODY_CONTROLS.E118?.front2 === undefined,
+    'BODY_ALIASES.E118 maps fn1..fn4 to afon/exp/shortcut/afmeter, hdr to Fn4; the front button keeps its own name');
 
   const mockControls = {
     exp: { id: 'exp', name: 'Fn2', label: 'Fn2', kind: 'key', status: 'wired' },

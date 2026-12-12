@@ -87,15 +87,14 @@ const JS_EV_CENTRE = 377;          // JS_EV[8]: EV_JOYSTICK_RELEASE_KEY's id
 // Per-body UI names, faceplate labels and notes for shared UI_IN key codes whose physical button differs by camera body.
 export const BODY_CONTROLS = {
   E118: {
-    afon: { label: 'Fn1', name: 'Fn1', note: 'E-M5 II Fn1 (setting 0x2f, default AEL/AFL; AF-ON on OM-1)' },
-    exp: { label: 'Fn2', name: 'Fn2', note: 'E-M5 II Fn2 (setting 0x31, default Multifunction: tap to open, hold + turn dial to pick Highlight & Shadow / Color Creator / ISO·WB / Magnify; +/- on OM-1)' },
-    shortcut: { label: 'Fn3', name: 'Fn3', note: 'E-M5 II Fn3 (setting 0x23b; Shortcut on E-P7)' },
-    afmeter: { label: 'Fn4', name: 'Fn4', note: 'E-M5 II Fn4 (setting 0x23c; AF / metering on OM-1)' },
-    front2: { label: 'HDR', name: 'Front button (HDR / Preview)', note: 'E-M5 II front button (setting 0x23d; Front lower button on OM-1)' },
+    afon: { label: 'Fn1', name: 'Fn1', note: 'E-M5 II Fn1, the rear button (setting 0x2f, default AEL/AFL; AF-ON on OM-1)' },
+    exp: { label: 'Fn2', name: 'Fn2', note: 'E-M5 II Fn2, the levels / Multifunction button (setting 0x31: tap to open, hold + turn dial to pick Highlight & Shadow / Color Creator / ISO·WB / Magnify; +/- on OM-1)' },
+    shortcut: { label: 'Fn3', name: 'Fn3', note: 'E-M5 II Fn3, by the viewfinder (setting 0x23b; Shortcut on E-P7)' },
+    afmeter: { label: 'Fn4', name: 'Fn4 (HDR)', note: 'E-M5 II Fn4, the HDR button (setting 0x23c; AF / metering on OM-1)' },
   },
 };
 export const BODY_ALIASES = {
-  E118: { fn1: 'afon', fn2: 'exp', fn3: 'shortcut', fn4: 'afmeter', hdr: 'front2' },
+  E118: { fn1: 'afon', fn2: 'exp', fn3: 'shortcut', fn4: 'afmeter', hdr: 'afmeter' },
 };
 // NOT_OFFERED: (screen, why) pairs.
 const NOT_OFFERED = [

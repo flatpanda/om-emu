@@ -55,13 +55,13 @@
 // The host calls notify() after every published status, frame and sound and when the Player stops,
 // and onFrame(w, h, raw, meta) from the Player's env.onFrame, which keeps the newest composite for /api/frame.
 // Worker-safe.
-import { controlsDoc, screensDoc, STAND_INS } from './playui.mjs';
+import { controlsDoc, screensDoc, STAND_INS, BODY_CONTROLS } from './playui.mjs';
 import { CAMAPP_STAND_INS } from './camapp.mjs';
 import { jsonType } from './player.mjs';
 import { CONTROLS, apply_uiin_layout, rotateOn } from './play.mjs';
 import { decimalInt, decimalNumber } from '../util/parse.mjs';
 import { base64Bytes } from '../util/bytes.mjs';
-import { MODEL, MODEL_INFO } from '../fw/model.mjs';
+import { MODEL, MODEL_INFO, ON_LAB_MODEL } from '../fw/model.mjs';
 import { MODELS } from '../fw/models.mjs';
 import { modelDoc } from '../fw/modeldoc.mjs';
 import { audioDoc } from './audio.mjs';
@@ -234,15 +234,22 @@ export class PlayApi {
     return { host: null, lens: 'native', nvram: null, card: null, card_size: null, ...(this.opts.session ?? {}), hdmi: a.hdmi ?? 'off', audio: a.audio ?? 'auto', rotate: rotateOn(a.rotate) ? 'on' : 'off', debug_api: !!a.debug_api,
       ...((a.creative_dial ?? null) !== null ? { creative_dial: a.creative_dial } : {}), card_image: !!this.opts.cardImage };
   }
-  // /api/controls' position switches (play.mjs creative_dial) as the model's UI_IN tables wire them: E143's rows are
-  // the other controls' (playui.mjs), and E143 has no position switch
+  // /api/controls' live rows as the model's UI_IN tables wire them (plus per-body control labels/names from BODY_CONTROLS):
+  // E143's rows are CONTROL_ROWS (playui.mjs); ported models update uiin, status and reason for every UI_IN control.
   liveRows() {
-    const image = this.tables?.image;
-    if (!image) return {};
+    const image = this.tables?.image, body = BODY_CONTROLS[MODEL] ?? {};
+    if (!image) return body;
     apply_uiin_layout(image);
-    const pos = CONTROLS.filter((c) => c.posswitch).map((c) => [c.id, { uiin: c.uiin, positions: c.positions, labels: c.labels, status: c.status, reason: c.reason }]);
-    const keys = CONTROLS.filter((c) => c.bodykey).map((c) => [c.id, { uiin: c.uiin, status: c.status, reason: c.reason }]);
-    return Object.fromEntries([...pos, ...keys]);
+    const rows = [];
+    for (const c of CONTROLS) {
+      const over = body[c.id];
+      if (c.posswitch) {
+        rows.push([c.id, { uiin: c.uiin, positions: c.positions, labels: c.labels, status: c.status, reason: c.reason, ...over }]);
+      } else if (c.bodykey || (!ON_LAB_MODEL && c.uiin !== undefined) || over) {
+        rows.push([c.id, { uiin: c.uiin, status: c.status, reason: c.reason, ...over }]);
+      }
+    }
+    return Object.fromEntries(rows);
   }
   // GET /api/card, /api/card/file and /api/card/image (the header says what each answers)
   card(path, args) {

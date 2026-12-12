@@ -58,10 +58,10 @@
       <div class="modestep"><button class="b wired" data-mode="-1" title="Mode dial: the previous position (PageDown)" aria-label="mode dial previous">◀<kbd>PgDn</kbd></button><button class="b wired" data-mode="+1" title="Mode dial: the next position (PageUp)" aria-label="mode dial next">▶<kbd>PgUp</kbd></button></div></div>
     <div class="col"><div class="lbl">Power</div><button class="b" data-ctl="power" id="powerbtn">ON</button></div>
     <div class="col"><div class="lbl">Top</div><div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="b" data-ctl="afmeter">AF/⊡</button><button class="b" data-ctl="drive">Drive</button><button class="b" data-ctl="bkt">BKT</button></div></div>
+      <button class="b" data-ctl="afmeter">AF/⊡</button><button class="b" data-ctl="drive">Drive</button><button class="b" data-ctl="bkt">BKT</button><button class="b" data-ctl="shortcut">Shortcut</button></div></div>
     <div style="flex:1"></div>
     <div class="col"><div class="lbl">REC</div><button class="b" data-ctl="rec" style="color:#ff5d5d">●</button></div>
-    <div class="col"><div class="lbl">ISO / ±</div><div style="display:flex;gap:6px"><button class="b" data-ctl="iso">ISO</button><button class="b" data-ctl="exp">±</button></div></div>
+    <div class="col"><div class="lbl" id="lbl-isoexp">ISO / ±</div><div style="display:flex;gap:6px"><button class="b" data-ctl="iso">ISO</button><button class="b" data-ctl="exp">±</button></div></div>
     <div class="col"><div class="lbl">Main dial</div><div class="dial" data-dial="main" title="Main dial (EVT_ST_CHANGE_MAIN_DIAL): [ and ] or the mouse wheel; which physical dial it is, is not known"><button data-d="-1">−</button><button data-d="1">+</button></div></div>
     <div class="col"><div class="lbl">Shutter</div><div style="display:flex;gap:6px;align-items:center">
       <button class="b" data-ctl="s1" title="half press (F)">½</button><button class="b shutter" data-ctl="s2" title="full press (Space)"></button></div></div>
@@ -112,7 +112,9 @@
     </div>
   </div>
   <div class="front"><div class="lbl">Front</div><button class="b" data-ctl="front1">Fn ▲</button><button class="b" data-ctl="front2">Fn ▼</button>
-    <div class="note" style="margin-left:auto">Mouse on the monitor = touch (TFT only).</div></div>
+    <button class="tb hold-btn" id="holdmode" type="button" title="Latch a button down so you can turn a dial at the same time (or Shift+click / right-click any button; Esc releases)">Hold button</button>
+    <span class="hold-status" id="holdstatus"></span>
+    <div class="note" style="margin-left:auto">Mouse on the monitor = touch (TFT only). Shift+click or right-click holds a button.</div></div>
 </div>
 
 <div class="status" id="status">

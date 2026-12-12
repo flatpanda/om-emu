@@ -28,7 +28,11 @@ h1 .refused { color: var(--err); }
 .b.decoded { border-color: var(--decoded); }
 .b.none { border-style: dashed; color: var(--dim); }
 .b.down { background: var(--accent); color: #000; }
+.b.latched { background: var(--accent); color: #000; border-color: var(--decoded); box-shadow: 0 0 0 3px #e0a83ccc; }
 .b.on { box-shadow: 0 0 0 3px #6aa9ff55; }
+.hold-btn.armed { border-color: var(--decoded); color: var(--decoded); background: #3b3424; }
+.hold-btn.active { border-color: var(--decoded); color: #000; background: var(--decoded); font-weight: 600; }
+.hold-status { color: var(--decoded); font: 12px ui-monospace, monospace; }
 .b kbd { position: absolute; right: -6px; top: -9px; font: 10px ui-monospace, monospace; background: #000c; color: var(--dim);
          border-radius: 4px; padding: 0 3px; }
 .shutter { width: 58px; height: 58px; border-radius: 50%; }

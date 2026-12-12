@@ -53,6 +53,7 @@ import { INSN_NS_DEFAULT } from '../dev/sched.mjs';
 import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
 import { DisplayTask, displayTaskMode } from './disptask.mjs';
+import { BODY_ALIASES } from './playui.mjs';
 
 export const UIIN_VARIANT = A(0xA32DAB38), XLAT = A(0x60E48E60), XLAT_SWITCH = A(0x60E49560), SWITCH_STATE = A(0x50424F9A);
 // the E143 family: the bodies whose CPU 2 and CPU 3 (src/lab/cpu2.mjs, cpu3.mjs, A()) and TAKE's tasks (src/lab/take.mjs;
@@ -478,6 +479,7 @@ for (const [g, b, bit, code, t, p] of FW_KEYS) {
 }
 for (const c of CONTROLS) { c.status ??= 'wired'; c.reason ??= null; }
 export const BY_ID = new Map(CONTROLS.map((c) => [c.id, c]));
+export const controlId = (cid) => (typeof cid === 'string' && Object.hasOwn(BODY_ALIASES[MODEL] ?? {}, cid) ? BODY_ALIASES[MODEL][cid] : cid);
 const GROUP_BYTES = [1, 2, 2, 5, 2];
 // the groups with entries, the ones bring-up pushes (the firmware skips a group whose list is null: 0x5014cd3d, D)
 const GROUP_LIVE = GROUP_BYTES.map(() => true);
@@ -1427,7 +1429,7 @@ export class PlaySession extends N.NavSession {
     if (take === 'probe') set_lever(this.images, LEVER_PROBE_STATE);   // (E143 only, checked above; not --take native's, 4.1.29)
     // keys held down at power-on (opts.held: control ids of kind 'key'), in the images before UI_IN starts, released
     // once the start is done (start_keys_release): the user's hold through the power-on, as MENU for the hidden menu
-    this.held = [...new Set(opts.held ?? [])];
+    this.held = [...new Set((opts.held ?? []).map(controlId))];
     for (const id of this.held) {
       const c = BY_ID.get(id);
       if (c === undefined || c.kind !== 'key') throw new ValueError(`--held ${show(id)}: a key (${CONTROLS.filter((k) => k.kind === 'key' && k.status !== 'not-wired').map((k) => k.id).join(', ')})`);
@@ -2261,6 +2263,7 @@ export class PlaySession extends N.NavSession {
   gate_open() { return this.lab.sim.u32(B7_GATE) === 0; }
   // ---- inputs (each one step)
   key(cid, action) {
+    cid = controlId(cid);
     const c = BY_ID.get(cid);
     if (c === undefined) throw new KeyError(show(cid));
     if (!['down', 'up', 'long'].includes(action)) throw new ValueError(`key ${cid}: action ${show(action)} (down, up, long)`);
@@ -2500,6 +2503,7 @@ export class PlaySession extends N.NavSession {
   // Fn lever, monitor, rotate, power, fw switches (value 0 or 1 = the bit), mode dial and creative dial (value = a
   // position, from 0).
   switch_input(cid, value) {
+    cid = controlId(cid);
     const c = BY_ID.get(cid);
     if (c === undefined) throw new KeyError(show(cid));
     if (c.status === 'not-wired') throw new PlayError(`${c.name}: not wired (${c.reason})`);
@@ -2769,6 +2773,7 @@ export class PlaySession extends N.NavSession {
       scdc_writes: lab.sim.u32(HDMI_WINDOW + W_SCDC_WRITES), ...(lab.line_ns.has('hdmi') ? { open: lab.line_ns.get('hdmi') } : {}) };
   }
   bit_of(cid) {
+    cid = controlId(cid);
     const c = BY_ID.get(cid);
     if (c === undefined) throw new KeyError(show(cid));
     if (c.status === 'not-wired') throw new PlayError(`${c.name}: not wired (${c.reason})`);

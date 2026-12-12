@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import vm from 'node:vm';
-import { cardPanelSteps, shutterSync, SHUTTERS, createHoldLatch, isHoldableControl } from '../web/ui.mjs';
+import { cardPanelSteps, shutterSync, SHUTTERS, createHoldLatch, isHoldableControl, fwKeyControls } from '../web/ui.mjs';
 import { BODY_CONTROLS, BODY_ALIASES } from '../src/lab/playui.mjs';
 import { defaultScene, applySceneChange, sceneReport } from '../src/lab/scene.mjs';
 
@@ -283,6 +283,17 @@ export async function webSelftestUnits() {
     'releaseAll (Escape) releases latched buttons');
   ok(latch.pointerDown('monitor', { button: 2 }) === 'handled' && !latch.isLatched('monitor') && latchNotes.length === 1,
     'right-clicking a switch does not latch it and reports why');
+
+  // 6. the Firmware keys tab on a ported body: E118's /api/controls lists raw keys its UI_IN tables lack with uiin null
+  // (the page's start() read uiin.group on them and stopped before the frame loop)
+  const fwRows = [
+    { id: 'fw_2003', kind: 'fwswitch', uiin: [4, 1, 6, 8195, 1, 0], status: 'decoded' },
+    { id: 'fw_1229', kind: 'fwswitch', uiin: null, status: 'not-wired', reason: "0x1229 is not in E118's UI_IN tables" },
+    { id: 'fw_200d', kind: 'fwkey', uiin: null, status: 'not-wired' },
+    { id: 'exp', kind: 'key', uiin: [3, 2, 0, 0x1209, 2, 0], status: 'wired' },
+  ];
+  ok(JSON.stringify(fwKeyControls(fwRows).map((c) => c.id)) === JSON.stringify(['fw_2003']),
+    'the Firmware keys tab skips raw keys with no UI_IN entry (uiin null) and the body controls');
 
   return t;
 }

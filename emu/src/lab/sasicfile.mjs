@@ -34,10 +34,18 @@
 //     own without a change but the second record's self-pointer at +12, which it sets itself; the lab's cards differ in
 //     their capacity alone, src/lab/sdcard.mjs, so the first slot's card's records are the second's where the two
 //     capacities agree; otherwise, or with the first slot empty, the session stops: not modelled); 2, 12 and 13 the
-//     sectors read from the card into the named buffer; 3 and 14 the buffer's sectors written to the card. Any other
-//     command, a buffer the master's table does not hold, or a transfer outside a buffer stops the session (4, the
-//     write the master completes itself before the answer, 0x50657bc4, and 6, 8, 9, 10, 11, 15, 16, 18 are not met
-//     in the lab's sessions, X)
+//     sectors read from the card into the named buffer; 3 and 14 the buffer's sectors written to the card. Since
+//     4.8.32 (docs/hle-gaps/4.8.md; logsec's operation for each command by 0x506575f0, the master's handling by the
+//     tables 0x607957e8 and 0x60795830): 10 and 11 as 1 (the answer's handling is 1's, 0x50657cbc; 10 is logsec
+//     operation 11, the card's initialisation again, sdmem's 0x5067b7f0 with mode 5 where 1's operation 2 has 4; 11 is
+//     operation 3, which leaves sdmem's records as they are, 0x5067af38: so the same records, I); 4 as 3 (the async
+//     write FILECLBK's code 0xf3 turns on, 0x506506e6, 0x5065074e: the same request and data, 0x50657a71; the master
+//     answers its requester itself with a command 5 at once, 0x50657bc4, and the slave's answer, command 4, frees the
+//     buffer, 0x50658d43); 6, the card's power off (logsec operation 1, FILECLBK's sdmem code 0x12), no data: the
+//     slave's sdmem runs operation 1 even with no card in the slot (0x5067ad42) and ends it with status 0
+//     (0x5067b927, I: the slave runs the master's sdmem), the master's handling of the answer clears its own records
+//     and buffers (0x50657cc9). Any other command (8, 9, 15, 16, 18: their blockers in 4.8.32), a buffer the master's
+//     table does not hold, or a transfer outside a buffer stops the session
 // The rest is the firmware's: the requests, the master's buffer cache, the waits, the answers' handling, and above
 // them the FAT, DCF and REC_FILE layers on drive 1.
 import { FirmwareError, ISR_CALLER, ISR_SP, disasm, runtime, where } from './hle.mjs';
@@ -48,7 +56,8 @@ export class SlaveFileError extends FirmwareError {}
 
 const SECTOR = 512, CARD_INFO_BYTES = SECTOR, PAGE = 4096;
 const REQUEST = 0x81, ANSWER = 1, STATUS_OK = 0;
-const READS = new Set([2, 12, 13]), WRITES = new Set([3, 14]), CARD_INFO = 1;
+// (docs/hle-gaps/4.8.md 4.8.32: 10 and 11 answered as 1, 4 as 3, 6 the card's power off with no data)
+const READS = new Set([2, 12, 13]), WRITES = new Set([3, 4, 14]), CARD_INFO = new Set([1, 10, 11]), POWER_OFF = 6;
 // an entry of the master's buffer table (0x506568c2 by +0; the fields as its debug dump names them, 0x507744a3 "buf_id
 // valid ori_len lba len cmd seq_id is_cache", X: +4 the slave address of each read and write, +8 the buffer's sectors,
 // 1024, 8192 or 51200, the id spaces 0x00, 0x80 and 0xc0 the small, mid and large buffers)
@@ -98,8 +107,9 @@ export class SlaveFile {
     if (m[0] !== REQUEST) throw new SlaveFileError(`S-SASICFILE: a message ${hex(m)} from ${where(r.mdr)}, not file_cci_com's request 0x${REQUEST.toString(16)}`);
     const cmd = m[1], buf = m[4], n = m[8] | m[9] << 8, lba = (m[12] | m[13] << 8 | m[14] << 16 | m[15] << 24) >>> 0;
     const card = this.storage.second?.card;
-    if (!card?.present) throw new SlaveFileError(`S-SASICFILE: command ${cmd} with no card in the second slot`);
-    if (cmd === CARD_INFO) this._write(this.f.card_info, this._card_info(card));
+    if (!card?.present && cmd !== POWER_OFF) throw new SlaveFileError(`S-SASICFILE: command ${cmd} with no card in the second slot`);
+    if (cmd === POWER_OFF) { /* the slave's sdmem powers its card off and clears its records: no data (see the head) */ }
+    else if (CARD_INFO.has(cmd)) this._write(this.f.card_info, this._card_info(card));
     else if (READS.has(cmd)) this._write(this._buffer(buf, n, cmd), card.read(lba, n));
     else if (WRITES.has(cmd)) {
       const data = this._read(this._buffer(buf, n, cmd), n * SECTOR);

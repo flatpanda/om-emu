@@ -1023,7 +1023,7 @@ if (take("the second card slot")) {
 }
 // the second card slot on the bodies whose slots the rule reads (test_slot2_rule.mjs: E139, E134 and E125 one card and
 // two, S2 on each card; E134's second card through the slave ASIC, S-SASIC and S-SASICFILE; docs/hle-gaps/4.8.md
-// 4.8.17, 4.8.29, 4.8.31), each body in a process of its own
+// 4.8.17, 4.8.29, 4.8.31, 4.8.32: its removal, insertion and async write), each body in a process of its own
 if (take("the second card slot by the rule")) {
   const runs = await Promise.all(['E139', 'E134', 'E125'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_slot2_rule.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });

@@ -17,7 +17,9 @@
 //               the lamp callback (the send returning to 0x50658614, D), which S-SASIC answers, and its file requests
 //               go to the slave's file side, which S-SASICFILE answers: the card's information once (command 1), then
 //               sector reads (command 2) for the mount and writes (command 3) for S2's file, the data over CCI both
-//               ways
+//               ways; then (E134, docs/hle-gaps/4.8.md 4.8.32) the second card out and in again by S-MEDIA's
+//               requests (the power off, command 6, then command 1 and the mount again), and S2 at slot 2 with the
+//               async write on (FILECLBK 0xf3): the file's data as command 4, every buffer free after the slave's answer
 //   node emu/test/test_slot2_rule.mjs        (OM_EMU_MODEL=E139|E134|E125; exit 1 on a failed check)
 import { SdCard } from '../src/lab/sdcard.mjs';
 import { openVolume } from '../refs/volume.mjs';
@@ -37,6 +39,9 @@ const DETECT_NO_CARD = 0x1301, DRIVE_MOUNTED = 0x13780;
 const SASIC_SEND = { E134: { ret: 0x50658614, msg: [4, 2] } };
 // S-SASICFILE's commands (src/lab/sasicfile.mjs): the card's information, a sector read, a sector write
 const CARD_INFO = 1, READ = 2, WRITE = 3;
+// E134's commands met by the removal, the insertion and the async write (docs/hle-gaps/4.8.md 4.8.32): the power off,
+// the write the master answers itself, and FILECLBK's code that turns the async write on (0x50659e7f, D)
+const POWER_OFF = 6, ASYNC_WRITE = 4, ASYNC_ON = 0xf3;
 // the labs whose S-SASIC reads its queue (observed only: the send's record outlives a bring-up that stops)
 const sasicLabs = [], sasicIds = MenuLab.prototype.sasic_ids;
 MenuLab.prototype.sasic_ids = function () { if (!sasicLabs.includes(this)) sasicLabs.push(this); return sasicIds.call(this); };
@@ -130,6 +135,34 @@ try {
   const c = store.files[1], f1 = has(cardB, 1);
   ok(store.files.length === 2 && c.path.startsWith(`${names.drive}:`) && f1?.size === c.size && !has(cardA, 3) && writes() === w2,
     `two cards, the save slot at slot 1: S2's file ${c?.path} on the first card (${f1?.size} bytes), the second card got none`);
+  if (want) {
+    // E134: the second card's removal and insertion by S-MEDIA's requests, driven here (the HLS side reads no second
+    // slot's switch, 4.8.17): sdmem's card info clear for drive 1 (FILECLBK 0x12, logsec operation 1) goes to the
+    // slave as command 6, the power off, with no card in the slot; the insertion initialises the card again (command 1)
+    const since = (n) => slave.requests.slice(n).map(([k]) => k);
+    let n = slave.requests.length;
+    cardA.remove();
+    store.remove('S-MEDIA', SECOND);
+    const out = store.status_word(SECOND), off = since(n);
+    cardA.insert();
+    n = slave.requests.length;
+    store.insert_second('S-MEDIA');
+    const back = since(n);
+    ok(J(off) === J([POWER_OFF]) && out === (DRIVE_MOUNTED & ~0x80) && back[0] === CARD_INFO && back.filter((k) => k === CARD_INFO).length === 1 && back.includes(READ)
+      && store.second.mounted && store.second.dcf?.file === 3,
+      `two cards, the second card out and in again: the removal's command ${J(off)} (drive status ${hx(out)}), the insertion's ${J([...new Set(back)])}, mounted ${store.second.mounted}, its next file ${store.second.dcf?.file}`);
+    // the async write FILECLBK's code 0xf3 turns on (4.8.32): S2's file data go to the slave as command 4, which the
+    // master answers itself, and the slave's answer frees the buffer (no buffer of the master's table is left in use)
+    n = slave.requests.length;
+    store.request(ASYNC_ON, 0, 0, 'async write on', 'test');
+    s.set(SAVE, 1); idle(s, 300);
+    shoot(s);
+    const w = slave.requests.slice(n), e = store.files[2], head = w.length ? cardA.read(w[0][1], 1) : null;
+    const used = Array.from({ length: F.slave.buffers.count }, (_, k) => s.lab.sim.read(F.slave.buffers.table + F.slave.buffers.size * k + 1, 1)[0] & 1).filter(Boolean).length;
+    ok(store.files.length === 3 && e.path.startsWith(`${second}:`) && e.number === 3 && w.length > 0 && w.every(([k]) => k === ASYNC_WRITE)
+      && head?.[0] === 0xff && head?.[1] === 0xd8 && used === 0 && slave.pending.length === 0,
+      `two cards, the async write at slot 2: S2's file ${e?.path}, the slave's requests ${J(w)}, the first sector's head ${head ? hx(head[0] << 8 | head[1]) : null} on the card, ${used} buffers left in use`);
+  }
 } catch (e) { bad.push(`two cards: ${e.message.slice(0, 600)}`); }
 try { pl?.close_session(); } catch { /* closed */ }
 

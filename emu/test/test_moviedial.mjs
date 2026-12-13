@@ -52,7 +52,15 @@
 //                  The controls: the mutant takeae-500 (TAKE_EXPOSE's 0x500 and 0x501 answered at its queue, 4.1.28's
 //                  form: the byte left at 3, the power-off during a recording stops on 0x0e001f04) and the mutant
 //                  no-shutdown-wait (the lever's step alone: no shutDown after a recording)
-//   node emu/test/test_moviedial.mjs [session|control|rec|power|probe]
+//   movieRecTimeSession (E143, the default) the recording time under REC at Movie (docs/hle-gaps/4.3.md 4.3.46): the
+//                  GUI polls OlyHfwOpeShoot::getTime every 200 ms, with getMovieTimeInMedia in the standby and
+//                  getMovieTime from START_SHOOTING_MOVIE (the shooting state word 10 at 1) to STOP_SHOOTING_MOVIE;
+//                  recording, api_movie's recorded time is 0 at every poll: the movie module's copy holds frame rate
+//                  code 0 and 0 frames (its set-up and TAKE_MOV's take step never run, the query logs 0x39000903), no
+//                  notification 1325 and no UPDATE_SHOOTING_TIME, the REC counter not counting. The control: the copy
+//                  written as a set-up would (code 60, 750 frames) gives 12 s recorded and redraws the REC counter's
+//                  box; written back, 0 s again
+//   node emu/test/test_moviedial.mjs [session|control|rec|power|probe|time]
 import { fileURLToPath } from 'node:url';
 
 const MODE_EXPOSE = 24, WD_MISSED = 0x06106002, WD_RESET = 0x06106005;
@@ -428,13 +436,90 @@ export async function movieRecProbe() {
   return { checks, bad };
 }
 
+// The recording time under REC at Movie (docs/hle-gaps/4.3.md 4.3.46), E143's addresses: the GUI polls
+// OlyHfwOpeShoot::getTime (0x50add9c5) every 200 ms; with the application's shooting state word 10 (0x6035ea3c: 1 from
+// START_SHOOTING_MOVIE (92) to STOP_SHOOTING_MOVIE (97), the callback table 0x60dc9df0, its setter 0x50ab60b7) it asks
+// getMovieTime (0x50adae70), else getMovieTimeInMedia (0x50adaff7); at 0x50adda40 its outputs are (44,sp) the time
+// left and (40,sp) the time recorded, in seconds; 0x50adaea0 follows getMovieTime's call of api_movie's recorded time
+// (0x503f1cc4, d0 in 1/600 s). The movie time query reads the movie module's copy 0xa32ed128: +720 the frame-rate code,
+// +724 the frames, which the module's set-up (0x5045c3fd) fills from TAKE_MOV's take job (its flag's bit 1 step
+// 0x506e458b). The reactive's UPDATE_SHOOTING_TIME (108) post for notification 1325 (0x50af4d15) and the one sender of
+// 1325 (0x50cadd0e). The REC counter's box on the 900 x 600 frame (x 120..280, y 4..36)
+const GET_TIME = 0x50add9c5, GET_MOVIE_TIME = 0x50adae70, GET_MOVIE_TIME_MEDIA = 0x50adaff7, GET_TIME_OUT = 0x50adda40;
+const RECORDED_RET = 0x50adaea0, SHOOT_STATE_MOVIE = 0x6035ea3c, MOVIE_INFO = 0xa32ed128, MOVIE_SETUP = 0x5045c3fd;
+const TAKE_MOV_STEP = 0x506e458b, POST_UPDATE_TIME = 0x50af4d15, SEND_1325 = 0x50cadd0e, MOVIE_TIME_ERR = 0x39000903;
+const recBox = (i) => i % 900 >= 120 && i % 900 < 280 && Math.floor(i / 900) >= 4 && Math.floor(i / 900) < 36;
+export async function movieRecTimeSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const tag = 'the default, REC at Movie: the recording time';
+  let x = null;
+  try {
+    x = await open(null);
+    const { s, lab, idle, dial, frame } = x, ca = s.camapp;
+    const polls = [], recorded = [], hits = { setup: 0, step: 0, post108: 0, send1325: 0 };
+    let path = null;
+    lab.observe(GET_TIME, () => { path = null; }, 'test: getTime');
+    lab.observe(GET_MOVIE_TIME, () => { path = 'movie'; }, 'test: getMovieTime');
+    lab.observe(GET_MOVIE_TIME_MEDIA, () => { path = 'media'; }, 'test: getMovieTimeInMedia');
+    lab.observe(GET_TIME_OUT, (l, r) => { polls.push({ t: lab.lab_time(), path, left: l.sim.u32((r.sp >>> 0) + 44) >>> 0, rec: l.sim.u32((r.sp >>> 0) + 40) >>> 0, st: l.sim.u32(SHOOT_STATE_MOVIE) >>> 0 }); }, 'test: getTime\'s outputs');
+    lab.observe(RECORDED_RET, (l, r) => { recorded.push(r.d0 >>> 0); }, 'test: api_movie\'s recorded time');
+    lab.observe(MOVIE_SETUP, () => { hits.setup += 1; }, 'test: the movie module\'s set-up');
+    lab.observe(TAKE_MOV_STEP, () => { hits.step += 1; }, 'test: TAKE_MOV\'s bit 1 step');
+    lab.observe(POST_UPDATE_TIME, () => { hits.post108 += 1; }, 'test: the reactive\'s UPDATE_SHOOTING_TIME');
+    lab.observe(SEND_1325, () => { hits.send1325 += 1; }, 'test: notification 1325\'s send');
+    const info = () => [lab.sim.read(MOVIE_INFO + 720, 1)[0], lab.sim.u32(MOVIE_INFO + 724) >>> 0];
+    const setInfo = (code, frames) => { const w = new Uint8Array(4); new DataView(w.buffer).setUint32(0, frames, true); lab.sim.write(MOVIE_INFO + 720, Uint8Array.of(code)); lab.sim.write(MOVIE_INFO + 724, w); };
+    const errs = () => lab.kernel.errors.filter(([c]) => (c >>> 0) === MOVIE_TIME_ERR).length;
+    const span = (list) => list.length ? `${list.length} polls, paths ${[...new Set(list.map((p) => p.path))]}, state ${[...new Set(list.map((p) => p.st))]}, recorded ${[...new Set(list.map((p) => p.rec))]}, left ${[...new Set(list.map((p) => p.left))]}` : 'no poll';
+    idle(1000); dial('MOVIE'); idle(1500);
+    polls.length = 0; idle(1000);
+    const standby = polls.splice(0);
+    ok(standby.length >= 4 && standby.every((p) => p.path === 'media' && p.st === 0 && p.rec === 0 && p.left > 0),
+      `${tag}: in the movie standby the GUI polls getTime (getMovieTimeInMedia, state word 10 at 0): ${span(standby)}`);
+    s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(500);
+    polls.length = 0; recorded.length = 0;
+    const e0 = errs(), t0 = lab.lab_time();
+    const f1 = frame(); idle(2000);
+    const f2 = frame(), during = polls.splice(0), rret = recorded.splice(0), ms = (lab.lab_time() - t0) / 1e6;
+    const left = standby[0]?.left;
+    ok(during.length >= Math.floor(ms / 200) - 1 && during.every((p) => p.path === 'movie' && p.st === 1),
+      `${tag}: recording, the GUI polls getTime every 200 ms with getMovieTime (state word 10 at 1, START_SHOOTING_MOVIE): ${span(during)} in ${ms} ms`);
+    ok(rret.length >= during.length && rret.every((v) => v === 0) && during.every((p) => p.rec === 0 && p.left === left),
+      `${tag}: api_movie's recorded time is 0 at every poll, getTime's recorded 0 s and the time left unchanged (${left} s): ${[...new Set(rret)]}, ${span(during)}`);
+    const [code, frames] = info();
+    ok(code === 0 && frames === 0 && errs() > e0 && hits.setup === 0 && hits.step === 0,
+      `${tag}: the movie info's rate code ${code} and frames ${frames} (0: the set-up ran ${hits.setup} times, TAKE_MOV's step ${hits.step}), the query's 0x39000903 logged ${errs() - e0} times`);
+    ok(hits.post108 === 0 && hits.send1325 === 0, `${tag}: no notification 1325 and no UPDATE_SHOOTING_TIME (108) from the reactive: ${JSON.stringify(hits)}`);
+    ok(same(f1, f2), `${tag}: the REC counter does not count (two frames 2 s apart the same)`);
+    // the control: the movie info written as a set-up would (code 60, 59.94 fps; 750 frames) makes the next polls
+    // report 12 s recorded and the GUI draw it in the REC counter's box; written back to 0 they report 0 again
+    setInfo(60, 750); idle(600);
+    const f3 = frame(), wrote = polls.splice(0), rret2 = recorded.splice(0), d3 = differing(f2, f3);
+    ok(wrote.length > 0 && wrote.at(-1).rec === 12 && wrote.at(-1).left === left - 12 && rret2.at(-1) > 0,
+      `${tag}: the control, the movie info at 750 frames of 59.94 fps: getTime reports 12 s recorded: ${span(wrote)}, api_movie ${rret2.at(-1)}`);
+    ok(d3.some(recBox), `${tag}: the control: the REC counter's box redrawn (${d3.filter(recBox).length} of ${d3.length} pixels changed)`);
+    setInfo(0, 0); idle(600);
+    const back = polls.splice(0);
+    ok(back.length > 0 && back.at(-1).rec === 0 && back.at(-1).left === left, `${tag}: the control written back: ${span(back)}`);
+    s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(1500);
+    polls.length = 0; idle(600);
+    const after = polls.splice(0);
+    ok(after.length > 0 && after.every((p) => p.path === 'media' && p.st === 0), `${tag}: after the stop (STOP_SHOOTING_MOVIE) getMovieTimeInMedia again: ${span(after)}`);
+    ok(x.pl.phase === 'running', `${tag}: the session runs on: ${x.pl.phase}`);
+  } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+  x?.pl.close_session();
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, power: moviePowerSession, probe: movieRecProbe };
+  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession };
   const run = which === 'all' ? Object.keys(parts) : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec, power or probe`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec, power, probe or time`); process.exit(2); }
     const r = await parts[k]();
     console.log(`the mode dial's Movie (E143) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

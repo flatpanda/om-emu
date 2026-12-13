@@ -601,6 +601,17 @@ if (take("the mode dial's Movie (E143 default, A-AUDIO-2)")) {
   [...ms.bad, ...mc.bad, ...mr.bad, ...mw.bad, ...mp.bad].forEach((x) => console.log('  ', x));
   bad += ms.bad.length + mc.bad.length + mr.bad.length + mw.bad.length + mp.bad.length;
 }
+// the recording time under REC at Movie on E143's default (test_moviedial.mjs movieRecTimeSession; docs/hle-gaps/4.3.md
+// 4.3.46): the GUI's getTime poll, getMovieTime from START_SHOOTING_MOVIE to STOP_SHOOTING_MOVIE, the movie info's
+// frames and rate at 0 (no set-up, no TAKE_MOV take job) so 0 s recorded; the control writes the movie info and the
+// REC counter shows its time
+if (take("the recording time under REC at Movie (E143 default)")) {
+  const { movieRecTimeSession } = await import('../test/test_moviedial.mjs');
+  const rt = await movieRecTimeSession();
+  console.log(`the recording time under REC at Movie (E143 default): ${rt.checks - rt.bad.length}/${rt.checks}`);
+  rt.bad.forEach((x) => console.log('  ', x));
+  bad += rt.bad.length;
+}
 // a still under control camapp 3 per body (test_c3take.mjs): S1 to READY (and 103 with S-TAKERDY), S1 released alone
 // back to STANDBY with MENU taken, a full shot left in its phase with MENU untaken; E143 here, E146 and E147 each in a
 // process of its own (E147's still / movie switch at its stills position, src/fw/models.mjs switch_idle)

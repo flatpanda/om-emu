@@ -146,32 +146,37 @@ export const WAKE_POWER_BUTTON = 1;
 // its end posts its completion as a deferred call (E143's table gives every channel completion kind 5, 0x5004d1ee ->
 // 0x500503d4, D), so the deferred calls' init runs before it, also on a body whose native lens ran it in its own
 // bring-up (H-DPCINIT, src/lab/lens.mjs). A body whose board gives the converter, whose facts give the init and which
-// AD_BODIES lists runs it: E143 and E146. Static inspection of FACTS.E146.adc on the E146 image confirms its 6-channel
-// table [[1,6,5],[2,0,5],[3,2,5],[4,1,5],[5,3,5],[12,7,5]] is identical to E143's (D). E147's FACTS.E147.adc table
-// holds 8 channels [[1,3,5],[2,0,5],[4,1,5],[12,6,5],[13,7,5],[14,5,5],[15,8,5],[16,2,5]] (D): although om1.adc now
-// models converter channels 0..9 (including 8 at +0x70 and 9 at +0x74), driver channels 13..16 on E147 are not yet
-// D-identified, so E147 stays out of AD_BODIES for now; the mutant no-adinit keeps the path before, where every
-// request takes the driver's 'no channel' path (a deferred completion with no samples; UI_IN's channel open logs
-// 0x28001511, 4.7.17). The converter's channels' values (src/dev/adc.mjs values), by the driver's channel (the table
-// gives each its converter channel, D):
-// - UI_IN's channel (E143 12, converter channel 7; the request 0x62988790 its channel open 0x5014ce00 builds from
-//   0x6034f998[variant] = 0x602243f4, D) is the mode dial's: UI_IN maps a sample v to position k where t[k] <= v <
-//   t[k + 1] in the threshold table its open stores at (0x6298877c) (0x5014d1bc, eleven words, E143 0x602243c8: 0,
-//   0xac, 0x1f9, 0x330, 0x467, 0x5b7, 0x710, 0x884, 0xa08, 0xb63, 0xe0b) and writes 1 << k as the mode dial's group-2
-//   image (0x5014cf0a, 0x5014d078, D). The lab gives the midpoint of the lab's dial position's interval (A-ADC-5, I:
-//   any value in it is the same position to the firmware)
-// - the power manager's channels (E143 1..5; the readers of 0x50042366: 1 at 0x500427e0 and 0x50042ecd; 2 and 3,
-//   BODY and PBH vb_ad, at 0x50045b75 and 0x50045b89, and 0x5004317e; 4 and 5, BODY and PBH TEMP AD, at 0x50045a5e and
-//   0x50045a72, D): 0 (A-ADC-4, I), the result every read gave through the 'no channel' path before (4.7.16: the
-//   deferred completion leaves the sum 0), so that the power manager decides as the lab's did (X: the same start with
-//   OM_POWER_LATER=on). What a body reads there is ? (the temperature step's bands, 0x5004675c: above 3024,
-//   2501..3024, 1663..2500, below; its 'inserted' test 0x500467e8: below 3766, D)
-// Any other channel has no value: its conversion's start is UNKNOWN (src/dev/adc.mjs)
-const AD_DIAL_CHANNEL = 12, AD_POWER_CHANNELS = [1, 2, 3, 4, 5], AD_POWER_VALUE = 0;
-const AD_DIAL_THRESHOLDS = A(0x6298877C), AD_DIAL_POSITIONS = 10;
+// AD_BODIES lists runs it: E143, E146 and E147. E146's 6-channel table [[1,6,5],[2,0,5],[3,2,5],[4,1,5],[5,3,5],
+// [12,7,5]] is E143's (D); E147's has 8 channels [[1,3,5],[2,0,5],[4,1,5],[12,6,5],[13,7,5],[14,5,5],[15,8,5],
+// [16,2,5]] (D, docs/hle-gaps/4.7.md 4.7.25). The mutant no-adinit keeps the path before, where every request takes
+// the driver's 'no channel' path (a deferred completion with no samples; UI_IN's channel open logs 0x28001511 for each
+// channel it opens, 4.7.17). The converter's channels' values (src/dev/adc.mjs values), by the driver's channel (the
+// table gives each its converter channel, D):
+// - UI_IN's channels (src/fw/models.mjs uiin_init ad: [driver channel, the word where UI_IN's open stores the
+//   channel's threshold table, the UI_IN group its completion writes]; E143's and E146's one, 12, the mode dial's
+//   group 2; E147's four, 12..15, groups 2 (a key ladder of eight keys), 3 (the mode dial), 4 (the still / movie
+//   switch 0x1909) and 5 (the creative dial 0x1906), D): UI_IN maps a sample v to position k where t[k] <= v <
+//   t[k + 1] in the table (E143 0x5014d1bc: eleven words, 0x602243c8: 0, 0xac, 0x1f9, 0x330, 0x467, 0x5b7, 0x710,
+//   0x884, 0xa08, 0xb63, 0xe0b; E147 0x501587e7, 0x50158953, 0x50158abe, 0x50158c29: 8, 10, 3 and 5 positions, one
+//   for each entry of the group), to 0 where no interval holds v, and writes 1 << k as the group's image (E143
+//   0x5014cf0a, 0x5014d078, D). The lab gives the midpoint of the interval of the position the lab's image of the group
+//   holds, or with none held (E147's eight keys all released, image 0) of the range above the table's last bound to
+//   the converter's 12 bits (A-ADC-5, I: any value in it is the same position to the firmware); an image with more than
+//   one position has no value (no sample gives it)
+// - the power manager's channels (E143 1..5, E147's readers the same code with E147's table holding 1, 2 and 4; the
+//   readers of 0x50042366: 1 at 0x500427e0 and 0x50042ecd; 2 and 3, BODY and PBH vb_ad, at 0x50045b75 and 0x50045b89,
+//   and 0x5004317e; 4 and 5, BODY and PBH TEMP AD, at 0x50045a5e and 0x50045a72, D): 0 (A-ADC-4, I), the result every
+//   read gave through the 'no channel' path before (4.7.16: the deferred completion leaves the sum 0), so that the
+//   power manager decides as the lab's did (X: the same start with OM_POWER_LATER=on). What a body reads there is ?
+//   (the temperature step's bands, 0x5004675c: above 3024, 2501..3024, 1663..2500, below; its 'inserted' test
+//   0x500467e8: below 3766, D)
+// Any other channel has no value: its conversion's start is UNKNOWN (src/dev/adc.mjs). E147's channel 16 (converter
+// channel 2) is read by another module's A/D read 0x50050ecb (E143's 0x5004f6f8, which reads channel 13 there, a
+// channel E143's table lacks), which the lab's sessions have not been seen to call (4.7.25)
+const AD_POWER_CHANNELS = [1, 2, 3, 4, 5], AD_POWER_VALUE = 0, AD_FULL_SCALE = 0x1000;
 export const AD_MAX_CHANNELS = 10;
 const AD_ERRLOG = 0x28001511;
-export const AD_BODIES = new Set(['E143', 'E146']);
+export const AD_BODIES = new Set(['E143', 'E146', 'E147']);
 const adInit = () => {
   if (!boardKnows('adc') || !AD_BODIES.has(MODEL)) return null;
   if (!ON_LAB_MODEL && !FACTS[MODEL]?.adc) return null;
@@ -498,6 +503,9 @@ export const controlId = (cid) => (typeof cid === 'string' && Object.hasOwn(BODY
 const GROUP_BYTES = [1, 2, 2, 5, 2];
 // the groups with entries, the ones bring-up pushes (the firmware skips a group whose list is null: 0x5014cd3d, D)
 const GROUP_LIVE = GROUP_BYTES.map(() => true);
+// each group's entries as [byte, bit, polarity] in entry order (apply_uiin_layout sets it from the image, E143's too);
+// H-ADINIT's values of UI_IN's A/D channels read a group's position from the lab's image by them (ad_uiin_value)
+const GROUP_POSITIONS = [];
 export const UIIN_ENTRIES = new Map();
 for (const c of CONTROLS) if (c.uiin && c.uiin[3] !== MODE_DIAL_CODE) UIIN_ENTRIES.set(c.uiin.slice(0, 3).join(','), c.uiin);
 export const CODE0_KEYS = [[0, 0, 3], [0, 0, 4], [0, 0, 5]];
@@ -730,6 +738,7 @@ let LAYOUT_APPLIED = false;
 export function apply_uiin_layout(image) {
   if (LAYOUT_APPLIED) return;
   const { groups } = uiin_layout(image);
+  GROUP_POSITIONS.splice(0, GROUP_POSITIONS.length, ...groups.map(({ entries }) => entries.map(([b, bit, , , pol]) => [b, bit, pol])));
   const at = new Map(), code0 = [];
   let monitor = null;
   groups.forEach(({ entries }, g) => entries.forEach(([b, bit, code, typ, pol]) => {
@@ -1819,6 +1828,8 @@ export class PlaySession extends N.NavSession {
     const bad = channels.filter(([, k]) => k >= AD_MAX_CHANNELS);
     if (bad.length) throw new PlayError(`H-ADINIT: channels ${show(bad)} name a converter channel the converter (src/dev/adc.mjs) does not have`);
     if (new Set(channels.map(([, k]) => k)).size !== n) throw new PlayError(`H-ADINIT: channels ${show(channels)} share a converter channel`);
+    const uiin = (MODEL_INFO.uiin_init?.ad ?? []).filter(([c]) => !channels.some(([x]) => x === c));
+    if (uiin.length) throw new PlayError(`H-ADINIT: UI_IN's A/D channels ${show(uiin.map(([c]) => c))} (src/fw/models.mjs uiin_init ad) are not in the table ${show(channels)}`);
     this.ad_channels = new Map(channels.map(([c, k]) => [k, c]));
     this.ad_init = { init: h8(f.init), count: n, table: h8(table), channels };
   }
@@ -1836,14 +1847,23 @@ export class PlaySession extends N.NavSession {
   ad_value(k) {
     const c = this.ad_channels?.get(k);
     if (AD_POWER_CHANNELS.includes(c)) return AD_POWER_VALUE;   // A-ADC-4
-    if (c === AD_DIAL_CHANNEL) {                            // A-ADC-5: the dial's position k's interval's midpoint
-      if (isUnmapped(AD_DIAL_THRESHOLDS)) return null;
-      const sim = this.lab.sim, t = sim.u32(AD_DIAL_THRESHOLDS), pos = this.mode_index;
-      if (!t || !(pos >= 0 && pos < AD_DIAL_POSITIONS)) return null;
-      const lo = sim.u32(t + 4 * pos), hi = sim.u32(t + 4 * pos + 4);
-      return lo < hi ? (lo + hi) >>> 1 : null;
-    }
-    return null;
+    const u = (MODEL_INFO.uiin_init?.ad ?? []).find(([ch]) => ch === c);
+    return u ? this.ad_uiin_value(u) : null;
+  }
+  // A-ADC-5: UI_IN's channel c, whose threshold table its open stored at word, read as the lab's image of group g:
+  // the midpoint of the held position's interval, or of the range above the table's last bound with none held. Null
+  // (no value) before the open stored the table, for a group whose entries are not one bit each from bit 0 at
+  // polarity 1 (the firmware's 1 << k is then not the group's image), for a table that does not rise, and for an image
+  // with more than one position
+  ad_uiin_value([, word, g]) {
+    const sim = this.lab.sim, t = sim.u32(word), pos = GROUP_POSITIONS[g] ?? [], img = this.images[g], n = pos.length;
+    if (!t || !n || !img || pos.some(([b, bit, pol], i) => b !== i >> 3 || bit !== (i & 7) || pol !== 1)) return null;
+    const bound = Array.from({ length: n + 1 }, (_, i) => sim.u32(t + 4 * i));
+    if (bound.some((x, i) => i && x <= bound[i - 1]) || bound[n] >= AD_FULL_SCALE) return null;
+    const held = [];
+    img.forEach((x, b) => { for (let bit = 0; bit < 8; bit++) if ((x >> bit) & 1) held.push(8 * b + bit); });
+    if (held.length > 1 || held.some((k) => k >= n)) return null;
+    return held.length ? (bound[held[0]] + bound[held[0] + 1]) >>> 1 : (bound[n] + AD_FULL_SCALE) >>> 1;
   }
   // S-SIOIIC (src/lab/bodystart.mjs sioStart), before the power task's start configures the charger's channel
   sio_bring_up() {

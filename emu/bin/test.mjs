@@ -1769,13 +1769,16 @@ if (take("the SCPU's own firmware behind the link")) {
 }
 // the A/D converter and the A/D driver's init (H-ADINIT; test_adc.mjs): the device without firmware, the rule on E143's
 // image, and E143's start with and without it (UI_IN's channel open, and with OM_POWER_LATER=on the temperature read,
-// through the converter)
+// through the converter); E147's start, its four UI_IN channels, in a process of its own (adcSessionE147,
+// docs/hle-gaps/4.7.md 4.7.25)
 if (take("the A/D converter")) {
-  const { adcUnits, adcFacts, adcSession } = await import('../test/test_adc.mjs');
-  const au = adcUnits(), af = await adcFacts(), as = await adcSession();
-  console.log(`the A/D converter: units ${au.checks - au.bad.length}/${au.checks}; rule ${af.checks - af.bad.length}/${af.checks}; in play ${as.checks - as.bad.length}/${as.checks}`);
-  [...au.bad, ...af.bad, ...as.bad].forEach((x) => console.log('  ', x));
-  bad += au.bad.length + af.bad.length + as.bad.length;
+  const { adcUnits, adcFacts, adcSession, adcSessionE147 } = await import('../test/test_adc.mjs');
+  const e147 = spawnPool(process.execPath, [new URL('../test/test_adc.mjs', import.meta.url).pathname, 'e147'], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
+  const au = adcUnits(), af = await adcFacts(), as = await adcSession(), ae = await adcSessionE147(), r = await e147;
+  const lines = r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || /Error/.test(l)).map((l) => `E147: ${l.trim()}`);
+  console.log(`the A/D converter: units ${au.checks - au.bad.length}/${au.checks}; rule ${af.checks - af.bad.length}/${af.checks}; in play ${as.checks - as.bad.length}/${as.checks}; E147 ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  [...au.bad, ...af.bad, ...as.bad, ...ae.bad, ...lines].forEach((x) => console.log('  ', x));
+  bad += au.bad.length + af.bad.length + as.bad.length + ae.bad.length + (r.status === 0 ? 0 : 1);
 }
 // the power manager's later inits at the bring-up (H-PWRLATER, opt-in; test_pwrlater.mjs), E143 with the SCPU's own
 // firmware and with S-SCPUDEV

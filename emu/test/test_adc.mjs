@@ -18,7 +18,18 @@
 //               and lab time both ways; the stand-ins H-ADINIT and A-ADC-1..5 only with it. Then with
 //               OM_POWER_LATER=on and the sub-CPU's own firmware: the power manager's temperature read (channel 4,
 //               converter channel 1) completes through the converter (5 samples per read)
-//   node emu/test/test_adc.mjs [units|facts|session]
+//   adcSessionE147 (E147, OM_EMU_MODEL=E147; docs/hle-gaps/4.7.md 4.7.25) its start with H-ADINIT (the default since
+//               4.7.25) and with no-adinit: with it the table holds E147's 8 channels, UI_IN's open (0x50158038) opens
+//               channels 12..15 through the converter (2 samples each of converter channels 6, 7, 5 and 8, none of
+//               any other) and logs no 0x28001511 (four without it); each completion stores its group's image
+//               (0x629b1cc8[i]): the eight keys of group 2 released (0), the mode dial at P, the still / movie switch
+//               at its idle third position and the creative dial at its second (1 << position); without it the four
+//               stay 0; the same screen, frame and lab time both ways. Control, that the values follow the lab's
+//               controls and not a constant: a start with the down key held (group 2's position 1) and the creative
+//               dial at position 3 stores 2 and 8 there. The value rule on made-up images (A-ADC-5): a held key's
+//               interval midpoint, the range above the last bound with none held, none for two held, a bit past the
+//               group's entries, a falling table or no table yet
+//   node emu/test/test_adc.mjs [units|facts|session|e147]
 import { Clock } from '../src/dev/timer.mjs';
 import { Adc, SAMPLE_NS } from '../src/dev/adc.mjs';
 import { BUS } from '../src/core/mem.mjs';
@@ -116,7 +127,7 @@ export async function adcFacts() {
   return t;
 }
 
-async function start(mutant, later) {
+async function start(mutant, later, extra = {}) {
   const { loadImage, loadBlock, loadNand, createHash, loadScpuImage } = await import('../checks/lib/env.mjs');
   const { ScpuM4 } = await import('../src/lab/scpum4.mjs');
   const { Player } = await import('../src/lab/player.mjs');
@@ -126,11 +137,12 @@ async function start(mutant, later) {
   const was = process.env.OM_POWER_LATER;
   if (later) process.env.OM_POWER_LATER = 'on'; else delete process.env.OM_POWER_LATER;
   try {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant }, env);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant, ...extra }, env);
     pl.open_session();
     const s = pl.session, lab = s.lab, sim = lab.sim;
     pl.publish_status?.();
     const r = { ad: s.ad_init ?? null, count: sim.read(0xA32BFF14, 1)[0], adc: sim.m.devices.adc.info(), uiin: sim.u32(0x62988784),
+      uiin4: [0, 1, 2, 3].map((i) => sim.u32(0x629B1CC8 + 4 * i)),
       errlog: lab.kernel.errors.map(([c]) => c).filter((c) => c === 0x28001511).length, used: pl.stand_ins_in_use(),
       at: { gui: pl.status_doc?.gui_name ?? null, frame: pl.frame?.[3] ?? null, ns: lab.lab_time() }, later: s.power_manager?.later ?? null };
     pl.close_session();
@@ -162,10 +174,49 @@ export async function adcSession() {
   return t;
 }
 
+// E147's table (D: FACTS.E147.adc's record, read after the init) and UI_IN's four channels [channel, converter
+// channel, group] (src/fw/models.mjs uiin_init ad)
+const E147_TABLE = [[1, 3, 5], [2, 0, 5], [4, 1, 5], [12, 6, 5], [13, 7, 5], [14, 5, 5], [15, 8, 5], [16, 2, 5]];
+const E147_UIIN = [[12, 6, 2], [13, 7, 3], [14, 5, 4], [15, 8, 5]];
+export async function adcSessionE147() {
+  const t = tester(), { ok } = t;
+  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
+  if (MODEL !== 'E147') return t;
+  const { MODE_DIAL, SWITCH_IDLE_POSITION, PlaySession } = await import('../src/lab/play.mjs');
+  const n = await start(null, false), o = await start('no-adinit', false), c = await start(null, false, { held: ['down'], creative_dial: 3 });
+  const p = MODE_DIAL.names.findIndex((x) => x.name === 'P'), sm = MODEL_INFO.switch_idle?.[0x1909];
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  ok(p >= 0 && sm === 2 && FACTS.E147?.adc?.count === 0xA32BFF14, `E147: P at mode dial position ${p}, the still / movie switch's idle position ${sm}, the count word ${FACTS.E147?.adc?.count}`);
+  ok(JSON.stringify(n.ad?.channels) === JSON.stringify(E147_TABLE) && n.count === E147_TABLE.length,
+    `H-ADINIT on E147: ${n.count} channels ${JSON.stringify(n.ad?.channels)}`);
+  ok(JSON.stringify(MODEL_INFO.uiin_init.ad.map(([ch, , g]) => [ch, E147_TABLE.find(([x]) => x === ch)?.[1], g])) === JSON.stringify(E147_UIIN),
+    `UI_IN's channels: ${JSON.stringify(MODEL_INFO.uiin_init.ad)}`);
+  const conv = E147_UIIN.map(([, k]) => k), want = [0, 1 << p, 1 << sm, 1 << SWITCH_IDLE_POSITION];
+  ok(n.adc.samples.every((x, k) => x === (conv.includes(k) ? 2 : 0)) && n.adc.channel === null && n.adc.errors === 0 && n.errlog === 0,
+    `UI_IN's four channels through the converter: samples ${JSON.stringify(n.adc.samples)}, ${n.adc.errors} UNKNOWN, ${n.errlog} x 0x28001511`);
+  ok(JSON.stringify(n.uiin4) === JSON.stringify(want), `the four completions' images ${JSON.stringify(n.uiin4)}, want ${JSON.stringify(want)}`);
+  ok(o.ad === null && o.count === 0 && o.adc.samples.every((x) => x === 0) && o.uiin4.every((x) => x === 0) && o.errlog === 4,
+    `control (no-adinit): ${o.count} channels, ${o.adc.samples.reduce((a, b) => a + b)} samples, images ${JSON.stringify(o.uiin4)}, ${o.errlog} x 0x28001511`);
+  ok(JSON.stringify(n.at) === JSON.stringify(o.at) && n.at.frame !== null, `the same start: ${JSON.stringify(n.at)} with, ${JSON.stringify(o.at)} without`);
+  const adc = ['H-ADINIT', 'A-ADC-1', 'A-ADC-2', 'A-ADC-3', 'A-ADC-4', 'A-ADC-5'];
+  ok(adc.every((x) => n.used.includes(x)) && !o.used.some((x) => adc.includes(x)), `the stand-ins: ${n.used.filter((x) => /ADC|ADINIT/.test(x))} with, ${o.used.filter((x) => /ADC|ADINIT/.test(x))} without`);
+  ok(JSON.stringify(c.uiin4) === JSON.stringify([2, 1 << p, 1 << sm, 8]) && c.errlog === 0,
+    `control: down held and the creative dial at 3: images ${JSON.stringify(c.uiin4)}, want ${JSON.stringify([2, 1 << p, 1 << sm, 8])}`);
+  // the rule on made-up images and tables (group 2's eight entries, E147's key ladder table)
+  const T = 0x1000, ladder = [0, 0x7a, 0x17a, 0x2b7, 0x428, 0x5ce, 0x78e, 0x8fb, 0xd08];
+  const value = (img, table = ladder, word = 0x100) => PlaySession.prototype.ad_uiin_value.call({
+    lab: { sim: { u32: (a) => (a === word ? (table ? T : 0) : a >= T && a < T + 4 * table.length ? table[(a - T) / 4] : 0) } }, images: { 2: Uint8Array.from(img) } }, [12, word, 2]);
+  const got = [value([0]), value([1]), value([0x80]), value([0x03]), value([0], null), value([1], [0, 0x7a, 0x50, 0x2b7, 0x428, 0x5ce, 0x78e, 0x8fb, 0xd08]),
+    value([0, 1])];
+  ok(JSON.stringify(got) === JSON.stringify([(0xd08 + T) >>> 1, 0x3d, (0x8fb + 0xd08) >>> 1, null, null, null, null]),
+    `the value rule: released, key 0, key 7, two keys, no table, a falling table, a bit past the group's entries: ${JSON.stringify(got)}`);
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
   let failed = 0;
-  for (const [name, fn] of [['units', adcUnits], ['facts', adcFacts], ['session', adcSession]]) {
+  for (const [name, fn] of [['units', adcUnits], ['facts', adcFacts], ['session', adcSession], ['e147', adcSessionE147]]) {
     if (which !== 'all' && which !== name) continue;
     const r = await fn();
     console.log(`the A/D converter, ${name}: ${r.checks - r.bad.length}/${r.checks}`);

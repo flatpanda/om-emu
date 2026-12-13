@@ -10,8 +10,9 @@
 //                    S-BOOTKEY and H-UIINSCAN, the path before), both with the cable in: the stand-ins (H-UIININIT
 //                    and S-WAKEFACTOR, neither S-BOOTKEY nor H-UIINRING nor H-UIINSCAN with the init), the boot key
 //                    0x000c both ways, the wake factor 1, two IRQ 320 callbacks (PER_SCPU's and UI_IN's), the
-//                    interface word 0x98e00004 cleared, the init's error log (none where H-ADINIT runs, E143 and
-//                    E146: test_adc.mjs; E147's A/D open's four 0x28001511, one per channel); and the same screen,
+//                    interface word 0x98e00004 cleared, the init's error log (none: H-ADINIT runs on all three,
+//                    test_adc.mjs; without it E147's A/D open logs four 0x28001511, one per channel, the entry's
+//                    ad_errlog count, checked by the units); and the same screen,
 //                    frame and lab time both ways at the start and after each of MENU, down, OK, MENU (the key
 //                    handling; the lab times within one turn of each other native core, A-INTERLEAVE). The default with no cable: usb_idle out, the scan's reply PC13 high, the USB switch
 //                    0x0400 at its no-cable state in the producer group's image, nothing decoded at the start
@@ -26,13 +27,13 @@ const FACTOR_BYTES = [0x70, 0xF8, 0xEC, 0x01, 0xC8, 0x06, 0x80, 0x01];
 const BODIES = {
   E143: { init: 0x5014BF91, calls: [0x5014CB5F, 0x5014E3AB, 0x5014CE00, 0x5014D49E, 0x5005D36A, 0x5014D62E, 0x5014D97A],
     stores: [0xA32DAB3C, 0xA32DABA4], ret: 0x32, factor: 0x5004DDDA, keyTables: 0x6034F958, callbacks: 0xA32BFF5C,
-    bootKey: 0xA32DAB30, producer: 4, adErrs: 0 },
+    bootKey: 0xA32DAB30, producer: 4, adErrs: 0, adOpens: 1 },
   E146: { init: 0x5014FCF2, calls: [0x501508C0, 0x5015210C, 0x50150B61, 0x501511FF, 0x5005EDEC, 0x5015138F, 0x501516DB],
     stores: [0xA32DAB3C, 0xA32DABA4], ret: 0x32, factor: 0x5004F85C, keyTables: 0x6034FAAC, callbacks: 0xA32BFF5C,
-    bootKey: 0xA32DAB30, producer: 4, adErrs: 0 },
+    bootKey: 0xA32DAB30, producer: 4, adErrs: 0, adOpens: 1 },
   E147: { init: 0x5015704B, calls: [0x50157D7D, 0x50159460, 0x50158038, 0x50158F84, 0x50059F64, 0x50159114],
     stores: [0xA32D9CA4, 0xA32D9D08], ret: 0x2D, factor: 0x5004F5A7, keyTables: 0x603595E4, callbacks: 0xA32BFF60,
-    bootKey: 0xA32D9C98, producer: 6, adErrs: 4 },
+    bootKey: 0xA32D9C98, producer: 6, adErrs: 0, adOpens: 4 },
 };
 const SCPU_WORD4 = 0x98E00004, POWER = 0x000C, USB_SWITCH = 0x0400;
 const KEYS = ['menu', 'down', 'ok', 'menu'];
@@ -55,7 +56,7 @@ export async function uiinInitUnits() {
   const image = loadImage(), v = imageView(image, IMAGE_BASE, MODEL), f = MODEL_INFO.uiin_init;
   const { stores, calls } = uiinInitCalls(image, B.init);
   ok(f?.init === B.init && JSON.stringify(calls) === JSON.stringify(B.calls) && f.left.every((c) => calls.includes(c)) && calls.includes(f.ad_errlog[1])
-    && calls[2] === f.ad_errlog[1] && (f.ad_errlog[2] ?? 1) === Math.max(B.adErrs, 1),
+    && calls[2] === f.ad_errlog[1] && (f.ad_errlog[2] ?? 1) === B.adOpens,
     `${MODEL}: the init ${h8(B.init)} calls ${calls.map(h8).join(' ')}; the entry leaves ${f?.left.map(h8).join(' ')}, its A/D open ${f && h8(f.ad_errlog[1])} x${f?.ad_errlog[2] ?? 1}`);
   ok(JSON.stringify(stores) === JSON.stringify(B.stores), `${MODEL}: the init's two stores: ${stores.map(h8).join(' ')}`);
   const [word, getter] = f.wake, g = runtime(getter);

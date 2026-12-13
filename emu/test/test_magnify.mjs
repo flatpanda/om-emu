@@ -1,5 +1,5 @@
 // Firmware-free unit checks for P1.2 (lv-magnify groundwork: E147 AEL/AFL 0x120b bodykey wiring),
-// P1.3a (H-ADINIT E146 enablement, AD_MAX_CHANNELS = 10, E147 channel table evaluation), and
+// P1.3a (H-ADINIT on E146, AD_MAX_CHANNELS = 10; on E147 since docs/hle-gaps/4.7.md 4.7.25), and
 // play.mjs host environment helper (envVar / usbIdle).
 //   node emu/test/test_magnify.mjs --units
 import { AEL_CODE, AD_BODIES, AD_MAX_CHANNELS, BY_ID, CONTROLS, envVar, usbIdle } from '../src/lab/play.mjs';
@@ -71,11 +71,10 @@ export function magnifyUnits() {
       `controlsDoc wires E147 ael live row: ${JSON.stringify(aelDoc)}`);
   }
 
-  // 3. H-ADINIT channel limit and AD_BODIES evaluation (E146 D-verified identical to E143; E147 deferred for ch 13..16)
+  // 3. H-ADINIT channel limit and AD_BODIES (E146's table E143's; E147's UI_IN channels 12..15 read, 4.7.25)
   {
     ok(AD_MAX_CHANNELS === 10, `AD_MAX_CHANNELS is 10 to match om1.adc channels 0..9 (got ${AD_MAX_CHANNELS})`);
-    ok(AD_BODIES.has('E143') && AD_BODIES.has('E146'), `AD_BODIES enables E143 and E146: ${JSON.stringify([...AD_BODIES])}`);
-    ok(!AD_BODIES.has('E147'), `AD_BODIES defers E147 until driver channels 13..16 (conv 7,5,8,2) are D-identified: ${JSON.stringify([...AD_BODIES])}`);
+    ok(['E143', 'E146', 'E147'].every((m) => AD_BODIES.has(m)), `AD_BODIES enables E143, E146 and E147: ${JSON.stringify([...AD_BODIES])}`);
     ok(FACTS.E146?.adc?.irq === 319 && FACTS.E147?.adc?.irq === 319,
       `FACTS.E146.adc and FACTS.E147.adc both target IRQ 319: E146=${FACTS.E146?.adc?.irq}, E147=${FACTS.E147?.adc?.irq}`);
   }

@@ -59,7 +59,10 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // [read, list, map], the init's call that reads and arms UI_IN's GIO key pins, the per-variant list of its pin table
 // and the GIO driver's pin map (the lab checks the call's bytes, maps each table pin through the firmware's map and
 // sets the board's gio_keys pins to the idle image's levels before the call runs, H-GIOKEYS), absent where the body
-// leaves that call out (then it is in left). Given on E143, E146 and E147 (2026-12-05). A body without it runs only
+// leaves that call out (then it is in left); ad [[channel, word, group]], the A/D channels the init's A/D open opens,
+// each with the word where the open stores its threshold table and the UI_IN group whose image its completion writes
+// as 1 << position (H-ADINIT gives each channel a value from the lab's image of the group by that table, A-ADC-5;
+// docs/hle-gaps/4.7.md 4.7.20, 4.7.25). Given on E143, E146 and E147 (2026-12-05). A body without it runs only
 // the ring init (H-UIINRING) and sets the boot key (S-BOOTKEY)
 //
 // `hdmi`: the HDMI port (src/dev/hdmi.mjs with the board's hdmi; src/lab/display.mjs H-GIOSLOTS, src/lab/play.mjs the
@@ -197,9 +200,11 @@ export const MODELS = {
     // map 0x500029ad) and eight IO expander pins it reads from their drivers' RAM; 0x5014d97a is not read: left out. The
     // SCPU init 0x5004dc55 stores the wake factor halfword 0xa32bff5e (0x5004ddca..0x5004de3b), which 0x5004dec8
     // returns; 0x5014ce00's A/D channel open 0x5004d4f4 fails (the A/D driver's init does not run, its channel count
-    // 0xa32bff14 stays 0) and it logs 0x28001511 (0x5014ce92..ceb0, D)
+    // 0xa32bff14 stays 0) and it logs 0x28001511 (0x5014ce92..ceb0, D); with H-ADINIT it opens channel 12 (the record
+    // 0x6034f998[variant 0] = 0x602243f4, +4), its threshold table stored at 0x6298877c (0x5014ce1e), the mode dial's
+    // group 2 (0x5014cf0a, D; docs/hle-gaps/4.7.md 4.7.20)
     uiin_init: { init: 0x5014BF91, left: [0x5014D97A], wake: [0xA32BFF5E, 0x5004DEC8], ad_errlog: [0x28001511, 0x5014CE00],
-      keys: [0x5014D62E, 0x6034F978, 0x500029AD] },
+      keys: [0x5014D62E, 0x6034F978, 0x500029AD], ad: [[12, 0x6298877C, 2]] },
     // the GIO init 0x50002a20 ends with 0x50002b5d (0x50002a2d), which marks the 325 slots at 0xa32c1f74 free (255);
     // the EDID state byte 0x62a3c8ec, read by 0x501d30f6 (D)
     hdmi: { gio_slots: 0x50002B5D, state: [0x62A3C8EC, 1] },
@@ -607,8 +612,9 @@ export const MODELS = {
     // then ret (0x5014fcf2..0x5014fd24). The SCPU init 0x5004f6d7 stores the wake factor halfword 0xa32bff5e (1 for
     // bit 0 of 0x98e00090 at 0x5004f85c, the store 0x5004f8bd), which 0x5004f94a returns. Left out: the key init
     // 0x5015138f (E146's board gives no GIO key pins, gio_keys; S-KEYBITS keeps group 1) and 0x501516db (E143's
-    // 0x5014d97a, not read)
-    uiin_init: { init: 0x5014FCF2, left: [0x5015138F, 0x501516DB], wake: [0xA32BFF5E, 0x5004F94A], ad_errlog: [0x28001511, 0x50150B61] },
+    // 0x5014d97a, not read). The A/D open's channel's threshold table is stored at 0x629b3260 (0x50150b7f)
+    uiin_init: { init: 0x5014FCF2, left: [0x5015138F, 0x501516DB], wake: [0xA32BFF5E, 0x5004F94A], ad_errlog: [0x28001511, 0x50150B61],
+      ad: [[12, 0x629B3260, 2]] },
     // as E143's (D: the module init, ACC_MAIN, the probe, the sampler's completion, the copy, the correction, the
     // register API and PER_SLOPE compare instruction for instruction with E143's but for addresses; the gauge's getter
     // calls the adjust state machine with a 72-byte frame, which has a seventh operation): the init 0x5004999e calls the
@@ -768,10 +774,15 @@ export const MODELS = {
     // byte, where E143's is group 4 of two), the port scan 0x50059f64 and the key init 0x50159114, then ret
     // (0x5015704b..0x50157078). The A/D open opens four channels, 12..15 (codes 0x0ffa..0x0ffd, the per-variant
     // records 0x60359624[0] = 0x60240c00, 16 bytes each), and logs 0x28001511 for each it does not find
-    // (0x501580c3..0x50158179): E147 is not in H-ADINIT's AD_BODIES (src/lab/play.mjs), so all four. The SCPU init
+    // (0x501580c3..0x50158179): all four without H-ADINIT (the mutant no-adinit), none with it. Its four threshold
+    // tables are stored at 0x629b1ca4..0x629b1cb0 from 0x60359614..0x60359620[variant] (0x5015803e..0x50158080), and
+    // the completion 0x5015817f maps each code's sample by its own (0x501587e7, 0x50158953, 0x50158abe, 0x50158c29: 8,
+    // 10, 3, 5 positions), posting to and starting groups 2, 3, 4 and 5 (0x50157d92's second argument, 0x50157c22's
+    // argument at 0x5015830b, D; docs/hle-gaps/4.7.md 4.7.25). The SCPU init
     // stores the wake factor halfword 0xa32bff62 (1 for bit 0 of 0x98e00090 at 0x5004f5a7, the store 0x5004f608),
     // which 0x5004f687 returns. Left out: the key init 0x50159114 (no board GIO key pins on E147)
-    uiin_init: { init: 0x5015704B, left: [0x50159114], wake: [0xA32BFF62, 0x5004F687], ad_errlog: [0x28001511, 0x50158038, 4] },
+    uiin_init: { init: 0x5015704B, left: [0x50159114], wake: [0xA32BFF62, 0x5004F687], ad_errlog: [0x28001511, 0x50158038, 4],
+      ad: [[12, 0x629B1CA4, 2], [13, 0x629B1CA8, 3], [14, 0x629B1CAC, 4], [15, 0x629B1CB0, 5]] },
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card). errlog: the file system's first call
     // of the SCPU clock's API (0x50135923 -> 0x5005720a; what it asks is ?) comes at the bring-up before anything ran the
     // SCPU clock's wait 0x50057348, which sets the interface's state field (0x98e00000 bits 2..7) to 42; the API logs

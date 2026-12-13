@@ -1540,6 +1540,15 @@ if (take("Fn-type buttons in play")) {
   fk.bad.forEach((x) => console.log('  ', x));
   bad += fk.bad.length;
 }
+// a dial turn at P: the sub dial changes MODE_EXPREV and the shown compensation, the main dial shifts the program, and
+// with +/- held the main dial changes MODE_EXPREV; with S-LENS LLPSW refuses the turn (test_dialcomp.mjs, 4.7.28)
+if (take("dial turn and exposure compensation")) {
+  const { dialCompSessions } = await import('../test/test_dialcomp.mjs');
+  const dc = await dialCompSessions();
+  console.log(`dial turn and exposure compensation: ${dc.checks - dc.bad.length}/${dc.checks}`);
+  dc.bad.forEach((x) => console.log('  ', x));
+  bad += dc.bad.length;
+}
 // the idle key image releases every type-2 entry of each body's UI_IN tables; the picture-function rows (test_keyidle.mjs)
 if (take("idle key image")) {
   const { keyIdleTests } = await import('../test/test_keyidle.mjs');

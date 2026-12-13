@@ -188,7 +188,7 @@ Added by PLAYFIX (play only):
 
 - The camera application: the reader of queue 6, task 58's queue-207 send, the code -> request translation, long press and repeat timing, mode change, shutter release, AF, movie recording, the power sequence.
 - The mode change at the start: whether the camera's start reads the dial (section 2, "The dial at the start"); what the reset's custom-set steps `0x503d3f6c` and the mode defaults 34, 59, 99, 100 are (settings spec section 2.2); the other sixteen inits of the settings chain `0x503dae30`, which the lab does not run.
-- Why the shooting screen's exposure compensation stays 0.0 when a dial turns, alone or with +/- held; and what the functions without a screen of their own (AFL, one-touch WB, PREVIEW, CHANGE_LV_STATE) need from the camera side.
+- Why the shooting screen's exposure compensation stays 0.0 when a dial turns, alone or with +/- held: answered (hle-gaps/4.7.md 4.7.28): with the native lens, E143's default, the sub dial at P and the main dial with +/- held change MODE_EXPREV and the readout; with S-LENS the application's function-execute check refuses the turn while LLPSW reads pressed. Open: what the functions without a screen of their own (AFL, one-touch WB, PREVIEW, CHANGE_LV_STATE) need from the camera side.
 - The producers of the raw bits (SCPU RX, poller), of EVFSW and the eye sensor, the multi-selector raw codes `0x1234` / `0x1235` and the lock lever.
 - The encoder position read `0x50059fa4` behind `0x5014bd60` (C4), and which physical dial and rotation is main / "+".
 - What `0x0400` (group 4, the second switch of the menu close's check, section 3) is; the board byte and so the UI_IN variant.

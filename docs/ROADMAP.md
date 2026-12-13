@@ -117,7 +117,10 @@ not reconciled.
    screen). Measured as the default (4.1.32) it failed at a power-off and the power-on after it, in subject detection
    and in three CPU tests, each fixed at its cause; since 2026-12-04 it is E143's default (`--take auto`: native under
    control camapp 3 with S-TAKEPIC and CPUs 1, 2 and 3 native; `--take stand-in` the opt-out), its subject frames
-   mirrored at the lab's monitor position 4 as the firmware draws them there (A-MONPINS-1, hle-gaps/4.7.md 4.7.21).
+   mirrored at the lab's monitor position 4 as the firmware draws them there (A-MONPINS-1, hle-gaps/4.7.md 4.7.21)
+   until 2026-12-13, when E143, E146 and E147 began to start at the monitor's normal position (A-MONPINS-2, H-LVSTATE;
+   4.7.24): the subject frames and the AF target's left / right are no longer mirrored, and a blank store's
+   MODE_RECVIEW 0 gives no rec view after a shot (the selfie start's rule had set it to 30).
    Since 2026-12-05 (4.1.33) the `take_still` opt-in lets S2's take-picture request reach TAKE_MAIN, whose still
    states run natively up to StlTake (STB_SEQ with the mechanism and strobe units, `src/dev/mec.mjs`; S-STLCAP,
    S-TAKEBC) and stop at the capture's request 7 (item 8); round 2 the same day: S-TAKEPIC stands in at that request
@@ -175,8 +178,9 @@ not reconciled.
    GET and a POST) run end to end against a client inside the guest (spec 9.1). S-A53ISC (`emu/src/lab/a53isc.mjs`,
    not wired) answers those records as the A53 does, tested against the recorded exchanges; since 2026-11-26 it also
    handles multi-chunk CGI requests/replies and the five D-evidenced socket ops (`connect`, `sendto`, `shutdown`,
-   `getsockopt`, `setsockopt`; `test/test_a53isc.mjs`). Next: the unverified socket ops (`recvfrom`, `select`), the
-   other daemons' ports (isc_olnet 19..21, isc_file 5 / 6 / 8, wifi_* 1 / 2 / 24 / 25, blebridge 28 / 29), and wiring
+   `getsockopt`, `setsockopt`; `test/test_a53isc.mjs`). Since 2026-12-13 also `recvfrom` and `select`
+   (spec 9, X in the oracle's UDP scenario) and isc_file's ports 5 / 6 / 8 (the GETs; port 8's call-back documented, not
+   served) and isc_olnet's 19..21 (X). Next: the other daemons' ports (wifi_* 1 / 2 / 24 / 25, blebridge 28 / 29), and wiring
    S-A53ISC once a CPU 1
    exists; an in-JS AArch64 core stays optional. Answering CPU 1 natively waits on the multi-core and ISC transport
    work.
@@ -1030,8 +1034,9 @@ store in the lab (vsc spec §10).
   The E144 family's wait of that form is the touch controller's INT, read by its form and answered by S-TPINTWAIT
   since 2026-11-02 (finding 74: the starts 150 ms sooner on the TFT, 190 to 250 ms on the EVF). Open: how long a busy
   wait's instructions take (FIDELITY 1.1).
-- Timers not yet traced as they first fire: Genifa timers 537 and 554 and task 16's bit-2 path `0x50053199` /
-  `0x500532b2` (kernel spec §9.5).
+- Genifa timers 537 and 554 and task 16's bit-2 path `0x50053199` / `0x500532b2`: traced to their first fire since
+  2026-12-13 (kernel spec §9.5, `test/test_genifa.mjs`); open there: the always-running timer 0xffff's purpose and the
+  live callers of `0x5005361d`.
 - A-VEC, A-IAGR, A-TMR-1..5, A-INTC-ORDER; the meaning of udf12/13/21 (A-UNIT); TRAP, NMI, level 0; K-IPI and
   K-BOOTSYNC with CPUs 1..3 (intc/timer spec §5, udf spec).
 - The I2C map init `0x5005f0b2` runs at the play bring-up on every body with the map since 2026-11-22 (H-SIOMAP,
@@ -1046,11 +1051,11 @@ lab's stand-ins for its key mapping, request sequences and display-switch re-ent
   lever, Fn lever, S1) comes from the SCPU's port registers through IRQ 320 natively on E143, E146 and E147 since
   2026-10-23 (hle-gaps/4.7.md §4.7.2); the E144 family's bodies still push it.
 - UI_IN's module init: on E143 it runs natively since 2026-11-23 (H-UIININIT, S-WAKEFACTOR; hle-gaps/4.7.md 4.7.17)
-  but for `0x5014d97a` (not read); its key init `0x5014d62e` reads and arms group 1's eight GIO key pins against the
+  (`0x5014d97a`, the key read, natively since 2026-12-13 on E143 and E146, 4.7.27); its key init `0x5014d62e` reads and arms group 1's eight GIO key pins against the
   board's pin model since 2026-11-24 (H-GIOKEYS, 4.7.21; key inputs still S-KEYBITS'); S-BOOTKEY and H-UIINRING are
-  retired there. On E146 and E147 it runs natively since 2026-12-05 (4.7.23) but for their key inits (no GIO key pins
-  on their boards) and E146's `0x501516db`; E147's A/D open finds none of its four channels (no H-ADINIT there), and
-  both start with no USB cable as E143 does. The board
+  retired there. On E146 and E147 it runs natively since 2026-12-05 (4.7.23), their key inits with H-GIOKEYS since 2026-12-13
+  (4.7.26), and E147's A/D open finds its four channels through H-ADINIT since 2026-12-13 (4.7.25); both start with no
+  USB cable as E143 does. The board
   byte that selects the bit-table variant is open. The A/D driver's init runs before it on E143 since 2026-11-24
   (H-ADINIT, the converter at `0x98c00000`; hle-gaps/4.7.md 4.7.20), so its channel open reads the mode dial's channel
   through the converter (since 2026-11-26 `om1.adc` also supports channels 8 at `+0x70` and 9 at `+0x74` and refuses the
@@ -1065,13 +1070,16 @@ lab's stand-ins for its key mapping, request sequences and display-switch re-ent
   2026-10-29 (on E146 and E147 since 2026-11-14, when their touch task began to run, hle-gaps/4.4.md 4.4.4), the camera application forwards the touches and takes the GUI's answers itself (hle-gaps/4.4.md 4.4.2); S-TPINT sets the touch flag from the lab task (a GPIO
   interrupt model, IRQ 132, `0x500525ee`, would replace it); H-TOUCHGAP's 20 ms between samples keeps the driver's
   5-slot gesture queue, which has no bound check, from faulting (X); the controller's real report rate is unknown.
-- Fn-type buttons (wired 2026-10-15): a dial turn, alone or with +/- held, leaves the shown compensation at 0.0; AFL,
+- Fn-type buttons (wired 2026-10-15): a dial turn changes the shown compensation on E143's default session (native lens;
+  at P the sub dial is MODE_EXPREV, the main dial the program shift; 4.7.28, `test/test_dialcomp.mjs`); S-LENS's sessions
+  keep the firmware's refusal (the function-execute check). AFL,
   one-touch WB, PREVIEW and CHANGE_LV_STATE change nothing on screen (their camera-side work is not modelled); AEL/AFL
   `0x120b` exists only in UI_IN variant 1, BKT has no key in the matrix.
 - Type-2 keys idle released on every body since 2026-11-22 (FIDELITY 7.7, hle-gaps/4.7.md 4.7.8, test_keyidle.mjs), and
   E122's two picture-function inputs are controls `picfn_left` / `picfn_right`, and `0x1224` (the E-P7's Shortcut
-  button, EV_PRESS_CUSTOM7_KEY) is control `shortcut` since 2026-11-23. Left: rows for the other bodies' unnamed keys
-  (`0x120b`, `0x1208`, E134's seven more), whose EV names differ by body.
+  button, EV_PRESS_CUSTOM7_KEY) is control `shortcut` since 2026-11-23. The other bodies' unnamed keys
+  (`0x1208`, E134's seven more, `0x120b` as CUSTOM6) are controls named by their EVs since 2026-12-13 (4.7.29); which
+  physical button each is stays open.
 - The display-switch trigger chain from the eye sensor / EVFSW to the sender `0x5105053c`, the eye driver's path to the
   setter `0x50050efd` and its publish gate `(0xa31f1d26)` = 119 (H-EYESTATE stands in).
 - The Super Control Panel's Live Control, live-guide and ART / SCN variants (settings 109 and 44,
@@ -1110,14 +1118,15 @@ lab's stand-ins for its key mapping, request sequences and display-switch re-ent
   (`checks/lib/playhttp.mjs`) uses `startupReady` to wait for the replay's end (`test/test_replay_phase.mjs`).
 - Ungated timing paths: since 2026-11-26 `test/test_pacing.mjs` adds deterministic gates for the Player's 20 ms queue
   wait, the `BEHIND_NS` (250 ms) re-anchor (`src/lab/player.mjs`) and the `--idle wall` cadence (with negative controls).
-  Open: HTTP and Worker message latencies are not checked; the pacing logic is checked under a frozen clock
+  HTTP and Worker message latencies are gated since 2026-12-13 (`test/test_latency.mjs`, with negative controls; the
+  firmware's slice in flight under `--idle wall` is not gated). Open: the pacing logic is checked under a frozen clock
   (`pace-wall`), and the checks mask the remaining wall-clock figures.
 
 **Exposure.** The plan runs at the application's start and after each input on the shooting screen, not continuously
 (the camera's LV AE task with its 18 x 18 grids does not run; the live-view statistics seam, hle-gaps/4.2.md §4.2, would run
 it); one lens, the 12-40 at the zoom step nearest the scene's focal length (S-LENSMCU's replies on E143, E146 and E147 by default, S-LENS's record elsewhere and with `OM_EMU_LENS=stand-in`) (the lens table `0x506ea4f3` names the
-others, their characteristics are not in the firmware); why the application does not apply a dial turn to the exposure
-compensation (input spec §9).
+others, their characteristics are not in the firmware); a dial turn changes the exposure compensation on the native lens's sessions (4.7.28); S-LENS's sessions keep the
+function-execute check's refusal.
 
 **Verifying modified firmware (2026-11-13, updated 2026-11-14).** What the lab cannot check of a patched build, with
 its owner (`analysis/caduceus-om3/README.md` section 4.4 lists them for the downstream user, section 7 ranks the
@@ -1159,7 +1168,8 @@ follow-ups):
 - E147's still / movie switch: what tells its two movie positions apart, and whether the camera's start sets setting 44
   (`MODE_MOVIE`) from it (hle-gaps/4.1.md 4.1.13). E146's and E147's live display switch passes since 2026-11-14
   (H-CHAINREST, hle-gaps/4.4.md 4.4.4); the rest's end condition is the lab's (FIDELITY 1.6), other steps there still end
-  inside a 1 ms sleep, and `chain_sleeps` is set by hand for the two bodies, the others not surveyed.
+  inside a 1 ms sleep; `chain_sleeps` is read by a rule from each image since 2026-12-13 (`src/fw/facts.mjs` touchWake,
+  hle-gaps/4.4.md 4.4.5), equal to the hand values on E146 and E147; it finds no wake on the other 16 bodies.
 - `bin/nav.mjs` on the other bodies (Next stops above, model-survey findings 160 and 161): no frame on the twelve
   bodies whose GUI waits for the application's display sync, nav's menu fields (E143's viewer record only); E146's and
   E147's menu open needs `--time` and a WAIT, and E145's, E129's and E132's bring-up `--time`.

@@ -11,7 +11,9 @@
 //                               socket buffers the MN names)
 //     net                       the socket back end (below); pool  { alloc(size) -> { block, size, addr }, free(h) }
 //                               for isc_cgi's 16 KiB buffer, addr the MN's view of the block (the memblock allocator
-//                               itself is the caller's: its policy is not checked against the A53's here)
+//                               itself is the caller's: its policy is not checked against the A53's here), and
+//                               { attach(block, size) -> addr | null, detach(block) } for select's MN-allocated
+//                               buffer (iscdrv's attach: an allocated run of that length, not attached already)
 //     hhhr(req)                 the hhhr back end (ports 30/31): takes the 48-byte request, returns the 112-byte reply
 //   start()                     sccore's start-complete
 //   receive(port, bytes)        one MN -> node 4 message
@@ -20,7 +22,7 @@
 // Evidence (X: tools/a53-oracle run-isc.sh with iscpeer.mjs's scenarios, the recorded exchanges in
 // test/test_a53isc.mjs; D: the daemons' armhf code at the offsets given). What the A53 does that is not listed here
 // throws: an unknown or unverified port (isc_file, isc_olnet, blebridge, wifi_*, dbgterm_server, isc_test, sccore
-// ports 14/32), sccore's kind 2, and the socket ops whose layouts are not fully read (recvfrom, select).
+// ports 14/32) and sccore's kind 2.
 
 export const PORT = {
   SOCK_REQ: 3, SOCK_REP: 4, CGI_DATA: 11, CGI_HANDLE: 12, CGI_RESULT: 13, CGI_ACK: 16,
@@ -51,8 +53,19 @@ export const PWR = { WIFI_START: 1, WIFI_STOP: 2, SURVIVAL: 3 };
 //   8 recv      +0x10 fd, +0x14 MN buffer, +0x18 length, +0x1c flags -> +0x20: it loops until the whole length
 //               has come (0x11c2c), so the result is the length, or less at end of stream, or the failing
 //               recv's return                                                                         (X; D)
+//   9 recvfrom  recv's record and loop (0x11e44), each recvfrom(2) given +0x20 sockaddr[16] and +0x30 addrlen
+//               -> the last datagram's source at +0x20 and its length at +0x30, then the result at +0x20 over
+//               the address's first word (family and port); +0x34 comes back as the MN sent it   (X; D)
 //  10 shutdown  +0x10 fd, +0x14 how                                -> +0x18                          (D)
 //  11 close     +0x10 fd                                           -> +0x14                          (X)
+//  12 select    +0x10 a 24-byte ISC handle {u16 block, u32 size} of a 4 KiB buffer the MN allocated and
+//               detached (MN 0x517ddace): +0 nfds, +4 readfds[128], +0x84 its MN pointer (0: none), +0x88
+//               writefds[128], +0x108 its pointer, +0x10c exceptfds[128], +0x18c its pointer, +0x190 timeval
+//               -> +0x28; the A53 attaches it (0x123fc), passes exceptfds as the write set and its flag
+//               (0x12458), so the kernel's except result overwrites the write result, and never reads the
+//               MN's exceptfds; the timeval is always passed and gets the time left. The reply carries the
+//               handle as the A53's attach left it: +0x18 u64 the A53 physical address, +0x20 its user
+//               address (0 here; the MN reads neither, I)                                       (X; D)
 //  13 getsockopt +0x10 fd, +0x14 level, +0x18 name, +0x1c MN buffer, +0x20 length -> +0x20 length, +0x24 ret (D)
 //  14 setsockopt +0x10 fd, +0x14 level, +0x18 name, +0x1c MN buffer, +0x20 length -> +0x24 ret       (D)
 //  15 getsockerr  "NOT SUPPORTED": +0x10 the errno of the op's own new thread, 0                      (X 0; D)
@@ -60,12 +73,12 @@ export const PWR = { WIFI_START: 1, WIFI_STOP: 2, SURVIVAL: 3 };
 // A request that finds all 12 slots busy is dropped with no reply (0x10f1c, D). The MN's buffers are its own
 // addresses; the A53 reaches them through /dev/mem (D), here mem.read / mem.write.
 export const SOCK = {
-  socket: 1, bind: 2, connect: 3, listen: 4, accept: 5, send: 6, sendto: 7, recv: 8,
-  shutdown: 10, close: 11, getsockopt: 13, setsockopt: 14, getsockerr: 15, setsockerr: 16,
+  socket: 1, bind: 2, connect: 3, listen: 4, accept: 5, send: 6, sendto: 7, recv: 8, recvfrom: 9,
+  shutdown: 10, close: 11, select: 12, getsockopt: 13, setsockopt: 14, getsockerr: 15, setsockerr: 16,
 };
-const SOCK_UNVERIFIED = {
-  9: 'recvfrom', 12: 'select',
-};
+// select's buffer (D, MN 0x517ddace; isc_socket 0x123cc): the offsets above and the bytes the A53 touches.
+export const SEL = { NFDS: 0, READ: 4, READ_P: 0x84, WRITE: 0x88, WRITE_P: 0x108, EXCEPT: 0x10c, EXCEPT_P: 0x18c,
+  TV: 0x190, SIZE: 0x198, SET: 128 };
 export const SLOTS = 12;
 // What a back-end call returns when its answer comes later (a blocking accept or recv): the back end calls
 // finish(token, value) then; token is the call's last argument.
@@ -152,7 +165,6 @@ export class A53Isc {
   sock(d) {
     if (d.length !== 64) fail(`port-3 record of ${d.length} bytes`);
     const op = u32(d, 0);
-    if (SOCK_UNVERIFIED[op]) fail(`socket op ${op} (${SOCK_UNVERIFIED[op]}) not observed live`);
     if (!Object.values(SOCK).includes(op)) fail(`socket op ${op}`);
     const slot = this.slots.indexOf(null);
     if (slot < 0) { this.dropped++; return; }    // all slots busy: no reply (D)
@@ -191,6 +203,16 @@ export class A53Isc {
           v = this.net.recv(fd, n, i32(r, 0x1c), slot);
           break;
         }
+        case SOCK.recvfrom: {
+          const n = i32(r, 0x18);
+          if (n < 0) fail(`recvfrom with negative length ${n}`);
+          // with length 0 the loop never runs and the result is an uninitialised stack word (0x11f48 -> 0x12000)
+          if (n === 0) fail('recvfrom of length 0 (the A53 answers with an uninitialised word)');
+          if (!this.mem) fail('recvfrom without memory');
+          v = this.net.recvfrom(fd, n, i32(r, 0x1c), r.slice(0x20, 0x30), i32(r, 0x30), slot);
+          break;
+        }
+        case SOCK.select: v = this.select(r, slot); break;
         case SOCK.shutdown: v = this.net.shutdown(fd, i32(r, 0x14), slot); break;
         case SOCK.close: v = this.net.close(fd, slot); break;
         case SOCK.getsockopt: {
@@ -210,12 +232,36 @@ export class A53Isc {
       }
       if (v !== PENDING) this.finish(slot, v);
     } catch (e) {
-      this.slots[slot] = null;
+      this.release(slot);
       throw e;
     }
   }
 
-  // A socket op's result: an integer, accept's { fd, addr, len }, or recv/getsockopt's bytes.
+  // select (op 12): attach the MN's buffer and hand the back end its sets. net.select(nfds, read, write, except,
+  // { sec, usec }, slot), each set a 128-byte copy or null, returns an integer (an error: no set written back) or
+  // { n, read, write, except, timeout } with the result sets of the ones passed and the time left.
+  select(r, slot) {
+    const block = u32(r, 0x10) & 0xffff, size = u32(r, 0x14);
+    if (!this.pool || !this.pool.attach || !this.pool.detach || !this.mem) {
+      fail('select without a pool to attach or memory');
+    }
+    if (size < SEL.SIZE) fail(`select buffer of ${size} bytes`);
+    const addr = this.pool.attach(block, size);
+    // a failed ISC_attach_mem returns a negative code, which 0x12408 takes for a pointer: isc_socket faults
+    if (addr == null) fail(`select: ISC_attach_mem of block ${block} fails, and isc_socket would fault on it`);
+    const b = this.mem.read(addr, SEL.SIZE);
+    const set = (o) => b.slice(o, o + SEL.SET);
+    const hasW = u32(b, SEL.WRITE_P) !== 0;
+    const s = this.slots[slot];
+    s.sel = { block, addr, read: u32(b, SEL.READ_P) !== 0, write: hasW };
+    put32(r, 0x18, POOL_A53_LO + (addr - POOL_MN)); put32(r, 0x1c, POOL_A53_HI);
+    put32(r, 0x20, 0); put32(r, 0x24, 0);
+    return this.net.select(i32(b, SEL.NFDS), s.sel.read ? set(SEL.READ) : null, hasW ? set(SEL.WRITE) : null,
+      hasW ? set(SEL.WRITE) : null, { sec: i32(b, SEL.TV), usec: i32(b, SEL.TV + 4) }, slot);
+  }
+
+  // A socket op's result: an integer, accept's { fd, addr, len }, recv/getsockopt's bytes, recvfrom's
+  // { data, addr, addrlen }, or select's { n, read, write, except, timeout }.
   finish(slot, v) {
     const s = this.slots[slot];
     if (!s) fail(`no socket op in flight in slot ${slot}`);
@@ -243,6 +289,41 @@ export class A53Isc {
             this.mem.write(u32(r, 0x14), v); put32(r, 0x20, v.length);
           }
           break;
+        case SOCK.recvfrom:
+          if (Number.isInteger(v)) put32(r, 0x20, v);
+          else {
+            const { data, addr, addrlen } = v;
+            if (!(data instanceof Uint8Array) || data.length > i32(r, 0x18)) {
+              fail(`recvfrom returned ${data && data.length} of ${i32(r, 0x18)}`);
+            }
+            if (!(addr instanceof Uint8Array) || addr.length > 16 || !Number.isInteger(addrlen)) {
+              fail('recvfrom without its source address');
+            }
+            this.mem.write(u32(r, 0x14), data);
+            r.set(addr, 0x20); put32(r, 0x30, addrlen);
+            put32(r, 0x20, data.length);         // over the address's first word (0x12030)
+          }
+          break;
+        case SOCK.select: {
+          const { sel } = s;
+          if (Number.isInteger(v)) put32(r, 0x28, v);
+          else {
+            const { n, read, write, except, timeout } = v;
+            if (!Number.isInteger(n) || !timeout) fail('select result without its count or time left');
+            const put = (want, x, o, what) => {
+              if (!want) return;
+              if (!(x instanceof Uint8Array) || x.length !== SEL.SET) fail(`select result without its ${what} set`);
+              this.mem.write(sel.addr + o, x);
+            };
+            put(sel.read, read, SEL.READ, 'read');
+            put(sel.write, write, SEL.WRITE, 'write');
+            put(sel.write, except, SEL.WRITE, 'except');   // the same buffer, written after the write set
+            const tv = new Uint8Array(8); put32(tv, 0, timeout.sec); put32(tv, 4, timeout.usec);
+            this.mem.write(sel.addr + SEL.TV, tv);
+            put32(r, 0x28, n);
+          }
+          break;
+        }
         case SOCK.getsockopt:
           if (Number.isInteger(v)) put32(r, 0x24, v);
           else {
@@ -254,14 +335,21 @@ export class A53Isc {
       }
       this.reply(slot);
     } catch (e) {
-      this.slots[slot] = null;
+      this.release(slot);
       throw e;
     }
   }
 
-  reply(slot) {
-    const { r } = this.slots[slot];
+  // Free a slot, detaching select's buffer as the A53 does after its select (0x12508).
+  release(slot) {
+    const s = this.slots[slot];
     this.slots[slot] = null;
+    if (s && s.sel) this.pool.detach(s.sel.block);
+    return s;
+  }
+
+  reply(slot) {
+    const { r } = this.release(slot);
     this.send(NODE_CPU1, PORT.SOCK_REP, r);
   }
 

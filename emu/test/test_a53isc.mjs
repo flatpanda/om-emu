@@ -4,13 +4,14 @@
 // sccore's start-complete and kind-3 reply; isc_socket's socket, bind, listen, accept, recv, send, close, getsockerr
 // and setsockerr records byte for byte; isc_cgi's GET and POST exchange field by field (the A53 also sends stack bytes
 // and its own user address, which the MN does not read), the info block it writes and the reply it assembles. Then
+// the UDP run's select and recvfrom (and sendto) records byte for byte, the select buffer as the A53 left it. Then
 // the refusals: unobserved ports, kinds and ops throw, a thirteenth concurrent socket op is dropped as the A53 drops
 // it, a CGI message out of order throws (and leaves the request to go on), and no CGI step that throws leaks a pool
 // buffer.
 //   node emu/test/test_a53isc.mjs
 import {
   A53Isc, PORT, NODE_CPU0, NODE_CPU1, SOCK, PENDING, SLOTS,
-  CGI_INFO, CGI_CHUNK, CGI_REPLY, CGI_DATA, POOL_MN, HHHR_REQ, HHHR_REP,
+  CGI_INFO, CGI_CHUNK, CGI_REPLY, CGI_DATA, POOL_MN, HHHR_REQ, HHHR_REP, SEL,
 } from '../src/lab/a53isc.mjs';
 
 const tester = () => { const bad = []; let checks = 0; return { bad, get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); } }; };
@@ -23,7 +24,9 @@ const throws = (fn) => { try { fn(); return false; } catch { return true; } };
 const latin1 = (b) => String.fromCharCode(...b);
 
 // The recorded messages (trailing zero bytes trimmed; n is the length on the wire). From rec-socket.json /
-// rec-cgi.json of the 2026-11-08 oracle runs.
+// rec-cgi.json of the 2026-11-08 oracle runs; udp from rec-udp.json of the 2026-12-13 run (iscpeer.mjs scenario=udp:
+// socket, bind :8098, select read / write / except-only, a second socket's two sendto's, select read, recvfrom 8,
+// close twice).
 const REC = {
   start: { p: 27, n: 4, h: '01' },
   kind3: [{ p: 26, n: 8, h: '0300000040' }, { p: 27, n: 4, h: '40' }],
@@ -41,6 +44,24 @@ const REC = {
     ['0f0000005901', '0f000000590100000000000001'],
     ['100000005a01', '100000005a0100000000000001'],
   ],
+  udp: [
+    ['010000000002000000000000000000000200000002', '0100000000020000000000000100000002000000020000000000000005'],
+    ['020000000102000000000000000000000500000002001fa200000000000000000000000010',
+      '020000000102000000000000010000000500000002001fa200000000000000000000000010'],
+    ['0c000000020200000000000000000000020000000010', '0c00000002020000000000000100000002000000001000000020fea3020000000000e0f7'],
+    ['0c000000030200000000000000000000020000000010', '0c00000003020000000000000100000002000000001000000020fea3020000000000e0f70000000001'],
+    ['0c000000040200000000000000000000020000000010', '0c00000004020000000000000100000002000000001000000020fea3020000000000e0f7'],
+    ['010000000502000000000000000000000200000002', '0100000005020000000000000100000002000000020000000000000006'],
+    ['07000000060200000000000000000000060000000030fe63050000000000000002001fa27f000001000000000000000010',
+      '07000000060200000000000001000000060000000030fe63050000000000000002001fa27f00000100000000000000001000000005'],
+    ['07000000070200000000000000000000060000000030fe63030000000000000002001fa27f000001000000000000000010',
+      '07000000070200000000000001000000060000000030fe63030000000000000002001fa27f00000100000000000000001000000003'],
+    ['0c000000080200000000000000000000020000000010', '0c00000008020000000000000100000002000000001000000020fea3020000000000e0f70000000001'],
+    ['09000000090200000000000000000000050000000040fe630800000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1000000044332211',
+      '09000000090200000000000001000000050000000040fe630800000000000000080000007f00000100000000000000001000000044332211'],
+    ['0b0000000a020000000000000000000005', '0b0000000a020000000000000100000005'],
+    ['0b0000000b020000000000000000000006', '0b0000000b020000000000000100000006'],
+  ],
   // the GET of /get_commandlist.cgi?a=1: A53 p12, MN p16, A53 p11, MN p13, MN p12, A53 p16, MN p11, A53 p13
   cgi: {
     inquire: '02007af7004000002e4e3df6000000000a000000f13c90f7', note: '02007af7004000000020fea302',
@@ -53,9 +74,15 @@ function harness() {
   const out = [], mem = new Map();
   const read = (a, n) => Uint8Array.from({ length: n }, (_, i) => mem.get(a + i) ?? 0);
   const write = (a, b) => b.forEach((x, i) => mem.set(a + i, x));
-  const pool = { freed: [], alloc: (size) => ({ block: 2, size, addr: POOL_MN + 0x2000 }), free(h) { this.freed.push(h); } };
+  const pool = {
+    freed: [], attached: new Set(), log: [],
+    alloc: (size) => ({ block: 2, size, addr: POOL_MN + 0x2000 }), free(h) { this.freed.push(h); },
+    // iscdrv's attach refuses a block already attached (-3, isc_attach_mem 0x2ce4); 4 KiB blocks (X: block 2 at 0x2000)
+    attach(block, size) { this.log.push(['attach', block, size]); if (this.attached.has(block)) return null; this.attached.add(block); return POOL_MN + (block << 12); },
+    detach(block) { this.log.push(['detach', block]); this.attached.delete(block); },
+  };
   const net = { calls: [], queue: [] };
-  for (const op of ['socket', 'bind', 'connect', 'listen', 'accept', 'send', 'sendto', 'recv', 'shutdown', 'close', 'getsockopt', 'setsockopt']) {
+  for (const op of ['socket', 'bind', 'connect', 'listen', 'accept', 'send', 'sendto', 'recv', 'recvfrom', 'select', 'shutdown', 'close', 'getsockopt', 'setsockopt']) {
     net[op] = (...a) => { net.calls.push([op, ...a]); return net.queue.length ? net.queue.shift() : PENDING; };
   }
   const hhhr = { calls: [], queue: [] };
@@ -111,9 +138,112 @@ export function a53iscUnits() {
     for (let i = 0; i < SLOTS; i++) svc.receive(3, unhex('0500000010', 64));
     svc.receive(3, unhex('0b00000011', 64));
     ok(out.length === 2 && svc.dropped === 1, 'with 12 ops in flight a thirteenth is dropped, no reply');
-    ok(throws(() => svc.receive(3, unhex('09000000', 64))) && throws(() => svc.receive(3, unhex('0c000000', 64))), 'recvfrom and select (undocumented layouts) throw');
     ok(throws(() => svc.receive(3, unhex('01000000', 32))), 'a port-3 record that is not 64 bytes throws');
     ok(throws(() => svc.receive(9, unhex('00', 8))), 'a port with no service throws');
+  }
+
+  { // isc_socket: the recorded UDP run, select and recvfrom (and sendto) byte for byte
+    const { svc, out, net, write, read, pool } = harness();
+    const fdset = (fd) => { const x = new Uint8Array(SEL.SET); if (fd >= 0) x[fd >> 3] |= 1 << (fd & 7); return x; };
+    // the select buffer as iscpeer.mjs wrote it at block 2 before each select: nfds 6, the chosen sets with fd 5 and a
+    // nonzero pointer word, the timeval
+    const selBuf = (rd, wr, ex, sec) => {
+      const b = new Uint8Array(SEL.SIZE); put32(b, SEL.NFDS, 6);
+      if (rd) { b.set(fdset(5), SEL.READ); put32(b, SEL.READ_P, 0x5eed0084); }
+      if (wr) { b.set(fdset(5), SEL.WRITE); put32(b, SEL.WRITE_P, 0x5eed0108); }
+      if (ex) { b.set(fdset(5), SEL.EXCEPT); put32(b, SEL.EXCEPT_P, 0x5eed018c); }
+      put32(b, SEL.TV, sec); return b;
+    };
+    const B = POOL_MN + 0x2000;
+    const zero = fdset(-1);
+    // per record: the MN's memory before, the back end's answer, and what the MN read back live (X)
+    const steps = [
+      { res: 5 }, { res: 0 },
+      { pre: () => write(B, selBuf(true, false, false, 1)), res: { n: 0, read: zero, timeout: { sec: 0, usec: 0 } }, rd: 0, wr: 0, ex: 0, tv: [0, 0] },
+      { pre: () => write(B, selBuf(false, true, false, 1)), res: { n: 1, write: fdset(5), except: zero, timeout: { sec: 0, usec: 999937 } }, rd: 0, wr: 0, ex: 0, tv: [0, 999937] },
+      { pre: () => write(B, selBuf(false, false, true, 1)), res: { n: 0, timeout: { sec: 0, usec: 0 } }, rd: 0, wr: 0, ex: 0x20, tv: [0, 0] },
+      { res: 6 },
+      { pre: () => write(POOL_MN + 0x3000, Uint8Array.from('hello', (c) => c.charCodeAt(0))), res: 5 },
+      { pre: () => write(POOL_MN + 0x3000, Uint8Array.from('abc', (c) => c.charCodeAt(0))), res: 3 },
+      { pre: () => write(B, selBuf(true, false, false, 30)), res: { n: 1, read: fdset(5), timeout: { sec: 29, usec: 999795 } }, rd: 0x20, wr: 0, ex: 0, tv: [29, 999795] },
+      { res: { data: Uint8Array.from('helloabc', (c) => c.charCodeAt(0)), addr: unhex('0200d4317f000001', 16), addrlen: 16 } },
+      { res: 0 }, { res: 0 },
+    ];
+    let bad = 0;
+    REC.udp.forEach(([req, rep], i) => {
+      const st = steps[i];
+      if (st.pre) st.pre();
+      net.queue = [st.res];
+      const before = out.length;
+      svc.receive(3, unhex(req, 64));
+      const got = out[before], want = unhex(rep, 64);
+      // select's +0x20 is the A53 process's own mmap address for the buffer (0xf7e00000 live): not modelled, 0 here
+      if (u32(want, 0) === SOCK.select) want.fill(0, 0x20, 0x28);
+      if (!(out.length === before + 1 && got.port === 4 && hex(got.b) === hex(want))) { bad++; t.bad.push(`udp record ${i}: ${got ? hex(got.b) : 'no reply'} != ${hex(want)}`); }
+      if ('rd' in st) {
+        const a = read(B, SEL.SIZE);
+        if (!(a[SEL.READ] === st.rd && a[SEL.WRITE] === st.wr && a[SEL.EXCEPT] === st.ex && u32(a, SEL.TV) === st.tv[0] && u32(a, SEL.TV + 4) === st.tv[1])) {
+          bad++; t.bad.push(`udp select ${i}: the buffer reads rd ${a[SEL.READ]} wr ${a[SEL.WRITE]} ex ${a[SEL.EXCEPT]} tv ${u32(a, SEL.TV)}.${u32(a, SEL.TV + 4)}`);
+        }
+      }
+    });
+    ok(bad === 0, `the ${REC.udp.length} recorded UDP replies byte for byte, and the select buffer as the MN read it back`);
+    const sels = net.calls.filter((c) => c[0] === 'select');
+    ok(sels.length === 4 && sels[0][1] === 6 && sels[0][2][0] === 0x20 && sels[0][3] === null && sels[0][4] === null && sels[0][5].sec === 1,
+      'select: nfds, the read set, no write or except set, the timeval from the buffer');
+    ok(sels[1][2] === null && sels[1][3][0] === 0x20 && sels[1][4] && sels[1][4][0] === 0x20,
+      'select with only a write set passes it as the except set too (0x12458)');
+    ok(sels[2][2] === null && sels[2][3] === null && sels[2][4] === null,
+      'select with only an except set passes none: the MN\'s exceptfds is never read');
+    ok(pool.attached.size === 0 && pool.log.filter((x) => x[0] === 'attach').length === 4 && pool.log.filter((x) => x[0] === 'detach').length === 4
+      && pool.log[0][1] === 2 && pool.log[0][2] === 0x1000, 'each select attaches block 2 (the record\'s handle, 4 KiB) and detaches it');
+    const rf = net.calls.find((c) => c[0] === 'recvfrom');
+    ok(rf && rf[1] === 5 && rf[2] === 8 && rf[3] === 0 && hex(rf[4]) === 'aa'.repeat(16) && rf[5] === 16, 'recvfrom: fd, length, flags, the record\'s sockaddr and addrlen');
+    ok(latin1(read(POOL_MN + 0x4000, 8)) === 'helloabc', 'recvfrom wrote both datagrams into the MN buffer at +0x14');
+    const st = net.calls.filter((c) => c[0] === 'sendto');
+    ok(st.length === 2 && latin1(st[0][2]) === 'hello' && latin1(st[1][2]) === 'abc' && hex(st[0][4]) === '02001fa27f000001' + '00'.repeat(8),
+      'sendto took the datagrams from the MN buffer and 127.0.0.1:8098 from +0x20');
+  }
+
+  { // select and recvfrom: pending, errors, refusals (each with its control)
+    const { svc, out, net, write, read, pool } = harness();
+    const read8 = (a) => read(a, 1)[0];
+    const selReq = (id, block = 2, size = 0x1000) => { const r = new Uint8Array(64); put32(r, 0, SOCK.select); put32(r, 4, id); put32(r, 0x10, block); put32(r, 0x14, size); return r; };
+    const b = new Uint8Array(SEL.SIZE); put32(b, SEL.NFDS, 4); b[SEL.READ] = 8; put32(b, SEL.READ_P, 1); put32(b, SEL.TV, 5);
+    write(POOL_MN + 0x2000, b);
+    svc.receive(3, selReq(1));
+    ok(out.length === 0 && pool.attached.has(2), 'a select that waits sends nothing and holds the buffer attached');
+    ok(throws(() => svc.receive(3, selReq(2))) && out.length === 0, 'a second select on the attached block throws (the A53 would fault on the failed attach)');
+    const slot = svc.slots.findIndex((x) => x && x.op === SOCK.select);
+    svc.finish(slot, -1);
+    ok(out.length === 1 && i32(out[0].b, 0x28) === -1 && !pool.attached.size && read8(POOL_MN + 0x2000 + SEL.READ) === 8,
+      'a select error: -1 at +0x28, no set written back, the buffer detached');
+    svc.receive(3, selReq(3));
+    const slot2 = svc.slots.findIndex((x) => x && x.op === SOCK.select);
+    ok(throws(() => svc.finish(slot2, { n: 1, timeout: { sec: 0, usec: 0 } })) && !pool.attached.size,
+      'a select result without the read set it was given throws, and detaches');
+    ok(throws(() => svc.receive(3, selReq(4, 2, 0x100))), 'a select buffer smaller than the 0x198 bytes the A53 reads throws');
+    const noPool = new A53Isc({ send: () => {}, net, mem: { read: () => new Uint8Array(SEL.SIZE), write: () => {} } });
+    ok(throws(() => noPool.receive(3, selReq(5))), 'select without a pool to attach throws');
+
+    const rfReq = (id, n) => { const r = new Uint8Array(64); put32(r, 0, SOCK.recvfrom); put32(r, 4, id); put32(r, 0x10, 5); put32(r, 0x14, POOL_MN + 0x5000); put32(r, 0x18, n); put32(r, 0x30, 16); put32(r, 0x34, 7); return r; };
+    net.queue = [-1];
+    svc.receive(3, rfReq(6, 4));
+    ok(i32(out.at(-1).b, 0x20) === -1 && u32(out.at(-1).b, 0x34) === 7, 'a recvfrom error: the return at +0x20, +0x34 as the MN sent it');
+    net.queue = [{ data: new Uint8Array(5), addr: new Uint8Array(16), addrlen: 16 }];
+    ok(throws(() => svc.receive(3, rfReq(7, 4))), 'recvfrom returning more bytes than asked throws');
+    net.queue = [{ data: new Uint8Array(4) }];
+    ok(throws(() => svc.receive(3, rfReq(8, 4))), 'recvfrom data without its source address throws');
+    ok(throws(() => svc.receive(3, rfReq(9, 0))) && throws(() => svc.receive(3, rfReq(10, -1))), 'recvfrom of length 0 (an uninitialised result) or negative throws');
+    const before = out.length;
+    net.queue = [];
+    svc.receive(3, rfReq(11, 4));
+    ok(out.length === before, 'control: a valid recvfrom with no data yet waits (PENDING), no reply');
+    const rs = svc.slots.findIndex((x) => x && x.op === SOCK.recvfrom);
+    svc.finish(rs, { data: Uint8Array.of(1, 2, 3, 4), addr: unhex('0200abcd0a000002', 16), addrlen: 16 });
+    const rr = out.at(-1).b;
+    ok(i32(rr, 0x20) === 4 && hex(rr.subarray(0x24, 0x28)) === '0a000002' && u32(rr, 0x30) === 16 && u32(rr, 4) === 11,
+      'it completes later: 4 at +0x20 over family and port, the source address at +0x24, addrlen at +0x30');
   }
 
   { // isc_socket: D-evidenced ops (connect, sendto, shutdown, getsockopt, setsockopt)

@@ -269,6 +269,11 @@ export class Memblock {
       if (len >= need) {
         this._listRemove(i);
         if (len > need) { const rest = i + need; this._markRun(rest, len - need); this._listInsert(rest); }
+        // the allocated run keeps its length markers too (memblock_alloc 0x361c
+        // calls 0x3358 on [i, need)): iscdrv's attach checks them (memblock_check
+        // 0x3420), so without this an A53 ISC_attach_mem of a block the MN
+        // allocated fails -1 (X: isc_socket's select).
+        this._markRun(i, need);
         for (let b = i; b < i + need; b++) this._bmSet(this._bm1(), b);
         return i;
       }
@@ -555,7 +560,60 @@ async function live(memPath, sockPath, opts = {}) {
     }
   };
 
-  const sc = opts.scenario === 'socket' ? sockScenario : opts.scenario === 'cgi' ? cgiScenario : null;
+  // UDP scenario: select (op 12) and recvfrom (op 9) on a datagram socket. The
+  // record layouts are D (isc_socket select 0x123cc, recvfrom 0x11e44; the MN's
+  // select wrapper 0x517ddace): select's +0x10 is a 24-byte ISC handle to a 4 KiB
+  // pool buffer {+0 nfds, +4 readfds[128], +0x84 read flag, +0x88 writefds[128],
+  // +0x108 write flag, +0x10c exceptfds[128], +0x18c except flag, +0x190
+  // timeval}, result at +0x28; recvfrom is recv's record plus +0x20 sockaddr[16]
+  // and +0x30 addrlen, both passed straight to recvfrom(2). The datagrams come
+  // from a second socket through the A53's sendto (op 7), to PORT (default 8098).
+  const udpScenario = async () => {
+    await ready();
+    const PORT = opts.port || 8098; let tag = 0x200;
+    const call = async (rec, what) => { tx(3, rec, what); return next(4, opts.acceptMs || 30000); };
+    const fd = (await call(sockReq.socket(2, 2, 0, tag++), 'socket(AF_INET, SOCK_DGRAM, 0)')).readInt32LE(0x1c);
+    console.log(`[peer] socket -> ${fd}`);
+    console.log(`[peer] bind -> ${(await call(sockReq.bind(fd, sockaddrIn(PORT), 16, tag++), `bind :${PORT}`)).readInt32LE(0x28)}`);
+    const sel = peer.allocMem(4096);
+    const set = (on) => { const s = Buffer.alloc(128); if (on) s[fd >> 3] |= 1 << (fd & 7); return s; };
+    const select = async (rd, wr, ex, sec, what) => {
+      const b = Buffer.alloc(0x198);
+      b.writeUInt32LE(fd + 1, 0);
+      if (rd) { set(true).copy(b, 4); b.writeUInt32LE(0x5eed0084, 0x84); }
+      if (wr) { set(true).copy(b, 0x88); b.writeUInt32LE(0x5eed0108, 0x108); }
+      if (ex) { set(true).copy(b, 0x10c); b.writeUInt32LE(0x5eed018c, 0x18c); }
+      b.writeUInt32LE(sec, 0x190); b.writeUInt32LE(0, 0x194);
+      peer.bufWrite(sel, 0, b);
+      const h = Buffer.alloc(24); h.writeUInt16LE(sel.block, 0); h.writeUInt32LE(4096, 4);
+      const r = await call(sockRecord(SOCK_OPS.select, { 0x10: h }, tag++), what);
+      const a = peer.bufRead(sel, 0, 0x198);
+      console.log(`[peer] select ${what} -> ${r.readInt32LE(0x28)}; handle back [${hx(r.subarray(0x10, 0x28))}]`);
+      console.log(`[peer]   buffer: nfds ${a.readUInt32LE(0)} rd[${fd >> 3}]=${a[4 + (fd >> 3)]} wr[${fd >> 3}]=${a[0x88 + (fd >> 3)]} ex[${fd >> 3}]=${a[0x10c + (fd >> 3)]} tv ${a.readUInt32LE(0x190)}.${a.readUInt32LE(0x194)}`);
+      return r;
+    };
+    await select(true, false, false, 1, '(read, no data yet, 1 s)');
+    await select(false, true, false, 1, '(write only, 1 s)');
+    await select(false, false, true, 1, '(except only, 1 s)');
+    // two datagrams from a second socket through the A53's own sendto (op 7)
+    const fd2 = (await call(sockReq.socket(2, 2, 0, tag++), 'socket (the sender)')).readInt32LE(0x1c);
+    const sout = peer.allocMem(4096);
+    for (const msg of ['hello', 'abc']) {
+      peer.bufWrite(sout, 0, Buffer.from(msg));
+      const r = await call(sockRecord(SOCK_OPS.sendto, { 0x10: fd2, 0x14: sout.addr, 0x18: msg.length, 0x1c: 0, 0x20: sockaddrIn(PORT, '127.0.0.1'), 0x30: 16 }, tag++), `sendto ${msg}`);
+      console.log(`[peer] sendto(${fd2}, ${JSON.stringify(msg)}) -> ${r.readInt32LE(0x34)}`);
+    }
+    await select(true, false, false, 30, '(read, the datagrams queued)');
+    const rin = peer.allocMem(4096);
+    const sa = Buffer.alloc(16, 0xaa);
+    const r = await call(sockRecord(SOCK_OPS.recvfrom, { 0x10: fd, 0x14: rin.addr, 0x18: 8, 0x1c: 0, 0x20: sa, 0x30: 16, 0x34: 0x11223344 }, tag++), 'recvfrom 8 bytes');
+    console.log(`[peer] recvfrom -> +0x20 ${r.readInt32LE(0x20)} sockaddr [${hx(r.subarray(0x20, 0x30))}] +0x30 ${r.readInt32LE(0x30)} +0x34 0x${r.readUInt32LE(0x34).toString(16)}; data ${JSON.stringify(peer.bufRead(rin, 0, 8).toString('latin1'))}`);
+    console.log(`[peer] close -> ${(await call(sockReq.close(fd, tag++), 'close')).readInt32LE(0x14)}`);
+    console.log(`[peer] close -> ${(await call(sockReq.close(fd2, tag++), 'close')).readInt32LE(0x14)}`);
+    console.log('[peer] udp scenario done');
+  };
+
+  const sc = { socket: sockScenario, cgi: cgiScenario, udp: udpScenario }[opts.scenario] || null;
   if (sc) sc().catch((e) => console.log(`[peer] scenario stopped: ${e.message}`));
 
   await new Promise((res) => setTimeout(res, opts.runMs ?? 8000));
@@ -648,5 +706,5 @@ else if (cmd === 'live') {
   }
   live(memPath, sockPath, opts);
 } else {
-  console.log('usage: node iscpeer.mjs selftest | magic | live <mem> <sock> [runMs] [afterMs:node:port:hex | scenario=socket|cgi port=N afterMs=N rec=PATH ...]');
+  console.log('usage: node iscpeer.mjs selftest | magic | live <mem> <sock> [runMs] [afterMs:node:port:hex | scenario=socket|cgi|udp port=N afterMs=N rec=PATH ...]');
 }

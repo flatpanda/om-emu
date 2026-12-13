@@ -360,12 +360,12 @@ with no reply (`0x10f1c`, D). Dispatch is the jump table at `0x1107c`; the handl
 | 4 | listen | `+0x10` fd, `+0x14` backlog | `+0x18` ret | X | `0x517dd935` |
 | 5 | accept | `+0x10` fd, `+0x24` len in | `+0x14` peer sockaddr[16], `+0x24` len, `+0x28` fd | X | `0x517dd961` (copies addr back) |
 | 6 | send | `+0x10` fd, `+0x14` MN buf addr, `+0x18` len, `+0x1c` flags | `+0x20` ret | X | `0x517dd9c0` |
-| 7 | sendto | …+`+0x20` sockaddr, `+0x30` len | `+0x34` ret | ? | `0x517dd9f7` (memcpy's the sockaddr) |
+| 7 | sendto | …+`+0x20` sockaddr, `+0x30` len | `+0x34` ret | X | `0x517dd9f7` (memcpy's the sockaddr) |
 | 8 | recv | `+0x10` fd, `+0x14` MN buf, `+0x18` len, `+0x1c` flags | `+0x20` ret | X | `0x517dda42` |
-| 9 | recvfrom | `+0x10` fd, `+0x14` MN buf, `+0x18` len, a sockaddr from `+0x20` (not read in full) | `+0x34` ret | ? | |
+| 9 | recvfrom | `+0x10` fd, `+0x14` MN buf, `+0x18` len, `+0x1c` flags, `+0x20` sockaddr[16], `+0x30` addrlen | `+0x20` ret (over the sockaddr's first word), `+0x24..` the source, `+0x30` its length | X | none found |
 | 10 | shutdown | `+0x10` fd, `+0x14` how | `+0x18` ret | ? | `0x517dda79` |
 | 11 | close | `+0x10` fd | `+0x14` ret | X | `0x517ddaa5` |
-| 12 | select | `+0x10` a 24-B ISC mem handle (nfds/fdsets/timeval block) | `+0x28` ret | ? | `0x517ddace` (allocs 4 KiB) |
+| 12 | select | `+0x10` a 24-B ISC mem handle to a 4 KiB buffer (below) | `+0x28` ret | X | `0x517ddace` (allocs 4 KiB) |
 | 13 | getsockopt | `+0x10` fd, `+0x14` level, `+0x18` name, `+0x1c` MN buf, `+0x20` len | `+0x24` ret | ? | |
 | 14 | setsockopt | as 13 | `+0x24` ret | ? | |
 | 15 | getsockerr | none ("NOT SUPPORTED") | `+0x10` the errno of the op's new thread | X (0) | |
@@ -381,6 +381,43 @@ memblock pool: it maps the MN buffer directly through `/dev/mem` at `(addr & 0x3
 took the reply from it). Live (X): socket -> fd, bind 0.0.0.0:8099 -> 0, listen -> 0, accept -> a new fd and
 127.0.0.1's address, recv -> the client's 82-byte GET, send -> 68, close -> 0 twice, getsockerr -> 0; the guest's
 `wget` printed the MN's body.
+
+**`recvfrom` and `select`** (2026-12-13; D: `isc_socket` `0x11e44` and `0x123cc`, the MN wrapper `0x517ddace`; X:
+`run-isc.sh` with `iscpeer.mjs scenario=udp`, a UDP socket bound to :8098, the datagrams from a second socket through
+the A53's own `sendto`). `recvfrom` is `recv`'s handler with `recvfrom(2)` in the loop: the same map of `+0x14`/`+0x18`
+(`0x12b3c`), the same 256 KiB bounce buffer (16 KiB if that calloc fails), the same loop until the whole length has come
+or a call returns 0 or less (D). Each call gets `&rec[+0x20]` as `src_addr` and `&rec[+0x30]` as `addrlen` (`0x11f7c`),
+so the last datagram's source and length land there, and then the result goes to **`+0x20`**, over the address's first
+word (family and port; `0x12030`), as `recv` stores its result at `+0x20`. `+0x34` is only read, to log a negative
+value (`0x1204c`), and is written only when the mapping or the reply send fails; otherwise it comes back as the MN sent
+it (X: `0x11223344` echoed). A length of 0 skips the loop and stores an uninitialised stack word (`0x11f48` ->
+`0x12000`, D; `recv` has the same path). X: `recvfrom` of 8 on the UDP socket took "hello" and "abc", two datagrams,
+into the MN's buffer; the reply had 8 at `+0x20`, 127.0.0.1 at `+0x24`, zeros at `+0x28` and 16 at `+0x30`. No MN
+caller of op 9 was found next to the other wrappers (`0x517dd8c9..0x517ddc65`, D).
+
+`select` moves its arguments through a pool buffer rather than `/dev/mem`. The MN (`0x517ddace`) `ISC_alloc_mem`'s
+4 KiB into the handle at `+0x10`, attaches it and fills `+0` nfds, `+4` readfds[128], `+0x84` the readfds pointer,
+`+0x88` writefds[128], `+0x108` its pointer, `+0x10c` exceptfds[128], `+0x18c` its pointer (each set copied and its
+pointer stored only when non-null), `+0x190` the 8-byte timeval (always copied); detaches; sends the record; then
+attaches again, copies the three sets back, frees it and returns `+0x28` (D). The A53 (`0x123cc`) attaches the handle,
+calls `select(nfds, +0x84 ? buf+4 : 0, +0x108 ? buf+0x88 : 0, +0x108 ? buf+0x88 : 0, buf+0x190)` — **the except set is
+the write set**, chosen by the write pointer (`0x12458..0x12470`) — stores the return at `+0x28` and detaches (D). So
+the MN's exceptfds is never read, and with a write set the kernel's except result (written after the write result)
+replaces it: X, a write-only select on the idle UDP socket returned 1 with the write set all zero; an except-only
+select passed no sets and timed out with 0, the MN's except set untouched. The kernel writes the time left into the
+timeval (X: 0.999937 s of 1), which the MN does not copy back. The detach before the send matters: iscdrv's attach
+refuses a block that is attached already (-3, `isc_attach_mem` `0x2ce4`) and one whose run is not an allocated run of
+that length (`memblock_check` `0x3420`), and `isc_socket` tests the attach result only against 0 (`0x12408`), so a
+failed attach (a negative code) is taken for a pointer and the process faults (X: before `iscpeer.mjs` marked the
+lengths of the runs it allocates, as `memblock_alloc` `0x361c` does, the first select killed `isc_socket`). The reply
+carries the handle as the A53's attach left it: `+0x18` u64 the physical address (`0x2_a3fe2000` for block 2, X),
+`+0x20` the A53 process's user address (`0xf7e00000`, X), which the MN's own attach (`0x50aa3096` returns `+0x10`
+after its ioctl) presumably rewrites (I). S-A53ISC answers both ops (`emu/src/lab/a53isc.mjs`; the recorded run is
+`REC.udp` in `test/test_a53isc.mjs`), the A53 user address left 0.
+
+**Open.** No MN caller of `recvfrom` was found, and the MN-side users of `select` (which tasks call `0x517ddace`, with
+what sets) were not traced. A `select` the kernel fails (`-1`) and a `recvfrom` whose source does not fit `+0x30` were
+not run live.
 
 **CGI exchange** (D: `isc_cgi` `0x10ea8..0x11914`, MN `0x517dc330..0x517dc7d1`; X: a GET and a POST through
 `lighttpd`). `isc_cgi` is the client: per HTTP request (the FastCGI loop `0x11988`) it `ISC_alloc_mem`'s 16 KiB
@@ -442,5 +479,6 @@ and `0x5190d456`, D). A request body over one chunk and the MN's multi-chunk rep
    and the control block's `+4` and the FIFOs' `+8` were wrong (§3), so every `ISC_attach_mem` failed or mapped the
    wrong page. With those fixed, and the console's RX given an interrupt so the inittab's shell takes commands
    (`uartsh.mjs`), a TCP server round trip over ports 3/4 and a CGI GET and POST over 11/12/13/16 run end to end against
-   an in-guest `wget`. Still not exercised: `connect`, `sendto`, `recvfrom`, `shutdown`, `select`, `get`/`setsockopt`, a
-   CGI body over one chunk, a multi-chunk reply; the reply chunk's slot word (?).
+   an in-guest `wget`. Since 2026-12-13 `sendto`, `recvfrom` and `select` run live too (§9.1, UDP). Still not
+   exercised: `connect`, `shutdown`, `get`/`setsockopt`, a CGI body over one chunk, a multi-chunk reply; the reply
+   chunk's slot word (?).

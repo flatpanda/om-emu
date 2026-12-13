@@ -124,13 +124,14 @@ export function usbIdle(o, env = null) {
 }
 // H-UIININIT (src/fw/models.mjs uiin_init; docs/hle-gaps/4.7.md 4.7.17): on a body that gives it, UI_IN's module init
 // runs natively at the bring-up in place of H-UIINRING, S-BOOTKEY and H-UIINSCAN: its calls, read from its bytes, in its
-// order, but for the ones the body's entry leaves out (E143: 0x5014d97a, 4.7.21; E146 its key init and 0x501516db,
-// E147 its key init: no GIO key pins on their boards, 4.7.23). Its key
+// order, but for the ones the body's entry leaves out (E143: 0x5014d97a, 4.7.21; E146: 0x501516db, 4.7.23; E147:
+// none, 4.7.26). Its key
 // step (E143 0x5014e3ab) stores the boot key from the key table at the wake factor, configures the SCPU's ports from
 // its bit table (0x5004e3fc, A-SCPU-4), clears the SCPU interface's word 0x04 and registers UI_IN's IRQ 320 callback
 // (H-UIINPORT's registration); 0x5014d49e sets the producer group's image and old state (PRODUCER_GROUP: E143's group
 // 4, E147's group 6); the port scan is H-UIINSCAN's request;
-// the key init (E143 0x5014d62e) reads and arms group 1's GIO key pins (H-GIOKEYS, below uiinKeyPins).
+// the key init (E143 0x5014d62e, E146 0x5015138f, E147 0x50159114) reads and arms group 1's GIO key pins (H-GIOKEYS,
+// below uiinKeyPins).
 // S-WAKEFACTOR: the SCPU init, which stores the wake factor, does not run (the halfword stays 0, the factor of a start
 // with the interface's bit 1 of word 0x00 clear, E143 0x5004ddbe..ca, D), so the lab sets it to the power button's,
 // 1: the factor the init stores for bit 0 of the interface's word 0x90 (0x5004ddda..e2, D), whose key table entry is
@@ -201,25 +202,31 @@ export function uiinInitCalls(image, init) {
   }
   return { stores, calls };
 }
-// H-GIOKEYS (src/fw/models.mjs uiin_init.keys; docs/hle-gaps/4.7.md 4.7.21): UI_IN's key init (E143 0x5014d62e)
-// reads, for each of its 16 keys, the pin of its table's entry {u32 pin, ...} pair (24 bytes a key; the table
-// (list)[UI_IN's variant], `mov (variant),d0` at +0x19 and `mov list,a0` at +0x1f) into bit i of the group whose
-// old state it writes (`add old,a2` at +0x48), then arms each pin's interrupt for the level it is not at (D,
-// 0x5014d62e..0x5014d768). {list, variant, old, group, table, keys: [{bit, pin}]}: the pins as the table names them
-// (class 0 the MN's GIO pins, which the driver maps by core through `map`; classes 2 and 3 the IO expanders' pins,
-// read from their drivers' RAM; 255 none); throws where the bytes differ or the group is not 16 bits wide
+// H-GIOKEYS (src/fw/models.mjs uiin_init.keys; docs/hle-gaps/4.7.md 4.7.21, 4.7.26): UI_IN's key init (E143
+// 0x5014d62e, E146 0x5015138f, E147 0x50159114, the same code but for addresses and the key count) reads, for each
+// of its n keys (`cmp n,d1` at +0x16, `cmp n,d0` at +0x80 and `cmp n,d2` at +0x133: E143's and E146's 16, E147's 13),
+// the pin of its table's entry {u32 pin, ...} pair (24 bytes a key; the table (list)[UI_IN's variant], `mov
+// (variant),d0` at +0x19 and `mov list,a0` at +0x1f) into bit i of the group whose old state it writes (`add old,a2`
+// at +0x48), then arms each pin's interrupt for the level it is not at (D, 0x5014d62e..0x5014d768). {list, variant,
+// old, group, table, count, keys: [{bit, pin}]}: the pins as the table names them (class 0 the MN's GIO pins, which
+// the driver maps by core through `map`; classes 2 and 3 the IO expanders' pins, read from their drivers' RAM; 255
+// none); throws where the bytes differ, the three counts disagree or the group has not one entry a key
 export function uiinKeyPins(image, keys, groups) {
   const [read, list] = keys, v = imageView(image, IMAGE_BASE, MODEL), at = runtime(read);
   const op = (k, b0, b1) => v.u8(at + k) === b0 && v.u8(at + k + 1) === b1;
   if (!op(0x19, 0xFC, 0xA4) || !op(0x1F, 0xFC, 0xDC) || !op(0x48, 0xFC, 0xD2) || v.u32(at + 0x21) !== list) {
     throw new PlayError(`H-GIOKEYS: UI_IN's key init ${h8(read)} does not load its variant, the list ${h8(list)} and its group's old state at +0x19, +0x1f and +0x48`);
   }
+  const count = v.u8(at + 0x17);
+  if (v.u8(at + 0x16) !== 0xA5 || !op(0x80, 0xA0, count) || !op(0x133, 0xAA, count) || count < 1 || count > 16) {
+    throw new PlayError(`H-GIOKEYS: UI_IN's key init ${h8(read)} has no one key count in its three loops (+0x16, +0x80, +0x133: ${[0x16, 0x80, 0x133].map((k) => fx(v.u8(at + k) << 8 | v.u8(at + k + 1), 4)).join(' ')})`);
+  }
   const variant = v.u32(at + 0x1B), old = v.u32(at + 0x4A), group = groups.findIndex((g) => g.old === old);
   if (variant !== UIIN_VARIANT) throw new PlayError(`H-GIOKEYS: the key init reads the variant at ${h8(variant)}, not UI_IN's ${h8(UIIN_VARIANT)}`);
-  if (group < 0 || groups[group].bytes * 8 !== 16) throw new PlayError(`H-GIOKEYS: the key init's old state ${h8(old)} is no UI_IN group of 16 bits (group ${group})`);
+  if (group < 0 || groups[group].entries.length !== count || groups[group].bytes * 8 < count) throw new PlayError(`H-GIOKEYS: the key init's old state ${h8(old)} is no UI_IN group of ${count} keys (group ${group})`);
   const table = v.u32(list), out = [];                     // variant 0 (the bring-up checks UI_IN's variant word)
-  for (let i = 0; i < 16; i++) out.push({ bit: i, pin: v.u32(table + 24 * i) });
-  return { list, variant, old, group, table, keys: out };
+  for (let i = 0; i < count; i++) out.push({ bit: i, pin: v.u32(table + 24 * i) });
+  return { list, variant, old, group, table, count, keys: out };
 }
 // The HDMI port (--hdmi on, a body with src/fw/models.mjs hdmi; src/dev/hdmi.mjs, docs/hle-gaps/4.9.md 4.9): the machine
 // gets the transmitter, the hot-plug pin and the sink, the lab runs H-GIOSLOTS, and the input hdmi plug puts the sink
@@ -274,9 +281,9 @@ const TP_FLAG = A(0x6004306C), OLYEVST = A(0x5002BD01);
 const HFW_STATUS = [[A(0x50B76FE3), [16, 225]], [A(0x50B7706B), [128, 226]], [A(0x50B770F3), [1, 227]], [A(0x50B7717C), [32, 228]],
   [A(0x50B77205), [256, 229]], [A(0x50B77297), [64, 230]], [A(0x50B77320), [4096, 300]]];
 const GPIO_TP = [[48, 0x9B880E00], [49, 0x9B880E40], [108, 0x9B883E80]], GPIO_TP_PAGE = 0x9B880000;
-// S-GPIO-TP where the board's GIO key pins model 48, 49 and 108 (gio_keys, E143; src/dev/gio.mjs): there the pins
-// hold UI_IN's levels (H-GIOKEYS: the idle image's 0, 1, 0 for 0x2403, 0x2402, 0x2401), at which the touch driver
-// accepts no touch, and the stub's presets would not be read. The driver's four reads of them, the pin read
+// S-GPIO-TP where the board's GIO key pins model 48, 49 and 108 (gio_keys, E143, E146, E147; src/dev/gio.mjs): there
+// the pins hold UI_IN's levels (H-GIOKEYS: the idle image's 0, 1, 0 for 0x2403, 0x2402, 0x2401), at which the touch
+// driver accepts no touch, and the stub's presets would not be read. The driver's four reads of them, the pin read
 // 0x5000297f called at 0x501e485a, 0x501e4864, 0x501e486e (`mov 48 / 49 / 108,d0` before each) and 0x501e4bbd (49),
 // the only calls of it with these pins in the image (D: a byte scan), are answered 1 at the call instead
 const GPIO_TP_READS = [[A(0x501E485A), 48], [A(0x501E4864), 49], [A(0x501E486E), 108], [A(0x501E4BBD), 49]], PIN_READ = A(0x5000297F);
@@ -2035,7 +2042,7 @@ export class PlaySession extends N.NavSession {
   // armed (one of its bits set in its GIO group's enable word) with no interrupt pending (its status & enable bits 0:
   // armed for the level it is not at)
   gio_keys_check(k) {
-    const sim = this.lab.sim, old = sim.read(k.old, 2), bad = [];
+    const sim = this.lab.sim, old = sim.read(k.old, Math.ceil(k.count / 8)), bad = [];
     for (const { bit, phys, level } of k.pins) {
       const i = k.gio.byPin.get(phys), got = (old[bit >> 3] >> (bit & 7)) & 1;
       if (got !== level) bad.push(`bit ${bit} (pin ${phys}) ${got} in the old state, its level ${level}`);

@@ -1587,15 +1587,21 @@ if (take("UI_IN's module init")) {
   [...uu.bad, ...us.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += uu.bad.length + us.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
-// UI_IN's GIO key pins (H-GIOKEYS, src/dev/gio.mjs; test_giokeys.mjs, E143): the device's GIO groups on made-up pins;
-// the board's pins against the driver's tables; the key init reads and arms them at the idle levels; a tap still
-// accepted; OK through its pin decoded natively
+// UI_IN's GIO key pins (H-GIOKEYS, src/dev/gio.mjs; test_giokeys.mjs, E143 here, E146 and E147 in their own
+// processes): the device's GIO groups on made-up pins; the board's pins against the driver's tables; the key init reads
+// and arms them at the idle levels; a tap still accepted; OK through its pin decoded natively
 if (take("UI_IN's GIO key pins")) {
   const { gioGroupUnits, gioKeysUnits, gioKeysSession } = await import('../test/test_giokeys.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_giokeys.mjs', import.meta.url).pathname, 'units'], { env: { ...process.env, OM_EMU_MODEL: m } }),
+    spawnPool(process.execPath, [new URL('../test/test_giokeys.mjs', import.meta.url).pathname, 'session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   const gg = await gioGroupUnits(), gu = await gioKeysUnits(), gs = await gioKeysSession();
-  console.log(`UI_IN's GIO key pins: groups ${gg.checks - gg.bad.length}/${gg.checks}; units ${gu.checks - gu.bad.length}/${gu.checks}; in play ${gs.checks - gs.bad.length}/${gs.checks}`);
-  [...gg.bad, ...gu.bad, ...gs.bad].forEach((x) => console.log('  ', x));
-  bad += gg.bad.length + gu.bad.length + gs.bad.length;
+  const others = await Promise.all(runs.map(async ([m, pu, ps]) => {
+    const rs = [await pu, await ps], rc = rs.some((r) => r.status !== 0) ? 1 : 0;
+    return [m, rc, rs.flatMap((r) => (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0))];
+  }));
+  console.log(`UI_IN's GIO key pins: groups ${gg.checks - gg.bad.length}/${gg.checks}; units ${gu.checks - gu.bad.length}/${gu.checks}; in play ${gs.checks - gs.bad.length}/${gs.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...gg.bad, ...gu.bad, ...gs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += gg.bad.length + gu.bad.length + gs.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // the 12-40 on the mount (S-LENS, or natively with S-LENSMCU) and the camera's own exposure plan (S-EXPOSE)
 if (take("lens and exposure plan (S-EXPOSE) in play")) {

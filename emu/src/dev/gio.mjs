@@ -1,6 +1,6 @@
-// The MN's GIO input pins of UI_IN's group-1 keys (board gio_keys; docs/hle-gaps/4.7.md 4.7.21): eight pins the
-// key init 0x5014d62e reads and arms through the GIO driver's class-0 functions (E143), each an input whose level the
-// lab sets (src/lab/play.mjs H-GIOKEYS) and whose interrupt the firmware arms.
+// The MN's GIO input pins of UI_IN's group-1 keys (board gio_keys; docs/hle-gaps/4.7.md 4.7.21, 4.7.26): the pins the
+// key init 0x5014d62e reads and arms through the GIO driver's class-0 functions (E143's and E146's eight, E147's
+// thirteen), each an input whose level the lab sets (src/lab/play.mjs H-GIOKEYS) and whose interrupt the firmware arms.
 //
 // The pin words (D: the driver's pin read 0x50002a35 and its pin table (0x60025ff8)[pin]; the handler registration
 // 0x5005229f): +0 reads the level in bit 4; +4 (the configuration) and +8 (the word the registration writes, bit 0 of
@@ -16,7 +16,8 @@
 // through 0x60224904, D), so an armed pin's IRQ rises at its next change. On a group slot the words also hold the
 // group's other pins' bits: a modelled pin's are its own, the unmodelled pins' are storage (I: nothing sets them).
 // Modelled pins of one group share its words and IRQ (one region each, the IRQ high while any pin's status & enable
-// bit is set; no E143 pin shares a group with another: 49, 108 and 164 are each the only modelled pin of theirs).
+// bit is set; no pin of E143, E146 or E147 shares a group with another: 49, 108 and 164 (E147: 49 and 108) are each
+// the only modelled pin of theirs).
 // Any other offset, width or alignment, a status or enable bit outside the pin's two on a dedicated slot, and a
 // debugger write are UNKNOWN (bus error, printed for a CPU access).
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';

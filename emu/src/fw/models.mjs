@@ -27,6 +27,17 @@ import { OVERRIDES_E122 } from './overrides-E122.mjs';
 // turns on for its highlight and shadow warning, and the NV block (NVEN, NV11SET1..NV23SET6: 0x9a0..0xc54), which E147
 // sets for its EVF (X). Open: what either does to the panel's picture; the composite shows the planes without them
 const VSC_UNAPPLIED = [[0x48C, 0x494], [0x4CC, 0x4CC], [0x5D0, 0x5DC], [0x9A0, 0xC54]];
+// UI_IN's GIO key pins on E143 and E146 (src/dev/gio.mjs, board gio_keys; each body's entry gives the evidence)
+const GIO_KEYS_E143 = { pins: [
+  { pin: 18, word: 0x9B880680, status: 0x9B882F8C, enable: 0x9B8830CC, bits: [0x1, 0x2], irq: 66, shared: false },
+  { pin: 47, word: 0x9B880DC0, status: 0x9B882FF8, enable: 0x9B883138, bits: [0x1, 0x2], irq: 93, shared: false },
+  { pin: 20, word: 0x9B880700, status: 0x9B882F94, enable: 0x9B8830D4, bits: [0x1, 0x2], irq: 68, shared: false },
+  { pin: 48, word: 0x9B880E00, status: 0x9B882FFC, enable: 0x9B88313C, bits: [0x1, 0x2], irq: 94, shared: false },
+  { pin: 49, word: 0x9B880E40, status: 0x9B883000, enable: 0x9B883140, bits: [0x1, 0x2], irq: 95, shared: true },
+  { pin: 108, word: 0x9B883E80, status: 0x9B883094, enable: 0x9B8831D4, bits: [0x10000, 0x20000], irq: 132, shared: true },
+  { pin: 25, word: 0x9B880840, status: 0x9B882FA8, enable: 0x9B8830E8, bits: [0x1, 0x2], irq: 73, shared: false },
+  { pin: 164, word: 0x9B882A80, status: 0x9B88308C, enable: 0x9B8831CC, bits: [0x40000, 0x80000], irq: 130, shared: true },
+] };
 
 // H-G4SET not applied (src/lab/play.mjs g4set): UI_IN's group 4 is pushed like the other groups. A stand-in on the
 // bodies that give it, while their group-4 producer (the port places E143's) is not checked: start and S1 run so (X)
@@ -172,16 +183,7 @@ export const MODELS = {
     // core byte is 0), D; each pin's word (0x60025ff8)[pin] and its interrupt record 0x600268f4 + 32 x
     // (0x60026788)[pin]: dedicated (+4 = 1) or a group's, its IRQ, its status and enable words and its type-0 and
     // type-1 bits (D, the tables' bytes)
-    board: { family: 'E143', gio_keys: { pins: [
-      { pin: 18, word: 0x9B880680, status: 0x9B882F8C, enable: 0x9B8830CC, bits: [0x1, 0x2], irq: 66, shared: false },
-      { pin: 47, word: 0x9B880DC0, status: 0x9B882FF8, enable: 0x9B883138, bits: [0x1, 0x2], irq: 93, shared: false },
-      { pin: 20, word: 0x9B880700, status: 0x9B882F94, enable: 0x9B8830D4, bits: [0x1, 0x2], irq: 68, shared: false },
-      { pin: 48, word: 0x9B880E00, status: 0x9B882FFC, enable: 0x9B88313C, bits: [0x1, 0x2], irq: 94, shared: false },
-      { pin: 49, word: 0x9B880E40, status: 0x9B883000, enable: 0x9B883140, bits: [0x1, 0x2], irq: 95, shared: true },
-      { pin: 108, word: 0x9B883E80, status: 0x9B883094, enable: 0x9B8831D4, bits: [0x10000, 0x20000], irq: 132, shared: true },
-      { pin: 25, word: 0x9B880840, status: 0x9B882FA8, enable: 0x9B8830E8, bits: [0x1, 0x2], irq: 73, shared: false },
-      { pin: 164, word: 0x9B882A80, status: 0x9B88308C, enable: 0x9B8831CC, bits: [0x40000, 0x80000], irq: 130, shared: true },
-    ] } },
+    board: { family: 'E143', gio_keys: GIO_KEYS_E143 },
     // the SCPU's block at file offset 0x0e560000 (docs/om1-scpu-spec.md section 2; X: it boots on the STM32L4 machine,
     // section 8 step 5); pins (D, section 3.1): PB12 the request's EXTI input, PC3 pin 102, PC2 the message line;
     // gate: the literal pool word 0x80135c4 the power-on gate 0x8012d72 and the release 0x801305d reach their flag
@@ -556,7 +558,10 @@ export const MODELS = {
     // E143's board; the compositor leaves the register blocks VSC_UNAPPLIED unapplied, as on E147 (I: which of them
     // E146's firmware writes was not read). The play banks (src/fw/board.mjs play_banks): MM's bank 0x5a at 0xc917e480
     // (0x505116aa..0x505116bf) and bank 0x22 at 0xd2b44480 (0x505110a5..0x505110ba), the sizes and counts E143's (D)
-    board: { family: 'E143', vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000] },
+    // gio_keys: UI_IN's GIO key pins, E143's eight (pin words, interrupt records, IRQs and bits): E146's pin table
+    // 0x60026000 (the class-0 pin read 0x50002a36), slot table 0x60026790 and records 0x600268fc (the port's places of
+    // E143's; each record's +0 is the pin's word) hold E143's values for them (D, emu/test/test_giokeys.mjs units)
+    board: { family: 'E143', vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000], gio_keys: GIO_KEYS_E143 },
     vsc_extra: [0x6800, 0x1400],
     // the touch panel runs (no touch: false) since 2026-11-14, as E147's: E143's driver and controller with a close
     // that waits for the touch task before its release (0x501ea754: OlyEvSt of pattern 4 on its flag at 0x501ea77d,
@@ -610,11 +615,14 @@ export const MODELS = {
     // 0x50150b61 (E143's 0x5014ce00 instruction for instruction but for addresses: one channel, 12; H-ADINIT runs here),
     // 0x501511ff (group 4's image and old state), the port scan 0x5005edec, the key init 0x5015138f and 0x501516db,
     // then ret (0x5014fcf2..0x5014fd24). The SCPU init 0x5004f6d7 stores the wake factor halfword 0xa32bff5e (1 for
-    // bit 0 of 0x98e00090 at 0x5004f85c, the store 0x5004f8bd), which 0x5004f94a returns. Left out: the key init
-    // 0x5015138f (E146's board gives no GIO key pins, gio_keys; S-KEYBITS keeps group 1) and 0x501516db (E143's
-    // 0x5014d97a, not read). The A/D open's channel's threshold table is stored at 0x629b3260 (0x50150b7f)
-    uiin_init: { init: 0x5014FCF2, left: [0x5015138F, 0x501516DB], wake: [0xA32BFF5E, 0x5004F94A], ad_errlog: [0x28001511, 0x50150B61],
-      ad: [[12, 0x629B3260, 2]] },
+    // bit 0 of 0x98e00090 at 0x5004f85c, the store 0x5004f8bd), which 0x5004f94a returns. The key init 0x5015138f
+    // is E143's 0x5014d62e instruction for instruction but for addresses (D, docs/hle-gaps/4.7.md 4.7.26): its list
+    // 0x6034facc (loaded at 0x501513ae), whose variant-0 table 0x60238f0c names E143's sixteen pins (18, 47, 20, 48,
+    // 49, 108, 25, 131 and the same eight IO expander pins), the old state 0xa32dadac, the pin read 0x50002980, whose
+    // map 0x500029ae turns 131 into 164 on core 0 as E143's (the class-0 list 0x6034e048[0] = 0x6034df88, E143's
+    // fifteen pairs); the board's gio_keys (above) are those pins. Left out: 0x501516db (E143's 0x5014d97a, not read). The A/D open's channel's threshold table is stored at 0x629b3260 (0x50150b7f)
+    uiin_init: { init: 0x5014FCF2, left: [0x501516DB], wake: [0xA32BFF5E, 0x5004F94A], ad_errlog: [0x28001511, 0x50150B61],
+      keys: [0x5015138F, 0x6034FACC, 0x500029AE], ad: [[12, 0x629B3260, 2]] },
     // as E143's (D: the module init, ACC_MAIN, the probe, the sampler's completion, the copy, the correction, the
     // register API and PER_SLOPE compare instruction for instruction with E143's but for addresses; the gauge's getter
     // calls the adjust state machine with a 72-byte frame, which has a seventh operation): the init 0x5004999e calls the
@@ -780,8 +788,15 @@ export const MODELS = {
     // 10, 3, 5 positions), posting to and starting groups 2, 3, 4 and 5 (0x50157d92's second argument, 0x50157c22's
     // argument at 0x5015830b, D; docs/hle-gaps/4.7.md 4.7.25). The SCPU init
     // stores the wake factor halfword 0xa32bff62 (1 for bit 0 of 0x98e00090 at 0x5004f5a7, the store 0x5004f608),
-    // which 0x5004f687 returns. Left out: the key init 0x50159114 (no board GIO key pins on E147)
-    uiin_init: { init: 0x5015704B, left: [0x50159114], wake: [0xA32BFF62, 0x5004F687], ad_errlog: [0x28001511, 0x50158038, 4],
+    // which 0x5004f687 returns. The key init 0x50159114 is E143's 0x5014d62e but for addresses and its key count, 13
+    // (`cmp 13` in its three loops, 0x5015912a, 0x50159194, 0x50159247; D, docs/hle-gaps/4.7.md 4.7.26): its list
+    // 0x603595f4 (loaded at 0x50159133), whose variant-0 table 0x60240938 names thirteen GIO pins, none an IO
+    // expander's (18, 20, 87, 25, 27, 28, 29, 47, 48, 49, 108, 31, 30), the old state 0xa32da084 (UI_IN's group 1, two
+    // bytes, thirteen entries), the pin read 0x5000296e, whose map 0x5000299c turns 87 into 21 on core 0 (the class-0
+    // list 0x60357dd0[0] = 0x60357d90, three pairs: 87 -> 21, 21 -> 255, 23 -> 255); the board's gio_keys are those
+    // pins. It has no counterpart of 0x5014d97a, so nothing is left out
+    uiin_init: { init: 0x5015704B, left: [], wake: [0xA32BFF62, 0x5004F687], ad_errlog: [0x28001511, 0x50158038, 4],
+      keys: [0x50159114, 0x603595F4, 0x5000299C],
       ad: [[12, 0x629B1CA4, 2], [13, 0x629B1CA8, 3], [14, 0x629B1CAC, 4], [15, 0x629B1CB0, 5]] },
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card). errlog: the file system's first call
     // of the SCPU clock's API (0x50135923 -> 0x5005720a; what it asks is ?) comes at the bring-up before anything ran the
@@ -912,9 +927,29 @@ export const MODELS = {
     // register blocks VSC_UNAPPLIED unapplied. The play banks (src/fw/board.mjs play_banks): MM's bank 0x5a at
     // 0xc917e480 (0x50520831..0x50520846) and bank 0x22 at 0xd2b44480 (0x5052022c..0x50520241), the sizes and counts
     // E143's (D)
+    // gio_keys: UI_IN's GIO key pins (the key init 0x50159114, above): the driven pins 18, 20, 21 (the table's 87), 25,
+    // 27, 28, 29, 47, 48, 49, 108, 31 and 30, each pin's word (0x60026004)[pin] (the class-0 pin read 0x50002a26) and its
+    // interrupt record 0x60026900 + 32 x (0x60026794)[pin] (the port's places of E143's tables; each record's +0 is the
+    // pin's word): all dedicated but 49 and 108, which are each the only modelled pin of their groups, thirteen IRQs
+    // (D, the tables' bytes; emu/test/test_giokeys.mjs units)
     board: {
       family: 'E143', library: { base: 0x3FFD0000, size: 0x30000, image: [0, 0x30000 - 0xEFE0, 0xEFE0] },
       vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000],
+      gio_keys: { pins: [
+        { pin: 18, word: 0x9B880680, status: 0x9B882F8C, enable: 0x9B8830CC, bits: [0x1, 0x2], irq: 66, shared: false },
+        { pin: 20, word: 0x9B880700, status: 0x9B882F94, enable: 0x9B8830D4, bits: [0x1, 0x2], irq: 68, shared: false },
+        { pin: 21, word: 0x9B880740, status: 0x9B882F98, enable: 0x9B8830D8, bits: [0x1, 0x2], irq: 69, shared: false },
+        { pin: 25, word: 0x9B880840, status: 0x9B882FA8, enable: 0x9B8830E8, bits: [0x1, 0x2], irq: 73, shared: false },
+        { pin: 27, word: 0x9B8808C0, status: 0x9B882FB0, enable: 0x9B8830F0, bits: [0x1, 0x2], irq: 75, shared: false },
+        { pin: 28, word: 0x9B880900, status: 0x9B882FB4, enable: 0x9B8830F4, bits: [0x1, 0x2], irq: 76, shared: false },
+        { pin: 29, word: 0x9B880940, status: 0x9B882FB8, enable: 0x9B8830F8, bits: [0x1, 0x2], irq: 77, shared: false },
+        { pin: 47, word: 0x9B880DC0, status: 0x9B882FF8, enable: 0x9B883138, bits: [0x1, 0x2], irq: 93, shared: false },
+        { pin: 48, word: 0x9B880E00, status: 0x9B882FFC, enable: 0x9B88313C, bits: [0x1, 0x2], irq: 94, shared: false },
+        { pin: 49, word: 0x9B880E40, status: 0x9B883000, enable: 0x9B883140, bits: [0x1, 0x2], irq: 95, shared: true },
+        { pin: 108, word: 0x9B883E80, status: 0x9B883094, enable: 0x9B8831D4, bits: [0x10000, 0x20000], irq: 132, shared: true },
+        { pin: 31, word: 0x9B8809C0, status: 0x9B882FC0, enable: 0x9B883100, bits: [0x1, 0x2], irq: 79, shared: false },
+        { pin: 30, word: 0x9B880980, status: 0x9B882FBC, enable: 0x9B8830FC, bits: [0x1, 0x2], irq: 78, shared: false },
+      ] },
     },
   },
   E144: {

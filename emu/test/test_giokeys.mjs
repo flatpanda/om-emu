@@ -1,10 +1,13 @@
 // UI_IN's GIO key pins (src/dev/gio.mjs, board gio_keys; src/lab/play.mjs H-GIOKEYS and S-GPIO-TP's call-site answers;
-// docs/hle-gaps/4.7.md 4.7.21), E143:
-//   gioKeysUnits    (firmware: E143's image, no session) the key init's table read from its bytes names pins 18, 47,
-//                   20, 48, 49, 108, 25, 131 for group 1's bits 0..7 and eight IO expander pins for bits 8..15; the
-//                   board's pins agree with the GIO driver's tables (each pin's word, its interrupt record's dedicated
-//                   flag, IRQ, status and enable words and bits), and the driver's class-0 map on core 0 turns 131
-//                   into 164. Control: a key init whose list load differs is refused
+// docs/hle-gaps/4.7.md 4.7.21, 4.7.26), on E143, E146 and E147 (BODIES; bin/test.mjs runs E146 and E147 in their
+// own processes):
+//   gioKeysUnits    (firmware: the body's image, no session) the key init's table read from its bytes names its pins
+//                   for group 1's bits (E143 and E146: 18, 47, 20, 48, 49, 108, 25, 131 for bits 0..7 and eight IO
+//                   expander pins for bits 8..15; E147: thirteen GIO pins, its key count 13); the board's pins agree
+//                   with the GIO driver's tables (each pin's word, its interrupt record's dedicated flag, IRQ, status
+//                   and enable words and bits), and the driver's class-0 map on core 0 gives the board's pins (131 ->
+//                   164 on E143 and E146, 87 -> 21 on E147; the list read where the map's code loads it). Controls: a key init whose list load differs is refused,
+//                   and one whose loops disagree on the key count
 //   gioKeysSession  a play session's start: H-GIOKEYS in use, the key init run, the pins at the idle image's levels
 //                   in group 1's old state, every pin armed with none pending and its IRQ attached at level 5; with
 //                   the mutant no-uiininit no pin armed. A tap on the TFT gives HFW its PRESS (S-GPIO-TP answered at the
@@ -14,15 +17,27 @@
 //                   word and one IRQ, the IRQ high while either pin's status & enable bit is set, a status write
 //                   clearing only the bits whose level no longer holds, each pin's armed and pending bits its own;
 //                   pins that disagree on the group's enable word or IRQ, a dedicated slot shared, overlapping bits
-//                   and two groups on one IRQ are refused. Control: every body's board gio_keys (E143's eight pins)
+//                   and two groups on one IRQ are refused. Control: every body's board gio_keys (E143's and E146's eight
+//                   pins, E147's thirteen)
 //                   builds one group per pin, its regions named per pin as before
 //   node emu/test/test_giokeys.mjs [units|groups|session]
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
-// E143 (D): the GIO driver's pin table, its slot table and interrupt records, the class-0 map list; UI_IN's key init
-const PIN_WORDS = 0x60025FF8, SLOTS = 0x60026788, RECORDS = 0x600268F4, MAP_LISTS = 0x6034DEF4;
-const KEY_INIT = 0x5014D62E, KEY_PINS = [18, 47, 20, 48, 49, 108, 25, 131], OK_PIN = 18;
-const OK_PRESS = 0x02000004, OK_RELEASE = 0x02010004, TAP = [300, 200];
+// E143's (D): the GIO driver's pin table, its slot table and interrupt records (the port's places of them on the
+// other bodies, A()); per body (D, src/fw/models.mjs uiin_init and board): UI_IN's key init, its group 1's old state,
+// its variant-0 pin table and pins (as the table names them), its count of IO expander pins, the class-0 map list
+// (the +4 of the class-0 entry the map's `add entries,a3` names: E143's at 0x500029cb, E147's at +0x20), and the
+// session's expectations: the pins [bit, table pin, pin, level] and group 1's old state after the init (X)
+const PIN_WORDS = 0x60025FF8, SLOTS = 0x60026788, RECORDS = 0x600268F4;
+const BODIES = {
+  E143: { init: 0x5014D62E, old: 0xA32DADAC, table: 0x602241D0, pins: [18, 47, 20, 48, 49, 108, 25, 131], expanders: 8, maps: 0x6034DEF4,
+    levels: [1, 1, 1, 0, 1, 0, 1, 0], state: '5700' },
+  E146: { init: 0x5015138F, old: 0xA32DADAC, table: 0x60238F0C, pins: [18, 47, 20, 48, 49, 108, 25, 131], expanders: 8, maps: 0x6034E048,
+    levels: [1, 1, 1, 0, 1, 0, 1, 0], state: '5700' },
+  E147: { init: 0x50159114, old: 0xA32DA084, table: 0x60240938, pins: [18, 20, 87, 25, 27, 28, 29, 47, 48, 49, 108, 31, 30], expanders: 0, maps: 0x60357DD0,
+    levels: [1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0], state: 'ff02' },
+};
+const OK_PIN = 18, OK_PRESS = 0x02000004, OK_RELEASE = 0x02010004, TAP = [300, 200];
 
 const tester = () => {
   const bad = [];
@@ -32,8 +47,10 @@ const tester = () => {
 
 export async function gioKeysUnits() {
   const t = tester(), { ok } = t;
-  const { ON_LAB_MODEL, MODEL_INFO, IMAGE_BASE, MODEL } = await import('../src/fw/model.mjs');
-  if (!ON_LAB_MODEL) return t;
+  const { MODEL_INFO, IMAGE_BASE, MODEL, A } = await import('../src/fw/model.mjs');
+  const body = BODIES[MODEL];
+  if (!body) return t;
+  const { init: KEY_INIT, pins: KEY_PINS } = body;
   const { loadImage } = await import('../checks/lib/env.mjs');
   const { uiinKeyPins, uiin_layout } = await import('../src/lab/play.mjs');
   const { BOARD } = await import('../src/fw/board.mjs');
@@ -43,18 +60,22 @@ export async function gioKeysUnits() {
   ok(keys?.[0] === KEY_INIT && !MODEL_INFO.uiin_init.left.includes(KEY_INIT), `the entry runs the key init: keys ${JSON.stringify(keys)}, left ${MODEL_INFO.uiin_init?.left}`);
   const k = uiinKeyPins(image, keys, groups);
   const gio = k.keys.filter(({ pin }) => !(pin >>> 24)), exp = k.keys.filter(({ pin }) => pin >>> 24);
-  ok(k.group === 1 && k.old === 0xA32DADAC && k.table === 0x602241D0, `the key init's group ${k.group}, old state ${h8(k.old)}, table ${h8(k.table)}`);
+  ok(k.group === 1 && k.old === body.old && k.table === body.table && k.count === KEY_PINS.length + body.expanders, `the key init's group ${k.group}, old state ${h8(k.old)}, table ${h8(k.table)}, ${k.count} keys`);
   ok(JSON.stringify(gio.map(({ bit, pin }) => [bit, pin])) === JSON.stringify(KEY_PINS.map((p, i) => [i, p])), `the GIO pins ${JSON.stringify(gio)}`);
-  ok(exp.length === 8 && exp.every(({ bit, pin }) => bit >= 8 && [2, 3].includes(pin >>> 24)), `the expander pins ${JSON.stringify(exp.map(({ bit, pin }) => [bit, h8(pin)]))}`);
+  ok(exp.length === body.expanders && exp.every(({ bit, pin }) => bit >= 8 && [2, 3].includes(pin >>> 24)), `the expander pins ${JSON.stringify(exp.map(({ bit, pin }) => [bit, h8(pin)]))}`);
   // the board's pins against the driver's tables
-  const pins = BOARD.gio_keys.pins;
+  const pins = BOARD.gio_keys.pins, [pw, sl, rc] = [PIN_WORDS, SLOTS, RECORDS].map(A);
   for (const p of pins) {
-    const slot = v.u16(SLOTS + 2 * p.pin), rec = RECORDS + 32 * slot, w = (o) => v.u32(rec + o);
-    ok(v.u32(PIN_WORDS + 4 * p.pin) === p.word && w(0) === p.word && w(4) === (p.shared ? 0 : 1) && w(8) === p.irq && w(16) === p.status && w(20) === p.enable
-      && w(24) === p.bits[0] && w(28) === p.bits[1], `pin ${p.pin}: board ${JSON.stringify(p)}; tables word ${h8(v.u32(PIN_WORDS + 4 * p.pin))}, record ${h8(rec)} ${[0, 4, 8, 12, 16, 20, 24, 28].map((o) => h8(w(o))).join(' ')}`);
+    const slot = v.u16(sl + 2 * p.pin), rec = rc + 32 * slot, w = (o) => v.u32(rec + o);
+    ok(v.u32(pw + 4 * p.pin) === p.word && w(0) === p.word && w(4) === (p.shared ? 0 : 1) && w(8) === p.irq && w(16) === p.status && w(20) === p.enable
+      && w(24) === p.bits[0] && w(28) === p.bits[1], `pin ${p.pin}: board ${JSON.stringify(p)}; tables word ${h8(v.u32(pw + 4 * p.pin))}, record ${h8(rec)} ${[0, 4, 8, 12, 16, 20, 24, 28].map((o) => h8(w(o))).join(' ')}`);
   }
-  // the class-0 map on core 0: list (MAP_LISTS)[0] {pairs, count}
-  const list = v.u32(MAP_LISTS), n = v.u8(MAP_LISTS + 4), map = new Map();
+  // the class-0 map on core 0: list (maps)[0] {pairs, count}, maps the map's class-0 entry's +4
+  // (the map's first `add imm32,a3`, fc d3: E143's and E146's at +0x1e, E147's at +0x20 after its 7-byte call of the
+  // flash library's core-id getter)
+  const mapAt = runtime(keys[2]), addAt = [0x1E, 0x20].find((o) => v.u8(mapAt + o) === 0xFC && v.u8(mapAt + o + 1) === 0xD3), cls = addAt === undefined ? null : v.u32(mapAt + addAt + 2);
+  ok(cls !== null && v.u32(cls + 4) === body.maps, `the map ${h8(keys[2])}'s class-0 entry ${cls === null ? 'not found' : `${h8(cls)}, its list of cores ${h8(v.u32(cls + 4))}`}`);
+  const list = v.u32(body.maps), n = v.u8(body.maps + 4), map = new Map();
   for (let i = 0; i < n; i++) map.set(v.u32(list + 8 * i), v.u32(list + 8 * i + 4));
   const phys = KEY_PINS.map((p) => map.get(p) ?? p);
   ok(JSON.stringify(phys) === JSON.stringify(pins.map((p) => p.pin)), `the table's pins on core 0 ${JSON.stringify(phys)}, the board's ${JSON.stringify(pins.map((p) => p.pin))}`);
@@ -64,6 +85,12 @@ export async function gioKeysUnits() {
   let e = null;
   try { uiinKeyPins(bad, keys, groups); } catch (x) { e = x; }
   ok(e !== null && /does not load its variant, the list/.test(e.message), `control: another list is refused: ${e?.message ?? 'read'}`);
+  // control: a key init whose second loop counts other keys is refused
+  const bad2 = new Uint8Array(image);
+  bad2[runtime(KEY_INIT) + 0x81 - IMAGE_BASE] ^= 0x01;
+  e = null;
+  try { uiinKeyPins(bad2, keys, groups); } catch (x) { e = x; }
+  ok(e !== null && /has no one key count in its three loops/.test(e.message), `control: loops that disagree on the count are refused: ${e?.message ?? 'read'}`);
   return t;
 }
 
@@ -146,14 +173,18 @@ async function session(mutant, act) {
 
 export async function gioKeysSession() {
   const t = tester(), { ok } = t;
-  const { ON_LAB_MODEL } = await import('../src/fw/model.mjs');
-  if (!ON_LAB_MODEL) return t;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const body = BODIES[MODEL];
+  if (!body) return t;
+  const { init: KEY_INIT } = body;
   const IRQ = await import('../src/lab/irq.mjs');
+  const { BOARD } = await import('../src/fw/board.mjs');
   const armed = (gio) => gio.pins.map((p, i) => gio.pinArmed(i));
   await session(null, (pl, s, lab) => {
     const gio = lab.sim.m.devices.gio_keys, k = s.uiin_init?.keys;
     ok(pl.stand_ins_in_use().includes('H-GIOKEYS') && s.uiin_init?.calls.includes(h8(KEY_INIT)), `the key init run: ${JSON.stringify(s.uiin_init?.calls)}`);
-    ok(JSON.stringify(k?.pins) === JSON.stringify([[0, 18, 18, 1], [1, 47, 47, 1], [2, 20, 20, 1], [3, 48, 48, 0], [4, 49, 49, 1], [5, 108, 108, 0], [6, 25, 25, 1], [7, 131, 164, 0]]) && k.old === '5700',
+    const want = body.pins.map((p, i) => [i, p, BOARD.gio_keys.pins[i].pin, body.levels?.[i]]);
+    ok(JSON.stringify(k?.pins) === JSON.stringify(want) && k.old === body.state,
       `the pins [bit, table pin, pin, level] ${JSON.stringify(k?.pins)}, the old state ${k?.old}`);
     ok(armed(gio).every(Boolean) && gio.pins.every((p, i) => !gio.pinPending(i)), `every pin armed, none pending: ${gio.pins.map((p, i) => `${p.pin} ${h8(gio.pinStatus(i))}/${h8(gio.pinEnable(i))}`).join(', ')}`);
     ok(gio.pins.every((p) => lab.nk.intc.level(p.irq) === 1 << 5 && lab.sim.u32(IRQ.HANDLER_TABLE + 4 * p.irq) !== 0), `the pins' IRQs attached at level 5: ${gio.pins.map((p) => `${p.irq}:${lab.nk.intc.level(p.irq).toString(16)}`).join(' ')}`);

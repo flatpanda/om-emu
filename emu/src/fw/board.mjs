@@ -93,8 +93,8 @@ export const FAMILIES = {
     // bit (the pin read 0x50002a35: bit 4 of the word (0x60025ff8)[77]) and its GIO record (slot 124 of the slot table
     // 0x60026788, record 0x600268f4 + 32 x 124): its group's status and enable words, the pin's type-0 bit and the
     // group's IRQ 109 (D; E146 and E147: the same words, bit and IRQ in their tables, D)
-    // UI_IN's GIO key pins (src/dev/gio.mjs, src/lab/play.mjs H-GIOKEYS): read for E143 only, given there (src/fw/models.mjs
-    // board); E146's and E147's key inits are not read
+    // UI_IN's GIO key pins (src/dev/gio.mjs, src/lab/play.mjs H-GIOKEYS): each body's own, read from its key init's
+    // table and given at its entry (src/fw/models.mjs board: E143, E146, E147; docs/hle-gaps/4.7.md 4.7.21, 4.7.26)
     gio_keys: UNKNOWN,
     hdmi: { tx: 0x99C07000, lanes: 0x99C08000, irq: 239, hpd: { level: 0x9B881540, level_bit: 0x10, status: 0x9B883038, enable: 0x9B883178, bit: 0x40, irq: 109 } },
     // the audio serial port and the SCA (src/dev/audio.mjs, built only with the machine's audio option;

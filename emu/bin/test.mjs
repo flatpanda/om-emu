@@ -90,6 +90,7 @@
 // What a picture is, said at the picture, and a shot's source on E143 and E147 (test_sources.mjs).
 // The lab's call on a synthetic block of hand-written functions, without firmware (test_slice.mjs).
 // The idle key image on every body: no type-2 key idles pressed (test_keyidle.mjs).
+// The other bodies' unnamed keys as controls, each posting under its build's EV name (test_bodykeys.mjs).
 //   node emu/bin/test.mjs        (needs the unpacked firmware and emu/golden.json)
 //   node emu/bin/test.mjs --shard i/n   only the i-th of n shards' blocks (test/testrun.mjs), each after a marker line;
 //                                       bin/test-all.mjs runs the n shards at once and prints their output in this
@@ -1556,6 +1557,20 @@ if (take("idle key image")) {
   console.log(`idle key image: ${ki.bodies.length} bodies, ${ki.bad.length ? 'FAILED' : 'ok'}`);
   ki.bad.forEach((x) => console.log('  ', x));
   bad += ki.bad.length;
+}
+// the other bodies' unnamed keys as controls (test_bodykeys.mjs, docs/hle-gaps/4.7.md 4.7.29): refused on E143 with
+// their reasons; on each body of BODYKEY_BODIES in a process of its own, ael's and BODY_KEYS' pinned rows post their
+// press and release codes under the build's EV names through UI_IN's own forward
+if (take("unnamed body keys")) {
+  const { bodyKeySession, BODYKEY_BODIES } = await import('../test/test_bodykeys.mjs');
+  const runs = BODYKEY_BODIES.map((m) => spawnPool(process.execPath, [new URL('../test/test_bodykeys.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } }));
+  const bk = await bodyKeySession();
+  const rs = await Promise.all(runs);
+  const failed = BODYKEY_BODIES.filter((m, i) => rs[i].status !== 0);
+  console.log(`unnamed body keys: E143 ${bk.checks - bk.bad.length}/${bk.checks}; ${BODYKEY_BODIES.length - failed.length}/${BODYKEY_BODIES.length} bodies${failed.length ? ' FAILED' : ''}`);
+  bk.bad.forEach((x) => console.log('  ', x));
+  BODYKEY_BODIES.forEach((m, i) => { if (rs[i].status !== 0) (rs[i].stdout + rs[i].stderr).trim().split('\n').filter(Boolean).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); });
+  bad += bk.bad.length + failed.length;
 }
 // UI_IN's module init natively (H-UIININIT, S-WAKEFACTOR; test_uiininit.mjs): its calls from its bytes, the key
 // table at the power button's factor; a start and MENU, down, OK, MENU the same as with S-BOOTKEY's path; the default

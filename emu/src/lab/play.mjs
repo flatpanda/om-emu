@@ -448,9 +448,24 @@ CONTROLS.push(
 // Caduceus E-P7's FILM_DOWN_CRASH.md names the Shortcut button's (X, test_shortcut.mjs). E144, E130, E140, E137,
 // E148, E134, E125, E118 and E120 hold 0x1224 as a key too (EV_PRESS_CUSTOM7_KEY on each, X), wired there as here;
 // which physical button it is on those bodies is not read. E142's other unnamed key, 0x1208 (EV_PRESS_CUSTOM_KEY,
-// bit 5), has no row: a press of it from the shooting screen changed neither the GUI state nor the frame (X)
+// bit 5), is BODY_KEYS' custom_key: a press of it from the shooting screen changed neither the GUI state nor the
+// frame (X)
 export const SHORTCUT_CODE = 0x1224;
 CONTROLS.push(row('shortcut', 'Shortcut button', 'key', null, [null, null, null], { bodykey: SHORTCUT_CODE, status: 'not-wired', reason: "0x1224 is not in E143's UI_IN tables" }));
+// The other bodies' unnamed type-2 keys (docs/hle-gaps/4.7.md 4.7.29), each named by the EV name the body's build
+// gives its code (Tables.ev_name; D): 0x1208 EV_PRESS_ / EV_RELEASE_CUSTOM_KEY, a key in E142's, E130's, E140's and
+// E133's tables (named, not held, on E129, E145 and E132); E134's seven, 0x1232 / 0x1233 EV_PRESS_CUSTOM11_KEY /
+// _CUSTOM12_KEY and 0x1238..0x123c EV_PRESS_VERTICAL_CUSTOM1_KEY.._5_KEY (E143, E146, E147, E144, E139 and E148 name
+// the same events, their tables hold none of the codes). Which physical button each is on the body is not read
+export const BODY_KEYS = [
+  ['custom_key', 'Custom key (0x1208)', 0x1208],
+  ['custom11', 'Custom key 11', 0x1232], ['custom12', 'Custom key 12', 0x1233],
+  ['vcustom1', 'Vertical custom key 1', 0x1238], ['vcustom2', 'Vertical custom key 2', 0x1239], ['vcustom3', 'Vertical custom key 3', 0x123A],
+  ['vcustom4', 'Vertical custom key 4', 0x123B], ['vcustom5', 'Vertical custom key 5', 0x123C],
+];
+for (const [id, name, code] of BODY_KEYS) {
+  CONTROLS.push(row(id, name, 'key', null, [null, null, null], { bodykey: code, status: 'not-wired', reason: `0x${fx(code, 4)} is not in E143's UI_IN tables` }));
+}
 export const FW_KEYS = [
   [0, 0, 6, 0x1229, 1, 0], [1, 0, 2, 0x000B, 2, 0], [1, 0, 3, 0x2403, 1, 0], [1, 0, 6, 0x200D, 2, 0],
   [1, 0, 7, 0x2007, 1, 1], [1, 1, 0, 0x1506, 1, 0], [1, 1, 1, 0x1518, 1, 0], [1, 1, 2, 0x1712, 1, 0],
@@ -773,7 +788,7 @@ export function apply_uiin_layout(image) {
     Object.assign(c, { uiin: at.get(c.posswitch), positions: l, labels: named ?? l.map((_, k) => `position ${k}`), status: named ? 'wired' : 'decoded',
       reason: named ? null : `UI_IN decodes it natively; what each position selects is not read on ${MODEL}` });
   }
-  for (const c of CONTROLS) {                      // the keys only some bodies have (picfn_left, picfn_right)
+  for (const c of CONTROLS) {                      // the keys only some bodies have (ael, picfn_*, shortcut, BODY_KEYS)
     if (!c.bodykey) continue;
     const e = at.get(c.bodykey);
     if (e && e[4] === 2) Object.assign(c, { uiin: e, status: 'wired', reason: null });

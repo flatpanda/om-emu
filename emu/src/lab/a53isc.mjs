@@ -1,32 +1,38 @@
 // S-A53ISC (not wired): the Cortex-A53's half of ISC node 4 as a JS service, for the records whose replies were
 // observed live in the QEMU oracle (tools/a53-oracle; docs/a53-spec.md 9, 9.1 and 10; docs/hle-gaps/4.11.md 4.11). It
 // answers what CPU 1 sends to node 4 as the A53's daemons do, and plays isc_cgi's client role for an HTTP request
-// the lab injects. Nothing in a session builds it yet: CPU 1 is a stand-in, so there is no MN side to talk to
+// the lab injects, isc_file's client role for an HTTP file GET, and isc_olnet's request framing. Nothing in a session
+// builds it yet: CPU 1 is a stand-in, so there is no MN side to talk to
 // (ROADMAP item 7). The transport (FIFOs, doorbells, the hardware lock) is not here; the caller hands in each
 // MN -> node 4 message and takes each reply through send().
 //
-//   new A53Isc({ send, mem, net, pool, hhhr })
+//   new A53Isc({ send, mem, net, pool, hhhr, olnet })
 //     send(node, port, bytes)   a node-4 -> MN message (Uint8Array)
 //     mem.read(addr, n) / mem.write(addr, bytes)   the MN's view of memory (the shared pool at 0x63fe0000 and the
 //                               socket buffers the MN names)
 //     net                       the socket back end (below); pool  { alloc(size) -> { block, size, addr }, free(h) }
 //                               for isc_cgi's 16 KiB buffer, addr the MN's view of the block (the memblock allocator
-//                               itself is the caller's: its policy is not checked against the A53's here), and
+//                               itself is the caller's: its policy is not checked against the A53's here),
 //                               { attach(block, size) -> addr | null, detach(block) } for select's MN-allocated
-//                               buffer (iscdrv's attach: an allocated run of that length, not attached already)
+//                               buffer (iscdrv's attach: an allocated run of that length, not attached already), and
+//                               pool.at(block) the MN's view of a block the MN allocated (isc_olnet's port 20)
 //     hhhr(req)                 the hhhr back end (ports 30/31): takes the 48-byte request, returns the 112-byte reply
+//     olnet(cmd, data)          isc_olnet's command back end (ports 20/19): returns { result, data, extra } (below)
 //   start()                     sccore's start-complete
 //   receive(port, bytes)        one MN -> node 4 message
 //   cgiRequest(req, done)       an HTTP request as isc_cgi relays it; done({ slot, data }) when the MN's reply is in
+//   fileRequest(req, done)      an HTTP GET as isc_file serves it from the MN's files; done({ path, out }) at the end
+//   olnetEvent(code, data)      an isc_olnet event on port 21
 //
 // Evidence (X: tools/a53-oracle run-isc.sh with iscpeer.mjs's scenarios, the recorded exchanges in
 // test/test_a53isc.mjs; D: the daemons' armhf code at the offsets given). What the A53 does that is not listed here
-// throws: an unknown or unverified port (isc_file, isc_olnet, blebridge, wifi_*, dbgterm_server, isc_test, sccore
-// ports 14/32) and sccore's kind 2.
+// throws: an unknown or unverified port (blebridge, wifi_*, dbgterm_server, isc_test, sccore ports 14/32, isc_file's
+// MN-initiated kind 2 and its port 8) and sccore's kind 2.
 
 export const PORT = {
   SOCK_REQ: 3, SOCK_REP: 4, CGI_DATA: 11, CGI_HANDLE: 12, CGI_RESULT: 13, CGI_ACK: 16,
   PWR_REQ: 26, PWR_REP: 27, HHHR_REQ: 30, HHHR_REP: 31,
+  FILE_REQ: 5, FILE_REP: 6, FILE_CB: 8, OLNET_ANS: 19, OLNET_REQ: 20, OLNET_EVT: 21,
 };
 export const NODE_CPU0 = 0, NODE_CPU1 = 1;
 // The pool's two views (D, iscdrv.ko .data config_isc_mem_addr; isc_socket 0x12b3c maps an MN address as
@@ -111,6 +117,58 @@ export const CGI_METHOD = { GET: 1, POST: 2 };
 // decoded, this service enforces the framing and delegates payload handling to the caller's hhhr(req) back end.
 export const HHHR_REQ = 48, HHHR_REP = 112;
 
+// isc_file (D: isc_file 0x11b64..0x12698 and its port-6 thread 0x12c48; the MN's FILEISCAM 0x5089b3f0; X:
+// run-isc.sh scenario=file with wget GETs; docs/a53-spec.md 9.2). A lighttpd FastCGI child for the media extensions
+// that serves a GET from the MN's files: the A53 is the client of the MN's fileif. Each call is a 32-byte record on
+// port 5 to node 1, {+0 u16 0, +2 u16 cmd, +4 the record's own address, +8.. the arguments}; FILEISCAM runs the call,
+// writes the results in place, sets +0 to 1 and returns the record on port 6 (MN send 0x5089b5bd); isc_file copies the
+// cmd's result fields into the record +4 names (the handlers 0x156cc..0x16218 by the jump table 0x12d04, the MN's
+// table at 0x60a14330 the same order). A GET uses five of the 40 cmds (isc_file 0x12608, 0x11c08..0x11fa8):
+//   19 attributes  +8 path                                  -> +0xc attribute bits, +0x10 result (0 ok)
+//    1 size        +8 path                                  -> +0xc ?, +0x10 size, +0x14 result (0 ok)
+//    2 open        +8 path, +0xc mode ("dr")                -> +0x10 the handle (0 failed)
+//    3 read        +8 buffer, +0xc 1, +0x10 count, +0x14 handle -> +0x18 count read
+//    0 close       +8 handle                                -> +0xc
+// The addresses are in isc_file's window, /dev/mem at A53 0x2_a3df4000 for 0x80800 bytes (0x11784) named to the MN
+// as 0xa3df4000 + offset (0x1186c) and used by FILEISCAM as is (MN 0x5089b318): the path at +0 (512 bytes cleared
+// per request), the mode at +0x200, the data at +0x800 in reads of at most SDRW_BUF_SIZE, 0x80000 (.data 0x2911c; no
+// SDRW_BUF_SIZE in lighttpd's environment, X). The other fields of a record are stack bytes on the wire (X), which
+// FILEISCAM does not read (its handlers 0x5089b613..0x5089b7eb read the arguments above only); the fields the
+// A53 sets before the call (results -1 or 0) are set here too, +4 is FILE_TOKEN here (the A53's stack address, X).
+export const FILE_CMD = { close: 0, size: 1, open: 2, read: 3, attributes: 19 };
+export const FILE_REC = 32, FILE_TOKEN = 0;
+export const FILE_WIN = 0xa3df4000, FILE_PATH = 0, FILE_MODE = 0x200, FILE_DATA = 0x800, FILE_SDRW = 0x80000;
+export const FILE_ATTR_DIR = 0x10;
+// The Content-type by the path's last '.' (0x1193c: exact, upper or lower case only), else text/plain.
+export const FILE_TYPES = {
+  '.JPG': 'image/jpeg', '.jpg': 'image/jpeg', '.WAV': 'audio/wav', '.wav': 'audio/wav',
+  '.ORI': 'application/octet-stream', '.ori': 'application/octet-stream', '.ORF': 'image/x-olympus-orf',
+  '.orf': 'image/x-olympus-orf', '.MPO': 'application/octet-stream', '.mpo': 'application/octet-stream',
+  '.MOV': 'video/quicktime', '.mov': 'video/quicktime', '.AVI': 'video/x-msvideo', '.avi': 'video/x-msvideo',
+};
+
+// isc_olnet (D: RecvOLNETReqInfo 0x11a60, SendOLNETEvtInfo 0x116f8 and its event senders 0x11f50..0x123a8; the
+// MN's request helper 0x517dc986 and event reader 0x517f17aa; X: run-isc.sh scenario=olnet; docs/a53-spec.md 9.2).
+// A request: the MN ISC_alloc_mem's 4 KiB, writes {+0 u32 cmd, +4 u32 length, +8 data} (360 bytes) into it and sends
+// the 24-byte handle on port 20. isc_olnet attaches it, runs the cmd through its command thread (the table at
+// 0x1abc0, OLNET_CMD), writes its answer header (32 bytes: +0 0x8000, +4 result, +8 length, +0xc data) into the same
+// buffer, for cmds 7 and 0x68 also 1446 bytes from its global block 0x2e210 at +0x20, and returns the handle on port
+// 19 (+8 u64 the buffer's A53 physical address after its attach, X). The header is one stack buffer cleared once
+// (0x11ab8) before the loop: a cmd that sets no answer leaves the previous length and data in it (X: CONFIG after
+// GET_IP answered length 16). The MN reads +4 and, when it is 0, +8 bytes from +0xc (MN 0x517dc986, after its port-19 receive 0x517dca7f).
+// An event: 24 bytes on port 21, {+0 u32 code, +4 u32 length, +8 data}, at most 16 bytes of data (0x11770).
+export const OLNET_REQ = 360, OLNET_ANS = 32, OLNET_ANS_DATA = 20, OLNET_EXTRA = 1446, OLNET_EXTRA_CMDS = [7, 0x68];
+export const OLNET_CMD = {
+  CONFIG: 1, OPEN: 2, START: 3, CLOSE: 4, STOP: 5, SCAN: 6, SCAN_RESULTS: 7, WPS: 8, GET_MAC: 0x65, GET_IP: 0x66,
+  STA_ENUM: 0x67, AP_INFO: 0x68, IP_RENEW: 0x69, TTCP: 0x12d, RSSI: 0x12e, THROUGHPUT: 0x12f, MFG_COMMAND: 0x130,
+  HEARTBEAT: 0x131, LIMIT_CHANGE: 0x3e5, LOG_LEVEL: 0x3e6,
+};
+// The event codes and the data length each sender passes (0x11f50..0x123a8).
+export const OLNET_EVT = {
+  OPENED: [0x4001, 0], CONNECTED: [0x4002, 4], DISCONNECTED: [0x4003, 4], CLOSED: [0x4004, 0], SCAN_RESULTS: [0x4005, 0],
+  STA_ENUM: [0x4006, 4], TIMEOUTED: [0x4007, 0], IP_CHANGED: [0x4008, 16], WPS_ERROR: [0x4009, 0],
+};
+
 const u32 = (b, o) => new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(o, true);
 const i32 = (b, o) => new DataView(b.buffer, b.byteOffset, b.byteLength).getInt32(o, true);
 const put32 = (b, o, v) => new DataView(b.buffer, b.byteOffset, b.byteLength).setUint32(o, v >>> 0, true);
@@ -122,8 +180,11 @@ const ascii = (s) => Uint8Array.from(s, (c) => {
 const fail = (what) => { throw new Error(`A53 ISC: ${what}`); };
 
 export class A53Isc {
-  constructor({ send, mem = null, net = null, pool = null, hhhr = null }) {
-    this.send = send; this.mem = mem; this.net = net; this.pool = pool; this.hhhr = hhhr;
+  constructor({ send, mem = null, net = null, pool = null, hhhr = null, olnet = null }) {
+    this.send = send; this.mem = mem; this.net = net; this.pool = pool; this.hhhr = hhhr; this.olnet = olnet;
+    this.file = null; this.fileQueue = [];
+    this.cgiSlot = 0;                            // the shared slot word isc_cgi sets and isc_file reads (fileRequest)
+    this.olnetAns = new Uint8Array(OLNET_ANS);   // isc_olnet's answer header, kept between requests (olnetReq)
     this.slots = new Array(SLOTS).fill(null);   // in-flight socket records
     this.dropped = 0;
     this.cgi = null; this.cgiQueue = [];
@@ -136,6 +197,8 @@ export class A53Isc {
     if (port === PORT.PWR_REQ) return this.power(d);
     if (port === PORT.SOCK_REQ) return this.sock(d);
     if (port === PORT.HHHR_REQ) return this.runHhhr(d);
+    if (port === PORT.FILE_REP) return this.fileStep(d);
+    if (port === PORT.OLNET_REQ) return this.olnetReq(d);
     if ([PORT.CGI_HANDLE, PORT.CGI_ACK, PORT.CGI_DATA, PORT.CGI_RESULT].includes(port)) return this.cgiStep(port, d);
     fail(`no service on port ${port}`);
   }
@@ -471,7 +534,155 @@ export class A53Isc {
     const data = new Uint8Array(have); let o = 0;
     for (const x of c.got) { data.set(x, o); o += x.length; }
     this.pool.free(c.h); this.cgi = null;
+    this.cgiSlot = c.slot;     // the last chunk's slot word, once the chunks are in (isc_cgi 0x118ec -> 0x10c24)
     const { done } = c;
     try { this.cgiNext(); } finally { if (done) done({ slot: c.slot, data }); }
+  }
+  // --- isc_file -----------------------------------------------------------------------------------------------------
+  // One request at a time, as /sem_fileif serializes isc_file's processes (0x12850, 0x16b3c); a request names its
+  // GET; done({ path, out }): out the FastCGI output isc_file writes (the header lines and the data), or null when it
+  // writes none (not a GET, the attributes call failing, a directory: lighttpd answered such a GET 500, X).
+  // Errors: what the A53 would not survive throws and leaves the request in flight (a port-6 record for another
+  // call or token: isc_file's handler would write into the record +4 names and wake the caller; a kind other than 1:
+  // isc_file drops it and its port-6 thread waits for a semaphore no one posts, 0x12c64; kind 2 is FILEISCAM's
+  // call-back, which runs an A53 function the MN names, 0x162a8, and is not served).
+  fileRequest(req, done) {
+    if (typeof req.uri !== 'string') fail(`file URI ${req.uri}`);
+    if (!this.mem) fail('file request without memory');
+    const uri = ascii(req.uri);
+    this.fileQueue.push({ method: req.method ?? 'GET', uri, done });
+    if (!this.file) this.fileNext();
+  }
+
+  fileNext() {
+    this.file = null;
+    const job = this.fileQueue.shift();
+    if (!job) return;
+    if (job.method !== 'GET') {                  // "reqest != GET": nothing written (0x12688)
+      try { if (job.done) job.done({ path: null, out: null }); } finally { this.fileNext(); }
+      return;
+    }
+    // The path (0x12454..0x125d4): the drive letter 'C' + slot, ':', the URI (one '/' of a leading '//' dropped) up
+    // to 255 bytes, '/' made '\', one trailing '\' dropped.
+    const p = [(0x43 + this.cgiSlot) & 0xff, 0x3a];
+    const u = job.uri[0] === 0x2f && job.uri[1] === 0x2f ? job.uri.subarray(1) : job.uri;
+    for (const x of u.subarray(0, 255)) { if (x === 0) break; p.push(x === 0x2f ? 0x5c : x); }
+    if (p[p.length - 1] === 0x5c) p.pop();
+    const path = Uint8Array.from(p);
+    this.file = { ...job, path, state: FILE_CMD.attributes, out: [], size: 0, left: 0, chunk: 0, handle: 0 };
+    const buf = new Uint8Array(0x200); buf.set(path);
+    this.mem.write(FILE_WIN + FILE_PATH, buf);
+    this.fileCall(FILE_CMD.attributes, { 8: FILE_WIN + FILE_PATH, 0x10: -1 });
+  }
+
+  fileCall(cmd, fields) {
+    const r = new Uint8Array(FILE_REC), v = new DataView(r.buffer);
+    v.setUint16(2, cmd, true); v.setUint32(4, FILE_TOKEN, true);
+    for (const [o, x] of Object.entries(fields)) v.setUint32(+o, x >>> 0, true);
+    this.file.state = cmd;
+    this.send(NODE_CPU1, PORT.FILE_REQ, r);
+  }
+
+  fileStep(d) {
+    if (d.length !== FILE_REC) fail(`port-6 record of ${d.length} bytes`);
+    const f = this.file;
+    if (!f) fail('port-6 record with no file request in flight');
+    const kind = d[0] | (d[1] << 8), cmd = d[2] | (d[3] << 8);
+    if (kind === 2) fail('port-6 kind 2 (FILEISCAM call-back) not served');
+    if (kind !== 1) fail(`port-6 kind ${kind}: isc_file drops it and stops receiving`);
+    if (cmd !== f.state) fail(`port-6 reply to cmd ${cmd}, not ${f.state}`);
+    if (u32(d, 4) !== FILE_TOKEN) fail(`port-6 reply for record 0x${u32(d, 4).toString(16)}`);
+    const end = (out) => {
+      this.file = null;
+      try { this.fileNext(); } finally { if (f.done) f.done({ path: f.path, out }); }
+    };
+    const text = (s) => f.out.push(ascii(s));
+    switch (cmd) {
+      case FILE_CMD.attributes:                    // 0x12608: a failure or a directory writes nothing
+        if (i32(d, 0x10) !== 0 || (u32(d, 0xc) & FILE_ATTR_DIR)) return end(null);
+        return this.fileCall(FILE_CMD.size, { 8: FILE_WIN + FILE_PATH, 0xc: 0, 0x10: 0, 0x14: -1 });
+      case FILE_CMD.size: {                        // 0x11c08: "Error filesize_get" writes nothing
+        if (i32(d, 0x14) !== 0) return end(null);
+        f.size = f.left = u32(d, 0x10);
+        const dot = f.path.lastIndexOf(0x2e);
+        const ext = dot < 0 ? null : String.fromCharCode(...f.path.subarray(dot));
+        text(`Content-type: ${FILE_TYPES[ext] ?? 'text/plain'}\nContent-Length: ${f.size}\n\n`);
+        this.mem.write(FILE_WIN + FILE_MODE, Uint8Array.of(0x64, 0x72, 0));    // "dr" (0x11c8c)
+        return this.fileCall(FILE_CMD.open, { 8: FILE_WIN + FILE_PATH, 0xc: FILE_WIN + FILE_MODE, 0x10: 0 });
+      }
+      case FILE_CMD.open:                          // 0x11d24: "Error fopen", the header lines only, no close
+        f.handle = u32(d, 0x10);
+        if (f.handle === 0) return end(this.fileOut());
+        return this.fileRead();
+      case FILE_CMD.read: {                        // 0x11dd4: a short read ends the data
+        const n = u32(d, 0x18);
+        if (n !== f.chunk) return this.fileClose();
+        f.out.push(this.mem.read(FILE_WIN + FILE_DATA, n));
+        f.left -= n;
+        return this.fileRead();
+      }
+      case FILE_CMD.close:
+        return end(this.fileOut());
+    }
+    fail(`port-6 cmd ${cmd}`);
+  }
+
+  fileRead() {
+    const f = this.file;
+    if (f.left === 0) return this.fileClose();
+    f.chunk = Math.min(f.left, FILE_SDRW);
+    this.fileCall(FILE_CMD.read, { 8: FILE_WIN + FILE_DATA, 0xc: 1, 0x10: f.chunk, 0x14: f.handle, 0x18: 0 });
+  }
+
+  fileClose() { this.fileCall(FILE_CMD.close, { 8: this.file.handle, 0xc: -1 }); }
+
+  fileOut() {
+    const n = this.file.out.reduce((a, x) => a + x.length, 0), b = new Uint8Array(n);
+    let o = 0;
+    for (const x of this.file.out) { b.set(x, o); o += x.length; }
+    return b;
+  }
+
+  // --- isc_olnet ----------------------------------------------------------------------------------------------------
+  // The command itself is the back end's: olnet(cmd, data) returns { result, data, extra }: result the u32 at +4;
+  // data, when given, the answer's bytes (at most 20, its length to +8), when not, the header keeps the previous
+  // answer's length and data as the A53's does; extra the 1446 bytes cmds 7 and 0x68 copy to +0x20 (required for
+  // those, refused for others). The service checks the framing only: a block the MN's pool did not allocate as the
+  // handle says makes the A53's attach fail and isc_olnet send nothing (X: before iscpeer.mjs kept the allocated
+  // run's length markers), which the caller's pool.at does not check.
+  olnetReq(d) {
+    if (d.length !== 24) fail(`port-20 handle of ${d.length} bytes`);
+    if (!this.olnet) fail('isc_olnet without a back end');
+    if (!this.mem || !this.pool || !this.pool.at) fail('isc_olnet without memory or pool.at');
+    const block = d[0] | (d[1] << 8), size = u32(d, 4);
+    if (size < OLNET_REQ) fail(`port-20 buffer of ${size} bytes`);
+    const addr = this.pool.at(block);
+    const req = this.mem.read(addr, OLNET_REQ);
+    const cmd = u32(req, 0), len = u32(req, 4);
+    if (len > OLNET_REQ - 8) fail(`isc_olnet request of ${len} bytes`);
+    const rep = this.olnet(cmd, req.slice(8, 8 + len));
+    if (!rep || !Number.isInteger(rep.result)) fail(`isc_olnet cmd 0x${cmd.toString(16)}: result ${rep && rep.result}`);
+    const big = OLNET_EXTRA_CMDS.includes(cmd);
+    if (big !== (rep.extra != null) || (big && rep.extra.length !== OLNET_EXTRA)) {
+      fail(`isc_olnet cmd 0x${cmd.toString(16)}: extra block ${rep.extra ? rep.extra.length : rep.extra}`);
+    }
+    if (rep.data != null && rep.data.length > OLNET_ANS_DATA) fail(`isc_olnet answer of ${rep.data.length} bytes`);
+    const a = this.olnetAns;
+    put32(a, 0, 0x8000); put32(a, 4, rep.result);
+    if (rep.data != null) { put32(a, 8, rep.data.length); a.set(rep.data, 12); }
+    this.mem.write(addr, a);
+    if (big) this.mem.write(addr + OLNET_ANS, rep.extra);
+    const h = Uint8Array.from(d), v = new DataView(h.buffer);
+    v.setUint32(8, POOL_A53_LO + (addr - POOL_MN), true); v.setUint32(12, POOL_A53_HI, true);
+    v.setUint32(16, 0, true); v.setUint32(20, 0, true);
+    this.send(NODE_CPU1, PORT.OLNET_ANS, h);
+  }
+
+  olnetEvent(code, data = new Uint8Array(0)) {
+    const e = Object.values(OLNET_EVT).find(([c]) => c === code);
+    if (!e) fail(`isc_olnet event 0x${code.toString(16)}`);
+    if (data.length !== e[1]) fail(`isc_olnet event 0x${code.toString(16)} with ${data.length} bytes, not ${e[1]}`);
+    const r = new Uint8Array(24); put32(r, 0, code); put32(r, 4, data.length); r.set(data, 8);
+    this.send(NODE_CPU1, PORT.OLNET_EVT, r);
   }
 }

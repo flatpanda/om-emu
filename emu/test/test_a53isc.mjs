@@ -7,11 +7,14 @@
 // the UDP run's select and recvfrom (and sendto) records byte for byte, the select buffer as the A53 left it. Then
 // the refusals: unobserved ports, kinds and ops throw, a thirteenth concurrent socket op is dropped as the A53 drops
 // it, a CGI message out of order throws (and leaves the request to go on), and no CGI step that throws leaks a pool
-// buffer.
+// buffer. isc_file's GET (ports 5/6) against the oracle's recorded records field by field, with the misses, a
+// directory, the slot's drive letter, long and short reads and the refusals; isc_olnet's requests (ports 20/19)
+// against the recorded answers, the answer header kept between requests, and its events (port 21).
 //   node emu/test/test_a53isc.mjs
 import {
   A53Isc, PORT, NODE_CPU0, NODE_CPU1, SOCK, PENDING, SLOTS,
   CGI_INFO, CGI_CHUNK, CGI_REPLY, CGI_DATA, POOL_MN, HHHR_REQ, HHHR_REP, SEL,
+  FILE_CMD, FILE_TOKEN, FILE_WIN, FILE_DATA, FILE_MODE, FILE_SDRW, OLNET_CMD, OLNET_EVT, OLNET_EXTRA,
 } from '../src/lab/a53isc.mjs';
 
 const tester = () => { const bad = []; let checks = 0; return { bad, get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); } }; };
@@ -21,6 +24,7 @@ const u32 = (b, o) => new DataView(b.buffer, b.byteOffset).getUint32(o, true);
 const i32 = (b, o) => new DataView(b.buffer, b.byteOffset).getInt32(o, true);
 const put32 = (b, o, v) => new DataView(b.buffer, b.byteOffset).setUint32(o, v >>> 0, true);
 const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+const throwsWith = (fn, what) => { try { fn(); return false; } catch (e) { return e.message.includes(what); } };
 const latin1 = (b) => String.fromCharCode(...b);
 
 // The recorded messages (trailing zero bytes trimmed; n is the length on the wire). From rec-socket.json /
@@ -68,6 +72,40 @@ const REC = {
     ack: '02007af7004000000020fea302000000009091f7',
   },
 };
+// isc_file's GET of /DCIM/100OLYMP/P1010001.JPG (rec-file.json, 2026-12-13, run-isc.sh scenario=file): per call the
+// A53's port-5 record and the MN peer's port-6 answer (attributes, size, open, read, close), then the attributes
+// call of the miss P9999999.JPG and its answer. +4 is the A53's stack address; the A53's other unset fields are
+// stack bytes.
+const REC_FILE = {
+  get: [
+    ['00001300f077f6ff0040dfa30042dfa3ffffffff1478f6ffe82501000062',
+      '01001300f077f6ff0040dfa320000000000000001478f6ffe82501000062'],
+    ['000001009077f6ff0040dfa30000000000000000ffffffff0040dfa30066',
+      '010001009077f6ff0040dfa3000000001a000000000000000040dfa30066'],
+    ['000002009077f6ff0040dfa30042dfa300000000b477f6ff0040dfa30062',
+      '010002009077f6ff0040dfa30042dfa351000000b477f6ff0040dfa30062'],
+    ['000003008c77f6ff0048dfa3010000001a00000051000000000000000040dfa3',
+      '010003008c77f6ff0048dfa3010000001a000000510000001a0000000040dfa3'],
+    ['000000009077f6ff51000000ffffffff0b0000001e600d00581f01009002',
+      '010000009077f6ff51000000000000000b0000001e600d00581f01009002'],
+  ],
+  miss: ['00001300f077f6ff0040dfa30042dfa3ffffffff1478f6ffe82501000062',
+    '01001300f077f6ff0040dfa300000000ffffffff1478f6ffe82501000062'],
+  body: 'JPEGDATA-from-the-MN-peer\n',
+};
+// The fields a record carries that FILEISCAM reads (MN 0x5089b613..0x5089b7eb) or that isc_file sets before the call
+// (its builders), by cmd; the rest are the A53's stack bytes.
+const FILE_FIELDS = { 19: [8, 0x10], 1: [8, 0xc, 0x10, 0x14], 2: [8, 0xc, 0x10], 3: [8, 0xc, 0x10, 0x14, 0x18], 0: [8, 0xc] };
+// isc_olnet's requests (rec-olnet.json, 2026-12-13, run-isc.sh scenario=olnet): cmd, data, the 32-byte answer the A53
+// wrote into the buffer (trailing zeros trimmed), and the result the back end gives here. The port-19 handle is
+// '02000000001000000020fea30200000000c0dbf700000000' each time (+0x10 the A53's user address).
+const REC_OLNET = [
+  { cmd: 0x3e6, data: '03000000', ans: '0080', rep: { result: 0 } },
+  { cmd: 0x131, data: '', ans: '0080000001', rep: { result: 1 } },
+  { cmd: 0x65, data: '', ans: '008000001300000006', rep: { result: 19, data: new Uint8Array(6) } },
+  { cmd: 0x66, data: '', ans: '008000000000000010', rep: { result: 0, data: new Uint8Array(16) } },
+  { cmd: 0x1, data: '', ans: '008000000000000010', rep: { result: 0 } },
+];
 const SOCK_RESULTS = [5, 0, 0, { fd: 6, addr: unhex('020087ae7f000001', 16), len: 16 }, unhex('47'), 0x44, 0, 0];
 
 function harness() {
@@ -80,6 +118,7 @@ function harness() {
     // iscdrv's attach refuses a block already attached (-3, isc_attach_mem 0x2ce4); 4 KiB blocks (X: block 2 at 0x2000)
     attach(block, size) { this.log.push(['attach', block, size]); if (this.attached.has(block)) return null; this.attached.add(block); return POOL_MN + (block << 12); },
     detach(block) { this.log.push(['detach', block]); this.attached.delete(block); },
+    at: (block) => POOL_MN + (block << 12),
   };
   const net = { calls: [], queue: [] };
   for (const op of ['socket', 'bind', 'connect', 'listen', 'accept', 'send', 'sendto', 'recv', 'recvfrom', 'select', 'shutdown', 'close', 'getsockopt', 'setsockopt']) {
@@ -87,8 +126,10 @@ function harness() {
   }
   const hhhr = { calls: [], queue: [] };
   const hhhrFn = (req) => { hhhr.calls.push(Uint8Array.from(req)); return hhhr.queue.length ? hhhr.queue.shift() : new Uint8Array(HHHR_REP); };
-  const svc = new A53Isc({ send: (node, port, b) => out.push({ node, port, b: Uint8Array.from(b) }), mem: { read, write }, net, pool, hhhr: hhhrFn });
-  return { svc, out, net, pool, hhhr, read, write };
+  const olnet = { calls: [], queue: [] };
+  const olnetFn = (cmd, data) => { olnet.calls.push([cmd, Uint8Array.from(data)]); return olnet.queue.shift(); };
+  const svc = new A53Isc({ send: (node, port, b) => out.push({ node, port, b: Uint8Array.from(b) }), mem: { read, write }, net, pool, hhhr: hhhrFn, olnet: olnetFn });
+  return { svc, out, net, pool, hhhr, olnet, read, write };
 }
 
 export function a53iscUnits() {
@@ -582,10 +623,147 @@ export function a53iscUnits() {
     hhhr.queue.push(null);
     ok(throws(() => svc.receive(PORT.HHHR_REQ, zeroReq)), 'non-Uint8Array hhhr reply throws');
 
-    // Unverified daemon ports in docs/a53-spec.md §9 remain refused
-    const unverifiedPorts = [1, 6, 14, 15, 20, 24, 25, 28, 32, 47, 49];
+    // Unverified daemon ports in docs/a53-spec.md §9 remain refused, and the A53's own sending ports have no service
+    const unverifiedPorts = [1, 8, 14, 15, 19, 21, 24, 25, 28, 32, 47, 49];
     ok(unverifiedPorts.every((p) => throws(() => svc.receive(p, new Uint8Array(8)))),
-      'unverified daemon ports (isc_file, isc_olnet, blebridge, wifi_*, dbgterm, isc_test, sccore 14/32) throw');
+      'unverified daemon ports (blebridge, wifi_*, dbgterm, isc_test, sccore 14/32) and the A53\'s sending ports 8, 19, 21 throw');
+  }
+
+  { // isc_file: the recorded GET, field by field (docs/a53-spec.md 9.2)
+    const { svc, out, read, write } = harness();
+    const fieldsMatch = (b, h) => {
+      const R = unhex(h, 32), cmd = R[2] | (R[3] << 8);
+      return b.length === 32 && hex(b.subarray(0, 4)) === hex(R.subarray(0, 4)) && FILE_FIELDS[cmd].every((o) => u32(b, o) === u32(R, o));
+    };
+    const answer = (h) => { const a = unhex(h, 32); put32(a, 4, FILE_TOKEN); return a; };
+    let res = null;
+    svc.fileRequest({ uri: '/DCIM/100OLYMP/P1010001.JPG' }, (r) => { res = r; });
+    let bad = 0;
+    REC_FILE.get.forEach(([req, ans], i) => {
+      const got = out[i];
+      if (!(got && got.node === NODE_CPU1 && got.port === PORT.FILE_REQ && fieldsMatch(got.b, req))) { bad++; t.bad.push(`file record ${i}: ${got ? hex(got.b) : 'none'} != ${req}`); }
+      if (i === 3) write(FILE_WIN + FILE_DATA, Uint8Array.from(REC_FILE.body, (c) => c.charCodeAt(0)));
+      svc.receive(PORT.FILE_REP, answer(ans));
+    });
+    ok(bad === 0 && out.length === 5, 'the five calls of a GET (attributes, size, open, read, close) carry the recorded fields, port 5 to node 1');
+    ok(latin1(read(FILE_WIN, 30)) === 'C:\\DCIM\\100OLYMP\\P1010001.JPG\0' && latin1(read(FILE_WIN + FILE_MODE, 3)) === 'dr\0',
+      'the path (drive C for slot 0, backslashes) and the mode "dr" in the window, as FILEISCAM read them live');
+    ok(res && latin1(res.path) === 'C:\\DCIM\\100OLYMP\\P1010001.JPG' && latin1(res.out) === `Content-type: image/jpeg\nContent-Length: 26\n\n${REC_FILE.body}`,
+      'the output: the header lines and the 26 bytes, as wget received them live');
+    const altered = Uint8Array.from(out[3].b); put32(altered, 0x10, 25);
+    ok(!fieldsMatch(altered, REC_FILE.get[3][0]), 'negative control: a read count off by one does not match the record');
+
+    res = null;
+    svc.fileRequest({ uri: '/DCIM/100OLYMP/P9999999.JPG' }, (r) => { res = r; });
+    ok(fieldsMatch(out[5].b, REC_FILE.miss[0]), 'the miss\'s attributes call as recorded');
+    svc.receive(PORT.FILE_REP, answer(REC_FILE.miss[1]));
+    ok(res && res.out === null && out.length === 6, 'a failed attributes call ends the GET with no output and no further call (lighttpd answered 500, X)');
+
+    res = null;
+    svc.fileRequest({ uri: '//DCIM/100OLYMP/P1010001.JPG' }, (r) => { res = r; });
+    ok(latin1(read(FILE_WIN, 30)) === 'C:\\DCIM\\100OLYMP\\P1010001.JPG\0' && fieldsMatch(out[6].b, REC_FILE.get[0][0]), 'a leading // gives the same path (X)');
+    const dir = answer(REC_FILE.get[0][1]); put32(dir, 0xc, 0x10);
+    svc.receive(PORT.FILE_REP, dir);
+    ok(res && res.out === null && out.length === 7, 'a directory (attribute bit 0x10) ends the GET with no output');
+  }
+
+  { // isc_file: slot, long and short reads, open failure, queue, method, refusals
+    const { svc, out, read, write } = harness();
+    const reply = (fields) => { const b = Uint8Array.from(out.at(-1).b); b[0] = 1; for (const [o, v] of Object.entries(fields)) put32(b, +o, v); return b; };
+    // a CGI request whose reply carries slot 1: the next GET names drive D (isc_cgi 0x118ec, isc_file 0x13d24)
+    svc.cgiRequest({ method: 'GET', uri: '/x.cgi' }, null);
+    svc.receive(16, out[0].b); svc.receive(13, new Uint8Array(32));
+    const R = new Uint8Array(0x12); put32(R, 4, 2); put32(R, 8, 2); put32(R, 0xc, 1); write(POOL_MN + 0x2000, R);
+    svc.receive(12, out[0].b); svc.receive(11, out[0].b.subarray(0, 16));
+    ok(svc.cgiSlot === 1, 'the CGI reply\'s slot word is kept');
+    let res = null;
+    const n0 = out.length;
+    svc.fileRequest({ uri: '/DCIM/A.ORF/' }, (r) => { res = r; });
+    ok(latin1(read(FILE_WIN, 14)) === 'D:\\DCIM\\A.ORF\0', 'slot 1 gives drive D; one trailing backslash dropped');
+    let queued = null;
+    svc.fileRequest({ uri: '/B.MOV' }, (r) => { queued = r; });
+    ok(out.length === n0 + 1, 'a second GET waits for the one in flight');
+    svc.receive(PORT.FILE_REP, reply({ 0xc: 0x20, 0x10: 0 }));
+    const size = FILE_SDRW + 5;
+    svc.receive(PORT.FILE_REP, reply({ 0x10: size, 0x14: 0 }));
+    svc.receive(PORT.FILE_REP, reply({ 0x10: 0x77 }));
+    ok(u32(out.at(-1).b, 0x10) === FILE_SDRW && u32(out.at(-1).b, 0x14) === 0x77, 'a file over SDRW_BUF_SIZE is read 0x80000 bytes first, with the open\'s handle');
+    write(FILE_WIN + FILE_DATA, Uint8Array.of(0xaa, 0xbb));
+    svc.receive(PORT.FILE_REP, reply({ 0x18: FILE_SDRW }));
+    ok(u32(out.at(-1).b, 2) === FILE_CMD.read && u32(out.at(-1).b, 0x10) === 5, 'then the remaining 5 bytes');
+    const k2 = reply({ 0x18: 5 }); k2[0] = 2;
+    ok(throwsWith(() => svc.receive(PORT.FILE_REP, k2), 'kind 2'), 'a kind-2 record (the call-back) throws');
+    const k0 = reply({ 0x18: 5 }); k0[0] = 0;
+    ok(throwsWith(() => svc.receive(PORT.FILE_REP, k0), 'kind 0'), 'a kind-0 record throws');
+    const other = reply({ 0x18: 5 }); other[2] = 2;
+    ok(throwsWith(() => svc.receive(PORT.FILE_REP, other), 'cmd 2, not 3'), 'an answer to another call throws');
+    const tok = reply({ 0x18: 5 }); put32(tok, 4, 0x1234);
+    ok(throwsWith(() => svc.receive(PORT.FILE_REP, tok), 'record 0x1234') && throwsWith(() => svc.receive(PORT.FILE_REP, new Uint8Array(31)), '31 bytes'),
+      'an answer for another record, or not 32 bytes, throws');
+    svc.receive(PORT.FILE_REP, reply({ 0x18: 4 }));
+    ok(u32(out.at(-1).b, 0) >>> 16 === FILE_CMD.close && u32(out.at(-1).b, 8) === 0x77, 'after the refusals the request goes on; a short read closes the file');
+    svc.receive(PORT.FILE_REP, reply({ 0xc: 0 }));
+    ok(res && res.out.length === `Content-type: image/x-olympus-orf\nContent-Length: ${size}\n\n`.length + FILE_SDRW && res.out.at(-FILE_SDRW) === 0xaa,
+      'the output: the header (ORF) and the full first chunk, not the short one');
+    ok(out.at(-1).port === PORT.FILE_REQ && u32(out.at(-1).b, 0) >>> 16 === FILE_CMD.attributes && latin1(read(FILE_WIN, 9)) === 'D:\\B.MOV\0', 'the queued GET starts');
+    svc.receive(PORT.FILE_REP, reply({ 0xc: 0x20, 0x10: 0 }));
+    svc.receive(PORT.FILE_REP, reply({ 0x10: 3, 0x14: 0 }));
+    const n1 = out.length;
+    svc.receive(PORT.FILE_REP, reply({ 0x10: 0 }));
+    ok(queued && latin1(queued.out) === 'Content-type: video/quicktime\nContent-Length: 3\n\n' && out.length === n1, 'a failed open: the header lines only, no close');
+    res = null;
+    svc.fileRequest({ uri: '/C.JPG', method: 'POST' }, (r) => { res = r; });
+    ok(res && res.out === null && out.length === n1, 'not a GET: no output, no call');
+    ok(throws(() => svc.receive(PORT.FILE_REP, new Uint8Array(32))), 'a port-6 record with no GET in flight throws');
+  }
+
+  { // isc_olnet: the recorded requests and answers (docs/a53-spec.md 9.2)
+    const { svc, out, olnet, read, write } = harness();
+    let bad = 0;
+    REC_OLNET.forEach(({ cmd, data, ans, rep }, i) => {
+      const req = new Uint8Array(360); put32(req, 0, cmd); put32(req, 4, data.length / 2); req.set(unhex(data), 8);
+      write(POOL_MN + 0x2000, req);
+      olnet.queue.push(rep);
+      svc.receive(PORT.OLNET_REQ, unhex('020000000010', 24));
+      const call = olnet.calls[i], got = out[i];
+      if (!(call[0] === cmd && hex(call[1]) === data)) { bad++; t.bad.push(`olnet ${i}: back end called with ${call[0]} ${hex(call[1])}`); }
+      if (hex(read(POOL_MN + 0x2000, 32)) !== hex(unhex(ans, 32))) { bad++; t.bad.push(`olnet ${i}: answer ${hex(read(POOL_MN + 0x2000, 32))}`); }
+      if (!(got.node === NODE_CPU1 && got.port === PORT.OLNET_ANS && hex(got.b.subarray(0, 16)) === '02000000001000000020fea302000000')) { bad++; t.bad.push(`olnet ${i}: handle ${hex(got.b)}`); }
+    });
+    ok(bad === 0, 'five recorded requests: the back end gets cmd and data, the answer header and the port-19 handle are as recorded');
+    ok(u32(read(POOL_MN + 0x2000, 12), 8) === 16, 'a cmd with no answer keeps the previous length (CONFIG after GET_IP, X)');
+    { // the kept answer with data that is not zero
+      const r = new Uint8Array(360); put32(r, 0, OLNET_CMD.GET_IP); write(POOL_MN + 0x2000, r);
+      olnet.queue.push({ result: 0, data: Uint8Array.from({ length: 16 }, (_, k) => k + 1) });
+      svc.receive(PORT.OLNET_REQ, unhex('020000000010', 24));
+      put32(r, 0, OLNET_CMD.LOG_LEVEL); write(POOL_MN + 0x2000, r);
+      olnet.queue.push({ result: 5 });
+      svc.receive(PORT.OLNET_REQ, unhex('020000000010', 24));
+      ok(hex(read(POOL_MN + 0x2000, 28)) === '008000000500000010000000' + '0102030405060708090a0b0c0d0e0f10',
+        'the next cmd\'s header keeps that length and those bytes, with its own result');
+    }
+    const req = new Uint8Array(360); put32(req, 0, OLNET_CMD.SCAN_RESULTS); write(POOL_MN + 0x2000, req);
+    olnet.queue.push({ result: 0, data: Uint8Array.of(1), extra: new Uint8Array(OLNET_EXTRA).fill(0x5a) });
+    svc.receive(PORT.OLNET_REQ, unhex('020000000010', 24));
+    ok(read(POOL_MN + 0x2000 + 0x20, OLNET_EXTRA).every((x) => x === 0x5a) && read(POOL_MN + 0x2000 + 0x20 + OLNET_EXTRA, 1)[0] === 0, 'SCAN_RESULTS: the 1446-byte block at +0x20');
+    write(POOL_MN + 0x2000, req);               // the answer overwrote the request in the buffer
+    olnet.queue.push({ result: 0 });
+    ok(throws(() => svc.receive(PORT.OLNET_REQ, unhex('020000000010', 24))), 'SCAN_RESULTS without its block throws');
+    put32(req, 0, OLNET_CMD.GET_IP); write(POOL_MN + 0x2000, req);
+    olnet.queue.push({ result: 0, extra: new Uint8Array(OLNET_EXTRA) });
+    ok(throws(() => svc.receive(PORT.OLNET_REQ, unhex('020000000010', 24))), 'a block for another cmd throws');
+    olnet.queue.push({ result: 0, data: new Uint8Array(21) });
+    ok(throws(() => svc.receive(PORT.OLNET_REQ, unhex('020000000010', 24))), 'an answer over 20 bytes throws');
+    put32(req, 4, 353); write(POOL_MN + 0x2000, req);
+    ok(throws(() => svc.receive(PORT.OLNET_REQ, unhex('020000000010', 24))) && throws(() => svc.receive(PORT.OLNET_REQ, new Uint8Array(16))),
+      'a request over 352 bytes, or a handle not 24 bytes, throws');
+    ok(throws(() => new A53Isc({ send: () => {} }).receive(PORT.OLNET_REQ, new Uint8Array(24))), 'without a back end it throws');
+    const n = out.length;
+    svc.olnetEvent(OLNET_EVT.CONNECTED[0], Uint8Array.of(1, 2, 3, 4));
+    svc.olnetEvent(OLNET_EVT.OPENED[0]);
+    ok(out.length === n + 2 && out[n].port === PORT.OLNET_EVT && out[n].node === NODE_CPU1 && hex(out[n].b) === hex(unhex('024000000400000001020304', 24)) && hex(out[n + 1].b) === hex(unhex('01400000', 24)),
+      'events on port 21: {code, length, data}');
+    ok(throws(() => svc.olnetEvent(OLNET_EVT.CONNECTED[0])) && throws(() => svc.olnetEvent(0x400a)), 'an event with the wrong length, or an unknown code, throws');
   }
   return t;
 }

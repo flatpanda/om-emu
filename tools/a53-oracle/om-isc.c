@@ -8,7 +8,7 @@
  * docs/a53-spec.md 3; the transport is docs/hle-gaps/4.11.md 4.11.1.
  *
  * Instantiate on virt with:  -device om-isc,memdev=<id>,chardev=<id>
- * The 5 RAM windows alias one shared memory-backend-file (also mmap'd by the
+ * The 6 RAM windows alias one shared memory-backend-file (also mmap'd by the
  * peer); the 4 irqcon banks are MMIO. A53->MN doorbell (write 0x4000 to
  * bank(n)+0x800) is forwarded to the peer as one byte 'n'; a byte from the peer
  * sets bank0+0x880 pending and pulses IRQ line 0 (wired to the GIC by the board
@@ -60,12 +60,19 @@ OBJECT_DECLARE_SIMPLE_TYPE(OmIscState, OM_ISC)
 #define WSCC  0x80
 #define WCB   0x400
 #define WMEM  0x20000                /* 128 KiB shared pool                 */
+/* isc_file's SDRW window: the A53's isc_file mmaps /dev/mem at 0x2_a3df4000
+ * for 0x80800 bytes (D, isc_file 0x11784..0x117ac) and names it to the MN as
+ * 0xa3df4000 + offset (0x1186c); the MN's FILEISCAM uses that address as is
+ * (MN 0x5089b318). The peer reads the path and writes the file data there. */
+#define A_FILE   0x2a3df4000ULL
+#define WFILE    0x80800
 /* shared backend-file layout (must match iscpeer.mjs FileMem) */
 #define O_LOCK 0x00000
 #define O_SCC  0x01000
 #define O_CB   0x02000
 #define O_MEM  0x10000               /* one region, aliased by both views   */
-#define BACKEND_MIN (O_MEM + WMEM)   /* 0x30000 */
+#define O_FILE 0x30000               /* isc_file's window                   */
+#define BACKEND_MIN (O_FILE + WFILE) /* 0xb0800 */
 
 /* irqcon banks (D, nep1.dts + iscdrv .rodata+0x110). */
 static const hwaddr bank_base[4] = {
@@ -94,7 +101,7 @@ struct OmIscState {
     uint32_t ureg[WUART / 4];
     uint8_t rxq[4096];
     uint32_t rxr, rxn;
-    MemoryRegion lock, scc, cb, mem_mn, mem_a, uart;
+    MemoryRegion lock, scc, cb, mem_mn, mem_a, file, uart;
     MemoryRegion bank[4];
     BankCtx bctx[4];
     qemu_irq irq[6];                /* 0..3 irqcon banks, 4 uart tx, 5 uart rx */
@@ -276,6 +283,7 @@ static void om_isc_realize(DeviceState *dev, Error **errp)
      * physical window lands in the same bytes (D, see A_MEM_* above). */
     alias(s, &s->mem_mn, be, "om-isc.mem.mn", O_MEM, WMEM, A_MEM_MN);
     alias(s, &s->mem_a,  be, "om-isc.mem.a",  O_MEM, WMEM, A_MEM_A);
+    alias(s, &s->file,   be, "om-isc.file",   O_FILE, WFILE, A_FILE);
 
     /* mn_sio_uart console capture (overlay over machine RAM, dev aid). */
     memory_region_init_io(&s->uart, OBJECT(s), &uart_ops, s, "om-isc.uart", WUART);

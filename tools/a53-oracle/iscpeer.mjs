@@ -155,6 +155,8 @@ class FileMem {
       [0x97f00c00n, 0x02000, 0x400],    // control block
       [0x63fe0000n, 0x10000, 0x20000],  // shared pool, MN view
       [0x2a3fe0000n, 0x10000, 0x20000], // shared pool, A53 view (same region)
+      [0xa3df4000n, 0x30000, 0x80800],  // isc_file's window, as the records name it (om-isc.c A_FILE)
+      [0x2a3df4000n, 0x30000, 0x80800], // isc_file's window, A53 view (same region)
     ];
   }
   _o(a) {
@@ -269,10 +271,10 @@ export class Memblock {
       if (len >= need) {
         this._listRemove(i);
         if (len > need) { const rest = i + need; this._markRun(rest, len - need); this._listInsert(rest); }
-        // the allocated run keeps its length markers too (memblock_alloc 0x361c
-        // calls 0x3358 on [i, need)): iscdrv's attach checks them (memblock_check
-        // 0x3420), so without this an A53 ISC_attach_mem of a block the MN
-        // allocated fails -1 (X: isc_socket's select).
+        // the allocated run keeps its own length markers (memblock_alloc 0x361c/0x362c
+        // calls the marker 0x3358 on [i, need)): iscdrv's attach checks them
+        // (memblock_check 0x3420..0x34e4), so without this an A53 ISC_attach_mem of
+        // a block the MN allocated fails -1 (X: isc_socket's select, isc_olnet's port 20)
         this._markRun(i, need);
         for (let b = i; b < i + need; b++) this._bmSet(this._bm1(), b);
         return i;
@@ -613,7 +615,58 @@ async function live(memPath, sockPath, opts = {}) {
     console.log('[peer] udp scenario done');
   };
 
-  const sc = { socket: sockScenario, cgi: cgiScenario, udp: udpScenario }[opts.scenario] || null;
+
+  // isc_olnet scenario: the MN's request helper (MN 0x517dc986) as the peer. Per
+  // request: a 4 KiB pool buffer holding {+0 u32 cmd, +4 u32 len, +8 data} (360
+  // bytes copied), its 24-byte handle on port 20; isc_olnet answers on port 19
+  // with the handle after writing {+0 0x8000, +4 result, +8 len, +0xc data} (32
+  // bytes; cmds 7 and 0x68 add 1446 bytes at +0x20) into the same buffer
+  // (isc_olnet 0x11a60..0x11eec). opts.olnet: [[cmd, hexdata], ...].
+  const olnetScenario = async () => {
+    await ready();
+    for (const [cmd, data] of opts.olnet) {
+      const h = peer.allocMem(4096);
+      const req = Buffer.alloc(360); req.writeUInt32LE(cmd, 0); req.writeUInt32LE(data.length, 4); data.copy(req, 8);
+      peer.bufWrite(h, 0, req);
+      const hd = Buffer.alloc(24); hd.writeUInt16LE(h.block, 0); hd.writeUInt32LE(4096, 4);
+      tx(20, hd, `olnet request cmd 0x${cmd.toString(16)} len ${data.length}`);
+      const r = await next(19, 20000);
+      const ans = peer.bufRead(h, 0, 32);
+      console.log(`[peer] olnet answer cmd 0x${cmd.toString(16)}: +0 0x${ans.readUInt32LE(0).toString(16)} result ${ans.readInt32LE(4)} len ${ans.readUInt32LE(8)} data [${hx(ans.subarray(12, 32))}] (p19 [${hx(r)}])`);
+      log.push({ t: Date.now() - t0, olnet: cmd, answer: peer.bufRead(h, 0, 32 + ((cmd === 7 || cmd === 0x68) ? 1446 : 0)).toString('hex') });
+      peer.freeMem(h);
+    }
+    console.log('[peer] olnet scenario done');
+  };
+
+  // isc_file scenario: the MN's FILEISCAM (MN 0x5089b3f0) as the peer, serving
+  // one file. isc_file sends 32-byte records on port 5 {+0 u16 0, +2 u16 cmd, +4
+  // its record's address (echoed), +8.. args}; the server writes the results in
+  // place, sets +0 to 1 and returns the record on port 6 (MN 0x5089b57f). A GET
+  // uses 19 attributes, 1 size, 2 open, 3 read, 0 close (isc_file 0x12608,
+  // 0x11c08..0x11fa8). Addresses in the records are 0xa3df4000 + offset, the
+  // window om-isc backs (A_FILE).
+  const fileScenario = async () => {
+    const name = opts.fileName || 'C:\\DCIM\\100OLYMP\\P1010001.JPG';
+    const body = Buffer.from(opts.fileBody || 'JPEGDATA-from-the-MN-peer\n');
+    const cstr = (a) => { const b = mem.getBytes(a, 260); const z = b.indexOf(0); return b.subarray(0, z < 0 ? 260 : z).toString('latin1'); };
+    let pos = 0;
+    for (;;) {
+      const r = Buffer.from(await next(5, opts.runMs));
+      const kind = r.readUInt16LE(0), cmd = r.readUInt16LE(2);
+      let what = `kind ${kind} cmd ${cmd}`;
+      if (cmd === 19) { const p = cstr(r.readUInt32LE(8)); const hit = p === name; r.writeUInt32LE(hit ? 0x20 : 0, 0xc); r.writeInt32LE(hit ? 0 : -1, 0x10); what += ` attributes(${JSON.stringify(p)})`; }
+      else if (cmd === 1) { const p = cstr(r.readUInt32LE(8)); r.writeUInt32LE(0, 0xc); r.writeUInt32LE(body.length, 0x10); r.writeInt32LE(p === name ? 0 : -1, 0x14); what += ` size(${JSON.stringify(p)})`; }
+      else if (cmd === 2) { const p = cstr(r.readUInt32LE(8)), m = cstr(r.readUInt32LE(0xc)); r.writeUInt32LE(p === name ? 0x51 : 0, 0x10); pos = 0; what += ` open(${JSON.stringify(p)}, ${JSON.stringify(m)})`; }
+      else if (cmd === 3) { const n = Math.min(r.readUInt32LE(0xc) * r.readUInt32LE(0x10), body.length - pos); mem.setBytes(r.readUInt32LE(8), body.subarray(pos, pos + n)); pos += n; r.writeUInt32LE(n, 0x18); what += ` read(0x${r.readUInt32LE(8).toString(16)}, ${r.readUInt32LE(0xc)}, ${r.readUInt32LE(0x10)}, fp 0x${r.readUInt32LE(0x14).toString(16)}) -> ${n}`; }
+      else if (cmd === 0) { r.writeUInt32LE(0, 0xc); what += ` close(0x${r.readUInt32LE(8).toString(16)})`; }
+      else { console.log(`[peer] file request ${what}: not served`); continue; }
+      r.writeUInt16LE(1, 0);
+      tx(6, r, what);
+    }
+  };
+
+  const sc = { socket: sockScenario, cgi: cgiScenario, udp: udpScenario, olnet: olnetScenario, file: fileScenario }[opts.scenario] ?? null;
   if (sc) sc().catch((e) => console.log(`[peer] scenario stopped: ${e.message}`));
 
   await new Promise((res) => setTimeout(res, opts.runMs ?? 8000));
@@ -670,6 +723,8 @@ function selftest() {
   eq('alloc addr past the metadata block', h1.addr, pb + (1 << 12)); // block 1
   const h2 = peer.allocMem(4096);
   eq('second alloc -> next free block', h2.addr, pb + (5 << 12));     // block 5
+  // the A53's attach checks an allocated run's length markers (memblock_check)
+  eq('allocated runs keep their lengths (4, 1)', [peer.pool._runLen(h1.block), peer.pool._runLen(h2.block)], [4, 1]);
   // the shared view: a byte the A53 would write in its buffer is seen by the MN.
   peer.bufWrite(h1, 0, Buffer.from('HTTP/1.0 200 OK'));
   eq('shared buffer round-trips', peer.bufRead(h1, 0, 4).toString(), 'HTTP');
@@ -690,6 +745,8 @@ else if (cmd === 'live') {
   // send-spec: afterMs:node:port:hexbytes  e.g. 1500:4:26:0300000010000000
   // scenario=socket drives a TCP server over ports 3/4 live (socket .. accept,
   // recv, send, close); scenario=cgi answers isc_cgi's requests (11/12/13/16);
+  // scenario=file serves isc_file's GETs (5/6); scenario=olnet sends olnet=
+  // requests to isc_olnet (20/19);
   // rec=PATH writes every message to a JSON log; waitFile=PATH waitFor=TEXT
   // starts the scenario when the guest console log shows TEXT.
   const [memPath, sockPath, runMsS, ...rest] = process.argv.slice(3);
@@ -702,9 +759,11 @@ else if (cmd === 'live') {
     else if (s.startsWith('waitFile=')) opts.waitFile = s.slice(9);
     else if (s.startsWith('waitFor=')) opts.waitFor = s.slice(8);
     else if (s.startsWith('cgiDelayMs=')) opts.cgiDelayMs = +s.slice(11);
+    // olnet=CMD[:HEX][,CMD[:HEX]...] the isc_olnet requests (cmd in hex)
+    else if (s.startsWith('olnet=')) opts.olnet = s.slice(6).split(',').map((x) => { const [c, h = ''] = x.split(':'); return [parseInt(c, 16), Buffer.from(h, 'hex')]; });
     else { const [afterMs, node, port, hex] = s.split(':'); opts.send.push({ afterMs: +afterMs, node: +node, port: +port, bytes: hex.match(/../g).map((h) => parseInt(h, 16)) }); }
   }
   live(memPath, sockPath, opts);
 } else {
-  console.log('usage: node iscpeer.mjs selftest | magic | live <mem> <sock> [runMs] [afterMs:node:port:hex | scenario=socket|cgi|udp port=N afterMs=N rec=PATH ...]');
+  console.log('usage: node iscpeer.mjs selftest | magic | live <mem> <sock> [runMs] [afterMs:node:port:hex | scenario=socket|cgi|udp|file|olnet port=N afterMs=N olnet=CMD[:HEX],... rec=PATH ...]');
 }

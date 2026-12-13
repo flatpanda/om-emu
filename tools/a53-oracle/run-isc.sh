@@ -12,16 +12,18 @@ QEMU=${QEMU:-$HOME/qemu-om-build}       # or $HOME/qemu-src/qemu-11.1.2/build/qe
 IMG=${IMG:?set IMG to the extracted-image dir}
 OUT=${OUT:-/tmp/a53isc}
 SECS=${1:-45}; shift || true
-MEM=$OUT/iscmem.bin SOCK=/tmp/a53isc.sock MON=/tmp/a53iscmon.sock UART=/tmp/a53uart.sock
+MEM=$OUT/iscmem.bin
+# the sockets: override to run two oracles side by side
+SOCK=${SOCK:-/tmp/a53isc.sock} MON=${MON:-/tmp/a53iscmon.sock} UART=${UART:-/tmp/a53uart.sock}
 mkdir -p "$OUT"
 node "$HERE/qdts.mjs" "$IMG/nep1.dts" "$OUT/virt-nep1.dts"
 dtc -q -I dts -O dtb -o "$OUT/virt-nep1.dtb" "$OUT/virt-nep1.dts"
 rm -f "$MEM" "$SOCK" "$MON" "$UART" "$OUT/ram.bin"
-dd if=/dev/zero of="$MEM" bs=1 count=0 seek=$((0x80000)) 2>/dev/null
+dd if=/dev/zero of="$MEM" bs=1 count=0 seek=$((0x100000)) 2>/dev/null
 
 export OM_ISC_MEMDEV=iscmem OM_ISC_CHARDEV=isc0 OM_ISC_UARTDEV=uart0
 "$QEMU" -M virt,gic-version=3,virtualization=on,secure=off -cpu cortex-a53 -smp 2 -m 2G \
-  -object memory-backend-file,id=iscmem,size=0x80000,mem-path="$MEM",share=on \
+  -object memory-backend-file,id=iscmem,size=0x100000,mem-path="$MEM",share=on \
   -chardev socket,id=isc0,path="$SOCK",server=on,wait=off \
   -chardev socket,id=uart0,path="$UART",server=on,wait=off \
   -kernel "$IMG/Image" -dtb "$OUT/virt-nep1.dtb" -display none -serial none \

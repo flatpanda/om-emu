@@ -309,8 +309,8 @@ tagged "+shmem".
 | `hhhr` | 30 (48) | 31 (node 0, 112) | HHHR compute (live X). Port-30 request 48 bytes (matrix sizes + buffer handle); mmaps `/dev/mem`, `ISC_dcache_clean_range` over the result, replies 112 bytes on port 31 to CPU 0 (`hhhr.dis 0x133a0`, D). Confirmed live: a 48-byte request returns a 112-byte port-31 reply to node 0 (X). |
 | `isc_socket` | 3 (64) | 4 (node 1, 64) | BSD-socket bridge. Fixed 64-byte request/response records; 16 send sites = the 16 socket ops (socket/bind/connect/send/recv/…); bulk data through the MN's own buffers, mapped by `/dev/mem` (`isc_socket.dis 0x10e54/0x11220`, D). A TCP server round trip runs live (X, §9.1). |
 | `isc_cgi` | 11 (16), 12, 13, 16 (32) | 11 (node 1, 16), 12, 13, 16 (node 1, 32) | OI.Share HTTP CGI relay, the client side: an HTTP request goes to the MN, the MN's reply comes back, through one `ISC_alloc_mem` buffer (`isc_cgi.dis 0x10ea8..0x11914`, D). A GET and a POST run live (X, §9.1). +shmem. |
-| `isc_file` / `sd_reader` | 6 (?) | 5, 8 (node 1, ?) | FILEISCAM media serving; +shmem, `dcache_clean_inv_range` over the mapped file buffers (D). |
-| `isc_olnet` | 20 (?) | 19, 21 (node 1, ?) | Wi-Fi manager; +shmem. Absent radio → see below. |
+| `isc_file` / `sd_reader` | 6 (32) | 5, 8 (node 1, 32) | Media file GETs as the MN's FILEISCAM client: fileif calls in 32-byte records, the data through a `/dev/mem` window (§9.2, D; a GET runs live, X). |
+| `isc_olnet` | 20 (24) | 19, 21 (node 1, 24) | Wi-Fi manager: requests in an MN-allocated pool buffer named by its handle, events inline (§9.2, D; requests run live, X). Absent radio → see below. |
 | `blebridge` | 28 (?) | 28, 29 (node 1, ?) | BLE bridge to BSA; absent BT → see below. |
 | `wifi_remocon` / `wifi_upnp` / `wifi_mdns` | 1, 24, 25 | 1/2, 24, 25 | remote-control / UPnP / mDNS responders; +shmem for 24/25 (D). |
 | `dbgterm_server` | 15 | 15 (node 1) | debug-terminal relay; +shmem (D). |
@@ -445,9 +445,99 @@ method 1, `/get_commandlist.cgi?a=1`, REMOTE_ADDR 127.0.0.1; a POST of 8 bytes g
 method 2, the body at `+0x414`. The **reply chunk** the MN writes into the same buffer (at most `0x3080` bytes; MN
 `0x517dc636` clears that many, builds it and cleans the cache over it): `+4` u32 total length, `+8` u32 this chunk's
 length, `+0xc` u32 a slot (MN: a value from `0x517f55eb` minus 1; `isc_cgi` stores it in its shared memory, `0x10c24`;
-meaning ?), `+0x10` the data, which `isc_cgi` writes to FastCGI unchanged, so it starts with the CGI header lines (X:
-lighttpd took `Content-Type: text/plain` and passed the rest to `wget`; the MN's own header formats are at `0x51900788`
-and `0x5190d456`, D). A request body over one chunk and the MN's multi-chunk replies were not exercised live.
+the card slot, which `isc_file` reads back as its drive letter, §9.2), `+0x10` the data, which `isc_cgi` writes to
+FastCGI unchanged, so it starts with the CGI header lines (X: lighttpd took `Content-Type: text/plain` and passed the
+rest to `wget`; the MN's own header formats are at `0x51900788` and `0x5190d456`, D). A request body over one chunk and
+the MN's multi-chunk replies were not exercised live.
+
+### 9.2 `isc_file` and `isc_olnet`: ports 5/6/8 and 19/20/21 (2026-12-13; D, X)
+
+Read from both ends: the armhf daemons (`isc_file`, a lighttpd FastCGI child, and `isc_olnet`; offsets are theirs) and
+the MN code in the E143 main block (disasm notation; the MN's data addresses are run-time ones, the block at
+`0x60021020`), then run live in the oracle (X: `run-isc.sh` with `iscpeer.mjs`'s new `scenario=file` and
+`scenario=olnet`, the client again the console shell's `wget`). For `isc_file` the oracle's device now backs the
+daemon's `/dev/mem` window too (`om-isc.c` `A_FILE`), and the peer's pool keeps an MN-allocated run's length markers as
+`memblock_alloc` writes them (`0x362c`, D; before, `isc_olnet`'s attach of the MN's buffer failed `-1` in
+`memblock_check` and it sent no answer, X). S-A53ISC answers both (`emu/src/lab/a53isc.mjs` `fileRequest`, `olnetReq`,
+`olnetEvent`; `test_a53isc.mjs` replays the recorded records).
+
+**`isc_file`: the A53 is the MN's fileif client.** lighttpd maps the media extensions (`.jpg .wav .ori .orf .mpo .mov
+.avi .log .sns`, `fastcgi.conf`) to up to four `isc_file` processes; a named semaphore `/sem_fileif` (`0x12850`) lets
+one call out at a time. A call is a 32-byte record on port 5 to node 1: `+0` u16 0, `+2` u16 cmd (0..39), `+4` the
+record's own address, `+8..` the arguments. The MN's FILEISCAM task (`0x5089b3f0`, receive `0x5089b5af`) takes it only
+with `+0` 0 and cmd at most 40, runs the cmd through its table (`0x60a14330`), writes the results in place, sets `+0` to
+1 and returns the whole record on port 6 to node 4 (send `0x5089b5bd`). `isc_file`'s port-6 thread (`0x12c48`) receives
+only while a call is out (it waits on a semaphore the sender posts, `0x12c64` / `0x16bf0`), copies the cmd's result
+fields into the record `+4` names (handlers `0x156cc..0x16218` by the jump table `0x12d04`, the same cmd order as the
+MN's) and wakes the caller. The A53's other bytes are stack (X); FILEISCAM reads only the arguments
+(`0x5089b613..0x5089b7eb`, D). A GET uses five cmds (`0x12608`, `0x11c08..0x11fa8`, D; each its own builder, `0x148c0`,
+`0x13514`, `0x1366c`, `0x13918`, `0x1345c`, which no other code calls):
+
+| cmd | name (strings) | arguments (D) | results (D) | MN handler (D) | live (X) |
+|---|---|---|---|---|---|
+| 19 | attributes_read | `+8` path; `+0x10` -1 | `+0xc` attribute bits, `+0x10` 0 ok | `0x5089b7eb` | `0x20`, 0; a miss -1 |
+| 1 | filesize_get | `+8` path; `+0xc`, `+0x10` 0, `+0x14` -1 | `+0xc` ?, `+0x10` size, `+0x14` 0 ok | `0x5089b623` | 0, 26, 0 |
+| 2 | fopen | `+8` path, `+0xc` mode `"dr"`; `+0x10` 0 | `+0x10` the handle (0 failed) | `0x5089b63f` | `0x51` |
+| 3 | fread | `+8` buffer, `+0xc` 1, `+0x10` count, `+0x14` handle; `+0x18` 0 | `+0x18` count read | `0x5089b681` | 26 |
+| 0 | fclose | `+8` handle; `+0xc` -1 | `+0xc` | `0x5089b613` | 0 |
+
+The addresses are in `isc_file`'s window: `/dev/mem` mapped at A53 `0x2_a3df4000` for `0x80800` bytes (`0x11784`), named
+to the MN as `0xa3df4000` + offset (`0x1186c`), which FILEISCAM uses as is (`0x5089b318` passes `0x6.......`,
+`0xa.......` and `0xb.......` unchanged): the path at `+0` (512 bytes cleared per request), the mode at `+0x200`, the
+size outputs at `+0x400` / `+0x600`, the data at `+0x800` in reads of at most SDRW_BUF_SIZE, `0x80000` by default
+(`.data 0x2911c`; an environment `SDRW_BUF_SIZE=` in KiB overrides it, `0x12024`; lighttpd sets none, X). The path
+(`0x12454..0x125d4`): the drive letter `'C' + slot`, `:`, REQUEST_URI up to 255 bytes with one `/` of a leading `//`
+dropped, every `/` made `\`, one trailing `\` dropped (X: `C:\DCIM\100OLYMP\P1010001.JPG`, the same for `//DCIM/...`).
+The slot is the word `isc_cgi` keeps from the last chunk of each CGI reply (`isc_cgi` `0x118ec` -> `0x10c24`) in the
+36-byte shared memory `ftok("/usr/bin/isc_olnet", 'p')` both open (`0x11454`, `isc_cgi` `0x10b74`); 0 before any (X), so
+§9.1's slot word is the card slot. The order: attributes; a failure or a directory (bit `0x10`) writes nothing (X:
+lighttpd answered 500); size; a failure writes nothing; the header lines `Content-type: %s\nContent-Length: %lu\n\n`
+(the type by the path's last `.`, `0x1193c`: JPG `image/jpeg`, WAV `audio/wav`, ORF `image/x-olympus-orf`, MOV
+`video/quicktime`, AVI `video/x-msvideo`, ORI and MPO `application/octet-stream`, upper or lower case only, else
+`text/plain`); fopen, whose failure ends there with the header only and no fclose; freads until the size is read, a
+short one ending the data unwritten; fclose. Not a GET: nothing (`0x12688`). X: `wget` got `Content-type: image/jpeg`,
+`Content-Length: 26` and the peer's 26 bytes.
+
+Port 8 and kind 2 are a call-back the other way: FILEISCAM sends a record with `+0` 2 on port 6 (its second sender
+`0x5089b5e1`; the reply's receive on port 8 at `0x5089b605`), and `isc_file` takes only cmd `0x98` (`0x1333c`):
+`0x162a8` maps a 92-byte MN structure from `+8`, calls the A53 function its `+0x10` or `+0x14` holds when that equals
+`+4`, and returns the record on port 8 (`0x16524` / `0x16654`). The structures come from cmd 38 (`0x154f0`, which calls
+`0x166c4` at `0x15588` to test the codes 50, 51, 56, 84, 102, 152), whose wait for the answer is a stub returning -1
+(`0x15674`) and which nothing in `isc_file` calls (D). A kind other than 1 or 2 is dropped, and the port-6 thread then
+waits for a semaphore no one posts (`0x12c64`). S-A53ISC serves the GET and throws on kind 2 and on any record not
+answering the call it has out.
+
+**`isc_olnet`: requests in a pool buffer, events inline.** The MN's request helper (`0x517dc986`) allocates 4 KiB of the
+pool (`0x5002bf63`), refuses a length over 360, writes `{+0 u32 cmd, +4 u32 length, +8 data}` (360 bytes) into it and
+sends the 24-byte handle on port 20 to node 4 (`0x517dca58`); it waits on port 19 (`0x517dca7f`), copies the answer's
+first 32 bytes and, when `+4` is 0 and the caller wants data, `+8` bytes from `+0xc`; for cmds 7 and `0x68` it also
+copies 1446 bytes from `+0x20` to `0x62ca875c`, then frees the buffer. `isc_olnet` (`RecvOLNETReqInfo` `0x11a60`)
+attaches the handle, copies 360 bytes, detaches, hands cmd, data and length to its command thread over SysV message
+queues (`0x11ca8`, the answer `0x11cf8`), which runs the cmd's function from the table at `0x1abc0` (`SubCmdExec`
+`0x118dc`, 40-byte rows: cmd, function, name): CONFIG 1, OPEN 2, START 3, CLOSE 4, STOP 5, SCAN 6, SCAN_RESULTS 7, WPS
+8, GET_MAC `0x65`, GET_IP `0x66`, STA_ENUM `0x67`, AP_INFO `0x68`, IP_RENEW `0x69`, TTCP `0x12d`, RSSI `0x12e`,
+THROUGHPUT `0x12f`, MFG_COMMAND `0x130`, HEARTBEAT `0x131`, LIMIT_CHANGE `0x3e5`, LOG_LEVEL `0x3e6`. It then writes a
+32-byte answer header into the same buffer, `+0` `0x8000`, `+4` the result, `+8` the answer's length, `+0xc` its data
+(20 bytes of room), for cmds 7 and `0x68` 1446 bytes from its global `0x2e210` at `+0x20`, and returns the handle on
+port 19 to node 1 (`0x11eec`; `+8` u64 the A53 physical address, `+0x10` its user address, X). The header is one stack
+buffer cleared before the loop (`0x11ab8`), so a cmd that sets no answer leaves the previous length and data (X: CONFIG
+after GET_IP answered length 16). A failed attach sends nothing (`0x11bd8`, X above). X, no radio: LOG_LEVEL with 3 gave
+result 0, length 0; HEARTBEAT (`system("wl ver")`) result 1; GET_MAC result 19 with length 6; GET_IP result 0 with 16
+zero bytes. An event is 24 bytes on port 21 (`SendOLNETEvtInfo` `0x116f8`): `+0` u32 code, `+4` u32 length (0 with no
+data), `+8` the data, more than 16 bytes refused (`0x11770`); the senders `0x11f50..0x123a8`: Opened `0x4001`, Connected
+`0x4002` (4 bytes), Disconnected `0x4003` (4), Closed `0x4004`, ScanResults `0x4005`, StaEnum `0x4006` (4), Timeouted
+`0x4007`, IpChanged `0x4008` (16), WPSError `0x4009`; the MN's reader (`0x517f17aa`) switches on `+0`. S-A53ISC frames
+requests and answers (the header kept between requests) and hands the cmd to a back end, as for hhhr; `olnetEvent` sends
+an event with its sender's length. No event was seen live (no radio).
+
+**Open.** The commands' own behaviour is the back end's: with no radio the Wi-Fi ones answer as above (X) and nothing
+here stands for a radio. Which MN code sends which `isc_olnet` cmd, and what the MN does with each event are not read.
+`isc_file`'s other 34 cmds (directory, write, rename, ... by the builders from `0x13408` up to `0x154f0`, none called
+from the GET) are decoded only as far as the table above; size's `+0xc` is ?; FILEISCAM's kind-2 sender `0x5089b5e1` has
+no caller read. Not exercised live: a read over SDRW_BUF_SIZE, a fopen or fread failure, a directory, a slot other than
+0, SCAN_RESULTS / AP_INFO's 1446 bytes. Next on these lines: `blebridge` (sends on 28 fourteen times and 29 once,
+receives on 28) and `wifi_remocon` (1 / 2), `wifi_upnp` (24) and `wifi_mdns` (25), the last two with attached pool
+buffers (`iscports.mjs`); their records are not read.
 
 ## 10. Open questions
 
@@ -458,8 +548,8 @@ and `0x5190d456`, D). A request body over one chunk and the MN's multi-chunk rep
    `0x5003c8f4` was not re-scanned here).
 3. ~~Per-port payload formats~~ — **resolved (§9/§9.1, D; sccore + hhhr confirmed live, X):** message lengths and the
    sccore/hhhr bodies are decoded and round-trip live; the 64-byte socket record and 32-byte CGI record field layouts are
-   now named (§9.1, D) and paired with the MN CPU-1 marshallers in the E143 block. The `isc_file`/`olnet`/`ble` record
-   contents remain partly ? (lengths read, fields not fully named).
+   now named (§9.1, D) and paired with the MN CPU-1 marshallers in the E143 block; `isc_file`'s and `isc_olnet`'s records
+   are named and run live (§9.2, D, X). The `blebridge` and `wifi_*` record contents remain ? (ports read only).
 4. The precise `mapinfo` record layout and whether production ever takes the "from sd" path (the strings exist:
    `<arm load4>`, `<arm jtag sd0..2>`) (?).
 5. ~~The control-block magic~~ — **resolved (X):** `0x10f7` (`0x1000 | (config byte-sum & 0xff)`), confirmed by
@@ -480,5 +570,5 @@ and `0x5190d456`, D). A request body over one chunk and the MN's multi-chunk rep
    wrong page. With those fixed, and the console's RX given an interrupt so the inittab's shell takes commands
    (`uartsh.mjs`), a TCP server round trip over ports 3/4 and a CGI GET and POST over 11/12/13/16 run end to end against
    an in-guest `wget`. Since 2026-12-13 `sendto`, `recvfrom` and `select` run live too (§9.1, UDP). Still not
-   exercised: `connect`, `shutdown`, `get`/`setsockopt`, a CGI body over one chunk, a multi-chunk reply; the reply
-   chunk's slot word (?).
+   exercised: `connect`, `shutdown`, `get`/`setsockopt`, a CGI body over one chunk, a multi-chunk reply. The reply
+   chunk's slot word is the card slot (§9.2, D).

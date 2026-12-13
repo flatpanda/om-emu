@@ -105,9 +105,10 @@ export async function dispswitchSession() {
   }
   // E143's default, control camapp 3: S2's rec view is the application's own, on the GUI's rec view screen with its
   // panel (477: the screen's panel word, set by 0x511fa2fb, X), and LV is the application's own switch (native), whose
-  // re-entry builds the shooting screen
+  // re-entry builds the shooting screen. At the selfie start (the mutant monpins-selfie): at the normal start a blank
+  // store's MODE_RECVIEW is 0 and the firmware shows no rec view (docs/hle-gaps/4.7.md 4.7.24, test_takepic.mjs)
   if (MODEL === 'E143') {
-    const { pl, s, at, e, rec } = recviewSwitch({}, null);
+    const { pl, s, at, e, rec } = recviewSwitch({ x_mutant: 'monpins-selfie' }, null);
     const sw = rec?.switch, panel = () => s.lab.panels.at(-1)?.[1];
     ok(s.lab.state() === 0x0108 && JSON.stringify(sw?.screen) === JSON.stringify({ from: ['0x0108', 477], to: ['0x0108', 10] }) && at.panel === 477,
       `${MODEL} camapp 3: 100 ms after S2 the rec view screen shows panel 477: ${JSON.stringify({ at, screen: sw?.screen })}`);

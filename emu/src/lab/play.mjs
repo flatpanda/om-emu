@@ -3270,8 +3270,9 @@ export class PlaySession extends N.NavSession {
   // without it the step saw no output change (docs/hle-gaps/4.1.md 4.1.36).
   native_switch(want, cause) {
     const lab = this.lab, d = lookup(D.DEVICE, want), from = this.device;
-    // (through-no-resend is S-THROUGH's, not a switch's; no-chain-rest leaves H-CHAINREST out here as in the lab's own)
-    if (this.opts.mutant && !['through-no-resend', 'no-chain-rest'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
+    // (through-no-resend is S-THROUGH's, not a switch's; no-chain-rest leaves H-CHAINREST out here as in the lab's own;
+    // monpins-selfie and lvstate-default are the start's, A-MONPINS-2's and H-LVSTATE's)
+    if (this.opts.mutant && !['through-no-resend', 'no-chain-rest', 'monpins-selfie', 'lvstate-default'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
     if (BOARD.vsc.kind === 3) throw new ValueError(`display switch under control camapp 3 on ${MODEL} (VSC kind 3): the channel's line time at the firmware's own open is not set`);
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;

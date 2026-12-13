@@ -24,7 +24,12 @@
 //               by nothing where the callback is 0: the task's state machine takes request 1 in its idle state,
 //               writes the chip and, at the transfer's end (request 10), defers a call of the callback when it is not
 //               0 (body: 0x500563e1, 0x500568f3, 0x50056907; the PBH's deferred call 0x50054ba3 the same bytes; the
-//               PBH's API also calls it itself while the PBH is in its state 5; docs/hle-gaps/4.1.md 4.1.25). What
+//               PBH's API also calls it itself while the PBH is in its state 5; docs/hle-gaps/4.1.md 4.1.25); the
+//               body expander's key read (request 2, UI_IN's module init's 0x5014d97a through 0x50055f8c, which waits
+//               for the flag) by its answer {0, the count, the events} in the caller's buffer and the flag's bit 1:
+//               the events are the session's keys held at the start in the group the read fills (each its byte and
+//               bit, as UI_IN's 0x5014da91 reads them; none in a session without --held), since the chip's registers
+//               are not modelled (docs/hle-gaps/4.7.md 4.7.27). What
 //               the expanders' pins do is not modelled; any other request stops the session. A body whose power-off
 //               sends no expander a command (E147) has none in the lab
 //   S-SHUTDOWN  with the USB cable in under camapp 1 or 2 (E146's and E147's idle, E143's with usb_idle in or after a
@@ -87,6 +92,12 @@ function powerFacts() {
 export const POWER_OFF = powerFacts();
 // the PBH expander's request the GIO extension's write sends (src/fw/facts.mjs POWER_OFF_LIB, with its evidence)
 const IOEXP_WRITE = POWER_OFF_LIB.ioexp_write;
+// the body expander's request UI_IN's key read sends (E143 0x50055f8c from 0x5014d97a): {+24 its answer's buffer}.
+// The task's handler (E143 0x50056462, D) reads the chip's registers 0x0b..0x0e (its table 0x601199f4) one by one:
+// a byte 0x7f ends the read, any other goes to the buffer's +2 + i without its bit 7 and the read goes on while bit
+// 7 was set; then {+0 0, +1 the count} and the completion flag's bit 1. The keys held are what the chip reports, which
+// the lab does not model: S-IOEXP answers with the session's held keys of the group the read fills (held_keys below)
+const IOEXP_HELD = POWER_OFF_LIB.ioexp_held, HELD_BUFFER = 24, HELD_READS = 4;
 
 // the lab time the power-off may take, from the shutdown's call to its last write: the run in the lab takes about
 // 0.1 s (X); the firmware's own waits on the way end in 1 to 5 s (the IO expanders', PER_SCPU's), so a stuck path
@@ -107,9 +118,10 @@ const REQUEST_WORD = 0x9c;
 
 // S-IOEXP: the IO expanders' requests, from the bring-up on
 export class IoExpanders {
-  // lab: the PlayLab; f: power.off ioexp
-  constructor(lab, f) {
-    this.lab = lab; this.f = f;
+  // lab: the PlayLab; f: power.off ioexp; held_keys: () => the events of the keys held for the body expander's key
+  // read (each byte the handler would store, its bit 7 clear), or null where the session gives none (the read refused)
+  constructor(lab, f, held_keys = null) {
+    this.lab = lab; this.f = f; this.held_keys = held_keys;
     this.taken = [];               // every request taken {expander, cmd, from}
     this.pending = [];             // completions due at the next idle point
     this.log = [];                 // [kind, detail] of every completion, until taken
@@ -123,6 +135,7 @@ export class IoExpanders {
   request(name, h, r) {
     const lab = this.lab, f = this.f, cmd = r.d0 & 0xFFFF, data = r.a0 >>> 0;
     this.taken.push({ expander: name, cmd, from: where(r.mdr) });
+    const ev = data !== 0 && name === 'body' && cmd === IOEXP_HELD ? this.held_keys?.() ?? null : null;
     if (data === 0) {
       const flag = lab.sim.read(f[name].flag, 2), id = flag[0] | flag[1] << 8;
       this.pending.push(() => {
@@ -138,6 +151,17 @@ export class IoExpanders {
       const pins = lab.sim.u32(data) >>> 0, word = lab.sim.u32(data + 8) >>> 0, cb = lab.sim.u32(data + 16) >>> 0, arg = lab.sim.u32(data + 20) >>> 0;
       if (cb) this.pending.push(() => lab.calls(disasm(cb), { a0: arg }, ISR_SP, ISR_CALLER, 5000));
       this.log.push(['ioexp', `${name} request ${cmd} (the GIO extension's write, pins ${h8(pins)}, word ${word}) from ${where(r.mdr)}: ${cb ? `its callback ${h8(disasm(cb))}` : 'no callback'}`]);
+    } else if (ev !== null) {
+      // the key read: the events at the buffer's +2, their count at +1, 0 at +0, then the completion flag's bit 1, as
+      // the handler ends (fewer than HELD_READS: the handler stops at the fourth register whatever it holds)
+      const buf = lab.sim.u32(data + HELD_BUFFER) >>> 0, flag = lab.sim.read(f.body.flag, 2), id = flag[0] | flag[1] << 8;
+      if (ev.length >= HELD_READS || ev.some((e) => e !== (e & 0x7F) || e === 0x7F)) throw new PowerError(`S-IOEXP: the body expander's key read: held key events ${ev.map((e) => h8(e)).join(' ')}: not ${HELD_READS - 1} or fewer of 7 bits`);
+      this.pending.push(() => {
+        lab.sim.write(buf, Uint8Array.from([0, ev.length, ...ev]));
+        const rc = K.isr_call(lab.lt, K.SVC.iset_flg, { d0: id, d1: 1 });
+        if (rc !== K.E_OK) throw new PowerError(`S-IOEXP: iset_flg(${id}, 1) = ${rc}`);
+      });
+      this.log.push(['ioexp', `${name} request ${cmd} (the key read, buffer ${h8(buf)}) from ${where(r.mdr)}: ${ev.length} held (flag ${id} bit 1)`]);
     } else throw new PowerError(`S-IOEXP: ${name} request ${cmd} with data ${h8(data)} from ${where(r.mdr)}: not modelled (the expanders' tasks do not run)`);
     h.finish(r, { d0: 0 });
   }

@@ -15,27 +15,38 @@
 //                    ad_errlog count, checked by the units); and the same screen,
 //                    frame and lab time both ways at the start and after each of MENU, down, OK, MENU (the key
 //                    handling; the lab times within one turn of each other native core, A-INTERLEAVE). The default with no cable: usb_idle out, the scan's reply PC13 high, the USB switch
-//                    0x0400 at its no-cable state in the producer group's image, nothing decoded at the start
+//                    0x0400 at its no-cable state in the producer group's image, nothing decoded at the start.
+//                    The key read (E143 0x5014d97a, E146 0x501516db; docs/hle-gaps/4.7.md 4.7.27): natively, one
+//                    request 2 to the body IO expander (S-IOEXP), group 3's old state 0xff x 5 and the expander's
+//                    callback word set to the read's callback, the group's release codes no longer decoded at the
+//                    start; the control (no-uiininit) leaves the word 0 and decodes them; with --held menu the
+//                    read's answer holds MENU's event 0x01 and the old state its bit at 0 (fd ff ff ff ff)
 //   node emu/test/test_uiininit.mjs [units|session]
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 // Per body (D): UI_IN's module init and its calls; its two stores; the offset of its ret; the SCPU init's factor for
 // bit 0 of word 0x90 (`mov (a0),d0; btst 1,d0; beq; mov 1,d0`, a0 = 0x98e00090); the key step's key-table list (E143
 // 0x5014e3c8: `mov 0x6034f958,a0`); the IRQ 320 callback count byte (E143 0x5004df0f, E146 0x5004f991, E147
-// 0x5004f6ce); UI_IN's boot key word (src/fw/ports.mjs FACTS boot.key); the producer group (play.mjs PRODUCER_GROUP)
+// 0x5004f6ce); UI_IN's boot key word (src/fw/ports.mjs FACTS boot.key); the producer group (play.mjs PRODUCER_GROUP);
+// the key read (play.mjs ioexpKeysRead): group 3's working image and old state, the record (the run-time copy of the
+// callback after the init), the expander's registration and its word, the expander's key request (E147: none)
 const FACTOR_BYTES = [0x70, 0xF8, 0xEC, 0x01, 0xC8, 0x06, 0x80, 0x01];
 const BODIES = {
   E143: { init: 0x5014BF91, calls: [0x5014CB5F, 0x5014E3AB, 0x5014CE00, 0x5014D49E, 0x5005D36A, 0x5014D62E, 0x5014D97A],
     stores: [0xA32DAB3C, 0xA32DABA4], ret: 0x32, factor: 0x5004DDDA, keyTables: 0x6034F958, callbacks: 0xA32BFF5C,
-    bootKey: 0xA32DAB30, producer: 4, adErrs: 0, adOpens: 1 },
+    bootKey: 0xA32DAB30, producer: 4, adErrs: 0, adOpens: 1,
+    keyRead: { init: 0x5014D97A, image: 0x62988821, bytes: 5, old: 0x6298881C, record: 0x6016EA0A, register: 0x50055F73,
+      word: 0xA32C543C, request: 0x50055F8C, group: 3 } },
   E146: { init: 0x5014FCF2, calls: [0x501508C0, 0x5015210C, 0x50150B61, 0x501511FF, 0x5005EDEC, 0x5015138F, 0x501516DB],
     stores: [0xA32DAB3C, 0xA32DABA4], ret: 0x32, factor: 0x5004F85C, keyTables: 0x6034FAAC, callbacks: 0xA32BFF5C,
-    bootKey: 0xA32DAB30, producer: 4, adErrs: 0, adOpens: 1 },
+    bootKey: 0xA32DAB30, producer: 4, adErrs: 0, adOpens: 1,
+    keyRead: { init: 0x501516DB, image: 0x629B3305, bytes: 5, old: 0x629B3300, record: 0x6017276B, register: 0x500579F5,
+      word: 0xA32C543C, request: 0x50057A0E, group: 3 } },
   E147: { init: 0x5015704B, calls: [0x50157D7D, 0x50159460, 0x50158038, 0x50158F84, 0x50059F64, 0x50159114],
     stores: [0xA32D9CA4, 0xA32D9D08], ret: 0x2D, factor: 0x5004F5A7, keyTables: 0x603595E4, callbacks: 0xA32BFF60,
     bootKey: 0xA32D9C98, producer: 6, adErrs: 0, adOpens: 4 },
 };
-const SCPU_WORD4 = 0x98E00004, POWER = 0x000C, USB_SWITCH = 0x0400;
+const SCPU_WORD4 = 0x98E00004, POWER = 0x000C, USB_SWITCH = 0x0400, MENU = 0x0089;
 const KEYS = ['menu', 'down', 'ok', 'menu'];
 
 const tester = () => {
@@ -50,7 +61,7 @@ export async function uiinInitUnits() {
   const B = BODIES[MODEL];
   if (!B) return t;
   const { loadImage } = await import('../checks/lib/env.mjs');
-  const { uiinInitCalls, WAKE_POWER_BUTTON } = await import('../src/lab/play.mjs');
+  const { uiinInitCalls, WAKE_POWER_BUTTON, ioexpKeysRead, ioexpKeysImage } = await import('../src/lab/play.mjs');
   const { runtime } = await import('../src/lab/hle.mjs');
   const { imageView } = await import('../src/fw/image.mjs');
   const image = loadImage(), v = imageView(image, IMAGE_BASE, MODEL), f = MODEL_INFO.uiin_init;
@@ -75,11 +86,30 @@ export async function uiinInitUnits() {
   let e = null;
   try { uiinInitCalls(bad, B.init); } catch (x) { e = x; }
   ok(e !== null && /not a call or its ret/.test(e.message), `${MODEL}: control: an init without its ret is refused: ${e?.message ?? 'read'}`);
+  // the key read: the entry's, its addresses read from its bytes; E147 has none
+  const K = B.keyRead;
+  ok((f.ioexp_keys ?? null) === (K?.init ?? null) && (!K || calls.includes(K.init)), `${MODEL}: the entry's key read ${f.ioexp_keys && h8(f.ioexp_keys)}`);
+  if (K) {
+    const got = ioexpKeysRead(image, K.init);
+    ok(Object.keys(K).every((k) => got[k] === K[k]), `${MODEL}: the key read's addresses ${JSON.stringify(Object.fromEntries(Object.entries(got).map(([k, x]) => [k, k === 'bytes' || k === 'group' ? x : h8(x)])))}`);
+    // control: another instruction where its registration call is is refused
+    const b2 = new Uint8Array(image), at = runtime(K.init) - IMAGE_BASE + 0x66;
+    b2[at] = 0xCD;
+    let e2 = null;
+    try { ioexpKeysRead(b2, K.init); } catch (x) { e2 = x; }
+    ok(e2 !== null && /not the instructions/.test(e2.message), `${MODEL}: control: a key read without its registration call is refused: ${e2?.message ?? 'read'}`);
+  }
+  // 0x5014da91's application of the events: none leaves the fill; MENU's 0x01 clears byte 0's bit 1; a release (bit 7)
+  // sets it again; with RIGHT (0x02) held a second press of 0x02, 0x03, 0x12, 0x13 is not applied, its release is
+  const hx = (a) => Array.from(a, (x) => x.toString(16).padStart(2, '0')).join('');
+  ok(hx(ioexpKeysImage(5, [])) === 'ffffffffff' && hx(ioexpKeysImage(5, [0x01])) === 'fdffffffff' && hx(ioexpKeysImage(5, [0x01, 0x81])) === 'ffffffffff'
+    && hx(ioexpKeysImage(5, [0x02, 0x03, 0x13])) === 'fbffffffff' && hx(ioexpKeysImage(5, [0x02, 0x82, 0x13])) === 'fff7ffffff' && hx(ioexpKeysImage(5, [0x51])) === 'ffffffffff',
+    `the key read's events: ${hx(ioexpKeysImage(5, [0x02, 0x03, 0x13]))} ${hx(ioexpKeysImage(5, [0x02, 0x82, 0x13]))}`);
   return t;
 }
 
 // a session's start and KEYS on the process's model; usb_idle 'in' or null (the default)
-async function startAndKeys(mutant, usb, B) {
+async function startAndKeys(mutant, usb, B, held = null) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -87,7 +117,7 @@ async function startAndKeys(mutant, usb, B) {
   const { uiin_layout, G4_IMAGE } = await import('../src/lab/play.mjs');
   const { MODEL_INFO } = await import('../src/fw/model.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, ...(usb && { usb_idle: usb }) };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, x_mutant: mutant }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, x_mutant: mutant, ...(held && { held }) }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab;
   const group = uiin_layout(lab.image).groups[B.producer], usbAt = group.entries.find((x) => x[2] === USB_SWITCH);
@@ -95,7 +125,8 @@ async function startAndKeys(mutant, usb, B) {
   const at = () => ({ gui: pl.status_doc?.gui_name ?? null, frame: pl.frame?.[3] ?? null, ns: lab.lab_time() });
   const r = { used: pl.stand_ins_in_use(), init: s.uiin_init ?? null, boot_key: s.boot_key ?? null, key: lab.sim.u32(B.bootKey),
     factor: lab.sim.read(MODEL_INFO.uiin_init.wake[0], 2)[0], callbacks: lab.sim.read(B.callbacks, 1)[0], word4: lab.sim.u32(SCPU_WORD4), states: [],
-    usb_idle: s.usb_idle, idle_codes: s.idle_codes ?? null,
+    usb_idle: s.usb_idle, idle_codes: s.idle_codes ?? null, ioexp: s.ioexp?.taken.map((x) => `${x.expander} ${x.cmd}`) ?? null,
+    cbword: B.keyRead ? lab.sim.u32(B.keyRead.word) >>> 0 : null,
     usb_bit: usbAt ? [(img[usbAt[0]] >> usbAt[1]) & 1, usbAt[4]] : null };
   // A-INTERLEAVE: the lab time one turn of each other native core can add where a step ends between two turns (its
   // quantum of instructions at the machine time's ns each); 0 with CPU 0 alone or under lab time
@@ -103,7 +134,7 @@ async function startAndKeys(mutant, usb, B) {
   r.turn_ns = cores?.time ? cores.others.length * cores.quantum * cores.time.nsPerInsn : 0;
   pl.publish_status?.();
   r.states.push(at());
-  if (!usb || usb === 'in') {
+  if ((!usb || usb === 'in') && !held) {
     for (const k of KEYS) {
       // a press's waits as the Player's WAIT tokens, as host/session.mjs sends them (the Player takes no 'wait' input):
       // E146's MENU opens the menu in the wait after the release, E143's within the key's step
@@ -155,6 +186,21 @@ export async function uiinInitSession() {
   ok(d.usb_idle === 'out' && n.usb_idle === 'in' && d.init?.scan?.reply === '04880100' && d.usb_bit?.[0] === 1 - d.usb_bit[1] && n.usb_bit?.[0] === n.usb_bit[1]
     && JSON.stringify(d.idle_codes) === JSON.stringify(n.idle_codes.filter((c) => (c & 0xFFFF) !== USB_SWITCH)) && JSON.stringify(d.init?.errlog) === errlog,
     `${MODEL}: the default start: usb_idle ${d.usb_idle}, scan ${JSON.stringify(d.init?.scan)}, the USB switch [bit, polarity] ${JSON.stringify(d.usb_bit)} (cable in ${JSON.stringify(n.usb_bit)}), start codes ${d.idle_codes?.map(h8)} / ${n.idle_codes?.map(h8)}`);
+  // the key read (docs/hle-gaps/4.7.md 4.7.27): natively one key request to the body expander and its effects; the
+  // control has neither (the word 0, group 3's keys' release codes decoded against an old state of 0)
+  const K = B.keyRead;
+  if (K) {
+    const g3 = (c) => c.filter((x) => (x >>> 16) === 0x0201 && [0x120A, 0x0089, 0x0008, 0x1205, 0x0006, 0x0087, 0x0007, 0x0084].includes(x & 0xFFFF));
+    const ik = n.init?.ioexp_keys;
+    ok(ik?.group === K.group && ik.old === 'ffffffffff' && ik.held.length === 0 && ik.callback === h8(K.record) && n.cbword === K.record && d.cbword === K.record
+      && n.ioexp?.filter((x) => x.startsWith('body')).join() === 'body 2' && !n.init.left.includes(h8(K.init)) && n.init.calls.includes(h8(K.init)),
+      `${MODEL}: the key read: ${JSON.stringify(ik)}, callback word ${h8(n.cbword)}, expander requests ${n.ioexp}`);
+    ok(o.cbword === 0 && !o.init && !o.ioexp?.some((x) => x.startsWith('body')) && g3(o.idle_codes).length === 8 && g3(n.idle_codes).length === 0,
+      `${MODEL}: control (no-uiininit): callback word ${h8(o.cbword)}, expander requests ${o.ioexp}; group 3's release codes at the start ${g3(o.idle_codes).map(h8)} without, ${g3(n.idle_codes).map(h8)} with the init`);
+    const m = await startAndKeys(null, 'in', B, ['menu']), mk = m.init?.ioexp_keys;
+    ok(mk?.old === 'fdffffffff' && JSON.stringify(mk.held) === '["0x0001"]' && !m.idle_codes.includes(0x02000000 | MENU) && o.idle_codes.includes(0x02010000 | MENU),
+      `${MODEL}: --held menu: the key read ${JSON.stringify(mk)}, MENU's press at the start ${m.idle_codes.includes(0x02000000 | MENU)}`);
+  }
   return t;
 }
 

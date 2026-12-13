@@ -2,8 +2,10 @@
 //   ioexpUnits     (no firmware) the stand-in on a stub of the lab: request 1 with data on either expander (the GIO
 //                  extension's write) is taken and finished at the post, its callback called at the next idle point
 //                  with its argument where it is not 0 and nothing called where it is 0 (AUD_MAIN's pin writes pass
-//                  none); a request without data completes by its flag's bit 1; any other request with data stops the
-//                  session
+//                  none); a request without data completes by its flag's bit 1; the body's key read (request 2, its
+//                  buffer at +24) is answered where the session gives held keys (one completion due, logged with the
+//                  count; docs/hle-gaps/4.7.md 4.7.27), and stops where it gives none (null), on the PBH, and with 4
+//                  events or one of 8 bits; any other request with data stops the session
 //   ioexpShapes    (the firmware's bytes, E143 and E146; E147 has no expander code) the two senders of request 1, `mov
 //                  a0,a2; mov d0,d3; call port; mov d0,d2; ...; cmp 3,d1; bne` (E143 0x500541f3 PBH, 0x50056006 body),
 //                  each building {+0 mask, +4 port, +8 word, +16 callback, +20 argument} and posting request 1 with
@@ -71,6 +73,23 @@ export async function ioexpUnits() {
   let thrown = null;
   try { hooks.get(f.body.post)(h, { d0: 2, a0: 0x1000, mdr: 0x50055fc6 + RT }); } catch (e) { thrown = e.message; }
   ok(thrown !== null && /S-IOEXP: body request 2 with data 0x00001000 .*not modelled/.test(thrown), `body request 2 with data stops: ${thrown}`);
+  // the key read where the session gives held keys: answered (a completion due); the held keys' answer null (the read
+  // from elsewhere than UI_IN's init), the PBH's request 2, four events or an 8-bit event: stopped
+  let held = [0x01];
+  const io2 = new IoExpanders(lab, f, () => held);
+  io2.install();
+  mem.set(0x4000 + 24, 0x5000);
+  hooks.get(f.body.post)(h, { d0: 2, a0: 0x4000, mdr: 0x50055fcb + RT });
+  ok(io2.pending.length === 1 && /body request 2 \(the key read, buffer 0x00005000\) .*: 1 held \(flag 136 bit 1\)/.test(io2.take_log().at(-1)?.[1] ?? ''), `the key read with MENU held: one completion due (${io2.pending.length})`);
+  io2.pending.length = 0;
+  const stops = (expander, ev) => {
+    held = ev;
+    try { hooks.get(f[expander].post)(h, { d0: 2, a0: 0x4000, mdr: 0x50055fcb + RT }); } catch (e) { return e.message; }
+    return null;
+  };
+  const [none, pbh, four, wide] = [stops('body', null), stops('pbh', []), stops('body', [1, 2, 3, 4]), stops('body', [0x81])];
+  ok(/body request 2 with data .*not modelled/.test(none ?? '') && /pbh request 2 with data .*not modelled/.test(pbh ?? '') && /held key events/.test(four ?? '') && /held key events/.test(wide ?? '') && io2.pending.length === 0,
+    `the key read refused: ${none}; ${pbh}; ${four}; ${wide}`);
   return { checks, bad };
 }
 
@@ -157,6 +176,7 @@ export async function ioexpSession() {
       idle(1000);
       const movie = s.status().mode_dial_positions.findIndex((p) => p.name === 'MOVIE');
       const n0 = s.ioexp.taken.length;
+      s.ioexp.take_log();                            // (the bring-up's: UI_IN's key read, 4.7.27, and the PBH's writes)
       let stop = null;
       try { s.switch_input('mode_dial', movie); s.camapp.pump(); idle(2000); } catch (e) { stop = e.message; }
       const body = s.ioexp.taken.slice(n0).filter((x) => x.expander === 'body');

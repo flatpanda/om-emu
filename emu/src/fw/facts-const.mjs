@@ -47,7 +47,7 @@ export const POWER_OFF_E143 = {
   ioexp: { body: { post: 0x50056A85, flag: 0x60043170 }, pbh: { post: 0x50054EDE, flag: 0x60043180 } },
   poll: { at: 0x5005CEAF, pin: 102 },
 };
-export const POWER_OFF_LIB = { ioexp_write: 1 };
+export const POWER_OFF_LIB = { ioexp_write: 1, ioexp_held: 2 };
 export const POWER_LATER_E143 = { handler: 0x5004408F, early: 0x50044ED7, late: 0x50044F7D, a: 0xA32BFB58, c: 0xA32BFB59 };
 export const TOUCH_INIT_E143 = 0x501E3DCA, TOUCH_TASK_E143 = 0x501E3EAC, TOUCH_TASK_ID_E143 = 0x60042DCC, OLYTAST_E143 = 0x5002C546;
 export const OLYEVWT_E143 = 0x5002BDD8, TP_FLAG_E143 = 0x6004306C;

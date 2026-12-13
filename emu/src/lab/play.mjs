@@ -21,7 +21,7 @@ import { SCAN_IDLE } from './scpudev.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
-import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../fw/facts.mjs';
+import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake, POWER_OFF_LIB } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import * as D from './display.mjs';
 import * as IRQ from './irq.mjs';
@@ -124,14 +124,15 @@ export function usbIdle(o, env = null) {
 }
 // H-UIININIT (src/fw/models.mjs uiin_init; docs/hle-gaps/4.7.md 4.7.17): on a body that gives it, UI_IN's module init
 // runs natively at the bring-up in place of H-UIINRING, S-BOOTKEY and H-UIINSCAN: its calls, read from its bytes, in its
-// order, but for the ones the body's entry leaves out (E143: 0x5014d97a, 4.7.21; E146: 0x501516db, 4.7.23; E147:
-// none, 4.7.26). Its key
+// order, but for the ones the body's entry leaves out (E143's and E146's key read, ioexp_keys, where S-IOEXP does not
+// run, 4.7.27; E147 none, 4.7.26). Its key
 // step (E143 0x5014e3ab) stores the boot key from the key table at the wake factor, configures the SCPU's ports from
 // its bit table (0x5004e3fc, A-SCPU-4), clears the SCPU interface's word 0x04 and registers UI_IN's IRQ 320 callback
 // (H-UIINPORT's registration); 0x5014d49e sets the producer group's image and old state (PRODUCER_GROUP: E143's group
 // 4, E147's group 6); the port scan is H-UIINSCAN's request;
 // the key init (E143 0x5014d62e, E146 0x5015138f, E147 0x50159114) reads and arms group 1's GIO key pins (H-GIOKEYS,
-// below uiinKeyPins).
+// below uiinKeyPins); the key read (E143 0x5014d97a, ioexpKeysRead below) asks the body IO expander for group 3's
+// keys held (S-IOEXP's answer).
 // S-WAKEFACTOR: the SCPU init, which stores the wake factor, does not run (the halfword stays 0, the factor of a start
 // with the interface's bit 1 of word 0x00 clear, E143 0x5004ddbe..ca, D), so the lab sets it to the power button's,
 // 1: the factor the init stores for bit 0 of the interface's word 0x90 (0x5004ddda..e2, D), whose key table entry is
@@ -201,6 +202,58 @@ export function uiinInitCalls(image, init) {
     if (calls.length > 16) throw new PlayError(`H-UIININIT: UI_IN's module init ${h8(init)} makes more than 16 calls`);
   }
   return { stores, calls };
+}
+// UI_IN's key read (src/fw/models.mjs uiin_init.ioexp_keys; docs/hle-gaps/4.7.md 4.7.27), E143 0x5014d97a, E146
+// 0x501516db (the same instructions but for addresses, D): `mov image,a3` and a loop of `cmp N,d1` that fills the N
+// bytes of the group's working image with 0xff (+0, +0x12); the body expander's key read (`call` at +0x18: E143
+// 0x50055f8c, request 2 into a stack buffer {status, count, events}), whose events, when the status is 0 and the count
+// below 4, each go through 0x5014da91 (the event's bit 7 the level, bits 6..4 the byte, bits 3..0 the bit); the image
+// copied to the group's old state (`mov old,a0` at +0x49); `mov record,d0` (+0x5b) stored at the stack's +16 and
+// passed to the expander driver's registration (`call` at +0x66: E143 0x50055f73, which stores the record's word in
+// `mov d0,(word)` at its +9: 0xa32c543c); `ret [d2,a2,a3],32` (+0x6d). The record is the run-time copy of the
+// function after the init (+0x70: E143 0x5014d9ea at 0x6016ea0a), the callback the expander task's FIFO read calls
+// (its event 4, E143 0x50057026) with its event list; it applies the events as the init does, pushes the image as a record of the
+// group (0x5014cb74) and sets UI_IN's flag. The group is the one whose old state the init copies to (E143's and
+// E146's group 3). Returns {init, image, bytes, old, record, register, word, request, group}; throws where a byte
+// is not the instruction it should be
+export function ioexpKeysRead(image, init) {
+  const v = imageView(image, IMAGE_BASE, MODEL), at = runtime(init), is = (o, ...b) => b.every((x, k) => v.u8(at + o + k) === x);
+  const rel = (o) => disasm((at + o + v.u32(at + o + 1)) >>> 0);
+  if (!is(0, 0xFC, 0xDF) || !is(0x12, 0xA5) || !is(0x18, 0xDD) || !is(0x49, 0xFC, 0xDC) || !is(0x5B, 0xFC, 0xCC) || !is(0x66, 0xDD) || !is(0x6D, 0xDF, 0xB0, 0x20)) {
+    throw new PlayError(`UI_IN's key read ${h8(init)}: not the instructions of E143's 0x5014d97a at +0, +0x12, +0x18, +0x49, +0x5b, +0x66, +0x6d`);
+  }
+  const register = rel(0x66), r = runtime(register);
+  if (v.u8(r + 9) !== 0xFC || v.u8(r + 10) !== 0x81) throw new PlayError(`UI_IN's key read ${h8(init)}: its registration ${h8(register)} has no mov d0,(abs32) at +9`);
+  const k = { init, image: v.u32(at + 2), bytes: v.u8(at + 0x13), old: v.u32(at + 0x4B), record: v.u32(at + 0x5D) >>> 0, register, word: v.u32(r + 11) >>> 0, request: rel(0x18) };
+  if (disasm(k.record) !== init + 0x70) throw new PlayError(`UI_IN's key read ${h8(init)}: its record ${h8(k.record)} is ${h8(disasm(k.record))}, not the function after it (${h8(init + 0x70)})`);
+  const groups = uiin_layout(image).groups, g = groups.map((x, i) => [x, i]).filter(([x]) => x.old === k.old);
+  if (g.length !== 1 || g[0][0].bytes !== k.bytes) throw new PlayError(`UI_IN's key read ${h8(init)}: its old state ${h8(k.old)} of ${k.bytes} bytes is ${g.length} groups' (${g.map(([x, i]) => `${i}: ${x.bytes} bytes`).join(', ')})`);
+  return { ...k, group: g[0][1] };
+}
+// the key read's events for the group's image (the lab's: S-KEYBITS' with --held): each key entry held (its bit at
+// its polarity) as (byte << 4) | bit, the event the init applies at level 0; an entry whose polarity is 1 is refused
+// (an event of level 0 clears the bit: its held level is 0, D, 0x5014dadf..e9)
+export function ioexpHeldEvents(image, g, img) {
+  const out = [];
+  for (const [b, bit, code, type, pol] of uiin_layout(image).groups[g].entries) {
+    if (type !== 2 || ((img[b] >> bit) & 1) !== pol) continue;
+    if (pol !== 0) throw new PlayError(`UI_IN's key read: group ${g}'s key 0x${code.toString(16)} held at polarity 1: the read's event clears its bit`);
+    out.push((b << 4) | bit);
+  }
+  return out;
+}
+// the image the init leaves: n bytes of 0xff, then each event through 0x5014da91 (E143; D): no change for the codes
+// 0x02, 0x03, 0x12, 0x13 (the event as a byte, bit 7 included) while bit 2 or 3 of the image's byte 0 or 1 is 0; else,
+// for a byte below 5, bit 7 set sets the bit (1 << the low nibble), clear clears it
+export function ioexpKeysImage(n, events) {
+  const img = new Uint8Array(n).fill(0xFF);
+  for (const e of events) {
+    if (((~img[0] & 0x0C) || (~img[1] & 0x0C)) && [0x02, 0x03, 0x12, 0x13].includes(e & 0xFF)) continue;
+    const b = (e & 0x70) >> 4, m = (1 << (e & 15)) & 0xFF;
+    if (b >= 5 || b >= n) continue;
+    img[b] = e & 0x80 ? img[b] | m : img[b] & ~m;
+  }
+  return img;
 }
 // H-GIOKEYS (src/fw/models.mjs uiin_init.keys; docs/hle-gaps/4.7.md 4.7.21, 4.7.26): UI_IN's key init (E143
 // 0x5014d62e, E146 0x5015138f, E147 0x50159114, the same code but for addresses and the key count) reads, for each
@@ -1718,6 +1771,9 @@ export class PlaySession extends N.NavSession {
       lab.scpu_dev.port('PC13', 1);
       this.usb_plugged = false;                     // the cable's state (usb_cable_in) follows PC13, as USB_IDLE 'out'
     }
+    // S-IOEXP from here on where the power manager will start (below): UI_IN's module init's key read (ioexp_keys) asks
+    // the body IO expander, whose init the boot runs at stage 1_b, before UI_IN's module init at 1_l (4.6.5's table)
+    if (lab.scpu_link && POWER_OFF?.ioexp) this.ioexp_bring_up();
     if (native) this.uiin_init_bring_up(uiinInit());   // H-UIININIT, S-WAKEFACTOR
     else {
       lab.call(UI_IN_RING_INIT, null, null, null, 10);
@@ -1964,9 +2020,13 @@ export class PlaySession extends N.NavSession {
   uiin_init_bring_up(f) {
     const lab = this.lab, sim = lab.sim, { stores, calls } = uiinInitCalls(lab.image, f.init), [wp, rp, start] = UI_IN_RING;
     const [code, adCall, adOpens = 1] = f.ad_errlog, scan = lab.scpu_link && uiinScan();
-    if (calls[0] !== UI_IN_RING_INIT || !f.left.every((c) => calls.includes(c)) || !calls.includes(adCall) || calls.includes(UIIN_PORT_SCAN) !== !!scan) {
-      throw new PlayError(`H-UIININIT: UI_IN's module init ${h8(f.init)} calls ${calls.map(h8).join(' ')}: not the ring init ${h8(UI_IN_RING_INIT)} first with ${f.left.map(h8).join(', ')}, ${h8(adCall)}${scan ? ` and the port scan ${h8(UIIN_PORT_SCAN)}` : ' and no port scan (no sub-CPU link)'}`);
+    // the key read (ioexp_keys) runs where S-IOEXP answers it, else it is left out as before (no expander stand-in)
+    const ik = f.ioexp_keys && this.ioexp ? ioexpKeysRead(lab.image, f.ioexp_keys) : null;
+    const left = [...f.left, ...(f.ioexp_keys && !ik ? [f.ioexp_keys] : [])];
+    if (calls[0] !== UI_IN_RING_INIT || !left.every((c) => calls.includes(c)) || (f.ioexp_keys && !calls.includes(f.ioexp_keys)) || !calls.includes(adCall) || calls.includes(UIIN_PORT_SCAN) !== !!scan) {
+      throw new PlayError(`H-UIININIT: UI_IN's module init ${h8(f.init)} calls ${calls.map(h8).join(' ')}: not the ring init ${h8(UI_IN_RING_INIT)} first with ${[...left, ...(ik ? [ik.init] : [])].map(h8).join(', ')}, ${h8(adCall)}${scan ? ` and the port scan ${h8(UIIN_PORT_SCAN)}` : ' and no port scan (no sub-CPU link)'}`);
     }
+    if (ik && sim.u32(ik.word) !== 0) throw new PlayError(`H-UIININIT: the body expander's callback word ${h8(ik.word)} is ${h8(sim.u32(ik.word))} before UI_IN's key read`);
     if (sim.read(stores[0], 1)[0] !== 0 || sim.u32(stores[1]) !== 0) throw new PlayError(`H-UIININIT: the init's words ${h8(stores[0])} / ${h8(stores[1])} are not 0 before it`);
     // S-WAKEFACTOR
     const [word, getter] = f.wake, g = sim.read(runtime(getter), 9);
@@ -1980,11 +2040,14 @@ export class PlaySession extends N.NavSession {
     if (register) lab.observe(register, (l, r) => { regs.push(r.a0 >>> 0); this.scpu_callback_check(r); }, 'obs-scpu-callback');
     const keys = f.keys ? this.gio_keys_levels(f.keys, calls) : null;   // H-GIOKEYS
     const e0 = lab.kernel.errors.length, f0 = lab.scpu_dev?.frames.length ?? 0, errlog = [], run = [];
+    let held = null;
     for (const fn of calls) {
-      if (f.left.includes(fn)) continue;
+      if (left.includes(fn)) continue;
       if (keys && fn === f.keys[0] && sim.u32(UIIN_VARIANT) !== 0) throw new PlayError(`H-GIOKEYS: UI_IN's variant (${h8(UIIN_VARIANT)}) is ${sim.u32(UIIN_VARIANT)} before the key init: its table is variant 0's`);
-      const k0 = lab.kernel.errors.length;
-      lab.call(fn, null, null, null, 2000000);
+      const k0 = lab.kernel.errors.length, x0 = this.ioexp?.taken.length ?? 0;
+      if (ik && fn === ik.init) { this.ioexp_group = ik.group; held = ioexpHeldEvents(lab.image, ik.group, this.images[ik.group]); }
+      try { lab.call(fn, null, null, null, 2000000); } finally { if (ik && fn === ik.init) this.ioexp_group = undefined; }
+      if (ik && fn === ik.init) this.ioexp_keys_check(ik, held, this.ioexp.taken.slice(x0));
       if (fn === UI_IN_RING_INIT && (sim.u32(wp) !== start || sim.u32(rp) !== start)) throw new PlayError('H-UIININIT: the ring init did not set the ring pointers');
       for (const [c] of lab.kernel.errors.slice(k0)) errlog.push([c, fn]);
       run.push(fn);
@@ -2011,7 +2074,7 @@ export class PlaySession extends N.NavSession {
       if (gg === pg) set_bit(this.images[pg], b, bit, pol);
     }
     if (keys) this.gio_keys_check(keys);
-    this.uiin_init = { calls: run.map(h8), left: f.left.map(h8), wake: WAKE_POWER_BUTTON, key: h8(key), group4: bytesHex(g4),
+    this.uiin_init = { calls: run.map(h8), left: left.map(h8), ...(ik && { ioexp_keys: { group: ik.group, old: bytesHex(sim.read(ik.old, ik.bytes)), held: held.map((e) => h4(e)), callback: h8(sim.u32(ik.word)) } }), wake: WAKE_POWER_BUTTON, key: h8(key), group4: bytesHex(g4),
       errlog: errlog.map(([c, fn]) => [h8(c), h8(fn)]), ...(scan && { scan: { reply: frames[0].reply, report: lab.scpu_dev.scanReport } }),
       ...(keys && { keys: { group: keys.group, old: keys.old_state, pins: keys.pins.map(({ bit, pin, phys, level }) => [bit, pin, phys, level]), expanders: keys.expanders } }) };
   }
@@ -2050,6 +2113,15 @@ export class PlaySession extends N.NavSession {
     }
     if (bad.length) throw new PlayError(`H-GIOKEYS: after UI_IN's key init: ${bad.join('; ')}`);
     k.old_state = bytesHex(old);
+  }
+  // H-UIININIT's check after UI_IN's key read (ioexpKeysRead above): one request to the body expander, the key read; the
+  // group's image and old state each the init's fill with the held keys' bits at their level 0, as 0x5014da91 applies
+  // each event; the expander's callback word holding the init's record pointer, the run-time copy of its callback
+  ioexp_keys_check(ik, held, taken) {
+    const sim = this.lab.sim, want = ioexpKeysImage(ik.bytes, held), img = sim.read(ik.image, ik.bytes), old = sim.read(ik.old, ik.bytes), cb = sim.u32(ik.word) >>> 0;
+    if (taken.length !== 1 || taken[0].expander !== 'body' || taken[0].cmd !== POWER_OFF_LIB.ioexp_held || bytesHex(img) !== bytesHex(want) || bytesHex(old) !== bytesHex(want) || cb !== ik.record) {
+      throw new PlayError(`H-UIININIT: after UI_IN's key read ${h8(ik.init)}: expander requests ${show(taken)}, image ${bytesHex(img)} and old state ${bytesHex(old)} (want ${bytesHex(want)}), callback word ${h8(ik.word)} = ${h8(cb)} (want ${h8(ik.record)})`);
+    }
   }
   // H-SCPUIRQ: what the SCPU init (not run) does for the event word: the ports at the idle image's levels, their
   // events cleared as the init clears them (127 to the event word), IRQ 320 attached to its handler at the init's level
@@ -2103,11 +2175,14 @@ export class PlaySession extends N.NavSession {
   // S-IOEXP and H-PWRSTART (power.mjs): the IO expanders' requests answered from here on, then the power manager
   // started natively, as the boot starter would have started it
   power_manager_bring_up() {
-    if (POWER_OFF.ioexp) {
-      this.ioexp = new IoExpanders(this.lab, POWER_OFF.ioexp);
-      this.ioexp.install();
-    }
+    if (POWER_OFF.ioexp && !this.ioexp) this.ioexp_bring_up();
     this.power_manager = startPowerManager(this, POWER_OFF.pwr);
+  }
+  // S-IOEXP; its answer to the body expander's key read: the keys held in the group UI_IN's key read fills, while that
+  // read runs (uiin_init_bring_up's ioexp_group), else none (the read refused)
+  ioexp_bring_up() {
+    this.ioexp = new IoExpanders(this.lab, POWER_OFF.ioexp, () => (this.ioexp_group === undefined ? null : ioexpHeldEvents(this.lab.image, this.ioexp_group, this.images[this.ioexp_group])));
+    this.ioexp.install();
   }
   // H-ACCINIT, S-ACCREG, S-ACCSAMPLE and H-SLOPEINIT (acc.mjs): the ACC module init and PER_SLOPE's init natively in
   // the boot's place, before the application starts, since its GUI starts PER_SLOPE for the gauge (startLevel at the

@@ -1644,7 +1644,10 @@ function powerTask(img, kcb) {
 // expander's request the GIO extension's write sends (E143 0x500541f3: request 1 with {+0 the pins' mask, +4 a byte,
 // +8 its request's first word, +16 the request's callback, +20 its argument}, 0x50054237..0x5005425a, D; E146's, X:
 // its power manager's start sends it), whose callback the API calls itself while the PBH's state 0xa32c4915 is 5
-// (0x5005421d..33, D)
+// (0x5005421d..33, D); ioexp_held, the body expander's request UI_IN's key read 0x5014d97a sends through 0x50055f8c
+// (`mov 2,d0` before the post 0x50056a85 at 0x50055fc3; E146 0x50057a0e the same bytes), which the task's state
+// machine takes in its state 1 (the table 0x60119990: state 1's event 2 is 0x60077482, run-time of the handler
+// 0x50056462, D; docs/hle-gaps/4.7.md 4.7.27)
 const PWR_MAIN_NAME = 'PWR_MAIN', SCPU_LAST_WRITE = [0x80, 0x7f, 0xfc, 0x81, 0x9c, 0x00, 0xe0, 0x98];   // 0x98e0009c: src/dev/scpu.mjs
 const LAST_WRITE_HEAD = 0x40, LOG_SPAN = 0x100, SEQUENCE_SPAN = 0x200, SENDER_SPAN = 0x200, SHELL_SPAN = 0x200, SHUTDOWN_HEAD = 0x20, START_SPAN = 0x800;
 const SHUTDOWN_USAGE = 'API_SHUTDOWN_NORMAL', SHUTDOWN_BUTTON = 'API_SHUTDOWN_REASON_BUTTON', START_SHUTDOWN = 'OlyHfwPower::startShutDown nextShootTime';

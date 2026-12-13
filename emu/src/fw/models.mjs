@@ -199,14 +199,17 @@ export const MODELS = {
     // UI_IN's module init 0x5014bf91 calls 0x5014cb5f, 0x5014e3ab, 0x5014ce00, 0x5014d49e, 0x5005d36a, 0x5014d62e,
     // 0x5014d97a (0x5014bf9e..0x5014bfbe, D); 0x5014d62e reads and arms the GIO pins 18, 47, 20, 48, 49, 108, 25 and
     // 131 (its table 0x602241d0 = (0x6034f978)[variant 0], loaded at 0x5014d64d, D; the board's gio_keys above; the pin
-    // map 0x500029ad) and eight IO expander pins it reads from their drivers' RAM; 0x5014d97a is not read: left out. The
+    // map 0x500029ad) and eight IO expander pins it reads from their drivers' RAM; 0x5014d97a (ioexp_keys) reads the
+    // keys held from the body IO expander (request 2, 0x50055f8c; S-IOEXP answers it) into group 3's image 0x62988821
+    // and old state 0x6298881c and registers its callback 0x5014d9ea (run-time 0x6016ea0a) with the expander's driver
+    // (0x50055f73: the word 0xa32c543c), docs/hle-gaps/4.7.md 4.7.27. The
     // SCPU init 0x5004dc55 stores the wake factor halfword 0xa32bff5e (0x5004ddca..0x5004de3b), which 0x5004dec8
     // returns; 0x5014ce00's A/D channel open 0x5004d4f4 fails (the A/D driver's init does not run, its channel count
     // 0xa32bff14 stays 0) and it logs 0x28001511 (0x5014ce92..ceb0, D); with H-ADINIT it opens channel 12 (the record
     // 0x6034f998[variant 0] = 0x602243f4, +4), its threshold table stored at 0x6298877c (0x5014ce1e), the mode dial's
     // group 2 (0x5014cf0a, D; docs/hle-gaps/4.7.md 4.7.20)
-    uiin_init: { init: 0x5014BF91, left: [0x5014D97A], wake: [0xA32BFF5E, 0x5004DEC8], ad_errlog: [0x28001511, 0x5014CE00],
-      keys: [0x5014D62E, 0x6034F978, 0x500029AD], ad: [[12, 0x6298877C, 2]] },
+    uiin_init: { init: 0x5014BF91, left: [], wake: [0xA32BFF5E, 0x5004DEC8], ad_errlog: [0x28001511, 0x5014CE00],
+      keys: [0x5014D62E, 0x6034F978, 0x500029AD], ad: [[12, 0x6298877C, 2]], ioexp_keys: 0x5014D97A },
     // the GIO init 0x50002a20 ends with 0x50002b5d (0x50002a2d), which marks the 325 slots at 0xa32c1f74 free (255);
     // the EDID state byte 0x62a3c8ec, read by 0x501d30f6 (D)
     hdmi: { gio_slots: 0x50002B5D, state: [0x62A3C8EC, 1] },
@@ -620,9 +623,14 @@ export const MODELS = {
     // 0x6034facc (loaded at 0x501513ae), whose variant-0 table 0x60238f0c names E143's sixteen pins (18, 47, 20, 48,
     // 49, 108, 25, 131 and the same eight IO expander pins), the old state 0xa32dadac, the pin read 0x50002980, whose
     // map 0x500029ae turns 131 into 164 on core 0 as E143's (the class-0 list 0x6034e048[0] = 0x6034df88, E143's
-    // fifteen pairs); the board's gio_keys (above) are those pins. Left out: 0x501516db (E143's 0x5014d97a, not read). The A/D open's channel's threshold table is stored at 0x629b3260 (0x50150b7f)
-    uiin_init: { init: 0x5014FCF2, left: [0x501516DB], wake: [0xA32BFF5E, 0x5004F94A], ad_errlog: [0x28001511, 0x50150B61],
-      keys: [0x5015138F, 0x6034FACC, 0x500029AE], ad: [[12, 0x629B3260, 2]] },
+    // fifteen pairs); the board's gio_keys (above) are those pins. 0x501516db (ioexp_keys) is
+    // E143's 0x5014d97a instruction for instruction but for addresses (group 3's image 0x629b3305 and old state
+    // 0x629b3300, the expander's request 0x50057a0e and registration 0x500579f5, its callback 0x5015174b, run-time
+    // 0x6017276b), as is the body expander's request 2 handler 0x50057ee4 (E143 0x50056462), docs/hle-gaps/4.7.md
+    // 4.7.27. The A/D open's channel's threshold table is stored at 0x629b3260 (0x50150b7f)
+    uiin_init: { init: 0x5014FCF2, left: [], wake: [0xA32BFF5E, 0x5004F94A], ad_errlog: [0x28001511, 0x50150B61],
+      keys: [0x5015138F, 0x6034FACC, 0x500029AE], ad: [[12, 0x629B3260, 2]],
+      ioexp_keys: 0x501516DB },
     // as E143's (D: the module init, ACC_MAIN, the probe, the sampler's completion, the copy, the correction, the
     // register API and PER_SLOPE compare instruction for instruction with E143's but for addresses; the gauge's getter
     // calls the adjust state machine with a 72-byte frame, which has a seventh operation): the init 0x5004999e calls the

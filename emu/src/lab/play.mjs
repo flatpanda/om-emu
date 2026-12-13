@@ -334,9 +334,9 @@ const TP_FLAG = A(0x6004306C), OLYEVST = A(0x5002BD01);
 const HFW_STATUS = [[A(0x50B76FE3), [16, 225]], [A(0x50B7706B), [128, 226]], [A(0x50B770F3), [1, 227]], [A(0x50B7717C), [32, 228]],
   [A(0x50B77205), [256, 229]], [A(0x50B77297), [64, 230]], [A(0x50B77320), [4096, 300]]];
 const GPIO_TP = [[48, 0x9B880E00], [49, 0x9B880E40], [108, 0x9B883E80]], GPIO_TP_PAGE = 0x9B880000;
-// S-GPIO-TP where the board's GIO key pins model 48, 49 and 108 (gio_keys, E143, E146, E147; src/dev/gio.mjs): there
-// the pins hold UI_IN's levels (H-GIOKEYS: the idle image's 0, 1, 0 for 0x2403, 0x2402, 0x2401), at which the touch
-// driver accepts no touch, and the stub's presets would not be read. The driver's four reads of them, the pin read
+// S-GPIO-TP where the board's GIO key pins model 48, 49 and 108 (gio_keys, E143, E146, E147; src/dev/gio.mjs): there the pins
+// hold UI_IN's levels (H-GIOKEYS: the idle image's 1, 1, 0 for 0x2403, 0x2402, 0x2401, A-MONPINS-2; 0, 1, 0 with the
+// mutant monpins-selfie), at which the touch driver accepts no touch, and the stub's presets would not be read. The driver's four reads of them, the pin read
 // 0x5000297f called at 0x501e485a, 0x501e4864, 0x501e486e (`mov 48 / 49 / 108,d0` before each) and 0x501e4bbd (49),
 // the only calls of it with these pins in the image (D: a byte scan), are answered 1 at the call instead
 const GPIO_TP_READS = [[A(0x501E485A), 48], [A(0x501E4864), 49], [A(0x501E486E), 108], [A(0x501E4BBD), 49]], PIN_READ = A(0x5000297F);

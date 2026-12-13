@@ -561,18 +561,19 @@ if (take("S-TAKERDY")) {
 // S-TAKEFREE's take-free event brings 788 and the application's free; S-AFRESULT's AF result brings 781 and the
 // sequence's own END_FOCUS, with no S-RELSEQ callback at S1 (4.1.18); S-RELSEQ retired on that route (4.1.21); E146
 // and E147 each in a process of its own, S-AFRESULT and S-TAKEFREE there too, and S-RELSEQ's S1 off the route by
-// HALF_AF with the body's ids (4.1.24)
+// HALF_AF with the body's ids (4.1.24); the rec view sessions at the selfie start (monpins-selfie: MODE_RECVIEW 30 by
+// the setting rule on MODE_SELF_SHOT), the normal start's shot without the rec view (MODE_RECVIEW 0; 4.7.24)
 if (take("S-TAKEPIC")) {
-  const { takePicSession } = await import('../test/test_takepic.mjs');
+  const { takePicSession, takePicNormal } = await import('../test/test_takepic.mjs');
   const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_takepic.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
-  const tp = await takePicSession();
+  const tp = await takePicSession(), tn = await takePicNormal();
   const others = await othersRun;
-  console.log(`S-TAKEPIC: its units and a full shot answered in play (camapp 3): E143 ${tp.checks - tp.bad.length}/${tp.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
-  [...tp.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
-  bad += tp.bad.length + others.filter(([, rc]) => rc !== 0).length;
+  console.log(`S-TAKEPIC: its units and a full shot answered in play (camapp 3): E143 ${tp.checks - tp.bad.length}/${tp.checks}; the normal start's shot without the rec view ${tn.checks - tn.bad.length}/${tn.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...tp.bad, ...tn.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += tp.bad.length + tn.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // S-IOEXP's GIO extension write on either expander (test_ioexp.mjs; docs/hle-gaps/4.1.md 4.1.25): its units, the
 // senders' and completions' bytes on E143, E146 and E147, and the mode dial's Movie under control camapp 3 with

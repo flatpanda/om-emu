@@ -14,7 +14,7 @@
 //                    test_adc.mjs; without it E147's A/D open logs four 0x28001511, one per channel, the entry's
 //                    ad_errlog count, checked by the units); and the same screen,
 //                    frame and lab time both ways at the start and after each of MENU, down, OK, MENU (the key
-//                    handling; the lab times within one turn of each other native core, A-INTERLEAVE). The default with no cable: usb_idle out, the scan's reply PC13 high, the USB switch
+//                    handling; the lab times within one turn of each native core, CPU 0 included, A-INTERLEAVE). The default with no cable: usb_idle out, the scan's reply PC13 high, the USB switch
 //                    0x0400 at its no-cable state in the producer group's image, nothing decoded at the start.
 //                    The key read (E143 0x5014d97a, E146 0x501516db; docs/hle-gaps/4.7.md 4.7.27): natively, one
 //                    request 2 to the body IO expander (S-IOEXP), group 3's old state 0xff x 5 and the expander's
@@ -129,10 +129,11 @@ async function startAndKeys(mutant, usb, B, held = null) {
     usb_idle: s.usb_idle, idle_codes: s.idle_codes ?? null, ioexp: s.ioexp?.taken.map((x) => `${x.expander} ${x.cmd}`) ?? null,
     cbword: B.keyRead ? lab.sim.u32(B.keyRead.word) >>> 0 : null,
     usb_bit: usbAt ? [(img[usbAt[0]] >> usbAt[1]) & 1, usbAt[4]] : null };
-  // A-INTERLEAVE: the lab time one turn of each other native core can add where a step ends between two turns (its
-  // quantum of instructions at the machine time's ns each); 0 with CPU 0 alone or under lab time
+  // A-INTERLEAVE: the lab time one turn of each other native core can add where a step ends between two turns, and
+  // the quantum of CPU 0 it can then run on before it sees that turn's work (each a quantum of instructions at the
+  // machine time's ns); 0 with CPU 0 alone or under lab time
   const cores = lab.sim.m.cores ?? null;
-  r.turn_ns = cores?.time ? cores.others.length * cores.quantum * cores.time.nsPerInsn : 0;
+  r.turn_ns = cores?.time ? (cores.others.length + 1) * cores.quantum * cores.time.nsPerInsn : 0;
   pl.publish_status?.();
   r.states.push(at());
   if ((!usb || usb === 'in') && !held) {
@@ -176,9 +177,12 @@ export async function uiinInitSession() {
   // after it, and with CPUs 2 and 3 native a step can end one turn of each later or earlier. X, E146 under its
   // defaults since 2026-12-05 (TAKE's native route): MENU's step, at the through stop's camera driver request 5, and
   // DOWN's release each ended 7952 ns later natively, cores 2 and 3 one turn more each (1988 instructions); equal
-  // with --time lab or CPU 3 stood in; docs/hle-gaps/4.1.md 4.1.41)
+  // with --time lab or CPU 3 stood in; docs/hle-gaps/4.1.md 4.1.41. X, E146 at the monitor's normal start
+  // (A-MONPINS-2, 2026-12-13; docs/hle-gaps/4.7.md 4.7.24): DOWN's step ended 9530 ns later natively, cores 2 and 3
+  // 1925 and 1988 instructions more, CPU 0 852 more (its quantum phase 595 against 155 after it), so the bound is a
+  // turn of each other core and a quantum of CPU 0)
   const near = (a, b) => a.length === b.length && a.every((x, k) => x.gui === b[k].gui && x.frame === b[k].frame && Math.abs(x.ns - b[k].ns) <= Math.max(n.turn_ns, o.turn_ns));
-  ok(near(n.states, o.states), `${MODEL}: the start and ${KEYS.join(', ')} (lab times within ${n.turn_ns} ns, the other cores' turns): ${JSON.stringify(n.states)} natively, ${JSON.stringify(o.states)} without`);
+  ok(near(n.states, o.states), `${MODEL}: the start and ${KEYS.join(', ')} (lab times within ${n.turn_ns} ns, a turn of each core): ${JSON.stringify(n.states)} natively, ${JSON.stringify(o.states)} without`);
   ok(new Set(n.states.map((x) => x.gui)).size > 1, `${MODEL}: the keys change the screen: ${n.states.map((x) => x.gui).join(' ')}`);
   // the default: no cable. The scan's reply has bit 0 (PC13) set, the producer group's image holds the USB switch at
   // its no-cable state (the bit at the other level than its polarity, play.mjs IDLE_SWITCH_STATES), with the cable in

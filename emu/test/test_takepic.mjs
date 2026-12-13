@@ -72,8 +72,12 @@
 // Every session here pins --take stand-in: they read S-TAKEPIC's route (S-TAKERDY's take-ready, S-RELSEQ off it), and
 // with CPUs 2 and 3 native on E146 and E147 (opt-in there, docs/hle-gaps/4.1.md 4.1.35) the components' options they
 // set make --take auto native
-//   node emu/test/test_takepic.mjs [units|session]   (OM_EMU_MODEL=E146 / E147 for the other bodies: the body sessions alone)
+//   takePicNormal  (E143, E146, E147) the normal start's full shot without the rec view (4.7.24; below)
+//   node emu/test/test_takepic.mjs [units|session|normal]   (OM_EMU_MODEL=E146 / E147 for the other bodies: the body
+//                  sessions alone, takePicNormal among them)
 import { fileURLToPath } from 'node:url';
+import { settingNames } from '../host/setnames.mjs';
+import { MODEL as MODEL_IMPORTED } from '../src/fw/model.mjs';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 // the sequence's state-4 handler after the event id and the phase (0x50c5b2f2: d0 the phase, the id at (16,sp)); the
@@ -93,6 +97,19 @@ const TAKE_FREE_BUILDER = 0x50C810D2, CAPBUF_FREE_RETURN = 0x50B875CB;
 // take-picture command
 const API_EVENT = 6, OLYQEWR = 0x5002C151, API_SEND_RETURN = 0x503EBA07, TAKE_EXEC = 0x5A, REC_MAIN = 0x47, TAKE_COMMAND = 11;
 const GUI_SHOOTING = '0x0108';
+// The rec view (docs/hle-gaps/4.7.md 4.7.24): on a blank store MODE_RECVIEW (setting 19) holds its default 0, with
+// which the rec view controller answers no rec view (0x50bdbba8 reads +416, MODE_RECVIEW's copy 0x50bdc0e4..0x50bdc0ed)
+// and the sequence posts no REQUEST_DISPLAY_RECVIEW; the setting rule for 19 (entry 0x605e19f0, list 0x605d647c) maps
+// it to 30 while MODE_SELF_SHOT (678) is 1, which the selfie position sets. The sessions that read S-RECVIEW and the
+// shot held to the next S1 therefore start at the selfie position (the mutant monpins-selfie, A-MONPINS-1's start
+// before 2026-12-13); takePicNormal pins the normal start's shot without the rec view
+const RECVIEW_START = 'monpins-selfie';
+const RECVIEW_RULE = 0x605E19F0, RECVIEW_RULE_LIST = 0x605D647C, SELF_SHOT_MAP = 0x605D641C;
+// MODE_SELF_SHOT and MODE_RECVIEW, by the ids the body's own name table gives (src/fw/setnames.mjs)
+const recviewIds = (lab) => {
+  const n = settingNames(MODEL_IMPORTED);
+  return [n.id('MODE_SELF_SHOT'), n.id('MODE_RECVIEW')].map((id) => lab.get(id));
+};
 
 export async function takePicUnits() {
   const bad = [];
@@ -232,7 +249,7 @@ export async function takePicSession() {
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   // --take stand-in: S-TAKERDY's route, the default's, named for the flip of docs/hle-gaps/4.1.md 4.1.32 (the native
   // route's shots are test_take_native.mjs's)
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'stand-in' };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'stand-in', x_mutant: RECVIEW_START };
   const session = (tag, reply, run) => {
     const pl = new Player(args, env);
     pl.camapp_components = true; pl.camapp_native_tra = true; pl.take_reply = reply;
@@ -278,6 +295,7 @@ export async function takePicSession() {
     const { pl, s, lab, ca, idle, key, tap, u16, seen, allocs, frees, posts, replies, relseq, phase } = t;
     const native = (from) => ca.native_cbs.slice(from).map(([id]) => id);
     idle(2000);
+    ok(recviewIds(lab).join() === '1,30', `the selfie start (${RECVIEW_START}): MODE_SELF_SHOT, MODE_RECVIEW ${recviewIds(lab).join(', ')} (want 1, 30)`);
     tap('menu'); tap('menu');
     seen.length = 0; relseq.length = 0;
     const s1n = ca.native_cbs.length;
@@ -358,6 +376,74 @@ export async function takePicSession() {
   return { checks, bad };
 }
 
+// The normal start's full shot (E143, E146, E147: OM_EMU_MODEL; docs/hle-gaps/4.7.md 4.7.24): A-MONPINS-2's start on a
+// blank store, S-TAKEPIC on. MODE_SELF_SHOT and MODE_RECVIEW read 0; the shot goes through 791, 790 and 786 to STANDBY
+// after the releases with the sequence's own END_SHOOTING_PICTURE, but the rec view controller is never called, the
+// sequence posts no REQUEST_DISPLAY_RECVIEW (S-RECVIEW holds nothing), the application asks REC_EXEC_MAIN for no
+// command 19, and with no rec view to hold it frees the shot within S2 (after S-TAKEFREE's event), not at the next S1.
+// On E143 the image's facts (D): MODE_RECVIEW's default 0 and no mode-dependent default for it; the setting rule's
+// entry for 19 with its four records, the third conditioned on MODE_SELF_SHOT 1 and mapping every value to 30
+export async function takePicNormal() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { A, MODEL, IMAGE_BASE } = await import('../src/fw/model.mjs');
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { CBS, CBS_REQUEST_DISPLAY_RECVIEW } = await import('../src/lab/camapp.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const names = settingNames(MODEL), RECVIEW_ID = names.id('MODE_RECVIEW'), SELF_SHOT_ID = names.id('MODE_SELF_SHOT');
+  if (MODEL === 'E143') {
+    const { imageView } = await import('../src/fw/image.mjs');
+    const v = imageView(env.rom, IMAGE_BASE, MODEL);
+    let inDefaults = false;
+    for (let a = 0x605E9198, r = 0; v.u16(a) !== 0 && r < 64; a += 12, r++) for (let i = 0; i < v.u16(a + 8); i++) if (v.u16(v.u32(a + 4) + 8 * i) === RECVIEW_ID) inDefaults = true;
+    ok(RECVIEW_ID === 19 && SELF_SHOT_ID === 678 && v.u32(0x605F9200 + 4 * RECVIEW_ID) === 0 && !inDefaults,
+      `E143: MODE_RECVIEW ${RECVIEW_ID}, MODE_SELF_SHOT ${SELF_SHOT_ID}; MODE_RECVIEW's default ${v.u32(0x605F9200 + 4 * RECVIEW_ID)}, ${inDefaults ? 'in' : 'not in'} the mode-dependent defaults`);
+    // the rule's entry {u16 id, u16 3200, u32 list, u32 n, ...} and its third record {u32 condition, u32 n, u32 map,
+    // u16 pairs, u16}: the condition {u16 678, u16 1}, the map's 12 pairs {u16 from, u16 to} all to 30
+    const rec = RECVIEW_RULE_LIST + 16 * 2, cond = v.u32(rec), map = v.u32(rec + 8), pairs = v.u16(rec + 12);
+    const tos = Array.from({ length: pairs }, (_, i) => v.u16(map + 4 * i + 2)), froms = Array.from({ length: pairs }, (_, i) => v.u16(map + 4 * i));
+    ok(v.u16(RECVIEW_RULE) === RECVIEW_ID && v.u16(RECVIEW_RULE + 2) === 3200 && v.u32(RECVIEW_RULE + 4) === RECVIEW_RULE_LIST && v.u32(RECVIEW_RULE + 8) === 4
+      && v.u32(rec + 4) === 1 && v.u16(cond) === SELF_SHOT_ID && v.u16(cond + 2) === 1 && map === SELF_SHOT_MAP && pairs === 12 && tos.every((x) => x === 30) && froms.includes(0),
+      `E143: the setting rule for MODE_RECVIEW (${h8(RECVIEW_RULE)}): its third record's condition {${v.u16(cond)}, ${v.u16(cond + 2)}}, map ${h8(map)} of ${pairs}: ${froms.join(',')} -> ${tos.join(',')}`);
+  }
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'stand-in' };
+  const PHASE_QUERY = A(0x50AB57E9), FREE_AT = MODEL === 'E143' ? SHOT_FREE : FACTS[MODEL].take_shot.free, RV_AT = MODEL === 'E143' ? RECVIEW : BODY_WATCH[MODEL]?.recview;
+  const pl = new Player(args, env);
+  pl.camapp_components = true; pl.camapp_native_tra = true; pl.take_reply = true;
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, ca = s.camapp;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const key = (k, d) => { const rec = s.key(k, d); ca.pump(); return rec; };
+    const tap = (k) => { key(k, 'down'); idle(100); key(k, 'up'); idle(800); };
+    const phase = () => lab.call(PHASE_QUERY, {}, null, null, 200000).d0;
+    const frees = [], views = [];
+    lab.observe(FREE_AT, (l, r) => frees.push(r.d0 & 0xFFFF), 'test shot free');
+    lab.observe(RV_AT, () => views.push(lab.lab_time()), 'test rec view');
+    idle(2000);
+    const used0 = pl.stand_ins_in_use();
+    ok(s.monitor_normal === true && recviewIds(lab).join() === '0,0' && used0.includes('A-MONPINS-2') && !used0.includes('A-MONPINS-1'),
+      `${MODEL}: the normal start (${s.monitor_normal}): MODE_SELF_SHOT, MODE_RECVIEW ${recviewIds(lab).join(', ')} (want 0, 0); A-MONPINS-2 listed ${used0.includes('A-MONPINS-2')}, A-MONPINS-1 ${used0.includes('A-MONPINS-1')}`);
+    tap('menu'); tap('menu');
+    key('s1', 'down'); idle(600);
+    const n0 = ca.native_cbs.length, native = () => ca.native_cbs.slice(n0).map(([id]) => id);
+    key('s2', 'down'); idle(700);
+    ok(ca.takepic_replies === 1 && ca.takecmpl_events === 1 && ca.takefree_events === 1 && phase() === 109 && ca.card_images() === 1 && frees.length === 1 && frees[0] === 1 && views.length === 0,
+      `${MODEL}: S2 answered (${ca.takepic_replies}), S-TAKECMPL's and S-TAKEFREE's events (${ca.takecmpl_events}, ${ca.takefree_events}), phase ${phase()} (want 109), pictures ${ca.card_images()}; the application frees shot 1 within S2 (${JSON.stringify(frees)}), the rec view controller not called (${views.length})`);
+    key('s2', 'up'); key('s1', 'up'); idle(2500);
+    ok(phase() === 101 && native().includes(CBS.END_SHOOTING_PICTURE) && !native().includes(CBS_REQUEST_DISPLAY_RECVIEW) && ca.recview_native_holds === 0 && views.length === 0 && frees.length === 1,
+      `${MODEL}: after the releases phase ${phase()} (want STANDBY 101); the sequence's callbacks ${JSON.stringify(native())} (END_SHOOTING_PICTURE ${CBS.END_SHOOTING_PICTURE}, no REQUEST_DISPLAY_RECVIEW ${CBS_REQUEST_DISPLAY_RECVIEW}), S-RECVIEW holds ${ca.recview_native_holds}, frees ${JSON.stringify(frees)}`);
+    const errs = lab.kernel.errors.filter(([c]) => (c >>> 24) === 0x25);
+    ok(errs.length === 0, `${MODEL}: TAKE error logs ${errs.map(([c]) => h8(c)).join(' ') || 'none'}`);
+  } catch (e) { bad.push(`${MODEL}: normal start: ${e.message.slice(0, 800)}`); }
+  pl.close_session();
+  return { checks, bad };
+}
+
 // E146 and E147 (OM_EMU_MODEL): one S-TAKEPIC session by the counters, the native callbacks and the phase query
 // (0x50ab57e9 through A(), as test_c3take.mjs reads it)
 // (the units are E143's: its queues and stand-in constants; they run in the E143 process)
@@ -371,7 +457,7 @@ export async function takePicBodySession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { CBS, CBS_REQUEST_DISPLAY_RECVIEW } = await import('../src/lab/camapp.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'stand-in' };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'stand-in', x_mutant: RECVIEW_START };
   const PHASE_QUERY = A(0x50AB57E9);
   const pl = new Player(args, env);
   pl.camapp_components = true; pl.camapp_native_tra = true; pl.take_reply = true;
@@ -389,6 +475,7 @@ export async function takePicBodySession() {
     const frees = [];
     lab.observe(FACTS[MODEL].take_shot.free, (l, r) => frees.push(r.d0 & 0xFFFF), 'test shot free');
     idle(2000);
+    ok(recviewIds(lab).join() === '1,30', `${MODEL}: the selfie start (${RECVIEW_START}): MODE_SELF_SHOT, MODE_RECVIEW ${recviewIds(lab).join(', ')} (want 1, 30)`);
     tap('menu'); tap('menu');
     // MF by the Fn lever to API_LEVER_SW_2 (input 0; MODE_AF_CHANGE 1, the property 25 then reads 1): the bodies start
     // at the lever's SW_1 in S-AF since 2026-12-05 (src/lab/play.mjs idle_images, docs/hle-gaps/4.1.md 4.1.38), where
@@ -523,7 +610,7 @@ export async function takePicBodyEvents() {
   const { disasm } = await import('../src/lab/hle.mjs');
   const { afResult, takeFree } = await import('../src/lab/camapp.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'stand-in' };
+  const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'stand-in', x_mutant: RECVIEW_START };
   // (S-AFRESULT's and S-TAKEFREE's facts on this body: 781 and 788 are checked where it has them)
   // the body's TAKE_EXEC and REC_EXEC_MAIN (fact api.queues; E146 and E147: 91 and 71)
   const Q = fact('api.queues', null), TAKE_Q = Q.TAKE_EXEC, REC_Q = Q.REC_EXEC_MAIN;
@@ -613,10 +700,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { MODEL } = await import('../src/fw/model.mjs');
   let r;
   if (which === 'units') r = await takePicUnits();
+  else if (which === 'normal') r = await takePicNormal();
   else if (MODEL === 'E143') r = await takePicSession();
   else {
-    const a = await takePicBodySession(), b = await takePicBodyEvents(), c = await takePicBodyHalfAf();
-    r = { checks: a.checks + b.checks + c.checks, bad: [...a.bad, ...b.bad, ...c.bad] };
+    const a = await takePicBodySession(), b = await takePicBodyEvents(), c = await takePicBodyHalfAf(), d = await takePicNormal();
+    r = { checks: a.checks + b.checks + c.checks + d.checks, bad: [...a.bad, ...b.bad, ...c.bad, ...d.bad] };
   }
   console.log(`${which === 'units' ? 'S-TAKEPIC units' : `S-TAKEPIC in play (camapp 3, ${MODEL})`}: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));

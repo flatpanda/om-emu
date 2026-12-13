@@ -52,7 +52,7 @@ import { imageBase, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, T
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
-  TAKE_FILLS_E143, takeFills, mmBank0, AD_E143 } from '../src/fw/facts.mjs';
+  TAKE_FILLS_E143, takeFills, mmBank0, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
 import { imageView, ImageRangeError } from '../src/fw/image.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
@@ -1098,6 +1098,14 @@ const TOUCH_INT_FOUND = { E120: { wait: 0x502D9B0C, poll: 0x502D9B4C, word: 0x61
 // src/lab/play.mjs gives it (TP_MASK_WORD; D: 0x501e41f2) and E122's (D: `mov d0,(0x6189f370)` at 0x5030bd12, the
 // word after the open's byte 0x6189f36c, where the map had placed E143's at 0x6189f2e2)
 const TOUCH_MASK_FOUND = { E143: 0x62A3EBC0, E122: 0x6189F370 };
+// The touch controller's wake and its sleeps (src/fw/facts.mjs touchWake at the places of E143's touch I2C write and
+// OlyTaSS; src/lab/play.mjs chain_sleeps, H-CHAINREST): E143's wake returns with no sleep (D: 0x501e4459, its return
+// 0x501e4490), E146's and E147's sleep 1 ms (D: 0x501eaa94 with OlyTaSS(1) at 0x501eaacd, 0x501f2667 at 0x501f26a0,
+// the values src/fw/models.mjs gave by hand as chain_sleeps until 2026-12-13); none of the form on the other bodies
+// (X; null: the write placed, no wake; E145 places no write; docs/hle-gaps/4.4.md 4.4.5)
+const TOUCH_WAKE_FOUND = { E143: { wake: 0x501E4459, sleeps: [] }, E146: { wake: 0x501EAA94, sleeps: [1] }, E147: { wake: 0x501F2667, sleeps: [1] },
+  E144: null, E148: null, E139: null, E134: null, E137: null, E142: null, E140: null, E125: null, E133: null, E130: null, E129: null, E132: null,
+  E118: null, E122: null, E120: null };
 // The touch register list (touch_regs; src/fw/facts.mjs touchRegList): E118's power-up list's op 9 (D: 0x502e4eee,
 // the table 0x615de290, `cmp 10,d3; blt`, {0x48, 0x1c, b0, b1}); none on E120, E122 and E143 (X: the transport's
 // open has no other caller there)
@@ -1355,6 +1363,24 @@ export function factsTests() {
     const apiFound = API_FOUND[code], api = placed?.api;
     if (apiFound && (code === 'E143' || PORTS[code])) ok(api?.table === apiFound.table && api.count === apiFound.count && Object.entries(apiFound.queues).every(([k, v]) => api.queues[k] === v), `${code}: api ${hx(api ?? placed)}, found ${hx(apiFound)}`);
     if (code in PC_PD_FOUND && (code === 'E143' || PORTS[code])) ok(api?.pc_pd === PC_PD_FOUND[code], `${code}: api.pc_pd ${hx(api?.pc_pd ?? placed)}, found ${hx(PC_PD_FOUND[code])}`);
+    // the touch controller's wake and its sleeps at the port's places of E143's touch I2C write and OlyTaSS; on E147
+    // the controls: its OlyTaSS call made nops reads no sleep, a second copy of the wake's write is refused, and a
+    // sleep there with no mov N,d0 before it is refused
+    if (Object.hasOwn(TOUCH_WAKE_FOUND, code) && (code === 'E143' || PORTS[code])) {
+      const tw = (b) => { try { return touchWake(b, at(TOUCH_E143.i2c_write), at(OLYTASS_E143)) ?? null; } catch (e) { return e.message; } };
+      const got = tw(img);
+      ok(same(got, TOUCH_WAKE_FOUND[code]), `${code}: touchWake ${hx(got)}, found ${hx(TOUCH_WAKE_FOUND[code])}`);
+      if (code === 'E147') {
+        const nop = img.slice(); nop.fill(0xcb, 0x1F26A0, 0x1F26A7);
+        // (the copy's 5-byte call re-aimed at the write: 0x501f2637 + 0xa3b)
+        const two = img.slice(); two.set(img.subarray(0x1F267D, 0x1F2698), 0x1F2621); two.set([0xcd, 0x3b, 0x0a], 0x1F2637);
+        const two_at = callAt(two, 0x1F2637)?.to;
+        const bare = img.slice(); bare[0x1F269E] = 0xcb; bare[0x1F269F] = 0xcb;
+        const [n, t, b] = [tw(nop), tw(two), tw(bare)];
+        ok(same(n, { wake: 0x501F2667, sleeps: [] }) && two_at === 0x1F3072 && /2 writes of the power mode register 0/.test(t) && /takes no mov N,d0/.test(b),
+          `E147 controls: OlyTaSS made nops ${hx(n)}; the write copied (its call ${hx(two_at)}) ${hx(t)}; the sleep's d0 load made nops ${hx(b)}`);
+      }
+    }
     if (QUEUE_IDS_FOUND[code]) {
       const run = code === 'E143' ? QUEUE_RUN_E143 : PORTS[code]?.[QUEUE_RUN_E143], want = QUEUE_IDS_FOUND[code];
       let q, off;

@@ -21,7 +21,7 @@ import { SCAN_IDLE } from './scpudev.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
-import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143 } from '../fw/facts.mjs';
+import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import * as D from './display.mjs';
 import * as IRQ from './irq.mjs';
@@ -2875,23 +2875,36 @@ export class PlaySession extends N.NavSession {
     const lab = this.lab, timed = lab.nk.timed_waiters();
     return [lab.gui_tid, ...(this.camapp?.event_tids() ?? [])].filter((t) => t !== null && timed.includes(t));
   }
-  // H-CHAINREST (a body of src/fw/models.mjs chain_sleeps: E146, E147): inside a step whose post-condition is the end
-  // of a chain those tasks run (the display switch's re-entry, under control camapp 3 the application's own output
-  // change, the application's start; since 2026-12-05 also camapp.tick after it delivered a reply or a timed post, the
-  // chain that started, docs/hle-gaps/4.1.md 4.1.39), lab time runs on in
-  // CHAIN_SLICE_NS slices while one of them sleeps, the stand-ins' replies delivered after each slice as after an input
-  // (camapp.pump: S-DISPQ's, S-MODACK's), at most CHAIN_LIMIT_NS. A settle runs the firmware at one lab time, so a
+  // The touch controller's wake and its sleeps where it sleeps, else null: src/fw/facts.mjs touchWake on the lab's
+  // image at the places of E143's touch I2C write and OlyTaSS ({wake, sleeps: [1]} on E146 and E147; E143's wake
+  // sleeps not, the other bodies hold none, docs/hle-gaps/4.4.md 4.4.5). A body whose write is not placed (E145) has
+  // none; read once per session
+  chain_sleeps() {
+    if (this.chain_wake === undefined) {
+      const write = A(TOUCH_E143.i2c_write), sleep = A(OLYTASS_E143);
+      if (!isUnmapped(write)) refuseUnmapped(sleep, 'chain_sleeps: OlyTaSS');
+      const wake = isUnmapped(write) ? undefined : touchWake(this.lab.image, write, sleep);
+      this.chain_wake = wake?.sleeps.length ? wake : null;
+    }
+    return this.chain_wake;
+  }
+  // H-CHAINREST (a body whose touch wake sleeps, chain_sleeps above: E146, E147): inside a step whose post-condition is
+  // the end of a chain those tasks run (the display switch's re-entry, under control camapp 3 the application's own
+  // output change, the application's start; since 2026-12-05 also camapp.tick after it delivered a reply or a timed
+  // post, the chain that started, docs/hle-gaps/4.1.md 4.1.39), lab time runs on in CHAIN_SLICE_NS slices while one
+  // of them sleeps, the stand-ins' replies delivered after each slice as after an input (camapp.pump: S-DISPQ's,
+  // S-MODACK's), at most CHAIN_LIMIT_NS. A settle runs the firmware at one lab time, so a
   // chain with a sleep in it is not at its end when the settle returns: E146's and E147's touch driver sleeps 1 ms
   // after it wakes the controller, at the end of the panel's open, of its close and of each set of the gesture mask
-  // (D: the OlyTaSS after the write of the controller's power mode register, which E143's wake does not have; the
-  // addresses are in src/fw/models.mjs and docs/hle-gaps/4.4.md 4.4.4), so their TFT start ended at the power-on state
+  // (D: the OlyTaSS after the write of the controller's power mode register, which E143's wake does not have, read by
+  // src/fw/facts.mjs touchWake; docs/hle-gaps/4.4.md 4.4.4, 4.4.5), so their TFT start ended at the power-on state
   // with no frame and their switch to the TFT before the re-entry (X). Returns {ns, slices, asleep: the tasks still
-  // asleep at the bound}; a body without chain_sleeps, and a chain none of the tasks sleeps in, gets no lab time
+  // asleep at the bound}; a body whose wake does not sleep, and a chain none of the tasks sleeps in, gets no lab time
   // (slices 0). The mutant no-chain-rest leaves it out (test/test_dispswitch.mjs's control).
   chain_rest(label) {
     const lab = this.lab, t0 = lab.lab_time();
     let slices = 0;
-    if (!MODEL_INFO.chain_sleeps || this.opts.mutant === 'no-chain-rest') return { ns: 0, slices, asleep: [] };
+    if (!this.chain_sleeps() || this.opts.mutant === 'no-chain-rest') return { ns: 0, slices, asleep: [] };
     while (this.chain_sleepers().length && lab.lab_time() - t0 < CHAIN_LIMIT_NS) {
       try {
         lab.lt.elapse_until(lab.lab_time() + CHAIN_SLICE_NS, () => lab.lab_time(), (t) => lab.run_to_event(t), (this.settle_hooks ?? N.STEP_HOOKS) + N.WAIT_HOOKS_PER_MS);
@@ -3116,7 +3129,7 @@ export class PlaySession extends N.NavSession {
   // stays the one set). No change with 1947 not 0 has no reason read and is an error.
   // A VSC kind 3 body is refused: the lab's OPEN sets such a channel's line time for the device it opens (display.mjs
   // open), the firmware's own open does not.
-  // On E146 and E147 (chain_sleeps) the output change sleeps in the touch driver's wake (the panel's close on the way
+  // On E146 and E147 (chain_sleeps()) the output change sleeps in the touch driver's wake (the panel's close on the way
   // to the EVF): after the settle the application's event task is in its 1 ms OlyTaSS (X, E146: returns 0x501eaad4,
   // 0x501eb0c8, 0x501ea7c3), so H-CHAINREST runs lab time on as for the lab's own switch's re-entry (live_switch);
   // without it the step saw no output change (docs/hle-gaps/4.1.md 4.1.36).
@@ -3168,7 +3181,7 @@ export class PlaySession extends N.NavSession {
         throw new PlayError(`SWITCH:${want} (the firmware's own, control camapp 3): the application made no output change on the eye sensor's event (state ${eye0} -> ${state}) with property ${EYE_SWITCH_PROPERTY} at ${auto}` +
           (chain.asleep.length ? `; task(s) ${show(chain.asleep)} still sleep after ${Math.round(chain.ns / 1e6)} ms of lab time (H-CHAINREST's bound)` : '') +
           (!this.touch_on && D.HAS_TOUCH ? '; the touch task does not run (touch off): where the touch driver\'s close waits for it (E146, E147), the application\'s event task stays in that close; run with the touch on'
-            : this.opts.mutant === 'no-chain-rest' && MODEL_INFO.chain_sleeps ? '; H-CHAINREST left out (the mutant no-chain-rest): the application\'s event task sleeps in the touch driver\'s wake' : ': no reason read'));
+            : this.opts.mutant === 'no-chain-rest' && this.chain_sleeps() ? '; H-CHAINREST left out (the mutant no-chain-rest): the application\'s event task sleeps in the touch driver\'s wake' : ': no reason read'));
       }
       this.device = from;
       const unmade = `${cause}: the application made no output change to the ${want} on the eye sensor's event (state ${state}); ` +

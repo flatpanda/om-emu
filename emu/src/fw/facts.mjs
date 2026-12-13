@@ -2188,6 +2188,51 @@ function touchMask(img, fn) {
   throw new Error(`touchMask: the mask set ${h8(fn)} stores no mov (Am),d0 to a word within ${TP_MASK_SPAN} bytes before a return`);
 }
 
+// The touch controller's wake and the sleeps after it (src/lab/play.mjs chain_sleeps, H-CHAINREST; docs/hle-gaps/4.4.md
+// 4.4.4, 4.4.5), read at the places of E143's touch I2C write (TOUCH_E143.i2c_write) and OlyTaSS (OLYTASS_E143
+// 0x5002c6e5) given as `write` and `sleep`: the call of the write that sets the power mode register 0xa5 of slave 0x70
+// to 0, `clr d0; movbu d0,(8,sp); mov 1,d0; mov d0,(4,sp); mov 112,d0; mov 165,d1; mov sp,a0; add 8,a0; mov <name>,a1;
+// call write` (E143 0x501e446f, E146 0x501eaaaa, E147 0x501f267d, D), and each `mov N,d0; call sleep` from that call to
+// the function's return: E143's wake 0x501e4459 returns after its power state call (0x501e448b), E146's 0x501eaa94 and
+// E147's 0x501f2667 call OlyTaSS(1) there (0x501eaacd, 0x501f26a0, D), the sleeps H-CHAINREST runs lab time through
+// (src/fw/models.mjs set them by hand until 2026-12-13). The driver's power function calls the wake at the end of the
+// panel's open, its close and each set of the gesture mask (4.4.4), which the GUI task and the application's event
+// tasks call. One such call on the E143 family, none on the other 16 bodies, which hold no `mov 112,d0; mov 165,d1` at
+// all (X, a scan of each expanded image): the E144 and E118 families' controller is slave 0x48, and the sleeps after
+// its writes (E144's 35 ms at 0x5018b392 and 100 ms polls at 0x5018b3d9) are the driver's power-up under 0x50189dc3,
+// which the boot calls (0x500251a8, D), not the open's or the mask set's (X: a walk from the port's places of E143's
+// open and mask set through their branches and five calls deep meets no OlyTaSS and no kernel wait on any of the 16;
+// E145, E129 and E132, with no touch driver (touchDriver), place no open). Returns {wake: the function's entry (the
+// instruction after the last return before the form from which the instructions run to it), sleeps: [N, ...] in
+// order}, or undefined where no call of the form is held; throws for two such calls, a call of sleep there without
+// `mov N,d0` before it, or no return within WAKE_SPAN bytes after the write.
+const WAKE_FORM = [0x00, 0xf8, 0x92, 0x08, 0x80, 0x01, 0x42, 0x04, 0x80, 0x70, 0x2d, 0xa5, 0x00, 0x3c, 0x20, 0x08, 0xfc, 0xdd, null, null, null, null];
+const WAKE_ANCHOR = 11, WAKE_HEAD = 0x40, WAKE_SPAN = 0x40;
+export function touchWake(img, write, sleep) {
+  const w = write - 0x50000000, z = sleep - 0x50000000, found = [];
+  for (let o = img.indexOf(0xa5); o >= 0; o = img.indexOf(0xa5, o + 1)) {
+    const f = o - WAKE_ANCHOR;
+    if (bytesAt(img, f, WAKE_FORM) && callAt(img, f + WAKE_FORM.length)?.to === w) found.push(f);
+  }
+  if (found.length > 1) throw new Error(`touchWake: ${found.length} writes of the power mode register 0 (${found.map((f) => h8(0x50000000 + f)).join(', ')}), want one`);
+  if (!found.length) return undefined;
+  const f = found[0], sleeps = [];
+  let p = f + WAKE_FORM.length;
+  for (const end = p + WAKE_SPAN; !isRet(img, p); ) {
+    if (p >= end) throw new Error(`touchWake: no return within ${WAKE_SPAN} bytes after the wake's write ${h8(0x50000000 + f + WAKE_FORM.length)}`);
+    const c = callAt(img, p);
+    if (c?.to === z) {
+      if (img[p - 2] !== 0x80) throw new Error(`touchWake: the sleep at ${h8(0x50000000 + p)} after the wake's write takes no mov N,d0 before it`);
+      sleeps.push(img[p - 1]);
+    }
+    p += c?.len ?? insnLength(img[p], img[p + 1]);
+  }
+  let wake = null;
+  for (let e = f; e > f - WAKE_HEAD && wake === null; e--) if (isRet(img, e - 3) && runsTo(img, e, f)) wake = 0x50000000 + e;
+  if (wake === null) throw new Error(`touchWake: no return within ${WAKE_HEAD} bytes before the wake's write ${h8(0x50000000 + f)} from which the instructions run to it`);
+  return { wake, sleeps };
+}
+
 // The touch panel controller's interrupt wait (fact 'touch_int', src/lab/menu.mjs S-TPINTWAIT): the touch driver
 // waits for the controller's INT, a GIO pin, with a function of its own that clears a word W when called with d0 1,
 // then sleeps 2 ms at a time until `mov (W),d1; cmp 1,d1; beq` finds W 1 or d1 ms have passed on the us clock, and

@@ -120,10 +120,6 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // `serv_main`: SERV_MAIN, the AF module's event service, where the lab runs it (src/lab/play.mjs H-SERVSTART: E143,
 // E146 and E147, whose camapp 3 posts the AF module's events to it at every shot): init and task as ui_out's. A body
 // without it does not run SERV_MAIN
-// `chain_sleeps`: the body's GUI task and application event tasks sleep inside the chains the lab's steps wait for (the
-// application's start, a display switch's re-entry), so those steps run lab time on while one of them sleeps
-// (src/lab/play.mjs H-CHAINREST): E146 and E147, whose touch driver sleeps 1 ms each time it wakes the controller (D,
-// at each body's entry). A body without it ends those steps at their settle, as E143, whose chains have no sleep
 // `lens_native`: the lens on the mount runs natively, the default (src/lab/lens.mjs with S-LENSMCU; OM_EMU_LENS=stand-in
 // takes S-LENS; docs/hle-gaps/4.4.md 4.4.2), on a body whose card's file system runs too; the driver's addresses are read
 // by src/fw/facts.mjs lensDriver (fact lens_driver). A body without it has S-LENS (src/lab/camapp.mjs)
@@ -561,8 +557,7 @@ export const MODELS = {
     // that waits for the touch task before its release (0x501ea754: OlyEvSt of pattern 4 on its flag at 0x501ea77d,
     // OlySmWt without timeout at 0x501ea78d on the semaphore the task signals at 0x501ea64a; the task's wait has mask
     // 15 at 0x501ea480) and the wake's 1 ms sleep (0x501eaa94, OlyTaSS at 0x501eaacd), D; X: test/test_touch.mjs,
-    // test/test_dispswitch.mjs
-    chain_sleeps: true,
+    // test/test_dispswitch.mjs. The sleep is read by rule (src/fw/facts.mjs touchWake: src/lab/play.mjs chain_sleeps)
     // SERV_MAIN, the AF module's event service (src/lab/play.mjs H-SERVSTART; docs/hle-gaps/4.3.md 4.3.42; D): E143's
     // init and task (0x509b2281, 0x509b229f) instruction for instruction at 0x509cab41 and 0x509cab5f (its flag the
     // halfword 0x600431f6, its event and command queues 0x600433e2 and 0x600433e4, the subscriber count the byte
@@ -728,9 +723,8 @@ export const MODELS = {
     // traced through the switch). touch: false dated from the first port (2026-10-15), whose touch init met a wait on
     // the controller's I2C completion (X then); the touch I2C transport's places and arguments are read by rules since
     // (facts touch, touch_args) and the start runs through (X now; which change it was is not bisected). And its wake
-    // (0x501f2667) sleeps 1 ms after the power mode write (OlyTaSS at 0x501f26a0), where E143's (0x501e4459) returns:
-    // chain_sleeps
-    chain_sleeps: true,
+    // (0x501f2667) sleeps 1 ms after the power mode write (OlyTaSS at 0x501f26a0), where E143's (0x501e4459) returns,
+    // read by rule (src/fw/facts.mjs touchWake: src/lab/play.mjs chain_sleeps)
     g4set: G4SET_UNCHECKED,
     // the lens on the mount natively, the default, as on E146 (src/lab/lens.mjs; docs/hle-gaps/4.4.md 4.4.3; X: the same
     // compares and frames); LLPSW is bit 6 of group 1 byte 0 in its UI_IN tables (E143's bit 4 of byte 1)

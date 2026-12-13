@@ -2711,7 +2711,7 @@ export class CamApp {
     this.funcs = [];
   }
   // After lab time passed (an idle slice, a step): the replies, and every timed post that is due; then, on a body whose
-  // chains sleep (src/fw/models.mjs chain_sleeps: E146, E147), H-CHAINREST through the chains those started.
+  // chains sleep (src/lab/play.mjs chain_sleeps: E146, E147), H-CHAINREST through the chains those started.
   tick() {
     const d0 = this.delivered;
     this.pump();

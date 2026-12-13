@@ -86,7 +86,7 @@ function withPlayer(mutant, fn, extra = {}) {
 // application asks TAKE_FUNC for commands 29 and 25 (S-MODACK's replies, or with TAKE natively the camera driver's
 // request 6 completion, S-TAKEREQ) before it returns the GUI to the shooting screen, so under control camapp 3 the
 // GUI's way back starts at the end of the wait it falls in; on E146 and E147 it ends in the touch driver's wake, whose
-// 1 ms sleep (src/fw/models.mjs chain_sleeps) one long WAIT left the GUI in at its end (X, docs/hle-gaps/4.1.md 4.1.36)
+// 1 ms sleep (src/lab/play.mjs chain_sleeps) one long WAIT left the GUI in at its end (X, docs/hle-gaps/4.1.md 4.1.36)
 const RUN_SLICE_MS = 50;
 // lab time in 50 ms waits while the GUI task is not at its message receive (at most 2 s), as a user's next key comes
 // after the screen has settled; and after the open, until the application has the GUI on the shooting screen (at

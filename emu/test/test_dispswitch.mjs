@@ -1,6 +1,6 @@
 // The display switch and the frame at idle on the bodies whose touch driver's close waits for the touch task before its
-// release and sleeps in its wake (E146, E147: src/fw/models.mjs chain_sleeps and their touch panel; src/lab/play.mjs
-// H-CHAINREST; docs/hle-gaps/4.4.md 4.4.4), in play on the process's model:
+// release and sleeps in its wake (E146, E147: src/lab/play.mjs chain_sleeps, read by src/fw/facts.mjs touchWake, and
+// their touch panel; src/lab/play.mjs H-CHAINREST; docs/hle-gaps/4.4.md 4.4.4, 4.4.5), in play on the process's model:
 //   dispswitchSession  E146, E147 (bin/test.mjs runs each in a child with OM_EMU_MODEL): through bin/session.mjs, a
 //                      session started on the TFT whose open already ends on the shooting screen with a published
 //                      frame (no key, no wait), one long play token WAIT:4000 that keeps it, then the eye sensor to
@@ -119,9 +119,13 @@ export async function dispswitchSession() {
     pl.close_session();
   }
 
-  if (!MODEL_INFO.chain_sleeps) {
+  // the session's touch wake as read from the image (play.mjs chain_sleeps): E146's and E147's sleep 1 ms, E143's not
+  const pl0 = open(), wake = pl0.session.chain_sleeps();
+  const WAKE = { E143: null, E146: { wake: 0x501EAA94, sleeps: [1] }, E147: { wake: 0x501F2667, sleeps: [1] } };
+  ok(JSON.stringify(wake) === JSON.stringify(WAKE[MODEL]), `${MODEL}: chain_sleeps ${JSON.stringify(wake)}, want ${JSON.stringify(WAKE[MODEL])}`);
+  if (!wake) {
     // a body with neither difference (E143): the switch both ways and a shot on each, no lab time of H-CHAINREST's
-    const pl = open(), s = pl.session;
+    const pl = pl0, s = pl.session;
     idle(pl, 1500);
     const toEvf = s.display_input('eye', 1), evf = frameOf(pl);
     press(pl, 's1'); press(pl, 's2'); idle(pl, 1500);
@@ -134,6 +138,7 @@ export async function dispswitchSession() {
     pl.close_session();
     return { checks, bad };
   }
+  pl0.close_session();
 
   // ---- through bin/session.mjs --------------------------------------------------------------------------------
   const tmp = path.join(process.env.HOME, '.cache/om-emu-tmp/test-dispswitch-' + process.pid);

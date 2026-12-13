@@ -494,6 +494,11 @@ export const CODE0_KEYS = [[0, 0, 3], [0, 0, 4], [0, 0, 5]];
 export const TYPE2_KEYS = [...UIIN_ENTRIES.values()].filter((e) => e[4] === 2).map(([g, b, bit, , , pol]) => [g, b, bit, pol])
   .concat(CODE0_KEYS.map(([g, b, bit]) => [g, b, bit, 0]));
 const MONITOR_OPEN = [1, 0, 4];
+// The camera application's monitor position (MONITOR_POSITION 0x510516d7 composes it, & 15; 4 is the selfie position,
+// docs/hle-gaps/4.7.md 4.7.21), on the bodies where its word was read: E143's, and E146's and E147's through the port
+// (X, 2026-12-13: 4 after a 3 s start on each; on E146 the multi-selector's left moves the AF target right there, and
+// left with the word at 2). A-MONPINS-1 is listed while it reads 4
+const MONITOR_POSITION = A(0x6035E87C), MONITOR_POSITION_BODIES = new Set(['E143', 'E146', 'E147']);
 
 // Tables: the firmware's EV names, code -> EV translations, switch table, GUI message names (cached per image)
 const TABLES = new WeakMap();
@@ -2261,6 +2266,9 @@ export class PlaySession extends N.NavSession {
   // [null, EV name] of a code UI_IN passes on: the camera application maps its codes itself (S-KEYMAP is gone).
   keymap(code) { return [null, this.tables.ev_name(code)]; }
   gate_open() { return this.lab.sim.u32(B7_GATE) === 0; }
+  // the camera application's monitor position (MONITOR_POSITION above), null on a body where its word was not read
+  // and on a killed lab (whose reads raise: the Player's stand-ins ask outside status()'s guard)
+  monitor_position() { return MONITOR_POSITION_BODIES.has(MODEL) && !this.lab.sim.killed() ? this.lab.sim.u32(MONITOR_POSITION) & 15 : null; }
   // ---- inputs (each one step)
   key(cid, action) {
     cid = controlId(cid);

@@ -90,8 +90,9 @@ export class Simulator {
   // lab was made fails every later packet, read and write (status() then raises, so the
   // status has status_error and no lab fields); a lab made after the kill (Restart) is not affected.
   _alive() {
-    if (this.env.labKills !== undefined && this.env.labKills() !== this.kills) throw new RuntimeError('lab killed from outside (SIGUSR2)');
+    if (this.killed()) throw new RuntimeError('lab killed from outside (SIGUSR2)');
   }
+  killed() { return this.env.labKills !== undefined && this.env.labKills() !== this.kills; }
   close() {
     if (this.stats !== null && this.ran && !this.closed) this._probe();
     this.closed = true;

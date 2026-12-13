@@ -20,7 +20,8 @@
 //                    request 2 to the body IO expander (S-IOEXP), group 3's old state 0xff x 5 and the expander's
 //                    callback word set to the read's callback, the group's release codes no longer decoded at the
 //                    start; the control (no-uiininit) leaves the word 0 and decodes them; with --held menu the
-//                    read's answer holds MENU's event 0x01 and the old state its bit at 0 (fd ff ff ff ff)
+//                    read's answer holds MENU's event 0x01 and the old state its bit at 0 (fd ff ff ff ff), MENU's
+//                    start codes those of the control with MENU held (no-uiininit, --held menu)
 //   node emu/test/test_uiininit.mjs [units|session]
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
@@ -197,9 +198,14 @@ export async function uiinInitSession() {
       `${MODEL}: the key read: ${JSON.stringify(ik)}, callback word ${h8(n.cbword)}, expander requests ${n.ioexp}`);
     ok(o.cbword === 0 && !o.init && !o.ioexp?.some((x) => x.startsWith('body')) && g3(o.idle_codes).length === 8 && g3(n.idle_codes).length === 0,
       `${MODEL}: control (no-uiininit): callback word ${h8(o.cbword)}, expander requests ${o.ioexp}; group 3's release codes at the start ${g3(o.idle_codes).map(h8)} without, ${g3(n.idle_codes).map(h8)} with the init`);
+    // --held menu: the read's answer holds MENU's event and the old state its bit at 0. MENU's codes at the start are
+    // those of the control with the key held (no-uiininit, --held menu): none either way (X, E143), since the old
+    // path's old state of 0 already equals the held bit at polarity 0, so the read changes nothing there
     const m = await startAndKeys(null, 'in', B, ['menu']), mk = m.init?.ioexp_keys;
-    ok(mk?.old === 'fdffffffff' && JSON.stringify(mk.held) === '["0x0001"]' && !m.idle_codes.includes(0x02000000 | MENU) && o.idle_codes.includes(0x02010000 | MENU),
-      `${MODEL}: --held menu: the key read ${JSON.stringify(mk)}, MENU's press at the start ${m.idle_codes.includes(0x02000000 | MENU)}`);
+    const mo = await startAndKeys('no-uiininit', 'in', B, ['menu']), menu = (c) => c.filter((x) => (x & 0xFFFF) === MENU);
+    ok(mk?.old === 'fdffffffff' && JSON.stringify(mk.held) === '["0x0001"]' && !mo.init && mo.used.includes('S-BOOTKEY')
+      && JSON.stringify(menu(m.idle_codes)) === JSON.stringify(menu(mo.idle_codes)),
+      `${MODEL}: --held menu: the key read ${JSON.stringify(mk)}; MENU's codes at the start ${menu(m.idle_codes).map(h8)} with the init, ${menu(mo.idle_codes).map(h8)} without`);
   }
   return t;
 }

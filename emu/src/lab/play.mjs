@@ -577,11 +577,25 @@ export const CODE0_KEYS = [[0, 0, 3], [0, 0, 4], [0, 0, 5]];
 export const TYPE2_KEYS = [...UIIN_ENTRIES.values()].filter((e) => e[4] === 2).map(([g, b, bit, , , pol]) => [g, b, bit, pol])
   .concat(CODE0_KEYS.map(([g, b, bit]) => [g, b, bit, 0]));
 const MONITOR_OPEN = [1, 0, 4];
-// The camera application's monitor position (MONITOR_POSITION 0x510516d7 composes it, & 15; 4 is the selfie position,
-// docs/hle-gaps/4.7.md 4.7.21), on the bodies where its word was read: E143's, and E146's and E147's through the port
-// (X, 2026-12-13: 4 after a 3 s start on each; on E146 the multi-selector's left moves the AF target right there, and
-// left with the word at 2). A-MONPINS-1 is listed while it reads 4
+// The Shooting module's monitor position word (& 15; 4 the selfie position, 0 the normal one), on the bodies where it
+// was read: E143's, and E146's and E147's through the port. 0x50abe5ce sets it from UI_IN's three monitor switches
+// (docs/hle-gaps/4.7.md 4.7.24, which corrects 4.7.21: it is not MONITOR_POSITION 0x510516d7's result);
+// Shooting::getStatusMonitorRotateSelfView reads it, and at 4 the firmware mirrors the AF target's left / right and
+// the subject frames. A-MONPINS-1 is listed while it reads 4
 const MONITOR_POSITION = A(0x6035E87C), MONITOR_POSITION_BODIES = new Set(['E143', 'E146', 'E147']);
+// A-MONPINS-2: on those bodies the start's levels of the three switches [0x2403, 0x2402, 0x2401], 1, 1, 0: the TFT
+// not closed (the touch driver logs "TFT CLOSE" at 0x2402's pin low, 4.7.21), the joint closed, not rotated, which
+// the Shooting module takes as its position 1 or 2 (word 0) and MONITOR_POSITION composes into 2 (X, 4.7.24). Until
+// 2026-12-13 only 0x2402 was set (0, 1, 0: the selfie position, A-MONPINS-1). The mutant monpins-selfie keeps that
+export const MONITOR_CODES = [0x2403, 0x2402, 0x2401], MONITOR_NORMAL = [1, 1, 0];
+const MONITOR_PINS = new Map([[0x2403, [1, 0, 3]], [0x2402, [1, 0, 4]], [0x2401, [1, 0, 5]]]);   // E143's; apply_uiin_layout
+export const monitorNormalStart = () => MONITOR_POSITION_BODIES.has(MODEL);
+// H-LVSTATE: MODE_LV_STATE (setting 452, E146's and E147's the same id: X, setting:452 names it), the monitor
+// button's state (its one writer found, 0x5104f7a0..0x5104f846, toggles it; I: the monitor button's handler, by a log
+// after it), written 1 before the GUI exists on a blank store at the normal start: with its default 0 the
+// application's getOutputDisplay (0x5104fd44, branch -12) answers LEGACY_SCP at the normal position and the TFT shows
+// the Super Control Panel, not the live view (D, X, 4.7.24)
+export const MODE_LV_STATE = 452;
 
 // Tables: the firmware's EV names, code -> EV translations, switch table, GUI message names (cached per image)
 const TABLES = new WeakMap();
@@ -759,11 +773,21 @@ export function idle_images() {
   for (const [g, b, bit, pol] of TYPE2_KEYS) set_bit(imgs[g], b, bit, 1 - pol);
   for (const [g, b, bit] of CODE0_KEYS) set_bit(imgs[g], b, bit, 1);
   set_bit(imgs[MONITOR_OPEN[0]], MONITOR_OPEN[1], MONITOR_OPEN[2], 1);
+  if (monitorNormalStart()) monitor_levels(imgs, MONITOR_NORMAL);   // A-MONPINS-2
   if (E143_FAMILY.includes(MODEL) && BY_ID.get('lever').uiin) set_lever(imgs, LEVER_IDLE_STATE);
   imgs[MODE_DIAL.group].set(mode_image(mode_start()));
   for (const [g, b, bit, pol] of POSITION_SWITCHES) set_bit(imgs[g], b, bit, pol);
   for (const [g, b, bit, level] of STATE_SWITCHES) set_bit(imgs[g], b, bit, level);
   return imgs;
+}
+// The levels of the monitor's three switches (MONITOR_CODES' order) into the images; a body whose tables lack one of
+// them is an error
+export function monitor_levels(imgs, levels) {
+  MONITOR_CODES.forEach((code, i) => {
+    const at = MONITOR_PINS.get(code);
+    if (!at) throw new PlayError(`the monitor's switch 0x${fx(code, 4)} is not in ${MODEL}'s UI_IN tables`);
+    set_bit(imgs[at[0]], at[1], at[2], levels[i]);
+  });
 }
 // The image's UI_IN key matrix (docs/om1-input-spec.md "Groups"): N records of 12 bytes at UIIN_GROUPS, {u32
 // variant list, u32 old-state address, u8 bytes, u8 bits per byte, u8 entries, u8}; variant 0's entry table, 8 bytes per
@@ -791,9 +815,9 @@ export function uiin_layout(image) {
   return { groups };
 }
 // A ported model's key matrix replaces E143's in CONTROLS (by code), GROUP_BYTES, GROUP_LIVE, MODE_DIAL, UIIN_ENTRIES,
-// CODE0_KEYS and MONITOR_OPEN; a control whose code the model's tables lack is not wired. The mode dial is the one group
-// of several entries that are all MODE_DIAL_CODE. On E143 the image's matrix must be the tables above (an error
-// otherwise).
+// CODE0_KEYS, MONITOR_OPEN and MONITOR_PINS; a control whose code the model's tables lack is not wired. The mode dial
+// is the one group of several entries that are all MODE_DIAL_CODE. On E143 the image's matrix must be the tables above
+// (an error otherwise).
 let LAYOUT_APPLIED = false;
 export function apply_uiin_layout(image) {
   if (LAYOUT_APPLIED) return;
@@ -801,9 +825,11 @@ export function apply_uiin_layout(image) {
   GROUP_POSITIONS.splice(0, GROUP_POSITIONS.length, ...groups.map(({ entries }) => entries.map(([b, bit, , , pol]) => [b, bit, pol])));
   const at = new Map(), code0 = [];
   let monitor = null;
+  const monitorPins = new Map();
   groups.forEach(({ entries }, g) => entries.forEach(([b, bit, code, typ, pol]) => {
     if (code === 0) { if (typ === 2) code0.push([g, b, bit]); return; }
     if (code === 0x2402) monitor = [g, b, bit];
+    if (MONITOR_CODES.includes(code) && !monitorPins.has(code)) monitorPins.set(code, [g, b, bit]);
     if (code !== MODE_DIAL_CODE && !at.has(code)) at.set(code, [g, b, bit, code, typ, pol]);
   }));
   const dials = groups.flatMap(({ entries }, g) => (entries.length > 1 && entries.every((e) => e[2] === MODE_DIAL_CODE) ? [g] : []));
@@ -819,6 +845,7 @@ export function apply_uiin_layout(image) {
     const same = groups.length === GROUP_BYTES.length && groups.map((x) => x.bytes).join() === GROUP_BYTES.join() && live.join() === GROUP_LIVE.join() &&
       dial.group === MODE_DIAL.group && dial.positions.join() === MODE_DIAL.positions.join() &&
       code0.join() === CODE0_KEYS.join() && monitor.join() === MONITOR_OPEN.join() &&
+      MONITOR_CODES.every((c) => (monitorPins.get(c) ?? []).join() === MONITOR_PINS.get(c).join()) &&
       CONTROLS.every((c) => !c.uiin || c.uiin[3] === MODE_DIAL_CODE || c.uiin[3] === 0 || (at.get(c.uiin[3]) ?? []).join() === c.uiin.join());
     if (!same) throw new PlayError('UI_IN tables: the E143 image is not the key matrix of CONTROLS');
     MODE_DIAL.names = mode_dial_names(imageView(image, IMAGE_BASE, MODEL), MODE_DIAL.positions.length);
@@ -841,6 +868,8 @@ export function apply_uiin_layout(image) {
     .filter(([, , code, typ]) => typ === 1 && states.has(code)).map(([b, bit, code, , pol]) => [g, b, bit, states.get(code) === 0 ? pol : 1 - pol]))));
   CODE0_KEYS.splice(0, CODE0_KEYS.length, ...code0);
   if (monitor) MONITOR_OPEN.splice(0, 3, ...monitor);
+  MONITOR_PINS.clear();
+  for (const [c, at] of monitorPins) MONITOR_PINS.set(c, at);
   UIIN_ENTRIES.clear();
   for (const c of CONTROLS) {
     if (!c.uiin) continue;
@@ -1515,6 +1544,8 @@ export class PlaySession extends N.NavSession {
     this.tables = Tables.of(env.rom);
     apply_uiin_layout(env.rom);                    // the model's key matrix (E143: checked against CONTROLS)
     this.images = idle_images();
+    this.monitor_normal = monitorNormalStart() && opts.mutant !== 'monpins-selfie';   // A-MONPINS-2 (MONITOR_NORMAL above)
+    if (monitorNormalStart() && !this.monitor_normal) monitor_levels(this.images, [0, 1, 0]);   // monpins-selfie: A-MONPINS-1's start before 2026-12-13
     if (take === 'probe') set_lever(this.images, LEVER_PROBE_STATE);   // (E143 only, checked above; not --take native's, 4.1.29)
     // keys held down at power-on (opts.held: control ids of kind 'key'), in the images before UI_IN starts, released
     // once the start is done (start_keys_release): the user's hold through the power-on, as MENU for the hidden menu
@@ -1730,6 +1761,8 @@ export class PlaySession extends N.NavSession {
     if (!['lab', 'reads'].includes(us)) throw new ValueError(`us_clock ${show(us)}: lab or reads`);
     if (us === 'reads') lab.sim.write(IRQ.TIMER_DEBUG + IRQ.T_USMODE, pack('<I', 0));
     lab.mutant = this.opts.mutant ?? null;           // (nvram-b-unread: menu.mjs nvram_load)
+    // H-LVSTATE (MODE_LV_STATE above; menu.mjs persist_inputs) at the normal start; the mutant lvstate-default leaves it
+    lab.lv_state = this.monitor_normal && lab.mutant !== 'lvstate-default' ? [MODE_LV_STATE, 1] : null;
     if (lab.mutant === 'no-taskpsw') lab.lt.task_psw = 0;   // H-TASKPSW off from here (test_moviedial.mjs's control)
     this.usb_idle = usbIdle(this.opts, this.env);    // USB_IDLE: the sub-CPU's PC13 at the start (menu.mjs store_init)
     lab.scan_idle = { ...SCAN_IDLE, PC13: USB_IDLE[this.usb_idle] };

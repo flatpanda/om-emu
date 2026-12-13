@@ -691,7 +691,9 @@ export class Player {
     if (this.session?.camapp?.take?.nb_tids) used.push('H-TAKENBINIT');   // --take probe, round 2 (take.mjs)
     if (this.session?.camapp?.take?.ae_answers || this.session?.camapp?.take?.ae_frames) used.push('S-TAKEAE');   // --take native: TAKE_EXPOSE's frame-bound work answered (take.mjs)
     if (this.session?.camapp?.take?.mov_tid != null) used.push('H-TAKEMOV');                 // --take native: TAKE_MOV natively (take.mjs)
-    if (this.session?.monitor_position?.() === 4) used.push('A-MONPINS-1');   // the camera application's monitor position reads the selfie position (play.mjs, 4.7.21)
+    if (this.session?.monitor_position?.() === 4) used.push('A-MONPINS-1');   // the Shooting module's monitor position reads the selfie position (play.mjs, 4.7.21, 4.7.24)
+    if (this.session?.monitor_normal) used.push('A-MONPINS-2');                // the monitor's switches at the normal position at the start (play.mjs MONITOR_NORMAL, 4.7.24)
+    if (this.session?.lab?.lv_state_written) used.push('H-LVSTATE');          // MODE_LV_STATE written 1 on a blank store at the normal start (play.mjs MODE_LV_STATE, menu.mjs, 4.7.24)
     if (this.session?.camapp?.take?.fcs_req_answers) used.push('S-FCSREQ');
     if (this.session?.camapp?.take?.thr_ready_sets) used.push('S-THRREADY');                 // --take native: TAKE_FUNC_CP's through-frame flag (take.mjs)                  // --take native: FCS_MOVIE's and FCS_IP's replies (take.mjs)
     if (this.session?.camapp?.take?.fcs_results?.some((f) => f.result || f.end)) used.push('S-FCSRESULT');   // --take native: the AF's end at S1 (take.mjs)

@@ -1587,6 +1587,22 @@ if (take("UI_IN's module init")) {
   [...uu.bad, ...us.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += uu.bad.length + us.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// The monitor's normal position at the start (A-MONPINS-2, H-LVSTATE; test_monitorpos.mjs, flatpanda/om-emu issue
+// 14): the idle image's three monitor switches and E143's firmware facts; the start's monitor word 0, MODE_LV_STATE 1,
+// the TFT's output and the AF target's left, against the selfie start and the default MODE_LV_STATE. E143 here, E146
+// and E147 each in a process of its own (docs/hle-gaps/4.7.md 4.7.24)
+if (take("the monitor's normal position")) {
+  const { monitorPosUnits, monitorPosSession } = await import('../test/test_monitorpos.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_monitorpos.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const mu = await monitorPosUnits(), ms = await monitorPosSession();
+  const others = await Promise.all(runs.map(async ([m, p]) => {
+    const r = await p;
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`the monitor's normal position: units ${mu.checks - mu.bad.length}/${mu.checks}; in play ${ms.checks - ms.bad.length}/${ms.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...mu.bad, ...ms.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += mu.bad.length + ms.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // UI_IN's GIO key pins (H-GIOKEYS, src/dev/gio.mjs; test_giokeys.mjs, E143 here, E146 and E147 in their own
 // processes): the device's GIO groups on made-up pins; the board's pins against the driver's tables; the key init reads
 // and arms them at the idle levels; a tap still accepted; OK through its pin decoded natively

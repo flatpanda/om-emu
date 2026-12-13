@@ -13,8 +13,8 @@
 //                        (LAF's pair from the offer's aspect code, the letterbox's clip); on the EVF it lands on the
 //                        rider too; at 4 (BIRD) the frame goes; the rider moving, each frame drawn lies on the rider at
 //                        the scene time of the offer whose result the table holds, and the frame moves with it (on
-//                        E143's default, TAKE's native route at the lab's monitor position 4, on the rider's mirror
-//                        image: A-MONPINS-1); at 0 it goes; --replay of the session log ends on the same frame
+//                        E143's default, TAKE's native route at the monitor's normal position, A-MONPINS-2, on the
+//                        rider itself); at 0 it goes; --replay of the session log ends on the same frame
 //   subjectEvfSession    a headless Player on E143 started on the EVF (E143's default, control camapp 3): MDET's
 //                        frame on the rider, the face plane at the application's EVF level (IMG3 FMT 2, PLANC 0x1074:
 //                        api_disp's transmittance 70 for the EVF's face layer, docs/hle-gaps/4.3.md 4.3.41); after MENU
@@ -29,9 +29,10 @@
 //                        on the rider
 //   subjectRaceSession   a headless Player on E143 with the race preset's two racers held still: no frame after six
 //                        offers, then two frames, each on its racer, MDET's subjects with their helmets; at OFF none.
-//                        On the default (native) route the monitor's position 4 and the frame mode's mirror bit, the
-//                        frames on the racers' mirror images; under --take stand-in no bit, on the racers; the
-//                        control: the bit cleared by the lab, the frames back on the racers
+//                        On the default (native) route the monitor's word 0 (the normal position) and no mirror bit
+//                        in the frame mode, the frames on the racers; under --take stand-in no bit, on the racers;
+//                        the control: the mutant monpins-selfie (position 4) sets the bit and draws the frames on the
+//                        racers' mirror images, and with the bit cleared by the lab they come back on the racers
 //   subjectStandInSession  a headless Player on E143 with the mdet facts taken away (a body where MDET_DL does not run
 //                        natively): S-SUBJECT writes the frame table, the frame drawn on the still rider at once, the
 //                        status's source S-SUBJECT's, no MDET request; at OFF the frame goes
@@ -57,12 +58,13 @@ const raceScene = (name = null) => {
   return s;
 };
 
-// The monitor's position and the mirrored frames (A-MONPINS-1, docs/hle-gaps/4.7.md 4.7.21; E143's addresses): the
-// lab's idle image holds UI_IN's monitor pins 0x2403, 0x2402, 0x2401 at 0, 1, 0, which the application's
-// MONITOR_POSITION (0x510516d7) composes into position 4, the selfie position (its word 0x6035e87c & 15; 0, 1, 1 gives
-// 3). TAKE's own frame-mode request (the native route) sets the mirror bit 0x80 of the frame mode 0xa3209010 exactly
-// at position 4, and DISP_FRAME then draws each subject frame mirrored about the TFT panel's centre (x -> 900 - x,
-// its 900-wide output); S-TAKEFRAME's mode (the stand-in route) never has the bit
+// The monitor's position and the mirrored frames (A-MONPINS-1, A-MONPINS-2, docs/hle-gaps/4.7.md 4.7.21, 4.7.24;
+// E143's addresses): the lab's idle image holds UI_IN's monitor switches 0x2403, 0x2402, 0x2401 at 1, 1, 0 since
+// 2026-12-13, the normal position (the Shooting module's word 0x6035e87c & 15 reads 0); 0, 1, 0 (the mutant
+// monpins-selfie, the start before) gives 4, the selfie position. TAKE's own frame-mode request (the native route)
+// sets the mirror bit 0x80 of the frame mode 0xa3209010 exactly at position 4, and DISP_FRAME then draws each subject
+// frame mirrored about the TFT panel's centre (x -> 900 - x, its 900-wide output); S-TAKEFRAME's mode (the stand-in
+// route) never has the bit
 const MONITOR_POSITION = 0x6035e87c, FRAME_MODE = 0xa3209010, FRAME_MIRROR = 0x80, PANEL_W = 900;
 const mirrored = (b) => [PANEL_W - b[2], b[1], PANEL_W - b[0], b[3]];
 
@@ -202,11 +204,13 @@ export async function subjectSession() {
         `setting 1: MDET's own frame table holds one frame of kind 1 at aspect code 1 (4:3) on the TFT, written by its writer: ${JSON.stringify(sub ?? null)}`);
       ok(!s.stand_ins.includes('S-SUBJECT') && s.stand_ins.includes('S-TAKEMDET') && s.stand_ins.includes('S-TAKEFRAME'),
         `setting 1: S-SUBJECT not listed (it wrote nothing), S-TAKEMDET and S-TAKEFRAME listed: ${s.stand_ins.filter((x) => /SUBJECT|MDET|TAKEFRAME/.test(x))}`);
-      // E143's default runs TAKE natively (H-TAKEINIT listed), whose frame mode at the idle image's monitor position 4
-      // mirrors the frames (A-MONPINS-1; subjectRaceSession pins the bit and its control): the still rider, centred,
-      // is its own mirror image, the moving rider's frame is drawn on its mirror image
-      const mirror = s.stand_ins.includes('H-TAKEINIT');
-      ok(mirror, `the default session runs TAKE's native route (H-TAKEINIT listed): ${s.stand_ins.filter((x) => /TAKE/.test(x))}`);
+      // E143's default runs TAKE natively (H-TAKEINIT listed), whose frame mode at the monitor's normal position has no
+      // mirror bit (A-MONPINS-2; subjectRaceSession pins the bit at the selfie position and its controls): the moving
+      // rider's frame is drawn on the rider. Until 2026-12-13 the start was at position 4 and it was drawn on the
+      // rider's mirror image
+      const mirror = false;
+      ok(s.stand_ins.includes('H-TAKEINIT') && s.stand_ins.includes('A-MONPINS-2') && !s.stand_ins.includes('A-MONPINS-1'),
+        `the default session runs TAKE's native route (H-TAKEINIT listed) at the normal position: ${s.stand_ins.filter((x) => /TAKE|MONPINS/.test(x))}`);
       ok(drawn(edgeCover(png(f), still, GREY)), `setting 1: DISP_FRAME draws the frame on the rider's box ${JSON.stringify(still.map(Math.round))}: edges ${fmt(edgeCover(png(f), still, GREY))}`);
       // the still aspects 16:9 and 3:4 (settings id 269: DISP_FRAME's aspect codes 3 and 9): LAF's pair follows the
       // offers' code, and the frame the letterbox's clip (the TFT's rows: 16:9 clip y 47..553, 3:4 clip x 225..675)
@@ -351,18 +355,18 @@ async function inProcess(what, { device = 'tft', mdet = true, race = false, cama
 // DISP_FRAME's other buffer, spec 5.5), from MDET's table of two list records (each racer's helmet combined
 // with its body, test_mdet.mjs; the list frames are the bodies'); OFF: both go. The racers stand apart from the
 // panel's centre, so a mirrored frame misses its racer: on E143's default (the native route, TAKE's frame mode) at
-// the idle image's position 4 each frame is drawn on its racer's mirror image (A-MONPINS-1, above); under
-// --take stand-in (S-TAKEFRAME's mode) on its racer; the control: on the default route with the mirror bit cleared in
-// the frame mode after the frames came (the lab's write, nothing else changed), each frame on its racer at DISP_FRAME's
-// next draws. (The monitor's other positions are no control: there the TFT draws no subject frame at all, X: the
-// rotate switch's 0, 1, 1 gives position 5, 1, 1, 1 position 1, MDET's table still holding both frames)
+// the monitor's normal position (A-MONPINS-2, above) each frame is drawn on its racer; under --take stand-in
+// (S-TAKEFRAME's mode) on its racer; the controls: the mutant monpins-selfie (the start at the selfie position 4,
+// A-MONPINS-1) sets the bit and each frame is drawn on its racer's mirror image, and with the bit cleared in the frame
+// mode after the frames came (the lab's write, nothing else changed) each frame is back on its racer at DISP_FRAME's
+// next draws
 export async function subjectRaceSession() {
-  const rs = [await raceSession(null), await raceSession('stand-in'), await raceSession(null, true)];
+  const rs = [await raceSession(null), await raceSession('stand-in'), await raceSession(null, false, true), await raceSession(null, true, true)];
   return { checks: rs.reduce((n, r) => n + r.checks, 0), bad: rs.flatMap((r) => r.bad) };
 }
-function raceSession(take, unmirror = false) {
-  const what = `race session${take ? `, --take ${take}` : ''}${unmirror ? ', the control: the mirror bit cleared' : ''}`;
-  return inProcess(what, { race: true, take }, ({ pl, s, idle, cover, boxes, ok }) => {
+function raceSession(take, unmirror = false, selfie = false) {
+  const what = `race session${take ? `, --take ${take}` : ''}${selfie ? ', the control: the selfie position (monpins-selfie)' : ''}${unmirror ? ', the mirror bit cleared' : ''}`;
+  return inProcess(what, { race: true, take, ...(selfie && { mutant: 'monpins-selfie' }) }, ({ pl, s, idle, cover, boxes, ok }) => {
     const m = s.camapp.mdet, upTo = (n) => { for (let i = 0; i < 20 && m.offers < n; i++) idle(70); return m.offers; };
     const native = s.opts.take === 'native', fmt = (cs) => cs.map((c) => c.map((v) => v.toFixed(2))).join(' / ');
     ok(native === (take === null), `${what}: the route ${s.opts.take ?? 'stand-in'} (E143's default native, --take stand-in the stand-in route)`);
@@ -377,7 +381,7 @@ function raceSession(take, unmirror = false) {
     // the firmware's rule: the mirror bit exactly at position 4 on TAKE's own frame mode
     const pos = s.lab.sim.read(MONITOR_POSITION, 1)[0] & 15, mode = s.lab.sim.read(FRAME_MODE, 1)[0];
     let mirror = native && pos === 4;
-    ok(pos === 4 && !!(mode & FRAME_MIRROR) === mirror,
+    ok(pos === (selfie ? 4 : 0) && !!(mode & FRAME_MIRROR) === mirror && mirror === (native && selfie),
       `${what}: the monitor's position ${pos}, the frame mode 0x${mode.toString(16)}: the mirror bit ${mirror ? 'set' : 'clear'}`);
     if (unmirror) {
       s.lab.sim.write(FRAME_MODE, Uint8Array.of(mode & ~FRAME_MIRROR));

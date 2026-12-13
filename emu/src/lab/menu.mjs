@@ -294,6 +294,8 @@ export class MenuLab extends T.TextDisplayLab {
     this.takeover_log = null;
     this.inputs = new Map(opts.inputs ?? []);
     this.seed = new Map(opts.seed ?? []);
+    this.lv_state = null;                            // H-LVSTATE: [id, value] (a play session's lab_created, src/lab/play.mjs MODE_LV_STATE)
+    this.lv_state_written = null;
     this.prop_sites = [...PROP_GUI_SITES, ...(store === 'native' ? STORE_PROP_SITES : []), ...(MODEL_INFO.prop_sites ?? [])];
     this.store_log = { phases: [], persist: [], scpu_waits: [], scpu_requests: [], scpu_replies: [], scpu_frames: [], cflush: new Map(), crt134d: [], flash_save: [], dial: null };
     this.patch_flushes = [];            // H-PATCHFLUSH: the return addresses (disassembly notation) of a patch's own cache flushes
@@ -1137,6 +1139,15 @@ export class MenuLab extends T.TextDisplayLab {
     if (this.get(T.LANG_SETTING) !== this.setting) this.persist(T.LANG_SETTING, this.setting, `language ${this.lang}`);
     for (const [sid, value] of this.inputs) this.persist(sid, value, 'input');
     for (const [sid, value] of this.seed) this.persist(sid, value, 'seed');
+    // H-LVSTATE: the monitor button's state written on a blank store (none of S-NVRAM's M store restored, whose
+    // saved value stands), through the raw property write as S-PERSIST's, before the GUI and the application exist
+    if (this.lv_state && !this.store_log.nvram?.loaded?.includes('M')) {
+      const [sid, value] = this.lv_state, before = this.get(sid);
+      this.call(PROP_SET, { d0: sid, d1: value }, null, null, 20000);
+      const after = this.get(sid);
+      if (after !== value) throw new MenuError(`H-LVSTATE ${sid}=${value}: the getter reads ${after}`);
+      this.lv_state_written = { id: sid, value, before };
+    }
   }
   // The dial init, natively: DIAL_INIT clears the dial slots (and on E143 selects the table). Where the select is
   // another function, E139's encoder init (src/fw/facts.mjs dialSelect), that function runs through its pointer store

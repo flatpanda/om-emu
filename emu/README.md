@@ -512,8 +512,9 @@ node emu/bin/play.mjs --take native              # the probe's tasks and TAKE_MO
                                                  # start's S-EXPOSE at the shooting screen (4.1.32). E143's
                                                  # default since 2026-12-04 through --take auto (native under
                                                  # control camapp 3 with S-TAKEPIC and CPUs 1, 2, 3 native,
-                                                 # else stand-in; 4.1.32); at the lab's monitor position 4 its
-                                                 # frame mode mirrors the subject frames (A-MONPINS-1, 4.7.21);
+                                                 # else stand-in; 4.1.32); its frame mode mirrors the subject
+                                                 # frames only at the monitor's selfie position 4 (A-MONPINS-1;
+                                                 # the start is at the normal one, A-MONPINS-2, 4.7.24);
                                                  # with the Player's take_still (no option) S2's take-picture
                                                  # request goes to TAKE_MAIN's still states, natively to
                                                  # StlEnd2 with S-TAKEPIC at StlTake's capture (H-STBSEQ,

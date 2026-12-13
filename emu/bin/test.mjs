@@ -5,7 +5,7 @@
 // (test_infra.mjs), the VSC register tables, class tables, blend table, histogram unit and the EVF OSD level (test_dev.mjs), the kind-3
 // VSC's COMPOSE
 // on E122's board (test_vsc3.mjs), kind 2's IMG planes on E137's (test_vsc2img.mjs), the E118 family's second timer unit (test_timer2.mjs), the kick model's TB-layout
-// refusals (test_irq.mjs) and acceptance at any instruction boundary (test_irqany.mjs), the replayer's argument binding and PlaySession.trim (test_lab.mjs), the check runner and
+// refusals (test_irq.mjs) and acceptance at any instruction boundary (test_irqany.mjs), Genifa timers 537 and 554 as they first fire (test_genifa.mjs), the replayer's argument binding and PlaySession.trim (test_lab.mjs), the check runner and
 // the checks' controls (test_checks.mjs) and their command-line parser (test_args.mjs), the debug API's units
 // (test_debug.mjs) and its live route to a play session (test_live.mjs) with its call op (test_call.mjs: mid-function
 // calls with stop pcs too, and through bin/session.mjs on E143 and E147), the firmware's setting names and the setting
@@ -733,6 +733,15 @@ if (take("machine-owned time, E143's targeted sessions")) {
   console.log(`machine-owned time, E143's targeted sessions: ${r.checks - r.bad.length}/${r.checks}; --replay ${rr.checks - rr.bad.length}/${rr.checks}`);
   [...r.bad, ...rr.bad].forEach((x) => console.log('  ', x));
   bad += r.bad.length + rr.bad.length;
+}
+// Genifa timers 537 (key repeat) and 554 (the clock row's refresh) and task 16's bit-1 path as they first fire in
+// E143's default session (test_genifa.mjs; kernel spec 9.5)
+if (take("Genifa timers 537 and 554, task 16's bit-1 path (test_genifa.mjs)")) {
+  const { genifaSession } = await import('../test/test_genifa.mjs');
+  const r = genifaSession();
+  console.log(`Genifa timers 537 and 554, task 16's bit-1 path (test_genifa.mjs): ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
 }
 // --cpu-faults lenient on a full E143 session (boot, S1/S2, menu, playback) against strict, and its hit control
 if (take("--cpu-faults lenient, E143 boot to playback")) {

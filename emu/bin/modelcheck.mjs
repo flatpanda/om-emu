@@ -120,7 +120,8 @@ const MENU_EVF_XFAIL = {};
 // the menu's state kept; close: the shooting screen's back), their frames' digests not. E143: INFO's detail view
 // writes the highlight unit's window HIAREA1-3 (0x48c..0x494; 0x501e1c14, 0x501e1c47, 0x501e1c51, D), which the
 // reference's compositor refuses as A13's never-written class; the window stays written, so every frame after it is
-// refused too (X: 0x00620384, 0x00080258, 0x00000008 on the TFT). The ported bodies leave the block unapplied (A21,
+// refused too (X: 0x00620384, 0x00080258, 0x00000008 on the TFT; HIAREA1 0x00300640 on the EVF, whose playback the
+// path runs since 4.1.44). The ported bodies leave the block unapplied (A21,
 // src/fw/models.mjs VSC_UNAPPLIED, I); E143 does not take that assumption (docs/hle-gaps/4.2.md 4.2.7, 4.2.9).
 // E146 and E147 (their default, control camapp 3 with the play module native): INFO's detail view asks the image
 // library for a 474 x 316 decode of the 1620 x 1080 picture, whose ratios (3504, 3507) take the pipeline block's
@@ -136,7 +137,9 @@ const PLAYDEC_EDGE = { tft: { from: 'info', kind: 'IMG_EDGE_UNKNOWN', range: [0x
   why: 'INFO\'s detail view decode takes the pipeline block\'s pre-reduction, which S-PLAYDEC stands in for without a pixel; IMG1 is latched on that destination from then on, which no decode wrote' } };
 const FRAME_XFAIL = {
   E143: { tft: { from: 'info', kind: 'FEATURE_UNOBSERVED', range: [0x48c, 0x494],
-    why: 'INFO\'s detail view writes HIAREA1-3 (the highlight unit\'s window), A13\'s never-written class on the reference\'s compositor; the window stays written after it' } },
+    why: 'INFO\'s detail view writes HIAREA1-3 (the highlight unit\'s window), A13\'s never-written class on the reference\'s compositor; the window stays written after it' },
+    evf: { from: 'info', kind: 'FEATURE_UNOBSERVED', range: [0x48c, 0x494],
+      why: 'INFO\'s detail view writes HIAREA1-3 on the EVF\'s channel too (X: 0x00300640), as on the TFT (docs/hle-gaps/4.1.md 4.1.44)' } },
   E146: PLAYDEC_EDGE, E147: PLAYDEC_EDGE,
 };
 const PROBE_NS = 1200e6, PROBE_SHOTS = 777, WINDOW = 6, WINDOW_NS = 300e6;
@@ -163,12 +166,14 @@ const REDRAW_MAX = 8, PROBE_REDRAW = { E118: 'info', E120: 'info', E122: 'info' 
 // playback (the plane's level 0xb2 drawn as full, docs/om1-vsc-spec.md section 12; X: PLAY, INFO and PLAY on the
 // three); E120's and E122's ran into their display task's 40 ms poll until the VSC raised its line compare
 // (docs/model-survey.md finding 70). The E144 family's EVF (E148, E144, E139, E134, E137, E140, E125, E130) runs it
-// too (X, 2026-11-19: PLAY, INFO and PLAY on each, their composites clean). E143, E146 and E147 are not in it: under
-// control camapp 1 their EVF playback wrote PLANC 0xb2, which the VSC model does not draw (PLANC_UNOBSERVED); under
-// their default camapp 3 (X, 2026-12-05) E143's and E146's EVF PLAY stops at the pipeline block (the EVF view's
-// decode sets unit masks 0x00080201, which src/dev/imgpipe.mjs does not model) and E147's EVF PLAY composite is
-// refused by the IMG edge guard on channel 1 (reason 1); why E147's differs is ? (docs/hle-gaps/4.1.md 4.1.43)
-const EVF_PLAY = new Set(['E118', 'E120', 'E122', 'E148', 'E144', 'E139', 'E134', 'E137', 'E140', 'E125', 'E130']);
+// too (X, 2026-11-19: PLAY, INFO and PLAY on each, their composites clean). E143, E146 and E147 under their default
+// camapp 3 (docs/hle-gaps/4.1.md 4.1.44, X): the play module decodes the view natively for the panel's frame, 1600 x
+// 1066 on the 1600 x 1200 EVF of E143 and E146 (a ratio of 1036, the decode without the prefilter, A 0x80201) and 1024
+// x 682 on E147's 1024 x 768 (1620, with it), each into a frame the imgpro unit's fill cleared first, which IMG1 shows
+// from its first row (the IMG edge guard's fill frame, src/lab/display.mjs decoded_fit); INFO's detail view (948 x
+// 632, 606 x 404) needs no pre-reduction there. Under control camapp 1 their EVF playback wrote PLANC 0xb2, which the
+// VSC model does not draw (PLANC_UNOBSERVED)
+const EVF_PLAY = new Set(['E118', 'E120', 'E122', 'E148', 'E144', 'E139', 'E134', 'E137', 'E140', 'E125', 'E130', 'E143', 'E146', 'E147']);
 // the bodies known to stop with an SDXC card (--card-size above 32 GiB), on the TFT and the EVF: model -> [what their
 // child's output must hold, the reason]. Strictly, as PROBE_XFAIL: a body that runs the path, or stops elsewhere, fails
 // the run. E144: its firmware formats the card exFAT, then at the camera application's start its movie parameters
@@ -329,8 +334,7 @@ for (const m of models) {
     const p = spawnSync(process.execPath, ['--max-old-space-size=10240', path.join(REPO, 'emu/bin/port.mjs'), m], { encoding: 'utf8' });
     if (p.status !== 0) { console.log(`${m}: port failed: ${p.stderr.slice(-400)}`); bad++; continue; }
   }
-  // the EVF runs the path up to S2, but on EVF_PLAY's bodies: elsewhere playback on the EVF is refused or stops (on
-  // E143, E146 and E147, EVF_PLAY's comment above)
+  // the EVF runs the path up to S2, but on EVF_PLAY's bodies: elsewhere playback on the EVF is refused or stops
   for (const device of MODELS[m].panels?.evf === null ? ['tft'] : ['tft', 'evf']) {
   const prompt = START_PROMPT[m], answer = prompt ? (prompt.keys ?? [prompt.key]).map((k, i, ks) => [k, i === ks.length - 1 ? prompt.after : null, 0]) : [];
   const full = [PATH[0], ...answer, ...PATH.slice(1)];

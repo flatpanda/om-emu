@@ -18,6 +18,8 @@
 //   program word not written since the last run, the 4:2:0 mode, a crop, a rotation, the image format 3330, a work
 //   buffer on the lab's DRAM, a stream that is not 4:2:2, a destination off the bus's memory, taps that do not make
 //   128, a pre-reduced source, a start while a run is in progress;
+//   the decode without the prefilter (mask A 0x80201, E146's EVF view): 160 x 96 to 150 x 90 unfiltered, apart from
+//   the prefiltered computation, and its refusals (a map word not written, another mask C);
 //   the direct and the memory program (the menu's background), the full-size decode into MM's bank 0x22 (1:1, the
 //   work buffer in bank 0x5a left as it was) and the memory program with the prefilter (OK in playback, camapp 3),
 //   also into the image format 3079's two planes (E146's and E147's face detection, docs/hle-gaps/4.3.md 4.3.42: the
@@ -286,6 +288,27 @@ export function imgpipeUnits() {
   go(); clock.advance(t0 + RUN_NS);
   ok(!u.busy() && mem(DST, 160).every((b, i) => b === e.out[i]) && intc.high(irq), 'after the refusals a decode runs as before');
   ack(); end();
+  // the decode without the prefilter (mask A 0x80201: E146's EVF view, 1620 x 1080 to 1600 x 1066, a ratio of 1036;
+  // docs/hle-gaps/4.1.md 4.1.44): the prefilter's words not written, the samples mapped unfiltered. 160 x 96 to 150 x
+  // 90 (a ratio above 1024, as E146's); control: the prefiltered computation of the same request differs from it
+  {
+    const PFW = [P.pf, P.pfx, P.pfx2, P.pfy, P.pfy2, P.pf_b, P.pfx_b, P.pfx2_b, P.pfy_b, P.pfy2_b];
+    const qn = { ...q0, dw: 150, dh: 90, taps: null }, filtered = expectedView(qn.pic, 150, 90, TAPS[2048]).out;
+    t0 = clock.t;
+    const en = request(qn, {}, { masks: [0x80201, 0x100001, 0x107], skip: PFW });
+    go(); clock.advance(t0 + RUN_NS);
+    const got = mem(DST, 2 * 256 * 90), rowb = 300;
+    let wrong = 0, apart = 0;
+    for (let y = 0; y < 90; y++) for (let x = 0; x < rowb; x++) { if (got[y * 512 + x] !== en.out[y * rowb + x]) wrong++; if (en.out[y * rowb + x] !== filtered[y * rowb + x]) apart++; }
+    const last = u.last();
+    ok(!u.busy() && wrong === 0 && apart > 0 && last.taps[0] === null && last.taps[1] === null && last.dst_width === 150 && intc.high(irq),
+      `the decode without the prefilter (A 0x80201): the 150 x 90 rows are the unfiltered computation (${wrong} bytes differ; ${apart} differ from the prefiltered one)`);
+    ack(); end();
+    request(qn, {}, { masks: [0x80201, 0x100001, 0x107], skip: [P.dst] });
+    ok(refused(/decode's \+0xb560 not written/, go), `the decode without the prefilter still needs the map's and the output's words: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+    request(qn, {}, { masks: [0x80201, 0x100001, 0x007], skip: PFW });
+    ok(refused(/unit masks/, go), `the masks A 0x80201 with another C are refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+  }
 
   // ---- the direct program (the codec alone, the go 0x50481bd1; docs/hle-gaps/4.3.md 4.3.24), in the driver's order as
   // the menu's background runs it: masks A 0, B 0, C 7, the codec's output words, the stream's, the MCUs', +0x168 = 1,
@@ -506,9 +529,42 @@ export function imgpipeUnits() {
   return { checks: t.checks, bad: t.bad };
 }
 
+// The IMG edge guard's frame for IMG1 over a decode (src/lab/display.mjs decoded_fit; docs/hle-gaps/4.1.md 4.1.44): the
+// runs as E147's EVF playback made them (X: the imgpro unit's two rectangle fills of the 1024 x 768 frame at the
+// through image's bank, then the 1024 x 682 decode 43 rows down; IMG1 latched at the bank with DMALD 0x2b8), on a
+// stand-in `this` with the guard's three sources. Controls: no fill (the decode alone, as before 4.1.44), a decode
+// before the fill, a decode outside it, a request S-PLAYDEC stood in after the fill (INFO's on the TFT), another
+// pitch, and a fill at the latched address that is a linear one
+export async function decodedFitUnits() {
+  const t = tester(), { ok } = t;
+  const { DisplayLab } = await import('../src/lab/display.mjs');
+  const fit = (src, regs) => DisplayLab.prototype.decoded_fit.call({ img_decoded: () => src.decoded ?? [], img_filled: () => src.filled ?? [], img_stood: () => src.stood ?? [] }, 1, regs);
+  const BANK = 0x98d4d800, PITCH = 11136;
+  const regs = [0, null, null, 0x140400, 0x220300, BANK >>> 4, 0x2b8, 0x80, 0, 0];
+  const fill = (t_ns, over = {}) => ({ n: 1, t_ns, op: 3, mode: 5, dst: BANK, bytes: 2048, rows: 768, pitch: PITCH, value: 0x800b800b, ...over });
+  const decode = (t_ns, over = {}) => ({ n: 1, t_ns, dst: BANK + 43 * PITCH, pitch: PITCH, dst_width: 1024, dst_height: 682, ...over });
+  const e147 = { filled: [fill(100), fill(200)], decoded: [decode(300)] };
+  const f = fit(e147, regs);
+  ok(f !== null && f.path === 'fill' && f.base === BANK && f.stride === PITCH && f.src[0] === 1024 && f.src[1] === 768,
+    `E147's EVF view: IMG1 at the bank fits the fill's 1024 x 768 frame with the decode inside it (${JSON.stringify(f && { ...f, regs: undefined })})`);
+  const inner = fit(e147, [...regs.slice(0, 5), (BANK + 43 * PITCH) >>> 4, ...regs.slice(6)]);
+  ok(inner?.path === 'decode' && inner.src[1] === 682, 'IMG1 at the decode\'s first row still fits the decode itself');
+  const none = (name, src, r = regs) => ok(fit(src, r) === null, `control, no frame: ${name}`);
+  none('the decode alone, no fill', { decoded: [decode(300)] });
+  none('the decode before the fill', { filled: [fill(400)], decoded: [decode(300)] });
+  none('a decode outside the fill (one row past its end)', { filled: [fill(100)], decoded: [decode(300, { dst: BANK + 87 * PITCH })] });
+  none('a request S-PLAYDEC stood in after the fill, at the bank', { ...e147, stood: [{ t_ns: 350, dst: BANK, stood_in: true }] });
+  none('a request S-PLAYDEC stood in after the fill, below the bank (its offsets may reach it)', { ...e147, stood: [{ t_ns: 350, dst: BANK - 0x100000, stood_in: true }] });
+  none('the fill at another pitch than IMG1\'s', { filled: [fill(100, { pitch: PITCH * 2 })], decoded: [decode(300, { pitch: PITCH * 2 })] });
+  none('a linear fill', { filled: [fill(100, { mode: 4, rows: 1, bytes: PITCH * 768, pitch: PITCH * 768 })], decoded: [decode(300)] });
+  ok(fit({ ...e147, stood: [{ t_ns: 50, dst: BANK, stood_in: true }, { t_ns: 350, dst: BANK + 768 * PITCH, stood_in: true }] }, regs)?.path === 'fill',
+    'a stood-in request before the fill, or past its end, leaves the frame');
+  return { checks: t.checks, bad: t.bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const j = jpegUnits(), r = imgpipeUnits();
-  console.log(`the baseline decoder: ${j.checks - j.bad.length}/${j.checks}; the pipeline block (S-IMGPIPE): ${r.checks - r.bad.length}/${r.checks}`);
-  [...j.bad, ...r.bad].forEach((x) => console.log('  ', x));
-  process.exit(j.bad.length || r.bad.length ? 1 : 0);
+  const j = jpegUnits(), r = imgpipeUnits(), d = await decodedFitUnits();
+  console.log(`the baseline decoder: ${j.checks - j.bad.length}/${j.checks}; the pipeline block (S-IMGPIPE): ${r.checks - r.bad.length}/${r.checks}; the guard's decode frames: ${d.checks - d.bad.length}/${d.checks}`);
+  [...j.bad, ...r.bad, ...d.bad].forEach((x) => console.log('  ', x));
+  process.exit(j.bad.length || r.bad.length || d.bad.length ? 1 : 0);
 }

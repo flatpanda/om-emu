@@ -8,8 +8,9 @@
 //
 // The block's units: the set-up writes each unit's words from its part of the register image, by the bit of the
 // image's three unit masks A, B and C at its +0, +4 and +8 (0x50481cd5..0x50482224). The decode's masks are A 0x80301,
-// B 0x100001 and C 0x107 (X), which the model's start requires (or the full-size decode's, below). Their units: +0x400 (A bit 0; what it does is ?),
-// +0x2e00 (A bit 8, the prefilter), +0x2400 (A bit 9, the resizer's map), +0x800 (B bit 0, the output), +0xb400 (B
+// B 0x100001 and C 0x107 (X), which the model's start requires (or the full-size decode's, below, or A 0x80201, the
+// decode without the prefilter: E146's EVF view, docs/hle-gaps/4.1.md 4.1.44). Their units: +0x400 (A bit 0; what
+// it does is ?), +0x2e00 (A bit 8, the prefilter), +0x2400 (A bit 9, the resizer's map), +0x800 (B bit 0, the output), +0xb400 (B
 // bit 20, the resizer, with its program of 0x13a2 words copied from the image's table 0x5063a040 to +0x20000,
 // 0x50482e38), +0xb000 (C bit 0, the codec's output), +0xb080 and +0x3a00 (C bit 1, the codec's side), +0xae00 (C
 // bit 2, the codec's stream), and +0xc00 (0x50481c53, 0x50482444, always written). A bit 19 and C bit 8 have no
@@ -173,6 +174,10 @@ const IRQ2_PAIRS = [[0x110, 0x15c], [0x12c, 0x168]], DIRECT_ENABLE = 0x168, DIRE
 export const D = { out_mode: 0xb000, out_cols: 0xb008, out_pitch: 0xb010, out_b014: 0xb014, out_size: 0xb018, out_b020: 0xb020 };
 // the decode's unit masks, in the words the set-up writes them to
 const MASKS = [[0x004, 0x80301], [0x014, 0x100001], [0x01c, 0x107]];
+// the decode without the prefilter (A bit 8 clear, as the memory program's 0x80201; docs/hle-gaps/4.1.md 4.1.44; X:
+// E146's EVF view, 1620 x 1080 to 1600 x 1066, whose set-up writes these masks): the map and the resizer as the
+// decode's, the samples reaching the map unfiltered (A-IMGPIPE-2, as the memory program without bit 8)
+const NOPF_MASKS = [[0x004, 0x80201], [0x014, 0x100001], [0x01c, 0x107]];
 // the full-size decode's (docs/hle-gaps/4.3.md 4.3.38): A without bits 8 and 9 (no prefilter, no map), the resizer
 // passing the codec's picture 1:1
 const FULL_MASKS = [[0x004, 0x80001], [0x014, 0x100001], [0x01c, 0x107]];
@@ -426,10 +431,10 @@ export class ImgPipe {
     if (!this.started) return 'a go without the codec\'s start: only the decode is modelled';
     const jbad = [[J.mode2, J_MODE2], [J.lim0, J_LIMIT], [J.lim1, J_LIMIT]].filter(([o, v]) => !this.jwritten.has(o) || this.jregs[o >> 2] !== v);
     if (jbad.length) return `the codec's ${jbad.map(([o]) => `+0x${o.toString(16)} ${hex8(this.jregs[o >> 2])}`).join(', ')}: not the decode's words`;
-    const full = FULL_MASKS.every(([o, v]) => this.written.has(o) && r(o) === v);
-    const masks = MASKS.filter(([o, v]) => !this.written.has(o) || r(o) !== v);
-    if (masks.length && !full) return `the unit masks ${MASKS.map(([o]) => hex8(r(o))).join(', ')} are not the decode's ${MASKS.map(([, v]) => hex8(v)).join(', ')} nor the full-size decode's ${FULL_MASKS.map(([, v]) => hex8(v)).join(', ')}`;
-    const need = Object.values(P).filter((o) => !this.written.has(o) && !(full && MAP_PF.has(o)));
+    const is = (ms) => ms.every(([o, v]) => this.written.has(o) && r(o) === v);
+    const full = is(FULL_MASKS), nopf = is(NOPF_MASKS);
+    if (!is(MASKS) && !full && !nopf) return `the unit masks ${MASKS.map(([o]) => hex8(r(o))).join(', ')} are not the decode's ${MASKS.map(([, v]) => hex8(v)).join(', ')}, the decode's without the prefilter ${NOPF_MASKS.map(([, v]) => hex8(v)).join(', ')} nor the full-size decode's ${FULL_MASKS.map(([, v]) => hex8(v)).join(', ')}`;
+    const need = Object.values(P).filter((o) => !this.written.has(o) && !(full && MAP_PF.has(o)) && !(nopf && MEM_PF_NEED.includes(o)));
     if (need.length) return `the ${full ? 'full-size ' : ''}decode's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
     if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
     if (r(P.stream_mode) !== STREAM_ONE || r(P.limit0) !== 0xffffffff || r(P.limit1) !== 0xffffffff) return `the stream's mode ${r(P.stream_mode)} and limits ${hex8(r(P.limit0))}, ${hex8(r(P.limit1))}`;
@@ -447,7 +452,8 @@ export class ImgPipe {
     if (full) return this.startFull(pic, work);
     const map = this.map(w, h);
     if (typeof map === 'string') return map;
-    const f = this.filters();
+    // A bit 8 clear: no prefilter (its words, written or not, are not the program's)
+    const f = nopf ? [null, null] : this.filters();
     if (typeof f === 'string') return f;
     const [fx, fy] = f;
     // A-IMGPIPE-2: the prefilter, then linear interpolation at the mapped position

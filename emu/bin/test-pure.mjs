@@ -25,7 +25,7 @@
 // the image engine's emulator on the words fenykl's own Python ran (test_fenykl.mjs fenyklWordUnits),
 // unit 12's register file and the pipeline block's still mode (test_imgpro11.mjs stillUnits, S-IMGPRO12, S-PIPESTILL),
 // the lab's baseline JPEG decoder and the pipeline block's register file (test_imgpipe.mjs jpegUnits, imgpipeUnits,
-// S-IMGPIPE),
+// S-IMGPIPE), the IMG edge guard's frames over a decode (decodedFitUnits),
 // S-MODPOST's rule, the guard's report of it and the object-name table's rule (test_modpost.mjs modpostUnits),
 // S-TAKERDY's rule (test_take_ready.mjs takeReadyUnits),
 // S-DISPQ's queue discipline (test_dispq.mjs dispqUnits), K-DISPTASK's option (test_disptask.mjs disptaskUnits),
@@ -112,7 +112,7 @@ import { osdWrapUnits } from '../test/test_osdwrap.mjs';
 import { imgproUnits } from '../test/test_imgpro.mjs';
 import { imgpro11Units, stillUnits } from '../test/test_imgpro11.mjs';
 import { fenyklWordUnits } from '../test/test_fenykl.mjs';
-import { jpegUnits, imgpipeUnits } from '../test/test_imgpipe.mjs';
+import { jpegUnits, imgpipeUnits, decodedFitUnits } from '../test/test_imgpipe.mjs';
 import { modpostUnits } from '../test/test_modpost.mjs';
 import { takeReadyUnits } from '../test/test_take_ready.mjs';
 import { dispqUnits } from '../test/test_dispq.mjs';
@@ -257,6 +257,7 @@ report('the image engine\'s emulator (src/dev/fenykl/) on fenykl\'s recorded wor
 report('unit 12\'s register file and the pipeline block\'s still mode: storage, the still\'s go kept, refusals (S-IMGPRO12, S-PIPESTILL)', stillUnits());
 report('the lab\'s baseline JPEG decoder against the independent one (src/lab/jpeg.mjs, refs/jpeg.mjs)', jpegUnits());
 report('the pipeline block\'s and the JPEG codec\'s register file: a decode, its bytes and end, refusals (S-IMGPIPE)', imgpipeUnits());
+report('the IMG edge guard\'s frames over a decode: the fill\'s frame around it, and the controls (display.mjs decoded_fit)', await decodedFitUnits());
 report('S-MODPOST: the posts it takes, the guard\'s report, the object-name table (src/lab/camapp.mjs, src/fw/facts.mjs objectNameId)', await modpostUnits());
 report('S-TAKERDY: the take requests it follows with TAKE\'s event or leaves unanswered (src/lab/camapp.mjs take_ready_rule)', await takeReadyUnits());
 report('S-DISPQ\'s queue: posts in an open DISPLAY run kept for the outermost run\'s end, in order (src/lab/dispq.mjs)', await dispqUnits());

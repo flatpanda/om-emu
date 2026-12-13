@@ -141,7 +141,7 @@ export class PlayModule {
     lab.hook(P.issue.fn, (h, r) => {
       if (!P.issue.from.includes(disasm(r.mdr))) throw new PlayModError(`the image library's issue ${h8(P.issue.fn)} from ${where(r.mdr)}: only the play module's decode is known to call it`);
       const blk = r.a0 >>> 0, req = u32(blk), dst = u32(blk + 4), Q = P.request, D = P.dest;
-      const rec = { from: disasm(r.mdr), src: u32(req + Q.src), format: u16(req + Q.format), width: u16(req + Q.width), height: u16(req + Q.height),
+      const rec = { from: disasm(r.mdr), t_ns: this.unit.clock.t, src: u32(req + Q.src), format: u16(req + Q.format), width: u16(req + Q.width), height: u16(req + Q.height),
         area_width: u16(req + Q.area_width), area_height: u16(req + Q.area_height),
         work: u32(req + Q.work), bytes: u32(req + Q.bytes), dst: u32(dst + D.addr), dst_format: u16(dst + D.format), pitch: u16(dst + D.pitch), dst_width: u16(dst + D.width), dst_height: u16(dst + D.height) };
       const pick = this.reduction(rec);
@@ -161,6 +161,10 @@ export class PlayModule {
       stood(r);
     }, 'obs-playdec');
     lab.img_decoded = () => this.unit.log;
+    // the frames the imgpro unit filled (its rectangle fills clear the view's frame before the decode, X: E147's EVF) and
+    // the requests stood in, for the guard's fill frame (src/lab/display.mjs decoded_fit)
+    lab.img_filled = () => sim.m.devices.imgpro?.log ?? [];
+    lab.img_stood = () => this.decodes.filter((d) => d.stood_in);
   }
   // H-PLAYSTART: the six tasks in USTART5's order; each waits on its input afterwards
   start() {

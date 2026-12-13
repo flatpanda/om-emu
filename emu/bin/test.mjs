@@ -453,11 +453,11 @@ if (take("the image engine's emulator and E137's jobs")) {
 // the pipeline block's and the JPEG codec's model (S-IMGPIPE) on a bare machine and the lab's baseline JPEG decoder
 // against the independent one; the firmware's driver on the model runs in playDecodeSession above
 if (take("the baseline JPEG decoder")) {
-  const { jpegUnits, imgpipeUnits } = await import('../test/test_imgpipe.mjs');
-  const ju = jpegUnits(), pu = imgpipeUnits();
-  console.log(`the baseline JPEG decoder: ${ju.checks - ju.bad.length}/${ju.checks}; the pipeline block (S-IMGPIPE), its units: ${pu.checks - pu.bad.length}/${pu.checks}`);
-  [...ju.bad, ...pu.bad].forEach((x) => console.log('  ', x));
-  bad += ju.bad.length + pu.bad.length;
+  const { jpegUnits, imgpipeUnits, decodedFitUnits } = await import('../test/test_imgpipe.mjs');
+  const ju = jpegUnits(), pu = imgpipeUnits(), du = await decodedFitUnits();
+  console.log(`the baseline JPEG decoder: ${ju.checks - ju.bad.length}/${ju.checks}; the pipeline block (S-IMGPIPE), its units: ${pu.checks - pu.bad.length}/${pu.checks}; the IMG edge guard's decode frames: ${du.checks - du.bad.length}/${du.checks}`);
+  [...ju.bad, ...pu.bad, ...du.bad].forEach((x) => console.log('  ', x));
+  bad += ju.bad.length + pu.bad.length + du.bad.length;
 }
 // the TAKE probe (--take probe): TAKE_FUNC and TAKE_FUNC_CP natively, the record of a start, a live view, S1, S2, the
 // menu and a mode change under camapp 1 and 2; off by default

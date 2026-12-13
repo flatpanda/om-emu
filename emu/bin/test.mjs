@@ -1796,6 +1796,20 @@ if (take("replay phase race, memory probe, pacing")) {
     bad += r.bad.length;
   }
 }
+// the hosts' message latencies (test_latency.mjs): the node host's HTTP input to status (firmware-free, also in
+// bin/test-pure.mjs) and the browser Worker's req to status and res (web/worker.mjs on E143), each with negative controls
+if (take("host message latency (HTTP, Worker)")) {
+  const { httpLatencyUnits, workerLatencyTests } = await import('../test/test_latency.mjs');
+  for (const [label, r] of [
+    ['node host HTTP input-to-status latency', await httpLatencyUnits()],
+    ['browser Worker message latency (E143)', await workerLatencyTests()],
+  ]) {
+    console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);
+    (r.skipped ?? []).forEach((x) => console.log('   skipped:', x));
+    r.bad.forEach((x) => console.log('  ', x));
+    bad += r.bad.length;
+  }
+}
 // checks portable time (F40), memSnapshot ROM skip (F25), web selftest Card panel, slot 2 media status, S-PANELDONE gate, debug inspect ops
 if (take("checks portable time (F40), slot 2 status, inspect ops")) {
   const { checksTimeUnits } = await import('../test/test_checks_time.mjs');

@@ -1625,6 +1625,18 @@ target or 20 ms) and answers the page's API calls with `src/lab/playapi.mjs`. Th
 frame as RGBA, the session log) and sends every other request to the Worker. The message protocol is in
 `web/worker.mjs`'s header. `web/gate.html` and `web/runner.mjs` are `bin/webgate.mjs`'s Worker-side runner.
 
+**Latency gates.** `test/test_pacing.mjs` gates the Player's own waits (the 20 ms queue wait, the `BEHIND_NS` re-anchor,
+the `--idle wall` cadence); `test/test_latency.mjs` gates the hops around it, each median against 100 ms. The node
+host's HTTP path runs without firmware (also in `bin/test-pure.mjs`): the real server, router, proxy and `PortQueue`,
+and the real Player in a worker thread over a stand-in session (`test/latencylab.mjs`), with `--idle off` so an input
+wakes the Player out of its blocking `q.get(0.02)`; it times `POST /api/input` to the `/api/status` long poll that names
+the input, the status's `latency_ms` (the lab's side alone) and a `?sync=1` round trip. The Worker path runs
+`web/worker.mjs` in `test/workershim.mjs` on E143 (with `$OM_FW_DIR` or `$OM_BIN`), `--idle off`, and times a pause
+control's `req` to its status and to its `res` message. Negative controls inject 250 ms at one hop (HTTP: the lab
+thread, the main thread's proxy, the router's answer; Worker: messages into it, out of it) and require the gates of that
+hop to fail and the lab's `latency_ms` to hold where the delay is not in the lab. Under `--idle wall` with firmware an
+input also waits for the slice in flight; that wait is not gated.
+
 **Where the firmware comes from.** The page's "Where to get" panel names the model's `.BIN`. OM System's support site
 offers no `.BIN`: its update tools (OM Workspace, OM Image Share) fetch it from the vendor's updater API. Neither that
 API nor the signed CDN URL its reply names sends CORS headers, so a page on another origin cannot fetch the file, and

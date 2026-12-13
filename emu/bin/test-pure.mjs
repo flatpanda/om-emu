@@ -156,6 +156,7 @@ import { memprobeTests } from '../test/test_memprobe.mjs';
 import { vscRebaseUnits } from '../test/test_vsc_rebase.mjs';
 import { sessionLangUnits } from '../test/test_session_lang.mjs';
 import { pacingUnits } from '../test/test_pacing.mjs';
+import { httpLatencyUnits } from '../test/test_latency.mjs';
 import { checksTimeUnits } from '../test/test_checks_time.mjs';
 import { memSnapshotUnits } from '../test/test_mem_snapshot.mjs';
 import { webSelftestUnits } from '../test/test_web_selftest.mjs';
@@ -283,6 +284,7 @@ report('host memory probe: main and worker isolate sampling (OM_HOST_MEM)', awai
 report('VSC channel LINE_NS rebase on running channel (F05)', vscRebaseUnits());
 report('scripted session --lang option units (bin/session.mjs, host/session.mjs)', sessionLangUnits());
 report('Player pacing and timing paths (BEHIND_NS re-anchor, 20 ms queue wait, --idle wall)', pacingUnits());
+report('node host HTTP input-to-status latency, with injected-delay negative controls (host/server.mjs, host/proxy.mjs, host/portqueue.mjs)', await httpLatencyUnits());
 report('checks.mjs portable /usr/bin/time RSS parsing and command selection (F40)', checksTimeUnits());
 report('memSnapshot skipping unmutated read-only ROM pages (F25)', memSnapshotUnits());
 report('web pages ?selftest=1 Card panel coverage (web/play.html, web/index.html)', await webSelftestUnits());

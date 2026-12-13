@@ -288,12 +288,15 @@ export async function heapSession() {
 // (S-HEAP rounds to 16 bytes) and nothing else: before S-DISPQ's replies went to the application's queue, its display manager's 192-byte
 // request buffers (0x503eb91b) stayed as well, 6 a pass (the control below)
 // Event 294 is the user setting manager's notification of a setting written (OlyHfwUserSettingManager.cpp, 0x50b7d1c7
-// -> the observer 0x50d7e0f4): 19 a pass since 2026-11-11, 21 before, when PLAY's return wrote MODE_SELF_SHOT_BEAUTY
+// -> the observer 0x50d7e0f4): 16 a pass since the monitor's normal start (2026-12-13, docs/hle-gaps/4.7.md 4.7.24),
+// 19 before: the selfie start's three more were 2108's writes at 0x5105a2cb (X: once a pass each at S2, the menu and
+// playback), in the function 0x5105a258 behind its selfie check 0x51051725 (MONITOR_POSITION 0x510516d7 reads 4, D);
+// 19 since 2026-11-11, 21 before, when PLAY's return wrote MODE_SELF_SHOT_BEAUTY
 // (679) and MODE_SELF_SHOT_CUSTOM (680) besides 2108: the application writes those two only where the Fn lever stands
 // at API_LEVER_SW_2 with MODE_AF_CHANGE still 0, the state the refused setFocusModeChange left the lab in (X: the same
 // three writes again with S-SEQSTANDBY's standby taken away and the lever moved; docs/hle-gaps/4.3.md 4.3.8)
 const HEAP_KINDS = [['event 294', 32, 0x60EF3504], ['event 0x60dcb42c', 32, 0x60DCB42C], ['S-RPC request', 80, 0x60DE54E8]];
-const HEAP_PASS_KEPT = { default: { 'event 294': 19, 'event 0x60dcb42c': 1, 'S-RPC request': 5 }, components: { 'S-RPC request': 5 } };
+const HEAP_PASS_KEPT = { default: { 'event 294': 16, 'event 0x60dcb42c': 1, 'S-RPC request': 5 }, components: { 'S-RPC request': 5 } };
 // (8 since H-TASKPSW, docs/hle-gaps/4.1.md 4.1.27: the pass's tasks take their interrupts inside their runs and the
 // display manager sends 8 requests in it; 6 before, X)
 const DISPQ_BUFFER = 0x503EB922, DISPQ_BUFFERS_A_PASS = 8;
@@ -358,7 +361,11 @@ export async function heapWorkloadSession() {
 // (until 2026-11-11 the start, with the Fn lever at API_LEVER_SW_2, also sent 958 and 1515, setAelState's, and 955,
 // endMfAssist's, after its setFocusModeChange(1), with 994 between them: the lever's change to API_LEVER_SW_2 sends
 // them now, test_fnlever.mjs; docs/hle-gaps/4.3.md 4.3.8)
-const START_TRAS = [415, 598, 614, 990, 1001, 1061, 992, 1503, 994, 1065, 1045, 938, 974];
+// (until the monitor's normal start, 2026-12-13, also 1045 after 1065: the function 0x5105a258 takes the API 0x201aa
+// (0x50b53c2b, whose call 0x50ae0e7d sends 1045, X: from 0x5105a2e6 at 3290 ms) only behind 0x51051725, which answers 1
+// where MONITOR_POSITION (0x510516d7) reads 4, the selfie position (D; docs/hle-gaps/4.7.md 4.7.24); the mutant
+// monpins-selfie sends it again, X)
+const START_TRAS = [415, 598, 614, 990, 1001, 1061, 992, 1503, 994, 1065, 938, 974];
 const NATIVE_RESULT = { 992: 0xF0000058 };
 // the imgpro unit's run as the menu opens (docs/hle-gaps/4.3.md 4.3.1; X): kind 14's rectangle fill (op 3, mode 5) of the
 // through image's bank, 600 rows of 1800 bytes (900 pixels) at a pitch of 11136 bytes, with the YCbCr pair 0x800b800b

@@ -61,6 +61,7 @@
 import { fileURLToPath } from 'node:url';
 import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { QID } from '../src/lab/take.mjs';
+import { settingNames } from '../host/setnames.mjs';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 // E146 and E147 (OM_EMU_MODEL; docs/hle-gaps/4.1.md 4.1.34): the route needs control camapp 3 and CPUs 2 and 3
@@ -109,10 +110,12 @@ async function open(extra = {}, still = false) {
   const str = (a) => { let t = ''; for (let c; (c = lab.sim.read(a + t.length, 1)[0]) && t.length < 32;) t += String.fromCharCode(c); return t; };
   const state = () => str(lab.sim.u32(MAIN_STATES + 20 * u16(MAIN_STATE) + 4) >>> 0);
   const seq = [];
+  // the rec view on (MODE_RECVIEW not 0, by the body's own name table): the selfie start's (above S2_NORV)
+  const recviewId = settingNames(MODEL).id('MODE_RECVIEW'), rv = () => lab.get(recviewId) !== 0;
   lab.observe(SEQ_PHASE_EVENT, (l, r) => { const e = l.sim.u32((r.sp >>> 0) + 16) & 0xFFFF; if (e !== HISTOGRAM) seq.push(`${r.d3 >>> 0}:${e}`); }, 'test: the sequence\'s phase and event');
   // one full shot: the sequence's events by key, the record of TAKE from S1 on, the pictures
   const shot = () => {
-    const n0 = ca.card_images(), r0 = take.requests.length, f0 = take.fcs_results.length, out = {};
+    const n0 = ca.card_images(), r0 = take.requests.length, f0 = take.fcs_results.length, out = { rv: rv() };
     const refused = () => lab.kernel.errors.filter(([c]) => (c >>> 0) === EXPOSE_REFUSED).length, e0 = refused();
     seq.length = 0; s.key('s1', 'down'); ca.pump(); idle(600); out.s1 = seq.splice(0);
     out.after_s1 = [state(), lab.sim.u32(MAIN_PENDING) >>> 0];
@@ -129,7 +132,7 @@ async function open(extra = {}, still = false) {
   const press = (k) => { s.key(k, 'down'); ca.pump(); idle(100); s.key(k, 'up'); ca.pump(); };
   const names = s.status().mode_dial_positions.map((p) => p.name);
   const dial = (name) => { s.switch_input('mode_dial', names.indexOf(name)); ca.pump(); };
-  return { pl, s, lab, ca, take, idle, shot, press, dial, seq, state };
+  return { pl, s, lab, ca, take, idle, shot, press, dial, seq, state, rv };
 }
 const has = (rq, f) => rq.findIndex(f);
 // The sessions start at the lever's API_LEVER_SW_1 (S-AF), E146 and E147 too since 2026-12-05 (src/lab/play.mjs
@@ -143,11 +146,21 @@ const S2 = ['103:824', '106:791', '106:790', '109:786'];
 // S2 on TAKE_MAIN's still states (4.1.33): 792, the capture's 1169 and 789, then 791, 790 and 786
 const S2_STILL = ['103:824', '106:792', '106:1169', '106:789', '106:791', '106:790', '109:786'];
 const UP = ['109:828', '110:827', '111:793', '111:1078', '101:1168', '101:782'];
+// Without the rec view (docs/hle-gaps/4.7.md 4.7.24): at the monitor's normal start a blank store's MODE_RECVIEW
+// (setting 19) is 0, the rec view controller answers no rec view (0x50bdbba8) and nothing holds the shot, so the
+// application frees it within S2 and the sequence takes BufferFree (782) twice in phase 109 before 786 (X; what the
+// second frees is not read, ?); the releases end at 793 and 1078 in phase 111, with no 1168 and no 782 at STANDBY (X).
+// The lists above are the rec view's (MODE_RECVIEW 30, which the setting rule writes while MODE_SELF_SHOT is 1: the
+// selfie start, the mutant monpins-selfie): its end frees the shot at the releases or at the next S1
+const BUFFER_FREE_S2 = ['109:782', '109:782'];
+const S2_NORV = [...S2.slice(0, -1), ...BUFFER_FREE_S2, S2.at(-1)];
+const S2_STILL_NORV = [...S2_STILL.slice(0, -1), ...BUFFER_FREE_S2, S2_STILL.at(-1)];
+const UP_NORV = UP.slice(0, 4);
 
 // the checks of one full shot at the default lever (o: shot()'s result; held: the mutant takepic-hold's route; E146
 // and E147 run the still states as E143 since 4.1.35)
 function shotChecks(ok, tag, o, first = false, held = false) {
-  const rq = o.rq;
+  const rq = o.rq, s2 = o.rv ? S2 : S2_NORV, s2Still = o.rv ? S2_STILL : S2_STILL_NORV, up = o.rv ? UP : UP_NORV;
   ok(JSON.stringify(o.s1) === JSON.stringify(S1_AF), `${tag}: S1 is 826 in 101, the AF's 781 and TAKE_MAIN's take-ready 794 in 102: ${o.s1}`);
   const ready = has(rq, (q) => q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && q.command === 0);
   const rrs = has(rq, (q, k) => k > ready && q.dir === 'in' && q.task === 'TAKE_FOCUS' && q.command === 0x300);
@@ -172,10 +185,10 @@ function shotChecks(ok, tag, o, first = false, held = false) {
   }
   ok(o.after_s1[0] === 'RdyTrig2Wait' && o.after_s1[1] === 0, `${tag}: after S1 TAKE_MAIN waits in RdyTrig2Wait with no pending bit: ${o.after_s1[0]} ${h8(o.after_s1[1])}`);
   if (held) {
-    ok(JSON.stringify(o.s2) === JSON.stringify(S2), `${tag}: S2 is 824 in 103, then 791, 790 and 786 (S-TAKEPIC, S-TAKECMPL): ${o.s2}`);
+    ok(JSON.stringify(o.s2) === JSON.stringify(s2), `${tag}: S2 is 824 in 103, then 791, 790${o.rv ? '' : ", the shot's BufferFree 782 twice (no rec view)"} and 786 (S-TAKEPIC, S-TAKECMPL): ${o.s2}`);
     ok(!rq.some((q) => q.dir === 'in' && q.queue === 'TAKE_EXEC' && q.command === 11), `${tag}: the take-picture request (TAKE_EXEC 11) never reaches TAKE_MAIN`);
   } else {
-    ok(JSON.stringify(o.s2) === JSON.stringify(S2_STILL), `${tag}: S2 is 824 in 103, 792, the capture's 1169 and 789, then 791, 790 and 786 (TAKE_MAIN's still states): ${o.s2}`);
+    ok(JSON.stringify(o.s2) === JSON.stringify(s2Still), `${tag}: S2 is 824 in 103, 792, the capture's 1169 and 789, then 791, 790${o.rv ? '' : ", the shot's BufferFree 782 twice (no rec view)"} and 786 (TAKE_MAIN's still states): ${o.s2}`);
     // (4.1.33 round 3) RdyFcsTake's TAKE_EXPOSE 0x600 natively (4 -> 5); StlTake's 0x601 opens the still's AE, whose
     // EXP_MOVIE 0x509 S-TAKEAE answers at TAKE_MAIN's still end; then StlTake's TAKE_FOCUS 0x501 (token 83), not
     // RELEASE_END (0xe01), which the still end's flag 0x62a4b874 picks (0x503b6aa3)
@@ -192,8 +205,8 @@ function shotChecks(ok, tag, o, first = false, held = false) {
   // (on the still states 1168 can be missing: the power manager's 1 s poll (0x500441b8 -> 0x500445c8) publishes its
   // status 0x200 (0x040a0074) at the poll after it changes; where that poll falls after the release, as in the through
   // session's shot after the menu's close, 782 follows the publish at once and 1168 does not come (X; why, ?))
-  const upOk = JSON.stringify(o.up) === JSON.stringify(UP) || (!held && JSON.stringify(o.up) === JSON.stringify(UP.filter((e) => e !== '101:1168')));
-  ok(upOk, `${tag}: the releases, 793 and 1078, back in STANDBY: ${o.up}`);
+  const upOk = JSON.stringify(o.up) === JSON.stringify(up) || (o.rv && !held && JSON.stringify(o.up) === JSON.stringify(UP.filter((e) => e !== '101:1168')));
+  ok(upOk, `${tag}: the releases, 793 and 1078, back in STANDBY${o.rv ? '' : ' (no rec view: no 1168, no 782)'}: ${o.up}`);
   ok(o.pics === 1 && o.state === 'Idle', `${tag}: one picture (${o.pics}), TAKE_MAIN back in Idle (${o.state})`);
   const ab = has(rq, (q) => q.dir === 'out' && q.task === 'TAKE_MAIN' && q.name === 'TAKE_EXPOSE' && q.command === 0x501 && q.answer === 'native');
   ok(ab > stop && o.expose === 1 && o.errs === 0, `${tag}: RdyAbort's TAKE_EXPOSE 0x501 runs natively after the stop and leaves its state at 1 (${o.expose}; 3 or 4 refuses the next 0x400 and 0x503 and the power-off's command 1), no error log 0x0e001f04 (${o.errs})`);
@@ -255,7 +268,7 @@ export async function stillSession() {
     let x = null;
     try {
       x = await open(mutant ? { x_mutant: mutant } : {}, true);
-      const { pl, s, lab, ca, take, idle, seq, state } = x;
+      const { pl, s, lab, ca, take, idle, seq, state, rv } = x;
       const mec = lab.sim.m.devices.mec;
       ok(take.still && take.stbseq_tid !== null && mec.mec.words.get(0x2c) === 4 && mec.stb.words.get(0x24) === 1 && mec.stb.words.get(0x0) === 1,
         `${tag}: H-STBSEQ: STB_SEQ's init left the mechanism unit's +0x02c at 4 and the strobe unit's +0x024 at 1 (closed), STB_SEQ waits: ${JSON.stringify(mec.status())}`);
@@ -290,7 +303,8 @@ export async function stillSession() {
         ok(states.every((k) => k > capq) && reply > capq && cmpl > reply, `${tag}: TAKE_MAIN walks StlEnd1 and StlEnd2, its reply after the lab's picture, StlEnd2's take-complete event 0x04080033 natively: ${states} ${reply} ${cmpl}`);
         ok(ca.card_images() === 1 && seq.includes('106:791') && seq.includes('106:790') && seq.includes('109:786'), `${tag}: the picture on the card; 791, 790 and 786: ${ca.card_images()} ${seq}`);
         try { s.key('s2', 'up'); ca.pump(); s.key('s1', 'up'); ca.pump(); idle(3000); } catch (e) { stop = e.message; }
-        ok(stop === null && state() === 'Idle' && seq.includes('101:782'), `${tag}: the releases back to STANDBY, TAKE_MAIN Idle: ${state()} ${seq} ${(stop ?? '').slice(0, 200)}`);
+        // (the shot's BufferFree 782: at the releases with the rec view, within S2 in phase 109 without it, S2_NORV)
+        ok(stop === null && state() === 'Idle' && seq.includes(rv() ? '101:782' : '109:782'), `${tag}: the releases back to STANDBY, TAKE_MAIN Idle, the shot's 782 ${rv() ? 'at the releases' : 'in phase 109 (no rec view)'}: ${state()} ${seq} ${(stop ?? '').slice(0, 200)}`);
         const used = pl.stand_ins_in_use();
         ok(['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC', 'S-TAKEPIC', 'S-AFMKNT'].every((n) => used.includes(n)) && !used.includes('S-TAKECMPL') && s.storage.rec.take_fill_runs === 0, `${tag}: the stand-ins (no S-TAKECMPL, H-TAKEFILLS not run: TAKE_MAIN's own fills): ${used.filter((n) => /STB|STL|BC|TAKEPIC|TAKECMPL|AFMKNT/.test(n)).join(' ')} ${s.storage.rec.take_fill_runs}`);
         ok(take.exp601_calls === 1 && take.afinfo_skips === 1, `${tag}: S-TAKEAE's 0x601 callback and S-AFMKNT once each: ${take.exp601_calls} ${take.afinfo_skips}`);
@@ -302,13 +316,16 @@ export async function stillSession() {
   }
   // round 3 (4.1.33): S1 and S2 released 30 ms into the still: TAKE_MAIN keeps the stop (0x62a4b5b0), its still end
   // asks TAKE_EXPOSE's 0x50594512 (5 -> 1), StlTake sends TAKE_FOCUS RELEASE_END and StlEnd2 goes to RdyAbort, which
-  // skips its TAKE_FOCUS 0x401 (0x503c3cce..0x503c3cea); the next S1 is refused nowhere
+  // skips its TAKE_FOCUS 0x401 (0x503c3cce..0x503c3cea); the next S1 is refused nowhere. The shot's 782 below follows
+  // the end of its rec view, so the session starts at the selfie position (the mutant monpins-selfie: MODE_RECVIEW 30,
+  // docs/hle-gaps/4.7.md 4.7.24; at the normal start 782 comes within S2, S2_NORV)
   {
     const tag = '--take native, the still with S1 released during it';
     let x = null;
     try {
-      x = await open({}, true);
-      const { lab, s, ca, take, idle, seq, state } = x;
+      x = await open({ x_mutant: 'monpins-selfie' }, true);
+      const { lab, s, ca, take, idle, seq, state, rv } = x;
+      ok(rv(), `${tag}: the selfie start's rec view on (MODE_RECVIEW ${lab.get(settingNames(MODEL).id('MODE_RECVIEW'))})`);
       const refused = () => lab.kernel.errors.filter(([c]) => (c >>> 0) === EXPOSE_REFUSED).length;
       // the power manager's status publish (POWER_STATUS through the module event post): whether it fell after the
       // shot's 786, i.e. in the releases' wait

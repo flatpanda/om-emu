@@ -14,17 +14,22 @@
 //                    on a full queue, from E143 0x509b2431), the stop before 2026-12-03's fix. On the native TAKE route
 //                    (E143's default since 2026-12-04) the queue takes one event more at the start (0x03010000, posted
 //                    from 0x50420165 in task 57, X), so the fourth shot's last event is the one that waits, after its
-//                    picture (docs/hle-gaps/4.1.md 4.1.32). On TAKE_MAIN's still states (the native route's default since
-//                    4.1.33 round 3) a shot's last three events come after StlTake's TAKE_FOCUS command, which the
-//                    still reaches at the pump after the shot's WAIT:300 (each stand-in answer waits for a pump; a
-//                    WAIT token is one step), so they land in the next shot's window, after that shot's S1 (X): a
-//                    window holds the shot before's 0x03010005 and 0x03010006 twice, then its own 0x03010002, the
-//                    first window 0x03010002 alone; over the session, a WAIT:1000 after the last shot, the four
-//                    events a shot in order; the control's waiting event (the fourth shot's last) lands in the fifth
-//                    shot's window. Within a window 0x03010005 follows the application's REC_EXEC_MAIN 19, the two
-//                    0x03010006 S-TAKEFREE's 0x040800f0 before S-MODACK's reply to its 16, and 0x03010002 TAKE_MAIN's
-//                    take-ready event 0x04080032: E146 and E147 hold E143's order with CPUs 2 and 3 native since
-//                    4.1.38 (the Fn lever at SW_1, S-AF, and the pump's answers in their requests' order; X)
+//                    picture (docs/hle-gaps/4.1.md 4.1.32). Since the monitor's normal start (2026-12-13, docs/hle-gaps/
+//                    4.7.md 4.7.24) a blank store's MODE_RECVIEW is 0 and no rec view holds the shot: on TAKE_MAIN's
+//                    still states (the native route's default since 4.1.33 round 3) the shot's end runs in its own
+//                    WAIT:300 (the sequence's callbacks 21, 233, 374, 219, 211, 233 there, X), so each window holds
+//                    the shot's four events in order and the control's waiting event (the fourth shot's last) comes
+//                    after the fourth picture, as on the route before the still states. With the rec view on (the
+//                    selfie start, the mutant monpins-selfie: MODE_RECVIEW 30) the shot's end waits for the next S1,
+//                    which ends the rec view (X: the callbacks run in the next shot's WAIT:700, before its S1's), so a
+//                    shot's last three events land in the next shot's window: a window holds the shot before's
+//                    0x03010005 and 0x03010006 twice, then its own 0x03010002, the first window 0x03010002 alone, the
+//                    control's waiting event in the fifth shot's window; there 0x03010005 follows the application's
+//                    REC_EXEC_MAIN 19, the two 0x03010006 S-TAKEFREE's 0x040800f0 before S-MODACK's reply to its 16,
+//                    and 0x03010002 TAKE_MAIN's take-ready event 0x04080032. Over the session, a WAIT:1000 after the
+//                    last shot, the four events a shot in order either way. E146 and E147 hold E143's order with CPUs
+//                    2 and 3 native since 4.1.38 (the Fn lever at SW_1, S-AF, and the pump's answers in their
+//                    requests' order; X)
 //   The addresses per body: SERV (E146's and E147's are E143's code instruction for instruction, D; src/fw/models.mjs
 //   serv_main there)
 //   node emu/test/test_servmain.mjs [--session] [--control] [--shots N]
@@ -72,7 +77,10 @@ export async function servMainSession({ shots = SHOTS, control = false } = {}) {
     // (the control's stop: the shot whose post finds the queue full; one shot sooner on the native TAKE route, whose
     // start posts 0x03010000 there first)
     const still = !!s.camapp.take?.still;   // TAKE_MAIN's still states (4.1.33 round 3)
-    const stopAt = s.camapp.take?.native_route && !still ? 4 : 5;
+    // (the rec view on: MODE_RECVIEW not 0, by the body's own name table; the selfie start's, above)
+    const { settingNames } = await import('../host/setnames.mjs');
+    const recview = lab.get(settingNames(MODEL).id('MODE_RECVIEW')) !== 0, late = still && recview;
+    const stopAt = s.camapp.take?.native_route && !late ? 4 : 5;
     t.queue = qid;
     const posts = [], reads = [];
     let writes = 0;
@@ -97,7 +105,7 @@ export async function servMainSession({ shots = SHOTS, control = false } = {}) {
       }
       const ev = posts.slice(p0), rd = reads.slice(r0);
       ok(s.camapp.images.length === k && s.camapp.images[k - 1]?.file?.size > 0, `shot ${k}: its picture recorded (${s.camapp.images.length} pictures)`);
-      const want = !still ? EVENTS : k === 1 ? EVENTS.slice(0, 1) : [...EVENTS.slice(1), EVENTS[0]];
+      const want = !late ? EVENTS : k === 1 ? EVENTS.slice(0, 1) : [...EVENTS.slice(1), EVENTS[0]];
       ok(JSON.stringify(ev) === JSON.stringify(want), `shot ${k}: the AF module posts ${ev.map(h8).join(', ')} (want ${want.map(h8).join(', ')})`);
       if (control) continue;
       ok(rd.filter((v) => v === 8).length === ev.length && rd.every((v) => v === 8 || v === E_TMOUT) && rd.at(-1) === E_TMOUT,

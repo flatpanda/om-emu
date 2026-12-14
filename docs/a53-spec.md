@@ -311,17 +311,18 @@ tagged "+shmem".
 | `isc_cgi` | 11 (16), 12, 13, 16 (32) | 11 (node 1, 16), 12, 13, 16 (node 1, 32) | OI.Share HTTP CGI relay, the client side: an HTTP request goes to the MN, the MN's reply comes back, through one `ISC_alloc_mem` buffer (`isc_cgi.dis 0x10ea8..0x11914`, D). A GET and a POST run live (X, §9.1). +shmem. |
 | `isc_file` / `sd_reader` | 6 (32) | 5, 8 (node 1, 32) | Media file GETs as the MN's FILEISCAM client: fileif calls in 32-byte records, the data through a `/dev/mem` window (§9.2, D; a GET runs live, X). |
 | `isc_olnet` | 20 (24) | 19, 21 (node 1, 24) | Wi-Fi manager: requests in an MN-allocated pool buffer named by its handle, events inline (§9.2, D; requests run live, X). Absent radio → see below. |
-| `blebridge` | 28 (?) | 28, 29 (node 1, ?) | BLE bridge to BSA; absent BT → see below. |
-| `wifi_remocon` / `wifi_upnp` / `wifi_mdns` | 1, 24, 25 | 1/2, 24, 25 | remote-control / UPnP / mDNS responders; +shmem for 24/25 (D). |
+| `blebridge` | 28 (56) | 28, 29 (node 1, 56) | BLE bridge to BSA: requests in 56-byte records; with no controller the start answers -102 (§9.3, D, X). |
+| `wifi_remocon` / `wifi_upnp` / `wifi_mdns` | 1, 24, 25 (32) | 1/2 (node 1), 24, 25 (the node `+4` names), 32 | live view RTP sender / UPnP / mDNS starters; +shmem for 24/25 (§9.3, D; all run live, X). |
 | `dbgterm_server` | 15 | 15 (node 1) | debug-terminal relay; +shmem (D). |
 | `isc_test` | 47, 49 | 47, 49 (node 0/4) | factory shell test; the one daemon that also sends to node 4 (self/loopback) (D). |
 
 **Without Wi-Fi / BT hardware (I, from the daemon code + §6).** `mn-mmc` returns "no card", so `isc_olnet` fails to
 insmod `bcmdhd`/`mn-sdmmc`, `/etc/init.d/wifi` cannot bring an interface up, and `isc_olnet` answers its ISC ports with
-a "not available" status rather than crashing; `blebridge`/`bsa_server` find no `/dev/ttyS1` BT and likewise report BLE
-unavailable. `sccore`'s port-26 kind-1 "wifi start" still runs the init script (which then fails internally). HHHR and
-the socket/CGI/file relays are **radio-independent** and would answer normally — they are the endpoints the emulator
-actually needs. This matches the MN-side seam in `docs/hle-gaps/4.11.md` §4.11 (network tasks report "not available").
+a "not available" status rather than crashing; `blebridge`/`bsa_server` find no `/dev/ttyS1` BT, and blebridge's start
+answers -102 (X since 2026-12-13, §9.3). `sccore`'s port-26 kind-1 "wifi start" still runs the init script (which then
+fails internally). HHHR and the socket/CGI/file relays are **radio-independent** and would answer normally — they are
+the endpoints the emulator actually needs. This matches the MN-side seam in `docs/hle-gaps/4.11.md` §4.11 (network tasks
+report "not available").
 
 **Live, with the console captured (X, `run-isc.sh` + the oracle's `mn_sio_uart` model).** The A53 boots to userspace
 and runs its boot daemons: `Starting OLYMPUS APP...`, then `sccore start!!` and `dbgterm server start!!` (S99oly starts
@@ -535,9 +536,88 @@ here stands for a radio. Which MN code sends which `isc_olnet` cmd, and what the
 `isc_file`'s other 34 cmds (directory, write, rename, ... by the builders from `0x13408` up to `0x154f0`, none called
 from the GET) are decoded only as far as the table above; size's `+0xc` is ?; FILEISCAM's kind-2 sender `0x5089b5e1` has
 no caller read. Not exercised live: a read over SDRW_BUF_SIZE, a fopen or fread failure, a directory, a slot other than
-0, SCAN_RESULTS / AP_INFO's 1446 bytes. Next on these lines: `blebridge` (sends on 28 fourteen times and 29 once,
-receives on 28) and `wifi_remocon` (1 / 2), `wifi_upnp` (24) and `wifi_mdns` (25), the last two with attached pool
-buffers (`iscports.mjs`); their records are not read.
+0, SCAN_RESULTS / AP_INFO's 1446 bytes. `blebridge`, `wifi_remocon`, `wifi_upnp` and `wifi_mdns` follow in §9.3.
+
+### 9.3 `wifi_upnp`, `wifi_mdns`, `wifi_remocon` and `blebridge`: ports 24, 25, 1/2 and 28/29 (2026-12-13; D, X)
+
+Read from both ends (the armhf daemons, offsets theirs; the MN callers in the E143 main block, found by their calls to
+the ISC stubs `0x5002bf41`/`0x5002bf4f`), then run live in the oracle with no radio and no Bluetooth controller (X:
+`run-isc.sh` with `iscpeer.mjs`'s new `scenario=wifi`, the four daemons side by side after the kind-1 script). For
+`wifi_remocon` the oracle's device now backs the daemon's frame window too (`om-isc.c` `A_REMO`, the backend file grown
+to 2 MiB), and its datagrams are caught by a raw `IPPROTO_UDP` socket the peer opens through `isc_socket`
+(`socket(2, 3, 17)`, which sees every UDP datagram delivered; the daemon sends from the port it sends to, so no plain
+receiver can bind it). All four answer without a radio. S-A53ISC answers them (`emu/src/lab/a53isc.mjs` `kindStep`,
+`remoStep`, `bleStep`; `test_a53isc.mjs` replays the recorded run, `REC_WIFI`).
+
+**`wifi_upnp` (24) and `wifi_mdns` (25): one 32-byte record each way** (`wifi_upnp` main `0x1094c`, `wifi_mdns` main
+`0x109b8`): `+0` u16 kind, `+2` u16 the result the daemon writes, `+4` u16 the node to answer, `+8` a 24-byte ISC handle
+of a 4 KiB pool buffer the MN allocated, filled and detached. The answer is the record as received with `+2` set, sent
+back on the same port to the node `+4` names (X: kind 7 with `+4` 2 answered to node 2); a kind that attaches the buffer
+comes back with the handle as the attach filled it (`+0x10` u64 `0x2_a3fe2000`, `+0x18` the process's user address, X).
+The MN fills `+4` with its own cpu, `(0x8050)` (`0x518043ce`, `0x517e8003`), and reads only `+2`. Kinds (D, X with no
+wlan0):
+
+| daemon | kind | what it does (D) | result | live (X) |
+|---|---|---|---|---|
+| upnp | 0 start | attach; write the strings at `+0` and `+0x20` as two lines to `/tmp/upnp.dat` (`0x10cfc`); fork a child that polls wlan0's address (`SIOCGIFADDR`) up to 300 times 100 ms apart and runs `/etc/init.d/miniupnpd start <ip> &` (`0x10ad0`) | 0 (the parent's; the attach's result is not used) | 0 in 5 ms; the file held both strings |
+| upnp | 1 stop | `system("/etc/init.d/miniupnpd stop")` (`0x10bb4`) | 0 when it returns 0, else `0xffff` | `0xffff` |
+| mdns | 0 start | attach (failing: `0xffff`); copy 264 bytes `{+0 name, +0x100 u32 pid, +0x104 u32 vid}`; `/etc/init.d/mdns start &` and wait for `/var/run/mdnsd.pid` (`0x10f7c`); `dns-sd -R <name> _ptp._tcp. local. 15740 vid=%08lX pid=%08lX guid=<wlan0's MAC as 00000000-0000-0000-FFFF-...> &` (`0x1112c`) | 0 (neither step returns another value) | 0 in 148 ms; the name logged, `guid=` empty |
+| mdns | 1 stop | `pidof dns-sd \| xargs kill`, 2 s, `/etc/init.d/mdns stop &` (`0x10d5c`) | 0 | 0 |
+| mdns | 2 restart | attach (failing: `0xffff`), copy the 264 bytes, fork a child that waits for wlan0's address (200 x 100 ms) and, given one, unregisters, waits 6.5 s and registers again (`0x10e1c`) | 0 | 0 in 4 ms |
+| both | other | nothing | `0xffff` | 7 and 9: `0xffff` |
+
+After answering a kind that forks (upnp 0, mdns 2) the daemon calls `waitpid` (`0x10ab4`, `0x10bc4`) and takes no record
+until the child ends: X, upnp's next answer came 36 s later and mdns's 26 s later, the children's polls of an absent
+wlan0. The MN: upnp start `0x51804203` (only when its flag `0xa320c51c` is clear; the strings are its parameters
+`0x62f1` at `+0` and `0xfd` at `+0x20`, read through `0x500417c7`/`0x500417da`; the flag is set when the result is 0)
+and stop `0x51804342` (only with the flag set; cleared after); mdns start `0x517e7dc9` (kind 0, or 2 when its flag
+`0xa320ba6c` is already set; the name built by `0x517e7f6c` from parameter `0xfd` and more, pid `0x130`, vid `0x7b4`)
+and stop `0x517e7ee2`. Each sends with `ISC_send_timeout(4, port, rec, 32, 0x7fffffff)` and waits on the same port.
+
+**`wifi_remocon` (1 in; 1 and 2 out): the live view's RTP sender** (`0x10d88..0x11d54`; function names from its log
+strings). At its start it maps `/dev/mem` at `0x2_b69ec000` for `0x72000` bytes, the frame window (`0x10da0`; it exits
+if that fails), and clears its RTP header: version 2, payload type 96, sequence, timestamp and SSRC 0 (`0x10a40`). A
+32-byte record on port 1 (`0x10e2c`), `+0` u32 cmd:
+
+| cmd | fields (D) | what it does (D) | MN sender (D) |
+|---|---|---|---|
+| 1 open | `+8` u32 port, `+0xc` u32 IPv4 address, host order | a UDP socket bound to `0.0.0.0:port` (bind failing: closed, nothing sent until the next open), destination `address:port`, `SO_SNDTIMEO` 10 ms (`0x10f98`); a second open does not close the first socket | `0x517feb6f`: `+8` `(0xa320c02c)`, `+0xc` `(0xa320c028)`; waits on port 1, ok when `+0` is 0 |
+| 2 close | | closes the socket (`0x11124`) | `0x517febd8`, the same wait |
+| 3 frame | `+8` the data buffer, `+0xc` its length, `+0x10` the payload (in the window), `+0x14` its length, `+0x18` count (0: 1) | sends the frame count times (`0x11198`), then cleans and invalidates the cache over both | `0x517fec1e`: `+8` `(0xa320c238)`, `+0xc` a length + 12, `+0x10..+0x18` `(0xa320c1ac..c1b4)`; no wait, the answer read by `0x517fd7e4` on port 2 |
+
+The answer is a separate 32-byte buffer, zero but `+0` u32 the result, to node 1: on port 2 for cmd 3, on port 1 for all
+others (`0x10ed8`). The result is 0 for 1 and 2 whatever the socket did (X: all answers zero), for 3 0, or 1 / 2 when
+the cache maintenance over the payload / the data fails; any other cmd answers with the last result (X: cmd 9 -> 0). A
+frame (`remo_send` `0x1137c`): the payload must lie in the window (`remo_conv_addr` `0x11b28`, the MN address mapped as
+`(a & 0x3fffffff) | 0x2_80000000`; outside, nothing is sent and the answer is 0, X); the data buffer is mapped from `+8`
+and its first 12 bytes skipped (the MN's length is the data's + 12). Datagrams: a 12-byte RTP header, then for the first
+the data bytes (the X bit set) and at most 12 payload bytes, for the others at most 1460 payload bytes; the marker on
+the last; the sequence counts the datagrams sent since the daemon started, the timestamp steps 3000 per frame sent (a
+sendto failing ends that frame; a closed socket skips the frame and its step, D). X: open 127.0.0.1:50000, then a frame
+with 8 data bytes and 3000 payload bytes gave four datagrams of 32, 1472, 1472 and 80 bytes (`90 60 00 00`,
+`80 60 00 01`, `80 60 00 02`, `80 e0 00 03`, the payload in order); a frame of count 2 and no payload gave two of 20
+bytes, `90 e0 00 04` timestamp 3000 and `90 e0 00 05` timestamp 6000.
+
+**`blebridge` (28 in; 28 or 29 out): requests to the Bluetooth stack** (`0x15cc4..0x16480`; a BSA client of
+`bsa_server`). A 56-byte record on port 28: `+0` u32 cmd 1..19 (the jump table `0x15da0`), `+4` the argument in and the
+result out, `+8` u32 0 for no answer, `+0xc` u32 1 to answer on port 29 (else 28), `+0x10` the cmd's data. The answer is
+the record as received with `+4` 0 when the command succeeded, else its negative code, to node 1 (`0x16404..0x16478`; X:
+the data bytes echoed). cmds 3, 4, 6, 7, 15, 16 and any outside 1..19 take the table's default (`0x163d0`, a log line)
+and answer 0 (X: 3 and 20). The others drive BSA: 1 starts (`oly_ble_mgt_open` `0x18228`, 50 tries of `BSA_MgtOpen` 100
+ms apart, failing: -102; then BLE enable `0x18c24`, failing -103, and `0x11f40`, failing -104), 2 stops (with `+4` 2 it
+also kills `bsa_server`, which the next 1 starts again, `0x15668`). X with no controller: `bsa_server` is gone by the
+first `ps` after the start (I: no controller on `/dev/ttyS1`), cmd 1 answered -102 after 5.2 s, on 29 or 28 as `+0xc`
+said; cmd 2 answered 0; with `+8` 0 nothing came. The MN's sender `0x518f5326` (returning -2 when `0x5003bf80` returns
+0, I: the A53's power state) sends with timeout 0; its stop caller `0x518f4359` sends cmd 2 with `+8` 1, `+0xc` 1 and
+waits on port 29, ok when the answer has `+0` 2 and `+4` 0. The MN reads port-28 records at `0x518f5bca` and port-29
+answers at `0x518f407f..0x518f43a4`.
+
+**Open.** What needs a radio: wlan0 for the upnp and mdns children (miniupnpd and the dns-sd registration run only with
+an address), and a Bluetooth controller for every blebridge command past the start and for its 13 other port-28 senders
+(`0x12bc8..0x15294`, in the BSA callbacks: I from their function names, connections, writes, pairing), whose records are
+not decoded; S-A53ISC sends none of them. Not read: the other blebridge cmds' data layouts (`0x16080..0x1637c`), which
+MN code sends which remocon, upnp, mdns and blebridge request and when, what the MN does with remocon's port-2 answer,
+the strings' meaning (parameters `0xfd`, `0x62f1`), and remocon's cache-maintenance failures (results 1 and 2; not run).
 
 ## 10. Open questions
 
@@ -549,7 +629,8 @@ buffers (`iscports.mjs`); their records are not read.
 3. ~~Per-port payload formats~~ — **resolved (§9/§9.1, D; sccore + hhhr confirmed live, X):** message lengths and the
    sccore/hhhr bodies are decoded and round-trip live; the 64-byte socket record and 32-byte CGI record field layouts are
    now named (§9.1, D) and paired with the MN CPU-1 marshallers in the E143 block; `isc_file`'s and `isc_olnet`'s records
-   are named and run live (§9.2, D, X). The `blebridge` and `wifi_*` record contents remain ? (ports read only).
+   are named and run live (§9.2, D, X), and so are `wifi_upnp`'s, `wifi_mdns`'s, `wifi_remocon`'s and `blebridge`'s
+   (§9.3, D, X; blebridge's commands past the start and its unsolicited records need a controller).
 4. The precise `mapinfo` record layout and whether production ever takes the "from sd" path (the strings exist:
    `<arm load4>`, `<arm jtag sd0..2>`) (?).
 5. ~~The control-block magic~~ — **resolved (X):** `0x10f7` (`0x1000 | (config byte-sum & 0xff)`), confirmed by

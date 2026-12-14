@@ -157,6 +157,8 @@ class FileMem {
       [0x2a3fe0000n, 0x10000, 0x20000], // shared pool, A53 view (same region)
       [0xa3df4000n, 0x30000, 0x80800],  // isc_file's window, as the records name it (om-isc.c A_FILE)
       [0x2a3df4000n, 0x30000, 0x80800], // isc_file's window, A53 view (same region)
+      [0xb69ec000n, 0xb1000, 0x72000],  // wifi_remocon's frame window, as the records name it (om-isc.c A_REMO)
+      [0x2b69ec000n, 0xb1000, 0x72000], // wifi_remocon's frame window, A53 view (same region)
     ];
   }
   _o(a) {
@@ -461,6 +463,7 @@ async function live(memPath, sockPath, opts = {}) {
       let m; while ((m = peer.rxFifo[n].pop())) {
         log.push({ t: Date.now() - t0, dir: 'a53>mn', node: n, port: m.port, hex: m.data.toString('hex') });
         console.log(`[peer] RX node ${n} port ${m.port} [${hx(m.data)}] (${why})${annotate(m.port, m.data)}`);
+        m.data.node = n;                    // the node the A53 sent it to
         const w = waiters.findIndex((x) => x.port === m.port);
         if (w >= 0) waiters.splice(w, 1)[0].res(m.data); else inbox.push(m);
       }
@@ -666,13 +669,120 @@ async function live(memPath, sockPath, opts = {}) {
     }
   };
 
-  const sc = { socket: sockScenario, cgi: cgiScenario, udp: udpScenario, olnet: olnetScenario, file: fileScenario }[opts.scenario] ?? null;
+  // wifi scenario: the four daemons /etc/init.d/wifi starts besides isc_socket,
+  // isc_olnet and lighttpd, each on its own ports, driven side by side
+  // (docs/a53-spec.md 9.3; the record layouts are D from the daemons and the MN
+  // callers named there):
+  //   wifi_upnp (24) and wifi_mdns (25): 32-byte records {+0 u16 kind, +2 u16
+  //   result, +4 u16 the node to answer, +8 a 24-byte ISC handle of a 4 KiB pool
+  //   buffer}; the answer is the record with +2 set, on the same port.
+  //   wifi_remocon (port 1 in, 1 / 2 out): 32-byte records {+0 u32 cmd 1 open, 2
+  //   close, 3 frame, ...}; the answer is a separate 32-byte buffer, +0 the result.
+  //   A frame's RTP datagrams are caught by a raw IPPROTO_UDP socket opened
+  //   through isc_socket (ports 3/4), which sees every UDP datagram delivered.
+  //   blebridge (28 in, 28 / 29 out): 56-byte records {+0 u32 cmd, +4 result,
+  //   +8 answer wanted, +0xc 1: answer on 29}.
+  const wifiScenario = async () => {
+    await ready();
+    const handle = (h) => { const b = Buffer.alloc(24); b.writeUInt16LE(h.block, 0); b.writeUInt32LE(h.size, 4); return b; };
+    const timed = async (port, rec, what, ms = 90000) => {
+      const t = Date.now(); tx(port, rec, what);
+      const r = await next(port, ms);
+      return { r, ms: Date.now() - t };
+    };
+    const kindRec = (kind, node, h) => {
+      const r = Buffer.alloc(32, 0x5a);     // +2 and +6..7 marked: what comes back there is the A53's
+      r.writeUInt16LE(kind, 0); r.writeUInt16LE(node, 4); handle(h).copy(r, 8); return r;
+    };
+    const upnp = async () => {
+      const h = peer.allocMem(4096);
+      const b = Buffer.alloc(96); Buffer.from('upnp-string-at-0').copy(b, 0); Buffer.from('upnp-string-at-0x20').copy(b, 0x20);
+      peer.bufWrite(h, 0, b);
+      for (const [kind, node] of [[0, 1], [1, 1], [7, 2], [1, 1]]) {
+        const { r, ms } = await timed(24, kindRec(kind, node, h), `wifi_upnp kind ${kind} node ${node}`);
+        console.log(`[peer] upnp kind ${kind}: node ${r.node} +2 0x${r.readUInt16LE(2).toString(16)} after ${ms} ms [${hx(r)}]`);
+        log.push({ t: Date.now() - t0, upnp: kind, node: r.node, ms, reply: r.toString('hex') });
+      }
+    };
+    const mdns = async () => {
+      const h = peer.allocMem(4096);
+      const b = Buffer.alloc(264); Buffer.from('OM-1-mdns-name').copy(b, 0); b.writeUInt32LE(0x130, 0x100); b.writeUInt32LE(0x7b4, 0x104);
+      peer.bufWrite(h, 0, b);
+      for (const [kind, node] of [[0, 1], [2, 1], [1, 3], [9, 1]]) {
+        const { r, ms } = await timed(25, kindRec(kind, node, h), `wifi_mdns kind ${kind} node ${node}`);
+        console.log(`[peer] mdns kind ${kind}: node ${r.node} +2 0x${r.readUInt16LE(2).toString(16)} after ${ms} ms [${hx(r)}]`);
+        log.push({ t: Date.now() - t0, mdns: kind, node: r.node, ms, reply: r.toString('hex') });
+      }
+    };
+    const remocon = async () => {
+      let tag = 0x300;
+      const call = async (rec, what) => { tx(3, rec, what); return next(4, 30000); };
+      const fd = (await call(sockReq.socket(2, 3, 17, tag++), 'socket(AF_INET, SOCK_RAW, IPPROTO_UDP)')).readInt32LE(0x1c);
+      console.log(`[peer] raw socket -> ${fd}`);
+      const rin = peer.allocMem(4096);
+      const catchOne = async (len) => {
+        const n = (await call(sockReq.recv(fd, rin.addr, len, 0, tag++), `recv ${len} (a datagram with its IP header)`)).readInt32LE(0x20);
+        const d = peer.bufRead(rin, 0, Math.max(n, 0));
+        console.log(`[peer] datagram ${n}: ${hx(d.subarray(20, 28))} | ${hx(d.subarray(28, 28 + 12))} | ${hx(d.subarray(40, 72))}${n > 72 ? ' ...' : ''}`);
+        log.push({ t: Date.now() - t0, datagram: d.subarray(20).toString('hex') });
+        return d;
+      };
+      const rr = (cmd, f = {}) => { const r = Buffer.alloc(32); r.writeUInt32LE(cmd, 0); for (const [o, v] of Object.entries(f)) r.writeUInt32LE(v >>> 0, +o); return r; };
+      const remo = (rec, what) => timed(1, rec, what, 30000);
+      const PORT = opts.port || 50000;
+      let { r } = await remo(rr(1, { 8: PORT, 0xc: 0x7f000001 }), `wifi_remocon open 127.0.0.1:${PORT}`);
+      console.log(`[peer] remocon open: node ${r.node} [${hx(r)}]`); log.push({ t: Date.now() - t0, remocon: 1, node: r.node, reply: r.toString('hex') });
+      // a frame: the data buffer in the pool (its first 12 bytes skipped, then
+      // the extension bytes), the payload in the frame window (om-isc A_REMO)
+      const dbuf = peer.allocMem(4096);
+      peer.bufWrite(dbuf, 0, Buffer.concat([Buffer.alloc(12, 0xee), Buffer.from('EXT-HDR!')]));
+      const pay = Buffer.alloc(3000); for (let i = 0; i < pay.length; i++) pay[i] = i & 0xff;
+      mem.setBytes(0xb69ec080, pay);
+      tx(1, rr(3, { 8: dbuf.addr, 0xc: 20, 0x10: 0xb69ec080, 0x14: 3000, 0x18: 1 }), 'wifi_remocon frame: ext 8, payload 3000, count 1');
+      r = await next(2, 30000);
+      console.log(`[peer] remocon frame: port 2 node ${r.node} [${hx(r)}]`); log.push({ t: Date.now() - t0, remocon: 3, port: 2, node: r.node, reply: r.toString('hex') });
+      for (const len of [20 + 8 + 12 + 8 + 12, 20 + 8 + 12 + 1460, 20 + 8 + 12 + 1460, 20 + 8 + 12 + 68]) await catchOne(len);
+      tx(1, rr(3, { 8: dbuf.addr, 0xc: 20, 0x10: 0xb69ec080, 0x14: 0, 0x18: 2 }), 'wifi_remocon frame: ext 8, payload 0, count 2');
+      r = await next(2, 30000);
+      console.log(`[peer] remocon frame: port 2 [${hx(r)}]`); log.push({ t: Date.now() - t0, remocon: 3, port: 2, node: r.node, reply: r.toString('hex') });
+      for (let i = 0; i < 2; i++) await catchOne(20 + 8 + 12 + 8);
+      tx(1, rr(3, { 8: dbuf.addr, 0xc: 20, 0x10: 0x63fe0000, 0x14: 16, 0x18: 1 }), 'wifi_remocon frame: payload outside the window');
+      r = await next(2, 30000);
+      console.log(`[peer] remocon frame (outside): port 2 [${hx(r)}]`); log.push({ t: Date.now() - t0, remocon: 3, outside: true, reply: r.toString('hex') });
+      ({ r } = await remo(rr(2), 'wifi_remocon close'));
+      console.log(`[peer] remocon close: [${hx(r)}]`); log.push({ t: Date.now() - t0, remocon: 2, reply: r.toString('hex') });
+      ({ r } = await remo(rr(9), 'wifi_remocon cmd 9'));
+      console.log(`[peer] remocon cmd 9: [${hx(r)}]`); log.push({ t: Date.now() - t0, remocon: 9, reply: r.toString('hex') });
+      tx(1, rr(3, { 8: dbuf.addr, 0xc: 20, 0x10: 0xb69ec080, 0x14: 0, 0x18: 1 }), 'wifi_remocon frame after close');
+      r = await next(2, 30000);
+      console.log(`[peer] remocon frame after close: [${hx(r)}]`); log.push({ t: Date.now() - t0, remocon: 3, closed: true, reply: r.toString('hex') });
+    };
+    const ble = async () => {
+      const br = (cmd, arg, want, p29) => { const r = Buffer.alloc(56); r.writeUInt32LE(cmd, 0); r.writeInt32LE(arg, 4); r.writeUInt32LE(want, 8); r.writeUInt32LE(p29, 0xc); r.write('BLEDATA', 0x10); return r; };
+      for (const [cmd, arg, want, p29] of [[1, 0x11, 1, 1], [3, 0x22, 1, 1], [1, 0x33, 1, 0], [2, 0, 1, 1], [1, 0, 0, 1], [20, 0x44, 1, 1]]) {
+        const port = want ? (p29 === 1 ? 29 : 28) : 0;
+        const t = Date.now();
+        tx(28, br(cmd, arg, want, p29), `blebridge cmd ${cmd} +4 ${arg} +8 ${want} +0xc ${p29}`);
+        if (!port) { await sleep(8000); console.log('[peer] ble: no answer wanted'); continue; }
+        const r = await next(port, 30000).catch((e) => null);
+        if (!r) { console.log(`[peer] ble cmd ${cmd}: no answer on ${port}`); log.push({ t: Date.now() - t0, ble: cmd, none: true }); continue; }
+        console.log(`[peer] ble cmd ${cmd}: port ${port} node ${r.node} +4 ${r.readInt32LE(4)} after ${Date.now() - t} ms [${hx(r)}]`);
+        log.push({ t: Date.now() - t0, ble: cmd, port, node: r.node, ms: Date.now() - t, reply: r.toString('hex') });
+      }
+    };
+    const run = (name, f) => f().then(() => console.log(`[peer] ${name} done`), (e) => console.log(`[peer] ${name} stopped: ${e.message}`));
+    await Promise.all([run('upnp', upnp), run('mdns', mdns), run('remocon', remocon), run('ble', ble)]);
+    console.log('[peer] wifi scenario done');
+  };
+
+  const sc = { socket: sockScenario, cgi: cgiScenario, udp: udpScenario, olnet: olnetScenario, file: fileScenario, wifi: wifiScenario }[opts.scenario] ?? null;
   if (sc) sc().catch((e) => console.log(`[peer] scenario stopped: ${e.message}`));
 
   await new Promise((res) => setTimeout(res, opts.runMs ?? 8000));
   clearInterval(poll); sock.destroy();
   if (opts.rec) fs.writeFileSync(opts.rec, JSON.stringify(log, null, 1));
   console.log('[peer] done');
+  process.exit(0);                          // a scenario still waiting must not keep run-isc.sh waiting
 }
 
 // Self-test: round-trip a message through the exact FIFO/control-block format. -
@@ -746,7 +856,8 @@ else if (cmd === 'live') {
   // scenario=socket drives a TCP server over ports 3/4 live (socket .. accept,
   // recv, send, close); scenario=cgi answers isc_cgi's requests (11/12/13/16);
   // scenario=file serves isc_file's GETs (5/6); scenario=olnet sends olnet=
-  // requests to isc_olnet (20/19);
+  // requests to isc_olnet (20/19); scenario=wifi drives wifi_upnp (24),
+  // wifi_mdns (25), wifi_remocon (1/2, with isc_socket 3/4) and blebridge (28/29);
   // rec=PATH writes every message to a JSON log; waitFile=PATH waitFor=TEXT
   // starts the scenario when the guest console log shows TEXT.
   const [memPath, sockPath, runMsS, ...rest] = process.argv.slice(3);
@@ -765,5 +876,5 @@ else if (cmd === 'live') {
   }
   live(memPath, sockPath, opts);
 } else {
-  console.log('usage: node iscpeer.mjs selftest | magic | live <mem> <sock> [runMs] [afterMs:node:port:hex | scenario=socket|cgi|udp|file|olnet port=N afterMs=N olnet=CMD[:HEX],... rec=PATH ...]');
+  console.log('usage: node iscpeer.mjs selftest | magic | live <mem> <sock> [runMs] [afterMs:node:port:hex | scenario=socket|cgi|udp|file|olnet|wifi port=N afterMs=N olnet=CMD[:HEX],... rec=PATH ...]');
 }

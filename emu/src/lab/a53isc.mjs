@@ -1,12 +1,13 @@
 // S-A53ISC (not wired): the Cortex-A53's half of ISC node 4 as a JS service, for the records whose replies were
 // observed live in the QEMU oracle (tools/a53-oracle; docs/a53-spec.md 9, 9.1 and 10; docs/hle-gaps/4.11.md 4.11). It
 // answers what CPU 1 sends to node 4 as the A53's daemons do, and plays isc_cgi's client role for an HTTP request
-// the lab injects, isc_file's client role for an HTTP file GET, and isc_olnet's request framing. Nothing in a session
+// the lab injects, isc_file's client role for an HTTP file GET, isc_olnet's request framing, and the records of
+// wifi_upnp, wifi_mdns, wifi_remocon (with its RTP datagrams) and blebridge. Nothing in a session
 // builds it yet: CPU 1 is a stand-in, so there is no MN side to talk to
 // (ROADMAP item 7). The transport (FIFOs, doorbells, the hardware lock) is not here; the caller hands in each
 // MN -> node 4 message and takes each reply through send().
 //
-//   new A53Isc({ send, mem, net, pool, hhhr, olnet })
+//   new A53Isc({ send, mem, net, pool, hhhr, olnet, upnp, mdns, remocon, ble })
 //     send(node, port, bytes)   a node-4 -> MN message (Uint8Array)
 //     mem.read(addr, n) / mem.write(addr, bytes)   the MN's view of memory (the shared pool at 0x63fe0000 and the
 //                               socket buffers the MN names)
@@ -18,21 +19,26 @@
 //                               pool.at(block) the MN's view of a block the MN allocated (isc_olnet's port 20)
 //     hhhr(req)                 the hhhr back end (ports 30/31): takes the 48-byte request, returns the 112-byte reply
 //     olnet(cmd, data)          isc_olnet's command back end (ports 20/19): returns { result, data, extra } (below)
+//     upnp, mdns, remocon, ble  the back ends of wifi_upnp (24), wifi_mdns (25), wifi_remocon (1/2) and blebridge
+//                               (28/29): what their system() calls, sockets and BSA calls do (below)
 //   start()                     sccore's start-complete
 //   receive(port, bytes)        one MN -> node 4 message
 //   cgiRequest(req, done)       an HTTP request as isc_cgi relays it; done({ slot, data }) when the MN's reply is in
 //   fileRequest(req, done)      an HTTP GET as isc_file serves it from the MN's files; done({ path, out }) at the end
 //   olnetEvent(code, data)      an isc_olnet event on port 21
+//   childExit(name)             wifi_upnp's or wifi_mdns's child ended ('upnp' / 'mdns'; below)
+//   bleDone(value)              blebridge's pending command finished with value (below)
 //
 // Evidence (X: tools/a53-oracle run-isc.sh with iscpeer.mjs's scenarios, the recorded exchanges in
 // test/test_a53isc.mjs; D: the daemons' armhf code at the offsets given). What the A53 does that is not listed here
-// throws: an unknown or unverified port (blebridge, wifi_*, dbgterm_server, isc_test, sccore ports 14/32, isc_file's
-// MN-initiated kind 2 and its port 8) and sccore's kind 2.
+// throws: an unknown or unverified port (dbgterm_server, isc_test, sccore ports 14/32, isc_file's MN-initiated kind 2
+// and its port 8, blebridge's unsolicited port-28 sends), and sccore's kind 2.
 
 export const PORT = {
   SOCK_REQ: 3, SOCK_REP: 4, CGI_DATA: 11, CGI_HANDLE: 12, CGI_RESULT: 13, CGI_ACK: 16,
   PWR_REQ: 26, PWR_REP: 27, HHHR_REQ: 30, HHHR_REP: 31,
   FILE_REQ: 5, FILE_REP: 6, FILE_CB: 8, OLNET_ANS: 19, OLNET_REQ: 20, OLNET_EVT: 21,
+  REMO_REQ: 1, REMO_FRAME: 2, UPNP: 24, MDNS: 25, BLE: 28, BLE_REP: 29,
 };
 export const NODE_CPU0 = 0, NODE_CPU1 = 1;
 // The pool's two views (D, iscdrv.ko .data config_isc_mem_addr; isc_socket 0x12b3c maps an MN address as
@@ -169,6 +175,62 @@ export const OLNET_EVT = {
   STA_ENUM: [0x4006, 4], TIMEOUTED: [0x4007, 0], IP_CHANGED: [0x4008, 16], WPS_ERROR: [0x4009, 0],
 };
 
+// wifi_upnp (port 24) and wifi_mdns (port 25) (D: wifi_upnp main 0x1094c, wifi_mdns main 0x109b8; the MN callers
+// 0x51804203 / 0x51804342 and 0x517e7dc9 / 0x517e7ee2; X: run-isc.sh scenario=wifi; docs/a53-spec.md 9.3). One
+// 32-byte record each way: +0 u16 kind, +2 u16 the result the A53 writes, +4 u16 the node to answer (the MN's own
+// cpu, (0x8050), 0x518043ce / 0x517e8003), +8 a 24-byte ISC handle of a 4 KiB pool buffer the MN allocated, filled
+// and detached. The answer is the record as received with +2 set, on the same port to that node; a kind that
+// attaches the buffer leaves the handle as the attach filled it (+0x10 u64 the A53 physical address, +0x18 its user
+// address, left 0 here). After the answer to a kind that forks a child (upnp 0, mdns 2) the daemon waits for the
+// child (waitpid, upnp 0x10ab4, mdns 0x10bc4) before it takes the next record (X: upnp's next answer after 36 s, mdns's
+// after 26 s, with no wlan0).
+//   upnp 0 start: attach, write the two strings at +0 and +0x20 to /tmp/upnp.dat (0x10cfc; X), fork a child that
+//          polls wlan0's address 300 times 100 ms apart and runs "/etc/init.d/miniupnpd start <ip> &" (0x10ad0);
+//          result 0 (the parent's, whatever the attach did)
+//   upnp 1 stop: system("/etc/init.d/miniupnpd stop"), result 0 when it returns 0, else 0xffff (X: 0xffff)
+//   mdns 0 start: attach (failing: 0xffff), copy 264 bytes {+0 name, +0x100 u32 pid, +0x104 u32 vid}, run mdnsd
+//          and register "dns-sd -R <name> _ptp._tcp. local. 15740 vid=%08lX pid=%08lX guid=<wlan0's MAC> &"; result 0
+//          (both steps return 0 whatever their system() calls return, 0x10f7c / 0x1112c; X)
+//   mdns 1 stop: unregister, sleep 2 s, stop mdnsd; result 0 (0x10d5c)
+//   mdns 2 restart: attach (failing: 0xffff), copy the 264 bytes, fork a child that waits for wlan0's address (200 x
+//          100 ms) and registers again; result 0 (0x10e1c)
+//   any other kind: 0xffff (X)
+export const KIND_REC = 32;
+export const UPNP = { START: 0, STOP: 1 }, MDNS = { START: 0, STOP: 1, RESTART: 2 };
+export const MDNS_INFO = 264, MDNS_PID = 0x100, MDNS_VID = 0x104, UPNP_STR2 = 0x20;
+
+// wifi_remocon (D: wifi_remocon 0x10d88..0x11d54; the MN's open / close / frame senders 0x517feb6f, 0x517febd8,
+// 0x517fec1e and its port-2 receive 0x517fd7e4; X: run-isc.sh scenario=wifi, the datagrams caught by a raw IPPROTO_UDP
+// socket through isc_socket; docs/a53-spec.md 9.3). The live view's RTP sender. A 32-byte record on port 1: +0 u32 cmd;
+//   1 open   +8 u32 port, +0xc u32 the IPv4 address (host order): a UDP socket bound to 0.0.0.0:port, sending to
+//            address:port (SO_SNDTIMEO 10 ms; 0x10f98)
+//   2 close  (0x11124)
+//   3 frame  +8 the data buffer (an MN address), +0xc its length, +0x10 the payload (an MN address in the frame window
+//            0xb69ec000, the A53's /dev/mem map of 0x2_b69ec000 for 0x72000 bytes made at its start), +0x14 its length,
+//            +0x18 a count (0: 1). The datagrams: the payload behind a 12-byte RTP header, the first datagram with the
+//            data buffer's bytes from +12 (the extension, the X bit set) and at most 12 payload bytes, the others at
+//            most 1460 payload bytes, the marker on the last; the sequence counts the datagrams sent since the start,
+//            the timestamp steps 3000 per frame, SSRC 0, payload type 96 (0x10a40, remo_send 0x1137c); the frame is
+//            sent count times (0x11198). A payload outside the window sends nothing (remo_conv_addr 0x11b28; X)
+// The answer is a separate 32-byte buffer, all zero but +0 u32 the result (X): 0 for 1 and 2 whatever the socket
+// did; for 3 0, or 1 / 2 when the cache maintenance over the payload / the data fails (not modelled: it does not
+// fail here); on port 2 for 3, on port 1 for the others, to node 1. Any other cmd answers on port 1 with the last
+// result (0x10ed8; X).
+export const REMO = { OPEN: 1, CLOSE: 2, FRAME: 3 };
+export const REMO_WIN = 0xb69ec000, REMO_WIN_SIZE = 0x72000, REMO_SKIP = 12, REMO_FIRST = 12, REMO_MTU = 1460;
+export const REMO_TS_STEP = 3000, RTP_PT = 96;
+
+// blebridge (D: its port-28 loop 0x15cc4..0x16480, the dispatch 0x15da0; the MN's sender 0x518f5326 and its stop
+// caller 0x518f4359; X: run-isc.sh scenario=wifi with no Bluetooth controller; docs/a53-spec.md 9.3). A 56-byte record
+// on port 28: +0 u32 cmd (1..19), +4 the argument in, the result out, +8 u32 0: no answer, +0xc u32 1: answer on 29,
+// else 28, +0x10 the cmd's data. The answer is the record as received with +4 0 when the command succeeded, else its
+// negative code, to node 1 (0x16404..0x16478). cmds 3, 4, 6, 7, 15, 16 and any outside 1..19 are not handled (the
+// jump table's default 0x163d0) and answer 0 (X: 3 and 20). The others drive BSA (the Bluetooth stack in
+// bsa_server): their results are the back end's. With no controller (X): 1 (start) answers -102 after its 50 tries of
+// BSA_MgtOpen 100 ms apart (0x18228), 2 (stop) answers 0.
+export const BLE_REC = 56;
+export const BLE_UNHANDLED = [3, 4, 6, 7, 15, 16];
+
 const u32 = (b, o) => new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(o, true);
 const i32 = (b, o) => new DataView(b.buffer, b.byteOffset, b.byteLength).getInt32(o, true);
 const put32 = (b, o, v) => new DataView(b.buffer, b.byteOffset, b.byteLength).setUint32(o, v >>> 0, true);
@@ -180,8 +242,13 @@ const ascii = (s) => Uint8Array.from(s, (c) => {
 const fail = (what) => { throw new Error(`A53 ISC: ${what}`); };
 
 export class A53Isc {
-  constructor({ send, mem = null, net = null, pool = null, hhhr = null, olnet = null }) {
+  constructor({ send, mem = null, net = null, pool = null, hhhr = null, olnet = null, upnp = null, mdns = null,
+    remocon = null, ble = null }) {
     this.send = send; this.mem = mem; this.net = net; this.pool = pool; this.hhhr = hhhr; this.olnet = olnet;
+    this.upnp = upnp; this.mdns = mdns; this.remocon = remocon; this.ble = ble;
+    this.kinds = { upnp: { busy: false, queue: [] }, mdns: { busy: false, queue: [] } };
+    this.remo = { open: false, ip: 0, port: 0, seq: 0, ts: 0, result: 0 };   // wifi_remocon's globals (0x10f58)
+    this.bleBusy = null; this.bleQueue = [];
     this.file = null; this.fileQueue = [];
     this.cgiSlot = 0;                            // the shared slot word isc_cgi sets and isc_file reads (fileRequest)
     this.olnetAns = new Uint8Array(OLNET_ANS);   // isc_olnet's answer header, kept between requests (olnetReq)
@@ -199,6 +266,10 @@ export class A53Isc {
     if (port === PORT.HHHR_REQ) return this.runHhhr(d);
     if (port === PORT.FILE_REP) return this.fileStep(d);
     if (port === PORT.OLNET_REQ) return this.olnetReq(d);
+    if (port === PORT.UPNP) return this.kindStep('upnp', d);
+    if (port === PORT.MDNS) return this.kindStep('mdns', d);
+    if (port === PORT.REMO_REQ) return this.remoStep(d);
+    if (port === PORT.BLE) return this.bleStep(d);
     if ([PORT.CGI_HANDLE, PORT.CGI_ACK, PORT.CGI_DATA, PORT.CGI_RESULT].includes(port)) return this.cgiStep(port, d);
     fail(`no service on port ${port}`);
   }
@@ -684,5 +755,144 @@ export class A53Isc {
     if (data.length !== e[1]) fail(`isc_olnet event 0x${code.toString(16)} with ${data.length} bytes, not ${e[1]}`);
     const r = new Uint8Array(24); put32(r, 0, code); put32(r, 4, data.length); r.set(data, 8);
     this.send(NODE_CPU1, PORT.OLNET_EVT, r);
+  }
+
+  // --- wifi_upnp and wifi_mdns ---------------------------------------------------------------------------------------
+  // The back ends: upnp.start([s0, s1]) (the two strings it writes to /tmp/upnp.dat) and upnp.stop() -> true when
+  // the script returned 0; mdns.start(info), mdns.stop() and mdns.restart(info), info { name, pid, vid }. start (upnp)
+  // and restart (mdns) return PENDING while their child runs: the daemon then takes no record until childExit(name).
+  kindStep(name, d) {
+    if (d.length !== KIND_REC) fail(`port-${name === 'upnp' ? 24 : 25} record of ${d.length} bytes`);
+    const k = this.kinds[name];
+    if (k.busy) { k.queue.push(d); return; }
+    const be = this[name];
+    if (!be) fail(`wifi_${name} without a back end`);
+    const r = Uint8Array.from(d), kind = r[0] | (r[1] << 8), node = r[4] | (r[5] << 8);
+    if (node > 3) fail(`wifi_${name}: an answer to node ${node}`);
+    const attach = () => {
+      if (!this.mem || !this.pool || !this.pool.at) fail(`wifi_${name} without memory or pool.at`);
+      const block = r[8] | (r[9] << 8), size = u32(r, 12), addr = this.pool.at(block);
+      put32(r, 0x10, POOL_A53_LO + (addr - POOL_MN)); put32(r, 0x14, POOL_A53_HI); put32(r, 0x18, 0); put32(r, 0x1c, 0);
+      return { addr, size };
+    };
+    const cstr = (b, what) => {
+      const z = b.indexOf(0);
+      if (z < 0) fail(`wifi_${name}: ${what} has no end`);
+      return String.fromCharCode(...b.subarray(0, z));
+    };
+    let result = 0xffff, child = null;
+    if (name === 'upnp') {
+      if (kind === UPNP.START) {
+        const { addr, size } = attach();
+        if (size <= UPNP_STR2) fail(`wifi_upnp buffer of ${size} bytes`);
+        const b = this.mem.read(addr, size);
+        child = be.start([cstr(b, 'the string at +0'), cstr(b.subarray(UPNP_STR2), 'the string at +0x20')]);
+        result = 0;
+      } else if (kind === UPNP.STOP) {
+        const ok = be.stop();
+        if (typeof ok !== 'boolean') fail(`wifi_upnp stop: ${ok}`);
+        result = ok ? 0 : 0xffff;
+      }
+    } else if (kind === MDNS.START || kind === MDNS.RESTART) {
+      const { addr, size } = attach();
+      if (size < MDNS_INFO) fail(`wifi_mdns buffer of ${size} bytes`);
+      const b = this.mem.read(addr, MDNS_INFO);
+      const info = { name: cstr(b.subarray(0, MDNS_PID), 'the name'), pid: u32(b, MDNS_PID), vid: u32(b, MDNS_VID) };
+      if (kind === MDNS.START) be.start(info); else child = be.restart(info);
+      result = 0;
+    } else if (kind === MDNS.STOP) { be.stop(); result = 0; }
+    r[2] = result & 0xff; r[3] = result >> 8;
+    this.send(node, name === 'upnp' ? PORT.UPNP : PORT.MDNS, r);
+    if (child === PENDING) k.busy = true;
+  }
+
+  childExit(name) {
+    const k = this.kinds[name];
+    if (!k || !k.busy) fail(`no wifi_${name} child running`);
+    k.busy = false;
+    while (!k.busy && k.queue.length) this.kindStep(name, k.queue.shift());
+  }
+
+  // --- wifi_remocon --------------------------------------------------------------------------------------------------
+  // The back end: remocon.open(ip, port) -> true when the socket is bound (false: the A53 closes it and sends nothing
+  // until the next open), remocon.close(), remocon.udp(ip, port, bytes) -> false when the sendto fails (the frame's
+  // other datagrams are then not sent; the sequence counts only those sent).
+  remoStep(d) {
+    if (d.length !== 32) fail(`port-1 record of ${d.length} bytes`);
+    const be = this.remocon;
+    if (!be) fail('wifi_remocon without a back end');
+    const cmd = u32(d, 0), m = this.remo;
+    if (cmd === REMO.OPEN) {
+      const ok = be.open(u32(d, 0xc), u32(d, 8) & 0xffff);
+      if (typeof ok !== 'boolean') fail(`wifi_remocon open: ${ok}`);
+      Object.assign(m, ok ? { open: true, ip: u32(d, 0xc), port: u32(d, 8) & 0xffff }
+        : { open: false, ip: 0, port: 0 });
+      m.result = 0;
+    } else if (cmd === REMO.CLOSE) {
+      if (m.open) be.close();
+      m.open = false; m.result = 0;
+    } else if (cmd === REMO.FRAME) {
+      this.remoFrame(d); m.result = 0;
+    }
+    const a = new Uint8Array(32); put32(a, 0, m.result);
+    this.send(NODE_CPU1, cmd === REMO.FRAME ? PORT.REMO_FRAME : PORT.REMO_REQ, a);
+  }
+
+  remoFrame(d) {
+    const at = u32(d, 0x10), plen = u32(d, 0x14), dat = u32(d, 8), dlen = u32(d, 0xc);
+    // remo_conv_addr: the A53 address (at & 0x3fffffff) | 0x2_80000000 within [base, base + size] (0x11b28)
+    const off = (((at & 0x3fffffff) | 0x80000000) >>> 0) - REMO_WIN;
+    if (off < 0 || off > REMO_WIN_SIZE) return;
+    if (off + plen > REMO_WIN_SIZE) {
+      fail(`wifi_remocon payload of ${plen} bytes at 0x${at.toString(16)} runs past its window`);
+    }
+    if (dlen < REMO_SKIP) fail(`wifi_remocon data buffer of ${dlen} bytes`);
+    if (!this.mem) fail('wifi_remocon without memory');
+    const ext = this.mem.read(dat + REMO_SKIP, dlen - REMO_SKIP), pay = this.mem.read(at, plen);
+    const m = this.remo;
+    for (let n = u32(d, 0x18) || 1; n > 0; n--) {
+      if (!m.open) continue;                       // remo_send returns at once, the timestamp kept (0x113c8)
+      let x = true, left = plen, p = 0;
+      for (;;) {
+        const chunk = Math.min(left, x ? REMO_FIRST : REMO_MTU);
+        const head = x ? ext : new Uint8Array(0);
+        const g = new Uint8Array(12 + head.length + chunk), v = new DataView(g.buffer);
+        g[0] = 0x80 | (x ? 0x10 : 0); g[1] = (chunk === left ? 0x80 : 0) | RTP_PT;
+        v.setUint16(2, m.seq & 0xffff); v.setUint32(4, m.ts >>> 0);
+        g.set(head, 12); g.set(pay.subarray(p, p + chunk), 12 + head.length);
+        if (this.remocon.udp(m.ip, m.port, g) === false) break;
+        x = false; m.seq = (m.seq + 1) & 0xffff; p += chunk; left -= chunk;
+        if (left === 0) break;
+      }
+      m.ts = (m.ts + REMO_TS_STEP) >>> 0;
+    }
+  }
+
+  // --- blebridge -----------------------------------------------------------------------------------------------------
+  // The back end: ble(cmd, rec) -> the answer's +4 (0, or the command's negative code), or PENDING until
+  // bleDone(value); blebridge takes no record meanwhile.
+  bleStep(d) {
+    if (d.length !== BLE_REC) fail(`port-28 record of ${d.length} bytes`);
+    if (this.bleBusy) { this.bleQueue.push(d); return; }
+    const cmd = u32(d, 0);
+    if (cmd < 1 || cmd > 19 || BLE_UNHANDLED.includes(cmd)) return this.bleAnswer(Uint8Array.from(d), 0);
+    if (!this.ble) fail('blebridge without a back end');
+    const r = Uint8Array.from(d), v = this.ble(cmd, Uint8Array.from(d));
+    if (v === PENDING) { this.bleBusy = r; return; }
+    this.bleAnswer(r, v);
+  }
+
+  bleDone(v) {
+    if (!this.bleBusy) fail('no blebridge command pending');
+    const r = this.bleBusy;
+    this.bleBusy = null;
+    this.bleAnswer(r, v);
+    while (!this.bleBusy && this.bleQueue.length) this.bleStep(this.bleQueue.shift());
+  }
+
+  bleAnswer(r, v) {
+    if (!Number.isInteger(v) || v > 0) fail(`blebridge cmd ${u32(r, 0)}: result ${v}`);
+    put32(r, 4, v);
+    if (u32(r, 8) !== 0) this.send(NODE_CPU1, u32(r, 0xc) === 1 ? PORT.BLE_REP : PORT.BLE, r);
   }
 }

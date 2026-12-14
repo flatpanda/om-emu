@@ -30,6 +30,10 @@ an HTTP client inside the guest (the console shell's `wget`). Since 2026-12-13
 the peer also serves `isc_file`'s file GETs as the MN's FILEISCAM (ports 5/6,
 through `isc_file`'s `/dev/mem` window at `0x2_a3df4000`, which `om-isc` now
 backs) and sends requests to `isc_olnet` (ports 20/19); `docs/a53-spec.md` 9.2.
+Also since 2026-12-13 the peer drives `wifi_upnp` (24), `wifi_mdns` (25),
+`wifi_remocon` (1/2; its frame window at `0x2_b69ec000`, which `om-isc` now backs,
+the backend file grown to 2 MiB) and `blebridge` (28/29) side by side, with no
+radio and no Bluetooth controller; `docs/a53-spec.md` 9.3.
 
 Fixes over the first bring-up, the 2026-11-08 ones (3)..(6) found by getting the
 socket and CGI daemons up: (3) the console UART has TX and RX interrupts (GIC SPIs
@@ -66,7 +70,7 @@ path/offset as below.
 | `dmesg.mjs` | read the Linux 4.14 printk ring out of a RAM dump |
 | `dis-daemons.sh` | disassemble `iscdrv.ko` + the ISC daemons and print each port's ISC calls |
 | `iscports.mjs` | helper: list `ISC_*` calls with their node/port immediates |
-| `iscpeer.mjs` | **the MN half of ISC outside QEMU**: control block + FIFOs + doorbell + the `alloc_mem` pool + socket/CGI records, with a `selftest` and a `live` mode (`scenario=socket`: a TCP server; `scenario=cgi`: the CGI server; `scenario=udp`: select and recvfrom; `scenario=file`: FILEISCAM for `isc_file`; `scenario=olnet`: `isc_olnet` requests; `rec=PATH`: a JSON log of every message) |
+| `iscpeer.mjs` | **the MN half of ISC outside QEMU**: control block + FIFOs + doorbell + the `alloc_mem` pool + socket/CGI records, with a `selftest` and a `live` mode (`scenario=socket`: a TCP server; `scenario=cgi`: the CGI server; `scenario=udp`: select and recvfrom; `scenario=file`: FILEISCAM for `isc_file`; `scenario=olnet`: `isc_olnet` requests; `scenario=wifi`: `wifi_upnp`, `wifi_mdns`, `wifi_remocon` (its datagrams caught by a raw socket through `isc_socket`) and `blebridge`; `rec=PATH`: a JSON log of every message) |
 | `uartsh.mjs` | types timed commands into the A53's console shell (`SHCMDS=` for `run-isc.sh`) |
 | `om-isc.c` | the QEMU sysbus device: backs the ISC windows (one backing for both pool views, and `isc_file`'s window) + irqcon banks, bridges doorbells, models the `mn_sio_uart` console (TX to stderr, RX from a chardev, both interrupts) |
 | `om-isc-qemu.patch` | the board hook (`hw/arm/virt.c`) + `hw/misc/meson.build` line for the device |
@@ -167,6 +171,19 @@ X
 SHCMDS=$PWD/sh.txt IMG=$IMG bash run-isc.sh 80 7000:4:26:0100000000000000 scenario=olnet \
     waitFile=/tmp/a53isc/qemu.out waitFor=OLNET_42_UP olnet=3e6:03000000,131,65,66,1 rec=/tmp/rec-olnet.json
 #   -> [peer] olnet answer cmd 0x3e6: +0 0x8000 result 0 len 0 ...
+
+# wifi_upnp, wifi_mdns, wifi_remocon and blebridge side by side (keep console
+# lines short: a long one loses bytes in the console's RX)
+cat > sh.txt <<'X'
+9000 while ! pidof wifi_mdns>/dev/null;do sleep 1;done
+12000 sleep 4;ps;echo WIFI_$((40+2))_UP
+45000 cat /tmp/upnp.dat;ps
+X
+SHCMDS=$PWD/sh.txt IMG=$IMG bash run-isc.sh 170 7000:4:26:0100000000000000 scenario=wifi \
+    waitFile=/tmp/a53isc/qemu.out waitFor=WIFI_42_UP rec=/tmp/rec-wifi.json
+#   -> [peer] upnp kind 0: node 1 +2 0x0 ...; upnp kind 1: ... +2 0xffff after 36191 ms
+#   -> [peer] datagram 60: 50 c3 c3 50 00 28 .. | 90 60 00 00 ... | 45 58 54 2d 48 44 52 21 00 01 02 ...
+#   -> [peer] ble cmd 1: port 29 node 1 +4 -102 after 5175 ms
 # (SOCK, MON, UART and OUT may be set to run two oracles side by side)
 
 # (run-isc.sh leaves the vCPUs' registers in $OUT/regs.txt; RAMDUMP=1 also saves

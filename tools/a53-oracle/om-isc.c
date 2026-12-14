@@ -66,13 +66,20 @@ OBJECT_DECLARE_SIMPLE_TYPE(OmIscState, OM_ISC)
  * (MN 0x5089b318). The peer reads the path and writes the file data there. */
 #define A_FILE   0x2a3df4000ULL
 #define WFILE    0x80800
+/* wifi_remocon's frame window: the A53's wifi_remocon mmaps /dev/mem at
+ * 0x2_b69ec000 for 0x72000 bytes at its start (D, wifi_remocon 0x10da0) and
+ * takes each frame's payload from there (+0x10 of its port-1 record, an MN
+ * address 0xb69ec000 + offset; 0x11198). The peer writes the payload there. */
+#define A_REMO   0x2b69ec000ULL
+#define WREMO    0x72000
 /* shared backend-file layout (must match iscpeer.mjs FileMem) */
 #define O_LOCK 0x00000
 #define O_SCC  0x01000
 #define O_CB   0x02000
 #define O_MEM  0x10000               /* one region, aliased by both views   */
 #define O_FILE 0x30000               /* isc_file's window                   */
-#define BACKEND_MIN (O_FILE + WFILE) /* 0xb0800 */
+#define O_REMO 0xb1000               /* wifi_remocon's frame window         */
+#define BACKEND_MIN (O_REMO + WREMO) /* 0x123000 */
 
 /* irqcon banks (D, nep1.dts + iscdrv .rodata+0x110). */
 static const hwaddr bank_base[4] = {
@@ -101,7 +108,7 @@ struct OmIscState {
     uint32_t ureg[WUART / 4];
     uint8_t rxq[4096];
     uint32_t rxr, rxn;
-    MemoryRegion lock, scc, cb, mem_mn, mem_a, file, uart;
+    MemoryRegion lock, scc, cb, mem_mn, mem_a, file, remo, uart;
     MemoryRegion bank[4];
     BankCtx bctx[4];
     qemu_irq irq[6];                /* 0..3 irqcon banks, 4 uart tx, 5 uart rx */
@@ -284,6 +291,7 @@ static void om_isc_realize(DeviceState *dev, Error **errp)
     alias(s, &s->mem_mn, be, "om-isc.mem.mn", O_MEM, WMEM, A_MEM_MN);
     alias(s, &s->mem_a,  be, "om-isc.mem.a",  O_MEM, WMEM, A_MEM_A);
     alias(s, &s->file,   be, "om-isc.file",   O_FILE, WFILE, A_FILE);
+    alias(s, &s->remo,   be, "om-isc.remo",   O_REMO, WREMO, A_REMO);
 
     /* mn_sio_uart console capture (overlay over machine RAM, dev aid). */
     memory_region_init_io(&s->uart, OBJECT(s), &uart_ops, s, "om-isc.uart", WUART);

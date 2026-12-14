@@ -9,12 +9,15 @@
 // it, a CGI message out of order throws (and leaves the request to go on), and no CGI step that throws leaks a pool
 // buffer. isc_file's GET (ports 5/6) against the oracle's recorded records field by field, with the misses, a
 // directory, the slot's drive letter, long and short reads and the refusals; isc_olnet's requests (ports 20/19)
-// against the recorded answers, the answer header kept between requests, and its events (port 21).
+// against the recorded answers, the answer header kept between requests, and its events (port 21). The wifi run's
+// wifi_upnp (24), wifi_mdns (25), wifi_remocon (1/2, with the RTP datagrams it sent) and blebridge (28/29) records
+// against what the A53 sent, the waits for a child, and the refusals.
 //   node emu/test/test_a53isc.mjs
 import {
   A53Isc, PORT, NODE_CPU0, NODE_CPU1, SOCK, PENDING, SLOTS,
   CGI_INFO, CGI_CHUNK, CGI_REPLY, CGI_DATA, POOL_MN, HHHR_REQ, HHHR_REP, SEL,
   FILE_CMD, FILE_TOKEN, FILE_WIN, FILE_DATA, FILE_MODE, FILE_SDRW, OLNET_CMD, OLNET_EVT, OLNET_EXTRA,
+  REMO_WIN, REMO_TS_STEP,
 } from '../src/lab/a53isc.mjs';
 
 const tester = () => { const bad = []; let checks = 0; return { bad, get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); } }; };
@@ -106,6 +109,47 @@ const REC_OLNET = [
   { cmd: 0x66, data: '', ans: '008000000000000010', rep: { result: 0, data: new Uint8Array(16) } },
   { cmd: 0x1, data: '', ans: '008000000000000010', rep: { result: 0 } },
 ];
+// The wifi run (rec-wifi.json, 2026-12-13, run-isc.sh scenario=wifi; docs/a53-spec.md 9.3): [port, node, the MN's
+// record, the A53's answer] (trailing zeros trimmed; 32 bytes, blebridge 56). The upnp / mdns answers to kinds that
+// attach carry the A53 process's user address at +0x18 (here 0xf7c92000 / 0xf799e000), which the service leaves 0.
+const REC_WIFI = {
+  upnp: [
+    [24, 1, '00005a5a01005a5a020000000010', '0000000001005a5a02000000001000000020fea3020000000020c9f7'],
+    [24, 1, '01005a5a01005a5a020000000010', '0100ffff01005a5a020000000010'],
+    [24, 2, '07005a5a02005a5a020000000010', '0700ffff02005a5a020000000010'],
+  ],
+  mdns: [
+    [25, 1, '00005a5a01005a5a030000000010', '0000000001005a5a03000000001000000030fea30200000000e099f7'],
+    [25, 1, '02005a5a01005a5a030000000010', '0200000001005a5a03000000001000000030fea30200000000e099f7'],
+    [25, 3, '01005a5a03005a5a030000000010', '0100000003005a5a030000000010'],
+    [25, 1, '09005a5a01005a5a030000000010', '0900ffff01005a5a030000000010'],
+  ],
+  // wifi_remocon: open 127.0.0.1:50000, a frame (the data buffer at 0x63fe5000: 12 bytes 0xee, then 'EXT-HDR!';
+  // the payload 3000 bytes i & 0xff at 0xb69ec080), the same with no payload twice, a payload outside the window,
+  // close, cmd 9, a frame after close; every answer 32 zero bytes (port 2 for the frames)
+  remoOpen: '010000000000000050c300000100007f',
+  remoFrame: '03000000000000000050fe631400000080c09eb6b80b000001',
+  remoFrame2: '03000000000000000050fe631400000080c09eb60000000002',
+  remoOutside: '03000000000000000050fe63140000000000fe631000000001',
+  // the datagrams as the raw socket caught them, without the UDP header (50c3c350 len sum): length, the RTP header and
+  // what follows it up to 32 bytes
+  datagrams: [
+    [32, '9060000000000000000000004558542d48445221000102030405060708090a0b'],
+    [1472, '8060000100000000000000000c0d0e0f1011121314151617'],
+    [1472, '806000020000000000000000c0c1c2c3c4c5c6c7c8c9cacb'],
+    [80, '80e0000300000000000000007475767778797a7b7c7d7e7f8081828384858687'],
+    [20, '90e0000400000bb8000000004558542d48445221'],
+    [20, '90e0000500001770000000004558542d48445221'],
+  ],
+  ble: [
+    ['010000001100000001000000010000004' + '24c4544415441', 29, '010000009affffff0100000001000000424c4544415441', -102],
+    ['03000000220000000100000001000000424c4544415441', 29, '03000000000000000100000001000000424c4544415441', null],
+    ['01000000330000000100000000000000424c4544415441', 28, '010000009affffff0100000000000000424c4544415441', -102],
+    ['02000000000000000100000001000000424c4544415441', 29, '02000000000000000100000001000000424c4544415441', 0],
+    ['01000000000000000000000001000000424c4544415441', 0, '', -102],
+    ['14000000440000000100000001000000424c4544415441', 29, '14000000000000000100000001000000424c4544415441', null],
+  ],
+};
 const SOCK_RESULTS = [5, 0, 0, { fd: 6, addr: unhex('020087ae7f000001', 16), len: 16 }, unhex('47'), 0x44, 0, 0];
 
 function harness() {
@@ -624,9 +668,9 @@ export function a53iscUnits() {
     ok(throws(() => svc.receive(PORT.HHHR_REQ, zeroReq)), 'non-Uint8Array hhhr reply throws');
 
     // Unverified daemon ports in docs/a53-spec.md §9 remain refused, and the A53's own sending ports have no service
-    const unverifiedPorts = [1, 8, 14, 15, 19, 21, 24, 25, 28, 32, 47, 49];
-    ok(unverifiedPorts.every((p) => throws(() => svc.receive(p, new Uint8Array(8)))),
-      'unverified daemon ports (blebridge, wifi_*, dbgterm, isc_test, sccore 14/32) and the A53\'s sending ports 8, 19, 21 throw');
+    const unverifiedPorts = [2, 8, 14, 15, 19, 21, 29, 32, 47, 49];
+    ok(unverifiedPorts.every((p) => throwsWith(() => svc.receive(p, new Uint8Array(8)), 'no service')),
+      'unverified daemon ports (dbgterm, isc_test, sccore 14/32) and the A53\'s sending ports 2, 8, 19, 21, 29 have no service');
   }
 
   { // isc_file: the recorded GET, field by field (docs/a53-spec.md 9.2)
@@ -764,6 +808,127 @@ export function a53iscUnits() {
     ok(out.length === n + 2 && out[n].port === PORT.OLNET_EVT && out[n].node === NODE_CPU1 && hex(out[n].b) === hex(unhex('024000000400000001020304', 24)) && hex(out[n + 1].b) === hex(unhex('01400000', 24)),
       'events on port 21: {code, length, data}');
     ok(throws(() => svc.olnetEvent(OLNET_EVT.CONNECTED[0])) && throws(() => svc.olnetEvent(0x400a)), 'an event with the wrong length, or an unknown code, throws');
+  }
+
+  { // wifi_upnp and wifi_mdns: the recorded records, the waits for a child (docs/a53-spec.md 9.3)
+    const upnp = { calls: [], stop: [] }, mdns = { calls: [] };
+    const be = {
+      upnp: { start: (s) => { upnp.calls.push(['start', s]); return PENDING; }, stop: () => { upnp.calls.push(['stop']); return upnp.stop.shift(); } },
+      mdns: { start: (i) => { mdns.calls.push(['start', i]); }, stop: () => { mdns.calls.push(['stop']); }, restart: (i) => { mdns.calls.push(['restart', i]); return PENDING; } },
+    };
+    const { out, read, write, pool } = harness();
+    const harnessMem = { read, write };
+    const svc = new A53Isc({ send: (node, port, b) => out.push({ node, port, b: Uint8Array.from(b) }), mem: harnessMem, pool, ...be });
+    const str = (s, n) => { const b = new Uint8Array(n); [...s].forEach((c, i) => { b[i] = c.charCodeAt(0); }); return b; };
+    harnessMem.write(POOL_MN + 0x2000, str('upnp-string-at-0', 0x20));
+    harnessMem.write(POOL_MN + 0x2020, str('upnp-string-at-0x20', 0x40));
+    const info = new Uint8Array(264); info.set(str('OM-1-mdns-name', 14)); put32(info, 0x100, 0x130); put32(info, 0x104, 0x7b4);
+    harnessMem.write(POOL_MN + 0x3000, info);
+    const same = (got, port, node, h) => got && got.port === port && got.node === node && hex(got.b.subarray(0, 0x18)) === hex(unhex(h, 32).subarray(0, 0x18)) && got.b.subarray(0x18).every((x) => x === 0);
+    const U = REC_WIFI.upnp, M = REC_WIFI.mdns;
+    svc.receive(PORT.UPNP, unhex(U[0][2], 32));
+    ok(same(out[0], 24, 1, U[0][3]) && upnp.calls.length === 1 && upnp.calls[0][1].join('|') === 'upnp-string-at-0|upnp-string-at-0x20',
+      'upnp start: answer 0 to node 1 with the handle as the attach filled it, the two strings the A53 wrote to /tmp/upnp.dat (X)');
+    upnp.stop.push(false);
+    svc.receive(PORT.UPNP, unhex(U[1][2], 32));
+    ok(out.length === 1 && upnp.calls.length === 1, 'while the start\'s child runs the next record waits (X: 36 s with no wlan0)');
+    svc.childExit('upnp');
+    ok(same(out[1], 24, 1, U[1][3]) && upnp.calls[1][0] === 'stop', 'after the child: stop, its script failing, answers 0xffff (X)');
+    svc.receive(PORT.UPNP, unhex(U[2][2], 32));
+    ok(same(out[2], 24, 2, U[2][3]) && upnp.calls.length === 2, 'kind 7 answers 0xffff, to node 2 as +4 names it, with no back end call (X)');
+    upnp.stop.push(true);
+    svc.receive(PORT.UPNP, unhex(U[1][2], 32));
+    ok(out[3].b[2] === 0 && out[3].b[3] === 0, 'a stop whose script returns 0 answers 0 (D, 0x10bd8)');
+    ok(throwsWith(() => svc.childExit('upnp'), 'no wifi_upnp child'), 'childExit with no child running throws');
+    const n = out.length;
+    svc.receive(PORT.MDNS, unhex(M[0][2], 32));
+    ok(same(out[n], 25, 1, M[0][3]) && mdns.calls[0][0] === 'start' && mdns.calls[0][1].name === 'OM-1-mdns-name' && mdns.calls[0][1].pid === 0x130 && mdns.calls[0][1].vid === 0x7b4,
+      'mdns start: answer 0, the back end gets the name, pid and vid (X: "reg_ptpip_service IN name=OM-1-mdns-name")');
+    svc.receive(PORT.MDNS, unhex(M[1][2], 32));
+    svc.receive(PORT.MDNS, unhex(M[2][2], 32));
+    ok(same(out[n + 1], 25, 1, M[1][3]) && out.length === n + 2 && mdns.calls[1][0] === 'restart', 'mdns restart answers 0 and the stop after it waits for its child (X: 26 s)');
+    svc.childExit('mdns');
+    svc.receive(PORT.MDNS, unhex(M[3][2], 32));
+    ok(same(out[n + 2], 25, 3, M[2][3]) && mdns.calls[2][0] === 'stop' && same(out[n + 3], 25, 1, M[3][3]) && mdns.calls.length === 3,
+      'then stop answers 0 to node 3, and kind 9 0xffff with no back end call (X)');
+    ok(throws(() => svc.receive(PORT.MDNS, new Uint8Array(24))) && throws(() => svc.receive(PORT.UPNP, unhex('00000000040000000200000000100000', 32))),
+      'a record not 32 bytes, or an answer to node 4, throws');
+    const noName = new Uint8Array(264).fill(0x41); harnessMem.write(POOL_MN + 0x3000, noName);
+    ok(throwsWith(() => svc.receive(PORT.MDNS, unhex(M[0][2], 32)), 'the name has no end'), 'an mdns name with no NUL in its 256 bytes throws');
+    ok(throwsWith(() => new A53Isc({ send: () => {} }).receive(PORT.UPNP, new Uint8Array(32)), 'without a back end'), 'without a back end it throws');
+  }
+
+  { // wifi_remocon: the recorded records and the RTP datagrams (docs/a53-spec.md 9.3)
+    const { out, read, write } = harness();
+    const sent = [], log = [];
+    let udpOk = true;
+    const remocon = { open: (ip, port) => { log.push(['open', ip, port]); return true; }, close: () => { log.push(['close']); }, udp: (ip, port, b) => { sent.push({ ip, port, b: Uint8Array.from(b) }); return udpOk; } };
+    const svc = new A53Isc({ send: (node, port, b) => out.push({ node, port, b: Uint8Array.from(b) }), mem: { read, write }, remocon });
+    const zero32 = (o, port) => o && o.node === NODE_CPU1 && o.port === port && o.b.length === 32 && o.b.every((x) => x === 0);
+    write(0x63fe5000, new Uint8Array(12).fill(0xee)); write(0x63fe500c, Uint8Array.from('EXT-HDR!', (c) => c.charCodeAt(0)));
+    write(REMO_WIN + 0x80, Uint8Array.from({ length: 3000 }, (_, i) => i & 0xff));
+    svc.receive(PORT.REMO_REQ, unhex(REC_WIFI.remoOpen, 32));
+    ok(zero32(out[0], 1) && log[0].join() === `open,${0x7f000001},50000`, 'open: the back end binds 0.0.0.0:50000 for 127.0.0.1:50000; the answer is 32 zero bytes on port 1 (X)');
+    svc.receive(PORT.REMO_REQ, unhex(REC_WIFI.remoFrame, 32));
+    svc.receive(PORT.REMO_REQ, unhex(REC_WIFI.remoFrame2, 32));
+    const D = REC_WIFI.datagrams;
+    const dg = sent.every((g) => g.ip === 0x7f000001 && g.port === 50000) && sent.length === D.length && D.every(([len, h], i) => sent[i].b.length === len && hex(sent[i].b.subarray(0, h.length / 2)) === h);
+    let pat = true, k = 0;                          // the payload, in order, over the first frame's four datagrams
+    for (const [i, skip] of [[0, 20], [1, 12], [2, 12], [3, 12]]) for (const x of sent[i].b.subarray(skip)) { if (x !== (k & 0xff)) pat = false; k++; }
+    ok(zero32(out[1], 2) && zero32(out[2], 2) && dg && pat && k === 3000,
+      'two frames: answers on port 2, the six datagrams as caught, header and length, the payload in order (X)');
+    svc.receive(PORT.REMO_REQ, unhex(REC_WIFI.remoOutside, 32));
+    ok(zero32(out[3], 2) && sent.length === 6, 'a payload outside the window: answer 0, nothing sent (X: remo_conv_addr ERR)');
+    svc.receive(PORT.REMO_REQ, unhex('02', 32));
+    svc.receive(PORT.REMO_REQ, unhex('09', 32));
+    svc.receive(PORT.REMO_REQ, unhex(REC_WIFI.remoFrame2.slice(0, -2) + '01', 32));
+    ok(zero32(out[4], 1) && zero32(out[5], 1) && zero32(out[6], 2) && log[1][0] === 'close' && sent.length === 6,
+      'close, cmd 9 (port 1, the last result) and a frame after close (nothing sent) answer 0 (X)');
+    svc.receive(PORT.REMO_REQ, unhex(REC_WIFI.remoOpen, 32));
+    svc.receive(PORT.REMO_REQ, unhex(REC_WIFI.remoFrame2.slice(0, -2) + '01', 32));
+    const g = sent[6].b, ts = new DataView(g.buffer).getUint32(4);
+    ok(sent.length === 7 && new DataView(g.buffer).getUint16(2) === 6 && ts === 3 * REMO_TS_STEP,
+      'reopened: the sequence goes on from 6 and the timestamp from the three frames sent, the closed one not counted (D, 0x113c8)');
+    udpOk = false;
+    svc.receive(PORT.REMO_REQ, unhex(REC_WIFI.remoFrame, 32));
+    udpOk = true;
+    svc.receive(PORT.REMO_REQ, unhex(REC_WIFI.remoFrame2.slice(0, -2) + '01', 32));
+    const h = sent.at(-1).b, v = new DataView(h.buffer);
+    ok(sent.length === 9 && v.getUint16(2) === 7 && v.getUint32(4) === 5 * REMO_TS_STEP && h[0] === 0x90,
+      'a failing sendto ends the frame, the sequence counting only datagrams sent, the timestamp stepping anyway (D, 0x11580)');
+    const over = unhex(REC_WIFI.remoFrame, 32); put32(over, 0x10, REMO_WIN + 0x71000); put32(over, 0x14, 0x2000);
+    const short = unhex(REC_WIFI.remoFrame, 32); put32(short, 0xc, 8);
+    ok(throwsWith(() => svc.receive(PORT.REMO_REQ, over), 'runs past its window') && throwsWith(() => svc.receive(PORT.REMO_REQ, short), 'data buffer of 8'),
+      'a payload running past the window, or a data buffer under 12 bytes, throws');
+    ok(throws(() => svc.receive(PORT.REMO_REQ, new Uint8Array(16))) && throwsWith(() => new A53Isc({ send: () => {} }).receive(PORT.REMO_REQ, new Uint8Array(32)), 'without a back end'),
+      'a record not 32 bytes, or no back end, throws');
+  }
+
+  { // blebridge with no Bluetooth controller: the recorded records (docs/a53-spec.md 9.3)
+    const out = [], calls = [];
+    let pend = false;
+    const queue = REC_WIFI.ble.filter((x) => x[3] !== null).map((x) => x[3]);
+    const svc = new A53Isc({ send: (node, port, b) => out.push({ node, port, b: Uint8Array.from(b) }), ble: (cmd, rec) => { calls.push([cmd, hex(rec)]); return pend ? PENDING : queue.shift(); } });
+    let bad = 0, o = 0;
+    for (const [req, port, ans] of REC_WIFI.ble) {
+      svc.receive(PORT.BLE, unhex(req, 56));
+      if (!port) continue;
+      const got = out[o++];
+      if (!(got && got.node === NODE_CPU1 && got.port === port && hex(got.b) === hex(unhex(ans, 56)))) { bad++; t.bad.push(`ble ${req.slice(0, 8)}: ${got && hex(got.b)}`); }
+    }
+    ok(bad === 0 && out.length === 5, 'six records: answers on 29 or 28 as +0xc says, the record echoed with +4 set, none when +8 is 0 (X)');
+    ok(calls.map((c) => c[0]).join() === '1,1,2,1', 'cmds 3 and 20 answer 0 without a back end call (X; D the jump table\'s default)');
+    pend = true;
+    svc.receive(PORT.BLE, unhex(REC_WIFI.ble[0][0], 56));
+    pend = false; queue.push(0);
+    svc.receive(PORT.BLE, unhex(REC_WIFI.ble[3][0], 56));
+    ok(out.length === 5 && calls.length === 5, 'while a command is pending the next record waits');
+    svc.bleDone(-102);
+    ok(out.length === 7 && i32(out[5].b, 4) === -102 && u32(out[6].b, 0) === 2 && i32(out[6].b, 4) === 0, 'bleDone answers it, then the waiting one runs');
+    ok(throwsWith(() => svc.bleDone(0), 'no blebridge command pending') && throws(() => svc.receive(PORT.BLE, new Uint8Array(32))),
+      'bleDone with nothing pending, or a record not 56 bytes, throws');
+    queue.push(1);
+    ok(throwsWith(() => svc.receive(PORT.BLE, unhex(REC_WIFI.ble[0][0], 56)), 'result 1'), 'a positive result throws (the A53 answers 0 or a negative code)');
   }
   return t;
 }

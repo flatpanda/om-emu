@@ -30,7 +30,8 @@
 //                   natively on every body, the clock set first; S-RECFILE where a body has no rec_native): its
 //                   directory entry, size and bytes
 //                   read back independently (natively the firmware's header, its Make, the body's Model and Exif
-//                   version, dates, maker notes and thumbnail slot read by refs/exif.mjs, then the lab's stream;
+//                   version, dates, maker notes and thumbnail slot read by refs/exif.mjs (its length S-JPEGENC's
+//                   thumbnail's where REC_IMAGE runs natively, else 0), then the lab's stream;
 //                   REC_IMAGE's own task made it from S-RECREQ's packet: the encode in task 28 (S-JPEGENC from
 //                   ImageParam's parameter set on; before it no error log: ImageParam's four sources find their
 //                   buffers in the shot H-SHOTALLOC allocated, whose id, entry and record are checked, and its
@@ -775,8 +776,12 @@ export async function storageSession() {
         ok(body && t(x?.ifd0, 0x10F) === body.make && t(x?.ifd0, 0x110) === body.model, `the firmware's Make and Model (refs/exif.mjs): '${t(x?.ifd0, 0x10F)}' '${t(x?.ifd0, 0x110)}', ${MODEL}'s '${body?.make}' '${body?.model}'`);
         ok(dt && x?.ifd0.get(0x132) === dt && x?.exif?.get(0x9003) === dt && x?.exif?.get(0x9004) === dt, `the firmware's dates are the clock's ${dt}: ${x?.ifd0.get(0x132)}, ${x?.exif?.get(0x9003)}, ${x?.exif?.get(0x9004)}`);
         const version = x?.exif ? String.fromCharCode(...x.exif.get(0x9000)) : null;
-        ok(version === body?.version && x.makernote?.header === body.notes && x.ifd1?.has(0x201) && x.ifd1.get(0x202) === 0,
-          `ExifVersion ${version} (${MODEL}'s ${body?.version}), the maker notes '${x?.makernote?.header}' (${MODEL}'s '${body?.notes}', ${x?.makernote?.length} bytes), IFD1's thumbnail slot of length 0: ${x?.ifd1?.get(0x202)}`);
+        // IFD1's thumbnail length: where REC_IMAGE runs natively Jpeg_Result's own write of the thumbnail record's
+        // length, S-JPEGENC's thumbnail's (docs/hle-gaps/4.3.md 4.3.58; test_exifsrc.mjs pins the tags against the
+        // records), else 0 (S-RECIMAGE makes no thumbnail)
+        const thumbLen = rec.image ? rec.images[0]?.results?.[0]?.thumb?.len ?? null : 0;
+        ok(version === body?.version && x.makernote?.header === body.notes && x.ifd1?.has(0x201) && thumbLen !== null && (!rec.image || thumbLen > 0) && x.ifd1.get(0x202) === thumbLen,
+          `ExifVersion ${version} (${MODEL}'s ${body?.version}), the maker notes '${x?.makernote?.header}' (${MODEL}'s '${body?.notes}', ${x?.makernote?.length} bytes), IFD1's thumbnail slot of length ${thumbLen} (${rec.image ? "S-JPEGENC's thumbnail" : 'none made'}): ${x?.ifd1?.get(0x202)}`);
         // REC_IMAGE's own task made the picture where REC is recFile's version, E143, E146 and E147 (src/lab/rec.mjs
         // H-RECIMAGE, S-RECREQ; docs/hle-gaps/4.3.md 4.3.3, 4.3.5); the E144 family's REC_IMAGE part is S-RECIMAGE's
         if (rec.image) {

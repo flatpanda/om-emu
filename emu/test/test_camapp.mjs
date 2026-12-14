@@ -754,9 +754,10 @@ export async function camapp3FramesSession() {
 //   the six tasks H-PLAYSTART starts, [tid, name], in USTART5's order (X: the id words' values)
 //   the header getter's code at its end (d2 at 0x518b63da: 0; 6152 where neither the thumbnail's nor the main image's
 //   size is found, 0x518b638c..0x518b63a3), the play capability's state (PLAY_CAP_STATE), the size parse's results (d0
-//   at 0x518b2045, after the JPEG parse 0x50428ee6): the IFD1 thumbnail's first, 12418 (the file's is 0 bytes, 589 or
-//   less refused at 0x50429082), then the main image's, 0, or 12428 where a DHT's code count is not 12 / 162
-//   (0x5042928a, 0x504292c0)
+//   at 0x518b2045, after the JPEG parse 0x50428ee6): the IFD1 thumbnail's first, 0 since S-JPEGENC's thumbnail
+//   (docs/hle-gaps/4.3.md 4.3.58: 903 bytes with A-JPEGDHT-1's tables; 12418 where 589 bytes or less, refused at
+//   0x50429082: until then the file's was 0 bytes, and the control's with the lab's tables is still refused, X), then
+//   the main image's, 0, or 12428 where a DHT's code count is not 12 / 162 (0x5042928a, 0x504292c0)
 //   OlyHfwOpePlyCom's getNumber wrapper (a1 the index, d0 the file number, d1 the folder, as camapp.mjs PLAY_COMPONENT
 //   writes them) and the still information converter (src/fw/facts.mjs STILL_CONVERT_E143: a1 the GUI's record, read
 //   at its return; the record's fields as test_playinfo.mjs GUI names them, ISO at +88, fact play.still)
@@ -767,7 +768,7 @@ export async function camapp3FramesSession() {
 //   model refused the first (HIST_UNMODELLED at 0x501e153d) and INFO stopped there
 const PN_TASKS = [[25, 'PLAY_MAIN'], [24, 'PLAY_LOAD'], [23, 'PLAY_IMAGE'], [26, 'PLAY_SOUND'], [118, 'PLAY_DECODE'], [119, 'PLAY_LOADDRAW']];
 const GUI_DISP_SIMPLE = '0x0508', GUI_DISP_DETAIL = '0x050b', PN_PLAY_CAP_OK = 0;
-const PN_HEADER_CODE = 0x518B63DA, PN_SIZE_PARSE = 0x518B2045, PN_THUMB_NONE = 12418, PN_DHT_REFUSED = 12428, PN_GET_NUMBER = 0x50ACF1A8, PN_CONVERTER = 0x50ACC981;
+const PN_HEADER_CODE = 0x518B63DA, PN_SIZE_PARSE = 0x518B2045, PN_THUMB_NONE = 12418, PN_THUMB_OK = 0, PN_DHT_REFUSED = 12428, PN_GET_NUMBER = 0x50ACF1A8, PN_CONVERTER = 0x50ACC981;
 const PN_GUI = { year: 0, month: 2, day: 3, hour: 4, minute: 5, width: 8, height: 10, exp: 40, focal: 56, iso: 88 };
 const PN_VIEW = { format: 7170, width: 1620, height: 1080, dst: 0x98D4D800, dst_format: 3074, dst_width: 900, dst_height: 600, pitch: 5568 };
 const PN_FOLDER = 100, PN_HIST_COLOUR_RUNS = 3;
@@ -833,7 +834,7 @@ export async function playNativeSession() {
         continue;
       }
       const dec = pm.decodes[0] ?? {}, view = Object.entries(PN_VIEW).every(([k, v]) => dec[k] === v);
-      ok(play === GUI_DISP_SIMPLE && codes.length && codes.every((c) => c === 0) && JSON.stringify(parses.slice(0, 2)) === JSON.stringify([PN_THUMB_NONE, 0]) && cap === PN_PLAY_CAP_OK
+      ok(play === GUI_DISP_SIMPLE && codes.length && codes.every((c) => c === 0) && JSON.stringify(parses.slice(0, 2)) === JSON.stringify([PN_THUMB_OK, 0]) && cap === PN_PLAY_CAP_OK
         && pm.decodes.length === 1 && pm.waits === 1 && view && JSON.stringify(numbers.at(-1)) === JSON.stringify([2, img.number, PN_FOLDER]),
         `${tag}: PLAY shows ${play}: the header getter's codes ${codes}, the size parse ${parses}, the capability's state ${cap}, the decode's requests ${JSON.stringify(pm.decodes)} (${pm.waits} waits), getNumber ${JSON.stringify(numbers.at(-1))}`);
       // right and left move between the two, each loaded and its view decoded; PLAY returns

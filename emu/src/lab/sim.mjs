@@ -45,13 +45,12 @@ export class Simulator {
   // env: { rom, createHash, clock?, stats? (a Stats or null), slice? (instructions per continue slice), onSlice?,
   // machine? (the machine options passed to createMachine: mutant, a negative control's number, oneInsn, the
   // one-instruction mode, coverage, an execution-coverage collector, hdmi, the HDMI port's devices, touchInt, the touch
-  // INT's pin (src/lab/play.mjs A-TPINT), acceptAny,
-  // interrupt acceptance at any instruction boundary (the default; false: the TB-layout look model), and time, machine-owned time, src/dev/sched.mjs: absent, the machine's default (machine time since 2026-12-03);
+  // INT's pin (src/lab/play.mjs A-TPINT), and time, machine-owned time, src/dev/sched.mjs: absent, the machine's default (machine time since 2026-12-03);
   // null, lab time) };
   // insnLimit: None keeps 1,000,000, 0 disables. keepStderr: every stderr line is kept (stderrLines()).
   constructor(env, insnLimit = null, keepStderr = false) {
     this.env = env;
-    const { mutant = 0, oneInsn = false, coverage = null, hdmi = false, audio = false, touchInt = false, cores = null, acceptAny = true, time } = env.machine ?? {};   // time undefined: createMachine's default
+    const { mutant = 0, oneInsn = false, coverage = null, hdmi = false, audio = false, touchInt = false, cores = null, time } = env.machine ?? {};   // time undefined: createMachine's default
     // S-STALERAM (loadedRanges): the unloaded ranges and those not shown loaded filled, an instruction there refused
     // with its range named; unloaded: that option (src/debug/call.mjs checks a call's target against it), or null
     this.loads = loadedRanges(env);
@@ -68,12 +67,11 @@ export class Simulator {
     this.strict = env.strict instanceof StrictLog ? env.strict : strictOn(env.strict) ? new StrictLog({ model: MODEL, cache: strictCache(env.strict) }) : null;
     if (this.strict?.cacheOpts && cores) throw new Error('strict cache: the data-cache model is CPU 0\'s; a second core (--cpu2 native) is not modelled with it');
     const strict = this.strict?.arm({ rom: env.rom, base: IMAGE_BASE, end: IMAGE_END, preload: BOARD.preload ?? [], loads: this.loads, patchRanges: env.patchRanges ?? null, stock: env.stockRom ?? null, dram: BOARD.dram_size }) ?? null;
-    this.m = createMachine({ rom: env.rom, insnLimit: insnLimit === null ? 1000000 : insnLimit, ...(env.clock ? { clock: env.clock } : {}), mutant, oneInsn, keepStderr, coverage, hdmi, audio, touchInt, cores, unloaded, acceptAny,
+    this.m = createMachine({ rom: env.rom, insnLimit: insnLimit === null ? 1000000 : insnLimit, ...(env.clock ? { clock: env.clock } : {}), mutant, oneInsn, keepStderr, coverage, hdmi, audio, touchInt, cores, unloaded,
       fetchAudit: this.secReady?.guard ?? null, strict, time, cpuFaults: env.cpuFaults ?? 'lenient' });   // --cpu-faults (src/core/cpufaults.mjs)
     this.breakpoints = new Set();
     this._bpRef = null;
     this._bpDebug = null;
-    this._builtinsRef = null;
     this._regBuf = new Uint32Array(16);
     this.known_insns = 0; this.ran = false;
     this.stats = env.stats ?? null;
@@ -312,17 +310,12 @@ export class Simulator {
     if (this.debug === null) this.m.setBreakpoints(this.breakpoints);
     else this.rearm();
   }
-  // builtins: the stops that are PERF2 builtin pcs (HLE._loop), for the kick refusal (d)
-  // immutable: caller guarantees stops and builtins arrays are fresh immutable snapshots (safe to skip by ref)
-  run(stops = [], step = false, on_stop = null, builtins = [], immutable = false) {
+  // immutable: caller guarantees the stops array is a fresh immutable snapshot (safe to skip by ref)
+  run(stops = [], step = false, on_stop = null, immutable = false) {
     if (!step) {
       if (!(immutable && stops === this._bpRef && this.debug === this._bpDebug)) {
         this.break_at(stops);
         if (immutable) { this._bpRef = stops; this._bpDebug = this.debug; }
-      }
-      if (!(immutable && builtins === this._builtinsRef)) {
-        this.m.setBuiltins(builtins);
-        this._builtinsRef = immutable ? builtins : null;
       }
     }
     const stop = this.packet(step ? 's' : 'c');

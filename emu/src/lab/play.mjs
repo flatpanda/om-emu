@@ -1571,13 +1571,10 @@ export class PlaySession extends N.NavSession {
       const more = [...(cpu3Native ? [3] : []), ...(cpu1Native ? [1] : [])];
       env = { ...env, machine: { ...(env.machine ?? {}), cores: { second: 2, ...(more.length ? { more } : {}), quantum: CPU2_QUANTUM } } };
     }
-    // interrupt acceptance (--irq any|tb): any, the default since 2026-12-02, the machine's acceptAny: a look at every
-    // instruction boundary and the gate open anywhere PSW IE and IM allow (phase 3, emu/ARCHITECTURE.md F03, ISA spec
-    // 11.6); tb, the TB-layout look model with the gate at the idle point (H-IRQGATE). Absent: the env's machine
-    // option (OM_MACHINE acceptAny=0 is tb), else any
-    const irq = opts.irq ?? (env.machine?.acceptAny === false ? 'tb' : 'any');
-    if (!['any', 'tb'].includes(irq)) throw new ValueError(`irq ${show(irq)}: any or tb`);
-    env = { ...env, machine: { ...(env.machine ?? {}), acceptAny: irq === 'any' } };
+    // interrupt acceptance (--irq any): a look at every instruction boundary and the gate open anywhere PSW IE and IM
+    // allow (emu/ARCHITECTURE.md F03, ISA spec 11.6); the TB-layout look model (tb) was removed on 2026-12-14
+    const irq = opts.irq ?? 'any';
+    if (irq !== 'any') throw new ValueError(`irq ${show(irq)}: any (the TB-layout look model, tb, was removed on 2026-12-14)`);
     // machine-owned time (--time machine|lab, src/dev/sched.mjs; emu/ARCHITECTURE.md F06): machine, the default since
     // 2026-12-03, the machine's time option, every core's instructions moving the lab clock at opts.insn_ns ns each
     // (A-INSNTIME, A-CORETIME; 2 by default; a caller's env.machine.time adds its other fields); lab, none, the lab

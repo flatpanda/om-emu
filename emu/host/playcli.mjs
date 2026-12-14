@@ -59,7 +59,7 @@ export const ACTIONS = [
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--take', type: 'str', choices: ['auto', 'stand-in', 'probe', 'native'], default: 'auto' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
-  { opt: '--irq', type: 'str', choices: ['any', 'tb'], default: 'any' },     // interrupt acceptance (src/lab/play.mjs)
+  { opt: '--irq', type: 'str', choices: ['any'], default: 'any' },     // interrupt acceptance (src/lab/play.mjs)
   { opt: '--cpu3', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--cpu1', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine-owned time (src/dev/sched.mjs; the default since 2026-12-03)

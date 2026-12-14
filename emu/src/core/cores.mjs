@@ -30,18 +30,17 @@
 // the error kept (problem()), so that a firmware outcome on core 2 never stops core 0 mid-instruction.
 import { R, S, PC, PSW, admits, execInterrupt, trapLines } from './cpu.mjs';
 import { run, cutRun, coreInterp, setCoreInterp, setLocalPage, stepAny, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './interp.mjs';
-import { Fault, K_RAM, U8, addRegion, allocWindow, markDirty, pageState, setPageState, IO, CST, dbgRead, dbgWrite } from './mem.mjs';
+import { Fault, K_RAM, U8, addRegion, allocWindow, markDirty, pageState, setPageState, dbgRead, dbgWrite } from './mem.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
-const CORE_S = ['insns', 'irqReq', 'irqWait', 'kick', 'exitReq', 'limit', 'fault'];
+const CORE_S = ['insns', 'irqReq', 'irqWait', 'kick', 'limit', 'fault'];
 export const CORE_PAGE = 0x0000, LOCAL_PAGE = 0x5000, CORE_ID = 0x8050;
 
 class Ctx {
   constructor(n) {
     this.n = n; this.R = new Int32Array(R.length);
-    this.S = { insns: 0, irqReq: false, irqWait: false, kick: false, exitReq: false, limit: 0, fault: null };
-    this.interp = null; this.pages = new Map(); this.io = { n: -1, pc: 0 };
-    this.cst = { n: new Float64Array(32), o: new Int32Array(32), k: 0 };
+    this.S = { insns: 0, irqReq: false, irqWait: false, kick: false, limit: 0, fault: null };
+    this.interp = null; this.pages = new Map();
     this.started = false; this.halted = false; this.parked = null; this.resumable = false;
     this.halts = new Set(); this.stops = []; this.polls = new Map(); this.poll = null; this.pollSeen = new Map();
     this.woken = new Set();          // halt pcs an interrupt woke the core at, which it has not gone on from yet
@@ -119,14 +118,10 @@ export class Cores {
     for (const k of CORE_S) from.S[k] = S[k];
     from.interp = coreInterp();
     for (const p of from.pages.keys()) from.pages.set(p, pageState(p));
-    from.io.n = IO.n; from.io.pc = IO.pc;
-    from.cst.n.set(CST.n); from.cst.o.set(CST.o); from.cst.k = CST.k;
     R.set(to.R);
     for (const k of CORE_S) S[k] = to.S[k];
     setCoreInterp(to.interp);
     for (const [p, st] of to.pages) setPageState(p, st);
-    IO.n = to.io.n; IO.pc = to.io.pc;
-    CST.n.set(to.cst.n); CST.o.set(to.cst.o); CST.k = to.cst.k;
     this.statsOf[n === 0 ? this.cur : n].switches += 1;   // the other core's count
     this.intc.cur = n;
     this.cur = n;
@@ -139,7 +134,7 @@ export class Cores {
     c.R.fill(0); c.R[PC] = pc | 0; c.R[PSW] = psw & 0xffff;
     c.halts = new Set(halts.map((x) => x >>> 0)); c.stops = stops.map((x) => x >>> 0);
     c.polls = new Map(polls.map(([p, a, n, when]) => [p >>> 0, [a >>> 0, n, when ?? null]]));
-    c.interp = { bp: [...c.stops, ...c.halts, ...c.polls.keys()], watch: -1, builtin: new Set(), tbPc: pc | 0, tbAt: 0, tbStart: 0, lookedPc: -1, lookedN: -1 };
+    c.interp = { bp: [...c.stops, ...c.halts, ...c.polls.keys()], watch: -1, lookedPc: -1, lookedN: -1 };
     c.started = true;
   }
   // More stops for the second core (the lab's hooks after its bring-up); while it does not run, so in its saved state.
@@ -341,8 +336,7 @@ export class Cores {
     if (this.cur !== 0) throw new Error('cores.snapshot: must be on core 0');
     const copyCtx = (c) => ({
       R: c.R.slice(), S: { ...c.S },
-      interp: c.interp === null ? null : { ...c.interp, bp: c.interp.bp.slice(), builtin: new Set(c.interp.builtin) },
-      io: { ...c.io }, cst: { n: c.cst.n.slice(), o: c.cst.o.slice(), k: c.cst.k },
+      interp: c.interp === null ? null : { ...c.interp, bp: c.interp.bp.slice() },
       started: c.started, halted: c.halted, parked: c.parked, resumable: c.resumable,
       halts: new Set(c.halts), stops: c.stops.slice(), polls: new Map(c.polls),
       poll: c.poll === null ? null : { addr: c.poll.addr, bytes: c.poll.bytes.slice() },
@@ -363,9 +357,7 @@ export class Cores {
       const c = this.ctx[id], s = snap.ctx[id];
       c.R.set(s.R);
       Object.assign(c.S, s.S);
-      c.interp = s.interp === null ? null : { ...s.interp, bp: s.interp.bp.slice(), builtin: new Set(s.interp.builtin) };
-      c.io.n = s.io.n; c.io.pc = s.io.pc;
-      c.cst.n.set(s.cst.n); c.cst.o.set(s.cst.o); c.cst.k = s.cst.k;
+      c.interp = s.interp === null ? null : { ...s.interp, bp: s.interp.bp.slice() };
       c.started = s.started; c.halted = s.halted; c.parked = s.parked; c.resumable = s.resumable;
       c.halts = new Set(s.halts); c.stops = s.stops.slice(); c.polls = new Map(s.polls);
       c.poll = s.poll === null ? null : { addr: s.poll.addr, bytes: s.poll.bytes.slice() };

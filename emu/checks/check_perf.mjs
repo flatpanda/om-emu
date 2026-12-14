@@ -757,7 +757,7 @@ function p10aPin() {
 // 124_043_591 until the settings init chain ran whole in place of H-STOREINIT's store init alone (src/lab/menu.mjs
 // settings_chain, docs/hle-gaps/4.6.md 4.6.9): 18,016 more (X: OM_EMU_SETTINGS_CHAIN=0 gives that count);
 // 124_061_607 until interrupts were accepted at any instruction boundary by default (src/machine.mjs acceptAny,
-// 2026-12-02): 5,690 fewer, register digest 5603caba973cab31 (X: OM_MACHINE=acceptAny=0 gives that count and the
+// 2026-12-02): 5,690 fewer, register digest 5603caba973cab31 (X: OM_MACHINE=acceptAny=0 gave that count and the
 // earlier digest 4b4fc460d0ef2f10); 124_055_917 until machine-owned time became createMachine's default (2026-12-03,
 // src/dev/sched.mjs): 296 more, register digest 57566c3022117bdf (X: OM_MACHINE=time=lab gives that count and the
 // earlier digest 5603caba973cab31), as the firmware's instructions now move lab time and the devices' events fall due

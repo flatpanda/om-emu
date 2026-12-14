@@ -96,13 +96,12 @@ function watchUnitsBody() {
   check('log watches change nothing', JSON.stringify(logged.regs) === JSON.stringify(plain.regs) && logged.stop === 'paused', `${JSON.stringify(logged.regs)} vs ${JSON.stringify(plain.regs)}`);
   check('log watches record every hit', log.length === 3 && log[0].id === 'l' && log[1].id === 'l2' && log[2].id === 'l', JSON.stringify(log));
   d2.abort();
-  // a log entry must not cause an interrupt look: gate mode 1 at a pc that is not a breakpoint, a request pending
-  // that only the gate refuses, and a loop whose store (log-watched) comes right before the gate pc: the arrival is
-  // mid-TB, which is not a look point, so the request stays pending (3,000 instructions); an extra look would accept.
-  // Look points are the TB-layout model's (acceptAny 0, --irq tb): under the acceptAny default every boundary looks,
-  // so the gate pc arrival accepts at once (IVAR 0 here: fault 1 after one instruction) with or without the log watch
+  // a log entry changes no interrupt look: gate mode 1 at a pc that is not a breakpoint, a request pending that only
+  // the gate refuses, and a loop whose store (log-watched) comes right before the gate pc: every boundary looks, so
+  // the gate pc's first arrival accepts (IVAR 0 here: fault 1 after one instruction), with or without the log watch.
+  // (Until 2026-12-14 this ran under the TB-layout look model, where the arrival was mid-TB and took no look.)
   const gated = (log) => {
-    const g = Debugger.create({ rom: rom(), createHash, machine: { acceptAny: false } }, { insnLimit: 0 });
+    const g = Debugger.create({ rom: rom(), createHash }, { insnLimit: 0 });
     g.write(0xa3000000, Uint8Array.from([0x60, 0xcb, 0xca, 0xfe]));          // mov d0,(a0); nop (the gate pc); bra back
     g.reset({ pc: 0xa3000000 });
     g.cpuStore(0x99200000 + 4 * 100, 1 << 3);                               // IRQ 100 at level 3
@@ -117,7 +116,7 @@ function watchUnitsBody() {
     return out;
   };
   const g0 = gated(false), g1 = gated(true);
-  check('a log watch before a mid-TB gate-pc arrival takes no look', g0.stop === 'paused' && g0.accepted === 0 && JSON.stringify({ ...g1, log: 0 }) === JSON.stringify(g0) && g1.log > 100, `${JSON.stringify(g0)} / ${JSON.stringify(g1)}`);
+  check('a log watch before a gate-pc arrival changes no look', g0.stop === 'fault' && g0.fault === 1 && g0.regs.pc === 0xa3000001 && g0.regs.insns === 1 && JSON.stringify({ ...g1, log: 0 }) === JSON.stringify(g0) && g1.log === 1, `${JSON.stringify(g0)} / ${JSON.stringify(g1)}`);
   // one-instruction mode (every instruction a one-instruction TB, run.mjs's step() branch): the same stop
   const d3 = Debugger.create({ rom: rom(), createHash }, { oneInsn: true });
   d3.write(0xa3000000, prog); d3.reset({ pc: 0xa3000000, d0: 0x1234, a0: 0xa2100000, a1: 0x97000000 });

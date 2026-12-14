@@ -3,32 +3,22 @@
 // step(). Cache slots are dropped per 256-byte physical chunk when that chunk is written (CPU store, debugger write,
 // engine DMA): precise self-modifying code.
 //
-// Main-loop visits: a pending interrupt is looked at only when control returns to the main loop: at the start of a
-// continue, after a helper RTI or PSW write (transfer kind 3), and after an instruction run as a one-instruction TB
-// (PSW write window, irq_wait, near insn-limit). An arrival at a breakpoint pc by a lookup stops there without a visit.
-// run() returns RUN_VISIT after such an instruction when an interrupt is requested, and the machine's continue loop
-// makes the visit.
-//
-// The extra look (gate mode 2 above all): every set_irq(true) kicks the CPU, which makes the next TB start leave to
-// the main loop. A device access that raises the request is an MMIO access, and an MMIO access from an instruction
-// that is not its TB's last ends the TB there, so the raising instruction always ends its TB; the next TB start
-// looks, unless the next pc is a breakpoint: a TB never chains into a breakpoint, and the debug stop comes before
-// any look. So S.kick (set by the machine's
-// set_irq(true) callback) makes run() return RUN_VISIT after the instruction unless the new pc is a breakpoint; a
-// one-instruction TB's visit consumes it. Five looks depend on a TB layout emu does not model and throw TbUndecidable
-// (an Unported) instead (refusals a-e, below and in kickRefusal).
-// A bus window remap (an asynchronous kick) makes the next TB start look (S.exitReq); an instruction
-// fetched from the lab stub's MMIO is a one-shot TB, looked at before it runs (when a request is pending) and after;
-// and a pc whose fetch faults never has a TB, so an arrival there passes the main loop, which looks before the fetch.
-import { Fault, TbUndecidable, CODEPG, TOTAL, IO, CST, MmioFetch, FETCH, codePhys, cb, setSmcHook, ld8, ld16, ld32, st8, st16, st32, WHIT } from './mem.mjs';
-import { hex8Digits as hex } from '../util/hex.mjs';
+// Interrupt looks (emu/ARCHITECTURE.md F03, ISA spec 11.6): a pending interrupt is looked at the next instruction
+// boundary after anything that can make it acceptable. Every set_irq(true) kicks the CPU (S.kick, set by the
+// machine's set_irq(true) callback, a second core's turn, a watch stop, a bus window remap): run() returns RUN_VISIT
+// after the instruction, before a breakpoint pc too, and the machine's continue loop makes the visit. RTI and the PSW
+// writes (kind 3) and every one-instruction run (the PSW write window, irq_wait, near the insn limit, the oneInsn
+// mode) visit after the instruction when a request is pending; in gate mode 1 an arrival at the gate pc with an
+// admitted request visits; an instruction fetched from the lab stub's MMIO is looked at before it runs (when a request
+// is pending) and after; and a pc whose fetch faults is looked at before the fetch. The TB-layout look model (the
+// visits a translation-block executor's main loop would make, refusals a-e) was removed on 2026-12-14.
+import { Fault, CODEPG, TOTAL, MmioFetch, FETCH, codePhys, cb, setSmcHook, ld8, ld16, ld32, st8, st16, st32, WHIT } from './mem.mjs';
 import { assume, A_UNDEF } from './cpufaults.mjs';
 import { R, S, D0, A0, SP, PC, PSW, LIR, LAR, FAULT, UNDEF, HAZ, Z, N, C, V, CC_USES, ccEval, cv, s8, s16, insnLength,
   step, CV, FG } from './cpu.mjs';
 
 export const RUN_BP = 1, RUN_FAULT = 2, RUN_LIMIT = 3, RUN_VISIT = 4;
-const NEAR_LIMIT = 64;   // the TB instruction cap: within it of insn-limit every instruction is its own TB
-const TB_MIN = 16;      // refusal (c): a TB has at least this many instructions unless something surely ends it
+const NEAR_LIMIT = 64;   // within this many instructions of insn-limit every instruction runs on its own
 
 // Machine options read once per machine (createMachine -> configureInterp): the mutants of check_perf's
 // translator controls (1 carry with <=, 2 Bcc/Lcc without the undefined-flag test, 3 the instruction count lost at
@@ -36,15 +26,8 @@ const TB_MIN = 16;      // refusal (c): a TB has at least this many instructions
 // 7 asl2 defines V and C, 8 a later instruction crossing a page fetched at the decode of the run's first instruction
 // (crossFault), 9 the window pcs' slots kept at a remap back to a segment shown before) and the forced
 // one-instruction mode (oneInsn: every instruction its own TB, a visit after each).
-// acceptAny (phase 3, emu/ARCHITECTURE.md F03, ISA spec 11.6): the look at every instruction boundary instead of the
-// TB-layout model. A request can only become acceptable at a kick (the instruction that raised it, a second core's
-// turn, a watch stop), after RTI and the PSW writes (K.FBM, already a visit), at the end of the PSW write window or of
-// an undefined-flag wait (one-instruction mode, already a visit after each), or, in gate mode 1, on arriving at the
-// gate pc. So the kick looks at the very next boundary (before a breakpoint or a builtin pc too), an arrival at the
-// gate pc with an admitted request looks, and none of the refusals a-e is thrown: each of their cases is the next
-// boundary's look. The machine's default since 2026-12-02 (createMachine acceptAny); false keeps the TB-layout model.
-let MUT = 0, ONE = false, ANY = true;
-export function configureInterp({ mutant = 0, oneInsn = false, acceptAny = true } = {}) { MUT = mutant | 0; ONE = !!oneInsn; ANY = !!acceptAny; }
+let MUT = 0, ONE = false;
+export function configureInterp({ mutant = 0, oneInsn = false } = {}) { MUT = mutant | 0; ONE = !!oneInsn; }
 // The debugger's native-timing exec trace: every decoded form runs through step() (K.FB; K.FBM keeps its main-loop
 // exit), so every instruction reaches the exec hook while the interrupt looks stay those of the inline run.
 let FORCE_FB = false;
@@ -53,18 +36,14 @@ export function setForceHelper(on) { if (FORCE_FB !== !!on) { FORCE_FB = !!on; f
 export function flushDecode() {
   ctag.fill(-1); ckind.fill(K.FB); cch0.fill(0); cver0.fill(0); cch1.fill(-1);
 }
-// The run loop's TB-start record (refusal c), for a snapshot.
-export function interpState() { return { TB_PC, TB_AT, TB_START, SEGS: [...SEGS] }; }
-export function setInterpState(s) { TB_PC = s.TB_PC; TB_AT = s.TB_AT; TB_START = s.TB_START; SEGS = new Set(s.SEGS); }
+// The window segments shown so far (mutant 9), for a snapshot.
+export function interpState() { return { SEGS: [...SEGS] }; }
+export function setInterpState(s) { SEGS = new Set(s.SEGS); }
 
 // Breakpoints: a stop before any instruction at these pcs (the Z0 set). BPH is a hash filter over BP and
-// the watched pcs (refusal c: a gate-1 pc that is not a breakpoint), so a watch costs no per-instruction test.
+// the watched pc (a gate-1 pc that is not a breakpoint), so a watch costs no per-instruction test.
 export const BP = new Set(), BPH = new Uint8Array(65536);
 let WATCH = -1;                                      // the watched gate pc, or -1
-let BUILTIN = new Set();                             // the PERF2 builtin pcs of the current HLE loop (refusal d)
-// The last TB start the run loop knows of (refusal c): its pc and the insns count of its first instruction, kept
-// across a budgeted continue's slices.
-let TB_PC = 0, TB_AT = 0;
 // The debugger's exec probes (setProbes): PROBE_FN(pc) right before the instruction at a pc of PROBE runs, with
 // nothing else changed: no stop, no TB end, no look, no decode kind (the probe pcs join BPH, the filter the run loop
 // already tests before every instruction, so the probes cost nothing while none is set and only a set lookup at a
@@ -101,10 +80,9 @@ export function setBreakpoints(list) {
   if (WATCH !== -1) BPH[WATCH & 0xffff] = 1;
   markProbes();
 }
-// At the start of every continue: the gate-1 pc to watch (-1: none) and the builtin pcs.
-export function setWatch(pc, builtins) {
+// At the start of every continue: the gate-1 pc to watch (-1: none).
+export function setWatch(pc) {
   pc = pc === -1 || BP.has(pc | 0) ? -1 : pc | 0;
-  if (builtins !== undefined) BUILTIN = builtins;
   if (pc === WATCH) return;
   WATCH = pc;
   BPH.fill(0);
@@ -112,9 +90,8 @@ export function setWatch(pc, builtins) {
   if (WATCH !== -1) BPH[WATCH & 0xffff] = 1;
   markProbes();
 }
-const isBP = (pc) => BPH[pc & 0xffff] !== 0 && BP.has(pc);
-// ---- per-core state (src/core/cores.mjs, createMachine's cores option): the breakpoints, the watched gate pc, the
-// builtin pcs and the TB-start and look records belong to the core that runs; a core switch takes them and puts the
+// ---- per-core state (src/core/cores.mjs, createMachine's cores option): the breakpoints, the watched gate pc and
+// the look record belong to the core that runs; a core switch takes them and puts the
 // other core's back. The decode slots of the page each core maps to its own RAM (LOCAL_PAGE, CPU 2's local RAM at
 // 0x50000000) hold one core's bytes and are dropped at every switch (a slot is found by pc alone). -1: no such page,
 // the default, and decode() records nothing.
@@ -122,112 +99,26 @@ let LOCAL_PAGE = -1;
 const localSlots = [];
 export function setLocalPage(p) { LOCAL_PAGE = p; localSlots.length = 0; }
 export function coreInterp() {
-  return { bp: [...BP], watch: WATCH, builtin: BUILTIN, tbPc: TB_PC, tbAt: TB_AT, tbStart: TB_START, lookedPc: LOOKED_PC, lookedN: LOOKED_N };
+  return { bp: [...BP], watch: WATCH, lookedPc: LOOKED_PC, lookedN: LOOKED_N };
 }
 export function setCoreInterp(s) {
   for (const b of BP) BPH[b & 0xffff] = 0;
   if (WATCH !== -1) BPH[WATCH & 0xffff] = 0;
   BP.clear();
   for (const pc of s.bp) { BP.add(pc | 0); BPH[pc & 0xffff] = 1; }
-  WATCH = s.watch; BUILTIN = s.builtin;
+  WATCH = s.watch;
   if (WATCH !== -1) BPH[WATCH & 0xffff] = 1;
   markProbes();
-  TB_PC = s.tbPc; TB_AT = s.tbAt; TB_START = s.tbStart; LOOKED_PC = s.lookedPc; LOOKED_N = s.lookedN;
+  LOOKED_PC = s.lookedPc; LOOKED_N = s.lookedN;
   for (const i of localSlots) if ((ctag[i] >>> 16) === LOCAL_PAGE) dropSlot(i);
   localSlots.length = 0;
 }
-// The TB-layout refusals. The look after these depends on where a TB begins, which emu does not model:
-// (a) in the near-limit zone (the last 64 instructions, one instruction per TB only from the first TB start inside
-//     it) an instruction raised the request, the next pc is a breakpoint and the request is admitted;
-// (b) gate mode 1: a near-limit-zone visit at the gate pc with the request admitted;
-// (c) gate mode 1: a plain arrival (no JS visit) at the gate pc, not a breakpoint, while a request is pending that
-//     only the gate refuses, where a TB may start. Whether a TB start looks depends on a TB cache emu does not model
-//     (the first use of a chained edge, or a lookup that finds no TB, returns to the main loop, which looks; a patched
-//     edge or a found TB does not), so every possible TB start is refused. A TB surely starts after a control-transfer
-//     form (taken or not), after an I/O access (when it is not the TB's last), after an instruction
-//     on another page or at a page offset above 0xff9 (the 7-byte rule) and before a breakpoint or
-//     builtin pc. Between such starts a TB also ends at its 64-instruction cap or, earlier, where the
-//     translation runs out of temporaries (it is then retried with half the instructions): measured,
-//     TBs of 30 INC Dn and of 27 ADD imm32,Dn, of 64 NOP or MOV. That depends on each form's temporaries and constants,
-//     which emu does not model, so an arrival TB_MIN or more instructions after the last sure start is refused
-//     too (I: the lowered forms take at most about 10 temporaries each, so a split TB keeps about 24 or more). A
-//     sequential arrival closer than that takes no look (gate-pc-pass). run() keeps the last sure TB start
-//     it saw (a continue's start, a visit, a transfer taken, a one-instruction TB), mem.mjs the last I/O access, and
-//     tbPosition() walks from there to the gate pc. An arrival after a CPU store since the walk's last sure start
-//     into the rest of that start's page (mem.mjs CST) is refused too: precise SMC ends the running TB when a store
-//     hits it (the store is replayed as a one-instruction TB, whose exit looks at the next pc), and the TB's extent
-//     is not modelled. The TB may hold bytes the JS machine has not decoded yet, so the decode cache's chunks do not
-//     tell it. Every TB that runs between that start and the gate pc lies in that page: a TB that begins with a
-//     page-crossing instruction ends there, and the 7-byte rule keeps the others on their page;
-// (d) an instruction raised the request and the next pc is a PERF2 builtin pc (the builtin's TB looks first).
-function refuse(what) {
-  throw new TbUndecidable(`interrupt look after ${what} depends on a translation-block layout emu does not model`);
-}
-// After an instruction of a multi-instruction TB raised the request: true when the next TB start looks (RUN_VISIT).
-function kickLook() {
-  S.kick = false;
-  if (WHIT !== null) return true;            // a debugger watchpoint stopped the continue (machine.mjs: no visit)
-  if (ANY) { S.exitReq = false; return true; }   // acceptAny: the next boundary looks, whatever pc it is at
-  const pc = R[PC];
-  if (S.exitReq) {                // a bus window remap: the next TB start exits to the main loop (windowRemapped)
-    S.exitReq = false;
-    if (isBP(pc) && S.irqReq && S.intc.admitted(pc, false)) refuse(`a bus window remap right before the breakpoint 0x${hex(pc)} with an admitted request pending (refusal e)`);
-    return true;
-  }
-  if (!isBP(pc)) return true;
-  if (BUILTIN.has(pc) && S.irqReq && S.intc.admitted(pc, false)) refuse(`a request raised before the PERF2 builtin pc 0x${hex(pc)} (refusal d)`);
-  return false;
-}
-function nearZone(kicked) {
-  if (!S.irqReq || ANY) return;
-  const pc = R[PC];
-  if (kicked && isBP(pc) && S.intc.admitted(pc, false)) refuse(`a request raised in the near-limit zone before the breakpoint 0x${hex(pc)} (refusal a)`);
-  if (S.intc.gateMode() === 1 && S.intc.admitted(pc, false)) refuse(`a near-limit-zone visit at the gate pc 0x${hex(pc)} (refusal b)`);
-}
-function watchArrival(pc, tbPc, tbAt) {
-  if (!S.irqReq || !S.intc.admitted(pc, true)) return;
-  try { cb(pc); } catch (e) { if (e instanceof MmioFetch || e instanceof Fault) return; throw e; }   // MMIO or a fetch fault: run() looks first
-  let first = tbPc;
-  if (IO.n >= tbAt) first = (IO.pc + lengthAt(IO.pc)) | 0;   // the instruction after an I/O access
-  const n = tbPosition(first, pc);
-  if (n === 0) refuse(`an arrival at the gate pc 0x${hex(pc)} where a TB starts, with a request pending (refusal c)`);
-  if (storeHit(S.insns - n, TB_START)) refuse(`an arrival at the gate pc 0x${hex(pc)} after a CPU store into code a TB running since 0x${hex(TB_START)} may hold (precise SMC ends that TB at the store), with a request pending (refusal c)`);
-  if (n >= TB_MIN) refuse(`an arrival at the gate pc 0x${hex(pc)} ${n} instructions after the last sure TB start, where a TB may start (TCG temps, the 64-instruction cap), with a request pending (refusal c)`);
-}
-function lengthAt(pc) { const op = cb(pc); return insnLength(op, op >= 0xf0 && op <= 0xfe && op !== 0xf7 ? cb(pc + 1) : 0); }
-// Transfer kind 1 or 2, or a lowered Bcc/BRA/Lcc: the instruction ends its TB, taken or not (one taken to
-// its own next pc too). Kind 3 (RTI, the PSW writes) is K.FBM, after which run() records the TB start itself.
+// Transfer kind 1 or 2, or a lowered Bcc/BRA/Lcc, taken or not (one taken to its own next pc too); kind 3 (RTI, the
+// PSW writes) is K.FBM. Used by mutant 8's run-ahead and the tests' form tables.
 export function transfers(op, p) {
   return (op >= 0xc0 && op <= 0xca) || op === 0xcc || op === 0xcd || op === 0xdc || op === 0xdd ||
     (op >= 0xd0 && op <= 0xda) || op === 0xde || op === 0xdf || (op === 0xf0 && (p & 0xf0) === 0xf0) ||
     (op === 0xf8 && p >= 0xe8 && p <= 0xeb) || ((op === 0xfa || op === 0xfc) && p === 0xff);
-}
-// The instructions run since the last sure TB start before g (0: a TB surely starts at g), when one starts at first
-// and the instructions from first to g ran in sequence. TB_START: the pc of that last sure start.
-let TB_START = 0;
-function tbPosition(first, g) {
-  let pc = first, n = 0;
-  TB_START = first;
-  while (pc !== g) {
-    if (((g - pc) >>> 0) > 0x1000000) throw new Error(`refusal c: 0x${hex(g)} does not follow 0x${hex(first)} in sequence`);
-    const op = cb(pc), p = op >= 0xf0 && op <= 0xfe && op !== 0xf7 ? cb(pc + 1) : 0, next = (pc + insnLength(op, p)) | 0;
-    n++;
-    if (transfers(op, p) || ((pc ^ next) >>> 12) !== 0 || (next & 0xfff) > 0xff9 || BP.has(next) || BUILTIN.has(next)) { n = 0; TB_START = next; }
-    pc = next;
-  }
-  return n;
-}
-// A CPU store by an instruction counted at or after at (the sure start's insns count) into start's page from start on
-// (stores are aligned, so one at o covers at most o..o+3). A ring that lost stores since at counts as a hit. The
-// instruction at start ran, so its page is mapped.
-function storeHit(at, start) {
-  const lo = codePhys(start), hi = lo + 0x1000 - (start & 0xfff), m = Math.min(CST.k, 32);
-  for (let k = 0; k < m; k++) {
-    const j = (CST.k - 1 - k) & 31;
-    if (CST.n[j] < at) return false;
-    if (CST.o[j] + 3 >= lo && CST.o[j] < hi) return true;
-  }
-  return CST.k > 32;
 }
 // analog 4 (no near-limit fallback): past the limit, inline forms run on; the next helper form stops
 function inlineAt(pc) {
@@ -250,7 +141,7 @@ export function resetInterp() {
   chunkVer[0] = 1;
   ctag.fill(-1); ckind.fill(K.FB); cch0.fill(0); cver0.fill(0); cch1.fill(-1); BP.clear(); BPH.fill(0);
   PROBE.clear(); PROBE_FN = null; P_PC = -1; P_N = -1;
-  WATCH = -1; BUILTIN = new Set(); MUT = 0; ONE = false; ANY = true; TB_PC = 0; TB_AT = 0; TB_START = 0; SEGS = new Set([0x17]); FORCE_FB = false;
+  WATCH = -1; MUT = 0; ONE = false; SEGS = new Set([0x17]); FORCE_FB = false;
   MMIO = false; LOOKED_PC = -1; LOOKED_N = -1;
   LOCAL_PAGE = -1; localSlots.length = 0;
   cacheMisses = 0;
@@ -258,8 +149,7 @@ export function resetInterp() {
 }
 // The bus window remap (bus.mjs onRemap, a valid CPU store to 0x98100058): the decode-cache slots of window pcs hold
 // the old segment's bytes and go (a slot is found by pc alone, not by physical page; breakpoints need nothing, as
-// this interpreter checks them per instruction). The next TB start returns to the main loop and looks: S.kick with
-// S.exitReq. check_perf's mutants: 6 keeps the slots at every remap, 9 when the window maps
+// this interpreter checks them per instruction). The next boundary looks (S.kick). check_perf's mutants: 6 keeps the slots at every remap, 9 when the window maps
 // back to a segment it showed before (the reset segment 0x17 included).
 let SEGS = new Set([0x17]);
 export function windowRemapped(seg) {
@@ -268,7 +158,7 @@ export function windowRemapped(seg) {
   if (!(MUT === 6 || (MUT === 9 && back))) {
     for (let i = 0; i < ctag.length; i++) { const pc = ctag[i] >>> 0; if (pc >= 0xB8000000 && pc < 0xC0000000) dropSlot(i); }
   }
-  S.kick = true; S.exitReq = true;
+  S.kick = true;
 }
 // Empty a slot. ctag -1 is also the int32 form of pc 0xFFFFFFFF (slot 0), so an empty slot also sets ckind to K.FB
 // and cch0/cver0 to 0/0 (which never matches chunkVer[0] >= 1).
@@ -516,9 +406,9 @@ export function stepAny() {
 
 // Run from R[PC] until a breakpoint, a fault, the instruction limit (or the optional budget of instructions, a test
 // aid: RUN_LIMIT with insns below the limit) or a needed main-loop visit. resumed: this call goes on with a budgeted
-// continue paused by the previous call's budget return (no main-loop visit between: the TB start it knew still holds).
+// continue paused by the previous call's budget return (no main-loop visit between: the look record still holds).
 // kick: a set_irq(true) raised outside run() since the last look (a second core's turn, src/core/cores.mjs run0); it is
-// looked at after this call's first instruction as an instruction's own kick is (kickLook, the one-instruction TB).
+// looked at after this call's first instruction as an instruction's own kick is.
 // cutRun(): the running run() returns RUN_LIMIT at its next instruction boundary, as at its budget (the machine's time
 // option: a wake event of src/core/cores.mjs ends core 0's slice at the request that raised it); a run() that starts
 // clears it.
@@ -530,30 +420,22 @@ export function run(budget = Infinity, resumed = false, kick = false) {
   // forced one-instruction mode: every instruction is its own TB; analog 4: no near-limit zone
   const nearLimit = MUT === 4 ? Infinity : limit - NEAR_LIMIT, near = ONE ? -1 : nearLimit;
   const ver = chunkVer;
-  S.kick = kick; S.exitReq = false;
-  let tbPc = R[PC], tbAt = S.insns;                   // the last known TB start (refusal c)
-  if (resumed) { tbPc = TB_PC; tbAt = TB_AT; } else { IO.n = -1; CST.k = 0; LOOKED_PC = R[PC]; LOOKED_N = S.insns; }
+  S.kick = kick;
+  if (!resumed) { LOOKED_PC = R[PC]; LOOKED_N = S.insns; }
   try {
     for (;;) {
       const pc = R[PC];
       if (BPH[pc & 0xffff] !== 0) {
         if (BP.has(pc)) return RUN_BP;
-        if (pc === WATCH && S.insns !== i0) {
-          if (!ANY) watchArrival(pc, tbPc, tbAt);                        // refusal (c): a plain arrival
-          else if (S.irqReq && S.intc.admitted(pc, false)) { TB_PC = tbPc; TB_AT = tbAt; return RUN_VISIT; }   // acceptAny: it looks
-        }
+        if (pc === WATCH && S.insns !== i0 && S.irqReq && S.intc.admitted(pc, false)) return RUN_VISIT;   // the gate pc looks
         if (PROBE_FN !== null && S.insns < lim && PROBE.has(pc)) probeAt(pc);   // before the fetch (setProbes)
       }
-      if ((S.insns >= lim || CUT) && !(MUT === 4 && S.insns < bud && inlineAt(pc))) { CUT = false; TB_PC = tbPc; TB_AT = tbAt; return RUN_LIMIT; }
-      if (((R[HAZ] !== 0 || S.irqWait) && MUT !== 5) || S.insns > near) {    // one-instruction TB
-        const zone = R[HAZ] === 0 && !S.irqWait && !ONE;      // one instruction per TB only for the near-limit zone
+      if ((S.insns >= lim || CUT) && !(MUT === 4 && S.insns < bud && inlineAt(pc))) { CUT = false; return RUN_LIMIT; }
+      if (((R[HAZ] !== 0 || S.irqWait) && MUT !== 5) || S.insns > near) {    // one instruction on its own
         stepAny();
-        const kicked = S.kick && !S.exitReq;
-        S.kick = false; S.exitReq = false;                    // this TB's own exit to the main loop looks
+        S.kick = false;                                       // it looks after itself
         if (WHIT !== null) return RUN_VISIT;                  // a debugger watchpoint (machine.mjs: a stop, no visit)
-        if (zone) nearZone(kicked);
         if (S.irqReq) return RUN_VISIT;
-        tbPc = R[PC]; tbAt = S.insns;                         // its exit: the next TB starts here
         continue;
       }
       const i = (pc ^ (pc >>> 13)) & CMASK;
@@ -569,9 +451,8 @@ export function run(budget = Infinity, resumed = false, kick = false) {
           MMIO = false;
           if (S.irqReq && !(LOOKED_PC === pc && LOOKED_N === S.insns)) { LOOKED_PC = pc; LOOKED_N = S.insns; return RUN_VISIT; }
           stepIo();
-          S.kick = false; S.exitReq = false;                  // its exit to the main loop looks
+          S.kick = false;                                     // it looks after itself
           if (S.irqReq || WHIT !== null) return RUN_VISIT;
-          tbPc = R[PC]; tbAt = S.insns;
           continue;
         }
       }
@@ -580,10 +461,9 @@ export function run(budget = Infinity, resumed = false, kick = false) {
       switch (ckind[i]) {
         case K.FB:                                    // step() counts its own instruction
           step();
-          if (R[PC] !== next) { tbPc = R[PC]; tbAt = S.insns; }   // a transfer taken (one not taken: tbStarts)
-          if (S.kick && kickLook()) return RUN_VISIT;
+          if (S.kick) { S.kick = false; return RUN_VISIT; }
           continue;
-        case K.FBM: step(); S.kick = false; S.exitReq = false; if (S.irqReq || WHIT !== null) return RUN_VISIT; tbPc = R[PC]; tbAt = S.insns; continue;   // RTI, PSW write: main loop
+        case K.FBM: step(); S.kick = false; if (S.irqReq || WHIT !== null) return RUN_VISIT; continue;   // RTI, PSW write: a look
         case K.CLR: R[D0 + x] = 0; setFlags(0, false, false); break;
         case K.EXTB: R[D0 + x] = s8(R[D0 + x]); break;
         case K.EXTBU: R[D0 + x] &= 0xff; break;
@@ -615,10 +495,10 @@ export function run(budget = Infinity, resumed = false, kick = false) {
         case K.CMP_AA: subf(R[A0 + x], R[A0 + y]); break;
         case K.CMPI_D: subf(R[D0 + x], imm); break;
         case K.CMPI_A: case K.CMPI_A32: subf(R[A0 + x], imm); break;
-        case K.BCC: if (cond(x, pc)) next = (pc + imm) | 0; tbPc = next; if (MUT === 3) { tbAt = S.insns; R[PC] = next; continue; } tbAt = S.insns + 1; break;
-        case K.BRA: next = (pc + imm) | 0; tbPc = next; if (MUT === 3) { tbAt = S.insns; R[PC] = next; continue; } tbAt = S.insns + 1; break;
+        case K.BCC: if (cond(x, pc)) next = (pc + imm) | 0; if (MUT === 3) { R[PC] = next; continue; } break;
+        case K.BRA: next = (pc + imm) | 0; if (MUT === 3) { R[PC] = next; continue; } break;
         case K.NOP: break;
-        case K.LCC: if (cond(x, pc)) next = (R[LAR] - 4) | 0; tbPc = next; if (MUT === 3) { tbAt = S.insns; R[PC] = next; continue; } tbAt = S.insns + 1; break;
+        case K.LCC: if (cond(x, pc)) next = (R[LAR] - 4) | 0; if (MUT === 3) { R[PC] = next; continue; } break;
         case K.SETLB: R[LIR] = cv(pc + 1, 4); R[LAR] = (pc + 5) | 0; break;
         case K.ADD_DD: R[D0 + x] = addf(R[D0 + x], R[D0 + y]); break;
         case K.LDA_A: R[A0 + x] = ld32(R[A0 + y]); break;
@@ -673,16 +553,15 @@ export function run(budget = Infinity, resumed = false, kick = false) {
         case K.STABS: { const v = y === 0 ? R[A0 + x] : R[D0 + x]; if (y < 2) st32(imm, v); else if (y === 2) st8(imm, v); else st16(imm, v); break; }
         case K.LDABS: { const v = y < 2 ? ld32(imm) : y === 2 ? ld8(imm) : ld16(imm); if (y === 0) R[A0 + x] = v; else R[D0 + x] = v; break; }
         case K.NOT_D: { const r = ~R[D0 + x]; setFlags(r, false, false); R[D0 + x] = r; break; }
-        case K.JMP_A: next = R[A0 + x]; tbPc = next; if (MUT === 3) { tbAt = S.insns; R[PC] = next; continue; } tbAt = S.insns + 1; break;
-        case K.RETS: next = ld32(R[SP]); tbPc = next; if (MUT === 3) { tbAt = S.insns; R[PC] = next; continue; } tbAt = S.insns + 1; break;
+        case K.JMP_A: next = R[A0 + x]; if (MUT === 3) { R[PC] = next; continue; } break;
+        case K.RETS: next = ld32(R[SP]); if (MUT === 3) { R[PC] = next; continue; } break;
         default:
           step();
-          if (R[PC] !== next) { tbPc = R[PC]; tbAt = S.insns; }
-          if (S.kick && kickLook()) return RUN_VISIT;
+          if (S.kick) { S.kick = false; return RUN_VISIT; }
           continue;
       }
       R[PC] = next; S.insns++;
-      if (S.kick && kickLook()) return RUN_VISIT;
+      if (S.kick) { S.kick = false; return RUN_VISIT; }
     }
   } catch (e) {
     if (!(e instanceof Fault)) throw e;

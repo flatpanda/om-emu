@@ -195,12 +195,7 @@ export class Intc {
     if (this.m.mutant === MUT_HIGHEST_LEVEL) return 31 - Math.clz32(mask);
     return 31 - Math.clz32(mask & -mask);                     // ctz32
   }
-  // The level irqLevel would name with the gate open (the kick refusals), and the gate.
-  levelAny() {
-    const mask = this.cur !== 0 ? this.secOf(this.cur).mask : this.presentedMask;
-    if (!mask) return -1;
-    return this.m.mutant === MUT_HIGHEST_LEVEL ? 31 - Math.clz32(mask) : 31 - Math.clz32(mask & -mask);
-  }
+  // The gate (the run loop watches a gate-1 pc, machine.mjs cont).
   gateMode() { return this.cur !== 0 ? GATE_ANY : this.dget(D.GATE_MODE); }
   gatePc() { return this.dget(D.GATE_PC) | 0; }
   irqAccepted(level, pc, insns) {

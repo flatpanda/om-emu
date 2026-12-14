@@ -2,8 +2,8 @@
 // The interrupt checks I1..I10 on the JS lab (Simulator,
 // HLE, NativeKernel, LabTask, the INTC and timer debug views, MenuLab for I4's menu session), with the check's
 // references from refs/irq.mjs (the image's static data, the ISA-manual and lab-assumption arithmetic) and its seeded
-// draws from refs/mt19937.mjs. --mutants runs the harness mutant (gate mode 2 on the I4 menu session under acceptAny 0,
-// the TB-layout model whose idle-point assertion it targets) and each
+// draws from refs/mt19937.mjs. --mutants runs the harness mutant (gate mode 1 at the idle point on the I4 menu
+// session, whose gate-mode-2 assertion it targets) and each
 // machine mutant 20..31 (the machine option mutant, passed to every lab of the group); --only runs the
 // named groups. A Group's eq compares with deepEqual and prints both values with show().
 //   node emu/checks/check_irq.mjs [--mutants] [--only I1,I2,...]
@@ -350,6 +350,7 @@ function i4(machine = {}, menu = true, gate = null) {
   return g;
 }
 const ISTACK_LIMIT = 6 * 1024;
+// gate: the harness mutant, the gate the bring-up left replaced (mode, at IDLE_DONE)
 function i4Menu(machine, gate = null) {
   const g = new Group('I4 menu');
   let lab = null;
@@ -367,16 +368,11 @@ function i4Menu(machine, gate = null) {
     const osd = mlab.nk.intc.sync().filter((x) => x === IRQ.IRQ_OSD_ENGINE).length;
     const [, acc] = mlab.nk.intc.accepted(acc0);
     const where = new Set(acc.map(([, pc]) => (pc !== IDLE_DONE ? disasm(pc) : 'IDLE_DONE')));
-    if (!mlab.sim.m.acceptAny || gate !== null) {
-      g.eq('menu entry: every acceptance at the idle point IDLE_DONE (H-IRQGATE)', [...where].sort(), ['IDLE_DONE']);
-    } else {
-      // the machine's acceptAny (the default since 2026-12-02): the gate open anywhere PSW admits, never inside the
-      // harness's stub code (H-IRQSTUB, src/lab/kernel.mjs: CALLER's 0x800 bytes and the idle point's code beside
-      // IDLE_DONE, not IDLE_DONE itself)
-      const stub = (pc) => (pc >= CALLER && pc < CALLER + 0x800) || (pc >= IDLE_DONE - 0x80 && pc < IDLE_DONE + 0x100 && pc !== IDLE_DONE);
-      g.eq('menu entry: gate mode 2 (acceptAny)', mlab.nk.intc.gate()[0], IRQ.GATE_ANY);
-      g.eq('menu entry: no acceptance inside the harness stub code (H-IRQSTUB)', acc.filter(([, pc]) => stub(pc >>> 0)).map(([, pc]) => disasm(pc)), []);
-    }
+    // the gate open anywhere PSW admits (ISA spec 11.6), never inside the harness's stub code (H-IRQSTUB,
+    // src/lab/kernel.mjs: CALLER's 0x800 bytes and the idle point's code beside IDLE_DONE, not IDLE_DONE itself)
+    const stub = (pc) => (pc >= CALLER && pc < CALLER + 0x800) || (pc >= IDLE_DONE - 0x80 && pc < IDLE_DONE + 0x100 && pc !== IDLE_DONE);
+    g.eq('menu entry: gate mode 2 (acceptAny)', mlab.nk.intc.gate()[0], IRQ.GATE_ANY);
+    g.eq('menu entry: no acceptance inside the harness stub code (H-IRQSTUB)', acc.filter(([, pc]) => stub(pc >>> 0)).map(([, pc]) => disasm(pc)), []);
     const n0 = mlab.nk.intc.sync().length;
     mlab.run_to_frame(2, 'check_irq I4');
     const line = mlab.vsc.irq_line(2);
@@ -778,10 +774,9 @@ function i10(machine = {}) {
     const acc0 = intc.accepted()[0];
     lab.settle(() => 0, () => false);
     const [, acc] = intc.accepted(acc0);
-    // acceptAny: at settle's own twai_sem, whose first instruction runs with a task's PSW (H-TASKPSW); H-IRQGATE: the
-    // idle point alone
-    const at = sim.m?.acceptAny ? runtime(SVC.twai_sem) : IDLE_DONE;
-    g.eq(`settle: the CPU accepts level 2 once at ${sim.m?.acceptAny ? "twai_sem's entry" : 'the idle point'}; 0x5002d83a, then the drain 0x50035be0 ran`,
+    // at settle's own twai_sem, whose first instruction runs with a task's PSW (H-TASKPSW)
+    const at = runtime(SVC.twai_sem);
+    g.eq(`settle: the CPU accepts level 2 once at twai_sem's entry; 0x5002d83a, then the drain 0x50035be0 ran`,
       [acc.map(([lv, pc]) => [lv, pc]), seen.map(([n]) => n)], [[[2, at]], ['handler', 'drain']]);
     g.eq('f ran with a0 = arg; pending 0 (the handler acked through +0x80c), line low, read index = write index',
       [sim.u32(LOG), intc.ipi_pending(0), intc.line(IRQ.IRQ_IPI)[0], sim.read(rp, 1)[0]], [0x1234ABCD, 0, false, (w0 + 1) % 32]);
@@ -864,10 +859,12 @@ function main(argv) {
   const secs = () => Math.round((performance.now() - t0) / 1000);
   if (a.mutants) {
     const missed = [];
-    let g = i4({ acceptAny: false }, true, IRQ.GATE_ANY);   // the TB-layout model's idle-point assertion (H-IRQGATE)
-    let caught = g.problems.length > 0;
-    console.log(`[${caught ? 'ok' : 'FAIL'}] harness mutant gate mode 2 (acceptance anywhere) on the I4 menu session: ${g.problems.length} problem(s)${g.problems.length ? ': ' + g.problems[0].slice(0, 160) : ''}`);
-    if (!caught) missed.push('gate-any');
+    // the gate-mode-2 assertion's control. (Dropping H-IRQSTUB's stub ranges is no control here: the menu session
+    // takes no interrupt inside them without the ranges either, X 2026-12-14; test_irqany.mjs's nc-stub session is.)
+    let g = i4({}, true, IRQ.GATE_PC);
+    let caught = g.problems.some((p) => p.includes('gate mode 2'));
+    console.log(`[${caught ? 'ok' : 'FAIL'}] harness mutant gate mode 1 (the idle point alone) on the I4 menu session: ${g.problems.length} problem(s)${g.problems.length ? ': ' + g.problems[0].slice(0, 160) : ''}`);
+    if (!caught) missed.push('gate-pc');
     for (const [value, [what, group]] of MUTANTS) {
       g = runGroup(group, { mutant: value }, group === 'I4' ? { menu: false } : {});
       caught = g.problems.length > 0;

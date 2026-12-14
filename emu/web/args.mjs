@@ -5,7 +5,7 @@ import { ValueError } from '../src/lab/errors.mjs';
 
 const CHOICES = {
   cpu2: ['auto', 'stand-in', 'native'],
-  irq: ['any', 'tb'],
+  irq: ['any'],
   time: ['lab', 'machine'],
   camapp: ['auto', '1', '2', '3'],
   play_native: ['auto', 'on', 'off'],

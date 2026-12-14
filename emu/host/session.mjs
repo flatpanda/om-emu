@@ -25,8 +25,8 @@
 //   the start is done: H-STARTKEY reads MENU's), a15 'auto'|'off'|'on' and device 'tft'|'evf' (play's --a15
 //   and --device), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
 //   has it: E143, E146, E147), cpu2 'auto'|'stand-in'|'native', camapp 'auto'|'1'|'2'|'3' (auto, the default: 3 on E143, 1 elsewhere), playNative 'auto'|'on'|'off'
-//   (play's --cpu2, --camapp and --play-native), irq 'any'|'tb' (play's --irq, interrupt acceptance: any, the default,
-//   at every instruction boundary PSW allows, the machine's acceptAny; tb, the TB-layout look model at the idle point),
+//   (play's --cpu2, --camapp and --play-native), irq 'any' (play's --irq, interrupt acceptance at every instruction
+//   boundary PSW allows; the TB-layout look model, tb, was removed on 2026-12-14),
 //   time 'machine' (the default since 2026-12-03; machine-owned time: every core's
 //   instructions move the lab clock at insnNs ns each, 2 by default, and the timer units and the cores' wakes run on
 //   the device event scheduler; src/dev/sched.mjs, A-INSNTIME, A-CORETIME, H-LABWAIT; the summary's time) | 'lab' (the
@@ -485,7 +485,7 @@ export async function openSession(o = {}) {
   const nandArg = o.nand ?? 'extract';
   if (!['extract', 'bin'].includes(nandArg)) throw new TokenError(`--nand ${nandArg}: extract or bin`);
   const irqArg = o.irq ?? 'any';
-  if (!['any', 'tb'].includes(irqArg)) throw new TokenError(`--irq ${irqArg}: any or tb`);
+  if (irqArg !== 'any') throw new TokenError(`--irq ${irqArg}: any (the TB-layout look model, tb, was removed on 2026-12-14)`);
   const cpu2Arg = validateCpu2(o.cpu2), camappArg = validateCamapp(o.camapp), playNativeArg = validatePlayNative(o.playNative);
   const timeArg = o.time ?? 'machine', insnNs = o.insnNs ?? null;
   if (!['lab', 'machine'].includes(timeArg)) throw new TokenError(`--time ${timeArg}: lab or machine`);

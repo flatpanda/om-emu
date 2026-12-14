@@ -22,9 +22,6 @@ export const BUS = Object.freeze({ bus: true });   // thrown by a device handler
 export class Unported extends Error {              // a device path not ported (yet): host-side abort
   constructor(what) { super(`unported: ${what}`); this.name = 'Unported'; }
 }
-// An interrupt look emu cannot decide without a translation-block layout it does not model (interp.mjs refusals a-e).
-// It is thrown at an instruction boundary, so unlike other host errors it leaves the machine runnable (machine.mjs).
-export class TbUndecidable extends Unported {}
 
 export const K_RAM = 1, K_ROM = 2, K_ROMD = 3, K_MMIO = 4;
 export const LOW_OFF = 0, LOW_SIZE = 0x40000;
@@ -156,23 +153,13 @@ const inList = (list, a) => {
 };
 function strictMisaligned(a, w, dir) { if (SON) SREP('misaligned', a >>> 0, w, dir, 0); }
 
-// The CPU's last I/O access (a device, the lab stub or a ROM device's write): the insns
-// count and pc of the accessing instruction. An I/O access from an instruction that is not its TB's last ends the
-// TB there, so the next instruction starts a TB either way (interp.mjs refusal c).
-export const IO = { n: -1, pc: 0 };
-function ioAccess() { IO.n = ctx.insns(); IO.pc = ctx.pc() | 0; if (ctx.io !== null) ctx.io(); }
+// The CPU's I/O accesses (a device, the lab stub or a ROM device's write) call the machine's io hook.
+function ioAccess() { if (ctx.io !== null) ctx.io(); }
 // For a device on a region marked ram (the bus window, whose backed ranges are RAM): an access the device
 // treats as I/O (an unbacked bus range) marks itself.
 export function ioMark() { ioAccess(); }
-// The CPU's stores into a 4 KiB page with decoded code, which may hit a running TB (precise SMC, interp.mjs refusal
-// c): a ring of the last 32, the insns count of the storing instruction and the physical offset; CST.k counts every
-// store recorded (CST.k > 32: the oldest are gone). The decode cache's own invalidation follows (smcHook).
-export const CST = { n: new Float64Array(32), o: new Int32Array(32), k: 0 };
-function cpuStore(o) {
-  const j = CST.k++ & 31;
-  CST.n[j] = ctx.insns(); CST.o[j] = o;
-  smcHook(o);
-}
+// The CPU's stores into a 4 KiB page with decoded code: the decode cache's invalidation (smcHook, precise SMC).
+function cpuStore(o) { smcHook(o); }
 
 const WIN_SPACE = 0x1000000;         // room for the ROM-device windows (VSC output 8 MiB, stub window 1 MiB, ...)
 export const DRAM_MAX = 512 << 20;    // the largest machine's DRAM (src/fw/board.mjs dram_size)
@@ -200,7 +187,7 @@ export function initMemory(dramBytes) {
   CODEPG = new Uint8Array((TOTAL >>> 12) + 1);
   winNext = DRAM_OFF + dramBytes;
   stub = null;
-  IO.n = -1; IO.pc = 0; CST.k = 0; LV.pc = -1; LV.n = -1;
+  LV.pc = -1; LV.n = -1;
 }
 // Physical space for a ROM device's RAM (64 KiB aligned, so a window of whole pages maps for CPU reads).
 export function allocWindow(size) {
@@ -537,7 +524,7 @@ export function phys(a) { return codePhys(a); }
 // which case their pre-mutation bytes are restored from romOrig). Restore copies the snapshot's pages back, restores any
 // ROM page mutated since, zeroes every page dirtied since (dirty now, absent from the snapshot) and sets DIRTY to the
 // snapshot's set. The page tables (RP, WP, WPL, PAGES, a shallow copy: the region objects are shared), the code-page
-// marks (CODEPG), the I/O and store records of the kick refusals (IO, CST) and the window allocator go with it. Watched
+// marks (CODEPG) and the window allocator go with it. Watched
 // pages keep their fast entries off after a restore.
 export function memSnapshot() {
   const pages = [], romClean = [];
@@ -551,7 +538,7 @@ export function memSnapshot() {
   return { pages: Int32Array.from(pages), romClean: Int32Array.from(romClean), data,
     ROM_PG: ROM_PG.slice(), WRIT_PG: WRIT_PG.slice(),
     RP: RP.slice(), WP: WP.slice(), WPL: WPL.slice(), PAGES: PAGES.map((l) => l === null ? null : l.slice()),
-    CODEPG: CODEPG.slice(), IO: { ...IO }, CST: { n: CST.n.slice(), o: CST.o.slice(), k: CST.k }, winNext, stub, TOTAL, DRAM_SIZE };
+    CODEPG: CODEPG.slice(), winNext, stub, TOTAL, DRAM_SIZE };
 }
 export function memRestore(s) {
   if (s.TOTAL !== TOTAL || s.DRAM_SIZE !== DRAM_SIZE) throw new Error('memRestore: a snapshot of another memory layout');
@@ -581,7 +568,6 @@ export function memRestore(s) {
   RP.set(s.RP); WP.set(s.WP); WPL.set(s.WPL);
   PAGES = s.PAGES.map((l) => l === null ? null : l.slice());
   CODEPG.set(s.CODEPG);
-  IO.n = s.IO.n; IO.pc = s.IO.pc; CST.n.set(s.CST.n); CST.o.set(s.CST.o); CST.k = s.CST.k;
   winNext = s.winNext; stub = s.stub;
   maskWatchedPages();
 }

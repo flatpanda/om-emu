@@ -10,7 +10,7 @@
 // end), an unbacked range as a bus error (fault 2, an unassigned access), debugger reads and writes onto backed ranges
 // in bulk (a read that meets an unbacked range fails, E14; a write skips it), and refuses a
 // code fetch from a live-view range (Unported; read as RAM under --cpu-faults lenient, A-LVFETCH). At every remap the machine drops the decode-cache slots of window pcs
-// (onRemap) and the next TB start is a main-loop visit that looks at a pending interrupt (S.exitReq, interp.mjs).
+// (onRemap) and the next instruction boundary looks at a pending interrupt (S.kick, interp.mjs).
 import { Unported, BUS, K_MMIO, K_RAM, addRegion, remapPages, ioMark, U8, DRAM_OFF, DRAM_SIZE, invalidateRange, markDirty, ctx } from '../core/mem.mjs';
 import { hex8Digits } from '../util/hex.mjs';
 import { cpuFaults } from '../core/cpufaults.mjs';

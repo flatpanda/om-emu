@@ -82,8 +82,8 @@ export function kernel1(env, c) {
     c.eq('stand-ins', nk.skipped.map(([s]) => s), ['H-VECINIT', 'K-BOOTSYNC', 'K-IPI', 'kernel start (not run)']);
     c.eq('K-INTC 0x5002cc69 ran on the controller model: 0x99200884, level register of IRQ 325',
       [sim.u32(IRQ.BANKS[0] + 0x884), nk.intc.level(325)], [1, 0]);
-    // the machine's acceptAny (the default since 2026-12-02) opens the gate anywhere; acceptAny 0 keeps H-IRQGATE's
-    c.eq(sim.m.acceptAny ? 'gate (acceptAny, H-IRQSTUB)' : 'gate (H-IRQGATE)', nk.intc.gate(), [sim.m.acceptAny ? IRQ.GATE_ANY : IRQ.GATE_PC, IDLE_DONE]);
+    // the kernel boot opens the gate anywhere PSW admits (ISA spec 11.6)
+    c.eq('gate (acceptAny, H-IRQSTUB)', nk.intc.gate(), [IRQ.GATE_ANY, IDLE_DONE]);
     c.eq('nest/ctx bytes', bytesHex(sim.read(nk.kcb(28), 4)), '00000000');
     const counts = unpack('<30H', sim.read(nk.kcb(56), 60));
     c.eq('kcb[56] first pairs (next free id, static count) tsk/sem/flg/dtq', counts.slice(0, 8), [160, 159, 146, 145, 297, 296, 6, 5]);
@@ -331,11 +331,10 @@ export function kernel7b(env, c) {
     c.eq('presented at level 5 after the test line', nk.intc.present_now(), new Map([[5, TEST_IRQ]]));
     const log = lab.settle(() => null, () => false);
     const [, acc] = nk.intc.accepted(acc0);
-    // acceptAny: the level presented before settle is taken at its twai_sem's first instruction, which the lab task
-    // runs with a task's PSW (H-TASKPSW, kernel.mjs TASK_PSW); H-IRQGATE (acceptAny 0): at the idle point
-    const where = sim.m.acceptAny ? "settle's twai_sem" : 'the idle point';
-    c.eq(`settle log: the CPU accepted once (at ${where}), then the signal`, log, ['irq', 'signal']);
-    c.eq('accepted (level, pc)', acc.map(([lv, pc]) => [lv, pc]), [[5, sim.m.acceptAny ? runtime(SVC.twai_sem) : IDLE_DONE]]);
+    // the level presented before settle is taken at its twai_sem's first instruction, which the lab task runs with a
+    // task's PSW (H-TASKPSW, kernel.mjs TASK_PSW)
+    c.eq("settle log: the CPU accepted once (at settle's twai_sem), then the signal", log, ['irq', 'signal']);
+    c.eq('accepted (level, pc)', acc.map(([lv, pc]) => [lv, pc]), [[5, runtime(SVC.twai_sem)]]);
     c.eq('presented by the level handler', nk.intc.sync().slice(-1), [TEST_IRQ]);
     c.eq('handler isig_sem result; B ran to ext_tsk; lab task running',
       [unpack('<i', sim.read(ISR_RESULT, 4))[0], TTS[lab.state(b)] ?? null, TTS[lab.state(lab.tid)] ?? null],

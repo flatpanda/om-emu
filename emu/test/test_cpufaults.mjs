@@ -102,7 +102,7 @@ function setup(m, c) {
   ['d0', 'd1', 'd2', 'd3'].forEach((k, i) => { if (c.regs[k] !== undefined) R[i] = c.regs[k] | 0; });
   R[MDR] = (c.regs.mdr ?? 0) | 0; R[PSW] = c.regs.psw ?? 0; R[UNDEF] = c.regs.undef ?? 0; R[HAZ] = 0;
   R[SP] = STACK; R[PC] = CODE; R[FAULT] = 0;
-  S.insns = 0; S.limit = 0; S.irqReq = false; S.irqWait = false; S.kick = false; S.exitReq = false;
+  S.insns = 0; S.limit = 0; S.irqReq = false; S.irqWait = false; S.kick = false;
 }
 function go(engine, c) {
   const until = c.end === null ? -1 : CODE + c.end;

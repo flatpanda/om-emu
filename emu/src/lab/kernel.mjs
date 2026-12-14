@@ -110,13 +110,12 @@ export class NativeKernel {
       const handlers = [];
       for (let level = 0; level < 7; level++) handlers.push(disasm(sim.u32(this.kcb(88) + 4 * level)));
       if (handlers.some((h, level) => h !== IRQ.LEVEL_HANDLERS[level])) throw new FirmwareError(`kcb[88] level handlers ${show(handlers.map(hex))}`);
-      // the machine's acceptAny (the default, phase 3, ISA spec 11.6): anywhere PSW allows; without it (OM_MACHINE
-      // acceptAny=0, --irq tb) H-IRQGATE: the idle point alone
-      this.intc.set_gate(sim.m?.acceptAny ? IRQ.GATE_ANY : IRQ.GATE_PC, IDLE_DONE);
-      // H-IRQSTUB (acceptAny): the stand-ins' code the harness writes (hle.mjs CALLER, RETURN, ISR_CALLER and the
+      // interrupts at any instruction boundary where PSW allows (ISA spec 11.6)
+      this.intc.set_gate(IRQ.GATE_ANY, IDLE_DONE);
+      // H-IRQSTUB: the stand-ins' code the harness writes (hle.mjs CALLER, RETURN, ISR_CALLER and the
       // other stubs up to CALLER + 0x800; the idle point's call and dispatch code below IDLE_DONE and LAB_HOME above
       // it) is a stand-in's own, taken as one step: no interrupt there. IDLE_DONE itself is the idle point.
-      if (sim.m?.acceptAny) sim.m.setStubCode([[CALLER, CALLER + 0x800], [IDLE_DONE - 0x80, IDLE_DONE], [IDLE_DONE + 1, IDLE_DONE + 0x100]]);
+      sim.m.setStubCode([[CALLER, CALLER + 0x800], [IDLE_DONE - 0x80, IDLE_DONE], [IDLE_DONE + 1, IDLE_DONE + 0x100]]);
     }
     return cur;
   }

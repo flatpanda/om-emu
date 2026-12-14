@@ -33,8 +33,8 @@ export function labState(lab, sha) {
 }
 // The signatures (positional order, keyword names, defaults) of every method check_osd calls at top level, bound by
 // bind.mjs (shared with the session replayer): an unknown keyword, a missing argument or too many positionals throws
-// instead of being guessed. Simulator.run's builtins / budget / on_stop have no counterpart in this replay: a call
-// that gives one is refused.
+// instead of being guessed. A recorded sim.run's builtins / budget / on_stop have no counterpart in this replay: a
+// call that gives one is refused.
 const sig = (params, defaults, call, varkw = null) => ({ params, defaults, call, varkw });
 const EMPTY = new Uint8Array(0);
 const noExtras = (name, k, ps) => {

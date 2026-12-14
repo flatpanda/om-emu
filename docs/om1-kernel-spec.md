@@ -204,6 +204,8 @@ kcb[112] = `0x62e7fa00`, kcb[116] = `0x2000`: the first-level entry runs on `0x6
 
 ### 9.4 Where interrupts are accepted (H-IRQGATE)
 
+Until 2026-12-02 (and under `--irq tb` until its removal on 2026-12-14); since then at every instruction boundary PSW allows, outside the harness's stub code (H-IRQSTUB, ISA spec 11.6). As it was:
+
 Only at the idle point `0xA2300080` (section 5.3; ISA spec 11.4). Display steps run as harness calls with PSW 0 and keep K-ISR for the deliveries at their clock moves (vsync-wait stand-in, OlyTaSS ADVANCE, compose's next frame), each of which services every pending source, the OSD engine's IRQ 310 included (section 5.3); S-SETTLE stays K-ISR. A task readied by a native handler runs before the RTI (X: check_irq I4, task B at priority 50 runs to `ext_tsk` inside the interrupt of the lab task's code; check_kernel 7b at idle).
 
 ### 9.5 Ticks and lab time

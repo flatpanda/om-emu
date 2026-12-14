@@ -17,12 +17,12 @@ export const R = new Int32Array(24);
 // fault: the Fault that ended the last interp run() (RUN_FAULT), for the machine's stderr line.
 // vectorPage: the high half of an accepted interrupt's vector (execInterrupt; resetCpu sets VECTOR_PAGE, the machine
 // the board's).
-export const S = { insns: 0, irqReq: false, irqWait: false, kick: false, exitReq: false, limit: 1000000, intc: null, fault: null, mutant: 0, vectorPage: 0 };
+export const S = { insns: 0, irqReq: false, irqWait: false, kick: false, limit: 1000000, intc: null, fault: null, mutant: 0, vectorPage: 0 };
 
 export function resetCpu(limit) {
   R.fill(0);
   R[PC] = 0x50000000; R[SP] = 0xA33FF000 | 0;           // reset
-  S.insns = 0; S.irqReq = false; S.irqWait = false; S.kick = false; S.exitReq = false; S.limit = limit; S.intc = null; S.fault = null; S.mutant = 0;
+  S.insns = 0; S.irqReq = false; S.irqWait = false; S.kick = false; S.limit = limit; S.intc = null; S.fault = null; S.mutant = 0;
   S.vectorPage = VECTOR_PAGE;
   XT = null; CV = null; FG = null;
 }

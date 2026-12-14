@@ -104,7 +104,6 @@ export function formatSessionText(d, s = {}, sessionHow = '') {
   const card = (d.card ? `the card kept in ${d.card}` : 'the card kept in memory while this player runs') + (d.card_size != null ? ` (a new card of ${d.card_size} GiB)` : '');
   const extra = [];
   if (d.cpu2 && d.cpu2 !== 'auto') extra.push(`cpu2 ${d.cpu2}`);
-  if (d.irq && d.irq !== 'any') extra.push(`irq ${d.irq}`);
   if (d.time && d.time !== 'machine') extra.push(`time ${d.time}`);
   if (d.camapp && String(d.camapp) !== 'auto') extra.push(`camapp ${d.camapp}`);
   if (d.play_native && d.play_native !== 'auto') extra.push(`play_native ${d.play_native}`);

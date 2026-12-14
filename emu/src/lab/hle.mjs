@@ -74,7 +74,6 @@ export class HLE {
     this._hooksGen = 0;
     this._hooksVer = -1;
     this._hooksArr = [];
-    this._foldedAll = [];
     this._loopCache = null;
     this.log = [];
     this.heap = HEAP;
@@ -255,26 +254,17 @@ export class HLE {
     if (isHM && ver === this._hooksVer) return ver;
     this._hooksVer = ver;
     this._hooksArr = [...this._hooks.keys()].sort((a, b) => a - b);
-    // the PERF2 builtin pcs (HLE.builtins with the stub hooked by identity): JS keeps their breakpoints
-    const folded = [];
-    const ms = runtime(MEMSET), mc = runtime(MEMCPY);
-    const hms = this._hooks.get(ms);
-    if (hms !== undefined && hms[0] === memset) folded.push(ms);
-    const hmc = this._hooks.get(mc);
-    if (hmc !== undefined && hmc[0] === memcpy) folded.push(mc);
-    this._foldedAll = folded;
     return ver;
   }
   _loop1(done, sp, limit, regs = null, ends = null) {
     let used = 0;
-    let localVer = -1, stops = null, folded = null;
+    let localVer = -1, stops = null;
     while (used < limit) {
       const isHM = this._hooks instanceof HookMap;
       const ver = isHM ? this._hooksGen * 4294967296 + this._hooks._ver : -1;
       if (!isHM || ver !== localVer) {
         if (isHM && ends === null && this._loopCache !== null && this._loopCache.ver === ver && this._loopCache.done === done) {
           stops = this._loopCache.stops;
-          folded = this._loopCache.folded;
           localVer = ver;
         } else {
           const synced = this._syncHooks();
@@ -287,11 +277,10 @@ export class HLE {
             for (const pc of ends) s.add(pc);
             stops = [...s].sort((a, b) => a - b);
           }
-          folded = this._foldedAll.includes(done) ? this._foldedAll.filter((pc) => pc !== done) : this._foldedAll;
-          if (isHM && ends === null) this._loopCache = { ver: synced, done, stops, folded };
+          if (isHM && ends === null) this._loopCache = { ver: synced, done, stops };
         }
       }
-      let result = this.sim.run(stops, false, null, folded, true);
+      let result = this.sim.run(stops, false, null, true);
       const pc = result.pc;
       if (pc === done && !result.fault) {
         if (result.sp !== sp || Object.entries(SAVED).some(([k, v]) => result[k] !== (regs?.[k] ?? v) >>> 0)) {

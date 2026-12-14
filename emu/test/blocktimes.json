@@ -5,7 +5,6 @@
  "infrastructure and VSC tables": 4.7,
  "the second timer unit": 0,
  "Stage 2 tooling checks (J1 included)": 35.6,
- "TB-layout refusals": 0.3,
  "acceptAny (test_irqany.mjs)": 34.4,
  "replayer binding and Player refusals (test_lab.mjs)": 6.3,
  "Stage 3a open item 1, check runner, command-line parser": 209.4,

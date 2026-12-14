@@ -45,7 +45,7 @@ function load(m, st) {
   m.dbgWrite(CODE, st.code);                 // a debugger write drops the decode-cache slots it covers
   WINDOWS.forEach(([a], w) => m.dbgWrite(a, st.win[w]));
   R.set(st.r); R[FAULT] = 0;
-  S.insns = 0; S.limit = 0; S.irqReq = false; S.irqWait = false; S.kick = false; S.exitReq = false;
+  S.insns = 0; S.limit = 0; S.irqReq = false; S.irqWait = false; S.kick = false;
 }
 function result(m) {
   return { r: R.slice(), insns: S.insns, mem: [[CODE, 16], ...WINDOWS].map(([a, n]) => m.dbgRead(a, n)) };
@@ -116,7 +116,7 @@ export function bschUnits({ cases = 2000, seed = 3 } = {}) {
   const go = (engine, code, regs, psw, until) => {
     m.dbgWrite(CODE, Uint8Array.from(code));
     R.fill(0); regs.forEach((v, k) => { R[k] = v; }); R[PC] = CODE; R[PSW] = psw; R[FAULT] = 0;
-    S.insns = 0; S.limit = 0; S.irqReq = false; S.irqWait = false; S.kick = false; S.exitReq = false;
+    S.insns = 0; S.limit = 0; S.irqReq = false; S.irqWait = false; S.kick = false;
     for (let s = 0; s < 16 && R[PC] !== until && R[FAULT] === 0; s++) {
       if (engine === 'port') { try { step(); } catch (e) { if (!(e instanceof Fault)) throw e; } } else run(1);
     }
@@ -179,7 +179,7 @@ export function cachedForms() {
   ];
   const initState = (regs, psw, stackWord) => {
     R.fill(0); regs.forEach((v, k) => { R[k] = v; }); R[PC] = CODE; R[PSW] = psw; R[FAULT] = 0;
-    S.insns = 0; S.limit = 0; S.irqReq = false; S.irqWait = false; S.kick = false; S.exitReq = false;
+    S.insns = 0; S.limit = 0; S.irqReq = false; S.irqWait = false; S.kick = false;
     if (stackWord !== undefined) m.dbgWrite(0x20100, Uint8Array.from([stackWord & 255, (stackWord >>> 8) & 255, (stackWord >>> 16) & 255, (stackWord >>> 24) & 255]));
   };
   for (const [label, bytes, regs, psw, stackWord] of cases) {

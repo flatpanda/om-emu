@@ -74,20 +74,19 @@ export function webArgsUnits() {
   ok(customText.includes('cpu2 stand-in') && customText.includes('camapp 3') && customText.includes('play_native on'),
     `non-default sessionText includes cpu2/camapp/play_native: ${customText}`);
 
-  // 5. irq: the default any, tb on request, refused otherwise; its choices and default those of play's --irq
+  // 5. irq: any, the default and the only choice (tb, the TB-layout look model, removed 2026-12-14), refused
+  // otherwise; its choices and default those of play's --irq
   {
-    ok(playerArgs({}).irq === 'any' && playerArgs({ irq: 'tb' }).irq === 'tb' && playerArgs({ irq: 'any' }).irq === 'any',
-      `irq default and choices: ${JSON.stringify([playerArgs({}).irq, playerArgs({ irq: 'tb' }).irq])}`);
-    for (const v of ['', 'TB', 'idle', 1, null]) {
+    ok(playerArgs({}).irq === 'any' && playerArgs({ irq: 'any' }).irq === 'any', `irq default and choice: ${JSON.stringify(playerArgs({}).irq)}`);
+    for (const v of ['tb', '', 'TB', 'idle', 1, null]) {
       const e = thrown(() => playerArgs({ irq: v }));
       ok(e instanceof ValueError && e.message.includes('irq'), `irq=${JSON.stringify(v)} refused with ValueError: ${e ? e.message : 'accepted'}`);
     }
     for (const f of ['../host/playcli.mjs', '../bin/session.mjs']) {
       const src = fs.readFileSync(new URL(f, import.meta.url), 'utf8');
-      ok(/\{ opt: '--irq', type: 'str', choices: \['any', 'tb'\], default: 'any' \}/.test(src), `${f}'s --irq: choices any, tb and default any, as web/args.mjs`);
+      ok(/\{ opt: '--irq', type: 'str', choices: \['any'\], default: 'any' \}/.test(src), `${f}'s --irq: choice any and default any, as web/args.mjs`);
     }
-    ok(!formatSessionText({ ...base, irq: 'any' }, {}, 'HOW').includes('irq') && formatSessionText({ ...base, irq: 'tb' }, {}, 'HOW').includes('irq tb'),
-      'sessionText names irq tb only');
+    ok(!formatSessionText({ ...base, irq: 'any' }, {}, 'HOW').includes('irq'), 'sessionText names no irq');
   }
 
   // 6. time (play's --time): lab or machine, refused otherwise; the default that of play's and session's --time

@@ -12,8 +12,8 @@
 // --rotate runs PER_ROTATE natively (play's --rotate, H-ROTINIT; auto by default: on where the body has it, E143,
 // E146 and E147; off keeps the orientation at 0), and tilt:roll=R[,pitch=P] is the
 // play input tilt (degrees), which waits its own lab time.
-// --irq any, the default, accepts interrupts at every instruction boundary where PSW IE and IM allow it (the machine's
-// acceptAny, emu/ARCHITECTURE.md F03 phase 3); tb keeps the TB-layout look model with the gate at the idle point.
+// --irq any, the default and the only choice, accepts interrupts at every instruction boundary where PSW IE and IM
+// allow it (emu/ARCHITECTURE.md F03; the TB-layout look model, tb, was removed on 2026-12-14).
 // --osd-errors fail fails a step in which the OSD engine refused a picture; report only lists them. The default is
 // fail on E143, E146 and E147, whose stock flows were measured with none, and report on the other bodies.
 // --nvram is off by default (a blank camera at each start), unlike play's: a scripted verification starts from a known
@@ -69,7 +69,7 @@ const SPEC = [
   { opt: '--device', type: 'str', choices: ['tft', 'evf'], default: 'tft' },
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
-  { opt: '--irq', type: 'str', choices: ['any', 'tb'], default: 'any' },
+  { opt: '--irq', type: 'str', choices: ['any'], default: 'any' },
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine (the default since 2026-12-03): src/dev/sched.mjs
   { opt: '--insn-ns', type: 'int', metavar: 'NS' },                               // --time machine's rate (A-INSNTIME)
   { opt: '--camapp', type: 'str', choices: ['auto', '1', '2', '3'], default: 'auto' },   // auto: 3 on E143, 1 elsewhere (src/lab/camapp.mjs CAMAPP_DEFAULT)

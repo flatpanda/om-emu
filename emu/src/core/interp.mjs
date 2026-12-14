@@ -90,6 +90,11 @@ function probeAt(pc) {
   PROBE_FN(pc >>> 0);
 }
 export function probeStep() { if (PROBE_FN !== null && PROBE.has(R[PC])) probeAt(R[PC]); }
+// A register write that moves the pc or the insns count (machine.mjs setReg / setRegs: a harness call's context, a
+// debugger's write) makes the next arrival a new one: the re-arrival guard (P_PC, P_N) is for a look's return, and two
+// calls run from one saved context reach the same pc at the same insns count (X, 2026-12-13: a session's trace missed
+// the second of two harness pushes' arrivals at 0x5014c8c3)
+export function probeForget() { P_PC = -1; P_N = -1; }
 export function setBreakpoints(list) {
   BP.clear(); BPH.fill(0);
   for (const pc of list) { BP.add(pc | 0); BPH[pc & 0xffff] = 1; }

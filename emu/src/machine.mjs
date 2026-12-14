@@ -7,7 +7,7 @@ import { IMAGE_BASE } from './fw/model.mjs';
 import * as mem from './core/mem.mjs';
 import { Fault, Unported, TbUndecidable, K_RAM, K_ROM, K_ROMD, K_MMIO, BUS, addRegion, allocWindow } from './core/mem.mjs';
 import { R, S, PC, PSW, MDR, UNDEF, HAZ, HI, UC, UD, UV, resetCpu, execInterrupt, getRegs, setRegs, limitFault, trapLines, admits, setExecTrace, setCoverage, setFetchGuard } from './core/cpu.mjs';
-import { run, resetInterp, configureInterp, setBreakpoints, setWatch, windowRemapped, stepAny, setForceHelper, flushDecode, interpState, setInterpState, setProbes, probeStep, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './core/interp.mjs';
+import { run, resetInterp, configureInterp, setBreakpoints, setWatch, windowRemapped, stepAny, setForceHelper, flushDecode, interpState, setInterpState, setProbes, probeStep, probeForget, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './core/interp.mjs';
 import { Intc, setIrqTrace } from './dev/intc.mjs';
 import { snapshotDevices, restoreDevices, devicesBytes } from './debug/snapshot.mjs';
 import { Clock, Timer } from './dev/timer.mjs';
@@ -367,6 +367,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     setReg(n, v) {
       live(); runnable('setReg'); notPaused('setReg');
       if (n < 0 || n > 19) return false;
+      if (n === PC && (v | 0) !== R[PC]) probeForget();
+      else if (n === 15 && (v >>> 0) !== S.insns) probeForget();
       if (n < 15) {
         R[n] = v | 0;
         if (n === PSW) { R[PSW] &= 0xffff; R[UNDEF] = 0; R[HAZ] = 0; }   // a debugger-written PSW is defined
@@ -374,7 +376,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       else R[[HI, UC, UD, UV][n - 16]] = n === 19 ? v & 1 : v | 0;
       return true;
     },
-    setRegs(r16) { live(); runnable('setRegs'); notPaused('setRegs'); setRegs(r16); },
+    setRegs(r16) { live(); runnable('setRegs'); notPaused('setRegs'); const pc = R[PC], n = S.insns; setRegs(r16); if (R[PC] !== pc || S.insns !== n) probeForget(); },
     setBreakpoints(pcs) { live(); runnable('setBreakpoints'); notPaused('setBreakpoints'); setBreakpoints(pcs); },
     // The breakpoints that are PERF2 builtin pcs (src/lab/hle.mjs's builtin stubs): an instruction raising a request
     // right before one is refusal (d).

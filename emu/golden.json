@@ -3,71 +3,71 @@
  "image_sha256": "7f791611580925f3550d394baa9e8cca4e8f4c38e427ccd498170e8d1feb67e9",
  "sessions": {
   "a15-open": {
-   "screen": "df5065da8245de9b5dcc0f99ffe422bb3d027bc26ae42954f6bb8db2336b0d91",
-   "devices": "d41a0c0cc32f939c59f60ddba6601764a20efe9ad786e8d35113e5a434a790f9",
-   "stops": "22c2d4526348664079358f68bdc1228d06f65f31d8286853a9c932c6412b18ea",
-   "harness": "f7b2524d33eaf16c7a72ac06627a0f35b69e0458d78027b29a8f13b3286723c3",
-   "output": "5df4ad05a07dc6f77d630204211ac0a21850b763746e20df2d76dc35fe508e13",
+   "screen": "c1eb5d9e803fc22a3a34553a435b8e53d5b5381b3176a1acd14a1952e7e37694",
+   "devices": "bcc209d85f34d7ba4d705e86292a3d654884967ae6c8781147222a660b1ed85b",
+   "stops": "6154a46c903a9a096111368d0fecf3db9f0b1d9ca564a0e3d286e87cf8c0ca0b",
+   "harness": "ebd948cba2928661644384544cdfd9d25896f0c4167335cbd4b73bf900760a75",
+   "output": "93de390cff9a0a591d0f11463cebb863eb2b094c7c32efcc86cc6e816416aade",
    "items": {
     "screen": 2,
-    "devices": 5623,
-    "stops": 75353,
+    "devices": 5621,
+    "stops": 75466,
     "harness": 8,
     "output": 3
    }
   },
   "b7-gate": {
-   "screen": "3731ec7eb22b3b10ec8720be596e07baff5fefb92fb5b27f5f0a54dd417c932e",
-   "devices": "7f5498b8195f3627af8037c18c0c174017c4dcafd0ea3bdfdd0263f9d28be917",
-   "stops": "8cb4abda44b0aeaef31e6ed50bb8cbd0d016dd2a9b38fa048e3ef6e1ef73adb8",
-   "harness": "6a3e051885dcff5ae8ad9ad78e6d9500a882d171ff0aeaa3fee5737be04b6978",
-   "output": "67a8192b0af173a9fe5c09f926202e1bcbda25ef1be8dff21b400b8944759803",
+   "screen": "2d7bb2b61800ddee5459364d93118b354d0d23611daa96a887b2b21f2a245af7",
+   "devices": "1da0f9d74bffaf1f3fca4e043922f5b82a124fca89f66a80540521c2381b78af",
+   "stops": "e9f00798c5ae9f94fd772228b8cecc7dc27d9b1bcc5cf27be4023babf9ff5fb4",
+   "harness": "2f190e01c12b3d3a7866aa2d5be57e670f07cef10b371f210e0fc3dff3da90ba",
+   "output": "49fce843d9ab00358bd906e33df7d0a4adff34041cd789176c2ef7081d335783",
    "items": {
     "screen": 7,
-    "devices": 6211,
-    "stops": 131901,
+    "devices": 6208,
+    "stops": 132014,
     "harness": 8,
     "output": 3
    }
   },
   "evf-idle": {
-   "screen": "6414227ed51735b3b44708ae9bfe7d9b678853cb13931d9129876b51e4dc68f4",
-   "devices": "f12660207853e9c6476946dd77f5799b8484a5b12ca6e0d4935b211fe18533af",
-   "stops": "a720d4e83f75b29279442901fd4bd07f61dd82d0743952d7795093f0ce512990",
-   "harness": "6ec5955b06e6b5facb3627b46104e79a3bcf9132a908c00937cf90775e1e1b85",
-   "output": "0a77d5c1559ed09f432bbd581a08f073b8384c9837bb6c6f1a9d0c742ca10010",
+   "screen": "550fb9146fd33e22279531f76a423f0f654313cd958eac9340cd030db2cadbb1",
+   "devices": "280310f616beae637da950f1d00d99fb4669f071fa5a21b965b78b3b8a2b63b2",
+   "stops": "be0888e5219037f572671e81a2bc626efa4b1650f806b7d2da89d9058d2ae62e",
+   "harness": "1f17445608a8e502ccb8d8b58e0bf8f69484992adee3d9cce6c35bf077559066",
+   "output": "a41b21f548047b6345eb4de744a50496647825d4354ccee24c955de3ff78cd28",
    "items": {
     "screen": 3,
-    "devices": 16449,
-    "stops": 217520,
+    "devices": 16393,
+    "stops": 217905,
     "harness": 8,
     "output": 3
    }
   },
   "eye-burn": {
-   "screen": "842fa6019816c7d5294971f7c74d9fba614381ea4dc7f311b4f18c61563043c6",
-   "devices": "42d738c4a3eb23edbfc158d0dfa3f51a2a23db9e3c87584d584ac97dcfbce7f9",
-   "stops": "1ac3b82d61069e18672f6f64d27ffdaf0a38c746565c82fd88405fbf86e6ee15",
-   "harness": "7431244297b6cde008313e7db2a9891eebc4eb8f0d7b4443c54febb944f4806c",
-   "output": "1e8ccca0eb0998ecfe1728095efcf7edfc2567346a6dd2b9878a743407ba9969",
+   "screen": "a521357dc42b997c0c64f634e6798e98e4b602cf264bfcfb37c3cd4358099f1f",
+   "devices": "61f5b54989d8b0f1f0e0492102a56c1b38497b0a02c57521b6c1c42c0b4b83b9",
+   "stops": "03628a6ea2601b3d31e0929016aca9d40b6ec8d1f6b70949bc556c2ffaa39f3c",
+   "harness": "63fc4d2a94aa9b5c8acb56612836d7b233d93831b0242d6b9a082836279b2e8b",
+   "output": "14a0a4e982464d960eec989cb49307346ed51ede39740fdf20a90978700fcb9b",
    "items": {
-    "screen": 6,
-    "devices": 31429,
-    "stops": 404686,
+    "screen": 5,
+    "devices": 31246,
+    "stops": 402304,
     "harness": 8,
     "output": 3
    }
   },
   "inputs": {
-   "screen": "d920c67b1cfea28872fba2151eca4af1e55e55fde52e4b95a372ed1e43d44ec8",
-   "devices": "e1b476c893421d315c958241067ccefed86179a9a3373f9d597dcd7c8d463625",
-   "stops": "2e98eb281b942091ffd58216de0990909035c4dd1fbe25e5086fd06ed0113717",
-   "harness": "d312174f4b1ddd40bac31d8941486fc429101aa0f6781b3a0d9d8852883ddd72",
-   "output": "34bacf403981993d50b8e7c5b9846b54cc590cb9e89ba104b92ad1d8458f941f",
+   "screen": "db820e0a47625d6b9d464b1a73aa81844cf1ad6fbb0c1425bbf36af8f3189066",
+   "devices": "84028252e6e25e2a43907155c79a1cfbc04f03651c52f6f1cd7d5ac0c01076f2",
+   "stops": "b274f63c46584c828f840b2439c4f299f73ceb81217036093a8c571832e9f28f",
+   "harness": "ae97cf21d85bf057aca2a2e9999da4ab3d0f96341ba140cecc7ba3a9aa8a29bb",
+   "output": "c1e62c44fd007a4bb48ed34c66dfbf7e2247ae61a2d5ac1ec0ca6c685bdfd874",
    "items": {
     "screen": 5,
-    "devices": 6563,
-    "stops": 109972,
+    "devices": 6562,
+    "stops": 110107,
     "harness": 8,
     "output": 3
    }
@@ -157,15 +157,15 @@
    }
   },
   "keys": {
-   "screen": "a3c0f52f818e48534ba155f9ec62b739cc57d437fa70be1d4b1ea88034a08063",
-   "devices": "438d98d57309eb6fd4937ee50fd45aebbd27006ec07286344fe96d195cfd9e84",
-   "stops": "8cf0b813d749a3e01f11abf8862cf086cf69be179708cc7e69aab19ffaecca82",
-   "harness": "bbee25bec41b17815792da0e6d1cb2d135de86982bfb3c503924a13dc7559f25",
-   "output": "1ad75c9b22cc985d028d734b4e19351b872d863173149a2adb11f8d0b7bbb7ed",
+   "screen": "a777ce0c40be59d35bdf0e8801c455d4f5d20c0d7f29d3bf923f2a9243be79c7",
+   "devices": "5cbd93ae2246a158604972b0bf202e714c94b6ff37b2833145179500fd11ec5d",
+   "stops": "c660c0f280c589b01a0fb4f35d85b403f1a1011c22aa138f5e4f3a587b0d997c",
+   "harness": "57c708977788a8411d57641c4f4bb29e20e3a8eb8ae2bbab54d5994886f115bf",
+   "output": "a08f5ee29ebbab85d8680bb9ba56d29a8e002a46fe165c4a99301bd63eeb266d",
    "items": {
     "screen": 10,
-    "devices": 7100,
-    "stops": 215891,
+    "devices": 7099,
+    "stops": 215994,
     "harness": 8,
     "output": 3
    }
@@ -199,29 +199,29 @@
    }
   },
   "menu-tft": {
-   "screen": "1da70a8ac38aa8460f8542d8c2b7bf130ae803263b1c7192ab15d98c62c57433",
-   "devices": "53e52fbc6bcc77af534666127ef68e58aefed5ca00c9134c13c20611c3445534",
-   "stops": "01869757dd8b540135eed60ed82551747afa350b561d869dcc6ad09b892bdb72",
-   "harness": "a47bee0f6a7f396807f678ea6ab9758ba17da5028701bff588f45b69708f5dc4",
-   "output": "4de6631b90bfc99061a4121eba07bcf45613c4c99c54c77271b47f0a7265aa98",
+   "screen": "df2c17b531e8becb24cf9670f33200e34bfc21d0482631f7f755241c013922b6",
+   "devices": "da0cb326d9a29aedd94bd4ef7af6fcb536a9f11881e89bb6d53cb5c57a7dbd21",
+   "stops": "9bc745c5b060c0bfead5541318265e7ce86bb32ba38171b109d879ba975a4793",
+   "harness": "1c2e2de5c970477ba11f9d918ebdc0e0ac05a0c1fe1e3712e078b2c2b74b2208",
+   "output": "dfdfbc0bc026f499a942984014d73b1b6735da15be0f5a8739677cbf7d81eb22",
    "items": {
     "screen": 10,
-    "devices": 5896,
-    "stops": 93810,
+    "devices": 5895,
+    "stops": 93931,
     "harness": 8,
     "output": 3
    }
   },
   "nav-a": {
-   "screen": "14af473382b9c378a6bc0facfddd9deb402f3e9cc483f7ea1d583bb7fedb18ac",
-   "devices": "4286636c6225fbbf7d8c1433378e95d931afa15aa132af408d6c8e0446b410cd",
-   "stops": "e00ecef8b138afa38bc69b86f80bc197924c249ed2e41a9cbf7c1656a1249ac1",
-   "harness": "dabce719193556f06f7159bda38bb3a6a2bb3a9ece50443bbd6b8b3f92063f80",
-   "output": "fa74e3b9b858dcde8b555707cc47d9daee9cedf3bb38b73783162325a9cbc18b",
+   "screen": "a6714627a01e00c8fdd9bf66cbe22c65ebf6d01f01b4d6673081bf72fd915108",
+   "devices": "5da47886756968d0780a6fceea3b6dfd6cad823fd9e4c01fee6b6bfa60b2ad89",
+   "stops": "5917f6159a2fd4327665215b5847ac5dd85073d43dacb2edb37f003c0db4110c",
+   "harness": "a7bdb8c609fb9177004271f60e475c9248130f8c16f1154f00a47de459dd1ad8",
+   "output": "d9101ad37ff60d1cce087b73ff4e58248a9ad00b9eb3b2488449b39046a5b053",
    "items": {
     "screen": 9,
     "devices": 189,
-    "stops": 36312,
+    "stops": 36314,
     "harness": 8,
     "output": 3
    }
@@ -255,267 +255,267 @@
    }
   },
   "pace-wall": {
-   "screen": "deeb51d997756338eccd1d2d60ab26745d4c2c1649aad5c0df2757573c133850",
-   "devices": "cc3e24b4140588f9f44ccdc5143115b181fc0bfb8f037f4e50dcfd5b2490458a",
-   "stops": "c0af8149f8e53f02ab937dff149a61aa4c5268763363ab1faa98fc046618236c",
-   "harness": "0801bd57367340e858dfbfff2fff64af6db4a0ba6abd915ccefd401ef3653f56",
-   "output": "8e9428e464fa54c06354690f9c6306ff15467fbe1aba4a80093665e67561a665",
+   "screen": "f2731a38ce483798c53f2bcad88f282128f14b3c1652577b33f0e0900e6577c5",
+   "devices": "245d1520397ea0019d8abe06da6e4d5bec769016884d594e4ba2505cff8030cd",
+   "stops": "8f477f0178c97afda10cf68d5c2fa07b6fed33f6b8fec37aa677df4bc1f0bc2a",
+   "harness": "cd35253eb5894f4bcbce3bb71fbe1aec2638afc29c11085c941b2647ac9c8618",
+   "output": "36e57c7e3ed5d1dc572661c88ff861d568a9926fb7a6ec97ef337a470ae5f727",
    "items": {
     "screen": 5,
     "devices": 23416,
-    "stops": 206641,
+    "stops": 206758,
     "harness": 8,
     "output": 3
    }
   },
   "play-perf": {
-   "screen": "e809e73658e589f2e4f51646771abe42ab3242edee1065d4af6e114b66b683bc",
-   "devices": "4cbe7dd0841baf5dbd289b85f1d2470106ccd28323d3781a03ace54613ff3fa7",
-   "stops": "cffb47720143b4ae6e0eae305bcce813d725b869c039cf1d075f1d1766dc03b6",
-   "harness": "733507ed09bf4ab745062c7567f45c6354e693bedc3d47d98e948d182b21c1a0",
-   "output": "b06efafff197a4abad4bf795344062e13a2973948854d1e22edd3b6b580ab527",
+   "screen": "74be273b1dea4a4296339505de3d47f5a5834452c69984691ac2c0993bca8463",
+   "devices": "07636dfaf3ca9020599ded3fe1458e61c423834d8e046cd78368c88c0408b2e7",
+   "stops": "a9fca94be2f7aa77ddb87c33ba0be1f76da1ccef62f3a0f8b9b77156823cb8c7",
+   "harness": "94727f513868a3587be46ced9ede31809a997e88575c04167fbd4a9b7d9dd228",
+   "output": "cc8b2c1b84e9cbb80b36f4b3d5fda2f509a17f81ddac99d1fca7540bf95cdab7",
    "items": {
     "screen": 145,
-    "devices": 13706,
-    "stops": 213993,
+    "devices": 13704,
+    "stops": 214106,
     "harness": 8,
     "output": 3
    }
   },
   "playback": {
-   "screen": "bdc5983b933761f54288c712febff21fc829274d805ed0dc784fa0c0cdb3862c",
-   "devices": "7b33f65e4398bbe4b7afee16e7eae2096ec444f9a53c452d3712aeb7117821d3",
-   "stops": "619424793da88899a3b461fa24ca412b8fa503329e73b232c8d4b66d6a7a88b1",
-   "harness": "f3b95d4bb9335bfcda104ac99daec63dded7027e8b7f06f950b42fba15bdc3db",
-   "output": "8580b95b99406f1b256e683ec53ccc5c975e42110bf798ef02d522742f07f668",
+   "screen": "1a1125eaff26431a13e364c61dd6e8c0912a80f400e2f80739eff3910ab19878",
+   "devices": "518ee39bc3bb1bde8f7ec84b356dbb4eafe5917c1e2583b3a4dac78bd4324da0",
+   "stops": "8d90f2963ba849e8d8326bd41521f902693cf1638ed138bb982586ef3bf517d7",
+   "harness": "c0fa73ac06894a8015836fcc9f95a3f476ba5e427a407feab1ab25c5056b54cc",
+   "output": "e583680cd62da2619955229839c924cde89cdd38eb932575b46bf9ab272f44c1",
    "items": {
     "screen": 4,
-    "devices": 7848,
-    "stops": 134628,
+    "devices": 7846,
+    "stops": 134817,
     "harness": 8,
     "output": 3
    }
   },
   "power#2": {
-   "screen": "a9ca2d6bd36201cd1c9de43989b3bf5256c15522138a99d9e27b5b4f9fc12af4",
-   "devices": "5c0fa4fe8b67f554e26623e0d2d8aecfd4b93fbfb0ac7864de667591a6bb732d",
-   "stops": "4f8a0c0325cfbdc9d6f9d5cdf5caa57f414dd8a2bbcfa4acf96a528ee4f8ae41",
-   "harness": "5aeb59cea74681e33a81ac23c969b4b2f8cb42506baae5dbd455c64d641f49a1",
-   "output": "a7e1b3768dfa72da149056bf285edc2b32f50f9e30cc4a4dbba35d3e9df41c5f",
+   "screen": "53b446c328b326f06e69bb1d3a3aace76334a1a4e697e56046db320a0384b21b",
+   "devices": "93a9245894c78b9be32ece00345c28f5e057ea3d73355ac043125255e13c8a7f",
+   "stops": "49ace8edd7f1540f2646c660af443e85f24e823dcdf30611e255d61f5c708ad9",
+   "harness": "527eb6f124c738b1291b157f0629394c55f1d4215dea0d793eab08636906d8dd",
+   "output": "11173e6309f19c7311fb2fc02a237887ea36e3215a6b74381ebe1535331f0fbc",
    "items": {
     "screen": 2,
-    "devices": 2652,
-    "stops": 61287,
+    "devices": 2651,
+    "stops": 61384,
     "harness": 8,
     "output": 3
    }
   },
   "power#3": {
-   "screen": "f82817d3838a51e41c7eee2deb4911625456210075b920bb4a5a51a64717e6f6",
-   "devices": "de9232319b8837c9434ca28a11472ce730e567208ae6fc20cc2d32cbda8bdd1f",
-   "stops": "4e1ad6d384eca7359ac1679b0fbcd2dc2a3e68927f76470e8fa2149c97304030",
-   "harness": "55ec13f30556e10b63c4d404124beb3e81c52fbf7a862d77606a89e828885d77",
-   "output": "a7e1b3768dfa72da149056bf285edc2b32f50f9e30cc4a4dbba35d3e9df41c5f",
+   "screen": "6a74d6f5d74880aee8c180aec7cff137e5e666d81ca73c9f1bae73515a448e64",
+   "devices": "5a281fa9545346ffc5a84ed68d8e38056656e4d2a7d8432d99f43b1c4a0b7479",
+   "stops": "a6f77f1e24651c1c67cabb383bcc18afb3033c777ac0875efa6c553aa93265c7",
+   "harness": "ba9f492b6e9e385e71a3c3289823abd39821245bd6b5a1967d14c738397f8337",
+   "output": "11173e6309f19c7311fb2fc02a237887ea36e3215a6b74381ebe1535331f0fbc",
    "items": {
     "screen": 3,
-    "devices": 2890,
-    "stops": 92846,
+    "devices": 2889,
+    "stops": 92943,
     "harness": 8,
     "output": 3
    }
   },
   "power-replay#2": {
-   "screen": "a9ca2d6bd36201cd1c9de43989b3bf5256c15522138a99d9e27b5b4f9fc12af4",
-   "devices": "e5b72f569aafc799236b0587963cdda68ab2eed4e5a723de6531cd26b9cc3f60",
-   "stops": "4f8a0c0325cfbdc9d6f9d5cdf5caa57f414dd8a2bbcfa4acf96a528ee4f8ae41",
-   "harness": "943133a07dff3f82f673011c51e69b94d60ecdc26279c536d8d445d402983b4f",
-   "output": "8b253a5283124feaac949e80c2beda43b002538802c21ad76cb3759ce1d40833",
+   "screen": "53b446c328b326f06e69bb1d3a3aace76334a1a4e697e56046db320a0384b21b",
+   "devices": "ef76fd97f60838fec104ee8d370a3dcf302d02c4dbeb1fc6eef8d3f8c8d3aba3",
+   "stops": "49ace8edd7f1540f2646c660af443e85f24e823dcdf30611e255d61f5c708ad9",
+   "harness": "93c3efdd00dc0e0c160a59896ff26db0de717e82117672b2e900b31ad4e6e4b6",
+   "output": "85e3a75fd0ee0147b683c5595b92df26cf6079f30d1077ed384b63e25fe73f9f",
    "items": {
     "screen": 2,
-    "devices": 2650,
-    "stops": 61287,
+    "devices": 2649,
+    "stops": 61384,
     "harness": 8,
     "output": 3
    }
   },
   "power-replay#3": {
-   "screen": "f82817d3838a51e41c7eee2deb4911625456210075b920bb4a5a51a64717e6f6",
-   "devices": "4e9e4c3bdc0fdd9c72d29c47e16664a2cd63eff4aa12e10d2cafd76bfd425cac",
-   "stops": "e554c45d3a69925db69032b27f9ce401726278156c0de384d93f90236d5b4508",
-   "harness": "ca5e47760e5c1a4c160e95ff6844b36cc73f28e012010e96908a15403083850b",
-   "output": "8b253a5283124feaac949e80c2beda43b002538802c21ad76cb3759ce1d40833",
+   "screen": "6a74d6f5d74880aee8c180aec7cff137e5e666d81ca73c9f1bae73515a448e64",
+   "devices": "353832f17b7d50620963192cae0bd5f6fa27685198b887e0fa09ab22f675f584",
+   "stops": "34282718060a6237b22294095cd436e384a5a87842b231e0de3a2665d62ac975",
+   "harness": "b58c6a982a57eb8cfc2751a66db400a36bee59fabc3e8441d28932d1d83713bf",
+   "output": "85e3a75fd0ee0147b683c5595b92df26cf6079f30d1077ed384b63e25fe73f9f",
    "items": {
     "screen": 3,
-    "devices": 2885,
-    "stops": 92864,
+    "devices": 2884,
+    "stops": 92961,
     "harness": 8,
     "output": 3
    }
   },
   "power-replay": {
-   "screen": "30736ce925ccda4d61bb02e25ef6c37eae686f64661b30429aea090406b632e8",
-   "devices": "ed32203ace6449673d91dcfa519fb2168f2485d3c73590d674e212e4e2aa9fe0",
-   "stops": "c137c47726fc0a274165bc1aa52e0593bafc193a6c8b9cd20fb385f044b46a87",
-   "harness": "5c041e354712c5fcdd8e4495f4efe0356bb51b9f5e62910c3d254248db5e9c1a",
-   "output": "8b253a5283124feaac949e80c2beda43b002538802c21ad76cb3759ce1d40833",
+   "screen": "bf710b138580ce3f4a88bf4c5cf6f69b69757d96d4d60d9b5e29c790a02d8729",
+   "devices": "c145001a7da3f075dea437f7410532f6e567569a7bdfde2e8629ca79adcfbcb0",
+   "stops": "c9e99831c78345234423a3d43e2368103ad00c99cc3a7b23be4eea4dc1b6e9bf",
+   "harness": "6243d21cdf20d5e2783b39c871633bc0f0e20ad6dde5ac78aefb135e68899da0",
+   "output": "85e3a75fd0ee0147b683c5595b92df26cf6079f30d1077ed384b63e25fe73f9f",
    "items": {
     "screen": 2,
-    "devices": 6283,
-    "stops": 99720,
+    "devices": 6281,
+    "stops": 99830,
     "harness": 8,
     "output": 3
    }
   },
   "power": {
-   "screen": "30736ce925ccda4d61bb02e25ef6c37eae686f64661b30429aea090406b632e8",
-   "devices": "935c1ebd0a0d7991c61e8b85372537f5c7a5bb73541d0e38e50074195557a4fa",
-   "stops": "c137c47726fc0a274165bc1aa52e0593bafc193a6c8b9cd20fb385f044b46a87",
-   "harness": "35d6005fbc91c8a097d72c272e5fff31435ebec2d2d30d97ac2c55dc2ed34ecb",
-   "output": "a7e1b3768dfa72da149056bf285edc2b32f50f9e30cc4a4dbba35d3e9df41c5f",
+   "screen": "bf710b138580ce3f4a88bf4c5cf6f69b69757d96d4d60d9b5e29c790a02d8729",
+   "devices": "dc75aa005489832dcb6e89beed96109d9a19627c15b646c1cd05711b448b34e3",
+   "stops": "c9e99831c78345234423a3d43e2368103ad00c99cc3a7b23be4eea4dc1b6e9bf",
+   "harness": "c659b91b5c5083760ca186c7f8dbe0ae397640e6b8d37a20e22265f0b61adcd8",
+   "output": "11173e6309f19c7311fb2fc02a237887ea36e3215a6b74381ebe1535331f0fbc",
    "items": {
     "screen": 2,
-    "devices": 6285,
-    "stops": 99720,
+    "devices": 6283,
+    "stops": 99830,
     "harness": 8,
     "output": 3
    }
   },
   "queue": {
-   "screen": "4fce3e9b485cdc817bf8db52f484eb115797923908fef12e9dd6f6c30c6d2a8c",
-   "devices": "21f5edb546b3ff6ba9f2e0e08f566d9f939cb79c6d3866369e089126f9029dd0",
-   "stops": "51ffc64c6812d3d88228ac522e2b23b0e6a6dc42aa67848e4af24d7f0e8db4b4",
-   "harness": "200e9ce165a1aac7ae75a104f3572a0be5f352d7a822091f98ec5bd64b0c44bc",
-   "output": "1c84d4b518aa46d696070dd6ace9257ed3e2317f18b898ce8bf0e3feef2d0853",
+   "screen": "d3316020d58f19faef5c17cabf44d2385d30da64095070f404d81f3650a6703e",
+   "devices": "7a3fc1d99136a662986e44407fa6f99c45b55ce6555d2ae3a40915da49e9e22b",
+   "stops": "9854c3126013c9cf5ae10345dcd90638b1abf9e7139fe2f744abc472adedb33d",
+   "harness": "042dea7c11a75179e05131726246f4f329e8a0c34e3ac2d9ba92f887e2bdbdc7",
+   "output": "96bc5ffc1a3517c2d46d633bd6a6479258c9ce079afdbd4c27163b4c16ce2417",
    "items": {
     "screen": 8,
-    "devices": 7770,
-    "stops": 238210,
+    "devices": 7769,
+    "stops": 238314,
     "harness": 8,
     "output": 3
    }
   },
   "scp-edge": {
-   "screen": "8ccfeeeae715053404cf29906468097e8d6960f4f22c8b0b84c8654258d4970b",
-   "devices": "be0549b30a7eb24e699c42f8b96b3ebba3032f51c3d3ecd3c65e75c46fa98739",
-   "stops": "9d94a8bbf0b6213bad0df25ae6bbaa91c0b2ebaedafeeabd921c978df8475ab7",
-   "harness": "300540890d47f5123fe0af9a77477d5d7b37a147cd7095e81f945615e79d1fd8",
-   "output": "96faca16a10c8b77a8bdd91760f150f697c683ad4ec2e0ab9771b44d42a70995",
+   "screen": "6be0e30344403005ccddd576389aa95f8f774d46361c6cc5aadb9fce0d7863ef",
+   "devices": "1de97d4a7e07cbe5478417adf86ba8a832f7cd4967d64ed8d2f6bffc2acff326",
+   "stops": "40f7f9ba7a259c2e074142b21fc34dab691d897e9905c6493a8285be1d057eac",
+   "harness": "2f0bd38b1d719d7cbdb311498733adb807a73481facb1dc0d68c2e30f0ce41e8",
+   "output": "3876e6bfb72624d701a252e315c3c14cb6e77c4f3216bdb8168205ad30503d18",
    "items": {
     "screen": 5,
-    "devices": 21123,
-    "stops": 232093,
+    "devices": 21120,
+    "stops": 232845,
     "harness": 8,
     "output": 3
    }
   },
   "scp-replay": {
-   "screen": "097499453833b7b33eba4e99c8cbe43311513afe5e3537a2aa9986c899081f4e",
-   "devices": "56e4ff46a8b984e9821003789e7ed7828e20765538bcac3d09aa5661cf7d9b71",
-   "stops": "0ce78c317f0cffab7b701eab18f6a49264d50e466a25fac7aa66b96d833324f9",
-   "harness": "a3da0dc0086878f2742d07a568b4eda8bc1a6021480d1e37a4c16e1846831ecd",
-   "output": "e1ba381ada19f7649eba398cc5cbba2dddb62c5901b9ae12b3b4e15b97a5a30c",
+   "screen": "f00042f78cd9c3a89e04bb018dc8f2bcf7b3e3269c7e0a31e3b0e2673c661457",
+   "devices": "554a2eb7a3b753c9bdb5e05a88c4cd29b3cd76d972ca0d5421580885c8b23eb2",
+   "stops": "72ba81d2a13313a1f43e6209ba0090f6754bd19f3ed08dff6435a26a8f9473fd",
+   "harness": "ef4dee9139ffa4497c17bc5ec5cc3402b24b620688fa124fa2c4a85db3f24f58",
+   "output": "e551e65fa6e44748a4be00203e23628b7014e2e0a51ca438a2d209b017c1d361",
    "items": {
     "screen": 3,
-    "devices": 33163,
-    "stops": 348945,
+    "devices": 33161,
+    "stops": 350206,
     "harness": 8,
     "output": 3
    }
   },
   "scp-timeout": {
-   "screen": "77ff48b1436acc92e8c0dc07ad37a16a13d4c70816ef7282aa5b759e12fda4a0",
-   "devices": "7d74f2c0909014e1ef25abc00cde7250d889793c2e95770e24b0f781347d0dc7",
-   "stops": "30697deee8b843c8b20ac67752736f4f08c491ac2abae013cb518292b843b45b",
-   "harness": "856781e1a5befc45a9050a994528316297038bcc8f8fe1975bb6dad36e1ee865",
-   "output": "74580b73e2503d89cc6d267f66a88c728168e93d06c2845065cd726e6ad54c89",
+   "screen": "0215b358e44a3fedf84f5da893580ed19dfc0237428a8b2cd4ca507f23c84e47",
+   "devices": "e05c753837f67360db9a737652991e4b0d0afe3d8f23204b784a04ba6648d34c",
+   "stops": "9f690706f1028eb73ad80305065832e7cc657b28c386ad8eb0c887d2a1611194",
+   "harness": "662c6b8d2dfdb2b47e32a97f85fea55f69d5401dd11c333f506d5a58d2ca991d",
+   "output": "3255de781774a93e33924201dad9b88910e69e7d9a4f2ea2b0fd4ecbdd0986db",
    "items": {
     "screen": 17,
-    "devices": 33346,
-    "stops": 349744,
+    "devices": 33257,
+    "stops": 350704,
     "harness": 8,
     "output": 3
    }
   },
   "shoot-evf": {
-   "screen": "79d20632d439bb9117592296eb8e7b2f9e2f3cc6e08b933f6ade77cc33de67ad",
-   "devices": "0c1d3909aa15e1ccd438c54ab585040d08ae5cf622898cd9355ab3f650821a19",
-   "stops": "5ec3d3bc8ef794dd1f6109182ca17aaf491f9c870209c99afa83666028c89e3d",
-   "harness": "f4e8ba9391c28dcd4b6097e525bc74d4058ec598e38f8f62c2534f5742787485",
-   "output": "8514f670c527bf702ccc065456d5c90e57deb2579eddeb128022681cf5cdd0dd",
+   "screen": "232bf2b24db4c3c0b42d5e5c783d14ff63a47a06c59556d4b49662debca19891",
+   "devices": "afed1a21c13031bce0c565ebf962459ea4f4fad022f05d4b5cb5846c6e7c3d1d",
+   "stops": "792c362dbe8811c6ce5eb0fb67561a07b027cb1f41694c8ad8d75063b44c8db3",
+   "harness": "9094fdc414ee6b4da7933f2494f7f9a55273d8276640277fa84ee837b54d0136",
+   "output": "a421c89ef64b8367d3d6a2cd51adaa65725ff94af038fdc80f3da331157f9371",
    "items": {
     "screen": 22,
     "devices": 5998,
-    "stops": 66648,
+    "stops": 66755,
     "harness": 8,
     "output": 3
    }
   },
   "shoot-tft": {
-   "screen": "b5fba3abab6dccd3b6deb08242998f112af3295ebb5c3313d94f99e36bc8df34",
-   "devices": "42e66818269d56af13ecb9f8079ac9188cfc2aafab3c58cf909efc5ad1310282",
-   "stops": "14644c23887a8b778984ecd33732742468dd8e8910cc57f2bc3455e1382778c9",
-   "harness": "2245e368f972d7202c084893efba225f193f42f7bd044c7aafcf9fa26e9bcfd1",
-   "output": "c20a92c0f9ed6d31903e51a27046e45618052138051cf7af5e9f3a1e69d720d7",
+   "screen": "c7b62afcd0dd1f96e0fdc9eb0c12153240da387b5782ff879c33bdece3a98675",
+   "devices": "742f6358ca3147811867aaca0622e02ca3be8190a9a9ca3aca90a09dee18477a",
+   "stops": "6c30aa9ede4a96000586b27e76bafdf7089d890d4d6eea6601abf202dd48c6aa",
+   "harness": "f796ee333ad3ffbec4d4c03ba5b103caa053b7571ce4344e212de8bc9b9459e6",
+   "output": "3fabd6083689cdce9f36a0633af984c4be77ac9f5e8cc6b2320b95149ad373df",
    "items": {
     "screen": 22,
-    "devices": 6021,
-    "stops": 66167,
+    "devices": 6020,
+    "stops": 66288,
     "harness": 8,
     "output": 3
    }
   },
   "switch-scp": {
-   "screen": "cd3e6adc7f50aaa288facba7091e5648621136326f4e982d6772ac98867b431d",
-   "devices": "28afafbc67506b0d69b227a2db89ac91ca6007fe65d60ee1b18e448956179c77",
-   "stops": "e920c559b68d5fb72a7fcd8156c1c9278d8321c294a67dba25fa82fd82bf2583",
-   "harness": "ad4bb9900f1a5a4925a2e87dd4da2293423f5bc8250cb8e5d912a9c396610fe6",
-   "output": "339e69e4dee2ece4e048b2f7786f956ce83e142105d6fbf4b4983ba75abf0c64",
+   "screen": "3317b72df06df46551da7b01ff401d9ffc813b649b8ac73695cf6a8080fd000a",
+   "devices": "f577b5f2bd4095738f7a51ae0ccb093333e1680196808215b8ab3b3b9a64b586",
+   "stops": "260335adb8c7c4b9e35835700f80bb7023cac7ea21741255a6788750d6ac1131",
+   "harness": "d8c41d217e47faccfad03a2027cfd022feee1662e0c8d7150a8bcbcb84dda2b4",
+   "output": "95f09cb5047c9cb1c5c7313c66bd3a3fd5792d223dc48b12c38e4b0cbd8193d9",
    "items": {
     "screen": 7,
-    "devices": 6352,
-    "stops": 157672,
+    "devices": 6350,
+    "stops": 157785,
     "harness": 8,
     "output": 3
    }
   },
   "switch-shoot": {
-   "screen": "18790816c61fe3538b789296f7ed113582380a7b2dd87b0b69fe80d12e516fe4",
-   "devices": "901895fe6a151f48a34585f1341108cf6dd9a7070a9819fef7bd1d53bba8b2fb",
-   "stops": "82e5969c7cf97a2b4204e9022f696d84bd0c467b8be30ac9c9228a78b12f1292",
-   "harness": "f594e38f982c3bc8e13a9a16177de6662ca901f536bf9ba7e6a6ac71d2693aa6",
-   "output": "0dda30284069e1b7780c98c55648c766e3b95f278ac717527fb09539bdb6a5b0",
+   "screen": "915ff69a759cf8c94c8b0029abcbf1acbd4015a36cec50ec8495827327188503",
+   "devices": "35b710e69adf1278135e5602bd5049db6f0b3e3729bbcf362b16ebdcda95b9b0",
+   "stops": "aa980a177235c01f41c1af9ccb80ec636a3fa006ed97236b9c8dd3557bf5fef9",
+   "harness": "83b02b5e0a09f143423e812278381ecdb3e6dc01acdae65947f38a866a42f5a9",
+   "output": "b376b78ba61ea8257bf1b1d215c7cb7e13e1dc889e25eb474e11b94753d6309d",
    "items": {
     "screen": 6,
-    "devices": 6415,
-    "stops": 162242,
+    "devices": 6413,
+    "stops": 162353,
     "harness": 8,
     "output": 3
    }
   },
   "tokens-3b": {
-   "screen": "0b4209208e5f9219a45ea4d7dfe1ca09707bf148a478008cfafe7417c473aca9",
-   "devices": "f1d85b7001295dab829056927c5c6705e11e2b6c1c4bbff35183ca8b534d1238",
-   "stops": "8e61f897cd94dc43f956374ea8ee2ee503af05e26ad9d842fd0435aaa3e71f0d",
-   "harness": "b9e64e23c0a18b59f3395e1c07571774f1ea2556a57af0f477086035200e254d",
-   "output": "cb8a9def9602773b00f973b4bf580b6d72e247630c5a7a2ef763fbf390218cd1",
+   "screen": "d850458c59d5e833e60044e3d1b9ba95521d5d5578ef7a08e58b132faf47be74",
+   "devices": "849cdd7ce2b0aebf9d9cf35f24aeaa5693a072bc7bf008f04bee221c15d90114",
+   "stops": "57170f285300a9b2cb34f5d8bb436ba07088fa82d4c59e8f323323eb12bd7177",
+   "harness": "a8c8ae72ef77f0227f7ec0e27707ae881133f076115d3e08a3af03ab384a8696",
+   "output": "ccf621abc530be815a93825de8a2cfb39c17f83f6f3914a6ca87f9f80d75b9a6",
    "items": {
     "screen": 9,
-    "devices": 6087,
-    "stops": 117984,
+    "devices": 6085,
+    "stops": 118097,
     "harness": 8,
     "output": 3
    }
   },
   "tokens": {
-   "screen": "653b7dd34f5b3f42f9bc9bf6e4f56774030528b249e62ea379151e2b703eb8d6",
-   "devices": "507244a0d69f9abf2f3a3b56f692993abda06c372283dd132c9058619fbc337b",
-   "stops": "6609c557f663aafc03dcff9947bd43f62b93fee33abab1864396bd3135effb7c",
-   "harness": "a11f78399eb0286d105867ea159b2b426f29c7766967be1b13f72b4d41332a7f",
-   "output": "b02e58601fec22b20bc11ba509b4fc044142b0ce397d2db9eddeb36a300cfa59",
+   "screen": "211d380153bfca63d1669bc20974a7adda9330182167f7ce627d8aea6e65ede5",
+   "devices": "11f6ab130d94180ba6bd476372d95cca7060b4bf41db7468e3fcf857cbe3ebb9",
+   "stops": "7ad77e7427c6253e68b939c9a5cccbbaaabef39ecc13add5a7cdd01d9bf60cab",
+   "harness": "47ad0d6fb0dbf9793d07bf29281eeb32fa4bfe35832008747ff1e250ad1ea2a2",
+   "output": "dedc581ba106e92f1ed4edea6747a1c97a95aa34afbd31572af88d67856b3dd9",
    "items": {
     "screen": 2,
-    "devices": 5649,
-    "stops": 82515,
+    "devices": 5647,
+    "stops": 82628,
     "harness": 8,
     "output": 3
    }
@@ -1463,7 +1463,7 @@
    "devices": "f4ad7d3389ec1b66102bfc1d6207b206145fb40e7ad547ea8be96d3bd178d341",
    "stops": "66217d98baacb13d559c5b4da4b949dd35a1ac574d4f6fb10ac3e338be82c550",
    "harness": "2444ca095f9d4d38b1cc216ecbe6e7e5c2b07433911229b9431a55692631c3b4",
-   "output": "8f4c8adaa543f0b7bc4bb5b571c43157d2b06ba59de7cfa20ed8e72b95d27484",
+   "output": "ba68353360a4b73de9d21d0d95e4cad7d34fb25965670f0b3241058c5b6f0a79",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1477,7 +1477,7 @@
    "devices": "adb4a1e9215c14c345580de950be4fb672c7a827ee2741b584eb3afc936bf1c2",
    "stops": "5ad769a74eb49b7462a795582ffd66c234670f96140e384e98e00196f8b6b921",
    "harness": "434282b9009b7ec53176c3ef76b8114522a094ea7040c9bd4d349f08df0d98b1",
-   "output": "2c9f53c3196a1f0c4a897e60d1a561c984d3f6f0510793891366b596708c4c6b",
+   "output": "2825ef7ed0f722ae8b86f50c9a56ab39b99d418366f2463bc939bb3548bb13d0",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1491,7 +1491,7 @@
    "devices": "3e14fea0d63737ba2510c593f393db44c6e2da48b54e4cf69c3c45ab72349908",
    "stops": "65e03e14298177aecd8c3893903634a161b655a0d1190250d3b2e50ea3c6b52b",
    "harness": "a661103364a063b0fc7ff10eb6d3835fb5ac232969ac20fde6902e8848088660",
-   "output": "dd8bb9285b8208ab13dca0ee2b9610ea494949f227901afa68787492f3886260",
+   "output": "08efdf99b675ff78ba6a97c5fd8d8f59dad0378a7a33a1d384bdf73ce2c341d1",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1505,7 +1505,7 @@
    "devices": "1d60421142a9bde0e289a5044681e354fd95aa1f1bc9f238fa3e08c2920df7a3",
    "stops": "b66d910be3ebee23d03d68904b11ea3fb8d5d3a78cadf7ccb0ecc5243fccb952",
    "harness": "d35dc73ecc1daafec819019eec366a25243cca5f7dc3734dc284553cffc36b1f",
-   "output": "f69489bc79aa8a14fd8da5709cb91928d37471c72296db2d307e478d0418285a",
+   "output": "a0d511f13def1d245667a0f6d86df1cbd56c7048d58acd1d4f7d2f26e9a2e64a",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1519,7 +1519,7 @@
    "devices": "6f90a198fe1e30b09e078643e843567b5fa4b32c47e6e8e908bf71fc4521884d",
    "stops": "610f062b3588f0ed420da6fd032858fac6fd015f4aaccd377b6a219bfc2654cb",
    "harness": "df51423e44407d8ef6b09fcfc605ad7153c4b784ac1dc153f36976e98da2750d",
-   "output": "916ebfda2b885a873091d736a4d79c7a60da02dcf47dcbef317da3cf231fcce1",
+   "output": "a4e97b7aeca2fd5813a469af057057c5a836fa42c3c99ee8dc4b2d6dbbdfa27c",
    "items": {
     "screen": 2,
     "devices": 44,
@@ -1533,7 +1533,7 @@
    "devices": "e65a28b0cca6854527305bb512cbccfda6665a002a30c48ad8882bedf32fad2c",
    "stops": "66217d98baacb13d559c5b4da4b949dd35a1ac574d4f6fb10ac3e338be82c550",
    "harness": "34ba8d0a4f76564340711a23901186ee4ba19a9a0e84385c7369afb5dff2f18c",
-   "output": "84fa0b239ac74b0ddd67c55fa634cbe0feb882298fda2066d570e2c463ad7ff7",
+   "output": "3543b6fb44f9180dcf5f634b6c6765b1bb63616f88c3c39e63e30a0144183ac1",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1547,7 +1547,7 @@
    "devices": "95281e18012001ac0fe864c46f340a01c89f095bd4a6a80ada63a359a4099168",
    "stops": "39739d23ee963809b9c11bce4149d85ad51c7b057425313a8f78c7bc811b41fc",
    "harness": "6b2d2b5144a66397f2d977a178f42375365aef23742f288b9d2a35d3dd475089",
-   "output": "7666008d7df55e2d51886bc65f8b1e6dbd98cf7cb2294c47b8f6d36f794a6dc7",
+   "output": "7a6b8a2815841e601b2deb432314a56cd50fb0909ac1273d93f737ad8a22e50b",
    "items": {
     "screen": 2,
     "devices": 43,
@@ -1561,7 +1561,7 @@
    "devices": "df3f8781344660480fc190cb29a97f677fc62b8efd1175b537eb80aab2f37280",
    "stops": "3909b43eced784c4f14d7eaff4e116086255a16d967ec55522b3d70a961afe63",
    "harness": "d29fa1ef6866b70adb858bec1a8b48205c5d05433173bab22e3003b0df0185ec",
-   "output": "5bb8c752288044a58b65a63991feb0b8f8afb4eff9c71422f03f95f7e091651d",
+   "output": "d584d0609da65f48d62cce775268b39f0039d799fb7b149a2924b78be5950d7c",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1575,7 +1575,7 @@
    "devices": "8ababdddbb6de16343755a298b49aba0d6a124f7922774c4a4792ff0547bcb09",
    "stops": "904a10863404ba1b1b244f0ff76f8e300b1a518092bce989c6ea49ceaa5e2190",
    "harness": "f6d122a0feea91c250a2ea8dc418876d0ea3fc2b0210901bac6c22da2c25bbe0",
-   "output": "de2736741b0cb5ce9c2ab8236d0044d0d89243caf7dabeb94875ac72ef9fed78",
+   "output": "5b548ce275fcb28276181b07af7d58266015e9f4d6828a763041fbc47d5c8e38",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1589,7 +1589,7 @@
    "devices": "17e77960dcdca5a453d1d3c5fbb7f37e2db2e23ffa3dc19f79cbeab3705c344e",
    "stops": "51f6b5caefa5d460c2a7a7bb402d84c413421e5c30c4a10aedab8805c40a65dc",
    "harness": "6ce856ad486435029f10537b4aae69bd773665dd89ac0dd65fa010ddc0255ee3",
-   "output": "1c172332f3e659f11f1b85329c4c5aee586507f0fbc3bc464fbbc028acc36793",
+   "output": "b9e941f8b6ff9a5c4fe5853cbcb7af10fd0eaaeaecd4f1044023c34f350e9cf2",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1603,7 +1603,7 @@
    "devices": "9e0de78f669893a5c0a7e6caba7572a84e191dce7602ae2e92c0f71150b78552",
    "stops": "f62da3977d09ccc1edc17c8dff0b4895427e3013b20658b11e3be908affa69d6",
    "harness": "f33df7f118e8b72202943f5f73240d49998ba797d534a2c6f95df47795f0c8bb",
-   "output": "294b7c40e441fc5be5de70b9d93593f0c24b94fd093ba31f3665c017a548f5aa",
+   "output": "5a3fed626de38b7306a9ed867ae44e706e01a90e601e8179ae59c8d7101c563c",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1617,7 +1617,7 @@
    "devices": "dcb65f4aeeafdd85b47619f60b72f688ae8ca4e1ada15d542e58248215eab11f",
    "stops": "b363176da7248234611765a792ca3f14616514c801332e23dbb7012ba0fae70a",
    "harness": "f0ebc111b4389f76da9e9802701f843e9e8aa75f4e73a35b6d792db3e2d1a195",
-   "output": "d59ecdb1d48c22d1cfa6019522624e4c7e755954bfe036aff58869b0b1bb802c",
+   "output": "998c8a5498749cf738e13916108f624f06ef087b0c0168d1534d7b651e3149d3",
    "items": {
     "screen": 2,
     "devices": 3,
@@ -1631,7 +1631,7 @@
    "devices": "78768f7bc77217ea468b393bc44173ee53156b24ad473f7249db2298b1749cc1",
    "stops": "0f1c492047f484608923f584bd5790106cb9ea807935e2421a602915d2ee210e",
    "harness": "e3e6f19bc113a7c3759e4fb598b0859e6c728f2890494fd9b58ecc1317ee61c0",
-   "output": "e3a8b7b1bd1267865a3f7530d49616c2f0ad1cca53333bb20abd1304737f04a7",
+   "output": "364d78abda1198d8fd11f49d41999c53c6d345b1f91c51596614d434d55ca965",
    "items": {
     "screen": 2,
     "devices": 3,
@@ -1645,7 +1645,7 @@
    "devices": "004decb3e24e573082d1c09aee5252a3df91fd88154e1aeb93009f8e60d57d50",
    "stops": "44f8902765c87ef3555eee79b5e6a4f4dd57c08d4576017c3724f902f7e2540a",
    "harness": "4d2310bead41ee1424ddefb5e5222630df6face41f419bffa14d34068ac1206f",
-   "output": "4e76b7b7fe6583bb753e16c2c7d9808ef50f9736b6aa88b207339b0279b4c369",
+   "output": "069a15d071af9e5d1fea4fb98843c25a9a5acbd1bd8207f1f5f1f6e292411c4a",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1659,7 +1659,7 @@
    "devices": "78f4e2160b1d516e1ec34ee02b1bc73c9a12c86e71f96ba3b59eebbd78ced837",
    "stops": "c71cadce88805a4b61f3bb625db9b6c94e85f1a9a24aeb7d7824aa15d0b2889b",
    "harness": "fb86e3b8d0e161ffc02c134217795bf32efd3d51673781a4d94ccfc449e1f5c0",
-   "output": "a9beabf3760a56b2830bd53457ef5d63294a7060e98d4ad7340fb0be96fa90c3",
+   "output": "f82d67a23b007c28fe0e96c65227ae67812ec34d861d429796798a36cf76eed1",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1673,7 +1673,7 @@
    "devices": "adb4a1e9215c14c345580de950be4fb672c7a827ee2741b584eb3afc936bf1c2",
    "stops": "5ad769a74eb49b7462a795582ffd66c234670f96140e384e98e00196f8b6b921",
    "harness": "79e2eb39adf979e8e608766a57728afd98ee43b40a7bf14d8dc9ffe2b83490cc",
-   "output": "070d582fcd1a2b5045ff838b758f34d0f29a7370c4f8b03163b1ed6b13818b04",
+   "output": "7bab1c88092406c9e8d27d7ea4b2db4592d332354d13d414c4c581cc7116677f",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1687,7 +1687,7 @@
    "devices": "50b0bf57522970a9cd5f42a8bcdca8152e0a146941ebe566d84edb0b62bbbcad",
    "stops": "8411fcab017c36c49b2d1388b72f02e4db5f2a714704f4a93ed1c98cfb594cc1",
    "harness": "e3be881a4ac777e6c55755387f74ecbc3d819d632d550b8163ef1e4aa2783932",
-   "output": "c7500530540eb3650226710b7b75016ccb88c5f132d3f3143868c39a5e4da2d8",
+   "output": "3e64628027f9922071cf5500f9f76aca18d4a4b6f6e8a10b0b36f60f9f96874b",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1701,7 +1701,7 @@
    "devices": "dccaf72f343f74e3b7b963b3bf2c5fd1358d1f6357e817317dceba31b6f6ae3c",
    "stops": "22b157e57fbdd64810018f95b580314b1c7dfc36fed25c50b50edd65c7352be0",
    "harness": "64bd873aeb802d9a96a899b1ad3c07b80bd3e1287c392d943eaac63c53abfd08",
-   "output": "2912202246c68efb5ddd822e5ada4168d958d3966ffd402d31120a5345da7620",
+   "output": "11f9da0eb51fa167aa01de9e45abc2b46a4ac41e78af9ff48590e0b6b024d882",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1715,7 +1715,7 @@
    "devices": "3e14fea0d63737ba2510c593f393db44c6e2da48b54e4cf69c3c45ab72349908",
    "stops": "65e03e14298177aecd8c3893903634a161b655a0d1190250d3b2e50ea3c6b52b",
    "harness": "ff1a326475f789c0c1809cb9475977412bc5f84d58883a1bc2165bcf793f5aa6",
-   "output": "480909de506f372ee941734d4049f73f2f9d04dce552bc2c3d571fbb7db5d459",
+   "output": "d5d7f9f6a1760a7fc22fa04b3fb2edf358a441e139dee30f5fd2f0c2a63d0e46",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1729,7 +1729,7 @@
    "devices": "1d60421142a9bde0e289a5044681e354fd95aa1f1bc9f238fa3e08c2920df7a3",
    "stops": "b66d910be3ebee23d03d68904b11ea3fb8d5d3a78cadf7ccb0ecc5243fccb952",
    "harness": "010a1251ba1c88a06947d12e3ffc1338b9ae47960cc99f324eb5f1f2a427b774",
-   "output": "6984ba52a7bbc123117daecc6a809682b0507eb9d304808076b06fb1977deec7",
+   "output": "d9e12efa75ebcd72c86238da756068e5c7ebd8da7c57f991fa69d7ccd4083e1c",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1743,7 +1743,7 @@
    "devices": "f4ad7d3389ec1b66102bfc1d6207b206145fb40e7ad547ea8be96d3bd178d341",
    "stops": "66217d98baacb13d559c5b4da4b949dd35a1ac574d4f6fb10ac3e338be82c550",
    "harness": "8f35dea9e5d11b01e05878fb0bd4da58892030d42207088f942f1bed2e37db33",
-   "output": "f21ec8348cc52ce3dd5126582b9a93dbf4813f792cf1c003cd56ab140b572d1d",
+   "output": "a714b9666011a9e5456eb453bda5650fd45893ebd78b6c4b7e2c043e389128e9",
    "items": {
     "screen": 2,
     "devices": 42,
@@ -1757,7 +1757,7 @@
    "devices": "6bda0fbe8c4ae9c24092d769bbe9da62d2e4f4eb33c5f6d99c4de30675afa80c",
    "stops": "379ba2a2ec53bdf74df86d396cacab807057457d5de1438d4f790912b8cba8d8",
    "harness": "223e98ba5da930aaa366e8c0a518378fe2ef2be51a260f34afe5ab69afca9a46",
-   "output": "b99f687620d4a203ecbd1b738254835a1d8ebc6f184660507883ea9d702666af",
+   "output": "76efd72011fe38c53420d0bf5dc85527d89599e30b54cdc0d5191bb34bc08333",
    "items": {
     "screen": 2,
     "devices": 15,
@@ -1824,42 +1824,42 @@
   },
   "check/nav#12": {
    "screen": "d999ea18f9698e8fa67969c370e0d5c0eec6b65020d3a2dd53cd866d8211031d",
-   "devices": "a1b5815391fed912c328e4b494f712bdae0e307d1f241176ed9c3dd50ee561cb",
-   "stops": "809334fbd8407dbea34ec3ba18a01d6fc5cfe135a7ee81575ef3a11fce6f7ca4",
-   "harness": "8c83d189b57258f5c343837c18cd987a21c1eafcd3176793c946e21da8e2e6f6",
-   "output": "eddb25cbbe6a3e5e32ac746a18d473aec2a3b9257e74644f27be47d3f2c6a7a9",
+   "devices": "53427ea1a7747e8341560f046bc3bfb49a9840ac7c3404cbe95d5e47833fa7ff",
+   "stops": "c148e9aefb0c58dab67516aeb919b5a0251c9e4cbf56e287605eb660252bfc4f",
+   "harness": "7cc83a105f668c642db76401c0181e7e1987892063fa6aa2890ada2cfb30ecb8",
+   "output": "2c2a64d6f5b364047f4fe428cf0272a03ddb9dd15e4d18acd4d3bca804457c0b",
    "items": {
     "screen": 1,
     "devices": 16449,
-    "stops": 60991,
+    "stops": 60993,
     "harness": 8,
     "output": 3
    }
   },
   "check/nav#13": {
    "screen": "d999ea18f9698e8fa67969c370e0d5c0eec6b65020d3a2dd53cd866d8211031d",
-   "devices": "ffe31129609c0317b9f4efe87b76f40a586d18fc9583185e3f3aa2cb94ec37a0",
-   "stops": "42909a237ed5b5f2872f92c946c009af727f51a19f1d31941481ee3c4b4db4fc",
-   "harness": "b3e8f14a17768e7fbe7a71be932d1a3ca4a68f8998ad3218ced1c620bd4944b0",
-   "output": "15ba864bbd96cf56a9cc023cb0d6828ac89726cdb3916f576e009196f148018b",
+   "devices": "d560f11dcbeb98882e06e0a2c03c2952d8b7b6b5770c32dc0cb963ffaa481eea",
+   "stops": "05ef87ab59eaf688ceee3596a1e765b96fa191d14b667b0bc51e5f6caa3e7aed",
+   "harness": "23d13e02d9b06d66022a6c6d5ce6816681c58d94f9957c2f2cddc90108b76fec",
+   "output": "81d6807458a0a8350dbbfa282b601629dc0d78605bba453ad2882caa4cb0668e",
    "items": {
     "screen": 1,
     "devices": 16449,
-    "stops": 60987,
+    "stops": 60989,
     "harness": 8,
     "output": 3
    }
   },
   "check/nav#14": {
    "screen": "f238b81188fb6ba7a2d81d866d215469179045ef432084f5965de0dd2875617c",
-   "devices": "eb875c3b98215d781530cffb5b52593bd14897e8765554acccba1b75607e1a8c",
-   "stops": "5f1d5e08846f950f0b97e1be05d6edb434b6b03dc988ae8ff2d1671068f9706a",
-   "harness": "afe88623fcdaa54ee90d48964fc74f0cd8dc16e5f4451395a983890bd864ad72",
+   "devices": "15889abe224e10aa2771a64746dc9f60baec929fb2b025a55d23c9d2875f56ad",
+   "stops": "4c71d24f11e201a8e15a7dbc0672bd1b9e6afbf4f9af7a3d901d00e8e4441fa8",
+   "harness": "2fc3636f23c95a9693908e63533dd97ae26479866cce81e72cb404b48d2e8c30",
    "output": "2810da57a83bfdc2cab4d361206154cdf19bcd49f63bf10cfe226dc5338e74bc",
    "items": {
     "screen": 1,
     "devices": 929,
-    "stops": 34772,
+    "stops": 34774,
     "harness": 8,
     "output": 3
    }
@@ -1893,15 +1893,15 @@
    }
   },
   "check/nav#4": {
-   "screen": "a424bfe2fb77c971e782fad0a4da4652a05a88b51138a3d664eb6fd556397390",
-   "devices": "5a3ceb663a27c5df31927bf0f943b8a500d23b36a079ef06168846352478b487",
-   "stops": "8e5c269beef579931aa7bd937107e4390bb045f0b0f61e9e7d2f2e419aa36932",
-   "harness": "54e5324bdfb6600960ec4c06450da048f39b5177c0bbd951a484f2f72e7b2376",
-   "output": "8b7d4ad7f827b62803ce3e1b336f70019933ab0570ea27d2fb4e81980d8a4116",
+   "screen": "49fd0fcb3fbd490ed24b5e742362378155f2497ba144abb21b5e4b4728670089",
+   "devices": "8b0945a6f4647956e4d4eff6b4e8a63ffff49cb6c787b86b064a15179b9b4367",
+   "stops": "30b56a0bf8702965780e725a3e9775180a5c80bf44916a79fdf1edb89340f627",
+   "harness": "4d1806c37613205a7c11a2d0541755e6ab11dccdeae59817418117cdf4e80188",
+   "output": "b45fd69fbcd2a1f7d69a9bb471e8ef2c7ec3d489b8e1d364bbe646977c3a7b48",
    "items": {
     "screen": 3,
     "devices": 312,
-    "stops": 33393,
+    "stops": 33395,
     "harness": 8,
     "output": 3
    }
@@ -2019,15 +2019,15 @@
    }
   },
   "check/nav-mut-b7-no-task16": {
-   "screen": "e6aaa87bac7c81548f3bfb2ef4d9e63670f649665c0c01a29cf8c258af8ef7df",
-   "devices": "4837cc56a49a6faa58d31fab4f214227d9898923dc9b4a808f1581718297ead7",
-   "stops": "43fddcc08083eab522028a73c377772a480a2674f1af289743ec463d4f067384",
-   "harness": "88f8d85f989a365597cc0d297897aead2541502bd1b11d50e354bfae066fb77a",
-   "output": "0f7988982ea3a7b35c9918bb2a1adba421d22f558adeb850b9eea9b2adaf299b",
+   "screen": "f7b338c1a25dae4ac1bf68f1b70c223923c6340216a0269e37e9b43ec7cfccc7",
+   "devices": "e9b071bca1dd5fb774cec48b70a22114b8a1fa6dd709bdd444a359716543dd51",
+   "stops": "91ac2ddfc0a1561b441ca03989219ca1b2d2afe7529afe7520f3ef01363047bb",
+   "harness": "2a4b74abccd6907022fd6ff8970fce00bdde9d404679e94c8eec336eb9e6011d",
+   "output": "05cd38e219e5bd17465b433b6556e4758a783ca8fc4822a3e1df4fc21a97618a",
    "items": {
     "screen": 3,
     "devices": 734,
-    "stops": 88002,
+    "stops": 88004,
     "harness": 8,
     "output": 3
    }
@@ -2751,7 +2751,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "d02c65c96bc5d2e9b7a0fbfcf46954871b44e5e7997f7a81ff6c967ab32983df",
+   "output": "94aea5de678c9e3b827b14f1c79df03c014d491ac658207bbe2307cdfc6c4324",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -2765,7 +2765,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "f1401e496c3adf1a4533aa65d4468dea7f29e5fc719d731bbed87ebcdbd5e433",
+   "output": "1b872526143d49211e458eca53898e1799afd5eb54c971e7150345cc77f90fe9",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -2779,7 +2779,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "b29db2945e55c2b8f599f7e770289c74ec68564269259357dfe0fcf80c54c5a5",
+   "output": "35800b3fb872f3ec75633a2a172b6ce22c4988050dd51debd5e3c5391a12e8d5",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -2793,7 +2793,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "d02c65c96bc5d2e9b7a0fbfcf46954871b44e5e7997f7a81ff6c967ab32983df",
+   "output": "94aea5de678c9e3b827b14f1c79df03c014d491ac658207bbe2307cdfc6c4324",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -2807,7 +2807,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "3f6d0168dbc6f1d3572c18d6d46b33c7431deb82ea7a7cffb2dbbf39d401faef",
+   "output": "08acf101f73b30f16e0b24427143e2a67cab3d62a8055bf029da13419e34b77d",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -2863,7 +2863,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "7a91801cffeff3391cb9b2221d4b20319bb1533751f6935b4189bb4c57f36022",
+   "output": "5fc0e66f5c6a22b1bce8a40563ccdf99eae4e906ab145d2094efe8dfc7b61fdd",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -2877,7 +2877,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "4a5bef325ecb1234616fbb3968a1d6e1469c6af773f403d0b89d8b2c44e700a0",
+   "output": "19bef84ccd934358cf72a84531a917dcfb4f302b4e619c7ccdfe63e8e188107d",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -2947,7 +2947,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "bd805841e93e16243f72d050f7b4b7f240b8dd83259d2b4c87fd2b56f271d9c9",
+   "output": "3b45770638a71eac8d96bcd2db12509a07285b9bc72aaa85e7b78c06d2e8cf08",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -2961,7 +2961,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "640a96ff10cf606da5aea388c53261a628bef16660cc7d295856d707ebc6813d",
+   "output": "ab053f243954955c8ef81e780919c79c1d6dd36edf49616b773b7df65ea9ba4c",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -2989,7 +2989,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "b29db2945e55c2b8f599f7e770289c74ec68564269259357dfe0fcf80c54c5a5",
+   "output": "35800b3fb872f3ec75633a2a172b6ce22c4988050dd51debd5e3c5391a12e8d5",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -3059,7 +3059,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "ad17dd6e200df457d1f52254adabc5c00bb9ce9acb6035abae29df016d6d2f99",
+   "output": "0c4865a5a1ce39342b665e01e26a6ff52855200700691f958ce1a4d4d238472f",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -3283,7 +3283,7 @@
    "devices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "stops": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
    "harness": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-   "output": "be22132f1d2f8321cf38f7fdb11580bfd3ab46702cb5f0cc055b65085d6119fc",
+   "output": "94650e17b7970c8c08d8ad7f653e7f84b182cbe8cb1cc2f81eaf33aec190ca07",
    "items": {
     "screen": 0,
     "devices": 0,
@@ -3364,14 +3364,14 @@
   },
   "check/nav#15": {
    "screen": "621644e4fc09e1cfb5b75226bd6867563f437d15fe7743a40d444d58de25c39d",
-   "devices": "b94854203eebaa1a072613473941934655607d3d8b876c8b58b6c8386d97bab1",
-   "stops": "6daa1c06041285291a3377a986e2dff8dc9581a8a9cfcc358adc7f25753ab608",
-   "harness": "aed4e9708bb3fec9c07a230c0a062249bdcfe5407f1225e344fb8c44c26a176d",
+   "devices": "4f517877b595cc82f868980cbf72111edd99c7ea475d8c2f526a7df744efa499",
+   "stops": "b7365be6dce8646b0ffbf9cb061fb31c0745734c5ba88d9e9a5042c6aa518f1b",
+   "harness": "a0094e6300386598f5d1b4e95805b48561b74a23a7a22528273b783032d5f291",
    "output": "1ee4ca749ec7b227ef29ad1dd589394426a0b7eb6e98fb91f56757719c9dc17d",
    "items": {
     "screen": 1,
     "devices": 97,
-    "stops": 14752,
+    "stops": 14754,
     "harness": 8,
     "output": 3
    }
@@ -4386,6 +4386,12 @@
    "commit": "d1b83781",
    "sessions": 73,
    "reason": "round 2 of 2026-12-13: touch INT on IRQ 132 (A-TPINT, 4.4.6), DBG_MESSAGE_CPU1/DBG_OUT started on E143 (4.6.19), the body expander's FIFO and IRQ (4.7.31), UI_IN's A/D polls (H-UIINSTART, 4.7.30), check_menu/check_nav's adjust and Bluetooth rows and N9 (menu spec 16)",
+   "evidence": "firmware"
+  },
+  {
+   "commit": "fb2bdee4",
+   "sessions": 67,
+   "reason": "round 3 of 2026-12-13: the queue bind tables' init at the start (H-QUEUEBIND, 4.6.20), H-STBPROP at the play bring-up (4.3.48), segments 9 and 10's steps with S-STAGE9 off on E143 (4.6.21), and check_menu's decoded navigation and row state (menu spec 13.8, section 17)",
    "evidence": "firmware"
   }
  ]

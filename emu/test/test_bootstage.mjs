@@ -13,11 +13,16 @@
 //                    Controls on copies of the block: the wait before section 8's post made one for stage 6, and that
 //                    post made one to CPU 0, each read as such
 //   bootstageSession (a play session through host/session.mjs) after the open the stage word holds 0x7f, sections 1
-//                    to 7 (0xff with CPU 1 native, E143's default: its segment 8 step sets bit 7; 0x1ff under control
-//                    camapp 3, E143's default too: S-STAGE9 sets bit 8), and S-BOOTSTAGE is in use; on E143 (audio auto) H-AUDSTART is in use and leaves the word
-//                    as it is. The controls, stage_bits on the same lab: section 7's constructors reported failed
-//                    0x3f, section 6's 0x1f, run_static_ctors not run 0x1f (the memory managers' table, section 2's,
-//                    runs at every lab's start)
+//                    to 7 (0x1ff under control camapp 3, E146's and E147's opt-in: S-STAGE9 sets bit 8), and
+//                    S-BOOTSTAGE is in use; on E143 (audio auto) H-AUDSTART is in use and leaves the word as it is.
+//                    With CPU 1 native (E143's default) 0x3ff: segment 8's step sets bit 7 on core 1 (H-CPU1SEG8), then
+//                    segments 9 and 10's steps on CPU 0 bits 8 and 9 (H-SEG910: each step finds the word with the
+//                    bits below its own alone and leaves its bit and the highest-section word n, each with A-DBGSUP's
+//                    accesses by CPU 0), and S-STAGE9 is not in use under camapp 3, the copied mask still S-SECLOADED's
+//                    0x3ff; the negative control, mutant no-seg910 (a Player session): the steps not posted, the word
+//                    0x1ff (S-STAGE9's bit 8, bit 9 clear) and H-SEG910 not listed. The controls, stage_bits on the
+//                    same lab: section 7's constructors reported failed 0x3f, section 6's 0x1f, run_static_ctors not
+//                    run 0x1f (the memory managers' table, section 2's, runs at every lab's start)
 //   node emu/test/test_bootstage.mjs [--session]   (OM_EMU_MODEL=E146 or E147 for those bodies)
 import { callAt, bootState, sectionLoader, ctorTables } from '../src/fw/facts.mjs';
 import { bootLoads } from '../src/fw/sections.mjs';
@@ -129,11 +134,22 @@ export async function bootstageSession() {
     if (!s.player.session) { ok(false, `${MODEL}: no session after the open: ${s.first?.error ?? 'none'}`); return { checks, bad }; }
     const lab = s.player.session.lab, word = bootFacts().stage;
     // with CPU 1 native (E143's default since 2026-12-02) segment 8's step sets stage 8's bit on core 1 after S-BOOTSTAGE's
-    // 0x7f (H-CPU1SEG8, docs/hle-gaps/4.6.md 4.6.17); under control camapp 3 (E143's default since 2026-12-03) S-STAGE9
-    // sets stage 9's bit at the application's start (src/lab/camapp.mjs imgpro_init)
-    const used = s.player.stand_ins_in_use(), v = lab.sim.u32(word);
-    const want = 0x7f | (s.player.session.cpu1 ? 0x80 : 0) | (used.includes('S-STAGE9') ? 0x100 : 0);
+    // 0x7f (H-CPU1SEG8, docs/hle-gaps/4.6.md 4.6.17), and segments 9 and 10's steps on CPU 0 stages 9's and 10's
+    // (H-SEG910, 4.6.21); elsewhere under control camapp 3 S-STAGE9 sets stage 9's bit at the application's start
+    // (src/lab/camapp.mjs imgpro_init)
+    const used = s.player.stand_ins_in_use(), v = lab.sim.u32(word), c1 = s.player.session.cpu1;
+    const want = 0x7f | (c1 ? 0x380 : 0) | (used.includes('S-STAGE9') ? 0x100 : 0);
     ok(v === want && lab.stage_bits_set === 0x7f && used.includes('S-BOOTSTAGE'), `${MODEL}: the stage word ${h8(word)} reads ${h8(v)} after the open (S-BOOTSTAGE ${lab.stage_bits_set}, in use ${used.includes('S-BOOTSTAGE')}), want ${h8(want)}`);
+    if (c1) {
+      const steps = c1.segs_after8.map(({ n, word: w, highest, reads, writes }) => [n, h8(w), highest, reads > 0 && writes > 0]);
+      ok(JSON.stringify(steps) === JSON.stringify([[9, h8(0x1ff), 9, true], [10, h8(0x3ff), 10, true]]) && used.includes('H-SEG910') && !used.includes('S-STAGE9')
+        && (s.player.session.camapp?.native_tra ? used.includes('H-IMGPROINIT') : true),
+        `${MODEL}: H-SEG910's steps ${JSON.stringify(steps)} (want 9 then 10, each word its bits below and its own, A-DBGSUP accessed by CPU 0), H-SEG910 in use ${used.includes('H-SEG910')}, S-STAGE9 ${used.includes('S-STAGE9')}`);
+      // S-SECLOADED stays: no step writes the copied mask (load_section's, on CPU 2), which reads as S-SECLOADED set it
+      const { sectionsFact } = await import('../src/lab/sim.mjs');
+      const mask = lab.sim.u32(sectionsFact().copied);
+      ok(mask === 0x3ff && used.includes('S-SECLOADED'), `${MODEL}: the copied mask ${h8(mask)} after H-SEG910 (want 0x000003ff, S-SECLOADED's), S-SECLOADED in use ${used.includes('S-SECLOADED')}`);
+    } else ok(!used.includes('H-SEG910'), `${MODEL}: H-SEG910 in use without CPU 1 native`);
     if (MODEL === 'E143') ok(used.includes('H-AUDSTART'), 'E143: H-AUDSTART in use (audio auto)');
     // the controls: stage_bits on the lab's own constructor record, one table reported failed or none run
     const results = lab.ctor_results;
@@ -146,6 +162,22 @@ export async function bootstageSession() {
     }
     lab.ctor_results = results;
   } finally { s.close?.(); }
+  if (MODEL === 'E143') {
+    // the negative control: segments 9 and 10's steps not posted (mutant no-seg910): S-STAGE9 sets bit 8 under camapp
+    // 3, bit 9 stays clear, H-SEG910 not listed
+    const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+    const { Player } = await import('../src/lab/player.mjs');
+    const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+    const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, x_mutant: 'no-seg910' }, env);
+    try {
+      pl.open_session();
+      const v = pl.session.lab.sim.u32(bootFacts().stage), used = pl.stand_ins_in_use();
+      ok(pl.session.cpu1 && pl.session.cpu1.segs_after8.length === 0 && v === 0x1ff && used.includes('S-STAGE9') && !used.includes('H-SEG910'),
+        `E143 no-seg910: the stage word ${h8(v)} (want 0x000001ff), S-STAGE9 ${used.includes('S-STAGE9')}, H-SEG910 ${used.includes('H-SEG910')}`);
+    } catch (e) { ok(false, `E143 no-seg910: ${e.message.slice(0, 400)}`); }
+    pl.close_session();
+  }
   return { checks, bad };
 }
 

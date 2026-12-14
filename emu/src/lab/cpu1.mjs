@@ -26,6 +26,15 @@
 //                  highest-section word 0xa32df1fc = 8, the region set-up in the debug support block 0x99700000
 //                  (A-DBGSUP), segment 8's six constructors (its table at run-time 0x617d0310, through the step's hook
 //                  0x501e6124) and stage 8's bit (bit 7 of 0xa32df1f4) (docs/hle-gaps/4.6.md 4.6.17)
+//   H-SEG910       USTART_L2's posts of segments 9 and 10's steps to CPU 0 (CREQ(0, 0x50024eda, 9) at 0x50024848
+//                  after its wait for stage 8 at 0x5002483f, CREQ(0, 0x50024eda, 10) at 0x50024889 after segment 10's
+//                  copy, D), made by the lab from the lab task on CPU 0 right after H-CPU1SEG8's step; CREQ to its
+//                  own core calls the function at once (0x50036152..0x5003615b, D), where the camera's CPU 0 takes
+//                  the post from CPU 2 in its CPUCALL task. The steps run natively: the highest-section word 9, then
+//                  10; step 9's region set-up (A-DBGSUP, on CPU 0) and its empty constructor block 0x501e6102;
+//                  step 10's 0x50039293 -> 0x50038e7a (the clock gate 0x50061b49(54, 1), the debug support units
+//                  cleared and their regions set again, A-DBGSUP); stages 9's and 10's bits (bits 8 and 9), which
+//                  S-STAGE9 no longer sets where they ran (docs/hle-gaps/4.6.md 4.6.21)
 //   A-DBGSUP       the debug support block 0x99700000 (two units, 0x99700000 and 0x99700400, their register
 //                  addresses in the table at 0x600943b8, the string "[DbgSup-function::sys_dbg_sup_setting]" after
 //                  it, D) as a plain register file while the segment step runs: a read gives what was last written
@@ -83,6 +92,9 @@ const CPU0_PROXY1 = A(0x5002CF4D);
 // (run-time; its hook 0x501e6124 calls its 24 / 4 entries, D), the step's highest-section word and the stages' ready word
 const SEG_STEP = A(0x50024EDA), SEG = 8, SEG_HIGHEST = A(0xA32DF1FC), STAGE_WORD = A(0xA32DF1F4);
 const SEG8_CTORS = A(0x617D0310), SEG8_COUNT = 6, CREQ = A(0x50036120), CREQ_FRAME = [0xF0, 0x38];   // USTART_L2's call at 0x5002480d
+// H-SEG910: the segments whose steps USTART_L2 posts to CPU 0 after segment 8's (its calls at 0x50024848 and 0x50024889
+// have 0x5002480d's frame, D), in that order
+export const SEGS_AFTER8 = [9, 10];
 // A-DBGSUP: the debug support block (its register table 0x600943b8 names 0x99700000..0x9970060c, D)
 const DBGSUP = A(0x99700000), DBGSUP_SIZE = 0x800, STUB_ALLOW = 0x100, STUB_NALLOW = 32;
 // H-CPU1AVM: the AV middleware init (USTART5's call at 0x501ea3c2: call d32 with mask 0, frame 4, D), and its starts in
@@ -176,7 +188,7 @@ export const CPU1_TASKS = new Map([[A(0x50008C36), 'BOOT_CPU1'], [A(0x5002CED4),
 // H-CPU1AVM: the AV init's CPU 1 tasks (AVM_MEDIAPATH_1 and _2 share an entry); DBG_MESSAGE_CPU1 (H-CPU1TASKS)
 for (const [, core, entry, name] of AVM_TASKS) if (core === CORE) CPU1_TASKS.set(entry, CPU1_TASKS.has(entry) ? `${CPU1_TASKS.get(entry)}, ${name}` : name);
 CPU1_TASKS.set(DBG_MESSAGE_START[2], DBG_MESSAGE_START[3]);
-export const CPU1_STAND_INS = ['H-CPU1RELEASE', 'H-CPU1CACHE', 'H-CPU1UART', 'K-BOOTSYNC1', 'K-STARTBITS', 'K-CFLUSH1', 'H-CPU1POLL', 'H-CPU1SEG8', 'A-DBGSUP', 'H-CPU1TASKS', 'A-CA53OFF', 'H-CPU1AVM', 'H-DBGOUT',
+export const CPU1_STAND_INS = ['H-CPU1RELEASE', 'H-CPU1CACHE', 'H-CPU1UART', 'K-BOOTSYNC1', 'K-STARTBITS', 'K-CFLUSH1', 'H-CPU1POLL', 'H-CPU1SEG8', 'H-SEG910', 'A-DBGSUP', 'H-CPU1TASKS', 'A-CA53OFF', 'H-CPU1AVM', 'H-DBGOUT',
   'A-CPU2RESET', 'A-COREPAGE', 'A-COREID', 'A-INTERLEAVE', 'A-KICK', 'H-CPU2GATE'];
 const BOOT_TURNS = 200, IDLE_TURNS = 2000, DEVICE_LOG = 64, TASK_DEVICES = 8;
 
@@ -195,6 +207,7 @@ export class Cpu1 {
     this.tasks_started = [];         // H-CPU1TASKS: [id, name]
     this.seg8 = [];                  // H-CPU1SEG8: the constructors run on core 1
     this.dbgsup = null;              // A-DBGSUP: the block's accesses during the step {reads, writes} by core
+    this.segs_after8 = [];           // H-SEG910: [{n, word, highest, reads, writes}] for each step run on CPU 0
     this.ca53off = null;             // A-CA53OFF: the power controller's accesses during SYS_CA53_PWR_MNG's init
     this.av_tasks = [];              // H-CPU1AVM: [id, core, name] waiting after the init
     this.dbg_out = null;             // H-DBGOUT: DBG_OUT's id once started
@@ -317,6 +330,7 @@ export class Cpu1 {
     cpu2.run_trace = run;
     m.setMmioTrace(run);
     this.segment8();
+    this.segments_after8();
     this.start_tasks();
     this.av_init();
   }
@@ -342,6 +356,33 @@ export class Cpu1 {
     }
     this.note('stand-in', `H-CPU1SEG8: segment 8's step on CPU 1: its ${SEG8_COUNT} constructors (${this.seg8.join(', ')}), the stage word ${h8(ready)} -> ${h8(sim.u32(STAGE_WORD))}`);
     this.note('stand-in', `A-DBGSUP: ${acc.reads[CORE]} reads and ${acc.writes[CORE]} writes of the block ${h8(DBGSUP)} by core 1`);
+  }
+  // H-SEG910: segments 9 and 10's steps posted to CPU 0 with CREQ(0, step, n) after segment 8's, as USTART_L2 posts
+  // them after its wait for stage 8, each run natively with A-DBGSUP's window open; mutant 'no-seg910' leaves them out
+  // (a negative control: S-STAGE9 then sets bit 8 at camapp 3's start, bit 9 stays clear)
+  segments_after8() {
+    if (this.s.opts.mutant === 'no-seg910') return;
+    const sim = this.lab.sim;
+    for (const n of SEGS_AFTER8) {
+      const ready = sim.u32(STAGE_WORD), want = (1 << (n - 1)) - 1;
+      if (ready !== want || sim.u32(SEG_HIGHEST) !== n - 1) {
+        throw new FirmwareError(`H-SEG910: before segment ${n}'s step the stage word ${h8(STAGE_WORD)} = ${h8(ready)}, the highest segment ${sim.u32(SEG_HIGHEST)}: not stages 1..${n - 1} alone`);
+      }
+      const acc = this.with_window('A-DBGSUP', DBGSUP, DBGSUP_SIZE, () => {
+        const r = this.lab.call(CREQ, { d0: 0, a0: runtime(SEG_STEP), a1: n }, null, CREQ_FRAME, 200000);
+        if ((r.d0 | 0) !== 0) throw new FirmwareError(`H-SEG910: CREQ(0, ${h8(SEG_STEP)}, ${n}) = ${r.d0 | 0}`);
+        this.s.settle(`H-SEG910 ${n}`);
+      });
+      const p = this.problem();
+      if (p) throw new FirmwareError(`H-SEG910: segment ${n}'s step: ${p}`);
+      if (acc.reads.some((k, c) => c !== 0 && k) || acc.writes.some((k, c) => c !== 0 && k)) throw new FirmwareError(`A-DBGSUP: another core than CPU 0 accessed the block during segment ${n}'s step`);
+      const word = sim.u32(STAGE_WORD), highest = sim.u32(SEG_HIGHEST);
+      if (word !== ((1 << n) - 1) >>> 0 || highest !== n) {
+        throw new FirmwareError(`H-SEG910: after segment ${n}'s step the stage word ${h8(word)}, the highest segment ${highest}`);
+      }
+      this.segs_after8.push({ n, word, highest, reads: acc.reads[0], writes: acc.writes[0] });
+      this.note('stand-in', `H-SEG910: segment ${n}'s step on CPU 0: the stage word ${h8(ready)} -> ${h8(word)}; A-DBGSUP: ${acc.reads[0]} reads and ${acc.writes[0]} writes of the block ${h8(DBGSUP)} by CPU 0`);
+    }
   }
   // the lab stub's allow window [base, base + size) open while fn runs (A-DBGSUP, A-CA53OFF) and closed after: an access
   // there reads what was last written (0 before) and keeps a write (src/dev/stub.mjs); {reads, writes} by core

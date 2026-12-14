@@ -34,7 +34,8 @@
 //                  the lab clock reaches within two frames (S-HISTEND), and its wait returns E_OK; the imgpro
 //                  library's request id comes from udf07 0x5050a089 (docs/om1-udf-spec.md row 14), the imgpro unit
 //                  0x9c600000 (S-IMGPRO, H-IMGPROINIT) fills the through image's bank (kind 14's rectangle fill, its
-//                  end taken natively through IRQ 300) and the image player's stage 9 is readied (S-STAGE9): the menu
+//                  end taken natively through IRQ 300) and the image player's stage 9 is ready (H-SEG910's step with
+//                  CPU 1 native, S-STAGE9 otherwise; docs/hle-gaps/4.6.md 4.6.21): the menu
 //                  opens and closes, the through image running again after it; PLAY shows playback's No Picture with
 //                  the card's pictures (the play module's header getter finds the picture not loaded), right (which
 //                  fills the other bank) and left are taken, PLAY returns; then S1 makes the session's first take
@@ -509,8 +510,9 @@ export async function traRoutingSession() {
       if (fill) { bus.read(fill.dst, edge); bus.read(fill.dst + (fill.rows - 1) * fill.pitch + fill.bytes - 4, tail); }
       const pair = [0x0b, 0x80, 0x0b, 0x80], filled = [...edge, ...tail].every((b, i) => b === pair[i % 4]);
       ok(menu === GUI_MENU && unit.runs - runs0 === 1 && want && filled && !unit.powered && unit.status === 0
-        && ['H-IMGPROINIT', 'S-STAGE9', 'S-IMGPRO', 'A-IMGPRO-1'].every((x) => now.includes(x)),
-        `${tag}: the menu opens (${menu}) after the imgpro unit's fill of the through image's bank (runs ${unit.runs - runs0}, ${JSON.stringify(fill)}, its first and last words ${[...edge, ...tail]}; powered ${unit.powered}, status ${unit.status}; ${now.filter((x) => /IMGPRO|STAGE9/.test(x))})`);
+        // stage 9's bit: segment 9's step with CPU 1 native (H-SEG910, docs/hle-gaps/4.6.md 4.6.21), S-STAGE9 otherwise
+        && ['H-IMGPROINIT', 'S-IMGPRO', 'A-IMGPRO-1'].every((x) => now.includes(x)) && now.includes('S-STAGE9') !== now.includes('H-SEG910'),
+        `${tag}: the menu opens (${menu}) after the imgpro unit's fill of the through image's bank (runs ${unit.runs - runs0}, ${JSON.stringify(fill)}, its first and last words ${[...edge, ...tail]}; powered ${unit.powered}, status ${unit.status}; ${now.filter((x) => /IMGPRO|STAGE9|SEG910/.test(x))})`);
       // the menu closes, and the components have restarted the through image (CapThr's state word's top byte 1, where
       // the passes before had it 2, the static value S-TAKEOVER leaves: docs/hle-gaps/4.1.md 4.1.7)
       const thr = () => lab.sim.u32(THR_STATE) >>> 24, thr0 = thr();

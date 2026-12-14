@@ -8,7 +8,8 @@
 //                its kernel (K-BOOTSYNC1, K-STARTBITS) to its idle loop's halt 0x50038b09, the record of its boot as
 //                read, its 97 static tasks created; segment 8's step runs on it through CREQ from CPU 0 (H-CPU1SEG8:
 //                the doorbell bank 1 +0x808 bit 8, CPUCALL_CPU1 in task context; its six constructors, A-DBGSUP's
-//                window closed after it, stage 8's bit set); the tasks of CPU1_STARTS start through OlyTaSt from
+//                window closed after it, stage 8's bit set; then H-SEG910's steps 9 and 10 on CPU 0); the tasks of
+//                CPU1_STARTS start through OlyTaSt from
 //                CPU 0 (cpu_conn kind 9: bank 1 +0x808 bit 1, CPU 1's CPUCONN proxy for CPU 0, the result on bank 0
 //                +0x808 = 2) and each waits (SYS_CA53_PWR_MNG after its init on CPU 0 with A-CA53OFF's window, closed
 //                after it); the AV middleware init runs on
@@ -63,12 +64,14 @@ export async function cores1Units() {
   return { checks, bad };
 }
 
-// the boot's record on core 1 (cpu1.mjs note), in order, through H-CPU1SEG8 and A-DBGSUP
+// the boot's record on core 1 (cpu1.mjs note), in order, through H-CPU1SEG8 and A-DBGSUP, then H-SEG910's two steps on CPU 0
 const BOOT_LOG = ['stand-in H-CPU1RELEASE: (0x97f006fc) = 0x77777777', 'skip H-CPU1CACHE: (0x98100408) = 16', 'skip H-CPU1UART: "1"', 'skip K-BOOTSYNC1: 0x50015a61',
   'stand-in K-STARTBITS: (u16)0x97f00000 0x0 -> 0xd', 'start BOOT_CPU1', 'skip H-CPU1UART: "!"', 'start CPUCONN1', 'start CPUCALL1', 'start CONTEST_CPU1',
   'boot idle at 0x50038b09 after 61807 instructions',
   'stand-in H-CPU1SEG8: segment 8\'s step on CPU 1: its 6 constructors (0x516798e9, 0x5167cae9, 0x5167d517, 0x516c11fb, 0x517114ce, 0x51760ef1), the stage word 0x0000007f -> 0x000000ff',
-  'stand-in A-DBGSUP: 48 reads and 56 writes of the block 0x99700000 by core 1'];
+  'stand-in A-DBGSUP: 48 reads and 56 writes of the block 0x99700000 by core 1',
+  'stand-in H-SEG910: segment 9\'s step on CPU 0: the stage word 0x000000ff -> 0x000001ff; A-DBGSUP: 48 reads and 56 writes of the block 0x99700000 by CPU 0',
+  'stand-in H-SEG910: segment 10\'s step on CPU 0: the stage word 0x000001ff -> 0x000003ff; A-DBGSUP: 22 reads and 74 writes of the block 0x99700000 by CPU 0'];
 export async function cpu1Session() {
   const bad = [];
   let checks = 0;
@@ -154,7 +157,8 @@ export async function cpu1Session() {
       ok(avLog === 'init H-CPU1AVM: the AV init 0x50527bcf on CPU 0, 25 tasks waiting (CPU 0 2, CPU 1 22, CPU 2 1)' && c1.av_tasks.length === AVM_TASKS.length && avState.every((x) => x === 4)
         && AVM_IRQS.every((irq) => lv[1][irq] === 0x20 && lv[0][irq] === 0 && lv[2][irq] === 0 && lv[3][irq] === 0),
         `native: H-CPU1AVM (${avLog}; states ${avState}; IRQ levels ${AVM_IRQS.map((irq) => [0, 1, 2, 3].map((b) => lv[b][irq]))})`);
-      ok(!window && sim.u32(0xA32DF1FC) === 8 && (sim.u32(0xA32DF1F4) & 0xff) === 0xff && c1.dbgsup.reads.join() === '0,48,0,0' && c1.dbgsup.writes.join() === '0,56,0,0',
+      // H-SEG910's steps 9 and 10 follow segment 8's (docs/hle-gaps/4.6.md 4.6.21): the highest segment 10, the word 0x3ff
+      ok(!window && sim.u32(0xA32DF1FC) === 10 && sim.u32(0xA32DF1F4) === 0x3ff && c1.dbgsup.reads.join() === '0,48,0,0' && c1.dbgsup.writes.join() === '0,56,0,0',
         `native: A-DBGSUP's window closed (${window}), core 1's accesses ${JSON.stringify(c1.dbgsup)}, the highest segment ${sim.u32(0xA32DF1FC)}, the stage word 0x${sim.u32(0xA32DF1F4).toString(16)}`);
       // A-CA53OFF: SYS_CA53_PWR_MNG's init on CPU 0 read 0x98808048 and the status 0x9880804c and wrote 0x98808048 once
       ok(off !== null && off.reads.join() === '2,0,0,0' && off.writes.join() === '1,0,0,0' && boot.includes('stand-in A-CA53OFF: 2 reads and 1 writes of 0x98808000..0x98808fff by CPU 0 in SYS_CA53_PWR_MNG\'s init'),

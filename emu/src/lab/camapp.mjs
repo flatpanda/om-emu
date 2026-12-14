@@ -572,7 +572,9 @@ const VSC_INTEN1 = 0x00C, VSC_INTST1 = 0x010, HIST_END_BIT = 0x100;
 // word is set; X: the OXF main thread slept there for good), which the boot's per-segment step 0x50024eda sets after
 // the segment's read; module 9 has no static constructors (0x501e6102: count 0, D) and the lab's image holds every
 // stage's code (as for S-BOOTSTAGE's stages 1 to 7), so the bit is set at the start; on the camera the step is
-// posted only after stage 8's bit, which the lab leaves clear (docs/hle-gaps/4.6.md 4.6.4)
+// posted only after stage 8's bit (docs/hle-gaps/4.6.md 4.6.4). Where CPU 1 is native (E143's default) segment 8's
+// step sets stage 8's bit and the lab posts segments 9 and 10's steps after it (H-SEG910, src/lab/cpu1.mjs), which
+// set the bit natively, and S-STAGE9 is not used (docs/hle-gaps/4.6.md 4.6.21)
 const IMGPRO_IRQ_ATTACH = A(0x5048C3A0), IMGPRO_IDS_CLEAR = A(0x5048BA3A), IMGPRO_UNIT_INIT = A(0x5050A6B2);
 const STAGE_PLAY = 9;
 // S-TRAACK: the request's vtable slot the exec deletes a consumed request through (docs/hle-gaps/4.1.md 4.1.2, D)
@@ -1056,7 +1058,7 @@ export const CAMAPP_STAND_INS = {
   "A-VSCHIST-5": "(control camapp 3) the bins of a run of the VSC's histogram unit without a source (A-VSCHIST-2) read 0 where the firmware keeps them too: the plane's DMAEN bit was clear in the frame measured and is set in the written bank at the read (X: the live view coming on between the two, one run at S-SCENE's start). What the unit gives without a source is ?, and the camera would show that for one histogram (I)",
   "A-VSCHIST-6": "(control camapp 3) the component the VSC's histogram unit counts, HIST2[25:24] (0x501e1488, D): 0 the pixel's Y; 1, 2 and 3 its R, G and B, as the firmware names the four runs of playback's histogram (CapPlh::execute 0x50be03c2: the starts of kinds 1..4 with the logs Disp_Start_Histogram_Calculation Y / R / G / B err, D). The unit's conversion from the plane's YCbCr is ? (no constant for it in the VSC's code): the lab takes A9's, the inverse full-range BT.601 its PNG uses (src/dev/vsccompose.mjs histComponent, I)",
   "H-IMGPROINIT": "(control camapp 3) the image library's init 0x5046d7ab, which USTART2's stage calls (0x501e91d8) and the lab does not run, in part, natively at the application's start: its IRQ attach 0x5048c3a0 (the library's 14 IRQs, each attached on CPUs 0..3 and disabled there, IRQ 300 with the imgpro unit's handler 0x5048bfe3 at level 4 among them), its request ids' bitmap clear 0x5048ba3a and, of the units' init 0x50481211, only the imgpro unit 0x9c600000's own init 0x5050a6b2 (S-IMGPRO). The rest of 0x50481211 (the units at 0x9c200000 and the others, which the lab does not model) and 0x5048d57f do not run. Without the attach a request's go (0x5050a8ba) enables IRQ 300 at level 0 and the unit's end is never taken: the request's wait runs out after 1000 ms and the kind's end runs anyway (X; docs/hle-gaps/4.3.md 4.3.1)",
-  "S-STAGE9": "(control camapp 3) the image's stage 9 readied: bit 8 of the stages' ready word (src/fw/facts.mjs bootState) set at the application's start, as the boot's per-segment step 0x50024eda would set it after the segment's read; the lab's image holds every stage's code (as for S-BOOTSTAGE) and module 9 has no static constructors (0x501e6102, D). The menu's image player (CapImg_ImagePlayer 0x50bad41b -> api_play 0x504067b9 -> the play buffer's 0x50a6c59b, command 0x300) waits for it in 2 ms sleeps (0x50024de8(9)); without it the OXF main thread slept there for good and the menu stayed at ID_ST_MENU_ENTRY (X; docs/hle-gaps/4.3.md 4.3.1)",
+  "S-STAGE9": "(control camapp 3) the image's stage 9 readied: bit 8 of the stages' ready word (src/fw/facts.mjs bootState) set at the application's start, as the boot's per-segment step 0x50024eda would set it after the segment's read (where CPU 1 runs natively, E143's default, that step runs and sets it, H-SEG910, and S-STAGE9 is not used; docs/hle-gaps/4.6.md 4.6.21); the lab's image holds every stage's code (as for S-BOOTSTAGE) and module 9 has no static constructors (0x501e6102, D). The menu's image player (CapImg_ImagePlayer 0x50bad41b -> api_play 0x504067b9 -> the play buffer's 0x50a6c59b, command 0x300) waits for it in 2 ms sleeps (0x50024de8(9)); without it the OXF main thread slept there for good and the menu stayed at ID_ST_MENU_ENTRY (X; docs/hle-gaps/4.3.md 4.3.1)",
   "S-IMGPRO": "the imgpro unit at 0x9c600000, the image library's unit 7 (src/dev/imgpro.mjs, board imgpro; docs/om1-imgpro-spec.md): its registers as storage (the power, control and parameter words its driver 0x5050a6b2..0x5050b547 names as operands; any other address a bus error, kind 6's parameter blocks, which its set-up 0x5050b328 writes through a base register, among them), the status write 1 to clear, IRQ 300 high while its end bit and the enable are set, a run started by +0x00c then +0x018 written 1 while powered up. Of the runs only kind 14's fills are computed (op 3: mode 4 the linear fill, mode 5 the rectangle fill, from the address, pitch, sizes and 32-bit value the set-up 0x5050b118 writes, and only when no other parameter word was written since the last start; how the unit reads these words is I, and the value is taken as a little-endian word at 4-byte aligned addresses, I) and their bytes written to the bus's memory; every other operation (kind 13's copies, kind 16, kind 17's scaler, which writes no +0x380, kind 6, whose op 3 writes +0x380..+0x3ac whole), a fill whose value's phase off a 4-byte boundary would matter and a read of kind 16's result are refused (a bus error). Only control camapp 3 reaches it: the menu's fill of the through image's bank (900 x 600 pixels, 0x800b800b, X; docs/hle-gaps/4.3.md 4.3.1)",
   "A-IMGPRO-1": "(with S-IMGPRO) a run of the imgpro unit writes its bytes and raises its end 1 ms of lab time after its start (I: the unit's time is not known; the request's wait allows 1000 ms, 0x5049362a, so only the lab's pace depends on it)",
   "S-PLAYFACE": "(E146, E147: OK in single playback under camapp 3) the play module's face detection on the picture (play_mdet_dl_detect_face, E146 0x518c8b00) is MDET's request of kind 9, posted to CPU 3 (fn E146 0x50818609, E147 0x508208de, with MDET's slot) after the memory program's 640 x 426 picture of the image format 3079; the caller waits without a timeout for bit 0x80 of a CPU 0 flag (E146 the halfword 0x600431da, E147 0x6004314c), which CPU 3's MDET_DL_REQ sets after its run (E146 0x50819517: the network's mode 6, the YC offer's run, the flag at 0x508195de). The lab runs no MDET on these bodies: S-PLAYFACE takes the post off the ring, clears the slot's mark as fn does and sets that bit (src/lab/camapp.mjs play_face; docs/hle-gaps/4.3.md 4.3.42). With CPU 3 native the post reaches core 3, where fn runs natively; at fn's queueing body (E146 0x50818690, E147 0x50820961) a kind 9 is not queued for MDET_DL_REQ (not started on these bodies) and fn's own call of MDET's flag setter is made with MDET_DL_REQ's kind-9 end (the caller's CPU 0 flag, bit 0x80), so core 3 sets it natively and fn clears the slot's mark and returns (play_face_native; docs/hle-gaps/4.1.md 4.1.35)",
@@ -1167,7 +1169,8 @@ export class CamApp {
     this.native_shot_started = false;   // camapp 3: native sequence posted START_SHOOTING_PICTURE and not yet END_SHOOTING_PICTURE
     this.hist_ends = 0;        // S-HISTEND: DISPLAY cmd 15's histogram waits the lab clock ran to the run's end
     this.hist_waited = [];     // camapp 3: [d0, lab ns] where each of cmd 15's histogram waits returned
-    this.imgpro_inited = false; // camapp 3: H-IMGPROINIT and S-STAGE9 done
+    this.imgpro_inited = false; // camapp 3: H-IMGPROINIT done
+    this.stage9_set = false;    // camapp 3: S-STAGE9 done (not where H-SEG910's step set the bit)
     this.media = null;         // S-MDACTRL / S-MEDIA (media.mjs): with the file system native
     // subject.mjs: subject detection's frames, on a body that gives its facts (models.mjs subject): S-SUBJECT's writes
     // where MDET_DL does not run natively, else the setting, the live condition and the placement S-TAKEMDET and S-DML use
@@ -1264,9 +1267,17 @@ export class CamApp {
     for (const fn of [IMGPRO_IRQ_ATTACH, IMGPRO_IDS_CLEAR, IMGPRO_UNIT_INIT]) lab.call(fn, null, null, null, 200000);
     if (unit.powered || unit.runs) throw new FirmwareError(`H-IMGPROINIT: the unit's init left it ${unit.powered ? 'powered' : 'with a run'}`);
     const at = bootFacts().stage + ((STAGE_PLAY - 1) >> 3), bit = 1 << ((STAGE_PLAY - 1) & 7), b = lab.sim.read(at, 1)[0];
-    if (b & bit) throw new FirmwareError(`S-STAGE9: the stage word ${h8(bootFacts().stage)} has stage ${STAGE_PLAY}'s bit before the start`);
-    lab.sim.write(at, Uint8Array.of(b | bit));
     this.imgpro_inited = true;
+    // H-SEG910 (CPU 1 native): segment 9's step set the bit at the bring-up; any other setter is an error
+    const native = this.s.cpu1?.segs_after8?.some((x) => x.n === STAGE_PLAY);
+    if (b & bit) {
+      if (!native) throw new FirmwareError(`S-STAGE9: the stage word ${h8(bootFacts().stage)} has stage ${STAGE_PLAY}'s bit before the start`);
+      this.log.push(['imgpro', `the library's IRQs attached, the unit's init run; stage ${STAGE_PLAY} ready (H-SEG910)`]);
+      return;
+    }
+    if (native) throw new FirmwareError(`S-STAGE9: segment ${STAGE_PLAY}'s step ran (H-SEG910) and the stage word ${h8(bootFacts().stage)} lacks its bit`);
+    lab.sim.write(at, Uint8Array.of(b | bit));
+    this.stage9_set = true;
     this.log.push(['imgpro', `the library's IRQs attached, the unit's init run; stage ${STAGE_PLAY} readied`]);
   }
   // S-CAMAPP: act_tsk of the OXF main thread (task 57, HIGHLEVEL_MAIN), then a settle

@@ -80,10 +80,15 @@ export async function takeFillsSession() {
     };
     const hook0 = lab.hook.bind(lab);
     lab.hook = (at, stub, name, ...a) => hook0(at, name === 'S-AFMKNT' ? (h, r) => { runs.af += 1; return stub(h, r); } : stub, name, ...a);
-    rec.fills = null;
+    // the first picture without H-TAKEFILLS takes out H-RECWB too (on by default since 2026-12-14): REC_PREPRO's step
+    // runs after TAKE's fills, and on S-EXIFPRM's record alone it leaves the gains 0 and H-RECWB stops the picture (X,
+    // E143, E146 and E147; docs/hle-gaps/4.3.md 4.3.57)
+    const wb = rec.wb_geometry(), runs0 = rec.wb_runs;
+    rec.fills = null; rec.wb = null;
     shoot();
-    rec.fills = F;
+    rec.fills = F; rec.wb = wb;
     shoot();
+    ok(rec.wb_runs - runs0 === (wb ? 1 : 0), `H-RECWB ${wb ? 'ran for the second picture alone' : `not in use (${rec.wb_skip ?? 'OM_EMU_REC_WB off'})`}: ${rec.wb_runs - runs0} runs`);
     rec.exif_param = orig;
     lab.call = call0; lab.hook = hook0;
     ok(rec.take_fill_runs === 1 && s.camapp.images.length === 2 && s.camapp.images.every((im) => im.file?.size > 0),

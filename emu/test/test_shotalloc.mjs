@@ -25,7 +25,8 @@
 //                     picture
 //                     (X, 2026-11-22: with 384 MiB of DRAM MM's Bayer block 0xb8000000.. lay past the lab's DRAM and
 //                     S-RAWFRAME was not in use; --dram 384 keeps that as a control, the check then pinning the reason)
-//                     H-RECWB and S-RAWTHUMB (--wb, the session's env rec_wb 'on', OM_EMU_REC_WB's; src/lab/rec.mjs,
+//                     H-RECWB and S-RAWTHUMB (the session's default since 2026-12-14, docs/hle-gaps/4.3.md 4.3.57;
+//                     --no-wb, the session's env rec_wb 'off', OM_EMU_REC_WB's opt-out; src/lab/rec.mjs,
 //                     src/lab/rawframe.mjs; docs/hle-gaps/4.3.md 4.3.18): each picture's thumbnail fill is the shot's
 //                     thumbnail buffer (the entry's +10 handle) at the size the white-balance step picks (the table's
 //                     row 0: 128 x 62 on E143, E146 and E147), four planes inside MM's block of the handle, and holds
@@ -33,14 +34,15 @@
 //                     means of the Bayer buffer's pixels at their sites over the cell, read back from the buffer
 //                     (rawframe.mjs pixel(), not the fill's arithmetic); REC_PREPRO's white-balance step gave four
 //                     gains none 0, the G pair 128 each, and the image library's parameter set ran natively with
-//                     the status 0 (S-JPEGENC's steps: set_status [0]); without --wb none of the three is in use, the
-//                     shot has no white-balance record and the set is skipped (no set_status)
-//   node emu/test/test_shotalloc.mjs [--session] [--dram 384] [--shots N] [--wb]     (OM_EMU_MODEL=E143 | E146 | E147)
+//                     the status 0 (S-JPEGENC's steps: set_status [0]); with --no-wb none of the three is in use, the
+//                     shot has no white-balance record and the set is skipped (no set_status). The default run passes
+//                     no rec_wb, so it pins the session's default (with OM_EMU_REC_WB unset)
+//   node emu/test/test_shotalloc.mjs [--session] [--dram 384] [--shots N] [--no-wb]  (OM_EMU_MODEL=E143 | E146 | E147)
 // Negative controls (X, 2026-11-14, E143): with the free taken out the second picture's shot is id 2 with other
 // handles and one entry stays in use (the checks of pictures 2.. fail); with H-SHOTALLOC taken out no picture has a
 // shot and each logs the sources' refusals.
 // --dram N: the lab's DRAM N MiB (src/fw/board.mjs dram_size, before the session; with 384 S-RAWFRAME is not in use)
-const WB = process.argv.includes('--wb');
+const WB = !process.argv.includes('--no-wb');
 const DRAM = process.argv.includes('--dram') ? Number(process.argv[process.argv.indexOf('--dram') + 1]) : null;
 const SHOTS = process.argv.includes('--shots') ? Number(process.argv[process.argv.indexOf('--shots') + 1]) : 20, NO_BUFFER = 0x25000402, NO_HANDLE = 0x08010004;
 // the format of 12 bits (0x50547b9a) in rec_ImgProCtrl_Src_Bayer's source record
@@ -67,11 +69,13 @@ export async function shotAllocSession(shots = SHOTS) {
   if (DRAM) (await import('../src/fw/board.mjs')).BOARD.dram_size = DRAM << 20;
   const card = new SdCard();
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, camapp: '1' },   // H-SHOTALLOC's own allocation and free (camapp 1's release; on S-TAKEPIC's route the shot is the application's, docs/hle-gaps/4.3.md 4.3.30)
-    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} }, rec_wb: WB ? 'on' : 'off' });
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} }, ...(!WB && { rec_wb: 'off' }) });
   t.model = MODEL;
   try {
     pl.open_session();
     const s = pl.session, lab = s.lab, sim = lab.sim, rec = s.storage?.rec, T = rec?.shot;
+    // the session's white-balance option: 'on' with no rec_wb given (the default, 4.3.57), 'off' with --no-wb
+    ok(s.rec_wb_option() === (WB ? 'on' : 'off'), `${MODEL}: the session's white-balance option is ${s.rec_wb_option()} (want ${WB ? "'on', the default" : "'off', --no-wb"})`);
     ok(!!T && pl.stand_ins_in_use().includes('H-SHOTALLOC'), `${MODEL}: H-SHOTALLOC is in use (a body whose rule reads TAKE's shot: fact take_shot)`);
     if (!T) return t;
     const R = T.record, flagsOf = (id) => { const b = sim.read(R.table + R.entry * id, 2); return b[0] | b[1] << 8; };
@@ -87,10 +91,10 @@ export async function shotAllocSession(shots = SHOTS) {
     const inUse0 = pl.stand_ins_in_use().includes('S-RAWFRAME'), small = DRAM !== null && DRAM < 512;
     ok(small ? !G && !inUse0 && /outside the lab's DRAM/.test(rec.raw_skip) : !!G && inUse0,
       `S-RAWFRAME ${G ? 'in use' : `not in use (${rec.raw_skip})`} on ${MODEL}${DRAM ? ` with ${DRAM} MiB of DRAM` : ''} (want: in use where the lab's DRAM holds MM's Bayer block, not in use with --dram 384)`);
-    // H-RECWB with S-RAWTHUMB: in use with --wb (and S-RAWFRAME), else not
+    // H-RECWB with S-RAWTHUMB: in use by default (with S-RAWFRAME), not with --no-wb
     const W = rec.wb_geometry(), wbNames = ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB'], used = pl.stand_ins_in_use();
     ok(WB && G ? !!W && wbNames.every((n) => used.includes(n)) : !W && wbNames.every((n) => !used.includes(n)),
-      `H-RECWB and S-RAWTHUMB ${W ? 'in use' : `not in use (${rec.wb_skip ?? 'OM_EMU_REC_WB off'})`} on ${MODEL} (want: in use with --wb, not without)`);
+      `H-RECWB and S-RAWTHUMB ${W ? 'in use' : `not in use (${rec.wb_skip ?? 'OM_EMU_REC_WB off'})`} on ${MODEL} (want: in use by default, not with --no-wb or without S-RAWFRAME)`);
     let around = null;
     if (G) {
       lab.observe(G.end, (l, r) => { srcs.push(sim.read(r.a2 >>> 0, G.src + 12)); }, 'obs-test-src-bayer');
@@ -147,7 +151,7 @@ export async function shotAllocSession(shots = SHOTS) {
             ok(bad.length === 0, `picture ${k}: the thumbnail's corner cells are the Bayer buffer's means at R, Gr, Gb, B${bad.length ? `: ${bad.join('; ')}` : ''}`);
           }
         } else {
-          ok(!wb && im?.steps?.set_status === undefined, `picture ${k}: no white-balance step and the parameter set skipped without --wb (wb ${JSON.stringify(wb && Object.keys(wb))}, set_status ${JSON.stringify(im?.steps?.set_status)})`);
+          ok(!wb && im?.steps?.set_status === undefined, `picture ${k}: no white-balance step and the parameter set skipped with --no-wb (wb ${JSON.stringify(wb && Object.keys(wb))}, set_status ${JSON.stringify(im?.steps?.set_status)})`);
         }
         if (raw && (k === 1 || k === shots)) {
           const want = pattern(G), got = sim.read(raw.address, raw.size);
@@ -185,7 +189,7 @@ export async function shotAllocSession(shots = SHOTS) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const s = await shotAllocSession();
-  console.log(`H-SHOTALLOC over ${SHOTS} pictures (${s.model}${DRAM ? `, ${DRAM} MiB` : ''}${WB ? ', H-RECWB' : ''}): ${s.checks - s.bad.length}/${s.checks}`);
+  console.log(`H-SHOTALLOC over ${SHOTS} pictures (${s.model}${DRAM ? `, ${DRAM} MiB` : ''}${WB ? '' : ', H-RECWB off'}): ${s.checks - s.bad.length}/${s.checks}`);
   s.bad.forEach((x) => console.log('  ', x));
   process.exit(s.bad.length ? 1 : 0);
 }

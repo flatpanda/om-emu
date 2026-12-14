@@ -155,7 +155,7 @@ export function rawFrame(lab, shot, G) {
   return { handle, address, size: data.length, block, base, geometry: { src: G.src, bits: G.bits, stride: G.stride, width: G.width, height: G.height, crop: G.crop } };
 }
 
-// S-RAWTHUMB (with OM_EMU_REC_WB=on, src/lab/rec.mjs H-RECWB; docs/hle-gaps/4.3.md 4.3.18): the shot's thumbnail
+// S-RAWTHUMB (by default, OM_EMU_REC_WB=off the opt-out, src/lab/rec.mjs H-RECWB; docs/hle-gaps/4.3.md 4.3.18): the shot's thumbnail
 // buffer, which REC_PREPRO's white-balance step reads (its work record's +0: MM's address of TAKE's thumbnail handle,
 // 0x5053838d..0x5053839a), filled with a reduction of S-RAWFRAME's pattern. On the camera the capture fills it (which
 // unit is not read, ?); in the lab nothing did, and the step's auto white balance (0x50392d64) averaged zeros, took

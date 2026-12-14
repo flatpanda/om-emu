@@ -97,8 +97,8 @@
 //               In use only where that block is memory of the lab's (rec.raw_skip says why not): MM's bank 0 starts at
 //               0xb8000000, inside the E143 family's 512 MiB of DRAM since 2026-11-23 (src/fw/board.mjs dram_size;
 //               before, 384 MiB, it was not in use by default; docs/hle-gaps/4.3.md 4.3.17)
-//   S-RAWTHUMB  (with S-RAWFRAME and OM_EMU_REC_WB=on, off by default; E143, E146, E147 where the forms rawframe.mjs
-//               thumbGeometry reads are found; docs/hle-gaps/4.3.md 4.3.18) the shot's thumbnail, which REC_PREPRO's
+//   S-RAWTHUMB  (with S-RAWFRAME, by default, OM_EMU_REC_WB=off the opt-out, 4.3.57; E143, E146, E147 where the
+//               forms rawframe.mjs thumbGeometry reads are found; docs/hle-gaps/4.3.md 4.3.18) the shot's thumbnail, which REC_PREPRO's
 //               white-balance step reads: its handle by TAKE's thumbnail lookup and its address by MM's, natively, its
 //               size the step's table row (128 x 62), four planes of a reduction of S-RAWFRAME's pattern (A-RAWTHUMB-1)
 //   H-RECWB     (with S-RAWTHUMB) REC_PREPRO's white-balance step natively in REC_PREPRO's place, after TAKE's fills
@@ -420,7 +420,7 @@ export const HEADER = REC_FILE_E143.jpeg.header;
 // IMG_PRECON's module init (H-RECPRECON), E143's, at its place in the build (bin/port.mjs; src/lab/take.mjs's H-EXPINIT
 // runs the same function)
 const PRECON_INIT = 0x502A49B3;
-// H-RECWB (OM_EMU_REC_WB=on; docs/hle-gaps/4.3.md 4.3.18), E143's, each taken through A() and its bytes checked:
+// H-RECWB (by default, OM_EMU_REC_WB=off the opt-out; docs/hle-gaps/4.3.md 4.3.18, 4.3.57), E143's, each taken through A() and its bytes checked:
 // rec_precon_wb_exec (REC's trace id 39; a0 the shot's record, d0 HandleTarget, d1 Mode), which rec_precon_exec calls
 // for a still whose record's +7626 is 0 (0x5054f784, D) and which calls the white-balance step 0x5053823f with the
 // record, HandleTarget and (Mode & 0xf000) == 0x2000 (0x5054ef09..0x5054ef19, D); the step's write of its block into the
@@ -625,8 +625,8 @@ export class RecFile {
     // src/fw/facts.mjs takeFills)
     this.fills = this.exposure && this.shot ? fact('take_fills', TAKE_FILLS_E143) : null;
     this.raw = undefined;          // S-RAWFRAME's geometry with H-SHOTALLOC's shot (raw_geometry(): read at first use)
-    // H-RECWB with S-RAWTHUMB, and the parameter set natively (OM_EMU_REC_WB=on, with S-RAWFRAME: wb_geometry())
-    // (the session's env.rec_wb, else OM_EMU_REC_WB: 'on'; off by default, src/lab/play.mjs rec_wb)
+    // H-RECWB with S-RAWTHUMB, and the parameter set natively (with S-RAWFRAME: wb_geometry()) (the session's
+    // env.rec_wb, else OM_EMU_REC_WB: 'on' by default since 2026-12-14, 'off' the opt-out, src/lab/play.mjs rec_wb)
     this.wb_on = !!this.image && !!this.s.rec_wb?.();
     this.wb = undefined; this.wb_skip = null;
     this.wb_runs = 0;
@@ -735,7 +735,7 @@ export class RecFile {
     }
     return this.raw;
   }
-  // H-RECWB's and S-RAWTHUMB's reading where OM_EMU_REC_WB is on, S-RAWFRAME in use and the body's bytes have the forms
+  // H-RECWB's and S-RAWTHUMB's reading where OM_EMU_REC_WB is not off, S-RAWFRAME in use and the body's bytes have the forms
   // they read, else null (wb_skip the reason)
   wb_geometry() {
     if (this.wb === undefined) {
@@ -1287,7 +1287,7 @@ export class RecFile {
 // The stand-ins a RecFile uses (src/lab/player.mjs's list): with REC_IMAGE natively (H-RECIMGPRO where the
 // application's start did not run the image library's init; H-RECPRECON where the EXIF set runs natively and
 // H-EXPINIT did not run IMG_PRECON's init; S-RAWFRAME and A-RAWFRAME-1 with H-SHOTALLOC where its geometry and MM's
-// block are found; S-RAWTHUMB, A-RAWTHUMB-1 and H-RECWB with it where OM_EMU_REC_WB is on and their forms are found;
+// block are found; S-RAWTHUMB, A-RAWTHUMB-1 and H-RECWB with it where OM_EMU_REC_WB is not off and their forms are found;
 // H-WINDOW, S-IMGPRO11, S-PIPESTILL and S-IMGPRO12 where it is 'run' and unit 11's forms are found, A-IMGPRO11-1 once
 // unit 11 or unit 12 ran),
 // the E144 family's and recFileInline's with S-RECIMAGE. On TAKE's native still route (take.mjs's take_still, the

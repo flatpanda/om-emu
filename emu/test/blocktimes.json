@@ -110,7 +110,7 @@
  "H-SHOTALLOC over 20 pictures (E143)": 30.2,
  "H-SERVSTART over 8 shots (E143, queue 253)": 18.7,
  "H-SHOTALLOC over 2 pictures (E143, 384 MiB)": 8,
- "H-SHOTALLOC over 3 pictures (E143, H-RECWB)": 9.7,
+ "H-SHOTALLOC over 3 pictures (E143, H-RECWB off)": 9.7,
  "H-TAKEFILLS (E143)": 7.3,
  "the still's stage builders": 5.3,
  "caduceus-om3 releases": 0,

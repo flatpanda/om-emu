@@ -1574,9 +1574,11 @@ if (take("E147's still set-up")) {
   bad += (r.status === 0 ? 0 : 1) + (g.status === 0 ? 0 : 1) + (g3.status === 0 ? 0 : 1) + (a3.status === 0 ? 0 : 1) + (c === null || c.status === 0 ? 0 : 1);
 }
 // H-SHOTALLOC over 20 consecutive pictures (test_shotalloc.mjs): TAKE's shot table and MM's handles left as found
-// after each, on E143, E146 and E147, each in a process of its own
+// after each, on E143, E146 and E147, each in a process of its own; with the session's default white balance
+// (H-RECWB and S-RAWTHUMB, OM_EMU_REC_WB unset: docs/hle-gaps/4.3.md 4.3.57)
 if (take("H-SHOTALLOC over 20 pictures (E143)")) {
-  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_shotalloc.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const env0 = { ...process.env }; delete env0.OM_EMU_REC_WB;
+  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_shotalloc.mjs', import.meta.url).pathname, '--session'], { env: { ...env0, OM_EMU_MODEL: m } })]);
   for (const [m, run] of runs) {
     const r = await run;
     const lines = (r.stdout + r.stderr).trim().split('\n');
@@ -1607,16 +1609,16 @@ if (take("H-SHOTALLOC over 2 pictures (E143, 384 MiB)")) {
   console.log(lines.find((l) => /^H-SHOTALLOC over/.test(l)) ?? 'H-SHOTALLOC over 2 pictures (E143, 384 MiB): FAILED');
   if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `E143 384 MiB: ${l.trim()}`)); bad += 1; }
 }
-// H-RECWB with S-RAWTHUMB (test_shotalloc.mjs --wb, OM_EMU_REC_WB=on, off by default): the shot's thumbnail filled,
-// REC_PREPRO's white-balance step natively with non-zero gains and the image library's parameter set natively with
-// the status 0, over 3 pictures on E143, E146 and E147
-if (take("H-SHOTALLOC over 3 pictures (E143, H-RECWB)")) {
-  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_shotalloc.mjs', import.meta.url).pathname, '--session', '--wb', '--shots', '3'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+// H-RECWB's opt-out (test_shotalloc.mjs --no-wb, OM_EMU_REC_WB=off; H-RECWB with S-RAWTHUMB is the default since
+// 2026-12-14, docs/hle-gaps/4.3.md 4.3.57, pinned by the 20-picture runs above): none of the three in use, no
+// white-balance record and the image library's parameter set skipped, over 3 pictures on E143, E146 and E147
+if (take("H-SHOTALLOC over 3 pictures (E143, H-RECWB off)")) {
+  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_shotalloc.mjs', import.meta.url).pathname, '--session', '--no-wb', '--shots', '3'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   for (const [m, run] of runs) {
     const r = await run;
     const lines = (r.stdout + r.stderr).trim().split('\n');
-    console.log(lines.find((l) => /^H-SHOTALLOC over/.test(l)) ?? `H-SHOTALLOC over 3 pictures (${m}, H-RECWB): FAILED`);
-    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${m} H-RECWB: ${l.trim()}`)); bad += 1; }
+    console.log(lines.find((l) => /^H-SHOTALLOC over/.test(l)) ?? `H-SHOTALLOC over 3 pictures (${m}, H-RECWB off): FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${m} H-RECWB off: ${l.trim()}`)); bad += 1; }
   }
 }
 // H-TAKEFILLS (test_takefills.mjs): TAKE's own fills of the shot natively against S-EXIFPRM's copies, the record

@@ -1371,6 +1371,7 @@ export class CamApp {
     if (!this.started || lab.state() !== STATE_SHOOTING) return this.plan ?? null;
     const sc = s.scene ?? SC.defaultScene();
     this.lens_zoom(sc.lens.focal_mm);
+    if (this.slens()) lab.sim.write(lensStatic() + 12, pack('<I', 1000));
     const bv = Math.round((sc.ev - 5) * 256);
     for (const id of BV_OBJECTS) lab.call(PROP_SET, { d0: id, d1: 0, a0: 0, a1: bv & 0xFFFF }, null, null, 2000000);
     lab.call(EXPOSE_CALC, { d0: 0 }, null, null, 20000000);

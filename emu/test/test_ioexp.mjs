@@ -21,7 +21,27 @@
 //                  recording (A-AUDIO-2, 4.1.26; until 2026-12-03 it stopped there, at 0x50aa94d5: RX was not
 //                  modelled). The control (control camapp 1): the dial's Movie makes no body request and the session
 //                  goes on
-//   node emu/test/test_ioexp.mjs [units|shapes|session]
+//   keysUnits      (no firmware; docs/hle-gaps/4.7.md 4.7.31) the body expander's chip (A-IOEXP-1): 0x91 reads 0x40
+//                  while the FIFO holds an event and 0 after, 0x07 reads 0, 0x10 the events in order and then 0x7f,
+//                  the line low while an event is held; another register, a ninth event and an event of 0x7f
+//                  refused. S-IOEXP's key path on a stub lab: the send taken only from the callback's return address
+//                  with {4, the task, 0xff} to the task's queue (another message, return address or a second post
+//                  stops), the register access only while the handler runs and only a read (0x41), the run refused
+//                  with no event due
+//   keysShapes     (the firmware's bytes, the process's model: E143 in test.mjs) ioexpKeyPath: the driver init's
+//                  registration of the callback 0x50057c07 through the SCPU port's 0x5004ded1, its port mask 0x10
+//                  (port 4), event 4, the send 0x50057336, the state machine's state 1 handler for event 4 0x500565cc
+//                  and its access 0x50056c3b (E146: the port's addresses, 0x1a82 on)
+//   keysSession    (a play session on the process's model: E143, E146) H-IOEXPIRQ: the callback registered, no event
+//                  at the bring-up; MENU down and up reach UI_IN through the chip's FIFO, IRQ 320, the callback's
+//                  event 4 and the task's handler (its reads 91 91 07 10 10 91 91, the FIFO's 0x01 / 0x81), UI_IN's
+//                  callback pushing group 3: the codes EV_PRESS_MENU_KEY / EV_RELEASE_MENU_KEY, the firmware's
+//                  group-3 image's bit 1 of byte 0 at 0 then 1; RIGHT down then DOWN down: DOWN's press is the
+//                  firmware's to drop (UI_IN's 0x5014da91 while RIGHT is held: no code, its bit kept 1), RIGHT up
+//                  decoded. Negative control: the mutant no-ioexpirq (no callback registered) stops MENU's press
+//                  with the event not posted; control: no-uiininit (no key read, the callback word 0) keeps
+//                  S-KEYBITS' push, MENU decoded with no handler run
+//   node emu/test/test_ioexp.mjs [units|shapes|session|keys-units|keys-shapes|keys-session]
 import { fileURLToPath } from 'node:url';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
@@ -196,13 +216,165 @@ export async function ioexpSession() {
   return { checks, bad };
 }
 
+export async function ioexpKeysUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const thrown = (fn) => { try { fn(); } catch (e) { return e.message; } return null; };
+  const { IoExpanders, KeyscanChip, FIFO_DEPTH } = await import('../src/lab/power.mjs');
+  const chip = new KeyscanChip();
+  ok(chip.read(0x91) === 0 && chip.read(0x10) === 0x7F && !chip.line_low(), 'an empty chip: 0x91 0, 0x10 0x7f, the line high');
+  chip.push(0x01); chip.push(0x81);
+  ok(chip.line_low() && chip.read(0x91) === 0x40 && chip.read(0x07) === 0 && chip.read(0x10) === 0x01 && chip.read(0x91) === 0x40 && chip.read(0x10) === 0x81
+    && chip.read(0x91) === 0 && chip.read(0x10) === 0x7F && !chip.line_low(), 'two events: 0x91 0x40 while held, 0x10 in order then 0x7f, the line high after');
+  const reg = thrown(() => chip.read(0x0b)), end = thrown(() => chip.push(0xFF));
+  for (let i = 0; i < FIFO_DEPTH; i++) chip.push(i);
+  const over = thrown(() => chip.push(0x20));
+  ok(/register 0xb: not modelled/.test(reg ?? '') && /not a byte other than the FIFO's end/.test(end ?? '') && /holds 8 events already/.test(over ?? '') && FIFO_DEPTH === 8,
+    `refused: ${reg}; ${end}; ${over}`);
+  // the key path on a stub lab
+  const mem = new Map(), hooks = new Map(), calls = [];
+  const rd = (a, n) => { const b = []; for (let k = 0; k < n; k++) b.push(mem.get(a + k) ?? 0); return Uint8Array.from(b); };
+  const wr32 = (a, v) => { for (let k = 0; k < 4; k++) mem.set(a + k, (v >>> (8 * k)) & 0xff); };
+  const wr16 = (a, v) => { mem.set(a, v & 0xff); mem.set(a + 1, (v >>> 8) & 0xff); };
+  const lab = {
+    sim: { u32: (a) => { const b = rd(a, 4); return (b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24) >>> 0; }, read: rd, write: (a, b) => b.forEach((x, k) => mem.set(a + k, x)) },
+    hook: (at, fn) => hooks.set(at, fn), lt: { idle_steps: [] }, calls: (fn) => calls.push(fn),
+  };
+  const io = new IoExpanders(lab, { body: { post: 0x50056A85, flag: 0x60043170 }, pbh: { post: 0x50054EDE, flag: 0x60043180 } });
+  io.install();
+  const lines = [], RT = 0x10021020;
+  const k = { callback: 0x50057C07, mask: 0x10, event: 4, task: 0x60042E36, queue: 0x600431BE, send: 0x50057336, send_ret: 0x50057C6D + RT, handler: 0x500565CC, access: 0x50056C3B };
+  io.keys_install(k, (low) => lines.push(low));
+  ok(hooks.has(k.send) && hooks.has(k.access), `the send and the access hooked (${[...hooks.keys()].map(h8)})`);
+  wr16(k.task, 136); wr16(k.queue, 3);
+  const finished = [], h = { finish: (r, out) => finished.push(out.d0) };
+  const post = (ev, task, extra, size, mdr, d0) => { wr16(0x1000, ev); wr16(0x1002, task); wr16(0x1004, extra); wr32(0x2000, 0x1000); wr32(0x2004, size); return thrown(() => hooks.get(k.send)(h, { a0: 0x2000, d0, mdr })); };
+  io.key_events([0x01]);
+  ok(lines.join() === 'true' && io.keys.chip.fifo.join() === '1', `an event: the line low (${lines}), the FIFO ${io.keys.chip.fifo}`);
+  const wrong = [post(5, 136, 0xff, 8, k.send_ret, 3), post(4, 137, 0xff, 8, k.send_ret, 3), post(4, 136, 0, 8, k.send_ret, 3), post(4, 136, 0xff, 8, k.send_ret + 1, 3), post(4, 136, 0xff, 8, k.send_ret, 4)];
+  ok(wrong.every((m) => /only the IRQ 320 callback's event 4/.test(m ?? '')) && io.keys.due === 0, `other sends refused: ${wrong.map((m) => (m ?? 'taken').slice(0, 60))}`);
+  const good = post(4, 136, 0xff, 8, k.send_ret, 3), again = post(4, 136, 0xff, 8, k.send_ret, 3);
+  ok(good === null && io.keys.due === 1 && finished.join() === '0' && /posted again/.test(again ?? ''), `the callback's event 4: due (${io.keys.due}), finished ${finished}; a second: ${again}`);
+  // the access: refused outside the handler's run and for a write
+  mem.set(0x3000, 0x41); wr32(0x3008, 0x91); wr32(0x300c, 0x4000);
+  const outside = thrown(() => hooks.get(k.access)(h, { a0: 0x3000, mdr: 0 }));
+  ok(/only the reads of its event 4's handler/.test(outside ?? ''), `an access outside the handler: ${outside}`);
+  // the run: the handler (calls) reads 0x91 and the FIFO through the access; then the line at the chip's level
+  lab.calls = (fn) => {
+    calls.push(fn);
+    io.key_access(h, { a0: 0x3000, mdr: 0 });
+    const v91 = mem.get(0x4000);
+    wr32(0x3008, 0x10); io.key_access(h, { a0: 0x3000, mdr: 0 });
+    const v10 = mem.get(0x4000);
+    mem.set(0x3000, 0x50);
+    const write = thrown(() => io.key_access(h, { a0: 0x3000, mdr: 0 }));
+    mem.set(0x3000, 0x41);
+    calls.push([v91, v10, write]);
+  };
+  io.run_event();
+  const [, [v91, v10, write]] = calls;
+  ok(calls[0] === k.handler && v91 === 0x40 && v10 === 0x01 && /operation 0x50/.test(write ?? '') && io.keys.due === 0 && io.keys.runs === 1 && lines.join() === 'true,false',
+    `the run: the handler ${h8(calls[0])} read 0x91 = ${h8(v91)}, 0x10 = ${h8(v10)}; a write refused (${write}); the line ${lines}`);
+  const none = thrown(() => io.run_event());
+  ok(/was not posted/.test(none ?? ''), `a run with no event due: ${none}`);
+  return { checks, bad };
+}
+
+// ioexpKeyPath on the process's model's image (E143 in test.mjs), through a view of its run-time image
+export async function ioexpKeysShapes() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL, MODEL_INFO, IMAGE_BASE } = await import('../src/fw/model.mjs');
+  const { loadImage } = await import('../checks/lib/env.mjs');
+  const { imageView } = await import('../src/fw/image.mjs');
+  const { ioexpKeyPath } = await import('../src/lab/power.mjs');
+  const v = imageView(loadImage(), IMAGE_BASE, MODEL);
+  const sim = { read: (a, n) => Uint8Array.from({ length: n }, (_, k) => v.u8(a + k)), u32: (a) => v.u32(a) };
+  let k = null;
+  try { k = ioexpKeyPath(sim, MODEL_INFO.ioexp_irq, MODEL_INFO.scpu_port.register); } catch (e) { bad.push(`${MODEL}: ${e.message}`); checks++; }
+  if (k) {
+    const want = { callback: 0x50057C07, send: 0x50057336, handler: 0x500565CC, access: 0x50056C3B };
+    // (E146: bin/xto.mjs pairs each of E143's 0x1a82 on, X)
+    const off = { E143: 0, E146: 0x1A82 }[MODEL];
+    ok(off !== undefined && Object.entries(want).every(([n, a]) => k[n] === a + off) && k.mask === 0x10 && k.event === 4,
+      `${MODEL}: callback ${h8(k.callback)}, port mask ${h8(k.mask)}, event ${k.event}, send ${h8(k.send)}, handler ${h8(k.handler)}, access ${h8(k.access)} (want E143's ${Object.values(want).map(h8)} + ${h8(off ?? 0)}), task word ${h8(k.task)}, queue word ${h8(k.queue)}`);
+    if (MODEL === 'E143') ok(k.task === 0x60042E36 && k.queue === 0x600431BE, `E143: the task's id word ${h8(k.task)} and its queue's ${h8(k.queue)} (want 0x60042e36, 0x600431be)`);
+  }
+  return { checks, bad };
+}
+
+// a play session on the process's model (E143, E146)
+export async function ioexpKeysSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { ioexpKeysRead } = await import('../src/lab/play.mjs');
+  const image = loadImage(), env = { rom: image, resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const ik = ioexpKeysRead(image, MODEL_INFO.uiin_init.ioexp_keys);
+  const open = (mutant) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant }, env);
+    pl.open_session();
+    return pl;
+  };
+  const codes = (r) => (r?.uiin ?? []).map((c) => c.ev);
+  // the default
+  {
+    const pl = open(null), s = pl.session, lab = s.lab, keys = s.ioexp?.keys;
+    try {
+      const used = pl.stand_ins_in_use();
+      ok(s.ioexp_irq?.port === 4 && s.ioexp_irq?.event === 4 && s.ioexp_keys_group === ik.group && keys?.runs === 0 && used.includes('H-IOEXPIRQ') && used.includes('A-IOEXP-1'),
+        `${MODEL}: H-IOEXPIRQ ${JSON.stringify(s.ioexp_irq)}, group ${s.ioexp_keys_group}, runs at the bring-up ${keys?.runs}, in use ${used.filter((x) => /IOEXP/.test(x))}`);
+      const img = () => lab.sim.read(ik.image, ik.bytes);
+      s.ioexp.take_log();
+      const down = s.key('menu', 'down'), r1 = keys.reads.map(([g, x]) => `${g.toString(16)}=${x.toString(16)}`).join(' '), i1 = img()[0];
+      const up = s.key('menu', 'up'), r2 = keys.reads.map(([g, x]) => `${g.toString(16)}=${x.toString(16)}`).join(' '), i2 = img()[0];
+      const log = s.ioexp.take_log().map(([, t]) => t);
+      ok(codes(down).join() === 'EV_PRESS_MENU_KEY' && codes(up).join() === 'EV_RELEASE_MENU_KEY' && keys.runs === 2 && (i1 & 2) === 0 && (i2 & 2) === 2,
+        `${MODEL}: MENU through the body expander: ${codes(down)} / ${codes(up)}, handler runs ${keys.runs}, group 3's byte 0 ${h8(i1)} then ${h8(i2)} (MENU: bit 1)`);
+      ok(r1 === '91=40 91=40 7=0 10=1 10=7f 91=0 91=0' && r2 === '91=40 91=40 7=0 10=81 10=7f 91=0 91=0' && log.filter((t) => /event 4 from .*the IRQ 320 callback\): due/.test(t)).length === 2,
+        `${MODEL}: the handler's reads ${r1} / ${r2}; log ${JSON.stringify(log).slice(0, 300)}`);
+      // the firmware's guard: DOWN's press while RIGHT is held is not applied (0x5014da91)
+      const rd = s.key('right', 'down'), dd = s.key('down', 'down'), b1 = img()[1], du = s.key('down', 'up'), ru = s.key('right', 'up');
+      ok(codes(rd).join() === 'EV_PRESS_RIGHT_KEY' && codes(dd).length === 0 && (b1 & 4) === 4 && codes(du).length === 0 && codes(ru).join() === 'EV_RELEASE_RIGHT_KEY' && keys.runs === 6,
+        `${MODEL}: RIGHT then DOWN: ${codes(rd)} / ${codes(dd)} (DOWN's bit ${(b1 >> 2) & 1}) / ${codes(du)} / ${codes(ru)}, runs ${keys.runs}`);
+    } catch (e) { bad.push(`${MODEL} default: ${e.message.slice(0, 600)}`); checks++; }
+    pl.close_session();
+  }
+  // negative control: no callback registered, so the line's fall posts nothing
+  {
+    const pl = open('no-ioexpirq'), s = pl.session;
+    let stop = null;
+    try { s.key('menu', 'down'); } catch (e) { stop = e.message; }
+    ok(s.ioexp_irq === null && s.ioexp_keys_group !== null && /line is low and its event 4 was not posted/.test(stop ?? '') && !pl.stand_ins_in_use().includes('H-IOEXPIRQ'),
+      `${MODEL} no-ioexpirq: ${(stop ?? 'no stop').split('\n')[0].slice(0, 300)}`);
+    pl.close_session();
+  }
+  // control: the key read not run, S-KEYBITS' push
+  {
+    const pl = open('no-uiininit'), s = pl.session;
+    try {
+      const down = s.key('menu', 'down'), up = s.key('menu', 'up');
+      ok(s.ioexp_keys_group === null && s.ioexp.keys.runs === 0 && codes(down).join() === 'EV_PRESS_MENU_KEY' && codes(up).join() === 'EV_RELEASE_MENU_KEY',
+        `${MODEL} no-uiininit: group ${s.ioexp_keys_group}, runs ${s.ioexp.keys.runs}, ${codes(down)} / ${codes(up)}`);
+    } catch (e) { bad.push(`${MODEL} no-uiininit: ${e.message.slice(0, 600)}`); checks++; }
+    pl.close_session();
+  }
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { units: ioexpUnits, shapes: ioexpShapes, session: ioexpSession };
+  const parts = { units: ioexpUnits, shapes: ioexpShapes, session: ioexpSession, 'keys-units': ioexpKeysUnits, 'keys-shapes': ioexpKeysShapes, 'keys-session': ioexpKeysSession };
   const run = which === 'all' ? Object.keys(parts) : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_ioexp.mjs: ${k}: not units, shapes or session`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_ioexp.mjs: ${k}: not ${Object.keys(parts).join(', ')}`); process.exit(2); }
     const r = await parts[k]();
     console.log(`S-IOEXP ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

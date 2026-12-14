@@ -9,7 +9,8 @@
 //   uiinInitSession  a play session's start with the init (the default) and with the mutant no-uiininit (H-UIINRING,
 //                    S-BOOTKEY and H-UIINSCAN, the path before), both with the cable in: the stand-ins (H-UIININIT
 //                    and S-WAKEFACTOR, neither S-BOOTKEY nor H-UIINRING nor H-UIINSCAN with the init), the boot key
-//                    0x000c both ways, the wake factor 1, two IRQ 320 callbacks (PER_SCPU's and UI_IN's), the
+//                    0x000c both ways, the wake factor 1, the IRQ 320 callbacks (PER_SCPU's and UI_IN's, and on E143
+//                    and E146 the body expander's, H-IOEXPIRQ, docs/hle-gaps/4.7.md 4.7.31), the
 //                    interface word 0x98e00004 cleared, the init's error log (none: H-ADINIT runs on all three,
 //                    test_adc.mjs; without it E147's A/D open logs four 0x28001511, one per channel, the entry's
 //                    ad_errlog count, checked by the units); and the same screen,
@@ -168,7 +169,8 @@ export async function uiinInitSession() {
   ok(['S-BOOTKEY', 'H-UIINRING', 'H-UIINSCAN'].every((x) => o.used.includes(x)) && !o.used.includes('H-UIININIT'), `${MODEL}: control (no-uiininit): ${o.used.filter((x) => /UIIN|BOOTKEY|WAKE/.test(x))}`);
   ok(n.init !== null && n.boot_key === null && n.key === POWER && o.key === POWER && n.factor === 1 && o.factor === 0,
     `${MODEL}: the boot key 0x${n.key.toString(16)} natively (factor ${n.factor}), 0x${o.key.toString(16)} by S-BOOTKEY (factor ${o.factor})`);
-  ok(n.callbacks === 2 && o.callbacks === 2 && n.word4 === 0, `${MODEL}: IRQ 320 callbacks ${n.callbacks} / ${o.callbacks}; word 0x04 ${h8(n.word4)}`);
+  const cbs = B.keyRead ? 3 : 2;
+  ok(n.callbacks === cbs && o.callbacks === cbs && n.word4 === 0, `${MODEL}: IRQ 320 callbacks ${n.callbacks} / ${o.callbacks} (want ${cbs}); word 0x04 ${h8(n.word4)}`);
   const errlog = JSON.stringify(Array.from({ length: B.adErrs }, () => ['0x28001511', h8(B.calls[2])]));
   ok(JSON.stringify(n.init?.errlog) === errlog && n.init?.scan?.reply === '04880000', `${MODEL}: the init's error log ${JSON.stringify(n.init?.errlog)} (want ${errlog}), scan ${JSON.stringify(n.init?.scan)}`);
   ok(n.states.every((x) => x.frame !== null), `${MODEL}: frames published: ${JSON.stringify(n.states)}`);

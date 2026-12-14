@@ -578,13 +578,18 @@ if (take("S-TAKEPIC")) {
 // S-IOEXP's GIO extension write on either expander (test_ioexp.mjs; docs/hle-gaps/4.1.md 4.1.25): its units, the
 // senders' and completions' bytes on E143, E146 and E147, and the mode dial's Movie under control camapp 3 with
 // S-TAKEPIC: AUD_MAIN's two body pin writes taken with no callback, the session then going on through the audio port's
-// RX open; the control (camapp 1) makes no body request
+// RX open; the control (camapp 1) makes no body request. The body expander's keys (docs/hle-gaps/4.7.md 4.7.31): the
+// chip's FIFO and the key path's units (A-IOEXP-1), the path's bytes on E143 (ioexpKeyPath), and in play on E143 and
+// E146 MENU through the FIFO, IRQ 320, the callback's event 4 and the task's handler (H-IOEXPIRQ), the firmware's
+// guard on DOWN while RIGHT is held; the negative control no-ioexpirq (no event posted) and the control no-uiininit
 if (take("S-IOEXP's GIO extension write")) {
-  const { ioexpUnits, ioexpShapes, ioexpSession } = await import('../test/test_ioexp.mjs');
+  const { ioexpUnits, ioexpShapes, ioexpSession, ioexpKeysUnits, ioexpKeysShapes, ioexpKeysSession } = await import('../test/test_ioexp.mjs');
+  const keysE146 = spawnPool(process.execPath, [new URL('../test/test_ioexp.mjs', import.meta.url).pathname, 'keys-session'], { env: { ...process.env, OM_EMU_MODEL: 'E146' } });
   const iu = await ioexpUnits(), ib = await ioexpShapes(), is = await ioexpSession();
-  console.log(`S-IOEXP's GIO extension write: units ${iu.checks - iu.bad.length}/${iu.checks}; bytes ${ib.checks - ib.bad.length}/${ib.checks}; the dial's Movie in play (camapp 3) ${is.checks - is.bad.length}/${is.checks}`);
-  [...iu.bad, ...ib.bad, ...is.bad].forEach((x) => console.log('  ', x));
-  bad += iu.bad.length + ib.bad.length + is.bad.length;
+  const ku = await ioexpKeysUnits(), kb = await ioexpKeysShapes(), ks = await ioexpKeysSession(), k6 = await keysE146;
+  console.log(`S-IOEXP's GIO extension write: units ${iu.checks - iu.bad.length}/${iu.checks}; bytes ${ib.checks - ib.bad.length}/${ib.checks}; the dial's Movie in play (camapp 3) ${is.checks - is.bad.length}/${is.checks}; the body expander's keys: units ${ku.checks - ku.bad.length}/${ku.checks}, bytes ${kb.checks - kb.bad.length}/${kb.checks}, in play E143 ${ks.checks - ks.bad.length}/${ks.checks}, E146 ${k6.status === 0 ? 'ok' : 'FAILED'}`);
+  [...iu.bad, ...ib.bad, ...is.bad, ...ku.bad, ...kb.bad, ...ks.bad, ...(k6.status === 0 ? [] : (k6.stdout + k6.stderr).trim().split('\n').map((l) => `E146: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += iu.bad.length + ib.bad.length + is.bad.length + ku.bad.length + kb.bad.length + ks.bad.length + (k6.status === 0 ? 0 : 1);
 }
 // the mode dial's Movie on E143's default path and the audio port's RX (test_moviedial.mjs; docs/hle-gaps/4.1.md 4.1.26):
 // P to Movie and back with AUD_MAIN's RX recording silence (A-AUDIO-2), no watchdog log, the movie screen camapp 1's

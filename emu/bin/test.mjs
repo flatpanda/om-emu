@@ -690,6 +690,18 @@ if (take("the movie standby's time left (E143 default)")) {
   tl.bad.forEach((x) => console.log('  ', x));
   bad += tl.bad.length;
 }
+// what S-MOVFRAMES stands for (test_moviedial.mjs movieFramePathSession; docs/hle-gaps/4.3.md 4.3.51): recording on
+// E143's default, the through request 7's event slots never run (no notifier, no slot +4 or +12 of TAKE_MOV's record,
+// no take job) and TAKE_FUNC 30's MOV_COMMAND 16 is S-TAKEREQ's, MVR's recording byte left 0; the control
+// (no-movframes): two 0x500 frames by hand run the take job and the set-up natively, the count held at 0 by the frame
+// record's +8 (the movie record's +352)
+if (take("TAKE_MOV's frame path under REC at Movie (E143 default)")) {
+  const { movieFramePathSession } = await import('../test/test_moviedial.mjs');
+  const fp = await movieFramePathSession();
+  console.log(`TAKE_MOV's frame path under REC at Movie (E143 default): ${fp.checks - fp.bad.length}/${fp.checks}`);
+  fp.bad.forEach((x) => console.log('  ', x));
+  bad += fp.bad.length;
+}
 // a still under control camapp 3 per body (test_c3take.mjs): S1 to READY (and 103 with S-TAKERDY), S1 released alone
 // back to STANDBY with MENU taken, a full shot left in its phase with MENU untaken; E143 here, E146 and E147 each in a
 // process of its own (E147's still / movie switch at its stills position, src/fw/models.mjs switch_idle)

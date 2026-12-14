@@ -81,7 +81,16 @@
 //                  filled card, the item redrawn; the record filled by 0x5045ada2 (the copy's +716 at 0), the time
 //                  code 0. The controls: getTime's time left forced leaves the item, the countdown's forced redraws it;
 //                  the time code's store written redraws the time code item alone
-//   node emu/test/test_moviedial.mjs [session|control|rec|recp|power|probe|time|left]
+//   movieFramePathSession (E143, the default and the mutant no-movframes) what S-MOVFRAMES stands for
+//                  (docs/hle-gaps/4.3.md 4.3.51): recording, the through request 7 is open with TAKE_MOV's record's
+//                  frame callbacks installed behind its event slots (slot +4 at 0x62a415dc, its wrapper at
+//                  0x62a416d8), but no event slot runs (the history word 0x62a4164c at 0; no notifier, no slot +4
+//                  or +12, no take job), TAKE_FUNC 30's MOV_COMMAND 16 is S-TAKEREQ's (status 0) and MVR's record
+//                  start and the recording byte's setter do not run (the byte 0); S-MOVFRAMES counts. The control
+//                  (no-movframes): two frames of event 0x500 (bits 1 then 2) called by hand run slot +12, the movie
+//                  request's update, slot +4, the take job and the set-up natively (the copy's +720 at 60), and the
+//                  count stays 0 because the frame record's +8 is 0, so TAKE_MOV's movie record's +352 is 0
+//   node emu/test/test_moviedial.mjs [session|control|rec|recp|power|probe|time|left|frames]
 import { fileURLToPath } from 'node:url';
 
 const MODE_EXPOSE = 24, WD_MISSED = 0x06106002, WD_RESET = 0x06106005;
@@ -758,13 +767,83 @@ export async function movieTimeLeftSession() {
   return { checks, bad };
 }
 
+// movieFramePathSession's addresses (E143; docs/hle-gaps/4.3.md 4.3.51, D): the word holding the through request 7
+// (0x506da0c0's store), its event slots' offsets (+92 0x500, +96 0x600, +116 0xb00, +124 0xd00) and their run-time
+// values; TAKE_MOV's record's copy (0x62a415d8: +4 at 0x62a415dc) and the wrapper record's (0x62a416d4: +4 at
+// 0x62a416d8) with their run-time values (0x506da82a, 0x506decf3), the record's branch byte (0x62a411ab = 1) and the
+// through's stop word (0x62a41624); the slots' history word; cam.c's notifier, the slot +4 caller, slot +4's body,
+// the take job's post, TAKE_MOV's take job, slot +12's body, the movie request's update and its +352 test, MVR's
+// record start and the recording byte's setter; the recording byte, the movie module's request (0x62962518) and
+// TAKE_MOV's movie record's +352
+const THR_REQ_WORD = 0x62a40850, THR_SLOTS = [[92, 0x60700ac0], [96, 0x60700cfe], [116, 0x60700099], [124, 0x60700910]];
+const MOV_REC_SLOT4 = 0x62a415dc, MOV_WRAP_SLOT4 = 0x62a416d8, MOV_REC_BRANCH = 0x62a411ab, THR_STOP_WORD = 0x62a41624;
+const SLOT_HISTORY = 0x62a4164c, CAM_NOTIFIER = 0x50155e66, SLOT4_CALLER = 0x506dff0d, SLOT4_BODY = 0x506da82f;
+const TAKE_JOB_POST = 0x506e43fe, TAKE_JOB = 0x506e4618, SLOT12_BODY = 0x506daed5, MOVREQ_UPDATE = 0x5045ac88;
+const MOVREQ_352 = 0x5044e80a, MVR_REC_START = 0x50460dc7, REC_BYTE_SET = 0x5044be0f, REC_BYTE = 0xa32e8d7d;
+const MOVIE_REQ = 0x62962518, EV_500 = 0x506dfaa0;
+export async function movieFramePathSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const h8 = (v) => '0x' + (v >>> 0).toString(16);
+  for (const [tag, extra] of [['the default, REC at Movie: TAKE_MOV\'s frame path', {}], ['the mutant no-movframes, REC at Movie: two 0x500 frames by hand', { x_mutant: 'no-movframes' }]]) {
+    const byHand = !!extra.x_mutant;
+    let x = null;
+    try {
+      x = await open(null, null, extra);
+      const { s, lab, idle, dial } = x, ca = s.camapp;
+      const hits = {}, at352 = [];
+      for (const [a, n] of [[CAM_NOTIFIER, 'notifier'], [SLOT4_CALLER, 'slot4caller'], [SLOT4_BODY, 'slot4'], [TAKE_JOB_POST, 'post'], [TAKE_JOB, 'job'],
+        [SLOT12_BODY, 'slot12'], [MOVREQ_UPDATE, 'update'], [MOVIE_SETUP, 'setup'], [MVR_REC_START, 'mvrstart'], [REC_BYTE_SET, 'recbyte']]) {
+        hits[n] = 0;
+        lab.observe(a, () => { hits[n] += 1; }, `test: ${n}`);
+      }
+      lab.observe(MOVREQ_352, (l, r) => { at352.push(l.sim.u32((r.a0 >>> 0) + 352) >>> 0); }, 'test: the movie request update\'s +352');
+      const rec = () => { s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); };
+      idle(1000); dial('MOVIE'); idle(1500);
+      const r0 = ca.take.requests.length;
+      rec(); idle(1500);
+      const req = lab.sim.u32(THR_REQ_WORD) >>> 0, slots = THR_SLOTS.map(([o]) => lab.sim.u32(req + o) >>> 0);
+      ok(req !== 0 && THR_SLOTS.every(([, v], i) => slots[i] === v) && lab.sim.read(THR_STOP_WORD, 2)[0] === 0,
+        `${tag}: recording, the through request 7 (${h8(req)}) is open with its four event slots (${slots.map(h8)})`);
+      ok((lab.sim.u32(MOV_REC_SLOT4) >>> 0) === 0x606fb84a && (lab.sim.u32(MOV_WRAP_SLOT4) >>> 0) === 0x606ffd13 && lab.sim.read(MOV_REC_BRANCH, 1)[0] === 1,
+        `${tag}: TAKE_MOV's record's slot +4 (${h8(lab.sim.u32(MOV_REC_SLOT4))}) and its wrapper (${h8(lab.sim.u32(MOV_WRAP_SLOT4))}) installed behind the slots`);
+      const movCmd = ca.take.requests.slice(r0).filter((q) => q.name === 'MOV_COMMAND');
+      ok(movCmd.length === 1 && movCmd[0].task === 'TAKE_FUNC' && movCmd[0].command === 16 && movCmd[0].sync && movCmd[0].answer === 'status 0' && hits.mvrstart === 0 && hits.recbyte === 0 && lab.sim.read(REC_BYTE, 1)[0] === 0,
+        `${tag}: TAKE_FUNC 30's MOV_COMMAND 16 is S-TAKEREQ's (${JSON.stringify(movCmd.map((q) => [q.task, q.command, q.answer]))}), MVR's record start (${hits.mvrstart}) and the recording byte's setter (${hits.recbyte}) do not run, the byte ${lab.sim.read(REC_BYTE, 1)[0]}`);
+      ok((lab.sim.u32(SLOT_HISTORY) >>> 0) === 0 && hits.notifier === 0 && hits.slot4caller === 0 && hits.slot4 === 0 && hits.slot12 === 0 && hits.post === 0 && hits.job === 0 && hits.setup === 0,
+        `${tag}: no event slot runs while recording (history ${h8(lab.sim.u32(SLOT_HISTORY))}): ${JSON.stringify(hits)}`);
+      if (!byHand) {
+        ok(x.pl.stand_ins_in_use().includes('S-MOVFRAMES') && ca.movframes?.t0 != null && ca.movframes_writes > 0,
+          `${tag}: S-MOVFRAMES counts in their place (${ca.movframes_writes} writes of the copy)`);
+      } else {
+        // the control: event 0x500's bit 1 (slot +12) and bit 2 (slot +4) on the request, twice, 17 ms apart (the
+        // order and the spacing are the test's, I): the frame path runs natively down to the movie module's copy
+        const fr = (lab.sim.u32(req + 24) >>> 0) + 128;
+        const frDesc = lab.sim.u32(fr + 8) >>> 0;
+        for (let k = 0; k < 2; k++) for (const b of [1, 2]) { lab.calls(EV_500, { a0: req, d1: b, d0: 0 }, undefined, undefined, 2000000); idle(17); }
+        const code = lab.sim.read(MOVIE_INFO + 720, 1)[0], frames = lab.sim.u32(MOVIE_INFO + 724) >>> 0, r28 = lab.sim.u32(MOVIE_REQ + 28) >>> 0;
+        ok((lab.sim.u32(SLOT_HISTORY) >>> 0) === 0x3434 && hits.slot12 === 2 && hits.update === 2 && hits.slot4caller === 2 && hits.slot4 === 2 && hits.post === 2 && hits.job === 2 && hits.setup === 2,
+          `${tag}: the two frames run slot +12, the movie request's update, slot +4, the take job's post, the take job and the set-up natively (history ${h8(lab.sim.u32(SLOT_HISTORY))}): ${JSON.stringify(hits)}`);
+        ok(code === 60 && frames === 0 && r28 === 0 && frDesc === 0 && at352.length === 2 && at352.every((v) => v === 0),
+          `${tag}: the copy gets the movie module's rate code ${code} (60) but ${frames} frames: the request's +28 ${r28}, the frame record's +8 ${h8(frDesc)}, so the movie record's +352 at the update ${at352} (not 1)`);
+        ok(!x.pl.stand_ins_in_use().includes('S-MOVFRAMES'), `${tag}: no S-MOVFRAMES`);
+      }
+      rec(); idle(1500);
+      ok(x.pl.phase === 'running', `${tag}: the stop; the session runs on: ${x.pl.phase}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession };
+  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession, frames: movieFramePathSession };
   const run = which === 'all' ? Object.keys(parts) : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec, recp, power, probe, time or left`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec, recp, power, probe, time, left or frames`); process.exit(2); }
     const r = await parts[k]();
     console.log(`the mode dial's Movie (E143) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

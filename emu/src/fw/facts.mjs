@@ -6651,9 +6651,9 @@ export function playTasks(img) {
   if (callees.size !== 1) throw new Error(`${rule}: the starts call ${[...callees].map((o) => h8(0x50000000 + o)).join(', ')}, want one function`);
   return starts.map((p, k) => [u32(img, p + 2), PLAY_TASK_NAMES[k]]);
 }
-// The play module's view decode at the image library (fact 'play.decode', src/lab/playmod.mjs S-IMGPIPE, S-PLAYDEC;
-// docs/hle-gaps/4.8.md 4.8.11, 4.8.13, 4.8.18), from the library's issue (the place of E143's 0x5048f331). D unless
-// tagged, from E143's code and E146's and E147's:
+// The play module's view decode at the image library (fact 'play.decode', src/lab/playmod.mjs S-IMGPIPE, A-IMGPIPE-8;
+// docs/hle-gaps/4.8.md 4.8.11, 4.8.13, 4.8.18, 4.1.md 4.1.45), from the library's issue (the place of E143's
+// 0x5048f331). D unless tagged, from E143's code and E146's and E147's:
 // - issue_from: the issue's two calls, both the play module's (E143 0x518b446f, 0x518b478b; E146 0x518c2dce,
 //   0x518c3180; E147 0x518cacb3, 0x518cb065), their return addresses in their order;
 // - wait, wait_from: after each the first call whose a0 is set by the same instruction as the issue's, the one byte

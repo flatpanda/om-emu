@@ -406,10 +406,11 @@ information, S2 the capture display and the rec view. What runs below it is stoo
   S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW not installed): PLAY loads and parses the picture and shows its view, decoded
   by the firmware's own request on the model of the image library's pipeline block and JPEG codec (S-IMGPIPE,
   `src/dev/imgpipe.mjs`: the lab's baseline decoder, the scaling under A-IMGPIPE-2, the time A-IMGPIPE-1), the lab's
-  stream carrying the firmware's own Huffman tables (A-JPEGDHT-1); a request with a pre-reduction stays stood in
-  (S-PLAYDEC: INFO's detail view, no pixel written), and that view draws its four histograms (Y, R, G, B) from the
-  VSC unit's bins, the fill's while no pixel is decoded; its frame is refused for the highlight unit's area
-  (`docs/hle-gaps/4.8.md` 4.8.11, `docs/hle-gaps/4.2.md` 4.2.7, 4.8.13).
+  stream carrying the firmware's own Huffman tables (A-JPEGDHT-1); a request with a pre-reduction (INFO's detail view)
+  runs on the block's reduction unit, its samples averaged per block under A-IMGPIPE-8 (`docs/hle-gaps/4.1.md`
+  4.1.45), and that view draws its four histograms (Y, R, G, B) from the VSC unit's bins over the decoded view; on
+  E143 its frame is refused for the highlight unit's area (`docs/hle-gaps/4.8.md` 4.8.11, `docs/hle-gaps/4.2.md`
+  4.2.7, 4.8.13).
 - The mode dial shows each position by the firmware's name for it: UI_IN's dial table gives the position's mode code
   and the build names the codes (fact `mode_dial`, `src/fw/facts.mjs` modeDial), so E143's positions 0..9 are S, M,
   B, C1..C4 (MY_MODE1..4), Movie, P and A (`docs/om1-input-spec.md` section 2). A session starts with the dial at P,

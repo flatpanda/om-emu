@@ -19,9 +19,10 @@
 //   D (the ids the descriptor table pins as step-keyed hold the keyed names where they are named, every name below 252
 //   shared with E143 stands at E143's id) and X on E122 (test/test_setnames.mjs: MODE_EXPOSE 24 reads 3, the value
 //   its record's list names MODE_EXPOSE_PROGRAM, at P; MODE_SLEEP 32 the value SET wrote). The ids are sparse (E122:
-//   1116 names over ids 0..15130): an id with no record has no name. Not on every body: E132's table (the same bytes
-//   as E129's) and E137's run a step off the store's ids past an id, so readNames takes the form only checked against
-//   the body's descriptor DB (checkIds72), which E118, E122, E125 and E129 pass and E132 and E137 fail.
+//   1116 records over ids 0..15130): an id with no record has no name. Not on every body nor at every id: E132's
+//   table (the same bytes as E129's) and E137's run a step off the store's ids past an id, so readNames takes the
+//   form only checked against the body's descriptor DB (checkIds72), which refuses E132 and E137 and on E118, E122,
+//   E125 and E129 takes a record's name only where the DB's evidence around its id is for it (none past about 1500).
 // E120, E140, E142 and E145 hold neither form. A name longer than 51 characters is cut to 51 in its record, so several
 // ids can read one name (E147's 1120 and 1125..1129): such a name is refused by name, its ids still name it.
 // Worker-safe: pure functions of the block's bytes.
@@ -143,15 +144,26 @@ export function descriptorLists(img, base, at) {
   if (!out.size) throw new SettingNameError(`no descriptor record at ${hx(at)}`);
   return out;
 }
-// Whether the 72-byte records' ids are the ids of the body's descriptor DB (allowed: descriptorLists): the records of
-// kind 1 with two values or more, in id order, taken 64 at a time; in each run the records whose value list is the
-// allowed list of the descriptor at their id (the same length, every value in it, as u8 where every allowed value is
-// below 256, else as u16) must outnumber those whose list is the allowed list at their id less one and at their id
-// plus one. X on the six bodies: E118, E122, E125 and E129 pass in every run (E122: 30 of 64 at the id, 15 and 13 a
-// step off, in its first run), E132's table (the same bytes as E129's) fails in its run from id 463 (33 at the id, 40
-// at the id plus one), E137's in its run from 226 (37 at the id, 41 at the id less one). SettingNameError where a run
-// fails.
-export const IDS_RUN = 64;
+// Which of the 72-byte records' ids are the ids of the body's descriptor DB (allowed: descriptorLists). A record of
+// kind 1 with two values or more is compared with the allowed list of the descriptor at its id, at its id less one and
+// at its id plus one (the same length, every value in it, as u8 where every allowed value is below 256, else as u16).
+// Two steps:
+// - a refusal: those records in id order, taken 64 at a time; SettingNameError where in a run the lists that are the
+//   allowed list a step off outnumber those at the id. X on the six bodies: E132's table (the same bytes as E129's)
+//   fails in its run from id 463 (33 at the id, 40 at the id plus one), E137's in its run from 226 (37 at the id, 41
+//   at the id less one); no run of E118, E122, E125 or E129 fails.
+// - the ids taken: only where the DB shows the record's id is the store's. A record is evidence where its list is
+//   the allowed list at its id only (for the id) or a step off only (against it); a list equal at the id and a step
+//   off ([0, 1] at most ids), or nowhere, says nothing. A record's id is taken where among the 4 such records nearest
+//   at or above it (all 4 there) and among the 4 nearest at or below it (fewer near the table's start, both the
+//   table and the store beginning at MODE_DRIVE 0) those for the id are at least twice those against. So no id past
+//   the last evidence is taken (X: the 3000s, 4000s and 15000s on all four bodies, whose only evidence past 1700 is
+//   MODE_RESET_TYPE at 10003, for its id on E118, E122 and E125 and against it on E129), nor one among evidence
+//   against (E129's records from 887 to 1430: 1151 and 1164 a step off, none at the id), while a lone record a step
+//   off among records at the id (MODE_FILE 21, on all six) leaves its neighbours taken. X: E118 takes 608 of its
+//   886 records (up to id 892), E122 723 of 1116 (to 1109), E125 903 of 1331 (to 1451), E129 294 of 501 (to 1482).
+// Returns the Set of the ids taken.
+export const IDS_RUN = 64, IDS_WINDOW = 4;
 export function checkIds72(recs, allowed) {
   const same = (r, id) => {
     const a = allowed.get(id);
@@ -164,19 +176,41 @@ export function checkIds72(recs, allowed) {
     const run = listed.slice(i, i + IDS_RUN), [less, at, more] = [-1, 0, 1].map((d) => run.filter((r) => same(r, r.id + d)).length);
     if (less > at || more > at) throw new SettingNameError(`the ${NAME_RECORD_72}-byte records from id ${run[0].id} (${run[0].name}) to ${run.at(-1).id}: ${at} of their ${run.length} value lists are the descriptor DB's at their id, ${less} at their id less one, ${more} at their id plus one; their ids are not the store's`);
   }
+  const ev = [];
+  for (const r of listed) {
+    const at = same(r, r.id), off = same(r, r.id - 1) || same(r, r.id + 1);
+    if (at !== off) ev.push({ id: r.id, at });
+  }
+  const holds = (s) => s.filter((e) => e.at).length >= 2 * s.filter((e) => !e.at).length;
+  const taken = new Set();
+  let j = 0; // the evidence at or below the record: ev[0..j-1]
+  for (const r of [...recs].sort((x, y) => x.id - y.id)) {
+    while (j < ev.length && ev[j].id <= r.id) j++;
+    const from = j > 0 && ev[j - 1].id === r.id ? j - 1 : j, above = ev.slice(from, from + IDS_WINDOW), below = ev.slice(Math.max(0, j - IDS_WINDOW), j);
+    if (above.length === IDS_WINDOW && holds(above) && holds(below)) taken.add(r.id);
+  }
+  return taken;
+}
+
+// The 72-byte table's records nameTable found ({offset, count, record: 72}): [{id, kind, name, values}] in id order,
+// SettingNameError where its form is broken or it holds not `count` records
+export function records72(b, { offset, count }) {
+  const recs = oldRecords(b, offset);
+  if (recs.length !== count) throw new SettingNameError(`the ${NAME_RECORD_72}-byte table at ${hx(offset)} holds ${recs.length} records, not ${count}`);
+  return recs;
 }
 
 // The names of a table nameTable found: the array whose index is the setting id. For the 72-byte form (null at an id
-// no record names) `allowed` must be given, the body's descriptor DB's allowed lists (descriptorLists), and the
-// records' ids must pass checkIds72 against it: on two of the six bodies the table's ids are not the store's.
+// no record names, and at an id checkIds72 does not take) `allowed` must be given, the body's descriptor DB's allowed
+// lists (descriptorLists), and no run of the records may fail checkIds72: on two of the six bodies the table's ids are
+// not the store's.
 export function readNames(b, { offset, count, record = NAME_RECORD }, { allowed = null } = {}) {
   if (record === NAME_RECORD_72) {
-    const recs = oldRecords(b, offset);
-    if (recs.length !== count) throw new SettingNameError(`the ${NAME_RECORD_72}-byte table at ${hx(offset)} holds ${recs.length} records, not ${count}`);
+    const recs = records72(b, { offset, count });
     if (!allowed) throw new SettingNameError(`the ${NAME_RECORD_72}-byte table at ${hx(offset)}: its ids are taken only checked against the body's descriptor DB (readNames' allowed)`);
-    checkIds72(recs, allowed);
+    const taken = checkIds72(recs, allowed);
     const out = new Array(recs.at(-1).id + 1).fill(null);
-    for (const r of recs) out[r.id] = r.name;
+    for (const r of recs) if (taken.has(r.id)) out[r.id] = r.name;
     return out;
   }
   if (record !== NAME_RECORD) throw new SettingNameError(`records of ${record} bytes: not a form this module reads`);
@@ -191,11 +225,12 @@ export function readNames(b, { offset, count, record = NAME_RECORD }, { allowed 
 
 // One body's names (an array whose index is the id; null where the table names no id): name(id) (null past the table
 // or at such an id, such as 3265 or 4000 on the newer bodies, 2 on E122), id(name)
-// (SettingNameError for a name the body does not have), resolve(text) (an id given as a number or a name; what the
+// (SettingNameError for a name the body does not have, or one in `unchecked`: Map name -> the id a 72-byte record
+// gives it that checkIds72 did not take), resolve(text) (an id given as a number or a name; what the
 // tools take: setting:44 and setting:MODE_MOVIE).
 export class SettingNames {
-  constructor(names, { model = null, offset = null, source = null } = {}) {
-    this.names = names;
+  constructor(names, { model = null, offset = null, source = null, unchecked = null } = {}) {
+    this.names = names; this.unchecked = unchecked;
     this.model = model; this.offset = offset; this.source = source;
     this.ids = new Map();
     for (const [i, s] of names.entries()) {
@@ -208,6 +243,7 @@ export class SettingNames {
   name(id) { return Number.isInteger(id) && id >= 0 && id < this.names.length ? this.names[id] ?? null : null; }
   id(name) {
     const i = this.ids.get(name);
+    if (i === undefined && this.unchecked?.has(name)) throw new SettingNameError(`${this.model ?? 'this body'}'s 72-byte table names ${name} at id ${this.unchecked.get(name)}, which its descriptor DB does not confirm there (checkIds72): not taken`);
     if (i === undefined) {
       const n = this.names.filter((x) => x !== null).length;
       throw new SettingNameError(`${this.model ?? 'this body'} has no setting named ${name} (its table: ${n} names, ids 0..${this.names.length - 1}${n < this.names.length ? ' with gaps' : ''})`);

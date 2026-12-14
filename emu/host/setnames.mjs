@@ -4,17 +4,18 @@
 // path in BLOBS.sha256, fw/ or fw/old/, or $OM_FW_DIR/<its name>) through the container reader (src/fw/olyfw.mjs), its
 // checksum verified and the same .BIN's main code block checked against the body's MODELS digest (rom_sha256), so the
 // names are the release the lab runs. The older bodies' 72-byte table is taken only checked against the body's own
-// descriptor DB (src/fw/setnames.mjs checkIds72), read from its main code block (unpacked/<code>/ when its digest is
-// the MODELS one, else the .BIN's) at its port of E143's 0x60615de4 (src/fw/ports.mjs). Nothing is written: the
-// names are firmware bytes and stay in memory. Throws SettingNameError where the firmware is not there, holds no table
-// or its ids fail the check (src/fw/setnames.mjs nameTable, readNames). Node only.
+// descriptor DB (src/fw/setnames.mjs checkIds72: a record's name only where it takes the record's id), read from its
+// main code block (unpacked/<code>/ when its digest is the MODELS one, else the .BIN's) at its port of E143's
+// 0x60615de4 (src/fw/ports.mjs). Nothing is written: the names are firmware bytes and stay in memory. Throws
+// SettingNameError where the firmware is not there, holds no table or its ids fail the check (src/fw/setnames.mjs
+// nameTable, readNames). Node only.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { MODELS, codeOf, romPath } from '../src/fw/models.mjs';
 import { PORTS } from '../src/fw/ports.mjs';
 import { parseHead, decodeBlock, TYPES } from '../src/fw/olyfw.mjs';
-import { nameTable, readNames, descriptorLists, SettingNames, SettingNameError, NAMES_BLOCK_FLAGS, NAME_RECORD_72 } from '../src/fw/setnames.mjs';
+import { nameTable, readNames, records72, descriptorLists, SettingNames, SettingNameError, NAMES_BLOCK_FLAGS, NAME_RECORD_72 } from '../src/fw/setnames.mjs';
 import { REPO, binPin } from './blobs.mjs';
 
 const sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -117,7 +118,9 @@ export function settingNames(code) {
     if (e instanceof SettingNameError) e.message = `${code} (${source}): ${e.message}`;
     throw e;
   }
-  const names = new SettingNames(list, { model: code, offset: t.offset, source });
+  // the names a 72-byte record gives at an id checkIds72 did not take: refused by name with that reason
+  const unchecked = t.record === NAME_RECORD_72 ? new Map(records72(body, t).filter((r) => list[r.id] === null).map((r) => [r.name, r.id])) : null;
+  const names = new SettingNames(list, { model: code, offset: t.offset, source, unchecked });
   cache.set(code, names);
   return names;
 }

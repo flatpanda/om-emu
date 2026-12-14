@@ -71,6 +71,7 @@ const head = (file, n = 0x400) => {
 const jump = (b, at, target) => b.set([0xfc, 0xdc, target & 0xff, target >>> 8 & 0xff, target >>> 16 & 0xff, target >>> 24, 0xf0, 0xf4], at);
 const throws = (f, cls = Error) => { try { f(); return false; } catch (e) { return e instanceof cls; } };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const thrown = (f) => { try { f(); return null; } catch (e) { return e; } };
 const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 // whether a 7-byte call to `to` is at `at` (disassembly notation) of a run-time image
 const is7call = (img, at, to) => { const c = callAt(img, at - 0x50000000); return c?.len === 7 && 0x50000000 + c.to === to; };
@@ -1243,17 +1244,20 @@ const E143_FACTS = {
 // scan of each body's block 2 found it without the rule (X, 2026-11-17: the offset of the record MODE_DRIVE, the records
 // counted up to MODE_LABEL_PLAT_END, the next one COUNT_STB_LIGHT on each); for the 72-byte form (docs/hle-gaps/4.6.md
 // 4.6.23) {offset of the first record (MODE_DRIVE's id word), count of records, record: 72} (X, 2026-12-14: a walk of
-// the records from MODE_DRIVE less 4 to the first that holds no name, their ids strictly rising) and `ids`, whether
-// host/setnames.mjs takes the table's ids (checkIds72 against the body's descriptor DB: false on E132 and E137, whose
-// ids are not the store's, with the record id of the run that fails); null where the rule refuses (E120, E140, E142
-// and E145 hold no MODE_DRIVE)
+// the records from MODE_DRIVE less 4 to the first that holds no name, their ids strictly rising) and `ids`, what
+// host/setnames.mjs takes of the table (checkIds72 against the body's descriptor DB): [the names taken, the highest id
+// taken] (X, 2026-12-14: a name only where the DB's evidence around its id is for it; MODE_RESET_TYPE, the table's
+// 10003, not taken on any of them: on E129 the DB holds its list at 10002), or the record id of the run that fails on
+// E132 and E137, whose ids are not the store's; null where the rule refuses (E120, E140, E142 and E145 hold no
+// MODE_DRIVE)
 const NAMES_FOUND = {
   E147: { offset: 0x28803F0, count: 2343 }, E146: { offset: 0x28803F0, count: 2226 }, E143: { offset: 0x28C03F0, count: 2205 },
   E148: { offset: 0x18403F0, count: 2352 }, E144: { offset: 0x1C403F0, count: 1966 }, E139: { offset: 0x20403F0, count: 1948 },
   E134: { offset: 0x20403F0, count: 1912 }, E133: { offset: 0x1A003E0, count: 1676 }, E130: { offset: 0x1A003E0, count: 1676 },
-  E137: { offset: 0x1EC0400, count: 1298, record: 72, ids: 226 }, E125: { offset: 0x1E80400, count: 1331, record: 72, ids: true },
-  E129: { offset: 0x1940400, count: 501, record: 72, ids: true }, E132: { offset: 0x1940400, count: 501, record: 72, ids: 463 },
-  E118: { offset: 0x1214400, count: 886, record: 72, ids: true }, E122: { offset: 0x13C0400, count: 1116, record: 72, ids: true },
+  E137: { offset: 0x1EC0400, count: 1298, record: 72, ids: 226 }, E125: { offset: 0x1E80400, count: 1331, record: 72, ids: [903, 1451] },
+  E129: { offset: 0x1940400, count: 501, record: 72, ids: [294, 1482] }, E132: { offset: 0x1940400, count: 501, record: 72, ids: 463 },
+  E118: { offset: 0x1214400, count: 886, record: 72, ids: [608, 892] },
+  E122: { offset: 0x13C0400, count: 1116, record: 72, ids: [723, 1109] },
   E120: null, E140: null, E142: null, E145: null,
 };
 
@@ -1306,14 +1310,20 @@ export function factsTests() {
     const { ids, ...want } = NAMES_FOUND[code] ?? { ids: undefined };
     ok(same(got, NAMES_FOUND[code] === null ? null : want), `${code}: nameTable ${hx(got)}, found ${hx(NAMES_FOUND[code])}`);
     if (ids === undefined) continue;
-    // the 72-byte form: its ids taken, or refused at the run the scan found
+    // the 72-byte form: [names taken, the highest id taken], or refused at the run the scan found; where taken,
+    // MODE_DRIVE 0, MODE_EXPOSE 24 and MODE_SLEEP 32 named and MODE_RESET_TYPE refused as not confirmed at 10003
     let took;
-    try { const n = settingNames(code); took = n.ids.size === want.count && n.name(0) === 'MODE_DRIVE' && n.name(24) === 'MODE_EXPOSE' && n.name(32) === 'MODE_SLEEP'; } catch (e) {
+    try {
+      const n = settingNames(code), at = [...n.names.keys()].filter((i) => n.names[i] !== null), rt = thrown(() => n.id('MODE_RESET_TYPE'));
+      took = [at.length, at.at(-1)];
+      if (n.name(0) !== 'MODE_DRIVE' || n.name(24) !== 'MODE_EXPOSE' || n.name(32) !== 'MODE_SLEEP') took = `0 ${n.name(0)}, 24 ${n.name(24)}, 32 ${n.name(32)}`;
+      else if (!(rt instanceof SettingNameError && /names MODE_RESET_TYPE at id 10003, which its descriptor DB does not confirm there/.test(rt.message))) took = `MODE_RESET_TYPE ${rt?.message ?? n.id('MODE_RESET_TYPE')}`;
+    } catch (e) {
       if (!(e instanceof SettingNameError)) throw e;
       took = e.message.match(/records from id (\d+) .*their ids are not the store's/)?.[1] ?? e.message;
       if (/^\d+$/.test(took)) took = Number(took);
     }
-    ok(took === ids, `${code}: the 72-byte table's ids ${took === true ? 'taken' : JSON.stringify(took)}, want ${ids === true ? 'taken' : `refused from ${ids}`}`);
+    ok(same(took, ids), `${code}: the 72-byte table ${typeof took === 'number' ? `refused from ${took}` : JSON.stringify(took)}, want ${typeof ids === 'number' ? `refused from ${ids}` : `${ids[0]} names taken, to id ${ids[1]}`}`);
   }
   // mergeBoard: one level deep, hand over family, a fact given both ways refused, UNKNOWN reads throw
   const fam = { a: 1, t: { x: 1, y: 2 }, u: UNKNOWN, v: { w: UNKNOWN, z: 3 } };

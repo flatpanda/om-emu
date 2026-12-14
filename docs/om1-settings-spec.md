@@ -343,8 +343,8 @@ name groups follow (`COUNT_STB_LIGHT`, `DAMAGE_INFO`, ...), whose ids are not re
 the block where a record `MODE_DRIVE` is followed by records starting `MODE_`, the run ending at the first record that
 is not one, its last `MODE_LABEL_PLAT_END`; no such run, two of them or a run ending elsewhere is refused. On the 19
 MODELS bodies (pinned in `emu/test/test_facts.mjs` NAMES_FOUND). The older bodies hold another form, 72-byte records
-`{u16 id, u16 kind, name, value list}` in id order with gaps, taken where their ids pass a check against the body's
-own descriptor DB (`docs/hle-gaps/4.6.md` 4.6.23):
+`{u16 id, u16 kind, name, value list}` in id order with gaps, a record's name taken only where the body's own
+descriptor DB's evidence around its id is for it (none past about id 1500; `docs/hle-gaps/4.6.md` 4.6.23):
 
 | Body | Offset in block 2 | Names (ids 0..n-1) |
 |---|---|---|
@@ -356,10 +356,10 @@ own descriptor DB (`docs/hle-gaps/4.6.md` 4.6.23):
 | E139 | `0x20403f0` | 1,948 |
 | E134 | `0x20403f0` | 1,912 |
 | E130, E133 | `0x1a003e0` | 1,676 |
-| E125 | `0x1e80400`, 72-byte records (`docs/hle-gaps/4.6.md` 4.6.23) | 1,331 over ids 0..15130 |
-| E122 | `0x13c0400`, 72-byte records | 1,116 over ids 0..15130 |
-| E118 | `0x1214400`, 72-byte records | 886 over ids 0..15220 |
-| E129 | `0x1940400`, 72-byte records | 501 over ids 0..15130 |
+| E125 | `0x1e80400`, 72-byte records (`docs/hle-gaps/4.6.md` 4.6.23) | 903 taken of 1,331 records, ids 0..1451 |
+| E122 | `0x13c0400`, 72-byte records | 723 taken of 1,116, ids 0..1109 |
+| E118 | `0x1214400`, 72-byte records | 608 taken of 886, ids 0..892 |
+| E129 | `0x1940400`, 72-byte records | 294 taken of 501, ids 0..1482 |
 | E132, E137 | refused: 72-byte records (`0x1940400`, `0x1ec0400`) whose ids fail the check against the body's descriptor DB, not the store's (4.6.23) | |
 | E120, E140, E142, E145 | refused: no `MODE_DRIVE` record in block 2 | |
 

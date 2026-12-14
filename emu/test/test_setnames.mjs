@@ -4,16 +4,19 @@
 //                    MODE_LABEL_PLAT_END, a MODE_DRIVE with no MODE_ record after it and no 72-byte table header; a
 //                    record's padding not NUL, lower case; the reader; the older bodies' 72-byte form (a synthetic
 //                    table: found, its names by the record's id with gaps, refused without the descriptor lists and
-//                    with them a step off, a tie no refusal; refused: ids not rising, a kind over 2, the id table not
-//                    the records' ids, a byte after the last record, a record's last words, both forms; the
-//                    descriptor DB's reader); SettingNames by id and by name, an
-//                    id past the table (no name), a name the body lacks and a name the table gives twice refused
+//                    with them a step off, a tie no refusal and no id taken, the ids taken by the evidence around them
+//                    (a lone record a step off, a stretch a step off, no evidence, fewer than four above); refused: ids
+//                    not rising, a kind over 2, the id table not the records' ids, a byte after the last record, a
+//                    record's last words, both forms; the descriptor DB's reader); SettingNames by id and by name, an
+//                    id past the table (no name), a name the body lacks, one checkIds72 did not take and one the
+//                    table gives twice refused
 //   setnamesSession  (the process's model, E143, E146, E147 or E122; bin/test.mjs runs each in a process of its own)
 //                    a session through host/session.mjs: setting:MODE_MOVIE and setting:44 the same setting, its value
 //                    by the getter equal to play's GET:44 (E122: MODE_EXPOSE and 24, 3 at P); 897's name the body's
 //                    (E147 MODE_COLORTONE_DIAL, E143 and E146 MODE_COLORTONE_DIAL_NEUTRAL, E122
 //                    MODE_TONE_CONTROL_LOW_GENERAL); on E122 the 72-byte form's sparse ids (2 no name, MODE_ISO 6,
-//                    MODE_ACCESSORIES 15130 read by name and by GET); expect:setting by name; SET:MODE_SLEEP=60 read
+//                    723 names to id 1109; MODE_ACCESSORIES, which the table gives 15130 with no evidence there,
+//                    refused by name, GET:15130 read with no name); expect:setting by name; SET:MODE_SLEEP=60 read
 //                    back by name;
 //                    an id past the table (4000) read with no name; on E147 MODE_MOVIE 1 at the still / movie
 //                    switch's position 0 and 0 at 2, MODE_ACTION_DIAL 2 at 0; the live route's setting op through
@@ -73,19 +76,37 @@ function units72({ ok }) {
   ok(JSON.stringify(tb) === JSON.stringify({ offset: h + 0x20, count: REC72.length, record: NAME_RECORD_72 }), `72-byte form: nameTable ${JSON.stringify(tb)}`);
   const e0 = thrown(() => readNames(b, tb));
   ok(e0 instanceof SettingNameError && /its ids are taken only checked against the body's descriptor DB/.test(e0.message), `72-byte form: readNames without the descriptor lists refused: ${e0?.message}`);
+  // the six value lists all at their id: ids 0, 1 and 5 have four of them at or above, 6 on fewer and are not taken
   const names = readNames(b, tb, { allowed: allowedFor(REC72) });
-  ok(names.length === 15131 && names[0] === 'MODE_DRIVE' && names[6] === 'MODE_ISO' && names[2] === null && names[3000] === 'EXPOSE_TV' && names[15130] === 'MODE_ACCESSORIES' && names.filter((x) => x !== null).length === REC72.length,
-    `72-byte form: readNames by the record's id, null between: ${names.length} ${names[0]} ${names[6]} ${names[2]} ${names[3000]}`);
-  const n = new SettingNames(names, { model: 'EX' });
-  const gap = thrown(() => n.id('MODE_NOPE'));
+  ok(names.length === 15131 && names[0] === 'MODE_DRIVE' && names[1] === 'MODE_AE' && names[5] === 'MODE_AUTOBKT' && names[2] === null && names[6] === null && names[15130] === null && names.filter((x) => x !== null).length === 3,
+    `72-byte form: readNames by the record's id, null between and where checkIds72 takes no id: ${names.length} ${names[0]} ${names[5]} ${names[2]} ${names[6]} ${names.filter((x) => x !== null).length}`);
+  const full = new Array(15131).fill(null);
+  for (const [id, , name] of REC72) full[id] = name;
+  const n = new SettingNames(full, { model: 'EX', unchecked: new Map([['MODE_RESET_TYPE', 10003]]) });
+  const gap = thrown(() => n.id('MODE_NOPE')), un = thrown(() => n.id('MODE_RESET_TYPE'));
   ok(n.id('MODE_ISO') === 6 && n.name(2) === null && n.name(24) === 'MODE_EXPOSE' && JSON.stringify(n.resolve('MODE_ACCESSORIES')) === '{"id":15130,"name":"MODE_ACCESSORIES"}' && JSON.stringify(n.resolve('2')) === '{"id":2,"name":null}'
     && gap instanceof SettingNameError && /\(its table: 8 names, ids 0\.\.15130 with gaps\)/.test(gap.message), `72-byte form: SettingNames over a sparse table: ${gap?.message}`);
+  ok(un instanceof SettingNameError && /EX's 72-byte table names MODE_RESET_TYPE at id 10003, which its descriptor DB does not confirm there \(checkIds72\): not taken/.test(un.message), `72-byte form: a name checkIds72 did not take refused with its id: ${un?.message}`);
   // the ids checked against the descriptor DB: lists a step off (the negative control: E132's and E137's tables)
   for (const d of [1, -1]) {
     const e = thrown(() => readNames(b, tb, { allowed: allowedFor(REC72, d) }));
     ok(e instanceof SettingNameError && new RegExp(`from id 0 \\(MODE_DRIVE\\) to 15130: 0 of their 6 value lists are the descriptor DB's at their id, ${d < 0 ? 6 : 0} at their id less one, ${d > 0 ? 6 : 0} at their id plus one`).test(e.message), `72-byte form: descriptor lists at the id ${d > 0 ? 'plus' : 'less'} one refused: ${e?.message}`);
   }
-  ok(thrown(() => checkIds72([{ id: 0, kind: 1, name: 'MODE_DRIVE', values: [0, 1] }], new Map([[0, [0, 1]], [1, [0, 1]]]))) === null, 'checkIds72: a tie at the next id is no refusal');
+  // a list equal at its id and a step off: no refusal, and no evidence, so no id taken (the negative control of the
+  // window: a tie takes nothing)
+  let tie;
+  ok(thrown(() => { tie = checkIds72([{ id: 0, kind: 1, name: 'MODE_DRIVE', values: [0, 1] }], new Map([[0, [0, 1]], [1, [0, 1]]])); }) === null && tie.size === 0, `checkIds72: a tie at the next id no refusal and no id taken: ${tie && [...tie]}`);
+  // the window: 0..9 at their id but 5 (a step off), 10..13 a step off, 14..19 in no list (no evidence), 20..23 at
+  // their id, 24 kind 2, 40 in no list. Taken: 0..7 (5 among four for at or below and above); not 8 and 9 (two
+  // against among the four above), 10..21 (evidence against at or below), 22 and 23 (fewer than four above), 24, 40
+  const L = (i) => [i, i + 100], al = new Map(), wr = [];
+  for (let i = 0; i < 10; i++) { wr.push({ id: i, kind: 1, name: `M${i}`, values: i === 5 ? L(6) : L(i) }); al.set(i, L(i)); }
+  for (let i = 10; i < 14; i++) { wr.push({ id: i, kind: 1, name: `M${i}`, values: L(i) }); al.set(i + 1, L(i)); }
+  for (let i = 14; i < 20; i++) wr.push({ id: i, kind: 1, name: `M${i}`, values: [i + 500, i + 600] });
+  for (let i = 20; i < 24; i++) { wr.push({ id: i, kind: 1, name: `M${i}`, values: L(i) }); al.set(i, L(i)); }
+  wr.push({ id: 24, kind: 2, name: 'M24', values: [] }, { id: 40, kind: 1, name: 'M40', values: [900, 901] });
+  const win = [...checkIds72(wr, al)];
+  ok(JSON.stringify(win) === '[0,1,2,3,4,5,6,7]', `checkIds72: the ids taken by the evidence around them: ${JSON.stringify(win)}`);
   // the form's refusals
   const r72 = (what, blk, re) => { const e = thrown(() => nameTable(blk)); ok(e instanceof SettingNameError && re.test(e.message), `72-byte form refused, ${what}: ${e?.message ?? 'taken'}`); };
   r72('ids not rising', body72([REC72[0], [9, 1, 'MODE_AE', [0, 1]], [5, 1, 'MODE_ISO', [0, 2]]]), /record 2 \(MODE_ISO\) has id 5, not above 9/);
@@ -156,8 +177,10 @@ export async function setnamesSession() {
   const FAMILY = { E143: 'MODE_COLORTONE_DIAL_NEUTRAL', E146: 'MODE_COLORTONE_DIAL_NEUTRAL', E147: 'MODE_COLORTONE_DIAL', E122: 'MODE_TONE_CONTROL_LOW_GENERAL' };
   ok(names.name(ID) === NAME && names.name(897) === FAMILY[MODEL], `${MODEL}: ${ID} ${names.name(ID)}, 897 ${names.name(897)}`);
   if (OLD) {
-    ok(names.name(2) === null && names.name(6) === 'MODE_ISO' && names.id('MODE_ACCESSORIES') === 15130 && names.id('EXPOSE_TV') === 3000 && names.ids.size === 1116,
-      `E122: 2 ${names.name(2)}, 6 ${names.name(6)}, 1116 names (${names.ids.size}), MODE_ACCESSORIES 15130, EXPOSE_TV 3000`);
+    const acc = thrown(() => names.id('MODE_ACCESSORIES')), named = [...names.names.keys()].filter((i) => names.names[i] !== null);
+    ok(names.name(2) === null && names.name(6) === 'MODE_ISO' && named.length === 723 && named.at(-1) === 1109 && names.name(15130) === null && names.name(3000) === null
+      && acc instanceof SettingNameError && /names MODE_ACCESSORIES at id 15130, which its descriptor DB does not confirm there/.test(acc.message),
+      `E122: 2 ${names.name(2)}, 6 ${names.name(6)}, ${named.length} names to ${named.at(-1)}, MODE_ACCESSORIES ${acc?.message}`);
   }
   const s = await openSession({ model: MODEL });
   try {
@@ -169,12 +192,12 @@ export async function setnamesSession() {
     const f = rec('setting:897');
     ok(f.ok && f.setting?.name === FAMILY[MODEL], `${MODEL}: setting:897 ${JSON.stringify(f.setting)}`);
     if (OLD) {
-      // an id between the records reads with no name; one in the 15000s by name (the store's range, settings spec
-      // section 2)
-      const hole = rec('setting:2'), acc = rec('setting:MODE_ACCESSORIES'), acc2 = rec('GET:15130');
+      // an id between the records reads with no name; MODE_ACCESSORIES's record id 15130 (no descriptor-DB evidence
+      // there) reads by id with no name and is refused by name
+      const hole = rec('setting:2'), acc2 = rec('GET:15130'), acc = thrown(() => s.step('setting:MODE_ACCESSORIES'));
       ok(hole.ok && hole.setting?.name === null && Number.isInteger(hole.setting?.value), `E122: setting:2 ${JSON.stringify(hole.setting)}`);
-      ok(acc.ok && acc.setting?.id === 15130 && Number.isInteger(acc.setting?.value) && acc2.setting?.value === acc.setting.value && acc2.setting?.name === 'MODE_ACCESSORIES',
-        `E122: setting:MODE_ACCESSORIES ${JSON.stringify(acc.setting)}, GET:15130 ${JSON.stringify(acc2.setting)}`);
+      ok(acc2.ok && acc2.setting?.id === 15130 && acc2.setting?.name === null && Number.isInteger(acc2.setting?.value) && acc instanceof TokenError && /does not confirm there/.test(acc.message),
+        `E122: GET:15130 ${JSON.stringify(acc2.setting)}, setting:MODE_ACCESSORIES ${acc?.message}`);
     }
     const e = rec('expect:setting:MODE_EXPOSE=3');
     ok(e.ok && e.setting?.id === 24, `${MODEL}: expect:setting:MODE_EXPOSE=3 at P: ${JSON.stringify(e)}`);

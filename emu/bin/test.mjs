@@ -330,7 +330,7 @@ if (take("S-MODPOST")) {
 }
 // control camapp 3 with the play module native (src/lab/playmod.mjs, docs/hle-gaps/4.8.md 4.8.11): the PLAY tasks load the
 // card's picture, its header and still information natively; the view's decode runs on the pipeline block's model
-// (S-IMGPIPE, docs/hle-gaps/4.8.md 4.8.13: playDecodeSession), the detail view's is S-PLAYDEC's
+// (S-IMGPIPE, docs/hle-gaps/4.8.md 4.8.13: playDecodeSession), the detail view's through its reduction unit (4.1.45)
 if (take("camapp 3 with the play module native")) {
   const { playNativeSession, playDecodeSession } = await import('../test/test_camapp.mjs');
   const pn = await playNativeSession(), pd = await playDecodeSession();

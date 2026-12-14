@@ -80,9 +80,20 @@
 //           0x5066fb58; the rows, 0x506a4a64's pointers: a pre-reduction code 0, 1, 3 or 7 and three taps). Every
 //           row's taps make 128 as centre + 2 * next + 2 * outer (X: all 40), so a symmetric filter of 5 taps in 1/128
 //           (I). X: 68, 34 and -4 for the view's 1844 (1.80). A row with a pre-reduction (a ratio above 3327, 3.249;
-//           X: the detail view's 3504 and 3507) changes the unit masks, the source's size and more words: refused
-//           here (X: at the set-up's write of +0xf00, outside the pages; the reduction's unit is not read), and the
-//           play module's lab side keeps such a request (src/lab/playmod.mjs S-PLAYDEC)
+//           X: the detail view's 3504 and 3507) puts the reduction unit ahead of the prefilter (below)
+// The reduction unit (docs/hle-gaps/4.1.md 4.1.45; X: INFO's detail view, 1620 x 1080 to 474 x 316, codes 1 and 1):
+// the packing 0x50478282..0x504782c5 keeps the codes 0x504e2425 returns (x in the low byte, y in the next) and, with
+// either not 0, 0x50478363 calls 0x50474c41, which for the job's first pipeline (its +4 0) sets mask B bit 12, the
+// image's +16 bit 12 and +40 bit 18 (X: +0x260 and the clock words +0x2d8 / +0x2e8), puts the job's chain tail (its
+// +48) in the unit's input field (the image's +188 bits 5..0: +0xce8), sets +0xd00 bit 0 and +0xd04 = 0, makes 26 the
+// chain's tail, sets the resizer page's +0xb4dc bit 12 (the image's +11344) and writes the codes to the image's +696;
+// the set-up's 0x5048222c then writes +0xd04 and +0xf00 for B bit 12 (+0xd08 / +0xf04, +0xd0c / +0xf08, +0xd10 /
+// +0xf0c for bits 13, 14, 15, the unit's other instances, which the model refuses). The map's packing 0x504783df
+// divides the source's size by code + 1 per axis (0x50478485..0x504784d4; X: the centres +0x249c / +0x24a0 and the
+// steps are those of 810 x 540), while the resizer's source words (+0xb548, +0xb550) stay the codec's 1620 x 1080
+// (X). A-IMGPIPE-8 (I): the unit averages each block of code + 1 samples per axis of every plane, the chroma at its
+// own resolution, rounded to nearest; a plane whose size is not a whole number of blocks is refused (what the unit
+// does with a remainder is not read)
 // So a destination pixel (x, y) reads the source at centre + (+0xb514 + x * step) / 4096: 0.049 .. 1618.95 for 0 ..
 // 899 of the 900 x 600 view (X).
 // A-IMGPIPE-2 (I): what the units between the codec and the output do to the samples is read only as far as the
@@ -181,6 +192,13 @@ const NOPF_MASKS = [[0x004, 0x80201], [0x014, 0x100001], [0x01c, 0x107]];
 // the full-size decode's (docs/hle-gaps/4.3.md 4.3.38): A without bits 8 and 9 (no prefilter, no map), the resizer
 // passing the codec's picture 1:1
 const FULL_MASKS = [[0x004, 0x80001], [0x014, 0x100001], [0x01c, 0x107]];
+// the decode with the reduction unit (B bit 12, docs/hle-gaps/4.1.md 4.1.45; X: INFO's detail view): its words, the
+// codes' word +0xf00 (x | y << 8, each 0, 1, 3 or 7: the rows' first halfwords), the unit's input field +0xce8 bits
+// 5..0 (the codec's output's 1, X: the job's chain tail before the unit), +0xd00 bit 0, +0xd04 0, the next unit's
+// input +0xcd8 bits 15..8 (26, the tail the unit leaves; 1 without the unit, X) and the resizer's +0xb4dc bit 12
+const PRE_MASKS = [[0x004, 0x80301], [0x014, 0x101001], [0x01c, 0x107]];
+export const PRE = { codes: 0xf00, input: 0xce8, on: 0xd00, flag: 0xd04, next: 0xcd8, rsz: 0xb4dc };
+const PRE_CODES = [0, 1, 3, 7], PRE_IN = 1, PRE_OUT = 26, PRE_RSZ = 0x1000;
 // the block's own words the decode's set-up, go, handler and end write (X; the others are UNKNOWN: a start word the
 // lab does not know, such as the handler's +0x1b4, must not pass for storage)
 const OWN = new Set([0x000, 0x004, 0x010, 0x014, 0x018, 0x01c, 0x020, 0x024, 0x030, 0x034, 0x038, 0x03c, 0x0c8,
@@ -191,7 +209,7 @@ const OWN = new Set([0x000, 0x004, 0x010, 0x014, 0x018, 0x01c, 0x020, 0x024, 0x0
   // the memory program's go: +0x220 = 1 (0x50481b83)
   0x220]);
 // the units' pages the decode's set-up and end write (storage)
-const RANGES = [[0x400, 0x500], [0x800, 0x900], [0xc00, 0xf00], [0x2400, 0x2600], [0x2e00, 0x2f00],
+const RANGES = [[0x400, 0x500], [0x800, 0x900], [0xc00, 0xf04], [0x2400, 0x2600], [0x2e00, 0x2f00],
   [0x3a00, 0x3b00], [0xae00, 0xaf00], [0xb000, 0xb100], [0xb400, 0xb800], [0x20000, 0x25000]];
 // S-PIPESTILL: the still's set-up pages (X, above), storage in still mode only
 export const STILL_RANGES = [[0x1000, 0x1600], [0x2000, 0x2400], [0x2a00, 0x2b00], [0x3200, 0x3300], [0x3400, 0x3600],
@@ -306,6 +324,7 @@ export class ImgPipe {
     this.runs = 0; this.touched = false;
     this.direct_runs = 0; this.memory_runs = 0; this.full_runs = 0;   // the direct and the memory program's runs (A-IMGPIPE-3, A-IMGPIPE-4)
     this.planar_runs = 0;              // the runs into the image format 3079's two planes (A-IMGPIPE-7)
+    this.reduced_runs = 0;             // the decodes through the reduction unit (A-IMGPIPE-8)
     this.still = false;                // S-PIPESTILL: the still's program accepted as storage (src/lab/rec.mjs)
     this.still_gos = [];               // its newest goes: {n, t_ns, masks: [A, B, C], starts: {0x024, 0x0e8, 0x0f4}, words}
     this.still_n = 0;
@@ -432,9 +451,9 @@ export class ImgPipe {
     const jbad = [[J.mode2, J_MODE2], [J.lim0, J_LIMIT], [J.lim1, J_LIMIT]].filter(([o, v]) => !this.jwritten.has(o) || this.jregs[o >> 2] !== v);
     if (jbad.length) return `the codec's ${jbad.map(([o]) => `+0x${o.toString(16)} ${hex8(this.jregs[o >> 2])}`).join(', ')}: not the decode's words`;
     const is = (ms) => ms.every(([o, v]) => this.written.has(o) && r(o) === v);
-    const full = is(FULL_MASKS), nopf = is(NOPF_MASKS);
-    if (!is(MASKS) && !full && !nopf) return `the unit masks ${MASKS.map(([o]) => hex8(r(o))).join(', ')} are not the decode's ${MASKS.map(([, v]) => hex8(v)).join(', ')}, the decode's without the prefilter ${NOPF_MASKS.map(([, v]) => hex8(v)).join(', ')} nor the full-size decode's ${FULL_MASKS.map(([, v]) => hex8(v)).join(', ')}`;
-    const need = Object.values(P).filter((o) => !this.written.has(o) && !(full && MAP_PF.has(o)) && !(nopf && MEM_PF_NEED.includes(o)));
+    const full = is(FULL_MASKS), nopf = is(NOPF_MASKS), pre = is(PRE_MASKS);
+    if (!is(MASKS) && !full && !nopf && !pre) return `the unit masks ${MASKS.map(([o]) => hex8(r(o))).join(', ')} are not the decode's ${MASKS.map(([, v]) => hex8(v)).join(', ')}, the decode's without the prefilter ${NOPF_MASKS.map(([, v]) => hex8(v)).join(', ')}, with the reduction unit ${PRE_MASKS.map(([, v]) => hex8(v)).join(', ')} nor the full-size decode's ${FULL_MASKS.map(([, v]) => hex8(v)).join(', ')}`;
+    const need = [...Object.values(P), ...(pre ? Object.values(PRE) : [])].filter((o) => !this.written.has(o) && !(full && MAP_PF.has(o)) && !(nopf && MEM_PF_NEED.includes(o)));
     if (need.length) return `the ${full ? 'full-size ' : ''}decode's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
     if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
     if (r(P.stream_mode) !== STREAM_ONE || r(P.limit0) !== 0xffffffff || r(P.limit1) !== 0xffffffff) return `the stream's mode ${r(P.stream_mode)} and limits ${hex8(r(P.limit0))}, ${hex8(r(P.limit1))}`;
@@ -450,7 +469,11 @@ export class ImgPipe {
     if (pic.components.length !== 3 || cy.h !== 2 || cy.v !== 1 || [cb, cr].some((c) => c.h !== 1 || c.v !== 1)) return `the stream's sampling ${pic.components.map((c) => `${c.h}x${c.v}`)} is not 4:2:2`;
     if (r(P.src_size) !== ((h << 16) | w) >>> 0 || r(P.mcu_cols) !== Math.ceil(w / 16) || r(P.mcu_rows) !== Math.ceil(h / 8)) return `the stream's ${w} x ${h} against the words' size ${hex8(r(P.src_size))} and MCUs ${r(P.mcu_cols)} x ${r(P.mcu_rows)}`;
     if (full) return this.startFull(pic, work);
-    const map = this.map(w, h);
+    // the reduction unit (A-IMGPIPE-8): the planes reduced by code + 1 per axis, the map's source the reduced picture
+    const red = pre ? this.reduce(pic) : null;
+    if (typeof red === 'string') return red;
+    const [sw, sh] = red ? red.size : [w, h];
+    const map = this.map(sw, sh);
     if (typeof map === 'string') return map;
     // A bit 8 clear: no prefilter (its words, written or not, are not the program's)
     const f = nopf ? [null, null] : this.filters();
@@ -462,10 +485,33 @@ export class ImgPipe {
       if (fy) c.samples = prefilter(c.samples, c.width, c.height, fy, false);
     }
     this.runs += 1;
+    if (red) this.reduced_runs += 1;
     this.pend({ n: this.runs, t_ns: this.clock.t, stream: r(P.stream) >>> 0, bytes: pic.bytes, width: w, height: h, work, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
-      step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [fx, fy] }, resample(cy.samples, cb.samples, cr.samples, w, cb.width, map), map);
+      step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [fx, fy], ...(red ? { reduction: red.codes, reduced: red.size } : {}) }, resample(cy.samples, cb.samples, cr.samples, sw, cb.width, map), map);
     this.due = this.clock.t + RUN_NS;
     return null;
+  }
+  // The reduction unit's words and its run on the decoded planes (pic's components, reduced in place): {codes: [x, y],
+  // size: [width, height] reduced}, or the reason it is refused. A-IMGPIPE-8 (I): each plane's blocks of code + 1
+  // samples per axis averaged, rounded to nearest
+  reduce(pic) {
+    const r = (o) => this.r(o), v = r(PRE.codes), kx = v & 0xff, ky = (v >>> 8) & 0xff;
+    if (v >>> 16 || !PRE_CODES.includes(kx) || !PRE_CODES.includes(ky) || !(kx | ky)) return `the reduction unit's codes ${hex8(v)}: not two of ${PRE_CODES}`;
+    if ((r(PRE.input) & 63) !== PRE_IN || ((r(PRE.next) >>> 8) & 0xff) !== PRE_OUT || !(r(PRE.on) & 1) || r(PRE.flag) !== 0 || !(r(PRE.rsz) & PRE_RSZ)) {
+      return `the reduction unit's words +0xce8 ${hex8(r(PRE.input))}, +0xcd8 ${hex8(r(PRE.next))}, +0xd00 ${hex8(r(PRE.on))}, +0xd04 ${hex8(r(PRE.flag))}, +0xb4dc ${hex8(r(PRE.rsz))}: only the first instance between the codec and the next unit is modelled`;
+    }
+    const fx = kx + 1, fy = ky + 1;
+    for (const c of pic.components) if (c.width % fx || c.height % fy) return `a plane of ${c.width} x ${c.height} is not a whole number of the reduction's ${fx} x ${fy} blocks: the remainder is not modelled`;
+    for (const c of pic.components) {
+      const w = c.width / fx, h = c.height / fy, out = new Uint8Array(w * h), n = fx * fy;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        let sum = 0;
+        for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) sum += c.samples[(y * fy + j) * c.width + x * fx + i];
+        out[y * w + x] = Math.floor((sum + (n >> 1)) / n);
+      }
+      Object.assign(c, { samples: out, width: w, height: h });
+    }
+    return { codes: [kx, ky], size: [pic.components[0].width, pic.components[0].height] };
   }
   // The prefilter's mode and taps, both sets alike: [x taps or null, y taps or null], or the reason they are refused
   filters() {

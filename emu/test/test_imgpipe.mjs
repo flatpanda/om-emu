@@ -14,10 +14,14 @@
 //   taps, the map's steps and start as the words give them, linear interpolation: A-IMGPIPE-2's arithmetic written
 //   apart), nothing written beside the rows, the end RUN_NS of lab time after the go (A-IMGPIPE-1), the resizer's and
 //   the block's status, IRQ 288 while a status and its enable are set, write 1 to clear;
-//   the refusals, each for its reason: a go without the codec's start, other unit masks (the detail view's), a
-//   program word not written since the last run, the 4:2:0 mode, a crop, a rotation, the image format 3330, a work
-//   buffer on the lab's DRAM, a stream that is not 4:2:2, a destination off the bus's memory, taps that do not make
-//   128, a pre-reduced source, a start while a run is in progress;
+//   the refusals, each for its reason: a go without the codec's start, other unit masks (the reduction unit's second
+//   instance), a program word not written since the last run, the 4:2:0 mode, a crop, a rotation, the image format
+//   3330, a work buffer on the lab's DRAM, a stream that is not 4:2:2, a destination off the bus's memory, taps that
+//   do not make 128, centres of half the source without the reduction unit, a start while a run is in progress;
+//   the decode through the reduction unit (masks B 0x101001, INFO's detail view; docs/hle-gaps/4.1.md 4.1.45): 160 x
+//   96 reduced by 2 and 2 and scaled to 36 x 20, against the test's averaged computation (A-IMGPIPE-8), apart from
+//   the first sample's; its refusals (the codes' word not written, a code that is no row's, no code, each of the
+//   unit's routing words, the source's centres, a plane not a whole number of blocks, the second instance's word);
 //   the decode without the prefilter (mask A 0x80201, E146's EVF view): 160 x 96 to 150 x 90 unfiltered, apart from
 //   the prefiltered computation, and its refusals (a map word not written, another mask C);
 //   the direct and the memory program (the menu's background), the full-size decode into MM's bank 0x22 (1:1, the
@@ -139,8 +143,21 @@ export function jpegUnits() {
 
 // ---- A-IMGPIPE-2's arithmetic, written apart from the model: the prefilter's taps and the linear interpolation
 const TAPS = { 2048: [64, 34, -2], 1024: null };   // the library's rows for a ratio of 2 (thresholds 1909 < 2048 <= 2068) and of 1
-export function expectedView(pic, dw, dh, taps) {
-  const [cy, cb, cr] = pic.components, w = pic.width, h = pic.height;
+// codes [x, y]: the reduction unit's (A-IMGPIPE-8, docs/hle-gaps/4.1.md 4.1.45) ahead of the prefilter, each plane's
+// blocks of code + 1 samples per axis averaged and rounded to nearest (pick: the block's first sample instead, the
+// control's decimation)
+export function expectedView(pic, dw, dh, taps, codes = null, pick = false) {
+  const reduce = (c) => {
+    if (!codes) return c;
+    const fx = codes[0] + 1, fy = codes[1] + 1, cw = c.width / fx, chh = c.height / fy, o = new Uint8Array(cw * chh);
+    for (let y = 0; y < chh; y++) for (let x = 0; x < cw; x++) {
+      let sum = 0;
+      for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) sum += c.samples[(y * fy + j) * c.width + x * fx + i];
+      o[y * cw + x] = pick ? c.samples[y * fy * c.width + x * fx] : Math.round(sum / (fx * fy));
+    }
+    return { samples: o, width: cw, height: chh };
+  };
+  const [cy, cb, cr] = pic.components.map(reduce), w = cy.width, h = cy.height;
   const filt = (c) => {
     if (!taps) return c.samples;
     const [c0, c1, c2] = taps;
@@ -192,19 +209,22 @@ export function imgpipeUnits() {
   // one request as the driver writes it. q: {stream, w, h, dw, dh, dst, pitch (pixels), work, taps}; over: words
   // written in place of the request's
   const SRC = 0xA0100000, DST = 0x98D4D800, WORK = 0xCFBD5400;
-  const request = (q, over = {}, { codec = true, masks = [0x80301, 0x100001, 0x107], skip = [] } = {}) => {
-    const e = expectedView(q.pic, q.dw, q.dh, q.taps);
+  // q.codes [x, y]: the reduction unit's codes (masks B 0x101001, its words at +0xf00, +0xce8, +0xcd8, +0xd00, +0xd04
+  // and the resizer's +0xb4dc as INFO's detail view writes them, X), the map's centres and steps the reduced picture's
+  const request = (q, over = {}, { codec = true, masks = q.codes ? [0x80301, 0x101001, 0x107] : [0x80301, 0x100001, 0x107], skip = [] } = {}) => {
+    const e = expectedView(q.pic, q.dw, q.dh, q.taps, q.codes ?? null), [rw, rh] = q.codes ? [q.w / (q.codes[0] + 1), q.h / (q.codes[1] + 1)] : [q.w, q.h];
+    const pre = q.codes ? { 0xf00: q.codes[0] | q.codes[1] << 8, 0xce8: 1, 0xcd8: 0xd1a00, 0xd00: 1, 0xd04: 0, 0xb4dc: 0x1a01 } : {};
     // the clock words and the unit masks, the mode words' read and write back
     wr(0x2d8, 0x400181); wr(0x2e8, 0x400000); wr(0x2e0, 0x107); wr(0x2f4, 0x200002a); wr(0x2f8, 0x2611); rd(0x2f8);
     wr(0x004, masks[0]); wr(0x014, masks[1]); wr(0x01c, masks[2]); wr(0x2b4, rd(0x2b4) & ~masks[1]); wr(0x228, (rd(0x228) & ~3) | 1);
     const tapw = q.taps ? [(q.taps[1] << 16 | q.taps[0]) >>> 0, q.taps[2] & 0xffff] : [0, 0], pfm = q.taps ? 0x503 : 0x100;
     const words = { [P.stream_mode]: 2, [P.stream]: q.stream, [P.limit0]: 0xffffffff, [P.limit1]: 0xffffffff, [P.mode]: 1, [P.codec]: 0x30001,
       [P.mcu_cols]: Math.ceil(q.w / 16), [P.mcu_rows]: Math.ceil(q.h / 8), [P.work]: q.work >>> 4, [P.src]: q.work >>> 4, [P.src_size]: q.h << 16 | q.w,
-      [P.cx]: (q.w - 1) << 3, [P.cy]: (q.h - 1) << 3, [P.ccx]: (q.w - 1) << 3, [P.ccy]: (q.h - 1) << 3, [P.ax]: e.ax, [P.ay]: e.ay, [P.axy]: 0, [P.ayx]: 0, [P.cax]: e.ax, [P.cay]: e.ay,
+      [P.cx]: (rw - 1) << 3, [P.cy]: (rh - 1) << 3, [P.ccx]: (rw - 1) << 3, [P.ccy]: (rh - 1) << 3, [P.ax]: e.ax, [P.ay]: e.ay, [P.axy]: 0, [P.ayx]: 0, [P.cax]: e.ax, [P.cay]: e.ay,
       [P.x0]: Math.trunc((e.ax * -(q.dw - 1)) / 2), [P.y0]: Math.trunc((e.ay * -(q.dh - 1)) / 2), [P.dcx]: -((q.dw - 1) << 11), [P.dcy]: -((q.dh - 1) << 11),
       [P.dst_size]: q.dh << 16 | q.dw, [P.dst_last]: (q.dh - 1) << 16 | (q.dw - 1), [P.dst]: q.dst >>> 4, [P.format]: 0x1000002, [P.pitch]: Math.ceil(q.pitch / 64) << 3,
       [P.pf]: pfm, [P.pfx]: tapw[0], [P.pfx2]: tapw[1], [P.pfy]: tapw[0], [P.pfy2]: tapw[1], [P.pf_b]: pfm, [P.pfx_b]: tapw[0], [P.pfx2_b]: tapw[1], [P.pfy_b]: tapw[0], [P.pfy2_b]: tapw[1],
-      0xb478: 0x1a40003, 0xb47c: 0, 0xb470: 0x47f, ...over };
+      0xb478: 0x1a40003, 0xb47c: 0, 0xb470: 0x47f, ...pre, ...over };
     for (const [o, v] of Object.entries(words)) if (!skip.includes(+o)) wr(+o, v);
     for (let k = 0; k < 8; k++) wr(0x20000 + 4 * k, 0x1234 + k);                      // the resizer's program: storage
     if (codec) { jwr(J.reset, 4); jwr(J.reset, 0); jwr(J.encode, 0); jwr(J.mode, 0x8004); jwr(J.mode2, 0x8002); jwr(J.lim0, 0xffff); jwr(J.lim1, 0xffff); jwr(J.mode, jrd(J.mode) | 1); }
@@ -259,7 +279,7 @@ export function imgpipeUnits() {
   // the refusals, each a bus error at the go for its reason
   const cases = [
     ['a go without the codec\'s start', /without the codec's start/, {}, { codec: false }],
-    ['the detail view\'s unit masks', /unit masks/, {}, { masks: [0x80301, 0x101001, 0x107] }],
+    ['the reduction unit\'s second instance (B bit 13)', /unit masks/, {}, { masks: [0x80301, 0x102001, 0x107] }],
     ['a program word not written since the last run', /not written since the last run/, {}, { skip: [P.dst] }],
     ['the 4:2:0 mode', /only the 4:2:2 mode/, { [P.mode]: 0, [P.codec]: 0x30000 }],
     ['a crop', /a crop is not modelled/, { [P.src]: (WORK >>> 4) + 8 }],
@@ -308,6 +328,45 @@ export function imgpipeUnits() {
     ok(refused(/decode's \+0xb560 not written/, go), `the decode without the prefilter still needs the map's and the output's words: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
     request(qn, {}, { masks: [0x80201, 0x100001, 0x007], skip: PFW });
     ok(refused(/unit masks/, go), `the masks A 0x80201 with another C are refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+  }
+
+  // the decode through the reduction unit (masks B 0x101001, the codes 1 and 1 at +0xf00: INFO's detail view, 1620 x
+  // 1080 to 474 x 316; docs/hle-gaps/4.1.md 4.1.45): 160 x 96 with AC coefficients reduced to 80 x 48 and scaled to 36 x 20 with the
+  // prefilter's row for the reduced ratio. Controls: the computation without the reduction's averaging (each block's
+  // first sample) differs from it; the unit's words refused one at a time
+  {
+    bus.write(SRC, ac);
+    const qr = { ...q0, pic: refDecode(ac), dw: 36, dh: 20, taps: TAPS[2048], codes: [1, 1] }, picked = expectedView(qr.pic, 36, 20, TAPS[2048], [1, 1], true).out;
+    t0 = clock.t;
+    const er = request(qr), reduced = u.reduced_runs;
+    go(); clock.advance(t0 + RUN_NS);
+    const got = mem(DST, 2 * 256 * 20), rowb = 72;
+    let wrong = 0, apart = 0;
+    for (let y = 0; y < 20; y++) for (let x = 0; x < rowb; x++) { if (got[y * 512 + x] !== er.out[y * rowb + x]) wrong++; if (er.out[y * rowb + x] !== picked[y * rowb + x]) apart++; }
+    const last = u.last();
+    ok(!u.busy() && wrong === 0 && apart > 0 && JSON.stringify(last.reduction) === '[1,1]' && JSON.stringify(last.reduced) === '[80,48]' && last.width === w && last.dst_width === 36 && u.reduced_runs === reduced + 1 && intc.high(irq),
+      `the decode through the reduction unit (B 0x101001, codes 1, 1): the 36 x 20 rows are the averaged computation (${wrong} bytes differ; ${apart} differ from the first sample's); the run ${JSON.stringify({ reduction: last.reduction, reduced: last.reduced, step: last.step })}`);
+    ack(); end();
+    const rcases = [
+      ['the codes\' word not written', /\+0xf00 not written since the last run/, {}, { skip: [0xf00] }],
+      ['a code that is not a row\'s', /reduction unit's codes 0x00000102/, { 0xf00: 0x102 }],
+      ['no code on either axis', /reduction unit's codes 0x00000000/, { 0xf00: 0 }],
+      ['the next unit\'s input left at the codec\'s', /only the first instance between the codec and the next unit/, { 0xcd8: 0xd0100 }],
+      ['+0xd04 set (the job\'s +4 not 0)', /only the first instance/, { 0xd04: 1 }],
+      ['the resizer\'s +0xb4dc bit 12 clear', /only the first instance/, { 0xb4dc: 0xa01 }],
+      ['the centres of the source not reduced', /centres/, { [P.cx]: (w - 1) << 3, [P.ccx]: (w - 1) << 3 }],
+    ];
+    for (const [name, re, over, opt] of rcases) {
+      request(qr, over, opt);
+      ok(refused(re, go), `with the reduction unit, ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+    }
+    // a plane that is not a whole number of blocks: 168 x 96 with the x code 7 (Y 21, the chroma 10.5 blocks)
+    const [w7, h7] = [168, 96], p7 = picture(w7, h7), s7 = jpegOfFrame([w7, h7, rowsOf(w7, h7, p7)]);
+    bus.write(SRC, s7);
+    request({ ...qr, pic: refDecode(s7), w: w7, h: h7, dw: 16, dh: 20, codes: [7, 1] });
+    ok(refused(/not a whole number of the reduction's 8 x 2 blocks/, go), `with the reduction unit, a chroma plane of 84 samples under the x code 7 is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+    ok(throwsAs(() => wr(0xf04, 0x101), BUS), 'the reduction unit\'s second instance\'s codes word +0xf04 is a bus error');
+    bus.write(SRC, stream);
   }
 
   // ---- the direct program (the codec alone, the go 0x50481bd1; docs/hle-gaps/4.3.md 4.3.24), in the driver's order as
@@ -533,12 +592,14 @@ export function imgpipeUnits() {
 // runs as E147's EVF playback made them (X: the imgpro unit's two rectangle fills of the 1024 x 768 frame at the
 // through image's bank, then the 1024 x 682 decode 43 rows down; IMG1 latched at the bank with DMALD 0x2b8), on a
 // stand-in `this` with the guard's three sources. Controls: no fill (the decode alone, as before 4.1.44), a decode
-// before the fill, a decode outside it, a request S-PLAYDEC stood in after the fill (INFO's on the TFT), another
-// pitch, and a fill at the latched address that is a linear one
+// before the fill, a decode outside it, another pitch, and a fill at the latched address that is a linear one. INFO's
+// detail view on the TFT (docs/hle-gaps/4.1.md 4.1.45; X, E146: the fill of the 900 x 600 frame at the second bank,
+// then the 474 x 316 decode through the reduction unit 62 rows down) fits the fill's frame too, also where an older
+// decode held IMG1's address before the fill
 export async function decodedFitUnits() {
   const t = tester(), { ok } = t;
   const { DisplayLab } = await import('../src/lab/display.mjs');
-  const fit = (src, regs) => DisplayLab.prototype.decoded_fit.call({ img_decoded: () => src.decoded ?? [], img_filled: () => src.filled ?? [], img_stood: () => src.stood ?? [] }, 1, regs);
+  const fit = (src, regs, c = 1) => DisplayLab.prototype.decoded_fit.call({ img_decoded: () => src.decoded ?? [], img_filled: () => src.filled ?? [] }, c, regs);
   const BANK = 0x98d4d800, PITCH = 11136;
   const regs = [0, null, null, 0x140400, 0x220300, BANK >>> 4, 0x2b8, 0x80, 0, 0];
   const fill = (t_ns, over = {}) => ({ n: 1, t_ns, op: 3, mode: 5, dst: BANK, bytes: 2048, rows: 768, pitch: PITCH, value: 0x800b800b, ...over });
@@ -553,12 +614,19 @@ export async function decodedFitUnits() {
   none('the decode alone, no fill', { decoded: [decode(300)] });
   none('the decode before the fill', { filled: [fill(400)], decoded: [decode(300)] });
   none('a decode outside the fill (one row past its end)', { filled: [fill(100)], decoded: [decode(300, { dst: BANK + 87 * PITCH })] });
-  none('a request S-PLAYDEC stood in after the fill, at the bank', { ...e147, stood: [{ t_ns: 350, dst: BANK, stood_in: true }] });
-  none('a request S-PLAYDEC stood in after the fill, below the bank (its offsets may reach it)', { ...e147, stood: [{ t_ns: 350, dst: BANK - 0x100000, stood_in: true }] });
   none('the fill at another pitch than IMG1\'s', { filled: [fill(100, { pitch: PITCH * 2 })], decoded: [decode(300, { pitch: PITCH * 2 })] });
   none('a linear fill', { filled: [fill(100, { mode: 4, rows: 1, bytes: PITCH * 768, pitch: PITCH * 768 })], decoded: [decode(300)] });
-  ok(fit({ ...e147, stood: [{ t_ns: 50, dst: BANK, stood_in: true }, { t_ns: 350, dst: BANK + 768 * PITCH, stood_in: true }] }, regs)?.path === 'fill',
-    'a stood-in request before the fill, or past its end, leaves the frame');
+  // INFO on the TFT (channel 2: RSZ1 0x10 with RSZ4 0x2000, DMASADR 0x09a43e00, DMALD 0x2b8)
+  const BANK2 = 0x9a43e000, tft = [0x10, null, 0x2000, 0x620384, 0x80258, BANK2 >>> 4, 0x2b8, 0x80, 0, 0];
+  const info = { filled: [fill(100, { dst: BANK2, bytes: 1800, rows: 600 })], decoded: [decode(300, { dst: BANK2 + 62 * PITCH, dst_width: 474, dst_height: 316 })] };
+  const fi = fit(info, tft, 2);
+  ok(fi?.path === 'fill' && fi.base === BANK2 && fi.src[0] === 900 && fi.src[1] === 600, `INFO's detail view on the TFT: IMG1 at the second bank fits the fill's 900 x 600 frame with the decode inside it (${JSON.stringify(fi && { ...fi, regs: undefined })})`);
+  none('INFO on the TFT without its decode (S-PLAYDEC\'s request, before 4.1.45)', { filled: info.filled, decoded: [decode(50)] }, tft);
+  // a bank an older view was decoded into, filled since (X: playDecodeSession's INFO into the first bank): the fill's
+  // frame, not the older decode's; the older decode alone, or newer than the fill, is the decode's frame
+  const old900 = decode(50, { dst: BANK2, dst_width: 900, dst_height: 600 }), fo = fit({ ...info, decoded: [old900, ...info.decoded] }, tft, 2);
+  ok(fo?.path === 'fill' && fit({ decoded: [old900] }, tft, 2)?.path === 'decode' && fit({ filled: info.filled, decoded: [decode(150, { dst: BANK2, dst_width: 900, dst_height: 600 })] }, tft, 2)?.path === 'decode',
+    `a decode older than the fill at IMG1's address gives way to the fill's frame (${fo?.path}); alone, or newer than the fill, it is the frame`);
   return { checks: t.checks, bad: t.bad };
 }
 

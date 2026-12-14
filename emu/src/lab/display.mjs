@@ -530,8 +530,7 @@ export class DisplayLab extends OsdLab {
     this.img = null;
     this.img_attach = new Map();
     this.img_decoded = null;       // the frames a decode wrote (src/lab/playmod.mjs), for the IMG edge guard
-    this.img_filled = null;        // the imgpro unit's fills, and the requests S-PLAYDEC stood in (the same, decoded_fit)
-    this.img_stood = null;
+    this.img_filled = null;        // the imgpro unit's fills (the same, decoded_fit)
     this.img_path = null;
     this.assumptions_in_use = new Set();
     this.chgwait_native = [];
@@ -1291,31 +1290,25 @@ export class DisplayLab extends OsdLab {
   // frame the newest such run wrote there. A view smaller than the panel's frame (E147's EVF: 1024 x 682 in 1024 x 768,
   // docs/hle-gaps/4.1.md 4.1.44) is decoded into a frame the imgpro unit's rectangle fill (src/dev/imgpro.mjs, kind 14
   // mode 5; img_filled) cleared first, X: IMG1 then starts at the fill's first row, above the decode. Such a fill is
-  // the frame where a decode run after it lies inside it, and no request S-PLAYDEC stood in after it (which writes no
-  // pixel, at or past its destination's address: its offsets are unsigned, I) has that address before the fill's end.
-  // null for any other plane
+  // the frame where a decode run after it lies inside it (INFO's detail view on the TFT too, since its decode runs
+  // through the reduction unit, docs/hle-gaps/4.1.md 4.1.45). Of a decode and a fill that both hold IMG1's address
+  // the newer is taken (X: INFO's fill of a bank an older 900 x 600 view was decoded into). null for any other plane
   decoded_fit(c, regs) {
     const frames = this.img_decoded ? this.img_decoded() : [];
     if (!frames.length || regs[0] === null || regs[5] === null || regs[6] === null) return null;
     const [rsz1, , rsz4, , , sadr, dmald] = regs, unit = c === 2 ? 8192 : 4096;
     if ((rsz1 & 1) || ((rsz1 & 0x10) && rsz4 !== unit)) return null;
     const at = sadr * 16, stride = (dmald >>> 3) * 128;
-    for (let i = frames.length - 1; i >= 0; i--) {
-      const f = frames[i];
-      if (at >= f.dst && at < f.dst + f.dst_height * f.pitch) {
-        return f.pitch === stride ? { regs, src: [f.dst_width, f.dst_height], base: f.dst, stride: f.pitch, path: 'decode' } : null;
-      }
-    }
-    const fills = this.img_filled ? this.img_filled() : [], stood = this.img_stood ? this.img_stood() : [];
-    for (let i = fills.length - 1; i >= 0; i--) {
-      const f = fills[i], end = f.dst + f.rows * f.pitch;
-      if (f.mode !== 5 || at < f.dst || at >= end || (at - f.dst) % f.pitch >= f.bytes) continue;
-      const inside = (d) => d.t_ns > f.t_ns && d.pitch === f.pitch && d.dst >= f.dst && (d.dst - f.dst) % f.pitch + 2 * d.dst_width <= f.bytes
-        && Math.floor((d.dst - f.dst) / f.pitch) + d.dst_height <= f.rows;
-      if (f.pitch !== stride || !frames.some(inside) || stood.some((d) => d.t_ns > f.t_ns && d.dst < end)) return null;
-      return { regs, src: [f.bytes >> 1, f.rows], base: f.dst, stride: f.pitch, path: 'fill' };
-    }
-    return null;
+    // the newest decode and the newest frame fill that hold IMG1's address: the newer of the two wrote it last
+    const fd = frames.findLast((f) => at >= f.dst && at < f.dst + f.dst_height * f.pitch);
+    const fills = this.img_filled ? this.img_filled() : [];
+    const ff = fills.findLast((f) => f.mode === 5 && at >= f.dst && at < f.dst + f.rows * f.pitch && (at - f.dst) % f.pitch < f.bytes);
+    if (fd && !(ff && ff.t_ns > fd.t_ns)) return fd.pitch === stride ? { regs, src: [fd.dst_width, fd.dst_height], base: fd.dst, stride: fd.pitch, path: 'decode' } : null;
+    if (!ff) return null;
+    const inside = (d) => d.t_ns > ff.t_ns && d.pitch === ff.pitch && d.dst >= ff.dst && (d.dst - ff.dst) % ff.pitch + 2 * d.dst_width <= ff.bytes
+      && Math.floor((d.dst - ff.dst) / ff.pitch) + d.dst_height <= ff.rows;
+    if (ff.pitch !== stride || !frames.some(inside)) return null;
+    return { regs, src: [ff.bytes >> 1, ff.rows], base: ff.dst, stride: ff.pitch, path: 'fill' };
   }
   img_steps(c, mirror = false) {
     const flags = this.vsc.flags(c, mirror ? 'm' : 'w'), base = VSC_CHANNEL[c] + (mirror ? 0x2000 : 0);

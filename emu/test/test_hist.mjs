@@ -15,8 +15,9 @@
 //   histInfoSession  playback's histogram with the play module native (the Player's camapp_play_native), with --cpu2
 //                  stand-in and native: INFO's detail view runs the unit four times on the picture's plane (IMG1, found
 //                  by its DMA address), HIST2[25:24] 0, 1, 2, 3 for Y, R, G, B, 32 bins each; the bins are the
-//                  histograms of a test pattern the test writes into the plane at the first start (S-PLAYDEC, the
-//                  lab's stand-in for the decode, writes no pixel), counted here by the lab's PNG conversion
+//                  histograms of a test pattern the test writes into the plane at the first start (over the detail
+//                  view the decode wrote before it, docs/hle-gaps/4.1.md 4.1.45; X: the bins are the pattern's, so a
+//                  pattern the test knows), counted here by the lab's PNG conversion
 //                  (A-VSCHIST-6); they reach CapPlh's four buffers and the GUI draws them as four panels of bars in
 //                  GUI layer 1, white, red, green and blue, each bar ceil(bin * 78 / 32) rows high; the detail view's
 //                  frame is refused for the highlight unit's area alone (HIAREA1-3, FEATURE_UNOBSERVED): the next stop
@@ -197,7 +198,7 @@ export async function histInfoSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { player, tools, ycc_to_rgb } = await setup();
-  // the test's picture, in place of the decode S-PLAYDEC does not make: Y x / 2 in column x, Cb 96, Cr 176
+  // the test's picture, written over the detail view's decode: Y x / 2 in column x, Cb 96, Cr 176
   const pattern = (x) => [Math.min(255, x >> 1), 96, 176];
   for (const cpu2 of [false, true]) {
     const tag = `INFO --cpu2 ${cpu2 ? 'native' : 'stand-in'}`;

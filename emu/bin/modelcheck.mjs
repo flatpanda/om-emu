@@ -123,24 +123,15 @@ const MENU_EVF_XFAIL = {};
 // refused too (X: 0x00620384, 0x00080258, 0x00000008 on the TFT; HIAREA1 0x00300640 on the EVF, whose playback the
 // path runs since 4.1.44). The ported bodies leave the block unapplied (A21,
 // src/fw/models.mjs VSC_UNAPPLIED, I); E143 does not take that assumption (docs/hle-gaps/4.2.md 4.2.7, 4.2.9).
-// E146 and E147 (their default, control camapp 3 with the play module native): INFO's detail view asks the image
-// library for a 474 x 316 decode of the 1620 x 1080 picture, whose ratios (3504, 3507) take the pipeline block's
-// pre-reduction, a unit the lab does not model, so S-PLAYDEC answers the request and writes no pixel
-// (src/lab/playmod.mjs). DISPLAY cmd 5 then latches the TFT's IMG1 on that destination, the through image's second
-// bank 0x9a43e000, which no decode wrote, and the harness guard refuses the plane (IMG_EDGE_UNKNOWN at IMG1's 0x4f0,
-// reason 1). IMG1 stays latched there after PLAY back to shooting and through the menu (X: DMASADR 0x09a43e00 at each
-// of those steps, and no attach or decode recorded for that bank). E143 latches the same (X) but its
-// composite is refused first by HIAREA above, and the guard runs only on a composite the VSC model drew
-// (display.mjs _compose). Under control camapp 1 S-PLAYVIEW draws the views without IMG1 (X: DMASADR never written)
-// (docs/hle-gaps/4.1.md 4.1.43)
-const PLAYDEC_EDGE = { tft: { from: 'info', kind: 'IMG_EDGE_UNKNOWN', range: [0x4f0, 0x4f0], reason: 1,
-  why: 'INFO\'s detail view decode takes the pipeline block\'s pre-reduction, which S-PLAYDEC stands in for without a pixel; IMG1 is latched on that destination from then on, which no decode wrote' } };
+// E146 and E147 were in it from INFO on the TFT (IMG_EDGE_UNKNOWN at IMG1's 0x4f0, reason 1: S-PLAYDEC answered INFO's
+// pre-reduced decode without a pixel, docs/hle-gaps/4.1.md 4.1.43) until that decode ran on the pipeline block's
+// model through its reduction unit (4.1.45): IMG1 latched at the second bank's start then fits the frame the imgpro
+// unit's fill cleared around the detail view (src/lab/display.mjs decoded_fit), and their frames are drawn
 const FRAME_XFAIL = {
   E143: { tft: { from: 'info', kind: 'FEATURE_UNOBSERVED', range: [0x48c, 0x494],
     why: 'INFO\'s detail view writes HIAREA1-3 (the highlight unit\'s window), A13\'s never-written class on the reference\'s compositor; the window stays written after it' },
     evf: { from: 'info', kind: 'FEATURE_UNOBSERVED', range: [0x48c, 0x494],
       why: 'INFO\'s detail view writes HIAREA1-3 on the EVF\'s channel too (X: 0x00300640), as on the TFT (docs/hle-gaps/4.1.md 4.1.44)' } },
-  E146: PLAYDEC_EDGE, E147: PLAYDEC_EDGE,
 };
 const PROBE_NS = 1200e6, PROBE_SHOTS = 777, WINDOW = 6, WINDOW_NS = 300e6;
 // the remaining-shots query (E143's, src/lab/camapp.mjs SHOTS_QUERY; the child places it through A())

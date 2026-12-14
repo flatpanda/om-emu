@@ -4,11 +4,16 @@
 //                    starts the six PLAY tasks the body's rule reads (src/fw/facts.mjs playTasks), each waiting on its
 //                    queue afterwards; the shot's picture is on the card; PLAY shows the single-frame view
 //                    (ID_ST_DISP_SIMPLE): the play module loads the file and asks the image library for one view
-//                    decode, which runs on the pipeline block's model (S-IMGPIPE) with no pre-reduction (S-PLAYDEC
-//                    not used): the library's own scale ratios at its prefilter's call are the lab's, the run reads
+//                    decode, which runs on the pipeline block's model (S-IMGPIPE) with no pre-reduction: the
+//                    library's own scale ratios at its prefilter's call are the lab's, the run reads
 //                    the file from SOI and writes the request's destination, whose bytes are the test's own
 //                    computation from the independent decoder's samples (test_imgpipe.mjs expectedView, the prefilter
-//                    taps of the library's row for 1620 to 900), and IMG1 shows that bank one pixel per pixel.
+//                    taps of the library's row for 1620 to 900), and IMG1 shows that bank one pixel per pixel. INFO's
+//                    detail view (474 x 316) takes the library's pre-reduction (ratios 3504 and 3507, codes 1 and 1),
+//                    which runs on the model through its reduction unit (docs/hle-gaps/4.1.md 4.1.45): 810 x 540, then
+//                    474 x 316 into the second bank 62 rows down, its bytes the test's own computation (A-IMGPIPE-8),
+//                    and IMG1 at the bank's start fits the frame the imgpro unit's fill cleared around it (the IMG edge
+//                    guard's decoded_fit); A-IMGPIPE-8 is in use, S-PLAYDEC is not.
 //                    The same on E146 and E147, whose request the body's own layout gives (playDecode) and whose play
 //                    buffer 0xbc857f00 lies in the E143 family's 512 MiB of bus DRAM since 2026-11-23 (src/fw/facts.mjs
 //                    mmDramSize; docs/hle-gaps/4.8.md 4.8.18, 4.8.22). With --dram 384 (the DRAM before) PLAY gets
@@ -25,7 +30,11 @@ const GUI_SHOOTING = '0x0108', DISP_SIMPLE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE',
 // the picture's size and the view's, the library's prefilter taps [centre, next, outer] for 1620 to 900 (test_camapp.mjs
 // playDecodeSession, X on E143) and its ratios, .10 fixed, at its prefilter's call (E143 0x504782ac, the port's place)
 const PICTURE = [1620, 1080], VIEW = [900, 600], TAPS = [68, 34, -4], RATIO = [1844, 1844], PREFILTER_CALL = 0x504782AC;
-const STAND_INS = ['H-PLAYSTART', 'S-IMGPIPE', 'A-IMGPIPE-1', 'A-IMGPIPE-2', 'S-PLAYDEC', 'A-JPEGDHT-1'];
+const STAND_INS = ['H-PLAYSTART', 'S-IMGPIPE', 'A-IMGPIPE-1', 'A-IMGPIPE-2', 'A-JPEGDHT-1'];
+// INFO's detail view (docs/hle-gaps/4.1.md 4.1.45; X on all three): its size, the library's ratios (a pre-reduction,
+// codes 1 and 1), the reduced picture, the prefilter's taps for it, the second bank and the view's row in it, and the
+// TFT's channel
+const DETAIL = [474, 316], DETAIL_RATIO = [3504, 3507], REDUCED = [810, 540], DETAIL_TAPS = [74, 33, -6], DETAIL_BANK = 0x9A43E000, DETAIL_ROW = 62, TFT = 2;
 // the request's source format (the lab's 4:2:2 picture), the view's bank, format and pitch in pixels (X, all three)
 const SOURCE_FORMAT = 7170, VIEW_BANK = 0x98D4D800, VIEW_FORMAT = 3074, VIEW_PITCH = 5568;
 // E146's and E147's play buffer (X, 2026-11-22; E143's 0xaefce700): with 384 MiB of bus DRAM (0xa0000000..0xb8000000,
@@ -89,7 +98,7 @@ export async function playBodySession() {
     if (MODEL !== 'E143' && DRAM !== null && DRAM < 512) {
       // E146, E147 with 384 MiB (the control): the decode's go refused at its stream, the play buffer outside om1.bus's
       // backed ranges
-      ok(stop !== null && STREAM_STOP.test(stop) && /SS_PLAY_SINGLE\/ID_ST_DRAWING/.test(stop) && pm.decodes.length === 1 && !dec.stood_in && pm.unit.runs === 0
+      ok(stop !== null && STREAM_STOP.test(stop) && /SS_PLAY_SINGLE\/ID_ST_DRAWING/.test(stop) && pm.decodes.length === 1 && pm.unit.runs === 0
         && dec.from === pm.P.issue.from[1] && dec.width === PICTURE[0] && dec.height === PICTURE[1] && dec.area_width === PICTURE[0] && dec.area_height === PICTURE[1]
         && dec.format === SOURCE_FORMAT && dec.dst === VIEW_BANK && dec.dst_format === VIEW_FORMAT && dec.pitch === VIEW_PITCH && dec.dst_width === VIEW[0] && dec.dst_height === VIEW[1]
         && JSON.stringify(dec.ratio) === JSON.stringify(RATIO) && JSON.stringify(ratios) === JSON.stringify([RATIO]) && dec.src === PLAY_BUFFER_E146 && !bus.span(dec.src, 1),
@@ -103,7 +112,7 @@ export async function playBodySession() {
     // brought about with the cable in (A-HDMICAL, docs/hle-gaps/4.8.md 4.8.26; with no cable, since 4.7.md 4.7.23, the
     // word is not read)
     const after = [DISP_SIMPLE];
-    ok(JSON.stringify(states.slice(states.indexOf(DISP_SIMPLE))) === JSON.stringify(after) && pm.decodes.length === 1 && pm.waits === 1 && !dec.stood_in && pm.unit.runs === 1
+    ok(JSON.stringify(states.slice(states.indexOf(DISP_SIMPLE))) === JSON.stringify(after) && pm.decodes.length === 1 && pm.waits === 1 && pm.unit.runs === 1
       && dec.width === PICTURE[0] && dec.height === PICTURE[1] && dec.dst_width === VIEW[0] && dec.dst_height === VIEW[1]
       && JSON.stringify(dec.ratio) === JSON.stringify(RATIO) && JSON.stringify(ratios) === JSON.stringify([RATIO]),
       `${MODEL}: PLAY shows ${JSON.stringify(states)} (want from the view ${JSON.stringify(after)}); the decode's requests ${JSON.stringify(pm.decodes)} (${pm.waits} waits), ${pm.unit.runs} runs; the library's ratios ${JSON.stringify(ratios)}`);
@@ -121,6 +130,22 @@ export async function playBodySession() {
     const img1 = s.last_planes?.planes?.IMG1 ?? {};
     ok(img1.result === 'drawn' && img1.base === run.dst && img1.stride === run.pitch && img1.w === VIEW[0] && img1.h === VIEW[1],
       `${MODEL}: IMG1 shows the bank one pixel per pixel: ${JSON.stringify(img1)}`);
+    // INFO: the detail view through the reduction unit
+    let istop = null;
+    try { press('info'); } catch (e) { istop = e.message; }
+    if (istop !== null) throw new Error(istop);
+    const dd = pm.decodes.at(-1) ?? {}, ir = pm.unit.last() ?? {}, idst = DETAIL_BANK + DETAIL_ROW * run.pitch;
+    ok(pm.decodes.length === 2 && pm.unit.runs === 2 && dd.dst_width === DETAIL[0] && dd.dst_height === DETAIL[1] && JSON.stringify(dd.ratio) === JSON.stringify(DETAIL_RATIO) && JSON.stringify(dd.reduction) === '[1,1]'
+      && JSON.stringify(ratios.at(-1)) === JSON.stringify(DETAIL_RATIO) && ir.stream === dd.src && ir.dst === idst && JSON.stringify([ir.reduction, ir.reduced, ir.dst_width, ir.dst_height, ir.taps]) === JSON.stringify([[1, 1], REDUCED, ...DETAIL, [DETAIL_TAPS, DETAIL_TAPS]]),
+      `${MODEL}: INFO's request ${JSON.stringify(dd)}, the library's ratios ${JSON.stringify(ratios.at(-1))}; the run ${JSON.stringify(ir)}`);
+    const irow = 2 * DETAIL[0], igot = new Uint8Array(irow * DETAIL[1]);
+    for (let y = 0; y < DETAIL[1]; y++) bus.read(idst + y * run.pitch, igot, y * irow, irow);
+    const iwant = expectedView(pic, ...DETAIL, DETAIL_TAPS, [1, 1]).out;
+    let iwrong = 0;
+    for (let i = 0; i < igot.length; i++) if (igot[i] !== iwant[i]) iwrong++;
+    const fi = lab.decoded_fit(TFT, lab.img_steps(TFT)), iused = pl.stand_ins_in_use();
+    ok(iwrong === 0 && s.status().gui_name.endsWith('ID_ST_DISP_DETAIL') && fi?.path === 'fill' && fi.base === DETAIL_BANK && JSON.stringify(fi.src) === JSON.stringify(VIEW) && iused.includes('A-IMGPIPE-8') && !iused.includes('S-PLAYDEC'),
+      `${MODEL}: INFO (${s.status().gui_name}): the detail view's ${igot.length} bytes against the test's averaged computation (${iwrong} differ); IMG1's frame ${JSON.stringify(fi && { ...fi, regs: undefined })}; A-IMGPIPE-8 in use ${iused.includes('A-IMGPIPE-8')}`);
   } catch (e) { bad.push(`${MODEL}: ${e.message.slice(0, 800)}`); }
   finally { pl.close_session(); }
   return { checks, bad };

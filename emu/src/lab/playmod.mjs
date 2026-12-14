@@ -32,17 +32,12 @@
 //                model: the decode with the lab's own baseline decoder, the scaling under A-IMGPIPE-2, the run's time
 //                A-IMGPIPE-1). Its end comes through IRQ 288 (the handler 0x5048bb88, which H-IMGPROINIT's attach
 //                0x5048c3a0 registers), and the request's callback (0x518b4b0b) and the wait run natively. The lab
-//                records each request at the issue
-//   S-PLAYDEC    what remains of the decode's stand-in: a request the library would run with a pre-reduction ahead
-//                of the resizer, which the block's model refuses (its unit is not read). The library picks it per axis
-//                by the ratio ((source - 1) * 100 << 10) / ((destination - 1) * 100), .10 fixed (0x50477e57..86,
-//                0x50478284..0x504782ac; reduction() below; 0x504e23a5: the first of the 40 thresholds at 0x5066fb58
-//                the ratio does not exceed; that row's first halfword, 0x506a4a64's pointers: 0 none, 1, 3 or 7): a
-//                ratio above 3327, 3.249 (X: the detail view's 474 x 316 of 1620 x 1080, 3504 and 3507; the view's 900
-//                x 600, 1844 and 1844, has none). For such a request the issue
-//                and its wait return 0 (accepted, done) from the play module's call sites, the request recorded;
-//                nothing is written to the destination and the request's callback (0x518b4b0b) is not called (I: the
-//                done path's phases are not read)
+//                records each request at the issue. The library pre-reduces a picture it scales by more than 3.249
+//                on an axis (its ratio ((source - 1) * 100 << 10) / ((destination - 1) * 100), .10 fixed, above 3327:
+//                X, INFO's detail view, 474 x 316 of 1620 x 1080, 3504 and 3507); that request runs on the block's
+//                model too, through its reduction unit (B bit 12, A-IMGPIPE-8; docs/hle-gaps/4.1.md 4.1.45). The lab
+//                records each request's ratios and codes by the library's rule (reduction() below); S-PLAYDEC, which
+//                stood such a request in, is retired
 //   A-JPEGDHT-1  the camera's JPEG carries the Huffman tables the firmware's own JPEG header maker writes (its op 0,
 //                0x50428ee6 -> 0x50428f7f: 420 bytes from 0x60626338, one DHT segment with T.81 Annex K.3's four
 //                tables), so the lab's stream (S-JPEGENC, src/lab/jpeg.mjs) carries that segment, read from the
@@ -98,7 +93,6 @@ export class PlayModule {
     this.tids = [];                // H-PLAYSTART: [tid, name] as started
     this.decodes = [];             // each request at the issue {from, src, format, width, height, dst, ...}
     this.waits = 0;
-    this.pending = 0;              // S-PLAYDEC: issues stood in and not yet waited for
     this._dht = null;
   }
   // A-JPEGDHT-1: the firmware's DHT segment, read from the image and checked (one segment of the four tables)
@@ -110,18 +104,19 @@ export class PlayModule {
     return b;
   }
   // The ratios and pre-reduction codes [x, y] the image library picks for a request (rec: its fields above; a code 0
-  // is none). Its packing 0x50477d5b scales from the source's +16 / +18 to the destination's +12 / +14: per axis the
-  // ratio ((source - 1) * 100 << 10) / ((destination - 1) * k), .10 fixed, from a 32-bit dividend to a 16-bit quotient
+  // is none), recorded with it (the block's model reads the codes from the words the library writes, +0xf00). Its
+  // packing 0x50477d5b scales from the source's +16 / +18 to the destination's +12 / +14: per axis the ratio ((source
+  // - 1) * 100 << 10) / ((destination - 1) * k), .10 fixed, from a 32-bit dividend to a 16-bit quotient
   // (0x50477e57..0x50477e86, 0x50478284..0x504782ab; X: 1844 for 1620 to 900, the firmware's own at 0x504782ac), k 100
   // for a source format whose bits 15..10 are not 1, 3 or 4 (0x50477d68..0x50477d7a, 0x50477e43; the play module's
-  // 7170 and 7171 are 7; the others take k from a table, not read: refused). An axis whose ratio is above 1024
+  // 7170 and 7171 are 7; the others take k from a table, not read: not recorded). An axis whose ratio is above 1024
   // (0x504e2437) takes the row of the first threshold the ratio does not exceed, the last row above them all
   // (0x504e23a5..0x504e23c8). X: both of the play module's requests reach this choice (0x50478271)
   reduction(rec) {
     const sim = this.lab.sim, T = this.P.prefilter, u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
-    if ([1, 3, 4].includes(rec.format >> 10)) throw new PlayModError(`S-PLAYDEC: the source format ${rec.format}: the image library's divisor for it is not read (0x50477d7d, 0x50477dca)`);
+    // a source format the library divides by another k (not read), or a size the rule does not follow: not recorded
+    if ([1, 3, 4].includes(rec.format >> 10) || rec.area_width < 1 || rec.area_height < 1 || rec.dst_width < 2 || rec.dst_height < 2) return { ratio: null, codes: null };
     const axis = (n, m) => {
-      if (n < 1 || m < 2) throw new PlayModError(`S-PLAYDEC: ${n} source pixels to ${m}: the image library's ratio is not followed there`);
       const ratio = Math.floor(((((n - 1) * 100) << 10) >>> 0) / ((m - 1) * 100)) & 0xFFFF;
       if (ratio <= 1024) return [ratio, 0];
       let i = 0;
@@ -131,13 +126,11 @@ export class PlayModule {
     const x = axis(rec.area_width, rec.dst_width), y = axis(rec.area_height, rec.dst_height);
     return { ratio: [x[0], y[0]], codes: [x[1], y[1]] };
   }
-  // The decode's requests at the issue and the wait: recorded, and run natively on the block's model (S-IMGPIPE)
-  // unless the library would pre-reduce the picture (S-PLAYDEC). The frames the block's runs wrote are those the
-  // display may show unscaled (src/lab/display.mjs img_edge)
+  // The decode's requests at the issue and the wait: recorded, and run natively on the block's model (S-IMGPIPE).
+  // The frames the block's runs wrote are those the display may show unscaled (src/lab/display.mjs img_edge)
   install() {
     const lab = this.lab, sim = lab.sim, P = this.P, u32 = (a) => sim.u32(a) >>> 0;
     const u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
-    const stood = (r) => { if (lab.coverage !== null) lab.coverage.stub(r.pc, 'S-PLAYDEC'); lab.on_stub('S-PLAYDEC'); lab.finish(r, { d0: 0 }); };
     lab.hook(P.issue.fn, (h, r) => {
       if (!P.issue.from.includes(disasm(r.mdr))) throw new PlayModError(`the image library's issue ${h8(P.issue.fn)} from ${where(r.mdr)}: only the play module's decode is known to call it`);
       const blk = r.a0 >>> 0, req = u32(blk), dst = u32(blk + 4), Q = P.request, D = P.dest;
@@ -146,25 +139,19 @@ export class PlayModule {
         work: u32(req + Q.work), bytes: u32(req + Q.bytes), dst: u32(dst + D.addr), dst_format: u16(dst + D.format), pitch: u16(dst + D.pitch), dst_width: u16(dst + D.width), dst_height: u16(dst + D.height) };
       const pick = this.reduction(rec);
       rec.ratio = pick.ratio; rec.reduction = pick.codes;
-      rec.stood_in = rec.reduction.some((k) => k !== 0);
       this.decodes.push(rec);
-      this.ca.log.push(['playdec', `view decode from ${h8(rec.from)}: ${rec.width} x ${rec.height} (format ${rec.format}) at ${h8(rec.src)} -> ${rec.dst_width} x ${rec.dst_height} (format ${rec.dst_format}, pitch ${rec.pitch}) at ${h8(rec.dst)}${rec.stood_in ? `, pre-reduction ${rec.reduction}: not decoded (S-PLAYDEC)` : ''}`]);
-      if (!rec.stood_in) return lab.passthrough(r);
-      this.pending += 1;
-      stood(r);
+      this.ca.log.push(['playdec', `view decode from ${h8(rec.from)}: ${rec.width} x ${rec.height} (format ${rec.format}) at ${h8(rec.src)} -> ${rec.dst_width} x ${rec.dst_height} (format ${rec.dst_format}, pitch ${rec.pitch}) at ${h8(rec.dst)}${rec.reduction?.some((k) => k !== 0) ? `, pre-reduction ${rec.reduction}` : ''}`]);
+      lab.passthrough(r);
     }, 'obs-playdec');
     lab.hook(P.wait.fn, (h, r) => {
       if (!P.wait.from.includes(disasm(r.mdr))) throw new PlayModError(`the image library's wait ${h8(P.wait.fn)} from ${where(r.mdr)}: only the play module's decode is known to call it`);
       this.waits += 1;
-      if (!this.pending) return lab.passthrough(r);
-      this.pending -= 1;
-      stood(r);
+      lab.passthrough(r);
     }, 'obs-playdec');
     lab.img_decoded = () => this.unit.log;
-    // the frames the imgpro unit filled (its rectangle fills clear the view's frame before the decode, X: E147's EVF) and
-    // the requests stood in, for the guard's fill frame (src/lab/display.mjs decoded_fit)
+    // the frames the imgpro unit filled (its rectangle fills clear the view's frame before the decode, X: E147's EVF),
+    // for the guard's fill frame (src/lab/display.mjs decoded_fit)
     lab.img_filled = () => sim.m.devices.imgpro?.log ?? [];
-    lab.img_stood = () => this.decodes.filter((d) => d.stood_in);
   }
   // H-PLAYSTART: the six tasks in USTART5's order; each waits on its input afterwards
   start() {
@@ -184,4 +171,4 @@ export class PlayModule {
   }
 }
 // the stand-ins the native play module uses, in place of S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW (src/lab/player.mjs)
-export const PLAY_NATIVE_STAND_INS = ['H-PLAYSTART', 'S-IMGPIPE', 'A-IMGPIPE-1', 'A-IMGPIPE-2', 'A-IMGPIPE-5', 'S-PLAYDEC', 'A-JPEGDHT-1'];
+export const PLAY_NATIVE_STAND_INS = ['H-PLAYSTART', 'S-IMGPIPE', 'A-IMGPIPE-1', 'A-IMGPIPE-2', 'A-IMGPIPE-5', 'A-JPEGDHT-1'];

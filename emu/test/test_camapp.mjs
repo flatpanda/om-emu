@@ -88,8 +88,14 @@
 //                  and with the component's getNumber of its picture; over it all the short-movie album's count is
 //                  not asked, S-PLAYSEQ, S-PLAYCOMP, S-PLAYVIEW and S-PLAYDEC do not fire, each view's file reads are
 //                  the play module's own (one by PLAY_LOAD, two by PLAY_LOADDRAW) and a move asks the DCF database for
-//                  the picture's fnode by its index; the lab's rule for S-PLAYDEC gives the library's own scale ratios
-//                  for each view, and INFO's detail view, whose ratios take a pre-reduction, is S-PLAYDEC's
+//                  the picture's fnode by its index; the lab's rule for the pre-reduction gives the library's own
+//                  scale ratios for each view; INFO's detail view, whose ratios take a pre-reduction (codes 1 and 1),
+//                  runs on the model through its reduction unit (docs/hle-gaps/4.1.md 4.1.45: 1620 x 1080 reduced to
+//                  810 x 540, then 474 x 316 into a bank 62 rows down with the prefilter's row for the
+//                  reduced ratio), its bytes the test's own computation (A-IMGPIPE-8's averaging, apart from the
+//                  block's first sample, which the lab's block-mean stream cannot tell apart: test_imgpipe.mjs does),
+//                  IMG1 at the bank's start fitting the fill's frame around it (the IMG edge guard's); A-IMGPIPE-8
+//                  is in use and S-PLAYDEC is not
 //   node emu/test/test_camapp.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -788,7 +794,7 @@ export async function playNativeSession() {
       // the control: S-CARD's pictures with the lab's own tables (A-JPEGDHT-1 not applied)
       if (control) Object.defineProperty(pm, 'dht', { value: undefined });
       const used = pl.stand_ins_in_use();
-      ok(pm && ['H-PLAYSTART', 'S-IMGPIPE', 'A-IMGPIPE-1', 'A-IMGPIPE-2', 'S-PLAYDEC', 'A-JPEGDHT-1'].every((x) => used.includes(x)) && !['S-PLAYSEQ', 'S-PLAYCOMP', 'S-PLAYVIEW'].some((x) => used.includes(x)),
+      ok(pm && ['H-PLAYSTART', 'S-IMGPIPE', 'A-IMGPIPE-1', 'A-IMGPIPE-2', 'A-JPEGDHT-1'].every((x) => used.includes(x)) && !['S-PLAYSEQ', 'S-PLAYCOMP', 'S-PLAYVIEW', 'S-PLAYDEC'].some((x) => used.includes(x)),
         `${tag}: the stand-ins ${used.filter((x) => /PLAY|JPEGDHT|IMGPIPE/.test(x))}`);
       const waiting = pm.tids.map(([t]) => (lab.nk.state(t) & 0xF) === 4);
       ok(JSON.stringify(pm.tids) === JSON.stringify(PN_TASKS) && waiting.every(Boolean) && !ca.module_queues.has(0x3F),
@@ -876,6 +882,10 @@ const PD_ALBUM_NUM = 0x503DD27F, PD_FNODE = 0x50874BC9, PD_FILE_READ = 0x518B017
 const PD_VIEW_IMG = 1, PD_VIEW_OSD = 0x38, PD_VIEW_ALL = 0x3F, PD_TFT = 2;
 const PD_SCENE = [1, 2, 1];
 const PD_RATIO = 0x504782AC, PD_VIEW_RATIO = [1844, 1844], PD_DETAIL = [474, 316], PD_DETAIL_RATIO = [3504, 3507];
+// INFO's detail view through the reduction unit (docs/hle-gaps/4.1.md 4.1.45, X): the reduced picture, the prefilter's
+// row (the library's row for 3504, whose taps repeat those of the reduced ratio's row) and the destination's row in
+// the second bank (+0xb560)
+const PD_REDUCED = [810, 540], PD_DETAIL_TAPS = [74, 33, -6], PD_DETAIL_ROW = 62;
 export async function playDecodeSession() {
   const bad = [];
   let checks = 0;
@@ -980,8 +990,8 @@ export async function playDecodeSession() {
       const f3b = view('left', 3, PD_BANKS[0], key('left'));
       const f2 = view('left again', 2, PD_BANKS[1], key('left'));
       ok(f3b.all.every((w, i) => w === f3.all[i]) && f2.all.some((w, i) => w !== f1.all[i]) && f2.all.some((w, i) => w !== f3.all[i]) && pm.unit.runs === 4 && pm.decodes.length === 4
-        && pm.decodes.every((d) => !d.stood_in && d.reduction.every((x) => x === 0)),
-        `${tag}: left shows PLAY's frame again, the second picture another; ${pm.unit.runs} runs for ${pm.decodes.length} requests (${pm.decodes.filter((d) => d.stood_in).length} stood in)`);
+        && pm.decodes.every((d) => d.reduction.every((x) => x === 0)),
+        `${tag}: left shows PLAY's frame again, the second picture another; ${pm.unit.runs} runs for ${pm.decodes.length} requests`);
       // the album, the stand-ins, the file system's part
       const fired = [...new Set(lab.log.slice(log0))].filter((n) => /^S-(PLAYSEQ|PLAYCOMP|PLAYVIEW|PLAYDEC|ALBM)/.test(n));
       const tasks = Object.fromEntries(pm.tids.map(([t, n]) => [n, t]));
@@ -999,10 +1009,25 @@ export async function playDecodeSession() {
       const n0 = pm.decodes.length, s0 = pm.unit.runs;
       let info = null;
       try { info = key('info'); } catch (e) { info = e.message.slice(0, 120); }
-      const dd = pm.decodes.at(-1) ?? {};
-      ok(pm.decodes.length === n0 + 1 && dd.dst_width === PD_DETAIL[0] && dd.dst_height === PD_DETAIL[1] && dd.stood_in && JSON.stringify(dd.ratio) === JSON.stringify(PD_DETAIL_RATIO)
-        && JSON.stringify(dd.reduction) === JSON.stringify([1, 1]) && pm.unit.runs === s0 && seen.ratios.length === n0,
-        `${tag}: INFO (${info}): the detail view's request ${JSON.stringify(dd)} stood in by S-PLAYDEC (want ${PD_DETAIL}, ratios ${PD_DETAIL_RATIO}, codes 1, 1); runs ${pm.unit.runs - s0}, the library's ratio taken ${seen.ratios.length - n0} times`);
+      const dd = pm.decodes.at(-1) ?? {}, run = pm.unit.last() ?? {};
+      ok(pm.decodes.length === n0 + 1 && dd.dst_width === PD_DETAIL[0] && dd.dst_height === PD_DETAIL[1] && JSON.stringify(dd.ratio) === JSON.stringify(PD_DETAIL_RATIO)
+        && JSON.stringify(dd.reduction) === JSON.stringify([1, 1]) && pm.unit.runs === s0 + 1 && seen.ratios.length === n0 + 1 && JSON.stringify(seen.ratios.at(-1)) === JSON.stringify(PD_DETAIL_RATIO),
+        `${tag}: INFO (${info}): the detail view's request ${JSON.stringify(dd)} (want ${PD_DETAIL}, ratios ${PD_DETAIL_RATIO}, codes 1, 1); runs ${pm.unit.runs - s0}, the library's ratios ${JSON.stringify(seen.ratios.slice(n0))}`);
+      // the run through the reduction unit: 810 x 540, then the detail view into a bank of the two, 62 rows down (X)
+      const file = files[PD_SCENE.length - 2], ibank = PD_BANKS.find((b) => run.dst === b + PD_DETAIL_ROW * PD_PITCH) ?? PD_BANKS[1], dst = ibank + PD_DETAIL_ROW * PD_PITCH, row = 2 * PD_DETAIL[0];
+      const want = expectedView(decodeJpeg(file), ...PD_DETAIL, PD_DETAIL_TAPS, [1, 1]), picked = expectedView(decodeJpeg(file), ...PD_DETAIL, PD_DETAIL_TAPS, [1, 1], true);
+      const got = new Uint8Array(row * PD_DETAIL[1]);
+      for (let y = 0; y < PD_DETAIL[1]; y++) bus.read(dst + y * PD_PITCH, got, y * row, row);
+      let wrong = 0, apart = 0;
+      for (let i = 0; i < got.length; i++) { if (got[i] !== want.out[i]) wrong++; if (want.out[i] !== picked.out[i]) apart++; }
+      ok(run.stream === dd.src && run.bytes === file.length && run.dst === dst && JSON.stringify([run.reduction, run.reduced, run.dst_width, run.dst_height, run.taps]) === JSON.stringify([[1, 1], PD_REDUCED, ...PD_DETAIL, [PD_DETAIL_TAPS, PD_DETAIL_TAPS]])
+        && wrong === 0 && pl.stand_ins_in_use().includes('A-IMGPIPE-8') && !pl.stand_ins_in_use().includes('S-PLAYDEC'),
+        `${tag}: INFO's detail view decodes picture 2's file through the reduction unit: ${JSON.stringify(run)}; the ${got.length} bytes at 0x${dst.toString(16)} against the test's averaged computation: ${wrong} differ (${apart} differ from the blocks' first samples: the lab's stream keeps each 8 x 8 block's mean, so the two agree here; test_imgpipe.mjs tells them apart)`);
+      // IMG1 on the TFT latched at the bank's start: the guard's frame is the fill's around the detail view (E143's
+      // composite is refused before the guard by HIAREA1-3, A13, docs/hle-gaps/4.1.md 4.1.43)
+      const fi = lab.decoded_fit(PD_TFT, lab.img_steps(PD_TFT));
+      ok(info === GUI_DISP_DETAIL && fi?.path === 'fill' && fi.base === ibank && fi.stride === PD_PITCH && JSON.stringify(fi.src) === JSON.stringify(PD_VIEW),
+        `${tag}: INFO (${info}): IMG1 at the bank's start (0x${ibank.toString(16)}) fits the fill's frame around the detail view (${JSON.stringify(fi && { ...fi, regs: undefined })})`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 700)}`); }
     finally { pl.close_session(); }                                   // camapp 1's continue too
   }

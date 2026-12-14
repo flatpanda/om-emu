@@ -80,7 +80,8 @@
 //                  level word holds is ?; I: E118's clock warning then shows as E122's does)
 // On both kinds a level other than 0 is drawn as full (E144's EVF writes 0xcc, X; what the chip does with a level
 // below 0x100 is ?, as E143's PLANC, docs/om1-vsc-spec.md section 3, which E143's compositor refuses).
-// Kind-3 IMG planes are not modelled yet: an enabled one is skipped with FMT_UNMODELLED.
+// Kind-3 IMG planes use the same format-3 path as kind 2 (E118's Color Creator writes IMGCTL = 0x301000 with
+// LEVELS false, so the unwritten low 9 bits are assumed full level).
 import { BOARD } from '../fw/board.mjs';
 import { E, NOTE, D, CH, OUTPUT_SIZE, STORE_BASE, chanDbg } from './vscdefs.mjs';
 import { blendLut, osdCol } from './vsccompose.mjs';
@@ -116,8 +117,6 @@ const K = KINDS[BOARD.vsc.kind] ?? null;
 // kind 3: whether the build sets the level words (a build that names none draws its planes at the full level)
 const LEVELS = BOARD.vsc.kind !== 3 || BOARD.vsc.levels;
 const FULL_LEVEL = 0x100;
-// whether the IMG planes are drawn (kind 2 only: kind 3's IMG registers are not read)
-const IMG_KIND2 = BOARD.vsc.kind === 2;
 
 export function compose2(v, c) {
   const ch = v.ch[c], m = ch.m, mf = v.mFlags(c), t = v.clock.t, out = v.out;
@@ -168,8 +167,10 @@ export function compose2(v, c) {
       const fmt = (ctl >>> 20) & 0xF;
       if (fmt !== 3) { cerror(E.FMT_UNMODELLED, ctlOff, ctl, p, 0, 0); return E.FMT_UNMODELLED; }
       if (rsz) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], rsz, p, 0, 0); return E.RSZ_UNMODELLED; }
-      if (!(ctl & 0x1FF)) { v.noteRecord(NOTE.PLANC_ZERO, c, ctlOff, p); return 0x101; }
-      if ((ctl & 0x1FF) !== FULL_LEVEL) { cerror(E.PLANC_UNOBSERVED, ctlOff, ctl, p, 0, 0); return E.PLANC_UNOBSERVED; }
+      const level = LEVELS ? (ctl & 0x1FF) : FULL_LEVEL;
+      if (!level) { v.noteRecord(NOTE.PLANC_ZERO, c, ctlOff, p); return 0x101; }
+      if (level !== FULL_LEVEL) { cerror(E.PLANC_UNOBSERVED, ctlOff, ctl, p, 0, 0); return E.PLANC_UNOBSERVED; }
+      if (!LEVELS) { hdr[HDR.ASSUMED] |= 1 << p; v.noteRecord(NOTE.ASSUMED, c, ctlOff, p); }
       const xs = w1 >>> 16, ys = w2 >>> 16, pw = w1 & 0xFFFF, ph = w3 & 0xFFFF, stride = ld * 64;
       if (xs < ox || ys < oy || !pw || !ph || xs - ox + pw > vw || ys - oy + ph > vh || (w2 & 0xFFFF) !== ys) {
         cerror(E.WINDOW, a1, w1, w2, w3, 0); return E.WINDOW;
@@ -204,13 +205,12 @@ export function compose2(v, c) {
     for (let n = 0; n < PLANES; n++) {
       const p = order[n], info = D.PLANE + 32 * p;
       if (!(dmaen & (0x20 >>> p)) || !(view & (1 << p))) continue;
-      if (p < P_OSD1 && IMG_KIND2) {                                    // kind 2's IMG planes (drawImg2)
+      if (p < P_OSD1) {                                                 // IMG planes (drawImg2)
         const code = drawImg2(p, info);
         if (code === 0x101) v.dset(info, code);
         else if (code) { v.dset(info, code); hdr[HDR.SKIPPED] |= 1 << p; } else hdr[HDR.DRAWN] |= 1 << p;
         continue;
       }
-      if (p < P_OSD1) { cerror(E.FMT_UNMODELLED, 0, p, 0, 0, 0); v.dset(info, E.FMT_UNMODELLED); hdr[HDR.SKIPPED] |= 1 << p; continue; }
       const q = p - P_OSD1, P = K.palette(q);
       let base, ld, w1, w2, w3, planc, rsz, sel = 0;
       if ((base = need(R.DMA12 + 4 * q)) === null || (ld = need(R.DMA18 + 4 * q)) === null || (w1 = need(R.AREA10 + 12 * q)) === null ||

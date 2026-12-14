@@ -273,6 +273,22 @@ async function child() {
     r = t.compose();
     ok(r.mix === 1 && r.errors.some((e) => e.code === V.E.MIX_UNOBSERVED && e.off === 0x1B0 && e.value === 0x111111) && r.drawn === 1 << 5, `0x1b0 0x111111: mix ${r.mix} ${JSON.stringify(r.errors)}`);
   }
+  // IMG2 format 3 (Color Creator): 0x301000 on E118 (levels false -> full level + ASSUMED bit 1 << 1), 0x301100 on E122
+  {
+    const t = fresh(), BUF = 0xA1080000, STRIDE = 1024;
+    tft(t);
+    const px = new Uint8Array(STRIDE * 4);
+    px.set([255, 0, 0, 255], 0); px.set([0, 0, 255, 0], 4);
+    t.m.dbgWrite(BUF, px);
+    t.reg(0x030, 0x10); t.reg(0x03C, BUF); t.reg(0x054, STRIDE / 64);
+    t.reg(0x0B0, (40 << 16) | 4); t.reg(0x0B4, (18 << 16) | 18); t.reg(0x0B8, 4);
+    t.reg(0x198, BOARD.vsc.levels ? 0x301100 : 0x301000);
+    const r = t.compose();
+    const RED_BT601 = ((128 + ((32768 * 255) >> 16)) & 0xFF) << 16 | ((128 + ((-11056 * 255) >> 16)) & 0xFF) << 8 | ((19595 * 255) >> 16) & 0xFF;
+    ok(r.status === 0 && r.drawn === (1 << 1) && !r.errors.length, `IMG2 format 3: status ${r.status} drawn ${hex(r.drawn)} ${JSON.stringify(r.errors)}`);
+    ok(r.px(10, 10) === RED_BT601 && r.px(11, 10) === BG, `IMG2 pixels: ${hex(r.px(10, 10))} ${hex(r.px(11, 10))}`);
+    ok(Boolean(r.assumed & (1 << 1)) === !BOARD.vsc.levels, `IMG2 assumed: ${hex(r.assumed)}`);
+  }
   return { checks, bad };
 }
 

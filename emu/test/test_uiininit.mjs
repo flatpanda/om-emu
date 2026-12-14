@@ -16,7 +16,9 @@
 //                    ad_errlog count, checked by the units); and the same screen,
 //                    frame and lab time both ways at the start and after each of MENU, down, OK, MENU (the key
 //                    handling; the lab times within one turn of each native core, CPU 0 included, A-INTERLEAVE). The default with no cable: usb_idle out, the scan's reply PC13 high, the USB switch
-//                    0x0400 at its no-cable state in the producer group's image, nothing decoded at the start.
+//                    0x0400 at its no-cable state in the producer group's image, nothing decoded at the start (on
+//                    E147, whose cable-in run leaves UI_IN's start stage out, the A/D groups' codes neither: the start
+//                    stage writes their old states, test_uiinstart.mjs).
 //                    The key read (E143 0x5014d97a, E146 0x501516db; docs/hle-gaps/4.7.md 4.7.27): natively, one
 //                    request 2 to the body IO expander (S-IOEXP), group 3's old state 0xff x 5 and the expander's
 //                    callback word set to the read's callback, the group's release codes no longer decoded at the
@@ -129,7 +131,8 @@ async function startAndKeys(mutant, usb, B, held = null) {
     factor: lab.sim.read(MODEL_INFO.uiin_init.wake[0], 2)[0], callbacks: lab.sim.read(B.callbacks, 1)[0], word4: lab.sim.u32(SCPU_WORD4), states: [],
     usb_idle: s.usb_idle, idle_codes: s.idle_codes ?? null, ioexp: s.ioexp?.taken.map((x) => `${x.expander} ${x.cmd}`) ?? null,
     cbword: B.keyRead ? lab.sim.u32(B.keyRead.word) >>> 0 : null,
-    usb_bit: usbAt ? [(img[usbAt[0]] >> usbAt[1]) & 1, usbAt[4]] : null };
+    usb_bit: usbAt ? [(img[usbAt[0]] >> usbAt[1]) & 1, usbAt[4]] : null,
+    ad_codes: (MODEL_INFO.uiin_init.ad ?? []).flatMap(([, , g]) => uiin_layout(lab.image).groups[g].entries.map((e) => e[2])), uiin_start: s.uiin_start ?? null };
   // A-INTERLEAVE: the lab time one turn of each other native core can add where a step ends between two turns, and
   // the quantum of CPU 0 it can then run on before it sees that turn's work (each a quantum of instructions at the
   // machine time's ns); 0 with CPU 0 alone or under lab time
@@ -163,7 +166,11 @@ export async function uiinInitSession() {
   // the cable in for both runs (env's usb_idle): the control (no-uiininit) can only start with it (play.mjs usbIdle),
   // and the default has none (docs/hle-gaps/4.3.md 4.3.28; 4.7.md 4.7.23), which moves the scan's reply (PC13) and the
   // screens after; the comparison is of the init against its stand-ins at one cable state
-  const n = await startAndKeys(null, 'in', B), o = await startAndKeys('no-uiininit', 'in', B);
+  // On E147 the native run leaves UI_IN's start stage out (the mutant no-uiinstart): with it its four A/D polls run from
+  // the bring-up on (every 12 ms), the start ends 83 ms later and MENU and DOWN, keys of its A/D ladder, reach UI_IN
+  // through a poll, so the lab times are the polls' and not the init's (X; test_uiinstart.mjs, docs/hle-gaps/4.7.md
+  // 4.7.30). E143's and E146's one poll, the mode dial's, moves none of these steps (X)
+  const n = await startAndKeys(MODEL === 'E147' ? 'no-uiinstart' : null, 'in', B), o = await startAndKeys('no-uiininit', 'in', B);
   ok(n.used.includes('H-UIININIT') && n.used.includes('S-WAKEFACTOR') && !['S-BOOTKEY', 'H-UIINRING', 'H-UIINSCAN'].some((x) => n.used.includes(x)),
     `${MODEL}: the init's stand-ins: ${n.used.filter((x) => /UIIN|BOOTKEY|WAKE/.test(x))}`);
   ok(['S-BOOTKEY', 'H-UIINRING', 'H-UIINSCAN'].every((x) => o.used.includes(x)) && !o.used.includes('H-UIININIT'), `${MODEL}: control (no-uiininit): ${o.used.filter((x) => /UIIN|BOOTKEY|WAKE/.test(x))}`);
@@ -191,7 +198,7 @@ export async function uiinInitSession() {
   // at its polarity; the start decodes the codes it decodes with the cable in but the USB switch's
   const d = await startAndKeys(null, null, B);
   ok(d.usb_idle === 'out' && n.usb_idle === 'in' && d.init?.scan?.reply === '04880100' && d.usb_bit?.[0] === 1 - d.usb_bit[1] && n.usb_bit?.[0] === n.usb_bit[1]
-    && JSON.stringify(d.idle_codes) === JSON.stringify(n.idle_codes.filter((c) => (c & 0xFFFF) !== USB_SWITCH)) && JSON.stringify(d.init?.errlog) === errlog,
+    && JSON.stringify(d.idle_codes) === JSON.stringify(n.idle_codes.filter((c) => (c & 0xFFFF) !== USB_SWITCH && (n.uiin_start || !d.uiin_start || !d.ad_codes.includes(c & 0xFFFF)))) && JSON.stringify(d.init?.errlog) === errlog,
     `${MODEL}: the default start: usb_idle ${d.usb_idle}, scan ${JSON.stringify(d.init?.scan)}, the USB switch [bit, polarity] ${JSON.stringify(d.usb_bit)} (cable in ${JSON.stringify(n.usb_bit)}), start codes ${d.idle_codes?.map(h8)} / ${n.idle_codes?.map(h8)}`);
   // the key read (docs/hle-gaps/4.7.md 4.7.27): natively one key request to the body expander and its effects; the
   // control has neither (the word 0, group 3's keys' release codes decoded against an old state of 0)

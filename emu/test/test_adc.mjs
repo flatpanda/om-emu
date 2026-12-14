@@ -11,7 +11,8 @@
 //               halfword, a debugger access
 //   adcFacts    (firmware: E143's image) the rule finds E143's init, its configuration records, table, count and IRQ
 //               (AD_E143); control: an image whose init has another byte where the table's load is finds none
-//   adcSession  a play session's start (E143) with H-ADINIT (the default) and with the mutant no-adinit (the path
+//   adcSession  a play session's start (E143) with H-ADINIT (the default; here with the mutant no-uiinstart, which
+//               leaves UI_IN's start stage and its polls out, test_uiinstart.mjs) and with the mutant no-adinit (the path
 //               before): with it the table holds 6 channels, UI_IN's channel open (0x5014ce00) completes through the
 //               converter (2 samples of converter channel 7, UI_IN's value 1 << P's position) and logs no 0x28001511;
 //               without it the table is empty, the converter idle and the open logs 0x28001511; the same screen, frame
@@ -19,7 +20,7 @@
 //               OM_POWER_LATER=on and the sub-CPU's own firmware: the power manager's temperature read (channel 4,
 //               converter channel 1) completes through the converter (5 samples per read)
 //   adcSessionE147 (E147, OM_EMU_MODEL=E147; docs/hle-gaps/4.7.md 4.7.25) its start with H-ADINIT (the default since
-//               4.7.25) and with no-adinit: with it the table holds E147's 8 channels, UI_IN's open (0x50158038) opens
+//               4.7.25; here with no-uiinstart, as adcSession) and with no-adinit: with it the table holds E147's 8 channels, UI_IN's open (0x50158038) opens
 //               channels 12..15 through the converter (2 samples each of converter channels 6, 7, 5 and 8, none of
 //               any other) and logs no 0x28001511 (four without it); each completion stores its group's image
 //               (0x629b1cc8[i]): the eight keys of group 2 released (0), the mode dial at P, the still / movie switch
@@ -156,7 +157,9 @@ export async function adcSession() {
   const t = tester(), { ok } = t;
   const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
   if (MODEL !== 'E143') return t;
-  const n = await start(null, false), o = await start('no-adinit', false);
+  // (the A/D init and UI_IN's open alone: the mutant no-uiinstart leaves UI_IN's start stage and its polls out, which
+  // sample the channel every 12 ms from the bring-up on; test_uiinstart.mjs, docs/hle-gaps/4.7.md 4.7.30)
+  const n = await start('no-uiinstart', false), o = await start('no-adinit', false);
   ok(n.ad !== null && n.count === 6 && n.ad.channels.some(([c, k]) => c === 12 && k === DIAL_CONV) && n.ad.channels.some(([c, k]) => c === 4 && k === TEMP_CONV),
     `H-ADINIT: ${n.count} channels ${JSON.stringify(n.ad?.channels)}`);
   ok(n.adc.samples[DIAL_CONV] === 2 && n.adc.channel === null && n.adc.errors === 0 && n.uiin === 1 << P_E143 && n.errlog === 0,
@@ -183,7 +186,9 @@ export async function adcSessionE147() {
   const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
   if (MODEL !== 'E147') return t;
   const { MODE_DIAL, SWITCH_IDLE_POSITION, PlaySession } = await import('../src/lab/play.mjs');
-  const n = await start(null, false), o = await start('no-adinit', false), c = await start(null, false, { held: ['down'], creative_dial: 3 });
+  // (the mutant no-uiinstart: the open's completions alone, as adcSession; with UI_IN's start stage the polls go on
+  // sampling and write the completions' words after the start, test_uiinstart.mjs)
+  const n = await start('no-uiinstart', false), o = await start('no-adinit', false), c = await start('no-uiinstart', false, { held: ['down'], creative_dial: 3 });
   const p = MODE_DIAL.names.findIndex((x) => x.name === 'P'), sm = MODEL_INFO.switch_idle?.[0x1909];
   const { FACTS } = await import('../src/fw/ports.mjs');
   ok(p >= 0 && sm === 2 && FACTS.E147?.adc?.count === 0xA32BFF14, `E147: P at mode dial position ${p}, the still / movie switch's idle position ${sm}, the count word ${FACTS.E147?.adc?.count}`);

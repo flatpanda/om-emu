@@ -176,6 +176,8 @@ export const WAKE_POWER_BUTTON = 1;
 // channel 2) is read by another module's A/D read 0x50050ecb (E143's 0x5004f6f8, which reads channel 13 there, a
 // channel E143's table lacks), which the lab's sessions have not been seen to call (4.7.25)
 const AD_POWER_CHANNELS = [1, 2, 3, 4, 5], AD_POWER_VALUE = 0, AD_FULL_SCALE = 0x1000;
+// ad_poll_group's slice and bound (H-UIINSTART): the polls' period is the record's 10 (X: below 4.7.30's measure)
+const AD_POLL_SLICE_NS = 5e6, AD_POLL_LIMIT_NS = 500e6;
 export const AD_MAX_CHANNELS = 10;
 const AD_ERRLOG = 0x28001511;
 export const AD_BODIES = new Set(['E143', 'E146', 'E147']);
@@ -202,6 +204,19 @@ export function uiinInitCalls(image, init) {
     if (calls.length > 16) throw new PlayError(`H-UIININIT: UI_IN's module init ${h8(init)} makes more than 16 calls`);
   }
   return { stores, calls };
+}
+// UI_IN's start stage's calls, from its bytes (E143 0x5014bfc6..0x5014bfe1, E146 0x5014fd27, E147 0x5015707b, D):
+// `cd rel16 regs size` calls up to `ret [],4`, in disassembly notation; throws for any other shape
+export function uiinStartCalls(image, stage) {
+  const v = imageView(image, IMAGE_BASE, MODEL), at = runtime(stage), calls = [];
+  for (let p = at; ; p += 5) {
+    const op = v.u8(p);
+    if (op === 0xDF && v.u8(p + 1) === 0x00 && v.u8(p + 2) === 0x04) break;
+    if (op !== 0xCD) throw new PlayError(`H-UIINSTART: UI_IN's start stage ${h8(stage)} has 0x${fx(op, 2)} at ${where(p)}, not a call or its ret [],4`);
+    calls.push(disasm((p + ((v.u16(p + 1) << 16) >> 16)) >>> 0));
+    if (calls.length > 8) throw new PlayError(`H-UIINSTART: UI_IN's start stage ${h8(stage)} makes more than 8 calls`);
+  }
+  return calls;
 }
 // UI_IN's key read (src/fw/models.mjs uiin_init.ioexp_keys; docs/hle-gaps/4.7.md 4.7.27), E143 0x5014d97a, E146
 // 0x501516db (the same instructions but for addresses, D): `mov image,a3` and a loop of `cmp N,d1` that fills the N
@@ -1660,6 +1675,7 @@ export class PlaySession extends N.NavSession {
     this.a15_last = null;
     this.switches = 0;
     this.chain_rests = 0;          // the steps H-CHAINREST ran lab time in (chain_rest)
+    this.ad_polls = [];            // H-UIINSTART: [group, lab ns until UI_IN's old state took the image] per A/D-polled input
     this.yields = new Map();       // H-YIELDREST: a native task's last dly_tsk(0), task id -> lab time (yield_rest)
     this.yield_rests = 0;          // the steps H-YIELDREST ran lab time in
     this.rest_off = false;         // a --replay's wait to an input's logged lab time ends at it (replay_wait)
@@ -1857,6 +1873,8 @@ export class PlaySession extends N.NavSession {
       if (lab.sim.u32(wp) !== start || lab.sim.u32(rp) !== start) throw new PlayError('H-UIINRING: the ring init did not set the ring pointers');
       this.boot_key_bring_up();
     }
+    // H-UIINSTART: UI_IN's start stage's A/D call after the module init, before the task starts, as the boot runs it
+    if (native && this.ad_init && uiinInit().start && o.mutant !== 'no-uiinstart') this.uiin_start_bring_up(uiinInit().start);
     lab.lt.allow.add(UI_IN);
     const [rc] = lab.nk.svc('act_tsk', { d0: this.uiin_tid });
     if (rc !== K.E_OK) throw new PlayError(`H-UIIN: act_tsk(${this.uiin_tid}) = ${rc}`);
@@ -1868,7 +1886,7 @@ export class PlaySession extends N.NavSession {
       throw new PlayError(`UI_IN's group-4 image (${h8(G4_IMAGE)}) ${bytesHex(g4)} is not the idle image ${bytesHex(this.images[4])}`);
     }
     if (this.scpu_port) this.scpu_port_bring_up();
-    for (let g = 0; g < GROUP_BYTES.length; g++) if (GROUP_LIVE[g] && !(this.scpu_port && g === SCPU_PORT_GROUP)) this.push_group(g);
+    for (let g = 0; g < GROUP_BYTES.length; g++) if (GROUP_LIVE[g] && !(this.scpu_port && g === SCPU_PORT_GROUP) && !this.ad_polled?.has(g)) this.push_group(g);
     if (lab.scpu_link && uiinScan() && !this.uiin_init) this.uiin_scan_bring_up();
     if (this.cpu2_native) initQueueFlagTables(lab);
     if (lab.scpu_link && POWER_OFF) this.power_manager_bring_up();
@@ -1902,7 +1920,7 @@ export class PlaySession extends N.NavSession {
     // H-PWRLATER (opt-in): the power manager's later inits once the deferred calls' handlers are attached (H-DPCINIT,
     // with the native lens in its bring-up just above), as the boot runs them after the lens init (power.mjs)
     if (this.power_manager && (o.power_later ?? envVar(this.env, 'power_later', 'OM_POWER_LATER')) === 'on') this.power_manager.later = laterInits(this, this.power_manager.tid);
-    this.end('play-bring-up', 'bring-up', [], [], { idle_codes: this.idle_codes.map(h8), ...(this.uiin_init && { uiin_init: this.uiin_init }), ...(this.storage && { storage: { ...this.storage.status(), log: this.storage.take_log() } }),
+    this.end('play-bring-up', 'bring-up', [], [], { idle_codes: this.idle_codes.map(h8), ...(this.uiin_init && { uiin_init: this.uiin_init }), ...(this.uiin_start && { uiin_start: this.uiin_start }), ...(this.storage && { storage: { ...this.storage.status(), log: this.storage.take_log() } }),
       ...(this.resnand && { resnand: { ...this.resnand.status(), log: this.resnand.take_log() } }), ...(resnandSkipped && { resnand: { skipped: resnandSkipped } }),
       ...(this.lens && { lens: { ...this.lens.status(), log: this.lens.take_log() } }),
       ...(this.audio_hw && { audio: { ...this.audio_hw.status(), log: this.audio_hw.take_log() } }) });
@@ -2157,6 +2175,64 @@ export class PlaySession extends N.NavSession {
     this.uiin_init = { calls: run.map(h8), left: left.map(h8), ...(ik && { ioexp_keys: { group: ik.group, old: bytesHex(sim.read(ik.old, ik.bytes)), held: held.map((e) => h4(e)), callback: h8(sim.u32(ik.word)) } }), wake: WAKE_POWER_BUTTON, key: h8(key), group4: bytesHex(g4),
       errlog: errlog.map(([c, fn]) => [h8(c), h8(fn)]), ...(scan && { scan: { reply: frames[0].reply, report: lab.scpu_dev.scanReport } }),
       ...(keys && { keys: { group: keys.group, old: keys.old_state, pins: keys.pins.map(({ bit, pin, phys, level }) => [bit, pin, phys, level]), expanders: keys.expanders } }) };
+  }
+  // H-UIINSTART (src/fw/models.mjs uiin_init start; docs/hle-gaps/4.7.md 4.7.30): of UI_IN's start stage (E143
+  // 0x5014bfc6, which the boot calls after the module init and before it starts the task, 0x50024b84 -> 0x5014b729),
+  // its A/D call (E143 0x5014cf0a, E146 0x50150c6b, E147 0x5015822f) natively after H-UIININIT. It waits for UI_IN's
+  // A/D flag (E143 (0x60043012), E147 (0x60042fbe)), which the open's completions set; writes each A/D group's old
+  // state from its completion's word, 1 << position (E143 group 2's 0xa32dada4 from 0x62988784, then the mode dial's
+  // index through 0x5014ca7a(2); E147 groups 2..5, the index setter 0x50157c22 for 3, 4, 5); then makes each request's
+  // completion the group's poll (E143 0x5014d078 at 0x629887a0) and asks the driver again. The poll maps each sample,
+  // counts a change for the record's debounce count (3) and posts the group's image (0x5014cb74) and UI_IN's flag
+  // when it holds, then starts a timer (0x5005899c, the record's period 10) whose handler (E143 0x5014d173) asks
+  // again: the A/D groups then come from the converter's values (A-ADC-5, the lab's image of the group) and not from
+  // S-KEYBITS' pushes (ad_poll_group). Left out, the stage's other calls (E143 0x5014e51e, the group-0 old state
+  // H-UIINPORT runs where the SCPU port runs; 0x5014d534, a bare retf; 0x5014bfe2, 0x5014db34: not read here).
+  // Checked: the call is one of the stage's; no error logged and no code decoded; each A/D group's old state is the
+  // lab's image of the group after it; the converter has been asked again (a request in flight or done). The mutant
+  // no-uiinstart keeps the path before (the groups pushed by S-KEYBITS)
+  uiin_start_bring_up([stage, ad]) {
+    const lab = this.lab, sim = lab.sim, calls = uiinStartCalls(lab.image, stage);
+    if (!calls.includes(ad)) throw new PlayError(`H-UIINSTART: UI_IN's start stage ${h8(stage)} calls ${calls.map(h8).join(' ')}, not ${h8(ad)}`);
+    const groups = uiin_layout(lab.image).groups, polled = (uiinInit().ad ?? []).map(([, , g]) => g);
+    const bad = polled.filter((g) => !groups[g] || groups[g].bytes !== this.images[g]?.length);
+    if (!polled.length || bad.length) throw new PlayError(`H-UIINSTART: the A/D groups ${show(polled)} (uiin_init ad) are not UI_IN's groups of the lab's images' widths (${show(bad)})`);
+    const old = () => polled.map((g) => bytesHex(sim.read(groups[g].old, groups[g].bytes)));
+    const e0 = lab.kernel.errors.length, c0 = lab.uiin_decoded.length, adc = sim.m.devices.adc, s0 = adc.samples.reduce((a, b) => a + b, 0);
+    const before = old();
+    lab.call(ad, null, null, null, 2000000);
+    this.settle('H-UIINSTART');
+    const after = old(), want = polled.map((g) => bytesHex(this.images[g])), errs = lab.kernel.errors.slice(e0).map(([c]) => h8(c));
+    const decoded = lab.uiin_decoded.slice(c0).map(([, c]) => h8(c)), sampled = adc.samples.reduce((a, b) => a + b, 0) - s0;
+    if (after.join() !== want.join() || errs.length || decoded.length || !sampled) {
+      throw new PlayError(`H-UIINSTART: after ${h8(ad)}: groups ${show(polled)} old states ${after.join(' ')} (before ${before.join(' ')}), the lab's images ${want.join(' ')}; error log ${show(errs)}; codes decoded ${show(decoded)}; ${sampled} samples since`);
+    }
+    this.ad_polled = new Set(polled);
+    this.uiin_start = { stage: h8(stage), call: h8(ad), left: calls.filter((c) => c !== ad).map(h8), groups: polled, before, old: after };
+  }
+  // A/D-polled group g's image (H-UIINSTART): the lab's image is the converter's value for the group's channel
+  // (A-ADC-5), so the change reaches UI_IN through the firmware's own poll: lab time runs in slices of AD_POLL_SLICE_NS
+  // until UI_IN's old state of the group is the image, at most AD_POLL_LIMIT_NS. An image the channel cannot give (two
+  // positions on one channel, e.g. two keys of one ladder) is refused; returns [codes forwarded, codes decoded]
+  ad_poll_group(g) {
+    const lab = this.lab, sim = lab.sim, grp = uiin_layout(lab.image).groups[g], u = uiinInit().ad.find(([, , x]) => x === g);
+    if (this.ad_uiin_value(u) === null) throw new PlayError(`UI_IN group ${g}: the image ${bytesHex(this.images[g])} is no position of its A/D channel ${u[0]} (one position at a time, H-UIINSTART)`);
+    const n0 = lab.uiin_codes.length, d0 = lab.uiin_decoded.length, t0 = lab.lab_time(), want = bytesHex(this.images[g]);
+    const at = () => bytesHex(sim.read(grp.old, grp.bytes));
+    while (at() !== want) {
+      if (lab.lab_time() - t0 >= AD_POLL_LIMIT_NS) throw new PlayError(`H-UIINSTART: UI_IN group ${g}'s old state ${at()} is not the image ${want} ${AD_POLL_LIMIT_NS / 1e6} ms after the change: its poll did not post it`);
+      try {
+        lab.lt.elapse_until(lab.lab_time() + AD_POLL_SLICE_NS, () => lab.lab_time(), (t) => lab.run_to_event(t), (this.settle_hooks ?? N.STEP_HOOKS) + N.WAIT_HOOKS_PER_MS);
+      } catch (e) {
+        if (e instanceof FirmwareError) throw new N.NavError(`UI_IN group ${g}'s poll: ${e.message.slice(0, 600)}\n` + this.diagnose());
+        throw e;
+      }
+      this.camapp?.pump();
+    }
+    this.ad_polls.push([g, lab.lab_time() - t0]);
+    this.settle(`UI_IN group ${g} (A/D poll)`);
+    this.sync_group4();
+    return [lab.uiin_codes.slice(n0).map(([, c]) => c), lab.uiin_decoded.slice(d0).map(([, c]) => c)];
   }
   // H-GIOKEYS (uiinKeyPins above): before UI_IN's key init, the board's GIO key pins (src/dev/gio.mjs) at the levels of
   // the lab's idle image of the init's group (S-KEYBITS' image: the keys released, the switches at its levels), each
@@ -2498,6 +2574,7 @@ export class PlaySession extends N.NavSession {
   push_group(g) {
     if (this.scpu_port && g === SCPU_PORT_GROUP) return this.port_group();
     if (g === this.ioexp_keys_group) return this.ioexp_push(g);
+    if (this.ad_polled?.has(g)) return this.ad_poll_group(g);
     const lab = this.lab;
     const n0 = lab.uiin_codes.length, d0 = lab.uiin_decoded.length;
     const data = this.images[g].slice();

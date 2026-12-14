@@ -80,7 +80,10 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // leaves that call out (then it is in left); ad [[channel, word, group]], the A/D channels the init's A/D open opens,
 // each with the word where the open stores its threshold table and the UI_IN group whose image its completion writes
 // as 1 << position (H-ADINIT gives each channel a value from the lab's image of the group by that table, A-ADC-5;
-// docs/hle-gaps/4.7.md 4.7.20, 4.7.25). Given on E143, E146 and E147 (2026-12-05). A body without it runs only
+// docs/hle-gaps/4.7.md 4.7.20, 4.7.25); start [stage, ad], UI_IN's start stage, which the boot calls after the module
+// init and before it starts the task (E143 0x50024b84 -> 0x5014b729 -> 0x5014bfc6), and its call that waits for the
+// A/D open's completions, writes each A/D group's old state and starts the groups' polls (H-UIINSTART, run with
+// H-ADINIT; docs/hle-gaps/4.7.md 4.7.30). Given on E143, E146 and E147 (2026-12-05). A body without it runs only
 // the ring init (H-UIINRING) and sets the boot key (S-BOOTKEY)
 //
 // `hdmi`: the HDMI port (src/dev/hdmi.mjs with the board's hdmi; src/lab/display.mjs H-GIOSLOTS, src/lab/play.mjs the
@@ -220,7 +223,7 @@ export const MODELS = {
     // 0x6034f998[variant 0] = 0x602243f4, +4), its threshold table stored at 0x6298877c (0x5014ce1e), the mode dial's
     // group 2 (0x5014cf0a, D; docs/hle-gaps/4.7.md 4.7.20)
     uiin_init: { init: 0x5014BF91, left: [], wake: [0xA32BFF5E, 0x5004DEC8], ad_errlog: [0x28001511, 0x5014CE00],
-      keys: [0x5014D62E, 0x6034F978, 0x500029AD], ad: [[12, 0x6298877C, 2]], ioexp_keys: 0x5014D97A },
+      keys: [0x5014D62E, 0x6034F978, 0x500029AD], ad: [[12, 0x6298877C, 2]], ioexp_keys: 0x5014D97A, start: [0x5014BFC6, 0x5014CF0A] },
     // the GIO init 0x50002a20 ends with 0x50002b5d (0x50002a2d), which marks the 325 slots at 0xa32c1f74 free (255);
     // the EDID state byte 0x62a3c8ec, read by 0x501d30f6 (D)
     hdmi: { gio_slots: 0x50002B5D, state: [0x62A3C8EC, 1] },
@@ -645,7 +648,7 @@ export const MODELS = {
     // 4.7.27. The A/D open's channel's threshold table is stored at 0x629b3260 (0x50150b7f)
     uiin_init: { init: 0x5014FCF2, left: [], wake: [0xA32BFF5E, 0x5004F94A], ad_errlog: [0x28001511, 0x50150B61],
       keys: [0x5015138F, 0x6034FACC, 0x500029AE], ad: [[12, 0x629B3260, 2]],
-      ioexp_keys: 0x501516DB },
+      ioexp_keys: 0x501516DB, start: [0x5014FD27, 0x50150C6B] },
     // as E143's (D: the module init, ACC_MAIN, the probe, the sampler's completion, the copy, the correction, the
     // register API and PER_SLOPE compare instruction for instruction with E143's but for addresses; the gauge's getter
     // calls the adjust state machine with a 72-byte frame, which has a seventh operation): the init 0x5004999e calls the
@@ -820,7 +823,7 @@ export const MODELS = {
     // pins. It has no counterpart of 0x5014d97a, so nothing is left out
     uiin_init: { init: 0x5015704B, left: [], wake: [0xA32BFF62, 0x5004F687], ad_errlog: [0x28001511, 0x50158038, 4],
       keys: [0x50159114, 0x603595F4, 0x5000299C],
-      ad: [[12, 0x629B1CA4, 2], [13, 0x629B1CA8, 3], [14, 0x629B1CAC, 4], [15, 0x629B1CB0, 5]] },
+      ad: [[12, 0x629B1CA4, 2], [13, 0x629B1CA8, 3], [14, 0x629B1CAC, 4], [15, 0x629B1CB0, 5]], start: [0x5015707B, 0x5015822F] },
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card). errlog: the file system's first call
     // of the SCPU clock's API (0x50135923 -> 0x5005720a; what it asks is ?) comes at the bring-up before anything ran the
     // SCPU clock's wait 0x50057348, which sets the interface's state field (0x98e00000 bits 2..7) to 42; the API logs

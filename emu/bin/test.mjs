@@ -1607,6 +1607,22 @@ if (take("UI_IN's module init")) {
   [...uu.bad, ...us.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += uu.bad.length + us.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// UI_IN's start stage's A/D call and its polls natively (H-UIINSTART; test_uiinstart.mjs): the stage's calls from its
+// bytes; the A/D groups' old states the lab's images after it; a mode dial turn (on E147 also a key of its A/D ladder
+// and the creative dial) through the firmware's poll, against no-uiinstart and against the converter frozen. E143
+// here, E146 and E147 each in a process of its own (docs/hle-gaps/4.7.md 4.7.30)
+if (take("UI_IN's start stage")) {
+  const { uiinStartUnits, uiinStartSession } = await import('../test/test_uiinstart.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_uiinstart.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const su = await uiinStartUnits(), ss = await uiinStartSession();
+  const others = await Promise.all(runs.map(async ([m, p]) => {
+    const r = await p;
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`UI_IN's start stage: units ${su.checks - su.bad.length}/${su.checks}; in play ${ss.checks - ss.bad.length}/${ss.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...su.bad, ...ss.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += su.bad.length + ss.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // The monitor's normal position at the start (A-MONPINS-2, H-LVSTATE; test_monitorpos.mjs, flatpanda/om-emu issue
 // 14): the idle image's three monitor switches and E143's firmware facts; the start's monitor word 0, MODE_LV_STATE 1,
 // the TFT's output and the AF target's left, against the selfie start and the default MODE_LV_STATE; the multi-selector

@@ -1,21 +1,28 @@
 // The firmware's setting names (src/fw/setnames.mjs, host/setnames.mjs; docs/om1-settings-spec.md section 10):
 //   setnamesUnits    (firmware-free) the rule on synthetic block bodies: a table found by its form wherever it lies,
 //                    its count up to MODE_LABEL_PLAT_END; refused: no table, two tables, a run that does not end at
-//                    MODE_LABEL_PLAT_END, a MODE_DRIVE with no MODE_ record after it (the 72-byte form of the older
-//                    bodies); a record's padding not NUL, lower case; the reader; SettingNames by id and by name, an
+//                    MODE_LABEL_PLAT_END, a MODE_DRIVE with no MODE_ record after it and no 72-byte table header; a
+//                    record's padding not NUL, lower case; the reader; the older bodies' 72-byte form (a synthetic
+//                    table: found, its names by the record's id with gaps, refused without the descriptor lists and
+//                    with them a step off, a tie no refusal; refused: ids not rising, a kind over 2, the id table not
+//                    the records' ids, a byte after the last record, a record's last words, both forms; the
+//                    descriptor DB's reader); SettingNames by id and by name, an
 //                    id past the table (no name), a name the body lacks and a name the table gives twice refused
-//   setnamesSession  (the process's model, E143, E146 or E147; bin/test.mjs runs each in a process of its own) a
-//                    session through host/session.mjs: setting:MODE_MOVIE and setting:44 the same setting, its value
-//                    by the getter equal to play's GET:44; 897's name the body's (E147 MODE_COLORTONE_DIAL, E143 and
-//                    E146 MODE_COLORTONE_DIAL_NEUTRAL); expect:setting by name; SET:MODE_SLEEP=60 read back by name;
+//   setnamesSession  (the process's model, E143, E146, E147 or E122; bin/test.mjs runs each in a process of its own)
+//                    a session through host/session.mjs: setting:MODE_MOVIE and setting:44 the same setting, its value
+//                    by the getter equal to play's GET:44 (E122: MODE_EXPOSE and 24, 3 at P); 897's name the body's
+//                    (E147 MODE_COLORTONE_DIAL, E143 and E146 MODE_COLORTONE_DIAL_NEUTRAL, E122
+//                    MODE_TONE_CONTROL_LOW_GENERAL); on E122 the 72-byte form's sparse ids (2 no name, MODE_ISO 6,
+//                    MODE_ACCESSORIES 15130 read by name and by GET); expect:setting by name; SET:MODE_SLEEP=60 read
+//                    back by name;
 //                    an id past the table (4000) read with no name; on E147 MODE_MOVIE 1 at the still / movie
 //                    switch's position 0 and 0 at 2, MODE_ACTION_DIAL 2 at 0; the live route's setting op through
 //                    input(): read false, an unknown name refused (BadRequest), a malformed request refused; a token
 //                    naming a setting the body lacks a usage error before the boot (bin/session.mjs exit 2)
-//   node emu/test/test_setnames.mjs [--units] [--session]       (OM_EMU_MODEL=E146 or E147 for those bodies)
+//   node emu/test/test_setnames.mjs [--units] [--session]       (OM_EMU_MODEL=E146, E147 or E122 for those bodies)
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { recordAt, nameTable, readNames, SettingNames, SettingNameError, NAME_RECORD } from '../src/fw/setnames.mjs';
+import { recordAt, nameTable, readNames, checkIds72, descriptorLists, SettingNames, SettingNameError, NAME_RECORD, NAME_RECORD_72 } from '../src/fw/setnames.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const tester = () => {
@@ -33,6 +40,75 @@ const body = (size, at, names) => {
 };
 const TABLE = ['MODE_DRIVE', 'MODE_AE', 'MODE_EXPREV', 'MODE_MOVIE', 'MODE_LABEL_PLAT_END'];
 
+// The older bodies' 72-byte form (docs/hle-gaps/4.6.md 4.6.23): a body with a header at `h` ({u32 a count, u32 0x20,
+// u32 values' count, u32 their offset, u32 ids' count, u32 their offset}), records {u16 id, u16 kind, name in 52, u32
+// its values' offset, u32 their count, 0, 0}, the value table (56-byte {i32 value, name}) and the id table ({u16 id,
+// u16 flag}, flag 1 at each record's id, 0 at `unnamed`)
+const REC72 = [
+  [0, 1, 'MODE_DRIVE', [0, 1, 2, 3, 4, 5]], [1, 1, 'MODE_AE', [0, 1, 2, 3, 4]], [5, 1, 'MODE_AUTOBKT', [0, 1, 2, 3, 4, 5, 6]],
+  [6, 1, 'MODE_ISO', [1194, 0, 1, 768, 853]], [9, 2, 'MODE_DPI_VALUE', []], [24, 1, 'MODE_EXPOSE', [3, 4, 5, 6]], [3000, 2, 'EXPOSE_TV', []],
+  [15130, 1, 'MODE_ACCESSORIES', [0, 1, 7]],
+];
+const body72 = (recs = REC72, { h = 0x3e0, unnamed = [2, 3, 4, 7, 8], size = 0x2000 } = {}) => {
+  const b = new Uint8Array(size), dv = new DataView(b.buffer), enc = new TextEncoder();
+  const nv = recs.reduce((n, r) => n + r[3].length, 0), valoff = 0x20 + 72 * (recs.length + 1) + 0x20, ids = [...recs.map((r) => [r[0], 1]), ...unnamed.map((i) => [i, 0])];
+  const idoff = valoff + 56 * nv + 0x40;
+  [recs.length + 3, 0x20, nv, valoff, ids.length + 2, idoff].forEach((v, k) => dv.setUint32(h + 4 * k, v, true));
+  let v = 0;
+  recs.forEach(([id, kind, name, values], i) => {
+    const p = h + 0x20 + 72 * i;
+    dv.setUint16(p, id, true); dv.setUint16(p + 2, kind, true); b.set(enc.encode(name), p + 4);
+    dv.setUint32(p + 56, values.length ? 56 * v : 0, true); dv.setUint32(p + 60, values.length, true);
+    for (const x of values) { dv.setInt32(h + valoff + 56 * v, x, true); b.set(enc.encode(`${name}_${x < 0 ? 'M' : ''}${Math.abs(x)}`), h + valoff + 56 * v + 4); v++; }
+  });
+  ids.forEach(([id, f], k) => { dv.setUint16(h + idoff + 4 * k, id, true); dv.setUint16(h + idoff + 4 * k + 2, f, true); });
+  return b;
+};
+// the allowed lists a descriptor DB gives (descriptorLists' result) for the records' ids, shifted by `d`
+const allowedFor = (recs, d = 0) => new Map(recs.filter((r) => r[3].length).map((r) => [r[0] + d, r[3].map((x) => x & 0xffff)]));
+
+function units72({ ok }) {
+  const h = 0x3e0, b = body72();
+  const tb = nameTable(b);
+  ok(JSON.stringify(tb) === JSON.stringify({ offset: h + 0x20, count: REC72.length, record: NAME_RECORD_72 }), `72-byte form: nameTable ${JSON.stringify(tb)}`);
+  const e0 = thrown(() => readNames(b, tb));
+  ok(e0 instanceof SettingNameError && /its ids are taken only checked against the body's descriptor DB/.test(e0.message), `72-byte form: readNames without the descriptor lists refused: ${e0?.message}`);
+  const names = readNames(b, tb, { allowed: allowedFor(REC72) });
+  ok(names.length === 15131 && names[0] === 'MODE_DRIVE' && names[6] === 'MODE_ISO' && names[2] === null && names[3000] === 'EXPOSE_TV' && names[15130] === 'MODE_ACCESSORIES' && names.filter((x) => x !== null).length === REC72.length,
+    `72-byte form: readNames by the record's id, null between: ${names.length} ${names[0]} ${names[6]} ${names[2]} ${names[3000]}`);
+  const n = new SettingNames(names, { model: 'EX' });
+  const gap = thrown(() => n.id('MODE_NOPE'));
+  ok(n.id('MODE_ISO') === 6 && n.name(2) === null && n.name(24) === 'MODE_EXPOSE' && JSON.stringify(n.resolve('MODE_ACCESSORIES')) === '{"id":15130,"name":"MODE_ACCESSORIES"}' && JSON.stringify(n.resolve('2')) === '{"id":2,"name":null}'
+    && gap instanceof SettingNameError && /\(its table: 8 names, ids 0\.\.15130 with gaps\)/.test(gap.message), `72-byte form: SettingNames over a sparse table: ${gap?.message}`);
+  // the ids checked against the descriptor DB: lists a step off (the negative control: E132's and E137's tables)
+  for (const d of [1, -1]) {
+    const e = thrown(() => readNames(b, tb, { allowed: allowedFor(REC72, d) }));
+    ok(e instanceof SettingNameError && new RegExp(`from id 0 \\(MODE_DRIVE\\) to 15130: 0 of their 6 value lists are the descriptor DB's at their id, ${d < 0 ? 6 : 0} at their id less one, ${d > 0 ? 6 : 0} at their id plus one`).test(e.message), `72-byte form: descriptor lists at the id ${d > 0 ? 'plus' : 'less'} one refused: ${e?.message}`);
+  }
+  ok(thrown(() => checkIds72([{ id: 0, kind: 1, name: 'MODE_DRIVE', values: [0, 1] }], new Map([[0, [0, 1]], [1, [0, 1]]]))) === null, 'checkIds72: a tie at the next id is no refusal');
+  // the form's refusals
+  const r72 = (what, blk, re) => { const e = thrown(() => nameTable(blk)); ok(e instanceof SettingNameError && re.test(e.message), `72-byte form refused, ${what}: ${e?.message ?? 'taken'}`); };
+  r72('ids not rising', body72([REC72[0], [9, 1, 'MODE_AE', [0, 1]], [5, 1, 'MODE_ISO', [0, 2]]]), /record 2 \(MODE_ISO\) has id 5, not above 9/);
+  r72('a kind over 2', body72([REC72[0], [1, 3, 'MODE_AE', [0, 1]]]), /record 1 \(MODE_AE\) has kind 3, not 0\.\.2/);
+  const flags = body72(); new DataView(flags.buffer).setUint16(h + new DataView(flags.buffer).getUint32(h + 20, true) + 2, 0, true);
+  r72('the id table not the records\' ids', flags, /its id table flags 7 ids, not the 8 records' ids/);
+  const tail = body72(); tail[h + 0x20 + 72 * (REC72.length + 1) + 5] = 1;
+  r72('a byte after the last record', tail, /record 8 is empty but the byte at .* is not zero/);
+  const words = body72(); words[h + 0x20 + 72 * 1 + 64] = 1;
+  r72('a record\'s last words not 0', words, /record 1 \(MODE_AE\): its last two words are not 0/);
+  const both = body72(REC72, { size: 0x3000 }); both.set(body(0x3000, 0x2400, TABLE).subarray(0x2400, 0x2400 + 5 * 52), 0x2400);
+  r72('both forms', both, /a table of 52-byte names at 0x2400 and one of 72-byte records at 0x400; want one/);
+  // descriptorLists: {u16 id, u16 key, u32 *allowed, u32 *values, u16 bytes, u16 element size, u8, u8 type}, the first
+  // record per id, groups and other element sizes null, the end at a record whose pointers are not in the image
+  const base = 0x60021020, img = new Uint8Array(0x400), iv = new DataView(img.buffer);
+  const rec = (i, id, key, data, bytes, elem, type) => { const a = 0x100 + 20 * i; iv.setUint16(a, id, true); iv.setUint16(a + 2, key, true); iv.setUint32(a + 4, data, true); iv.setUint16(a + 12, bytes, true); iv.setUint16(a + 14, elem, true); img[a + 17] = type; };
+  img.set([0, 1, 2], 0x300); iv.setUint16(0x310, 1194, true); iv.setUint16(0x312, 768, true);
+  rec(0, 0, 0, base + 0x300, 3, 1, 1); rec(1, 6, 85, base + 0x310, 4, 2, 2); rec(2, 6, 128, base + 0x300, 2, 1, 2); rec(3, 140, 0, base + 0x300, 128, 64, 6); rec(4, 7, 0, 0x1000, 2, 1, 1); rec(5, 8, 0, base + 0x300, 2, 1, 1);
+  const dl = descriptorLists(img, base, base + 0x100);
+  ok(JSON.stringify([...dl]) === '[[0,[0,1,2]],[6,[1194,768]],[140,null]]', `descriptorLists: ${JSON.stringify([...dl])}`);
+  ok(thrown(() => descriptorLists(img, base, base + 0x500)) instanceof SettingNameError, 'descriptorLists: a DB outside the image refused');
+}
+
 export function setnamesUnits() {
   const t = tester(), { ok } = t;
   const b = body(4096, 0x3f0, [...TABLE, 'COUNT_STB_LIGHT', 'DAMAGE_INFO']);
@@ -48,10 +124,11 @@ export function setnamesUnits() {
   const two = body(8192, 0x100, TABLE); two.set(body(8192, 0x1000, TABLE).subarray(0x1000, 0x1000 + 5 * 52), 0x1000);
   refused('two tables', two, /2 tables of 52-byte names from MODE_DRIVE, at 0x100, 0x1000; want one/);
   refused('a run that ends elsewhere', body(4096, 0x100, ['MODE_DRIVE', 'MODE_AE', 'MODE_X']), /ends at its record 2, MODE_X, not MODE_LABEL_PLAT_END/);
-  // the older bodies' 72-byte records: MODE_DRIVE with no 52-byte MODE_ record after it
+  // 72-byte-looking records with no table header before them: MODE_DRIVE with no 52-byte MODE_ record after it
   const old = new Uint8Array(4096);
   old.set(new TextEncoder().encode('MODE_DRIVE'), 0x404); old.set([0x38, 0x3b, 1, 0, 6], 0x434); old.set(new TextEncoder().encode('MODE_AE'), 0x44c);
-  refused('the 72-byte form', old, /no table/);
+  refused('72-byte records without their header', old, /no table/);
+  units72(t);
   const pad = body(4096, 0x100, TABLE); pad[0x100 + 52 + 40] = 1;
   ok(recordAt(pad, 0x100 + 52) === null, 'a record whose padding is not NUL is no name');
   ok(recordAt(body(64, 0, ['Mode_x']), 0) === null && recordAt(body(64, 0, ['X'.repeat(52)]), 0) === null, 'lower case, and 52 characters with no NUL, are no name');
@@ -74,17 +151,31 @@ export async function setnamesSession() {
   const { openSession, TokenError } = await import('../host/session.mjs');
   const { settingNames } = await import('../host/setnames.mjs');
   const names = settingNames(MODEL);
-  const FAMILY = { E143: 'MODE_COLORTONE_DIAL_NEUTRAL', E146: 'MODE_COLORTONE_DIAL_NEUTRAL', E147: 'MODE_COLORTONE_DIAL' };
-  ok(names.name(44) === 'MODE_MOVIE' && names.name(897) === FAMILY[MODEL], `${MODEL}: 44 ${names.name(44)}, 897 ${names.name(897)}`);
+  // E122: the 72-byte form, its ids sparse (docs/hle-gaps/4.6.md 4.6.23); MODE_MOVIE is not among its names
+  const OLD = MODEL === 'E122', [NAME, ID, VALUE] = OLD ? ['MODE_EXPOSE', 24, 3] : ['MODE_MOVIE', 44, 0];
+  const FAMILY = { E143: 'MODE_COLORTONE_DIAL_NEUTRAL', E146: 'MODE_COLORTONE_DIAL_NEUTRAL', E147: 'MODE_COLORTONE_DIAL', E122: 'MODE_TONE_CONTROL_LOW_GENERAL' };
+  ok(names.name(ID) === NAME && names.name(897) === FAMILY[MODEL], `${MODEL}: ${ID} ${names.name(ID)}, 897 ${names.name(897)}`);
+  if (OLD) {
+    ok(names.name(2) === null && names.name(6) === 'MODE_ISO' && names.id('MODE_ACCESSORIES') === 15130 && names.id('EXPOSE_TV') === 3000 && names.ids.size === 1116,
+      `E122: 2 ${names.name(2)}, 6 ${names.name(6)}, 1116 names (${names.ids.size}), MODE_ACCESSORIES 15130, EXPOSE_TV 3000`);
+  }
   const s = await openSession({ model: MODEL });
   try {
     const rec = (tok) => s.step(tok);
-    const a = rec('setting:MODE_MOVIE'), b = rec('setting:44'), g = rec('GET:44');
-    ok(a.ok && b.ok && JSON.stringify(a.setting) === JSON.stringify(b.setting) && a.setting.id === 44 && a.setting.name === 'MODE_MOVIE' && a.setting.value === 0,
-      `${MODEL}: setting:MODE_MOVIE and setting:44: ${JSON.stringify(a.setting)} ${JSON.stringify(b.setting)}`);
-    ok(g.ok && g.setting?.value === a.setting?.value && g.setting?.name === 'MODE_MOVIE', `${MODEL}: GET:44 names its setting and reads the same: ${JSON.stringify(g.setting)}`);
+    const a = rec(`setting:${NAME}`), b = rec(`setting:${ID}`), g = rec(`GET:${ID}`);
+    ok(a.ok && b.ok && JSON.stringify(a.setting) === JSON.stringify(b.setting) && a.setting.id === ID && a.setting.name === NAME && a.setting.value === VALUE,
+      `${MODEL}: setting:${NAME} and setting:${ID}: ${JSON.stringify(a.setting)} ${JSON.stringify(b.setting)}`);
+    ok(g.ok && g.setting?.value === a.setting?.value && g.setting?.name === NAME, `${MODEL}: GET:${ID} names its setting and reads the same: ${JSON.stringify(g.setting)}`);
     const f = rec('setting:897');
     ok(f.ok && f.setting?.name === FAMILY[MODEL], `${MODEL}: setting:897 ${JSON.stringify(f.setting)}`);
+    if (OLD) {
+      // an id between the records reads with no name; one in the 15000s by name (the store's range, settings spec
+      // section 2)
+      const hole = rec('setting:2'), acc = rec('setting:MODE_ACCESSORIES'), acc2 = rec('GET:15130');
+      ok(hole.ok && hole.setting?.name === null && Number.isInteger(hole.setting?.value), `E122: setting:2 ${JSON.stringify(hole.setting)}`);
+      ok(acc.ok && acc.setting?.id === 15130 && Number.isInteger(acc.setting?.value) && acc2.setting?.value === acc.setting.value && acc2.setting?.name === 'MODE_ACCESSORIES',
+        `E122: setting:MODE_ACCESSORIES ${JSON.stringify(acc.setting)}, GET:15130 ${JSON.stringify(acc2.setting)}`);
+    }
     const e = rec('expect:setting:MODE_EXPOSE=3');
     ok(e.ok && e.setting?.id === 24, `${MODEL}: expect:setting:MODE_EXPOSE=3 at P: ${JSON.stringify(e)}`);
     const set = rec('SET:MODE_SLEEP=60'), back = rec('setting:32');
@@ -99,8 +190,8 @@ export async function setnamesSession() {
     }
     // the live route's op through input()
     const op = (q) => s.input({ type: 'debug', op: 'setting', ...q }).debug;
-    const r0 = op({ setting: 'MODE_MOVIE', read: false }), nope = op({ setting: 'MODE_NOPE' }), bad = op({ setting: -1 }), badRead = op({ setting: 44, read: 'no' });
-    ok(r0?.ok && JSON.stringify(r0.setting) === '{"id":44,"name":"MODE_MOVIE"}' && r0.steps === undefined, `${MODEL}: setting read false: ${JSON.stringify(r0)}`);
+    const r0 = op({ setting: NAME, read: false }), nope = op({ setting: 'MODE_NOPE' }), bad = op({ setting: -1 }), badRead = op({ setting: ID, read: 'no' });
+    ok(r0?.ok && JSON.stringify(r0.setting) === JSON.stringify({ id: ID, name: NAME }) && r0.steps === undefined, `${MODEL}: setting read false: ${JSON.stringify(r0)}`);
     ok(nope && !nope.ok && nope.error?.type === 'BadRequest' && new RegExp(`${MODEL} has no setting named MODE_NOPE`).test(nope.error.message), `${MODEL}: an unknown name refused: ${JSON.stringify(nope)}`);
     ok(bad && !bad.ok && badRead && !badRead.ok, `${MODEL}: malformed requests refused: ${JSON.stringify(bad?.error)} ${JSON.stringify(badRead?.error)}`);
     // a token naming a setting the body lacks: a usage error, from the module and from the command line before the boot

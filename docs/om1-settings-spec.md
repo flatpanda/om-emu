@@ -342,7 +342,9 @@ name groups follow (`COUNT_STB_LIGHT`, `DAMAGE_INFO`, ...), whose ids are not re
 **Where, by rule.** `emu/src/fw/setnames.mjs` nameTable finds it by its form, never by an offset: the one place in
 the block where a record `MODE_DRIVE` is followed by records starting `MODE_`, the run ending at the first record that
 is not one, its last `MODE_LABEL_PLAT_END`; no such run, two of them or a run ending elsewhere is refused. On the 19
-MODELS bodies (pinned in `emu/test/test_facts.mjs` NAMES_FOUND):
+MODELS bodies (pinned in `emu/test/test_facts.mjs` NAMES_FOUND). The older bodies hold another form, 72-byte records
+`{u16 id, u16 kind, name, value list}` in id order with gaps, taken where their ids pass a check against the body's
+own descriptor DB (`docs/hle-gaps/4.6.md` 4.6.23):
 
 | Body | Offset in block 2 | Names (ids 0..n-1) |
 |---|---|---|
@@ -354,7 +356,11 @@ MODELS bodies (pinned in `emu/test/test_facts.mjs` NAMES_FOUND):
 | E139 | `0x20403f0` | 1,948 |
 | E134 | `0x20403f0` | 1,912 |
 | E130, E133 | `0x1a003e0` | 1,676 |
-| E118, E122, E125, E129, E132, E137 | refused: `MODE_DRIVE` and its siblings stand in 72-byte records with words after the name (E137's at `0x1ec0404`), another form whose number per name is not the store's id (`docs/hle-gaps/4.6.md` 4.6.11), not read | |
+| E125 | `0x1e80400`, 72-byte records (`docs/hle-gaps/4.6.md` 4.6.23) | 1,331 over ids 0..15130 |
+| E122 | `0x13c0400`, 72-byte records | 1,116 over ids 0..15130 |
+| E118 | `0x1214400`, 72-byte records | 886 over ids 0..15220 |
+| E129 | `0x1940400`, 72-byte records | 501 over ids 0..15130 |
+| E132, E137 | refused: 72-byte records (`0x1940400`, `0x1ec0400`) whose ids fail the check against the body's descriptor DB, not the store's (4.6.23) | |
 | E120, E140, E142, E145 | refused: no `MODE_DRIVE` record in block 2 | |
 
 Only E143's and E146's block 2 are unpacked (`unpacked/`, pinned in `BLOBS.sha256`); the others are read from the

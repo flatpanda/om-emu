@@ -9,7 +9,7 @@
 // the checks' controls (test_checks.mjs) and their command-line parser (test_args.mjs), the debug API's units
 // (test_debug.mjs) and its live route to a play session (test_live.mjs) with its call op (test_call.mjs: mid-function
 // calls with stop pcs too, and through bin/session.mjs on E143 and E147), the firmware's setting names and the setting
-// op and tokens on E143, E146 and E147 (test_setnames.mjs), the settings init chain's rule and its sessions against the off switch on
+// op and tokens on E143, E146, E147 and E122 (test_setnames.mjs), the settings init chain's rule and its sessions against the off switch on
 // E143, E146 and E147 (test_setchain.mjs), the date prompt's end at a display switch on the same three
 // (test_promptend.mjs), the .BIN unpacker (test_unpack.mjs, needing $OM_FW_DIR or $OM_BIN, else counted as a failure),
 // the browser player's pure parts, its node host, webgate B6's page inputs on a node Player and its Worker in a node
@@ -1409,10 +1409,11 @@ if (take("scripted session")) {
   bad += su.bad.length + ss.bad.length + (r.status === 0 ? 0 : 1);
 }
 // the firmware's setting names (test_setnames.mjs): the rule's units, then a session resolving names on E143 here and
-// on E146 and E147 in processes of their own (MODE_MOVIE is 44, 897's name the body's, an unknown name refused)
+// on E146, E147 and E122 (the 72-byte form) in processes of their own (MODE_MOVIE is 44, E122's MODE_EXPOSE 24, 897's
+// name the body's, an unknown name refused)
 if (take("setting names")) {
   const { setnamesUnits, setnamesSession } = await import('../test/test_setnames.mjs');
-  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+  const othersRun = Promise.all(['E146', 'E147', 'E122'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_setnames.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));

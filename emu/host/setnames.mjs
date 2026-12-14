@@ -3,14 +3,18 @@
 // BLOBS.sha256 pins its digest (E143's and E146's are unpacked; checked against the pin), else from the body's .BIN (its
 // path in BLOBS.sha256, fw/ or fw/old/, or $OM_FW_DIR/<its name>) through the container reader (src/fw/olyfw.mjs), its
 // checksum verified and the same .BIN's main code block checked against the body's MODELS digest (rom_sha256), so the
-// names are the release the lab runs. Nothing is written: the names are firmware bytes and stay in memory. Throws
-// SettingNameError where the firmware is not there or holds no table (src/fw/setnames.mjs nameTable). Node only.
+// names are the release the lab runs. The older bodies' 72-byte table is taken only checked against the body's own
+// descriptor DB (src/fw/setnames.mjs checkIds72), read from its main code block (unpacked/<code>/ when its digest is
+// the MODELS one, else the .BIN's) at its port of E143's 0x60615de4 (src/fw/ports.mjs). Nothing is written: the
+// names are firmware bytes and stay in memory. Throws SettingNameError where the firmware is not there, holds no table
+// or its ids fail the check (src/fw/setnames.mjs nameTable, readNames). Node only.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { MODELS, codeOf } from '../src/fw/models.mjs';
+import { MODELS, codeOf, romPath } from '../src/fw/models.mjs';
+import { PORTS } from '../src/fw/ports.mjs';
 import { parseHead, decodeBlock, TYPES } from '../src/fw/olyfw.mjs';
-import { nameTable, readNames, SettingNames, SettingNameError, NAMES_BLOCK_FLAGS } from '../src/fw/setnames.mjs';
+import { nameTable, readNames, descriptorLists, SettingNames, SettingNameError, NAMES_BLOCK_FLAGS, NAME_RECORD_72 } from '../src/fw/setnames.mjs';
 import { REPO, binPin } from './blobs.mjs';
 
 const sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -73,6 +77,32 @@ export function block2(code) {
   } finally { fs.closeSync(fd); }
 }
 
+// The main code block of MODELS[code] (its digest the MODELS rom_sha256), or SettingNameError
+export function mainBlock(code) {
+  const m = MODELS[code], rel = romPath(m);
+  if (fs.existsSync(path.join(REPO, rel))) {
+    const data = new Uint8Array(fs.readFileSync(path.join(REPO, rel)));
+    if (sha(data) === m.rom_sha256) return data;
+  }
+  const file = binFile(m);
+  if (!file) throw new SettingNameError(`${code}: neither ${rel} nor the .BIN is here: the 72-byte table's ids are checked against the main code block`);
+  const fd = fs.openSync(file, 'r');
+  try {
+    const main = heads(fd, fs.fstatSync(fd).size).find((b) => b.typ === 'OE' && b.flags === 0x0100);
+    if (!main) throw new SettingNameError(`${file}: no OE block with flags 0x0100`);
+    const rom = decodeBlock(readAt(fd, main), main);
+    if (sha(rom.data) !== m.rom_sha256) throw new SettingNameError(`${file}: its main code block is not ${code}'s v${m.version} (sha256 ${sha(rom.data).slice(0, 16)}...)`);
+    return rom.data;
+  } finally { fs.closeSync(fd); }
+}
+// E143's descriptor DB (docs/om1-settings-spec.md section 2), at its port on another body
+const DESCRIPTORS_E143 = 0x60615de4;
+function allowedOf(code) {
+  const at = code === 'E143' ? DESCRIPTORS_E143 : PORTS[code]?.[DESCRIPTORS_E143];
+  if (typeof at !== 'number') throw new SettingNameError(`${code}: no port of the descriptor DB 0x${hex(DESCRIPTORS_E143, 8)} (src/fw/ports.mjs)`);
+  return descriptorLists(mainBlock(code), MODELS[code].image_base, at);
+}
+
 // MODELS[code]'s names (SettingNames), kept per body for the process; SettingNameError as block2 and nameTable throw
 export function settingNames(code) {
   if (cache.has(code)) return cache.get(code);
@@ -82,7 +112,12 @@ export function settingNames(code) {
     if (e instanceof SettingNameError) e.message = `${code} (${source}): ${e.message}`;
     throw e;
   }
-  const names = new SettingNames(readNames(body, t), { model: code, offset: t.offset, source });
+  let list;
+  try { list = readNames(body, t, t.record === NAME_RECORD_72 ? { allowed: allowedOf(code) } : {}); } catch (e) {
+    if (e instanceof SettingNameError) e.message = `${code} (${source}): ${e.message}`;
+    throw e;
+  }
+  const names = new SettingNames(list, { model: code, offset: t.offset, source });
   cache.set(code, names);
   return names;
 }

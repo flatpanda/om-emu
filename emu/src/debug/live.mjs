@@ -64,8 +64,8 @@
 //                           no native CPU 2, else {active: true, state: cores.state(), regs (hex8), status: cpu2.status(),
 //                           tasks: core 2's non-dormant tasks [{tid, entry, state, priority, sp, running}]}; non-mutating
 //   setting {setting, read?}  a setting by id or by the firmware's own name (src/fw/setnames.mjs; the names from the
-//                           host's settingNames(), the body's block 2): {setting: {id, name (null for an id past the
-//                           table), value, hex}, steps} with value the settings getter's answer (the lab's GETTER, run
+//                           host's settingNames(), the body's block 2): {setting: {id, name (null for an id the
+//                           table does not name), value, hex}, steps} with value the settings getter's answer (the lab's GETTER, run
 //                           as call runs it, so also at a debug stop); read false: the id and name only. A name the body does
 //                           not have, or any name on a host that offers no names or says why it has none (the
 //                           browser's Worker booted from its cache), is refused

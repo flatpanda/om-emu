@@ -61,7 +61,7 @@ import { MODELS, romPath, resPath } from '../src/fw/models.mjs';
 import { PORTS, FACTS } from '../src/fw/ports.mjs';
 import { KNOBS } from '../src/fw/knobs.mjs';
 import { nameTable, SettingNameError } from '../src/fw/setnames.mjs';
-import { block2 } from '../host/setnames.mjs';
+import { block2, settingNames } from '../host/setnames.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
 const head = (file, n = 0x400) => {
@@ -1241,13 +1241,20 @@ const E143_FACTS = {
 
 // The setting-name table in block 2 (src/fw/setnames.mjs nameTable): {offset in the body, count of MODE_ names}, as a
 // scan of each body's block 2 found it without the rule (X, 2026-11-17: the offset of the record MODE_DRIVE, the records
-// counted up to MODE_LABEL_PLAT_END, the next one COUNT_STB_LIGHT on each); null where the rule refuses: no 52-byte
-// table (E118, E122, E125, E129, E132 and E137 hold MODE_DRIVE in 72-byte records; E120, E140, E142 and E145 none)
+// counted up to MODE_LABEL_PLAT_END, the next one COUNT_STB_LIGHT on each); for the 72-byte form (docs/hle-gaps/4.6.md
+// 4.6.23) {offset of the first record (MODE_DRIVE's id word), count of records, record: 72} (X, 2026-12-14: a walk of
+// the records from MODE_DRIVE less 4 to the first that holds no name, their ids strictly rising) and `ids`, whether
+// host/setnames.mjs takes the table's ids (checkIds72 against the body's descriptor DB: false on E132 and E137, whose
+// ids are not the store's, with the record id of the run that fails); null where the rule refuses (E120, E140, E142
+// and E145 hold no MODE_DRIVE)
 const NAMES_FOUND = {
   E147: { offset: 0x28803F0, count: 2343 }, E146: { offset: 0x28803F0, count: 2226 }, E143: { offset: 0x28C03F0, count: 2205 },
   E148: { offset: 0x18403F0, count: 2352 }, E144: { offset: 0x1C403F0, count: 1966 }, E139: { offset: 0x20403F0, count: 1948 },
   E134: { offset: 0x20403F0, count: 1912 }, E133: { offset: 0x1A003E0, count: 1676 }, E130: { offset: 0x1A003E0, count: 1676 },
-  E137: null, E125: null, E129: null, E132: null, E118: null, E122: null, E120: null, E140: null, E142: null, E145: null,
+  E137: { offset: 0x1EC0400, count: 1298, record: 72, ids: 226 }, E125: { offset: 0x1E80400, count: 1331, record: 72, ids: true },
+  E129: { offset: 0x1940400, count: 501, record: 72, ids: true }, E132: { offset: 0x1940400, count: 501, record: 72, ids: 463 },
+  E118: { offset: 0x1214400, count: 886, record: 72, ids: true }, E122: { offset: 0x13C0400, count: 1116, record: 72, ids: true },
+  E120: null, E140: null, E142: null, E145: null,
 };
 
 export function factsTests() {
@@ -1296,7 +1303,17 @@ export function factsTests() {
     try { blk = block2(code).body; } catch (e) { if (e instanceof SettingNameError && / is here: /.test(e.message)) continue; throw e; }
     let got;
     try { got = nameTable(blk); } catch (e) { if (!(e instanceof SettingNameError)) throw e; got = null; }
-    ok(same(got, NAMES_FOUND[code]), `${code}: nameTable ${hx(got)}, found ${hx(NAMES_FOUND[code])}`);
+    const { ids, ...want } = NAMES_FOUND[code] ?? { ids: undefined };
+    ok(same(got, NAMES_FOUND[code] === null ? null : want), `${code}: nameTable ${hx(got)}, found ${hx(NAMES_FOUND[code])}`);
+    if (ids === undefined) continue;
+    // the 72-byte form: its ids taken, or refused at the run the scan found
+    let took;
+    try { const n = settingNames(code); took = n.ids.size === want.count && n.name(0) === 'MODE_DRIVE' && n.name(24) === 'MODE_EXPOSE' && n.name(32) === 'MODE_SLEEP'; } catch (e) {
+      if (!(e instanceof SettingNameError)) throw e;
+      took = e.message.match(/records from id (\d+) .*their ids are not the store's/)?.[1] ?? e.message;
+      if (/^\d+$/.test(took)) took = Number(took);
+    }
+    ok(took === ids, `${code}: the 72-byte table's ids ${took === true ? 'taken' : JSON.stringify(took)}, want ${ids === true ? 'taken' : `refused from ${ids}`}`);
   }
   // mergeBoard: one level deep, hand over family, a fact given both ways refused, UNKNOWN reads throw
   const fam = { a: 1, t: { x: 1, y: 2 }, u: UNKNOWN, v: { w: UNKNOWN, z: 3 } };

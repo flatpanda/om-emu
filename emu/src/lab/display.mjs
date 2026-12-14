@@ -20,7 +20,7 @@ import { pack, unpack, unpackFrom, bytesHex, u32, u16 } from '../util/bytes.mjs'
 import { hex, hexDigits as fx, hex8 as h8 } from '../util/hex.mjs';
 import { gui_palette } from './osdfmt.mjs';
 import { TOUCH_ARGS_E143, DISPLAY_START_E143 } from '../fw/facts-const.mjs';
-import { queueBindInit } from '../fw/facts.mjs';
+import { queueBindInit, stageZeroCalls } from '../fw/facts.mjs';
 
 // the model's VSC (src/fw/board.mjs; E143: 0x9bb80000, channels of 0x8000, the output block 0x9bb98000)
 // kinds 2 and 3 (LATER): the TFT and the EVF on channel 0, no output block; kind 3 has one timing bank for both
@@ -152,6 +152,11 @@ export const DEFER_INIT = A(0x5005304D), DEFER_TASK = A(0x500530F7);
 // H-QUEUEBIND's init, read once per block (the rule scans the whole block)
 const queueBinds = new WeakMap();
 const queueBindFor = (img) => { if (!queueBinds.has(img)) queueBinds.set(img, queueBindInit(img)); return queueBinds.get(img); };
+// H-STAGE0's calls, read once per block (src/fw/facts.mjs stageZeroCalls), and the bodies it runs on: the E143 family,
+// whose stage 0_3..0_l the rule reads with the same forms (D, docs/hle-gaps/4.6.md 4.6.22)
+const stageZeros = new WeakMap();
+const stageZeroFor = (img) => { if (!stageZeros.has(img)) stageZeros.set(img, stageZeroCalls(img)); return stageZeros.get(img); };
+const STAGE0_BODIES = ['E143', 'E146', 'E147'];
 export const TIMER_TABLE = A(0xA32C5620), TIMER_SLOTS = 32, HW_TIMER_TABLE = A(0xA32C5500), HW_TIMER_SLOTS = 12;
 export const TICK_HANDLE = A(0xA32C5930), TICK_CALLBACK = A(0x50058FFC), EVF_TIMER_HANDLE = A(0xA32C1F4C), TIMER_DELETE = A(0x500589D7);
 export const GUI_BUFFER_TABLES = [A(0x62B3DFDC), A(0x62B3DFE4), A(0x62B3DFEC)];
@@ -547,6 +552,7 @@ export class DisplayLab extends OsdLab {
     this.time_mode = opts.time ?? false;
     this.time_log_boot = null;
     this.queue_bind = null;                          // H-QUEUEBIND's record (boot_time)
+    this.stage0 = null;                              // H-STAGE0's record (boot_time)
     this.hdmi = opts.hdmi ?? false;                  // the HDMI port (the machine's hdmi option): H-GIOSLOTS in start()
   }
   static skip_defer = false;
@@ -959,6 +965,18 @@ export class DisplayLab extends OsdLab {
       const level = intc.level(IRQ.irq_timer(SOFT_TICK_CHANNEL));
       if (level !== 1 << 3) problems.push(`IRQ ${IRQ.irq_timer(SOFT_TICK_CHANNEL)} level register 0x${level.toString(16)}, want 1 << 3`);
     }
+    // H-STAGE0: two kinds of the stage 0_3..0_l's other calls, natively in the boot's order around H-QUEUEBIND's
+    // (src/fw/facts.mjs stageZeroCalls; docs/hle-gaps/4.6.md 4.6.22): 0_9's three empty functions, and after QIS/QIE
+    // 0_l's reply queue pool (E143 0x5002e30d: the ids 0x80f5..0x80fc into the records 0xa325ea3c that the
+    // inter-module call 0x5002e39d takes a reply queue from, all 0 without it). Not run: 0_7's dbg_init (its operation
+    // setting 1 opens the system error report's full path 0x50047313, which on a native core reaches the UART the lab
+    // has not: X, core 3's fault at 0x500003ea under the mutant takemdet-requests), 0_3 and 0_5 (the debug support block
+    // 0x99700000, A-DBGSUP's), 0_9's PER_SIO channel init (H-SIOMAP runs its tail) and serial channels' init
+    // (0x98300000), 0_c (H-ADINIT, at the bring-up), 0_j (chg_pri of CPU 2's task 0x2021) and 0_k (clock gates and the
+    // bus measurement block 0x9c700000). The mutant no-stage0 leaves them out
+    const s0 = STAGE0_BODIES.includes(MODEL) && this.mutant !== 'no-stage0' ? stageZeroFor(this.image) : null;
+    if (s0 === undefined) throw new FirmwareError(`H-STAGE0: ${MODEL}'s block has not the stage's marks (src/fw/facts.mjs stageZeroCalls)`);
+    if (s0) for (const e of s0.empty) run(`H-STAGE0 0_9 empty ${h8(e)}`, e, 100, false);
     // H-QUEUEBIND: the queue bind tables' init, the boot's call between its marks "QIS" and "QIE" at stage 0_3..0_l
     // (E143 0x5002bfb9 from 0x50023f92; src/fw/facts.mjs queueBindInit reads it from each block), natively here, after
     // the timers and before the deferred task's init (stage 1_2), as the boot orders them: that init binds its queue to
@@ -973,6 +991,15 @@ export class DisplayLab extends OsdLab {
       const words = q.form === 'pointers' ? q.ptrs.map((w) => this.sim.u32(w)) : [];
       if (words.some((w) => w === 0) || new Set(words).size !== words.length) problems.push(`H-QUEUEBIND: the pointers ${q.ptrs.map(h8).join(', ')} read ${words.map(h8).join(', ')}`);
       this.queue_bind = { init: h8(q.init), site: h8(q.site), form: q.form, ...(q.form === 'pointers' ? { tables: words.map(h8) } : { base: h8(q.base) }) };
+    }
+    if (s0) {
+      const q = s0.pool, site = s0.steps['0_l'][0].at;
+      run(`H-STAGE0 reply queue pool ${h8(q.init)} (boot call ${h8(site)})`, q.init, 20000, false);
+      const u8 = (a) => this.sim.read(a, 1)[0], ids = q.src.map((a) => u16(this.sim.read(a, 2), 0) << 16 >> 16 >>> 0);
+      const bad = ids.map((id, i) => [id, this.sim.u32(q.dst[i]), this.sim.u32(q.records + 8 * i), u8(q.records + 8 * i + 4)])
+        .filter(([id, d, r, free]) => d !== id || r !== id || free !== 0);
+      if (bad.length) problems.push(`H-STAGE0: the reply queue pool (id, copy, record, free byte) ${show(bad.map((x) => x.map(h8)))}`);
+      this.stage0 = { empty: s0.empty.map(h8), pool: h8(q.init), ids: ids.map((x) => h8(x & 0xffff)), skipped: [h8(s0.dbg_init.init), ...s0.skipped.map(h8)] };
     }
     if (!this.skip_defer) {
       this.lt.allow.add(DEFER_TASK);

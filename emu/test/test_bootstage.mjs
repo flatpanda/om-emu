@@ -23,7 +23,19 @@
 //                    0x1ff (S-STAGE9's bit 8, bit 9 clear) and H-SEG910 not listed. The controls, stage_bits on the
 //                    same lab: section 7's constructors reported failed 0x3f, section 6's 0x1f, run_static_ctors not
 //                    run 0x1f (the memory managers' table, section 2's, runs at every lab's start)
-//   node emu/test/test_bootstage.mjs [--session]   (OM_EMU_MODEL=E146 or E147 for those bodies)
+//   stageZeroImage   (firmware: every model of src/fw/models.mjs whose main block is unpacked) the stage 0_3..0_l's
+//                    calls by its marks (src/fw/facts.mjs stageZeroCalls, H-STAGE0; docs/hle-gaps/4.6.md 4.6.22): on
+//                    E143 the calls at their sites, dbg_init's words, 0_9's three empty functions and two others, the
+//                    pool's 8 ids from 0x60042d14 to the records 0xa325ea3c; on E146 and E147 the same forms, 0_9's
+//                    other two the port's PER_SIO and serial channel inits, QIS's call queueBindInit's init and 0_c's
+//                    the A/D init (adDriver); on the other bodies (no "0_k" mark) none. Controls on copies of E143's
+//                    block: dbg_init's SET store changed is refused, a mark's string changed gives none
+//   stageZeroSession (a Player session of OM_EMU_MODEL, E143, E146 or E147) the calls run in H-BOOTTIME in the boot's
+//                    order (0_9's empty functions before the queue bind init, the pool after it, before H-DEFER),
+//                    H-STAGE0 listed, each pool record the table's id with its free byte 0; dbg_init not run (its
+//                    operation setting 0, the system error report's short path); the negative control, mutant
+//                    no-stage0: none of the steps, H-STAGE0 not listed, the records 0
+//   node emu/test/test_bootstage.mjs [--session | --stage0]   (OM_EMU_MODEL=E146 or E147 for those bodies)
 import { callAt, bootState, sectionLoader, ctorTables } from '../src/fw/facts.mjs';
 import { bootLoads } from '../src/fw/sections.mjs';
 
@@ -181,8 +193,108 @@ export async function bootstageSession() {
   return { checks, bad };
 }
 
+// the model's main block in unpacked/ (the file names bin/port.mjs reads), or null
+async function mainBlock(model) {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const dir = path.join(new URL('../../', import.meta.url).pathname, 'unpacked', model);
+  let f;
+  try { f = fs.readdirSync(dir).find((x) => x.startsWith(`OLY_E_${model.slice(1)}_`) && /\.blk00000000\.OE\.0100\.bin$/.test(x)); } catch { return null; }
+  return f ? new Uint8Array(fs.readFileSync(path.join(dir, f))) : null;
+}
+export async function stageZeroImage() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { stageZeroCalls, queueBindInit, adDriver } = await import('../src/fw/facts.mjs');
+  const { MODELS } = await import('../src/fw/models.mjs');
+  const { PORTS } = await import('../src/fw/ports.mjs');
+  const e143 = await mainBlock('E143');
+  if (!e143) { ok(false, 'E143\'s main block is not unpacked'); return { checks, bad }; }
+  const r = stageZeroCalls(e143), J = (x) => JSON.stringify(x);
+  const sites = r && Object.fromEntries(Object.entries(r.steps).map(([m, cs]) => [m, cs.map((c) => [h8(c.at), h8(c.to), c.d0])]));
+  ok(r && J(sites) === J({ '0_3': [['0x50023eeb', '0x50038e7a', null]], '0_5': [['0x50023eff', '0x50025003', null]], '0_7': [['0x50023f11', '0x50047287', null]],
+    '0_9': [['0x50023f25', '0x5005f404', null], ['0x50023f2c', '0x5005f03f', null], ['0x50023f33', '0x5005f464', null], ['0x50023f3a', '0x500647e9', null], ['0x50023f41', '0x5005373b', null]],
+    '0_c': [['0x50023f55', '0x5004d3c3', null]], '0_j': [['0x50023f6a', '0x5005d52c', 0]], '0_k': [['0x50023f7e', '0x50031f02', null]], 'QIS': [['0x50023f92', '0x5002bfb9', null]], 'QIE': [],
+    '0_l': [['0x50023fb3', '0x5002e30d', null]] }), `E143: the stage's calls ${J(sites)}`);
+  ok(r && J([r.dbg_init.init, ...r.dbg_init.zero, r.dbg_init.exec, r.dbg_init.set, r.dbg_init.guard].map(h8)) === J(['0x50047287', '0xa31936b8', '0xa31936c4', '0xa31936c0', '0xa31936c8', '0xa32bfb5c']),
+    `E143: dbg_init ${r && J(r.dbg_init)}`);
+  ok(r && J(r.empty.map(h8)) === J(['0x5005f404', '0x500647e9', '0x5005373b']) && J(r.skipped.map(h8)) === J(['0x5005f03f', '0x5005f464']), `E143: 0_9's empty ${r && r.empty.map(h8)}, others ${r && r.skipped.map(h8)}`);
+  ok(r && r.pool.init === 0x5002e30d && r.pool.count === 8 && r.pool.records === 0xa325ea3c && r.pool.src[0] === 0x60042d14 && r.pool.dst[0] === 0x62963bec, `E143: the pool ${r && J(r.pool)}`);
+  // the ids the pool's table holds (run-time data at the block's base 0x60021020): 0x80f5..0x80fc
+  const ids = r ? r.pool.src.map((a) => e143[a - 0x60021020] | e143[a - 0x60021020 + 1] << 8) : [];
+  ok(J(ids) === J([0x80f5, 0x80f6, 0x80f7, 0x80f8, 0x80f9, 0x80fa, 0x80fb, 0x80fc]), `E143: the pool's ids ${ids.map((x) => x.toString(16))}`);
+  for (const m of Object.keys(MODELS)) {
+    if (m === 'E143') continue;
+    const img = await mainBlock(m);
+    if (!img) continue;
+    let q;
+    try { q = stageZeroCalls(img); } catch (e) { ok(false, `${m}: ${e.message}`); continue; }
+    if (m !== 'E146' && m !== 'E147') { ok(q === undefined, `${m}: the rule reads a stage (${J(q)}), want none`); continue; }
+    const P = PORTS[m];
+    ok(q !== undefined && q.empty.length === 3 && J(q.skipped) === J([P[0x5005f03f], P[0x5005f464]]) && q.steps.QIS[0].to === queueBindInit(img).init
+      && q.steps['0_c'][0].to === adDriver(img).init && q.pool.count === 8 && q.steps['0_j'][0].d0 === 0,
+      `${m}: the stage ${J(q && { empty: q.empty.map(h8), skipped: q.skipped.map(h8), qis: h8(q.steps.QIS[0].to), c: h8(q.steps['0_c'][0].to), pool: q.pool.count })}, the port's 0_9 others ${h8(P[0x5005f03f])}, ${h8(P[0x5005f464])}`);
+  }
+  // controls: dbg_init's SET store changed (mov d2,(abs) to mov d3,(abs)), a mark's string changed
+  const noSet = new Uint8Array(e143), g = 0x50047287 - DIS;
+  ok(noSet[g + 21] === 0xfc && noSet[g + 22] === 0x89, `E143: dbg_init's SET store at ${h8(0x50047287 + 21)}`);
+  noSet[g + 22] = 0x8d;
+  let threw = null;
+  try { stageZeroCalls(noSet); } catch (e) { threw = e.message; }
+  ok(threw !== null && /form of dbg_init/.test(threw), `control: with dbg_init's SET store changed the rule refuses it (${threw})`);
+  const noMark = new Uint8Array(e143), at = Buffer.from(e143).indexOf(Buffer.from('\0' + '0_l\0')) + 1;
+  noMark[at] = 0x58;
+  ok(stageZeroCalls(noMark) === undefined, 'control: with the mark "0_l" changed the rule reads no stage');
+  return { checks, bad };
+}
+
+async function stageZeroStart(mutant) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { stageZeroCalls } = await import('../src/fw/facts.mjs');
+  const rom = loadImage(), rule = stageZeroCalls(rom);
+  const env = { rom, resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, ...(mutant ? { x_mutant: mutant } : {}) }, env);
+  try {
+    pl.open_session();
+    const lab = pl.session.lab, sim = lab.sim, p = rule.pool, g = rule.dbg_init;
+    return { rule, rec: lab.stage0, steps: lab.time_log_boot.steps.map(([fn]) => fn), used: pl.stand_ins_in_use(),
+      records: [...Array(p.count).keys()].map((i) => [sim.u32(p.records + 8 * i), sim.read(p.records + 8 * i + 4, 1)[0]]),
+      copies: p.dst.map((a) => sim.u32(a)), set: sim.u32(g.set), qb: lab.queue_bind?.init };
+  } finally { pl.close_session(); }
+}
+export async function stageZeroSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const n = await stageZeroStart(null), c = await stageZeroStart('no-stage0'), r = n.rule, J = (x) => JSON.stringify(x);
+  const want = [...r.empty.map(h8), n.qb, h8(r.pool.init)];
+  const i0 = n.steps.indexOf(want[0]);
+  ok(i0 > 0 && J(n.steps.slice(i0, i0 + want.length)) === J(want) && i0 + want.length === n.steps.length - 1, `${MODEL}: H-BOOTTIME's steps ${J(n.steps)}, want ${J(want)} before the deferred task's init`);
+  ok(n.rec && n.used.includes('H-STAGE0') && J(n.rec.skipped) === J([r.dbg_init.init, ...r.skipped].map(h8)) && !n.steps.includes(h8(r.dbg_init.init)), `${MODEL}: the record ${J(n.rec)}, H-STAGE0 listed ${n.used.includes('H-STAGE0')}`);
+  const ids = r.pool.src.map((a, i) => (0xffff8000 | (0xf5 + i)) >>> 0);
+  ok(J(n.records) === J(ids.map((id) => [id, 0])) && J(n.copies) === J(ids), `${MODEL}: the pool's records ${J(n.records.map(([id, f]) => [h8(id), f]))}, copies ${n.copies.map(h8)}`);
+  ok(n.set === 0, `${MODEL}: dbg_init not run: its operation setting ${n.set}, want 0 (the system error report's short path)`);
+  // the control: none of the steps, not listed, the pool and the setting as the lab left them before
+  ok(c.rec === null && !c.used.includes('H-STAGE0') && !want.filter((f) => f !== c.qb).some((f) => c.steps.includes(f)), `${MODEL} no-stage0: the record ${J(c.rec)}, steps ${J(c.steps)}, listed ${c.used.includes('H-STAGE0')}`);
+  ok(c.records.every(([id, f]) => id === 0 && f === 0) && c.copies.every((x) => x === 0), `${MODEL} no-stage0: the records ${J(c.records)}, copies ${c.copies.map(h8)}`);
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const { MODEL } = await import('../src/fw/model.mjs');
+  if (process.argv.includes('--stage0')) {
+    let fail = 0;
+    for (const [what, fn] of [['the stage 0_3..0_l\'s calls by the marks', stageZeroImage], [`H-STAGE0 in a ${MODEL} session`, stageZeroSession]]) {
+      const r = await fn();
+      console.log(`${what}: ${r.checks - r.bad.length}/${r.checks}`);
+      r.bad.forEach((x) => console.log('  ', x));
+      fail += r.bad.length;
+    }
+    process.exit(fail ? 1 : 0);
+  }
   const i = await bootstageImage();
   console.log(`the boot's stage bits on ${MODEL}'s block: ${i.checks - i.bad.length}/${i.checks}`);
   i.bad.forEach((x) => console.log('  ', x));

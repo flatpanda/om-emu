@@ -919,6 +919,21 @@ if (take("the boot's stage bits")) {
   [...bi.bad, ...bs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += bi.bad.length + bs.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the stage 0_3..0_l's other calls (H-STAGE0, src/lab/display.mjs boot_time; test_bootstage.mjs): the rule by the
+// stage's marks on every unpacked model with its controls, and the calls in a session's start with the negative
+// control no-stage0 on E143 here, E146 and E147 each in a process of its own
+if (take("the stage 0_3..0_l's other calls (H-STAGE0)")) {
+  const { stageZeroImage, stageZeroSession } = await import('../test/test_bootstage.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_bootstage.mjs', import.meta.url).pathname, '--stage0'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  const zi = await stageZeroImage(), zs = await stageZeroSession();
+  const others = await othersRun;
+  console.log(`the stage 0_3..0_l's other calls (H-STAGE0): the rule ${zi.checks - zi.bad.length}/${zi.checks}, E143's session ${zs.checks - zs.bad.length}/${zs.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...zi.bad, ...zs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += zi.bad.length + zs.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // staged section availability for patched code (--sec-ready, src/lab/secready.mjs): the static section-order pass and
 // the run-time watch on synthetic inputs, then on each of E143, E146 and E147's blocks (E146 and E147 each in a process
 // of its own), and nav.mjs --sec-ready on E143

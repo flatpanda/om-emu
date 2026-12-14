@@ -18,7 +18,7 @@ B2 N7 edge pad 00-OPEN plane 2 buffer 0xb7c31000 width 800 rows 600 byte 0x1f
 B2 N7 edge pad 00-OPEN plane 2 buffer 0xb7e18800 width 800 rows 600 byte 0x1f
 B2 N7 error log 0x1c005002x28
 B2 N7 registers vs N7C (layout 1 -> layout 0): CTRL3=0x1->0x41 OSDDMASPOS=null->0x0
-B7 N3T slot count 3 period 5, Genifa clock 40 at timer 522's start (0 ticks before the bracket), channel 21 next 636888482 period 2001000 ns: T_pred 730935482 ns; before 0x9ac6/130, at 0x0/140, lab time after 753465700
+B7 N3T slot count 3 period 5, Genifa clock 40 at timer 522's start (0 ticks before the bracket), channel 21 next 636888482 period 2001000 ns: T_pred 730935482 ns; before 0x9ac6/130, at 0x0/140, lab time after 753466040
 BUDGET measured maxima: post 114 hook stops, settle 9914, GESetEvent 202 per step; limits 140 / 40000 / 810
 CAPTURE N1 01-INFO not compared (help, tab 7): pixels pinned by the composite only
 CLOCK-DIFF N4 second epoch changes 606 bytes in [741, 224, 874, 247]
@@ -26,7 +26,7 @@ CLOCK-EPOCH0 N1 row 1 strings ["'--.--.--", "--:--:--"]
 DEFAULTS checked 27 ids
 DESCRIPTORS 1557 ids: firmware lookup == refs/settings.mjs (first record in table order)
 KEY-SELECTORS 18 ids 2:0x503c589b 3:0x503c589b 4:0x503c589b 6:0x503c58b9 17:0x503c589b 86:0x503c589b 140:0x503c589b 475:0x503c589b 490:0x503c589b 491:0x503c589b 1667:0x503c589b 1668:0x503c589b 1669:0x503c589b 1670:0x503c589b 1671:0x503c58b9 1672:0x503c58b9 2089:0x503c589b 2090:0x503c589b
-LONG-WAIT WAIT:10500 slices 2 GESetEvent 1049 hook stops 22179 idle log [["irq", 16376], ["signal", 2], ["time", 16928]]; DOWN row 1
+LONG-WAIT WAIT:10500 slices 2 GESetEvent 1049 hook stops 22180 idle log [["irq", 16376], ["signal", 2], ["time", 16929]]; DOWN row 1
 POPUP-WRITE N3 32 = 300; GUI awaits 0x9ac6 EVT_10MS_WIZARD_MENU (Genifa timer 522)
 PROP4513 native after init 0
 SCPU-IMMEDIATES 0x00:10 0x04:2 0x08:2 0x58:1 0x80:1 0x84:1 0x88:1 0x8c:1 0x90:3 0x94:6 0x98:3 0x9c:4 0xa0:4 0xa4:4 0xa8:3 0xac:3 0xb0:3 0xb4:3 0xb8:3 0xbc:3 0xc0:1 0xc4:6 0xc8:3 0xcc:3 0xd0:2 0xd4:6 0xd8:4 0xdc:3 0xe0:1 0xe4:1 0xe8:6 0xec:8 0xf0:1 0xf4:21 0xf8:1

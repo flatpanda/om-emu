@@ -3231,6 +3231,94 @@ export function queueBindInit(img) {
   throw new Error(`${rule}: the init ${D(o)} (called at ${D(site + 6 + mark.len)}) has neither form`);
 }
 
+// The other calls of the boot's stage 0_3..0_l, next to the queue bind tables' init (H-STAGE0, src/lab/display.mjs
+// boot_time; docs/hle-gaps/4.6.md 4.6.22). The stage is a row of marks, `mov MARK,a0; call LOG` with MARK the run-time
+// address of a string of its own ("0_3", "0_5", "0_7", "0_9", "0_c", "0_j", "0_k", "QIS", "QIE", "0_l"), each followed
+// by its step's calls up to the next mark's load, `clr d0` the only other instruction (0_j's argument) (E143
+// 0x50023ede..0x50023fb7, E146 0x50023fbd..0x50024090, E147 0x50023f53..0x50024026, D). The rule reads three of the
+// calls' forms (D, the same on E143, E146 and E147); the lab runs the empty functions and the pool, and not dbg_init,
+// whose operation setting opens the system error report's full path (docs/hle-gaps/4.6.md 4.6.22):
+// - dbg_init, 0_7's one call (E143 0x50047287, its first string "dbg_init() start\n" at 0x60116d60 for the compiled-out
+//   print 0x50047b3b): `clr d0; mov d0,(W0); mov d0,(W1); mov d0,(W2); mov 1,d2; mov d2,(SET); movbu d0,(GUARD)` (E143
+//   W0..W2 0xa31936b8, 0xa31936c0, 0xa31936c4, SET 0xa31936c8 "gdbg_put_operation_setting", GUARD 0xa32bfb5c, the
+//   system error report's once-only byte, 0x500473b0), then a 568-byte copy and the log slots' registration
+//   0x50047cad; W1, "gdbg_put_exec_state", is set to 1 after it when the SCPU word's bit 10 is set (0x500472cc);
+// - the empty functions among 0_9's five calls, `retf` or `clr d0; retf` (E143 0x5005f404, 0x500647e9, 0x5005373b);
+//   the other two are PER_SIO's channel init (E143 0x5005f03f) and the serial channels' init (0x5005f464);
+// - pool, 0_l's one call (E143 0x5002e30d): count halfword ids from a table copied to words, `movhu (SRC),d0; ...;
+//   exth d0; mov d0,(DST)` per id (E143 SRC 0x60042d14.., DST 0x62963bec..), then a loop `setlb; ...; add REC,a0;
+//   ...; cmp count,d3; llt` that writes each id and a free byte 0 to count 8-byte records (E143 REC 0xa325ea3c,
+//   count 8: the ids 0x80f5..0x80fc), the reply queues the inter-module call 0x5002e39d takes for an id with bit 15
+//   (`0x5002e457..0x5002e4bd`).
+// Returns {steps: {mark: [{at, to, d0}]} (to the callee in disassembly notation, d0 0 after a `clr d0`, else null),
+// dbg_init: {init, zero: [W0, W2], exec: W1, set: SET, guard: GUARD}, empty: [callee], skipped: [0_9's other callees],
+// pool: {init, src: [...], dst: [...], records: REC, count}}, undefined where the block lacks one of the marks (the
+// E144 family has no "0_k", D: a string scan of E144, E129 and E134); throws where a mark is doubled or out of order, a
+// step's calls are not as above, or a form is not met.
+const STAGE0_MARKS = ['0_3', '0_5', '0_7', '0_9', '0_c', '0_j', '0_k', 'QIS', 'QIE', '0_l'];
+export function stageZeroCalls(img) {
+  const rule = 'stageZeroCalls', D = (o) => h8(0x50000000 + o);
+  const found = STAGE0_MARKS.map((m) => findString(img, m, { nul: true, after: true }));
+  if (found.some((at) => !at.length)) return undefined;
+  const { base } = imageBase(img), sites = [];
+  for (const [i, m] of STAGE0_MARKS.entries()) {
+    const at = found[i];
+    if (at.length !== 1) throw new Error(`${rule}: ${at.length} "${m}" marks, want one`);
+    const loads = loadsOf(img, base + at[0]).filter((p) => img[p + 1] === 0xdc);
+    if (loads.length !== 1) throw new Error(`${rule}: ${loads.length} loads of the mark "${m}" into a0, want one`);
+    sites.push(loads[0]);
+  }
+  for (let i = 1; i < sites.length; i++) if (sites[i] <= sites[i - 1]) throw new Error(`${rule}: the mark "${STAGE0_MARKS[i]}" at ${D(sites[i])} is not after "${STAGE0_MARKS[i - 1]}"`);
+  const steps = {};
+  STAGE0_MARKS.forEach((m, i) => {
+    const log = callAt(img, sites[i] + 6);
+    if (!log) throw new Error(`${rule}: the mark "${m}"'s load at ${D(sites[i])} is not followed by a call`);
+    const calls = [];
+    let p = sites[i] + 6 + log.len, d0 = null;
+    for (; !(img[p] === 0xfc && img[p + 1] === 0xdc); ) {
+      if (img[p] === 0x00) { d0 = 0; p += 1; continue; }
+      const c = callAt(img, p);
+      if (!c || p - sites[i] > 0x80) throw new Error(`${rule}: step "${m}" has an instruction other than a call or clr d0 at ${D(p)}`);
+      calls.push({ at: 0x50000000 + p, to: 0x50000000 + c.to, d0 });
+      d0 = null;
+      p += c.len;
+    }
+    if (i + 1 < sites.length && p !== sites[i + 1]) throw new Error(`${rule}: step "${m}" ends at ${D(p)}, not at the next mark's load ${D(sites[i + 1])}`);
+    steps[m] = calls;
+  });
+  const one = (m) => { if (steps[m].length !== 1) throw new Error(`${rule}: step "${m}" has ${steps[m].length} calls, want one`); return steps[m][0].to - 0x50000000; };
+  // dbg_init
+  const g = one('0_7'), st = [1, 7, 13];
+  if (!(img[g] === 0x00 && st.every((k) => bytesAt(img, g + k, [0xfc, 0x81])) && bytesAt(img, g + 19, [0x8a, 0x01, 0xfc, 0x89]) && bytesAt(img, g + 27, [0xfc, 0x82]))) {
+    throw new Error(`${rule}: 0_7's call ${D(g)} has not the form of dbg_init`);
+  }
+  const w = (k) => u32(img, g + k + 2);
+  const dbg_init = { init: 0x50000000 + g, zero: [w(1), w(13)], exec: w(7), set: u32(img, g + 23), guard: w(27) };
+  // 0_9's empty functions
+  const isEmpty = (o) => bytesAt(img, o, [0xde, 0x00, 0x00]) || bytesAt(img, o, [0x00, 0xde, 0x00, 0x00]);
+  const empty = steps['0_9'].filter((c) => isEmpty(c.to - 0x50000000)).map((c) => c.to);
+  const skipped = steps['0_9'].filter((c) => !isEmpty(c.to - 0x50000000)).map((c) => c.to);
+  // the reply queue pool
+  const q = one('0_l'), src = [], dst = [];
+  let p = q, a1 = null;
+  for (; img[p] !== 0xdb && p < q + 0x100; ) {
+    if (bytesAt(img, p, [0xfc, 0xac])) { src.push(u32(img, p + 2)); p += 6; }
+    else if (bytesAt(img, p, [0xfc, 0x81])) { dst.push(u32(img, p + 2)); p += 6; }
+    else if (bytesAt(img, p, [0xfc, 0xdd])) { a1 = u32(img, p + 2); p += 6; }
+    else if (img[p] === 0x18 || img[p] === 0x08 || img[p] === 0x0c) p += 1;
+    else throw new Error(`${rule}: 0_l's call ${D(q)} has an instruction out of the pool init's form at ${D(p)}`);
+  }
+  let records = null, count = null;
+  for (let k = p; k < p + 0x20; k++) {
+    if (records === null && bytesAt(img, k, [0xfc, 0xd0])) records = u32(img, k + 2);
+    if (bytesAt(img, k, [0xaf]) && img[k + 2] === 0xd0) { count = img[k + 1]; break; }
+  }
+  if (img[p] !== 0xdb || records === null || count === null || src.length !== count || dst.length !== count || a1 !== dst[0] || dst.some((x, i) => x !== dst[0] + 4 * i)) {
+    throw new Error(`${rule}: 0_l's call ${D(q)} has the pool init's form only in part (${src.length} ids, ${dst.length} copies, records ${records && h8(records)}, count ${count})`);
+  }
+  return { steps, dbg_init, empty, skipped, pool: { init: 0x50000000 + q, src, dst, records, count } };
+}
+
 // The A/D driver's init (fact 'adc', src/lab/play.mjs H-ADINIT; docs/hle-gaps/4.7.md 4.7.20), which the boot calls at
 // stage 0_3..0_l (E143 0x5004d3c3 from 0x50023f55, D) and which alone fills the channel table the driver's requests
 // look their channel up in (0x5004d62d). Its form (E143 0x5004d3c3..0x5004d42b, D): `clr d0` and three stores of the

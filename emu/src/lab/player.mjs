@@ -594,6 +594,7 @@ export class Player {
     if (this.scene_used) used.push('S-SCENE', 'H-REQ');                                      // the image sensor stand-in's live view
     if (this.session?.dpc_init && !this.session?.lens) used.push('H-DPCINIT', 'A-DPC-1');  // the deferred calls' init at the bring-up (the lens's below)
     if (this.session?.lab?.queue_bind) used.push('H-QUEUEBIND');                            // the queue bind tables' init (display.mjs boot_time)
+    if (this.session?.lab?.stage0) used.push('H-STAGE0');                                  // the stage 0_3..0_l's other calls (display.mjs boot_time)
     if (this.session?.ad_init) used.push('H-ADINIT', 'A-ADC-1', 'A-ADC-2', 'A-ADC-3', 'A-ADC-4', 'A-ADC-5');   // the A/D driver's init and the converter (play.mjs)
     if (this.session?.uiin_start) used.push('H-UIINSTART');                                // UI_IN's start stage's A/D call and its polls (play.mjs)
     if (this.session?.ad_init && this.session.ad_reference_samples()) used.push('A-ADC-6');   // the reference channel, once sampled (play.mjs)

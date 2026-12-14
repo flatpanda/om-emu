@@ -667,6 +667,17 @@ if (take("the recording time under REC at Movie (E143 default)")) {
   rt.bad.forEach((x) => console.log('  ', x));
   bad += rt.bad.length;
 }
+// the movie standby's time left and time code on E143's default (test_moviedial.mjs movieTimeLeftSession;
+// docs/hle-gaps/4.3.md 4.3.52): getMovieCountdownTime's time left is the movie time query's +0, DCF remain's words
+// from the card's free space (whole 8 MiB), lower with a file over part of the card; forcing getTime's time left
+// leaves the item, forcing the countdown's redraws it; the time code's seconds and frame redraw the time code item
+if (take("the movie standby's time left (E143 default)")) {
+  const { movieTimeLeftSession } = await import('../test/test_moviedial.mjs');
+  const tl = await movieTimeLeftSession();
+  console.log(`the movie standby's time left (E143 default): ${tl.checks - tl.bad.length}/${tl.checks}`);
+  tl.bad.forEach((x) => console.log('  ', x));
+  bad += tl.bad.length;
+}
 // a still under control camapp 3 per body (test_c3take.mjs): S1 to READY (and 103 with S-TAKERDY), S1 released alone
 // back to STANDBY with MENU taken, a full shot left in its phase with MENU untaken; E143 here, E146 and E147 each in a
 // process of its own (E147's still / movie switch at its stills position, src/fw/models.mjs switch_idle)

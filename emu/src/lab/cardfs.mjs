@@ -314,17 +314,23 @@ class FatWriter extends Writer {
   // A full card (test/test_storage.mjs's Auto Switch): a new file in the root over every free cluster, chained as put()
   // chains a file and its size theirs, whose sectors are not written (they read as the card holds them: zeros on a
   // card the firmware formatted). FAT32 only: a file's size must stay below 4 GiB, so on a card whose free space
-  // does not the file is refused
-  fill(name, { stamp = FIXED_STAMP } = {}) {
+  // does not the file is refused. clusters: a part of the card (test/test_moviedial.mjs movieTimeLeftSession), a file
+  // over that many of the first free clusters, the same way; more than are free is refused, as a full card
+  fill(name, { stamp = FIXED_STAMP, clusters = null } = {}) {
     return this._do(() => {
       const root = this._root();
       if (this._find(root, name)) throw new CardFsError(`${name}: the file is there already`);
       const at = this._slot(root);
       let n = 0;
       for (let c = 2; c < this.clusters + 2; c++) if (this.next(c) === 0) n++;
+      if (clusters !== null) {
+        if (!Number.isInteger(clusters) || clusters < 1) throw new CardFsError(`fill: ${clusters} clusters is not a positive whole number`);
+        if (clusters > n) throw new CardFsError(`the card is full: ${clusters} clusters of ${this.per} bytes needed, ${n} free`);
+        n = clusters;
+      }
       if (!n || n * this.per > U32_MAX) throw new CardFsError(`fill: ${n} free clusters of ${this.per} bytes: no file of that size on FAT32`);
-      const clusters = this._alloc(n);
-      this._entry(at, shortName(name), ATTR_ARCHIVE, clusters[0], n * this.per, stamp);
+      const taken = this._alloc(n);
+      this._entry(at, shortName(name), ATTR_ARCHIVE, taken[0], n * this.per, stamp);
       return { op: 'fill', path: name, size: n * this.per, clusters: n };
     });
   }

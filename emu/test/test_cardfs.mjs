@@ -110,6 +110,15 @@ function fatUnits(ok) {
     && throwsLike(() => w.put('DCIM', a), /is a directory/) && throwsLike(() => w.rm('NODIR/A.TXT'), /no such directory/) && throwsLike(() => w.put('A/../B', a), /'\.\.'/),
     'a path through a file, a missing file or directory, a directory as a file and .. refused');
   ok(throwsLike(() => w.put('BIG/HUGE.BIN', new Uint8Array(v.freeClusters() * 512 + 1)), /card is full/) && same(f.disk, snap), 'a full card: refused, and the volume unchanged (not even the directory it would have made)');
+  // fill with a cluster count (a part of the card): more than are free, or not a count, refused with the volume
+  // unchanged; then a file over that many free clusters, its size theirs, the free count that much lower, consistent
+  const freeNow = vol().freeClusters();
+  ok(throwsLike(() => w.fill('PART.BIN', { clusters: freeNow + 1 }), /card is full/) && throwsLike(() => w.fill('PART.BIN', { clusters: 0 }), /positive whole/) && same(f.disk, snap),
+    `fill with more clusters than are free (${freeNow}) or with 0: refused, the volume unchanged`);
+  const part = w.fill('PART.BIN', { clusters: 5 }), vp = vol();
+  ok(part.clusters === 5 && vp.find('PART.BIN')?.size === 5 * 512 && vp.chain(vp.find('PART.BIN').cluster).length === 5 && vp.freeClusters() === freeNow - 5 && vp.check().length === 0,
+    `fill with 5 clusters: ${JSON.stringify(part)}, ${vp.freeClusters()} free (${freeNow} before), consistent: ${vp.check()}`);
+  w.rm('PART.BIN');
   // negative controls: the reader catches each of these on the written volume
   const control = (what, change, re) => {
     const g = buildFat32(), gw = openCardFs(diskDevice(g));

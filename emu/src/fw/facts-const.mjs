@@ -133,6 +133,7 @@ export const REC_IMAGE_E143 = {
   take: [[35217, 38074, 2], [38737, 38076, 2], [38769, 38078, 2], [38785, 38080, 2], [40401, 38086, 1], [12417, 38122, 1],
     [38017, 38037, 1, 6, 40209], [49169, 38008, 2], [17601, 38772, 1]],
   encode: { set_call: 0x50542C97, set: 0x50491C9F, run: 0x50542407, result: 0x50542CE1, release: 0x5054322E, id: 36, packet: 24 },
+  iso: 0x50590CA6,
 };
 export const IMGPRO_UNIT_E143 = 0x9C600000;
 export const DUAL_SLOT_E143 = { slot: { record: null, at: 313 }, addr: 168, size: 172, one: [37998, 38014, 38018], two: [38000, 38016, 38020],

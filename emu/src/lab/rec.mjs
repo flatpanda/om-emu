@@ -350,6 +350,9 @@ export const REC_NATIVE = MODEL_INFO.rec_native === true;
 //             observed, the release and the create's handle, at id in the image (the packet's ImgProID[0], the dump's
 //             +36; on E146 and E147 the image record's +0; checked against the handle ImageParam hands the set in
 //             d0); packet: ImageParam's frame slot of its a0, the packet (0x50542528), at the set's call
+//   iso       REC_IMAGE's ISO converter (d0 an Sv, answering the nominal ISO the file carries), which
+//             rec_bracket_after_trig calls before it writes the record's ISO (docs/hle-gaps/4.3.md 4.3.56; the lab
+//             does not call it, test_exifsrc.mjs and test_storage.mjs check the file's ISO against it)
 const recImageFacts = () => fact('rec_image', REC_IMAGE_E143);
 // the shot's EXIF parameter block (S-EXIFPRM): the fields the lab writes are the rule's (exif: E143's the EXIF module's
 // tag table at body 0x6058e0, {u16 tag, u16 type, u32 bytes, u32 offset}, gives DateTime 0x0132 +1364, DateTimeOriginal

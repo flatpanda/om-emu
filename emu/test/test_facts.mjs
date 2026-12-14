@@ -595,19 +595,25 @@ const PLAY_FOUND = {
 // 2026-11-11): E143's as src/lab/rec.mjs gave them by hand before the rule (D), E146's and E147's as read in their code
 // (D: rec_jpeg_make_image E146 0x50527c29 / E147 0x50536e37 calling CreateParam, the create, ImageParam 0x5051f7c2 /
 // 0x5052e8b2, the run, Jpeg_Result and the release, the create's handle stored through the image record, `mov
-// (180,a3),a1; mov d0,(a1)`, ImageParam's call of the parameter set E146 0x5051ff50 / E147 0x5052f03f)
+// (180,a3),a1; mov d0,(a1)`, ImageParam's call of the parameter set E146 0x5051ff50 / E147 0x5052f03f). The ISO
+// converter (iso, 2026-12-14; docs/hle-gaps/4.3.md 4.3.56): E143's 0x50590ca6 (rec_bracket_after_trig 0x5053bfe2's
+// calls 0x5053c018 and 0x5053c047, D), E146's and E147's as read in their code (D: the same 19-byte function, a
+// table lookup through the call after its `exth d0`, E146 0x50571b2b / E147 0x50581f24, the places bin/xto.mjs pairs
+// E143's at)
 const REC_IMAGE_FOUND = {
   E143: REC_IMAGE_E143,
   E146: { task: { id: 28, entry: 0x5051EE03, queue: 0x6004328E }, shared: { init: 0x5052C2E8, done: 0xA332B8F1 },
     imgpro: [0x5047E67F, 0x5047DC11, 0x504FE0D8], reply: { fn: 0x50516D81, from: 0x5051C212 }, alive: 0, settings: 0x500423E1,
     take: [[35217, 37726, 2], [38737, 37728, 2], [38769, 37730, 2], [38785, 37732, 2], [40401, 37738, 1], [12417, 37774, 1],
       [38017, 37689, 1, 6, 40209], [49169, 37660, 2], [17601, 38224, 1]],
-    encode: { set_call: 0x5051FF50, set: 0x50484597, run: 0x5051F653, result: 0x5051FF9A, release: 0x50520568, id: 0, packet: 24 } },
+    encode: { set_call: 0x5051FF50, set: 0x50484597, run: 0x5051F653, result: 0x5051FF9A, release: 0x50520568, id: 0, packet: 24 },
+    iso: 0x50571B2B },
   E147: { task: { id: 28, entry: 0x5052DEF3, queue: 0x60043200 }, shared: { init: 0x5053B50F, done: 0xA3322075 },
     imgpro: [0x5048CF75, 0x5048C507, 0x5050D1AA], reply: { fn: 0x50525E69, from: 0x5052B302 }, alive: 0, settings: 0x50042360,
     take: [[35217, 37726, 2], [38737, 37728, 2], [38769, 37730, 2], [38785, 37732, 2], [40401, 37738, 1], [12417, 37774, 1],
       [38017, 37689, 1, 6, 40209], [49169, 37660, 2], [17601, 38224, 1]],
-    encode: { set_call: 0x5052F03F, set: 0x50492DE6, run: 0x5052E743, result: 0x5052F089, release: 0x5052F657, id: 0, packet: 24 } },
+    encode: { set_call: 0x5052F03F, set: 0x50492DE6, run: 0x5052E743, result: 0x5052F089, release: 0x5052F657, id: 0, packet: 24 },
+    iso: 0x50581F24 },
 };
 // TAKE's request protocol (take_requests; src/fw/facts.mjs takeRequests) where recFile reads: E143's as S-MODPOST's
 // and S-TAKERDY's E143 lists use it (src/lab/camapp.mjs MODPOST_E143's API_POST and TAKE_SEND, TAKERDY_E143's event

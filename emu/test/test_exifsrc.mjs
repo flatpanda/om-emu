@@ -9,8 +9,10 @@
 //                       each (observed at their entries; the lab's H-TAKEFILLS never: rec.take_fill_runs 0) with no
 //                       0x24000615, the strobe decision's status 0, the record's Sv the plan's setting 50522 at the
 //                       picture, the lens flag's bit 12 set; the file's ISO and StandardOutputSensitivity the
-//                       conversion of that Sv (within a sixth of a stop of its APEX speed 3.125 x 2^(Sv / 256); on E143
-//                       REC_IMAGE's converter's answer), and its FNumber not the template's 0/10; the
+//                       conversion of that Sv (within a sixth of a stop of its APEX speed 3.125 x 2^(Sv / 256), and
+//                       exactly REC_IMAGE's converter's answer, at the place the rule reads, fact rec_image iso, whose
+//                       answers for the Svs 1536, 1706 and 2048 are 200, 320 and 800), and its FNumber not the
+//                       template's 0/10; the
 //                       second picture after S-SCENE's EV 6 (darker; the scene's change through the Player's apply,
 //                       which replans) has another Sv and Av, and its ISO and FNumber follow (the control that
 //                       they are the record's and not constants). The third picture is the
@@ -28,7 +30,7 @@ const h8 = (v) => `0x${(v >>> 0).toString(16).padStart(8, '0')}`;
 // without a flash mode, and the property log of the strobe module's read of a row without its pointer (0x501c2227)
 const SV = { E143: 38174, E146: 37826, E147: 37826 }, LENS_FLAG = { E143: 37982, E146: 37634, E147: 37634 }, LENS_BIT = 0x1000;
 const SV_SETTING = 50522, PROP_LOG = 0x24000615, DARK_EV = 6;
-const ISO_CONV = 0x50590CA6, ISO_TAG = 0x8827, SOS_TAG = 0x8831, FNUMBER_TAG = 0x829D;
+const ISO_TAG = 0x8827, SOS_TAG = 0x8831, FNUMBER_TAG = 0x829D;
 
 export async function exifSourcesSession() {
   const t = tester(), { ok } = t;
@@ -74,11 +76,15 @@ export async function exifSourcesSession() {
       return e ? readExif(v.data(e)) : null;
     };
     // the APEX speed of an Sv (in 1/256 EV), 3.125 x 2^(Sv / 256), which the file's nominal ISO is within a sixth of a
-    // stop of; on E143 also exactly the answer of REC_IMAGE's converter 0x50590ca6 (d0 the Sv; D docs/hle-gaps/4.3.md
-    // 4.3.3, X: 1536 200, 1706 320, 2048 800), whose place in E146's and E147's builds A() does not carry (bin/xto.mjs
-    // pairs it at 0x50571b2b and 0x50581f24; src/fw/ports.mjs is bin/port.mjs's)
+    // stop of, and exactly the answer of REC_IMAGE's converter (d0 the Sv; D docs/hle-gaps/4.3.md 4.3.3, 4.3.56), at
+    // the place src/fw/facts.mjs recImage reads on each body (E143 0x50590ca6, E146 0x50571b2b, E147 0x50581f24); its
+    // answers at three Svs pin that the place is the converter (X: 1536 200, 1706 320, 2048 800 on the three), so a
+    // wrong place cannot pass by answering the file's value for one Sv
     const apex = (sv) => 3.125 * 2 ** (sv / 256), near = (v, sv) => v > 0 && Math.abs(Math.log2(v / apex(sv))) <= 1 / 6;
-    const conv = MODEL === 'E143' ? (sv) => lab.call(ISO_CONV, { d0: sv, d1: 0, a0: 0 }, null, null, 2000000).d0 : null;
+    const conv = (sv) => lab.call(rec.image.iso, { d0: sv, d1: 0, a0: 0 }, null, null, 2000000).d0;
+    const known = [[1536, 200], [1706, 320], [2048, 800]], answers = known.map(([sv]) => conv(sv));
+    ok(Number.isInteger(rec.image?.iso) && known.every(([, iso], k) => answers[k] === iso),
+      `REC_IMAGE's ISO converter ${h8(rec.image?.iso)} (fact rec_image iso): ${known.map(([sv], k) => `Sv ${sv} ${answers[k]}`).join(', ')} (want ${known.map(([sv, iso]) => `${sv} ${iso}`).join(', ')})`);
     const pics = [];
     for (const [k, pre] of [[0, null], [1, { type: 'scene', change: { ev: DARK_EV }, t_wall: pl.wall(), seq: 1 }]]) {
       if (pre) { pl.apply(pre); if (pl.error) throw pl.error; run({ type: 'token', token: 'WAIT:300' }); }
@@ -92,9 +98,9 @@ export async function exifSourcesSession() {
         `picture ${k + 1}: TAKE_MAIN's lens fill ${h8(P.lens)} and StlRdy1's strobe request ${h8(S.request)} natively once each (${runs.lens - r0.lens}, ${runs.strobe - r0.strobe}), H-TAKEFILLS never (${rec.take_fill_runs}), the EXIF set once (${seen.length}), no ${h8(PROP_LOG)} (${props(PROP_LOG) - e0})`);
       ok(got && got.status === 0 && got.sv !== 0 && got.sv === want && (got.flag & LENS_BIT) !== 0,
         `picture ${k + 1}: the strobe decision's status +${S.status} ${got?.status}, the record's Sv +${SV[MODEL]} ${got?.sv} the plan's setting ${SV_SETTING} ${want}, the lens flag +${LENS_FLAG[MODEL]} ${h8(got?.flag ?? 0)} (bit 12 the lens step's)`);
-      const c = conv ? conv(got?.sv ?? 0) : null;
-      ok(x && near(p.iso, got?.sv ?? 0) && (c === null || p.iso === c) && p.sos === p.iso && p.f !== '[0,10]' && p.f !== undefined,
-        `picture ${k + 1}: the file's ISO ${p.iso} and StandardOutputSensitivity ${p.sos} are the record's Sv ${got?.sv} (APEX ${apex(got?.sv ?? 0).toFixed(1)}${c === null ? '' : `, the converter's ${c}`}), its FNumber ${p.f} not the template's [0,10]`);
+      const c = conv(got?.sv ?? 0);
+      ok(x && near(p.iso, got?.sv ?? 0) && p.iso === c && p.sos === p.iso && p.f !== '[0,10]' && p.f !== undefined,
+        `picture ${k + 1}: the file's ISO ${p.iso} and StandardOutputSensitivity ${p.sos} are the record's Sv ${got?.sv} (APEX ${apex(got?.sv ?? 0).toFixed(1)}, the converter's ${c}), its FNumber ${p.f} not the template's [0,10]`);
     }
     ok(pics[1].sv !== pics[0].sv && pics[1].iso !== pics[0].iso && pics[1].f !== pics[0].f,
       `the control: at S-SCENE's EV ${DARK_EV} the plan's Sv ${pics[1].sv} is not the first picture's ${pics[0].sv}, and the file's ISO follows (${pics[0].iso}, then ${pics[1].iso}), as its FNumber the plan's Av (${pics[0].f}, then ${pics[1].f})`);

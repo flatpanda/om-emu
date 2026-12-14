@@ -41,7 +41,8 @@
 //                   the other constructors and stubs, the library's run, its generic kind handler,
 //                   TAKE's shot-record fill once (H-TAKEFILLS), takepic never, the per-shot EXIF fill once as the observers'
 //                   control), the header area cleared by the imgpro unit's fill natively, REC_FILE's reply, pAlive
-//                   cleared, the aspect from the setting and the ISO from the record's +38174 0, the EXIF set run
+//                   cleared, the aspect from the setting and the ISO from the record's +38174 (REC_IMAGE's converter's
+//                   answer at the rule's place for the Sv, its 320 for Sv 1706 the control), the EXIF set run
 //                   natively once after IMG_PRECON's init (H-RECPRECON's, H-EXPINIT's on TAKE's native route; its
 //                   resolution, zoom ratio and its conversions of the template's zero exposure in the file; a fresh block with the clock moved gets the new date from the set and
 //                   none without it), on E143, E146 and E147; on the E118 family REC_FILE's own four requests to the file module
@@ -822,6 +823,14 @@ export async function storageSession() {
           ok(fill?.length === 1 && fill[0].mode === 4 && fill[0].dst === y?.addr && fill[0].bytes === HEADER && fill[0].value === 0, `the header area cleared by the imgpro unit natively (one linear fill of 0 over the buffer's ${HEADER} bytes): ${JSON.stringify(fill)}`);
           ok(y?.aspect === run.take[12417] && run.take[40401] === 1, `ImgAspect from the record's aspect, TAKE's setting 12417 (${run?.take?.[12417]}): ${y?.aspect}; the bracket's 40401 ${run?.take?.[40401]}`);
           ok(x?.exif?.get(0x8827) === 200 && x?.exif?.get(0x8831) === 200, `the ISO REC_IMAGE derives from the record's +38174, the strobe decision's Sv (setting 50522, StlRdy1's request since 2026-11-22; 25 when it was 0) (rec_bracket_after_trig 0x5053bfe2: the shot's record's +38174, on E146 and E147 +37826; on E143 also the SvAdj rec_bracket_update_iso 0x5053bca6 sets), ISO and StandardOutputSensitivity: ${x?.exif?.get(0x8827)} ${x?.exif?.get(0x8831)}`);
+          // and that ISO is REC_IMAGE's converter's answer for the Sv, at the place src/fw/facts.mjs recImage reads on
+          // each body (fact rec_image iso; docs/hle-gaps/4.3.md 4.3.56), the Sv the strobe decision's setting 50522 at
+          // the picture (test_exifsrc.mjs pins the record's Sv to it); the converter's 320 for Sv 1706 the control that
+          // the place converts and does not answer 200 for every input
+          const conv = (sv) => s2.lab.call(rec.image.iso, { d0: sv, d1: 0, a0: 0 }, null, null, 2000000).d0;
+          const sv50522 = s2.lab.call(rec.image.settings, { d0: 50522, d1: 0, a0: 0 }, null, null, 2000000).d0 & 0xFFFF;
+          const isoConv = conv(sv50522), isoCtl = conv(1706);
+          ok(x?.exif?.get(0x8827) === isoConv && isoConv === 200 && isoCtl === 320, `the file's ISO ${x?.exif?.get(0x8827)} is REC_IMAGE's converter's (${hx8(rec.image.iso)}) answer ${isoConv} for setting 50522's Sv ${sv50522}; the converter's control, Sv 1706: ${isoCtl} (want 320)`);
         }
         // the EXIF set natively where the rule reads it (E143, E146, E147; src/lab/rec.mjs S-EXIFPRM after IMG_PRECON's
         // init, H-RECPRECON's or on TAKE's native route H-EXPINIT's,

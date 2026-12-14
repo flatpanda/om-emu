@@ -4370,6 +4370,10 @@ export function recFile(img, kcb) {
 //   slot of the packet (24); its second call is the library's handle-to-context getter (0x50491c98), and set_call is
 //   its one call, `mov (An),d0; call d32; mov d0,d2; mov d2,d1; exthu d1; cmp 0,d1; beq`, of the function right after
 //   the getter's 7 bytes, set, the library's parameter set (0x50542c97, 0x50491c9f)
+// - iso: REC_IMAGE's ISO converter (d0 an Sv in 1/256 EV, answering the nominal ISO), the function
+//   rec_bracket_after_trig (by its trace, K 0x31000000; 0x5053bfe2) calls on the Sv in d2 before it writes the record's
+//   ISO, `exth d2; mov d2,d0; call C; mov d0,d2; cmp 65535,d2` (0x5053c018), and once more on the base speed, `mov
+//   1536,d0; call; exth d0; call C` (0x5053c047): C 0x50590ca6 (docs/hle-gaps/4.3.md 4.3.4, 4.3.56)
 // E146 and E147 read every part (X: their sessions make S2's picture in REC_IMAGE's task with them; D: E146's task
 // 0x5051ee03 and the rest at docs/hle-gaps/4.3.md 4.3.5; the encode's points D on E146: 0x5051ff50, 0x50484597,
 // 0x5051f653, 0x5051ff9a, 0x50520568). Returns the parts in REC_IMAGE_E143's shape; throws where a part is not found
@@ -4502,6 +4506,13 @@ export function recImage(img, kcb, rec) {
   const getter = ip[1].to;
   const sets = ip.filter((x) => x.to === getter + IMGPRO_GETTER && x.len === 7 && (img[x.at - 1] & 0xfc) === 0x70 && bytesAt(img, x.at + 7, REC_SET_TEST));
   if (sets.length !== 1) throw new Error(`${rule}: rec_ImgPro_ImageParam ${D(imageParam)} calls the function after the library's getter ${D(getter)} ${sets.length} times in the set's form, want once`);
+  // the ISO converter: rec_bracket_after_trig's call on the Sv, `exth d2; mov d2,d0; call C; mov d0,d2; cmp 65535,d2`,
+  // one site, and C called once more there, on the base speed (`mov 1536,d0; call; exth d0; call C`)
+  const afterTrig = traced('rec_bracket_after_trig', 0x3100), at = callsIn(afterTrig, REC_FN_SPAN);
+  const convs = at.filter((x) => bytesAt(img, x.at - 2, [0x1a, 0x88]) && bytesAt(img, x.at + x.len, [0x82, 0xfc, 0xca, 0xff, 0xff, 0x00, 0x00]));
+  if (convs.length !== 1) throw new Error(`${rule}: rec_bracket_after_trig ${D(afterTrig)} converts the Sv in d2 at ${convs.length} calls in the converter's form, want one`);
+  const iso = convs[0].to, isos = at.filter((x) => x.to === iso);
+  if (isos.length !== 2 || !bytesAt(img, isos[1].at - 1, [0x18]) || !bytesAt(img, isos[1].at - 11, [0x2c, 0x00, 0x06])) throw new Error(`${rule}: rec_bracket_after_trig ${D(afterTrig)} calls its converter ${D(iso)} ${isos.length} times, not once more on the base speed 1536`);
   return {
     task: { id: task.id, entry: task.entry, queue },
     shared: { init: 0x50000000 + shared, done: dones[0] },
@@ -4512,6 +4523,7 @@ export function recImage(img, kcb, rec) {
     take,
     encode: { set_call: 0x50000000 + sets[0].at, set: 0x50000000 + sets[0].to, run: 0x50000000 + mk[ri - 1].to, result: 0x50000000 + result,
       release: 0x50000000 + mk[ri + 1].to, id, packet: img[imageParam + 1] },
+    iso: 0x50000000 + iso,
   };
 }
 

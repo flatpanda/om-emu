@@ -719,7 +719,8 @@ function offline_group(refs) {
   const modelled = sortNum([...offs.keys()].filter((o) => SCPU_OFFSETS.has(o)));
   const unknown = sortNum([...offs.keys()].filter((o) => !SCPU_OFFSETS.has(o)));
   const MR = refs.MR;
-  const mk = (values) => ({ get: (k) => (values.has(k) ? values.get(k) : 1) });
+  // a store of 1 but for the ids given and the navigation settings, whose defaults (0) the rules below assume
+  const mk = (values) => ({ get: (k) => (values.has(k) ? values.get(k) : [MR.PAGE_CURSOR, MR.START_POSITION, MR.MAIN_LOOP].includes(k) ? 0 : 1) });
   const pt = (p) => [p.tab_index, p.page, p.row];
   let nav = new MR.Nav(mk(new Map([[1881, 7], [1882, 1]])), { image: loadImage(), M });
   for (const [tok, want] of [['OPEN', [6, 1, 0]], ['UP', [6, 1, 5]], ['DOWN', [6, 1, 0]], ['LEFT', [5, 5, 0]], ['RIGHT', [6, 1, 0]],
@@ -748,6 +749,16 @@ function offline_group(refs) {
     ['MENU', [null, null, null], [[1881, 8], [1920, 2]]]]);
   seqCheck('(My Menu backwards) ', mk(new Map([[1881, 1], [1882, 1]])), [['OPEN', [0, 1, 0], 4], ['LEFT', [7, 1, null], []], ['MENU', [null, null, null], [[1881, 8], [1882, 5], [1924, 2]]],
     ['OPEN', [7, 1, null], 4], ['MENU', [null, null, null], []], ['OPEN', [7, 1, null], 4], ['LEFT', [6, 6, 0], []], ['MENU', [null, null, null], [[1881, 7], [1882, 6]]]]);
+  // the decoded rules' settings (NAV_RULES page, tab, entry_cursor, open): Loop in Menu Tab keeps the main dial in its
+  // tab and leaves the keys and the sub dial alone; Page Cursor Position Save restores a page's memory on entry and
+  // writes the page left's; Menu Start Position Shooting Menu 1 / My Menu
+  seqCheck('(2010 = 1) ', mk(new Map([[1881, 7], [1882, 6], [MR.MAIN_LOOP, 1]])), [['OPEN', [6, 6, 0], 4], ['MAIN+1', [6, 1, 0], []], ['MAIN-1', [6, 6, 0], []],
+    ['RIGHT', [7, 1, null], []], ['MAIN+1', [7, 1, null], []], ['MAIN-1', [7, 1, null], []], ['LEFT', [6, 6, 0], []], ['SUB+1', [5, 1, 0], []], ['MAIN-1', [5, 5, 0], []]]);
+  seqCheck('(1878 = 1) ', mk(new Map([[1881, 7], [1882, 1], [MR.PAGE_CURSOR, 1]])), [['OPEN', [6, 1, 0], 4], ['DOWN', [6, 1, 1], []], ['DOWN', [6, 1, 2], []],
+    ['RIGHT', [6, 2, 0], [[1914, 3]]], ['DOWN', [6, 2, 1], []], ['LEFT', [6, 1, 2], [[1915, 2]]], ['RIGHT', [6, 2, 1], []], ['SUB+1', [5, 1, 0], []],
+    ['SUB-1', [6, 1, 2], []], ['MENU', [null, null, null], []]]);
+  seqCheck('(1879 = 1) ', mk(new Map([[1881, 7], [1882, 3], [1916, 4], [MR.START_POSITION, 1]])), [['OPEN', [0, 1, 0], 4], ['MENU', [null, null, null], [[1881, 1], [1882, 1]]]]);
+  seqCheck('(1879 = 2) ', mk(new Map([[1881, 7], [1882, 3], [MR.START_POSITION, 2]])), [['OPEN', [7, 1, null], 4], ['MENU', [null, null, null], [[1881, 8], [1882, 1], [1920, 2]]]]);
   const refused = (label, values, tokens) => {
     const nv = new MR.Nav(mk(values), { image: loadImage(), M });
     try {

@@ -321,16 +321,16 @@ Menu writes go through API vt+4 `0x50b4f28b`, which reaches the user-setting man
 `0x503c49b4` (value to raw, then the store setter `0x503c6511`), not the raw path `0x50ac4afe` -> `0x503c49f7` the
 harness SET uses (settings spec 2, 5); every write seen has d1 = 0, a value in a1 and returns 0 (X).
 
-### 13.5 Observed rules (`NAV_RULES` in `emu/refs/menuref.mjs`)
+### 13.5 Rules (`NAV_RULES` in `emu/refs/menuref.mjs`)
 
 | rule | tag | behaviour |
 |---|---|---|
 | updown | X | DOWN/UP: row +1/-1 modulo the page's rows; both wraps |
-| page | X | RIGHT and main dial + (counter +8): next page, at the last page the next tab's page 1; LEFT and main dial -: previous page, at page 1 the previous tab's last page; tabs wrap 8 <-> 1 |
-| tab | X | sub dial - (counter +10): tab index + 1 modulo 8; sub dial +: - 1; page 1 |
-| entry_cursor | X | OPEN enters its page with row = the page's cursor memory - 1; a page entered inside the menu (RIGHT, LEFT, main or sub dial) gets row 0, whatever its memory (e.g. 1914 = 6, 1919 = 4 read by the getter at that step) and wherever the cursor was on it earlier in the session |
+| page | D | RIGHT and main dial + (counter +8): next page, at the last page the next tab's page 1; LEFT and main dial -: previous page, at page 1 the previous tab's last page; tabs wrap 8 <-> 1. At an edge the main dial (not the keys) keeps the tab when 2010 (Loop in Menu Tab) is non-zero (13.8) |
+| tab | D | sub dial - (counter +10): tab index + 1 modulo 8; sub dial +: - 1; page 1 (13.8) |
+| entry_cursor | D | OPEN enters its page with row = the page's cursor memory - 1; a page entered inside the menu (RIGHT, LEFT, main or sub dial) gets row 0, whatever its memory (e.g. 1914 = 6, 1919 = 4 read by the getter at that step) and wherever the cursor was on it earlier in the session. That is the defaults' case of the page actuator's rule: memory on OPEN only with 1879 = 0, on every page change with 1878 = 1, which also writes the page left's memory (13.8) |
 | mymenu | X | tab 8 (My Menu) shows 1 page without rows under the defaults (variable 226 page 1 of 1), although its tab entry lists 5 pages. The GUI keeps an internal page that MENU writes to 1882: 1 when entered with the sub dial (RIGHT/main dial + from Setup page 6 is not observed; the page rule predicts 1), the tab entry's last page (5) when entered with LEFT/main dial - from tab 1 page 1; OPEN with 1882 = 1 or 5 shows the same 1/1 page and keeps it; RIGHT and LEFT leave the tab from either internal page. Whether the shown page count follows My Menu content (empty by default) is undecided; 1882 = 2..4 is not observed and the reference refuses it. With 1882 = 5 and 1924 = 2 put in by S-PERSIST (`check_nav` N6) OPEN shows 1/1 and MENU writes nothing. UP/DOWN, OK and INFO there are not observed and refused |
-| open | X | 0x87: tab = 1881, page = 1882, row from memory; writes 1446..1449 = 3200 |
+| open | D | 0x87: tab = 1881, page = 1882, row from memory, when 1879 (Menu Start Position) = 0; 1: tab 1 page 1; 2: My Menu (13.8); writes 1446..1449 = 3200 (X) |
 | close | X | MENU on a page: state 0x0104 SS_COMMON/ID_ST_BLACK_SCREEN; writes only the memories that differ from the store: 1881 (tab id), 1882 (page), the page's cursor memory (row + 1); 1882 is the internal page on My Menu (see mymenu), and there (no rows, no cursor slot in variable 226) the internal page's memory = 2: 1920 for page 1, 1924 for page 5 (`LEFT MENU` from tab 1 page 1 writes 1881 = 8, 1882 = 5, 1924 = 2), meaning unknown; a second MENU with those stored writes nothing |
 | ok | X | OK opens a sub-screen: a panel (Card Formatting 386 "Select Card to Set Up", still Card Slot Settings 339) or a value popup drawn by the viewer (variable 226 f = 2; Sleep, File Name, Auto Power Off) |
 | unselectable | X | OK on a row with s != 0 shows a box "This item cannot be selected for the following reason." with a per-row reason over the page (page 1 row 2: "Camera Settings or Status"; page 4 row 1: "[phone icon] Initial Setting not performed"); MENU closes it. Variable 226 shows no change, so the nav harness (`screen_of` in `nav.mjs`) classifies the screen as 'page' and the Nav reference refuses OK on such rows |
@@ -340,7 +340,7 @@ harness SET uses (settings spec 2, 5); every write seen has d1 = 0, a value in a
 | popup_ok | X | OK in a popup writes the selected item (also when unchanged), then B7 |
 | popup_confirm | X | with lab time (M9): when Genifa timer 522 posts 0x9ac6 the popup closes, back to the page, same row, no further write (token B7, check_nav N3T) |
 
-Decoding the 0x9031/0x9032 handlers and the tab actuator `0x511bde6b` would turn these X rules into D rules.
+The page, tab, entry_cursor and open rules are decoded in 13.8; the others stay as observed.
 
 ### 13.6 Store reads on the way
 
@@ -352,6 +352,88 @@ not use its memory (entry_cursor); the memories change only on MENU at the top l
 After OK in a value popup the GUI calls `0x5115c62a(1)`, sets its awaited event `(0x603710f8)` = 0x9ac6 EVT_10MS_WIZARD_MENU (`0x5115c64e`) and starts Genifa timer 522 for 100 units (`0x5124f980(522, 100)`, e.g. at `0x51162e23..33`) (D). While the awaited word is set, GuiCallerImp re-posts every other message (`0x5115c4fd..0x5115c5f6`, GESetEvent at `0x5115c5f6`), so a MENU after the confirmation loops (X: event storm, `check_nav` N3 pins it). The Genifa timer task `0x510c1d01` waits in OSAL `0x50b81c5c(-1)`; 1500 K-TICK ticks did not wake it (X), so its time source is not the kernel tick. The written value is in the store (the getter reads it back); without lab time the popup stays open.
 
 M9 (lab time, `om1-intc-timer-spec.md` section 4): the time source is the 2 ms software tick (timer channel 21, IRQ 158), whose Genifa slot fires every 5th tick; its callback `0x50ab8fe6` posts a deferred call that task 16 runs (`0x510c1ccf`: Genifa ms clock + 10, wake the Genifa timer task, which runs the Genifa timers in `0x510bb7df`) (kernel spec 9.5, X). With `emu/bin/nav.mjs --time` the event arrives on the 10th Genifa tick after timer 522's start (clock + 100; the comparison in `0x510bb7df` is observed, not decoded), the GUI clears the awaited word, closes the popup (NAV_RULES `popup_confirm`, X) and the page shows the written value; MENU then follows the close rule (writes the page's cursor memory, 1918 = 5 in N3T, and closes). check_nav N3T predicts the event time from the lab state and checks it to the nanosecond (at T_pred - 1 the word is still 0x9ac6, at T_pred it is 0).
+
+### 13.8 Decoded: the dial handlers, the page actuator, the page and tab edges (2026-12-13)
+
+**Routing.** The GUI's message dispatch looks the message up in the 32-slot table `0x614b7964` {u32 message - 0x9003,
+u32 case} (`0x5115bcf3..0x5115bd28`): 0x9032 (key 0x2f) goes to `0x5115c09c`, 0x9031 (0x2e) to `0x5115c0bf`, which call
+the screen object's vt+88 / vt+92 with (message, data) only while the awaited word `(0x603710f8)` is 0 (B7; otherwise
+they skip the call, `0x5115c0a4`, `0x5115c0c7`) (D). On the Setup menu the screen is the tab-menu viewer (vtable
+`0x61527344`, X); its vt+88 / vt+92 are thunks `0x511bd4a2` / `0x511bd51b` that call the object's function words +72 /
++76: the main dial handler `0x511bd4ad` and the sub dial handler `0x511bd526` (X: return addresses `0x5115c0b3`,
+`0x511bd4aa`, `0x5115c0d6`, `0x511bd523`). RIGHT and LEFT reach the next-page path `0x511bd37c` and the previous-page
+path `0x511bd256` through the thunks `0x511bd371` / `0x511bd24b` (X). Before it passes every message to `(0x60375050)`
+vt+4, the `0x0b02` state handler `0x5120cf55` calls API `0x50b465dd` vt+96 with (1, 0, 0) for the key ON messages
+0x9004..0x900c, (0, 1, 0) for 0x9032 and (0, 0, 1) for 0x9031 (`0x5120d081..0x5120d0e7`, D); what that call does is ?.
+Each dial detent arrives as one message with data -1 (a `MAIN+n` / `SUB+n` counter word +8) or +1 (+10) (X: `MAIN+2`
+enters `0x511bd4ad` twice with data -1).
+
+**Viewer fields.** +86 tab index, +88 page index (0-based), +92 the page's child screen, +96 the page's cursor-memory id
+(D, the uses below). `0x511bd95a(level)` returns the constant 8 for level 2 (`0x511bd96f`) and the tab entry's page
+count (u16 +2 of `0x6152722c + 12 * tab`) for level 3 (`0x511bd973..86`) (D): the tab count never depends on content,
+and My Menu's page count is its tab entry's 5.
+
+**Dial handlers.** Both first ask `0x511b5932` for the viewer's mode: 1 ends the event in `0x511b596c(0)`; 3 and 4 pass
+it to the child (+92) vt+0 when there is one; otherwise, when the child's vt+4 returns 2, to the child as well (D; which
+screens these modes are is ?; a dial on a page reaches the paths below, X). Then the main dial handler calls the
+next-page path for data < 0 and the previous-page path for data >= 0 (`cmp d2,d3; bge` at `0x511bd4ff`; calls
+`0x511bd506` / `0x511bd511`). The sub dial handler sets, for data < 0, tab = (tab == 0 ? 8 : tab) - 1, otherwise tab =
+(tab == 7 ? 0 : tab + 1) (`0x511bd584..0x511bd5bb`), then page 0, on My Menu (tab 7) the page `0x51167973(-1, 1)`
+returns when it is below 5 (`0x511bd5c4..e1`), and calls the actuator (0, 0) (D).
+
+**Page and tab edges.** The next-page path `0x511bd37c` is at an edge when the page is the tab's last (level 3 - 1) or,
+on My Menu, when `0x51167973(page, 1)` returns 5 (`0x511bd3e3..0x511bd417`). Not at an edge: page + 1, on My Menu the
+page found. At an edge, for message 0x9032 alone, it reads 2010 (`0x511bd41e..3a`); when that is 0 the tab advances as
+with the sub dial (8 -> 1 wraps), then page 0, on My Menu the page `0x51167973(-1, 1)` finds when below 5
+(`0x511bd43f..0x511bd492`). The previous-page path `0x511bd256` mirrors it: an edge at page 0 or when My Menu's
+`0x51167973(page, 0)` returns 5; at an edge with 2010 = 0 or from a key the previous tab (1 -> 8 wraps), and the page =
+level 3 - 1 of the tab now current, on My Menu `0x51167973(5, 0)` when below 5 (`0x511bd2b7..0x511bd361`) (D). So with
+2010 non-zero the main dial cycles within its tab, while RIGHT, LEFT and the sub dial do not read it. 2010 is Dial
+Settings' "[main dial] Loop in Menu Tab" (X: OK there writes 2010 = 1 for Yes; its help reads "Switches the pages only
+within the same menu tab when [main dial] is turned"), default 0 (No, refs/settings.mjs). X with `SET:2010=1` on E143:
+from Setup page 6 main dial + gives page 1 and - page 6 again, RIGHT still My Menu, and on tab 6 page 1 main dial -
+gives its page 5.
+
+**My Menu's pages.** `0x51167973(start, forward)` returns the first page after start (forward 1: start + 1 .. 4) or
+before it (0: start - 1 .. 0) with an item, 5 when there is none (`0x51167973..0x511679b8`); `0x5116794d` counts a
+page's 7 item slots that are not -1; the item table hangs off the object `(0x6037125c)` that `0x51167085` makes (D). So
+on an empty My Menu every page step is an edge: the tab is left from either internal page, entering it forwards (RIGHT,
+main dial +, the sub dial) keeps page index 0 and backwards level 3 - 1 = 4, the internal pages 1 and 5 of the mymenu
+rule (with 2010 = 1 the main dial gives 1 and 5 within the tab; X, MENU writes 1882 = 5 after main dial -). The lab's My
+Menu has no items (X, every My Menu step above).
+
+**Page actuator `0x511bde6b(mode, arg)`** ("tab actuator" in B1; it runs after every page or tab change). It reads 1878
+(`0x511bde84`); when a child exists, +96 is not 3200 and 1878 = 1, it writes the page's cursor memory = `0x511bdaa3(0)`
++ 1 through vt+4 (d1 0) when the store differs (`0x511bde96..0x511bdedf`), then deletes the child (+92 = 0). It finds
+the tab entry whose id is `0x61527174[tab]` and takes the page's id and its cursor-memory id (+96) from the entry's
+lists (`0x511bdf07..0x511bdf6d`). The row argument: mode 2 passes arg; otherwise, when mode 1 and 1879 = 0, or when 1878
+= 1, the page's stored cursor memory + 1, else 0 (`0x511bdf7b..0x511bdff0`). It then builds the child with
+`0x5115bb61(6, {page id, row argument})` (`0x511bdffe`) (D); the child shows row m - 1 for argument m + 1 and row 0 for
+0 (X; its reading is not decoded). The viewer's init (OPEN, `0x511bd0f9..0x511bd1c3`) reads 1879: 0 sets tab = 1881 - 1
+and page = 1882 - 1; 2 sets tab 7 and page 0 or the page `0x51167973(-1, 1)` finds; any other value tab 0 page 0; then
+the actuator (1, 0) (D; a branch taken when the viewer's +98 is 3 or more reads the record at +100 instead; it was not
+reached, ?). Close is the viewer's message 0xaf00 at `0x511bd6ab`, which writes 1881, 1882 and the cursor memory
+`0x511bdaa3(0)` + 1, each only when it differs (`0x511bd6c1..0x511bd7a4`; X: on MENU the viewer takes 0x900e, then
+0xaf00, and the 1882 write returns to `0x511bd745`). The same `0x511bdaa3(0)` + 1 is My Menu's 2 of the close rule (I: X
+gives 2 in both places; `0x511b562a`, which it calls, is not read).
+
+1878 and 1879 are the Custom Menu's (tab 6) page 2 "Menu Cursor Settings" rows: Page Cursor Position, 0 Reset (default)
+/ 1 Save, and Menu Start Position, 0 Recently (default) / 1 [camera] 1 / 2 My (X: the popups' writes and texts; Reset's
+help reads "Does not save the cursor position for each page. When the page is changed, the cursor is positioned at the
+top of the page."). X with `SET:1878=1`: Setup page 1 row 2, then RIGHT, writes 1914 = 3; page 2 row 1, then LEFT,
+writes 1915 = 2 and enters page 1 at row 2; leaving My Menu writes 1920 = 2 (write return `0x511bdee1`). `SET:1879=1`
+opens Shooting Menu 1 page 1 whatever 1881 and 1882 hold, `SET:1879=2` My Menu.
+
+The reference (`Nav`, `NAV_RULES` page, tab, entry_cursor and open, now D) follows these rules with 1878, 1879 and 2010
+from its store; check_nav's offline group pins them, and `emu/test/test_navrules.mjs` ("nav rules" in `bin/test.mjs`)
+runs them against the lab on E143 with each setting set, checks the decode's anchors in the image, and has controls (a
+reference blind to the session's setting disagrees with the lab).
+
+**Open.** The rows' rule (UP/DOWN wrap) and the child's reading of the row argument are not decoded (`0x5115bb61`'s
+kind-6 screen, `0x511b562a`); nor are the viewer's modes from `0x511b5932` and the +98 >= 3 start; what API `0x50b465dd`
+vt+96 does with the key and dial notifications; the path from UI_IN's dial counters to the message data (13.3); My Menu
+with items (the item table's source, and the 1/1 page count shown for the empty My Menu); the other bodies' handlers
+(the rules are E143's, D and X there only).
 
 ## 14. EVF layout (B2, M8)
 

@@ -459,21 +459,25 @@ export class Raster {
 // ---- navigation (M6)
 export const NAV_RULES = {
   updown: ['X', 'DOWN/UP: row +1/-1 modulo the rows of the page (rows = min(labels, 7)); both wraps observed'],
-  page: ['X', 'RIGHT and MAIN+ (counter +8): next page; at the last page the next tab (modulo 8) page 1. LEFT and MAIN- (counter +10): previous page; at page 1 the previous tab (modulo 8), its last page. Both tab wraps (8 -> 1, 1 -> 8) observed'],
-  tab: ['X', 'SUB- (counter +10): tab index + 1 modulo 8; SUB+ (counter +8): tab index - 1 modulo 8; page 1'],
-  entry_cursor: ['X', "OPEN enters its page with row = the page's cursor memory (tab table +8 list) - 1; a page entered inside the menu (RIGHT, LEFT, MAIN, SUB) gets row 0 whatever its memory or an earlier cursor position on it (memories change only on MENU)"],
-  open: ['X', 'OPEN (0x87): tab = 1881, page = 1882, row from memory; writes 1446..1449 = 3200 (d1 0)'],
+  page: ['D', 'RIGHT and MAIN+1 (data -1): next page (0x511bd37c); at the tab\'s last page (tab table +2) the next tab (index + 1 modulo 8, the constant 8 of 0x511bd96f) page 1. LEFT and MAIN-1 (data +1): previous page (0x511bd256); at page 1 the previous tab (modulo 8), its last page. The main dial at an edge reads 2010 (Dial Settings, Loop in Menu Tab): non-zero (1, Yes) keeps the tab, its page 1 / last page (0x511bd2ec..0x511bd30d, 0x511bd41e..0x511bd43f); the keys never read it. The main dial handler 0x511bd4ad passes data < 0 to the next-page path, data >= 0 to the previous-page path'],
+  tab: ['D', 'SUB-1 (data +1): tab index + 1 modulo 8; SUB+1 (data -1): tab index - 1 modulo 8; page 1 (0x511bd526: data < 0 previous, >= 0 next; 2010 is not read)'],
+  entry_cursor: ['D', "the page actuator 0x511bde6b enters a page with row = its cursor memory (tab table +8 list) - 1 when 1878 (Menu Cursor Settings, Page Cursor Position) = 1 (Save), or on OPEN when 1879 (Menu Start Position) = 0 (Recently); otherwise row 0. With 1878 = 1 a page change first writes the page left's cursor memory = its row + 1 (My Menu: 2, as close) when it differs"],
+  open: ['D', 'OPEN (0x87), the viewer\'s init 0x511bd0f9..0x511bd1c3 by 1879 (Menu Start Position): 0 (Recently) tab index = 1881 - 1, page = 1882; 2 (My Menu) My Menu, its first page with items (none: page 1); otherwise (1, Shooting Menu 1) tab index 0 page 1; then the actuator in mode 1 (entry_cursor). Writes 1446..1449 = 3200 (d1 0; X)'],
   close: ['X', "MENU on a page: closed (0x0104); writes, d1 0, only the memories that differ from the store: 1881 = tab id, 1882 = page (on My Menu the GUI's internal page, see mymenu), the page's cursor memory = row + 1 (order not predicted); on My Menu (no rows) the internal page's memory = 2 (1920 for page 1, 1924 for page 5), meaning unknown (variable 226 has no cursor slot there)"],
   ok: ['X', 'OK on a row opens its sub-screen: a separate panel (Card Formatting: 386) or a value popup (variable 226 f = 2); which one per row is pinned in the notes, not predicted'],
   unselectable: ['X', 'OK on a row with s != 0 shows "This item cannot be selected for the following reason." with a per-row reason (page 1 row 2: Camera Settings or Status; page 4 row 1: Initial Setting not performed); variable 226 does not change, so the reference refuses OK there'],
   back: ['X', 'MENU in a sub-screen or an unconfirmed popup: back to the page, same row'],
   help: ['X', "INFO on a page shows the cursor row's help (variable 226 +2421 = 1); INFO or DOWN closes it with the row unchanged"],
   noop: ['X', 'key OFF messages and INFO OFF change nothing'],
-  mymenu: ['X', "tab index 7 (My Menu, id 8) shows 1 page with no rows with the default store (variable 226 +129 = 1, cursor slot none), although its tab entry lists 5 pages. The GUI keeps an internal page that MENU writes to 1882: 1 when entered with SUB+1/SUB-1 (RIGHT/MAIN+1 from Setup page 6 is not observed; the page rule predicts 1), the tab entry's last page (5) when entered with LEFT/MAIN-1 from tab 1 page 1; OPEN with 1882 = 1 or 5 shows the same 1/1 page and keeps it. RIGHT/MAIN+1 and LEFT/MAIN-1 leave the tab from either internal page. Whether the shown page count follows My Menu content (empty by default) is undecided; 1882 = 2..4 is not observed. UP/DOWN, OK and INFO there are not observed and refused (they presuppose a cursor row)"],
+  mymenu: ['X', "(the page steps D: 0x51167973 finds the next / previous My Menu page with items, 5 = none, which is an edge; the lab's My Menu has no items, X) tab index 7 (My Menu, id 8) shows 1 page with no rows with the default store (variable 226 +129 = 1, cursor slot none), although its tab entry lists 5 pages. The GUI keeps an internal page that MENU writes to 1882: 1 when entered with SUB+1/SUB-1 (RIGHT/MAIN+1 from Setup page 6 is not observed; the page rule predicts 1), the tab entry's last page (5) when entered with LEFT/MAIN-1 from tab 1 page 1; OPEN with 1882 = 1 or 5 shows the same 1/1 page and keeps it. RIGHT/MAIN+1 and LEFT/MAIN-1 leave the tab from either internal page. Whether the shown page count follows My Menu content (empty by default) is undecided; 1882 = 2..4 is not observed. UP/DOWN, OK and INFO there are not observed and refused (they presuppose a cursor row)"],
   popup_ok: ['X', "OK in a value popup writes the popup's item through vt+4 (d1 0, also when unchanged), then the GUI awaits EVT_10MS_WIZARD_MENU (0x9ac6) from Genifa timer 522 and defers every event: not predicted beyond the write (B7; with lab time see popup_confirm)"],
   popup_confirm: ['X', 'with lab time (M9, check_nav N3T): when Genifa timer 522 posts EVT_10MS_WIZARD_MENU (0x9ac6) the popup closes: back to the page, same row, no further write (token B7)'],
 };
 export const MYMENU_TAB = 7, MYMENU_CLOSE_MEMORY = 2;
+// the store ids the navigation handlers read (D, page / tab / entry_cursor / open above; their rows X: Dial Settings'
+// Loop in Menu Tab writes 2010 = 1 for Yes, Menu Cursor Settings' Page Cursor Position 1878 = 0 Reset / 1 Save and Menu
+// Start Position 1879 = 0 Recently, 1 Shooting Menu 1, 2 My Menu)
+export const PAGE_CURSOR = 1878, START_POSITION = 1879, MAIN_LOOP = 2010;
 
 // a token the reference refuses to predict (a ValueError)
 export class NavRefusal extends ValueError {}
@@ -500,12 +504,12 @@ export class Nav {
   last_page(tab) { return this.tabs.at(tab).pages.length; }
   shown_page() { return this.tab === MYMENU_TAB ? 1 : this.page; }
   memory_id() { return this.tabs.at(this.tab).aux.at(this.page - 1); }
-  // NAV_RULES entry_cursor: the cursor memory only on OPEN (memory=true), row 0 otherwise.
-  enter(tab, page, memory = false) {
+  // NAV_RULES entry_cursor: the actuator 0x511bde6b; open = true for OPEN's mode 1, false for a page change (mode 0)
+  enter(tab, page, open = false) {
     this.tab = tab; this.page = page;
     const rows = this.rows();
     if (rows === 0) { this.row = null; return; }
-    if (!memory) { this.row = 0; return; }
+    if (!(this.get(PAGE_CURSOR) === 1 || (open && this.get(START_POSITION) === 0))) { this.row = 0; return; }
     const mem = this.get(this.memory_id());
     if (!Number.isInteger(mem) || !(mem >= 1 && mem <= rows)) throw refuse(`cursor memory ${this.memory_id()} = ${mem ?? null} outside 1..${rows}: not modelled`);
     this.row = mem - 1;
@@ -522,14 +526,20 @@ export class Nav {
     let writes = [];
     if (name === 'OPEN') {
       if (this.screen !== 'closed') throw refuse('OPEN with the menu open: not observed');
-      const tabId = this.get(1881);
-      const tab = this.tabs.findIndex((t) => t.id === tabId);
-      if (tab < 0) throw refuse(`1881 = ${tabId}: no tab entry has this id`);
-      const p = this.get(1882);
-      const ok = tab === MYMENU_TAB ? [1, this.last_page(tab)].includes(p) : Number.isInteger(p) && p >= 1 && p <= this.pages(tab);
-      if (!ok) throw refuse(`1881/1882 = ${tabId}/${this.get(1882)}: no such tab/page (My Menu: 1 or ${this.last_page(MYMENU_TAB)} observed)`);
+      // NAV_RULES open: the start by 1879 (0 recent, 2 My Menu, otherwise Shooting Menu 1)
+      const start = this.get(START_POSITION);
+      let tab = 0, p = 1;
+      if (start === 0) {
+        const tabId = this.get(1881);
+        tab = this.tabs.findIndex((t) => t.id === tabId);
+        if (tab < 0) throw refuse(`1881 = ${tabId}: no tab entry has this id`);
+        p = this.get(1882);
+        const ok = tab === MYMENU_TAB ? [1, this.last_page(tab)].includes(p) : Number.isInteger(p) && p >= 1 && p <= this.pages(tab);
+        if (!ok) throw refuse(`1881/1882 = ${tabId}/${this.get(1882)}: no such tab/page (My Menu: 1 or ${this.last_page(MYMENU_TAB)} observed)`);
+      } else if (start === 2) tab = MYMENU_TAB;              // My Menu's first page with items: none, page 1
+      else if (start !== 1) throw refuse(`1879 = ${start ?? null}: outside the descriptor list 0..2`);
       this.screen = 'page';
-      this.enter(tab, this.get(1882), true);               // 1882 is read again here
+      this.enter(tab, p, true);
       writes = [[1446, 3200], [1447, 3200], [1448, 3200], [1449, 3200]];
       return this.state(writes);
     }
@@ -549,19 +559,32 @@ export class Nav {
       if (name === 'MENU') { this.screen = 'page'; return this.state(); }
       throw refuse(`${token} in a ${this.screen}: not predicted (pinned per script)`);
     }
-    let n = this.pages(this.tab);
-    if (this.tab === MYMENU_TAB && ['RIGHT', 'MAIN+1', 'LEFT', 'MAIN-1'].includes(name)) { n = 1; this.page = 1; }
     const mod = (a, m) => ((a % m) + m) % m;
+    // NAV_RULES page / tab: a page change through the actuator, which with 1878 = 1 first writes the page left's
+    // cursor memory (entry_cursor)
+    const change = (tab, page) => {
+      if (this.get(PAGE_CURSOR) === 1) {
+        const v = this.row !== null ? this.row + 1 : (this.tab === MYMENU_TAB ? MYMENU_CLOSE_MEMORY : null);
+        if (v === null) throw refuse(`${token} from tab index ${this.tab} page ${this.page} without rows with 1878 = 1: not observed`);
+        if (this.get(this.memory_id()) !== v) { writes.push([this.memory_id(), v]); this.overlay.set(this.memory_id(), v); }
+      }
+      this.enter(tab, page);
+    };
+    // the page steps: My Menu's (0x51167973) find a page with items, the reference's My Menu has none, so every step
+    // there is an edge; entering My Menu forwards gives page 1, backwards its tab entry's last page
+    const last = (tab) => this.last_page(tab);
+    const atLast = this.tab === MYMENU_TAB || this.page === last(this.tab), atFirst = this.tab === MYMENU_TAB || this.page === 1;
+    const loop = name.startsWith('MAIN') && this.get(MAIN_LOOP) !== 0;
     if (name === 'DOWN' || name === 'UP') {
       if (this.row === null) throw refuse(`${token} on a page without rows: not observed`);
       this.row = mod(this.row + (name === 'DOWN' ? 1 : -1), this.rows());
     } else if (name === 'RIGHT' || name === 'MAIN+1') {
-      if (this.page < n) this.enter(this.tab, this.page + 1); else this.enter(mod(this.tab + 1, 8), 1);
+      if (!atLast) change(this.tab, this.page + 1); else change(loop ? this.tab : mod(this.tab + 1, 8), 1);
     } else if (name === 'LEFT' || name === 'MAIN-1') {
-      if (this.page > 1) this.enter(this.tab, this.page - 1);
-      else { const prev = mod(this.tab - 1, 8); this.enter(prev, this.last_page(prev)); }
+      if (!atFirst) change(this.tab, this.page - 1);
+      else { const prev = loop ? this.tab : mod(this.tab - 1, 8); change(prev, last(prev)); }
     } else if (name === 'SUB-1' || name === 'SUB+1') {
-      this.enter(mod(this.tab + (name === 'SUB-1' ? 1 : -1), 8), 1);
+      change(mod(this.tab + (name === 'SUB-1' ? 1 : -1), 8), 1);
     } else if (name === 'MENU') {
       const want = [[1881, this.tabs.at(this.tab).id], [1882, this.page]];
       if (this.row !== null) want.push([this.memory_id(), this.row + 1]);

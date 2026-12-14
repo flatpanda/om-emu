@@ -1208,6 +1208,16 @@ if (take("nav layout")) {
   [...nl.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += nl.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the menu's decoded navigation rules on E143: the decode's anchors in the image, and nav sessions with Loop in Menu
+// Tab, Page Cursor Position Save and Menu Start Position set, every step against the Nav reference, with controls
+// (test_navrules.mjs)
+if (take("nav rules")) {
+  const { navRulesStatic, navRulesLab } = await import('../test/test_navrules.mjs');
+  const a = await navRulesStatic(), b = await navRulesLab();
+  console.log(`nav rules: static ${a.checks - a.bad.length}/${a.checks}, sessions ${b.checks - b.bad.length}/${b.checks}`);
+  [...a.bad, ...b.bad].forEach((x) => console.log('  ', x));
+  bad += a.bad.length + b.bad.length;
+}
 // subject detection's frames: the scene's subject boxes and DISP_FRAME's transform without firmware, then a play
 // session on E143 whose DISP_FRAME draws the frames from MDET's own table on the scene's rider while the setting names
 // motorsports, one on the EVF (with MENU in and out), one switched from the TFT to the EVF under camapp 1 (the frame

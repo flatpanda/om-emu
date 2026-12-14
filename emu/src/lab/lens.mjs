@@ -112,7 +112,7 @@ export class NativeLens {
     while (!this.ready() && lab.lab_time() - t0 < LENS_START_MS * 1e6) this.run(LENS_STEP_MS);
     if (!this.ready()) throw new NativeLensError(`the lens's start: after ${LENS_START_MS} ms flags ${JSON.stringify(this.flags())}, frames ${JSON.stringify(this.mcu.frames.slice(-12))}`);
     this.started = true;
-    this.log.push(['lens-start', `${(lab.lab_time() - t0) / 1e6} ms, ${this.mcu.frames.length} frames`]);
+    this.log.push(['lens-start', `${(lab.lab_time() - t0) / 1e6} ms, ${this.mcu.frames_n} frames`]);
   }
   // lab time, ms of it, inside the bring-up's step (as a wait's slices run it, src/lab/nav.mjs wait_until)
   run(ms) {
@@ -173,6 +173,6 @@ export class NativeLens {
   zoom(focal_mm) {
     if (this.mcu.setFocal(focal_mm)) this.log.push(['zoom', `${this.mcu.focal()} mm`]);
   }
-  status() { return { started: this.started, flags: this.flags(), frames: this.mcu.frames.length, counts: Object.fromEntries(this.mcu.counts), zoom: this.mcu.focal() }; }
+  status() { return { started: this.started, flags: this.flags(), frames: this.mcu.frames_n, counts: Object.fromEntries(this.mcu.counts), zoom: this.mcu.focal() }; }
   take_log() { return this.log.splice(0); }
 }

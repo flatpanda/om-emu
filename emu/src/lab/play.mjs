@@ -3682,6 +3682,15 @@ export class PlaySession extends N.NavSession {
       [lab, 'b2_trace'], [lab, 'module9_reads'], [lab, 'xcpu_log'], [this, 'steps'], [lab.kernel, '_delivered'],
       [lab, 'display_sends'], [lab, 'dispq'], [lab, 'dispq_replies'], [lab.lt, 'started']];
     if (lab.nk.intc !== null) lists.push([lab.nk.intc, 'log']);
+    // the records of the lab's models that grow with lab time (their counts, *_n, are kept whole for the summaries)
+    if (lab.display_task) lists.push([lab.display_task, 'taken']);
+    if (this.lens) lists.push([this.lens.mcu, 'frames']);
+    if (this.cpu2) lists.push([this.cpu2, 'started'], [this.cpu2, 'posts']);
+    if (this.cpu2?.osd) lists.push([this.cpu2.osd, 'taken'], [this.cpu2.osd, 'replies']);
+    if (this.camapp?.take?.shoe) lists.push([this.camapp.take.shoe, 'transfers']);
+    // S-CAMAPP's log: the next step's record takes it (take_log); between inputs an idle player grows it (about 10
+    // entries a second on the idle shooting screen, X), so that record keeps the last ones
+    if (this.camapp) lists.push([this.camapp, 'log']);
     if (!lab.write_sites.size) lists.push([lab, 'writes']);
     if (lab.value_sites.size) lists = lists.filter((x) => x[1] !== 'settings_log');
     return lists;

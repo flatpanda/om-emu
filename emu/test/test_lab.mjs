@@ -92,9 +92,10 @@ function replayBinding(image, eq) {
 }
 
 // PlaySession.trim bounds the harness logs of a long session (the browser player runs for hours). On a session at the
-// shooting screen: every array, Map or Set of the session, its lab, kernel, lab task and interrupt controller that
-// grows while the session idles must be one trim() cuts (trim_lists); and a trim that cuts the controller's log must
-// not lose the native deliveries presented after it (Kernel._native_seen indexes that log).
+// shooting screen: every array, Map or Set of the session, its lab, kernel, lab task and interrupt controller, and of
+// the lab's models they hold (four levels down), that grows while the session idles must be one trim() cuts
+// (trim_lists); and a trim that cuts the controller's log must not lose the native deliveries presented after it
+// (Kernel._native_seen indexes that log).
 export function trimTests() {
   const bad = [];
   let checks = 0;
@@ -104,15 +105,29 @@ export function trimTests() {
   try {
     const lab = s.lab, idle = (n) => { for (let i = 0; i < n; i++) { s.idle_slice(lab.lab_time() + 50000000); s.frame(); } };
     const owners = { session: s, lab, kernel: lab.kernel, lt: lab.lt, intc: lab.nk.intc };
-    const sizes = () => {
-      const m = new Map();
-      for (const [on, o] of Object.entries(owners)) {
-        if (o === null) continue;
-        for (const k of Object.keys(o)) { const v = o[k]; if (Array.isArray(v)) m.set(`${on}.${k}`, v.length); else if (v instanceof Map || v instanceof Set) m.set(`${on}.${k}`, v.size); }
+    // the owners' arrays, Maps and Sets, and those of the objects they hold, DEPTH levels down (the lab's models: the
+    // DISPLAY task, CPU 2, the native lens's MCU, the hot shoe, ...), by the path from the nearest owner; an array, Map
+    // or Set is not entered (its entries are records, not owners)
+    const DEPTH = 4;
+    const walk = () => {
+      const m = new Map(), at = new Map(), q = Object.entries(owners).filter(([, o]) => o !== null).map(([n, o]) => [o, n, 0]);
+      for (const [o] of q) at.set(o, null);
+      while (q.length) {
+        const [o, p, d] = q.shift();
+        at.set(o, p);
+        for (const k of Object.keys(o)) {
+          let v;
+          try { v = o[k]; } catch { continue; }
+          if (v === null || typeof v !== 'object' || ArrayBuffer.isView(v) || v instanceof ArrayBuffer) continue;
+          if (Array.isArray(v)) m.set(`${p}.${k}`, v.length);
+          else if (v instanceof Map || v instanceof Set) m.set(`${p}.${k}`, v.size);
+          else if (d < DEPTH && !at.has(v)) { at.set(v, null); q.push([v, `${p}.${k}`, d + 1]); }
+        }
       }
-      return m;
+      return { m, at };
     };
-    const name = (obj) => Object.entries(owners).find(([, o]) => o === obj)?.[0];
+    const sizes = () => walk().m;
+    const paths = walk().at, name = (obj) => paths.get(obj);
     const listed = new Set(s.trim_lists().map(([obj, n]) => `${name(obj)}.${n}`));
     idle(20);                  // past the start's one-off records (S-DISPQ's one idle request, from about 2 s on)
     const a = sizes();
@@ -124,6 +139,13 @@ export function trimTests() {
     const bounded = new Set(['lab.frames', 'lab.assumptions_in_use', 'lab.heap_sizes', 'lab.heap_free']);
     const grows = [...sizes()].filter(([k, n]) => n > (a.get(k) ?? 0) && !listed.has(k) && !bounded.has(k)).map(([k, n]) => `${k} ${a.get(k) ?? 0} -> ${n}`);
     if (grows.length) bad.push(`trim: grows while idling and trim() does not cut it: ${grows.join(', ')}`);
+    // the walk's control: the DISPLAY task's messages (K-DISPTASK, the default where the lab has the task) grow while
+    // the session idles, two levels below the session, and are seen there
+    if (lab.display_task) {
+      checks++;
+      const k = 'lab.display_task.taken', n = sizes().get(k);
+      if (!(n > (a.get(k) ?? Infinity)) || !listed.has(k)) bad.push(`trim: the walk does not see ${k} grow (${a.get(k)} -> ${n}) or trim_lists does not list it`);
+    }
     const intc = lab.nk.intc;
     checks++;
     if (intc === null || intc.log.length <= 50) bad.push(`trim: the controller log has ${intc?.log.length} entries, the check needs more than 50`);

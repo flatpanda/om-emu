@@ -54,10 +54,10 @@ export function installMemProbe(
 // (the firmware loaded, the rings and caches filled: the samples before it are the start), and the growth is the last
 // sample's ext less the base's, peak the largest after the base less it, in bytes. null: fewer samples than warm + 1.
 // test/test_memprobe.mjs bounds the growth on both isolates of a firmware-free host; a real session's file is read the
-// same way (emu/README.md, the host memory probe).
-export function extGrowth(rows, isolate, warm = 1) {
+// same way (emu/README.md, the host memory probe). field 'heap': the same of the heap (the worker's bound there).
+export function extGrowth(rows, isolate, warm = 1, field = 'ext') {
   const r = rows.filter((x) => x.isolate === isolate);
   if (r.length <= warm) return null;
-  const base = r[warm].ext, last = r[r.length - 1].ext;
-  return { base, last, growth: last - base, peak: Math.max(...r.slice(warm).map((x) => x.ext)) - base, samples: r.length };
+  const base = r[warm][field], last = r[r.length - 1][field];
+  return { base, last, growth: last - base, peak: Math.max(...r.slice(warm).map((x) => x[field])) - base, samples: r.length };
 }

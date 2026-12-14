@@ -8,7 +8,10 @@
 // both isolates take a forced-GC sample (the base), then after RUN more cycles another; each isolate's external growth
 // (extGrowth) must stay under BOUND. Negative controls: a leak injected in the lab thread (its session keeps every
 // composite) and one on the main thread (every frame message's buffer kept) must each reach BOUND on their own
-// isolate and only there. A real session's OM_HOST_MEM file is read with the same extGrowth (emu/README.md).
+// isolate and only there. The lab worker's heap is bounded the same way (HEAP_BOUND over the RUN cycles: the Player's
+// own lists, its ResultBox among them, which keeps no results when the host does), with its control: the session keeps
+// small objects every dial (leak 'heap'), which must reach HEAP_BOUND on the worker's heap and stay off its external
+// memory. A real session's OM_HOST_MEM file is read with the same extGrowth (emu/README.md).
 // Firmware-free standalone test:
 //   node emu/test/test_memprobe.mjs
 import fs from 'node:fs';
@@ -111,7 +114,7 @@ export async function memprobeTests() {
 }
 
 // ---- the external-memory bound
-export const WARM = 80, RUN = 120, BOUND = 6 * 1024 * 1024;
+export const WARM = 80, RUN = 120, BOUND = 6 * 1024 * 1024, HEAP_BOUND = 4 * 1024 * 1024;
 const FW = 320, FH = 240, LAB = { w: FW, h: FH, audioFrames: 4800, cardBytes: 96 * 1024 };   // memlab.mjs's sizes
 const ARGS = { idle: 'off', out: '<out>', us_clock: 'lab', touch: 'off', x_mutant: null, no_bgdraw: false, a15: 'off', device: 'tft',
   compose: 'boundary', debug_api: false, x_trim_keep: 2000 };
@@ -198,7 +201,7 @@ async function boundRun(memFile, leak = null) {
   if (bug) bad.push(`${leak ?? 'clean'} run: host: ${String(bug?.stack ?? bug).slice(0, 300)}`);
   if (proxy.ended?.type === 'crash') bad.push(`${leak ?? 'clean'} run: lab: ${proxy.ended.stack.slice(0, 300)}`);
   const rows = fs.existsSync(memFile) ? fs.readFileSync(memFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
-  return { main: extGrowth(rows, 'main', 1), worker: extGrowth(rows, 'worker', 1), kept: kept.length, bad };
+  return { main: extGrowth(rows, 'main', 1), worker: extGrowth(rows, 'worker', 1), workerHeap: extGrowth(rows, 'worker', 1, 'heap'), kept: kept.length, bad };
 }
 
 export async function memBoundTests() {
@@ -211,7 +214,7 @@ export async function memBoundTests() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'om-membound-'));
   try {
     const runs = {};
-    for (const leak of [null, 'worker', 'main']) {
+    for (const leak of [null, 'worker', 'main', 'heap']) {
       const r = await boundRun(path.join(dir, `${leak ?? 'clean'}.jsonl`), leak);
       runs[leak ?? 'clean'] = r;
       ok(r.bad.length === 0, r.bad.join('; '));
@@ -226,8 +229,15 @@ export async function memBoundTests() {
     ok(g('main', 'main') >= BOUND, `negative control (main-thread leak): main growth ${mib(g('main', 'main'))} under ${mib(BOUND)}`);
     ok(g('main', 'worker') < BOUND, `negative control (main-thread leak): worker growth ${mib(g('main', 'worker'))} not under ${mib(BOUND)}`);
     ok(runs.main.kept === WARM + RUN, `negative control (main-thread leak): ${runs.main.kept} frames kept, want ${WARM + RUN}`);
+    // the lab worker's heap (the Player's own lists over a long session, the session's trim): bounded the same way, and
+    // the heap control (the session keeps records it does not trim) passes HEAP_BOUND there, and only in the heap
+    const h = (run) => runs[run].workerHeap?.growth ?? NaN;
+    ok(h('clean') < HEAP_BOUND, `clean run: worker heap growth ${mib(h('clean'))} over ${RUN} cycles, not under ${mib(HEAP_BOUND)}`);
+    ok(h('heap') >= HEAP_BOUND, `negative control (lab-thread heap growth): worker heap growth ${mib(h('heap'))} under ${mib(HEAP_BOUND)}`);
+    ok(g('heap', 'worker') < BOUND, `negative control (lab-thread heap growth): worker external growth ${mib(g('heap', 'worker'))} not under ${mib(BOUND)}`);
     notes.push(`external growth over ${RUN} cycles: clean main ${mib(g('clean', 'main'))}, worker ${mib(g('clean', 'worker'))}; `
-      + `lab-thread leak worker ${mib(g('worker', 'worker'))}; main-thread leak main ${mib(g('main', 'main'))}`);
+      + `lab-thread leak worker ${mib(g('worker', 'worker'))}; main-thread leak main ${mib(g('main', 'main'))}; `
+      + `worker heap growth: clean ${mib(h('clean'))}, heap control ${mib(h('heap'))}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

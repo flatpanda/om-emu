@@ -395,7 +395,8 @@ export class Player {
     this.frame_seq = 0;
     this.frame = null;               // [png (null: no PNG here), device, lab_ns, sha16]
     this.box = new ResultBox(() => this.stop_seen);
-    this.results = this.box.results; // input seq -> the result (?sync=1)
+    this.results = this.box.results; // input seq -> the result (?sync=1); empty when the host keeps them (env.onResult)
+    this.answered_seq = undefined;   // with env.onResult: the seq of the last input answered
     this.log = [];
     this.log_written = 0;
     this.log_count = 0;
@@ -905,7 +906,10 @@ export class Player {
     const res = { record: lr, error, dropped: !rec && error === null && extra === null, frame_seq: this.frame_seq };
     if (extra !== null) Object.assign(res, extra);
     if (this.stop) this.stop_seen = true;                // a quit control's stop takes effect with its result
-    this.box.put(inp.seq, res);
+    // a host that keeps the results (env.onResult: the node host's main thread, host/proxy.mjs) has its own box; a
+    // second copy here would hold the last 500 results (a Card panel read's file among them) on the lab's heap
+    if (this.env.onResult) this.answered_seq = inp.seq;
+    else this.box.put(inp.seq, res);
     this.env.onResult?.(inp.seq, res);
   }
   stopping() { return this.stop || this.signalled; }
@@ -1130,7 +1134,7 @@ export class Player {
   apply(inp) {
     try { this._apply(inp); } catch (e) {
       if (!(e instanceof LabError)) throw e;
-      const answered = this.results.has(inp.seq);
+      const answered = this.env.onResult ? this.answered_seq === inp.seq : this.results.has(inp.seq);
       if (this.current === inp) this.current = null;
       this.fail(e);
       if (!answered) this.finish(inp, null, `${e.name}: ${cut(e.message, 2000)}`);

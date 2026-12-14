@@ -4,7 +4,8 @@
 // new composite of w x h 32-bit words (a step, so the Player publishes the frame) and emits one sound event of
 // audioFrames samples; a dial with id 'sample' takes a forced sample instead; a cardfiles read answers a new file of
 // cardBytes bytes. workerData: {args, flags, port, memFile, leak, w, h, audioFrames, cardBytes}; leak 'worker' is the
-// negative control's injected leak (the session keeps every composite). Node-only.
+// external-memory control's injected leak (the session keeps every composite), 'heap' the heap control's (the session
+// keeps HEAP_LEAK_N small objects per dial, as an untrimmed list of records keeps its entries). Node-only.
 import { workerData, parentPort } from 'node:worker_threads';
 import { Player } from '../src/lab/player.mjs';
 import { PortQueue } from '../host/portqueue.mjs';
@@ -18,6 +19,7 @@ const post = (m, transfer) => parentPort.postMessage(m, transfer);
 const wallClock = () => Number(process.hrtime.bigint()) / 1e9;
 const decode = (m) => ({ ...JSON.parse(m.text), seq: m.seq, t_wall: m.t_wall });
 const sample = createMemSampler(memFile, wallClock, { isolate: 'worker' });
+export const HEAP_LEAK_N = 2048;                     // leak 'heap': the objects kept per dial (about 64 KiB of heap)
 
 function fakeSession() {
   let lab_ns = 0, n = 0, pending = null;
@@ -41,6 +43,7 @@ function fakeSession() {
       const px = new Uint8Array(W * H * 4).fill(n & 0xff);
       px[0] = n >> 8;                                // a new composite each dial: a new sha, a new PNG
       if (leak === 'worker') kept.push(px);
+      if (leak === 'heap') kept.push(Array.from({ length: HEAP_LEAK_N }, (_, i) => ({ i, n })));   // JS objects: heap, not external
       return [W, H, px];
     },
     trim(keep) { if (lab.steps.length > keep) lab.steps.splice(0, lab.steps.length - keep); },

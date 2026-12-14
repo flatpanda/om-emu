@@ -85,7 +85,8 @@ export class LensMcu {
   constructor(lens = LENS_1240) {
     this.lens = lens;
     this.zoom = 0;                 // the zoom step the ring is at (S-SCENE's focal length, the nearest step)
-    this.frames = [];              // every frame: [name, reply length]
+    this.frames = [];              // every frame: [name, reply length] (the last ones: PlaySession.trim cuts it)
+    this.frames_n = 0;             // the frames, all of them
     this.counts = new Map();       // frame name -> times seen
   }
   // the zoom ring set to the step nearest focal_mm; true when the step changed
@@ -103,6 +104,7 @@ export class LensMcu {
     const data = h.call(this, f);
     const reply = data === null ? null : CHECKED(f.cls) ? Uint8Array.from([...data, 0]) : data;
     this.frames.push([name, reply ? reply.length : 0]);
+    this.frames_n += 1;
     const k = `${hx(f.cls)} ${hx(f.code)}`;
     this.counts.set(k, (this.counts.get(k) ?? 0) + 1);
     return reply;

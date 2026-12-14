@@ -71,8 +71,10 @@ export class HotShoe {
   constructor(lab) {
     this.lab = lab;
     this.f = fact('sio', SIO_E143);
-    this.transfers = [];       // {t_ns, tx (hex), rx: the receive kept with it (its count) or null, ended, closed}
-    this.ends = [];            // transfers ended, not delivered yet (their index)
+    this.transfers = [];       // {t_ns, tx (hex), rx: the receive kept with it (its count) or null, ended, closed}: the
+                               // last ones (PlaySession.trim cuts it after the step records)
+    this.transfers_n = 0;      // the transfers, all of them
+    this.ends = [];            // transfers ended, not delivered yet (the transfers' records)
     this.kept = null;          // the receive kept {count, buf, t_ns}
     this.closes = 0;
     this.mapped = false;       // H-SIOMAP ran here
@@ -121,9 +123,11 @@ export class HotShoe {
     if (kind === 1) this.fail(r, `a transfer on index ${index} of kind 1, whose end turns the line round (0x5005e9e5..0x5005ea72): not modelled`);
     if (this.record_byte(index, MODE) !== 0) this.fail(r, `mode 0's start on index ${index} in mode ${this.record_byte(index, MODE)}`);
     const tx = bytesHex(this.lab.sim.read(r.a0 >>> 0, n));
-    this.transfers.push({ t_ns: this.lab.lab_time(), tx, rx: this.kept && !this.kept.taken ? this.kept.count : null, ended: false, closed: false });
+    const t = { t_ns: this.lab.lab_time(), tx, rx: this.kept && !this.kept.taken ? this.kept.count : null, ended: false, closed: false };
+    this.transfers.push(t);
+    this.transfers_n += 1;
     if (this.kept) this.kept.taken = true;
-    this.ends.push(this.transfers.length - 1);
+    this.ends.push(t);
     h.finish_calls(r, {});
   }
   _rx(h, r) {
@@ -147,7 +151,7 @@ export class HotShoe {
   // ends it (0x5005ea80..0x5005ea99: the index's transmit completion, d0 the index, when one is registered)
   idle_step() {
     if (!this.ends.length) return false;
-    const lab = this.lab, S = SHOE_E143, t = this.transfers[this.ends.shift()];
+    const lab = this.lab, S = SHOE_E143, t = this.ends.shift();
     t.ended = true;
     const fn = lab.sim.u32(S.tx_done + 4 * S.index) >>> 0;
     if (fn) K.in_interrupt(lab.lt, () => lab.calls(disasm(fn), { d0: S.index }, ISR_SP, ISR_CALLER, LIMIT));
@@ -159,5 +163,5 @@ export class HotShoe {
     lab.step_storm += Math.ceil(ms * N.WAIT_STORM_PER_MS);
     lab.lt.elapse_until(lab.lab_time() + ms * 1e6, () => lab.lab_time(), (x) => lab.run_to_event(x), N.STEP_HOOKS * 4 + ms * N.WAIT_HOOKS_PER_MS);
   }
-  status() { return { transfers: this.transfers.length, last: this.transfers.at(-1) ?? null, kept: this.kept && this.kept.count, closes: this.closes, page: this.page && h8(this.page) }; }
+  status() { return { transfers: this.transfers_n, last: this.transfers.at(-1) ?? null, kept: this.kept && this.kept.count, closes: this.closes, page: this.page && h8(this.page) }; }
 }

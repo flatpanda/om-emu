@@ -73,7 +73,9 @@ export class DisplayTask {
     this.lab = lab;
     this.tid = null;
     this.queue = null;
-    this.taken = [];               // each message the task took: {step, cmd, words, from (the sender's task, word 1 aside)}
+    this.taken = [];               // each message the task took: {step, cmd, words, from (the sender's task, word 1 aside)};
+                                   // the last ones only (PlaySession.trim cuts it after the step records)
+    this.taken_n = 0;              // the messages taken, all of them
     this.lab_sends = [];           // H-DISPSEND: the lab's own commands {cmd, status}
     this.receives = 0;             // the task's calls of its receive
     this.waiting = false;          // in its receive since the last call of it
@@ -139,6 +141,7 @@ export class DisplayTask {
     const msg = lab.sim.read(r.sp + MSG_AT, 16), words = unpack('<4I', msg);
     const t = { step: lab.step_tag, cmd: words[2], words: words.map((w) => '0x' + w.toString(16)) };
     this.taken.push(t);
+    this.taken_n += 1;
     // the step's record (play.mjs, rec.dispq): one entry per message taken; its replies to queue 6 (S-DISPQ's) go here
     const rec = { ...t, replies: [] };
     if (lab.dispq) lab.dispq.push(rec);
@@ -241,6 +244,6 @@ export class DisplayTask {
     lab.sim.run([], true);
   }
   doc() {
-    return { tid: this.tid, queue: this.queue, receives: this.receives, taken: this.taken.length, lab_sends: this.lab_sends, ...(this.vsync_waits ? { vsync_waits: this.vsync_waits, vsync_ms: Math.round(this.vsync_ns / 1e4) / 100 } : {}), ...(this.hdmi_opens.length ? { hdmi_opens: this.hdmi_opens } : {}) };
+    return { tid: this.tid, queue: this.queue, receives: this.receives, taken: this.taken_n, lab_sends: this.lab_sends, ...(this.vsync_waits ? { vsync_waits: this.vsync_waits, vsync_ms: Math.round(this.vsync_ns / 1e4) / 100 } : {}), ...(this.hdmi_opens.length ? { hdmi_opens: this.hdmi_opens } : {}) };
   }
 }

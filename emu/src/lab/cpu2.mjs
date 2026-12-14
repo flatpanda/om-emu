@@ -102,7 +102,9 @@ export class Cpu2 {
     if (!this.cores) throw new FirmwareError('--cpu2 native: the machine has no second core (createMachine cores)');
     this.log = [];                   // [kind, detail]
     this.started = [];               // core 2's task starts [entry, name]
-    this.posts = [];                 // core 2's cross-core calls (sys_callrequest, CREQ, cpu_conn)
+    this.posts = [];                 // core 2's cross-core calls (sys_callrequest, CREQ, cpu_conn); started and posts
+                                     // keep the last ones (PlaySession.trim cuts them after the step records)
+    this.posts_n = 0;                // the posts, all of them
     this.devices = [];               // core 2's first device accesses [R/W, address, value, size, region, pc]
     this.run_devices = new Map();    // and after its boot, by context: {n, first [..., the bus error]}
     this.run_locks = new Map();      // the kernel's ISC lock byte's accesses after its boot, by context: count
@@ -175,6 +177,7 @@ export class Cpu2 {
     // the cross-core paths core 2 takes (cores spec 5.1), recorded with their arguments and the caller, run natively
     const post = (name, fmt) => (api) => {
       const R = api.R;
+      self.posts_n += 1;
       self.posts.push({ path: name, ...fmt(api), caller: h8(disasm(R[11] >>> 0)), task: self.current_task(api), insns: api.insns(),
         lab_ns: self.lab.lab_time() });
       return 'step';
@@ -316,18 +319,20 @@ export class Cpu2 {
   // request it takes and its reply.
   osd_route() {
     const lab = this.lab, b = lab.sim.read(OSD_QUEUE_WORD, 2), q = b[0] | b[1] << 8;
-    this.osd = { queue: q, routed: !!this.s.opts.camapp_native_tra, sent: 0, taken: [], replies: [] };
+    this.osd = { queue: q, routed: !!this.s.opts.camapp_native_tra, sent: 0, taken: [], replies: [], taken_n: 0, replies_n: 0 };   // taken, replies: the last ones (PlaySession.trim)
     const self = this, api16 = (api, a) => { const x = api.read(a, 2); return x[0] | x[1] << 8; };
     const add = new Map([
       [D(OSD_TAKEN), ['OSD_DRAW_CPU2 takes', (api) => {
         const sp = api.R[8] >>> 0, req = api.u32(sp + 84);
         const plane = req ? api.u32(req) : 0;
+        self.osd.taken_n += 1;
         self.osd.taken.push({ reply_queue: api.u32(sp + 72), command: api.u32(sp + 80), req: h8(req), base: h8(plane ? api.u32(plane) : 0),
           x: req ? api16(api, req + 4) : 0, y: req ? api16(api, req + 6) : 0, w: req ? api16(api, req + 8) : 0, h: req ? api16(api, req + 10) : 0,
           n: req ? api16(api, req + 24) : 0, bins: h8(req ? api.u32(req + 12) : 0), scale: req ? api.u32(req + 20) : 0, lab_ns: self.lab.lab_time() });
         return 'step';
       }]],
       [D(OSD_REPLY), ['OSD_DRAW_CPU2 replies', (api) => {
+        self.osd.replies_n += 1;
         self.osd.replies.push({ queue: api.R[0] & 0xffff, status: api16(api, api.R[6] >>> 0), lab_ns: self.lab.lab_time() });
         return 'step';
       }]]]);
@@ -361,8 +366,8 @@ export class Cpu2 {
   }
   status() {
     const st = this.cores.state(), intc = this.lab.sim.m.devices.intc;
-    return { ...st, pc: h8(disasm(st.pc)), boot: this.boot_result, started: this.started, posts: this.posts.length, idle_runs: this.idle_runs,
+    return { ...st, pc: h8(disasm(st.pc)), boot: this.boot_result, started: this.started, posts: this.posts_n, idle_runs: this.idle_runs,
       presented: intc.log2.presented, accepted: intc.log2.accepted, kicks: intc.kicks.length, polled: this.polled, cpu0_link: this.cpu0_tids, tasks: this.tasks_started,
-      osd: this.osd && { routed: this.osd.routed, sent: this.osd.sent, taken: this.osd.taken.length, replies: this.osd.replies.length } };
+      osd: this.osd && { routed: this.osd.routed, sent: this.osd.sent, taken: this.osd.taken_n, replies: this.osd.replies_n } };
   }
 }

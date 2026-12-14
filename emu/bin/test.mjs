@@ -541,21 +541,22 @@ if (take("the release route, rounds 2 and 4")) {
 // stopped by TAKE natively, after the power-on and after the menu's close (S-THRREADY at the dial's change); a power-on
 // in movie mode (S-THRREADY at TAKE_FUNC's through start, the mutant no-thrready; on E146 and E147 too, 4.1.41); the
 // power lever's off and a power-on (TAKE_FUNC_CP's stop: BC_EXEC command 1, the lens's camera-off; the mutant
-// bc-completion-all); the controls (the mutants no-fcsresult, no-takeae, no-fcsreq, no-throughend, no-thrready,
+// bc-completion-all); REC at P (docs/hle-gaps/4.3.md 4.3.50: HIGHRES on E143 and E146, RECORDING_MOVIE on E147 and on
+// E143 with MODE_CUSTOM_SW_2 at REC, left in MOV_READY); the controls (the mutants no-fcsresult, no-takeae, no-fcsreq, no-throughend, no-thrready,
 // no-exposeshoot against the start's events, and --take stand-in's S-TAKERDY route); E146 and E147 each in a process of
 // its own under control camapp 3 with CPUs 2 and 3 native, at their lever's SW_2 (docs/hle-gaps/4.1.md 4.1.34), S2 on
 // TAKE_MAIN's still states as on E143 (4.1.35)
 if (take("the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC before TAKE_MAIN) in play")) {
-  const { nativeSession, throughSession, recSession, powerSession, nativeControl } = await import('../test/test_take_native.mjs');
+  const { nativeSession, throughSession, recSession, recAtPSession, powerSession, nativeControl } = await import('../test/test_take_native.mjs');
   const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_take_native.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
-  const ns = await nativeSession(), nt = await throughSession(), nr = await recSession(), np = await powerSession(), nc = await nativeControl();
+  const ns = await nativeSession(), nt = await throughSession(), nr = await recSession(), nq = await recAtPSession(), np = await powerSession(), nc = await nativeControl();
   const others = await Promise.all(runs.map(async ([m, p]) => {
     const r = await p;
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
-  console.log(`the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC before TAKE_MAIN) in play: ${ns.checks - ns.bad.length}/${ns.checks}; the through start ${nt.checks - nt.bad.length}/${nt.checks}; REC at Movie ${nr.checks - nr.bad.length}/${nr.checks}; power off and on ${np.checks - np.bad.length}/${np.checks}; the controls ${nc.checks - nc.bad.length}/${nc.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
-  [...ns.bad, ...nt.bad, ...nr.bad, ...np.bad, ...nc.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
-  bad += ns.bad.length + nt.bad.length + nr.bad.length + np.bad.length + nc.bad.length + others.filter(([, rc]) => rc !== 0).length;
+  console.log(`the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC before TAKE_MAIN) in play: ${ns.checks - ns.bad.length}/${ns.checks}; the through start ${nt.checks - nt.bad.length}/${nt.checks}; REC at Movie ${nr.checks - nr.bad.length}/${nr.checks}; REC at P ${nq.checks - nq.bad.length}/${nq.checks}; power off and on ${np.checks - np.bad.length}/${np.checks}; the controls ${nc.checks - nc.bad.length}/${nc.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...ns.bad, ...nt.bad, ...nr.bad, ...nq.bad, ...np.bad, ...nc.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += ns.bad.length + nt.bad.length + nr.bad.length + nq.bad.length + np.bad.length + nc.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // S-DISPQ's queue (test_dispq.mjs, docs/hle-gaps/4.1.md 4.1.9): the discipline's order without firmware, and under
 // control camapp 3 PLAY at the start's end: task 168's synchronous cmd 4, sent while cmd 15 waits, kept and run after
@@ -644,13 +645,15 @@ if (take("S-IOEXP's GIO extension write")) {
 // STANDBY, no card file, a picture at P after it; its controls (the mutant takerdy-no-prepare: 4.3.44's state, left in
 // MOV_READY; camapp 1: S-RELSEQ's recording); the power lever's off at Movie on both TAKE routes (in the standby,
 // after a recording, during one; docs/hle-gaps/4.1.md 4.1.32's 2026-12-04 note) with the mutants takeae-500 and
-// no-shutdown-wait; TAKE_MAIN's own answer to the prepare under --take probe (H-TAKEMAIN)
+// no-shutdown-wait; TAKE_MAIN's own answer to the prepare under --take probe (H-TAKEMAIN); REC at P (4.3.50): HIGHRES
+// by MODE_CUSTOM_SW_2's default (High Res Shot on and off, no movie), and with the setting at REC on --take stand-in
+// the movie as at Movie
 if (take("the mode dial's Movie (E143 default, A-AUDIO-2)")) {
-  const { movieDialSession, movieDialControl, movieRecSession, moviePowerSession, movieRecProbe } = await import('../test/test_moviedial.mjs');
-  const ms = await movieDialSession(), mc = await movieDialControl(), mr = await movieRecSession(), mw = await moviePowerSession(), mp = await movieRecProbe();
-  console.log(`the mode dial's Movie (E143 default, A-AUDIO-2): ${ms.checks - ms.bad.length}/${ms.checks}; its control (the RX interrupt withheld) ${mc.checks - mc.bad.length}/${mc.checks}; REC at Movie ${mr.checks - mr.bad.length}/${mr.checks}; the lever's off at Movie ${mw.checks - mw.bad.length}/${mw.checks}; TAKE_MAIN's prepare (--take probe) ${mp.checks - mp.bad.length}/${mp.checks}`);
-  [...ms.bad, ...mc.bad, ...mr.bad, ...mw.bad, ...mp.bad].forEach((x) => console.log('  ', x));
-  bad += ms.bad.length + mc.bad.length + mr.bad.length + mw.bad.length + mp.bad.length;
+  const { movieDialSession, movieDialControl, movieRecSession, recAtPSession, moviePowerSession, movieRecProbe } = await import('../test/test_moviedial.mjs');
+  const ms = await movieDialSession(), mc = await movieDialControl(), mr = await movieRecSession(), mq = await recAtPSession(), mw = await moviePowerSession(), mp = await movieRecProbe();
+  console.log(`the mode dial's Movie (E143 default, A-AUDIO-2): ${ms.checks - ms.bad.length}/${ms.checks}; its control (the RX interrupt withheld) ${mc.checks - mc.bad.length}/${mc.checks}; REC at Movie ${mr.checks - mr.bad.length}/${mr.checks}; REC at P ${mq.checks - mq.bad.length}/${mq.checks}; the lever's off at Movie ${mw.checks - mw.bad.length}/${mw.checks}; TAKE_MAIN's prepare (--take probe) ${mp.checks - mp.bad.length}/${mp.checks}`);
+  [...ms.bad, ...mc.bad, ...mr.bad, ...mq.bad, ...mw.bad, ...mp.bad].forEach((x) => console.log('  ', x));
+  bad += ms.bad.length + mc.bad.length + mr.bad.length + mq.bad.length + mw.bad.length + mp.bad.length;
 }
 // the recording time under REC at Movie on E143's default (test_moviedial.mjs movieRecTimeSession; docs/hle-gaps/4.3.md
 // 4.3.46, 4.3.47): the GUI's getTime poll, getMovieTime from START_SHOOTING_MOVIE to STOP_SHOOTING_MOVIE; S-MOVFRAMES'

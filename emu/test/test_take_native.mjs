@@ -31,6 +31,11 @@
 //                   in 117, STANDBY); back at P a full shot takes a picture; then (after the power-on) REC at P twice:
 //                   TAKE_POWER_MANAGER's slot 1 (the A53) to state 2 and back to 0 through CA53_POWER_MNG_REQ, which
 //                   S-TAKEREQ answers (4.1.32)
+//   recAtPSession   (E143, E146, E147) REC at the mode dial's P by the REC key's still function MODE_CUSTOM_SW_2's
+//                   blank-store default (docs/hle-gaps/4.3.md 4.3.50): HIGHRES on E143 and E146 (High Res Shot on, then
+//                   off; no MovieOn, no prepare), RECORDING_MOVIE on E147; on E143 with the setting at REC (44) too:
+//                   MovieOn, MOV_READY and TAKE_MAIN's prepare, which posts no take-ready event at P (no RecReady, left
+//                   in MOV_READY: the open state)
 //   controls        the mutants on the native route: no-fcsresult (TAKE_MAIN stays in RdyFcsRdy1 with the result and end
 //                   pending, 0x42, no 781 or 794), no-takeae (TAKE_EXPOSE's 0x400 posts EXP_MOVIE 0x502 natively and
 //                   TAKE_MAIN waits for its token 11 in RdyFcsRdy1, no 794; the session is closed before EXP_MOVIE's 2 s
@@ -57,7 +62,7 @@
 //                   RdyAbort 0x401, the shot's 782 after the power manager's status publish where that falls after the
 //                   shot, else at the next S1; the mutant no-aehold (the 0x601's AE answered after its step) leaves
 //                   TAKE_EXPOSE in 5, StlTake's TAKE_FOCUS RELEASE_END, and the next S1's 0x400 logs 0x0e001f04
-//   node emu/test/test_take_native.mjs [session|through|rec|power|still|control]
+//   node emu/test/test_take_native.mjs [session|through|rec|recp|power|still|control]
 import { fileURLToPath } from 'node:url';
 import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { QID } from '../src/lab/take.mjs';
@@ -477,6 +482,87 @@ export async function recSession() {
   return { checks, bad };
 }
 
+// REC at the mode dial's P (docs/hle-gaps/4.3.md 4.3.50): the REC key's function in still modes is the setting
+// MODE_CUSTOM_SW_2 (the key table's row of key 11, E143's 0x612c36bc; ids by the body's own name table), whose
+// blank-store default makes REC at P function HIGHRES on E143 and E146 (754) and RECORDING_MOVIE on E147 (44; X).
+// The function's name is its row in the image's function name table ({id, 2, name} rows from NONE's, found by the
+// rule funcNames below). HIGHRES toggles High Res Shot (MODE_PIXSHIFT_SR_MENU) and starts no movie; RECORDING_MOVIE
+// at P goes the components' movie route (MovieOn, MOV_READY) and the prepare's take-ready runs in TAKE_MAIN, which
+// posts no take-ready event at P (the open state, 4.3.50: no RecReady, the sequence left in MOV_READY)
+const FUNC_DIRECT_RUN = A(0x51068E37);
+const PHASE_STILL = 101, PHASE_MOV_READY = 113, MOVIE_ON = 829, REC_READY = 344, TAKE_READY_EVENT = 0x04080032;
+function funcNames(image, base) {
+  const b = Buffer.from(image.buffer, image.byteOffset, image.byteLength), s = b.indexOf(Buffer.from('NONE\0TEST_TAKE\0'));
+  if (s < 0) throw new Error('funcNames: no NONE / TEST_TAKE strings in the image');
+  for (let i = 0; i + 24 <= b.length; i += 4) {
+    if (b.readUInt32LE(i) !== 0 || b.readUInt32LE(i + 4) !== 0 || b.readUInt32LE(i + 8) !== base + s || b.readUInt32LE(i + 12) !== 1 || b.readUInt32LE(i + 16) !== 2 || b.readUInt32LE(i + 20) !== base + s + 5) continue;
+    const names = new Map();
+    for (let o = i; o + 12 <= b.length; o += 12) {
+      const id = b.readUInt32LE(o), p = b.readUInt32LE(o + 8) - base;
+      if (p < 0 || p >= b.length || id > 1000) break;
+      let t = ''; for (let k = p; b[k] && t.length < 48; k++) t += String.fromCharCode(b[k]);
+      names.set(id, t);
+    }
+    return names;
+  }
+  throw new Error('funcNames: no {0, 0, NONE}, {1, 2, TEST_TAKE} rows in the image');
+}
+export async function recAtPSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage } = await import('../checks/lib/env.mjs');
+  const { IMAGE_BASE, fact } = await import('../src/fw/model.mjs');
+  const names = funcNames(loadImage(), IMAGE_BASE), ids = settingNames(MODEL);
+  const SW2 = ids.id('MODE_CUSTOM_SW_2'), PIXSHIFT = ids.id('MODE_PIXSHIFT_SR_MENU');
+  const fd = fact('func_direct.id', { sp: 28 });
+  // the body's default; on E143 also MODE_CUSTOM_SW_2 set to REC (44, its E143 value) through the settings' setter and
+  // the dial's step to Movie and back (the components' trigger set follows the mode change)
+  for (const assign of ON_LAB_MODEL ? [null, 44] : [null]) {
+    const tag = `--take native, REC at P${assign === null ? '' : `, MODE_CUSTOM_SW_2 = ${assign}`}`;
+    let x = null;
+    try {
+      x = await open();
+      const { pl, s, lab, ca, take, idle, dial, seq, state } = x;
+      const funcs = [];
+      lab.observe(FUNC_DIRECT_RUN, (l, r) => funcs.push(fd.reg ? r[fd.reg] >>> 0 : lab.sim.u32((r.sp >>> 0) + fd.sp)), 'test: the function direct\'s id');
+      idle(1000);
+      if (assign !== null) {
+        const { API_SET } = await import('../src/lab/menu.mjs');
+        lab.call(API_SET, { d0: SW2, d1: assign }, null, null, 50000000);
+        s.settle('test MODE_CUSTOM_SW_2');
+        idle(300); dial('MOVIE'); idle(1500); dial('P'); idle(1500);
+      }
+      const sw2 = lab.get(SW2), sr0 = lab.get(PIXSHIFT), r0 = take.requests.length;
+      seq.length = 0; funcs.length = 0;
+      s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(3000);
+      const first = seq.splice(0), f1 = funcs.splice(0), rq = take.requests.slice(r0), fname = names.get(f1[0]);
+      const want = MODEL === 'E147' || assign !== null ? 'RECORDING_MOVIE' : 'HIGHRES';
+      ok(f1.length >= 1 && f1.every((f) => f === f1[0]) && fname === want, `${tag}: MODE_CUSTOM_SW_2 ${sw2}: REC at P runs function ${f1} (${fname}; want ${want})`);
+      if (want === 'HIGHRES') {
+        const sr1 = lab.get(PIXSHIFT);
+        ok(sr0 === 0 && sr1 !== 0, `${tag}: HIGHRES turns High Res Shot on: MODE_PIXSHIFT_SR_MENU ${sr0} -> ${sr1}`);
+        ok(first.length > 0 && first.every((e) => e.startsWith(`${PHASE_STILL}:`) && e !== `${PHASE_STILL}:${MOVIE_ON}`) && !rq.some((q) => q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && q.command === 2),
+          `${tag}: no movie: every sequence event in STANDBY (101), no MovieOn (829), no prepare (TAKE_EXEC 2): ${first.slice(0, 10)}`);
+        seq.length = 0;
+        s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(2000);
+        ok(lab.get(PIXSHIFT) === 0 && funcs.length === 1 && funcs[0] === f1[0] && seq.every((e) => e.startsWith(`${PHASE_STILL}:`)), `${tag}: the second REC turns it off: MODE_PIXSHIFT_SR_MENU ${lab.get(PIXSHIFT)}, functions ${funcs}, ${seq.slice(0, 8)}`);
+      } else {
+        const on = first.indexOf(`${PHASE_STILL}:${MOVIE_ON}`);
+        ok(on >= 0 && first[on + 1]?.startsWith(`${PHASE_MOV_READY}:`), `${tag}: REC at P is MovieOn (829) in 101, then MOV_READY (113): ${first.slice(0, 10)}`);
+        const prep = rq.findIndex((q) => q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && q.command === 2);
+        ok(prep >= 0 && rq[prep].state === 0, `${tag}: TAKE_MAIN takes the prepare (TAKE_EXEC 2) in Idle: ${JSON.stringify(rq[prep])}`);
+        // (the open state, 4.3.50: at Movie TAKE_MAIN posts 0x04080032 and the sequence takes 794 and 344)
+        ok(!rq.some((q) => q.dir === 'out' && q.task === 'TAKE_MAIN' && q.event === TAKE_READY_EVENT) && !first.includes(`${PHASE_MOV_READY}:${REC_READY}`) && first.at(-1)?.startsWith(`${PHASE_MOV_READY}:`),
+          `${tag}: the take-ready at P posts no 0x04080032, no RecReady (344), the sequence left in MOV_READY (113): ${first.slice(-6)}, TAKE_MAIN in ${state()}`);
+      }
+      ok(pl.phase === 'running', `${tag}: the session runs on (${pl.phase})`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
+  return { checks, bad };
+}
+
 // the power lever's off and a power-on on the native route (4.1.32's power-cycle note): TAKE_FUNC_CP's stop (its command
 // 1) asks BC_EXEC command 1, whose parameter holds no completion (BC's command 1 reads none: S-TAKEREQ replies with its
 // token 0x40 alone), and LENS_EXEC 2, LENS_MAIN's camera-off, which saves the lens data cache (S-LENSNAND: two areas
@@ -730,11 +816,11 @@ export async function nativeControl() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: nativeSession, through: throughSession, rec: recSession, power: powerSession, still: stillSession, control: nativeControl };
+  const parts = { session: nativeSession, through: throughSession, rec: recSession, recp: recAtPSession, power: powerSession, still: stillSession, control: nativeControl };
   const run = which === 'all' ? Object.keys(parts) : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_take_native.mjs: ${k}: not session, through, rec, power, still or control`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_take_native.mjs: ${k}: not session, through, rec, recp, power, still or control`); process.exit(2); }
     const r = await parts[k]();
     console.log(`TAKE natively on ${MODEL} (--take native) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((v) => console.log('  ', v));

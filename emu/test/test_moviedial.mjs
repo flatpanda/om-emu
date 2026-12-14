@@ -34,6 +34,15 @@
 //                  no 344, the sequence left in 113, no picture at P), and control camapp 1 (S-RELSEQ's recording,
 //                  RECORDING_MOVIE at the first press, its recording time off S-CARD's movie time, no file on the card
 //                  either, and a picture at P after it)
+//   recAtPSession  (E143; docs/hle-gaps/4.3.md 4.3.50) REC at the dial's P: the REC key's still function is the setting
+//                  MODE_CUSTOM_SW_2 (48), whose blank-store default (754, the default table's; the movie mode's
+//                  MODE_MOVIE_CUSTOM_SW_2 1237 is 44, REC) maps to function 123, HIGHRES: on the default its press
+//                  handler and release step run once, High Res Shot turns on (MODE_PIXSHIFT_SR_MENU 0 -> 2) and the
+//                  second REC turns it off; no MovieOn, every sequence event in STANDBY, no recorder prepare, and the
+//                  components' trigger sets carry no MovieOn event. The control (--take stand-in, MODE_CUSTOM_SW_2 set
+//                  to 44 through the setter, the dial to Movie and back): the trigger set takes 0x0200120a as MovieOn
+//                  at P, REC runs RECORDING_MOVIE (27), and the movie goes as at Movie (829, 113, 344, 340 in 114, 115;
+//                  the second REC 1097, 341, back to 101)
 //   movieRecProbe  (E143, --take probe with control camapp 3 and --cpu2 native: TAKE_MAIN natively, H-TAKEMAIN) the
 //                  firmware's own answer to the prepare: the application's synchronous TAKE_EXEC command 2 goes to
 //                  TAKE_MAIN, which takes it in Idle with the handler 0x503a1187 (Idle's command 0's body), replies
@@ -65,7 +74,7 @@
 //                  every poll, the copy at code 0 and 0 frames, the query logging 0x39000903, the counter not
 //                  counting; the copy written as a set-up would (code 60, 750 frames) gives 12 s recorded and redraws
 //                  the counter's box; written back, 0 s again
-//   node emu/test/test_moviedial.mjs [session|control|rec|power|probe|time]
+//   node emu/test/test_moviedial.mjs [session|control|rec|recp|power|probe|time]
 import { fileURLToPath } from 'node:url';
 
 const MODE_EXPOSE = 24, WD_MISSED = 0x06106002, WD_RESET = 0x06106005;
@@ -330,6 +339,90 @@ export async function movieRecSession() {
   return { checks, bad };
 }
 
+// REC at the mode dial's P (docs/hle-gaps/4.3.md 4.3.50), E143's addresses: the REC key (0x0200120a, the application's
+// key 0x01000006 press, 0x01000007 release) is the key table 0x612c36bc's row of key 11, whose function property is
+// MODE_CUSTOM_SW_2 (48) in still modes and MODE_MOVIE_CUSTOM_SW_2 (1237) in movie mode; the value maps to a function by
+// the table 0x612c388c (754 -> 123, 44 -> 27), whose name is row id of the name table 0x612c303c ({id, 2, name}).
+// Function 123 (HIGHRES) runs 0x510692ac -> 0x5106e06e at the press (endCtrlRelease, CLEAR SHOOTING FUNC 123) and
+// 0x5106e171 at the release, which writes MODE_PIXSHIFT_SR_MENU (770). The components' trigger set 0x50cb032e takes
+// MovieOn's application event at (128,sp) on entry (0x6036497c, which the registration 0x50ca4637 reads)
+const KEY_SW2 = 48, KEY_MOVIE_SW2 = 1237, PIXSHIFT_SR = 770, FUNC_NAMES = 0x612C303C, FUNC_HIGHRES = 123, FUNC_MOVIE = 27;
+const VAL_HIGHRES = 754, VAL_REC = 44, HIGHRES_PRESS = 0x5106E06E, HIGHRES_RELEASE = 0x5106E171, FUNC_DIRECT = 0x51068E37;
+const TRIGGER_SET = 0x50CB032E, REC_EVENT = 0x0200120A, REC_PREPARE = 0x50BF19F9;
+export async function recAtPSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { Settings } = await import('../refs/settings.mjs');
+  const { loadImage } = await import('../checks/lib/env.mjs');
+  const ref = new Settings(loadImage());
+  // the firmware's own defaults (D: the default table 0x605f9200, no region row sets them)
+  ok(ref.raw_default(KEY_SW2)[0] === VAL_HIGHRES && ref.raw_default(KEY_MOVIE_SW2)[0] === VAL_REC,
+    `the default table: MODE_CUSTOM_SW_2 ${JSON.stringify(ref.raw_default(KEY_SW2))} (want ${VAL_HIGHRES}), MODE_MOVIE_CUSTOM_SW_2 ${JSON.stringify(ref.raw_default(KEY_MOVIE_SW2))} (want ${VAL_REC})`);
+  // the default (--take native) as the camera starts; the control: --take stand-in with MODE_CUSTOM_SW_2 set to REC
+  // (44) through the settings' setter and the dial's step to Movie and back (the trigger set follows a mode change)
+  for (const [tag, assign, extra] of [['the default', null, {}], ['--take stand-in, MODE_CUSTOM_SW_2 = 44 (REC)', VAL_REC, { take: 'stand-in' }]]) {
+    let x = null;
+    try {
+      x = await open(null, null, extra);
+      const { s, lab, idle, dial } = x, ca = s.camapp;
+      const str = (a) => { let t = ''; for (let c; (c = lab.sim.read(a + t.length, 1)[0]) && t.length < 32;) t += String.fromCharCode(c); return t; };
+      const fname = (id) => (lab.sim.u32(FUNC_NAMES + 12 * id) === id ? str(lab.sim.u32(FUNC_NAMES + 12 * id + 8) >>> 0) : null);
+      const seq = [], funcs = [], movieOn = [], hits = { press: 0, release: 0, prepare: 0, start: 0 };
+      let last = null;
+      lab.observe(SEQ_PHASE_EVENT, (l, r) => { last = r.d3 >>> 0; const e = lab.sim.u32((r.sp >>> 0) + 16) & 0xFFFF; if (e !== 944) seq.push([last, e]); }, 'test: the sequence\'s phase and event');
+      lab.observe(FUNC_DIRECT, (l, r) => funcs.push(lab.sim.u32((r.sp >>> 0) + 28)), 'test: the function direct\'s id');
+      lab.observe(TRIGGER_SET, (l, r) => movieOn.push(lab.sim.u32((r.sp >>> 0) + 128) >>> 0), 'test: the trigger set\'s MovieOn event');
+      lab.observe(HIGHRES_PRESS, () => { hits.press += 1; }, 'test: HIGHRES at the press');
+      lab.observe(HIGHRES_RELEASE, () => { hits.release += 1; }, 'test: HIGHRES at the release');
+      lab.observe(REC_PREPARE, () => { hits.prepare += 1; }, 'test: the recorder\'s prepare');
+      lab.observe(REC_START, () => { hits.start += 1; }, 'test: the recorder\'s start');
+      const rec = () => { s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); };
+      idle(1000);
+      if (assign !== null) {
+        const { API_SET } = await import('../src/lab/menu.mjs');
+        lab.call(API_SET, { d0: KEY_SW2, d1: assign }, null, null, 50000000);
+        s.settle('test MODE_CUSTOM_SW_2');
+        idle(300); dial('MOVIE'); idle(1500);
+        movieOn.length = 0;
+        dial('P'); idle(1500);
+        ok(lab.get(24) === 3 && lab.get(KEY_SW2) === VAL_REC && movieOn.length > 0 && movieOn.at(-1) === REC_EVENT,
+          `${tag}: back at P (MODE_EXPOSE ${lab.get(24)}) the components' trigger set takes REC (0x0200120a) as MovieOn: ${movieOn.map((v) => v.toString(16))}`);
+        seq.length = 0; funcs.length = 0;
+        rec(); idle(3000);
+        const first = seq.splice(0), f1 = funcs.splice(0);
+        ok(f1.length >= 1 && f1.every((f) => f === FUNC_MOVIE) && fname(FUNC_MOVIE) === 'RECORDING_MOVIE' && hits.press === 0,
+          `${tag}: REC at P runs RECORDING_MOVIE (${FUNC_MOVIE}, ${fname(FUNC_MOVIE)}), not HIGHRES: functions ${f1}, HIGHRES ${hits.press}`);
+        const on = first.findIndex(([p, e]) => p === PHASE_STILL && e === MOVIE_ON);
+        ok(on >= 0 && first[on + 1]?.[0] === PHASE_MOV_READY && first.some(([p, e]) => p === PHASE_MOV_READY && e === REC_READY) && first.some(([p, e]) => p === PHASE_MOV_FINISH && e === REC_STARTED) && last === PHASE_MOV_RECORDING && hits.prepare === 1 && hits.start === 1,
+          `${tag}: REC at P is MovieOn (829) in 101, MOV_READY, RecReady (344), 340 in 114, MOV_RECORDING (115), as at Movie: ${JSON.stringify(first.slice(0, 14))}, ${JSON.stringify(hits)}, phase ${last}`);
+        rec(); idle(2000);
+        const second = seq.splice(0);
+        ok(second.some(([p, e]) => p === PHASE_MOV_RECORDING && e === REC_STOP) && second.some(([p, e]) => p === PHASE_MOV_STOP && e === REC_STOPPED) && last === PHASE_STILL,
+          `${tag}: the second REC stops it: 1097 in 115, 341 in 117, back in STANDBY (101): ${JSON.stringify(second.slice(0, 12))}, phase ${last}`);
+      } else {
+        ok(lab.get(24) === 3 && lab.get(KEY_SW2) === VAL_HIGHRES && lab.get(KEY_MOVIE_SW2) === VAL_REC && lab.get(PIXSHIFT_SR) === 0,
+          `${tag}: at P (MODE_EXPOSE ${lab.get(24)}) MODE_CUSTOM_SW_2 reads ${lab.get(KEY_SW2)} (want ${VAL_HIGHRES}), MODE_MOVIE_CUSTOM_SW_2 ${lab.get(KEY_MOVIE_SW2)} (want ${VAL_REC}), MODE_PIXSHIFT_SR_MENU ${lab.get(PIXSHIFT_SR)}`);
+        seq.length = 0; funcs.length = 0; movieOn.length = 0;
+        rec(); idle(2000);
+        const first = seq.splice(0), f1 = funcs.splice(0), sr1 = lab.get(PIXSHIFT_SR), h1 = { ...hits };
+        ok(f1.length === 1 && f1[0] === FUNC_HIGHRES && fname(FUNC_HIGHRES) === 'HIGHRES' && h1.press === 1 && h1.release === 1,
+          `${tag}: REC at P runs function ${FUNC_HIGHRES} (${fname(FUNC_HIGHRES)}), its press handler and its release step once each: functions ${f1}, ${JSON.stringify(h1)}`);
+        ok(sr1 === 2, `${tag}: HIGHRES turns High Res Shot on: MODE_PIXSHIFT_SR_MENU 0 -> ${sr1}`);
+        ok(first.length > 0 && first.every(([p, e]) => p === PHASE_STILL && e !== MOVIE_ON) && h1.prepare === 0 && h1.start === 0 && movieOn.length > 0 && movieOn.every((v) => v === 0),
+          `${tag}: no movie: every sequence event in STANDBY (101), no MovieOn (829), no recorder prepare or start; the trigger sets High Res Shot's change makes have no MovieOn event: ${JSON.stringify(first.slice(0, 10))}, ${JSON.stringify(h1)}, ${movieOn.map((v) => v.toString(16))}`);
+        rec(); idle(2000);
+        const second = seq.splice(0), f2 = funcs.splice(0);
+        ok(f2.length === 1 && f2[0] === FUNC_HIGHRES && lab.get(PIXSHIFT_SR) === 0 && hits.press === 2 && second.every(([p, e]) => p === PHASE_STILL && e !== MOVIE_ON) && hits.prepare === 0,
+          `${tag}: the second REC runs HIGHRES again and turns High Res Shot off: functions ${f2}, MODE_PIXSHIFT_SR_MENU ${lab.get(PIXSHIFT_SR)}, ${JSON.stringify(hits)}, ${JSON.stringify(second.slice(0, 8))}`);
+      }
+      ok(x.pl.phase === 'running', `${tag}: the session runs on: ${x.pl.phase}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
+  return { checks, bad };
+}
+
 // the power lever's off at the dial's Movie (docs/hle-gaps/4.1.md 4.1.32's 2026-12-04 note), on --take native and
 // --take stand-in: in the movie standby (before any REC, and after a recording's start and stop) and during a
 // recording. TAKE_EXPOSE's state byte and EXP's error log 0x0e001f04 (TAKE_EXPOSE's state checks); TRA 692, the movie
@@ -560,11 +653,11 @@ export async function movieRecTimeSession() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession };
+  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession };
   const run = which === 'all' ? Object.keys(parts) : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec, power, probe or time`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec, recp, power, probe or time`); process.exit(2); }
     const r = await parts[k]();
     console.log(`the mode dial's Movie (E143) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

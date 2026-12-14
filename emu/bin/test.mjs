@@ -61,7 +61,8 @@
 // OM_CADUCEUS, Caduceus' .hook_su run by S2 at COLOR (test_stillsetup.mjs), TAKE's shot allocated and freed over 20
 // pictures on E143, E146 and E147 (test_shotalloc.mjs), 8 full shots under camapp 3 on E143, E146 and E147 with
 // SERV_MAIN started and its control stopping at the fifth (test_servmain.mjs), TAKE's own fills of the shot against S-EXIFPRM's copies
-// on the same three (test_takefills.mjs), the still's stage builders called standalone on stock E122,
+// on the same three (test_takefills.mjs), the EXIF FNumber and ISO from TAKE_MAIN's own fills on the default route on
+// the same three (test_exifsrc.mjs), the still's stage builders called standalone on stock E122,
 // E143 and E147 on a job the test writes, with their read sets (test_stages.mjs, A-STAGEJOB), every caduceus-om3
 // release against its pins when
 // OM_CADUCEUS names a checkout
@@ -1529,6 +1530,19 @@ if (take("H-TAKEFILLS (E143)")) {
     const lines = (r.stdout + r.stderr).trim().split('\n');
     console.log(lines.find((l) => /^H-TAKEFILLS \(/.test(l)) ?? `H-TAKEFILLS (${m}): FAILED`);
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ') || !/^H-TAKEFILLS \(/.test(l)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
+  }
+}
+// the EXIF FNumber and ISO from their sources on TAKE's native route (test_exifsrc.mjs; docs/hle-gaps/4.3.md 4.3.48):
+// the default session's TAKE_MAIN lens fill and strobe request natively, H-STBPROP at the strobe's bring-up, the files'
+// ISO the record's Sv and FNumber the plan's Av at two scenes, and without the lens fill the template's 0/10; on E143,
+// E146 and E147, each in a process of its own
+if (take("EXIF FNumber and ISO")) {
+  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_exifsrc.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  for (const [m, run] of runs) {
+    const r = await run;
+    const lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(lines.find((l) => /^EXIF FNumber and ISO from their sources \(/.test(l)) ?? `EXIF FNumber and ISO from their sources (${m}): FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ') || !/^EXIF FNumber and ISO/.test(l)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
   }
 }
 // the still's stage builders on stock firmware (test_stages.mjs, A-STAGEJOB): the units, then each builder called

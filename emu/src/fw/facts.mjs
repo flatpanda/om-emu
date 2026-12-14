@@ -2968,6 +2968,42 @@ export function deferredCalls(img) {
   if (init === undefined) throw new Error(`deferredCalls: the trigger init's stores at ${h8(0x50000000 + p)} have no entry a call reaches`);
   return { init: 0x50000000 + init, triggers: w, irqs };
 }
+// The queue bind tables' init (H-QUEUEBIND, src/lab/display.mjs boot_time; docs/hle-gaps/4.6.md 4.6.20): the call the
+// boot makes between its marks "QIS" and "QIE" at stage 0_3..0_l, `mov QIS,a0; call MARK; call INIT; mov QIE,a0` (E143
+// 0x50023f85..0x50023f99: INIT 0x5002bfb9, D). The mark string is found in the block (once, NUL-ended, on every unpacked
+// body), its one `mov imm32,a0` (fc dc) gives the site and the second call after it the init. Two forms (D): the E143
+// and E144 families' sets the per-CPU pointers of the queue-to-flag records (`call GETTER; mov a0,(PTR)` per CPU, then
+// `ret`: E143 0x5002bfb9, four, PTR 0xa3258350..5c; E144 0x50030320, three, PTR 0xa2627690..98), which OlyQeWr and the
+// bind (E143 0x5002c246, 0x5002c285) read; E134's, E125's and the E118 family's clears the bound flag word (+4) of 255
+// 12-byte records for each of three CPUs of a fixed array (`clr d1; mov BASE+4,a1; ...; add 3060,a1; cmp 3,d1`: E134
+// 0x500302c9, E129 0x5003133b, E118 0x5004827f), where their binds index the array itself (E129 0x50031600: BASE
+// 0xa2ac1700 + 3060 x the id's bits 12..14). Returns {init, site, form: 'pointers' | 'clear', ptrs (the pointers' words,
+// form 'pointers'), base (the first cleared word, form 'clear')}, disassembly notation and words; undefined where the
+// block has no "QIS" mark; throws where the mark's site or the init has neither form.
+const QIS_MARK = 'QIS';
+export function queueBindInit(img) {
+  const rule = 'queueBindInit', D = (o) => h8(0x50000000 + o);
+  const at = findString(img, QIS_MARK, { nul: true, after: true });
+  if (!at.length) return undefined;
+  if (at.length !== 1) throw new Error(`${rule}: ${at.length} "${QIS_MARK}" marks, want one`);
+  const { base } = imageBase(img), sites = loadsOf(img, base + at[0]).filter((p) => img[p + 1] === 0xdc);
+  if (sites.length !== 1) throw new Error(`${rule}: ${sites.length} loads of the mark ${h8(base + at[0])} into a0, want one`);
+  const site = sites[0], mark = callAt(img, site + 6), call = mark && callAt(img, site + 6 + mark.len);
+  if (!mark || !call) throw new Error(`${rule}: the mark's load at ${D(site)} is not followed by two calls`);
+  const o = call.to;
+  if (img[o] === 0xcd) {
+    const ptrs = [];
+    let p = o;
+    for (; img[p] === 0xcd && img[p + 5] === 0xfc && img[p + 6] === 0x80; p += 11) ptrs.push(u32(img, p + 7));
+    if (!ptrs.length || !isRet(img, p) || ptrs.some((w, i) => w !== ptrs[0] + 4 * i)) throw new Error(`${rule}: the init ${D(o)} (called at ${D(site + 6 + mark.len)}) has the getter form only in part`);
+    return { init: 0x50000000 + o, site: 0x50000000 + site + 6 + mark.len, form: 'pointers', ptrs };
+  }
+  if (bytesAt(img, o, [0x04, 0xfc, 0xdd]) && bytesAt(img, o + 7, [0x00, 0x94, 0xdb, 0x08, 0x68, 0x40, 0x20, 0x0c, 0xfa, 0xc8, 0xff, 0x00, 0xd4, 0x44, 0xfa, 0xd1, 0xf4, 0x0b, 0xa5, 0x03])) {
+    return { init: 0x50000000 + o, site: 0x50000000 + site + 6 + mark.len, form: 'clear', base: u32(img, o + 3) };
+  }
+  throw new Error(`${rule}: the init ${D(o)} (called at ${D(site + 6 + mark.len)}) has neither form`);
+}
+
 // The A/D driver's init (fact 'adc', src/lab/play.mjs H-ADINIT; docs/hle-gaps/4.7.md 4.7.20), which the boot calls at
 // stage 0_3..0_l (E143 0x5004d3c3 from 0x50023f55, D) and which alone fills the channel table the driver's requests
 // look their channel up in (0x5004d62d). Its form (E143 0x5004d3c3..0x5004d42b, D): `clr d0` and three stores of the

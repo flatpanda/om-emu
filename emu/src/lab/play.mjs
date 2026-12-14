@@ -47,7 +47,7 @@ import { CamApp, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue } from './camapp
 import { MecCount } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
-import { Cpu2, CPU2_QUANTUM, initQueueFlagTables } from './cpu2.mjs';
+import { Cpu2, CPU2_QUANTUM } from './cpu2.mjs';
 import { Cpu3 } from './cpu3.mjs';
 import { Cpu1 } from './cpu1.mjs';
 import { INSN_NS_DEFAULT } from '../dev/sched.mjs';
@@ -1898,7 +1898,6 @@ export class PlaySession extends N.NavSession {
     if (this.scpu_port) this.scpu_port_bring_up();
     for (let g = 0; g < GROUP_BYTES.length; g++) if (GROUP_LIVE[g] && !(this.scpu_port && g === SCPU_PORT_GROUP) && !this.ad_polled?.has(g)) this.push_group(g);
     if (lab.scpu_link && uiinScan() && !this.uiin_init) this.uiin_scan_bring_up();
-    if (this.cpu2_native) initQueueFlagTables(lab);
     if (lab.scpu_link && POWER_OFF) this.power_manager_bring_up();
     this.idle_codes = lab.uiin_codes.map(([, c]) => c);
     if (this.touch_on) this.touch_bring_up();
@@ -2490,6 +2489,9 @@ export class PlaySession extends N.NavSession {
   // --cpu2 native (cpu2.mjs): H-CPU2RELEASE and core 2 from its entry to its idle loop, then beside CPU 0
   cpu2_bring_up() {
     const lab = this.lab;
+    // CPU 2's binds and sends index the tables by the queue id's CPU bits (the records of CPU 0's queues and CPU 2's
+    // apart): with the pointers 0 its queue 0x200a's record is CPU 0's PWR_MAIN queue 0x000a's in low RAM (4.6.12)
+    if (!lab.queue_bind) throw new PlayError('--cpu2 native: the queue bind tables are not set (H-QUEUEBIND, the mutant no-queuebind)');
     this.cpu2 = new Cpu2(this);
     this.cpu2.boot();
     lab.xcpu_native = true;                          // S-CPU2 lifted: the GUI's post goes to core 2

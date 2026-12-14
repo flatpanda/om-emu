@@ -20,6 +20,7 @@ import { pack, unpack, unpackFrom, bytesHex, u32, u16 } from '../util/bytes.mjs'
 import { hex, hexDigits as fx, hex8 as h8 } from '../util/hex.mjs';
 import { gui_palette } from './osdfmt.mjs';
 import { TOUCH_ARGS_E143, DISPLAY_START_E143 } from '../fw/facts-const.mjs';
+import { queueBindInit } from '../fw/facts.mjs';
 
 // the model's VSC (src/fw/board.mjs; E143: 0x9bb80000, channels of 0x8000, the output block 0x9bb98000)
 // kinds 2 and 3 (LATER): the TFT and the EVF on channel 0, no output block; kind 3 has one timing bank for both
@@ -148,6 +149,9 @@ const hwTimerChannels = () => BOARD.timer.hw_channels;   // E143 [16, 32)
 export const softTickPeriod = () => (fact('timer.reload_less_one', false) ? 2000000 : 2001000);
 export const TICK_INIT = A(0x5003121C), HW_TIMER_INIT = A(0x500642DD), TICK_ISR = A(0x50031198);
 export const DEFER_INIT = A(0x5005304D), DEFER_TASK = A(0x500530F7);
+// H-QUEUEBIND's init, read once per block (the rule scans the whole block)
+const queueBinds = new WeakMap();
+const queueBindFor = (img) => { if (!queueBinds.has(img)) queueBinds.set(img, queueBindInit(img)); return queueBinds.get(img); };
 export const TIMER_TABLE = A(0xA32C5620), TIMER_SLOTS = 32, HW_TIMER_TABLE = A(0xA32C5500), HW_TIMER_SLOTS = 12;
 export const TICK_HANDLE = A(0xA32C5930), TICK_CALLBACK = A(0x50058FFC), EVF_TIMER_HANDLE = A(0xA32C1F4C), TIMER_DELETE = A(0x500589D7);
 export const GUI_BUFFER_TABLES = [A(0x62B3DFDC), A(0x62B3DFE4), A(0x62B3DFEC)];
@@ -542,6 +546,7 @@ export class DisplayLab extends OsdLab {
     this.timer_log = null;
     this.time_mode = opts.time ?? false;
     this.time_log_boot = null;
+    this.queue_bind = null;                          // H-QUEUEBIND's record (boot_time)
     this.hdmi = opts.hdmi ?? false;                  // the HDMI port (the machine's hdmi option): H-GIOSLOTS in start()
   }
   static skip_defer = false;
@@ -953,6 +958,21 @@ export class DisplayLab extends OsdLab {
       }
       const level = intc.level(IRQ.irq_timer(SOFT_TICK_CHANNEL));
       if (level !== 1 << 3) problems.push(`IRQ ${IRQ.irq_timer(SOFT_TICK_CHANNEL)} level register 0x${level.toString(16)}, want 1 << 3`);
+    }
+    // H-QUEUEBIND: the queue bind tables' init, the boot's call between its marks "QIS" and "QIE" at stage 0_3..0_l
+    // (E143 0x5002bfb9 from 0x50023f92; src/fw/facts.mjs queueBindInit reads it from each block), natively here, after
+    // the timers and before the deferred task's init (stage 1_2), as the boot orders them: that init binds its queue to
+    // its flag (E143 0x5005309d, queue 0x25 to flag 0x23), the first bind of the lab's start, and every later bind and
+    // OlyQeWr's flag set go through the tables the init sets (the E143 and E144 families' per-CPU pointers) or clears
+    // (E134's, E125's and the E118 family's fixed records). Without it the pointers are 0 and the records are low RAM's,
+    // 12 x (queue - 1) (docs/hle-gaps/4.6.md 4.6.20, 4.8.md 4.8.11). The mutant no-queuebind leaves it out
+    if (this.mutant !== 'no-queuebind') {
+      const q = queueBindFor(this.image);
+      if (q === undefined) throw new FirmwareError(`H-QUEUEBIND: ${MODEL}'s block has no "QIS" mark (src/fw/facts.mjs queueBindInit)`);
+      run(`H-QUEUEBIND queue bind tables ${h8(q.init)} (boot call ${h8(q.site)})`, q.init, 20000, false);
+      const words = q.form === 'pointers' ? q.ptrs.map((w) => this.sim.u32(w)) : [];
+      if (words.some((w) => w === 0) || new Set(words).size !== words.length) problems.push(`H-QUEUEBIND: the pointers ${q.ptrs.map(h8).join(', ')} read ${words.map(h8).join(', ')}`);
+      this.queue_bind = { init: h8(q.init), site: h8(q.site), form: q.form, ...(q.form === 'pointers' ? { tables: words.map(h8) } : { base: h8(q.base) }) };
     }
     if (!this.skip_defer) {
       this.lt.allow.add(DEFER_TASK);

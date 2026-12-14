@@ -1926,6 +1926,22 @@ if (take("the A/D converter")) {
   [...au.bad, ...af.bad, ...as.bad, ...ae.bad, ...lines].forEach((x) => console.log('  ', x));
   bad += au.bad.length + af.bad.length + as.bad.length + ae.bad.length + (r.status === 0 ? 0 : 1);
 }
+// the queue bind tables' init at the lab's start (H-QUEUEBIND; test_queuebind.mjs): the rule on every unpacked model and
+// its controls, E143's start with it and without (the binds in CPU 0's table, not low RAM), and E147's, E144's (three
+// CPUs' pointers) and E129's (the clear form) each in a process of its own (docs/hle-gaps/4.6.md 4.6.20)
+if (take("the queue bind tables (H-QUEUEBIND)")) {
+  const { queueBindUnits, queueBindSession } = await import('../test/test_queuebind.mjs');
+  const runs = ['E147', 'E144', 'E129'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_queuebind.mjs', import.meta.url).pathname, 'session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const qu = await queueBindUnits(), qs = await queueBindSession(), lines = [];
+  let failed = 0;
+  for (const [m, run] of runs) {
+    const r = await run;
+    if (r.status !== 0) { failed++; lines.push(...(r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || /Error/.test(l)).map((l) => `${m}: ${l.trim()}`)); }
+  }
+  console.log(`the queue bind tables (H-QUEUEBIND): rule ${qu.checks - qu.bad.length}/${qu.checks}; E143 ${qs.checks - qs.bad.length}/${qs.checks}; E147, E144, E129 ${failed ? `${failed} FAILED` : 'ok'}`);
+  [...qu.bad, ...qs.bad, ...lines].forEach((x) => console.log('  ', x));
+  bad += qu.bad.length + qs.bad.length + failed;
+}
 // the power manager's later inits at the bring-up (H-PWRLATER, opt-in; test_pwrlater.mjs), E143 with the SCPU's own
 // firmware and with S-SCPUDEV
 if (take("the power manager's later inits (H-PWRLATER)")) {

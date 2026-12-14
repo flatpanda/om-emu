@@ -1256,7 +1256,12 @@ async function hlsOutInFamily(card, tag, ok, bad, notes) {
     ok(st.commands - cmds > 20 && card.log.some(([i]) => i === 2), `${tag}: in: sd_mount initialised the card again (${st.commands - cmds} SD commands, CMD2 among them)`);
     ok(openVolume(read).boot.every((b, i) => b === boot[i]), `${tag}: in: the card's volume as it was (its boot sector unchanged: no format)`);
     const shots2 = lab.call(SHOTS, { d0: 0 }, null, null, 2000000).d0 | 0;
-    ok(shots2 === shots && screen(s) === before, `${tag}: in: the count back (${shots2} shots, ${shots} before) and the screen as before the removal`);
+    // E132 blinks a LOG indicator at (61..120, 362..391) after the card comes back, 200 ms on in a 450 ms period (X, a
+    // 50 ms trace over 3 s, the same with and without H-QUEUEBIND, docs/hle-gaps/4.6.md 4.6.20): the screen as before is
+    // looked for over one period, in 50 ms slices, from the 1.5 s on (the other bodies match at once)
+    let same = screen(s) === before;
+    for (let k = 0; !same && k < 10; k++) { s.idle_slice(lab.lab_time() + 50e6); same = screen(s) === before; }
+    ok(shots2 === shots && same, `${tag}: in: the count back (${shots2} shots, ${shots} before) and the screen as before the removal`);
     notes.push(`${tag}: the card put back at ${(t0 / 1e9).toFixed(3)} s of lab time: ${st.log.slice(logged).filter(([k]) => ['mount', 'format', 'drive'].includes(k)).map(([k, d]) => `${k} ${d}`).join('; ')}`);
     familyPress(s, 's2'); s.idle_slice(lab.lab_time() + 1000e6);
     const e = openVolume(read).find(FILE1);

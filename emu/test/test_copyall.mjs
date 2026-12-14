@@ -1,6 +1,6 @@
-// The playback menu's Copy All with two cards, natively (src/lab/media.mjs S-MDACTRL's copy all, S-MDAEND's on E139 and
-// E125; docs/hle-gaps/4.8.md 4.8.21, 4.8.23, 4.8.30):
-//   copyAllSession  (firmware, E143, E146, E139 and E125) a blank card formatted by the lab in slot 1 of a first session, then put in slot
+// The playback menu's Copy All with two cards, natively (src/lab/media.mjs S-MDACTRL's copy all, S-MDAEND's on E139,
+// E125 and E134; docs/hle-gaps/4.8.md 4.8.21, 4.8.23, 4.8.30, 4.8.35):
+//   copyAllSession  (firmware, E143, E146, E139, E125 and E134) a blank card formatted by the lab in slot 1 of a first session, then put in slot
 //                   2 of a second session with another blank card in slot 1; S1 and S2 twice (two pictures on card
 //                   1), MENU, the sub dial to the page that holds Copy All (where the dial turns the pages: E139's
 //                   and E125's menu takes it on no page, X, and the walker takes the tabs there), the walker (with the
@@ -10,6 +10,8 @@
 //                   under control camapp 3, E143's default, by the function component, which runs, start to end, no
 //                   stand-in: docs/hle-gaps/4.3.md 4.3.35), and card 2 read back by the independent reader (refs/volume.mjs, as bin/card.mjs ls
 //                   reads a card): the same DCF file names with the same bytes as card 1's.
+//                   On E134 card 2 is the slave ASIC's: the copy's requests to S-SASICFILE (sector reads and
+//                   writes alone, none refused, no slave buffer left in use), card 1 unchanged, card 2's FAT consistent.
 //   node emu/test/test_copyall.mjs [--model E146]   (exit 1 on a failure; --model sets OM_EMU_MODEL before the lab
 //                                                    loads, as OM_EMU_MODEL=E146 does)
 import { createHash } from 'node:crypto';
@@ -17,8 +19,9 @@ import zlib from 'node:zlib';
 
 // the bodies whose model gives the copy all's command and calls (src/fw/models.mjs card_fs.hls.ctrl.copy_all and
 // ctrl.copy; docs/hle-gaps/4.8.md 4.8.21, 4.8.27), or, where the application runs the media control itself, the
-// command whose end S-MDAEND takes (card_fs.cab.copy_all, 4.8.30; E134's second card is the slave ASIC's, 4.8.29)
-export const COPY_ALL = new Set(['E143', 'E146', 'E139', 'E125']);
+// command whose end S-MDAEND takes (card_fs.cab.copy_all, 4.8.30; E134's second card is the slave ASIC's, 4.8.29, and
+// its copy goes through S-SASICFILE, 4.8.35)
+export const COPY_ALL = new Set(['E143', 'E146', 'E139', 'E125', 'E134']);
 const COPY_ALL_CMD = 2, MAX_TABS = 8;
 
 export async function copyAllSession() {
@@ -92,6 +95,8 @@ export async function copyAllSession() {
     notes.push(`after ok: ${name()} ${JSON.stringify(texts())}`);
     // (the same walker: the menu's list taught it the unselected rows' bar colour, which the two rows alone do not give)
     const from = walk.log.length;
+    // (E134: S-SASICFILE's requests so far, the second card's mount and its reads: the copy's are the ones after Yes)
+    const slave = s.storage.slave, asked = slave?.requests.length ?? 0;
     let refused = null;
     try { walk.to([{ row: ['Yes'] }]); } catch (e) { refused = e.message; }
     const confirm = walk.log.slice(from);
@@ -119,6 +124,22 @@ export async function copyAllSession() {
       `${MODEL}: card 2 holds card 1's DCF files with their bytes, copied once: ${[...dst.keys()].join(' ')} (card 1: ${[...src.keys()].join(' ')}; copies ${media.copies}, the component's ${media.native_copies})`);
     const listed = pl.stand_ins_in_use();
     ok(stand ? listed.includes(stand) : !listed.includes('S-MDACTRL'), `${MODEL}: the player lists ${stand ?? 'no S-MDACTRL'}`);
+    // E134: card 2 is the slave ASIC's (docs/hle-gaps/4.8.md 4.8.29, 4.8.31), so the copy reaches it through
+    // S-SASICFILE: its requests after Yes are the slave card's sector reads (2) and writes (3) alone, the writes at least
+    // one, none refused, no buffer of the master's table left in use (bit 0 of an entry's +1, 4.8.32), card 1's files
+    // as they were and card 2's FAT consistent (refs/fat.mjs check, through refs/volume.mjs: the lab's card is FAT32)
+    // (docs/hle-gaps/4.8.md 4.8.35)
+    if (slave) {
+      const copy = slave.requests.slice(asked), kinds = [...new Set(copy.map(([c]) => c))].sort();
+      const { table, count, size } = slave.f.buffers;
+      const busy = Array.from({ length: count }, (_, k) => lab.sim.read(table + size * k + 1, 1)[0] & 1).filter(Boolean).length;
+      notes.push(`the slave's requests after Yes: ${JSON.stringify(copy)}`);
+      ok(copy.length > 0 && kinds.every((c) => c === 2 || c === 3) && copy.some(([c]) => c === 3) && slave.refused === null && busy === 0 && listed.includes('S-SASICFILE'),
+        `${MODEL}: the copy's requests to the slave's file side: commands ${JSON.stringify(kinds)} (2 and 3, a write among them, expected), ${copy.length} requests, refused ${JSON.stringify(slave.refused)}, ${busy} buffers left in use, S-SASICFILE ${listed.includes('S-SASICFILE') ? '' : 'not '}listed`);
+      const again = files(card1), v = openVolume((lba, n) => card2.read(lba, n)), problems = v.check();
+      ok(again.size === src.size && [...src].every(([n, h]) => again.get(n) === h) && v.type === 'FAT32' && problems.length === 0,
+        `${MODEL}: card 1's files unchanged (${[...again.keys()].join(' ')}), card 2's ${v.type} consistent: ${problems.slice(0, 4).join('; ')}`);
+    }
   } catch (e) { checks++; bad.push(`${MODEL}: ${e.message.slice(0, 800)}`); }
   return { checks, bad, notes };
 }

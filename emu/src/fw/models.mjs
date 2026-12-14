@@ -1190,9 +1190,13 @@ export const MODELS = {
     // slot (docs/hle-gaps/4.8.md 4.8.34, D): the application's handler of the media manager's mount notification
     // (0x5082ab90..0x5082acdf) posts the card-in event 324 and the card-out 325 with the switch event 0x02021518 for
     // the kind 8 (29 and 30 with 0x02021506 for the kind 4), and the media status setter (0x508295d3) stores the kind
-    // 8's word 8 bytes below the kind 4's (0x620bd784, 0x620bd78c); its switch is card.slots' second (0x1518)
+    // 8's word 8 bytes below the kind 4's (0x620bd784, 0x620bd78c); its switch is card.slots' second (0x1518).
+    // cab.copy_all: the media control's command 2, whose case of the application's switch (0x5082a670.., case 2 at
+    // 0x5082a6ba) calls the DCF count (0x502f96e5) and the picture file API's copy all (0x502f92d8), E139's form;
+    // S-MDAEND takes its end, the copy to the second card going through S-SASICFILE's writes (docs/hle-gaps/4.8.md
+    // 4.8.35, D; X: test/test_copyall.mjs)
     card_fs: {
-      native: true, hls: 'rule', second_slot: true,
+      native: true, hls: 'rule', second_slot: true, cab: { copy_all: 2 },
       hls_second: { kind: 8 },
       slave_file: {
         send: 0x5003A38C, send_ret: 0x5065757D, reply: 0x50658BC6,

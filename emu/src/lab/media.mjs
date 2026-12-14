@@ -75,7 +75,8 @@
 //              of its own, not read, ?); an event without a closure function (the format's first, 12986 on E122,
 //              611 on E144) is logged and left, the camera base's work for it not done (?). The process's sends on
 //              its other path (another command's end or an error, f.cab.other) stop the session, but the copy all's
-//              end where the model gives its command (f.cab.copy_all: E139 and E125, docs/hle-gaps/4.8.md 4.8.30):
+//              end where the model gives its command (f.cab.copy_all: E139, E125 and E134, docs/hle-gaps/4.8.md 4.8.30,
+//              4.8.35):
 //              the process runs the copy natively (the picture file API's copy all from its switch, FILECLBK code
 //              38, its own end check), and at a result of kind 72, status 0, its call event's function (the
 //              format's closure's: the result callback's post, the media lock's end) runs with its argument,
@@ -110,7 +111,7 @@ export const MEDIA_NO_MOUNT = 0, MEDIA_NOT_PRESENT = 0x1001, MEDIA_OK = 0xF000;
 // picture file API's call of each in the fact 'erase' (src/fw/facts.mjs pictureErase)
 const WHAT = { format: 'format', erase_all: 'erase all', unlock_all: 'unlock all', rating_erase: 'rating-exclusive erase all', copy_all: 'copy all' };
 const FACT = { [WHAT.erase_all]: 'erase_all', [WHAT.unlock_all]: 'unlock_all', [WHAT.rating_erase]: 'rating_erase' };
-// S-MDAEND's copy all (E139 and E125, f.cab.copy_all): the call event the process sends at the end of every command but
+// S-MDAEND's copy all (E139, E125 and E134, f.cab.copy_all): the call event the process sends at the end of every command but
 // the format (E139 0x507f2511, E125 0x5078cb7a: +28 the function, +32 its argument, D) and the argument, the result
 // callback's event (E139 0x507f30e6 by 0x507f33e0: +20 the status, +24 the kind, D), whose kind is 72 at the end and
 // 70, 71 or 118 at an error (the process, E139 0x50805c47..0x50805d1d, D)

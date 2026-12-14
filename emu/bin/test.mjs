@@ -49,7 +49,7 @@
 // in playback with two pictures, RIGHT, LEFT, OK's wizard, INFO's three views and the erase or its refusal on the 19
 // bodies (test_playinfo.mjs), the erase in playback natively on fifteen bodies and its refusal on the four others
 // (test_erase.mjs), the playback menu's Erase All natively on E143, E146, E147 and E148 (test_eraseall.mjs), its Copy All to
-// the second card natively on E143, E146, E139 and E125 (test_copyall.mjs), the creative dial refused on E143 and turned on E147 (test_cdial.mjs), the still / movie switch
+// the second card natively on E143, E146, E139, E125 and E134 (test_copyall.mjs), the creative dial refused on E143 and turned on E147 (test_cdial.mjs), the still / movie switch
 // refused on E143 and moved on E147 (test_smswitch.mjs), the E-P7's Shortcut button refused on E143 and opening the
 // Colour Profile page on E142 (test_shortcut.mjs), the display switch both ways with a shot on each display and
 // the TFT's frame at idle on E146 and E147, LV in S2's rec view on all three (test_dispswitch.mjs), the scripted session through
@@ -1163,14 +1163,15 @@ if (take("the menu's erase all")) {
 }
 // the playback menu's Copy All (S-MDACTRL's copy all, the picture file API's call natively, FILECLBK's code 38): two
 // pictures on card 1, Copy All, the copy screen's choice and Yes, card 2 read back with card 1's files: E143 here,
-// E146, E139 and E125 (S-MDAEND's end there) each in a process of its own (docs/hle-gaps/4.8.md 4.8.27, 4.8.30)
+// E146, E139, E125 and E134 (S-MDAEND's end there; on E134 card 2 the slave ASIC's, through S-SASICFILE) each in a
+// process of its own (docs/hle-gaps/4.8.md 4.8.27, 4.8.30, 4.8.35)
 if (take("the menu's copy all")) {
   const { copyAllSession } = await import('../test/test_copyall.mjs');
   const r = await copyAllSession();
   console.log(`the menu's copy all: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
-  const runs = ['E146', 'E139', 'E125'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_copyall.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const runs = ['E146', 'E139', 'E125', 'E134'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_copyall.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   for (const [m, run] of runs) {
     const c = await run;
     console.log(`the menu's copy all on ${m}: ${(c.stdout.match(/copy all: (\S+)/) ?? [])[1] ?? 'no result'}`);

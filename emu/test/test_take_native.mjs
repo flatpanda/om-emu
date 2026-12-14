@@ -489,7 +489,7 @@ export async function powerSession() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   let tag = '--take native power on in movie mode';
   let x = null;
-  // the power-on in movie mode (the dial's Movie; E147's still / movie switch at movie (level 2)), E143, E146 and E147
+  // the power-on in movie mode (the dial's Movie; E147's still / movie switch at movie, position 1), E143, E146 and E147
   // (4.1.41): TAKE_FUNC's through start waits on TAKE_FUNC_CP's flag for the through frame bit, which S-THRREADY sets
   // after the start's step; the start reaches the movie standby's shooting screen and the lever's off makes the
   // application's power-off. Control: a Player opened with the mutant no-thrready on the positions that off left stays

@@ -1306,7 +1306,8 @@ if (take("creative dial")) {
   bad += cd.bad.length + (r.status === 0 ? 0 : 1);
 }
 // the OM-3's still / movie switch (UI_IN's position switch 0x1909, test_smswitch.mjs): refused on E143 with its reason;
-// moved on E147 in a process of its own, where its positions set the movie mode, a power-on keeps it and logs carry it
+// moved on E147 in a process of its own, where its positions set the movie mode and MODE_ACTION_DIAL (S&Q, movie,
+// stills by the firmware's names), the start sets both from it, a power-on keeps it and logs carry it
 if (take("still / movie switch")) {
   const { smswitchSession } = await import('../test/test_smswitch.mjs');
   const rRun = spawnPool(process.execPath, [new URL('../test/test_smswitch.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });

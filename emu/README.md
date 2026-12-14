@@ -443,10 +443,11 @@ information, S2 the capture display and the rec view. What runs below it is stoo
   `"step": N`, a key press one on, `bin/session.mjs`'s `switch:still_movie=K`. UI_IN gives its positions the levels 3, 2
   and 1 and the firmware names its event EV_CHANGE_ACTION_DIAL; the mode reader takes the levels 2 and 3 as the shooting
   mode 10, the mode dial's MOVIE code on E143 and E146 (D), and setting 44 reads 1 at positions 0 and 1 and 0 at 2 (X,
-  `test/test_smswitch.mjs`). What tells 0 and 1 apart is not read (?; setting 2188 is written 2 at 0 and 1 at 1, X), so
-  the labels name the level. The application sets 44 when the switch moves, not at the start: a start on a blank store
-  reads 44 = 0 at any position, and a power-on on the kept state reads the 44 the off saved (X). A power-on after the
-  power lever's off starts it where it was (the status's `still_movie`, `carried`); a restart starts it at 2.
+  `test/test_smswitch.mjs`). The application takes the level as its API_ACTION_DIAL value, which the firmware names 1
+  STILL, 2 MOVIE and 3 SQ, and keeps the value less one in setting 2188 (`MODE_ACTION_DIAL`), which picks the S&Q movie
+  quality where it is 2: the positions are S&Q, movie and stills (`docs/hle-gaps/4.1.md` 4.1.46). The camera's start
+  sets 44 and 2188 from the switch, on a blank store and on the kept state alike (X). A power-on after the power
+  lever's off starts it where it was (the status's `still_movie`, `carried`); a restart starts it at 2.
 - The E-P7's Shortcut button (E142, top plate beside REC; control `shortcut`, the page's key 6) is UI_IN key `0x1224`,
   whose events the build names EV_PRESS_ / EV_RELEASE_CUSTOM7_KEY. A press from the shooting screen opens the Colour
   Profile page (GUI state SS_MENU_LV/ID_ST_PROFILE_SELECT_MENU), on MONO on a blank camera (Left goes to COLOR); with

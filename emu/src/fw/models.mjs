@@ -897,9 +897,12 @@ export const MODELS = {
     // the switch as a player input (src/lab/play.mjs still_movie): UI_IN's level getter answers 0x1909 from the board's
     // value table at its decoded position (0..2), which for board 0 holds 3, 2, 1, and the mode reader above gives the
     // shooting mode 10, the mode dial's MOVIE code on E143 and E146, for the levels 2 and 3 and the mode dial's own
-    // mode for 1 (D; the addresses in docs/hle-gaps/4.1.md 4.1.13). What tells positions 0 and 1 apart is not read (?):
-    // the labels name the level
-    still_movie: { labels: ['movie (level 3)', 'movie (level 2)', 'stills'] },
+    // mode for 1 (D; the addresses in docs/hle-gaps/4.1.md 4.1.13). The application takes the level as it is (its
+    // level map 0x50ace832: 1, 2, 3) as the API_ACTION_DIAL value, which the firmware's name table calls 1 STILL, 2
+    // MOVIE and 3 SQ (D), and keeps the value less one in MODE_ACTION_DIAL (2188: 2 at position 0, 1 at 1, 0 at 2, X),
+    // whose readers take MODE_IMAGE_QUALITY_MOVIE_SQ in place of _STD where it is 2 (D): position 0 is S&Q, 1 the
+    // movie, 2 the stills (docs/hle-gaps/4.1.md 4.1.46)
+    still_movie: { labels: ['S&Q', 'movie', 'stills'] },
     // as E146's (D): the GIO init 0x50002a11 ends with 0x50002b50 (0x50002a1e), slots at 0xa32c1c44; the EDID state
     // word 0x62a655e4 (its getter at 0x501e078a); the hot-plug work runs in the HDMI task 0x501e3eca
     hdmi: { gio_slots: 0x50002B50, state: [0x62A655E4, 4] },

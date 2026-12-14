@@ -370,8 +370,8 @@ to 51 in its record: six ids of each table read `MODE_CURSOR_SELECT_CONTROLES_CO
 
 **That the index is the id.** X: a session reads through the settings getter, by name, the setting the role says
 (`emu/test/test_setnames.mjs` on E143, E146 and E147): `MODE_MOVIE` (44) is 0 at P; on E147 the still / movie switch
-at its position 0 sets `MODE_MOVIE` 1 and `MODE_ACTION_DIAL` (2188) 2, and at 2 `MODE_MOVIE` back to 0
-(`docs/hle-gaps/4.1.md` 4.1.13); `MODE_EXPOSE` (24) is 3 at P (section 2.2); `SET:MODE_SLEEP=60` reads back 60 at 32. D:
+at its position 0 (S&Q) sets `MODE_MOVIE` 1 and `MODE_ACTION_DIAL` (2188) 2, and at 2 `MODE_MOVIE` back to 0
+(`docs/hle-gaps/4.1.md` 4.1.13, 4.1.46); `MODE_EXPOSE` (24) is 3 at P (section 2.2); `SET:MODE_SLEEP=60` reads back 60 at 32. D:
 the menu memories `emu/src/fw/facts.mjs` menuMemory reads from the code by rule are each body's
 `MODE_RECENTLY_OPEN_TAB_MENU` and `MODE_RECENTLY_OPEN_PAGE` (E143 and E146 1881 and 1882, E147 and E148 1909 and
 1910). The ids the docs cite with a role now carry the name where it settles or checks the role; what the names

@@ -124,6 +124,8 @@ not reconciled.
    MODE_RECVIEW 0 gives no rec view after a shot (the selfie start's rule had set it to 30). The store's reset, which a
    blank store's first start runs and the factory reset calls, writes the same 0s (4.7.35, X on the three bodies), so
    H-LVSTATE stays: whether a reset camera at the normal position shows the SCP or the live view needs the camera.
+   The menu's Reset (setup page 6, basic and full) runs the 741-id and 2109-id list resets, not that store reset
+   (2026-12-14, 4.7.46, X on E143): the basic form keeps MODE_RECVIEW and MODE_LV_STATE, the full form restores them.
    Since 2026-12-05 (4.1.33) the `take_still` opt-in lets S2's take-picture request reach TAKE_MAIN, whose still
    states run natively up to StlTake (STB_SEQ with the mechanism and strobe units, `src/dev/mec.mjs`; S-STLCAP,
    S-TAKEBC) and stop at the capture's request 7 (item 8); round 2 the same day: S-TAKEPIC stands in at that request
@@ -390,8 +392,10 @@ the survey table.
   E147 too since 2026-12-01, their DRAM 512 MiB); since
   2026-11-23, hle-gaps/4.8.md 4.8.23, Copy All's copy all 2 natively on E143, card 2 read back; since 2026-11-24,
   hle-gaps/4.8.md 4.8.27, on E146 too; since 2026-12-01, hle-gaps/4.8.md 4.8.30, on E139 and E125 by the
-  application's own switch-form media control, its end S-MDAEND's; open: the copy all on E134, whose second card is
-  the slave ASIC's);
+  application's own switch-form media control, its end S-MDAEND's; since 2026-12-14, hle-gaps/4.8.md 4.8.35, on E134
+  too, the copy to the slave ASIC's card through S-SASICFILE's writes; E134's second slot goes out and in at run time
+  through the firmware's own path since the same day, 4.8.34, and 0xf3 / 0xf2's sender is the continuous shoot's
+  notifyContinueShoot, which does not run in the lab);
   an SDXC card (done
   2026-10-29, hle-gaps/4.8.md 4.8.6: S-SDCARD's card SDXC above 32 GiB by `OM_EMU_CARD_SIZE`, an independent exFAT
   reader `refs/exfat.mjs`; the firmware formats a blank 64 or 128 GiB card exFAT in an MBR partition and mounts it,
@@ -466,6 +470,13 @@ the survey table.
   would settle it; with 0 the download runs through the write's stand-in, touch still working, X; a controller whose
   version changes with the download is not modelled); the 117 bytes at `0x1400` (a record that is 0 in the lab);
   E120's first tap on its EVF touch pad, which ends as LIFTOFF (X, why not read).
+- **The clamp-form bodies' AF upload:** since 2026-12-14 S-TAKEFRAME asks the 12 clamp-form bodies for mode 3, so S1's
+  upload is stored (survey finding 165); nothing draws it yet: their DISP_FRAME is a CPU 1 task (E144's task 31) that
+  stays dormant in the lab, and who starts it is open.
+- **RECORDING_MOVIE's function id:** read per body from the function name table since 2026-12-14 (rule funcMovie,
+  hle-gaps/4.5.md 4.5.3: 26 on eleven bodies, 27 on seven, 28 on E147); open: with the right id S-RELSEQ's movie
+  callbacks reach S-CPU2 on E118, E120, E122, E125 and E130, where the port's placement of CPU 2's ring descriptors is
+  off word alignment and the read faults (X).
 - **E145's AF upload:** read (2026-10-29, survey finding 22): the TG-7's frame plane has modes 1 and 2 only, its
   mode 2 the place of E143's UP_LOCKON, and nothing writes the mode-3 frames DISP_FRAME reads, so S-AFOSD gives it
   no upload (rule framePlane, which also places UP_AF on the other clamp-form bodies and retires E130's override;
@@ -575,7 +586,7 @@ the survey table.
   Open there: REC_IMAGE's own task, the shooting values, the record's other paths (finding 148). PLAY from the
   playback wizard (OK), which faulted on the family
   and on E130 (finding 94: the GUI's current screen object 0) and returns to the shooting screen since finding 108
-  (the image type answered, on 14 bodies; E147, E144, E139, E134 and E148 still open nothing at OK, ?); erase:
+  (the image type answered, on all 19 since 2026-11-22); erase:
   since 2026-11-11 Delete's eraseCurrent (21) runs natively on E143, E146, E147 and the eight E144-family bodies
   whose REC_FILE runs natively, by the firmware's own attribute and object delete (H-OBJDEL: the file's entry and
   clusters freed by FILECLBK's DCF edit, the database's count and numbering after it, No Picture after the last,
@@ -590,7 +601,8 @@ the survey table.
   on the family as on the other bodies, its EVFs too (finding 94; `test/test_playinfo.mjs` takes them on the 19 since
   2026-11-10): E118's never waited for the line compare (finding 95); the
   MN103's DIVU by 0 in E118's record time, which divides by a frame rate that is 0 before a movie take on the camera
-  too (S-MOVRATE, finding 59: a hardware capture would settle it, as for E144's);
+  too (A-CPU-DIV0 since 2026-12-14, S-MOVRATE retired: every frame the same, the quotient reaching only the record
+  time's unread +20, FIDELITY 3.2; a hardware capture would settle it, as for E144's);
   how long the touch controller takes to raise its INT, which
   S-TPINTWAIT gives at the wait's first poll (finding 54, ?; E118's inline waits since finding 86); without it the
   wait would now cost its 150 ms timeout, not 300 s, since the us clock runs on lab time from the reset (2026-10-31,
@@ -732,10 +744,11 @@ instructions (5.54%, about 6.1% of normal-use code; `node emu/bin/fwmap.mjs`, hl
    its form; on nine of the 19 bodies, the other ten refused, `test/test_facts.mjs` NAMES_FOUND) and never committed.
    The live route's `setting` op answers a setting by id or name with its value by the getter; the scripted session
    takes `setting:ID|NAME`, `expect:setting:...` and names in `GET:` and `SET:`, prints the name beside the id and
-   refuses a name the body lacks (`test/test_setnames.mjs` on E143, E146 and E147). Left: the browser player reads no
-   block 2, so its debug route takes ids only and the page shows no names; the 72-byte name records of E118, E122,
-   E125, E129, E132 and E137 are not read: their number per name is not the store's id where the descriptor table
-   pins the id's kind (2026-11-24, `docs/hle-gaps/4.6.md` 4.6.11), and what it is is open.
+   refuses a name the body lacks (`test/test_setnames.mjs` on E143, E146 and E147). Since 2026-12-14 the browser
+   player's Worker reads block 2 from the dropped `.BIN` by the same rule (`web/setnames.mjs`), so its `setting` op
+   takes names and the page shows them; a boot from the OPFS cache has none. The 72-byte name records of E118, E122,
+   E125 and E129 are read since the same day by their own ids where the descriptor DB agrees (`docs/hle-gaps/4.6.md`
+   4.6.23; ids past about 1500 have no witness and no name); E132 and E137 stay refused.
 11. **Non-mutating breakpoint and watchpoint inspection:** done (2026-11-26): `breakpoints` and `watchpoints` ops added
    to the debug API (`src/debug/protocol.mjs`, `src/debug/debugger.mjs`, `src/debug/live.mjs`) to inspect armed stops
    without mutating state.
@@ -776,8 +789,10 @@ baseline update with a recorded reason.
   checks gate mode 2 and no acceptance in stub code by default, the idle point under acceptAny 0; E147's one-frame
   step differences explained (FIDELITY 2.1: under H-IRQGATE the timer IRQs raised in a DISPLAY run's vsync wait
   wait for the idle point, and its OSD engine work slips one frame). Golden and the
-  play workload digest are re-recorded centrally with evidence 'manual' (MN103 manual p.5). Open: removing the look
-  model (`tbPosition`, refusals a-e, the IO and code-store rings, `LOOKED_PC`) and `test_irq.mjs` with it.
+  play workload digest are re-recorded centrally with evidence 'manual' (MN103 manual p.5). The look model
+  (`tbPosition`, refusals a-e, the IO and code-store rings, `LOOKED_PC`), `--irq tb` and `test_irq.mjs` are removed
+  since 2026-12-14 (FIDELITY 2.1-2.3) with H-IRQGATE: the boot always opens the gate with H-IRQSTUB, `--irq` keeps
+  `any` only so recordings replay, and the README's debug step note is corrected.
 - Strictness faults (C01, FIDELITY 3.1-3.2): every place where the CPU faults on something the ISA defines or leaves
   unspecified (undefined flags, reserved PSW bits, DIV results, UDF special values) becomes a named assumption with a
   manual-backed default. A strict mode keeps today's stops for reverse-engineering runs; the player and the gates run
@@ -815,9 +830,9 @@ baseline update with a recorded reason.
   SDXC_XFAIL run (4), `test/test_expcb.mjs`' probe and `test/test_take_ready.mjs`' control 2 (both record a divide by
   0); `test/test_cpu2.mjs`, `test/test_slice.mjs`, `test/test_cpufaults.mjs` and `test/test_fieldfail.mjs` follow the
   default. (3) expected: golden unchanged in every gating layer (no stock session hits a case, and the check runs
-  that test the faults are pinned; tooling evidence for any summary or status difference). Open: re-judge S-MOVRATE
-  and E144's SDXC xfail against A-CPU-DIV0, and whether the debug stepping note in `emu/README.md` (an interrupt only
-  at the idle point) still describes stepping under `--irq any`.
+  that test the faults are pinned; tooling evidence for any summary or status difference). Re-judged 2026-12-14
+  (FIDELITY 3.2): A-CPU-DIV0 replaces S-MOVRATE, and E144's SDXC run is a checked result instead of an xfail, its movie
+  time A-CPU-DIV0's quotient (unverified).
 
 **Phase 4: time and the HLE boundary (L, months).**
 - A machine-owned time model (F06, F26): instructions advance time at a documented or measured rate, devices schedule
@@ -977,9 +992,10 @@ Each item is what is left of a done milestone, with its blocker. The owner docum
 the code at `80d27063` on 2026-12-13: entries found done were removed, the others restated against the current defaults
 (control camapp 3 and CPUs 2 and 3 native on E143, E146 and E147, CPU 1 on E143; `--irq any`; machine time).
 
-**Menu (M5, M6).** Unverified cells: page 6's handlers `0x511bf7a2` and `0x511bf8d2` (the rows with handlers
-`0x511bf596`, Monitor Adjust and EVF Adjust, and `0x511bf765`, Bluetooth, and class 0x8013 are decoded and predicted by
-`refs/menuref.mjs` since 2026-12-13; Bluetooth's "Running" is the handler's reading, never drawn in the lab). Reference inputs not read from
+**Menu (M5, M6).** Every row handler is decoded and predicted by `refs/menuref.mjs`: Monitor Adjust, EVF Adjust,
+Bluetooth and class 0x8013 since 2026-12-13, page 6's clock (`0x511bf7a2`) and Firmware Version (`0x511bf8d2`) since
+2026-12-14 (menu spec section 18; the lab draws the version template's "0.0", since it does not run the boot step that
+reads the flash's version; Bluetooth's "Running" is the handler's reading, never drawn in the lab). Reference inputs not read from
 code: the paint pass's FILL colours 127 / 255 / 31 (observed) and canExecute's restriction table `0x50b7ae3f` (the row
 state s's input: the restricted items per store are observed; tabs other than Setup refused); the row state s and the
 cursor-memory rule are decoded since 2026-12-13 (menu spec section 17, `refs/menuref.mjs` row_items, cursor_row). S-SEND
@@ -1030,7 +1046,7 @@ lab's SWITCH (DISPLAY cmd 2 OPEN, H-RESEND, H-CONNECT) stays camapp 1's and 2's,
 | EVF layout (B2) | done with S-TAKEOVER and H-CONNECT at the start; everything from ConnectChangePlay down is native; the composite rests on A15 | whether the branch `0x510c4239..0x510c4282` runs on the camera; the normal-boot route to connect state 5; a photo of the EVF menu | menu spec §14 |
 
 **Interrupts, timers, lab time (M9).** Interrupts are accepted at every instruction boundary PSW admits since 2026-12-02
-(`--irq any`, H-IRQSTUB; `--irq tb` keeps H-IRQGATE to compare, FIDELITY 2), and time is machine-owned since 2026-12-03
+(`--irq any`, H-IRQSTUB; `--irq tb` and H-IRQGATE removed 2026-12-14, FIDELITY 2), and time is machine-owned since 2026-12-03
 (`--time machine`, A-INSNTIME; intc/timer spec §6); play runs the labs' time mode by default (`src/lab/play.mjs`
 setdefault('time', true): H-BOOTTIME, ELAPSE), nav and the menu labs with `--time` only.
 - Clock moves the firmware does not own: inside display runs the stand-ins still move the clock themselves (the vsync
@@ -1144,8 +1160,10 @@ lab's stand-ins for its key mapping, request sequences and display-switch re-ent
 - Host memory probe (`OM_HOST_MEM`): since 2026-11-26 `host/memprobe.mjs` (`createMemSampler`) and `host/labworker.mjs`
   sample both `'main'` and `'worker'` isolates after forced GC (`test/test_memprobe.mjs`), covering the lab worker's
   heap and external memory alongside the HTTP main isolate; external memory is bounded on both since 2026-12-13, with an
-  injected leak as the control (no unbounded external growth found over a 455 s session). Open: the lab worker's heap
-  grows (80 to 155 MB over 455 s: lists such as DisplayTask.taken are not trimmed).
+  injected leak as the control (no unbounded external growth found over a 455 s session). The lab worker's heap growth
+  (80 to 155 MB over 455 s) had two causes, both fixed 2026-12-14: seven harness lists outside `trim_lists`
+  (DisplayTask.taken among them) and a copy of each result kept on the worker (`test/test_memprobe.mjs`, with an
+  injected-growth control); the 455 s session is not re-measured.
 - The play client's start-up wait during a power-cycle replay: fixed (2026-11-26): `Player.set_phase` maps `'off'` to
   `'replaying'` while a replay is running, `publish_status` exposes `replaying`, and `Play.init`
   (`checks/lib/playhttp.mjs`) uses `startupReady` to wait for the replay's end (`test/test_replay_phase.mjs`).
@@ -1222,8 +1240,9 @@ follow-ups):
 - `bin/nav.mjs` on the other bodies (model-survey findings 160 and 162): every body opens the menu and draws it since
   2026-11-23 (S-DISPSYNC's release in nav, hle-gaps/4.7.md 4.7.15, `test/test_nav.mjs` on all 19); since 2026-12-13 nav
   brings up and opens the menu on all 19 bodies with no flags (time mode by default but on E143, `--no-time`) and reads
-  the menu fields by rule on the four ListMenu bodies; open: the 15 Menu_Viewer bodies' menu fields; the EVF's connect on the ungated bodies is
-  not posted in nav (4.7.22).
+  the menu fields by rule on the four ListMenu bodies, and since 2026-12-14 tab and row on the 15 Menu_Viewer bodies
+  (rule menuViewerRecord, finding 164; their record holds no page); open: the Custom Menu sub-tabs; the EVF's connect on
+  the ungated bodies is not posted in nav (4.7.22).
 
 ## Open unknowns and assumptions
 
@@ -1328,7 +1347,7 @@ output identical to the harness-driven M2-M6 runs. Size: months.
 | Candidate | Status | Next step | Owner |
 |---|---|---|---|
 | Live ND -> ND128 | offline candidate (the ND64 slot remapped to step 7), all checksums pass, fragments verified in the emulator (`check_nd128`); not tested on a camera | trace the consumer of the ND info behind body offset `0x553f48` for composition limits, preview and EXIF; the lab can run that consumer once its inputs are known | `analysis/nd128/README.md`; `analysis/feature-gap/README.md` "Next reverse-engineering steps" 1 |
-| Configurable burst fps | scoped as about one struct and two functions | map the drive-handler delta, E146 `0x503b95a6` vs E143 `0x503b8e73` | `analysis/feature-gap/README.md` step 2 |
+| Configurable burst fps | delta mapped (2026-12-14): the gate's new flag is Live GND (MODE_DIGITAL_GND); TAKE's continue_fps writer, choice and bound are in both builds, so E143 needs no patch for the fps setting; the Mark II's CFPS is new cam.c sensor code | none for the setting; who fills E143's mode-record byte +20 | `analysis/feature-gap/README.md` step 2 (`test_burstfps`) |
 | GPS location state | a thin accessor on existing state, low value | trace `getGpsLocationState` from the menu / SDK side | `analysis/feature-gap/README.md` step 3 |
 | Lens-gated features (focus stacking, 50 fps SH2) | each gate mapped; a one-site patch un-greys the menu for every lens; untested on a non-listed lens | the open questions of the note (which lenses set the capability bits) | `analysis/lens-gates/README.md` |
 | HSL colour wheel (after fishcu/oly_fw_analysis's PEN-F patch) | studied 2026-10-29: E143 holds the PEN-F's COLOR table and builder call (`0x504f4cfa`), its Color Creator 2 settings are saturation only; no candidate | run E143's own update validator on a repack in emu (the note's follow-up 1), then the E143 HSL map | `analysis/oly-fw-analysis/README.md` |

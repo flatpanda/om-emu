@@ -17,11 +17,14 @@
 //               the lamp callback (the send returning to 0x50658614, D), which S-SASIC answers, and its file requests
 //               go to the slave's file side, which S-SASICFILE answers: the card's information once (command 1), then
 //               sector reads (command 2) for the mount and writes (command 3) for S2's file, the data over CCI both
-//               ways; then (E134, docs/hle-gaps/4.8.md 4.8.32) the second card out and in again by S-MEDIA's
-//               requests (the power off, command 6, then command 1 and the mount again), and S2 at slot 2 with the
-//               async write on (FILECLBK 0xf3): the file's data as command 4, every buffer free after the slave's answer;
+//               ways; then (E134, docs/hle-gaps/4.8.md 4.8.32, 4.8.34) the second card out and in again at run time
+//               by the card input (card:out:2, card:in:2: the switch decoded natively, S-MEDIA's kind 8; the power
+//               off, command 6, then command 1 and the mount again; the slot's media status and the application's
+//               card events), S2 at slot 2 with no 0xf3 sent (command 3), and S2 at slot 2 with the async write on
+//               by the firmware's own sender of FILECLBK's 0xf3: the file's data as command 4, every buffer free
+//               after the slave's answer;
 //               then (4.8.33) commands 8 and 9's gates in drive 1's record closed, their senders silent, and with each
-//               gate opened its command refused by S-SASICFILE with the gate named
+//               gate opened its command refused by S-SASICFILE with the gate named. E139 and E125 refuse card:out:2
 //   node emu/test/test_slot2_rule.mjs        (OM_EMU_MODEL=E139|E134|E125; exit 1 on a failed check)
 import { SdCard } from '../src/lab/sdcard.mjs';
 import { openVolume } from '../refs/volume.mjs';
@@ -31,6 +34,7 @@ const { Player } = await import('../src/lab/player.mjs');
 const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
 const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
 const { STORAGE: F, SECOND, DRIVE_NO_CARD } = await import('../src/lab/storage.mjs');
+const { MEDIA_NOT_PRESENT, MEDIA_OK } = await import('../src/lab/media.mjs');
 const { SASIC_SLAVE_NAMES, MenuLab } = await import('../src/lab/menu.mjs');
 const { objectNameId } = await import('../src/fw/facts.mjs');
 
@@ -47,6 +51,13 @@ const POWER_OFF = 6, ASYNC_WRITE = 4, ASYNC_ON = 0xf3;
 // E134's commands 8 (the speed class control, sdmem operation 9) and 9 (operation 10), whose senders the master gates
 // on the slave card's records (docs/hle-gaps/4.8.md 4.8.33)
 const SCC = 8, REMOUNT = 9;
+// E134's second slot at run time (docs/hle-gaps/4.8.md 4.8.34, D): the application's event post (0x508cbf91) and the
+// card-in and card-out events its handler of the mount notification posts for the kind 8 (324, 325;
+// 0x5082abdb, 0x5082ac9f), the media status setter's word of the kind 8 (0x508295ee); the file layer's senders of
+// FILECLBK's 0xf3 and 0xf2 (0x506506a3, 0x506506f2: each builds its message and posts it to FILECLBK's queue) and the
+// async write's half word that 0xf3 sets and 0xf2 clears (0x506506e6, 0x50650735)
+const RUNTIME2 = { E134: { app_post: 0x508CBF91, card_events: [324, 325], status2: 0x620BD784, async_post: [0x506506A3, 0x506506F2], async_flag: 0x6239D1C4 } };
+const ASYNC_OFF = 0xf2;
 // the labs whose S-SASIC reads its queue (observed only: the send's record outlives a bring-up that stops)
 const sasicLabs = [], sasicIds = MenuLab.prototype.sasic_ids;
 MenuLab.prototype.sasic_ids = function () { if (!sasicLabs.includes(this)) sasicLabs.push(this); return sasicIds.call(this); };
@@ -141,37 +152,61 @@ try {
   ok(store.files.length === 2 && c.path.startsWith(`${names.drive}:`) && f1?.size === c.size && !has(cardA, 3) && writes() === w2,
     `two cards, the save slot at slot 1: S2's file ${c?.path} on the first card (${f1?.size} bytes), the second card got none`);
   if (want) {
-    // E134: the second card's removal and insertion by S-MEDIA's requests, driven here (the HLS side reads no second
-    // slot's switch, 4.8.17): sdmem's card info clear for drive 1 (FILECLBK 0x12, logsec operation 1) goes to the
-    // slave as command 6, the power off, with no card in the slot; the insertion initialises the card again (command 1)
-    const since = (n) => slave.requests.slice(n).map(([k]) => k);
-    let n = slave.requests.length;
-    cardA.remove();
-    store.remove('S-MEDIA', SECOND);
-    const out = store.status_word(SECOND), off = since(n);
-    cardA.insert();
+    // E134 (docs/hle-gaps/4.8.md 4.8.34): the second card out and in at run time by the Player's card input, the
+    // firmware's own path: the slot's card switch (S-KEYBITS' bit), which UI_IN decodes and publishes natively, the
+    // file layer's callback and the SD driver's detect natively, and S-MEDIA's part of the media manager's (its kind
+    // 8, card_fs.hls_second): sdmem's card info clear for drive 1 (FILECLBK 0x12, logsec operation 1) goes to the
+    // slave as command 6, the power off, with no card in the slot; the insertion initialises the card again (command
+    // 1) and mounts it; the second slot's media status word (8 bytes below the first's) NOT_PRESENT, then OK; the
+    // application's handler of the mount notification posts its card-out 325 and card-in 324 natively
+    const R = RUNTIME2[MODEL], since = (n) => slave.requests.slice(n).map(([k]) => k), m = s.camapp.media, sim = s.lab.sim;
+    const status2 = () => sim.u32(R.status2) >>> 0, notes = (n) => m.notified.slice(n).map(([w]) => w.replace(/^\d+ /, ''));
+    const asyncFlag = () => { const b = sim.read(R.async_flag, 2); return b[0] | b[1] << 8; };
+    const app = [];
+    s.lab.observe(R.app_post, (l, r) => { if (R.card_events.includes(r.d0 & 0xFFFF)) app.push(r.d0 & 0xFFFF); }, 'obs-app-card-event');
+    let n = slave.requests.length, k = m.notified.length;
+    s.card_input('remove', 2);
+    const out = store.status_word(SECOND), off = since(n), outStatus = status2(), outNotes = notes(k), outApp = app.splice(0);
+    ok(J(off) === J([POWER_OFF]) && out === DRIVE_NO_CARD && !store.second.mounted && outStatus === MEDIA_NOT_PRESENT && J(outNotes) === J(['{8, 0, 0}'])
+      && J(outApp) === J([R.card_events[1]]) && used().includes('S-MEDIA'),
+      `two cards, card:out:2 at run time: the slave's commands ${J(off)}, drive 1's status ${hx(out)}, the slot's media status ${hx(outStatus)}, S-MEDIA's notifications ${J(outNotes)}, the application's card events ${J(outApp)}`);
+    n = slave.requests.length; k = m.notified.length;
+    s.card_input('insert', 2);
+    const back = since(n), inStatus = status2(), inNotes = notes(k), inApp = app.splice(0);
+    ok(back[0] === CARD_INFO && back.filter((c) => c === CARD_INFO).length === 1 && back.includes(READ) && store.status_word(SECOND) === DRIVE_MOUNTED
+      && store.second.mounted && store.second.dcf?.file === 3 && inStatus === MEDIA_OK && J(inNotes) === J(['{8, 1, 0}', '{8, 1, 2}', '{8, 1, 8}'])
+      && J(inApp) === J([R.card_events[0]]),
+      `two cards, card:in:2 at run time: the slave's commands ${J([...new Set(back)])}, drive 1's status ${hx(store.status_word(SECOND))}, mounted ${store.second.mounted}, its next file ${store.second.dcf?.file}, the slot's media status ${hx(inStatus)}, S-MEDIA's notifications ${J(inNotes)}, the application's card events ${J(inApp)}`);
+    // S2 at slot 2 after it: the file layer's single-shot write (command 3); the firmware's sender of 0xf3 (the
+    // continuous shoot's start, 0x506506a3) is not called and the async write's half word stays 0 (its control: the
+    // sender called below, which the same observer sees)
+    const f3 = [];
+    s.lab.observe(R.async_post[0], () => f3.push(ASYNC_ON), 'obs-async-on');
+    s.lab.observe(R.async_post[1], () => f3.push(ASYNC_OFF), 'obs-async-off');
     n = slave.requests.length;
-    store.insert_second('S-MEDIA');
-    const back = since(n);
-    ok(J(off) === J([POWER_OFF]) && out === (DRIVE_MOUNTED & ~0x80) && back[0] === CARD_INFO && back.filter((k) => k === CARD_INFO).length === 1 && back.includes(READ)
-      && store.second.mounted && store.second.dcf?.file === 3,
-      `two cards, the second card out and in again: the removal's command ${J(off)} (drive status ${hx(out)}), the insertion's ${J([...new Set(back)])}, mounted ${store.second.mounted}, its next file ${store.second.dcf?.file}`);
-    // the async write FILECLBK's code 0xf3 turns on (4.8.32): S2's file data go to the slave as command 4, which the
-    // master answers itself, and the slave's answer frees the buffer (no buffer of the master's table is left in use)
-    n = slave.requests.length;
-    store.request(ASYNC_ON, 0, 0, 'async write on', 'test');
     s.set(SAVE, 1); idle(s, 300);
     shoot(s);
-    const w = slave.requests.slice(n), e = store.files[2], head = w.length ? cardA.read(w[0][1], 1) : null;
-    const used = Array.from({ length: F.slave.buffers.count }, (_, k) => s.lab.sim.read(F.slave.buffers.table + F.slave.buffers.size * k + 1, 1)[0] & 1).filter(Boolean).length;
-    ok(store.files.length === 3 && e.path.startsWith(`${second}:`) && e.number === 3 && w.length > 0 && w.every(([k]) => k === ASYNC_WRITE)
-      && head?.[0] === 0xff && head?.[1] === 0xd8 && used === 0 && slave.pending.length === 0,
-      `two cards, the async write at slot 2: S2's file ${e?.path}, the slave's requests ${J(w)}, the first sector's head ${head ? hx(head[0] << 8 | head[1]) : null} on the card, ${used} buffers left in use`);
+    const w3 = since(n), g = store.files[2], f3s = f3.splice(0);
+    ok(store.files.length === 3 && g.path.startsWith(`${second}:`) && g.number === 3 && w3.includes(WRITE) && !w3.includes(ASYNC_WRITE) && f3s.length === 0 && asyncFlag() === 0 && has(cardA, 3)?.size === g.size,
+      `two cards, S2 at slot 2 after card:in:2, no 0xf3: S2's file ${g?.path} read back (${has(cardA, 3)?.size} bytes), the slave's commands ${J([...new Set(w3)])}, the senders of 0xf3 / 0xf2 called ${J(f3s)}, the async write's half word ${asyncFlag()}`);
+    // the async write (4.8.32) turned on by the firmware's own sender of FILECLBK's 0xf3 (0x506506a3, which builds
+    // and posts the message itself; on the camera RecordController's notifyContinueShootStart calls it through
+    // CapRec_Record's notifyContinueShoot, 4.8.34): S2's file data go to the slave as command 4, which the master
+    // answers itself, and the slave's answer frees the buffer (no buffer of the master's table is left in use)
+    n = slave.requests.length;
+    s.lab.call(R.async_post[0], {}, null, null, 2000000); idle(s, 100);
+    const on = asyncFlag(), posted = f3.splice(0);
+    shoot(s);
+    const w = slave.requests.slice(n), e = store.files[3], head = w.length ? cardA.read(w[0][1], 1) : null;
+    const used4 = Array.from({ length: F.slave.buffers.count }, (_, i) => sim.read(F.slave.buffers.table + F.slave.buffers.size * i + 1, 1)[0] & 1).filter(Boolean).length;
+    ok(J(posted) === J([ASYNC_ON]) && on === 1 && store.files.length === 4 && e.path.startsWith(`${second}:`) && e.number === 4 && w.length > 0 && w.every(([c]) => c === ASYNC_WRITE)
+      && head?.[0] === 0xff && head?.[1] === 0xd8 && used4 === 0 && slave.pending.length === 0,
+      `two cards, the async write at slot 2 by the firmware's sender of 0xf3 (${J(posted)}, the half word ${on}): S2's file ${e?.path}, the slave's requests ${J(w)}, the first sector's head ${head ? hx(head[0] << 8 | head[1]) : null} on the card, ${used4} buffers left in use`);
     // commands 8 and 9's gates (docs/hle-gaps/4.8.md 4.8.33): drive 1's record, the slave's card information as the
     // lab gives it (the first slot's), has neither the SCR's CMD20 support (bit 32) nor the byte +336, so neither
     // sender sends anything; with the gate opened in the record each sends its command, which S-SASICFILE refuses
     // with the gate named (the controls: the closed gates' checks would pass if the senders did not run at all)
-    const sim = s.lab.sim, [[base, size]] = F.slave.sdmem, rec = (d) => base + size * d, { scc, remount } = F.slave.gates;
+    const [[base, size]] = F.slave.sdmem, rec = (d) => base + size * d, { scc, remount } = F.slave.gates;
     const scr = (d) => sim.read(rec(d) + scc[1], 4), flag = (d) => sim.read(rec(d) + remount[1], 1)[0];
     const sender9 = () => { const st = s.lab.alloc(new Uint8Array(16), 4); sim.write(st, Uint8Array.of(SECOND, 0)); s.lab.calls(remount[0], { a0: st }, undefined, undefined, 2000000); };
     const sender8 = (fn) => s.lab.call(scc[0], { d0: 0, d1: SECOND, a0: fn }, null, null, 2000000);
@@ -192,6 +227,12 @@ try {
     const refused8 = slave.refused;
     ok(refused8?.[0] === SCC && refused8[1][2] === SECOND && refused8[1].slice(8).every((b) => b === 0) && /command 8 .*CMD20 support bit set/.test(stop8),
       `two cards, command 8's gate opened (drive 1's SCR bit 32): the speed class control's request refused by S-SASICFILE, its function byte 1 nowhere in the message (sectors and LBA 0): ${J(refused8)}, ${stop8.slice(0, 300)}`);
+  } else {
+    // E139 and E125: the HLS side gives no second slot (no card_fs.hls_second), so the card input refuses a run-time
+    // change of the second slot, naming the reason (4.8.17)
+    let why = '';
+    try { s.card_input('remove', 2); } catch (x) { why = x.message; }
+    ok(/HLS media side has no second slot's switch/.test(why) && store.second.mounted, `two cards, card:out:2 refused: ${why.slice(0, 200)}`);
   }
 } catch (e) { bad.push(`two cards: ${e.message.slice(0, 600)}`); }
 try { pl?.close_session(); } catch { /* closed */ }

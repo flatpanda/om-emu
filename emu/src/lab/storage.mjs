@@ -138,12 +138,16 @@ function slotFacts() {
 // src/fw/facts.mjs mediaHls (fact 'media') with the library's numbers (MEDIA_LIB) and the module event post, the
 // port's place of E143's 0x50025095 (the post S-LONGTIMER publishes through on every body). No S-MDACTRL part: the
 // application starts the media control itself there (src/lab/media.mjs S-MDAEND). The MODELS entry's card_fs.cab adds
-// what the rule does not read: the copy all's command (copy_all, E139 and E125)
+// what the rule does not read: the copy all's command (copy_all, E139 and E125); card_fs.hls_second the second slot's
+// media kind (E134, docs/hle-gaps/4.8.md 4.8.34), whose card switch is the one the SD driver's detect names for port 1
+// (card.slots), so that S-MEDIA takes the second slot's change at run time
 function mediaFacts() {
-  const m = fact('media', undefined);
+  const m = fact('media', undefined), second = MODEL_INFO.card_fs.hls_second ?? null;
   if (!m) throw new StorageError(`${MODEL}: src/fw/models.mjs card_fs.hls is 'rule' but src/fw/facts.mjs mediaHls read no HLS media side`);
+  if (second && (m.slots.length !== 1 || !MODEL_INFO.card_fs.second_slot)) throw new StorageError(`${MODEL}: src/fw/models.mjs card_fs.hls_second wants the rule's one slot (${m.slots.length}) and the second slot's facts (card_fs.second_slot)`);
   return { ...m, mount: { ...m.mount, ...MEDIA_LIB.mount }, switch_event: MEDIA_LIB.switch_event, publish: A(MODULE_EVENT_POST), ctrl: null,
-    cab: { ...m.cab, ...MEDIA_LIB.cab, ...MODEL_INFO.card_fs.cab } };
+    cab: { ...m.cab, ...MEDIA_LIB.cab, ...MODEL_INFO.card_fs.cab },
+    ...(second ? { slots: [...m.slots, { kind: second.kind, switch: slotFacts().detect.switches[SECOND] }] } : {}) };
 }
 export const STORAGE = storageFacts();
 

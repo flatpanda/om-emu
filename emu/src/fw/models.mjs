@@ -1186,9 +1186,14 @@ export const MODELS = {
     // sender (0x5067bae8, sdmem operation 9, CMD20: sent only where the drive's first record's +40, the SCR's bytes
     // 0..3, has bit 0 of its top byte, the SCR's bit 32, CMD20 support, 0x5067baf6..0x5067baff), remount, command 9's
     // (0x50657f81, sdmem operation 10, called through its address: sent only where the record's byte +336 is not 0,
-    // 0x50657fa6..0x50657fb0); [the function, the record's offset]
+    // 0x50657fa6..0x50657fb0); [the function, the record's offset]. hls_second: the HLS side's media kind of the second
+    // slot (docs/hle-gaps/4.8.md 4.8.34, D): the application's handler of the media manager's mount notification
+    // (0x5082ab90..0x5082acdf) posts the card-in event 324 and the card-out 325 with the switch event 0x02021518 for
+    // the kind 8 (29 and 30 with 0x02021506 for the kind 4), and the media status setter (0x508295d3) stores the kind
+    // 8's word 8 bytes below the kind 4's (0x620bd784, 0x620bd78c); its switch is card.slots' second (0x1518)
     card_fs: {
       native: true, hls: 'rule', second_slot: true,
+      hls_second: { kind: 8 },
       slave_file: {
         send: 0x5003A38C, send_ret: 0x5065757D, reply: 0x50658BC6,
         cci: { write: 0x5003761C, write_ret: 0x5065748C, read: 0x50037928, read_ret: 0x506574C7 },

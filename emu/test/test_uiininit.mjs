@@ -190,10 +190,14 @@ export async function uiinInitSession() {
   // DOWN's release each ended 7952 ns later natively, cores 2 and 3 one turn more each (1988 instructions); equal
   // with --time lab or CPU 3 stood in; docs/hle-gaps/4.1.md 4.1.41. X, E146 at the monitor's normal start
   // (A-MONPINS-2, 2026-12-13; docs/hle-gaps/4.7.md 4.7.24): DOWN's step ended 9530 ns later natively, cores 2 and 3
-  // 1925 and 1988 instructions more, CPU 0 852 more (its quantum phase 595 against 155 after it), so the bound is a
-  // turn of each other core and a quantum of CPU 0)
-  const near = (a, b) => a.length === b.length && a.every((x, k) => x.gui === b[k].gui && x.frame === b[k].frame && Math.abs(x.ns - b[k].ns) <= Math.max(n.turn_ns, o.turn_ns));
-  ok(near(n.states, o.states), `${MODEL}: the start and ${KEYS.join(', ')} (lab times within ${n.turn_ns} ns, a turn of each core): ${JSON.stringify(n.states)} natively, ${JSON.stringify(o.states)} without`);
+  // 1925 and 1988 instructions more, CPU 0 852 more (its quantum phase 595 against 155 after it). Each run's step can
+  // so end a turn of each core off a common point, later or earlier, and two runs twice that apart: X, E146 with
+  // H-STBPROP at the play bring-up (2026-12-13; docs/hle-gaps/4.3.md 4.3.48), whose 9042 ns of CPU 0 before the
+  // cores' start move both runs' phases: DOWN's step ended 15904 ns earlier natively (5123935724 against
+  // 5123951628; before the fill 5123945254 against 5123935724), four turns of 1988 instructions at 2 ns (I: two of
+  // each other core). The bound is two turns of each core and of CPU 0's quantum)
+  const near = (a, b) => a.length === b.length && a.every((x, k) => x.gui === b[k].gui && x.frame === b[k].frame && Math.abs(x.ns - b[k].ns) <= 2 * Math.max(n.turn_ns, o.turn_ns));
+  ok(near(n.states, o.states), `${MODEL}: the start and ${KEYS.join(', ')} (lab times within ${2 * n.turn_ns} ns, two turns of each core): ${JSON.stringify(n.states)} natively, ${JSON.stringify(o.states)} without`);
   ok(new Set(n.states.map((x) => x.gui)).size > 1, `${MODEL}: the keys change the screen: ${n.states.map((x) => x.gui).join(' ')}`);
   // the default: no cable. The scan's reply has bit 0 (PC13) set, the producer group's image holds the USB switch at
   // its no-cable state (the bit at the other level than its polarity, play.mjs IDLE_SWITCH_STATES), with the cable in

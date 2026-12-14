@@ -1080,27 +1080,15 @@ export class TakeProbe {
     while (!replied() && lab.lab_time() - t0 < STB_ANSWER_MS * 1e6) this.shoe.run(STB_STEP_MS);
     if (!replied()) throw new TakeError(`H-STBINIT: STB_EXTERNAL has not replied to command ${command} (token ${token}) ${STB_ANSWER_MS} ms of lab time on (shoe ${JSON.stringify(this.shoe.status())})`);
   }
-  // H-STBPROP in the boot's place (docs/hle-gaps/4.3.md 4.3.48), before H-STBINIT: the strobe module's fill of its
-  // property table's pointers (fact 'take_fills' strobe.props; E143 0x501c20b0 with d0 0, 122 rows {id, size, pointer}
-  // at 0x60350410), which its boot init 0x501c2238 makes at BOOT_CPU0's mark 1_H, before stage 1 starts USTART2, whose
-  // marks 2_g and 2_h start the strobe's tasks and STB_SEQ (D, docs/hle-gaps/4.6.md 4.6.4's table). Without it every
-  // property read of the module's fetches the row's pointer from the property store and logs 0x24000615
-  // (0x501c2227): eight at the native route's start and seven more at a still's strobe request (X, 2026-12-13). The
-  // boot init's other calls are not run (the pin block, 4.3.13). Once per session; shared with rec.mjs's H-TAKEFILLS,
-  // which then does not fill again. The fill must log nothing and leave every row with a pointer
+  // H-STBPROP before H-STBINIT: the strobe module's property table, which the session fills at its play bring-up in
+  // the boot's place (src/lab/play.mjs stb_props_bring_up, docs/hle-gaps/4.3.md 4.3.48), must be filled before the
+  // strobe's tasks start; rec.mjs's H-TAKEFILLS then does not fill it again
   stb_props_bring_up() {
-    const lab = this.lab, P = fact('take_fills', TAKE_FILLS_E143)?.strobe?.props, rec = this.s.storage?.rec;
-    if (!P) throw new TakeError("H-STBPROP: the body's rule gives no strobe property table (fact take_fills strobe.props)");
-    if (rec?.stb_props) { this.stb_props = true; return; }
-    const e0 = lab.kernel.errors.length;
-    lab.call(P.fill, { d0: 0 }, null, null, LIMIT);
-    const logs = lab.kernel.errors.slice(e0).map(([c, , , w]) => `${h8(c)} at ${w}`);
-    if (logs.length) throw new TakeError(`H-STBPROP: the strobe module's property table fill ${h8(P.fill)} logged ${logs.join(', ')}`);
-    const empty = []; for (let k = 0; k < P.count; k++) if (!lab.sim.u32(P.table + 8 * k + 4)) empty.push(k);
-    if (empty.length) throw new TakeError(`H-STBPROP: the fill ${h8(P.fill)} left ${empty.length} rows of the table ${h8(P.table)} without a pointer (rows ${empty.slice(0, 8).join(', ')})`);
+    const rec = this.s.storage?.rec, P = this.s.stb_props;
+    if (!P) throw new TakeError('H-STBPROP: the strobe module\'s property table is not filled at the play bring-up (src/lab/play.mjs stb_props_bring_up)');
     this.stb_props = true;
     if (rec) rec.stb_props = true;
-    this.log.push(['init', `H-STBPROP: the strobe module's ${P.count} property rows filled by ${h8(P.fill)}`]);
+    this.log.push(['init', `H-STBPROP: the strobe module's ${P.count} property rows filled by ${P.fill} at the play bring-up`]);
   }
   // H-STBINIT, after H-TAKEMAIN: the hot shoe's channel brought up (H-SIOMAP, S-HOTSHOE), then STB_HANDLER_PROC and
   // STB_EXTERNAL started with act_tsk as USTART2's stage starts them, in its order; each then waits (STB_HANDLER_PROC

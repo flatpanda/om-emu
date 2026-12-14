@@ -23,6 +23,7 @@ import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
 import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
+import { TAKE_FILLS_E143 } from '../fw/facts-const.mjs';
 import * as D from './display.mjs';
 import * as IRQ from './irq.mjs';
 import * as K from './kernel.mjs';
@@ -1898,6 +1899,7 @@ export class PlaySession extends N.NavSession {
     if (lab.scpu_link && POWER_OFF) this.power_manager_bring_up();
     this.idle_codes = lab.uiin_codes.map(([, c]) => c);
     if (this.touch_on) this.touch_bring_up();
+    if (o.take) this.stb_props_bring_up();               // H-STBPROP where TAKE's strobe runs (boot mark 1_H, after 1_G)
     this.takeover_bring_up();
     this.ipi_bring_up();
     if (this.cpu2_native) this.cpu2_bring_up();          // --cpu2 native: core 2 from its entry to its idle loop
@@ -1961,6 +1963,30 @@ export class PlaySession extends N.NavSession {
     const back = lab.call(site.read, { d0: site.kind, d1: 0 }, null, null, 200000).d0;
     if (back !== state) throw new PlayError(`H-STARTKEY: camera state 0x${site.kind.toString(16)} reads ${back} after its write of ${state}`);
     this.start_key = { code: site.code, kind: site.kind, state };
+  }
+  // H-STBPROP in the boot's place (docs/hle-gaps/4.3.md 4.3.48), where the session runs TAKE's tasks (opts.take, whose
+  // strobe bring-up, src/lab/take.mjs stb_bring_up, starts the strobe's tasks): the strobe module's fill of its
+  // property table's pointers (fact 'take_fills' strobe.props; E143 0x501c20b0 with d0 0, 122 rows {id, size,
+  // pointer} at 0x60350410), which its boot init 0x501c2238 makes at BOOT_CPU0's mark 1_H, after 1_G's touch init and
+  // before 1_M starts USTART2, whose marks 2_g and 2_h start the strobe's tasks (D, docs/hle-gaps/4.6.md 4.6.4's
+  // table). Without it every property read of the module's fetches the row's pointer from the property store and logs
+  // 0x24000615 (0x501c2227): eight at the native route's start and seven more at a still's strobe request (X). Here,
+  // before the session's tasks run, rather than at the strobe's bring-up: there its 9042 ns of lab time moved the
+  // later steps and turned the mutants no-adinit's and no-uiininit's starts against the native runs' (X, E147, E146);
+  // here the start's frames and times are the ones before (X). The boot init's other calls are not run (the pin
+  // block, 4.3.13). Once per session; rec.mjs's H-TAKEFILLS then does not fill again. The fill must log nothing and
+  // leave every row with a pointer
+  stb_props_bring_up() {
+    const lab = this.lab, P = fact('take_fills', TAKE_FILLS_E143)?.strobe?.props;
+    if (!P) throw new PlayError("H-STBPROP: the body's rule gives no strobe property table (fact take_fills strobe.props)");
+    refuseUnmapped(P.fill, 'H-STBPROP');
+    const e0 = lab.kernel.errors.length;
+    lab.call(P.fill, { d0: 0 }, null, null, 2000000);
+    const logs = lab.kernel.errors.slice(e0).map(([c, , , w]) => `${h8(c)} at ${w}`);
+    if (logs.length) throw new PlayError(`H-STBPROP: the strobe module's property table fill ${h8(P.fill)} logged ${logs.join(', ')}`);
+    const empty = []; for (let k = 0; k < P.count; k++) if (!lab.sim.u32(P.table + 8 * k + 4)) empty.push(k);
+    if (empty.length) throw new PlayError(`H-STBPROP: the fill ${h8(P.fill)} left ${empty.length} rows of the table ${h8(P.table)} without a pointer (rows ${empty.slice(0, 8).join(', ')})`);
+    this.stb_props = { fill: h8(P.fill), table: h8(P.table), count: P.count };
   }
   // H-DPCINIT (src/lab/bodystart.mjs dpcInit), at the bring-up on a board with the deferred-call triggers; with the
   // native lens the lens's bring-up runs it (src/lab/lens.mjs)

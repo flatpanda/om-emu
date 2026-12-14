@@ -1533,7 +1533,7 @@ if (take("H-TAKEFILLS (E143)")) {
   }
 }
 // the EXIF FNumber and ISO from their sources on TAKE's native route (test_exifsrc.mjs; docs/hle-gaps/4.3.md 4.3.48):
-// the default session's TAKE_MAIN lens fill and strobe request natively, H-STBPROP at the strobe's bring-up, the files'
+// the default session's TAKE_MAIN lens fill and strobe request natively, H-STBPROP at the play bring-up, the files'
 // ISO the record's Sv and FNumber the plan's Av at two scenes, and without the lens fill the template's 0/10; on E143,
 // E146 and E147, each in a process of its own
 if (take("EXIF FNumber and ISO")) {

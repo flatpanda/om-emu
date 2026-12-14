@@ -3,7 +3,7 @@
 // S-EXIFPRM writes the shot's record and TAKE_MAIN makes its own fills.
 //   exifSourcesSession  (firmware; the body of OM_EMU_MODEL: E143 by default, E146, E147) one session, S-SCENE's live
 //                       view, three pictures, each file read back with refs/exif.mjs. Checks: the route is the native
-//                       still states' (take.still), H-STBPROP ran at the strobe's bring-up and is listed, the strobe
+//                       still states' (take.still), H-STBPROP ran at the play bring-up and is listed, the strobe
 //                       module's property table has every row's pointer and no 0x24000615 was logged at the start;
 //                       for the first two pictures TAKE_MAIN's own lens fill and StlRdy1's strobe request ran once
 //                       each (observed at their entries; the lab's H-TAKEFILLS never: rec.take_fill_runs 0) with no
@@ -52,8 +52,8 @@ export async function exifSourcesSession() {
     const S = F.strobe, P = F.pic, u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
     const props = (code) => lab.kernel.errors.filter(([c]) => c === code).length;
     const empty = Array.from({ length: S.props.count }, (_, k) => k).filter((k) => !sim.u32(S.props.table + 8 * k + 4));
-    ok(take.stb_props && rec.stb_props && !empty.length && pl.stand_ins_in_use().includes('H-STBPROP') && props(PROP_LOG) === 0,
-      `H-STBPROP at the strobe's bring-up: run (${take.stb_props}), the table ${h8(S.props.table)}'s ${S.props.count} rows each with a pointer (${empty.length} without), listed, no ${h8(PROP_LOG)} at the start (${props(PROP_LOG)})`);
+    ok(s.stb_props && take.stb_props && rec.stb_props && !empty.length && pl.stand_ins_in_use().includes('H-STBPROP') && props(PROP_LOG) === 0,
+      `H-STBPROP at the play bring-up: run (${JSON.stringify(s.stb_props)}; TAKE's strobe bring-up saw it: ${take.stb_props}), the table ${h8(S.props.table)}'s ${S.props.count} rows each with a pointer (${empty.length} without), listed, no ${h8(PROP_LOG)} at the start (${props(PROP_LOG)})`);
     const run = (inp) => { pl.run_input(inp); if (pl.error) throw pl.error; };
     // the shot, then an S1 so the application frees it (S-TAKEPIC's route, as test_storage.mjs)
     const shoot = () => { for (const inp of [{ type: 'key', id: 's1', action: 'down' }, { type: 'key', id: 's2', action: 'down' }, { type: 'token', token: 'WAIT:700' },

@@ -131,14 +131,15 @@
 //               calls' d0, another mode's shot id, is read only where the context's mode byte (+3122; E146 and E147
 //               +3324) is 4, which a single still's mode bytes do not give (refused). Each must log no error. The
 //               ring slot is freed after the EXIF set (0x503baf23, StlEnd's)
-//   H-STBPROP   (with H-TAKEFILLS, where the rule reads the strobe parts: fact 'take_fills' strobe.props) the strobe
-//               module's fill of its property table's pointers (0x501c20b0(0): the table 0x60350410, 122 rows {id,
-//               size, pointer}, each pointer fetched from the property store, 0x500417b0), the call the strobe
-//               module's boot init makes at 0x501c225c (boot mark 1_H, 0x501c2238, which the lab does not run; the
-//               rest of it writes the pin block 0x9b800000, which the lab stub refuses, X), natively once before the
-//               first strobe request. Without it the module's property read (0x501c20e0, the still decision's call
-//               at 0x501bca10) finds a row's pointer 0, fetches it and logs 0x24000615 (0x501c2209..0x501c2220; X,
-//               twice in the first request). docs/hle-gaps/4.3.md 4.3.13
+//   H-STBPROP   (where the rule reads the strobe parts: fact 'take_fills' strobe.props; at the play bring-up where
+//               the session runs TAKE's tasks, src/lab/play.mjs stb_props_bring_up, docs/hle-gaps/4.3.md 4.3.48, else
+//               with H-TAKEFILLS) the strobe module's fill of its property table's pointers (0x501c20b0(0): the table
+//               0x60350410, 122 rows {id, size, pointer}, each pointer fetched from the property store, 0x500417b0),
+//               the call the strobe module's boot init makes at 0x501c225c (boot mark 1_H, 0x501c2238, which the lab
+//               does not run; the rest of it writes the pin block 0x9b800000, which the lab stub refuses, X),
+//               natively once per session, before the first strobe request. Without it the module's property read
+//               (0x501c20e0, the still decision's call at 0x501bca10) finds a row's pointer 0, fetches it and logs
+//               0x24000615 (0x501c2209..0x501c2220; X, twice in the first request). docs/hle-gaps/4.3.md 4.3.13
 //   S-AFMKNT    (with H-TAKEFILLS) takepic's AF maker-note fill (0x509b08f0, one caller: takepic's 0x503bceee), the AF
 //               module's: its first call (0x508c9bfe) writes the record's crop areas +40858 and +40866 from the AF
 //               point (0x509b01ec, which reads TAKE_FOCUS's context, the pointer 0xa33d9560 that TAKE_FOCUS's
@@ -708,8 +709,10 @@ export class RecFile {
     sim.write(pk + TAKE_PACKET_RECORD, pack('<I', record));
     sim.write(F.packet, pack('<I', pk));
     // StlRdy1's request to the strobe sequence, as its function ends (d0 the context, a1 the packet word's packet),
-    // after H-STBPROP's fill of the strobe module's property table (once, as its boot init fills it)
+    // after H-STBPROP's fill of the strobe module's property table (once, as its boot init fills it; a session that
+    // runs TAKE's tasks has filled it at its play bring-up, src/lab/play.mjs stb_props_bring_up)
     const S = F.strobe;
+    if (this.s.stb_props) this.stb_props = true;
     if (!this.stb_props) {
       run("H-STBPROP: the strobe module's property table fill", S.props.fill, { d0: 0 });
       const empty = []; for (let k = 0; k < S.props.count; k++) if (!sim.u32(S.props.table + 8 * k + 4)) empty.push(k);

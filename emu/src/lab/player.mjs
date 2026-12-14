@@ -717,7 +717,7 @@ export class Player {
     if (this.session?.camapp?.take?.exp_tid != null) used.push('H-EXPINIT');                 // and --cpu2 native
     const stb = this.session?.camapp?.take;                                                  // --take probe: the strobe natively (take.mjs, shoe.mjs)
     if (stb?.stb_tids) used.push('H-STBINIT', 'S-HOTSHOE', ...(stb.shoe.mapped ? ['H-SIOMAP'] : []), 'A-HOTSHOE-1', 'A-HOTSHOE-2');
-    if (stb?.stb_props) used.push('H-STBPROP');                                             // the strobe's property table filled at its bring-up (take.mjs, 4.3.48)
+    if (this.session?.stb_props) used.push('H-STBPROP');                                    // the strobe's property table filled at the play bring-up (play.mjs, 4.3.48)
     // the model's own stand-ins (src/fw/models.mjs return_stubs and call_skips, src/lab/play.mjs), each by its name
     for (const [, , name] of MODEL_INFO.return_stubs ?? []) used.push(name);
     for (const [, name] of MODEL_INFO.call_skips ?? []) used.push(name);

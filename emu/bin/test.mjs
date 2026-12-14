@@ -1615,6 +1615,22 @@ if (take("the monitor's normal position")) {
   [...mu.bad, ...ms.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += mu.bad.length + ms.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// S-OUTDISP at the monitor's normal position (test_outdisp.mjs): the eye sensor's switches with the firmware's own
+// getOutputDisplay answers and S-OUTDISP unlisted, against the selfie start (S-OUTDISP answering; passed through, no
+// change) and the EVF start (S-OUTDISP answering). E143 here, E146 and E147 each in a process of its own
+// (docs/hle-gaps/4.7.md 4.7.32)
+if (take("S-OUTDISP at the normal position")) {
+  const { outdispSession } = await import('../test/test_outdisp.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_outdisp.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const od = await outdispSession();
+  const others = await Promise.all(runs.map(async ([m, p]) => {
+    const r = await p;
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`S-OUTDISP at the normal position: ${od.checks - od.bad.length}/${od.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...od.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += od.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // UI_IN's GIO key pins (H-GIOKEYS, src/dev/gio.mjs; test_giokeys.mjs, E143 here, E146 and E147 in their own
 // processes): the device's GIO groups on made-up pins; the touch INT's pin 110 in pin 108's group (A-TPINT); the
 // board's pins against the driver's tables; the key init reads and arms them at the idle levels; a tap still accepted;

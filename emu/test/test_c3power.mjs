@@ -76,7 +76,8 @@ const TRA_SHUTDOWN = 586, TRA_HIST_STOP = 937, TRA_OUTPUT = 588, APP_KEY_TASK = 
 // Panel's GUI state
 const CHANGE_OUTLINE_READS = [0x50ABCFD7, 0x50ABCFE2], GUI_SCP = '0x0403';
 // the application's two-read test in 0x50abb032 (camapp.mjs CA_MODULE9_READERS, CMP_MODULE9_READERS), which the
-// switch back to the TFT makes four times (X); none of the components' own readers is read at a switch
+// switch back to the TFT makes four times and, since 4.7.32, the switch to the EVF from the Super Control Panel ten
+// times (X); none of the components' own readers is read at a switch
 const APP_TEST_READS = [0x50ABB039, 0x50ABB044];
 // the output-device property (S-PROP, display.mjs prop_device) and the panels' values CapIod writes (display.mjs
 // DEVICE); the opened word's TFT bit; the transactions of the application's histogram start and the GUI state of the
@@ -272,9 +273,12 @@ export async function evfSwitchSession() {
         opened.push(lab.sim.u32(OPENED));
         m9.push(lab.module9_reads.slice(m0).map(([, site]) => h8(site)));
       }
-      // every module-9 read of the switches: to the EVF ChangeOutline's pair; back, the application's pair twice
-      // before it and twice after
-      const want = [CHANGE_OUTLINE_READS, [...APP_TEST_READS, ...APP_TEST_READS, ...CHANGE_OUTLINE_READS, ...APP_TEST_READS, ...APP_TEST_READS]].map((l) => l.map(h8));
+      // every module-9 read of the switches: the application's pair once per getOutputDisplay the function runs
+      // itself, ChangeOutline's pair between. To the EVF at the normal position S-OUTDISP no longer answers (4.7.32):
+      // four calls before ChangeOutline and six after (X: each followed by one call of 0x50abb032; before 4.7.32
+      // ChangeOutline's pair alone); back, two before and two after
+      const app = (n) => Array.from({ length: n }, () => APP_TEST_READS).flat();
+      const want = [[...app(4), ...CHANGE_OUTLINE_READS, ...app(6)], [...app(2), ...CHANGE_OUTLINE_READS, ...app(2)]].map((l) => l.map(h8));
       ok(JSON.stringify(m9) === JSON.stringify(want), `camapp 3 from the Super Control Panel: the switches' module-9 reads ${JSON.stringify(m9)}, want ${JSON.stringify(want)}`);
       ok(gui0 === GUI_SCP && run === 0 && got.every((g) => g === GUI_SHOOTING) && opened.join() === [OPEN_EVF, OPEN_TFT].join()
         && JSON.stringify(reads) === JSON.stringify(CHANGE_OUTLINE_READS.map((a) => [h8(a), 0]).flatMap((x, i, all) => i ? [] : [...all, ...all])),

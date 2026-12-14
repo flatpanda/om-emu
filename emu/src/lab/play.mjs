@@ -3194,7 +3194,8 @@ export class PlaySession extends N.NavSession {
     return null;
   }
   // SWITCH (M10B): DISPLAY cmd 2 OPEN of want, H-RESEND, H-EYESTATE, H-CONNECT 131 with the sender's lOutput, then the
-  // post-conditions; the camera application ends and re-enters the screen itself (with S-OUTDISP).
+  // post-conditions; the camera application ends and re-enters the screen itself (with S-OUTDISP off the normal
+  // monitor position; at it the application's getOutputDisplay answers the EVF itself, docs/hle-gaps/4.7.md 4.7.32).
   live_switch(want, cause) {
     const lab = this.lab;
     if (!this.gate_open()) throw new PlayError(`display switch while the GUI awaits event 0x${lab.sim.u32(B7_GATE).toString(16)} (B7)`);
@@ -3291,7 +3292,8 @@ export class PlaySession extends N.NavSession {
   }
   // SWITCH under control camapp 3 (docs/hle-gaps/4.3.md 4.3.10): the firmware's own output change. The lab gives two
   // inputs: the eye sensor's state (H-EYESTATE, whose setter publishes EV_EYESENSOR_STATUS natively) and the
-  // application's choice of output (S-OUTDISP answers INTERNAL_EVF while this.device is the EVF). From there the
+  // application's choice of output (S-OUTDISP answers INTERNAL_EVF while this.device is the EVF; at the normal monitor
+  // position with the eye at the finder the firmware's getOutputDisplay answers it itself, 4.7.32). From there the
   // firmware runs (X): the application's display change asks getOutputDisplay, on the way to the EVF stops the VSC
   // histogram (TRA 937, DISPLAY cmd 15) and sends the GUI request 131 itself (0x5105053c); the GUI's
   // ConnectChangePlay calls the camera API's output change, which sends TRA 588; CapIod_IODevice opens the device
@@ -3329,7 +3331,7 @@ export class PlaySession extends N.NavSession {
     const b0 = lab.b2_trace.length, np0 = lab.panels.length;
     const layout0 = lab.b2_snapshot(), opened0 = lab.sim.u32(D.OPENED_WORD) >>> 0, prop0 = lab.props.get(lab.prop_device);
     lab.native_open_begin(want);
-    this.device = want;                                            // S-OUTDISP's answer from here on
+    this.device = want;                                            // S-OUTDISP's answer from here on (off the normal position)
     const state = lookup(EYE_STATE, want), eye0 = lab.sim.read(EYE_WORD, 1)[0];
     lab.call(EYE_SET, { d0: state }, null, null, 20000);           // H-EYESTATE
     const eye = lab.sim.read(EYE_WORD, 1)[0];

@@ -970,9 +970,10 @@ const SET_SAVE = A(0x500421CD), SET_SAVE_RETURNS = new Set([A(0x503F01A4)]);
 // instruction; another build keeps it there or in a register, fact 'func_direct.id', src/fw/facts.mjs funcDirect,
 // which bin/port.mjs also places the start by)
 // RECORDING_MOVIE's id is its row's in the function name table, rows {id, 2, name} from NONE's (E143: the table
-// 0x612c303c, row 27 at 0x612c3180, D); a build whose table numbers it otherwise gives it as func_movie
-// (src/fw/models.mjs: E147 28), and E143's 27 holds where REC was seen to start function 27 (E146 and E139, X)
-const FUNC_DIRECT_RUN = A(0x51068E37), FUNC_RECORDING_MOVIE = MODEL_INFO.func_movie ?? 27;
+// 0x612c303c, row 27 at 0x612c3180, D), read on each build by src/fw/facts.mjs funcMovie (fact 'func_movie': 26 on
+// the E118 family, E137, E140, E142 and E145, 28 on E147); REC starts the function of that id (X, docs/hle-gaps/4.5.md
+// 4.5.2, 4.5.3)
+const FUNC_DIRECT_RUN = A(0x51068E37), FUNC_RECORDING_MOVIE = fact('func_movie', 27);
 // The page's texts for the camera application's stand-ins, kept apart from playui.mjs STAND_INS; the Stand-ins tab
 // shows both (src/lab/playapi.mjs standInRows).
 export const CAMAPP_STAND_INS = {

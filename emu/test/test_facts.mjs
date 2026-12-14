@@ -48,7 +48,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { queueIds, menuRecords, menuViewerRecord } from '../src/fw/facts.mjs';
-import { imageBase, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
+import { imageBase, funcMovie, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
@@ -865,6 +865,15 @@ const DIRECT_FOUND = {
   E125: { run: 0x50D29229, id: { reg: 'd3' } }, E142: { run: 0x50CC0285, id: { reg: 'd2' } },
   E118: { run: 0x50B78A3A, id: { reg: 'd3' } },
 };
+// RECORDING_MOVIE's function direct id (func_movie; src/fw/facts.mjs funcMovie) as the function name tables give it,
+// rows {id, 2, name} after {0, 0, "NONE"} (D: E143's table 0x612c303c, row at 0x612c3180; E147's 0x612f17d8, row at
+// 0x612f1928, one MYSET row more; E137's 0x60e65fa8, no AEL_CAMERACONTROL, AFL_CAMERACONTROL, WB_AUTO_LOCK or
+// MF_CHANGE_RECORDING rows but AEL_AFL, BKT and MOVIE_TELECON; E125's 0x610219c8 skips id 13), each the id REC was
+// seen to start but on E129, E132 and E133, where no REC started a function (X, docs/hle-gaps/4.5.md 4.5.3)
+const MOVIE_FOUND = {
+  E143: 27, E146: 27, E147: 28, E139: 27, E144: 27, E148: 27, E134: 27, E125: 27,
+  E137: 26, E140: 26, E142: 26, E145: 26, E118: 26, E120: 26, E122: 26, E129: 26, E130: 26, E132: 26, E133: 26,
+};
 // The event broker init (broker.init; src/fw/facts.mjs brokerInit) as read at the functions (D: E143's lab
 // BROKER_INIT, E139's hand override's place before the rule, E137's, called by its wrapper 0x501dbcc5), and the
 // places of E143's the maps gave (E146, E147, E144, E134, E145), which the rule's agree with (X)
@@ -1223,7 +1232,7 @@ const E143_FACTS = {
     sync: { request: 0x503E4DD5, image_sync: 0x503E50EC, sync_set: 0x50AB43CD, kind: 1, panels: [2] } },
   timer: { reload_less_one: false }, dial: { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC },
   touch_panel: { driver: true }, lens: { mount: true, focal: null }, iic: { waits: IIC_FOUND.E143 }, touch_api: { open: TP_OPEN_FOUND.E143 }, shooting: { start: 0x50AE1124, end: 0x50AD7E8A, auto_through: 0x50ABD373 },
-  func_direct: { run: 0x51068E37, id: { sp: 28 } },
+  func_direct: { run: 0x51068E37, id: { sp: 28 } }, func_movie: MOVIE_FOUND.E143,
   broker: { init: 0x502A48B6 }, card: { shots_query: SHOTS_FOUND.E143, detect: { table: DETECT_FOUND.E143[0], drives: DETECT_FOUND.E143[1] }, movie_rate: null, slots: SLOTS_FOUND.E143 },
   boot: { key: 0xA32DAB30, stage: 0xA32DF1F4 }, sections: SECTIONS_E143, mm_init: null, dpc: { init: 0x50050279 }, adc: AD_E143, sio: SIO_E143, storage: STORAGE_E143, recorder: RECORDER_E143, dcf: { counts: DCF_COUNTS_E143 }, erase: ERASE_E143, media_status: MEDIA_STATUS_E143, mount_state: MOUNT_STATE_E143, power_off: { usb_disconnect: 0x510617BD }, gui: E143_GUI, recview: RECVIEW_FOUND.E143, touch_int: null,
   cbs: CBS_FOUND.E143, mode_dial: MODE_DIAL_FOUND.E143, prop_store: PROP_STORE_FOUND.E143, ctors: CTORS_E143,
@@ -1253,6 +1262,23 @@ export function factsTests() {
   ok(r.base === 0x60400020 && r.at === 0xb6 && r.target === 0x604000f9, `imageBase: jump at 0xb6 to 0x604000f9 gives ${JSON.stringify(r)}`);
   jump(b, 0x200, 0x600210c5);
   ok(throws(() => imageBase(b)), 'imageBase: two jumps are refused');
+  // funcMovie on a synthetic block (base 0x60021020): the names at 0x1000, the table {0, 0, NONE}, {1, 2, OTHER},
+  // {5, 2, RECORDING_MOVIE} at 0x1100; the controls: NONE's name, the row's kind, falling ids, a second table
+  const fm = (edit) => {
+    const g = new Uint8Array(0x2000).fill(0xff), base = 0x60021020, w32 = (o, v) => { g[o] = v & 0xff; g[o + 1] = v >>> 8 & 0xff; g[o + 2] = v >>> 16 & 0xff; g[o + 3] = v >>> 24; };
+    jump(g, 0xb6, 0x600210c5);
+    const names = '\0NONE\0OTHER\0RECORDING_MOVIE\0';
+    for (let i = 0; i < names.length; i++) g[0x1000 + i] = names.charCodeAt(i);
+    const row = (o, id, kind, name) => { w32(o, id); w32(o + 4, kind); w32(o + 8, base + 0x1000 + names.indexOf(`\0${name}\0`) + 1); };
+    row(0x1100, 0, 0, 'NONE'); row(0x110c, 1, 2, 'OTHER'); row(0x1118, 5, 2, 'RECORDING_MOVIE');
+    edit?.({ g, row, w32 });
+    try { return funcMovie(g); } catch (e) { return e.message; }
+  };
+  ok(fm() === 5, `funcMovie: the row's id 5 (${fm()})`);
+  ok(fm(({ row }) => row(0x1100, 0, 0, 'OTHER')) === undefined, 'funcMovie control: no NONE row before the table, no id');
+  ok(fm(({ w32 }) => w32(0x111c, 3)) === undefined, 'funcMovie control: RECORDING_MOVIE in a row of kind 3, no id');
+  ok(fm(({ row }) => row(0x110c, 6, 2, 'OTHER')) === undefined, 'funcMovie control: the ids fall before the row, no id');
+  ok(/want one/.test(fm(({ row }) => { row(0x1200, 0, 0, 'NONE'); row(0x120c, 9, 2, 'RECORDING_MOVIE'); })), 'funcMovie: two tables are refused');
   // every model whose main block is unpacked: the rule gives its MODELS image_base
   for (const [code, m] of Object.entries(MODELS)) {
     const file = path.join(REPO, romPath(m));
@@ -1692,6 +1718,7 @@ export function factsTests() {
     ok(same(mem, MEMORY_FOUND[code] ?? [undefined, undefined]), `${code}: menu memories ${hx(mem ?? got)}, found ${hx(MEMORY_FOUND[code] ?? 'none')}`);
     if (SHOOTING_FOUND[code]) ok(same(got.shooting, SHOOTING_FOUND[code]), `${code}: shooting ${hx(got.shooting ?? got)}, found ${hx(SHOOTING_FOUND[code])}`);
     if (Object.hasOwn(DIRECT_FOUND, code)) ok(same(got.func_direct, DIRECT_FOUND[code]), `${code}: func_direct ${hx(got.func_direct ?? got)}, found ${hx(DIRECT_FOUND[code] ?? 'none')}`);
+    if (Object.hasOwn(MOVIE_FOUND, code)) ok(got.func_movie === MOVIE_FOUND[code], `${code}: func_movie ${hx(got.func_movie ?? got)}, found ${MOVIE_FOUND[code]}`);
     // the port places E143's function direct start at the rule's (bin/port.mjs, how 'direct-checks')
     if (got.func_direct && PORTS[code]) ok(PORTS[code][0x51068E37] === got.func_direct.run, `${code}: A() of the function direct start ${hx(PORTS[code][0x51068E37])}, the rule's ${hx(got.func_direct.run)}`);
     // the event broker init, and the port's place of E143's at the rule's (bin/port.mjs, how 'broker-slots')

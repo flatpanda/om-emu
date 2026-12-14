@@ -324,6 +324,19 @@ if (take("movie observers under camapp 2")) {
   mo.bad.forEach((x) => console.log('  ', x));
   bad += mo.bad.length;
 }
+// RECORDING_MOVIE's function direct id read from each build's function name table (fact func_movie, src/fw/facts.mjs
+// funcMovie): REC twice on E137, E142 and E134, each in a process of its own, S-RELSEQ's recording started by the id
+// (test_movieid.mjs MOVIE_ID_BODIES, docs/hle-gaps/4.5.md 4.5.3)
+if (take("RECORDING_MOVIE's id per body")) {
+  const { MOVIE_ID_BODIES } = await import('../test/test_movieid.mjs');
+  const runs = await Promise.all(MOVIE_ID_BODIES.map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_movieid.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`RECORDING_MOVIE's id per body: ${runs.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
+  bad += runs.filter(([, rc]) => rc !== 0).length;
+}
 // the Fn lever and the AF mode in the default session (test_fnlever.mjs, docs/hle-gaps/4.3.md 4.3.8; E143): the idle lever
 // at API_LEVER_SW_1, S-SEQSTANDBY at the standby gate, S1 with and without the half-press AF; the sequence parts' own
 // StartFocus by the focus mode under control camapp 3

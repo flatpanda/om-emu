@@ -6139,6 +6139,38 @@ export function funcDirect(img) {
   return found[0];
 }
 
+// RECORDING_MOVIE's function direct id (fact 'func_movie', src/lab/camapp.mjs S-RELSEQ, whose observer at funcDirect's
+// start takes it as the recording): the id of its row in the function name table, rows of three words {id, 2, name}
+// after a row {0, 0, "NONE"} (E143 0x612c303c, its row 27 at 0x612c3180; the ids rise but need not be the row's index:
+// E125's table skips 13, D). Its row is the one whose name is the string "RECORDING_MOVIE" and from which the rows of
+// kind 2 run back to NONE's, their ids falling. 26 on the E118 family, E129, E130, E132, E133, E137, E140, E142 and
+// E145, 27 on E125, E134, E139, E143, E144, E146 and E148, 28 on E147 (D); REC starts the function of that id on all
+// but E129, E132 and E133, where no REC of the lab's started one (X, docs/hle-gaps/4.5.md 4.5.2, 4.5.3). The rows are
+// word aligned (D, every body). Returns undefined where no such row is found; throws for two.
+const FUNC_NAME_KIND = 2, FUNC_NAME_ROWS = 256;
+export function funcMovie(img) {
+  const { base } = imageBase(img), at = (a) => (a >= base && a + 12 <= base + img.length ? a - base : null);
+  const cstr = (a) => { const o = at(a); if (o === null) return null; const e = img.indexOf(0, o); return e < 0 || e - o > 64 ? null : String.fromCharCode(...img.subarray(o, e)); };
+  const found = [];
+  for (const s of findString(img, 'RECORDING_MOVIE', { nul: true, after: true })) {
+    const name = (base + s) >>> 0;
+    for (let p = 8; p + 4 <= img.length; p += 4) {
+      if (u32(img, p) !== name || u32(img, p - 4) !== FUNC_NAME_KIND) continue;
+      const row = p - 8, id = u32(img, row);
+      let r = row, last = id, rising = true, k = 0;
+      for (; k < FUNC_NAME_ROWS && r >= 12 && u32(img, r - 8) === FUNC_NAME_KIND; k++) {
+        r -= 12;
+        if (u32(img, r) >= last) rising = false;
+        last = u32(img, r);
+      }
+      r -= 12;
+      if (r >= 0 && rising && u32(img, r) === 0 && u32(img, r + 4) === 0 && cstr(u32(img, r + 8)) === 'NONE' && last >= 1) found.push(id);
+    }
+  }
+  if (found.length > 1) throw new Error(`funcMovie: ${found.length} RECORDING_MOVIE rows in function name tables (ids ${found.join(', ')}), want one`);
+  return found[0];
+}
+
 // The PC state's USB-disconnect power-off (fact 'power_off.usb_disconnect'; S-NOPOWEROFF stepped over it through
 // MODEL_INFO.call_skips until the idle image's switch states kept the starts out of the PC state, src/fw/models.mjs,
 // and no stand-in reads it now): the call that posts the power-off in the function traced "UsbDisconnectSubAppStatePc",
@@ -7111,6 +7143,8 @@ export function readFacts({ img, family, resLoad }) {
   if (shooting !== undefined) facts.shooting = shooting;
   const direct = funcDirect(img);
   if (direct !== undefined) facts.func_direct = direct;
+  const movie = funcMovie(img);
+  if (movie !== undefined) facts.func_movie = movie;
   facts.broker = { init: brokerInit(img) };
   facts.card = { shots_query: shotsQuery(img), detect: cardDetect(img), movie_rate: movieRate(img) };
   facts.boot = bootState(img);

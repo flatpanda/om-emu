@@ -774,10 +774,6 @@ export const MODELS = {
     // the lens on the mount natively, the default, as on E146 (src/lab/lens.mjs; docs/hle-gaps/4.4.md 4.4.3; X: the same
     // compares and frames); LLPSW is bit 6 of group 1 byte 0 in its UI_IN tables (E143's bit 4 of byte 1)
     lens_native: true,
-    // the function direct id of RECORDING_MOVIE (src/lab/camapp.mjs S-RELSEQ; E143's 27): row 28 of the function name
-    // table 0x612f17d8 (rows {id, 2, name}; MYSET_5 is row 7, one more than E143's, D), and REC in movie mode starts
-    // function 28 (X, 2026-11-23)
-    func_movie: 28,
     // The resource tables natively, as E143's (src/lab/resnand.mjs H-RESINIT, S-RESNAND; docs/hle-gaps/4.5.md 4.5, D unless
     // tagged): USTART_L's loader 0x501b5a59 (its call 0x50024234, before the lens data cache load 0x5002426a), res_size
     // 0x501b6526 and res_read 0x501b5fd8 (USTART_L's sound 0 at 0x5002436e / 0x50024386, into 0xa4000000), the NAND

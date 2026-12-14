@@ -8,11 +8,14 @@
 //                 driver arms itself at the display open (the E144 family) the touch init has run before the open
 //                 (H-TPINIT); on a body of SCP_CELL, OK opens the super control panel and a tap in it must reach HFW at
 //                 the pixel, change the frame (the cell tapped selected), held without a tap, and keep the panel's
-//                 state; on a body whose board gives the touch INT's pin (tp_int: E143, E146, E147) the tap reaches
-//                 the touch task through it (A-TPINT): A-TPINT in use and S-TPINT not, each sample's INT low taken by
-//                 IRQ 132's run of the pin's callback 0x501e5233 (counted at the callback, which nothing else calls)
-//                 and released at the report read, the INT high after the tap; on the other bodies S-TPINT stays and
-//                 no INT is modelled (the control)
+//                 state; on a body whose board gives the touch INT's pin (tp_int: E143, E146, E147 by hand, pin 110;
+//                 the E144 and E118 families' bodies with a panel by the rule src/fw/facts.mjs touchIntPin,
+//                 docs/hle-gaps/4.4.md 4.4.7) the tap reaches the touch task through it (A-TPINT): A-TPINT in use and
+//                 S-TPINT not, each sample's INT low taken by the group IRQ's run of the pin's callback (E143's
+//                 0x501e5233, E144's 0x5018b191: counted at the callback, which nothing else calls) and released at
+//                 the report read, the INT high after the tap; S-TPINT stays and no INT is taken where the pin is not
+//                 modelled (E139 and E134: in the sub-CPU link's group, play.mjs tpIntModelled) or the init's
+//                 registration does not take it (TP_INT_ELSEWHERE: E122), the control
 //   evfSession    (firmware) on a body of EVF_BODIES, play sessions started on the EVF, a tap as the code on the EVF
 //                 says (docs/model-survey.md findings 113 to 116): E118, whose application closes the panel off the
 //                 TFT, reads no report and HFW sees nothing; the others, with the AF Targeting Pad off (the store's
@@ -38,6 +41,11 @@ export const TOUCH_ICON = {
 // Mode cell on the E118 family and Face Priority on E144, docs/model-survey.md findings 75 and 87)
 export const SCP_CELL = { E144: [360, 240], E118: [360, 240], E120: [360, 240], E122: [360, 240] };
 const IDLE_MS = 6000;
+// the bodies whose board gives tp_int where the touch init registers its callback on another pin in the lab: E122,
+// whose GIO pin map reads its four-entry table at the lab's board byte 4 (src/fw/models.mjs E122 dial.board) and so
+// gives pin 23's neighbour 24 (X: the callback 0x6032da50 in slot 24's state after the init, slot 23's free;
+// docs/hle-gaps/4.4.md 4.4.7)
+const TP_INT_ELSEWHERE = new Set(['E122']);
 // the bodies besides E143 whose touch the test covers: every body with a touch panel the lab runs (src/fw/models.mjs
 // touch not false, a touch driver: src/fw/facts.mjs touchDriver)
 export const TOUCH_BODIES = Object.keys(TOUCH_ICON).filter((m) => m !== 'E143');
@@ -89,10 +97,11 @@ export async function touchSession() {
   ok(digest() === before, `${MODEL}: the shooting screen's frame holds for 500 ms without a tap`);
   const [x, y] = TOUCH_ICON[MODEL];
   const g0 = lab.gestures.length, r0 = lab.tp_reads.length;
-  const { boardKnows } = await import('../src/fw/board.mjs');
+  const { BOARD } = await import('../src/fw/board.mjs');
+  const { tpIntModelled } = await import('../src/lab/play.mjs');
   const int0 = lab.tp_int ? { ...lab.tp_int } : null, used = pl.stand_ins_in_use();
-  if (boardKnows('tp_int')) ok(int0 && used.includes('A-TPINT') && !used.includes('S-TPINT') && int0.gio.getLevel(int0.pin) === 1, `${MODEL}: the touch INT on pin 110 (A-TPINT in use, S-TPINT not; INT ${int0 ? int0.gio.getLevel(int0.pin) : 'not modelled'})`);
-  else ok(!int0 && used.includes('S-TPINT') && !used.includes('A-TPINT'), `${MODEL}: control: no touch INT modelled, S-TPINT in use`);
+  if (tpIntModelled() && !TP_INT_ELSEWHERE.has(MODEL)) ok(int0 && used.includes('A-TPINT') && !used.includes('S-TPINT') && int0.pin === BOARD.tp_int.pin && int0.gio.getLevel(int0.pin) === 1, `${MODEL}: the touch INT on pin ${BOARD.tp_int.pin} (A-TPINT in use, S-TPINT not; INT ${int0 ? int0.gio.getLevel(int0.pin) : 'not modelled'})`);
+  else ok(!int0 && used.includes('S-TPINT') && !used.includes('A-TPINT'), `${MODEL}: control: no touch INT taken, S-TPINT in use`);
   for (const action of ['down', 'up']) s.touch(action, x, y);
   s.idle_slice(lab.lab_time() + 500e6);
   while (s.pending_touch()) s.touch_gui_step();

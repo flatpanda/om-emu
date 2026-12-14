@@ -87,10 +87,10 @@ export function onMachine(fn) {
 // each, and HLE calls its stub(pc, name) for every stand-in that fires; null, the default: none, and nothing changes),
 // hdmi (the HDMI port's transmitter, its hot-plug pin and the sink, src/dev/hdmi.mjs; false, the default: none, and
 // their addresses stay the lab stub's), audio (the audio serial port and the SCA page, src/dev/audio.mjs; false, the
-// default: none, and their addresses stay the lab stub's), touchInt (the touch panel controller's INT, GIO pin 110,
-// on a board that gives tp_int, in the GIO key pins' device, src/dev/gio.mjs; a play session with the touch on sets
-// it, src/lab/play.mjs A-TPINT; false, the default: not modelled), cores (a second MN103 core on the bus,
-// src/core/cores.mjs:
+// default: none, and their addresses stay the lab stub's), touchInt (the touch panel controller's INT, GIO pin 110
+// or the body's own pin, on a board that gives tp_int, in the GIO key pins' device, src/dev/gio.mjs; a play session
+// with the touch on sets it, src/lab/play.mjs A-TPINT; false, the default: not modelled), cores (a second MN103 core
+// on the bus, src/core/cores.mjs:
 // {second: its core number, quantum: the interleave's instructions}; null, the default: CPU 0 alone, nothing changes),
 // unloaded (S-STALERAM: {gaps: [{lo, hi, ...}], fill, message(gap, pc)}, the run-time ranges of the image the boot does
 // not load, src/fw/sections.mjs bootLoads: their DRAM holds the byte fill instead of the image's, and an instruction
@@ -189,9 +189,15 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const linkPins = boardKnows('scpu_link') ? new LinkPins(m, intc, BOARD.scpu_link) : null;
   // UI_IN's GIO key pins, on a board that gives them (src/dev/gio.mjs; the lab sets their levels, H-GIOKEYS), and with
   // touchInt the touch panel controller's INT, pin 110, where the board gives it, high at reset (A-TPINT: the INT is
-  // active low, I): one device, since pin 110 shares pin 108's group words and IRQ 132
-  const gioKeys = boardKnows('gio_keys')
-    ? new GioKeyPins(m, intc, touchInt && boardKnows('tp_int') ? { pins: [...BOARD.gio_keys.pins, { ...BOARD.tp_int, level: 1 }] } : BOARD.gio_keys) : null;
+  // active low, I): one device, since pin 110 shares pin 108's group words and IRQ 132. On a board that gives tp_int
+  // but no key pins (the E144 and E118 families, docs/hle-gaps/4.4.md 4.4.7) the device holds the INT's pin alone, its
+  // +0 taking the stores of the E118 family's pin set-up (src/dev/gio.mjs config0); a tp_int in the group of the
+  // sub-CPU link's ready pin (src/dev/linkpins.mjs: E139's and E134's pin 88 with pin 77) is not modelled, two devices
+  // on one group's words, and refused
+  const tpInt = touchInt && boardKnows('tp_int') ? [{ ...BOARD.tp_int, level: 1, ...(boardKnows('gio_keys') ? {} : { config0: true }) }] : [];
+  if (tpInt.length && linkPins && BOARD.scpu_link.ready.status === BOARD.tp_int.status) throw new Error(`touchInt: the touch INT's pin ${BOARD.tp_int.pin} is in the group of the sub-CPU link's ready pin ${BOARD.scpu_link.ready.pin} (status ${hex8(BOARD.tp_int.status)}): one group in two devices is not modelled`);
+  const gioKeys = boardKnows('gio_keys') ? new GioKeyPins(m, intc, tpInt.length ? { pins: [...BOARD.gio_keys.pins, ...tpInt] } : BOARD.gio_keys)
+    : tpInt.length ? new GioKeyPins(m, intc, { pins: tpInt }) : null;
   // the lens mount's controller, the FCS unit's words and the detect pin, and the deferred-call triggers, on a board
   // that gives them (src/dev/lensssc.mjs, src/dev/dpc.mjs; passive until the lab connects a lens or a post writes)
   const lensSsc = boardKnows('lens') ? new LensSsc(m, intc, bus, BOARD.lens) : null;

@@ -1134,6 +1134,21 @@ const TOUCH_INT_FOUND = { E120: { wait: 0x502D9B0C, poll: 0x502D9B4C, word: 0x61
   E122: { wait: 0x5030C426, poll: 0x5030C466, word: 0x6189F508 }, E144: { wait: 0x5018A924, poll: 0x5018A972, word: 0x620C662C },
   E125: { wait: 0x5022D4D4, poll: 0x5022D514, word: 0x62241158 }, E118: { wait: 0x502E3FFD, poll: 0x502E4764, word: 0x6187B7E4 },
   E143: null };
+// The touch INT's pin, its GIO record and the slot reset (board.tp_int, touch_pin; src/fw/facts.mjs touchIntPin;
+// docs/hle-gaps/4.4.md 4.4.7), read by hand (D): E144's set-up 0x5018a7e7 sets pin 120's mode (0x5004a649 -> the class
+// table 0x600ccd60's 0x5004af52) and registers the callback 0x5018b191 (0x5004a6ca); the pair table at variant 0
+// (0x619e28b8 -> {0x619e2898, 2}: 106 <-> 37) leaves 120, the slot table 0x600256f8 gives slot 213, the record
+// 0x600257cc + 32 x 213 {120, 0x9b8012cc, 69, 0x6006c660 (slot 213's own handler, 0x5004b640: mov 213,d0), 0x9b801ec0,
+// 0x9b801f9c, 1, 2}, no other record names its status; the slot states 0xa267b6fc, reset at 0x500022e1 (232 of them).
+// E122's 0x5030c2bc: pin 23 (0x50062f58 -> 0x6012b7bc's 0x5006368e), the callback 0x5030ca30, the halfword map
+// 0x600261b8 + 8 x 23 = 23 at core 0, the slot table 0x6012b8f8 gives 23, the record 0x6012b9b8 + 32 x 23 {23,
+// 0x9b8003c0, 35, 0x60084d53, 0x9b801404, 0x9b801468, 0x4000, 0x8000} in a group, the states 0xa1c39900 reset at
+// 0x50001d41. E120's slot by its record search (0x500652da: the first of 188 records at 0x60115300 whose +0 byte is 30)
+const TP_PIN_FOUND = {
+  E144: { board: { pin: 120, word: 0x9B8012CC, status: 0x9B801EC0, enable: 0x9B801F9C, bits: [1, 2], irq: 69, shared: false }, touch_pin: { callback: 0x5018B191, gio_slots: 0x500022E1 } },
+  E122: { board: { pin: 23, word: 0x9B8003C0, status: 0x9B801404, enable: 0x9B801468, bits: [0x4000, 0x8000], irq: 35, shared: true }, touch_pin: { callback: 0x5030CA30, gio_slots: 0x50001D41 } },
+  E120: { board: { pin: 30, word: 0x9B800484, status: 0x9B801404, enable: 0x9B801468, bits: [0x10000000, 0x20000000], irq: 35, shared: true }, touch_pin: { callback: 0x502DA12C, gio_slots: 0x50001D66 } },
+  E143: null, E145: null, E129: null };
 // The touch gesture mask's word (touch_mask.word; src/fw/facts.mjs touchMask) at the mask set's store: E143's as
 // src/lab/play.mjs gives it (TP_MASK_WORD; D: 0x501e41f2) and E122's (D: `mov d0,(0x6189f370)` at 0x5030bd12, the
 // word after the open's byte 0x6189f36c, where the map had placed E143's at 0x6189f2e2)
@@ -1850,6 +1865,11 @@ export function factsTests() {
       ok(same(mm, MM_BANK0_FOUND[code]) && got.board?.dram_size === 512 << 20, `${code}: MM's bank 0 ${hx(mm)}, found ${hx(MM_BANK0_FOUND[code])}; dram_size ${hx(got.board?.dram_size)}, want 512 MiB`);
     }
     if (Object.hasOwn(TOUCH_INT_FOUND, code)) ok(same(got.touch_int, TOUCH_INT_FOUND[code]), `${code}: touch_int ${hx(got.touch_int ?? got)}, found ${hx(TOUCH_INT_FOUND[code] ?? 'none')}`);
+    if (Object.hasOwn(TP_PIN_FOUND, code)) {
+      const f = TP_PIN_FOUND[code];
+      ok(f ? same(got.board?.tp_int, f.board) && same(got.touch_pin, f.touch_pin) : got.board?.tp_int === undefined && got.touch_pin === undefined,
+        `${code}: board.tp_int ${hx(got.board?.tp_int ?? 'none')}, touch_pin ${hx(got.touch_pin ?? 'none')}, found ${hx(f ?? 'none')}`);
+    }
     if (RECVIEW_FOUND[code]) ok(same(got.recview, RECVIEW_FOUND[code]), `${code}: recview ${hx(got.recview ?? got)}, found ${hx(RECVIEW_FOUND[code])}`);
     for (const [k, v] of Object.entries(BOOT_FOUND[code] ?? {})) ok(got.boot?.[k] === v, `${code}: boot.${k} ${hx(got.boot ?? got)}, found ${hx(v)}`);
     const dpcf = DPC_FOUND[code];

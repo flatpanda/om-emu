@@ -5,7 +5,10 @@
 // The pin words (D: the driver's pin read 0x50002a35 and its pin table (0x60025ff8)[pin]; the handler registration
 // 0x5005229f): +0 reads the level in bit 4; +4 (the configuration) and +8 (the word the registration writes, bit 0 of
 // its record's +4) are storage, reset 0 (I: the GIO init's pin set-up, which would write them, does not run). A store
-// to +0 is UNKNOWN (the pins are inputs; nothing in the key path writes one).
+// to +0 is UNKNOWN (the pins are inputs; nothing in the key path writes one), but on a pin given config0: the touch
+// INT on a board without key pins (src/machine.mjs), for the E118 family's pin set-up, which runs natively at the
+// start (H-DRVINIT: E122 0x50001be9 writes +0 and +4 of each pin from a table by the board byte, D); there +0 keeps
+// the bits stored but bit 4, which reads the level (I: what the other bits do is ?).
 //
 // The interrupts (D: each pin's record 0x600268f4 + 32 x slot, the slot from (0x60026788)[pin]: +4 dedicated (1) or
 // a group's (0), +8 the IRQ, +16 the status word, +20 the enable word, +24 the type-0 bit, +28 the type-1 bit; the
@@ -18,7 +21,9 @@
 // Modelled pins of one group share its words and IRQ (one region each, the IRQ high while any pin's status & enable
 // bit is set). Of UI_IN's pins none shares a group with another: 49, 108 and 164 (E147: 49 and 108) are each the only
 // key pin of theirs; the touch panel controller's INT, pin 110 (board tp_int, which the machine adds to these pins
-// at level 1, src/lab/play.mjs A-TPINT; docs/hle-gaps/4.4.md 4.4.6), shares pin 108's group, IRQ 132.
+// at level 1, src/lab/play.mjs A-TPINT; docs/hle-gaps/4.4.md 4.4.6), shares pin 108's group, IRQ 132. On the E144
+// and E118 families, which give no key pins, the device holds the INT's pin alone (4.4.7: E144's pin 120 on a
+// dedicated slot, IRQ 69; E118's and E120's pin 30 in a group, IRQ 35).
 // Any other offset, width or alignment, a status or enable bit outside the pin's two on a dedicated slot, and a
 // debugger write are UNKNOWN (bus error, printed for a CPU access).
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
@@ -27,12 +32,12 @@ import { hex8 } from '../util/hex.mjs';
 export const PIN_WORDS = 12;            // +0 level, +4 configuration, +8 the handler registration's word
 
 export class GioKeyPins {
-  // cfg: the board's gio_keys {pins: [{pin, word, status, enable, bits: [type 0, type 1], irq, shared, level}]} (level:
-  // the pin's level at reset, 0 when not given; the machine adds the touch INT, pin 110, at 1). Pins whose
-  // records name the same status word are one group: one status and one enable word, one IRQ, each pin's bits its own
-  // in them (the group handler 0x500525ee's slots, D). A group's pins must agree on its enable word and IRQ and be
-  // group (shared) pins with bits no other pin of it has; a dedicated pin is a group of its own; two groups on one IRQ
-  // or one enable word are not modelled (each refused at construction)
+  // cfg: the board's gio_keys {pins: [{pin, word, status, enable, bits: [type 0, type 1], irq, shared, level,
+  // config0}]} (level: the pin's level at reset, 0 when not given; the machine adds the touch INT, pin 110, at 1;
+  // config0: +0 takes stores, above). Pins whose records name the same status word are one group: one status and one
+  // enable word, one IRQ, each pin's bits its own in them (the group handler 0x500525ee's slots, D). A group's pins
+  // must agree on its enable word and IRQ and be group (shared) pins with bits no other pin of it has; a dedicated pin
+  // is a group of its own; two groups on one IRQ or one enable word are not modelled (each refused at construction)
   constructor(machine, intc, cfg) {
     this.m = machine;
     this.intc = intc;
@@ -72,6 +77,7 @@ export class GioKeyPins {
     const n = this.pins.length;
     this.level = Uint8Array.from(this.pins, (p) => (p.level ? 1 : 0));   // a pin's level at reset: its cfg's level, else 0
     this.words = new Uint32Array(2 * n);          // +4, +8 of each pin
+    this.config0 = new Uint32Array(n);            // +0's stored bits on a pin given config0
     this.status = new Uint32Array(this.groups.length);   // each group's status and enable word (groupOf[pin index])
     this.enable = new Uint32Array(this.groups.length);
     this.log = [];                                // [pin, level] of every level change the lab makes, in order
@@ -124,13 +130,14 @@ export class GioKeyPins {
   wordRead(i, off, size, dbg) {
     const p = this.pins[i];
     if (size !== 4 || (off & 3)) return this.unknown(`om1.gio-key-pin-${p.pin}`, 'read', p.word + off, size, 0, dbg);
-    if (off === 0) return this.level[i] << 4;
+    if (off === 0) return (this.config0[i] & ~0x10 | this.level[i] << 4) >>> 0;
     return this.words[2 * i + (off >> 2) - 1];
   }
   wordWrite(i, off, value, size, dbg) {
     const p = this.pins[i];
-    if (dbg || size !== 4 || (off & 3) || off === 0) return this.unknown(`om1.gio-key-pin-${p.pin}`, 'write', p.word + off, size, value, dbg);
-    this.words[2 * i + (off >> 2) - 1] = value >>> 0;
+    if (dbg || size !== 4 || (off & 3) || (off === 0 && !p.config0)) return this.unknown(`om1.gio-key-pin-${p.pin}`, 'write', p.word + off, size, value, dbg);
+    if (off === 0) this.config0[i] = value >>> 0;
+    else this.words[2 * i + (off >> 2) - 1] = value >>> 0;
   }
   irqRead(g, word, size, dbg) {
     const G = this.groups[g];

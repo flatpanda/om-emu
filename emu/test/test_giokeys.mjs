@@ -26,9 +26,13 @@
 //                   the machine builds it with touchInt on E143, E146 and E147: the key pins and pin 110, which shares
 //                   pin 108's group (one status and enable word, IRQ 132) and is high at reset; armed for its low
 //                   level (the touch init's type 1) nothing is pending, low it raises IRQ 132 (pin 108's bits
-//                   untouched), the disable drops the line, high again and the enable's status write clear its bit.
-//                   Controls: the E144 family's board gives no tp_int, and a pin 110 not given a level starts low, its
-//                   type-1 bit held
+//                   untouched), the disable drops the line, high again and the enable's status write clear its bit;
+//                   on the E144 and E118 families (board tp_int by src/fw/facts.mjs touchIntPin, docs/hle-gaps/4.4.md
+//                   4.4.7) the device as the machine builds it with no key pins: E144's pin 120 alone on its dedicated
+//                   slot (IRQ 69, bits 1 and 2) taken low and released as above, E120's pin 30 in its group (IRQ 35)
+//                   with config0, where a store to +0 keeps its bits but bit 4, which reads the level. Controls: E145's
+//                   board (no touch panel) gives no tp_int, a pin 110 not given a level starts low, its type-1 bit
+//                   held, and a store to +0 of a pin not given config0 is refused
 //   node emu/test/test_giokeys.mjs [units|groups|touchint|session]
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
@@ -204,10 +208,42 @@ export async function gioTouchIntUnits() {
     put(tp.enable, word(tp.enable) | tp.bits[1]);              // the task's enable
     ok(gio.pinArmed(i) && !gio.pinPending(i) && line() === 0 && gio.pinStatus(i) === tp.bits[0], `${model}: released and enabled again, nothing pending: pin 110's status ${h8(gio.pinStatus(i))}, line ${line()}`);
   }
-  // controls: no tp_int on the E144 family; pin 110 without a level starts low, its type-1 bit held at once
+  // the E144 and E118 families: the INT's pin alone (no key pins), as src/machine.mjs builds it
+  for (const [model, pin, irq, shared] of [['E144', 120, 69, false], ['E120', 30, 35, true]]) {
+    const tp = boardOf(model).tp_int;
+    ok(tp.pin === pin && tp.irq === irq && tp.shared === shared, `${model}: tp_int ${JSON.stringify(tp)}, want pin ${pin} IRQ ${irq}${shared ? ' in a group' : ' dedicated'}`);
+    mem.initMemory(64 << 20);
+    const intc = fakeIntc(), gio = new GioKeyPins(machine, intc, { pins: [{ ...tp, level: 1, config0: true }] });
+    const i = gio.byPin.get(pin), word = (a) => mem.findRegion(a).dev.read(a, 4, false), put = (a, v) => mem.findRegion(a).dev.write(a, v, 4, false);
+    const line = () => intc.line.get(irq);
+    put(tp.status, tp.bits[1]);
+    put(tp.enable, word(tp.enable) | tp.bits[1]);
+    ok(gio.pinArmed(i) && !gio.pinPending(i) && !line(), `${model}: pin ${pin} armed for low with the INT high: status ${h8(word(tp.status))}, line ${line()}`);
+    gio.setLevel(pin, 0);
+    ok(gio.pinPending(i) && line() === 1, `${model}: the INT low raises IRQ ${irq}: line ${line()}`);
+    put(tp.enable, word(tp.enable) & ~tp.bits[1]);
+    gio.setLevel(pin, 1);
+    put(tp.status, tp.bits[1]);
+    put(tp.enable, word(tp.enable) | tp.bits[1]);
+    ok(gio.pinArmed(i) && !gio.pinPending(i) && line() === 0, `${model}: released and enabled again, nothing pending: line ${line()}`);
+    put(tp.word, 0x9b800190);                                   // the pin set-up's store (E122's at the lab's board byte 4)
+    ok(word(tp.word) === (0x9b800190 & ~0x10 | 0x10) >>> 0, `${model}: +0 after a store: ${h8(word(tp.word))}, the stored bits and the level in bit 4`);
+    gio.setLevel(pin, 0);
+    ok(word(tp.word) === (0x9b800190 & ~0x10) >>> 0, `${model}: +0 with the INT low: ${h8(word(tp.word))}`);
+  }
+  // controls: no tp_int on E145 (no touch panel); pin 110 without a level starts low, its type-1 bit held at once; a
+  // store to +0 of a pin not given config0 refused
   let e = null;
-  try { boardOf('E144').tp_int; } catch (x) { e = x; }
-  ok(e instanceof Error && /tp_int unknown/.test(e.message), `control: E144's board tp_int: ${e?.message ?? 'given'}`);
+  try { boardOf('E145').tp_int; } catch (x) { e = x; }
+  ok(e instanceof Error && /tp_int unknown/.test(e.message), `control: E145's board tp_int: ${e?.message ?? 'given'}`);
+  {
+    mem.initMemory(64 << 20);
+    const tp = boardOf('E144').tp_int;
+    new GioKeyPins(machine, fakeIntc(), { pins: [{ ...tp, level: 1 }] });
+    let w = null;
+    try { mem.findRegion(tp.word).dev.write(tp.word, 1, 4, false); } catch (x) { w = x; }
+    ok(w !== null, `control: a store to +0 of pin ${tp.pin} without config0: ${w === null ? 'taken' : 'refused'}`);
+  }
   const b = boardOf('E143');
   mem.initMemory(64 << 20);
   const g = new GioKeyPins(machine, fakeIntc(), { pins: [...b.gio_keys.pins, b.tp_int] });

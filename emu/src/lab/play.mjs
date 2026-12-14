@@ -23,7 +23,7 @@ import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
 import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
-import { TAKE_FILLS_E143 } from '../fw/facts-const.mjs';
+import { TAKE_FILLS_E143, valueAt } from '../fw/facts-const.mjs';
 import * as D from './display.mjs';
 import * as IRQ from './irq.mjs';
 import * as K from './kernel.mjs';
@@ -358,8 +358,17 @@ const TP_FLAG = A(0x6004306C), OLYEVST = A(0x5002BD01);
 // the callback 0x501e5233 and enables; IRQ 132's group handler calls it, it disables the pin's interrupt (0x501e4fbc)
 // and sets bit 0 of the touch flag with iOlyEvSt, and the touch task enables it again (0x501e4031) after the report
 // read (D). The lab drives the INT low at each touch sample and the controller releases it at the driver's report
-// read (S-TPREG; I)
-const TP_INT_CALLBACK = A(0x501E5233);
+// read (S-TPREG; I). On the E144 and E118 families (docs/hle-gaps/4.4.md 4.4.7) the pin, its record and the callback
+// are each body's own (board tp_int and fact touch_pin, src/fw/facts.mjs touchIntPin: E144's pin 120 on IRQ 69 with
+// the callback 0x5018b191, E122's pin 23 on IRQ 35 with 0x5030ca30), which the touch driver's set-up registers and
+// enables in the same way; the callback, with the driver armed for reports, disables the pin and sets bit 0 of the
+// touch flag with iOlyEvSt (D). On the E144 family the GIO init's slot reset runs before the touch init (H-GIOSLOTS,
+// the fact's gio_slots), since no other start of the lab's runs it first; the E118 family's runs in H-DRVINIT. Not
+// modelled where the pin shares the group of the sub-CPU link's ready pin (E139's and E134's pin 88 with pin 77,
+// src/machine.mjs): S-TPINT stays there
+const TOUCH_PIN = ON_LAB_MODEL ? null : valueAt(FACTS[MODEL] ?? {}, 'touch_pin') ?? null;
+const TP_INT_CALLBACK = TOUCH_PIN ? TOUCH_PIN.callback : A(0x501E5233);
+export const tpIntModelled = () => boardKnows('tp_int') && !(boardKnows('scpu_link') && BOARD.scpu_link.ready.status === BOARD.tp_int.status);
 const HFW_STATUS = [[A(0x50B76FE3), [16, 225]], [A(0x50B7706B), [128, 226]], [A(0x50B770F3), [1, 227]], [A(0x50B7717C), [32, 228]],
   [A(0x50B77205), [256, 229]], [A(0x50B77297), [64, 230]], [A(0x50B77320), [4096, 300]]];
 const GPIO_TP = [[48, 0x9B880E00], [49, 0x9B880E40], [108, 0x9B883E80]], GPIO_TP_PAGE = 0x9B880000;
@@ -1030,6 +1039,12 @@ export class PlayLab extends N.NavLab {
     super.kernel_display(device, ctors, () => {
       if (this.display_task) this.step('K-DISPTASK act_tsk(DISPLAY task)', () => this.display_task.start());
       if (before_open) before_open();
+      if (this.touch_init_early && TOUCH_PIN && !MODEL_INFO.boot_drivers && this.sim.m.devices.gio_keys?.has(BOARD.tp_int.pin)) {
+        // H-GIOSLOTS (A-TPINT on the E144 family): the slot reset before the init's registration; on the E118 family
+        // the GIO init runs natively in H-DRVINIT, its reset with it (X: E122's 0x50001d41 from 0x50001ba4)
+        this.step('H-GIOSLOTS (the touch INT)', () => this.call(TOUCH_PIN.gio_slots, null, null, null, 20000));
+        this.tp_gio_slots = true;
+      }
       if (this.touch_init_early) this.step(H_TPINIT, () => this.call(TOUCH_INIT, null, null, null, 20000));
     });
   }
@@ -1615,7 +1630,7 @@ export class PlaySession extends N.NavSession {
     // start's mask set (TP_MASK) still enables the pin's interrupt (with the unregistered slot's type 0), and the INT
     // high would then take IRQ 132 into a null handler (X: E146's start, fault 3 at 0x8940): there the pin is not
     // modelled, as before
-    if ((opts.touch ?? 'gui') !== 'off' && MODEL_INFO.touch !== false && D.HAS_TOUCH && boardKnows('tp_int')) env = { ...env, machine: { ...(env.machine ?? {}), touchInt: true } };
+    if ((opts.touch ?? 'gui') !== 'off' && MODEL_INFO.touch !== false && D.HAS_TOUCH && tpIntModelled()) env = { ...env, machine: { ...(env.machine ?? {}), touchInt: true } };
     // defaults for the keys kw does not give (a key given as null keeps it)
     const setdefault = (key, v) => { if (!Object.hasOwn(k, key)) k[key] = v; };
     setdefault('time', true);
@@ -2321,7 +2336,7 @@ export class PlaySession extends N.NavSession {
   gio_keys_levels(f, calls) {
     const lab = this.lab, gio = lab.sim.m.devices.gio_keys, [read, , map] = f;
     if (!calls.includes(read)) throw new PlayError(`H-GIOKEYS: UI_IN's module init does not call its key init ${h8(read)}`);
-    if (!gio) throw new PlayError(`H-GIOKEYS: ${MODEL}'s board gives no GIO key pins (src/fw/board.mjs gio_keys) for its key init ${h8(read)}`);
+    if (!gio || !boardKnows('gio_keys')) throw new PlayError(`H-GIOKEYS: ${MODEL}'s board gives no GIO key pins (src/fw/board.mjs gio_keys) for its key init ${h8(read)}`);
     const k = uiinKeyPins(lab.image, f, uiin_layout(lab.image).groups), img = this.images[k.group], pins = [], expanders = [];
     for (const { bit, pin } of k.keys) {
       if (pin === 0xFF) continue;
@@ -2612,9 +2627,11 @@ export class PlaySession extends N.NavSession {
   }
   // A-TPINT where the board gives the touch INT's pin (tp_int) and the GIO device models it: after the touch init
   // the pin's interrupt is armed for type 1 alone with none pending (the INT high) and its group's IRQ is attached.
-  // The registration's mode function takes only a free slot, so this follows H-GIOSLOTS (the sub-CPU link's start, or
-  // the HDMI port's); where the init's registration did not take (the pin not armed) the touch flag stays S-TPINT's,
-  // and a pin armed otherwise is an error. Each run of the callback 0x501e5233 is counted (taken)
+  // The registration's mode function takes only a free slot, so this follows H-GIOSLOTS (the sub-CPU link's start, the
+  // HDMI port's, or on the E144 family its own before the touch init, kernel_display; the E118 family's GIO init runs
+  // natively); where the init's registration did not take (the pin not armed: E122, docs/hle-gaps/4.4.md 4.4.7) the
+  // touch flag stays S-TPINT's, and a pin armed otherwise is an error. Each run of the callback (E143's 0x501e5233,
+  // TP_INT_CALLBACK) is counted (taken)
   tp_int_check() {
     const lab = this.lab, gio = lab.sim.m.devices.gio_keys;
     if (!boardKnows('tp_int') || !gio?.has(BOARD.tp_int.pin)) return;

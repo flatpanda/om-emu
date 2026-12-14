@@ -2462,6 +2462,113 @@ export function touchIntWait(img) {
   return found[0];
 }
 
+// The touch panel controller's INT pin and its GIO interrupt record (board fact tp_int and fact 'touch_pin',
+// src/lab/play.mjs A-TPINT; docs/hle-gaps/4.4.md 4.4.7) on the E144 and E118 families, from the touch driver's set-up
+// (D, E144's 0x5018a7e7 and E122's 0x5030c2bc): `mov P,d0; mov 5,d1; call M` (the pin's mode at interrupt level 5), the
+// handler record {type 1, 0, C, 0} on the stack with `mov C,d0`, and `mov P,d0; [mov a2,a0;] call R` (its
+// registration), C the INT's callback, the function that stores 1 in touchIntWait's word W (`mov 1,d0; mov d0,(W)`).
+// The GIO driver's class-0 mode (M itself, or the first entry of the class table M dispatches through, `lsr 24; and 15;
+// mov T,a0; mov (Dn,a0),a0; calls (a0)`) maps the pin (its first call), takes its slot (the second) and attaches the
+// record's IRQ and handler, with the records at `asl 5,d1; mov d1,a0; add Rec,a0` (32 bytes a slot) and the slot states
+// at `udfu01 24,d0; add S,d0` (24 bytes a slot). The pin map in its two forms: E144's reads a variant byte and the
+// table T + 8 x variant = {pairs, count} of {from, to} words (`movbu (V),d0` then `add T,a2`), read at variant 0 (the
+// byte is BSS, 0 in the lab, as on E139, src/fw/models.mjs); E118's the halfword T + 8 x pin + 2 x core (`asl 3,d2; add
+// T,d2`), read at core 0, the core the touch init runs on in the lab. The slot in its two forms: the byte table at `mov
+// Tab,a0; movbu (d0,a0),d0` indexed by pin (E144, E122, E118), or the first of N records whose +0 byte is the pin
+// (E120, `cmp N,d0; lcs`). The record: {pin, its pin word, IRQ, handler, status, enable, type-0 bit, type-1 bit} (as
+// E139's pin 77's, src/fw/models.mjs); +0 must name the mapped pin. shared: another record of the table (as many as the
+// slot reset clears) names its status word, a group's. The slot reset, the GIO init's end the lab runs as H-GIOSLOTS:
+// `clr d0; clr d1; setlb; extbu d0; udfu01 24,d0; mov d0,a0; add S,a0; mov 255,d0; mov d0,(a0); clr d0; mov
+// d0,(4..20,a0)` up to `cmp N,d1; llt` (E139's is 0x500022c3, the override src/fw/models.mjs gives it). preload: the
+// reset head's preload rows (resetHead), which hold the data the run-time addresses above name outside the image
+// (E144's pair table, E120's records). Returns {board: {pin, word, status, enable, bits, irq, shared}, callback,
+// gio_slots} (code in disassembly notation), or undefined where no registration is found (the E143 family, whose driver
+// arms pin 110 by another form, given by hand in src/fw/board.mjs; E145, E129, E132: no panel); throws where a step
+// finds none or two.
+export function touchIntPin(img, preload) {
+  const wait = touchIntWait(img);
+  if (!wait) return undefined;
+  const { base } = imageBase(img), at = (v) => {
+    for (const [file, len, dst] of preload) if (v >= dst && v < dst + len) return file + (v - dst);
+    return v - base;
+  };
+  const word = (v) => u32(img, at(v)), byte = (v) => img[at(v)], what = (o) => h8(0x50000000 + o);
+  const store1 = [0x80, 0x01, 0xfc, 0x81, ...le32(wait.word)], sites = [];
+  for (let o = img.indexOf(0x85); o >= 0; o = img.indexOf(0x85, o + 1)) {
+    const mode = img[o + 1] === 5 && img[o - 2] === 0x80 ? callAt(img, o + 2) : null;
+    if (!mode) continue;
+    const pin = img[o - 1];
+    for (let q = o + 2 + mode.len; q < o + 0x40; q++) {
+      if (img[q] !== 0xfc || img[q + 1] !== 0xcc) continue;
+      const cb = u32(img, q + 2) - base;
+      if (cb < 0 || cb >= img.length || !Array.from({ length: 0x60 }, (_, k) => cb + k).some((k) => bytesAt(img, k, store1))) continue;
+      let reg = null;
+      for (let r = q + 6; r < q + 0x20 && !reg; r++) {
+        if (img[r] !== 0x80 || img[r + 1] !== pin) continue;
+        reg = callAt(img, r + 2) ?? (img[r + 2] === 0x98 ? callAt(img, r + 3) : null);
+      }
+      if (reg) sites.push({ at: o - 2, pin, cb, mode: mode.to });
+    }
+  }
+  if (!sites.length) return undefined;
+  if (sites.length > 1) throw new Error(`touchIntPin: ${sites.length} registrations of a callback storing 1 in the INT word ${h8(wait.word)} (${sites.map((s) => what(s.at)).join(', ')}), want one`);
+  const { pin, cb, mode } = sites[0];
+  let c0 = mode;
+  if (bytesAt(img, mode, [null, 0xf8, null, 0x18, 0xf8, null, 0x0f])) {
+    let t = null;
+    for (let k = mode; k < mode + 0x50 && t === null; k++) if (img[k] === 0xfc && (img[k + 1] & 0xfc) === 0xdc && img[k + 6] === 0xf3) t = u32(img, k + 2);
+    if (t === null) throw new Error(`touchIntPin: the mode ${what(mode)} dispatches through no class table`);
+    c0 = word(t) - base;
+  }
+  const calls = [];
+  let records = null, states = null;
+  for (let k = c0; k < c0 + 0x60; k++) {
+    const c = calls.length < 2 ? callAt(img, k) : null;
+    if (c) { calls.push(c.to); k += c.len - 1; continue; }
+    if (records === null && bytesAt(img, k, [0xf8, 0xc1, 0x05, 0xf1, 0xe4, 0xfc, 0xd0])) records = u32(img, k + 7);
+    if (states === null && bytesAt(img, k, [0xf9, 0x14, 0x18, 0xfc, 0xc0])) states = u32(img, k + 5);
+  }
+  if (calls.length < 2 || records === null || states === null) throw new Error(`touchIntPin: the class-0 mode ${what(c0)}: ${calls.length} calls, records ${records === null ? 'none' : h8(records)}, states ${states === null ? 'none' : h8(states)}`);
+  const [map, slotOf] = calls;
+  let mapped = null;
+  if (bytesAt(img, map + 3, [0xfc, 0xa8])) {
+    for (let k = map; k < map + 0x20 && mapped === null; k++) {
+      if (img[k] !== 0xfc || img[k + 1] !== 0xd2) continue;
+      const t = u32(img, k + 2), pairs = word(t), n = byte(t + 4);
+      mapped = pin;
+      for (let i = 0; i < n; i++) if (word(pairs + 8 * i) === pin) { mapped = word(pairs + 8 * i + 4); break; }
+    }
+  }
+  for (let k = map; k < map + 0x20 && mapped === null; k++) {
+    if (bytesAt(img, k, [0xf8, 0xc2, 0x03, 0xfc, 0xc2])) { const e = at(u32(img, k + 5) + 8 * pin); mapped = img[e] | img[e + 1] << 8; }
+  }
+  if (mapped === null) throw new Error(`touchIntPin: the pin map ${what(map)} in neither form`);
+  const look = callAt(img, slotOf)?.to ?? slotOf;
+  let slot = null;
+  if (bytesAt(img, look, [0xfc, 0xdc, null, null, null, null, 0xf4, 0x00])) slot = byte(u32(img, look + 2) + mapped);
+  else if (bytesAt(img, look, [0xf1, 0xe1, 0xfc, 0xcf, 0xff, 0xff, 0x00, 0x00, 0xfc, 0xdc, ...le32(records)])) {
+    let k = look + 14;
+    while (k < look + 0x40 && !bytesAt(img, k, [0xfa, 0xc8])) k++;
+    const n = k < look + 0x40 ? img[k + 2] | img[k + 3] << 8 : 0;
+    for (let i = 0; i < n && slot === null; i++) if (byte(records + 32 * i) === mapped) slot = i;
+  }
+  if (slot === null || slot === 255) throw new Error(`touchIntPin: pin ${mapped}: no slot by the lookup ${what(look)}`);
+  const rec = records + 32 * slot, f = (i) => word(rec + 4 * i);
+  if (f(0) !== mapped) throw new Error(`touchIntPin: the record ${h8(rec)} of slot ${slot} names pin ${f(0)}, not ${mapped}`);
+  const reset = [0x00, 0x04, 0xdb, 0x14, 0xf9, 0x14, 0x18, 0xf1, 0xe0, 0xfc, 0xd0, ...le32(states), 0x2c, 0xff, 0x00, 0x60, 0x00,
+    0xf8, 0x10, 0x04, 0xf8, 0x10, 0x08, 0xf8, 0x10, 0x0c, 0xf8, 0x10, 0x10, 0xf8, 0x10, 0x14, 0x44, 0x84, 0x15, 0xfa, 0xc9];
+  const resets = [];
+  for (let o = img.indexOf(0xdb); o >= 0; o = img.indexOf(0xdb, o + 1)) if (bytesAt(img, o - 2, reset)) resets.push(o - 2);
+  if (resets.length !== 1) throw new Error(`touchIntPin: ${resets.length} resets of the slot states ${h8(states)}, want one`);
+  const count = img[resets[0] + reset.length] | img[resets[0] + reset.length + 1] << 8;
+  let shared = false;
+  for (let i = 0; i < count && !shared; i++) shared = i !== slot && word(records + 32 * i + 16) === f(4);
+  return {
+    board: { pin: mapped, word: f(1), status: f(4), enable: f(5), bits: [f(6), f(7)], irq: f(2), shared },
+    callback: 0x50000000 + cb, gio_slots: 0x50000000 + resets[0],
+  };
+}
+
 // Whether the build holds a touch-panel driver (fact 'touch_panel.driver'; src/lab/display.mjs HAS_TOUCH, which hooks
 // the touch I2C functions only on such a build, and src/lab/play.mjs, which runs one without as --touch off): the
 // driver's debug callback logs "--- tp_drv_dbg_callback ---", which its code loads (`mov imm32,Rn` of the string's
@@ -7249,13 +7356,16 @@ export function readPlacedFacts({ img, at }) {
 // {menu: {list_menu, tab_memory, page_memory, take, caller, task}}, {kernel: {cpus, handlers}}, {errlog: {entry}}, {scpu: {backup}}, {display:
 // {change_task, change_entry, queue_word, queue_id, task_init, frame_wait, timer_sleep, sync, face_colour}}, {timer:
 // {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal}}, {iic:
-// {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}}, {shooting: {start, end, auto_through}}, {func_direct:
+// {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
+// {board: {tp_int}, touch_pin: {callback, gio_slots}}, {shooting: {start, end, auto_through}}, {func_direct:
 // {run, id}}, {broker: {init}}, {card: {shots_query, detect, movie_rate}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
 // banks, kind3}}, {recview: {word, standby}}, {cbs: {NAME: code}}, {mode_dial: {table, names}}, {prop_store: {init,
 // objects}}, {mm_init} and {ctors: [[table, count]]} (no memories, take, GUI task, handlers, task init, timer sleep, face colour, timer,
 // dial, touch, touch_api, shooting, func_direct, boot, dpc, sio, power_off, cbs or prop_store part where its rule reads
 // none; sync and recview null where their rules read none (none of the 18); touch_int null where its rule reads
-// none, every body but E120 and E122; the frame wait null where its rule reads none, E120's, which S-FRAMEWAIT then
+// none, every body but E120 and E122; board.tp_int and touch_pin where touchIntPin reads them (the E144 and E118
+// families' bodies with a touch panel), none elsewhere; the frame wait null where its rule reads none, E120's, which
+// S-FRAMEWAIT then
 // leaves out,
 // src/lab/menu.mjs; mm_init null where its rule reads none, every body but the E118 family's). Throws for a reset_head with no rule here, and where a rule throws.
 export function readFacts({ img, family, resLoad }) {
@@ -7332,6 +7442,8 @@ export function readFacts({ img, family, resLoad }) {
   const recview = recViewStandby(img);
   facts.recview = recview ?? null;
   facts.touch_int = touchIntWait(img) ?? null;
+  const tpPin = touchIntPin(img, facts.board?.preload ?? []);
+  if (tpPin !== undefined) { facts.board.tp_int = tpPin.board; facts.touch_pin = { callback: tpPin.callback, gio_slots: tpPin.gio_slots }; }
   const cbs = cbsIds(img);
   if (cbs !== undefined) facts.cbs = cbs;
   facts.mode_dial = modeDial(img);

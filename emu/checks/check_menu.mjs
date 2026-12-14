@@ -942,7 +942,7 @@ function negative_controls(refs, by, models, rasters) {
     const [r4] = models.get('p4-en-A');
     const keep = r4.bt_state;
     r4.bt_state = 1;
-    try { on('p4-en-A', r4.page(4, 1, refs.store(null), undefined, STORE === 'native' ? MR.ROW_STATE_DEFAULTS.get(4) ?? new Set() : new Set()).elements, 'Bluetooth state 1'); } finally { r4.bt_state = keep; }
+    try { on('p4-en-A', r4.page(4, 1, refs.store(null), undefined, STORE === 'native' ? MR.RESTRICTED_DEFAULTS : new Set()).elements, 'Bluetooth state 1'); } finally { r4.bt_state = keep; }
   }
   const b = by.get('p1-ja-B');
   if (b !== undefined) {

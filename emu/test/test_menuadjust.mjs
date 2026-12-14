@@ -27,7 +27,7 @@ export async function menuAdjustSession() {
   const store = (over = new Map()) => ({ get: (sid) => (over.has(sid) ? over.get(sid) : settings.default(sid)[0]) });
   const ref = new MR.Reference({ lang: 'en', layout: 1, image: loadImage(), block: loadBlock(), M, R });
   // the reference's image elements in the cells of rows 1 and 2 right of the labels (x >= CELL_X)
-  const cells = (page, st) => ref.page(page, 1, st, undefined, MR.ROW_STATE_DEFAULTS.get(page) ?? new Set()).elements
+  const cells = (page, st) => ref.page(page, 1, st, undefined, MR.RESTRICTED_DEFAULTS).elements
     .filter((e) => e.kind === 'image' && e.data.x >= CELL_X && ROWS.includes(ref.row_of(e.child))).map((e) => [e.data.data, e.data.x, e.data.y, hex(e.data.lut)]);
   const s = await openSession({});
   try {
@@ -53,7 +53,7 @@ export async function menuAdjustSession() {
     const value = (bt) => {
       const keep = ref.bt_state;
       ref.bt_state = bt;
-      try { return ref.page(4, 1, store(), undefined, MR.ROW_STATE_DEFAULTS.get(4) ?? new Set()).elements.filter((e) => e.kind === 'text' && e.child === 63).map((e) => [e.data.text, e.data.colour]); } finally { ref.bt_state = keep; }
+      try { return ref.page(4, 1, store(), undefined, MR.RESTRICTED_DEFAULTS).elements.filter((e) => e.kind === 'text' && e.child === 63).map((e) => [e.data.text, e.data.colour]); } finally { ref.bt_state = keep; }
     };
     const has = (t) => texts.some((x) => JSON.stringify(x) === JSON.stringify(t));
     const v0 = value(MR.BT_STATE), v1 = value(1);

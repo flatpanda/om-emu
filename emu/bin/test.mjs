@@ -1889,19 +1889,21 @@ if (take("the EVF's OSD after the switch")) {
 // UI_IN's GIO key pins (H-GIOKEYS, src/dev/gio.mjs; test_giokeys.mjs, E143 here, E146 and E147 in their own
 // processes): the device's GIO groups on made-up pins; the touch INT's pin 110 in pin 108's group (A-TPINT); the
 // board's pins against the driver's tables; the key init reads and arms them at the idle levels; a tap still accepted;
-// OK through its pin decoded natively
+// OK through its pin decoded natively; group 1's key inputs through the pins with no S-KEYBITS push (AF-ON, S2; on
+// E143 and E146 an expander bit through the working image), the control no-giopress keeping S-KEYBITS
 if (take("UI_IN's GIO key pins")) {
-  const { gioGroupUnits, gioTouchIntUnits, gioKeysUnits, gioKeysSession } = await import('../test/test_giokeys.mjs');
+  const { gioGroupUnits, gioTouchIntUnits, gioKeysUnits, gioKeysSession, gioPressSession } = await import('../test/test_giokeys.mjs');
   const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_giokeys.mjs', import.meta.url).pathname, 'units'], { env: { ...process.env, OM_EMU_MODEL: m } }),
-    spawnPool(process.execPath, [new URL('../test/test_giokeys.mjs', import.meta.url).pathname, 'session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
-  const gg = await gioGroupUnits(), gt = await gioTouchIntUnits(), gu = await gioKeysUnits(), gs = await gioKeysSession();
-  const others = await Promise.all(runs.map(async ([m, pu, ps]) => {
-    const rs = [await pu, await ps], rc = rs.some((r) => r.status !== 0) ? 1 : 0;
+    spawnPool(process.execPath, [new URL('../test/test_giokeys.mjs', import.meta.url).pathname, 'session'], { env: { ...process.env, OM_EMU_MODEL: m } }),
+    spawnPool(process.execPath, [new URL('../test/test_giokeys.mjs', import.meta.url).pathname, 'press'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const gg = await gioGroupUnits(), gt = await gioTouchIntUnits(), gu = await gioKeysUnits(), gs = await gioKeysSession(), gp = await gioPressSession();
+  const others = await Promise.all(runs.map(async ([m, pu, ps, pp]) => {
+    const rs = [await pu, await ps, await pp], rc = rs.some((r) => r.status !== 0) ? 1 : 0;
     return [m, rc, rs.flatMap((r) => (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0))];
   }));
-  console.log(`UI_IN's GIO key pins: groups ${gg.checks - gg.bad.length}/${gg.checks}; touch INT ${gt.checks - gt.bad.length}/${gt.checks}; units ${gu.checks - gu.bad.length}/${gu.checks}; in play ${gs.checks - gs.bad.length}/${gs.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
-  [...gg.bad, ...gt.bad, ...gu.bad, ...gs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
-  bad += gg.bad.length + gt.bad.length + gu.bad.length + gs.bad.length + others.filter(([, rc]) => rc !== 0).length;
+  console.log(`UI_IN's GIO key pins: groups ${gg.checks - gg.bad.length}/${gg.checks}; touch INT ${gt.checks - gt.bad.length}/${gt.checks}; units ${gu.checks - gu.bad.length}/${gu.checks}; in play ${gs.checks - gs.bad.length}/${gs.checks}; presses ${gp.checks - gp.bad.length}/${gp.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...gg.bad, ...gt.bad, ...gu.bad, ...gs.bad, ...gp.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += gg.bad.length + gt.bad.length + gu.bad.length + gs.bad.length + gp.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // the 12-40 on the mount (S-LENS, or natively with S-LENSMCU) and the camera's own exposure plan (S-EXPOSE)
 if (take("lens and exposure plan (S-EXPOSE) in play")) {

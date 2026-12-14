@@ -15,7 +15,8 @@
 //                    test_adc.mjs; without it E147's A/D open logs four 0x28001511, one per channel, the entry's
 //                    ad_errlog count, checked by the units); and the same screen,
 //                    frame and lab time both ways at the start and after each of MENU, down, OK, MENU (the key
-//                    handling; the lab times within one turn of each native core, CPU 0 included, A-INTERLEAVE). The default with no cable: usb_idle out, the scan's reply PC13 high, the USB switch
+//                    handling; the lab times within one turn of each native core, CPU 0 included, A-INTERLEAVE;
+//                    from OK on, which H-GIOKEYS' pins take natively, later by one amount). The default with no cable: usb_idle out, the scan's reply PC13 high, the USB switch
 //                    0x0400 at its no-cable state in the producer group's image, nothing decoded at the start (on
 //                    E147, whose cable-in run leaves UI_IN's start stage out, the A/D groups' codes neither: the start
 //                    stage writes their old states, test_uiinstart.mjs).
@@ -140,6 +141,9 @@ async function startAndKeys(mutant, usb, B, held = null) {
   r.turn_ns = cores?.time ? (cores.others.length + 1) * cores.quantum * cores.time.nsPerInsn : 0;
   pl.publish_status?.();
   r.states.push(at());
+  // H-GIOKEYS' inputs (play.mjs gio_push): the lab time group 1's keys took through their pins so far, per state
+  const gioNs = () => (pl.session?.gio_presses ?? []).reduce((a, [, , ns]) => a + ns, 0);
+  r.gio_ns = [gioNs()];
   if ((!usb || usb === 'in') && !held) {
     for (const k of KEYS) {
       // a press's waits as the Player's WAIT tokens, as host/session.mjs sends them (the Player takes no 'wait' input):
@@ -152,6 +156,7 @@ async function startAndKeys(mutant, usb, B, held = null) {
       }
       pl.publish_status?.();
       r.states.push(at());
+      r.gio_ns.push(gioNs());
     }
   }
   pl.close_session();
@@ -196,8 +201,17 @@ export async function uiinInitSession() {
   // cores' start move both runs' phases: DOWN's step ended 15904 ns earlier natively (5123935724 against
   // 5123951628; before the fill 5123945254 against 5123935724), four turns of 1988 instructions at 2 ns (I: two of
   // each other core). The bound is two turns of each core and of CPU 0's quantum)
-  const near = (a, b) => a.length === b.length && a.every((x, k) => x.gui === b[k].gui && x.frame === b[k].frame && Math.abs(x.ns - b[k].ns) <= 2 * Math.max(n.turn_ns, o.turn_ns));
-  ok(near(n.states, o.states), `${MODEL}: the start and ${KEYS.join(', ')} (lab times within ${2 * n.turn_ns} ns, two turns of each core): ${JSON.stringify(n.states)} natively, ${JSON.stringify(o.states)} without`);
+  // From the first key of group 1 (OK) on, the native run's keys go through their GIO pins (H-GIOKEYS' inputs,
+  // play.mjs gio_push), whose callback debounces in lab time where the control's S-KEYBITS push takes none: from that
+  // state on the native run is later, by one amount at every later state within the bound (X, 2026-12-14: OK's step
+  // 66.7 ms later on E143 and E146, 83.4 ms on E147, against 75.6, 78.8 and 76.7 ms of pin time: the step ends at its
+  // own rests, not at the pins' time), and the control routes none
+  const bound = 2 * Math.max(n.turn_ns, o.turn_ns), first = n.gio_ns.findIndex((x) => x > 0);
+  const lag = (k) => n.states[k].ns - o.states[k].ns;
+  const near = (a, b) => a.length === b.length && first > 0 && lag(first) > bound && a.every((x, k) => x.gui === b[k].gui && x.frame === b[k].frame
+    && Math.abs(lag(k) - (k < first ? 0 : lag(first))) <= bound);
+  ok(near(n.states, o.states) && o.gio_ns.every((x) => x === 0),
+    `${MODEL}: the start and ${KEYS.join(', ')} (lab times within ${bound} ns, two turns of each core, before the first pin input, then later by one amount; pin time ${JSON.stringify(n.gio_ns)}): ${JSON.stringify(n.states)} natively, ${JSON.stringify(o.states)} without`);
   ok(new Set(n.states.map((x) => x.gui)).size > 1, `${MODEL}: the keys change the screen: ${n.states.map((x) => x.gui).join(' ')}`);
   // the default: no cable. The scan's reply has bit 0 (PC13) set, the producer group's image holds the USB switch at
   // its no-cable state (the bit at the other level than its polarity, play.mjs IDLE_SWITCH_STATES), with the cable in

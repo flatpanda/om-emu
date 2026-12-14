@@ -15,6 +15,14 @@
 //                   the mutant no-uiininit no pin armed. A tap on the TFT gives HFW its PRESS (S-GPIO-TP answered at the
 //                   driver's reads). Evidence of the native path: pin 18 (OK) taken low and back high decodes OK's
 //                   press 0x02000004 and release 0x02010004 through the pins' interrupt and UI_IN's own callback
+//   gioPressSession a play session's key inputs of group 1 through the pins (H-GIOKEYS' inputs, play.mjs gio_push):
+//                   AF-ON (0x000b) down sets its pin low, makes no S-KEYBITS push, and UI_IN decodes and forwards
+//                   EV_PRESS 0x0200000b (an EV name the application's tables give) once its callback has pushed; up,
+//                   the pin high again and 0x0201000b; S2 down (s1 then s2) the same through pin 47. On E143 and E146
+//                   an IO expander bit of group 1 (0x2005, bit 15) is S-KEYBITS' push of UI_IN's working image with no
+//                   pin moved, and OK through its pin after it decodes OK's press alone (the working image holds the
+//                   expander bit, so the callback's push does not undo it). Control: the mutant no-giopress, AF-ON is
+//                   an S-KEYBITS push of group 1 with no pin moved (the path before)
 //   gioGroupUnits   (firmware-free) the device's GIO groups: two pins of one group share one status and one enable
 //                   word and one IRQ, the IRQ high while either pin's status & enable bit is set, a status write
 //                   clearing only the bits whose level no longer holds, each pin's armed and pending bits its own;
@@ -33,7 +41,7 @@
 //                   with config0, where a store to +0 keeps its bits but bit 4, which reads the level. Controls: E145's
 //                   board (no touch panel) gives no tp_int, a pin 110 not given a level starts low, its type-1 bit
 //                   held, and a store to +0 of a pin not given config0 is refused
-//   node emu/test/test_giokeys.mjs [units|groups|touchint|session]
+//   node emu/test/test_giokeys.mjs [units|groups|touchint|session|press]
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 // E143's (D): the GIO driver's pin table, its slot table and interrupt records (the port's places of them on the
@@ -301,10 +309,57 @@ export async function gioKeysSession() {
   return t;
 }
 
+// H-GIOKEYS' inputs: group 1's keys through their pins (gio_push)
+const AFON_PRESS = 0x0200000B, AFON_RELEASE = 0x0201000B, S2_PRESS = 0x02000101, KEY2005 = 0x02002005;
+export async function gioPressSession() {
+  const t = tester(), { ok } = t;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const body = BODIES[MODEL];
+  if (!body) return t;
+  const { BY_ID } = await import('../src/lab/play.mjs');
+  const pinOf = (s, id) => { const [, b, bit] = BY_ID.get(id).uiin; return s.gio_route?.pins.find((p) => p.bit === 8 * b + bit)?.phys; };
+  // a key step: [S-KEYBITS pushes, pin changes, codes decoded, codes forwarded]
+  const step = (s, lab, id, action) => {
+    const gio = lab.sim.m.devices.gio_keys, k0 = s.keybits_pushes.length, l0 = gio.log.length, d0 = lab.uiin_decoded.length, f0 = lab.uiin_codes.length;
+    s.key(id, action);
+    return [s.keybits_pushes.slice(k0), gio.log.slice(l0), lab.uiin_decoded.slice(d0).map(([, c]) => c), lab.uiin_codes.slice(f0).map(([, c]) => c)];
+  };
+  const show = (r) => JSON.stringify([r[0], r[1], r[2].map(h8), r[3].map(h8)]);
+  await session(null, (pl, s, lab) => {
+    const afon = pinOf(s, 'afon'), s2 = pinOf(s, 's2'), okp = pinOf(s, 'ok');
+    ok(s.gio_route?.group === 1 && afon === 20 && s2 === 47 && okp === OK_PIN && s.uiin_init.keys.route === true, `the route: group ${s.gio_route?.group}, AF-ON's pin ${afon}, S2's ${s2}, OK's ${okp}`);
+    ok(!s.keybits_pushes.some(([g, img]) => g === 1 && img !== bytesHexOf(s.images[1])) && (body.expanders ? s.keybits_pushes.filter(([g]) => g === 1).length === 1 : !s.keybits_pushes.some(([g]) => g === 1)),
+      `the start's S-KEYBITS pushes ${JSON.stringify(s.keybits_pushes)}: group 1 ${body.expanders ? 'once, its expander bits into the working image' : 'none'}`);
+    s.idle_slice(lab.lab_time() + 500e6);
+    const down = step(s, lab, 'afon', 'down');
+    ok(!down[0].some(([g]) => g === 1) && JSON.stringify(down[1]) === JSON.stringify([[20, 0]]) && down[2].includes(AFON_PRESS) && down[3].includes(AFON_PRESS) && s.tables.ev_name(AFON_PRESS),
+      `AF-ON down: ${show(down)} (EV ${s.tables.ev_name(AFON_PRESS)})`);
+    const up = step(s, lab, 'afon', 'up');
+    ok(!up[0].some(([g]) => g === 1) && JSON.stringify(up[1]) === JSON.stringify([[20, 1]]) && up[2].includes(AFON_RELEASE) && !up[2].includes(AFON_PRESS), `AF-ON up: ${show(up)}`);
+    const sd = step(s, lab, 's2', 'down');
+    ok(!sd[0].some(([g]) => g === 1) && JSON.stringify(sd[1]) === JSON.stringify([[47, 0]]) && sd[2].includes(S2_PRESS), `S2 down: ${show(sd)}`);
+    step(s, lab, 's2', 'up');
+    ok(s.gio_presses.length >= 4 && s.gio_presses.every(([g, , ns]) => g === 1 && ns > 0 && ns < 500e6), `the pin inputs' lab times ${JSON.stringify(s.gio_presses)}`);
+    if (body.expanders) {
+      const x = step(s, lab, 'fw_2005', 'down'), work = s.uiin_init.keys.work;
+      ok(x[0].length === 1 && x[0][0][0] === 1 && !x[1].length && x[2].includes(KEY2005) && bytesHexOf(lab.sim.read(Number(work), 2)) === x[0][0][1],
+        `0x2005 down (an expander bit): ${show(x)}, the working image ${work} ${bytesHexOf(lab.sim.read(Number(work), 2))}`);
+      const o = step(s, lab, 'ok', 'down');
+      ok(!o[0].length && JSON.stringify(o[1]) === JSON.stringify([[OK_PIN, 0]]) && JSON.stringify(o[2]) === JSON.stringify([OK_PRESS]), `OK down after it: ${show(o)} (OK's press alone)`);
+    }
+  });
+  await session('no-giopress', (pl, s, lab) => {
+    const down = step(s, lab, 'afon', 'down');
+    ok(s.gio_route === null && down[0].some(([g]) => g === 1) && !down[1].length && down[2].includes(AFON_PRESS), `control (no-giopress): AF-ON down ${show(down)}: an S-KEYBITS push, no pin moved`);
+  });
+  return t;
+}
+const bytesHexOf = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
   let failed = 0;
-  for (const [name, fn] of [['units', gioKeysUnits], ['groups', gioGroupUnits], ['touchint', gioTouchIntUnits], ['session', gioKeysSession]]) {
+  for (const [name, fn] of [['units', gioKeysUnits], ['groups', gioGroupUnits], ['touchint', gioTouchIntUnits], ['session', gioKeysSession], ['press', gioPressSession]]) {
     if (which !== 'all' && which !== name) continue;
     const r = await fn();
     console.log(`UI_IN's GIO key pins, ${name}: ${r.checks - r.bad.length}/${r.checks}`);

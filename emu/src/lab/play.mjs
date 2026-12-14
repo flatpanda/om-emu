@@ -187,6 +187,9 @@ export const WAKE_POWER_BUTTON = 1;
 const AD_POWER_CHANNELS = [1, 2, 3, 4, 5], AD_POWER_VALUE = 0, AD_FULL_SCALE = 0x1000;
 // ad_poll_group's slice and bound (H-UIINSTART): the polls' period is the record's 10 (X: below 4.7.30's measure)
 const AD_POLL_SLICE_NS = 5e6, AD_POLL_LIMIT_NS = 500e6;
+// gio_push's slice and bound (H-GIOKEYS' inputs): the pins' callback debounces on a timer of its record's period
+// before it pushes (0x5014d8cd, 0x5014d8e3, D)
+const GIO_PRESS_SLICE_NS = 5e6, GIO_PRESS_LIMIT_NS = 500e6;
 export const AD_REFERENCE_VALUE = 0x800;
 export const AD_MAX_CHANNELS = 10;
 const AD_ERRLOG = 0x28001511;
@@ -288,7 +291,10 @@ export function ioexpKeysImage(n, events) {
 // at +0x48), then arms each pin's interrupt for the level it is not at (D, 0x5014d62e..0x5014d768). {list, variant,
 // old, group, table, count, keys: [{bit, pin}]}: the pins as the table names them (class 0 the MN's GIO pins, which
 // the driver maps by core through `map`; classes 2 and 3 the IO expanders' pins, read from their drivers' RAM; 255
-// none); throws where the bytes differ, the three counts disagree or the group has not one entry a key
+// none); work: UI_IN's working image of the group, to which the init copies the old state byte by byte (`mov old,a0`
+// at +0x8d, `movbu (d1,a0),d0`, `mov work,a0`, `movbu d0,(d1,a0)` at +0x93..+0x9c; E143 0x629887f0) and of which the
+// pins' callback (E143 0x5014d76b) sets its key's bit and pushes the whole (0x5014d839..0x5014d876, D); throws where
+// the bytes differ, the three counts disagree or the group has not one entry a key
 export function uiinKeyPins(image, keys, groups) {
   const [read, list] = keys, v = imageView(image, IMAGE_BASE, MODEL), at = runtime(read);
   const op = (k, b0, b1) => v.u8(at + k) === b0 && v.u8(at + k + 1) === b1;
@@ -302,9 +308,13 @@ export function uiinKeyPins(image, keys, groups) {
   const variant = v.u32(at + 0x1B), old = v.u32(at + 0x4A), group = groups.findIndex((g) => g.old === old);
   if (variant !== UIIN_VARIANT) throw new PlayError(`H-GIOKEYS: the key init reads the variant at ${h8(variant)}, not UI_IN's ${h8(UIIN_VARIANT)}`);
   if (group < 0 || groups[group].entries.length !== count || groups[group].bytes * 8 < count) throw new PlayError(`H-GIOKEYS: the key init's old state ${h8(old)} is no UI_IN group of ${count} keys (group ${group})`);
+  if (!op(0x8D, 0xFC, 0xDC) || v.u32(at + 0x8F) !== old || !op(0x93, 0xF4, 0x04) || !op(0x95, 0xFC, 0xDC) || !op(0x9B, 0xF4, 0x44)) {
+    throw new PlayError(`H-GIOKEYS: UI_IN's key init ${h8(read)} does not copy its old state ${h8(old)} to a working image at +0x8d..+0x9c`);
+  }
+  const work = v.u32(at + 0x97);
   const table = v.u32(list), out = [];                     // variant 0 (the bring-up checks UI_IN's variant word)
   for (let i = 0; i < count; i++) out.push({ bit: i, pin: v.u32(table + 24 * i) });
-  return { list, variant, old, group, table, count, keys: out };
+  return { list, variant, old, work, group, table, count, keys: out };
 }
 // The HDMI port (--hdmi on, a body with src/fw/models.mjs hdmi; src/dev/hdmi.mjs, docs/hle-gaps/4.9.md 4.9): the machine
 // gets the transmitter, the hot-plug pin and the sink, the lab runs H-GIOSLOTS, and the input hdmi plug puts the sink
@@ -1725,6 +1735,9 @@ export class PlaySession extends N.NavSession {
     this.switches = 0;
     this.chain_rests = 0;          // the steps H-CHAINREST ran lab time in (chain_rest)
     this.ad_polls = [];            // H-UIINSTART: [group, lab ns until UI_IN's old state took the image] per A/D-polled input
+    this.gio_route = null;         // H-GIOKEYS' inputs: the key init's group whose GIO bits go through their pins (gio_push)
+    this.gio_presses = [];         // [group, pins moved, lab ns until UI_IN's old state took them] per pin input
+    this.keybits_pushes = [];      // S-KEYBITS: [group, the image pushed (hex)] per push the lab makes
     this.yields = new Map();       // H-YIELDREST: a native task's last dly_tsk(0), task id -> lab time (yield_rest)
     this.yield_rests = 0;          // the steps H-YIELDREST ran lab time in
     this.rest_off = false;         // a --replay's wait to an input's logged lab time ends at it (replay_wait)
@@ -2269,9 +2282,12 @@ export class PlaySession extends N.NavSession {
       if (gg === pg) set_bit(this.images[pg], b, bit, pol);
     }
     if (keys) this.gio_keys_check(keys);
+    // H-GIOKEYS' inputs (gio_push): from the key init on, the group's GIO bits reach UI_IN through their pins; the
+    // mutant no-giopress keeps S-KEYBITS' whole-image pushes of the group (the path before)
+    if (keys && this.opts.mutant !== 'no-giopress') this.gio_route = { group: keys.group, old: keys.old, work: keys.work, bytes: GROUP_BYTES[keys.group], pins: keys.pins, gio: keys.gio };
     this.uiin_init = { calls: run.map(h8), left: left.map(h8), ...(ik && { ioexp_keys: { group: ik.group, old: bytesHex(sim.read(ik.old, ik.bytes)), held: held.map((e) => h4(e)), callback: h8(sim.u32(ik.word)) } }), wake: WAKE_POWER_BUTTON, key: h8(key), group4: bytesHex(g4),
       errlog: errlog.map(([c, fn]) => [h8(c), h8(fn)]), ...(scan && { scan: { reply: frames[0].reply, report: lab.scpu_dev.scanReport } }),
-      ...(keys && { keys: { group: keys.group, old: keys.old_state, pins: keys.pins.map(({ bit, pin, phys, level }) => [bit, pin, phys, level]), expanders: keys.expanders } }) };
+      ...(keys && { keys: { group: keys.group, old: keys.old_state, pins: keys.pins.map(({ bit, pin, phys, level }) => [bit, pin, phys, level]), expanders: keys.expanders, work: h8(keys.work), route: !!this.gio_route } }) };
   }
   // H-UIINSTART (src/fw/models.mjs uiin_init start; docs/hle-gaps/4.7.md 4.7.30): of UI_IN's start stage (E143
   // 0x5014bfc6, which the boot calls after the module init and before it starts the task, 0x50024b84 -> 0x5014b729),
@@ -2353,6 +2369,54 @@ export class PlaySession extends N.NavSession {
       pins.push({ bit, pin, phys, level });
     }
     return { ...k, pins, expanders, gio };
+  }
+  // H-GIOKEYS' inputs: group g's image to UI_IN after the key init (gio_route). The bits of the group that are no GIO
+  // pin (E143's and E146's bits 8..15, the IO expanders' pins, whose drivers do not run) are S-KEYBITS': where one
+  // differs from UI_IN's working image the lab writes the image's bits there and pushes the working image with the
+  // firmware's push 0x5014cb74 and UI_IN's flag, as the pins' callback pushes it for its own bit (uiinKeyPins), so
+  // the two never disagree. Then each GIO bit whose level in the image differs from its pin's is set on the pin
+  // (src/dev/gio.mjs), and lab time runs in slices of GIO_PRESS_SLICE_NS until UI_IN's old state holds every moved
+  // pin's level, at most GIO_PRESS_LIMIT_NS: the armed interrupt, the GIO group handler, UI_IN's callback, its
+  // debounce timer, its push and its flag run natively. No change, nothing; returns [codes forwarded, codes decoded]
+  gio_push(g) {
+    const lab = this.lab, sim = lab.sim, r = this.gio_route, img = this.images[g];
+    const n0 = lab.uiin_codes.length, d0 = lab.uiin_decoded.length, gpio = new Set(r.pins.map((p) => p.bit));
+    const bitOf = (bytes, i) => (bytes[i >> 3] >> (i & 7)) & 1;
+    const work = sim.read(r.work, r.bytes), next = work.slice();
+    for (const [b, bit] of uiin_layout(lab.image).groups[g].entries) {
+      const i = 8 * b + bit;
+      if (!gpio.has(i)) set_bit(next, b, bit, bitOf(img, i));
+    }
+    if (bytesHex(next) !== bytesHex(work)) {
+      sim.write(r.work, next);
+      this.keybits_pushes.push([g, bytesHex(next)]);
+      lab.call(UI_IN_PUSH, { d0: r.bytes, d1: g, a0: r.work }, null, null, 2000);
+      const fb = sim.read(UI_IN_FLAG, 2), flag = fb[0] | fb[1] << 8;
+      const [rc] = lab.nk.svc('set_flg', { d0: flag, d1: 1 }, null, 200000);
+      if (rc !== K.E_OK) throw new PlayError(`S-KEYBITS: set_flg(${flag}, 1) = ${rc}`);
+      this.settle(`UI_IN group ${g}`);
+    }
+    const moved = r.pins.filter((p) => r.gio.getLevel(p.phys) !== bitOf(img, p.bit));
+    if (moved.length) {
+      for (const p of moved) r.gio.setLevel(p.phys, bitOf(img, p.bit));
+      const t0 = lab.lab_time(), lagging = () => moved.filter((p) => bitOf(sim.read(r.old, r.bytes), p.bit) !== bitOf(img, p.bit));
+      while (lagging().length) {
+        if (lab.lab_time() - t0 >= GIO_PRESS_LIMIT_NS) {
+          throw new PlayError(`H-GIOKEYS: UI_IN group ${g}'s old state ${bytesHex(sim.read(r.old, r.bytes))} does not hold pin${lagging().length > 1 ? 's' : ''} ${lagging().map((p) => `${p.phys} (bit ${p.bit}) at ${bitOf(img, p.bit)}`).join(', ')} ${GIO_PRESS_LIMIT_NS / 1e6} ms after the change: its callback did not push it`);
+        }
+        try {
+          lab.lt.elapse_until(lab.lab_time() + GIO_PRESS_SLICE_NS, () => lab.lab_time(), (t) => lab.run_to_event(t), (this.settle_hooks ?? N.STEP_HOOKS) + N.WAIT_HOOKS_PER_MS);
+        } catch (e) {
+          if (e instanceof FirmwareError) throw new N.NavError(`UI_IN group ${g}'s GIO pins: ${e.message.slice(0, 600)}\n` + this.diagnose());
+          throw e;
+        }
+        this.camapp?.pump();
+      }
+      this.gio_presses.push([g, moved.map((p) => p.phys), lab.lab_time() - t0]);
+      this.settle(`UI_IN group ${g} (GIO pins)`);
+    }
+    this.sync_group4();
+    return [lab.uiin_codes.slice(n0).map(([, c]) => c), lab.uiin_decoded.slice(d0).map(([, c]) => c)];
   }
   // H-GIOKEYS' check after the init: the group's old state holds each modelled pin's level at its bit, and each pin is
   // armed (one of its bits set in its GIO group's enable word) with no interrupt pending (its status & enable bits 0:
@@ -2757,11 +2821,13 @@ export class PlaySession extends N.NavSession {
     }
   }
   // ---- primitives
-  // Group g's image to UI_IN: S-KEYBITS, or for group 0 on a body with the SCPU's port path H-SCPUPORT (below); returns
-  // [codes forwarded, codes decoded].
+  // Group g's image to UI_IN: S-KEYBITS, or for group 0 on a body with the SCPU's port path H-SCPUPORT (below), the
+  // body expander's group through its FIFO (ioexp_push), the key init's group through its GIO pins (gio_push) and the
+  // A/D groups through their polls (ad_poll_group); returns [codes forwarded, codes decoded].
   push_group(g) {
     if (this.scpu_port && g === SCPU_PORT_GROUP) return this.port_group();
     if (g === this.ioexp_keys_group) return this.ioexp_push(g);
+    if (g === this.gio_route?.group) return this.gio_push(g);
     if (this.ad_polled?.has(g)) return this.ad_poll_group(g);
     const lab = this.lab;
     const n0 = lab.uiin_codes.length, d0 = lab.uiin_decoded.length;
@@ -2770,6 +2836,7 @@ export class PlaySession extends N.NavSession {
     buf.set(data);
     const gg = this.opts.mutant !== 'wrong-group' ? g : (g + 1) % GROUP_BYTES.length;   // pushes the next group
     const addr = lab.alloc(buf, 4);
+    this.keybits_pushes.push([gg, bytesHex(data)]);
     lab.call(UI_IN_PUSH, { d0: data.length, d1: gg, a0: addr }, null, null, 2000);
     const fb = lab.sim.read(UI_IN_FLAG, 2), flag = fb[0] | fb[1] << 8;
     const [rc] = lab.nk.svc('set_flg', { d0: flag, d1: 1 }, null, 200000);

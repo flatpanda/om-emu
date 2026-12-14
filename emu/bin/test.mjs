@@ -383,18 +383,20 @@ if (take("camapp 3 with the play module native")) {
   bad += pn.bad.length + pd.bad.length;
 }
 // the play module native per body (test_playmod.mjs, docs/hle-gaps/4.8.md 4.8.18, 4.8.22): the view decoded after one
-// shot on E143, and on E146 and E147, each in a process of its own, with the play buffer in the 512 MiB of bus DRAM
+// shot on E143, and on E146 and E147, each in a process of its own, with the play buffer in the 512 MiB of bus DRAM;
+// the EVF's view at the request's offsets with the library's prefilter row (evfPlaySession, docs/hle-gaps/4.1.md
+// 4.1.49; E146's and E147's in their processes, whose main runs both sessions)
 if (take("the play module native per body")) {
-  const { playBodySession } = await import('../test/test_playmod.mjs');
+  const { playBodySession, evfPlaySession } = await import('../test/test_playmod.mjs');
   const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_playmod.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   '))];
   }));
-  const pb = await playBodySession();
+  const pb = await playBodySession(), pe = await evfPlaySession();
   const others = await othersRun;
-  console.log(`the play module native per body: E143 ${pb.checks - pb.bad.length}/${pb.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
-  [...pb.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
-  bad += pb.bad.length + others.filter(([, rc]) => rc !== 0).length;
+  console.log(`the play module native per body: E143 ${pb.checks - pb.bad.length}/${pb.checks}, its EVF ${pe.checks - pe.bad.length}/${pe.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...pb.bad, ...pe.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += pb.bad.length + pe.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // control camapp 3 against the golden sessions (test_c3power.mjs, docs/hle-gaps/4.3.md 4.3.6, 4.3.10): where the power-off
 // stops and why, the lever's off in the components, the display switch as the firmware's own output change, the

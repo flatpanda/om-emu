@@ -6911,9 +6911,16 @@ export function playTasks(img) {
 //   (f8 00 08 6x), An set by `mov W,a2` (9a W) or `add W,a2` (22 W) before it (E143 28, E146 36), and its bytes the
 //   `mov d0,(K,a2)` (f8 12 K) right before the 7170 load at W + K (E143 36, E146 48); src at +0;
 // - dest: the destination's fields, the u16 store right after `mov 3074,d0` (2c 02 0c): its format at G (E143 8,
-//   E146 16), the pitch and the size at G + 2 .. G + 6, its address at +0.
+//   E146 16), the pitch and the size at G + 2 .. G + 6, its address at +0; x and y, the view's offsets in the
+//   destination, the u16 stores at G + 8 and G + 10 after them (E143 0x518b4687, 0x518b4697; E146 0x518c3065,
+//   0x518c3073): the caller's view centre less half the view's size, x rounded down to even (docs/hle-gaps/4.1.md
+//   4.1.49). The library adds y rows to the unit's destination (E143 0x5047f15d..0x5047f256: (address >> 4) + y x
+//   the row's 16-byte units, the job's +236; E146 0x50471028..0x50471122, E147 0x5047f894..0x5047f98e) and keeps x
+//   apart (not followed; every request seen has x 0). The destination's stores lie within 0x60 bytes of its 3074 load
+//   (the offsets' 0x50 to 0x54 bytes on), from any data register (E143's y from d1), the source's within 0x40 of its
+//   7170 load, from d0.
 // Returns PLAY_DECODE_E143's shape; throws where the issue has not two callers or a part is not found.
-const PLAY_WAIT_SPAN = 0x40, PLAY_FIELDS_SPAN = 0x40;
+const PLAY_WAIT_SPAN = 0x40, PLAY_FIELDS_SPAN = 0x40, PLAY_DEST_SPAN = 0x60;
 export function playDecode(img, issue) {
   const rule = 'playDecode', D = (o) => h8(0x50000000 + o);
   const calls = callsTo(img, issue - 0x50000000);
@@ -6933,16 +6940,17 @@ export function playDecode(img, issue) {
   const f7170 = oneAt(img, [0x2c, 0x02, 0x1c], rule, 'loads of 7170', from, c2);
   const f3074 = oneAt(img, [0x2c, 0x02, 0x0c], rule, 'loads of 3074', from, c2);
   if (f7170 === null || f3074 === null) throw new Error(`${rule}: no ${f7170 === null ? 'source format 7170' : 'destination format 3074'} between the issue's calls ${D(c1)} and ${D(c2)}`);
-  const stores = (p) => { const out = []; for (let q = p; q < p + PLAY_FIELDS_SPAN; q++) if (img[q] === 0xf8 && (img[q + 1] & 0xfc) === 0x70) out.push([q, img[q + 2]]); return out; };
+  // `movhu d0,(d8,An)` (f8 70..73), or of any Dm with anyD (f8 70..7f: E143's y offset is d1's, f8 76)
+  const stores = (p, span = PLAY_FIELDS_SPAN, anyD = false) => { const out = [], mask = anyD ? 0xf0 : 0xfc; for (let q = p; q < p + span; q++) if (img[q] === 0xf8 && (img[q + 1] & mask) === 0x70) out.push([q, img[q + 2]]); return out; };
   const firstStore = (p, what) => {
     const s = stores(p)[0];
     if (!s || s[0] > p + 8) throw new Error(`${rule}: no u16 store of the ${what} right after its load ${D(p)}`);
     return s[1];
   };
   const F = firstStore(f7170 + 3, 'source format'), G = firstStore(f3074 + 3, 'destination format');
-  const has = (p, offs, what) => { const got = stores(p).map(([, o]) => o); const lost = offs.filter((o) => !got.includes(o)); if (lost.length) throw new Error(`${rule}: no u16 store of the ${what} at ${lost.join(', ')} after ${D(p)}`); };
+  const has = (p, offs, what, span, anyD) => { const got = stores(p, span, anyD).map(([, o]) => o); const lost = offs.filter((o) => !got.includes(o)); if (lost.length) throw new Error(`${rule}: no u16 store of the ${what} at ${lost.join(', ')} after ${D(p)}`); };
   has(f7170, [F + 2, F + 4, F + 6, F + 8, F + 10], 'source\'s sizes');
-  has(f3074, [G + 2, G + 4, G + 6], 'destination\'s pitch and size');
+  has(f3074, [G + 2, G + 4, G + 6, G + 8, G + 10], 'destination\'s pitch, size and offsets', PLAY_DEST_SPAN, true);
   const K = [5, 3].map((k) => f7170 - k).find((q) => bytesAt(img, q, [0xf8, 0x12]) && (q + 3 === f7170 || bytesAt(img, q + 3, [0x5e, 0x08])));
   if (K === undefined) throw new Error(`${rule}: no \`mov d0,(K,a2)\` of the work buffer's bytes right before ${D(f7170)}`);
   const ws = oneAt(img, [0xf8, 0x00, 0x08, 0x62], rule, 'work buffer stores', from, f7170);
@@ -6953,7 +6961,7 @@ export function playDecode(img, issue) {
   return {
     issue, issue_from: calls.map((c) => 0x50000000 + c + 7), wait: 0x50000000 + waits[0].to, wait_from: waits.map(ret),
     request: { src: 0, format: F, width: F + 4, height: F + 6, area_width: F + 8, area_height: F + 10, work: W, bytes: W + img[K + 2] },
-    dest: { addr: 0, format: G, pitch: G + 2, width: G + 4, height: G + 6 },
+    dest: { addr: 0, format: G, pitch: G + 2, width: G + 4, height: G + 6, x: G + 8, y: G + 10 },
   };
 }
 

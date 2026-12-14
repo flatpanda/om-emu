@@ -26,7 +26,9 @@
 //                the width rounded up to 16, +12 / +14 and +16 / +18 the width and height, +28 a work buffer for the
 //                decoded planes, +36 its bytes; +4 the destination (the request's +64): +0 its address, +8 u16 the
 //                format 3074 (0x518b4643), +10 u16 the pitch in pixels rounded up to 64, +12 / +14 the width and
-//                height. The issue makes it the library's kind 10 (0x5048f39d), whose generic handler 0x5046d994
+//                height, +16 / +18 the view's x and y in it (the caller's centre less half the view, 0x518b4674..
+//                0x518b4697; recorded as dst_x, dst_y; the library adds y rows to the resizer's destination, its
+//                +0xb560, and keeps x apart: docs/hle-gaps/4.1.md 4.1.49). The issue makes it the library's kind 10 (0x5048f39d), whose generic handler 0x5046d994
 //                packs the pipeline block's words, sets its units up and starts them; the codec at 0x99900000 decodes
 //                the stream and the resizer writes the destination (src/dev/imgpipe.mjs, the block's and the codec's
 //                model: the decode with the lab's own baseline decoder, the scaling under A-IMGPIPE-2, the run's time
@@ -67,8 +69,8 @@ class PlayModError extends FirmwareError {}
 //           playDecode)
 //   request the request's fields the lab records at the issue: the source's address, format and size, the size the
 //           library's packing scales from (+16 / +18, 0x50477e57), the work buffer and its bytes, the destination's
-//           address, format, pitch and size (above; on E146 and E147 the source's address is 64-bit and the fields
-//           after it 8 bytes on, playDecode)
+//           address, format, pitch, size and offsets (above; on E146 and E147 the source's address is 64-bit and
+//           the fields after it 8 bytes on, playDecode)
 const playModule = (tasks, d) => ({
   tasks,
   dht: { at: A(0x60626338), bytes: 420 },
@@ -136,7 +138,8 @@ export class PlayModule {
       const blk = r.a0 >>> 0, req = u32(blk), dst = u32(blk + 4), Q = P.request, D = P.dest;
       const rec = { from: disasm(r.mdr), t_ns: this.unit.clock.t, src: u32(req + Q.src), format: u16(req + Q.format), width: u16(req + Q.width), height: u16(req + Q.height),
         area_width: u16(req + Q.area_width), area_height: u16(req + Q.area_height),
-        work: u32(req + Q.work), bytes: u32(req + Q.bytes), dst: u32(dst + D.addr), dst_format: u16(dst + D.format), pitch: u16(dst + D.pitch), dst_width: u16(dst + D.width), dst_height: u16(dst + D.height) };
+        work: u32(req + Q.work), bytes: u32(req + Q.bytes), dst: u32(dst + D.addr), dst_format: u16(dst + D.format), pitch: u16(dst + D.pitch), dst_width: u16(dst + D.width), dst_height: u16(dst + D.height),
+        dst_x: u16(dst + D.x), dst_y: u16(dst + D.y) };
       const pick = this.reduction(rec);
       rec.ratio = pick.ratio; rec.reduction = pick.codes;
       this.decodes.push(rec);

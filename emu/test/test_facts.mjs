@@ -47,7 +47,8 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { queueIds, menuRecords, menuViewerRecord } from '../src/fw/facts.mjs';
+import { queueIds, menuRecords, menuViewerRecord, playDecode } from '../src/fw/facts.mjs';
+import { PLAY_ISSUE_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
@@ -571,17 +572,19 @@ const REC_FILE_FOUND = {
 // `movhu (W),d0; exth d0; call OlyTaSt` and the log of the task's name; the issue's calls E146 0x518c2dce / 0x518c3180,
 // E147 0x518cacb3 / 0x518cb065, the wait after each with the block's `mov 0x62d3b914,a0` (E146) between the play
 // module's traces; the request builder's stores E146 0x518c2f2e (`add 36,a2`), 0x518c2fd3, 0x518c2fdb, 0x518c3026:
-// a 64-bit source address and the fields after it 8 bytes on), none on the other 15 bodies
+// a 64-bit source address and the fields after it 8 bytes on; 2026-12-14, docs/hle-gaps/4.1.md 4.1.49: the
+// destination's x and y offsets, `movhu d0,(G + 8,An)` and `movhu d1,(G + 10,An)` after its size, E143 0x518b4687 /
+// 0x518b4697, E146 0x518c3065 / 0x518c3073, E147 the same form), none on the other 15 bodies
 const PLAY_FOUND = {
   E143: { tasks: [[0x60042D58, 'PLAY_MAIN'], [0x60042D56, 'PLAY_LOAD'], [0x60042D54, 'PLAY_IMAGE'], [0x60042D5A, 'PLAY_SOUND'], [0x60042E12, 'PLAY_DECODE'], [0x60042E14, 'PLAY_LOADDRAW']],
     decode: { issue: 0x5048F331, issue_from: [0x518B4476, 0x518B4792], wait: 0x5048F6E4, wait_from: [0x518B4484, 0x518B47A0],
-      request: { src: 0, format: 8, width: 12, height: 14, area_width: 16, area_height: 18, work: 28, bytes: 36 }, dest: { addr: 0, format: 8, pitch: 10, width: 12, height: 14 } } },
+      request: { src: 0, format: 8, width: 12, height: 14, area_width: 16, area_height: 18, work: 28, bytes: 36 }, dest: { addr: 0, format: 8, pitch: 10, width: 12, height: 14, x: 16, y: 18 } } },
   E146: { tasks: [[0x60042D80, 'PLAY_MAIN'], [0x60042D7E, 'PLAY_LOAD'], [0x60042D7C, 'PLAY_IMAGE'], [0x60042D82, 'PLAY_SOUND'], [0x60042E3A, 'PLAY_DECODE'], [0x60042E3C, 'PLAY_LOADDRAW']],
     decode: { issue: 0x50481950, issue_from: [0x518C2DD5, 0x518C3187], wait: 0x50481D2A, wait_from: [0x518C2E0A, 0x518C31BC],
-      request: { src: 0, format: 16, width: 20, height: 22, area_width: 24, area_height: 26, work: 36, bytes: 48 }, dest: { addr: 0, format: 16, pitch: 18, width: 20, height: 22 } } },
+      request: { src: 0, format: 16, width: 20, height: 22, area_width: 24, area_height: 26, work: 36, bytes: 48 }, dest: { addr: 0, format: 16, pitch: 18, width: 20, height: 22, x: 24, y: 26 } } },
   E147: { tasks: [[0x60042D00, 'PLAY_MAIN'], [0x60042CFE, 'PLAY_LOAD'], [0x60042CFC, 'PLAY_IMAGE'], [0x60042D02, 'PLAY_SOUND'], [0x60042DBA, 'PLAY_DECODE'], [0x60042DBC, 'PLAY_LOADDRAW']],
     decode: { issue: 0x50490246, issue_from: [0x518CACBA, 0x518CB06C], wait: 0x50490620, wait_from: [0x518CACEF, 0x518CB0A1],
-      request: { src: 0, format: 16, width: 20, height: 22, area_width: 24, area_height: 26, work: 36, bytes: 48 }, dest: { addr: 0, format: 16, pitch: 18, width: 20, height: 22 } } },
+      request: { src: 0, format: 16, width: 20, height: 22, area_width: 24, area_height: 26, work: 36, bytes: 48 }, dest: { addr: 0, format: 16, pitch: 18, width: 20, height: 22, x: 24, y: 26 } } },
 };
 // REC_IMAGE's task natively (rec_image; src/fw/facts.mjs recImage), where recFile reads REC_FILE's parts: E143's as
 // src/lab/rec.mjs gave them by hand before the rule (REC_IMAGE_E143, D), E146's and E147's as read in their code (D,
@@ -1549,6 +1552,15 @@ export function factsTests() {
     if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_file, REC_FILE_FOUND[code]), `${code}: rec_file ${hx(placed?.rec_file ?? placed)}, found ${hx(REC_FILE_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_image, REC_IMAGE_FOUND[code]), `${code}: rec_image ${hx(placed?.rec_image ?? placed)}, found ${hx(REC_IMAGE_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.play?.tasks, PLAY_FOUND[code]?.tasks) && same(placed?.play?.decode, PLAY_FOUND[code]?.decode), `${code}: play.tasks and play.decode ${hx(placed?.play ? { tasks: placed.play.tasks, decode: placed.play.decode } : placed)}, found ${hx(PLAY_FOUND[code] ?? 'none')}`);
+    // playDecode refuses a builder without the destination's offsets: E143's image with the y offset's store
+    // `movhu d1,(18,a2)` (0x518b4697) made `movhu d1,(20,a2)`, a field no rule reads (docs/hle-gaps/4.1.md 4.1.49)
+    if (code === 'E143') {
+      const m = run.slice();
+      m[0x518B4699 - 0x50000000] = 20;
+      let why = 'read';
+      try { playDecode(m, PLAY_ISSUE_E143); } catch (e) { why = /no u16 store of the destination's pitch, size and offsets at 18 after/.test(e.message) || e.message; }
+      ok(run[0x518B4697 - 0x50000000] === 0xF8 && run[0x518B4699 - 0x50000000] === 18 && why === true, `playDecode: the builder without the y offset's store refused: ${why}`);
+    }
     // recImage refuses a form it does not know rather than reading it: E143's image with REC_IMAGE's queue read made
     // `mov (Q),d2` (0x50541c4e: fc ae -> fc a2) and with the shared init's bind to entry 6 (0x5054dcca: mov 7,d0 -> 6)
     if (code === 'E143' && placed?.rec_file) {

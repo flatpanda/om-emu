@@ -22,7 +22,17 @@
 //                    on all three (E146 and E147 with the calibration word's read answered, A-HDMICAL, where the
 //                    session started with the USB cable in; 4.8.26; with no cable, their default since 4.7.23, the
 //                    boot does not read it)
-//   node emu/test/test_playmod.mjs [--dram 384]     (OM_EMU_MODEL=E146 / E147 for the other bodies)
+//   evfPlaySession   the same shot and PLAY on the EVF (docs/hle-gaps/4.1.md 4.1.44, 4.1.49): the request asks the
+//                    panel's frame width at 3:2 (1600 x 1066 of 1600 x 1200 on E143 and E146, 1024 x 682 of 1024 x 768
+//                    on E147) with the view's offsets the builder's rule gives (playDecode's dest x and y: x 0, y the
+//                    frame's half height less the view's, 67 and 43 rows), and the run writes the view at the
+//                    destination plus y rows of the pitch, as the library's unit address is (the TFT's 900 x 600 has y
+//                    0 and writes at the destination itself: playBodySession, the control); the library's prefilter
+//                    row for the ratio (the threshold table's) is the identity (128, 0, 0) at E143's and E146's 1036
+//                    and 1037, so the packing does not call A bit 8's writer and the run has no taps, and the row of
+//                    1663 (80, 31, -7) at E147's 1620 and 1622, whose run has those taps; IMG1 shows the fill's frame
+//   node emu/test/test_playmod.mjs [--dram 384]     (OM_EMU_MODEL=E146 / E147 for the other bodies; with --dram, the
+//                                                   TFT's session alone)
 import { fileURLToPath } from 'node:url';
 
 // the single-frame view by its state name (the GUI's codes differ: E143 0x0508, E146 and E147 0x0105, X)
@@ -32,9 +42,9 @@ const GUI_SHOOTING = '0x0108', DISP_SIMPLE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE',
 const PICTURE = [1620, 1080], VIEW = [900, 600], TAPS = [68, 34, -4], RATIO = [1844, 1844], PREFILTER_CALL = 0x504782AC;
 const STAND_INS = ['H-PLAYSTART', 'S-IMGPIPE', 'A-IMGPIPE-1', 'A-IMGPIPE-2', 'A-JPEGDHT-1'];
 // INFO's detail view (docs/hle-gaps/4.1.md 4.1.45; X on all three): its size, the library's ratios (a pre-reduction,
-// codes 1 and 1), the reduced picture, the prefilter's taps for it, the second bank and the view's row in it, and the
-// TFT's channel
-const DETAIL = [474, 316], DETAIL_RATIO = [3504, 3507], REDUCED = [810, 540], DETAIL_TAPS = [74, 33, -6], DETAIL_BANK = 0x9A43E000, DETAIL_ROW = 62, TFT = 2;
+// codes 1 and 1), the reduced picture, the prefilter's taps for it, the second bank and the view's row in it (its y
+// offset; its x offset 24, docs/hle-gaps/4.1.md 4.1.49), and the TFT's channel
+const DETAIL = [474, 316], DETAIL_RATIO = [3504, 3507], REDUCED = [810, 540], DETAIL_TAPS = [74, 33, -6], DETAIL_BANK = 0x9A43E000, DETAIL_ROW = 62, DETAIL_X = 24, TFT = 2;
 // the request's source format (the lab's 4:2:2 picture), the view's bank, format and pitch in pixels (X, all three)
 const SOURCE_FORMAT = 7170, VIEW_BANK = 0x98D4D800, VIEW_FORMAT = 3074, VIEW_PITCH = 5568;
 // E146's and E147's play buffer (X, 2026-11-22; E143's 0xaefce700): with 384 MiB of bus DRAM (0xa0000000..0xb8000000,
@@ -119,6 +129,9 @@ export async function playBodySession() {
     ok(file && run.stream === dec.src && run.bytes === file.length && run.width === PICTURE[0] && run.height === PICTURE[1] && run.dst === dec.dst && run.pitch === 2 * dec.pitch
       && run.dst_width === VIEW[0] && run.dst_height === VIEW[1] && JSON.stringify(run.taps) === JSON.stringify([TAPS, TAPS]),
       `${MODEL}: the run decodes the file (${file?.length} bytes) to the request's destination: ${JSON.stringify(run)}`);
+    // the view's offsets in the destination (playDecode's dest x and y, docs/hle-gaps/4.1.md 4.1.49): 0 for the TFT's
+    // 900 x 600 frame, so the run writes at the request's address; INFO's detail view below has y 62
+    ok(dec.dst_x === 0 && dec.dst_y === 0 && run.dst === dec.dst, `${MODEL}: the TFT view's offsets ${dec.dst_x}, ${dec.dst_y}, the run at ${run.dst?.toString(16)}`);
     // the bank's bytes against the test's own computation from the independent decoder's samples
     const row = 2 * VIEW[0], got = new Uint8Array(row * VIEW[1]);
     if (pic && run.dst) for (let y = 0; y < VIEW[1]; y++) bus.read(run.dst + y * run.pitch, got, y * row, row);
@@ -138,6 +151,10 @@ export async function playBodySession() {
     ok(pm.decodes.length === 2 && pm.unit.runs === 2 && dd.dst_width === DETAIL[0] && dd.dst_height === DETAIL[1] && JSON.stringify(dd.ratio) === JSON.stringify(DETAIL_RATIO) && JSON.stringify(dd.reduction) === '[1,1]'
       && JSON.stringify(ratios.at(-1)) === JSON.stringify(DETAIL_RATIO) && ir.stream === dd.src && ir.dst === idst && JSON.stringify([ir.reduction, ir.reduced, ir.dst_width, ir.dst_height, ir.taps]) === JSON.stringify([[1, 1], REDUCED, ...DETAIL, [DETAIL_TAPS, DETAIL_TAPS]]),
       `${MODEL}: INFO's request ${JSON.stringify(dd)}, the library's ratios ${JSON.stringify(ratios.at(-1))}; the run ${JSON.stringify(ir)}`);
+    // INFO's offsets: y rows into the unit's destination (+0xb560), x to the resizer page's +0xb588 apart from it
+    // (docs/hle-gaps/4.1.md 4.1.49; the model writes the view at the row's start, x not applied: open)
+    ok(dd.dst === DETAIL_BANK && dd.dst_x === DETAIL_X && dd.dst_y === DETAIL_ROW && ir.dst === dd.dst + dd.dst_y * run.pitch && pm.unit.r(0xB588) === dd.dst_x,
+      `${MODEL}: INFO's view offsets ${dd.dst_x}, ${dd.dst_y} (want ${DETAIL_X}, ${DETAIL_ROW}), the run ${ir.dst?.toString(16)} at the destination plus y rows, +0xb588 ${pm.unit.r(0xB588)}`);
     const irow = 2 * DETAIL[0], igot = new Uint8Array(irow * DETAIL[1]);
     for (let y = 0; y < DETAIL[1]; y++) bus.read(idst + y * run.pitch, igot, y * irow, irow);
     const iwant = expectedView(pic, ...DETAIL, DETAIL_TAPS, [1, 1]).out;
@@ -151,10 +168,78 @@ export async function playBodySession() {
   return { checks, bad };
 }
 
+// The EVF's view per body (X, 2026-12-14; docs/hle-gaps/4.1.md 4.1.44, 4.1.49): its size, its offsets in the frame
+// (x, y), the library's ratios and the prefilter's taps of the row it picks ([centre, next, outer]; the identity
+// row 0's on E143 and E146, the row of the threshold 1663 on E147)
+const EVF_VIEW = {
+  E143: { view: [1600, 1066], at: [0, 67], ratio: [1036, 1037], taps: [128, 0, 0] },
+  E146: { view: [1600, 1066], at: [0, 67], ratio: [1036, 1037], taps: [128, 0, 0] },
+  E147: { view: [1024, 682], at: [0, 43], ratio: [1620, 1622], taps: [80, 31, -7] },
+};
+const IDENTITY = [128, 0, 0];
+export async function evfPlaySession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { MODELS } = await import('../src/fw/models.mjs');
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const want = EVF_VIEW[MODEL], frame = MODELS[MODEL].panels.evf;
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '3', device: 'evf' }, env);
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, ca = s.camapp, pm = ca.play_native;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const key = (k, d) => { s.key(k, d); ca.pump(); };
+    ok(pm && s.device === 'evf', `${MODEL}: the play module native on the EVF: ${!!pm} ${s.device}`);
+    idle(2000);
+    key('s1', 'down'); idle(600); key('s2', 'down'); idle(700);
+    key('s2', 'up'); key('s1', 'up'); idle(2000);
+    ok(ca.card_images() === 1, `${MODEL}: the shot: ${ca.card_images()} pictures on the card`);
+    key('play', 'down'); idle(100); key('play', 'up'); idle(900);
+    const dec = pm.decodes[0] ?? {}, run = pm.unit.last() ?? {}, sim = lab.sim;
+    // the request: the frame's width at 3:2, the view centred in the frame by the builder's rule
+    const cy = frame[1] / 2 - Math.trunc(dec.dst_height / 2), cx = (frame[0] / 2 - Math.trunc(dec.dst_width / 2)) & ~1;
+    ok(pm.decodes.length === 1 && pm.unit.runs === 1 && dec.dst === VIEW_BANK && dec.pitch === VIEW_PITCH && JSON.stringify([dec.dst_width, dec.dst_height]) === JSON.stringify(want.view)
+      && JSON.stringify([dec.dst_x, dec.dst_y]) === JSON.stringify(want.at) && dec.dst_x === cx && dec.dst_y === cy && JSON.stringify(dec.ratio) === JSON.stringify(want.ratio),
+      `${MODEL}: the EVF's request ${JSON.stringify(dec)} (${pm.decodes.length} requests, ${pm.unit.runs} runs), want ${JSON.stringify(want)} in ${frame}`);
+    // the run's destination: the request's address plus y rows and x pixels (y not 0 here, so not the address alone)
+    const at = dec.dst + dec.dst_y * 2 * dec.pitch + 2 * dec.dst_x;
+    ok(run.dst === at && run.dst !== dec.dst && run.pitch === 2 * dec.pitch && run.dst_width === want.view[0] && run.dst_height === want.view[1] && pm.unit.r(0xB588) === dec.dst_x,
+      `${MODEL}: the run writes the view at the destination plus ${dec.dst_y} rows (0x${at.toString(16)}): ${JSON.stringify(run)}`);
+    // the prefilter: the library's row for the ratio (the first threshold the ratio does not exceed); A bit 8's
+    // writer is called where either axis's row is not the identity, and the run then has its taps
+    const T = pm.P.prefilter, u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
+    const row = (ratio) => {
+      let i = 0;
+      while (i < T.n - 1 && ratio > u16(T.thresholds + 2 * i)) i++;
+      const r = sim.u32(T.rows + 4 * i) >>> 0;
+      return [2, 4, 6].map((o) => (u16(r + o) << 16) >> 16);
+    };
+    const rows = (dec.ratio ?? []).map(row), id = rows.length === 2 && rows.every((r) => JSON.stringify(r) === JSON.stringify(IDENTITY));
+    const runTaps = JSON.stringify(run.taps);
+    ok(rows.length === 2 && rows.every((r) => JSON.stringify(r) === JSON.stringify(want.taps)) && JSON.stringify(row(1024 + 1)) === JSON.stringify(IDENTITY)
+      && (id ? runTaps === '[null,null]' : runTaps === JSON.stringify([want.taps, want.taps])),
+      `${MODEL}: the library's prefilter rows for ${dec.ratio}: ${JSON.stringify(rows)} (want ${want.taps}); the run's taps ${runTaps}`);
+    s.frame();
+    const img1 = s.last_planes?.planes?.IMG1 ?? {};
+    ok(img1.result === 'drawn' && img1.base === VIEW_BANK && img1.w === frame[0] && img1.h === frame[1],
+      `${MODEL}: IMG1 shows the fill's ${frame} frame from the bank: ${JSON.stringify(img1)}`);
+  } catch (e) { bad.push(`${MODEL}: ${e.message.slice(0, 800)}`); }
+  finally { pl.close_session(); }
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { MODEL } = await import('../src/fw/model.mjs');
   const r = await playBodySession();
   console.log(`the play module natively under control camapp 3 (${MODEL}): ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
-  process.exit(r.bad.length ? 1 : 0);
+  const e = DRAM === null ? await evfPlaySession() : { checks: 0, bad: [] };
+  if (DRAM === null) console.log(`the EVF's view (${MODEL}): ${e.checks - e.bad.length}/${e.checks}`);
+  e.bad.forEach((x) => console.log('  ', x));
+  process.exit(r.bad.length || e.bad.length ? 1 : 0);
 }

@@ -207,6 +207,6 @@ export const PLAY_TASKS_E143 = [[0x60042D58, 'PLAY_MAIN'], [0x60042D56, 'PLAY_LO
 export const PLAY_DECODE_E143 = {
   issue: 0x5048F331, issue_from: [0x518B4476, 0x518B4792], wait: 0x5048F6E4, wait_from: [0x518B4484, 0x518B47A0],
   request: { src: 0, format: 8, width: 12, height: 14, area_width: 16, area_height: 18, work: 28, bytes: 36 },
-  dest: { addr: 0, format: 8, pitch: 10, width: 12, height: 14 },
+  dest: { addr: 0, format: 8, pitch: 10, width: 12, height: 14, x: 16, y: 18 },
 };
 export const PLAY_ISSUE_E143 = PLAY_DECODE_E143.issue;

@@ -613,6 +613,8 @@ export class RecFile {
     this.precon_init = false;      // H-RECPRECON run (H-EXPINIT had not run IMG_PRECON's init)
     this.exif_sets = 0;            // the EXIF set's native runs (S-EXIFPRM, where the rule reads it)
     this.take_fill_runs = 0;       // H-TAKEFILLS' runs
+    this.exif_params = 0;          // S-EXIFPRM's runs (exif_param off TAKE's native still route, where it fills or
+                                   // checks the record; on that route it only reads the record TAKE_MAIN filled)
     this.stb_props = false;        // H-STBPROP run (the strobe module's property table filled)
     // TAKE's exposure for the shot's record (S-EXIFPRM, where the EXIF set runs natively: fact 'take_exposure',
     // src/fw/facts.mjs takeExposure)
@@ -869,6 +871,7 @@ export class RecFile {
     // fills of the record itself before its reply, where S-TAKEPIC records the picture (S-AFMKNT's crop areas among
     // them), so neither H-TAKEFILLS nor the template: the record is read as TAKE left it
     const native = !!(shot?.app && this.s.camapp?.take?.still);
+    if (!native) this.exif_params += 1;
     const fills = !native && this.fills && shot ? this.take_fills(shot) : null;
     if (!fills && !native) {
       lab.call(X.copy, { a0: x }, null, null, 2000000);
@@ -1287,9 +1290,14 @@ export class RecFile {
 // block are found; S-RAWTHUMB, A-RAWTHUMB-1 and H-RECWB with it where OM_EMU_REC_WB is on and their forms are found;
 // H-WINDOW, S-IMGPRO11, S-PIPESTILL and S-IMGPRO12 where it is 'run' and unit 11's forms are found, A-IMGPRO11-1 once
 // unit 11 or unit 12 ran),
-// the E144 family's and recFileInline's with S-RECIMAGE
+// the E144 family's and recFileInline's with S-RECIMAGE. On TAKE's native still route (take.mjs's take_still, the
+// session's camapp.take.still) TAKE_MAIN makes the shot's fills itself: there H-TAKEFILLS (with H-STBPROP and
+// S-AFMKNT, which the Player lists from the session where they ran) and S-EXIFPRM are listed only once they ran
+// (rec.take_fill_runs, rec.exif_params; docs/hle-gaps/4.3.md 4.3.55)
 export function recStandIns(rec) {
-  return rec.image ? ['H-EXIFINIT', ...(rec.precon_by_rec() ? ['H-RECPRECON'] : []), 'H-RECINIT', 'H-RECSHARED', ...(rec.imgpro_by_rec() ? ['H-RECIMGPRO'] : []), 'H-RECFILE', 'H-RECIMAGE', ...(rec.shot ? ['H-SHOTALLOC'] : []), ...(rec.shot && rec.raw_geometry() ? ['S-RAWFRAME', 'A-RAWFRAME-1'] : []), ...(rec.shot && rec.wb_geometry() ? ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB'] : []), ...(rec.unit11 ? ['H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', ...(rec.lab.sim.m.devices.imgpro11?.runs || rec.lab.sim.m.devices.imgpro12?.runs ? ['A-IMGPRO11-1'] : [])] : []), ...(rec.fills ? ['H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT'] : []), 'S-EXIFPRM', 'S-RECREQ', 'S-JPEGENC']
+  const native = !!rec.s?.camapp?.take?.still;
+  const fills = rec.fills && (!native || rec.take_fill_runs > 0), exifprm = !native || rec.exif_params > 0;
+  return rec.image ? ['H-EXIFINIT', ...(rec.precon_by_rec() ? ['H-RECPRECON'] : []), 'H-RECINIT', 'H-RECSHARED', ...(rec.imgpro_by_rec() ? ['H-RECIMGPRO'] : []), 'H-RECFILE', 'H-RECIMAGE', ...(rec.shot ? ['H-SHOTALLOC'] : []), ...(rec.shot && rec.raw_geometry() ? ['S-RAWFRAME', 'A-RAWFRAME-1'] : []), ...(rec.shot && rec.wb_geometry() ? ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB'] : []), ...(rec.unit11 ? ['H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', ...(rec.lab.sim.m.devices.imgpro11?.runs || rec.lab.sim.m.devices.imgpro12?.runs ? ['A-IMGPRO11-1'] : [])] : []), ...(fills ? ['H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT'] : []), ...(exifprm ? ['S-EXIFPRM'] : []), 'S-RECREQ', 'S-JPEGENC']
     : ['H-EXIFINIT', 'H-RECINIT', 'H-RECFILE', 'S-EXIFPRM', 'S-RECIMAGE', 'S-JPEGENC'];
 }
 // The lab's JPEG as the encoder's stream: without the JFIF APP0 that follows its SOI (the file's APPn segments are the

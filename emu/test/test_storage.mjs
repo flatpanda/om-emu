@@ -46,7 +46,9 @@
 //                   answer at the rule's place for the Sv, its 320 for Sv 1706 the control), the EXIF set run
 //                   natively once after IMG_PRECON's init (H-RECPRECON's, H-EXPINIT's on TAKE's native route; its
 //                   resolution, zoom ratio and its conversions of the template's zero exposure in the file; a fresh block with the clock moved gets the new date from the set and
-//                   none without it), on E143, E146 and E147; on the E118 family REC_FILE's own four requests to the file module
+//                   none without it), H-TAKEFILLS and S-EXIFPRM in the list where they ran (on TAKE's native route
+//                   neither, both counts 0; the same recorder as the stand-in route's lists both; 4.3.55), on E143,
+//                   E146 and E147; on the E118 family REC_FILE's own four requests to the file module
 //                   each answered 0, its own cluster allocation of the file's bytes and its reply taken, the whole
 //                   stream after the header, the directory entry's stamp the clock's, then a second picture, PLAY
 //                   and back and a third: the firmware's own numbers, counts, clusters and the FAT's free count
@@ -869,6 +871,16 @@ export async function storageSession() {
           const preconRan = precon === 'H-RECPRECON' ? rec.precon_init : !rec.precon_init && !used.includes('H-RECPRECON');
           const labSets = pl.session.camapp?.take?.still ? 0 : 1;
           ok(used.includes(precon) && preconRan && rec.exif_sets === labSets && setRuns.length === 1, `the EXIF set ran natively once, after IMG_PRECON's init by ${precon} (${used.filter((n) => /PRECON|EXPINIT|EXIF/.test(n)).join(' ')}): ${rec.exif_sets} by the lab's count, ${setRuns.length} seen at its entry 0x${rec.R.exif.set.toString(16)}`);
+          // H-TAKEFILLS and S-EXIFPRM listed where they ran (rec.mjs recStandIns, docs/hle-gaps/4.3.md 4.3.55): on TAKE's
+          // native still route TAKE_MAIN made the shot's fills and the lab ran neither (both counts 0), so neither is
+          // listed; the control: the same recorder read as the stand-in route's (no still states) lists both
+          const { recStandIns } = await import('../src/lab/rec.mjs');
+          const twoOf = (list) => ['H-TAKEFILLS', 'S-EXIFPRM'].filter((n) => list.includes(n)).join(' ');
+          const offRoute = twoOf(recStandIns(Object.assign(Object.create(rec), { s: {} })));
+          ok(pl.session.camapp?.take?.still
+            ? twoOf(used) === '' && rec.take_fill_runs === 0 && rec.exif_params === 0 && offRoute === 'H-TAKEFILLS S-EXIFPRM'
+            : twoOf(used) === 'H-TAKEFILLS S-EXIFPRM' && rec.take_fill_runs === 1 && rec.exif_params === 1,
+          `H-TAKEFILLS and S-EXIFPRM in the list where they ran (${pl.session.camapp?.take?.still ? 'native' : 'stand-in'} route): '${twoOf(used)}', runs ${rec.take_fill_runs} and ${rec.exif_params}; as the stand-in route's '${offRoute}'`);
           ok(tags.join(' ') === want && x?.exif?.get(0x9010) === x?.exif?.get(0x9011) && /^[+-]\d\d:\d\d$/.test(x?.exif?.get(0x9010) ?? ''),
             `the EXIF set's values: X and Y resolution, DigitalZoomRatio, ExposureTime and FNumber ${tags.join(' ')} (want ${want}), OffsetTime ${x?.exif?.get(0x9010)}`);
           // TAKE's exposure record as S-EXIFPRM copied it: its Tv (+6) and Av (+10) the settings 41002 and 41018 as

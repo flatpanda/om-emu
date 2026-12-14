@@ -88,6 +88,10 @@ export async function takeFillsSession() {
     lab.call = call0; lab.hook = hook0;
     ok(rec.take_fill_runs === 1 && s.camapp.images.length === 2 && s.camapp.images.every((im) => im.file?.size > 0),
       `two pictures recorded, H-TAKEFILLS run for the second alone (${rec.take_fill_runs} runs; files ${JSON.stringify(s.camapp.images.map((im) => im.file?.path))})`);
+    // the stand-in route (camapp 1, no still states): H-TAKEFILLS and S-EXIFPRM listed, S-EXIFPRM run at each picture
+    // (rec.mjs recStandIns, docs/hle-gaps/4.3.md 4.3.55)
+    ok(!s.camapp.take?.still && rec.exif_params === 2 && ['H-TAKEFILLS', 'S-EXIFPRM'].every((n) => pl.stand_ins_in_use().includes(n)),
+      `the stand-in route lists H-TAKEFILLS and S-EXIFPRM, S-EXIFPRM run ${rec.exif_params} times: ${pl.stand_ins_in_use().filter((n) => /TAKEFILLS|EXIFPRM/.test(n)).join(' ')}`);
     const [a, b] = snaps, diffs = [];
     for (let o = 0; o < size; o += 2) if (a.rec[o] !== b.rec[o] || a.rec[o + 1] !== b.rec[o + 1]) diffs.push(o);
     const X = rec.R.exif, clock = (r) => Array.from(r.slice(X.time, X.time + 10)).join(','), date = (r) => String.fromCharCode(...r.slice(X.date.original, X.date.original + 19));

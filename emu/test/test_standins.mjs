@@ -10,7 +10,8 @@
 //                    page's table before: 76 of 219 labels without a row, X on b36e3e5); the rows keep STAND_INS's text where
 //                    two tables have one; the router's /api/screens answers the rows
 //   standinsSession  (the process's model through bin/session.mjs; E147 in bin/test.mjs's child) the labels a session
-//                    reports at run time (a start, S1, S2, playback, the menu: the summary's stand_ins) each have a row
+//                    reports at run time (a start, S1, S2, playback, the menu: the summary's stand_ins) each have a row;
+//                    S2 on TAKE's native still route lists neither H-TAKEFILLS nor S-EXIFPRM (4.3.55)
 //   node emu/test/test_standins.mjs [--units] [--session]       (OM_EMU_MODEL=E147 for the OM-3)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -65,6 +66,15 @@ export async function standinsUnits() {
     ok(list.length > 0 && list.every((x) => LABEL.test(x)), `${what}: ${list.join(' ')}`);
     for (const x of list) labels.add(x);
   }
+  // the recorder's TAKE fills by route (rec.mjs recStandIns, docs/hle-gaps/4.3.md 4.3.55): on TAKE's native still route
+  // (the session's camapp.take.still) H-TAKEFILLS with H-STBPROP and S-AFMKNT, and S-EXIFPRM, only once they ran
+  // (rec.take_fill_runs, rec.exif_params); on the stand-in route as before, from the start
+  const fillsOf = (still, fills, exif) => recStandIns({ image: true, precon_by_rec: () => false, imgpro_by_rec: () => false, fills: {}, s: { camapp: { take: { still } } }, take_fill_runs: fills, exif_params: exif })
+    .filter((n) => ['H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM'].includes(n)).join(' ');
+  const ALL4 = 'H-TAKEFILLS H-STBPROP S-AFMKNT S-EXIFPRM';
+  const byRoute = { native: fillsOf(true, 0, 0), nativeRan: fillsOf(true, 1, 1), nativeExif: fillsOf(true, 0, 1), standIn: fillsOf(false, 0, 0), standInRan: fillsOf(false, 1, 1) };
+  ok(byRoute.native === '' && byRoute.nativeRan === ALL4 && byRoute.nativeExif === 'S-EXIFPRM' && byRoute.standIn === ALL4 && byRoute.standInRan === ALL4,
+    `the recorder's TAKE fills by route: ${JSON.stringify(byRoute)}`);
   const rows = standInRows();
   ok(missingRows(labels, rows).length === 0, `${labels.size} labels a session can report, without a row: ${missingRows(labels, rows).join(' ') || 'none'}`);
   // every body's own stand-ins, in that body's rows
@@ -111,6 +121,12 @@ export async function standinsSession() {
   const used = sum?.stand_ins ?? [];
   ok(r.status === 0 && used.length >= 60, `${MODEL}: the session ran and reports ${used.length} labels in use: rc ${r.status} ${(r.stderr ?? '').trim().split('\n').at(-1)}`);
   ok(missingRows(used, standInRows()).length === 0, `${MODEL}: labels in use without a row: ${missingRows(used, standInRows()).join(' ') || 'none'}`);
+  // the session's S2 on TAKE's native still route (the default on E143 and E147: S-STLCAP and S-TAKEPIC took the
+  // still's requests, REC recorded the picture): TAKE_MAIN made the shot's fills, so neither H-TAKEFILLS nor S-EXIFPRM
+  // (rec.mjs recStandIns, docs/hle-gaps/4.3.md 4.3.55)
+  const twoOf = ['H-TAKEFILLS', 'S-EXIFPRM'].filter((n) => used.includes(n));
+  ok(['S-STLCAP', 'S-TAKEPIC', 'H-RECIMAGE'].every((n) => used.includes(n)) && twoOf.length === 0,
+    `${MODEL}: the native route's S2 lists neither H-TAKEFILLS nor S-EXIFPRM: ${used.filter((n) => /STLCAP|TAKEPIC|RECIMAGE|TAKEFILLS|EXIFPRM/.test(n)).join(' ')}`);
   return t;
 }
 

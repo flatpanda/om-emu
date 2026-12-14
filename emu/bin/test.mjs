@@ -74,7 +74,8 @@
 // subject
 // detection's frames on E143
 // (test_subject.mjs), CPU 3's MDET_DL natively with the DML engine's model on E143 (test_mdet.mjs),
-// the lens on the mount natively on E143, E146 and E147 (test_lens.mjs), the resource tables loaded
+// the lens on the mount natively on E143, E146 and E147 (test_lens.mjs), play's WAIT:ms in slices on the same three
+// (test_waitslice.mjs), the resource tables loaded
 // natively from the NAND on E143 (test_resnand.mjs), the SCPU's Cortex-M4 core
 // (test_m4.mjs: hand-written vectors, QEMU's recorded vectors, the SCPU image from reset to its first unmodelled
 // access), the SCPU's STM32L4 machine (test_stm32l4.mjs: the peripheral models, the SCPU image to its console prompt,
@@ -1771,6 +1772,20 @@ if (take("the native lens")) {
   console.log(`the native lens: units ${lu.checks - lu.bad.length}/${lu.checks}; in play (E143) ${ls.checks - ls.bad.length}/${ls.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
   [...lu.bad, ...ls.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += lu.bad.length + ls.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
+// play's WAIT:ms in slices (src/lab/play.mjs PlaySession wait, emu/FIDELITY-NOTES.md 1.5): the units, then Level
+// Adjust's way back inside one WAIT:2000 and the control's at its end, on E143 here, E146 and E147 in their own processes
+if (take("play's WAIT slices")) {
+  const { waitSliceUnits, waitSliceSession } = await import('../test/test_waitslice.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_waitslice.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  const wu = waitSliceUnits(), ws = await waitSliceSession();
+  const others = await othersRun;
+  console.log(`play's WAIT slices: units ${wu.checks - wu.bad.length}/${wu.checks}; in play (E143) ${ws.checks - ws.bad.length}/${ws.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...wu.bad, ...ws.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += wu.bad.length + ws.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // the resource tables from the NAND (H-RESINIT, S-RESNAND): the NAND view, the extract and the sound area's builder,
 // then the tables and the resource API's answers in play on E143 (the .BIN, the browser's extract, a lab-made sound

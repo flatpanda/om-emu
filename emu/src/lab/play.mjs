@@ -435,6 +435,9 @@ const TOUCH_MESSAGE = 0x9100;
 const GUI_BUSY_NOTE = 'e.g. Level Adjust -> Adjust: 0x5004ad13 sleeps for about 1 s while it takes 12 sensor samples';
 // H-CHAINREST's slice and bound of lab time (PlaySession.chain_rest; nav's gui_rest runs the same, src/lab/nav.mjs)
 const { CHAIN_SLICE_NS, CHAIN_LIMIT_NS } = N;
+// The slice of play's WAIT:ms token (PlaySession wait): the idle player's slice (src/lab/player.mjs SLICE_NS) and a
+// scripted session's wait slice (host/session.mjs WAIT_SLICE_MS)
+export const WAIT_SLICE_MS = 50;
 // H-YIELDREST (PlaySession.yield_rest): the kernel tick a dly_tsk(0) waits for (X: the camera application's event task's
 // yield at lab time 3288515540 ns was released at 3289000000, the next 1 ms boundary), the slice the rest runs and its
 // bound
@@ -3298,6 +3301,22 @@ export class PlaySession extends N.NavSession {
     }
     return out;
   }
+  // WAIT:ms, play's own token (a script's, the interactive player's, a Player scenario's): lab time in slices of at most
+  // WAIT_SLICE_MS toward the wait's end, each from where the last one ended, with the camera application's deliveries
+  // (camapp.tick, as after an idle slice) after each slice but the last, whose step end delivers (end). The stand-ins'
+  // replies and timed callbacks are delivered at a tick (emu/FIDELITY-NOTES.md 1.5), so one wait run as one slice held
+  // them to its end: X, 2026-12-13, Level Adjust's Adjust under control camapp 3, one WAIT:2000 after OK: TAKE_FUNC's
+  // command 29 and the GUI's way back to the shooting screen at the wait's end (2052 ms) on E143, E146 and E147; in
+  // 40 WAIT:50 inputs, and now in the one WAIT, back at 951 ms on E143 and E146, 400.5 ms on E147, on the same end
+  // frame (emu/FIDELITY-NOTES.md 1.5). A wait of at most WAIT_SLICE_MS is one slice, as before. The mutant
+  // wait-one-slice runs the wait as one slice (test/test_waitslice.mjs's control).
+  wait(ms, tag = null) {
+    if (!(Number.isFinite(ms) && Math.trunc(ms * 1000000) > 0)) throw new ValueError(`${tag || 'WAIT'}: WAIT:ms takes a finite duration of at least 1 ns, not ${ms}`);
+    if (this.opts.mutant === 'wait-one-slice') return super.wait(ms, tag);
+    if (tag === null) this.begin(`${String(this.steps.length).padStart(2, '0')}-WAIT:${ms}`);
+    const between = () => { if (this.camapp !== null && this.camapp.started) this.camapp.tick(); };
+    return this.wait_until(this.lab.lab_time() + Math.trunc(ms * 1000000), tag || `WAIT:${ms}`, true, { slice_ms: WAIT_SLICE_MS, between });
+  }
   // --replay (player.mjs run_replay): lab time to an input's logged lab time t_ns, a wait step that ends at it with no
   // rest after it (K-DISPVSYNC's vsync_rest, H-YIELDREST's yield_rest). The session's step before the input ran its
   // rests before the input's lab time was logged, so the replay's one wait meets the firmware there already; a rest of
@@ -3507,8 +3526,8 @@ export class PlaySession extends N.NavSession {
   native_switch(want, cause) {
     const lab = this.lab, d = lookup(D.DEVICE, want), from = this.device;
     // (through-no-resend is S-THROUGH's, not a switch's; no-chain-rest leaves H-CHAINREST out here as in the lab's own;
-    // monpins-selfie and lvstate-default are the start's, A-MONPINS-2's and H-LVSTATE's)
-    if (this.opts.mutant && !['through-no-resend', 'no-chain-rest', 'monpins-selfie', 'lvstate-default'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
+    // monpins-selfie and lvstate-default are the start's, A-MONPINS-2's and H-LVSTATE's; wait-one-slice a WAIT's)
+    if (this.opts.mutant && !['through-no-resend', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'wait-one-slice'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
     if (BOARD.vsc.kind === 3) throw new ValueError(`display switch under control camapp 3 on ${MODEL} (VSC kind 3): the channel's line time at the firmware's own open is not set`);
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;

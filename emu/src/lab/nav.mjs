@@ -645,9 +645,11 @@ export class NavSession {
     return this.wait_until(this.lab.lab_time() + Math.trunc(ms * 1000000), tag || `WAIT:${ms}`, true);
   }
   // Time mode: lab time runs to the absolute t_ns, which must lie ahead of the lab clock; the step budgets grow with the
-  // duration; the wait runs as ELAPSE slices of at most WAIT_SLICE_MS. kind: the step record's; extra: a function
-  // whose fields the record gets besides the wait's, called after it.
-  wait_until(t_ns, tag = 'WAIT', begun = false, { kind = 'wait', extra = null } = {}) {
+  // duration; the wait runs as ELAPSE slices of at most slice_ms (WAIT_SLICE_MS), each to what is left of the wait from
+  // where the last one ended. kind: the step record's; extra: a function whose fields the record gets besides the
+  // wait's, called after it; between: a function called after each slice that ends before the wait's end (PlaySession
+  // wait: the camera application's deliveries, as after an idle slice), not after the last one, whose step end follows.
+  wait_until(t_ns, tag = 'WAIT', begun = false, { kind = 'wait', extra = null, slice_ms = WAIT_SLICE_MS, between = null } = {}) {
     const lab = this.lab;
     if (!lab.time_mode) throw new NavError(`${tag}: lab time needs --time (a NavSession with time: true)`);
     const n0 = lab.log.length, t0 = lab.lab_time();
@@ -658,10 +660,11 @@ export class NavSession {
     let log = [], slices = 0;
     try {
       while (lab.lab_time() < t_ns) {
-        const target = Math.min(t_ns, lab.lab_time() + WAIT_SLICE_MS * 1000000);
-        const slice_ms = Math.ceil((target - lab.lab_time()) / 1000000);
-        log = log.concat(lab.lt.elapse_until(target, () => lab.lab_time(), (x) => lab.run_to_event(x), STEP_HOOKS * 4 + slice_ms * WAIT_HOOKS_PER_MS));
+        const target = Math.min(t_ns, lab.lab_time() + slice_ms * 1000000);
+        const ms_left = Math.ceil((target - lab.lab_time()) / 1000000);
+        log = log.concat(lab.lt.elapse_until(target, () => lab.lab_time(), (x) => lab.run_to_event(x), STEP_HOOKS * 4 + ms_left * WAIT_HOOKS_PER_MS));
         slices += 1;
+        if (between !== null && lab.lab_time() < t_ns) between();
       }
     } catch (e) {
       if (e instanceof FirmwareError) throw new NavError(`${tag}: ${e.message.slice(0, 600)}\n` + this.diagnose());

@@ -1,0 +1,189 @@
+// Play's WAIT:ms token in slices (src/lab/play.mjs PlaySession wait, src/lab/nav.mjs NavSession wait_until's slice_ms
+// and between; emu/FIDELITY-NOTES.md 1.5):
+//   waitSliceUnits    without firmware: the slice is the idle player's (src/lab/player.mjs SLICE_NS) and a scripted
+//                     session's (host/session.mjs WAIT_SLICE_MS); on a fake lab, a PlaySession's WAIT:2000 runs 40
+//                     slices with the camera application's tick after each but the last (the step end's tick follows),
+//                     a WAIT of at most one slice runs one slice and no tick (as before), slices are measured from where
+//                     the last one ended (an overrunning slice does not add up), no tick before the application has
+//                     started; the controls: the mutant wait-one-slice and NavSession's own wait (bin/nav.mjs, which
+//                     runs no camera application) run WAIT:2000 as one slice with no tick
+//   waitSliceSession  (firmware: E143, or E146 / E147 with OM_EMU_MODEL) Level Adjust's Adjust under control camapp
+//                     3 (checks/check_level.mjs L4's way there), then one WAIT:2000 as one Player input: the GUI is back
+//                     on the shooting screen and at its message receive at a tick inside the wait (X, 2026-12-13: at
+//                     951 ms on E143 and E146, 400 ms on E147, as with 40 WAIT:50 inputs), the wait ends at its
+//                     target without a rest; the control, the mutant wait-one-slice: back only at the wait's end
+//                     (2052 ms, TAKE_FUNC's command 29 delivered there), on the same frame (the end screen unchanged);
+//                     on E143, a scripted session with the play tokens WAIT:1500 and WAIT:1000 (one input each) and its
+//                     --replay: the key inputs at their logged lab times with the same GUI states, the session's frames
+//   node emu/test/test_waitslice.mjs [--session]   (OM_EMU_MODEL=E147 node emu/test/test_waitslice.mjs --session)
+import { createHash } from 'node:crypto';
+import { PlaySession, WAIT_SLICE_MS } from '../src/lab/play.mjs';
+import { NavSession } from '../src/lab/nav.mjs';
+import { SLICE_NS } from '../src/lab/player.mjs';
+import { WAIT_SLICE_MS as SESSION_SLICE_MS } from '../host/session.mjs';
+
+// A session object of cls on a fake lab whose ELAPSE slice ends overrun_ns past its target; the ticks' lab times (ms)
+function fakeSession(cls, { mutant = null, overrun_ns = 0, started = true } = {}) {
+  const lab = { time_mode: true, t: 0, log: [], slices: [], lab_time() { return this.t; }, run_to_event() {},
+    lt: { elapse_until(target) { lab.slices.push(target); lab.t = target + overrun_ns; return []; } } };
+  const s = Object.create(cls.prototype);
+  const ticks = [];
+  Object.assign(s, { lab, opts: { mutant }, steps: [], begin() {}, diagnose: () => '',
+    camapp: { started, tick() { ticks.push(lab.t / 1e6); } },
+    end(tag, kind, ind, hooks, extra) { return { tag, kind, ...extra }; } });
+  return { s, lab, ticks };
+}
+
+export function waitSliceUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (c, m) => { checks += 1; if (!c) bad.push(m); };
+  ok(WAIT_SLICE_MS === 50 && WAIT_SLICE_MS * 1e6 === SLICE_NS && WAIT_SLICE_MS === SESSION_SLICE_MS,
+    `play's WAIT slice ${WAIT_SLICE_MS} ms is the idle player's ${SLICE_NS / 1e6} ms and a scripted session's ${SESSION_SLICE_MS} ms`);
+  {
+    const { s, lab, ticks } = fakeSession(PlaySession);
+    const rec = s.wait(2000, 'WAIT:2000');
+    ok(rec.wait.slices === 40 && lab.t === 2000e6, `WAIT:2000: 40 slices to 2000 ms (${rec.wait.slices}, ${lab.t / 1e6} ms)`);
+    ok(ticks.length === 39 && ticks[0] === 50 && ticks[38] === 1950, `WAIT:2000: a tick after each slice but the last, 50..1950 ms (${ticks.length}: ${ticks[0]}..${ticks[ticks.length - 1]})`);
+  }
+  for (const ms of [50, 30]) {
+    const { s, lab, ticks } = fakeSession(PlaySession);
+    const rec = s.wait(ms, `WAIT:${ms}`);
+    ok(rec.wait.slices === 1 && ticks.length === 0 && lab.t === ms * 1e6, `WAIT:${ms}: one slice and no tick, as before (${rec.wait.slices}, ${ticks.length})`);
+  }
+  {
+    const { s, lab, ticks } = fakeSession(PlaySession, { overrun_ns: 3e6 });
+    const rec = s.wait(200, 'WAIT:200');
+    ok(JSON.stringify(lab.slices.map((t) => t / 1e6)) === '[50,103,156,200]' && rec.wait.slices === 4 && ticks.length === 3 && lab.t === 203e6,
+      `slices measured from where the last ended: targets ${lab.slices.map((t) => t / 1e6)} ms, ${ticks.length} ticks, end ${lab.t / 1e6} ms (want 50,103,156,200; 3; 203)`);
+  }
+  {
+    const { s, ticks } = fakeSession(PlaySession, { started: false });
+    const rec = s.wait(500, 'WAIT:500');
+    ok(rec.wait.slices === 10 && ticks.length === 0, `before the application has started: 10 slices, no tick (${rec.wait.slices}, ${ticks.length})`);
+  }
+  {
+    const { s, ticks } = fakeSession(PlaySession, { mutant: 'wait-one-slice' });
+    const rec = s.wait(2000, 'WAIT:2000');
+    ok(rec.wait.slices === 1 && ticks.length === 0, `the mutant wait-one-slice (control): WAIT:2000 one slice, no tick (${rec.wait.slices}, ${ticks.length})`);
+  }
+  {
+    const { s, ticks } = fakeSession(NavSession);
+    const rec = s.wait(2000, 'WAIT:2000');
+    ok(rec.wait.slices === 1 && ticks.length === 0, `NavSession's own WAIT:2000 (bin/nav.mjs): one slice, no tick (${rec.wait.slices}, ${ticks.length})`);
+  }
+  {
+    const { s } = fakeSession(PlaySession);
+    let refused = false;
+    try { s.wait(0, 'WAIT:0'); } catch { refused = true; }
+    ok(refused, 'WAIT:0 is refused');
+  }
+  return { checks, bad };
+}
+
+// One Level Adjust run ending in one WAIT:2000 Player input; the lab time (ms after the wait's start) of the first
+// tick at which the GUI is back, the wait's end and the frame's digest
+async function levelRun(mutant) {
+  const { labEnv, loadBlock, loadNand } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { STATE_SHOOTING } = await import('../src/lab/play.mjs');
+  const env = labEnv({ resBlock: loadBlock(), nand: loadNand(), wallClock: () => performance.now() / 1000 });
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true,
+    ...(mutant ? { x_mutant: mutant } : {}) }, env);
+  pl.open_session();
+  try {
+    const s = pl.session, lab = s.lab;
+    const back = () => s.gui_busy() === null && lab.state() === STATE_SHOOTING;
+    for (let i = 0; i < 60 && !back(); i++) s.wait(50);
+    const settle = () => { for (let i = 0; i < 40 && s.gui_busy(); i++) s.wait(50); };
+    const input = (inp) => { const r = pl.run_input(inp); pl.publish_frame(); return r; };
+    const key = (id) => { settle(); input({ type: 'key', id, action: 'down' }); input({ type: 'key', id, action: 'up' }); };
+    input({ type: 'tilt', roll: 2, pitch: -3 });
+    settle();
+    key('menu');
+    for (let i = 0; i < 5; i++) key('right');
+    for (let i = 0; i < 3; i++) key('down');
+    key('ok');
+    const panel = s.state().panel;
+    key('down');
+    key('ok');
+    const t0 = lab.lab_time(), ca = s.camapp, tick = ca.tick.bind(ca);
+    let at = null, ticks = 0;
+    ca.tick = () => { tick(); ticks += 1; if (at === null && back()) at = (lab.lab_time() - t0) / 1e6; };
+    const rec = pl.run_input({ type: 'token', token: 'WAIT:2000' });
+    ca.tick = tick;
+    const [, , words] = s.frame('boundary');
+    const frame = createHash('sha256').update(Buffer.from(words.buffer ?? words)).digest('hex');
+    return { panel, at, ticks, end: (lab.lab_time() - t0) / 1e6, back: back(), frame, rest: rec?.yield_rest ?? null };
+  } finally { pl.close_session(); }
+}
+
+// A scripted session whose play tokens WAIT:1500 and WAIT:1000 are each one input, then its --replay (Player.run on the
+// session's log, idle off): the key inputs, their GUI states and lab times, and the frames
+async function replayRun() {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const { openSession } = await import('../host/session.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const E = await import('../checks/lib/env.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'waitslice-replay-'));
+  try {
+    const s = await openSession({ model: MODEL, out, say: () => {} });
+    const recs = s.run(['WAIT:1500', 's1', 's2', 'WAIT:1000', 's1']);
+    s.close();
+    const text = fs.readFileSync(path.join(out, 'session-1.json'), 'utf8'), logged = JSON.parse(text);
+    const keys = (doc) => doc.inputs.filter((e) => e.input.type === 'key').map((e) => [`${e.input.id}:${e.input.action}`, e.lab_ns, e.record?.state_after ?? null]);
+    const frames = new Set();
+    let doc = null;
+    const env = { rom: E.loadImage(), resBlock: E.loadBlock(), nand: E.loadNand(), createHash: E.createHash, ...E.scpuEnv(), wallClock: () => performance.now() / 1000,
+      readReplay: () => text, logSink: (name, body) => { if (name === 'session.json') doc = JSON.parse(body); }, onFrame: (w, h, raw, meta) => { frames.add(meta.sha16); } };
+    const replay = (mutant) => {
+      frames.clear();
+      doc = null;
+      const p = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, replay: 'log/session.json', ...(mutant ? { x_mutant: mutant } : {}) }, env);
+      p.submit({ type: 'control', op: 'quit' });
+      p.run();
+      return { got: doc ? keys(doc) : [], frames: new Set(frames), error: p.error?.message ?? null };
+    };
+    return { recs, want: keys(logged), ...replay(null), control: replay('wait-one-slice') };
+  } finally { fs.rmSync(out, { recursive: true, force: true }); }
+}
+
+export async function waitSliceSession() {
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const bad = [];
+  let checks = 0;
+  const ok = (c, m) => { checks += 1; if (!c) bad.push(`${MODEL}: ${m}`); };
+  const [sl, one] = [await levelRun(null), await levelRun('wait-one-slice')];
+  ok(sl.panel === 387 && one.panel === 387, `Setup page 6 row 3 opens Level Adjust (panel 387): ${sl.panel}, ${one.panel}`);
+  ok(sl.at !== null && sl.at < 1500, `one WAIT:2000: the GUI back on the shooting screen at a tick inside the wait (at ${sl.at} ms, want < 1500)`);
+  ok(sl.ticks >= 39, `one WAIT:2000: a tick after each 50 ms slice (${sl.ticks} ticks)`);
+  ok(sl.back && sl.end < 2010, `one WAIT:2000: back at its end, which comes within 10 ms of the target (${sl.end} ms)`);
+  ok(one.at !== null && one.at >= 2000 && one.ticks === 1, `the mutant wait-one-slice (control): back only at the wait's end (at ${one.at} ms, ${one.ticks} tick)`);
+  ok(sl.frame === one.frame, 'the end screen is the same frame either way');
+  if (MODEL === 'E143') {
+    const r = await replayRun();
+    ok(r.recs.every((x) => x.ok) && r.want.length === 6, `the scripted session with WAIT:1500 and WAIT:1000: ${JSON.stringify(r.recs.map((x) => [x.token, x.ok]))}, ${r.want.length} key inputs`);
+    ok(!r.error && JSON.stringify(r.got) === JSON.stringify(r.want), `its --replay: the key inputs at their logged lab times with the same GUI states (${JSON.stringify(r.got)}, the session's ${JSON.stringify(r.want)}) ${r.error ?? ''}`);
+    ok(r.recs.every((x) => !x.frame || r.frames.has(x.frame)), `its --replay publishes each of the session's frames (${r.recs.map((x) => x.frame)})`);
+    const c = r.control, same = JSON.stringify(c.got) === JSON.stringify(r.want) && r.recs.every((x) => !x.frame || c.frames.has(x.frame));
+    ok(!same, `control: the --replay under the mutant wait-one-slice differs from the session (${JSON.stringify(c.got)}) ${c.error ?? ''}`);
+  }
+  return { checks, bad };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const u = waitSliceUnits();
+  console.log(`WAIT slices units: ${u.checks - u.bad.length}/${u.checks}`);
+  u.bad.forEach((x) => console.log('  ', x));
+  let n = u.bad.length;
+  if (process.argv.includes('--session')) {
+    const r = await waitSliceSession();
+    console.log(`WAIT slices in play: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    n += r.bad.length;
+  }
+  process.exitCode = n ? 1 : 0;
+}

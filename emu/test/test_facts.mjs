@@ -8,7 +8,7 @@
 //               against the values found without them (BOARD_FOUND, LOADER_FOUND), the vectors' page against the port's
 //               level slots, readFacts against the model's src/fw/ports.mjs FACTS (E143: its own facts; a model not
 //               ported yet: the rules run), the kernel, SCPU, change-task and timer-reload rules against TRAITS_FOUND,
-//               the dial select against A() and DIAL_FOUND, the DISPLAY queue against A() and DISPLAY_QUEUE_FOUND, the
+//               the dial select against A() and DIAL_FOUND, the dial lookup and its rows against DIAL_ROWS_FOUND, the DISPLAY queue against A() and DISPLAY_QUEUE_FOUND, the
 //               display task init against TASK_INIT_FOUND and A(), the face colour setter against FACE_COLOUR_FOUND and
 //               A(), readPlacedFacts (at the places of src/fw/ports.mjs PORTS) with readFacts against FACTS, its
 //               DISPLAY sends against DISPQ_FOUND, the DISPLAY task loop against LOOP_FOUND and A(), its start-up
@@ -47,7 +47,7 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { queueIds, menuRecords, menuViewerRecord, playDecode } from '../src/fw/facts.mjs';
+import { queueIds, menuRecords, menuViewerRecord, playDecode, dialRows } from '../src/fw/facts.mjs';
 import { PLAY_ISSUE_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
@@ -156,6 +156,30 @@ const DIAL_FOUND = {
   E143: { table0: 0x60223DBC }, E144: { table0: 0x601CA2A8 }, E147: { table0: 0x602405D8 },
   E139: { select: 0x5010F9A1, table0: 0x601CBEE4 },
   E134: { table0: 0x601BCB8C }, E125: { table0: 0x601C523C },
+};
+// The dial lookup and board 0's dial rows (src/fw/facts.mjs dialRows; docs/hle-gaps/4.7.md 4.7.42): [lookup, [[code,
+// channel] per row]], D from each image (E143's lookup 0x5014bb88 is the one H-DIALSTEP's writer 0x5014bae6 calls;
+// E134's 0x50109139 the one its 0x50109097 calls). E134's rows hold the vertical dials 0x02031907 / 0x02031908; E148's
+// put the sub dial at index 0 on channel 1, so a slot is the index, not the channel. null: no lookup of this form reads
+// the select's pointer (E125, E122) or the build keeps no pointer (E118, E120)
+const DIAL_ROWS_FOUND = {
+  E143: [0x5014BB88, [[0x02032104, 0], [0x02032105, 1], [0x02031902, 2], [0x02031903, 3]]],
+  E146: [0x5014F8E9, [[0x02032104, 0], [0x02032105, 1], [0x02031902, 2], [0x02031903, 3]]],
+  E147: [0x50156C42, [[0x02031902, 0], [0x02031903, 1]]],
+  E144: [0x5010F474, [[0x02032103, 0], [0x02031903, 1], [0x02031902, 2]]],
+  E148: [0x5010FBB0, [[0x02031903, 1], [0x02031902, 2]]],
+  E139: [0x5010FEC2, [[0x02032105, 0], [0x02031902, 1], [0x02031903, 2], [0x02032104, 3]]],
+  E134: [0x50109139, [[0x02031903, 0], [0x02031902, 1], [0x02031908, 2], [0x02031907, 3]]],
+  E137: [0x500FEE1F, [[0x02032103, 0], [0x02031903, 1], [0x02031902, 2]]],
+  E142: [0x500F64EB, [[0x02031902, 0], [0x02031903, 1]]],
+  E140: [0x500F652B, [[0x02031902, 0], [0x02031903, 1]]],
+  E125: null,
+  E145: [0x50108996, [[0x02031902, 0]]],
+  E133: [0x500F3E91, [[0x02031902, 0]]],
+  E130: [0x500FAE1E, [[0x02031902, 0], [0x02031903, 1]]],
+  E129: [0x500F5645, [[0x02031902, 0]]],
+  E132: [0x500F55E8, [[0x02031902, 0]]],
+  E118: null, E122: null, E120: null,
 };
 // The display task init (display.task_init; src/fw/facts.mjs displayTaskInit): E143's (D: its boot calls it at
 // 0x50024a6c), E144's and E134's as src/fw/models.mjs gave them by hand before the rule (D: E144 called at 0x50024ef2;
@@ -1451,6 +1475,14 @@ export function factsTests() {
     if (d && (code === 'E143' || PORTS[code])) {
       const a = (v) => (PORTS[code]?.[v] === undefined ? v : PORTS[code][v]);
       ok(d.select === (df?.select ?? a(0x5014B7C7)) && (a(0xA32DAAB0) === null || d.table_ptr === a(0xA32DAAB0)), `${code}: dialSelect ${hx(d)}, A() init ${hx(a(0x5014B7C7))} pointer ${hx(a(0xA32DAAB0))}`);
+    }
+    // the dial lookup and its rows (dialRows) as found; on E143 a pointer no lookup reads gives none (the control)
+    if (Object.hasOwn(DIAL_ROWS_FOUND, code)) {
+      let dr;
+      try { dr = d ? dialRows(run, d.table_ptr, d.table0) : undefined; } catch (e) { dr = e.message; }
+      const rows = dr && typeof dr === 'object' ? [dr.lookup, dr.rows.map((x) => [x.code, x.channel])] : dr ?? null;
+      ok(same(rows, DIAL_ROWS_FOUND[code]), `${code}: dialRows ${hx(rows)}, found ${hx(DIAL_ROWS_FOUND[code])}`);
+      if (code === 'E143') ok(dialRows(run, d.table_ptr + 4, d.table0) === undefined, `${code}: dialRows of the pointer + 4 finds no lookup`);
     }
     // the DISPLAY queue word is the map's DISPLAY_QUEUE, its id as found
     if (code === 'E143' || PORTS[code]) {

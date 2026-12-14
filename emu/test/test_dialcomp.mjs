@@ -32,7 +32,13 @@
 //                     the dial does not own stays (the control)
 //   dialEncoderBody   H-ENCINIT on the process's model (E146 and E147: their rule-read addresses), with its
 //                     dial_writer control (below)
-//   node emu/test/test_dialcomp.mjs [--body]       (OM_EMU_MODEL=E146 / E147 with --body)
+//   dialPlaySession   the dials in playback (4.7.42): three pictures, PLAY; the sub dial selects (SUB+1 the picture
+//                     before, SUB-1 the one after, wrapping), the main dial magnifies (MAIN-1 the index view, MAIN+1
+//                     back), each through CPlaySingleFrame's function 0x510c7b64 of group 340 (24 by default); the
+//                     application's dial step is not called; with the group at 23 (the control) the two swap
+//   dialControls      (no session; --controls, OM_EMU_MODEL=E134 / E145) the dial controls' slots by the body's dial table
+//   node emu/test/test_dialcomp.mjs [--body | --controls]   (OM_EMU_MODEL=E146 / E147 with --body, E134 / E145 with
+//                     --controls)
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -280,6 +286,115 @@ export async function dialEncoderBody() {
   return { checks, bad };
 }
 
+// 4.7.42: the dials in playback (E143's addresses). The GUI's single-frame screen CPlaySingleFrame takes 0x9031 in
+// doChgSubDial 0x510de0ab and 0x9032 in doChgMainDial 0x510de132; each asks 0x510c7b64(message) for the dial's
+// function (its return read at 0x510de0cf / 0x510de156): 1 GUI_PLAY_SELECT (the picture before or after), 2
+// GUI_PLAY_MAGNIFY (the index and the enlarged view). 0x510c7b64 reads group 340, MODE_DIAL_MAIN_PLAY with
+// MODE_DIAL_SUB_PLAY (341), whose records (4, 5) -> 23 and (5, 4) -> 24 the image holds: the main dial magnifies and the
+// sub dial selects but at 23. The camera application's dial step 0x5106548c is not called. The shown picture is the
+// play component's getNumber 0x50acf1a8 (its first word the picture's index, as test_camapp.mjs playDecodeSession)
+const PLAY_SUB = 0x510DE0AB, PLAY_MAIN = 0x510DE132, PLAY_SUB_FN = 0x510DE0CF, PLAY_MAIN_FN = 0x510DE156, GET_NUMBER = 0x50ACF1A8, RAW_SET = 0x503EE412;
+const DISP_SIMPLE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE', PREV_NEXT = 'SS_PLAY_SINGLE/ID_ST_IMAGE_PREV_NEXT', INDEX = 'SS_PLAY_INDEX/ID_ST_INDEX_DISPLAY';
+const MAIN_PLAY = 340, SUB_PLAY = 341, PICTURES = 3;
+
+export async function dialPlaySession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const show = (x) => JSON.stringify(x);
+  // the image's group 340 (no session; emu/refs/settings.mjs group, docs/om1-settings-spec.md section 11)
+  const S = await import('../refs/settings.mjs');
+  const { loadImage, createHash } = await import('../checks/lib/env.mjs');
+  const g = new S.Settings(loadImage(), { sha256: (b) => createHash('sha256').update(b).digest('hex') }).group(MAIN_PLAY);
+  ok(show([g.members, g.records.map((r) => r.slice(0, 2)), g.values]) === show([[MAIN_PLAY, SUB_PLAY], [[4, 5], [5, 4]], [23, 24]]),
+    `group ${MAIN_PLAY}: members ${show(g.members)}, records ${show(g.records.map((r) => r.slice(0, 2)))}, values ${show(g.values)}`);
+  const { pl, s, lab, sets, raw } = await session('native', null, path.join(J, 'out/test-dialplay'));
+  const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const key = (k) => { s.key(k, 'down'); s.camapp.pump(); idle(100); s.key(k, 'up'); s.camapp.pump(); idle(900); };
+  for (let i = 0; i < PICTURES; i++) {
+    s.key('s1', 'down'); s.camapp.pump(); idle(600); s.key('s2', 'down'); s.camapp.pump(); idle(700);
+    s.key('s2', 'up'); s.camapp.pump(); s.key('s1', 'up'); s.camapp.pump(); idle(2000);
+  }
+  ok(s.camapp.card_images() === PICTURES && raw(MAIN_PLAY) === 5 && raw(SUB_PLAY) === 4,
+    `${s.camapp.card_images()} pictures on the card (want ${PICTURES}); MODE_DIAL_MAIN_PLAY ${raw(MAIN_PLAY)}, MODE_DIAL_SUB_PLAY ${raw(SUB_PLAY)} (want 5, 4)`);
+  const numbers = [], fns = [], steps = [];
+  lab.observe(GET_NUMBER, (l, r) => {
+    const a1 = r.a1 >>> 0, ret = r.mdr >>> 0;
+    lab.hook_rt(ret, (h, rr) => { lab.hooks.delete(ret); numbers.push(lab.sim.u32(a1) >>> 0); lab.passthrough(rr); }, 'test: getNumber\'s return');
+  }, 'test: getNumber');
+  const data = [];
+  lab.observe(PLAY_SUB, (l, r) => data.push(r.d1 | 0), 'T-PLAYSUB');
+  lab.observe(PLAY_MAIN, (l, r) => data.push(r.d1 | 0), 'T-PLAYMAIN');
+  lab.observe(PLAY_SUB_FN, (l, r) => fns.push(['sub', r.d0 | 0]), 'T-PLAYSUBFN');
+  lab.observe(PLAY_MAIN_FN, (l, r) => fns.push(['main', r.d0 | 0]), 'T-PLAYMAINFN');
+  lab.observe(DIAL_STEP, (l, r) => steps.push(r.d0 >>> 0), 'T-DIALSTEP');
+  key('play');
+  const gui = () => s.status().gui_name;
+  ok(gui() === DISP_SIMPLE && numbers.at(-1) === PICTURES, `PLAY: ${gui()}, picture ${numbers.at(-1)} (want the newest, ${PICTURES})`);
+  const pm = s.camapp.play_native;
+  ok(!!pm && pm.decodes.length === 1, `PLAY: the play module natively, ${pm?.decodes.length} view decodes (want 1)`);
+  // one detent: the dial's function, the screens it passed, the picture shown after it, the play module's view decodes
+  // it asked for (the frames after a move are not composed: the lab refuses an IMG plane no recorded attach set, X)
+  const turn = (which, n) => {
+    numbers.length = 0; fns.length = 0; data.length = 0; steps.length = 0; sets.length = 0;
+    const d0 = pm.decodes.length, r = s.dial_input(which, n);
+    idle(1000);
+    const states = (r.posted ?? r.events ?? []).filter((x) => x[0] === 'state').map((x) => x[3].replace(/^0x[0-9a-f]+ /, ''));
+    return { fn: fns.map(([, v]) => v), data: [...data], states, picture: numbers.at(-1) ?? null, decodes: pm.decodes.length - d0, unread: r.dial_unread };
+  };
+  const tag = (which, n) => `${which.toUpperCase()}${n > 0 ? '+' : ''}${n}`;
+  // the sub dial selects: + the picture before, - the one after, wrapping at either end
+  for (const [n, want] of [[1, 2], [-1, 3], [-1, 1], [1, 3]]) {
+    const t = turn('sub', n);
+    ok(show(t.fn) === '[1]' && show(t.data) === show([-n]) && t.states.includes(PREV_NEXT) && gui() === DISP_SIMPLE && t.picture === want && t.decodes === 1 && !t.unread,
+      `${tag('sub', n)}: function ${show(t.fn)} (want [1]), data ${show(t.data)} (want [${-n}]), screens ${show(t.states)}, now ${gui()}, picture ${t.picture} (want ${want}), ${t.decodes} view decodes (want 1), ${t.unread}`);
+    ok(steps.length === 0 && sets.length === 0, `${tag('sub', n)}: the application's dial step ${show(steps)} and setSetting ${show(sets)} not called`);
+  }
+  // the main dial magnifies: - the index view, + back to the single frame
+  let t = turn('main', -1);
+  ok(show(t.fn) === '[2]' && show(t.data) === '[-1]' && gui() === INDEX && !t.unread, `MAIN-1: function ${show(t.fn)} (want [2]), data ${show(t.data)} (want [-1]), now ${gui()} (want ${INDEX})`);
+  t = turn('main', 1);
+  ok(gui() === DISP_SIMPLE && t.picture === PICTURES && show(t.data) === '[]', `MAIN+1 in the index: data ${show(t.data)} (want [], not the single frame's handler), now ${gui()}, picture ${t.picture} (want ${PICTURES})`);
+  // the control: the group at 23 (MODE_DIAL_MAIN_PLAY 4, MODE_DIAL_SUB_PLAY 5, written raw) swaps the two functions
+  const set = (id, v) => lab.call(RAW_SET, { d0: id, d1: v }, null, null, 200000);
+  set(MAIN_PLAY, 4); set(SUB_PLAY, 5);
+  t = turn('main', 1);
+  ok(show(t.fn) === '[1]' && gui() === DISP_SIMPLE && t.picture === 1 && t.decodes === 1 && show(t.data) === '[1]',
+    `23, MAIN+1: function ${show(t.fn)} (want [1]), data ${show(t.data)} (want [1]), now ${gui()}, picture ${t.picture} (want 1, the one after: wrapping)`);
+  t = turn('sub', 1);
+  ok(show(t.fn) === '[2]' && show(t.data) === '[-1]' && gui() === INDEX, `23, SUB+1: function ${show(t.fn)} (want [2]), data ${show(t.data)} (want [-1]), now ${gui()} (want ${INDEX})`);
+  set(MAIN_PLAY, 5); set(SUB_PLAY, 4);
+  pl.close_session?.();
+  return { checks, bad };
+}
+
+// 4.7.42, no session: the dial controls of the body of OM_EMU_MODEL after apply_uiin_layout (src/lab/play.mjs
+// apply_dial_rows): each dial wired at the index of its code's row in the body's dial table, the others not wired.
+// E143: main 2, sub 3, the vertical dials not wired; E134: sub 0, main 1, vertical sub 2, vertical main 3; E145, whose
+// table holds the main dial alone: main 0, the sub dial not wired (and the vertical dials)
+const DIAL_CONTROLS = {
+  E143: { main_dial: 2, sub_dial: 3, vmain_dial: null, vsub_dial: null },
+  E134: { main_dial: 1, sub_dial: 0, vmain_dial: 3, vsub_dial: 2 },
+  E145: { main_dial: 0, sub_dial: null, vmain_dial: null, vsub_dial: null },
+};
+export async function dialControls() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { loadImage } = await import('../checks/lib/env.mjs');
+  const P = await import('../src/lab/play.mjs');
+  P.apply_uiin_layout(loadImage());
+  const want = DIAL_CONTROLS[MODEL];
+  ok(!!want, `${MODEL}: no dial controls pinned (${Object.keys(DIAL_CONTROLS)})`);
+  for (const [id, slot] of Object.entries(want ?? {})) {
+    const c = P.BY_ID.get(id);
+    ok(c?.kind === 'dial' && (slot === null ? c.status === 'not-wired' && c.dial[1] === null && /dial table/.test(c.reason) : c.status === 'wired' && c.dial[1] === slot),
+      `${MODEL}: ${id} ${JSON.stringify(c?.dial)} ${c?.status} (${c?.reason}), want slot ${slot}`);
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes('--body')) {
   const r = await dialEncoderBody();
   const { MODEL } = await import('../src/fw/model.mjs');
@@ -287,8 +402,14 @@ if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes('--
   r.bad.forEach((x) => console.log('  ', x));
   process.exit(r.bad.length ? 1 : 0);
 } else if (import.meta.url === `file://${process.argv[1]}`) {
-  const r = await dialCompSessions(), g = await dialSignModes();
-  console.log(`dial turn and exposure compensation: ${r.checks - r.bad.length}/${r.checks}; the sign and the dials at A, S and M: ${g.checks - g.bad.length}/${g.checks}`);
-  [...r.bad, ...g.bad].forEach((x) => console.log('  ', x));
-  process.exit(r.bad.length + g.bad.length ? 1 : 0);
+  if (process.argv.includes('--controls')) {
+    const c = await dialControls();
+    console.log(`the dial controls: ${c.checks - c.bad.length}/${c.checks}`);
+    c.bad.forEach((x) => console.log('  ', x));
+    process.exit(c.bad.length ? 1 : 0);
+  }
+  const r = await dialCompSessions(), g = await dialSignModes(), p = await dialPlaySession();
+  console.log(`dial turn and exposure compensation: ${r.checks - r.bad.length}/${r.checks}; the sign and the dials at A, S and M: ${g.checks - g.bad.length}/${g.checks}; the dials in playback: ${p.checks - p.bad.length}/${p.checks}`);
+  [...r.bad, ...g.bad, ...p.bad].forEach((x) => console.log('  ', x));
+  process.exit(r.bad.length + g.bad.length + p.bad.length ? 1 : 0);
 }

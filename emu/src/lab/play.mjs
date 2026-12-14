@@ -24,7 +24,7 @@ import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
 import { allowIndexPage } from './shoe.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
-import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB } from '../fw/facts.mjs';
+import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialRows } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { TAKE_FILLS_E143, valueAt } from '../fw/facts-const.mjs';
 import * as D from './display.mjs';
@@ -607,6 +607,14 @@ for (const [id, name, code] of BODY_KEYS) {
 export const VJS_OK_CODE = 0x1237;
 CONTROLS.push(row('vjs_ok', 'Vertical multi-selector press', 'inject', null, [null, null, null], { inject: [VJS_OK_CODE, 0, 1], bodyinject: true,
   status: 'not-wired', reason: "UI_IN's code entry 0x5014c12e has no branch for 0x1237 on E143" }));
+// The vertical dials (docs/hle-gaps/4.7.md 4.7.42): E134's dial table 0x601bcb8c holds 0x02031908
+// EV_CHANGE_VERTICAL_SUB_DIAL (index 2) and 0x02031907 EV_CHANGE_VERTICAL_MAIN_DIAL (index 3) besides the main and
+// sub dials (D); E143's holds neither. Wired by apply_uiin_layout with the slot of their row where the body's table
+// holds them (H-DIALSTEP, as main_dial and sub_dial); the GUI message the camera makes of them is not read (gui null)
+export const VERTICAL_DIALS = [['vmain_dial', 'Vertical main dial (EV_CHANGE_VERTICAL_MAIN_DIAL)', 0x02031907], ['vsub_dial', 'Vertical sub dial (EV_CHANGE_VERTICAL_SUB_DIAL)', 0x02031908]];
+for (const [id, name, code] of VERTICAL_DIALS) {
+  CONTROLS.push(row(id, name, 'dial', null, [null, null, null], { dial: [code, null], status: 'not-wired', reason: `0x${fx(code, 8)} is not in E143's dial table 0x60223dbc` }));
+}
 export const FW_KEYS = [
   [0, 0, 6, 0x1229, 1, 0], [1, 0, 2, 0x000B, 2, 0], [1, 0, 3, 0x2403, 1, 0], [1, 0, 6, 0x200D, 2, 0],
   [1, 0, 7, 0x2007, 1, 1], [1, 1, 0, 0x1506, 1, 0], [1, 1, 1, 0x1518, 1, 0], [1, 1, 2, 0x1712, 1, 0],
@@ -909,6 +917,33 @@ export function uiin_inject_codes(image) {
 // is the one group of several entries that are all MODE_DIAL_CODE. On E143 the image's matrix must be the tables above
 // (an error otherwise).
 let LAYOUT_APPLIED = false;
+// The dial controls' slots (H-DIALSTEP; docs/hle-gaps/4.7.md 4.7.42): the counter writer, UI_IN's getters and the lab's
+// unread check take the slot of the row whose code is the dial's in the body's dial table (src/fw/facts.mjs
+// dialRows: the row's index). A dial whose code no row holds is not wired; on E143 the rows must give main 2 and
+// sub 3 and hold no vertical dial (an error otherwise). A build whose lookup dialRows does not find (E125, E122,
+// E118, E120) keeps E143's slots for main and sub, unchecked (Open in 4.7.42)
+export function dial_rows(image) {
+  const sel = MM.dialSelect();
+  return dialRows(image, sel.table_ptr, sel.table0) ?? null;
+}
+function apply_dial_rows(image) {
+  const got = dial_rows(image);
+  if (!got) {
+    for (const c of CONTROLS) if (c.kind === 'dial' && c.status === 'not-wired') c.reason = `${MODEL}'s dial lookup is not read (src/fw/facts.mjs dialRows finds none)`;
+    return;
+  }
+  const table = h8(MM.dialSelect().table0);
+  for (const c of CONTROLS) {
+    if (c.kind !== 'dial') continue;
+    const k = got.rows.findIndex((r) => r.code === c.dial[0]);
+    if (ON_LAB_MODEL) {
+      if (k !== (c.status === 'not-wired' ? -1 : c.dial[1])) throw new PlayError(`dial table ${table}: ${c.id}'s 0x${fx(c.dial[0], 8)} at row ${k}, CONTROLS says ${c.dial[1]}`);
+      continue;
+    }
+    if (k < 0) Object.assign(c, { dial: [c.dial[0], null], status: 'not-wired', reason: `0x${fx(c.dial[0], 8)} is not in ${MODEL}'s dial table ${table}` });
+    else Object.assign(c, { dial: [c.dial[0], k], status: 'wired', reason: null });
+  }
+}
 export function apply_uiin_layout(image) {
   if (LAYOUT_APPLIED) return;
   const { groups } = uiin_layout(image);
@@ -943,6 +978,7 @@ export function apply_uiin_layout(image) {
     if (ON_LAB_MODEL) throw new PlayError(`UI_IN's code entry ${h8(UIIN_INJECT)}: no branch for 0x${fx(c.inject[0], 4)} (${c.name}) on E143`);
     Object.assign(c, { status: 'not-wired', reason: `UI_IN's code entry ${h8(UIIN_INJECT)} has no branch for 0x${fx(c.inject[0], 4)} on ${MODEL}: its build takes no multi-selector there (docs/hle-gaps/4.7.md 4.7.33)` });
   }
+  apply_dial_rows(image);
   if (ON_LAB_MODEL) {
     const same = groups.length === GROUP_BYTES.length && groups.map((x) => x.bytes).join() === GROUP_BYTES.join() && live.join() === GROUP_LIVE.join() &&
       dial.group === MODE_DIAL.group && dial.positions.join() === MODE_DIAL.positions.join() &&
@@ -3420,13 +3456,13 @@ export class PlaySession extends N.NavSession {
   // firmware's counter writer 0x5014bae6(dial id, +1 / -1). UI_IN's dial step posts the dial id natively, and the camera
   // application turns it into the GUI's input. A detent whose counter word the GUI does not read ends the input (dial_unread).
   dial_input(which, detents) {
-    if (typeof which !== 'string' || !Object.hasOwn(N.DIALS, which.toUpperCase())) throw new ValueError(`dial ${show(which)}: main or sub`);
+    const c = typeof which === 'string' ? BY_ID.get(`${which.toLowerCase()}_dial`) : undefined;
+    if (c?.kind !== 'dial') throw new ValueError(`dial ${show(which)}: main, sub, vmain or vsub`);
+    if (c.status === 'not-wired') throw new PlayError(`${c.name}: not wired (${c.reason})`);
     if (!detents) throw new ValueError('dial: detents != 0');
     const tag = `${which.toUpperCase()}${detents > 0 ? '+' : ''}${detents}`;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
     const lab = this.lab;
-    const c = BY_ID.get(`${which.toLowerCase()}_dial`);
-    if (c === undefined) throw new KeyError(show(`${which.toLowerCase()}_dial`));
     const [dial_id, row_slot] = c.dial;
     // with H-ENCINIT the slot is the dial's row of the firmware's dial table (E147's main and sub at 0 and 1), else CONTROLS'
     const slot = this.encoder ? this.encoder.slot(dial_id, PlayError) : row_slot;

@@ -93,7 +93,7 @@ export const KEY_SELECTORS = new Map([[A(0x503C589B), 64], [A(0x503C58B9), 141]]
 const DIAL_INIT = A(0x5014B7C7), DIAL_TABLE_PTR = A(0xA32DAAB0), DIAL_BOARD = BOARD.core_byte;
 // the dial-table select (src/fw/facts.mjs dialSelect, or dialStore for the forms it does not read; read when the
 // dial init runs): E143's is DIAL_INIT itself, its pointer store 0x1a bytes in, board 0's id table 0x60223DBC
-const dialSelect = () => fact('dial', { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC });
+export const dialSelect = () => fact('dial', { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC });
 export const DIAL_COUNTERS = A(0xA32DAAB4), SCPU = 0x98E00000;
 // the SCPU's clock counter word (src/fw/board.mjs scpu.clock: E143's 0xe8, the E144 family's 0x98)
 export const SCPU_CLOCK = SCPU + BOARD.scpu.clock[0];

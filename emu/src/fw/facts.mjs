@@ -2063,6 +2063,34 @@ export function dialStore(img, ptr) {
   return found.values().next().value;
 }
 
+// The dial slots (src/lab/play.mjs apply_uiin_layout, H-DIALSTEP; docs/hle-gaps/4.7.md 4.7.42): the lookup that the
+// counter writer (E143's 0x5014bae6), UI_IN's count getter (0x5014ba1c) and its position getter (0x5014ba93) call with
+// a dial code walks N rows of 8 bytes {u32 code, u8 channel, u8, u16} from the pointer the dial-table select stored
+// (fact 'dial' table_ptr) and returns the index of the row whose code it is, 255 for none; the callers take the slot
+// at the pointer + 4 + 16 x index (E143's 0x5014bb88: `mov d0,d3; clr d0; clr d2; mov (ptr),a0; setlb; extbu d0;
+// asl 3,d0; mov (d0,a0),d1; cmp d3,d1; bne; mov d2,d0; bra; inc d2; mov d2,d0; extbu d2; cmp N,d2; llt; mov 255,d0`,
+// D). So a dial's slot is its row's index, not its channel byte (E148's rows: sub index 0 channel 1, main index 1
+// channel 2, D). Found by these bytes with the body's pointer, once on each of E143 (N 4), E146 (4), E147 (2), E144
+// (3), E148 (2), E139 (4), E134 (0x50109139, 4), E137 (3), E142, E140, E130 (2), E145, E133, E129 and E132 (1); on
+// E125 and E122, whose selects have other forms, and on E118 and E120, which keep no pointer, none (X, a byte scan of
+// each expanded image). Returns {lookup, rows: [{code, channel}]}: the lookup (disassembly notation) and the first N
+// rows of table0, the table board 0 selects (img the run-time image), or undefined where no lookup reads the pointer.
+// Throws for two lookups.
+const DIAL_LOOKUP = [0x83, 0x00, 0x08, 0xfc, 0xa0, null, null, null, null, 0xdb, 0x14, 0xf8, 0xc0, 0x03, 0xf3, 0x10, 0xad, 0xc9, 0x05,
+  0x88, 0xca, 0x0b, 0x48, 0x88, 0x16, 0xaa, null, 0xd0, 0x2c, 0xff, 0x00];
+export function dialRows(img, ptr, table0) {
+  if (!Number.isInteger(ptr) || !Number.isInteger(table0)) return undefined;
+  const { base } = imageBase(img), want = DIAL_LOOKUP.map((x, i) => (i >= 5 && i < 9 ? (ptr >>> 8 * (i - 5)) & 0xff : x)), found = [];
+  for (let o = img.indexOf(0x83); o >= 0 && o + want.length <= img.length; o = img.indexOf(0x83, o + 1)) {
+    if (bytesAt(img, o, want)) found.push(o);
+  }
+  if (!found.length) return undefined;
+  if (found.length > 1) throw new Error(`dialRows: dial lookups of ${h8(ptr)} at ${found.map((o) => h8(0x50000000 + o)).join(', ')}, want one`);
+  const n = img[found[0] + 26], at = table0 - base;
+  if (at < 0 || at + 8 * n > img.length) throw new Error(`dialRows: the dial table ${h8(table0)} (${n} rows) is not in the image`);
+  return { lookup: 0x50000000 + found[0], rows: [...Array(n).keys()].map((k) => ({ code: u32(img, at + 8 * k), channel: img[at + 8 * k + 4] })) };
+}
+
 // The touch panel's I2C write and read on a build whose driver traces them (fact 'touch', and through bin/port.mjs
 // the places of E143's TP_I2C_WRITE 0x501e4dfd and TP_I2C_READ 0x501e4f2a, src/lab/display.mjs, which trace nothing):
 // a function that logs "[TP_I2C] write start" / "[TP_I2C] read start" as its first call, `mov <name>,a0; call` a few

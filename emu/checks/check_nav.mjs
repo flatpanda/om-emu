@@ -558,7 +558,7 @@ export function compare_capture(run, rec, refs, store, problems, notes) {
   const ref = refs.ref(run.lang, run.layout ?? 1);
   const page = m.page, cursor = m.cursor_row + 1;
   let model;
-  try { model = ref.page(page, cursor, store, undefined, refs.MR.ROW_STATE_DEFAULTS.get(page) ?? new Set()); } catch (e) {
+  try { model = ref.page(page, cursor, store, undefined, refs.MR.RESTRICTED_DEFAULTS); } catch (e) {
     if (!isValueError(e)) throw e;
     problems.push(`${run.name} ${rec.token}: the reference cannot model page ${page} cursor ${cursor}: ${e.message}`);
     return;

@@ -314,6 +314,9 @@ class Refs {
     this.cache = new Map();
   }
   store(seed, persisted = null) { return new StoreView(this.settings, seed, persisted); }
+  // the items canExecute restricts (refs/menuref.mjs INPUTS row_state_defaults): with the native store's defaults, none
+  // with the empty store
+  restricted() { return STORE === 'native' ? this.MR.RESTRICTED_DEFAULTS : new Set(); }
   get(lang, layout = 1) {
     const k = `${lang}/${layout}`;
     if (!this.cache.has(k)) this.cache.set(k, new this.MR.Reference({ lang, layout, image: loadImage(), block: loadBlock(), M, R }));
@@ -322,9 +325,9 @@ class Refs {
   model(s, kw = {}) {
     const ref = this.get(s.lang, s.evf_layout ? 0 : 1);
     const k = { ...kw };
-    if (STORE === 'native' && !('s_rows' in k)) k.s_rows = this.MR.ROW_STATE_DEFAULTS.get(s.page) ?? new Set();
+    if (!('restricted' in k)) k.restricted = this.restricted();
     const persisted = new Map((s.persist ?? []).map((x) => [x.id, x.value]));
-    return [ref, ref.page(s.page, s.cursor, this.store(s.seed, persisted), undefined, k.s_rows ?? new Set())];
+    return [ref, ref.page(s.page, s.cursor, this.store(s.seed, persisted), undefined, k.restricted)];
   }
 }
 
@@ -544,7 +547,7 @@ export async function check(mode = 'default', write_notes = false) {
   const FT = await import('../refs/font.mjs');
   p0.push(...alignment_vectors(FT), ...cursor_range(refs), ...lut_rule(refs));
   group(`0 offline: src/lab/menudata.mjs structural checks; ${rows} rows of Setup pages 1-6 resolve in ${LANGS.join('/')}; seed validation (${show(BAD_SEED)} refused); DrawText step-7 vectors incl. odd negative centrings and empty `
-    + 'boxes (refs/font.mjs align_box); the reference refuses cursor values outside 1..rows, tabs other than Setup and type-4 records with string id 0; the bitmap LUT word rule (0x510bc612..75)', p0);
+    + 'boxes (refs/font.mjs align_box); the reference predicts cursor values outside 1..rows by its cursor rule and refuses non-integer ones, tabs other than Setup and type-4 records with string id 0; the bitmap LUT word rule (0x510bc612..75)', p0);
   const by = new Map(results.map((r) => [r.label, r]));
   const first = results[0];
 
@@ -722,14 +725,12 @@ export async function check(mode = 'default', write_notes = false) {
   for (const r of results) {
     if (r.cursor === 1) continue;
     const [ref, model] = models.get(r.label);
-    const base = ref.page(r.page, 1, refs.store(r.seed), undefined, STORE === 'native' ? refs.MR.ROW_STATE_DEFAULTS.get(r.page) ?? new Set() : new Set());
+    const base = ref.page(r.page, 1, refs.store(r.seed), undefined, refs.restricted());
     const diff = new Set();
     const n = Math.min(model.elements.length, base.elements.length);
     for (let i = 0; i < n; i++) if (!deepEqual(model.elements[i].toJSON(), base.elements[i].toJSON())) diff.add(model.elements[i].child);      // not a predicate: the elements that changed, compared whole with the allowed rows below
     const allowed = new Set(range(1, 8));
-    if (STORE === 'native') {
-      for (const row of refs.MR.ROW_STATE_DEFAULTS.get(r.page) ?? []) if (row === r.cursor - 1) for (const c of [41 + row, 48 + row, 55 + row, 62 + row]) allowed.add(c);      // not a predicate: the allowed row backgrounds (reference data)
-    }
+    for (const row of model.s_rows) if (row === model.cursor_row) for (const c of [41 + row, 48 + row, 55 + row, 62 + row]) allowed.add(c);      // not a predicate: the allowed row backgrounds (reference data)
     if (!eq(!!(diff.size && [...diff].every((c) => allowed.has(c))), true)) p8.push(`${r.label}: reference elements changed outside the row backgrounds: ${show(sortedItems(diff))}`);
   }
   group('8 cursor rows 3 (page 1) and 7 (page 5): only the row backgrounds change (state and LUT), and on a row with s != 0 its label and value style (7 -> 8); calls and buffers as predicted (groups 2/3)', p8, results.some((r) => r.cursor !== 1));
@@ -857,12 +858,18 @@ function lut_rule(refs) {
   return problems;
 }
 
-// The reference models cursor-memory values 1..rows only; other values, tabs other than Setup and a type-4 record with
-// string id 0 must be refused, not predicted.
+// The reference's cursor rule (refs/menuref.mjs INPUTS cursor_row) on values outside 1..rows: 0 the last row, past the
+// rows the first (the lab's rows: page 2 0 -> 2 and 5 -> 0, page 1 7 -> 0); a cursor value that is not an integer, tabs
+// other than Setup and a type-4 record with string id 0 must be refused, not predicted.
 function cursor_range(refs) {
   const ref = refs.get('en'), problems = [];
-  for (const [page, cursor] of [[2, 0], [2, 4], [2, 5], [1, 7], [1, -1]]) {
-    try { ref.page(page, cursor); if (!eq(false, true)) problems.push(`reference predicts page ${page} cursor ${cursor}`); } catch (e) { if (!isValueError(e)) throw e; }
+  for (const [page, cursor, row] of [[2, 0, 2], [2, 4, 0], [2, 5, 0], [1, 7, 0], [1, -1, 0], [1, 6, 5]]) {
+    let got;
+    try { got = ref.page(page, cursor).cursor_row; } catch (e) { if (!isValueError(e)) throw e; got = `refused: ${e.message}`; }
+    if (!eq(got, row)) problems.push(`reference's cursor row on page ${page} for cursor ${cursor}: ${show(got)}, want ${row}`);
+  }
+  for (const cursor of [1.5, null]) {
+    try { ref.page(1, cursor); if (!eq(false, true)) problems.push(`reference predicts page 1 cursor ${cursor}`); } catch (e) { if (!isValueError(e)) throw e; }
   }
   try { ref.page(1, 3, null, 5); if (!eq(false, true)) problems.push('reference predicts tab 5 page 1 cursor 3 (the lab draws its labels in styles 7/8)'); } catch (e) { if (!isValueError(e)) throw e; }
   try { ref.record_widgets(new Map(), 0, 1, { type: 4, id: 0, literal: null, style: 1 }, 8); if (!eq(false, true)) problems.push('reference predicts a type-4 record with string id 0'); } catch (e) { if (!isValueError(e)) throw e; }
@@ -890,7 +897,7 @@ function negative_controls(refs, by, models, rasters) {
   const clone = (e, kw = {}) => new MR.Element(e.layer, e.kind, e.child, { ...e.data, ...kw });
   const els = model.elements;
   detected(els.map((e) => (e.kind === 'text' && e.child >= 62 && e.child <= 68 ? clone(e, { align: [0, e.data.align[1]] }) : e)), 'values left-aligned');
-  const nxt = ref.page(1, 1, refs.store(new Map([[21, 1]])), undefined, STORE === 'native' ? MR.ROW_STATE_DEFAULTS.get(1) ?? new Set() : new Set());
+  const nxt = ref.page(1, 1, refs.store(new Map([[21, 1]])), undefined, refs.restricted());
   detected(nxt.elements, 'value lookup takes the next list entry');
   detected(els.map((e) => (e.kind === 'text' && e.data.colour === 13 ? clone(e, { colour: 22 }) : e)), 'colour 22 for style 1');
   const shift = (e) => {

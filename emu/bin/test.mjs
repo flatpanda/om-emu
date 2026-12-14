@@ -1170,6 +1170,16 @@ if (take("touch in play")) {
   [...tt.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += tt.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the Setup menu's row state s and cursor-memory rule (test_menurow.mjs, E143): the rule's units, then menu sessions on
+// the six Setup pages (blank-store defaults) and two with the empty store: the lab's cursor rows, label styles and
+// canExecute answers against refs/menuref.mjs (cursor_row, RESTRICTED_DEFAULTS), with the controls
+if (take("menu row state and cursor memory")) {
+  const { menuRowUnits, menuRowSession } = await import('../test/test_menurow.mjs');
+  const mu = menuRowUnits(), ms = await menuRowSession();
+  console.log(`menu row state and cursor memory: the rule ${mu.checks - mu.bad.length}/${mu.checks}; the sessions ${ms.checks - ms.bad.length}/${ms.checks}`);
+  [...mu.bad, ...ms.bad].forEach((x) => console.log('  ', x));
+  bad += mu.bad.length + ms.bad.length;
+}
 // bin/nav.mjs's session: its bring-up's checks by the body's rules, OPEN at the build's index of E143's message to the
 // state named SS_MENU/ID_ST_MENU, DOWN, MENU, MENU; E143 here, the bodies of NAV_BODIES each in a process of its own,
 // four at a time (test_nav.mjs)

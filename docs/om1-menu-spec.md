@@ -160,7 +160,7 @@ whatever the page id.
 | +128 / +129 | `0x511be42c` / `0x511be471` | page index + 1 / page count |
 | +132 + 108r labels | `0x511be699` | label descriptor, +8 = 0 |
 | +888 + 108r values | `0x511beb9a` | section 4 |
-| row style (+6 of both) | `0x511be6ac..0x511be711` | f == 2: 1 on the cursor row, else 7; f != 2: 1 if s == 0, else 8 on the cursor row, 7 elsewhere; s = `0x511bdb2c(model, 0, r)` (not decoded) |
+| row style (+6 of both) | `0x511be6ac..0x511be711` | f == 2: 1 on the cursor row, else 7; f != 2: 1 if s == 0, else 8 on the cursor row, 7 elsewhere; s = `0x511bdb2c(model, 0, r)` (section 17) |
 | +1910 / +1994 / +2282 per-row codes | same | 94 / 95 / 96 with the styles 1 / 7 / 8 |
 | +2289 + 2r row backgrounds {state+1, code} | `0x511be789..0x511be7cc`, all 7 slots | f == 2: {2, 11} on the cursor row, hidden elsewhere; else {1, 5} on the cursor row, {2, 11} elsewhere |
 | +2303, +2412.. | `0x511be319..4d`, `0x511be8c9..` | My Menu empty flag 0; container flags 0 (X) |
@@ -232,9 +232,9 @@ not derived from code, each tested by `check_menu`:
 | input | tag | value |
 |---|---|---|
 | paint-pass FILL colours | X | GUI layer 0/1/2: 127 / 255 / 31; source not traced |
-| row state s | I | 0 on every row of the Setup tab except the rows below (`0x511bdb2c` level 0 -> `0x511b5689` -> item objects vt+12, not decoded); other tabs are refused, because the lab contradicts s = 0 there (tab 5 page 1, cursor 3: labels in colours 22/25, styles 7/8, not 13) |
-| row state with the defaults | X | M6: with the firmware defaults page 1 row 2 (video Card Slot Settings) and page 4 row 1 (Bluetooth), rows from 0, have s != 0 (style 7, colour 22; style 8 under the cursor); with M5's empty store s = 0 everywhere. Which store values the item objects test is not decoded (`ROW_STATE_DEFAULTS`) |
-| cursor row | I | cursor-memory value - 1, for values 1..rows of the page only; other values are refused (the path value + 1 (`0x511bdfea`) -> kind-6 object +140 -> level 0 is not decoded; observed in the lab, not modelled: page 2 (3 rows) 0 -> row 3 and 5 -> row 1, page 1 (6 rows) 7 -> row 1, rows counted from 1) |
+| row state s | D | 1 where canExecute of the row's item answers 0, else 0 (section 17; `row_items`); canExecute's answers are the input below; other tabs are refused (their answers are not observed; tab 5 page 1, cursor 3, draws labels in colours 22/25, styles 7/8) |
+| canExecute's answers | X | with the firmware defaults 0 for items 1131 (page 1 row 2, video Card Slot Settings) and 2031 (page 4 row 1, Bluetooth), rows from 0, 1 for every other Setup item (style 7, colour 22; style 8 under the cursor); with M5's empty store 1 for every item (`RESTRICTED_DEFAULTS`; the restriction table is not modelled, section 17) |
+| cursor row | D | `cursor_row(v, rows)` (section 17): v + 1 = 0 -> row 0; v = 0 -> the last row; else (v - 1) & 0xffff if below rows, else row 0; so v - 1 for 1..rows (X: page 2 (3 rows) 0 -> row 2 and 5 -> row 0, page 1 (6 rows) 7 -> row 0, rows from 0); a value that is not an integer is refused |
 | paint order, layer | I | per layer: the FILL, then visible children in index order; layer = descriptor +16 - 1 |
 | text box | I | (0, 0, w-1, h-1), origin = rect (x, y) |
 | second pass | I | the band repaint leaves the displayed buffers equal to the first pass |
@@ -252,7 +252,7 @@ the 2nd row).
 
 ## 11. Verification (`emu/checks/check_menu.mjs`)
 
-Default matrix (native store since M6): pages 1-6 en (U1 A), page 6 ja (A), page 1 ja/zh-CN (A), page 1 en/ja/zh-CN and page 5 en (B), page 1 en refuse, EVF page 1 en (A), EVF page 1 en in the EVF layout (A, A15; M8), seeded page 5, cursor 3 (page 1) and 7 (page 5), plus two G2 sessions (display only on K-native). `--quick` is one session (page 1 en, A) without G2; a group with no session of its kind prints [skip]. Groups: 0 offline (also: the reference refuses cursor values outside 1..rows and tabs other than Setup); 1 bring-up, S-SEND/S-PROP sites, a value for every native settings read, no unlisted hook outside display runs, and G2 (with a direct test of the S-SEND rule); 2 the first pass's DrawText, image and FILL calls equal the reference in order; 3 displayed buffers equal the raster under A and B; 4 the refused BITMAPs in the default model equal the prediction (direct draws; kind-3 path refusals are counted, not predicted); 5 composites equal `check_display.reference()`, the only VSC error is PAL_UNWRITTEN for OSD2 index 255 with the predicted count, U1 A/B differences pinned (page 1: en 0, ja 20, zh-CN 1; page 5 en 3 pixels); 6 EVF (without the B2 inputs: the TFT layout, same buffers as the TFT session; M8 adds `p1-en-evflayout-A`, S-TAKEOVER and H-CONNECT on the EVF, compared in groups 2/3/5 against `Reference(layout=0)` with the composite under A15, mode byte 0 at the menu); 7 seed; 8 cursor; 9 negative controls; 10 notes (default mode only; `--write-notes` is refused with other modes). `--full`: pages 1-6 x 3 languages x A/B. `--mutants`: a child killed on timeout must leave no process or temporary directory, then five broken harnesses (S-PERSIST page + 1, no CTORS, no engine interrupt in settle, S-PROP off, composite against the other device's reference) must be reported. Page 6 masks the clock (`0x511bf7a2`) and firmware-version (`0x511bf8d2`) cells; the language row is a normal value cell. The reference store is the settings reference's (`emu/refs/settings.mjs`) defaults overlaid with the session's S-PERSIST writes (language 3009, tab, page, cursor memory) and the seed. `--store empty` (`OM_MENU_STORE=empty`) runs M5's empty store on pages 1-5 only: page 6 checks the SCPU signature the native DB init writes (reg0 = 0xa8); without it the page takes the SCPU clock-set path (command 0x20041001 at `0x5004e35f`) and the CPU traps at `0x00008959` (which call jumps there is not traced). The notes are compared only in the default native run.
+Default matrix (native store since M6): pages 1-6 en (U1 A), page 6 ja (A), page 1 ja/zh-CN (A), page 1 en/ja/zh-CN and page 5 en (B), page 1 en refuse, EVF page 1 en (A), EVF page 1 en in the EVF layout (A, A15; M8), seeded page 5, cursor 3 (page 1) and 7 (page 5), plus two G2 sessions (display only on K-native). `--quick` is one session (page 1 en, A) without G2; a group with no session of its kind prints [skip]. Groups: 0 offline (also: the reference's cursor rows for values outside 1..rows, and it refuses non-integer values and tabs other than Setup); 1 bring-up, S-SEND/S-PROP sites, a value for every native settings read, no unlisted hook outside display runs, and G2 (with a direct test of the S-SEND rule); 2 the first pass's DrawText, image and FILL calls equal the reference in order; 3 displayed buffers equal the raster under A and B; 4 the refused BITMAPs in the default model equal the prediction (direct draws; kind-3 path refusals are counted, not predicted); 5 composites equal `check_display.reference()`, the only VSC error is PAL_UNWRITTEN for OSD2 index 255 with the predicted count, U1 A/B differences pinned (page 1: en 0, ja 20, zh-CN 1; page 5 en 3 pixels); 6 EVF (without the B2 inputs: the TFT layout, same buffers as the TFT session; M8 adds `p1-en-evflayout-A`, S-TAKEOVER and H-CONNECT on the EVF, compared in groups 2/3/5 against `Reference(layout=0)` with the composite under A15, mode byte 0 at the menu); 7 seed; 8 cursor; 9 negative controls; 10 notes (default mode only; `--write-notes` is refused with other modes). `--full`: pages 1-6 x 3 languages x A/B. `--mutants`: a child killed on timeout must leave no process or temporary directory, then five broken harnesses (S-PERSIST page + 1, no CTORS, no engine interrupt in settle, S-PROP off, composite against the other device's reference) must be reported. Page 6 masks the clock (`0x511bf7a2`) and firmware-version (`0x511bf8d2`) cells; the language row is a normal value cell. The reference store is the settings reference's (`emu/refs/settings.mjs`) defaults overlaid with the session's S-PERSIST writes (language 3009, tab, page, cursor memory) and the seed. `--store empty` (`OM_MENU_STORE=empty`) runs M5's empty store on pages 1-5 only: page 6 checks the SCPU signature the native DB init writes (reg0 = 0xa8); without it the page takes the SCPU clock-set path (command 0x20041001 at `0x5004e35f`) and the CPU traps at `0x00008959` (which call jumps there is not traced). The notes are compared only in the default native run.
 
 ## 12. Open items
 
@@ -268,7 +268,7 @@ Default matrix (native store since M6): pages 1-6 en (U1 A), page 6 ja (A), page
 | R1 | image placement in the rect | read (section 5) |
 | R2 | page bars | read (section 7) |
 | R3 | tab states | read (section 6/7) |
-| R4 | f read (1; 2 while a value popup is open, M6); s not decoded (Setup tab only, two rows with s != 0 under the defaults); cursor values outside 1..rows not modelled | partly open |
+| R4 | f read (1; 2 while a value popup is open, M6); s and the cursor rule read (section 17); canExecute's restriction rows not modelled (an input), other tabs refused | partly open |
 | S-SEND | queue 10 cmd 10 from the menu entry dropped; the receiver's effect | open |
 | S-PROP | property 4513 for the GUI = the display device; the branch it selects | open (needed: without it nothing is shown) |
 | R5 | handlers `0x511bf596`, `0x511bf765` | read (section 16); `0x511bf7a2`, `0x511bf8d2` (page 6) open |
@@ -333,7 +333,7 @@ harness SET uses (settings spec 2, 5); every write seen has d1 = 0, a value in a
 | open | D | 0x87: tab = 1881, page = 1882, row from memory, when 1879 (Menu Start Position) = 0; 1: tab 1 page 1; 2: My Menu (13.8); writes 1446..1449 = 3200 (X) |
 | close | X | MENU on a page: state 0x0104 SS_COMMON/ID_ST_BLACK_SCREEN; writes only the memories that differ from the store: 1881 (tab id), 1882 (page), the page's cursor memory (row + 1); 1882 is the internal page on My Menu (see mymenu), and there (no rows, no cursor slot in variable 226) the internal page's memory = 2: 1920 for page 1, 1924 for page 5 (`LEFT MENU` from tab 1 page 1 writes 1881 = 8, 1882 = 5, 1924 = 2), meaning unknown; a second MENU with those stored writes nothing |
 | ok | X | OK opens a sub-screen: a panel (Card Formatting 386 "Select Card to Set Up", still Card Slot Settings 339) or a value popup drawn by the viewer (variable 226 f = 2; Sleep, File Name, Auto Power Off) |
-| unselectable | X | OK on a row with s != 0 shows a box "This item cannot be selected for the following reason." with a per-row reason over the page (page 1 row 2: "Camera Settings or Status"; page 4 row 1: "[phone icon] Initial Setting not performed"); MENU closes it. Variable 226 shows no change, so the nav harness (`screen_of` in `nav.mjs`) classifies the screen as 'page' and the Nav reference refuses OK on such rows |
+| unselectable | X | OK on a row with s != 0 shows a box "This item cannot be selected for the following reason." with a per-row reason over the page (page 1 row 2: "Camera Settings or Status"; page 4 row 1: "[phone icon] Initial Setting not performed"); MENU closes it. Variable 226 shows no change, so the nav harness (`screen_of` in `nav.mjs`) classifies the screen as 'page' and the Nav reference refuses OK on such rows (a Setup row whose item is in `RESTRICTED_DEFAULTS`, section 17) |
 | back | X | MENU in a sub-screen or an unconfirmed popup: back to the page, same row |
 | help | X | INFO on a page shows the cursor row's help box (variable 226 +2421 = 1); INFO again, or DOWN, closes it with the row unchanged |
 | noop | X | OFF messages change nothing |
@@ -592,3 +592,63 @@ handler's reading of a non-zero word, never drawn in the lab. The row codes for 
 glyph sets 95 and 96) are read but not drawn, because both adjust rows have style 1 in every session tried. The
 strings 69..82 and 125..131 (B+1644, B+1784, B+2086) belong to page 6's handlers `0x511bf7a2` and `0x511bf8d2`,
 still unverified there, and the cross drawn for a character without an image is not modelled.
+
+## 17. Row state s and the cursor memory (2026-12-13)
+
+Both come from the page's level-0 object, which one builder fills; read from code (D) and checked against the lab's
+menu (X, `emu/test/test_menurow.mjs`). Kinds below are the object's page ids, the group id of section 3 + 4 (Setup
+pages 1-6: 238..243; the row order's `page id + 4`).
+
+**The getter (D).** `0x511bdb2c(model, 0, r)` calls `0x511b5689(model, 0, r)`: model +44 points at 8-byte entries {u16
+level, u16 step, object} (+48 their count); for level 0 it returns the object's vt+12 at index r + step x
+`0x511b5768(...)` (a scroll term, not read; X: indices 0..5 on page 1). The object is of class
+`0x614dbaac` (X): vt+4 `0x511702eb` = u16 +74 (the cursor row), vt+8 `0x511702f1` = u16 +72 (rows), vt+12
+`0x51170321(i)` = u16 (+76)[i], or 1 when +72 = 0 or i > +72 - 1.
+
+**The object (D, X).** The cursor path reads the page's cursor memory v with the API vt+12 into a 32-bit word cleared
+first (`0x511bdfd5..0x511bdfe8`), passes {group id, m = v + 1} (`0x511bdfea..0x511bdffa`) to `0x5115bb61(6, ...)`,
+whose kind 6 reaches the factory `0x5117027b` with {kind, m} (X: page 1, v = 3: {234, 4} at `0x511bdffe`, {238, 4}
+at the factory). `0x51170a4f` sets the vtable, +92 = 1, +72 = 0, +76 / +80 / +84 = 0, +88 = +90 = 0xffff, +64 = kind,
++68 = m, +74 = 0, and `0x511703c7` calls the kind's builder from `0x614dacf8` (108 x {u16 kind, fn}; no entry:
+`0x51170460`). Kinds 88..94 and 207..243, the Setup pages among them, have `0x51170a91`.
+
+**The builder `0x51170a91` (D).**
+
+| step | code | what |
+|---|---|---|
+| variant | `0x51170aad..0x51170aeb` | settings 1325 and 44 (API vt+12): variant 11 when both are 1 and the kind is 88, else 0 |
+| rows | `0x51170af0..0x51170b45` | the kind's list of that variant in `0x614da31c` (37 x {u16 kind, u16 lists, {u16 variant, u16 n, u16 *items}}): +72 = n, +84 = a copy of the items |
+| states | `0x51170b5c..0x51170b7b` | +76 = n u16; +80 (8 bytes per row) from `0x51171ffc` (not read) |
+| item | `0x51170b99..0x51170bd4` | +84[i], replaced by its fn() where `0x614db058` ({u16 item, fn}, ended by 3200) names it: items 10, 860, 1098, 861, 1100, no Setup item |
+| s | `0x51170bd5..0x51170c18` | canExecute: `0x50b012a0()`'s vt+0 (`0x50b01314`, X) of the item; 1 -> (+76)[i] = 0; else (+76)[i] = 1 and +80[i] = {1, item} |
+| first / last | `0x51170bf0..0x51170c34` | +88 = the first row, +90 the last, of the rows with state 0 and, while +92 != 0, the rows with state 1 too |
+| cursor | `0x51170c47..0x51170c72` | m = +68 (32 bits): 0 -> +74 = +88; 1 -> +74 = +90; else +74 = (m - 2) as u16, kept if below n, else +88 |
+
+canExecute (`0x50b01314` -> `0x50b7ae3f`) evaluates the item's row of the restriction table and answers 1 where no
+condition restricts (docs/model-survey.md finding 138; docs/hle-gaps/4.3.md has 1131's conditions). So, on a
+Setup page (variant 0, no replaced item, +92 = 1, so +88 = 0 and +90 = rows - 1):
+
+- s(r) = 1 when canExecute(items[r]) answers 0, else 0. The labels and values then take styles 7 / 8 (section 6).
+- cursor row = `cursor_row(v, rows)`: v + 1 = 0 (v = -1 or 0xffffffff) -> 0; v = 0 -> rows - 1; v in 1..rows -> v - 1;
+  otherwise (v - 1) & 0xffff where that is below rows (v = 65538 -> 1), else 0. The store's allowed list of the cursor
+  memories is 1..7 (X: S-PERSIST refuses 65538), so the values outside 1..rows a session reaches are 0 (M5's empty
+  store) and rows + 1..7.
+
+**In the lab (X, `test_menurow.mjs` menuRowSession).** The builder queries each page's items in row order; with the
+firmware defaults canExecute answers 0 for 1131 (page 1 row 2) and 2031 (page 4 row 1) and 1 for every other item of
+pages 1-6; with M5's empty store 1 for every item (pages 1 and 2). The cursor rows: page 1, v = 7 -> 0 (+68 = 8);
+page 2, v = 5 -> 0 (+68 = 6); page 2 with the empty store's 0 -> 2 (+68 = 1); page 4, v = 2 -> 1, the Bluetooth row in
+style 8. Variable 226's cursor row and label styles equal the reference's on all eight sessions.
+
+**The reference.** `emu/refs/menuref.mjs` reads the rows' items from `0x614da31c` (`row_items`; it refuses kind 88,
+an item in `0x614db058` and a list that is not the label order), takes s from the items of `RESTRICTED_DEFAULTS`
+(`check_menu`'s native store; none with `--store empty`) and the cursor row from `cursor_row`; `Nav` enters a page
+on OPEN by the same rule and refuses OK on a Setup row whose item is restricted. check_menu group 0 pins the cursor
+rows of values 0, 4, 5, 7, -1 (and refuses 1.5 and null); `test_menurow.mjs` pins the rule's vectors (the units, in
+`bin/test-pure.mjs` too) and the sessions, with two controls: without the restricted items the reference mispredicts
+pages 1 and 4, and v - 1 is not the lab's row for 0, 5 and 7.
+
+**Open.** canExecute's restriction rows are not modelled, so the restricted items are an input (X) per store; which
+of 2031's conditions restricts it is not read (1131's are in docs/hle-gaps/4.3.md). Other tabs stay refused: their
+items' answers are not observed. `0x511b5768`'s scroll term (pages over 7 rows; none on Setup), kind 88's variant 11
+and `0x51171ffc` are not read. The paint pass's FILL colours 127 / 255 / 31 remain observed only (section 10).

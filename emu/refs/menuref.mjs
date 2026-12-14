@@ -15,9 +15,9 @@ export const STRIDE = 1664, ROWS = 1200, SETUP_TAB_ID = 7;
 export const LUT_LIMIT = new Map([[0, 256], [1, 256], [2, 64]]);
 export const INPUTS = {
   clear: ['X', 'paint-pass FILL colour per GUI layer 127 / 255 / 31; the source of these values is not traced'],
-  row_state_s: ['I', 's (0x511bdb2c level 0 -> 0x511b5689, item objects vt+12) taken as 0 on every row of the Setup tab except the rows of ROW_STATE_DEFAULTS; not decoded (R4). Other tabs are refused: on tab 5 page 1 the lab drew the labels in colours 22/25 (styles 7/8, s != 0), not 13'],
-  row_state_defaults: ['X', 's != 0 with the blank-store defaults on page 1 row 2 (video Card Slot Settings) and page 4 row 1 (Bluetooth), rows from 0: the lab draws them in style 7 (colour 22); s = 0 on every other Setup row (pages 1-6, en, M6 lab). With the empty store of M5 s = 0 everywhere. Which store values the item objects test is not decoded'],
-  cursor_row: ['I', 'cursor row = cursor-memory value - 1 for values 1..rows only; the path 0x511bdfea (value + 1) -> kind-6 object +140 -> level-0 object is not decoded, and other values are refused. Lab observations (X, not modelled; rows counted from 1): page 2 (3 rows) value 0 -> row 3 and value 5 -> row 1; page 1 value 7 -> row 1'],
+  row_state_s: ['D', "s = 0x511bdb2c(model, 0, r) -> 0x511b5689: the page's level-0 object (class 0x614dbaac) vt+12 = 0x51170321, its u16 state[r] (+76; 1 for r past the +72 rows). The Setup pages' builder 0x51170a91 (page kinds 88..94 and 207..243 in 0x614dacf8) stores state[r] = 0 where canExecute (0x50b012a0 slot 0 vt+0 = 0x50b01314 -> 0x50b7ae3f) of the row's item answers 1, else 1 (0x51170bd5..0x51170c04); the item is entry r of the kind's row list in 0x614da31c (variant 0 except on kind 88), unless the table 0x614db058 replaces it (no Setup item is there). canExecute's restriction table is not modelled: its answers are the input row_state_defaults. Other tabs are refused: their answers are not observed"],
+  row_state_defaults: ['X', 'canExecute answers 0 (s = 1) for items 1131 (video Card Slot Settings, page 1) and 2031 (Bluetooth, page 4) with the blank-store defaults and 1 for every other Setup item (RESTRICTED_DEFAULTS; the query per row read at 0x51170be3 in the lab, pages 1-6); with M5\'s empty store 1 for every Setup item'],
+  cursor_row: ['D', "the page's level-0 object is built (kind-6 factory 0x5117027b -> 0x51170a4f) with +68 = m = v + 1, v the cursor memory as the store's 32-bit word (0x511bdfea); the builder ends (0x51170c47..0x51170c72): m = 0 -> the first row (+88), m = 1 -> the last row (+90), else r = (m - 2) & 0xffff, r if r < rows, else the first row; +92 = 1 (0x51170a62) makes every row count for +88/+90 (0x51170c1b..0x51170c34), so first = 0 and last = rows - 1 (cursor_row). Lab (X): page 2 (3 rows) v 0 -> row 2 and v 5 -> row 0, page 1 v 7 -> row 0, rows from 0"],
   paint_order: ['I', 'per GUI layer (descriptor +16 - 1): FILL of the panel, then the visible children in index order'],
   text_box: ['I', "text widget DrawText box = (0, 0, w-1, h-1), gc+12/+14 = -(x, y) of the layout's rect"],
   second_pass: ['I', 'the second paint (message 0x1002, tab band clip (130,0)-(769,61)) repaints the band with the same content: the displayed buffers equal the first pass'],
@@ -29,7 +29,44 @@ export const INPUTS = {
 };
 export const CLEAR = new Map([[0, 127], [1, 255], [2, 31]]);
 export const F_LEVEL = 1, S_ROW = 0;
-export const ROW_STATE_DEFAULTS = new Map([[1, new Set([2])], [4, new Set([1])]]);
+// INPUTS row_state_defaults: the Setup items canExecute restricts with the blank-store defaults (X)
+export const RESTRICTED_DEFAULTS = new Set([1131, 2031]);
+// the builder's row lists (0x51170afb: {u16 kind, u16 count, lists {u16 variant, u16 count, u16 *items}}, 37 kinds) and
+// the item replacement table (0x51170ba3: {u16 item, fn}, ended by item 3200)
+export const ROW_LISTS = 0x614DA31C, ROW_LIST_KINDS = 37, ITEM_REMAP = 0x614DB058, ITEM_REMAP_END = 3200;
+// INPUTS cursor_row: the row the builder 0x51170a91 sets for cursor memory v on a page of `rows` rows (0x51170c47..72)
+export function cursor_row(v, rows) {
+  if (!Number.isInteger(rows) || rows < 1 || rows > 0xFFFF) throw new ValueError(`cursor_row: ${rows} rows`);
+  if (!Number.isInteger(v) || v < -0x80000000 || v > 0xFFFFFFFF) throw new ValueError(`cursor memory ${v}: not a 32-bit store word`);
+  const m = (v + 1) >>> 0;                  // +68 (0x511bdfea: value + 2 - 1)
+  if (m === 0) return 0;                    // +88: the first row
+  if (m === 1) return rows - 1;             // +90: the last row
+  const r = (m - 2) & 0xFFFF;               // movhu to +74, exthu
+  return r < rows ? r : 0;
+}
+// The items of a Setup page's rows as the builder 0x51170a91 reads them: the variant-0 list of kind page id + 4
+// (0x51170af0..0x51170b45), none in the replacement table (0x51170ba3..0x51170bd4).
+export function row_items(img, pageId) {
+  const kind = pageId + 4;
+  if (kind === 88) throw new ValueError('kind 88: the builder picks variant 11 by settings 1325 and 44 (0x51170aad..0x51170aeb): not modelled');
+  const remap = new Set();
+  for (let a = ITEM_REMAP; ; a += 8) { const id = img.u16(a); if (id === ITEM_REMAP_END) break; remap.add(id); if (remap.size > 256) throw new ValueError('item replacement table: no end'); }
+  for (let k = 0; k < ROW_LIST_KINDS; k++) {
+    const a = ROW_LISTS + 8 * k;
+    if (img.u16(a) !== kind) continue;
+    const n = img.u16(a + 2), p = img.u32(a + 4);
+    for (let j = 0; j < n; j++) {
+      if (img.u16(p + 8 * j) !== 0) continue;
+      const c = img.u16(p + 8 * j + 2), q = img.u32(p + 8 * j + 4);
+      const items = range(0, c).map((i) => img.u16(q + 2 * i));
+      const swapped = items.filter((x) => remap.has(x));
+      if (swapped.length) throw new ValueError(`page 0x${pageId.toString(16)}: items ${swapped.join(', ')} are in the replacement table 0x614db058: not modelled`);
+      return items;
+    }
+    throw new ValueError(`page 0x${pageId.toString(16)}: no variant-0 row list`);
+  }
+  throw new ValueError(`page 0x${pageId.toString(16)}: kind ${kind} not in the row lists`);
+}
 export const CARD_SLOT = 0x511BF488, SAVE_FOLDER = 0x511BF4F4, DPI = 0x511BF55D;
 // Handler 0x511bf596 (Monitor Adjust 5339, EVF Adjust 3416; menu spec section 16): it leaves the value record zeroed
 // (the viewer's clear of variable 226 at 0x511be0ed: INPUTS type0) and writes the row's glyph strings and icon flags
@@ -148,10 +185,11 @@ export class Reference {
   }
   // ---- the page model
   // Elements of Setup page `page` (1-based) with cursor-memory value `cursor` and store values (a mapping with get(id,
-  // default)). Returns {page_id, elements, unverified, var, theme, cursor_row}. s_rows: rows with s != 0.
-  page(page, cursor, store = null, tab = SETUP_TAB_ID, s_rows = new Set()) {
+  // default)). Returns {page_id, elements, unverified, var, theme, cursor_row, s_rows}. restricted: the items whose
+  // canExecute answers 0 (INPUTS row_state_s; RESTRICTED_DEFAULTS with the blank-store defaults, none with M5's empty store).
+  page(page, cursor, store = null, tab = SETUP_TAB_ID, restricted = new Set()) {
     const M = this.M;
-    if (tab !== SETUP_TAB_ID) throw new ValueError(`tab ${tab}: only the Setup tab (${SETUP_TAB_ID}) is modelled; the row state s is taken as 0 (INPUTS row_state_s), which the lab contradicts on other tabs`);
+    if (tab !== SETUP_TAB_ID) throw new ValueError(`tab ${tab}: only the Setup tab (${SETUP_TAB_ID}) is modelled; the row state s needs canExecute's answers for the rows' items (INPUTS row_state_s), observed on the Setup tab only`);
     store = store ?? { get: (sid, d = 0) => d };
     const t = M.tab_entry(this.img, tab);
     const tabIndex = t.index;
@@ -162,8 +200,10 @@ export class Reference {
     const g = this.groups.get(pageId);
     const rowModes = g.labels.map((x) => x.key);
     const nRows = Math.min(rowModes.length, 7);
-    if (!(cursor >= 1 && cursor <= nRows)) throw new ValueError(`cursor memory ${cursor} on page ${page} (${nRows} rows): only 1..${nRows} is modelled (the firmware path 0x511bdfea -> level 0 is not decoded)`);
-    const cursorRow = cursor - 1;
+    const items = row_items(this.img, pageId);
+    if (items.length !== rowModes.length || items.some((x, r) => x !== rowModes[r])) throw new ValueError(`page 0x${pageId.toString(16)}: row list ${items.join(', ')} is not the label order ${rowModes.join(', ')}`);
+    const cursorRow = cursor_row(cursor, nRows);
+    const sRows = new Set();
     const unverified = [];
     const f = F_LEVEL;
     const tabs = range(0, 8).map((i) => (i === tabIndex ? 1 : 3));
@@ -174,7 +214,8 @@ export class Reference {
       let style;
       if (f === 2) style = r === cursorRow ? 1 : 7;
       else {
-        const s = s_rows.has(r) ? 1 : S_ROW;
+        const s = restricted.has(items[r]) ? 1 : S_ROW;
+        if (s) sRows.add(r);
         style = s === 0 ? 1 : r === cursorRow ? 8 : 7;
       }
       const [value, source] = this.value_record(g, mode, store);
@@ -222,7 +263,7 @@ export class Reference {
       elements.push(this.element(layer, 'fill', null, { x: 0, y: 0, w: this.W, h: this.H, colour: CLEAR.get(layer) }));
       for (const child of children) if (this.panel.get(child).h16 - 1 === layer) elements.push(...this.draw(child, widgets.get(child), layer));
     }
-    return { page_id: pageId, elements, unverified, var: v, theme, cursor_row: cursorRow };
+    return { page_id: pageId, elements, unverified, var: v, theme, cursor_row: cursorRow, s_rows: sRows };
   }
   // Value cell of a row: [record or null, source].
   value_record(g, mode, store) {
@@ -461,7 +502,7 @@ export const NAV_RULES = {
   updown: ['X', 'DOWN/UP: row +1/-1 modulo the rows of the page (rows = min(labels, 7)); both wraps observed'],
   page: ['D', 'RIGHT and MAIN+1 (data -1): next page (0x511bd37c); at the tab\'s last page (tab table +2) the next tab (index + 1 modulo 8, the constant 8 of 0x511bd96f) page 1. LEFT and MAIN-1 (data +1): previous page (0x511bd256); at page 1 the previous tab (modulo 8), its last page. The main dial at an edge reads 2010 (Dial Settings, Loop in Menu Tab): non-zero (1, Yes) keeps the tab, its page 1 / last page (0x511bd2ec..0x511bd30d, 0x511bd41e..0x511bd43f); the keys never read it. The main dial handler 0x511bd4ad passes data < 0 to the next-page path, data >= 0 to the previous-page path'],
   tab: ['D', 'SUB-1 (data +1): tab index + 1 modulo 8; SUB+1 (data -1): tab index - 1 modulo 8; page 1 (0x511bd526: data < 0 previous, >= 0 next; 2010 is not read)'],
-  entry_cursor: ['D', "the page actuator 0x511bde6b enters a page with row = its cursor memory (tab table +8 list) - 1 when 1878 (Menu Cursor Settings, Page Cursor Position) = 1 (Save), or on OPEN when 1879 (Menu Start Position) = 0 (Recently); otherwise row 0. With 1878 = 1 a page change first writes the page left's cursor memory = its row + 1 (My Menu: 2, as close) when it differs"],
+  entry_cursor: ['D', "the page actuator 0x511bde6b enters a page with row = cursor_row(its cursor memory (tab table +8 list), rows) (INPUTS cursor_row, D; memory - 1 for 1..rows) when 1878 (Menu Cursor Settings, Page Cursor Position) = 1 (Save), or on OPEN when 1879 (Menu Start Position) = 0 (Recently); otherwise row 0. With 1878 = 1 a page change first writes the page left's cursor memory = its row + 1 (My Menu: 2, as close) when it differs"],
   open: ['D', 'OPEN (0x87), the viewer\'s init 0x511bd0f9..0x511bd1c3 by 1879 (Menu Start Position): 0 (Recently) tab index = 1881 - 1, page = 1882; 2 (My Menu) My Menu, its first page with items (none: page 1); otherwise (1, Shooting Menu 1) tab index 0 page 1; then the actuator in mode 1 (entry_cursor). Writes 1446..1449 = 3200 (d1 0; X)'],
   close: ['X', "MENU on a page: closed (0x0104); writes, d1 0, only the memories that differ from the store: 1881 = tab id, 1882 = page (on My Menu the GUI's internal page, see mymenu), the page's cursor memory = row + 1 (order not predicted); on My Menu (no rows) the internal page's memory = 2 (1920 for page 1, 1924 for page 5), meaning unknown (variable 226 has no cursor slot there)"],
   ok: ['X', 'OK on a row opens its sub-screen: a separate panel (Card Formatting: 386) or a value popup (variable 226 f = 2); which one per row is pinned in the notes, not predicted'],
@@ -484,10 +525,11 @@ export class NavRefusal extends ValueError {}
 const refuse = (m) => new NavRefusal(m);
 
 // Predicted menu state per script token. store: a mapping with get(id) (defaults + inputs); writes go to an overlay.
-//   new Nav(store, { image, M })
+//   new Nav(store, { image, M, restricted = RESTRICTED_DEFAULTS }) (restricted: INPUTS row_state_s)
 export class Nav {
-  constructor(store, { image, M }) {
+  constructor(store, { image, M, restricted = RESTRICTED_DEFAULTS }) {
     this.img = new M.Image(image);
+    this.restricted = restricted;
     this.tabs = M.tabs(this.img);
     this.groups = M.groups(this.img);
     this.store = store;
@@ -511,8 +553,8 @@ export class Nav {
     if (rows === 0) { this.row = null; return; }
     if (!(this.get(PAGE_CURSOR) === 1 || (open && this.get(START_POSITION) === 0))) { this.row = 0; return; }
     const mem = this.get(this.memory_id());
-    if (!Number.isInteger(mem) || !(mem >= 1 && mem <= rows)) throw refuse(`cursor memory ${this.memory_id()} = ${mem ?? null} outside 1..${rows}: not modelled`);
-    this.row = mem - 1;
+    if (!Number.isInteger(mem) || mem < -0x80000000 || mem > 0xFFFFFFFF) throw refuse(`cursor memory ${this.memory_id()} = ${mem ?? null}: not a 32-bit store word`);
+    this.row = cursor_row(mem, rows);
   }
   state(writes = []) {
     const t = this.tab !== null ? this.tabs.at(this.tab) : null;
@@ -596,7 +638,8 @@ export class Nav {
     } else if ((name === 'OK' || name === 'INFO') && this.row === null) {
       throw refuse(`${token} on a page without rows: not observed`);
     } else if (name === 'OK') {
-      if (this.tabs.at(this.tab).id === SETUP_TAB_ID && (ROW_STATE_DEFAULTS.get(this.page) ?? new Set()).has(this.row)) {
+      const t = this.tabs.at(this.tab);
+      if (t.id === SETUP_TAB_ID && this.restricted.has(row_items(this.img, t.pages.at(this.page - 1))[this.row])) {
         throw refuse(`OK on page ${this.page} row ${this.row} (s != 0): the firmware shows "This item cannot be selected" (X, NAV_RULES unselectable), which the nav reference does not classify`);
       }
       this.screen = 'ok';

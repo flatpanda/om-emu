@@ -166,11 +166,13 @@ export async function uiinInitSession() {
   // the cable in for both runs (env's usb_idle): the control (no-uiininit) can only start with it (play.mjs usbIdle),
   // and the default has none (docs/hle-gaps/4.3.md 4.3.28; 4.7.md 4.7.23), which moves the scan's reply (PC13) and the
   // screens after; the comparison is of the init against its stand-ins at one cable state
-  // On E147 the native run leaves UI_IN's start stage out (the mutant no-uiinstart): with it its four A/D polls run from
-  // the bring-up on (every 12 ms), the start ends 83 ms later and MENU and DOWN, keys of its A/D ladder, reach UI_IN
-  // through a poll, so the lab times are the polls' and not the init's (X; test_uiinstart.mjs, docs/hle-gaps/4.7.md
-  // 4.7.30). E143's and E146's one poll, the mode dial's, moves none of these steps (X)
-  const n = await startAndKeys(MODEL === 'E147' ? 'no-uiinstart' : null, 'in', B), o = await startAndKeys('no-uiininit', 'in', B);
+  // On E147 and E146 the native run leaves UI_IN's start stage out (the mutant no-uiinstart): on E147 its four A/D polls
+  // run from the bring-up on (every 12 ms), the start ends 83 ms later and MENU and DOWN, keys of its A/D ladder, reach
+  // UI_IN through a poll, so the lab times are the polls' and not the init's (X; test_uiinstart.mjs, docs/hle-gaps/4.7.md
+  // 4.7.30). On E146, whose MENU and DOWN go through the body expander's IRQ 320 path (4.7.31), the mode dial's one poll
+  // moves DOWN's step 13844 ns later than the control's (X, 2026-12-13; within the bound without the poll), so the
+  // poll's work and not the init's; E143's one poll moves none of these steps (X)
+  const n = await startAndKeys(MODEL !== 'E143' ? 'no-uiinstart' : null, 'in', B), o = await startAndKeys('no-uiininit', 'in', B);
   ok(n.used.includes('H-UIININIT') && n.used.includes('S-WAKEFACTOR') && !['S-BOOTKEY', 'H-UIINRING', 'H-UIINSCAN'].some((x) => n.used.includes(x)),
     `${MODEL}: the init's stand-ins: ${n.used.filter((x) => /UIIN|BOOTKEY|WAKE/.test(x))}`);
   ok(['S-BOOTKEY', 'H-UIINRING', 'H-UIINSCAN'].every((x) => o.used.includes(x)) && !o.used.includes('H-UIININIT'), `${MODEL}: control (no-uiininit): ${o.used.filter((x) => /UIIN|BOOTKEY|WAKE/.test(x))}`);

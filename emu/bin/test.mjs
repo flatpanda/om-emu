@@ -1732,6 +1732,22 @@ if (take("S-OUTDISP at the normal position")) {
   [...od.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += od.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// The EVF's OSD after the eye sensor's switch under the application (test_evfosd.mjs): OSD1's DMA enable and the OSD
+// planes' addresses steady over 40 frames across the double buffer's flips, the shooting information drawn on both
+// sides and the EVF start's image; the check's control on item 56's flicker. E143 here, E146 and E147 each in a
+// process of its own (docs/om1-shutter-spec.md section 7 item 56)
+if (take("the EVF's OSD after the switch")) {
+  const { evfOsdSession } = await import('../test/test_evfosd.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_evfosd.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const eo = await evfOsdSession();
+  const others = await Promise.all(runs.map(async ([m, p]) => {
+    const r = await p;
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`the EVF's OSD after the switch: ${eo.checks - eo.bad.length}/${eo.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...eo.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += eo.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // UI_IN's GIO key pins (H-GIOKEYS, src/dev/gio.mjs; test_giokeys.mjs, E143 here, E146 and E147 in their own
 // processes): the device's GIO groups on made-up pins; the touch INT's pin 110 in pin 108's group (A-TPINT); the
 // board's pins against the driver's tables; the key init reads and arms them at the idle levels; a tap still accepted;

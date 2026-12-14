@@ -1039,15 +1039,37 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    the case never arose. That the camera creates no root before the TFT's is the inference S-GUIOUT rests on (I).
    Also fixed: S-MODACK hooked OlyQeWr in place of S-DISPQ's hook, so in camapp mode the display manager's DISPLAY
    requests were queued instead of run at once; it now wraps S-DISPQ.
-56. **The EVF with the application running (X, open).** After a switch to the EVF the shooting information is not
-   repainted (only items the application updates later appear), and the EVF channel's OSD1 (the unscaled 1600 x 1200
-   plane that carries the EVF's bottom bar in the stand-in's sessions) is switched on and off from one frame to the
-   next: the DMA enable (`+0x060`, written at `0x501dfb0f`) is computed from the display state's buffer address per
-   plane (`0x501e236a..`: a plane whose address is 0 stays off), and OSD1's address alternates with 0 across the
-   double buffer. In the stand-in's sessions the TFT root is `0x62b80e24` and a second root has output 1 (the EVF);
-   with the application the TFT root is `0x62b82424`, `0x62b80e24` keeps output 0 and no root has output 1. Next:
-   why the application's start brings up a new root instead of the first one, and which root and buffers the EVF's
-   OSD1 needs.
+56. **The EVF with the application running (X, resolved: item 59; re-checked 2026-12-14).** After a switch to the EVF
+   the shooting information is not repainted (only items the application updates later appear), and the EVF channel's
+   OSD1 (the unscaled 1600 x 1200 plane that carries the EVF's bottom bar in the stand-in's sessions) is switched on and
+   off from one frame to the next: the DMA enable (`+0x060`, written at `0x501dfb0f`) is computed from the display
+   state's buffer address per plane (`0x501e236a..`: a plane whose address is 0 stays off), and OSD1's address
+   alternates with 0 across the double buffer. In the stand-in's sessions the TFT root is `0x62b80e24` and a second root
+   has output 1 (the EVF); with the application the TFT root is `0x62b82424`, `0x62b80e24` keeps output 0 and no root
+   has output 1. Next: why the application's start brings up a new root instead of the first one, and which root and
+   buffers the EVF's OSD1 needs.
+   **Re-checked 2026-12-14 (X; resolved by item 59's H-GUIBYAPP).** On today's E143 default (control camapp 3, take
+   native, the monitor's normal position), a start on the TFT, 2 s, then the eye sensor to the EVF (the firmware's own
+   switch: property 8, outputs 1 and 2 opened): over 163 frames (3 s) the EVF channel's latched DMAEN is `0x07` in
+   every frame (OSD1, OSD2, OSD3 on; no IMG plane), and the OSD addresses alternate between two non-zero sets, OSD1
+   `0x0b786200` (84 frames) and `0x0b7a4980` (79), OSD2 `0x0b749300` / `0x0b767a80`, OSD3 `0x0b7c3100` /
+   `0x0b7e1880`: the GUI's double buffer flips with all three layers on both sides, so OSD1's enable no longer flips.
+   The information is OSD1's alone (28714 pixels off the background, OSD2 and OSD3 empty): mode, shutter speed,
+   aperture, exposure scale and compensation, ISO, WB, card slot, remaining shots and recording time, and the AF
+   frame, the same on both sides of the buffer, and from the first frame after the switch the composite is byte for
+   byte the one a session started on the EVF shows after 2 s and after an EVF-TFT-EVF round trip (an EVF start shows
+   one more icon above the mode in its first second only). The same holds on E146 (OSD1) and on E147, whose
+   information is on OSD2 (59267 pixels) in its TFT-like layout and is complete from the fourth frame after the switch
+   (the first three lack the box at the top left, drawn last). `emu/test/test_evfosd.mjs` pins it on the three bodies
+   (40 frames: OSD1's enable and DMAEN steady, no enabled OSD plane at address 0, both buffer sides seen, the OSD image
+   drawn and unchanged, equal to the EVF start's), with the check's control on item 56's alternating address; it runs
+   in `bin/test.mjs`. A control that held one of layer 1's two registry records (`0x62b26528`, in-use byte +6) before
+   the application's free-slot search, to bring the second GUI's effect back, did not reproduce the flicker: the
+   application then made no output change on the eye sensor's event (X), so the test's control is on the check, not
+   on the session.
+   **Open.** Nothing of this item. Not checked here: the EVF channel enables no IMG plane after the switch (DMAEN
+   `0x07`), and the frame is the same as an EVF start's after 2 s, so neither shows the through image there; whether
+   the camera's does at that point is the through image's question, not the OSD's.
 57. **The lab's stand-in for the application removed (2026-10-15).** Every play session now runs the camera
    application from its bring-up; S-CAMSEQ (the start request 125 and Q1-Q4), S-KEYMAP (EV name -> GUI index), S-OUTSEQ
    (the display switch's end and re-entry requests), the request input and the page's Camera requests tab are gone, and

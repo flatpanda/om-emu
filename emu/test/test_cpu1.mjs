@@ -18,7 +18,12 @@
 //                frames; with --cpu2 stand-in auto gives no core 1; --cpu1 native without native CPU 2 is refused;
 //                4.6.18: the 31 on-demand AV tasks (AV_ON_DEMAND) dormant after the shoot, each start site loading its
 //                id word, the codec IRQs' callback words 0, every core's ISC node record empty (FILEISCAM's blocker,
-//                its init's call site as read), DBG_MESSAGE_CPU1 started from CPU 0 waits
+//                its init's call site as read);
+//                4.6.19: DBG_MESSAGE_CPU1 started in CPU1_STARTS' order (USTART3's 3_r) and DBG_OUT on CPU 0
+//                (H-DBGOUT), both waiting; no line through the shoot; in a fresh session 2 s after the open, a print
+//                in CPU 1's task context (the firmware's 0x50002d55 run by CPUCALL_CPU1 through CREQ from the test)
+//                reaches the lab's prints once, as printed, through CPU 1's buffer, DBG_MESSAGE_CPU1, CPU 0's buffer
+//                and DBG_OUT
 //   node emu/test/test_cpu1.mjs [--units]
 import { fileURLToPath } from 'node:url';
 
@@ -72,7 +77,7 @@ export async function cpu1Session() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { CPU1_STAND_INS, CPU1_STARTS, KCB1, AVM_TASKS, AVM_IRQS, AVM_IRQ_CALLBACKS, AV_ON_DEMAND, ISC_NODE_RECORDS, ISC_NODE_SIZE, ISC_INIT, ISC_INIT_SITE,
-    DBG_MESSAGE_START } = await import('../src/lab/cpu1.mjs');
+    DBG_OUT_START } = await import('../src/lab/cpu1.mjs');
   const { NativeKernel } = await import('../src/lab/kernel.mjs');
   const { runtime } = await import('../src/lab/hle.mjs');
   const { i32 } = await import('../src/util/bytes.mjs');
@@ -177,9 +182,44 @@ export async function cpu1Session() {
       const call = sim.read(runtime(ISC_INIT_SITE), 5);
       ok(rec.every((p) => p === 0) && call[0] === 0xDD && ((runtime(ISC_INIT_SITE) + i32(call, 1)) >>> 0) === runtime(ISC_INIT),
         `native: the ISC node records empty (${rec.map((p) => p.toString(16))}), the ISC init called at ${ISC_INIT_SITE.toString(16)}`);
-      const dbg = c1.start_task(DBG_MESSAGE_START);
-      ok(dbg === 0x9023 && (k1.state(dbg) & 0xF) === 4 && !c1.status().parked, `native: DBG_MESSAGE_CPU1 started from CPU 0 waits (0x${dbg.toString(16)}, state ${k1.state(dbg)})`);
+      // 4.6.19: DBG_MESSAGE_CPU1 (0x9023) started after FACE_BEAUTY (the names' order above) and DBG_OUT (0x8095) on CPU 0,
+      // each waiting; no line reached DBG_OUT in the session so far (no default session prints on CPUs 1..3, X)
+      const k0 = new NativeKernel(lab, 0), dbgMsg = c1.tasks_started.find(([, n]) => n === 'DBG_MESSAGE_CPU1');
+      const outId = (() => { const b = sim.read(DBG_OUT_START[0], 2); return b[0] | b[1] << 8; })();
+      const dbgPrints = () => lab.kernel.events.filter((e) => e[0] === 'print' && e[1] === 'dbg_out').map((e) => e[2]);
+      ok(dbgMsg?.[0] === '0x9023' && (k1.state(0x9023) & 0xF) === 4 && c1.dbg_out === 0x8095 && outId === 0x8095 && (k0.state(0x8095) & 0xF) === 4
+        && used.includes('H-DBGOUT') && boot.includes('start H-DBGOUT: DBG_OUT 0x8095 through OlyTaSt on CPU 0') && c1.dbg_lines.length === 0 && dbgPrints().length === 0,
+        `native: DBG_MESSAGE_CPU1 and DBG_OUT started, waiting, no line yet (${JSON.stringify(dbgMsg)}, states ${k1.state(0x9023)} / ${k0.state(0x8095)}, lines ${JSON.stringify(c1.dbg_lines)})`);
     } catch (e) { bad.push(`native: ${e.message.slice(0, 800)}`); }
+    pl.close_session();
+  }
+  {
+    // 4.6.19: a print on CPU 1 in task context reaches the lab's prints. No default session prints on CPUs 1..3 (X), so
+    // the test makes one: CREQ(1, fn, line) from CPU 0 (H-CPU1SEG8's call), and CPUCALL_CPU1 calls fn with a0 = the line
+    // through `calls`; fn is a trampoline in the lab's scratch (add -4,sp; call 0x50002d55,[a2,a3],28, as the firmware's
+    // callers call it, 0x50002ee7; add 4,sp; rets), so the firmware's print runs natively on core 1: its task-context path
+    // puts the line in CPU 1's buffer (0x50002dbf), DBG_MESSAGE_CPU1 forwards it to CPU 0's, DBG_OUT takes it and
+    // H-DBGOUT records it. The line lies in RAM (>= 0xa0000000), which the print sends as it is (0x50002d7d). The print
+    // comes 2 s after the open, with no input: after the shoot above core 1 spins in its cross-CPU wait 0x50017bdd while
+    // CPU 0, at its idle point, holds DBG_OUT's wake in its pending list (docs/hle-gaps/4.6.md 4.6.19 Open)
+    const pl = new Player(args, env);
+    try {
+      pl.open_session();
+      const s = pl.session, c1 = s.cpu1, lab = s.lab, sim = lab.sim, k0 = new NativeKernel(lab, 0), k1 = new NativeKernel(lab, 1);
+      for (let i = 0; i < 40; i++) { s.idle_slice(lab.lab_time() + 50e6); s.frame(); }
+      const dbgPrints = () => lab.kernel.events.filter((e) => e[0] === 'print' && e[1] === 'dbg_out').map((e) => e[2]);
+      const before = dbgPrints().length;
+      const line = 'om-emu: a print on CPU 1\n', lb = new Uint8Array(128);
+      for (let i = 0; i < line.length; i++) lb[i] = line.charCodeAt(i);
+      const at = lab.alloc(lb), tramp = lab.alloc(new Uint8Array(16), 16), rel = (runtime(0x50002D55) - tramp - 3) | 0;
+      sim.write(tramp, Uint8Array.from([0xF8, 0xFE, 0xFC, 0xDD, rel & 0xff, (rel >> 8) & 0xff, (rel >> 16) & 0xff, rel >>> 24, 0x30, 0x1C, 0xF8, 0xFE, 0x04, 0xF0, 0xFC]));
+      const creq = lab.call(0x50036120, { d0: 1, a0: tramp, a1: at }, null, [0xF0, 0x38], 200000);
+      s.settle('test: a print on CPU 1');
+      for (let i = 0; i < 3; i++) { s.idle_slice(lab.lab_time() + 10e6); s.frame(); }
+      ok(before === 0 && (creq.d0 | 0) === 0 && JSON.stringify(dbgPrints()) === JSON.stringify([line]) && JSON.stringify(c1.dbg_lines.map(([t]) => t)) === JSON.stringify([line])
+        && !c1.status().parked && (k1.state(0x9023) & 0xF) === 4 && (k0.state(0x8095) & 0xF) === 4,
+        `a print on CPU 1 reaches the lab's prints through DBG_MESSAGE_CPU1 and DBG_OUT (before ${before}, CREQ ${creq.d0 | 0}, prints ${JSON.stringify(dbgPrints())}, states ${k1.state(0x9023)} / ${k0.state(0x8095)})`);
+    } catch (e) { bad.push(`a print on CPU 1: ${e.message.slice(0, 600)}`); }
     pl.close_session();
   }
   {

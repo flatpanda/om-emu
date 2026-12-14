@@ -1804,6 +1804,22 @@ if (take("the menu's reset")) {
   [...ru.bad, ...rs.bad].forEach((x) => console.log('  ', x));
   bad += ru.bad.length + rs.bad.length + (ru.checks && rs.checks ? 0 : 1);
 }
+// E147's multi-selector (test_multisel.mjs): the key log (E147's dispatcher site 0x500261d4) and the camera
+// application's direction query compare 0x1234 on every body and ask UI_IN's state query, which branches on it on E143
+// and E146 and not on E147 (0xffff in a session), and the adjustment key check's table names MltSlct on E143 and E146
+// only. E143 here, E146 and E147 each in a process of its own (docs/hle-gaps/4.7.md 4.7.40)
+if (take("E147's multi-selector")) {
+  const { multiselUnits, multiselSession } = await import('../test/test_multisel.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_multisel.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const xu = await multiselUnits(), xs = await multiselSession();
+  const others = await Promise.all(runs.map(async ([m, p]) => {
+    const r = await p;
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`E147's multi-selector: units ${xu.checks - xu.bad.length}/${xu.checks}; in play ${xs.checks - xs.bad.length}/${xs.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...xu.bad, ...xs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += xu.bad.length + xs.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // S-OUTDISP at the monitor's normal position (test_outdisp.mjs): the eye sensor's switches with the firmware's own
 // getOutputDisplay answers and S-OUTDISP unlisted, against the selfie start (S-OUTDISP answering; passed through, no
 // change) and the EVF start (S-OUTDISP answering). E143 here, E146 and E147 each in a process of its own

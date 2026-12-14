@@ -13,6 +13,8 @@
 //                  after the page is left. Task 16's bit-1 path (the poster 0x5005361d, the drain 0x50053199, the
 //                  reply read 0x500532b2) never runs while the same armed set records the others, and its two
 //                  ring write indices (0xa32c3f94, 0xa32c451e) are still 0 at the end (both 0 since the init).
+//   genifaBlinkSession  the 0xffff timer and the blink timer 533, and S2's skipped edge (below)
+//   genifaS2PinSession  S2's GIO pin runs TAKE_FOCUS's UI_IN callback 0x506eac7a, the key push does not (below)
 //   node emu/test/test_genifa.mjs
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -102,9 +104,134 @@ export function genifaSession() {
   return { checks, bad };
 }
 
+// genifaBlinkSession: the always-running timer 0xffff and the blink timer 533 (kernel spec 9.5, 2026-12-13). Slot 0
+// holds {0xffff, period 10}; its case 0x510e88e4 runs every 10 Genifa ms and, while the blink list (count
+// (0x603759e8), 25 slots at 0x60375980) is empty, stops 533 (0x510e88f0); it adds the owner's (2016,a0) = 10 to the
+// counter (0x60368c2e) and at 500 resets it (0x510e891b, every 51st expiry), then would toggle the
+// second list (count (0x603759ea)), which no code fills, so 0x51250f01 never runs. Exposure compensation past the
+// bar (S, sub dial -16) registers the bar's ten segments (0x51250d1a) and 533 then runs its case 0x510e8ad3 every 250
+// Genifa ms, which calls 0x51250eb5 and flips the phase byte (0x603759ec); the 0xffff case no longer stops 533. The
+// key s2 pushed (S-KEYBITS): UI_IN's edge loop sees code 0x101, whose entry has type 2, and leaves it at 0x5014c8c3
+// (type-2 entries' callbacks run from the producers' dispatch 0x5014c4dc, not from 0x5014c640), so the 0x101
+// callback 0x506eac7a that TAKE_FOCUS registers (read in UI_IN's group-1 list) does not run from the push, nor does
+// the poster 0x5005361d (genifaS2PinSession drives the pin).
+const ARM = ['trace:0x510e88e4,0x510e88f0,0x510e891b,0x510e8ad3,0x51250eb5,0x51250f01,0x5005361d',
+  'trace:mem:0x603679d0:4:w', 'trace:mem:0x603759ec:1:w'];
+export const BLINK_TOKENS = [
+  'read:0x603671c8:28',                                              // slot 0: {active, start, ..., owner, 0xffff, 10}
+  ...ARM, ...Array(12).fill('wait:100'), 'read:0x603759e8:4',        // blink lists empty: 0xffff stops 533
+  'trace:off', 'switch:mode_dial+1', 'wait:300', 'switch:mode_dial+1', 'wait:300', 'sub_dial:-8', 'wait:200', 'sub_dial:-8',
+  ...ARM, ...Array(10).fill('wait:100'), 'read:0x603759e8:4',        // the bar's segments blink through 533
+  'trace:off', 'trace:0x5014c8c3,0x5014c640,0x506eac7a,0x5005361d',
+  's1:down', 'wait:100', 's2:down', 'wait:100', 's2:up', 'wait:100', 's1:up', 'wait:100',
+  'read:0xa32dac10:64',                                              // UI_IN's group-1 callback list
+];
+
+export function genifaBlinkSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const r = spawnSync(process.execPath, [path.join(EMU, 'bin/session.mjs'), '--model', 'E143', ...BLINK_TOKENS],
+    { encoding: 'utf8', env: { ...process.env, OM_EMU_MODEL: 'E143' } });
+  const docs = r.stdout.trim().split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
+  const steps = docs.filter((d) => !d.summary), summary = docs.find((d) => d.summary) ?? null;
+  ok(r.status === 0 && summary?.ok && steps.length === BLINK_TOKENS.length + 1, `the session: status ${r.status}, ${steps.length} steps ${r.status ? r.stderr.slice(-400) : ''}`);
+  if (bad.length) return { checks, bad };
+  ok(steps.every((s) => !s.hits_dropped), `no hit dropped: ${JSON.stringify(steps.filter((s) => s.hits_dropped).map((s) => [s.step, s.token, s.hits_dropped]))}`);
+  const offs = steps.map((s, i) => (s.token === 'trace:off' ? i : -1)).filter((i) => i >= 0);
+  const hits = [];
+  steps.forEach((s, i) => (s.hits ?? []).forEach((h) => hits.push({ ...h, step: i, ns: h.lab_ns, R: Object.fromEntries(Object.entries(h.regs ?? {}).map(([k, v]) => [k, Number(v)])) })));
+  hits.sort((a, b) => a.ns - b.ns);
+  const phase = (h) => (h.step < offs[0] ? 0 : h.step < offs[1] ? 1 : 2);   // 0 lists empty, 1 blinking, 2 the S2 edge
+  const pcs = (p, ph) => hits.filter((h) => h.kind === 'pc' && h.pc === p && phase(h) === ph);
+  const clockAt = (ns) => { let v = null; for (const h of hits) if (h.kind === 'mem' && h.addr === '0x603679d0' && h.ns <= ns) v = Number(h.value); return v ?? NaN; };
+  const deltas = (hs) => hs.slice(1).map((h, i) => clockAt(h.ns) - clockAt(hs[i].ns));
+  const reads = steps.filter((s) => s.token.startsWith('read:')).map((s) => s.hex);
+
+  // slot 0: active, id 0xffff, period 10
+  const slot = Buffer.from(reads[0] ?? '', 'hex');
+  ok(slot.length === 28 && slot[0] === 1 && slot.readUInt16LE(20) === 0xffff && slot.readUInt32LE(24) === 10,
+    `slot 0: ${reads[0]} (active, id 0xffff at +20, period 10 at +24)`);
+  // lists empty: every expiry of 0xffff 10 Genifa ms apart, each stopping 533; the 500 divider every 510
+  const f0 = pcs('0x510e88e4', 0), s0 = pcs('0x510e88f0', 0), d0 = pcs('0x510e891b', 0);
+  ok(reads[1] === '00000000', `the two blink counts at first: ${reads[1]} (00000000)`);
+  // the clock moves in steps of 10 but the processing may see several at once: one expiry per processing
+  ok(f0.length >= 100 && f0.every((h) => h.R.d3 === 0xffff && h.R.d2 === 500) && deltas(f0).every((d) => d >= 10 && d % 10 === 0)
+    && deltas(f0).filter((d) => d === 10).length > deltas(f0).length / 2,
+    `0xffff's case: ${f0.length} expiries (>= 100), id 0xffff and d2 500 each, clock deltas ${JSON.stringify([...new Set(deltas(f0))])} (10 mostly, multiples of 10)`);
+  ok(s0.length === f0.length && s0.every((h, i) => h.ns > f0[i].ns && (i + 1 === f0.length || h.ns < f0[i + 1].ns)),
+    `0xffff's case with no blinker: GenifaStop(533) after every expiry (${s0.length} of ${f0.length})`);
+  const between = d0.slice(1).map((h, i) => f0.filter((f) => f.ns > d0[i].ns && f.ns <= h.ns).length);
+  ok(d0.length >= 2 && d0.every((h) => h.R.d0 === 500) && between.every((n) => n === 51),
+    `the 500 divider: ${d0.length} resets (>= 2) at counter 500, ${JSON.stringify(between)} expiries apart (51: 50 adds of 10, then the reset)`);
+  ok(pcs('0x510e8ad3', 0).length === 0 && pcs('0x51250eb5', 0).length === 0, `533 with no blinker: ${pcs('0x510e8ad3', 0).length} expiries (0)`);
+  // blinking: ten objects, 533 every 250, the phase byte toggling, 0xffff no longer stopping 533
+  const f1 = pcs('0x510e8ad3', 1), t1 = pcs('0x51250eb5', 1);
+  // the toggle writes 1, then 0 when the old byte was not 0 (0x51250ee5..0x51250efa): the last write per expiry
+  const ph = f1.map((f, i) => hits.filter((h) => h.kind === 'mem' && h.addr === '0x603759ec' && h.ns > f.ns && (i + 1 === f1.length || h.ns < f1[i + 1].ns)).map((h) => Number(h.value)).pop());
+  ok(reads[2] === '0a000000', `the two blink counts after the compensation: ${reads[2]} (0a000000: ten, none)`);
+  ok(f1.length >= 3 && deltas(f1).every((d) => d === 250) && t1.length === f1.length,
+    `533's case: ${f1.length} expiries (>= 3), clock deltas ${JSON.stringify(deltas(f1))} (250), the toggle ${t1.length} times`);
+  ok(ph.length >= 3 && ph.every((v, i) => i === 0 || v === (ph[i - 1] ^ 1)), `the phase byte after each expiry alternates: ${JSON.stringify(ph)}`);
+  ok(pcs('0x510e88e4', 1).length >= 50 && pcs('0x510e88f0', 1).length === 0,
+    `0xffff with blinkers: ${pcs('0x510e88e4', 1).length} expiries, ${pcs('0x510e88f0', 1).length} stops of 533 (0)`);
+  // the second list is never toggled; nothing posts through task 16's bit 1
+  ok(hits.filter((h) => h.pc === '0x51250f01').length === 0, `0x51250f01 (the second list's toggle): ${hits.filter((h) => h.pc === '0x51250f01').length} runs (0)`);
+  ok(hits.filter((h) => h.pc === '0x5005361d').length === 0, `the poster 0x5005361d: ${hits.filter((h) => h.pc === '0x5005361d').length} runs (0)`);
+  // the key s2 pushed: the edge seen and left to the producers' dispatch; TAKE_FOCUS's 0x101 callback is registered
+  const skip = pcs('0x5014c8c3', 2).filter((h) => h.R.d0 === 0x101);
+  ok(skip.length === 2 && pcs('0x5014c640', 2).length === 0 && pcs('0x506eac7a', 2).length === 0,
+    `the key s2's edges: ${skip.length} of code 0x101 left at 0x5014c8c3 (2), ${pcs('0x5014c640', 2).length} runs of 0x5014c640 (0), ${pcs('0x506eac7a', 2).length} callbacks (0)`);
+  const g1 = Buffer.from(reads[3] ?? '', 'hex');
+  let reg = false;
+  for (let o = 4; o + 12 <= g1.length && o < 4 + 12 * g1.readUInt32LE(0); o += 12) if (g1.readUInt32LE(o) === 0x101 && g1.readUInt32LE(o + 8) === RT(0x506eac7a)) reg = true;
+  ok(reg, `UI_IN's group-1 list holds {0x101, ..., 0x506eac7a's run-time copy}: ${reads[3]}`);
+  return { checks, bad };
+}
+
+// genifaS2PinSession: TAKE_FOCUS's UI_IN callback for S2 (0x506eac7a, one of the poster 0x5005361d's callers;
+// kernel spec 9.5) runs only from group 1's producer, the GIO key pins' path (S2 is pin 47, bit 1 of group 1; UI_IN's
+// type-2 dispatch 0x5014c4dc from 0x5014d867), not from S-KEYBITS' group pushes. Its one side effect without a pending
+// lock (0xa33d97c4 = 0) is the S2 state word 0xa33d97c8 (1 from TAKE_FOCUS's init 0x506eaa3a): the key s2 pushed
+// leaves it 1 (the control; UI_IN still decodes 0x02000101), the pin taken low makes it 0 and high again 1; nothing is
+// posted (the request ring's write index 0xa32c3f94 stays 0). An in-process Player as test_giokeys.mjs's session.
+export async function genifaS2PinSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+  pl.open_session();
+  try {
+    const s = pl.session, lab = s.lab, gio = lab.sim.m.devices.gio_keys;
+    const state = () => [lab.sim.u32(0xa33d97c8), lab.sim.u32(0xa33d97c4), lab.sim.u32(0xa32c3f94) & 0xffff];
+    const run = (fn) => { const n0 = lab.uiin_decoded.length; fn(); s.step('WAIT:100'); return { codes: lab.uiin_decoded.slice(n0).map(([, c]) => c), st: state() }; };
+    const s2 = s.uiin_init?.keys?.pins?.find(([bit]) => bit === 1);
+    ok(pl.stand_ins_in_use().includes('H-GIOKEYS') && pl.stand_ins_in_use().includes('H-TAKEFOCUS') && s2 && s2[1] === 47 && gio?.has(s2[2]),
+      `H-GIOKEYS and H-TAKEFOCUS in use, group 1's bit 1 on table pin 47: ${JSON.stringify(s2)}`);
+    if (bad.length) return { checks, bad };
+    ok(JSON.stringify(state()) === '[1,0,0]', `at the start: S2 word, lock word, ring index ${JSON.stringify(state())} ([1,0,0])`);
+    const kd = run(() => { pl.submit({ type: 'key', id: 's2', action: 'down' }); pl.tick(); });
+    const ku = run(() => { pl.submit({ type: 'key', id: 's2', action: 'up' }); pl.tick(); });
+    ok(kd.codes.includes(0x02000101) && ku.codes.includes(0x02010101) && JSON.stringify([kd.st, ku.st]) === '[[1,0,0],[1,0,0]]',
+      `control, the key s2 pushed: codes ${kd.codes.map((c) => c.toString(16))} / ${ku.codes.map((c) => c.toString(16))}, state ${JSON.stringify([kd.st, ku.st])} (the S2 word stays 1)`);
+    const pd = run(() => gio.setLevel(s2[2], 0)), pu = run(() => gio.setLevel(s2[2], 1));
+    ok(pd.codes.includes(0x02000101) && JSON.stringify(pd.st) === '[0,0,0]', `pin ${s2[2]} low: codes ${pd.codes.map((c) => c.toString(16))}, state ${JSON.stringify(pd.st)} ([0,0,0]: the callback ran, no post)`);
+    ok(pu.codes.includes(0x02010101) && JSON.stringify(pu.st) === '[1,0,0]', `pin ${s2[2]} high: codes ${pu.codes.map((c) => c.toString(16))}, state ${JSON.stringify(pu.st)} ([1,0,0])`);
+  } finally { pl.close_session(); }
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const r = genifaSession();
+  const r = genifaSession(), rb = genifaBlinkSession(), rp = await genifaS2PinSession();
   console.log(`Genifa timers 537 and 554 and task 16's bit-1 path, E143's default session: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
-  process.exit(r.bad.length ? 1 : 0);
+  console.log(`Genifa timers 0xffff and 533, the S2 edge: ${rb.checks - rb.bad.length}/${rb.checks}`);
+  rb.bad.forEach((x) => console.log('  ', x));
+  console.log(`S2's pin and TAKE_FOCUS's UI_IN callback: ${rp.checks - rp.bad.length}/${rp.checks}`);
+  rp.bad.forEach((x) => console.log('  ', x));
+  process.exit(r.bad.length + rb.bad.length + rp.bad.length ? 1 : 0);
 }

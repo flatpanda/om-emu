@@ -6653,8 +6653,9 @@ function crtClockRead(img, site) {
 // E125's set opens without the trace call the others' open with (E144 `clr d0; mov d3,d1; call 0x50025bd7`, D), and
 // no map placed it. The clamp form on E144, E139, E134, E137, E142, E140, E133 and E125, its set the map's place of
 // E143's on all but E125; the request is not placed on E145, E130, E129, E132 and the E118 family (X, a read of the
-// clamp at each port's place of the request). S-TAKEFRAME's 4, E143's AF-frames bit, is no number this set knows: it
-// stores 0 (E125 0x50021ea7, D), so on these bodies S-AFOSD's upload, which acts in mode 3 only, is dropped (open).
+// clamp at each port's place of the request). E143's AF-frames bit 4 is no number this set knows: it stores 0 (E125
+// 0x50021ea7, D), so S-TAKEFRAME asks these bodies for 3, the mode their AF upload acts in (src/lab/camapp.mjs
+// frameModeAf; docs/model-survey.md finding 165).
 // Returns the set, or undefined where the request is not a clamp (the E143 family's).
 const FRAME_MODE_MAX = 3;
 function frameModeSet(img, request) {

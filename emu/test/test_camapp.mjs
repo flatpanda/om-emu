@@ -1104,6 +1104,71 @@ export async function modeDialSession() {
   return { checks, bad };
 }
 
+// The frame plane's AF mode per body (src/lab/camapp.mjs frameModeAf, S-TAKEFRAME; docs/model-survey.md finding 165).
+// E143's mask form keeps its AF bit 4. On a clamp-form body (fact frame_plane) the start's S-TAKEFRAME leaves the
+// plane's mode byte at 3, the number its AF upload tests; S1's S-AFOSD upload then gets past that test (the way on
+// after the upload's `movbu (mode),Dn; ... cmp 3,Dn`, read from the image at the upload's place: the fall-through of
+// its `bne`, E144 0x50025904, or the target of its `beq`, E134 0x50022c09) once. The control: the
+// set given E143's 4 stores 0, and the next S1's upload stops at its test. A body whose plane has no AF upload (E145,
+// E129, E132) still holds 3 and S-AFOSD gives none.
+export async function framePlaneSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { ON_LAB_MODEL, MODEL } = await import('../src/fw/model.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  const { frameModeAf } = await import('../src/lab/camapp.mjs');
+  const fp = ON_LAB_MODEL ? null : FACTS[MODEL]?.frame_plane ?? null;
+  if (fp === null) { ok(frameModeAf() === 4, `${MODEL}: no clamp-form plane, S-TAKEFRAME's AF request ${frameModeAf()} (want E143's bit 4)`); return { checks, bad }; }
+  ok(frameModeAf() === 3, `${MODEL}: S-TAKEFRAME's AF request on the clamp form ${frameModeAf()} (want 3)`);
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const out = path.join(J, `out/test-frameplane-${MODEL}`);
+  fs.rmSync(out, { recursive: true, force: true });
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out, no_wait_on_error: true, camapp: '1' }, env);
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
+    const mode = () => lab.sim.read(fp.mode, 1)[0];
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const key = (action) => { const rec = s.key('s1', action); s.camapp.pump(); return rec.camapp.filter(([k]) => k === 'afosd').map(([, d]) => d); };
+    ok(mode() === 3 && s.camapp.take_mode === 3, `${MODEL}: the start's frame mode byte ${h8(fp.mode)} = ${mode()}, S-TAKEFRAME's ${s.camapp.take_mode} (want 3)`);
+    const up = fp.uploads[2];
+    if (up === null) {
+      const log = key('down');
+      ok(log.length === 1 && /^none: /.test(log[0]), `${MODEL}: S1 with no AF upload in the plane: S-AFOSD ${JSON.stringify(log)} (want none)`);
+      return { checks, bad };
+    }
+    // the upload's test: `movbu (mode),Dn` (fc a8+n abs32), then `cmp 3,Dn` and a 2-byte branch within 0x18 bytes
+    const code = lab.sim.read(up, 0x30);
+    let n = -1, at = -1;
+    for (let o = 0; o + 6 <= code.length && n < 0; o++) if (code[o] === 0xFC && (code[o + 1] & 0xFC) === 0xA8 && (code[o + 2] | code[o + 3] << 8 | code[o + 4] << 16 | code[o + 5] << 24) >>> 0 === fp.mode) { n = code[o + 1] & 3; at = o + 6; }
+    let past = null;
+    for (let o = at; n >= 0 && o + 4 <= code.length && past === null; o++) if (code[o] === 0xA0 + 5 * n && code[o + 1] === 3 && (code[o + 2] === 0xC9 || code[o + 2] === 0xC8)) past = (up + o + 2 + (code[o + 2] === 0xC9 ? 2 : code[o + 3] << 24 >> 24)) >>> 0;
+    ok(past !== null, `${MODEL}: the AF upload ${h8(up)} reads the mode byte and tests it with 3 (d${n}, at ${at})`);
+    if (past === null) return { checks, bad };
+    let acted = 0;
+    lab.observe(past, () => { acted++; }, 'obs-frameplane-af');
+    idle(100);
+    let log = key('down');
+    idle(600);
+    ok(log.join('|') === 'indicator 1, 1 frame(s)' && acted === 1 && mode() === 3, `${MODEL}: S1: S-AFOSD ${JSON.stringify(log)}, the upload past its mode test ${acted} time(s) (want 1), mode ${mode()}`);
+    key('up');
+    idle(300);
+    // the control: E143's AF bit, which this set does not know
+    s.camapp.frame_mode(4);
+    ok(mode() === 0, `${MODEL}: control: the set given E143's 4 stores ${mode()} (want 0)`);
+    acted = 0;
+    log = key('down');
+    idle(600);
+    ok(log.length === 1 && /^indicator /.test(log[0]) && acted === 0, `${MODEL}: control: S1 in mode 0: S-AFOSD ${JSON.stringify(log)}, the upload past its mode test ${acted} time(s) (want 0)`);
+  } catch (e) { bad.push(`${MODEL} session: ${e.message.slice(0, 600)}`); }
+  finally { pl.close_session(); }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const only = process.argv[2];
   const run = async (name, fn) => (!only || only === name ? fn() : { checks: 0, bad: [] });
@@ -1112,7 +1177,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const f = await run('frames', camapp3FramesSession);
   const pn = await run('playnative', playNativeSession);
   const pd = await run('playdecode', playDecodeSession);
-  console.log(`camapp session: ${r.checks - r.bad.length}/${r.checks}; the heap over an idle: ${h.checks - h.bad.length}/${h.checks}; the heap over a workload: ${w.checks - w.bad.length}/${w.checks}; the mode dial: ${m.checks - m.bad.length}/${m.checks}; camapp 3's transactions: ${t.checks - t.bad.length}/${t.checks}; camapp 3's frames: ${f.checks - f.bad.length}/${f.checks}; the play module native: ${pn.checks - pn.bad.length}/${pn.checks}; its decode: ${pd.checks - pd.bad.length}/${pd.checks}`);
-  [...r.bad, ...h.bad, ...w.bad, ...m.bad, ...t.bad, ...f.bad, ...pn.bad, ...pd.bad].forEach((x) => console.log('  ', x));
-  process.exit(r.bad.length || h.bad.length || w.bad.length || m.bad.length || t.bad.length || f.bad.length || pn.bad.length || pd.bad.length ? 1 : 0);
+  const fpl = only === 'plane' ? await framePlaneSession() : { checks: 0, bad: [] };
+  console.log(`camapp session: ${r.checks - r.bad.length}/${r.checks}; the heap over an idle: ${h.checks - h.bad.length}/${h.checks}; the heap over a workload: ${w.checks - w.bad.length}/${w.checks}; the mode dial: ${m.checks - m.bad.length}/${m.checks}; camapp 3's transactions: ${t.checks - t.bad.length}/${t.checks}; camapp 3's frames: ${f.checks - f.bad.length}/${f.checks}; the play module native: ${pn.checks - pn.bad.length}/${pn.checks}; its decode: ${pd.checks - pd.bad.length}/${pd.checks}; the frame plane's AF mode: ${fpl.checks - fpl.bad.length}/${fpl.checks}`);
+  [...r.bad, ...h.bad, ...w.bad, ...m.bad, ...t.bad, ...f.bad, ...pn.bad, ...pd.bad, ...fpl.bad].forEach((x) => console.log('  ', x));
+  process.exit(r.bad.length || h.bad.length || w.bad.length || m.bad.length || t.bad.length || f.bad.length || pn.bad.length || pd.bad.length || fpl.bad.length ? 1 : 0);
 }

@@ -305,6 +305,29 @@ if (take("camera application (S-CAMAPP) in play")) {
   [...ca.bad, ...hp.bad, ...hw.bad, ...md.bad, ...tr.bad, ...fr.bad].forEach((x) => console.log('  ', x));
   bad += ca.bad.length + hp.bad.length + hw.bad.length + md.bad.length + tr.bad.length + fr.bad.length;
 }
+// the frame plane's AF mode (test_camapp.mjs framePlaneSession, docs/model-survey.md finding 165): E143 keeps its AF
+// bit 4; on the clamp-form bodies (fact frame_plane) S-TAKEFRAME sets 3 and S1's S-AFOSD upload gets past its mode
+// test, the control's 4 stored as 0 and the upload stopping there, each body in a process of its own, JOBS at once
+// (E145, E129 and E132, whose plane has no AF upload: 3 held, no upload)
+if (take("the frame plane's AF mode")) {
+  const { framePlaneSession } = await import('../test/test_camapp.mjs');
+  const { spawn } = await import('node:child_process');
+  const PLANE_BODIES = ['E144', 'E139', 'E134', 'E137', 'E142', 'E140', 'E133', 'E125', 'E130', 'E145', 'E129', 'E132'];
+  const one = (m) => new Promise((done) => {
+    const c = spawn(process.execPath, [new URL('../test/test_camapp.mjs', import.meta.url).pathname, 'plane'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
+    c.on('close', (rc) => done([m, rc, out.trim().split('\n')]));
+  });
+  const others = [], queue = [...PLANE_BODIES];
+  const pool = Promise.all(Array.from({ length: JOBS }, async () => { while (queue.length) { const m = queue.shift(); others.push(await one(m)); } }));
+  const fp = await framePlaneSession();
+  await pool;
+  others.sort((x, y) => PLANE_BODIES.indexOf(x[0]) - PLANE_BODIES.indexOf(y[0]));
+  console.log(`the frame plane's AF mode: E143 ${fp.checks - fp.bad.length}/${fp.checks}; ${others.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...fp.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += fp.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // the settings store's group descriptors and the Super Control Panel's variants (test_scpvariant.mjs,
 // docs/om1-settings-spec.md section 11; E143): the settings reference's group decode against the firmware's getter,
 // the variant picker's redirect at P, iAuto (the live guide), ART and the dial's Movie (Live Control, RC, off)

@@ -3441,6 +3441,44 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    row on layer 0); on E144's Setup Menu DOWN from row 6 goes to row 1 (X, not read why); the labels' and values'
    records are read in the ListMenu record's order (type, image, string; I).
 
+165. **The E144 family's AF-frame upload: S-TAKEFRAME asks for mode 3** (2026-12-14, `src/lab/camapp.mjs` frameModeAf,
+   S-TAKEFRAME; `test/test_camapp.mjs` framePlaneSession). Answers finding 22's and the E125 status's open item on
+   S-TAKEFRAME's mode 4.
+   - *The clamp's numbers.* The clamp form's set keeps one number, not a mask. It stores 1, 2 or 3 in the mode byte and
+     0 for any other number (E144 `0x500257d4`: `cmp 1/2/3,d3`, else `movbu d2,(0xa25f4fe8)` with d2 = 0 at
+     `0x5002582e`, D). Each upload acts only while the byte holds its own number (fact `frame_plane`, finding 22).
+     DISP_FRAME's loop on these bodies switches on the same byte after its flag wait (E144 `0x50ca0879`: flag
+     `(0x60041652)`, 103, pattern `0x1111`; E125 `0x50bd304f` on `0xa26d8e7c`, D): 0 erases, 1 draws on flag bit `0x10`
+     (the mode-1 upload's post), 2 on `0x100` and 3 on `0x1000`, which is what the AF upload posts (E144 `0x5002593c`,
+     D). Any other number is logged as errlog `0x17004001` and the byte is cleared (`0x50ca0954..0x50ca097d`, D). So 1
+     is the subject (face) frames, 2 the five-halfword lock-on record and 3 the AF frames. E143's mask bits 1, 2 and 4
+     map onto the same three uploads (its UP_FACE, UP_LOCKON and UP_AF test them, `0x50025755`, `0x50025773`,
+     `0x500257f7`, D).
+   - *What the firmware asks for.* E144's TAKE module requests 3 itself when `0x5057ec4a` answers 1, 2 when `0x5056d9c4`
+     does, and 0 otherwise (`0x5028a976..0x5028a9b7`, then the clamp `0x5028dd7e`, D; what the two conditions test is
+     ?). E145's TAKE asks for 3 (`0x5026da0d`, finding 22). E144's AF module uploads into mode 3 with `mov 3,d0`
+     (`0x506bde2d`, `0x506be44f`, D). The clamp-form upload never reads d0 (it loads `mov 3,d0` for its trace call), so
+     S-AFOSD's indicator does not reach the plane on these bodies (D).
+   - *The change.* S-TAKEFRAME requests 3 on a body whose plane is of the clamp form (fact `frame_plane`, the twelve
+     bodies E144, E139, E134, E137, E142, E140, E133, E125, E130, E145, E129, E132) and keeps E143's bit 4 on every
+     other body. 3 is the number framePlane reads from the AF upload's own `cmp 3,Dn` (camapp.mjs `PLANE_AF_MODE`, which
+     S-AFOSD's no-upload test also uses). The subject bit (S-SUBJECT, S-TAKEMDET), which runs on E143 only, is refused
+     on the clamp form, where it would need its own mode in place of the AF frames. X (`test/test_camapp.mjs plane`,
+     each body in a process of its own, the `bin/test.mjs` block "the frame plane's AF mode"): the start leaves the mode
+     byte at 3 on all twelve. On the nine with an AF upload, S1's S-AFOSD upload gets past its mode test once (the
+     fall-through of `bne` on E144, the `beq` target on E134, E133 and E137). The control on each of the nine: the set
+     given E143's 4 stores 0, and the next S1's upload stops at its test. On E145, E129 and E132 the byte holds 3 and
+     S-AFOSD gives none. E143, E146 and E118 keep 4 (or none). E144's upload now stores its count (1) and its frame;
+     before the change the count stayed 0 (X).
+   - *The frames.* S1's frame is the same as before the change on E144 and E125 (X, the composite's sha after S1 and 600
+     ms). DISP_FRAME on these bodies is a CPU 1 task, task 31 (entry `0x50ca0879` on E144, `0x50bd304f` on E125), and it
+     stays dormant in the lab (X, its state DMT after the start). S-DISPFRAME does not run it: its turn is E143's loop,
+     and that loop's draw `0x5100d1b8` has no place on these builds. The AF upload sets flag 103's bit `0x1000` and
+     nobody takes it. `bin/modelcheck.mjs E144 E125 --no-port` passes on the TFT and the EVF (X).
+   **Open.** Who starts DISP_FRAME (task 31) on the E144 family, and whether its draws then show S-AFOSD's frame (the
+   8-byte frame layout is E143's, I). Where the clamp form's AF indicator comes from, since its upload carries none.
+   What E144's `0x5057ec4a` and `0x5056d9c4` test.
+
 
 
 ## Per-body status

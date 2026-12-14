@@ -398,6 +398,16 @@ if (take("the play module native per body")) {
   [...pb.bad, ...pe.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += pb.bad.length + pe.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the image library's pre-reduction codes 3 in a play on E143 (test_playmod.mjs playLargeSession, H-TESTFRAME,
+// docs/hle-gaps/4.1.md 4.1.48): a 3240 x 2160 picture, PLAY with the codes 1 and INFO with the codes 3 through the
+// reduction unit, the job's kind 10 at the packing's fixed-taps branch, which is not taken
+if (take("the play module's pre-reduction codes 3 (E143)")) {
+  const { playLargeSession } = await import('../test/test_playmod.mjs');
+  const r = await playLargeSession();
+  console.log(`the play module's pre-reduction codes 3 (E143): ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // control camapp 3 against the golden sessions (test_c3power.mjs, docs/hle-gaps/4.3.md 4.3.6, 4.3.10): where the power-off
 // stops and why, the lever's off in the components, the display switch as the firmware's own output change, the
 // sequence parts' module-9 read, tokens-3b's inputs with the EVF's level drawn (A-EVFLEVEL-1, 4.3.29)

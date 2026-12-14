@@ -31,8 +31,8 @@
 //                    row for the ratio (the threshold table's) is the identity (128, 0, 0) at E143's and E146's 1036
 //                    and 1037, so the packing does not call A bit 8's writer and the run has no taps, and the row of
 //                    1663 (80, 31, -7) at E147's 1620 and 1622, whose run has those taps; IMG1 shows the fill's frame
-//   node emu/test/test_playmod.mjs [--dram 384]     (OM_EMU_MODEL=E146 / E147 for the other bodies; with --dram, the
-//                                                   TFT's session alone)
+//   node emu/test/test_playmod.mjs [--dram 384] [--large]    (OM_EMU_MODEL=E146 / E147 for the other bodies; with
+//                    --dram, the TFT's session alone; --large: playLargeSession below, E143, alone)
 import { fileURLToPath } from 'node:url';
 
 // the single-frame view by its state name (the GUI's codes differ: E143 0x0508, E146 and E147 0x0105, X)
@@ -233,13 +233,99 @@ export async function evfPlaySession() {
   return { checks, bad };
 }
 
+// playLargeSession (E143; docs/hle-gaps/4.1.md 4.1.48): the session above with the shot's picture the test's own 3240 x
+// 2160 frame (H-TESTFRAME: s.picture_frame replaced, a pattern of 64 x 64 squares, so the file stays small): PLAY's
+// 900 x 600 view takes the library's codes 1 and 1 (ratios 3689 and 3690), INFO's 474 x 316 the codes 3 and 3 (ratios
+// 7012 and 7018) and the row 74, 33, -6; both run on the pipeline block's model through its reduction unit (1620 x
+// 1080 and 810 x 540), each view's bytes the test's averaged computation; controls: the computation without the
+// reduction (PLAY) and with the codes 1 and 1 (INFO) differ from it. At
+// the packing's branch (0x504782cf) the job's record has the kind 10 at +16 (the play module's issue, 0x5048f39d) and
+// +14 0, so the fixed-taps branch (0x504782f3, the kind 0's formats 2 to 5) is never taken; its row at 0x6065aece is
+// 34, 29, 18
+const LARGE = [3240, 2160], LARGE_RATIO = [3689, 3690], LARGE_DETAIL_RATIO = [7012, 7018], FIXED_ROW = [34, 29, 18];
+const UNIT_CALL = 0x50478363, KIND_AT = 0x504782CF, FIXED_BRANCH = 0x504782F3, FIXED_TAPS = 0x6065AECE, PLAY_KIND = 10;
+// H-TESTFRAME: the test's frame, Y in steps by 64 x 64 squares, Cb and Cr by 128 x 128 (the lab's rows Y Cb / Y Cr)
+function largeFrame([w, h]) {
+  const rows = [];
+  for (let y = 0; y < h; y++) {
+    const r = new Uint8Array(2 * w);
+    for (let x = 0; x < w; x++) { r[2 * x] = ((x >> 6) * 16 + (y >> 6) * 8) & 255; r[2 * x + 1] = x & 1 ? 128 + ((y >> 7) & 7) * 8 : 128 + ((x >> 7) & 7) * 8; }
+    rows.push(r);
+  }
+  return [w, h, rows];
+}
+export async function playLargeSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { A, MODEL } = await import('../src/fw/model.mjs');
+  if (MODEL !== 'E143') return { checks: 1, bad: [`playLargeSession runs on E143, not ${MODEL}`] };
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  const { decodeJpeg } = await import('../refs/jpeg.mjs');
+  const { expectedView } = await import('./test_imgpipe.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '3' }, env);
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, sim = lab.sim, ca = s.camapp, pm = ca.play_native, bus = sim.m.devices.bus;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const key = (k, d) => { s.key(k, d); ca.pump(); };
+    const press = (k) => { key(k, 'down'); for (let t = 5; t <= 1000; t += 5) { idle(5); if (t === 100) key(k, 'up'); } };
+    const u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
+    ok(JSON.stringify([0, 2, 4].map((k) => u16(A(FIXED_TAPS) + k))) === JSON.stringify(FIXED_ROW), `the fixed-taps row at ${A(FIXED_TAPS).toString(16)}: ${[0, 2, 4].map((k) => u16(A(FIXED_TAPS) + k))}`);
+    s.picture_frame = () => largeFrame(LARGE);                                     // H-TESTFRAME
+    idle(2000);
+    key('s1', 'down'); idle(600); key('s2', 'down'); idle(700);
+    key('s2', 'up'); key('s1', 'up'); idle(2000);
+    const img = ca.images.at(-1), st = s.storage, vol = openVolume((lba, n) => st.card.read(lba, n));
+    const file = img?.file ? vol.data(vol.find(img.file.path.slice(3).replaceAll('\\', '/'))) : null, pic = file ? decodeJpeg(file) : null;
+    ok(pic?.width === LARGE[0] && pic?.height === LARGE[1], `the shot's file: ${file?.length} bytes, decoded ${pic?.width} x ${pic?.height}`);
+    const ratios = [], kinds = [], units = [];
+    let fixed = 0;
+    lab.observe(A(PREFILTER_CALL), (l, r) => ratios.push([r.d0 & 0xFFFF, r.d1 & 0xFFFF]), 'test: the library\'s scale ratios');
+    lab.observe(A(KIND_AT), (l, r) => { const rec = sim.u32(sim.u32((r.sp >>> 0) + 20) + 4) >>> 0; kinds.push([sim.read(rec + 16, 1)[0], u16(rec + 14)]); }, 'test: the job record\'s kind and +14');
+    lab.observe(A(FIXED_BRANCH), () => { fixed += 1; }, 'test: the fixed-taps branch');
+    lab.observe(A(UNIT_CALL), (l, r) => units.push(r.d0 & 0xFFFF), 'test: the unit\'s codes');
+    // the destination's bytes against the averaged computation, and how many differ between it and the computation
+    // with the control's codes (the lab's stream holds each 8 x 8 block's mean, so the first sample's computation
+    // would agree with the average)
+    const view = (dw, dh, taps, codes, other, dst, pitch) => {
+      const row = 2 * dw, got = new Uint8Array(row * dh);
+      for (let y = 0; y < dh; y++) bus.read(dst + y * pitch, got, y * row, row);
+      const want = expectedView(pic, dw, dh, taps, codes).out, picked = expectedView(pic, dw, dh, taps, other).out;
+      let wrong = 0, apart = 0;
+      for (let i = 0; i < got.length; i++) { if (got[i] !== want[i]) wrong++; if (want[i] !== picked[i]) apart++; }
+      return [wrong, apart];
+    };
+    press('play');
+    const dec = pm.decodes[0] ?? {}, run = pm.unit.last() ?? {};
+    const [pw, pa] = pic && run.dst ? view(...VIEW, TAPS, [1, 1], null, run.dst, run.pitch) : [-1, 0];
+    ok(s.status().gui_name === DISP_SIMPLE && pm.unit.runs === 1 && dec.width === LARGE[0] && dec.dst_width === VIEW[0] && dec.dst_height === VIEW[1] && JSON.stringify(ratios) === JSON.stringify([LARGE_RATIO])
+      && JSON.stringify(units) === JSON.stringify([0x101]) && JSON.stringify([run.reduction, run.reduced, run.taps]) === JSON.stringify([[1, 1], PICTURE, [TAPS, TAPS]]) && pw === 0 && pa > 0,
+      `PLAY of ${LARGE.join(' x ')} (${s.status().gui_name}): the request ${dec.width} x ${dec.height} -> ${dec.dst_width} x ${dec.dst_height}, the library's ratios ${JSON.stringify(ratios)}, the unit's codes ${units.map((c) => c.toString(16))}; the run ${JSON.stringify({ reduction: run.reduction, reduced: run.reduced, taps: run.taps })}; ${pw} bytes differ from the averaged computation, ${pa} between it and the unreduced one`);
+    press('info');
+    const dd = pm.decodes.at(-1) ?? {}, ir = pm.unit.last() ?? {};
+    const [iw, ia] = pic && ir.dst ? view(...DETAIL, DETAIL_TAPS, [3, 3], [1, 1], ir.dst, ir.pitch) : [-1, 0];
+    ok(s.status().gui_name.endsWith('ID_ST_DISP_DETAIL') && pm.unit.runs === 2 && dd.dst_width === DETAIL[0] && dd.dst_height === DETAIL[1] && JSON.stringify(dd.reduction) === '[3,3]' && JSON.stringify(ratios.at(-1)) === JSON.stringify(LARGE_DETAIL_RATIO)
+      && units.at(-1) === 0x303 && ir.dst === DETAIL_BANK + DETAIL_ROW * run.pitch && JSON.stringify([ir.reduction, ir.reduced, ir.dst_width, ir.dst_height, ir.taps]) === JSON.stringify([[3, 3], REDUCED, ...DETAIL, [DETAIL_TAPS, DETAIL_TAPS]]) && iw === 0 && ia > 0,
+      `INFO (${s.status().gui_name}): the request ${JSON.stringify({ dst_width: dd.dst_width, dst_height: dd.dst_height, reduction: dd.reduction })}, the library's ratios ${JSON.stringify(ratios.at(-1))}, the unit's codes ${units.map((c) => c.toString(16))}; the run ${JSON.stringify({ dst: ir.dst, reduction: ir.reduction, reduced: ir.reduced, taps: ir.taps })}; ${iw} bytes differ from the averaged computation, ${ia} between it and the codes 1 and 1's`);
+    ok(JSON.stringify(kinds) === JSON.stringify([[PLAY_KIND, 0], [PLAY_KIND, 0]]) && fixed === 0 && pl.stand_ins_in_use().includes('A-IMGPIPE-8'),
+      `the job's record at the branch: [kind, +14] ${JSON.stringify(kinds)} (want the play module's kind 10 and 0 twice); the fixed-taps branch taken ${fixed} times`);
+  } catch (e) { bad.push(`${e.message.slice(0, 800)}`); }
+  finally { pl.close_session(); }
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { MODEL } = await import('../src/fw/model.mjs');
-  const r = await playBodySession();
-  console.log(`the play module natively under control camapp 3 (${MODEL}): ${r.checks - r.bad.length}/${r.checks}`);
+  const large = process.argv.includes('--large'), r = large ? await playLargeSession() : await playBodySession();
+  console.log(`${large ? 'the play module\'s pre-reduction codes 3 with a 3240 x 2160 picture' : 'the play module natively under control camapp 3'} (${MODEL}): ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
-  const e = DRAM === null ? await evfPlaySession() : { checks: 0, bad: [] };
-  if (DRAM === null) console.log(`the EVF's view (${MODEL}): ${e.checks - e.bad.length}/${e.checks}`);
+  const e = DRAM === null && !large ? await evfPlaySession() : { checks: 0, bad: [] };
+  if (DRAM === null && !large) console.log(`the EVF's view (${MODEL}): ${e.checks - e.bad.length}/${e.checks}`);
   e.bad.forEach((x) => console.log('  ', x));
   process.exit(r.bad.length || e.bad.length ? 1 : 0);
 }

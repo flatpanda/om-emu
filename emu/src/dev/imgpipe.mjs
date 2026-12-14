@@ -93,7 +93,11 @@
 // steps are those of 810 x 540), while the resizer's source words (+0xb548, +0xb550) stay the codec's 1620 x 1080
 // (X). A-IMGPIPE-8 (I): the unit averages each block of code + 1 samples per axis of every plane, the chroma at its
 // own resolution, rounded to nearest; a plane whose size is not a whole number of blocks is refused (what the unit
-// does with a remainder is not read)
+// does with a remainder is not read). The codes 3 and 3 run too (4.1.48; X: INFO's 474 x 316 of a 3240 x 2160
+// picture, 810 x 540 and the row 74, 33, -6). The packing's fixed-taps branch (0x504782f3..0x5047835b, for a job
+// record of the kind 0 whose +14 has the low nibble 2 to 5; never a play module request, whose kind is 10 or 3)
+// writes the row at 0x6065aece, 34, 29, 18, as the taps of each axis with a code and clears the codes, so the block
+// sees the decode's masks without the unit and a prefilter of those taps: the decode above, nothing of its own
 // So a destination pixel (x, y) reads the source at centre + (+0xb514 + x * step) / 4096: 0.049 .. 1618.95 for 0 ..
 // 899 of the 900 x 600 view (X).
 // A-IMGPIPE-2 (I): what the units between the codec and the output do to the samples is read only as far as the

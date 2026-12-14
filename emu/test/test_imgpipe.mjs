@@ -22,6 +22,9 @@
 //   96 reduced by 2 and 2 and scaled to 36 x 20, against the test's averaged computation (A-IMGPIPE-8), apart from
 //   the first sample's; its refusals (the codes' word not written, a code that is no row's, no code, each of the
 //   unit's routing words, the source's centres, a plane not a whole number of blocks, the second instance's word);
+//   the codes 3 and 3 (40 x 24 to 18 x 10) and 7 and 3 (20 x 24 to 10 x 10) against the averaged computation, and the
+//   packing's fixed-taps branch's words (the taps 34, 29, 18 without the unit, 4.1.48): the prefiltered decode, apart
+//   from the reduced computation;
 //   the decode without the prefilter (mask A 0x80201, E146's EVF view): 160 x 96 to 150 x 90 unfiltered, apart from
 //   the prefiltered computation, and its refusals (a map word not written, another mask C);
 //   the direct and the memory program (the menu's background), the full-size decode into MM's bank 0x22 (1:1, the
@@ -369,6 +372,43 @@ export function imgpipeUnits() {
     request({ ...qr, pic: refDecode(s7), w: w7, h: h7, dw: 16, dh: 20, codes: [7, 1] });
     ok(refused(/not a whole number of the reduction's 8 x 2 blocks/, go), `with the reduction unit, a chroma plane of 84 samples under the x code 7 is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
     ok(throwsAs(() => wr(0xf04, 0x101), BUS), 'the reduction unit\'s second instance\'s codes word +0xf04 is a bus error');
+    bus.write(SRC, stream);
+  }
+
+  // the reduction unit's codes 3 and 7 (docs/hle-gaps/4.1.md 4.1.48; X: INFO's detail view of a 3240 x 2160 picture
+  // takes the codes 3 and 3 and the row 74, 33, -6): 160 x 96 with AC coefficients reduced by 4 and 4 to 40 x 24 and
+  // scaled to 18 x 10, and by 8 and 4 to 20 x 24 and scaled to 10 x 10, each against the averaged computation; control:
+  // the first sample's computation differs. And the packing's fixed-taps branch (0x504782f3..0x5047835b, the record's
+  // kind 0 with the formats 2 to 5): the row at 0x6065aece, 34, 29, 18, replaces the taps of each axis with a code and
+  // the codes are cleared, so the block sees the decode's masks without the unit: 160 x 96 to 36 x 20 with those taps
+  // runs as the prefiltered decode, unreduced; control: the reduced computation of the same request differs from it
+  {
+    bus.write(SRC, ac);
+    const pic = refDecode(ac);
+    for (const [codes, dw, dh, red] of [[[3, 3], 18, 10, '[40,24]'], [[7, 3], 10, 10, '[20,24]']]) {
+      const q3 = { ...q0, pic, dw, dh, taps: [74, 33, -6], codes }, picked = expectedView(pic, dw, dh, q3.taps, codes, true).out;
+      t0 = clock.t;
+      const e3 = request(q3), reduced = u.reduced_runs;
+      go(); clock.advance(t0 + RUN_NS);
+      const got = mem(DST, 2 * 256 * dh), rowb = 2 * dw;
+      let wrong = 0, apart = 0;
+      for (let y = 0; y < dh; y++) for (let x = 0; x < rowb; x++) { if (got[y * 512 + x] !== e3.out[y * rowb + x]) wrong++; if (e3.out[y * rowb + x] !== picked[y * rowb + x]) apart++; }
+      const last = u.last();
+      ok(!u.busy() && wrong === 0 && apart > 0 && JSON.stringify(last.reduction) === JSON.stringify(codes) && JSON.stringify(last.reduced) === red && last.dst_width === dw && u.reduced_runs === reduced + 1,
+        `the decode through the reduction unit with the codes ${codes}: the ${dw} x ${dh} rows are the averaged computation (${wrong} bytes differ; ${apart} differ from the first sample's); the run ${JSON.stringify({ reduction: last.reduction, reduced: last.reduced })}`);
+      ack(); end();
+    }
+    const FIXED = [34, 29, 18], qf = { ...q0, pic, dw: 36, dh: 20, taps: FIXED }, unitView = expectedView(pic, 36, 20, FIXED, [1, 1]).out;
+    t0 = clock.t;
+    const ef = request(qf), reduced = u.reduced_runs;
+    go(); clock.advance(t0 + RUN_NS);
+    const got = mem(DST, 2 * 256 * 20), rowb = 72;
+    let wrong = 0, apart = 0;
+    for (let y = 0; y < 20; y++) for (let x = 0; x < rowb; x++) { if (got[y * 512 + x] !== ef.out[y * rowb + x]) wrong++; if (ef.out[y * rowb + x] !== unitView[y * rowb + x]) apart++; }
+    const last = u.last();
+    ok(!u.busy() && wrong === 0 && apart > 0 && JSON.stringify(last.taps) === JSON.stringify([FIXED, FIXED]) && last.reduction === undefined && u.reduced_runs === reduced,
+      `the fixed-taps branch's words (taps ${FIXED}, no unit): the 36 x 20 rows are the prefiltered computation (${wrong} bytes differ; ${apart} differ from the reduced one); the run ${JSON.stringify({ taps: last.taps, reduction: last.reduction })}`);
+    ack(); end();
     bus.write(SRC, stream);
   }
 

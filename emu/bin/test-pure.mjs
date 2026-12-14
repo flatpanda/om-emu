@@ -152,7 +152,7 @@ import { caduceusUnits } from '../test/test_caduceus.mjs';
 import { nocardUnits } from '../test/test_nocard.mjs';
 import { stagesUnits } from '../test/test_stages.mjs';
 import { replayPhaseTests } from '../test/test_replay_phase.mjs';
-import { memprobeTests } from '../test/test_memprobe.mjs';
+import { memprobeTests, memBoundTests } from '../test/test_memprobe.mjs';
 import { vscRebaseUnits } from '../test/test_vsc_rebase.mjs';
 import { sessionLangUnits } from '../test/test_session_lang.mjs';
 import { pacingUnits } from '../test/test_pacing.mjs';
@@ -282,6 +282,7 @@ report('SCPU STM32L4 peripheral models (RCC, FLASH, GPIO / EXTI, U(S)ART, DMA, I
 report('the SCPU\'s own firmware behind the link: clock, frame log from the wire, byte mover', scpuM4Units());
 report('replay across power cycle: Player phase transitions and Play.init wait predicate', replayPhaseTests());
 report('host memory probe: main and worker isolate sampling (OM_HOST_MEM)', await memprobeTests());
+report('host memory: both isolates\' external memory bounded over a long run, injected-leak controls (host/memprobe.mjs extGrowth, host/labposts.mjs)', await memBoundTests());
 report('VSC channel LINE_NS rebase on running channel (F05)', vscRebaseUnits());
 report('scripted session --lang option units (bin/session.mjs, host/session.mjs)', sessionLangUnits());
 report('Player pacing and timing paths (BEHIND_NS re-anchor, 20 ms queue wait, --idle wall)', pacingUnits());

@@ -19,6 +19,7 @@ import { memoryCard, cardSectors } from '../src/lab/sdcard.mjs';
 import { withCardFiles } from '../src/lab/cardfs.mjs';
 import { debugHost } from './debughost.mjs';
 import { createMemSampler } from './memprobe.mjs';
+import { labPosts } from './labposts.mjs';
 import { CARD_VIEW } from '../web/cardfiles.mjs';
 
 const { args: a, flags, port, out, argv, patches, nvram: nvramFile, cardFiles, loaded, secReady, cpuFaults } = workerData;
@@ -54,14 +55,7 @@ const env = {
   logSink: sink,
   labKills: () => Atomics.load(flags, F_KILL),
   debugHost,                         // the live debug route's trace files and disassembler (src/debug/live.mjs)
-  onStatus: (doc) => post({ type: 'status', seq: doc.seq, text: JSON.stringify(doc) }),
-  onFrame: (w, h, raw, meta) => { const b = raw.slice(); post({ type: 'frame', ...meta, w, h, raw: b }, [b.buffer]); },
-  onAudio: (events) => post({ type: 'audio', events }),     // structured clone: the samples are copied
-  onResult: (seq, res) => post({ type: 'result', seq, text: JSON.stringify(res) }),
-  onStop: () => post({ type: 'stop' }),
-  onLogEntry: (e) => post({ type: 'log', idx: e.idx, text: JSON.stringify(e) }),
-  onLogUpdate: (e) => post({ type: 'logfix', idx: e.idx, text: JSON.stringify(e) }),
-  onLogTrim: (n) => post({ type: 'logtrim', n }),
+  ...labPosts(post),                 // status, frame (transferred), audio, result, stop, log (host/labposts.mjs)
   // the camera keeps its settings and clock between sessions in this file (menu.mjs S-NVRAM): the main thread's choice
   // (host/nvram.mjs nvramChoice: by default the model's file, --nvram / OM_EMU_NVRAM), null for a blank camera
   ...(nvramFile ? { nvram: fileNvram(nvramFile) } : {}),

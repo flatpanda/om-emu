@@ -13,7 +13,7 @@ import { isMainThread } from 'node:worker_threads';
 
 const defaultWall = () => Number(process.hrtime.bigint()) / 1e9;
 
-function exposeGc() {
+export function exposeGc() {
   if (typeof globalThis.gc === 'function') return globalThis.gc;
   v8.setFlagsFromString('--expose-gc');
   return typeof globalThis.gc === 'function' ? globalThis.gc : vm.runInNewContext('gc');
@@ -48,4 +48,16 @@ export function installMemProbe(
   if (!sample) return null;
   sample(true);
   return setInterval(() => sample(true), intervalMs).unref();
+}
+
+// One isolate's external memory over a sampled run (rows: FILE's lines, parsed): its sample number `warm` is the base
+// (the firmware loaded, the rings and caches filled: the samples before it are the start), and the growth is the last
+// sample's ext less the base's, peak the largest after the base less it, in bytes. null: fewer samples than warm + 1.
+// test/test_memprobe.mjs bounds the growth on both isolates of a firmware-free host; a real session's file is read the
+// same way (emu/README.md, the host memory probe).
+export function extGrowth(rows, isolate, warm = 1) {
+  const r = rows.filter((x) => x.isolate === isolate);
+  if (r.length <= warm) return null;
+  const base = r[warm].ext, last = r[r.length - 1].ext;
+  return { base, last, growth: last - base, peak: Math.max(...r.slice(warm).map((x) => x.ext)) - base, samples: r.length };
 }

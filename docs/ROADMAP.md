@@ -121,7 +121,9 @@ not reconciled.
    mirrored at the lab's monitor position 4 as the firmware draws them there (A-MONPINS-1, hle-gaps/4.7.md 4.7.21)
    until 2026-12-13, when E143, E146 and E147 began to start at the monitor's normal position (A-MONPINS-2, H-LVSTATE;
    4.7.24): the subject frames and the AF target's left / right are no longer mirrored, and a blank store's
-   MODE_RECVIEW 0 gives no rec view after a shot (the selfie start's rule had set it to 30).
+   MODE_RECVIEW 0 gives no rec view after a shot (the selfie start's rule had set it to 30). The store's reset, which a
+   blank store's first start runs and the factory reset calls, writes the same 0s (4.7.35, X on the three bodies), so
+   H-LVSTATE stays: whether a reset camera at the normal position shows the SCP or the live view needs the camera.
    Since 2026-12-05 (4.1.33) the `take_still` opt-in lets S2's take-picture request reach TAKE_MAIN, whose still
    states run natively up to StlTake (STB_SEQ with the mechanism and strobe units, `src/dev/mec.mjs`; S-STLCAP,
    S-TAKEBC) and stop at the capture's request 7 (item 8); round 2 the same day: S-TAKEPIC stands in at that request
@@ -1050,6 +1052,9 @@ setdefault('time', true): H-BOOTTIME, ELAPSE), nav and the menu labs with `--tim
 - The I2C map init `0x5005f0b2` runs at the play bring-up on every body with the map since 2026-11-22 (H-SIOMAP,
   hle-gaps/4.7.md 4.7.12; E143's panel channel 2 is index 2). Open: which of each body's accesses changed controller
   index with it (4.7.12).
+- The queue bind tables' init `0x5002bfb9` runs at the lab's start on every body whatever CPU 2 runs, in the boot's place
+  between the tick init and task 16's (H-QUEUEBIND, since 2026-12-13, hle-gaps/4.6.md 4.6.20); open: the other calls of
+  stage 0_3..0_l, and the null-pointer store to low RAM `0x42` under camapp 3 (it no longer lands on a queue record).
 - Store init in boot order: the default for EVF starts since PLAYFIX (H-STOREFIRST); TFT starts keep the store init
   after the OPEN, because a store-first TFT OPEN sets CTRL3 bit 6 before play's A15 bracket recorder exists
   (H-STOREFIRST's text).
@@ -1070,7 +1075,9 @@ lab's stand-ins for its key mapping, request sequences and display-switch re-ent
   (4.7.26), and E147's A/D open finds its four channels through H-ADINIT since 2026-12-13 (4.7.25); both start with no
   USB cable as E143 does. The board
   byte that selects the bit-table variant is open. The A/D driver's init runs before it on E143 since 2026-11-24
-  (H-ADINIT, the converter at `0x98c00000`; hle-gaps/4.7.md 4.7.20), so its channel open reads the mode dial's channel
+  (H-ADINIT, the converter at `0x98c00000`; hle-gaps/4.7.md 4.7.20; on E147 since 2026-12-13, 4.7.25, with its power
+  manager's reads and channel 16 through it, 4.7.36: the reference channel at 2048, A-ADC-6, the power channels at
+  A-ADC-4's 0, since the firmware gives only their classes), so its channel open reads the mode dial's channel
   through the converter (since 2026-11-26 `om1.adc` also supports channels 8 at `+0x70` and 9 at `+0x74` and refuses the
   unmapped gap `0x5c..0x6c`); UI_IN's start stage runs since 2026-12-13 (H-UIINSTART, 4.7.30), so the mode dial is the
   converter's, sampled by the firmware's poll.
@@ -1167,8 +1174,10 @@ follow-ups):
   S2 is pinned (hle-gaps/4.3.md 4.3.12), with the camera's constructor for the picture mode and TAKE's shot; a film's
   values are checked where the camera takes them (`test_looks`), three look hooks on what they write (`test_lookhooks`),
   the Grain route and the halation pass by calls (`test_lookcode`), each beside the stock builders' answers to the
-  test's job (`test_stages`, A-STAGEJOB, row 8a). A film with Grain does not finish S2: the texture's build stops at the
-  pipeline unit's page (hle-gaps/4.3.md 4.3.12). TAKE's other fills of the shot record (E147's 63153 and 63281) are not
+  test's job (`test_stages`, A-STAGEJOB, row 8a). A film with Grain finishes S2 on E147 and E143 since 2026-12-13 with
+  the whole NAND served (`openSession({ nand: 'bin' })`: the texture build first reads the 2.25 MiB resource 0x8001,
+  which the pinned NAND extract leaves out) and the texture program and band copy stood in (S-PIPETEX, S-PROCOPY; no
+  pixel computed; hle-gaps/4.3.md 4.3.49); the default extract still stops at that read. TAKE's other fills of the shot record (E147's 63153 and 63281) are not
   written.
 - Calls: the call op runs on the board's whole map, so a callee's store through a null pointer lands in the lab's low
   RAM and returns (pinned in `test_slice`); a strict slice in which every access outside a declared job faults would
@@ -1181,29 +1190,39 @@ follow-ups):
 - The EXIF FNumber and ISO are filled on E143, E146 and E147 (FNumber from the plan's Av since step 1d, 2026-11-17; ISO
   from the strobe decision's Sv since 2026-11-22: `test/test_storage.mjs` storageSession, ISO 200, FNumber 5.6 / 6.3);
   ExposureTime is the session's exposure plan. Where no EXIF set rule reads (the E144 family and the older versions) the
-  shooting values stay the template's 0 (S-EXIFPRM).
+  shooting values stay the template's 0 (S-EXIFPRM). Since 2026-12-13 the strobe decision's property is filled at the
+  play bring-up (H-STBPROP, hle-gaps/4.3.md 4.3.48), so ISO and FNumber come from their sources on TAKE's native route
+  too, pinned on the three bodies.
 - The extent of the boot stage before the main block's (what loads the head below `0x60030000`) is not read, so the
   ranges not shown loaded are guarded as unloaded with a `?` (FIDELITY 4.8); a camera probe of E147's
   `0x60129000..0x60134000` would settle the class.
-- Scripted sessions (`bin/session.mjs`): no free `sp` or `mdr` for a call (the harness's frame); a call at a stop
-  reaching a lab hook other than memset, memcpy and `prop_get` ends as `CallHooked` (Debug API follow-ups 9).
+- Scripted sessions (`bin/session.mjs`): since 2026-12-13 a call sets its own `sp` (in the call's scratch, restored)
+  and `mdr`, and a call at a stop passes through six more lab hooks whose behaviour is a pure function of their
+  arguments (`emu/README.md`, `test/test_call.mjs`); other hooks still end as `CallHooked`; a callee whose frames go
+  deeper than the given offset is not tracked (Debug API follow-ups 9).
 - Waits: the camera application's stand-ins deliver at a Player input's end (FIDELITY 1.5). `bin/session.mjs` sends
-  waits in 50 ms slices; play's own `WAIT:MS` token is still one input, and whether the other paths that take a long
-  wait as one input (`bin/nav.mjs`, the replayed scenarios) show the effect is not checked.
+  waits in 50 ms slices, and since 2026-12-13 so does play's own `WAIT:MS` token, with a tick between (X: after Level
+  Adjust a WAIT:2000 had returned to the shooting screen only at its end, 2052 ms; sliced at 951 ms on E143 and E146);
+  nav shows no such effect (no camera application). Open: the other waits inside one Player input (the tilt, the card,
+  the HDMI plug, the USB settle) and a replay's waits to each input's logged time.
 - The boot's stage word: bit 7 is CPU 1's segment 8 step, run natively on E143 since 2026-12-02 (H-CPU1SEG8, the word
   `0xff` after the open; hle-gaps/4.6.md 4.6.17); E146 and E147, with no CPU 1, keep `0x7f`. Section 10's step (bit 9),
   which USTART_L2 posts after the wait for stage 8, runs nowhere (H-CPU2LOADER returns at once), so a patch task that
   waits for it never runs (caduceus-om3's power-on load, `0x2e9`, 4.6.4); S-STAGE9 sets bit 8 at the application's start
-  ahead of the camera's order, and S-SECLOADED the sections' copied mask.
-- E147's still / movie switch: what tells its two movie positions apart, and whether the camera's start sets setting 44
-  (`MODE_MOVIE`) from it (hle-gaps/4.1.md 4.1.13). E146's and E147's live display switch passes since 2026-11-14
+  ahead of the camera's order, and S-SECLOADED the sections' copied mask. Since 2026-12-13 on E143's default session
+  (CPU 1 native) segments 9 and 10's steps run on CPU 0 as USTART_L2 posts them (H-SEG910), so the word goes `0xff`,
+  `0x1ff`, `0x3ff` in the camera's order and S-STAGE9 is not used there (hle-gaps/4.6.md 4.6.21); S-SECLOADED stays
+  (the loader's item, H-CPU2LOADER), and segments 9 and 10's byte flags are not written.
+- E147's still / movie switch: its three positions are S&Q, movie and stills (UI_IN's levels 3, 2, 1 passed unchanged
+  as the application's API_ACTION_DIAL values SQ, MOVIE, STILL), and the start sets setting 44 from the live switch
+  (hle-gaps/4.1.md 4.1.46, since 2026-12-13); open: the condition under which the start keeps the stored value. E146's and E147's live display switch passes since 2026-11-14
   (H-CHAINREST, hle-gaps/4.4.md 4.4.4); the rest's end condition is the lab's (FIDELITY 1.6), other steps there still
   end inside a 1 ms sleep; `chain_sleeps` is read by a rule from each image since 2026-12-13 (`src/fw/facts.mjs`
   touchWake, hle-gaps/4.4.md 4.4.5), equal to the hand values on E146 and E147; it finds no wake on the other 16 bodies.
 - `bin/nav.mjs` on the other bodies (model-survey findings 160 and 162): every body opens the menu and draws it since
-  2026-11-23 (S-DISPSYNC's release in nav, hle-gaps/4.7.md 4.7.15, `test/test_nav.mjs` on all 19); open: nav's menu
-  fields (E143's viewer record only), E146's and E147's menu open needs `--time` and a WAIT, and E145's, E129's and
-  E132's bring-up `--time` (play's bring-up steps, run in time mode only); the EVF's connect on the ungated bodies is
+  2026-11-23 (S-DISPSYNC's release in nav, hle-gaps/4.7.md 4.7.15, `test/test_nav.mjs` on all 19); since 2026-12-13 nav
+  brings up and opens the menu on all 19 bodies with no flags (time mode by default but on E143, `--no-time`) and reads
+  the menu fields by rule on the four ListMenu bodies; open: the 15 Menu_Viewer bodies' menu fields; the EVF's connect on the ungated bodies is
   not posted in nav (4.7.22).
 
 ## Open unknowns and assumptions

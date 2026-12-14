@@ -1694,6 +1694,17 @@ if (take("the monitor's normal position")) {
   [...mu.bad, ...ms.bad, ...mr.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += mu.bad.length + ms.bad.length + mr.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// The menu's Reset item (test_menureset.mjs, E143): the chain from the menu's reset to the two list resets, their
+// lists, defaults and the rules of MODE_LV_STATE and MODE_SELF_SHOT_ONOFF; in a session the menu walked to each form,
+// No as the control, the basic form keeping MODE_RECVIEW, MODE_LV_STATE and MODE_SELF_SHOT_ONOFF, the full one
+// restoring them, neither running the store's reset (docs/hle-gaps/4.7.md 4.7.46)
+if (take("the menu's reset")) {
+  const { menuResetUnits, menuResetSession } = await import('../test/test_menureset.mjs');
+  const ru = await menuResetUnits(), rs = await menuResetSession();
+  console.log(`the menu's reset: units ${ru.checks - ru.bad.length}/${ru.checks}; in play ${rs.checks - rs.bad.length}/${rs.checks}`);
+  [...ru.bad, ...rs.bad].forEach((x) => console.log('  ', x));
+  bad += ru.bad.length + rs.bad.length + (ru.checks && rs.checks ? 0 : 1);
+}
 // S-OUTDISP at the monitor's normal position (test_outdisp.mjs): the eye sensor's switches with the firmware's own
 // getOutputDisplay answers and S-OUTDISP unlisted, against the selfie start (S-OUTDISP answering; passed through, no
 // change) and the EVF start (S-OUTDISP answering). E143 here, E146 and E147 each in a process of its own

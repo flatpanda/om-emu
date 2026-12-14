@@ -67,7 +67,8 @@
 //                           host's settingNames(), the body's block 2): {setting: {id, name (null for an id past the
 //                           table), value, hex}, steps} with value the settings getter's answer (the lab's GETTER, run
 //                           as call runs it, so also at a debug stop); read false: the id and name only. A name the body does
-//                           not have, or any name on a host that offers no names (the browser's Worker), is refused
+//                           not have, or any name on a host that offers no names or says why it has none (the
+//                           browser's Worker booted from its cache), is refused
 //   call {fn, ...}          a firmware function run natively through the lab's harness, its hooks and stand-ins
 //                           answering, to its return or to a stop pc, from its entry or a pc inside it
 //                           (src/debug/call.mjs lists the fields, the convention and what is restored);
@@ -86,7 +87,7 @@
 // watchpoints and probes remain.
 // host: {openSink, disasm, resolvePath} as the protocol's (the node host: host/debughost.mjs); without them trace and
 // disasm are refused. settingNames(): the run's body's setting names (src/fw/setnames.mjs SettingNames; the node hosts:
-// host/setnames.mjs), or throws why not; without it setting takes ids only. holdStop(record) (the scripted session, host/session.mjs): a debug stop is held by calling it
+// host/setnames.mjs, the browser's Worker: web/setnames.mjs), or throws why not; without it setting takes ids only. holdStop(record) (the scripted session, host/session.mjs): a debug stop is held by calling it
 // with the stop's record (as cont answers it) instead of waiting on the queue; it runs debug inputs through the
 // Player's debug_input meanwhile, and when it returns the stop is let go as by resume (unless it was let go already).
 // Worker-safe.
@@ -448,7 +449,7 @@ export class LiveDebug {
       if (!(e instanceof SettingNameError)) throw e;
       if (!byId) throw new BadRequest(`setting ${v}: ${e.message}`);
     }
-    if (!byId && names === null) throw new BadRequest(`setting ${v}: this host offers no setting names (the firmware's block 2 is read by the node hosts, host/setnames.mjs); give the id`);
+    if (!byId && names === null) throw new BadRequest(`setting ${v}: this host offers no setting names (the firmware's block 2 is read by the node hosts, host/setnames.mjs, and the browser's Worker, web/setnames.mjs); give the id`);
     let s;
     try { s = names ? names.resolve(String(v)) : { id: Number(v), name: null }; } catch (e) {
       if (e instanceof SettingNameError) throw new BadRequest(`setting ${v}: ${e.message}`);

@@ -992,10 +992,36 @@ value by the settings getter, run as `call` runs it (so also at a debug stop):
 
 The ids are per body (E143's 897 is `MODE_COLORTONE_DIAL_NEUTRAL`): a name is resolved in the run's body's table only,
 and one it lacks answers `BadRequest`; an id past the table (4000) answers with `name` null. The bodies whose block 2
-holds no such table (E118, E120, E122, E125, E129, E132, E137, E140, E142, E145) and the browser player's Worker, which
-reads no block 2, take ids only. Checked (X, `test/test_setnames.mjs`, on E143, E146 and E147): `MODE_MOVIE` is 44 and
+holds no such table (E118, E120, E122, E125, E129, E132, E137, E140, E142, E145) take ids only, and so does the browser
+player booted from its cache (below). Checked (X, `test/test_setnames.mjs`, on E143, E146 and E147): `MODE_MOVIE` is 44 and
 reads as `GET:44` does, on E147 the still / movie switch moves it with `MODE_ACTION_DIAL`, an unknown name and a
 malformed request are refused.
+
+**Setting names in the browser player (2026-12-14).** The Worker reads block 2 from the `.BIN` the page was given, at
+the boot, after `src/fw/labfw.mjs` has checked the same file's main code block against the model's digest
+(`web/setnames.mjs`): the block's body descrambled into one buffer 8 MiB at a time (E143's block 2 is 143,785,920
+bytes, so the stored bytes are never held whole beside it), its checksum total checked to be 0 as `decodeBlock` checks
+it, and the table found in it by `src/fw/setnames.mjs`' own `nameTable` and `readNames`, the rule node's
+`host/setnames.mjs` applies (D). The names are held for the session only: the body is dropped once they are read, and
+nothing of block 2 goes into the OPFS cache. The Worker hands them to the live route as its host's `settingNames()`
+(`env.debugHost`), so `/api/debug` takes `{"op": "setting", "setting": "MODE_MOVIE"}` there as on node, and refuses a
+name the body lacks with the table's own message (`E143 has no setting named ...`); where there are none it says why
+(the body's block 2 holds no table, the boot came from the cache) and still takes ids. It posts them to the page as a
+`setting-names` progress message (`count`, `source`, `names`, `error`): `web/index.html` shows the count and the file
+under the session's options, resolves an id or a name in its Setting row by `SettingNames` (refusing a name the body
+lacks; with `debug_api=1` also reading the value through the route's `setting` op), and the subject line prints the
+name beside setting 1682. On node the read took about 0.2 s for E143's block 2 (52 ms to descramble, 136 ms for the
+rule's scan; X, 2026-12-14). Checked (X, `test/test_web.mjs`): on synthetic containers a table across the reader's
+chunk boundary reads the names `nameTable` reads on `decodeBlock`'s body, and a container without block 2, a byte of
+block 2 changed and a block 2 without a table are refused (`setnamesBinTests`); on E143 in the Worker (a node worker
+thread, `OM_FW_DIR=fw`) the progress names `MODE_DRIVE` to `MODE_LABEL_PLAT_END` with 44 `MODE_MOVIE`, the route's
+`setting` by `MODE_MOVIE` answers id 44 and its value by the getter, by 44 with `read: false` the name, and
+`MODE_NOPE` is refused by E143's table, not as a host without names (`workerTests`).
+
+**Open.** A boot from the browser's cache has no names (the cache holds the main code and resource blocks and the NAND
+extract only; keeping the names beside them would need a manifest entry and the cache's version raised). The bodies
+whose block 2 holds the 72-byte records read none in the browser as on node. The page's Setting row was not exercised
+in a browser here (no Chrome run): only the Worker's side is tested.
 
 The open items are in `docs/ROADMAP.md` "Debug API follow-ups".
 

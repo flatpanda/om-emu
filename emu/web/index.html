@@ -183,6 +183,10 @@
 <details class="scene ports" id="cardpanel">
   <summary>Card, HDMI, tilt and the session's options</summary>
   <p class="note" id="sess-line">reading the session…</p>
+  <div class="row"><span class="lbl">Setting</span>
+    <input id="setname-q" size="28" placeholder="an id or a name (44, MODE_MOVIE)" disabled>
+    <span class="note" id="setname-a"></span></div>
+  <p class="note" id="setnames-line">The setting names are read from the .BIN's block 2 at the start.</p>
   <div class="row"><span class="lbl">HDMI</span>
     <button class="tb" id="hdmi-plug" disabled>Plug in</button><button class="tb" id="hdmi-unplug" disabled>Unplug</button>
     <span class="note" id="hdmi-state"></span></div>
@@ -230,6 +234,7 @@ import { PagePlayer } from './page.mjs';
 import { $, esc, createPlayerUI } from './ui.mjs';
 import { MODEL_LIST, modelDoc } from '../src/fw/modeldoc.mjs';
 import { fetchCommand } from '../src/fw/updater.mjs';
+import { SettingNames } from '../src/fw/setnames.mjs';
 const PP = new PagePlayer();
 window.__player = PP;
 let drawn = null;                 // the frame on the canvas: {seq, sha16, device, w, h}
@@ -265,6 +270,7 @@ const ui = createPlayerUI({
   showSources(s);
   },
   getModel: () => MODEL,
+  settingName: (id) => NAMES?.name(id) ?? null,
   hdmiHow: 'reload the page with the HDMI port start option (?hdmi=on; E143, E146, E147)',
   sessionHow: 'These are fixed when the session starts: the start options above the camera (the page\'s query: hdmi=on, rotate=off, lens=stand-in, nvram=0, card_size=GiB).',
   cardApi: (p) => PP.api(p),
@@ -323,6 +329,23 @@ const fwStatus = (t) => { $('fwstatus').textContent = t; };
 const MiB = (n) => (n / 2 ** 20).toFixed(1) + ' MiB';
 let bootError = null;                // the message of a boot that failed (the file input is offered again)
 let noOpfs = null;                   // why this browser keeps nothing (no OPFS), from the Worker's cache answer
+// The firmware's setting names (src/fw/setnames.mjs SettingNames), from the Worker's block 2 read (web/setnames.mjs),
+// or null: the Setting row resolves an id or a name with them (refusing a name the body lacks, as the debug route
+// does) and, with the debug API on, reads the value through the live route's setting op
+let NAMES = null;
+const setnameLookup = async () => {
+  const q = $('setname-q').value.trim(), a = $('setname-a');
+  if (!q || !NAMES) { a.textContent = ''; return; }
+  let s;
+  try { s = NAMES.resolve(q); } catch (e) { a.textContent = e.message; return; }
+  a.textContent = `id ${s.id} · ${s.name ?? '(no name: past the table)'}`;
+  if (!ARGS.debug_api) return;
+  try {
+    const d = await (await PP.api('/api/debug', { op: 'setting', setting: s.id })).json();
+    if ($('setname-q').value.trim() === q) a.textContent = d.ok === false ? `id ${s.id} · ${s.name ?? '-'} · ${d.error?.message}` : `id ${s.id} · ${s.name ?? '-'} = ${d.setting.value} (${d.setting.hex})`;
+  } catch (e) { /* the id and name stay */ }
+};
+$('setname-q').onchange = setnameLookup;
 PP.onEvent = (m) => {
   if (m.type === 'boot-failed') {
     started = false; bootError = m.message;
@@ -348,6 +371,12 @@ PP.onEvent = (m) => {
   }
   else if (m.type === 'progress' && m.stage === 'cache-cleared') { $('fwcache').disabled = true; fwStatus('the cached firmware is gone from this browser'); }
   else if (m.type === 'progress' && m.stage === 'nvram-cleared') $('optnote').textContent = 'the kept settings, the stock build\'s and every patched build\'s, are gone from this browser (a running session with them keeps its own until it saves again)';
+  else if (m.type === 'progress' && m.stage === 'setting-names') {
+    NAMES = m.names ? new SettingNames(m.names, { model: MODEL.model, source: m.source }) : null;
+    $('setname-q').disabled = !NAMES;
+    $('setnames-line').textContent = NAMES ? `The setting names: ${NAMES.count} (ids 0..${NAMES.count - 1}), this body's own, read from ${m.source}'s block 2 in this browser and kept for the session only.`
+      : `No setting names in this session (ids only): ${m.error}`;
+  }
   else if (m.type === 'progress' && m.stage === 'nvram-error') $('optnote').textContent = 'S-NVRAM: a save was not kept in this browser: ' + m.message;
 };
 const startOpts = (on) => { for (const id of [...START_OPTS.map(([i]) => i), 'opt-card', 'opt-patch']) $(id).disabled = !on || (id === 'opt-nvram' && !!noOpfs); };

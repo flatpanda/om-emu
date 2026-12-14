@@ -658,11 +658,13 @@ export function createPlayerUI(host) {
 
   // ---- subject detection's frames (MDET's table, or S-SUBJECT's), read from the status --------------------------------
   const SUBJECT_KINDS = { 1: 'motorsports', 2: 'airplanes', 3: 'trains', 4: 'birds', 5: 'animals' };    // src/lab/subject.mjs KINDS
+  // a setting id's name where the host has the firmware's names (the browser player: host.settingName, web/setnames.mjs)
+  const nm1682 = () => { const n = host.settingName ? host.settingName(1682) : null; return n ? ` (${n})` : ''; };
   function showSubject(s) {
     const sub = s.camapp && s.camapp.subject;
     const src = sub && sub.source === 'mdet' ? "MDET's table" : 'S-SUBJECT';
     $('sc-subject').textContent = !sub ? 'subject frames: none in this session'
-      : `subject frames (${src}): ${sub.frames}${sub.frames ? ` on the ${sub.device}, setting 1682 = ${sub.kind} (${SUBJECT_KINDS[sub.kind] || '?'})` : ' now'}`;
+      : `subject frames (${src}): ${sub.frames}${sub.frames ? ` on the ${sub.device}, setting 1682${nm1682()} = ${sub.kind} (${SUBJECT_KINDS[sub.kind] || '?'})` : ' now'}`;
   }
 
   // ---- the card, the HDMI port and the session's options (GET /api/session, /api/card, /api/card/file, /api/card/image) --

@@ -26,7 +26,12 @@
 //   (web/cardfiles.mjs) on a FAT16 volume built here, the router's /api/session and card routes on a headless Player,
 //   the node server's PNG of a picture, web/page.mjs's binary answers, the browser's S-NVRAM host (web/nvram.mjs), its
 //   OPFS directories on an OPFS in memory (web/opfs.mjs: a patched build's apart from the stock one's, both forgotten
-//   together) and the page's creative_dial as play.mjs reads --creative-dial (web/args.mjs).
+//   together) and the page's creative_dial as play.mjs reads --creative-dial (web/args.mjs);
+// - the Worker's setting names without firmware (setnamesBinTests): web/setnames.mjs on synthetic containers, block 2
+//   scrambled with a table across its 8 MiB read chunks, the same names as nameTable on decodeBlock's body; refused: no
+//   block 2, a checksum that is not 0, a block 2 without a table; and on E143 in the Worker (workerTests) the names
+//   posted with the firmware progress and the live debug route's setting op by name (MODE_MOVIE 44), by id (its name)
+//   and a name the body lacks refused by its table, not as a host without names.
 //   node emu/test/test_web.mjs [--no-api]   (--no-api: skip the Player sessions of B4 and B6's page inputs, about 15 s)
 // Writes its temporary files under emu/out/test-web/.
 import fs from 'node:fs';
@@ -59,6 +64,9 @@ import { MODEL } from '../src/fw/model.mjs';
 import { pngRgba } from '../host/server.mjs';
 import { buildExfat } from './test_storage.mjs';
 import { MODELS } from '../src/fw/models.mjs';
+import { binSettingNames } from '../web/setnames.mjs';
+import { nameTable, readNames, SettingNameError, NAME_RECORD } from '../src/fw/setnames.mjs';
+import { decodeBlock, walkBytes } from '../src/fw/olyfw.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
 const OUT = path.join(REPO, 'emu/out/test-web');
@@ -787,6 +795,20 @@ export async function workerTests() {
         if (dh?.doc?.stop !== 'halt' || dh.doc.id !== 'h' || !/does not block/.test(db?.doc?.error?.message ?? '') || ds?.doc?.state !== 'halted' || early || dr?.doc?.state !== 'running' || !dial || dial.status !== 200) {
           bad.push(`worker: the debug route: halt ${JSON.stringify(dh?.doc)?.slice(0, 120)}, break ${JSON.stringify(db?.doc)?.slice(0, 160)}, state ${ds?.doc?.state}, the dial answered while halted ${early}, resume ${dr?.doc?.state}, the held dial ${dial ? dial.status : 'unanswered'}`);
         }
+        // the setting names from the .BIN's block 2 (web/setnames.mjs): posted to the page with the firmware progress,
+        // and the live debug route's setting op by name, by id with its name, and a name E143 lacks refused by its
+        // table (the control: a Worker without names refuses every name as a host that offers none)
+        checks++;
+        const snp = seen.find((m) => m.type === 'progress' && m.stage === 'setting-names');
+        const sm = await req(14, 'POST', '/api/debug', { op: 'setting', setting: 'MODE_MOVIE' });
+        const si = await req(15, 'POST', '/api/debug', { op: 'setting', setting: 44, read: false });
+        const sx = await req(16, 'POST', '/api/debug', { op: 'setting', setting: 'MODE_NOPE' });
+        if (!snp || snp.error !== null || snp.source !== path.basename(bin) || snp.count !== snp.names?.length || snp.names[44] !== 'MODE_MOVIE' || snp.names[0] !== 'MODE_DRIVE' || snp.names.at(-1) !== 'MODE_LABEL_PLAT_END' ||
+          sm?.doc?.setting?.id !== 44 || sm.doc.setting.name !== 'MODE_MOVIE' || !Number.isInteger(sm.doc.setting.value) || !(sm.doc.steps > 0) ||
+          JSON.stringify(si?.doc?.setting) !== '{"id":44,"name":"MODE_MOVIE"}' ||
+          sx?.doc?.ok !== false || !/setting MODE_NOPE: E143 has no setting named MODE_NOPE \(its table: \d+ names/.test(sx.doc.error?.message ?? '')) {
+          bad.push(`worker: the setting names: progress ${JSON.stringify(snp && { ...snp, names: snp.names?.length })}, by name ${JSON.stringify(sm?.doc)?.slice(0, 200)}, by id ${JSON.stringify(si?.doc)?.slice(0, 200)}, unknown ${JSON.stringify(sx?.doc)?.slice(0, 200)}`);
+        }
         // the Card panel's routes in the Worker: the card the firmware formatted at the start (FAT32), read with
         // refs/fat.mjs (web/cardfiles.mjs as env.cardView); the session's options as the Worker hosts them
         checks++;
@@ -912,6 +934,40 @@ async function modelWorkerTests() {
   return { checks, bad };
 }
 
+// The Worker's block 2 read (web/setnames.mjs) on synthetic containers: block 2 (flags 0x0106, scrambled) of 9 MiB with a
+// table across the reader's first 8 MiB chunk boundary, between a main and a resource block; its names those of
+// src/fw/setnames.mjs on olyfw's decodeBlock body (node's rule on the whole body), each read through a reader that
+// answers Promises as File.slice does. Refused (SettingNameError): a container with no block 2, one byte of block 2
+// changed (its checksum), a block 2 with no table (the control: a body whose names the rule does not find).
+export async function setnamesBinTests() {
+  const bad = [];
+  let checks = 0;
+  const ok = (c, what) => { checks++; if (!c) bad.push(`setting names in the Worker: ${what}`); };
+  const NAMES = ['MODE_DRIVE', 'MODE_AE', 'MODE_EXPREV', 'MODE_MOVIE', 'MODE_LABEL_PLAT_END'];
+  const b2 = (withTable) => {
+    const b = new Uint8Array(9 << 20), at = (8 << 20) - 2 * NAME_RECORD - 12;
+    if (withTable) NAMES.forEach((n, i) => b.set(new TextEncoder().encode(n), at + i * NAME_RECORD));
+    return b;
+  };
+  const cat = (...xs) => { const o = new Uint8Array(xs.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of xs) { o.set(x, p); p += x.length; } return o; };
+  const main = synthBlock('OE', 0x0100, new Uint8Array(4096)), res = synthBlock('OE', 0x0101, new Uint8Array(2048));
+  const reader = (u8) => async (off, len) => u8.slice(off, off + len);
+  const run = async (u8) => { try { return await binSettingNames(reader(u8), walkBytes(u8).blocks, { model: 'EX', source: 'X.BIN' }); } catch (e) { return e; } };
+  const good = cat(main, res, synthBlock('OE', 0x0106, b2(true)));
+  const n = await run(good);
+  const blk = walkBytes(good).blocks.find((b) => b.flags === 0x0106), body = decodeBlock(good.subarray(blk.off, blk.off + 64 + blk.len), blk).data;
+  const node = readNames(body, nameTable(body));
+  ok(!(n instanceof Error) && JSON.stringify(n.names) === JSON.stringify(node) && JSON.stringify(node) === JSON.stringify(NAMES) && n.offset === nameTable(body).offset && n.source === 'X.BIN',
+    `the table across a chunk boundary: ${n instanceof Error ? n.message : JSON.stringify(n.names)} against node's rule ${JSON.stringify(node)}`);
+  ok(!(n instanceof Error) && n.resolve('MODE_MOVIE').id === 3 && n.name(3) === 'MODE_MOVIE', 'resolve by name and by id');
+  const refused = async (what, u8, re) => { const e = await run(u8); ok(e instanceof SettingNameError && re.test(e.message), `refused, ${what}: ${e instanceof Error ? e.message : 'taken'}`); };
+  await refused('no block 2', cat(main, res), /^X\.BIN: no OE block with flags 0x0106 \(block 2/);
+  const flipped = good.slice(); flipped[blk.off + 32 + (5 << 20)] ^= 1;
+  await refused('a changed byte', flipped, /^X\.BIN: block 2 at 0x[0-9a-f]{8}: checksum total 0x[0-9a-f]{8}, not 0/);
+  await refused('no table in block 2', cat(main, res, synthBlock('OE', 0x0106, b2(false))), /^EX \(X\.BIN\): no table of 52-byte names from MODE_DRIVE/);
+  return { checks, bad };
+}
+
 // B3: the driver with an injected scheduler and a stub Player.
 export async function driverTests() {
   const bad = [];
@@ -971,11 +1027,11 @@ export async function driverTests() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const s = shaTests(), y = yccTests(), c = controlsTests(), d = await driverTests(), j = bodyTests(), rb = await resultBoxTests(), p = await pageTests(), cd = await cardTests(), w = await workerTests();
+  const s = shaTests(), y = yccTests(), c = controlsTests(), d = await driverTests(), j = bodyTests(), rb = await resultBoxTests(), p = await pageTests(), cd = await cardTests(), sn = await setnamesBinTests(), w = await workerTests();
   console.log(`sha256 (B2): ${s.checks - s.bad.length}/${s.checks} (${s.mbps} MB/s); ycc_to_rgb (B4): ${y.checks - y.bad.length}/${y.checks}; playui rows: ${c.checks - c.bad.length}/${c.checks}; driver (B3): ${d.checks - d.bad.length}/${d.checks}; ` +
-    `request bodies: ${j.checks - j.bad.length}/${j.checks}; wait_result: ${rb.checks - rb.bad.length}/${rb.checks}; page after stop: ${p.checks - p.bad.length}/${p.checks}; card panel and session options: ${cd.checks - cd.bad.length}/${cd.checks}; ` +
+    `request bodies: ${j.checks - j.bad.length}/${j.checks}; wait_result: ${rb.checks - rb.bad.length}/${rb.checks}; page after stop: ${p.checks - p.bad.length}/${p.checks}; card panel and session options: ${cd.checks - cd.bad.length}/${cd.checks}; setting names in the Worker: ${sn.checks - sn.bad.length}/${sn.checks}; ` +
     `worker host: ${w.checks - w.bad.length}/${w.checks}${w.skipped.length ? ` (${w.skipped.length} SKIPPED)` : ''}`);
-  const all = [...s.bad, ...y.bad, ...c.bad, ...d.bad, ...j.bad, ...rb.bad, ...p.bad, ...cd.bad, ...w.bad];
+  const all = [...s.bad, ...y.bad, ...c.bad, ...d.bad, ...j.bad, ...rb.bad, ...p.bad, ...cd.bad, ...sn.bad, ...w.bad];
   if (!process.argv.includes('--no-api')) {
     const a = await hostApiTests(), pi = await pageInputsTests();
     console.log(`node host on a Player (B4): ${a.checks - a.bad.length}/${a.checks}; B6's page inputs on a Player: ${pi.checks - pi.bad.length}/${pi.checks}`);

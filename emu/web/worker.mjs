@@ -33,6 +33,11 @@
 //                                                            (src/lab/audio.mjs: seq, t_lab_ns, rate, channels,
 //                                                            frames, source, samples), the samples copied
 //                   {type: 'log', entries}                   the session-log entries as the Player flushes them
+//                   {type: 'progress', stage: 'setting-names', count, source, names, error}   the firmware's setting
+//                                                            names (web/setnames.mjs: block 2 of the dropped .BIN),
+//                                                            names[id], or names null and error why not (no table in
+//                                                            the body's block 2, a boot from the cache); the live
+//                                                            debug route's setting op takes them (env.debugHost)
 //                   {type: 'res', id, status, headers, body}  the answer to a req
 //                   {type: 'boot-failed', message}           the boot ended before the Player started (the wrong
 //                                                            file, an empty or damaged cache): boot may be sent again
@@ -43,7 +48,7 @@
 import { labFirmware, labNand } from '../src/fw/labfw.mjs';
 import { extractSource, decodeExtract } from '../src/fw/nand.mjs';
 import { expandImage, expandBlobs } from '../src/fw/expand.mjs';
-import { MODEL_INFO } from '../src/fw/model.mjs';
+import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { createHash } from '../src/util/sha256.mjs';
 import { PatchRefused, readPatchText, applyPatches, patchLayout } from '../src/fw/patch.mjs';
 import { Player } from '../src/lab/player.mjs';
@@ -59,6 +64,8 @@ import { CARD_VIEW, jpegRgba } from './cardfiles.mjs';
 import { browserNvram } from './nvram.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { memoryCard, cardSectors, cardGiB } from '../src/lab/sdcard.mjs';
+import { binSettingNames } from './setnames.mjs';
+import { SettingNameError } from '../src/fw/setnames.mjs';
 
 const wallClock = () => (performance.timeOrigin + performance.now()) / 1000;
 const post = (m, transfer = []) => postMessage(m, transfer);
@@ -69,7 +76,9 @@ let player = null, api = null, driver = null, frameOut = null, framePending = fa
 // bring-up's resource tables are read from, src/fw/labfw.mjs labNand, checked against the model's digest; cache all
 // three) or from the OPFS cache (verified against its manifest, which must name the model's digests). T: timings in ms.
 // A browser that cannot keep the cache (web/opfs.mjs: no OPFS, or one that refuses) runs from the File alone: manifest
-// null and cache_error its reason, which the page shows.
+// null and cache_error its reason, which the page shows. names: the setting names from the File's block 2
+// (web/setnames.mjs), or null and namesError why not (no table in this body's block 2; a boot from the cache, which
+// keeps no block 2).
 async function firmware(file, { cache = true } = {}) {
   const T = {};
   let t = performance.now();
@@ -81,6 +90,12 @@ async function firmware(file, { cache = true } = {}) {
     lap('unpack');
     const nand = await labNand(read, fw.blocks, createHash, fw.res_load);
     lap('nand');
+    let names = null, namesError = null;
+    try { names = await binSettingNames(read, fw.blocks, { model: MODEL, source: file.name }); } catch (e) {
+      if (!(e instanceof SettingNameError)) throw e;
+      namesError = e.message;
+    }
+    lap('names');
     let manifest = null, cacheError = null;
     if (cache) {
       try {
@@ -89,12 +104,13 @@ async function firmware(file, { cache = true } = {}) {
       } catch (e) { cacheError = `${e?.name && e.name !== 'Error' ? e.name + ': ' : ''}${e?.message ?? e}`; }
       lap('opfs_write');
     }
-    return { rom: fw.rom, res: fw.res, nand: nand?.bytes ?? null, from: 'file', manifest, cacheError, T };
+    return { rom: fw.rom, res: fw.res, nand: nand?.bytes ?? null, from: 'file', manifest, cacheError, names, namesError, T };
   }
   const c = await OPFS.load(createHash);
   lap('opfs_read');
   if (!c) throw new Error(`no firmware: choose the camera's .BIN file (${MODEL_INFO.bin}); it is read here and never uploaded`);
-  return { rom: c.rom, res: c.res, nand: c.nand, from: 'cache', manifest: c.manifest, T };
+  return { rom: c.rom, res: c.res, nand: c.nand, from: 'cache', manifest: c.manifest, T, names: null,
+    namesError: `the firmware came from the cache in this browser, which keeps no block 2: choose ${MODEL_INFO.bin} to have the setting names (they are read from its block 2)` };
 }
 
 function sendFrame() {
@@ -115,6 +131,8 @@ async function boot(msg) {
   try {
     const fw = await firmware(msg.file ?? null, { cache: msg.cache !== false });
     post({ type: 'progress', stage: 'firmware', from: fw.from, rom: fw.rom.length, res: fw.res.length, nand: fw.nand?.length ?? 0, manifest: fw.manifest, cache_error: fw.cacheError ?? null, T: fw.T });
+    const names = fw.names;
+    post({ type: 'progress', stage: 'setting-names', count: names?.count ?? 0, source: names?.source ?? null, names: names?.names ?? null, error: fw.namesError });
     // a patch overlay (the page's Patch start option): on the verified stock blocks, after the cache took them
     let patch = null, patchRanges = null;
     if (msg.args?.patch) {
@@ -153,6 +171,8 @@ async function boot(msg) {
       lens, ...(nvram ? { nvram } : {}),
       ...(card ? { card } : {}),
       ...(patch ? { patch, patchRanges } : {}),     // and the bytes it changed (src/lab/patchaudit.mjs)
+      // the live debug route's setting op by name (src/debug/live.mjs): this body's names, or why there are none
+      debugHost: { settingNames: () => { if (names) return names; throw new SettingNameError(fw.namesError); } },
       onStatus: (doc) => { post({ type: 'status', doc }); api?.notify(); },
       onFrame: (w, h, raw, meta) => {
         api.onFrame(w, h, raw, meta);

@@ -384,7 +384,8 @@ code block checked against the body's MODELS digest). The debug API's `setting` 
 answers a setting by id or name with its name and its value by the getter; the scripted session takes `setting:ID`,
 `setting:NAME`, `expect:setting:NAME=V` and play's `GET:NAME` and `SET:NAME=V`, and prints the name next to the id in
 its records (`emu/README.md` "Scripted sessions"). A name the body lacks is refused (a usage error before the boot in a
-script); an id past the table answers with no name. The browser player reads no block 2 and offers no names.
+script); an id past the table answers with no name. The browser player reads block 2 from the dropped `.BIN` in its
+Worker by the same rule (`emu/web/setnames.mjs`, since 2026-12-14); booted from its cache it has no names.
 
 **Contradictions.** Caduceus for OM-3's "1880..1884 Save Settings of C1..C5 (`MODE_AUTO_SET_MYSET1` ...)" holds for
 1880..1883 (`MODE_AUTO_SET_MYSET1..4`) on E147; 1884 is `MODE_LOCK_SHOULDER_BUTTON`, and C5's is 2176,

@@ -1634,8 +1634,9 @@ if (take("H-TAKEFILLS (E143)")) {
 }
 // the EXIF FNumber and ISO from their sources on TAKE's native route (test_exifsrc.mjs; docs/hle-gaps/4.3.md 4.3.48):
 // the default session's TAKE_MAIN lens fill and strobe request natively, H-STBPROP at the play bring-up, the files'
-// ISO the record's Sv and FNumber the plan's Av at two scenes, and without the lens fill the template's 0/10; on E143,
-// E146 and E147, each in a process of its own
+// ISO the record's Sv and FNumber the plan's Av at two scenes, and without the lens fill the template's 0/10; and each
+// file's ExifImageWidth / Height and IFD1 thumbnail as Jpeg_Result's tail writes them from S-JPEGENC's results, with
+// the records changed at the tail as their control (4.3.58); on E143, E146 and E147, each in a process of its own
 if (take("EXIF FNumber and ISO")) {
   const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_exifsrc.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   for (const [m, run] of runs) {

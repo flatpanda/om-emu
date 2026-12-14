@@ -18,6 +18,13 @@
 //                       they are the record's and not constants). The third picture is the
 //                       FNumber's control: TAKE_MAIN's lens fill returns at its entry (not run), and the file's
 //                       FNumber is the template's 0/10 and the lens flag's bit 12 clear.
+//                       Also (docs/hle-gaps/4.3.md 4.3.58) each file's ExifImageWidth and ExifImageHeight (0xa002,
+//                       0xa003) are the primary's destination record's geometry as Jpeg_Result's tail reads it (not 0)
+//                       and its IFD1 ThumbnailLength (0x202) the thumbnail record's length S-JPEGENC supplied (not 0),
+//                       the bytes at ThumbnailOffset a JPEG of the thumbnail record's size; the third picture is also
+//                       their control: a test hook at the tail's first instruction (rec.jpeg_tail().resume) sets the
+//                       primary record's width to WIDTH_CONTROL and the thumbnail record's length to 0, and the file's
+//                       ExifImageWidth and ThumbnailLength follow (the tags are the firmware's writes from the records).
 //   node emu/test/test_exifsrc.mjs [--session]     (OM_EMU_MODEL=E143 | E146 | E147)
 const tester = () => {
   const bad = [];
@@ -31,6 +38,8 @@ const h8 = (v) => `0x${(v >>> 0).toString(16).padStart(8, '0')}`;
 const SV = { E143: 38174, E146: 37826, E147: 37826 }, LENS_FLAG = { E143: 37982, E146: 37634, E147: 37634 }, LENS_BIT = 0x1000;
 const SV_SETTING = 50522, PROP_LOG = 0x24000615, DARK_EV = 6;
 const ISO_TAG = 0x8827, SOS_TAG = 0x8831, FNUMBER_TAG = 0x829D;
+// ExifImageWidth, ExifImageHeight, IFD1's ThumbnailOffset and ThumbnailLength; the control's width
+const WIDTH_TAG = 0xA002, HEIGHT_TAG = 0xA003, THUMB_AT_TAG = 0x201, THUMB_LEN_TAG = 0x202, WIDTH_CONTROL = 4000;
 
 export async function exifSourcesSession() {
   const t = tester(), { ok } = t;
@@ -41,6 +50,8 @@ export async function exifSourcesSession() {
   const { SdCard } = await import('../src/lab/sdcard.mjs');
   const { FatVolume, mbrPartition } = await import('../refs/fat.mjs');
   const { readExif } = await import('../refs/exif.mjs');
+  const { decodeJpeg } = await import('../src/lab/jpeg.mjs');
+  const { runtime } = await import('../src/lab/hle.mjs');
   const card = new SdCard();
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
@@ -70,10 +81,24 @@ export async function exifSourcesSession() {
     run({ type: 'scene', change: { liveview: true } });
     run({ type: 'token', token: 'WAIT:300' });
     const vol = () => new FatVolume((lba, n) => card.read(lba, n), mbrPartition(card.read(0, 1)).start);
-    const exifOf = (k) => {
+    const fileOf = (k) => {
       const img = s.camapp.images[k], name = img?.file?.path?.split('\\').slice(1).join('/');
       const v = vol(), e = name ? v.find(name) : null;
-      return e ? readExif(v.data(e)) : null;
+      return e ? v.data(e) : null;
+    };
+    const exifOf = (k) => { const b = fileOf(k); return b ? readExif(b) : null; };
+    // the file's ExifImageWidth / Height and its thumbnail against S-JPEGENC's results for the picture (the records
+    // Jpeg_Result read: rec.images' results), the thumbnail's bytes at ThumbnailOffset from the TIFF header (the
+    // file's first segment its Exif APP1: the header at 12) decoded
+    const sizes = (k, want) => {
+      const b = fileOf(k), x = b ? readExif(b) : null, res = rec.images.at(-1)?.results ?? [], [r] = res;
+      const w = x?.exif?.get(WIDTH_TAG), h = x?.exif?.get(HEIGHT_TAG), at = x?.ifd1?.get(THUMB_AT_TAG), n = x?.ifd1?.get(THUMB_LEN_TAG);
+      let thumb = null;
+      if (b && b[2] === 0xff && b[3] === 0xe1 && at && n) { try { const d = decodeJpeg(b.subarray(12 + at, 12 + at + n)); thumb = [d.width, d.height, d.bytes]; } catch (e) { thumb = String(e.message); } }
+      notes.push(`picture ${k + 1}: ExifImageWidth x Height ${w} x ${h}, ThumbnailLength ${n} (${JSON.stringify(thumb)})`);
+      const W = want?.w ?? r?.prim.w, N = want?.n ?? r?.thumb.len;
+      ok(res.length === 1 && r.prim.w && r.prim.h && w === W && h === r.prim.h && n === N && (N === 0 || (r.thumb.len && JSON.stringify(thumb) === JSON.stringify([r.thumb.w, r.thumb.h, n]))),
+        `picture ${k + 1}: the file's ExifImageWidth ${w} x ExifImageHeight ${h} and ThumbnailLength ${n} (the bytes at ${at}: ${JSON.stringify(thumb)}) are the records' (S-JPEGENC's results ${JSON.stringify(res)}${want ? `, the control's width ${W} and length ${N}` : ''})`);
     };
     // the APEX speed of an Sv (in 1/256 EV), 3.125 x 2^(Sv / 256), which the file's nominal ISO is within a sixth of a
     // stop of, and exactly the answer of REC_IMAGE's converter (d0 the Sv; D docs/hle-gaps/4.3.md 4.3.3, 4.3.56), at
@@ -91,6 +116,7 @@ export async function exifSourcesSession() {
       const r0 = { ...runs }, e0 = props(PROP_LOG);
       shoot();
       const x = exifOf(k), got = seen[k], want = setting(SV_SETTING);
+      sizes(k, null);
       const p = { sv: got?.sv, plan: want, iso: x?.exif?.get(ISO_TAG), sos: x?.exif?.get(SOS_TAG), f: JSON.stringify(x?.exif?.get(FNUMBER_TAG)) };
       pics.push(p);
       notes.push(`picture ${k + 1}: Sv ${p.sv} (setting ${SV_SETTING} ${want}), ISO ${p.iso}, FNumber ${p.f}`);
@@ -107,7 +133,21 @@ export async function exifSourcesSession() {
     // the FNumber's control: TAKE_MAIN's lens fill not run on the third picture
     let skips = 0;
     lab.hook(P.lens, (h, r) => { skips += 1; h.finish(r, {}); }, 'test: the lens fill not run');
+    // the sizes' control: the records changed where Jpeg_Result's tail starts reading them (the packet at its frame
+    // slot, the records by the rule's offsets, as S-JPEGENC finds them)
+    const T = rec.jpeg_tail(), M = rec.R.jpeg.image, E = rec.image.encode;
+    let altered = 0;
+    lab.observe(T.resume, (l, r) => {
+      const pk = sim.u32(r.sp + T.packet) >>> 0, img = M.record ? sim.u32(pk + M.record.at) >>> 0 : pk;
+      const recs = (sim.u32(img + E.id) + T.ctx + T.base) >>> 0, at = (k) => (recs + T.size * sim.read(img + k, 1)[0]) >>> 0;
+      sim.write(at(T.prim) + T.w, Uint8Array.of(WIDTH_CONTROL & 0xff, WIDTH_CONTROL >> 8));
+      sim.write(at(T.thumb) + T.len, new Uint8Array(4));
+      altered += 1;
+    }, 'test: the records changed at the tail');
     shoot();
+    lab.hooks.delete(runtime(T.resume));
+    ok(altered === 1, `the sizes' control: the tail's start ${h8(T.resume)} reached once (${altered})`);
+    sizes(2, { w: WIDTH_CONTROL, n: 0 });
     const x3 = exifOf(2), f3 = JSON.stringify(x3?.exif?.get(FNUMBER_TAG));
     notes.push(`picture 3 (no lens fill): FNumber ${f3}`);
     ok(skips === 1 && seen.length === 3 && x3 && f3 === '[0,10]' && (seen[2].flag & LENS_BIT) === 0,

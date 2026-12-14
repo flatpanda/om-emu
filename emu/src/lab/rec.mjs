@@ -267,8 +267,14 @@
 //               release (0x5054322e) (D). Where REC_IMAGE runs natively (E143; E146 and E147 at the points the rule
 //               reads, fact 'rec_image' encode, since 2026-11-11) all run natively but three steps from the first
 //               the lab cannot run (docs/hle-gaps/4.3.md 4.3.4, 4.3.9): ImageParam's call of the library's parameter set
-//               (0x50542c97 to 0x50491c9f) is skipped with the status 0, the run returns 0, and Jpeg_Result writes the
-//               stream and Size. The set divides the request's white balance R and B gains by the smaller of its two
+//               (0x50542c97 to 0x50491c9f) is skipped with the status 0, the run returns 0, and Jpeg_Result's part from
+//               its PlayPic test to the 51200-byte copy's Size sets Size; at Jpeg_Result's entry S-JPEGENC writes the
+//               run's results where the library's destination records keep them (since 2026-12-14, 4.3.58): the stream
+//               and its length (the primary's), and the lab's thumbnail (thumbStream: the stream reduced to the
+//               thumbnail record's 160 x 120) at that record's address in the header area and its length, so that
+//               Jpeg_Result's own tail writes IFD1's ThumbnailLength and ExifImageWidth / Height (the primary record's
+//               5184 x 3888, the request's, not the stream's 1620 x 1080) into the EXIF record (jpegResultTail reads
+//               the part on each body). The set divides the request's white balance R and B gains by the smaller of its two
 //               G gains (0x505099e0 from 0x50509ac9), which ImageParam copies from the shot record's +37810.. and
 //               REC_PREPRO's rec_precon_wb_exec fills on the camera: 0 here (X, D; with H-RECWB, OM_EMU_REC_WB=on, the
 //               step's gains, and the set runs natively: docs/hle-gaps/4.3.md 4.3.18; with OM_EMU_REC_WB=run, a probe,
@@ -281,7 +287,8 @@
 //               handle 0, for which MM's handle-to-address 0x50534dd1 logged 0x08010004 (X). Natively Jpeg_Result sets Size to
 //               HeaderSize + the library's primary size and then copies 51200 bytes from the record's +41052 after
 //               the primary with a kind 13 request to the imgpro unit, Size grown by as much (D); the lab makes
-//               neither (with the lab's PlayPic 1 it would add the preview's length too, X, D). What the run would do
+//               neither (with the lab's PlayPic 1 it would add the preview's length too, and set PreviewImageValid,
+//               its start and length, X, D: the part S-JPEGENC stands in). What the run would do
 //               (docs/hle-gaps/4.3.md 4.3.9): it builds one request of the image library's kind 0 (D), whose pipeline
 //               unit at 0x9c200000 starts the JPEG codec at 0x99900000 / 0x99901000, which takes no buffer address of
 //               its own (D), so the primary is made in the development's pass from the shot's Bayer source (I); the
@@ -307,6 +314,8 @@ import { MODEL_INFO, fact, A, isUnmapped } from '../fw/model.mjs';
 import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143 } from '../fw/facts-const.mjs';
 import { geometry as rawGeometry, rawFrame, thumbGeometry, rawThumb } from './rawframe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
+import { insnLength } from '../core/cpu.mjs';
+import { decodeJpeg, jpegOfFrame } from './jpeg.mjs';
 
 class RecError extends FirmwareError {}
 
@@ -473,6 +482,101 @@ export function resizerCopy(img) {
   if (at.length !== 1) return { skip: `the resizers' program copy (0x9c220000 + n << 16) found ${at.length} times in the main block, want 1` };
   const p = at[0];
   return { at: (0x50000000 + p) >>> 0, words: { 1: img[p + RESIZER_N1] | img[p + RESIZER_N1 + 1] << 8, 2: img[p + RESIZER_N2] } };
+}
+// S-JPEGENC's part of rec_ImgPro_Jpeg_Result (docs/hle-gaps/4.3.md 4.3.58), read from the body's code (D, E143
+// 0x50542ce1, E146 0x5051ff9a, E147 0x5052f089): the function opens `mov a0,(P,sp)` (packet: P, the packet's frame
+// slot); its second call is the library's handle-to-context getter, `mov d0,a0; add C,a0; retf` (ctx: C, 52 on E143,
+// 60 on E146 and E147); `add B,a2` once (base: B, the destination records' offset in the context, 6688, 7444), each
+// record's index scaled by `udfu01 S,d0` (size: S, 56, 68); the instruction after the base's add reads the primary's
+// index from the image, `add I,d0` on the packet (E143, I 303) or `movbu (I,a1),d0` on the image record (E146, E147,
+// I 41) (prim: I), and the last `mov (L,An),Dm` before the PlayPic test is the primary's length (len: L, 36, 48). The
+// PlayPic test `cmp 0,d0; beq` (start) chooses between two layouts, each with an `add 42111,Dn` (the header and the
+// primary rounded up to 128), which meet before the 51200-byte copy (`mov 51200,d0; call`, a kind 13 request) and
+// its `add 51200,d0` to Size and the store (resume: the instruction after that store). After it: the thumbnail's
+// index by the first `movbu` (thumb: 305 on the packet, 43 on the image record), its length by `mov (L,An),d0` (the
+// same L) into the EXIF record (tags.thumb: 4380, IFD1's 0x202), then the test of 0x5054bf6c's answer and, on its
+// zero arm, the primary's `movhu (W,An)` and `movhu (W+2,An)` into the record's tags.width and tags.height (3948,
+// 3952: Exif 0xa002, 0xa003; w W: 12, 20, h W + 2; the other arm writes the width and height 0x5054f8c3 and
+// 0x5054f8d7 give). zero: the data registers that test compares with and the skipped
+// part clears (E146, E147: `cmp d3,d0` after `clr d1; mov d1,d3` in the copy's set-up; E143 compares with 0: none).
+// Returns the parts in the disassembly notation; throws where a part is not in its form
+const JR_SPAN = 0x400, JR_GROW_SPAN = 6;
+const JR_COPY = [0xfc, 0xcc, 0x00, 0xc8, 0x00, 0x00], JR_GROW = [0xfc, 0xc0, 0x00, 0xc8, 0x00, 0x00];
+export function jpegResultTail(img, result) {
+  const no = (why) => { throw new RecError(`S-JPEGENC: rec_ImgPro_Jpeg_Result ${h8(result)}: ${why}`); };
+  const o0 = (result - 0x50000000) >>> 0, at = (p, pat) => pat.every((v, k) => v === null || img[p + k] === v);
+  const D = (p) => (0x50000000 + p) >>> 0, u16 = (p) => img[p] | img[p + 1] << 8;
+  if (img[o0] !== 0x43) no('does not open with its packet\'s store');
+  const packet = img[o0 + 1], ins = [];
+  // the linear walk to the return after the copy
+  let copy = -1;
+  for (let p = o0; p < o0 + JR_SPAN; p += insnLength(img[p], img[p + 1])) {
+    ins.push(p);
+    if (at(p, JR_COPY) && img[p + 6] === 0xdd) { if (copy >= 0) no('two 51200-byte copies'); copy = ins.length - 1; }
+    if (copy >= 0 && (img[p] === 0xdf || img[p] === 0xde)) break;
+  }
+  if (copy < 0 || !(img[ins.at(-1)] === 0xdf || img[ins.at(-1)] === 0xde)) no('no 51200-byte copy (mov 51200,d0; call) and return after it');
+  const calls = ins.filter((p) => img[p] === 0xdd || img[p] === 0xcd);
+  const callTo = (p) => (img[p] === 0xdd ? p + (img[p + 1] | img[p + 2] << 8 | img[p + 3] << 16 | img[p + 4] << 24) : p + ((img[p + 1] | img[p + 2] << 8) << 16 >> 16)) >>> 0;
+  const g = calls.length > 1 ? callTo(calls[1]) : -1;
+  if (g < 0 || !at(g, [0xf1, 0xe0, 0x20, null, 0xde, 0x00, 0x00])) no('its second call is not the getter mov d0,a0; add C,a0; retf');
+  const ctx = img[g + 3];
+  const bases = ins.filter((p) => at(p, [0xfa, 0xd2]));
+  if (bases.length !== 1) no(`${bases.length} adds of an offset to a2, want one`);
+  const base = u16(bases[0] + 2), bi = ins.indexOf(bases[0]);
+  const sizes = new Set(ins.filter((p) => at(p, [0xf9, 0x14])).map((p) => img[p + 2]));
+  if (sizes.size !== 1) no(`the records' index scaled by ${sizes.size} sizes, want one`);
+  const [size] = sizes, pi = ins[bi + 1];
+  const prim = at(pi, [0xfa, 0xc0]) ? u16(pi + 2) : at(pi, [0xf8, 0x41]) ? img[pi + 2] : no(`the primary's index at ${h8(D(pi))} is not add I,d0 or movbu (I,a1),d0`);
+  const si = ins.findIndex((p, k) => k > bi && at(p, [0xa0, 0x00]) && img[ins[k + 1]] === 0xc8);
+  if (si < 0) no('no PlayPic test (cmp 0,d0; beq) after the base');
+  const start = ins[si], q = ins[si + 1], target = q + (img[q + 1] << 24 >> 24);
+  const lens = ins.slice(bi, si).filter((p) => img[p] === 0xf8 && img[p + 1] < 0x10);
+  if (!lens.length) no('no load of the primary\'s length before the PlayPic test');
+  const len = img[lens.at(-1) + 2];
+  const rounds = (from, to) => ins.some((p) => p > from && p < to && img[p] === 0xfc && (img[p + 1] & 0xfc) === 0xc0 && at(p + 2, [0x7f, 0xa4, 0x00, 0x00]));
+  if (!(target > start && target < ins[copy]) || !rounds(start, target) || !rounds(target - 1, ins[copy])) no('the PlayPic test\'s two arms do not each round the header and the primary (add 42111) before the copy');
+  const gi = ins.findIndex((p, k) => k > copy + 1 && k <= copy + 1 + JR_GROW_SPAN && at(p, JR_GROW));
+  const st = ins[gi + 1];
+  if (gi < 0 || !((img[st] & 0xf0) === 0x60 || (img[st] === 0xf8 && (img[st + 1] & 0xf0) === 0x10))) no('the copy is not followed by add 51200,d0 and its store');
+  const resume = ins[gi + 2], tail = ins.slice(gi + 2);
+  const ti = tail.find((p) => at(p, [0xfa, 0x40]) || at(p, [0xf8, 0x41]));
+  const stores = tail.filter((p) => img[p] === 0xfa && (img[p + 1] & 0xf0) === 0x10), s0 = stores[0];
+  // (the thumbnail's length, the width on each arm of the test, the height where they meet)
+  if (ti === undefined || stores.length !== 4 || u16(stores[1] + 2) !== u16(stores[2] + 2)) no(`the tail has ${ti === undefined ? 'no' : 'a'} thumbnail index and ${stores.length} stores into the EXIF record, want four (the width's twice)`);
+  const thumb = img[ti] === 0xfa ? u16(ti + 2) : img[ti + 2];
+  const tlen = tail.filter((p) => p < s0 && img[p] === 0xf8 && img[p + 1] < 0x10).at(-1);
+  if (tlen === undefined || img[tlen + 2] !== len) no(`the thumbnail's length is not read at the primary's +${len}`);
+  const geo = tail.filter((p) => p > s0 && img[p] === 0xf8 && (img[p + 1] & 0xf0) === 0x60).slice(-2);
+  if (geo.length !== 2 || img[geo[1] + 2] !== img[geo[0] + 2] + 2) no('the primary\'s width and height are not two halfwords (movhu (W,An), (W + 2,An))');
+  // the test of 0x5054bf6c's answer: its call, `exthu d0`, then `cmp 0,d0` or `cmp d3,d0` (d3 cleared in the skipped part)
+  const xi = tail.findIndex((p, k) => k > 0 && img[p] === 0x1c && (img[tail[k - 1]] === 0xdd || img[tail[k - 1]] === 0xcd)), x = tail[xi + 1];
+  let zero = null;
+  if (xi >= 0 && at(x, [0xa0, 0x00])) zero = [];
+  else if (xi >= 0 && img[x] === 0xac && ins.some((p, k) => k > si && k < gi && img[p] === 0x04 && img[ins[k + 1]] === 0x87)) zero = ['d3'];
+  if (zero === null) no('the tail\'s test is neither cmp 0,d0 nor cmp d3,d0 with d3 cleared before the copy');
+  return { packet, start: D(start), resume: D(resume), ctx, base, size, prim, thumb, len, w: img[geo[0] + 2], h: img[geo[1] + 2], zero,
+    tags: { thumb: u16(stores[0] + 2), width: u16(stores[2] + 2), height: u16(stores[3] + 2) } };
+}
+// S-JPEGENC's thumbnail (docs/hle-gaps/4.3.md 4.3.58): the lab's stream reduced to w x h (each sample the stream's
+// nearest, its chroma column's; I: the camera's reduction is the pipeline's, not read) and encoded as the stream is
+// (src/lab/jpeg.mjs, the stream's one DHT segment where it has one, A-JPEGDHT-1), without its JFIF APP0
+export function thumbStream(stream, w, h) {
+  const d = decodeJpeg(stream), [Y, Cb, Cr] = d.components, W = d.width, H = d.height, rows = [];
+  for (let y = 0; y < h; y++) {
+    const sy = Math.min(H - 1, Math.floor(((y + 0.5) * H) / h)), row = new Uint8Array(2 * w);
+    for (let x = 0; x < w; x++) {
+      const sx = Math.min(W - 1, Math.floor(((x + 0.5) * W) / w)), C = x & 1 ? Cr : Cb;
+      row[2 * x] = Y.samples[sy * Y.width + sx];
+      row[2 * x + 1] = C.samples[sy * C.width + Math.min(C.width - 1, sx >> 1)];
+    }
+    rows.push(row);
+  }
+  const dhts = [];
+  for (let p = 2; p + 4 <= stream.length && stream[p] === 0xff && stream[p + 1] !== 0xda; p += 2 + (stream[p + 2] << 8 | stream[p + 3])) {
+    if (stream[p + 1] === 0xc4) dhts.push(stream.subarray(p, p + 2 + (stream[p + 2] << 8 | stream[p + 3])));
+  }
+  return encoderStream(jpegOfFrame([w, h, rows], dhts.length === 1 ? { dht: dhts[0] } : {}));
 }
 // H-WINDOW: the go's call of the window code W.call (unit11Window's) runs the code at its source W.window in the
 // run-time image (its form checked there: a range S-STALERAM fills would not hold it); onCall at each call. The hook
@@ -651,6 +755,10 @@ export class RecFile {
   // H-WINDOW's and S-IMGPRO11's reading (unit11Window) where OM_EMU_REC_WB is 'run', else null (unit11_skip the
   // reason): the image library's run then runs natively after the parameter set (a probe: the run's request stops at
   // the pipeline block's set-up in its phase 5, docs/hle-gaps/4.3.md 4.3.20)
+  // S-JPEGENC's part of Jpeg_Result in this body's code (jpegResultTail), read once
+  jpeg_tail() {
+    return (this.jpeg_result ??= jpegResultTail(this.lab.image, this.image.encode.result));
+  }
   run_window() {
     if (this.unit11 === undefined) {
       const W0 = this.wb_on && this.s.rec_wb_run?.() ? unit11Window(this.lab.image) : { skip: `OM_EMU_REC_WB not 'run'` };
@@ -981,20 +1089,40 @@ export class RecFile {
     const slotNo = (at) => sim.read((DS.slot.record === null ? at : sim.u32(at + DS.slot.record) >>> 0) + DS.slot.at, 1)[0];
     const c = sim.read(runtime(E.set_call), 7);
     if (c[0] !== 0xDD || ((E.set_call + (c[1] | c[2] << 8 | c[3] << 16 | c[4] << 24)) >>> 0) !== E.set) throw new RecError(`S-JPEGENC: ${h8(E.set_call)} is not ImageParam's call of the parameter set ${h8(E.set)}`);
-    const run = { task: null, encoded: 0, set: 0, set_status: [], run: 0, run_status: [], window: 0, backs: [], id: 0, handle: 0, released: 0, addr: null, reply: null, errlog: null, encodes: [] };
+    const run = { task: null, encoded: 0, set: 0, set_status: [], run: 0, run_status: [], window: 0, backs: [], id: 0, handle: 0, released: 0, addr: null, reply: null, errlog: null, encodes: [], results: [] };
     const ours = (at, what) => { if (u32(at, 'pExifParam') !== u32(pk, 'pExifParam')) throw new RecError(`S-JPEGENC: ${what} on a packet ${h8(at)} that is not S-RECREQ's`); };
     // the image: the packet, or REC_IMAGE's image record the packet points at
     const image = (at) => (M.record ? sim.u32(at + M.record.at) >>> 0 : at);
+    // S-JPEGENC's results where Jpeg_Result reads them (docs/hle-gaps/4.3.md 4.3.58; the part the rule reads,
+    // jpegResultTail): at its entry, the lab's stream at the primary's address (Addr + HeaderSize, checked) and its
+    // length in the primary's destination record, the lab's thumbnail of the record's size at the thumbnail's address
+    // (inside the header area, checked) and its length in its record; Jpeg_Result then runs natively but for the part
+    // from the PlayPic test to the 51200-byte copy's Size, in which Size is set to HeaderSize + the stream's length (no
+    // preview, no copy), and its tail writes the EXIF record's thumbnail length, width and height from the records
+    const T = this.jpeg_tail(), u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
+    let thumbnail = null;
+    const supply = (at) => {
+      const img = image(at), addr = sim.u32(img + M.addr) >>> 0, recs = (sim.u32(img + E.id) + T.ctx + T.base) >>> 0;
+      const rec = (k) => (recs + T.size * sim.read(img + k, 1)[0]) >>> 0, prim = rec(T.prim), th = rec(T.thumb);
+      const p = { at: prim, addr: sim.u32(prim) >>> 0, w: u16(prim + T.w), h: u16(prim + T.h) }, t = { at: th, addr: sim.u32(th) >>> 0, w: u16(th + T.w), h: u16(th + T.h) };
+      if (p.addr !== addr + J.header) throw new RecError(`S-JPEGENC: the primary's destination record ${h8(prim)} gives the address ${h8(p.addr)}, not Addr ${h8(addr)} + HeaderSize ${J.header}`);
+      thumbnail ??= t.w && t.h ? thumbStream(stream, t.w, t.h) : null;
+      if (!thumbnail || t.addr < addr || t.addr + thumbnail.length > addr + J.header) throw new RecError(`S-JPEGENC: the thumbnail's destination record ${h8(th)} gives ${t.w} x ${t.h} at ${h8(t.addr)}, ${thumbnail ? `whose ${thumbnail.length} bytes do not lie` : 'not a picture'} in the header area ${h8(addr)} + ${J.header}`);
+      sim.write(addr + J.header, stream);
+      sim.write(prim + T.len, pack('<I', stream.length));
+      sim.write(t.addr, thumbnail);
+      sim.write(th + T.len, pack('<I', thumbnail.length));
+      run.results.push({ prim: { ...p, len: stream.length }, thumb: { ...t, len: thumbnail.length } });
+    };
     const encode = (at) => {
       const img = image(at), addr = sim.u32(img + M.addr) >>> 0;
-      sim.write(addr + J.header, stream);
       sim.write(img + M.size, pack('<I', J.header + stream.length));
       run.encoded += 1; run.addr = addr;
       run.task = lab.lt.current() === lab.nk.tcb(I.task.id) ? I.task.id : null;
       // (each encode's SlotNo: read only where a second image is made)
       run.encodes.push({ addr, size: J.header + stream.length, slot: two ? slotNo(at) : null, task: run.task });
     };
-    const hooked = [I.reply.fn, E.set_call, E.run, E.result, E.release, ...(set ? [E.set_call + 7] : [])];
+    const hooked = [I.reply.fn, E.set_call, E.run, E.result, T.start, E.release, ...(set ? [E.set_call + 7] : [])];
     // the firmware's error logs from the post to the parameter set's call (ImageParam's sources, docs/hle-gaps/4.3.md
     // 4.3.4): [code, caller] each; and the handle ImageParam hands the set (d0, loaded from the image right before the
     // call, the rule's form), which the run's read at the rule's id must match
@@ -1028,7 +1156,13 @@ export class RecFile {
       }, 'obs-rec-run');
     } else lab.hook(E.run, (h, r) => { const at = r.a0 >>> 0; ours(at, 'the run'); run.run += 1; run.id = sim.u32(image(at) + E.id) >>> 0; h.finish(r, { d0: 0 }); }, 'S-JPEGENC');
     lab.observe(E.release, (l, r) => { ours(r.a0 >>> 0, 'the release'); run.released += 1; }, 'obs-rec-release');
-    lab.hook(E.result, (h, r) => { const at = r.a0 >>> 0; ours(at, 'rec_ImgPro_Jpeg_Result'); encode(at); h.finish(r); }, 'S-JPEGENC');
+    lab.hook(E.result, (h, r) => { const at = r.a0 >>> 0; ours(at, 'rec_ImgPro_Jpeg_Result'); supply(at); lab.passthrough(r); }, 'S-JPEGENC');
+    lab.hook(T.start, (h, r) => {
+      const at = sim.u32(r.sp + T.packet) >>> 0;
+      ours(at, "rec_ImgPro_Jpeg_Result's PlayPic test");
+      encode(at);
+      sim.set_registers({ ...r, ...Object.fromEntries(T.zero.map((d) => [d, 0])), pc: runtime(T.resume), fault: 0 });
+    }, 'S-JPEGENC');
     // S-RECREQ: REC_FILE's reply at its handler's end, taken as the requester would take it
     lab.hook(I.reply.fn, (h, r) => {
       if (disasm(r.mdr) !== I.reply.from) throw new RecError(`S-RECREQ: REC's reply ${h8(I.reply.fn)} from ${where(r.mdr)}: only REC_FILE's (return ${h8(I.reply.from)}) is taken`);
@@ -1055,7 +1189,7 @@ export class RecFile {
     const y = run.reply, fills = (imgpro?.log ?? []).filter((f) => f.n > runs0);
     // S-JPEGENC's steps
     const steps = { set: run.set, ...(set && { set_status: run.set_status }), run: run.run, ...(native && { run_status: run.run_status, window: run.window, unit11: (unit11?.runs ?? 0) - u11runs0, still: pipe.still_n - still0, unit12: unit12.runs - u12runs0 }), result: run.encoded, id: run.id, handle: run.handle, released: run.released };
-    const record = { task: run.task, encoded: run.encoded, steps, errlog: run.errlog, reply: y, alive: sim.u32(alive) >>> 0, fills: fills.map((f) => ({ mode: f.mode, dst: f.dst, bytes: f.bytes, rows: f.rows, value: f.value })), take, exposure,
+    const record = { task: run.task, encoded: run.encoded, steps, results: run.results, errlog: run.errlog, reply: y, alive: sim.u32(alive) >>> 0, fills: fills.map((f) => ({ mode: f.mode, dst: f.dst, bytes: f.bytes, rows: f.rows, value: f.value })), take, exposure,
       shot: shot && { id: shot.id, record: shot.record, flags: shot.flags, entry: shot.entry } };
     this.images.push(record);
     // one encode, or two with SlotNo 0 then 1 (the second image's Addr and Size the packet's BuffAddrDoubleSlot and
@@ -1063,7 +1197,7 @@ export class RecFile {
     const n = two ? 2 : 1, [e1, e2] = run.encodes;
     record.encodes = run.encodes;
     const second = !two || (e1?.slot === 0 && e2?.slot === 1 && y.addr2 === e2.addr && y.size2 === y.header + stream.length && e2.addr !== e1.addr);
-    if (run.encoded !== n || run.set !== n || (set && (run.set_status.length !== n || run.set_status.some((v) => v !== 0))) || run.run !== n || !run.id || run.id !== run.handle || run.released !== n || run.encodes.some((e) => e.task !== I.task.id) || y.status !== 0 || y.header !== J.header || y.addr !== e1?.addr || y.size !== y.header + stream.length || !second || record.alive !== 0) {
+    if (run.encoded !== n || run.results.length !== n || run.set !== n || (set && (run.set_status.length !== n || run.set_status.some((v) => v !== 0))) || run.run !== n || !run.id || run.id !== run.handle || run.released !== n || run.encodes.some((e) => e.task !== I.task.id) || y.status !== 0 || y.header !== J.header || y.addr !== e1?.addr || y.size !== y.header + stream.length || !second || record.alive !== 0) {
       throw new RecError(`${who}: REC_IMAGE encoded ${run.encoded} times (want ${n})${run.task === I.task.id ? ' in its task' : ''} (S-JPEGENC's steps ${JSON.stringify(steps)}, the encodes ${JSON.stringify(run.encodes)}), REC_FILE replied status 0x${y.status.toString(16)}, HeaderSize ${y.header}, BuffAddr1 ${h8(y.addr)}, BuffSize1 ${y.size}${two ? `, BuffAddrDoubleSlot ${h8(y.addr2)}, BuffSizeDoubleSlot ${y.size2}` : ''} (the stream ${stream.length} bytes), pAlive ${record.alive}`);
     }
     return { header: y.header, size: y.size, ...(two && { size2: y.size2 }) };

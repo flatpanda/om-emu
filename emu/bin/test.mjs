@@ -1167,7 +1167,8 @@ if (take("INFO's still information")) {
 // locked by the DCF edit, each erased through the erase dialog where the body's Delete opens it, the card read back by
 // the independent FAT reader, the protected one refused, No Picture after the last, and the refused erases and edit
 // saves; on a body without the native erase its refusal with the files kept (the session camapp 1's, its stand-ins';
-// on E143 a camapp 3 session follows, the native play module's erase, docs/hle-gaps/4.3.md 4.3.39): E143 here, the
+// on E143 a camapp 3 session follows, the native play module's erase, docs/hle-gaps/4.3.md 4.3.39, and another with
+// the wizard's Rating and Protect, Erase Selected and two JPEG edits, 4.3.60): E143 here, the
 // others each in a process of its own, ERASE_JOBS at once
 if (take("the erase in playback")) {
   const { eraseSession } = await import('../test/test_erase.mjs');

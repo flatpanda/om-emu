@@ -28,7 +28,11 @@
 //                 under control camapp 3 (E143's default) the play module erases natively and installs neither
 //                 (docs/hle-gaps/4.3.md 4.3.39). On E143 a camapp 3 session follows (nativeEraseSession): the same
 //                 erases through the dialog, read back on the card, the protected picture kept, No Picture after the
-//                 last and 100-0001 again.
+//                 last and 100-0001 again. Then nativePlayEditSession (4.3.60): the requests S-PLAYSEQ refuses under
+//                 camapp 1, sent from the GUI natively: the wizard's Rating (the file rewritten in place), Protect
+//                 (read-only on the card), Erase Selected (PlyCom::erase, 301, the file erased), JPEG Edit's Black &
+//                 White (canColor answers no for the lab's 1620 x 1080 picture, no save) and Resize (its save, 120,
+//                 stops at the JPEG codec's encode, which S-IMGPIPE does not model; no file written).
 //   node emu/test/test_erase.mjs   (with OM_EMU_MODEL=E146 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -223,6 +227,8 @@ export async function eraseSession() {
   if (MODEL === 'E143') {
     const c3 = await nativeEraseSession(Player, PLAYER_PARSER, env);
     checks += c3.checks; bad.push(...c3.bad);
+    const p3 = await nativePlayEditSession(Player, PLAYER_PARSER, env);
+    checks += p3.checks; bad.push(...p3.bad);
   }
   return { checks, bad };
 }
@@ -328,6 +334,151 @@ async function nativeEraseSession(Player, PLAYER_PARSER, env) {
     const c = card();
     ok(cam.card_images() === 1 && numbers() === '100-0001' && c.files.size === 1, `E143 camapp 3: the next picture: ${cam.card_images()} counted [${numbers()}], ${[...c.files.keys()].join(' ')} on the card`);
   } catch (e) { bad.push(`E143 camapp 3: ${e.message.slice(0, 300)} (${name()})`); }
+  return { checks, bad };
+}
+
+// The playback's other erases, the protect, the rating and two edits under control camapp 3 (E143's default;
+// docs/hle-gaps/4.3.md 4.3.60): with no S-PLAYSEQ the requests it refuses under camapp 1 go to the native play
+// components. Each request is read where the GUI sends it (the observer at the asynchronous execute and at the
+// synchronous set-up, camapp.mjs RSB_EXECUTE and SYNC_REQUEST, D). Three pictures; PLAY shows 100-0003. The wizard's
+// Rating, UP, OK: canRating (551) and setRatingValue (550), the file rewritten in place (its bytes no longer its twin's,
+// its size and first cluster kept), the others untouched. JPEG Edit's Black & White: EditColor::start (133) and canColor
+// (136), the play module's play_color_check_edit_enable (0x518a6ae1) asked for the lab's 1620 x 1080 picture answers 2
+// (a width not a multiple of 16), "The Image Cannot Be Edited" and no save (142); the card unchanged. LEFT (100-0002),
+// the wizard's Protect, UP, OK: canProtect (299) and changeProtect (298), the entry read-only on the card. LEFT
+// (100-0001), REC: selectCurrent (305); Delete opens Erase Selected, UP, OK: PlyCom::erase (301), the file erased as
+// eraseSession reads it, the other two kept. RIGHT to 100-0003, JPEG Edit's Resize, 1280 x 960, OK: start (117),
+// getPossibleSize (118), makePreview (261) and save (120); the save's scale runs on S-IMGPIPE (1620 x 1080 into 1280 x
+// 960) and the session stops at the JPEG codec's encode, which S-IMGPIPE does not model; no file written
+const RSB_EXECUTE_E143 = 0x50AD26FB, SYNC_REQUEST_E143 = 0x50AD4166;
+// play_color_check_edit_enable (by its trace "play_color_check_edit_enable in", 0x6197ce85): d0 the width, d1 the height
+// at its entry; 1 (enabled) where width x height <= 80621568, the width a multiple of 16 and the height of 8, else 2,
+// in d2 at 0x518a6b49 (D)
+const COLOR_CHECK = 0x518A6AE1, COLOR_CHECK_ANSWER = 0x518A6B49;
+async function nativePlayEditSession(Player, PLAYER_PARSER, env) {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { openVolume } = await import('../refs/volume.mjs');
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '3' }, env);
+  pl.open_session();
+  const s = pl.session, lab = s.lab, cam = s.camapp, st = s.storage, m = lab.sim.m, pipe = m.devices.imgpipe;
+  const idle = (ns) => { const to = lab.lab_time() + ns; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const press = (k) => { s.key(k, 'down'); cam.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); cam.pump(); idle(1200e6); };
+  const keys = (...ks) => { for (const k of ks) press(k); };
+  const name = () => lab.state_names.get(lab.state());
+  const card = () => readCard(openVolume, st);
+  const fileOf = (c, n) => [...c.files.keys()].find((x) => x.endsWith(`${String(n).padStart(4, '0')}.JPG`));
+  const numbers = () => cam.card_list().map((p) => `${p.folder}-${String(p.number).padStart(4, '0')}`).join(' ');
+  // the requests as the GUI sends them: 'a<id>' at the asynchronous execute, 's<id>' at the synchronous set-up
+  const sent = [];
+  lab.observe(RSB_EXECUTE_E143, (l, r) => { const req = lab.sim.u32((r.a0 >>> 0) + RSB_REQUEST) >>> 0; if (req) sent.push(`a${lab.sim.u32(req) >>> 0}`); }, 'test play request');
+  lab.observe(SYNC_REQUEST_E143, (l, r) => sent.push(`s${r.d0 >>> 0}`), 'test synchronous play request');
+  const inOrder = (want) => { let i = 0; for (const x of sent) if (x === want[i]) i++; return i === want.length; };
+  const colour = [];
+  lab.observe(COLOR_CHECK, (l, r) => colour.push({ w: r.d0 & 0xFFFF, h: r.d1 & 0xFFFF, answer: null }), 'test colour edit check');
+  lab.observe(COLOR_CHECK_ANSWER, (l, r) => { if (colour.length) colour.at(-1).answer = r.d2 & 0xFFFF; }, 'test colour edit check answer');
+  // the files whose data the firmware read since the last call (the card's sectors by each file's chain)
+  const reads = new Set(), sd = st.card, readSector = sd.readSector.bind(sd);
+  sd.readSector = (lba) => { reads.add(lba); return readSector(lba); };
+  const readFiles = (c) => {
+    const got = [...c.files.values()].filter((f) => f.chain.some((k) => { const at = c.v.sectorOf(k); for (let i = 0; i < c.v.spc; i++) if (reads.has(at + i)) return true; return false; }));
+    reads.clear();
+    return got.map((f) => f.name).join(' ') || '-';
+  };
+  // the device's bus errors as it prints them (S-IMGPIPE's refusal of the encode)
+  const said = [], stderr = m.stderr;
+  m.stderr = (x) => { said.push(String(x)); return stderr.call(m, x); };
+  const T = 'E143 camapp 3 play edits';
+  try {
+    idle(1500e6);
+    keys('s1', 's2', 's1', 's2', 's1', 's2');
+    const c0 = card(), [f1, f2, f3] = [1, 2, 3].map((n) => fileOf(c0, n));
+    ok(cam.card_images() === 3 && f1 && f2 && f3 && c0.files.get(f1).sha === c0.files.get(f3).sha,
+      `${T}: three pictures (${cam.card_images()} counted: ${numbers()}), ${[f1, f2, f3].join(' ')} on the card, byte-identical`);
+    readFiles(c0);
+    press('play');
+    ok(name() === SINGLE && readFiles(c0) === f3, `${T}: PLAY ${name()}, ${f3} shown`);
+    // JPEG Edit's Black & White: canColor answers no from the play module's size check
+    {
+      sent.length = 0;
+      keys('ok', 'ok', 'down', 'down', 'down', 'down', 'ok');
+      const c = card(), cc = colour.at(-1);
+      ok(inOrder(['s133', 's136']) && !sent.includes('a142') && colour.length === 1 && cc.w === 1620 && cc.h === 1080 && cc.answer === 2,
+        `${T}: Black & White: requests [${sent.join(' ')}] (start s133, canColor s136, no save a142), the colour check ${JSON.stringify(colour)} (1620 x 1080, answer 2)`);
+      ok(name() === SINGLE && c.files.size === 3 && [...c.files.values()].every((f) => f.sha === c0.files.get(f.name)?.sha),
+        `${T}: after Black & White ${name()}, ${c.files.size} files, ${[...c.files.values()].filter((f) => f.sha !== c0.files.get(f.name)?.sha).length} changed`);
+    }
+    // the wizard's Rating, UP, OK: the file rewritten in place
+    {
+      sent.length = 0;
+      keys('ok', 'down', 'down', 'ok', 'up', 'ok');
+      const c = card(), a = c.files.get(f3), b = c0.files.get(f3);
+      let diff = 0;
+      for (let i = 0; i < Math.min(a.data.length, b.data.length); i++) if (a.data[i] !== b.data[i]) diff++;
+      ok(inOrder(['s551', 's550']) && name() === SINGLE, `${T}: Rating: requests [${sent.join(' ')}] (canRating s551, setRatingValue s550), then ${name()}`);
+      ok(a.sha !== b.sha && a.size === b.size && a.cluster === b.cluster && c.files.get(f1).sha === c0.files.get(f1).sha && c.files.get(f2).sha === c0.files.get(f2).sha && cam.card_images() === 3,
+        `${T}: Rating: ${f3} ${a.sha === b.sha ? 'unchanged' : `rewritten (${diff} bytes differ)`}, size ${b.size} -> ${a.size}, first cluster ${b.cluster} -> ${a.cluster}; the other two ${c.files.get(f1).sha === c0.files.get(f1).sha && c.files.get(f2).sha === c0.files.get(f2).sha ? 'untouched' : 'changed'}; ${cam.card_images()} counted`);
+    }
+    const c1 = card();
+    // LEFT to 100-0002; the wizard's Protect, UP, OK: the entry read-only
+    {
+      readFiles(c1);
+      press('left');
+      const r = readFiles(c1);
+      ok(r === f2, `${T}: LEFT, ${r} read (${f2} expected)`);
+      sent.length = 0;
+      keys('ok', 'down', 'down', 'down', 'ok', 'up', 'ok');
+      const c = card();
+      ok(inOrder(['s299', 's298']) && name() === SINGLE && (c.files.get(f2).attr & READ_ONLY) !== 0 && (c.files.get(f1).attr & READ_ONLY) === 0 && (c.files.get(f3).attr & READ_ONLY) === 0,
+        `${T}: Protect: requests [${sent.join(' ')}] (canProtect s299, changeProtect s298), then ${name()}; the attributes ${[f1, f2, f3].map((f) => `${f} 0x${c.files.get(f).attr.toString(16)}`).join(', ')}`);
+    }
+    // LEFT to 100-0001; REC selects it; Delete opens Erase Selected; UP, OK: PlyCom::erase (301)
+    {
+      readFiles(c1);
+      press('left');
+      const r = readFiles(c1);
+      ok(r === f1, `${T}: LEFT, ${r} read (${f1} expected)`);
+      sent.length = 0;
+      press('rec');
+      ok(sent.includes('s305'), `${T}: REC: requests [${sent.join(' ')}] (selectCurrent s305)`);
+      const before = card(), e = before.files.get(f1);
+      press('delete');
+      ok(name() === WIZARD, `${T}: Delete with a picture selected: ${name()} (Erase Selected)`);
+      sent.length = 0;
+      keys('up', 'ok');
+      idle(SETTLE_NS);
+      const after = card(), gone = after.deleted.find((d) => d.cluster === e.cluster);
+      ok(sent.includes('a301') && !sent.includes('a21') && name() === SINGLE && cam.card_images() === 2 && numbers() === '100-0002 100-0003',
+        `${T}: Erase Selected: requests [${sent.join(' ')}] (PlyCom::erase a301), ${name()}, ${cam.card_images()} counted [${numbers()}]`);
+      ok(!after.files.has(f1) && gone && gone.tail === f1.slice(1) && gone.size === e.size && e.chain.every((k) => after.v.next(k) === 0)
+        && after.free === before.free + e.chain.length && after.fsinfo?.free === after.free,
+        `${T}: ${f1} on the card: ${after.files.has(f1) ? 'still listed' : 'gone'}, deleted entry ${gone ? `'${gone.tail}' size ${gone.size}` : 'none'}, the free count ${before.free} -> ${after.free} (its ${e.chain.length} clusters), FSInfo's ${after.fsinfo?.free}`);
+      ok(after.files.get(f2)?.sha === before.files.get(f2).sha && (after.files.get(f2).attr & READ_ONLY) !== 0 && after.files.get(f3)?.sha === before.files.get(f3).sha,
+        `${T}: Erase Selected kept ${f2} (protected) and ${f3} (rated) with their bytes`);
+    }
+    // to 100-0003; JPEG Edit's Resize, 1280 x 960, OK: the save stops at the JPEG codec's encode
+    {
+      const c = card();
+      readFiles(c);
+      press('right');
+      const shown = readFiles(c);
+      sent.length = 0;
+      const runs = pipe.runs;
+      let stop = null;
+      try { keys('ok', 'ok', 'up', 'ok', 'ok'); } catch (e) { stop = String(e?.message ?? e); }
+      const run = pipe.last(), refusal = said.find((x) => /imgpipe UNKNOWN write 0x99900008 /.test(x)) ?? '';
+      ok(shown === f3 && inOrder(['a117', 's118', 's261', 'a120']), `${T}: RIGHT, ${shown} shown; Resize: requests [${sent.join(' ')}] (start a117, getPossibleSize s118, makePreview s261, save a120)`);
+      ok(pipe.runs > runs && run?.memory && run.width === 1620 && run.height === 1080 && run.dst_width === 1280 && run.dst_height === 960,
+        `${T}: the save's scale on S-IMGPIPE: ${run ? `${run.width} x ${run.height} into ${run.dst_width} x ${run.dst_height}${run.memory ? ' (the memory program)' : ''}` : 'none'}`);
+      ok(!!stop && /\(disasm 0x5050a2f2\) fault=2/.test(stop) && /value 0x00000001 .*the codec's encode/.test(refusal),
+        `${T}: the save stops at the JPEG codec's encode select 0x99900008 = 1 (0x5050a2f2): ${stop ? stop.slice(0, 160) : 'no stop'} | ${refusal.slice(0, 160)}`);
+      const after = card();
+      ok(after.files.size === 2 && [...after.files.values()].every((f) => f.sha === c.files.get(f.name)?.sha),
+        `${T}: after the stop ${after.files.size} files on the card (${[...after.files.keys()].join(' ')}), ${[...after.files.values()].filter((f) => f.sha !== c.files.get(f.name)?.sha).length} changed`);
+    }
+  } catch (e) { bad.push(`${T}: ${String(e?.message ?? e).slice(0, 300)} (${name()})`); }
+  finally { m.stderr = stderr; }
   return { checks, bad };
 }
 

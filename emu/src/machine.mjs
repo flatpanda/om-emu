@@ -32,6 +32,7 @@ import { Imgpro11 } from './dev/imgpro11.mjs';
 import { DpcTriggers } from './dev/dpc.mjs';
 import { Timer2 } from './dev/timer2.mjs';
 import { Adc } from './dev/adc.mjs';
+import { Encoder } from './dev/encoder.mjs';
 import { Cores } from './core/cores.mjs';
 import { setCpuFaults, cpuFaultMode } from './core/cpufaults.mjs';
 import { hex8 } from './util/hex.mjs';
@@ -237,6 +238,9 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // the A/D converter, on a board that gives it (src/dev/adc.mjs; passive until the firmware starts a conversion),
   // after the second timer unit: the last of the lab clock's sources
   const adc = boardKnows('adc') ? new Adc(m, lclock, intc, BOARD.adc) : null;
+  // the dial encoder block, on a board that gives it (src/dev/encoder.mjs; passive until the firmware writes it; no
+  // clock source: a count moves only when the lab turns a channel)
+  const encoder = boardKnows('encoder') ? new Encoder(m, intc, BOARD.encoder) : null;
   // every set_irq(true) kicks the CPU (S.kick: the next instruction boundary looks, interp.mjs)
   intc.connect((requested) => { S.irqReq = requested; if (requested) S.kick = true; else S.irqWait = false; });
   // the second core (src/core/cores.mjs), which takes over the controller's request callbacks
@@ -328,7 +332,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     cores,
     devices: { intc, timer, engine, vsc, bus, stub, scpu, clock: lclock, ...(hdmiPort ? { hdmi: hdmiPort } : {}), ...(audioPort ? { audio: audioPort } : {}), ...(linkPins ? { linkpins: linkPins } : {}), ...(gioKeys ? { gio_keys: gioKeys } : {}),
       ...(lensSsc ? { lens: lensSsc } : {}), ...(mecUnit ? { mec: mecUnit } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
-      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(imgpro12 ? { imgpro12 } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}),
+      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(imgpro12 ? { imgpro12 } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}), ...(encoder ? { encoder } : {}),
       ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}), ...(coreWake ? { corewake: coreWake } : {}) },
     // the time option's state: {nsPerInsn, quantum, cores (the rule), retired (the instructions the machine counted
     // by the rule), ns (the lab time they took), slices, t (the lab time), events (the scheduler's events fired),

@@ -58,6 +58,7 @@ import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
 import { DisplayTask, displayTaskMode } from './disptask.mjs';
 import { BODY_ALIASES } from './playui.mjs';
+import { EncoderPath, EncoderError, encoderInit, encoderBoard } from './encoder.mjs';
 
 export const UIIN_VARIANT = A(0xA32DAB38), XLAT = A(0x60E48E60), XLAT_SWITCH = A(0x60E49560), SWITCH_STATE = A(0x50424F9A);
 // the E143 family: the bodies whose CPU 2 and CPU 3 (src/lab/cpu2.mjs, cpu3.mjs, A()) and TAKE's tasks (src/lab/take.mjs;
@@ -1947,6 +1948,10 @@ export class PlaySession extends N.NavSession {
     }
     // H-UIINSTART: UI_IN's start stage's A/D call after the module init, before the task starts, as the boot runs it
     if (native && this.ad_init && uiinInit().start && o.mutant !== 'no-uiinstart') this.uiin_start_bring_up(uiinInit().start);
+    // H-ENCINIT: the encoder init after the start stage, as the boot's step calls them (src/lab/encoder.mjs); the
+    // Player's dial_writer keeps H-DIALSTEP's writer for the dials (the control)
+    this.encoder = null;
+    if (native && this.uiin_start && encoderBoard() && !o.dial_writer) this.encoder_bring_up();
     lab.lt.allow.add(UI_IN);
     const [rc] = lab.nk.svc('act_tsk', { d0: this.uiin_tid });
     if (rc !== K.E_OK) throw new PlayError(`H-UIIN: act_tsk(${this.uiin_tid}) = ${rc}`);
@@ -2324,6 +2329,13 @@ export class PlaySession extends N.NavSession {
     }
     this.ad_polled = new Set(polled);
     this.uiin_start = { stage: h8(stage), call: h8(ad), left: calls.filter((c) => c !== ad).map(h8), groups: polled, before, old: after };
+  }
+  // H-ENCINIT (src/lab/encoder.mjs): the encoder init by the rule read from the image, from UI_IN's start stage
+  encoder_bring_up() {
+    let f;
+    try { f = encoderInit(this.lab.image, uiinInit().start[0]); } catch (e) { if (e instanceof EncoderError) throw new PlayError(e.message); throw e; }
+    this.encoder = new EncoderPath(this, f);
+    this.encoder.bring_up(PlayError);
   }
   // A/D-polled group g's image (H-UIINSTART): the lab's image is the converter's value for the group's channel
   // (A-ADC-5), so the change reaches UI_IN through the firmware's own poll: lab time runs in slices of AD_POLL_SLICE_NS
@@ -3403,8 +3415,10 @@ export class PlaySession extends N.NavSession {
     const [g, b, bit] = c.uiin;
     return (this.images[g][b] >> bit) & 1;
   }
-  // H-DIALSTEP: per detent the firmware's counter writer 0x5014bae6(dial id, +1 / -1), UI_IN's dial step posts the dial id
-  // natively, and the camera application turns it into the GUI's input. A detent whose counter word the GUI does not read ends the input (dial_unread).
+  // A dial's detents: with H-ENCINIT (this.encoder, src/lab/encoder.mjs) each a turn of the dial's encoder channel
+  // (A-ENC-1), IRQ 318's handler and the encoder reader natively; else (H-DIALSTEP, the control) per detent the
+  // firmware's counter writer 0x5014bae6(dial id, +1 / -1). UI_IN's dial step posts the dial id natively, and the camera
+  // application turns it into the GUI's input. A detent whose counter word the GUI does not read ends the input (dial_unread).
   dial_input(which, detents) {
     if (typeof which !== 'string' || !Object.hasOwn(N.DIALS, which.toUpperCase())) throw new ValueError(`dial ${show(which)}: main or sub`);
     if (!detents) throw new ValueError('dial: detents != 0');
@@ -3413,16 +3427,25 @@ export class PlaySession extends N.NavSession {
     const lab = this.lab;
     const c = BY_ID.get(`${which.toLowerCase()}_dial`);
     if (c === undefined) throw new KeyError(show(`${which.toLowerCase()}_dial`));
-    const [dial_id, slot] = c.dial;
-    const base = N.dial_counters(slot);
+    const [dial_id, row_slot] = c.dial;
+    // with H-ENCINIT the slot is the dial's row of the firmware's dial table (E147's main and sub at 0 and 1), else CONTROLS'
+    const slot = this.encoder ? this.encoder.slot(dial_id, PlayError) : row_slot;
+    const base = this.encoder ? this.encoder.f.slots + 16 * slot : N.dial_counters(slot);
     const word = base + (detents > 0 ? 8 : 10);
     const posted = [];
     let codes = [], unread = null;
     const nabs = Math.abs(detents);
     for (let k = 0; k < nabs; k++) {
       const n0 = lab.uiin_codes.length;
-      lab.call(DIAL_WRITE, { d0: dial_id, d1: (detents > 0 ? 1 : -1) >>> 0 }, null, null, 200000);
-      this.settle(`dial ${which} detent`);
+      if (this.encoder) {
+        const taken = this.encoder.detent(dial_id, detents > 0 ? 1 : -1, PlayError);
+        this.settle(`dial ${which} detent`);
+        const why = taken();
+        if (why) throw new PlayError(`dial ${which}, detent ${k + 1} of ${nabs}: H-ENCINIT: ${why}`);
+      } else {
+        lab.call(DIAL_WRITE, { d0: dial_id, d1: (detents > 0 ? 1 : -1) >>> 0 }, null, null, 200000);
+        this.settle(`dial ${which} detent`);
+      }
       const got = lab.uiin_codes.slice(n0).map(([, x]) => x);
       codes = codes.concat(got);
       for (const code_ of got) {
@@ -3437,7 +3460,7 @@ export class PlaySession extends N.NavSession {
         break;
       }
     }
-    return this.end(tag, 'dial', posted, [], { dial: { slot, word: h8(word), count: 1 },
+    return this.end(tag, 'dial', posted, [], { dial: { slot, word: h8(word), count: 1, path: this.encoder ? 'encoder' : 'writer' },
       uiin: codes.map((x) => ({ code: h8(x), ev: this.tables.ev_name(x) })), dial_unread: unread });
   }
   // LV button / eye sensor (M10B): a live switch with the GUI told. The eye sensor's state is the shown device: with no

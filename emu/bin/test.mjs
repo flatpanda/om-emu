@@ -1747,13 +1747,19 @@ if (take("Fn-type buttons in play")) {
 // a dial turn at P: the sub dial changes MODE_EXPREV and the shown compensation, the main dial shifts the program, and
 // with +/- held the main dial changes MODE_EXPREV; with S-LENS LLPSW refuses the turn (test_dialcomp.mjs, 4.7.28). The
 // sign from UI_IN's count to the dial step, the factory dial test's names (main the rear dial, sub the front) and the
-// dials at A, S and M (4.7.34)
+// dials at A, S and M (4.7.34); each detent a turn of the dial's encoder channel, IRQ 318's handler and the encoder
+// reader natively (H-ENCINIT, A-ENC-1: the block's model in test_encoder.mjs), H-DIALSTEP's writer the control (4.7.41)
 if (take("dial turn and exposure compensation")) {
-  const { dialCompSessions, dialSignModes } = await import('../test/test_dialcomp.mjs');
-  const dc = await dialCompSessions(), ds = await dialSignModes();
-  console.log(`dial turn and exposure compensation: ${dc.checks - dc.bad.length}/${dc.checks}; the sign and the dials at A, S and M: ${ds.checks - ds.bad.length}/${ds.checks}`);
-  [...dc.bad, ...ds.bad].forEach((x) => console.log('  ', x));
-  bad += dc.bad.length + ds.bad.length;
+  const { dialCompSessions, dialSignModes, DIAL_ENCODER_BODIES } = await import('../test/test_dialcomp.mjs');
+  const { encoderUnits } = await import('../test/test_encoder.mjs');
+  const runs = DIAL_ENCODER_BODIES.map((m) => spawnPool(process.execPath, [new URL('../test/test_dialcomp.mjs', import.meta.url).pathname, '--body'], { env: { ...process.env, OM_EMU_MODEL: m } }));
+  const eu = encoderUnits(), dc = await dialCompSessions(), ds = await dialSignModes();
+  const rs = await Promise.all(runs), failed = DIAL_ENCODER_BODIES.filter((m, i) => rs[i].status !== 0);
+  console.log(`dial turn and exposure compensation: encoder units ${eu.checks - eu.bad.length}/${eu.checks}; ${dc.checks - dc.bad.length}/${dc.checks}; the sign and the dials at A, S and M: ${ds.checks - ds.bad.length}/${ds.checks}; ` +
+    `the encoder path on ${DIAL_ENCODER_BODIES.length - failed.length}/${DIAL_ENCODER_BODIES.length} other bodies${failed.length ? ' FAILED' : ''}`);
+  [...eu.bad, ...dc.bad, ...ds.bad].forEach((x) => console.log('  ', x));
+  DIAL_ENCODER_BODIES.forEach((m, i) => { if (rs[i].status !== 0) (rs[i].stdout + rs[i].stderr).trim().split('\n').filter(Boolean).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); });
+  bad += eu.bad.length + dc.bad.length + ds.bad.length + failed.length;
 }
 // the idle key image releases every type-2 entry of each body's UI_IN tables; the picture-function rows (test_keyidle.mjs)
 if (take("idle key image")) {

@@ -192,6 +192,12 @@ export const FAMILIES = {
     // handler 0x5004d09c (0x5004ccc7). E143's (D); E146's and E147's inits attach IRQ 319 the same way (0x5004e749,
     // 0x5004e4f5, D), their drivers' register paths not read; passive until a conversion starts
     adc: { base: 0x98C00000, irq: 319 },
+    // the dial encoder block (src/dev/encoder.mjs; docs/hle-gaps/4.7.md 4.7.41): its two banks' words (the encoder
+    // driver 0x50059eee..0x5005a089: +0x00..+0x3c, +0x80..+0xbc) and IRQ 318, which the driver's init 0x50059ec1
+    // attaches at level 5 with the handler 0x5005a021. E143's (D); E146's and E147's drivers are the same instructions
+    // with the same block and IRQ (0x5005b943, 0x50056b2d; src/lab/play.mjs encoderInit reads them on each body);
+    // passive until the firmware writes it
+    encoder: { base: 0x9BA80000, irq: 318 },
     core_byte: 0x97F00254,
     // the interrupt vectors' page, the high half of the level slots' run-time addresses: E143's vector init loads
     // 0x60030020..0x60030080 (0x5000f09b, D; src/fw/facts.mjs vectorPage, which reads the same on E146 and E147)

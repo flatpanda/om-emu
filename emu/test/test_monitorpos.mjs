@@ -25,7 +25,15 @@
 //                      runs the reset once, the open reads 0, 1 (H-LVSTATE over the reset's 0), 0, 1, and the reset
 //                      run again after other values were written (30, 1, 1, 0: the control that each is written)
 //                      gives back 0, 0, 0, 1 (on E143 in the nine custom banks too)
-//   node emu/test/test_monitorpos.mjs [units|session|reset]
+//   monitorPosLvKey    the |o| button (row lvkey; docs/hle-gaps/4.7.md 4.7.37): on E143 the path's facts (D: 0x2302's
+//                      HFW index and key id, the custom key's CHANGE_LV_STATE check and event conversion, the
+//                      release's row, the writer); in sessions three presses: at the normal start MODE_LV_STATE and
+//                      getOutputDisplay 1/2 0/3 1/2 0/3 and the TFT's frames live view, SCP, live view, SCP, each
+//                      press's events OLY_PRESS_ORIGINAL_CUSTOM_KEY, OLY_PRESS_INTERNAL_EVFSW_KEY and their releases
+//                      (on E143 the writer's segment run once a press); with lvstate-default (no H-LVSTATE) 0/3 1/2
+//                      0/3 1/2, its SCP frame the normal start's, its live view the normal start's but for the
+//                      histogram's box. Control: monpins-selfie (1256 = 3200): no EVFSW events, nothing toggles
+//   node emu/test/test_monitorpos.mjs [units|session|reset|lvkey]
 // The Shooting module's monitor word on each body (play.mjs MONITOR_POSITION through the port: E143 0x6035e87c, E146
 // 0x6035d55c, E147 0x60366eb8, 4.7.21), the control that moves the AF target left (E147: the arrows; its UI_IN takes
 // no multi-selector, 4.7.33) and whether the body's code entry takes the multi-selector's codes
@@ -240,10 +248,115 @@ export async function monitorPosReset() {
   return t;
 }
 
+// The |o| button (row lvkey, UI_IN 0x2302; docs/hle-gaps/4.7.md 4.7.37). The application's events (the {code, name}
+// table at run-time 0x61311d18): OLY_PRESS / RELEASE_ORIGINAL_CUSTOM_KEY 0x010000cc / cd, OLY_PRESS / RELEASE_INTERNAL_
+// EVFSW_KEY 0x010000c5 / c6; EVENT_LOOKUP the application's event table lookup 0x5107e5ed (d0 the event, a1 the table
+// of {key, 1, 1, handler}, d1 its rows)
+const EV_CUSTOM_PRESS = 0x010000CC, EV_CUSTOM_RELEASE = 0x010000CD, EV_EVFSW_PRESS = 0x010000C5, EV_EVFSW_RELEASE = 0x010000C6;
+const EVENT_LOOKUP = 0x5107E5ED, MONITOR_BUTTON = 0x5104F7A0;
+// a session's start, then lvkey and 1.5 s three times: MODE_LV_STATE, getOutputDisplay and the TFT's frame at each,
+// the application's events looked up from the first press on, and on E143 the handler's segment's runs
+async function lvKeyPresses(mutant) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { parseToken, stepInputs } = await import('../host/session.mjs');
+  const { MODEL, A, ON_LAB_MODEL } = await import('../src/fw/model.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, ...(mutant && { x_mutant: mutant }) }, env);
+  pl.open_session();
+  const s = pl.session, lab = s.lab;
+  try {
+    const run = (token) => {
+      for (const step of stepInputs(parseToken(token))) {
+        const inp = step.type === 'wait' ? { type: 'token', token: `WAIT:${step.ms}` } : step;
+        const seq = pl.submit(inp); pl.tick();
+        const res = pl.pop_result(seq);
+        if (res?.error) throw new Error(`${MODEL} ${token}: ${JSON.stringify(inp)}: ${res.error}`);
+      }
+    };
+    let width = 0;
+    const frame = () => { const [w, , words] = s.frame('boundary', false); width = w; return Uint32Array.from(words); };
+    const digest = (w) => createHash('sha256').update(Buffer.from(w.buffer)).digest('hex').slice(0, 16);
+    const state = () => { const f = frame(); return { lv: lab.get(452), output: lab.call(A(GETOUTPUT), null, null, null, 2000000).d0 >>> 0, frame: digest(f), words: f }; };
+    run('wait:2000');
+    const events = [], handler = [];
+    let on = false;
+    lab.observe(A(EVENT_LOOKUP), (l, r) => { if (on) events.push(r.d0 >>> 0); }, 'test lvkey event lookup');
+    if (ON_LAB_MODEL) lab.observe(MONITOR_BUTTON, () => { if (on) handler.push(states.length); }, 'test lvkey monitor button');
+    const states = [state()];
+    on = true;
+    for (let i = 0; i < 3; i++) { run('lvkey'); run('wait:1500'); states.push(state()); }
+    on = false;
+    return { states, events, handler, width, used: pl.stand_ins_in_use() };
+  } finally { pl.close_session(); }
+}
+
+export async function monitorPosLvKey() {
+  const t = tester(), { ok } = t;
+  const { MODEL, IMAGE_BASE } = await import('../src/fw/model.mjs');
+  if (!BODIES[MODEL]) return t;
+  if (MODEL === 'E143') {
+    // the path from UI_IN's code to the writer (D, E143's image; run-time addresses are the image's at IMAGE_BASE,
+    // disassembly notation through runtime()): HFW's key table (0x50b793eb walks it: {u32 UI_IN EV, u32 index} up to
+    // a 0 word) and the application's index table (0x51086e6a, 426 rows {u32 index, u32 key id}); the custom key's
+    // function check (0x5104d898: `cmp 41,d0`, CHANGE_LV_STATE) and its conversion of the events (0x5104d204); the
+    // release's row in the table 0x612f8998 (its handler 0x510829f4 calls 0x5104f765 at 0x51082a8d); the writer's
+    // `mov 452,d0` and its call of 0x5104e077
+    const { loadImage } = await import('../checks/lib/env.mjs');
+    const { imageView } = await import('../src/fw/image.mjs');
+    const { runtime } = await import('../src/lab/hle.mjs');
+    const v = imageView(loadImage(), IMAGE_BASE, MODEL);
+    const hfw = {};
+    for (let a = 0x60E48E60, i = 0; v.u32(a) && i < 400; a += 8, i++) if ((v.u32(a) & 0xFFFF) === 0x2302) hfw[v.u32(a).toString(16)] = v.u32(a + 4);
+    const app = {};
+    for (let a = 0x6130A960, i = 0; i < 426; a += 8, i++) if (v.u32(a) === 0x6C || v.u32(a) === 0x6D) app[v.u32(a)] = v.u32(a + 4);
+    ok(hfw['2002302'] === 0x6C && hfw['2012302'] === 0x6D && app[0x6C] === 0x0100003E && app[0x6D] === 0x0100003F,
+      `E143: 0x2302's press and release: HFW indexes ${JSON.stringify(hfw)}, key ids ${JSON.stringify(app)}`);
+    const bytes = (a, n) => Array.from({ length: n }, (_, i) => v.u8(runtime(a) + i).toString(16).padStart(2, '0')).join('');
+    const row = (table, n, key) => { for (let i = 0; i < n; i++) if (v.u32(table + 16 * i) === key) return [1, 2, 3].map((k) => v.u32(table + 16 * i + 4 * k)); return null; };
+    const rel = row(0x612F8998, 33, EV_EVFSW_RELEASE);
+    ok(bytes(0x5104D8AE, 2) === 'a029' && bytes(0x5104D209, 6) === 'fcc8cc000001' && bytes(0x5104D23F, 6) === 'fcccc5000001'
+      && bytes(0x5104D219, 6) === 'fcc8cd000001' && bytes(0x5104D24B, 6) === 'fcccc6000001',
+      `E143: the custom key's CHANGE_LV_STATE check ${bytes(0x5104D8AE, 2)} and its conversions ${bytes(0x5104D209, 6)} ${bytes(0x5104D23F, 6)} ${bytes(0x5104D219, 6)} ${bytes(0x5104D24B, 6)}`);
+    ok(JSON.stringify(rel) === JSON.stringify([1, 1, runtime(0x510829F4)]) && bytes(0x51082A8D, 4) === 'ddd8ccfc' && bytes(0x5104F807, 3) === '2cc401' && bytes(0x5104F817, 2) === 'cd60',
+      `E143: the release's row ${rel && rel.map((x) => x.toString(16))}, the handler's call ${bytes(0x51082A8D, 4)}, the writer ${bytes(0x5104F807, 3)} ${bytes(0x5104F817, 2)}`);
+  }
+  const n = await lvKeyPresses(null), d = await lvKeyPresses('lvstate-default'), s = await lvKeyPresses('monpins-selfie');
+  const seq = (r) => r.states.map((x) => `${x.lv}/${x.output}`).join(' ');
+  const evs = (r) => r.events.filter((e) => [EV_CUSTOM_PRESS, EV_CUSTOM_RELEASE, EV_EVFSW_PRESS, EV_EVFSW_RELEASE].includes(e));
+  // a press: the custom key's event in the state's two tables (0x612e9cec, then 0x61304e68, whose row converts it),
+  // then the EVFSW event; the release likewise
+  const want = [EV_CUSTOM_PRESS, EV_CUSTOM_PRESS, EV_EVFSW_PRESS, EV_CUSTOM_RELEASE, EV_CUSTOM_RELEASE, EV_EVFSW_RELEASE].join();
+  const three = (r) => { const e = evs(r).map((x) => x.toString(16)); return [e.slice(0, 6), e.slice(6, 12), e.slice(12)].map((x) => x.join(' ')).join(' | '); };
+  const pressEvents = (r) => { const e = evs(r); return e.length === 18 && [0, 6, 12].every((k) => e.slice(k, k + 6).join() === want); };
+  // the normal start with H-LVSTATE: each press toggles 452, live view (2) <-> the Super Control Panel (3)
+  const [n0, n1, n2, n3] = n.states;
+  ok(seq(n) === '1/2 0/3 1/2 0/3' && n.used.includes('H-LVSTATE'), `${MODEL}: the normal start, three presses: MODE_LV_STATE / getOutputDisplay ${seq(n)}`);
+  ok(n1.frame !== n0.frame && n2.frame === n0.frame && n3.frame === n1.frame, `${MODEL}: the TFT's frames ${n.states.map((x) => x.frame).join(' ')}`);
+  ok(pressEvents(n), `${MODEL}: each press's events ${three(n)}`);
+  if (MODEL === 'E143') ok(JSON.stringify(n.handler) === '[1,2,3]', `E143: the monitor button's segment run in presses ${JSON.stringify(n.handler)}`);
+  // H-LVSTATE off: the default's SCP at the open, the first press the live view, the frames those of the normal start's
+  const [d0, d1, d2] = d.states;
+  ok(seq(d) === '0/3 1/2 0/3 1/2' && !d.used.includes('H-LVSTATE') && pressEvents(d), `${MODEL}: lvstate-default, three presses: ${seq(d)}; events ${three(d)}`);
+  ok(d0.frame === n1.frame && d2.frame === n1.frame && d1.frame !== d0.frame, `${MODEL}: lvstate-default's frames ${d.states.map((x) => x.frame).join(' ')} (the normal start's SCP ${n1.frame})`);
+  // the live view a press reaches there against the normal start's: the pixels that differ (the histogram's box only,
+  // 2 columns at its left edge, x 14..15, y 110..172, on the three bodies; no histogram run follows the press, 4.7.37)
+  let diff = 0, box = [Infinity, Infinity, -1, -1];
+  const w = d.width;
+  d1.words.forEach((c, i) => { if (c !== n0.words[i]) { diff++; const x = i % w, y = (i - x) / w; box = [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)]; } });
+  ok(diff === 126 && box.join() === '14,110,15,172', `${MODEL}: lvstate-default's live view against the normal start's: ${diff} pixels in ${box}`);
+  // control: at the selfie start 1256 reads 3200, the custom key's function is not CHANGE_LV_STATE and nothing toggles
+  ok(seq(s) === '0/2 0/2 0/2 0/2' && s.states.every((x) => x.frame === s.states[0].frame) && evs(s).every((e) => e !== EV_EVFSW_PRESS && e !== EV_EVFSW_RELEASE)
+    && evs(s).filter((e) => e === EV_CUSTOM_PRESS).length === 6 && (MODEL !== 'E143' || s.handler.length === 0),
+  `${MODEL}: control monpins-selfie: ${seq(s)}; events ${evs(s).map((x) => x.toString(16)).join(' ')}`);
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
   let failed = 0;
-  for (const [name, fn] of [['units', monitorPosUnits], ['session', monitorPosSession], ['reset', monitorPosReset]]) {
+  for (const [name, fn] of [['units', monitorPosUnits], ['session', monitorPosSession], ['reset', monitorPosReset], ['lvkey', monitorPosLvKey]]) {
     if (which !== 'all' && which !== name) continue;
     const r = await fn();
     console.log(`the monitor's normal position, ${name}: ${r.checks - r.bad.length}/${r.checks}`);

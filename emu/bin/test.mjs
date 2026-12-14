@@ -659,13 +659,20 @@ if (take("S-IOEXP's GIO extension write")) {
 // after a recording, during one; docs/hle-gaps/4.1.md 4.1.32's 2026-12-04 note) with the mutants takeae-500 and
 // no-shutdown-wait; TAKE_MAIN's own answer to the prepare under --take probe (H-TAKEMAIN); REC at P (4.3.50): HIGHRES
 // by MODE_CUSTOM_SW_2's default (High Res Shot on and off, no movie), and with the setting at REC on --take stand-in
-// the movie as at Movie
+// the movie as at Movie; REC at Movie on E146's dial and E147's still / movie switch under their defaults (TAKE's
+// native route, S-MOVFRAMES by the fact movie_frames, the mutant no-movframes; docs/hle-gaps/4.3.md 4.3.53), each in
+// a process of its own
 if (take("the mode dial's Movie (E143 default, A-AUDIO-2)")) {
   const { movieDialSession, movieDialControl, movieRecSession, recAtPSession, moviePowerSession, movieRecProbe } = await import('../test/test_moviedial.mjs');
+  const recRuns = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_moviedial.mjs', import.meta.url).pathname, 'rec'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   const ms = await movieDialSession(), mc = await movieDialControl(), mr = await movieRecSession(), mq = await recAtPSession(), mw = await moviePowerSession(), mp = await movieRecProbe();
-  console.log(`the mode dial's Movie (E143 default, A-AUDIO-2): ${ms.checks - ms.bad.length}/${ms.checks}; its control (the RX interrupt withheld) ${mc.checks - mc.bad.length}/${mc.checks}; REC at Movie ${mr.checks - mr.bad.length}/${mr.checks}; REC at P ${mq.checks - mq.bad.length}/${mq.checks}; the lever's off at Movie ${mw.checks - mw.bad.length}/${mw.checks}; TAKE_MAIN's prepare (--take probe) ${mp.checks - mp.bad.length}/${mp.checks}`);
-  [...ms.bad, ...mc.bad, ...mr.bad, ...mq.bad, ...mw.bad, ...mp.bad].forEach((x) => console.log('  ', x));
-  bad += ms.bad.length + mc.bad.length + mr.bad.length + mq.bad.length + mw.bad.length + mp.bad.length;
+  const recOthers = await Promise.all(recRuns.map(async ([m, p]) => {
+    const r = await p;
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`the mode dial's Movie (E143 default, A-AUDIO-2): ${ms.checks - ms.bad.length}/${ms.checks}; its control (the RX interrupt withheld) ${mc.checks - mc.bad.length}/${mc.checks}; REC at Movie ${mr.checks - mr.bad.length}/${mr.checks}; REC at P ${mq.checks - mq.bad.length}/${mq.checks}; the lever's off at Movie ${mw.checks - mw.bad.length}/${mw.checks}; TAKE_MAIN's prepare (--take probe) ${mp.checks - mp.bad.length}/${mp.checks}; REC at Movie ${recOthers.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...ms.bad, ...mc.bad, ...mr.bad, ...mq.bad, ...mw.bad, ...mp.bad, ...recOthers.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += ms.bad.length + mc.bad.length + mr.bad.length + mq.bad.length + mw.bad.length + mp.bad.length + recOthers.filter(([, rc]) => rc !== 0).length;
 }
 // the recording time under REC at Movie on E143's default (test_moviedial.mjs movieRecTimeSession; docs/hle-gaps/4.3.md
 // 4.3.46, 4.3.47): the GUI's getTime poll, getMovieTime from START_SHOOTING_MOVIE to STOP_SHOOTING_MOVIE; S-MOVFRAMES'

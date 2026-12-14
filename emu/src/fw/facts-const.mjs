@@ -170,6 +170,23 @@ export const HALF_AF_TEST_E143 = 0x50CCEF3C, HALF_AF_STAR_E143 = 0x50BCACCE, HAL
 export const TAKE_FREE_E143 = { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 };
 export const TAKE_FREE_COPY_E143 = 0x50539C5F, TAKE_FREE_HANDLE_E143 = 0x5053A339, TAKE_FREE_POST_E143 = 0x505421DB;
 export const MODULE_EVENT_POST_E143 = 0x50025095;
+// The movie module's copy as S-MOVFRAMES writes it (fact 'movie_frames', src/fw/facts.mjs movieFrames; MOVFRAMES_E143
+// in src/lab/camapp.mjs; docs/hle-gaps/4.3.md 4.3.47, 4.3.53): E143's values (the copy and its size, its one reader, the
+// rate code's and the frame count's offsets in it, the movie module's mode byte's pointer, the rate getter's and the
+// kind getter's word for each mode (the kind getter 0x5044d5f0, the request fill's +8: kind_form 'getter'),
+// api_movie's start after its post of TAKE_FUNC 30 and its stop at its post of 31), and the sites the rule reads at:
+// the take job's set-up (0x5045c3fd), the copy's reader (0x5045c4bb), the rate getter (0x5044d53e), the movie time
+// query's rate code conversion (0x5044949b) and its rate table's accessor (0x50447ca1, the doubles MOVIE_RATES at
+// 0x60654934)
+export const MOVIE_FRAMES_E143 = { copy: 0xA32ED128, size: 728, copy_out: 0x5045C4BB, code_at: 720, frames_at: 724, mode_ptr: 0xA32EC610,
+  rates: [[1, 0xA32EC6A0], [2, 0xA32EC6A4], [3, 0xA32EC6A8], [4, 0xA32EC6AC], [7, 0xA32EC6B0], [8, 0xA32EC6B4]],
+  kinds: [[1, 0xA32EC6D0], [2, 0xA32EC6D4], [3, 0xA32EC6D8], [4, 0xA32EC6DC], [7, 0xA32EC6E0], [8, 0xA32EC6E4]],
+  kind_form: 'getter', started: 0x503F1AB8, stop: 0x503F1B80 };
+export const MOVIE_SETUP_E143 = 0x5045C3FD, MOVIE_COPY_OUT_E143 = 0x5045C4BB, MOVIE_RATE_GETTER_E143 = 0x5044D53E;
+export const MOVIE_RATE_CODES_E143 = 0x5044949B, MOVIE_RATE_TABLE_E143 = 0x50447CA1;
+export const MOVIE_START_POST_E143 = 0x503F1AB8, MOVIE_STOP_POST_E143 = 0x503F1B80;
+// the query's rate codes in their order (its index into the rate table) and the table's doubles (E143's, D)
+export const MOVIE_RATE_CODES = [23, 24, 25, 30, 50, 60], MOVIE_RATES = [23.97602, 24, 25, 29.97, 50, 59.94];
 export const TAKE_EXPOSURE_E143 = { record: { size: 96, fill: 0x503BF619, flags: 0x40000000, reads: [[41002, 6], [41034, 8], [41018, 10], [41082, 12]] },
   range: { fn: 0x50599812, low: 38166, high: 38168 }, copy: [[6, 38164], [8, 38172], [10, 38178], [56, 38170], [60, 38180], [58, 38176]] };
 export const TAKE_COPY_E143 = 0x503BCDAC, TAKE_FILL_E143 = 0x503BBD26;

@@ -52,7 +52,7 @@ import { PLAY_ISSUE_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
-  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
+  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
 import { imageView, ImageRangeError } from '../src/fw/image.mjs';
@@ -662,6 +662,26 @@ const HALF_AF_FOUND = { E143: HALF_AF_E143, E146: { prop: 25, store: 25, star: [
   E147: { prop: 25, store: 25, star: [11, 12], saf: 1961, caf: 1962, star_start: 2120 } };
 const TAKE_FREE_FOUND = { E143: TAKE_FREE_E143, E146: { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 },
   E147: { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 } };
+// The movie module's copy as S-MOVFRAMES writes it (movie_frames; src/fw/facts.mjs movieFrames) where recFile reads:
+// E143's as S-MOVFRAMES' E143 values (src/lab/camapp.mjs MOVFRAMES_E143; docs/hle-gaps/4.3.md 4.3.47), E146's and
+// E147's as read in their code by hand (D, 2026-12-14, docs/hle-gaps/4.3.md 4.3.53): the copy's reader `mov C,a1; mov
+// 760,d0; call` at E146 0x50450ebf (C 0xa32e9ac4) / E147 0x5045f5e6 (C 0xa32e8af0); the set-up E146 0x50450e01 / E147
+// 0x5045f528 copies C's 760 bytes to sp + 8 and stores the request's +12 at (760,sp) and +28 at (764,sp); the rate
+// getter E146 0x50442a48 (modes 1, 2, 3, 4, 7, 8 from (0xa32e8cfc), words 0xa32e8d8c..) / E147 0x50450f87 (modes 1, 2,
+// 3, 4, 9, 10, 7, 8 from (0xa32e7fa4), words 0xa32e8034..); the request fill's +8 the kind getter E146 0x50442afa
+// (0xa32e8dbc..) and on E147 0x50451069, which answers 100 where the +14 getter 0x50451166 (0xa32e8094..) answers 0;
+// api_movie's start and stop posts E146 0x503edce5 / 0x503eddad, E147 0x503fba7c / 0x503fbb44
+const MOVIE_FRAMES_FOUND = {
+  E143: MOVIE_FRAMES_E143,
+  E146: { copy: 0xA32E9AC4, size: 760, copy_out: 0x50450EBF, code_at: 752, frames_at: 756, mode_ptr: 0xA32E8CFC,
+    rates: [[1, 0xA32E8D8C], [2, 0xA32E8D90], [3, 0xA32E8D94], [4, 0xA32E8D98], [7, 0xA32E8D9C], [8, 0xA32E8DA0]],
+    kinds: [[1, 0xA32E8DBC], [2, 0xA32E8DC0], [3, 0xA32E8DC4], [4, 0xA32E8DC8], [7, 0xA32E8DCC], [8, 0xA32E8DD0]],
+    kind_form: 'getter', started: 0x503EDCE5, stop: 0x503EDDAD },
+  E147: { copy: 0xA32E8AF0, size: 760, copy_out: 0x5045F5E6, code_at: 752, frames_at: 756, mode_ptr: 0xA32E7FA4,
+    rates: [[1, 0xA32E8034], [2, 0xA32E8038], [3, 0xA32E803C], [4, 0xA32E8040], [9, 0xA32E8044], [10, 0xA32E8048], [7, 0xA32E804C], [8, 0xA32E8050]],
+    kinds: [[1, 0xA32E8094], [2, 0xA32E8098], [3, 0xA32E809C], [4, 0xA32E80A0], [9, 0xA32E80A4], [10, 0xA32E80A8], [7, 0xA32E80AC], [8, 0xA32E80B0]],
+    kind_form: 'speed', started: 0x503FBA7C, stop: 0x503FBB44 },
+};
 // TAKE's exposure for a still's record (take_exposure; src/fw/facts.mjs takeExposure) where recFile reads: E143's as
 // S-EXIFPRM gives it, E146's and E147's as read in their code by hand (D, 2026-11-14: StlRdy1's call of the ring's
 // getter E146 0x503bb6f1 / E147 0x503c597f, `udfu01 96,d0`, and of the fill with the record alone, E146 0x503bfe9c /
@@ -1636,6 +1656,23 @@ export function factsTests() {
       const af = refused(afResult, 0x509ade28, 0x00, /the in-focus publish at 0x509ade22 is not E143's/);
       const free = refused(takeFree, 0x50539d1c, 0xde, /0 stores of the packet's \+220 after REC_MAIN's parameter copy/);
       ok(af === true && free === true, `afResult / takeFree: the publish's other clear and REC_MAIN's store elsewhere refused: ${af}, ${free}`);
+    }
+    // the movie module's copy (movie_frames, src/fw/facts.mjs movieFrames) where recFile reads: E143's equals the
+    // values S-MOVFRAMES uses there; E146's and E147's as found (docs/hle-gaps/4.3.md 4.3.53)
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.movie_frames, MOVIE_FRAMES_FOUND[code]), `${code}: movie_frames ${hx(placed?.movie_frames ?? placed)}, found ${hx(MOVIE_FRAMES_FOUND[code] ?? 'none')}`);
+    // and refuses a form it does not know: E143's image with the set-up's store of the request's +28 reading +24
+    // (0x5045c467: 1c -> 18) and with api_movie's start posting another function (0x503f1aa4: mov 25,d0 -> 26); E147's
+    // with its kind function answering 101 where the +14 getter answers 0 (0x5045107e: mov 100,a3 -> 101)
+    if ((code === 'E143' || code === 'E147') && placed?.movie_frames) {
+      const refused = (o, v, re) => {
+        const m = run.slice();
+        m[o - 0x50000000] = v;
+        try { movieFrames(m, at); return 'read'; } catch (e) { return re.test(e.message) || e.message; }
+      };
+      const got = code === 'E143'
+        ? [refused(0x5045c467, 0x18, /0 stores of the request's \+28 .* in the set-up at 0x5045c3fd/), refused(0x503f1aa4, 0x1a, /api_movie's start before 0x503f1ab8 is not E143's post of TAKE_FUNC 30/)]
+        : [refused(0x5045107e, 0x65, /the request's kind 0x50451069 is neither a getter nor 100 where 0x50451166 answers 0/)];
+      ok(got.every((r) => r === true), `movieFrames (${code}): ${code === 'E143' ? 'the set-up\'s +28 read elsewhere and the start\'s other post' : 'the kind function\'s other answer'} refused: ${got.join(', ')}`);
     }
     // TAKE's exposure for a still's record (take_exposure, src/fw/facts.mjs takeExposure) where recFile reads: E143's
     // equals the values S-EXIFPRM uses there; E146's and E147's as found (docs/hle-gaps/4.3.md 4.3.13)

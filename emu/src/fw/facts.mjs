@@ -21,7 +21,9 @@ import {
   TAKE_MAIN_E143, TAKE_COMMANDS, TAKE_COMPLETE_POST_E143, TAKE_COMPLETE_KEEP_E143, AF_RESULT_CB_E143, AF_RESULT_OK_E143,
   AF_RESULT_NG_E143, AF_PUBLISH_E143, AF_TAKE_CB_E143, HALF_AF_TEST_E143, HALF_AF_STAR_E143, HALF_AF_PROP_GET_E143,
   TAKE_FREE_E143, TAKE_FREE_COPY_E143, TAKE_FREE_HANDLE_E143,
-  TAKE_FREE_POST_E143, MODULE_EVENT_POST_E143, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
+  TAKE_FREE_POST_E143, MODULE_EVENT_POST_E143, MOVIE_SETUP_E143, MOVIE_COPY_OUT_E143, MOVIE_RATE_GETTER_E143,
+  MOVIE_RATE_CODES_E143, MOVIE_RATE_TABLE_E143, MOVIE_START_POST_E143, MOVIE_STOP_POST_E143,
+  MOVIE_RATE_CODES, MOVIE_RATES, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
   dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, AE_INTERP, AE_INIT_E143,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
@@ -4720,6 +4722,136 @@ export function takeComplete(img, at) {
   return { event: u32(img, post + 10), queue_at: img[keep + 13] };
 }
 
+// The movie module's copy as S-MOVFRAMES writes it (fact 'movie_frames', src/lab/camapp.mjs MOVFRAMES_E143;
+// docs/hle-gaps/4.3.md 4.3.47, 4.3.53), read at the E143 places where recFile reads REC_FILE (E143, E146, E147). D on
+// E143 unless tagged; each site is E143's instructions with the values read left open (X: E146 and E147 hold every form,
+// their copy 32 bytes longer and E147's getters with two modes more):
+// - copy, size: the copy's one reader (MOVIE_COPY_OUT_E143) `mov imm32,a1; mov imm16,d0; call` (the system's memcpy);
+//   the take job's set-up (MOVIE_SETUP_E143) copies the same copy, the same size, into its frame at sp + B (`mov sp,a0;
+//   mov a0,d2; add B,d2`, then `mov imm32,d3; mov d3,a1; mov imm16,d0`)
+// - code_at, frames_at: the set-up's stores of the request's +12 and +28 into that frame, `movbu (12,a2),d0; movbu
+//   d0,(L,sp)` and `mov (28,a2),d0; mov d0,(L,sp)`, each L - B, within MOVIE_SETUP_SPAN bytes
+// - mode_ptr, rates: the rate getter (MOVIE_RATE_GETTER_E143), `mov (P),a0; movbu (a0),d0`, a run of `cmp MODE,d0;
+//   beq T` and a `bra` to the answer 0, at each T `mov (W),a0` (the mode's word) and then `movbu (a0),d0` (a byte,
+//   the rate code); each mode once
+// - kinds, kind_form: the movie module's request fill, the one caller of the rate getter that stores its answer at
+//   the request's +12 (`call; movbu d0,(12,a2)`), stores the kind at +8 (`call K; movhu d0,(8,a2)`) and +14 (`call V;
+//   movhu d0,(14,a2)`) within MOVIE_FILL_SPAN bytes after it. kind_form 'getter' (E143 0x5044d5f0, E146): K is a
+//   getter of the rate getter's form on the same P and modes answering `movhu (a0),d0`, kinds its words. kind_form
+//   'speed' (E147 0x50451069): K is `call V; movhu d0,(20,sp); call` the rate getter `; extbu d0; movhu d0,(22,sp);
+//   movhu (20,sp),d0; mov 100,a3; cmp 0,d0; mov 6,d3; bne; jmp E` and E `mov a3,d0; exthu d0; ret`: the kind is
+//   100 where V answers 0 (else a table by V's answer and the rate code, not read here); V is a getter of that form,
+//   kinds its words
+// - the rate codes: the movie time query's conversion (MOVIE_RATE_CODES_E143) compares MOVIE_RATE_CODES in their
+//   order (`cmp CODE,d1; beq`), and its rate table's accessor (MOVIE_RATE_TABLE_E143, `mov imm32,a0; retf`) holds
+//   MOVIE_RATES (the lab's frame rates for the codes, MOVFRAMES_E143 fps, are those)
+// - started, stop: api_movie's start after its post of TAKE_FUNC 30 (MOVIE_START_POST_E143: `mov 25,d0; mov 16,d1;
+//   call S; mov d0,d2; mov d2,(4,sp); clr d0` and four stores, then the place) and its stop at its post of TAKE_FUNC
+//   31 (MOVIE_STOP_POST_E143: `mov 977,d0; mov d0,(8,sp); mov 25,d0; mov 16,d1`, then `call S` at the place), S the
+//   same API sender for both
+// Throws where a site is not placed or not its form.
+const MOVIE_SETUP_SPAN = 0x80, MOVIE_GETTER_MODES = 12, MOVIE_FILL_SPAN = 0x60;   // (E143: the stores within 0x6c and 0x33 bytes; E147's getters 8 modes)
+export function movieFrames(img, at) {
+  const rule = 'movieFrames', { base } = imageBase(img), D = (o) => h8(0x50000000 + o);
+  const site = (e143, what) => {
+    const p = at(e143);
+    if (p === null) throw new Error(`${rule}: ${what} (E143 ${h8(e143)}) is not placed`);
+    return p - 0x50000000;
+  };
+  const u16 = (o) => img[o] | img[o + 1] << 8, data = (a) => a - base;
+  // the copy's reader
+  const out = site(MOVIE_COPY_OUT_E143, 'the copy\'s reader');
+  if (!bytesAt(img, out, [0xfc, 0xdd, null, null, null, null, 0x2c, null, null]) || !callAt(img, out + 9)) throw new Error(`${rule}: the copy's reader at ${D(out)} is not E143's form`);
+  const copy = u32(img, out + 2), size = u16(out + 7);
+  // the set-up's frame and copy, then its two stores
+  const setup = site(MOVIE_SETUP_E143, 'the take job\'s set-up');
+  let frame = null, copied = null;
+  for (let o = setup; o < setup + MOVIE_SETUP_SPAN && (frame === null || copied === null); o++) {
+    if (frame === null && bytesAt(img, o, [0x3c, 0xf1, 0xd2, 0x2a, null])) frame = img[o + 4];
+    if (copied === null && bytesAt(img, o, [0xfc, 0xcf, null, null, null, null, 0xf1, 0xed, 0x2c, null, null])) copied = [u32(img, o + 2), u16(o + 9)];
+  }
+  if (frame === null || !copied || copied[0] !== copy || copied[1] !== size) {
+    throw new Error(`${rule}: the take job's set-up at ${D(setup)} copies ${copied ? `${h8(copied[0])}, ${copied[1]} bytes` : 'nothing'} into ${frame === null ? 'no frame' : `sp + ${frame}`}, the reader ${h8(copy)}, ${size} bytes`);
+  }
+  const store = (pat, what) => {
+    const hits = [];
+    for (let o = setup; o < setup + MOVIE_SETUP_SPAN; o++) if (bytesAt(img, o, pat)) hits.push(u16(o + 5) - frame);
+    if (hits.length !== 1) throw new Error(`${rule}: ${hits.length} stores of the request's ${what} in the set-up at ${D(setup)}, want one`);
+    return hits[0];
+  };
+  const codeAt = store([0xf8, 0x42, 0x0c, 0xfa, 0x92, null, null], '+12 (movbu (12,a2),d0; movbu d0,(L,sp))');
+  const framesAt = store([0xf8, 0x02, 0x1c, 0xfa, 0x91, null, null], '+28 (mov (28,a2),d0; mov d0,(L,sp))');
+  if (codeAt < 0 || framesAt + 4 > size) throw new Error(`${rule}: the set-up's stores at ${codeAt} and ${framesAt} fall outside the ${size}-byte copy`);
+  // the getters: the mode byte's pointer, each mode's word, the answer's width
+  const getter = (o0, load, what) => {
+    if (!bytesAt(img, o0, [0xfc, 0xa0, null, null, null, null, 0xf0, 0x40])) throw new Error(`${rule}: ${what} at ${D(o0)} is not E143's form`);
+    const ptr = u32(img, o0 + 2), words = [];
+    let o = o0 + 8, last = -1;
+    while (img[o] === 0xa0 && img[o + 2] === 0xc8 && words.length < MOVIE_GETTER_MODES) {
+      const t = o + 2 + (img[o + 3] << 24 >> 24);
+      if (!bytesAt(img, t, [0xfc, 0xa0])) throw new Error(`${rule}: ${what}'s case for mode ${img[o + 1]} at ${D(t)} is not \`mov (W),a0\``);
+      words.push([img[o + 1], u32(img, t + 2)]);
+      last = Math.max(last, t);
+      o += 4;
+    }
+    if (!words.length || img[o] !== 0xca || new Set(words.map(([m]) => m)).size !== words.length) throw new Error(`${rule}: ${what} at ${D(o0)} has no run of distinct modes ended by a bra`);
+    // (the last case falls through to the load, the others branch to it)
+    if (!bytesAt(img, last + 6, load)) throw new Error(`${rule}: ${what}'s answer at ${D(last + 6)} is not ${load.map((b) => b.toString(16)).join(' ')}`);
+    return { ptr, words };
+  };
+  const rateAt = site(MOVIE_RATE_GETTER_E143, 'the rate getter'), rate = getter(rateAt, [0xf0, 0x40], 'the rate getter');
+  // the request fill: the rate getter's one caller that stores its answer at +12, then its +8 and +14
+  const fills = [];
+  for (let o = 0; o + 8 < img.length; o++) {
+    const c = callAt(img, o);
+    if (c && c.to === rateAt && bytesAt(img, o + c.len, [0xf8, 0x52, 0x0c])) fills.push(o);
+  }
+  if (fills.length !== 1) throw new Error(`${rule}: ${fills.length} calls of the rate getter ${D(rateAt)} store its answer at the request's +12, want one`);
+  const stored = (at) => {
+    const hits = [];
+    for (let o = fills[0]; o < fills[0] + MOVIE_FILL_SPAN; o++) {
+      const c = callAt(img, o);
+      if (c && bytesAt(img, o + c.len, [0xf8, 0x72, at])) hits.push(c.to);
+    }
+    if (hits.length !== 1) throw new Error(`${rule}: ${hits.length} calls stored at the request's +${at} within ${MOVIE_FILL_SPAN} bytes of the request fill's ${D(fills[0])}, want one`);
+    return hits[0];
+  };
+  const K = stored(0x08), V = stored(0x0e);
+  let kind, kindForm;
+  if (bytesAt(img, K, [0xfc, 0xa0])) { kind = getter(K, [0xf0, 0x60], 'the kind getter'); kindForm = 'getter'; } else {
+    const c1 = callAt(img, K), c2 = c1 && callAt(img, K + c1.len + 3), o = K + (c1?.len ?? 0) + 3 + (c2?.len ?? 0);
+    const form = c1 && c2 && c1.to === V && c2.to === rateAt && bytesAt(img, K + c1.len, [0xf8, 0x93, 0x14]) &&
+      bytesAt(img, o, [0x14, 0xf8, 0x93, 0x16, 0xf8, 0xbc, 0x14, 0x9f, 0x64, 0xa0, 0x00, 0x8f, 0x06, 0xc9, 0x05, 0xcc]);
+    const end = form ? o + 15 + (u16(o + 16) << 16 >> 16) : -1;
+    if (!form || !bytesAt(img, end, [0xf1, 0xdc, 0x1c, 0xdf])) throw new Error(`${rule}: the request's kind ${D(K)} is neither a getter nor 100 where ${D(V)} answers 0`);
+    kind = getter(V, [0xf0, 0x60], 'the request\'s +14 getter');
+    kindForm = 'speed';
+  }
+  if (rate.ptr !== kind.ptr || rate.words.map(([m]) => m).join() !== kind.words.map(([m]) => m).join()) {
+    throw new Error(`${rule}: the rate getter reads ${h8(rate.ptr)} for the modes ${rate.words.map(([m]) => m)}, the kind's ${h8(kind.ptr)} for ${kind.words.map(([m]) => m)}`);
+  }
+  // the query's rate codes and its rate table
+  const conv = site(MOVIE_RATE_CODES_E143, 'the movie time query\'s rate code conversion');
+  const codes = MOVIE_RATE_CODES.flatMap((c) => [0xa5, c, 0xc8, null]);
+  if (!bytesAt(img, conv, [0x08, 0x81, 0x1d, ...codes])) throw new Error(`${rule}: the rate code conversion at ${D(conv)} does not compare ${MOVIE_RATE_CODES} in order`);
+  const acc = site(MOVIE_RATE_TABLE_E143, 'the rate table\'s accessor');
+  if (!bytesAt(img, acc, [0xfc, 0xdc, null, null, null, null, 0xde, 0x00, 0x00])) throw new Error(`${rule}: the rate table's accessor at ${D(acc)} is not \`mov imm32,a0; retf\``);
+  const table = data(u32(img, acc + 2)), dv = new DataView(img.buffer, img.byteOffset);
+  const rates = MOVIE_RATE_CODES.map((c, k) => dv.getFloat64(table + 8 * k, true));
+  if (rates.some((r, k) => r !== MOVIE_RATES[k])) throw new Error(`${rule}: the rate table ${h8(u32(img, acc + 2))} holds ${rates}, not ${MOVIE_RATES}`);
+  // api_movie's start and stop posts, to the same API sender
+  const started = site(MOVIE_START_POST_E143, 'api_movie\'s start after its post');
+  if (!bytesAt(img, started - 21, [0x80, 0x19, 0x85, 0x10, 0xcd, null, null, null, null, 0x82, 0x4a, 0x04, 0x00, 0x42, 0x08, 0x42, 0x0c, 0x42, 0x10, 0x42, 0x14])) {
+    throw new Error(`${rule}: api_movie's start before ${D(started)} is not E143's post of TAKE_FUNC 30`);
+  }
+  const stop = site(MOVIE_STOP_POST_E143, 'api_movie\'s stop at its post');
+  if (!bytesAt(img, stop - 9, [0x2c, 0xd1, 0x03, 0x42, 0x08, 0x80, 0x19, 0x85, 0x10, 0xcd])) throw new Error(`${rule}: api_movie's stop at ${D(stop)} is not E143's post of TAKE_FUNC 31`);
+  const s1 = callAt(img, started - 17), s2 = callAt(img, stop);
+  if (!s1 || !s2 || s1.to !== s2.to) throw new Error(`${rule}: api_movie's start calls ${s1 ? D(s1.to) : 'nothing'}, its stop ${s2 ? D(s2.to) : 'nothing'}`);
+  return { copy, size, copy_out: 0x50000000 + out, code_at: codeAt, frames_at: framesAt, mode_ptr: rate.ptr, rates: rate.words, kinds: kind.words,
+    kind_form: kindForm, started: 0x50000000 + started, stop: 0x50000000 + stop };
+}
+
 // TAKE_FOCUS's AF result as S-AFRESULT publishes it (fact 'af_result', src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.18,
 // 4.1.21), read at the E143 places where recFile reads REC_FILE (E143, E146, E147). D on E143 unless tagged; each site
 // is E143's instructions with the values read left open (X: E146 and E147 hold both forms):
@@ -6974,7 +7106,7 @@ export function playDecode(img, issue) {
 // forward}}, {touch_start: {init, id_word}}, {touch_mask: {word}},
 // {touch_regs}, {frame_mode: {set}}, {frame_plane: {mode, uploads}}, {prop: {device, evf_code}} and
 // {lens_driver: {module_init, cache_init, task_vars, tasks, exec_queue, flags, cache_area}} and {rec_file: {exif, init,
-// task, packet, jpeg, contexts, clock_set}}, {api: {table, count, queues, pc_pd}} (no api part where the API sender's
+// task, packet, jpeg, contexts, clock_set}}, {movie_frames} (with rec_file), {api: {table, count, queues, pc_pd}} (no api part where the API sender's
 // return is not placed; no state_log part where
 // the GUI state log is not placed or has not one call; no gui_states part where the state table is not placed or
 // stateTableBound reads no bound; no still where the getStillInfo converter is not found, still null where
@@ -7092,6 +7224,8 @@ export function readPlacedFacts({ img, at }) {
   // whether S1 runs an AF (the ids of the sequence parts' focus-mode test) as HALF_AF asks it, on the same bodies
   if (recF !== undefined) facts.half_af = halfAf(img, at);
   if (recF !== undefined) facts.take_free = takeFree(img, at);
+  // the movie module's copy as S-MOVFRAMES writes it, on the same bodies
+  if (recF !== undefined) facts.movie_frames = movieFrames(img, at);
   // TAKE's exposure for a still's record as S-EXIFPRM gives it, on the same bodies
   if (recF !== undefined) facts.take_exposure = takeExposure(img, at);
   // TAKE's shot for a still as H-SHOTALLOC allocates it, on the same bodies

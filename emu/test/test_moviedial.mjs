@@ -90,8 +90,18 @@
 //                  (no-movframes): two frames of event 0x500 (bits 1 then 2) called by hand run slot +12, the movie
 //                  request's update, slot +4, the take job and the set-up natively (the copy's +720 at 60), and the
 //                  count stays 0 because the frame record's +8 is 0, so TAKE_MOV's movie record's +352 is 0
+//   movieRecSession on E146 and E147 (OM_EMU_MODEL; docs/hle-gaps/4.3.md 4.3.53) REC at Movie under the body's
+//                  default session (control camapp 3, CPUs 2 and 3 native, TAKE's native route): E146's dial to Movie,
+//                  E147's still / movie switch to movie (4.1.46). The press is MovieOn (829) in 101, then 794 and
+//                  RecReady (344) in 113 on TAKE_MAIN's own take-ready of the prepare (TAKE_EXEC 2), 340 in 114 on
+//                  TAKE_FUNC 30 natively, MOV_RECORDING (115); S-MOVFRAMES on the body's fact movie_frames counts at
+//                  the mode's rate code (E146 60, E147 30), so the REC counter's box alone changes in 1 s; the second
+//                  REC is 1097 in 115, TAKE_FUNC 31, 341 in 117, STANDBY (101), the counter's box the standby's again;
+//                  no file on the card; back at the stills position a full shot takes its picture. The control: the
+//                  mutant no-movframes (the copy left alone): the same start and stop, the counter not counting
 //   node emu/test/test_moviedial.mjs [session|control|rec|recp|power|probe|time|left|frames]
 import { fileURLToPath } from 'node:url';
+import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
 const MODE_EXPOSE = 24, WD_MISSED = 0x06106002, WD_RESET = 0x06106005;
 // E143's addresses (disassembly notation) for movieRecSession: the shooting sequence's dispatch after its phase read
@@ -204,6 +214,7 @@ export async function movieDialControl() {
 }
 
 export async function movieRecSession() {
+  if (!ON_LAB_MODEL) return movieRecBody();
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
@@ -433,6 +444,83 @@ export async function recAtPSession() {
           `${tag}: the second REC runs HIGHRES again and turns High Res Shot off: functions ${f2}, MODE_PIXSHIFT_SR_MENU ${lab.get(PIXSHIFT_SR)}, ${JSON.stringify(hits)}, ${JSON.stringify(second.slice(0, 8))}`);
       }
       ok(x.pl.phase === 'running', `${tag}: the session runs on: ${x.pl.phase}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
+  return { checks, bad };
+}
+
+// REC at Movie on E146 and E147 under the body's default (movieRecSession's header; docs/hle-gaps/4.3.md 4.3.53). The
+// sequence's phase and event after its log call are test_take_native.mjs's SEQ_PHASE_EVENT on each body (E143's
+// instructions, D; the port's map does not hold the test's address); the movie position is E146's dial MOVIE and
+// E147's still / movie switch at movie (1), the stills position the dial's P and the switch's stills (2)
+const BODY_SEQ_PHASE_EVENT = { E146: 0x50C68E08, E147: 0x50C753C1 }[MODEL];
+const BODY_RATE = { E146: 60, E147: 30 }[MODEL];
+async function movieRecBody() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { openVolume } = await import('../refs/volume.mjs');
+  for (const [tag, extra] of [[`${MODEL} default`, {}], [`${MODEL} default, the mutant no-movframes`, { x_mutant: 'no-movframes' }]]) {
+    const mutant = extra.x_mutant === 'no-movframes';
+    let x = null;
+    try {
+      x = await open(null, null, extra);
+      const { pl, s, lab, idle, dial, frames } = x, ca = s.camapp, take = ca.take;
+      const seq = [];
+      let last = null;
+      lab.observe(BODY_SEQ_PHASE_EVENT, (l, r) => { last = r.d3 >>> 0; const e = l.sim.u32((r.sp >>> 0) + 16) & 0xFFFF; if (e !== 944) seq.push(`${last}:${e}`); }, 'test: the sequence\'s phase and event');
+      const files = () => {
+        const v = openVolume((lba, n) => s.storage.card.read(lba, n)), out = [];
+        const walk = (dir, at) => { for (const e of v.list(dir)) if (e.name !== '.' && e.name !== '..') { if (e.dir) walk(e.cluster, `${at}${e.name}/`); else out.push(`${at}${e.name} ${e.size}`); } };
+        walk(undefined, '');
+        return out;
+      };
+      const rec = () => { s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); };
+      const frame = () => Uint32Array.from(s.frame()[2]);
+      const box = (f) => f.filter((v, i) => recBox(i));
+      const position = (movie) => {
+        if (MODEL === 'E147') { pl.run_input({ type: 'switch', id: 'still_movie', value: movie ? 1 : 2 }); ca.pump(); } else dial(movie ? 'MOVIE' : 'P');
+      };
+      ok(take && take.requests, `${tag}: the default runs TAKE's native route (${s.opts.take})`);
+      idle(1000);
+      position(true); idle(1500);
+      const before = files(), standby = frames();
+      seq.length = 0;
+      const r0 = take.requests.length;
+      rec(); idle(1200);
+      const f1 = frame(); idle(1000);
+      const f2 = frame(); idle(800);
+      const first = seq.splice(0), p1 = last, rq1 = take.requests.slice(r0), m1 = ca.movframes && { ...ca.movframes };
+      const r1 = take.requests.length;
+      rec(); idle(2000);
+      const second = seq.splice(0), p2 = last, rq2 = take.requests.slice(r1), after = files(), stopped = frames();
+      const used = pl.stand_ins_in_use();
+      ok(['101:829', '113:794', '113:344', '114:340'].every((e) => first.includes(e)) && p1 === PHASE_MOV_RECORDING,
+        `${tag}: REC is MovieOn in 101, 794 and RecReady (344) in 113, 340 in 114, then MOV_RECORDING (115): ${first.slice(0, 12)}, phase ${p1}`);
+      ok(rq1.some((q) => q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && q.command === 2) && rq1.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC' && q.command === 30),
+        `${tag}: TAKE_MAIN takes the prepare (TAKE_EXEC 2) and TAKE_FUNC command 30, natively`);
+      ok(['115:1097', '117:341'].every((e) => second.includes(e)) && p2 === PHASE_STILL && rq2.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC' && q.command === 31),
+        `${tag}: the second REC: 1097 in 115, TAKE_FUNC 31, 341 in 117, back in STANDBY (101): ${second.slice(0, 10)}, phase ${p2}`);
+      ok(same(after, before), `${tag}: no file is written to the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
+      ok(standby.every((f) => !same(box(f), box(f1))) && stopped.every((f) => !same(box(f), box(f1)) && standby.some((g) => same(box(f), box(g)))),
+        `${tag}: the REC counter's box is up while recording and the standby's again after the stop (${standby.length}, ${stopped.length} frames)`);
+      const d12 = differing(f1, f2);
+      if (!mutant) {
+        ok(m1 && m1.code === BODY_RATE && m1.stopped === null && ca.movframes?.stopped !== null && ca.movframes_writes > 0,
+          `${tag}: S-MOVFRAMES counts from api_movie's start at the mode's rate code ${BODY_RATE} to the stop: ${JSON.stringify(m1)} then ${JSON.stringify(ca.movframes)}, ${ca.movframes_writes} writes`);
+        ok(d12.length > 0 && d12.every(recBox), `${tag}: the REC counter counts: two frames 1 s apart differ in its box alone (${d12.filter(recBox).length} of ${d12.length} pixels)`);
+        ok(used.includes('S-MOVFRAMES') && !used.includes('S-TAKERDY') && !used.includes('S-RELSEQ'), `${tag}: the stand-ins: S-MOVFRAMES, no S-TAKERDY, no S-RELSEQ: ${used.filter((u) => /MOV|TAKERDY|RELSEQ|MODACK/.test(u)).join(' ')}`);
+      } else {
+        ok(ca.movframes === null && ca.movframes_writes === 0 && !used.includes('S-MOVFRAMES'), `${tag}: no S-MOVFRAMES: ${JSON.stringify(ca.movframes)}, ${ca.movframes_writes} writes`);
+        ok(same(f1, f2), `${tag}: the REC counter does not count (two frames 1 s apart the same; ${d12.length} pixels differ)`);
+      }
+      position(false); idle(1500);
+      const n0 = ca.card_images();
+      s.key('s1', 'down'); ca.pump(); idle(600); s.key('s2', 'down'); ca.pump(); idle(700);
+      s.key('s2', 'up'); ca.pump(); s.key('s1', 'up'); ca.pump(); idle(2000);
+      ok(ca.card_images() - n0 === 1, `${tag}: back at the stills position a full shot takes a picture: ${ca.card_images() - n0}, phase ${last}`);
+      ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
   }
@@ -845,7 +933,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const k of run) {
     if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec, recp, power, probe, time, left or frames`); process.exit(2); }
     const r = await parts[k]();
-    console.log(`the mode dial's Movie (E143) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
+    console.log(`the mode dial's Movie (${MODEL}) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     failed += r.bad.length;
   }

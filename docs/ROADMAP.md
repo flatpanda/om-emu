@@ -103,7 +103,8 @@ not reconciled.
    `--camapp 1`), with the play module native and S-TAKEPIC on, so S-RELSEQ is retired on E143's default path; golden's
    Player scenarios run to their end under it and their end states are read to cause (hle-gaps/4.3.md 4.3.30). Open
    on that path: the mode dial's Movie runs since 2026-12-03 with the audio port's RX modelled (A-AUDIO-2, 4.1.26;
-   before, it stopped at the RX open, 4.1.25); a movie recording on the route is not read. The stop at a session's fifth full shot
+   before, it stopped at the RX open, 4.1.25); a movie recording on the route is not read (since 2026-12-13 the REC
+   counter advances with lab time on E143 under S-MOVFRAMES, the take job's per-frame callback stood in, 4.3.47). The stop at a session's fifth full shot
    (SERV_MAIN's queue 253 full of the AF module's per-shot events, 4.3.30) is fixed since 2026-12-03 by starting
    SERV_MAIN natively (H-SERVSTART, 4.3.31).
    Since 2026-12-04 (hle-gaps/4.1.md 4.1.28; order item 7) `--take native` (E143, opt-in) runs TAKE natively on that
@@ -145,7 +146,8 @@ not reconciled.
    against golden's sessions camapp 3 ran 16 of 19 to their end on its branch, before the merge (4.3.10); the start
    tasks are probed natively and the broker's init runs before the HighLevel steps (4.6.3); E143 and E146 have two
    card slots, the second empty by default (4.8.12); and the play opt-in's view is decoded on the pipeline block's
-   model (S-IMGPIPE, A-IMGPIPE-1, A-IMGPIPE-2; 4.8.13), S-PLAYDEC keeping a pre-reduced view.
+   model (S-IMGPIPE, A-IMGPIPE-1, A-IMGPIPE-2; 4.8.13), S-PLAYDEC keeping a pre-reduced view (retired 2026-12-13:
+   the pipeline block's reduction unit decodes INFO's detail view on E143, E146 and E147, A-IMGPIPE-8; 4.1.45).
    As of 2026-11-13: E146 and E147 reach that point under camapp 3 too, S-TAKERDY and S-MODPOST reading TAKE's
    request protocol by a rule (4.1.13; E147's sessions had run its application in movie mode, its still / movie
    switch started at a movie position), and what of the still path below S2 runs natively is pinned on the three
@@ -180,7 +182,8 @@ not reconciled.
    handles multi-chunk CGI requests/replies and the five D-evidenced socket ops (`connect`, `sendto`, `shutdown`,
    `getsockopt`, `setsockopt`; `test/test_a53isc.mjs`). Since 2026-12-13 also `recvfrom` and `select`
    (spec 9, X in the oracle's UDP scenario) and isc_file's ports 5 / 6 / 8 (the GETs; port 8's call-back documented, not
-   served) and isc_olnet's 19..21 (X). Next: the other daemons' ports (wifi_* 1 / 2 / 24 / 25, blebridge 28 / 29), and wiring
+   served) and isc_olnet's 19..21 (X). Since the same day wifi_upnp (24), wifi_mdns (25), wifi_remocon (1 / 2) and blebridge (28 / 29) too, as far as they
+   run without a radio (spec 9.3; what needs wlan0 or a Bluetooth controller listed there). Next: wiring
    S-A53ISC once a CPU 1
    exists; an in-JS AArch64 core stays optional. Answering CPU 1 natively waits on the multi-core and ISC transport
    work.
@@ -970,8 +973,9 @@ publication protocol next changes.
 
 Each item is what is left of a done milestone, with its blocker. The owner document has the evidence.
 
-**Menu (M5, M6).** Unverified cells: the value cells and per-row children of the rows with handlers `0x511bf596`
-(Monitor Adjust, EVF Adjust) and `0x511bf765` (Bluetooth); class 0x8013 is not decoded. Reference inputs not read from
+**Menu (M5, M6).** Unverified cells: page 6's handlers `0x511bf7a2` and `0x511bf8d2` (the rows with handlers
+`0x511bf596`, Monitor Adjust and EVF Adjust, and `0x511bf765`, Bluetooth, and class 0x8013 are decoded and predicted by
+`refs/menuref.mjs` since 2026-12-13; Bluetooth's "Running" is the handler's reading, never drawn in the lab). Reference inputs not read from
 code: the paint pass's FILL colours 127 / 255 / 31 (observed), the row state s (level 0 of `0x511bdb2c` not decoded;
 two Setup rows have s != 0 under the defaults, observed), the cursor-memory rule for values outside 1..rows. S-SEND
 drops the menu entry's synchronous send to queue 10 cmd 10 (`0x50045462`) in the menu and nav labs, where its receiver
@@ -1035,8 +1039,9 @@ store in the lab (vsc spec §10).
   since 2026-11-02 (finding 74: the starts 150 ms sooner on the TFT, 190 to 250 ms on the EVF). Open: how long a busy
   wait's instructions take (FIDELITY 1.1).
 - Genifa timers 537 and 554 and task 16's bit-2 path `0x50053199` / `0x500532b2`: traced to their first fire since
-  2026-12-13 (kernel spec §9.5, `test/test_genifa.mjs`); open there: the always-running timer 0xffff's purpose and the
-  live callers of `0x5005361d`.
+  2026-12-13 (kernel spec §9.5, `test/test_genifa.mjs`); 0xffff is the GUI owner's 10 ms base tick and 533 the blink timer
+  (kernel spec §9.5, 2026-12-13); open there: the second blink list's filler, the queues `(0x60043272)` and
+  `(0x600432a6)`, and a lab input that reaches `0x5005361d`'s callers.
 - A-VEC, A-IAGR, A-TMR-1..5, A-INTC-ORDER; the meaning of udf12/13/21 (A-UNIT); TRAP, NMI, level 0; K-IPI and
   K-BOOTSYNC with CPUs 1..3 (intc/timer spec §5, udf spec).
 - The I2C map init `0x5005f0b2` runs at the play bring-up on every body with the map since 2026-11-22 (H-SIOMAP,
@@ -1049,7 +1054,10 @@ lab's stand-ins for its key mapping, request sequences and display-switch re-ent
 - Raw-bit producers (S-KEYBITS pushes whole group images): the SCPU receive path and the poller; the producers of
   EVFSW, the eye sensor `0x2301`, the multi-selector `0x1234` / `0x1235`, the lock lever `0x0202123d/e`. Group 0 (power
   lever, Fn lever, S1) comes from the SCPU's port registers through IRQ 320 natively on E143, E146 and E147 since
-  2026-10-23 (hle-gaps/4.7.md §4.7.2); the E144 family's bodies still push it.
+  2026-10-23 (hle-gaps/4.7.md §4.7.2); the E144 family's bodies still push it. Since 2026-12-13 the A/D groups come
+  through UI_IN's own polls (H-UIINSTART: E143's and E146's mode dial, E147's groups 2..5, 4.7.30) and E143's and E146's
+  group 3 through the body expander's FIFO and IRQ 320 callback (H-IOEXPIRQ, A-IOEXP-1, 4.7.31); S-KEYBITS keeps group 1
+  (the GIO pins are modelled, a key input does not move them yet) and E147's other type-2 groups.
 - UI_IN's module init: on E143 it runs natively since 2026-11-23 (H-UIININIT, S-WAKEFACTOR; hle-gaps/4.7.md 4.7.17)
   (`0x5014d97a`, the key read, natively since 2026-12-13 on E143 and E146, 4.7.27); its key init `0x5014d62e` reads and arms group 1's eight GIO key pins against the
   board's pin model since 2026-11-24 (H-GIOKEYS, 4.7.21; key inputs still S-KEYBITS'); S-BOOTKEY and H-UIINRING are
@@ -1059,29 +1067,38 @@ lab's stand-ins for its key mapping, request sequences and display-switch re-ent
   byte that selects the bit-table variant is open. The A/D driver's init runs before it on E143 since 2026-11-24
   (H-ADINIT, the converter at `0x98c00000`; hle-gaps/4.7.md 4.7.20), so its channel open reads the mode dial's channel
   through the converter (since 2026-11-26 `om1.adc` also supports channels 8 at `+0x70` and 9 at `+0x74` and refuses the
-  unmapped gap `0x5c..0x6c`); UI_IN's start stage, which would make the mode dial the converter's, does not run.
+  unmapped gap `0x5c..0x6c`); UI_IN's start stage runs since 2026-12-13 (H-UIINSTART, 4.7.30), so the mode dial is the
+  converter's, sampled by the firmware's poll.
 - Switch idle state: HDMI `0x0501` and `0x0400` both at 1 make the menu close paint the black panel 6 (X); what
   `0x0400` is.
-- The encoder: H-DIALSTEP calls the counter writer `0x5014bae6` per detent; the encoder position read `0x50059fa4` and
-  which dial is main and which rotation is "+" are open.
+- The encoder: H-DIALSTEP calls the counter writer `0x5014bae6` per detent. Since 2026-12-13 (4.7.34): the main dial is
+  the rear dial and the sub dial the front (the factory dial test's table), the lab's "+" detent is CCW, the sign turns
+  in UI_IN's getter and the application's row flag, and the dials change aperture, shutter and compensation at A, S and
+  M; the encoder position read `0x50059fa4` (counter registers `0x9ba800b8` / `0x9ba800bc` for the main and sub dial)
+  is not modelled.
 - Touch: the E144 family's controller at slave `0x48` since 2026-11-02 (survey finding 75, FIDELITY 7.11). With S-LENS,
   S-TOUCHMAP maps HFW statuses to GUI touch kinds by name and S-CAFWD drops the GUI's forward to
   the camera (STS_TOUCH_EV_RESPONCE, the HFW client; LONGPRESS never comes); with E143's native lens, the default since
-  2026-10-29 (on E146 and E147 since 2026-11-14, when their touch task began to run, hle-gaps/4.4.md 4.4.4), the camera application forwards the touches and takes the GUI's answers itself (hle-gaps/4.4.md 4.4.2); S-TPINT sets the touch flag from the lab task (a GPIO
-  interrupt model, IRQ 132, `0x500525ee`, would replace it); H-TOUCHGAP's 20 ms between samples keeps the driver's
+  2026-10-29 (on E146 and E147 since 2026-11-14, when their touch task began to run, hle-gaps/4.4.md 4.4.4), the camera application forwards the touches and takes the GUI's answers itself (hle-gaps/4.4.md 4.4.2); on E143, E146 and E147 a touch raises GIO pin 110 on IRQ 132 and the firmware's handler sets the flag (A-TPINT,
+  2026-12-13, hle-gaps/4.4.md 4.4.6; how long the controller holds its INT is ?), the E144 and E118 families keep
+  S-TPINT; H-TOUCHGAP's 20 ms between samples keeps the driver's
   5-slot gesture queue, which has no bound check, from faulting (X); the controller's real report rate is unknown.
 - Fn-type buttons (wired 2026-10-15): a dial turn changes the shown compensation on E143's default session (native lens;
   at P the sub dial is MODE_EXPREV, the main dial the program shift; 4.7.28, `test/test_dialcomp.mjs`); S-LENS's sessions
   keep the firmware's refusal (the function-execute check). AFL,
   one-touch WB, PREVIEW and CHANGE_LV_STATE change nothing on screen (their camera-side work is not modelled); AEL/AFL
   `0x120b` exists only in UI_IN variant 1, BKT has no key in the matrix.
+- The multi-selector on E147: its UI_IN takes none (no `0x1234` / `0x1235` entry or decoder, X), so the lab offers no
+  multi-selector rows where a body's UI_IN entry has no branch for them (2026-12-13, hle-gaps/4.7.md 4.7.33).
 - Type-2 keys idle released on every body since 2026-11-22 (FIDELITY 7.7, hle-gaps/4.7.md 4.7.8, test_keyidle.mjs), and
   E122's two picture-function inputs are controls `picfn_left` / `picfn_right`, and `0x1224` (the E-P7's Shortcut
   button, EV_PRESS_CUSTOM7_KEY) is control `shortcut` since 2026-11-23. The other bodies' unnamed keys
   (`0x1208`, E134's seven more, `0x120b` as CUSTOM6) are controls named by their EVs since 2026-12-13 (4.7.29); which
   physical button each is stays open.
 - The display-switch trigger chain from the eye sensor / EVFSW to the sender `0x5105053c`, the eye driver's path to the
-  setter `0x50050efd` and its publish gate `(0xa31f1d26)` = 119 (H-EYESTATE stands in).
+  setter `0x50050efd` and its publish gate `(0xa31f1d26)` = 119 (H-EYESTATE stands in). Since 2026-12-13 at the
+  normal monitor position getOutputDisplay answers the eye switch's EVF itself and S-OUTDISP passes through there
+  (hle-gaps/4.7.md 4.7.32); it still answers at an EVF start and at the selfie position.
 - The Super Control Panel's Live Control, live-guide and ART / SCN variants (settings 109 and 44,
   `MODE_SCENE_NAVIGATION` and `MODE_MOVIE`, have no descriptor list), each cell's value -> image / string mapping, the
   group descriptors (type 6) the settings reference does not decode.
@@ -1111,8 +1128,9 @@ lab's stand-ins for its key mapping, request sequences and display-switch re-ent
   (`refs/volume.mjs`) and the browser takes the card's size as a start option (`card_size`, hle-gaps/4.8.md 4.8.6).
 - Host memory probe (`OM_HOST_MEM`): since 2026-11-26 `host/memprobe.mjs` (`createMemSampler`) and `host/labworker.mjs`
   sample both `'main'` and `'worker'` isolates after forced GC (`test/test_memprobe.mjs`), covering the lab worker's
-  heap and external memory alongside the HTTP main isolate. Open: external memory (Buffers, ArrayBuffers) is logged, not
-  bounded.
+  heap and external memory alongside the HTTP main isolate; external memory is bounded on both since 2026-12-13, with an
+  injected leak as the control (no unbounded external growth found over a 455 s session). Open: the lab worker's heap
+  grows (80 to 155 MB over 455 s: lists such as DisplayTask.taken are not trimmed).
 - The play client's start-up wait during a power-cycle replay: fixed (2026-11-26): `Player.set_phase` maps `'off'` to
   `'replaying'` while a replay is running, `publish_status` exposes `replaying`, and `Play.init`
   (`checks/lib/playhttp.mjs`) uses `startupReady` to wait for the replay's end (`test/test_replay_phase.mjs`).

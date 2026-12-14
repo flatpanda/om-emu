@@ -1151,7 +1151,12 @@ export const MODELS = {
     // table 0x5005f82c's row {1, 0x60679be6}); the CCI transfers to and from the slave and the returns of 0x50657400's
     // calls; the slave address of its card information (0x50657781); sdmem's three per-drive records the master
     // copies it into, [first drive's address, size] (0x50657357 through 0x50678751, 0x5067a902, 0x5067873b: drive d
-    // at base + size x d); the master's table of the slave buffers (35 entries of 32 bytes: 0x50658b96's loop)
+    // at base + size x d); the master's table of the slave buffers (35 entries of 32 bytes: 0x50658b96's loop); the
+    // gates of commands 8 and 9 in the master's code (docs/hle-gaps/4.8.md 4.8.33): scc, the speed class control's
+    // sender (0x5067bae8, sdmem operation 9, CMD20: sent only where the drive's first record's +40, the SCR's bytes
+    // 0..3, has bit 0 of its top byte, the SCR's bit 32, CMD20 support, 0x5067baf6..0x5067baff), remount, command 9's
+    // (0x50657f81, sdmem operation 10, called through its address: sent only where the record's byte +336 is not 0,
+    // 0x50657fa6..0x50657fb0); [the function, the record's offset]
     card_fs: {
       native: true, hls: 'rule', second_slot: true,
       slave_file: {
@@ -1159,6 +1164,7 @@ export const MODELS = {
         cci: { write: 0x5003761C, write_ret: 0x5065748C, read: 0x50037928, read_ret: 0x506574C7 },
         card_info: 0xA9E380C0, sdmem: [[0xA282B6E0, 340], [0xA282BFD8, 92], [0xA282BC40, 3]],
         buffers: { table: 0xA29107EC, count: 35, size: 32 },
+        gates: { scc: [0x5067BAE8, 40], remount: [0x50657F81, 336] },
       },
     },
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif

@@ -45,7 +45,13 @@
 //     slave's sdmem runs operation 1 even with no card in the slot (0x5067ad42) and ends it with status 0
 //     (0x5067b927, I: the slave runs the master's sdmem), the master's handling of the answer clears its own records
 //     and buffers (0x50657cc9). Any other command (8, 9, 15, 16, 18: their blockers in 4.8.32), a buffer the master's
-//     table does not hold, or a transfer outside a buffer stops the session
+//     table does not hold, or a transfer outside a buffer stops the session. 8 and 9 (4.8.33) stop with their gates
+//     named: the master sends 8, the speed class control (sdmem operation 9, CMD20), only for a card whose SCR has
+//     bit 32 (CMD20 support) in the drive's record, or from the debug shell's "scc" with no check, and the function
+//     byte it passes stays in the master (the message carries no pointer); it sends 9 (operation 10) only where the
+//     record's byte +336 is not 0, and the slave's work there turns on its own SD host's state (0x50677662) and job 24
+//     (0x5067d42e). Both gates are the slave card's records the master copies in from the card information, which
+//     the lab gives as its first slot's (above): the lab's cards have neither, so no session sends 8 or 9 (X)
 // The rest is the firmware's: the requests, the master's buffer cache, the waits, the answers' handling, and above
 // them the FAT, DCF and REC_FILE layers on drive 1.
 import { FirmwareError, ISR_CALLER, ISR_SP, disasm, runtime, where } from './hle.mjs';
@@ -58,6 +64,10 @@ const SECTOR = 512, CARD_INFO_BYTES = SECTOR, PAGE = 4096;
 const REQUEST = 0x81, ANSWER = 1, STATUS_OK = 0;
 // (docs/hle-gaps/4.8.md 4.8.32: 10 and 11 answered as 1, 4 as 3, 6 the card's power off with no data)
 const READS = new Set([2, 12, 13]), WRITES = new Set([3, 4, 14]), CARD_INFO = new Set([1, 10, 11]), POWER_OFF = 6;
+// (4.8.33) the speed class control and command 9, each refused with its gate in the drive's record (card_fs.slave_file
+// gates: the record's SCR bytes 0..3 at +40, the SCR's bit 32 bit 0 of their top byte, 0x5067baf6..0x5067baff; the
+// byte +336, 0x5067877b)
+const SCC = 8, REMOUNT = 9;
 // an entry of the master's buffer table (0x506568c2 by +0; the fields as its debug dump names them, 0x507744a3 "buf_id
 // valid ori_len lba len cmd seq_id is_cache", X: +4 the slave address of each read and write, +8 the buffer's sectors,
 // 1024, 8192 or 51200, the id spaces 0x00, 0x80 and 0xc0 the small, mid and large buffers)
@@ -79,6 +89,7 @@ export class SlaveFile {
     this.requests = [];            // [command, LBA, sectors, buffer id] of every request answered
     this.transfers = [0, 0];       // the CCI transfers from and to the slave
     this.answer = null;            // the answer's message (ANSWER_AT), written before each call of the handler
+    this.refused = null;           // [command, the message's 16 bytes] of a request that stopped the session
   }
   install() {
     const lab = this.lab, f = this.f;
@@ -114,7 +125,10 @@ export class SlaveFile {
     else if (WRITES.has(cmd)) {
       const data = this._read(this._buffer(buf, n, cmd), n * SECTOR);
       for (let i = 0; i < n; i++) card.writeSector(lba + i, data.subarray(SECTOR * i, SECTOR * (i + 1)));
-    } else throw new SlaveFileError(`S-SASICFILE: command ${cmd} (${hex(m)}) from ${where(r.mdr)}: not modelled`);
+    } else {
+      this.refused = [cmd, Array.from(m)];
+      throw new SlaveFileError(`S-SASICFILE: command ${cmd} (${hex(m)}) from ${where(r.mdr)}: not modelled${this._gate(cmd, m[2])}`);
+    }
     this.requests.push([cmd, lba, n, buf]);
     const answer = Uint8Array.from(m);
     answer[0] = ANSWER; answer[5] = STATUS_OK;
@@ -132,6 +146,19 @@ export class SlaveFile {
     this.transfers[out ? 1 : 0] += 1;
     this.pending.push(() => lab.calls(disasm(cb), { a0: arg, d0: 0 }, ISR_SP, ISR_CALLER, 2000000));
     return h.finish(r, { d0: 0 });
+  }
+  // why 8 and 9 are not answered, with the state of their gate in the master's record of the drive (see the head)
+  _gate(cmd, drive) {
+    const sim = this.lab.sim, [[base, size]] = this.f.sdmem, rec = base + size * drive, g = this.f.gates;
+    if (cmd === SCC) {
+      const bit = sim.read(rec + g.scc[1] + 3, 1)[0] & 1;
+      return ` (the speed class control, CMD20: the function byte stays in the master and the slave's answer is not read; drive ${drive}'s record has the SCR's CMD20 support bit ${bit ? 'set' : 'clear, so only the debug shell\'s "scc" sends it'}; docs/hle-gaps/4.8.md 4.8.33)`;
+    }
+    if (cmd === REMOUNT) {
+      const flag = sim.read(rec + g.remount[1], 1)[0];
+      return ` (sdmem operation 10: sent where drive ${drive}'s record's byte +${g.remount[1]} is not 0, here ${flag}; the slave's work turns on its own SD host's state and job 24; docs/hle-gaps/4.8.md 4.8.33)`;
+    }
+    return '';
   }
   // the slave's card information: the master's sdmem records of its first slot's card (see the head)
   _card_info(card) {

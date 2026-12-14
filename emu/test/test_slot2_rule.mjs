@@ -19,7 +19,9 @@
 //               sector reads (command 2) for the mount and writes (command 3) for S2's file, the data over CCI both
 //               ways; then (E134, docs/hle-gaps/4.8.md 4.8.32) the second card out and in again by S-MEDIA's
 //               requests (the power off, command 6, then command 1 and the mount again), and S2 at slot 2 with the
-//               async write on (FILECLBK 0xf3): the file's data as command 4, every buffer free after the slave's answer
+//               async write on (FILECLBK 0xf3): the file's data as command 4, every buffer free after the slave's answer;
+//               then (4.8.33) commands 8 and 9's gates in drive 1's record closed, their senders silent, and with each
+//               gate opened its command refused by S-SASICFILE with the gate named
 //   node emu/test/test_slot2_rule.mjs        (OM_EMU_MODEL=E139|E134|E125; exit 1 on a failed check)
 import { SdCard } from '../src/lab/sdcard.mjs';
 import { openVolume } from '../refs/volume.mjs';
@@ -42,6 +44,9 @@ const CARD_INFO = 1, READ = 2, WRITE = 3;
 // E134's commands met by the removal, the insertion and the async write (docs/hle-gaps/4.8.md 4.8.32): the power off,
 // the write the master answers itself, and FILECLBK's code that turns the async write on (0x50659e7f, D)
 const POWER_OFF = 6, ASYNC_WRITE = 4, ASYNC_ON = 0xf3;
+// E134's commands 8 (the speed class control, sdmem operation 9) and 9 (operation 10), whose senders the master gates
+// on the slave card's records (docs/hle-gaps/4.8.md 4.8.33)
+const SCC = 8, REMOUNT = 9;
 // the labs whose S-SASIC reads its queue (observed only: the send's record outlives a bring-up that stops)
 const sasicLabs = [], sasicIds = MenuLab.prototype.sasic_ids;
 MenuLab.prototype.sasic_ids = function () { if (!sasicLabs.includes(this)) sasicLabs.push(this); return sasicIds.call(this); };
@@ -49,7 +54,7 @@ MenuLab.prototype.sasic_ids = function () { if (!sasicLabs.includes(this)) sasic
 const bad = [];
 let checks = 0;
 const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-const J = JSON.stringify, hx = (v) => '0x' + (v >>> 0).toString(16);
+const J = JSON.stringify, hx = (v) => '0x' + (v >>> 0).toString(16), hex = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join(' ');
 
 if (!F?.slots || !MODEL_INFO.card_fs?.second_slot || F.hls?.ctrl) {
   console.log(`${MODEL}: not a body whose second slot the rule reads (card.slots, no HLS control)`);
@@ -162,6 +167,31 @@ try {
     ok(store.files.length === 3 && e.path.startsWith(`${second}:`) && e.number === 3 && w.length > 0 && w.every(([k]) => k === ASYNC_WRITE)
       && head?.[0] === 0xff && head?.[1] === 0xd8 && used === 0 && slave.pending.length === 0,
       `two cards, the async write at slot 2: S2's file ${e?.path}, the slave's requests ${J(w)}, the first sector's head ${head ? hx(head[0] << 8 | head[1]) : null} on the card, ${used} buffers left in use`);
+    // commands 8 and 9's gates (docs/hle-gaps/4.8.md 4.8.33): drive 1's record, the slave's card information as the
+    // lab gives it (the first slot's), has neither the SCR's CMD20 support (bit 32) nor the byte +336, so neither
+    // sender sends anything; with the gate opened in the record each sends its command, which S-SASICFILE refuses
+    // with the gate named (the controls: the closed gates' checks would pass if the senders did not run at all)
+    const sim = s.lab.sim, [[base, size]] = F.slave.sdmem, rec = (d) => base + size * d, { scc, remount } = F.slave.gates;
+    const scr = (d) => sim.read(rec(d) + scc[1], 4), flag = (d) => sim.read(rec(d) + remount[1], 1)[0];
+    const sender9 = () => { const st = s.lab.alloc(new Uint8Array(16), 4); sim.write(st, Uint8Array.of(SECOND, 0)); s.lab.calls(remount[0], { a0: st }, undefined, undefined, 2000000); };
+    const sender8 = (fn) => s.lab.call(scc[0], { d0: 0, d1: SECOND, a0: fn }, null, null, 2000000);
+    n = slave.requests.length;
+    sender8(1); sender9(); idle(s, 300);
+    ok((scr(SECOND)[3] & 1) === 0 && flag(SECOND) === 0 && J(scr(SECOND)) === J(scr(0)) && flag(0) === 0 && slave.requests.length === n,
+      `two cards, commands 8 and 9's gates closed: drive 1's SCR bytes ${hex(scr(SECOND))} (drive 0's ${hex(scr(0))}), its byte +${remount[1]} ${flag(SECOND)}; the senders' requests ${J(slave.requests.slice(n))}`);
+    let stop9 = '';
+    sim.write(rec(SECOND) + remount[1], Uint8Array.of(1));
+    try { sender9(); idle(s, 500); } catch (x) { stop9 = x.message; }
+    const refused9 = slave.refused;
+    ok(refused9?.[0] === REMOUNT && refused9[1][2] === SECOND && /command 9 .*byte \+336 is not 0, here 1/.test(stop9),
+      `two cards, command 9's gate opened (drive 1's byte +${remount[1]} 1): the sender's request refused by S-SASICFILE: ${J(refused9)}, ${stop9.slice(0, 300)}`);
+    let stop8 = '';
+    sim.write(rec(SECOND) + remount[1], Uint8Array.of(0));
+    sim.write(rec(SECOND) + scc[1] + 3, Uint8Array.of(scr(SECOND)[3] | 1));
+    try { sender8(1); } catch (x) { stop8 = x.message; }
+    const refused8 = slave.refused;
+    ok(refused8?.[0] === SCC && refused8[1][2] === SECOND && refused8[1].slice(8).every((b) => b === 0) && /command 8 .*CMD20 support bit set/.test(stop8),
+      `two cards, command 8's gate opened (drive 1's SCR bit 32): the speed class control's request refused by S-SASICFILE, its function byte 1 nowhere in the message (sectors and LBA 0): ${J(refused8)}, ${stop8.slice(0, 300)}`);
   }
 } catch (e) { bad.push(`two cards: ${e.message.slice(0, 600)}`); }
 try { pl?.close_session(); } catch { /* closed */ }

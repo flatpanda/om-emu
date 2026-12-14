@@ -24,11 +24,11 @@
 //                 the module API: a lone step() refuses a break, atStop gives a stop its tokens and onRecord sees the
 //                 stop's record first. E147 (bin/test.mjs runs it in a child with OM_EMU_MODEL=E147): S1 and S2 untraced
 //                 and traced (the per-shot EXIF fill site 0x50436558, a stack write range) equal step for step, the
-//                 fill site reached once, in the wait with S2 held after the press (TAKE's native route, E147's
-//                 default since 2026-12-05, as E143's at its site 0x5042c2d5; S-TAKEPIC's stand-in route, the old
-//                 default, reached it in the press itself: X, docs/hle-gaps/4.1.md 4.1.41); a synthetic om3-patch-2
-//                 file with a run past section 10's loaded end: the summary's patch audit the same with and without a
-//                 trace armed at that run; a breakpoint at the fill site stops that wait there and the picture is
+//                 fill site reached once with S2 held (TAKE's native route, E147's default since 2026-12-05,
+//                 docs/hle-gaps/4.1.md 4.1.41), in s2:down or in the wait after it as the S2 step's end falls
+//                 (H-YIELDREST and the next frame boundary; 4.7.md 4.7.30); a synthetic om3-patch-2 file with a run
+//                 past section 10's loaded end: the summary's patch audit the same with and without a trace armed at
+//                 that run; a breakpoint at the fill site stops the step that reached it there and the picture is
 //                 written after resume
 //   node emu/test/test_trace.mjs [--units] [--session]         (OM_EMU_MODEL=E147 for the OM-3)
 import fs from 'node:fs';
@@ -283,8 +283,15 @@ async function e147({ ok }, { T, step }) {
   const FLOW = ['wait:1500', 's1', 'wait:1200', 's2:down', 'wait:300', 's2:up', 'wait:5000'];
   const base = cli(['--model', 'E147', ...FLOW]), tr = cli(['--model', 'E147', `trace:${FILL}`, STACK, ...FLOW]);
   ok(base.rc === 0 && tr.rc === 0 && same(base, tr), `E147 traced and untraced equal step for step: rc ${base.rc} ${tr.rc}\n${JSON.stringify(shape(base))}\n${JSON.stringify(shape(tr))}`);
+  // the fill site is reached once with S2 held: in s2:down or in the wait after it. Which of the two meets it is where
+  // the S2 step ends, not when the shot fills: a step ends after H-YIELDREST and the frame published at the shown
+  // channel's next boundary, which lies past the fill when the application's event task (164) yields at the key's end
+  // (X, 2026-12-13, docs/hle-gaps/4.7.md 4.7.30: on 80d27063 the fill came 189.9 and 188.9 ms after the press with
+  // wait:1200 and wait:1300 before S2, in wait:300 and in s2:down; with UI_IN's A/D polls in s2:down at 1100..1300)
+  const S2 = ['s2:down', 'wait:300'];
   const fills = tr.steps.filter((x) => x.hit_counts?.[FILL]).map((x) => [x.token, x.hit_counts[FILL]]);
-  ok(JSON.stringify(fills) === '[["wait:300",1]]' && tr.sum?.traces?.counts?.[FILL] === 1, `E147 the fill site reached once, in the wait with S2 held: ${JSON.stringify(fills)}`);
+  const held = fills.length === 1 && fills[0][1] === 1 && S2.includes(fills[0][0]) ? fills[0][0] : null;
+  ok(held !== null && tr.sum?.traces?.counts?.[FILL] === 1, `E147 the fill site reached once, with S2 held: ${JSON.stringify(fills)}`);
   // a synthetic om3-patch-2 file (not caduceus bytes) with a run past section 10's loaded end (test_session's): the
   // audit the same with and without a trace armed at that run
   const { ORIGINAL, readBytes } = await import('../checks/lib/env.mjs');
@@ -300,9 +307,11 @@ async function e147({ ok }, { T, step }) {
   const pa = cli(['--model', 'E147', '--patch', T('tail.json'), 'wait:500', 's1']), pb = cli(['--model', 'E147', '--patch', T('tail.json'), `trace:${tail},${FILL}`, `trace:mem:${tail}:16:rw`, 'wait:500', 's1']);
   ok(pa.rc === 0 && pb.rc === 0 && pa.sum?.patch_audit?.unloaded?.length === 1 && JSON.stringify(pa.sum.patch_audit) === JSON.stringify(pb.sum?.patch_audit) && same(pa, pb),
     `E147 a patched build's audit with and without traces: ${JSON.stringify(pa.sum?.patch_audit)} | ${JSON.stringify(pb.sum?.patch_audit)}`);
-  // a breakpoint at the fill site: the wait with S2 held stops there; the picture is written after resume
-  const b = cli(['--model', 'E147', 'wait:1500', 's1', 'wait:1200', `break:${FILL}`, 's2:down', 'wait:300', 'break:off', 'resume', 's2:up', 'wait:5000', 'expect:exif:DCIM/100OMSYS/*.JPG:Model~OM-3']);
-  const bs = step(b, 'wait:300');
+  // a breakpoint at the fill site: the step with S2 held that reached it traced stops there; the picture is written
+  // after resume
+  const k = S2.indexOf(held ?? 'wait:300') + 1, at = S2[k - 1];
+  const b = cli(['--model', 'E147', 'wait:1500', 's1', 'wait:1200', `break:${FILL}`, ...S2.slice(0, k), 'break:off', 'resume', ...S2.slice(k), 's2:up', 'wait:5000', 'expect:exif:DCIM/100OMSYS/*.JPG:Model~OM-3']);
+  const bs = step(b, at);
   ok(b.rc === 0 && bs.stopped?.kind === 'break' && bs.stopped.pc === FILL && bs.stopped.regs?.pc === h8(Number(FILL) + 0x10021020) && step(b, 'resume').resumed?.step === bs.step,
     `E147 a break at the fill site: rc ${b.rc} ${JSON.stringify(bs).slice(0, 300)} | ${b.last}`);
 }

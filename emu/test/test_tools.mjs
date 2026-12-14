@@ -29,8 +29,9 @@
 //                 E118, the default is report and fail fails the step.
 //                 E147 (bin/test.mjs runs it in a child with OM_EMU_MODEL=E147): a 32-word stack capture at the
 //                 per-shot EXIF fill site through S2, untraced and traced equal; a call of E147's settings getter at
-//                 a breakpoint on the fill site (reached in the wait with S2 held on TAKE's native route, E147's
-//                 default since 2026-12-05; docs/hle-gaps/4.1.md 4.1.41), the run after it (lab time, frame, the
+//                 a breakpoint on the fill site (reached with S2 held on TAKE's native route, E147's default since
+//                 2026-12-05, docs/hle-gaps/4.1.md 4.1.41; in s2:down or the wait after it as the S2 step's end
+//                 falls, 4.7.md 4.7.30), the run after it (lab time, frame, the
 //                 JPEG's EXIF) the run without it; --device evf's first shot from the EVF
 //   node emu/test/test_tools.mjs [--units] [--session]         (OM_EMU_MODEL=E147 for the OM-3)
 import fs from 'node:fs';
@@ -280,11 +281,16 @@ async function e147({ ok }, { T, step }) {
   const base = cli(['--model', 'E147', ...FLOW]), tr = cli(['--model', 'E147', `trace:${FILL}:stack=32`, ...FLOW]);
   const fh = tr.steps.flatMap((x) => x.hits ?? []);
   ok(base.rc === 0 && tr.rc === 0 && same(base, tr) && fh.length === 1 && fh[0].stack?.length === 32, `E147 untraced and traced with stack=32 equal step for step, the fill's hit with its words: rc ${base.rc} ${tr.rc} ${JSON.stringify(fh.map((x) => x.stack?.length))}`);
-  const X = 'exif:DCIM/100OMSYS/*.JPG', pre = ['wait:1500', 's1', 'wait:1200', `break:${FILL}`, 's2:down', 'wait:300', 'break:off'], post = ['resume', 's2:up', 'wait:5000', X];
+  // the stop is in the step with S2 held that the traced run reached the fill in: s2:down or the wait after it, as the
+  // S2 step's end falls (test_trace.mjs e147; docs/hle-gaps/4.7.md 4.7.30)
+  const S2 = ['s2:down', 'wait:300'], held = tr.steps.find((x) => x.hit_counts?.[FILL])?.token;
+  ok(S2.includes(held), `E147 the traced run's fill in a step with S2 held: ${held}`);
+  const k = S2.indexOf(held) + 1 || 2, at = S2[k - 1];
+  const X = 'exif:DCIM/100OMSYS/*.JPG', pre = ['wait:1500', 's1', 'wait:1200', `break:${FILL}`, ...S2.slice(0, k), 'break:off'], post = ['resume', ...S2.slice(k), 's2:up', 'wait:5000', X];
   const a = cli(['--model', 'E147', ...pre, ...post]), b = cli(['--model', 'E147', ...pre, `call:${GET}:d0=24`, ...post]);
   const c = step(b, `call:${GET}:d0=24`), ea = step(a, X).exif, eb = step(b, X).exif;
   const strip = (e) => e && Object.fromEntries(Object.entries(e).filter(([k]) => !/^DateTime/.test(k)));
-  ok(a.rc === 0 && b.rc === 0 && c.ok && c.phase === 'debug' && step(a, 'wait:300').stopped?.pc === FILL && same(a, b) && ea && JSON.stringify(strip(ea)) === JSON.stringify(strip(eb)),
+  ok(a.rc === 0 && b.rc === 0 && c.ok && c.phase === 'debug' && step(a, at).stopped?.pc === FILL && same(a, b) && ea && JSON.stringify(strip(ea)) === JSON.stringify(strip(eb)),
     `E147 a call at the fill site's stop, the run after it the run without it: rc ${a.rc} ${b.rc} ${JSON.stringify(c).slice(0, 300)} | ${b.last}\n${JSON.stringify(shape(a))}\n${JSON.stringify(shape(b))}`);
   const ev = cli(['--model', 'E147', '--out', T('e'), '--device', 'evf', 'wait:1500', 'shot:a.png']);
   ok(ev.rc === 0 && step(ev, 'shot:a.png').device === 'evf' && JSON.stringify(step(ev, 'shot:a.png').size) === '[1024,768]', `E147 --device evf: ${ev.last} ${JSON.stringify(step(ev, 'shot:a.png'))}`);

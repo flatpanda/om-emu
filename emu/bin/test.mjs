@@ -1530,16 +1530,17 @@ if (take("Caduceus look code by calls")) {
 }
 // E147's still set-up (test_stillsetup.mjs): a shot at each creative-dial position, the constructor the picture mode
 // selects; stock Grainy Film's texture build at S2 on E147 and E143 (S-PIPETEX, S-PROCOPY; the whole NAND from the
-// .BIN); with OM_CADUCEUS, Caduceus' .hook_su run by S2 at COLOR and its Grain route's texture; each in a process of
-// its own
+// .BIN); on E143 Grainy Film after a normal shot, REC's pool decision called after the settings write, and the control
+// without it (docs/hle-gaps/4.3.md 4.3.54); with OM_CADUCEUS, Caduceus' .hook_su run by S2 at COLOR and its Grain
+// route's texture; each in a process of its own
 if (take("E147's still set-up")) {
   const one = (arg, m = 'E147') => spawnPool(process.execPath, [new URL('../test/test_stillsetup.mjs', import.meta.url).pathname, arg], { env: { ...process.env, OM_EMU_MODEL: m } });
-  const [r, g, g3, c] = await Promise.all([one('--session'), one('--grain'), one('--grain', 'E143'), process.env.OM_CADUCEUS ? one('--caduceus') : null]);
+  const [r, g, g3, a3, c] = await Promise.all([one('--session'), one('--grain'), one('--grain', 'E143'), one('--grain-after', 'E143'), process.env.OM_CADUCEUS ? one('--caduceus') : null]);
   const lines = (x) => (x.stdout + x.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || x.status !== 0);
-  console.log(`E147's still set-up: dial ${r.status === 0 ? 'ok' : 'FAILED'}; Grainy Film ${g.status === 0 ? 'ok' : 'FAILED'} (E143 ${g3.status === 0 ? 'ok' : 'FAILED'}); Caduceus ${c === null ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : c.status === 0 ? 'ok' : 'FAILED'}`);
+  console.log(`E147's still set-up: dial ${r.status === 0 ? 'ok' : 'FAILED'}; Grainy Film ${g.status === 0 ? 'ok' : 'FAILED'} (E143 ${g3.status === 0 ? 'ok' : 'FAILED'}, after a shot ${a3.status === 0 ? 'ok' : 'FAILED'}); Caduceus ${c === null ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : c.status === 0 ? 'ok' : 'FAILED'}`);
   [...(r.status === 0 ? [] : lines(r)), ...(g.status === 0 ? [] : lines(g)), ...(c === null || c.status === 0 ? [] : lines(c))].forEach((l) => console.log('  ', `E147: ${l.trim()}`));
-  (g3.status === 0 ? [] : lines(g3)).forEach((l) => console.log('  ', `E143: ${l.trim()}`));
-  bad += (r.status === 0 ? 0 : 1) + (g.status === 0 ? 0 : 1) + (g3.status === 0 ? 0 : 1) + (c === null || c.status === 0 ? 0 : 1);
+  [...(g3.status === 0 ? [] : lines(g3)), ...(a3.status === 0 ? [] : lines(a3))].forEach((l) => console.log('  ', `E143: ${l.trim()}`));
+  bad += (r.status === 0 ? 0 : 1) + (g.status === 0 ? 0 : 1) + (g3.status === 0 ? 0 : 1) + (a3.status === 0 ? 0 : 1) + (c === null || c.status === 0 ? 0 : 1);
 }
 // H-SHOTALLOC over 20 consecutive pictures (test_shotalloc.mjs): TAKE's shot table and MM's handles left as found
 // after each, on E143, E146 and E147, each in a process of its own

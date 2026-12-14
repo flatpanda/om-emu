@@ -797,6 +797,11 @@ export const MODELS = {
     // the power-source notice 0x14 (src/lab/scpudev.mjs A-SCPUSRC-1; docs/hle-gaps/4.1.md 4.1.34): E147's SCPU block
     // (blk0e520000, sha256 9a9e7abe...) is not E143's, so its handler is not read; taken as E143's under the assumption
     scpu_sources: 'A-SCPUSRC-1',
+    // the SCPU block's sha256 (file offset 0x0e520000, sha1 89b94842759c..., docs/om1-scpu-spec.md section 2; not in
+    // unpacked/E147, tools/olyfw.py extracts it from the .BIN): S-SCPUDEV answers the battery check's 0x11 as this
+    // image does (src/lab/scpudev.mjs BATTERY_IMAGES; its path E143's instruction for instruction, docs/hle-gaps/4.7.md
+    // 4.7.45)
+    scpu_sha256: '9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377',
     // as E143's (D): the SCPU init attaches 0x5004f9bc at level 5 (0x5004f64c..57), its registration 0x5004f690 keeps
     // its count at 0xa32bff60 (E143's 0xa32bff5c); UI_IN's port init registers 0x501595dc (0x501595b6..bc); its start
     // stage calls 0x501595c6 (0x5015707b)

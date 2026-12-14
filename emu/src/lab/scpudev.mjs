@@ -120,8 +120,12 @@
 // kinds 0..2: the body's battery pack is not modelled, so its slot reads as no pack answering, as the lab board's
 // (I: what a pack answers, the record's fields and what the MN makes of a result 0, are ?). Kinds 3 and 4 (a
 // request of another form to the pack, 0x8019c44, whose answer is {0, slot, kind, 1, 2, result, u16}), slot 1 (the
-// PBH's pack on its own UART, not run) and a body whose sub-CPU image is not E143's are refused; any other kind is
-// logged by the task and answered with nothing (0x8019ad6..0x8019ae6).
+// PBH's pack on its own UART, not run) and a body whose sub-CPU image is not one of BATTERY_IMAGES are refused; any
+// other kind is logged by the task and answered with nothing (0x8019ad6..0x8019ae6). E147's image (another build,
+// docs/hle-gaps/4.7.md 4.7.45, D) dispatches 0x11 to 0x8014349, its battery task is 0x80185b1, and both, with the
+// frame check, the record request and the sender to the MN, are E143's instruction for instruction but for the branch
+// targets, the log strings' addresses and the queue ids (the battery task's 59 for 60, the link's 51 for 52), so its
+// answer is E143's.
 import { FirmwareError } from './hle.mjs';
 import { bytesHex } from '../util/bytes.mjs';
 
@@ -146,6 +150,12 @@ const PWR_SYNC = 5;
 const SOURCE_SLOTS = ['body', 'PBH'], SOURCE_UNKNOWN = 0xff;
 // the sub-CPU image the 0x14 handler and message 11 are read from: E143's SCPU block (src/fw/models.mjs scpu_lle)
 export const SOURCES_IMAGE = '2d930ac588014c250391d6af3a49fe7372852fc5eafbac5d2ac73df04be94807';
+// the sub-CPU images the battery information's path (0x11's handler, the battery task) is read from, by sha256: E143's
+// (scpu_lle, E146's too) and E147's (MODELS scpu_sha256: its block is not in unpacked/E147), D
+export const BATTERY_IMAGES = new Map([
+  [SOURCES_IMAGE, { body: 'E143', handler: 0x80150a5, task: 0x8019a2d }],
+  ['9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377', { body: 'E147', handler: 0x8014349, task: 0x80185b1 }],
+]);
 const blankSources = () => SOURCE_SLOTS.map(() => ({ inserted: SOURCE_UNKNOWN, second: SOURCE_UNKNOWN }));
 // the port scan's inputs, by the GIO port the scan reads (0x80128e0) and the result bit it gives (D)
 export const SCAN_PORTS = { PC13: { gio: 45, bit: 0 }, PC5: { gio: 37, bit: 1 } };
@@ -250,13 +260,16 @@ const HANDLERS = new Map([[0x01, 0x80116ab], [0x81, 0x8011709], [0x02, 0x800cfe7
 export class ScpuDev {
   // memory: an ScpuMemory; body: {words: the backup words the body uses, [index, byte]; quiet: its writes without
   // an effect (facts scpu.words, scpu.quiet); sources: whether its sub-CPU's image is the one the power manager's
-  // 0x14 is read from (E143's), without which that command is refused}
-  constructor(memory, { words, quiet, sources = false, scan = SCAN_IDLE }) {
+  // 0x14 is read from (E143's), without which that command is refused; battery: the sub-CPU image's sha256 when it is
+  // one of BATTERY_IMAGES, without which the 0x11 is refused (by default E143's with sources)}
+  constructor(memory, { words, quiet, sources = false, battery = sources === true ? SOURCES_IMAGE : null, scan = SCAN_IDLE }) {
     this.memory = memory;
     this.words = words;
     this.takesSources = sources === true;
+    this.battery = BATTERY_IMAGES.get(battery) ?? null;   // the image the 0x11's answer is read from
     // A-SCPUSRC-1 (a body whose sub-CPU image is not read, by its MODELS scpu_sources: E147; docs/hle-gaps/4.1.md
-    // 4.1.34): its 0x14 taken as E143's image takes it, the bytes kept and no answer; its 0x11 still refused
+    // 4.1.34): its 0x14 taken as E143's image takes it, the bytes kept and no answer (its 0x11 by its own image:
+    // battery)
     this.sourcesAssumed = sources === 'assumed';
     for (const c of quiet) if (c & 0x80 || c === CHUNK || [SET_DATE, WRITE_WORD, SYSCTRL, GIO_WRITE, PWR_WRITE, PWR_SOURCES, BAT_INFO].includes(c)) throw new ScpuError(`S-SCPUDEV: quiet command ${hx(c)}: not a write of its own`);
     this.quiet = new Set(quiet);
@@ -558,7 +571,7 @@ export class ScpuDev {
   size(cmd, data, n, name) { if (data.length !== n) this.fail(`${name} (${hx(cmd)}) with ${data.length} data bytes: its senders send ${n}`); }
   unknown(cmd, data) {
     const h = HANDLERS.get(cmd);
-    return this.fail(`command ${hx(cmd)} (data ${bytesHex(data)}): not modelled (${h ? `the sub-CPU's handler ${hx(h, 7)}; ` : 'no handler in the sub-CPU\'s table; '}only 0x85, 0x01 / 0x81, 0x06 / 0x86, 0x88, 0x82 of the scan's ports${this.takesSources ? ', 0x12 {5}, 0x14 and 0x11 of slot 0' : ' and 0x12 {5}'}${this.quiet.size ? ` and the body's quiet ${[...this.quiet].map((c) => hx(c)).join(', ')}` : ''} are)`);
+    return this.fail(`command ${hx(cmd)} (data ${bytesHex(data)}): not modelled (${h ? `the sub-CPU's handler ${hx(h, 7)}; ` : 'no handler in the sub-CPU\'s table; '}only 0x85, 0x01 / 0x81, 0x06 / 0x86, 0x88, 0x82 of the scan's ports${this.takesSources ? ', 0x12 {5}, 0x14 and 0x11 of slot 0' : this.battery ? ', 0x12 {5} and 0x11 of slot 0' : ' and 0x12 {5}'}${this.quiet.size ? ` and the body's quiet ${[...this.quiet].map((c) => hx(c)).join(', ')}` : ''} are)`);
   }
   // the register a word request {index, ..., byte} names, refused unless the body uses it
   word(data) {
@@ -599,11 +612,11 @@ export class ScpuDev {
     const text = (s, i) => `${SOURCE_SLOTS[i]} inserted ${hx(s.inserted)} second byte ${hx(s.second)}`;
     this.log.push(`power sources: ${this.sources.map(text).join(', ')}`);
   }
-  // the battery information request 0x11 (0x80150a5 -> the battery task's message 5, 0x8019aca): the answer of a slot
-  // whose pack does not answer, posted as the task's message 0x11 (0x8019ce2)
+  // the battery information request 0x11 (0x80150a5 -> the battery task's message 5, 0x8019aca; E147's 0x8014349,
+  // 0x801864e): the answer of a slot whose pack does not answer, posted as the task's message 0x11 (0x8019ce2)
   batteryInfo(data) {
     const bad = (why) => this.fail(`command ${hx(BAT_INFO)} (data ${bytesHex(data)}): ${why}`);
-    if (!this.takesSources) bad('the battery task\'s answer is read from E143\'s sub-CPU image only (its handler 0x80150a5, docs/hle-gaps/4.7.md 4.7.19), and this body\'s image is another');
+    if (!this.battery) bad(`the battery task's answer is read from ${[...BATTERY_IMAGES.values()].map((x) => `${x.body}'s sub-CPU image (its handler ${hx(x.handler, 7)})`).join(' and ')} only (docs/hle-gaps/4.7.md 4.7.19, 4.7.45), and this body's image is another`);
     if (data.length < 3) bad('shorter than its builders\' {0, slot, kind, 0}');
     if (data[0] !== 0) { this.log.push(`battery information ${bytesHex(data)}: byte 0 not 0, not taken (0x80150a5)`); return; }
     const slot = data[1], kind = data[2];

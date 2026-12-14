@@ -31,11 +31,14 @@
 //               dial at position 3 stores 2 and 8 there. The value rule on made-up images (A-ADC-5): a held key's
 //               interval midpoint, the range above the last bound with none held, none for two held, a bit past the
 //               group's entries, a falling table or no table yet
-//   adcPowerE147 (E147; docs/hle-gaps/4.7.md 4.7.36) a start with OM_POWER_LATER=on and S-SCPUDEV: the first later
-//               init's source check reads channels 4 and 2 (converter channels 1 and 0) through the converter, 5
-//               samples per read, each A-ADC-4's 0; while the start stops at S-SCPUDEV's refusal of the battery check's
-//               0x11 (4.7.19), channel 1 and the reference channel 16 are not read. Control: with no-adinit no sample,
-//               the same end
+//   adcPowerE147 (E147; docs/hle-gaps/4.7.md 4.7.36, 4.7.45) a start with OM_POWER_LATER=on and S-SCPUDEV: the first
+//               later init's source check reads channels 4 and 2 (converter channels 1 and 0) through the converter, 5
+//               samples per read, each A-ADC-4's 0; the second's battery check sends 0x11 {0, 0, 0, 0}, S-SCPUDEV
+//               answers it as E147's sub-CPU image does (4.7.45: the poll's 57 bytes, then the MN's 0x14 {0, 1, 0, 1,
+//               0}), both inits end with PWR_MAIN waiting and no errlog, and the start reaches the shooting screen
+//               with the frame and lab time of the start without the opt-in; channel 1 (its reader 0x5004333c on id
+//               1 of the table at 0x500ff4c8, which the start does not send) and the reference channel 16 are not
+//               read. Control: with no-adinit no sample, the same end and frames
 //   adcReferenceE147 (E147; 4.7.36) the reference channel 16 (A-ADC-6): no sample and A-ADC-6 not listed after a start;
 //               PER_CCD_TEMP_MAIN's reference read 0x5005161b called natively samples converter channel 2 five times,
 //               stores the mean 2048 and leaves the reading as it was, and A-ADC-6 is listed. Control: the channel at
@@ -236,7 +239,7 @@ export async function adcSessionE147() {
 // stop at the battery check's 0x11 closes. Converter channels by E147's table: 0 (channel 2, BODY VBAT AD), 1
 // (channel 4, BODY TEMP AD), 3 (channel 1), 2 (channel 16, the reference)
 const E147_VBAT_CONV = 0, E147_TEMP_CONV = 1, E147_CH1_CONV = 3, E147_REF_CONV = 2, AD_READ_SAMPLES = 5;
-async function laterE147(mutant) {
+async function laterE147(mutant, later = 'on') {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -245,12 +248,17 @@ async function laterE147(mutant) {
   const was = process.env.OM_POWER_LATER, play = PlaySession.prototype.play_bring_up;
   let adc = null;
   PlaySession.prototype.play_bring_up = function (...a) { adc = this.lab.sim.m.devices.adc; return play.apply(this, a); };
-  process.env.OM_POWER_LATER = 'on';
+  if (later) process.env.OM_POWER_LATER = later; else delete process.env.OM_POWER_LATER;
   try {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant }, env);
-    let error = null, later = null;
-    try { pl.open_session(); later = pl.session.power_manager?.later ?? null; pl.close_session(); } catch (e) { error = e.message.split('\n')[0]; }
-    return { error, later, adc: adc?.info() ?? null };
+    let error = null, later = null, end = null;
+    try {
+      pl.open_session();
+      later = pl.session.power_manager?.later ?? null;
+      end = { gui: pl.session.status().gui, frame: pl.frame?.[3] ?? null, lab: pl.session.lab.lab_time() };
+      pl.close_session();
+    } catch (e) { error = e.message.split('\n')[0]; }
+    return { error, later, end, adc: adc?.info() ?? null };
   } finally {
     PlaySession.prototype.play_bring_up = play;
     if (was === undefined) delete process.env.OM_POWER_LATER; else process.env.OM_POWER_LATER = was;
@@ -260,18 +268,24 @@ export async function adcPowerE147() {
   const t = tester(), { ok } = t;
   const { MODEL } = await import('../src/fw/model.mjs');
   if (MODEL !== 'E147') return t;
-  const n = await laterE147(null), o = await laterE147('no-adinit');
-  // the battery check's 0x11, which S-SCPUDEV refuses on E147 (4.7.19), or a start that went on past it
-  const stop11 = (r) => r.error !== null && /0x11/.test(r.error) && /S-SCPUDEV/.test(r.error);
-  ok(n.adc && (stop11(n) || n.error === null), `E147, OM_POWER_LATER=on: the start ${n.error ?? 'ran'}`);
+  const n = await laterE147(null), o = await laterE147('no-adinit'), c = await laterE147(null, null);
+  ok(n.adc && n.error === null, `E147, OM_POWER_LATER=on: the start ${n.error ?? 'ran'}`);
   const s = n.adc?.samples ?? [];
   const reads = (k) => s[k] >= 2 * AD_READ_SAMPLES && s[k] % AD_READ_SAMPLES === 0;
   ok(reads(E147_TEMP_CONV) && reads(E147_VBAT_CONV) && n.adc.data[E147_TEMP_CONV] === 0 && n.adc.data[E147_VBAT_CONV] === 0 && n.adc.errors === 0,
     `the source check's reads of channels 4 and 2 through the converter, ${AD_READ_SAMPLES} samples each, A-ADC-4's 0: samples ${JSON.stringify(s)}, data ${JSON.stringify(n.adc?.data)}`);
-  ok(!stop11(n) || (s[E147_CH1_CONV] === 0 && s[E147_REF_CONV] === 0),
-    `before the stop at 0x11 channel 1 and the reference channel 16 are not read: ${s[E147_CH1_CONV]}, ${s[E147_REF_CONV]} samples`);
-  ok(o.adc && o.adc.samples.every((x) => x === 0) && o.error === n.error,
-    `control (no-adinit): the reads take the 'no channel' path, no sample (${JSON.stringify(o.adc?.samples)}), the same end (${o.error ?? 'ran'})`);
+  // the battery check past S-SCPUDEV (4.7.45): the second init's frames, the answer E147's image gives (X, its own
+  // firmware: the same bytes), and the 0x14 the MN sends after it
+  const frames = (r) => JSON.stringify((r.later ?? []).map((x) => x.frames.map((y) => `${y.cmd} ${y.data}${y.reply ? ` ${y.reply}` : ''}`)));
+  const want = JSON.stringify([['0x14 0001000300'], ['0x11 00000000', `0x8f  3b11000000013301${'00'.repeat(51)}`, '0x14 0001000100']]);
+  ok(frames(n) === want && n.later.every((x) => x.state === 4 && !x.errlog.length),
+    `both later inits, PWR_MAIN waiting, no errlog; the 0x11 answered as E147's image answers it: ${frames(n)}`);
+  ok(n.end?.gui === '0x0108' && c.error === null && JSON.stringify(n.end) === JSON.stringify(c.end) && !c.later?.length,
+    `the start reaches the shooting screen as without the opt-in: ${JSON.stringify(n.end)}, without ${JSON.stringify(c.end)}`);
+  ok(s[E147_CH1_CONV] === 0 && s[E147_REF_CONV] === 0,
+    `channel 1 (id 1 of 0x500ff4c8's table, not sent at the start) and the reference channel 16 are not read: ${s[E147_CH1_CONV]}, ${s[E147_REF_CONV]} samples`);
+  ok(o.adc && o.adc.samples.every((x) => x === 0) && o.error === n.error && frames(o) === frames(n) && JSON.stringify(o.end) === JSON.stringify(n.end),
+    `control (no-adinit): the reads take the 'no channel' path, no sample (${JSON.stringify(o.adc?.samples)}), the same end (${o.error ?? 'ran'}, ${JSON.stringify(o.end)}) and frames`);
   return t;
 }
 

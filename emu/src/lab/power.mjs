@@ -319,7 +319,8 @@ export function startPowerManager(session, f) {
 // deferred call (0x500503d4, IRQ 53) both through the converter (H-ADINIT, src/lab/play.mjs; 4.7.20) and, without the
 // driver's init (the mutant no-adinit), on its 'no channel' path, so without the deferred calls' handlers the lab task
 // waits for good (4.7.16, X). The second init's battery
-// check sends the sub-CPU 0x11, which S-SCPUDEV refuses and the sub-CPU's own firmware (OM_EMU_SCPU=native) answers.
+// check sends the sub-CPU 0x11, which S-SCPUDEV answers at once and the sub-CPU's own firmware (OM_EMU_SCPU=native)
+// about 0.5 s later (4.7.19; E147's image so too, 4.7.45).
 // Checked: each init returns, PWR_MAIN waits again, no errlog in the inits' window, and after the second A and C are 1.
 // tid: PWR_MAIN's task
 export function laterInits(session, tid) {

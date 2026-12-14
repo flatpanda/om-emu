@@ -188,15 +188,17 @@ export async function subjectSession() {
         `setting OFF: no subject frame (${fmt(edgeCover(png(f), still, GREY))}), status ${JSON.stringify(s.camapp?.subject ?? null)}`);
       const set = await pl.input({ type: 'token', token: 'SET:1682=1' });
       ok(set.record?.set?.read_back === 1, `the setting reads back 1 (MOTOR_SPORTS): ${JSON.stringify(set.record?.set ?? set.error)}`);
-      // S-TAKEMDET offers a frame at most once per tick and per 1/15 s of lab time, and a WAIT is one tick: one WAIT of
-      // one frame step per offer. Three offers: MDET reports nothing before its seventh run (spec 5.4), so no frame yet
+      // S-TAKEMDET offers a frame at most once per tick and per 1/15 s of lab time. Since 2026-12-13 a WAIT of one frame
+      // step is two slices with a tick between (src/lab/play.mjs PlaySession wait), so one WAIT makes one or two offers
+      // (X: 3, 5 and 8 offers after the first three WAITs; until then one WAIT was one tick, one offer). After the first
+      // WAIT: MDET reports nothing before its seventh run (spec 5.4), so no frame yet
       const offer = async (n) => { for (let i = 0; i < n; i++) await pl.input({ type: 'token', token: `WAIT:${STEP_MS}` }); };
-      await offer(3);
+      await offer(1);
       [f] = await pl.frame();
       s = await pl.status();
       ok(absent(edgeCover(png(f), still, GREY)) && s.camapp?.subject?.frames === 0 && s.camapp?.mdet?.offers >= 2,
         `setting 1, the first offers: no frame before MDET registers the track (${fmt(edgeCover(png(f), still, GREY))}), ${JSON.stringify(s.camapp?.subject ?? null)}, offers ${s.camapp?.mdet?.offers}`);
-      await offer(5);
+      await offer(7);
       [f] = await pl.frame();
       s = await pl.status();
       const sub = s.camapp?.subject;

@@ -7,7 +7,9 @@
 // the bus's memory, each for its own reason; the rectangle fill of the menu's request (X: 600 rows of 1800 bytes at
 // a pitch of 11136 into a live-view bank, 0x800b800b) and the linear fill both ways the fill 0x5048ee61 splits it,
 // their bytes written and the end raised RUN_NS of lab time after the start (A-IMGPRO-1), the IRQ while the end and the
-// enable are set, the status write 1 to clear. The firmware's own driver on the model runs in test_camapp.mjs
+// enable are set, the status write 1 to clear; S-PROCOPY's linear copy off the bus's memory (no byte moved, its end
+// raised) and its refusals (a copy touching the bus's memory, +0x390 disagreeing, another word written). The firmware's
+// own driver on the model runs in test_camapp.mjs
 // (traRoutingSession, control camapp 3).
 //   node emu/test/test_imgpro.mjs
 import { createMachine } from '../src/machine.mjs';
@@ -105,6 +107,28 @@ export function imgproUnits() {
   rect(D, 64, 0, 128, 2, 0);
   refused('rows longer than their pitch are refused', 'rows of 128 bytes at a pitch of 64');
   ok(u.runs === 4 && !u.busy(), `none of the refused starts ran (${u.runs} runs)`);
+  // S-PROCOPY: kind 13's linear copy (mode 0, 0x5050af26) between two ranges off the bus's memory, as E147's texture
+  // build copies a band (X: 0x4dfd4400 to 0x4ef04400, 0xf30000 bytes): no byte moved, the end raised after RUN_NS
+  const copy = (src, dst, bytes) => { wr(0x108, 3); wr(0x080, src >>> 4); wr(0x084, dst >>> 4); wr(0x380, 0); wr(0x390, src & 127); wr(0x384, bytes); };
+  const TEX = 0x4DFD4400, BAND = 0xF30000;
+  copy(TEX, TEX + BAND, BAND); go();
+  ok(u.runs === 5 && u.copies === 1 && u.busy() && rd(0x020) === 0, 'a linear copy off the bus\'s memory starts a run');
+  clock.advance(clock.t + RUN_NS, false);
+  const cr = u.last();
+  ok(!u.busy() && rd(0x020) === 1 && intc.line[irq] === 1 && cr.mode === 0 && cr.src === TEX && cr.dst === TEX + BAND && cr.bytes === BAND && cr.rows === 0,
+    `after RUN_NS its end and IRQ 300, no row written: ${JSON.stringify(cr)}`);
+  wr(0x020, 1);
+  // controls: a copy that touches the bus's memory (its bytes are the lab's), one whose ends disagree with +0x390, one
+  // with another parameter word written
+  copy(D, D + 256, 64);
+  refused('a linear copy within the bus\'s memory is refused (what the unit does with bytes the lab holds is not modelled)', 'touches the bus\'s memory');
+  copy(TEX + BAND, D, 64);
+  refused('a linear copy into the bus\'s memory is refused', 'touches the bus\'s memory');
+  copy(TEX, TEX + BAND, 64); wr(0x390, 0x20);
+  refused('a linear copy whose +0x080 / +0x084 and +0x390 disagree is refused', 'disagree');
+  copy(TEX, TEX + BAND, 64); wr(0x0b4, 8);
+  refused('a linear copy with another parameter word written is refused', '+0xb4 written since the last start');
+  ok(u.runs === 5 && u.copies === 1 && !u.busy(), `none of the refused copies ran (${u.runs} runs, ${u.copies} copies)`);
   ok(throwsAs(() => wr(0x084, 1, 2), BUS) && throwsAs(() => rd(0x086), BUS) && throwsAs(() => u.write(0x084, 1, 4, true), BUS) && throwsAs(() => rd(0x084, 1), BUS)
     && throwsAs(() => wr(0x028, 2), BUS),
     'a halfword, an unaligned word, a debugger write, a byte read and an enable bit other than bit 0 are bus errors');

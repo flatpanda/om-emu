@@ -32,7 +32,10 @@
 //   the device event scheduler; src/dev/sched.mjs, A-INSNTIME, A-CORETIME, H-LABWAIT; the summary's time) | 'lab' (the
 //   lab clock moves only by the lab's doorbells), lang CODE (play's --lang; default 'en', validated against the model's supported
 //   languages and kept across restart), osdErrors 'fail' (a step with an OSD engine refusal fails; the default on OSD_FAIL_BODIES) |
-//   'report' (the default on the other bodies), out DIR (session-N.json logs; relative paths of the tokens resolve
+//   'report' (the default on the other bodies), nand 'extract' (the default: unpacked/<code>'s NAND extract, whose
+//   records stop at 64 KiB) | 'bin' (the whole NAND read from the model's .BIN, checks/lib/env.mjs loadNandBin: a
+//   record the extract does not keep, such as E147's Grainy Film texture source, docs/hle-gaps/4.3.md 4.3.49),
+//   out DIR (session-N.json logs; relative paths of the tokens resolve
 //   against it), settle MS (the lab time after a press, a dial or a switch; default 600), tokens [TEXT...]
 //   (checked before the boot: a token the grammar or the model does not have throws TokenError), say(line) (the human
 //   lines: the patched firmware, the patch audit, the kept state, the card), onRecord(record) (each step's record as
@@ -479,6 +482,8 @@ export async function openSession(o = {}) {
     faultCounts = now;
     if (Object.keys(d).length) rec.cpu_faults = d;
   };
+  const nandArg = o.nand ?? 'extract';
+  if (!['extract', 'bin'].includes(nandArg)) throw new TokenError(`--nand ${nandArg}: extract or bin`);
   const irqArg = o.irq ?? 'any';
   if (!['any', 'tb'].includes(irqArg)) throw new TokenError(`--irq ${irqArg}: any or tb`);
   const cpu2Arg = validateCpu2(o.cpu2), camappArg = validateCamapp(o.camapp), playNativeArg = validatePlayNative(o.playNative);
@@ -563,7 +568,7 @@ export async function openSession(o = {}) {
   let frame = null, sessionNo = 0, cpu2Said = false;
   if (!timeOpt) say('time: lab (the lab clock moves only by the lab\'s doorbells; machine-owned time, src/dev/sched.mjs, is the default)');
   else if (insnNs !== null) say(`time: machine at ${timeOpt.nsPerInsn} ns per instruction of every core (--insn-ns; A-INSNTIME, A-CORETIME; src/dev/sched.mjs)`);
-  const baseEnv = { rom, resBlock, nand: E.loadNand(), createHash: E.createHash, ...E.scpuEnv(),
+  const baseEnv = { rom, resBlock, nand: nandArg === 'bin' ? await E.loadNandBin() : E.loadNand(), createHash: E.createHash, ...E.scpuEnv(),
     ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: E.loadImage() } : {}), loaded: o.loaded ?? 'auto', cpuFaults: cpuFaultsArg, ...(secReady ? { secReady } : {}), ...(strictLog ? { strict: strictLog } : { strict: 'off' }),
     deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),
     wallClock: () => Number(process.hrtime.bigint()) / 1e9, debugHost: { holdStop: (r) => holdStop(r), settingNames: () => settingNames(MODEL) },

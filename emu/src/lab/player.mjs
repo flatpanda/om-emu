@@ -613,6 +613,7 @@ export class Player {
     if (pipe?.full_runs) used.push('A-IMGPIPE-6');                                          // the full-size decode (OK in playback)
     if (pipe?.planar_runs) used.push('A-IMGPIPE-7');                                        // a run into the format 3079 (E146, E147)
     if (pipe?.reduced_runs) used.push('A-IMGPIPE-8');                                       // a decode through the reduction unit (INFO's detail view)
+    if (pipe?.texture_runs) used.push('S-PIPETEX', 'A-IMGPIPE-1');                          // the texture program (E147's Grainy Film)
     if (this.session?.camapp?.play_faces) used.push('S-PLAYFACE', 'A-PLAYFACE-1');           // the play module's face detection answered (E146, E147)
     if (this.session?.camapp?.erased) used.push('H-OBJDEL');                                 // a picture erased in playback (camapp.mjs)
     if (this.session?.camapp?.aflock_fed) used.push('S-AFLOCK');                             // an AF lock fed (E143)
@@ -675,6 +676,7 @@ export class Player {
     if (this.session?.camapp?.imgpro_inited) used.push('H-IMGPROINIT', 'S-STAGE9');          // camapp 3 (camapp.mjs)
     const imgpro = this.session?.lab?.sim?.m?.devices?.imgpro;                              // the imgpro unit (imgpro.mjs)
     if (imgpro?.touched) used.push('S-IMGPRO', ...(imgpro.runs ? ['A-IMGPRO-1'] : []));
+    if (imgpro?.copies) used.push('S-PROCOPY');                                              // a linear copy off the bus's memory (imgpro.mjs)
     if (this.session?.audio_hw) used.push('H-AUDSTART', ...(this.session.audio_hw.stood_in() ? ['S-AUDCPU2'] : []), 'S-WM8946', 'A-AUDIO-1', 'H-AUDTIME',
       ...(this.session.audio_hw.codec?.cpu2_calls ? ['A-WM8946-1'] : []),
       ...(this.session.audio_hw.port.rxStats.starts ? ['A-AUDIO-2'] : []));   // --audio on (auto on E143): the audio hardware (audiohw.mjs); with --cpu2 native both CPU 2 starts run natively and core 2's codec calls are served (A-WM8946-1); A-AUDIO-2 once the port's RX has started (src/dev/audio.mjs)

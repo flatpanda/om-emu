@@ -126,11 +126,17 @@ read), and so are every other op or mode, `+0x39c` other than 0, inconsistent `+
 longer than their pitch, a start while one runs and a read of `+0x3b0`. A-IMGPRO-1: the bytes are written and the end
 raised 1 ms of lab time after the start (the unit's real time is ?; the wait allows 1000 ms).
 
+S-PROCOPY (`docs/hle-gaps/4.3.md` 4.3.49): kind 13's linear copy (mode 0, exactly its words written) runs only between
+two ranges neither of which touches the bus's memory, as E147's and E143's Grainy Film texture build copies its bands
+(X: `0x4dfd4400` to `0x4ef04400`, `0xf30000` bytes): the lab holds no byte there, so none moves, and the end is raised
+after A-IMGPRO-1's time. A copy that touches the bus's memory, or whose `+0x080` / `+0x084` and `+0x390` disagree, is
+refused.
+
 ## 6. Open
 
 - The meaning of `+0x000` / `+0x004`, `+0x008` and the set and clear pairs (I); whether the start is `+0x00c`, `+0x018`
   or the pair (I: the pair, both always written together).
 - The fill value's phase at an address off a 4-byte boundary, and whether the unit fills by words or pixels (?).
-- Kinds 13, 16, 17 and 6: their pixel operations (copy modes 1..3, mode 8, the scaler's filter) are not modelled; the
-  chained linear copy's second segment is read (D) but not modelled.
+- Kinds 13, 16, 17 and 6: their pixel operations (the linear copy on the bus's memory, copy modes 1..3, mode 8, the
+  scaler's filter) are not modelled; the chained linear copy's second segment is read (D) but not modelled.
 - The unit's time per run (A-IMGPRO-1).

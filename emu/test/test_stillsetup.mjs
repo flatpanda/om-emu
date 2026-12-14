@@ -24,12 +24,21 @@
 //                       source asks for the texture when the work list is built), called from their code block with
 //                       the still's resource manager (S+10280) and the key block the stock set-up makes for Grainy
 //                       Film (the still parameters' +40 u16 and +44, the stock helper's answer for them, +55, 0), the
-//                       job's key 11 and no texture at job+8324 yet. Let go, the builder does not come back: its
-//                       build is a request to the pipeline unit, whose pages for it the lab has no model of, and the
-//                       session stops at the unit's first write (the page 0x9c201000, which takes the stages' output
-//                       block), pinned here as the lab's limit, so the store of the texture at job+8324 is not
-//                       reached. No Caduceus byte is in this file
-//   node emu/test/test_stillsetup.mjs [--session] [--caduceus]     (OM_EMU_MODEL=E147)
+//                       job's key 11 and no texture at job+8324 yet. Let go (the session reads the whole NAND from
+//                       the .BIN, nand 'bin': the build reads the resource 0x8001, which the extract does not keep),
+//                       the build runs the pipeline block's texture program (S-PIPETEX) and the imgpro unit's band
+//                       copies (S-PROCOPY), the object is made ready, the stock set-up runs and S2's picture is FILM
+//                       3's (docs/hle-gaps/4.3.md 4.3.49; until then the session stopped at the pipeline unit's first
+//                       write, the page 0x9c201000). No Caduceus byte is in this file
+//   grainyFilmSession   (E147 and E143; the .BIN in fw/ or $OM_FW_DIR) stock Grainy Film at S2: on E147 the creative
+//                       dial at ART; the picture mode (setting 38017) set to Grainy Film, 104, by the firmware's
+//                       settings write (a call), S2: the stock set-up asks the texture builder once, the build issues
+//                       its 4 column requests and its 2 band copies, the object is made ready (never the failed
+//                       build's path) and freed after the shot, the picture is written, and S-PIPETEX and S-PROCOPY
+//                       are in use; controls: the start's picture mode written back (E147's ART: Pop Art, 100), the
+//                       next shot never calls the builder, and with the NAND extract the shot stops at the resource
+//                       0x8001's read (a large-data record of 2359296 bytes, E147's at 0x458c0800; S-RESNAND)
+//   node emu/test/test_stillsetup.mjs [--session] [--grain] [--caduceus]     (OM_EMU_MODEL=E147; --grain also E143)
 //
 // E147 facts used (D, the stock block; run-time = notation + 0x10021020): the second step's stub 0x50496710 (`call
 // 0x504987bb`, the still set-up), the extension's apply 0x50530805, MM's retry sleep in its allocation 0x50521e52
@@ -175,7 +184,7 @@ export async function caduceusSetupSession() {
       () => { at.texture = le(recs.at(-1).hex, 0, 4); return `call:${h8(TXPF)}:d0=${le(at.params, 0, 2)},d1=${le(at.params, 15, 1)}`; },
       () => { at.helper = Number(recs.at(-1).regs?.d0) & 0xff; return 'break:off'; },
       () => 'resume'];
-    const g = await openSession({ model: 'E147', patch: [patchFile], card: T('card2.omsd'), cardPut: [`OM3MOD/LOOKS.BIN=${T('LOOKS-grain.BIN')}`], nvram: T('nv2.json'), out: T('out2'), say: () => {},
+    const g = await openSession({ model: 'E147', nand: 'bin', patch: [patchFile], card: T('card2.omsd'), cardPut: [`OM3MOD/LOOKS.BIN=${T('LOOKS-grain.BIN')}`], nvram: T('nv2.json'), out: T('out2'), say: () => {},
       onRecord: (r) => recs.push(r), atStop: () => (plan.length ? plan.shift()(recs.at(-1)) : null) });
     try {
       let failed = null;
@@ -184,12 +193,13 @@ export async function caduceusSetupSession() {
       for (const keys of KEYS) keys.split(' ').forEach(st);
       const heap = (Y.POOL + le(st(`read:${h8(Y.STATE)}:2`).hex ?? '', 0, 2) - 1) >>> 0, code = le(st(`read:${h8(heap + Y.XPTR)}:4`).hex ?? '', 0, 4);
       ok(parseInt(st(`read:${h8(heap + 32 + 53)}:1`).hex ?? '0', 16) === 2, 'the film with Grain: COLOR 1\'s slot holds Grain 2 after FILM 3 is picked');
-      st(`trace:${[SU, SETUP, WL].map(h8).join(',')}`);
+      st(`trace:${[SU, SETUP, WL, TEX_READY, TEX_FAILED].map(h8).join(',')}`);
       st(`break:${h8(TXGET)}`);
       // the shot: the press that reaches the builder ends in the resume's record, where the session stops
       let last = null;
       const n0 = recs.length;
-      for (const tok of SHOT) { if (failed) break; last = g.step(tok); if (!last.ok || last.resumed) break; }
+      let resumed = null;
+      for (const tok of SHOT) { if (failed) break; last = g.step(tok); if (last.resumed) resumed = last; if (!last.ok) break; }
       const before = {};
       for (const r of recs.slice(n0)) { for (const [pc, n] of Object.entries(r.hit_counts ?? {})) before[pc] = (before[pc] ?? 0) + n; if (r.stopped) break; }
       ok(at.pc === h8(TXGET) && before[h8(WL)] === 1 && before[h8(SU)] === undefined && before[h8(SETUP)] === undefined,
@@ -198,11 +208,19 @@ export async function caduceusSetupSession() {
       ok(at.a0 === at.res && at.res !== 0 && at.block === want && at.mdr >= code && at.mdr < code + 0x10000,
         `the film with Grain: the builder is called from their code block (return ${h8(at.mdr ?? 0)}, the block at ${h8(code)}) with the still's resource manager ${h8(at.res ?? 0)} (a0 ${h8(at.a0 ?? 0)}) and Grainy Film's key block ${want} (${at.block})`);
       ok(at.key === 11 && at.texture === 0, `the film with Grain: the job is COLOR's (key ${at.key}) and holds no texture yet (job+8324 ${h8(at.texture ?? 1)})`);
-      ok(last?.resumed && !last.ok && /imgpipe UNKNOWN write 0x9c201014/.test(last.error ?? ''),
-        `the film with Grain: let go, the builder's build stops the session at the pipeline unit's first write (the lab has no model of that page): ${JSON.stringify(last?.resumed)} ${String(last?.error).split('\n').filter((l) => /imgpipe|stopped at/.test(l)).join(' | ').slice(0, 300)}`);
+      // let go (the whole NAND from the .BIN: the build reads the resource 0x8001, docs/hle-gaps/4.3.md 4.3.49): the build
+      // runs the pipeline block's texture program (S-PIPETEX) and the imgpro unit's band copies (S-PROCOPY), the object
+      // is made ready and S2 finishes with the film's picture
+      const after = {};
+      for (const r of recs.slice(n0)) for (const [pc, n] of Object.entries(r.hit_counts ?? {})) after[pc] = (after[pc] ?? 0) + n;
+      ok(resumed && last?.ok && after[h8(TEX_READY)] === 1 && after[h8(TEX_FAILED)] === undefined && after[h8(SETUP)] === 1,
+        `the film with Grain: let go, the build succeeds (the object made ready once, the failed build's path never) and the stock set-up runs: ${JSON.stringify(resumed?.resumed)} ${JSON.stringify(after)} ${String(last?.error ?? '').split('\n').filter((l) => /imgpipe|imgpro|stopped at|S-RESNAND/.test(l)).join(' | ').slice(0, 300)}`);
+      const exg = st('exif:DCIM/100OMSYS/*.JPG').exif?.ImageDescription ?? '';
+      ok(exg.includes(`FILM 3 ${looks.films[2].name}`), `the film with Grain: S2's picture is FILM 3's: ImageDescription ${JSON.stringify(exg)}`);
     } finally {
       const sum = g.close();
       ok(sum.pokes.length === 0 && sum.harness_inputs.length === 0, `the film with Grain: no poke and no harness input: ${JSON.stringify({ pokes: sum.pokes, harness: sum.harness_inputs })}`);
+      ok(['S-PIPETEX', 'S-PROCOPY'].every((l) => sum.stand_ins.includes(l)), `the film with Grain: the texture program and the copy in use: ${JSON.stringify(sum.stand_ins.filter((l) => /PIPE|PRO/.test(l)))}`);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -210,12 +228,100 @@ export async function caduceusSetupSession() {
   return t;
 }
 
+// Stock Grainy Film at S2 on E147 and E143 (docs/hle-gaps/4.3.md 4.3.49): E147's creative dial at ART, the picture mode
+// set to Grainy Film through the firmware's own settings write (a call the summary lists), S2; the stock set-up asks the cached
+// texture builder for its texture, whose build runs the pipeline block's texture program (S-PIPETEX) a column at a time
+// and copies the first band down the texture with the imgpro unit (S-PROCOPY), and the picture is written. The whole
+// NAND from the .BIN (openSession's nand 'bin'): the build reads the resource 0x8001, the large-data record 0x458c0800
+// of 2359296 bytes, which the extract does not keep. Controls: with the start's picture mode written back (E147's ART:
+// Pop Art, 100) the next shot never calls the builder; with the extract the same shot stops at that record's read
+// Each body's points (D, read on each): the stock set-up, its call of the cached texture builder and the return there,
+// the builder, its build, the build's request issue (one a column) and its band copy calls; the builder after the
+// build: its object's state byte (E147 +114, E143 +98) set 2 (ready), or on a failed build the release and a null
+// answer; the release's last free, which sets the state 0. E147 sets the art filter at the creative dial's ART, E143
+// takes setting 38017 as the picture mode as it is (TAKE's fill reads 40209 only where 38017 gives 6)
+const GRAIN = {
+  E147: { setup: 0x504987BB, back: 0x504989DC, builder: 0x504AC901, build: 0x504AE099, issue: 0x504AE332, copy: 0x504AE3B5, ready: 0x504AC9E4, failed: 0x504AC9D7, freed: 0x504AD39B, dial: 3 },
+  E143: { setup: 0x504970DD, back: 0x504972FE, builder: 0x504AAC40, build: 0x504AC38E, issue: 0x504AC602, copy: 0x504AC666, ready: 0x504AAD23, failed: 0x504AAD16, freed: 0x504AB6DA, dial: null },
+};
+// E147's caduceusSetupSession: the builder's ready and failed paths
+const TEX_READY = GRAIN.E147.ready, TEX_FAILED = GRAIN.E147.failed;
+const POPART = 100, GRAINY = 104;
+export async function grainyFilmSession() {
+  const t = tester(), { ok } = t;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const G = GRAIN[MODEL];
+  if (!G) { ok(false, `test_stillsetup --grain: the session needs OM_EMU_MODEL=E147 or E143, not ${MODEL}`); return t; }
+  const { SETUP, TXGET, BUILD, BUILD_ISSUE, BUILD_COPY, SETUP_BACK, TEX_READY, TEX_FAILED, TEX_FREED } = { SETUP: G.setup, TXGET: G.builder, BUILD: G.build,
+    BUILD_ISSUE: G.issue, BUILD_COPY: G.copy, SETUP_BACK: G.back, TEX_READY: G.ready, TEX_FAILED: G.failed, TEX_FREED: G.freed };
+  const { A } = await import('../src/fw/model.mjs');
+  // the settings read and write (E143 0x500417da and 0x5004188b, src/lab/rec.mjs and src/lab/camapp.mjs PROP_SET)
+  const GET = A(0x500417DA), PUT = A(0x5004188B);
+  const { openSession } = await import('../host/session.mjs');
+  const SHOT = 's1:down wait:300 s2:down wait:300 s2:up s1:up wait:5000'.split(' ');
+  const watch = [SETUP, TXGET, BUILD, BUILD_ISSUE, BUILD_COPY, SETUP_BACK, TEX_READY, TEX_FAILED, TEX_FREED].map(h8);
+  const shoot = (s, st) => {
+    st(`trace:${watch.join(',')}`);
+    const counts = {};
+    for (const tok of SHOT) for (const [pc, n] of Object.entries(st(tok).hit_counts ?? {})) counts[pc] = (counts[pc] ?? 0) + n;
+    st('trace:off');
+    return counts;
+  };
+  const c = (counts, a) => counts[h8(a)] ?? 0;
+  const mode = (st) => Number(st(`call:${h8(GET)}:d0=38017,d1=0,a0=0`).regs?.d0 ?? -1) & 0xff;
+  for (const nand of ['bin', 'extract']) {
+    const s = await openSession({ model: MODEL, nand, say: () => {} });
+    let failed = null;
+    const st = (tok) => { if (failed) return {}; const r = s.step(tok); if (!r.ok) failed = { tok, error: String(r.error) }; return r; };
+    try {
+      ['wait:1500', ...(G.dial === null ? [] : [`switch:creative_dial=${G.dial}`, 'wait:800'])].forEach(st);
+      const m0 = mode(st);
+      st(`call:${h8(PUT)}:d0=38017,d1=0,a0=0,a1=${GRAINY}`);
+      const m1 = mode(st);
+      ok(m1 === GRAINY, `the settings write gave the art filter Grainy Film: setting 38017 reads ${m1}, want ${GRAINY}`);
+      const c1 = shoot(s, st);
+      if (nand === 'extract') {
+        ok(failed && /S-RESNAND/.test(failed.error) && /0x458c0800\+2359296/.test(failed.error) && c(c1, TXGET) === 1,
+          `with the NAND extract, Grainy Film's build stops at the resource 0x8001's read (the large-data record the extract does not keep): ${JSON.stringify(c1)} ${JSON.stringify(failed)?.slice(0, 400)}`);
+        continue;
+      }
+      ok(!failed && c(c1, SETUP) === 1 && c(c1, TXGET) === 1 && c(c1, BUILD) === 1 && c(c1, SETUP_BACK) === 1,
+        `Grainy Film: the stock set-up asks the texture builder once, it builds once and comes back to the set-up: ${JSON.stringify(c1)} ${failed ? JSON.stringify(failed).slice(0, 600) : ''}`);
+      ok(c(c1, BUILD_ISSUE) === 4 && c(c1, BUILD_COPY) === 2,
+        `Grainy Film: the build's requests, one a 1536-pixel column of the 5184-pixel texture, 4, and its band copies down its 3888 rows, 2: ${c(c1, BUILD_ISSUE)}, ${c(c1, BUILD_COPY)}`);
+      ok(c(c1, TEX_READY) === 1 && c(c1, TEX_FAILED) === 0 && c(c1, TEX_FREED) === 1,
+        `Grainy Film: the build succeeds (the object made ready once, the failed build's release never) and the object is freed once after the shot: ${c(c1, TEX_READY)}, ${c(c1, TEX_FAILED)}, ${c(c1, TEX_FREED)}`);
+      const ex = st('exif:DCIM/100OMSYS/*.JPG');
+      ok(ex.ok && /OM-[13]/.test(ex.exif?.Model ?? ''), `Grainy Film: S2 wrote its picture: ${JSON.stringify(ex.exif?.Model)} ${failed ? JSON.stringify(failed).slice(0, 300) : ''}`);
+      // the control, after (E143: a Grainy Film shot after another shot of the session stops at nav's event-storm
+      // guard, docs/hle-gaps/4.3.md 4.3.49): the picture mode the start had, the builder never called
+      st(`call:${h8(PUT)}:d0=38017,d1=0,a0=0,a1=${m0}`);
+      const m2 = mode(st), c2 = shoot(s, st);
+      ok(!failed && m2 === m0 && (G.dial === null ? m0 !== GRAINY : m0 === POPART) && c(c2, TXGET) === 0 && c(c2, BUILD) === 0,
+        `${G.dial === null ? 'the start\'s picture mode' : 'ART at its own art filter'} again (setting 38017 ${m2}, the start's ${m0}${G.dial === null ? '' : `, want Pop Art ${POPART}`}): the texture builder never: ${JSON.stringify(c2)} ${failed ? JSON.stringify(failed).slice(0, 300) : ''}`);
+    } finally {
+      const sum = s.close();
+      if (nand === 'bin') {
+        ok(['S-PIPETEX', 'S-PROCOPY', 'A-IMGPIPE-1', 'A-IMGPRO-1'].every((l) => sum.stand_ins.includes(l)), `Grainy Film: the stand-ins in use name the texture program and the copy: ${JSON.stringify(sum.stand_ins.filter((l) => /PIPE|PRO/.test(l)))}`);
+        ok(sum.pokes.length === 0 && sum.harness_inputs.length === 0, `no poke and no harness input (the settings write is a call): ${JSON.stringify({ pokes: sum.pokes, harness: sum.harness_inputs })}`);
+      }
+    }
+  }
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const all = !process.argv.includes('--session') && !process.argv.includes('--caduceus');
+  const all = !['--session', '--caduceus', '--grain'].some((x) => process.argv.includes(x));
   let fail = 0;
   if (all || process.argv.includes('--session')) {
     const s = await stillSetupSession();
     console.log(`E147's still set-up at each creative-dial position: ${s.checks - s.bad.length}/${s.checks}`);
+    s.bad.forEach((x) => console.log('  ', x));
+    fail += s.bad.length;
+  }
+  if (all || process.argv.includes('--grain')) {
+    const s = await grainyFilmSession();
+    console.log(`${process.env.OM_EMU_MODEL ?? 'E143'}'s Grainy Film at S2: ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));
     fail += s.bad.length;
   }

@@ -28,7 +28,10 @@
 //   work buffer in bank 0x5a left as it was) and the memory program with the prefilter (OK in playback, camapp 3),
 //   also into the image format 3079's two planes (E146's and E147's face detection, docs/hle-gaps/4.3.md 4.3.42: the
 //   luma a byte a pixel, the chroma plane's rows the even rows' Cb Cr pairs, nothing beside either) and its refusals
-//   (the chroma plane's address not written, the planes overlapping).
+//   (the chroma plane's address not written, the planes overlapping); S-PIPETEX's texture program (E147's Grainy Film
+//   texture build, docs/hle-gaps/4.3.md 4.3.49): a run with no pixel written and the memory program's end, and its
+//   refusals (the stages' page under another mask A, the memory program's input code, another destination size, a
+//   source off the bus's memory, a word not written).
 // The firmware's own driver on the model runs in test_camapp.mjs (playDecodeSession, control camapp 3).
 //   node emu/test/test_imgpipe.mjs
 import { createMachine } from '../src/machine.mjs';
@@ -492,6 +495,49 @@ export function imgpipeUnits() {
   ok(refused(/\+0x220/, mgo), `the memory program: a go without +0x220 = 1 is refused: ${said.slice(said.indexOf('('))}`);
   memory({}, { codec: true });
   ok(refused(/codec's start in a program without the codec/, mgo), `the memory program: a codec start in it is refused: ${said.slice(said.indexOf('('))}`);
+
+  // ---- S-PIPETEX, the texture program (docs/hle-gaps/4.3.md 4.3.49), as E147's Grainy Film texture build writes it (X):
+  // masks A 0x80041 (bit 6, the stages' block at +0x1000, whose page is storage only after this mask A), the build's
+  // input words, a 1536 x 1536 source on the bus's memory, a 3074 destination of the same size off it (E147's
+  // 0x4dfd4400), the memory program's go; no pixel written, the memory program's end after RUN_NS
+  const TSRC = 0xA0400000, TDST = 0x4DFD4400, TW = 1536;
+  const texture = (over = {}, { masks = [0x80041, 0x100001, 0], skip = [] } = {}) => {
+    wr(0x2d8, 0x400021); wr(0x2e8, 0x400000); wr(0x2e0, 0); wr(0x2f4, 0x200002a); wr(0x2f8, 0x2611); rd(0x2f8);
+    wr(0x004, masks[0]); wr(0x014, masks[1]); wr(0x01c, masks[2]); wr(0x2b4, rd(0x2b4));
+    const words = { 0x46c: 0x60, 0x470: 0, 0x474: 0x76543210, 0x47c: 0, 0x480: 1, 0x484: 0x10000, 0x1014: 0, 0x1018: 0, 0x1080: 0x1113105, 0x1084: 0x1000,
+      [P.pitch]: 0x288, [P.format]: 0x1000002, 0xb478: 0x1a40003, [P.src_size]: TW << 16 | TW, [P.src]: TSRC >>> 4, [P.dst]: TDST >>> 4,
+      [P.dcx]: -((TW - 1) << 11), [P.dcy]: -((TW - 1) << 11), [P.dst_size]: TW << 16 | TW, [P.dst_last]: (TW - 1) << 16 | (TW - 1), 0xb470: 0x47f, ...over };
+    for (const [o, v] of Object.entries(words)) if (!skip.includes(+o)) wr(+o, v);
+    wr(0x034, 0x100001); wr(0x03c, 0); wr(0x0cc, 0); wr(0x024, 0x80000); wr(0x220, 1); wr(0x13c, 0x100000); wr(0x140, 0); wr(0x0e8, 0x100000);
+  };
+  const tsent = new Uint8Array(4096).fill(0x5a);
+  bus.write(TSRC, tsent);
+  t0 = clock.t;
+  const truns = u.texture_runs;
+  texture();
+  mgo();
+  const tbusy = u.busy() && !intc.high(irq);
+  clock.advance(t0 + RUN_NS);
+  {
+    const last = u.last();
+    ok(tbusy && !u.busy() && u.texture_runs === truns + 1 && last.texture === true && last.src === TSRC && last.dst === TDST && last.width === TW && last.height === TW
+      && mem(TSRC, tsent.length).every((b) => b === 0x5a) && rd(0xb47c) === 1 && rd(0x120) === 0x100000 && intc.high(irq),
+      `the texture program: a run, after RUN_NS the memory program's end (the resizer's +0xb47c bit 0, +0x120 bit 20, IRQ 288), nothing written: ${JSON.stringify(last)}`);
+  }
+  ack(); end();
+  // controls: the stages' block's page with another mask A (the memory program's) is outside the map; the memory
+  // program's input code, a destination of another size, a source off the bus's memory and a word left unwritten are
+  // refused at the go
+  ok(refused(/UNKNOWN write 0x9c201014/, () => texture({}, { masks: [0x80201, 0x100001, 0] })), `the texture program: the page +0x1000 under the memory program's mask A is a bus error: ${said.slice(said.indexOf('UNKNOWN')) || 'no bus error'}`);
+  for (const [name, re, over] of [['the memory program\'s input code 4', /texture program's input unit \+0x47c/, { 0x47c: 4 }],
+    ['a destination of another size', /not its source's size/, { [P.dst_size]: TW << 16 | (TW - 2), [P.dst_last]: (TW - 1) << 16 | (TW - 3) }],
+    ['a source off the bus\'s memory', /texture's source's .* not on the bus's memory/, { [P.src]: 0x90000000 >>> 4 }]]) {
+    texture(over);
+    ok(refused(re, mgo), `the texture program: ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+  }
+  texture({}, { skip: [0x484] });
+  ok(refused(/texture program's \+0x484 not written/, mgo), `the texture program: an input word not written since the last run is refused: ${said.slice(said.indexOf('('))}`);
+  ok(u.texture_runs === truns + 1, `none of the refused texture programs ran (${u.texture_runs - truns})`);
 
   // ---- the full-size decode and the memory program with the prefilter (docs/hle-gaps/4.3.md 4.3.38), as OK in
   // playback runs them under camapp 3: the decode's words without the map's and the prefilter's (A 0x80001), the

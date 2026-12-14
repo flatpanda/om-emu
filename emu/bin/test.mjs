@@ -57,8 +57,9 @@
 // display options and OSD policy on E143 and E147 (test_tools.mjs), a Caduceus film's values below the pixels on E147
 // with OM_CADUCEUS (test_looks.mjs), its hue and lightness, Blacks and Whites and split toning hooks on their outputs
 // with OM_CADUCEUS (test_lookhooks.mjs), its Grain's camera route to combiner 1's gain and its halation pass on pixels
-// by calls with OM_CADUCEUS (test_lookcode.mjs), E147's still set-up at each creative-dial position and, with
-// OM_CADUCEUS, Caduceus' .hook_su run by S2 at COLOR (test_stillsetup.mjs), TAKE's shot allocated and freed over 20
+// by calls with OM_CADUCEUS (test_lookcode.mjs), E147's still set-up at each creative-dial position, stock Grainy
+// Film's texture build at S2 on E147 and E143 and, with OM_CADUCEUS, Caduceus' .hook_su run by S2 at COLOR
+// (test_stillsetup.mjs), TAKE's shot allocated and freed over 20
 // pictures on E143, E146 and E147 (test_shotalloc.mjs), 8 full shots under camapp 3 on E143, E146 and E147 with
 // SERV_MAIN started and its control stopping at the fifth (test_servmain.mjs), TAKE's own fills of the shot against S-EXIFPRM's copies
 // on the same three (test_takefills.mjs), the EXIF FNumber and ISO from TAKE_MAIN's own fills on the default route on
@@ -1464,14 +1465,17 @@ if (take("Caduceus look code by calls")) {
   bad += lu.bad.length + (r === null || r.status === 0 ? 0 : 1);
 }
 // E147's still set-up (test_stillsetup.mjs): a shot at each creative-dial position, the constructor the picture mode
-// selects; with OM_CADUCEUS, Caduceus' .hook_su run by S2 at COLOR; each in a process of its own on E147
+// selects; stock Grainy Film's texture build at S2 on E147 and E143 (S-PIPETEX, S-PROCOPY; the whole NAND from the
+// .BIN); with OM_CADUCEUS, Caduceus' .hook_su run by S2 at COLOR and its Grain route's texture; each in a process of
+// its own
 if (take("E147's still set-up")) {
-  const one = (arg) => spawnPool(process.execPath, [new URL('../test/test_stillsetup.mjs', import.meta.url).pathname, arg], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
-  const [r, c] = await Promise.all([one('--session'), process.env.OM_CADUCEUS ? one('--caduceus') : null]);
+  const one = (arg, m = 'E147') => spawnPool(process.execPath, [new URL('../test/test_stillsetup.mjs', import.meta.url).pathname, arg], { env: { ...process.env, OM_EMU_MODEL: m } });
+  const [r, g, g3, c] = await Promise.all([one('--session'), one('--grain'), one('--grain', 'E143'), process.env.OM_CADUCEUS ? one('--caduceus') : null]);
   const lines = (x) => (x.stdout + x.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || x.status !== 0);
-  console.log(`E147's still set-up: dial ${r.status === 0 ? 'ok' : 'FAILED'}; Caduceus ${c === null ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : c.status === 0 ? 'ok' : 'FAILED'}`);
-  [...(r.status === 0 ? [] : lines(r)), ...(c === null || c.status === 0 ? [] : lines(c))].forEach((l) => console.log('  ', `E147: ${l.trim()}`));
-  bad += (r.status === 0 ? 0 : 1) + (c === null || c.status === 0 ? 0 : 1);
+  console.log(`E147's still set-up: dial ${r.status === 0 ? 'ok' : 'FAILED'}; Grainy Film ${g.status === 0 ? 'ok' : 'FAILED'} (E143 ${g3.status === 0 ? 'ok' : 'FAILED'}); Caduceus ${c === null ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : c.status === 0 ? 'ok' : 'FAILED'}`);
+  [...(r.status === 0 ? [] : lines(r)), ...(g.status === 0 ? [] : lines(g)), ...(c === null || c.status === 0 ? [] : lines(c))].forEach((l) => console.log('  ', `E147: ${l.trim()}`));
+  (g3.status === 0 ? [] : lines(g3)).forEach((l) => console.log('  ', `E143: ${l.trim()}`));
+  bad += (r.status === 0 ? 0 : 1) + (g.status === 0 ? 0 : 1) + (g3.status === 0 ? 0 : 1) + (c === null || c.status === 0 ? 0 : 1);
 }
 // H-SHOTALLOC over 20 consecutive pictures (test_shotalloc.mjs): TAKE's shot table and MM's handles left as found
 // after each, on E143, E146 and E147, each in a process of its own

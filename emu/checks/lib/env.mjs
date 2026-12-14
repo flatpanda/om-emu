@@ -114,6 +114,28 @@ export function loadNand() {
   try { checkNand(sha256(b)); } catch (e) { throw new Error(`${NAND}: ${e.message}`); }
   return (nand = extractSource(decodeExtract(b)));
 }
+// The whole NAND from the model's .BIN (its path in BLOBS.sha256, fw/ or fw/old/, else $OM_FW_DIR/<its name>; checked
+// against its BLOBS.sha256 pin), for a session that reads a record the extract does not keep (one above 64 KiB: E147's
+// Grainy Film texture source, the large-data record 0x458c0800 of 2359296 bytes, docs/hle-gaps/4.3.md 4.3.49): the
+// container's blocks in the NAND window as nandSource serves them (src/fw/nand.mjs; H-RESINIT still takes the resource
+// block's body from env.resBlock). Null on a body without res_nand; a missing or other .BIN throws.
+let nandBin;
+export async function loadNandBin() {
+  if (nandBin !== undefined) return nandBin;
+  if (!NAND) return (nandBin = null);
+  const { binPin } = await import('../../host/blobs.mjs');
+  const { walk } = await import('../../src/fw/olyfw.mjs');
+  const { nandSource } = await import('../../src/fw/nand.mjs');
+  const pin = binPin(MODEL_INFO);
+  if (!pin) throw new Error(`${MODEL_INFO.bin}: no BLOBS.sha256 pin for the .BIN`);
+  const file = [path.join(REPO, pin.rel), process.env.OM_FW_DIR && path.join(path.resolve(REPO, process.env.OM_FW_DIR), MODEL_INFO.bin), process.env.OM_FW_DIR && path.resolve(process.env.OM_FW_DIR, MODEL_INFO.bin)].find((f) => f && fs.existsSync(f));
+  if (!file) throw new Error(`${MODEL_INFO.bin}: not in ${pin.rel} nor $OM_FW_DIR (the whole NAND is read from the .BIN)`);
+  const h = sha256(readBytes(file));
+  if (h !== pin.sha256) throw new Error(`${file}: sha256 ${h.slice(0, 16)}..., BLOBS.sha256 pins ${pin.sha256.slice(0, 16)}...`);
+  const fd = fs.openSync(file, 'r'), size = fs.fstatSync(fd).size;
+  const read = (off, len) => { const b = new Uint8Array(len); fs.readSync(fd, b, 0, len, off); return b; };
+  return (nandBin = nandSource(read, (await walk(read, size)).blocks));
+}
 // The sub-CPU's own image for OM_EMU_SCPU=native (src/lab/scpum4.mjs; src/fw/models.mjs scpu_lle): the body's SCPU
 // block from unpacked/<code>, refused when it is not the one scpu_lle pins; null on a body without one (its lab keeps
 // S-SCPUDEV). bin/fetch-fw.mjs makes only the main and resource blocks; a full unpack makes this one (BLOBS.md).

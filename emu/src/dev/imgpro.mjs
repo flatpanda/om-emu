@@ -45,6 +45,13 @@
 //           (the word's phase there is not read)
 //   the destination: bus addresses (src/dev/bus.mjs: the DRAM at 0xa0000000 and the live-view banks); a range outside
 //           them is UNKNOWN
+// S-PROCOPY (docs/hle-gaps/4.3.md 4.3.49; X, E147: Grainy Film's texture build 0x504ae099, its band copies through
+// 0x5048fceb): mode +0x380 = 0, kind 13's linear copy (0x5050af26: +0x080 the source >> 4, +0x084 the destination >> 4,
+// +0x390 both low 7 bits, +0x384 the count; X: 0x4dfd4400 to 0x4ef04400, 0xf30000 bytes, 1536 rows of the texture's
+// 10368), only between two ranges neither of which touches the bus's memory (the texture's area lies outside it, X):
+// the lab holds no byte there, so the run moves none and raises its end after A-IMGPRO-1's time. A copy with either
+// range on the bus's memory is refused (what the unit does with the bytes is not modelled), and so is one whose
+// +0x080 / +0x084 and +0x390 disagree.
 // A-IMGPRO-1: a run's bytes are written and its end raised RUN_NS of lab time after the start (I: the unit's time is
 // not known; the firmware waits for the interrupt up to 1000 ms, 0x5049362a, so only the lab's pace depends on it).
 // A width other than 4, an unaligned access, an address outside the map, a debugger write and a start while a run is in
@@ -66,6 +73,8 @@ const PARAMS = new Set([...Array.from({ length: 19 }, (_, i) => 0x080 + 4 * i), 
 // a fill mode's words, each of which kind 14's set-up writes before every start of that mode (0x5050b118..b5)
 const FILL_WORDS = { 4: [0x084, 0x384, 0x390, 0x398], 5: [0x084, 0x0b8, 0x390, 0x394, 0x398, 0x39c] };
 const OP_FILL = 3, LINEAR = 4, RECT = 5;
+// S-PROCOPY: kind 13's linear copy, the mode and its words (0x5050af26)
+const COPY = 0, COPY_WORDS = [0x080, 0x084, 0x384, 0x390];
 // A-IMGPRO-1: 1 ms of lab time a run
 export const RUN_NS = 1e6;
 const RUNS_KEPT = 16;
@@ -82,6 +91,7 @@ export class Imgpro {
     this.written = new Set();          // the parameter words written since the last start
     this.due = Infinity; this.pending = null;
     this.runs = 0; this.touched = false;
+    this.copies = 0;                   // S-PROCOPY: the linear copies between ranges off the bus's memory (no byte moved)
     this.log = [];                     // the newest runs: {n, t_ns, op, mode, dst, bytes, rows, pitch, value}
     this.dropped = 0;
     intc.drive(this.cfg.irq);
@@ -134,6 +144,7 @@ export class Imgpro {
   // A start: the run's operation from the parameters written since the last start, or the reason it is refused
   start() {
     const op = this.r(OP), mode = this.r(MODE);
+    if (op === OP_FILL && mode === COPY) return this.startCopy();
     if (op !== OP_FILL || (mode !== LINEAR && mode !== RECT)) return `op ${op} mode ${mode}: only kind 14's fills (op 3, modes 4 and 5) are modelled`;
     const need = [OP, MODE, ...FILL_WORDS[mode]].filter((o) => !this.written.has(o));
     if (need.length) return `the fill's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last start`;
@@ -160,6 +171,27 @@ export class Imgpro {
     if (!this.bus.span(dst, bytes) || !this.bus.span(last, bytes) || (rows > 1 && !this.bus.span(dst, last + bytes - dst))) return `the fill's ${rows} rows of ${bytes} bytes from ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
     this.runs += 1;
     this.pending = { n: this.runs, t_ns: this.clock.t, op, mode, dst, bytes, rows, pitch, value };
+    this.written.clear();
+    this.armed = false;
+    this.due = this.clock.t + RUN_NS;
+    return null;
+  }
+  // S-PROCOPY: kind 13's linear copy (mode 0), between two ranges off the bus's memory: no byte moved, the end raised
+  startCopy() {
+    const need = [OP, MODE, ...COPY_WORDS].filter((o) => !this.written.has(o));
+    if (need.length) return `the linear copy's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last start`;
+    const extra = [...this.written].filter((o) => o !== OP && o !== MODE && !COPY_WORDS.includes(o));
+    if (extra.length) return `${extra.map((o) => '+0x' + o.toString(16)).join(', ')} written since the last start: kind 13's linear copy writes only its own words`;
+    const lo = this.r(0x390), bytes = this.r(0x384), src = (this.r(0x080) << 4) >>> 0, dst = (this.r(0x084) << 4) >>> 0;
+    if (lo > 127 || (src & 0x70) !== (lo & 0x70) || (dst & 0x70) !== (lo & 0x70)) return `the linear copy's +0x080 ${hex8(this.r(0x080))}, +0x084 ${hex8(this.r(0x084))} and +0x390 ${hex8(lo)} disagree`;
+    const from = ((src & ~0x7f) | lo) >>> 0, to = ((dst & ~0x7f) | lo) >>> 0;
+    if (!bytes) return 'an empty linear copy';
+    // any byte of either range on the bus's memory: the copy would move bytes the lab holds (not modelled)
+    const touches = (a) => { for (let o = 0; o < bytes; o += 0x1000) if (this.bus.span(a + o, 1)) return true; return this.bus.span(a + bytes - 1, 1); };
+    if (touches(from) || touches(to)) return `the linear copy of ${bytes} bytes from ${hex8(from)} to ${hex8(to)} touches the bus's memory: only a copy off it (no byte held) is modelled`;
+    this.runs += 1;
+    this.copies += 1;
+    this.pending = { n: this.runs, t_ns: this.clock.t, op: OP_FILL, mode: COPY, src: from, dst: to, bytes, rows: 0, pitch: bytes, value: null };
     this.written.clear();
     this.armed = false;
     this.due = this.clock.t + RUN_NS;

@@ -156,6 +156,18 @@
 // the codec's work in bank 0x5a (0xc620f400). A-IMGPIPE-6 (I): with the map off the resizer passes the codec's picture
 // 1:1 (+0xb514 / +0xb518 hold the view's start again and are not used). The next go is the memory program with the
 // prefilter, from 0xcfbd5400 to 900 x 600 in the live-view bank's second element 0x9a43e000, which IMG1 then shows.
+// S-PIPETEX, the texture program (docs/hle-gaps/4.3.md 4.3.49; X, E147: the cached texture builder 0x504ac901's build
+// 0x504ae099, a request of kind 3 with the stage 0xf002 issued through 0x50494b24, for Grainy Film's texture): masks
+// A 0x80041 (the input unit +0x400, bit 6 the stages' block at +0x1000, which the set-up writes through 0x50482e53 at
+// 0x50482e5c and on, bit 19), B 0x100001, C 0; the memory program's go (MEM_GO, +0x0f4 = 0); the input unit's words
+// +0x470 = 0, +0x474 = 0x76543210, +0x47c = 0, +0x480 = 1, +0x484 = 0x10000 (not the memory program's 3074 code 4), a
+// source of the resource 0x8001's 1536 x 1536 (+0xb548, the build's 0x504ae105..; the resource's size 2359296 bytes,
+// a byte a pixel, I) at +0xb550 << 4, its pitch +0x46c bits 16..3 in units of 128 bytes, and a 3074 destination of the
+// same size (+0xb5a0; A bits 8 and 9 clear, no prefilter and no map) at +0xb560 << 4. What the stages' unit makes of
+// the source (the grain's texture) is not read: the model writes nothing to the destination and raises the memory
+// program's end (+0x120 bit 20, the resizer's +0xb47c bit 0) A-IMGPIPE-1's time after the go, which the go enables
+// (+0x13c = 0x100000) and whose wait otherwise gives up after 1 s of lab time (X). The page +0x1000..+0x1600 is
+// storage only after the set-up wrote this program's mask A (+0x004, its first write, E147 0x50481b81; X).
 // A width other than 4, an unaligned access, an address outside the map, a read of a word the driver does not read,
 // a write of a block word the decode does not write, a debugger write and a start while a run is in progress are
 // UNKNOWN (a bus error, printed for a CPU access). Built by the machine on a board that gives imgpipe
@@ -254,6 +266,11 @@ const MEM_PF_NEED = [P.pf, P.pfx, P.pfx2, P.pfy, P.pfy2, P.pf_b, P.pfx_b, P.pfx2
 const MEM_GO = [[0x034, 0x100001], [0x03c, 0], [0x0cc, 0], [0x024, 0x80000], [0x220, 1], [0x13c, END_BIT], [0x0e8, 0x100000]];
 const MEM_INPUT = [[0x470, 0x10000], [0x474, 0x76543210], [0x47c, 4], [0x480, 1], [0x484, 0x10000]];
 const MEM_PITCH = 0x46c, MEM_HALF = 0xb554;
+// S-PIPETEX: the texture program's mask A (the input unit, the stages' block, bit 19), its input unit's words, the
+// stages' block's page (STILL_RANGES' first) and the words it needs written since the last run (X, E147's build)
+const TEX_A = 0x80041, TEX_PAGE = [0x1000, 0x1600], TEX_PITCH_BYTES = 128;
+const TEX_INPUT = [[0x470, 0], [0x474, 0x76543210], [0x47c, 0], [0x480, 1], [0x484, 0x10000]];
+const TEX_NEED = [P.src, P.src_size, P.dst_size, P.dst_last, P.dst, P.format, P.pitch, MEM_PITCH, RSZ_ENABLE, ...TEX_INPUT.map(([o]) => o)];
 const MEM_NEED = [P.src, P.src_size, P.cx, P.cy, P.ccx, P.ccy, P.ax, P.ay, P.axy, P.ayx, P.cax, P.cay, P.x0, P.y0, P.dcx, P.dcy,
   P.dst_size, P.dst_last, P.dst, P.format, P.pitch, MEM_PITCH, MEM_HALF, ...MEM_INPUT.map(([o]) => o)];
 const J_DECODE = 0x8004, J_START = 1, J_MODE2 = 0x8002, J_LIMIT = 0xffff;
@@ -325,6 +342,7 @@ export class ImgPipe {
     this.direct_runs = 0; this.memory_runs = 0; this.full_runs = 0;   // the direct and the memory program's runs (A-IMGPIPE-3, A-IMGPIPE-4)
     this.planar_runs = 0;              // the runs into the image format 3079's two planes (A-IMGPIPE-7)
     this.reduced_runs = 0;             // the decodes through the reduction unit (A-IMGPIPE-8)
+    this.texture_runs = 0;             // S-PIPETEX: the texture program's runs (no pixel written)
     this.still = false;                // S-PIPESTILL: the still's program accepted as storage (src/lab/rec.mjs)
     this.still_gos = [];               // its newest goes: {n, t_ns, masks: [A, B, C], starts: {0x024, 0x0e8, 0x0f4}, words}
     this.still_n = 0;
@@ -345,8 +363,11 @@ export class ImgPipe {
   }
   known(off) {
     if (off < 0x300) return OWN.has(off) || (this.still && STILL_OWN.has(off));
-    return RANGES.some(([lo, hi]) => off >= lo && off < hi) || (this.still && this.still_ranges.some(([lo, hi]) => off >= lo && off < hi));
+    return RANGES.some(([lo, hi]) => off >= lo && off < hi) || (this.still && this.still_ranges.some(([lo, hi]) => off >= lo && off < hi))
+      || (this.texture() && off >= TEX_PAGE[0] && off < TEX_PAGE[1]);
   }
+  // S-PIPETEX: the set-up of the texture program in progress (its mask A written since the last go)
+  texture() { return this.written.has(0x004) && this.r(0x004) === TEX_A; }
   // S-PIPESTILL: the resizers' programs' sizes in words as the body's copy writes them ({1: n1, 2: n2}; E143 5026 and
   // 32, E146 and E147 5029 and 32: src/lab/rec.mjs resizerCopy)
   still_programs(words) {
@@ -374,10 +395,10 @@ export class ImgPipe {
       this.regs[off >> 2] = 0; return;
     }
     if (off === COMMIT) { this.regs[off >> 2] = (value & ~0xff) >>> 0; return; }
-    if (off === GO.at(-1)[0] && value === 0 && this.written.has(0x004) && MEM_A.includes(this.r(0x004)) && MEM_MASKS.every(([o, v]) => this.written.has(o) && this.r(o) === v)) {
-      // the memory program's go
+    if (off === GO.at(-1)[0] && value === 0 && this.written.has(0x004) && (MEM_A.includes(this.r(0x004)) || this.texture()) && MEM_MASKS.every(([o, v]) => this.written.has(o) && this.r(o) === v)) {
+      // the memory program's go, or the texture program's (S-PIPETEX)
       if (this.busy()) return no('a start while a run is in progress');
-      const why = this.startMemory();
+      const why = this.texture() ? this.startTexture() : this.startMemory();
       this.written.clear(); this.jwritten.clear(); this.started = false;
       if (why) return no(why);
       this.regs[off >> 2] = value;
@@ -638,6 +659,35 @@ export class ImgPipe {
     this.due = this.clock.t + RUN_NS;
     return null;
   }
+  // S-PIPETEX: the texture program's go (the memory program's, with the mask A 0x80041): its words checked, nothing
+  // computed (what the stages' unit makes of the source is not read), the end raised after A-IMGPIPE-1's time
+  startTexture() {
+    const r = (o) => this.r(o);
+    const bad = MEM_GO.filter(([o, v]) => !this.written.has(o) || r(o) !== v);
+    if (bad.length || this.written.has(0x0c8)) return `the texture program's go ${bad.map(([o]) => `+0x${o.toString(16)} ${hex8(r(o))}`).join(', ')}${this.written.has(0x0c8) ? ', +0xc8 written' : ''}: only 0x5048198b's go without the codec is modelled`;
+    if (this.started) return 'the codec\'s start in a program without the codec';
+    const need = TEX_NEED.filter((o) => !this.written.has(o));
+    if (need.length) return `the texture program's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
+    if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
+    const ibad = TEX_INPUT.filter(([o, v]) => r(o) !== v);
+    if (ibad.length) return `the texture program's input unit ${ibad.map(([o]) => `+0x${o.toString(16)} ${hex8(r(o))}`).join(', ')}: only the texture build's words are modelled`;
+    const w = r(P.src_size) & 0xffff, h = r(P.src_size) >>> 16, spitch = ((r(MEM_PITCH) >>> 3) & 0x3fff) * TEX_PITCH_BYTES, src = (r(P.src) << 4) >>> 0;
+    if (!w || !h || spitch < w) return `the texture's source ${w} x ${h} at a pitch of ${spitch} bytes`;
+    if (r(P.dst_size) !== r(P.src_size)) return `the texture's destination ${hex8(r(P.dst_size))} is not its source's size ${hex8(r(P.src_size))} (no map: a scale is not modelled)`;
+    if (!this.bus.span(src, (h - 1) * spitch + w)) return `the texture's source's ${h} rows of ${w} bytes from ${hex8(src)} (pitch ${spitch}) are not on the bus's memory`;
+    const fmt = r(P.format) & 0x10f;
+    if (fmt !== FORMAT_3074) return `the texture's output format word ${hex8(r(P.format))}: only the image format 3074 is modelled`;
+    if (r(P.dst_last) !== (((h - 1) << 16) | (w - 1)) >>> 0) return `the texture's last pixel ${hex8(r(P.dst_last))}`;
+    // the destination is not written, so it need not be on the bus's backed ranges (X: E147's 0x4dfd4400 is not)
+    const dst = (r(P.dst) << 4) >>> 0, pitch = ((r(P.pitch) >>> 3) & 0x3fff) * PITCH_BYTES;
+    if (pitch < 2 * w) return `the texture's rows of ${2 * w} bytes at a pitch of ${pitch}`;
+    this.runs += 1;
+    this.texture_runs += 1;
+    // no rows: the destination keeps its bytes
+    this.pending = { rec: { n: this.runs, t_ns: this.clock.t, texture: true, src, src_pitch: spitch, width: w, height: h, work: null, dst, pitch, dst_width: w, dst_height: h, o80: r(TEX_PAGE[0] + 0x80) >>> 0 }, out: null, row: 0 };
+    this.due = this.clock.t + RUN_NS;
+    return null;
+  }
   // The direct program's go (0x50481bd1, the go 0x504814d2 takes where the mask B has none of bits 20, 21 and 23): the
   // codec decodes the stream into the request's destination, no unit after it. A-IMGPIPE-3: its output is the 4:2:2
   // picture as the image format 3074's pairs Y Cb Y Cr, rows +0xb010 << 4 bytes apart from +0xb00c << 4, and its end
@@ -688,7 +738,7 @@ export class ImgPipe {
     if (this.due > at) return;
     const { rec, out, row, c } = this.pending;
     this.due = Infinity; this.pending = null;
-    for (let y = 0; y < rec.dst_height; y++) this.bus.write(rec.dst + y * rec.pitch, out, y * row, row);
+    if (out) for (let y = 0; y < rec.dst_height; y++) this.bus.write(rec.dst + y * rec.pitch, out, y * row, row);
     if (c) for (let y = 0; y < c.rows; y++) this.bus.write(c.dst + y * rec.pitch, c.out, y * row, row);
     this.log.push(rec);
     if (this.log.length > RUNS_KEPT) { this.log.shift(); this.dropped += 1; }

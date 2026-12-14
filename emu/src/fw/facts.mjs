@@ -1232,6 +1232,21 @@ export function settingsChain(img, init) {
   return found.size ? [...found.values()][0] : undefined;
 }
 
+// The settings store's reset (docs/hle-gaps/4.7.md 4.7.35), read from the settings-DB init (E143 0x503c5473,
+// disassembly notation): where the store reads blank, the init keeps setting 15260 and resets the store, `mov
+// 15260,d0` (2c 9c 3b), the getter's call (7 bytes), `mov d0,d2; clr d0; mov d0,d1` (82 00 81), the reset's call (E143
+// 0x503c54a0 -> 0x503d9cdd, E146 0x503c5e4b -> 0x503d5dae, E147 0x503cfdc3 -> 0x503e38a3; D, their disassembly). The
+// reset writes every id's default into the property, the working copy and both rows, fills the custom banks and
+// writes the defaults again (4.7.35). The run is looked for in the init's first STORE_RESET_SPAN bytes. Returns the
+// reset's entry (disassembly notation); throws where the init holds no such run or more than one.
+const STORE_RESET_SPAN = 0x80, STORE_RESET_RUN = [0x2c, 0x9c, 0x3b, 0xdd, null, null, null, null, null, null, 0x82, 0x00, 0x81];
+export function storeReset(img, dbInit) {
+  const o0 = dbInit - 0x50000000, at = [];
+  for (let o = o0; o < o0 + STORE_RESET_SPAN; o++) if (bytesAt(img, o, STORE_RESET_RUN) && callAt(img, o + STORE_RESET_RUN.length)?.len === 7) at.push(o + STORE_RESET_RUN.length);
+  if (at.length !== 1) throw new Error(`storeReset: ${at.length} runs of setting 15260's read and the reset's call in the settings-DB init ${h8(dbInit)}'s first ${STORE_RESET_SPAN} bytes, want one`);
+  return 0x50000000 + callAt(img, at[0]).to;
+}
+
 // The modules' static constructor tables (fact 'ctors', src/lab/osd.mjs MM_CTOR_TABLE and src/lab/menu.mjs
 // CTOR_TABLES), as the module loader's constructor runner reads them: for a module, `mov N,d2; cmp 0,d2; beq; mov
 // T,a2` and on to the loop `mov (a2),a0; add -32,sp; calls (a0); add 32,sp; inc4 a2; add -4,d2; bgt` (directly or by a

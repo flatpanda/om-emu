@@ -17,7 +17,15 @@
 //   whose rows are not wired and whose image compares 0x1235 nowhere (E143's and E146's once, the entry's). Session
 //   (the default start): E147 refuses js_left as not wired and does not list H-JSINJECT; the entry called with
 //   0x1234 (left, then the centre) answers 1 and passes nothing on, where E143's and E146's pass 0x02021234 on twice
-//   node emu/test/test_monitorpos.mjs [units|session]
+//   monitorPosReset    the store's reset (src/fw/facts.mjs storeReset; docs/hle-gaps/4.7.md 4.7.35): on E143 the
+//                      defaults of MODE_RECVIEW 19, MODE_LV_STATE 452, MODE_SELF_SHOT 678 and MODE_SELF_SHOT_ONOFF
+//                      823 (E147: 824; each by the body's name table) 0, 0, 0, 1 with no region override and no
+//                      mode-dependent default for them, and the
+//                      factory reset's call reaching the reset; in a session on each body the blank store's start
+//                      runs the reset once, the open reads 0, 1 (H-LVSTATE over the reset's 0), 0, 1, and the reset
+//                      run again after other values were written (30, 1, 1, 0: the control that each is written)
+//                      gives back 0, 0, 0, 1 (on E143 in the nine custom banks too)
+//   node emu/test/test_monitorpos.mjs [units|session|reset]
 // The Shooting module's monitor word on each body (play.mjs MONITOR_POSITION through the port: E143 0x6035e87c, E146
 // 0x6035d55c, E147 0x60366eb8, 4.7.21), the control that moves the AF target left (E147: the arrows; its UI_IN takes
 // no multi-selector, 4.7.33) and whether the body's code entry takes the multi-selector's codes
@@ -163,10 +171,79 @@ export async function monitorPosSession() {
   return t;
 }
 
+// The store's reset (4.7.35): MODE_RECVIEW, MODE_LV_STATE, MODE_SELF_SHOT, MODE_SELF_SHOT_ONOFF (by the body's names)
+const RESET_NAMES = ['MODE_RECVIEW', 'MODE_LV_STATE', 'MODE_SELF_SHOT', 'MODE_SELF_SHOT_ONOFF'], RESET_VALUES = [0, 0, 0, 1], OTHER_VALUES = [30, 1, 1, 0];
+export async function monitorPosReset() {
+  const t = tester(), { ok } = t;
+  const { MODEL, IMAGE_BASE, A } = await import('../src/fw/model.mjs');
+  if (!BODIES[MODEL]) return t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { storeReset, callAt } = await import('../src/fw/facts.mjs');
+  const { settingNames } = await import('../host/setnames.mjs');
+  const { MenuLab, PROP_SET } = await import('../src/lab/menu.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const names = settingNames(MODEL), RESET_IDS = RESET_NAMES.map((x) => names.id(x));
+  ok(RESET_IDS.join() === (MODEL === 'E147' ? '19,452,678,824' : '19,452,678,823'), `${MODEL}: ${RESET_NAMES.join(', ')} are ${RESET_IDS.join(', ')}`);
+  const reset = storeReset(env.rom, A(0x503C5473));
+  if (MODEL === 'E143') {
+    const { imageView } = await import('../src/fw/image.mjs');
+    const v = imageView(env.rom, IMAGE_BASE, MODEL);
+    // the default table 0x605f9200 (0x503da453 reads ids 0..2128 there); the region rows 0x605fe664 {u16 key, u16 n,
+    // u32 *ids (u16), u32 *values (u32)}, the row keyed by setting 4508 applied at the reset-all's end; the mode-dependent
+    // defaults 0x605e9198 {u16 a, u16 b, u32 *list, u16 n}, entries {u16 id, u32 value}, applied before each custom bank
+    const defaults = RESET_IDS.map((id) => v.u32(0x605F9200 + 4 * id));
+    let regionRows = 0, modeRows = 0;
+    const inRows = [];
+    for (let a = 0x605FE664; v.u16(a) !== 0 && regionRows < 64; a += 12, regionRows++) for (let i = 0; i < v.u16(a + 2); i++) if (RESET_IDS.includes(v.u16(v.u32(a + 4) + 2 * i))) inRows.push(['region', v.u16(a)]);
+    for (let a = 0x605E9198; v.u16(a) !== 0 && modeRows < 64; a += 12, modeRows++) for (let i = 0; i < v.u16(a + 8); i++) if (RESET_IDS.includes(v.u16(v.u32(a + 4) + 8 * i))) inRows.push(['mode', v.u16(a)]);
+    ok(JSON.stringify(defaults) === JSON.stringify(RESET_VALUES) && regionRows === 6 && modeRows === 16 && !inRows.length,
+      `E143: the defaults ${defaults.join(', ')}; region rows ${regionRows}, mode-dependent rows ${modeRows}, holding them: ${JSON.stringify(inRows)}`);
+    // the reset 0x503d9cdd; the factory reset's call 0x50af9901 to the reset API 0x503c4a1c, which calls it
+    const api = callAt(env.rom, 0x50AF9901 - 0x50000000), inner = api && callAt(env.rom, api.to);
+    ok(reset === 0x503D9CDD && api?.to === 0x503C4A1C - 0x50000000 && inner?.to === reset - 0x50000000,
+      `E143: the reset ${reset.toString(16)}; the factory reset's call to ${api && (0x50000000 + api.to).toString(16)}, which calls ${inner && (0x50000000 + inner.to).toString(16)}`);
+  }
+  // the session: the reset observed from the boot on (the boot stage runs before the registry bootstrap and the DB init)
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const bootResets = [], own = MenuLab.prototype.boot_stage;
+  MenuLab.prototype.boot_stage = function () {
+    this.observe(reset, (lab, r) => bootResets.push([r.d0, r.d1]), 'test store reset');
+    return own.call(this);
+  };
+  let pl;
+  try {
+    pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+    pl.open_session();
+  } finally { MenuLab.prototype.boot_stage = own; }
+  try {
+    const s = pl.session, lab = s.lab;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    idle(1000);
+    const get = () => RESET_IDS.map((id) => lab.get(id));
+    const open = get(), lv = lab.lv_state_written;
+    ok(JSON.stringify(bootResets) === '[[0,0]]' && JSON.stringify(open) === '[0,1,0,1]' && lv?.id === 452 && lv.before === 0 && lv.value === 1,
+      `${MODEL}: the blank store's start: the reset ${reset.toString(16)} called ${JSON.stringify(bootResets)}; at the open ${open.join(', ')}; H-LVSTATE ${JSON.stringify(lv)}`);
+    RESET_IDS.forEach((id, k) => lab.call(PROP_SET, { d0: id, d1: OTHER_VALUES[k] }, null, null, 20000));
+    const before = get();
+    ok(JSON.stringify(before) === JSON.stringify(OTHER_VALUES), `${MODEL}: control: written ${OTHER_VALUES.join(', ')}, the getter reads ${before.join(', ')}`);
+    const n = bootResets.length;
+    lab.call(reset, { d0: 0, d1: 0 }, null, null, 50000000);
+    const after = get();
+    ok(bootResets.length === n + 1 && JSON.stringify(after) === JSON.stringify(RESET_VALUES), `${MODEL}: after the reset ${after.join(', ')} (want ${RESET_VALUES.join(', ')})`);
+    if (MODEL === 'E143') {
+      // the nine banks' row 0 (0x503ee82b(id, bank, row)): the reset's custom-set steps keep the working copy there
+      const banks = Array.from({ length: 9 }, (_, b) => RESET_IDS.map((id) => lab.call(A(0x503EE82B), { d0: id, d1: b, a0: 0 }, null, null, 20000).d0).join(','));
+      ok(banks.every((b) => b === RESET_VALUES.join(',')), `E143: the banks' row 0 after the reset: ${banks.join(' | ')}`);
+    }
+  } finally { pl.close_session(); }
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
   let failed = 0;
-  for (const [name, fn] of [['units', monitorPosUnits], ['session', monitorPosSession]]) {
+  for (const [name, fn] of [['units', monitorPosUnits], ['session', monitorPosSession], ['reset', monitorPosReset]]) {
     if (which !== 'all' && which !== name) continue;
     const r = await fn();
     console.log(`the monitor's normal position, ${name}: ${r.checks - r.bad.length}/${r.checks}`);

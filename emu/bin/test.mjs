@@ -1660,19 +1660,20 @@ if (take("UI_IN's start stage")) {
 // The monitor's normal position at the start (A-MONPINS-2, H-LVSTATE; test_monitorpos.mjs, flatpanda/om-emu issue
 // 14): the idle image's three monitor switches and E143's firmware facts; the start's monitor word 0, MODE_LV_STATE 1,
 // the TFT's output and the AF target's left, against the selfie start and the default MODE_LV_STATE; the multi-selector
-// wired by UI_IN's code entry's branches (E143, E146) and not on E147, whose entry answers 1 to 0x1234. E143 here, E146
-// and E147 each in a process of its own (docs/hle-gaps/4.7.md 4.7.24, 4.7.33)
+// wired by UI_IN's code entry's branches (E143, E146) and not on E147, whose entry answers 1 to 0x1234; the store's
+// reset and what it writes for MODE_RECVIEW, MODE_LV_STATE and the selfie settings (4.7.35). E143 here, E146 and E147
+// each in a process of its own (docs/hle-gaps/4.7.md 4.7.24, 4.7.33)
 if (take("the monitor's normal position")) {
-  const { monitorPosUnits, monitorPosSession } = await import('../test/test_monitorpos.mjs');
+  const { monitorPosUnits, monitorPosSession, monitorPosReset } = await import('../test/test_monitorpos.mjs');
   const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_monitorpos.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
-  const mu = await monitorPosUnits(), ms = await monitorPosSession();
+  const mu = await monitorPosUnits(), ms = await monitorPosSession(), mr = await monitorPosReset();
   const others = await Promise.all(runs.map(async ([m, p]) => {
     const r = await p;
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
-  console.log(`the monitor's normal position: units ${mu.checks - mu.bad.length}/${mu.checks}; in play ${ms.checks - ms.bad.length}/${ms.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
-  [...mu.bad, ...ms.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
-  bad += mu.bad.length + ms.bad.length + others.filter(([, rc]) => rc !== 0).length;
+  console.log(`the monitor's normal position: units ${mu.checks - mu.bad.length}/${mu.checks}; in play ${ms.checks - ms.bad.length}/${ms.checks}; the reset ${mr.checks - mr.bad.length}/${mr.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...mu.bad, ...ms.bad, ...mr.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += mu.bad.length + ms.bad.length + mr.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // S-OUTDISP at the monitor's normal position (test_outdisp.mjs): the eye sensor's switches with the firmware's own
 // getOutputDisplay answers and S-OUTDISP unlisted, against the selfie start (S-OUTDISP answering; passed through, no

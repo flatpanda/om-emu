@@ -210,7 +210,9 @@ export async function movieRecSession() {
       const rec = () => { s.key('rec', 'down'); s.camapp.pump(); idle(100); s.key('rec', 'up'); s.camapp.pump(); };
       // the stop over AUD_MAIN's RX slot (4 ms, A-AUDIO-2): a recording started, then the second REC's key down k x
       // 0.5 ms after an RX slot's end, k = 0..7, each followed by 500 ms; a phase whose stop overruns RX runs on to the
-      // watchdog's reset (up to 3 s) and ends the sweep
+      // watchdog's reset (up to 3 s) and ends the sweep. (An overrun can also come at a phase's next start, which then
+      // records nothing and has no end: X, with UI_IN's A/D polls since 2026-12-13, k = 6, docs/hle-gaps/4.7.md 4.7.30;
+      // the watchdog's wait follows any overrun)
       const sweep = () => {
         const out = [];
         for (let k = 0; k < 8; k++) {
@@ -224,7 +226,7 @@ export async function movieRecSession() {
           } catch (e) { o.err = e.message; }
           const rx = port.status().rx;
           Object.assign(o, { overruns: rx.overruns, late: rx.late, running: rx.running, phase: phase(), wd: wd().length });
-          if (!o.err && rx.overruns) { try { idle(3000); } catch (e) { o.err = e.message; } o.wd = wd().length; }
+          if (rx.overruns) { try { idle(3000); } catch (e) { o.err = e.message; } o.wd = wd().length; }
           out.push(o);
           if (o.err || rx.overruns) break;
         }

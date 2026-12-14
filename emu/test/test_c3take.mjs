@@ -131,14 +131,23 @@ export async function stillSession() {
       const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
       const key = (k, d) => { const rec = s.key(k, d); ca.pump(); return rec; };
       const tap = (k) => { const rec = key(k, 'down'); idle(100); key(k, 'up'); idle(800); return rec; };
+      // the GUI events a key's step sets beyond the ones lab time alone sets in the state before it (bg: the events of
+      // a 200 ms idle just before): where the key reaches UI_IN through an A/D poll (E147's MENU, H-UIINSTART,
+      // docs/hle-gaps/4.7.md 4.7.30) its step holds the poll's lab time, and with it the GUI's own periodic events
+      const keyEvents = (k) => {
+        const n0 = lab.events.length;
+        idle(200);
+        const bg = new Set(lab.events.slice(n0).map((e) => e[1])), rec = tap(k);
+        return { ...rec, events: rec.events.filter((e) => !bg.has(e[1])) };
+      };
       const phase = () => lab.call(PHASE_QUERY, {}, null, null, 200000).d0;
       const logged = (re, kind = 'modpost') => [...s.steps.flatMap((x) => x.camapp ?? []), ...ca.log].filter(([k, d]) => k === kind && re.test(d)).length;
       const left = () => TAKE_QUEUES.flatMap((q) => ca.modpost_left.get(q) ?? []).map((x) => x.what);
-      run({ pl, s, ca, idle, key, tap, phase, logged, left });
+      run({ pl, s, ca, idle, key, tap, keyEvents, phase, logged, left });
     } catch (e) { bad.push(`${MODEL} ${tag}: ${e.message.slice(0, 800)}`); }
     pl.close_session();
   };
-  session('S-TAKERDY', ({ pl, s, ca, idle, key, tap, phase, logged, left }) => {
+  session('S-TAKERDY', ({ pl, s, ca, idle, key, tap, keyEvents, phase, logged, left }) => {
     ok(ca.takerdy_on === true, `${MODEL}: S-TAKERDY on (${ca.takerdy_on})`);
     if (MODEL === 'E147') ok(POSITION_SWITCHES.some((p) => p.join() === STILL_SWITCH_E147.join()), `E147: the switch's idle position in play: ${JSON.stringify(POSITION_SWITCHES)}`);
     idle(2000);
@@ -179,7 +188,7 @@ export async function stillSession() {
     key('s2', 'down'); idle(700);
     const p3 = phase();
     key('s2', 'up'); key('s1', 'up'); idle(2000);
-    const p4 = phase(), rec = tap('menu');
+    const p4 = phase(), rec = keyEvents('menu');
     const shotNat = ca.native_cbs.slice(nat0).map(([id]) => id);
     const dupStartPic = logged(/^START_SHOOTING_PICTURE\(/, 'cbs'), dupExpose = logged(/^START_EXPOSE\(/, 'cbs');
     const skipStartPic = logged(/^START_SHOOTING_PICTURE skipped:/, 'cbs'), skipExpose = logged(/^START_EXPOSE skipped:/, 'cbs');
@@ -187,7 +196,7 @@ export async function stillSession() {
     const dupFocus = logged(/^START_FOCUS\(/, 'cbs'), skipFocus = logged(/^START_FOCUS skipped:/, 'cbs');
     ok(p3 === TAKE_PICTURE && p4 === TAKE_PICTURE && ca.takerdy_events === 4 && ca.takerdy_takes.length === 1 && rec.events.length === 0
       && s.status().gui === GUI_SHOOTING && ca.card_images() === 1 && ca.native_shot_started === false,
-      `${MODEL}: a full shot goes to ${TAKE_PICTURE}: after S2 ${p3}, after the releases ${p4}; events ${ca.takerdy_events}, take-picture requests taken ${ca.takerdy_takes.length}; MENU sets ${rec.events.length} GUI events (${s.status().gui}); S-RELSEQ's picture ${ca.card_images()}, shot_started ${ca.native_shot_started}`);
+      `${MODEL}: a full shot goes to ${TAKE_PICTURE}: after S2 ${p3}, after the releases ${p4}; events ${ca.takerdy_events}, take-picture requests taken ${ca.takerdy_takes.length}; MENU sets ${rec.events.length} GUI events ${JSON.stringify(rec.events)} (${s.status().gui}); S-RELSEQ's picture ${ca.card_images()}, shot_started ${ca.native_shot_started}`);
     ok(shotNat.includes(CBS.START_SHOOTING_PICTURE) && shotNat.includes(CBS.START_EXPOSE)
       && dupStartPic === 0 && dupExpose === 0 && skipStartPic === 1 && skipExpose === 1
       && (natFocus === 0 || (dupFocus === 0 && skipFocus === natFocus)),
@@ -197,7 +206,7 @@ export async function stillSession() {
       `${MODEL}: the player lists S-TAKERDY (${used.includes('S-TAKERDY')}) and S-MODPOST (${used.includes('S-MODPOST')}); TAKE_FUNC 29 taken ${f29} times; direct posts left in TAKE's queues: ${JSON.stringify(left())}`);
   });
   // the control: S-TAKERDY off, so the take-ready never ends; S2's direct post is the take API's control 0x40
-  session('control (S-TAKERDY off)', ({ s, ca, idle, key, tap, phase, logged, left }) => {
+  session('control (S-TAKERDY off)', ({ s, ca, idle, key, tap, keyEvents, phase, logged, left }) => {
     ca.takerdy_on = false;
     idle(2000);
     tap('menu'); tap('menu');
@@ -206,12 +215,12 @@ export async function stillSession() {
     const p1 = phase();
     key('s2', 'down'); idle(700);
     key('s2', 'up'); key('s1', 'up'); idle(2000);
-    const p2 = phase(), rec = tap('menu');
+    const p2 = phase(), rec = keyEvents('menu');
     const natExpose = ca.native_cbs.some(([id]) => id === CBS.START_EXPOSE);
     const postExpose = logged(/^START_EXPOSE\(/, 'cbs'), skipStartPic = logged(/^START_SHOOTING_PICTURE skipped:/, 'cbs');
     ok(p1 === READY && p2 === READY && ca.takerdy_events === 0 && ca.modpost_taken === m0 + 1 && left().length === 0 && rec.events.length === 0 && s.status().gui === GUI_SHOOTING
       && !natExpose && postExpose === 1 && skipStartPic === 1,
-      `${MODEL} control: S1 stops in ${p1} with no event (${ca.takerdy_events}), the full shot leaves ${p2}, S2's direct post taken (${ca.modpost_taken - m0}), MENU sets ${rec.events.length} GUI events, native START_EXPOSE ${natExpose}, S-RELSEQ START_EXPOSE ${postExpose}, skipped START_SHOOTING_PICTURE ${skipStartPic}`);
+      `${MODEL} control: S1 stops in ${p1} with no event (${ca.takerdy_events}), the full shot leaves ${p2}, S2's direct post taken (${ca.modpost_taken - m0}), MENU sets ${rec.events.length} GUI events ${JSON.stringify(rec.events)}, native START_EXPOSE ${natExpose}, S-RELSEQ START_EXPOSE ${postExpose}, skipped START_SHOOTING_PICTURE ${skipStartPic}`);
   });
   return { checks, bad };
 }

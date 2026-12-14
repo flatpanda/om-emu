@@ -32,7 +32,10 @@
 //                    (docs/hle-gaps/4.3.md 4.3.37). On E143, E146 and E147 a camapp 3 session follows
 //                    (wizardSession): OK in playback opens the wizard over a copy of the picture the native play
 //                    module makes on S-IMGPIPE (a full-size decode into MM's bank 0x22, then a scale into a second
-//                    view bank, 4.3.38; on E146 and E147 between them the face detection's 3079 picture, 4.3.42)
+//                    view bank, 4.3.38; on E146 and E147 between them the face detection's 3079 picture, 4.3.42),
+//                    then a second (infoSession3): INFO's checks with the native play module answering, two shots,
+//                    PLAY, RIGHT, LEFT, INFO three times, the record against the file's Exif and SOF and the
+//                    histogram request's answer against the VSC unit's runs (4.3.59)
 //   node emu/test/test_playinfo.mjs   (with OM_EMU_MODEL=E122 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -173,6 +176,117 @@ export async function playInfoSession() {
     const c3 = await wizardSession(Player, PLAYER_PARSER, env, MODEL);
     checks += c3.checks; bad.push(...c3.bad);
   }
+  if (INFO_C3.has(MODEL)) {
+    const c3 = await infoSession3(Player, PLAYER_PARSER, env, MODEL);
+    checks += c3.checks; bad.push(...c3.bad);
+  }
+  return { checks, bad };
+}
+
+// The camapp 3 counterpart of playInfoSession's INFO checks (E143's default; E146 and E147 with camapp 3;
+// docs/hle-gaps/4.3.md 4.3.59): two shots, PLAY, RIGHT, LEFT, INFO three times and PLAY back, with no stand-in
+// answering the play requests (neither S-PLAYSEQ nor S-PLAYCOMP in use: the native play module and its component).
+// Checked: each step's GUI state; the component's getNumber (OlyHfwOpePlyCom's wrapper, the index, file number and
+// folder at its return) 2, 1, 2 for PLAY, RIGHT and LEFT, RIGHT's frame another and LEFT's PLAY's; at INFO's detail
+// view the record the converter (fact play.still convert) leaves against the file shown, read back from the card by
+// refs/volume.mjs: the date its Exif DateTimeOriginal holds (0000:00:00 00:00:00 with the clock unset, X), the
+// picture's size its SOF's (refs/jpeg.mjs), the exposure time its ExposureTime, the focal length its FocalLength in
+// tenths of a mm and the ISO (the GUI's +88, src/fw/facts.mjs STILL_GUI) its ISOSpeedRatings, the size and the
+// exposure not 0 (the date alone could match a cleared record); and the histogram request (PlyCom's getHistogram,
+// sync 7: its copy reads the response's flag at +4 and the four series of `d2` u32 bins at +8, +1036, +2064, +3092,
+// E143 0x50acdeb0..0x50acdf8e, D) answered by the play component: the flag 1 and the four series the VSC histogram
+// unit's last four runs on the TFT channel (Y, R, G, B, docs/hle-gaps/4.2.md 4.2.7), each with a bin set, as the
+// device ended them
+const INFO_C3 = new Set(['E143', 'E146', 'E147']);
+// the GUI record's ISO (src/fw/facts.mjs STILL_GUI, D) and the Exif tags read (refs/exif.mjs)
+const GUI_ISO = 88, EXIF = { date: 0x9003, exp: 0x829A, focal: 0x920A, iso: 0x8827 };
+// OlyHfwOpePlyCom's getNumber wrapper (src/lab/camapp.mjs PLAY_COMPONENT) and getHistogram's first read of the
+// response (`movbu (4,a0),d0`, a0 the response; E143's, ported by A), the response's series (D, above) and the TFT
+// channel (docs/om1-vsc-spec.md section 1)
+const GET_NUMBER = 0x50ACF1A8, HIST_COPY = 0x50ACDEB0, HIST_SERIES = [8, 1036, 2064, 3092], HIST_FLAG = 4, TFT_CH = 2, FOLDER = 100;
+async function infoSession3(Player, PLAYER_PARSER, env, MODEL) {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { A, fact } = await import('../src/fw/model.mjs');
+  const { STILL_E143 } = await import('../src/fw/facts.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  const { decodeJpeg } = await import('../refs/jpeg.mjs');
+  const { readExif } = await import('../refs/exif.mjs');
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '3' }, env);
+  pl.open_session();
+  const s = pl.session, lab = s.lab, vsc = lab.sim.m.devices.vsc, still = fact('play.still', STILL_E143);
+  const tag = `${MODEL} camapp 3`, rd = (a, n) => lab.sim.read(a, n), u32 = (a) => lab.sim.u32(a) >>> 0;
+  const le = (b, o, n) => (n === 2 ? b[o] | b[o + 1] << 8 : (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0);
+  const words = (a, n) => Array.from({ length: n }, (_, i) => u32(a + 4 * i));
+  const idle = (ns) => { const to = lab.lab_time() + ns; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const press = (k) => { s.key(k, 'down'); s.camapp.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); s.camapp.pump(); idle(1200e6); };
+  const name = () => lab.state_names.get(lab.state()), digest = () => createHash('sha256').update(s.frame('boundary', true)[2]).digest('hex');
+  // the converter's record at its return, getNumber's answer at its return, the histogram response at its copy
+  const records = [], numbers = [], hists = [], runs = [];
+  lab.observe(still.convert, (l, r) => {
+    const rec = r.a1 >>> 0, ret = r.mdr >>> 0;
+    lab.hook_rt(ret, (h, rr) => { lab.hooks.delete(ret); records.push(rd(rec, GUI_ISO + 4)); lab.passthrough(rr); }, 'test still converter return');
+  }, 'test still converter');
+  lab.observe(A(GET_NUMBER), (l, r) => {
+    const p = [r.a1 >>> 0, r.d0 >>> 0, r.d1 >>> 0], ret = r.mdr >>> 0;
+    lab.hook_rt(ret, (h, rr) => { lab.hooks.delete(ret); numbers.push(p.map(u32)); lab.passthrough(rr); }, 'test getNumber return');
+  }, 'test getNumber');
+  lab.observe(A(HIST_COPY), (l, r) => {
+    const a = r.a0 >>> 0, n = r.d2 >>> 0;
+    hists.push({ flag: rd(a + HIST_FLAG, 1)[0], n, series: HIST_SERIES.map((o) => words(a + o, n)), runs: runs.slice(-4) });
+  }, 'test getHistogram copy');
+  // the unit's runs as the device ends them (its own bins, no read counted)
+  const histEnd = vsc.histEnd.bind(vsc);
+  vsc.histEnd = (c) => { histEnd(c); const b = c === TFT_CH ? vsc.histBins(c) : null; if (b?.bins) runs.push(b.bins); };
+  try {
+    s.idle_slice(lab.lab_time() + 1500e6);
+    for (const k of ['s1', 's2', 's1', 's2']) press(k);
+    const shooting = lab.state(), used = pl.stand_ins_in_use(), files = s.storage?.files ?? [];
+    ok(files.length === 2 && used.includes('H-PLAYSTART') && !used.includes('S-PLAYSEQ') && !used.includes('S-PLAYCOMP'),
+      `${tag}: two files (${files.length}), the play module native (H-PLAYSTART ${used.includes('H-PLAYSTART')}, S-PLAYSEQ ${used.includes('S-PLAYSEQ')}, S-PLAYCOMP ${used.includes('S-PLAYCOMP')})`);
+    const vol = openVolume((lba, n) => s.storage.card.read(lba, n));
+    const pictures = files.map((f) => {
+      const e = vol.find(f.path.slice(3).replaceAll('\\', '/')), b = e ? vol.data(e) : null;
+      return b && { number: Number(f.path.match(/(\d{4})\.JPG$/i)?.[1]), jpeg: decodeJpeg(b), exif: readExif(b)?.exif ?? new Map() };
+    });
+    const step = (k, gui, index) => {
+      numbers.length = 0;
+      press(k);
+      const n = numbers.at(-1), pic = pictures[index - 1];
+      ok(name() === gui && JSON.stringify(n) === JSON.stringify([index, pic?.number, FOLDER]),
+        `${tag}: ${k.toUpperCase()} ${name()}, getNumber ${JSON.stringify(n)} (${JSON.stringify([index, pic?.number, FOLDER])} expected)`);
+    };
+    step('play', SINGLE, 2);
+    const f0 = digest();
+    step('right', SINGLE, 1);
+    const f1 = digest();
+    step('left', SINGLE, 2);
+    const f2 = digest();
+    ok(f1 !== f0 && f2 === f0, `${tag}: RIGHT's frame ${f1 === f0 ? "PLAY's" : 'another'}, LEFT's ${f2 === f0 ? "PLAY's" : 'another'}`);
+    records.length = 0; hists.length = 0;
+    step('info', 'SS_PLAY_SINGLE/ID_ST_DISP_DETAIL', 2);
+    const g = records.at(-1), pic = pictures[1], x = pic?.exif;
+    if (g && pic) {
+      const date = (x.get(EXIF.date) ?? '').split(/[: ]/).map(Number), exp = x.get(EXIF.exp), focal = x.get(EXIF.focal);
+      const got = { date: [le(g, GUI.year, 2), g[GUI.month], g[GUI.day], g[4], g[5]], size: [le(g, GUI.width, 2), le(g, GUI.height, 2)],
+        exp: [le(g, GUI.exp, 4), le(g, GUI.exp + 4, 4)], focal: le(g, GUI.focal, 4), iso: le(g, GUI_ISO, 4) };
+      const want = { date: date.slice(0, 5), size: [pic.jpeg.width, pic.jpeg.height], exp, focal: focal ? Math.round(focal[0] * 10 / focal[1]) : null, iso: x.get(EXIF.iso) };
+      ok(date.length === 6 && JSON.stringify(got) === JSON.stringify(want) && got.size[0] > 0 && got.exp[0] > 0 && got.exp[1] > 0,
+        `${tag}: INFO's record ${JSON.stringify(got)}, the file's ${JSON.stringify(want)} (Exif DateTimeOriginal '${x.get(EXIF.date)}')`);
+    } else ok(false, `${tag}: INFO converts no still information (${records.length} records) or no picture`);
+    // the histogram request: the component's answer is the unit's four runs
+    const hst = hists.at(-1), sum = (b) => b.reduce((p, q) => p + q, 0);
+    ok(hst && hst.flag === 1 && hst.runs.length === 4 && hst.series.every((b, k) => b.length === hst.runs[k].length && b.every((v, i) => v === hst.runs[k][i]) && sum(b) > 0),
+      `${tag}: getHistogram's response ${hst ? `flag ${hst.flag}, ${hst.n} bins, sums ${hst.series.map(sum)}; the unit's last runs ${hst.runs.length}, sums ${hst.runs.map(sum)}` : 'not read'} (${hists.length} requests)`);
+    press('info');
+    ok(name() === 'SS_PLAY_SINGLE/ID_ST_DISP_OFF', `${tag}: INFO again ${name()}`);
+    press('info');
+    ok(name() === SINGLE, `${tag}: INFO a third time ${name()}`);
+    press('play');
+    ok(lab.state() === shooting, `${tag}: PLAY back to 0x${lab.state().toString(16)} ${name()}, the shooting screen's 0x${shooting.toString(16)}`);
+  } catch (e) { bad.push(`${tag}: ${e.message.split('\n').find((l) => /Error|refus/.test(l)) ?? e.message.slice(0, 300)} (${name()})`); }
+  finally { vsc.histEnd = histEnd; }
   return { checks, bad };
 }
 

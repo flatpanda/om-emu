@@ -16,7 +16,8 @@
 // worker thread (test_web.mjs), the node host
 // over HTTP (test_host.mjs), the image sensor stand-in (test_scene.mjs), the camera application running natively
 // (test_camapp.mjs, with S-HEAP over an idle and a workload, the mode dial's positions and camapp 3 with its
-// frames), S-MODPOST (test_modpost.mjs), a still under camapp 3 on E143, E146 and E147 (test_c3take.mjs), the play
+// frames), the settings store's group descriptors and the Super Control Panel's variants (test_scpvariant.mjs),
+// S-MODPOST (test_modpost.mjs), a still under camapp 3 on E143, E146 and E147 (test_c3take.mjs), the play
 // module native under camapp 3 on E143, E146 and E147 (test_playmod.mjs), the TAKE
 // probe's record of what TAKE_FUNC takes and asks on E143 (test_take.mjs), CPU 2 natively on the machine's second
 // core (test_cpu2.mjs), the VSC's histogram unit in play under camapp 3 (test_hist.mjs), the firmware's start
@@ -299,6 +300,16 @@ if (take("camera application (S-CAMAPP) in play")) {
   console.log(`camera application (S-CAMAPP) in play: ${ca.checks - ca.bad.length}/${ca.checks}; S-HEAP over an idle: ${hp.checks - hp.bad.length}/${hp.checks}; S-HEAP over a workload: ${hw.checks - hw.bad.length}/${hw.checks}; the mode dial's positions: ${md.checks - md.bad.length}/${md.checks}; camapp 3's native transactions: ${tr.checks - tr.bad.length}/${tr.checks}; camapp 3's frames: ${fr.checks - fr.bad.length}/${fr.checks}`);
   [...ca.bad, ...hp.bad, ...hw.bad, ...md.bad, ...tr.bad, ...fr.bad].forEach((x) => console.log('  ', x));
   bad += ca.bad.length + hp.bad.length + hw.bad.length + md.bad.length + tr.bad.length + fr.bad.length;
+}
+// the settings store's group descriptors and the Super Control Panel's variants (test_scpvariant.mjs,
+// docs/om1-settings-spec.md section 11; E143): the settings reference's group decode against the firmware's getter,
+// the variant picker's redirect at P, iAuto (the live guide), ART and the dial's Movie (Live Control, RC, off)
+if (take("the Super Control Panel's variants")) {
+  const { scpGroupUnits, scpVariantSession } = await import('../test/test_scpvariant.mjs');
+  const gu = await scpGroupUnits(), vs = await scpVariantSession();
+  console.log(`the Super Control Panel's variants: group units ${gu.checks - gu.bad.length}/${gu.checks}; in play ${vs.checks - vs.bad.length}/${vs.checks}`);
+  [...gu.bad, ...vs.bad].forEach((x) => console.log('  ', x));
+  bad += gu.bad.length + vs.bad.length;
 }
 // CapMov_MovieRecorderSLR's add-observer methods and api_movie's start / stop watched over a camapp 2 recording
 // (test_movobs.mjs, docs/hle-gaps/4.5.md 4.5; E143)

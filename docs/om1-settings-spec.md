@@ -286,9 +286,10 @@ slot's width and read with its sign rule (section 2):
   terminator 0; the walk `0x503d9c69..86` stops at the matching row or at the terminator, whose entries are applied
   too. Every row, the terminator included, sets 3010 = 0 and 3009 = 1, so 3009 = 1 (English) whatever property 4508
   holds (D; the lab's 4508 comes from the F layout list, value 0);
-- not modelled, each raises in the settings reference: ids with a key selector (`0x605c4680` +20, section 2), group descriptors, the
-  mode-dependent defaults `0x605e9198` and the per-mode steps of `0x503d9cdd`, ids whose data object is in no image
-  list. None of them is read by a Setup row that `check_nav` compares.
+- not modelled, each raises in the settings reference: ids with a key selector (`0x605c4680` +20, section 2), group
+  descriptors as scalars (their own decode, group_get, since 2026-12-13: section 11), the mode-dependent defaults
+  `0x605e9198` and the per-mode steps of `0x503d9cdd`, ids whose data object is in no image list. None of them is read
+  by a Setup row that `check_nav` compares.
 
 The reference's self-test (`self_test`, run by check_nav group 0): the 2529-id default table is pinned by a digest that equals the store investigation's
 independent dump, plus the investigation's executed spot values.
@@ -391,3 +392,90 @@ script); an id past the table answers with no name. The browser player reads no 
 settings 49 and 821 (key_1st, key_2nd) name `MODE_CUSTOM_SW_3` and `MODE_HDMI_INFO` if they are the store's ids;
 neither fits a release key's role, and whether `0x51082715` and `0x51064d9b` read the store by id is not read (?).
 
+
+## 11. Group descriptors and the Super Control Panel's variants (2026-12-13; D unless tagged, E143's addresses)
+
+Section 2 left the group descriptors (type 6) and the Super Control Panel's Live Control, live-guide and ART / SCN
+variants open; the menu spec (section 15) reached only the DTL and RC panels. Both are decoded here; the reference
+decodes the groups (`emu/refs/settings.mjs` members, group, group_get, group_set, group_default) and
+`emu/test/test_scpvariant.mjs` pins the decode and the variants in play.
+
+- **A group (D).** A descriptor with +17 = 6 has records of +14 = 64 bytes, +12 / 64 of them, read as 16 u32 words, and
+  a value table at +8 with a u32 per record. 131 ids have one (143 records: 475, 140, 2089 and 2090, the key-selected
+  groups, and 529 and 612 have three each). Their members are in the rows `0x605c3518`, 131 of 34 bytes `{u16 group id,
+  u16 member[16]}`, a list ending at the first 3200: `0x503c66c5` walks them (`movhu (a0),d2`, `add 34,a0`, 131 rows, 0
+  where none has the id). The getter's class 1 (`0x503c5c52` -> `0x503c5e79`) clears a 64-byte buffer, reads each
+  member's raw property (`0x503ee3bf`) into word i, copies it into one of 20 rotating 64-byte slots at `0x62a56ad4`
+  (`0x503c5e19`, index byte `0x62a56fd4` modulo 20) and hands the slot's address to `0x503da5dc` as the raw value; there
+  `0x503da696`, for type 6, compares it with records 0..n-2 (`0x50003881`, +14 bytes) and stops at the first equal one,
+  so the last record answers when none is equal, and `0x503da724` -> the value table's entry. The value path
+  (`0x503c5ca7` -> `0x503da603`) takes the value's index in the value table (`0x503da73e`, 0 where it is not there) to
+  that record's address, and the setter's class 1 (`0x503c6511` -> `0x503c5e42`) sets member i to word i (`0x503c5c09`):
+  what 4.8.24 executed for 1096. No record of E143 holds a word past its members (the reference). X: in a play session
+  the native getter equals the reference's for all 127 groups without a key selector, given the members' raw properties
+  read natively; 1096 reads 13 for (0, 0) and 11 for (1, 0), as in 4.8.24.
+- **Group 3398, the shooting mode (D, X).** Past the name table's 2,205 names, it has the members `MODE_MY` (41),
+  `MODE_CAMERA` (26), `MODE_SCENE_NAVIGATION` (109) and `MODE_GUIDE_EXPOSE_ONOFF` (666), 74 records: (0, 3..6, 0, 0) ->
+  0..3, P, A, S, M by `MODE_CAMERA`'s values (section 2.2); `MODE_MY` 5..8 with 3..6 -> 4..19; (0, 36) and (0, 37) ->
+  20, 21; (0, 7, 2, 0) -> 22 and (0, 7, 2, 1) -> 84, iAuto without and with the live guide; 40 records with
+  `MODE_SCENE_NAVIGATION` 1 and `MODE_CAMERA` 3..198 -> 28..63 and 80, 85..87; `MODE_CAMERA` 76 (Movie) and others with
+  0 -> 64..67, 77..79, 81, 82; the last record (0, 0, 0, 0) -> 68. 109 and 44 have no descriptor of their own (SET
+  refuses them); 109 is a member here. X: 3398 reads 0 at P and 64 at the dial's Movie; written with the group set to 22
+  its members read 0, 7, 2, 0, to 28 0, 69, 1, 0. Which of the 40 are art filters and which scenes is not in the group:
+  `MODE_RECENTLY_SELECT_TYPE` (277; no descriptor, blank-store 1) picks between them below. No dial position of E143 has
+  an iAuto, ART or SCN code (input spec, the mode dial's positions), and the firmware's writer of 3398 with 109 = 1 or 2
+  is not found (?).
+- **The picker (D).** `0x5120faba` (the `0x0401` handler table's entry at `0x61571974`, run-time `0x61230ada`; a1 the
+  request's data, 0 at OK, X) returns the state `set << 8 | id`: with data 1 a direct branch on `(0x603750ac)` (not
+  reached); while the caller data's `record_movie` (`0x62c98c9c`) is 1 or with data 2 the movie branch (695, 743 and 819
+  read: ID_ST_MUTE_CONTROL_TOP `0x0413`, ID_ST_MUTE_CONTROL_2ND `0x0414`, or (21, 3) and `0x0104`; not reached); else
+  `MODE_PHOTO_SESSION` (562) not 0 -> `0x0402`; else `MODE_GUIDE_EXPOSE_ONOFF` (666) not 0 -> the live guide,
+  ID_ST_ANIMATION `0x0406` for data 0 (`0x512084fc(26, 0)` when `(0x60375070)` is 0, else event 38685) and
+  ID_ST_LV_GUIDE_TOP_CAMERA_CTRL `0x040b` for other data; else the cursor type: `0x51287c84(280)`
+  (`MODE_SUPER_CONTROL_PANEL_CURSOR_TYPE`) finds 280 in the redirect table `0x615c70f0` (11 rows `{u16 id, u32
+  function}`: 280, 332, 331, 333, 330, 336, 456, 455, 457, 454, 1202, all `0x51287d18`), reads the id that names, and
+  switches on its value: 5 -> ID_ST_MENU_LV_CNTL `0x0402` (Live Control), 2 -> `0x0403` DTL, 3 -> `0x0404` RC (each
+  after `0x51253cf4(12)`), 6 -> the live guide as for 666, 7 -> ID_ST_ART_SELECT_MODE_CHANGE `0x0410` where 277 is 1,
+  else ID_ST_SCN_SELECT_MODE_CHANGE `0x0412`; any other value (0) posts (21, 3) and returns `0x0104`. The ids' allowed
+  lists are those codes: 280 [2, 3, 0, 6, 7, 5], 330 [2, 3], 331 and 332 [2, 3, 0, 7, 5], 333 [2, 3, 0, 6, 5], 1202 [2,
+  3, 0, 5], 454 [2, 3], 455 and 456 [2, 3, 7], 457 [2, 3]; on the blank store 330 2, 331 7, 332 7, 333 6, 1202 2, 454 2,
+  455 7, 456 7, 457 2.
+- **The redirect (D).** `0x51287d18` reads 109, 277, 44 and 562: 562 not 0 gives 3200 (no id: the picker's word stays
+  0); with the flag `(0x603769b4)` 1, 109 = 0 gives `MODE_SUPER_CONTROL_PANEL_MOVIE` (1202) where 44 is 1, else `_PASM`
+  (330); 109 = 1 `_SCN` (332) where 277 is 0, else `_ART` (331); 109 = 2 `_I_AUTO` (333); with the flag 0 the same
+  choice in `MODE_FUNC_CURSOL_TYPE_PASM`, `_SCN`, `_ART`, `_I_AUTO` (454, 456, 455, 457), and Movie has none there
+  (454). The flag is the caller data's `tft_display` == 0 (`0x5120ff26..33` -> `0x51287c7b`), which the panel's event
+  handler `0x5120fd36` copies with the rest of `sAppCallerData` (`0x62c98c90`, its fields logged as "[GUI App
+  FuncMenu]:sAppCallerData->tft_display = %d" and so on) from the application's getCameraAppData (vtable +44
+  `0x51085db9`: 204 bytes of the object `(0x603666f8)` from +4 under a semaphore); there it is `(0x62b2e264)` != 0
+  (`0x51085502..0a`, reader `0x5106d9e2`). Its setter `0x5106d9eb` is called with 0 at `0x5104f0d5`, `0x5105050a` (after
+  the display sender `0x5105053c`), `0x51081497` and `0x5106d9da`, and with the word negated at `0x5106d9cc`, in
+  `0x5106d9a7` when `0x51050026()` is 6 and `0x51050dc4()` is not 3.
+- **In play (X; E143, test_scpvariant.mjs).** OK at each setting (the picker's record from observers at its entry, the
+  redirect's result and its return):
+
+| Setting | Redirect | Picker -> GUI | Panel |
+|---|---|---|---|
+| P, the start | 330 = 2 | `0x0403` | 467 |
+| 3398 = 22 (iAuto) | 333 = 6 | `0x0406`, then `0x040b` (the live guide, a frame of its own) | 119 |
+| 3398 = 28 (109 1, 277 1) | 331 = 7 (455 with the flag 0) | `0x0410` (the frame does not composite: an unobserved plane-C write, ch 2 offset `0x624`, value `0x1100`) | 82 |
+| 3398 = 84 (iAuto, 666 1) | no picker call | `0x0108` | |
+| Movie (44 1, 3398 64) | 1202 = 2 | `0x0403` | 467 |
+| Movie, `SET:1202=5` | 1202 = 5 | `0x0402` (Live Control, a frame of its own) | 186 |
+| Movie, `SET:1202=3` | 1202 = 3 | `0x0404` | 467 |
+| Movie, `SET:1202=0` | no picker call | `0x0108` | |
+| P after the dial's Movie | 454 = 2; iAuto 457 = 2 | `0x0403` | 467 |
+
+  `tft_display` is 0 at the start and over Movie's presses, 1 after the dial's turn from Movie to P and over the presses
+  after it, and changes between presses after the live guide's visit; one eye-sensor switch to the EVF set it to 0. S1
+  closes every one of these screens to `0x0108`. The page offers Movie's variants through `SET:1202` (the debug token, a
+  setting with a descriptor); iAuto and ART only a session's set_group of 3398 reaches (`emu/src/lab/playui.mjs`
+  NOT_OFFERED).
+- **Open.** SCN (`0x0412`): 277 = 0 has no descriptor and its writer (the ART / SCN selection, I by the name) is not
+  walked. Which application step runs `0x5106d9a7`, so when `tft_display` flips, and what the name means on the body (I:
+  the flag picks the FUNC_CURSOL family, whose lists hold no Live Control or live guide). Why OK sends no request with
+  666 = 1 or 1202 = 0 (the application's check, task 58, not traced). The data-1 and movie-recording branches, and
+  `0x0413` / `0x0414` from the picker. The ART selection's frame (the plane-C write the composite refuses). The
+  firmware's own writer of 3398 for iAuto, ART and SCN on any body. Each cell's value -> image / string mapping: the
+  group value tables give the codes a group cell shows (WB 9's 0, 6, 8, 7, 1, 3, 18, 17, 13..16, 9), but the panel's
+  code -> icon / string tables are not decoded.

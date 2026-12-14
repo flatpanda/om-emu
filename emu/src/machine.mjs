@@ -87,7 +87,10 @@ export function onMachine(fn) {
 // each, and HLE calls its stub(pc, name) for every stand-in that fires; null, the default: none, and nothing changes),
 // hdmi (the HDMI port's transmitter, its hot-plug pin and the sink, src/dev/hdmi.mjs; false, the default: none, and
 // their addresses stay the lab stub's), audio (the audio serial port and the SCA page, src/dev/audio.mjs; false, the
-// default: none, and their addresses stay the lab stub's), cores (a second MN103 core on the bus, src/core/cores.mjs:
+// default: none, and their addresses stay the lab stub's), touchInt (the touch panel controller's INT, GIO pin 110,
+// on a board that gives tp_int, in the GIO key pins' device, src/dev/gio.mjs; a play session with the touch on sets
+// it, src/lab/play.mjs A-TPINT; false, the default: not modelled), cores (a second MN103 core on the bus,
+// src/core/cores.mjs:
 // {second: its core number, quantum: the interleave's instructions}; null, the default: CPU 0 alone, nothing changes),
 // unloaded (S-STALERAM: {gaps: [{lo, hi, ...}], fill, message(gap, pc)}, the run-time ranges of the image the boot does
 // not load, src/fw/sections.mjs bootLoads: their DRAM holds the byte fill instead of the image's, and an instruction
@@ -110,7 +113,7 @@ export function onMachine(fn) {
 // time, the lab clock moving only by the lab's doorbells, kept selectable for comparison: OM_MACHINE time=lab).
 export const WATCH_LOG_MAX = 200000;
 export const TIME_DEFAULT = Object.freeze({});
-export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', acceptAny = true, time = TIME_DEFAULT } = {}) {
+export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, touchInt = false, cores: coresOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', acceptAny = true, time = TIME_DEFAULT } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();
@@ -188,8 +191,11 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const hdmiPort = hdmi ? new Hdmi(m, intc, HDMI_WINDOW, HDMI_DOORBELL) : null;
   // the sub-CPU link's GIO pins, on a board that gives them (src/dev/linkpins.mjs; the lab wires the sub-CPU)
   const linkPins = boardKnows('scpu_link') ? new LinkPins(m, intc, BOARD.scpu_link) : null;
-  // UI_IN's GIO key pins, on a board that gives them (src/dev/gio.mjs; the lab sets their levels, H-GIOKEYS)
-  const gioKeys = boardKnows('gio_keys') ? new GioKeyPins(m, intc, BOARD.gio_keys) : null;
+  // UI_IN's GIO key pins, on a board that gives them (src/dev/gio.mjs; the lab sets their levels, H-GIOKEYS), and with
+  // touchInt the touch panel controller's INT, pin 110, where the board gives it, high at reset (A-TPINT: the INT is
+  // active low, I): one device, since pin 110 shares pin 108's group words and IRQ 132
+  const gioKeys = boardKnows('gio_keys')
+    ? new GioKeyPins(m, intc, touchInt && boardKnows('tp_int') ? { pins: [...BOARD.gio_keys.pins, { ...BOARD.tp_int, level: 1 }] } : BOARD.gio_keys) : null;
   // the lens mount's controller, the FCS unit's words and the detect pin, and the deferred-call triggers, on a board
   // that gives them (src/dev/lensssc.mjs, src/dev/dpc.mjs; passive until the lab connects a lens or a post writes)
   const lensSsc = boardKnows('lens') ? new LensSsc(m, intc, bus, BOARD.lens) : null;

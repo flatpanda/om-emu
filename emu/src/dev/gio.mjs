@@ -16,8 +16,9 @@
 // through 0x60224904, D), so an armed pin's IRQ rises at its next change. On a group slot the words also hold the
 // group's other pins' bits: a modelled pin's are its own, the unmodelled pins' are storage (I: nothing sets them).
 // Modelled pins of one group share its words and IRQ (one region each, the IRQ high while any pin's status & enable
-// bit is set; no pin of E143, E146 or E147 shares a group with another: 49, 108 and 164 (E147: 49 and 108) are each
-// the only modelled pin of theirs).
+// bit is set). Of UI_IN's pins none shares a group with another: 49, 108 and 164 (E147: 49 and 108) are each the only
+// key pin of theirs; the touch panel controller's INT, pin 110 (board tp_int, which the machine adds to these pins
+// at level 1, src/lab/play.mjs A-TPINT; docs/hle-gaps/4.4.md 4.4.6), shares pin 108's group, IRQ 132.
 // Any other offset, width or alignment, a status or enable bit outside the pin's two on a dedicated slot, and a
 // debugger write are UNKNOWN (bus error, printed for a CPU access).
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
@@ -26,7 +27,8 @@ import { hex8 } from '../util/hex.mjs';
 export const PIN_WORDS = 12;            // +0 level, +4 configuration, +8 the handler registration's word
 
 export class GioKeyPins {
-  // cfg: the board's gio_keys {pins: [{pin, word, status, enable, bits: [type 0, type 1], irq, shared}]}. Pins whose
+  // cfg: the board's gio_keys {pins: [{pin, word, status, enable, bits: [type 0, type 1], irq, shared, level}]} (level:
+  // the pin's level at reset, 0 when not given; the machine adds the touch INT, pin 110, at 1). Pins whose
   // records name the same status word are one group: one status and one enable word, one IRQ, each pin's bits its own
   // in them (the group handler 0x500525ee's slots, D). A group's pins must agree on its enable word and IRQ and be
   // group (shared) pins with bits no other pin of it has; a dedicated pin is a group of its own; two groups on one IRQ
@@ -68,7 +70,7 @@ export class GioKeyPins {
       }
     }
     const n = this.pins.length;
-    this.level = new Uint8Array(n);
+    this.level = Uint8Array.from(this.pins, (p) => (p.level ? 1 : 0));   // a pin's level at reset: its cfg's level, else 0
     this.words = new Uint32Array(2 * n);          // +4, +8 of each pin
     this.status = new Uint32Array(this.groups.length);   // each group's status and enable word (groupOf[pin index])
     this.enable = new Uint32Array(this.groups.length);

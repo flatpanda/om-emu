@@ -96,6 +96,14 @@ export const FAMILIES = {
     // UI_IN's GIO key pins (src/dev/gio.mjs, src/lab/play.mjs H-GIOKEYS): each body's own, read from its key init's
     // table and given at its entry (src/fw/models.mjs board: E143, E146, E147; docs/hle-gaps/4.7.md 4.7.21, 4.7.26)
     gio_keys: UNKNOWN,
+    // the touch panel controller's INT (src/dev/gio.mjs, with gio_keys; src/lab/play.mjs A-TPINT; docs/hle-gaps/4.4.md
+    // 4.4.6): GIO pin 110, which the touch driver's init 0x501e4d54 registers (the mode 0x500519ce(110, 5), the
+    // handler 0x50051a29(110, {type 1, 1, 0x501e5233, 0})) and enables (0x501e4fb0); its word (0x60025ff8)[110] and its
+    // record (slot (0x60026788)[110] = 319, record 0x600268f4 + 32 x 319): a group's slot (+4 = 0) with IRQ 132 and the
+    // group handler 0x50052b07, the status and enable words of pin 108's group, the type-0 bit 0x100000 and the type-1
+    // bit 0x200000 (D, the tables' bytes); E146 and E147: the same registration (E146's at 0x501eb3a5, E147's at
+    // 0x501f2fd6), slot, words, bits and IRQ (D)
+    tp_int: { pin: 110, word: 0x9B883F00, status: 0x9B883094, enable: 0x9B8831D4, bits: [0x100000, 0x200000], irq: 132, shared: true },
     hdmi: { tx: 0x99C07000, lanes: 0x99C08000, irq: 239, hpd: { level: 0x9B881540, level_bit: 0x10, status: 0x9B883038, enable: 0x9B883178, bit: 0x40, irq: 109 } },
     // the audio serial port and the SCA (src/dev/audio.mjs, built only with the machine's audio option;
     // docs/hle-gaps/4.5.md 4.5): the port's registers (the audio driver's TX path 0x50aa8ce9..0x50aa9715) and IRQ 43
@@ -290,7 +298,7 @@ export const FAMILIES = {
     scpu: { command: 0xa4, clock: [0x98, 0x9c], ticks: false, storage: [[0x00, 0x00], [0x08, 0x3c], [0x40, 0x94]], events: null },
     // the sub-CPU link's pins: not read for the family; E139 and E134, the bodies that run PER_SCPU, give theirs (pins
     // 77 / 76 / 57 in the family's GIO block, src/fw/models.mjs)
-    scpu_link: UNKNOWN, gio_keys: UNKNOWN,
+    scpu_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN,
     // the HDMI port and the lens mount: not read on this family; the deferred-call triggers per body, read by
     // src/fw/facts.mjs (deferredCalls: the six words 0x9b800030..0x9b800044 and IRQs 29..34 on every body of the family)
     hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN,
@@ -422,7 +430,7 @@ export const FAMILIES = {
     scpu: { command: 0xa4, clock: [0x98, 0x9c], ticks: false, storage: [[0x00, 0x94]], events: null },
     // the deferred-call triggers per body, read by src/fw/facts.mjs (deferredCalls: four words 0x9b8000f4..0x9b800100
     // and IRQs 30..33 on all three, in the stub page 0x9b800000 before 2026-10-30)
-    scpu_link: UNKNOWN, gio_keys: UNKNOWN, hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN,
+    scpu_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN,
     imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgpipe: UNKNOWN,
     core_byte: UNKNOWN, library: UNKNOWN, preload: UNKNOWN, vector_page: UNKNOWN, dram_size: UNKNOWN,
     // E143's scratch DRAM holds E122's icons record (the loader's destination 0xa1fa6c00, 0x730a00 bytes decoded: X,

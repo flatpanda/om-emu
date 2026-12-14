@@ -331,6 +331,13 @@ const HFW_CALLBACK = A(0x50B76E60), TP_MASK_ALL = 0x11F1;
 const TP_MASK_START = 0x01F1;
 export const TP_MASK_WORD = A(0x62A3EBC0);
 const TP_FLAG = A(0x6004306C), OLYEVST = A(0x5002BD01);
+// A-TPINT (docs/hle-gaps/4.4.md 4.4.6): the touch panel controller's INT on GIO pin 110 (board tp_int,
+// src/dev/gio.mjs), which the touch init registers (0x501e4d54: type 1, the pin's low level by A-LINKPINS-1) with
+// the callback 0x501e5233 and enables; IRQ 132's group handler calls it, it disables the pin's interrupt (0x501e4fbc)
+// and sets bit 0 of the touch flag with iOlyEvSt, and the touch task enables it again (0x501e4031) after the report
+// read (D). The lab drives the INT low at each touch sample and the controller releases it at the driver's report
+// read (S-TPREG; I)
+const TP_INT_CALLBACK = A(0x501E5233);
 const HFW_STATUS = [[A(0x50B76FE3), [16, 225]], [A(0x50B7706B), [128, 226]], [A(0x50B770F3), [1, 227]], [A(0x50B7717C), [32, 228]],
   [A(0x50B77205), [256, 229]], [A(0x50B77297), [64, 230]], [A(0x50B77320), [4096, 300]]];
 const GPIO_TP = [[48, 0x9B880E00], [49, 0x9B880E40], [108, 0x9B883E80]], GPIO_TP_PAGE = 0x9B880000;
@@ -965,6 +972,7 @@ export class PlayLab extends N.NavLab {
     this.tp_flip = true;
     this.tp_slave = null;                              // the slave of the controller the driver last read
     this.tp_reads = [];
+    this.tp_int = null;                                // A-TPINT: {gio, pin, raised, released, taken, unread} (tp_int_check)
     this.status_gesture = new Map();
     this.observe(UI_IN_POST, (lab, r) => lab.uiin_decoded.push([lab.step_tag, r.d0]), 'obs-uiin-post');
     for (const { at, reg } of uiInForward()) this.observe(at, (lab, r) => lab.uiin_codes.push([lab.step_tag, r[reg]]), 'obs-uiin-fwd');
@@ -1263,6 +1271,12 @@ export class PlayLab extends N.NavLab {
     const n = D.tpLength(this, r, 'read'), slave = r.d0 & 0xFF, addr = D.tpAddr(r), c = TOUCH_CONTROLLERS.get(slave);
     const data = c?.read(addr, n, this.tp_touch, MODEL_INFO.panels.tft[1], this.tp_flip) ?? new Uint8Array(n);
     if (c) this.tp_slave = slave;
+    // A-TPINT: the controller releases its INT at a read of a register it answers (E143's report at 2)
+    if (this.tp_int && c?.read(addr, n, this.tp_touch, MODEL_INFO.panels.tft[1], this.tp_flip) && this.tp_int.gio.getLevel(this.tp_int.pin) === 0) {
+      this.tp_int.gio.setLevel(this.tp_int.pin, 1);
+      this.tp_int.released++;
+    }
+    if (this.tp_int && c) this.tp_int.unread = false;
     this.sim.write(r.a0, data);
     this.tp_reads.push([slave, addr, n, bytesHex(data), h8(disasm(r.mdr))]);
     this.i2c.push(['R', slave, addr, n]);
@@ -1529,6 +1543,12 @@ export class PlaySession extends N.NavSession {
     if (insnNs !== null && (time !== 'machine' || !Number.isInteger(insnNs) || insnNs < 1)) throw new ValueError(`insn_ns ${show(insnNs)}: a positive integer of ns, with time machine`);
     if (time === 'machine') env = { ...env, machine: { ...(env.machine ?? {}), time: { ...(env.machine?.time ?? {}), nsPerInsn: insnNs ?? env.machine?.time?.nsPerInsn ?? INSN_NS_DEFAULT } } };
     else env = { ...env, machine: { ...(env.machine ?? {}), time: null } };   // null: createMachine's lab time
+    // A-TPINT: the touch panel controller's INT on its GIO pin (board tp_int), with the touch on (as touch_on below).
+    // With the touch off the touch init does not run and does not register the pin, so its slot keeps no handler; the
+    // start's mask set (TP_MASK) still enables the pin's interrupt (with the unregistered slot's type 0), and the INT
+    // high would then take IRQ 132 into a null handler (X: E146's start, fault 3 at 0x8940): there the pin is not
+    // modelled, as before
+    if ((opts.touch ?? 'gui') !== 'off' && MODEL_INFO.touch !== false && D.HAS_TOUCH && boardKnows('tp_int')) env = { ...env, machine: { ...(env.machine ?? {}), touchInt: true } };
     // defaults for the keys kw does not give (a key given as null keeps it)
     const setdefault = (key, v) => { if (!Object.hasOwn(k, key)) k[key] = v; };
     setdefault('time', true);
@@ -2335,6 +2355,7 @@ export class PlaySession extends N.NavSession {
     if (this.app_touch) lab.observe(CA_CALL, (l, r) => lab._obs_cafwd(l, r), 'obs-cafwd');
     else if ((this.opts.touch ?? 'gui') === 'gui' && this.opts.mutant !== 'no-cafwd') lab.hook(CA_CALL, (h, r) => lab._s_cafwd(h, r), 'S-CAFWD');
     if (!lab.touch_init_early) lab.step(H_TPINIT, () => lab.call(TOUCH_INIT, null, null, null, 20000));
+    this.tp_int_check();
     const tid = unpack('<h', lab.sim.read(TOUCH_TASK_ID, 2))[0];
     lab.lt.allow.add(TOUCH_TASK);
     lab.touch_native = true;                          // the touch task takes its queue's messages itself (S-TPSEND)
@@ -2357,6 +2378,31 @@ export class PlaySession extends N.NavSession {
     const mask = lab.alloc(pack('<I', TP_MASK_ALL), 4);
     lab.call(TP_MASK, { a0: mask }, null, null, 5000);
     this.settle('H-TPSTART');
+  }
+  // A-TPINT where the board gives the touch INT's pin (tp_int) and the GIO device models it: after the touch init
+  // the pin's interrupt is armed for type 1 alone with none pending (the INT high) and its group's IRQ is attached.
+  // The registration's mode function takes only a free slot, so this follows H-GIOSLOTS (the sub-CPU link's start, or
+  // the HDMI port's); where the init's registration did not take (the pin not armed) the touch flag stays S-TPINT's,
+  // and a pin armed otherwise is an error. Each run of the callback 0x501e5233 is counted (taken)
+  tp_int_check() {
+    const lab = this.lab, gio = lab.sim.m.devices.gio_keys;
+    if (!boardKnows('tp_int') || !gio?.has(BOARD.tp_int.pin)) return;
+    const { pin, irq, bits } = BOARD.tp_int, i = gio.byPin.get(pin);
+    if (!gio.pinArmed(i)) return;                                 // not registered: S-TPINT
+    const attached = lab.nk?.intc ? lab.nk.intc.level(irq) !== 0 && lab.sim.u32(IRQ.HANDLER_TABLE + 4 * irq) !== 0 : false;
+    if (!attached || gio.pinEnable(i) !== bits[1] || gio.pinPending(i)) {
+      throw new PlayError(`A-TPINT: after the touch init pin ${pin}'s IRQ ${irq} is ${attached ? '' : 'not '}attached, enable ${h8(gio.pinEnable(i))} status ${h8(gio.pinStatus(i))} (want ${h8(bits[1])} armed, none pending)`);
+    }
+    lab.tp_int = { gio, pin, raised: 0, released: 0, taken: 0, unread: false };
+    lab.observe(TP_INT_CALLBACK, (l) => {
+      // a second run with no report read since the first: the touch task enabled the pin again without reading the
+      // controller (it does so while the panel is not open, (0x62a3ebbc) != 1 at 0x501e3f1a, D), and the INT, still
+      // low, would interrupt again at once and for good. Whether the controller holds its INT while the driver has
+      // the panel closed is not read (?): an error, not a guess
+      if (l.tp_int.unread) throw new PlayError(`A-TPINT: the touch INT (pin ${pin}) taken again with no read of the controller since it was taken (the panel not open?): the controller's INT while the driver has the panel closed is not modelled`);
+      l.tp_int.unread = true;
+      l.tp_int.taken++;
+    }, 'obs-tp-int');
   }
   // S-GPIO-TP at the touch driver's pin reads (GPIO_TP_READS): each call's bytes checked (`mov pin,d0` (80 pin), then
   // the call of the pin read), then hooked to go on after it with d0 = 1
@@ -3355,8 +3401,13 @@ export class PlaySession extends N.NavSession {
     lab.tp_touch = { action, x, y, held_ns: now - (lab.tp_down_ns ?? now) };
     lab.tp_flip = this.opts.mutant !== 'no-flip';                    // no-flip: E143's raw y served unflipped
     const g0 = lab.gestures.length, s0 = lab.tp_status.length, r0 = lab.tp_reads.length;
-    const flag = unpack('<h', lab.sim.read(TP_FLAG, 2))[0];
-    lab.call(OLYEVST, { d0: flag, d1: 1 }, null, null, 5000);
+    if (lab.tp_int) {                                  // A-TPINT: the controller's INT low; IRQ 132 sets the flag
+      lab.tp_int.gio.setLevel(lab.tp_int.pin, 0);
+      lab.tp_int.raised++;
+    } else {                                           // S-TPINT
+      const flag = unpack('<h', lab.sim.read(TP_FLAG, 2))[0];
+      lab.call(OLYEVST, { d0: flag, d1: 1 }, null, null, 5000);
+    }
     this.settle(`touch ${action}`);
     // the report of the controller the driver read (none read: none)
     lab.tp_image = lab.tp_slave === null ? new Uint8Array(0) : TOUCH_CONTROLLERS.get(lab.tp_slave).report(lab.tp_touch, h, lab.tp_flip);

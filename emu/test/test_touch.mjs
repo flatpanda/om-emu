@@ -8,7 +8,11 @@
 //                 driver arms itself at the display open (the E144 family) the touch init has run before the open
 //                 (H-TPINIT); on a body of SCP_CELL, OK opens the super control panel and a tap in it must reach HFW at
 //                 the pixel, change the frame (the cell tapped selected), held without a tap, and keep the panel's
-//                 state
+//                 state; on a body whose board gives the touch INT's pin (tp_int: E143, E146, E147) the tap reaches
+//                 the touch task through it (A-TPINT): A-TPINT in use and S-TPINT not, each sample's INT low taken by
+//                 IRQ 132's run of the pin's callback 0x501e5233 (counted at the callback, which nothing else calls)
+//                 and released at the report read, the INT high after the tap; on the other bodies S-TPINT stays and
+//                 no INT is modelled (the control)
 //   evfSession    (firmware) on a body of EVF_BODIES, play sessions started on the EVF, a tap as the code on the EVF
 //                 says (docs/model-survey.md findings 113 to 116): E118, whose application closes the panel off the
 //                 TFT, reads no report and HFW sees nothing; the others, with the AF Targeting Pad off (the store's
@@ -85,10 +89,19 @@ export async function touchSession() {
   ok(digest() === before, `${MODEL}: the shooting screen's frame holds for 500 ms without a tap`);
   const [x, y] = TOUCH_ICON[MODEL];
   const g0 = lab.gestures.length, r0 = lab.tp_reads.length;
+  const { boardKnows } = await import('../src/fw/board.mjs');
+  const int0 = lab.tp_int ? { ...lab.tp_int } : null, used = pl.stand_ins_in_use();
+  if (boardKnows('tp_int')) ok(int0 && used.includes('A-TPINT') && !used.includes('S-TPINT') && int0.gio.getLevel(int0.pin) === 1, `${MODEL}: the touch INT on pin 110 (A-TPINT in use, S-TPINT not; INT ${int0 ? int0.gio.getLevel(int0.pin) : 'not modelled'})`);
+  else ok(!int0 && used.includes('S-TPINT') && !used.includes('A-TPINT'), `${MODEL}: control: no touch INT modelled, S-TPINT in use`);
   for (const action of ['down', 'up']) s.touch(action, x, y);
   s.idle_slice(lab.lab_time() + 500e6);
   while (s.pending_touch()) s.touch_gui_step();
   const reads = lab.tp_reads.slice(r0), gestures = lab.gestures.slice(g0).map((g) => [g.name, g.x, g.y]);
+  if (int0) {
+    const d = (k) => lab.tp_int[k] - int0[k];
+    ok(d('raised') === 2 && d('taken') === 2 && d('released') === 2 && lab.tp_int.gio.getLevel(lab.tp_int.pin) === 1 && !lab.tp_int.unread,
+      `${MODEL}: the tap's two samples each through the INT: raised ${d('raised')}, taken by the callback ${d('taken')}, released at the read ${d('released')}, INT ${lab.tp_int.gio.getLevel(lab.tp_int.pin)} after`);
+  }
   ok(reads.length >= 2 && reads.some(([, , , data]) => /[1-9a-f]/.test(data)), `${MODEL}: the driver read the controller's report (${JSON.stringify(reads)})`);
   ok(gestures.some(([n, gx, gy]) => n === 'PRESS' && gx === x && gy === y), `${MODEL}: HFW saw the press at ${x},${y} (${JSON.stringify(gestures)})`);
   ok(gestures.some(([n, gx, gy]) => (n === 'CLICK' || n === 'LIFTOFF') && gx === x && gy === y), `${MODEL}: HFW saw the tap's end at ${x},${y} (${JSON.stringify(gestures)})`);

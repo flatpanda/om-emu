@@ -6,7 +6,9 @@
 //                   expander pins for bits 8..15; E147: thirteen GIO pins, its key count 13); the board's pins agree
 //                   with the GIO driver's tables (each pin's word, its interrupt record's dedicated flag, IRQ, status
 //                   and enable words and bits), and the driver's class-0 map on core 0 gives the board's pins (131 ->
-//                   164 on E143 and E146, 87 -> 21 on E147; the list read where the map's code loads it). Controls: a key init whose list load differs is refused,
+//                   164 on E143 and E146, 87 -> 21 on E147; the list read where the map's code loads it); the touch
+//                   INT's pin 110 (board tp_int) agrees with the same tables. Controls: a key init whose list load
+//                   differs is refused,
 //                   and one whose loops disagree on the key count
 //   gioKeysSession  a play session's start: H-GIOKEYS in use, the key init run, the pins at the idle image's levels
 //                   in group 1's old state, every pin armed with none pending and its IRQ attached at level 5; with
@@ -20,7 +22,14 @@
 //                   and two groups on one IRQ are refused. Control: every body's board gio_keys (E143's and E146's eight
 //                   pins, E147's thirteen)
 //                   builds one group per pin, its regions named per pin as before
-//   node emu/test/test_giokeys.mjs [units|groups|session]
+//   gioTouchIntUnits (firmware-free) the touch INT (board tp_int, pin 110; src/lab/play.mjs A-TPINT) in the device as
+//                   the machine builds it with touchInt on E143, E146 and E147: the key pins and pin 110, which shares
+//                   pin 108's group (one status and enable word, IRQ 132) and is high at reset; armed for its low
+//                   level (the touch init's type 1) nothing is pending, low it raises IRQ 132 (pin 108's bits
+//                   untouched), the disable drops the line, high again and the enable's status write clear its bit.
+//                   Controls: the E144 family's board gives no tp_int, and a pin 110 not given a level starts low, its
+//                   type-1 bit held
+//   node emu/test/test_giokeys.mjs [units|groups|touchint|session]
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 // E143's (D): the GIO driver's pin table, its slot table and interrupt records (the port's places of them on the
@@ -65,7 +74,8 @@ export async function gioKeysUnits() {
   ok(JSON.stringify(gio.map(({ bit, pin }) => [bit, pin])) === JSON.stringify(KEY_PINS.map((p, i) => [i, p])), `the GIO pins ${JSON.stringify(gio)}`);
   ok(exp.length === body.expanders && exp.every(({ bit, pin }) => bit >= 8 && [2, 3].includes(pin >>> 24)), `the expander pins ${JSON.stringify(exp.map(({ bit, pin }) => [bit, h8(pin)]))}`);
   // the board's pins against the driver's tables
-  const pins = BOARD.gio_keys.pins, [pw, sl, rc] = [PIN_WORDS, SLOTS, RECORDS].map(A);
+  // (and the touch INT's pin 110, board tp_int, against the same tables)
+  const pins = [...BOARD.gio_keys.pins, BOARD.tp_int], [pw, sl, rc] = [PIN_WORDS, SLOTS, RECORDS].map(A);
   for (const p of pins) {
     const slot = v.u16(sl + 2 * p.pin), rec = rc + 32 * slot, w = (o) => v.u32(rec + o);
     ok(v.u32(pw + 4 * p.pin) === p.word && w(0) === p.word && w(4) === (p.shared ? 0 : 1) && w(8) === p.irq && w(16) === p.status && w(20) === p.enable
@@ -79,7 +89,7 @@ export async function gioKeysUnits() {
   const list = v.u32(body.maps), n = v.u8(body.maps + 4), map = new Map();
   for (let i = 0; i < n; i++) map.set(v.u32(list + 8 * i), v.u32(list + 8 * i + 4));
   const phys = KEY_PINS.map((p) => map.get(p) ?? p);
-  ok(JSON.stringify(phys) === JSON.stringify(pins.map((p) => p.pin)), `the table's pins on core 0 ${JSON.stringify(phys)}, the board's ${JSON.stringify(pins.map((p) => p.pin))}`);
+  ok(JSON.stringify(phys) === JSON.stringify(BOARD.gio_keys.pins.map((p) => p.pin)), `the table's pins on core 0 ${JSON.stringify(phys)}, the board's ${JSON.stringify(BOARD.gio_keys.pins.map((p) => p.pin))}`);
   // control: a key init whose list load names another list is refused
   const bad = new Uint8Array(image), at = runtime(KEY_INIT) + 0x21 - IMAGE_BASE;
   bad[at] ^= 0x04;
@@ -162,6 +172,50 @@ export async function gioGroupUnits() {
   return t;
 }
 
+// the touch INT, pin 110, in the device as src/machine.mjs builds it (no firmware)
+export async function gioTouchIntUnits() {
+  const t = tester(), { ok } = t;
+  const mem = await import('../src/core/mem.mjs');
+  const { GioKeyPins } = await import('../src/dev/gio.mjs');
+  const { boardOf } = await import('../src/fw/board.mjs');
+  const fakeIntc = () => ({ driven: [], line: new Map(), drive(irq) { this.driven.push(irq); }, setLine(irq, v) { this.line.set(irq, v ? 1 : 0); } });
+  const machine = { stderr: () => {} };
+  for (const model of ['E143', 'E146', 'E147']) {
+    const board = boardOf(model), tp = board.tp_int, k108 = board.gio_keys.pins.find((p) => p.pin === 108);
+    ok(tp.pin === 110 && tp.irq === 132 && k108 && tp.status === k108.status && tp.enable === k108.enable && tp.irq === k108.irq && !((tp.bits[0] | tp.bits[1]) & (k108.bits[0] | k108.bits[1])),
+      `${model}: tp_int ${JSON.stringify(tp)} in pin 108's group (${JSON.stringify(k108)})`);
+    mem.initMemory(64 << 20);
+    const intc = fakeIntc(), gio = new GioKeyPins(machine, intc, { pins: [...board.gio_keys.pins, { ...tp, level: 1 }] });
+    const i = gio.byPin.get(110), j = gio.byPin.get(108), word = (a) => mem.findRegion(a).dev.read(a, 4, false), put = (a, v) => mem.findRegion(a).dev.write(a, v, 4, false);
+    const line = () => intc.line.get(132);
+    ok(gio.groupOf[i] === gio.groupOf[j] && mem.findRegion(tp.status).name === 'om1.gio-key-pins-108-110-status' && gio.getLevel(110) === 1 && intc.driven.filter((x) => x === 132).length === 1,
+      `${model}: pin 110 in the group of 108 (${mem.findRegion(tp.status).name}), level ${gio.getLevel(110)} at reset`);
+    // the touch init's enable: the type-1 bit written to the status, then to the enable word (with 108's armed bit)
+    const e108 = gio.pinEnable(j);
+    put(tp.status, tp.bits[1]);
+    put(tp.enable, word(tp.enable) | tp.bits[1]);
+    ok(gio.pinArmed(i) && !gio.pinPending(i) && !line(), `${model}: armed for low with the INT high: status ${h8(word(tp.status))}, enable ${h8(word(tp.enable))}, line ${line()}`);
+    gio.setLevel(110, 0);
+    ok(gio.pinPending(i) && line() === 1 && gio.pinEnable(j) === e108 && !gio.pinPending(j), `${model}: the INT low raises IRQ 132: status ${h8(word(tp.status))}, line ${line()}`);
+    put(tp.enable, word(tp.enable) & ~tp.bits[1]);              // the callback's disable
+    ok(line() === 0 && !gio.pinArmed(i), `${model}: disabled, the line drops: line ${line()}`);
+    gio.setLevel(110, 1);                                       // released at the report read
+    put(tp.status, tp.bits[1]);
+    put(tp.enable, word(tp.enable) | tp.bits[1]);              // the task's enable
+    ok(gio.pinArmed(i) && !gio.pinPending(i) && line() === 0 && gio.pinStatus(i) === tp.bits[0], `${model}: released and enabled again, nothing pending: pin 110's status ${h8(gio.pinStatus(i))}, line ${line()}`);
+  }
+  // controls: no tp_int on the E144 family; pin 110 without a level starts low, its type-1 bit held at once
+  let e = null;
+  try { boardOf('E144').tp_int; } catch (x) { e = x; }
+  ok(e instanceof Error && /tp_int unknown/.test(e.message), `control: E144's board tp_int: ${e?.message ?? 'given'}`);
+  const b = boardOf('E143');
+  mem.initMemory(64 << 20);
+  const g = new GioKeyPins(machine, fakeIntc(), { pins: [...b.gio_keys.pins, b.tp_int] });
+  ok(g.getLevel(110) === 0 && g.pinStatus(g.byPin.get(110)) === b.tp_int.bits[1], `control: pin 110 with no level given: level ${g.getLevel(110)}, status ${h8(g.pinStatus(g.byPin.get(110)))}`);
+  mem.initMemory(64 << 20);
+  return t;
+}
+
 async function session(mutant, act) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
@@ -180,7 +234,9 @@ export async function gioKeysSession() {
   const { init: KEY_INIT } = body;
   const IRQ = await import('../src/lab/irq.mjs');
   const { BOARD } = await import('../src/fw/board.mjs');
-  const armed = (gio) => gio.pins.map((p, i) => gio.pinArmed(i));
+  // UI_IN's pins: the device's but the touch INT (board tp_int, which the touch init arms)
+  const keyPins = (gio) => gio.pins.map((p, i) => i).filter((i) => gio.pins[i].pin !== BOARD.tp_int.pin);
+  const armed = (gio) => keyPins(gio).map((i) => gio.pinArmed(i));
   await session(null, (pl, s, lab) => {
     const gio = lab.sim.m.devices.gio_keys, k = s.uiin_init?.keys;
     ok(pl.stand_ins_in_use().includes('H-GIOKEYS') && s.uiin_init?.calls.includes(h8(KEY_INIT)), `the key init run: ${JSON.stringify(s.uiin_init?.calls)}`);
@@ -188,6 +244,7 @@ export async function gioKeysSession() {
     ok(JSON.stringify(k?.pins) === JSON.stringify(want) && k.old === body.state,
       `the pins [bit, table pin, pin, level] ${JSON.stringify(k?.pins)}, the old state ${k?.old}`);
     ok(armed(gio).every(Boolean) && gio.pins.every((p, i) => !gio.pinPending(i)), `every pin armed, none pending: ${gio.pins.map((p, i) => `${p.pin} ${h8(gio.pinStatus(i))}/${h8(gio.pinEnable(i))}`).join(', ')}`);
+    ok(gio.pins.length === BOARD.gio_keys.pins.length + 1 && gio.has(BOARD.tp_int.pin), `the key pins and the touch INT modelled: ${gio.pins.map((p) => p.pin).join(' ')}`);
     ok(gio.pins.every((p) => lab.nk.intc.level(p.irq) === 1 << 5 && lab.sim.u32(IRQ.HANDLER_TABLE + 4 * p.irq) !== 0), `the pins' IRQs attached at level 5: ${gio.pins.map((p) => `${p.irq}:${lab.nk.intc.level(p.irq).toString(16)}`).join(' ')}`);
     // a tap: the touch driver accepts it (S-GPIO-TP at its reads)
     const g0 = lab.gestures.length;
@@ -203,7 +260,7 @@ export async function gioKeysSession() {
   });
   await session('no-uiininit', (pl, s, lab) => {
     const gio = lab.sim.m.devices.gio_keys;
-    ok(!pl.stand_ins_in_use().includes('H-GIOKEYS') && !armed(gio).some(Boolean), `control (no-uiininit): no pin armed (${gio.pins.map((p, i) => h8(gio.pinEnable(i))).join(' ')})`);
+    ok(!pl.stand_ins_in_use().includes('H-GIOKEYS') && !armed(gio).some(Boolean), `control (no-uiininit): no key pin armed (${keyPins(gio).map((i) => h8(gio.pinEnable(i))).join(' ')})`);
   });
   return t;
 }
@@ -211,7 +268,7 @@ export async function gioKeysSession() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
   let failed = 0;
-  for (const [name, fn] of [['units', gioKeysUnits], ['groups', gioGroupUnits], ['session', gioKeysSession]]) {
+  for (const [name, fn] of [['units', gioKeysUnits], ['groups', gioGroupUnits], ['touchint', gioTouchIntUnits], ['session', gioKeysSession]]) {
     if (which !== 'all' && which !== name) continue;
     const r = await fn();
     console.log(`UI_IN's GIO key pins, ${name}: ${r.checks - r.bad.length}/${r.checks}`);

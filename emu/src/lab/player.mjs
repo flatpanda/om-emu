@@ -564,9 +564,12 @@ export class Player {
   }
   // machine-owned time in use (--time machine, the default; src/dev/sched.mjs): the session's machine, else the options
   machine_time() { return this.session?.lab?.sim?.m?.machineTime ?? ((this.a.time ?? 'machine') === 'machine'); }
+  // whether the body takes H-JSINJECT (UI_IN's code entry branches on the multi-selector's codes: play.mjs
+  // uiin_inject_codes, apply_uiin_layout; E147's and most older builds' do not, docs/hle-gaps/4.7.md 4.7.33)
+  js_wired() { return [...BY_ID.values()].some((c) => c.kind === 'inject' && c.status !== 'not-wired'); }
   stand_ins_in_use() {
     const a = this.a;
-    const used = [this.session?.uiin_init ? 'H-UIININIT' : 'H-UIINRING', 'H-UIIN', 'S-KEYBITS', 'H-G4SET', 'H-DIALSTEP', 'H-JSINJECT', 'SWITCH', 'H-POWER', 'S-HEAP',
+    const used = [this.session?.uiin_init ? 'H-UIININIT' : 'H-UIINRING', 'H-UIIN', 'S-KEYBITS', 'H-G4SET', 'H-DIALSTEP', ...(this.js_wired() ? ['H-JSINJECT'] : []), 'SWITCH', 'H-POWER', 'S-HEAP',
       'S-TAKEOVER', 'H-CONNECT', 'H-EYESTATE', 'H-IPIINIT', 'A-IPI', ...(this.session?.cpu2 ? CPU2_STAND_INS : ['S-CPU2']),
       ...(this.session?.cpu3 ? CPU3_STAND_INS.filter((x) => x !== 'S-DISPQ3' || !this.session.lab?.display_task) : []), ...(this.session?.cpu1 ? CPU1_STAND_INS : [])];
     if (a.x_mutant !== 'no-aeinit') used.push('H-AEINIT');

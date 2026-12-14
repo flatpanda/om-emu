@@ -821,6 +821,20 @@ export function uiin_layout(image) {
   }
   return { groups };
 }
+// The codes UI_IN's code entry UIIN_INJECT (H-JSINJECT's way in) takes on a branch of their own at its head: each a
+// `cmp imm16,d1` (fa c9 lo hi) and its beq / bne (c8 / c9) in the entry's first INJECT_HEAD bytes. E143's and E146's
+// compare 0x1235, 0x200f, 0x1234 and 0x200e and send each to the joystick decoder (E143 0x5014ddee); E147's compares
+// only the dials' 0x1901, 0x1909 and 0x1906, its group search 0x50157e93 finds no 0x1234 (no group holds it) and it
+// posts nothing, and its build has no decoder (D, docs/hle-gaps/4.7.md 4.7.33). An unported entry holds none.
+const INJECT_HEAD = 0x30;
+export function uiin_inject_codes(image) {
+  if (isUnmapped(UIIN_INJECT)) return new Set();
+  const v = imageView(image, IMAGE_BASE, MODEL), at = runtime(UIIN_INJECT), codes = new Set();
+  for (let i = 0; i < INJECT_HEAD; i++) {
+    if (v.u8(at + i) === 0xFA && v.u8(at + i + 1) === 0xC9 && [0xC8, 0xC9].includes(v.u8(at + i + 4))) codes.add(v.u16(at + i + 2));
+  }
+  return codes;
+}
 // A ported model's key matrix replaces E143's in CONTROLS (by code), GROUP_BYTES, GROUP_LIVE, MODE_DIAL, UIIN_ENTRIES,
 // CODE0_KEYS, MONITOR_OPEN and MONITOR_PINS; a control whose code the model's tables lack is not wired. The mode dial
 // is the one group of several entries that are all MODE_DIAL_CODE. On E143 the image's matrix must be the tables above
@@ -848,6 +862,13 @@ export function apply_uiin_layout(image) {
   if (ON_LAB_MODEL && producer[0] !== PRODUCER_GROUP.group) throw new PlayError(`UI_IN tables: E143's producer group is ${producer[0]}, not ${PRODUCER_GROUP.group}`);
   if (producer.length) PRODUCER_GROUP.group = producer[0];
   TYPE2_KEYS.splice(0, TYPE2_KEYS.length, ...groups.flatMap(({ entries }, g) => entries.filter((e) => e[3] === 2).map(([b, bit, , , pol]) => [g, b, bit, pol])));
+  // H-JSINJECT's controls: wired where the code entry branches on their code (uiin_inject_codes); on E143 it must
+  const injected = uiin_inject_codes(image);
+  for (const c of CONTROLS) {
+    if (c.kind !== 'inject' || injected.has(c.inject[0])) continue;
+    if (ON_LAB_MODEL) throw new PlayError(`UI_IN's code entry ${h8(UIIN_INJECT)}: no branch for 0x${fx(c.inject[0], 4)} (${c.name}) on E143`);
+    Object.assign(c, { status: 'not-wired', reason: `UI_IN's code entry ${h8(UIIN_INJECT)} has no branch for 0x${fx(c.inject[0], 4)} on ${MODEL}: its build takes no multi-selector there (docs/hle-gaps/4.7.md 4.7.33)` });
+  }
   if (ON_LAB_MODEL) {
     const same = groups.length === GROUP_BYTES.length && groups.map((x) => x.bytes).join() === GROUP_BYTES.join() && live.join() === GROUP_LIVE.join() &&
       dial.group === MODE_DIAL.group && dial.positions.join() === MODE_DIAL.positions.join() &&

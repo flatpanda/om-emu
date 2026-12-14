@@ -12,11 +12,17 @@
 //                      2026-12-13: word 4, A-MONPINS-1 listed, the AF target right of the centre after the same
 //                      lefts) and lvstate-default (the normal position with MODE_LV_STATE's default 0:
 //                      getOutputDisplay LEGACY_SCP, 3, and no H-LVSTATE)
+//   The multi-selector (4.7.33): units: UI_IN's code entry's own branches (play.mjs uiin_inject_codes) hold 0x1234
+//   and 0x1235 on E143 and E146, which wire H-JSINJECT's rows, and only the dials' 0x1901, 0x1909, 0x1906 on E147,
+//   whose rows are not wired and whose image compares 0x1235 nowhere (E143's and E146's once, the entry's). Session
+//   (the default start): E147 refuses js_left as not wired and does not list H-JSINJECT; the entry called with
+//   0x1234 (left, then the centre) answers 1 and passes nothing on, where E143's and E146's pass 0x02021234 on twice
 //   node emu/test/test_monitorpos.mjs [units|session]
 // The Shooting module's monitor word on each body (play.mjs MONITOR_POSITION through the port: E143 0x6035e87c, E146
-// 0x6035d55c, E147 0x60366eb8, 4.7.21) and the control that moves the AF target left (E147: the arrows; three
-// js_left there left the shooting screen as it was, X, not looked into)
-const BODIES = { E143: { left: 'js_left' }, E146: { left: 'js_left' }, E147: { left: 'left' } };
+// 0x6035d55c, E147 0x60366eb8, 4.7.21), the control that moves the AF target left (E147: the arrows; its UI_IN takes
+// no multi-selector, 4.7.33) and whether the body's code entry takes the multi-selector's codes
+const BODIES = { E143: { left: 'js_left', js: true }, E146: { left: 'js_left', js: true }, E147: { left: 'left', js: false } };
+const JS_DIR = 0x1234, JS_OK = 0x1235, UIIN_INJECT = 0x5014C12E;
 const GETOUTPUT = 0x5104FD44, LEGACY_SCP = 3, TFT = 2;
 const PANEL_CENTRE = 450;
 
@@ -54,6 +60,19 @@ export async function monitorPosUnits() {
   const { settingNames } = await import('../host/setnames.mjs');
   const name = settingNames(MODEL).name(P.MODE_LV_STATE);
   ok(P.MODE_LV_STATE === 452 && name === 'MODE_LV_STATE', `${MODEL}: the body's setting ${P.MODE_LV_STATE} is ${name}`);
+  // the multi-selector (4.7.33): the code entry's own branches, H-JSINJECT's rows, `cmp 0x1235,d1` (fa c9 35 12) in
+  // the whole image
+  const codes = [...P.uiin_inject_codes(image)].sort((a, b) => a - b), js = P.CONTROLS.filter((c) => c.kind === 'inject');
+  const buf = Buffer.from(image.buffer, image.byteOffset, image.length), cmpOk = Buffer.from([0xFA, 0xC9, JS_OK & 255, JS_OK >> 8]);
+  let okCmps = 0;
+  for (let p = buf.indexOf(cmpOk); p >= 0; p = buf.indexOf(cmpOk, p + 1)) okCmps++;
+  if (BODIES[MODEL].js) {
+    ok(codes.includes(JS_DIR) && codes.includes(JS_OK) && js.length === 9 && js.every((c) => c.status !== 'not-wired') && okCmps === 1,
+      `${MODEL}: the code entry's branches ${codes.map((c) => c.toString(16))}, ${js.filter((c) => c.status !== 'not-wired').length}/${js.length} multi-selector rows wired, ${okCmps} cmp 0x1235`);
+  } else {
+    ok(JSON.stringify(codes) === '[6401,6406,6409]' && js.length === 9 && js.every((c) => c.status === 'not-wired' && /no branch for 0x123[45]/.test(c.reason)) && okCmps === 0,
+      `${MODEL}: the code entry's branches ${codes.map((c) => c.toString(16))}, ${js.filter((c) => c.status === 'not-wired').length}/${js.length} multi-selector rows not wired, ${okCmps} cmp 0x1235`);
+  }
   if (MODEL !== 'E143') return t;
   // E143's facts (D): the default table's 452 (0x605f9200 + 4 x 452), the mode-dependent defaults 0x605e9198 (rows of
   // 12 bytes {u16 a, u16 b, u32 *list, u16 n} up to a = 0, entries {u16 id, u32 value}) without 452
@@ -106,6 +125,17 @@ async function startAndLefts(mutant) {
   r.af = x1 >= 0 ? (x0 + x1) / 2 : null;
   r.gui = pl.status_doc?.gui_name ?? null;
   r.output = lab.call(A(GETOUTPUT), null, null, null, 2000000).d0 >>> 0;
+  if (!mutant) {
+    // the multi-selector (4.7.33): js_left through the Player, then UI_IN's code entry itself with 0x1234 at left (2)
+    // and the centre (8), as H-JSINJECT calls it, and what UI_IN passed on
+    if (!BODIES[MODEL].js) {
+      const seq = pl.submit(stepInputs(parseToken('js_left'))[0]); pl.tick();
+      r.js_error = pl.pop_result(seq)?.error ?? null;
+    }
+    const n0 = lab.uiin_codes.length;
+    r.js_answers = [2, 8].map((v) => { const d0 = lab.call(A(UIIN_INJECT), { d0: JS_DIR, d1: v }, null, null, 200000).d0 >>> 0; s.settle(`0x1234 ${v}`); return d0; });
+    r.js_codes = lab.uiin_codes.slice(n0).map(([, c]) => c >>> 0);
+  }
   pl.close_session();
   return r;
 }
@@ -121,6 +151,13 @@ export async function monitorPosSession() {
   ok(n.af !== null && n.af < PANEL_CENTRE, `${MODEL}: three lefts move the AF target left: its centre at x ${n.af} (${n.gui})`);
   ok(s.word === 4 && s.lv === 0 && has(s, 'A-MONPINS-1') && !has(s, 'A-MONPINS-2') && !has(s, 'H-LVSTATE') && s.af !== null && s.af > PANEL_CENTRE,
     `${MODEL}: control monpins-selfie: word ${s.word}, MODE_LV_STATE ${s.lv}, the AF target at x ${s.af} after three lefts, ${s.used.filter((x) => /MONPINS|LVSTATE/.test(x)).join(' ')}`);
+  if (BODIES[MODEL].js) {
+    ok(has(n, 'H-JSINJECT') && n.js_codes.length === 2 && n.js_codes.every((c) => c === 0x02021234),
+      `${MODEL}: H-JSINJECT listed; the code entry with 0x1234 passed on ${n.js_codes.map((c) => c.toString(16))} (answers ${n.js_answers})`);
+  } else {
+    ok(!has(n, 'H-JSINJECT') && /not wired/.test(n.js_error ?? '') && n.js_codes.length === 0 && n.js_answers.every((x) => x === 1),
+      `${MODEL}: H-JSINJECT ${has(n, 'H-JSINJECT') ? 'listed' : 'not listed'}, js_left: ${n.js_error}; the code entry with 0x1234 answered ${n.js_answers} and passed on ${n.js_codes.length} codes`);
+  }
   ok(d.word === 0 && d.lv === 0 && has(d, 'A-MONPINS-2') && !has(d, 'H-LVSTATE') && d.output === LEGACY_SCP,
     `${MODEL}: control lvstate-default: word ${d.word}, MODE_LV_STATE ${d.lv}, getOutputDisplay ${d.output} (LEGACY_SCP ${LEGACY_SCP})`);
   return t;

@@ -1601,8 +1601,9 @@ if (take("UI_IN's module init")) {
 }
 // The monitor's normal position at the start (A-MONPINS-2, H-LVSTATE; test_monitorpos.mjs, flatpanda/om-emu issue
 // 14): the idle image's three monitor switches and E143's firmware facts; the start's monitor word 0, MODE_LV_STATE 1,
-// the TFT's output and the AF target's left, against the selfie start and the default MODE_LV_STATE. E143 here, E146
-// and E147 each in a process of its own (docs/hle-gaps/4.7.md 4.7.24)
+// the TFT's output and the AF target's left, against the selfie start and the default MODE_LV_STATE; the multi-selector
+// wired by UI_IN's code entry's branches (E143, E146) and not on E147, whose entry answers 1 to 0x1234. E143 here, E146
+// and E147 each in a process of its own (docs/hle-gaps/4.7.md 4.7.24, 4.7.33)
 if (take("the monitor's normal position")) {
   const { monitorPosUnits, monitorPosSession } = await import('../test/test_monitorpos.mjs');
   const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_monitorpos.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);

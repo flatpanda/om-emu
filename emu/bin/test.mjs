@@ -274,13 +274,19 @@ if (take("scene stand-in")) {
 // play at the default drive and none at silent single (TAKE's shutter mode 2); the AF beep end to end: each half press in focus one beep on the host's audio output, S-SOUNDRES's samples
 // (H-UIOUTSTART, S-AFLOCK under --camapp 1, the audio hardware), none with the beep Off or without S-AFLOCK; and on the
 // default path (S-AFRESULT's AF state), none without it or with the beep Off; not in focus there, the GUI's focus icon
-// state without the confirmation and no beep
+// state without the confirmation and no beep; the units and S-SHUTTERSND's sessions again on E146 and E147
+// (--shutter), each in a process of its own, the shutter mode word placed there by the port
 if (take("audio output and the shutter sound")) {
   const { audioUnits, audioSession, afBeepSession, afBeepNativeSession, afNotInFocusSession } = await import('../test/test_audio.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_audio.mjs', import.meta.url).pathname, '--shutter'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
   const au = await audioUnits(), as = await audioSession(), ab = await afBeepSession(), an = await afBeepNativeSession(), ag = await afNotInFocusSession();
-  console.log(`audio output and the shutter sound: units ${au.checks - au.bad.length}/${au.checks}; S-SHUTTERSND in play ${as.checks - as.bad.length}/${as.checks}; the AF beep end to end ${ab.checks - ab.bad.length}/${ab.checks}, on the default path ${an.checks - an.bad.length}/${an.checks}, not in focus ${ag.checks - ag.bad.length}/${ag.checks}`);
-  [...au.bad, ...as.bad, ...ab.bad, ...an.bad, ...ag.bad].forEach((x) => console.log('  ', x));
-  bad += au.bad.length + as.bad.length + ab.bad.length + an.bad.length + ag.bad.length;
+  const others = await othersRun;
+  console.log(`audio output and the shutter sound: units ${au.checks - au.bad.length}/${au.checks}; S-SHUTTERSND in play ${as.checks - as.bad.length}/${as.checks}; the AF beep end to end ${ab.checks - ab.bad.length}/${ab.checks}, on the default path ${an.checks - an.bad.length}/${an.checks}, not in focus ${ag.checks - ag.bad.length}/${ag.checks}; S-SHUTTERSND ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...au.bad, ...as.bad, ...ab.bad, ...an.bad, ...ag.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += au.bad.length + as.bad.length + ab.bad.length + an.bad.length + ag.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // the audio hardware (--audio on): the port, the sound IC and the sink, then AUD_EXEC's play path natively on E143
 if (take("audio hardware")) {

@@ -32,7 +32,9 @@
 //   afNotInFocusSession E143's default path, S-SCENE's chart nearer than the minimum focus distance: the not-in-focus
 //                 publish, END_FOCUS natively, the GUI's focus icon state 171 with 2 and no beep; S2 releases (the
 //                 lab's); the control in focus: 171 with 1 and one beep
-//   node emu/test/test_audio.mjs [--session]
+//   node emu/test/test_audio.mjs [--session | --shutter]
+//   --shutter runs the units and audioSession only, on the body OM_EMU_MODEL names (E146 and E147 from test.mjs:
+//   the gate's shutter mode word placed by the port there; the AF beep sessions are E143's)
 import { audioEvent, AudioOut, AudioRing, AudioError, audioDoc, pcmBytes, AUDIO_PENDING } from '../src/lab/audio.mjs';
 import { shutterClick, ShutterSound, shutterModeSite, STANDBY, SHUTTER_RATE, CLICK_S, STAND_IN } from '../src/lab/shuttersnd.mjs';
 import { runtime } from '../src/lab/hle.mjs';
@@ -519,11 +521,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`audio output and S-SHUTTERSND units: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
   let n = u.bad.length;
-  if (process.argv.includes('--session')) {
+  const shutterOnly = process.argv.includes('--shutter');
+  if (shutterOnly || process.argv.includes('--session')) {
     const s = await audioSession();
-    console.log(`S-SHUTTERSND in play (E143): ${s.checks - s.bad.length}/${s.checks}`);
+    console.log(`S-SHUTTERSND in play (${process.env.OM_EMU_MODEL || 'E143'}): ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));
     n += s.bad.length;
+  }
+  if (!shutterOnly && process.argv.includes('--session')) {
     const b = await afBeepSession();
     console.log(`the AF beep end to end (E143): ${b.checks - b.bad.length}/${b.checks}`);
     b.bad.forEach((x) => console.log('  ', x));

@@ -111,10 +111,11 @@ export function genifaSession() {
 // second list (count (0x603759ea)), which no code fills, so 0x51250f01 never runs. Exposure compensation past the
 // bar (S, sub dial -16) registers the bar's ten segments (0x51250d1a) and 533 then runs its case 0x510e8ad3 every 250
 // Genifa ms, which calls 0x51250eb5 and flips the phase byte (0x603759ec); the 0xffff case no longer stops 533. The
-// key s2 pushed (S-KEYBITS): UI_IN's edge loop sees code 0x101, whose entry has type 2, and leaves it at 0x5014c8c3
-// (type-2 entries' callbacks run from the producers' dispatch 0x5014c4dc, not from 0x5014c640), so the 0x101
-// callback 0x506eac7a that TAKE_FOCUS registers (read in UI_IN's group-1 list) does not run from the push, nor does
-// the poster 0x5005361d (genifaS2PinSession drives the pin).
+// key s2: UI_IN's edge loop sees code 0x101, whose entry has type 2, and leaves it at 0x5014c8c3 (type-2 entries'
+// callbacks run from the producers' dispatch 0x5014c4dc, not from 0x5014c640); since S2 goes through its GIO pin
+// (H-GIOKEYS' inputs, 2026-12-14; before, an S-KEYBITS push ran no dispatch) the pins' callback's dispatch runs the
+// 0x101 callback 0x506eac7a that TAKE_FOCUS registers (read in UI_IN's group-1 list) once per edge, and the poster
+// 0x5005361d does not run (genifaS2PinSession).
 const ARM = ['trace:0x510e88e4,0x510e88f0,0x510e891b,0x510e8ad3,0x51250eb5,0x51250f01,0x5005361d',
   'trace:mem:0x603679d0:4:w', 'trace:mem:0x603759ec:1:w'];
 export const BLINK_TOKENS = [
@@ -180,8 +181,8 @@ export function genifaBlinkSession() {
   ok(hits.filter((h) => h.pc === '0x5005361d').length === 0, `the poster 0x5005361d: ${hits.filter((h) => h.pc === '0x5005361d').length} runs (0)`);
   // the key s2 pushed: the edge seen and left to the producers' dispatch; TAKE_FOCUS's 0x101 callback is registered
   const skip = pcs('0x5014c8c3', 2).filter((h) => h.R.d0 === 0x101);
-  ok(skip.length === 2 && pcs('0x5014c640', 2).length === 0 && pcs('0x506eac7a', 2).length === 0,
-    `the key s2's edges: ${skip.length} of code 0x101 left at 0x5014c8c3 (2), ${pcs('0x5014c640', 2).length} runs of 0x5014c640 (0), ${pcs('0x506eac7a', 2).length} callbacks (0)`);
+  ok(skip.length === 2 && pcs('0x5014c640', 2).length === 0 && pcs('0x506eac7a', 2).length === 2,
+    `the key s2's edges: ${skip.length} of code 0x101 left at 0x5014c8c3 (2), ${pcs('0x5014c640', 2).length} runs of 0x5014c640 (0), ${pcs('0x506eac7a', 2).length} callbacks (2, from the pin's dispatch)`);
   const g1 = Buffer.from(reads[3] ?? '', 'hex');
   let reg = false;
   for (let o = 4; o + 12 <= g1.length && o < 4 + 12 * g1.readUInt32LE(0); o += 12) if (g1.readUInt32LE(o) === 0x101 && g1.readUInt32LE(o + 8) === RT(0x506eac7a)) reg = true;
@@ -192,9 +193,13 @@ export function genifaBlinkSession() {
 // genifaS2PinSession: TAKE_FOCUS's UI_IN callback for S2 (0x506eac7a, one of the poster 0x5005361d's callers;
 // kernel spec 9.5) runs only from group 1's producer, the GIO key pins' path (S2 is pin 47, bit 1 of group 1; UI_IN's
 // type-2 dispatch 0x5014c4dc from 0x5014d867), not from S-KEYBITS' group pushes. Its one side effect without a pending
-// lock (0xa33d97c4 = 0) is the S2 state word 0xa33d97c8 (1 from TAKE_FOCUS's init 0x506eaa3a): the key s2 pushed
-// leaves it 1 (the control; UI_IN still decodes 0x02000101), the pin taken low makes it 0 and high again 1; nothing is
-// posted (the request ring's write index 0xa32c3f94 stays 0). An in-process Player as test_giokeys.mjs's session.
+// lock (0xa33d97c4 = 0) is the S2 state word 0xa33d97c8 (1 from TAKE_FOCUS's init 0x506eaa3a): the pin taken low
+// alone makes it 0 and high again 1; nothing is posted (the request ring's write index 0xa32c3f94 stays 0). The key
+// s2, which goes through pin 47 since 2026-12-14 (H-GIOKEYS' inputs; the callback runs at each edge,
+// genifaBlinkSession), presses S1 first: UI_IN decodes both edges, nothing is posted and the word reads 1 after the
+// press's step and after the release's (X; what the callback does to it with S1 held is not read). Control (the
+// mutant no-giopress, S-KEYBITS' pushes of group 1): the key s2 pushed leaves the word 1, and the pin there behaves as
+// above. In-process Players as test_giokeys.mjs's session.
 export async function genifaS2PinSession() {
   const bad = [];
   let checks = 0;
@@ -203,7 +208,20 @@ export async function genifaS2PinSession() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+  {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+    pl.open_session();
+    try {
+      const s = pl.session, lab = s.lab;
+      const state = () => [lab.sim.u32(0xa33d97c8), lab.sim.u32(0xa33d97c4), lab.sim.u32(0xa32c3f94) & 0xffff];
+      const run = (fn) => { const n0 = lab.uiin_decoded.length; fn(); s.step('WAIT:100'); return { codes: lab.uiin_decoded.slice(n0).map(([, c]) => c), st: state() }; };
+      const kd = run(() => { pl.submit({ type: 'key', id: 's2', action: 'down' }); pl.tick(); });
+      const ku = run(() => { pl.submit({ type: 'key', id: 's2', action: 'up' }); pl.tick(); });
+      ok(s.gio_route?.pins.some((p) => p.bit === 1 && p.pin === 47) && kd.codes.includes(0x02000101) && ku.codes.includes(0x02010101) && JSON.stringify([kd.st, ku.st]) === '[[1,0,0],[1,0,0]]',
+        `the key s2 through pin 47 (S1 held): codes ${kd.codes.map((c) => c.toString(16))} / ${ku.codes.map((c) => c.toString(16))}, state ${JSON.stringify([kd.st, ku.st])} ([[1,0,0],[1,0,0]]: no post)`);
+    } finally { pl.close_session(); }
+  }
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: 'no-giopress' }, env);
   pl.open_session();
   try {
     const s = pl.session, lab = s.lab, gio = lab.sim.m.devices.gio_keys;

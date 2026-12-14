@@ -204,8 +204,8 @@ export async function uiinInitSession() {
   // From the first key of group 1 (OK) on, the native run's keys go through their GIO pins (H-GIOKEYS' inputs,
   // play.mjs gio_push), whose callback debounces in lab time where the control's S-KEYBITS push takes none: from that
   // state on the native run is later, by one amount at every later state within the bound (X, 2026-12-14: OK's step
-  // 66.7 ms later on E143 and E146, 83.4 ms on E147, against 75.6, 78.8 and 76.7 ms of pin time: the step ends at its
-  // own rests, not at the pins' time), and the control routes none
+  // 66.7 ms later on E143, E146 and E147, against 75.6, 75.0 and 73.0 ms of pin time: the step ends at its own rests,
+  // not at the pins' time), and the control routes none
   const bound = 2 * Math.max(n.turn_ns, o.turn_ns), first = n.gio_ns.findIndex((x) => x > 0);
   const lag = (k) => n.states[k].ns - o.states[k].ns;
   const near = (a, b) => a.length === b.length && first > 0 && lag(first) > bound && a.every((x, k) => x.gui === b[k].gui && x.frame === b[k].frame

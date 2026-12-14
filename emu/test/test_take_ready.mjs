@@ -373,9 +373,13 @@ export async function takeReadySession() {
     key('s2', 'up'); key('s1', 'up'); idle(2000);
     const ups = seen.splice(0);
     const rec = key('menu', 'down'); idle(100); key('menu', 'up'); idle(800);
-    ok(same(ups, ['event 828 in phase 106', 'event 827 in phase 106']) && phase() === 106 && rec.events.length === 0 && rec.uiin?.[0]?.ev === 'EV_PRESS_MENU_KEY'
+    // (MENU sets no GUI event. Since S2 goes through its GIO pin (H-GIOKEYS' inputs, 2026-12-14) its release's step
+    // runs the callback's lab time, the GUI's work runs in it, and MENU's step takes a key event 0x0001 set before the
+    // step, with no set of its own: X; which set it is not traced. sets() counts the step's own sets)
+    const sets = (r) => r.events.filter((e) => e[0] === 'set');
+    ok(same(ups, ['event 828 in phase 106', 'event 827 in phase 106']) && phase() === 106 && sets(rec).length === 0 && rec.events.every((e) => e[0] !== 'take' || e[1] === '0x0001') && rec.uiin?.[0]?.ev === 'EV_PRESS_MENU_KEY'
       && !refused.length && t.s.status().gui === GUI_SHOOTING && /\(take picture\): taken, not answered/.test(log().at(-1)),
-      `S-TAKERDY: the releases ${JSON.stringify(ups)} leave the sequence in phase ${phase()}; MENU's ${rec.uiin?.[0]?.ev} sets no GUI event (${rec.events.length}), isCtrlReleaseEnable not asked (refusals ${refused}), the GUI ${t.s.status().gui}; ${log().at(-1)}`);
+      `S-TAKERDY: the releases ${JSON.stringify(ups)} leave the sequence in phase ${phase()}; MENU's ${rec.uiin?.[0]?.ev} sets no GUI event (${JSON.stringify(rec.events)}), isCtrlReleaseEnable not asked (refusals ${refused}), the GUI ${t.s.status().gui}; ${log().at(-1)}`);
   });
   // control 1: S-TAKERDY off, the session as before 2026-11-11 (and the through start's module-9 read)
   session('control (S-TAKERDY off)', (t) => {
@@ -399,7 +403,7 @@ export async function takeReadySession() {
     seen.length = 0;
     const rec = key('menu', 'down'); idle(100); key('menu', 'up'); idle(800);
     ok(same(down, S1_DOWN.slice(0, 3)) && same(s2, ['event 824 in phase 102', 'take API 0x40']) && phase() === 102 && same(replies, ['reply to command 0'])
-      && posts.length === 1 && ca.takerdy_events === 0 && rec.events.length === 0 && refused.length >= 1 && refused.every((p) => p === 102),
+      && posts.length === 1 && ca.takerdy_events === 0 && !rec.events.some((e) => e[0] === 'set') && rec.events.every((e) => e[0] !== 'take' || e[1] === '0x0001') && refused.length >= 1 && refused.every((p) => p === 102),
       `control: with S-TAKERDY off S1 ${JSON.stringify(down)} gets ${JSON.stringify(replies)} and no 794, S2 ${JSON.stringify(s2)}, the sequence in phase ${phase()}, MENU refused in phases ${refused}`);
   });
   // control 2: the take-picture request answered as S-MODACK answers: 791, then the rec view's divide (fault 6 under

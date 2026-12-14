@@ -188,8 +188,10 @@ const AD_POWER_CHANNELS = [1, 2, 3, 4, 5], AD_POWER_VALUE = 0, AD_FULL_SCALE = 0
 // ad_poll_group's slice and bound (H-UIINSTART): the polls' period is the record's 10 (X: below 4.7.30's measure)
 const AD_POLL_SLICE_NS = 5e6, AD_POLL_LIMIT_NS = 500e6;
 // gio_push's slice and bound (H-GIOKEYS' inputs): the pins' callback debounces on a timer of its record's period
-// before it pushes (0x5014d8cd, 0x5014d8e3, D)
-const GIO_PRESS_SLICE_NS = 5e6, GIO_PRESS_LIMIT_NS = 500e6;
+// before it pushes (0x5014d8cd, 0x5014d8e3, D); the slice is short so that the step's settle follows the push closely,
+// as it follows S-KEYBITS' push (X: with 5 ms slices and the camera application pumped in the wait, an erase all
+// started and ended within OK's step)
+const GIO_PRESS_SLICE_NS = 250e3, GIO_PRESS_LIMIT_NS = 500e6;
 export const AD_REFERENCE_VALUE = 0x800;
 export const AD_MAX_CHANNELS = 10;
 const AD_ERRLOG = 0x28001511;
@@ -2375,9 +2377,12 @@ export class PlaySession extends N.NavSession {
   // differs from UI_IN's working image the lab writes the image's bits there and pushes the working image with the
   // firmware's push 0x5014cb74 and UI_IN's flag, as the pins' callback pushes it for its own bit (uiinKeyPins), so
   // the two never disagree. Then each GIO bit whose level in the image differs from its pin's is set on the pin
-  // (src/dev/gio.mjs), and lab time runs in slices of GIO_PRESS_SLICE_NS until UI_IN's old state holds every moved
+  // (src/dev/gio.mjs), and lab time runs in slices of GIO_PRESS_SLICE_NS until UI_IN's working image holds every moved
   // pin's level, at most GIO_PRESS_LIMIT_NS: the armed interrupt, the GIO group handler, UI_IN's callback, its
-  // debounce timer, its push and its flag run natively. No change, nothing; returns [codes forwarded, codes decoded]
+  // debounce timer and its push run natively; the callback sets its bit there just before its push and flag
+  // (0x5014d839..0x5014d876), and the step's settle then runs UI_IN, as after S-KEYBITS' push; the camera
+  // application is not pumped in the wait (it is after the step, as after S-KEYBITS' push). No change, nothing;
+  // returns [codes forwarded, codes decoded]
   gio_push(g) {
     const lab = this.lab, sim = lab.sim, r = this.gio_route, img = this.images[g];
     const n0 = lab.uiin_codes.length, d0 = lab.uiin_decoded.length, gpio = new Set(r.pins.map((p) => p.bit));
@@ -2399,10 +2404,10 @@ export class PlaySession extends N.NavSession {
     const moved = r.pins.filter((p) => r.gio.getLevel(p.phys) !== bitOf(img, p.bit));
     if (moved.length) {
       for (const p of moved) r.gio.setLevel(p.phys, bitOf(img, p.bit));
-      const t0 = lab.lab_time(), lagging = () => moved.filter((p) => bitOf(sim.read(r.old, r.bytes), p.bit) !== bitOf(img, p.bit));
+      const t0 = lab.lab_time(), lagging = () => moved.filter((p) => bitOf(sim.read(r.work, r.bytes), p.bit) !== bitOf(img, p.bit));
       while (lagging().length) {
         if (lab.lab_time() - t0 >= GIO_PRESS_LIMIT_NS) {
-          throw new PlayError(`H-GIOKEYS: UI_IN group ${g}'s old state ${bytesHex(sim.read(r.old, r.bytes))} does not hold pin${lagging().length > 1 ? 's' : ''} ${lagging().map((p) => `${p.phys} (bit ${p.bit}) at ${bitOf(img, p.bit)}`).join(', ')} ${GIO_PRESS_LIMIT_NS / 1e6} ms after the change: its callback did not push it`);
+          throw new PlayError(`H-GIOKEYS: UI_IN group ${g}'s working image ${bytesHex(sim.read(r.work, r.bytes))} does not hold pin${lagging().length > 1 ? 's' : ''} ${lagging().map((p) => `${p.phys} (bit ${p.bit}) at ${bitOf(img, p.bit)}`).join(', ')} ${GIO_PRESS_LIMIT_NS / 1e6} ms after the change: its callback did not push it`);
         }
         try {
           lab.lt.elapse_until(lab.lab_time() + GIO_PRESS_SLICE_NS, () => lab.lab_time(), (t) => lab.run_to_event(t), (this.settle_hooks ?? N.STEP_HOOKS) + N.WAIT_HOOKS_PER_MS);
@@ -2410,10 +2415,11 @@ export class PlaySession extends N.NavSession {
           if (e instanceof FirmwareError) throw new N.NavError(`UI_IN group ${g}'s GIO pins: ${e.message.slice(0, 600)}\n` + this.diagnose());
           throw e;
         }
-        this.camapp?.pump();
       }
       this.gio_presses.push([g, moved.map((p) => p.phys), lab.lab_time() - t0]);
       this.settle(`UI_IN group ${g} (GIO pins)`);
+      const old = sim.read(r.old, r.bytes), late = moved.filter((p) => bitOf(old, p.bit) !== bitOf(img, p.bit));
+      if (late.length) throw new PlayError(`H-GIOKEYS: UI_IN group ${g}'s old state ${bytesHex(old)} does not hold pin${late.length > 1 ? 's' : ''} ${late.map((p) => `${p.phys} (bit ${p.bit})`).join(', ')} after the settle that follows its callback's push`);
     }
     this.sync_group4();
     return [lab.uiin_codes.slice(n0).map(([, c]) => c), lab.uiin_decoded.slice(d0).map(([, c]) => c)];

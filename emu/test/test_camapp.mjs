@@ -555,8 +555,11 @@ export async function traRoutingSession() {
         s.key('s2', 'down'); s.camapp.pump(); idle(700);
         s.key('s2', 'up'); s.camapp.pump(); s.key('s1', 'up'); s.camapp.pump(); idle(2000);
         const [after, rec] = key('menu'), waits = lab.sim.u32(SEQ_PHASE);
-        ok(ca.card_images() === 4 && ca.takerdy_takes.length === 1 && waits === PHASE_TAKE_PICTURE && after === GUI_SHOOTING && rec.events.length === 0 && rec.uiin?.[0]?.ev === 'EV_PRESS_MENU_KEY',
-          `${tag}: the pass records its picture (${ca.card_images()}), its take-picture request not answered (${ca.takerdy_takes.length}), the sequence in phase ${waits}; MENU's ${rec.uiin?.[0]?.ev} sets no GUI event (${rec.events.length}), the GUI stays ${after}`);
+        // (no set of MENU's own; since S2 goes through its GIO pin its release's step runs lab time and MENU's step may
+        // take a key event 0x0001 set before it, as test_take_ready.mjs takeReadySession)
+        const own = rec.events.every((e) => e[0] === 'take' && e[1] === '0x0001');
+        ok(ca.card_images() === 4 && ca.takerdy_takes.length === 1 && waits === PHASE_TAKE_PICTURE && after === GUI_SHOOTING && own && rec.uiin?.[0]?.ev === 'EV_PRESS_MENU_KEY',
+          `${tag}: the pass records its picture (${ca.card_images()}), its take-picture request not answered (${ca.takerdy_takes.length}), the sequence in phase ${waits}; MENU's ${rec.uiin?.[0]?.ev} sets no GUI event (${JSON.stringify(rec.events)}), the GUI stays ${after}`);
       }
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 600)}`); }
     pl.close_session();

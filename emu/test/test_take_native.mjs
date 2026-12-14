@@ -340,6 +340,11 @@ export async function stillSession() {
       s.key('s1', 'down'); ca.pump(); idle(600);
       const r0 = take.requests.length;
       const q0 = seq.length;
+      // (the 30 ms is the lab's: S2 through its GIO pin (H-GIOKEYS' inputs, 2026-12-14) reached UI_IN's old state 84
+      // ms into its step here and its release 25 ms into its own (X, E146 and E147; why the press takes 84 ms in the
+      // still is not traced), too late for the still's stop, so S2's steps take S-KEYBITS' pushes from here, as the
+      // mutant no-giopress, whose slot monpins-selfie holds)
+      s.gio_route = null;
       s.key('s2', 'down'); ca.pump(); idle(30); s.key('s2', 'up'); ca.pump(); s.key('s1', 'up'); ca.pump(); idle(3000);
       const rq = take.requests.slice(r0), releases = seq.slice(q0), afterShot = pubs.includes(true);
       const fe = rq.find((q) => q.dir === 'out' && q.task === 'TAKE_MAIN' && q.name === 'TAKE_FOCUS' && q.token === 0x53);

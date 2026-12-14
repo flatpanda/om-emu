@@ -8,6 +8,7 @@
 // from boot through S1, S2, the menu and playback under both modes, every record equal and no assumption hit; control:
 // a call that divides by 0 reports A-CPU-DIV0 in its step's record and the summary.
 //   node emu/test/test_cpufaults.mjs [--session]
+//   OM_EMU_MODEL=E118 node emu/test/test_cpufaults.mjs --movie-rate     movieRateSession
 import fs from 'node:fs';
 import { createMachine } from '../src/machine.mjs';
 import { R, S, PC, PSW, MDR, FAULT, UNDEF, HAZ, SP, step, execInterrupt } from '../src/core/cpu.mjs';
@@ -280,16 +281,54 @@ export async function lenientSession() {
   return { checks: 8, bad, note: `${le.recs.length} steps each; lenient hits before the control: ${hitsBefore.length}; control ${le.ctl?.cpu_faults ? JSON.stringify(le.ctl.cpu_faults) : 'none'} at ${sh['A-CPU-DIV0']?.first_pc ?? '-'}` };
 }
 
+// E118's movie record time (fact card.movie_rate, docs/model-survey.md finding 59; needs the firmware and
+// OM_EMU_MODEL=E118, bin/test.mjs runs it in a child): its divu by the movie recorder's frame rate, 0 before a movie
+// take, is A-CPU-DIV0's since S-MOVRATE's retirement (2026-12-14, FIDELITY-NOTES 3.2). Lenient: the open, S1 and
+// playback complete, A-CPU-DIV0 the one assumption hit, at the fact's divu alone, and S-MOVRATE not among the stand-ins.
+// Control: strict fails the first step that reaches it (S1, X) with fault 6 at that divu, so the hit is the firmware's
+// divide by 0 there (the lenient check cannot pass on a path that never divides).
+const MOVIE_RATE_SESSION = ['wait:1500', 's1', 'wait:500', 'play', 'wait:1000', 'play', 'wait:500'];
+export async function movieRateSession() {
+  const bad = [];
+  const { openSession } = await import('../host/session.mjs');
+  const { fact, MODEL } = await import('../src/fw/model.mjs');
+  const { runtime } = await import('../src/lab/hle.mjs');
+  if (MODEL !== 'E118') return { checks: 1, bad: [`the model is ${MODEL}, want E118 (OM_EMU_MODEL)`], note: '' };
+  const mr = fact('card.movie_rate', null);
+  if (!mr) return { checks: 1, bad: ['E118 has no card.movie_rate'], note: '' };
+  const pc = hex(runtime(mr.div));
+  const runs = {};
+  for (const mode of ['strict', 'lenient']) {
+    const s = await openSession({ model: 'E118', cpuFaults: mode, tokens: MOVIE_RATE_SESSION, say: () => {} });
+    const recs = [s.first, ...(s.first.ok ? s.run(MOVIE_RATE_SESSION) : [])];
+    runs[mode] = { recs, sum: s.close() };
+  }
+  const { strict: st, lenient: le } = runs;
+  if (!le.recs.every((r) => r.ok)) bad.push(`lenient: a step failed: ${JSON.stringify(le.recs.filter((r) => !r.ok).map((r) => [r.token, r.error]))}`);
+  const h = le.sum.cpu_faults?.hits ?? {};
+  if (Object.keys(h).join() !== 'A-CPU-DIV0' || h['A-CPU-DIV0'].first_pc !== pc || h['A-CPU-DIV0'].last_pc !== pc || !(h['A-CPU-DIV0'].count > 0)) bad.push(`lenient: hits ${JSON.stringify(h)}, want A-CPU-DIV0 at ${pc} alone`);
+  if ((le.sum.stand_ins ?? []).includes('S-MOVRATE') || (st.sum.stand_ins ?? []).includes('S-MOVRATE')) bad.push('S-MOVRATE among the stand-ins in use');
+  const stop = st.recs.find((r) => !r.ok);
+  if (!stop || !/fault=6/.test(stop.error ?? '') || !(stop.error ?? '').includes(pc.slice(2))) bad.push(`control strict: ${JSON.stringify(stop ? [stop.token, (stop.error ?? '').slice(0, 300)] : 'no step failed')}, want fault 6 at ${pc}`);
+  return { checks: 4, bad, note: `A-CPU-DIV0 ${h['A-CPU-DIV0']?.count ?? 0} x at ${pc} (${hex(mr.div)}); strict stopped at ${stop ? stop.token : '-'}` };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const r = cpuFaultUnits();
   console.log(`cpu strictness faults (src/core/cpufaults.mjs): ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   let sb = [];
+  if (process.argv.includes('--movie-rate')) {
+    const t = await movieRateSession();
+    console.log(`E118's movie record time under A-CPU-DIV0: ${t.checks - t.bad.length}/${t.checks} (${t.note})`);
+    t.bad.forEach((x) => console.log('  ', x));
+    sb = t.bad;
+  }
   if (process.argv.includes('--session')) {
     const t = await lenientSession();
     console.log(`lenient E143 session: ${t.checks - t.bad.length}/${t.checks} (${t.note})`);
     t.bad.forEach((x) => console.log('  ', x));
-    sb = t.bad;
+    sb = [...sb, ...t.bad];
   }
   process.exit(r.bad.length || sb.length ? 1 : 0);
 }

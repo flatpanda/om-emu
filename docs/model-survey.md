@@ -1115,6 +1115,12 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    E118's frames are unchanged (X: the TFT and the EVF at 5 s, the TFT at 9 s) and it passes modelcheck as before.
    What would retire the stand-in: the MN103's DIVU by 0 on hardware (as for E144's movie parameters, FIDELITY-NOTES
    3.2), not a set-up the lab skips.
+   Follow-up (2026-12-14, `emu/FIDELITY-NOTES.md` 3.2): S-MOVRATE is retired for the lenient default's A-CPU-DIV0,
+   which completes the `divu` with the dividend kept (d1 `0x197d0`, 104400, where S-MOVRATE gave 0; X) and counts it:
+   modelcheck's path draws the same 13 frames either way (X: digests equal on the TFT), A-CPU-DIV0 85 times at
+   `0x50535c40` alone; under strict E118 stops there at S1 (fault 6, X). Pinned by `bin/modelcheck.mjs` CPU_FAULTS
+   (the hit at the fact's `divu` alone on the TFT and the EVF, the count probe passing) and `test/test_cpufaults.mjs`
+   movieRateSession. **Open.** The quotient on the camera is still ?, as is whether either caller that reads +20 runs.
 60. **E143's movie module set-up runs in TAKE_MOV's take job** (2026-10-31). E143's set-up `0x5045c3fd` copies its
    728-byte info into `0xa32ed128` (+720 the rate the movie time query's conversion `0x5044949b` reads), and the image
    loads that address only there and in one copy-out (`0x5045c4bb`; X, a byte scan). Its chain is on CPU 0 (D):

@@ -689,7 +689,6 @@ export class Player {
     if (this.session?.chain_rests) used.push('H-CHAINREST');                               // lab time run on through a chain's sleeps (play.mjs chain_rest)
     if (this.session?.yield_rests) used.push('H-YIELDREST');                               // lab time run on through the application's one-tick yields (play.mjs yield_rest)
     if (this.session?.storage?.switches) used.push('S-SDSWITCH');                         // a card line request answered
-    if (this.session?.camapp?.movie_rate_answered) used.push('S-MOVRATE');                 // the record time with frame rate 0
     const media = this.session?.camapp?.media;
     if (media?.f.ctrl && (media.formats || media.erases || media.unlocks || media.copies || media.ctrl)) used.push('S-MDACTRL');   // a Card Formatting, Erase All, Reset Protect or copy all from the menu (media.mjs)
     if (media?.ended) used.push('S-MDAEND');                                                 // the application's own media control's end (media.mjs)

@@ -3020,8 +3020,9 @@ function levelSlots(img, command, shots) {
   return { port: img[C + 9], detect: { fn: 0x50000000 + F, switches, pins: null }, record: { mode: ids[0], slot: ids[2] } };
 }
 
-// The movie record time's division by the movie info's frame rate (fact 'card.movie_rate', src/lab/camapp.mjs
-// S-MOVRATE): the movie time query (E143's MOVIE_TIME_QUERY 0x5042da58, the place E118 0x5051875a) fills the movie
+// The movie record time's division by the movie info's frame rate (fact 'card.movie_rate'; bin/modelcheck.mjs
+// CPU_FAULTS and test/test_cpufaults.mjs movieRateSession place A-CPU-DIV0's hit there, S-MOVRATE's until 2026-12-14):
+// the movie time query (E143's MOVIE_TIME_QUERY 0x5042da58, the place E118 0x5051875a) fills the movie
 // module's record time into its caller's struct through a function (E118 0x50535bf4) that opens `mov a0,a2; clr d2;
 // cmp 0,a2; bne; mov E,d2` (E: its answer for no struct) and divides a frame count by the frame rate byte R without a
 // test, `mov (W),d1; movbu (R),d0; divu d0,d1; mul 1000,d1` (0x50535c34..0x50535c42, D), the quotient stored at +20.

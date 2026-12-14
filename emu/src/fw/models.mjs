@@ -1568,9 +1568,9 @@ export const MODELS = {
     panels: { tft: [720, 480], evf: [1024, 768] },
     // the card native since 2026-10-30 (docs/model-survey.md finding 50): its SD driver switches a card line through
     // the sub-CPU (src/lab/storage.mjs S-SDSWITCH) and its movie record time divides by the movie info's frame rate,
-    // 0 before a movie take (src/lab/camapp.mjs S-MOVRATE, docs/model-survey.md finding 59); the blank 8 GiB card
-    // formatted FAT32 'NO NAME' at 8192 with 32 KiB clusters, 2116 shots and 0:37:19 from it, S2's file read back (X:
-    // bin/modelcheck.mjs, the OSD records); its HLS media side read by the rule as E122's (hls 'rule', X:
+    // 0 before a movie take, the MN103's DIVU by 0 (A-CPU-DIV0 under lenient, docs/model-survey.md finding 59); the
+    // blank 8 GiB card formatted FAT32 'NO NAME' at 8192 with 32 KiB clusters, 2116 shots and 0:37:19 from it, S2's
+    // file read back (X: bin/modelcheck.mjs, the OSD records); its HLS media side read by the rule as E122's (hls 'rule', X:
     // test/test_storage.mjs --hls)
     card_fs: { native: true, hls: 'rule' },
     // REC_FILE records S2's file natively, its header the header maker's (X: test_storage's S2 file, its Exif Model

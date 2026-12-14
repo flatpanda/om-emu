@@ -814,13 +814,18 @@ if (take("Genifa timers 537 and 554, task 16's bit-1 path (test_genifa.mjs)")) {
   [...r.bad, ...rb.bad, ...rp.bad].forEach((x) => console.log('  ', x));
   bad += r.bad.length + rb.bad.length + rp.bad.length;
 }
-// --cpu-faults lenient on a full E143 session (boot, S1/S2, menu, playback) against strict, and its hit control
+// --cpu-faults lenient on a full E143 session (boot, S1/S2, menu, playback) against strict, and its hit control; and
+// E118's movie record time's divide by 0 under A-CPU-DIV0 against strict's stop (movieRateSession, in a child on E118)
 if (take("--cpu-faults lenient, E143 boot to playback")) {
   const { lenientSession } = await import('../test/test_cpufaults.mjs');
+  const e118Run = spawnPool(process.execPath, [new URL('../test/test_cpufaults.mjs', import.meta.url).pathname, '--movie-rate'], { env: { ...process.env, OM_EMU_MODEL: 'E118' } });
   const r = await lenientSession();
-  console.log(`--cpu-faults lenient, E143 boot to playback: ${r.checks - r.bad.length}/${r.checks} (${r.note})`);
-  r.bad.forEach((x) => console.log('  ', x));
-  bad += r.bad.length;
+  const e = await e118Run, eLines = (e.stdout + e.stderr).trim().split('\n');
+  const eBad = e.status === 0 ? [] : eLines.filter((l) => l.startsWith('   ') || !/^(cpu strictness|E118's movie)/.test(l)).map((l) => `E118: ${l.trim()}`);
+  if (e.status !== 0 && !eBad.length) eBad.push(`E118: exit ${e.status}`);
+  console.log(`--cpu-faults lenient, E143 boot to playback: ${r.checks - r.bad.length}/${r.checks} (${r.note}); ${(eLines.find((l) => l.startsWith("E118's movie")) ?? 'E118: no result').replace(/^E118's movie record time under /, 'E118 ')}${e.status === 0 ? '' : ' FAILED'}`);
+  [...r.bad, ...eBad].forEach((x) => console.log('  ', x));
+  bad += r.bad.length + eBad.length;
 }
 // K-DISPTASK (src/lab/disptask.mjs, OM_EMU_DISPLAY auto, the default): the DISPLAY task as a kernel task, the frames of
 // the lab's runs (the start, S1, S2, playback, the menu; 4.1.9's race; --cpu3 native; the HDMI plug), then the default

@@ -685,8 +685,9 @@ export class NavSession {
   // duration; the wait runs as ELAPSE slices of at most slice_ms (WAIT_SLICE_MS), each to what is left of the wait from
   // where the last one ended. kind: the step record's; extra: a function whose fields the record gets besides the
   // wait's, called after it; between: a function called after each slice that ends before the wait's end (PlaySession
-  // wait: the camera application's deliveries, as after an idle slice), not after the last one, whose step end follows.
-  wait_until(t_ns, tag = 'WAIT', begun = false, { kind = 'wait', extra = null, slice_ms = WAIT_SLICE_MS, between = null } = {}) {
+  // wait: the camera application's deliveries, as after an idle slice), not after the last one, whose step end follows;
+  // stop: a function called after each between, whose true ends the wait there (PlaySession input_wait).
+  wait_until(t_ns, tag = 'WAIT', begun = false, { kind = 'wait', extra = null, slice_ms = WAIT_SLICE_MS, between = null, stop = null } = {}) {
     const lab = this.lab;
     if (!lab.time_mode) throw new NavError(`${tag}: lab time needs --time (a NavSession with time: true)`);
     const n0 = lab.log.length, t0 = lab.lab_time();
@@ -702,6 +703,7 @@ export class NavSession {
         log = log.concat(lab.lt.elapse_until(target, () => lab.lab_time(), (x) => lab.run_to_event(x), STEP_HOOKS * 4 + ms_left * WAIT_HOOKS_PER_MS));
         slices += 1;
         if (between !== null && lab.lab_time() < t_ns) between();
+        if (stop !== null && stop()) break;
       }
     } catch (e) {
       if (e instanceof FirmwareError) throw new NavError(`${tag}: ${e.message.slice(0, 600)}\n` + this.diagnose());

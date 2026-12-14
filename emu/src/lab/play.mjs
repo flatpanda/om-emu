@@ -3067,7 +3067,7 @@ export class PlaySession extends N.NavSession {
     this.usb_used = true;
     this.unplugging = !plug;
     try {
-      return this.wait_until(lab.lab_time() + USB_SETTLE_MS * 1000000, tag, true,
+      return this.input_wait(lab.lab_time() + USB_SETTLE_MS * 1000000, tag,
         { kind: 'usb', extra: () => ({ usb: { cable: plug ? 'in' : 'out', state_before: '0x' + state0.toString(16), state: '0x' + lab.state().toString(16),
           frames: dev.frames.slice(f0).map((f) => f.cmd), uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => '0x' + (x >>> 0).toString(16)),
           module9: (lab.module9_reads ?? []).slice(m0).map(([, x]) => h8(x)) } }) });
@@ -3156,6 +3156,10 @@ export class PlaySession extends N.NavSession {
     // as the chain runs past the step), so that setOutputType's read (0x50abd8aa through 0x50ab651a) sees the HDMI
     // output and lays the GUI out for it (X: with the panel's value it prints "not connected to HDMI";
     // docs/hle-gaps/4.9.md 4.9.3, 4.1.md 4.1.23)
+    // One slice, not input_wait's (emu/FIDELITY-NOTES.md 1.5): sliced, the plug's TRA 588 and its output change are
+    // delivered at 50 ms, not 100, and on E146 under control camapp 1 the GUI then goes on to state 0x505 with the
+    // HDMI planes on (DMAEN 7), where from 100 ms it stays in 0x108 with none, and the unplug's TRA 588 asks for the
+    // output device 1, which S-OUTDEV does not stand in (X, 2026-12-14, test/test_hdmi.mjs); which the camera does is ?
     return this.wait_until(lab.lab_time() + HDMI_PLUG_MS * 1000000, tag, true,
       { kind: 'hdmi', extra: () => ({ hdmi: this.hdmi_status(), uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => h8(x)) }) });
   }
@@ -3167,7 +3171,7 @@ export class PlaySession extends N.NavSession {
     this.acc.set(roll, pitch);
     const lab = this.lab, tag = `tilt ${roll} ${pitch}`;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
-    return this.wait_until(lab.lab_time() + (this.acc.rotate ? ROTATE_TILT_MS : TILT_MS) * 1000000, tag, true, { kind: 'tilt', extra: () => ({ acc: this.acc.status(), gauge: this.acc.gauge() }) });
+    return this.input_wait(lab.lab_time() + (this.acc.rotate ? ROTATE_TILT_MS : TILT_MS) * 1000000, tag, { kind: 'tilt', extra: () => ({ acc: this.acc.status(), gauge: this.acc.gauge() }) });
   }
   // The card in a slot (a body with the file system native and its HLS side, src/fw/models.mjs card_fs.hls): 'remove'
   // takes it out (S-SDCARD's card answers no command), 'insert' puts the same card back. The slot's card
@@ -3204,7 +3208,7 @@ export class PlaySession extends N.NavSession {
     const g = this.card_switch(sw, action === 'insert');                           // the card switch, S-KEYBITS
     const [codes] = this.push_group(g);
     this.camapp.pump();                                                            // S-MEDIA's change, in the step
-    return this.wait_until(lab.lab_time() + CARD_MS * 1000000, tag, true,
+    return this.input_wait(lab.lab_time() + CARD_MS * 1000000, tag,
       { kind: 'card', extra: () => ({ card: st.status(), slot: st.slot(drive), media: media.status(), uiin_codes: codes.map(h8) }) });
   }
   // a card switch's bit in S-KEYBITS' image of its UI_IN group (the switch's entry of CONTROLS), at the level of a
@@ -3361,8 +3365,23 @@ export class PlaySession extends N.NavSession {
     if (!(Number.isFinite(ms) && Math.trunc(ms * 1000000) > 0)) throw new ValueError(`${tag || 'WAIT'}: WAIT:ms takes a finite duration of at least 1 ns, not ${ms}`);
     if (this.opts.mutant === 'wait-one-slice') return super.wait(ms, tag);
     if (tag === null) this.begin(`${String(this.steps.length).padStart(2, '0')}-WAIT:${ms}`);
-    const between = () => { if (this.camapp !== null && this.camapp.started) this.camapp.tick(); };
-    return this.wait_until(this.lab.lab_time() + Math.trunc(ms * 1000000), tag || `WAIT:${ms}`, true, { slice_ms: WAIT_SLICE_MS, between });
+    return this.wait_until(this.lab.lab_time() + Math.trunc(ms * 1000000), tag || `WAIT:${ms}`, true, { slice_ms: WAIT_SLICE_MS, between: () => this.wait_tick() });
+  }
+  // the camera application's deliveries between two slices of a wait (camapp.tick, as after an idle slice)
+  wait_tick() { if (this.camapp !== null && this.camapp.started) this.camapp.tick(); }
+  // The settle inside one Player input (the tilt's TILT_MS or ROTATE_TILT_MS, the card's CARD_MS, the USB cable's
+  // USB_SETTLE_MS; the step begun; the HDMI cable's stays one slice, hdmi_input): lab time to t_ns in WAIT:ms's slices
+  // of at most WAIT_SLICE_MS with the camera application's deliveries after each but the last (emu/FIDELITY-NOTES.md
+  // 1.5), so a stand-in's reply or timed callback due inside the settle is delivered at the slice it falls in, not held
+  // to the input's end. A delivery that has the application call shutDown with H-POWER's follow armed (power_off_due: the USB
+  // unplug with the lever off) ends the settle there: the follow (power_down) runs the power-off's lab time from that
+  // call to its last write, as it does from a shutDown at the step's end; slices run on past it would run the power-off
+  // inside the settle (X, 2026-12-14, E143, test/test_usbcable.mjs: shutDown at the first tick, 50 ms). opts:
+  // wait_until's kind and extra. The mutant input-one-slice runs the settle as one slice with no deliveries before its
+  // end, as before 2026-12-14 (test/test_waitslice.mjs's control)
+  input_wait(t_ns, tag, opts) {
+    if (this.opts.mutant === 'input-one-slice') return this.wait_until(t_ns, tag, true, opts);
+    return this.wait_until(t_ns, tag, true, { ...opts, slice_ms: WAIT_SLICE_MS, between: () => this.wait_tick(), stop: () => this.power_off_due() });
   }
   // --replay (player.mjs run_replay): lab time to an input's logged lab time t_ns, a wait step that ends at it with no
   // rest after it (K-DISPVSYNC's vsync_rest, H-YIELDREST's yield_rest). The session's step before the input ran its
@@ -3573,8 +3592,9 @@ export class PlaySession extends N.NavSession {
   native_switch(want, cause) {
     const lab = this.lab, d = lookup(D.DEVICE, want), from = this.device;
     // (through-no-resend is S-THROUGH's, not a switch's; no-chain-rest leaves H-CHAINREST out here as in the lab's own;
-    // monpins-selfie and lvstate-default are the start's, A-MONPINS-2's and H-LVSTATE's; wait-one-slice a WAIT's)
-    if (this.opts.mutant && !['through-no-resend', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'wait-one-slice'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
+    // monpins-selfie and lvstate-default are the start's, A-MONPINS-2's and H-LVSTATE's; wait-one-slice a WAIT's,
+    // input-one-slice an input's settle's)
+    if (this.opts.mutant && !['through-no-resend', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'wait-one-slice', 'input-one-slice'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
     if (BOARD.vsc.kind === 3) throw new ValueError(`display switch under control camapp 3 on ${MODEL} (VSC kind 3): the channel's line time at the firmware's own open is not set`);
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;

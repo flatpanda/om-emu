@@ -15,6 +15,15 @@
 //                     (2052 ms, TAKE_FUNC's command 29 delivered there), on the same frame (the end screen unchanged);
 //                     on E143, a scripted session with the play tokens WAIT:1500 and WAIT:1000 (one input each) and its
 //                     --replay: the key inputs at their logged lab times with the same GUI states, the session's frames
+//   waitSliceInputs   (firmware, as waitSliceSession) the settle inside one Player input in the same slices (PlaySession
+//                     input_wait), one case per input kind in one session with the HDMI port: the tilt's settle, the
+//                     USB cable's plug and the card's (remove, then insert), each with the camera application's
+//                     ticks after each slice but the last; X, 2026-12-14: the tilt's DISPLAY reply, the USB plug's
+//                     long timer 0x03010033 (due inside the settle) and the card insert's long timer 0x03010032 (due
+//                     in the insert's own step before it) land at a tick inside the settle; the control, the mutant
+//                     input-one-slice: each settle one slice, those deliveries at its end. The HDMI cable's plug
+//                     stays one slice either way (play.mjs hdmi_input), its output change (S-PROP's 4513 = 16) at
+//                     the settle's end
 //   node emu/test/test_waitslice.mjs [--session]   (OM_EMU_MODEL=E147 node emu/test/test_waitslice.mjs --session)
 import { createHash } from 'node:crypto';
 import { PlaySession, WAIT_SLICE_MS } from '../src/lab/play.mjs';
@@ -71,6 +80,19 @@ export function waitSliceUnits() {
     const { s, ticks } = fakeSession(NavSession);
     const rec = s.wait(2000, 'WAIT:2000');
     ok(rec.wait.slices === 1 && ticks.length === 0, `NavSession's own WAIT:2000 (bin/nav.mjs): one slice, no tick (${rec.wait.slices}, ${ticks.length})`);
+  }
+  for (const mutant of [null, 'input-one-slice']) {                       // an input's settle (PlaySession input_wait)
+    const { s, lab, ticks } = fakeSession(PlaySession, { mutant });
+    const rec = s.input_wait(300e6, 'card insert', { kind: 'card', extra: () => ({ card: 1 }) });
+    const want = mutant ? [1, 0] : [6, 5];
+    ok(rec.wait.slices === want[0] && ticks.length === want[1] && lab.t === 300e6 && rec.kind === 'card' && rec.card === 1,
+      `an input's 300 ms settle${mutant ? ` under the mutant ${mutant} (control)` : ''}: ${want[0]} slices, ${want[1]} ticks, its kind and extra (${rec.wait.slices}, ${ticks.length}, ${rec.kind}, ${rec.card})`);
+  }
+  {                                                                         // a shutDown at a tick ends the settle there
+    const { s, lab, ticks } = fakeSession(PlaySession);
+    s.power_off_due = () => ticks.length >= 2;
+    const rec = s.input_wait(1500e6, 'usb unplug', { kind: 'usb' });
+    ok(rec.wait.slices === 2 && ticks.length === 2 && lab.t === 100e6, `an input's settle with H-POWER's follow due after the second tick: ends there (${rec.wait.slices} slices, ${ticks.length} ticks, ${lab.t / 1e6} ms)`);
   }
   {
     const { s } = fakeSession(PlaySession);
@@ -174,6 +196,66 @@ export async function waitSliceSession() {
   return { checks, bad };
 }
 
+// One session with the HDMI port: a tilt, a card's remove and insert, the USB cable's plug and the HDMI cable's plug,
+// each one Player input; per input its settle (the record's wait) and the ticks that delivered anything (ms after the
+// settle's start, the camera application's log entries), with S-LONGTIMER's due times as the input began
+async function inputsRun(mutant) {
+  const { labEnv, loadBlock, loadNand } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const env = labEnv({ resBlock: loadBlock(), nand: loadNand(), wallClock: () => performance.now() / 1000 });
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, hdmi: 'on',
+    ...(mutant ? { x_mutant: mutant } : {}) }, env);
+  pl.open_session();
+  try {
+    const s = pl.session, lab = s.lab, ca = s.camapp, tick = ca.tick.bind(ca), out = {};
+    for (let i = 0; i < 40 && s.gui_busy(); i++) s.wait(50);
+    const inputs = [['tilt', { type: 'tilt', roll: 20, pitch: -10 }], ['usb plug', { type: 'usb', action: 'plug' }], ['card remove', { type: 'card', action: 'remove' }],
+      ['card insert', { type: 'card', action: 'insert' }], ['hdmi plug', { type: 'hdmi', action: 'plug' }]];
+    for (const [name, inp] of inputs) {
+      const ticks = [], wait_until = s.wait_until;
+      let due = null;
+      s.wait_until = (...x) => { due = new Map(ca.long_timers); return wait_until.apply(s, x); };   // as the settle starts
+      ca.tick = () => { const t = lab.lab_time(), d0 = ca.delivered, l0 = ca.log.length; tick(); if (ca.delivered > d0) ticks.push([t, ca.log.slice(l0).map((x) => x.join(' '))]); };
+      let rec;
+      const t_in = lab.lab_time();
+      try { rec = pl.run_input(inp); } finally { ca.tick = tick; delete s.wait_until; }
+      const w = rec.wait, ms = (t) => Math.round((t - w.start) / 1e5) / 10;
+      out[name] = { kind: rec.kind, slices: w.slices, start: Math.round((w.start - t_in) / 1e5) / 10, target: ms(w.target), end: ms(w.end), due: [...(due ?? [])].map(([n, t]) => [n, ms(t)]),
+        ticks: ticks.map(([t, log]) => ({ at: ms(t), inside: t < w.target, log })) };
+    }
+    return out;
+  } finally { pl.close_session(); }
+}
+
+export async function waitSliceInputs() {
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const bad = [];
+  let checks = 0;
+  const ok = (c, m) => { checks += 1; if (!c) bad.push(`${MODEL}: ${m}`); };
+  const [sl, one] = [await inputsRun(null), await inputsRun('input-one-slice')];
+  const at = (r, re) => r.ticks.find((x) => x.log.some((l) => re.test(l))) ?? null;
+  const show = (x) => (x ? `${x.at} ms${x.inside ? ', inside' : ''}` : 'none');
+  for (const [name, kind, ms] of [['tilt', 'tilt', null], ['card insert', 'card', 300], ['usb plug', 'usb', 1500], ['hdmi plug', 'hdmi', 100]]) {
+    const a = sl[name], b = one[name];
+    ok(a.kind === kind && b.kind === kind && (ms === null || (a.target === ms && b.target === ms)), `${name}: a ${kind} step with its ${a.target} ms settle (${a.kind}, ${b.kind}, ${b.target} ms)`);
+    ok(b.slices === 1 && b.ticks.every((x) => !x.inside), `${name}, the mutant input-one-slice (control): one slice, no delivery inside the settle (${b.slices}, ${JSON.stringify(b.ticks.map((x) => x.at))})`);
+    if (name === 'hdmi plug') ok(a.slices === 1 && a.ticks.every((x) => !x.inside) && at(a, /S-PROP: property 4513 = 16/)?.at >= a.target, `${name}: one slice (hdmi_input), the output change at its end (${a.slices}, ${show(at(a, /S-PROP: property 4513 = 16/))})`);
+    else ok(a.slices > 1 && a.end < a.target + 50, `${name}: the settle in slices of at most 50 ms (${a.slices} slices, end ${a.end} ms of ${a.target})`);
+  }
+  // the deliveries due inside the settle: at a tick inside it sliced, at the end under the control
+  const reply = /^dispq DISPLAY reply/;
+  for (const [name, re, what, timer] of [['tilt', reply, 'a DISPLAY reply (S-DISPQ)', null], ['card insert', /long timer 0x03010032/, 'the long timer 0x03010032', 0x32],
+    ['usb plug', /long timer 0x03010033/, 'the long timer 0x03010033', 0x33]]) {
+    const a = at(sl[name], re), b = at(one[name], re), due = sl[name].due.find(([n]) => n === timer)?.[1] ?? null;
+    // a timer is due inside the settle or came due before it, in the input's own step (the card insert's media change)
+    ok(a?.inside && (timer === null || (due !== null && due < sl[name].target && a.at >= due && a.at < Math.max(due, 0) + 100)),
+      `${name}: ${what}${timer === null ? '' : ` (due at ${due} ms)`} delivered at a tick inside the settle (${show(a)})`);
+    ok(b && !b.inside && b.at >= one[name].target, `${name}, the control: ${what} delivered only at the settle's end (${show(b)}, target ${one[name].target} ms)`);
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const u = waitSliceUnits();
   console.log(`WAIT slices units: ${u.checks - u.bad.length}/${u.checks}`);
@@ -184,6 +266,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`WAIT slices in play: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     n += r.bad.length;
+    const i = await waitSliceInputs();
+    console.log(`an input's settle in slices: ${i.checks - i.bad.length}/${i.checks}`);
+    i.bad.forEach((x) => console.log('  ', x));
+    n += i.bad.length;
   }
   process.exitCode = n ? 1 : 0;
 }

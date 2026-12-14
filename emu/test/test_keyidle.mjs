@@ -2,9 +2,11 @@
 // tables idles at its pressed level (bit = polarity), named by a control row or not (FIDELITY-NOTES 7.7; until
 // 2026-11-22 an unnamed one kept bit 0, pressed at polarity 0: E122's 0x122b / 0x122c, E147's 0x120b); on E143 the
 // static TYPE2_KEYS (CONTROLS and CODE0_KEYS) is its tables' set; the rows of bodykey (ael 0x120b, picfn_left,
-// picfn_right, shortcut 0x1224 and BODY_KEYS: custom_key 0x1208, E134's custom11, custom12, vcustom1..5) are wired
-// exactly on the bodies whose tables hold their codes as keys, the wired set and the EV names the body's build gives
-// them as BODY_KEY_EV pins, and no type-2 key but NO_ROW_YET's is left without a row. No session runs: each body's
+// picfn_right, shortcut 0x1224 and BODY_KEYS: custom_key 0x1208, E134's custom11, custom12, vcustom1..5, zoom_up
+// 0x000a, grip2_ok..grip2_right 0x2008..0x200c) are wired exactly on the bodies whose tables hold their codes as keys,
+// the wired set and the EV names the body's build gives them (or none) as BODY_KEY_EV pins, and no type-2 key is left
+// without a row (NO_ROW_YET, empty since 2026-12-14); vjs_ok (0x1237) is wired exactly where the code entry branches on
+// its code (uiin_inject_codes) and is not wired with its reason elsewhere. No session runs: each body's
 // main block, its tables read by uiin_layout, in a child process of its own (the model is fixed when the lab is
 // imported).
 //   keyIdleTests  every body of src/fw/ports.mjs PORTS and E143; a body whose unpacked block is missing is a failure
@@ -15,29 +17,34 @@ import { spawnSync } from 'node:child_process';
 const SELF = new URL(import.meta.url).pathname;
 // The rows of bodykey (src/lab/play.mjs: ael, picfn_left, picfn_right, shortcut, BODY_KEYS) wired on each body, in
 // CONTROLS order, each with the EV name its build gives the press (EV_PRESS_ + this) and the release (EV_RELEASE_ +
-// this); D, read 2026-12-13 by Tables.ev_name on each body's main block. A body not listed wires none (E143, E146,
-// E129, E145, E132)
+// this), or null where the build names neither code (zoom_up and grip2_* on E125, E139, E118, E120, E122); D, read
+// 2026-12-13 and 2026-12-14 by Tables.ev_name on each body's main block. A body not listed wires none (E143, E146)
+const GRIP2 = { grip2_ok: null, grip2_up: null, grip2_down: null, grip2_left: null, grip2_right: null };
 export const BODY_KEY_EV = {
   E147: { ael: 'CUSTOM6_KEY' },
   E144: { ael: 'CUSTOM6_KEY', shortcut: 'CUSTOM7_KEY' },
-  E139: { ael: 'CUSTOM6_KEY' },
+  E139: { ael: 'CUSTOM6_KEY', ...GRIP2 },
   E134: { ael: 'CUSTOM6_KEY', shortcut: 'CUSTOM7_KEY', custom11: 'CUSTOM11_KEY', custom12: 'CUSTOM12_KEY', vcustom1: 'VERTICAL_CUSTOM1_KEY',
     vcustom2: 'VERTICAL_CUSTOM2_KEY', vcustom3: 'VERTICAL_CUSTOM3_KEY', vcustom4: 'VERTICAL_CUSTOM4_KEY', vcustom5: 'VERTICAL_CUSTOM5_KEY' },
-  E125: { ael: 'CUSTOM6_KEY', shortcut: 'CUSTOM7_KEY' },
+  E125: { ael: 'CUSTOM6_KEY', shortcut: 'CUSTOM7_KEY', zoom_up: null, ...GRIP2 },
   E130: { shortcut: 'CUSTOM7_KEY', custom_key: 'CUSTOM_KEY' },
   E142: { shortcut: 'CUSTOM7_KEY', custom_key: 'CUSTOM_KEY' },
   E140: { shortcut: 'CUSTOM7_KEY', custom_key: 'CUSTOM_KEY' },
   E133: { custom_key: 'CUSTOM_KEY' },
   E137: { ael: 'CUSTOM6_KEY', shortcut: 'CUSTOM7_KEY' },
-  E118: { shortcut: 'CUSTOM7_KEY' },
-  E122: { picfn_left: 'PICFUNCTION_LEFT', picfn_right: 'PICFUNCTION_RIGHT' },
-  E120: { shortcut: 'CUSTOM7_KEY' },
+  E118: { shortcut: 'CUSTOM7_KEY', zoom_up: null },
+  E122: { picfn_left: 'PICFUNCTION_LEFT', picfn_right: 'PICFUNCTION_RIGHT', zoom_up: null },
+  E120: { shortcut: 'CUSTOM7_KEY', zoom_up: null },
+  E129: { zoom_up: 'ZOOMUP_KEY' },
+  E145: { zoom_up: 'ZOOMUP_KEY' },
+  E132: { zoom_up: 'ZOOMUP_KEY' },
   E148: { ael: 'CUSTOM6_KEY', shortcut: 'CUSTOM7_KEY' },
 };
-// the type-2 codes still without a row (docs/hle-gaps/4.7.md 4.7.29, Open): 0x000a (polarity 1; EV_PRESS_ZOOMUP_KEY
-// on E129, no EV name on E122, E118, E120 and E125) and 0x2008..0x200c (E139's and E125's, polarity 1, no EV name
-// there)
-export const NO_ROW_YET = [0x000A, 0x2008, 0x2009, 0x200A, 0x200B, 0x200C];
+// the type-2 codes still without a row: none since 0x000a and 0x2008..0x200c got theirs (docs/hle-gaps/4.7.md 4.7.29
+// Open (3), 4.7.39)
+export const NO_ROW_YET = [];
+// the bodies whose UI_IN code entry branches on vjs_ok's 0x1237 (D, uiin_inject_codes; docs/hle-gaps/4.7.md 4.7.39)
+export const VJS_BODIES = ['E134', 'E139'];
 // The application's button behind each wired row of bodykey (and on E143 the rows of 4.7.38's chain and
 // test_fnkeys' functions), by src/fw/buttons.mjs buttonMap on the body's main block (docs/hle-gaps/4.7.md 4.7.38):
 // [button index, still setting, movie setting, the still setting's default], null where a step has none (the button
@@ -89,7 +96,7 @@ export async function bodyTests() {
     ok(tab.size === static0.size && [...tab].every((k) => static0.has(k)), `E143: the static TYPE2_KEYS (${[...static0].join(' ')}) is not its tables' (${[...tab].join(' ')})`);
   }
   const rows = P.CONTROLS.filter((c) => c.bodykey);
-  ok(rows.length === 12, `${rows.length} rows of bodykey, want 12 (ael, picfn_left, picfn_right, shortcut, ${P.BODY_KEYS.map(([id]) => id).join(', ')})`);
+  ok(rows.length === 18, `${rows.length} rows of bodykey, want 18 (ael, picfn_left, picfn_right, shortcut, ${P.BODY_KEYS.map(([id]) => id).join(', ')})`);
   for (const c of rows) {
     const held = type2.find((e) => e.code === c.bodykey);
     ok(held ? c.status === 'wired' && c.uiin?.[3] === c.bodykey && c.uiin?.[4] === 2 : c.status === 'not-wired' && c.uiin === null,
@@ -103,10 +110,20 @@ export async function bodyTests() {
   for (const c of rows.filter((r) => r.status === 'wired')) {
     const ev = [0x02000000, 0x02010000].map((k) => t.ev_name((k | c.bodykey) >>> 0));
     const pin = want[c.id];
-    ok(pin !== undefined && ev[0] === `EV_PRESS_${pin}` && ev[1] === `EV_RELEASE_${pin}`, `${c.id} (0x${c.bodykey.toString(16)}): the build names ${ev.join(' / ')}, pinned ${pin}`);
+    ok(pin !== undefined && (pin === null ? ev[0] === null && ev[1] === null : ev[0] === `EV_PRESS_${pin}` && ev[1] === `EV_RELEASE_${pin}`),
+      `${c.id} (0x${c.bodykey.toString(16)}): the build names ${ev.join(' / ')}, pinned ${pin}`);
+  }
+  // vjs_ok: wired exactly where the code entry branches on 0x1237, on the pinned bodies; its EV names wherever wired
+  const vjs = P.BY_ID.get('vjs_ok'), branches = P.uiin_inject_codes(image).has(P.VJS_OK_CODE);
+  ok(branches === VJS_BODIES.includes(MODEL), `vjs_ok: the code entry ${branches ? 'branches' : 'does not branch'} on 0x1237; pinned ${VJS_BODIES.join(', ')}`);
+  ok(branches ? vjs.status === 'wired' && vjs.reason === null : vjs.status === 'not-wired' && /has no branch for 0x1237 on /.test(vjs.reason) && vjs.reason.endsWith(MODEL),
+    `vjs_ok: ${vjs.status} (${vjs.reason})`);
+  if (branches) {
+    const ev = [0x02000000, 0x02010000].map((k) => t.ev_name((k | P.VJS_OK_CODE) >>> 0));
+    ok(ev.join() === 'EV_PRESS_VERTICAL_JOYSTICK_OK_KEY,EV_RELEASE_VERTICAL_JOYSTICK_OK_KEY', `vjs_ok: the build names ${ev.join(' / ')}`);
   }
   // no type-2 key of a code that names an event on the body is left without a row (0x0000, a code-0 entry, is
-  // CODE0_KEYS'; the codes of NO_ROW_YET are open, docs/hle-gaps/4.7.md 4.7.29)
+  // CODE0_KEYS'; the codes of NO_ROW_YET would be open, docs/hle-gaps/4.7.md 4.7.29, 4.7.39)
   const named = new Set(P.CONTROLS.filter((c) => c.uiin).map((c) => c.uiin[3]));
   const left = [...new Set(type2.filter((e) => e.code !== 0 && !named.has(e.code) && !NO_ROW_YET.includes(e.code)).map((e) => e.code))];
   ok(left.length === 0, `type-2 keys with no row: ${left.map((x) => '0x' + x.toString(16)).join(', ')}`);

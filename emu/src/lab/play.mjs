@@ -561,10 +561,27 @@ export const BODY_KEYS = [
   ['custom11', 'Custom key 11', 0x1232], ['custom12', 'Custom key 12', 0x1233],
   ['vcustom1', 'Vertical custom key 1', 0x1238], ['vcustom2', 'Vertical custom key 2', 0x1239], ['vcustom3', 'Vertical custom key 3', 0x123A],
   ['vcustom4', 'Vertical custom key 4', 0x123B], ['vcustom5', 'Vertical custom key 5', 0x123C],
+  // docs/hle-gaps/4.7.md 4.7.39, named by E129's build (EV_PRESS_ZOOMUP_KEY, EV_PRESS_GRIP2_OK_KEY.._RIGHT_KEY; D):
+  // 0x000a a key in E129's, E145's and E132's tables (group 1 byte 0 bit 4, polarity 0) and E125's, E118's, E120's and
+  // E122's (polarity 1, no EV name there); 0x2008..0x200c in E139's and E125's (group 2 byte 0, polarity 1, no EV name
+  // there; E129, E145 and E132 name them and hold none)
+  ['zoom_up', 'Zoom up key (0x000a)', 0x000A],
+  ['grip2_ok', 'Grip 2 OK (0x2008)', 0x2008], ['grip2_up', 'Grip 2 up (0x2009)', 0x2009], ['grip2_down', 'Grip 2 down (0x200a)', 0x200A],
+  ['grip2_left', 'Grip 2 left (0x200b)', 0x200B], ['grip2_right', 'Grip 2 right (0x200c)', 0x200C],
 ];
 for (const [id, name, code] of BODY_KEYS) {
   CONTROLS.push(row(id, name, 'key', null, [null, null, null], { bodykey: code, status: 'not-wired', reason: `0x${fx(code, 4)} is not in E143's UI_IN tables` }));
 }
+// The E-M1X's and E-M1 Mark III's second multi-selector press (docs/hle-gaps/4.7.md 4.7.39): UI_IN's code entry on E134
+// and E139 compares 0x1237 with 0x1235, 0x1234 and 0x1236 and sends it to the same joystick decoder (E134 0x5010968f),
+// which takes 0x1235 and 0x1237 at 0 press / 1 release (D); 0x1237's EV names are EV_PRESS_ / EV_RELEASE_VERTICAL_
+// JOYSTICK_OK_KEY. A row of bodyinject is H-JSINJECT's, wired by apply_uiin_layout where the entry branches on its code
+// and not wired otherwise (E143's entry has no branch for it). On E134 and E139 the decoder posts nothing in the lab, for
+// 0x1235 and 0x1234 as well: its code lookup (E134 0x50109a29) reads its table through a word (E134 0xa28b9f44) only
+// the joystick init (E134 0x5010947e) writes, and the lab does not run that init (X)
+export const VJS_OK_CODE = 0x1237;
+CONTROLS.push(row('vjs_ok', 'Vertical multi-selector press', 'inject', null, [null, null, null], { inject: [VJS_OK_CODE, 0, 1], bodyinject: true,
+  status: 'not-wired', reason: "UI_IN's code entry 0x5014c12e has no branch for 0x1237 on E143" }));
 export const FW_KEYS = [
   [0, 0, 6, 0x1229, 1, 0], [1, 0, 2, 0x000B, 2, 0], [1, 0, 3, 0x2403, 1, 0], [1, 0, 6, 0x200D, 2, 0],
   [1, 0, 7, 0x2007, 1, 1], [1, 1, 0, 0x1506, 1, 0], [1, 1, 1, 0x1518, 1, 0], [1, 1, 2, 0x1712, 1, 0],
@@ -892,6 +909,11 @@ export function apply_uiin_layout(image) {
   // H-JSINJECT's controls: wired where the code entry branches on their code (uiin_inject_codes); on E143 it must
   const injected = uiin_inject_codes(image);
   for (const c of CONTROLS) {
+    if (c.bodyinject) {                            // vjs_ok: only some bodies' entries branch on its code
+      if (injected.has(c.inject[0])) Object.assign(c, { status: 'wired', reason: null });
+      else c.reason = `UI_IN's code entry ${h8(UIIN_INJECT)} has no branch for 0x${fx(c.inject[0], 4)} on ${MODEL}`;
+      continue;
+    }
     if (c.kind !== 'inject' || injected.has(c.inject[0])) continue;
     if (ON_LAB_MODEL) throw new PlayError(`UI_IN's code entry ${h8(UIIN_INJECT)}: no branch for 0x${fx(c.inject[0], 4)} (${c.name}) on E143`);
     Object.assign(c, { status: 'not-wired', reason: `UI_IN's code entry ${h8(UIIN_INJECT)} has no branch for 0x${fx(c.inject[0], 4)} on ${MODEL}: its build takes no multi-selector there (docs/hle-gaps/4.7.md 4.7.33)` });

@@ -78,7 +78,7 @@ export async function monitorPosUnits() {
   ok(P.MODE_LV_STATE === 452 && name === 'MODE_LV_STATE', `${MODEL}: the body's setting ${P.MODE_LV_STATE} is ${name}`);
   // the multi-selector (4.7.33): the code entry's own branches, H-JSINJECT's rows, `cmp 0x1235,d1` (fa c9 35 12) in
   // the whole image
-  const codes = [...P.uiin_inject_codes(image)].sort((a, b) => a - b), js = P.CONTROLS.filter((c) => c.kind === 'inject');
+  const codes = [...P.uiin_inject_codes(image)].sort((a, b) => a - b), js = P.CONTROLS.filter((c) => c.kind === 'inject' && !c.bodyinject);   // the nine (vjs_ok: test_keyidle.mjs)
   const buf = Buffer.from(image.buffer, image.byteOffset, image.length), cmpOk = Buffer.from([0xFA, 0xC9, JS_OK & 255, JS_OK >> 8]);
   let okCmps = 0;
   for (let p = buf.indexOf(cmpOk); p >= 0; p = buf.indexOf(cmpOk, p + 1)) okCmps++;

@@ -197,7 +197,7 @@ export function cli6() {
   // auto on E143), so its harness-side record is the native one (play.mjs _s_cpu2), not the stand-in's reply record.
   const controls = [
     ['j7', 'switch-scp', 'native: true, post_d0: r.d0 });', 'native: true, post_d0: r.d0 + 1 });', ['output']],
-    ['j8', 'inputs', 'dial: { slot, word: h8(word), count: 1 }', 'dial: { slot, word: h8(word + 1), count: 1 }', ['output']],
+    ['j8', 'inputs', 'dial: { slot, word: h8(word), count: 1,', 'dial: { slot, word: h8(word + 1), count: 1,', ['output']],
     ['j7b', 'switch-scp', 'lab.ipi_handler_runs += 1;', 'lab.ipi_handler_runs += 2;', ['output']],
   ];
   for (const [id, scenario, oldText, newText, layers] of controls) {

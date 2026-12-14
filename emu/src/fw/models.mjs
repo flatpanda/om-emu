@@ -61,6 +61,13 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // its port init registers; old_state, the init of UI_IN's group-0 old state from the port byte, which UI_IN's start
 // stage calls first. A body without it pushes group 0 as the other groups (S-KEYBITS)
 //
+// `ioexp_irq`: the body IO expander's key path (src/lab/power.mjs ioexpKeyPath, src/lab/play.mjs H-IOEXPIRQ;
+// docs/hle-gaps/4.7.md 4.7.31), in the model's disassembly notation: register_at, the driver init's `mov cb,a0; call
+// register` of its IRQ 320 callback (through scpu_port's register); callback, that callback; state_desc and
+// state_map, the expander task's state machine set-up's `mov desc,d0` and `mov map,d0`, whose state 1 row for the
+// callback's event is the handler. Each is checked against its bytes at the bring-up. A body without it keeps group 3
+// on S-KEYBITS
+//
 // `uiin_init`: UI_IN's module init run natively at the play bring-up (src/lab/play.mjs H-UIININIT, S-WAKEFACTOR;
 // docs/hle-gaps/4.7.md 4.7.17), in the model's disassembly notation: init, the module init, whose calls the lab reads
 // from its bytes and runs in its order; left, the calls it leaves out; wake [word, getter], the SCPU init's wake
@@ -196,6 +203,10 @@ export const MODELS = {
     // table of 4; UI_IN's port init 0x5014e3ab registers 0x5014e534 (0x5014e50e..14); UI_IN's start stage 0x5014bfc6
     // calls 0x5014e51e (D)
     scpu_port: { irq: [0x5004E1FD, 5], register: 0x5004DED1, callback: 0x5014E534, old_state: 0x5014E51E },
+    // the body expander's driver init 0x50055e10 (boot stage 1_b) calls 0x50057bb4, which registers 0x50057c07
+    // (0x50057bec..f2); the state machine set-up 0x50056b18 loads its description 0x60119990 (0x50056bcd) and request
+    // map 0x60119798 (0x50056bd9), whose state 1 row for event 4 is 0x600775ec = 0x500565cc (D; 4.7.31)
+    ioexp_irq: { register_at: 0x50057BEC, callback: 0x50057C07, state_desc: 0x50056BCD, state_map: 0x50056BD9 },
     // UI_IN's module init 0x5014bf91 calls 0x5014cb5f, 0x5014e3ab, 0x5014ce00, 0x5014d49e, 0x5005d36a, 0x5014d62e,
     // 0x5014d97a (0x5014bf9e..0x5014bfbe, D); 0x5014d62e reads and arms the GIO pins 18, 47, 20, 48, 49, 108, 25 and
     // 131 (its table 0x602241d0 = (0x6034f978)[variant 0], loaded at 0x5014d64d, D; the board's gio_keys above; the pin
@@ -612,6 +623,10 @@ export const MODELS = {
     // as E143's (D): the SCPU init 0x5004f6d7 attaches 0x5004fc7f at level 5 (0x5004f910..1b); UI_IN's port init
     // registers 0x50152295 (0x5015226f..75); its start stage calls 0x5015227f (0x5014fd27)
     scpu_port: { irq: [0x5004FC7F, 5], register: 0x5004F953, callback: 0x50152295, old_state: 0x5015227F },
+    // E143's (D: bin/xto.mjs pairs each, 0x1a82 on, and the bring-up checks their bytes, docs/hle-gaps/4.7.md 4.7.31):
+    // 0x5005966e registers 0x50059689 (0x6007a6a9) through 0x5004f953; the set-up's loads at 0x5005864f and 0x5005865b
+    // (description 0x6011d1c0, map 0x6011cfc8), state 1's row for event 4 the handler 0x5005804e
+    ioexp_irq: { register_at: 0x5005966E, callback: 0x50059689, state_desc: 0x5005864F, state_map: 0x5005865B },
     // UI_IN's module init 0x5014fcf2 is E143's with its calls moved (D, docs/hle-gaps/4.7.md 4.7.23): it clears
     // 0xa32dab3c and 0xa32daba4 and calls the ring init 0x501508c0, the key step 0x5015210c (variant word 0xa32dab38;
     // its key table list 0x6034faac[0] = 0x60238dd0, E143's twelve codes, 0x000c at factor 1), the A/D channel open

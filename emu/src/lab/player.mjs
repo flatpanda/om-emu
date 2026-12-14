@@ -651,6 +651,7 @@ export class Player {
     // off (power.mjs): S-SHUTDOWN's call of shutDown while the USB cable is in, but under control camapp 3, where the
     // lever's off then makes no power-off (play.mjs power_kept_on); with it out the application calls it itself and
     // H-POWER follows that call (play.mjs power_arm)
+    if (this.session?.ioexp_irq) used.push('H-IOEXPIRQ', 'A-IOEXP-1');                    // the body expander's IRQ 320 callback, its chip's FIFO (play.mjs, power.mjs)
     if (this.session?.power_manager) used.push('H-PWRSTART', ...(this.session.ioexp ? ['S-IOEXP'] : []), ...(this.session.shutdown_stands_in?.() ? ['S-SHUTDOWN'] : []), 'S-PWRLOG', 'H-SCPUPOLL');
     if (this.session?.power_manager?.later) used.push('H-PWRLATER');                    // the power manager's later inits (power.mjs, opt-in)
     if (this.session?.lab?.pwr_sends?.length) used.push('H-PWRSEND');                      // the menu entry's queue 10 send to the power manager (menu.mjs)

@@ -16,7 +16,7 @@ import { Storage, STORAGE, SECOND } from './storage.mjs';
 import { SdCard, cardSectors } from './sdcard.mjs';
 import { NativeLens } from './lens.mjs';
 import { ResNand } from './resnand.mjs';
-import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits } from './power.mjs';
+import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits, ioexpKeyPath } from './power.mjs';
 import { SCAN_IDLE } from './scpudev.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
@@ -1684,6 +1684,9 @@ export class PlaySession extends N.NavSession {
     this.resnand = null;           // H-RESINIT, S-RESNAND (resnand.mjs) on a body that gives res_nand, with the host's NAND
     this.ioexp = null;             // S-IOEXP and the power manager (power.mjs) on a body that gives power_native (IO
                                    // expanders: on a body whose power-off has them)
+    this.ioexp_irq = null;         // H-IOEXPIRQ: the body expander's IRQ 320 callback registered (E143, E146)
+    this.ioexp_keys_group = null;  // the UI_IN group the body expander's FIFO carries (S-IOEXP's body keys), and
+    this.ioexp_sent = null;        // the chip's last state of its keys (ioexp_push)
     this.power_manager = null;
     // the lens on the mount natively (lens.mjs), the default on a body that gives it (models.mjs lens_native) and runs
     // the card's file system, whose NAND access the lens data cache shares (S-LENSNAND); its lock pin switch released
@@ -2122,6 +2125,9 @@ export class PlaySession extends N.NavSession {
       if (ik && fn === ik.init) { this.ioexp_group = ik.group; held = ioexpHeldEvents(lab.image, ik.group, this.images[ik.group]); }
       try { lab.call(fn, null, null, null, 2000000); } finally { if (ik && fn === ik.init) this.ioexp_group = undefined; }
       if (ik && fn === ik.init) this.ioexp_keys_check(ik, held, this.ioexp.taken.slice(x0));
+      // S-IOEXP's body keys (ioexp_irq_bring_up): the group's inputs go through the expander's FIFO from here on, the
+      // chip's state the one the read answered (the keys held)
+      if (ik && fn === ik.init && this.ioexp.keys) { this.ioexp_keys_group = ik.group; this.ioexp_sent = this.images[ik.group].slice(); }
       if (fn === UI_IN_RING_INIT && (sim.u32(wp) !== start || sim.u32(rp) !== start)) throw new PlayError('H-UIININIT: the ring init did not set the ring pointers');
       for (const [c] of lab.kernel.errors.slice(k0)) errlog.push([c, fn]);
       run.push(fn);
@@ -2257,6 +2263,54 @@ export class PlaySession extends N.NavSession {
   ioexp_bring_up() {
     this.ioexp = new IoExpanders(this.lab, POWER_OFF.ioexp, () => (this.ioexp_group === undefined ? null : ioexpHeldEvents(this.lab.image, this.ioexp_group, this.images[this.ioexp_group])));
     this.ioexp.install();
+    if (this.scpu_port && MODEL_INFO.ioexp_irq) this.ioexp_irq_bring_up();
+  }
+  // H-IOEXPIRQ and S-IOEXP's body keys (power.mjs ioexpKeyPath, keys_install; docs/hle-gaps/4.7.md 4.7.31): the body
+  // expander's driver init (E143 0x50055e10, boot stage 1_b, not run) registers its IRQ 320 callback (E143 0x50057c07)
+  // through the SCPU port's registration (0x50057bec..f2); the lab registers it so, before UI_IN's module init
+  // registers UI_IN's (stage 1_l), after PER_SCPU's (its task's start), the firmware's order. The expander's
+  // interrupt line is the SCPU port the callback tests (its mask: E143's port 4), active low, idle high (the idle
+  // image's request lines). Then UI_IN's key read (H-UIININIT) arms the group path: a change of the group's keys goes
+  // to the chip's FIFO, the line falls, IRQ 320's handler runs the callback natively, which posts the task's event
+  // (S-IOEXP takes it), and the task's handler runs on the lab task (S-IOEXP's run_event): its register reads (the
+  // chip's model, A-IOEXP-1) and the FIFO read, which calls UI_IN's callback with the events. The mutant no-ioexpirq
+  // registers no callback but keeps the path (the group's change then stops the session: no event posted)
+  ioexp_irq_bring_up() {
+    const lab = this.lab, k = ioexpKeyPath(lab.sim, MODEL_INFO.ioexp_irq, this.scpu_port.register), img = this.images[SCPU_PORT_GROUP];
+    if (!(img[0] & k.mask)) throw new PlayError(`H-IOEXPIRQ: the body expander's line (port mask 0x${fx(k.mask, 2)}) is low in group ${SCPU_PORT_GROUP}'s idle image 0x${fx(img[0], 2)}`);
+    this.ioexp.keys_install(k, (low) => this.ioexp_line(k.mask, low));
+    if (this.opts.mutant === 'no-ioexpirq') return;
+    lab.call(this.scpu_port.register, { a0: runtime(k.callback) }, null, null, 20000);
+    this.ioexp_irq = { callback: h8(k.callback), port: Math.log2(k.mask), event: k.event, handler: h8(k.handler), access: h8(k.access), send: h8(k.send) };
+  }
+  // the body expander's line: its port's level in group 0's image (the SCPU's ports, H-SCPUPORT), set through the
+  // doorbell where it changes
+  ioexp_line(mask, low) {
+    const img = this.images[SCPU_PORT_GROUP], v = low ? img[0] & ~mask : img[0] | mask;
+    if (v === img[0]) return;
+    img[0] = v;
+    this.port_levels(v);
+  }
+  // Group g's image to UI_IN through the body expander (S-IOEXP's body keys, above): each key entry whose bit differs
+  // from the chip's last state goes to its FIFO as the event the firmware's FIFO read hands on (bit 7 the bit's new
+  // level, bits 6..4 its byte, 3..0 its bit; the inverse of UI_IN's 0x5014da91), then the line, IRQ 320 and the task's
+  // handler run; no change, nothing (no push: the firmware's image and old state are the key read's); returns [codes
+  // forwarded, codes decoded]
+  ioexp_push(g) {
+    const lab = this.lab, img = this.images[g], sent = this.ioexp_sent, events = [];
+    for (const [b, bit] of uiin_layout(lab.image).groups[g].entries) {
+      const now = (img[b] >> bit) & 1;
+      if (now !== ((sent[b] >> bit) & 1)) events.push((b << 4) | bit | (now << 7));
+    }
+    sent.set(img);
+    if (!events.length) return [[], []];
+    const n0 = lab.uiin_codes.length, d0 = lab.uiin_decoded.length;
+    this.ioexp.key_events(events);
+    this.settle(`S-IOEXP group ${g}: the body expander's line (IRQ 320)`);
+    this.ioexp.run_event();
+    this.settle(`UI_IN group ${g}`);                    // (S-KEYBITS' label: the step's settle after the push)
+    this.sync_group4();
+    return [lab.uiin_codes.slice(n0).map(([, c]) => c), lab.uiin_decoded.slice(d0).map(([, c]) => c)];
   }
   // H-ACCINIT, S-ACCREG, S-ACCSAMPLE and H-SLOPEINIT (acc.mjs): the ACC module init and PER_SLOPE's init natively in
   // the boot's place, before the application starts, since its GUI starts PER_SLOPE for the gauge (startLevel at the
@@ -2443,6 +2497,7 @@ export class PlaySession extends N.NavSession {
   // [codes forwarded, codes decoded].
   push_group(g) {
     if (this.scpu_port && g === SCPU_PORT_GROUP) return this.port_group();
+    if (g === this.ioexp_keys_group) return this.ioexp_push(g);
     const lab = this.lab;
     const n0 = lab.uiin_codes.length, d0 = lab.uiin_decoded.length;
     const data = this.images[g].slice();

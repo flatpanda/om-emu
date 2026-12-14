@@ -29,7 +29,10 @@
 //               for the flag) by its answer {0, the count, the events} in the caller's buffer and the flag's bit 1:
 //               the events are the session's keys held at the start in the group the read fills (each its byte and
 //               bit, as UI_IN's 0x5014da91 reads them; none in a session without --held), since the chip's registers
-//               are not modelled (docs/hle-gaps/4.7.md 4.7.27). What
+//               are not modelled (docs/hle-gaps/4.7.md 4.7.27). With H-IOEXPIRQ (play.mjs) the body expander's keys
+//               after that read: the chip's event FIFO and its line (A-IOEXP-1, KeyscanChip below), the IRQ 320
+//               callback's post of the task's event 4 taken at the interrupt send, and the task's handler for it run
+//               on the lab task with its register accesses answered from the chip's model (keys_install; 4.7.31). What
 //               the expanders' pins do is not modelled; any other request stops the session. A body whose power-off
 //               sends no expander a command (E147) has none in the lab
 //   S-SHUTDOWN  with the USB cable in under camapp 1 or 2 (E146's and E147's idle, E143's with usb_idle in or after a
@@ -172,6 +175,118 @@ export class IoExpanders {
     return 'ready';
   }
   take_log() { const out = this.log; this.log = []; return out; }
+  // ---- the body expander's keys (keys_install, from play.mjs ioexp_irq_bring_up; docs/hle-gaps/4.7.md 4.7.31): the
+  // chip's event FIFO and its interrupt line, on a body whose PER_SCPU port takes the line (E143's port 4). k: the
+  // path ioexpKeyPath reads ({callback, send, send_ret, queue, access, handler, event}); line(low): the lab's level of
+  // the line (play.mjs: port 4 through the SCPU's doorbell). The task's event 4 the IRQ 320 callback posts is taken
+  // at its send (S-IOEXP: the task does not run) and run by run_event, on the lab task, through the state machine's
+  // own handler, whose register accesses the chip model answers (A-IOEXP-1)
+  keys_install(k, line) {
+    const lab = this.lab;
+    this.keys = { ...k, chip: new KeyscanChip(), due: 0, running: false, runs: 0, reads: [], line };
+    lab.hook(k.send, (h, r) => this.key_send(h, r), "S-IOEXP (the body expander's event)");
+    lab.hook(k.access, (h, r) => this.key_access(h, r), "S-IOEXP (the body expander's registers)");
+  }
+  // events into the chip's FIFO (each the byte the FIFO read hands on: bit 7 the level, bits 6..4 the byte, 3..0 the
+  // bit), its line low while it holds any
+  key_events(events) {
+    const k = this.keys;
+    for (const e of events) k.chip.push(e);
+    k.line(k.chip.line_low());
+  }
+  // the interrupt send (E143 0x50057336: a0 {+0 the message, +4 its size}, d0 the queue's id): only the IRQ 320
+  // callback's post of the task's event, {u16 event, u16 the task's id, u16 0xff} to the task's queue (E143
+  // 0x50057c47..0x50057c68)
+  key_send(h, r) {
+    const k = this.keys, sim = this.lab.sim, msg = sim.u32(r.a0) >>> 0, size = sim.u32(r.a0 + 4) >>> 0;
+    const h16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
+    const ev = h16(msg), tid = h16(msg + 2), extra = h16(msg + 4), id = h16(k.queue), task = h16(k.task);
+    if ((r.mdr >>> 0) !== k.send_ret || size !== 8 || ev !== k.event || tid !== task || extra !== 0xFF || (r.d0 & 0xFFFF) !== id) {
+      throw new PowerError(`S-IOEXP: the body expander's interrupt send from ${where(r.mdr)}: message ${where(msg)} of ${size} bytes {${ev}, ${tid}, ${extra}} (the task ${task}), queue ${r.d0 & 0xFFFF} (${id}): only the IRQ 320 callback's event ${k.event} (${where(k.send_ret)}) is modelled`);
+    }
+    if (k.due) throw new PowerError(`S-IOEXP: the body expander's event ${k.event} posted again before the last one ran`);
+    k.due = 1;
+    this.log.push(['ioexp', `body event ${k.event} from ${where(r.mdr)} (the IRQ 320 callback): due`]);
+    h.finish(r, { d0: 0 });
+  }
+  // the driver's register access (E143 0x50056c3b: a0 the transfer record {+0 u8 the operation, 0x41 a read, +8 the
+  // register, +12 the byte's buffer}, its transfer and its wait): a read of the chip's model while run_event runs
+  key_access(h, r) {
+    const k = this.keys, sim = this.lab.sim, rec = r.a0 >>> 0, op = sim.read(rec, 1)[0], reg = sim.u32(rec + 8) >>> 0, buf = sim.u32(rec + 12) >>> 0;
+    if (!k.running || op !== 0x41) throw new PowerError(`S-IOEXP: the body expander's register access from ${where(r.mdr)} (operation 0x${op.toString(16)}, register 0x${reg.toString(16)}): only the reads of its event ${k.event}'s handler are modelled`);
+    const v = k.chip.read(reg);
+    sim.write(buf, Uint8Array.of(v));
+    k.reads.push([reg, v]);
+    h.finish(r, { d0: 0 });
+  }
+  // the task's event, due: its state 1's handler for it (E143 0x500565cc) on the lab task, as the task would run it;
+  // the line then at the chip's level (high: the reads emptied the FIFO)
+  run_event() {
+    const k = this.keys, lab = this.lab;
+    if (k.due !== 1) throw new PowerError(`S-IOEXP: the body expander's line is low and its event ${k.event} was not posted (IRQ 320 and its callback ${where(runtime(k.callback))})`);
+    k.due = 0; k.running = true; k.reads = [];
+    try { lab.calls(k.handler, null, undefined, undefined, 2000000); } finally { k.running = false; }   // (the dispatch calls it: calls)
+    k.runs++;
+    k.line(k.chip.line_low());     // (the CPU samples the line at its idle point: the level after the reads, I)
+    if (k.chip.fifo.length) throw new PowerError(`S-IOEXP: the body expander's FIFO still holds ${k.chip.fifo.map((e) => h8(e)).join(' ')} after its handler`);
+    this.log.push(['ioexp', `body event ${k.event}: handler ${where(runtime(k.handler))}, reads ${k.reads.map(([g, v]) => `${g.toString(16)}=${v.toString(16)}`).join(' ')}`]);
+    return k.reads;
+  }
+}
+
+// A-IOEXP-1: the body expander's chip as its driver's event path reads it (E143 0x500565cc, 0x50056f74; D unless
+// tagged): register 0x91, whose bit 6 sends the handler to the FIFO read and whose bit 0 to the GPIO path (0x50056f03),
+// read before and after, the read looping while bit 6 stays set with nothing written between (so bit 6 clears when
+// the FIFO is read empty, I); register 0x07, whose bit 3 is the FIFO read's error (the recovery 0x50056ed8); register
+// 0x10, the FIFO, read until (b & 0x7f) == 0x7f (each read the next event, I: the reader reads one register up to nine
+// times). The model: 0x91 = 0x40 while the FIFO holds an event, else 0; 0x07 = 0; 0x10 = the next event, else 0x7f;
+// the line (the IRQ 320 port, active low, 4.7.2) low while the FIFO holds an event (I). Any other register, more than
+// FIFO_DEPTH events (the reader's error at its ninth, 0x50056ffc) or an event of 0x7f stops the session
+export const FIFO_DEPTH = 8;
+export class KeyscanChip {
+  constructor() { this.fifo = []; }
+  push(e) {
+    if ((e & 0x7F) === 0x7F || e !== (e & 0xFF)) throw new PowerError(`A-IOEXP-1: the body expander's event 0x${e.toString(16)}: not a byte other than the FIFO's end`);
+    if (this.fifo.length >= FIFO_DEPTH) throw new PowerError(`A-IOEXP-1: the body expander's FIFO holds ${FIFO_DEPTH} events already (its reader's error at the ninth is not modelled)`);
+    this.fifo.push(e);
+  }
+  line_low() { return this.fifo.length > 0; }
+  read(reg) {
+    if (reg === 0x91) return this.fifo.length ? 0x40 : 0;
+    if (reg === 0x07) return 0;
+    if (reg === 0x10) return this.fifo.length ? this.fifo.shift() : 0x7F;
+    throw new PowerError(`A-IOEXP-1: the body expander's register 0x${reg.toString(16)}: not modelled (0x07, 0x10, 0x91 are)`);
+  }
+}
+
+// The body expander's key path in the run-time image (play.mjs ioexp_irq_bring_up; docs/hle-gaps/4.7.md 4.7.31), from
+// the body's src/fw/models.mjs ioexp_irq (E143's here), each checked against its bytes: the driver's init registers its IRQ 320
+// callback, `mov cb,a0; call register` (E143 0x50057bec: 0x60078c27 = 0x50057c07, register the SCPU port's 0x5004ded1);
+// the callback: `btst m,d0` on the kept events (+0x15), `mov m,d0; call clear` (+0x1a), `btst m,d2` on the port byte
+// (+0x24, then bne: a high line posts nothing), `mov event,d0; movhu d0,(16,sp)` (+0x40), `movhu (task),d0` (+0x45,
+// the task's id word, at the message's +2), `movhu (queue),d0` (+0x55),
+// `call send` (+0x61, E143 0x50057336); the task's state machine: its description `mov desc,d0` (E143 0x50056bcd)
+// and request map `mov map,d0` (0x50056bd9), whose row for state 1 and the event is the handler (E143 0x500565cc,
+// run-time 0x600775ec); the handler's first access `call access` (+0x23, E143 0x50056c3b). f: the body's ioexp_irq;
+// register: its scpu_port register. Returns {callback, mask, event, task, queue, send, send_ret, handler, access}
+export function ioexpKeyPath(sim, f, register) {
+  const u8 = (a) => sim.read(a, 1)[0], u32 = (a) => sim.u32(a) >>> 0, u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
+  const rel32 = (p) => (p + (sim.u32(p + 1) | 0)) >>> 0, rel16 = (p) => (p + (u16(p + 1) << 16 >> 16)) >>> 0;
+  const bad = (what) => { throw new PowerError(`S-IOEXP: the body expander's key path: ${what}`); };
+  const at = runtime(f.register_at), cb = runtime(f.callback);
+  if (u8(at) !== 0xFC || u8(at + 1) !== 0xDC || u32(at + 2) !== cb || u8(at + 6) !== 0xDD || rel32(at + 6) !== runtime(register)) {
+    bad(`${where(at)} is not mov ${where(cb)},a0; call ${where(runtime(register))}`);
+  }
+  const mask = u8(cb + 0x17), is = (o, ...b) => b.every((x, i) => u8(cb + o + i) === x);
+  if (!is(0x15, 0xF8, 0xEC, mask) || !is(0x1A, 0x80, mask) || !is(0x24, 0xF8, 0xEE, mask, 0xC9) || !is(0x40, 0x80) || !is(0x42, 0xF8, 0x93, 0x10) || !is(0x45, 0xFC, 0xAC) || !is(0x55, 0xFC, 0xAC) || !is(0x61, 0xCD) || (mask & (mask - 1)) || !mask) {
+    bad(`its callback ${where(cb)} is not E143's 0x50057c07 at +0x15, +0x1a, +0x24, +0x40, +0x45, +0x55, +0x61`);
+  }
+  const event = u8(cb + 0x41), task = u32(cb + 0x47), queue = u32(cb + 0x57), send = rel16(cb + 0x61), send_ret = cb + 0x66;
+  const d = runtime(f.state_desc), m = runtime(f.state_map);
+  if (u8(d) !== 0xFC || u8(d + 1) !== 0xCC || u8(m) !== 0xFC || u8(m + 1) !== 0xCC) bad(`${where(d)} / ${where(m)} are not the state machine's mov imm,d0`);
+  const desc = u32(d + 2), map = u32(m + 2), table = u32(desc + 12), row = table + (1 * 12 + u16(map + 2 * event)) * 8, handler = u32(row);
+  if (u8(row + 4) !== 1 || u8(handler + 0x23) !== 0xCD) bad(`state 1's row for event ${event} (${where(row)}): handler ${where(handler)} to state ${u8(row + 4)}, not one that stays in 1 and calls the access at +0x23`);
+  return { callback: disasm(cb), mask, event, task, queue, send: disasm(send), send_ret, handler: disasm(handler), access: disasm(rel16(handler + 0x23)) };
 }
 
 // H-PWRSTART (f: power.off pwr)

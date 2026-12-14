@@ -8,10 +8,13 @@
 //                 router's /api/audio (after=-1 at once, a long poll answered by the next event, a bad after refused);
 //                 the browser page's answer of the same route from what the Worker posted; the clicks (deterministic,
 //                 their lengths at two rates, within full scale, loud at the start and silent at the end, open and
-//                 close different) and the stand-in's two events
-//   audioSession  E143 in a headless Player whose host plays sound: S1 then S2 emits exactly one open and one close
-//                 click, spaced by the shutter time in use (1/125 s without S-SCENE, S-SCENE's with its live view on),
-//                 the status lists S-SHUTTERSND; a Player without the host's onAudio has no sound and does not list it
+//                 close different) and the stand-in's two events; the shutter mode's gate (0 both clicks, 2 none, 1
+//                 refused, no Standby the mechanical shutter) and shutterModeSite on made-up Standby bytes
+//   audioSession  E143 (E146, E147: OM_EMU_MODEL) in a headless Player whose host plays sound: S1 then S2 emits
+//                 exactly one open and one close click, spaced by the shutter time in use (1/125 s without S-SCENE,
+//                 S-SCENE's with its live view on), the status lists S-SHUTTERSND; TAKE's shutter mode read 0 at the
+//                 default drive, 2 at silent single (drive 30, set in a fresh session) with no click, S-SHUTTERSND not
+//                 listed there; a Player without the host's onAudio has no sound and does not list it
 //   afBeepSession E143 with the defaults (--audio auto: on; the native lens), the AF beep end to end: the status
 //                 lists the chain's stand-ins and S-RESNAND serves S-SOUNDRES's lab-made area; each of two half presses
 //                 in focus makes one sound request to UI_OUT (play, sound 0, volume 60) and PCM events of source
@@ -31,7 +34,9 @@
 //                 lab's); the control in focus: 171 with 1 and one beep
 //   node emu/test/test_audio.mjs [--session]
 import { audioEvent, AudioOut, AudioRing, AudioError, audioDoc, pcmBytes, AUDIO_PENDING } from '../src/lab/audio.mjs';
-import { shutterClick, ShutterSound, SHUTTER_RATE, CLICK_S, STAND_IN } from '../src/lab/shuttersnd.mjs';
+import { shutterClick, ShutterSound, shutterModeSite, STANDBY, SHUTTER_RATE, CLICK_S, STAND_IN } from '../src/lab/shuttersnd.mjs';
+import { runtime } from '../src/lab/hle.mjs';
+import { FirmwareError } from '../src/lab/errors.mjs';
 import { base64Bytes } from '../src/util/bytes.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e instanceof cls) return true; throw e; } };
@@ -147,6 +152,33 @@ export async function audioUnits() {
   const e2 = so2.take();
   ok(e2.length === 2 && e2.every((e) => e.source === STAND_IN && e.rate === SHUTTER_RATE && e.channels === 1) && e2[0].t_lab_ns === 1000 && e2[1].t_lab_ns === 9000000 &&
     snd.opened === 1 && snd.closed === 1, `the stand-in: an open and a close event at their lab times: ${JSON.stringify(e2.map((e) => [e.t_lab_ns, e.frames]))}`);
+  // the shutter mode TAKE's Standby copied (shutterModeSite's word): 0 both clicks, 2 none, another refused; a release
+  // without Standby keeps the mechanical shutter (unread)
+  const WORD = 0x62a4b0c2, site = { standby: STANDBY, field: 9, word: WORD, at: STANDBY + 0x6e };
+  const gated = (m, standby = 1) => {
+    const o = new AudioOut(), g = new ShutterSound(o, null, { site, read: (w) => (w === WORD ? m : -1) });
+    g.standby = standby;
+    g.open(1000); g.close(9000000);
+    return { n: (o.take() ?? []).length, g };
+  };
+  const mech = gated(0), elec = gated(2), none = gated(2, 0);
+  ok(mech.n === 2 && mech.g.opened === 1 && mech.g.closed === 1 && mech.g.last_mode === 0 && mech.g.standby === 0, `shutter mode 0 (mechanical): both clicks: ${mech.n}`);
+  ok(elec.n === 0 && elec.g.opened === 0 && elec.g.closed === 0 && elec.g.silent === 1 && elec.g.last_mode === 2, `shutter mode 2 (electronic): no click: ${elec.n}`);
+  ok(none.n === 2 && none.g.unread === 1 && none.g.last_mode === null, `no Standby in the release: the mechanical shutter, the mode unread: ${none.n}`);
+  ok(throwsAs(() => gated(1), FirmwareError), 'shutter mode 1 (not decoded) is refused');
+  // shutterModeSite on a made-up Standby: its head, then copies of the record's bytes +2 and +9 into words
+  const head = [0xcf, 0xa0, 0xf8, 0xfe, 0xfc, 0xf1, 0xe5, 0xf0, 0x09, 0xf8, 0x25, 0x04];
+  const cp = (f, w) => [0xf8, 0x41, f, 0xfc, 0x82, w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, w >>> 24];
+  const view = (bytes) => {
+    const at = runtime(STANDBY), u8 = (a) => bytes[a - at] ?? 0;
+    return { u8, u32: (a) => (u8(a) | u8(a + 1) << 8 | u8(a + 2) << 16 | u8(a + 3) << 24) >>> 0 };
+  };
+  const found = shutterModeSite(view([...head, ...cp(2, 0x62a4af77), ...cp(9, WORD)]));
+  ok(found.word === WORD && found.field === 9 && found.at === STANDBY + 21, `shutterModeSite reads the word of field 9's copy: ${JSON.stringify(found)}`);
+  ok(shutterModeSite(view([...head.slice(0, 5), 0, ...head.slice(6), ...cp(9, WORD)])).why?.includes('byte +5')
+    && shutterModeSite(view([...head, ...cp(2, 0x62a4af77)])).why?.includes('0 copies')
+    && shutterModeSite(view([...head, ...cp(9, WORD), ...cp(9, WORD + 1)])).why?.includes('2 copies'),
+    'shutterModeSite refuses another head, no copy of field 9 and two');
   return { checks, bad };
 }
 
@@ -163,30 +195,61 @@ export async function audioSession() {
   const events = [];
   const pl = new Player(args, { ...base, onAudio: (e) => events.push(...e) });
   pl.open_session();
-  const run = (inp) => { pl.submit(inp); pl.tick(); };
-  const release = () => {
+  const runOf = (p, inp) => { p.submit(inp); p.tick(); };
+  const run = (inp) => runOf(pl, inp);
+  const releaseOf = (p) => {
     events.length = 0;
-    run({ type: 'key', id: 's1', action: 'down' });
-    run({ type: 'key', id: 's2', action: 'down' });
-    run({ type: 'token', token: 'WAIT:800' });
-    run({ type: 'key', id: 's2', action: 'up' });
-    run({ type: 'key', id: 's1', action: 'up' });
-    run({ type: 'token', token: 'WAIT:300' });
+    runOf(p, { type: 'key', id: 's1', action: 'down' });
+    runOf(p, { type: 'key', id: 's2', action: 'down' });
+    runOf(p, { type: 'token', token: 'WAIT:800' });
+    runOf(p, { type: 'key', id: 's2', action: 'up' });
+    runOf(p, { type: 'key', id: 's1', action: 'up' });
+    runOf(p, { type: 'token', token: 'WAIT:300' });
     return events.filter((e) => e.source === STAND_IN).map((e) => [e.frames === shutterClick('open').length ? 'open' : e.frames === shutterClick('close').length ? 'close' : '?', e.t_lab_ns]);
   };
   run({ type: 'token', token: 'WAIT:1500' });
   ok(pl.phase === 'running' && pl.session.audio !== null && events.length === 0 && !pl.stand_ins_in_use().includes('S-SHUTTERSND'), `before a release: no sound, S-SHUTTERSND not listed (${pl.phase})`);
+  const release = () => releaseOf(pl);
   const r1 = release();
   ok(r1.length === 2 && r1[0][0] === 'open' && r1[1][0] === 'close', `S2: one open and one close click: ${JSON.stringify(r1)}`);
   ok(r1.length === 2 && r1[1][1] - r1[0][1] === Math.round(1e9 / 125), `without S-SCENE the clicks are 1/125 s apart: ${r1.length === 2 ? r1[1][1] - r1[0][1] : '-'} ns`);
   ok(pl.status_doc.stand_ins.includes('S-SHUTTERSND') || pl.stand_ins_in_use().includes('S-SHUTTERSND'), 'the status lists S-SHUTTERSND');
+  const ss = pl.session.camapp.shutter_sound;
+  ok(ss.mode?.site?.word !== undefined && ss.unread === 0 && ss.last_mode === 0, `the default drive: TAKE's Standby ran, the shutter mode read 0 (${JSON.stringify(ss.mode?.site)}, unread ${ss.unread}, mode ${ss.last_mode})`);
   run({ type: 'scene', change: { liveview: true, ev: 9 } });
   const want = Math.round(SC.exposureOf(pl.session.scene).shutter_s * 1e9);
   const r2 = release();
   ok(r2.length === 2 && r2[0][0] === 'open' && r2[1][0] === 'close' && r2[1][1] - r2[0][1] === want,
     `with S-SCENE's live view the clicks are its shutter time apart (${want} ns): ${JSON.stringify(r2)}`);
-  ok(pl.phase === 'running', `the session runs on: ${pl.phase} ${pl.error?.message ?? ''}`);
+  ok(pl.phase === 'running' && ss.last_mode === 0 && ss.silent === 0, `the session runs on, the shutter mode 0 at both: ${pl.phase} ${pl.error?.message ?? ''}`);
   pl.close_session();
+  // the drive (store 3265, a group), in a fresh session (the group's setter there stays within the play's setter budget,
+  // SET_HOOKS; after a release with S-SCENE's live view, or from 30 back to 0, it does not, X): its record of value 30,
+  // silent single (MODE_ELECTRIC_SHUTTER_ONOFF 1 in the record, docs/om1-shutter-spec.md section 7 item 61), read from
+  // the body's descriptor; TAKE's shutter mode 2 at the release and no click (the control: the releases above, at the
+  // default drive 0, read the mode 0 and give the pair)
+  const spl = new Player(args, { ...base, onAudio: (e) => events.push(...e) });
+  spl.open_session();
+  runOf(spl, { type: 'token', token: 'WAIT:1500' });
+  const sss = spl.session.camapp?.shutter_sound, sim = spl.session.lab.sim, dd = spl.session.lab.descriptor(DRIVE);
+  const driveRecord = (value) => {
+    const allowed = sim.u32(dd.address + 4) >>> 0, table = sim.u32(dd.address + 8) >>> 0, b = sim.read(dd.address + 12, 4), elem = b[2] | b[3] << 8;
+    const n = (b[0] | b[1] << 8) / elem, i = Array.from({ length: n }, (_, k) => sim.u32(table + 4 * k) >>> 0).indexOf(value);
+    return i < 0 ? null : Array.from({ length: elem / 4 }, (_, k) => sim.u32(allowed + elem * i + 4 * k) >>> 0);
+  };
+  const rec30 = dd?.type === 6 ? driveRecord(30) : null;
+  ok(rec30 !== null && sss, `the drive group ${DRIVE} has a record of value 30: ${JSON.stringify(rec30)}`);
+  let set = false;
+  if (rec30 !== null && sss) {
+    try { spl.session.set_group(DRIVE, rec30); set = true; } catch (e) { ok(false, `set_group ${DRIVE} = ${rec30}: ${e.message}`); }
+  }
+  if (set) {
+    const r3 = releaseOf(spl);
+    ok(spl.session.lab.get(DRIVE) === 30 && r3.length === 0 && sss.silent === 1 && sss.opened === 0 && sss.last_mode === 2 && sss.unread === 0 && spl.phase === 'running',
+      `silent single (drive 30): TAKE's shutter mode 2, no click: ${JSON.stringify(r3)}, mode ${sss.last_mode}, silent ${sss.silent} (${spl.phase} ${spl.error?.message ?? ''})`);
+    ok(!spl.stand_ins_in_use().includes('S-SHUTTERSND'), 'a release at the electronic shutter does not list S-SHUTTERSND (no click made)');
+  }
+  spl.close_session();
   // without a host that plays sound
   const quiet = new Player(args, base);
   quiet.open_session();
@@ -381,6 +444,7 @@ export async function afBeepNativeSession() {
   return { checks, bad };
 }
 const AF_SOUND = 0x62B2E0C4, CBS_AF_LOCK = 155;   // the GUI's afSound flag; CBS_AF_LOCK (src/lab/camapp.mjs)
+const DRIVE = 3265;   // the drive's store id, a group (the Super Control Panel's Drive cell, docs/om1-menu-spec.md)
 
 // The not-in-focus result on the default path (control camapp 3 with S-TAKEPIC; docs/hle-gaps/4.3.md 4.3.61): with
 // S-SCENE's chart nearer than the lens's minimum focus distance (focusAt's null: no preset gives one, so the test sets

@@ -1189,6 +1189,35 @@ would set; the REC mark (item 35) and the lens record's layout (item 37).
    `analysis/om-c-firmware/README.md` section 4). S-SHUTTERSND synthesizes the mechanical shutter's sound at S-RELSEQ's
    START_EXPOSE and END_EXPOSE (`emu/src/lab/shuttersnd.mjs`, `emu/FIDELITY-NOTES.md` 7.12): with the host's sound on,
    S2 emits one open and one close click 8,000,000 ns apart without S-SCENE, 10,929,529 ns with its live view at EV 9
-   (X, `emu/test/test_audio.mjs`). Open: which drive values (store 3265) select the electronic shutter, and so when the
-   lab should stay silent; om-c's notes read a drive word at `0x62a4af8a` (4 with `0x62a4b1bc` = 1 for SH1, not checked
-   here).
+   (X, `emu/test/test_audio.mjs`). Which drive values select the electronic shutter, so that the lab stays silent, is
+   decoded below (2026-12-14).
+
+   **The drive's shutter (D, X, I; 2026-12-14).** The drive (store 3265, the Super Control Panel's Drive cell) is a
+   group (descriptor type 6, `0x60615de4`: 15 records of 64 bytes at `0x605ff910`, values at `0x605fe6b8`) of eight
+   members, by the firmware's own names MODE_TAKE (1706), MODE_CONTINUE_TAKE (1712), MODE_CONTINUE_TAKE_SPEED_ONOFF
+   (1773), MODE_DRIVE (0), MODE_SELF_TIMER (87), MODE_REMOTE_TIMER (1722), MODE_ELECTRIC_SHUTTER_ONOFF (759) and
+   MODE_ZERO_TIME_LAG (1148) (D, `refs/settings.mjs` group and the name table). Its values in record order are 0, 30,
+   11, 32, 40, 41, 39, 42, 43, 5, 33, 4, 34, 24, 35; MODE_ELECTRIC_SHUTTER_ONOFF is 1 in exactly 30, 32, 33, 34, 35, 39,
+   40, 41, 42 and 43, each the silent twin of a mechanical record (0 single, 11 sequential, 5 and 4 the self-timers
+   (MODE_SELF_TIMER 12 and 2), 24 the custom self-timer (MODE_DRIVE 5)); 40 / 41 are MODE_CONTINUE_TAKE 4 / 5, and 39,
+   42, 43 add MODE_ZERO_TIME_LAG 1 (Pro Capture) (D; E146 and E147 hold the same records, X). TAKE's side: TAKE_MAIN's
+   Standby entry `0x503b09dd` copies the record its Rdy states built from the request into TAKE's context, and its byte
+   +9 into `0x62a4b0c2` (`0x503b0a4b..0x503b0a4e`), the word TAKE's debug dump (`0x503bb15c..`, "--takepic--") prints as
+   `shutter_mode` (`0x503bb2a2`, label `0x605c224b`; the same dump names `0x62a4af8a` continue_mode, om-c's "drive word", `0x62a4af7e`
+   efs_flg and `0x62a4af80` rs_flg; D). In E143 play sessions with the drive set through the group's own setter
+   (`set_group`) and S1, S2: at 0, 5, 4 and 24 the record's +9 and shutter_mode are 0; at 30, 32, 34, 39, 40, 41, 42 and
+   43 they are 2 (X; 33 and 35 the lab's setter does not take), and at 30 rs_flg is 1 where it is 0 at 0 (X);
+   continue_mode is 0 at the single and self-timer drives, 1 at 32 and 39, 2 at 11 and 4 at 40..43, `0x62a4b1bc` 1 at 40
+   and 42, 2 at 41 and 43 (X; om-c's "4 with 1 for SH1" is 40, silent sequential SH1). So shutter_mode 2 is the
+   electronic shutter and 0 the mechanical one (I from the names and the records, strong). S-SHUTTERSND now reads
+   shutter_mode at the open of each release whose Standby ran (the take_still path, the default on E143, E146 and E147),
+   the word and the field read by Standby's instructions on each body (`shutterModeSite`: E146 `0x62a78776`, E147
+   `0x62a74b9e`, X): 0 both clicks, 2 none; any other value stops the session; a release without Standby (S-RELSEQ's
+   own) keeps the mechanical shutter, unread (X, `emu/test/test_audio.mjs`: drive 30 no click and the mode 2, back at 0
+   the pair and the mode 0, on E143, E146 and E147). That the electronic shutter makes no sound is I (item 61 above).
+   **Open.** Shutter mode 1, at which TAKE sets efs_flg by the lens (`0x503b16e6..0x503b1707`, D), comes from no drive
+   record; which setting gives it (the electronic first curtain, I) and how TAKE's modes map to the mec layer's curtain
+   types (`docs/hle-gaps/7.md` 7.3) are not traced. The lab's releases at the sequential, Pro Capture and silent
+   sequential drives stop before their capture (CPU 1's fault at `0x9d800004`, TAKE_PROXY_EXEC not answered) and its
+   self-timer releases do not reach the capture within 14 s (X), so only the single drives' silence is pinned; whether
+   the mechanism's count (H-MECCOUNT) steps at an electronic release is ?.

@@ -271,7 +271,7 @@ if (take("scene stand-in")) {
   bad += su.bad.length + ss.bad.length;
 }
 // the lab's audio output and S-SHUTTERSND: the channel and the clicks, then one open and one close click per S2 in
-// play; the AF beep end to end: each half press in focus one beep on the host's audio output, S-SOUNDRES's samples
+// play at the default drive and none at silent single (TAKE's shutter mode 2); the AF beep end to end: each half press in focus one beep on the host's audio output, S-SOUNDRES's samples
 // (H-UIOUTSTART, S-AFLOCK under --camapp 1, the audio hardware), none with the beep Off or without S-AFLOCK; and on the
 // default path (S-AFRESULT's AF state), none without it or with the beep Off; not in focus there, the GUI's focus icon
 // state without the confirmation and no beep

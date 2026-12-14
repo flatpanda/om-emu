@@ -13,6 +13,16 @@
 //                     S-LENS (control camapp 1; camapp 3 with S-LENS stops in TAKE's probe): LLPSW stays pressed,
 //                     the check's first condition answers 0 and no dial turn reaches setSetting (the drop 4.7.28
 //                     names)
+//   dialSignModes     the sign and the dials at A, S and M (4.7.34): the factory dial test's table 0x6196c028 names
+//                     0x02031902 (main) RearDial and 0x02031903 (sub) FrontDial and wants a positive count for CW, a
+//                     negative for CCW; the count UI_IN's getter 0x5014ba1c answers is the "-" word less the "+" word
+//                     (H-DIALSTEP's +1 detent answers -1 on both dials); the application's 0x5104cd85 negates it for
+//                     the dial whose row of 0x612c5b50 has flag 1 (the main dial), so the dial step's d1 is +1 for
+//                     MAIN+1 and -1 for SUB+1 (the controls: SUB-1 / MAIN-1 the opposite signs). Then the default
+//                     session at A, S and M: the main dial changes MODE_APERTURE_STILL / MODE_SHUTTER_STILL /
+//                     MODE_SHUTTER_STILL, the sub dial MODE_EXPREV / MODE_EXPREV / MODE_APERTURE_STILL, each step
+//                     reading its dial's MODE_DIAL_MAIN_ / SUB_<mode> setting, which holds the target's id; a value
+//                     the dial does not own stays (the control)
 //   node emu/test/test_dialcomp.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -110,9 +120,74 @@ export async function dialCompSessions() {
   return { checks, bad };
 }
 
+// 4.7.34: the run-time addresses of E143's factory dial test table and the application's dial direction table, and
+// the places the sign is read at (the getter's return in UI_IN's 0x504250b6, the dial step's entry)
+const DIAL_TEST = 0x6196C028, DIAL_DIR = 0x612C5B50, COUNT_RET = 0x504250C9, DIAL_STEP = 0x5106548C, MAIN = 0x01010001, SUB = 0x01010002;
+const MAIN_EV = 0x02031902, SUB_EV = 0x02031903;
+
+export async function dialSignModes() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const show = (x) => JSON.stringify(x);
+  const { settingNames } = await import('../host/setnames.mjs');
+  const NM = settingNames('E143'), id = (n) => NM.id(n);
+  const { pl, s, lab, sets, raw, dial } = await session('native', null, path.join(J, 'out/test-dialsign'));
+  const u32 = (a) => { const b = lab.sim.read(a, 4); return (b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24) >>> 0; };
+  const s16 = (a) => { const b = lab.sim.read(a, 2); return (b[0] | b[1] << 8) << 16 >> 16; };
+  const str = (a, n) => String.fromCharCode(...lab.sim.read(a, n)).replace(/\0.*$/s, '');
+  // the factory test's rows {u32 code, char name[10], s16 count}, 16 bytes each (0x5186cc17..0x5186cc77 reads them)
+  const row = (k) => [u32(DIAL_TEST + 16 * k), str(DIAL_TEST + 16 * k + 4, 10), s16(DIAL_TEST + 16 * k + 14)];
+  const want = { 0: [0, 'RearDial', 0], 1: [MAIN_EV, 'CW  12', 12], 3: [MAIN_EV, 'CCW 12', -12],
+    7: [0, 'FrontDial', 0], 8: [SUB_EV, 'CW  12', 12], 10: [SUB_EV, 'CCW 12', -12] };
+  for (const [k, w] of Object.entries(want)) ok(show(row(+k)) === show(w), `dial test row ${k}: ${show(row(+k))}, want ${show(w)}`);
+  // the application's dial rows {u32 dial, u32, u32 GUI event, u32, u32 negate}, 20 bytes each (0x5104cdac..0x5104cdbe)
+  const dirs = new Map();
+  for (let k = 0; k < 7; k++) dirs.set(u32(DIAL_DIR + 20 * k), [u32(DIAL_DIR + 20 * k + 8), u32(DIAL_DIR + 20 * k + 16)]);
+  ok(show(dirs.get(MAIN)) === '[59,1]' && show(dirs.get(SUB)) === '[60,0]', `dial direction rows: main ${show(dirs.get(MAIN))}, sub ${show(dirs.get(SUB))}`);
+  // the sign on the way: UI_IN's count and the dial step's d1, per detent
+  const counts = [], steps = [], gets = [];
+  lab.observe(COUNT_RET, (L, r) => counts.push(r.d0 << 16 >> 16), 'T-COUNTRET');
+  let inStep = false;
+  lab.observe(DIAL_STEP, (L, r) => { steps.push([r.d0 >>> 0, r.d1 | 0]); inStep = true; }, 'T-DIALSTEP');
+  lab.observe(0x510651A5, () => { inStep = false; }, 'T-DIALSTEPRET');
+  const dialSets = new Set(['PROGRAM', 'APERTURE', 'SHUTTER', 'MANUAL'].flatMap((m) => [`MODE_DIAL_MAIN_${m}`, `MODE_DIAL_SUB_${m}`]).map(id));
+  lab.observe(RAW_GET, (L, r) => { if (inStep && dialSets.has(r.d0 & 0xFFFF)) gets.push(NM.name(r.d0 & 0xFFFF)); }, 'T-DIALSET');
+  const turn = (which, n) => { counts.length = 0; steps.length = 0; gets.length = 0; return dial(which, n); };
+  for (const [which, n, cnt, d, d1] of [['sub', 1, -1, SUB, -1], ['sub', -1, 1, SUB, 1], ['main', 1, -1, MAIN, 1], ['main', -1, 1, MAIN, -1]]) {
+    turn(which, n);
+    ok(show(counts) === show([cnt]), `${which}${n > 0 ? '+' : ''}${n}: UI_IN's count ${show(counts)}, want [${cnt}]`);
+    ok(show(steps) === show([[d, d1]]), `${which}${n > 0 ? '+' : ''}${n}: the dial step's (dial, d1) ${show(steps)}, want ${show([[d, d1]])}`);
+  }
+  // A, S and M: what each dial changes, through the dial function setting the step reads
+  const names = s.status().mode_dial_positions.map((p) => p.name);
+  const EXP = id('MODE_EXPREV'), AV = id('MODE_APERTURE_STILL'), TV = id('MODE_SHUTTER_STILL');
+  const MODES = [['A', 'APERTURE', AV, EXP], ['S', 'SHUTTER', TV, EXP], ['M', 'MANUAL', TV, AV]];
+  for (const [mode, fn, mainSet, subSet] of MODES) {
+    s.switch_input('mode_dial', names.indexOf(mode)); s.camapp.pump(); s.idle_slice(lab.lab_time() + 2000e6);
+    ok(names[s.mode_index] === mode && lab.state() === SHOOTING, `${mode}: position ${s.mode_index} (${names[s.mode_index]}), GUI 0x${lab.state().toString(16)}`);
+    ok(raw(id(`MODE_DIAL_MAIN_${fn}`)) === mainSet && raw(id(`MODE_DIAL_SUB_${fn}`)) === subSet,
+      `${mode}: MODE_DIAL_MAIN_${fn} ${raw(id(`MODE_DIAL_MAIN_${fn}`))} (want ${mainSet}), MODE_DIAL_SUB_${fn} ${raw(id(`MODE_DIAL_SUB_${fn}`))} (want ${subSet})`);
+    for (const [which, set, other] of [['main', mainSet, subSet], ['sub', subSet, mainSet]]) {
+      const v0 = raw(set), o0 = raw(other), f0 = s.frame()[2];
+      turn(which, 1);
+      const dir = which === 'main' ? 'up' : 'down';
+      ok(show(sets) === show([[dir, set]]), `${mode} ${which.toUpperCase()}+1: ${show(sets)}, want ${show([[dir, set]])} (${NM.name(set)})`);
+      ok(show(gets) === show([`MODE_DIAL_${which.toUpperCase()}_${fn}`]), `${mode} ${which.toUpperCase()}+1: the step reads ${show(gets)}`);
+      ok((dir === 'up' ? raw(set) > v0 : raw(set) < v0) && raw(other) === o0, `${mode} ${which.toUpperCase()}+1: ${NM.name(set)} ${v0} -> ${raw(set)}, ${NM.name(other)} ${o0} -> ${raw(other)}`);
+      const f1 = s.frame()[2];
+      ok(!same(f0, f1), `${mode} ${which.toUpperCase()}+1: the shooting screen is repainted`);
+      turn(which, -1);
+      ok(raw(set) === v0, `${mode} ${which.toUpperCase()}-1: ${NM.name(set)} ${raw(set)}, want ${v0} back`);
+    }
+  }
+  pl.close_session?.();
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const r = await dialCompSessions();
-  console.log(`dial turn and exposure compensation: ${r.checks - r.bad.length}/${r.checks}`);
-  r.bad.forEach((x) => console.log('  ', x));
-  process.exit(r.bad.length ? 1 : 0);
+  const r = await dialCompSessions(), g = await dialSignModes();
+  console.log(`dial turn and exposure compensation: ${r.checks - r.bad.length}/${r.checks}; the sign and the dials at A, S and M: ${g.checks - g.bad.length}/${g.checks}`);
+  [...r.bad, ...g.bad].forEach((x) => console.log('  ', x));
+  process.exit(r.bad.length + g.bad.length ? 1 : 0);
 }

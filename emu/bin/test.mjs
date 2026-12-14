@@ -1554,13 +1554,15 @@ if (take("Fn-type buttons in play")) {
   bad += fk.bad.length;
 }
 // a dial turn at P: the sub dial changes MODE_EXPREV and the shown compensation, the main dial shifts the program, and
-// with +/- held the main dial changes MODE_EXPREV; with S-LENS LLPSW refuses the turn (test_dialcomp.mjs, 4.7.28)
+// with +/- held the main dial changes MODE_EXPREV; with S-LENS LLPSW refuses the turn (test_dialcomp.mjs, 4.7.28). The
+// sign from UI_IN's count to the dial step, the factory dial test's names (main the rear dial, sub the front) and the
+// dials at A, S and M (4.7.34)
 if (take("dial turn and exposure compensation")) {
-  const { dialCompSessions } = await import('../test/test_dialcomp.mjs');
-  const dc = await dialCompSessions();
-  console.log(`dial turn and exposure compensation: ${dc.checks - dc.bad.length}/${dc.checks}`);
-  dc.bad.forEach((x) => console.log('  ', x));
-  bad += dc.bad.length;
+  const { dialCompSessions, dialSignModes } = await import('../test/test_dialcomp.mjs');
+  const dc = await dialCompSessions(), ds = await dialSignModes();
+  console.log(`dial turn and exposure compensation: ${dc.checks - dc.bad.length}/${dc.checks}; the sign and the dials at A, S and M: ${ds.checks - ds.bad.length}/${ds.checks}`);
+  [...dc.bad, ...ds.bad].forEach((x) => console.log('  ', x));
+  bad += dc.bad.length + ds.bad.length;
 }
 // the idle key image releases every type-2 entry of each body's UI_IN tables; the picture-function rows (test_keyidle.mjs)
 if (take("idle key image")) {

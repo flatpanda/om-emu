@@ -26,6 +26,9 @@
 //   afBeepNativeSession E143's default path (control camapp 3 with S-TAKEPIC): two half presses in focus, one
 //                 sound request and one beep each through S-AFRESULT's AF state, the rest of the AF lock native and
 //                 the beep re-armed at S1 up with no CBS_AF_LOCK; none without the AF state or with the beep Off
+//   afNotInFocusSession E143's default path, S-SCENE's chart nearer than the minimum focus distance: the not-in-focus
+//                 publish, END_FOCUS natively, the GUI's focus icon state 171 with 2 and no beep; S2 releases (the
+//                 lab's); the control in focus: 171 with 1 and one beep
 //   node emu/test/test_audio.mjs [--session]
 import { audioEvent, AudioOut, AudioRing, AudioError, audioDoc, pcmBytes, AUDIO_PENDING } from '../src/lab/audio.mjs';
 import { shutterClick, ShutterSound, SHUTTER_RATE, CLICK_S, STAND_IN } from '../src/lab/shuttersnd.mjs';
@@ -379,6 +382,74 @@ export async function afBeepNativeSession() {
 }
 const AF_SOUND = 0x62B2E0C4, CBS_AF_LOCK = 155;   // the GUI's afSound flag; CBS_AF_LOCK (src/lab/camapp.mjs)
 
+// The not-in-focus result on the default path (control camapp 3 with S-TAKEPIC; docs/hle-gaps/4.3.md 4.3.61): with
+// S-SCENE's chart nearer than the lens's minimum focus distance (focusAt's null: no preset gives one, so the test sets
+// the layer's depth itself) S1 publishes TAKE_FOCUS's not-in-focus code, the sequence still posts END_FOCUS and reaches
+// READY | READY_FINISH, isFocus stays 0, S-AFRESULT's AF state does not answer (the getter's zeros), and the GUI's
+// END_FOCUS handler 0x51052b6f leaves the focus icon state STATE_CHANGE_FOCUS_ICON (171) with 2 (no confirmation) and
+// calls no playAfSound: no sound request, no beep. The control: the same session in focus gives 171 with 1 and one
+// beep, so the handler's observation is not vacuous. S2 while held releases in the lab (a capture): the lab's
+// behaviour, not the camera's (the release priority's gate is not read, 4.3.61's Open)
+const GUI_FOCUS_TEST = 0x51052C37, GUI_FOCUS_END = 0x51052C51, PLAY_AF_SOUND = 0x51052444, FOCUS_ICON_STATE = 171, AFRESULT_NG = 0x04040025;
+export async function afNotInFocusSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { CBS } = await import('../src/lab/camapp.mjs');
+  const SC = await import('../src/lab/scene.mjs');
+  const { A } = await import('../src/fw/model.mjs');
+  const { BEEP_FRAMES } = await import('../src/lab/soundres.mjs');
+  const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const events = [];
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true }, { ...base, onAudio: (e) => events.push(...e) });
+  pl.open_session();
+  const s = pl.session, lab = s?.lab, ca = s?.camapp;
+  ok(pl.phase === 'running' && s.audio_hw && ca.native_tra && ca.takepic_on && ca.afstate, `the default on E143: control camapp 3 with S-TAKEPIC, S-AFRESULT's AF state (${pl.phase} ${pl.error?.message ?? ''})`);
+  if (!s?.audio_hw || !ca?.afstate) { pl.close_session(); return { checks, bad }; }
+  const key = (id, action) => { pl.submit({ type: 'key', id, action }); pl.tick(); pl.publish_audio(); };
+  const idle = (ms) => { for (let t = 0; t < ms; t += 50) { s.idle_slice(lab.lab_time() + 50e6); pl.publish_audio(); } };
+  idle(1500);
+  pl.submit({ type: 'scene', change: { liveview: true, preset: 'chart' } }); pl.tick(); idle(300);
+  const sound = [], gui = [];
+  let plays = 0;
+  lab.observe(A(UI_OUT_SOUND), (l, r) => { sound.push(lab.sim.read(r.a0 >>> 0, 1)[0]); }, 'test UI_OUT sound');
+  // the handler's test (rec view's d0, indicator (48,sp), isFocus (44,sp)) and, at its return, the icon record it
+  // leaves at d2 +32 / +36 (the test's pass writes 1 over the 2 after the test)
+  lab.observe(A(GUI_FOCUS_TEST), (l, r) => { const sp = r.sp >>> 0; gui.push({ recview: r.d0 >>> 0, indicator: l.sim.u32(sp + 48), isFocus: l.sim.u32(sp + 44) }); }, 'test GUI focus test');
+  lab.observe(A(GUI_FOCUS_END), (l, r) => { const d2 = r.d2 >>> 0, g = gui.at(-1); if (g) Object.assign(g, { state: l.sim.u32(d2 + 32), param: l.sim.u32(d2 + 36) }); }, 'test GUI focus end');
+  lab.observe(A(PLAY_AF_SOUND), () => { plays += 1; }, 'test playAfSound');
+  const ngs = [];
+  const press = (near, shoot) => {
+    s.scene.layers[0].depth_m = near ? 0.1 : 3; SC.touchScene(s.scene);
+    const e0 = events.length, s0 = sound.length, g0 = gui.length, p0 = plays, c0 = ca.native_cbs.length, a0 = ca.afstate_answers, f0 = ca.afresult_events, r0 = ca.release, cap0 = s.scene.captures.length;
+    const focus = ca.focus_ok();
+    key('s1', 'down'); idle(600);
+    const held = [lab.sim.u32(0x62AF6D00) & 0x6, lab.sim.u32(0x62AF6E28), lab.sim.read(AF_SOUND, 1)[0]];
+    if (shoot) { key('s2', 'down'); idle(1500); key('s2', 'up'); }
+    key('s1', 'up'); idle(600);
+    return { focus, held, gui: gui.slice(g0), plays: plays - p0, sound: sound.length - s0, answers: ca.afstate_answers - a0, results: ca.afresult_events - f0,
+      frames: events.slice(e0).filter((e) => e.source === 'native').reduce((n, e) => n + e.frames, 0), cbs: ca.native_cbs.slice(c0).map(([id]) => id),
+      released: ca.release - r0, captures: s.scene.captures.length - cap0, af: s.scene.af };
+  };
+  lab.observe(A(0x50025088), (l, r) => { if ((r.d0 >>> 0) === AFRESULT_NG) ngs.push(l.lab_time()); }, 'test publish');
+  const ng = press(true, true);
+  ok(!ng.focus && ng.af === 'ng' && ng.results === 1 && ngs.length === 1 && ng.cbs.includes(CBS.END_FOCUS) && ng.held.join() === '6,0,0' && ng.answers === 0,
+    `not in focus: one not-in-focus publish, END_FOCUS from the sequence, READY | READY_FINISH with isFocus 0 and afSound 0, the AF state not answered: ${JSON.stringify({ ...ng, ngs })}`);
+  ok(ng.gui.length === 1 && ng.gui[0].recview === 0 && ng.gui[0].indicator === 0 && ng.gui[0].isFocus === 0 && ng.gui[0].state === FOCUS_ICON_STATE && ng.gui[0].param === 2,
+    `not in focus: the GUI's END_FOCUS handler leaves STATE_CHANGE_FOCUS_ICON with 2 (no confirmation), indicator 0, isFocus 0: ${JSON.stringify(ng.gui)}`);
+  ok(ng.plays === 0 && ng.sound === 0 && ng.frames === 0, `not in focus: no playAfSound, no sound request, no beep: ${JSON.stringify([ng.plays, ng.sound, ng.frames])}`);
+  ok(ng.released === 1 && ng.captures === 1, `not in focus: S2 while held releases in the lab (the release priority's gate not read): ${JSON.stringify([ng.released, ng.captures])}`);
+  const inF = press(false, false);              // the control: the same session in focus
+  ok(inF.focus && inF.gui.length === 1 && inF.gui[0].indicator === 1 && inF.gui[0].isFocus === 1 && inF.gui[0].state === FOCUS_ICON_STATE && inF.gui[0].param === 1 && inF.plays === 1 && inF.sound === 1 && inF.frames === BEEP_FRAMES && ngs.length === 1,
+    `the control, in focus: STATE_CHANGE_FOCUS_ICON with 1, playAfSound and one beep: ${JSON.stringify(inF)}`);
+  ok(pl.stand_ins_in_use().includes('S-AFRESULT') && pl.phase === 'running', `S-AFRESULT listed, the session runs on (${pl.phase} ${pl.error?.message ?? ''})`);
+  pl.close_session();
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const u = await audioUnits();
   console.log(`audio output and S-SHUTTERSND units: ${u.checks - u.bad.length}/${u.checks}`);
@@ -397,6 +468,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`the AF beep on the default path (E143): ${d.checks - d.bad.length}/${d.checks}`);
     d.bad.forEach((x) => console.log('  ', x));
     n += d.bad.length;
+    const g = await afNotInFocusSession();
+    console.log(`the not-in-focus result on the default path (E143): ${g.checks - g.bad.length}/${g.checks}`);
+    g.bad.forEach((x) => console.log('  ', x));
+    n += g.bad.length;
   }
   process.exit(n ? 1 : 0);
 }

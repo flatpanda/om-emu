@@ -104,7 +104,14 @@ not reconciled.
    Player scenarios run to their end under it and their end states are read to cause (hle-gaps/4.3.md 4.3.30). Open
    on that path: the mode dial's Movie runs since 2026-12-03 with the audio port's RX modelled (A-AUDIO-2, 4.1.26;
    before, it stopped at the RX open, 4.1.25); a movie recording on the route is not read (since 2026-12-13 the REC
-   counter advances with lab time on E143 under S-MOVFRAMES, the take job's per-frame callback stood in, 4.3.47). The stop at a session's fifth full shot
+   counter advances with lab time on E143 under S-MOVFRAMES, the take job's per-frame callback stood in, 4.3.47; on
+   E146 and E147 too since 2026-12-14, the fact movie_frames by rule, their recordings' start and stop native, 4.3.53).
+   What S-MOVFRAMES stands for is read (4.3.51, 2026-12-14): the through request 7's event slots, which reach TAKE_MOV's
+   frame callbacks, never run while recording, the frame record's +8 descriptor is 0 and MVR's recording byte is not
+   set, so three producers stand behind it, not one. The movie standby's time left is getMovieCountdownTime's, DCF
+   remain's words from the card's free space, natively (4.3.52). REC at P is HIGHRES (function 123, High Res Shot on
+   and off) by MODE_CUSTOM_SW_2's firmware default on E143 and E146, so no movie there is the camera's answer; E147's
+   default is REC, which on the native route stays in MOV_READY (4.3.50, open). The stop at a session's fifth full shot
    (SERV_MAIN's queue 253 full of the AF module's per-shot events, 4.3.30) is fixed since 2026-12-03 by starting
    SERV_MAIN natively (H-SERVSTART, 4.3.31).
    Since 2026-12-04 (hle-gaps/4.1.md 4.1.28; order item 7) `--take native` (E143, opt-in) runs TAKE natively on that
@@ -152,6 +159,12 @@ not reconciled.
    card slots, the second empty by default (4.8.12); and the play opt-in's view is decoded on the pipeline block's
    model (S-IMGPIPE, A-IMGPIPE-1, A-IMGPIPE-2; 4.8.13), S-PLAYDEC keeping a pre-reduced view (retired 2026-12-13:
    the pipeline block's reduction unit decodes INFO's detail view on E143, E146 and E147, A-IMGPIPE-8; 4.1.45).
+   Since 2026-12-14 INFO's still information is checked under camapp 3 against the file on the three bodies, the
+   native play module answering with neither S-PLAYSEQ nor S-PLAYCOMP (4.3.59); playback's other erases and edits
+   are routed by their senders under camapp 3, every edit's save stopping at the JPEG encode S-IMGPIPE does not model
+   (4.3.60); the view's offsets in the frame are the play module's own centring by rule (4.1.49; the model ignores
+   INFO's x of 24, open); the pre-reduction's fixed-taps branch is the library's kind 0's, which no play reaches, and its
+   codes 3 run in a play (4.1.48).
    As of 2026-11-13: E146 and E147 reach that point under camapp 3 too, S-TAKERDY and S-MODPOST reading TAKE's
    request protocol by a rule (4.1.13; E147's sessions had run its application in movie mode, its still / movie
    switch started at a movie position), and what of the still path below S2 runs natively is pinned on the three
@@ -1195,7 +1208,9 @@ follow-ups):
   test's job (`test_stages`, A-STAGEJOB, row 8a). A film with Grain finishes S2 on E147 and E143 since 2026-12-13 with
   the whole NAND served (`openSession({ nand: 'bin' })`: the texture build first reads the 2.25 MiB resource 0x8001,
   which the pinned NAND extract leaves out) and the texture program and band copy stood in (S-PIPETEX, S-PROCOPY; no
-  pixel computed; hle-gaps/4.3.md 4.3.49); the default extract still stops at that read. TAKE's other fills of the shot record (E147's 63153 and 63281) are not
+  pixel computed; hle-gaps/4.3.md 4.3.49); the default extract still stops at that read. A Grainy Film shot after
+  another shot stalls in REC_IMAGE's MM allocation, not the texture: the picture mode's change does not run REC's pool
+  decision when set directly (hle-gaps/4.3.md 4.3.54, 2026-12-14; which GUI route runs it is open). TAKE's other fills of the shot record (E147's 63153 and 63281) are not
   written.
 - Calls: the call op runs on the board's whole map, so a callee's store through a null pointer lands in the lab's low
   RAM and returns (pinned in `test_slice`); a strict slice in which every access outside a declared job faults would
@@ -1210,7 +1225,10 @@ follow-ups):
   ExposureTime is the session's exposure plan. Where no EXIF set rule reads (the E144 family and the older versions) the
   shooting values stay the template's 0 (S-EXIFPRM). Since 2026-12-13 the strobe decision's property is filled at the
   play bring-up (H-STBPROP, hle-gaps/4.3.md 4.3.48), so ISO and FNumber come from their sources on TAKE's native route
-  too, pinned on the three bodies.
+  too, pinned on the three bodies. Since 2026-12-14 REC_IMAGE's ISO converter is read by rule on each body (4.3.56),
+  ExifImageWidth, ExifImageHeight and IFD1's ThumbnailLength come from Jpeg_Result's own writes (4.3.58; the preview
+  stream and tag 0x331's block are open), H-RECWB is the default with OM_EMU_REC_WB=off the opt-out (4.3.57), and the
+  stand-in list names H-TAKEFILLS and S-EXIFPRM on TAKE's native route only where they ran (4.3.55).
 - The extent of the boot stage before the main block's (what loads the head below `0x60030000`) is not read, so the
   ranges not shown loaded are guarded as unloaded with a `?` (FIDELITY 4.8); a camera probe of E147's
   `0x60129000..0x60134000` would settle the class.
@@ -1233,7 +1251,9 @@ follow-ups):
   (the loader's item, H-CPU2LOADER), and segments 9 and 10's byte flags are not written.
 - E147's still / movie switch: its three positions are S&Q, movie and stills (UI_IN's levels 3, 2, 1 passed unchanged
   as the application's API_ACTION_DIAL values SQ, MOVIE, STILL), and the start sets setting 44 from the live switch
-  (hle-gaps/4.1.md 4.1.46, since 2026-12-13); open: the condition under which the start keeps the stored value. E146's and E147's live display switch passes since 2026-11-14
+  (hle-gaps/4.1.md 4.1.46, since 2026-12-13); the condition under which the start keeps the stored value is
+  canChangeExposeModeDuringRecording, a card write still running (hle-gaps/4.1.md 4.1.47, 2026-12-14; no session
+  reaches it yet), and the S&Q frame rates of setting 2237 are read there. E146's and E147's live display switch passes since 2026-11-14
   (H-CHAINREST, hle-gaps/4.4.md 4.4.4); the rest's end condition is the lab's (FIDELITY 1.6), other steps there still
   end inside a 1 ms sleep; `chain_sleeps` is read by a rule from each image since 2026-12-13 (`src/fw/facts.mjs`
   touchWake, hle-gaps/4.4.md 4.4.5), equal to the hand values on E146 and E147; it finds no wake on the other 16 bodies.

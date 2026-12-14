@@ -122,16 +122,19 @@ const REQUEST_WORD = 0x9c;
 // S-IOEXP: the IO expanders' requests, from the bring-up on
 export class IoExpanders {
   // lab: the PlayLab; f: power.off ioexp; held_keys: () => the events of the keys held for the body expander's key
-  // read (each byte the handler would store, its bit 7 clear), or null where the session gives none (the read refused)
-  constructor(lab, f, held_keys = null) {
-    this.lab = lab; this.f = f; this.held_keys = held_keys;
+  // read (each byte the handler would store, its bit 7 clear), or null where the session gives none (the read refused);
+  // names: the expanders whose requests it takes (with H-IOEXPTASK the body expander's task runs, play.mjs
+  // ioexp_task_bring_up, and only the PBH's are taken, as S-IOEXPPBH)
+  constructor(lab, f, held_keys = null, names = ['body', 'pbh']) {
+    this.lab = lab; this.f = f; this.held_keys = held_keys; this.names = names;
+    this.label = names.includes('body') ? 'S-IOEXP' : 'S-IOEXPPBH';
     this.taken = [];               // every request taken {expander, cmd, from}
     this.pending = [];             // completions due at the next idle point
     this.log = [];                 // [kind, detail] of every completion, until taken
   }
   install() {
     const lab = this.lab;
-    for (const name of ['body', 'pbh']) lab.hook(this.f[name].post, (h, r) => this.request(name, h, r), `S-IOEXP (${name})`);
+    for (const name of this.names) lab.hook(this.f[name].post, (h, r) => this.request(name, h, r), `${this.label} (${name})`);
     lab.lt.idle_steps.push(() => this.idle_step());
   }
   // a request posted to an expander's task (d0 the command, a0 its data or 0), completed at the next idle point

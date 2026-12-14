@@ -19,6 +19,9 @@ import { ResNand } from './resnand.mjs';
 import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits, ioexpKeyPath } from './power.mjs';
 import { SCAN_IDLE } from './scpudev.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
+import { SioBus } from './sio.mjs';
+import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
+import { allowIndexPage } from './shoe.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
 import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB } from '../fw/facts.mjs';
@@ -1747,6 +1750,8 @@ export class PlaySession extends N.NavSession {
     this.ioexp = null;             // S-IOEXP and the power manager (power.mjs) on a body that gives power_native (IO
                                    // expanders: on a body whose power-off has them)
     this.ioexp_irq = null;         // H-IOEXPIRQ: the body expander's IRQ 320 callback registered (E143, E146)
+    this.ioexp_task = null;        // H-IOEXPTASK (opt-in): the body expander's init and task natively, its chip on
+                                   // PER_SIO's channel 10 (ioexpchip.mjs, S-IOEXPCHIP behind S-SIOIIC)
     this.ioexp_keys_group = null;  // the UI_IN group the body expander's FIFO carries (S-IOEXP's body keys), and
     this.ioexp_sent = null;        // the chip's last state of its keys (ioexp_push)
     this.power_manager = null;
@@ -2231,13 +2236,13 @@ export class PlaySession extends N.NavSession {
     for (const fn of calls) {
       if (left.includes(fn)) continue;
       if (keys && fn === f.keys[0] && sim.u32(UIIN_VARIANT) !== 0) throw new PlayError(`H-GIOKEYS: UI_IN's variant (${h8(UIIN_VARIANT)}) is ${sim.u32(UIIN_VARIANT)} before the key init: its table is variant 0's`);
-      const k0 = lab.kernel.errors.length, x0 = this.ioexp?.taken.length ?? 0;
+      const k0 = lab.kernel.errors.length, x0 = this.ioexp?.taken.length ?? 0, r0 = this.ioexp_task?.chip.key_reads ?? null;
       if (ik && fn === ik.init) { this.ioexp_group = ik.group; held = ioexpHeldEvents(lab.image, ik.group, this.images[ik.group]); }
       try { lab.call(fn, null, null, null, 2000000); } finally { if (ik && fn === ik.init) this.ioexp_group = undefined; }
-      if (ik && fn === ik.init) this.ioexp_keys_check(ik, held, this.ioexp.taken.slice(x0));
+      if (ik && fn === ik.init) this.ioexp_keys_check(ik, held, this.ioexp.taken.slice(x0), r0);
       // S-IOEXP's body keys (ioexp_irq_bring_up): the group's inputs go through the expander's FIFO from here on, the
       // chip's state the one the read answered (the keys held)
-      if (ik && fn === ik.init && this.ioexp.keys) { this.ioexp_keys_group = ik.group; this.ioexp_sent = this.images[ik.group].slice(); }
+      if (ik && fn === ik.init && (this.ioexp.keys || this.ioexp_task)) { this.ioexp_keys_group = ik.group; this.ioexp_sent = this.images[ik.group].slice(); }
       if (fn === UI_IN_RING_INIT && (sim.u32(wp) !== start || sim.u32(rp) !== start)) throw new PlayError('H-UIININIT: the ring init did not set the ring pointers');
       for (const [c] of lab.kernel.errors.slice(k0)) errlog.push([c, fn]);
       run.push(fn);
@@ -2365,10 +2370,13 @@ export class PlaySession extends N.NavSession {
   // H-UIININIT's check after UI_IN's key read (ioexpKeysRead above): one request to the body expander, the key read; the
   // group's image and old state each the init's fill with the held keys' bits at their level 0, as 0x5014da91 applies
   // each event; the expander's callback word holding the init's record pointer, the run-time copy of its callback
-  ioexp_keys_check(ik, held, taken) {
+  // (with H-IOEXPTASK the request goes to the task, which reads the chip's keys registers: no request taken, and the
+  // chip's first keys register read in the read's window, keys0 its reads before)
+  ioexp_keys_check(ik, held, taken, keys0 = null) {
     const sim = this.lab.sim, want = ioexpKeysImage(ik.bytes, held), img = sim.read(ik.image, ik.bytes), old = sim.read(ik.old, ik.bytes), cb = sim.u32(ik.word) >>> 0;
-    if (taken.length !== 1 || taken[0].expander !== 'body' || taken[0].cmd !== POWER_OFF_LIB.ioexp_held || bytesHex(img) !== bytesHex(want) || bytesHex(old) !== bytesHex(want) || cb !== ik.record) {
-      throw new PlayError(`H-UIININIT: after UI_IN's key read ${h8(ik.init)}: expander requests ${show(taken)}, image ${bytesHex(img)} and old state ${bytesHex(old)} (want ${bytesHex(want)}), callback word ${h8(ik.word)} = ${h8(cb)} (want ${h8(ik.record)})`);
+    const asked = this.ioexp_task ? taken.length === 0 && this.ioexp_task.chip.key_reads > keys0 : taken.length === 1 && taken[0].expander === 'body' && taken[0].cmd === POWER_OFF_LIB.ioexp_held;
+    if (!asked || bytesHex(img) !== bytesHex(want) || bytesHex(old) !== bytesHex(want) || cb !== ik.record) {
+      throw new PlayError(`H-UIININIT: after UI_IN's key read ${h8(ik.init)}: expander requests ${show(taken)}${this.ioexp_task ? ` (the chip's key reads ${this.ioexp_task.chip.key_reads - keys0})` : ''}, image ${bytesHex(img)} and old state ${bytesHex(old)} (want ${bytesHex(want)}), callback word ${h8(ik.word)} = ${h8(cb)} (want ${h8(ik.record)})`);
     }
   }
   // H-SCPUIRQ: what the SCPU init (not run) does for the event word: the ports at the idle image's levels, their
@@ -2399,6 +2407,14 @@ export class PlaySession extends N.NavSession {
     const old = lab.sim.read(g0.old, 1)[0];
     if (old !== port) throw new PlayError(`H-UIINPORT: group ${SCPU_PORT_GROUP}'s old state (${h8(g0.old)}) is 0x${fx(old, 2)} after ${h8(old_state)}, not the port byte 0x${fx(port, 2)}`);
   }
+  // the IRQ 320 callbacks registered (run-time addresses, in their order): the SCPU port's registration (E143
+  // 0x5004ded1) stores a callback at (count, the byte at +0x3e: `movbu (C),d2`) in its table of 4 (+0x50: `mov T,a0`)
+  scpu_port_callbacks() {
+    const sim = this.lab.sim, at = runtime(this.scpu_port.register), u8 = (a) => sim.read(a, 1)[0];
+    if (u8(at + 0x3e) !== 0xFC || u8(at + 0x3f) !== 0xAA || u8(at + 0x50) !== 0xFC || u8(at + 0x51) !== 0xDC) throw new PlayError(`the SCPU port's registration ${h8(this.scpu_port.register)}: not E143's 0x5004ded1 at +0x3e, +0x50`);
+    const count = sim.u32(at + 0x40) >>> 0, table = sim.u32(at + 0x52) >>> 0, n = u8(count);
+    return Array.from({ length: Math.min(n, 4) }, (_, i) => sim.u32(table + 4 * i) >>> 0);
+  }
   // a registration of an IRQ 320 callback: only UI_IN's is modelled
   scpu_callback_check(r) {
     const { callback } = this.scpu_port;
@@ -2427,11 +2443,76 @@ export class PlaySession extends N.NavSession {
     this.power_manager = startPowerManager(this, POWER_OFF.pwr);
   }
   // S-IOEXP; its answer to the body expander's key read: the keys held in the group UI_IN's key read fills, while that
-  // read runs (uiin_init_bring_up's ioexp_group), else none (the read refused)
+  // read runs (uiin_init_bring_up's ioexp_group), else none (the read refused). With H-IOEXPTASK (opt-in) the body
+  // expander's task runs and S-IOEXP takes the PBH's requests alone (S-IOEXPPBH)
   ioexp_bring_up() {
-    this.ioexp = new IoExpanders(this.lab, POWER_OFF.ioexp, () => (this.ioexp_group === undefined ? null : ioexpHeldEvents(this.lab.image, this.ioexp_group, this.images[this.ioexp_group])));
+    const held = () => (this.ioexp_group === undefined ? null : ioexpHeldEvents(this.lab.image, this.ioexp_group, this.images[this.ioexp_group]));
+    const task = this.ioexp_task_wanted();
+    this.ioexp = new IoExpanders(this.lab, POWER_OFF.ioexp, task ? null : held, task ? ['pbh'] : ['body', 'pbh']);
     this.ioexp.install();
-    if (this.scpu_port && MODEL_INFO.ioexp_irq) this.ioexp_irq_bring_up();
+    if (task) this.ioexp_task_bring_up(held);
+    else if (this.scpu_port && MODEL_INFO.ioexp_irq) this.ioexp_irq_bring_up();
+  }
+  // H-IOEXPTASK's opt-in: opts.ioexp_task, env.ioexp_task or OM_IOEXP_TASK 'native' (the default: off, S-IOEXP and
+  // H-IOEXPIRQ as before)
+  ioexp_task_wanted() {
+    const v = this.opts.ioexp_task ?? envVar(this.env, 'ioexp_task', 'OM_IOEXP_TASK');
+    if (v === undefined || v === 'off') return false;
+    if (v !== 'native') throw new ValueError(`ioexp_task ${show(v)}: only 'native' or 'off'`);
+    if (!MODEL_INFO.ioexp_irq || !this.scpu_port) throw new ValueError(`ioexp_task native: ${MODEL} has no body IO expander key path on the SCPU's port (src/fw/models.mjs ioexp_irq, H-SCPUPORT)`);
+    return true;
+  }
+  // H-IOEXPTASK (opt-in; docs/hle-gaps/4.7.md 4.7.44): the body expander's driver init (E143 0x50055e10, boot stage
+  // 1_b) natively on the lab task in the boot's place, before UI_IN's module init as in the boot (4.7.31): it creates
+  // its flags, sets up its transfer ring (0x50057cad), reads the chip's latches (0x50055eed), configures the chip
+  // (0x50055f44), registers its IRQ 320 callback through the SCPU port's registration and writes the pins' mask
+  // (0x50057bb4), reads the input ports into its shadow (0x50056e2e), starts PER_IOEXP (task 136 on E143, act_tsk
+  // through 0x5002c546) and sends it its start message {8, the task, 0xfe}. Each register access is an IIC transfer
+  // on PER_SIO's channel 10 (S-SIOIIC, src/lab/sio.mjs), whose far end is the chip's model (S-IOEXPCHIP,
+  // src/lab/ioexpchip.mjs); its end is delivered at the next idle point (A-SIOIIC-1) through PER_SIO's completion,
+  // the IIC layer's callbacks and the driver's deferred calls (H-DPCINIT's). Checked: the task waiting on its queue
+  // after the settle, the callback registered (the SCPU port's callback list) and no errlog. Then a change of group
+  // 3's keys goes to the chip's FIFO and its line (ioexp_push), and the IRQ 320 callback, its post of event 4, the
+  // task's handler and its register reads all run natively
+  ioexp_task_bring_up(held) {
+    const lab = this.lab, sim = lab.sim, k = ioexpKeyPath(sim, MODEL_INFO.ioexp_irq, this.scpu_port.register), img = this.images[SCPU_PORT_GROUP];
+    if (!(img[0] & k.mask)) throw new PlayError(`H-IOEXPTASK: the body expander's line (port mask 0x${fx(k.mask, 2)}) is low in group ${SCPU_PORT_GROUP}'s idle image 0x${fx(img[0], 2)}`);
+    const dpc = lab.sim.m.devices.dpc;
+    if (!dpc || !dpc.cfg.irqs.every((n) => sim.u32(IRQ.HANDLER_TABLE + 4 * n))) throw new PlayError('H-IOEXPTASK: the deferred calls\' handlers are not attached (H-DPCINIT): the driver\'s transfers start and end through deferred calls');
+    if (!this.sio_map) throw new PlayError('H-IOEXPTASK: PER_SIO\'s channel map is not set (H-SIOMAP, the mutant no-siomap)');
+    if (this.sio) throw new PlayError('H-IOEXPTASK: S-SIOIIC serves this body\'s own devices already');
+    // the driver init (E143 0x50055e10, called by the boot's task starter at 0x50024095, 4.7.4) and PER_IOEXP's task
+    // entry (0x50055d4c: rcv on the queue (0x600431be), the state machine 0x5004fe2e on 0xa32c4f94), from the body's
+    // ioexp_irq (src/fw/models.mjs), the init's two calls checked against the path's addresses
+    const { init, task: entry, state_desc, register_at } = MODEL_INFO.ioexp_irq;
+    const callAt = (a) => { const b = sim.read(runtime(a), 3); return b[0] === 0xCD ? (a + ((b[1] | b[2] << 8) << 16 >> 16)) >>> 0 : null; };   // call rel16
+    if (!init || !entry || callAt(init) !== state_desc - 0xB5 || callAt(init + 0x5A) !== register_at - 0x38) {
+      throw new PlayError(`H-IOEXPTASK: the body expander's init ${h8(init)} (src/fw/models.mjs ioexp_irq): its calls ${h8(callAt(init) ?? 0)} and ${h8(callAt(init + 0x5A) ?? 0)} are not the state machine's set-up (${h8(state_desc - 0xB5)}) and the callback's registration (${h8(register_at - 0x38)})`);
+    }
+    // (the mutant no-ioexpline: the chip's line never reaches the SCPU's port, so no IRQ 320 runs the callback)
+    const line = this.opts.mutant === 'no-ioexpline' ? () => {} : (low) => this.ioexp_line(k.mask, low);
+    const chip = new BodyExpanderChip(line, () => {
+      const ev = held();
+      if (ev === null) throw new PlayError('H-IOEXPTASK: the body expander\'s keys registers read outside UI_IN\'s key read');
+      return ev;
+    });
+    this.sio = new SioBus(lab, [{ channel: IOEXP_CHANNEL, device: chip }]);
+    this.sio.bring_up(true);
+    // the channel's controller index's registers, which PER_SIO's IIC configuration writes (0x5005373f -> 0x5005d798),
+    // allowed in the lab stub as S-HOTSHOE's index 6 (src/lab/shoe.mjs)
+    const index = this.sio.indices[IOEXP_CHANNEL], page = allowIndexPage(sim, index, (what) => new PlayError(`H-IOEXPTASK: ${what}`));
+    const tid = [...lab.nk.tasks()].filter(([, [e]]) => e === entry).map(([t]) => t);
+    if (tid.length !== 1 || lab.nk.state(tid[0]) !== 0x10) throw new PlayError(`H-IOEXPTASK: static tasks with entry ${h8(entry)}: ${show(tid)}, not one dormant`);
+    const w = sim.read(k.task, 2), id = w[0] | w[1] << 8, cbs0 = this.scpu_port_callbacks(), e0 = lab.kernel.errors.length;
+    lab.lt.allow.add(entry);
+    lab.step(`H-IOEXPTASK the body expander's init ${h8(init)}`, () => lab.call(init, null, null, null, 4000000));
+    this.settle('H-IOEXPTASK');
+    const cbs = this.scpu_port_callbacks(), errlog = lab.kernel.errors.slice(e0).map(([c, , , at]) => `${h8(c)} from ${at}`);
+    const w2 = sim.read(k.task, 2), id2 = w2[0] | w2[1] << 8;
+    if (id2 !== tid[0] || lab.nk.state(tid[0]) !== 0x4 || cbs.length !== cbs0.length + 1 || cbs.at(-1) !== runtime(k.callback) || errlog.length) {
+      throw new PlayError(`H-IOEXPTASK: after the init ${h8(init)}: the task word ${h8(k.task)} ${id} -> ${id2} (task ${tid[0]}), state 0x${lab.nk.state(tid[0]).toString(16)}, the SCPU port's callbacks ${cbs.map(h8)} (want ${h8(runtime(k.callback))} added), errlog ${show(errlog)}: not waiting with its callback registered`);
+    }
+    this.ioexp_task = { tid: tid[0], chip, k, init: h8(init), entry: h8(entry), index, page: h8(page), transfers: this.sio.transfers.length, chip_status: chip.status() };
   }
   // H-IOEXPIRQ and S-IOEXP's body keys (power.mjs ioexpKeyPath, keys_install; docs/hle-gaps/4.7.md 4.7.31): the body
   // expander's driver init (E143 0x50055e10, boot stage 1_b, not run) registers its IRQ 320 callback (E143 0x50057c07)
@@ -2473,9 +2554,17 @@ export class PlaySession extends N.NavSession {
     sent.set(img);
     if (!events.length) return [[], []];
     const n0 = lab.uiin_codes.length, d0 = lab.uiin_decoded.length;
-    this.ioexp.key_events(events);
-    this.settle(`S-IOEXP group ${g}: the body expander's line (IRQ 320)`);
-    this.ioexp.run_event();
+    if (this.ioexp_task) {
+      // H-IOEXPTASK: the chip's FIFO and line; the settle runs the callback, the task's handler and its reads natively
+      const chip = this.ioexp_task.chip;
+      chip.push(events);
+      this.settle(`H-IOEXPTASK group ${g}: the body expander's line (IRQ 320)`);
+      if (chip.fifo.length || chip.low) throw new PlayError(`H-IOEXPTASK: the body expander's FIFO still holds ${chip.fifo.map((e) => h8(e)).join(' ')} after the settle (its line ${chip.low ? 'low' : 'high'})`);
+    } else {
+      this.ioexp.key_events(events);
+      this.settle(`S-IOEXP group ${g}: the body expander's line (IRQ 320)`);
+      this.ioexp.run_event();
+    }
     this.settle(`UI_IN group ${g}`);                    // (S-KEYBITS' label: the step's settle after the push)
     this.sync_group4();
     return [lab.uiin_codes.slice(n0).map(([, c]) => c), lab.uiin_decoded.slice(d0).map(([, c]) => c)];
@@ -2588,6 +2677,8 @@ export class PlaySession extends N.NavSession {
     const a = new Uint8Array(12 * allow.length);
     allow.forEach(([p, n], i) => a.set(pack('<III', p, n, 1), 12 * i));
     lab.sim.write(D.STUB + 0x100, a);
+    // (H-IOEXPTASK's channel page, allowed before at its bring-up: again, in the first free entry)
+    if (this.ioexp_task) allowIndexPage(lab.sim, this.ioexp_task.index, (what) => new PlayError(`H-IOEXPTASK: ${what}`));
     const gio = lab.sim.m.devices.gio_keys, modelled = GPIO_TP.filter(([pin]) => gio?.has(pin));
     if (modelled.length && modelled.length !== GPIO_TP.length) throw new PlayError(`S-GPIO-TP: the board's GIO key pins model ${modelled.map(([p]) => p).join(', ')} of the touch driver's ${GPIO_TP.map(([p]) => p).join(', ')}`);
     if (modelled.length) this.gpio_tp_reads();

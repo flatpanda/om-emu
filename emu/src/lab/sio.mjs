@@ -54,12 +54,17 @@ export function iicSegments(tx, cuts, rx) {
 }
 
 export class SioBus {
-  // lab: the PlayLab
-  constructor(lab) {
+  // lab: the PlayLab; extra: devices a session adds, [{channel, device}] with the device itself (the body IO
+  // expander's chip on E143's channel 10, H-IOEXPTASK, src/lab/ioexpchip.mjs), else the body's sio_devices
+  constructor(lab, extra = null) {
     this.lab = lab;
     this.f = fact('sio', SIO_E143);
     this.devices = new Map();             // PER_SIO channel -> device
-    for (const { channel, device } of MODEL_INFO.sio_devices ?? []) {
+    for (const { channel, device } of extra ?? []) {
+      if (this.devices.has(channel)) throw new SioError(`S-SIOIIC: two devices on channel ${channel}`);
+      this.devices.set(channel, device);
+    }
+    for (const { channel, device } of extra ? [] : MODEL_INFO.sio_devices ?? []) {
       if (!DEVICES[device]) throw new SioError(`S-SIOIIC: ${device} on channel ${channel} is not a device the lab has (${Object.keys(DEVICES).join(', ')})`);
       if (this.devices.has(channel)) throw new SioError(`S-SIOIIC: two devices on channel ${channel}`);
       this.devices.set(channel, DEVICES[device]());
@@ -72,12 +77,14 @@ export class SioBus {
   get labels() { return [...new Set([...this.devices.values()].map((d) => d.label))]; }
   // H-SIOMAP: PER_SIO's channel map set by the firmware's own setter (fact 'sio.map_init'), the end of PER_SIO's
   // channel init, which the boot runs and the lab does not: without it the map word is 0 and a channel's index is read
-  // from low memory (X: E132's charger transfer went to index 0). Then S-SIOIIC's hooks and its idle step
-  bring_up() {
+  // from low memory (X: E132's charger transfer went to index 0). Then S-SIOIIC's hooks and its idle step. mapped: the
+  // map set already (the play bring-up's H-SIOMAP on a body without sio_devices, src/lab/play.mjs sio_map_bring_up)
+  bring_up(mapped = false) {
     const lab = this.lab, sim = this.sim();
     for (const a of [this.f.tx_start, this.f.rx_start, this.f.dispatch, this.f.map_init]) refuseUnmapped(a, 'S-SIOIIC');
-    if (sim.u32(this.f.channels)) throw new SioError(`H-SIOMAP: PER_SIO's channel map word ${where(this.f.channels)} is set before its setter runs`);
-    lab.step('H-SIOMAP PER_SIO\'s channel map', () => lab.call(this.f.map_init, null, null, null, 20000));
+    if (!mapped && sim.u32(this.f.channels)) throw new SioError(`H-SIOMAP: PER_SIO's channel map word ${where(this.f.channels)} is set before its setter runs`);
+    if (mapped && !sim.u32(this.f.channels)) throw new SioError(`H-SIOMAP: PER_SIO's channel map word ${where(this.f.channels)} is not set`);
+    if (!mapped) lab.step('H-SIOMAP PER_SIO\'s channel map', () => lab.call(this.f.map_init, null, null, null, 20000));
     const map = sim.u32(this.f.channels);
     if (!map) throw new SioError(`H-SIOMAP: the setter left the channel map word ${where(this.f.channels)} at 0`);
     this.indices = Object.fromEntries([...this.devices.keys()].map((ch) => [ch, sim.read(map + 2 * ch, 1)[0]]));

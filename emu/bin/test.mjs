@@ -655,6 +655,18 @@ if (take("S-IOEXP's GIO extension write")) {
   [...iu.bad, ...ib.bad, ...is.bad, ...ku.bad, ...kb.bad, ...ks.bad, ...(k6.status === 0 ? [] : (k6.stdout + k6.stderr).trim().split('\n').map((l) => `E146: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += iu.bad.length + ib.bad.length + is.bad.length + ku.bad.length + kb.bad.length + ks.bad.length + (k6.status === 0 ? 0 : 1);
 }
+// H-IOEXPTASK, the body IO expander's task natively over PER_SIO's channel 10 (test_ioexp.mjs; docs/hle-gaps/4.7.md
+// 4.7.44): the chip's model (S-IOEXPCHIP, A-IOEXP-2) on the driver's frames, and in play with OM_IOEXP_TASK=native on
+// E143 and E146 the driver init and its configuration, PER_IOEXP waiting, |o| and MENU through the chip's FIFO, the
+// native callback and the task's handler with S-IOEXP not listed; the negative control no-ioexpline
+if (take("H-IOEXPTASK")) {
+  const { ioexpTaskUnits, ioexpTaskSession } = await import('../test/test_ioexp.mjs');
+  const taskE146 = spawnPool(process.execPath, [new URL('../test/test_ioexp.mjs', import.meta.url).pathname, 'task-session'], { env: { ...process.env, OM_EMU_MODEL: 'E146' } });
+  const tu = await ioexpTaskUnits(), ts = await ioexpTaskSession(), t6 = await taskE146;
+  console.log(`H-IOEXPTASK: the chip's units ${tu.checks - tu.bad.length}/${tu.checks}; in play E143 ${ts.checks - ts.bad.length}/${ts.checks}, E146 ${t6.status === 0 ? 'ok' : 'FAILED'}`);
+  [...tu.bad, ...ts.bad, ...(t6.status === 0 ? [] : (t6.stdout + t6.stderr).trim().split('\n').map((l) => `E146: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += tu.bad.length + ts.bad.length + (t6.status === 0 ? 0 : 1);
+}
 // the mode dial's Movie on E143's default path and the audio port's RX (test_moviedial.mjs; docs/hle-gaps/4.1.md 4.1.26):
 // P to Movie and back with AUD_MAIN's RX recording silence (A-AUDIO-2), no watchdog log, the movie screen camapp 1's
 // but for the histogram's pixels; its control (camapp 1) starts no RX; with the RX interrupt withheld the audio

@@ -66,7 +66,10 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // register` of its IRQ 320 callback (through scpu_port's register); callback, that callback; state_desc and
 // state_map, the expander task's state machine set-up's `mov desc,d0` and `mov map,d0`, whose state 1 row for the
 // callback's event is the handler. Each is checked against its bytes at the bring-up. A body without it keeps group 3
-// on S-KEYBITS
+// on S-KEYBITS. init and task, for H-IOEXPTASK (opt-in, src/lab/play.mjs ioexp_task_bring_up; docs/hle-gaps/4.7.md
+// 4.7.44): the driver init (boot stage 1_b), whose first call is the state machine's set-up (the one state_desc sits
+// in, at +0xb5) and whose call at +0x5a the function register_at sits in (at +0x38), and PER_IOEXP's task entry, the
+// static task's; checked so at the bring-up
 //
 // `uiin_init`: UI_IN's module init run natively at the play bring-up (src/lab/play.mjs H-UIININIT, S-WAKEFACTOR;
 // docs/hle-gaps/4.7.md 4.7.17), in the model's disassembly notation: init, the module init, whose calls the lab reads
@@ -214,7 +217,8 @@ export const MODELS = {
     // the body expander's driver init 0x50055e10 (boot stage 1_b) calls 0x50057bb4, which registers 0x50057c07
     // (0x50057bec..f2); the state machine set-up 0x50056b18 loads its description 0x60119990 (0x50056bcd) and request
     // map 0x60119798 (0x50056bd9), whose state 1 row for event 4 is 0x600775ec = 0x500565cc (D; 4.7.31)
-    ioexp_irq: { register_at: 0x50057BEC, callback: 0x50057C07, state_desc: 0x50056BCD, state_map: 0x50056BD9 },
+    // (H-IOEXPTASK) the init 0x50055e10 calls 0x50056b18 first and 0x50057bb4 at 0x50055e6a; the task entry 0x50055d4c
+    ioexp_irq: { register_at: 0x50057BEC, callback: 0x50057C07, state_desc: 0x50056BCD, state_map: 0x50056BD9, init: 0x50055E10, task: 0x50055D4C },
     // UI_IN's module init 0x5014bf91 calls 0x5014cb5f, 0x5014e3ab, 0x5014ce00, 0x5014d49e, 0x5005d36a, 0x5014d62e,
     // 0x5014d97a (0x5014bf9e..0x5014bfbe, D); 0x5014d62e reads and arms the GIO pins 18, 47, 20, 48, 49, 108, 25 and
     // 131 (its table 0x602241d0 = (0x6034f978)[variant 0], loaded at 0x5014d64d, D; the board's gio_keys above; the pin
@@ -634,7 +638,8 @@ export const MODELS = {
     // E143's (D: bin/xto.mjs pairs each, 0x1a82 on, and the bring-up checks their bytes, docs/hle-gaps/4.7.md 4.7.31):
     // 0x5005966e registers 0x50059689 (0x6007a6a9) through 0x5004f953; the set-up's loads at 0x5005864f and 0x5005865b
     // (description 0x6011d1c0, map 0x6011cfc8), state 1's row for event 4 the handler 0x5005804e
-    ioexp_irq: { register_at: 0x5005966E, callback: 0x50059689, state_desc: 0x5005864F, state_map: 0x5005865B },
+    // (H-IOEXPTASK) the init 0x50057892 and the task entry 0x500577ce, E143's 0x1a82 on (bin/xto.mjs, D)
+    ioexp_irq: { register_at: 0x5005966E, callback: 0x50059689, state_desc: 0x5005864F, state_map: 0x5005865B, init: 0x50057892, task: 0x500577CE },
     // UI_IN's module init 0x5014fcf2 is E143's with its calls moved (D, docs/hle-gaps/4.7.md 4.7.23): it clears
     // 0xa32dab3c and 0xa32daba4 and calls the ring init 0x501508c0, the key step 0x5015210c (variant word 0xa32dab38;
     // its key table list 0x6034faac[0] = 0x60238dd0, E143's twelve codes, 0x000c at factor 1), the A/D channel open

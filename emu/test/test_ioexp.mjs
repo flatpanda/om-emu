@@ -41,7 +41,22 @@
 //                  decoded. Negative control: the mutant no-ioexpirq (no callback registered) stops MENU's press
 //                  with the event not posted; control: no-uiininit (no key read, the callback word 0) keeps
 //                  S-KEYBITS' push, MENU decoded with no handler run
-//   node emu/test/test_ioexp.mjs [units|shapes|session|keys-units|keys-shapes|keys-session]
+//   taskUnits      (no firmware; docs/hle-gaps/4.7.md 4.7.44) the body expander's chip on PER_SIO's channel 10
+//                  (S-IOEXPCHIP): the driver's frames as S-SIOIIC hands them on (a write [register, data...], a
+//                  register named then a read), a register keeping what is written and the next registers taking a
+//                  longer write, A-IOEXP-2's reads before a write (0x62, 0xd9..0xdb, 0xc4: 0, recorded) and any other
+//                  refused, 0x91 / 0x10 / 0x07 as A-IOEXP-1, the line low while an event is held and high once the FIFO
+//                  is read empty, 0x0b..0x0e the keys held (bit 7 while another follows, then 0x7f), another address,
+//                  a write to the FIFO and a ninth event refused
+//   taskSession    (a play session with H-IOEXPTASK, OM_IOEXP_TASK=native, on the process's model: E143, E146) the
+//                  driver init natively: its configuration over channel 10 (A-IOEXP-2's five reads, the mark 0x5a,
+//                  the pins' mask 0x7bc060 at 0xdc..0xde), PER_IOEXP waiting, its callback registered (no
+//                  H-IOEXPIRQ); |o| down and up and MENU down reach UI_IN through the chip's FIFO, the native callback,
+//                  event 4 and the task's handler (its reads 91 91 07 10 10 91 91 over the channel), group 3's image,
+//                  with S-IOEXP not listed (S-IOEXPPBH, H-IOEXPTASK, S-IOEXPCHIP are) and no body request taken by
+//                  a stand-in. Negative control: the mutant no-ioexpline (the chip's line kept from the SCPU's port)
+//                  leaves |o|'s event in the FIFO and stops the step
+//   node emu/test/test_ioexp.mjs [units|shapes|session|keys-units|keys-shapes|keys-session|task-units|task-session]
 import { fileURLToPath } from 'node:url';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
@@ -368,9 +383,108 @@ export async function ioexpKeysSession() {
   return { checks, bad };
 }
 
+export async function ioexpTaskUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const thrown = (fn) => { try { fn(); } catch (e) { return e.message; } return null; };
+  const { BodyExpanderChip, IOEXP_ADDRESS, RESET_READS } = await import('../src/lab/ioexpchip.mjs');
+  const { iicSegments } = await import('../src/lab/sio.mjs');
+  const lines = [];
+  let held = [];
+  const chip = new BodyExpanderChip((low) => lines.push(low), () => held);
+  // the driver's frames as S-SIOIIC splits them: a write [0x8a, reg, data], a read [0x8a, reg] restart [0x8b] + 1
+  const segs = iicSegments(Uint8Array.of(0x8a, 0x62, 0x8b), [2], true);
+  ok(IOEXP_ADDRESS === 0x45 && segs.length === 2 && segs[0].addr === 0x45 && !segs[0].read && segs[0].data.join() === '98' && segs[1].read && segs[1].addr === 0x45,
+    `the read frame 8a 62 | 8b: ${JSON.stringify(segs.map((x) => ({ addr: x.addr, read: x.read, data: [...x.data] })))}`);
+  const rd = (reg, n = 1) => { chip.write(0x45, Uint8Array.of(reg)); return chip.read(0x45, n); };
+  ok(rd(0x62).join() === '0' && rd(0xd9, 3).join() === '0,0,0' && rd(0xc4).join() === '0' && [...chip.reset_reads].sort().join() === [...RESET_READS.keys()].sort().join(),
+    `A-IOEXP-2's reads: 0 each, recorded ${[...chip.reset_reads].map((r) => r.toString(16))}`);
+  chip.write(0x45, Uint8Array.of(0x62, 0x5a)); chip.write(0x45, Uint8Array.of(0xc4, 0x00, 0x04));
+  ok(rd(0x62).join() === '90' && rd(0xc4, 2).join() === '0,4', `written registers read back (0x62 ${rd(0x62)}, 0xc4..0xc5 ${rd(0xc4, 2)})`);
+  const unwritten = thrown(() => rd(0x84)), addr = thrown(() => chip.write(0x46, Uint8Array.of(1, 2))), fifoWrite = thrown(() => chip.write(0x45, Uint8Array.of(0x10, 1)));
+  ok(/0x84, which was not written/.test(unwritten ?? '') && /address 0x46/.test(addr ?? '') && /register 0x10/.test(fifoWrite ?? ''), `refused: ${[unwritten, addr, fifoWrite].map((x) => (x ?? 'taken').slice(0, 70))}`);
+  // the event path: the line low while held, 0x91 bit 6, the FIFO in order, high once it is read empty
+  chip.push([0x11, 0x91]);
+  ok(lines.join() === 'true' && rd(0x91).join() === '64' && rd(0x07).join() === '0' && rd(0x10).join() === '17' && lines.join() === 'true' && rd(0x10).join() === '145' && lines.join() === 'true,false' && rd(0x10).join() === '127' && rd(0x91).join() === '0',
+    `|o|'s two events: lines ${lines}, then 0x91 ${rd(0x91)}`);
+  const end = thrown(() => chip.push([0x7f]));
+  chip.push([0, 1, 2, 3, 4, 5, 6, 8]);
+  const ninth = thrown(() => chip.push([9]));
+  ok(/FIFO's end/.test(end ?? '') && /8 events already/.test(ninth ?? ''), `an event 0x7f: ${end}; a ninth: ${ninth}`);
+  // the keys held: none, one, two
+  const keys = (ev) => { held = ev; return rd(0x0b, 1).concat(rd(0x0c, 1), rd(0x0d, 1)); };
+  ok(keys([]).join() === '127,127,127' && keys([0x11]).join() === '17,127,127' && keys([0x01, 0x11]).join() === `${0x81},17,127` && chip.key_reads === 3,
+    `0x0b..0x0d for none, |o|, MENU and |o|: ${keys([0x01, 0x11])}; key reads ${chip.key_reads}`);
+  const four = thrown(() => keys([1, 2, 3, 4]));
+  ok(/not 3 or fewer/.test(four ?? ''), `four held: ${four}`);
+  return { checks, bad };
+}
+
+// a play session with H-IOEXPTASK on the process's model (E143, E146)
+export async function ioexpTaskSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { ioexpKeysRead } = await import('../src/lab/play.mjs');
+  const image = loadImage(), env = { rom: image, resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const ik = ioexpKeysRead(image, MODEL_INFO.uiin_init.ioexp_keys);
+  const was = process.env.OM_IOEXP_TASK;
+  process.env.OM_IOEXP_TASK = 'native';
+  const open = (mutant) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant }, env);
+    pl.open_session();
+    return pl;
+  };
+  const codes = (r) => (r?.uiin ?? []).map((c) => c.ev);
+  const reads = (chip, n) => chip.log.slice(n).filter(([o]) => o === 'read').map(([, g, v]) => `${g.toString(16)}=${v.toString(16)}`).join(' ');
+  try {
+    {
+      const pl = open(null), s = pl.session, lab = s.lab, t = s.ioexp_task, chip = t?.chip;
+      try {
+        const used = pl.stand_ins_in_use(), w = (g) => chip.log.filter(([o, r]) => o === 'write' && r === g).map(([, , v]) => v).at(-1);
+        ok(t && lab.nk.state(t.tid) === 0x4 && s.ioexp_irq === null && s.ioexp_keys_group === ik.group && t.index === 5 && t.transfers >= 60,
+          `${MODEL}: H-IOEXPTASK: task ${t?.tid} state 0x${t && lab.nk.state(t.tid).toString(16)}, H-IOEXPIRQ ${JSON.stringify(s.ioexp_irq)}, group ${s.ioexp_keys_group}, index ${t?.index}, transfers at the init ${t?.transfers}`);
+        ok([...chip.reset_reads].join() === '217,218,219,98,196' && w(0x62) === 0x5a && [0xdc, 0xdd, 0xde].map(w).join() === '96,192,123' && chip.key_reads === 1,
+          `${MODEL}: the init's reads before a write ${[...chip.reset_reads].map((r) => r.toString(16))}, the mark ${w(0x62)}, the pins' mask ${[0xdc, 0xdd, 0xde].map(w)}, UI_IN's key read ${chip.key_reads}`);
+        ok(['H-IOEXPTASK', 'S-IOEXPCHIP', 'A-IOEXP-1', 'A-IOEXP-2', 'S-IOEXPPBH', 'S-SIOIIC', 'A-SIOIIC-1'].every((x) => used.includes(x)) && !used.includes('S-IOEXP') && !used.includes('H-IOEXPIRQ'),
+          `${MODEL}: in use ${used.filter((x) => /IOEXP|SIO/.test(x))}`);
+        const img = () => lab.sim.read(ik.image, ik.bytes), x0 = s.ioexp.taken.length;
+        let n = chip.log.length;
+        const down = s.key('lvkey', 'down'), r1 = reads(chip, n), b1 = img()[1];
+        n = chip.log.length;
+        const up = s.key('lvkey', 'up'), r2 = reads(chip, n), b2 = img()[1];
+        n = chip.log.length;
+        const menu = s.key('menu', 'down'), r3 = reads(chip, n);
+        s.key('menu', 'up');
+        const after = pl.stand_ins_in_use();
+        ok(codes(down).join() === 'EV_PRESS_CUSTOM5_KEY' && codes(up).join() === 'EV_RELEASE_CUSTOM5_KEY' && codes(menu).join() === 'EV_PRESS_MENU_KEY' && (b1 & 2) === 0 && (b2 & 2) === 2,
+          `${MODEL}: |o| through the chip: ${codes(down)} / ${codes(up)}, group 3's byte 1 ${b1} then ${b2} (|o|: bit 1); MENU ${codes(menu)}`);
+        ok(r1 === '91=40 91=40 7=0 10=11 10=7f 91=0 91=0' && r2 === '91=40 91=40 7=0 10=91 10=7f 91=0 91=0' && r3 === '91=40 91=40 7=0 10=1 10=7f 91=0 91=0' && !chip.low && s.ioexp.taken.slice(x0).length === 0,
+          `${MODEL}: the handler's reads over channel 10: ${r1} / ${r2} / ${r3}; the line ${chip.low ? 'low' : 'high'}; requests a stand-in took ${JSON.stringify(s.ioexp.taken.slice(x0))}`);
+        ok(!after.includes('S-IOEXP') && !after.includes('H-IOEXPIRQ') && after.includes('H-IOEXPTASK'), `${MODEL}: after the keys, in use ${after.filter((x) => /IOEXP/.test(x))}`);
+      } catch (e) { bad.push(`${MODEL} H-IOEXPTASK: ${e.message.slice(0, 600)}`); checks++; }
+      pl.close_session();
+    }
+    // negative control: the chip's line never reaches the SCPU's port
+    {
+      const pl = open('no-ioexpline'), s = pl.session;
+      let stop = null;
+      try { s.key('lvkey', 'down'); } catch (e) { stop = e.message; }
+      ok(s.ioexp_task && /FIFO still holds 0x00000011/.test(stop ?? ''), `${MODEL} no-ioexpline: ${(stop ?? 'no stop').split('\n')[0].slice(0, 300)}`);
+      pl.close_session();
+    }
+  } finally { if (was === undefined) delete process.env.OM_IOEXP_TASK; else process.env.OM_IOEXP_TASK = was; }
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { units: ioexpUnits, shapes: ioexpShapes, session: ioexpSession, 'keys-units': ioexpKeysUnits, 'keys-shapes': ioexpKeysShapes, 'keys-session': ioexpKeysSession };
+  const parts = { units: ioexpUnits, shapes: ioexpShapes, session: ioexpSession, 'keys-units': ioexpKeysUnits, 'keys-shapes': ioexpKeysShapes, 'keys-session': ioexpKeysSession, 'task-units': ioexpTaskUnits, 'task-session': ioexpTaskSession };
   const run = which === 'all' ? Object.keys(parts) : [which];
   let failed = 0;
   for (const k of run) {

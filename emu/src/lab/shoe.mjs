@@ -66,6 +66,24 @@ const REG_WORDS = 34, REG_STRIDE = 136, RECORD = 20, MODE = 1, KIND = 0;
 const ALLOW = 0x100, NALLOW = 32;           // the lab stub's allow table (src/dev/stub.mjs)
 const LIMIT = 200000;
 
+// A controller index's register page allowed in the lab stub (it keeps what is written): the index's registers by the
+// driver's register-address table (SHOE_E143.regs), which must all sit in one page; err(what) makes the caller's error.
+// Returns the page (S-HOTSHOE's index 6; H-IOEXPTASK's channel 10, src/lab/play.mjs)
+export function allowIndexPage(sim, index, err) {
+  const regs = [...Array(REG_WORDS).keys()].map((k) => sim.u32(SHOE_E143.regs + REG_STRIDE * index + 4 * k) >>> 0).filter((a) => a);
+  const pageOf = (a) => (a & ~0xFFF) >>> 0, page = regs.length ? pageOf(regs[0]) : null;
+  if (!regs.length || regs.some((a) => pageOf(a) !== page)) throw err(`index ${index}'s registers ${regs.map(h8).join(' ')} are not one page`);
+  let slot = -1;
+  for (let i = 0; i < NALLOW && slot < 0; i++) {
+    const w = STUB + ALLOW + 12 * i;
+    if (!(sim.u32(w + 8) & 1)) slot = i;
+    else if ((sim.u32(w) >>> 0) === page) return page;     // (allowed already)
+  }
+  if (slot < 0) throw err('the lab stub\'s allow table is full');
+  sim.write(STUB + ALLOW + 12 * slot, pack('<III', page, 0x1000, 1));
+  return page;
+}
+
 export class HotShoe {
   // lab: the PlayLab
   constructor(lab) {
@@ -99,14 +117,7 @@ export class HotShoe {
     this.channel = channel;
     const map = sim.u32(this.f.channels) >>> 0, index = map ? sim.read(map + 2 * channel, 1)[0] : null;
     if (index !== S.index) throw new ShoeError(`H-SIOMAP: PER_SIO's channel ${channel} has the controller index ${index} (map ${h8(map)}), not ${S.index}`);
-    const regs = [...Array(REG_WORDS).keys()].map((k) => sim.u32(S.regs + REG_STRIDE * S.index + 4 * k) >>> 0).filter((a) => a);
-    const pageOf = (a) => (a & ~0xFFF) >>> 0, page = regs.length ? pageOf(regs[0]) : null;
-    if (!regs.length || regs.some((a) => pageOf(a) !== page)) throw new ShoeError(`S-HOTSHOE: index ${S.index}'s registers ${regs.map(h8).join(' ')} are not one page`);
-    let slot = -1;
-    for (let i = 0; i < NALLOW && slot < 0; i++) if (!(sim.u32(STUB + ALLOW + 12 * i + 8) & 1)) slot = i;
-    if (slot < 0) throw new ShoeError('S-HOTSHOE: the lab stub\'s allow table is full');
-    sim.write(STUB + ALLOW + 12 * slot, pack('<III', page, 0x1000, 1));
-    this.page = page;
+    this.page = allowIndexPage(sim, S.index, (what) => new ShoeError(`S-HOTSHOE: ${what}`));
     lab.hook(S.tx, (h, r) => this._tx(h, r), 'S-HOTSHOE transfer');
     lab.hook(S.rx, (h, r) => this._rx(h, r), 'S-HOTSHOE receive');
     lab.observe(S.close, (l, r) => { if ((r.d0 & 0xFF) === S.index) this._close(); }, 'S-HOTSHOE close');

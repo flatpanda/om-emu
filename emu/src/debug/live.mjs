@@ -73,8 +73,8 @@
 //                           (src/debug/call.mjs lists the fields, the convention and what is restored);
 //                           running, halted or at a breakpoint's or a watchpoint's stop (inside a tick: the CPU's
 //                           whole context, a pending stop among it, and the harness stack put back too, and a lab hook
-//                           other than memset's and memcpy's ends it as CallHooked), with no stopping watchpoint armed; an
-//                           error's detail (pc, steps, stubs, reads) rides in error.detail
+//                           outside memset's, memcpy's and call.mjs AT_STOP_HOOKS' ends it as CallHooked), with no
+//                           stopping watchpoint armed; an error's detail (pc, steps, stubs, reads) rides in error.detail
 // and the protocol's reads and the ops that change memory or registers (regs, reg, setReg, setRegs, read, write,
 // stack, stderr, stats, disasm, watchLog, trace, lab {time}); load, quit, reset, cpuStore, snapshot, restore, drop,
 // abort and lab time moves are refused (protocol.mjs). A control input (restart, power, quit, ...) while stopped lets

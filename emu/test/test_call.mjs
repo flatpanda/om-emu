@@ -19,7 +19,13 @@
 //     the plain call but not one that stops there; with --loaded on an entry and a stop in a gap or a range not shown
 //     loaded refused, and on a fourth session a callee in a gap reached from an entry with stops answering
 //     UnloadedCode; all before the memory comparison with the session that made no call;
-//   callTokenUnits (firmware-free): host/session.mjs's call token with entry=, stop=, frame= and call:@FILE;
+//     the call's own frame and mdr (since 2026-12-13): the getter with sp in its scratch (its value, sp there at the
+//     return and at a stop inside it), mdr at a stop at the entry (the CALL's without it: the control), K-CFLUSH's
+//     caller check passed by an mdr at its listed return and refused without it (the control), a frame with no room
+//     below sp refused; at the watchpoint's stop the kernel's prints, errlog and clk_ctrl answering (their entries in
+//     the answer, the kernel's logs as before them; a print between ticks stays: the control), malloc and S-HEAP free
+//     still CallHooked, the getter with sp in its scratch;
+//   callTokenUnits (firmware-free): host/session.mjs's call token with entry=, stop=, frame=, mdr= and call:@FILE;
 //   callScripted (firmware, bin/session.mjs; E143, or E147 under OM_EMU_MODEL=E147): the same forms end to end.
 //   node emu/test/test_call.mjs [--units | --session | --token-units | --scripted]
 import { createHash } from 'node:crypto';
@@ -96,6 +102,18 @@ export function callUnits() {
     bad({ fn: F, pc: F }, /pc: a pc to start at is entry/, 'the field pc (not entry)');
     bad({ fn: F, space: 'runtime', stops: [h8(CALLER + 7)] }, /stops\[0\]: .* is the harness's own trampoline/, 'a stop at the trampoline\'s return');
     bad({ fn: F, space: 'runtime', entry: h8(RETURN) }, /entry: .* is the harness's own trampoline/, 'an entry in the stubs\' trampoline');
+    // sp and mdr (since 2026-12-13): sp a word-aligned scratch reference with room for the return address and the
+    // stack words above it, mdr a word or a scratch reference; a free sp, one outside or misaligned, refused
+    const f = callSpec({ fn: F, scratch: 64, sp: 'scratch+56', stack: [1], mdr: 'scratch+4' });
+    ok(f.sp.off === 56 && f.mdr.off === 4 && callSpec({ fn: F, mdr: '0x6004086a' }).mdr === 0x6004086a && r.sp === null && r.mdr === null, `sp and mdr: ${JSON.stringify([f.sp, f.mdr])}`);
+    bad({ fn: F, sp: '0xa2100000' }, /sp: a scratch reference .* a free address/, 'a free sp');
+    bad({ fn: F, sp: 0xa2100000 }, /sp: a scratch reference/, 'a free sp as a number');
+    bad({ fn: F, sp: 'scratch+8' }, /sp: "scratch" without a scratch size/, 'sp without scratch');
+    bad({ fn: F, scratch: 64, sp: 'scratch+6' }, /not word-aligned/, 'a misaligned sp');
+    bad({ fn: F, scratch: 64, sp: 'scratch+64' }, /scratch\+64 \(4 bytes\) is outside the 64 bytes/, 'no room for the return address');
+    bad({ fn: F, scratch: 64, sp: 'scratch+56', stack: [1, 2] }, /scratch\+56 \(12 bytes\) is outside/, 'no room for the stack words');
+    bad({ fn: F, mdr: '0x100000000' }, /mdr: .*not a 32-bit value/, 'mdr over 32 bits');
+    bad({ fn: F, mdr: 'scratch' }, /mdr: "scratch" without a scratch size/, 'mdr scratch without scratch');
     // a standalone machine refuses it
     const P = new Protocol({ env: { createHash }, defaultImage: 'tiny', loadImage: () => new Uint8Array(0x1000) });
     P.handle({ op: 'load' });
@@ -161,6 +179,29 @@ function midCalls({ ok }, ask, { GETTER, MEMCPY, PROP_GET, SP, image, BASE, runt
     `the budget with a stop not reached: ${JSON.stringify(r).slice(0, 400)}`);
 }
 
+// The call's own frame and mdr between ticks (since 2026-12-13): sp in the scratch, mdr at the entry, a hook that
+// reads mdr (K-CFLUSH's caller check: refused from the trampoline, answered with mdr at its one listed return)
+function frameCalls({ ok }, ask, { GETTER, SP, image, BASE, runtime, MODE_EXPOSE, P, K_CFLUSH, K_CFLUSH_RETURN }) {
+  const g = getterShape(image, GETTER, BASE);
+  if (g === null) return;
+  const q = { op: 'call', fn: h8(GETTER), regs: { d0: MODE_EXPOSE } };
+  let r = ask({ ...q, scratch: 256, sp: 'scratch+128' });
+  const at = r?.scratch ? Number(r.scratch) + 128 : -1;
+  ok(r?.ok && r.end === 'return' && Number(r.regs.d0) === P && r.regs.sp === h8(at) && at !== SP, `the getter with sp in its scratch: ${JSON.stringify(r).slice(0, 400)}`);
+  r = ask({ ...q, scratch: 256, sp: 'scratch+128', stops: [h8(g.inner)] });
+  ok(r?.ok && r.end === 'stop' && r.regs.sp === h8(Number(r.scratch) + 128 - 4 - g.frame[1]), `a stop inside it: sp in the scratch's frame: ${JSON.stringify(r?.regs)}`);
+  r = ask({ ...q, scratch: 16, sp: 'scratch+0', frame: [0, 8] });
+  ok(r && !r.ok && r.error.type === 'BadRequest' && /no room below it for the CALL's frame of 8 bytes/.test(r.error.message), `no room below sp: ${JSON.stringify(r?.error)}`);
+  r = ask({ ...q, mdr: '0x12345678', stops: [h8(GETTER)] });
+  const r0 = ask({ ...q, stops: [h8(GETTER)] });
+  ok(r?.ok && r.end === 'stop' && r.steps === 1 && r.regs.mdr === '0x12345678' && r.regs.sp === h8(SP - 4) && r0?.ok && r0.regs.mdr === h8(0xa2100007),
+    `mdr at the entry (${r?.regs?.mdr}), the CALL's without it (${r0?.regs?.mdr})`);
+  r = ask({ op: 'call', fn: h8(K_CFLUSH) });
+  ok(r && !r.ok && /K-CFLUSH: .* called from 0xa2100007/.test(r.error.message), `K-CFLUSH from the trampoline refused: ${JSON.stringify(r?.error).slice(0, 300)}`);
+  r = ask({ op: 'call', fn: h8(K_CFLUSH), mdr: h8(runtime(K_CFLUSH_RETURN)) });
+  ok(r?.ok && r.end === 'return' && r.steps === 2 && JSON.stringify(r.stubs) === '[["K-CFLUSH",1]]' && r.regs.sp === h8(SP), `K-CFLUSH with mdr at its listed return: ${JSON.stringify(r).slice(0, 300)}`);
+}
+
 // ---- headless Players on E143 ------------------------------------------------------------------------------------
 export async function callSession() {
   const t = tester('call session');
@@ -168,8 +209,9 @@ export async function callSession() {
   const { loadImage, loadBlock, loadNand } = await import('../checks/lib/env.mjs');
   const { Player, ArrayQueue } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const { GETTER } = await import('../src/lab/menu.mjs');
+  const { GETTER, K_CFLUSH, K_CFLUSH_RETURN } = await import('../src/lab/menu.mjs');
   const { MEMCPY, DATA, DATA_END, BASE, SP, runtime } = await import('../src/lab/hle.mjs');
+  const { ERRLOG, PRINTS } = await import('../src/lab/rtos.mjs');
   const { PROP_GET } = await import('../src/lab/display.mjs');
   const { PatchRanges } = await import('../src/lab/patchaudit.mjs');
   const { DRAM_OFF } = await import('../src/core/mem.mjs');
@@ -224,6 +266,7 @@ export async function callSession() {
     ok(r && !r.ok && r.error.type === 'CallLimit' && r.error.detail.steps === 5 && /budget of 5 instructions/.test(r.error.message), `the budget ran out: ${JSON.stringify(r).slice(0, 400)}`);
     ok(Number(ask({ op: 'call', fn: h8(GETTER), regs: { d0: MODE_EXPOSE } })?.regs?.d0) === P, 'the next call after the budget');
     midCalls(t, ask, { GETTER, MEMCPY, PROP_GET, SP, image: A.session.lab.image, BASE, runtime, MODE_EXPOSE, P, SRC, mc });
+    frameCalls(t, ask, { GETTER, SP, image: A.session.lab.image, BASE, runtime, MODE_EXPOSE, P, K_CFLUSH, K_CFLUSH_RETURN });
     // the hook rule (src/lab/patchaudit.mjs) on the call's run: a patch range on prop_get's hooked entry refuses the
     // plain call (PatchHooked), and a stop there ends before the hook answers, so the rule is not reached
     const lab0 = A.session.lab, patch0 = lab0.patch;
@@ -243,16 +286,44 @@ export async function callSession() {
     ask({ op: 'watch', list: [{ addr: stime, len: 4, kind: 'w', action: 'stop' }] });
     r = ask({ op: 'call', fn: h8(GETTER), regs: { d0: MODE_EXPOSE } });
     ok(r && !r.ok && /stopping watchpoint is armed/.test(r.error.message), `refused with a stopping watchpoint: ${JSON.stringify(r?.error)}`);
-    const held = [];
-    const script = [{ op: 'regs' }, { op: 'call', fn: h8(GETTER), regs: { d0: MODE_EXPOSE } }, { op: 'watch', list: [] }, { op: 'call', fn: h8(GETTER), regs: { d0: MODE_EXPOSE } }, { op: 'regs' }, { op: 'state' }, { op: 'detach' }];
-    A.q.feed = (q) => { const s = script.shift(); if (s) { const i = { seq: ++seq, t_wall: 0, type: 'debug', ...s }; held.push(i.seq); q.put(i); } };
+    // at the stop: the getter refused while the watchpoint is armed, answered once it is cleared; the hooks a call at a
+    // stop lets answer since 2026-12-13 (puts, errlog, clk_ctrl: their entries in the answer, the kernel's logs as
+    // before them), malloc and S-HEAP free still CallHooked, the getter with sp in its scratch
+    const kl = A.session.lab.kernel, hookAt = (name) => h8([...A.session.lab.hooks].find(([, h]) => h[1] === name)[0]);
+    const PUTS = h8([...PRINTS].find(([, n]) => n === 'puts')[0]);
+    const putsQ = { op: 'call', fn: PUTS, frame: [0, 0], scratch: 16, mem: [['scratch', Buffer.from('at-stop\0').toString('hex')]], regs: { a0: 'scratch' } };
+    const getter = { op: 'call', fn: h8(GETTER), regs: { d0: MODE_EXPOSE } };
+    const named = [['r0', { op: 'regs' }], ['rw', getter], ['clear', { op: 'watch', list: [] }], ['wr', getter], ['puts', putsQ],
+      ['err', { op: 'call', fn: h8(ERRLOG), frame: [0, 8], regs: { d0: 0x1c00beef }, stack: [1, 2, 3, 4, 5, 6] }],
+      ['clk', { op: 'call', fn: hookAt('clk_ctrl'), space: 'runtime', frame: [0, 0], regs: { d0: 1 } }],
+      ['malloc', { op: 'call', fn: hookAt('S-HEAP malloc'), space: 'runtime', frame: [0, 0], regs: { d0: 16 } }],
+      ['free', { op: 'call', fn: hookAt('S-HEAP free'), space: 'runtime', frame: [0, 0], regs: { a0: 0 } }],
+      ['spg', { ...getter, scratch: 256, sp: 'scratch+128' }], ['logs', { op: 'regs' }],
+      ['r1', { op: 'regs' }], ['sw', { op: 'state' }], ['dt', { op: 'detach' }]];
+    const script = named.slice(), held = new Map(), logs = new Map();
+    A.q.feed = (q) => {
+      const s = script.shift();
+      if (s) { const i = { seq: ++seq, t_wall: 0, type: 'debug', ...s[1] }; held.set(s[0], i.seq); logs.set(s[0], [kl.events.length, kl.errors.length]); q.put(i); }
+    };
     apply(A, { type: 'debug', op: 'cont' });
     apply(A, { type: 'token', token: 'WAIT:20' });
     A.q.feed = null;
-    const [r0, rw, , wr, r1, sw, dt] = held.map((x) => results.get(x)?.debug);
+    const R = Object.fromEntries([...held].map(([k, x]) => [k, results.get(x)?.debug]));
+    const { r0, rw, wr, r1, sw, dt } = R;
     ok(rw && !rw.ok && /stopping watchpoint is armed/.test(rw.error.message) && wr?.ok && Number(wr.regs.d0) === P && wr.stubs.some(([n]) => n === 'prop_get') &&
       sw?.state === 'stopped' && sw.stop?.stop === 'watch' && r0?.regs && JSON.stringify(r1?.regs) === JSON.stringify(r0.regs) && dt?.state === 'running',
     `at a watchpoint's stop: refused while it is armed, answered once cleared, the registers as at the stop: ${JSON.stringify(rw?.error)} ${JSON.stringify(wr).slice(0, 300)} ${JSON.stringify(sw).slice(0, 200)}`);
+    ok(R.puts?.ok && JSON.stringify(R.puts.prints) === '["at-stop"]' && JSON.stringify(R.puts.stubs) === '[["puts",1]]', `puts at the stop: ${JSON.stringify(R.puts).slice(0, 300)}`);
+    ok(R.err?.ok && R.err.errlog?.length === 1 && R.err.errlog[0][0] === '0x1c00beef' && JSON.stringify(R.err.stubs) === '[["errlog",1]]', `errlog at the stop: ${JSON.stringify(R.err).slice(0, 300)}`);
+    ok(R.clk?.ok && R.clk.regs.d0 === h8(0) && JSON.stringify(R.clk.stubs) === '[["clk_ctrl",1]]', `clk_ctrl at the stop: ${JSON.stringify(R.clk).slice(0, 300)}`);
+    for (const [k, name] of [['malloc', 'S-HEAP malloc'], ['free', 'S-HEAP free']]) {
+      ok(R[k] && !R[k].ok && R[k].error.type === 'CallHooked' && R[k].error.detail?.hook === name, `${name} at the stop still refused: ${JSON.stringify(R[k]?.error).slice(0, 300)}`);
+    }
+    ok(R.spg?.ok && Number(R.spg.regs.d0) === P && R.spg.regs.sp === h8(Number(R.spg.scratch) + 128), `the getter with sp in its scratch at the stop: ${JSON.stringify(R.spg).slice(0, 300)}`);
+    ok(JSON.stringify(logs.get('puts')) === JSON.stringify(logs.get('logs')), `the kernel's event and error logs as before the calls at the stop: ${JSON.stringify([logs.get('puts'), logs.get('logs')])}`);
+    // the control: between ticks a print stays in the kernel's event log (the at-stop cut is not vacuous)
+    const ev1 = kl.events.length, pt = ask(putsQ);
+    ok(pt?.ok && kl.events.length === ev1 + 1 && kl.events.at(-1)[2] === 'at-stop', `a print between ticks stays: ${ev1} -> ${kl.events.length}`);
     // the inputs the session without calls will make (its memory compared below), and the negative control's
     // memory: a write left in place (restore false)
     const ia = inputs(A), pa = pages(A);
@@ -339,11 +410,15 @@ export function callTokenUnits() {
       `entry, stops, frame: ${JSON.stringify(st)}`);
     ok(JSON.stringify(stepInputs(st)) === `[{"type":"debug","op":"call","fn":${0x503c49ab},"regs":{"d0":24},"limit":500,"entry":${0x503c49b1},"stops":[${0x503c5c26},${0x603e6c63}],"frame":[240,20]}]`,
       `their input: ${JSON.stringify(stepInputs(st))}`);
+    // mdr= (since 2026-12-13): the call's mdr field, given once
+    const md = tok('call:0x503c49ab:d0=24,mdr=0x6004086a');
+    ok(md.mdr === 0x6004086a && !('mdr' in md.regs) && JSON.stringify(stepInputs(md)) === `[{"type":"debug","op":"call","fn":${0x503c49ab},"regs":{"d0":24},"mdr":${0x6004086a}}]`,
+      `mdr=: ${JSON.stringify([md, stepInputs(md)])}`);
     const old = tok('call:0x503c49ab:d0=24');
     ok(JSON.stringify(old) === `{"text":"call:0x503c49ab:d0=24","kind":"call","fn":${0x503c49ab},"regs":{"d0":24},"limit":null,"space":null}`
       && JSON.stringify(stepInputs(old)) === `[{"type":"debug","op":"call","fn":${0x503c49ab},"regs":{"d0":24}}]`, `the old spelling unchanged: ${JSON.stringify([old, stepInputs(old)])}`);
     for (const [s, re] of [['call:0x10:frame=1', /frame=MASK\/SIZE/], ['call:0x10:frame=0x100/4', /frame=MASK\/SIZE/], ['call:0x10:frame=0/4,frame=0/8', /frame= given twice/],
-      ['call:0x10:entry=1,entry=2', /entry= given twice/], ['call:0x10:stop=0x1ffffffff', /stop=0x1ffffffff is not a 32-bit value/], ['call:0x10:stops=1', /"stops=1" is not one of/]]) {
+      ['call:0x10:entry=1,entry=2', /entry= given twice/], ['call:0x10:mdr=1,mdr=2', /mdr= given twice/], ['call:0x10:mdr=-1', /mdr=-1 is not a 32-bit value/], ['call:0x10:stop=0x1ffffffff', /stop=0x1ffffffff is not a 32-bit value/], ['call:0x10:stops=1', /"stops=1" is not one of/]]) {
       const e = tok(s);
       ok(e instanceof TokenError && re.test(e.message), `${s}: ${e?.message ?? JSON.stringify(e)}`);
     }
@@ -351,7 +426,7 @@ export function callTokenUnits() {
     ok(f.kind === 'call' && f.file === 'spec.json', `call:@FILE: ${JSON.stringify(f)}`);
     const unread = (() => { try { stepInputs(f); return null; } catch (e) { return e; } })();
     ok(unread instanceof TokenError && /read from the file by openSession/.test(unread.message), `its input before the file is read: ${unread?.message}`);
-    const req = { fn: '0x503c49ab', regs: { d0: 24 }, stops: ['0x503c5c26'], scratch: 16, mem: [['scratch', '11223344']], read: [['scratch', 4]] };
+    const req = { fn: '0x503c49ab', regs: { d0: 24 }, stops: ['0x503c5c26'], scratch: 16, mem: [['scratch', '11223344']], read: [['scratch', 4]], sp: 'scratch+12', mdr: '0x6004086a' };
     ok(JSON.stringify(callFileRequest(f.text, 'spec.json', JSON.stringify(req))) === JSON.stringify(req), 'a request read');
     ok(JSON.stringify(stepInputs({ ...f, request: req })) === JSON.stringify([{ type: 'debug', op: 'call', ...req }]), `its input: ${JSON.stringify(stepInputs({ ...f, request: req }))}`);
     for (const [text, re] of [['{"fn": 1,', /spec.json: not JSON/], ['[1]', /a JSON object of the call op's fields/], ['{"fn": "0x10", "stop": []}', /"stop" not among the call op's fields/],
@@ -389,19 +464,22 @@ export async function callScripted() {
     const g = getterShape(loadImage(), GETTER, BASE);
     ok(g !== null, `${MODEL}: the getter's shape at ${h8(GETTER)}`);
     if (g === null) return t;
-    const G = h8(GETTER), req = { fn: G, regs: { d0: 24 }, scratch: 16, mem: [['scratch', '11223344']], read: [['scratch', 4]], restore: true, stops: [h8(g.inner)] };
+    const G = h8(GETTER), req = { fn: G, regs: { d0: 24 }, scratch: 64, sp: 'scratch+60', mem: [['scratch', '11223344']], read: [['scratch', 4]], restore: true, stops: [h8(g.inner)] };
     fs.writeFileSync(T('out', 'req.json'), JSON.stringify(req));
-    const toks = [`call:${G}:d0=24`, `call:${G}:d0=24,stop=${h8(g.inner)}`, `call:${G}:d0=24,entry=${h8(g.call)}`, `call:${G}:d0=24,entry=${h8(g.ret)},frame=0/4`, 'call:@req.json'];
+    const toks = [`call:${G}:d0=24`, `call:${G}:d0=24,stop=${h8(g.inner)}`, `call:${G}:d0=24,entry=${h8(g.call)}`, `call:${G}:d0=24,entry=${h8(g.ret)},frame=0/4`, 'call:@req.json',
+      `call:${G}:d0=24,mdr=0x12345678,stop=${G}`];
     const r = cli(['wait:500', ...toks]);
     const step = (tk) => r.steps.find((x) => x.token === tk) ?? {};
-    const [plain, stop, mid, ret, file] = toks.map(step);
-    ok(r.rc === 0 && r.sum?.ok === true && r.steps.length === 7, `${MODEL}: rc ${r.rc} ${r.err.slice(-500)}`);
+    const [plain, stop, mid, ret, file, mdr] = toks.map(step);
+    ok(r.rc === 0 && r.sum?.ok === true && r.steps.length === 8, `${MODEL}: rc ${r.rc} ${r.err.slice(-500)}`);
     ok(plain.end === 'return' && !('entry' in plain) && !('stop' in plain) && /^0x[0-9a-f]{8}$/.test(plain.d0 ?? ''), `${MODEL} the old spelling: ${JSON.stringify(plain).slice(0, 300)}`);
     ok(stop.end === 'stop' && stop.stop?.notation === h8(g.inner) && stop.steps === 3 && stop.stubs?.length === 0 && stop.d0 === h8(24), `${MODEL} a stop: ${JSON.stringify(stop).slice(0, 300)}`);
     ok(mid.end === 'return' && mid.entry === h8(g.call) && mid.d0 === plain.d0, `${MODEL} an entry at the inner CALL (${plain.d0}): ${JSON.stringify(mid).slice(0, 300)}`);
     ok(ret.end === 'return' && ret.entry === h8(g.ret) && ret.d0 === h8(24) && ret.steps === 2, `${MODEL} an entry at the ret: ${JSON.stringify(ret).slice(0, 300)}`);
-    ok(file.end === 'stop' && file.reads?.[0]?.hex === '11223344' && /^0x[0-9a-f]{8}$/.test(file.scratch ?? '') && file.stop?.index === 0, `${MODEL} call:@FILE: ${JSON.stringify(file).slice(0, 300)}`);
-    ok(r.sum?.calls?.length === 5 && r.sum.pokes?.length === 1 && r.sum.pokes[0].token === 'call:@req.json' && r.sum.pokes[0].mem?.[0]?.[1] === '11223344' && /POKED: 1 write\(s\) \(step 6 call:@req\.json\)/.test(r.err),
+    ok(file.end === 'stop' && file.reads?.[0]?.hex === '11223344' && /^0x[0-9a-f]{8}$/.test(file.scratch ?? '') && file.stop?.index === 0
+      && file.regs?.sp === h8(Number(file.scratch) + 60 - 4 - g.frame[1]), `${MODEL} call:@FILE (sp in its scratch): ${JSON.stringify(file).slice(0, 400)}`);
+    ok(mdr.end === 'stop' && mdr.steps === 1 && mdr.regs?.mdr === '0x12345678', `${MODEL} mdr=: ${JSON.stringify(mdr).slice(0, 300)}`);
+    ok(r.sum?.calls?.length === 6 && r.sum.pokes?.length === 1 && r.sum.pokes[0].token === 'call:@req.json' && r.sum.pokes[0].mem?.[0]?.[1] === '11223344' && /POKED: 1 write\(s\) \(step 6 call:@req\.json\)/.test(r.err),
       `${MODEL} the summary: calls ${r.sum?.calls?.length}, pokes ${JSON.stringify(r.sum?.pokes)}, ${r.err.trim().split('\n').at(-1)}`);
     // refused before the boot (exit 2, no step run)
     fs.writeFileSync(T('out', 'typo.json'), JSON.stringify({ fn: G, stop: [h8(g.inner)] }));

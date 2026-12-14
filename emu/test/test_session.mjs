@@ -160,7 +160,7 @@ export function sessionUnits() {
     ['power:off', 'power:off', 'power'], ['restart[:card=FILE]', 'restart', 'restart'], ['restart[:card=FILE]', 'restart:card=b.omsd', 'restart'],
     ['shot:FILE.png', 'shot:a.png', 'shot'], ['read:ADDR:LEN', 'read:0x10:4', 'read'], ['dump:ADDR:LEN:FILE', 'dump:0x10:4:d.bin', 'dump'], ['write:ADDR=HEX', 'write:0x10=00ff', 'write'],
     ['call:FN[:d0=..,a0=..,limit=N]', 'call:0x10:d0=1,a0=2,limit=5', 'call'], ['entry=PC', 'call:0x10:entry=0x12', 'call'], ['stop=PC...', 'call:0x10:stop=0x12,stop=0x14', 'call'],
-    ['frame=MASK/SIZE', 'call:0x10:frame=0xf0/20', 'call'], ['space=notation|runtime', 'call:0x10:space=runtime', 'call'], ['call:@FILE', 'call:@q.json', 'call'],
+    ['frame=MASK/SIZE', 'call:0x10:frame=0xf0/20', 'call'], ['mdr=V', 'call:0x10:mdr=0x12', 'call'], ['space=notation|runtime', 'call:0x10:space=runtime', 'call'], ['call:@FILE', 'call:@q.json', 'call'],
     ['setting:ID or setting:NAME', 'setting:44', 'setting'], ['setting:ID or setting:NAME', 'setting:MODE_MOVIE', 'setting'], ['setting:44, setting:MODE_MOVIE', 'setting:MODE_MOVIE', 'setting'],
     ['expect:setting:ID=V (or NAME, or !=V)', 'expect:setting:44=1', 'expect'], ['expect:setting:ID=V (or NAME, or !=V)', 'expect:setting:MODE_MOVIE!=1', 'expect'],
     ['card-ls', 'card-ls', 'card-ls'], ['card-get:DOS/PATH=LOCAL', 'card-get:DCIM/X.JPG=x.jpg', 'card-get'], ['exif:DOS/PATH', 'exif:DCIM/X.JPG', 'exif'],

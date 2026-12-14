@@ -146,9 +146,9 @@ const RESERVED = ['wait', 'hold', 'tilt', 'switch', 'restart', 'shot', 'read', '
 // by openSession (src/fw/setnames.mjs; the names read from the user's firmware, host/setnames.mjs)
 const SETTING = '(?:\\d+|0x[0-9a-fA-F]+|[A-Z][A-Z0-9_]*)';
 const settingOf = (s) => (/^[A-Z]/.test(s) ? s : Number(s));
-const CALL_KEYS =['d0', 'd1', 'd2', 'd3', 'a0', 'a1', 'a2', 'a3', 'limit', 'space', 'entry', 'stop', 'frame'];
+const CALL_KEYS =['d0', 'd1', 'd2', 'd3', 'a0', 'a1', 'a2', 'a3', 'mdr', 'limit', 'space', 'entry', 'stop', 'frame'];
 // the fields of a call:@FILE request (src/debug/call.mjs callSpec's)
-export const CALL_FILE_KEYS = ['fn', 'space', 'entry', 'stops', 'regs', 'stack', 'frame', 'mem', 'read', 'restore', 'limit', 'scratch'];
+export const CALL_FILE_KEYS = ['fn', 'space', 'entry', 'stops', 'regs', 'sp', 'mdr', 'stack', 'frame', 'mem', 'read', 'restore', 'limit', 'scratch'];
 export const EXIF_FIELDS = {
   ifd0: { Make: 0x010f, Model: 0x0110, ImageDescription: 0x010e, Orientation: 0x0112, Software: 0x0131, DateTime: 0x0132, Artist: 0x013b, Copyright: 0x8298 },
   exif: { ExposureTime: 0x829a, FNumber: 0x829d, ExposureProgram: 0x8822, ISO: 0x8827, DateTimeOriginal: 0x9003, DateTimeDigitized: 0x9004,
@@ -199,12 +199,12 @@ export function parseToken(t) {
   if ((m = /^call:@(.+)$/.exec(t))) return step('call', { file: m[1] });      // the request's JSON (read once the lab is in)
   if ((m = /^call:([^:]+)(?::(.*))?$/.exec(t))) {
     const regs = {}, stops = [];
-    let limit = null, space = null, entry = null, frame = null;
+    let limit = null, space = null, entry = null, frame = null, mdr = null;
     for (const kv of (m[2] ?? '').split(',').filter(Boolean)) {
       const [k, v, more] = kv.split('=');
       if (more !== undefined || v === undefined || !CALL_KEYS.includes(k)) throw new TokenError(`${t}: ${JSON.stringify(kv)} is not one of ${CALL_KEYS.map((x) => `${x}=`).join(', ')}`);
       if (k === 'space') { if (v !== 'notation' && v !== 'runtime') throw new TokenError(`${t}: space=notation or space=runtime`); space = v; continue; }
-      if ((k === 'entry' && entry !== null) || (k === 'frame' && frame !== null)) throw new TokenError(`${t}: ${k}= given twice`);
+      if ((k === 'entry' && entry !== null) || (k === 'frame' && frame !== null) || (k === 'mdr' && mdr !== null)) throw new TokenError(`${t}: ${k}= given twice`);
       if (k === 'frame') {
         const f = /^([^/]+)\/([^/]+)$/.exec(v), [mask, size] = f ? [intValue(f[1]), intValue(f[2])] : [null, null];
         if (mask === null || size === null || mask < 0 || mask > 255 || size < 0 || size > 255) throw new TokenError(`${t}: frame=MASK/SIZE, two bytes (frame=0xf0/20)`);
@@ -213,9 +213,9 @@ export function parseToken(t) {
       }
       const n = intValue(v);
       if (n === null || n < 0 || n > 0xffffffff) throw new TokenError(`${t}: ${k}=${v} is not a 32-bit value`);
-      if (k === 'limit') limit = n; else if (k === 'entry') entry = n; else if (k === 'stop') stops.push(n); else regs[k] = n;
+      if (k === 'limit') limit = n; else if (k === 'entry') entry = n; else if (k === 'stop') stops.push(n); else if (k === 'mdr') mdr = n; else regs[k] = n;
     }
-    return step('call', { fn: addrOf(t, m[1], 'the function'), regs, limit, space, ...(entry !== null ? { entry } : {}), ...(stops.length ? { stops } : {}), ...(frame ? { frame } : {}) });
+    return step('call', { fn: addrOf(t, m[1], 'the function'), regs, limit, space, ...(entry !== null ? { entry } : {}), ...(stops.length ? { stops } : {}), ...(frame ? { frame } : {}), ...(mdr !== null ? { mdr } : {}) });
   }
   if ((m = /^(trace|break):(?:(off)|mem:([^:]+):([^:]+)(?::(r|w|rw))?|([^:]+)(?::stack=([^:]*))?)$/.exec(t))) {
     if (m[2]) return step(m[1], { off: true });
@@ -254,7 +254,7 @@ export function parseToken(t) {
     return step('dial', { id: m[1], detents: n });
   }
   if (new RegExp(`^${ID}$`).test(t)) return step('press', { id: t });
-  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], shot:FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, exif:DOS, expect:..., trace:PC[,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume)`);
+  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], shot:FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, exif:DOS, expect:..., trace:PC[,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume)`);
 }
 // A call:@FILE token's request: the file's text (name: the file, for the refusals) as a JSON object of the call op's
 // fields (CALL_FILE_KEYS; src/debug/call.mjs checks their values), else TokenError
@@ -314,7 +314,7 @@ export function stepInputs(st, settle = SETTLE_MS) {
     case 'call':
       if (st.file !== undefined && !st.request) throw new TokenError(`${st.text}: the request is read from the file by openSession (callFile)`);
       return [st.request ?{ type: 'debug', op: 'call', ...st.request } : { type: 'debug', op: 'call', fn: st.fn, regs: st.regs, ...(st.limit !== null ? { limit: st.limit } : {}), ...(st.space ? { space: st.space } : {}),
-      ...(st.entry !== undefined ? { entry: st.entry } : {}), ...(st.stops ? { stops: st.stops } : {}), ...(st.frame ? { frame: st.frame } : {}) }];
+      ...(st.entry !== undefined ? { entry: st.entry } : {}), ...(st.stops ? { stops: st.stops } : {}), ...(st.frame ? { frame: st.frame } : {}), ...(st.mdr !== undefined ? { mdr: st.mdr } : {}) }];
     default: return [];
   }
 }

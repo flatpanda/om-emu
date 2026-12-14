@@ -644,7 +644,7 @@ Their main driver (`tools/emulator/session_ed1.mjs`, D) against `bin/session.mjs
 | card injection; the card out | `restart:card=FILE`; `card:out` and `card:in` while the camera runs, `--no-card` for a start with the slot empty (4.1) |
 | the still / movie switch, eye and mode | `switch:still_movie=K`, `switch:mode_dial=K`, `eye`, `switch:eye=0\|1` |
 | calls of whole functions (getters, setters, malloc) | `call:FN:d0=..`, every register returned; the lab's hooks answer as for its own calls, where their stepping ran past them |
-| calls from a spec with memory, sp or pc and stop pcs (`ncall`, `tonecall`) | `call:FN:entry=PC,stop=PC,frame=MASK/SIZE`, or `call:@FILE` with the op's whole request (memory, reads, scratch, restore); `sp` and `mdr` are the frame the harness's CALL builds, a larger frame for code that moved `sp` before the entry (their two drivers give their values so, 4.1) |
+| calls from a spec with memory, sp or pc and stop pcs (`ncall`, `tonecall`) | `call:FN:entry=PC,stop=PC,frame=MASK/SIZE`, or `call:@FILE` with the op's whole request (memory, reads, scratch, restore); `sp` and `mdr` are the frame the harness's CALL builds, a larger frame for code that moved `sp` before the entry (their two drivers give their values so, 4.1); since 2026-12-13 a request may give `sp` in its own scratch and `mdr` at the entry (`mdr=` on the token) |
 | exec-trace watches (`WATCH`, `WSTACK`, ...) | `trace:PC`, `trace:mem:ADDR:LEN[:r\|w\|rw]`: each step's hits with the 16 registers and counts; `break:` with `read:` and the other tokens at the stop, then `resume`; `trace:PC:stack=N` is `WSTACK`, the N words from `sp` up at every hit |
 | a dump of RAM (`0x60000000..0x63000000`, `0xa2000000..0xa6000000`) | `dump:ADDR:LEN:FILE`, at most 64 MiB a token, so one token per range here; ranges the boot does not load are named in the record with S-STALERAM's fill |
 | the player's `a15` and EVF options (`a15: 'on'`, the TFT) | `--a15 auto\|off\|on`, `--device tft\|evf`; `eye`, `lv` and `switch:eye=V` switch the display live, both ways on E147 since the fourth round (4.1) |
@@ -691,10 +691,11 @@ Their main driver (`tools/emulator/session_ed1.mjs`, D) against `bin/session.mjs
 - **Some of E147's keys**: OK on their custom Picture Mode row, which the camera takes as another event than the lab
   (their test 12; section 6), the ISO key and the other Fn-type keys (not wired on E147), and what tells the still /
   movie switch's two movie positions apart (`docs/hle-gaps/4.1.md` 4.1.13).
-- **A call at a debug stop** reaching a lab hook other than memset, memcpy and `prop_get` ends as `CallHooked`, and a
-  call at a watchpoint's stop is refused (`emu/README.md` "The debug API"). A stop is a main-loop visit an untraced run
-  need not make, so the interrupt taken after it may differ; logging traces and a break at a hooked pc do not change the
-  run (X).
+- **A call at a debug stop** reaching a lab hook other than memset, memcpy, `prop_get` and (since 2026-12-13) the
+  kernel's prints, `errlog` and `clk_ctrl` ends as `CallHooked`, and a call at a watchpoint's stop is refused
+  (`emu/README.md` "The debug API"). A call's own `sp` (in its scratch) and `mdr` are fields since 2026-12-13. A stop is
+  a main-loop visit an untraced run need not make, so the interrupt taken after it may differ; logging traces and a
+  break at a hooked pc do not change the run (X).
 - **`bin/nav.mjs` on E147**: its bring-up check stops at start, stock too (X: `error: bring-up: tasks started: [...]`).
   Use `bin/session.mjs`.
 

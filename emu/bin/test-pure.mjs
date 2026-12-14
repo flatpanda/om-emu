@@ -271,7 +271,7 @@ report('the lens serial controller, deferred-call triggers and the lens (S-LENSM
 report('PER_SIO\'s served IIC transfers and the TG-5\'s charger (S-SIOIIC, S-CHARGER)', sioUnits());
 report('debug API: argument checks, halt, trace filters, live route', await liveUnits());
 report('debug API: the call op\'s argument checks, the exec trace\'s registers (src/debug/call.mjs)', callUnits());
-report('the session tool\'s call token: entry=, stop=, frame= and call:@FILE (host/session.mjs)', callTokenUnits());
+report('the session tool\'s call token: entry=, stop=, frame=, mdr= and call:@FILE (host/session.mjs)', callTokenUnits());
 report('the machine\'s second core: core numbers, local RAM, interleave, bank 2\'s request (src/core/cores.mjs)', await coresUnits());
 report('machine-owned time: the device event scheduler, the timer units on it, instructions moving the lab clock (src/dev/sched.mjs)', await mtimeUnits());
 report('the machine\'s third core: core numbers, a turn each, bank 3\'s request, snapshot (src/core/cores.mjs, src/dev/intc.mjs)', await cores3Units());

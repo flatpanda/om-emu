@@ -211,13 +211,23 @@ export class HLE {
   // hook there answers): it returns the registers at that pc, unchecked (src/debug/call.mjs's mid-function calls)
   // at: [trampoline, sp] in place of CALLER and SP, for a call made while another lab call runs on those (a nested
   // display run's free slot, display.mjs TASK_CALLERS / TASK_STACKS)
-  call(fn, regs = null, stack = null, frame = null, limit = 5000, ends = null, at = null) {
+  // entry: null, or registers ({mdr}) set after the trampoline's CALL ran, at fn's first instruction
+  // (src/debug/call.mjs's given mdr: the CALL itself writes the return address there)
+  call(fn, regs = null, stack = null, frame = null, limit = 5000, ends = null, at = null, entry = null) {
     refuseUnmapped(fn, 'call');
     const [mask, size] = frame ?? this.frame(fn);
     const [caller, sp] = at ?? [CALLER, SP];
     this.sim.write(caller, cat(bytes(0xdd), u32le(runtime(fn) - caller), bytes(mask, size, 0xff)));
     if (stack && stack.length) this.sim.write(sp + 4, stack);
     this.sim.reset({ pc: caller, sp, psw: this.call_psw(), ...SAVED, ...(regs ?? {}) });
+    if (entry !== null) {
+      // the CALL alone (a continue from fn's entry then stops at once at a hook or an end there, as without the step)
+      const r = this.sim.run([], true);
+      if (r.fault) throw new FirmwareError(`stopped at ${where(r.pc)} fault=${r.fault}: ${this.stderr_tail()}`);
+      const e = { ...r };
+      for (const [name, value] of Object.entries(entry)) e[name] = value >>> 0;
+      this.sim.set_registers(e);
+    }
     return this._loop(caller + 7, sp, limit, regs, ends);
   }
   calls(fn, regs = null, sp = SP, trampoline = CALLER, limit = 5000) {

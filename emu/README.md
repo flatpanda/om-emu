@@ -889,8 +889,19 @@ a stub it does not return within 50,000 steps, its last stop a fault 3 at pc 0x8
   map onto `entry`, `stops`, `mem`, `read` and `scratch` (X 2026-11-13 on v0.29: their tone hook's 6 cases and their
   stage test's 8 runs give their drivers' values, through `bin/session.mjs`'s `call:@FILE`).
 - `regs`: `d0`-`d3`, `a0`-`a3` at the entry. The others are the harness's: `sp` the harness stack top (`0xa2200000`
-  on E143), `pc` the trampoline, `psw` 0 (no interrupt is taken), `mdr` the CALL's; `d2`, `d3`, `a2`, `a3` not given
-  are the lab's markers (`0x22222222`, `0x33333333`, `0xaaaa2222`, `0xaaaa3333`).
+  on E143) unless `sp` is given, `pc` the trampoline, `psw` 0 (no interrupt is taken), `mdr` the CALL's unless `mdr`
+  is given; `d2`, `d3`, `a2`, `a3` not given are the lab's markers (`0x22222222`, `0x33333333`, `0xaaaa2222`,
+  `0xaaaa3333`).
+- `sp` (since 2026-12-13): `"scratch+OFF"`, the CALL's `sp` in the call's own scratch, a frame the call allocates in
+  the lab's data ring and puts back after it: word-aligned, `OFF` at least the frame's size (the CALL's stores below
+  it) and room above it for the return address and the `stack` words, which go there in place of the harness stack;
+  the return is checked against it (`regs.sp` at the return is it). A free address is refused, since the frame's
+  bytes there would stay written; the callee's own frames below `OFF` are the caller's to size (deeper ones write the
+  ring below the scratch, which is not put back).
+- `mdr` (since 2026-12-13): a word, or a scratch reference, put in `mdr` after the trampoline's CALL wrote the return
+  address there: what code at the entry that reads `mdr` sees (the lab's own hooks find their caller that way). The
+  CALL runs as a single step first, so a stop or a hook at the entry ends or answers as without it; a `retf` returns
+  to the given `mdr`, not to the trampoline, so such a call ends at a stop, on its budget or in a fault.
 - `frame`: `[mask, size]` of the CALL; by default the one every `call` (d16 and d32) to `fn` in the image uses, and
   refused when its call sites use several or none (a patch's own function nobody calls with CALL needs it given).
 - `stack`: words stored from the harness stack's `(4,sp)` up before the CALL (at most 256).
@@ -929,27 +940,36 @@ a callee that reaches one answers `UnloadedCode`, its message saying the session
 false`, and every later run or write answers `HostStopped`. A standalone machine (`--serve`) refuses `call`: it has no
 harness; write a stub, `reset {regs}` and `cont {stops}` there.
 
-**A call at a debug stop.** A debug stop (a breakpoint's or a watchpoint's) is inside a tick: the lab is inside a call of its own (its `call_depth`
-is 1 or more), whose frames are live on the harness stack below the top where a call's CALL writes, the CPU may hold
-state the 16 registers do not show (the flags' undefined bits and the PSW hazard a `mov` to `psw` leaves, which a
-register write clears: `src/core/cpu.mjs` `setRegs`), and the stand-ins are in the middle of their work. So a call there
-also puts back the CPU's whole context (the machine's `cpuContext`: every CPU word, the run loop's flags but the
-interrupt request, the interpreter's TB-start record, a pending debug stop) and the harness stack (512 KiB under its
-top), and it ends before any lab hook but the builtins memset and memcpy and `prop_get` (the property read, which
-answers from the property map or runs the read natively and changes only its own logs) answers: `CallHooked`, its detail
-naming the hook, with everything put back. Measured (X, `test/test_tools.mjs`, 2026-11-14): on E143 the settings getter
-for id 24 called at a breakpoint on it gives 3, as between ticks, and every later step's lab time and frame, the harness
-stack at the stop and 64 MiB of DRAM at the end equal the run without the call; with the harness stack not put back the
-resumed step faults (fault 3), and on E147 a call of the getter at the EXIF fill site's stop in S2 leaves the rest of
-the shot and its Exif unchanged. At a watchpoint's stop (since 2026-11-16) the call runs the same way once the stopping
-watchpoint is cleared (the session's `break:off`, the live op's `watch` without it); where the harness's own single
-step met the watchpoint (a pass-through observer's instruction, `src/lab/sim.mjs` `s`), the step left a debug stop
-pending that the call's own continue would take at once, so the call drops it and the context puts it back. Measured
-(X, `test/test_tools.mjs`): on E143 the getter called at a continue's watch stop on the stack and at the watch stop in
-the step of `obs-vt4` (its `movm` pushing, in the MENU press) gives 3, and every later step, the harness stack and 64
-MiB of DRAM at the end equal the run without the call; with the pending stop left the call ends at the trampoline at
-once (`FirmwareError` "stopped at 0xa2100000"). The live op answers the same (`test/test_call.mjs`, `test/test_live.mjs`
-over `--attach`).
+**A call at a debug stop.** A debug stop (a breakpoint's or a watchpoint's) is inside a tick: the lab is inside a call
+of its own (its `call_depth` is 1 or more), whose frames are live on the harness stack below the top where a call's CALL
+writes, the CPU may hold state the 16 registers do not show (the flags' undefined bits and the PSW hazard a `mov` to
+`psw` leaves, which a register write clears: `src/core/cpu.mjs` `setRegs`), and the stand-ins are in the middle of their
+work. So a call there also puts back the CPU's whole context (the machine's `cpuContext`: every CPU word, the run loop's
+flags but the interrupt request, the interpreter's TB-start record, a pending debug stop) and the harness stack (512 KiB
+under its top), and it ends before any lab hook but the builtins memset and memcpy, `prop_get` (the property read, which
+answers from the property map or runs the read natively and changes only its own logs), the kernel's prints (`printf_x`,
+`printf_d`, `puts`, `puts2`), `errlog` and `clk_ctrl` answers: `CallHooked`, its detail naming the hook, with everything
+put back. The prints, `errlog` and `clk_ctrl` (since 2026-12-13, `src/debug/call.mjs` AT_STOP_HOOKS, D) read their
+arguments and memory, append to the kernel's event and error logs and answer 0 or nothing; the run reads those logs back
+(a step fails on an unexpected error-log entry), so at a stop the call takes their new entries into its `prints` and
+`errlog` and cuts the logs back to where they were. The others stay refused: the RTOS calls and S-HEAP move queues,
+flags and the heap, the observers record the state the session reads, and the device and application stand-ins hold
+state in the middle of the tick (X, `test/test_call.mjs`, 2026-12-13: on E143 at a watchpoint's stop `puts`, `errlog`
+and `clk_ctrl` answer with their entries in the call's answer and the kernel's logs as before, `S-HEAP malloc` and
+`S-HEAP free` end as `CallHooked`, and the session's memory after equals a session's without the calls; a `puts` between
+ticks leaves its print in the log, the control). Measured (X, `test/test_tools.mjs`, 2026-11-14): on E143 the settings
+getter for id 24 called at a breakpoint on it gives 3, as between ticks, and every later step's lab time and frame, the
+harness stack at the stop and 64 MiB of DRAM at the end equal the run without the call; with the harness stack not put
+back the resumed step faults (fault 3), and on E147 a call of the getter at the EXIF fill site's stop in S2 leaves the
+rest of the shot and its Exif unchanged. At a watchpoint's stop (since 2026-11-16) the call runs the same way once the
+stopping watchpoint is cleared (the session's `break:off`, the live op's `watch` without it); where the harness's own
+single step met the watchpoint (a pass-through observer's instruction, `src/lab/sim.mjs` `s`), the step left a debug
+stop pending that the call's own continue would take at once, so the call drops it and the context puts it back.
+Measured (X, `test/test_tools.mjs`): on E143 the getter called at a continue's watch stop on the stack and at the watch
+stop in the step of `obs-vt4` (its `movm` pushing, in the MENU press) gives 3, and every later step, the harness stack
+and 64 MiB of DRAM at the end equal the run without the call; with the pending stop left the call ends at the trampoline
+at once (`FirmwareError` "stopped at 0xa2100000"). The live op answers the same (`test/test_call.mjs`,
+`test/test_live.mjs` over `--attach`).
 
 **Settings by the firmware's own names (`setting`).** The firmware names every setting id in a table of 52-byte
 records in container block 2, which the lab does not load (`docs/om1-settings-spec.md` section 10). The node hosts
@@ -1407,9 +1427,9 @@ rest of the line.
 | `restart[:card=FILE]` | a new session in this process on the same `--nvram` file and card (or the card FILE from now on, in the slot); after `power:off` the camera's power-on, the mode dial, creative dial, still / movie switch and (E143) Fn lever where they were (the record's `carried`); without `power:off` before it a battery pull, a fresh start at the idle positions |
 | `shot:FILE.png` | the last published frame of the display shown (`--device`, the eye sensor) as an RGB PNG, the pixels `GET /api/frame` gives; the record's `device` and `size` say which, and its `source` says in words what the picture is (the lab's composite; S-SCENE's drawn scene or black once its live view has been on, no live-view image before, never a sensor image) |
 | `setting:ID`, `setting:NAME` | a setting's value by the getter, with its id and the firmware's name for it (the debug route's `setting` op, The debug API): `setting:44`, `setting:MODE_MOVIE`; the record's `setting` is `{id, name, value, hex}`. A name is the body's own, read from its firmware; one the body lacks is a usage error before the boot. Play's `GET:` and `SET:` take a name too (`SET:MODE_SLEEP=60`), and their records carry `setting` `{id, name, value}` |
-| `read:ADDR:LEN`, `call:FN[:d0=..,a0=..,limit=N,space=..]` | the debug route's `read` and `call` ops (The debug API); the call's registers are `d0`..`d3` and `a0`..`a3`, `space=notation\|runtime` says how to read an address outside the image's two ranges; `entry=PC`, `stop=PC` (repeatable) and `frame=MASK/SIZE` make a call into the middle of a function or one that ends at a stop pc |
+| `read:ADDR:LEN`, `call:FN[:d0=..,a0=..,limit=N,space=..]` | the debug route's `read` and `call` ops (The debug API); the call's registers are `d0`..`d3` and `a0`..`a3`, `space=notation\|runtime` says how to read an address outside the image's two ranges; `entry=PC`, `stop=PC` (repeatable) and `frame=MASK/SIZE` make a call into the middle of a function or one that ends at a stop pc; `mdr=V` is `mdr` at the entry (a free `sp` needs the scratch: `call:@FILE`'s `sp`) |
 | `dump:ADDR:LEN:FILE` | LEN bytes (at most 64 MiB) from ADDR into FILE through the route's `read`, 64 KiB at a time; the record has `file`, `addr`, `len`, `sha256`, and for the ranges the boot does not load or is not shown to load under the loaded-ranges mode `unloaded` (`[{lo, hi, kind}]`) and `fill`: their bytes are S-STALERAM's fill, not anything a camera holds. A read that fails fails the step and writes no file |
-| `call:@FILE` | the `call` op's whole request read from FILE as JSON (`fn`, `space`, `entry`, `stops`, `regs`, `stack`, `frame`, `mem`, `read`, `restore`, `limit`, `scratch`; another field or a refused value is a usage error before the boot); one with `mem` is a poke |
+| `call:@FILE` | the `call` op's whole request read from FILE as JSON (`fn`, `space`, `entry`, `stops`, `regs`, `sp`, `mdr`, `stack`, `frame`, `mem`, `read`, `restore`, `limit`, `scratch`; another field or a refused value is a usage error before the boot); one with `mem` is a poke |
 | `write:ADDR=HEX` | the debug route's `write`: allowed but **a poke**, listed in the summary and named on the last line |
 | `card-ls`, `card-get:DOS/PATH=LOCAL`, `exif:DOS/PATH` | the card as it stands, read by `refs/volume.mjs`; a JPEG's Exif fields by `refs/exif.mjs` |
 | `expect:gui=NAME`, `expect:gui~TEXT` | the GUI state's name is NAME, or contains TEXT |
@@ -1519,7 +1539,7 @@ stop ends there: its record has `stopped` (`kind` break or watch, `pc` where the
 `phase` `debug`. The next tokens then run at the stop: `read:`, `write:`, `dump:`, `expect:...`, `card-ls`, `card-get:`,
 `exif:`, `shot:`, `trace:`, `break:` (`break:off` before `resume` at a pc the firmware keeps reaching) and, at a
 breakpoint's stop, `call:` (A call at a breakpoint's stop, The debug API: the CPU's whole context and the harness stack
-put back, a lab hook other than memset, memcpy and `prop_get` ending it as `CallHooked`); any other token (one that runs
+put back, a lab hook outside memset, memcpy and AT_STOP_HOOKS ending it as `CallHooked`); any other token (one that runs
 lab time, `card:`, `power:off`, `restart`) is refused there. A `call:` between ticks runs with the traces armed: its own
 arrivals and accesses are recorded in its record, at the lab time it ran (a call takes none), while the debug
 breakpoints do not stop it (the call op takes the live debugger's hook off while it runs; its `stop=` pcs are its stops,

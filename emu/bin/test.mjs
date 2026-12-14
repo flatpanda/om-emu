@@ -2025,6 +2025,15 @@ if (take("the power manager's later inits (H-PWRLATER)")) {
   [...pw.bad, ...pw.skipped.map((x) => `SKIPPED ${x}`)].forEach((x) => console.log('  ', x));
   bad += pw.bad.length;
 }
+// the burst-fps delta between E143 and E146 on their unpacked blocks (test_burstfps.mjs;
+// analysis/feature-gap/README.md step 2): TAKE's readout gate, the mode record's new byte, the fps writer and choice
+if (take("the burst-fps delta (E143, E146)")) {
+  const { burstFpsUnits } = await import('../test/test_burstfps.mjs');
+  const bf = await burstFpsUnits();
+  console.log(`the burst-fps delta (E143, E146): ${bf.checks - bf.bad.length}/${bf.checks}`);
+  bf.bad.forEach((x) => console.log('  ', x));
+  bad += bf.bad.length;
+}
 // the firmware map (bin/fwmap.mjs) and the machine's coverage option
 if (take("firmware map")) {
   const { fwmapUnits, fwmapFirmware } = await import('../test/test_fwmap.mjs');

@@ -3400,6 +3400,47 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    time mode by default (12.5 s against 3.4 s for `DOWN MENU MENU`, X, and its checked references are the M8
    path's); play's status on the ListMenu bodies other than E143 could read the same record.
 
+164. **Nav's menu fields on the 15 Menu_Viewer bodies: the viewer's info record by rule** (2026-12-14,
+   `src/fw/facts.mjs` menuViewerRecord, `src/lab/nav.mjs` menuRecord and decode_viewer, `host/navcli.mjs`;
+   `test/test_facts.mjs` MENU_VIEWER_FOUND, `test/test_nav.mjs` navSession and navCli). Answers finding 163's open item.
+   - *The record.* The Menu_Viewer (its traces name it, E144 `0x61271ed2..` "Menu_Viewer::...", D) keeps an info
+     struct inside the viewer object and hands it to the variable setter (E143's `0x51090ea1` at the port's place) as
+     one variable after each update: E144 49 of 4484 bytes from viewer + 5752 (`0x50e69b65`), E122 49 of 3742 from
+     viewer + 4992 (`0x50c81dba`), E142 and E140 47 of 4304 (D; the call the setter's probe in OPEN observed on each of
+     the 15, X). The variables 7, 26, 27 and 227 the open sets too are other parts (7's bytes 6..7 change over the
+     tab steps, 26, 27 and 227 not over OPEN, five DOWNs, RIGHT and seven DOWNs, X on E144). Every image but the
+     ListMenu four holds one row part (the function that builds the record's rows), whose start clears two arrays of
+     seven u16 and two of seven 74-byte records from `add <rec>,d0` (E144 `0x50e6a03c`: rec 5752, the arrays at 94
+     and 108, the label and value records at 122 and 640; the 12 others 66, 80, 94 and 612, D); the rule anchors on
+     it and takes the one setter call with the same offset within `0x1000` bytes before it (the 12 hold a second,
+     another viewer's, E122 `0x50c6adb9` 56 of 3182, which the open does not make, X).
+   - *Row.* The row part's loop over the seven rows writes the cursor's style (1 or 2, nonzero) at the row whose item
+     is the second layer's cursor, into the first array on layer 1 and into the second on layer 2, and 0 elsewhere
+     and on layer 0, the tab column's (E144 `0x50e6a2be..0x50e6a2f3`, E122 `0x50c82489..0x50c824b8`, D; layer the
+     model's vtable +4, the cursor its second cursor object's +4). Nav's cursor_row is that row, null on layer 0.
+   - *Tab, two forms.* On E144, E139 and E134 the tab part writes 1 at the current tab's place of a u16 array (4342),
+     0 at the others', on every layer (E144 `0x50e69fb8..0x50e6a00c`, D). On the 12 others the tab part has a branch
+     per tab count (four, five, six: flags at 6, 14, 24 and icons at 36, 44, 54, read from its clear loops) and a tab
+     table (E122 `0x60f687d0`, 6 entries of 8 bytes: id and three icons; E137 `0x6109752e`, 10 bytes, four icons, D).
+     On layer 0 E122's branches write the layer-0 icon for each tab and the flag 1 for the current one; on the other
+     layers no flag, the table's current icon for the current tab and its other icon for the rest (E122
+     `0x50c8204c..0x50c820a4`, D); E137's six-tab branch writes no flag on any layer and the current tab's icon from
+     a column of its own on each (`0x50d70c06..0x50d70c53`, D). Nav's tab_index is the flag's place, else the one tab
+     whose icon is of a table column no other tab's is (the table's icons are distinct, checked).
+   - *Page.* None: the record has no page number (Shooting Menu 1 on E144 holds its seven rows and DOWN from the last
+     wraps to the first, X), so page and pages stay null, and tab_id too (the tab table's ids are the viewer's own:
+     E144's 0, 1, 2, 3, 4, 6, 7, X, not the menu tables' of `M.tabs`). The step line prints the tab as `tab #<index>`.
+   X (`test/test_nav.mjs` on the 15): tab #0 row null after OPEN (Shooting Menu 1, cursor on the tab column), tab #1
+   row null with other labels after DOWN, tab #1 row 0 after RIGHT on layer 1; `bin/nav.mjs 'DOWN RIGHT DOWN LEFT
+   DOWN DOWN'` on E122 and E137 reads row 1 after the second DOWN, row null after LEFT, then tab #2 and #3 (E144's
+   second DOWN goes to row 2, Shooting Menu 2's row 1 passed over, X). Controls
+   (`test/test_facts.mjs`, E122): the setter call's size load made nops finds no call, and the six-tab branch's table
+   moved by one entry reads two tables (each an error, not a guess); the ListMenu four hold no row part.
+   **Open.** The Custom Menu's sub-tabs (E144's A1, A2, A3 move a u16 flag at 4466.. on its own layer, and its second
+   layer's update sets no variable 49, X) are not decoded; the layer itself is read only through the row arrays (null
+   row on layer 0); on E144's Setup Menu DOWN from row 6 goes to row 1 (X, not read why); the labels' and values'
+   records are read in the ListMenu record's order (type, image, string; I).
+
 
 
 ## Per-body status

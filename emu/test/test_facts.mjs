@@ -47,7 +47,7 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { queueIds, menuRecords } from '../src/fw/facts.mjs';
+import { queueIds, menuRecords, menuViewerRecord } from '../src/fw/facts.mjs';
 import { imageBase, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
@@ -1114,6 +1114,22 @@ const MENU_VAR_SET_E143 = 0x51090EA1;
 const MENU_RECORDS_FOUND = { E143: [[184, 1708, 277, 108], [226, 2428, 277, 108]], E146: [[185, 1708, 278, 108], [227, 2428, 278, 108]],
   E147: [[190, 1932, 283, 124], [232, 2684, 283, 124]], E148: [[192, 1708, 285, 108], [234, 2428, 285, 108]],
   ...Object.fromEntries(['E144', 'E139', 'E134', 'E137', 'E142', 'E140', 'E125', 'E130', 'E133', 'E122', 'E145', 'E129', 'E132', 'E118', 'E120'].map((c) => [c, []])) };
+// The Menu_Viewer's info record (src/fw/facts.mjs menuViewerRecord at the port's place of E143's variable setter;
+// src/lab/nav.mjs decode_viewer, docs/model-survey.md finding 164): [the setter's call, id, size, the record's offset
+// in the viewer, r1, r2, labels, values, the tab part: its flags' offset, or [flags, icons, n] of each tab icons
+// branch and the tab table's entries x icons]. E144 (D: 0x50e69b65, 0x50e6a03c, 0x50e69fba) and E122 (D: 0x50c81dba,
+// 0x50c821ea, 0x50c82028) read by hand; the calls the setter's probe in nav's OPEN observed on each (X); none on the
+// ListMenu bodies (no row part)
+const VIEWER_ICONS = [[6, 36, 4], [14, 44, 5], [24, 54, 6]];
+const MENU_VIEWER_FOUND = { E143: null, E146: null, E147: null, E148: null,
+  E144: [0x50E69B65, 49, 4484, 5752, 94, 108, 122, 640, 4342], E139: [0x50E0F108, 49, 4484, 5752, 94, 108, 122, 640, 4342],
+  E134: [0x50E46739, 49, 4484, 5752, 94, 108, 122, 640, 4342],
+  E137: [0x50D708D0, 49, 4300, 5548, 66, 80, 94, 612, VIEWER_ICONS, '6x4'], E142: [0x50DEFB1B, 47, 4304, 5556, 66, 80, 94, 612, VIEWER_ICONS, '6x4'],
+  E140: [0x50DE8091, 47, 4304, 5556, 66, 80, 94, 612, VIEWER_ICONS, '6x4'], E125: [0x50E59049, 49, 4300, 5548, 66, 80, 94, 612, VIEWER_ICONS, '6x4'],
+  E130: [0x50D583FC, 49, 4304, 5556, 66, 80, 94, 612, VIEWER_ICONS, '6x4'], E133: [0x50D8E1F8, 49, 4304, 5556, 66, 80, 94, 612, VIEWER_ICONS, '6x4'],
+  E145: [0x50D583C8, 49, 4304, 5568, 66, 80, 94, 612, VIEWER_ICONS, '6x4'], E129: [0x50D1951C, 49, 4304, 5568, 66, 80, 94, 612, VIEWER_ICONS, '6x4'],
+  E132: [0x50D2AB82, 49, 4304, 5568, 66, 80, 94, 612, VIEWER_ICONS, '6x4'], E118: [0x50C6C641, 49, 3742, 4992, 66, 80, 94, 612, VIEWER_ICONS, '6x3'],
+  E120: [0x509ECEE0, 49, 3742, 4992, 66, 80, 94, 612, VIEWER_ICONS, '6x3'], E122: [0x50C81DBA, 49, 3742, 4992, 66, 80, 94, 612, VIEWER_ICONS, '6x3'] };
 // The touch register list (touch_regs; src/fw/facts.mjs touchRegList): E118's power-up list's op 9 (D: 0x502e4eee,
 // the table 0x615de290, `cmp 10,d3; blt`, {0x48, 0x1c, b0, b1}); none on E120, E122 and E143 (X: the transport's
 // open has no other caller there)
@@ -1398,6 +1414,27 @@ export function factsTests() {
       if (code === 'E143') {
         const cut = img.slice(); cut.fill(0xcb, 0x11BE1B9, 0x11BE1BC);
         ok(same(mr(cut), [[184, 1708, 277, 108]]), `E143 control: the record's size load made nops reads ${JSON.stringify(mr(cut))}`);
+      }
+    }
+    // the Menu_Viewer's info record; the controls on E122: the record's setter call's size load (`mov 3742,d1`,
+    // 0x50c81db7) made nops finds no setter call, and the six-tab branch's table moved one entry on (its `add
+    // 0x60f687d0,a0` at 0x50c82055 made 0x60f687d8) reads two tables
+    if (Object.hasOwn(MENU_VIEWER_FOUND, code) && (code === 'E143' || PORTS[code])) {
+      const mv = (b) => {
+        const r = menuViewerRecord(b, at(MENU_VAR_SET_E143));
+        if (r === undefined) return null;
+        const t = r.tab.kind === 'flags' ? [r.tab.at] : [r.tab.branches.map((x) => [x.flags, x.icons, x.n]), `${r.tab.table.length}x${r.tab.table[0].length}`];
+        return [r.site, r.id, r.size, r.offset, r.rows.r1, r.rows.r2, r.labels, r.values, ...t];
+      };
+      const tryMv = (b) => { try { return mv(b); } catch (e) { return e.message; } };
+      const got = tryMv(img);
+      ok(same(got, MENU_VIEWER_FOUND[code]), `${code}: menuViewerRecord ${JSON.stringify(got)}, found ${JSON.stringify(MENU_VIEWER_FOUND[code])}`);
+      if (code === 'E122') {
+        const cut = img.slice(); cut.fill(0xcb, 0xC81DB7, 0xC81DBA);
+        const moved = img.slice(); moved[0xC82057] = 0xd8;
+        const [c, m] = [tryMv(cut), tryMv(moved)];
+        ok(img[0xC82055] === 0xfc && img[0xC82057] === 0xd0 && /0 setter calls for the record at 4992/.test(c) && /reads 2 tab tables/.test(m),
+          `E122 controls: the setter's size load made nops ${JSON.stringify(c)}; the six-tab branch's table moved ${JSON.stringify(m)}`);
       }
     }
     if (QUEUE_IDS_FOUND[code]) {

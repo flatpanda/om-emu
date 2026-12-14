@@ -2281,6 +2281,123 @@ export function menuRecords(img, setter) {
   return found;
 }
 
+// The Menu_Viewer's info record (src/lab/nav.mjs menuRecord and decode_viewer, bin/nav.mjs's menu fields on the 15
+// bodies whose menu is the Menu_Viewer, fact gui_states.menu 0x1102; docs/model-survey.md finding 164), read from three
+// places of the viewer's code (D, E144 and E122 the references; the traces name it, E144 0x61271ed2.. "Menu_Viewer::"):
+// - the row part, which clears the rows' cursor arrays and their label and value records at its start: `mov a0,d0;
+//   add <rec>,d0; mov d0,(n,sp); add <r1>,d0; ...; mov 14,d1; call; mov (n,sp),d0; mov 14,d1; add <r2>,d0; ...;
+//   call; mov (n,sp),d0; mov 518,d1; add <labels>,d0; ...; call; mov (n,sp),d0; mov 518,d1; add <values>,d0` (E144
+//   0x50e6a03c: rec 5752, r1 94, r2 108, labels 122, values 640; E122 0x50c821ea: 4992, 66, 80, 94, 612). Its loop
+//   over the seven rows writes, at the row whose item is the cursor's, the cursor's style to r1 on layer 1 and to r2
+//   on layer 2 (u16 each; the other rows and every row on layer 0, the tab column's, get 0: E144
+//   0x50e6a2be..0x50e6a2f3, E122 0x50c82489..0x50c824b8, D); the label and value records are seven of 518 / 7 = 74
+//   bytes;
+// - the setter's call for the record, `mov (a0),d2; add <rec>,a2; mov a2,a0; exth d2; mov d2,a1` (E144, E139, E134)
+//   or `mov (a0),d2; add <rec>,a3; exth d2; mov d2,a1; mov a3,a0` (the others), then `mov <id>,d0; mov <size>,d1;
+//   call setter`, with the row part's rec, within SET_SPAN bytes before the row part (the viewer's update: E144
+//   0x50e69b65, 0x4d7 bytes before, 49 of 4484 bytes; E122 0x50c81dba, 0x430 before, 49 of 3742; E142 and E140 47 of
+//   4304). The 12 others hold a second call of the form with the same offset, another viewer's (E122 0x50c6adb9: 56
+//   of 3182, 0x17431 bytes before; E137 56 of 3202), which the open does not make (X, a probe of the setter on each);
+// - the tab part, in one of two forms. Tab flags (E144, E139, E134): `mov <tabs>,a0; add a1,a0; mov 1,d0; movhu
+//   d0,(d3,a0)` within TAB_SPAN bytes after an `add <rec>,dn`: the u16 array whose entry for the current tab is 1 on
+//   every layer, 0 for the others (E144 0x50e69fb8..0x50e6a00c, D). Tab icons (the other 12): the part's start clears
+//   a pair of u16 arrays per tab count, `add <rec>,dn; ...; mov <flags>,a0; add dn,a0; setlb; ...; cmp N,dn; llt`
+//   with a2 at rec + <icons> (the last `mov imm8,a2` before; E122 and E137: flags 6, 14, 24 and icons 36, 44, 54 for
+//   four, five and six tabs), then one branch per count loops over the tab table, entries of 8 (`asl 3`, E122) or 10
+//   bytes (`mul 10`, E137) at `add <table>,an` (N entries, the loop's `cmp N,dn; lcs`) of {id, icons...}. On layer 0
+//   E122's write the layer-0 icon and the flag 1 for the current tab, 0 for the others; on the other layers the
+//   current tab's icon of one column and the others' of another, and no flag (E122 0x50c8204c..0x50c820a4, D); E137's
+//   six-tab branch writes no flag on any layer and the current tab's icon from a column of its own on each
+//   (0x50d70c06..0x50d70c53, D). Returns {site (the setter's call, disassembly notation), id, offset (rec), size,
+//   rows: {r1, r2}, labels, values, stride, tab: {kind: 'flags', at} | {kind: 'icons', branches: [{flags, icons, n}],
+//   table: [[icon, ...] per entry]}}, or undefined where no row part is held (the ListMenu bodies); throws for two row
+//   parts, a setter call or tab part not found once, a clear loop without its count or icon array, other than one
+//   tab table read, or a table whose icons are not distinct
+const VIEWER_ROWS = [0xf1, 0xd0, 0xfa, 0xc0, null, null, 0x42, null, 0x28, null, 0x42, null, 0xf1, 0xe0, 0x00, 0x85, 0x0e];
+const VIEWER_ROWS_R2 = [0x58, null, 0x85, 0x0e, 0x28, null, 0x42, null, 0xf1, 0xe0, 0x00];
+const VIEWER_ROWS_REC = [0x58, null, 0x2d, 0x06, 0x02, 0x28, null];
+const VIEWER_SETS = [[0x78, 0xfa, 0xd2, null, null, 0x98, 0x1a, 0xf1, 0xe9], [0x78, 0xfa, 0xd3, null, null, 0x1a, 0xf1, 0xe9, 0x9c]];
+const VIEWER_TAB_FLAGS = [0x24, null, null, 0xf1, 0x74, 0x80, 0x01, 0xf4, 0xcc];
+const SET_SPAN = 0x1000, TAB_SPAN = 0xc0, TAB_LOOP_SPAN = 0x80, TAB_CLEAR_SPAN = 0x30, TAB_PART_SPAN = 0x300, VIEWER_ROW_RECORDS = 7, VIEWER_RECORDS_SIZE = 518;
+export function menuViewerRecord(img, setter) {
+  const imm16 = (o) => img[o] | img[o + 1] << 8, z = setter - 0x50000000, { base } = imageBase(img);
+  const heads = [];
+  for (let o = img.indexOf(0xf1); o >= 0; o = img.indexOf(0xf1, o + 1)) {
+    if (!bytesAt(img, o, VIEWER_ROWS)) continue;
+    const c1 = callAt(img, o + VIEWER_ROWS.length);
+    if (!c1) continue;
+    const p2 = o + VIEWER_ROWS.length + c1.len, c2 = callAt(img, p2 + VIEWER_ROWS_R2.length);
+    if (!bytesAt(img, p2, VIEWER_ROWS_R2) || img[p2 + 1] !== img[o + 7] || !c2) continue;
+    const p3 = p2 + VIEWER_ROWS_R2.length + c2.len;
+    if (!bytesAt(img, p3, VIEWER_ROWS_REC) || img[p3 + 1] !== img[o + 7]) continue;
+    const p4 = p3 + VIEWER_ROWS_REC.length + 12, c3 = callAt(img, p4 - 7);      // mov d0,(m,sp); mov d0,a0; clr d0; call
+    if (c3?.len !== 7 || !bytesAt(img, p4, VIEWER_ROWS_REC.slice(0, 5)) || img[p4 + 1] !== img[o + 7]) continue;
+    heads.push({ at: o, rec: imm16(o + 4), r1: img[o + 9], r2: img[p2 + 5], labels: img[p3 + 6], values: null, p4 });
+  }
+  if (heads.length > 1) throw new Error(`menuViewerRecord: ${heads.length} Menu_Viewer row parts (${heads.map((h) => h8(0x50000000 + h.at)).join(', ')}), want one`);
+  if (!heads.length) return undefined;
+  const h = heads[0], rec = h.rec;
+  // the values' add: imm8 (28 nn) or imm16 (fa c0 nnnn)
+  const v = h.p4 + 5;
+  h.values = img[v] === 0x28 ? img[v + 1] : img[v] === 0xfa && img[v + 1] === 0xc0 ? imm16(v + 2) : null;
+  if (h.values === null) throw new Error(`menuViewerRecord: the row part ${h8(0x50000000 + h.at)} adds no immediate for the value records at ${h8(0x50000000 + v)}`);
+  const sets = [];
+  for (let o = img.indexOf(0x78); o >= 0; o = img.indexOf(0x78, o + 1)) {
+    if (!VIEWER_SETS.some((f) => bytesAt(img, o, f)) || imm16(o + 3) !== rec) continue;
+    let p = o + 9, id;
+    if (img[p] === 0x80) { id = img[p + 1]; p += 2; } else if (img[p] === 0x2c) { id = imm16(p + 1); p += 3; } else continue;
+    if (img[p] !== 0x2d) continue;
+    const size = imm16(p + 1), c = callAt(img, p + 3);
+    if (c?.to === z && o < h.at && h.at - o <= SET_SPAN) sets.push({ site: 0x50000000 + p + 3, id, size });
+  }
+  if (sets.length !== 1) throw new Error(`menuViewerRecord: ${sets.length} setter calls for the record at ${rec} of the viewer (${sets.map((s) => `${h8(s.site)} ${s.id}/${s.size}`).join(', ')}), want one`);
+  const adds = [];                                     // add rec,dn (fa c0..c3 rec)
+  for (let o = img.indexOf(0xfa); o >= 0; o = img.indexOf(0xfa, o + 1)) if (img[o + 1] >= 0xc0 && img[o + 1] <= 0xc3 && imm16(o + 2) === rec) adds.push(o);
+  const near = (o) => adds.some((a) => a < o && o - a <= TAB_SPAN);
+  const flags = [];
+  for (let o = img.indexOf(0x24); o >= 0; o = img.indexOf(0x24, o + 1)) if (bytesAt(img, o, VIEWER_TAB_FLAGS) && near(o)) flags.push(imm16(o + 1));
+  let tab;
+  if (flags.length) {
+    if (new Set(flags).size !== 1) throw new Error(`menuViewerRecord: tab flag arrays at ${[...new Set(flags)].join(', ')}, want one`);
+    tab = { kind: 'flags', at: flags[0] };
+  } else {
+    // the clear loops at the tab part's start: `add <rec>,dn; [mov <icons>,a2;] add dn,a2; mov <flags>,a0; add dn,a0;
+    // setlb; ...; movhu dz,(d1,a0); movhu dz,(d1,a2); ...; cmp N,dn; llt`, <icons> the last `mov imm8,a2` before
+    const branches = [];
+    let first = null;
+    for (const a of adds) {
+      for (let p = a + 4; p < a + 4 + 8; p++) {
+        if (img[p] !== 0x90 || img[p + 2] !== 0xf1 || (img[p + 3] & 0xf0) !== 0x60 || img[p + 4] !== 0xdb) continue;
+        let n = null, icons = null;
+        for (let q = p + 5; q < p + 5 + 0x14 && n === null; q++) if ((img[q] & 0xf0) === 0xa0 && (img[q] & 3) === (img[q] >> 2 & 3) && img[q + 2] === 0xd0) n = img[q + 1];
+        for (let q = p - 2; q > p - TAB_CLEAR_SPAN && icons === null; q--) if (img[q] === 0x9a) icons = img[q + 1];
+        if (n === null || icons === null) throw new Error(`menuViewerRecord: the tab clear loop ${h8(0x50000000 + p)} has no ${n === null ? 'count' : 'icon array'}`);
+        branches.push({ flags: img[p + 1], icons, n });
+        first ??= p;
+      }
+    }
+    if (!branches.length) throw new Error(`menuViewerRecord: no tab part for the record at ${rec} of the viewer (neither tab flags nor tab clear loops)`);
+    const tables = new Map();
+    for (let p = first; p < first + TAB_PART_SPAN; p++) {
+      const stride = img[p] === 0xf8 && (img[p + 1] & 0xfc) === 0xc0 && img[p + 2] === 0x03 ? 8 : img[p] === 0xf9 && (img[p + 1] & 0xfc) === 0x14 && img[p + 2] === 0x0a ? 10 : 0;
+      if (!stride || img[p + 3] !== 0xf1 || (img[p + 4] & 0xf0) !== 0xe0 || img[p + 5] !== 0xfc || (img[p + 6] & 0xfc) !== 0xd0) continue;
+      let count = null;
+      for (let q = p + 11; q < p + 11 + TAB_LOOP_SPAN && count === null; q++) if ((img[q] & 0xf0) === 0xa0 && (img[q] & 3) === (img[q] >> 2 & 3) && img[q + 2] === 0xd4) count = img[q + 1];
+      const at = u32(img, p + 7);
+      tables.set(`${h8(at)} ${stride} ${count}`, { at, stride, count });
+    }
+    const table = tables.size === 1 ? [...tables.values()][0] : null;
+    if (table === null || table.count === null) throw new Error(`menuViewerRecord: the tab part ${h8(0x50000000 + first)} reads ${tables.size} tab tables (${[...tables.keys()].join(', ')}), want one with its count`);
+    const at = table.at - base, icons = [];
+    for (let k = 0; k < table.count; k++) icons.push(Array.from({ length: table.stride / 2 - 1 }, (_, c) => imm16(at + table.stride * k + 2 + 2 * c)));
+    const all = icons.flat();
+    if (new Set(all).size !== all.length) throw new Error(`menuViewerRecord: the tab table ${h8(table.at)}'s icons ${JSON.stringify(icons)} are not distinct`);
+    tab = { kind: 'icons', branches: branches.sort((x, y) => x.flags - y.flags), table: icons };
+  }
+  return { ...sets[0], offset: rec, rows: { r1: h.r1, r2: h.r2 }, labels: h.labels, values: h.values,
+    stride: VIEWER_RECORDS_SIZE / VIEWER_ROW_RECORDS, tab };
+}
+
 // The touch panel controller's interrupt wait (fact 'touch_int', src/lab/menu.mjs S-TPINTWAIT): the touch driver
 // waits for the controller's INT, a GIO pin, with a function of its own that clears a word W when called with d0 1,
 // then sleeps 2 ms at a time until `mov (W),d1; cmp 1,d1; beq` finds W 1 or d1 ms have passed on the us clock, and

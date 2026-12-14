@@ -5,7 +5,7 @@
 // setWaitSliceMs). screenshot writes through env.writeOutputs (PNG and zlib live in
 // checks/lib/png.mjs, so src/ stays Worker-safe); the session's out directory is a relative path the writer resolves.
 import { A, ON_LAB_MODEL, isUnmapped, refuseUnmapped } from '../fw/model.mjs';
-import { TOUCH_E143, OLYTASS_E143, touchWake, menuRecords } from '../fw/facts.mjs';
+import { TOUCH_E143, OLYTASS_E143, touchWake, menuRecords, menuViewerRecord } from '../fw/facts.mjs';
 import * as D from './display.mjs';
 import * as K from './kernel.mjs';
 import * as MM from './menu.mjs';
@@ -89,9 +89,11 @@ function connect_gate(image) {
 // and which holds every field decode_var226 and screen_of read (menu_layout's end: 2422 bytes, 2662 with 124-byte
 // labels). Each ListMenu body holds two viewers of the form; the other's record is shorter (E143 184, 1708 bytes; E147
 // 190, 1932) and the one kept is the record the Setup menu's open and DOWN set: E143's 226, E146's 227, E148's 234
-// (2428 bytes), E147's 232 (2684; X). The Menu_Viewer bodies hold no ListMenu viewer: none there, and the menu fields
-// stay null. E143's, the lab model's, is its own D (226 at 0x511be1bc; test/test_facts.mjs pins the rule there), not
-// scanned for: every play session on E143 observes it. Returns {id, size, site, label, layout} or null; throws for two
+// (2428 bytes), E147's 232 (2684; X). The Menu_Viewer bodies hold no ListMenu viewer; theirs is the Menu_Viewer's info
+// record (src/fw/facts.mjs menuViewerRecord; docs/model-survey.md finding 164), kind 'viewer', which decode_viewer
+// reads. E143's, the lab model's, is its own D (226 at 0x511be1bc; test/test_facts.mjs pins the rule there), not
+// scanned for: every play session on E143 observes it. Returns {id, size, site, label, layout} (a ListMenu record),
+// {kind: 'viewer', id, size, site, viewer} (the Menu_Viewer's) or null; throws for two
 const MENU_LABEL_SIZES = [108, 124];
 const MENU_RECORD_E143 = { site: 0x511BE1BC, id: VAR_MENU, offset: 4476, size: VAR_SIZE, label: { id: 277, size: 108 } };
 const menuRecordOf = new WeakMap();
@@ -101,7 +103,11 @@ export function menuRecord(image) {
   const all = menuRecords(image, VAR_SET).filter((r) => MENU_LABEL_SIZES.includes(r.label.size)).map((r) => ({ ...r, layout: menu_layout(r.label.size) }));
   const held = all.filter((r) => r.size >= r.layout.end);
   if (held.length > 1) throw new NavError(`menu record: ${held.length} ListMenu viewer records hold the menu fields (${held.map((r) => `${r.id} at ${h8(r.site)}`).join(', ')}), want one`);
-  const rec = held[0] ?? null;
+  let rec = held[0] ?? null;
+  if (rec === null) {
+    const v = menuViewerRecord(image, VAR_SET);
+    if (v) rec = { kind: 'viewer', id: v.id, size: v.size, site: v.site, viewer: v };
+  }
   menuRecordOf.set(image, rec);
   return rec;
 }
@@ -167,6 +173,37 @@ export function decode_var226(raw, img, layout = LAYOUT_E143) {
     out.cursor_memory_id = page >= 1 && page <= t.aux.length ? t.aux[page - 1] : null;
   }
   return out;
+}
+// The Menu_Viewer's info record as the viewer wrote it (rec: menuViewerRecord's; docs/model-survey.md finding 164):
+// tab_index, the tab column's place of the current tab (its flag 1 in the tab flags on every layer; in the tab icons
+// form its flag 1 where the branch writes one, else the one icon of its own column of the tab table), cursor_row,
+// the row whose cursor style is set on layer 1 or 2 (null on layer 0, the cursor on the tab column), layer (1 or 2 by
+// the row array holding the cursor, else 0), and the seven label and value records ([type, string, image] by the
+// ListMenu record's order, I). The Menu_Viewer keeps no page number in the record (its tabs scroll their
+// rows): page and pages stay null, as tab_id (the tab table's ids are the viewer's own, not the menu tables' M.tabs).
+const VIEWER_ROWS = 7;
+export function decode_viewer(raw, rec) {
+  const u = (o) => raw[o] | raw[o + 1] << 8, only = (xs) => (xs.length === 1 ? xs[0] : null);
+  const t = rec.tab, at = (base, n, test) => Array.from({ length: n }, (_, k) => k).filter((k) => test(u(base + 2 * k)));
+  let tab_index;
+  if (t.kind === 'flags') tab_index = only(at(t.at, VIEWER_ROWS, (x) => x === 1));
+  else {
+    // the flag 1 where the branch writes flags (layer 0), else the one tab whose icon is of a column of the tab table
+    // no other tab's is (the current tab's icon, D: E122 on layers 1 and 2, E137 on every layer of its six-tab branch)
+    const flags = t.branches.flatMap((b) => at(b.flags, b.n, (x) => x === 1));
+    const column = (x) => t.table.findIndex((row) => row.includes(x)) < 0 ? null : t.table.find((row) => row.includes(x)).indexOf(x);
+    const odd = t.branches.flatMap((b) => {
+      const cols = Array.from({ length: b.n }, (_, k) => u(b.icons + 2 * k)).filter((x) => x !== 0).map(column);
+      return cols.length > 2 && !cols.includes(null) ? cols.map((c, k) => (cols.filter((d) => d === c).length === 1 ? k : -1)).filter((k) => k >= 0) : [];
+    });
+    tab_index = flags.length ? only(flags) : only(odd);
+  }
+  const r1 = at(rec.rows.r1, VIEWER_ROWS, (x) => x !== 0), r2 = at(rec.rows.r2, VIEWER_ROWS, (x) => x !== 0);
+  const cursor_row = r1.length ? only(r1) : only(r2);
+  const recs = (base) => Array.from({ length: VIEWER_ROWS }, (_, k) => base + rec.stride * k).map((o) => [u(o), u(o + 4), u(o + 2)]);
+  const labels = recs(rec.labels), values = recs(rec.values), rows = labels.filter((x) => x[0]).length;
+  return { tab_index, tab_id: null, page: null, pages: null, page_id: null, cursor_row, f: null, rows, number: null,
+    labels: labels.slice(0, rows), values: values.slice(0, rows), layer: r1.length ? 1 : r2.length ? 2 : 0 };
 }
 // closed (GUI 0x0104), sub (a panel other than 329 shown last), popup, help, page; 'unknown' otherwise.
 export function screen_of(state, v, layout = LAYOUT_E143) {
@@ -775,7 +812,12 @@ export class NavSession {
     const lab = this.lab, s = lab.state();
     const out = { gui: h4(s), gui_name: lab.state_names.get(s) ?? '?', panel: lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null };
     let ids;
-    if (lab.var226 !== null) {
+    if (lab.var226 !== null && lab.menu_record.kind === 'viewer') {
+      const v = decode_viewer(lab.var226, lab.menu_record.viewer);
+      out.menu = {};
+      for (const k of ['tab_index', 'tab_id', 'page', 'pages', 'page_id', 'cursor_row', 'f', 'rows', 'number', 'labels', 'values', 'layer']) out.menu[k] = v[k];
+      ids = MM.MENU_MEMORY ?? [];
+    } else if (lab.var226 !== null) {
       const v = decode_var226(lab.var226, this.img, lab.menu_record.layout);
       out.menu = {};
       for (const k of ['tab_index', 'tab_id', 'page', 'pages', 'page_id', 'cursor_row', 'f', 'rows', 'number']) out.menu[k] = v[k];
@@ -786,7 +828,7 @@ export class NavSession {
     } else ids = MM.MENU_MEMORY ?? [];
     out.store = new Map();
     for (const sid of ids) out.store.set(sid, lab.get(sid));
-    out.screen = screen_of(out, lab.var226, lab.menu_record?.layout);
+    out.screen = screen_of(out, lab.menu_record?.kind === 'viewer' ? null : lab.var226, lab.menu_record?.layout);
     return out;
   }
 }

@@ -10,8 +10,10 @@
 //               step itself, with no WAIT (E146 and E147: H-CHAINREST ran lab time through the touch driver's sleep in
 //               OPEN, nav's gui_rest; on the other bodies none ran; the control: without it OPEN leaves the GUI at
 //               ID_ST_MENU_ENTRY 0x0b01); the menu fields (src/lab/nav.mjs menuRecord: the Setup menu viewer's record,
-//               E143's 226, E146's 227, E148's 234, E147's 232; none on the Menu_Viewer bodies, whose fields stay null)
-//               read tab 7, page 1 of 6, row 0 after OPEN, row 1 after DOWN, page 2 row 0 after RIGHT; the menu's
+//               E143's 226, E146's 227, E148's 234, E147's 232) read tab 7, page 1 of 6, row 0 after OPEN, row 1
+//               after DOWN, page 2 row 0 after RIGHT; on the 15 Menu_Viewer bodies the Menu_Viewer's info record
+//               (VIEWER_RECORDS, decode_viewer; finding 164) reads tab #0 row null after OPEN, tab #1 row null with
+//               other labels after DOWN, tab #1 row 0 on layer 1 after RIGHT, page and pages null; the menu's
 //               texts are drawn and its frame differs from the start's (on SYNC_HELD's bodies since nav releases the
 //               display sync, S-DISPSYNC); DOWN keeps the menu's state and changes the frame; MENU, MENU end at
 //               the closed state 0x0104. The control, on a body whose map is shifted (OPEN's index not E143's): E143's
@@ -26,7 +28,8 @@
 //               H-GUICONNECT OPEN leaves the GUI at POWER_ON (E118, E120); without S-DISPSYNC's release OPEN
 //               leaves the start's frame (SYNC_HELD)
 //   navCli      (firmware) bin/nav.mjs without --time or --no-time: rc 0, OPEN at the menu's state, DOWN at row 1 where
-//               the body has menu fields, MENU, MENU at 0x0104, session.json's time mode nav's default; the control on
+//               the body has ListMenu fields (on the Menu_Viewer bodies OPEN at tab #0, DOWN at tab #1 row null), MENU,
+//               MENU at 0x0104, session.json's time mode nav's default; the control on
 //               the bodies that stop without time mode (NO_TIME_STOPS), --no-time: rc 1
 //   node emu/test/test_nav.mjs   (with OM_EMU_MODEL=E146 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
@@ -60,6 +63,9 @@ export const SYNC_HELD = ['E137', 'E142', 'E140', 'E125', 'E130', 'E133', 'E122'
 // bring-up or in OPEN)
 export const CHAIN_BODIES = ['E146', 'E147'];
 export const MENU_RECORDS = { E143: 226, E146: 227, E147: 232, E148: 234 };
+// the Menu_Viewer's info record of the other 15 (src/fw/facts.mjs menuViewerRecord, src/lab/nav.mjs decode_viewer;
+// docs/model-survey.md finding 164): its variable, 47 on E142 and E140, 49 on the others (D)
+export const VIEWER_RECORDS = Object.fromEntries(NAV_BODIES.filter((m) => !Object.hasOwn(MENU_RECORDS, m)).map((m) => [m, ['E142', 'E140'].includes(m) ? 47 : 49]));
 export const NO_TIME_STOPS = ['E146', 'E147', 'E125', 'E122', 'E145', 'E129', 'E132', 'E118', 'E120'];
 const OPEN_MESSAGE = 0x9624, CLOSED = 0x0104;
 
@@ -114,16 +120,28 @@ export async function navSession() {
     ok(chain ? r.chain_rest?.length > 0 && r.chain_rest.every((x) => x.slices > 0 && x.ns > 0) && nav.gui_rests.length > 0 : nav.gui_rests.length === 0 && r.chain_rest === undefined,
       `${MODEL}: H-CHAINREST ${chain ? 'ran lab time through the touch driver\'s sleep in OPEN' : 'ran none'} (${show(r.chain_rest ?? null)})`);
     // the menu fields: the Setup menu viewer's record by rule (menuRecord), tab 7 page 1/6 row 0 after OPEN
-    const want = MENU_RECORDS[MODEL] ?? null, mr = nav.lab.menu_record, m0 = r.state.menu;
-    ok((mr?.id ?? null) === want, `${MODEL}: the menu viewer's record is ${want === null ? 'none' : `variable ${want}`} (${show(mr && { id: mr.id, size: mr.size, label: mr.label.size })})`);
-    ok(want === null ? m0 === undefined && r.state.screen === 'unknown' : m0?.tab_id === MM.SETUP_TAB && m0.page === 1 && m0.pages === 6 && m0.cursor_row === 0 && m0.rows > 0 && r.state.screen === 'page',
+    // on the Menu_Viewer bodies the Menu_Viewer's info record (decode_viewer): OPEN at the tab column's first tab
+    // (Shooting Menu 1), the cursor on the tab column (row null, layer 0), DOWN at the second tab with other labels,
+    // RIGHT into its rows (row 0, layer 1) on the same tab; page and pages null (none in the record)
+    const want = MENU_RECORDS[MODEL] ?? null, viewer = VIEWER_RECORDS[MODEL] ?? null, mr = nav.lab.menu_record, m0 = r.state.menu;
+    ok(viewer !== null ? mr?.kind === 'viewer' && mr.id === viewer : (mr?.id ?? null) === want && mr?.kind === undefined,
+      `${MODEL}: the menu viewer's record is ${viewer !== null ? `the Menu_Viewer's, variable ${viewer}` : want === null ? 'none' : `variable ${want}`} (${show(mr && { kind: mr.kind ?? null, id: mr.id, size: mr.size })})`);
+    const vf = (m) => m && { tab: m.tab_index, page: m.page, pages: m.pages, row: m.cursor_row, rows: m.rows, layer: m.layer };
+    if (viewer !== null) {
+      ok(m0?.tab_index === 0 && m0.tab_id === null && m0.page === null && m0.pages === null && m0.cursor_row === null && m0.layer === 0 && m0.rows > 0 && r.state.screen === 'unknown',
+        `${MODEL}: OPEN's menu fields read tab #0 row null on layer 0 (${show(vf(m0))}, ${r.state.screen})`);
+    } else ok(want === null ? m0 === undefined && r.state.screen === 'unknown' : m0?.tab_id === MM.SETUP_TAB && m0.page === 1 && m0.pages === 6 && m0.cursor_row === 0 && m0.rows > 0 && r.state.screen === 'page',
       `${MODEL}: OPEN's menu fields ${want === null ? 'are null' : 'read tab 7 page 1/6 row 0'} (${show(m0 && { tab: m0.tab_id, page: m0.page, pages: m0.pages, row: m0.cursor_row, rows: m0.rows })}, ${r.state.screen})`);
     const menu = released = digest(), held = SYNC_HELD.includes(MODEL);
     ok(r.texts.length > 0 || nav.steps.slice(1).some((x) => x.texts.length), `${MODEL}: the menu's open draws its texts`);
     ok(menu !== start && colours() > 2, `${MODEL}: the menu's frame differs from the start's and is drawn (${colours()} colours)`);
     const d = nav.step('DOWN');
     ok(d.state.gui === h4(MM.STATE_MENU) && d.texts.length > 0 && digest() !== menu, `${MODEL}: DOWN keeps the menu's state, draws, and changes the frame (${d.state.gui})`);
-    if (want !== null) {
+    if (viewer !== null) {
+      const g = nav.step('RIGHT'), md = d.state.menu, mg = g.state.menu;
+      ok(md?.tab_index === 1 && md.cursor_row === null && md.layer === 0 && show(md.labels) !== show(m0?.labels) && mg?.tab_index === 1 && mg.cursor_row === 0 && mg.layer === 1,
+        `${MODEL}: the menu fields follow DOWN (${show(vf(md))}, other labels) and RIGHT (${show(vf(mg))})`);
+    } else if (want !== null) {
       const g = nav.step('RIGHT'), md = d.state.menu, mg = g.state.menu;
       ok(md?.page === 1 && md.cursor_row === 1 && mg?.tab_id === MM.SETUP_TAB && mg.page === 2 && mg.cursor_row === 0 && show(mg.labels) !== show(md.labels),
         `${MODEL}: the menu fields follow DOWN (row ${md?.cursor_row}) and RIGHT (page ${mg?.page} row ${mg?.cursor_row}, other labels)`);
@@ -219,9 +237,9 @@ export async function navCli() {
     const r = run([], 'default'), lines = r.stdout.split('\n');
     let doc = null;
     try { doc = JSON.parse(fs.readFileSync(path.join(tmp, 'default', 'session.json'), 'utf8')); } catch { /* checked below */ }
-    const rows = MENU_RECORDS[MODEL] !== undefined;
-    ok(r.status === 0 && lines.some((l) => l.startsWith(`00 OPEN       0x0102 -> ${h4(MM.STATE_MENU)} SS_MENU/ID_ST_MENU:`))
-      && lines.some((l) => l.startsWith('01 DOWN') && l.includes(rows ? 'row 1;' : 'row null;')) && lines.some((l) => l.startsWith('03 MENU') && l.includes(`-> ${h4(N.STATE_CLOSED)}`)),
+    const rows = MENU_RECORDS[MODEL] !== undefined, viewer = VIEWER_RECORDS[MODEL] !== undefined;
+    ok(r.status === 0 && lines.some((l) => l.startsWith(`00 OPEN       0x0102 -> ${h4(MM.STATE_MENU)} SS_MENU/ID_ST_MENU:`) && (!viewer || l.includes(' tab #0 ')))
+      && lines.some((l) => l.startsWith('01 DOWN') && l.includes(rows ? 'row 1;' : 'row null;') && (!viewer || l.includes(' tab #1 '))) && lines.some((l) => l.startsWith('03 MENU') && l.includes(`-> ${h4(N.STATE_CLOSED)}`)),
       `${MODEL}: bin/nav.mjs without --time: rc ${r.status}, ${lines.filter((l) => /^0[0-3] /.test(l)).map((l) => l.slice(0, 90)).join(' | ')} ${r.stderr.slice(-400)}`);
     ok(doc !== null && (doc.time !== null) === N.NAV_TIME_DEFAULT && !doc.error, `${MODEL}: its session.json has time mode ${N.NAV_TIME_DEFAULT} (time ${doc && (doc.time === null ? 'null' : 'set')}, error ${doc?.error?.slice(0, 200)})`);
     if (NO_TIME_STOPS.includes(MODEL)) {

@@ -173,9 +173,12 @@ function run(a) {
         }
         const st = rec.state, mn = st.menu ?? {};
         const g = (k) => String(mn[k] ?? null);
+        // the tab: the menu tables' id (ListMenu), else the tab column's place '#n' (the Menu_Viewer's record, which
+        // holds no id of the menu tables; src/lab/nav.mjs decode_viewer)
+        const tab = mn.tab_id ?? (mn.tab_index === undefined || mn.tab_index === null ? null : `#${mn.tab_index}`);
         const writes = show(rec.writes.map((w) => [w.id, w.d1, w.a1, w.ret]));
         say(`${String(rec.n).padStart(2, '0')} ${pad(tok, 10)} ${rec.state_before.slice(0, 6)} -> ${st.gui} ${st.gui_name}: panel ` +
-          `${st.panel} tab ${g('tab_id')} page ${g('page')}/${g('pages')} row ${g('cursor_row')}; writes ${writes}; ` +
+          `${st.panel} tab ${tab} page ${g('page')}/${g('pages')} row ${g('cursor_row')}; writes ${writes}; ` +
           `${rec.engine_commands} engine cmds, hooks ${show(rec.hooks)}, ${rec.seconds.toFixed(2)} s` + (rec.png ? `; ${rec.png}` : ''));
       }
       const hits = lab.stub_hits.entries().filter(([[ph]]) => ['store', 'persist', 'menu', 'bring-up'].includes(ph)).sort((x, y) => cmpTuple(x[0], y[0]));

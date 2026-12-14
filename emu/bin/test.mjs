@@ -34,7 +34,7 @@
 // strict mode (test_strict.mjs: the machine's strict ranges and the log on a synthetic block, stock sessions on E143,
 // E147 and E142 with no new site, and patched routines of each class with their controls on E142 and E143), the hidden
 // service screens with MENU held at power-on on E143 and the MS count (H-MECCOUNT) on E143, E146 and E147
-// (test_hidemode.mjs), the HDMI
+// (test_hidemode.mjs), the Setup tab's adjust and Bluetooth rows in an E143 play session (test_menuadjust.mjs), the HDMI
 // port and a plug in play with the output switch to HDMI on E143,
 // E146 and E147 and the GUI on it under control camapp 3 on E143 (test_hdmi.mjs), the accelerometer's sample, check_level
 // on E146 and E147 and its PER_ROTATE groups
@@ -835,6 +835,15 @@ if (take("the hidden screens")) {
   console.log(`the hidden screens: the MENU state step ${hi.checks - hi.bad.length}/${hi.checks}, the sessions ${hs.checks - hs.bad.length}/${hs.checks}`);
   [...hi.bad, ...hs.bad].forEach((x) => console.log('  ', x));
   bad += hi.bad.length + hs.bad.length;
+}
+// the Setup tab's Monitor Adjust, EVF Adjust and Bluetooth rows in an E143 play session (test_menuadjust.mjs,
+// docs/om1-menu-spec.md section 16): the drawn cells == refs/menuref.mjs, with its controls
+if (take("the adjust and Bluetooth rows in a play session")) {
+  const { menuAdjustSession } = await import('../test/test_menuadjust.mjs');
+  const ma = await menuAdjustSession();
+  console.log(`the adjust and Bluetooth rows in a play session: ${ma.checks - ma.bad.length}/${ma.checks}`);
+  ma.bad.forEach((x) => console.log('  ', x));
+  bad += ma.bad.length;
 }
 // the MS count (H-MECCOUNT, docs/hle-gaps/4.6.md 4.6.6): the mechanism driver's counter sites on E143, E146 and E147 (each
 // in a process of its own), PAGE 2's MS row after three shots on E143, and the count over a power cycle under S-NVRAM

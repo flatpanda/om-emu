@@ -19,7 +19,7 @@ B2 N7 edge pad 00-OPEN plane 2 buffer 0xb7e18800 width 800 rows 600 byte 0x1f
 B2 N7 error log 0x1c005002x28
 B2 N7 registers vs N7C (layout 1 -> layout 0): CTRL3=0x1->0x41 OSDDMASPOS=null->0x0
 B7 N3T slot count 3 period 5, Genifa clock 40 at timer 522's start (0 ticks before the bracket), channel 21 next 636888482 period 2001000 ns: T_pred 730935482 ns; before 0x9ac6/130, at 0x0/140, lab time after 753465662
-BUDGET measured maxima: post 34 hook stops, settle 9860, GESetEvent 202 per step; limits 140 / 40000 / 810
+BUDGET measured maxima: post 114 hook stops, settle 9914, GESetEvent 202 per step; limits 140 / 40000 / 810
 CAPTURE N1 01-INFO not compared (help, tab 7): pixels pinned by the composite only
 CLOCK-DIFF N4 second epoch changes 606 bytes in [741, 224, 874, 247]
 CLOCK-EPOCH0 N1 row 1 strings ["'--.--.--", "--:--:--"]
@@ -133,6 +133,16 @@ STEP N8 02-SWITCH:evf page panel 329 hooks 159 sets 0 engine 0
 STEP N8 03-SHOT page panel 329 hooks 1 sets 0 engine 0
 STEP N8 04-SWITCH:tft page panel 329 hooks 144 sets 0 engine 0
 STEP N8 05-SHOT page panel 329 hooks 1 sets 0 engine 0
+STEP N9 00-OPEN page panel 329 hooks 9915 sets 188 engine 261
+STEP N9 01-SET:31=65533 page panel 329 hooks 25 sets 0 engine 0
+STEP N9 02-SET:263=65530 page panel 329 hooks 35 sets 0 engine 0
+STEP N9 03-SET:2114=65529 page panel 329 hooks 35 sets 0 engine 0
+STEP N9 04-SET:587=0 page panel 329 hooks 116 sets 0 engine 0
+STEP N9 05-SET:449=2 page panel 329 hooks 21 sets 0 engine 0
+STEP N9 06-SET:448=253 page panel 329 hooks 21 sets 0 engine 0
+STEP N9 07-SET:2115=7 page panel 329 hooks 21 sets 0 engine 0
+STEP N9 08-MENU closed panel 329 hooks 66 sets 3 engine 0
+STEP N9 09-OPEN page panel 329 hooks 2835 sets 19 engine 127
 STOP N3 MENU: index 23: event storm: more than 810 GESetEvent calls in step 11-MENU; awaited 0x9ac6
 STORE N1 K-CFLUSH [["0x5004086a", 4]] replies [["0x5005a86c", "1c020080"]] requests 3 SCPU commands [["0x20041001", "0x5004e35f", 1]]
 STORE N2 K-CFLUSH [["0x5004086a", 4]] replies [["0x5005a86c", "1c020080"]] requests 3 SCPU commands [["0x20041001", "0x5004e35f", 1]]
@@ -144,6 +154,7 @@ STORE N6 K-CFLUSH [["0x5004086a", 4]] replies [["0x5005a86c", "1c020080"]] reque
 STORE N7 K-CFLUSH [["0x5004086a", 4]] replies [["0x5005a86c", "1c020080"]] requests 3 SCPU commands [["0x20041001", "0x5004e35f", 1]]
 STORE N7C K-CFLUSH [["0x5004086a", 4]] replies [["0x5005a86c", "1c020080"]] requests 3 SCPU commands [["0x20041001", "0x5004e35f", 1]]
 STORE N8 K-CFLUSH [["0x5004086a", 4]] replies [["0x5005a86c", "1c020080"]] requests 3 SCPU commands [["0x20041001", "0x5004e35f", 1]]
+STORE N9 K-CFLUSH [["0x5004086a", 4]] replies [["0x5005a86c", "1c020080"]] requests 3 SCPU commands [["0x20041001", "0x5004e35f", 1]]
 SUBSCREEN N1 page 1 row 0: sub panel 386
 SUBSCREEN N3 page 5 row 4: popup panel 329
 SUBSCREEN N3T page 5 row 4: popup panel 329
@@ -157,8 +168,5 @@ SWITCH N8 edge pad 02-SWITCH:evf plane 1 buffer 0xb767a800 width 800 rows 600 by
 SWITCH N8 edge pad 02-SWITCH:evf plane 2 buffer 0xb7e18800 width 800 rows 600 byte 0x1f
 SWITCH N8 kinds 0x4671=1 0x8279=0 0xd7f9=0 0xe831=1 error log 0x1c005002x11
 SWITCH N8 third SHOT vs first: 452 px differ, all in column 800 (rows 24..586)
-UNVERIFIED-VALUE page 3 row 1 mode 5339 handler 0x511bf596
-UNVERIFIED-VALUE page 3 row 2 mode 3416 handler 0x511bf596
-UNVERIFIED-VALUE page 4 row 1 mode 2031 handler 0x511bf765
 UNVERIFIED-VALUE page 6 row 1 mode 5120 handler 0x511bf7a2
 UNVERIFIED-VALUE page 6 row 5 mode 3269 handler 0x511bf8d2

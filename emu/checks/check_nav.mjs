@@ -72,10 +72,15 @@ const N6 = ['OPEN', 'MENU'];
 const N7 = [['OPEN', 'cap'], ['RIGHT', 'cap'], ['RIGHT', 'cap'], ['RIGHT', 'cap'], ['RIGHT', 'cap'], ['RIGHT', 'cap'], 'MENU', ['OPEN', 'cap']];
 const N7C = [['OPEN', 'cap']];
 const N8 = ['OPEN', ['SHOT', 'free cap'], ['SWITCH:evf', 'free cap'], ['SHOT', 'free cap'], ['SWITCH:tft', 'free cap'], ['SHOT', 'free cap']];
+// page 3's adjust rows (handler 0x511bf596, menu spec section 16) with values other than the defaults: Monitor Adjust
+// -3 (u16 65533, read back sign-extended), B6, M7; EVF Adjust without its auto flag (587 = 0), +2, 448 = 253 (a u8 read
+// back as 253, which no item has: an empty literal), G7
+const N9 = ['OPEN', ['SET:31=65533', 'free'], ['SET:263=65530', 'free'], ['SET:2114=65529', 'free'], ['SET:587=0', 'free'],
+  ['SET:449=2', 'free'], ['SET:448=253', 'free'], ['SET:2115=7', 'free'], 'MENU', ['OPEN', 'cap']];
 export const SCRIPTS = new Map([
   ['N1', [N1, [7, 1, 1], 'en']], ['N2', [N2, null, 'en']], ['N3', [N3, [7, 5, 1], 'en']], ['N3T', [N3T, [7, 5, 1], 'en']],
   ['N4', [N4, [7, 5, 1], 'en']], ['N5', [N5, [7, 1, 1], 'ja']], ['N6', [N6, [8, 5, 2], 'en']], ['N7', [N7, [7, 1, 1], 'en']],
-  ['N7C', [N7C, [7, 1, 1], 'en']], ['N8', [N8, [7, 1, 1], 'en']],
+  ['N7C', [N7C, [7, 1, 1], 'en']], ['N8', [N8, [7, 1, 1], 'en']], ['N9', [N9, [7, 3, 1], 'en']],
 ]);
 const SESSION = { N7: { device: 'evf', evf_layout: true, a15: true }, N7C: { device: 'evf' }, N8: { store_first: true, a15: true }, N3T: { time: true } };
 const TIME_SCRIPTS = ['N3T'];
@@ -624,7 +629,8 @@ function compare_run(run, refs, mutant, problems, notes) {
     if (!eq(bad_w.length, 0)) problems.push(`${tag}: vt+4 writes with d1/return != 0: ${show(bad_w)}`);
     const apply_writes = () => {
       for (const w of rec.writes) store.over.set(w.id, w.a1);
-      if (tok.startsWith('SET:')) { const [sid, v] = tok.slice(4).split('=').map((x) => Number.parseInt(x, 10)); store.over.set(sid, v); }
+      // a SET's value as the getter reads it back (a u16 store word comes back sign-extended: N9's 65533 -> -3 as u32)
+      if (tok.startsWith('SET:')) { const [sid, v] = tok.slice(4).split('=').map((x) => Number.parseInt(x, 10)); store.over.set(sid, rec.reads?.get(sid) ?? v); }
     };
     if (!eq(!(rec.errlog && Object.keys(rec.errlog).length), true)) problems.push(`${tag}: firmware error log ${show(rec.errlog)}`);
     notes.push(`STEP ${tag} ${st.screen} panel ${st.panel} hooks ${rec.hook_stops} sets ${rec.gesetevent} engine ${rec.engine_commands}`);
@@ -1082,7 +1088,8 @@ export async function check(mode = 'default', write_notes = false) {
     + (names.includes('N3T') ? '; N3T (lab time) B7: at T_pred - 1 the GUI awaits 0x9ac6 with the Genifa clock at start + 90, at T_pred it took the event (clock + 100) and closed the popup (popup_confirm), page 5 raster with the written value, '
       + 'MENU writes the cursor memory and closes' : '')
     + (names.includes('N4') ? '; N4 clock row == datetime of the SCPU epoch' : '')
-    + (names.includes('N6') ? '; N6 S-PERSIST of My Menu page 5 with memory 1924 = 2: OPEN shows 1/1, MENU writes nothing' : ''), p3);
+    + (names.includes('N6') ? '; N6 S-PERSIST of My Menu page 5 with memory 1924 = 2: OPEN shows 1/1, MENU writes nothing' : '')
+    + (names.includes('N9') ? '; N9 page 3 after SETs of 31, 263, 2114, 587, 449, 448, 2115: the adjust rows\' glyph strings and icons (handler 0x511bf596) with the values the getter reads back' : ''), p3);
 
   const allSteps = runs.flatMap((r) => r.steps.filter((x) => 'hooks' in x));
   const posts = allSteps.flatMap((x) => x.hooks.map((h) => h[0])), settles = allSteps.flatMap((x) => x.hooks.map((h) => h[1]));

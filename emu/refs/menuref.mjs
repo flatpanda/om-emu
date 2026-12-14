@@ -21,17 +21,35 @@ export const INPUTS = {
   paint_order: ['I', 'per GUI layer (descriptor +16 - 1): FILL of the panel, then the visible children in index order'],
   text_box: ['I', "text widget DrawText box = (0, 0, w-1, h-1), gc+12/+14 = -(x, y) of the layout's rect"],
   second_pass: ['I', 'the second paint (message 0x1002, tab band clip (130,0)-(769,61)) repaints the band with the same content: the displayed buffers equal the first pass'],
-  type0: ['I', 'a value with no matching item leaves the record as its caller set it, taken as zeroed (type 0; 0x51188203 writes nothing for a missing key, where the record is cleared is not traced). The renderer part is read from code: type < 1 jumps to 0x51242204 with a3 = 0 and (40,sp) = 0 (0x51241ffd..08), no colour is set and 0x51242285..9c hides both widgets'],
+  type0: ['I', 'a value with no matching item leaves the record as its caller set it, taken as zeroed (type 0; 0x51188203 writes nothing for a missing key; the viewer calls 0x3ffe19f6(variable 226, 0, 2428) at 0x511be0ed before it writes the rows, a clear by its arguments, the callee not read). The renderer part is read from code: type < 1 jumps to 0x51242204 with a3 = 0 and (40,sp) = 0 (0x51241ffd..08), no colour is set and 0x51242285..9c hides both widgets'],
   child29: ['I', 'variable 226 +8 = 0: the scroll-position child 29 is hidden'],
   containers: ['I', 'containers 8..20, 135..149 (class 0x0105, not decoded) draw nothing'],
   menu_mode: ['I', 'menu mode 0x51167269(0x51167085()) is not 1, 3 or 4 (the normal tab menu)'],
+  bt_state: ['X', "the Bluetooth row's value (handler 0x511bf765) is key 1 when the Bluetooth manager's state word (object (0x60362b64) +356, read by 0x50ac3c24) is 1, 2 or 3 and key 0 otherwise (D); the word is 0 as its constructor leaves it (0x50bd670f, D) and the lab's manager is in that state (X: \"Stopped\"); what sets it on the camera is not traced"],
 };
 export const CLEAR = new Map([[0, 127], [1, 255], [2, 31]]);
 export const F_LEVEL = 1, S_ROW = 0;
 export const ROW_STATE_DEFAULTS = new Map([[1, new Set([2])], [4, new Set([1])]]);
 export const CARD_SLOT = 0x511BF488, SAVE_FOLDER = 0x511BF4F4, DPI = 0x511BF55D;
-const h8 = (v) => (v >>> 0).toString(16).padStart(8, '0');
+// Handler 0x511bf596 (Monitor Adjust 5339, EVF Adjust 3416; menu spec section 16): it leaves the value record zeroed
+// (the viewer's clear of variable 226 at 0x511be0ed: INPUTS type0) and writes the row's glyph strings and icon flags
+// of variable 226: per mode the flag (store id, set when it reads 1; none: 0) and the three store ids looked up in the
+// three 15-item tables.
+export const ADJUST = 0x511BF596, BLUETOOTH = 0x511BF765, BT_STATE = 0;
+export const ADJUST_MODES = new Map([[5339, { flag: null, ids: [31, 263, 2114] }], [3416, { flag: 587, ids: [449, 448, 2115] }]]);
+export const ADJUST_TABLES = [0x6152B470, 0x6152B554, 0x6152B638], ADJUST_FORMATS = [[0x6152DA36, '%s'], [0x6152DA3C, '%s,%s']];
+export const ADJUST_ZERO_GLYPH = 130;          // the character stored before the first value when it is 0 (0x511bf6e0)
+// Glyph sets of class 0x8013 (0x510bb030): (0x60370b18)[set] -> 256 x {u16 char, u16 image id}, the first match wins.
+export const GLYPH_SETS = 0x60370B18, GLYPH_CLASS = 0x8013;
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i);
+// The alignment byte +148 of panel 329's glyph strings (panel vtable method 0x5110bdf4, at 0x5110bf93..e3: setter
+// 0x5109bd0d): 69..82 and 125..131 right (2), 90..96 and 104..110 centred (1); any other: the constructor's 0
+// (left), not traced further.
+export const GLYPH_ALIGN = new Map([...range(69, 83), ...range(125, 132)].map((c) => [c, 2]).concat([...range(90, 97), ...range(104, 111)].map((c) => [c, 1])));
+// The viewer's per-row codes by row style (0x511be6c0..0x511be711): [image LUT code at +1925/+1927, glyph set at
+// +1910/+1994/+2282].
+export const ROW_CODES = new Map([[1, [9, 94]], [7, [15, 95]], [8, [16, 96]]]);
+const h8 = (v) => (v >>> 0).toString(16).padStart(8, '0');
 const bytesHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 // printf's %d (with a width) of an int
 const pd = (fmt, v) => fmt.replace(/%(\d*)d/, (_, w) => String(v).padStart(w ? +w : 0, ' '));
@@ -74,6 +92,15 @@ export class Reference {
     this.blob0 = blob0; this.load0 = load;
     this.icon_table = u32(this.blob0, 0);
     this.size = 62;
+    this.bt_state = BT_STATE;
+    for (const [a, want] of ADJUST_FORMATS) if (this.wstr(a) !== want) throw new ValueError(`handler 0x${h8(ADJUST)}: format at 0x${h8(a)} reads ${JSON.stringify(this.wstr(a))}, not ${JSON.stringify(want)}`);
+    this.adjust_tables = ADJUST_TABLES.map((t) => range(0, 15).map((k) => ({ key: this.img.u32(t + 12 * k), ...M.descriptor(this.img, t + 12 * k + 4) })));
+  }
+  // a NUL-terminated u16 string of the image
+  wstr(a) {
+    let s = '';
+    for (let c = this.img.u16(a); c; a += 2, c = this.img.u16(a)) s += String.fromCharCode(c);
+    return s;
   }
   element(layer, kind, child, data) { return new Element(layer, kind, child, data); }
   // ---- data access
@@ -151,7 +178,8 @@ export class Reference {
         style = s === 0 ? 1 : r === cursorRow ? 8 : 7;
       }
       const [value, source] = this.value_record(g, mode, store);
-      rows.push({ mode, label, style, value, source });
+      const adjust = source === `handler 0x${h8(ADJUST)}` ? this.adjust_row(mode, store) : null;
+      rows.push({ mode, label, style, value, source, ...(adjust ? { adjust } : {}) });
     });
     const bgs = range(0, 7).map((k) => (f === 2 ? (k === cursorRow ? [2, 11] : null) : k === cursorRow ? [1, 5] : [2, 11]));
     const v = { tabs, number: `${page}.`, number_code: numCode, title: { ...g.title, style: titleStyle }, bars: [count, page], rows, bgs, theme };
@@ -171,6 +199,7 @@ export class Reference {
     rows.forEach((row, r) => {
       this.record_widgets(widgets, 41 + r, 48 + r, { ...row.label, style: row.style }, theme);
       if (row.value !== null) this.record_widgets(widgets, 55 + r, 62 + r, { ...row.value, style: row.style }, theme);
+      if (row.adjust) this.adjust_widgets(widgets, r, row, theme);
       if (row.source === 'handler') {
         const pad = this.font.header[10];
         for (const child of [55 + r, 62 + r, ...range(69, 132).filter((c) => this.row_of(c) === r)]) {
@@ -217,6 +246,15 @@ export class Reference {
         return [{ type: 5, id: 0, literal: pd('%3dOMSYS', store.get(1133, 0)) }, `handler 0x${h8(h)}`];
       }
       if (h === DPI) return [{ type: 5, id: 0, literal: pd('%ddpi', store.get(179, 0)) }, `handler 0x${h8(h)}`];
+      // 0x511bf596 writes no value record: the viewer's clear of variable 226 (0x511be0ed, INPUTS type0) left it zeroed
+      if (h === ADJUST) return [{ type: 0, id: 0, literal: null }, `handler 0x${h8(h)}`];
+      // 0x511bf765: the Bluetooth API's vt+24 (0x50b4473a -> 0x50b60c1f) returns 0 and fills its word +0 from the
+      // manager's state (0x50b60fc3 -> 0x50ac3c24: 1..3 kept, anything else 0); key = word != 0
+      if (h === BLUETOOTH) {
+        const key = [1, 2, 3].includes(this.bt_state) ? 1 : 0;
+        const item = items.find((x) => x.key === key) ?? null;
+        return [item ? { type: item.type, id: item.id, literal: item.literal } : { type: 0, id: 0, literal: null }, `handler 0x${h8(h)}`];
+      }
       if (h !== this.M.ALIAS_HANDLER) return [null, 'handler'];
       const smode = this.alias.get(mode) ?? this.M.NO_ALIAS;
       if (smode === this.M.NO_ALIAS) return [{ type: 0, id: 0, literal: null }, 'alias none'];
@@ -225,6 +263,71 @@ export class Reference {
     const item = items.find((x) => x.key === (value & 0xFFFFFFFF) >>> 0) ?? null;
     if (item === null) return [{ type: 0, id: 0, literal: null }, `value ${value}: no item`];
     return [{ type: item.type, id: item.id, literal: item.literal }, `value ${value}`];
+  }
+  // Handler 0x511bf596's per-row data of variable 226 (0x511bf596..0x511bf762): the flag byte +1917+r (EVF Adjust:
+  // store 587 == 1; Monitor Adjust: 0), the bytes +1924+4r and +1926+4r = 1, the first string +1952+6r (3 u16) only
+  // when the flag is 0: the first id's item literal by "%s", after the character 130 when the value is 0; the second
+  // +2002+12r (6 u16): "%s,%s" of the other two ids' literals. A value no item has gives an empty literal (+12
+  // cleared before the lookup 0x51188203, which writes nothing then).
+  adjust_row(mode, store) {
+    const spec = ADJUST_MODES.get(mode);
+    if (!spec) throw new ValueError(`handler 0x${h8(ADJUST)}: mode ${mode} returns without writing (0x511bf5f3); not a Setup row`);
+    const lit = (k) => { const v = store.get(spec.ids[k], 0); const it = this.adjust_tables[k].find((x) => x.key === (v >>> 0)); return [v, it ? it.literal : '']; };
+    const flag = spec.flag !== null && store.get(spec.flag, 0) === 1 ? 1 : 0;
+    let s1 = '';
+    if (!flag) { const [v, l] = lit(0); s1 = (v === 0 ? String.fromCharCode(ADJUST_ZERO_GLYPH) : '') + l; }
+    const s2 = `${lit(1)[1]},${lit(2)[1]}`;
+    return { flag, s1, s2 };
+  }
+  // The panel apply 0x5110c797 for the per-row children of an adjust row r: byte +1924+4r set shows child 83+r (flag
+  // 0) or 111+r and 118+r (flag 1), each with THEME.image_lut[+1925+4r] (0x5124235f); +1926+4r shows 97+r with
+  // +1927+4r; the strings go to the glyph strings 90+r (+1952) and 104+r (+2002) with glyph set +1994+r (0x51241ced).
+  adjust_widgets(widgets, r, row, theme) {
+    if (!ROW_CODES.has(row.style)) throw new ValueError(`row style ${row.style}: the viewer writes the per-row codes for styles 1, 7 and 8 only`);
+    const [code, set] = ROW_CODES.get(row.style);
+    const lut_id = this.colours.themes[theme].image_lut[code];
+    const icons = row.adjust.flag ? [111 + r, 118 + r] : [83 + r];
+    for (const c of [...icons, 97 + r]) widgets.set(c, { kind: 'image', state: 0, lut_id });
+    widgets.set(90 + r, { kind: 'glyphs', text: row.adjust.s1, set });
+    widgets.set(104 + r, { kind: 'glyphs', text: row.adjust.s2, set });
+  }
+  // The image id of a character in a glyph set (0x510bb030), or 0.
+  glyph_image(set, ch) {
+    const p = this.img.u32(GLYPH_SETS + 4 * set);
+    if (!p) return 0;
+    for (let i = 0; i < 256; i++) if (this.img.u16(p + 4 * i) === ch) return this.img.u16(p + 4 * i + 2);
+    return 0;
+  }
+  // A class-0x8013 glyph string (0x5109b486..0x5109bd20): the text cut to the widget's length (+130 = descriptor +22,
+  // 0x5109b70e), each character the image of its glyph set (0x5109bb92), laid out left to right from the rect's
+  // left edge plus the alignment offset (0x5109ba50, GLYPH_ALIGN), each drawn at its rect's top (0x5109b623) with
+  // the gc's LUT, none (X). A character without an image (the firmware draws a cross) is refused.
+  glyph_string(child, wd, layer) {
+    const desc = this.panel.get(child);
+    if (desc.cls !== GLYPH_CLASS) throw new ValueError(`child ${child}: class 0x${desc.cls.toString(16)}, not a glyph string`);
+    const max = this.img.u16(desc.desc + 22);
+    const [x0, y0, x1, y1] = this.rect(child);
+    const glyphs = Array.from(wd.text).slice(0, max).map((ch) => {
+      const iid = this.glyph_image(wd.set, ch.charCodeAt(0));
+      if (!iid) throw new ValueError(`child ${child}: character ${ch.charCodeAt(0)} has no image in glyph set ${wd.set} (the firmware draws a cross): not modelled`);
+      return [iid, this.image(iid)];
+    });
+    // the offset by the alignment byte (0x5109bb38..62): 0 left, 1 (width - total) / 2 truncated toward 0, 2
+    // width - total
+    const free = x1 - x0 + 1 - glyphs.reduce((a, [, img]) => a + img.w, 0);
+    const align = GLYPH_ALIGN.get(child) ?? 0;
+    let x = x0 + (align === 1 ? Math.trunc(free / 2) : align === 2 ? free : 0);
+    const out = [];
+    for (const [iid, img] of glyphs) {
+      const clip = [Math.max(x0, 0), Math.max(y0, 0), Math.min(x1, this.W - 1), Math.min(y1, this.H - 1)];
+      // a glyph whose rect misses the widget's clip is skipped (0x510bb0e6 returns 0 at 0x5109b5e6), one that meets it
+      // drawn whole, the draw clipped to the widget's rect
+      if (x <= clip[2] && x + img.w - 1 >= clip[0] && y0 <= clip[3] && y0 + img.h - 1 >= clip[1]) {
+        out.push(this.element(layer, 'image', child, { image: iid, data: img.data, w: img.w, h: img.h, x, y: y0, lut: null, lut_id: null, clip, pixels: img.pixels }));
+      }
+      x += img.w;
+    }
+    return out;
   }
   // 0x51241ff9: a record shows in the text widget (types 1, 2, 4, 5, 6, 9, 10, 11) or the image widget (3, 12).
   record_widgets(widgets, imageChild, textChild, rec, theme) {
@@ -246,6 +349,7 @@ export class Reference {
     return [x, y, x + w - 1, y + h - 1];
   }
   draw(child, wd, layer) {
+    if (wd.kind === 'glyphs') return this.glyph_string(child, wd, layer);
     const desc = this.panel.get(child);
     let [x0, y0, x1, y1] = this.rect(child);
     if (wd.kind === 'text') {

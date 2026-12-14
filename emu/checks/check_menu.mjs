@@ -737,6 +737,7 @@ export async function check(mode = 'default', write_notes = false) {
   // ---- 9. negative controls
   const p9 = negative_controls(refs, by, models, rasters);
   group('9 negative controls, each detected: values left-aligned, value list next entry, colour 22 for style 1, row pitch 63, identity LUT on the cursor bar'
+    + (by.has('p3-en-A') ? ', page 3 Monitor Adjust brightness one item off, EVF Adjust auto flag inverted, glyph advance + 1' : '') + (by.has('p4-en-A') ? ', page 4 Bluetooth state 1' : '')
     + (by.has('p1-ja-B') ? ', ja page 1 A reference against B lab' : ' (ja A-against-B control: no p1-ja-B)'), p9);
 
   // ---- 10. unverified
@@ -907,6 +908,35 @@ function negative_controls(refs, by, models, rasters) {
   };
   detected(els.map(shift), 'row pitch 63');
   detected(els.map((e) => (e.kind === 'image' && e.child === 1 ? clone(e, { lut: Uint8Array.from(range(0, 256)) }) : e)), 'identity LUT on the cursor bar');
+  // the adjust rows (handler 0x511bf596) on page 3 and the Bluetooth row (0x511bf765) on page 4 (menu spec section 16)
+  const on = (label, elements, what) => {
+    const sx = by.get(label);
+    if (sx === undefined) return;
+    const [rx, mx] = models.get(label);
+    const [probs] = compare_calls(sx, rx, mx, elements);
+    probs.push(...compare_buffers(sx, new MR.Raster(rx, 'skip').run(elements), mx));      // not a predicate: compare_buffers' own predicates decide
+    if (!eq(!!probs.length, true)) problems.push(`negative control "${what}" was not detected`);
+  };
+  if (by.has('p3-en-A')) {
+    const [r3, m3] = models.get('p3-en-A');
+    const with3 = (seed) => r3.page(3, 1, refs.store(seed), undefined, new Set()).elements;
+    const st = refs.store(null);
+    on('p3-en-A', with3(new Map([[31, st.get(31) === 0 ? 1 : 0]])), 'Monitor Adjust brightness one item off');
+    on('p3-en-A', with3(new Map([[587, st.get(587) === 1 ? 0 : 1]])), 'EVF Adjust auto flag inverted');
+    const glyph0 = new Set(m3.elements.filter((e) => e.kind === 'image' && e.child >= 104 && e.child <= 110).map((e) => e.child));
+    const seen = new Set();
+    on('p3-en-A', m3.elements.map((e) => {
+      if (!(e.kind === 'image' && glyph0.has(e.child))) return e;
+      if (!seen.has(e.child)) { seen.add(e.child); return e; }
+      return clone(e, { x: e.data.x + 1, clip: e.data.clip });
+    }), 'glyph advance + 1');
+  }
+  if (by.has('p4-en-A')) {
+    const [r4] = models.get('p4-en-A');
+    const keep = r4.bt_state;
+    r4.bt_state = 1;
+    try { on('p4-en-A', r4.page(4, 1, refs.store(null), undefined, STORE === 'native' ? MR.ROW_STATE_DEFAULTS.get(4) ?? new Set() : new Set()).elements, 'Bluetooth state 1'); } finally { r4.bt_state = keep; }
+  }
   const b = by.get('p1-ja-B');
   if (b !== undefined) {
     const [ref_ja, model_ja] = models.get('p1-ja-B');

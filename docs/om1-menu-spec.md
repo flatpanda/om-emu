@@ -101,8 +101,8 @@ leaves the record zeroed. Handlers read for M5:
 | `0x511bf488` | 5072 | v1 = store(1129); key v1; for v1 in {0, 1} and store(1130) != 0 the search skips the first two items | M5: `0x511bf491..0x511bf4ea` |
 | `0x511bf4f4` | 1400 | store(1400) == 0: key 0; else type 5, swprintf(L"%3dOMSYS" `0x6152da18`, store(1133)) | M5: `0x511bf4fd..0x511bf558` |
 | `0x511bf55d` | 179 | type 5, swprintf(L"%ddpi" `0x6152da2a`, store(179)) | M5: `0x511bf562..0x511bf591` |
-| `0x511bf765` | 2031 | API `0x50b4436d` vt+24 result -> key 0/1 | M5: not predicted (the API is not decoded) |
-| `0x511bf596` | 5339, 3416 | writes the per-row data of children 69..131 | not decoded (R5/R6) |
+| `0x511bf765` | 2031 | API `0x50b4436d` vt+24 fills a word from the Bluetooth manager's state; key = word != 0 | section 16 (D, X) |
+| `0x511bf596` | 5339, 3416 | value record left zeroed; writes the per-row glyph strings and icon flags of children 83..124 | section 16 (D, X) |
 | `0x511bf7a2`, `0x511bf8d2` | 5120, 3269 (page 6) | clock, firmware version | not read |
 
 The store is RAM built at run time. Since M6 the lab builds it with the firmware's own blank-store init, so values are
@@ -128,7 +128,7 @@ picks one; WinMain selects GUI display mode 1, layout 1 = the 900-wide rects, `0
 - 0x8003 image: +52 kind (2 = draw the state image), +53 state count, +56 states {u16 background (0xffff
   none), ..., u16 image id at +12}, +60 per-state LUT ids. The LUT id becomes gc+680 (`0x510bafbc`,
   `0x510b9b62`).
-- 0x8013 and 0x0105: not decoded.
+- 0x8013 glyph string: section 16. 0x0105: not decoded.
 
 | children | content (layout 1) |
 |---|---|
@@ -140,7 +140,7 @@ picks one; WinMain selects GUI display mode 1, layout 1 = the 900-wide rects, `0
 | 33..40 | page bars (y 122, h 7), images 13305 (900x7), 13306 (900x5) |
 | 41..47 / 48..54 | row label image / text (34, 141 + 64r, 510, 62) |
 | 55..61 / 62..68 | row value image / text (586, 141 + 64r, 290, 62) |
-| 69..131 | per-row icons (0x8013 and 0x8003, images 1825, 1826, 10296) |
+| 69..131 | per-row glyph strings (0x8013) and icons (0x8003, images 1825, 1826, 10296); section 16 |
 | 132..134 | help box (hidden unless My Menu is empty) |
 
 ## 6. Variable 226: what the viewer writes (D; M5 read the writers)
@@ -238,15 +238,17 @@ not derived from code, each tested by `check_menu`:
 | paint order, layer | I | per layer: the FILL, then visible children in index order; layer = descriptor +16 - 1 |
 | text box | I | (0, 0, w-1, h-1), origin = rect (x, y) |
 | second pass | I | the band repaint leaves the displayed buffers equal to the first pass |
-| zeroed record, child 29, containers, menu mode | I | draw nothing / hidden / draw nothing / normal tab menu; for the zeroed record only the zeroing is inferred: the renderer's type 0 is read from code (`0x51241ffd..08` -> `0x51242204` with a3 = 0 and (40,sp) = 0, both widgets hidden at `0x51242285..9c`) |
+| zeroed record, child 29, containers, menu mode | I | draw nothing / hidden / draw nothing / normal tab menu; for the zeroed record only the zeroing is inferred (the viewer calls `0x3ffe19f6(variable 226, 0, 2428)` at `0x511be0ed` before it writes the rows, a clear by its arguments; the callee is not read): the renderer's type 0 is read from code (`0x51241ffd..08` -> `0x51242204` with a3 = 0 and (40,sp) = 0, both widgets hidden at `0x51242285..9c`) |
+| Bluetooth state | X | the Bluetooth manager's state word is 0, so the Bluetooth row shows key 0 "Stopped" (section 16) |
 | glyph cells | I | a fully visible cell's bitmap is drawn whole (also left of the pen by pad_l); a partly visible one only inside the cell rect clipped |
 
 Layout (M8): `Reference(lang, layout=1)` builds layout 1 (rects[1], 900 x 600, bars `0x613a0d48`/`0x613a0e48`); `layout=0` builds the EVF layout of section 14 (rects[0], an 800 x 600 panel, bars `0x613a0cc8`/`0x613a0dc8`); `Raster.window` returns the layout's panel width. Layout-1 output is byte-identical to M7's.
 
 Not predicted (unverified cells, masked with their area in `check_menu_notes.txt`): value cells and the
-per-row children 69..131 of the rows with handler `0x511bf596` (page 3: Monitor Adjust, mode 5339, and EVF
-Adjust, mode 3416, the 2nd and 3rd rows) and `0x511bf765` (page 4: mode 2031, Bluetooth, the 2nd row).
-`check_menu_notes.txt` prints 0-based row indices ("row 1" = the 2nd row).
+per-row children 69..131 of the rows with handlers `0x511bf7a2` and `0x511bf8d2` (page 6: clock, mode 5120, the
+2nd row, and firmware version, mode 3269, the 6th row). Since 2026-12-13 the rows of `0x511bf596` (page 3) and
+`0x511bf765` (page 4) are predicted (section 16). `check_menu_notes.txt` prints 0-based row indices ("row 1" =
+the 2nd row).
 
 ## 11. Verification (`emu/checks/check_menu.mjs`)
 
@@ -269,8 +271,8 @@ Default matrix (native store since M6): pages 1-6 en (U1 A), page 6 ja (A), page
 | R4 | f read (1; 2 while a value popup is open, M6); s not decoded (Setup tab only, two rows with s != 0 under the defaults); cursor values outside 1..rows not modelled | partly open |
 | S-SEND | queue 10 cmd 10 from the menu entry dropped; the receiver's effect | open |
 | S-PROP | property 4513 for the GUI = the display device; the branch it selects | open (needed: without it nothing is shown) |
-| R5 | handlers `0x511bf596`, `0x511bf765` | open |
-| R6 | children 69..131 (class 0x8013) | open |
+| R5 | handlers `0x511bf596`, `0x511bf765` | read (section 16); `0x511bf7a2`, `0x511bf8d2` (page 6) open |
+| R6 | children 69..131 (class 0x8013) | read for the adjust rows' children 83..124 (section 16); 69..82 and 125..131 (page 6's strings) open |
 | R7 | DrawText alignment | read (section 9) |
 | - | paint-pass FILL colours; container class 0x0105; the help box | open |
 
@@ -439,3 +441,72 @@ From `0x0108` the initial-setup requests 241..243 do nothing (X); the player off
 Screens opened from a Super Control Panel cell with OK also close about 8 s after they open, with (21, 3) and Q1 back to `0x0108` (X, --idle off, 100 ms WAITs; their timers are not identified): direct Picture Mode `0x0418` panel 500 (cell 111; post sequence `0x512149c2..c6`, return `0x512149cd`), direct WB `0x0417` panel 496 (cell 9; `0x51214820 mov 3,d1; 0x51214822 mov d2,d0; call 0x5124f5b5`, return `0x5121482a`, d2 = 21 executed), FUNC_DIRECT `0x0407` panels 452 (cell 289, AF mode) and 491 (cell 85, AF target mode; both return `0x51211070`, the WB dial-direct site), and the item bar `0x0414` panel 466 (cell 6, 8.49 s); ISO dial-direct (request 217, `0x0407` panel 452) closes the same way. Not closed after 20 lab s of 1 s WAITs (X, TFT and EVF): direct WB and direct Picture Mode opened by requests 163:3 / 163:4, `0x0409` panel 351 and `0x0416` panel 339 opened from the panel, the bulb timer, the Wi-Fi menu, `0x0104` panel 6 and playback.
 
 WB dial-direct draws nothing while idle and its Genifa clock keeps pace with lab time; the panel and the item bar refresh every 200 ms and lose about 5 % (X, PLAYFIX: the Genifa clock `0x603679d0`, +10 per Genifa tick at `0x510c1cd8`, advanced 920..990 per lab second on the panel, mean about 0.945, and 960..1000 on the shooting screen). Lost 2 ms software ticks account for all of it (X, PLAYFIX, 0.286..6.286 lab s on the panel in 100 ms WAITs, per lab second): the tick callback `0x50058ffc` ran 496, 484, 457, 475, 483, 458 times (500 expected); the 10 ms Genifa timer callback `0x50ab8fe6` (a0 = 10, created at `0x50ab8e31`) 100, 96, 92, 95, 96, 92 times; and the Genifa clock (`+10` at `0x510c1cd8`; every observed call returns to `0x50ab8fdc`) by 1000, 960, 920, 950, 960, 920. That is one 10 ms callback per 5 ticks and one +10 per callback (2853 ticks, 571 callbacks, 571 increments), so no Genifa wakeup is lost; the lab drops ticks while a display step runs (ROADMAP "Open follow-ups by milestone", M9). Correction: a first PLAYFIX measurement put the tick loss at about 2 % from the first 2 s after the panel opens (979 of about 1000), where the Genifa clock also ran at 0.98. Other PostEventToCA sites of the same shape (D): the panel's S1 handler `0x5120f831..42` is the same sequence (`(21, 3)`, return `0x5120f83f`, then `mov 260,d0`); MENU in the panel (`0x5120ea8a..98`) posts `(21, 8)` and also returns 260; MENU on the Setup top page posts `(20, 3)` (return `0x5120d5c7`, scp0104 investigation). A static scan finds 60 `mov 21,d0; mov p,d1; call 0x5124f5b5` sites (p = 3 at 46 sites, 5 at 2, 6 at 1, 8 at 4, 9 at 7, D), and the scan misses other shapes such as direct WB's `mov d2,d0`. 59 of them lie in `0x5120e3a8..0x51215433` (the GUI's state handlers; returns `0x5120e3b3..0x5121543e`). The other, `0x512060a7`, is in the EVT_START_LV_CONTROL handler `0x51206068`, on the branch taken when three tests pass (D): `(44,sp)` == 1 (`0x51206095..99`, word +12 of the record that the vtable +44 call of the object from `0x510848b5` fills at `sp+32`, `0x51206070..7f`), `(16,sp)` == 8 (`0x5120609b..9f`, the first word the vtable +12 call of the object from `0x50b4e3f0` writes to `sp+16` for d0 = 695, `0x51206081..93`) and data == 2 (`cmp 2,d0; bne` at `0x512060a3`) and is followed by `clr d0; jmp 0x51206319`: it posts (21, 3) without returning `0x0104`. Of the 46 p = 3 sites, 19 are followed directly by `mov 260,d0; ret` (D). So (21, 3) does not always come with `0x0104`; that it is the generic "screen ended, back to the camera" notification is I (its count and placement). PostEventToCA hands event 21 to `0x51084994`, whose table `0x61309100` maps it to code `0x4000013` for the CAM_APP queue (D, scp0104 investigation); the reader, task 58, does not run, and the handler of `0x4000013` is not found, so what the camera answers and shows meanwhile is ?. The player (S-CAMSEQ, input spec section 8) answers a `0x0104` entered in lab time between inputs with Q1 (request 125) only when an observer at `0x5124f5b5` saw (21, 3) since the last step that was not a WAIT; any other `0x0104` entered that way is an error. Input steps keep Q1 without that gate (MENU in the panel, `(21, 8)`, is answered by Q1 as before). The check also runs after the frame that follows lab work, whose run on to the frame boundary can cross an expiry, and when Q1 runs there the shooting screen's frame is published at once (fix1: before it, a WAIT that ended just before the panel's expiry returned in `0x0104`; without the second frame the status reads `0x0108` while `/api/frame` keeps the panel, PLAYFIX). The 8000 ms and the post sites were read from the image (X: without Q1 after lab time play stays in `0x0104`); scenario `scp-timeout` waits through the panel's expiry, and scenario `scp-edge` is a WAIT whose frame's boundary run crosses the expiry and needs Q1's own frame; a replay of a wall-idle session whose Q1 comes from an internal camseq entry alone kept every later lab time (X).
+
+## 16. The adjust rows and the Bluetooth row (2026-12-13)
+
+Page 3's Monitor Adjust (mode 5339, the 2nd row) and EVF Adjust (mode 3416, the 3rd row) and page 4's Bluetooth
+(mode 2031, the 2nd row) were the last unverified cells outside page 6 (R5, R6). Their handlers, the glyph-string
+class 0x8013 and the panel apply's per-row children are read here (D) and drawn by the menu's own code in the lab,
+the menu lab, the nav lab and a play session (X). `emu/refs/menuref.mjs` predicts all three rows since then.
+
+**Handler `0x511bf596` (D).** Called from `0x511beb9a` with the mode, the row r, variable 226 (B) and the row's value
+record. It writes no value record: the record stays as the viewer's clear at `0x511be0ed` left it (type 0, nothing
+drawn in 55+r/62+r). Per mode it reads the store (`0x50b4e3f0` vt+12):
+
+| mode | flag byte B+1917+r | three store ids |
+|---|---|---|
+| 5339 Monitor Adjust | 0 | 31, 263, 2114 |
+| 3416 EVF Adjust | store 587 == 1 | 449, 448, 2115 |
+
+Any other mode returns at once. Then (`0x511bf66b..0x511bf762`): bytes B+1924+4r and B+1926+4r = 1; when the flag is
+0, the first id's value is looked up (`0x51188203`, 12-byte items {u32 key, descriptor}, keys compared as u32) in the
+15 items at `0x6152b470` ("-7".."-1", "0", "+1".."+7" for -7..7) and its literal goes to B+1952+6r by L"%s"
+(`0x6152da36`), after the character 130 when the value is 0; always, the other two values are looked up in
+`0x6152b554` ("B7".."B1", "A0".."A7") and `0x6152b638` ("M7".."M1", "G0".."G7") and L"%s,%s" (`0x6152da3c`) of the
+two literals goes to B+2002+12r. The handler clears each lookup's literal first, so a value no item has gives an
+empty literal. The store defaults (settings spec) are 0 for all six ids and 1 for 587, so on entry Monitor Adjust
+shows "<130>0" and "A0,G0", EVF Adjust only "A0,G0" with the flag set. The viewer writes the row codes beside them
+(`0x511be6c0..0x511be711`): image LUT code 9 / 15 / 16 at B+1925+4r and B+1927+4r and glyph set 94 / 95 / 96 at
+B+1910+r, B+1994+r and B+2282+r, by row style 1 / 7 / 8.
+
+**Panel apply (`0x5110c797`, D).** For each row r: B[1924+4r] == 0 hides 83+r, 111+r and 118+r; else with the flag 0
+it shows 83+r (image 1826), with the flag 1 it shows 111+r (1826) and 118+r (10296), each with the LUT
+THEME.image_lut[B[1925+4r]] (`0x5124235f`). B[1926+4r] shows 97+r (image 1825) with B[1927+4r]. The strings go to
+the glyph strings 90+r (B+1952+6r) and 104+r (B+2002+12r) with the glyph set B[1994+r] (`0x51241ced`); 69+r, 76+r
+and 125+r get B+1644+20r, B+1784+18r and B+2086+28r, which this handler leaves empty.
+
+**Class 0x8013, glyph string (D).** Factory `0x510e2718`: a 152-byte object, constructor `0x5109b486`, init
+`0x5109b502` from the descriptor (+20 glyph set, 94 for all of panel 329's strings; +22 the length, e.g. 91+r: 2,
+105+r: 5). The text setter `0x5109b70e` cuts the string to the length. `0x5109bb92` maps each character through the
+glyph set (`0x510bb030`: the table `(0x60370b18)[set]`, 256 x {u16 character, u16 image}, the first match, none: 0);
+`0x5109ba50` lays the glyphs out from the rect's left edge at their images' widths (a character without an image
+takes half the widget's height) and then moves them all by the alignment byte +148 (`0x5109bb38..62`): 0 none, 1
+(width - total) / 2 with a signed division, 2 width - total. Panel 329's vtable method `0x5110bdf4` sets it
+(`0x5109bd0d`, `0x5110bf93..e3`): 69..82 and 125..131 right, 90..96 and 104..110 centred. The draw `0x5109b54a`
+returns when the widget's rect misses the clip (`0x510bb0e6` at `0x5109b580`) and draws each glyph whose rect meets
+it whole at the rect's top (`0x510bb0e6` at `0x5109b5de`, `0x510aeae0` at `0x5109b623`); a character without an
+image is drawn as a cross (not modelled: the reference refuses it). The glyph draws carry no LUT (X).
+
+**Handler `0x511bf765` (D).** It calls the Bluetooth API `0x50b4436d` (singleton `(0x62afedb4)`, vtable `0x60e37594`)
+vt+24 = `0x50b4473a` -> `0x50b60c1f`, which returns 0 and fills its out word from `0x50ac3c24`: the Bluetooth
+manager's state word +356 (singleton `(0x60362b64)`, 364 bytes, constructor `0x50bd66cc`) when it is 0..3, else 0.
+The key is 1 when that word is non-zero, so mode 2031's items give "Running" (string 3932) for state 1..3 and
+"Stopped" (3642) for 0. The constructor clears the word (`0x50bd670f`); no other store to +356 of that class was
+found in `0x50bd0000..0x50be0000`. INPUTS `bt_state` = 0 (X: the lab draws "Stopped").
+
+**Executed (X).** check_menu p3-en-A and p4-en-A: calls and buffers == the reference with no unverified cell on
+those pages (row 1: 1826 at (667, 216) with LUT 186, glyphs 12667 and 12380 at 707 and 720, 1825 at 760, "A0,G0" at
+800..860; row 2: 1825, "A0,G0", 1826 at 634 and 10296 at 674; page 4: "Stopped" in colour 22). Group 9's new
+controls (brightness one item off, the EVF flag inverted, a glyph advance + 1, Bluetooth state 1) are each detected.
+check_nav N9 opens page 3, SETs 31 = 65533, 263 = 65530, 2114 = 65529, 587 = 0, 449 = 2, 448 = 253 and 2115 = 7,
+then MENU and OPEN: the getter reads the u16 words back sign-extended (31 -> -3) and 448's u8 253 as 253, which
+no item has, and the lab draws "-3", "B6,M7" and "+2", ",G7" (",G7" centred at 816, "B6,M7" 77 px wide in a 76-px
+rect at 800: (76 - 77) / 2 = 0), equal to the reference with the read-back values. `emu/test/test_menuadjust.mjs`
+opens page 3 and 4 in an E143 play session (MENU, RIGHT, RIGHT, RIGHT): the 17 bitmaps in rows 1-2 and "Stopped"
+equal the reference; with 31 or 587 changed or Bluetooth state 1 the reference does not match.
+
+**Open.** What sets the Bluetooth manager's state word on the camera is not traced, so "Running" is only the
+handler's reading of a non-zero word, never drawn in the lab. The row codes for styles 7 and 8 (LUT codes 15 and 16,
+glyph sets 95 and 96) are read but not drawn, because both adjust rows have style 1 in every session tried. The
+strings 69..82 and 125..131 (B+1644, B+1784, B+2086) belong to page 6's handlers `0x511bf7a2` and `0x511bf8d2`,
+still unverified there, and the cross drawn for a character without an image is not modelled.

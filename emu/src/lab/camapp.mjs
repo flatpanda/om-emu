@@ -468,9 +468,9 @@ export const TAKERDY_E143 = { queue: 'TAKE_EXEC', ready: 0, ready_kind: 0, kind_
 // +8, the kind, is 100, and at kind 100 a quotient of the rate's and the frame record's parameters, at least 1),
 // +720 the request's +12, the movie module's rate for its mode (0x5044d53e: the mode byte at *mode_ptr, one of modes,
 // picks the word of rate_table that points at the code; the kind at kind_table's word, 0x5044d5f0, is the request's
-// +8: 100 in modes 1, 2, 3, 4 and 7, 50 in mode 8, X). started: api_movie's start after its post of TAKE_FUNC 30 (the API sender 0x503eb960; the lab does
-// not stop at 0x503f1aac..0x503f1ab6 after its return, X, why is not read); stop: api_movie's stop at its post of
-// TAKE_FUNC 31
+// +8: 100 in modes 1, 2, 3, 4 and 7, 50 in mode 8, X). started: api_movie's start after its post of TAKE_FUNC 30
+// (the API sender 0x503eb960; the lab does not stop at 0x503f1aac..0x503f1ab6 after its return, X, why is not read);
+// stop: api_movie's stop at its post of TAKE_FUNC 31
 export const MOVFRAMES_E143 = { copy: 0xa32ed128, copy_out: 0x5045c4bb, mode_ptr: 0xa32ec610, modes: [1, 2, 3, 4, 7, 8],
   rate_table: 0xa32ec6a0, kind_table: 0xa32ec6d0, started: 0x503f1ab8, stop: 0x503f1b80,
   fps: { 23: 24000 / 1001, 24: 24, 25: 25, 30: 30000 / 1001, 50: 50, 60: 60000 / 1001 } };
@@ -1957,7 +1957,9 @@ export class CamApp {
     }
     // S-MOVFRAMES (MOVFRAMES_E143's comment): from api_movie's start to its stop the movie module's copy holds, when it
     // is read, the frames a take job would have counted by then at the movie module's rate, and after the stop the
-    // count at the stop; the copy's other fields are not written. Not with the mutant no-movframes (a test's control)
+    // count at the stop; the copy's other fields are not written. Not with the mutant no-movframes (a test's control).
+    // The reader is hooked from the first count on: its stop, hooked from the start, moved every E143 session's timing
+    // (golden: devices and output, X)
     if (ON_LAB_MODEL && native && this.components && this.s.opts.mutant !== 'no-movframes') {
       const M = MOVFRAMES_E143;
       lab.observe(M.started, (l) => {
@@ -1967,11 +1969,12 @@ export class CamApp {
         const kb = lab.sim.read(lab.sim.u32(M.kind_table + 4 * k) >>> 0, 2), kind = kb[0] | kb[1] << 8;
         if (!(code in M.fps)) throw new FirmwareError(`S-MOVFRAMES: the movie module's rate code ${code} (mode ${mode}) is none the movie time query converts`);
         if (kind !== 100) throw new FirmwareError(`S-MOVFRAMES: the movie module's kind ${kind} (mode ${mode}), not 100: its take jobs count one frame each (0x5044c310) at a rate not read`);
+        if (!this.movframes) copyOut();                                          // the copy's reader hooked from the first count on
         this.movframes = { code, t0: l.lab_time(), stopped: null };
         this.log.push(['movie', `S-MOVFRAMES: the recording's frames counted from lab ${l.lab_time()} ns, api_movie's start's post of TAKE_FUNC 30, at rate code ${code} (mode ${mode}, kind ${kind})`]);
       }, 'S-MOVFRAMES (start)');
       lab.observe(M.stop, (l) => { if (this.movframes && this.movframes.stopped === null) this.movframes.stopped = l.lab_time(); }, 'S-MOVFRAMES (stop)');
-      lab.observe(M.copy_out, (l) => {
+      const copyOut = () => lab.observe(M.copy_out, (l) => {
         const m = this.movframes;
         if (!m) return;
         const frames = Math.floor(((m.stopped ?? l.lab_time()) - m.t0) / 1e9 * M.fps[m.code]);

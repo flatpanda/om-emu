@@ -172,12 +172,18 @@ export const WAKE_POWER_BUTTON = 1;
 //   power manager decides as the lab's did (X: the same start with OM_POWER_LATER=on). What a body reads there is ?
 //   (the temperature step's bands, 0x5004675c: above 3024, 2501..3024, 1663..2500, below; its 'inserted' test
 //   0x500467e8: below 3766, D)
-// Any other channel has no value: its conversion's start is UNKNOWN (src/dev/adc.mjs). E147's channel 16 (converter
-// channel 2) is read by another module's A/D read 0x50050ecb (E143's 0x5004f6f8, which reads channel 13 there, a
-// channel E143's table lacks), which the lab's sessions have not been seen to call (4.7.25)
+// - the reference channel (src/fw/models.mjs ad_reference: E147's 16, converter channel 2, D): PER_CCD_TEMP_MAIN's
+//   reference read (E147 0x5005161b, after its thermistor reads of channels 7 and 4) takes the mean r of samples 2..5
+//   of the channel through the module's A/D read 0x50050ecb, stores it at 0xa32c0010 and moves the thermistor reading
+//   v to v - (r - 2048) (0x50051632..0x50051648), so at r = 2048 it corrects nothing (D). The lab gives 2048 (A-ADC-6,
+//   I: the code's zero point, what a body reads is ?). The task (0x14, entry 0x50050a7a) is dormant in the lab's
+//   sessions, so no session reads it (X); the player lists A-ADC-6 once the converter sampled it (docs/hle-gaps/4.7.md
+//   4.7.36). E143's and E146's reference read asks for channel 13, which their tables do not hold
+// Any other channel has no value: its conversion's start is UNKNOWN (src/dev/adc.mjs)
 const AD_POWER_CHANNELS = [1, 2, 3, 4, 5], AD_POWER_VALUE = 0, AD_FULL_SCALE = 0x1000;
 // ad_poll_group's slice and bound (H-UIINSTART): the polls' period is the record's 10 (X: below 4.7.30's measure)
 const AD_POLL_SLICE_NS = 5e6, AD_POLL_LIMIT_NS = 500e6;
+export const AD_REFERENCE_VALUE = 0x800;
 export const AD_MAX_CHANNELS = 10;
 const AD_ERRLOG = 0x28001511;
 export const AD_BODIES = new Set(['E143', 'E146', 'E147']);
@@ -1964,8 +1970,9 @@ export class PlaySession extends N.NavSession {
   // H-ADINIT (above, adInit): the A/D driver's init natively, after H-DPCINIT. Checked: the converter's IRQ is the
   // board's and has no handler before; the table's words are 0 before (the BSS value; the init does not run); after it
   // the count is not 0, the table is the word +4 of the configuration record the core byte selects, every entry's
-  // converter channel is below the converter's AD_MAX_CHANNELS (10) and the IRQ has a handler. The converter's values from then on are
-  // the lab's (adValue)
+  // converter channel is below the converter's AD_MAX_CHANNELS (10) and the IRQ has a handler; a reference read's
+  // (MODELS ad_reference) bytes name its channel and the table holds it. The converter's values from then on are the
+  // lab's (adValue)
   ad_bring_up(f) {
     const lab = this.lab, sim = lab.sim, adc = sim.m.devices.adc;
     if (f.irq !== BOARD.adc.irq) throw new PlayError(`H-ADINIT: the A/D init ${h8(f.init)} attaches IRQ ${f.irq}, the board's converter raises ${BOARD.adc.irq}`);
@@ -1988,6 +1995,15 @@ export class PlaySession extends N.NavSession {
     if (new Set(channels.map(([, k]) => k)).size !== n) throw new PlayError(`H-ADINIT: channels ${show(channels)} share a converter channel`);
     const uiin = (MODEL_INFO.uiin_init?.ad ?? []).filter(([c]) => !channels.some(([x]) => x === c));
     if (uiin.length) throw new PlayError(`H-ADINIT: UI_IN's A/D channels ${show(uiin.map(([c]) => c))} (src/fw/models.mjs uiin_init ad) are not in the table ${show(channels)}`);
+    const ref = MODEL_INFO.ad_reference ?? null;
+    if (ref) {
+      // the reference read's bytes up to its A/D read: mov a0,a2; movhu (a2),d0; movhu d0,(abs32); mov channel,d0
+      const b = sim.read(runtime(ref.read), 11);
+      if (b[0] !== 0x92 || b[1] !== 0xF0 || b[2] !== 0x62 || b[3] !== 0xFC || b[4] !== 0x83 || b[9] !== 0x80 || b[10] !== ref.channel) {
+        throw new PlayError(`H-ADINIT: the reference read ${h8(ref.read)} (src/fw/models.mjs ad_reference) does not begin by asking for channel ${ref.channel}: ${show([...b])}`);
+      }
+      if (!channels.some(([c]) => c === ref.channel)) throw new PlayError(`H-ADINIT: the reference channel ${ref.channel} is not in the table ${show(channels)}`);
+    }
     this.ad_channels = new Map(channels.map(([c, k]) => [k, c]));
     this.ad_init = { init: h8(f.init), count: n, table: h8(table), channels };
   }
@@ -2005,8 +2021,14 @@ export class PlaySession extends N.NavSession {
   ad_value(k) {
     const c = this.ad_channels?.get(k);
     if (AD_POWER_CHANNELS.includes(c)) return AD_POWER_VALUE;   // A-ADC-4
+    if (c !== undefined && c === MODEL_INFO.ad_reference?.channel) return AD_REFERENCE_VALUE;   // A-ADC-6
     const u = (MODEL_INFO.uiin_init?.ad ?? []).find(([ch]) => ch === c);
     return u ? this.ad_uiin_value(u) : null;
+  }
+  // A-ADC-6 in use: the converter's samples of the reference channel (src/fw/models.mjs ad_reference), 0 without one
+  ad_reference_samples() {
+    const ref = MODEL_INFO.ad_reference?.channel, k = [...(this.ad_channels ?? [])].find(([, c]) => c === ref)?.[0];
+    return k === undefined ? 0 : this.lab?.sim?.m?.devices?.adc?.samples[k] ?? 0;
   }
   // A-ADC-5: UI_IN's channel c, whose threshold table its open stored at word, read as the lab's image of group g:
   // the midpoint of the held position's interval, or of the range above the table's last bound with none held. Null

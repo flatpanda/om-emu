@@ -86,6 +86,11 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // H-ADINIT; docs/hle-gaps/4.7.md 4.7.30). Given on E143, E146 and E147 (2026-12-05). A body without it runs only
 // the ring init (H-UIINRING) and sets the boot key (S-BOOTKEY)
 //
+// `ad_reference`: {channel, read}, the A/D channel PER_CCD_TEMP_MAIN's reference read (read, the model's disassembly
+// notation) asks for, where the body's A/D table holds it: the read's bytes name the channel (`mov channel,d0` at +9,
+// H-ADINIT checks them), and H-ADINIT gives it the value at which the read corrects nothing (A-ADC-6; docs/hle-gaps/4.7.md
+// 4.7.36). Given on E147 (channel 16); E143's and E146's read asks for channel 13, which their tables do not hold
+//
 // `hdmi`: the HDMI port (src/dev/hdmi.mjs with the board's hdmi; src/lab/display.mjs H-GIOSLOTS, src/lab/play.mjs the
 // hdmi input; docs/hle-gaps/4.9.md 4.9), in the model's disassembly notation: gio_slots, the reset of the GIO interrupt
 // slots the GIO init ends with (the init does not run in the lab; without the reset the display init's registration
@@ -824,6 +829,10 @@ export const MODELS = {
     uiin_init: { init: 0x5015704B, left: [], wake: [0xA32BFF62, 0x5004F687], ad_errlog: [0x28001511, 0x50158038, 4],
       keys: [0x50159114, 0x603595F4, 0x5000299C],
       ad: [[12, 0x629B1CA4, 2], [13, 0x629B1CA8, 3], [14, 0x629B1CAC, 4], [15, 0x629B1CB0, 5]], start: [0x5015707B, 0x5015822F] },
+    // PER_CCD_TEMP_MAIN's reference read 0x5005161b (`mov a0,a2; movhu (a2),d0; movhu d0,(0xa32c0012); mov 16,d0; call
+    // 0x50050ecb`): channel 16, which E147's table holds (converter channel 2), corrects a thermistor reading by its
+    // distance from 2048 (D, docs/hle-gaps/4.7.md 4.7.36)
+    ad_reference: { channel: 16, read: 0x5005161B },
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card). errlog: the file system's first call
     // of the SCPU clock's API (0x50135923 -> 0x5005720a; what it asks is ?) comes at the bring-up before anything ran the
     // SCPU clock's wait 0x50057348, which sets the interface's state field (0x98e00000 bits 2..7) to 42; the API logs

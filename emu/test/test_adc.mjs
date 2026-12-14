@@ -18,7 +18,8 @@
 //               without it the table is empty, the converter idle and the open logs 0x28001511; the same screen, frame
 //               and lab time both ways; the stand-ins H-ADINIT and A-ADC-1..5 only with it. Then with
 //               OM_POWER_LATER=on and the sub-CPU's own firmware: the power manager's temperature read (channel 4,
-//               converter channel 1) completes through the converter (5 samples per read)
+//               converter channel 1) completes through the converter (5 samples per read); no reference channel
+//               (E143's reference read asks for channel 13, not in its table; 4.7.36)
 //   adcSessionE147 (E147, OM_EMU_MODEL=E147; docs/hle-gaps/4.7.md 4.7.25) its start with H-ADINIT (the default since
 //               4.7.25; here with no-uiinstart, as adcSession) and with no-adinit: with it the table holds E147's 8 channels, UI_IN's open (0x50158038) opens
 //               channels 12..15 through the converter (2 samples each of converter channels 6, 7, 5 and 8, none of
@@ -30,7 +31,16 @@
 //               dial at position 3 stores 2 and 8 there. The value rule on made-up images (A-ADC-5): a held key's
 //               interval midpoint, the range above the last bound with none held, none for two held, a bit past the
 //               group's entries, a falling table or no table yet
-//   node emu/test/test_adc.mjs [units|facts|session|e147]
+//   adcPowerE147 (E147; docs/hle-gaps/4.7.md 4.7.36) a start with OM_POWER_LATER=on and S-SCPUDEV: the first later
+//               init's source check reads channels 4 and 2 (converter channels 1 and 0) through the converter, 5
+//               samples per read, each A-ADC-4's 0; while the start stops at S-SCPUDEV's refusal of the battery check's
+//               0x11 (4.7.19), channel 1 and the reference channel 16 are not read. Control: with no-adinit no sample,
+//               the same end
+//   adcReferenceE147 (E147; 4.7.36) the reference channel 16 (A-ADC-6): no sample and A-ADC-6 not listed after a start;
+//               PER_CCD_TEMP_MAIN's reference read 0x5005161b called natively samples converter channel 2 five times,
+//               stores the mean 2048 and leaves the reading as it was, and A-ADC-6 is listed. Control: the channel at
+//               2148 and 2000 moves the reading by -100 and +48 (the firmware's correction)
+//   node emu/test/test_adc.mjs [units|facts|session|e147|e147power|e147ref, or a comma-separated list]
 import { Clock } from '../src/dev/timer.mjs';
 import { Adc, SAMPLE_NS } from '../src/dev/adc.mjs';
 import { BUS } from '../src/core/mem.mjs';
@@ -169,6 +179,9 @@ export async function adcSession() {
   ok(JSON.stringify(n.at) === JSON.stringify(o.at) && n.at.frame !== null, `the same start: ${JSON.stringify(n.at)} with, ${JSON.stringify(o.at)} without`);
   const adc = ['H-ADINIT', 'A-ADC-1', 'A-ADC-2', 'A-ADC-3', 'A-ADC-4', 'A-ADC-5'];
   ok(adc.every((x) => n.used.includes(x)) && !o.used.some((x) => adc.includes(x)), `the stand-ins: ${n.used.filter((x) => /ADC|ADINIT/.test(x))} with, ${o.used.filter((x) => /ADC|ADINIT/.test(x))} without`);
+  // PER_CCD_TEMP_MAIN's reference read asks E143 for channel 13 (0x5004fdd3), which its table does not hold: no
+  // reference channel, no A-ADC-6 (4.7.36)
+  ok(!MODEL_INFO.ad_reference && !n.ad?.channels.some(([c]) => c === 13) && !n.used.includes('A-ADC-6'), `no reference channel on E143: ${JSON.stringify(MODEL_INFO.ad_reference)}`);
   if (MODEL_INFO.scpu_lle) {
     const p = await start(null, true);
     ok(p.later?.length === 2 && p.adc.samples[TEMP_CONV] >= 5 && p.adc.samples[TEMP_CONV] % 5 === 0 && p.adc.errors === 0 && p.at.gui === n.at.gui,
@@ -218,11 +231,100 @@ export async function adcSessionE147() {
   return t;
 }
 
+// E147's power manager through the converter (docs/hle-gaps/4.7.md 4.7.36): a start with OM_POWER_LATER=on and
+// S-SCPUDEV, with H-ADINIT and with the mutant no-adinit; the converter is taken from the session's bring-up, which a
+// stop at the battery check's 0x11 closes. Converter channels by E147's table: 0 (channel 2, BODY VBAT AD), 1
+// (channel 4, BODY TEMP AD), 3 (channel 1), 2 (channel 16, the reference)
+const E147_VBAT_CONV = 0, E147_TEMP_CONV = 1, E147_CH1_CONV = 3, E147_REF_CONV = 2, AD_READ_SAMPLES = 5;
+async function laterE147(mutant) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { PlaySession } = await import('../src/lab/play.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const was = process.env.OM_POWER_LATER, play = PlaySession.prototype.play_bring_up;
+  let adc = null;
+  PlaySession.prototype.play_bring_up = function (...a) { adc = this.lab.sim.m.devices.adc; return play.apply(this, a); };
+  process.env.OM_POWER_LATER = 'on';
+  try {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant }, env);
+    let error = null, later = null;
+    try { pl.open_session(); later = pl.session.power_manager?.later ?? null; pl.close_session(); } catch (e) { error = e.message.split('\n')[0]; }
+    return { error, later, adc: adc?.info() ?? null };
+  } finally {
+    PlaySession.prototype.play_bring_up = play;
+    if (was === undefined) delete process.env.OM_POWER_LATER; else process.env.OM_POWER_LATER = was;
+  }
+}
+export async function adcPowerE147() {
+  const t = tester(), { ok } = t;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  if (MODEL !== 'E147') return t;
+  const n = await laterE147(null), o = await laterE147('no-adinit');
+  // the battery check's 0x11, which S-SCPUDEV refuses on E147 (4.7.19), or a start that went on past it
+  const stop11 = (r) => r.error !== null && /0x11/.test(r.error) && /S-SCPUDEV/.test(r.error);
+  ok(n.adc && (stop11(n) || n.error === null), `E147, OM_POWER_LATER=on: the start ${n.error ?? 'ran'}`);
+  const s = n.adc?.samples ?? [];
+  const reads = (k) => s[k] >= 2 * AD_READ_SAMPLES && s[k] % AD_READ_SAMPLES === 0;
+  ok(reads(E147_TEMP_CONV) && reads(E147_VBAT_CONV) && n.adc.data[E147_TEMP_CONV] === 0 && n.adc.data[E147_VBAT_CONV] === 0 && n.adc.errors === 0,
+    `the source check's reads of channels 4 and 2 through the converter, ${AD_READ_SAMPLES} samples each, A-ADC-4's 0: samples ${JSON.stringify(s)}, data ${JSON.stringify(n.adc?.data)}`);
+  ok(!stop11(n) || (s[E147_CH1_CONV] === 0 && s[E147_REF_CONV] === 0),
+    `before the stop at 0x11 channel 1 and the reference channel 16 are not read: ${s[E147_CH1_CONV]}, ${s[E147_REF_CONV]} samples`);
+  ok(o.adc && o.adc.samples.every((x) => x === 0) && o.error === n.error,
+    `control (no-adinit): the reads take the 'no channel' path, no sample (${JSON.stringify(o.adc?.samples)}), the same end (${o.error ?? 'ran'})`);
+  return t;
+}
+
+// E147's reference channel (src/fw/models.mjs ad_reference; A-ADC-6; docs/hle-gaps/4.7.md 4.7.36): in a default start
+// nothing samples it and A-ADC-6 is not listed; the reference read 0x5005161b, called natively on PER_CCD_TEMP_MAIN's
+// sensor-1 record (its +4, 0xa32bffb8: the records 0xa32bffac + 8 i, 0x50050d4d; the task is dormant), samples converter
+// channel 2 five times, stores the mean at 0xa32c0010 and leaves the reading as it was; then A-ADC-6 is listed.
+// Control, that the correction is the firmware's and the value the lab's: with the channel at 2148 and at 2000 the
+// reading moves by -100 and +48
+const E147_REF = { read: 0x5005161B, mean: 0xA32C0010, corrected: 0xA32C000E, record: 0xA32BFFB8 };
+export async function adcReferenceE147() {
+  const t = tester(), { ok } = t;
+  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
+  if (MODEL !== 'E147') return t;
+  const { AD_REFERENCE_VALUE } = await import('../src/lab/play.mjs');
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  ok(MODEL_INFO.ad_reference?.channel === 16 && MODEL_INFO.ad_reference.read === E147_REF.read && AD_REFERENCE_VALUE === 2048,
+    `E147's reference channel ${JSON.stringify(MODEL_INFO.ad_reference)}, value ${AD_REFERENCE_VALUE}`);
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+  pl.open_session();
+  try {
+    const s = pl.session, lab = s.lab, sim = lab.sim, adc = sim.m.devices.adc;
+    ok(s.ad_channels.get(E147_REF_CONV) === 16 && adc.samples[E147_REF_CONV] === 0 && !pl.stand_ins_in_use().includes('A-ADC-6') && s.ad_value(E147_REF_CONV) === 2048,
+      `the start: channel 16 at converter channel ${E147_REF_CONV}, ${adc.samples[E147_REF_CONV]} samples, A-ADC-6 ${pl.stand_ins_in_use().includes('A-ADC-6') ? '' : 'not '}listed, value ${s.ad_value(E147_REF_CONV)}`);
+    const h16 = (a) => sim.read(a, 2)[0] | (sim.read(a, 2)[1] << 8);
+    const correct = (v, ref) => {
+      const lab0 = adc.values;
+      if (ref !== undefined) adc.values = (k) => (k === E147_REF_CONV ? ref : lab0(k));
+      sim.write(E147_REF.record, Uint8Array.from([v & 0xff, v >> 8]));
+      const e0 = lab.kernel.errors.length, n0 = adc.samples[E147_REF_CONV];
+      try { lab.call(E147_REF.read, { a0: E147_REF.record }, null, null, 2000000); } finally { adc.values = lab0; }
+      return { out: h16(E147_REF.record), mean: h16(E147_REF.mean), corrected: h16(E147_REF.corrected), samples: adc.samples[E147_REF_CONV] - n0, errlog: lab.kernel.errors.length - e0 };
+    };
+    const a = correct(0x700);
+    ok(a.samples === AD_READ_SAMPLES && a.mean === 2048 && a.out === 0x700 && a.corrected === 0x700 && a.errlog === 0 && adc.errors.length === 0,
+      `the reference read with A-ADC-6: ${JSON.stringify(a)}, ${adc.errors.length} UNKNOWN`);
+    ok(pl.stand_ins_in_use().includes('A-ADC-6'), 'A-ADC-6 listed once the channel was sampled');
+    const b = correct(0x700, 2148), c = correct(0x700, 2000);
+    ok(b.mean === 2148 && b.out === 0x700 - 100 && c.mean === 2000 && c.out === 0x700 + 48,
+      `control: the channel at 2148 and 2000 moves the reading by -100 and +48: ${JSON.stringify([b, c])}`);
+  } finally { pl.close_session(); }
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
   let failed = 0;
-  for (const [name, fn] of [['units', adcUnits], ['facts', adcFacts], ['session', adcSession], ['e147', adcSessionE147]]) {
-    if (which !== 'all' && which !== name) continue;
+  for (const [name, fn] of [['units', adcUnits], ['facts', adcFacts], ['session', adcSession], ['e147', adcSessionE147],
+    ['e147power', adcPowerE147], ['e147ref', adcReferenceE147]]) {
+    if (which !== 'all' && !which.split(',').includes(name)) continue;
     const r = await fn();
     console.log(`the A/D converter, ${name}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

@@ -35,7 +35,8 @@
 // strict mode (test_strict.mjs: the machine's strict ranges and the log on a synthetic block, stock sessions on E143,
 // E147 and E142 with no new site, and patched routines of each class with their controls on E142 and E143), the hidden
 // service screens with MENU held at power-on on E143 and the MS count (H-MECCOUNT) on E143, E146 and E147
-// (test_hidemode.mjs), the Setup tab's adjust and Bluetooth rows in an E143 play session (test_menuadjust.mjs), the HDMI
+// (test_hidemode.mjs), the Setup tab's adjust and Bluetooth rows in an E143 play session (test_menuadjust.mjs), page 6's
+// clock and Firmware Version rows in E143 play sessions (test_menupage6.mjs), the HDMI
 // port and a plug in play with the output switch to HDMI on E143,
 // E146 and E147 and the GUI on it under control camapp 3 on E143 (test_hdmi.mjs), the accelerometer's sample, check_level
 // on E146 and E147 and its PER_ROTATE groups
@@ -864,6 +865,16 @@ if (take("the adjust and Bluetooth rows in a play session")) {
   console.log(`the adjust and Bluetooth rows in a play session: ${ma.checks - ma.bad.length}/${ma.checks}`);
   ma.bad.forEach((x) => console.log('  ', x));
   bad += ma.bad.length;
+}
+// Setup page 6's clock and Firmware Version rows (test_menupage6.mjs, docs/om1-menu-spec.md section 18): the
+// reference's format and counter rules, then E143 play sessions with the firmware's counter and after CLOCK: the drawn
+// clock cell and version text == refs/menuref.mjs, with its controls
+if (take("page 6's clock and Firmware Version rows")) {
+  const { menuPage6Units, menuPage6Session } = await import('../test/test_menupage6.mjs');
+  const pu = menuPage6Units(), ps = await menuPage6Session();
+  console.log(`page 6's clock and Firmware Version rows: the rules ${pu.checks - pu.bad.length}/${pu.checks}; the sessions ${ps.checks - ps.bad.length}/${ps.checks}`);
+  [...pu.bad, ...ps.bad].forEach((x) => console.log('  ', x));
+  bad += pu.bad.length + ps.bad.length;
 }
 // the MS count (H-MECCOUNT, docs/hle-gaps/4.6.md 4.6.6): the mechanism driver's counter sites on E143, E146 and E147 (each
 // in a process of its own), PAGE 2's MS row after three shots on E143, and the count over a power cycle under S-NVRAM

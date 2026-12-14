@@ -48,5 +48,3 @@ U1 p1-en 0
 U1 p1-ja 20
 U1 p1-zh-CN 1
 U1 p5-en 3
-UNVERIFIED p6-en-A 36456 px: 56 (row 1 mode 5120), 60 (row 5 mode 3269), 63 (row 1 mode 5120), 67 (row 5 mode 3269), 70 (row 1 mode 5120), 74 (row 5 mode 3269), 77 (row 1 mode 5120), 81 (row 5 mode 3269), 84 (row 1 mode 5120), 88 (row 5 mode 3269), 91 (row 1 mode 5120), 95 (row 5 mode 3269), 98 (row 1 mode 5120), 102 (row 5 mode 3269), 105 (row 1 mode 5120), 109 (row 5 mode 3269), 112 (row 1 mode 5120), 116 (row 5 mode 3269), 119 (row 1 mode 5120), 123 (row 5 mode 3269), 126 (row 1 mode 5120), 130 (row 5 mode 3269)
-UNVERIFIED p6-ja-A 36456 px: 56 (row 1 mode 5120), 60 (row 5 mode 3269), 63 (row 1 mode 5120), 67 (row 5 mode 3269), 70 (row 1 mode 5120), 74 (row 5 mode 3269), 77 (row 1 mode 5120), 81 (row 5 mode 3269), 84 (row 1 mode 5120), 88 (row 5 mode 3269), 91 (row 1 mode 5120), 95 (row 5 mode 3269), 98 (row 1 mode 5120), 102 (row 5 mode 3269), 105 (row 1 mode 5120), 109 (row 5 mode 3269), 112 (row 1 mode 5120), 116 (row 5 mode 3269), 119 (row 1 mode 5120), 123 (row 5 mode 3269), 126 (row 1 mode 5120), 130 (row 5 mode 3269)

@@ -168,5 +168,3 @@ SWITCH N8 edge pad 02-SWITCH:evf plane 1 buffer 0xb767a800 width 800 rows 600 by
 SWITCH N8 edge pad 02-SWITCH:evf plane 2 buffer 0xb7e18800 width 800 rows 600 byte 0x1f
 SWITCH N8 kinds 0x4671=1 0x8279=0 0xd7f9=0 0xe831=1 error log 0x1c005002x11
 SWITCH N8 third SHOT vs first: 452 px differ, all in column 800 (rows 24..586)
-UNVERIFIED-VALUE page 6 row 1 mode 5120 handler 0x511bf7a2
-UNVERIFIED-VALUE page 6 row 5 mode 3269 handler 0x511bf8d2

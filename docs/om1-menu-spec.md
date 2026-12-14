@@ -103,7 +103,8 @@ leaves the record zeroed. Handlers read for M5:
 | `0x511bf55d` | 179 | type 5, swprintf(L"%ddpi" `0x6152da2a`, store(179)) | M5: `0x511bf562..0x511bf591` |
 | `0x511bf765` | 2031 | API `0x50b4436d` vt+24 fills a word from the Bluetooth manager's state; key = word != 0 | section 16 (D, X) |
 | `0x511bf596` | 5339, 3416 | value record left zeroed; writes the per-row glyph strings and icon flags of children 83..124 | section 16 (D, X) |
-| `0x511bf7a2`, `0x511bf8d2` | 5120, 3269 (page 6) | clock, firmware version | not read |
+| `0x511bf7a2` | 5120 (page 6) | value record left zeroed; the date and time strings of children 69+r and 76+r by store(20) and the API's date, dashes for a refused one | section 18 (D, X) |
+| `0x511bf8d2` | 3269 (page 6) | type 5, L"%X.%X" of bits 12..15 and 8..11 of data object 0xc082 (lab: 0, "0.0") | section 18 (D, X) |
 
 The store is RAM built at run time. Since M6 the lab builds it with the firmware's own blank-store init, so values are
 the firmware defaults (settings spec sections 4 and 6); M5's empty store (value 0) remains as `check_menu
@@ -244,15 +245,14 @@ not derived from code, each tested by `check_menu`:
 
 Layout (M8): `Reference(lang, layout=1)` builds layout 1 (rects[1], 900 x 600, bars `0x613a0d48`/`0x613a0e48`); `layout=0` builds the EVF layout of section 14 (rects[0], an 800 x 600 panel, bars `0x613a0cc8`/`0x613a0dc8`); `Raster.window` returns the layout's panel width. Layout-1 output is byte-identical to M7's.
 
-Not predicted (unverified cells, masked with their area in `check_menu_notes.txt`): value cells and the
-per-row children 69..131 of the rows with handlers `0x511bf7a2` and `0x511bf8d2` (page 6: clock, mode 5120, the
-2nd row, and firmware version, mode 3269, the 6th row). Since 2026-12-13 the rows of `0x511bf596` (page 3) and
-`0x511bf765` (page 4) are predicted (section 16). `check_menu_notes.txt` prints 0-based row indices ("row 1" =
-the 2nd row).
+Not predicted (unverified cells, masked with their area in `check_menu_notes.txt`): value cells and the per-row
+children 69..131 of a row whose handler is not decoded. Since 2026-12-13 the rows of `0x511bf596` (page 3) and
+`0x511bf765` (page 4) are predicted (section 16), since 2026-12-14 those of `0x511bf7a2` and `0x511bf8d2` (page 6,
+section 18), so no Setup page has one. `check_menu_notes.txt` prints 0-based row indices ("row 1" = the 2nd row).
 
 ## 11. Verification (`emu/checks/check_menu.mjs`)
 
-Default matrix (native store since M6): pages 1-6 en (U1 A), page 6 ja (A), page 1 ja/zh-CN (A), page 1 en/ja/zh-CN and page 5 en (B), page 1 en refuse, EVF page 1 en (A), EVF page 1 en in the EVF layout (A, A15; M8), seeded page 5, cursor 3 (page 1) and 7 (page 5), plus two G2 sessions (display only on K-native). `--quick` is one session (page 1 en, A) without G2; a group with no session of its kind prints [skip]. Groups: 0 offline (also: the reference's cursor rows for values outside 1..rows, and it refuses non-integer values and tabs other than Setup); 1 bring-up, S-SEND/S-PROP sites, a value for every native settings read, no unlisted hook outside display runs, and G2 (with a direct test of the S-SEND rule); 2 the first pass's DrawText, image and FILL calls equal the reference in order; 3 displayed buffers equal the raster under A and B; 4 the refused BITMAPs in the default model equal the prediction (direct draws; kind-3 path refusals are counted, not predicted); 5 composites equal `check_display.reference()`, the only VSC error is PAL_UNWRITTEN for OSD2 index 255 with the predicted count, U1 A/B differences pinned (page 1: en 0, ja 20, zh-CN 1; page 5 en 3 pixels); 6 EVF (without the B2 inputs: the TFT layout, same buffers as the TFT session; M8 adds `p1-en-evflayout-A`, S-TAKEOVER and H-CONNECT on the EVF, compared in groups 2/3/5 against `Reference(layout=0)` with the composite under A15, mode byte 0 at the menu); 7 seed; 8 cursor; 9 negative controls; 10 notes (default mode only; `--write-notes` is refused with other modes). `--full`: pages 1-6 x 3 languages x A/B. `--mutants`: a child killed on timeout must leave no process or temporary directory, then five broken harnesses (S-PERSIST page + 1, no CTORS, no engine interrupt in settle, S-PROP off, composite against the other device's reference) must be reported. Page 6 masks the clock (`0x511bf7a2`) and firmware-version (`0x511bf8d2`) cells; the language row is a normal value cell. The reference store is the settings reference's (`emu/refs/settings.mjs`) defaults overlaid with the session's S-PERSIST writes (language 3009, tab, page, cursor memory) and the seed. `--store empty` (`OM_MENU_STORE=empty`) runs M5's empty store on pages 1-5 only: page 6 checks the SCPU signature the native DB init writes (reg0 = 0xa8); without it the page takes the SCPU clock-set path (command 0x20041001 at `0x5004e35f`) and the CPU traps at `0x00008959` (which call jumps there is not traced). The notes are compared only in the default native run.
+Default matrix (native store since M6): pages 1-6 en (U1 A), page 6 ja (A), page 1 ja/zh-CN (A), page 1 en/ja/zh-CN and page 5 en (B), page 1 en refuse, EVF page 1 en (A), EVF page 1 en in the EVF layout (A, A15; M8), seeded page 5, cursor 3 (page 1) and 7 (page 5), plus two G2 sessions (display only on K-native). `--quick` is one session (page 1 en, A) without G2; a group with no session of its kind prints [skip]. Groups: 0 offline (also: the reference's cursor rows for values outside 1..rows, and it refuses non-integer values and tabs other than Setup); 1 bring-up, S-SEND/S-PROP sites, a value for every native settings read, no unlisted hook outside display runs, and G2 (with a direct test of the S-SEND rule); 2 the first pass's DrawText, image and FILL calls equal the reference in order; 3 displayed buffers equal the raster under A and B; 4 the refused BITMAPs in the default model equal the prediction (direct draws; kind-3 path refusals are counted, not predicted); 5 composites equal `check_display.reference()`, the only VSC error is PAL_UNWRITTEN for OSD2 index 255 with the predicted count, U1 A/B differences pinned (page 1: en 0, ja 20, zh-CN 1; page 5 en 3 pixels); 6 EVF (without the B2 inputs: the TFT layout, same buffers as the TFT session; M8 adds `p1-en-evflayout-A`, S-TAKEOVER and H-CONNECT on the EVF, compared in groups 2/3/5 against `Reference(layout=0)` with the composite under A15, mode byte 0 at the menu); 7 seed; 8 cursor; 9 negative controls; 10 notes (default mode only; `--write-notes` is refused with other modes). `--full`: pages 1-6 x 3 languages x A/B. `--mutants`: a child killed on timeout must leave no process or temporary directory, then five broken harnesses (S-PERSIST page + 1, no CTORS, no engine interrupt in settle, S-PROP off, composite against the other device's reference) must be reported. Since 2026-12-14 page 6 masks no cell: the clock (`0x511bf7a2`) and firmware-version (`0x511bf8d2`) rows are predicted (section 18). The reference store is the settings reference's (`emu/refs/settings.mjs`) defaults overlaid with the session's S-PERSIST writes (language 3009, tab, page, cursor memory) and the seed. `--store empty` (`OM_MENU_STORE=empty`) runs M5's empty store on pages 1-5 only: page 6 checks the SCPU signature the native DB init writes (reg0 = 0xa8); without it the page takes the SCPU clock-set path (command 0x20041001 at `0x5004e35f`) and the CPU traps at `0x00008959` (which call jumps there is not traced). The notes are compared only in the default native run.
 
 ## 12. Open items
 
@@ -271,8 +271,8 @@ Default matrix (native store since M6): pages 1-6 en (U1 A), page 6 ja (A), page
 | R4 | f read (1; 2 while a value popup is open, M6); s and the cursor rule read (section 17); canExecute's restriction rows not modelled (an input), other tabs refused | partly open |
 | S-SEND | queue 10 cmd 10 from the menu entry dropped; the receiver's effect | open |
 | S-PROP | property 4513 for the GUI = the display device; the branch it selects | open (needed: without it nothing is shown) |
-| R5 | handlers `0x511bf596`, `0x511bf765` | read (section 16); `0x511bf7a2`, `0x511bf8d2` (page 6) open |
-| R6 | children 69..131 (class 0x8013) | read for the adjust rows' children 83..124 (section 16); 69..82 and 125..131 (page 6's strings) open |
+| R5 | handlers `0x511bf596`, `0x511bf765`, `0x511bf7a2`, `0x511bf8d2` | read (sections 16, 18) |
+| R6 | children 69..131 (class 0x8013) | read for the adjust rows' children 83..124 (section 16) and the clock row's 69+r, 76+r (section 18); who writes 125..131 is not traced |
 | R7 | DrawText alignment | read (section 9) |
 | - | paint-pass FILL colours; container class 0x0105; the help box | open |
 
@@ -652,3 +652,70 @@ pages 1 and 4, and v - 1 is not the lab's row for 0, 5 and 7.
 of 2031's conditions restricts it is not read (1131's are in docs/hle-gaps/4.3.md). Other tabs stay refused: their
 items' answers are not observed. `0x511b5768`'s scroll term (pages over 7 rows; none on Setup), kind 88's variant 11
 and `0x51171ffc` are not read. The paint pass's FILL colours 127 / 255 / 31 remain observed only (section 10).
+
+## 18. Page 6's clock and Firmware Version rows (2026-12-14)
+
+Page 6 (Reset/Clock/Language/Others) had the last unverified cells (R5, R6): the 2nd row, Date/Time Settings (mode 5120,
+handler `0x511bf7a2`), and the 6th, Firmware Version (mode 3269, handler `0x511bf8d2`). Both handlers are read here (D),
+and the lab's menu draws their rows in a play session (X, `emu/test/test_menupage6.mjs`). `emu/refs/menuref.mjs`
+predicts both rows since then, so check_menu masks no cell on page 6.
+
+**Arguments (D).** `0x511beb9a` calls a handler with d0 = the mode, a0 = the viewer (variable 226 B = a0 + 4476), a1 =
+the items, d1 = their count, (4,sp) = the value record and (8,sp) = the row r as u16 (`0x511bebf4..0x511bec06`).
+
+**Handler `0x511bf7a2`, the clock (D).** It reads the value record nowhere. It calls the API (`0x50b401af`) vt+0
+`0x50b402c3` with a date out {u16 year, u8 month, u8 day} at (24,sp) and a time out {u8 hour, minute, second} at
+(28,sp), then the date format store(20) (vt+12, allowed 0, 1, 2, default 0). vt+0 calls `0x50b57259`, which takes
+`0x50b57337` when property 1468 is 0 (its default; else `0x50b574e1`, not read): `0x5041fb85` fills a 10-byte date whose
+u16 +8 is a status; status 0 copies the six fields out, any other zeroes the date (`0x50b40387..`). The date comes from
+the sub-CPU counter, and `0x5012b9ab` accepts only 2000..2099 (settings spec section 8). The strings:
+
+| year | store(20) | date to B+1644+20r | time to B+1784+18r |
+|---|---|---|---|
+| 0 | 0 | `'--.--.--` (`0x6152da48`) | `--:--:--` (`0x6152da5c`) |
+| 0 | else | `--.--.'--` (`0x6152da6e`) | as above |
+| else | 0 | `'%02d.%02d.%02d` (`0x6152da82`) of year % 100, month, day | `%02d:%02d:%02d` (`0x6152daa2`) of hour, minute, second |
+| else | 1 | `%02d.%02d.'%02d` (`0x6152dac0`) of day, month, year % 100 | as above |
+| else | 2 | the same format of month, day, year % 100 | as above |
+
+(`0x511bf7d1..0x511bf8bb`; the swprintf is `0x510c1dfe` with the buffer in a0 and the format at (4,sp).) Then
+GenifaStart(554, 200), the 200 ms refresh of the kernel spec. The panel apply gives the glyph strings 69+r and 76+r
+these two strings (`0x5110c933..0x5110c967`) with the glyph set B[1910+r] (`0x5110c96d`, `0x51241ced`), the viewer's 94
+/ 95 / 96 by row style; both are right-aligned (section 16).
+
+**Handler `0x511bf8d2`, Firmware Version (D).** It calls the version object (`0x50affb80`, singleton `0x62afd2f0`,
+vtable `0x60e0310c`) vt+16 = `0x50b0017a` with index 1 and a u16 out. That reaches `0x50b7a9bf`, a switch over 16
+indices (table `0x60e49928`); case 1 fills a 252-byte block with `0x5042035d` and returns 0 with the low half of its
+word +104 (`0x50b7a9f8..0x50b7aa03`). The handler passes the result, the word and line 2306 to a trace print ("value of
+result =%d VerInfo = %d line =%d"), and when the result is 0 writes L"%X.%X" (`0x6152db0c`) of bits 12..15 and 8..11 to
+the record +12 and type 5 (`0x511bf906..0x511bf935`): a text value in child 62+r. `0x5042035d` sets +104 to data object
+kind 0xc082 index 0 (`0x500417da`) ORed with a u16 of the block header at `0x60021000` in the high half
+(`0x5042047f..0x5042049e`). The object's template is 0 in the list `0x600ba464`, which the registry bootstrap copies to
+`0x628cc700` (`0x50040f1b`) and registers (`0x500407c7`). That list is not one of the settings reference's lists
+(`OBJECT_LISTS`); its other objects are not read here. The boot writes the object once (`0x501e9983..0x501e99a0`): from
+bytes 16..17 of the 32 bytes `0x5012a7dc` copies from `0x61a92600`, which `0x50024626..0x50024643` reads from flash
+`0x51ffffe0` with the flash driver `0x500022c2`. In the image those 32 bytes are 0xff, and no other code refers to
+`0x61a92600`.
+
+**Executed (X).** An E143 play session (MENU, then five RIGHTs) runs the clock handler four times while page 6 is drawn,
+all within one second of the counter. With the firmware's own counter (0 after the DB init, 1970) the row shows
+`'--.--.--` and `--:--:--`: 9 and 8 glyphs at y 216, x 655..863. After CLOCK:1791369000 (S-SCPU-CLOCK) it shows
+`'26.10.07` and `10:30:04`, the counter at the handler being 1791369004 (x 637..860). Both equal the reference's image
+elements for the counter read at the handler's entry, with the UTC date of N4. Firmware Version shows "0.0" in colour
+13, the template's 0. The test's controls: date format 1, the counter a day on (or at the epoch, for the dashes) and the
+version word 0x1900 ("1.9") each fail to match the lab.
+
+**The reference.** `value_record` gives the clock row a zeroed record and the version row the type-5 literal of
+`fw_version` (INPUTS, 0). `clock_row` takes the date from `scpu_seconds` (INPUTS, 0) by `scpu_date` (UTC, null outside
+2000..2099) and store(20), and `clock_widgets` sets 69+r and 76+r. The constructor refuses an image whose seven formats
+differ. check_nav's captures pass the last CLOCK input's epoch as the counter (N4 pins its captures to that second;
+without one it is 0, and any counter before 2000 gives the dashes).
+
+**Open.** On the camera the version row reads the value the boot writes from the flash's last 32 bytes. Taking those
+bytes for the main block's tail is I: head at `0x50000000`, body, tail ending at `0x52000000`, as the loaded header at
+`0x60021000` and the walk `0x5012a71a` over its block lengths suggest. That tail's version field is 0x1900 on E143 v1.9,
+which would show "1.9"; no camera frame confirms it, and the lab does not run that boot step. The epoch-to-date
+conversion `0x5005a59e` and the path for property 1468 != 0 (`0x50b574e1`, `0x5041d981`) are not read. The UTC rule is X
+only: no time zone or world-time setting has been changed in a session. A date the API returns with year != 0 but month
+or day 0 cannot come from `0x5012b9ab`'s check and is not modelled. Children 125..131 (B+2086+28r) are written by
+neither handler and stay empty on page 6; who writes them is not traced.

@@ -546,7 +546,10 @@ export class Store {
 }
 const inputs_of = (run) => (run.store ? new Map(run.store.persist.map((x) => [x.id, x.value])) : new Map());
 
-export function compare_capture(run, rec, refs, store, problems, notes) {
+// seconds: the sub-CPU counter the page-6 clock row is predicted for (refs/menuref.mjs INPUTS scpu_seconds): the last
+// CLOCK input's epoch (N4 pins that its captures are drawn within that second), else the firmware's own 0 (any counter
+// before 2000 gives the dashes)
+export function compare_capture(run, rec, refs, store, problems, notes, seconds = refs.MR.SCPU_SECONDS) {
   const cap = rec.capture;
   if (!cap) return;
   const st = rec.state, m = st.menu ?? {};
@@ -558,11 +561,13 @@ export function compare_capture(run, rec, refs, store, problems, notes) {
   const ref = refs.ref(run.lang, run.layout ?? 1);
   const page = m.page, cursor = m.cursor_row + 1;
   let model;
+  const keep = ref.scpu_seconds;
+  ref.scpu_seconds = seconds;
   try { model = ref.page(page, cursor, store, undefined, refs.MR.RESTRICTED_DEFAULTS); } catch (e) {
     if (!isValueError(e)) throw e;
     problems.push(`${run.name} ${rec.token}: the reference cannot model page ${page} cursor ${cursor}: ${e.message}`);
     return;
-  }
+  } finally { ref.scpu_seconds = keep; }
   let raster = new refs.MR.Raster(ref, 'skip').run(model.elements);
   const width = Math.floor(cap.windows.get(0).length / 600);
   if (width < ref.W) {
@@ -615,8 +620,10 @@ function compare_run(run, refs, mutant, problems, notes) {
     nav.predict = (tok) => orig({ UP: 'DOWN', DOWN: 'UP' }[tok] ?? tok);
   }
   const name = run.name;
+  let seconds = MR.SCPU_SECONDS;
   for (const rec of run.steps) {
     const tok = rec.token, flags = rec.flags ?? '';
+    if (tok.startsWith('CLOCK:')) seconds = Number.parseInt(tok.slice(6), 10);
     const tag = 'n' in rec ? `${name} ${pad2(rec.n)}-${tok}` : `${name} ${tok}`;
     if ('error' in rec) {
       notes.push(`STOP ${tag}: ${cut(splitlines(rec.error)[0], 160)}; awaited 0x${rec.awaited.toString(16).padStart(4, '0')}`);
@@ -636,7 +643,7 @@ function compare_run(run, refs, mutant, problems, notes) {
     notes.push(`STEP ${tag} ${st.screen} panel ${st.panel} hooks ${rec.hook_stops} sets ${rec.gesetevent} engine ${rec.engine_commands}`);
     if (flags.includes('free')) {
       apply_writes();
-      compare_capture(run, rec, refs, store, problems, notes);
+      compare_capture(run, rec, refs, store, problems, notes, seconds);
       continue;
     }
     let p;
@@ -663,7 +670,7 @@ function compare_run(run, refs, mutant, problems, notes) {
       const g = mem.has(1881) ? mem.get(1881) : null;
       if (!eq(g, store.get(1881))) problems.push(`${tag}: getter 1881 ${show(mem)} vs store ${store.get(1881)}`);
     }
-    compare_capture(run, rec, refs, store, problems, notes);
+    compare_capture(run, rec, refs, store, problems, notes, seconds);
   }
 }
 

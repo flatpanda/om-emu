@@ -25,6 +25,8 @@ export const INPUTS = {
   child29: ['I', 'variable 226 +8 = 0: the scroll-position child 29 is hidden'],
   containers: ['I', 'containers 8..20, 135..149 (class 0x0105, not decoded) draw nothing'],
   menu_mode: ['I', 'menu mode 0x51167269(0x51167085()) is not 1, 3 or 4 (the normal tab menu)'],
+  scpu_seconds: ['X', "the clock row (handler 0x511bf7a2, page 6 row 1) shows the date the API's vt+0 (0x50b402c3 -> 0x50b57259 -> 0x50b57337, property 1468 = 0) returns: on a status other than 0 it zeroes the date (0x50b40387..) and the row shows the dashes; the date comes from the sub-CPU counter (0x98e000e8, seconds since 1970) and is accepted for 2000..2099 only (0x5012b9ab, settings spec section 8, D). The counter at the handler's call is the input: 0 as the DB init leaves it (D, X: the lab draws the dashes), or S-SCPU-CLOCK's epoch, which the firmware shows as that UTC date (X: check_nav N4; the conversion 0x5005a59e is not read here)"],
+  fw_version: ['X', "the Firmware Version row (handler 0x511bf8d2, page 6 row 5) shows L\"%X.%X\" of bits 12..15 and 8..11 of the low half of the version object's word +104 (0x50affb80 vt+16 = 0x50b0017a -> 0x50b7a9bf case 1 -> 0x5042035d), which is data object kind 0xc082 index 0 (0x5042047f..0x50420496, D): its template 0 in the list 0x600ba464 (copied to 0x628cc700 at 0x50040f1b, D), as the lab reads it (X: \"0.0\"). On the camera the boot writes it from bytes 16..17 of the 32 bytes read from flash 0x51ffffe0 (0x50024626..0x50024643, 0x5012a7dc, 0x501e9983..0x501e99a0, D), the main block's tail with its BCD version 0x1900 on E143 v1.9, so \"1.9\" (I: that the flash holds the block's tail there); the lab does not run that boot step"],
   bt_state: ['X', "the Bluetooth row's value (handler 0x511bf765) is key 1 when the Bluetooth manager's state word (object (0x60362b64) +356, read by 0x50ac3c24) is 1, 2 or 3 and key 0 otherwise (D); the word is 0 as its constructor leaves it (0x50bd670f, D) and the lab's manager is in that state (X: \"Stopped\"); what sets it on the camera is not traced"],
 };
 export const CLEAR = new Map([[0, 127], [1, 255], [2, 31]]);
@@ -76,6 +78,37 @@ export const ADJUST = 0x511BF596, BLUETOOTH = 0x511BF765, BT_STATE = 0;
 export const ADJUST_MODES = new Map([[5339, { flag: null, ids: [31, 263, 2114] }], [3416, { flag: 587, ids: [449, 448, 2115] }]]);
 export const ADJUST_TABLES = [0x6152B470, 0x6152B554, 0x6152B638], ADJUST_FORMATS = [[0x6152DA36, '%s'], [0x6152DA3C, '%s,%s']];
 export const ADJUST_ZERO_GLYPH = 130;          // the character stored before the first value when it is 0 (0x511bf6e0)
+// Page 6's handlers (menu spec section 18). 0x511bf7a2 (Date/Time Settings, mode 5120) writes no value record and puts
+// the date and the time into variable 226 +1644+20r and +1784+18r (glyph strings 69+r and 76+r); 0x511bf8d2 (Firmware
+// Version, mode 3269) writes a type-5 record. The formats (L"..." at these addresses) per date format store(20) 0 / 1 /
+// other: [date, the date's dashes]; the time and its dashes; the version.
+export const CLOCK = 0x511BF7A2, FW_VERSION = 0x511BF8D2, SCPU_SECONDS = 0, FW_VERSION_WORD = 0;
+export const CLOCK_DATE_FORMATS = [[0x6152DA82, "'%02d.%02d.%02d", 0x6152DA48, "'--.--.--"], [0x6152DAC0, "%02d.%02d.'%02d", 0x6152DA6E, "--.--.'--"]];
+export const CLOCK_TIME_FORMATS = [0x6152DAA2, '%02d:%02d:%02d', 0x6152DA5C, '--:--:--'], FW_VERSION_FORMAT = [0x6152DB0C, '%X.%X'];
+export const CLOCK_FORMAT_SETTING = 20, CLOCK_YEARS = [2000, 2099];
+// INPUTS scpu_seconds: the date the API returns for the sub-CPU counter t (UTC, X: check_nav N4), or null where the
+// firmware's check 0x5012b9ab refuses it (a year outside 2000..2099), which the API answers with a zeroed date
+export function scpu_date(t) {
+  if (!Number.isInteger(t) || t < 0 || t > 0xFFFFFFFF) throw new ValueError(`sub-CPU counter ${t}: not a u32`);
+  const d = new Date(t * 1000);
+  const year = d.getUTCFullYear();
+  if (year < CLOCK_YEARS[0] || year > CLOCK_YEARS[1]) return null;
+  return { year, month: d.getUTCMonth() + 1, day: d.getUTCDate(), hour: d.getUTCHours(), minute: d.getUTCMinutes(), second: d.getUTCSeconds() };
+}
+// the swprintf 0x510c1dfe for the conversions these formats use: %02d (zero-padded to 2) and %X (upper-case hex)
+export function wsprintf(fmt, ...args) {
+  let k = 0;
+  const out = fmt.replace(/%(02d|X|[^%])/g, (_, c) => {
+    if (k >= args.length) throw new ValueError(`${JSON.stringify(fmt)}: more conversions than arguments`);
+    const v = args[k++];
+    if (!Number.isInteger(v) || v < 0) throw new ValueError(`${JSON.stringify(fmt)}: argument ${v} not modelled (a non-negative integer)`);
+    if (c === '02d') return String(v).padStart(2, '0');
+    if (c === 'X') return (v >>> 0).toString(16).toUpperCase();
+    throw new ValueError(`${JSON.stringify(fmt)}: conversion %${c} not modelled`);
+  });
+  if (k !== args.length) throw new ValueError(`${JSON.stringify(fmt)}: ${args.length} arguments for ${k} conversions`);
+  return out;
+}
 // Glyph sets of class 0x8013 (0x510bb030): (0x60370b18)[set] -> 256 x {u16 char, u16 image id}, the first match wins.
 export const GLYPH_SETS = 0x60370B18, GLYPH_CLASS = 0x8013;
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i);
@@ -130,6 +163,10 @@ export class Reference {
     this.icon_table = u32(this.blob0, 0);
     this.size = 62;
     this.bt_state = BT_STATE;
+    this.scpu_seconds = SCPU_SECONDS;
+    this.fw_version = FW_VERSION_WORD;
+    const formats = [...CLOCK_DATE_FORMATS.flatMap(([a, f, b, g]) => [[a, f], [b, g]]), [CLOCK_TIME_FORMATS[0], CLOCK_TIME_FORMATS[1]], [CLOCK_TIME_FORMATS[2], CLOCK_TIME_FORMATS[3]], FW_VERSION_FORMAT];
+    for (const [a, want] of formats) if (this.wstr(a) !== want) throw new ValueError(`page 6 handlers: format at 0x${h8(a)} reads ${JSON.stringify(this.wstr(a))}, not ${JSON.stringify(want)}`);
     for (const [a, want] of ADJUST_FORMATS) if (this.wstr(a) !== want) throw new ValueError(`handler 0x${h8(ADJUST)}: format at 0x${h8(a)} reads ${JSON.stringify(this.wstr(a))}, not ${JSON.stringify(want)}`);
     this.adjust_tables = ADJUST_TABLES.map((t) => range(0, 15).map((k) => ({ key: this.img.u32(t + 12 * k), ...M.descriptor(this.img, t + 12 * k + 4) })));
   }
@@ -220,7 +257,8 @@ export class Reference {
       }
       const [value, source] = this.value_record(g, mode, store);
       const adjust = source === `handler 0x${h8(ADJUST)}` ? this.adjust_row(mode, store) : null;
-      rows.push({ mode, label, style, value, source, ...(adjust ? { adjust } : {}) });
+      const clock = source === `handler 0x${h8(CLOCK)}` ? this.clock_row(store) : null;
+      rows.push({ mode, label, style, value, source, ...(adjust ? { adjust } : {}), ...(clock ? { clock } : {}) });
     });
     const bgs = range(0, 7).map((k) => (f === 2 ? (k === cursorRow ? [2, 11] : null) : k === cursorRow ? [1, 5] : [2, 11]));
     const v = { tabs, number: `${page}.`, number_code: numCode, title: { ...g.title, style: titleStyle }, bars: [count, page], rows, bgs, theme };
@@ -241,6 +279,7 @@ export class Reference {
       this.record_widgets(widgets, 41 + r, 48 + r, { ...row.label, style: row.style }, theme);
       if (row.value !== null) this.record_widgets(widgets, 55 + r, 62 + r, { ...row.value, style: row.style }, theme);
       if (row.adjust) this.adjust_widgets(widgets, r, row, theme);
+      if (row.clock) this.clock_widgets(widgets, r, row);
       if (row.source === 'handler') {
         const pad = this.font.header[10];
         for (const child of [55 + r, 62 + r, ...range(69, 132).filter((c) => this.row_of(c) === r)]) {
@@ -296,6 +335,14 @@ export class Reference {
         const item = items.find((x) => x.key === key) ?? null;
         return [item ? { type: item.type, id: item.id, literal: item.literal } : { type: 0, id: 0, literal: null }, `handler 0x${h8(h)}`];
       }
+      // 0x511bf7a2 writes no value record (its (4,sp) is not read): the viewer's clear left it zeroed (INPUTS type0)
+      if (h === CLOCK) return [{ type: 0, id: 0, literal: null }, `handler 0x${h8(h)}`];
+      // 0x511bf8d2: the version object's vt+16 (index 1) answers 0 and its u16 word (0x50b7a9f8..0x50b7aa03); the record
+      // gets type 5 (0x511bf933) and at +12 L"%X.%X" of bits 12..15 and 8..11 (0x511bf90a..0x511bf92c; INPUTS fw_version)
+      if (h === FW_VERSION) {
+        const v = this.fw_version & 0xFFFF;
+        return [{ type: 5, id: 0, literal: wsprintf(FW_VERSION_FORMAT[1], (v >> 12) & 15, (v >> 8) & 15) }, `handler 0x${h8(h)}`];
+      }
       if (h !== this.M.ALIAS_HANDLER) return [null, 'handler'];
       const smode = this.alias.get(mode) ?? this.M.NO_ALIAS;
       if (smode === this.M.NO_ALIAS) return [{ type: 0, id: 0, literal: null }, 'alias none'];
@@ -319,6 +366,27 @@ export class Reference {
     if (!flag) { const [v, l] = lit(0); s1 = (v === 0 ? String.fromCharCode(ADJUST_ZERO_GLYPH) : '') + l; }
     const s2 = `${lit(1)[1]},${lit(2)[1]}`;
     return { flag, s1, s2 };
+  }
+  // Handler 0x511bf7a2's strings (0x511bf7a2..0x511bf8c8): the API's date (INPUTS scpu_seconds; null: the zeroed date
+  // of a refused one, year 0 at 0x511bf7d4) and store(20) (0x511bf7be..cf) pick the formats: year 0 -> the dashes of
+  // format 0 (store 0) or 1 (else) and the time's dashes; else store 0: yy, month, day; 1: day, month, yy; else: month,
+  // day, yy (yy = year % 100, 0x511bf82b..34), and hour, minute, second
+  clock_row(store) {
+    const date = scpu_date(this.scpu_seconds);
+    const f = store.get(CLOCK_FORMAT_SETTING, 0);
+    const [dfmt, ddash] = (f === 0 ? CLOCK_DATE_FORMATS[0] : CLOCK_DATE_FORMATS[1]).filter((_, i) => i % 2);
+    if (date === null) return { date: ddash, time: CLOCK_TIME_FORMATS[3] };
+    const yy = date.year % 100;
+    const args = f === 0 ? [yy, date.month, date.day] : f === 1 ? [date.day, date.month, yy] : [date.month, date.day, yy];
+    return { date: wsprintf(dfmt, ...args), time: wsprintf(CLOCK_TIME_FORMATS[1], date.hour, date.minute, date.second) };
+  }
+  // The panel apply 0x5110c797 for the clock row r: the glyph strings 69+r and 76+r get +1644+20r and +1784+18r
+  // (0x5110c933..0x5110c967) with the glyph set +1910+r (0x5110c96d, 0x51241ced), the viewer's code for the row style
+  clock_widgets(widgets, r, row) {
+    if (!ROW_CODES.has(row.style)) throw new ValueError(`row style ${row.style}: the viewer writes the per-row codes for styles 1, 7 and 8 only`);
+    const set = ROW_CODES.get(row.style)[1];
+    widgets.set(69 + r, { kind: 'glyphs', text: row.clock.date, set });
+    widgets.set(76 + r, { kind: 'glyphs', text: row.clock.time, set });
   }
   // The panel apply 0x5110c797 for the per-row children of an adjust row r: byte +1924+4r set shows child 83+r (flag
   // 0) or 111+r and 118+r (flag 1), each with THEME.image_lut[+1925+4r] (0x5124235f); +1926+4r shows 97+r with

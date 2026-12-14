@@ -29,6 +29,7 @@
 // S-MODPOST's rule, the guard's report of it and the object-name table's rule (test_modpost.mjs modpostUnits),
 // S-TAKERDY's rule (test_take_ready.mjs takeReadyUnits),
 // the Setup menu's cursor-memory rule (test_menurow.mjs menuRowUnits),
+// the page-6 clock's date and the swprintf conversions of its handlers (test_menupage6.mjs menuPage6Units),
 // S-DISPQ's queue discipline (test_dispq.mjs dispqUnits), K-DISPTASK's option (test_disptask.mjs disptaskUnits),
 // S-HEAP's fill option's forms (test_heapfill.mjs heapFillUnits),
 // S-RELSEQ's S1 rule by the focus mode and S-SEQSTANDBY's rest test (test_fnlever.mjs fnLeverUnits),
@@ -118,6 +119,7 @@ import { jpegUnits, imgpipeUnits, decodedFitUnits } from '../test/test_imgpipe.m
 import { modpostUnits } from '../test/test_modpost.mjs';
 import { takeReadyUnits } from '../test/test_take_ready.mjs';
 import { menuRowUnits } from '../test/test_menurow.mjs';
+import { menuPage6Units } from '../test/test_menupage6.mjs';
 import { dispqUnits } from '../test/test_dispq.mjs';
 import { disptaskUnits } from '../test/test_disptask.mjs';
 import { heapFillUnits } from '../test/test_heapfill.mjs';
@@ -267,6 +269,7 @@ report('the IMG edge guard\'s frames over a decode: the fill\'s frame around it,
 report('S-MODPOST: the posts it takes, the guard\'s report, the object-name table (src/lab/camapp.mjs, src/fw/facts.mjs objectNameId)', await modpostUnits());
 report('S-TAKERDY: the take requests it follows with TAKE\'s event or leaves unanswered (src/lab/camapp.mjs take_ready_rule)', await takeReadyUnits());
 report('the Setup menu\'s cursor row for a cursor memory: the builder 0x51170a91\'s end (refs/menuref.mjs cursor_row)', menuRowUnits());
+report('Setup page 6\'s clock date from the sub-CPU counter and its handlers\' swprintf conversions (refs/menuref.mjs scpu_date, wsprintf)', menuPage6Units());
 report('S-DISPQ\'s queue: posts in an open DISPLAY run kept for the outermost run\'s end, in order (src/lab/dispq.mjs)', await dispqUnits());
 report('K-DISPTASK\'s option: lab by default, task, refusals (src/lab/disptask.mjs)', await disptaskUnits());
 report('S-HEAP\'s fill option: off, a hex word, refusals (src/lab/play.mjs heapFill)', heapFillUnits());

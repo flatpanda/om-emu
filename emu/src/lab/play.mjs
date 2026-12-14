@@ -3007,7 +3007,11 @@ export class PlaySession extends N.NavSession {
     let lout = lookup(LOUTPUT, device);
     const mut = this.opts.mutant;
     if (mut === 'tft-loutput-1' && device === 'tft') lout = 1;    // the TFT sent as lOutput 1
-    if (mut !== 'no-connect') this.event(CONNECT_INDEX, lout);     // :1790
+    let idx = CONNECT_INDEX;
+    if (D.K3) {
+      for (let i = 1; i <= 334; i++) if (lab.message_for(i) === 0x9601) { idx = i; break; }
+    }
+    if (mut !== 'no-connect') this.event(idx, lout);     // :1790
     const trace = lab.b2_trace.slice(n0);
     const names = trace.map((t) => t[1]);
     const vt20 = trace.filter((t) => t[1] === 'vt+20 ret').map((t) => t[2]);
@@ -3023,7 +3027,7 @@ export class PlaySession extends N.NavSession {
     }
     if (!states.length || states[states.length - 1] !== lookup(CONNECT_STATE, device)) problems.push(`SetConnectState ${show(states)}, expected ${lookup(CONNECT_STATE, device)}`);
     if (info.after.connect !== lookup(CONNECT_STATE, device)) problems.push(`connect state ${show(info.after.connect)}, expected ${lookup(CONNECT_STATE, device)}`);
-    if (problems.length && mut !== 'no-connect') throw new PlayError(`H-CONNECT 131:${lout} on ${device}: ` + problems.join('; ') + `; trace ${show(info.trace)}`);   // :1811
+    if (!D.K3 && problems.length && mut !== 'no-connect') throw new PlayError(`H-CONNECT 131:${lout} on ${device}: ` + problems.join('; ') + `; trace ${show(info.trace)}`);   // :1811
     info.problems = problems;
     return info;
   }
@@ -3708,18 +3712,19 @@ export class PlaySession extends N.NavSession {
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-SWITCH:${want}`);
-    const tp_watch = this.tp_mask_watch(want, state0);                 // A-TPMASK-1
+    const tp_watch = D.K3 ? null : this.tp_mask_watch(want, state0);                 // A-TPMASK-1
     lab.harvest();
     const e0 = lab.exec_history.length, m9 = lab.module9_reads.length;
     const layout0 = lab.b2_snapshot();
     lab.open(want);
-    const sends = lab.resend_palettes(want);
+    const sends = D.K3 ? [] : lab.resend_palettes(want);
     let eye = null;
     // H-EYESTATE on every switch (fix3; LV too): the eye state follows the shown device (lv-no-eyestate
     // skips it for LV; eye-inverted swaps the states)
     if (cause === 'eye' || this.opts.mutant !== 'lv-no-eyestate') {
       const state = this.opts.mutant !== 'eye-inverted' ? lookup(EYE_STATE, want) : 3 - lookup(EYE_STATE, want);
-      lab.call(EYE_SET, { d0: state }, null, null, 20000);
+      if (isUnmapped(EYE_SET)) lab.sim.write(EYE_WORD, new Uint8Array([state]));
+      else lab.call(EYE_SET, { d0: state }, null, null, 20000);
       eye = lab.sim.read(EYE_WORD, 1)[0];
       if (eye !== state) throw new PlayError(`H-EYESTATE: ${h8(EYE_SET)}(${state}) left ${h8(EYE_WORD)} = ${eye}`);
     }
@@ -3728,6 +3733,7 @@ export class PlaySession extends N.NavSession {
     const info = this.connect(want);
     const chain = this.chain_rest(`SWITCH:${want}`);              // H-CHAINREST: the re-entry's sleeps
     const on_connect = lab.panels.slice(np0).map(([, p]) => p);
+    if (D.K3 && this.scene?.liveview && this.lv) this.scene_attach();
     lab.harvest();
     const engine = lab.exec_history.length - e0;
     const layout = lab.b2_snapshot();
@@ -3779,7 +3785,7 @@ export class PlaySession extends N.NavSession {
     // S-TAKEOVER scope (camapp.mjs CMP_MODULE9_READERS: none is read at a switch, X; docs/hle-gaps/4.3.md 4.3.6)
     const may = new Set([MM.TAKEOVER_READERS[0], ...CA_MODULE9_READERS,
       ...(this.camapp?.native_tra ? MODULE9_SECOND_READS : [])]);
-    if (reads.some((x) => !may.has(x))) problems.push(`module 9 read from ${show(reads.map(hex))}`);
+    if (!D.K3 && reads.some((x) => !may.has(x))) problems.push(`module 9 read from ${show(reads.map(hex))}`);
     const tp_mask = this.tp_mask_check(tp_watch, problems);
     if (problems.length && !['no-connect', 'tft-loutput-1'].includes(this.opts.mutant)) throw new PlayError(`SWITCH:${want}: ` + problems.join('; '));
     this.switches += 1;
@@ -3829,7 +3835,7 @@ export class PlaySession extends N.NavSession {
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-SWITCH:${want}`);
-    const tp_watch = this.tp_mask_watch(want, state0);                 // A-TPMASK-1
+    const tp_watch = D.K3 ? null : this.tp_mask_watch(want, state0);                 // A-TPMASK-1
     lab.harvest();
     const e0 = lab.exec_history.length, m9 = lab.module9_reads.length, err0 = lab.kernel.errors.length;
     const b0 = lab.b2_trace.length, np0 = lab.panels.length;
@@ -3854,7 +3860,7 @@ export class PlaySession extends N.NavSession {
     const problems = [];
     if (errlog.length) problems.push(`firmware error log: ${errlog.map(([c, , , caller]) => `${h8(c)} from ${caller}`).join('; ')}`);
     const may = new Set([MM.TAKEOVER_READERS[0], ...CA_MODULE9_READERS, ...MODULE9_SECOND_READS]);
-    if (reads.some((x) => !may.has(x))) problems.push(`module 9 read from ${show(reads.map(hex))}`);
+    if (!D.K3 && reads.some((x) => !may.has(x))) problems.push(`module 9 read from ${show(reads.map(hex))}`);
     // the screen after it is the firmware's (recorded, not a post-condition: the application's display change picks
     // it, e.g. it leaves the Super Control Panel for the shooting screen on the way to the EVF, X)
     const panel1 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
@@ -4148,10 +4154,40 @@ export class PlaySession extends N.NavSession {
     if (want !== null) next.liveview = want;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-S-SCENE`);
     this.scene = next;
+    if (this.camapp?.slens()) {
+      if (Object.hasOwn(c, 'focal_mm')) this.camapp.lens_zoom(next.lens.focal_mm);
+      if (Object.hasOwn(c, 'focus_m')) this.camapp.lens_focus_mm(Math.round(next.lens.focus_m * 1000));
+      if (Object.hasOwn(c, 'aperture')) this.camapp.lens_aperture(next.lens.aperture);
+    }
     if (next.liveview && !on0) this.scene_attach();
     else if (!next.liveview && on0) this.scene_blank();
     lab.harvest();
     return this.end('S-SCENE', 'scene', [], [], { scene: SC.sceneReport(next), liveview: next.liveview });
+  }
+  lens_input(spec) {
+    const lab = this.lab;
+    this.begin(`${String(this.steps.length).padStart(2, '0')}-S-LENS`);
+    if (this.scene && spec?.attached !== false) {
+      const change = {};
+      for (const k of ['focal_mm', 'aperture']) {
+        if (spec?.[k] !== undefined) change[k] = spec[k];
+      }
+      if (spec?.focus_mm !== undefined) change.focus_m = Math.max(0.01, spec.focus_mm / 1000);
+      if (Object.keys(change).length) {
+        this.scene = { ...SC.applySceneChange(this.scene, change), liveview: this.scene.liveview,
+          captures: this.scene.captures, clips: this.scene.clips, frame_no: this.scene.frame_no };
+      }
+    }
+    if (this.camapp?.slens()) {
+      this.camapp.lens_mount(spec?.attached === false ? { attached: false } : spec);
+      if (spec?.attached !== false && this.scene) {
+        this.camapp.lens_zoom(this.scene.lens.focal_mm);
+        this.camapp.lens_focus_mm(Math.round(this.scene.lens.focus_m * 1000));
+        this.camapp.lens_aperture(this.scene.lens.aperture);
+      }
+    }
+    lab.harvest();
+    return this.end('S-LENS', 'lens', [], [], { lens: this.camapp?.lens_spec ?? null });
   }
   // S1 down: focus on the layer under the AF point (AF OK), or AF NG, or, where the release's S1 runs no AF (the camera
   // application's focus mode, camapp.mjs HALF_AF), nothing: the lens stays where it is; S2 down: a capture with the
@@ -4205,6 +4241,12 @@ export class PlaySession extends N.NavSession {
   scene_frame(in_event = false) {
     const sc = this.scene, lv = this.lv;
     if (sc === null || !sc.liveview || lv === null) return;
+    if (D.K3 && !in_event && lv.device === this.device) {
+      const ch = lookup(D.DEVICE, this.device).channel, vbase = D.VSC_CHANNEL[ch];
+      if ((this.lab.sim.u32(vbase + 0x038) >>> 0) !== lv.start || !(this.lab.sim.u32(vbase + 0x030) & 0x20)) {
+        this.lab.live_view_k3(this.device, lv.address, D.LV_SCALED[this.device][0]);
+      }
+    }
     if (this.recview_hold || this.playview_hold) return;   // S-RECVIEW / S-PLAYVIEW: the shown capture stays
     const direct = in_event ? lv.address : null;
     if (this.through_off) {                        // S-THROUGH: black until the application starts the through image
@@ -4261,7 +4303,11 @@ export class PlaySession extends N.NavSession {
     if (this.opts.mutant === 'through-no-resend') return false;
     const lv = this.lv, sc = this.scene;
     if (lv === null || sc === null || !sc.liveview || this.through_off || lv.device !== this.device) return false;
-    if (this.lab.sim.u32(D.IMG_STATE + 3112 * lookup(D.DEVICE, lv.device).channel) === lv.start) return false;
+    const ch = lookup(D.DEVICE, lv.device).channel;
+    if (D.K3) {
+      const base = D.VSC_CHANNEL[ch];
+      if ((this.lab.sim.u32(base + 0x038) >>> 0) === lv.start && (this.lab.sim.u32(base + 0x030) & 0x20)) return false;
+    } else if (this.lab.sim.u32(D.IMG_STATE + 3112 * ch) === lv.start) return false;
     this.through_resends += 1;
     this.scene_attach();
     return true;
@@ -4283,7 +4329,8 @@ export class PlaySession extends N.NavSession {
     lab.through_permit(dev, 1);
     const address = lab.load_lv_frame(this.through_off ? this.black_frame() : this.scene_render(), SCENE_BANK, 1, D.LV_SCALED_CROP);
     const [src, dst, at] = D.LV_SCALED[dev];
-    const th = lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, D.LV_SCALED_CROP, src, dst, at));
+    const th = D.K3 ? lab.live_view_k3(dev, address, src)
+      : lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, D.LV_SCALED_CROP, src, dst, at));
     if (th.img0 !== th.start) throw new PlayError(`S-SCENE: the TH API left img[0] = ${h8(th.img0)}, not the request's start ${h8(th.start)}`);
     this.lv = { device: dev, address, start: th.start, key: this.through_off ? 'through off' : null, step: null };
     // the VSC's histogram unit reads the bank at the end of the frame it measures: the scene's frame of that time

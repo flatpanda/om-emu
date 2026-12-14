@@ -241,6 +241,11 @@ export function createPlayerUI(host) {
       else { latch.resetLocal(); send({ type: 'control', op: 'power', value: 0 }); }
       return;
     }
+    if (c.kind === 'display') {
+      if (action !== 'down') return;
+      send({ type: 'switch', id: 'eye', value: id === 'eye' ? 1 : 0 });
+      return;
+    }
     if (c.kind === 'modedial') return;
     if (action === 'down') { sentDown.add(id); send({ type: 'key', id, action }); return; }
     if (sentDown.delete(id)) send({ type: 'key', id, action: 'up' });   // a switch's release is ignored by the server
@@ -346,6 +351,12 @@ export function createPlayerUI(host) {
 
   // ---- buttons ----------------------------------------------------------------------------------------------------------
   function wireButtons() {
+    const mod = host.getModel ? host.getModel() : null;
+    const hideJoy = mod?.model === 'E118' || (BYID.js_up && BYID.js_up.status !== 'wired');
+    document.querySelectorAll('.joy').forEach((joy) => {
+      joy.style.display = hideJoy ? 'none' : '';
+      if (joy.previousElementSibling?.classList.contains('lbl')) joy.previousElementSibling.style.display = hideJoy ? 'none' : '';
+    });
     if (BYID.exp?.label && $('lbl-isoexp')) $('lbl-isoexp').textContent = `${BYID.iso?.label || 'ISO'} / ${BYID.exp.label}`;
     document.querySelectorAll('[data-ctl]').forEach((b) => {
       const c = BYID[b.dataset.ctl];
@@ -535,7 +546,8 @@ export function createPlayerUI(host) {
         ((s.tp_mask & 16) ? '' : ' — set when the shooting screen was built on the EVF; it is rebuilt on the next switch back or MENU twice') : '');
     $('powerbtn').textContent = s.phase === 'off' ? 'OFF' : 'ON';
     $('pause').textContent = s.idle === 'off' ? 'Resume time' : 'Pause time';
-    $('eyecup').textContent = s.device === 'evf' ? 'EVF (shown)' : 'EVF';
+    $('eyecup').textContent = s.device === 'evf' ? 'EVF (shown)' : 'TFT (shown)';
+    document.querySelectorAll('[data-ctl="lv"]').forEach((b) => b.classList.toggle('on', s.device === 'tft'));
     document.querySelectorAll('[data-ctl="eye"]').forEach((b) => b.classList.toggle('on', s.device === 'evf'));
     const ov = $('ovl'), mod = host.getModel ? host.getModel() : null;
     if (s.phase === 'starting' || s.phase === 'off' || s.phase === 'stopped' || s.phase === 'error') { latch.resetLocal(); sentDown.clear(); }
@@ -563,7 +575,98 @@ export function createPlayerUI(host) {
   function note(t) { $('s-last').textContent = t; logEvent('! ' + t); }
 
   // ---- S-SCENE controls ------------------------------------------------------------------------------------------------
-  const STOPS = [1.2, 1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11, 16, 22];
+  const STOPS = [1.2, 1.4, 1.7, 1.8, 2, 2.8, 4, 5.6, 8, 11, 16, 22];
+  const M43_LENSES = [
+    { key: 'none', name: 'No lens (detached)', attached: false, zoom: [], ap: [] },
+    { key: '12-40', name: 'M.Zuiko 12-40mm F2.8 PRO', zoom: [12, 14, 17, 20, 25, 30, 35, 40], ap: [2.8, 22] },
+    { key: '12-100', name: 'M.Zuiko 12-100mm F4.0 IS PRO', zoom: [12, 14, 18, 25, 35, 50, 70, 100], ap: [4, 22] },
+    { key: '7-14', name: 'M.Zuiko 7-14mm F2.8 PRO', zoom: [7, 8, 9, 10, 11, 12, 13, 14], ap: [2.8, 22] },
+    { key: '40-150', name: 'M.Zuiko 40-150mm F2.8 PRO', zoom: [40, 50, 70, 90, 110, 130, 150], ap: [2.8, 22] },
+    { key: '12', name: 'M.Zuiko 12mm F2.0', zoom: [12], ap: [2, 22] },
+    { key: '17-1.8', name: 'M.Zuiko 17mm F1.8', zoom: [17], ap: [1.8, 22] },
+    { key: '17-1.2', name: 'M.Zuiko 17mm F1.2 PRO', zoom: [17], ap: [1.2, 16] },
+    { key: '25-1.8', name: 'M.Zuiko 25mm F1.8', zoom: [25], ap: [1.8, 22] },
+    { key: '25-1.2', name: 'M.Zuiko 25mm F1.2 PRO', zoom: [25], ap: [1.2, 16] },
+    { key: '45-1.8', name: 'M.Zuiko 45mm F1.8', zoom: [45], ap: [1.8, 22] },
+    { key: '45-1.2', name: 'M.Zuiko 45mm F1.2 PRO', zoom: [45], ap: [1.2, 16] },
+    { key: '60', name: 'M.Zuiko 60mm F2.8 Macro', zoom: [60], ap: [2.8, 22] },
+    { key: '75', name: 'M.Zuiko 75mm F1.8', zoom: [75], ap: [1.8, 22] },
+    { key: 'pl15', name: 'Panasonic Leica 15mm F1.7', zoom: [15], ap: [1.7, 16] },
+    { key: 'pl425', name: 'Panasonic Leica 42.5mm F1.2', zoom: [43], ap: [1.2, 16] },
+  ];
+  const LENS_STORAGE = 'om-emu:custom-lenses';
+  function loadCustomLenses() {
+    try { const raw = localStorage.getItem(LENS_STORAGE); return raw ? JSON.parse(raw) : []; } catch { return []; }
+  }
+  function saveCustomLenses(list) {
+    try { localStorage.setItem(LENS_STORAGE, JSON.stringify(list)); } catch {}
+  }
+  let customLenses = loadCustomLenses();
+  const allLenses = () => [...M43_LENSES, ...customLenses];
+  function renderLenses(selectedKey = 'none') {
+    const sel = $('sc-lens');
+    sel.innerHTML = allLenses().map((l) => `<option value="${esc(l.key)}">${esc(l.name)}${l.custom ? ' (custom)' : ''}</option>`).join('');
+    sel.value = allLenses().some((l) => l.key === selectedKey) ? selectedKey : 'none';
+    const cur = allLenses().find((l) => l.key === sel.value);
+    $('sc-lens-del').hidden = !cur?.custom;
+  }
+  function applyLensUi(lens) {
+    const focalEl = $('sc-focal'), focalOut = focalEl.parentElement.querySelector('output');
+    const apEl = $('sc-ap'), apOut = apEl.parentElement.querySelector('output');
+    if (lens.attached === false) {
+      focalEl.disabled = true; apEl.disabled = true;
+      send({ type: 'lens', attached: false });
+      return;
+    }
+    focalEl.disabled = lens.zoom.length <= 1;
+    apEl.disabled = false;
+    const wide = lens.zoom[0], tele = lens.zoom[lens.zoom.length - 1];
+    focalEl.min = String(wide); focalEl.max = String(tele);
+    const curFl = Number(focalEl.value);
+    const fl = Math.min(tele, Math.max(wide, Number.isFinite(curFl) ? curFl : wide));
+    focalEl.value = String(fl);
+    if (focalOut) focalOut.textContent = `${fl} mm`;
+    const stops = STOPS.filter((s) => s >= lens.ap[0] - 1e-6 && s <= lens.ap[1] + 1e-6);
+    const useStops = stops.length ? stops : [lens.ap[0], lens.ap[1]];
+    const prevAp = Number(apEl.value);
+    opt(apEl, useStops.map((n) => [`f/${n}`, n]));
+    const ap = useStops.reduce((best, s) => (Math.abs(s - prevAp) < Math.abs(best - prevAp) ? s : best), useStops[0]);
+    apEl.value = String(ap);
+    if (apOut) apOut.textContent = `f/${ap}`;
+    send({ type: 'lens', attached: true, name: lens.name, zoom: lens.zoom, ap: lens.ap });
+    sceneSend({ focal_mm: fl, aperture: ap }, true);
+  }
+  renderLenses('none');
+  $('sc-focal').disabled = true;
+  $('sc-ap').disabled = true;
+  $('sc-lens').addEventListener('change', () => {
+    const lens = allLenses().find((l) => l.key === $('sc-lens').value);
+    $('sc-lens-del').hidden = !lens?.custom;
+    if (lens) applyLensUi(lens);
+  });
+  $('sc-lens-custom-btn').addEventListener('click', () => { $('sc-lens-custom').hidden = !$('sc-lens-custom').hidden; });
+  $('sc-lens-del').addEventListener('click', () => {
+    const key = $('sc-lens').value;
+    customLenses = customLenses.filter((l) => l.key !== key);
+    saveCustomLenses(customLenses);
+    renderLenses('none');
+    applyLensUi(M43_LENSES[0]);
+  });
+  $('cl-add').addEventListener('click', () => {
+    const wide = Math.max(4, Math.min(600, Math.round(Number($('cl-wide').value) || 12)));
+    const tele = Math.max(wide, Math.min(600, Math.round(Number($('cl-tele').value) || wide)));
+    const apMin = Math.max(0.9, Math.min(16, Number($('cl-apmin').value) || 2.8));
+    const apMax = Math.max(apMin, Math.min(32, Number($('cl-apmax').value) || 22));
+    const name = ($('cl-name').value || '').trim() || (wide === tele ? `${wide}mm F${apMin}` : `${wide}-${tele}mm F${apMin}`);
+    const zoom = wide === tele ? [wide] : Array.from({ length: 8 }, (_, i) => Math.round(wide + (tele - wide) * i / 7));
+    const key = `custom-${Date.now()}`;
+    const entry = { key, name, zoom, ap: [apMin, apMax], custom: true };
+    customLenses.push(entry);
+    saveCustomLenses(customLenses);
+    renderLenses(key);
+    $('sc-lens-custom').hidden = true;
+    applyLensUi(entry);
+  });
   const ISOS = [64, 100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600];
   const focusOf = (v) => +(0.25 * Math.pow(4000, v / 100)).toPrecision(3);          // the slider: 0.25 m .. 1 km, logarithmic
   const sliderOf = (m) => Math.round(100 * Math.log(m / 0.25) / Math.log(4000));

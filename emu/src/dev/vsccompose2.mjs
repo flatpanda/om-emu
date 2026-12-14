@@ -86,7 +86,7 @@
 // bodies it is I.
 import { BOARD } from '../fw/board.mjs';
 import { E, NOTE, D, CH, OUTPUT_SIZE, STORE_BASE, chanDbg } from './vscdefs.mjs';
-import { blendLut, osdCol } from './vsccompose.mjs';
+import { blendLut, imgRow, osdCol } from './vsccompose.mjs';
 
 const R = { DMA7: 0x030, DMA9: 0x038, DMA12: 0x044, DMA15: 0x050, DMA18: 0x05C, AREA1: 0x0A4, AREA10: 0x0C8,
   AREA22: 0x0F8, AREA23: 0x0FC, AREA24: 0x100,
@@ -167,8 +167,8 @@ export function compose2(v, c) {
           (w2 = need(a1 + 4)) === null || (w3 = need(a1 + 8)) === null || (ctl = need(ctlOff)) === null) return E.UNWRITTEN;
       rsz = mw(R.RSZ[p]) ? m[R.RSZ[p] / 4] : 0;
       const fmt = (ctl >>> 20) & 0xF;
-      if (fmt !== 3) { cerror(E.FMT_UNMODELLED, ctlOff, ctl, p, 0, 0); return E.FMT_UNMODELLED; }
-      if (rsz) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], rsz, p, 0, 0); return E.RSZ_UNMODELLED; }
+      if (fmt !== 3 && fmt !== 0) { cerror(E.FMT_UNMODELLED, ctlOff, ctl, p, 0, 0); return E.FMT_UNMODELLED; }
+      if (fmt === 3 && rsz) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], rsz, p, 0, 0); return E.RSZ_UNMODELLED; }
       const level = LEVELS ? (ctl & 0x1FF) : FULL_LEVEL;
       if (!level) { v.noteRecord(NOTE.PLANC_ZERO, c, ctlOff, p); return 0x101; }
       if (level !== FULL_LEVEL) { cerror(E.PLANC_UNOBSERVED, ctlOff, ctl, p, 0, 0); return E.PLANC_UNOBSERVED; }
@@ -177,10 +177,38 @@ export function compose2(v, c) {
       if (xs < ox || ys < oy || !pw || !ph || xs - ox + pw > vw || ys - oy + ph > vh || (w2 & 0xFFFF) !== ys) {
         cerror(E.WINDOW, a1, w1, w2, w3, 0); return E.WINDOW;
       }
+      const x0 = xs - ox, y0 = ys - oy;
+      if (fmt === 0) {
+        let sh = 4096, sv = 4096;
+        if (rsz) {
+          const zero = K.rszZero.find((k) => mw(R.RSZ[p] + k) && m[(R.RSZ[p] + k) / 4]);
+          if ((rsz & ~0x11) || zero !== undefined) {
+            cerror(E.RSZ_UNMODELLED, R.RSZ[p] + (zero ?? 0), zero === undefined ? rsz : m[(R.RSZ[p] + zero) / 4], p, 0, 0);
+            return E.RSZ_UNMODELLED;
+          }
+          if ((rsz & 1 && (sh = need(R.RSZ[p] + 4)) === null) || (rsz & 0x10 && (sv = need(R.RSZ[p] + 12)) === null)) return E.UNWRITTEN;
+          if (!sh || !sv || ((sh | sv) >>> 16)) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], sh, sv, p, 0); return E.RSZ_UNMODELLED; }
+        }
+        const S = new Int32Array(pw), F = new Int32Array(pw);
+        for (let i = 0; i < pw; i++) { const pos = i * sh; S[i] = pos >>> 12; F[i] = pos & 4095; }
+        const needBytes = 4 * (((S[pw - 1] + (F[pw - 1] ? 1 : 0)) >>> 1) + 1);
+        const lastRow = Math.floor((ph - 1) * sv / 4096);
+        if (!stride || stride < needBytes || !v.bus.span(base, lastRow * stride + needBytes)) {
+          cerror(E.DMA_RANGE, R.DMA9 + 4 * p, base, stride, p, 0); return E.DMA_RANGE;
+        }
+        v.dset(info, 0x100);
+        [x0, y0, pw, ph, base, stride, 0].forEach((x, i) => v.dset(info + 4 + 4 * i, x));
+        const row = new Uint8Array(needBytes);
+        for (let j = 0; j < ph; j++) {
+          v.bus.read((base + Math.floor(j * sv / 4096) * stride) >>> 0, row, 0, needBytes);
+          imgRow(row, pw, S, F, out.subarray((y0 + j) * vw + x0));
+        }
+        return 0;
+      }
       if (!stride || stride < 4 * pw || !v.bus.span(base, (ph - 1) * stride + 4 * pw)) {
         cerror(E.DMA_RANGE, R.DMA9 + 4 * p, base, stride, p, 0); return E.DMA_RANGE;
       }
-      const x0 = xs - ox, y0 = ys - oy, perPixel = (ctl & 0x1000) !== 0;
+      const perPixel = (ctl & 0x1000) !== 0;
       v.dset(info, 0x100);
       [x0, y0, pw, ph, base, stride, 0].forEach((x, i) => v.dset(info + 4 + 4 * i, x));
       const row = new Uint8Array(4 * pw);

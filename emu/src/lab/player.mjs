@@ -1195,7 +1195,7 @@ export class Player {
     if (!(t === 'token' && /^WAIT(_UNTIL)?:/.test(get(inp, 'token') ?? ''))) s.camapp?.expose();
     this.input_error = rec.dial_unread ?? rec.switch_unmade ?? null;   // switch_unmade: play.mjs native_switch
     const entry = this.log_input(inp, rec, lab_ns);
-    this.after_lab_time(m);
+    this.after_lab_time(m, t === 'scene' || t === 'lens');
     entry.frame = this.frame ? this.frame[3] : null;
     this.env.onLogUpdate?.(entry);                   // the one log entry changed after it was appended
     if (get(inp, 'type') === 'touch') {
@@ -1206,6 +1206,7 @@ export class Player {
     const latency = round((this.wall() - inp.t_wall) * 1000, 1);
     this.last = { input: without(inp, ['t_wall', 'seq']), latency_ms: latency, record: light(rec) };
     this.flush_log();
+    if (t === 'switch') this.publish_status();
     this.set_phase('running');
     this.finish(inp, rec);
   }
@@ -1236,6 +1237,7 @@ export class Player {
       if (sc !== null && rec !== null && typeof rec === 'object') rec.scene = sc;
       return rec;
     }
+    if (t === 'lens') return s.lens_input(inp);
     if (t === 'scene') {
       if (!has(inp, 'change')) throw new KeyError(show('change'));
       try {

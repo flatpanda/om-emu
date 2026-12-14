@@ -1309,27 +1309,47 @@ export class CamApp {
   }
   // S-LENS applies on a body with a lens mount whose lens does not run natively (play.mjs lens, lens.mjs)
   slens() { return LENS_MOUNT && !this.s.lens; }
-  // S-LENS: the 12-40 mounted (see S-LENS above)
-  lens_mount() {
+  // S-LENS: mount or detach a lens (defaults to 12-40mm F2.8 PRO)
+  lens_mount(spec = null) {
     const lab = this.s.lab, sim = lab.sim;
     const u16 = (v) => pack('<H', v & 0xFFFF);
-    sim.write(LENS_VALID, Uint8Array.of(1));
+    if (spec && spec.attached === false) {
+      this.lens_spec = { attached: false, name: 'None', zoom: [], ap: [] };
+      if (!isUnmapped(LENS_ATTACHED)) sim.write(LENS_ATTACHED, Uint8Array.of(0));
+      if (!isUnmapped(LENS_VALID)) sim.write(LENS_VALID, Uint8Array.of(0));
+      if (!isUnmapped(LENS_READY)) sim.write(LENS_READY, Uint8Array.of(0));
+      for (const f of LENS_DERIVE) lab.call(f, null, null, null, 200000);
+      return;
+    }
+    const zoom = spec?.zoom?.length ? spec.zoom.map((z) => Math.max(1, Math.round(z))) : LENS_ZOOM;
+    const name = String(spec?.name ?? LENS_NAME).slice(0, 31);
+    const apRaw = spec?.ap?.length === 2
+      ? spec.ap.map((f) => Math.round(512 * Math.log2(f)))
+      : LENS_AP;
+    const id = spec?.id?.length === 6 ? spec.id : LENS_ID;
+    this.lens_spec = { attached: true, name, zoom, ap: apRaw };
+    if (!isUnmapped(LENS_ATTACHED)) sim.write(LENS_ATTACHED, Uint8Array.of(1));
+    if (!isUnmapped(LENS_VALID)) sim.write(LENS_VALID, Uint8Array.of(1));
+    if (!isUnmapped(LENS_READY)) sim.write(LENS_READY, Uint8Array.of(1));
     const record = lensStatic();
     sim.write(LENS_RECORD, pack('<I', record));
     sim.write(LENS_STATE, pack('<I', 0x8000));                    // L_STATUS_M
-    sim.write(LENS_STATE + 12, u16(LENS_AP[0]));                  // L_APACTnow
-    sim.write(LENS_STATE + 14, u16(LENS_AP[0]));                  // L_APACTnow(infinity)
-    sim.write(LENS_CHARACTER + 4, Uint8Array.from(LENS_ID));      // L_ID[]
-    sim.write(LENS_CHARACTER + 10, Uint8Array.from(LENS_NAME, (c) => c.charCodeAt(0)));   // L_NAME[]
-    sim.write(LENS_CHARACTER + 42, Uint8Array.of(LENS_ZOOM.length));                     // L_ZMENCdiv: the zoom entries
-    sim.write(LENS_CHARACTER + 48, u16(LENS_ZOOM[0]));            // L_FLwide
-    sim.write(LENS_CHARACTER + 50, u16(LENS_ZOOM.at(-1)));        // L_FLtele
-    const entry = (at, fl) => { sim.write(at, u16(fl)); for (let k = 0; k < 4; k++) sim.write(at + 2 + 2 * k, u16(LENS_AP[k % 2])); };
-    entry(LENS_ZOOM_ENTRY, LENS_ZOOM[0]);                         // L_FLenc, L_APmin, L_APmax, L_APACTmin, L_APACTmax
+    sim.write(LENS_STATE + 4, Uint8Array.of(0));
+    sim.write(LENS_STATE + 12, u16(apRaw[0]));                    // L_APACTnow
+    sim.write(LENS_STATE + 14, u16(apRaw[0]));                    // L_APACTnow(infinity)
+    sim.write(LENS_CHARACTER + 4, Uint8Array.from(id));           // L_ID[]
+    const nameBytes = new Uint8Array(32);
+    for (let i = 0; i < name.length; i++) nameBytes[i] = name.charCodeAt(i);
+    sim.write(LENS_CHARACTER + 10, nameBytes);                    // L_NAME[]
+    sim.write(LENS_CHARACTER + 42, Uint8Array.of(zoom.length));   // L_ZMENCdiv: the zoom entries
+    sim.write(LENS_CHARACTER + 48, u16(zoom[0]));                 // L_FLwide
+    sim.write(LENS_CHARACTER + 50, u16(zoom.at(-1)));             // L_FLtele
+    const entry = (at, fl) => { sim.write(at, u16(fl)); for (let k = 0; k < 4; k++) sim.write(at + 2 + 2 * k, u16(apRaw[k % 2])); };
+    entry(LENS_ZOOM_ENTRY, zoom[0]);                              // L_FLenc, L_APmin, L_APmax, L_APACTmin, L_APACTmax
     lab.call(LENS_COMMIT_STATE, null, null, null, 200000);
     lab.call(LENS_COMMIT_CHARACTER, null, null, null, 200000);
     const table = lensZoomTable();
-    LENS_ZOOM.forEach((fl, i) => { if (i) entry(record + table + 16 * i, fl); });
+    zoom.forEach((fl, i) => { if (i) entry(record + table + 16 * i, fl); });
     this.zoom = 0;
     for (const f of LENS_DERIVE) lab.call(f, null, null, null, 200000);
   }
@@ -1338,7 +1358,11 @@ export class CamApp {
   // a mm; the wide end's 4.5 mm on the three, X, the lab moving no zoom); null where neither is (none of the 19)
   lens_focal() {
     if (this.s.lens) return this.s.lens.mcu.focal();
-    if (this.slens()) return LENS_ZOOM[this.zoom];
+    if (this.slens()) {
+      if (this.lens_spec?.attached === false) return null;
+      const zoom = this.lens_spec?.zoom ?? LENS_ZOOM;
+      return zoom[this.zoom] ?? zoom[0];
+    }
     if (!LENS_FOCAL) return null;
     return (this.s.lab.call(LENS_FOCAL.getter, null, null, null, 2000000).d0 >>> 0) / 100;
   }
@@ -1355,14 +1379,28 @@ export class CamApp {
   lens_zoom(focal_mm) {
     const lab = this.s.lab;
     if (this.s.lens) { this.s.lens.zoom(focal_mm); return; }        // the native lens: its zoom ring (lens.mjs)
-    if (!LENS_MOUNT) return;
+    if (!LENS_MOUNT || this.lens_spec?.attached === false) return;
+    const zoom = this.lens_spec?.zoom ?? LENS_ZOOM;
     let z = 0;
-    LENS_ZOOM.forEach((fl, i) => { if (Math.abs(fl - focal_mm) < Math.abs(LENS_ZOOM[z] - focal_mm)) z = i; });
+    zoom.forEach((fl, i) => { if (Math.abs(fl - focal_mm) < Math.abs(zoom[z] - focal_mm)) z = i; });
     if (z === this.zoom) return;
     lab.sim.write(LENS_STATE + 4, Uint8Array.of(z));
     lab.call(LENS_COMMIT_STATE, null, null, null, 200000);
     lab.call(LENS_FOCAL_NOW, null, null, null, 200000);
     this.zoom = z;
+  }
+  lens_focus_mm(mm) {
+    if (!this.slens() || this.lens_spec?.attached === false) return;
+    this.s.lab.sim.write(lensStatic() + 12, pack('<I', mm >>> 0));
+  }
+  lens_aperture(fstop) {
+    if (!this.slens() || this.lens_spec?.attached === false || !(fstop > 0)) return;
+    const lab = this.s.lab;
+    const av = Math.round(512 * Math.log2(fstop));
+    if (!isUnmapped(PROP_DATA)) {
+      const addr = lab.call(PROP_DATA, { d0: 0xa03a }, null, null, 2000000).a0 >>> 0;
+      if (addr) lab.sim.write(addr, pack('<I', av));
+    }
   }
   // S-EXPOSE: the camera's exposure plan for the scene's brightness; null before the application has started or off
   // the shooting screen (the last plan stays)
@@ -1371,7 +1409,9 @@ export class CamApp {
     if (!this.started || lab.state() !== STATE_SHOOTING) return this.plan ?? null;
     const sc = s.scene ?? SC.defaultScene();
     this.lens_zoom(sc.lens.focal_mm);
-    if (this.slens()) lab.sim.write(lensStatic() + 12, pack('<I', 1000));
+    if (this.slens() && this.lens_spec?.attached !== false) {
+      lab.sim.write(lensStatic() + 12, pack('<I', Math.round((s.scene ? sc.lens.focus_m : 1) * 1000) >>> 0));
+    }
     const bv = Math.round((sc.ev - 5) * 256);
     for (const id of BV_OBJECTS) lab.call(PROP_SET, { d0: id, d1: 0, a0: 0, a1: bv & 0xFFFF }, null, null, 2000000);
     lab.call(EXPOSE_CALC, { d0: 0 }, null, null, 20000000);

@@ -41,7 +41,7 @@
     <div>
       <div class="evf">
         <button class="b" data-ctl="lv">LV</button>
-        <div class="eyecup" id="eyecup">EVF</div>
+        <div class="eyecup" id="eyecup">TFT (shown)</div>
         <button class="b" data-ctl="eye" title="eye sensor (N)">Eye</button>
       </div>
       <div class="screen" id="screen">
@@ -119,6 +119,15 @@
     <label><span>Scene</span><select id="sc-preset"><option value="static">static (park)</option><option value="moving">moving (rider, ball)</option><option value="chart">test chart</option><option value="race">race (two motorcycles)</option></select><output></output></label>
     <label><span>Brightness</span><input id="sc-ev" type="range" min="-2" max="18" step="0.5" value="12"><output></output></label>
     <h4>Lens</h4>
+    <label><span>Lens</span><select id="sc-lens"></select><output><button type="button" id="sc-lens-custom-btn">+ Custom</button> <button type="button" id="sc-lens-del" hidden>Delete</button></output></label>
+    <div id="sc-lens-custom" hidden style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0">
+      <input id="cl-name" type="text" placeholder="Name (e.g. 12-45mm F4)" size="18">
+      <label style="display:inline-flex;gap:4px;align-items:center">Wide mm <input id="cl-wide" type="number" min="4" max="600" value="12" style="width:56px"></label>
+      <label style="display:inline-flex;gap:4px;align-items:center">Tele mm <input id="cl-tele" type="number" min="4" max="600" value="40" style="width:56px"></label>
+      <label style="display:inline-flex;gap:4px;align-items:center">Max f/ <input id="cl-apmin" type="number" min="0.9" max="16" step="0.1" value="2.8" style="width:56px"></label>
+      <label style="display:inline-flex;gap:4px;align-items:center">Min f/ <input id="cl-apmax" type="number" min="4" max="32" step="1" value="22" style="width:56px"></label>
+      <button type="button" id="cl-add">Add &amp; mount</button>
+    </div>
     <label><span>Focal length</span><input id="sc-focal" type="range" min="8" max="150" step="1" value="25"><output></output></label>
     <label><span>Aperture</span><select id="sc-ap"></select><output></output></label>
     <label><span>Focus</span><input id="sc-focus" type="range" min="0" max="100" step="1" value="42"><output></output></label>

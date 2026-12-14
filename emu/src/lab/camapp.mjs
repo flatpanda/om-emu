@@ -181,7 +181,7 @@
 import { FirmwareError, where, runtime, disasm, SP } from './hle.mjs';
 import { OPENED_WORD, HDMI_MASK, VSC_CHANNEL, PROP_GET, OLYQERD } from './display.mjs';
 import { AssertionError } from './errors.mjs';
-import { RPC_ENTRIES, bootFacts } from './menu.mjs';
+import { RPC_ENTRIES, SET_EVENT, bootFacts } from './menu.mjs';
 import { packRegs } from './sim.mjs';
 import { pack, unpack } from '../util/bytes.mjs';
 import { hex, hex8 as h8 } from '../util/hex.mjs';
@@ -862,6 +862,7 @@ const LENS_ZOOM = [12, 14, 17, 20, 25, 30, 35, 40], LENS_AP = [761, 2283];    //
 // S-EXPOSE: the AE result objects (one per metering mode), the setter, the plan and its output
 const BV_OBJECTS = [0xC12A, 0xC0BA, 0xC0CA], PROP_SET = A(0x5004188B), EXPOSE_CALC = A(0x50597E82);
 const AE_PLAN = A(0x62A919DC), PLAN = { tv: 6, sv: 10, av: 14 }, STATE_SHOOTING = 0x0108;
+const ANIMATION_END = fact('gui_states.animation_end', null);
 // S-DISPFRAME: CPU 3's task DISP_FRAME (id 0x300d, entry 0x5100d05a; the same image) run on the lab CPU. Its start: the
 // frame colour table (0x51016eb1) and the data pointers of three settings objects (12417, 61473, 35185 = 0x3081, 0xf021,
 // 0x8971 -> 0x62f4fe60/64/68; 0x500417b0 returns an object's data, and the draws read the values through the property
@@ -2115,6 +2116,13 @@ export class CamApp {
     // only after TAKE's power-on through start, which S-TAKEREQ's replies end after the start's step; docs/hle-gaps/4.1.md
     // 4.1.32): the plan, and the lens's zoom ring with it, at the first pump that finds the screen
     if (this.expose_deferred && s.opts.mutant !== 'no-exposeshoot' && lab.state() === STATE_SHOOTING) this.expose();
+    // S-ANIMATION (camapp 1): under camapp 1 no HLS display/animation component sends the completion notification
+    // (0x54 on E118) that posts EVT_END_ANIMATION (0x9ac9), leaving SS_MENU_LV/ID_ST_ANIMATION wedged on panel 31.
+    if (!this.native_tra && ANIMATION_END && !isUnmapped(SET_EVENT) && lab.state_names.get(lab.state()) === 'SS_MENU_LV/ID_ST_ANIMATION') {
+      lab.call(SET_EVENT, { d0: 0, d1: 0 }, pack('<7I', ANIMATION_END.event, 0xFFFFFFFE, 0, 0, 0, 0, 0), ANIMATION_END.frame, 2000000);
+      s.settle('S-ANIMATION');
+      if (lab.dispq_deliver?.length || this.acks.length || this.play_pending.length || this.dispsync.size) this.pump();
+    }
     // H-REQ's request again after S-THROUGH's restart, where the application took IMG1 off meanwhile (play.mjs)
     if (s.through_resend?.()) this.log.push(['through', `the through image restarted with IMG1 off: H-REQ's TH request sent again on the ${s.device} (S-THROUGH)`]);
     // (camapp 3: the component's own TRA 588 opens the HDMI device, and the channel's line time is set at the end of

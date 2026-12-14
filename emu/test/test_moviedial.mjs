@@ -20,15 +20,15 @@
 //                  answers E_OK and S-TAKERDY follows with TAKE's take-ready event 0x04080032 to queue 6, as TAKE_MAIN
 //                  does natively (movieRecProbe); the sequence takes 794 and RecReady (344) in 113, the recorder starts
 //                  (api_movie's start: TAKE_FUNC 30, S-MODACK's reply), 340 in MOV_READY_FINISH (114) and the sequence
-//                  records (MOV_RECORDING, 115), the GUI's REC mark up and its time not counting (nothing reports the
-//                  recording's progress); the movie standby's key handler runs RECORDING_MOVIE (function 27) natively,
+//                  records (MOV_RECORDING, 115), the GUI's REC mark up and its counter counting (S-MOVFRAMES, 4.3.47:
+//                  its box alone changes in 1 s); the movie standby's key handler runs RECORDING_MOVIE (function 27) natively,
 //                  no S-RELSEQ callbacks for it (docs/hle-gaps/4.1.md 4.1.27). A second REC stops it: 1097 in 115,
 //                  api_movie's stop (TAKE_FUNC 31, S-MODACK's reply), 341 in 117, back to STANDBY (101) and the
 //                  take-ready's stop (TAKE_EXEC's synchronous command 7), the movie standby screen again. No file on
 //                  the card. Then eight recordings stopped at the eight 0.5 ms phases of AUD_MAIN's 4 ms RX slot, each
 //                  stop with no RX overrun and back in STANDBY (H-TASKPSW: the stop's tasks take their interrupts, 4.1.27).
 //                  Back at P a full shot takes its picture. The stand-ins: S-MODACK, S-TAKERDY, A-AUDIO-2,
-//                  no S-RELSEQ. The controls: the mutant no-taskpsw (on the default; the lab task's calls and the idle point's dispatch
+//                  S-MOVFRAMES, no S-RELSEQ. The controls: the mutant no-taskpsw (on the default; the lab task's calls and the idle point's dispatch
 //                  with PSW 0: a stop of the sweep overruns RX and the audio watchdog's reset stops the session through
 //                  the SCPU window's +0xdc), the mutant takerdy-no-prepare (--take stand-in; S-MODACK's E_OK alone, 4.3.44's state:
 //                  no 344, the sequence left in 113, no picture at P), and control camapp 1 (S-RELSEQ's recording,
@@ -52,14 +52,19 @@
 //                  The controls: the mutant takeae-500 (TAKE_EXPOSE's 0x500 and 0x501 answered at its queue, 4.1.28's
 //                  form: the byte left at 3, the power-off during a recording stops on 0x0e001f04) and the mutant
 //                  no-shutdown-wait (the lever's step alone: no shutDown after a recording)
-//   movieRecTimeSession (E143, the default) the recording time under REC at Movie (docs/hle-gaps/4.3.md 4.3.46): the
-//                  GUI polls OlyHfwOpeShoot::getTime every 200 ms, with getMovieTimeInMedia in the standby and
-//                  getMovieTime from START_SHOOTING_MOVIE (the shooting state word 10 at 1) to STOP_SHOOTING_MOVIE;
-//                  recording, api_movie's recorded time is 0 at every poll: the movie module's copy holds frame rate
-//                  code 0 and 0 frames (its set-up and TAKE_MOV's take step never run, the query logs 0x39000903), no
-//                  notification 1325 and no UPDATE_SHOOTING_TIME, the REC counter not counting. The control: the copy
-//                  written as a set-up would (code 60, 750 frames) gives 12 s recorded and redraws the REC counter's
-//                  box; written back, 0 s again
+//   movieRecTimeSession (E143, the default and the mutant no-movframes) the recording time under REC at Movie
+//                  (docs/hle-gaps/4.3.md 4.3.46, 4.3.47): the GUI polls OlyHfwOpeShoot::getTime every 200 ms, with
+//                  getMovieTimeInMedia in the standby and getMovieTime from START_SHOOTING_MOVIE (the shooting state
+//                  word 10 at 1) to STOP_SHOOTING_MOVIE; the movie module's set-up and TAKE_MOV's take step never run,
+//                  no notification 1325 and no UPDATE_SHOOTING_TIME. On the default S-MOVFRAMES writes the movie
+//                  module's copy when it is read: rate code 60 (the module's, 59.94 fps) and the frames since
+//                  api_movie's start, so each poll's recorded time is the whole seconds of lab time since the start,
+//                  the time left goes down by as much, api_movie's recorded time grows and the REC counter's box alone
+//                  changes; after the stop getMovieTimeInMedia again with the count kept at the stop's, and a second
+//                  recording counts from 0. The control, the mutant no-movframes (4.3.46's state): recorded 0 at
+//                  every poll, the copy at code 0 and 0 frames, the query logging 0x39000903, the counter not
+//                  counting; the copy written as a set-up would (code 60, 750 frames) gives 12 s recorded and redraws
+//                  the counter's box; written back, 0 s again
 //   node emu/test/test_moviedial.mjs [session|control|rec|power|probe|time]
 import { fileURLToPath } from 'node:url';
 
@@ -277,14 +282,15 @@ export async function movieRecSession() {
           ok(has(first, PHASE_MOV_READY, TAKE_READY_FINISH) && has(first, PHASE_MOV_READY, REC_READY), `${tag}: the sequence takes 794 and RecReady (344) in 113: ${JSON.stringify(events(first).slice(0, 10))}`);
           ok(hits.start === 1 && hits.mstart === 1 && acked(l1, 30).length === 1, `${tag}: the recorder starts once, api_movie's start once, TAKE_FUNC 30 answered by S-MODACK: ${JSON.stringify(hits)}, ${acked(l1, 30).length} reply`);
           ok(has(first, PHASE_MOV_FINISH, REC_STARTED) && p1 === PHASE_MOV_RECORDING, `${tag}: 340 in MOV_READY_FINISH (114), then MOV_RECORDING (115) to the second REC: ${JSON.stringify(events(first).slice(0, 10))}, phase ${p1}`);
-          ok(standby.every((f) => !like(f, f1)) && same(f1, f2), `${tag}: the GUI's REC screen is up while recording and its time does not count (one frame 1 s apart)`);
+          const d12 = differing(f1, f2);
+          ok(standby.every((f) => !like(f, f1)) && d12.length > 0 && d12.every(recBox), `${tag}: the GUI's REC screen is up while recording and its counter counts (S-MOVFRAMES, 4.3.47): one frame 1 s apart differs in the counter's box alone (${d12.filter(recBox).length} of ${d12.length} pixels)`);
           ok(has(second, PHASE_MOV_RECORDING, REC_STOP) && hits.mstop === 1 && acked(l2, 31).length === 1 && has(second, PHASE_MOV_STOP, REC_STOPPED),
             `${tag}: the second REC is 1097 in 115, api_movie's stop (TAKE_FUNC 31, S-MODACK's reply), 341 in 117: ${JSON.stringify(events(second).slice(0, 10))}, ${JSON.stringify(hits)}`);
           ok(p2 === PHASE_STILL && second.findIndex(([p]) => p === PHASE_STILL) > second.findIndex(([p, e]) => p === PHASE_MOV_STOP && e === REC_STOPPED) && sync(l2, 7).length === 1,
             `${tag}: back to STANDBY (101) and the take-ready's stop (TAKE_EXEC's synchronous command 7): phase ${p2}, ${JSON.stringify(l2.filter(([k]) => k === 'sync'))}`);
           ok(stopped.every((f) => standby.some((g) => like(f, g))) && stopped.every((f) => !like(f, f1)), `${tag}: after the stop the movie standby screen again, but for the focal length shown at the dial's step (${stopped.length} frames)`);
           ok(rx.overruns === 0 && rx.running, `${tag}: AUD_MAIN's RX runs on through the recording with no overrun: ${JSON.stringify(rx)}`);
-          ok(used.includes('S-MODACK') && used.includes('S-TAKERDY') && used.includes('A-AUDIO-2') && !used.includes('S-RELSEQ'), `${tag}: the stand-ins: S-MODACK, S-TAKERDY, A-AUDIO-2, no S-RELSEQ: ${used.join(' ')}`);
+          ok(used.includes('S-MODACK') && used.includes('S-TAKERDY') && used.includes('A-AUDIO-2') && used.includes('S-MOVFRAMES') && !used.includes('S-RELSEQ'), `${tag}: the stand-ins: S-MODACK, S-TAKERDY, A-AUDIO-2, S-MOVFRAMES, no S-RELSEQ: ${used.join(' ')}`);
         } else {
           ok(first.slice(on + 1).every(([p]) => p === PHASE_MOV_READY) && p1 === PHASE_MOV_READY, `${tag}: MOV_READY (113) to the end of the press`);
           ok([...first, ...second].every(([, e]) => e !== REC_READY) && hits.start === 0 && hits.mstart === 0 && hits.mstop === 0,
@@ -453,63 +459,100 @@ export async function movieRecTimeSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const tag = 'the default, REC at Movie: the recording time';
-  let x = null;
-  try {
-    x = await open(null);
-    const { s, lab, idle, dial, frame } = x, ca = s.camapp;
-    const polls = [], recorded = [], hits = { setup: 0, step: 0, post108: 0, send1325: 0 };
-    let path = null;
-    lab.observe(GET_TIME, () => { path = null; }, 'test: getTime');
-    lab.observe(GET_MOVIE_TIME, () => { path = 'movie'; }, 'test: getMovieTime');
-    lab.observe(GET_MOVIE_TIME_MEDIA, () => { path = 'media'; }, 'test: getMovieTimeInMedia');
-    lab.observe(GET_TIME_OUT, (l, r) => { polls.push({ t: lab.lab_time(), path, left: l.sim.u32((r.sp >>> 0) + 44) >>> 0, rec: l.sim.u32((r.sp >>> 0) + 40) >>> 0, st: l.sim.u32(SHOOT_STATE_MOVIE) >>> 0 }); }, 'test: getTime\'s outputs');
-    lab.observe(RECORDED_RET, (l, r) => { recorded.push(r.d0 >>> 0); }, 'test: api_movie\'s recorded time');
-    lab.observe(MOVIE_SETUP, () => { hits.setup += 1; }, 'test: the movie module\'s set-up');
-    lab.observe(TAKE_MOV_STEP, () => { hits.step += 1; }, 'test: TAKE_MOV\'s bit 1 step');
-    lab.observe(POST_UPDATE_TIME, () => { hits.post108 += 1; }, 'test: the reactive\'s UPDATE_SHOOTING_TIME');
-    lab.observe(SEND_1325, () => { hits.send1325 += 1; }, 'test: notification 1325\'s send');
-    const info = () => [lab.sim.read(MOVIE_INFO + 720, 1)[0], lab.sim.u32(MOVIE_INFO + 724) >>> 0];
-    const setInfo = (code, frames) => { const w = new Uint8Array(4); new DataView(w.buffer).setUint32(0, frames, true); lab.sim.write(MOVIE_INFO + 720, Uint8Array.of(code)); lab.sim.write(MOVIE_INFO + 724, w); };
-    const errs = () => lab.kernel.errors.filter(([c]) => (c >>> 0) === MOVIE_TIME_ERR).length;
-    const span = (list) => list.length ? `${list.length} polls, paths ${[...new Set(list.map((p) => p.path))]}, state ${[...new Set(list.map((p) => p.st))]}, recorded ${[...new Set(list.map((p) => p.rec))]}, left ${[...new Set(list.map((p) => p.left))]}` : 'no poll';
-    idle(1000); dial('MOVIE'); idle(1500);
-    polls.length = 0; idle(1000);
-    const standby = polls.splice(0);
-    ok(standby.length >= 4 && standby.every((p) => p.path === 'media' && p.st === 0 && p.rec === 0 && p.left > 0),
-      `${tag}: in the movie standby the GUI polls getTime (getMovieTimeInMedia, state word 10 at 0): ${span(standby)}`);
-    s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(500);
-    polls.length = 0; recorded.length = 0;
-    const e0 = errs(), t0 = lab.lab_time();
-    const f1 = frame(); idle(2000);
-    const f2 = frame(), during = polls.splice(0), rret = recorded.splice(0), ms = (lab.lab_time() - t0) / 1e6;
-    const left = standby[0]?.left;
-    ok(during.length >= Math.floor(ms / 200) - 1 && during.every((p) => p.path === 'movie' && p.st === 1),
-      `${tag}: recording, the GUI polls getTime every 200 ms with getMovieTime (state word 10 at 1, START_SHOOTING_MOVIE): ${span(during)} in ${ms} ms`);
-    ok(rret.length >= during.length && rret.every((v) => v === 0) && during.every((p) => p.rec === 0 && p.left === left),
-      `${tag}: api_movie's recorded time is 0 at every poll, getTime's recorded 0 s and the time left unchanged (${left} s): ${[...new Set(rret)]}, ${span(during)}`);
-    const [code, frames] = info();
-    ok(code === 0 && frames === 0 && errs() > e0 && hits.setup === 0 && hits.step === 0,
-      `${tag}: the movie info's rate code ${code} and frames ${frames} (0: the set-up ran ${hits.setup} times, TAKE_MOV's step ${hits.step}), the query's 0x39000903 logged ${errs() - e0} times`);
-    ok(hits.post108 === 0 && hits.send1325 === 0, `${tag}: no notification 1325 and no UPDATE_SHOOTING_TIME (108) from the reactive: ${JSON.stringify(hits)}`);
-    ok(same(f1, f2), `${tag}: the REC counter does not count (two frames 2 s apart the same)`);
-    // the control: the movie info written as a set-up would (code 60, 59.94 fps; 750 frames) makes the next polls
-    // report 12 s recorded and the GUI draw it in the REC counter's box; written back to 0 they report 0 again
-    setInfo(60, 750); idle(600);
-    const f3 = frame(), wrote = polls.splice(0), rret2 = recorded.splice(0), d3 = differing(f2, f3);
-    ok(wrote.length > 0 && wrote.at(-1).rec === 12 && wrote.at(-1).left === left - 12 && rret2.at(-1) > 0,
-      `${tag}: the control, the movie info at 750 frames of 59.94 fps: getTime reports 12 s recorded: ${span(wrote)}, api_movie ${rret2.at(-1)}`);
-    ok(d3.some(recBox), `${tag}: the control: the REC counter's box redrawn (${d3.filter(recBox).length} of ${d3.length} pixels changed)`);
-    setInfo(0, 0); idle(600);
-    const back = polls.splice(0);
-    ok(back.length > 0 && back.at(-1).rec === 0 && back.at(-1).left === left, `${tag}: the control written back: ${span(back)}`);
-    s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(1500);
-    polls.length = 0; idle(600);
-    const after = polls.splice(0);
-    ok(after.length > 0 && after.every((p) => p.path === 'media' && p.st === 0), `${tag}: after the stop (STOP_SHOOTING_MOVIE) getMovieTimeInMedia again: ${span(after)}`);
-    ok(x.pl.phase === 'running', `${tag}: the session runs on: ${x.pl.phase}`);
-  } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
-  x?.pl.close_session();
+  // the default (S-MOVFRAMES: the copy holds the frames counted at the movie module's rate since api_movie's start,
+  // docs/hle-gaps/4.3.md 4.3.47) and the mutant no-movframes (4.3.46's state: the copy at 0, the counter at 00:00)
+  for (const [tag, extra] of [['the default, REC at Movie: the recording time', {}], ['the mutant no-movframes, REC at Movie: the recording time', { x_mutant: 'no-movframes' }]]) {
+    const counted = !extra.x_mutant;
+    let x = null;
+    try {
+      x = await open(null, null, extra);
+      const { s, lab, idle, dial, frame } = x, ca = s.camapp;
+      const polls = [], recorded = [], hits = { setup: 0, step: 0, post108: 0, send1325: 0 };
+      let path = null;
+      lab.observe(GET_TIME, () => { path = null; }, 'test: getTime');
+      lab.observe(GET_MOVIE_TIME, () => { path = 'movie'; }, 'test: getMovieTime');
+      lab.observe(GET_MOVIE_TIME_MEDIA, () => { path = 'media'; }, 'test: getMovieTimeInMedia');
+      lab.observe(GET_TIME_OUT, (l, r) => { polls.push({ t: lab.lab_time(), path, left: l.sim.u32((r.sp >>> 0) + 44) >>> 0, rec: l.sim.u32((r.sp >>> 0) + 40) >>> 0, st: l.sim.u32(SHOOT_STATE_MOVIE) >>> 0 }); }, 'test: getTime\'s outputs');
+      lab.observe(RECORDED_RET, (l, r) => { recorded.push(r.d0 >>> 0); }, 'test: api_movie\'s recorded time');
+      lab.observe(MOVIE_SETUP, () => { hits.setup += 1; }, 'test: the movie module\'s set-up');
+      lab.observe(TAKE_MOV_STEP, () => { hits.step += 1; }, 'test: TAKE_MOV\'s bit 1 step');
+      lab.observe(POST_UPDATE_TIME, () => { hits.post108 += 1; }, 'test: the reactive\'s UPDATE_SHOOTING_TIME');
+      lab.observe(SEND_1325, () => { hits.send1325 += 1; }, 'test: notification 1325\'s send');
+      const info = () => [lab.sim.read(MOVIE_INFO + 720, 1)[0], lab.sim.u32(MOVIE_INFO + 724) >>> 0];
+      const setInfo = (code, frames) => { const w = new Uint8Array(4); new DataView(w.buffer).setUint32(0, frames, true); lab.sim.write(MOVIE_INFO + 720, Uint8Array.of(code)); lab.sim.write(MOVIE_INFO + 724, w); };
+      const errs = () => lab.kernel.errors.filter(([c]) => (c >>> 0) === MOVIE_TIME_ERR).length;
+      const span = (list) => list.length ? `${list.length} polls, paths ${[...new Set(list.map((p) => p.path))]}, state ${[...new Set(list.map((p) => p.st))]}, recorded ${[...new Set(list.map((p) => p.rec))]}, left ${[...new Set(list.map((p) => p.left))]}` : 'no poll';
+      const rec = () => { s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); };
+      idle(1000); dial('MOVIE'); idle(1500);
+      polls.length = 0; idle(1000);
+      const standby = polls.splice(0), left = standby[0]?.left;
+      ok(standby.length >= 4 && standby.every((p) => p.path === 'media' && p.st === 0 && p.rec === 0 && p.left > 0),
+        `${tag}: in the movie standby the GUI polls getTime (getMovieTimeInMedia, state word 10 at 0): ${span(standby)}`);
+      ok(info()[0] === 0 && info()[1] === 0 && ca.movframes === null, `${tag}: before a recording the movie info holds rate code 0 and 0 frames: ${info()}`);
+      rec();
+      const t0 = ca.movframes?.t0 ?? null;
+      idle(500);
+      polls.length = 0; recorded.length = 0;
+      const e0 = errs(), ta = lab.lab_time();
+      const f1 = frame(); idle(2000);
+      const f2 = frame(), during = polls.splice(0), rret = recorded.splice(0), ms = (lab.lab_time() - ta) / 1e6, d12 = differing(f1, f2);
+      ok(during.length >= Math.floor(ms / 200) - 1 && during.every((p) => p.path === 'movie' && p.st === 1),
+        `${tag}: recording, the GUI polls getTime every 200 ms with getMovieTime (state word 10 at 1, START_SHOOTING_MOVIE): ${span(during)} in ${ms} ms`);
+      ok(hits.setup === 0 && hits.step === 0 && hits.post108 === 0 && hits.send1325 === 0,
+        `${tag}: the movie module's set-up and TAKE_MOV's take step do not run, no notification 1325 and no UPDATE_SHOOTING_TIME (108): ${JSON.stringify(hits)}`);
+      const [code, frames] = info();
+      if (counted) {
+        // each poll's recorded time is the whole seconds of the frames at 59.94 fps counted from api_movie's start up
+        // to the poll, and the time left goes down by as much (getMovieTime: left = total - recorded, 4.3.46)
+        const want = (p) => Math.floor(Math.floor((p.t - t0) / 1e9 * (60000 / 1001)) / (60000 / 1001));
+        const off = during.filter((p) => p.rec !== want(p) || p.left !== left - p.rec);
+        ok(t0 !== null && t0 < ta && off.length === 0 && during.at(-1).rec >= 2 && during.at(-1).rec > during[0].rec,
+          `${tag}: getTime's recorded time follows lab time from api_movie's start (${during.map((p) => `${p.rec}@${((p.t - t0) / 1e9).toFixed(2)}`).join(' ')}), the time left ${left} s less it: ${off.length} off`);
+        ok(rret.length >= during.length && rret.at(-1) === during.at(-1).rec * 600 && rret.every((v, i) => i === 0 || v >= rret[i - 1]),
+          `${tag}: api_movie's recorded time (1/600 s) grows with the polls: ${[...new Set(rret)]}`);
+        const fnow = Math.floor((lab.lab_time() - t0) / 1e9 * (60000 / 1001));
+        ok(code === 60 && Math.abs(frames - fnow) <= 12 && errs() === e0,
+          `${tag}: the movie info holds the movie module's rate code ${code} (60, 59.94 fps) and ${frames} frames (${fnow} at lab now), and the query logs no 0x39000903 (${errs() - e0})`);
+        ok(d12.length > 0 && d12.every(recBox), `${tag}: the REC counter counts: two frames 2 s apart differ in its box alone (${d12.filter(recBox).length} of ${d12.length} pixels)`);
+        ok(x.pl.stand_ins_in_use().includes('S-MOVFRAMES'), `${tag}: the status lists S-MOVFRAMES: ${x.pl.stand_ins_in_use().filter((n) => /MOV/.test(n))}`);
+        rec(); idle(1500);
+        const kept = info()[1], tstop = ca.movframes?.stopped ?? null;
+        polls.length = 0; idle(600);
+        const after = polls.splice(0);
+        ok(tstop !== null && kept === Math.floor((tstop - t0) / 1e9 * (60000 / 1001)) && after.length > 0 && after.every((p) => p.path === 'media' && p.st === 0 && p.left === left),
+          `${tag}: after the stop (STOP_SHOOTING_MOVIE) getMovieTimeInMedia again (${span(after)}), the movie info kept at the stop's count ${kept}`);
+        // a second recording counts from 0 again (the movie module's request reset at a new take, 0x5042e03b)
+        rec(); idle(800);
+        polls.length = 0; idle(600);
+        const again = polls.splice(0);
+        ok(again.length > 0 && again.every((p) => p.path === 'movie' && p.rec <= 2) && info()[1] < kept,
+          `${tag}: a second recording counts from 0 again: ${span(again)}, ${info()[1]} frames`);
+        rec(); idle(1500);
+      } else {
+        ok(rret.length >= during.length && rret.every((v) => v === 0) && during.every((p) => p.rec === 0 && p.left === left),
+          `${tag}: api_movie's recorded time is 0 at every poll, getTime's recorded 0 s and the time left unchanged (${left} s): ${[...new Set(rret)]}, ${span(during)}`);
+        ok(code === 0 && frames === 0 && errs() > e0 && !x.pl.stand_ins_in_use().includes('S-MOVFRAMES'),
+          `${tag}: the movie info's rate code ${code} and frames ${frames}, the query's 0x39000903 logged ${errs() - e0} times, no S-MOVFRAMES`);
+        ok(same(f1, f2), `${tag}: the REC counter does not count (two frames 2 s apart the same)`);
+        // the control: the movie info written as a set-up would (code 60, 59.94 fps; 750 frames) makes the next polls
+        // report 12 s recorded and the GUI draw it in the REC counter's box; written back to 0 they report 0 again
+        setInfo(60, 750); idle(600);
+        const f3 = frame(), wrote = polls.splice(0), rret2 = recorded.splice(0), d3 = differing(f2, f3);
+        ok(wrote.length > 0 && wrote.at(-1).rec === 12 && wrote.at(-1).left === left - 12 && rret2.at(-1) > 0,
+          `${tag}: the control, the movie info at 750 frames of 59.94 fps: getTime reports 12 s recorded: ${span(wrote)}, api_movie ${rret2.at(-1)}`);
+        ok(d3.some(recBox), `${tag}: the control: the REC counter's box redrawn (${d3.filter(recBox).length} of ${d3.length} pixels changed)`);
+        setInfo(0, 0); idle(600);
+        const back = polls.splice(0);
+        ok(back.length > 0 && back.at(-1).rec === 0 && back.at(-1).left === left, `${tag}: the control written back: ${span(back)}`);
+        rec(); idle(1500);
+        polls.length = 0; idle(600);
+        const after = polls.splice(0);
+        ok(after.length > 0 && after.every((p) => p.path === 'media' && p.st === 0), `${tag}: after the stop (STOP_SHOOTING_MOVIE) getMovieTimeInMedia again: ${span(after)}`);
+      }
+      ok(x.pl.phase === 'running', `${tag}: the session runs on: ${x.pl.phase}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
   return { checks, bad };
 }
 

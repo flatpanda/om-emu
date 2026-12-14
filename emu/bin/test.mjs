@@ -604,9 +604,10 @@ if (take("the mode dial's Movie (E143 default, A-AUDIO-2)")) {
   bad += ms.bad.length + mc.bad.length + mr.bad.length + mw.bad.length + mp.bad.length;
 }
 // the recording time under REC at Movie on E143's default (test_moviedial.mjs movieRecTimeSession; docs/hle-gaps/4.3.md
-// 4.3.46): the GUI's getTime poll, getMovieTime from START_SHOOTING_MOVIE to STOP_SHOOTING_MOVIE, the movie info's
-// frames and rate at 0 (no set-up, no TAKE_MOV take job) so 0 s recorded; the control writes the movie info and the
-// REC counter shows its time
+// 4.3.46, 4.3.47): the GUI's getTime poll, getMovieTime from START_SHOOTING_MOVIE to STOP_SHOOTING_MOVIE; S-MOVFRAMES'
+// frames at the movie module's rate since api_movie's start, so the recorded time follows lab time and the REC counter
+// counts, kept at the stop and from 0 at the next recording; the control (the mutant no-movframes, 4.3.46's state):
+// the movie info at 0 (no set-up, no TAKE_MOV take job) so 0 s recorded, then written by the test and shown
 if (take("the recording time under REC at Movie (E143 default)")) {
   const { movieRecTimeSession } = await import('../test/test_moviedial.mjs');
   const rt = await movieRecTimeSession();

@@ -63,6 +63,7 @@ import { PORTS, FACTS } from '../src/fw/ports.mjs';
 import { KNOBS } from '../src/fw/knobs.mjs';
 import { nameTable, SettingNameError } from '../src/fw/setnames.mjs';
 import { block2, settingNames } from '../host/setnames.mjs';
+import { buttonMap, eventTable, evEventTable, defaultsTable, ButtonMapError } from '../src/fw/buttons.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
 const head = (file, n = 0x400) => {
@@ -1940,7 +1941,61 @@ export function factsTests() {
   const v = imageView(new Uint8Array([1, 2, 3, 4, 0x41, 0]), 0x60400020, 'test');
   ok(v.u32(0x60400020) === 0x04030201 && v.u16(0x60400022) === 0x0403 && v.cstr(0x60400024) === 'A' && v.has(0x60400025) && !v.has(0x60400026), 'imageView: reads at its base');
   ok(throws(() => v.u32(0x60400024), ImageRangeError) && throws(() => v.u8(0x6040001f), ImageRangeError), 'imageView: a read outside the image is refused');
+  buttonFacts(ok);
   return { checks, bad, models };
+}
+
+// The application's button map's tables on every body (src/fw/buttons.mjs buttonMap at the port's places of E143's
+// 0x5104d084, 0x5104bd2b and 0x60e48e60; docs/hle-gaps/4.7.md 4.7.38), as the rule read them 2026-12-14, run-time
+// addresses: the event table [address, rows] and its alias table (null: the lookup has no alias step), the button
+// table [address, row bytes, rows], the EV id -> event table, the HFW's key table [address, rows to code 0] and the
+// store's default table [address, last id] (null: no reader of the form)
+const BUTTONS_FOUND = {
+  E143: { events: [0x612C4714, 259], alias: [0x612C5C94, 29], buttons: [0x612C36BC, 16, 29], ev_event: [0x6130A960, 426], hfw: [0x60DCC230, 139], defaults: [0x605F9200, 2128] },
+  E146: { events: [0x612DD574, 259], alias: [0x612DEAF4, 29], buttons: [0x612DC51C, 16, 29], ev_event: [0x61325CC8, 432], hfw: [0x60DDD400, 139], defaults: [0x605E1588, 2149] },
+  E147: { events: [0x612F3100, 259], alias: [0x612F4680, 29], buttons: [0x612F1EE8, 16, 28], ev_event: [0x6133E23C, 435], hfw: [0x60DE8BC0, 139], defaults: [0x605F6D90, 2255] },
+  E144: { events: [0x60F84344, 226], alias: null, buttons: [0x60F80440, 16, 29], ev_event: [0x60FC8D20, 395], hfw: [0x60B4DDC0, 134], defaults: [0x604D8F38, 1892] },
+  E148: { events: [0x60F68D0C, 259], alias: [0x60F6A25C, 29], buttons: [0x60F67C64, 16, 29], ev_event: [0x60FB1E84, 434], hfw: [0x60B4B608, 134], defaults: [0x604DB258, 2264] },
+  E139: { events: [0x60F2711C, 226], alias: null, buttons: [0x60F2326C, 16, 29], ev_event: [0x60F69A20, 387], hfw: [0x60B0239C, 134], defaults: [0x604A8E04, 1875] },
+  E134: { events: [0x60F5D814, 224], alias: null, buttons: [0x60F5997C, 16, 29], ev_event: [0x60F9BCE0, 380], hfw: [0x60B1B558, 134], defaults: [0x604C21FC, 1840] },
+  E137: { events: [0x60E69304, 141], alias: null, buttons: [0x60E66474, 16, 21], ev_event: [0x60E97FD4, 266], hfw: [0x60AA3A88, 84], defaults: [0x604B20AC, 1649] },
+  E142: { events: [0x60F3928C, 142], alias: null, buttons: [0x60F389A8, 16, 21], ev_event: [0x60F6DCA8, 271], hfw: [0x60A690F0, 85], defaults: null },
+  E140: { events: [0x60F261AC, 142], alias: null, buttons: [0x60F258D4, 16, 21], ev_event: [0x60F5973C, 268], hfw: [0x60A620EC, 84], defaults: null },
+  E125: { events: [0x61024DEC, 141], alias: null, buttons: [0x61021EAC, 16, 21], ev_event: [0x61053700, 265], hfw: [0x60AA17A8, 84], defaults: [0x604CB4F0, 1624] },
+  E145: { events: [0x60EB192C, 146], alias: null, buttons: [0x60EAE67C, 16, 21], ev_event: [0x60EE64A0, 295], hfw: [0x609BA044, 85], defaults: null },
+  E133: { events: [0x6135DCEC, 140], alias: null, buttons: [0x6135D430, 16, 21], ev_event: [0x6138E4B0, 262], hfw: [0x60DD4520, 84], defaults: null },
+  E130: { events: [0x612ECA08, 142], alias: null, buttons: [0x612EC14C, 16, 21], ev_event: [0x61319BAC, 252], hfw: [0x60DD40D0, 84], defaults: null },
+  E129: { events: [0x61245704, 146], alias: null, buttons: [0x61242B34, 16, 21], ev_event: [0x61275D44, 279], hfw: [0x60D58D1C, 85], defaults: null },
+  E132: { events: [0x6125F430, 146], alias: null, buttons: [0x6125C708, 16, 21], ev_event: [0x61290870, 282], hfw: [0x60D6275C, 85], defaults: null },
+  E118: { events: [0x60DB85D8, 120], alias: null, buttons: [0x60DB7548, 12, 17], ev_event: [0x60DD7E94, 214], hfw: [0x609651D4, 70], defaults: [0x60398A54, 1045] },
+  E122: { events: [0x60DA1E78, 120], alias: null, buttons: [0x60DA0CD8, 12, 17], ev_event: [0x60DC3B04, 221], hfw: [0x609551CC, 74], defaults: [0x603C8BB0, 1273] },
+  E120: { events: [0x60B9A1D0, 120], alias: null, buttons: [0x60B990E8, 12, 17], ev_event: [0x60BB9C5C, 209], hfw: [0x60A9EEEC, 70], defaults: [0x6037BDD8, 1027] },
+};
+function buttonFacts(ok) {
+  const tables = (m) => ({ events: [m.events.table, m.events.count], alias: m.events.alias && [m.events.alias.table, m.events.alias.count],
+    buttons: [m.buttons.table, m.buttons.size, m.buttons.count], ev_event: [m.ev_event.table, m.ev_event.count], hfw: [m.hfw.table, m.hfw.count],
+    defaults: m.defaults && [m.defaults.table, m.defaults.last] });
+  for (const [code, m] of Object.entries(MODELS)) {
+    const file = path.join(REPO, romPath(m));
+    if (!fs.existsSync(file) || (code !== 'E143' && !PORTS[code])) continue;
+    const img = expandImage(new Uint8Array(fs.readFileSync(file)), { base: m.image_base, preload: [] });
+    const at = (v) => (code === 'E143' || PORTS[code][v] === undefined ? v : PORTS[code][v]);
+    const places = { lookup: at(0x5104D084), getter: at(0x5104BD2B), xlat: at(0x60E48E60) };
+    let got;
+    try { got = tables(buttonMap(img, places, m.image_base)); } catch (e) { if (!(e instanceof ButtonMapError)) throw e; got = e.message; }
+    ok(same(got, BUTTONS_FOUND[code]), `${code}: buttonMap ${hx(got)}, found ${hx(BUTTONS_FOUND[code])}`);
+    if (code !== 'E143') continue;
+    // the controls, on E143: the getter's place read as the lookup (its first table steps 16 bytes), the reader's
+    // row count one off, and a second default reader, each refused
+    ok(throws(() => eventTable(img, places.getter), ButtonMapError), 'buttonMap: the getter read as the lookup is refused');
+    const reader = evEventTable(img, m.image_base).reader - 0x50000000, off = img.slice();
+    for (let p = reader; p < reader + 0x80; p++) if (off[p] === 0x20 && off[p + 1] === 0x08 && off[p + 2] === 0xfa && off[p + 3] === 0xc9) { off[p + 4]++; break; }
+    ok(throws(() => evEventTable(off, m.image_base), ButtonMapError), 'buttonMap: an EV -> event reader counting one row more than the run is refused');
+    const two = img.slice(), d = defaultsTable(img).reader - 0x50000000;
+    two.copyWithin(0x100, d, d + 21);
+    ok(throws(() => defaultsTable(two), ButtonMapError), 'buttonMap: two default readers are refused');
+  }
+  ok(Object.keys(BUTTONS_FOUND).every((c) => c === 'E143' || PORTS[c]), 'BUTTONS_FOUND names ported bodies only');
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

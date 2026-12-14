@@ -553,7 +553,9 @@ CONTROLS.push(row('shortcut', 'Shortcut button', 'key', null, [null, null, null]
 // gives its code (Tables.ev_name; D): 0x1208 EV_PRESS_ / EV_RELEASE_CUSTOM_KEY, a key in E142's, E130's, E140's and
 // E133's tables (named, not held, on E129, E145 and E132); E134's seven, 0x1232 / 0x1233 EV_PRESS_CUSTOM11_KEY /
 // _CUSTOM12_KEY and 0x1238..0x123c EV_PRESS_VERTICAL_CUSTOM1_KEY.._5_KEY (E143, E146, E147, E144, E139 and E148 name
-// the same events, their tables hold none of the codes). Which physical button each is on the body is not read
+// the same events, their tables hold none of the codes). Which physical button each is on the body is not read;
+// the application's button index and setting of each, by src/fw/buttons.mjs, is 4.7.38's (BODY_KEY_BUTTON in
+// test_keyidle.mjs; E134's custom11 has no button-table row, so no setting)
 export const BODY_KEYS = [
   ['custom_key', 'Custom key (0x1208)', 0x1208],
   ['custom11', 'Custom key 11', 0x1232], ['custom12', 'Custom key 12', 0x1233],

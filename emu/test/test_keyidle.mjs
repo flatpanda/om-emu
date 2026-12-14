@@ -38,6 +38,32 @@ export const BODY_KEY_EV = {
 // on E129, no EV name on E122, E118, E120 and E125) and 0x2008..0x200c (E139's and E125's, polarity 1, no EV name
 // there)
 export const NO_ROW_YET = [0x000A, 0x2008, 0x2009, 0x200A, 0x200B, 0x200C];
+// The application's button behind each wired row of bodykey (and on E143 the rows of 4.7.38's chain and
+// test_fnkeys' functions), by src/fw/buttons.mjs buttonMap on the body's main block (docs/hle-gaps/4.7.md 4.7.38):
+// [button index, still setting, movie setting, the still setting's default], null where a step has none (the button
+// table has no row for the index; the E118 family's rows hold one setting; the build has no default reader of the
+// rule's form, or the setting is past its range). D, read 2026-12-14; X on E143's iso (index 0x1b) and on E134's
+// custom12, vcustom4 and vcustom5 (the value the value-to-function step read: 9, 84, 106)
+export const BODY_KEY_BUTTON = {
+  E143: { iso: [0x1b, 0x31, 0x4d6, 6], exp: [0x10, 0x2f, 0x4d4, 3341], afon: [0xf, 0x790, 0x791, 69], lvkey: [0x13, 0x4e8, 0x4da, 452],
+    front1: [0x17, 0x23b, 0x4d9, 84], front2: [0x18, 0x23c, 0x4d7, 106] },
+  E147: { ael: [0x14, 0x31, 0x4fa, 3462] },
+  E144: { ael: [0x14, 0x23a, 0x4d9, 3333], shortcut: [0x15, 0x23b, 0x4da, 3265] },
+  E139: { ael: [0x14, 0x23a, 0x4d8, 3333] },
+  E134: { ael: [0x14, 0x23a, 0x4d9, 3333], shortcut: [0x15, 0x25b, 0x25b, 0], custom11: [0x19, null, null, null], custom12: [0x1a, 0x5c8, 0x5cf, 9],
+    vcustom1: [0x3a, 0x5ca, 0x5d1, 3341], vcustom2: [0x3b, 0x5c9, 0x5d0, 6], vcustom3: [0x3c, 0x5cb, 0x5d2, 3333], vcustom4: [0x3d, 0x5cc, 0x5d3, 84],
+    vcustom5: [0x3e, 0x5cd, 0x5d4, 106] },
+  E125: { ael: [0x14, 0x23b, 0x4e0, 2253], shortcut: [0x15, 0x938, 0x938, null] },
+  E130: { shortcut: [0x15, 0x938, 0x938, null], custom_key: [0xf, 0x2f, 0x2f, null] },
+  E142: { shortcut: [0x15, 0xde8, 0xde8, null], custom_key: [0xf, 0x2f, 0x2f, null] },
+  E140: { shortcut: [0x15, 0xde8, 0xde8, null], custom_key: [0xf, 0x2f, 0x2f, null] },
+  E133: { custom_key: [0xf, 0x2f, 0x2f, null] },
+  E137: { ael: [0x14, 0x23a, 0x4da, 3333], shortcut: [0x15, 0x23b, 0x4db, 3265] },
+  E118: { shortcut: [0x15, 0x23b, null, 453] },
+  E122: { picfn_left: [null, null, null, null], picfn_right: [null, null, null, null] },
+  E120: { shortcut: [0x15, 0x23b, null, 15132] },
+  E148: { ael: [0x14, 0x7ac, 0x7ad, 69], shortcut: [0x15, 0x23b, 0x4fd, 3265] },
+};
 
 // one body, in this process: {checks, bad}
 export async function bodyTests() {
@@ -84,6 +110,25 @@ export async function bodyTests() {
   const named = new Set(P.CONTROLS.filter((c) => c.uiin).map((c) => c.uiin[3]));
   const left = [...new Set(type2.filter((e) => e.code !== 0 && !named.has(e.code) && !NO_ROW_YET.includes(e.code)).map((e) => e.code))];
   ok(left.length === 0, `type-2 keys with no row: ${left.map((x) => '0x' + x.toString(16)).join(', ')}`);
+  // the button map (src/fw/buttons.mjs, at the port's places): each pinned row's button against BODY_KEY_BUTTON, every
+  // wired row of bodykey pinned; every type-2 key's button index is a key id the HFW's table gives its code (the
+  // HFW's level read by index, 4.7.38); the control: the lookup's place read as the getter is refused
+  const { A, IMAGE_BASE } = await import('../src/fw/model.mjs');
+  const { buttonMap, buttonTable, ButtonMapError } = await import('../src/fw/buttons.mjs');
+  const places = { lookup: A(0x5104D084), getter: A(0x5104BD2B), xlat: A(0x60E48E60) };
+  const map = buttonMap(image, places, IMAGE_BASE), pins = BODY_KEY_BUTTON[MODEL] ?? {};
+  const hx = (v) => JSON.stringify(v, (k, x) => (typeof x === 'number' ? '0x' + x.toString(16) : x));
+  ok(wired.every((id) => Object.hasOwn(pins, id)), `rows of bodykey wired but not in BODY_KEY_BUTTON: ${wired.filter((id) => !Object.hasOwn(pins, id)).join(', ')}`);
+  for (const [id, pin] of Object.entries(pins)) {
+    const c = P.BY_ID.get(id), r = c?.uiin ? map.resolve(c.uiin[3]) : null;
+    const got = r && [r.index, r.row?.[0] ?? null, r.row?.length === 3 ? r.row[1] : null, r.default];
+    ok(c?.status === 'wired' && hx(got) === hx(pin), `${id}: button ${hx(got)}, pinned ${hx(pin)}`);
+  }
+  const apart = type2.map((e) => ({ code: e.code, r: map.resolve(e.code) })).filter(({ r }) => r.index !== null && !r.keys.includes(r.index));
+  ok(apart.length === 0, `button index not among the HFW's key ids: ${apart.map(({ code, r }) => `0x${code.toString(16)} ${hx(r.index)} / ${hx(r.keys)}`).join(', ')}`);
+  let refused = false;
+  try { buttonTable(image, places.lookup, places.lookup); } catch (e) { if (!(e instanceof ButtonMapError)) throw e; refused = true; }
+  ok(refused, 'buttonTable: the lookup read as the getter is not refused');
   return { checks, bad };
 }
 

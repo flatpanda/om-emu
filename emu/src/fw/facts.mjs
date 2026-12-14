@@ -2236,6 +2236,36 @@ export function touchWake(img, write, sleep) {
   return { wake, sleeps };
 }
 
+// The ListMenu viewers' records (src/lab/nav.mjs menuRecord, bin/nav.mjs's menu fields; docs/model-survey.md finding
+// 163), read at the place of E143's variable setter (0x51090ea1, given as `setter`): a ListMenu viewer writes its
+// record, its scroll state and its label record through three calls of the setter in a row: `mov d3,a0; mov (a0),d2;
+// mov <id>,d0; mov <offset>,a0; add a3,a0; exth d2; mov d2,a1; mov <size>,d1; call setter`, the same for the scroll
+// state with an `add <n>,a3` before its size, then `mov d3,a0; mov (a0),d2; mov a3,a0; exth d2; mov d2,a1; mov
+// <id>,d0; mov <n>,d1; call setter` for the label record (D). Two such viewers on each of the E143 family and E148,
+// none on the 15 others (X, a scan of each expanded image; their menu is the Menu_Viewer, fact gui_states.menu
+// 0x1102): E143 0x511bc4b3 184 (1708 bytes) and 0x511be1bc 226 (2428), both at offset 4476 with scroll state 181 and
+// label record 277 (108 bytes); E146 185 / 227, E148 192 / 234, same sizes, label 278 / 285 of 108; E147 190 (1932)
+// and 232 (2684) at offset 5084, label 283 of 124. The Setup menu's open and DOWN set the second (226, 227, 234, 232;
+// X, bin/nav.mjs on each). Returns [{site (the record's call, disassembly notation), id, offset, size, label: {id,
+// size}}] in address order, empty where none is held
+const MENU_RECORD_HEAD = [0xf1, 0xec, 0x78, 0x2c, null, null, 0x24, null, null, 0xf1, 0x7c, 0x1a, 0xf1, 0xe9, 0x2d, null, null];
+const MENU_LABEL_HEAD = [0xf1, 0xec, 0x78, 0x9c, 0x1a, 0xf1, 0xe9, 0x2c, null, null, 0x85, null];
+export function menuRecords(img, setter) {
+  const z = setter - 0x50000000, found = [];
+  const imm16 = (o) => img[o] | img[o + 1] << 8;
+  for (let o = img.indexOf(0x2d); o >= 0; o = img.indexOf(0x2d, o + 1)) {
+    const f = o - 14;
+    if (!bytesAt(img, f, MENU_RECORD_HEAD) || callAt(img, o + 3)?.to !== z) continue;
+    const scroll = f + 17 + callAt(img, o + 3).len, sc = scroll + 3 + 3 + 3 + 2 + 1 + 2 + 4;   // the scroll state's head, its add a3 then mov size,d1
+    if (!bytesAt(img, scroll, [0xf1, 0xec, 0x78, 0x2c]) || img[sc] !== 0x2d || callAt(img, sc + 3)?.to !== z) continue;
+    const label = sc + 3 + callAt(img, sc + 3).len;
+    if (!bytesAt(img, label, MENU_LABEL_HEAD) || callAt(img, label + MENU_LABEL_HEAD.length)?.to !== z) continue;
+    found.push({ site: 0x50000000 + o + 3, id: imm16(f + 4), offset: imm16(f + 7), size: imm16(f + 15),
+      label: { id: imm16(label + 8), size: img[label + 11] } });
+  }
+  return found;
+}
+
 // The touch panel controller's interrupt wait (fact 'touch_int', src/lab/menu.mjs S-TPINTWAIT): the touch driver
 // waits for the controller's INT, a GIO pin, with a function of its own that clears a word W when called with d0 1,
 // then sleeps 2 ms at a time until `mov (W),d1; cmp 1,d1; beq` finds W 1 or d1 ms have passed on the us clock, and

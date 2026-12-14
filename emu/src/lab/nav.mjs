@@ -4,7 +4,8 @@
 // WAIT_SLICE_MS, which check_nav rebinds for a session, are live bindings with setters here (setNavPri,
 // setWaitSliceMs). screenshot writes through env.writeOutputs (PNG and zlib live in
 // checks/lib/png.mjs, so src/ stays Worker-safe); the session's out directory is a relative path the writer resolves.
-import { A, ON_LAB_MODEL } from '../fw/model.mjs';
+import { A, ON_LAB_MODEL, isUnmapped, refuseUnmapped } from '../fw/model.mjs';
+import { TOUCH_E143, OLYTASS_E143, touchWake, menuRecords } from '../fw/facts.mjs';
 import * as D from './display.mjs';
 import * as K from './kernel.mjs';
 import * as MM from './menu.mjs';
@@ -27,6 +28,16 @@ export const WAIT_STORM_PER_MS = 0.4, WAIT_HOOKS_PER_MS = 9;
 const AWAITED = A(0x603710F8);
 export const DEFER_LIMIT_NS = 2000000000;
 export let WAIT_SLICE_MS = 10000;
+// bin/nav.mjs's time mode without --time or --no-time (docs/model-survey.md finding 163): on, as a play session's
+// (src/lab/play.mjs PlaySession sets time: true; its clock machine-owned since 2026-12-03), on every body but E143,
+// the lab model, whose nav sessions keep the M8 path (H-TIMER; check_nav's references and the CLI's patch and
+// sec-ready tests ride on it). Without it nine bodies stop (X, --no-time): the display start of E125, E122, E129,
+// E132, E118 and E120 refuses H-TIMER's table pointer 0xa32ca47c, which has no place in their builds; E145's bring-up
+// meets the GUI's timed wait in its POWER_ON entry; E146's and E147's OPEN the touch driver's 1 ms sleep. The other
+// eight open the menu either way. NavSession's own default stays false (its callers name the mode)
+export const NAV_TIME_DEFAULT = !ON_LAB_MODEL;
+// H-CHAINREST in nav (NavSession gui_rest): play's slice and bound of lab time (src/lab/play.mjs chain_rest)
+export const CHAIN_SLICE_NS = 1000000, CHAIN_LIMIT_NS = 200000000;
 export function setNavPri(v) { NAV_PRI = v; }
 export function setWaitSliceMs(v) { WAIT_SLICE_MS = v; }
 const SHOW_PANEL = A(0x5124F726), VAR_SET = A(0x51090EA1), VAR_MENU = 226, VAR_SIZE = 2428, MENU_PANEL = M.MENU_PANEL;
@@ -72,6 +83,28 @@ function connect_gate(image) {
   if (found.length > 1) throw new NavError(`H-GUICONNECT: ${found.length} gates before the GUI's take ${h8(MM.DISPATCH)}`);
   return found.length ? found[0] : null;
 }
+// The Setup menu viewer's record nav decodes (decode_var226, the menu fields of each step's state; docs/model-survey.md
+// finding 163): of the ListMenu viewers' records (src/fw/facts.mjs menuRecords, at the place of E143's variable
+// setter VAR_SET), the one whose label records are of a size menu_layout is read for (108, D on E143; 124, X on E147)
+// and which holds every field decode_var226 and screen_of read (menu_layout's end: 2422 bytes, 2662 with 124-byte
+// labels). Each ListMenu body holds two viewers of the form; the other's record is shorter (E143 184, 1708 bytes; E147
+// 190, 1932) and the one kept is the record the Setup menu's open and DOWN set: E143's 226, E146's 227, E148's 234
+// (2428 bytes), E147's 232 (2684; X). The Menu_Viewer bodies hold no ListMenu viewer: none there, and the menu fields
+// stay null. E143's, the lab model's, is its own D (226 at 0x511be1bc; test/test_facts.mjs pins the rule there), not
+// scanned for: every play session on E143 observes it. Returns {id, size, site, label, layout} or null; throws for two
+const MENU_LABEL_SIZES = [108, 124];
+const MENU_RECORD_E143 = { site: 0x511BE1BC, id: VAR_MENU, offset: 4476, size: VAR_SIZE, label: { id: 277, size: 108 } };
+const menuRecordOf = new WeakMap();
+export function menuRecord(image) {
+  if (ON_LAB_MODEL) return { ...MENU_RECORD_E143, layout: LAYOUT_E143 };
+  if (menuRecordOf.has(image)) return menuRecordOf.get(image);
+  const all = menuRecords(image, VAR_SET).filter((r) => MENU_LABEL_SIZES.includes(r.label.size)).map((r) => ({ ...r, layout: menu_layout(r.label.size) }));
+  const held = all.filter((r) => r.size >= r.layout.end);
+  if (held.length > 1) throw new NavError(`menu record: ${held.length} ListMenu viewer records hold the menu fields (${held.map((r) => `${r.id} at ${h8(r.site)}`).join(', ')}), want one`);
+  const rec = held[0] ?? null;
+  menuRecordOf.set(image, rec);
+  return rec;
+}
 const own = (table, key) => (Object.hasOwn(table, key) ? table[key] : undefined);   // table[key] for an own key, else undefined
 // an integer literal x of token t (decimal, 0x, 0o, 0b)
 function integer(t, x) {
@@ -85,18 +118,31 @@ export const dial_counters = (slot) => MM.DIAL_COUNTERS + 16 * slot;
 
 export class NavError extends FirmwareError {}
 
-// 108-byte value/label record (0x51188203).
+// 108-byte value/label record (0x51188203); E147's are 124 bytes, the literal to the record's end (menu_layout).
 function decode_record(raw) {
-  const lit = zstr(raw.subarray(12, 108));
+  const lit = zstr(raw.subarray(12));
   return { type: u16(raw, 0), image: u16(raw, 2), string: u16(raw, 4), style: u16(raw, 6), edge: u16(raw, 8), literal: lit || null };
 }
-// Variable 226 as the viewer wrote it.
-export function decode_var226(raw, img) {
+// The record's layout by its label record's size R (menuRecord's label.size; docs/model-survey.md finding 163): E143's
+// (R 108, D) has the title record at 20, page and pages after it, then seven label and seven value records of R bytes;
+// E147's (R 124, 2684 bytes) has the same order with every field after the value records 15 * 16 = 240 bytes later
+// (X, its OPEN and two DOWNs: page/pages at 144/145, the labels' and values' style bytes at 148 + 6 + 124r and
+// 1016 + 6 + 124r following the cursor, the cursor's backgrounds at 2529.. and the clock's digits at 2150.. where
+// E143's are at 2289.. and 1910..). {title, labels, values: the records' offsets; tail: the shift of the fields after
+// them; help: the help flag's offset}
+export function menu_layout(R = 108) {
+  const tail = 15 * (R - 108);
+  return { R, title: 20, page: 20 + R, labels: 24 + R, values: 24 + 8 * R, tail, help: HELP_FLAG + tail, end: HELP_FLAG + tail + 1 };
+}
+const LAYOUT_E143 = menu_layout();
+// Variable 226 as the viewer wrote it (layout: menu_layout's, E143's by default).
+export function decode_var226(raw, img, layout = LAYOUT_E143) {
+  const { R, title, page, labels: L, values: V, tail } = layout;
   const tabs = Array.from(raw.subarray(0, 8));
   let cur = tabs.findIndex((b) => b === 1 || b === 2);
   if (cur < 0) cur = null;
   const bgs = [];
-  for (let k = 0; k < 7; k++) bgs.push([raw[2289 + 2 * k], raw[2290 + 2 * k]]);
+  for (let k = 0; k < 7; k++) bgs.push([raw[2289 + tail + 2 * k], raw[2290 + tail + 2 * k]]);
   const at = (a, b) => bgs.findIndex((t) => t[0] === a && t[1] === b);
   let cursor, f;
   if (at(1, 5) >= 0) { cursor = at(1, 5); f = 1; }
@@ -104,14 +150,14 @@ export function decode_var226(raw, img) {
   else { cursor = null; f = null; }
   const labels = [], values = [];
   for (let r = 0; r < 7; r++) {
-    labels.push(decode_record(raw.subarray(132 + 108 * r, 240 + 108 * r)));
-    values.push(decode_record(raw.subarray(888 + 108 * r, 996 + 108 * r)));
+    labels.push(decode_record(raw.subarray(L + R * r, L + R * (r + 1))));
+    values.push(decode_record(raw.subarray(V + R * r, V + R * (r + 1))));
   }
   const rows = labels.filter((x) => x.type).length;
   const clock = [];
-  for (let r = 0; r < 7; r++) clock.push([zstr(raw.subarray(1644 + 20 * r, 1664 + 20 * r)), zstr(raw.subarray(1784 + 18 * r, 1802 + 18 * r))]);
-  const out = { tabs, tab_index: cur, page: raw[128], pages: raw[129], cursor_row: cursor, f, rows, bgs,
-    title: decode_record(raw.subarray(20, 128)), labels: labels.slice(0, rows), values: values.slice(0, rows),
+  for (let r = 0; r < 7; r++) clock.push([zstr(raw.subarray(1644 + tail + 20 * r, 1664 + tail + 20 * r)), zstr(raw.subarray(1784 + tail + 18 * r, 1802 + tail + 18 * r))]);
+  const out = { tabs, tab_index: cur, page: raw[page], pages: raw[page + 1], cursor_row: cursor, f, rows, bgs,
+    title: decode_record(raw.subarray(title, title + R)), labels: labels.slice(0, rows), values: values.slice(0, rows),
     number: zstr(raw.subarray(10, 16)), clock };
   out.tab_id = null; out.page_id = null; out.cursor_memory_id = null;     // in this key order
   if (cur !== null) {
@@ -123,13 +169,13 @@ export function decode_var226(raw, img) {
   return out;
 }
 // closed (GUI 0x0104), sub (a panel other than 329 shown last), popup, help, page; 'unknown' otherwise.
-export function screen_of(state, v) {
+export function screen_of(state, v, layout = LAYOUT_E143) {
   const gui = parseInt(state.gui, 16);
   if (gui === STATE_CLOSED) return 'closed';
   if (gui !== MM.STATE_MENU || v === null) return 'unknown';
   if (state.panel !== MENU_PANEL) return 'sub';
   if (state.menu?.f === 2) return 'popup';
-  if (v[HELP_FLAG] === 1) return 'help';
+  if (v[layout.help] === 1) return 'help';
   return 'page';
 }
 
@@ -177,10 +223,12 @@ export class NavLab extends MM.MenuLab {
   native_init() {
     super.native_init();
     this.observe(SHOW_PANEL, (lab, r) => lab.panels.push([lab.step_tag, r.d0 & 0xFFFF]), 'obs-showpanel');
-    // variable 226 is E143's menu viewer record (2428 bytes, set at one place, D); on another build 226 is another
-    // variable (E142 and E140: 2 bytes, E144: 382, E146: 152, at the port's place of the setter, D) and the record
-    // is not identified, so only E143's is observed
-    if (ON_LAB_MODEL) this.observe(VAR_SET, (lab, r) => this._var(lab, r), 'obs-var226');
+    // the Setup menu viewer's record (E143's variable 226, 2428 bytes, set at one place, D): the variable of that
+    // record on the build (menuRecord: E146's 227, E148's 234, E147's 232; 226 is another variable there, D), none
+    // where the rule reads none (the Menu_Viewer bodies; docs/model-survey.md finding 163). A play session on another
+    // body (its GUI the application's, H-GUIBYAPP) observes none, as before: its status reads no menu fields there
+    this.menu_record = ON_LAB_MODEL || !this.gui_by_app ? menuRecord(this.image) : null;
+    if (this.menu_record) this.observe(VAR_SET, (lab, r) => this._var(lab, r), 'obs-var226');
     this.hook(MM.API_WRITE, (h, r) => this._vt4(h, r), 'obs-vt4', true);
     // The event storm guard counts the GESetEvent calls that queue an event. GESetEvent does not queue an event that is
     // already pending (E143's SET_EVENT: 0x1002 and 0x1100 by their pending bytes, the others by a scan of the pending
@@ -210,9 +258,10 @@ export class NavLab extends MM.MenuLab {
     });
   }
   _var(lab, r) {
-    if ((r.d0 & 0xFFFF) === VAR_MENU) {
-      if (r.d1 !== VAR_SIZE) throw new NavError(`variable 226 set with size ${r.d1} from ${where(r.mdr)}`);
-      this.var226 = this.sim.read(r.a0, VAR_SIZE);
+    const { id, size } = this.menu_record;
+    if ((r.d0 & 0xFFFF) === id) {
+      if (r.d1 !== size) throw new NavError(`variable ${id} (the menu viewer's record) set with size ${r.d1}, not ${size}, from ${where(r.mdr)}`);
+      this.var226 = this.sim.read(r.a0, size);
       this.var226_steps.push(this.step_tag);
       this.var226_log = [...this.var226_log, [this.step_tag, this.var226]].slice(-4);
     }
@@ -260,6 +309,7 @@ export class NavSession {
     this.dispsync = null;               // S-DISPSYNC (dispsync_install): the device codes with a synced request waiting
     this.dispsync_fns = null;
     this.dispsync_released = [];        // S-DISPSYNC: [step tag, device code] of each release
+    this.gui_rests = [];                // H-CHAINREST in nav (gui_rest): [step tag, {ns, slices}] of each rest
   }
   get lab_class() { return this.constructor.lab_class; }
   enter() {
@@ -438,7 +488,8 @@ export class NavSession {
     this.marks = { events: lab.events.length, draws: lab.draw_log.length, exec: lab.exec_history.length,
       settings: lab.settings_log.length, log: lab.log.length, panels: lab.panels.length, writes: lab.writes.length,
       errors: lab.kernel.errors.length, kernel: lab.kernel.events.length, rpc: lab.rpc_log.length,
-      sends: lab.dropped_sends.length, var: lab.var226_steps.length, stubs: new Tally(lab.stub_hits), lost: lab.exec_lost };
+      sends: lab.dropped_sends.length, var: lab.var226_steps.length, stubs: new Tally(lab.stub_hits), lost: lab.exec_lost,
+      rests: this.gui_rests?.length ?? 0 };
     this.t0 = performance.now();
     this.state0 = lab.state();
   }
@@ -448,10 +499,52 @@ export class NavSession {
     this.post(index, data);
     const n1 = this.lab.log.length;
     this.settle(`index ${index}`);
+    this.gui_rest(`index ${index}`);                                       // H-CHAINREST (nav's own GUI only)
     return [n1 - n0, this.lab.log.length - n1];
   }
+  // The touch controller's wake and its sleeps where it sleeps, else null: src/fw/facts.mjs touchWake on the lab's
+  // image at the places of E143's touch I2C write and OlyTaSS ({wake, sleeps: [1]} on E146 and E147; E143's wake
+  // sleeps not, the other bodies hold none, docs/hle-gaps/4.4.md 4.4.5). A body whose write is not placed (E145) has
+  // none; read once per session (play's H-CHAINREST reads it too, src/lab/play.mjs chain_rest)
+  chain_sleeps() {
+    if (this.chain_wake === undefined) {
+      const write = A(TOUCH_E143.i2c_write), sleep = A(OLYTASS_E143);
+      if (!isUnmapped(write)) refuseUnmapped(sleep, 'chain_sleeps: OlyTaSS');
+      const wake = isUnmapped(write) ? undefined : touchWake(this.lab.image, write, sleep);
+      this.chain_wake = wake?.sleeps.length ? wake : null;
+    }
+    return this.chain_wake;
+  }
+  // H-CHAINREST in nav (time mode, the lab's own creation of the GUI, a body whose touch wake sleeps: E146, E147;
+  // docs/model-survey.md finding 163): after an input's settle, lab time runs on in CHAIN_SLICE_NS slices while the
+  // GUI task is in the kernel's timeout queue, at most CHAIN_LIMIT_NS, as play's chain_rest does for its chains. The
+  // menu's open sets the touch panel's gesture mask (ctrlTouchPanelEvent, E146 0x50b839b0, E143's 0x50b76b93), whose
+  // driver wakes the controller and sleeps 1 ms (OlyTaSS(1) at E146 0x501eaacd, read by touchWake); a settle runs the
+  // firmware at one lab time, so OPEN ended at ID_ST_MENU_ENTRY (0x0b01) with the GUI task asleep there, until a WAIT
+  // (X, E146 and E147). The step's record gets {ns, slices, asleep} (chain_rest) where it ran; a GUI still asleep at
+  // the bound is an error. A play session (H-GUIBYAPP) runs play's own and not this
+  gui_rest(label) {
+    const lab = this.lab;
+    if (lab.gui_by_app || !lab.time_mode || !this.chain_sleeps()) return null;
+    const t0 = lab.lab_time(), asleep = () => lab.gui_tid !== null && lab.nk.timed_waiters().includes(lab.gui_tid);
+    let slices = 0;
+    while (asleep()) {
+      if (lab.lab_time() - t0 >= CHAIN_LIMIT_NS) throw new NavError(`${label}: H-CHAINREST: the GUI task ${lab.gui_tid} is still in the kernel's timeout queue after ${(lab.lab_time() - t0) / 1e6} ms of lab time\n` + this.diagnose());
+      try {
+        lab.lt.elapse_until(lab.lab_time() + CHAIN_SLICE_NS, () => lab.lab_time(), (t) => lab.run_to_event(t), (this.settle_hooks ?? STEP_HOOKS) + WAIT_HOOKS_PER_MS);
+      } catch (e) {
+        if (e instanceof FirmwareError) throw new NavError(`${label}: H-CHAINREST: ${e.message.slice(0, 600)}\n` + this.diagnose());
+        throw e;
+      }
+      slices += 1;
+    }
+    if (!slices) return null;
+    const rest = { ns: lab.lab_time() - t0, slices };
+    this.gui_rests.push([lab.step_tag, rest]);
+    return rest;
+  }
   end(token, kind, indices, hooks, extra = null) {
-    const lab = this.lab, m = this.marks, released = this.dispsync_released.length;
+    const lab = this.lab, m = this.marks, released = this.dispsync_released.length, rested = this.marks.rests ?? this.gui_rests.length;
     this.dispsync_release();                                                // S-DISPSYNC (nav's own GUI only)
     lab.harvest();
     const lost = lab.exec_lost - m.lost;
@@ -477,6 +570,7 @@ export class NavSession {
       gesetevent: lab.step_sets, gesetevent_callers: callers, hooks, hook_stops: lab.log.length - m.log,
       seconds: Math.round((performance.now() - this.t0) / 10) / 100 };   // wall seconds to 0.01 (every comparison strips them)
     if (this.dispsync_released.length > released) rec.dispsync = this.dispsync_released.slice(released).map(([, c]) => c);
+    if (this.gui_rests.length > rested) rec.chain_rest = this.gui_rests.slice(rested).map(([, r]) => r);
     Object.assign(rec, extra ?? {});
     // the record's reading of the GUI state (property getters the lab calls) is the lab's own code: under machine time
     // it moves no lab time (H-LABWAIT, src/lab/kernel.mjs; nothing changes without machine time)
@@ -679,7 +773,7 @@ export class NavSession {
     const out = { gui: h4(s), gui_name: lab.state_names.get(s) ?? '?', panel: lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null };
     let ids;
     if (lab.var226 !== null) {
-      const v = decode_var226(lab.var226, this.img);
+      const v = decode_var226(lab.var226, this.img, lab.menu_record.layout);
       out.menu = {};
       for (const k of ['tab_index', 'tab_id', 'page', 'pages', 'page_id', 'cursor_row', 'f', 'rows', 'number']) out.menu[k] = v[k];
       out.menu.labels = v.labels.map((x) => [x.type, x.string, x.image, x.style]);
@@ -689,7 +783,7 @@ export class NavSession {
     } else ids = MM.MENU_MEMORY ?? [];
     out.store = new Map();
     for (const sid of ids) out.store.set(sid, lab.get(sid));
-    out.screen = screen_of(out, lab.var226);
+    out.screen = screen_of(out, lab.var226, lab.menu_record?.layout);
     return out;
   }
 }

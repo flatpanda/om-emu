@@ -574,7 +574,8 @@ node emu/bin/card.mjs new emu/out/card/E147.omsd --model E147   # a blank card E
 node emu/bin/card.mjs put emu/out/card/E147.omsd mine.bin OM3MOD/LOOKS.BIN   # a file onto it; ls, get, mkdir, rm too
 OM_EMU_CARD=emu/out/card/E147.omsd node emu/bin/play.mjs --model E147 --card-put OM3MOD/DEBUG.TXT=debug.txt
                                                  # files put on the kept card before the first session mounts it
-node emu/bin/nav.mjs --time --png each 'DOWN OK MENU'     # a scripted menu session: a line and a PNG per step
+node emu/bin/nav.mjs --png each 'DOWN OK MENU'     # a scripted menu session: a line and a PNG per step
+                                                 # (time mode on but on E143: --time, --no-time)
 node emu/bin/session.mjs --model E147 --script flow.txt  # a scripted play session, headless: a JSON line per step,
                                                  # expects, exit 1 on a failure (Scripted sessions; host/session.mjs
                                                  # is the supported scripting API)

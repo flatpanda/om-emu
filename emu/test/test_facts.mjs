@@ -47,7 +47,7 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { queueIds } from '../src/fw/facts.mjs';
+import { queueIds, menuRecords } from '../src/fw/facts.mjs';
 import { imageBase, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
@@ -1106,6 +1106,14 @@ const TOUCH_MASK_FOUND = { E143: 0x62A3EBC0, E122: 0x6189F370 };
 const TOUCH_WAKE_FOUND = { E143: { wake: 0x501E4459, sleeps: [] }, E146: { wake: 0x501EAA94, sleeps: [1] }, E147: { wake: 0x501F2667, sleeps: [1] },
   E144: null, E148: null, E139: null, E134: null, E137: null, E142: null, E140: null, E125: null, E133: null, E130: null, E129: null, E132: null,
   E118: null, E122: null, E120: null };
+// The ListMenu viewers' records (src/fw/facts.mjs menuRecords at the place of E143's variable setter 0x51090ea1;
+// src/lab/nav.mjs menuRecord, docs/model-survey.md finding 163): [id, size, label id, label size] in address order.
+// E143's two viewers (D: 0x511bc4b3, 0x511be1bc), E146's, E147's and E148's (D: 0x511cd0dd, 0x511dec71, 0x50e57c5d for
+// the second); none of the form on the 15 others (X)
+const MENU_VAR_SET_E143 = 0x51090EA1;
+const MENU_RECORDS_FOUND = { E143: [[184, 1708, 277, 108], [226, 2428, 277, 108]], E146: [[185, 1708, 278, 108], [227, 2428, 278, 108]],
+  E147: [[190, 1932, 283, 124], [232, 2684, 283, 124]], E148: [[192, 1708, 285, 108], [234, 2428, 285, 108]],
+  ...Object.fromEntries(['E144', 'E139', 'E134', 'E137', 'E142', 'E140', 'E125', 'E130', 'E133', 'E122', 'E145', 'E129', 'E132', 'E118', 'E120'].map((c) => [c, []])) };
 // The touch register list (touch_regs; src/fw/facts.mjs touchRegList): E118's power-up list's op 9 (D: 0x502e4eee,
 // the table 0x615de290, `cmp 10,d3; blt`, {0x48, 0x1c, b0, b1}); none on E120, E122 and E143 (X: the transport's
 // open has no other caller there)
@@ -1379,6 +1387,17 @@ export function factsTests() {
         const [n, t, b] = [tw(nop), tw(two), tw(bare)];
         ok(same(n, { wake: 0x501F2667, sleeps: [] }) && two_at === 0x1F3072 && /2 writes of the power mode register 0/.test(t) && /takes no mov N,d0/.test(b),
           `E147 controls: OlyTaSS made nops ${hx(n)}; the write copied (its call ${hx(two_at)}) ${hx(t)}; the sleep's d0 load made nops ${hx(b)}`);
+      }
+    }
+    // the ListMenu viewers' records at the port's place of E143's variable setter; on E143 the control: the second
+    // record's size load (`mov 2428,d1`, 0x511be1b9) made nops leaves the first alone
+    if (Object.hasOwn(MENU_RECORDS_FOUND, code) && (code === 'E143' || PORTS[code])) {
+      const mr = (b) => menuRecords(b, at(MENU_VAR_SET_E143)).map((r) => [r.id, r.size, r.label.id, r.label.size]);
+      const got = mr(img);
+      ok(same(got, MENU_RECORDS_FOUND[code]), `${code}: menuRecords ${JSON.stringify(got)}, found ${JSON.stringify(MENU_RECORDS_FOUND[code])}`);
+      if (code === 'E143') {
+        const cut = img.slice(); cut.fill(0xcb, 0x11BE1B9, 0x11BE1BC);
+        ok(same(mr(cut), [[184, 1708, 277, 108]]), `E143 control: the record's size load made nops reads ${JSON.stringify(mr(cut))}`);
       }
     }
     if (QUEUE_IDS_FOUND[code]) {

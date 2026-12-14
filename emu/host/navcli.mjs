@@ -59,7 +59,8 @@ export const ACTIONS = [
   { opt: '--store-first', type: 'flag', default: false },
   { opt: '--evf-layout', type: 'flag', default: false },
   { opt: '--a15', type: 'flag', default: false },
-  { opt: '--time', type: 'flag', default: false },
+  { opt: '--time', type: 'flag', default: false },          // time mode; the default without --time or --no-time: N.NAV_TIME_DEFAULT
+  { opt: '--no-time', type: 'flag', default: false },
   { opt: '--out', type: 'path', default: null },
   { opt: '--tag', type: 'str', default: 'nav' },
   { opt: '--patch', type: 'path', repeat: true, metavar: 'FILE' },
@@ -98,6 +99,9 @@ export async function main(argv) {
 
 function run(a) {
   if (a.blank && a.start !== undefined) a.error('--start and --blank exclude each other');
+  if (a.time && a.no_time) a.error('--time and --no-time exclude each other');
+  // time mode: --time on, --no-time off, else nav's default (src/lab/nav.mjs NAV_TIME_DEFAULT: on but on E143)
+  a.time = a.time ? true : a.no_time ? false : N.NAV_TIME_DEFAULT;
   const start = a.blank ? null : (a.start ?? '7,1,1').split(',').map(decimalInt);
   if (start !== null && (start.length !== 3 || start.includes(null))) a.error('--start: three integers T,P,C');
   const seed = a.seed ? readSeed(a.seed) : new Map();    // in the file's order
@@ -183,7 +187,7 @@ function run(a) {
       const ps = lab.power_started;
       const body = [...(ps?.dpc ? ['H-DPCINIT', 'A-DPC-1'] : []), ...(ps?.sio ? ['H-SIOMAP', 'S-SIOIIC', 'A-SIOIIC-1', ...ps.sio.labels] : []),
         ...(ps ? ['H-PWRTASK'] : []), ...(lab.gui_sleep_ms ? ['H-GUISLEEP'] : []), ...(nav.gui_connected ? ['H-GUICONNECT'] : []),
-        ...(nav.dispsync_released.length ? ['S-DISPSYNC'] : []),
+        ...(nav.dispsync_released.length ? ['S-DISPSYNC'] : []), ...(nav.gui_rests.length ? ['H-CHAINREST'] : []),
         ...(lab.modack_sends.length ? ['S-MODACK'] : [])];
       const used = [...(a.time ? ['H-BOOTTIME', 'H-DEFER', 'ELAPSE'] : ['H-TIMER']), ...(a.store_first ? ['store-first'] : []),
         ...(a.evf_layout ? ['S-TAKEOVER', 'H-CONNECT'] : []), ...(tokens.some((t) => t.startsWith('SWITCH')) ? ['H-RESEND', 'H-UPDATE'] : []), ...body];

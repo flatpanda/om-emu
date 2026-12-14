@@ -3350,7 +3350,55 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      E132 do, and without H-GUICONNECT OPEN leaves E118 and E120 at POWER_ON.
    Open: nav's release of the display sync on these and the seven other bodies (since 2026-11-23 released,
    S-DISPSYNC in nav, `docs/hle-gaps/4.7.md` 4.7.15: the menu's frames follow OPEN and DOWN on the twelve, X); E145,
-   E129 and E132 need `--time`.
+   E129 and E132 need `--time` (since 2026-12-13 the default there, finding 163).
+
+163. **`bin/nav.mjs` on every body without hand flags: time mode by default, the open's sleep, the menu fields by rule**
+   (2026-12-13, `src/lab/nav.mjs` NAV_TIME_DEFAULT, gui_rest, menuRecord and menu_layout, `src/fw/facts.mjs`
+   menuRecords, `host/navcli.mjs`; `test/test_nav.mjs` navSession and navCli). Answers findings 160's and 162's open
+   items on the flags and the menu fields.
+   - *Time mode.* A play session runs in time mode on every body (`PlaySession` sets `time: true`; its clock is
+     machine-owned since 2026-12-03); nav's default was off, and without it nine bodies stop (X, `--no-time`): the
+     display start of E125, E122, E129, E132, E118 and E120 refuses H-TIMER's table pointer `0xa32ca47c`, which has no
+     place in their builds; E145's bring-up meets the GUI's timed wait in its POWER_ON entry (finding 162); E146's and
+     E147's OPEN the touch driver's sleep below. The other eight open the menu either way. `bin/nav.mjs` now runs time
+     mode unless `--no-time` on every body but E143, the lab model, whose nav sessions keep the M8 path (H-TIMER), on
+     which check_nav's references and the CLI's patch and sec-ready tests ride. Its clock is the machine's as in every
+     lab (`OM_MACHINE time=lab` keeps the lab clock).
+   - *E146's and E147's open: the touch driver's sleep.* After OPEN's settle the GUI task sat in the kernel's timeout
+     queue at ID_ST_MENU_ENTRY (`0x0b01`), which WAIT:1000 ended (finding 160). Its stack (X, E146): the open's
+     ctrlTouchPanelEvent (`0x50b839b0`, E143's `0x50b76b93`) -> the mask set (`0x50420c4d`, E143's `0x504252c6`) ->
+     the touch driver's TP_MASK (`0x501ea80c`, E143's `0x501e41d1`) -> its power function (`0x501eb074`) -> the wake
+     `0x501eaa94`, which writes the controller's power mode register and calls OlyTaSS(1) (`0x501eaacd`, D): the sleep
+     play's H-CHAINREST runs lab time through (`src/fw/facts.mjs` touchWake, `docs/hle-gaps/4.4.md` 4.4.5). Nav now
+     runs the same rest after each input's settle while the GUI task is in the timeout queue (1 ms slices, at most
+     200 ms; a GUI still asleep there is an error), on its own creation of the GUI in time mode on a body whose wake
+     sleeps; the condition is the firmware's own (the GUI task in the kernel's queue, the sleep read from the image),
+     not a fixed WAIT. X: OPEN ends at SS_MENU/ID_ST_MENU (`0x0b02`) in its step on both (E146 two slices, 34 ms of
+     lab time with the menu's drawing); the control, without it, leaves the GUI asleep at ID_ST_MENU_ENTRY. The
+     other bodies run none.
+   - *The menu fields.* Nav's step lines and records read the Setup menu viewer's record (tab, page, row, labels,
+     values), E143's variable 226 of 2428 bytes, observed on E143 only: 226 is another variable on the
+     other builds. The rule (menuRecords) reads the ListMenu viewers' writes at the place of E143's variable setter:
+     three calls in a row for the record, its scroll state and its label record, each with its id, offset and size as
+     immediates (E143 `0x511be1ab..0x511be1f2`: 226 at 4476, 2428 bytes; 181; 277 of 108, D). Two viewers of the form
+     on each of E143, E146, E147 and E148, none on the 15 others (X, each expanded image; their menu is the
+     Menu_Viewer, `gui_states.menu` `0x1102`): E143 184 (1708 bytes) and 226 (2428), E146 185 / 227, E148 192 / 234
+     with the same sizes and 108-byte labels, E147 190 (1932) / 232 (2684) at offset 5084 with 124-byte labels (D). The
+     Setup menu's open and DOWN set the second (X, a probe of the setter on each); nav keeps the one that holds every
+     field it decodes (the other is shorter). E147's layout is E143's with records of 124 bytes and every field after
+     the value records 15 * 16 = 240 bytes later (X, its OPEN and two DOWNs: page and pages at 144 and 145, the labels'
+     and values' style bytes at 148 + 6 + 124r and 1016 + 6 + 124r following the cursor, the cursor's backgrounds at
+     2529.. and the clock's digits at 2150.., E143's at 2289.. and 1910..; the help flag's offset 2661 is I, by the
+     same shift). X (`test/test_nav.mjs`): tab 7, page 1 of 6, row 0 after OPEN, row 1 after DOWN, page 2 row 0 with
+     other labels after RIGHT on all four (E147's page 2 values include "350dpi"). A play session reads them on E143
+     only, as before (its GUI the application's).
+   X (`test/test_nav.mjs` on E143 and the 18 bodies): `bin/nav.mjs 'DOWN MENU MENU'` with no flag runs on all 19,
+   OPEN at the menu's state, MENU, MENU at `0x0104`; `--no-time` stops on the nine above (the control); the session's
+   checks pass in nav's default mode with no WAIT.
+   **Open.** The Menu_Viewer bodies' menu fields (E144's open sets 7, 26, 27, 49 of 4484 bytes and 227 of 64;
+   E122's 49 of 3742, X; their records are not decoded, so tab, page and row stay null on 15 bodies); E143's nav in
+   time mode by default (12.5 s against 3.4 s for `DOWN MENU MENU`, X, and its checked references are the M8
+   path's); play's status on the ListMenu bodies other than E143 could read the same record.
 
 
 

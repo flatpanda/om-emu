@@ -21,7 +21,7 @@ import { SCAN_IDLE } from './scpudev.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
-import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake, POWER_OFF_LIB } from '../fw/facts.mjs';
+import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import * as D from './display.mjs';
 import * as IRQ from './irq.mjs';
@@ -426,8 +426,8 @@ export const TOUCHMAP = new Map([[225, [1, 'TOUCH']], [226, [2, 'LONG TOUCH']], 
 const TOUCH_MESSAGE = 0x9100;
 // M10B display switches: the GUI-busy note, H-EYESTATE / H-STOREFIRST addresses
 const GUI_BUSY_NOTE = 'e.g. Level Adjust -> Adjust: 0x5004ad13 sleeps for about 1 s while it takes 12 sensor samples';
-// H-CHAINREST's slice and bound of lab time (PlaySession.chain_rest)
-const CHAIN_SLICE_NS = 1000000, CHAIN_LIMIT_NS = 200000000;
+// H-CHAINREST's slice and bound of lab time (PlaySession.chain_rest; nav's gui_rest runs the same, src/lab/nav.mjs)
+const { CHAIN_SLICE_NS, CHAIN_LIMIT_NS } = N;
 // H-YIELDREST (PlaySession.yield_rest): the kernel tick a dly_tsk(0) waits for (X: the camera application's event task's
 // yield at lab time 3288515540 ns was released at 3289000000, the next 1 ms boundary), the slice the rest runs and its
 // bound
@@ -3209,20 +3209,7 @@ export class PlaySession extends N.NavSession {
     const lab = this.lab, timed = lab.nk.timed_waiters();
     return [lab.gui_tid, ...(this.camapp?.event_tids() ?? [])].filter((t) => t !== null && timed.includes(t));
   }
-  // The touch controller's wake and its sleeps where it sleeps, else null: src/fw/facts.mjs touchWake on the lab's
-  // image at the places of E143's touch I2C write and OlyTaSS ({wake, sleeps: [1]} on E146 and E147; E143's wake
-  // sleeps not, the other bodies hold none, docs/hle-gaps/4.4.md 4.4.5). A body whose write is not placed (E145) has
-  // none; read once per session
-  chain_sleeps() {
-    if (this.chain_wake === undefined) {
-      const write = A(TOUCH_E143.i2c_write), sleep = A(OLYTASS_E143);
-      if (!isUnmapped(write)) refuseUnmapped(sleep, 'chain_sleeps: OlyTaSS');
-      const wake = isUnmapped(write) ? undefined : touchWake(this.lab.image, write, sleep);
-      this.chain_wake = wake?.sleeps.length ? wake : null;
-    }
-    return this.chain_wake;
-  }
-  // H-CHAINREST (a body whose touch wake sleeps, chain_sleeps above: E146, E147): inside a step whose post-condition is
+  // H-CHAINREST (a body whose touch wake sleeps, chain_sleeps, src/lab/nav.mjs: E146, E147): inside a step whose post-condition is
   // the end of a chain those tasks run (the display switch's re-entry, under control camapp 3 the application's own
   // output change, the application's start; since 2026-12-05 also camapp.tick after it delivered a reply or a timed
   // post, the chain that started, docs/hle-gaps/4.1.md 4.1.39), lab time runs on in CHAIN_SLICE_NS slices while one

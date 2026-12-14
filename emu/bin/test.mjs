@@ -1192,12 +1192,14 @@ if (take("menu row state and cursor memory")) {
   bad += mu.bad.length + ms.bad.length;
 }
 // bin/nav.mjs's session: its bring-up's checks by the body's rules, OPEN at the build's index of E143's message to the
-// state named SS_MENU/ID_ST_MENU, DOWN, MENU, MENU; E143 here, the bodies of NAV_BODIES each in a process of its own,
-// four at a time (test_nav.mjs)
+// state named SS_MENU/ID_ST_MENU, DOWN, MENU, MENU, in nav's default time mode with no WAIT, the menu fields by rule;
+// bin/nav.mjs itself without --time (navCli); E143 here, the bodies of NAV_BODIES each in a process of its own, four
+// at a time (test_nav.mjs)
 if (take("nav session")) {
-  const { navSession, NAV_BODIES } = await import('../test/test_nav.mjs');
+  const { navSession, navCli, NAV_BODIES } = await import('../test/test_nav.mjs');
   const { spawn } = await import('node:child_process');
-  const nv = await navSession();
+  const nv0 = await navSession(), nc = await navCli();
+  const nv = { checks: nv0.checks + nc.checks, bad: [...nv0.bad, ...nc.bad] };
   const run = (m) => new Promise((done) => {
     const c = spawn(process.execPath, [new URL('../test/test_nav.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
     let out = '';

@@ -8,6 +8,11 @@
 //
 // Each cmd 6 renders a 256 x 256 colour wheel with the selected hue/saturation marker into the IMG2 buffer in the
 // firmware's little-endian [A, B, G, R] byte layout expected by src/dev/vsccompose2.mjs drawImg2.
+//
+// Evidence: the three commands' layout is X on E118 (a start, then an update at each dial step, in the Color
+// Creator session of flatpanda/om-emu#17). The stand-in is set up on every body with a C3D queue; that another
+// body's commands 5..7 mean the same is I. The wheel's colours and geometry are the lab's own, not the firmware's
+// OpenVG drawing (I: close to the camera's screen by eye, not by pixel).
 
 const W = 256, H = 256, CX = 128, CY = 128;
 const R_IN = 60, R_OUT = 112;

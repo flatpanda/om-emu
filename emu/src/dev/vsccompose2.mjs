@@ -81,7 +81,9 @@
 // On both kinds a level other than 0 is drawn as full (E144's EVF writes 0xcc, X; what the chip does with a level
 // below 0x100 is ?, as E143's PLANC, docs/om1-vsc-spec.md section 3, which E143's compositor refuses).
 // Kind-3 IMG planes use the same format-3 path as kind 2 (E118's Color Creator writes IMGCTL = 0x301000 with
-// LEVELS false, so the unwritten low 9 bits are assumed full level).
+// LEVELS false, so the unwritten low 9 bits are assumed full level). That kind 3's IMG registers sit at kind 2's
+// offsets is X for E118's IMG2 only (the Color Creator wheel at its place); for IMG1, IMG3 and the other kind-3
+// bodies it is I.
 import { BOARD } from '../fw/board.mjs';
 import { E, NOTE, D, CH, OUTPUT_SIZE, STORE_BASE, chanDbg } from './vscdefs.mjs';
 import { blendLut, osdCol } from './vsccompose.mjs';
@@ -157,7 +159,7 @@ export function compose2(v, c) {
     hdr[HDR.WIDTH] = vw; hdr[HDR.HEIGHT] = vh; hdr[HDR.OX] = ox; hdr[HDR.OY] = oy;
     out.fill(bg, 0, vw * vh);
     const L = blendLut();
-    // kind 2's IMG plane p in format 3 at 1:1 (the head's 'IMG plane p'); a code other than 0 skips the plane
+    // IMG plane p (kinds 2 and 3) in format 3 at 1:1 (the head's 'IMG plane p'); a code other than 0 skips the plane
     const drawImg2 = (p, info) => {
       let base, ld, w1, w2, w3, ctl, rsz;
       const a1 = R.AREA1 + 12 * p, ctlOff = R.IMGCTL + 4 * p;

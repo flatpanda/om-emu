@@ -471,16 +471,23 @@ decodes the groups (`emu/refs/settings.mjs` members, group, group_get, group_set
 | Movie, `SET:1202=5` | 1202 = 5 | `0x0402` (Live Control, a frame of its own) | 186 |
 | Movie, `SET:1202=3` | 1202 = 3 | `0x0404` | 467 |
 | Movie, `SET:1202=0` | no picker call | `0x0108` | |
-| P after the dial's Movie | 454 = 2; iAuto 457 = 2 | `0x0403` | 467 |
+| P after the dial's Movie | 330 = 2 | `0x0403` | 467 |
+| P, then \|o\| (MODE_LV_STATE 0) | 454 = 2; iAuto 457 = 2 | `0x0403` | 467 |
 
-  `tft_display` is 0 at the start and over Movie's presses, 1 after the dial's turn from Movie to P and over the presses
-  after it, and changes between presses after the live guide's visit; one eye-sensor switch to the EVF set it to 0. S1
+  `tft_display` follows MODE_LV_STATE (452) at the normal monitor position: with 452 at 1 (the live view on the TFT)
+  the flag is 1 and the redirect reads the SCP's ids, with 452 at 0 (the |o| button's other state, the SCP on the TFT)
+  the flag is 0 and it reads the FUNC_CURSOL family (X, E143, `session.mjs` after the dial from C4 to P, without and
+  with `lvkey`: the flag 1 and 0; how the application derives it from 452 is not read, I). Until 2026-12-14 the dial's
+  turn and the group's write put 452 back to the store reset's 0 (H-LVSTATE wrote the property alone,
+  `docs/hle-gaps/4.7.md` 4.7.47), which this table recorded as the dial's turn from Movie to P giving 1 and the presses
+  after the live guide changing; one eye-sensor switch to the EVF set it to 0. S1
   closes every one of these screens to `0x0108`. The page offers Movie's variants through `SET:1202` (the debug token, a
   setting with a descriptor); iAuto and ART only a session's set_group of 3398 reaches (`emu/src/lab/playui.mjs`
   NOT_OFFERED).
 - **Open.** SCN (`0x0412`): 277 = 0 has no descriptor and its writer (the ART / SCN selection, I by the name) is not
-  walked. Which application step runs `0x5106d9a7`, so when `tft_display` flips, and what the name means on the body (I:
-  the flag picks the FUNC_CURSOL family, whose lists hold no Live Control or live guide). Why OK sends no request with
+  walked. Which application step runs `0x5106d9a7`, so how `tft_display` follows MODE_LV_STATE (X above, the path I),
+  and what the name means on the body (I: the FUNC_CURSOL family, whose lists hold no Live Control or live guide, is
+  the one OK opens over the SCP shown on the TFT). Why OK sends no request with
   666 = 1 or 1202 = 0 (the application's check, task 58, not traced). The data-1 and movie-recording branches, and
   `0x0413` / `0x0414` from the picker. The ART selection's frame (the plane-C write the composite refuses). The
   firmware's own writer of 3398 for iAuto, ART and SCN on any body. Each cell's value -> image / string mapping: the

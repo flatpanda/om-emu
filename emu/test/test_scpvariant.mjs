@@ -15,22 +15,26 @@
 //                  properties read natively; at P OK reads MODE_SUPER_CONTROL_PANEL_PASM (330) and opens
 //                  ID_ST_MENU_DTL_SCP (0x0403, panel 467); with group 3398 written to iAuto (value 22) it reads _I_AUTO
 //                  (333, 6) and returns ID_ST_ANIMATION (0x0406), which goes on to ID_ST_LV_GUIDE_TOP_CAMERA_CTRL (0x040b,
-//                  the live guide, panel 119, a frame of its own); after the live guide the caller data's tft_display
-//                  changes between presses, and each of the next two presses (3398 back to P, then 28: ART) reads the
-//                  family its flag names (330 or 454; 331 or 455, at least one of them the FUNC_CURSOL family) and opens
-//                  0x0403 and ID_ST_ART_SELECT_MODE_CHANGE (0x0410, panel 82). Second session: at the dial's Movie
+//                  the live guide, panel 119, a frame of its own); the next two presses (3398 back to P, then 28: ART)
+//                  read the family the picker's flag names, which is MODE_LV_STATE (452: 1 the SCP's ids, 0 the
+//                  FUNC_CURSOL ids; X, docs/hle-gaps/4.7.md 4.7.47), 1 at both since H-LVSTATE writes through the
+//                  setting write (330, 331), and open 0x0403 and ID_ST_ART_SELECT_MODE_CHANGE (0x0410, panel 82).
+//                  Second session: at the dial's Movie
 //                  (MODE_MOVIE 1, group 3398 64) it reads _MOVIE (1202): 2 opens 0x0403, SET:1202=5 ID_ST_MENU_LV_CNTL
 //                  (0x0402, Live Control, panel 186, a frame neither the movie screen's nor the panel's), 3
 //                  ID_ST_MENU_RC_SCP (0x0404), and 0 leaves the shooting screen with no picker call (the control); back at
-//                  P tft_display is 1 and the redirect reads the FUNC_CURSOL family: 454 (0x0403), and for iAuto 457,
-//                  whose 2 opens 0x0403, not the live guide. S1 closes each to the shooting screen (0x0108)
+//                  P MODE_LV_STATE is still 1 and OK reads 330 (0x0403); the |o| button (lvkey) sets it to 0 and the
+//                  redirect reads the FUNC_CURSOL family: 454 (0x0403), and for iAuto 457, whose 2 opens 0x0403, not the
+//                  live guide. Until 2026-12-14 the dial and the group's write put MODE_LV_STATE back to the store
+//                  reset's 0 (4.7.47), which these presses took as a rule of the caller data. S1 closes each to the
+//                  shooting screen (0x0108)
 //   node emu/test/test_scpvariant.mjs [units|session]
 import { fileURLToPath } from 'node:url';
 
 const MODE_MY = 41, MODE_CAMERA = 26, MODE_SCENE_NAVIGATION = 109, MODE_GUIDE_EXPOSE_ONOFF = 666, MODE_MOVIE = 44;
 const SHOOTING_MODE = 3398, QUALITY_SLOT2 = 1096, BRACKET_AE = 475;
 const SCP = { PASM: 330, ART: 331, SCN: 332, I_AUTO: 333, MOVIE: 1202 }, CURSOR_TYPE = 280;
-const FUNC_CURSOL = { PASM: 454, ART: 455, SCN: 456, I_AUTO: 457 }, FUNC_CURSOL_TYPE = 336;
+const FUNC_CURSOL = { PASM: 454, ART: 455, SCN: 456, I_AUTO: 457 }, FUNC_CURSOL_TYPE = 336, MODE_LV_STATE = 452;
 // the redirect table 0x615c70f0 (11 rows {u16 id, u32 run-time function}) and the redirect 0x51287d18 (run-time 0x612a8d38)
 const REDIRECT_TABLE = 0x615C70F0, REDIRECT_ROWS = 11, REDIRECT_FN_RT = 0x612A8D38;
 const ALLOWED = { 280: [2, 3, 0, 6, 7, 5], 330: [2, 3], 331: [2, 3, 0, 7, 5], 332: [2, 3, 0, 7, 5], 333: [2, 3, 0, 6, 5], 1202: [2, 3, 0, 5],
@@ -159,8 +163,7 @@ export async function scpVariantSession() {
         const ia = press('iAuto');
         ok(same(ia.log, ['picker', SCP.I_AUTO, GUI.ANIMATION]) && ia.gui === GUI.LV_GUIDE && ia.panel === 119 && ia.frame !== shooting && ia.frame !== p.frame,
           `iAuto: ${brief(ia)}; want 333, 0x0406 and then 0x040b panel 119, a frame of its own`);
-        // after the live guide the caller data's tft_display changes between presses by a rule not traced (section 11,
-        // X), so these two take the family the flag names: the id the redirect reads is that family's, the state its value's
+        // the family the picker's flag names is MODE_LV_STATE's (4.7.47): 1 here, the group's writes keep it
         setMode(0, [0, 3, 0, 0]);
         const after = press('P after the live guide', false);
         const famP = after.log[0] === 'picker' ? SCP.PASM : FUNC_CURSOL.PASM;
@@ -170,7 +173,7 @@ export async function scpVariantSession() {
         const art = press('ART', false);
         const famA = art.log[0] === 'picker' ? SCP.ART : FUNC_CURSOL.ART;
         ok(art.log.length === 3 && art.log[1] === famA && art.log[2] === GUI.ART_SELECT && art.gui === GUI.ART_SELECT && art.panel === 82, `ART: ${brief(art)}; want ${famA} and 0x0410 panel 82`);
-        ok(after.log[0] !== 'picker' || art.log[0] !== 'picker', `after the live guide the FUNC_CURSOL family is read at least once: ${after.log[0]}, ${art.log[0]}`);
+        ok(after.log[0] === 'picker' && art.log[0] === 'picker' && lab.get(MODE_LV_STATE) === 1, `after the live guide MODE_LV_STATE ${lab.get(MODE_LV_STATE)} and the SCP's family: ${after.log[0]}, ${art.log[0]}`);
       } else {
         dial('MOVIE');
         ok(lab.get(MODE_MOVIE) === 1 && lab.get(SHOOTING_MODE) === 64, `Movie: MODE_MOVIE ${lab.get(MODE_MOVIE)}, group ${SHOOTING_MODE} ${lab.get(SHOOTING_MODE)}; want 1 and 64`);
@@ -187,10 +190,15 @@ export async function scpVariantSession() {
         s.set(SCP.MOVIE, 0); idle(500);
         const off = press('Movie, 1202 = 0', false);
         ok(off.log.length === 0 && off.gui === GUI.SHOOTING, `Movie, 1202 = 0: ${brief(off)}; want no picker call and the shooting screen`);
-        // back at P the caller data's tft_display is 1: the FUNC_CURSOL family, iAuto's 457 (2) the DTL panel
+        // back at P MODE_LV_STATE is still 1 and OK reads the SCP's 330; |o| sets it to 0: the FUNC_CURSOL family,
+        // iAuto's 457 (2) the DTL panel
         dial('P');
-        const p = press('P after Movie', false);
-        ok(same(p.log, ['picker, FUNC_CURSOL ids', FUNC_CURSOL.PASM, GUI.DTL]) && p.gui === GUI.DTL, `P after Movie: ${brief(p)}; want the FUNC_CURSOL ids, 454 and 0x0403`);
+        const p1 = press('P after Movie', false);
+        ok(lab.get(MODE_LV_STATE) === 1 && same(p1.log, ['picker', SCP.PASM, GUI.DTL]) && p1.gui === GUI.DTL, `P after Movie: MODE_LV_STATE ${lab.get(MODE_LV_STATE)}, ${brief(p1)}; want 1, 330 and 0x0403`);
+        key('lvkey'); idle(1000);
+        ok(lab.get(MODE_LV_STATE) === 0, `|o| at P: MODE_LV_STATE ${lab.get(MODE_LV_STATE)}; want 0`);
+        const p = press('P, MODE_LV_STATE 0', false);
+        ok(same(p.log, ['picker, FUNC_CURSOL ids', FUNC_CURSOL.PASM, GUI.DTL]) && p.gui === GUI.DTL, `P, MODE_LV_STATE 0: ${brief(p)}; want the FUNC_CURSOL ids, 454 and 0x0403`);
         setMode(22, [0, 7, 2, 0]);
         const ia = press('iAuto after Movie', false);
         ok(same(ia.log, ['picker, FUNC_CURSOL ids', FUNC_CURSOL.I_AUTO, GUI.DTL]) && ia.gui === GUI.DTL, `iAuto after Movie: ${brief(ia)}; want the FUNC_CURSOL ids, 457 and 0x0403`);

@@ -33,7 +33,12 @@
 //                      (on E143 the writer's segment run once a press); with lvstate-default (no H-LVSTATE) 0/3 1/2
 //                      0/3 1/2, its SCP frame the normal start's, its live view the normal start's but for the
 //                      histogram's box. Control: monpins-selfie (1256 = 3200): no EVFSW events, nothing toggles
-//   node emu/test/test_monitorpos.mjs [units|session|reset|lvkey]
+//   monitorPosModeDial the mode dial at the normal start (flatpanda/om-emu issue 14's second report; docs/hle-gaps/4.7.md
+//                      4.7.47): the dial to A keeps MODE_LV_STATE 1 and getOutputDisplay TFT (H-LVSTATE writes through the
+//                      firmware's setting write, so the working copy the mode change reloads from holds it too), and
+//                      LV to the EVF and back passes. Control lvstate-prop-only (the write before 2026-12-14, raw):
+//                      the dial gives 0 and LEGACY_SCP, and the LV back to the TFT fails on the gesture mask
+//   node emu/test/test_monitorpos.mjs [units|session|reset|lvkey|modedial]
 // The Shooting module's monitor word on each body (play.mjs MONITOR_POSITION through the port: E143 0x6035e87c, E146
 // 0x6035d55c, E147 0x60366eb8, 4.7.21), the control that moves the AF target left (E147: the arrows; its UI_IN takes
 // no multi-selector, 4.7.33) and whether the body's code entry takes the multi-selector's codes
@@ -353,10 +358,58 @@ export async function monitorPosLvKey() {
   return t;
 }
 
+// a session's start, 2 s, the mode dial to A and 2 s (MODE_LV_STATE, getOutputDisplay), then LV, 2 s, LV, 2 s: the
+// first error of those, and the two reads after them
+async function modeDialLv(mutant) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { parseToken, stepInputs } = await import('../host/session.mjs');
+  const { MODEL, A } = await import('../src/fw/model.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, ...(mutant && { x_mutant: mutant }) }, env);
+  pl.open_session();
+  const s = pl.session, lab = s.lab;
+  try {
+    const run = (token) => {
+      for (const step of stepInputs(parseToken(token))) {
+        const inp = step.type === 'wait' ? { type: 'token', token: `WAIT:${step.ms}` } : step;
+        const seq = pl.submit(inp); pl.tick();
+        const res = pl.pop_result(seq);
+        if (res?.error) throw new Error(`${MODEL} ${token}: ${res.error}`);
+      }
+    };
+    const state = () => ({ lv: lab.get(452), output: lab.call(A(GETOUTPUT), null, null, null, 2000000).d0 >>> 0 });
+    run('wait:2000');
+    const start = state(), names = s.status().mode_dial_positions.map((p) => p.name), a = names.indexOf('A');
+    if (a < 0) return { names };
+    run(`switch:mode_dial=${a}`); run('wait:2000');
+    const dial = state();
+    let error = null;
+    try { for (const tok of ['lv', 'wait:2000', 'lv', 'wait:2000']) run(tok); } catch (e) { error = e.message; }
+    return { names, start, dial, error, end: error ? null : state(), used: pl.stand_ins_in_use() };
+  } finally { pl.close_session(); }
+}
+
+export async function monitorPosModeDial() {
+  const t = tester(), { ok } = t;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  if (!BODIES[MODEL]) return t;
+  const n = await modeDialLv(null);
+  if (!n.start) { ok(MODEL === 'E147', `${MODEL}: no mode dial position A in ${n.names.join(' ')}`); return t; }
+  const two = (x) => x ? `${x.lv}/${x.output}` : '-';
+  ok(two(n.start) === `1/${TFT}` && two(n.dial) === `1/${TFT}` && n.error === null && two(n.end) === `1/${TFT}` && n.used.includes('H-LVSTATE'),
+    `${MODEL}: the normal start, the dial to A, LV, LV: MODE_LV_STATE / getOutputDisplay ${two(n.start)} ${two(n.dial)} ${two(n.end)}; ${n.error}`);
+  const c = await modeDialLv('lvstate-prop-only');
+  ok(two(c.start) === `1/${TFT}` && two(c.dial) === `0/${LEGACY_SCP}` && /gesture mask/.test(c.error ?? ''),
+    `${MODEL}: control lvstate-prop-only: ${two(c.start)} ${two(c.dial)}; ${c.error?.slice(0, 160)}`);
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
   let failed = 0;
-  for (const [name, fn] of [['units', monitorPosUnits], ['session', monitorPosSession], ['reset', monitorPosReset], ['lvkey', monitorPosLvKey]]) {
+  for (const [name, fn] of [['units', monitorPosUnits], ['session', monitorPosSession], ['reset', monitorPosReset], ['lvkey', monitorPosLvKey], ['modedial', monitorPosModeDial]]) {
     if (which !== 'all' && which !== name) continue;
     const r = await fn();
     console.log(`the monitor's normal position, ${name}: ${r.checks - r.bad.length}/${r.checks}`);

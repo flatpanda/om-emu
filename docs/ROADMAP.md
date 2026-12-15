@@ -133,6 +133,9 @@ not reconciled.
    H-LVSTATE stays: whether a reset camera at the normal position shows the SCP or the live view needs the camera.
    The menu's Reset (setup page 6, basic and full) runs the 741-id and 2109-id list resets, not that store reset
    (2026-12-14, 4.7.46, X on E143): the basic form keeps MODE_RECVIEW and MODE_LV_STATE, the full form restores them.
+   H-LVSTATE wrote the property alone until 2026-12-14, so a mode dial change put MODE_LV_STATE back to 0: the TFT
+   went to the SCP and LV to the EVF and back failed (flatpanda/om-emu issue 14); it now writes through the firmware's
+   setting write, as the |o| button does (4.7.47, X on the three bodies).
    Since 2026-12-05 (4.1.33) the `take_still` opt-in lets S2's take-picture request reach TAKE_MAIN, whose still
    states run natively up to StlTake (STB_SEQ with the mechanism and strobe units, `src/dev/mec.mjs`; S-STLCAP,
    S-TAKEBC) and stop at the capture's request 7 (item 8); round 2 the same day: S-TAKEPIC stands in at that request

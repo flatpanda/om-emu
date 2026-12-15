@@ -75,6 +75,10 @@ const EV_WRAPPERS = new Set(['OlyEvSt', 'iOlyEvSt', 'OlyEvWt', 'OlyEvCl', 'OlyEv
 export const bootFacts = () => fact('boot', BOOT_E143);
 const REGISTRY_INIT = A(0x50040AEB), SETTINGS_DB_INIT = A(0x503C5473);
 export const GETTER = A(0x503C49AB), PROP_SET = A(0x503EE412);
+// the firmware's own setting write (d0 id, d1 value): the working copy's write 0x503ee8d7, then PROP_SET (X, the
+// monitor button's MODE_LV_STATE toggle, 2026-12-14; the menu's writes, test_menureset.mjs). A mode change reloads the
+// properties from the working copy (docs/hle-gaps/4.7.md 4.7.47)
+export const SETTING_SET = A(0x503C49B4);
 // the property store's module init and its three object words (src/fw/facts.mjs propStore; H-STOREINIT): read where the
 // store starts
 export const propStoreInit = () => fact('prop_store', PROP_STORE_E143);
@@ -1142,10 +1146,12 @@ export class MenuLab extends T.TextDisplayLab {
     for (const [sid, value] of this.inputs) this.persist(sid, value, 'input');
     for (const [sid, value] of this.seed) this.persist(sid, value, 'seed');
     // H-LVSTATE: the monitor button's state written on a blank store (none of S-NVRAM's M store restored, whose
-    // saved value stands), through the raw property write as S-PERSIST's, before the GUI and the application exist
+    // saved value stands), through the firmware's setting write as the button's own toggle, before the GUI and the
+    // application exist. The raw property write alone did not last: a mode dial change reloads the properties from
+    // the working copy, which held the reset's 0 (4.7.47, flatpanda/om-emu issue 14)
     if (this.lv_state && !this.store_log.nvram?.loaded?.includes('M')) {
       const [sid, value] = this.lv_state, before = this.get(sid);
-      this.call(PROP_SET, { d0: sid, d1: value }, null, null, 20000);
+      this.call(this.mutant === 'lvstate-prop-only' ? PROP_SET : SETTING_SET, { d0: sid, d1: value }, null, null, 20000);   // (the mutant: the write before 2026-12-14)
       const after = this.get(sid);
       if (after !== value) throw new MenuError(`H-LVSTATE ${sid}=${value}: the getter reads ${after}`);
       this.lv_state_written = { id: sid, value, before };

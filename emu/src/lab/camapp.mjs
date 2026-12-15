@@ -848,6 +848,9 @@ export const LENS_MOUNT = fact('lens.mount', true);
 // src/fw/facts.mjs builtinFocal; S-ZOOMNO); null with a lens mount
 export const LENS_FOCAL = fact('lens.focal', null);
 const LENS_ATTACHED = A(0xA32D4B9A), LENS_VALID = A(0xA32D4B98), LENS_RECORD = A(0xA32CAA8C), LENS_READY = A(0xA32D4B94);
+// the lens connection flag the driver's record getter tests, where a body gives it (src/fw/models.mjs lens_connected:
+// E118's, the evidence there); 1 with a lens on the mount, 0 detached
+const LENS_CONNECTED = MODEL_INFO.lens_connected ?? null;
 // S-LENS: the driver's static record and its current copies (0x502ac60b), commits and derived values; a build whose
 // driver init points the record at a static buffer of its own has that buffer read (src/fw/facts.mjs lensStatic), the
 // others keep E143's
@@ -1318,6 +1321,7 @@ export class CamApp {
       if (!isUnmapped(LENS_ATTACHED)) sim.write(LENS_ATTACHED, Uint8Array.of(0));
       if (!isUnmapped(LENS_VALID)) sim.write(LENS_VALID, Uint8Array.of(0));
       if (!isUnmapped(LENS_READY)) sim.write(LENS_READY, Uint8Array.of(0));
+      if (LENS_CONNECTED !== null) sim.write(LENS_CONNECTED, pack('<H', 0));
       for (const f of LENS_DERIVE) lab.call(f, null, null, null, 200000);
       return;
     }
@@ -1331,6 +1335,7 @@ export class CamApp {
     if (!isUnmapped(LENS_ATTACHED)) sim.write(LENS_ATTACHED, Uint8Array.of(1));
     if (!isUnmapped(LENS_VALID)) sim.write(LENS_VALID, Uint8Array.of(1));
     if (!isUnmapped(LENS_READY)) sim.write(LENS_READY, Uint8Array.of(1));
+    if (LENS_CONNECTED !== null) sim.write(LENS_CONNECTED, pack('<H', 1));
     const record = lensStatic();
     sim.write(LENS_RECORD, pack('<I', record));
     sim.write(LENS_STATE, pack('<I', 0x8000));                    // L_STATUS_M

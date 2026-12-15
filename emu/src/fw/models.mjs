@@ -1589,6 +1589,12 @@ export const MODELS = {
     // 'E-M5MarkII', the firmware's count and directory entry; docs/model-survey.md finding 146)
     rec_native: true,
     board: { family: 'E118' },
+    // S-LENS's lens connection flag (src/lab/camapp.mjs lens_mount): u16 per lens, lens 0's here. The lens driver's
+    // record getter 0x6014ff1b returns lens 0's record (0xa1c00608) only when 0x60147f84 finds this word non-zero, and
+    // null otherwise; api_rec_Get_LensConnection (0x602e51f8) answers connected by that null test, and the effective
+    // focal length 0x60175c01 goes through the same getter (D). The attach word 0x6182d0ce (LENS_ATTACHED's port) is
+    // not it: with only that set the getter answered null (X: 2026-12-15, the word 0 with LENS_ATTACHED 1 on S-LENS)
+    lens_connected: 0xA1C00364,
     // through E122 (port_via): the family's reference, whose overrides it takes over (the evidence at E122's entry)
     port_via: 'E122',
     // as E122's (src/fw/models.mjs E122, the evidence there): the reset path's early driver inits, the table walk

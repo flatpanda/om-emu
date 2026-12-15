@@ -136,6 +136,8 @@ not reconciled.
    H-LVSTATE wrote the property alone until 2026-12-14, so a mode dial change put MODE_LV_STATE back to 0: the TFT
    went to the SCP and LV to the EVF and back failed (flatpanda/om-emu issue 14); it now writes through the firmware's
    setting write, as the |o| button does (4.7.47, X on the three bodies).
+   The TFT's SCP (C1..C4's recalled 452 = 0, or |o|) through LV to the EVF and back failed on A-TPMASK-1's check,
+   which wanted the live view's mask; it takes the SCP's own 0x1f1 there now (4.7.48).
    Since 2026-12-05 (4.1.33) the `take_still` opt-in lets S2's take-picture request reach TAKE_MAIN, whose still
    states run natively up to StlTake (STB_SEQ with the mechanism and strobe units, `src/dev/mec.mjs`; S-STLCAP,
    S-TAKEBC) and stop at the capture's request 7 (item 8); round 2 the same day: S-TAKEPIC stands in at that request

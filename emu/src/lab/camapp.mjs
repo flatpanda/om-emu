@@ -974,7 +974,7 @@ const CBS_AF_LOCK = 155;
 // itself (X on E143, E146 and E147, camapp 1 and 3; docs/hle-gaps/4.7.md 4.7.32): there it runs natively. It still
 // answers at the selfie position (monpins-selfie and the bodies without A-MONPINS-2: 0x510517a1 refuses the branch)
 // and while the eye state is not the finder's (an EVF start, before any switch: the setter not yet called)
-const OUTPUT_DISPLAY = A(0x5104FD44), OUTPUT_INTERNAL_EVF = 6;
+export const OUTPUT_DISPLAY = A(0x5104FD44), OUTPUT_INTERNAL_EVF = 6, OUTPUT_LEGACY_SCP = 3;
 const EYE_WORD = A(0xA32C1F44), EYE_AT_FINDER = 2;
 // S-THROUGH: OlyHfwOpeShoot::ctrlAutoThrough(ctrl), 0 as the menu opens, 1 as it closes (bin/port.mjs places it by
 // src/fw/facts.mjs shootingService, the function that loads its trace)

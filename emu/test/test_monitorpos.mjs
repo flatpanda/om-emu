@@ -37,8 +37,14 @@
 //                      4.7.47): the dial to A keeps MODE_LV_STATE 1 and getOutputDisplay TFT (H-LVSTATE writes through the
 //                      firmware's setting write, so the working copy the mode change reloads from holds it too), and
 //                      LV to the EVF and back passes. Control lvstate-prop-only (the write before 2026-12-14, raw):
-//                      the dial gives 0 and LEGACY_SCP, and the LV back to the TFT fails on the gesture mask
-//   node emu/test/test_monitorpos.mjs [units|session|reset|lvkey|modedial]
+//                      the dial gives 0 and LEGACY_SCP (whose LV back to the TFT failed on the gesture mask until
+//                      4.7.48 took the SCP's own mask)
+//   monitorPosScpSwitch the TFT's Super Control Panel through LV to the EVF and back (issue 14's third report;
+//                      docs/hle-gaps/4.7.md 4.7.48): from the dial's C1 (MODE_LV_STATE 0 from C1's bank) and from |o|
+//                      at P, getOutputDisplay LEGACY_SCP, the switches pass with the gesture mask 0x1f1 taken as the
+//                      SCP's (the switch record's tp_mask_scp). Control: |o|'s own change to the SCP, no switch, leaves
+//                      0x1f1 and its change back 0x11f1 (the firmware's masks for the two screens)
+//   node emu/test/test_monitorpos.mjs [units|session|reset|lvkey|modedial|scpswitch]
 // The Shooting module's monitor word on each body (play.mjs MONITOR_POSITION through the port: E143 0x6035e87c, E146
 // 0x6035d55c, E147 0x60366eb8, 4.7.21), the control that moves the AF target left (E147: the arrows; its UI_IN takes
 // no multi-selector, 4.7.33) and whether the body's code entry takes the multi-selector's codes
@@ -401,15 +407,72 @@ export async function monitorPosModeDial() {
   ok(two(n.start) === `1/${TFT}` && two(n.dial) === `1/${TFT}` && n.error === null && two(n.end) === `1/${TFT}` && n.used.includes('H-LVSTATE'),
     `${MODEL}: the normal start, the dial to A, LV, LV: MODE_LV_STATE / getOutputDisplay ${two(n.start)} ${two(n.dial)} ${two(n.end)}; ${n.error}`);
   const c = await modeDialLv('lvstate-prop-only');
-  ok(two(c.start) === `1/${TFT}` && two(c.dial) === `0/${LEGACY_SCP}` && /gesture mask/.test(c.error ?? ''),
+  ok(two(c.start) === `1/${TFT}` && two(c.dial) === `0/${LEGACY_SCP}` && c.error === null,
     `${MODEL}: control lvstate-prop-only: ${two(c.start)} ${two(c.dial)}; ${c.error?.slice(0, 160)}`);
+  return t;
+}
+
+// a session's start, 2 s, then the tokens; the mask word, MODE_LV_STATE and getOutputDisplay after each token named
+// in reads, the first error, and the switch records' gesture-mask notes
+async function scpRun(tokens, reads) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { parseToken, stepInputs } = await import('../host/session.mjs');
+  const { MODEL, A } = await import('../src/fw/model.mjs');
+  const P = await import('../src/lab/play.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true }, env);
+  pl.open_session();
+  const s = pl.session, lab = s.lab, notes = [], states = [];
+  try {
+    const run = (token) => {
+      for (const step of stepInputs(parseToken(token))) {
+        const inp = step.type === 'wait' ? { type: 'token', token: `WAIT:${step.ms}` } : step;
+        const seq = pl.submit(inp); pl.tick();
+        const res = pl.pop_result(seq);
+        if (res?.error) throw new Error(`${MODEL} ${token}: ${res.error}`);
+        const sw = JSON.stringify(res ?? {});
+        if (sw.includes('tp_mask_scp')) notes.push('scp');
+        if (sw.includes('tp_mask_race')) notes.push('race');
+      }
+    };
+    const state = () => ({ mask: lab.sim.u32(P.TP_MASK_WORD) >>> 0, lv: lab.get(452), output: lab.call(A(GETOUTPUT), null, null, null, 2000000).d0 >>> 0 });
+    run('wait:2000');
+    const names = s.status().mode_dial_positions.map((p) => p.name);
+    let error = null;
+    try {
+      for (const tok of tokens) {
+        run(tok.replace('C1', String(names.indexOf('MY_MODE1'))));
+        if (reads.includes(tok)) states.push(state());
+      }
+    } catch (e) { error = e.message; }
+    return { names, states, error, notes };
+  } finally { pl.close_session(); }
+}
+
+export async function monitorPosScpSwitch() {
+  const t = tester(), { ok } = t;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  if (!BODIES[MODEL]) return t;
+  const f = (x) => `${x.mask.toString(16)}/${x.lv}/${x.output}`;
+  // control: |o| to the SCP and back with no switch, the firmware's masks
+  const c = await scpRun(['lvkey', 'wait:1500', 'lvkey', 'wait:1501'], ['wait:1500', 'wait:1501']);
+  ok(c.error === null && c.states.map(f).join(' ') === `1f1/0/${LEGACY_SCP} 11f1/1/${TFT}`, `${MODEL}: control |o| twice, mask / MODE_LV_STATE / getOutputDisplay: ${c.states.map(f).join(' ')}; ${c.error}`);
+  const k = await scpRun(['lvkey', 'wait:1500', 'lv', 'wait:2000', 'lv', 'wait:2001'], ['wait:1500', 'wait:2001']);
+  ok(k.error === null && k.states.map(f).join(' ') === `1f1/0/${LEGACY_SCP} 1f1/0/${LEGACY_SCP}` && k.notes.includes('scp'),
+    `${MODEL}: |o|, then LV, LV: ${k.states.map(f).join(' ')}, notes ${k.notes.join(' ')}; ${k.error?.slice(0, 160)}`);
+  if (!k.names.includes('MY_MODE1')) { ok(MODEL === 'E147', `${MODEL}: no MY_MODE1 (C1) in ${k.names.join(' ')}`); return t; }
+  const d = await scpRun(['switch:mode_dial=C1', 'wait:2000', 'lv', 'wait:2001', 'lv', 'wait:2002'], ['wait:2000', 'wait:2002']);
+  ok(d.error === null && d.states.map(f).join(' ') === `1f1/0/${LEGACY_SCP} 1f1/0/${LEGACY_SCP}` && d.notes.includes('scp'),
+    `${MODEL}: the dial to C1, then LV, LV: ${d.states.map(f).join(' ')}, notes ${d.notes.join(' ')}; ${d.error?.slice(0, 160)}`);
   return t;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
   let failed = 0;
-  for (const [name, fn] of [['units', monitorPosUnits], ['session', monitorPosSession], ['reset', monitorPosReset], ['lvkey', monitorPosLvKey], ['modedial', monitorPosModeDial]]) {
+  for (const [name, fn] of [['units', monitorPosUnits], ['session', monitorPosSession], ['reset', monitorPosReset], ['lvkey', monitorPosLvKey], ['modedial', monitorPosModeDial], ['scpswitch', monitorPosScpSwitch]]) {
     if (which !== 'all' && which !== name) continue;
     const r = await fn();
     console.log(`the monitor's normal position, ${name}: ${r.checks - r.bad.length}/${r.checks}`);

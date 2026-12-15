@@ -46,7 +46,7 @@ import { Tally } from '../util/tally.mjs';
 import { displayed_windows } from './windows.mjs';
 import { SettingsIds } from './settings_ids.mjs';
 import * as SC from './scene.mjs';
-import { CamApp, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue } from './camapp.mjs';
+import { CamApp, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_LEGACY_SCP } from './camapp.mjs';
 import { MecCount } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
@@ -3666,8 +3666,12 @@ export class PlaySession extends N.NavSession {
   // start, 0x1f1 twice a tick or two apart (E146 0x5106b79b and 0x5106b868 from 0x5106c147's sequence). Which writes
   // last is the tasks' timing at a shared tick (the higher-priority GUI first); the camera's order is not known. The
   // watch records each TP_MASK call of the step (its mask value and the current task); tp_mask_check takes 0x11f1, or
-  // 0x1f1 only where the record shows a 0x11f1 write and after it only 0x1f1 writes from another task. Returns null
-  // where the check does not apply (touch off, not to the TFT, not from the shooting screen)
+  // 0x1f1 only where the record shows a 0x11f1 write and after it only 0x1f1 writes from another task. It also takes
+  // 0x1f1 where the TFT's screen is the Super Control Panel, not the live view: getOutputDisplay answers LEGACY_SCP
+  // (MODE_LV_STATE 0 at the normal position, after |o| or a custom mode's recall), where the GUI builds the SCP and
+  // writes no 0x11f1, as at |o|'s own change to the SCP, which leaves 0x1f1 with no switch (X, E143; flatpanda/om-emu
+  // issue 14, docs/hle-gaps/4.7.md 4.7.48); the function is called only then. Returns null where the check does not
+  // apply (touch off, not to the TFT, not from the shooting screen) or the mask is 0x11f1
   tp_mask_watch(want, state0) {
     const lab = this.lab;
     if (!(this.touch_on && want === 'tft' && state0 === STATE_SHOOTING)) return null;
@@ -3685,6 +3689,9 @@ export class PlaySession extends N.NavSession {
     const g = log.map(([v]) => v).lastIndexOf(TP_MASK_ALL), after = g < 0 ? [] : log.slice(g + 1);
     if (mask === TP_MASK_START && after.length && after.every(([v, t]) => v === TP_MASK_START && t !== log[g][1])) {
       return { mask: h8(mask), writes: log.map(([v, t]) => [h8(v), h8(t)]) };
+    }
+    if (mask === TP_MASK_START && this.monitor_normal && this.lab.call(OUTPUT_DISPLAY, null, null, null, 2000000).d0 >>> 0 === OUTPUT_LEGACY_SCP) {
+      return { mask: h8(mask), writes: log.map(([v, t]) => [h8(v), h8(t)]), scp: true };
     }
     problems.push(`TFT shooting screen rebuilt with gesture mask 0x${mask.toString(16)} (TP_MASK writes ${show(log.map(([v, t]) => `${h8(v)} by ${h8(t)}`))})`);
     return null;
@@ -3782,7 +3789,7 @@ export class PlaySession extends N.NavSession {
     const rec = { cause, connect: info, layout_before: layout0, layout_after: layout, module9_reads: reads.map(h8), eye, engine, problems,
       panels_on_connect: on_connect, ctrl3, resend: sends.map(([c, d, r]) => [c, bytesHex(d), h8(r)]),
       ...(chain.slices ? { chain_rest: chain } : {}), ...(recview ? { from_recview: true } : {}), ...(prompt ? { prompt_ended: true } : {}),
-      ...(tp_mask ? { tp_mask_race: tp_mask } : {}) };
+      ...(tp_mask ? { [tp_mask.scp ? 'tp_mask_scp' : 'tp_mask_race']: tp_mask } : {}) };
     const indices = [CONNECT_INDEX];
     return this.end(`${cause} -> SWITCH:${want}`, 'display', indices, [], { device: want, switch: rec, state_from: h4(state0) });
   }
@@ -3876,7 +3883,7 @@ export class PlaySession extends N.NavSession {
     if (!states.length || states[states.length - 1] !== lookup(CONNECT_STATE, want)) problems.push(`SetConnectState ${show(states)}, expected ${lookup(CONNECT_STATE, want)}`);
     if (layout.connect !== lookup(CONNECT_STATE, want)) problems.push(`connect state ${show(layout.connect)}, expected ${lookup(CONNECT_STATE, want)}`);
     const tp_mask = this.tp_mask_check(tp_watch, problems);
-    if (tp_mask) base.tp_mask_race = tp_mask;
+    if (tp_mask) base[tp_mask.scp ? 'tp_mask_scp' : 'tp_mask_race'] = tp_mask;
     if (problems.length) throw new PlayError(`SWITCH:${want} (the firmware's own, control camapp 3): ` + problems.join('; ') + `; trace ${show(shown)}`);
     lab.device = want;
     this.switches += 1;

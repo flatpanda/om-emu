@@ -521,6 +521,19 @@ export function createPlayerUI(host) {
     $('s-gui').textContent = s.gui ? `${s.gui} ${s.gui_name}` : '–';
     $('s-screen').textContent = s.screen || '–';
     $('s-panel').textContent = s.panel ?? '–';
+    if ($('s-focus')) {
+      let f = '–';
+      if (s.scp?.id != null) f = `${s.screen === 'direct' ? 'item' : 'SCP'} #${s.scp.id}${s.scp.value != null ? ` = ${s.scp.value}` : ''}`;
+      else if (s.menu) {
+        const parts = [s.menu.tab_id || 'menu'];
+        if (s.menu.page != null) parts.push(s.menu.pages != null ? `p${s.menu.page}/${s.menu.pages}` : `sub ${s.menu.page}`);
+        if (s.menu.sub != null) parts.push(`item ${s.menu.sub}`);
+        if (s.menu.row != null) parts.push(`row ${s.menu.row}`);
+        if (s.menu.label) parts.push(`· ${s.menu.label}`);
+        f = parts.join(' ');
+      }
+      $('s-focus').textContent = f;
+    }
     $('s-dev').textContent = s.device || '–';
     $('s-layout').textContent = s.layout ? `byte ${s.layout.layout}, connect ${s.layout.connect}` : '–';
     $('s-a15').textContent = $('s-a15').title = s.a15 && s.a15.text ? s.a15.text + (s.a15_frames ? ` (${s.a15_frames} frames)` : '') : '';

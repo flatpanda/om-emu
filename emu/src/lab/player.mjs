@@ -1206,7 +1206,7 @@ export class Player {
     const latency = round((this.wall() - inp.t_wall) * 1000, 1);
     this.last = { input: without(inp, ['t_wall', 'seq']), latency_ms: latency, record: light(rec) };
     this.flush_log();
-    if (t === 'switch') this.publish_status();
+    if (t === 'switch' || t === 'key' || t === 'dial') this.publish_status();
     this.set_phase('running');
     this.finish(inp, rec);
   }

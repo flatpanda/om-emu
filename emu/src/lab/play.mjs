@@ -4342,11 +4342,45 @@ export class PlaySession extends N.NavSession {
   }
   status() {
     const lab = this.lab, s = lab.state();
-    let menu = null;
+    let menu = null, scp = null;
     if (s === MM.STATE_MENU && lab.var226 !== null) {
       const st = this.state();
       const m = st.menu ?? {};
-      menu = { screen: st.screen, tab_id: m.tab_id ?? null, page: m.page ?? null, pages: m.pages ?? null, row: m.cursor_row ?? null, f: m.f ?? null };
+      const row = m.cursor_row ?? null;
+      menu = { screen: st.screen, tab_id: m.tab_id ?? null, page: m.page ?? null, pages: m.pages ?? null, row, f: m.f ?? null,
+        label: row !== null ? (m.labels?.[row]?.text ?? null) : null, value: row !== null ? (m.values?.[row]?.text ?? null) : null };
+    } else if (this.screen() === 'menu' && lab.var49) {
+      const b = lab.var49, u16At = (buf, o) => buf[o] | (buf[o + 1] << 8);
+      const panel = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
+      let tab = null, row = null, sub = null;
+      for (let t = 0; t < 5; t++) if (u16At(b, 14 + 2 * t) === 1) { tab = t; break; }
+      if (tab === null) {
+        const active = [7, 8, 9, 10, 12];
+        for (let t = 0; t < 5; t++) if (u16At(b, 44 + 2 * t) === active[t]) { tab = t; break; }
+      }
+      for (let r = 0; r < 7; r++) if ([1, 2].includes(u16At(b, 66 + 2 * r))) { row = r; break; }
+      if (panel === 212 && lab.var56) {
+        let r56 = null;
+        for (let r = 0; r < 7; r++) if ([1, 2].includes(u16At(lab.var56, 6 + 2 * r))) { r56 = r; break; }
+        if (r56 !== null) { sub = r56 + 1; }
+        if (lab.var96) {
+          for (let r = 0; r < 16; r++) if ([1, 2].includes(u16At(lab.var96, 170 + 2 * r))) {
+            menu = { screen: 'menu', tab_id: tab !== null ? `tab ${tab + 1}` : null, page: row !== null ? row + 1 : null,
+              pages: null, sub, row: r + 1, f: null, label: null, value: null };
+            break;
+          }
+        }
+        if (!menu) menu = { screen: 'menu', tab_id: tab !== null ? `tab ${tab + 1}` : null, page: row !== null ? row + 1 : null,
+          pages: null, sub: null, row: sub, f: null, label: null, value: null };
+      } else {
+        menu = { screen: 'menu', tab_id: tab !== null ? `tab ${tab + 1}` : null, page: null, pages: null,
+          row: row !== null ? row + 1 : null, f: null, label: null, value: null };
+      }
+    } else if (SCP_STATES.includes(s) || (lab.state_names.get(s) ?? '').includes('MENU_LV')) {
+      try {
+        const id = this.get(294);
+        scp = { id, value: id > 0 ? this.get(id) : null };
+      } catch {}
     }
     const lists = [lab.log, lab.time_log, lab.events, lab.draw_log, lab.exec_history, lab.kernel.events, lab.settings_log, lab.native_calls,
       lab.i2c, lab.lt.idle_events, lab.lt.elapse_log, lab.lt.settle_log, this.steps].reduce((n, v) => n + v.length, 0);
@@ -4365,7 +4399,7 @@ export class PlaySession extends N.NavSession {
       ...(this.cdial_index !== null ? { creative_dial: this.cdial_index, creative_dial_positions: BY_ID.get('creative_dial').labels } : {}),
       ...(this.posswitch_at.has('still_movie') ? { still_movie: this.posswitch_at.get('still_movie'), still_movie_positions: BY_ID.get('still_movie').labels } : {}),
       ...(this.carried !== null ? { carried: this.carried } : {}),
-      dispq: this.dispq_total + (lab.dispq ? lab.dispq.length : 0), menu, engine_total: lab.exec_history.length + this.exec_trimmed,
+      dispq: this.dispq_total + (lab.dispq ? lab.dispq.length : 0), menu, scp, engine_total: lab.exec_history.length + this.exec_trimmed,
       harness_entries: lists, heap, layout: lab.b2_snapshot(), a15: this.a15_status(), a15_frames: this.a15_frames, switches: this.switches,
       eye: lab.sim.read(EYE_WORD, 1)[0], xcpu: lab.xcpu_log ? lab.xcpu_log.length : 0, xcpu_waiting: lab.xcpu_waiting ?? 0,
       ...(this.camapp !== null ? { camapp: this.camapp.status() } : {}),

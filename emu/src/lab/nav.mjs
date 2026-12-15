@@ -4,7 +4,7 @@
 // WAIT_SLICE_MS, which check_nav rebinds for a session, are live bindings with setters here (setNavPri,
 // setWaitSliceMs). screenshot writes through env.writeOutputs (PNG and zlib live in
 // checks/lib/png.mjs, so src/ stays Worker-safe); the session's out directory is a relative path the writer resolves.
-import { A, ON_LAB_MODEL, isUnmapped, refuseUnmapped } from '../fw/model.mjs';
+import { A, MODEL, ON_LAB_MODEL, isUnmapped, refuseUnmapped } from '../fw/model.mjs';
 import { TOUCH_E143, OLYTASS_E143, touchWake, menuRecords, menuViewerRecord } from '../fw/facts.mjs';
 import * as D from './display.mjs';
 import * as K from './kernel.mjs';
@@ -222,6 +222,9 @@ export class NavLab extends MM.MenuLab {
   preinit(opts) {
     this.panels = [];
     this.var226 = null;
+    this.var49 = null;
+    this.var56 = null;
+    this.var96 = null;
     this.var226_steps = [];
     this.var226_log = [];
     this.writes = [];
@@ -260,12 +263,14 @@ export class NavLab extends MM.MenuLab {
   native_init() {
     super.native_init();
     this.observe(SHOW_PANEL, (lab, r) => lab.panels.push([lab.step_tag, r.d0 & 0xFFFF]), 'obs-showpanel');
-    // the Setup menu viewer's record (E143's variable 226, 2428 bytes, set at one place, D): the variable of that
-    // record on the build (menuRecord: E146's 227, E148's 234, E147's 232; 226 is another variable there, D), none
-    // where the rule reads none (the Menu_Viewer bodies; docs/model-survey.md finding 163). A play session on another
-    // body (its GUI the application's, H-GUIBYAPP) observes none, as before: its status reads no menu fields there
     this.menu_record = ON_LAB_MODEL || !this.gui_by_app ? menuRecord(this.image) : null;
     if (this.menu_record) this.observe(VAR_SET, (lab, r) => this._var(lab, r), 'obs-var226');
+    else if (MODEL === 'E118') this.observe(VAR_SET, (lab, r) => {
+      const id = r.d0 & 0xFFFF;
+      if (id === 49 && r.d1 >= 100) lab.var49 = this.sim.read(r.a0, r.d1);
+      else if (id === 56 && r.d1 >= 100) lab.var56 = this.sim.read(r.a0, r.d1);
+      else if (id === 96 && r.d1 >= 200) lab.var96 = this.sim.read(r.a0, r.d1);
+    }, 'obs-var49');
     this.hook(MM.API_WRITE, (h, r) => this._vt4(h, r), 'obs-vt4', true);
     // The event storm guard counts the GESetEvent calls that queue an event. GESetEvent does not queue an event that is
     // already pending (E143's SET_EVENT: 0x1002 and 0x1100 by their pending bytes, the others by a scan of the pending

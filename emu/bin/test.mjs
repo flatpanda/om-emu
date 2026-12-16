@@ -1188,6 +1188,18 @@ if (take("live view on the kind-3 VSC")) {
   [...ku.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += ku.bad.length + (r.status === 0 ? 0 : 1);
 }
+// S-LENS's attach and valid flags in the body's own words (test_lensflags.mjs; docs/hle-gaps/4.4.md 4.4.8): its units
+// here, E118 in a process of its own
+if (take("the lens flags")) {
+  const { lensflagsUnits } = await import('../test/test_lensflags.mjs');
+  const rRun = spawnPool(process.execPath, [new URL('../test/test_lensflags.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E118' } });
+  const lu = await lensflagsUnits();
+  const r = await rRun;
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
+  console.log(`the lens flags: units ${lu.checks - lu.bad.length}/${lu.checks}; E118 ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  [...lu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += lu.bad.length + (r.status === 0 ? 0 : 1);
+}
 // a power-on with the first card slot empty and the media status around a removal (test_nocard.mjs): its units, E143
 // here, E147 in a process of its own
 if (take("no card at the start, the media status")) {

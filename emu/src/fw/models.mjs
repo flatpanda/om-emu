@@ -1595,6 +1595,18 @@ export const MODELS = {
     // shooting screen enters ID_ST_ANIMATION and every later key leaves it there (X: test/test_animend.mjs, its mutant
     // no-animation-end; docs/hle-gaps/4.1.md 4.1.50). Checked on E118 only
     animation_end: 0x9AC9,
+    // S-LENS's attach and valid flags (src/lab/camapp.mjs LENS_FLAGS), 16-bit words per lens, lens 0's (D: the code;
+    // X: the session, docs/hle-gaps/4.4.md 4.4.8). The port places neither E143 byte (0xa32d4b9a, 0xa32d4b98), so S-LENS
+    // wrote E143's addresses, plain RAM here, and the lens record getter answered null with the 12-40 mounted.
+    // attach: the lens connection word. The record getter 0x5012eefb (lensMount's G, src/fw/facts.mjs: E143's attach
+    // flag is its first call's word) calls 0x50126f64 first, `exthu d0; add d0,d0; mov 0xa1c00364,a0; movhu (d0,a0),d0`,
+    // and returns lens 0's record (0xa1c00608) only where it is non-zero; 0x50126f71 / 0x50126f88 clear it. On the
+    // camera it read 1 with a lens on (a RAM read of 0xa1c00364, 2026-12-15).
+    // valid: the lens 0 mount slot. 0x5012a6b1 / 0x5012a6bf store 1 in 0x6182d0cc (lens 0) and 0x6182d0ce (lens 1) by
+    // the mount case, and 0x5012a6ce clears both and calls 0x50126f71; 0x5012a866 answers 1 for lens 0 alone, 2 for
+    // lens 1 alone, 3 for both. E143's single valid byte has no one counterpart; lens 0's slot is S-LENS's 12-40's.
+    // Checked on E118 only
+    lens_flags: { attach: 0xA1C00364, valid: 0x6182D0CC },
     // H-CONNECT's connect state (src/lab/menu.mjs b2_snapshot): the word at +12 of the common display record
     // *(0x615e9b18), not E143's +16: it follows SetConnectState (0x50ba678b) 2 -> 5 -> 2 over a switch to the EVF and
     // back, where +16 stays 0xffff0000 (X: a Player session, the record dumped after each switch; docs/hle-gaps/4.9.md

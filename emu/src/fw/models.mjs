@@ -1606,8 +1606,8 @@ export const MODELS = {
     // written by TP_MASK from the GUI task (X: a Player session; docs/hle-gaps/4.9.md 4.9.4). Checked on E118 only
     tp_mask_shooting: 0x01F1,
     // the module 9 reads a switch back to the TFT may make (src/lab/play.mjs live_switch): 0x506adc1b, the return of a
-    // second `mov 9,d0; call 0x506b73a9` (80 09 cd 93 97 at 0x506adc16) in the same case switch as 0x506adc76 (80 09 cd 38
-    // 97 at 0x506adc71), E143's 0x50abe026 there (D: the bytes; X: the switch EVF -> TFT reads module 9 from both)
+    // second `mov 9,d0; call 0x506a73a9` (80 09 cd 93 97 at 0x506adc14) in the same case switch as 0x506adc76 (80 09 cd 38
+    // 97 at 0x506adc6f), E143's 0x50abe026 there (D: the bytes; X: the switch EVF -> TFT reads module 9 from both)
     module9_switch_readers: [0x506ADC1B],
     // through E122 (port_via): the family's reference, whose overrides it takes over (the evidence at E122's entry)
     port_via: 'E122',

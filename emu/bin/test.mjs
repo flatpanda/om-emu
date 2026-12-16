@@ -1176,6 +1176,18 @@ if (take("the end of a GUI animation")) {
   [...au.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += au.bad.length + (r.status === 0 ? 0 : 1);
 }
+// live view and the TFT / EVF switch on the kind-3 VSC (test_k3lv.mjs, S-K3IMG; docs/hle-gaps/4.9.md 4.9.4): its units
+// here, E118 in a process of its own
+if (take("live view on the kind-3 VSC")) {
+  const { k3lvUnits } = await import('../test/test_k3lv.mjs');
+  const rRun = spawnPool(process.execPath, [new URL('../test/test_k3lv.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E118' } });
+  const ku = await k3lvUnits();
+  const r = await rRun;
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
+  console.log(`live view on the kind-3 VSC: units ${ku.checks - ku.bad.length}/${ku.checks}; E118 ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  [...ku.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += ku.bad.length + (r.status === 0 ? 0 : 1);
+}
 // a power-on with the first card slot empty and the media status around a removal (test_nocard.mjs): its units, E143
 // here, E147 in a process of its own
 if (take("no card at the start, the media status")) {

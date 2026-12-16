@@ -181,7 +181,7 @@
 import { FirmwareError, where, runtime, disasm, SP } from './hle.mjs';
 import { OPENED_WORD, HDMI_MASK, VSC_CHANNEL, PROP_GET, OLYQERD } from './display.mjs';
 import { AssertionError } from './errors.mjs';
-import { RPC_ENTRIES, bootFacts } from './menu.mjs';
+import { RPC_ENTRIES, SET_EVENT, bootFacts } from './menu.mjs';
 import { packRegs } from './sim.mjs';
 import { pack, unpack } from '../util/bytes.mjs';
 import { hex, hex8 as h8 } from '../util/hex.mjs';
@@ -862,6 +862,9 @@ const LENS_ZOOM = [12, 14, 17, 20, 25, 30, 35, 40], LENS_AP = [761, 2283];    //
 // S-EXPOSE: the AE result objects (one per metering mode), the setter, the plan and its output
 const BV_OBJECTS = [0xC12A, 0xC0BA, 0xC0CA], PROP_SET = A(0x5004188B), EXPOSE_CALC = A(0x50597E82);
 const AE_PLAN = A(0x62A919DC), PLAN = { tv: 6, sv: 10, av: 14 }, STATE_SHOOTING = 0x0108;
+// S-ANIMATION: the event that ends a GUI animation state, where a body gives it (src/fw/models.mjs animation_end: E118's,
+// the evidence there); null elsewhere, where nothing is posted
+const ANIMATION_END = MODEL_INFO.animation_end ?? null;
 // S-DISPFRAME: CPU 3's task DISP_FRAME (id 0x300d, entry 0x5100d05a; the same image) run on the lab CPU. Its start: the
 // frame colour table (0x51016eb1) and the data pointers of three settings objects (12417, 61473, 35185 = 0x3081, 0xf021,
 // 0x8971 -> 0x62f4fe60/64/68; 0x500417b0 returns an object's data, and the draws read the values through the property
@@ -1043,6 +1046,7 @@ export const CAMAPP_STAND_INS = {
   "S-DML": "the DML engine (src/dev/dml.mjs, board dml): its registers as storage, the power words, a start (+0x010 = 1) that keeps the register image written since the last one (the debug API's dml op), zeroes the 9 classes of 32 records at (+0x1118) << 4, writes the records the lab gives (on E143 with S-TAKEMDET: S-SCENE's subjects of the offer's kind, each of them, placed in MDET's 640 x 480 frame through DISP_FRAME's own transform taken back, subject.mjs frames(), as body records of class 0 and the parts S-SCENE names at their own boxes in their class of the group, the racer's helmet in class 2 (part 2, I), all with score 0x0e00, mdet.mjs; MDET's own combination pairs each part with its body, docs/om1-subject-spec.md 5.6) and completes after 10 ms of lab time (A-DML-1) with status bit 14 (write 1 to clear) and IRQ 285; the network does not run",
   "S-LENS": "(unless the lens runs natively: the default on E143, E146 and E147, S-LENSMCU; OM_EMU_LENS=stand-in for S-LENS there) a lens on the mount, the M.Zuiko 12-40mm F2.8 PRO: lens 0's attach and data-valid flags (0xa32d4b9a, 0xa32d4b98) are 1 and its record (0xa32caa8c -> the driver's static 0xa3193780) is filled through the driver's current copies and its own commits 0x502ac838 / 0x502acb96, the zoom entries at +1164; the field layout is the record dump's (0x50118662, 0x50118ab7, 0x50118d20), the values I (12-40 mm, F2.8-F22 as APEX x 256 761 / 2283); the driver's derived apertures and focal lengths run natively; the lens-ready byte 0xa32d4b94 is 1 (0x50127ba2 answers 1, not 0x21, which DISP_FRAME requires, I); set before the application starts",
   "S-ZOOMNO": "(E129 and E132, the TG-5) the built-in lens's zoom number byte (fact lens.focal's zoom.word) is 1, the wide end, as the lens module's variable init (zoom.init, which the boot's lens init calls, D) stores it first; the init itself is not run, as it goes on to divide by a rate the lab leaves 0 (X). The focal length getter the EXIF set calls then runs natively at a capture and the picture's record carries its 4.5 mm (docs/model-survey.md finding 158); the lab moves no zoom. Set before the application starts",
+  "S-ANIMATION": "(camapp 1, a body that gives animation_end: E118) the end of a GUI animation: in SS_MENU_LV/ID_ST_ANIMATION the lab posts the body's EVT_END_ANIMATION (E118 0x9ac9) through GESetEvent, which no HLS display component's completion posts here (src/fw/models.mjs animation_end; docs/hle-gaps/4.1.md 4.1.50)",
   "S-EXPOSE": "the brightness the exposure plan follows: the AE result objects 0xc12a / 0xc0ba / 0xc0ca (the AE result writer 0x50596187 copies them from EXP's result record, in the callback TAKE_EXPOSE puts in its AE request to EXP; one per metering mode, I; read natively only by the plan and the application's get by index, docs/hle-gaps/4.2.md 4.2.2) set through the property setter 0x5004188b to the scene's BV = (EV100 - 5) x 256 (S-SCENE's scene, else its default EV 12), the zoom step nearest its focal length; take_expose_calculate 0x50597e82 runs natively, once the application has started on the shooting screen (else, as on --take native, where the GUI reaches it only after TAKE's power-on through start, at the first pump that finds it there: docs/hle-gaps/4.1.md 4.1.32; the mutant no-exposeshoot keeps the start's call alone) and after each input on the shooting screen; its plan (0x62a919dc +6 Tv, +10 Sv, +14 Av) is the shutter, aperture and ISO the screen shows and, in S-SCENE's auto, the live view's and the captures' exposure. The camera meters the live view continuously (EXP's AE requests, not run: the lab never reaches the through start's request, and posted by hand it stops before the callback, docs/hle-gaps/4.2.md 4.2.2)",
   "S-OUTDISP": "while the lab's display switch (SWITCH: H-CONNECT 131 with lOutput 7) has the EVF open, the application's getOutputDisplay (0x5104fd44) answers 6 (INTERNAL_EVF), the device H-CONNECT's lOutput 7 stands for; on the TFT it runs natively. Without it the application, told of the GUI's change, answers the TFT (its EVF branch needs a monitor position the lab's switch bits do not give, docs/om1-shutter-spec.md section 7 item 53) and sends 131 with lOutput 2, and the two alternate. The camera decides from the eye sensor, the monitor position and the settings (I). Under control camapp 3 it answers 6 from the start of a SWITCH to the EVF (play.mjs native_switch), the input that with H-EYESTATE starts the firmware's own output change (docs/hle-gaps/4.3.md 4.3.10). At the monitor's normal position (A-MONPINS-2) with H-EYESTATE's eye state at the finder (2) the function's own internal EVF branch answers 6 and it runs natively, under every control (docs/hle-gaps/4.7.md 4.7.32): listed there only when it answered, i.e. an EVF start before its first switch",
   "S-OUTDEV": "(--hdmi on, a body where CapIod's singleton, its event 224's constructor and the property setter are placed: E143, E146, E147) the application's change of output device, TRA 588, which S-TRAACK answers at the exec: the part its component would do (CmpCst_Function, CmpSqp_SequencePartsBase: the IO-device capability's event 224 with the request's device), done after the step, the event built by its own constructor and dispatched to CapIod_IODevice natively, as its OXF thread would; CapIod opens the device natively (the HDMI output 8 at the plug), and S-PROP's output-device property follows the value CapIod writes. The components' own steps around it (the through image's bank, their reply to the transaction, the change's notification 494) are not done. Not used under control camapp 3: there the component answers TRA 588 natively and the device opens through it (X)",
@@ -1104,6 +1108,7 @@ export class CamApp {
     this.takerdy_events = 0;
     this.takerdy_takes = [];
     this.outdisp_answers = 0;        // S-OUTDISP's answers given (install; none at the normal position's switches)
+    this.animation_ends = 0;         // S-ANIMATION's posts of the body's animation end (animation_end; E118)
     // S-TAKEPIC (opt-in, with S-TAKERDY): the take-picture request held for its reply {q, w, id, used} (id the shot the
     // packet names; used once H-SHOTALLOC took it for the lab's picture), and the replies sent so far
     this.takepic_on = (this.takerdy_on || this.take_native) && !!session.opts.camapp_take_reply;
@@ -2115,6 +2120,16 @@ export class CamApp {
     // only after TAKE's power-on through start, which S-TAKEREQ's replies end after the start's step; docs/hle-gaps/4.1.md
     // 4.1.32): the plan, and the lens's zoom ring with it, at the first pump that finds the screen
     if (this.expose_deferred && s.opts.mutant !== 'no-exposeshoot' && lab.state() === STATE_SHOOTING) this.expose();
+    // S-ANIMATION (camapp 1, a body that gives animation_end): no HLS display component sends the completion that posts
+    // the animation's end, so SS_MENU_LV/ID_ST_ANIMATION never ends; post it here through GESetEvent, as that completion
+    // would (docs/hle-gaps/4.1.md 4.1.50)
+    if (ANIMATION_END !== null && !this.native_tra && s.opts.mutant !== 'no-animation-end'
+        && lab.state_names.get(lab.state()) === 'SS_MENU_LV/ID_ST_ANIMATION') {
+      lab.call(SET_EVENT, { d0: 0, d1: 0 }, pack('<7I', ANIMATION_END, 0xFFFFFFFE, 0, 0, 0, 0, 0), null, 2000000);
+      this.animation_ends++;
+      s.settle('S-ANIMATION');
+      if (lab.dispq_deliver?.length || this.acks.length || this.play_pending.length || this.dispsync.size) this.pump();
+    }
     // H-REQ's request again after S-THROUGH's restart, where the application took IMG1 off meanwhile (play.mjs)
     if (s.through_resend?.()) this.log.push(['through', `the through image restarted with IMG1 off: H-REQ's TH request sent again on the ${s.device} (S-THROUGH)`]);
     // (camapp 3: the component's own TRA 588 opens the HDMI device, and the channel's line time is set at the end of

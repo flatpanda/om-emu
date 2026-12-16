@@ -1164,6 +1164,18 @@ if (take("the HLS side with an SDXC card")) {
   runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
   bad += runs.filter(([, rc]) => rc !== 0).length;
 }
+// the end of a GUI animation under camapp 1 (test_animend.mjs, S-ANIMATION; docs/hle-gaps/4.1.md 4.1.50): its units
+// here, E118 in a process of its own
+if (take("the end of a GUI animation")) {
+  const { animendUnits } = await import('../test/test_animend.mjs');
+  const rRun = spawnPool(process.execPath, [new URL('../test/test_animend.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E118' } });
+  const au = await animendUnits();
+  const r = await rRun;
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
+  console.log(`the end of a GUI animation: units ${au.checks - au.bad.length}/${au.checks}; E118 ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  [...au.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += au.bad.length + (r.status === 0 ? 0 : 1);
+}
 // a power-on with the first card slot empty and the media status around a removal (test_nocard.mjs): its units, E143
 // here, E147 in a process of its own
 if (take("no card at the start, the media status")) {

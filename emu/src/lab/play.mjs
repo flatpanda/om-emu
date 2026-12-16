@@ -364,6 +364,12 @@ export const TP_OPEN = A(0x501E40DA), TP_MASK = A(0x501E41D1);
 // touchQueue, which also places TP_FLAG), none on a build without a touch task
 const TOUCH_QUEUE = isUnmapped(TOUCH_TASK) ? null : fact('touch_task', TOUCH_TASK_QUEUE_E143);
 const HFW_CALLBACK = A(0x50B76E60), TP_MASK_ALL = 0x11F1;
+// A-TPMASK-1's mask of the rebuilt TFT shooting screen: E143's TP_MASK_ALL, or the body's own (src/fw/models.mjs
+// tp_mask_shooting: E118's 0x1f1, which has no 0x1000 gesture; the evidence there)
+const TP_MASK_SHOOTING = MODEL_INFO.tp_mask_shooting ?? TP_MASK_ALL;
+// the switch's module 9 readers beyond E143's (src/fw/models.mjs module9_switch_readers: E118's second site in the
+// camera application's reader, the evidence there)
+const MODULE9_BODY_READERS = (MODEL_INFO.module9_switch_readers ?? []).map((a) => a >>> 0);
 // A-TPMASK-1 (docs/hle-gaps/4.4.md 4.4.4): the camera application's touch module's start sets every gesture flag but
 // FLICK (0x1f1) through the same HFW mask builder the GUI's screen build uses (0x11f1)
 const TP_MASK_START = 0x01F1;
@@ -3007,7 +3013,10 @@ export class PlaySession extends N.NavSession {
     let lout = lookup(LOUTPUT, device);
     const mut = this.opts.mutant;
     if (mut === 'tft-loutput-1' && device === 'tft') lout = 1;    // the TFT sent as lOutput 1
-    if (mut !== 'no-connect') this.event(CONNECT_INDEX, lout);     // :1790
+    // (kind 3: the build's index of the connect message, as gui_connect finds it: 129 on E118, whose 131 carries 0x9622,
+    // X; the other bodies keep E143's 131, docs/hle-gaps/4.9.md 4.9.4; the mutant k3-connect-131 sends E143's index there)
+    const index = D.K3 && mut !== 'k3-connect-131' ? this.connect_index() : CONNECT_INDEX;
+    if (mut !== 'no-connect') this.event(index, lout);     // :1790
     const trace = lab.b2_trace.slice(n0);
     const names = trace.map((t) => t[1]);
     const vt20 = trace.filter((t) => t[1] === 'vt+20 ret').map((t) => t[2]);
@@ -3023,9 +3032,17 @@ export class PlaySession extends N.NavSession {
     }
     if (!states.length || states[states.length - 1] !== lookup(CONNECT_STATE, device)) problems.push(`SetConnectState ${show(states)}, expected ${lookup(CONNECT_STATE, device)}`);
     if (info.after.connect !== lookup(CONNECT_STATE, device)) problems.push(`connect state ${show(info.after.connect)}, expected ${lookup(CONNECT_STATE, device)}`);
-    if (problems.length && mut !== 'no-connect') throw new PlayError(`H-CONNECT 131:${lout} on ${device}: ` + problems.join('; ') + `; trace ${show(info.trace)}`);   // :1811
+    if (problems.length && mut !== 'no-connect') throw new PlayError(`H-CONNECT ${index}:${lout} on ${device}: ` + problems.join('; ') + `; trace ${show(info.trace)}`);   // :1811
     info.problems = problems;
     return info;
+  }
+  // the build's sendEvent index of the connect message (nav.mjs CONNECT_MESSAGE, 0x9601; E143's 131)
+  connect_index() {
+    if (this._connect_index !== undefined) return this._connect_index;
+    let i = 1;
+    for (; i <= 334 && this.lab.message_for(i) !== N.CONNECT_MESSAGE; i++);
+    if (i > 334) throw new PlayError(`H-CONNECT: no sendEvent index for the connect message 0x${N.CONNECT_MESSAGE.toString(16)} in the build's event map`);
+    return (this._connect_index = i);
   }
   // ---- records
   extra(c, action, codes, decoded = []) {
@@ -3685,8 +3702,8 @@ export class PlaySession extends N.NavSession {
     if (watch === null) return null;
     watch.stop();
     const mask = this.lab.sim.u32(TP_MASK_WORD) >>> 0, log = watch.log;
-    if (mask === TP_MASK_ALL) return null;
-    const g = log.map(([v]) => v).lastIndexOf(TP_MASK_ALL), after = g < 0 ? [] : log.slice(g + 1);
+    if (mask === TP_MASK_SHOOTING) return null;
+    const g = log.map(([v]) => v).lastIndexOf(TP_MASK_SHOOTING), after = g < 0 ? [] : log.slice(g + 1);
     if (mask === TP_MASK_START && after.length && after.every(([v, t]) => v === TP_MASK_START && t !== log[g][1])) {
       return { mask: h8(mask), writes: log.map(([v, t]) => [h8(v), h8(t)]) };
     }
@@ -3713,15 +3730,25 @@ export class PlaySession extends N.NavSession {
     const e0 = lab.exec_history.length, m9 = lab.module9_reads.length;
     const layout0 = lab.b2_snapshot();
     lab.open(want);
-    const sends = lab.resend_palettes(want);
+    // H-RESEND: not on kind 3, whose palette request takes a device type, not E143's mask (display.mjs DEVICE's note;
+    // PALETTE_RESEND is not placed there, docs/hle-gaps/4.9.md 4.9.4)
+    const sends = D.K3 ? [] : lab.resend_palettes(want);
     let eye = null;
     // H-EYESTATE on every switch (fix3; LV too): the eye state follows the shown device (lv-no-eyestate
     // skips it for LV; eye-inverted swaps the states)
     if (cause === 'eye' || this.opts.mutant !== 'lv-no-eyestate') {
       const state = this.opts.mutant !== 'eye-inverted' ? lookup(EYE_STATE, want) : 3 - lookup(EYE_STATE, want);
-      lab.call(EYE_SET, { d0: state }, null, null, 20000);
-      eye = lab.sim.read(EYE_WORD, 1)[0];
-      if (eye !== state) throw new PlayError(`H-EYESTATE: ${h8(EYE_SET)}(${state}) left ${h8(EYE_WORD)} = ${eye}`);
+      if (D.K3 && isUnmapped(EYE_SET)) {
+        // S-EYEWORD (kind 3): the eye-state setter is not placed on these bodies, so the lab writes the state word the
+        // setter writes on E143 (EYE_WORD, placed); nothing native to check it against (docs/hle-gaps/4.9.md 4.9.4)
+        lab.sim.write(EYE_WORD, Uint8Array.of(state));
+        eye = state;
+        this.eye_word_writes = (this.eye_word_writes ?? 0) + 1;
+      } else {
+        lab.call(EYE_SET, { d0: state }, null, null, 20000);
+        eye = lab.sim.read(EYE_WORD, 1)[0];
+        if (eye !== state) throw new PlayError(`H-EYESTATE: ${h8(EYE_SET)}(${state}) left ${h8(EYE_WORD)} = ${eye}`);
+      }
     }
     this.device = want;
     const np0 = lab.panels.length;
@@ -3777,7 +3804,7 @@ export class PlaySession extends N.NavSession {
     // application's; under control camapp 3, where the components write the state themselves (0x50ca4ae1), also
     // the second reads that state 0 reaches (MODULE9_SECOND_READS), not the other readers of the session's
     // S-TAKEOVER scope (camapp.mjs CMP_MODULE9_READERS: none is read at a switch, X; docs/hle-gaps/4.3.md 4.3.6)
-    const may = new Set([MM.TAKEOVER_READERS[0], ...CA_MODULE9_READERS,
+    const may = new Set([MM.TAKEOVER_READERS[0], ...CA_MODULE9_READERS, ...MODULE9_BODY_READERS,
       ...(this.camapp?.native_tra ? MODULE9_SECOND_READS : [])]);
     if (reads.some((x) => !may.has(x))) problems.push(`module 9 read from ${show(reads.map(hex))}`);
     const tp_mask = this.tp_mask_check(tp_watch, problems);
@@ -3853,7 +3880,7 @@ export class PlaySession extends N.NavSession {
     const shown = trace.map((t) => [t[1], '0x' + t[2].toString(16), typeof t[3] === 'number' ? '0x' + t[3].toString(16) : t[3]]).slice(0, 24);
     const problems = [];
     if (errlog.length) problems.push(`firmware error log: ${errlog.map(([c, , , caller]) => `${h8(c)} from ${caller}`).join('; ')}`);
-    const may = new Set([MM.TAKEOVER_READERS[0], ...CA_MODULE9_READERS, ...MODULE9_SECOND_READS]);
+    const may = new Set([MM.TAKEOVER_READERS[0], ...CA_MODULE9_READERS, ...MODULE9_SECOND_READS, ...MODULE9_BODY_READERS]);
     if (reads.some((x) => !may.has(x))) problems.push(`module 9 read from ${show(reads.map(hex))}`);
     // the screen after it is the firmware's (recorded, not a post-condition: the application's display change picks
     // it, e.g. it leaves the Super Control Panel for the shooting screen on the way to the EVF, X)
@@ -4205,6 +4232,10 @@ export class PlaySession extends N.NavSession {
   scene_frame(in_event = false) {
     const sc = this.scene, lv = this.lv;
     if (sc === null || !sc.liveview || lv === null) return;
+    // S-K3IMG: a GUI redraw takes IMG1 off on kind 3 (DMA7 bit 0x20); the lab's attach again, outside a device event
+    if (D.K3 && !in_event && lv.device === this.device && this.opts.mutant !== 'k3-no-img1' && !this.lab.k3_attached(this.device, lv.start)) {
+      this.lab.live_view_k3(this.device, lv.address, D.LV_SCALED[this.device][0]);
+    }
     if (this.recview_hold || this.playview_hold) return;   // S-RECVIEW / S-PLAYVIEW: the shown capture stays
     const direct = in_event ? lv.address : null;
     if (this.through_off) {                        // S-THROUGH: black until the application starts the through image
@@ -4258,10 +4289,11 @@ export class PlaySession extends N.NavSession {
   through_resend() {
     if (!this.through_restart) return false;
     this.through_restart = false;
-    if (this.opts.mutant === 'through-no-resend') return false;
+    if (this.opts.mutant === 'through-no-resend' || this.opts.mutant === 'k3-no-img1') return false;
     const lv = this.lv, sc = this.scene;
     if (lv === null || sc === null || !sc.liveview || this.through_off || lv.device !== this.device) return false;
-    if (this.lab.sim.u32(D.IMG_STATE + 3112 * lookup(D.DEVICE, lv.device).channel) === lv.start) return false;
+    // (kind 3: the lab's own IMG1 attach, S-K3IMG, whose state is the channel's registers, not IMG_STATE)
+    if (D.K3 ? this.lab.k3_attached(lv.device, lv.start) : this.lab.sim.u32(D.IMG_STATE + 3112 * lookup(D.DEVICE, lv.device).channel) === lv.start) return false;
     this.through_resends += 1;
     this.scene_attach();
     return true;
@@ -4283,7 +4315,9 @@ export class PlaySession extends N.NavSession {
     lab.through_permit(dev, 1);
     const address = lab.load_lv_frame(this.through_off ? this.black_frame() : this.scene_render(), SCENE_BANK, 1, D.LV_SCALED_CROP);
     const [src, dst, at] = D.LV_SCALED[dev];
-    const th = lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, D.LV_SCALED_CROP, src, dst, at));
+    // S-K3IMG: no TH API on kind 3 (docs/hle-gaps/4.9.md 4.9.4); the mutant k3-no-img1 leaves IMG1 as the firmware has it
+    const th = D.K3 ? (this.opts.mutant === 'k3-no-img1' ? { img0: address, start: address } : lab.live_view_k3(dev, address, src))
+      : lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, D.LV_SCALED_CROP, src, dst, at));
     if (th.img0 !== th.start) throw new PlayError(`S-SCENE: the TH API left img[0] = ${h8(th.img0)}, not the request's start ${h8(th.start)}`);
     this.lv = { device: dev, address, start: th.start, key: this.through_off ? 'through off' : null, step: null };
     // the VSC's histogram unit reads the bank at the end of the frame it measures: the scene's frame of that time

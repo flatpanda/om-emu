@@ -592,7 +592,9 @@ export class Player {
     if (mtime) used.push('A-INSNTIME', 'A-TIMESLICE', 'H-RUNTOPAST', 'H-LABWAIT');   // machine-owned time (--time machine, the default)
     if (mtime && this.session?.cpu2) used.push('A-CORETIME', 'A-COREWAKE');   // ... with the other cores
     if (this.session?.lab?.sim?.m?.devices?.timer2) used.push('A-TMR2');                    // the E118 family's second timer unit
-    if (this.scene_used) used.push('S-SCENE', 'H-REQ');                                      // the image sensor stand-in's live view
+    // the image sensor stand-in's live view: through the TH API (H-REQ), or on the kind-3 VSC the lab's IMG1 attach
+    if (this.scene_used) used.push('S-SCENE', ...(this.session?.lab?.img_path?.includes('S-K3IMG') ? ['S-K3IMG'] : ['H-REQ']));
+    if (this.session?.eye_word_writes) used.push('S-EYEWORD');                             // kind 3: the eye state written by the lab
     if (this.session?.dpc_init && !this.session?.lens) used.push('H-DPCINIT', 'A-DPC-1');  // the deferred calls' init at the bring-up (the lens's below)
     if (this.session?.lab?.queue_bind) used.push('H-QUEUEBIND');                            // the queue bind tables' init (display.mjs boot_time)
     if (this.session?.lab?.stage0) used.push('H-STAGE0');                                  // the stage 0_3..0_l's other calls (display.mjs boot_time)

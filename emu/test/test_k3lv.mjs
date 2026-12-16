@@ -1,0 +1,114 @@
+// S-K3IMG and the display switch on the kind-3 VSC (the E118 family; src/lab/display.mjs live_view_k3, src/lab/play.mjs
+// live_switch and connect; src/fw/models.mjs connect_state_at, tp_mask_shooting, module9_switch_readers;
+// docs/hle-gaps/4.9.md 4.9.4):
+//   k3lvUnits    (firmware-free) the hand values are E118's alone (every other body keeps E143's rule); the kind-3 flag
+//                is the E118 family's alone
+//   k3lvSession  (firmware) on the body of OM_EMU_MODEL (bin/test.mjs runs E118 in a process of its own), from the
+//                shooting screen (panel 10): live view on puts the scene on the TFT (the frame differs from live view off)
+//                with the lab's IMG1 attach in the channel; the eye sensor switches to the EVF (1024 x 768, the attach
+//                follows) and back to the TFT with H-CONNECT, H-EYESTATE, A-TPMASK-1 and the module 9 check all on; live
+//                view off takes the scene away, and the switches pass without it; S-K3IMG and S-EYEWORD are listed in
+//                use (H-REQ not). Negative controls: the mutant k3-no-img1 (no attach) leaves the live-view frame
+//                as with live view off; the mutant k3-connect-131 (E143's index, 0x9622 on E118) fails H-CONNECT
+//   node emu/test/test_k3lv.mjs [--units] [--session]          (OM_EMU_MODEL=E118 for the session)
+const J = JSON.stringify;
+
+export async function k3lvUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODELS } = await import('../src/fw/models.mjs');
+  for (const [key, want] of [['connect_state_at', 12], ['tp_mask_shooting', 0x1F1], ['module9_switch_readers', [0x506ADC1B]]]) {
+    const giving = Object.entries(MODELS).filter(([, m]) => m[key] !== undefined).map(([k, m]) => [k, m[key]]);
+    ok(J(giving) === J([['E118', want]]), `only E118 gives ${key}, ${J(want)}: ${J(giving)}`);
+  }
+  const { FAMILIES } = await import('../src/fw/board.mjs');
+  const k3 = Object.entries(FAMILIES).filter(([, f]) => f.vsc?.kind === 3).map(([k]) => k);
+  ok(J(k3) === J(['E118']), `the kind-3 VSC is the E118 family's alone: ${J(k3)}`);
+  return { checks, bad };
+}
+
+async function run(mutant) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { SdCard } = await import('../src/lab/sdcard.mjs');
+  const card = new SdCard(), holder = { open: () => card, save() {} };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant },
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: holder });
+  const r = { steps: [] };
+  try {
+    pl.open_session();
+    const s = pl.session;
+    const idle = (ms) => { const to = s.lab.lab_time() + ms * 1e6; while (s.lab.lab_time() < to) s.idle_slice(Math.min(to, s.lab.lab_time() + 50e6)); };
+    const hash = (f) => createHash('sha256').update(Uint32Array.from(f[2])).digest('hex').slice(0, 16);
+    const step = (name, fn) => {
+      try {
+        fn();
+        const f = s.frame('boundary');
+        r.steps.push({ name, device: s.device, size: [f[0], f[1]], sha: hash(f),
+          attached: s.lv ? s.lab.k3_attached(s.device, s.lv.start) : null });
+      } catch (e) { r.steps.push({ name, error: e.message.slice(0, 300) }); }
+    };
+    idle(5000);                                    // past the start's panel 206 to the shooting screen (panel 10)
+    r.panel = s.lab.panels.at(-1)?.[1];
+    step('tft', () => {});
+    step('lv on', () => { pl.run_input({ type: 'scene', change: { liveview: true } }); idle(500); });
+    step('evf', () => { pl.run_input({ type: 'switch', id: 'eye', value: 1 }); idle(800); });
+    step('tft again', () => { pl.run_input({ type: 'switch', id: 'eye', value: 0 }); idle(800); });
+    step('lv off', () => { pl.run_input({ type: 'scene', change: { liveview: false } }); idle(500); });
+    step('evf, lv off', () => { pl.run_input({ type: 'switch', id: 'eye', value: 1 }); idle(800); });
+    step('tft, lv off', () => { pl.run_input({ type: 'switch', id: 'eye', value: 0 }); idle(800); });
+    r.used = pl.stand_ins_in_use();
+  } catch (e) { r.error = e.message.slice(0, 500); }
+  try { pl.close_session(); } catch { /* closed */ }
+  return r;
+}
+
+export async function k3lvSession() {
+  const bad = [], notes = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { K3 } = await import('../src/lab/display.mjs');
+  if (!K3) return { checks: 1, bad: [`${MODEL}: not a kind-3 body (run with OM_EMU_MODEL=E118)`], notes };
+  const r = await run(undefined), n = await run('k3-no-img1'), c = await run('k3-connect-131');
+  const at = (x, name) => x.steps.find((t) => t.name === name) ?? {};
+  const errs = r.steps.filter((t) => t.error);
+  ok(!r.error && r.panel === 10 && !errs.length, `${MODEL}: every step without an error from panel 10 (${r.panel}): ${r.error ?? J(errs)}`);
+  ok(at(r, 'lv on').sha !== at(r, 'tft').sha && at(r, 'lv on').attached === true,
+    `${MODEL}: live view on changes the TFT frame, the lab's IMG1 attach in the channel: ${J([at(r, 'tft'), at(r, 'lv on')])}`);
+  ok(at(r, 'evf').device === 'evf' && J(at(r, 'evf').size) === J([1024, 768]) && at(r, 'evf').attached === true,
+    `${MODEL}: the eye sensor switches to the EVF, 1024 x 768, the attach following: ${J(at(r, 'evf'))}`);
+  ok(at(r, 'tft again').device === 'tft' && J(at(r, 'tft again').size) === J([720, 480]) && at(r, 'tft again').attached === true,
+    `${MODEL}: and back to the TFT, 720 x 480, attached: ${J(at(r, 'tft again'))}`);
+  ok(at(r, 'lv off').sha !== at(r, 'tft again').sha && at(r, 'lv off').attached === null
+    && at(r, 'evf, lv off').device === 'evf' && at(r, 'tft, lv off').device === 'tft',
+    `${MODEL}: live view off takes the scene away (no attach), and the switches pass without it: ${J([at(r, 'lv off'), at(r, 'evf, lv off'), at(r, 'tft, lv off')])}`);
+  ok(r.used?.includes('S-K3IMG') && r.used.includes('S-EYEWORD') && !r.used.includes('H-REQ'),
+    `${MODEL}: S-K3IMG and S-EYEWORD listed in use, H-REQ not: ${J(r.used)}`);
+  ok(!n.error && !at(n, 'lv on').error && at(n, 'lv on').sha === at(n, 'tft').sha && at(n, 'lv on').attached === false,
+    `${MODEL}, the mutant k3-no-img1: live view on leaves the TFT frame as with it off: ${n.error ?? J([at(n, 'tft'), at(n, 'lv on')])}`);
+  ok(/H-CONNECT 131:/.test(at(c, 'evf').error ?? ''), `${MODEL}, the mutant k3-connect-131: H-CONNECT fails at the switch: ${J(at(c, 'evf'))}`);
+  notes.push(`${MODEL}: ${J(r.steps)}`);
+  return { checks, bad, notes };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const argv = process.argv.slice(2), all = !argv.includes('--units') && !argv.includes('--session');
+  let n = 0;
+  if (all || argv.includes('--units')) {
+    const u = await k3lvUnits();
+    console.log(`S-K3IMG's hand values and bodies: ${u.checks - u.bad.length}/${u.checks}`);
+    u.bad.forEach((x) => console.log('  ', x));
+    n += u.bad.length;
+  }
+  if (all || argv.includes('--session')) {
+    const s = await k3lvSession();
+    console.log(`live view and the display switch on the kind-3 VSC: ${s.checks - s.bad.length}/${s.checks}`);
+    s.notes.forEach((x) => console.log('   note:', x));
+    s.bad.forEach((x) => console.log('  ', x));
+    n += s.bad.length;
+  }
+  process.exitCode = n ? 1 : 0;
+}

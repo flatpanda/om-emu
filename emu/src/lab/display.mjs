@@ -25,7 +25,8 @@ import { queueBindInit, stageZeroCalls } from '../fw/facts.mjs';
 // the model's VSC (src/fw/board.mjs; E143: 0x9bb80000, channels of 0x8000, the output block 0x9bb98000)
 // kinds 2 and 3 (LATER): the TFT and the EVF on channel 0, no output block; kind 3 has one timing bank for both
 // (src/dev/vsc.mjs), so the channel takes the line time of the device the session opens (DisplayLab.open)
-const BV = BOARD.vsc, GEN2 = BV.kind === 2, K3 = BV.kind === 3, LATER = GEN2 || K3;
+const BV = BOARD.vsc, GEN2 = BV.kind === 2, LATER = GEN2 || BV.kind === 3;
+export const K3 = BV.kind === 3;
 export const VSC = BV.base, VSC_CHANNEL = Array.from({ length: BV.channels }, (_, c) => BV.base + BV.stride * c);
 export const VSC_OUTBLOCK = LATER ? null : 0x9BB98000;
 export const OUTPUT = 0x89000000, DEBUG = 0x89800000, DOORBELL = 0x89810000, STUB = 0x89900000, DOORBELL_STUB = A(0xA2100400);
@@ -172,6 +173,9 @@ export const LV_BANKS = new Map([[0x0A, [0x98D4D800, 0x16F0800, 5]], [0x18, [0x9
   [0x0E, [0x95F6C800, 0x16F0800, 2]], [0x75, [0xEE087500, 0x16F0800, 5]]]);   // table order 0a, 18, 0e, 75
 export const LV_FROM_AREA = [5568, 2160];
 export const LV_STRIDE = 2 * LV_FROM_AREA[0];
+// S-K3IMG (kind 3, the E118 family): the lab's own live-view buffer in the scene bank's element, which the lab's IMG1
+// attach (DisplayLab.live_view_k3) shows: 1920 x 1080 YC422 rows, so the scene's 1620 x 1080 fits from x 0, y 0
+const LV_FROM_AREA_K3 = [1920, 1080], LV_STRIDE_K3 = 2 * LV_FROM_AREA_K3[0];
 export const TH_REQUEST_SIZE = 224;
 export const MM_UNALLOCATED = new Map([[0x08010004, 'MM handle -> address: bank element not allocated in the lab (observed, not decoded)'],
   [0x08010005, 'MM handle -> address: bank element not allocated in the lab (observed, not decoded)']]);
@@ -1220,6 +1224,14 @@ export class DisplayLab extends OsdLab {
   // Read (data null) or write `rows` rows of n bytes at bus base + r * stride, mapping the window once per 128 MiB
   // segment with the firmware's own functions.
   bus_rows(base, stride, n, rows, data = null) {
+    // kind 3: the MM element's address is DRAM in the bus space itself, with no window to map (the kind-3 bodies place no
+    // BUS_WINDOW, docs/hle-gaps/4.9.md 4.9.4); the rows go through the bus device
+    if (K3) {
+      const bus = this.sim.m.devices.bus;
+      if (!bus.span(base, (rows - 1) * stride + n)) throw new FirmwareError(`bus_rows: ${h8(base)} is not in the bus's memory`);
+      if (data !== null) { data.forEach((row, r) => bus.write(base + r * stride, row)); return []; }
+      return Array.from({ length: rows }, (_, r) => { const buf = new Uint8Array(n); bus.read(base + r * stride, buf, 0, n); return buf; });
+    }
     const out = [], segMask = ~(BUS_SEGMENT - 1) >>> 0;
     let r = 0;
     while (r < rows) {
@@ -1246,6 +1258,11 @@ export class DisplayLab extends OsdLab {
   bus_address(bank, element) {
     const handle = bank << 8 | element;
     const address = this.step(`MM handle 0x${fx(handle, 4)} -> address (0x50534dd1)`, () => this.call(MM_ADDRESS, { d0: handle }).d0 >>> 0, [], [...MM_UNALLOCATED.keys()]);
+    // kind 3: E143's bank table (LV_BANKS) is not this build's; the element only has to hold the lab's buffer in the bus
+    if (K3) {
+      if (!this.sim.m.devices.bus.span(address, LV_FROM_AREA_K3[1] * LV_STRIDE_K3)) throw new FirmwareError(`0x50534dd1(0x${fx(handle, 4)}) = ${h8(address)}: no ${show(LV_FROM_AREA_K3)} buffer there in the bus's memory`);
+      return address;
+    }
     const [base, size, count] = LV_BANKS.get(bank);
     if (!(element >= 1 && element <= count) || address !== base + (element - 1) * size) {
       throw new FirmwareError(`0x50534dd1(0x${fx(handle, 4)}) = ${h8(address)}, table ${h8(LV_BANK_TABLE)} gives ${h8(base + (element - 1) * size)}`);
@@ -1255,29 +1272,72 @@ export class DisplayLab extends OsdLab {
   // Write a test frame into live-view bank `bank` element `element` at buffer pixel `crop`, through the bus window.
   // direct: the element's address, known from an earlier load; the rows then go through the bus device, with no
   // firmware call and no bus-window mapping (a load made inside a device event, play.mjs scene_frame).
+  // kind 3: the lab's own buffer (S-K3IMG: LV_FROM_AREA_K3, the frame at x 0, y 0; its IMG1 attach does the crop's work)
   load_lv_frame(frame, bank = 0x0A, element = 1, crop = [0, 0], direct = null) {
-    const [width, height, rows] = frame, [x, y] = crop;
-    if (x % 2 || x + width > LV_FROM_AREA[0] || y + height > LV_FROM_AREA[1]) {
-      throw new ValueError(`${width}x${height} at ${show(crop)} does not fit the ${show(LV_FROM_AREA)} live-view buffer`);
+    const [width, height, rows] = frame, [x, y] = K3 ? [0, 0] : crop;
+    const area = K3 ? LV_FROM_AREA_K3 : LV_FROM_AREA, stride = K3 ? LV_STRIDE_K3 : LV_STRIDE;
+    if (x % 2 || x + width > area[0] || y + height > area[1]) {
+      throw new ValueError(`${width}x${height} at ${show([x, y])} does not fit the ${show(area)} live-view buffer`);
     }
     const address = direct ?? this.bus_address(bank, element);
-    const base = address + y * LV_STRIDE + 2 * x;
-    if (direct === null) this.bus_rows(base, LV_STRIDE, 2 * width, height, rows);
+    const base = address + y * stride + 2 * x;
+    if (direct === null) this.bus_rows(base, stride, 2 * width, height, rows);
     else {
       const bus = this.sim.m.devices.bus;
-      if (!bus.span(base, (height - 1) * LV_STRIDE + 2 * width)) throw new FirmwareError(`load_lv_frame: ${h8(base)} is not in the bus's memory`);
-      rows.forEach((row, r) => bus.write(base + r * LV_STRIDE, row));
+      if (!bus.span(base, (height - 1) * stride + 2 * width)) throw new FirmwareError(`load_lv_frame: ${h8(base)} is not in the bus's memory`);
+      rows.forEach((row, r) => bus.write(base + r * stride, row));
     }
-    this.img = { width, height, base, stride: LV_STRIDE, sha256: this._sha(rows), bus: true, bank, element, crop: [x, y], address };
+    this.img = { width, height, base, stride, sha256: this._sha(rows), bus: true, bank, element, crop: [x, y], address };
     return address;
   }
   // Native 0x501c40d0(d0 = mask, d1 = on): the through permit the TH API checks (0x501c41a5).
+  // Kind 3: none (null); its permit takes no device mask (DEVICE's note) and the lab's IMG1 attach (live_view_k3) does not
+  // go through the TH API that checks it.
   through_permit(device, on) {
+    if (K3) return null;
     const mask = deviceMask(device);
     this.step(`through permit 0x501c40d0(mask ${mask}, ${on})`, () => this.call(THROUGH_PERMIT, { d0: mask, d1: on }));
     const word = this.sim.u32(PERMIT_WORD);
     if (!!(word & mask) !== !!on) throw new FirmwareError(`through permit ${h8(PERMIT_WORD)} = 0x${word.toString(16)} after 0x501c40d0(${mask}, ${on})`);
     return word;
+  }
+  // S-K3IMG (kind 3, the E118 family): the live view's IMG1 attach. Those bodies place neither the TH API nor the bus
+  // window (docs/hle-gaps/4.9.md 4.9.4), so the lab writes the channel's IMG1 registers itself: the buffer (DMA9) and
+  // stride (DMA15), the window from the channel's view (AREA22..24 into AREA1..3), the scaler steps for src onto the view
+  // (RSZ1..4), YC422 at the full level (IMGCTL1) and IMG1 on (DMA7 bit 0x20). Returns {img0, start} as live_view does.
+  live_view_k3(device, address, src) {
+    const c = lookup(DEVICE, device).channel, base = VSC_CHANNEL[c];
+    const a22 = this.sim.u32(base + 0x0F8), a23 = this.sim.u32(base + 0x0FC), a24 = this.sim.u32(base + 0x100);
+    const ox = a22 >>> 16, vw = a22 & 0xFFFF, oy = a23 >>> 16, vh = a24 & 0xFFFF;
+    const [sw, sh] = src;
+    const stepH = vw === sw ? 4096 : Math.floor(((sw - 1) * 4096) / vw);
+    const stepV = vh === sh ? 4096 : Math.floor(((sh - 1) * 4096) / vh);
+    const rszCtl = (stepH !== 4096 ? 1 : 0) | (stepV !== 4096 ? 0x10 : 0);
+    const vsc = this.sim.m.devices.vsc, ch = vsc.ch[c], mf = vsc.mFlags(c);
+    const wreg = (off, val) => {
+      vsc.write(c * BV.stride + off, val, 4, false);
+      if (ch.latched) { ch.m[off / 4] = val >>> 0; vsc.dbg[mf + off / 4] = 1; }
+    };
+    wreg(0x038, address >>> 0);                                  // DMA9: IMG1's buffer
+    wreg(0x050, LV_STRIDE_K3 / 64);                              // DMA15: its stride, in 64 B
+    wreg(0x0A4, (ox << 16) | vw);                                // AREA1
+    wreg(0x0A8, (oy << 16) | oy);                                // AREA2
+    wreg(0x0AC, vh);                                             // AREA3
+    wreg(0x104, rszCtl);                                         // RSZ1
+    if (rszCtl & 1) wreg(0x108, stepH);                          // RSZ2: the horizontal step
+    wreg(0x10C, 0);                                              // RSZ3
+    if (rszCtl & 0x10) wreg(0x110, stepV);                       // RSZ4: the vertical step
+    wreg(0x194, 0x100);                                          // IMGCTL1: format 0 (YC422), level 0x100
+    wreg(0x030, this.sim.u32(base + 0x030) | 0x20);              // DMA7: IMG1 on
+    this.img_attach.set(c, { regs: null, src: [...src], base: address >>> 0, stride: LV_STRIDE_K3, path: 'K3', frame: this._frame_rect() });
+    this.img_path = 'kind-3 VSC IMG1, the lab\'s attach (S-K3IMG)';
+    return { img0: address >>> 0, start: address >>> 0 };
+  }
+  // whether the lab's kind-3 IMG1 attach is still on the device's channel: its buffer in DMA9 and IMG1 on (a GUI redraw
+  // clears DMA7 bit 0x20)
+  k3_attached(device, start) {
+    const base = VSC_CHANNEL[lookup(DEVICE, device).channel];
+    return (this.sim.u32(base + 0x038) >>> 0) === start && !!(this.sim.u32(base + 0x030) & 0x20);
   }
   // Native call of the through-image API 0x501c3f4d with `request` (ThRequest) in harness memory; records the attach
   // for the A6 guard when the firmware stored this request's start address as the channel's img[0]. Returns the
@@ -1441,6 +1501,8 @@ export class DisplayLab extends OsdLab {
       // on A12)
       // kind 2 and 3's IMG2 / IMG3 have no attach either: vsccompose2.mjs draws them only at 1:1 and refuses a scaled one
       if (p > 0 && (BOARD.vsc.kind === 2 || BOARD.vsc.kind === 3)) continue;
+      // the lab's own kind-3 IMG1 attach (S-K3IMG) has no firmware fit to check
+      if (K3 && p === 0 && this.img_attach.get(c)?.path === 'K3') continue;
       if (p > 0 && this.unscaled(c, p)) continue;
       const regs = name === 'IMG1' ? this.img_steps(c, true) : null;
       let fit = name === 'IMG1' ? (this.decoded_fit(c, regs) ?? this.img_attach.get(c) ?? null) : null;

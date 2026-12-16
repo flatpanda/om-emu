@@ -138,7 +138,7 @@ export const osdCol = (i, sh) => Math.floor((i * sh + 2048) / 4096);
 const ycComp = (b, x, comp) => (comp === 0 ? b[2 * x] : b[4 * (x >>> 1) + (comp === 1 ? 1 : 3)]);
 // imgRow: output pixel i from source column s = i * sh >> 12 and the fraction f = i * sh & 4095 (S and F
 // precomputed per plane), two taps when f != 0: (a * (4096 - f) + b * f + 2048) >> 12 per component
-function imgRow(b, w, S, F, out) {
+export function imgRow(b, w, S, F, out) {
   for (let i = 0; i < w; i++) {
     const s = S[i], f = F[i];
     let word = 0;

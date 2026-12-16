@@ -1589,6 +1589,12 @@ export const MODELS = {
     // 'E-M5MarkII', the firmware's count and directory entry; docs/model-survey.md finding 146)
     rec_native: true,
     board: { family: 'E118' },
+    // S-ANIMATION (src/lab/camapp.mjs): the event that ends SS_MENU_LV/ID_ST_ANIMATION, EVT_END_ANIMATION, posted through
+    // GESetEvent. Its number from the firmware's event-name table (src/lab/play.mjs EV_NAMES): the entry at 0x60fa79f0
+    // is {0x9ac9, 0x60fa67b9 -> "EVT_END_ANIMATION"} (D). Under camapp 1 nothing posts it: a press of right on the
+    // shooting screen enters ID_ST_ANIMATION and every later key leaves it there (X: test/test_animend.mjs, its mutant
+    // no-animation-end; docs/hle-gaps/4.1.md 4.1.50). Checked on E118 only
+    animation_end: 0x9AC9,
     // through E122 (port_via): the family's reference, whose overrides it takes over (the evidence at E122's entry)
     port_via: 'E122',
     // as E122's (src/fw/models.mjs E122, the evidence there): the reset path's early driver inits, the table walk

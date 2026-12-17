@@ -847,17 +847,7 @@ export const LENS_MOUNT = fact('lens.mount', true);
 // and on the TG-5 the zoom number byte it reads with its variable init's first value (fact lens.focal,
 // src/fw/facts.mjs builtinFocal; S-ZOOMNO); null with a lens mount
 export const LENS_FOCAL = fact('lens.focal', null);
-// S-LENS's attach and valid flags: E143's bytes, or the body's own words where its models.mjs entry gives them
-// (lens_flags: E118's lens 0 connection word and lens 0 mount slot, 16-bit, the evidence there); the port has neither
-// there, and E143's addresses are plain RAM of that build
-const LENS_FLAGS = MODEL_INFO.lens_flags ?? null;
-const LENS_ATTACHED = LENS_FLAGS?.attach ?? A(0xA32D4B9A), LENS_VALID = LENS_FLAGS?.valid ?? A(0xA32D4B98);
-const LENS_RECORD = A(0xA32CAA8C), LENS_READY = A(0xA32D4B94);
-// a flag set: E143's byte, or the body's 16-bit word; the mutant lens-flags-e143 writes E143's bytes at E143's addresses
-// on such a body too (the behaviour before lens_flags)
-const lensFlag = (v) => (LENS_FLAGS ? pack('<H', v) : Uint8Array.of(v));
-const lensFlagAt = (mutant, which) => (mutant === 'lens-flags-e143' ? [A(which === 'attach' ? 0xA32D4B9A : 0xA32D4B98), Uint8Array.of(1)]
-  : [which === 'attach' ? LENS_ATTACHED : LENS_VALID, lensFlag(1)]);
+const LENS_ATTACHED = A(0xA32D4B9A), LENS_VALID = A(0xA32D4B98), LENS_RECORD = A(0xA32CAA8C), LENS_READY = A(0xA32D4B94);
 // S-LENS: the driver's static record and its current copies (0x502ac60b), commits and derived values; a build whose
 // driver init points the record at a static buffer of its own has that buffer read (src/fw/facts.mjs lensStatic), the
 // others keep E143's
@@ -1248,7 +1238,7 @@ export class CamApp {
     this.media?.flags();                                                            // and the media flags (media.mjs)
     if (!s.storage) lab.sim.write(CARD_DETECT.table, pack('<H', CARD_INSERTED));    // natively: the DCF card-in (storage.mjs)
     if (this.slens()) {                                                             // S-LENS
-      lab.sim.write(...lensFlagAt(s.opts.mutant, 'attach'));
+      lab.sim.write(LENS_ATTACHED, Uint8Array.of(1));
       lab.sim.write(LENS_READY, Uint8Array.of(1));
     }
     const rv = fact('recview', RECVIEW_E143);                                       // S-RVSTANDBY
@@ -1327,7 +1317,7 @@ export class CamApp {
   lens_mount() {
     const lab = this.s.lab, sim = lab.sim;
     const u16 = (v) => pack('<H', v & 0xFFFF);
-    sim.write(...lensFlagAt(this.s.opts.mutant, 'valid'));
+    sim.write(LENS_VALID, Uint8Array.of(1));
     const record = lensStatic();
     sim.write(LENS_RECORD, pack('<I', record));
     sim.write(LENS_STATE, pack('<I', 0x8000));                    // L_STATUS_M

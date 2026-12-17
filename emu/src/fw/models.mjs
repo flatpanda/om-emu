@@ -1595,18 +1595,6 @@ export const MODELS = {
     // shooting screen enters ID_ST_ANIMATION and every later key leaves it there (X: test/test_animend.mjs, its mutant
     // no-animation-end; docs/hle-gaps/4.1.md 4.1.50). Checked on E118 only
     animation_end: 0x9AC9,
-    // S-LENS's attach and valid flags (src/lab/camapp.mjs LENS_FLAGS), 16-bit words per lens, lens 0's (D: the code;
-    // X: the session, docs/hle-gaps/4.4.md 4.4.8). The port places neither E143 byte (0xa32d4b9a, 0xa32d4b98), so S-LENS
-    // wrote E143's addresses, plain RAM here, and the lens record getter answered null with the 12-40 mounted.
-    // attach: the lens connection word. The record getter 0x5012eefb (lensMount's G, src/fw/facts.mjs: E143's attach
-    // flag is its first call's word) calls 0x50126f64 first, `exthu d0; add d0,d0; mov 0xa1c00364,a0; movhu (d0,a0),d0`,
-    // and returns lens 0's record (0xa1c00608) only where it is non-zero; 0x50126f71 / 0x50126f88 clear it. On the
-    // camera it read 1 with a lens on (a RAM read of 0xa1c00364, 2026-12-15).
-    // valid: the lens 0 mount slot. 0x5012a6b1 / 0x5012a6bf store 1 in 0x6182d0cc (lens 0) and 0x6182d0ce (lens 1) by
-    // the mount case, and 0x5012a6ce clears both and calls 0x50126f71; 0x5012a866 answers 1 for lens 0 alone, 2 for
-    // lens 1 alone, 3 for both. E143's single valid byte has no one counterpart; lens 0's slot is S-LENS's 12-40's.
-    // Checked on E118 only
-    lens_flags: { attach: 0xA1C00364, valid: 0x6182D0CC },
     // H-CONNECT's connect state (src/lab/menu.mjs b2_snapshot): the word at +12 of the common display record
     // *(0x615e9b18), not E143's +16: it follows SetConnectState (0x50ba678b) 2 -> 5 -> 2 over a switch to the EVF and
     // back, where +16 stays 0xffff0000 (X: a Player session, the record dumped after each switch; docs/hle-gaps/4.9.md
@@ -1643,6 +1631,8 @@ export const MODELS = {
     // S-TPREGLIST) and controller version (src/lab/touchpanel.mjs 0x1c14)
     frame_plane: null,
     overrides: {
+      '0xa32d4b9a': { to: '0xa1c00364', why: 'S-LENS\'s attach flag (src/lab/camapp.mjs LENS_ATTACHED; LENS_DRIVER_E143 flags.attach): lens 0\'s connection word, u16 per lens. facts.mjs takes E143\'s attach flag as the word the record getter\'s first call reads (lensDriver, through lensMount\'s G); E118\'s G 0x5012eefb first calls 0x50126f64, `exthu d0; add d0,d0; mov 0xa1c00364,a0; movhu (d0,a0),d0`, and returns lens 0\'s record (0xa1c00608) only where it is non-zero; 0x50126f71 / 0x50126f88 clear it (D). On the camera it read 1 with a lens on (X, a RAM read, 2026-12-15). The map places neither E143 byte, so S-LENS wrote 0xa32d4b9a itself, plain RAM here, and G answered null with the 12-40 mounted (X; docs/hle-gaps/4.4.md 4.4.8)' },
+      '0xa32d4b98': { to: '0x6182d0cc', why: 'S-LENS\'s valid flag (src/lab/camapp.mjs LENS_VALID; LENS_DRIVER_E143 flags.valid): lens 0\'s mount slot, u16 per lens. The mount case stores 1 in 0x6182d0cc (lens 0) and 0x6182d0ce (lens 1) at 0x5012a6b1 / 0x5012a6bf, and 0x5012a6ce clears both and calls 0x50126f71; 0x5012a866 answers 1 for lens 0 alone, 2 for lens 1 alone, 3 for both (D). E143\'s single valid byte has no one counterpart; lens 0\'s slot is the one S-LENS\'s 12-40 takes (docs/hle-gaps/4.4.md 4.4.8)' },
       '0x5014b7c7': { to: '0x5016558b', why: 'the dial init (DIAL_INIT): the dial module init, which sets up the dial slots from 0xa1c184a8 with the fixed id table 0x601b1e58 (D); E122\'s, which selects a table by board, does not carry (menu)' },
       '0x5002e758': { to: '0x5004c674', why: 'LEVEL_HANDLERS[2]: the kernel\'s level-handler table kcb[88] after its init holds 0x5004c674 (X); the leg map put levels 2 and 3 on level 1\'s handler and levels 4 and 5 one handler late (irq)' },
       '0x5002e715': { to: '0x5004c636', why: 'LEVEL_HANDLERS[3]: the kernel\'s level-handler table kcb[88] after its init holds 0x5004c636 (X); the leg map put levels 2 and 3 on level 1\'s handler and levels 4 and 5 one handler late (irq)' },

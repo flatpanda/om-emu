@@ -1595,6 +1595,14 @@ export const MODELS = {
     // shooting screen enters ID_ST_ANIMATION and every later key leaves it there (X: test/test_animend.mjs, its mutant
     // no-animation-end; docs/hle-gaps/4.1.md 4.1.50). Checked on E118 only
     animation_end: 0x9AC9,
+    // S-LENS's focus distance (src/lab/camapp.mjs LENS_FOCUS): where in the lens driver's state block (S-LENS's
+    // LENS_STATE, 0xa1c0037c here) the mounted lens's focus distance is kept, a u32 in mm. The state commit 0x5012f1ee
+    // copies the block's 142 words to the record from +4 (D), so +8 is the record's +0x0c; on the camera with a 20 mm
+    // prime that word read 0xffffffff before an AF and 3660 after one (X, RAM reads; the yogihybo/Olympus-EM5ii-Firmware
+    // notes 29 section 2). The serial driver fills the block through the pointer 0x5012ef57 hands it (0: the state,
+    // 1: the character, 2: the zoom entry, D), so no code names the word itself. Checked on E118 only; E143's block
+    // also starts the record at +4 (its commit 0x502ac838, D), but what its +8 holds is not read
+    lens_focus: 8,
     // H-CONNECT's connect state (src/lab/menu.mjs b2_snapshot): the word at +12 of the common display record
     // *(0x615e9b18), not E143's +16: it follows SetConnectState (0x50ba678b) 2 -> 5 -> 2 over a switch to the EVF and
     // back, where +16 stays 0xffff0000 (X: a Player session, the record dumped after each switch; docs/hle-gaps/4.9.md

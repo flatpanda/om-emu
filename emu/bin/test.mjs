@@ -1200,6 +1200,17 @@ if (take("the lens flags")) {
   [...lu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += lu.bad.length + (r.status === 0 ? 0 : 1);
 }
+// S-LENS's focus distance in E118's lens record (test_lensfocus.mjs): its units here, E118 in a process of its own
+if (take("the lens focus distance")) {
+  const { lensfocusUnits } = await import('../test/test_lensfocus.mjs');
+  const rRun = spawnPool(process.execPath, [new URL('../test/test_lensfocus.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E118' } });
+  const fu = await lensfocusUnits();
+  const r = await rRun;
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
+  console.log(`the lens focus distance: units ${fu.checks - fu.bad.length}/${fu.checks}; E118 ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  [...fu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += fu.bad.length + (r.status === 0 ? 0 : 1);
+}
 // a power-on with the first card slot empty and the media status around a removal (test_nocard.mjs): its units, E143
 // here, E147 in a process of its own
 if (take("no card at the start, the media status")) {

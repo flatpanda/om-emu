@@ -859,6 +859,9 @@ const lensZoomTable = () => fact('lens_record.zoom_table', LENS_ZOOM_TABLE_E143)
 const LENS_DERIVE = [A(0x502A63C2), A(0x50129A3E), A(0x50129980), A(0x501299A2)], LENS_FOCAL_NOW = A(0x50129980);
 const LENS_ID = [0x00, 0x00, 0x19, 0x10, 0x00, 0x00], LENS_NAME = '12-40mm F2.8 PRO';
 const LENS_ZOOM = [12, 14, 17, 20, 25, 30, 35, 40], LENS_AP = [761, 2283];    // mm; APEX x 256 (F2.8, F22)
+// S-LENS: the focus distance's place in the state block, a u32 in mm, where a body gives it (src/fw/models.mjs
+// lens_focus: E118's +8, the evidence there); null elsewhere, where S-LENS keeps no focus distance
+const LENS_FOCUS = MODEL_INFO.lens_focus ?? null;
 // S-EXPOSE: the AE result objects (one per metering mode), the setter, the plan and its output
 const BV_OBJECTS = [0xC12A, 0xC0BA, 0xC0CA], PROP_SET = A(0x5004188B), EXPOSE_CALC = A(0x50597E82);
 const AE_PLAN = A(0x62A919DC), PLAN = { tv: 6, sv: 10, av: 14 }, STATE_SHOOTING = 0x0108;
@@ -1335,6 +1338,7 @@ export class CamApp {
     const table = lensZoomTable();
     LENS_ZOOM.forEach((fl, i) => { if (i) entry(record + table + 16 * i, fl); });
     this.zoom = 0;
+    this.focus_mm = null;
     for (const f of LENS_DERIVE) lab.call(f, null, null, null, 200000);
   }
   // S-CARD: the lens's focal length in mm now (a capture's): the native lens's zoom (lens.mjs), S-LENS's zoom step, or
@@ -1368,6 +1372,17 @@ export class CamApp {
     lab.call(LENS_FOCAL_NOW, null, null, null, 200000);
     this.zoom = z;
   }
+  // S-LENS: the scene's focus distance in the driver's state block (LENS_FOCUS), committed to the record, where the
+  // body gives its place; a native lens keeps its own (lens.mjs)
+  lens_focus(focus_m) {
+    if (LENS_FOCUS === null || !this.slens()) return;
+    const mm = Math.min(Math.round(focus_m * 1000), 0xFFFFFFFE);    // 0xffffffff is the driver's "no distance"
+    if (mm === this.focus_mm) return;
+    const lab = this.s.lab;
+    lab.sim.write(LENS_STATE + LENS_FOCUS, pack('<I', mm));
+    lab.call(LENS_COMMIT_STATE, null, null, null, 200000);
+    this.focus_mm = mm;
+  }
   // S-EXPOSE: the camera's exposure plan for the scene's brightness; null before the application has started or off
   // the shooting screen (the last plan stays)
   expose() {
@@ -1375,6 +1390,7 @@ export class CamApp {
     if (!this.started || lab.state() !== STATE_SHOOTING) return this.plan ?? null;
     const sc = s.scene ?? SC.defaultScene();
     this.lens_zoom(sc.lens.focal_mm);
+    if (s.opts.mutant !== 'no-lens-focus') this.lens_focus(sc.lens.focus_m);
     const bv = Math.round((sc.ev - 5) * 256);
     for (const id of BV_OBJECTS) lab.call(PROP_SET, { d0: id, d1: 0, a0: 0, a1: bv & 0xFFFF }, null, null, 2000000);
     lab.call(EXPOSE_CALC, { d0: 0 }, null, null, 20000000);

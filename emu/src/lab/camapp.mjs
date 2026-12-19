@@ -864,7 +864,8 @@ const LENS_ZOOM = [12, 14, 17, 20, 25, 30, 35, 40], LENS_AP = [761, 2283];    //
 const LENS_FOCUS = MODEL_INFO.lens_focus ?? null;
 // S-EXPOSE: the AE result objects (one per metering mode), the setter, the plan and its output
 const BV_OBJECTS = [0xC12A, 0xC0BA, 0xC0CA], PROP_SET = A(0x5004188B), EXPOSE_CALC = A(0x50597E82);
-const AE_PLAN = A(0x62A919DC), PLAN = { tv: 6, sv: 10, av: 14 }, STATE_SHOOTING = 0x0108;
+// (the plan's Tv, Sv and Av: E143's offsets, or a body's own where it gives them, src/fw/models.mjs ae_plan: E118's)
+const AE_PLAN = A(0x62A919DC), PLAN = MODEL_INFO.ae_plan ?? { tv: 6, sv: 10, av: 14 }, STATE_SHOOTING = 0x0108;
 // S-ANIMATION: the event that ends a GUI animation state, where a body gives it (src/fw/models.mjs animation_end: E118's,
 // the evidence there); null elsewhere, where nothing is posted
 const ANIMATION_END = MODEL_INFO.animation_end ?? null;

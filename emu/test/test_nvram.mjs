@@ -168,7 +168,7 @@ export async function nvramPowerSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { MODEL, ON_LAB_MODEL } = await import('../src/fw/model.mjs');
+  const { MODEL, ON_LAB_MODEL, fact } = await import('../src/fw/model.mjs');
   const { B_WORDS, backupImageValid } = await import('../src/lab/menu.mjs');
   const out = path.join(J, `out/test-nvram-power-${MODEL}`);
   fs.rmSync(out, { recursive: true, force: true });
@@ -191,10 +191,11 @@ export async function nvramPowerSession() {
   ok(loaded(pl) === '[]' && prints(pl) === '["FlD.","BlD.","ElD.","MlD."]', `a fresh file: loaded ${loaded(pl)}, prints ${prints(pl)}`);
   if (ON_LAB_MODEL) pl.session.set(SID, VALUE);
   const rec = pl.power('off');
-  ok(rec?.power_off?.frames?.[0]?.cmd === '0x85' && pl.session === null, `the power lever's off runs the native power-off: ${JSON.stringify(rec?.power_off?.frames)}`);
+  const poweredOff = fact('scpu.backup', true) ? rec?.power_off?.frames?.[0]?.cmd === '0x85' : /^0x0104\b/.test(rec?.state_after ?? '');
+  ok(poweredOff && pl.session === null, `the power lever's off runs the native power-off: ${JSON.stringify(rec?.power_off?.frames ?? rec?.state_after)}`);
   const kept = JSON.parse(fs.readFileSync(file, 'utf8'));
   const words = B_WORDS.map((o) => kept.scpu?.[o]);
-  ok(words.every((w) => Number.isInteger(w)) && backupImageValid(words, 0x000A), `the file keeps the B image the power-off saved: ${JSON.stringify(kept.scpu)}`);
+  ok(words.every((w) => Number.isInteger(w)) && backupImageValid(words, fact('nvram.b_format', 0x000A)), `the file keeps the B image the power-off saved: ${JSON.stringify(kept.scpu)}`);
   pl = open(file);
   ok(loaded(pl) === '["M","E","B"]' && prints(pl) === '["FlD.","BlR.","ElR.","MlR."]', `the next start restores M, E and B: loaded ${loaded(pl)}, prints ${prints(pl)}`);
   ok(pl.session.lab.state() === gui, `the restored camera reaches the first start's screen: GUI 0x${pl.session.lab.state().toString(16)}, want 0x${gui.toString(16)}`);
@@ -202,7 +203,8 @@ export async function nvramPowerSession() {
   pl.close_session();
   // control 1: B's check word broken (the sum no longer 0): the bootstrap builds B from its template, and so does the lab
   const broken = path.join(out, 'broken.json');
-  fs.writeFileSync(broken, JSON.stringify({ ...kept, scpu: { ...kept.scpu, 8: (kept.scpu[8] ^ 0x10000) >>> 0 } }));
+  const b0 = B_WORDS[0];
+  fs.writeFileSync(broken, JSON.stringify({ ...kept, scpu: { ...kept.scpu, [b0]: (kept.scpu[b0] ^ 0x10000) >>> 0 } }));
   pl = open(broken);
   ok(loaded(pl) === '["M","E"]' && prints(pl) === '["FlD.","BlD.","ElR.","MlR."]', `a broken B image: loaded ${loaded(pl)}, prints ${prints(pl)}`);
   pl.close_session();

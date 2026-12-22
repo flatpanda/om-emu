@@ -1467,11 +1467,11 @@ if (take("the A53's ISC node-4 service (S-A53ISC)")) {
 }
 // the camera's non-volatile state kept between sessions (S-NVRAM): no date prompt, a setting kept across sessions;
 // bin/play.mjs keeping it by default per model, its opt-out, and --replay from the log's record; the power lever's off
-// and the next start on the same file (the B store in the SCPU words): E143 here, E146 and E147 each in a process of
-// its own (the model is fixed when the lab is imported)
+// and the next start on the same file (the B store in the SCPU words): E143 here, E146, E147 and E118 each in a
+// process of its own (the model is fixed when the lab is imported)
 if (take("non-volatile state (S-NVRAM)")) {
   const { nvramUnits, nvramSessions, nvramPowerSession, nvramHost } = await import('../test/test_nvram.mjs');
-  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+  const othersRun = Promise.all(['E146', 'E147', 'E118'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_nvram.mjs', import.meta.url).pathname, 'power'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));

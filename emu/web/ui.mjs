@@ -84,6 +84,24 @@ export async function cardPanelSteps(step, env) {
     { open: getEl('cardpanel').open, wasOpen, activeTab, prevTab, present: cEnd?.slot?.present ?? null });
 }
 
+// What a saved session holds (Save session; src/lab/sessionfile.mjs makes the file), the line under the buttons
+export const SAVE_NOTE = 'Save session writes a file for a report: every input to the camera with its time, the start options, the lens and the camera model and firmware version; '
+  + 'the camera\'s kept settings as they were when the session began, with anything entered in its menus, and this computer\'s date and time then; '
+  + 'a patch\'s file name and digests, not the patch. It holds no pictures and no other card files, no firmware, and no paths or account names of this computer. Nothing is sent: the file goes to your downloads.';
+// The name of a saved file: kind-MODEL-YYYYMMDD-HHMMSS.ext, in local time
+export function saveName(kind, model, ext, d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${kind}-${model}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${ext}`;
+}
+// The line after a save: the file, how to play it back, and what the replay will not show
+export function savedText(doc, name) {
+  const n = doc.inputs.filter((e) => e.input.type !== 'internal').length;
+  return `Saved ${name}: ${n} input${n === 1 ? '' : 's'}. To play it back: ${doc.replay.replace('FILE', name)}`
+    + (doc.phase === 'error' ? '. The session stopped with an error: the input it stopped at is not in the log, so describe it in the report' : '')
+    + (doc.card && !doc.card.blank ? '. The card was not blank when the session began and its files are not in the file' : '')
+    + (doc.inputs_dropped ? `. The first ${doc.inputs_dropped} inputs are no longer kept, so it cannot be played back` : '');
+}
+
 // The Shutter control's options, [label, seconds]
 export const SHUTTERS = [8000, 4000, 2000, 1000, 500, 250, 125, 60, 30, 15, 8, 4, 2].map((d) => [`1/${d}`, 1 / d]).concat([['1"', 1], ['2"', 2]]);
 // A shutter time as the Shutter control and its output write it: 1/250, 2".
@@ -1030,12 +1048,35 @@ export function createPlayerUI(host) {
     try {
       const r = await host.cardApi(`/api/card/file?path=${encodeURIComponent(path)}`);
       if (r.status !== 200) { note(`card ${path}: ${(await r.json()).error}`); return; }
-      const url = URL.createObjectURL(await r.blob()), a = document.createElement('a');
-      a.href = url; a.download = path.split('/').pop();
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      download(await r.blob(), path.split('/').pop());
     } catch (e) { note(`card ${path}: ${e.message}`); }
   }
+  // a blob to the browser's downloads
+  function download(blob, name) {
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  // ---- the session and the screen as files (GET /api/session-log: made between the lab's steps, the session goes on)
+  $('save-note').textContent = SAVE_NOTE;
+  $('save-session').onclick = async () => {
+    const say = (t) => { $('save-state').textContent = t; };
+    $('save-session').disabled = true;
+    say('saving the session…');
+    try {
+      const r = await host.api('/api/session-log'), blob = await r.blob(), d = JSON.parse(await blob.text());
+      if (r.status !== 200) { say(`the session was not saved: ${d.error}`); return; }
+      const name = saveName('session', d.model, 'json');
+      download(blob, name);
+      say(savedText(d, name));
+    } catch (e) { say(`the session was not saved: ${e.message}`); } finally { $('save-session').disabled = false; }
+  };
+  $('save-screen').onclick = () => {
+    if (!frameSeq) { $('save-state').textContent = 'no screen to save yet'; return; }
+    const name = saveName('screen', host.getModel()?.model ?? 'camera', 'png');
+    cv.toBlob((b) => { if (b) download(b, name); $('save-state').textContent = b ? `Saved ${name}: ${cv.width} x ${cv.height}` : 'the screen was not saved'; }, 'image/png');
+  };
   // the card input (S-MEDIA), then the card read again; the lab's refusal (another body, a busy media layer) is noted
   async function cardInput(action) {
     $('card-remove').disabled = $('card-insert').disabled = true;

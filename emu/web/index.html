@@ -140,9 +140,13 @@
   <button class="tb" id="pause">Pause time</button>
   <button class="tb" id="quit">Quit</button>
   <button class="tb" id="sound" title="The lab's sound (S-SHUTTERSND: the mechanical shutter's, synthesized), played once a key or a click on this page has started it">Sound on</button>
+  <button class="tb" id="save-session" title="The session so far as one file (session-MODEL-TIME.json) that node emu/bin/play.mjs --replay plays back. It holds the camera's kept settings and clock too: see the line below">Save session</button>
+  <button class="tb" id="save-screen" title="The camera's screen as it is now, as a PNG of its own size">Save screen</button>
   <div class="legend"><span><i style="border-color:var(--wired)"></i>wired</span><span><i style="border-color:var(--decoded)"></i>decoded only</span>
     <span><i style="border-color:var(--none);border-style:dashed"></i>not wired</span></div>
 </div>
+<p class="note" id="save-note"></p>
+<p class="note" id="save-state" role="status"></p>
 <details class="scene" id="scene">
   <summary>Scene and image sensor (S-SCENE stand-in)</summary>
   <p class="note">The camera's sensor, image pipeline, AF and release are not modelled. This stand-in renders a synthetic scene

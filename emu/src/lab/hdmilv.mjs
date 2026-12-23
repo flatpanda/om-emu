@@ -15,7 +15,7 @@
 // after S-THROUGH's restart, where the application took IMG1 off channel 0 meanwhile. The frames then follow by
 // themselves, since both channels fetch the one bank. With the device closed (the unplug) the attach and the permit are
 // dropped. The mutant hdmi-no-view sends nothing (test/test_hdmi.mjs hdmiLiveSession's control).
-import { ThRequest, HDMI_CHANNEL, HDMI_MASK, HDMI_TYPE, OPENED_WORD, PERMIT_WORD, IMG_STATE } from './display.mjs';
+import { ThRequest, HDMI_CHANNEL, HDMI_MASK, HDMI_TYPE, OPENED_WORD, PERMIT_WORD, IMG_STATE, IMG_STATE_STRIDE } from './display.mjs';
 import { FirmwareError } from './hle.mjs';
 import { hex8 } from '../util/hex.mjs';
 
@@ -42,7 +42,7 @@ export class HdmiView {
     if (!(lab.sim.u32(OPENED_WORD) & HDMI_MASK) || !lab.line_ns.has('hdmi')) { this.closed(); return; }
     if (!this.due || s.lv === null || !s.scene?.liveview || s.through_off || s.opts.mutant === 'hdmi-no-view') return;
     this.due = false;
-    if (this.start !== null && lab.sim.u32(IMG_STATE + 3112 * HDMI_CHANNEL) === this.start) return;     // it still holds it
+    if (this.start !== null && lab.sim.u32(IMG_STATE + IMG_STATE_STRIDE * HDMI_CHANNEL) === this.start) return;     // it still holds it
     lab.through_permit('hdmi', 1);
     const { crop, size } = this.source;
     const th = lab.live_view('hdmi', ThRequest.scaled(HDMI_TYPE, s.lv.address, crop, size, VIEW.size, VIEW.at));

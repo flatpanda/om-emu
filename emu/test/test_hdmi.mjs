@@ -42,13 +42,14 @@
 //                the DISPLAY task at PSW 0xf00 with 0x94's bits 7, 6, IRQ 239 taken after its read (A-HDMIDDCW); control:
 //                the write's bits set at its command, the handler takes them and the poll spins
 //   hdmiMenuSession  (firmware, E143, E146 or E147; docs/hle-gaps/4.9.md 4.9.9) the default control with --hdmi on and
-//                the cable in: MENU, DOWN, MENU, PLAY, INFO, PLAY, S1, S2, PLAY, PLAY, each step's channel 0 composed (A15 set here)
-//                with no error: the menu over the whole 1080p picture, the shooting screen as before it, playback under
-//                A20, the shot under A19, the picture taken as IMG1; the Dynamic Range and Mastering infoframe written
-//                once, by the menu, with its header, its checksum and its packet bits; no errlog outside the shot but
-//                the palette set's warning; the unplug back to the TFT. Controls: channel 0 without A20 refuses
-//                playback's HILIGHT1 (E143) and without A19 the shot's colours; with the infoframe's words refused, as the
-//                model had them, the menu ends the session at 0xea0
+//                the cable in: MENU, DOWN, MENU, PLAY, INFO, PLAY, S1, S2, PLAY, INFO five times (the detail view with its
+//                highlight unit), PLAY, each step's channel 0 composed (A15 set here) with no error: the menu over the
+//                whole 1080p picture, the shooting screen as before it, playback under A20, the shot under A19, the
+//                picture taken as IMG1; the Dynamic Range and Mastering infoframe written once, by the menu, with its
+//                header, its checksum and its packet bits; no errlog outside the shot but the palette set's warning;
+//                the unplug back to the TFT. Controls: channel 0 without A20 and A-HILIGHT-1 refuses playback's
+//                HILIGHT1 and without A19 the shot's colours; with the infoframe's words refused, as the model had them,
+//                the menu ends the session at 0xea0
 //   hdmiLiveSession  (firmware, E143, E146 or E147; the same) S-SCENE's live view on and the cable in: channel 0 shows
 //                the scene's middle 4:3 part, luma by luma, under the GUI, the TFT its own; a moving scene, S1, the
 //                menu and playback over it and the way back, a shot's picture, the unplug (no attach, no permit, the
@@ -440,7 +441,7 @@ async function camapp3Body(ok, bad) {
 }
 
 // The keys with the cable in, on each body with the port (docs/hle-gaps/4.9.md 4.9.9)
-const A20_BIT = 8, A19_BIT = 4, HILIGHT1_OFF = 0x5D0, FACE_COLOUR_OFFS = [0xD00, 0xD1C];
+const A20_BIT = 8, A19_BIT = 4, A_HILIGHT_OFF_BIT = 64, HILIGHT1_OFF = 0x5D0, FACE_COLOUR_OFFS = [0xD00, 0xD1C];
 export async function hdmiMenuSession() {
   const bad = [];
   let checks = 0;
@@ -504,11 +505,11 @@ async function menuBody(ok, bad) {
   const r = dev.reg.subarray(DRM, DRM_LAST + 1), sum = r.reduce((a, x) => a + x, 0) & 0xff;
   ok(packets.length === 1 && /^MENU/.test(packets[0]) && r[0] === 0x87 && r[1] === 1 && r[2] === 26 && sum === 0 && r.subarray(4).every((x) => x === 0) && (dev.reg[0x203] & 1) && (dev.reg[0x205] & 1),
     `${MODEL}: the menu sends the Dynamic Range and Mastering infoframe once: type 0x87, version 1, length 26, a checksum, transfer function 0, its packet on: ${JSON.stringify(packets)} ${[...r].map((x) => x.toString(16))}`);
-  const play = run('play', 'PLAY'), noA20 = without(A20_BIT);
+  const play = run('play', 'PLAY'), noA20 = without(A20_BIT | A_HILIGHT_OFF_BIT);
   ok(play.n === play.total && (play.assumed & A20_BIT), `${MODEL}: playback on channel 0 under A20: ${play.n} pixels, assumed ${play.assumed}`);
-  // (E146 and E147: the highlight block is A21's, which their compositor leaves out, so A20 decides nothing there)
-  ok(MODEL === 'E143' ? noA20.status === 'FEATURE_UNOBSERVED' && at(HILIGHT1_OFF)(noA20) : shown(noA20),
-    `${MODEL}: control, channel 0 without A20: playback's HILIGHT1 ${MODEL === 'E143' ? 'refused' : 'left out by A21'}: ${noA20.status} ${JSON.stringify(noA20.errors.slice(0, 2))}`);
+  // (A-HILIGHT-1 takes the unit written off too, so the control drops both)
+  ok(noA20.status === 'FEATURE_UNOBSERVED' && at(HILIGHT1_OFF)(noA20),
+    `${MODEL}: control, channel 0 without A20 and A-HILIGHT-1: playback's HILIGHT1 refused: ${noA20.status} ${JSON.stringify(noA20.errors.slice(0, 2))}`);
   run('info', 'INFO');
   const live = run('play', 'PLAY back');
   ok(live.n === back.n, `${MODEL}: the shooting screen after playback: ${live.n} pixels, ${back.n} before`);
@@ -519,6 +520,9 @@ async function menuBody(ok, bad) {
   ok(noA19.status === 'FEATURE_UNOBSERVED' && FACE_COLOUR_OFFS.every((o) => at(o)(noA19)), `${MODEL}: control, channel 0 without A19: the shot's face-plane colours refused: ${noA19.status} ${JSON.stringify(noA19.errors.slice(0, 2))}`);
   const pic = run('play', 'PLAY of the shot');
   ok(pic.drawn & 1, `${MODEL}: playback shows the picture taken as channel 0's IMG1: drawn ${pic.drawn}`);
+  // INFO over the picture, to its detail view, whose highlight unit is drawn on channel 0 as on the panels (A-HILIGHT-1,
+  // A-HILIGHT-2; test_hilight.mjs), and round again
+  for (let k = 1; k <= 5; k++) run('info', `INFO ${k} on the picture`);
   run('play', 'PLAY back again');
   ok(errs.every((c) => c === PALETTE_AGAIN), `${MODEL}: the keys log the palette set's warning alone: ${JSON.stringify([...new Set(errs)].map((c) => '0x' + c.toString(16)))}`);
   pl.run_input({ type: 'hdmi', action: 'unplug' });

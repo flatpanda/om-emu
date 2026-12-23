@@ -9,8 +9,6 @@
 // Controls, on E143's TFT: the mutant bgdraw-stand-in (the GUI's background draw answered by the lab, as before) leaves
 // IMG2 over the picture after the menu's close, one composite; the mutant through-no-resend has the picture after the
 // menu and, IMG1 off since the shot's paint black, one composite after the shot.
-// E147's EVF session takes a picture size that fits its 1024 x 768 panel from here while the lab's own does not (H-REQ's
-// geometry is E143's: docs/hle-gaps/4.9.md 4.9.8).
 //   node emu/test/test_lvmenu.mjs              (OM_EMU_MODEL=E146 or E147 for those bodies)
 const IMG1 = 0x20, IMG2 = 0x10, MOVING = 10;
 
@@ -18,16 +16,14 @@ export async function lvmenuSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { settingNames } = await import('../host/setnames.mjs');
-  const { LV_SCALED, DEVICE } = await import('../src/lab/display.mjs');
+  const { DEVICE } = await import('../src/lab/display.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const RECVIEW = settingNames(MODEL).id('MODE_RECVIEW');
-  const [pw, ph] = MODEL_INFO.panels.evf, own = LV_SCALED?.evf;
-  if (own && own[1][0] > pw) LV_SCALED.evf = [[1440, 1080], [pw, ph], [0, 0]];
 
   const run = (device, mutant, body) => {
     const name = `${MODEL} ${device}${mutant ? `, mutant ${mutant}` : ''}`;
@@ -99,7 +95,6 @@ export async function lvmenuSession() {
       shot(t, 0); t.still('after S2: IMG1 stays off (control)', 0);
     });
   }
-  if (own) LV_SCALED.evf = own;
   return { checks, bad };
 }
 

@@ -523,11 +523,11 @@ if (take("the VSC's histogram unit in play")) {
   [...hl.bad, ...hi.bad, ...he.bad].forEach((x) => console.log('  ', x));
   bad += hl.bad.length + hi.bad.length + he.bad.length;
 }
-// the VSC's highlight and shadow unit in a composite, and the camera's warning in the live view and in playback on E143,
-// E146 and E147, each in a process of its own (test_hilight.mjs, docs/hle-gaps/4.2.md 4.2.10)
+// the VSC's highlight and shadow unit in a composite, and the camera's warning in the live view and in playback (TFT,
+// EVF) on E143, E146 and E147, each in a process of its own (test_hilight.mjs, docs/hle-gaps/4.2.md 4.2.10)
 if (take("the VSC's highlight unit")) {
   const { hilightUnits } = await import('../test/test_hilight.mjs');
-  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_hilight.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_hilight.mjs', import.meta.url).pathname, ...(m === 'E147' ? ['--units'] : []), '--session', '--evf'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   const hu = await hilightUnits();
   console.log(`the VSC's highlight unit: ${hu.checks - hu.bad.length}/${hu.checks}`);
   hu.bad.forEach((x) => console.log('  ', x));

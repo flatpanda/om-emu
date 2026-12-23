@@ -82,7 +82,11 @@ const A_HILIGHT_OFF_BIT = 64;
 // shadow's (its 0 likewise); a marked pixel is replaced whole by its colour, under the planes above; layer 0 is IMG1; a
 // blinking mode shows the colour for the first half period of the channel's frame count, then not for the next (the
 // chip's phase is ?)
-const A_HILIGHT_ON_BIT = 128, HI_LAYER_PLANE = 0;
+// The window's x is the screen's less a lead that the channel's open pairs with the registers 0x580..0x58c: these 46 and
+// no lead (E143 0x501df800, E146 0x501e597b, every channel; E147's others), or 0 and a lead of 46 (E147's channel of
+// output 2, 0x501ed351..0x501ed38f, taken off by the setter 0x501ef8fc..0x501ef902 in 13 bits; X: 0x1fe60400 on its EVF,
+// whose window starts at 20). So the screen's x is the register's + 46 - [0x580] (I: that the chip's two are one delay)
+const A_HILIGHT_ON_BIT = 128, HI_LAYER_PLANE = 0, HI_DELAY = 0x580, HI_LEAD = 46, HI_X_MASK = 0x1FFF;
 const blinkOn = (frames, half) => Math.floor(frames / half) % 2 === 0;
 // Whether channel c's latched bank blinks and, if so, whether its frame shows the colours (true, false), else null: a
 // frame of the same planes differs from the last at each turn, which the player publishes (src/lab/player.mjs)
@@ -225,12 +229,16 @@ class Compose {
   // A-HILIGHT-2: the latched highlight unit on and in its writers' forms, as { high, low, highColour, lowColour, x0, y0,
   // x1, y1 } (a level is null where its mode is off or its blink hides it in this frame; the window in output pixels),
   // else null: HILIGHT1 modes 0..2, not both 0, on the layer 0 (playback's start writes 0, 0x50ac4b4a; the live
-  // view's its caller's, 0, X); HILIGHT2 without the low-pass filter [23:16] (both starts' is 0, 0x50ac4b6d, 0x50bd1e3e) and each level a multiple of 4; the colours 24 bits; the window not empty and inside
-  // the panel's (x << 16 | width, y << 16 | height), HIAREA3 its y; HIBC the half period alone, not 0 where a mode blinks
+  // view's its caller's, 0, X); HILIGHT2 without the low-pass filter [23:16] (both starts' is 0, 0x50ac4b6d,
+  // 0x50bd1e3e) and each level a multiple of 4; the colours 24 bits; the window not empty and inside the panel's
+  // (x << 16 | width, x with its lead; y << 16 | height), HIAREA3 its y; HIBC the half period alone, not 0 where a mode
+  // blinks
   hilightForm(frames) {
-    for (const off of HI_OFFS) if (!this.mw(off / 4)) return null;
+    for (const off of [...HI_OFFS, HI_DELAY]) if (!this.mw(off / 4)) return null;
     const m = (off) => this.m[off / 4], modes = m(HI.HILIGHT1), high = modes >>> 8 & 3, low = modes >>> 4 & 3, levels = m(HI.HILIGHT2);
-    const a1 = m(HI.HIAREA1), a2 = m(HI.HIAREA2), half = m(HI.HIBC), x0 = (a1 >>> 16) - this.ox, y0 = (a2 >>> 16) - this.oy;
+    const a1 = m(HI.HIAREA1), a2 = m(HI.HIAREA2), half = m(HI.HIBC), delay = m(HI_DELAY);
+    if (a1 >>> 16 > HI_X_MASK || (delay !== 0 && delay !== HI_LEAD)) return null;
+    const x0 = ((a1 >>> 16) + HI_LEAD - delay & HI_X_MASK) - this.ox, y0 = (a2 >>> 16) - this.oy;
     const x1 = x0 + (a1 & 0xFFFF), y1 = y0 + (a2 & 0xFFFF);
     if ((modes & ~0x330) || !modes || high === 3 || low === 3 || (levels & ~0xFCFC) || m(HI.HILIGHT3) >>> 24 || m(HI.HILIGHT4) >>> 24) return null;
     if (x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0 || x1 > this.vw || y1 > this.vh || m(HI.HIAREA3) !== a2 >>> 16) return null;

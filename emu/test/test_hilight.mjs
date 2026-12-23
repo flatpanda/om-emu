@@ -16,11 +16,10 @@
 //                    of every Y over its picture shows it in the blink's one half and marked in the other, and each of
 //                    INFO, PLAY back, MENU and MENU publishes a new frame. The levels follow settings 317 and 318
 //                    Controls: without A-HILIGHT-2 the detail view is refused, and without A-HILIGHT-1 PLAY back's
-//   node emu/test/test_hilight.mjs [--units] [--session]       (OM_EMU_MODEL=E146, E147)
-import fs from 'node:fs';
-import path from 'node:path';
+//   hilightEvfSession  (the same models) the detail view on the EVF, marked by hand over a ramp across the panel's whole
+//                    width in both halves of the blink, and PLAY back's frame
+//   node emu/test/test_hilight.mjs [--units] [--session] [--evf]       (OM_EMU_MODEL=E146, E147)
 
-const IMAGE = path.join(path.resolve(new URL('../../', import.meta.url).pathname), 'unpacked/E143/OLY_E_143_1900_0000_0000.BIN.blk00000000.OE.0100.bin');
 const HI = { HIAREA1: 0x48C, HIAREA2: 0x490, HIAREA3: 0x494, HIBC: 0x4CC, HILIGHT1: 0x5D0, HILIGHT2: 0x5D4, HILIGHT3: 0x5D8, HILIGHT4: 0x5DC };
 const ALL = Object.values(HI).sort((a, b) => a - b), A_OFF = 64, A_ON = 128;
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -35,13 +34,14 @@ export async function hilightUnits() {
   const t = tester('highlight unit'), { ok } = t;
   const { createMachine } = await import('../src/machine.mjs');
   const V = await import('../src/dev/vsc.mjs');
-  const IMG = 0xA0100000, BG = 0x00808010, CB = 0x40, CR = 0xC0, rom = new Uint8Array(fs.readFileSync(IMAGE));
+  const { MODEL_INFO } = await import('../src/fw/model.mjs');
+  const IMG = 0xA0100000, BG = 0x00808010, CB = 0x40, CR = 0xC0, rom = (await import('../checks/lib/env.mjs')).loadImage();
   // the Y of IMG1's pixel (i, j): 16 values a row, both ends of the range and each side of the thresholds used below
   const YS = [0, 1, 4, 5, 6, 63, 64, 100, 128, 191, 192, 249, 250, 251, 254, 255];
   // the unit as playback's INFO leaves it (X, E143's TFT: 0x220, 0x0000fc00, 0x00d33289, 0x006ee54a, HIBC 0x1f), its
   // window this one's
   const RUN = { HIAREA1: 40 << 16 | 64, HIAREA2: 4 << 16 | 32, HIAREA3: 4, HIBC: 0x1F, HILIGHT1: 0x220, HILIGHT2: 0xFC00, HILIGHT3: 0x00D33289, HILIGHT4: 0x006EE54A };
-  const fresh = (regs = {}, assume = 0, C = 2) => {
+  const fresh = (regs = {}, assume = 0, C = 2, open = {}) => {
     const v = createMachine({ rom }).devices.vsc, CH = C * V.CHAN_STRIDE;
     v.dset(V.chanDbg(C, V.CH.LINE_NS), 1000);
     const reg = (off, value) => v.write(CH + off, value, 4, false);
@@ -51,7 +51,7 @@ export async function hilightUnits() {
       [0x5AC, 0x100], [0x5B0, 0x100], [0x5B4, 0x100], [0x720, 1 << 24], [0x728, 100], [0x420, 40 << 16 | 64],
       [0x424, 4 << 16 | 32], [0x63C, BG], [0x61C, 8], [0x638, 0x111111], [0x4C0, 0], [0x40C, 0x111], [0x410, 0x11], [0x4E0, 0],
       [0x060, 0x20], [0x42C, (40 + 4) << 16 | 16], [0x430, (4 + 2) << 16 | 8], [0x390, IMG >>> 4], [0x3A8, 8], [0x3C0, 8],
-      [0x400, 0], [0x620, 0x100], [0x4F0, 0]]) reg(off, value);
+      [0x400, 0], [0x620, 0x100], [0x4F0, 0]]) reg(off, open[off] ?? value);
     const img = new Uint8Array(128 * 8);
     for (let j = 0; j < 8; j++) for (let i = 0; i < 16; i++) { img[128 * j + 2 * i] = YS[i]; img[128 * j + 2 * i + 1] = i & 1 ? CR : CB; }
     v.bus.write(IMG, img);
@@ -92,8 +92,8 @@ export async function hilightUnits() {
     if (x < 0 || x >= 16 || y < 0 || y >= 8 || !inside(x + 4, y + 2)) return w;
     return high !== null && YS[x] >= high ? RUN.HILIGHT3 : low !== null && YS[x] <= low ? RUN.HILIGHT4 : w;
   });
-  const drawn = (what, regs, high, low, inside, C = 2) => {
-    const b = C === 2 ? base : fresh({}, 0, C).compose(), c = fresh({ ...RUN, HILIGHT1: 0x110, ...regs }, A_ON, C).compose(), want = marked(b.words, high, low, inside);
+  const drawn = (what, regs, high, low, inside, C = 2, open = {}) => {
+    const b = C === 2 ? base : fresh({}, 0, C, open).compose(), c = fresh({ ...RUN, HILIGHT1: 0x110, ...regs }, A_ON, C, open).compose(), want = marked(b.words, high, low, inside);
     ok(b.status === 0 && c.status === 0 && c.errs === 0 && same(c.words, want) && !same(want, b.words) && c.assumed === A_ON && same(c.notes, ALL) && c.on === 1 && c.off === 0,
       `${what}: ${c.status}, ${c.words.filter((w, k) => w !== want[k]).length} pixels wrong of ${want.filter((w, k) => w !== b.words[k]).length} marked, ASSUMED ${h(c.assumed)}, counted ${c.on}`);
   };
@@ -103,8 +103,16 @@ export async function hilightUnits() {
   drawn('the highlight alone', { HILIGHT1: 0x100 }, 255, null);
   drawn('the shadow alone', { HILIGHT1: 0x010 }, null, 0);
   drawn('a window over a part of the picture', { HILIGHT2: 63 * 4, HIAREA1: (40 + 6) << 16 | 12, HIAREA2: (4 + 3) << 16 | 4, HIAREA3: 7 }, 192, 63, (x, y) => x >= 6 && x < 18 && y >= 3 && y < 7);
-  drawn('on the EVF\'s channel 1', { HILIGHT2: 63 * 4 }, 192, 63, undefined, 1);
   drawn('steady with no blink period', { HIBC: 0 }, 255, 0);
+  // the EVF's channel, its open the model's: E147's pairs 0x580..0x58c = 0 with a lead of 46 taken off the window's x (the
+  // values its board accepts), a negative x in 13 bits here
+  const lead = MODEL_INFO.vsc_features?.[0x580]?.[0] === 0 ? 46 : 0;
+  const evf = lead ? { ...Object.fromEntries([0x580, 0x584, 0x588, 0x58C, 0x598].map((o) => [o, 0])), 0x428: 0x22 } : {};
+  drawn(`on the EVF's channel 1, lead ${lead}`, { HILIGHT2: 63 * 4, HIAREA1: (40 + 6 - lead & 0x1FFF) << 16 | 12 }, 192, 63, (x) => x >= 6 && x < 18, 1, evf);
+  {
+    const c = fresh({ ...RUN, HILIGHT1: 0x110, HIAREA1: (40 - (46 - lead) & 0x1FFF) << 16 | 64 }, A_ON, 1, evf).compose();
+    ok(c.status === V.E.FEATURE_UNOBSERVED && same(c.refused, ALL), `control: the window with the other open's lead is outside the screen: ${c.status}, ${c.refused.map(h)}`);
+  }
   // blinking (playback's 0x220): the colours for HIBC frames of the channel's count, then not for HIBC frames, and the
   // blink's state the player asks for; one mode blinking beside a steady one
   {
@@ -220,8 +228,50 @@ export async function hilightSession() {
   return { checks: t.checks, bad: t.bad };
 }
 
+// The detail view on the EVF (channel 1; E147's panel has its own size and window lead): INFO's frame, IMG1 marked by hand
+// over a ramp of every Y across a row's whole width, in both halves of the blink, and PLAY back's frame
+export async function hilightEvfSession() {
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const t = tester(`${MODEL} highlight warning, EVF`), { ok } = t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, device: 'evf' }, env);
+  const EVF = 1;
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, vsc = lab.sim.m.devices.vsc, m = vsc.ch[EVF].m, reg = (n) => m[HI[n] / 4];
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const key = (k, hold = 150, rest = 1000) => { s.key(k, 'down'); s.camapp.pump(); idle(hold); s.key(k, 'up'); s.camapp.pump(); idle(rest); };
+    const frame = () => { try { const f = s.frame(); return `${f[0]}x${f[1]}`; } catch (e) { return e.message.slice(0, 200); } };
+    const img = () => { lab.vsc.set_view(EVF, 1); const c = lab.compose('evf', false, false); lab.vsc.set_view(EVF, 0x3F); return c.words; };
+    idle(1000);
+    s.key('s1', 'down'); s.camapp.pump(); idle(600); key('s2', 700, 100); s.key('s1', 'up'); s.camapp.pump(); idle(2000);
+    const size = frame(), [w, hgt] = size.split('x').map(Number);
+    key('play'); key('info');
+    const detail = frame();
+    // the whole width of rows at the plane's middle, Y rising by one a pixel (so 255 and 0 lie at both edges' sides)
+    const base = m[0x390 / 4] << 4 >>> 0, stride = (m[0x3A8 / 4] >>> 3) * 128, src = new Uint8Array(4096);
+    for (let x = 0; x < 2048; x++) { src[2 * x] = x & 0xFF; src[2 * x + 1] = 128; }
+    for (let j = hgt / 2 - 50; j < hgt / 2 + 50; j++) vsc.bus.write(base + j * stride, src);
+    const halves = {};
+    for (let k = 0; k < 40 && !(halves.true && halves.false); k++) { frame(); halves[s.hilight_blink()] ??= img(); idle(50); }
+    const raw = halves.false ?? [], on = halves.true ?? [], hand = raw.map((x) => ((x & 0xFF) === 255 ? reg('HILIGHT3') : (x & 0xFF) === 0 ? reg('HILIGHT4') : x));
+    const row = hand.slice(hgt / 2 * w, (hgt / 2 + 1) * w), n = (c) => row.filter((x) => x === c).length;
+    ok(reg('HILIGHT1') === 0x220 && detail === size && raw.length === w * hgt && same(on, hand) && n(reg('HILIGHT3')) > 2 && n(reg('HILIGHT4')) > 2,
+      `the detail view: ${detail} (want ${size}), HILIGHT1 ${h(reg('HILIGHT1'))}, HIAREA1 ${h(reg('HIAREA1'))} with ${h(m[0x580 / 4])} at 0x580; marked as by hand ${same(on, hand)}, a row's ${n(reg('HILIGHT3'))} and ${n(reg('HILIGHT4'))} pixels`);
+    key('play');
+    const back = frame();
+    ok(reg('HILIGHT1') === 0 && back === size, `PLAY back: ${back}, HILIGHT1 ${h(reg('HILIGHT1'))}`);
+  } catch (e) { t.bad.push(`${MODEL} EVF: ${e.message.slice(0, 600)}`); }
+  finally { try { pl.close_session(); } catch { /* the session stopped */ } }
+  return { checks: t.checks, bad: t.bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const only = process.argv.slice(2), runs = [['--units', 'the VSC\'s highlight unit', hilightUnits], ['--session', 'the highlight warning in play', hilightSession]];
+  const only = process.argv.slice(2), runs = [['--units', 'the VSC\'s highlight unit', hilightUnits], ['--session', 'the highlight warning in play', hilightSession],
+    ['--evf', 'the highlight warning on the EVF', hilightEvfSession]];
   let bad = 0;
   for (const [flag, what, run] of runs) {
     if (only.length && !only.includes(flag)) continue;

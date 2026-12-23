@@ -51,8 +51,8 @@
 //           +0xae0c = +0xae10 = 0xffffffff (no limit: the model reads to the stream's EOI), or +0xae0c the bytes of
 //           the stream that are in memory so far (the limited stream, below)
 //   +0xb004 = 1 and +0xb088 bits 2..0 = 1: the mode of 8-line MCUs (0x504772af..bf, 0x5047733b..43; X: the request's
-//           source format 7170, a 4:2:2 picture); another mode is refused. +0xb08c the MCUs a row, ceil(width / 16),
-//           +0xb080 the MCU rows, ceil(height / 8)
+//           source format 7170, a 4:2:2 picture), or both 0, 16-line MCUs (the format 7171, 4:2:0: below); another mode
+//           is refused. +0xb08c the MCUs a row, ceil(width / 16), +0xb080 the MCU rows, ceil(height / 8) or / 16
 //           (0x504772d5..fe); +0xb00c the codec's output address >> 4, the request's source +28 (0x504773c2..ca: a
 //           work buffer of the play module's: X, bus 0xcfbd5400 and 0xe2f61400, MM's bank 0x22, and 0xc620f400, bank
 //           0x5a, which om1.bus backs since 4.3.38, src/fw/board.mjs play_banks); a work buffer on the lab's DRAM is
@@ -108,6 +108,21 @@
 //           not a multiple of 16 (X: the half turn's 900) the address is that end rounded down to 32 bytes, and the
 //           unit still fills the rectangle the request names. +0x8b4 1 (none seen), another direction and a turn into
 //           the format 3079 (whose address the packing leaves at the first row) are refused
+// The 4:2:0 decode (docs/hle-gaps/4.8.md 4.8.43; X, E143, E146 and E147: PLAY of a 4:2:0 file; the source format 7171,
+// which 0x504771b2..0x504771d1 turns into +0xb088 = 0x20000 where every other format gets 0x30001). Against a 4:2:2 file
+// of the same size six words differ and no other (X): +0xb088 and +0xb004 (0 for 1), the MCU rows of 16 lines +0xb080 and
+// +0x3a14, +0x3a10 (1 for 0; what it asks is ?), and +0xb018, one MCU row of the output in 16-byte units: ((MCUs a row +
+// 1) >> 1) << 6 for 16 lines, << 5 for 8 (D, 0x50477350..73). Either is two bytes a pixel; the output's pitch +0xb010 is
+// the same, and so is all the resizer is told of the work buffer (its address, size and pitch, the input unit's 3074
+// code +0x47c = 4). So the codec's side hands on a 4:2:2 picture in both modes (D, from the words):
+// it makes two chroma rows of each one the stream holds. A-IMGPIPE-20 (I): it writes each row twice (no word names a
+// filter; an interpolation between the rows is not ruled out: a frame read back from a camera would settle it)
+// A picture of an odd width or height (docs/hle-gaps/4.8.md 4.8.43; X: 2048 x 1365, 1023 x 683, 1600 x 1067, 1000 x 667):
+// the play module's request may give one column or row less than the stream holds (1022 of 1023, 1066 of 1067), over the
+// same MCUs, and the centre it asks for is a whole pixel, so the map's centre is that of the even size ((2 * c - 1) * 8,
+// 0x50478434..5e, 0x504784e3..e5; X: 1363 * 8 for 1365 rows) while its steps are the whole size's: the first position is
+// up to half a pixel before the source (X: -0.49). A-IMGPIPE-21 (I): the resizer takes the words' size from the first
+// pixel of the codec's output, whose place and pitch they are, and a position before the first sample takes that sample
 // The limited stream (docs/hle-gaps/4.1.md 4.1.51; X: PLAY of a file above 0x40000 bytes): the play module's loader reads
 // a file in pieces of 0x40000 (0x518a4f55) and has the view decoded once the first is in memory. The request's +40 (the
 // issue block's +20, 0x5048f3b1..ba) then holds the bytes there, -1 for the whole file; the codec's packing writes it to
@@ -450,7 +465,9 @@ const MATRIX_ONE = 128;
 const MEM_NEED = [P.src, P.src_size, P.cx, P.cy, P.ccx, P.ccy, P.ax, P.ay, P.axy, P.ayx, P.cax, P.cay, P.x0, P.y0, P.dcx, P.dcy,
   P.dst_size, P.dst_last, P.dst, P.dst_x, P.format, P.pitch, MEM_PITCH, MEM_HALF, ...MEM_INPUT.map(([o]) => o)];
 const J_DECODE = 0x8004, J_START = 1, J_MODE2 = 0x8002, J_LIMIT = 0xffff;
-const FORMAT_3074 = 2, PITCH_UNIT = 64, STREAM_ONE = 2, MODE_422 = 1;
+const FORMAT_3074 = 2, PITCH_UNIT = 64, STREAM_ONE = 2, MODE_422 = 1, MODE_420 = 0;
+// the 4:2:0 decode's words beside the mode (A-IMGPIPE-20, above): the codec's side's +0x3a10 and its MCU rows
+export const C420 = { side: 0x3a10, rows: 0x3a14 };
 // the image format 3079 (docs/hle-gaps/4.3.md 4.3.42): +0x8b8's low nibble 7 (the set-up's class 3 subtype 7,
 // 0x5047ed32..0x5047ed54), a luma plane of a byte a pixel from +0xb560 << 4 and a chroma plane of half its rows from
 // +0xb574 << 4 at the same pitch, +0x8ac bits 16..3 in units of 128 pixels (0x5047efb4..0x5047eff7); A-IMGPIPE-7
@@ -485,8 +502,22 @@ function prefilter(s, w, h, [c0, c1, c2], along_x) {
   return out;
 }
 
+// A-IMGPIPE-20: a 4:2:0 chroma plane as the 4:2:2 one of a picture of h rows, each of its rows twice, in place
+function twoRows(c, h) {
+  const w = c.width, out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) out.set(c.samples.subarray((y >> 1) * w, ((y >> 1) + 1) * w), y * w);
+  Object.assign(c, { samples: out, height: h });
+}
+// A-IMGPIPE-21: a plane's first w x h samples, in place
+function firstOf(c, w, h) {
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) out.set(c.samples.subarray(y * c.width, y * c.width + w), y * w);
+  Object.assign(c, { samples: out, width: w, height: h });
+}
+
 // A-IMGPIPE-2: the planes (Y of w a row, Cb and Cr of cw) sampled at the map's positions by linear interpolation between
-// the four neighbours, the chroma at the even pixel of each destination pair at half its x; the 3074 rows out
+// the four neighbours, the chroma at the even pixel of each destination pair at half its x; the 3074 rows out. A start
+// before the first sample (A-IMGPIPE-21) takes that sample
 function resample(ys, cbs, crs, w, cw, { dw, dh, ax, ay, x0, y0, bytes }) {
   const out = new Uint8Array(bytes * dh);
   const lerp = (s, x, fx, row0, row1, fy) => {
@@ -495,9 +526,9 @@ function resample(ys, cbs, crs, w, cw, { dw, dh, ax, ay, x0, y0, bytes }) {
     return (top * (4096 - fy) + bottom * fy + (1 << 23)) / (1 << 24) | 0;
   };
   for (let y = 0; y < dh; y++) {
-    const sy = y0 + y * ay, yi = sy >>> 12, fy = sy & 4095, yb = fy ? yi + 1 : yi;
+    const sy = Math.max(0, y0 + y * ay), yi = sy >>> 12, fy = sy & 4095, yb = fy ? yi + 1 : yi;
     for (let x = 0; x < dw; x++) {
-      const sx = x0 + x * ax, o = y * bytes + 2 * x;
+      const sx = Math.max(0, x0 + x * ax), o = y * bytes + 2 * x;
       out[o] = lerp(ys, sx >>> 12, sx & 4095, yi * w, yb * w, fy);
       if (x & 1) continue;
       const sc = sx >>> 1, ci = sc >>> 12, fc = ci + 1 < cw ? sc & 4095 : 0;
@@ -566,6 +597,8 @@ export class ImgPipe {
     this.texture_runs = 0;             // S-PIPETEX: the texture program's runs (no pixel written)
     this.colour_runs = 0;              // the colour program's runs (A-IMGPIPE-18)
     this.matrix_runs = 0;              // those with a matrix that is not the identity (A-IMGPIPE-19)
+    this.v420_runs = 0;                // the decodes of a 4:2:0 stream (A-IMGPIPE-20)
+    this.odd_runs = 0;                 // the decodes of a picture of an odd width or height (A-IMGPIPE-21)
     this.encodes = 0;                  // the encode program's runs, measures included (A-IMGPIPE-11 to -13)
     this.scaled_encodes = 0;           // those whose picture the memory program scales in the same go
     this.zero_quants = 0;              // those with a quantization table entry of 0 (A-IMGPIPE-13)
@@ -819,7 +852,13 @@ export class ImgPipe {
     const limit = r(P.limit0);
     if (r(P.stream_mode) !== STREAM_ONE || r(P.limit1) !== NO_LIMIT) return `the stream's mode ${r(P.stream_mode)} and limits ${hex8(limit)}, ${hex8(r(P.limit1))}`;
     if (limit !== NO_LIMIT && LIMIT_ENABLES.some(([o, v]) => !this.written.has(o) || r(o) !== v)) return `the stream's limit ${hex8(limit)} without its go's enables (+0x150 ${hex8(r(0x150))}, +0x154 ${hex8(r(0x154))})`;
-    if (r(P.mode) !== MODE_422 || (r(P.codec) & 7) !== MODE_422) return `the codec's sampling mode ${r(P.mode)} / ${r(P.codec) & 7}: only the 4:2:2 mode is modelled`;
+    if (![MODE_422, MODE_420].includes(r(P.mode)) || (r(P.codec) & 7) !== r(P.mode)) return `the codec's sampling mode ${r(P.mode)} / ${r(P.codec) & 7}: only the 4:2:2 mode, 1 / 1, and the 4:2:0 mode, 0 / 0, are modelled`;
+    if (r(P.mode) === MODE_420) {
+      const cols = r(P.mcu_cols), rows = r(P.mcu_rows), size = ((cols + 1) >> 1) << 6;
+      if ([C420.side, C420.rows, D.out_size].some((o) => !this.written.has(o)) || r(C420.side) !== 1 || r(C420.rows) !== rows || r(D.out_size) !== size) {
+        return `the 4:2:0 decode's words +0x3a10 ${hex8(r(C420.side))}, +0x3a14 ${hex8(r(C420.rows))}, +0xb018 ${hex8(r(D.out_size))} for ${cols} x ${rows} MCUs: not the driver's`;
+      }
+    }
     const work = (r(P.work) << 4) >>> 0;
     if (r(P.src) !== r(P.work)) return `the resizer's source ${hex8(r(P.src))} is not the codec's output ${hex8(r(P.work))} (a crop is not modelled)`;
     // a work buffer that holds the lab's own data (the bus DRAM) is refused; the view decode's gets the codec's picture
@@ -837,17 +876,32 @@ export class ImgPipe {
   // The decode's run on its picture (kind: which of the decode's unit masks, start()), or the reason it is refused
   run(pic, { full, nopf, pre }) {
     const r = (o) => this.r(o), work = (r(P.work) << 4) >>> 0;
+    const { width: w, height: h, components: [cy, cb, cr] } = pic, v = r(P.mode) === MODE_420 ? 2 : 1;
+    const sw = r(P.src_size) & 0xffff, sh = r(P.src_size) >>> 16, odd = ((w | h) & 1) !== 0;
+    if (pic.components.length !== 3 || cy.h !== 2 || cy.v !== v || [cb, cr].some((c) => c.h !== 1 || c.v !== 1)) return `the stream's sampling ${pic.components.map((c) => `${c.h}x${c.v}`)} is not ${v === 2 ? '4:2:0' : '4:2:2'}, the mode of the codec's words`;
+    if (![w, w & ~1].includes(sw) || ![h, h & ~1].includes(sh) || r(P.mcu_cols) !== Math.ceil(w / 16) || r(P.mcu_rows) !== Math.ceil(h / (8 * v))) return `the stream's ${w} x ${h} against the words' size ${hex8(r(P.src_size))} and MCUs ${r(P.mcu_cols)} x ${r(P.mcu_rows)}`;
+    if (v === 2) { for (const c of [cb, cr]) twoRows(c, h); }
+    if (sw !== w || sh !== h) {
+      firstOf(cy, sw, sh);
+      for (const c of [cb, cr]) firstOf(c, (sw + 1) >> 1, sh);
+      Object.assign(pic, { width: sw, height: sh });
+    }
+    const why = full ? this.startFull(pic, work) : this.scaled(pic, work, { nopf, pre });
+    if (why === null && v === 2) { this.v420_runs += 1; this.pending.rec.sampling = '4:2:0'; }
+    if (why === null && odd) { this.odd_runs += 1; this.pending.rec.stream_size = [w, h]; }
+    return why;
+  }
+  // The decode's picture (4:2:2 planes) through the reduction unit, the prefilter and the map
+  scaled(pic, work, { nopf, pre }) {
+    const r = (o) => this.r(o);
     const { width: w, height: h, components: [cy, cb, cr] } = pic;
-    if (pic.components.length !== 3 || cy.h !== 2 || cy.v !== 1 || [cb, cr].some((c) => c.h !== 1 || c.v !== 1)) return `the stream's sampling ${pic.components.map((c) => `${c.h}x${c.v}`)} is not 4:2:2`;
-    if (r(P.src_size) !== ((h << 16) | w) >>> 0 || r(P.mcu_cols) !== Math.ceil(w / 16) || r(P.mcu_rows) !== Math.ceil(h / 8)) return `the stream's ${w} x ${h} against the words' size ${hex8(r(P.src_size))} and MCUs ${r(P.mcu_cols)} x ${r(P.mcu_rows)}`;
-    if (full) return this.startFull(pic, work);
     const codec = this.codecRows(pic, work);
     if (typeof codec === 'string') return codec;
     // the reduction unit (A-IMGPIPE-8): the planes reduced by code + 1 per axis, the map's source the reduced picture
     const red = pre ? this.reduce(pic) : null;
     if (typeof red === 'string') return red;
     const [sw, sh] = red ? red.size : [w, h];
-    const map = this.map(sw, sh);
+    const map = this.map(sw, sh, false, red ? [0, 0] : [w & 1, h & 1]);
     if (typeof map === 'string') return map;
     // A bit 8 clear: no prefilter (its words, written or not, are not the program's)
     const f = nopf ? [null, null] : this.filters();
@@ -919,21 +973,22 @@ export class ImgPipe {
   }
   // The resizer's map and the output unit's words for a source of w x h (the decode's and the memory program's): the
   // map's steps and start, the destination's address, size, format and pitch, or the reason they are refused
-  // (part: the memory program's, whose request may name a part of the source: its centre anywhere, the map inside)
-  map(w, h, part = false) {
+  // (part: the memory program's, whose request may name a part of the source: its centre anywhere, the map inside;
+  // odd: 1 for an axis whose centre is the even size's, its map from half a pixel before the source: A-IMGPIPE-21)
+  map(w, h, part = false, odd = [0, 0]) {
     const r = (o) => this.r(o);
     const dw = r(P.dst_size) & 0xffff, dh = r(P.dst_size) >>> 16, ax = r(P.ax), ay = r(P.ay);
     if (!dw || !dh || (dw & 1) || r(P.dst_last) !== (((dh - 1) << 16) | (dw - 1)) >>> 0) return `the destination's size ${hex8(r(P.dst_size))} and last pixel ${hex8(r(P.dst_last))}`;
     if (r(P.axy) || r(P.ayx)) return `the map's cross terms ${hex8(r(P.axy))}, ${hex8(r(P.ayx))}: a rotation is not modelled`;
     if (r(P.ccx) !== r(P.cx) || r(P.ccy) !== r(P.cy) || r(P.cax) !== ax || r(P.cay) !== ay) return 'the chroma\'s centre or steps differ from the luma\'s: not modelled';
-    const whole = r(P.cx) === (w - 1) << 3 && r(P.cy) === (h - 1) << 3;
+    const whole = r(P.cx) === (w - odd[0] - 1) << 3 && r(P.cy) === (h - odd[1] - 1) << 3;
     if ((!whole && !part) || s32(r(P.dcx)) !== -((dw - 1) << 11) || s32(r(P.dcy)) !== -((dh - 1) << 11)) {
       return `the centres ${hex8(r(P.cx))}, ${hex8(r(P.cy))}, ${hex8(r(P.dcx))}, ${hex8(r(P.dcy))} are not the source's and the destination's`;
     }
     // the first and last pixel's source positions, 1/4096 of a pixel
     const x0 = (r(P.cx) << 8) + s32(r(P.x0)), y0 = (r(P.cy) << 8) + s32(r(P.y0));
     const x1 = x0 + (dw - 1) * ax, y1 = y0 + (dh - 1) * ay;
-    if (!ax || !ay || ax > 0xfffff || ay > 0xfffff || x0 < 0 || y0 < 0 || x1 > (w - 1) << 12 || y1 > (h - 1) << 12) return `the map ${x0 / 4096}..${x1 / 4096} x ${y0 / 4096}..${y1 / 4096} leaves the source's ${w} x ${h}`;
+    if (!ax || !ay || ax > 0xfffff || ay > 0xfffff || x0 < -2048 * odd[0] || y0 < -2048 * odd[1] || x1 > (w - 1) << 12 || y1 > (h - 1) << 12) return `the map ${x0 / 4096}..${x1 / 4096} x ${y0 / 4096}..${y1 / 4096} leaves the source's ${w} x ${h}`;
     const out = this.output(dw, dh);
     return typeof out === 'string' ? out : { ...out, ax, ay, x0, y0, x1, y1, whole };
   }

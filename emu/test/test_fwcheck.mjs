@@ -43,6 +43,7 @@ import path from 'node:path';
 import * as F from '../src/fw/olyfw.mjs';
 import { callAt } from '../src/fw/facts.mjs';
 import { mainFilePatches } from '../src/fw/patch.mjs';
+import { notRun } from './testrun.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
 const tester = () => {
@@ -200,7 +201,7 @@ export async function fwcheckSession({ quick = false } = {}) {
   const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
   const { releaseHead } = await import('../src/fw/identify.mjs');
   const { sha256, readPatched, ND128_MANIFEST } = await import('../checks/lib/env.mjs');
-  const t = tester(), { bad, ok } = t, skipped = [], notes = [];
+  const t = tester(), { bad, ok } = t, not_run = [], notes = [];
   const C = await openChecker();
   const check = (cond, what) => ok(cond, `${MODEL}: ${what}`);
   const model = parseInt(releaseHead(MODEL).model, 16);
@@ -269,7 +270,7 @@ export async function fwcheckSession({ quick = false } = {}) {
     // the vendor's file whole, and the repacks of it
     const { file, sha256: pin } = await binOf(MODEL_INFO);
     if (quick) notes.push('whole files not run (--quick)');
-    else if (!file) skipped.push(`${MODEL}: ${MODEL_INFO.bin} is not in fw/ nor $OM_FW_DIR: the stock file and its repacks`);
+    else if (!file) not_run.push([`${MODEL}'s stock file and its repacks`, `${MODEL_INFO.bin} is not in fw/ nor $OM_FW_DIR`]);
     else {
       const stock = new Uint8Array(fs.readFileSync(file)), { blocks, end } = F.walkBytes(stock);
       check(sha256(stock) === pin && end === stock.length, `${file} is the pinned release`);
@@ -293,7 +294,7 @@ export async function fwcheckSession({ quick = false } = {}) {
     }
     if (MODEL === 'E143') modeZero(C, check, block, good);
   } finally { C.close(); }
-  return { bad, checks: t.checks, skipped, notes };
+  return { bad, checks: t.checks, not_run, notes };
 }
 
 // Mode 0 (the SD card's) on E143: a broken block stops it before any writer, a good file goes to the writers in the
@@ -333,7 +334,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (has('--session') || !has('--units')) {
     const s = await fwcheckSession({ quick: has('--quick') });
     console.log(`update validator session: ${s.checks - s.bad.length}/${s.checks}`);
-    [...s.bad, ...s.notes.map((x) => `note ${x}`), ...s.skipped.map((x) => `SKIPPED ${x}`)].forEach((x) => console.log('  ', x));
+    [...s.bad, ...s.notes.map((x) => `note ${x}`)].forEach((x) => console.log('  ', x));
+    s.not_run.forEach(([name, why]) => notRun(name, why));
     failed += s.bad.length;
   }
   process.exit(failed ? 1 : 0);

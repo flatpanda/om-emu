@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { keyOwner, focusKind, createFocusOrigin, buttonLabel } from '../web/ui.mjs';
 import { CONTROL_ROWS, BODY_CONTROLS } from '../src/lab/playui.mjs';
+import { notRun } from './testrun.mjs';
 
 const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const J = JSON.stringify;
@@ -101,9 +102,9 @@ export function webkeysUnits() {
 // ---- the node player and its page in Chrome ----------------------------------------------------------------------------
 export async function webkeysBrowser() {
   const t = tester(), { ok } = t, notes = [];
-  const { startChrome, openPage, defaultChrome } = await import('../host/chrome.mjs');
+  const { startChrome, openPage, defaultChrome, NO_CHROME } = await import('../host/chrome.mjs');
   const chrome = defaultChrome();
-  if (!chrome) { ok(false, 'no Chrome or Chromium in the usual places (host/chrome.mjs CHROME_PATHS)'); return { ...t, checks: t.checks, notes }; }
+  if (!chrome) return { ...t, checks: t.checks, notes, not_run: NO_CHROME };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const prof = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'webkeys-'));
   const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--model', 'E143', '--no-browser', '--nvram', 'off', '--card', 'off', '--debug-api', '--out', path.join(prof, 'play')],
@@ -268,6 +269,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`the page's keys in Chrome (E143): ${b.checks - b.bad.length}/${b.checks}`);
     b.notes.forEach((x) => console.log('   note:', x));
     b.bad.forEach((x) => console.log('  ', x));
+    if (b.not_run) notRun('the page\'s keys on E143 in Chrome', b.not_run);
     n += b.bad.length;
   }
   process.exitCode = n ? 1 : 0;

@@ -26,6 +26,7 @@ import { replayCardKept } from '../src/lab/player.mjs';
 import * as OPFS from '../web/opfs.mjs';
 import { FakeDir, FakeLocks, installFakeOpfs } from './fakeopfs.mjs';
 import { fat16Card } from './test_web.mjs';
+import { notRun } from './testrun.mjs';
 
 const EMU = path.dirname(path.dirname(new URL(import.meta.url).pathname));
 const J = (x) => JSON.stringify(x);
@@ -288,10 +289,10 @@ export async function cardkeepHost() {
 
 export async function cardkeepBrowser() {
   const R = checker(), { ok } = R;
-  const { startChrome, openPage, defaultChrome } = await import('../host/chrome.mjs');
+  const { startChrome, openPage, defaultChrome, NO_CHROME } = await import('../host/chrome.mjs');
   const { fwPaths } = await import('./test_unpack.mjs');
-  const exe = process.env.OM_CHROME ?? defaultChrome(), bin = process.env.OM_BIN ?? fwPaths().bin;
-  if (!exe || !bin || !fs.existsSync(bin)) { R.skipped = `${!exe ? 'no Chrome' : `no .BIN (${bin}; set OM_BIN or OM_FW_DIR)`}`; return R; }
+  const exe = defaultChrome(), bin = process.env.OM_BIN ?? fwPaths().bin;
+  if (!exe || !bin || !fs.existsSync(bin)) { R.not_run = !exe ? NO_CHROME : `no .BIN (${bin}; set OM_BIN or OM_FW_DIR)`; return R; }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-cardkeep-')), prof = path.join(tmp, 'chrome');
   fs.mkdirSync(prof);
   const TYPES = { '.html': 'text/html', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
@@ -344,7 +345,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   for (const [name, fn, on] of parts) {
     if (!on) continue;
     const r = await fn();
-    console.log(`kept card (${MODEL}), ${name}: ${r.skipped ? `SKIPPED: ${r.skipped}` : `${r.checks - r.bad.length}/${r.checks}`}`);
+    console.log(`kept card (${MODEL}), ${name}: ${r.checks - r.bad.length}/${r.checks}`);
+    if (r.not_run) notRun(`the kept card, ${name} (${MODEL})`, r.not_run);
     r.notes.forEach((x) => console.log('   note:', x));
     r.bad.forEach((x) => console.log('  ', x));
     if (r.bad.length) process.exitCode = 1;

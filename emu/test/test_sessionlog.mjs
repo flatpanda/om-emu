@@ -29,6 +29,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { notRun } from './testrun.mjs';
 
 const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const J = JSON.stringify;
@@ -192,10 +193,13 @@ async function replay(file, out) {
 
 export async function sessionlogBrowser(host) {
   const t = tester(), { ok } = t;
-  const { startChrome, openPage, defaultChrome } = await import('../host/chrome.mjs');
+  const { startChrome, openPage, defaultChrome, NO_CHROME } = await import('../host/chrome.mjs');
   const { MODELS } = await import('../src/fw/models.mjs');
   const chrome = defaultChrome();
-  if (!chrome) { ok(false, 'no Chrome or Chromium in the usual places (host/chrome.mjs CHROME_PATHS)'); return t; }
+  if (!chrome) { t.not_run = NO_CHROME; return t; }
+  const { bin } = MODELS.E143;
+  const file143 = [process.env.OM_BIN, process.env.OM_FW_DIR && path.join(process.env.OM_FW_DIR, bin), path.join(EMU, '../fw', bin)].find((f) => f && fs.existsSync(f));
+  if (host === 'web' && !file143) { t.not_run = `no ${bin} ($OM_BIN, $OM_FW_DIR or fw/)`; return t; }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sessionlog-')), dl = path.join(tmp, 'downloads');
   fs.mkdirSync(dl);
   let c = null, server = null, play = null;
@@ -218,12 +222,9 @@ export async function sessionlogBrowser(host) {
       throw new Error(`${what}: not within ${ms / 1000} s`);
     };
     if (host === 'web') {
-      const { bin } = MODELS.E143;
-      const file = [process.env.OM_BIN, process.env.OM_FW_DIR && path.join(process.env.OM_FW_DIR, bin), path.join(EMU, '../fw', bin)].find((f) => f && fs.existsSync(f));
-      if (!file) throw new Error(`no ${bin} ($OM_BIN, $OM_FW_DIR or fw/)`);
       await until(`!!window.__playPage`, 'the page');
       const { root } = await p.S('DOM.getDocument'), { nodeId } = await p.S('DOM.querySelector', { nodeId: root.nodeId, selector: '#fwfile' });
-      await p.S('DOM.setFileInputFiles', { nodeId, files: [path.resolve(file)] });
+      await p.S('DOM.setFileInputFiles', { nodeId, files: [path.resolve(file143)] });
     }
     // the page's own requests: the host's API, and the newest frame's sha (the one the page drew, in the browser player)
     await p.ev(host === 'web' ? `window.__t = { api: (q, b) => window.__player.api(q, b), sha: async () => window.__playPage.drawn?.sha16 }, true`
@@ -327,6 +328,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`the session as a file, ${name}: ${r.checks - r.bad.length}/${r.checks}`);
     r.notes.forEach((x) => console.log('   note:', x));
     r.bad.forEach((x) => console.log('  ', x));
+    if (r.not_run) notRun(`the session as a file, ${name} in Chrome`, r.not_run);
     n += r.bad.length;
   }
   process.exit(n ? 1 : 0);

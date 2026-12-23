@@ -242,7 +242,7 @@ if (take("the updater's own validation of a .BIN")) {
   const runs = bodies.map(([m, more]) => spawnPool(process.execPath, [file, '--session', ...more], { env: { ...process.env, OM_EMU_MODEL: m } }));
   const fu = await fwcheckUnits(), rs = await Promise.all(runs);
   console.log(`the updater's own validation of a .BIN: units ${fu.checks - fu.bad.length}/${fu.checks}; ${rs.map((r, i) => `${bodies[i][0]} ${r.status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
-  [...fu.bad, ...rs.flatMap((r, i) => (r.stdout + r.stderr).trim().split('\n').filter((l) => r.status !== 0 || l.includes('SKIPPED')).map((l) => `${bodies[i][0]}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  [...fu.bad, ...rs.flatMap((r, i) => (r.stdout + r.stderr).trim().split('\n').filter((l) => r.status !== 0 && !isNotRun(l)).map((l) => `${bodies[i][0]}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += fu.bad.length + rs.filter((r) => r.status !== 0).length;
 }
 if (take("browser player hosts")) {
@@ -1673,7 +1673,7 @@ if (take("the page's keys")) {
   const pu = webkeysUnits();
   const r = await rRun;
   const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
-  console.log(`the page's keys: units ${pu.checks - pu.bad.length}/${pu.checks}; E143 in Chrome ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  console.log(`the page's keys: units ${pu.checks - pu.bad.length}/${pu.checks}; E143 in Chrome ${r.status !== 0 ? 'FAILED' : r.stdout.split('\n').some(isNotRun) ? 'NOT RUN' : 'ok'}`);
   [...pu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E143: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += pu.bad.length + (r.status === 0 ? 0 : 1);
 }
@@ -1687,7 +1687,7 @@ if (take("the session as a file")) {
   bad += u.bad.length;
   for (const host of ['play', 'web']) {
     const r = await spawnPool(process.execPath, [new URL('../test/test_sessionlog.mjs', import.meta.url).pathname, '--browser', host], { env: { ...process.env } });
-    console.log(`the session as a file, ${host} in Chrome: ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    console.log(`the session as a file, ${host} in Chrome: ${r.status !== 0 ? 'FAILED' : r.stdout.split('\n').some(isNotRun) ? 'NOT RUN' : 'ok'}`);
     if (r.status !== 0) { (r.stdout + r.stderr).trim().split('\n').forEach((l) => console.log('  ', l)); bad += 1; }
   }
 }
@@ -2090,13 +2090,13 @@ if (take("non-volatile state, later bodies (S-NVRAM)")) {
   bad += failed.length;
 }
 // the kept card (src/lab/cardkeep.mjs): bin/play.mjs keeps it by default per model, across a lens change and a killed
-// server; the browser player in OPFS across a reload without notice (Chrome and the .BIN, else skipped and said so)
+// server; the browser player in OPFS across a reload without notice (Chrome and the .BIN, else named as not run)
 if (take("the kept card")) {
   const { cardkeepUnits } = await import('../test/test_cardkeep.mjs');
   const run = spawnPool(process.execPath, [new URL('../test/test_cardkeep.mjs', import.meta.url).pathname, '--host', '--browser'], { env: { ...process.env } });
   const u = await cardkeepUnits(), r = await run;
-  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => /SKIPPED/.test(l) || (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
-  console.log(`the kept card: units ${u.checks - u.bad.length}/${u.checks}; the players ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => !isNotRun(l) && ((l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0));
+  console.log(`the kept card: units ${u.checks - u.bad.length}/${u.checks}; the players ${r.status !== 0 ? 'FAILED' : r.stdout.split('\n').some(isNotRun) ? 'ok (in Chrome NOT RUN)' : 'ok'}`);
   [...u.bad, ...lines].forEach((x) => console.log('  ', x));
   bad += u.bad.length + (r.status === 0 ? 0 : 1);
 }

@@ -1955,6 +1955,18 @@ if (take("non-volatile state (S-NVRAM)")) {
   [...nu.bad, ...nv.bad, ...np.bad, ...nh.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += nu.bad.length + nv.bad.length + np.bad.length + nh.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the same on the later bodies, each in a process of its own: a setting kept from the save the body makes (the menu's
+// close, or the power lever's off), M and E restored; one of each store form and save path
+if (take("non-volatile state, later bodies (S-NVRAM)")) {
+  const rs = await Promise.all(['E144', 'E148', 'E139', 'E134', 'E137', 'E142', 'E145', 'E125', 'E130', 'E122'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_nvram.mjs', import.meta.url).pathname, 'body'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  const failed = rs.filter(([, rc]) => rc !== 0);
+  console.log(`non-volatile state, later bodies (S-NVRAM): ${rs.length - failed.length}/${rs.length}`);
+  failed.flatMap(([m, , lines]) => lines.map((l) => `${m}: ${l.trim()}`)).forEach((x) => console.log('  ', x));
+  bad += failed.length;
+}
 // the creative dial (UI_IN's position switch 0x1906): refused on E143 with its reason; turned through its positions on
 // E147 and E122, each in a process of its own (the model is fixed when the lab is imported), where each sets the
 // picture-mode family

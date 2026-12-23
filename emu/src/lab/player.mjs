@@ -1430,7 +1430,11 @@ export class Player {
     }
     if (act === 'off') {
       s.power_arm();                                 // with no USB cable: the application's own shutdown followed (play.mjs)
-      return this.power_close(s.switch_input('power', 1 - s.bit_of('power')));
+      s.power_save_arm?.();                            // S-NVRAM without power_native: until the application's save
+      const rec = s.switch_input('power', 1 - s.bit_of('power'));
+      const save = s.power_save_wait?.() ?? null;
+      if (save !== null) rec.power_save = save;
+      return this.power_close(rec);
     }
     return null;
   }

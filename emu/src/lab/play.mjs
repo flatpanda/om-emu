@@ -510,6 +510,9 @@ const { CHAIN_SLICE_NS, CHAIN_LIMIT_NS } = N;
 // The slice of play's WAIT:ms token (PlaySession wait): the idle player's slice (src/lab/player.mjs SLICE_NS) and a
 // scripted session's wait slice (host/session.mjs WAIT_SLICE_MS)
 export const WAIT_SLICE_MS = 50;
+// power_save_wait: the lab time given to the application's settings save after the lever's off, above the latest seen
+// (about 3.4 s, X), and its slices
+const POWER_SAVE_MS = 5000, POWER_SAVE_SLICE_MS = 20;
 // H-YIELDREST (PlaySession.yield_rest): the kernel tick a dly_tsk(0) waits for (X: the camera application's event task's
 // yield at lab time 3288515540 ns was released at 3289000000, the next 1 ms boundary), the slice the rest runs and its
 // bound
@@ -3441,6 +3444,31 @@ export class PlaySession extends N.NavSession {
   // the application's shutDown made in the last step and followed by the armed follow, which power_down runs to the
   // last write (the Player then closes the session, as at the lever's off)
   power_off_due() { return !!this.power_off?.follow && this.power_off.calls.some((c) => c.fn === 'shutDown'); }
+  // With S-NVRAM on a body whose power-off the lab does not run to its last write (no power_native): the lab time from
+  // the lever's step to the application's call of the settings' flash save (E143 0x503eee94), after which the session
+  // closes, as a camera does not lose its supply before it. The call saves the changed stores and returns without a
+  // write where nothing changed (X), so the call ends the wait, not a write; past it the power-off goes on into parts the
+  // lab does not have (E130 0x5004cabf, E144 0x5004da5b, X). On the bodies without E143's menu-close save (its call's
+  // return 0x503f01a4 has no place: E137, E142, E140, E125, E145, E133, E130, E129, E132, E118, E122 and E120) a
+  // changed setting is saved here and not at the menu's close (X). The call comes in the lever's step on most, 60 ms
+  // after it on E137 (its TRA 974 answered first), about 3.4 s after it on E145, E129 and E132 when their warning screen
+  // 0x105 comes first, and not at all on E134 (6 s watched; its last transaction is TRA 12974 from 0x50843b6d), which
+  // keeps what its menu close saved (X). power_save_arm, before the lever's step, watches the call; power_save_wait
+  // returns {called: its return address or null, saved: whether M was written, lab_ns: the wait}, or null (no S-NVRAM,
+  // or the power-off runs natively)
+  power_save_arm() {
+    const lab = this.lab, nv = lab.store_log.nvram;
+    if (!nv || this.power_runs()) return;
+    this.power_save = { called: null, n0: nv.saves.length };
+    lab.observe(MM.FLASH_SAVE, (l, r) => { this.power_save.called ??= h8(disasm(r.mdr)); }, 'obs-power-save');
+  }
+  power_save_wait() {
+    const lab = this.lab, ps = this.power_save;
+    if (!ps) return null;
+    const t0 = lab.lab_time();
+    for (let ms = POWER_SAVE_SLICE_MS; ps.called === null && ms <= POWER_SAVE_MS; ms += POWER_SAVE_SLICE_MS) this.idle_slice(t0 + ms * 1e6);
+    return { called: ps.called, saved: lab.store_log.nvram.saves.slice(ps.n0).some((x) => x.store === 'M'), lab_ns: lab.lab_time() - t0 };
+  }
   power_down() {
     if (!this.power_runs()) return null;
     const lab = this.lab, n0 = lab.log.length;

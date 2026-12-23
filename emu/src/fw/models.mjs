@@ -1353,6 +1353,11 @@ export const MODELS = {
     // EXPECTED_ERRLOG): IRQ 120 (0x5016c6d5), called at 0x50164055, the code at 0x5016406a (D); reached, X
     // the shared stand-in (G4SET_UNCHECKED); start and S1 run with it (X)
     g4set: G4SET_UNCHECKED,
+    // its state block's save 0x50003994 (E144's 0x50003a64, with a time check round each callback) and the cache flush
+    // in it, called from the RPC 0xc0036 handler (0x502d8a63, D) as E144's is; the power lever's off calls it after the
+    // settings' save (X). By hand: the map from E144 does not pair the flush's call (carryKnob)
+    cflush_returns: [0x500039E5],
+    block_save: { fn: 0x50003994, returns: [0x502D8A6A] },
   },
   E140: {
     name: 'E-M10 IV', bin: 'OLY_E_140_1100_0000_0000.BIN', version: '1.1', res_block: 'blk01900000.OE.0101.bin', checked: true,

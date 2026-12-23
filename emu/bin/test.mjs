@@ -2142,6 +2142,16 @@ if (take("scripted session")) {
   [...su.bad, ...ss.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += su.bad.length + ss.bad.length + (r.status === 0 ? 0 : 1);
 }
+// the scripted session's touch:, scene:, usb:, hdmi: and second-slot tokens and the pages' rows of the two ports
+// (test_sesstokens.mjs): its units, E143 here, E147 (no second slot) in a process of its own
+if (take("the session's touch, scene and cable tokens")) {
+  const { sessTokenUnits, sessTokenSession } = await import('../test/test_sesstokens.mjs');
+  const rRun = spawnPool(process.execPath, [new URL('../test/test_sesstokens.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
+  const u = sessTokenUnits(), s = await sessTokenSession(), r = await rRun;
+  console.log(`the session's touch, scene and cable tokens: units ${u.checks - u.bad.length}/${u.checks}; E143 ${s.checks - s.bad.length}/${s.checks}; E147 ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  [...u.bad, ...s.bad, ...(r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + s.bad.length + (r.status === 0 ? 0 : 1);
+}
 // the play workload's digest (bin/playperf.mjs against scenarios/session_replay.mjs WORKLOAD_DIGEST, which bin/webgate.mjs
 // holds node's and Chrome's workloads to), whole and in 1 M instruction slices, a process each: a change of a default
 // that moves it re-pins it with its reason

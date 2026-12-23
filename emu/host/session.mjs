@@ -23,7 +23,7 @@
 //   (src/lab/strict.mjs; absent: OM_STRICT), cpuFaults 'lenient'|'strict'|'report' (src/core/cpufaults.mjs; lenient,
 //   the default, gives the summary's cpu_faults), creativeDial K, held [KEY...] (keys held down at power-on, released once
 //   the start is done: H-STARTKEY reads MENU's), a15 'auto'|'off'|'on' and device 'tft'|'evf' (play's --a15
-//   and --device), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
+//   and --device), hdmi 'off'|'on' (play's --hdmi: the HDMI port, off by default; the hdmi: and shot:hdmi: tokens need it), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
 //   has it: E143, E146, E147), cpu2 'auto'|'stand-in'|'native', camapp 'auto'|'1'|'2'|'3' (auto, the default: 3 on E143, 1 elsewhere), playNative 'auto'|'on'|'off'
 //   (play's --cpu2, --camapp and --play-native), irq 'any' (play's --irq, interrupt acceptance at every instruction
 //   boundary PSW allows; the TB-layout look model, tb, was removed on 2026-12-14),
@@ -79,6 +79,7 @@ import { createHash } from 'node:crypto';
 import { UsageError, intValue } from '../checks/lib/args.mjs';
 
 export const PRESS_MS = 150, HOLD_MS = 2000, SETTLE_MS = 600, DIAL_MAX = 8, READ_MAX = 0x10000;
+export const DRAG_MS = 300;             // touch:X,Y-X2,Y2's time on the panel, a move each WAIT_SLICE_MS of it
 export const HITS_PER_STEP = 100;      // a record's hits: the first this many, the rest counted (hits_dropped)
 // trace:PC:stack=N's bound (src/debug/live.mjs STACK_WORDS_MAX, which the live route checks); dump:'s, in bytes (the
 // debug read's READ_MAX at a time)
@@ -144,7 +145,7 @@ const PLAY_TOKEN = /^(?:(?:WAIT|WAIT_UNTIL|EV|SET|CLOCK|GET|XCALL|WINDOWS):\S+|O
 // play's tokens that are harness inputs, not the camera's (the summary lists them): a GUI event posted, a setting
 // set through its native setter, the clock set, a native call of the lab's
 const HARNESS_TOKEN = /^(?:EV:|SET:|CLOCK:|XCALL:|OPEN$|CLOSE$)/;
-const RESERVED = ['wait', 'hold', 'tilt', 'switch', 'restart', 'shot', 'read', 'dump', 'write', 'call', 'setting', 'exif', 'expect', 'core', 'trace', 'break', 'resume'];
+const RESERVED = ['wait', 'hold', 'tilt', 'touch', 'scene', 'usb', 'hdmi', 'switch', 'restart', 'shot', 'read', 'dump', 'write', 'call', 'setting', 'exif', 'expect', 'core', 'trace', 'break', 'resume'];
 // a setting as a token gives it: an id (decimal or 0x) or a name of the firmware's own (MODE_MOVIE), resolved per body
 // by openSession (src/fw/setnames.mjs; the names read from the user's firmware, host/setnames.mjs)
 const SETTING = '(?:\\d+|0x[0-9a-fA-F]+|[A-Z][A-Z0-9_]*)';
@@ -183,6 +184,36 @@ const dosPath = (t, s) => {
   return p;
 };
 
+// A scene: token's fields as the change the page sends (src/lab/play.mjs scene_input). The keys and their ranges are the
+// scene's own (scene.mjs applySceneChange), checked by openSession's checkScenes, so a field it gains needs nothing
+// here; only the forms are the token's: liveview 1|0, on|off or true|false; a number, or A/B as the quotient
+// (shutter_s=1/125); af_point=X/Y; layer.N.FIELD=V, a field of the preset's layer N (one layer a token)
+const SCENE_FORMS = 'scene:on, scene:off or scene:KEY=VALUE[,KEY=VALUE] (preset, liveview, ev, focal_mm, aperture, focus_m, mode, shutter_s, iso, comp_ev, af_point=X/Y, layer.N.depth_m, layer.N.speed)';
+const NUM = '-?\\d+(?:\\.\\d+)?';
+function sceneChange(t, text) {
+  if (text === 'on' || text === 'off') return { liveview: text === 'on' };
+  const change = {}, bad = (why) => new TokenError(`${t}: ${why}: ${SCENE_FORMS}`);
+  const put = (o, k, v) => { if (Object.hasOwn(o, k)) throw bad(`${k}= given twice`); o[k] = v; };
+  for (const kv of text.split(',')) {
+    const m = /^([a-z][a-z0-9_]*)(?:\.(\d+)\.([a-z][a-z0-9_]*))?=([^=]+)$/.exec(kv);
+    if (!m || (m[2] !== undefined) !== (m[1] === 'layer')) throw bad(`${JSON.stringify(kv)} is not KEY=VALUE`);
+    const [, k, index, field, v] = m, q = new RegExp(`^(${NUM})/(${NUM})$`).exec(v);
+    if (k === 'liveview') {
+      const on = /^(?:1|on|true)$/.test(v);
+      if (!on && !/^(?:0|off|false)$/.test(v)) throw bad(`liveview=${v} is not 1 or 0`);
+      put(change, k, on);
+      continue;
+    }
+    if (k === 'af_point' && !q) throw bad(`af_point=${v} is not X/Y, fractions of the frame`);
+    const value = k === 'af_point' ? [Number(q[1]), Number(q[2])] : q ? Number(q[1]) / Number(q[2]) : new RegExp(`^${NUM}$`).test(v) ? Number(v) : v;
+    if (index === undefined) { put(change, k, value); continue; }
+    change.layer ??= { index: Number(index) };
+    if (change.layer.index !== Number(index)) throw bad(`layers ${change.layer.index} and ${index} in one token`);
+    put(change.layer, field, value);
+  }
+  return change;
+}
+
 // One token -> its step: {text, kind, ...}. TokenError for a token the grammar does not have.
 export function parseToken(t) {
   if (typeof t !== 'string' || !t) throw new TokenError(`a token is a non-empty string, not ${JSON.stringify(t)}`);
@@ -199,8 +230,19 @@ export function parseToken(t) {
     return step('tilt', { roll: v.roll ?? 0, pitch: v.pitch ?? 0 });
   }
   if (/^tilt(?::|$)/.test(t)) throw new TokenError(`${t}: tilt:roll=R[,pitch=P] (degrees)`);
+  // touch:X,Y[:MS] a tap (or a press held MS), touch:X,Y-X2,Y2[:MS] a drag, touch:down|move|up:X,Y one sample; pixels
+  // of the TFT panel, whose size openSession checks
+  if ((m = /^touch:(?:(down|move|up):)?(\d+),(\d+)(?:-(\d+),(\d+))?(?::(\d+))?$/.exec(t)) && !(m[1] && (m[4] !== undefined || m[6] !== undefined))) {
+    const ms = m[6] === undefined ? null : Number(m[6]), at = [Number(m[2]), Number(m[3])], to = m[4] === undefined ? null : [Number(m[4]), Number(m[5])];
+    return step('touch', m[1] ? { action: m[1], at } : { at, ...(to ? { to } : {}), ms: ms ?? (to ? DRAG_MS : PRESS_MS) });
+  }
+  if (/^touch(?::|$)/.test(t)) throw new TokenError(`${t}: touch:X,Y[:MS], touch:X,Y-X2,Y2[:MS] or touch:down|move|up:X,Y (pixels of the TFT panel)`);
+  if ((m = /^scene:(.+)$/.exec(t))) return step('scene', { change: sceneChange(t, m[1]) });
+  if (/^scene(?::|$)/.test(t)) throw new TokenError(`${t}: ${SCENE_FORMS}`);
+  if ((m = /^(usb|hdmi):(plug|unplug)$/.exec(t))) return step('cable', { port: m[1], action: m[2] });
+  if ((m = /^(usb|hdmi)(?::|$)/.exec(t))) throw new TokenError(`${t}: ${m[1]}:plug or ${m[1]}:unplug`);
   if ((m = /^restart(?::card=(.+))?$/.exec(t))) return step('restart', { card: m[1] ?? null });
-  if ((m = /^shot:(.+\.png)$/i.exec(t))) return step('shot', { file: m[1] });
+  if ((m = /^shot:(?:(hdmi):)?(.+\.png)$/i.exec(t))) return step('shot', { file: m[2], ...(m[1] ? { hdmi: true } : {}) });
   if ((m = /^read:([^:]+):([^:]+)$/.exec(t))) {
     const len = intValue(m[2]);
     if (len === null || len < 1 || len > READ_MAX) throw new TokenError(`${t}: the length ${JSON.stringify(m[2])} is not 1..${READ_MAX}`);
@@ -255,7 +297,8 @@ export function parseToken(t) {
   if (/^core(?::|$)/.test(t)) throw new TokenError(`${t}: core:1, core:2 or core:3 (CPU 0's registers are in a stop's record)`);
   if (t === 'resume') return step('resume');
   if ((m = /^card:(out|in)(?::([12]))?$/.exec(t))) return step('card', { action: m[1] === 'out' ? 'remove' : 'insert', slot: Number(m[2] ?? 1) });
-  if (/^card:/.test(t)) throw new TokenError(`${t}: card:out or card:in, :2 for the second slot`);
+  if ((m = /^card:in:2:size=(\d+)$/.exec(t))) return step('card', { action: 'insert', slot: 2, size: Number(m[1]) });
+  if (/^card:/.test(t)) throw new TokenError(`${t}: card:out or card:in, :2 for the second slot (card:in:2:size=GIB: a new card's capacity)`);
   if (t === 'card-ls') return step('card-ls');
   if ((m = /^card-get:([^=]+)=(.+)$/.exec(t))) return step('card-get', { path: dosPath(t, m[1]), local: m[2] });
   if ((m = /^exif:(.+)$/.exec(t))) return step('exif', { path: dosPath(t, m[1]) });
@@ -269,7 +312,7 @@ export function parseToken(t) {
     return step('dial', { id: m[1], detents: n });
   }
   if (new RegExp(`^${ID}$`).test(t)) return step('press', { id: t });
-  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], shot:FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, exif:DOS, expect:..., trace:PC[@CORE][,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume, core:N)`);
+  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], touch:X,Y[:MS]|X,Y-X2,Y2[:MS]|down:X,Y|move:X,Y|up:X,Y, scene:on|off|KEY=VALUE[,..], usb:plug|unplug, hdmi:plug|unplug, play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], card:in:2:size=GIB, shot:[hdmi:]FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, exif:DOS, expect:..., trace:PC[@CORE][,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume, core:N)`);
 }
 // A call:@FILE token's request: the file's text (name: the file, for the refusals) as a JSON object of the call op's
 // fields (CALL_FILE_KEYS; src/debug/call.mjs checks their values), else TokenError
@@ -322,7 +365,18 @@ export function stepInputs(st, settle = SETTLE_MS) {
     case 'switch': return [{ type: 'switch', id: st.id, ...('value' in st ? { value: st.value } : { step: st.by }) }, ...wait(settle)];
     case 'power': return [{ type: 'switch', id: 'power', value: 0 }];
     case 'tilt': return [{ type: 'tilt', roll: st.roll, pitch: st.pitch }];
-    case 'card': return [{ type: 'card', action: st.action, ...(st.slot !== 1 ? { slot: st.slot } : {}) }];
+    case 'card': return [{ type: 'card', action: st.action, ...(st.slot !== 1 ? { slot: st.slot } : {}), ...(st.size !== undefined ? { size: st.size } : {}) }];
+    // (the player spaces the samples itself: H-TOUCHGAP, player.mjs touch_gap)
+    case 'touch': {
+      const at = (action, [x, y]) => ({ type: 'touch', action, x, y });
+      if (st.action) return [at(st.action, st.at)];
+      const out = [at('down', st.at)], n = st.to ? Math.max(1, Math.ceil(st.ms / WAIT_SLICE_MS)) : 0;
+      if (!n) out.push(...wait(st.ms));
+      for (let i = 1; i <= n; i++) out.push(...wait(Math.floor(st.ms * i / n) - Math.floor(st.ms * (i - 1) / n)), at('move', [0, 1].map((k) => Math.round(st.at[k] + (st.to[k] - st.at[k]) * i / n))));
+      return [...out, at('up', st.to ?? st.at), ...wait(settle)];
+    }
+    case 'scene': return [{ type: 'scene', change: st.change }];
+    case 'cable': return [{ type: st.port, action: st.action }];       // the player's step waits its own lab time
     case 'read': return [{ type: 'debug', op: 'read', addr: st.addr, size: st.len }];
     case 'setting': return [{ type: 'debug', op: 'setting', setting: st.id ?? st.setting }];
     case 'write': return [{ type: 'debug', op: 'write', addr: st.addr, hex: st.hex }];
@@ -402,12 +456,16 @@ export async function openSession(o = {}) {
   const { INSN_NS_DEFAULT } = await import('../src/dev/sched.mjs');
   const { codePc, notationOf, pcLabel } = await import('../src/debug/live.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const { BY_ID, controlId } = await import('../src/lab/play.mjs');
+  const { BY_ID, controlId, usbRefusal, slot2Refusal } = await import('../src/lab/play.mjs');
+  const { LENS_MOUNT } = await import('../src/lab/camapp.mjs');
+  const { applySceneChange, defaultScene, mountLens } = await import('../src/lab/scene.mjs');
+  const { lensOf } = await import('../src/lab/lenses.mjs');
+  const { HAS_TOUCH } = await import('../src/lab/display.mjs');
   const { BODY_ALIASES } = await import('../src/lab/playui.mjs');
   const { STORAGE } = await import('../src/lab/storage.mjs');
   const { nvramUnsupported } = await import('../src/lab/menu.mjs');
   const { LabError, ValueError } = await import('../src/lab/errors.mjs');
-  const { memoryCard } = await import('../src/lab/sdcard.mjs');
+  const { memoryCard, SdCard, cardSectors } = await import('../src/lab/sdcard.mjs');
   const { cardPut, withCardFiles, CardFsError } = await import('../src/lab/cardfs.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const { readExif } = await import('../refs/exif.mjs');
@@ -423,6 +481,10 @@ export async function openSession(o = {}) {
   const settle = o.settle ?? SETTLE_MS;
   const out = o.out ? path.resolve(o.out) : null;
   const local = (p) => path.resolve(out ?? '.', p);
+
+  const hdmiArg = o.hdmi ?? 'off';
+  if (!['off', 'on'].includes(hdmiArg)) throw new TokenError(`--hdmi ${hdmiArg}: off or on`);
+  if (hdmiArg === 'on' && !MODEL_INFO.hdmi) throw new TokenError(`--hdmi on: ${MODEL} has no HDMI port in the lab (src/fw/models.mjs hdmi)`);
 
   // the tokens given up front, checked before the boot: the grammar, then the controls this model has
   const checkStep = (st) => {
@@ -444,6 +506,19 @@ export async function openSession(o = {}) {
       if (!STORAGE) throw new TokenError(`${st.text}: ${MODEL} has no card with a file system in the lab (S-CARD)`);
     }
     if (st.kind === 'card' && !STORAGE?.hls) throw new TokenError(`${st.text}: ${MODEL} has no card with its HLS media side in the lab (src/fw/models.mjs card_fs.hls)`);
+    if (st.kind === 'card' && st.slot === 2 && slot2Refusal() !== null) throw new TokenError(`${st.text}: ${slot2Refusal()}`);
+    if (st.size !== undefined && st.kind === 'card') {
+      try { new SdCard({ sectors: cardSectors(st.size) }); } catch (e) { if (e instanceof RangeError) throw new TokenError(`${st.text}: ${e.message}`); throw e; }
+    }
+    if (st.kind === 'touch') {
+      if (MODEL_INFO.touch === false || !HAS_TOUCH) throw new TokenError(`${st.text}: ${MODEL} has no touch panel in the lab`);
+      const [w, h] = MODEL_INFO.panels.tft;
+      for (const [x, y] of [st.at, ...(st.to ? [st.to] : [])]) if (x >= w || y >= h) throw new TokenError(`${st.text}: ${x},${y} is off ${MODEL}'s panel (0..${w - 1}, 0..${h - 1})`);
+    }
+    if (st.kind === 'cable' && st.port === 'usb' && usbRefusal() !== null) throw new TokenError(`${st.text}: ${usbRefusal()}`);
+    if (((st.kind === 'cable' && st.port === 'hdmi') || (st.kind === 'shot' && st.hdmi)) && hdmiArg !== 'on') {
+      throw new TokenError(`${st.text}: ${MODEL_INFO.hdmi ? 'the session has no HDMI port without --hdmi on' : `${MODEL} has no HDMI port in the lab (src/fw/models.mjs hdmi)`}`);
+    }
     // a setting by name (setting:, expect:setting:, play's GET: and SET:): resolved in this body's table now, an unknown
     // name refused before the boot; the step carries the id and the name
     const named = (text, v) => {
@@ -474,6 +549,21 @@ export async function openSession(o = {}) {
   const namesOr = () => { try { return settingNames(MODEL); } catch (e) { if (e instanceof SettingNameError) return null; throw e; } };
   const parse = (t) => checkStep(parseToken(t));
   const planned = (o.tokens ?? []).map(parse);
+  // the scene: tokens given up front, each applied to a scene of the session's kind as its Player will (scene_input),
+  // from the default again after a restart or a power-off: a key, a value or a layer the scene does not have is a usage
+  // error before the boot
+  const newScene = () => {
+    const lens = LENS_MOUNT ? process.env.OM_EMU_LENS_MODEL || null : null;
+    if (lens === null) return defaultScene();
+    try { return mountLens(defaultScene(), lensOf(lens)); } catch { return defaultScene(); }     // (a lens it does not know: the session says so)
+  };
+  let sc = null;
+  for (const st of planned) {
+    if (st.kind === 'restart' || st.kind === 'power') sc = null;
+    if (st.kind !== 'scene') continue;
+    const { liveview: _, ...change } = st.change;
+    try { sc = applySceneChange(sc ?? newScene(), change); } catch (e) { if (e instanceof RangeError) throw new TokenError(`${st.text}: ${e.message}`); throw e; }
+  }
   const pairs = (list, what) => (list ?? []).map((item) => {
     const at = item.indexOf('=');
     if (at <= 0 || at === item.length - 1) throw new TokenError(`${what} ${item}: DOS/PATH=LOCAL`);
@@ -575,7 +665,7 @@ export async function openSession(o = {}) {
   try { strictLog = o.strict instanceof StrictLog ? o.strict : strictOn(o.strict, process.env) ? new StrictLog({ model: MODEL, cache: strictCache(o.strict, process.env) }) : null; } catch (e) { throw new TokenError(`--${e.message}`); }
   if (strictLog) say(`strict: on (misaligned accesses, stores into the code image, reads of boot-copied or unloaded image words${strictLog.cacheOpts ? '; the data-cache model: stale cached reads, lost write-backs, stale uncached reads' : ''}; src/lab/strict.mjs)`);
   // the Player's options and env, as play's lab worker makes them (host/labworker.mjs), idle off
-  const a = { ...PLAYER_PARSER, no_browser: true, idle: 'off', debug_api: true, out: out ?? '<out>', no_wait_on_error: true, hdmi: 'off', audio: 'auto', rotate: rotateArg,
+  const a = { ...PLAYER_PARSER, no_browser: true, idle: 'off', debug_api: true, out: out ?? '<out>', no_wait_on_error: true, hdmi: hdmiArg, audio: 'auto', rotate: rotateArg,
     take: 'auto', cpu2: cpu2Arg, camapp: camappArg, play_native: playNativeArg, creative_dial: o.creativeDial ?? null, held: (o.held ?? []).map(controlId), a15: a15Arg, device: deviceArg, lang: langArg,
     ...(irqArg !== 'any' ? { irq: irqArg } : {}), time: timeArg, ...(insnNs !== null ? { insn_ns: insnNs } : {}) };
   let frame = null, sessionNo = 0, cpu2Said = false;
@@ -766,6 +856,12 @@ export async function openSession(o = {}) {
         rec.core = core;
       } else if (st.kind === 'resume') {
         if (!held) throw new SessionRefused('resume: the session is not at a debug stop');
+      } else if (st.kind === 'shot' && st.hdmi) {        // the HDMI output's channel, composed now (play.mjs hdmi_frame)
+        if (held) throw new SessionRefused(`${st.text}: not at a debug stop (the picture is composed between ticks); resume first`);
+        if (!pl?.session) throw new SessionRefused(`no session (${pl?.phase ?? 'none'})`);
+        const [w, h, raw] = pl.session.hdmi_frame(), file = local(st.file);
+        writeLocal(file, pngRaw(w, h, raw));
+        Object.assign(rec, { file, size: [w, h], device: 'hdmi', source: frameSource('hdmi', false), sha16: createHash('sha256').update(raw).digest('hex').slice(0, 16) });
       } else if (st.kind === 'shot') {
         if (!frame) throw new SessionRefused('no frame published yet in this session');
         const file = local(st.file);
@@ -797,6 +893,7 @@ export async function openSession(o = {}) {
         if (why !== null) fail(rec, `expect failed: ${why}`);
       } else {
         let last = null;
+        const t0 = pl.session?.lab?.lab_time() ?? 0;
         for (const inp of playerInputs(stepInputs(st, settle))) {
           const before = pl.dropped.toObject(), res = apply(inp);
           last = res;
@@ -823,6 +920,7 @@ export async function openSession(o = {}) {
           }
         }
         if (st.kind === 'token' && HARNESS_TOKEN.test(st.token)) harness.push({ step: rec.step, token: st.token });
+        if (rec.ok && pl.session) Object.assign(rec, inputState(st, t0));
         // play's GET: and SET: (by id or by name): the setting with its name, and what the Player's record read
         if (st.kind === 'token' && st.setting && rec.ok) {
           const got = last?.record?.get ?? last?.record?.set ?? null, value = got ? got.read_back ?? got.value : null;
@@ -855,6 +953,16 @@ export async function openSession(o = {}) {
       if (pl.phase === 'error' || res.error || res.dropped || !pl.session) return null;
     }
     return pl.app_blocked();
+  };
+  // what the lab holds after a touch:, scene:, usb:, hdmi: or card: step, read from the lab's own records (no lab time):
+  // the gestures HFW's touch callback took since the step began, the scene, the cable, the slot
+  const inputState = (st, t0) => {
+    const s = pl.session;
+    if (st.kind === 'touch') return { gestures: s.lab.gestures.filter((g) => g.lab_ns >= t0).map(({ name, x, y }) => ({ name, x, y })) };
+    if (st.kind === 'scene') return { scene: { liveview: !!s.scene?.liveview, preset: s.scene?.preset ?? null } };
+    if (st.kind === 'cable') return { [st.port]: st.port === 'usb' ? { cable: s.usb_cable_in() ? 'in' : 'out' } : s.hdmi_status() };
+    if (st.kind === 'card') return { slot: { slot: st.slot, present: !!s.storage?.card_of(st.slot - 1)?.present } };
+    return {};
   };
   // a step's record finished: the session's state after it, the probes' hits, and onRecord (once per record)
   const complete = (rec, kind = null) => {

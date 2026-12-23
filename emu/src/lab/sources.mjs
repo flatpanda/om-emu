@@ -39,14 +39,17 @@ export const SOURCES = {
     tft: { off: `${FRAME('TFT')}; ${SCENE_OFF}`, on: `${FRAME('TFT')}; ${SCENE_ON}` },
     evf: { off: `${FRAME('EVF')}; ${SCENE_OFF}`, on: `${FRAME('EVF')}; ${SCENE_ON}` },
   },
+  hdmi: FRAME('HDMI output\'s'),
   picture: {
     take: header(EXIF.take), fills: header(EXIF.fills), exifprm: header(EXIF.exifprm),
     file: `A picture taken in this session is S-RECFILE's file, a JPEG the lab encodes, with no EXIF: ${PIXELS}. ${ELSEWHERE}`,
   },
   raw: { take: rawHeader(EXIF.take), fills: rawHeader(EXIF.fills), exifprm: rawHeader(EXIF.exifprm) },
 };
-// The frame of a device ('tft' or 'evf'); scene: S-SCENE is among the session's stand-ins in use
+// The frame of a device ('tft' or 'evf', or 'hdmi', the HDMI output's channel); scene: S-SCENE is among the session's
+// stand-ins in use (its live view goes to the panels' channels alone, src/lab/play.mjs scene_attach)
 export function frameSource(device, scene) {
+  if (device === 'hdmi') return SOURCES.hdmi;
   if (device !== 'tft' && device !== 'evf') throw new RangeError(`frameSource: device ${JSON.stringify(device)}: tft or evf`);
   return SOURCES.frame[device][scene ? 'on' : 'off'];
 }

@@ -42,7 +42,8 @@ export async function sourcesUnits() {
     ok(off === `the lab's ${name} frame: the VSC model's composite of the planes the firmware programmed, not a capture of a panel; S-SCENE's live view has not been on in this session: it holds no live-view image`, `${dev} without S-SCENE: ${off}`);
     ok(on.startsWith(`the lab's ${name} frame: `) && on.includes('S-SCENE\'s live view has been on in this session') && on.endsWith('is S-SCENE\'s, its drawn scene or black (its live view off or stopped, a picture taken without it), not a sensor image and not the camera\'s development') && on !== off, `${dev} with S-SCENE: ${on}`);
   }
-  ok(thrown(() => frameSource('hdmi', false)) instanceof RangeError && thrown(() => frameSource(undefined, true)) instanceof RangeError, 'a device that is neither display is refused');
+  ok(frameSource('hdmi', false) === 'the lab\'s HDMI output\'s frame: the VSC model\'s composite of the planes the firmware programmed, not a capture of a panel', `the HDMI output's picture: ${frameSource('hdmi', false)}`);
+  ok(thrown(() => frameSource('lcd', false)) instanceof RangeError && thrown(() => frameSource(undefined, true)) instanceof RangeError, 'a device that is neither display is refused');
   // a taken picture's, by the stand-ins in use: the three ways its Exif is filled, the whole file, no picture yet
   const NATIVE = ['H-EXIFINIT', 'S-RECREQ', 'S-JPEGENC'], FILLS = ['H-TAKEFILLS', 'S-EXIFPRM', 'S-JPEGENC'], INPUTS = ['S-EXIFPRM', 'S-RECIMAGE', 'S-JPEGENC'];
   const tail = 'S-SCENE\'s frame at the capture with each 8 x 8 block its mean (black without the live view), not the camera\'s development. A file put on the card from elsewhere is what it was.';

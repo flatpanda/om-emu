@@ -420,6 +420,10 @@ const CTX = { dcf: 8, fnode: 36, status: 84 }, DCF_STAMP = 16;
 // and its reply of a message put back on its queue (src/lab/storage.mjs REQUEUE)
 const DCF_ENTRY = { name: 16, size: 24, cluster: 40 }, DCF_FNODE = 24, MSG = { code: 8, block: 12 }, REQUEUE = 0xFFF0;
 const SLICE_MS = 5, LIMIT_MS = 20000, WAI = 4;
+// MM's still allocation asking the same request of a pool whose free count has not moved for this much lab time is a
+// stall (H: a harness limit as LIMIT_MS is, in no stand-in's name; mmRetry below, docs/hle-gaps/4.3.md 4.3.66). A shot
+// that completes never sleeps there (X, E143). The step's event storm guard would end the wait at about 7.5 s (4.3.54)
+const MM_STALL_MS = 2000;
 // the take-picture request's packet as H-TAKEFILLS hands it TAKE's fills: the bytes TAKE_MAIN keeps of it (its +0..+63;
 // I: the fills read +0, +8 and +60, D) and the exposure record's word, which StlRdy1's entry keeps at +60 (0x503b12e0)
 const TAKE_PACKET = 64, TAKE_PACKET_RECORD = 60;
@@ -497,6 +501,42 @@ export function resizerCopy(img) {
   if (at.length !== 1) return { skip: `the resizers' program copy (0x9c220000 + n << 16) found ${at.length} times in the main block, want 1` };
   const p = at[0];
   return { at: (0x50000000 + p) >>> 0, words: { 1: img[p + RESIZER_N1] | img[p + RESIZER_N1 + 1] << 8, 2: img[p + RESIZER_N2] } };
+}
+// MM's still allocation (E143 0x50535978, docs/hle-gaps/4.3.md 4.3.54, 4.3.66; D), which has no answer for "no room":
+// it picks the pool by MM's mode word (MM_POOL: `movhu (MODE),d1; movhu (MODE),d3; movhu d1,(copy)`, the table's entry
+// 0 for mode 1, else 1; E143 0x50535a15, E146 0x50512bf5, E147 0x50521d79), asks it (MM_ASK: the pool the entry a3
+// points at, the request's bytes (32,sp), its flags d2, and the call of the pool's take) and without an answer sleeps
+// (`clr d0; call`, E143 0x50535aef) and asks again. The take (MM_TAKE) wants ceil(bytes / block) blocks, the bytes 64
+// or 128 more with flag 4 or 8, the block's size at the pool's +8, and gives none where they are more than its free
+// count +80 (u16; the pool's block count is +16). The return has the frame's size (`ret [d2,d3,a2,a3],80`), so the
+// caller's return address is at (80,sp). The forms' null bytes are operands and branch displacements. Returns {mode: the
+// mode word, sleep: the call's address in the disassembly notation}, or {skip: why} where the code has another form:
+// only the stall's name is lost then
+const MM_POOL = [0xfc, 0xad, null, null, null, null, 0xfc, 0xaf, null, null, null, null, 0xfc, 0x87, null, null,
+  null, null, 0x04, 0xaf, 0x01, 0xc8, 0x04, 0x85, 0x01, 0x1d, 0x55, 0xf1, 0xe7, 0xfc, 0xd3];
+const MM_ASK = [0x73, 0x59, 0x2c, 0xf1, 0xe0, 0x46, 0x04, 0x59, 0x30, 0x46, 0x08, 0x58, 0x20, 0x89, 0x5d, 0x24, 0xcd,
+  null, null, 0xf0, 0x34, 0xf1, 0xe2, 0x58, 0x38, 0xac, 0xc9, 0x09, 0x58, 0x34, 0xac, 0xc9, 0x04, 0x8f, 0x01, 0x1f,
+  0xaf, 0x00, 0xc8, 0x0a, 0x00, 0xdd, null, null, null, null, 0x80, 0x08, 0xaf, 0x00, 0xc8, 0x05, 0xcc, null, 0xff];
+const MM_ASK_CALL = 16, MM_ASK_SLEEP = 41, MM_SPAN = 0x200, MM_RET = [0x58, 0x38, 0xdf, 0xf0, 0x50];
+const MM_TAKE = [0x47, 0x18, 0x46, 0x10, 0x43, 0x0c, 0x82, 0x00, 0x42, 0x20, 0xf1, 0xd0, 0x28, 0x0c, 0x42, 0x1c,
+  0xf1, 0xe0, 0x70, 0xcd, null, null, 0xc0, 0x0c, 0x58, 0x10, 0x0c, 0xf8, 0xec, 0x04, 0xc8, 0x06, 0x2a, 0x40, 0xca,
+  0x0b, 0xf8, 0xec, 0x08, 0xc8, null, 0xfa, 0xc2, 0x80, 0x00, 0x5c, 0x0c, 0x85, 0x01, 0xf8, 0x00, 0x08, 0xf1, 0x06,
+  0x04, 0xf2, 0xf6, 0xf2, 0x72, 0xf1, 0xd0, 0x28, 0x50, 0x42, 0x14, 0xf1, 0xe0, 0xf0, 0x60, 0x48, 0x1e, 0xa2, 0xc3,
+  null, 0x8f, 0x01];
+const MM_WRAP = [0xdf, 0x00, 0x04];
+const MM_FRAME = { bytes: 32, ret: 80 }, MM_BLOCK = 8, MM_COUNT = 16, MM_FREE = 80;
+export function mmRetry(img) {
+  const at = (p, pat) => p >= 0 && p + pat.length <= img.length && pat.every((v, k) => v === null || img[p + k] === v);
+  const find = (pat, from, to) => { const out = []; for (let p = img.indexOf(pat[0], from); p >= 0 && p < to; p = img.indexOf(pat[0], p + 1)) if (at(p, pat)) out.push(p); return out; };
+  const word = (p) => (img[p] | img[p + 1] << 8 | img[p + 2] << 16 | img[p + 3] << 24) >>> 0;
+  const pools = find(MM_POOL, 0, img.length);
+  if (pools.length !== 1) return { skip: `${pools.length} picks of a still pool by MM's mode word, want 1` };
+  const [p] = pools, asks = find(MM_ASK, p, p + MM_SPAN);
+  if (asks.length !== 1 || word(p + 2) !== word(p + 8)) return { skip: `the pool's pick at ${h8(0x50000000 + p)} is followed by ${asks.length} asks with a retry sleep, want 1` };
+  const c = asks[0] + MM_ASK_CALL, take = c + ((img[c + 1] | img[c + 2] << 8) << 16 >> 16);
+  if (!at(take, MM_TAKE)) return { skip: `the pool's take ${h8(0x50000000 + take)} has another form` };
+  if (find(MM_RET, asks[0], asks[0] + MM_SPAN).length !== 1) return { skip: `the allocation at ${h8(0x50000000 + p)} does not return from a frame of ${MM_FRAME.ret} bytes` };
+  return { mode: word(p + 2), sleep: (0x50000000 + asks[0] + MM_ASK_SLEEP) >>> 0 };
 }
 // S-JPEGENC's part of rec_ImgPro_Jpeg_Result (docs/hle-gaps/4.3.md 4.3.58), read from the body's code (D, E143
 // 0x50542ce1, E146 0x5051ff9a, E147 0x5052f089): the function opens `mov a0,(P,sp)` (packet: P, the packet's frame
@@ -790,6 +830,19 @@ export class RecFile {
   // S-JPEGENC's part of Jpeg_Result in this body's code (jpegResultTail), read once
   jpeg_tail() {
     return (this.jpeg_result ??= jpegResultTail(this.lab.image, this.image.encode.result));
+  }
+  // MM's retry sleep in this body's code (mmRetry), read once
+  mm_retry() { return (this.mm ??= mmRetry(this.lab.image)); }
+  // The request MM's allocation is asking again, at its retry sleep (the registers r there)
+  mm_request(r) {
+    const { sim, lt } = this.lab, u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
+    const pool = sim.u32(r.a3 >>> 0) >>> 0, block = sim.u32(pool + MM_BLOCK) >>> 0, bytes = sim.u32((r.sp >>> 0) + MM_FRAME.bytes) >>> 0;
+    // (the caller, past the wrapper that only passes its d1 on: E143 0x505358e7, `call; ret [],4`, D)
+    let from = sim.u32((r.sp >>> 0) + MM_FRAME.ret) >>> 0;
+    if (sim.read(from, MM_WRAP.length).every((v, k) => v === MM_WRAP[k])) from = sim.u32((r.sp >>> 0) + MM_FRAME.ret + MM_WRAP[2]) >>> 0;
+    const more = r.d2 & 4 ? 64 : r.d2 & 8 ? 128 : 0;
+    return { task: lt.current(), bytes, pool, block, need: Math.floor((bytes + more - 1) / block) + 1 & 0xFFFF, free: u16(pool + MM_FREE), count: u16(pool + MM_COUNT),
+      mode: u16(this.mm_retry().mode), from };
   }
   run_window() {
     if (this.unit11 === undefined) {
@@ -1250,6 +1303,16 @@ export class RecFile {
         lab.hook_rt(back, (h, rr) => { run.run_status.push(rr.d0 & 0xFFFF); lab.hooks.delete(back); lab.passthrough(rr); }, 'obs-rec-run-status', true);
       }, 'obs-rec-run');
     } else lab.hook(E.run, (h, r) => { const at = r.a0 >>> 0; ours(at, 'the run'); run.run += 1; run.id = sim.u32(image(at) + E.id) >>> 0; h.finish(r, { d0: 0 }); }, 'S-JPEGENC');
+    // MM's retry sleep: the request asked again and since when, by the same asker with the pool's free count unmoved
+    const mm = this.mm_retry();
+    let stall = null;
+    if (!mm.skip) {
+      hooked.push(mm.sleep);
+      lab.observe(mm.sleep, (l, r) => {
+        const q = this.mm_request(r), t = lab.lab_time(), same = stall && ['task', 'bytes', 'pool', 'free', 'from'].every((k) => stall[k] === q[k]);
+        stall = { ...q, since: same ? stall.since : t, last: t, times: same ? stall.times + 1 : 1 };
+      }, 'obs-rec-mm-retry');
+    }
     lab.observe(E.release, (l, r) => { ours(r.a0 >>> 0, 'the release'); run.released += 1; }, 'obs-rec-release');
     lab.hook(E.result, (h, r) => { const at = r.a0 >>> 0; ours(at, 'rec_ImgPro_Jpeg_Result'); supply(at); lab.passthrough(r); }, 'S-JPEGENC');
     lab.hook(T.start, (h, r) => {
@@ -1273,6 +1336,11 @@ export class RecFile {
       for (;;) {
         this.s.settle(`${who} REC_IMAGE`);
         if (run.reply && this.waiting() && this.waiting(I.task.id)) break;
+        // (last: still asking, not a request answered since)
+        if (stall && stall.last - stall.since > MM_STALL_MS * 1e6 && lab.lab_time() - stall.last <= 2 * SLICE_MS * 1e6) {
+          const q = stall, id = q.task === lab.nk.tcb(I.task.id) ? `REC_IMAGE (task ${I.task.id})` : `the task of TCB ${h8(q.task)}`;
+          throw new RecError(`${who}: MM's still allocation retries for ${id}: ${h8(q.bytes)} bytes, ${q.need} blocks of 0x${q.block.toString(16)}, asked by ${where(q.from)} of the pool ${h8(q.pool)}, which has ${q.free} of its ${q.count} free (MM's mode ${q.mode}), ${q.times} times in ${MM_STALL_MS} ms of lab time with none freed (docs/hle-gaps/4.3.md 4.3.66)`);
+        }
         if (lab.lab_time() - t0 > LIMIT_MS * 1e6) throw new RecError(`${who}: no reply from REC_FILE after ${LIMIT_MS} ms of lab time (REC_IMAGE state 0x${lab.nk.state(I.task.id).toString(16)}, encoded ${run.encoded})`);
         lab.elapse(SLICE_MS, `${who} REC_IMAGE`);
       }

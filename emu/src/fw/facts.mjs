@@ -7,7 +7,7 @@ import { insnLength } from '../core/cpu.mjs';
 import {
   RESET_HEAD, BASE_PAGE_OFFSET, cached, alias, HEAD_COPY_MODE, FLASH_VIEW, RES_TABLES_SPAN, RES_SUB_SPAN,
   INDEX_READ, LOADER_SPAN, GUI_TAKE_E143, GUICALLER_E143, GUI_TASK_E143, STATE_LOG_E143, STATE_TABLE_E143,
-  SET_CONNECT_E143, SWITCH_READER_E143,
+  SET_CONNECT_E143, MODULE9_OUTLINE_E143, MODULE9_PAIR_E143, PALETTE_RESEND_E143, DISPLAY_SYNC_SEND_E143, SYNC_SEND_E143, RESEND_RETURN_E143,
   MENU_STATE_NAMES, ICON_RETURN_E143, ICON_TABLE_E143, ICON_AUX_E143, API_OBJECT_E143, GUI_DEVICES_E143,
   GPI_TEXT_CALLBACK_E143, DISPLAY_TASK_INIT_E143, THROUGH_E143, OLYQEWR_E143, VSC_LEVEL_WORDS, CBS_E143, ERRLOG_E143,
   HANDLER_TABLE_E143, IPI_DESC_E143, IPI_REGS_E143, IPI_POST_E143,
@@ -1610,6 +1610,30 @@ function displayReplies(img, loop, qewr) {
   }
   if (pairs.length !== 1) throw new Error(`displayReplies: ${pairs.length} pairs of reply sends (${pairs.map((p) => p.map(h8).join('/')).join(', ')}) at the DISPLAY loop ${h8(loop)}, want one`);
   return pairs[0];
+}
+// The return of the palette request's synchronous DISPLAY send (fact 'dispq.resend', and through bin/port.mjs the place
+// of E143's 0x503ec117, src/lab/display.mjs RESEND_SEND_RETURN, H-RESEND's check): the palette request (E143's
+// 0x503e52c7, at its place) sends cmd 4 through the display interface's synchronous send (0x503ec094, one call of it,
+// 0x503e54a7), which makes one call of the kernel's synchronous send (0x5002e39d) before its first return (D). The
+// senders differ (E143's, E144's and E148's log the send around it, E139's and the others' keep the entry in a3), so the
+// map leaves the return unplaced on ten bodies; the calls are the same (X, the 19 expanded images: one and one on each
+// that places the request, none does on the E118 family). Returns the return address (disassembly notation); throws
+// where the request has not one call of the send, or the send not one of the kernel's.
+const RESEND_SPAN = 0x300, SEND_SPAN = 0x100;
+export function resendReturn(img, request, send, sync) {
+  const calls = (from, span, to, ends) => {
+    const out = [], end = from - 0x50000000 + span;
+    for (let p = from - 0x50000000; p < end; p += insnLength(img[p], img[p + 1])) {
+      if (ends && (img[p] === 0xdf || img[p] === 0xde)) break;
+      const c = callAt(img, p);
+      if (c && 0x50000000 + c.to === to) out.push(0x50000000 + p + c.len);
+    }
+    return out;
+  };
+  const sends = calls(request, RESEND_SPAN, send, false), posts = calls(send, SEND_SPAN, sync, true);
+  if (sends.length !== 1) throw new Error(`resendReturn: ${sends.length} calls of the synchronous send ${h8(send)} in the palette request ${h8(request)}, want one`);
+  if (posts.length !== 1) throw new Error(`resendReturn: ${posts.length} calls of the kernel's send ${h8(sync)} in ${h8(send)}, want one`);
+  return posts[0];
 }
 // whether the instructions from offset `from` end exactly at offset `to`
 const wholeTo = (img, from, to) => { let p = from; while (p < to) p += insnLength(img[p], img[p + 1]); return p === to; };
@@ -7122,21 +7146,43 @@ function moduleReaders(img, getter) {
   return out;
 }
 
-// The display switch's second module-9 read (fact 'app.module9_switch', src/lab/play.mjs live_switch): beside the read
-// at the place of E143's 0x50abe026 (SWITCH_READER_E143), a build may ask module 9 in a method just before it,
-// `clr d2; cmp d2,d0; bne; mov 1,d2; mov 9,d0; call MODULE_STATE_GET; cmp 2,d0; beq; cmp 4,d0; bne; mov 1,d2; mov d2,d0;
-// ret [d2],8`, which answers 1 for the states 2 and 4 (D: E118 0x506adc1b, E122 0x5069c57f, E120 0x5065aa7f, 91 bytes
-// before; E137, E142, E140, E133 and E130 116 to 118 before; the same form some 0x400 bytes before is another method's;
-// none on the other bodies). X: on E118, E122 and E120 a switch EVF -> TFT reads module 9 there; the five others' switch
-// is not reached (docs/hle-gaps/4.9.md 4.9.5). Returns the read's return address, or undefined (the fact null) where no
-// reader of moduleReaders within SWITCH_READER_SPAN bytes before the place has the form; throws where two have.
-const SWITCH_READER_SPAN = 0x100, SWITCH_READER_HEAD = [0x08, 0xa8, 0xc9, 0x04, 0x8a, 0x01];
-const SWITCH_READER_TAIL = [0xa0, 0x02, 0xc8, 0x06, 0xa0, 0x04, 0xc9, 0x04, 0x8a, 0x01, 0x88, 0xdf, 0x80, 0x08];
-function switchReader(img, readers, place) {
-  const head = SWITCH_READER_HEAD.length + MOV_9_D0.length;
-  const hits = readers.filter((a) => a < place && place - a <= SWITCH_READER_SPAN && bytesAt(img, a - 0x50000000, SWITCH_READER_TAIL)
-    && [5, 7].some((n) => bytesAt(img, a - 0x50000000 - n - head, SWITCH_READER_HEAD)));    // the call's length, d16 or d32
-  if (hits.length > 1) throw new Error(`switchReader: ${hits.length} module-9 reads of the switch's form (${hits.map(h8).join(', ')}), want one`);
+// The display switch's own module-9 reads (fact 'app.module9_switch', src/lab/play.mjs live_switch): the two methods of
+// the camera application that ask a status first and module 9 after it, `clr d2; cmp d2,d0; bne; mov 1,d2; mov 9,d0;
+// call MODULE_STATE_GET; cmp 2,d0; beq; cmp 4,d0; bne; mov 1,d2; mov d2,d0; ret`: they answer 1 where the status is 0
+// or module 9 is 2 or 4. The first follows the test of the status 0x02020501 (E144 0x5083cb7d, its read 0x5083cb8f),
+// the second some 0x400 bytes on another one (0x5083cf66, 0x5083cf7c); E144, E139, E134 and E125 keep the second's 1 in
+// d3 (`mov d3,d2`, ret [d2,d3]), the others both in the first form (D). E143, E146, E147 and E148 hold the same two
+// methods without the module-9 half (E143 0x50abdbb5, 0x50abdf63: the status alone, D), so no such read. X: a switch
+// reads module 9 at both on E144, E139, E134, E137, E125, E140 and E130, at the second on E118, E122 and E120
+// (docs/hle-gaps/4.9.md 4.9.5, docs/model-survey.md finding 170). Returns the reads' return addresses in address order,
+// [] where the build has none; throws where it has not two.
+const SWITCH_READER_HEADS = [[0x08, 0xa8, 0xc9, 0x04, 0x8a, 0x01], [0x08, 0xa8, 0xc9, 0x03, 0x8e]];
+const SWITCH_READER_TAILS = [[0xa0, 0x02, 0xc8, 0x06, 0xa0, 0x04, 0xc9, 0x04, 0x8a, 0x01, 0x88, 0xdf, 0x80, 0x08],
+  [0xa0, 0x02, 0xc8, 0x06, 0xa0, 0x04, 0xc9, 0x03, 0x8e, 0x88, 0xdf, 0xc0]];
+export function switchReaders(img, readers) {
+  const hits = readers.filter((a) => SWITCH_READER_TAILS.some((tail, k) => bytesAt(img, a - 0x50000000, tail)
+    // the call's length, d16 or d32
+    && [5, 7].some((n) => bytesAt(img, a - 0x50000000 - n - MOV_9_D0.length - SWITCH_READER_HEADS[k].length, SWITCH_READER_HEADS[k]))));
+  if (hits.length !== 0 && hits.length !== 2) throw new Error(`switchReaders: ${hits.length} module-9 reads of the switch's form (${hits.map(h8).join(', ')}), want two or none`);
+  return hits;
+}
+
+// The application's two tests that read module 9 a second time after `cmp 2,d0; beq` (`mov 9,d0; call MODULE_STATE_GET;
+// cmp 2,d0; beq; mov 9,d0; call; cmp K,d0`), told apart by what follows, each the place of an E143 address through
+// bin/port.mjs. ChangeOutline's (fact 'app.module9_outline', E143's 0x50abcfd7, src/lab/menu.mjs TAKEOVER_READERS):
+// `cmp 3,d0; beq; jmp`, one on each of the 19 expanded images (X); the map leaves E125's 0x5079425e unplaced, whose two
+// calls are `call d32` where the other bodies' are d16 (D). The one of the method at E143's 0x50abb032 (fact
+// 'app.module9_pair', E143's 0x50abb039, src/lab/camapp.mjs CA_MODULE9_READERS): `cmp 1,d0; bne; clr d0; bra`, which
+// answers 0 for the states 2 and 1, on E143, E146, E147 and E148 alone (X; E148's 0x5083a98d, which the map leaves
+// unplaced); on the others the method asks a word instead (E144 0x5083a00d, src/fw/overrides-E144.mjs). Returns the
+// first read's return address, or undefined where no reader has the form; throws where two have.
+const OUTLINE_SECOND = [0xa0, 0x03, 0xc8, 0x05, 0xcc], PAIR_SECOND = [0xa0, 0x01, 0xc9, 0x05, 0x00, 0xca];
+export function twoReads(img, readers, second) {
+  const hits = readers.filter((a, i) => {
+    const o = a - 0x50000000, next = readers[i + 1] - 0x50000000, c = callAt(img, o + 6);
+    return bytesAt(img, o, [0xa0, 0x02, 0xc8, null, ...MOV_9_D0]) && c && o + 6 + c.len === next && bytesAt(img, next, second);
+  });
+  if (hits.length > 1) throw new Error(`twoReads: ${hits.length} module-9 tests of one two-read form (${hits.map(h8).join(', ')}), want one`);
   return hits[0];
 }
 
@@ -7791,8 +7837,9 @@ export function playDecode(img, issue) {
 
 // What the rules that read code relative to an E143 function read from one body (src/fw/ports.mjs FACTS[code], with
 // readFacts'; bin/port.mjs): img its run-time image, at(address) the build's address of an E143 one (the port's
-// placement; null: not placed). Returns {app: {module9_readers, module9_switch}}, {connect_state: {at}}, {state_log: {regs}}, {gui_states: {parents}}, {dispq: {sends, loop,
-// start, replies}}, {play: {wrappers, still}}, {text: {lang_setting}}, {ae: {init, regions, table, rows (the row form's only)}}, {frame_period: {tft,
+// placement; null: not placed). Returns {app: {module9_readers, module9_switch, module9_outline, module9_pair}},
+// {connect_state: {at}}, {state_log: {regs}}, {gui_states: {parents}}, {dispq: {sends, loop, start, replies, resend}},
+// {play: {wrappers, still}}, {text: {lang_setting}}, {ae: {init, regions, table, rows (the row form's only)}}, {frame_period: {tft,
 // evf}}, {rtos: {init_task, ta_wu, tsnd_sites}}, {store: {db_save, app_saves}}, {hw_timer: {ptr} or {table}}, {crt:
 // {clock_read}}, {touch_args: {write_len, read_len, read_addr}}, {dial: {select, select_end, table_ptr, table0, init}}, {ui_in: {task,
 // forward}}, {touch_start: {init, id_word}}, {touch_mask: {word}},
@@ -7805,7 +7852,8 @@ export function playDecode(img, issue) {
 // stillFields reads no copy; no app, text or
 // frame_period part where MODULE_STATE_GET, the language loader or both vtotal functions are not placed, no play
 // wrappers where the component getter is not, no ae part where AE_INTERP is not and aeRows finds no run; no sends where OlyQeWr is not, no loop or
-// start where CPU 0's kcb or OlyQeRd is not, no replies without the loop and OlyQeWr, no dispq part without either;
+// start where CPU 0's kcb or OlyQeRd is not, no replies without the loop and OlyQeWr, no resend where the palette
+// request, the display's synchronous send or the kernel's is not, no dispq part without any;
 // no init_task or ta_wu where CPU 0's kcb or wup_tsk is not, no
 // tsnd_sites where tsnd_dtq is not; no store part where the flash save is not, no db_save where the DB init is not; no
 // hw_timer part where the hardware-timer init is not, no crt part where the clock read's call is not; no touch_args
@@ -7830,8 +7878,9 @@ export function readPlacedFacts({ img, at }) {
   const dialPtr = at(DIAL_TABLE_PTR_E143), uiFlag = at(UI_IN_FLAG_E143), tpTask = at(TOUCH_TASK_E143), taSt = at(OLYTAST_E143);
   const takeFrame = at(TAKE_FRAME_E143), propSites = PROP_DEVICE_SITES_E143.map(at), stateLogFn = at(STATE_LOG_E143);
   if (getter !== null) {
-    const readers = moduleReaders(img, getter), place = at(SWITCH_READER_E143), reader = place !== null ? switchReader(img, readers, place) : undefined;
-    facts.app = { module9_readers: readers, module9_switch: reader ?? null };
+    const readers = moduleReaders(img, getter), outline = twoReads(img, readers, OUTLINE_SECOND), pair = twoReads(img, readers, PAIR_SECOND);
+    facts.app = { module9_readers: readers, module9_switch: switchReaders(img, readers), ...(outline !== undefined && { module9_outline: outline }),
+      ...(pair !== undefined && { module9_pair: pair }) };
   }
   const setConnect = at(SET_CONNECT_E143);
   if (setConnect !== null) facts.connect_state = { at: connectStateAt(img, setConnect) };
@@ -7847,8 +7896,10 @@ export function readPlacedFacts({ img, at }) {
   const textCb = at(GPI_TEXT_CALLBACK_E143), devices = textCb !== null ? guiDevices(img, textCb) : undefined;
   if (devices !== undefined) facts.gui_devices = devices;
   const loop = kcb !== null && qerd !== null ? displayLoop(img, kcb, qerd) : null;
+  const resend = [PALETTE_RESEND_E143, DISPLAY_SYNC_SEND_E143, SYNC_SEND_E143].map(at);
   const dispq = { ...(qewr !== null && { sends: displaySends(img, qewr) }), ...(loop !== null && { loop, start: displayStart(img, loop, qerd) }),
-    ...(loop !== null && qewr !== null && { replies: displayReplies(img, loop, qewr) }) };
+    ...(loop !== null && qewr !== null && { replies: displayReplies(img, loop, qewr) }),
+    ...(!resend.includes(null) && { resend: resendReturn(img, ...resend) }) };
   if (Object.keys(dispq).length) facts.dispq = dispq;
   // (no wrappers where the getter is not placed: then bin/port.mjs places none of E143's, placedRulePlaces)
   const convert = stillConverter(img, at), still = convert !== null ? stillFields(img, convert) : null;
@@ -8117,6 +8168,9 @@ export function placedRulePlaces(facts, e143, place) {
   if (facts.rtos?.ta_wu !== undefined) out.set(OLYTAWU_E143, { to: facts.rtos.ta_wu, how: 'wup-opening' });
   if (facts.dispq?.loop !== undefined) out.set(DISPLAY_LOOP_E143, { to: facts.dispq.loop, how: 'queue-receive' });
   for (const [k, to] of (facts.dispq?.replies ?? []).entries()) out.set(DISPLAY_REPLIES_E143[k], { to, how: 'reply-pair' });
+  if (facts.dispq?.resend !== undefined) out.set(RESEND_RETURN_E143, { to: facts.dispq.resend, how: 'sync-send' });
+  if (facts.app?.module9_outline !== undefined) out.set(MODULE9_OUTLINE_E143, { to: facts.app.module9_outline, how: 'module9-pair' });
+  if (facts.app?.module9_pair !== undefined) out.set(MODULE9_PAIR_E143, { to: facts.app.module9_pair, how: 'module9-pair' });
   if (facts.ui_in?.task !== undefined) out.set(UI_IN_E143, { to: facts.ui_in.task, how: 'flag-wait' });
   if (facts.touch_start) {
     out.set(TOUCH_INIT_E143, { to: facts.touch_start.init, how: 'task-start' });

@@ -388,10 +388,9 @@ const HFW_CALLBACK = A(0x50B76E60), TP_MASK_ALL = 0x11F1;
 // A-TPMASK-1's mask of the rebuilt TFT shooting screen: E143's TP_MASK_ALL, or the body's own (src/fw/models.mjs
 // tp_mask_shooting: E118's 0x1f1, which has no 0x1000 gesture; the evidence there)
 const TP_MASK_SHOOTING = MODEL_INFO.tp_mask_shooting ?? TP_MASK_ALL;
-// the switch's module 9 reader beyond E143's, where the body has it (src/fw/facts.mjs switchReader: the E118 family's
-// second site before the camera application's reader), or models.mjs module9_switch_readers names it (E148's, whose map
-// leaves the place of E143's 0x50abb039 empty)
-const MODULE9_BODY_READERS = [fact('app.module9_switch', null) ?? null, ...(MODEL_INFO.module9_switch_readers ?? [])].filter((a) => a !== null);
+// the switch's module 9 readers beyond E143's, where the body has them (src/fw/facts.mjs switchReaders: the two methods
+// that ask module 9 for 2 or 4 after a status, which E143's ask no module 9)
+const MODULE9_BODY_READERS = fact('app.module9_switch', []);
 // A-TPMASK-1 (docs/hle-gaps/4.4.md 4.4.4): the camera application's touch module's start sets every gesture flag but
 // FLICK (0x1f1) through the same HFW mask builder the GUI's screen build uses (0x11f1)
 const TP_MASK_START = 0x01F1;
@@ -432,7 +431,7 @@ const BGDRAW_CALLERS = [A(0x510C9A07), A(0x510C9CF5)];
 const CA_CALL = A(0x51084994), CA_TOUCH_EVENT = 35;
 export const CAFWD_CALLERS = [A(0x5124F6AE), A(0x5124F5CC)];
 export const B7_GATE = A(0x603710F8), STATE_SHOOTING = 0x0108;
-const SHOOT_PANEL = 10, DATE_PROMPT_PANEL = MODEL_INFO.date_prompt_panel ?? 324;   // 324 on E143, E146 and E147; the E118 family's 206
+const SHOOT_PANEL = 10, DATE_PROMPT_PANEL = MODEL_INFO.date_prompt_panel ?? 324;   // 324 on E143, E146 and E147; 206 on the bodies that name it
 const CONNECT_INDEX = MM.CONNECT_EVENT;
 const LOUTPUT = { tft: 2, evf: 7 }, CONNECT_STATE = { tft: 2, evf: 5 };
 const CTRL_OR = N.CTRL_OR;
@@ -3890,7 +3889,8 @@ export class PlaySession extends N.NavSession {
     lab.open(want);
     // H-RESEND: not on kind 3, whose palette request takes a device type, not E143's mask (display.mjs DEVICE's note;
     // PALETTE_RESEND is not placed there, docs/hle-gaps/4.9.md 4.9.4)
-    const sends = D.K3 ? [] : lab.resend_palettes(want);
+    // the mutant resend-return expects a return address no send has (test/test_eyeswitch.mjs's control)
+    const sends = D.K3 ? [] : lab.resend_palettes(want, this.opts.mutant === 'resend-return' ? 0 : undefined);
     let eye = null;
     // H-EYESTATE on every switch (fix3; LV too): the eye state follows the shown device (lv-no-eyestate
     // skips it for LV; eye-inverted swaps the states)
@@ -3967,7 +3967,8 @@ export class PlaySession extends N.NavSession {
     // application's; under control camapp 3, where the components write the state themselves (0x50ca4ae1), also
     // the second reads that state 0 reaches (MODULE9_SECOND_READS), not the other readers of the session's
     // S-TAKEOVER scope (camapp.mjs CMP_MODULE9_READERS: none is read at a switch, X; docs/hle-gaps/4.3.md 4.3.6)
-    const may = new Set([MM.TAKEOVER_READERS[0], ...CA_MODULE9_READERS, ...MODULE9_BODY_READERS,
+    const may = new Set([MM.TAKEOVER_READERS[0], ...CA_MODULE9_READERS,
+      ...(this.opts.mutant === 'no-switch-readers' ? [] : MODULE9_BODY_READERS),   // the mutant: test/test_eyeswitch.mjs's control
       ...(this.camapp?.native_tra ? MODULE9_SECOND_READS : [])]);
     if (reads.some((x) => !may.has(x))) problems.push(`module 9 read from ${show(reads.map(hex))}`);
     const tp_mask = this.tp_mask_check(tp_watch, problems);

@@ -1514,7 +1514,7 @@ export class DisplayLab extends OsdLab {
   }
   // H-RESEND: the display manager's own palette request after the switch, natively (the switch writes zeros into the
   // new channel's palettes, and GPISetPalette with unchanged colours sets no dirty byte).
-  resend_palettes(device) {
+  resend_palettes(device, ret = RESEND_SEND_RETURN) {
     const mask = deviceMask(device), kind = lookup(RESEND_KIND, device);
     const param = this.alloc(pack('<III', 1, 1, 1), 16);
     const async0 = this.sim.read(DISPIF_ASYNC, 1)[0];
@@ -1524,9 +1524,9 @@ export class DisplayLab extends OsdLab {
     const sends = this.display_sends.slice(n0);
     const want = pack('<IBBB', mask, 1, 1, 1);
     const got = sends.map(([cmd, data, ret]) => [cmd, data.subarray(0, 7), ret]);
-    const same = got.length === 1 && got[0][0] === 4 && got[0][2] === RESEND_SEND_RETURN && got[0][1].length === want.length && got[0][1].every((b, i) => b === want[i]);
+    const same = got.length === 1 && got[0][0] === 4 && got[0][2] === ret && got[0][1].length === want.length && got[0][1].every((b, i) => b === want[i]);
     const problems = [];
-    if (!same) problems.push(`DISPLAY sends ${show(got.map(([c, d, r]) => [c, bytesHex(d), hex(r)]))}, expected cmd 4 ${bytesHex(want)} returning to ${h8(RESEND_SEND_RETURN)}`);
+    if (!same) problems.push(`DISPLAY sends ${show(got.map(([c, d, r]) => [c, bytesHex(d), hex(r)]))}, expected cmd 4 ${bytesHex(want)} returning to ${h8(ret)}`);
     // with K-DISPTASK (src/lab/disptask.mjs) the synchronous send is the kernel's: its own post (0x5002e40c) and the
     // DISPLAY task's reply to its queue (0x501c490c) are two native OlyQeWr, and the task took the one cmd 4 (D, 4.1.9)
     const posts = this.qewr_posts() - q0 - (dt ? 2 * sends.length : 0);

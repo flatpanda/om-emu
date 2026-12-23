@@ -1014,6 +1014,11 @@ export const MODELS = {
     image_base: 0x60021020,
     res_len: 7835616, res_sha256: '1bc282d99c073bee159fbffa85c27b48782a7c083cfcc55bd086410790960b36',
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt (the unset clock's warning over the shooting screen; src/lab/play.mjs live_switch) is GUI
+    // state 0x0108 panel 206, as on the E118 family, not E143's 324 (X: ShowPanelEx(206) at the start, the frame's clock
+    // and Y/M/D, also on E139, E134, E137, E125, E140 and E130; the panel alone on E142 and E133; E148 shows 324;
+    // docs/model-survey.md finding 170)
+    date_prompt_panel: 206,
     overrides: OVERRIDES_E144,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card)
     // hls 'rule': the HLS media side (Format from Card Setup, the card out and in; src/lab/media.mjs S-MDAEND and
@@ -1060,6 +1065,8 @@ export const MODELS = {
     image_base: 0x60021020,
     res_len: 12582848, res_sha256: 'b31199742b06197e17bf3386ab48f3a936c8c333dd1b3b8a04a419bef862a369',
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt is E143's 324, not E144's 206 (X)
+    date_prompt_panel: 324,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card). hls: its HLS side
     // (src/lab/media.mjs; docs/model-survey.md finding 150). E148's application holds no media control process (no
     // OlyHfwOpeMdaCtrlProcessEvFw.cpp, X), unlike the family's other bodies: its OlyHfwOpeMdaCtrl sends the HLS
@@ -1103,12 +1110,6 @@ export const MODELS = {
     // with 66 (X: port.json port_via.map and map, bin/port.mjs), and the OM-5 it succeeds has the same main block size
     // and its resource block at the same file offset
     port_via: 'E144',
-    // the module 9 read a switch to the EVF makes besides E143's (src/lab/play.mjs live_switch): 0x5083a98d is E143's
-    // 0x50abb039, the first of the USB test's two reads, which the map leaves unplaced here. The test and the reader
-    // before it read at 0x5083a971, 0x5083a97c, 0x5083a98d and 0x5083a998, E143's at 0x50abb01d, 0x50abb028, 0x50abb039
-    // and 0x50abb044: the same steps 0xb, 0x11 and 0xb, the other three paired by the map (D: fact app.module9_readers;
-    // X: the switch TFT -> EVF reads module 9 from it)
-    module9_switch_readers: [0x5083A98D],
     // S-LENS locked on the mount (src/lab/play.mjs): the lens lock pin switch LLPSW released in the idle image, so the
     // application takes the dial turns, and forwards the touches itself (X; docs/hle-gaps/4.7.md 4.7.55)
     slens_locked: true,
@@ -1133,6 +1134,8 @@ export const MODELS = {
     res_len: 11726816, res_sha256: '0d4c92407626a32ae4173fc2d6efc5360d75b5c271f088339830ffe1455e157e',
     // TFT 1.037M dots, EVF 2.36M dots
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     // second_slot: the second card slot, its detect UI_IN's level alone (docs/hle-gaps/4.8.md 4.8.17). cab.copy_all: the
@@ -1189,6 +1192,8 @@ export const MODELS = {
     res_len: 22175200, res_sha256: '1b390ea79011cf8a4946344c909078b320f8dc46000ab9f07018b8e0c76e9176',
     // TFT 1.037M dots, EVF 2.36M dots
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // UI_OUT, the module of the camera's lamps (src/lab/play.mjs H-UIOUTSTART; D unless tagged): the boot calls its
     // init 0x5010cb57 after its checkpoint "2_9" (0x50180afd), then starts the task whose id is the halfword
     // 0x600413fa (41; the static row of task 41 at 0x500180a8 holds the entry 0x5010cbda) and names it "UI_OUT"
@@ -1288,6 +1293,8 @@ export const MODELS = {
     res_len: 24465888, res_sha256: '4d0643ac1b46c33c074f5fad669d197c80a62d9590586904e68a53379ff9712f',
     // TFT 1.037M dots, EVF 2.36M dots
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     card_fs: { native: true, hls: 'rule' },
@@ -1332,6 +1339,8 @@ export const MODELS = {
     res_len: 22091232, res_sha256: '61d008779b2952a50936d58aa45390a7b1e918f4edcd49f20b3c82d235dac9da',
     // TFT 1.037M dots; no EVF
     panels: { tft: [720, 480], evf: null },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     card_fs: { native: true, hls: 'rule' },
@@ -1363,6 +1372,8 @@ export const MODELS = {
     res_len: 21919200, res_sha256: '483aa7d7b8b64f11d851f5e9083ceea479b22905f0b338ff9229600e5d315aa6',
     // TFT 1.037M dots, EVF 2.36M dots
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     card_fs: { native: true, hls: 'rule' },
@@ -1392,6 +1403,8 @@ export const MODELS = {
     res_len: 23330784, res_sha256: 'bd25f933ce5572b799776b5eaadc11876cd096e78a4182c71cebc44649ad386e',
     // TFT 1.037M dots, EVF 2.36M dots
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     // second_slot: the second card slot, its detect UI_IN's level alone (docs/hle-gaps/4.8.md 4.8.17). cab.copy_all: the
@@ -1450,6 +1463,8 @@ export const MODELS = {
     res_len: 13577184, res_sha256: '5404cb456e2f5cddb7fa1ace6fa3210b6b2ea3e55908d71c3140434880b7fd98',
     // TFT 1.04M dots; no EVF
     panels: { tft: [720, 480], evf: null },
+    // no clock prompt: the start is on the date and time setting, GUI state 0x1103 panel 232 (X)
+    date_prompt_panel: null,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls, docs/model-survey.md finding 157)
     card_fs: { native: true, hls: 'rule' },
@@ -1475,6 +1490,8 @@ export const MODELS = {
     res_len: 21456352, res_sha256: 'd777456e3c2e41db6a55458cb8ec37d1a6589391f8103b3ec38be7cae59aaa43',
     // TFT 1.037M dots; no EVF
     panels: { tft: [720, 480], evf: null },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls, docs/model-survey.md finding 157)
     card_fs: { native: true, hls: 'rule' },
@@ -1498,6 +1515,8 @@ export const MODELS = {
     res_len: 21476832, res_sha256: 'a21935005597087e0a43f0a99cee28376c142a4e55339d76ab2ed8286228cb15',
     // TFT 1.037M dots, EVF 2.36M dots
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     card_fs: { native: true, hls: 'rule' },
@@ -1524,6 +1543,8 @@ export const MODELS = {
     res_len: 17276384, res_sha256: '110a674b5dfe8d127eb241b24c4cb60a5675ce14a1d435687a53eb36c6663f1b',
     // the vendor's specification gives the TFT as 460K dots, not its pixel geometry (I: unchecked); no EVF
     panels: { tft: null, evf: null },
+    // no clock prompt: the start is on the date and time setting, GUI state 0x1103 panel 232 (X)
+    date_prompt_panel: null,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls, docs/model-survey.md finding 157)
     card_fs: { native: true, hls: 'rule' },
@@ -1552,6 +1573,8 @@ export const MODELS = {
     res_len: 18550240, res_sha256: 'd0fa5807f2e4fbbf384b464082c35a9a59355c12fb73830987d15d08d4b162bc',
     // a TG-5 (the reply's model_name TG-5(KOUICHIRO)): its TFT of 460K dots, no geometry given; no EVF
     panels: { tft: null, evf: null },
+    // no clock prompt: the start is on the date and time setting, GUI state 0x1103 panel 232 (X)
+    date_prompt_panel: null,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls, docs/model-survey.md finding 157)
     card_fs: { native: true, hls: 'rule' },

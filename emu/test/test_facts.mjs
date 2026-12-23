@@ -1340,10 +1340,20 @@ const MM_INIT_FOUND = { E143: null, E144: null, E134: null, E122: 0x50483A1F, E1
 const STATE_LOG_FOUND = { E143: ['a0', 'a1'], E139: ['d1', 'a0'], E122: ['d1', 'a0'], E118: ['d1', 'a0'], E120: ['d1', 'a0'] };
 // The connect state's offset (connect_state.at; src/fw/facts.mjs connectStateAt) as read at SetConnectState (D: the store
 // at E143 0x510c4948, E118 0x50ba678d, E122 0x50bb24ce, E120 0x509274ff, E142 0x50cf8e78, E129 0x50c1d308), and the
-// switch's second module-9 read (app.module9_switch; switchReader; D: E118 0x506adc16, E122 0x5069c57a, E120
-// 0x5065aa7a are the calls), none on E143, E146 and E144
+// switch's own module-9 reads (app.module9_switch; switchReaders; D: the two methods that ask module 9 for 2 or 4 after
+// a status, E144 0x5083cb7d and 0x5083cf66), none on the bodies whose two methods ask the status alone (E143
+// 0x50abdbb5 and 0x50abdf63); ChangeOutline's first read (module9_outline; twoReads; D: E125's call at 0x50794257, whose
+// return the map left unplaced) and the first of the two in E143's 0x50abb032 (module9_pair; D: E148's 0x5083a986, by
+// hand before the rule), undefined where the build has no such test; the palette request's send (dispq.resend;
+// resendReturn; X: the return H-RESEND saw in a session on each body with an EVF)
 const CONNECT_AT_FOUND = { E143: 16, E118: 12, E122: 12, E120: 12, E142: 16, E129: 20 };
-const SWITCH_READER_FOUND = { E143: null, E146: null, E144: null, E118: 0x506ADC1B, E122: 0x5069C57F, E120: 0x5065AA7F };
+const SWITCH_READERS_FOUND = { E143: [], E146: [], E148: [], E144: [0x5083CB8F, 0x5083CF7C], E139: [0x507F849C, 0x507F8876],
+  E134: [0x5081CC06, 0x5081CFFF], E125: [0x5079509A, 0x50795461], E137: [0x507AB606, 0x507AB9AC], E140: [0x507516BD, 0x50751A63],
+  E130: [0x506F39BD, 0x506F3D63], E118: [0x506AD8ED, 0x506ADC1B], E122: [0x5069C251, 0x5069C57F], E120: [0x5065A751, 0x5065AA7F] };
+const OUTLINE_FOUND = { E143: 0x50ABCFD7, E144: 0x5083BF85, E125: 0x5079425E, E137: 0x507AA7A8 };
+const PAIR_FOUND = { E143: 0x50ABB039, E148: 0x5083A98D, E144: undefined, E118: undefined };
+const RESEND_FOUND = { E143: 0x503EC117, E144: 0x502CE574, E139: 0x502CBCDB, E134: 0x502E6785, E137: 0x502C3AC1, E140: 0x502B8D84,
+  E125: 0x502D85C4, E130: 0x502C8BDB, E118: undefined };
 // The picture file API's object delete and attribute (erase; src/fw/facts.mjs pictureErase), as read (D: E144's code 33
 // at 0x502dfb7a and its fnode +89 read at 0x502dfe5a, E130's at 0x502d7564 and 0x502d7899, each after its API id's
 // load as E143's), and none on E118 and E120, which load neither id (X: a byte scan). The unlock all (id 0x70025) on
@@ -1624,7 +1634,13 @@ export function factsTests() {
     if (got.mount_state !== undefined && PORTS[code]) ok(PORTS[code][MOUNT_STATE_E143] === got.mount_state, `${code}: A() of the mount state ${hx(PORTS[code][MOUNT_STATE_E143])}, the rule's ${hx(got.mount_state)}`);
     if (STATE_LOG_FOUND[code]) ok(same(placed?.state_log?.regs, STATE_LOG_FOUND[code]), `${code}: state_log ${hx(placed?.state_log ?? placed)}, found ${hx(STATE_LOG_FOUND[code])}`);
     if (CONNECT_AT_FOUND[code]) ok(placed?.connect_state?.at === CONNECT_AT_FOUND[code], `${code}: connect_state ${hx(placed?.connect_state ?? placed)}, found ${CONNECT_AT_FOUND[code]}`);
-    if (Object.hasOwn(SWITCH_READER_FOUND, code)) ok(placed?.app?.module9_switch === SWITCH_READER_FOUND[code], `${code}: app.module9_switch ${hx(placed?.app?.module9_switch ?? placed?.app ?? placed)}, found ${hx(SWITCH_READER_FOUND[code])}`);
+    if (SWITCH_READERS_FOUND[code]) ok(same(placed?.app?.module9_switch, SWITCH_READERS_FOUND[code]), `${code}: app.module9_switch ${hx(placed?.app?.module9_switch ?? placed)}, found ${hx(SWITCH_READERS_FOUND[code])}`);
+    // each also the port's place of its E143 address (bin/port.mjs, how 'module9-pair' and 'sync-send')
+    for (const [what, got9, found, e143] of [['app.module9_outline', placed?.app?.module9_outline, OUTLINE_FOUND, 0x50ABCFD7],
+      ['app.module9_pair', placed?.app?.module9_pair, PAIR_FOUND, 0x50ABB039], ['dispq.resend', placed?.dispq?.resend, RESEND_FOUND, 0x503EC117]]) {
+      if (Object.hasOwn(found, code)) ok(got9 === found[code], `${code}: ${what} ${hx(got9 ?? 'none')}, found ${hx(found[code] ?? 'none')}`);
+      if (got9 !== undefined && PORTS[code]) ok((PORTS[code][e143] ?? e143) === got9, `${code}: A() of ${hx(e143)} ${hx(PORTS[code][e143])}, the rule's ${hx(got9)}`);
+    }
     if (TASK_INIT_FOUND[code]) ok(got.display?.task_init === TASK_INIT_FOUND[code], `${code}: display.task_init ${hx(got.display ?? got)}, found ${hx(TASK_INIT_FOUND[code])}`);
     // the port places E143's display task init at the rule's (bin/port.mjs, how 'queue-init')
     if (got.display?.task_init !== undefined && PORTS[code]) ok(PORTS[code][0x501C2F13] === got.display.task_init, `${code}: A() of the display task init ${hx(PORTS[code][0x501C2F13])}, the rule's ${hx(got.display.task_init)}`);

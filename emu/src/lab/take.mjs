@@ -1052,6 +1052,8 @@ export class TakeProbe {
   // the flag and state it was marked with, taken (its record's callback and status; the slot free), the callback called
   // with the status, which the request left 0 (REC_PREPRO_STLNML's done)
   series_prepro(r) {
+    // (the same call comes for a frame outside a series, High Res Shot's: not answered here)
+    if (![this.camapp.takepic_held, ...this.camapp.takepic_series].some((x) => x?.series)) return;
     const lab = this.lab, V = SERIES, rc = r.d0 << 16 >> 16, at = (V.at ??= slot_reader(lab.image));
     if (rc !== 0) throw new TakeError(`S-RECPREPRO: REC refused TAKE_MAIN's pre-process request (${rc}, from ${h8(V.prepro_sent)}): no slot of its packet ring (H-RECSHARED) or no post; the series' shot would wait for ever`);
     this.pending.push({ what: 'S-RECPREPRO: REC_PREPRO_STLNML\'s answer to the series\' pre-process request', run: () => {

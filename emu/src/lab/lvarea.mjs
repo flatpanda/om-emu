@@ -40,6 +40,14 @@ export function sensorCrop([w, h], [fw, fh] = SENSOR_FRAME) {
   return [[((fw - cw) >> 1) & ~1, ((fh - ch) >> 1) & ~1], [cw, ch]];
 }
 
+// The same area on a panel of pw x ph that is not the application's display: with the HDMI output open lvArea answers
+// for that one (hdmilv.mjs; X, E143 and E147: 1440 x 1080 at (240, 0)). As the firmware's fit on a whole display: the
+// largest, both sides even, in the middle, x even (4:3 on 900 x 600: 800 x 600 at (50, 0), as with no cable)
+export function areaOn({ size }, panel) {
+  const [, fit] = sensorCrop(size, panel);
+  return { size: fit, at: [((panel[0] - fit[0]) >>> 1) & ~1, (panel[1] - fit[1]) >>> 1] };
+}
+
 // The live view's rectangle on the display the application has open: {size: [w, h], at: [x, y], view: [w, h], aspect,
 // style}; null on a body without the rule. device: the lab's, 'tft' or 'evf' (the firmware's property names the same one after
 // a switch, play.mjs)

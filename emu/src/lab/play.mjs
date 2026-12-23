@@ -4458,7 +4458,9 @@ export class PlaySession extends N.NavSession {
   // H-REQ's geometry on the lab's device now: the frame, the crop of it shown ([x, y], [w, h]) and the rectangle of the
   // display it fills ([w, h], [x, y])
   lv_geometry() {
-    const frame = this.lv_frame(), area = this.lv_native() ? LV.lvArea(this.lab, this.device) : null;
+    const frame = this.lv_frame();
+    let area = this.lv_native() ? LV.lvArea(this.lab, this.device) : null;
+    if (area !== null && this.hdmi_view?.open()) area = LV.areaOn(area, MODEL_INFO.panels[this.device]);   // (the area is the HDMI output's)
     if (area === null) { const [src, size, at] = this.lab.lv_scaled(this.device); return { frame, crop: [0, 0], src, size, at }; }
     const [crop, src] = LV.sensorCrop(area.size, frame);
     return { frame, crop, src, size: area.size, at: area.at };

@@ -3534,9 +3534,10 @@ export function queueBindInit(img) {
 // 4.9.8; D, the addresses E143's). CapHis asks DISPLAY cmd 13 for a histogram of the live view's image: 0x50bb6092
 // takes the display's image view from its display component (the virtual at +24 of the object at +280: 0x50d85921(d0
 // the area, a1 {width, height}, d1 {ratio}); CapHis is the only reader followed), fits the aspect ratio into it
-// (0x50bb6a08, `fit` below) and centres the result. Two forms, each found once or not at all (no more than one, else a throw):
-// - fit (0x50bb6a08, on all 19 images read, the E118 family's too): `mov d1,d2; mov a1,(4,sp); mov d0,d3; mov a0,a3; mov d2,a0;
-//   mov (a0),d0; cmp 0,d0; bne; mov (280,a3),a0`, and at +0x37 `cmp 2,d1; bne; mov ID,d0; call GETTER`: the still
+// (0x50bb6a08, `fit` below) and centres the result. Two forms, each found once or not at all (no more than one, else a
+// throw):
+// - fit (0x50bb6a08, on all 19 images read, the E118 family's too): `mov d1,d2; mov a1,(4,sp); mov d0,d3; mov a0,a3;
+//   mov d2,a0; mov (a0),d0; cmp 0,d0; bne; mov (280,a3),a0`, and at +0x37 `cmp 2,d1; bne; mov ID,d0; call GETTER`: the still
 //   aspect's property (269 MODE_ASPECT_RATIO; the E118 family 270) and the property getter;
 // - view (0x50d85921, the `movm` its virtual call enters, five bytes before `mov d1,a3; mov a1,(24,sp); mov d0,d3; mov
 //   a0,a2; call; cmp 0,d0; beq`), and in it `cmp 32,d0; bne; mov a2,a0; call STYLE; cmp 0,d0; beq; mov sp,a2; add N,a2;

@@ -254,16 +254,18 @@ export async function mdetSession() {
     ok(got.length === 1 && got[0].sbj_kind === 6 && JSON.stringify(got[0].body) === JSON.stringify(want),
       `MDET's subject record at 0xa3376b5c: sbj_kind 6 (6 + 3 (kind - 1) + group 0) and the body {cx, cy, w, h, rel, dtct} ${JSON.stringify(want)}: ${JSON.stringify(got)}`);
     // LAF's step to the frame table (spec 5.2.1 (a)): its box for subject 0, {x0, x1, y0, y1} at LAF_BOX with the valid
-    // byte LAF_VALID (the frame table writer's inputs, spec 5.1), is S-DML's box
+    // byte LAF_VALID (the frame table writer's inputs, spec 5.1), is S-DML's box as its record gives it: the centre and
+    // the even sizes (mdet.mjs records), an odd size's last row or column left out
+    const kept = want && [want[0] - want[2] / 2, want[1] - want[3] / 2, want[0] + want[2] / 2, want[1] + want[3] / 2];
     const laf = [...new Uint16Array(lab.sim.read(LAF_BOX, 8).slice().buffer)], valid = lab.sim.read(LAF_VALID, 1)[0];
-    ok(box && valid === 1 && JSON.stringify(laf) === JSON.stringify([box[0], box[2], box[1], box[3]]),
-      `LAF's box for the frame table from MDET's subject: ${JSON.stringify(laf)} (valid ${valid}), S-DML's ${JSON.stringify(box)}`);
+    ok(box && valid === 1 && JSON.stringify(laf) === JSON.stringify([kept[0], kept[2], kept[1], kept[3]]),
+      `LAF's box for the frame table from MDET's subject: ${JSON.stringify(laf)} (valid ${valid}), S-DML's ${JSON.stringify(kept)}`);
     // the frame table itself (spec 5.5): the box as its one list record, the main and part flags 0, written by MDET's
     // writer (mdet.table_writer, its runs observed) after each offer, the getter's aspect pair (4, 3) for the offers'
     // aspect code 1, which LAF maps (S-SUBJECT, whose writes would be the only other source, made none: not listed, no
     // post); S-TAKEFRAME's subject bit in the frame mode
     const S = MODEL_INFO.subject, rd = (a) => lab.sim.read(a, 1)[0], st1 = s.camapp.status().mdet;
-    ok(sub?.source === 'mdet' && sub.frames === 1 && JSON.stringify(sub.boxes) === JSON.stringify([box]) && sub.main === 0 && sub.part === 0 && sub.aspect === 1 && sub.kind === 1,
+    ok(sub?.source === 'mdet' && sub.frames === 1 && JSON.stringify(sub.boxes) === JSON.stringify([kept]) && sub.main === 0 && sub.part === 0 && sub.aspect === 1 && sub.kind === 1,
       `MDET's frame table holds the rider's box as its list record: ${JSON.stringify(sub ?? null)}`);
     ok(sub && st1.offers > prevOffers && sub.writes - prevWrites === st1.offers - prevOffers - 1 && sub.writes - writes0 === 1 && JSON.stringify([rd(S.aspect[0]), rd(S.aspect[1])]) === '[4,3]',
       `MDET's writer ran once per offer but the one that set the tracking status (${sub?.writes - prevWrites} runs, ${st1.offers - prevOffers} offers since the rider), the aspect pair ${[rd(S.aspect[0]), rd(S.aspect[1])]}`);

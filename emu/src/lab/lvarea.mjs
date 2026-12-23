@@ -1,5 +1,6 @@
-// H-REQ's geometry: where the live view's image lies on the display, asked of the firmware's own code (docs/hle-gaps/4.9.md
-// 4.9.8; the functions are read from the image by src/fw/facts.mjs liveArea; addresses E143's, D unless tagged).
+// H-REQ's geometry: where the live view's image lies on the display, asked of the firmware's own code
+// (docs/hle-gaps/4.9.md 4.9.8; the functions are read from the image by src/fw/facts.mjs liveArea; addresses E143's,
+// D unless tagged).
 //
 // The application computes that area each time it asks for a histogram of the live view (CapHis 0x50bb6092, DISPLAY
 // cmd 13's main area):
@@ -9,10 +10,10 @@
 //   - the still aspect ratio (MODE_ASPECT_RATIO) fitted into it, both sides even (0x50bb6a08);
 //   - the result centred, x even (0x50bb6130..0x50bb616f), and moved by record 4's corner on that EVF style
 //     (0x50bb63df..0x50bb6431).
-// lvArea makes the same calls in the same order and returns that rectangle, which H-REQ hands the TH API as to_target and
-// to_coordinate. That the camera's own TH request (mvr's builders, 0x50453c2e / 0x50453d88, not read) names the same
-// rectangle is I: the application measures its histogram there, and DISP_FRAME clips the AF and subject frames to it
-// (X, test/test_lvarea.mjs).
+// lvArea makes the same calls in the same order and returns that rectangle, which H-REQ hands the TH API as to_target
+// and to_coordinate. That the camera's own TH request (mvr's builders, 0x50453c2e / 0x50453d88, not read) names the same
+// rectangle is I: the application measures its histogram there, and DISP_FRAME clips the subject frames to it (X,
+// 4:3 on the TFT: x 50..850, test/test_subject.mjs).
 //
 // The source: S-SCENE's frame is the whole 4:3 sensor (SENSOR_FRAME) and the request crops the aspect ratio out of its
 // middle, as the camera's aspect ratios crop its sensor (I).
@@ -24,7 +25,8 @@ export const SENSOR_FRAME = [1440, 1080];
 const EVF_STYLE_RECORD = 4;
 // the scratch block of one lab: CapHis's object as 0x50bb6a08 reads it (+260 the aspect, +280 the display component),
 // that component (its vtable at +0, the view getter at +24), the two words the fit takes by address and the results
-const AT = { aspect: 260, component: 280, object: 288, vtable: 292, kind: 320, area: 324, out: 328, ratio: 336, corners: 344 }, SIZE = 424;
+const AT = { aspect: 260, component: 280, object: 288, vtable: 292, kind: 320, area: 324, out: 328, ratio: 336,
+  corners: 344 }, SIZE = 424;
 const LIVE_KIND = 17;                       // CapHis's word 0x62b07cb8 for the live view (0x50bb60ac)
 
 const rules = new WeakMap(), scratch = new WeakMap();
@@ -38,8 +40,8 @@ export function sensorCrop([w, h], [fw, fh] = SENSOR_FRAME) {
   return [[((fw - cw) >> 1) & ~1, ((fh - ch) >> 1) & ~1], [cw, ch]];
 }
 
-// The live view's rectangle on the display the application has open: {size: [w, h], at: [x, y], view: [w, h], aspect, style};
-// null on a body without the rule. device: the lab's, 'tft' or 'evf' (the firmware's property names the same one after
+// The live view's rectangle on the display the application has open: {size: [w, h], at: [x, y], view: [w, h], aspect,
+// style}; null on a body without the rule. device: the lab's, 'tft' or 'evf' (the firmware's property names the same one after
 // a switch, play.mjs)
 export function lvArea(lab, device) {
   const f = areaFns(lab.image);

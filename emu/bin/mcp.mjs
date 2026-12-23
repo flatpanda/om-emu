@@ -1,0 +1,165 @@
+#!/usr/bin/env node
+// An MCP (Model Context Protocol) server for driving a camera one call at a time: an MCP client, such as an AI coding
+// tool, boots a model, runs session tokens, looks at the display and decides what to do next, on one session that stays
+// up between the calls (docs/mcp.md). JSON-RPC 2.0, one message a line, on stdin and stdout; no dependencies.
+//   node emu/bin/mcp.mjs        (OM_EMU_MODEL: om_start's default model, else E143)
+// The camera runs in a worker (host/mcpworker.mjs) on host/session.mjs openSession(), so a token here is one of
+// bin/session.mjs. A tool that fails answers with isError and its reason, never with a JSON-RPC error.
+import fs from 'node:fs';
+import readline from 'node:readline';
+import { pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
+import { MODELS } from '../src/fw/models.mjs';
+
+const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];      // the protocol versions this server's subset is the same in
+const WORKER_URL = new URL('../host/mcpworker.mjs', import.meta.url);
+const EXIT_MS = 10000;                 // how long a closing server waits for a step in hand and the card and settings files
+
+const str = (description, more = {}) => ({ type: 'string', description, ...more }), int = (description) => ({ type: 'integer', minimum: 0, description });
+const bool = (description) => ({ type: 'boolean', description }), list = (description) => ({ type: 'array', items: { type: 'string' }, minItems: 1, description });
+const tool = (name, description, properties = {}, required = []) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } });
+export const TOOLS = [
+  tool('om_start', 'Boot a camera and keep it running for the next calls. A camera already running is closed first.', {
+    model: str('The body\'s code, such as E143 (OM-1) or E118 (E-M5 Mark II). Default: OM_EMU_MODEL, else E143.'),
+    patch: list('Patch overlay files to boot with. Not with main.'),
+    main: str('A modified main block, or a .BIN with one, to boot instead of the stock one. Not with patch.'),
+    nvram: str('Settings kept between runs: "off" (the default: a blank camera), "default" (the player\'s file for the model) or a file.'),
+    card: str('An SD card image, written back in place. Default: a blank card in memory.'),
+    card_put: list('Files to put on the card image before the boot, each DOS/PATH=LOCAL_FILE.'),
+    device: str('The display in use at the start.', { enum: ['tft', 'evf'] }),
+    lang: str('The camera\'s language code. Default: en.'),
+    loaded: str('The loaded-ranges mode (S-STALERAM).', { enum: ['auto', 'on', 'off'] }),
+    strict: str('The strict mode.', { enum: ['off', 'on', 'cache'] }),
+    sec_ready: bool('Check a patched build\'s section order.'),
+    settle_ms: int('Lab time after each press, dial or switch, in ms. Default 600.'),
+    wait_ms: int('Lab time to run after the boot, in ms. Default 1500.'),
+    out: str('A directory for the session logs; relative FILE paths in tokens are under it.'),
+    screenshot: bool('Also return the display as a picture.'),
+  }),
+  tool('om_step', 'Run session tokens in order on the running camera, stopping at the first that fails; the next call goes on from there. '
+    + 'Tokens: KEY (press), KEY:down, KEY:up, hold:KEY:MS, main_dial:+1, sub_dial:-2, switch:ID=V, wait:MS, power:off, restart, setting:NAME, read:ADDR:LEN, '
+    + 'expect:gui~TEXT, card-ls and the others of bin/session.mjs. om_keys lists the KEY, dial and switch ids.', {
+    tokens: list('The tokens, such as ["info", "main_dial:+1", "wait:500"].'),
+    screenshot: bool('Also return the display as a picture after the last token.'),
+  }, ['tokens']),
+  tool('om_screenshot', 'The camera\'s display as a PNG picture.', { file: str('Also keep the picture in this .png file.') }),
+  tool('om_status', 'The running camera: model, GUI state, panels, the texts drawn since the GUI state last changed, errors, stand-ins in use.'),
+  tool('om_keys', 'The keys, dials and switches of the running model, by the ids that tokens use.'),
+  tool('om_stop', 'Close the camera and write its card and settings files.'),
+];
+const INSTRUCTIONS = 'An emulator of Olympus / OM System cameras. Call om_start once, then om_step to press buttons and om_screenshot to look; the camera stays up between '
+  + 'calls. Look before pressing direction keys: a press acts on the screen that is up. om_keys lists the controls. End with om_stop, which writes the card and settings files.';
+
+// what is wrong with a call's arguments by the tool's own schema, or null
+export function argError(schema, args) {
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) return 'the arguments are not an object';
+  for (const k of schema.required) if (args[k] === undefined) return `${k} is missing`;
+  for (const [k, v] of Object.entries(args)) {
+    const p = Object.hasOwn(schema.properties, k) ? schema.properties[k] : null;
+    if (!p) return `no argument ${JSON.stringify(k)} (${Object.keys(schema.properties).join(', ') || 'it takes none'})`;
+    if (p.type === 'array' ? !(Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' && x)) : p.type === 'integer' ? !(Number.isSafeInteger(v) && v >= 0) : typeof v !== p.type) {
+      return `${k} is not ${p.type === 'array' ? 'a list of non-empty strings' : p.type === 'integer' ? 'a whole number from 0' : `a ${p.type}`}: ${JSON.stringify(v)}`;
+    }
+    if (p.enum && !p.enum.includes(v)) return `${k} is one of ${p.enum.join(', ')}, not ${JSON.stringify(v)}`;
+  }
+  return null;
+}
+
+let camera = null, nextId = 1;
+// a worker for one model: call(cmd, args) -> its answer; every call outstanding when it ends is rejected
+function spawn(model) {
+  const waiting = new Map();
+  let gone = null;
+  // the lab's own output is not the protocol's: the worker's stdout goes to this process's stderr
+  const w = new Worker(WORKER_URL, { env: { ...process.env, OM_EMU_MODEL: model }, stdout: true });
+  w.stdout.pipe(process.stderr, { end: false });
+  const end = (why) => {
+    gone ??= why;
+    if (camera === me) camera = null;
+    for (const p of waiting.values()) p.reject(gone);
+    waiting.clear();
+  };
+  const me = {
+    call: (cmd, args = {}) => new Promise((resolve, reject) => {
+      if (gone) { reject(gone); return; }
+      waiting.set(nextId, { resolve, reject });
+      w.postMessage({ id: nextId++, cmd, args });
+    }),
+    end: () => w.terminate(),
+  };
+  return new Promise((resolve, reject) => {
+    waiting.set('ready', { resolve: () => resolve(me), reject });
+    w.on('message', (m) => {
+      const key = m.ready ? 'ready' : m.id, p = waiting.get(key);
+      waiting.delete(key);
+      if (m.ready || m.ok) p?.resolve(m.result); else p?.reject(new Error(m.error));
+    });
+    w.on('error', (e) => end(e));
+    w.on('exit', (code) => end(new Error(`the camera's worker ended (exit ${code}): call om_start again`)));
+  });
+}
+async function stop() {
+  const c = camera;
+  if (!c) return { stopped: true };
+  try { return await c.call('stop'); } finally { camera = null; await c.end(); }
+}
+
+async function run(name, args) {
+  if (name === 'om_stop') return stop();
+  if (name === 'om_start') {
+    const model = args.model ?? (process.env.OM_EMU_MODEL || 'E143');
+    if (!Object.hasOwn(MODELS, model)) throw new Error(`unknown model ${JSON.stringify(model)} (choose from ${Object.keys(MODELS).join(', ')})`);
+    await stop();
+    camera = await spawn(model);
+    try { return await camera.call('start', args); } catch (e) { await camera?.end(); camera = null; throw e; }
+  }
+  if (!camera) {
+    if (name === 'om_status') return { running: false };
+    throw new Error('no camera is running: call om_start first');
+  }
+  return camera.call(name.slice('om_'.length), args);
+}
+// a tool's answer as MCP content: the JSON as text, a picture as an image after it
+async function call({ name, arguments: args = {} }) {
+  const t = TOOLS.find((x) => x.name === name);
+  try {
+    const why = argError(t.inputSchema, args);
+    if (why) throw new Error(`${name}: ${why}`);
+    const { png, screenshot, ...res } = await run(name, args);
+    const { png: shot = png, ...meta } = screenshot ?? {};
+    return { content: [{ type: 'text', text: JSON.stringify(screenshot ? { ...res, screenshot: meta } : res) }, ...(shot ? [{ type: 'image', data: shot, mimeType: 'image/png' }] : [])],
+      ...(res.ok === false && name !== 'om_stop' ? { isError: true } : {}) };
+  } catch (e) { return { content: [{ type: 'text', text: e.message }], isError: true }; }
+}
+
+const send = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
+let tools = Promise.resolve();         // the tool calls, one after another; everything else is answered at once
+function handle(line) {
+  let m;
+  try { m = JSON.parse(line); } catch (e) { send({ id: null, error: { code: -32700, message: `not JSON: ${e.message}` } }); return; }
+  if (m === null || typeof m !== 'object' || typeof m.method !== 'string') { send({ id: m?.id ?? null, error: { code: -32600, message: 'not a request' } }); return; }
+  const { id, method, params } = m;
+  if (id === undefined) return;                  // a notification
+  if (method === 'initialize') {
+    const v = params?.protocolVersion;
+    send({ id, result: { protocolVersion: VERSIONS.includes(v) ? v : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: 'om-emu', version: '1' }, instructions: INSTRUCTIONS } });
+  } else if (method === 'ping') send({ id, result: {} });
+  else if (method === 'tools/list') send({ id, result: { tools: TOOLS } });
+  else if (method === 'tools/call') {
+    if (!TOOLS.some((t) => t.name === params?.name)) send({ id, error: { code: -32602, message: `unknown tool ${JSON.stringify(params?.name)}` } });
+    else tools = tools.then(async () => send({ id, result: await call(params) }));
+  } else send({ id, error: { code: -32601, message: `no method ${method}` } });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {      // not when a test imports TOOLS
+  let leaving = false;
+  const leave = () => {
+    if (leaving) return;
+    leaving = true;
+    setTimeout(() => process.exit(1), EXIT_MS).unref();
+    tools.then(stop).catch(() => {}).then(() => process.exit(0));
+  };
+  readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (l) => { if (l.trim()) handle(l); }).on('close', leave);
+  process.on('SIGINT', leave);
+  process.on('SIGTERM', leave);
+}

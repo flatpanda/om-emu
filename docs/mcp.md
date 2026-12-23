@@ -1,0 +1,65 @@
+# The MCP server
+
+`emu/bin/mcp.mjs` lets an MCP (Model Context Protocol) client, such as an AI coding tool, use a camera the way a person
+at the player does: boot it, press a key, look at the display, decide on the next key. The camera stays up between the
+calls. It needs node 22 or newer, no packages, and the model's firmware (`node emu/bin/fetch-fw.mjs --model CODE`; the
+server itself downloads nothing). For a fixed script, `emu/bin/session.mjs` is the simpler tool.
+
+## Setup
+
+The client starts the server and talks to it on stdin and stdout. For Claude Code:
+
+```sh
+claude mcp add om-emu -- node /path/to/om-emu/emu/bin/mcp.mjs
+```
+
+Other clients take the same command in their configuration:
+
+```json
+{ "mcpServers": { "om-emu": { "command": "node", "args": ["/path/to/om-emu/emu/bin/mcp.mjs"], "env": { "OM_EMU_MODEL": "E143" } } } }
+```
+
+`OM_EMU_MODEL` is the model a start without one uses (E143 when it is not set). The client can read and write files with
+the server's rights: the card, settings and picture files a call names, and the files of the `dump:`, `shot:` and
+`card-get:` tokens.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `om_start` | boots a camera: `model`, `patch` or `main` for modified firmware, `card`, `nvram`, `device`, `lang`, `strict` and others, which mean what `bin/session.mjs`'s options of the same names do. One camera at a time: a running one is closed first |
+| `om_step` | runs `tokens` in order and returns each one's record and the camera's status; with `screenshot` also the picture after the last |
+| `om_screenshot` | the display as a PNG picture, kept in `file` if given |
+| `om_status` | the model, the GUI state, the panels, the texts drawn, the errors so far, the stand-ins in use |
+| `om_keys` | the keys, dials and switches of the running model, with the body's own names for them |
+| `om_stop` | closes the camera and writes its card and settings files |
+
+## Using it
+
+1. `om_start` with the model, then `om_screenshot`, or `screenshot` on the start.
+2. `om_step` with a few tokens at a time, looking at the picture in between. A key acts on the screen that is up, so
+   look before pressing the arrows.
+3. `om_stop` at the end. The card and settings files are written when the camera closes; the end of the client's
+   connection closes it too.
+
+The tokens are those of `bin/session.mjs` (`emu/README.md`, "Scripted sessions"). The common ones:
+
+| Token | What it does |
+|---|---|
+| `menu`, `ok`, `up`, `s1`, `s2`, ... | a press, then 600 ms of lab time (`settle_ms`) |
+| `info:down`, `info:up`, `hold:ok:1500` | a key held |
+| `main_dial:+1`, `sub_dial:-2`, `switch:mode_dial=1` | a dial turned, a switch moved |
+| `wait:1000` | lab time, in ms |
+| `power:off`, `restart` | a power cycle |
+| `expect:gui~MENU`, `setting:MODE_MOVIE`, `read:0xa32de590:4` | a check, a setting, memory |
+
+What to know when reading the answers:
+
+- **A failed token stops its call, not the camera.** The answer has the reason in `error` and the tokens after it in
+  `not_run`; the next call goes on from the screen that is up. A mistyped token is refused before any token of its call
+  runs. After an error of the firmware or the lab (`stopped` is true) the camera cannot run on: send `restart`, or
+  `om_start` again. The failures stay listed in `errors`.
+- **`drawn_text` is what the firmware drew, not what is on the display.** It is every string drawn since the GUI state
+  last changed, in the order last drawn; one drawn over since is still in it. The picture shows what is up.
+- **Lab time moves only by the tokens.** Nothing happens between the calls; give an animation or a recording a `wait:`.
+- `break:` needs its following tokens in the same script, so it is refused here; `trace:` works.

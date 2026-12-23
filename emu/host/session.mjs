@@ -41,7 +41,10 @@
 //   lines: the patched firmware, the patch audit, the kept state, the card), onRecord(record) (each step's record as
 //   it ends, in step order: a debug stop's record ends at the stop, before the records of the tokens run there),
 //   atStop(record) (a debug stop's tokens for a lone step(): called at the stop and after each token run there, it
-//   returns the next token's text, 'resume' to let the firmware go on, or null to end the run at the stop).
+//   returns the next token's text, 'resume' to let the firmware go on, or null to end the run at the stop),
+//   goOn true (for a caller that decides each token from the last record, bin/mcp.mjs: a failed step does not end the
+//   session while the camera still runs, and after a lab error a restart token starts a new one; the record's ok and
+//   error and the summary's ok, failed (the first failure) and errors are as without it; absent: the run ends there).
 // It throws TokenError (a usage error) or SessionRefused (an option refused: a patch, the nvram file, a --card-put, an
 // --out it cannot make; a local file a step cannot write is that step's failure, 'FILE: cannot write it (CODE)');
 // a lab error during the boot is the first step's failure, not a throw.
@@ -596,6 +599,8 @@ export async function openSession(o = {}) {
   // where a held stop's tokens come from (run()'s list; else options.atStop), the records completed
   const traced = { pcs: [], mem: [], stack: new Map() }, stops = { pcs: [], mem: [] }, armedLog = [], hitTotals = new Map(), completed = new WeakSet();
   let hitsDropped = 0, stopCount = 0, running = null, held = null, ended = null, source = null, stopError = null;
+  // the camera cannot run on: a lab error, or a host error inside a call: (the phase stays, the machine refuses to run)
+  const stopped = () => pl?.phase === 'error' || (pl?.session?.lab?.sim?.m?.failed?.() ?? null) !== null;
   const fail = (rec, message) => { rec.ok = false; rec.error = message; failed ??= { step: rec.step, token: rec.token, message }; errors.push(`step ${rec.step} (${rec.token}): ${message}`); };
   const labMessage = () => pl?.error?.message ?? 'the session stopped';
   // the OSD engine's refusals since the last record ({NAME: count}, src/dev/engine.mjs failures), or null; the firmware
@@ -741,7 +746,7 @@ export async function openSession(o = {}) {
     records.push(rec);
     running = rec;
     try {
-      if (failed) throw new SessionRefused(`the run failed at step ${failed.step}`);
+      if (failed && !(o.goOn && (st.kind === 'restart' || !stopped()))) throw new SessionRefused(`the run failed at step ${failed.step}`);
       if (ended) throw new SessionRefused(`the run ended at the debug stop of step ${ended.step}`);
       if (held && !AT_STOP.has(st.kind)) {
         throw new SessionRefused(`${st.text}: at a debug stop only read:, dump:, write:, call:, expect:, card-ls, card-get:, exif:, shot:, trace:, break:, setting:, core: and resume run (the firmware is held inside a tick); resume first`);
@@ -992,6 +997,7 @@ export async function openSession(o = {}) {
       return res;
     },
     status: () => pl.status_doc,
+    stopped,
     summary,
     close: () => {
       if (closed) return summary();

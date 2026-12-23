@@ -1561,8 +1561,9 @@ make); 2 a usage error. A failure ends the run: no step after it runs, and nothi
 
 **The scripting contract.** Stable, for projects that script om-emu: the module `host/session.mjs` with
 `openSession(options)` (options `model`, `patch`, `main`, `card`, `noCard`, `cardPut`, `cardGet`, `nvram`, `loaded`,
-`creativeDial`, `a15`, `device`, `osdErrors`, `nand`, `settle`, `out`, `tokens`, `say`) and the session's `step(token)`,
-`run(tokens)`, `input(json)`, `status()`, `summary()` and `close()`; its errors `TokenError` (a usage error) and
+`creativeDial`, `a15`, `device`, `osdErrors`, `nand`, `settle`, `out`, `tokens`, `say`, `goOn`) and the session's `step(token)`,
+`run(tokens)`, `input(json)`, `status()`, `stopped()` (true when the camera cannot run on: a lab error, or a host error
+inside a call), `summary()` and `close()`; its errors `TokenError` (a usage error) and
 `SessionRefused`; the token grammar above; the fields of the step records and of the summary named above;
 `bin/session.mjs`'s options, output and exit status. `input(json)` takes what `POST /api/input` takes, and the summary
 lists what goes through it as it lists the tokens: a debug `write`, `setReg`, `setRegs` or a `call` with `mem` is a
@@ -1679,6 +1680,16 @@ them the job leaves zero, as `R 12-15 1038-1039; O 4-7`), `wrote`, `outside` (ac
 the image), `tag` (`X`) and `assumption`. The summary line goes to stderr; exit 1 when a row differs from its pin.
 `--pin` rewrites the body's section of the fixture from the run: a pin changes only with its reason in the commit
 message.
+
+### The MCP server
+
+`bin/mcp.mjs` serves the same tokens to an MCP client, such as an AI coding tool, one call at a time: the camera stays up
+between the calls, so the client can look at the display before it decides on the next key. It speaks JSON-RPC on stdin
+and stdout and needs no packages; the camera is one `openSession()` in a worker (`host/mcpworker.mjs`).
+[docs/mcp.md](../docs/mcp.md) has the setup and the tools. It opens the session with `goOn: true`, which such a caller
+needs: a failed step (a failed expect, a refused input) does not end the session while the camera still runs, and after
+a lab error a `restart` token starts a new one. The records and the summary are the same (`ok` false, `failed` the first
+failure, every failure in `errors`), and without `goOn` a run ends at its first failure as before.
 
 ## The browser player
 
@@ -1802,7 +1813,7 @@ the Develop menu shown from Settings > Advanced); the gate has no Safari entry. 
 - `scenarios/`: the scenario replayers (`kernel.mjs`, `osd_replay.mjs`, `session_replay.mjs`, `bind.mjs`) and the
   replayed scenarios' inputs (`scenarios/calls/`).
 - `bin/`: the command-line tools. `host/`: the node hosts of the player, the scripted menu tool and the scripted
-  session (`host/session.mjs`, the supported scripting API). `web/`: the browser
+  session (`host/session.mjs`, the supported scripting API), and the MCP server's camera (`host/mcpworker.mjs`). `web/`: the browser
   player (page, Worker, driver, frame conversion, OPFS cache, S-NVRAM's browser host) and the players' card reader
   (`cardfiles.mjs`, which the node host's lab thread uses too), importing only `src/`, `scenarios/`, `web/` and `refs/`
   (the card's FAT reader and JPEG decoder, which `src/` may not import).
@@ -1891,6 +1902,7 @@ firmware the run warns and skips that rule. `--explain N` prints what each firmw
 | `node emu/test/test_tools.mjs [--units] [--session]` | also in both suites above: the scripted session's stack captures, dumps, breaks at hooked pcs, calls at a breakpoint's stop, `--a15`, `--device` and `--osd-errors`: the tokens, the route's stack words and the machine's CPU context firmware-free; through `bin/session.mjs` on E143 (and E118 for `--osd-errors`' default per body), and on E147 with `OM_EMU_MODEL=E147` (Scripted sessions) | the firmware for `--session` (E143's and E118's; E147's) |
 | `node emu/test/test_orient.mjs [--session]` (`OM_EMU_MODEL=E146` for that body) | in `bin/test.mjs` (E146 in a process of its own): the session's `tilt:` token; takepic's store of PER_ROTATE's getter and the EXIF set's read of it by their bytes on E143, E146 and E147; S2 at roll 52 and -52 by default (PER_ROTATE: Orientation 8 and 6) and with `--rotate off` (1) | the firmware (E143's; E146's) |
 | `node emu/test/test_nocard.mjs [--units] [--session]` | also in both suites above (E147 in a process of its own): the session's `card:out` / `card:in` tokens; a start with the first slot empty (no insertion request, the media status word NOT_PRESENT, "No Card" on the shooting screen), the card put in (OK) and taken out (NOT_PRESENT, the screen the card-less start's), a power cycle with the slot still empty, and `--no-card` through `host/session.mjs` with no poke, its logs' `card_out` record and `--replay` of a session that started card-less (control: the record dropped, the card in); `OM_EMU_MODEL` picks the body | the firmware for `--session` |
+| `node emu/test/test_mcp.mjs [--units] [--session]` | also in both suites above: the MCP server (`bin/mcp.mjs`): the handshake, the tool list against [docs/mcp.md](../docs/mcp.md), refused calls and arguments, the end of stdin; on E143 a camera through it: the boot's picture, keys, texts drawn, a step after a failed expect and after a refused control, `goOn` absent (the control: the next step refused), a lab error and the `restart` after it, a second start | the units nothing, the rest E143 |
 | `node emu/test/test_smswitch.mjs` (`OM_EMU_MODEL=E147` for the OM-3) | also in `bin/test.mjs` (E147 in a process of its own): E147's still / movie switch as a player input (`still_movie`): its three positions and labels, the movie mode (setting 44) each gives after a move, a step and a key press, a position past the last refused, a power cycle on the kept state carrying it and a restart not, the carried record taken by `--replay`'s reader, `switch:still_movie=1` through `bin/session.mjs`; on E143 the input refused with its reason | the E147 firmware (E143's for the refusal) |
 | `node emu/test/test_shortcut.mjs` (`OM_EMU_MODEL=E142` for the E-P7) | also in `bin/test.mjs` (E142 in a process of its own): the E-P7's Shortcut button (`shortcut`, UI_IN key `0x1224`) wired at UI_IN's own entry, and a press after the start and a half press taking the GUI to the Colour Profile page (SS_MENU_LV/ID_ST_PROFILE_SELECT_MENU; control: not there before the press); on E143 the control not wired and a press refused with its reason | the E142 firmware (and E143's) |
 | `node emu/test/test_bodykeys.mjs` (`OM_EMU_MODEL=E134` for the E-M1X) | also in `bin/test.mjs` (E143 in its process, E134, E142, E130, E140, E133, E147, E144, E139, E125, E137, E148, E129, E145, E132, E118, E120 and E122 each in a process of its own): the rows `ael`, `BODY_KEYS` (`custom_key`, `custom11`, `custom12`, `vcustom1`..`vcustom5`, `zoom_up`, `grip2_ok`..`grip2_right`) and the `vjs_` rows refused on E143 with their reasons; on each body every pinned row's down and up post exactly its press and release codes through UI_IN's own forward, under the EV names `test_keyidle.mjs`' `BODY_KEY_EV` pins; on E134 and E139 `js_press` and `js_left`, on E134 `vjs_ok` and `vjs_left`, post their codes (`docs/hle-gaps/4.7.md` 4.7.29, 4.7.39, 4.7.49) |

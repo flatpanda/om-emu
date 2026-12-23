@@ -45,7 +45,7 @@
 // file system on E143, E146, E147, E144, E142, E134, E148, E137, E125, E130, E133, E129, E132, E145 and the E118
 // family (S2's file with its header maker's Exif) and SDXC cards on E143 (test_storage.mjs), the host's card writer and the
 // firmware mounting what it wrote on E143 and E147 (test_cardfs.mjs), a power-on with no card and the media status
-// around a removal on E143 and E147 (test_nocard.mjs), INFO's still information
+// around a removal on E143 and E147 (test_nocard.mjs), the MCP server with a camera on E143 (test_mcp.mjs), INFO's still information
 // in playback with two pictures, RIGHT, LEFT, OK's wizard, INFO's three views and the erase or its refusal on the 19
 // bodies (test_playinfo.mjs), the erase in playback natively on fifteen bodies and its refusal on the four others
 // (test_erase.mjs), the playback menu's Erase All natively on E143, E146, E147 and E148 (test_eraseall.mjs), its Copy All to
@@ -1676,6 +1676,14 @@ if (take("scripted session")) {
   console.log(`scripted session: units ${su.checks - su.bad.length}/${su.checks}; E143 ${ss.checks - ss.bad.length}/${ss.checks}; E147 ${r.status === 0 ? 'ok' : 'FAILED'}`);
   [...su.bad, ...ss.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += su.bad.length + ss.bad.length + (r.status === 0 ? 0 : 1);
+}
+// the MCP server (bin/mcp.mjs, host/mcpworker.mjs): its protocol without a camera, then a camera on E143 through it
+if (take("MCP server")) {
+  const { mcpUnits, mcpSession } = await import('../test/test_mcp.mjs');
+  const mu = await mcpUnits(), ms = await mcpSession();
+  console.log(`MCP server: units ${mu.checks - mu.bad.length}/${mu.checks}; E143 ${ms.checks - ms.bad.length}/${ms.checks}`);
+  [...mu.bad, ...ms.bad].forEach((x) => console.log('  ', x));
+  bad += mu.bad.length + ms.bad.length;
 }
 // the firmware's setting names (test_setnames.mjs): the rule's units, then a session resolving names on E143 here and
 // on E146, E147 and E122 (the 72-byte form) in processes of their own (MODE_MOVIE is 44, E122's MODE_EXPOSE 24, 897's

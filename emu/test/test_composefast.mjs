@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { imgRow, imgRows } from '../src/dev/vsccompose.mjs';
+import { BOARD } from '../src/fw/board.mjs';
 import { Player } from '../src/lab/player.mjs';
 import { PlaySession } from '../src/lab/play.mjs';
 import { defaultScene, applySceneChange } from '../src/lab/scene.mjs';
@@ -133,10 +134,12 @@ export function movedUnits() {
   ok(near15(second({ recview_hold: false })), 'after the rec view: 15 frames a second');
   ok(second({ playview_hold: true, through_off: true }, 'a') === 1 && second({}, 'b') === 1 && second({}, 'b') === 0, 'S-PLAYVIEW: one frame per picture held');
   ok(near15(second({ playview_hold: false, through_off: false })), 'after playback: 15 frames a second');
-  img1(0x0F, FRAME);
-  ok(second() === 1 && second() === 0, 'IMG1 off: one frame, then none');
-  img1(0x27, 0x98D4D800);
-  ok(second() === 1 && second() === 0, 'IMG1 at playback\'s page: one frame, then none');
+  if (BOARD.vsc.kind === 1) {            // the registers scene_covered reads
+    img1(0x0F, FRAME);
+    ok(second() === 1 && second() === 0, 'IMG1 off: one frame, then none');
+    img1(0x27, 0x98D4D800);
+    ok(second() === 1 && second() === 0, 'IMG1 at playback\'s page: one frame, then none');
+  }
   img1(0x2F, FRAME);
   ok(near15(second()), 'IMG1 at the scene\'s frame again: 15 frames a second');
   const still = make('static');
@@ -186,10 +189,10 @@ export async function menuSession() {
       ok(n === 10, `the shooting screen: a frame for each of 10 waits, got ${n}`);
       await press('menu');
       n = await frames();
-      ok(n === 0, `the menu: no frame while nothing draws, got ${n}`);
+      ok(n <= 1, `the menu: no frame but where its own OSD draws (E118: once), got ${n}`);
       await press('menu'); await press('play');
       n = await frames();
-      ok(n === 0, `playback: no frame while nothing draws, got ${n}`);
+      ok(n <= 1, `playback: no frame but where its own OSD draws, got ${n}`);
       await press('play');
       n = await frames();
       const s = await pl.status();

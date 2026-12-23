@@ -336,8 +336,9 @@ the clock cell; the counter ticks on from the epoch, and N4's page is drawn befo
 
 The firmware names every setting id 0.. of the store (section 2's ids 0..2128 and on) in a table the lab does not load:
 container block 2, the OE block with flags `0x0106` (the large-data block; load `0x458c0000` on E143, E146 and E147),
-holds 52-byte records, each a name NUL-padded, whose index is the id, `MODE_DRIVE` (0) to `MODE_LABEL_PLAT_END`; other
-name groups follow (`COUNT_STB_LIGHT`, `DAMAGE_INFO`, ...), whose ids are not read. Caduceus for OM-3 found it on E147
+holds 52-byte records, each a name NUL-padded, whose index is the id through the first id range; past it, and for the
+groups after `MODE_LABEL_PLAT_END` (`EXPOSE_TV` 4000, ...), the id is the one the firmware's own list in the main block
+gives (`docs/hle-gaps/4.6.md` 4.6.24). Caduceus for OM-3 found it on E147
 (`analysis/caduceus-om3/README.md` 8.3); this section is the lab's reading of it.
 
 **Where, by rule.** `emu/src/fw/setnames.mjs` nameTable finds it by its form, never by an offset: the one place in
@@ -348,16 +349,16 @@ MODELS bodies (pinned in `emu/test/test_facts.mjs` NAMES_FOUND). The older bodie
 descriptor DB's evidence around its id is for it, or, below the DB's last taken id, its default (none past about id
 1500; `docs/hle-gaps/4.6.md` 4.6.23, 4.6.24):
 
-| Body | Offset in block 2 | Names (ids 0..n-1) |
+| Body | Offset in block 2 | Records in the table; names placed, highest id, names with no known id |
 |---|---|---|
-| E148 | `0x18403f0` | 2,352 |
-| E147 | `0x28803f0` | 2,343 |
-| E146 | `0x28803f0` | 2,226 |
-| E143 | `0x28c03f0` | 2,205 |
-| E144 | `0x1c403f0` | 1,966 |
-| E139 | `0x20403f0` | 1,948 |
-| E134 | `0x20403f0` | 1,912 |
-| E130, E133 | `0x1a003e0` | 1,676 |
+| E148 | `0x18403f0` | 2,352; 2,477, 15325, 71 |
+| E147 | `0x28803f0` | 2,343; 2,468, 15325, 71 |
+| E146 | `0x28803f0` | 2,226; 2,359, 15285, 63 |
+| E143 | `0x28c03f0` | 2,205; 2,338, 15285, 63 |
+| E144 | `0x1c403f0` | 1,966; 2,106, 15130, 55 |
+| E139 | `0x20403f0` | 1,948; 2,088, 15130, 55 |
+| E134 | `0x20403f0` | 1,912; 2,055, 15130, 54 |
+| E130, E133 | `0x1a003e0` | 1,676, at their index (not the id everywhere) |
 | E125 | `0x1e80400`, 72-byte records (`docs/hle-gaps/4.6.md` 4.6.23) | 921 taken of 1,331 records, ids 0..1451 |
 | E122 | `0x13c0400`, 72-byte records | 770 taken of 1,116, ids 0..1109 |
 | E118 | `0x1214400`, 72-byte records | 625 taken of 886, ids 0..892 |
@@ -377,12 +378,14 @@ of E143's 2,205 ids, so a name is only ever resolved in the body's own table. A 
 to 51 in its record: six ids of each table read `MODE_CURSOR_SELECT_CONTROLES_COLOR_CREATOR_2_VIVID_` (E143's 1084 and
 1089..1093, E147's 1120 and 1125..1129), which the tools refuse by name and print for each id.
 
-**That the index is the id.** This holds through the first id range only: from index 2129 on the newer bodies' names
-stand at other ids (`docs/hle-gaps/4.6.md` 4.6.24 Open 1). X: a session reads through the settings getter, by name, the
-setting the role says (`emu/test/test_setnames.mjs` on E143, E146 and E147): `MODE_MOVIE` (44) is 0 at P; on E147 the
-still / movie switch at its position 0 (S&Q) sets `MODE_MOVIE` 1 and `MODE_ACTION_DIAL` (2188) 2, and at 2 `MODE_MOVIE`
-back to 0 (`docs/hle-gaps/4.1.md` 4.1.13, 4.1.46); `MODE_EXPOSE` (24) is 3 at P (section 2.2); `SET:MODE_SLEEP=60` reads
-back 60 at 32. D: the menu memories `emu/src/fw/facts.mjs` menuMemory reads from the code by rule are each body's
+**That the index is the id.** This holds through the first id range only (to 2126 on E143, 1838 on E134;
+`docs/hle-gaps/4.6.md` 4.6.24); past it the tools take the id from the firmware's own list and refuse a name whose id
+the list does not fix, such as `MODE_LANGUAGE` (the store's 3009 on E143). X: a session reads through the settings
+getter, by name, the setting the role says (`emu/test/test_setnames.mjs` on E143, E146 and E147): `MODE_MOVIE` (44) is 0
+at P; on E147 the still / movie switch at its position 0 (S&Q) sets `MODE_MOVIE` 1 and `MODE_ACTION_DIAL` (2188) 2, and
+at 2 `MODE_MOVIE` back to 0 (`docs/hle-gaps/4.1.md` 4.1.13, 4.1.46); `MODE_EXPOSE` (24) is 3 at P (section 2.2);
+`SET:MODE_SLEEP=60` reads back 60 at 32. D: the menu memories `emu/src/fw/facts.mjs` menuMemory reads from the code by
+rule are each body's
 `MODE_RECENTLY_OPEN_TAB_MENU` and `MODE_RECENTLY_OPEN_PAGE` (E143 and E146 1881 and 1882, E147 and E148 1909 and 1910).
 The ids the docs cite with a role now carry the name where it settles or checks the role; what the names contradict is
 under Contradictions below.
@@ -394,8 +397,8 @@ code block checked against the body's MODELS digest). The debug API's `setting` 
 answers a setting by id or name with its name and its value by the getter and the value's own name (`value_name`;
 `docs/hle-gaps/4.6.md` 4.6.24); the scripted session takes `setting:ID`, `setting:NAME`, `expect:setting:NAME=V` and
 play's `GET:NAME` and `SET:NAME=V`, and prints the name next to the id in its records (`emu/README.md` "Scripted
-sessions"). A name the body lacks is refused (a usage error before the boot in a script); an id past the table answers
-with no name. The browser player reads block 2 from the dropped `.BIN` in its Worker by the same rule
+sessions"). A name the body lacks is refused (a usage error before the boot in a script); an id no name is known for
+answers with no name. The browser player reads block 2 from the dropped `.BIN` in its Worker by the same rule
 (`emu/web/setnames.mjs`, since 2026-12-14); booted from its cache it has no names.
 
 **Contradictions.** Caduceus for OM-3's "1880..1884 Save Settings of C1..C5 (`MODE_AUTO_SET_MYSET1` ...)" holds for

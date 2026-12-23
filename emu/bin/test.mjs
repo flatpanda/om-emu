@@ -51,7 +51,7 @@
 // (test_playinfo.mjs), the erase in playback natively on the 19 bodies (test_erase.mjs), turned pictures in playback on
 // E143, E146 and E147 (test_playrotate.mjs), the playback menu's Erase All natively on E143, E146, E147 and E148 (test_eraseall.mjs), its Copy All to the second card natively on E143, E146,
 // E139, E125 and E134 (test_copyall.mjs), the creative dial refused on E143 and turned on E147 (test_cdial.mjs),
-// the still / movie switch
+// the PEN-F's compensation dial (test_compdial.mjs), the still / movie switch
 // refused on E143 and moved on E147 (test_smswitch.mjs), the E-P7's Shortcut button refused on E143 and opening the
 // Colour Profile page on E142 (test_shortcut.mjs), the display switch both ways with a shot on each display and
 // the TFT's frame at idle on E146 and E147, LV in S2's rec view on all three (test_dispswitch.mjs), the scripted session through
@@ -1977,6 +1977,18 @@ if (take("still / movie switch")) {
   console.log(`still / movie switch: E143 ${sm.checks - sm.bad.length}/${sm.checks}; E147 ${r.status === 0 ? 'ok' : 'FAILED'}`);
   [...sm.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += sm.bad.length + (r.status === 0 ? 0 : 1);
+}
+// the PEN-F's exposure compensation dial (UI_IN's position switch 0x1905, test_compdial.mjs): refused on E143 with its
+// reason; turned through its 19 positions on E122 in a process of its own, where each sets the compensation
+if (take("compensation dial")) {
+  const { compdialSession } = await import('../test/test_compdial.mjs');
+  const rRun = spawnPool(process.execPath, [new URL('../test/test_compdial.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E122' } });
+  const cd = await compdialSession();
+  const r = await rRun;
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0);
+  console.log(`compensation dial: E143 ${cd.checks - cd.bad.length}/${cd.checks}; E122 ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  [...cd.bad, ...(r.status === 0 ? [] : lines.map((l) => `E122: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += cd.bad.length + (r.status === 0 ? 0 : 1);
 }
 // the E-P7's Shortcut button (UI_IN key 0x1224, test_shortcut.mjs): refused on E143 with its reason; on E142 in a
 // process of its own, a press from the shooting screen opens the Colour Profile page

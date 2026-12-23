@@ -34,7 +34,7 @@
 // host's reader of the card's files): between ticks, with or without a session, outside the session log and the B7
 // gate, answering with the result's card field (card_files).
 import * as P from './play.mjs';
-import { PlaySession, PlayError, BY_ID, MODE_DIAL, B7_GATE, envVar } from './play.mjs';
+import { PlaySession, PlayError, BY_ID, KEPT_SWITCHES, MODE_DIAL, B7_GATE, envVar } from './play.mjs';
 import { LabError, ValueError, KeyError } from './errors.mjs';
 import { Unported } from '../core/mem.mjs';
 import { HostStopped } from '../machine.mjs';
@@ -350,9 +350,9 @@ export function replayCarried(file, text, read) {
     try { t = read(where); } catch (e) { if (e?.code === 'ENOENT') return null; throw e; }
     try { rec = JSON.parse(t); } catch (e) { throw new ValueError(`--replay ${file}: ${where}: ${e.message}`); }
   }
-  const keys = ['mode_dial', 'creative_dial', 'still_movie', 'lever'];
+  const keys = ['mode_dial', 'creative_dial', ...KEPT_SWITCHES, 'lever'];
   if (!isDict(rec) || !Object.keys(rec).every((k) => keys.includes(k) && Number.isInteger(rec[k])) || !Number.isInteger(rec.mode_dial))
-    throw new ValueError(`--replay ${file}: ${where === file ? 'its carried field' : where} ${show(rec)}: the controls' start positions ({mode_dial, creative_dial, still_movie or lever}, integers)`);
+    throw new ValueError(`--replay ${file}: ${where === file ? 'its carried field' : where} ${show(rec)}: the controls' start positions ({${keys.slice(0, -1).join(', ')} or lever}, integers)`);
   return rec;
 }
 

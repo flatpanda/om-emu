@@ -1666,6 +1666,8 @@ export const MODELS = {
     // its own power-up list's INT waits (src/fw/facts.mjs touchIntWait, inline), register list (touchRegList,
     // S-TPREGLIST) and controller version (src/lab/touchpanel.mjs 0x1c14)
     frame_plane: null,
+    // E122's compensation dial (0x1905) is not in E118's UI_IN tables (X: the lab's reading of them, src/lab/play.mjs)
+    switch_idle: null, comp_dial: null,
     // S-NVRAM (src/lab/menu.mjs): the registry bootstrap 0x500551ab (rt 0x600761cb) sets up store E at mirror
     // 0xa1eb2c00 size 0x10000 (format 0x35) and store M at mirror 0xa1e92c00 size 0x20000 (format 0x99), each with
     // slot 1 null and no replace-info table; store B has format 0x0009 (0x600a162c) and 15 u32 words (60 bytes) in
@@ -1720,6 +1722,16 @@ export const MODELS = {
     // reference for E118 and E120 (port_via E122), with E122's own overrides first
     port_via: 'E130',
     overrides: OVERRIDES_E122,
+    // the exposure compensation dial (src/lab/play.mjs comp_dial): UI_IN's 0x1905 on bits 0..18 of group 9, polarity 1
+    // (its tables, X). UI_IN's level getter 0x50177e44 answers it through 0x50177f87: the board's value table (the
+    // pointers at 0x615fcbf0, 0x50177fdc) at the decoded position's index (byte 0xa1c5802d, 19 for none; D). A turn to
+    // position k sets the exposure compensation, setting 2 (E143's MODE_EXPREV; E122's build has no name at that id; in
+    // 1/256 EV), natively to 768 - 256 k / 3:
+    // +3.0 EV at 0, 0 at 9, -3.0 at 18, and the start sets it from the dial too (X: test_compdial.mjs, every position,
+    // with the shooting screen's plan following). The dial stands at 0 EV unless it is turned: the lab's default idle
+    // position, the second, is +2.7 EV. Which way round it turns on the body is not in the firmware (?)
+    switch_idle: { 0x1905: 9 },
+    comp_dial: { labels: Array.from({ length: 19 }, (_, k) => (k === 9 ? '0.0' : `${k < 9 ? '+' : '-'}${(Math.abs(9 - k) / 3).toFixed(1)}`)) },
     // the early driver inits the reset path runs through 0x50062ed4 (called at 0x50000278, before the kernel): four
     // entries of the table 0x6012b74c, of which 0x50001b8d does the work (the GIO pins' configuration, 0x9b800000 and
     // 0x9b801000, and at 0x50001e0d..0x50001e6c the timer pool: its 15 records and the free masks 0xa1c3ac48 = 0x7fff,
@@ -1796,6 +1808,8 @@ export const MODELS = {
     g4set: G4SET_UNCHECKED,
     // the touch panel runs (no touch: false) since 2026-11-10, as E122's (docs/model-survey.md findings 84 to 89)
     frame_plane: null,
+    // E122's compensation dial (0x1905) is not in E120's UI_IN tables (X: the lab's reading of them, src/lab/play.mjs)
+    switch_idle: null, comp_dial: null,
     overrides: {
       '0x5014b7c7': { to: '0x5015d3a6', why: 'the dial init (DIAL_INIT): the dial module init, which sets up the dial slots from 0xa1c17b80 with the fixed id table 0x601a8810 (D); E122\'s, which selects a table by board, does not carry (menu)' },
       '0x51049ebb': { to: '0x508eaf45', why: 'CA_MAIN, the camera application\'s main task: its object of 68 bytes created, its constructor 0x5090c80e and run 0x5090c824 called, then 0x508eafe2, as E122\'s 0x50b738ce in short call forms (D); neither map places it (camapp)' },

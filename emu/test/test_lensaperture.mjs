@@ -11,9 +11,7 @@
 //                        the same scene; the firmware's own Tv and Av properties (0xa02a, 0xa03a, through its getter
 //                        0x50055ba6) equal the plan's Tv and Av. Negative control: with the two apertures cleared, the
 //                        next plan's Av is 0, as before the derive was placed
-//                        E122 runs with its compensation dial at 0: UI_IN's position switch 0x1905 has 19 positions,
-//                        and the lab's idle one, the second, is +2.7 EV (X: the shooting screen; the plan then Tv
-//                        1710, Av 935), the tenth 0
+//                        E122's compensation dial starts at 0 EV (test_compdial.mjs)
 //   node emu/test/test_lensaperture.mjs [--units] [--session]   (OM_EMU_MODEL=E118, E120 or E122 for the session)
 const J = JSON.stringify, H = (v) => (v === undefined ? 'none' : '0x' + v.toString(16));
 const DERIVE_E143 = 0x502A63C2, PROP_TV = 0xA02A, PROP_AV = 0xA03A;
@@ -78,10 +76,9 @@ export async function lensapertureSession() {
   const bad = [], notes = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
   const d = BODIES[MODEL];
   if (!d) return { checks: 1, bad: [`${MODEL}: not one of ${Object.keys(BODIES)}`], notes };
-  if (MODEL === 'E122') MODEL_INFO.switch_idle = { ...MODEL_INFO.switch_idle, 0x1905: 9 };      // the compensation dial at 0
   const r = await run(d);
   ok(!r.error && r.slens && r.plan, `${MODEL}: S-LENS mounts the 12-40 and S-EXPOSE plans the live view: ${r.error ?? J(r)}`);
   ok(J(r.range) === J([761, 2283]), `${MODEL}: the derive copied the zoom entry's apertures F2.8 / F22 to ${d.range.map(H).join(' / ')}: ${J(r.range)}`);

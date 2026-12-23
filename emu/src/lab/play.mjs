@@ -601,6 +601,14 @@ CONTROLS.push(row('creative_dial', 'Creative dial', 'posswitch', null, [null, nu
 const STILL_MOVIE_CODE = 0x1909;
 CONTROLS.push(row('still_movie', 'Still / movie switch', 'posswitch', null, [null, null, null], { posswitch: STILL_MOVIE_CODE, positions: null, labels: null,
   status: 'not-wired', reason: "0x1909 is not in E143's UI_IN tables" }));
+// The PEN-F's exposure compensation dial: UI_IN's position switch 0x1905, wired as the two above, its positions named
+// by the body's MODELS comp_dial (E122's, with its evidence); it starts at the body's switch_idle position, 0 EV
+const COMP_DIAL_CODE = 0x1905;
+CONTROLS.push(row('comp_dial', 'Exposure compensation dial', 'posswitch', null, [null, null, null], { posswitch: COMP_DIAL_CODE, positions: null, labels: null,
+  status: 'not-wired', reason: "0x1905 is not in E143's UI_IN tables" }));
+// the position switches besides the creative dial, whose position the status names and a power-on after the power
+// lever's off starts at (positions())
+export const KEPT_SWITCHES = ['still_movie', 'comp_dial'];
 // The PEN-F's two picture-function inputs (E122): UI_IN keys 0x122b and 0x122c, type 2 at polarity 0 in its group 1
 // (byte 1 bits 2 and 3), whose EV names are EV_PRESS_ / EV_RELEASE_PICFUNCTION_LEFT and _RIGHT (D: the E122 image's
 // tables, Tables.ev_name; analysis/oly-fw-analysis/README.md 8.4). E143's and E147's builds name the same events, and
@@ -1104,7 +1112,8 @@ export function apply_uiin_layout(image) {
     if (e) c.uiin = e;
     else { c.status = 'not-wired'; c.reason = `0x${c.uiin[3].toString(16)} is not in ${MODEL}'s UI_IN tables`; c.uiin = null; }
   }
-  for (const c of CONTROLS) {                      // the position switches (creative_dial, still_movie): wired where the body names them
+  // the position switches (creative_dial, still_movie, comp_dial): wired where the body names them
+  for (const c of CONTROLS) {
     if (!c.posswitch) continue;
     const l = byCode.get(c.posswitch), named = MODEL_INFO[c.id]?.labels ?? null;
     if (!l || l.length < 2) { c.reason = `0x${fx(c.posswitch, 4)} is not in ${MODEL}'s UI_IN tables`; continue; }
@@ -1784,7 +1793,7 @@ export class PlaySession extends N.NavSession {
     // is; a physical control keeps its position while the camera is off. Null for any other start
     this.carried = opts.carried ?? null;
     if (this.carried !== null) {
-      const { mode_dial: md, creative_dial: k = null, still_movie: sm = null, lever = null } = this.carried;
+      const { mode_dial: md, creative_dial: k = null, lever = null } = this.carried;
       if (!(Number.isInteger(md) && md >= 0 && md < MODE_DIAL.positions.length)) throw new ValueError(`carried mode dial ${show(md)}: 0..${MODE_DIAL.positions.length - 1}`);
       this.images[MODE_DIAL.group].set(mode_image(md));
       this.mode_index = md;
@@ -1792,10 +1801,11 @@ export class PlaySession extends N.NavSession {
         if (!cd.positions || !Number.isInteger(k) || k < 0 || k >= cd.positions.length) throw new ValueError(`carried creative dial ${show(k)}: not a position of this body's dial`);
         this.posswitch_image(cd, k);
       }
-      if (sm !== null) {
-        const sw = BY_ID.get('still_movie');
-        if (!sw.positions || !Number.isInteger(sm) || sm < 0 || sm >= sw.positions.length) throw new ValueError(`carried still / movie switch ${show(sm)}: not a position of this body's switch`);
-        this.posswitch_image(sw, sm);
+      for (const id of KEPT_SWITCHES) {
+        const at = this.carried[id] ?? null, sw = BY_ID.get(id);
+        if (at === null) continue;
+        if (!sw.positions || !Number.isInteger(at) || at < 0 || at >= sw.positions.length) throw new ValueError(`carried ${sw.name.toLowerCase()} ${show(at)}: not a position of this body's switch`);
+        this.posswitch_image(sw, at);
       }
       if (lever !== null) {
         if (!ON_LAB_MODEL || (lever !== 0 && lever !== 1)) throw new ValueError(`carried Fn lever ${show(lever)}: a bit, on E143`);
@@ -3348,11 +3358,11 @@ export class PlaySession extends N.NavSession {
     if (c.id === 'creative_dial') this.cdial_index = k;
   }
   // The physical controls a power-on after the lever's off starts at (opts.carried): the mode dial's position, the
-  // creative dial's and the still / movie switch's where the body has them, and the Fn lever's bit on E143, whose
-  // start sets the lever (idle_images; a ported body's lever bit is left as the image has it and is not carried)
+  // creative dial's and KEPT_SWITCHES' (the still / movie switch, the compensation dial) where the body has them, and
+  // the Fn lever's bit on E143, whose start sets the lever (idle_images; a ported body's lever bit is left as the image has it and is not carried)
   positions() {
     return { mode_dial: this.mode_index, ...(this.cdial_index !== null ? { creative_dial: this.cdial_index } : {}),
-      ...(this.posswitch_at.has('still_movie') ? { still_movie: this.posswitch_at.get('still_movie') } : {}), ...(ON_LAB_MODEL ? { lever: this.bit_of('lever') } : {}) };
+      ...Object.fromEntries(KEPT_SWITCHES.filter((id) => this.posswitch_at.has(id)).map((id) => [id, this.posswitch_at.get(id)])), ...(ON_LAB_MODEL ? { lever: this.bit_of('lever') } : {}) };
   }
   // Fn lever, monitor, rotate, power, fw switches (value 0 or 1 = the bit), mode dial and creative dial (value = a
   // position, from 0).
@@ -4649,7 +4659,7 @@ export class PlaySession extends N.NavSession {
       lab_ns: lab.lab_time(), gate: lab.sim.u32(B7_GATE), pressed: [...this.pressed].sort(), mode_dial: this.mode_index,
       mode_dial_positions: MODE_DIAL.names, bits,
       ...(this.cdial_index !== null ? { creative_dial: this.cdial_index, creative_dial_positions: BY_ID.get('creative_dial').labels } : {}),
-      ...(this.posswitch_at.has('still_movie') ? { still_movie: this.posswitch_at.get('still_movie'), still_movie_positions: BY_ID.get('still_movie').labels } : {}),
+      ...Object.fromEntries(KEPT_SWITCHES.filter((id) => this.posswitch_at.has(id)).flatMap((id) => [[id, this.posswitch_at.get(id)], [`${id}_positions`, BY_ID.get(id).labels]])),
       ...(this.carried !== null ? { carried: this.carried } : {}),
       dispq: this.dispq_total + (lab.dispq ? lab.dispq.length : 0), menu, engine_total: lab.exec_history.length + this.exec_trimmed,
       harness_entries: lists, heap, layout: lab.b2_snapshot(), a15: this.a15_status(), a15_frames: this.a15_frames, switches: this.switches,

@@ -32,7 +32,7 @@ const sh = (cmd, args) => spawnSync(cmd, args, { cwd: REPO, encoding: 'utf8', ma
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 
 // A copy of emu (without out/) under root/<name>/emu with one source replacement.
-function mutant(root, name, file, oldText, newText) {
+export function mutant(root, name, file, oldText, newText) {
   const d = path.join(root, name);
   fs.mkdirSync(path.join(d, 'emu/out'), { recursive: true });
   for (const x of ['bin', 'src', 'scenarios', 'test', 'refs', 'checks', 'host', 'web', 'package.json', 'golden.json']) if (fs.existsSync(path.join(J, x))) fs.cpSync(path.join(J, x), path.join(d, 'emu', x), { recursive: true });

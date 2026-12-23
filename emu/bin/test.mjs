@@ -2117,6 +2117,24 @@ if (take("the play workload's digest")) {
   rs.forEach((r) => { if (r.status !== 0) console.log('  ', r.stderr.trim().split('\n').at(-1)); });
   bad += rs.filter((r) => r.status !== 0).length;
 }
+// the gates of bin/ that are tools of their own (test_gates.mjs): snapshot detours on kernel-5c and osd, with a machine
+// that restores no device as the control; in Chrome, the Worker against node (webgate --quick) and the published site
+if (take("snapshot detours (snapgate)")) {
+  const { snapGate } = await import('../test/test_gates.mjs');
+  const sg = await snapGate();
+  console.log(`snapshot detours (snapgate): ${sg.checks - sg.bad.length}/${sg.checks}`);
+  sg.bad.forEach((x) => console.log('  ', x));
+  bad += sg.bad.length;
+}
+if (take("gates in Chrome (webgate --quick, sitegate)")) {
+  const { chromeGate, chromeGateUnits } = await import('../test/test_gates.mjs');
+  const gu = chromeGateUnits(), wg = await chromeGate('webgate.mjs', ['--quick']), sg = await chromeGate('sitegate.mjs');
+  const say = (r) => (r.not_run ? 'NOT RUN' : r.bad.length ? 'FAILED' : 'ok');
+  console.log(`gates in Chrome: units ${gu.checks - gu.bad.length}/${gu.checks}; webgate --quick ${say(wg)}; sitegate ${say(sg)}`);
+  [...gu.bad, ...wg.bad, ...sg.bad].forEach((x) => console.log('  ', x));
+  [wg, sg].forEach(parts);
+  bad += gu.bad.length + wg.bad.length + sg.bad.length;
+}
 // what did not run, named in the last lines (test/testrun.mjs notRun, verdict), here and in bin/test-all.mjs
 if (take("what did not run, named at the end")) {
   const { ledgerUnits } = await import('../test/test_ledger.mjs');

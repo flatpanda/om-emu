@@ -22,7 +22,7 @@ import { show } from '../util/show.mjs';
 import { pack, unpack, unpackFrom, bytesHex } from '../util/bytes.mjs';
 import { hex, hexDigits as fx, hex8 as h8, hex4 as h4 } from '../util/hex.mjs';
 import { Tally } from '../util/tally.mjs';
-import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, objectNameId } from '../fw/facts.mjs';
+import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, exposureParams, EXPOSURE_PARAMS_E143, objectNameId } from '../fw/facts.mjs';
 import { bootLoads } from '../fw/sections.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 // an om1.scpu command line on stderr (src/dev/scpu.mjs): its value, pc and count
@@ -93,6 +93,13 @@ export function settingsChainOf(rom) {
   const chain = settingsChain(rom, propStoreInit().init);
   if (ON_LAB_MODEL && JSON.stringify(chain) !== JSON.stringify(SETTINGS_CHAIN_E143)) throw new MenuError(`settingsChain: E143's chain read as ${show(chain)}, not ${show(SETTINGS_CHAIN_E143)}`);
   return chain ?? null;
+}
+// the exposure module's parameter init, the boot's next call after that chain (E143's 0x502d03a7 at 0x501e9067;
+// docs/hle-gaps/4.3.md 4.3.76), read from the body's image by src/fw/facts.mjs exposureParams; null where it reads none
+export function exposureParamsOf(rom) {
+  const f = exposureParams(rom);
+  if (ON_LAB_MODEL && JSON.stringify(f) !== JSON.stringify(EXPOSURE_PARAMS_E143)) throw new MenuError(`exposureParams: E143's init read as ${show(f)}, not ${show(EXPOSURE_PARAMS_E143)}`);
+  return f ?? null;
 }
 export const API_SET = A(0x50AC4AFE), API_WRITE = A(0x50B4F28B);
 const DESC_LOOKUP = A(0x503DA999), CUSTOM_LOOKUP = A(0x503C681F);
@@ -902,6 +909,17 @@ export class MenuLab extends T.TextDisplayLab {
     const objects = [0, 4, 8].map((k) => this.sim.u32(ps.objects + k));
     if (si.d0 !== 0 || si.prints.length || si.errlog.length || objects.includes(0)) {
       throw new MenuError(`${chain ? `settings init chain ${h8(chain.entry)}` : `H-STOREINIT ${h8(ps.init)}`}: d0 ${si.d0}, prints ${show(si.prints)}, errlog ${show(si.errlog)}, object words ${h8(ps.objects)}: ${objects.map(h8).join(' ')}`);
+    }
+    // The exposure module's parameter init, natively in its place between the two (E143 0x501e9067, D): it gives the
+    // shutter limiter the getter of its parameters. Without it the limiter read a mode of 0 and no dial B, so the
+    // settings store's rules left MODE_SHUTTER at its timed value in B, where the limits hold BULB, TIME or COMPOSITE
+    // alone (MODE_RECENTLY_DIAL_B_SHUTTER's), and no mode had a shutter range (X, docs/hle-gaps/4.3.md 4.3.76)
+    const ep = exposureParamsOf(this.env.rom);
+    if (ep !== null) {
+      const r = this.native(ep.init, null, `exposure parameter init ${h8(ep.init)}`), kept = this.sim.u32(ep.word);
+      if (r.prints.length || r.errlog.length || kept !== ep.getter) {
+        throw new MenuError(`exposure parameter init ${h8(ep.init)}: prints ${show(r.prints)}, errlog ${show(r.errlog)}, getter word ${h8(ep.word)} ${h8(kept)}, not ${h8(ep.getter)}`);
+      }
     }
     const db = this.native(SETTINGS_DB_INIT, null, 'settings-DB init 0x503c5473');
     if (nvram) this.nvram_clock();

@@ -1253,6 +1253,35 @@ export function settingsChain(img, init) {
   return found.size ? [...found.values()][0] : undefined;
 }
 
+// The exposure module's parameter init (src/lab/menu.mjs exposureParamsOf; docs/hle-gaps/4.3.md 4.3.76), which the boot
+// calls right after the settings init chain and before the settings-DB init (E143 0x501e9067 -> 0x502d03a7, D). It
+// clears the module's movie byte, caches the data addresses of its camera state kinds and hands the module's parameter
+// getter to the shutter limiter: `clr d0; movbu d0,(abs32); call; mov G,a0; call R; ret [],4` (00 fc 82 .. dd|cd ..
+// fc dc G dd|cd .. df 00 04), where R, or the function R calls first, is `clr d0; mov d0,(abs32); mov a0,(W); retf`
+// (00 fc 81 .. fc 80 W de 00 00; E143 0x502cea01 -> 0x502ced31, W 0xa333f7bc). The limiter's functions (E143
+// 0x502cee70, the step and clamp, and 0x502ced7a, whether a setting moves the limits) read every parameter through the
+// getter at W, and none while W is 0 (0x502ced70, D). One such init on E143, E146, E147, E144, E148, E139, E134, E137,
+// E140, E142, E125, E130 and E133, none in this form on the other unpacked bodies (X, a byte scan of each). Returns
+// {init, getter, word} (the init in disassembly notation, the getter and W run time), or undefined where the build
+// holds none; throws for two.
+export function exposureParams(img) {
+  const call = (o) => { const c = callAt(img, o); return c && (c.len === 7 || c.len === 5) ? c : null; }, found = [];
+  const keeper = (o) => (o >= 0 && bytesAt(img, o, [0x00, 0xfc, 0x81]) && bytesAt(img, o + 7, [0xfc, 0x80]) && bytesAt(img, o + 13, [0xde, 0x00, 0x00]) ? u32(img, o + 9) : null);
+  for (let o = img.indexOf(0x00); o >= 0; o = img.indexOf(0x00, o + 1)) {
+    if (img[o + 1] !== 0xfc || img[o + 2] !== 0x82) continue;
+    const c1 = call(o + 7), g = c1 && o + 7 + c1.len;
+    if (!c1 || !bytesAt(img, g, [0xfc, 0xdc])) continue;
+    const c2 = call(g + 6);
+    if (!c2 || !bytesAt(img, g + 6 + c2.len, [0xdf, 0x00, 0x04])) continue;
+    const word = keeper(c2.to) ?? keeper(call(c2.to)?.to ?? -1);
+    if (word !== null) found.push({ init: 0x50000000 + o, getter: u32(img, g + 2), word });
+  }
+  if (found.length > 1) throw new Error(`exposureParams: inits at ${found.map((f) => h8(f.init)).join(', ')}, want one`);
+  return found[0];
+}
+// E143's (D, its disassembly)
+export const EXPOSURE_PARAMS_E143 = { init: 0x502D03A7, getter: 0x602F240B, word: 0xA333F7BC };
+
 // The settings store's reset (docs/hle-gaps/4.7.md 4.7.35), read from the settings-DB init (E143 0x503c5473,
 // disassembly notation): where the store reads blank, the init keeps setting 15260 and resets the store, `mov
 // 15260,d0` (2c 9c 3b), the getter's call (7 bytes), `mov d0,d2; clr d0; mov d0,d1` (82 00 81), the reset's call (E143

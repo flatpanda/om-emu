@@ -223,6 +223,50 @@ export function createHoldLatch({ getControl, onDown, onUp, onNote, onUpdate }) 
   };
 }
 
+// ---- Who gets a key: the page's focused control or the camera ----------------------------------------------------------
+// The camera's shortcuts are the page's own keys (Enter OK, Space the shutter, the arrows the pad), so a focused control
+// keeps the keys it uses itself and no others, as pure functions that test/test_webkeys.mjs checks without a browser.
+// What a focused element is to the keyboard (null: none that takes keys). An input type not named here counts as text.
+const INPUT_KINDS = { range: 'range', checkbox: 'check', radio: 'check', file: 'press', button: 'press', submit: 'press', reset: 'press', image: 'press', color: 'press' };
+export function focusKind(el) {
+  const tag = el?.tagName;
+  if (tag === 'INPUT') return INPUT_KINDS[el.type] ?? 'text';
+  if (tag === 'TEXTAREA' || el?.isContentEditable) return 'text';
+  if (tag === 'SELECT') return 'select';
+  if (tag === 'BUTTON' || tag === 'SUMMARY') return 'press';
+  return tag === 'A' && el.href ? 'link' : null;
+}
+// The owner of the key k (createPlayerUI's keyName): 'page' or 'camera'. A text field keeps every key; a slider and a menu
+// the keys that move their value. The keys that press a control (and a menu's letters, which pick an entry) are its own
+// only when the keyboard brought the focus there (byKey, createFocusOrigin): a mouse leaves the focus on the button it
+// clicked or the menu it picked from, and Space is then still the shutter. A menu that is open has every key.
+const VALUE_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
+const PRESS_KEYS = { press: ['Enter', 'Space'], select: ['Enter', 'Space'], check: ['Space'], link: ['Enter'] };
+export function keyOwner({ kind = null, byKey = false, open = false }, k) {
+  const plain = k.startsWith('Shift+') ? k.slice(6) : k;
+  if (kind === 'text' || (kind === 'select' && open)) return 'page';
+  if ((kind === 'range' || kind === 'select') && VALUE_KEYS.has(plain)) return 'page';
+  if (byKey && (PRESS_KEYS[kind]?.includes(k) || (kind === 'select' && plain.length === 1))) return 'page';
+  return 'camera';
+}
+// Whether the keyboard (or a screen reader, which moves the focus with no pointer) brought the focus where it is. Not
+// :focus-visible: Chrome turns that on for a button the mouse clicked at the next key pressed, whatever the key (X), so
+// M and then Space would press the button. leave() is the window losing the focus: coming back gives it to the same
+// element, with the origin it had.
+export function createFocusOrigin() {
+  let pointer = false, el = null, keyed = false, away = false;
+  return {
+    pointerdown() { pointer = true; keyed = false; },
+    keydown() { pointer = false; },
+    focusin(target) { if (!away || target !== el || pointer) keyed = !pointer; el = target; away = false; },
+    leave() { away = true; },
+    byKey: () => keyed,
+  };
+}
+// A camera button's accessible name: the control's name, after the word on the button where the name lacks it (voice
+// control asks for what it reads: "Hinge"). A glyph (●, ▲, ½) is no word.
+export const buttonLabel = (name, text) => (/[a-z]{2}/i.test(text) && !name.toLowerCase().includes(text.toLowerCase()) ? `${text}: ${name}` : name);
+
 // The scene inputs that rebuild a session's scene in a new session after a lens change (it restarts the play server,
 // and a new session has no scene). start_mm: the new lens's shortest focal length, where a lens change leaves the zoom.
 // The preset first (it resets the layers), then the scene's values with the focal length at start_mm and the aperture
@@ -415,11 +459,22 @@ export function createPlayerUI(host) {
     onNote: (msg) => note(msg),
     onUpdate: updateHoldUI,
   });
+  // The focus: where it came from (createFocusOrigin), whether a menu is open (a browser without :open: never), and giving
+  // it up, which a press on the monitor or on a camera button does (their pointerdown is prevented, and with it the
+  // browser's own move of the focus off a slider)
+  const focusOrigin = createFocusOrigin();
+  addEventListener('pointerdown', () => focusOrigin.pointerdown(), true);
+  addEventListener('keydown', () => focusOrigin.keydown(), true);
+  addEventListener('focusin', (e) => focusOrigin.focusin(e.target));
+  const menuOpen = (el) => { try { return el.matches(':open'); } catch (_) { return false; } };
+  const dropFocus = () => { const el = document.activeElement; if (el && el !== document.body) el.blur(); };
   addEventListener('keydown', (e) => {
-    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
+    const kind = focusKind(e.target), k = keyName(e), at = { kind, byKey: focusOrigin.byKey(), open: kind === 'select' && menuOpen(e.target) };
+    if (kind === 'text' || at.open) return;
     if (e.code === 'Escape' && (latch.isArmed() || latch.latchedIds().length > 0)) { e.preventDefault(); latch.releaseAll(); return; }
-    const k = keyName(e);
     if (e.ctrlKey || e.metaKey) return;
+    if (keyOwner(at, k) === 'page') { if (e.repeat && k === 'Enter') e.preventDefault(); return; }   // (Enter held down clicks a button again and again)
+    if (k === 'Escape' && kind) { dropFocus(); return; }       // the keyboard's way back to the camera's keys
     if (DIALKEYS[k]) { e.preventDefault(); if (!e.repeat) send({ type: 'dial', id: DIALKEYS[k][0], detents: DIALKEYS[k][1] }); return; }
     if (k === 'PageUp' || k === 'PageDown') { e.preventDefault(); if (!e.repeat) modeStep(k === 'PageUp' ? 1 : -1); return; }
     const id = KEYMAP[k];
@@ -443,6 +498,7 @@ export function createPlayerUI(host) {
     }
   });
   addEventListener('blur', () => {
+    focusOrigin.leave();
     for (const k of held) { const id = KEYMAP[k]; if (id && !latch.isLatched(id)) { press(id, false); control(id, 'up'); } }
     held.clear();
     for (const f of heldPointers.values()) f({});
@@ -493,12 +549,16 @@ export function createPlayerUI(host) {
       b.classList.add(c.status === 'wired' ? 'wired' : c.status === 'decoded' ? 'decoded' : 'none');
       const holdHint = isHoldableControl(c) ? ' — Shift+click or right-click to hold down' : '';
       b.title = `${c.name} [${c.key || 'click'}] — ${c.status}${c.reason ? ': ' + c.reason : ''}${c.note ? ' (' + c.note + ')' : ''}${holdHint}`;
+      b.setAttribute('aria-label', c.kind === 'power' ? c.name : buttonLabel(c.name, b.textContent.trim()));   // (power: ON and OFF are its aria-pressed)
       if (c.key && c.key.length <= 9 && !b.querySelector('kbd')) { const k = document.createElement('kbd'); k.textContent = c.key.replace('Arrow', '').replace('Shift+', '⇧'); b.appendChild(k); }
       holdButton(b, c.id);
     });
     if ($('holdmode')) $('holdmode').onclick = () => latch.toggleButton();
     document.querySelectorAll('[data-dial]').forEach((d) => {
-      d.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => send({ type: 'dial', id: d.dataset.dial, detents: +b.dataset.d })));
+      d.querySelectorAll('button').forEach((b) => {
+        b.setAttribute('aria-label', `${d.dataset.dial} dial ${+b.dataset.d > 0 ? 'next' : 'previous'}`);
+        b.addEventListener('click', () => send({ type: 'dial', id: d.dataset.dial, detents: +b.dataset.d }));
+      });
       d.addEventListener('wheel', (e) => { e.preventDefault(); send({ type: 'dial', id: d.dataset.dial, detents: e.deltaY > 0 ? 1 : -1 }); }, { passive: false });
     });
     document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => modeStep(+b.dataset.mode)));
@@ -510,10 +570,25 @@ export function createPlayerUI(host) {
   // when capture is not available, so no 'down' is left without its 'up'. Shift+click, right-click or "Hold button"
   // latches holdable keys down across pointerup so dials can be turned while the key stays held.
   const heldPointers = new Map();     // pointerId -> release
+  // A click no pointer made (detail 0: Enter or Space on the focused button, a screen reader, voice control,
+  // element.click()) has no pointerdown: it is a press of PULSE ms, one at a time.
+  const PULSE = 150;
+  function clickPulse(b, down, up) {
+    let on = false;
+    b.addEventListener('click', (e) => {
+      if (e.detail !== 0 || on || down(e) === false) return;
+      on = true;
+      setTimeout(() => { on = false; up(); }, PULSE);
+    });
+  }
   function holdButton(b, id) {
     b.addEventListener('contextmenu', (e) => e.preventDefault());
+    clickPulse(b, (e) => {
+      if (latch.pointerDown(id, { shiftKey: e.shiftKey }) === 'handled') return false;
+      press(id, true); control(id, 'down');
+    }, () => { if (!latch.isLatched(id)) { press(id, false); control(id, 'up'); } });
     b.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
+      e.preventDefault(); dropFocus();
       const mode = latch.pointerDown(id, { shiftKey: !!e.shiftKey, button: e.button ?? 0 });
       if (mode === 'handled') return;
       capture(b, e);
@@ -534,6 +609,8 @@ export function createPlayerUI(host) {
              y: Math.max(0, Math.min(599, Math.round((e.clientY - r.top) / r.height * 600))) };
   }
   cv.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.ctrlKey) return;             // a finger or the left button; Ctrl+click is macOS's right click
+    dropFocus();
     if (STATUS.device !== 'tft') { note('touch: the touch panel is the rear monitor; the page sends touches while the TFT is shown'); return; }
     e.preventDefault(); capture(cv, e); touching = true; send({ type: 'touch', action: 'down', ...pos(e) });
   });
@@ -673,6 +750,7 @@ export function createPlayerUI(host) {
       (s.tp_mask != null ? ` · touch gestures the GUI enabled: ${(s.tp_gestures || []).join(' ') || 'none'} (0x${s.tp_mask.toString(16)})` +
         ((s.tp_mask & 16) ? '' : ' — set when the shooting screen was built on the EVF; it is rebuilt on the next switch back or MENU twice') : '');
     $('powerbtn').textContent = s.phase === 'off' ? 'OFF' : 'ON';
+    $('powerbtn').setAttribute('aria-pressed', String(s.phase !== 'off'));
     $('pause').textContent = s.idle === 'off' ? 'Resume time' : 'Pause time';
     $('eyecup').textContent = s.device === 'evf' ? 'EVF (shown)' : 'EVF';
     document.querySelectorAll('[data-ctl="eye"]').forEach((b) => b.classList.toggle('on', s.device === 'evf'));
@@ -1007,7 +1085,7 @@ export function createPlayerUI(host) {
       const gui = c.gui.map((i, k) => i == null ? '' : `${['on', 'long', 'off'][k]} ${i} <code>${esc(c.gui_names[k])}</code>`).filter(Boolean).join('<br>');
       return `<tr><td><b>${esc(c.key)}</b></td><td>${esc(c.name)}</td><td class="st-${c.status}">${c.status}</td><td>${ui}</td><td>${gui || '–'}</td><td>${esc(c.reason || c.note || '')}</td></tr>`;
     }).join('');
-    $('tab-keys').innerHTML = `<p class="note">Keys go through the firmware's own key decoder UI_IN (task 84) natively, and the firmware's camera application turns the decoded EV into the GUI's input itself. Dials: [ ] (main), , . (sub), mouse wheel; each detent goes through the firmware's counter writer and UI_IN's dial step. To hold a button while turning a dial (e.g. Fn2 + dial on the E-M5 II): hold its keyboard key, or Shift+click / right-click the button (or click "Hold button") to latch it down, turn the Main or Sub dial, then click it again or press Esc to release. Multi-selector: Shift + arrows, Shift + Home / PageUp / End / PageDown for the diagonals, Shift + Enter to press (the press and the directions go through UI_IN's joystick decoder; the camera application's own query names the direction). Mode dial: PageUp / PageDown (or the arrows under it) turn it one position, wrapping (whether the body's dial stops at its ends is not known); a click on a position turns it there. Each position's name is the firmware's (UI_IN's dial table and the build's names of its codes: S, M, B, C1..C4, Movie, P, A in entry order on the OM-1). The dial starts at P, the mode the camera starts in; turned, the camera application changes its mode (its settings and the shooting screen's mode: P, A, S, M, B, P with C1..C4, the movie screen).</p>
+    $('tab-keys').innerHTML = `<p class="note">Keys go through the firmware's own key decoder UI_IN (task 84) natively, and the firmware's camera application turns the decoded EV into the GUI's input itself. Dials: [ ] (main), , . (sub), mouse wheel; each detent goes through the firmware's counter writer and UI_IN's dial step. To hold a button while turning a dial (e.g. Fn2 + dial on the E-M5 II): hold its keyboard key, or Shift+click / right-click the button (or click "Hold button") to latch it down, turn the Main or Sub dial, then click it again or press Esc to release. A slider or a menu of the page that has the focus keeps the keys that move it (the arrows, Home, End, PageUp, PageDown) and leaves the rest to the camera; a press on the monitor or on a camera button gives those back too, and so does Esc. Tab goes through the page's buttons: on one reached that way Enter and Space press it (after a mouse click they stay OK and the shutter). Multi-selector: Shift + arrows, Shift + Home / PageUp / End / PageDown for the diagonals, Shift + Enter to press (the press and the directions go through UI_IN's joystick decoder; the camera application's own query names the direction). Mode dial: PageUp / PageDown (or the arrows under it) turn it one position, wrapping (whether the body's dial stops at its ends is not known); a click on a position turns it there. Each position's name is the firmware's (UI_IN's dial table and the build's names of its codes: S, M, B, C1..C4, Movie, P, A in entry order on the OM-1). The dial starts at P, the mode the camera starts in; turned, the camera application changes its mode (its settings and the shooting screen's mode: P, A, S, M, B, P with C1..C4, the movie screen).</p>
       <table><tr><th>Key</th><th>Control</th><th>Status</th><th>UI_IN (group.byte.bit, code, EV)</th><th>GUI (sendEvent index, message)</th><th>Note</th></tr>${rows}</table>`;
     const fw = fwKeyControls(controls);
     $('tab-fw').innerHTML = `<p class="note">Every other entry of UI_IN groups 0-4. Pressing one pushes its bit natively (group 4 through the firmware's own group-4 producer 0x5014d537); the decoded code shows in the status line. The CEC keys have a GUI index by name; the monitor joint 0x2403 and headphone 0x1711 switches go to 208 / 209 by explicit rows; LLPSW 0x121c and HDMI 0x0501 go through the switch table's pick (0x50424f9a, native) to 66 / 67 and 121. The others (grey) are decoded only: no EV name, or no GUI message for it.</p><div class="fw">` +

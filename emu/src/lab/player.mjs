@@ -663,8 +663,9 @@ export class Player {
     // lever's off then makes no power-off (play.mjs power_kept_on); with it out the application calls it itself and
     // H-POWER follows that call (play.mjs power_arm)
     if (this.session?.ioexp_irq) used.push('H-IOEXPIRQ', 'A-IOEXP-1');                    // the body expander's IRQ 320 callback, its chip's FIFO (play.mjs, power.mjs)
-    if (this.session?.ioexp_task) used.push('H-IOEXPTASK', 'S-IOEXPCHIP', 'A-IOEXP-1', ...(this.session.ioexp_task.chip.reset_reads.size ? ['A-IOEXP-2'] : []));   // the body expander's task natively, its chip (play.mjs, ioexpchip.mjs)
-    if (this.session?.power_manager) used.push('H-PWRSTART', ...(this.session.ioexp ? [this.session.ioexp_task ? 'S-IOEXPPBH' : 'S-IOEXP'] : []), ...(this.session.shutdown_stands_in?.() ? ['S-SHUTDOWN'] : []), 'S-PWRLOG', 'H-SCPUPOLL');
+    if (this.session?.ioexp_task) used.push('H-IOEXPTASK', 'S-IOEXPCHIP', 'A-IOEXP-1', ...(this.session.ioexp_task.chip.reset_reads.size ? ['A-IOEXP-2'] : []), ...(this.session.ioexp_task.chip.pins.size ? ['A-IOEXP-3'] : []));   // the body expander's task natively, its chip (play.mjs, ioexpchip.mjs)
+    if (this.session?.ioexp_pbh) used.push('H-IOEXPPBH');                                  // the PBH expander's task natively, no holder (play.mjs)
+    if (this.session?.power_manager) used.push('H-PWRSTART', ...(this.session.ioexp && !this.session.ioexp_task ? ['S-IOEXP'] : []), ...(this.session.shutdown_stands_in?.() ? ['S-SHUTDOWN'] : []), 'S-PWRLOG', 'H-SCPUPOLL');
     if (this.session?.power_manager?.later) used.push('H-PWRLATER');                    // the power manager's later inits (power.mjs, opt-in)
     if (this.session?.lab?.pwr_sends?.length) used.push('H-PWRSEND');                      // the menu entry's queue 10 send to the power manager (menu.mjs)
     if (this.session?.hdmi_port || this.session?.lab?.scpu_link || this.session?.lab?.tp_gio_slots) used.push('H-GIOSLOTS');   // the GIO slots, for the HDMI pin, the link's pin 102 or the touch INT's pin (A-TPINT)

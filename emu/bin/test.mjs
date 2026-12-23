@@ -669,6 +669,17 @@ if (take("H-IOEXPTASK")) {
   [...tu.bad, ...ts.bad, ...(t6.status === 0 ? [] : (t6.stdout + t6.stderr).trim().split('\n').map((l) => `E146: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += tu.bad.length + ts.bad.length + (t6.status === 0 ? 0 : 1);
 }
+// group 1's keys on the IO expanders with H-IOEXPTASK (test_ioexp.mjs; docs/hle-gaps/4.7.md 4.7.51), E143 and E146: the
+// body expander's pins, its GPIO event and the pins' callback in S-KEYBITS' place (A-IOEXP-3), the PBH expander's task
+// with no holder (H-IOEXPPBH); the negative controls no-ioexpline and no-giopress
+if (take("H-IOEXPTASK's GPIO keys")) {
+  const { ioexpPbhShapes, ioexpGpioSession } = await import('../test/test_ioexp.mjs');
+  const gpioE146 = spawnPool(process.execPath, [new URL('../test/test_ioexp.mjs', import.meta.url).pathname, 'gpio-session'], { env: { ...process.env, OM_EMU_MODEL: 'E146' } });
+  const pb = await ioexpPbhShapes(), gs = await ioexpGpioSession(), g6 = await gpioE146;
+  console.log(`H-IOEXPTASK's GPIO keys: the PBH init's shape ${pb.checks - pb.bad.length}/${pb.checks}; in play E143 ${gs.checks - gs.bad.length}/${gs.checks}, E146 ${g6.status === 0 ? 'ok' : 'FAILED'}`);
+  [...pb.bad, ...gs.bad, ...(g6.status === 0 ? [] : (g6.stdout + g6.stderr).trim().split('\n').map((l) => `E146: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += pb.bad.length + gs.bad.length + (g6.status === 0 ? 0 : 1);
+}
 // the mode dial's Movie on E143's default path and the audio port's RX (test_moviedial.mjs; docs/hle-gaps/4.1.md 4.1.26):
 // P to Movie and back with AUD_MAIN's RX recording silence (A-AUDIO-2), no watchdog log, the movie screen camapp 1's
 // but for the histogram's pixels; its control (camapp 1) starts no RX; with the RX interrupt withheld the audio

@@ -16,7 +16,7 @@ import { Storage, STORAGE, SECOND } from './storage.mjs';
 import { SdCard, cardSectors } from './sdcard.mjs';
 import { NativeLens } from './lens.mjs';
 import { ResNand } from './resnand.mjs';
-import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits, ioexpKeyPath } from './power.mjs';
+import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits, ioexpKeyPath, ioexpPbhInit } from './power.mjs';
 import { SCAN_IDLE } from './scpudev.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 import { SioBus } from './sio.mjs';
@@ -326,6 +326,8 @@ export function uiinKeyPins(image, keys, groups) {
 // UI_IN natively (X: 1.4 ms of lab time on E143). The port's switch 0x0501 is then the firmware's, so the fw_0501
 // input is refused
 const HDMI_PLUG_MS = 100, HDMI_SWITCH = 0x0501;
+// the pin classes (a pin's bits 24..27) of the IO expanders in UI_IN's key init's table: the body's and the PBH's
+const BODY_CLASS = 2, PBH_CLASS = 3;
 // a tilt input's wait (src/lab/acc.mjs): ACC_MAIN's next 80 ms cycle and PER_SLOPE's 20 ms (X: the gauge's getter
 // reads the new tilt at the end of it; the GUI's redraw of the gauge follows up to about 50 ms later)
 export const TILT_MS = 250;
@@ -1852,6 +1854,7 @@ export class PlaySession extends N.NavSession {
     this.ioexp_irq = null;         // H-IOEXPIRQ: the body expander's IRQ 320 callback registered (E143, E146)
     this.ioexp_task = null;        // H-IOEXPTASK (opt-in): the body expander's init and task natively, its chip on
                                    // PER_SIO's channel 10 (ioexpchip.mjs, S-IOEXPCHIP behind S-SIOIIC)
+    this.ioexp_pbh = null;         // H-IOEXPPBH (with H-IOEXPTASK): the PBH expander's init and task natively, no holder
     this.ioexp_keys_group = null;  // the UI_IN group the body expander's FIFO carries (S-IOEXP's body keys), and
     this.ioexp_sent = null;        // the chip's last state of its keys (ioexp_push)
     this.power_manager = null;
@@ -2376,7 +2379,7 @@ export class PlaySession extends N.NavSession {
     if (keys) this.gio_keys_check(keys);
     // H-GIOKEYS' inputs (gio_push): from the key init on, the group's GIO bits reach UI_IN through their pins; the
     // mutant no-giopress keeps S-KEYBITS' whole-image pushes of the group (the path before)
-    if (keys && this.opts.mutant !== 'no-giopress') this.gio_route = { group: keys.group, old: keys.old, work: keys.work, bytes: GROUP_BYTES[keys.group], pins: keys.pins, gio: keys.gio };
+    if (keys && this.opts.mutant !== 'no-giopress') this.gio_route = { group: keys.group, old: keys.old, work: keys.work, bytes: GROUP_BYTES[keys.group], pins: keys.pins, gio: keys.gio, chip: this.ioexp_task ? this.ioexp_task.pins : [] };
     this.uiin_init = { calls: run.map(h8), left: left.map(h8), ...(ik && { ioexp_keys: { group: ik.group, old: bytesHex(sim.read(ik.old, ik.bytes)), held: held.map((e) => h4(e)), callback: h8(sim.u32(ik.word)) } }), wake: WAKE_POWER_BUTTON, key: h8(key), group4: bytesHex(g4),
       errlog: errlog.map(([c, fn]) => [h8(c), h8(fn)]), ...(scan && { scan: { reply: frames[0].reply, report: lab.scpu_dev.scanReport } }),
       ...(keys && { keys: { group: keys.group, old: keys.old_state, pins: keys.pins.map(({ bit, pin, phys, level }) => [bit, pin, phys, level]), expanders: keys.expanders, work: h8(keys.work), route: !!this.gio_route } }) };
@@ -2460,7 +2463,16 @@ export class PlaySession extends N.NavSession {
     const k = uiinKeyPins(lab.image, f, uiin_layout(lab.image).groups), img = this.images[k.group], pins = [], expanders = [];
     for (const { bit, pin } of k.keys) {
       if (pin === 0xFF) continue;
-      if ((pin >>> 24) & 15) { expanders.push([bit, h8(pin)]); continue; }
+      if ((pin >>> 24) & 15) {
+        // (H-IOEXPPBH: a pin of the PBH expander reads 1 with no holder, whatever the lab's idle image has: its image's bit)
+        if (this.ioexp_pbh && (pin >>> 24) === PBH_CLASS) {
+          const id = [...this.held].find((x) => { const u = BY_ID.get(x)?.uiin; return u?.[0] === k.group && 8 * u[1] + u[2] === bit; });
+          if (id) throw new ValueError(`${BY_ID.get(id).name} held at the start: a pin of the battery holder's IO expander (${h8(pin)}), and the firmware found no holder (H-IOEXPPBH)`);
+          set_bit(img, bit >> 3, bit & 7, 1);
+        }
+        expanders.push([bit, h8(pin)]);
+        continue;
+      }
       const phys = lab.call(map, { d0: pin }, null, null, 2000).d0 >>> 0;
       if (!gio.has(phys)) throw new PlayError(`H-GIOKEYS: key ${bit}'s pin ${pin} maps to ${phys}, which the board's GIO key pins do not model`);
       const level = (img[bit >> 3] >> (bit & 7)) & 1;
@@ -2479,10 +2491,15 @@ export class PlaySession extends N.NavSession {
   // debounce timer and its push run natively; the callback sets its bit there just before its push and flag
   // (0x5014d839..0x5014d876), and the step's settle then runs UI_IN, as after S-KEYBITS' push; the camera
   // application is not pumped in the wait (it is after the step, as after S-KEYBITS' push). No change, nothing;
-  // returns [codes forwarded, codes decoded]
+  // returns [codes forwarded, codes decoded]. With H-IOEXPTASK the body expander's pins are moved so too, on its chip
+  // (S-IOEXPCHIP set_pin: its line, IRQ 320, the task's GPIO event 0x50056f03 and the pin's deferred callback, the same
+  // 0x5014d76b), and the PBH expander's bits have no pin that can move (H-IOEXPPBH): S-KEYBITS pushes none of the group
   gio_push(g) {
     const lab = this.lab, sim = lab.sim, r = this.gio_route, img = this.images[g];
-    const n0 = lab.uiin_codes.length, d0 = lab.uiin_decoded.length, gpio = new Set(r.pins.map((p) => p.bit));
+    const chip = this.ioexp_task?.chip;
+    const pins = [...r.pins.map((p) => ({ ...p, get: () => r.gio.getLevel(p.phys), set: (v) => r.gio.setLevel(p.phys, v) })),
+      ...r.chip.map((p) => ({ ...p, phys: `expander ${p.pin}`, get: () => chip.pins.get(p.pin), set: (v) => chip.set_pin(p.pin, v) }))];
+    const n0 = lab.uiin_codes.length, d0 = lab.uiin_decoded.length, gpio = new Set(pins.map((p) => p.bit));
     const bitOf = (bytes, i) => (bytes[i >> 3] >> (i & 7)) & 1;
     const work = sim.read(r.work, r.bytes), next = work.slice();
     for (const [b, bit] of uiin_layout(lab.image).groups[g].entries) {
@@ -2490,6 +2507,7 @@ export class PlaySession extends N.NavSession {
       if (!gpio.has(i)) set_bit(next, b, bit, bitOf(img, i));
     }
     if (bytesHex(next) !== bytesHex(work)) {
+      if (this.ioexp_pbh) throw new PlayError(`H-IOEXPPBH: UI_IN group ${g}'s image ${bytesHex(img)} moves a pin of the PBH expander (the working image ${bytesHex(work)}), which has none with no holder`);
       sim.write(r.work, next);
       this.keybits_pushes.push([g, bytesHex(next)]);
       lab.call(UI_IN_PUSH, { d0: r.bytes, d1: g, a0: r.work }, null, null, 2000);
@@ -2498,9 +2516,9 @@ export class PlaySession extends N.NavSession {
       if (rc !== K.E_OK) throw new PlayError(`S-KEYBITS: set_flg(${flag}, 1) = ${rc}`);
       this.settle(`UI_IN group ${g}`);
     }
-    const moved = r.pins.filter((p) => r.gio.getLevel(p.phys) !== bitOf(img, p.bit));
+    const moved = pins.filter((p) => p.get() !== bitOf(img, p.bit));
     if (moved.length) {
-      for (const p of moved) r.gio.setLevel(p.phys, bitOf(img, p.bit));
+      for (const p of moved) p.set(bitOf(img, p.bit));
       const t0 = lab.lab_time(), lagging = () => moved.filter((p) => bitOf(sim.read(r.work, r.bytes), p.bit) !== bitOf(img, p.bit));
       while (lagging().length) {
         if (lab.lab_time() - t0 >= GIO_PRESS_LIMIT_NS) {
@@ -2520,6 +2538,11 @@ export class PlaySession extends N.NavSession {
     }
     this.sync_group4();
     return [lab.uiin_codes.slice(n0).map(([, c]) => c), lab.uiin_decoded.slice(d0).map(([, c]) => c)];
+  }
+  // H-IOEXPPBH: an input on a pin of the PBH expander (E143's 0x2004, 0x2005, 0x2006) is refused, as no holder is there
+  no_holder_check(c) {
+    const e = this.ioexp_pbh && c.uiin && c.uiin[0] === this.uiin_init?.keys?.group ? this.uiin_init.keys.expanders.find(([bit]) => bit === 8 * c.uiin[1] + c.uiin[2]) : null;
+    if (e && Number(e[1]) >>> 24 === PBH_CLASS) throw new ValueError(`${c.name}: a pin of the battery holder's IO expander (${e[1]}), and the firmware found no holder (H-IOEXPPBH)`);
   }
   // H-GIOKEYS' check after the init: the group's old state holds each modelled pin's level at its bit, and each pin is
   // armed (one of its bits set in its GIO group's enable word) with no interrupt pending (its status & enable bits 0:
@@ -2629,12 +2652,12 @@ export class PlaySession extends N.NavSession {
     this.power_manager = startPowerManager(this, POWER_OFF.pwr);
   }
   // S-IOEXP; its answer to the body expander's key read: the keys held in the group UI_IN's key read fills, while that
-  // read runs (uiin_init_bring_up's ioexp_group), else none (the read refused). With H-IOEXPTASK (opt-in) the body
-  // expander's task runs and S-IOEXP takes the PBH's requests alone (S-IOEXPPBH)
+  // read runs (uiin_init_bring_up's ioexp_group), else none (the read refused). With H-IOEXPTASK (opt-in) both
+  // expanders' tasks run and S-IOEXP takes no request
   ioexp_bring_up() {
     const held = () => (this.ioexp_group === undefined ? null : ioexpHeldEvents(this.lab.image, this.ioexp_group, this.images[this.ioexp_group]));
     const task = this.ioexp_task_wanted();
-    this.ioexp = new IoExpanders(this.lab, POWER_OFF.ioexp, task ? null : held, task ? ['pbh'] : ['body', 'pbh']);
+    this.ioexp = new IoExpanders(this.lab, POWER_OFF.ioexp, task ? null : held, task ? [] : ['body', 'pbh']);
     this.ioexp.install();
     if (task) this.ioexp_task_bring_up(held);
     else if (this.scpu_port && MODEL_INFO.ioexp_irq) this.ioexp_irq_bring_up();
@@ -2677,11 +2700,15 @@ export class PlaySession extends N.NavSession {
     }
     // (the mutant no-ioexpline: the chip's line never reaches the SCPU's port, so no IRQ 320 runs the callback)
     const line = this.opts.mutant === 'no-ioexpline' ? () => {} : (low) => this.ioexp_line(k.mask, low);
+    // UI_IN's key pins on this chip (its key init's table, class 2) at the levels of the group's idle image, before the
+    // init reads the ports into the driver's shadow, where UI_IN's key init and the SD driver's card detect read them
+    const keys = MODEL_INFO.uiin_init?.keys ? uiinKeyPins(lab.image, MODEL_INFO.uiin_init.keys, uiin_layout(lab.image).groups) : null;
+    const pins = keys ? keys.keys.filter(({ pin }) => pin >>> 24 === BODY_CLASS).map(({ bit, pin }) => ({ bit, pin: pin & 0xFFFF })) : [];
     const chip = new BodyExpanderChip(line, () => {
       const ev = held();
       if (ev === null) throw new PlayError('H-IOEXPTASK: the body expander\'s keys registers read outside UI_IN\'s key read');
       return ev;
-    });
+    }, pins.map(({ bit, pin }) => [pin, (this.images[keys.group][bit >> 3] >> (bit & 7)) & 1]));
     this.sio = new SioBus(lab, [{ channel: IOEXP_CHANNEL, device: chip }]);
     this.sio.bring_up(true);
     // the channel's controller index's registers, which PER_SIO's IIC configuration writes (0x5005373f -> 0x5005d798),
@@ -2698,7 +2725,28 @@ export class PlaySession extends N.NavSession {
     if (id2 !== tid[0] || lab.nk.state(tid[0]) !== 0x4 || cbs.length !== cbs0.length + 1 || cbs.at(-1) !== runtime(k.callback) || errlog.length) {
       throw new PlayError(`H-IOEXPTASK: after the init ${h8(init)}: the task word ${h8(k.task)} ${id} -> ${id2} (task ${tid[0]}), state 0x${lab.nk.state(tid[0]).toString(16)}, the SCPU port's callbacks ${cbs.map(h8)} (want ${h8(runtime(k.callback))} added), errlog ${show(errlog)}: not waiting with its callback registered`);
     }
-    this.ioexp_task = { tid: tid[0], chip, k, init: h8(init), entry: h8(entry), index, page: h8(page), transfers: this.sio.transfers.length, chip_status: chip.status() };
+    this.ioexp_task = { tid: tid[0], chip, pins, k, init: h8(init), entry: h8(entry), index, page: h8(page), transfers: this.sio.transfers.length, chip_status: chip.status() };
+    this.ioexp_pbh_bring_up(init);
+  }
+  // H-IOEXPPBH (with H-IOEXPTASK; docs/hle-gaps/4.7.md 4.7.51): the PBH expander's driver init (E143 0x500540fc), which
+  // the boot calls right after the body expander's, natively. It reads the holder's connection, pin 8 (0x5000297f(8),
+  // which the pin map answers 0xffff on core 0: no such pin), and configures the chip only where that reads 0
+  // (0x50054155..0x5005415a); then it starts PER_IOEXP_PBH (task 140 on E143) and sends it {7, ..., 0}, whose handler in
+  // state 0 sets the driver's state 5, no holder (0x500545ae). In state 5 every pin of the expander reads 1
+  // (0x50054292..0x5005429c) and the task ends each request without the chip. Checked: the task waiting on its
+  // queue, no transfer beside channel 10's and no errlog
+  ioexp_pbh_bring_up(init) {
+    const lab = this.lab, sim = lab.sim, p = ioexpPbhInit(lab.image, IMAGE_BASE, init), w = sim.read(p.task, 2), tid = w[0] | w[1] << 8;
+    const entry = new Map(lab.nk.tasks()).get(tid)?.[0], e0 = lab.kernel.errors.length, n0 = this.sio.transfers.length;
+    if (entry === undefined || lab.nk.state(tid) !== 0x10) throw new PlayError(`H-IOEXPPBH: the PBH expander's task ${tid} (the id word ${h8(p.task)}) is no dormant static task`);
+    lab.lt.allow.add(entry);
+    lab.step(`H-IOEXPPBH the PBH expander's init ${h8(p.init)}`, () => lab.call(p.init, null, null, null, 4000000));
+    this.settle('H-IOEXPPBH');
+    const errlog = lab.kernel.errors.slice(e0).map(([c, , , at]) => `${h8(c)} from ${at}`);
+    if (lab.nk.state(tid) !== 0x4 || errlog.length || this.sio.transfers.length !== n0) {
+      throw new PlayError(`H-IOEXPPBH: after the init ${h8(p.init)}: task ${tid} state 0x${lab.nk.state(tid).toString(16)}, ${this.sio.transfers.length - n0} transfers, errlog ${show(errlog)}: not waiting with no holder`);
+    }
+    this.ioexp_pbh = { tid, init: h8(p.init), entry: h8(entry) };
   }
   // H-IOEXPIRQ and S-IOEXP's body keys (power.mjs ioexpKeyPath, keys_install; docs/hle-gaps/4.7.md 4.7.31): the body
   // expander's driver init (E143 0x50055e10, boot stage 1_b, not run) registers its IRQ 320 callback (E143 0x50057c07)
@@ -3002,6 +3050,7 @@ export class PlaySession extends N.NavSession {
     if (c === undefined) throw new KeyError(show(cid));
     if (!['down', 'up', 'long'].includes(action)) throw new ValueError(`key ${cid}: action ${show(action)} (down, up, long)`);
     if (c.status === 'not-wired') throw new PlayError(`${c.name}: not wired (${c.reason})`);
+    this.no_holder_check(c);
     this.begin(`${String(this.steps.length).padStart(2, '0')}-key ${cid} ${action}`);
     const pressed0 = new Set(this.pressed);
     const shooting0 = this.camapp !== null && this.camapp.shooting;   // S-RELSEQ: the shooting service at the press
@@ -3261,6 +3310,7 @@ export class PlaySession extends N.NavSession {
     if (c.kind === 'modedial' && !(Number.isInteger(value) && value >= 0 && value < positions)) throw new ValueError(`mode dial position ${show(value).slice(0, 40)}: 0..${positions - 1}`);
     if (c.kind === 'posswitch' && !(Number.isInteger(value) && value >= 0 && value < positions)) throw new ValueError(`${c.name} position ${show(value).slice(0, 40)}: 0..${positions - 1} (${c.labels.join(', ')})`);
     if (!dial && value !== 0 && value !== 1) throw new ValueError(`${c.name}: value ${show(value).slice(0, 40)} is not 0 or 1`);
+    this.no_holder_check(c);
     if (this.hdmi_port && c.uiin[3] === HDMI_SWITCH) throw new ValueError(`${c.name}: with --hdmi on the HDMI switch is the firmware's own (input hdmi)`);
     // Under control camapp 3 the HDMI report starts the components' own output change: the application's TRA 588 is
     // answered natively and CapIod opens the HDMI device (DISPLAY cmd 45), whose transmitter, sink and channel timing
@@ -3497,9 +3547,10 @@ export class PlaySession extends N.NavSession {
     }
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
     if (action === 'remove') card.remove(); else card.insert();                 // S-SDCARD
-    if (st.f.slots) st.detect_pins();                                              // its card-detect pin
+    if (st.f.slots && !this.ioexp_task) st.detect_pins();                          // its card-detect pin
     const g = this.card_switch(sw, action === 'insert');                           // the card switch, S-KEYBITS
     const [codes] = this.push_group(g);
+    if (st.f.slots && this.ioexp_task) st.detect_pins();                           // (the chip's pin, moved by the push)
     this.camapp.pump();                                                            // S-MEDIA's change, in the step
     return this.input_wait(lab.lab_time() + CARD_MS * 1000000, tag,
       { kind: 'card', extra: () => ({ card: st.status(), slot: st.slot(drive), media: media.status(), uiin_codes: codes.map(h8) }) });

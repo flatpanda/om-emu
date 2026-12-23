@@ -80,6 +80,7 @@ import { STORAGE } from './storage.mjs';
 import { FLASH_SAVE } from './menu.mjs';
 import { EXPECTED_ERRLOG } from './display.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
+import { bytesHex } from '../util/bytes.mjs';
 
 export class PowerError extends FirmwareError {}
 class SequenceEnd extends Error {}    // control flow: the firmware reached the power-off's last write
@@ -123,11 +124,11 @@ const REQUEST_WORD = 0x9c;
 export class IoExpanders {
   // lab: the PlayLab; f: power.off ioexp; held_keys: () => the events of the keys held for the body expander's key
   // read (each byte the handler would store, its bit 7 clear), or null where the session gives none (the read refused);
-  // names: the expanders whose requests it takes (with H-IOEXPTASK the body expander's task runs, play.mjs
-  // ioexp_task_bring_up, and only the PBH's are taken, as S-IOEXPPBH)
+  // names: the expanders whose requests it takes (with H-IOEXPTASK none: both expanders' tasks run, play.mjs
+  // ioexp_task_bring_up and ioexp_pbh_bring_up)
   constructor(lab, f, held_keys = null, names = ['body', 'pbh']) {
     this.lab = lab; this.f = f; this.held_keys = held_keys; this.names = names;
-    this.label = names.includes('body') ? 'S-IOEXP' : 'S-IOEXPPBH';
+    this.label = 'S-IOEXP';
     this.taken = [];               // every request taken {expander, cmd, from}
     this.pending = [];             // completions due at the next idle point
     this.log = [];                 // [kind, detail] of every completion, until taken
@@ -290,6 +291,21 @@ export function ioexpKeyPath(sim, f, register) {
   const desc = u32(d + 2), map = u32(m + 2), table = u32(desc + 12), row = table + (1 * 12 + u16(map + 2 * event)) * 8, handler = u32(row);
   if (u8(row + 4) !== 1 || u8(handler + 0x23) !== 0xCD) bad(`state 1's row for event ${event} (${where(row)}): handler ${where(handler)} to state ${u8(row + 4)}, not one that stays in 1 and calls the access at +0x23`);
   return { callback: disasm(cb), mask, event, task, queue, send: disasm(send), send_ret, handler: disasm(handler), access: disasm(rel16(handler + 0x23)) };
+}
+
+// The PBH expander's driver init in the run-time image (H-IOEXPPBH, play.mjs ioexp_pbh_bring_up; docs/hle-gaps/4.7.md
+// 4.7.51): the boot's task starter calls it right after the body expander's (E143 0x50024095 `call 0x50055e10`, then
+// 0x5002409c `call 0x500540fc`; E146 0x50024172, then 0x50055b7e): the one call (dd rel32) of `init` (a disassembly
+// address) in the image, and the target of the call that follows it. Then the init's own load of its task's id word,
+// `movhu (id),d0; mov sp,a2; exth d0; call` at +0x63. Returns {init, task: the id word}; refuses on none or two
+export function ioexpPbhInit(image, base, init) {
+  const dv = new DataView(image.buffer, image.byteOffset, image.byteLength), want = runtime(init), at = [];
+  const target = (i) => (base + i + dv.getInt32(i + 1, true)) >>> 0;
+  for (let i = image.indexOf(0xDD); i >= 0 && i + 14 <= image.length; i = image.indexOf(0xDD, i + 1)) if (target(i) === want) at.push(i);
+  if (at.length !== 1 || image[at[0] + 7] !== 0xDD) throw new PowerError(`H-IOEXPPBH: ${at.length} calls of the body expander's init ${h8(init)}${at.length === 1 ? ', the next instruction no call' : ''}: the PBH expander's init is not read`);
+  const pbh = target(at[0] + 7), o = pbh - base + 0x63;
+  if (dv.getUint16(o) !== 0xFCAC || image[o + 6] !== 0x3E || image[o + 7] !== 0x18 || image[o + 8] !== 0xDD) throw new PowerError(`H-IOEXPPBH: ${where(pbh)} does not load its task's id and start it at +0x63 (${bytesHex(image.subarray(o, o + 9))})`);
+  return { init: disasm(pbh), task: dv.getUint32(o + 2, true) };
 }
 
 // H-PWRSTART (f: power.off pwr)

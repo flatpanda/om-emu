@@ -5,7 +5,7 @@
 // (0x5050a2ba), the go (0x5048198b), the handler's acknowledge (0x5048bb88) and the end (0x504814ef). Checks:
 //   the decoder: the lab's own stream (every block its mean) sample for sample, and streams with AC coefficients,
 //   zero runs and all three samplings from a small encoder of the test's own, within 1 level (the two inverse DCTs
-//   round apart); its refusals (a progressive frame, a restart interval, a cut stream);
+//   round apart); its refusals (a progressive frame, a restart interval, a stream cut anywhere, right after a 0xff too);
 //   the register file and the bus errors around it: a word the driver does not read, a block word the decode does not
 //   write, an address outside the units' pages, the codec's encode words, another access width; the commit word's low
 //   byte reading 0;
@@ -154,6 +154,13 @@ export function jpegUnits() {
   const dri = Uint8Array.from([...s.subarray(0, 2), 0xff, 0xdd, 0, 4, 0, 8, ...s.subarray(2)]);
   ok(refused(prog, /SOF2/) && refused(dri, /restart interval/) && refused(s.subarray(0, s.length - 9), /the data ends before/) && refused(s.subarray(1), /no SOI/),
     'a progressive frame, a restart interval, a cut stream and a missing SOI are refused');
+  // a stream cut anywhere ends before its end, also right after an entropy-coded 0xff, whose stuffed 0 is cut off (the
+  // limited stream takes that message alone as its stop); the control: a marker there is refused as one
+  let after = 0;
+  const cuts = [];
+  for (let n = s.length - 1; n > 700; n--) { if (s[n - 1] === 0xff) after++; if (!refused(s.subarray(0, n), /the data ends before/)) cuts.push(n); }
+  const ff = s.indexOf(0xff, 700), mark = Uint8Array.from(s); mark[ff + 1] = 0xd0;
+  ok(after > 0 && !cuts.length && s[ff + 1] === 0 && refused(mark, /marker 0xd0 inside the entropy data/), `a cut stream (${s.length} bytes) ends before its end at every cut, ${after} of them after a 0xff: ${cuts.slice(0, 8).join(' ') || 'none otherwise'}`);
   return { checks: t.checks, bad: t.bad };
 }
 
@@ -449,11 +456,22 @@ export function imgpipeUnits() {
     ok(wrong === 0 && !u.busy() && u.runs === runs + 1 && u.limited_runs === parts + 1 && last.stops === 2 && last.bytes === len && rd(0x12c) === 0 && rd(0x120) === 0x100000 && rd(0xb47c) === 1 && intc.high(irq),
       `the limited stream: with the rest given the picture is the whole stream's (${wrong} bytes differ, ${last.stops} stops) and the resizer's end is raised`);
     ack(); end();
+    // a limit right after an entropy-coded 0xff, its stuffed 0 not given yet, stops as any other, and the picture is
+    // the whole stream's
+    const cutF = ac.indexOf(0xff, cut1) + 1, t5 = clock.t;
+    bus.write(DST, blank); bus.write(SRC, junk); bus.write(SRC, ac.subarray(0, cutF));
+    limited(cutF); said = ''; go(); clock.advance(t5 + RUN_NS);
+    const stF = rd(0x12c), aF = stopAck(), t6 = clock.t;
+    bus.write(SRC + cutF, ac.subarray(cutF));
+    rest(); clock.advance(t6 + RUN_NS);
+    const gotF = mem(DST, blank.length);
+    ok(cutF > cut1 && ac[cutF] === 0 && stF === 4 && aF === 4 && said === '' && !u.busy() && u.last().stops === 1 && gotF.every((b, i) => b === got[i]), `the limited stream: a limit right after a 0xff at ${cutF - 1} stops the codec, and the picture is the whole stream's (${said || 'no bus error'})`);
+    ack(); end();
     // a stream that ends within its limit does not stop
     bus.write(SRC, ac);
     const t4 = clock.t;
     limited(len + 16); go(); clock.advance(t4 + RUN_NS);
-    ok(!u.busy() && u.runs === runs + 2 && u.last().stops === 0 && rd(0x12c) === 0 && rd(0x120) === 0x100000 && intc.high(irq), 'the limited stream: a stream that ends within its limit runs at once, its end through +0x150');
+    ok(!u.busy() && u.runs === runs + 3 && u.last().stops === 0 && rd(0x12c) === 0 && rd(0x120) === 0x100000 && intc.high(irq), 'the limited stream: a stream that ends within its limit runs at once, its end through +0x150');
     stopAck(); end();
     // refusals: the limit without its enables, nothing more at a go on, another word to go on, the rest not a stream
     request(qa, { [P.limit0]: cut1 });

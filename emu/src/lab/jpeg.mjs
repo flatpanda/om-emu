@@ -274,7 +274,8 @@ function scanOf(bytes, start, frame, no) {
       if (p >= bytes.length) no('the data ends before the last block');
       acc = bytes[p++];
       if (acc === 0xff) {
-        if (bytes[p] !== 0) no(`marker 0x${(bytes[p] ?? 0).toString(16)} inside the entropy data at ${p - 1}`);
+        if (p >= bytes.length) no('the data ends before the last block');   // a cut between 0xff and its stuffed 0
+        if (bytes[p] !== 0) no(`marker 0x${bytes[p].toString(16)} inside the entropy data at ${p - 1}`);
         p += 1;
       }
       left = 8;

@@ -4407,15 +4407,32 @@ export class PlaySession extends N.NavSession {
   }
   // S-PLAYVIEW (at S-PLAYSEQ's startSingleFrame finish and endPlayService): while the GUI shows a card image, the
   // live-view plane holds the frame rendered again from the scene the image kept (view: S-CARD's, false for an image
-  // taken without the live view: black; null: the play service ended). The camera decodes the file onto its image
-  // plane (I: same plane, same scaling as S-RECVIEW).
+  // taken without the live view: black; null: the play service ended), the file's own frame (picture_frame) fitted in
+  // it, between black bars where its aspect is not 3:2. The camera decodes the file onto its image plane (I: same
+  // plane, same scaling as S-RECVIEW; the bars as the play module's own view, X on E143: 1600 x 1200 to 800 x 600 at
+  // x 50 of 900).
   scene_playview(view) {
     const sc = this.scene, lv = this.lv;
     if (view === null) { if (this.playview_hold) { this.playview_hold = false; if (lv) lv.key = null; } return; }
     if (sc === null || !sc.liveview || lv === null) return;
-    const [src] = D.LV_SCALED[this.device];
-    this.lab.load_lv_frame(view ? SC.renderFrame(view.scene, src[0], src[1], view.t, view.frame_no) : this.black_frame(), SCENE_BANK, 1, D.LV_SCALED_CROP);
+    this.lab.load_lv_frame(view ? this.fit_frame(this.picture_frame(view)) : this.black_frame(), SCENE_BANK, 1, D.LV_SCALED_CROP);
     this.playview_hold = true;
+  }
+  // a frame of any size (YC422 rows) in the live-view bank's, as large as fits, its samples the nearest, black around
+  fit_frame([w, h, rows]) {
+    const [W, H, black] = this.black_frame(), k = Math.min(W / w, H / h);
+    if (w === W && h === H) return [w, h, rows];
+    const fw = 2 * Math.round(w * k / 2), fh = Math.round(h * k), x0 = (W - fw) >> 2 << 1, y0 = (H - fh) >> 1;
+    const at = Array.from({ length: fw }, (_, x) => Math.min(w - 1, Math.floor((x + 0.5) / k)));
+    return [W, H, black.map((b, y) => {
+      if (y < y0 || y >= y0 + fh) return b;
+      const from = rows[Math.min(h - 1, Math.floor((y - y0 + 0.5) / k))], out = b.slice();
+      for (let x = 0; x < fw; x++) {
+        out[2 * (x0 + x)] = from[2 * at[x]];
+        out[2 * (x0 + x) + 1] = from[2 * (at[x] & ~1) + 1 + 2 * (x & 1)];
+      }
+      return out;
+    })];
   }
   // S-THROUGH (camapp mode, at the application's ctrlAutoThrough 0x50abd373(ctrl)): ctrl 0 (the menu opens) stops the
   // through image, and the live-view plane shows black until ctrl 1 (I: what the camera's plane shows meanwhile). Called
@@ -4446,16 +4463,21 @@ export class PlaySession extends N.NavSession {
     return true;
   }
   // S-RECFILE (storage.mjs): the frame of a picture's file, S-SCENE's frame rendered again from the scene kept with the
-  // capture (camapp.mjs S-CARD's view), or black for a capture without the live view
-  picture_frame(view) {
-    const [src] = D.LV_SCALED[this.device];
-    return view ? SC.renderFrame(view.scene, src[0], src[1], view.t, view.frame_no) : this.black_frame();
+  // capture (camapp.mjs S-CARD's view), or black for a capture without the live view, at the size the camera records
+  // (rec.mjs H-PICSIZE; the live view's 3:2 where REC_FILE is not native, S-RECFILE). Its field is the part of the live view's 3:2 frame that the aspect keeps, as the live view's own
+  // measuring area is (D, 4:3: 800 x 600 of its 900 x 600 at x 50, docs/hle-gaps/4.2.md 4.2.7): the whole height where
+  // the picture is narrower than 3:2 (the sides cut), else the whole width (the renderer keeps the middle rows)
+  picture_frame(view, [w, h] = this.storage?.rec?.picture_size() ?? D.LV_SCALED[this.device][0]) {
+    if (!view) return this.black_frame([w, h]);
+    const [src] = D.LV_SCALED[this.device], full = Math.max(w, 2 * Math.round(h * src[0] / src[1] / 2));
+    const x = (full - w) >> 2 << 1;
+    const [, , rows] = SC.renderFrame(view.scene, full, h, view.t, view.frame_no);
+    return [w, h, full === w ? rows : rows.map((r) => r.subarray(2 * x, 2 * (x + w)))];
   }
-  black_frame() {
-    const [src] = D.LV_SCALED[this.device];
-    const row = new Uint8Array(2 * src[0]);
+  black_frame([w, h] = D.LV_SCALED[this.device][0]) {
+    const row = new Uint8Array(2 * w);
     for (let x = 0; x < row.length; x += 2) row[x + 1] = 128;
-    return [src[0], src[1], Array.from({ length: src[1] }, () => row)];
+    return [w, h, Array.from({ length: h }, () => row)];
   }
   scene_attach() {
     const lab = this.lab, dev = this.device;

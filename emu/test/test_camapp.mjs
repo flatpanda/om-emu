@@ -785,6 +785,7 @@ export async function playNativeSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const { decodeJpeg } = await import('../refs/jpeg.mjs');
+  const { framesAt1620 } = await import('./test_imgpipe.mjs');
   const { readExif, jpegSegments } = await import('../refs/exif.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   for (const control of [false, true]) {
@@ -794,6 +795,7 @@ export async function playNativeSession() {
     try {
       pl.open_session();
       const s = pl.session, lab = s.lab, ca = s.camapp, pm = ca.play_native;
+      framesAt1620(s);                                                               // H-TESTFRAME
       const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
       const key = (k) => { s.key(k, 'down'); s.camapp.pump(); idle(100); s.key(k, 'up'); s.camapp.pump(); idle(800); return s.status().gui; };
       const u32 = (a) => lab.sim.u32(a) >>> 0, rd = (a, n) => lab.sim.read(a, n), le = (b, o, n) => (n === 1 ? b[o] : n === 2 ? b[o] | b[o + 1] << 8 : (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0);
@@ -901,7 +903,7 @@ export async function playDecodeSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const { decodeJpeg } = await import('../refs/jpeg.mjs');
-  const { expectedView } = await import('./test_imgpipe.mjs');
+  const { expectedView, framesAt1620 } = await import('./test_imgpipe.mjs');
   const { runtime } = await import('../src/lab/hle.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const ref = {};                                                      // camapp 1: the views kept, each picture's frames
@@ -913,6 +915,7 @@ export async function playDecodeSession() {
     try {
       pl.open_session();
       const s = pl.session, lab = s.lab, ca = s.camapp, pm = ca.play_native;
+      framesAt1620(s);                                                               // H-TESTFRAME
       const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
       const key = (k) => { s.key(k, 'down'); s.camapp.pump(); idle(100); s.key(k, 'up'); s.camapp.pump(); idle(900); return s.status().gui; };
       // a picture: camapp 1 keeps the live view's scene with it (S-SCENE's view, as the Player's key input does);

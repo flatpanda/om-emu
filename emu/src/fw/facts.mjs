@@ -1158,6 +1158,22 @@ export function hdmiCalib(img) {
   return { call: 0x50000000 + call, read: 0x50000000 + callAt(img, wrapper + 2).to };
 }
 
+// The sizes of a picture of the firmware's 1600 x 1200 size, one an image aspect (fact 'pic_sizes', H-PICSIZE in
+// src/lab/rec.mjs; docs/hle-gaps/4.3.md 4.3.69). Each picture size has a list of 8-byte records {u32 the aspect, u16
+// width, u16 height}, ended by the aspect 128; a table of {u32 the size, u32 its list} names them, and a getter answers
+// the size of (size, aspect) (D: E143 the getter 0x50be6229, the table 0x60362eb4, this list 0x60e77190 of its size 8,
+// which the setting names of the older bodies call PS_2M). The aspect is MODE_ASPECT_RATIO's value: 1 4:3, 2 3:2, 3
+// 16:9, 4 1:1, 9 3:4 (the setting names; 5 to 8 are 5:4, 7:6, 6:5 and 7:5 by their sizes). Found by its first three
+// records and the fourth's aspect, one place on each of the 19 bodies (X, a byte scan); the fourth is 1200 x 1200 on
+// E143, E146 and E147 and 1216 x 1216 on the others. Returns its address in disassembly notation; throws for none or two
+const PIC_SIZES = [[1, 1600, 1200], [2, 1584, 1056], [3, 1536, 864]]
+  .flatMap(([a, w, h]) => [a, 0, 0, 0, w & 0xff, w >> 8, h & 0xff, h >> 8]);
+export function picSizes(img) {
+  const at = oneAt(img, [...PIC_SIZES, 4, 0, 0, 0], 'picSizes', 'size lists of 1600 x 1200');
+  if (at === null) throw new Error('picSizes: no size list of 1600 x 1200');
+  return 0x50000000 + at;
+}
+
 const PROP_STORE_UNIT = 19, PROP_STORE_SPAN = 0x100;
 export function propStore(img) {
   const unit = (k, want) => img[k] === 0xfc && img[k + 1] === 0xcc && img[k + 6] === 0xdd && img[k + 13] === 0xfc && img[k + 14] === 0x80 &&
@@ -7869,6 +7885,7 @@ export function readFacts({ img, family, resLoad }) {
   if (propStoreInit !== undefined) facts.prop_store = propStoreInit;
   facts.ctors = ctorTables(img);
   facts.hdmi = { calib: hdmiCalib(img) };
+  facts.pic_sizes = picSizes(img);
   return facts;
 }
 

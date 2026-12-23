@@ -164,6 +164,11 @@ export function jpegUnits() {
   return { checks: t.checks, bad: t.bad };
 }
 
+// H-TESTFRAME: the session's pictures at the live view frame's 1620 x 1080 instead of H-PICSIZE's size, for the sessions
+// whose pinned views, taps and steps are those of a 3:2 picture filling the 900 x 600 panel (the lab's picture until
+// 2026-12-23, docs/hle-gaps/4.3.md 4.3.69); the default size's views are test_livepic.mjs pictureEditSession's
+export const framesAt1620 = (s) => { const frame = s.picture_frame; s.picture_frame = (view) => frame.call(s, view, [1620, 1080]); };
+
 // ---- A-IMGPIPE-2's arithmetic, written apart from the model: the prefilter's taps and the linear interpolation
 const TAPS = { 2048: [64, 34, -2], 1024: null };   // the library's rows for a ratio of 2 (thresholds 1909 < 2048 <= 2068) and of 1
 // codes [x, y]: the reduction unit's (A-IMGPIPE-8, docs/hle-gaps/4.1.md 4.1.45) ahead of the prefilter, each plane's

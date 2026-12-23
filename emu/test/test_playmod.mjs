@@ -68,13 +68,14 @@ export async function playBodySession() {
   const { PLAY_TASK_NAMES } = await import('../src/fw/facts.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const { decodeJpeg } = await import('../refs/jpeg.mjs');
-  const { expectedView } = await import('./test_imgpipe.mjs');
+  const { expectedView, framesAt1620 } = await import('./test_imgpipe.mjs');
   if (DRAM) (await import('../src/fw/board.mjs')).BOARD.dram_size = DRAM << 20;
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '3' }, env);
   try {
     pl.open_session();
     const s = pl.session, lab = s.lab, ca = s.camapp, pm = ca.play_native;
+    framesAt1620(s);                                                                // H-TESTFRAME
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const key = (k, d) => { s.key(k, d); ca.pump(); };
     // PLAY pressed for 100 ms of 1000, the GUI's states in 5 ms steps (names, each once, in order)
@@ -193,12 +194,14 @@ export async function evfPlaySession() {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { framesAt1620 } = await import('./test_imgpipe.mjs');
   const want = EVF_VIEW[MODEL], frame = MODELS[MODEL].panels.evf;
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '3', device: 'evf' }, env);
   try {
     pl.open_session();
     const s = pl.session, lab = s.lab, ca = s.camapp, pm = ca.play_native;
+    framesAt1620(s);                                                                // H-TESTFRAME
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const key = (k, d) => { s.key(k, d); ca.pump(); };
     ok(pm && s.device === 'evf', `${MODEL}: the play module native on the EVF: ${!!pm} ${s.device}`);

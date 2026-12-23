@@ -418,15 +418,16 @@ if (take("playback's index view (E143)")) {
   bad += r.bad.length + c.bad.length;
 }
 // the picture of a release is the scene at that release (test_livepic.mjs, docs/hle-gaps/4.3.md 4.3.69): three presets, a
-// touch release and the self-timer, each file the frame of its own scene; E146 and E147 each in a process of its own
+// touch release and the self-timer, each file the frame of its own scene; its size by the image aspect and playback's
+// Trim and Aspect of it; camapp 1's view of it. E146, E147 and E118 (camapp 1's alone) each in a process of its own
 if (take("the picture of a release")) {
-  const { livePictureSession } = await import('../test/test_livepic.mjs');
-  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_livepic.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
-  const r = await livePictureSession();
-  const others = await Promise.all(runs.map(async ([m, p]) => { const c = await p; return [m, c.status, (c.stdout + c.stderr).trim().split('\n')]; }));
-  console.log(`the picture of a release: E143 ${r.checks - r.bad.length}/${r.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
-  [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
-  bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
+  const T = await import('../test/test_livepic.mjs');
+  const runs = ['E146', 'E147', 'E118'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_livepic.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const rs = [await T.livePictureSession(), await T.pictureEditSession(), await T.standinViewSession()];
+  const others = await Promise.all(runs.map(async ([m, p]) => { const c = await p; return [m, c.status, (c.stdout + c.stderr).trim().split('\n').filter((l) => l.startsWith('   '))]; }));
+  console.log(`the picture of a release: E143 ${rs.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...rs.flatMap((r) => r.bad), ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += rs.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, rc]) => rc !== 0).length;
 }
 // the image library's pre-reduction codes 3 in a play on E143 (test_playmod.mjs playLargeSession, H-TESTFRAME,
 // docs/hle-gaps/4.1.md 4.1.48): a 3240 x 2160 picture, PLAY with the codes 1 and INFO with the codes 3 through the

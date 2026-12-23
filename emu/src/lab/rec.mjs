@@ -255,6 +255,8 @@
 //               NoRecord, Free and Dst 0, I: what REC_IMAGE's rec_bracket_update gives Free is not read), and with
 //               Free 0 and Dst 0 REC_FILE replies to the packet's ObjResponse, which no requester owns in the lab
 //               (ObjResponse 0): the reply is taken at REC's reply and answered as sent, as S-RECREQ takes E143's
+//   H-PICSIZE   the lab's picture has the firmware's own size for a picture of 1600 x 1200 at the shot's aspect, not
+//               the request's 5184 x 3888 (RecFile.picture_size; docs/hle-gaps/4.3.md 4.3.69)
 //   S-JPEGENC   the image pipeline's work inside rec_jpeg_exec, where the lab has no image pipeline: the JPEG encode
 //               writes the lab's JPEG stream (src/lab/jpeg.mjs, without its JFIF APP0: SOI, DQT, SOF0, DHT, SOS, the
 //               data, EOI) at Addr + HeaderSize and sets Size (+192; on E146 and E147 the image record's +12) to
@@ -273,7 +275,7 @@
 //               and its length (the primary's), and the lab's thumbnail (thumbStream: the stream reduced to the
 //               thumbnail record's 160 x 120) at that record's address in the header area and its length, so that
 //               Jpeg_Result's own tail writes IFD1's ThumbnailLength and ExifImageWidth / Height (the primary record's
-//               5184 x 3888, the request's, not the stream's 1620 x 1080) into the EXIF record (jpegResultTail reads
+//               5184 x 3888, the request's, not the stream's, H-PICSIZE) into the EXIF record (jpegResultTail reads
 //               the part on each body). The set divides the request's white balance R and B gains by the smaller of its two
 //               G gains (0x505099e0 from 0x50509ac9), which ImageParam copies from the shot record's +37810.. and
 //               REC_PREPRO's rec_precon_wb_exec fills on the camera: 0 here (X, D; with H-RECWB, OM_EMU_REC_WB=on, the
@@ -311,7 +313,8 @@ import { FirmwareError, MEMCPY, runtime, disasm, where } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { K_CFLUSH } from './menu.mjs';
 import { MODEL_INFO, fact, A, isUnmapped } from '../fw/model.mjs';
-import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143 } from '../fw/facts-const.mjs';
+import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143,
+  PIC_SIZES_E143 } from '../fw/facts-const.mjs';
 import { geometry as rawGeometry, rawFrame, thumbGeometry, rawThumb } from './rawframe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { insnLength } from '../core/cpu.mjs';
@@ -643,6 +646,14 @@ export function hookWindow(lab, W, onCall = () => {}) {
 }
 // the rule's facts for this model (E143's given at REC_FILE_E143); throws on a body without them
 const recFacts = () => fact('rec_file', REC_FILE_E143);
+
+// H-PICSIZE (docs/hle-gaps/4.3.md 4.3.69): the size of the picture the lab records: the firmware's own for a picture of
+// its 1600 x 1200 size at the shot's aspect (fact 'pic_sizes', src/fw/facts.mjs picSizes: {u32 aspect, u16 width, u16
+// height}, ended by 128). A size of that table is what playback's edits look a picture up by (E143 0x50be6345, D), and
+// its sides are whole MCUs (16 x 8), as the colour edits' check wants them (0x518a6ae1). The aspect: where REC_IMAGE
+// runs natively the setting TAKE's fill copies to the shot's record (recImageFacts take, the entry ASPECT_FILL;
+// MODE_ASPECT_RATIO), elsewhere S-RECIMAGE's ASPECT. An aspect without a size (10, 17:9) is refused
+const ASPECT_FILL = 5, SIZES_END = 128;
 
 export class RecFile {
   // storage: src/lab/storage.mjs Storage (its session, its fnode and name layouts, the recorder's clock read)
@@ -1027,6 +1038,19 @@ export class RecFile {
     if (fills) lab.call(this.fills.ring.free, { a0: fills.record }, null, null, 2000000);
     const t = sim.read(x + X.time, 10);
     return { x, clock: { date: [t[0] | t[1] << 8, t[2], t[3], t[4], t[5], t[6]], status: t[8] | t[9] << 8 }, date: this.text(x + D.original, 20), take, exposure };
+  }
+  // H-PICSIZE: [width, height] of the picture the next record is given
+  picture_size() {
+    const lab = this.lab, id = this.image?.take[ASPECT_FILL][0];
+    const aspect = id === undefined ? ASPECT
+      : lab.call(this.image.settings, { d0: id, d1: 0, a0: 0 }, null, null, 2000000).d0 & 0xFF;
+    for (let at = runtime(fact('pic_sizes', PIC_SIZES_E143)), a; (a = lab.sim.u32(at) >>> 0) !== SIZES_END; at += 8) {
+      if (a !== aspect) continue;
+      const wh = lab.sim.u32(at + 4) >>> 0;
+      this.ran.add('H-PICSIZE');
+      return [wh & 0xFFFF, wh >>> 16];
+    }
+    throw new RecError(`H-PICSIZE: the image aspect ${aspect} has no size in the firmware's list`);
   }
   // The picture's file from the lab's JPEG (a JFIF file, src/lab/jpeg.mjs): S-EXIFPRM, then S-RECREQ and REC_IMAGE
   // natively with S-JPEGENC (the E144 family: S-RECIMAGE), then REC_FILE natively. media: the packet's Media, the
@@ -1490,7 +1514,7 @@ export class RecFile {
 // that only where the application's start ran it (take.mjs bring_up, take_still). On TAKE's native route the shot and
 // its fills are the application's and TAKE_MAIN's, so H-SHOTALLOC, H-TAKEFILLS and S-EXIFPRM are not in the list
 // (docs/hle-gaps/4.3.md 4.3.55, 4.3.67)
-export const REC_STAND_INS = ['H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
+export const REC_STAND_INS = ['H-PICSIZE', 'H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
   'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'S-RECIMAGE', 'S-JPEGENC',
   'H-CICINIT', 'S-CIC', 'A-CIC-1'];
 // The ones that ran (src/lab/player.mjs's list); before: those of the player's earlier sessions, whose pictures the

@@ -7,7 +7,7 @@ import { insnLength } from '../core/cpu.mjs';
 import {
   RESET_HEAD, BASE_PAGE_OFFSET, cached, alias, HEAD_COPY_MODE, FLASH_VIEW, RES_TABLES_SPAN, RES_SUB_SPAN,
   INDEX_READ, LOADER_SPAN, GUI_TAKE_E143, GUICALLER_E143, GUI_TASK_E143, STATE_LOG_E143, STATE_TABLE_E143,
-  MENU_STATE_NAMES, ICON_RETURN_E143, ICON_TABLE_E143, ICON_AUX_E143, API_OBJECT_E143, GUI_DEVICES_E143,
+  SET_CONNECT_E143, SWITCH_READER_E143, MENU_STATE_NAMES, ICON_RETURN_E143, ICON_TABLE_E143, ICON_AUX_E143, API_OBJECT_E143, GUI_DEVICES_E143,
   GPI_TEXT_CALLBACK_E143, DISPLAY_TASK_INIT_E143, OLYQEWR_E143, VSC_LEVEL_WORDS, CBS_E143, ERRLOG_E143,
   HANDLER_TABLE_E143, IPI_DESC_E143, IPI_REGS_E143, IPI_POST_E143,
   LEVEL_POST_RETURN_E143, LEVEL_FUNC_E143, KCB0_E143, INIT_TASK_E143, OLYQERD_E143, DISPLAY_LOOP_E143, DISPLAY_REPLIES_E143,
@@ -6850,6 +6850,36 @@ function moduleReaders(img, getter) {
   return out;
 }
 
+// The display switch's second module-9 read (fact 'app.module9_switch', src/lab/play.mjs live_switch): beside the read
+// at the place of E143's 0x50abe026 (SWITCH_READER_E143), a build may ask module 9 in a method just before it,
+// `clr d2; cmp d2,d0; bne; mov 1,d2; mov 9,d0; call MODULE_STATE_GET; cmp 2,d0; beq; cmp 4,d0; bne; mov 1,d2; mov d2,d0;
+// ret [d2],8`, which answers 1 for the states 2 and 4 (D: E118 0x506adc1b, E122 0x5069c57f, E120 0x5065aa7f, 91 bytes
+// before; E137, E142, E140, E133 and E130 116 to 118 before; the same form some 0x400 bytes before is another method's;
+// none on the other bodies). X: on E118, E122 and E120 a switch EVF -> TFT reads module 9 there; the five others' switch
+// is not reached (docs/hle-gaps/4.9.md 4.9.5). Returns the read's return address, or undefined (the fact null) where no
+// reader of moduleReaders within SWITCH_READER_SPAN bytes before the place has the form; throws where two have.
+const SWITCH_READER_SPAN = 0x100, SWITCH_READER_HEAD = [0x08, 0xa8, 0xc9, 0x04, 0x8a, 0x01];
+const SWITCH_READER_TAIL = [0xa0, 0x02, 0xc8, 0x06, 0xa0, 0x04, 0xc9, 0x04, 0x8a, 0x01, 0x88, 0xdf, 0x80, 0x08];
+function switchReader(img, readers, place) {
+  const head = SWITCH_READER_HEAD.length + MOV_9_D0.length;
+  const hits = readers.filter((a) => a < place && place - a <= SWITCH_READER_SPAN && bytesAt(img, a - 0x50000000, SWITCH_READER_TAIL)
+    && [5, 7].some((n) => bytesAt(img, a - 0x50000000 - n - head, SWITCH_READER_HEAD)));    // the call's length, d16 or d32
+  if (hits.length > 1) throw new Error(`switchReader: ${hits.length} module-9 reads of the switch's form (${hits.map(h8).join(', ')}), want one`);
+  return hits[0];
+}
+
+// The connect state's offset in the common display record (fact 'connect_state.at', src/lab/menu.mjs b2_snapshot): the
+// GUI's SetConnectState (E143's 0x510c4946, at its place in the build) opens by storing its state d0 into the record
+// a0 at that offset and into a global word: `mov d0,d3; mov a0,a3; mov d0,(N,a3); mov d3,(W)` (E143 +16, E118
+// 0x50ba678b, E122 0x50bb24cc and E120 0x509274fd +12, D) or `mov d0,d2; mov a0,a3; mov d2,(N,a3); mov d2,(W)` (E142,
+// E140, E133 and E130 +16, E145, E129 and E132 +20, D). Throws where the function placed opens otherwise.
+const CONNECT_OPENINGS = [[0x83, 0x93, 0xf8, 0x13, null, 0xfc, 0x8d], [0x82, 0x93, 0xf8, 0x1b, null, 0xfc, 0x89]];
+export function connectStateAt(img, set) {
+  const o = set - 0x50000000;
+  if (!CONNECT_OPENINGS.some((f) => bytesAt(img, o, f))) throw new Error(`connectStateAt: ${h8(set)} does not open with the store of the connect state`);
+  return img[o + 4];
+}
+
 // The play component's wrappers (fact 'play.wrappers', src/lab/camapp.mjs S-PLAYCOMP): every caller of the component
 // getter (E143's 0x50d7570b, at its place in the build), each a function of its own that gets the component and calls
 // one of its methods: {entry, method} for a `call`, {entry, slot} for a `calls (An)` through the vtable slot `mov
@@ -7489,7 +7519,7 @@ export function playDecode(img, issue) {
 
 // What the rules that read code relative to an E143 function read from one body (src/fw/ports.mjs FACTS[code], with
 // readFacts'; bin/port.mjs): img its run-time image, at(address) the build's address of an E143 one (the port's
-// placement; null: not placed). Returns {app: {module9_readers}}, {state_log: {regs}}, {gui_states: {parents}}, {dispq: {sends, loop,
+// placement; null: not placed). Returns {app: {module9_readers, module9_switch}}, {connect_state: {at}}, {state_log: {regs}}, {gui_states: {parents}}, {dispq: {sends, loop,
 // start, replies}}, {play: {wrappers, still}}, {text: {lang_setting}}, {ae: {init, regions, table, rows (the row form's only)}}, {frame_period: {tft,
 // evf}}, {rtos: {init_task, ta_wu, tsnd_sites}}, {store: {db_save, app_saves}}, {hw_timer: {ptr} or {table}}, {crt:
 // {clock_read}}, {touch_args: {write_len, read_len, read_addr}}, {dial: {select, select_end, table_ptr, table0, init}}, {ui_in: {task,
@@ -7497,7 +7527,7 @@ export function playDecode(img, issue) {
 // {touch_regs}, {frame_mode: {set}}, {frame_plane: {mode, uploads}}, {prop: {device, evf_code}} and
 // {lens_driver: {module_init, cache_init, task_vars, tasks, exec_queue, flags, cache_area}} and {rec_file: {exif, init,
 // task, packet, jpeg, contexts, clock_set}}, {movie_frames} (with rec_file), {api: {table, count, queues, pc_pd}} (no api part where the API sender's
-// return is not placed; no state_log part where
+// return is not placed; no connect_state part where SetConnectState is not placed; no state_log part where
 // the GUI state log is not placed or has not one call; no gui_states part where the state table is not placed or
 // stateTableBound reads no bound; no still where the getStillInfo converter is not found, still null where
 // stillFields reads no copy; no app, text or
@@ -7527,7 +7557,12 @@ export function readPlacedFacts({ img, at }) {
   const tpWrite = at(TOUCH_E143.i2c_write), tpRead = at(TOUCH_E143.i2c_read), hwInit = at(HW_TIMER_INIT_E143), crtCall = at(K_CRT_CALL_E143);
   const dialPtr = at(DIAL_TABLE_PTR_E143), uiFlag = at(UI_IN_FLAG_E143), tpTask = at(TOUCH_TASK_E143), taSt = at(OLYTAST_E143);
   const takeFrame = at(TAKE_FRAME_E143), propSites = PROP_DEVICE_SITES_E143.map(at), stateLogFn = at(STATE_LOG_E143);
-  if (getter !== null) facts.app = { module9_readers: moduleReaders(img, getter) };
+  if (getter !== null) {
+    const readers = moduleReaders(img, getter), place = at(SWITCH_READER_E143), reader = place !== null ? switchReader(img, readers, place) : undefined;
+    facts.app = { module9_readers: readers, module9_switch: reader ?? null };
+  }
+  const setConnect = at(SET_CONNECT_E143);
+  if (setConnect !== null) facts.connect_state = { at: connectStateAt(img, setConnect) };
   const stateRegs = stateLogFn !== null ? stateLog(img, stateLogFn) : undefined;
   if (stateRegs !== undefined) facts.state_log = { regs: stateRegs };
   const stateTable = at(STATE_TABLE_E143), parents = stateTable !== null ? stateTableBound(img, stateTable) : undefined;

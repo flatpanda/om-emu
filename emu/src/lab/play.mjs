@@ -46,7 +46,7 @@ import { Tally } from '../util/tally.mjs';
 import { displayed_windows } from './windows.mjs';
 import { SettingsIds } from './settings_ids.mjs';
 import * as SC from './scene.mjs';
-import { CamApp, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_LEGACY_SCP } from './camapp.mjs';
+import { CamApp, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_LEGACY_SCP } from './camapp.mjs';
 import { MecCount } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
@@ -367,9 +367,9 @@ const HFW_CALLBACK = A(0x50B76E60), TP_MASK_ALL = 0x11F1;
 // A-TPMASK-1's mask of the rebuilt TFT shooting screen: E143's TP_MASK_ALL, or the body's own (src/fw/models.mjs
 // tp_mask_shooting: E118's 0x1f1, which has no 0x1000 gesture; the evidence there)
 const TP_MASK_SHOOTING = MODEL_INFO.tp_mask_shooting ?? TP_MASK_ALL;
-// the switch's module 9 readers beyond E143's (src/fw/models.mjs module9_switch_readers: E118's second site in the
-// camera application's reader, the evidence there)
-const MODULE9_BODY_READERS = (MODEL_INFO.module9_switch_readers ?? []).map((a) => a >>> 0);
+// the switch's module 9 reader beyond E143's, where the body has it (src/fw/facts.mjs switchReader: the E118 family's
+// second site before the camera application's reader)
+const MODULE9_BODY_READERS = [fact('app.module9_switch', null) ?? null].filter((a) => a !== null);
 // A-TPMASK-1 (docs/hle-gaps/4.4.md 4.4.4): the camera application's touch module's start sets every gesture flag but
 // FLICK (0x1f1) through the same HFW mask builder the GUI's screen build uses (0x11f1)
 const TP_MASK_START = 0x01F1;
@@ -406,7 +406,7 @@ const BGDRAW_CALLERS = [A(0x510C9A07), A(0x510C9CF5)];
 const CA_CALL = A(0x51084994), CA_TOUCH_EVENT = 35;
 export const CAFWD_CALLERS = [A(0x5124F6AE), A(0x5124F5CC)];
 export const B7_GATE = A(0x603710F8), STATE_SHOOTING = 0x0108;
-const SHOOT_PANEL = 10, DATE_PROMPT_PANEL = 324;
+const SHOOT_PANEL = 10, DATE_PROMPT_PANEL = MODEL_INFO.date_prompt_panel ?? 324;   // 324 on E143, E146 and E147; the E118 family's 206
 const CONNECT_INDEX = MM.CONNECT_EVENT;
 const LOUTPUT = { tft: 2, evf: 7 }, CONNECT_STATE = { tft: 2, evf: 5 };
 const CTRL_OR = A(0x501E04B7);
@@ -474,6 +474,7 @@ export const WAIT_SLICE_MS = 50;
 // bound
 const YIELD_TICK_NS = 1000000, YIELD_LIMIT_NS = 200000000;
 const EYE_SET = A(0x50050EFD), EYE_STATE = { evf: 2, tft: 1 }, EYE_WORD = A(0xA32C1F44), EYE_CALLBACK = A(0xA32C1F48), EYE_TIMER = A(0xA32C1F4C);
+const EYE_EVENT = 0x02022301;
 // the property the eye callback's registration reads for the EVF's burn-in timer (docs/om1-vsc-spec.md section 9 item
 // 10: armed only at 0) and, under control camapp 3, the one at whose 0 the application's eye handler asks for no
 // output (X, native_switch; I: the EVF auto switch)
@@ -3752,8 +3753,13 @@ export class PlaySession extends N.NavSession {
       const state = this.opts.mutant !== 'eye-inverted' ? lookup(EYE_STATE, want) : 3 - lookup(EYE_STATE, want);
       if (D.K3 && isUnmapped(EYE_SET)) {
         // S-EYEWORD (kind 3): the eye-state setter is not placed on these bodies, so the lab writes the state word the
-        // setter writes on E143 (EYE_WORD, placed); nothing native to check it against (docs/hle-gaps/4.9.md 4.9.4)
+        // setter writes on E143 (EYE_WORD, placed); nothing native to check it against (docs/hle-gaps/4.9.md 4.9.4).
+        // A change is published as their eye driver's update publishes it and E143's setter does, the module event
+        // EYE_EVENT with the state as its argument (D; 4.9.5): the application's EV_EYESENSOR_STATUS, whose dispatch
+        // ends the start's clock prompt within the step. The mutant k3-no-eye-event leaves the event out
+        const changed = lab.sim.read(EYE_WORD, 1)[0] !== state;
         lab.sim.write(EYE_WORD, Uint8Array.of(state));
+        if (changed && this.opts.mutant !== 'k3-no-eye-event') lab.call(MODULE_EVENT_PUBLISH, { d0: EYE_EVENT, d1: state, a0: 0 }, null, null, 20000);
         eye = state;
         this.eye_word_writes = (this.eye_word_writes ?? 0) + 1;
       } else {

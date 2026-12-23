@@ -1589,20 +1589,16 @@ export const MODELS = {
     // 'E-M5MarkII', the firmware's count and directory entry; docs/model-survey.md finding 146)
     rec_native: true,
     board: { family: 'E118' },
-    // H-CONNECT's connect state (src/lab/menu.mjs b2_snapshot): the word at +12 of the common display record
-    // *(0x615e9b18), not E143's +16: it follows SetConnectState (0x50ba678b) 2 -> 5 -> 2 over a switch to the EVF and
-    // back, where +16 stays 0xffff0000 (X: a Player session, the record dumped after each switch; docs/hle-gaps/4.9.md
-    // 4.9.4). Checked on E118 only
-    connect_state_at: 12,
+    // the start's clock prompt (the unset clock's warning over the shooting screen; src/lab/play.mjs live_switch): GUI
+    // state 0x0108 panel 206, where E143's is 324 (X: ShowPanelEx(206) at the start, the frame's orange clock and Y/M/D,
+    // then panel 10 about 3 s of lab time on; docs/hle-gaps/4.9.md 4.9.5)
+    date_prompt_panel: 206,
     // A-TPMASK-1 (src/lab/play.mjs tp_mask_check): the TFT shooting screen's (0x0108 panel 10) gesture mask is 0x1f1,
     // E143's TP_MASK_START, not E143's 0x11f1: the word (0x62a3ebc0's counterpart) reads 0x1f1 on panel 10 once the
     // start's panel 206 (0x11f1, about 2 s of lab time) has gone, and after every rebuild over a switch back to the TFT,
-    // written by TP_MASK from the GUI task (X: a Player session; docs/hle-gaps/4.9.md 4.9.4). Checked on E118 only
+    // written by TP_MASK from the GUI task (X: a Player session; docs/hle-gaps/4.9.md 4.9.4). E118's
+    // alone: E122's and E120's word reads E143's 0x11f1 there (X, 4.9.5)
     tp_mask_shooting: 0x01F1,
-    // the module 9 reads a switch back to the TFT may make (src/lab/play.mjs live_switch): 0x506adc1b, the return of a
-    // second `mov 9,d0; call 0x506a73a9` (80 09 cd 93 97 at 0x506adc14) in the same case switch as 0x506adc76 (80 09 cd 38
-    // 97 at 0x506adc6f), E143's 0x50abe026 there (D: the bytes; X: the switch EVF -> TFT reads module 9 from both)
-    module9_switch_readers: [0x506ADC1B],
     // through E122 (port_via): the family's reference, whose overrides it takes over (the evidence at E122's entry)
     port_via: 'E122',
     // as E122's (src/fw/models.mjs E122, the evidence there): the reset path's early driver inits, the table walk
@@ -1668,6 +1664,10 @@ export const MODELS = {
     // 'PEN-F', the firmware's count and directory entry; docs/model-survey.md finding 146)
     rec_native: true,
     board: { family: 'E118' },
+    // the start's clock prompt (the unset clock's warning over the shooting screen; src/lab/play.mjs live_switch): GUI
+    // state 0x0108 panel 206, where E143's is 324 (X: ShowPanelEx(206) at the start, the frame's orange clock and Y/M/D,
+    // then panel 10 about 3 s of lab time on; docs/hle-gaps/4.9.md 4.9.5)
+    date_prompt_panel: 206,
     // the map from E143 leaves 116 of the lab's addresses unplaced; through E125 113 (107 of its overrides carried, 62
     // nulls, 26 failed), through E130 114 (122 carried, 71 nulls, 18 failed); through E142, E137, E144 and E140 the
     // port stops at the hardware-timer rule on a carried place (X: bin/port.mjs with each). E130 is taken, the family's
@@ -1728,6 +1728,10 @@ export const MODELS = {
     // 'E-M10MarkII', the firmware's count and directory entry; docs/model-survey.md finding 146)
     rec_native: true,
     board: { family: 'E118' },
+    // the start's clock prompt (the unset clock's warning over the shooting screen; src/lab/play.mjs live_switch): GUI
+    // state 0x0108 panel 206, where E143's is 324 (X: ShowPanelEx(206) at the start, the frame's orange clock and Y/M/D,
+    // then panel 10 about 3 s of lab time on; docs/hle-gaps/4.9.md 4.9.5)
+    date_prompt_panel: 206,
     // through E122 (port_via): the family's reference, whose overrides it takes over (the evidence at E122's entry)
     port_via: 'E122',
     // as E122's (src/fw/models.mjs E122, the evidence there): the reset path's early driver inits, the table walk

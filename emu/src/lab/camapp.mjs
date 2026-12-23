@@ -307,7 +307,8 @@ const PLAY_FACE = {
   E146: { fn: 0x50818609, flag: 0x600431DA, bit: 0x80, queue: 0x50818690, set_call: 0x508186B2, done_log: 3304 },
   E147: { fn: 0x508208DE, flag: 0x6004314C, bit: 0x80, queue: 0x50820961, set_call: 0x50820983, done_log: 2858 },
 }[MODEL] ?? null, PLAY_FACE_KIND = 9;
-const LONG_TIMER_SET = [A(0x5041FD71), A(0x5041FD0D)], MODULE_EVENT_PUBLISH = A(0x50025095), LONG_TIMER_EVENT = 0x03010000;
+const LONG_TIMER_SET = [A(0x5041FD71), A(0x5041FD0D)], LONG_TIMER_EVENT = 0x03010000;
+export const MODULE_EVENT_PUBLISH = A(0x50025095);
 export const CA_MODULE9_READERS = [A(0x50ABE026), A(0x50AF63F3), A(0x50ABB039), A(0x50ABA912), A(0x50AE0FA3), A(0x50AE138C), A(0x50AE1559), A(0x50AE1566), A(0x50AE15A2)];
 export const CA_PROP_SITE = A(0x50B76DBE);
 // the module-9 reads the native transaction path reaches (control camapp 3, X): the shooting component's set-up after

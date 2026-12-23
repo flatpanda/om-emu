@@ -49,9 +49,9 @@ export const MODULE_STATE_SET = A(0x50AB6299), MODULE_STATE_GET = A(0x50AB5780),
 export const TAKEOVER_READERS = [A(0x50ABCFD7), A(0x50ABCFE2)];
 export const CONNECT_EVENT = 0x83, CONNECT_LOUTPUT = 7, LAYOUT_BYTE = A(0x60368BA4);
 const CCOMMON = A(0x60368BAC);
-// the connect state's offset in the common display record *(CCOMMON), which SetConnectState writes: E143's +16, or the
-// body's hand value (src/fw/models.mjs connect_state_at: E118's +12, the evidence there)
-const CONNECT_STATE_AT = MODEL_INFO.connect_state_at ?? 16;
+// the connect state's offset in the common display record *(CCOMMON), which SetConnectState writes (src/fw/facts.mjs
+// connectStateAt): E143's +16, the E118 family's +12, +20 on E145, E129 and E132
+const CONNECT_STATE_AT = fact('connect_state.at', 16);
 const B2_OBSERVED = [[A(0x510C412A), 'ConnectChangePlay'], [A(0x50AFCD3A), 'vt+20'], [A(0x510C4946), 'SetConnectState'],
   [A(0x510C812D), 'ChangeFinderStyle'], [A(0x510C2DB4), 'SetLayoutMode'], [A(0x501E04B7), 'ctrl_or']];
 const B2_RETURNS = new Set([A(0x50AFCD3A)]);

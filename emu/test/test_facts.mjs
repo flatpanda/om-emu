@@ -1308,6 +1308,12 @@ const MM_INIT_FOUND = { E143: null, E144: null, E134: null, E122: 0x50483A1F, E1
 // 0x510c2b0a a0 and a1; E139 0x50cc4a51, its value by hand before the rule, E122 0x50b983a0, E118 0x50b93405 and E120
 // 0x5091416e, d1 and a0)
 const STATE_LOG_FOUND = { E143: ['a0', 'a1'], E139: ['d1', 'a0'], E122: ['d1', 'a0'], E118: ['d1', 'a0'], E120: ['d1', 'a0'] };
+// The connect state's offset (connect_state.at; src/fw/facts.mjs connectStateAt) as read at SetConnectState (D: the store
+// at E143 0x510c4948, E118 0x50ba678d, E122 0x50bb24ce, E120 0x509274ff, E142 0x50cf8e78, E129 0x50c1d308), and the
+// switch's second module-9 read (app.module9_switch; switchReader; D: E118 0x506adc16, E122 0x5069c57a, E120
+// 0x5065aa7a are the calls), none on E143, E146 and E144
+const CONNECT_AT_FOUND = { E143: 16, E118: 12, E122: 12, E120: 12, E142: 16, E129: 20 };
+const SWITCH_READER_FOUND = { E143: null, E146: null, E144: null, E118: 0x506ADC1B, E122: 0x5069C57F, E120: 0x5065AA7F };
 // The picture file API's object delete and attribute (erase; src/fw/facts.mjs pictureErase), as read (D: E144's code 33
 // at 0x502dfb7a and its fnode +89 read at 0x502dfe5a, E130's at 0x502d7564 and 0x502d7899, each after its API id's
 // load as E143's), and none on E118 and E120, which load neither id (X: a byte scan). The unlock all (id 0x70025) on
@@ -1556,6 +1562,8 @@ export function factsTests() {
     // the port places E143's mount state word at the rule's (bin/port.mjs, how 'mount-setter')
     if (got.mount_state !== undefined && PORTS[code]) ok(PORTS[code][MOUNT_STATE_E143] === got.mount_state, `${code}: A() of the mount state ${hx(PORTS[code][MOUNT_STATE_E143])}, the rule's ${hx(got.mount_state)}`);
     if (STATE_LOG_FOUND[code]) ok(same(placed?.state_log?.regs, STATE_LOG_FOUND[code]), `${code}: state_log ${hx(placed?.state_log ?? placed)}, found ${hx(STATE_LOG_FOUND[code])}`);
+    if (CONNECT_AT_FOUND[code]) ok(placed?.connect_state?.at === CONNECT_AT_FOUND[code], `${code}: connect_state ${hx(placed?.connect_state ?? placed)}, found ${CONNECT_AT_FOUND[code]}`);
+    if (Object.hasOwn(SWITCH_READER_FOUND, code)) ok(placed?.app?.module9_switch === SWITCH_READER_FOUND[code], `${code}: app.module9_switch ${hx(placed?.app?.module9_switch ?? placed?.app ?? placed)}, found ${hx(SWITCH_READER_FOUND[code])}`);
     if (TASK_INIT_FOUND[code]) ok(got.display?.task_init === TASK_INIT_FOUND[code], `${code}: display.task_init ${hx(got.display ?? got)}, found ${hx(TASK_INIT_FOUND[code])}`);
     // the port places E143's display task init at the rule's (bin/port.mjs, how 'queue-init')
     if (got.display?.task_init !== undefined && PORTS[code]) ok(PORTS[code][0x501C2F13] === got.display.task_init, `${code}: A() of the display task init ${hx(PORTS[code][0x501C2F13])}, the rule's ${hx(got.display.task_init)}`);

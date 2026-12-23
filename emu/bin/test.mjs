@@ -1179,17 +1179,20 @@ if (take("the end of a GUI animation")) {
   [...au.bad, ...runs.flatMap((r) => r.lines)].forEach((x) => console.log('  ', x));
   bad += au.bad.length + runs.filter((r) => !r.ok).length;
 }
-// live view and the TFT / EVF switch on the kind-3 VSC (test_k3lv.mjs, S-K3IMG; docs/hle-gaps/4.9.md 4.9.4): its units
-// here, E118 in a process of its own
+// live view and the TFT / EVF switch on the kind-3 VSC (test_k3lv.mjs, S-K3IMG; docs/hle-gaps/4.9.md 4.9.4, 4.9.5): its
+// units here, E118, E122 and E120 each in a process of its own
 if (take("live view on the kind-3 VSC")) {
   const { k3lvUnits } = await import('../test/test_k3lv.mjs');
-  const rRun = spawnPool(process.execPath, [new URL('../test/test_k3lv.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E118' } });
-  const ku = await k3lvUnits();
-  const r = await rRun;
-  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
-  console.log(`live view on the kind-3 VSC: units ${ku.checks - ku.bad.length}/${ku.checks}; E118 ${r.status === 0 ? 'ok' : 'FAILED'}`);
-  [...ku.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
-  bad += ku.bad.length + (r.status === 0 ? 0 : 1);
+  const runs = ['E118', 'E122', 'E120'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_k3lv.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const ku = await k3lvUnits(), out = [], fails = [...ku.bad];
+  for (const [m, run] of runs) {
+    const r = await run;
+    out.push(`${m} ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { bad += 1; fails.push(...(r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)); }
+  }
+  console.log(`live view on the kind-3 VSC: units ${ku.checks - ku.bad.length}/${ku.checks}; ${out.join(', ')}`);
+  fails.forEach((x) => console.log('  ', x));
+  bad += ku.bad.length;
 }
 // S-LENS's attach and valid flags in the body's own words (test_lensflags.mjs; docs/hle-gaps/4.4.md 4.4.8): its units
 // here, E118, E120 and E122 each in a process of its own

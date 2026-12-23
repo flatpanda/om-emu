@@ -1764,6 +1764,14 @@ if (take("H-SHOTALLOC over 20 pictures (E143)")) {
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ') || !/^H-SHOTALLOC over/.test(l)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
   }
 }
+// RAW and RAW + JPEG on the card (test_raw.mjs; docs/hle-gaps/4.8.md 4.8.36): the .ORF with the firmware's header and
+// S-RAWFRAME's frame as its uncompressed strip (S-CIC), read back from the card, on E143
+if (take("RAW and RAW + JPEG on the card (E143)")) {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_raw.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E143' } });
+  const lines = (r.stdout + r.stderr).trim().split('\n');
+  console.log(lines.find((l) => /^RAW and RAW/.test(l)) ?? 'RAW and RAW + JPEG on the card: FAILED');
+  if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `E143: ${l.trim()}`)); bad += 1; }
+}
 // H-SERVSTART over 8 full shots under control camapp 3 (test_servmain.mjs; E143's default, E146 and E147 with camapp
 // 3): SERV_MAIN takes the AF module's four events of each shot, so the fifth and later shots record; its control (the
 // mutant no-servstart) stops at the send to the full queue 253: the fifth S1's, the fourth shot's last on E143's native

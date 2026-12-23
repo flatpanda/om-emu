@@ -557,7 +557,8 @@ export class Storage {
   rec_picture(bytes, [drive, drive2] = [DRIVE], mode = 0) {
     const files = this.rec.record(bytes, drive, drive2, mode);
     for (const [i, file] of files.entries()) {
-      this._slot(i ? drive2 : drive).next_file = file.number + 1;
+      // (a RAW picture's one or two files name their drive: both on the first)
+      this._slot(file.drive ?? (i ? drive2 : drive)).next_file = file.number + 1;
       this.files.push(file);
       this.log.push(['rec', `${file.path}: ${file.size} bytes (header ${file.header}) from cluster ${file.cluster}, dated '${file.date}'`]);
     }

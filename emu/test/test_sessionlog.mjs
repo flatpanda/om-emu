@@ -289,6 +289,7 @@ export async function sessionlogBrowser(host) {
     ok(png.toString('latin1', 1, 4) === 'PNG' && J([png.readUInt32BE(16), png.readUInt32BE(20)]) === J(size), `the screen's PNG: ${J(size)}`);
     // the session runs on
     await key('info');
+    await sleep(1100);                             // (a file's name has whole seconds, and Chrome writes here over one of the same name)
     const again = JSON.parse(fs.readFileSync(await save('save-session', '.json'), 'utf8')), n = doc.inputs.length - 1;
     ok(J(again.inputs.slice(0, n)) === J(doc.inputs.slice(0, n)) && again.inputs.filter((e) => e.input.id === 'info').length === 2 && /0x0108/.test(await gui()), `the session runs on, and a second save holds more: ${again.inputs.length} entries`);
     c.cleanup();

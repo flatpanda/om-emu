@@ -981,7 +981,7 @@ async function modelWorkerTests() {
 // table across the reader's first 8 MiB chunk boundary, between a main and a resource block; its names those of
 // src/fw/setnames.mjs on olyfw's decodeBlock body (node's rule on the whole body), each read through a reader that
 // answers Promises as File.slice does. Refused (SettingNameError): a container with no block 2, one byte of block 2
-// changed (its checksum), a block 2 with no table (the control: a body whose names the rule does not find).
+// changed (its checksum), another version field in its tail with the checksum kept 0, a block 2 with no table (the control: a body whose names the rule does not find).
 export async function setnamesBinTests() {
   const bad = [];
   let checks = 0;
@@ -1007,6 +1007,9 @@ export async function setnamesBinTests() {
   await refused('no block 2', cat(main, res), /^X\.BIN: no OE block with flags 0x0106 \(block 2/);
   const flipped = good.slice(); flipped[blk.off + 32 + (5 << 20)] ^= 1;
   await refused('a changed byte', flipped, /^X\.BIN: block 2 at 0x[0-9a-f]{8}: checksum total 0x[0-9a-f]{8}, not 0/);
+  const tail = good.slice(), tdv = new DataView(tail.buffer), tat = blk.off + 32 + blk.len;
+  tdv.setUint16(tat + 16, tdv.getUint16(tat + 16, true) + 1, true); tdv.setUint32(tat + 28, tdv.getUint32(tat + 28, true) - 1, true);
+  await refused('another version in its tail', tail, /^X\.BIN: block at 0x[0-9a-f]{8}: its head and tail differ at byte 0x10 /);
   await refused('no table in block 2', cat(main, res, synthBlock('OE', 0x0106, b2(false))), /^EX \(X\.BIN\): no table of 52-byte names from MODE_DRIVE/);
   return { checks, bad };
 }

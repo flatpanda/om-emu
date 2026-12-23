@@ -15,6 +15,7 @@ head/tail struct (LE, packed):
   0x16 6B  pad3
   0x1C u32 checksum (0 in head; -sum32 in tail)
 Scramble (flags!=0): per aligned 16 bytes decoded[k]=encoded[PERM[k]], then ^0xFF.
+Head and tail hold the same first 28 bytes (all but the checksum); a block whose ends differ is reported (ends_ok).
 Checksum: sum of all u32 LE over head+UNSCRAMBLED body+tail (the 4 cksum bytes as 0) == 0.
 """
 import sys, struct
@@ -72,6 +73,7 @@ def walk(f):
         th = parse_head(tail)
         body = f[body_off:body_off+blen]
         hd['tail_cks'] = th['cks']
+        hd['ends_ok'] = h[:28] == tail[:28]
         hd['scrambled'] = hd['flags'] != 0x0000
         dbody = descramble(body) if hd['scrambled'] else body
         # checksum: sum32 over head + unscrambled body + full tail (incl. stored
@@ -93,7 +95,7 @@ if __name__ == '__main__':
     for off, hd, dbody in blocks:
         print(f"  @{off:#010x} {hd['typ'].decode(errors='replace'):2s} model={hd['model']} "
               f"load={hd['load']:#010x} len={hd['len']:#x} ver={hd['ver']:#06x} "
-              f"flags={hd['flags']:#06x} scram={hd['scrambled']} cksum_ok={hd.get('cksum_ok')}")
+              f"flags={hd['flags']:#06x} scram={hd['scrambled']} cksum_ok={hd.get('cksum_ok')} ends_ok={hd.get('ends_ok')}")
         if dump and dbody is not None:
             base = path.rsplit('/',1)[-1]
             out = f"{base}.blk{off:08x}.{hd['typ'].decode(errors='replace')}.{hd['flags']:04x}.bin"

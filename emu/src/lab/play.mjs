@@ -2075,6 +2075,7 @@ export class PlaySession extends N.NavSession {
     this.idle_codes = lab.uiin_codes.map(([, c]) => c);
     if (this.touch_on) this.touch_bring_up();
     if (o.take) this.stb_props_bring_up();               // H-STBPROP where TAKE's strobe runs (boot mark 1_H, after 1_G)
+    if (!E143_FAMILY.includes(MODEL) && o.mutant !== 'no-stbcharge') this.stb_charge_bring_up();   // H-STBCHARGE (1_H, 2_g)
     this.takeover_bring_up();
     this.ipi_bring_up();
     if (this.cpu2_native) this.cpu2_bring_up();          // --cpu2 native: core 2 from its entry to its idle loop
@@ -2162,6 +2163,30 @@ export class PlaySession extends N.NavSession {
     const empty = []; for (let k = 0; k < P.count; k++) if (!lab.sim.u32(P.table + 8 * k + 4)) empty.push(k);
     if (empty.length) throw new PlayError(`H-STBPROP: the fill ${h8(P.fill)} left ${empty.length} rows of the table ${h8(P.table)} without a pointer (rows ${empty.slice(0, 8).join(', ')})`);
     this.stb_props = { fill: h8(P.fill), table: h8(P.table), count: P.count };
+  }
+  // H-STBCHARGE in the boot's place (docs/model-survey.md finding 172, which gives the addresses; fact 'strobe_charge',
+  // src/fw/facts.mjs strobeCharge), on the bodies outside the E143 family, whose strobe tasks are TAKE's
+  // (src/lab/take.mjs H-STBINIT): of the strobe module's boot init (mark 1_H) the charge module's init (STB_CHARGE's
+  // queue and flag, bound) and the property table's fill (as H-STBPROP's), then STB_CHARGE started as USTART2's stage
+  // 2_g does. At a mode change the application sets the strobe: 256, charge off, returns at once with the charge off,
+  // 257, charge on, is a synchronous request to the task's queue whose answer it waits for with no timeout, which
+  // without the task held CA_MAIN and with it every later input (X: the mutant no-stbcharge). The boot init's other
+  // calls are not run (the pin block, whose writes the lab stub refuses, X on E140)
+  stb_charge_bring_up() {
+    const lab = this.lab, S = fact('strobe_charge', null), P = S.props, e0 = lab.kernel.errors.length;
+    lab.call(S.init, null, null, null, 200000);
+    if (P) lab.call(P.fill, { d0: 0 }, null, null, 2000000);
+    const logs = lab.kernel.errors.slice(e0).map(([c, , , w]) => `${h8(c)} at ${w}`);
+    if (logs.length) throw new PlayError(`H-STBCHARGE: the charge init ${h8(S.init)} and the property table's fill logged ${logs.join(', ')}`);
+    for (let k = 0; k < (P?.count ?? 0); k++) if (!lab.sim.u32(P.table + 8 * k + 4)) throw new PlayError(`H-STBCHARGE: the fill ${h8(P.fill)} left row ${k} of the table ${h8(P.table)} without a pointer`);
+    const b = lab.sim.read(S.id_word, 2), tid = b[0] | b[1] << 8, entry = lab.nk.entry(tid);
+    if (!entry || lab.nk.state(tid) !== 0x10) throw new PlayError(`H-STBCHARGE: the id word ${h8(S.id_word)} names task ${tid}, not a dormant static task`);
+    lab.lt.allow.add(entry);
+    const [rc] = lab.nk.svc('act_tsk', { d0: tid });
+    if (rc !== K.E_OK) throw new PlayError(`H-STBCHARGE: act_tsk(${tid}) = ${rc}`);
+    this.settle('H-STBCHARGE');
+    if (lab.nk.state(tid) !== 4) throw new PlayError(`H-STBCHARGE: STB_CHARGE ${tid} is ${show(lab.task_states())} after its start, not waiting`);
+    this.stb_charge_tid = tid;
   }
   // H-DPCINIT (src/lab/bodystart.mjs dpcInit), at the bring-up on a board with the deferred-call triggers; with the
   // native lens the lens's bring-up runs it (src/lab/lens.mjs)

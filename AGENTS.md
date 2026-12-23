@@ -92,6 +92,19 @@ Commands run from the repository's root. emu/README.md, "Tests", says what each 
 - In an agent's sandbox, tests that open a local port or Chrome may fail with EPERM: that is the sandbox, not the code.
   Behind a proxy, put `NODE_USE_ENV_PROXY=1` before the firmware commands, or node's `fetch` ignores the proxy.
 
+## Trying a change on a camera
+
+`emu/bin/mcp.mjs` is an MCP server: a coding agent boots a body, presses keys and looks at the display, one call at a
+time. It also reads and writes settings and memory, and translates the E143 addresses the lab uses to the running body.
+docs/mcp.md has the setup, the tools and how to read their answers.
+
+- It runs the checkout it was registered from: with several worktrees, check the path.
+- Each `om_start` loads the lab's code again, so call it after an edit. A change to `mcp.mjs` itself needs the server
+  restarted.
+- After a write with `om_setting` or `om_mem`, what the camera does may be something it never does by itself: do not
+  give it as evidence of the firmware's behaviour without saying so.
+- For a run others can repeat, use a script for `emu/bin/session.mjs`. Neither replaces a test.
+
 ## Before a push
 
     git fetch https://github.com/flatpanda/om-emu.git main

@@ -57,7 +57,19 @@ function regClassOf(off) {
   return RC_NONE;
 }
 const P_IMG1 = 0, P_IMG2 = 1, P_IMG3 = 2, P_OSD1 = 3, PLANES = 6;
-const HILIGHT1 = 0x5D0, UNAPPLIED = BOARD.vsc.unapplied;
+const UNAPPLIED = BOARD.vsc.unapplied;
+// The highlight and shadow unit (docs/hle-gaps/4.2.md 4.2.10; D, E143's addresses): the window HIAREA1 {x, width},
+// HIAREA2 {y, height}, HIAREA3 y (0x501e1bff), the blink half period in frames HIBC [7:0] (0x501e1a3e), HILIGHT1 with
+// the highlight's mode [9:8] and the shadow's [5:4] (0x501e1b8f, DISPLAY cmd 8: 0 off, 1 steady, 2 blinking, from
+// api_disp 0x503e6bc6's API_DISP_SELECT_HILIGHT and _SHADOW 2, 1, 0) and the picture layer (bit 0, 0x501e1b2c),
+// HILIGHT2 {lpf, highlight threshold, shadow threshold} (0x501e1b52), HILIGHT3 and 4 the two colours {Cr, Cb, Y}
+// (0x501e1b6e, 0x501e1b8a), all of them but the mode by DISPLAY cmd 7 (0x501dcd8f, 0x501e1ac2)
+const HI = { HIAREA1: 0x48C, HIAREA2: 0x490, HIAREA3: 0x494, HIBC: 0x4CC, HILIGHT1: 0x5D0, HILIGHT2: 0x5D4, HILIGHT3: 0x5D8, HILIGHT4: 0x5DC };
+const HI_OFFS = new Set(Object.values(HI)), HILIGHT1 = HI.HILIGHT1;
+// A-HILIGHT-1 (opt-in, CH_ASSUME bit 6): with HILIGHT1 written 0 (both modes off) the unit's other registers leave the
+// picture as it is. DISPLAY cmd 7 writes them, before cmd 8 sets a mode, and the end (cmd 8 with both modes 0) leaves
+// them written (D); that the chip looks at none of them while both modes are 0 is I
+const A_HILIGHT_OFF_BIT = 64;
 // A19's PLANC values: bit 12, the per-pixel alpha flag the format setter 0x501e1e95 sets for format 2, with the level
 // field [8:1] at 0 (an EVF or TFT start: planc[2] never set) or at 128, A7's full level (after a cmd 28 or a re-open),
 // or at 58 (0x1074): the application's face-layer request on the EVF, whose transmittance api_disp's 0x503e69b8 forces
@@ -408,6 +420,7 @@ export function compose(v, c) {
     // stays FEATURE_UNOBSERVED
     const hdmi = c === 0 && HDMI_A13;
     if (c !== 1 && c !== 2 && !hdmi) { k.cerror(E.FEATURE_UNOBSERVED, 0, c, 0, 0, 0); status = E.FEATURE_UNOBSERVED; break run; }
+    const hiOff = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_HILIGHT_OFF_BIT) && !!k.mw(HILIGHT1 / 4) && k.m[HILIGHT1 / 4] === 0;
     let f = 0;
     for (const off of v.chanRegs) {                  // ascending offsets
       let want = UNW;
@@ -418,9 +431,9 @@ export function compose(v, c) {
       const mf = MODEL_INFO.vsc_features?.[off];
       if (mf && mf[c === 1 ? 0 : 1] !== undefined) want = mf[c === 1 ? 0 : 1];
       else if (regClassOf(off) !== RC_NONE) continue;
-      // A20 (opt-in): HILIGHT1 written 0. Its setters only change bit 0 (highlight, 0x501e1b2c, 0x501e1e08) and bits
-      // 0x330 (zebra, 0x501e1bb1), each a read-modify-write, so 0 is both off over the 0 an unwritten register reads
-      // (playback's entry writes it)
+      // A20 (opt-in): HILIGHT1 written 0. Its setters only change bit 0 (the layer, 0x501e1b2c; 0 from the zebra's
+      // set-up 0x501e1e08) and bits 0x330 (the highlight's and the shadow's mode, 0x501e1bb1; cleared by 0x501e1e64),
+      // each a read-modify-write, so 0 is both off over the 0 an unwritten register reads (playback's entry writes it)
       if (off === HILIGHT1 && (v.dbg[chanDbg(c, CH.ASSUME)] & A20_BIT) && k.mw(w) && k.m[w] === 0) {
         hdr[HDR.ASSUMED] |= A20_BIT;
         v.noteRecord(NOTE.ASSUMED, c, off, 0);
@@ -431,6 +444,11 @@ export function compose(v, c) {
       if (HIST_OFFS.has(off) && (v.dbg[chanDbg(c, CH.ASSUME)] & A_VSCHIST3_BIT) && k.mw(w) && k.histForm(off)) {
         hdr[HDR.ASSUMED] |= A_VSCHIST3_BIT;
         v.noteRecord(NOTE.ASSUMED, c, off, k.m[w]);
+        continue;
+      }
+      // A-HILIGHT-1 (opt-in): the unit's registers while it is off
+      if (hiOff && HI_OFFS.has(off)) {
+        if (k.mw(w)) { hdr[HDR.ASSUMED] |= A_HILIGHT_OFF_BIT; v.noteRecord(NOTE.ASSUMED, c, off, k.m[w]); }
         continue;
       }
       // A21: a register block the board's compositor does not apply (BOARD.vsc.unapplied; E147's highlight and NV
@@ -450,6 +468,7 @@ export function compose(v, c) {
       }
     }
     if (hdr[HDR.ASSUMED] & A_VSCHIST3_BIT) v.dset(D.HIST_ASSUMED, v.dget(D.HIST_ASSUMED) + 1);
+    if (hdr[HDR.ASSUMED] & A_HILIGHT_OFF_BIT) v.dset(D.HILIGHT_OFF, v.dget(D.HILIGHT_OFF) + 1);
     k.face = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A19_BIT);
     k.evfLevel = c === EVF_CHANNEL && !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_EVFLEVEL_BIT);
     if (k.face) { hdr[HDR.ASSUMED] |= A19_BIT; v.noteRecord(NOTE.ASSUMED, c, FACE_FIRST, FACE_FMT); }

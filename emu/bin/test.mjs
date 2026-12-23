@@ -523,6 +523,14 @@ if (take("the VSC's histogram unit in play")) {
   [...hl.bad, ...hi.bad, ...he.bad].forEach((x) => console.log('  ', x));
   bad += hl.bad.length + hi.bad.length + he.bad.length;
 }
+// the VSC's highlight and shadow unit in a composite (test_hilight.mjs, docs/hle-gaps/4.2.md 4.2.10)
+if (take("the VSC's highlight unit")) {
+  const { hilightUnits } = await import('../test/test_hilight.mjs');
+  const hu = await hilightUnits();
+  console.log(`the VSC's highlight unit: ${hu.checks - hu.bad.length}/${hu.checks}`);
+  hu.bad.forEach((x) => console.log('  ', x));
+  bad += hu.bad.length;
+}
 // the imgpro unit's model (S-IMGPRO) on a bare machine; the firmware's driver on it runs in camapp 3 above
 if (take("the imgpro unit (S-IMGPRO)")) {
   const { imgproUnits } = await import('../test/test_imgpro.mjs');

@@ -14,9 +14,9 @@
 // child per board, test_vsc3.mjs), kind 2's IMG planes on E137's board (test_vsc2img.mjs), the accelerometer stand-in's sample
 // (test_acc.mjs), the SD card model (SDHC and SDXC) and the FAT and exFAT readers (test_storage.mjs), the host's
 // writer of the card's FAT32 and exFAT volumes read back by those readers, and bin/card.mjs on a card the test makes
-// (test_cardfs.mjs cardfsUnits, cardCliTests), the header put before a plain JPEG for playback (test_playphoto.mjs), S-SUBJECT's
-// subject boxes and transform (test_subject.mjs), the DML engine's register file (test_mdet.mjs dmlUnits, S-DML),
-// the PDT / TRC unit's register file (test_pdt.mjs pdtUnits, S-PDT),
+// (test_cardfs.mjs cardfsUnits, cardCliTests), the header put before a plain JPEG for playback (test_playphoto.mjs),
+// S-SUBJECT's subject boxes and transform (test_subject.mjs), the DML engine's register file (test_mdet.mjs dmlUnits,
+// S-DML), the PDT / TRC unit's register file (test_pdt.mjs pdtUnits, S-PDT),
 // the A53's ISC node-4 service against the oracle's recorded exchanges (test_a53isc.mjs a53iscUnits, S-A53ISC),
 // the EMS1 engine's register file (test_ems1.mjs ems1Units, S-EMS1),
 // the dial encoder block's registers and IRQ 318 (test_encoder.mjs encoderUnits, A-ENC-1),

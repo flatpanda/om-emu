@@ -109,20 +109,21 @@
 //           unit still fills the rectangle the request names. +0x8b4 1 (none seen), another direction and a turn into
 //           the format 3079 (whose address the packing leaves at the first row) are refused
 // The 4:2:0 decode (docs/hle-gaps/4.8.md 4.8.43; X, E143, E146 and E147: PLAY of a 4:2:0 file; the source format 7171,
-// which 0x504771b2..0x504771d1 turns into +0xb088 = 0x20000 where every other format gets 0x30001). Against a 4:2:2 file
-// of the same size six words differ and no other (X): +0xb088 and +0xb004 (0 for 1), the MCU rows of 16 lines +0xb080 and
-// +0x3a14, +0x3a10 (1 for 0; what it asks is ?), and +0xb018, one MCU row of the output in 16-byte units: ((MCUs a row +
-// 1) >> 1) << 6 for 16 lines, << 5 for 8 (D, 0x50477350..73). Either is two bytes a pixel; the output's pitch +0xb010 is
-// the same, and so is all the resizer is told of the work buffer (its address, size and pitch, the input unit's 3074
-// code +0x47c = 4). So the codec's side hands on a 4:2:2 picture in both modes (D, from the words):
+// which 0x504771b2..0x504771d1 turns into +0xb088 = 0x20000 where every other format gets 0x30001). Against a 4:2:2
+// file of the same size six words differ and no other (X): +0xb088 and +0xb004 (0 for 1), the MCU rows of 16 lines
+// +0xb080 and +0x3a14, +0x3a10 (1 for 0; what it asks is ?), and +0xb018, one MCU row of the output in 16-byte units:
+// ((MCUs a row + 1) >> 1) << 6 for 16 lines, << 5 for 8 (D, 0x50477350..73). Either is two bytes a pixel; the output's
+// pitch +0xb010 is the same, and so is all the resizer is told of the work buffer (its address, size and pitch, the
+// input unit's 3074 code +0x47c = 4). So the codec's side hands on a 4:2:2 picture in both modes (D, from the words):
 // it makes two chroma rows of each one the stream holds. A-IMGPIPE-20 (I): it writes each row twice (no word names a
 // filter; an interpolation between the rows is not ruled out: a frame read back from a camera would settle it)
-// A picture of an odd width or height (docs/hle-gaps/4.8.md 4.8.43; X: 2048 x 1365, 1023 x 683, 1600 x 1067, 1000 x 667):
-// the play module's request may give one column or row less than the stream holds (1022 of 1023, 1066 of 1067), over the
-// same MCUs, and the centre it asks for is a whole pixel, so the map's centre is that of the even size ((2 * c - 1) * 8,
-// 0x50478434..5e, 0x504784e3..e5; X: 1363 * 8 for 1365 rows) while its steps are the whole size's: the first position is
-// up to half a pixel before the source (X: -0.49). A-IMGPIPE-21 (I): the resizer takes the words' size from the first
-// pixel of the codec's output, whose place and pitch they are, and a position before the first sample takes that sample
+// A picture of an odd width or height (docs/hle-gaps/4.8.md 4.8.43; X: 2048 x 1365, 1023 x 683, 1600 x 1067, 1000 x
+// 667): the play module's request may give one column or row less than the stream holds (1022 of 1023, 1066 of 1067),
+// over the same MCUs, and the centre it asks for is a whole pixel, so the map's centre is that of the even size ((2 * c
+// - 1) * 8, 0x50478434..5e, 0x504784e3..e5; X: 1363 * 8 for 1365 rows) while its steps are the whole size's: the first
+// position is up to half a pixel before the source (X: -0.49). A-IMGPIPE-21 (I): the resizer takes the words' size from
+// the first pixel of the codec's output, whose place and pitch they are, and a position before the first sample takes
+// that sample
 // The limited stream (docs/hle-gaps/4.1.md 4.1.51; X: PLAY of a file above 0x40000 bytes): the play module's loader reads
 // a file in pieces of 0x40000 (0x518a4f55) and has the view decoded once the first is in memory. The request's +40 (the
 // issue block's +20, 0x5048f3b1..ba) then holds the bytes there, -1 for the whole file; the codec's packing writes it to

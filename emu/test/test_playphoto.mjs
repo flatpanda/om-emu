@@ -1,17 +1,17 @@
-// The user's own photos in playback (docs/hle-gaps/4.8.md 4.8.43): host/photo.mjs, and the firmware's play module on files
-// put on a card it formatted. Every picture is generated here.
-//   photoUnits        without firmware: cameraPhoto's file read by the independent readers (refs/exif.mjs, refs/jpeg.mjs):
-//                     the APP1 right after SOI, the picture's size and the date in it, the thumbnail of 160 x 120 near
-//                     the picture's own means, the scan's bytes untouched; a file with an Exif header returned as it is;
-//                     a 4:4:4, a progressive and a cut file, one with other Huffman tables than the camera's parse takes,
-//                     one with no room for the header and a wrong date refused
+// The user's own photos in playback (docs/hle-gaps/4.8.md 4.8.43): host/photo.mjs, and the firmware's play module on
+// files put on a card it formatted. Every picture is generated here.
+//   photoUnits        without firmware: cameraPhoto's file read by the independent readers (refs/exif.mjs,
+//                     refs/jpeg.mjs): the APP1 right after SOI, the picture's size and the date in it, the thumbnail of
+//                     160 x 120 near the picture's own means, the scan's bytes untouched; a file with an Exif header
+//                     returned as it is; a 4:4:4, a progressive and a cut file, one with other Huffman tables than the
+//                     camera's parse takes, one with no room for the header and a wrong date refused
 //   playPhotoSession  (firmware; E143 by default, OM_EMU_MODEL E146 or E147) under control camapp 3, PLAY and the left
-//                     arrow over five files: a 4:2:0 one through the helper; a 4:2:2 one above 0x80000 bytes through the
-//                     helper, decoded in at least three parts, so that the go on with a part that is not the last runs
-//                     (4.1.51); bin/card.mjs put --photo on that card; a 4:2:0 one of 1023 x 683; each view's bytes the test's own computation from the
-//                     independent decoder's samples (rows420, expectedView). Controls: the first file as it was, without
-//                     the header, shows no picture (ID_ST_NO_PICTURE), and a 4:4:4 one behind the helper's header stops
-//                     the session by the codec's name
+//                     arrow over five files: a 4:2:0 one through the helper; a 4:2:2 one above 0x80000 bytes through
+//                     the helper, decoded in at least three parts, so that the go on with a part that is not the last
+//                     runs (4.1.51); bin/card.mjs put --photo on that card; a 4:2:0 one of 1023 x 683; each view's
+//                     bytes the test's own computation from the independent decoder's samples (rows420, expectedView).
+//                     Controls: the first file as it was, without the header, shows no picture (ID_ST_NO_PICTURE), and
+//                     a 4:4:4 one behind the helper's header stops the session by the codec's name
 //   node emu/test/test_playphoto.mjs [--session]
 import fs from 'node:fs';
 import os from 'node:os';
@@ -52,7 +52,8 @@ export function photoUnits() {
       `${name}: the APP1 follows SOI (${segs.slice(0, 3).map((s) => s.marker.toString(16))}) and the picture's own segments are untouched`);
     ok(x.exif.get(0xa002) === w && x.exif.get(0xa003) === h && x.exif.get(0x9003) === DATE && x.ifd0.get(0x132) === DATE && x.ifd0.get(0x112) === 1 && x.makernote === null,
       `${name}: the header's size ${x.exif.get(0xa002)} x ${x.exif.get(0xa003)}, dates ${x.exif.get(0x9003)}, ${x.ifd0.get(0x132)}`);
-    // the thumbnail: 160 x 90 of the picture from row 15, black above and below, each sample near its 2 x 2 pixels' mean
+    // the thumbnail: 160 x 90 of the picture from row 15, black above and below, each sample near its 2 x 2 pixels'
+    // mean
     const at = 12 + x.ifd1.get(0x201), th = decodeJpeg(r.bytes.subarray(at, at + x.ifd1.get(0x202))), y = th.components[0].samples, src = decodeJpeg(plain).components[0];
     let err = 0, bars = 0;
     for (let j = 0; j < 90; j++) for (let i = 0; i < 160; i++) { const o = 2 * j * w + 2 * i, m = (src.samples[o] + src.samples[o + 1] + src.samples[o + w] + src.samples[o + w + 1]) / 4; err += Math.abs(y[(15 + j) * 160 + i] - m); }
@@ -110,7 +111,8 @@ export async function playPhotoSession() {
     pl.open_session();
     const s = pl.session, lab = s.lab, ca = s.camapp, pm = ca.play_native, unit = pm.unit, bus = lab.sim.m.devices.bus;
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
-    // the module shows the thumbnail first and decodes the file once it is read (X), so a view is waited for by its size
+    // the module shows the thumbnail first and decodes the file once it is read (X), so a view is waited for by its
+    // size
     const shown = (w) => { for (let k = 0; k < 40 && !([w, w & ~1].includes(pm.decodes.at(-1)?.width) && !unit.busy()); k++) idle(100); idle(200); };
     const press = (k) => { s.key(k, 'down'); ca.pump(); idle(100); s.key(k, 'up'); ca.pump(); idle(400); };
     const cut = (pic, w) => ({ ...pic, width: w, components: pic.components.map((c, i) => { const cw = i ? w >> 1 : w; return { ...c, width: cw, samples: Uint8Array.from({ length: cw * c.height }, (_, k) => c.samples[Math.floor(k / cw) * c.width + k % cw]) }; }) });

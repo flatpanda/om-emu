@@ -15,9 +15,9 @@
 //   apart), nothing written beside the rows, the end RUN_NS of lab time after the go (A-IMGPIPE-1), the resizer's and
 //   the block's status, IRQ 288 while a status and its enable are set, write 1 to clear;
 //   the refusals, each for its reason: a go without the codec's start, other unit masks (the reduction unit's second
-//   instance), a program word not written since the last run, an unknown sampling mode, a crop, a rotation, the image format
-//   3330, a work buffer on the lab's DRAM, a stream that is not 4:2:2, a destination off the bus's memory, taps that
-//   do not make 128, centres of half the source without the reduction unit, a start while a run is in progress;
+//   instance), a program word not written since the last run, an unknown sampling mode, a crop, a rotation, the image
+//   format 3330, a work buffer on the lab's DRAM, a stream that is not 4:2:2, a destination off the bus's memory, taps
+//   that do not make 128, centres of half the source without the reduction unit, a start while a run is in progress;
 //   the decode through the reduction unit (masks B 0x101001, INFO's detail view; docs/hle-gaps/4.1.md 4.1.45): 160 x
 //   96 reduced by 2 and 2 and scaled to 36 x 20, against the test's averaged computation (A-IMGPIPE-8), apart from
 //   the first sample's; its refusals (the codes' word not written, a code that is no row's, no code, each of the

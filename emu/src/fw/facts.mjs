@@ -1741,6 +1741,42 @@ function powerTask(img, kcb) {
   return taskRunningTo(img, kcb, [...modules].flatMap((m) => callsTo(img, m)), PWR_TASK_SPAN, 'powerTask', `a call of the power init calling ${h8(0x50000000 + init)}`);
 }
 
+// The built-in strobe's charge task STB_CHARGE (fact 'strobe_charge', src/lab/play.mjs H-STBCHARGE; docs/model-survey.md
+// finding 172), read by the task's name, which each of the 19 images loads twice (X). D, E140's addresses:
+// - id_word: the boot's start of the task, `movhu (W),d0; exth d0; call OlyTaSt; mov "STB_CHARGE",a0` (USTART2's stage
+//   2_g, 0x50170d59..0x50170d67: W 0x600408f8, which holds the static task's id, 38; E143 0x501e8fd8, 0x60042d6c)
+// - init: the charge module's init, which opens `clr d0; movhu d0,(ready count); movbu d0,(charge on)`, creates the
+//   task's queue under the same name, `movhu (Q),d0; mov "STB_CHARGE",a0; exth d0; mov 16,d1; mov 8,a1; call`, then its
+//   flag, and binds bit 2 of the flag to the queue (0x5014120b: Q 0x60040d62, called once, by the strobe module's boot
+//   init 0x5015384e at 0x50153855; E143 0x501af518). Without the bind the task never takes a request (X)
+// - props {fill, table, count}: the strobe module's fill of its property table's pointers, as takeFills reads E143's,
+//   `clr d2; mov TABLE,a2; movhu (a2),d0; call; mov a0,(4,a2); inc d2; add 8,a2; cmp COUNT,d2` (0x501536c6: 117 rows at
+//   0x61f9aedc), with `mov d0,d3` before it but on E145, E129, E132 and E122; null where the image has no such function
+//   (E118, E120: their strobe module reads no such table, X: a byte scan)
+// Returns {init, id_word, props}; throws where the start, the init or the init's call is missing or found twice.
+const STB_CHARGE_NAME = 'STB_CHARGE';
+const STB_INIT_HEAD = [0x00, 0xfc, 0x83, null, null, null, null, 0xfc, 0x82, null, null, null, null, 0xfc, 0xac, null, null, null, null];
+const STB_INIT_QUEUE = [0x18, 0x85, 0x10, 0x95, 0x08];
+const STB_FILL = [0x08, 0xfc, 0xde, null, null, null, null, 0xf0, 0x62, 0xdd, null, null, null, null, null, null, 0xf8, 0x32, 0x04, 0x48, 0x22, 0x08, 0xaa, null];
+export function strobeCharge(img) {
+  const rule = 'strobeCharge', { base } = imageBase(img), D = (o) => h8(0x50000000 + o);
+  const starts = [], inits = [];
+  for (const p of findString(img, STB_CHARGE_NAME, { nul: true, after: true }).flatMap((o) => loadsOf(img, (base + o) >>> 0))) {
+    if (img[p + 1] !== 0xdc) continue;
+    const c = [7, 5].map((n) => callAt(img, p - n)).find((x, k) => x?.len === 7 - 2 * k), s = c ? p - c.len : -1;
+    if (c && img[s - 1] === 0x18 && img[s - 7] === 0xfc && img[s - 6] === 0xac) starts.push(u32(img, s - 5));
+    if (bytesAt(img, p - STB_INIT_HEAD.length, STB_INIT_HEAD) && bytesAt(img, p + 6, STB_INIT_QUEUE)) inits.push(p - STB_INIT_HEAD.length);
+  }
+  if (starts.length !== 1 || inits.length !== 1) throw new Error(`${rule}: ${starts.length} starts and ${inits.length} inits of ${STB_CHARGE_NAME} (${inits.map(D).join(', ')}), want one of each`);
+  const called = callsTo(img, inits[0]).length;
+  if (called !== 1) throw new Error(`${rule}: the init ${D(inits[0])} is called ${called} times, want once`);
+  const at = oneAt(img, STB_FILL, rule, 'fills of the strobe module\'s property table');
+  const fill = at === null ? null : [at - 1, at].find((e) => callsTo(img, e).length);
+  if (fill === undefined) throw new Error(`${rule}: the property table's fill at ${D(at)} is called by nothing`);
+  const props = fill === null ? null : { fill: 0x50000000 + fill, table: u32(img, at + 3), count: img[at + STB_FILL.length - 1] };
+  return { init: 0x50000000 + inits[0], id_word: starts[0], props };
+}
+
 // The power manager and the power-off natively (fact 'power.off', src/lab/power.mjs; docs/hle-gaps/4.7.md 4.7.4), read
 // at the port's place of E143's flash save (FLASH_SAVE_E143) and the file system's NAND access (fileSystem). E143's
 // values (POWER_OFF_E143) with their evidence, D unless tagged; each part below is read by its shape, the same on E146
@@ -8136,6 +8172,7 @@ export function readFacts({ img, family, resLoad }) {
   if (propStoreInit !== undefined) facts.prop_store = propStoreInit;
   facts.ctors = ctorTables(img);
   facts.hdmi = { calib: hdmiCalib(img) };
+  facts.strobe_charge = strobeCharge(img);
   facts.pic_sizes = picSizes(img);
   return facts;
 }

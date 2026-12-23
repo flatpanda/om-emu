@@ -52,7 +52,7 @@ import { queueIds, menuRecords, menuViewerRecord, playDecode, dialRows } from '.
 import { PLAY_ISSUE_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
-  PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
+  PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
@@ -1110,6 +1110,30 @@ const APP_SAVES_COUNT = {
 // at 0x5016cbea, E134's at its read)
 const ta = (w, r) => ({ write_len: { sp: w }, read_len: r === 'a1' ? { reg: 'a1' } : { sp: r }, read_addr: r === 'a1' ? ['d1'] : ['d1', 'a1'] });
 const TOUCH_ARGS_FOUND = { E143: TOUCH_ARGS_E143, E147: ta(20, 'a1'), E144: ta(24, 40), E142: ta(24, 40), E134: ta(152, 36) };
+// The strobe's charge task STB_CHARGE (strobe_charge; src/fw/facts.mjs strobeCharge) per body, as a byte scan outside the
+// rule gave the init and the id word (X, 2026-12-23) and the rule the property table's fill (E143's is takeFills'; E118
+// and E120 have none; docs/model-survey.md finding 172)
+const STROBE_CHARGE_FOUND = {
+  E143: { init: 0x501AF518, id_word: 0x60042D6C, props: { fill: 0x501C20B0, table: 0x60350410, count: 122 } },
+  E146: { init: 0x501B4309, id_word: 0x60042D96, props: { fill: 0x501C6EB6, table: 0x60350580, count: 122 } },
+  E147: { init: 0x501BC332, id_word: 0x60042D16, props: { fill: 0x501CEEA0, table: 0x6035A038, count: 122 } },
+  E144: { init: 0x5015DBC1, id_word: 0x6004137A, props: { fill: 0x501701B0, table: 0x61E35F3C, count: 116 } },
+  E148: { init: 0x5015E4CA, id_word: 0x60041392, props: { fill: 0x50170BCE, table: 0x61E361B0, count: 121 } },
+  E139: { init: 0x5015EFCD, id_word: 0x6004118C, props: { fill: 0x501714A3, table: 0x61E76068, count: 117 } },
+  E134: { init: 0x501573DA, id_word: 0x600413F4, props: { fill: 0x50169F23, table: 0x620AEB54, count: 117 } },
+  E137: { init: 0x5014BCFF, id_word: 0x60040B58, props: { fill: 0x5015D9F4, table: 0x61E8E75C, count: 116 } },
+  E142: { init: 0x5014118E, id_word: 0x60040924, props: { fill: 0x50153670, table: 0x61F9AD74, count: 117 } },
+  E140: { init: 0x5014120B, id_word: 0x600408F8, props: { fill: 0x501536C6, table: 0x61F9AEDC, count: 117 } },
+  E125: { init: 0x5015D2D2, id_word: 0x60040C3E, props: { fill: 0x5016FBD9, table: 0x61F8ED14, count: 117 } },
+  E145: { init: 0x50159420, id_word: 0x600411FC, props: { fill: 0x50162454, table: 0x61A2C600, count: 104 } },
+  E133: { init: 0x50145972, id_word: 0x60420BD0, props: { fill: 0x501567FD, table: 0x6238D114, count: 113 } },
+  E130: { init: 0x501536FA, id_word: 0x60420A8C, props: { fill: 0x5015CD78, table: 0x6238D400, count: 107 } },
+  E129: { init: 0x5014794C, id_word: 0x60420EF4, props: { fill: 0x501507D6, table: 0x6238C8EC, count: 104 } },
+  E132: { init: 0x501479B4, id_word: 0x60420F9C, props: { fill: 0x501507C4, table: 0x6238C8EC, count: 104 } },
+  E118: { init: 0x5029FF0B, id_word: 0x60040D0E, props: null },
+  E122: { init: 0x502B1B55, id_word: 0x60040D22, props: { fill: 0x502BA734, table: 0x615FD4F8, count: 106 } },
+  E120: { init: 0x50294A16, id_word: 0x60040C82, props: null },
+};
 // The PC state's USB-disconnect power-off post (power_off.usb_disconnect; src/fw/facts.mjs usbPowerOff) as read at
 // the calls (D: E143's after its trace load 0x5106174a; E144's and E139's S-NOPOWEROFF call_skips as src/fw/models.mjs
 // gave them by hand before the rule; E137's `mov 7,d0; mov a2,a0; call 0x50c3b781`, which E137's start reaches, X),
@@ -1397,8 +1421,7 @@ const E143_FACTS = {
   broker: { init: 0x502A48B6 }, card: { shots_query: SHOTS_FOUND.E143, detect: { table: DETECT_FOUND.E143[0], drives: DETECT_FOUND.E143[1] }, movie_rate: null, slots: SLOTS_FOUND.E143 },
   boot: { key: 0xA32DAB30, stage: 0xA32DF1F4 }, sections: SECTIONS_E143, mm_init: null, dpc: { init: 0x50050279 }, adc: AD_E143, sio: SIO_E143, storage: STORAGE_E143, recorder: RECORDER_E143, dcf: { counts: DCF_COUNTS_E143 }, erase: ERASE_E143, media_status: MEDIA_STATUS_E143, mount_state: MOUNT_STATE_E143, power_off: { usb_disconnect: 0x510617BD }, gui: E143_GUI, recview: RECVIEW_FOUND.E143, touch_int: null,
   cbs: CBS_FOUND.E143, mode_dial: MODE_DIAL_FOUND.E143, prop_store: PROP_STORE_FOUND.E143, ctors: CTORS_E143,
-  hdmi: { calib: null },
-  pic_sizes: PIC_SIZES_FOUND.E143,
+  hdmi: { calib: null }, strobe_charge: STROBE_CHARGE_FOUND.E143, pic_sizes: PIC_SIZES_FOUND.E143,
 };
 
 // The setting-name table in block 2 (src/fw/setnames.mjs nameTable): {offset in the body, count of MODE_ names}, as a
@@ -1987,6 +2010,21 @@ export function factsTests() {
       const a = (v) => (PORTS[code][v] === undefined ? v : PORTS[code][v]), e = LENS_DRIVER_E143;
       const got = [e.flags.valid, e.flags.attach, e.flags.ready, e.exec_queue].map(a), want = [ld.flags.valid, ld.flags.attach, ld.flags.ready, ld.exec_queue];
       ok(same(got, want), `${code}: A() of the lens flags and LENS_EXEC's queue word ${hx(got)}, the rule's ${hx(want)}`);
+    }
+    ok(same(got.strobe_charge, STROBE_CHARGE_FOUND[code]), `${code}: strobe_charge ${hx(got.strobe_charge ?? got)}, found ${hx(STROBE_CHARGE_FOUND[code] ?? 'none')}`);
+    // strobeCharge refuses a form it does not know: E140's image with the init's queue attribute changed (mov 16,d1 ->
+    // mov 17,d1), with the boot's `exth d0` before OlyTaSt changed, and with the fill's calls taken away
+    if (code === 'E140') {
+      const refused = (o, v, re) => {
+        const m = img.slice();
+        v.forEach((b, k) => { m[o + k] = b; });
+        try { return JSON.stringify(strobeCharge(m)); } catch (e) { return re.test(e.message) || e.message; }
+      };
+      const { init, props } = STROBE_CHARGE_FOUND.E140;
+      const fill = props.fill - 0x50000000, calls = [];     // the boot init's calls, just after the fill
+      for (let o = fill; o < fill + 0x400; o++) if (callAt(img, o)?.to === fill) calls.push(o);
+      const got3 = [refused(init - 0x50000000 + 27, [0x11], /1 starts and 0 inits/), refused(0x170D5F, [0x19], /0 starts and 1 inits/), refused(calls[0], [...img.slice(calls[0], calls.at(-1) + 7)].map((b, k) => (calls.includes(calls[0] + k) ? 0xCB : b)), /called by nothing/)];
+      ok(calls.length === 2 && got3.every((r) => r === true), `strobeCharge: E140's changed forms refused: ${JSON.stringify(got3)}`);
     }
     if (MODE_DIAL_FOUND[code]) ok(same(got.mode_dial, MODE_DIAL_FOUND[code]), `${code}: mode_dial ${hx(got.mode_dial ?? got)}, found ${hx(MODE_DIAL_FOUND[code])}`);
     ok(typeof got.prop_store?.init === 'number' && (!PROP_STORE_FOUND[code] || same(got.prop_store, PROP_STORE_FOUND[code])), `${code}: prop_store ${hx(got.prop_store ?? got)}, found ${hx(PROP_STORE_FOUND[code] ?? 'one')}`);

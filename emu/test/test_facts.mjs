@@ -711,6 +711,13 @@ const TAKE_FREE_FOUND = { E143: TAKE_FREE_E143, E146: { command: 16, handle_at: 
 // 3, 4, 9, 10, 7, 8 from (0xa32e7fa4), words 0xa32e8034..); the request fill's +8 the kind getter E146 0x50442afa
 // (0xa32e8dbc..) and on E147 0x50451069, which answers 100 where the +14 getter 0x50451166 (0xa32e8094..) answers 0;
 // api_movie's start and stop posts E146 0x503edce5 / 0x503eddad, E147 0x503fba7c / 0x503fbb44
+// (0x5045f57c stores the request's +14 at (756,sp); the pairs at run time 0x606591c0 and the 12-byte rows at 0x60659100,
+// docs/hle-gaps/4.3.md 4.3.64: [+14, the kind at the codes 23, 24, 25, 30, 50, 60])
+const MOVIE_KINDS_E147 = [[1, [2400, 2402, 2503, 3000, 5005, 6000]], [2, [1200, 1201, 1251, 1500, 2502, 3000]], [3, [800, 801, 834, 1000, 1669, 2000]],
+  [6, [400, 400, 417, 500, 835, 1000]], [8, [300, 300, 313, 375, 626, 750]], [12, [200, 200, 208, 250, 417, 500]], [15, [160, 160, 167, 200, 334, 400]],
+  [24, [100, 100, 104, 125, 209, 250]], [25, [96, 96, 100, 120, 200, 240]], [30, [80, 80, 83, 100, 167, 200]], [50, [48, 48, 50, 60, 100, 120]],
+  [60, [40, 40, 42, 50, 100, 100]], [100, [100, 100, 25, 100, 50, 100]], [120, [20, 100, 100, 25, 100, 50]], [200, [100, 100, 13, 100, 25, 100]],
+  [240, [10, 100, 100, 12, 100, 25]]];
 const MOVIE_FRAMES_FOUND = {
   E143: MOVIE_FRAMES_E143,
   E146: { copy: 0xA32E9AC4, size: 760, copy_out: 0x50450EBF, code_at: 752, frames_at: 756, mode_ptr: 0xA32E8CFC,
@@ -720,7 +727,7 @@ const MOVIE_FRAMES_FOUND = {
   E147: { copy: 0xA32E8AF0, size: 760, copy_out: 0x5045F5E6, code_at: 752, frames_at: 756, mode_ptr: 0xA32E7FA4,
     rates: [[1, 0xA32E8034], [2, 0xA32E8038], [3, 0xA32E803C], [4, 0xA32E8040], [9, 0xA32E8044], [10, 0xA32E8048], [7, 0xA32E804C], [8, 0xA32E8050]],
     kinds: [[1, 0xA32E8094], [2, 0xA32E8098], [3, 0xA32E809C], [4, 0xA32E80A0], [9, 0xA32E80A4], [10, 0xA32E80A8], [7, 0xA32E80AC], [8, 0xA32E80B0]],
-    kind_form: 'speed', started: 0x503FBA7C, stop: 0x503FBB44 },
+    kind_form: 'speed', speed: { at: 748, kinds: MOVIE_KINDS_E147 }, started: 0x503FBA7C, stop: 0x503FBB44 },
 };
 // TAKE's exposure for a still's record (take_exposure; src/fw/facts.mjs takeExposure) where recFile reads: E143's as
 // S-EXIFPRM gives it, E146's and E147's as read in their code by hand (D, 2026-11-14: StlRdy1's call of the ring's
@@ -1793,7 +1800,8 @@ export function factsTests() {
     if (code === 'E143' || PORTS[code]) ok(same(placed?.movie_frames, MOVIE_FRAMES_FOUND[code]), `${code}: movie_frames ${hx(placed?.movie_frames ?? placed)}, found ${hx(MOVIE_FRAMES_FOUND[code] ?? 'none')}`);
     // and refuses a form it does not know: E143's image with the set-up's store of the request's +28 reading +24
     // (0x5045c467: 1c -> 18) and with api_movie's start posting another function (0x503f1aa4: mov 25,d0 -> 26); E147's
-    // with its kind function answering 101 where the +14 getter answers 0 (0x5045107e: mov 100,a3 -> 101)
+    // with its kind function answering 101 where the +14 getter answers 0 (0x5045107e: mov 100,a3 -> 101), with its rows 14
+    // bytes apart (0x50451153: udf00 12 -> 14) and with the count's increment testing the kind 99 (0x5044ff8c)
     if ((code === 'E143' || code === 'E147') && placed?.movie_frames) {
       const refused = (o, v, re) => {
         const m = run.slice();
@@ -1802,8 +1810,9 @@ export function factsTests() {
       };
       const got = code === 'E143'
         ? [refused(0x5045c467, 0x18, /0 stores of the request's \+28 .* in the set-up at 0x5045c3fd/), refused(0x503f1aa4, 0x1a, /api_movie's start before 0x503f1ab8 is not E143's post of TAKE_FUNC 30/)]
-        : [refused(0x5045107e, 0x65, /the request's kind 0x50451069 is neither a getter nor 100 where 0x50451166 answers 0/)];
-      ok(got.every((r) => r === true), `movieFrames (${code}): ${code === 'E143' ? 'the set-up\'s +28 read elsewhere and the start\'s other post' : 'the kind function\'s other answer'} refused: ${got.join(', ')}`);
+        : [refused(0x5045107e, 0x65, /the request's kind 0x50451069 is neither a getter nor 100 where 0x50451166 answers 0/),
+          refused(0x50451153, 0x0e, /the kind function's answer at 0x50451150 is not a halfword of 12-byte rows/), refused(0x5044ff8c, 0x63, /the count's increment at 0x5044ff78 does not give 1 for every kind but 100/)];
+      ok(got.every((r) => r === true), `movieFrames (${code}): ${code === 'E143' ? 'the set-up\'s +28 read elsewhere and the start\'s other post' : 'the kind function\'s other answer, its rows and the increment\'s kind'} refused: ${got.join(', ')}`);
     }
     // TAKE's exposure for a still's record (take_exposure, src/fw/facts.mjs takeExposure) where recFile reads: E143's
     // equals the values S-EXIFPRM uses there; E146's and E147's as found (docs/hle-gaps/4.3.md 4.3.13)

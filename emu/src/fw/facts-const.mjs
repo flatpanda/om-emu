@@ -190,6 +190,8 @@ export const MOVIE_FRAMES_E143 = { copy: 0xA32ED128, size: 728, copy_out: 0x5045
   kind_form: 'getter', started: 0x503F1AB8, stop: 0x503F1B80 };
 export const MOVIE_SETUP_E143 = 0x5045C3FD, MOVIE_COPY_OUT_E143 = 0x5045C4BB, MOVIE_RATE_GETTER_E143 = 0x5044D53E;
 export const MOVIE_RATE_CODES_E143 = 0x5044949B, MOVIE_RATE_TABLE_E143 = 0x50447CA1;
+// (the count's increment at each take job, 1 for every kind but 100, 4.3.47: read where the kind is E147's 'speed')
+export const MOVIE_INCREMENT_E143 = 0x5044C310;
 export const MOVIE_START_POST_E143 = 0x503F1AB8, MOVIE_STOP_POST_E143 = 0x503F1B80;
 // the query's rate codes in their order (its index into the rate table) and the table's doubles (E143's, D)
 export const MOVIE_RATE_CODES = [23, 24, 25, 30, 50, 60], MOVIE_RATES = [23.97602, 24, 25, 29.97, 50, 59.94];

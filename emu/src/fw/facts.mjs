@@ -25,7 +25,7 @@ import {
   AF_RESULT_NG_E143, AF_PUBLISH_E143, AF_TAKE_CB_E143, HALF_AF_TEST_E143, HALF_AF_STAR_E143, HALF_AF_PROP_GET_E143,
   TAKE_FREE_E143, TAKE_FREE_COPY_E143, TAKE_FREE_HANDLE_E143,
   TAKE_FREE_POST_E143, MODULE_EVENT_POST_E143, MOVIE_SETUP_E143, MOVIE_COPY_OUT_E143, MOVIE_RATE_GETTER_E143,
-  MOVIE_RATE_CODES_E143, MOVIE_RATE_TABLE_E143, MOVIE_START_POST_E143, MOVIE_STOP_POST_E143,
+  MOVIE_RATE_CODES_E143, MOVIE_RATE_TABLE_E143, MOVIE_INCREMENT_E143, MOVIE_START_POST_E143, MOVIE_STOP_POST_E143,
   MOVIE_RATE_CODES, MOVIE_RATES, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
   dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, AE_INTERP, AE_INIT_E143,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
@@ -5189,8 +5189,11 @@ export function takeComplete(img, at) {
 //   getter of the rate getter's form on the same P and modes answering `movhu (a0),d0`, kinds its words. kind_form
 //   'speed' (E147 0x50451069): K is `call V; movhu d0,(20,sp); call` the rate getter `; extbu d0; movhu d0,(22,sp);
 //   movhu (20,sp),d0; mov 100,a3; cmp 0,d0; mov 6,d3; bne; jmp E` and E `mov a3,d0; exthu d0; ret`: the kind is
-//   100 where V answers 0 (else a table by V's answer and the rate code, not read here); V is a getter of that form,
-//   kinds its words
+//   100 where V answers 0, else the table below; V is a getter of that form, kinds its words
+// - speed (kind_form 'speed' alone; docs/hle-gaps/4.3.md 4.3.64): at, where the set-up stores the request's +14 in the
+//   copy (`movhu (14,a2),d0; movhu d0,(L,sp)`, L - B); kinds, a [V's answer, K's answer per MOVIE_RATE_CODES] row for
+//   each of V's answers 1..240 K's table names (movieSpeeds below). The count's increment (the place of
+//   MOVIE_INCREMENT_E143) must be the one that gives 1 for every kind but 100
 // - the rate codes: the movie time query's conversion (MOVIE_RATE_CODES_E143) compares MOVIE_RATE_CODES in their
 //   order (`cmp CODE,d1; beq`), and its rate table's accessor (MOVIE_RATE_TABLE_E143, `mov imm32,a0; retf`) holds
 //   MOVIE_RATES (the lab's frame rates for the codes, MOVFRAMES_E143 fps, are those)
@@ -5199,6 +5202,36 @@ export function takeComplete(img, at) {
 //   31 (MOVIE_STOP_POST_E143: `mov 977,d0; mov d0,(8,sp); mov 25,d0; mov 16,d1`, then `call S` at the place), S the
 //   same API sender for both
 // Throws where a site is not placed or not its form.
+// E147's kind function K from its test of V's answer on (o: `cmp 1,d0`, E147 0x50451088): 1..240 are looked up in 32
+// {answer, case} pairs, from the pair answer & 31 on to the next pair and round until the answer or a 0 is met; each case
+// gives a row (`mov N,d0`, `clr d0` for 0, `mov d3,d0` for d3's 6) and goes on to the default's end, which finds the
+// rate code's column (MOVIE_RATE_CODES in order) and answers the halfword at column * 2 + row * 12 of the kinds' table
+const MOVIE_SPEED_MAX = 240, MOVIE_SPEED_PAIRS = 32;
+function movieSpeeds(img, o, base, rule) {
+  const D = (x) => h8(0x50000000 + x), n = null;
+  const lookup = [0xa0, 0x01, 0xc0, n, 0xfa, 0xc8, MOVIE_SPEED_MAX, 0x00, 0xc1, n, 0x85, 0x1f, 0xf2, 0x01, 0xf8, 0xc1, 0x03, 0xfc, 0xdd, n, n, n, n, 0x94, 0xf1, 0x64,
+    0x74, 0xa1, 0xc8, 0x15, 0xdb, 0xa5, 0x00, 0xc8, n, 0x20, 0x08, 0xfc, 0xd8, n, n, n, n, 0xc4, 0x03, 0x94, 0x74, 0xa1, 0xd9, 0xf8, 0x20, 0x04, 0xf0, 0xf4];
+  if (!bytesAt(img, o, lookup)) throw new Error(`${rule}: the kind function's lookup at ${D(o)} is not E147's form`);
+  const pairs = u32(img, o + 19) - base, none = o + 2 + img[o + 3], end = none + 2;
+  if (u32(img, o + 39) - base !== pairs + 8 * MOVIE_SPEED_PAIRS || o + 8 + img[o + 9] !== none || o + 33 + img[o + 34] !== none) throw new Error(`${rule}: the kind function's lookup at ${D(o)} does not hold ${MOVIE_SPEED_PAIRS} pairs with one default`);
+  const column = MOVIE_RATE_CODES.flatMap((c, k) => [...(k ? [0x8a, k] : [0x08]), 0xa5, c, 0xc8, n]);
+  const e = end + 3 + column.length;
+  if (!bytesAt(img, none, [0x80, 0x10, 0xf8, 0xbd, 0x16, ...column, 0x8e, 0xa0, 0x10, 0xc8, 0x05, 0xae, 0xc9, n])) throw new Error(`${rule}: the kind function's column at ${D(none)} does not compare ${MOVIE_RATE_CODES} in order`);
+  const take = e + 6 + img[e + 7];
+  if (!bytesAt(img, take, [0xea, 0xf9, 0x00, 0x0c, 0xfc, 0xc0, n, n, n, n, 0xf1, 0xe0, 0xf4, 0x98, 0xf1, 0xe7])) throw new Error(`${rule}: the kind function's answer at ${D(take)} is not a halfword of 12-byte rows`);
+  const table = u32(img, take + 6) - base, rows = [];
+  for (let v = 1; v <= MOVIE_SPEED_MAX; v++) {
+    let k = v & MOVIE_SPEED_PAIRS - 1, left = MOVIE_SPEED_PAIRS;
+    while (u32(img, pairs + 8 * k) !== v && u32(img, pairs + 8 * k) !== 0 && left--) k = (k + 1) % MOVIE_SPEED_PAIRS;
+    if (u32(img, pairs + 8 * k) !== v) continue;
+    const c = u32(img, pairs + 8 * k + 4) - base;
+    const [row, len] = img[c] === 0x80 ? [img[c + 1], 2] : img[c] === 0x00 ? [0, 1] : img[c] === 0x8c ? [6, 1] : [null, 0];
+    if (row === null || img[c + len] !== 0xca || c + len + (img[c + len + 1] << 24 >> 24) !== end) throw new Error(`${rule}: the kind function's case for ${v} at ${D(c)} is not a row`);
+    rows.push([v, MOVIE_RATE_CODES.map((_, r) => img[table + 12 * row + 2 * r] | img[table + 12 * row + 2 * r + 1] << 8)]);
+  }
+  if (!rows.length) throw new Error(`${rule}: the kind function's pairs at ${h8(pairs + base)} name no answer`);
+  return rows;
+}
 const MOVIE_SETUP_SPAN = 0x80, MOVIE_GETTER_MODES = 12, MOVIE_FILL_SPAN = 0x60;   // (E143: the stores within 0x6c and 0x33 bytes; E147's getters 8 modes)
 export function movieFrames(img, at) {
   const rule = 'movieFrames', { base } = imageBase(img), D = (o) => h8(0x50000000 + o);
@@ -5266,7 +5299,7 @@ export function movieFrames(img, at) {
     return hits[0];
   };
   const K = stored(0x08), V = stored(0x0e);
-  let kind, kindForm;
+  let kind, kindForm, speed = null;
   if (bytesAt(img, K, [0xfc, 0xa0])) { kind = getter(K, [0xf0, 0x60], 'the kind getter'); kindForm = 'getter'; } else {
     const c1 = callAt(img, K), c2 = c1 && callAt(img, K + c1.len + 3), o = K + (c1?.len ?? 0) + 3 + (c2?.len ?? 0);
     const form = c1 && c2 && c1.to === V && c2.to === rateAt && bytesAt(img, K + c1.len, [0xf8, 0x93, 0x14]) &&
@@ -5275,6 +5308,10 @@ export function movieFrames(img, at) {
     if (!form || !bytesAt(img, end, [0xf1, 0xdc, 0x1c, 0xdf])) throw new Error(`${rule}: the request's kind ${D(K)} is neither a getter nor 100 where ${D(V)} answers 0`);
     kind = getter(V, [0xf0, 0x60], 'the request\'s +14 getter');
     kindForm = 'speed';
+    const inc = site(MOVIE_INCREMENT_E143, 'the count\'s increment');
+    if (!bytesAt(img, inc, [0x95, 0x08, 0xf1, 0x71, 0xf8, 0x41, 0x08, 0x85, 0x01, 0xf8, 0x92, 0x04, 0x00, 0xf8, 0x92, 0x0c, 0xf8, 0x68, 0x06, 0xaa, 0x64, 0xc9]) ||
+      !bytesAt(img, inc + 21 + img[inc + 22], [0x84, 0x14, 0xdf])) throw new Error(`${rule}: the count's increment at ${D(inc)} does not give 1 for every kind but 100`);
+    speed = { at: store([0xf8, 0x62, 0x0e, 0xfa, 0x93, null, null], '+14 (movhu (14,a2),d0; movhu d0,(L,sp))'), kinds: movieSpeeds(img, o + 18, base, rule) };
   }
   if (rate.ptr !== kind.ptr || rate.words.map(([m]) => m).join() !== kind.words.map(([m]) => m).join()) {
     throw new Error(`${rule}: the rate getter reads ${h8(rate.ptr)} for the modes ${rate.words.map(([m]) => m)}, the kind's ${h8(kind.ptr)} for ${kind.words.map(([m]) => m)}`);
@@ -5298,7 +5335,7 @@ export function movieFrames(img, at) {
   const s1 = callAt(img, started - 17), s2 = callAt(img, stop);
   if (!s1 || !s2 || s1.to !== s2.to) throw new Error(`${rule}: api_movie's start calls ${s1 ? D(s1.to) : 'nothing'}, its stop ${s2 ? D(s2.to) : 'nothing'}`);
   return { copy, size, copy_out: 0x50000000 + out, code_at: codeAt, frames_at: framesAt, mode_ptr: rate.ptr, rates: rate.words, kinds: kind.words,
-    kind_form: kindForm, started: 0x50000000 + started, stop: 0x50000000 + stop };
+    kind_form: kindForm, ...(speed ? { speed } : {}), started: 0x50000000 + started, stop: 0x50000000 + stop };
 }
 
 // TAKE_FOCUS's AF result as S-AFRESULT publishes it (fact 'af_result', src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.18,

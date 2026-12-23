@@ -1102,6 +1102,17 @@ if (take("USB select control (E143)")) {
     bad += r.bad.length;
   }
 }
+// the USB select screen with the factory's shipping info DPS taken as 1 (A-SHIPDPS): drawn after a plug; the unplug's
+// power-off with the lever off; Exit and the lever-on refusal
+if (take("USB select screen (E143)")) {
+  const { usbDpsSession } = await import('../test/test_usbselect.mjs');
+  for (const leverOff of [true, false]) {
+    const r = await usbDpsSession(leverOff);
+    console.log(`USB select screen, ${leverOff ? 'unplug with the lever off' : 'Exit and unplug'} (E143): ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    bad += r.bad.length;
+  }
+}
 // the accelerometer: its sample without firmware, then checks/check_level.mjs on E146 and E147 and its PER_ROTATE
 // groups R1 and R2 (PER_ROTATE by default, with their mutant on E143) on E143, E146 and E147, each in a process of
 // its own

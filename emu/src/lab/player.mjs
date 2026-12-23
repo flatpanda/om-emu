@@ -391,6 +391,7 @@ export class Player {
     this.take_still = true;          // --take native: the take-picture request to TAKE_MAIN's still states (take.mjs, 4.1.33); the default since 4.1.33 round 3 (a test's control sets it false, or the mutant takepic-hold: S-TAKEPIC's hold before TAKE_MAIN)
     this.usb_start = null;           // 'out': the session starts with no USB cable, PC13 high (play.mjs; set by its tests)
     this.usb_host = false;           // S-USBHOST: a USB host behind the cable answers the driver's state query (set by its tests)
+    this.usb_dps = false;            // A-SHIPDPS: the factory's shipping info DPS (4517) taken as 1, the USB select screen's (set by its tests)
     this.dial_writer = false;        // H-DIALSTEP for the dials in place of H-ENCINIT's encoder path (play.mjs dial_input; set by its tests, the control)
     this.phase = 'starting';
     this.error = null;
@@ -478,7 +479,7 @@ export class Player {
       ...(this.camapp_components ? { camapp_components: true } : {}), ...(this.camapp_native_tra ? { camapp_native_tra: true } : {}),
       ...(this.camapp_native_tra && this.camapp_play_native ? { camapp_play_native: true } : {}), ...(this.cam_fe ? { cam_fe: true } : {}), ...(this.take_still ? { take_still: true } : {}),
       ...(this.camapp_native_tra && this.take_reply ? { camapp_take_reply: true } : {}),
-      ...(this.usb_start !== null ? { usb_start: this.usb_start } : {}), ...(this.usb_host ? { usb_host: true } : {}), ...(this.dial_writer ? { dial_writer: true } : {}) };
+      ...(this.usb_start !== null ? { usb_start: this.usb_start } : {}), ...(this.usb_host ? { usb_host: true } : {}), ...(this.usb_dps ? { usb_dps: true } : {}), ...(this.dial_writer ? { dial_writer: true } : {}) };
   }
   open_session() {
     const a = this.a;
@@ -678,6 +679,7 @@ export class Player {
     if (this.session?.hdmi_port) used.push('S-HDMISINK', 'A-HDMI-1');                       // --hdmi on: the HDMI port, its sink
     if (this.session?.lab?.sim?.m?.devices?.hdmi?.scdcWrites()) used.push('A-HDMIDDCW');     // the HDMI open's SCDC write taken (hdmi.mjs)
     if (this.session?.usb_host?.answers.length) used.push('S-USBHOST');                    // the USB state query answered
+    if (this.session?.usb_dps) used.push('A-SHIPDPS');                                     // the DPS shipping info written
     if (this.session?.usb_used) used.push('S-USBCABLE');                                   // a usb input ran
     if (this.session?.camapp?.outdev_done?.length) used.push('S-OUTDEV');                   // an output-device change taken (camapp.mjs)
     if (this.session?.camapp?.hdmi_aud_answered) used.push('S-HDMIAUD');                  // the HDMI driver's AUD_EXEC reply answered (camapp.mjs)

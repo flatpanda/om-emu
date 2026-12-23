@@ -460,6 +460,16 @@ const USB_STATE_CALL = A(0x5102B585), USB_STATE_RETURN = A(0x5102B58C), USB_STAT
 const USB_STATE_QUEUE_WORD = A(0x60043362);
 export const USB_STATE_WORD = A(0x62B2D9F4);
 const USB_STATE_HOST = 1;
+// A-SHIPDPS (docs/hle-gaps/4.10.md 4.10.5, D unless tagged): where the USB mode setting 82 holds its default 255
+// (Select), CA's 0x5105678d takes the PC mode from the settings property 4517 (`mov 4517,d0` at 0x510567f7): 1 keeps
+// mode 0, the select screen; 0 gives 2, MTP with no question ("One Moment"); 2 gives 1, storage. The camera API names
+// 4517 the shipping info DPS (Maintenance::getShippingInfo, 0x50b7a915 index 2; API_SHIPPING_INFO_DPS). It is factory
+// data (kind 0x0da1); the lab has the image's template, 0
+const USB_DPS_SITE = A(0x510567F7), USB_DPS_ID = 4517, USB_DPS_SELECT = 1;
+// the module-9 readers an unplug reaches once the PC application is at the select screen (X, E143, control camapp 3): the
+// components' 0x50d778bd..0x50d778d8, a 2 and a 1 as at 0x50d78459, and, past the application's shutDown, 0x50ce6f8b,
+// which acts on a 2 only (docs/hle-gaps/4.3.md 4.3.43); each reads the components' 0
+const USB_PC_MODULE9_READERS = [A(0x50D778C6), A(0x50D778D6), A(0x50CE6F8B)];
 // S-TOUCHMAP: HFW status -> GUI touch kind, by name (I)
 export const TOUCHMAP = new Map([[225, [1, 'TOUCH']], [226, [2, 'LONG TOUCH']], [227, [3, 'RELEASE']], [228, [4, 'TAP']],
   [230, [5, 'DOUBLE TAP']], [229, [6, 'SLIDE']], [300, [7, 'FLICK -> 7 (unnamed)']]]);
@@ -1975,6 +1985,7 @@ export class PlaySession extends N.NavSession {
       lab.scpu_dev.port('PC13', 1);
       this.usb_plugged = false;                     // the cable's state (usb_cable_in) follows PC13, as USB_IDLE 'out'
     }
+    if (o.usb_dps) this.usb_dps_install();             // A-SHIPDPS, before the camera application exists
     // S-IOEXP from here on where the power manager will start (below): UI_IN's module init's key read (ioexp_keys) asks
     // the body IO expander, whose init the boot runs at stage 1_b, before UI_IN's module init at 1_l (4.6.5's table)
     if (lab.scpu_link && POWER_OFF?.ioexp) this.ioexp_bring_up();
@@ -3362,6 +3373,7 @@ export class PlaySession extends N.NavSession {
     for (const x of USB_MODULE9_READERS) lab.takeover_allowed.add(x);   // the unplug's code reads 0x50abb01d too (X)
     if (this.camapp?.native_tra) for (const x of USB_CMP_MODULE9_READERS) lab.takeover_allowed.add(x);
     if (this.opts.usb_host && !this.usb_host) this.usb_host_install();   // S-USBHOST
+    if (this.usb_dps) for (const x of USB_PC_MODULE9_READERS) lab.takeover_allowed.add(x);
     const c0 = lab.uiin_codes.length, f0 = dev.frames.length, m0 = lab.module9_reads?.length ?? 0, state0 = lab.state();
     if (!plug && this.power_runs()) this.unplug_power_watch();
     dev.port('PC13', plug ? 0 : 1);
@@ -3429,6 +3441,20 @@ export class PlaySession extends N.NavSession {
       }
       return prev(h, r);
     };
+  }
+  // A-SHIPDPS (USB_DPS_SITE's comment; docs/hle-gaps/4.10.md 4.10.5): the factory's shipping info DPS taken as 1, the
+  // value with which the firmware's USB mode Select shows its select screen (D); that a sold camera holds 1 is I.
+  // Written once with the firmware's raw property write after the store's init, as S-PERSIST's values are. E143 only
+  // (the site is not ported)
+  usb_dps_install() {
+    const lab = this.lab, o = USB_DPS_SITE - 0x50000000;
+    if (!ON_LAB_MODEL) throw new ValueError(`usb_dps: ${MODEL}'s select mode is not read (A-SHIPDPS is E143's)`);
+    if (lab.image[o] !== 0x2C || (lab.image[o + 1] | lab.image[o + 2] << 8) !== USB_DPS_ID) throw new PlayError(`A-SHIPDPS: ${h8(USB_DPS_SITE)} is not \`mov ${USB_DPS_ID},d0\``);
+    const before = lab.get(USB_DPS_ID);
+    lab.call(MM.PROP_SET, { d0: USB_DPS_ID, d1: USB_DPS_SELECT }, null, null, 20000);
+    const after = lab.get(USB_DPS_ID);
+    if (after !== USB_DPS_SELECT) throw new PlayError(`A-SHIPDPS: property ${USB_DPS_ID} reads ${after} after its write of ${USB_DPS_SELECT}`);
+    this.usb_dps = { before, after };
   }
   // The HDMI cable (see HDMI_PLUG_MS): plug, and unplug once it is in (the transmitter's side A-HDMI-1, the device
   // model's header). A second plug and an unplug without the cable are refused.

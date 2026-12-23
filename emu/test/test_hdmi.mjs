@@ -11,8 +11,9 @@
 //                TMDS configuration counted and not acknowledged (0x94 bits 7, 6) at the first CPU read of 0x94 after
 //                it (A-HDMIDDCW; not at a debugger read, a DDC command meanwhile refused), another DDC write refused, UPDCTRL
 //                bit 7 sets 0x96 bit 7, the PHY words beside the lane word are storage and the page's other words
-//                refused; the unplug drops the lines and the pin and sets 0x92 bits 0..3, an unplug without the cable
-//                is refused
+//                refused; the Dynamic Range and Mastering infoframe's 31 registers are storage and the words on either side of
+//                them refused; the unplug drops the lines and the pin and sets 0x92 bits 0..3, an unplug without the
+//                cable is refused
 //   hdmiSession  (firmware; the model of OM_EMU_MODEL, E143 by default) a control camapp 1 play session with --hdmi on lists H-GIOSLOTS,
 //                S-HDMISINK and A-HDMI-1, has the pin's IRQ 109 attached at level 5 by the display init and IRQ 239
 //                not yet; hdmi plug: the CPU takes IRQ 109 and then IRQ 239 for each of the two E-DDC reads, IRQ 239 is
@@ -40,7 +41,15 @@
 //                Under the default K-DISPTASK (since 2026-12-03; OM_EMU_DISPLAY=lab before): the SCDC write's poll ends on
 //                the DISPLAY task at PSW 0xf00 with 0x94's bits 7, 6, IRQ 239 taken after its read (A-HDMIDDCW); control:
 //                the write's bits set at its command, the handler takes them and the poll spins
-//   node emu/test/test_hdmi.mjs [--session] [--camapp3]   (OM_EMU_MODEL=E146 node emu/test/test_hdmi.mjs --session: another body)
+//   hdmiMenuSession  (firmware, E143, E146 or E147; docs/hle-gaps/4.9.md 4.9.9) the default control with --hdmi on and
+//                the cable in: MENU, DOWN, MENU, PLAY, INFO, PLAY, S1, S2, PLAY, PLAY, each step's channel 0 composed (A15 set here)
+//                with no error: the menu over the whole 1080p picture, the shooting screen as before it, playback under
+//                A20, the shot under A19, the picture taken as IMG1; the Dynamic Range and Mastering infoframe written
+//                once, by the menu, with its header, its checksum and its packet bits; no errlog outside the shot but
+//                the palette set's warning; the unplug back to the TFT. Controls: channel 0 without A20 refuses
+//                playback's HILIGHT1 (E143) and without A19 the shot's colours; with the infoframe's words refused, as the
+//                model had them, the menu ends the session at 0xea0
+//   node emu/test/test_hdmi.mjs [--session] [--camapp3] [--menu]   (OM_EMU_MODEL=E146 node emu/test/test_hdmi.mjs --session: another body)
 import { createMachine, HDMI_WINDOW, HDMI_DOORBELL } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
@@ -50,6 +59,10 @@ import { EXPECTED_ERRLOG, OPENED_WORD } from '../src/lab/display.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e === cls || e instanceof cls) return true; throw e; } };
 const le32 = (v) => new Uint8Array([v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]);
+
+// the Dynamic Range and Mastering infoframe's registers: 0xea0 type, 0xea1 version, 0xea2 length, 0xea3 checksum,
+// 0xea4..0xebe the bytes after them (D: 0x501d1f40)
+const DRM = 0xea0, DRM_LAST = 0xebe;
 
 function deviceTests(ok) {
   const { irq, hpd } = BOARD.hdmi;
@@ -122,6 +135,12 @@ function deviceTests(ok) {
   m.devices.hdmi.phyWrite(0x40, 0x405, 4, false);
   ok(phy(0x40) === 0x405 && phy(0x04) === 0, `the PHY words beside the lane word are storage (0x${lanes.toString(16)} + 0x40)`);
   ok(throwsAs(() => m.devices.hdmi.phyRead(0x08, 4, false), BUS) && throwsAs(() => m.devices.hdmi.phyWrite(0x40, 1, 2, false), BUS), 'another word of the lane page, and a halfword, are bus errors');
+  // the Dynamic Range and Mastering infoframe's registers (0x501d1f40), the last byte lane of the block left alone
+  for (let r = DRM; r <= DRM_LAST; r++) set(r, (r * 7) & 0xff);
+  ok([...Array(DRM_LAST - DRM + 1).keys()].every((i) => ((rd((DRM + i) & ~3) >>> (8 * ((DRM + i) & 3))) & 0xff) === (((DRM + i) * 7) & 0xff)) && hdmi.reg[DRM_LAST + 1] === 0,
+    'the infoframe\'s registers 0xea0..0xebe hold what the writer stores');
+  ok([DRM - 4, 0xec4].every((o) => throwsAs(() => set(o, 1), BUS) && throwsAs(() => rd(o), BUS)),
+    'the words on either side, 0xe9c and 0xec4, are bus errors');
   // the unplug: the sink's lines and the pin fall, 0x92 bits 0..3 (A-HDMI-1)
   set(0x9a, 0x0f);
   bell((UNPLUG << 24) >>> 0);
@@ -416,6 +435,103 @@ async function camapp3Body(ok, bad) {
   cw.close_session();
 }
 
+// The keys with the cable in, on each body with the port (docs/hle-gaps/4.9.md 4.9.9)
+const A20_BIT = 8, A19_BIT = 4, HILIGHT1_OFF = 0x5D0, FACE_COLOUR_OFFS = [0xD00, 0xD1C];
+export async function hdmiMenuSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  try { await menuBody(ok, bad); } catch (e) { ok(false, `${(await import('../src/fw/model.mjs')).MODEL}: session: ${e.message.slice(0, 600)}`); }
+  return { checks, bad };
+}
+async function menuBody(ok, bad) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const open = () => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: 'auto', hdmi: 'on' }, env);
+    pl.open_session();
+    return pl;
+  };
+  const idle = (pl, ms) => { const { session: s } = pl, { lab } = s, to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const key = (pl, id) => { pl.run_input({ type: 'key', id, action: 'down' }); idle(pl, 150); pl.run_input({ type: 'key', id, action: 'up' }); idle(pl, 400); };
+  // the plug, then 2 s: past the display's guard between two device changes (hdmiCamapp3Session)
+  const plug = (pl) => { pl.run_input({ type: 'hdmi', action: 'plug' }); idle(pl, 2000); };
+  const pl = open(), s = pl.session, lab = s.lab, dev = lab.sim.m.devices.hdmi;
+  // the infoframe's writes, by the step that made them (the checksum is stored last)
+  const packets = [], write0 = dev.write.bind(dev);
+  let step = 'plug';
+  dev.write = (off, v, w, dbg) => { write0(off, v, w, dbg); if (off === DRM && !((dev.lanes >>> 16) & 8)) packets.push(step); };
+  plug(pl);
+  lab.vsc.set_assume(0, lab.vsc.assumed(0) | 1);                       // A15, as hdmiCamapp3Session
+  const bg = lab.vsc.bank(0, true).get('BG') >>> 0;
+  const shown = (c) => c.status === 'NONE' && c.header.width === 1920 && c.header.height === 1080 && c.errors.every((e) => e.name === 'PAL_UNWRITTEN');
+  const at = (off) => (c) => c.errors.some((e) => e.name === 'FEATURE_UNOBSERVED' && e.offset === off);
+  const without = (bit) => {
+    const bits = lab.vsc.assumed(0);
+    lab.vsc.set_assume(0, bits & ~bit);
+    const c = lab.compose('hdmi', true, true);
+    lab.vsc.set_assume(0, bits);
+    return c;
+  };
+  const pics = {};
+  const take = (name) => {
+    const c = lab.compose('hdmi', true, true), [n, total] = c.raw.length ? nonBackground(c.raw, bg) : [0, 1];
+    ok(shown(c) && c.header.drawn > 0, `${MODEL}: channel 0 composed after ${name}: ${c.status} ${JSON.stringify(c.header)} ${JSON.stringify(c.errors.slice(0, 3))}`);
+    pics[name] = { n, total, raw: c.raw, drawn: c.header.drawn, assumed: c.header.assumed };
+    return pics[name];
+  };
+  take('the plug');
+  const errs = [];
+  const run = (id, name) => {
+    const e0 = lab.kernel.errors.length;
+    step = name;
+    key(pl, id);
+    // the shot logs what it logs with no cable in (X, E143: the same codes), so its log is not looked at here
+    if (id !== 's2') errs.push(...lab.kernel.errors.slice(e0).filter(([c]) => !EXPECTED_ERRLOG.has(c)).map(([c]) => c >>> 0));
+    return take(name);
+  };
+  const same = (a, b) => Buffer.compare(Buffer.from(a.raw.buffer, a.raw.byteOffset, a.raw.length), Buffer.from(b.raw.buffer, b.raw.byteOffset, b.raw.length)) === 0;
+  const menu = run('menu', 'MENU'), down = run('down', 'DOWN'), back = run('menu', 'MENU back');
+  ok(menu.n === menu.total && down.n === down.total && !same(menu, down), `${MODEL}: the menu fills the 1080p picture and DOWN changes it: ${menu.n}, ${down.n} of ${menu.total}`);
+  ok(back.n === pics['the plug'].n && back.drawn === pics['the plug'].drawn, `${MODEL}: the shooting screen after the menu as before it: ${back.n} pixels, ${pics['the plug'].n} before`);
+  const r = dev.reg.subarray(DRM, DRM_LAST + 1), sum = r.reduce((a, x) => a + x, 0) & 0xff;
+  ok(packets.length === 1 && /^MENU/.test(packets[0]) && r[0] === 0x87 && r[1] === 1 && r[2] === 26 && sum === 0 && r.subarray(4).every((x) => x === 0) && (dev.reg[0x203] & 1) && (dev.reg[0x205] & 1),
+    `${MODEL}: the menu sends the Dynamic Range and Mastering infoframe once: type 0x87, version 1, length 26, a checksum, transfer function 0, its packet on: ${JSON.stringify(packets)} ${[...r].map((x) => x.toString(16))}`);
+  const play = run('play', 'PLAY'), noA20 = without(A20_BIT);
+  ok(play.n === play.total && (play.assumed & A20_BIT), `${MODEL}: playback on channel 0 under A20: ${play.n} pixels, assumed ${play.assumed}`);
+  // (E146 and E147: the highlight block is A21's, which their compositor leaves out, so A20 decides nothing there)
+  ok(MODEL === 'E143' ? noA20.status === 'FEATURE_UNOBSERVED' && at(HILIGHT1_OFF)(noA20) : shown(noA20),
+    `${MODEL}: control, channel 0 without A20: playback's HILIGHT1 ${MODEL === 'E143' ? 'refused' : 'left out by A21'}: ${noA20.status} ${JSON.stringify(noA20.errors.slice(0, 2))}`);
+  run('info', 'INFO');
+  const live = run('play', 'PLAY back');
+  ok(live.n === back.n, `${MODEL}: the shooting screen after playback: ${live.n} pixels, ${back.n} before`);
+  run('s1', 'S1');
+  run('s2', 'S2');
+  idle(pl, 1500);
+  const noA19 = without(A19_BIT);
+  ok(noA19.status === 'FEATURE_UNOBSERVED' && FACE_COLOUR_OFFS.every((o) => at(o)(noA19)), `${MODEL}: control, channel 0 without A19: the shot's face-plane colours refused: ${noA19.status} ${JSON.stringify(noA19.errors.slice(0, 2))}`);
+  const pic = run('play', 'PLAY of the shot');
+  ok(pic.drawn & 1, `${MODEL}: playback shows the picture taken as channel 0's IMG1: drawn ${pic.drawn}`);
+  run('play', 'PLAY back again');
+  ok(errs.every((c) => c === PALETTE_AGAIN), `${MODEL}: the keys log the palette set's warning alone: ${JSON.stringify([...new Set(errs)].map((c) => '0x' + c.toString(16)))}`);
+  pl.run_input({ type: 'hdmi', action: 'unplug' });
+  idle(pl, 1000);
+  const f = s.frame('next', true), [m, all] = nonBackground(f[2], lab.vsc.bank(2, true).get('BG') >>> 0);
+  ok(lab.sim.u32(OPENED_WORD) === 1 && f[0] === 900 && f[1] === 600 && m > all / 100, `${MODEL}: the unplug returns to the TFT and its GUI: opened 0x${lab.sim.u32(OPENED_WORD).toString(16)}, ${f[0]} x ${f[1]}, ${m} of ${all} pixels`);
+  pl.close_session();
+  // the control: the infoframe's words refused, as the model had them until 2026-12-23
+  const cl = open(), dev2 = cl.session.lab.sim.m.devices.hdmi, write2 = dev2.write.bind(dev2);
+  dev2.write = (off, v, w, dbg) => (off >= DRM && off <= DRM_LAST ? dev2.txUnknown('write', off, w, v, dbg) : write2(off, v, w, dbg));
+  plug(cl);
+  let err = null;
+  try { key(cl, 'menu'); key(cl, 'menu'); } catch (e) { err = e.message; }
+  ok(err !== null && /om1\.hdmi UNKNOWN write 0x99c07ea0 size 4 value 0x00000087/.test(err), `${MODEL}: control, without the infoframe's words the menu ends the session: ${err?.slice(0, 200)}`);
+  try { cl.close_session(); } catch { /* the session stopped at the refusal */ }
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const u = hdmiUnits();
   console.log(`HDMI port units: ${u.checks - u.bad.length}/${u.checks}`);
@@ -430,6 +546,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.argv.includes('--camapp3')) {
     const r = await hdmiCamapp3Session();
     console.log(`HDMI under control camapp 3: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    n += r.bad.length;
+  }
+  if (process.argv.includes('--menu')) {
+    const r = await hdmiMenuSession();
+    console.log(`the keys with the HDMI cable in: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     n += r.bad.length;
   }

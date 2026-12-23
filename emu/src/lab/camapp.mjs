@@ -179,7 +179,7 @@
 //              whose 0 re-arms the GUI's beep (CBS_AF_LOCK's comment). The application's own changedFocus then plays
 //              the AF beep natively down to UI_OUT's sound request and, with the audio hardware, to the audio port
 import { FirmwareError, where, runtime, disasm, SP } from './hle.mjs';
-import { OPENED_WORD, HDMI_MASK, VSC_CHANNEL, PROP_GET, OLYQERD } from './display.mjs';
+import { OPENED_WORD, HDMI_MASK, HDMI_CHANNEL, VSC_CHANNEL, PROP_GET, OLYQERD } from './display.mjs';
 import { AssertionError } from './errors.mjs';
 import { RPC_ENTRIES, SET_EVENT, bootFacts } from './menu.mjs';
 import { packRegs } from './sim.mjs';
@@ -1514,10 +1514,15 @@ export class CamApp {
     if (s.scene) { s.scene.exposure.camera = { shutter_s: this.plan.shutter_s, aperture: this.plan.aperture, iso: this.plan.iso }; SC.touchScene(s.scene); }
     return this.plan;
   }
+  // the VSC channels A19 and A20 are assumed on: the EVF's and the TFT's, and with the HDMI port channel 0, where the
+  // same registers take the same forms (X, E143, E146 and E147: PLAY writes HILIGHT1 = 0 there, and a shot, or S1
+  // after a return from PLAY, sets the face plane up: IMG3's format 2, PLANC 0x1100, the steps 2048 and the eight
+  // colours of the filled table; docs/hle-gaps/4.9.md 4.9.9)
+  gui_channels() { return this.s.hdmi_port ? [HDMI_CHANNEL, EVF_CHANNEL, TFT_CHANNEL] : [EVF_CHANNEL, TFT_CHANNEL]; }
   // S-DISPFRAME: DISP_FRAME's start on the lab CPU and the TFT channel's face-plane colours (see DF_COLOUR_INIT)
   dispframe_start() {
     const s = this.s, lab = s.lab;
-    lab.assume('A19', true, [EVF_CHANNEL, TFT_CHANNEL]);
+    lab.assume('A19', true, this.gui_channels());
     lab.wrap(K_CFLUSH, (prev) => (h, r) => (disasm(r.mdr) === DF_FLUSH_RETURN ? h.finish(r) : prev(h, r)), 'K-CFLUSH');
     lab.wrap(OLYTASS, (prev) => (h, r) => (DF_SWAP_SLEEPS.has(disasm(r.mdr)) ? lab._sleep(h, r) : prev(h, r)), 'S-DISPFRAME (swap wait)');
     lab.call(DF_COLOUR_INIT, null, null, null, 2000000);
@@ -1572,7 +1577,7 @@ export class CamApp {
   // and its swap waits (0x5100d398..) sleep on core 3's own tick
   dispframe_native() {
     const s = this.s, lab = s.lab;
-    lab.assume('A19', true, [EVF_CHANNEL, TFT_CHANNEL]);
+    lab.assume('A19', true, this.gui_channels());
     s.cpu3.start_disp_frame();
     this.face_colours();
     s.settle('H-DFCOLOURS');
@@ -2227,7 +2232,7 @@ export class CamApp {
       }, 'S-MOVFRAMES');
     }
     lab.hook(TRA_EXEC_CALLS, (h, r) => tra(h, r, true), 'S-TRAACK (calls)');
-    lab.assume('A20', true);                                                       // playback's entry writes HILIGHT1 = 0
+    lab.assume('A20', true, this.gui_channels());                                  // playback's entry writes HILIGHT1 = 0
     lab.assume('A-HILIGHT-1', true, [0, 1, 2]);                                    // the highlight unit set up and off
     lab.assume('A-HILIGHT-2', true, [0, 1, 2]);                                    // and on
     // the GUI's background draw natively: the shooting component answers its TRA 992 (play.mjs S-BGDRAW; the mutant

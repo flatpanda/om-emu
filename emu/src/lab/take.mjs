@@ -317,11 +317,18 @@ const STILL = {
   // of 0x62a4af7a and post token 30 once it is 0 (0x503b8be7.., 0x503b8c26.., 0x503b8d48.., 0x503b8d86..,
   // 0x503b8dc3..); the completion 0x503b89fb -> 24, the readout's 0x503b8f7f -> 41). Only events whose token clears a
   // bit StlTake waits on: 0x62a4af7a reads 0xc7 at the request (X), so 0xb00, 0xc00, 0x500, 0x600 and 0x700 each
-  // once, not 0x300; not the capture's 0x400 (token 40 clears word 2's 0x8, which is not set: TAKE_MAIN logs
-  // 0x25002003, X) or 0x10000 (no token); 0x40000's token 37 clears nothing but its handler makes TAKE's lens fill
+  // once, not 0x300; not 0x10000 (no token); 0x40000's token 37 clears nothing but its handler makes TAKE's lens fill
   // (0x503b6bd3 -> 0x503bd137: the focal length into the record, H-TAKEFILLS's "StlTake's reply 37"), so it comes
-  capture: { from: A(0x503B89F7), type: 1, events: [[0xB00, 1], [0x100, 0x20], [0x100, 0x2000], [0x100, 0x40000], [0xB00, 2], [0x500, 2], [0x600, 2], [0x700, 2], [0xC00, 2], 'completion'] },
-  readout: { from: A(0x503B8F7B), type: 6, events: [[0x100, 0x100], [0x100, 0x400], 'completion'] },
+  // Event 0x100 bit 0x400 comes from one of the two requests, the third item of its entry the pending bit [word, bit]
+  // its token clears, sent only where TAKE_MAIN waits on that bit at the request (docs/hle-gaps/4.3.md 4.3.71):
+  // StlTake's entry sets word 0's 0x80 (0x503b1f96, the mechanical shutter) or, at rs_flg 1 (0x62a4af80, the
+  // electronic shutter), word 2's 0x8 in its place (0x503b1f1b..0x503b1f39); the readout's 0x400 is token 39, which
+  // clears 0x80 (0x503b2834), the capture's token 40, which clears 0x8 (0x503b2811). cam.c's driver raises it so too:
+  // the packet's +4 is 1 or, at rs_flg 1, 0x40 (0x503b9383), and its program for a mechanical still has 0x400 in the
+  // readout's steps (0x60359714), the electronic one's in the capture's (0x6035ad24), after 0x40000 (D; E146 and E147
+  // the same tables). The other one sent as well logs 0x25002003 (X)
+  capture: { from: A(0x503B89F7), type: 1, events: [[0xB00, 1], [0x100, 0x20], [0x100, 0x2000], [0x100, 0x40000], [0x100, 0x400, [2, 0x8]], [0xB00, 2], [0x500, 2], [0x600, 2], [0x700, 2], [0xC00, 2], 'completion'] },
+  readout: { from: A(0x503B8F7B), type: 6, events: [[0x100, 0x100], [0x100, 0x400, [0, 0x80]], 'completion'] },
   sync: { [A(0x503B9314)]: 'request 7 of type 9 or 10 (0x503b92c5)', [A(0x503B92B3)]: 'request 137 (0x503b928e)' },
   bc_from: { [A(0x503B2C39)]: 7 },   // S-TAKEBC's command by its call's return (10 and 23 natively: the header's StlTake paragraph)
   bc_exec: [{ queue: 0x09, command: 2, token: 58, callback: true }, { queue: 0x09, command: 25, token: 61 }],
@@ -355,6 +362,7 @@ const TAKE_MAIN_E143 = {
   mbx_received: A(0x50399725),   // its mailbox receive's (0x502ce7c8) return: d0 0 for a message, (28,sp) as TAKE_POST's
   handler: A(0x503998D0),        // its call of a TAKE_EXEC command's handler (a1) in its state's table
   state: A(0x62A3F018),
+  pending: 0x24,                 // the four pending words' offset from the state (0x62a3f03c.., 0x5039a192)
 };
 let TAKE_EXEC = 0x5A, TAKE_POST = 0x63;
 let TAKE_MAIN_QUEUES = { 0x5A: 'TAKE_EXEC', 0x63: 'TAKE_POST', 0xA8: 'TAKE_IMDFUNC', 0xB8: 'TAKE_MAIN_CP' };
@@ -412,7 +420,7 @@ export class TakeProbe {
     // mutant takepic-hold is S-TAKEPIC's hold before TAKE_MAIN, round 2's default, the control)
     // (E146 and E147 too since 4.1.35: STILL's addresses are in the port's map, D, X their run)
     this.still = this.native_route && !!session.opts.take_still && session.opts.mutant !== 'takepic-hold';
-    this.still_reqs = [];                                 // S-TAKEPIC's StlTake requests {kind, q, t_ns}
+    this.still_reqs = [];                                 // S-TAKEPIC's StlTake requests {kind, q, cb, events, t_ns}
     this.afinfo_skips = 0;                                // S-AFINFO's calls not run
     this.exp601_calls = 0;                                // S-TAKEAE's 0x601 callbacks
     this.ae601 = null;                                    // S-TAKEAE's open 0x601 AE {items, answer, p} (round 3)
@@ -768,12 +776,16 @@ export class TakeProbe {
     }
     const spec = S[kind];
     if (id !== 7 || type !== spec.type || !cb) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's ${kind} request ${id} at ${h8(q)} from ${h8(from)} has the packet type ${type} and the completion ${h8(cb && disasm(cb))}: not the request 7 of type ${spec.type} read`);
-    for (const e of spec.events) {
+    // (an event with a pending bit only where TAKE_MAIN waits on it; the mutant no-rsevent never sends the capture's
+    // 0x400, the lab until 4.3.71)
+    const waits = ([word, bit]) => (lab.sim.u32(TAKE_MAIN_E143.state + TAKE_MAIN_E143.pending + 4 * word) & bit) !== 0 && !(kind === 'capture' && this.s.opts.mutant === 'no-rsevent');
+    const events = spec.events.filter((e) => e === 'completion' || !e[2] || waits(e[2]));
+    for (const e of events) {
       if (e === 'completion') continue;
       const [ev, bit] = e, n = ev >> 8, slot = lab.sim.u32(q + 76 + 4 * (n - 1)) >>> 0, mask = lab.sim.u32(q + 128 + 4 * (n - 1)) >>> 0;
       if (!slot || !(mask & bit)) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's ${kind} request at ${h8(q)} has the event-${h8(ev)} slot ${h8(slot && disasm(slot))} with the mask ${h8(mask)}: no bit ${h8(bit)}`);
     }
-    const rq = { kind, q, cb, t_ns: lab.lab_time() };
+    const rq = { kind, q, cb, events, t_ns: lab.lab_time() };
     this.still_reqs.push(rq);
     this.record({ task: 'TAKE_MAIN', queue: null, name: `camera driver request 7 (StlTake, the ${kind}, type ${type})`, command: 7, parameter: q, token: null, sync: false, from, via: 'camera driver 0x502a4a46', answer: kind === 'capture' ? 'S-TAKEPIC: accepted (0); the lab\'s capture starts, its events and completion at its end' : 'S-TAKEPIC: accepted (0), its events and completion after the step' });
     h.finish(r, { d0: 0 });
@@ -782,12 +794,12 @@ export class TakeProbe {
     else this.still_events(rq);
     return true;
   }
-  // S-TAKEPIC: a StlTake request's events (STILL[kind].events), each a pending answer: its slot with the event's bit
-  // (calls, d0 the slot's u16 0, d1 the bit, a0 the request), the completion with status 0 and the request
+  // S-TAKEPIC: a StlTake request's events (STILL[kind].events, those still_request kept), each a pending answer: its
+  // slot with the event's bit (calls, d0 the slot's u16 0, d1 the bit, a0 the request), the completion with status 0 and the request
   // One at a time: each event's item queues the next after its settle (deliver's then), behind what TAKE_MAIN's
   // handling of it asked for (BC's answers, the readout's events), so a module's answer comes before the next event
   still_events(rq, k = 0) {
-    const lab = this.lab, events = STILL[rq.kind].events, e = events[k];
+    const lab = this.lab, e = rq.events[k];
     if (e === undefined) return;
     const next = () => this.still_events(rq, k + 1);
     if (e === 'completion') {

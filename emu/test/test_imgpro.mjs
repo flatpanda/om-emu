@@ -8,9 +8,9 @@
 // a pitch of 11136 into a live-view bank, 0x800b800b) and the linear fill both ways the fill 0x5048ee61 splits it,
 // their bytes written and the end raised RUN_NS of lab time after the start (A-IMGPRO-1), the IRQ while the end and the
 // enable are set, the status write 1 to clear; S-PROCOPY's linear copy off the bus's memory (no byte moved, its end
-// raised) and its refusals (a copy touching the bus's memory, +0x390 disagreeing, another word written); kind 13's
-// rectangle copy (A-IMGPRO-2: the rows' bytes between two pitches, nothing beside them) and its refusals. The firmware's
-// own driver on the model runs in test_camapp.mjs
+// raised), the copy within it (the bytes, the chained tail) and the refusals (a copy partly on the bus's memory, +0x390
+// disagreeing, another word written); kind 13's rectangle copy (A-IMGPRO-2: the rows' bytes between two pitches,
+// nothing beside them) and its refusals. The firmware's own driver on the model runs in test_camapp.mjs
 // (traRoutingSession, control camapp 3).
 //   node emu/test/test_imgpro.mjs
 import { createMachine } from '../src/machine.mjs';
@@ -119,12 +119,10 @@ export function imgproUnits() {
   ok(!u.busy() && rd(0x020) === 1 && intc.line[irq] === 1 && cr.mode === 0 && cr.src === TEX && cr.dst === TEX + BAND && cr.bytes === BAND && cr.rows === 0,
     `after RUN_NS its end and IRQ 300, no row written: ${JSON.stringify(cr)}`);
   wr(0x020, 1);
-  // controls: a copy that touches the bus's memory (its bytes are the lab's), one whose ends disagree with +0x390, one
-  // with another parameter word written
-  copy(D, D + 256, 64);
-  refused('a linear copy within the bus\'s memory is refused (what the unit does with bytes the lab holds is not modelled)', 'touches the bus\'s memory');
+  // controls: a copy with one range on the bus's memory, one whose ends disagree with +0x390, one with another
+  // parameter word written
   copy(TEX + BAND, D, 64);
-  refused('a linear copy into the bus\'s memory is refused', 'touches the bus\'s memory');
+  refused('a linear copy into the bus\'s memory from off it is refused', 'only in part');
   copy(TEX, TEX + BAND, 64); wr(0x390, 0x20);
   refused('a linear copy whose +0x080 / +0x084 and +0x390 disagree is refused', 'disagree');
   copy(TEX, TEX + BAND, 64); wr(0x0b4, 8);
@@ -162,6 +160,20 @@ export function imgproUnits() {
   rcopy({ 0x084: (RS + SP) >>> 4 });
   refused('a rectangle copy onto its own source is refused', 'overlap: the unit\'s order is not read');
   ok(u.runs === 6 && u.rect_copies === 1 && !u.busy(), `none of the refused rectangle copies ran (${u.runs} runs)`);
+  // the same copy within the bus's memory (docs/hle-gaps/4.8.md 4.8.36): the bytes, from and to any alignment, nothing
+  // beside them; then the handler's chained tail, which writes only the four words again (0x5048c028..56)
+  const S = D + 0x1003, E = D + 0x2041, n = 300, pat = Uint8Array.from({ length: n + 20 }, (_, i) => (i * 7 + 1) & 0xff);
+  const words = (src, dst, bytes) => { wr(0x080, src >>> 4); wr(0x084, dst >>> 4); wr(0x384, bytes); wr(0x390, ((dst & 127) << 16 | (src & 127)) >>> 0); };
+  bus.write(S, pat); bus.write(E - 4, new Uint8Array(n + 40).fill(0xee));
+  wr(0x108, 3); wr(0x380, 0); words(S, E, n); go();
+  clock.advance(clock.t + RUN_NS, false);
+  const got = new Uint8Array(n + 24); bus.read(E - 4, got);
+  ok(u.runs === 7 && u.copies === 1 && u.last().moved && got.every((v, i) => v === (i >= 4 && i < n + 4 ? pat[i - 4] : 0xee)), 'a linear copy within the bus\'s memory moves its bytes and no other');
+  wr(0x020, 1); wr(0x008, 1); words(S + n, E + n, 20); wr(0x00c, 1); wr(0x018, 1);
+  clock.advance(clock.t + RUN_NS, false);
+  bus.read(E - 4, got);
+  ok(u.runs === 8 && got.every((v, i) => v === (i >= 4 ? pat[i - 4] : 0xee)), 'the chained tail, its operation and mode kept, moves the rest');
+  wr(0x020, 1);
   ok(throwsAs(() => wr(0x084, 1, 2), BUS) && throwsAs(() => rd(0x086), BUS) && throwsAs(() => u.write(0x084, 1, 4, true), BUS) && throwsAs(() => rd(0x084, 1), BUS)
     && throwsAs(() => wr(0x028, 2), BUS),
     'a halfword, an unaligned word, a debugger write, a byte read and an enable bit other than bit 0 are bus errors');

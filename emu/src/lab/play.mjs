@@ -627,6 +627,21 @@ export const VERTICAL_DIALS = [['vmain_dial', 'Vertical main dial (EV_CHANGE_VER
 for (const [id, name, code] of VERTICAL_DIALS) {
   CONTROLS.push(row(id, name, 'dial', null, [null, null, null], { dial: [code, null], status: 'not-wired', reason: `0x${fx(code, 8)} is not in E143's dial table 0x60223dbc` }));
 }
+// The grip dials (docs/hle-gaps/4.7.md 4.7.50; addresses E143's): 0x02032104 EV_CHANGE_MAIN_DIAL_GRIP2 and 0x02032105
+// EV_CHANGE_SUB_DIAL_GRIP2, rows 0 and 1 of E143's and E146's dial table on encoder channels 0 and 1 (E139's rows 3 and
+// 0), and 0x02032103 EV_CHANGE_SUB_DIAL_GRIP1 in E144's and E137's (D). Wired where the body's table holds the code, as
+// the vertical dials. The firmware takes a grip 2 dial only with the grip there: at EV_GRIP2_DETECT (the switch 0x2003,
+// row fw_2003, value 0, its polarity) its handler 0x50ce78d1 turns the two slots on (0x5042500b), at the other level off
+// (0x50425041); a detent with the grip away is counted and not posted, so dial_unread (X). The application's dial step
+// takes them as dials 0x01010004 and 0x01010005 (X), whose rows of 0x612c5b50 name the GUI's 62 and 63 (0x01010003 has
+// 61; that it is 0x02032103 is I)
+export const GRIP_DIALS = [['grip1_sub_dial', 'Grip 1 sub dial (EV_CHANGE_SUB_DIAL_GRIP1)', 0x02032103, null, 61],
+  ['grip2_main_dial', 'Grip 2 main dial (EV_CHANGE_MAIN_DIAL_GRIP2)', 0x02032104, 0, 62],
+  ['grip2_sub_dial', 'Grip 2 sub dial (EV_CHANGE_SUB_DIAL_GRIP2)', 0x02032105, 1, 63]];
+for (const [id, name, code, slot, gui] of GRIP_DIALS) {
+  const off = slot === null ? { status: 'not-wired', reason: `0x${fx(code, 8)} is not in E143's dial table 0x60223dbc` } : {};
+  CONTROLS.push(row(id, name, 'dial', null, [gui, null, null], { dial: [code, slot], ...off }));
+}
 export const FW_KEYS = [
   [0, 0, 6, 0x1229, 1, 0], [1, 0, 2, 0x000B, 2, 0], [1, 0, 3, 0x2403, 1, 0], [1, 0, 6, 0x200D, 2, 0],
   [1, 0, 7, 0x2007, 1, 1], [1, 1, 0, 0x1506, 1, 0], [1, 1, 1, 0x1518, 1, 0], [1, 1, 2, 0x1712, 1, 0],
@@ -935,8 +950,9 @@ let JS_INIT = null;
 // The dial controls' slots (H-DIALSTEP; docs/hle-gaps/4.7.md 4.7.42): the counter writer, UI_IN's getters and the lab's
 // unread check take the slot of the row whose code is the dial's in the body's dial table (src/fw/facts.mjs
 // dialRows: the row's index). A dial whose code no row holds is not wired; on E143 the rows must give main 2 and
-// sub 3 and hold no vertical dial (an error otherwise). A build whose lookup dialRows does not find (E125, E122,
-// E118, E120) keeps E143's slots for main and sub, unchecked (Open in 4.7.42)
+// sub 3, grip 2's main and sub 0 and 1, and hold no vertical dial and no grip 1 dial (an error otherwise). A build
+// whose lookup dialRows does not find (E125, E122, E118, E120) keeps E143's slots for main and sub, unchecked (Open in
+// 4.7.42), and wires no other dial
 export function dial_rows(image) {
   const sel = MM.dialSelect();
   return dialRows(image, sel.table_ptr, sel.table0) ?? null;
@@ -944,7 +960,9 @@ export function dial_rows(image) {
 function apply_dial_rows(image) {
   const got = dial_rows(image);
   if (!got) {
-    for (const c of CONTROLS) if (c.kind === 'dial' && c.status === 'not-wired') c.reason = `${MODEL}'s dial lookup is not read (src/fw/facts.mjs dialRows finds none)`;
+    for (const c of CONTROLS) {
+      if (c.kind === 'dial' && !['main_dial', 'sub_dial'].includes(c.id)) Object.assign(c, { dial: [c.dial[0], null], status: 'not-wired', reason: `${MODEL}'s dial lookup is not read (src/fw/facts.mjs dialRows finds none)` });
+    }
     return;
   }
   const table = h8(MM.dialSelect().table0);
@@ -3520,7 +3538,7 @@ export class PlaySession extends N.NavSession {
   // application turns it into the GUI's input. A detent whose counter word the GUI does not read ends the input (dial_unread).
   dial_input(which, detents) {
     const c = typeof which === 'string' ? BY_ID.get(`${which.toLowerCase()}_dial`) : undefined;
-    if (c?.kind !== 'dial') throw new ValueError(`dial ${show(which)}: main, sub, vmain or vsub`);
+    if (c?.kind !== 'dial') throw new ValueError(`dial ${show(which)}: ${CONTROLS.filter((x) => x.kind === 'dial').map((x) => x.id.replace(/_dial$/, '')).join(', ')}`);
     if (c.status === 'not-wired') throw new PlayError(`${c.name}: not wired (${c.reason})`);
     if (!detents) throw new ValueError('dial: detents != 0');
     const tag = `${which.toUpperCase()}${detents > 0 ? '+' : ''}${detents}`;

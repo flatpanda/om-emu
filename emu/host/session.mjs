@@ -304,7 +304,7 @@ export function stepInputs(st, settle = SETTLE_MS) {
     case 'hold': return [key(st.id, 'down'), ...wait(st.ms), key(st.id, 'up'), ...wait(settle)];
     case 'edge': return [key(st.id, st.action)];
     case 'display': return [key(st.id, 'down'), ...wait(settle)];      // a display control's press (openSession: lv, eye)
-    case 'dial': return [{ type: 'dial', id: st.id.replace(/_dial$/, ''), detents: st.detents }, ...wait(settle)];   // the Player's dial ids: main, sub
+    case 'dial': return [{ type: 'dial', id: st.id.replace(/_dial$/, ''), detents: st.detents }, ...wait(settle)];   // the Player's dial ids: main, sub, grip2_main, ...
     case 'wait': return wait(st.ms);
     case 'token': return [{ type: 'token', token: st.token }];
     case 'switch': return [{ type: 'switch', id: st.id, ...('value' in st ? { value: st.value } : { step: st.by }) }, ...wait(settle)];
@@ -420,7 +420,7 @@ export async function openSession(o = {}) {
       const aliases = Object.keys(BODY_ALIASES[MODEL] ?? {});
       throw new TokenError(`${st.text}: ${MODEL} has no control ${JSON.stringify(rawId)} (${[...BY_ID.keys()].filter((k) => !k.startsWith('fw_')).concat(aliases).join(', ')}, fw_<code>)`);
     }
-    if (st.kind === 'dial' && BY_ID.get(id).kind !== 'dial') throw new TokenError(`${st.text}: ${id} is not a dial (main_dial, sub_dial)`);
+    if (st.kind === 'dial' && BY_ID.get(id).kind !== 'dial') throw new TokenError(`${st.text}: ${id} is not a dial (${[...BY_ID.values()].filter((c) => c.kind === 'dial').map((c) => c.id).join(', ')})`);
     // a display control (lv, eye): the Player switches the display at its key's down and takes no up (player.mjs), so
     // the token is the down and the settle (a toggle); an edge or a hold of it is refused
     if (id !== undefined && BY_ID.get(id).kind === 'display' && ['press', 'hold', 'edge'].includes(st.kind)) {

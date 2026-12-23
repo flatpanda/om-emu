@@ -22,14 +22,16 @@
 //                    refused by name, GET:15130 read with no name); expect:setting by name; SET:MODE_SLEEP=60 read
 //                    back by name;
 //                    MODE_EXPOSE's 3 and MODE_SLEEP's 60 with the value's own name in setting:, expect:setting:, GET:
-//                    and SET:, and for every setting that reads neither 0 nor 1; an id past the table (4000) read with no name; on E147 MODE_MOVIE 1 at the still / movie
+//                    and SET:, and for every setting that reads neither 0 nor 1; an id with no name (3265) read; on the newer
+//                    bodies the ids past the first range (EXPOSE_TV 4000, MODE_RESET_TYPE set and read
+//                    at 10003) and MODE_LANGUAGE, whose id the firmware's list does not give, refused by name; on E147 MODE_MOVIE 1 at the still / movie
 //                    switch's position 0 and 0 at 2, MODE_ACTION_DIAL 2 at 0; the live route's setting op through
 //                    input(): read false, an unknown name refused (BadRequest), a malformed request refused; a token
 //                    naming a setting the body lacks a usage error before the boot (bin/session.mjs exit 2)
 //   node emu/test/test_setnames.mjs [--units] [--session]       (OM_EMU_MODEL=E146, E147 or E122 for those bodies)
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { recordAt, nameTable, readNames, checkIds72, descriptorLists, defaultValues, valueIndex, bodyNames, SettingNames, SettingNameError, NAME_RECORD, NAME_RECORD_72 } from '../src/fw/setnames.mjs';
+import { recordAt, nameTable, readNames, checkIds72, descriptorLists, defaultValues, valueIndex, placeNames, bodyNames, SettingNames, SettingNameError, NAME_RECORD, NAME_RECORD_72 } from '../src/fw/setnames.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const tester = () => {
@@ -180,6 +182,19 @@ function unitsValues({ ok }) {
   without('two indexes', main({ at: 0x1000, img: main().image }), /^2 indexes .* at offsets 0x200, 0x1000; want one/);
   without('ids that fall', main({ fall: true }), /^no index/);
   without('an index past the value table', main({ end: 4 }), /holds 6 records, the main code block's index gives 7/);
+  // the ids by the index's list (placeNames): records 0..5 at their index, 8 at id 8, 10 at id 9 (the table holds one
+  // name more than the store there), 20 and 24 at 3000 and 3004, 69 (MODE_LABEL_PLAT_END) not listed, 70 (EXPOSE_TV,
+  // past the table) at 4000; the control: the names by record, without an index, are at other ids
+  const E = body(0x4000, 0x100, [...names, 'EXPOSE_TV']), px = { ids: [0, 1, 2, 3, 4, 5, 8, 9, 3000, 3004, 4000], recs: [0, 1, 2, 3, 4, 5, 8, 10, 20, 24, 70].map((k) => ({ name: 52 * k })) };
+  const pn = placeNames(E, { offset: 0x100 }, names, px), sn = new SettingNames(pn.names, { model: 'EX', unplaced: pn.unplaced }), no9 = thrown(() => sn.id('MODE_N9')), no30 = thrown(() => sn.id('MODE_N30'));
+  ok(sn.id('MODE_N6') === 6 && sn.id('MODE_N7') === 7 && sn.id('MODE_N10') === 9 && sn.name(9) === 'MODE_N10' && sn.id('MODE_N22') === 3002 && sn.id('EXPOSE_TV') === 4000 && sn.name(20) === null && pn.unplaced.size === 69 - 24 + 1 + 9,
+    `placeNames: ${JSON.stringify([sn.id('MODE_N6'), sn.name(9), sn.id('MODE_N22'), sn.id('EXPOSE_TV'), sn.name(20), pn.unplaced.size])}`);
+  ok(no9 instanceof SettingNameError && /EX's setting id of MODE_N9 is not known: its record 9 .* goes from 8 \(record 8\) to 9 \(record 10\) there/.test(no9.message) && no30 instanceof SettingNameError && /from 3004 \(record 24\) to 4000 \(record 70\)/.test(no30.message) && names.indexOf('MODE_N10') === 10,
+    `placeNames: a name between ids that part refused: ${no9?.message} | ${no30?.message}`);
+  const cut = thrown(() => placeNames(b, { offset: 0x100 }, names, { ids: [0, 1], recs: [{ name: 0 }, { name: 52 * (N + 1) }] }));
+  ok(cut instanceof SettingNameError && /gives setting 1 the name record 71, which is not a name/.test(cut.message), `placeNames: an index past the names refused: ${cut?.message}`);
+  const end = placeNames(E, { offset: 0x100 }, names, { ids: [0, 1], recs: [{ name: 0 }, { name: 52 }] });
+  ok(end.unplaced.size === N - 2 && /ends at 1 \(record 1\)/.test(end.unplaced.get('MODE_N2')), `placeNames: names after the list's end not placed: ${end.unplaced.get('MODE_N2')}`);
   // the 72-byte form: the records' own lists, but not where the descriptor allows mostly other values
   const b7 = body72(), im = new Uint8Array(0x1000), dv = new DataView(im.buffer), base = 0x1000;
   let at = 0x800;
@@ -271,8 +286,14 @@ export async function setnamesSession() {
     ok(e.ok && e.setting?.id === 24 && e.setting?.value === 3 && e.setting?.value_name === 'MODE_EXPOSE_PROGRAM', `${MODEL}: expect:setting:MODE_EXPOSE=3 at P: ${JSON.stringify(e)}`);
     const set = rec('SET:MODE_SLEEP=60'), back = rec('setting:32');
     ok(set.ok && set.setting?.id === 32 && set.setting?.value === 60 && set.setting?.value_name === 'MODE_SLEEP_1' && back.setting?.value_name === 'MODE_SLEEP_1' && back.setting?.value === 60 && back.setting?.name === 'MODE_SLEEP', `${MODEL}: SET:MODE_SLEEP=60 read back: ${JSON.stringify(set.setting)} ${JSON.stringify(back.setting)}`);
-    const past = rec('setting:4000');
-    ok(past.ok && past.setting?.name === null && past.setting?.value_name === null && Number.isInteger(past.setting?.value), `${MODEL}: an id past the table: ${JSON.stringify(past.setting)}`);
+    const past = rec('setting:3265');
+    ok(past.ok && past.setting?.name === null && past.setting?.value_name === null && Number.isInteger(past.setting?.value), `${MODEL}: an id with no name: ${JSON.stringify(past.setting)}`);
+    if (!OLD) {
+      // past the first id range the ids are the firmware's own list's (docs/hle-gaps/4.6.md 4.6.24)
+      const ev = rec('setting:4000'), id = names.id('MODE_ANTI_SHAKE_ORIGINALLY'), as = rec('setting:MODE_ANTI_SHAKE_ORIGINALLY'), st = rec('SET:MODE_RESET_TYPE=1'), sb = rec('GET:10003'), lang = thrown(() => s.step('setting:MODE_LANGUAGE'));
+      ok(ev.ok && ev.setting?.name === 'EXPOSE_TV' && id === (MODEL === 'E147' ? 3028 : 3026) && as.setting?.id === id && st.ok && st.setting?.id === 10003 && sb.setting?.value === 1 && sb.setting?.name === 'MODE_RESET_TYPE'
+        && lang instanceof TokenError && /setting id of MODE_LANGUAGE is not known/.test(lang.message), `${MODEL}: ids past the first range: ${JSON.stringify([ev.setting, id, as.setting, st.error ?? st.setting, sb.setting])}, ${lang?.message}`);
+    }
     if (MODEL === 'E147') {
       // the name and the role: the still / movie switch moves MODE_MOVIE and MODE_ACTION_DIAL (docs/hle-gaps/4.1.md 4.1.13)
       const sw = rec('switch:still_movie=0'), m0 = rec('setting:MODE_MOVIE'), ad = rec('setting:MODE_ACTION_DIAL'), sw2 = rec('switch:still_movie=2'), m2 = rec('setting:MODE_MOVIE');

@@ -3,13 +3,17 @@
 // body's own block. Container block 2 (the OE block with flags 0x0106, the large-data block: load 0x458c0000 on E143,
 // E146 and E147), which the lab does not load, holds the names in one of two forms (X, a scan of the 19 MODELS bodies'
 // block 2: each holds one record MODE_DRIVE or none; test/test_facts.mjs NAMES_FOUND):
-// - 52-byte records (nine bodies, E130 onwards), each one name NUL-padded, whose index is the setting id: MODE_DRIVE
-//   (id 0) to MODE_LABEL_PLAT_END, then other name groups (COUNT_STB_LIGHT, ...) whose ids are not checked and which
-//   this module does not read. Found by its form, never by an offset: the one place in the block where a record
-//   MODE_DRIVE is followed by records that start with MODE_, the run ending at the first record that is not one, and
-//   its last record MODE_LABEL_PLAT_END. That the index is the setting id: X on E143, E146 and E147
-//   (test/test_setnames.mjs: MODE_MOVIE is 44, the setting E147's still / movie switch moves, with MODE_ACTION_DIAL
-//   2188; MODE_EXPOSE 24 reads the mode; MODE_SLEEP 32 the value SET wrote).
+// - 52-byte records (nine bodies, E130 onwards), each one name NUL-padded: MODE_DRIVE (id 0) to MODE_LABEL_PLAT_END,
+//   then other name groups (EXPOSE_TV, COUNT_STB_LIGHT, ...). Found by its form, never by an offset: the one place in
+//   the block where a record MODE_DRIVE is followed by records that start with MODE_, the run ending at the first
+//   record that is not one, and its last record MODE_LABEL_PLAT_END. A record's index is its setting id through the
+//   first id range only (X on E143, E146 and E147, test/test_setnames.mjs: MODE_MOVIE is 44, the setting E147's still /
+//   movie switch moves, with MODE_ACTION_DIAL 2188; MODE_EXPOSE 24 reads the mode; MODE_SLEEP 32 the value SET wrote):
+//   to 2126 on E143, 2147 on E146, 2253 on E147, 2262 on E148, 1874 on E139, 1892 on E144 and 1838 on E134, whose
+//   record 1840 is id 1839 (D, the firmware's own id list, valueIndex). Past it the ids jump (E143's record 2142 is id
+//   3013, 2227 EXPOSE_TV is 4000), so on these seven bodies a name stands at the id that list gives it (placeNames).
+//   E130 and E133 have no such list: their names stand at their index, which is not the id everywhere (D: the language
+//   loader reads 1709 on both, facts text.lang_setting, and MODE_LANGUAGE is record 1616; where they part is not read).
 // - 72-byte records (E118, E122, E125, E129, E132 and E137; docs/hle-gaps/4.6.md 4.6.23): a table whose 32-byte
 //   header holds a count (not the records', and not read), the records' offset from the header (0x20), the count and
 //   offset of a value table and the count and offset of an id table. A record is {u16 id, u16 kind, the name
@@ -56,7 +60,7 @@ export function recordAt(b, o) {
 }
 
 // The table in a block 2 body (descrambled): {offset, count} for the 52-byte form (the first record's offset in the
-// body; ids 0..count-1), {offset, count, record: 72} for the 72-byte form (the first record's offset; count records,
+// body), {offset, count, record: 72} for the 72-byte form (the first record's offset; count records,
 // their ids sparse). Throws SettingNameError where the block holds no such table, more than one, or a 72-byte table
 // whose form is broken.
 export function nameTable(b) {
@@ -134,6 +138,30 @@ export function indexedValues(b, { offset }, x) {
   const out = new Map();
   x.recs.forEach((r, i) => { if (r.type === 0 && r.count) out.set(x.ids[i], valueNames(b, v + r.values, r.count)); });
   return out;
+}
+
+// The setting ids of a 52-byte table's names, by the firmware's own list `x` (valueIndex): {names: the array whose
+// index is the id, null where no name is known, unplaced: Map name -> why its id is not known}. `list` is readNames'
+// names by record. A listed record stands at its listed id, those of the groups past MODE_LABEL_PLAT_END too. The
+// list leaves records out (E143: 839 of the 2205); one between two listed records whose ids are as far apart as the
+// records stands at the id between them, the ids rising with the records (D: the list and its name offsets both rise);
+// where the listed ids around it part otherwise, or none follows, its id is not known and it is not placed.
+export function placeNames(b, { offset }, list, x) {
+  const names = new Array(x.ids.at(-1) + 1).fill(null), unplaced = new Map(), at = x.recs.map((r) => r.name / NAME_RECORD);
+  at.forEach((k, i) => {
+    const s = recordAt(b, offset + k * NAME_RECORD);
+    if (s === null) throw new SettingNameError(`the main code block's index gives setting ${x.ids[i]} the name record ${k}, which is not a name`);
+    names[x.ids[i]] = s;
+  });
+  let i = 0;                                     // the listed record at or below k
+  for (let k = 0; k < list.length; k++) {
+    while (i + 1 < at.length && at[i + 1] <= k) i++;
+    if (at[i] === k) continue;
+    const id = x.ids[i] + k - at[i];
+    if (i + 1 < at.length && x.ids[i + 1] - x.ids[i] === at[i + 1] - at[i]) names[id] = list[k];
+    else unplaced.set(list[k], `its record ${k} is not in the firmware's own list of setting ids, which ${i + 1 < at.length ? `goes from ${x.ids[i]} (record ${at[i]}) to ${x.ids[i + 1]} (record ${at[i + 1]})` : `ends at ${x.ids[i]} (record ${at[i]})`} there`);
+  }
+  return { names, unplaced };
 }
 
 // Whether a 72-byte table's header stands at h: its records' offset 0x20 and its first record id 0 (the record
@@ -304,10 +332,10 @@ export function records72(b, { offset, count }) {
   return recs;
 }
 
-// The names of a table nameTable found: the array whose index is the setting id. For the 72-byte form (null at an id
-// no record names, and at an id checkIds72 does not take) `allowed` must be given, the body's descriptor DB's allowed
-// lists (descriptorLists), with `defaults` its default table (defaultValues); a table none of whose ids checkIds72
-// takes is refused.
+// The names of a table nameTable found: for the 52-byte form the array by record (placeNames gives the ids), for the
+// 72-byte form the array whose index is the setting id, null at an id no record names and at one checkIds72 does not
+// take. The latter needs `allowed`, the body's descriptor DB's allowed lists (descriptorLists), with `defaults` its
+// default table (defaultValues); a table none of whose ids checkIds72 takes is refused.
 export function readNames(b, { offset, count, record = NAME_RECORD }, { allowed = null, defaults = null } = {}) {
   if (record === NAME_RECORD_72) {
     const recs = records72(b, { offset, count });
@@ -329,14 +357,14 @@ export function readNames(b, { offset, count, record = NAME_RECORD }, { allowed 
 }
 
 // One body's names (an array whose index is the id; null where the table names no id): name(id) (null past the table
-// or at such an id, such as 3265 or 4000 on the newer bodies, 2 on E122), id(name)
-// (SettingNameError for a name the body does not have, or one in `unchecked`: Map name -> the id a 72-byte record
-// gives it that checkIds72 did not take), resolve(text) (an id given as a number or a name; what the
+// or at such an id, such as 3265 on the newer bodies, 2 on E122), id(name)
+// (SettingNameError for a name the body does not have, one in `unchecked`: Map name -> the id a 72-byte record
+// gives it that checkIds72 did not take, or one in `unplaced`: Map name -> why placeNames has no id), resolve(text) (an id given as a number or a name; what the
 // tools take: setting:44 and setting:MODE_MOVIE), valueName(id, value) (the firmware's name of a value the getter
 // gave, `values` Map id -> (Map value -> name); null where it has none, or the body no value names: valuesError why).
 export class SettingNames {
-  constructor(names, { model = null, offset = null, source = null, unchecked = null, values = null, valuesError = null } = {}) {
-    this.names = names; this.unchecked = unchecked; this.values = values; this.valuesError = valuesError;
+  constructor(names, { model = null, offset = null, source = null, unchecked = null, unplaced = null, values = null, valuesError = null } = {}) {
+    this.names = names; this.unchecked = unchecked; this.unplaced = unplaced; this.values = values; this.valuesError = valuesError;
     this.model = model; this.offset = offset; this.source = source;
     this.ids = new Map();
     for (const [i, s] of names.entries()) {
@@ -356,6 +384,7 @@ export class SettingNames {
   }
   id(name) {
     const i = this.ids.get(name);
+    if (this.unplaced?.has(name)) throw new SettingNameError(`${this.model ?? 'this body'}'s setting id of ${name} is not known: ${this.unplaced.get(name)}`);
     if (i === undefined && this.unchecked?.has(name)) throw new SettingNameError(`${this.model ?? 'this body'}'s 72-byte table names ${name} at id ${this.unchecked.get(name)}, which its descriptor DB does not confirm there (checkIds72): not taken`);
     if (i === undefined) {
       const n = this.names.filter((x) => x !== null).length;
@@ -378,9 +407,9 @@ export class SettingNames {
 
 // One body's names and value names from its block 2 body `b`: SettingNames. main: the body's main code block as the
 // .BIN holds it {image, base, descriptors, defaults} (the last two the run-time addresses of DESCRIPTORS_E143 and
-// DEFAULTS_E143 on the body), or null: then a 52-byte table gives names only and a 72-byte one is refused. Names
-// without value names are no refusal (E130, E133): valuesError says why. SettingNameError as nameTable and readNames
-// throw, with the body and `source` before its message.
+// DEFAULTS_E143 on the body), or null: then a 52-byte table gives names only, at their index, and a 72-byte one is
+// refused. Names without value names are no refusal (E130, E133): valuesError says why. SettingNameError as nameTable
+// and readNames throw, with the body and `source` before its message.
 export function bodyNames(b, main, { model = null, source = null } = {}) {
   try {
     const t = nameTable(b);
@@ -404,12 +433,16 @@ export function bodyNames(b, main, { model = null, source = null } = {}) {
       return new SettingNames(list, { model, offset: t.offset, source, unchecked, values: byGetter });
     }
     const list = readNames(b, t);
-    let values = null, valuesError = 'the main code block, which indexes them, was not given';
-    if (main) try { values = getterValueNames(main.image, main.base, main.descriptors, indexedValues(b, t, valueIndex(main.image))); valuesError = null; } catch (e) {
+    let x = null, values = null, valuesError = 'the main code block, which indexes them, was not given';
+    if (main) try {
+      x = valueIndex(main.image);
+      values = getterValueNames(main.image, main.base, main.descriptors, indexedValues(b, t, x)); valuesError = null;
+    } catch (e) {
       if (!(e instanceof SettingNameError)) throw e;
       valuesError = e.message;
     }
-    return new SettingNames(list, { model, offset: t.offset, source, values, valuesError });
+    const { names, unplaced } = x ? placeNames(b, t, list, x) : { names: list, unplaced: null };
+    return new SettingNames(names, { model, offset: t.offset, source, unplaced, values, valuesError });
   } catch (e) {
     if (e instanceof SettingNameError) e.message = `${model ?? 'this body'} (${source}): ${e.message}`;
     throw e;

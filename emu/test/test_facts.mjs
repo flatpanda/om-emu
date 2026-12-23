@@ -62,7 +62,7 @@ import { FAMILIES, UNKNOWN, mergeBoard, boardOf } from '../src/fw/board.mjs';
 import { MODELS, romPath, resPath } from '../src/fw/models.mjs';
 import { PORTS, FACTS } from '../src/fw/ports.mjs';
 import { KNOBS } from '../src/fw/knobs.mjs';
-import { nameTable, records72, checkIds72, descriptorLists, defaultValues, SettingNameError, DESCRIPTORS_E143, DEFAULTS_E143 } from '../src/fw/setnames.mjs';
+import { nameTable, readNames, records72, checkIds72, descriptorLists, defaultValues, SettingNameError, DESCRIPTORS_E143, DEFAULTS_E143 } from '../src/fw/setnames.mjs';
 import { block2, mainBlock, settingNames } from '../host/setnames.mjs';
 import { buttonMap, eventTable, evEventTable, defaultsTable, ButtonMapError } from '../src/fw/buttons.mjs';
 
@@ -1370,12 +1370,19 @@ const E143_FACTS = {
 // the table's 10003, not taken on any of them: on E129 and E132 the DB holds its list at 10002). `defaults`: of the
 // records the DB alone takes with a default other than 0 and 1, [those whose list holds the default of their id, all of
 // them], the default table a second witness the DB-only choice does not read (X; at the id plus one at most half).
-// `values`: how many settings have value names (docs/hle-gaps/4.6.md 4.6.24), none on E130 and E133; null where the rule refuses (E120, E140, E142 and E145 hold no
-// MODE_DRIVE)
+// `values`: how many settings have value names (docs/hle-gaps/4.6.md 4.6.24), none on E130 and E133;
+// `placed`: the 52-byte names by the firmware's own list of ids (placeNames; X, 2026-12-22): [the names with an id, the
+// highest such id, the names whose id the list does not fix]. null where the rule refuses (E120, E140, E142 and E145
+// hold no MODE_DRIVE)
 const NAMES_FOUND = {
-  E147: { offset: 0x28803F0, count: 2343, values: 1470 }, E146: { offset: 0x28803F0, count: 2226, values: 1292 }, E143: { offset: 0x28C03F0, count: 2205, values: 1271 },
-  E148: { offset: 0x18403F0, count: 2352, values: 1272 }, E144: { offset: 0x1C403F0, count: 1966, values: 1245 }, E139: { offset: 0x20403F0, count: 1948, values: 1247 },
-  E134: { offset: 0x20403F0, count: 1912, values: 1261 }, E133: { offset: 0x1A003E0, count: 1676, values: null }, E130: { offset: 0x1A003E0, count: 1676, values: null },
+  E147: { offset: 0x28803F0, count: 2343, values: 1470, placed: [2468, 15325, 71] },
+  E146: { offset: 0x28803F0, count: 2226, values: 1292, placed: [2359, 15285, 63] },
+  E143: { offset: 0x28C03F0, count: 2205, values: 1271, placed: [2338, 15285, 63] },
+  E148: { offset: 0x18403F0, count: 2352, values: 1272, placed: [2477, 15325, 71] },
+  E144: { offset: 0x1C403F0, count: 1966, values: 1245, placed: [2106, 15130, 55] },
+  E139: { offset: 0x20403F0, count: 1948, values: 1247, placed: [2088, 15130, 55] },
+  E134: { offset: 0x20403F0, count: 1912, values: 1261, placed: [2055, 15130, 54] },
+  E133: { offset: 0x1A003E0, count: 1676, values: null }, E130: { offset: 0x1A003E0, count: 1676, values: null },
   E137: { offset: 0x1EC0400, count: 1298, record: 72, ids: [185, 233], defaults: [41, 46], values: 152 }, E125: { offset: 0x1E80400, count: 1331, record: 72, ids: [921, 1451], defaults: [214, 214], values: 820 },
   E129: { offset: 0x1940400, count: 501, record: 72, ids: [301, 1482], defaults: [81, 81], values: 264 }, E132: { offset: 0x1940400, count: 501, record: 72, ids: [206, 621], defaults: [35, 36], values: 184 },
   E118: { offset: 0x1214400, count: 886, record: 72, ids: [625, 892], defaults: [148, 148], values: 560 },
@@ -1448,11 +1455,23 @@ export function factsTests() {
     try { blk = block2(code).body; } catch (e) { if (e instanceof SettingNameError && / is here: /.test(e.message)) continue; throw e; }
     let got;
     try { got = nameTable(blk); } catch (e) { if (!(e instanceof SettingNameError)) throw e; got = null; }
-    const { ids, defaults, values, ...want } = NAMES_FOUND[code] ?? {};
+    const { ids, defaults, values, placed, ...want } = NAMES_FOUND[code] ?? {};
     ok(same(got, NAMES_FOUND[code] === null ? null : want), `${code}: nameTable ${hx(got)}, found ${hx(NAMES_FOUND[code])}`);
     if (values !== undefined) {
       const n = settingNames(code);
       ok((n.values?.size ?? null) === values && n.valueName(24, 3) === (values === null ? null : 'MODE_EXPOSE_PROGRAM') && n.valueName(24, 0x7fff) === null, `${code}: value names of ${n.values?.size} settings (${n.valuesError}), want ${values}; MODE_EXPOSE 3 ${n.valueName(24, 3)}`);
+    }
+    if (placed !== undefined) {
+      // the ids past the first range: MODE_ANTI_SHAKE_ORIGINALLY 13 after MODE_THROUGH_CAMERA_CONTROL_PC, EXPOSE_TV
+      // 4000; every setting with value names has a name; E134's record 1840 at 1839, its record 1839 with no id; the
+      // language, not in the list, refused by name (control: its record's index is not the id the loader reads)
+      const n = settingNames(code), at = [...n.names.keys()].filter((i) => n.names[i] !== null), lang = thrown(() => n.id('MODE_LANGUAGE'));
+      ok(same([at.length, at.at(-1), n.unplaced.size], placed), `${code}: names placed ${JSON.stringify([at.length, at.at(-1), n.unplaced.size])}, want ${JSON.stringify(placed)}`);
+      ok(n.id('MODE_ANTI_SHAKE_ORIGINALLY') === n.id('MODE_THROUGH_CAMERA_CONTROL_PC') + 13 && n.id('EXPOSE_TV') === 4000 && [...n.values.keys()].every((i) => n.name(i) !== null)
+        && (code !== 'E134' || (n.name(1839) === 'MODE_MF_ASSIST_FOCUS_INDICATOR' && thrown(() => n.id('MODE_TAKE_DRIVE_EXIF')) instanceof SettingNameError)),
+        `${code}: MODE_ANTI_SHAKE_ORIGINALLY ${n.id('MODE_ANTI_SHAKE_ORIGINALLY')}, EXPOSE_TV ${n.id('EXPOSE_TV')}, 1839 ${n.name(1839)}`);
+      const record = readNames(blk, got).indexOf('MODE_LANGUAGE'), id = code === 'E143' ? 3009 : FACTS[code].text.lang_setting;
+      ok(lang instanceof SettingNameError && /setting id of MODE_LANGUAGE is not known/.test(lang.message) && record > 0 && record !== id && n.name(record) !== 'MODE_LANGUAGE', `${code}: MODE_LANGUAGE (record ${record}, the loader reads ${id}): ${lang?.message}`);
     }
     if (ids === undefined) continue;
     const img = mainBlock(code), at_ = (a) => PORTS[code][a], recs = records72(blk, got), dflt = defaultValues(img, MODELS[code].image_base, at_(DEFAULTS_E143));

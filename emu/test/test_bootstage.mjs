@@ -12,10 +12,9 @@
 //                    bootLoads) and no table of the fact lies in another section's, the rule stage_bits reads.
 //                    Controls on copies of the block: the wait before section 8's post made one for stage 6, and that
 //                    post made one to CPU 0, each read as such
-//   bootstageSession (a play session through host/session.mjs) after the open the stage word holds 0x7f, sections 1
-//                    to 7 (0x1ff under control camapp 3, E146's and E147's opt-in: S-STAGE9 sets bit 8), and
-//                    S-BOOTSTAGE is in use; on E143 (audio auto) H-AUDSTART is in use and leaves the word as it is.
-//                    With CPU 1 native (E143's default) 0x3ff: segment 8's step sets bit 7 on core 1 (H-CPU1SEG8), then
+//   bootstageSession (a play session through host/session.mjs) after the open S-BOOTSTAGE is in use for the
+//                    stage word's 0x7f, sections 1 to 7 (alone, --cpu1 stand-in, 0x17f: S-STAGE9 sets bit 8); on E143 (audio auto) H-AUDSTART is in use and leaves the word as it is.
+//                    With CPU 1 native (all three's default) 0x3ff: segment 8's step sets bit 7 on core 1 (H-CPU1SEG8), then
 //                    segments 9 and 10's steps on CPU 0 bits 8 and 9 (H-SEG910: each step finds the word with the
 //                    bits below its own alone and leaves its bit and the highest-section word n, each with A-DBGSUP's
 //                    accesses by CPU 0), and S-STAGE9 is not in use under camapp 3, the copied mask still S-SECLOADED's
@@ -145,13 +144,14 @@ export async function bootstageSession() {
     // (a failed boot closes the session: a failed check, not a TypeError)
     if (!s.player.session) { ok(false, `${MODEL}: no session after the open: ${s.first?.error ?? 'none'}`); return { checks, bad }; }
     const lab = s.player.session.lab, word = bootFacts().stage;
-    // with CPU 1 native (E143's default since 2026-12-02) segment 8's step sets stage 8's bit on core 1 after S-BOOTSTAGE's
-    // 0x7f (H-CPU1SEG8, docs/hle-gaps/4.6.md 4.6.17), and segments 9 and 10's steps on CPU 0 stages 9's and 10's
-    // (H-SEG910, 4.6.21); elsewhere under control camapp 3 S-STAGE9 sets stage 9's bit at the application's start
-    // (src/lab/camapp.mjs imgpro_init)
+    // with CPU 1 native (the default on E143 since 2026-12-02, on E146 and E147 since 2026-12-23) segment 8's step
+    // sets stage 8's bit on core 1 after S-BOOTSTAGE's 0x7f (H-CPU1SEG8, docs/hle-gaps/4.6.md 4.6.17), and segments 9
+    // and 10's steps on CPU 0 stages 9's and 10's (H-SEG910, 4.6.21); without it under control camapp 3 S-STAGE9 sets
+    // stage 9's bit at the application's start (src/lab/camapp.mjs imgpro_init)
     const used = s.player.stand_ins_in_use(), v = lab.sim.u32(word), c1 = s.player.session.cpu1;
     const want = 0x7f | (c1 ? 0x380 : 0) | (used.includes('S-STAGE9') ? 0x100 : 0);
     ok(v === want && lab.stage_bits_set === 0x7f && used.includes('S-BOOTSTAGE'), `${MODEL}: the stage word ${h8(word)} reads ${h8(v)} after the open (S-BOOTSTAGE ${lab.stage_bits_set}, in use ${used.includes('S-BOOTSTAGE')}), want ${h8(want)}`);
+    ok(c1, `${MODEL}: CPU 1 is not native in the default session`);
     if (c1) {
       const steps = c1.segs_after8.map(({ n, word: w, highest, reads, writes }) => [n, h8(w), highest, reads > 0 && writes > 0]);
       ok(JSON.stringify(steps) === JSON.stringify([[9, h8(0x1ff), 9, true], [10, h8(0x3ff), 10, true]]) && used.includes('H-SEG910') && !used.includes('S-STAGE9')
@@ -174,7 +174,7 @@ export async function bootstageSession() {
     }
     lab.ctor_results = results;
   } finally { s.close?.(); }
-  if (MODEL === 'E143') {
+  {
     // the negative control: segments 9 and 10's steps not posted (mutant no-seg910): S-STAGE9 sets bit 8 under camapp
     // 3, bit 9 stays clear, H-SEG910 not listed
     const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -186,8 +186,8 @@ export async function bootstageSession() {
       pl.open_session();
       const v = pl.session.lab.sim.u32(bootFacts().stage), used = pl.stand_ins_in_use();
       ok(pl.session.cpu1 && pl.session.cpu1.segs_after8.length === 0 && v === 0x1ff && used.includes('S-STAGE9') && !used.includes('H-SEG910'),
-        `E143 no-seg910: the stage word ${h8(v)} (want 0x000001ff), S-STAGE9 ${used.includes('S-STAGE9')}, H-SEG910 ${used.includes('H-SEG910')}`);
-    } catch (e) { ok(false, `E143 no-seg910: ${e.message.slice(0, 400)}`); }
+        `${MODEL} no-seg910: the stage word ${h8(v)} (want 0x000001ff), S-STAGE9 ${used.includes('S-STAGE9')}, H-SEG910 ${used.includes('H-SEG910')}`);
+    } catch (e) { ok(false, `${MODEL} no-seg910: ${e.message.slice(0, 400)}`); }
     pl.close_session();
   }
   return { checks, bad };

@@ -921,6 +921,18 @@ if (take("CPU 1 natively (--cpu1 auto) in play, its boot-stage tasks waiting")) 
   c1.bad.forEach((x) => console.log('  ', x));
   bad += c1.bad.length;
 }
+// the same on E146 and E147, native there since 2026-12-23, each in a process of its own: their boot's record, the start
+// their blocks have not (FACE_BEAUTY), the frames as a --cpu1 stand-in session's, a changed AVM_SCA id refused; and the
+// rule the starts are read by on the three blocks (src/fw/facts.mjs taskStarts; docs/hle-gaps/4.6.md 4.6.27)
+if (take("CPU 1 natively on E146 and E147")) {
+  const others = await Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_cpu1.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`CPU 1 natively on E146 and E147: ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
+  bad += others.filter(([, rc]) => rc !== 0).length;
+}
 // the native cores in the debug API on E143: core:N and trace:PC@N through bin/session.mjs, the run with them the run
 // without (docs/hle-gaps/4.6.md 4.6.25)
 if (take("the native cores in the debug API (core:N, trace:PC@N)")) {

@@ -146,12 +146,20 @@ export function withBody(source, load, body) {
 // area's index names that begins with an OE head at its own address (the large-data block's twelve), walked the same
 // way; and every record of at most RECORD_MAX bytes (X, E143: the lens data lookup 0x502ae5d9 reads one of 13824 bytes;
 // 529 records, 3.1 MB, in the large-data block). A record above it (the large-data block's largest are megabytes) is
-// not kept: a read of it from the extract throws. skip: the load addresses of areas whose body the lab holds itself
-// (the resource block, env.resBlock), whose head and tail only are kept. read(addr, n): a NAND reader (nandSource's or
-// nandSourceAsync's). {areas, spans: [[addr, bytes]]}, the spans in address order, merged where they overlap.
+// not kept, and a read of it from the extract throws, but for those KEPT_RESOURCES names. skip: the load addresses of
+// areas whose body the lab holds itself (the resource block, env.resBlock), whose head and tail only are kept.
+// read(addr, n): a NAND reader (nandSource's or nandSourceAsync's). {areas, spans: [[addr, bytes]]}, the spans in
+// address order, merged where they overlap.
 export const RECORD_MAX = 0x10000;
-const INDEX_MAX = 0x10000;
-export async function nandExtract(areas, read, { skip = [] } = {}) {
+const INDEX_MAX = 0x10000, LARGE_DATA_FLAGS = 0x0106;
+// The records above RECORD_MAX the extract keeps, by the resource id the firmware asks with, wherever the body's index
+// puts them: type 0x8000 + k is the large-data block's sub-index the firmware's byte map gives for k - 1 (E143
+// 0x602a49e3, res_size 0x501a97bd..0x501a97e5, D), sub here (test_resnand.mjs checks it against that map); id: the
+// entry in it.
+//   0x8001, 0  Grainy Film's grain, 1536 x 1536 bytes: the cached texture builder's build asks its size and reads it
+//              (E143 0x504ac425 and 0x504ac464, E147 0x504ae099, D; docs/hle-gaps/4.3.md 4.3.49, 4.8.md 4.8.43)
+export const KEPT_RESOURCES = [{ type: 0x8001, id: 0, sub: 0 }];
+export async function nandExtract(areas, read, { skip = [], keep = KEPT_RESOURCES } = {}) {
   const ranges = [];
   const add = (a, n) => { if (n > 0) ranges.push([a, a + n]); };
   const isBlock = async (address, size) => {
@@ -159,23 +167,24 @@ export async function nandExtract(areas, read, { skip = [] } = {}) {
     const h = await read(address, NAND_HEAD);
     return !!h && h[0] === 0x4F && h[1] === 0x45 && u32(h, 8) === address;
   };
-  const walkIndex = async (at, end, sub) => {
+  // sub: the block's index may name sub-blocks; kept(number, entry): the record is one of keep's
+  const walkIndex = async (at, end, sub, kept) => {
     const chunk = await read(at, Math.min(end - at, INDEX_MAX));
     const first = nandIndex(chunk.subarray(0, NAND_HEAD + INDEX_ENTRY)).entries[0];
     if (!first) { add(at, NAND_HEAD); return; }
     const len = first.address - at;
     if (len < NAND_HEAD + INDEX_ENTRY || len > chunk.length) throw new NandError(`NAND: the index at ${h8(at)}: its first entry's data at ${h8(first.address)}`);
     add(at, len);
-    for (const { address, size } of nandIndex(chunk.subarray(0, len)).entries) {
+    for (const [i, { address, size }] of nandIndex(chunk.subarray(0, len)).entries.entries()) {
       if (address < at + len || address + size > end) continue;
-      if (sub && await isBlock(address, size)) await walkIndex(address, address + size, false);
-      else if (size <= RECORD_MAX) add(address, size);
+      if (sub && await isBlock(address, size)) await walkIndex(address, address + size, false, (id) => kept(i, id));
+      else if (size <= RECORD_MAX || (!sub && kept(i))) add(address, size);
     }
   };
   for (const a of areas) {
     add(a.load, NAND_HEAD);
     add(a.load + a.size - NAND_HEAD, NAND_HEAD);
-    if (!skip.includes(a.load)) await walkIndex(a.load, a.load + a.size, true);
+    if (!skip.includes(a.load)) await walkIndex(a.load, a.load + a.size, true, (sub, id) => a.flags === LARGE_DATA_FLAGS && keep.some((k) => k.sub === sub && k.id === id));
   }
   ranges.sort((x, y) => x[0] - y[0]);
   const merged = [];
@@ -233,7 +242,7 @@ export function extractSource(x) {
           return b.slice(addr - a, addr - a + n);
         }
       }
-      throw new NandError(`NAND: ${h8(addr)}+${n} is not in this host's extract of the NAND (src/fw/nand.mjs nandExtract: the heads, the indexes and the records of at most ${RECORD_MAX} bytes)`);
+      throw new NandError(`NAND: ${h8(addr)}+${n} is not in this host's extract of the NAND (src/fw/nand.mjs nandExtract: the heads, the indexes, the records of at most ${RECORD_MAX} bytes and KEPT_RESOURCES)`);
     },
   };
 }

@@ -686,6 +686,21 @@ export async function cardTests() {
     ok(JSON.stringify(gone) === JSON.stringify([OPFS.NVRAM_DIR, pdir]) && JSON.stringify(Object.keys(fake.dump())) === JSON.stringify([`firmware-${MODEL}/manifest.json`, 'nvram-E999/nvram.json']),
       `clearNvram: removed ${JSON.stringify(gone)}, left ${JSON.stringify(Object.keys(fake.dump()))}`);
   } finally { restore(); }
+  // the firmware cache (web/opfs.mjs current): a cache whose NAND extract is not the one the model's digest names (made
+  // before the extract kept Grainy Film's grain) counts as none, with no error, and store() replaces it; the control:
+  // the same manifest with the digest of now is the cache
+  {
+    const M = MODELS[MODEL], man = (sha256) => JSON.stringify({ version: OPFS.VERSION, rom: { len: 1, sha256: M.rom_sha256 }, res: { len: 1, sha256: M.res_sha256 }, nand: M.res_nand ? { len: 1, sha256 } : null });
+    const root = new FakeDir().seed({ [`firmware-${MODEL}/manifest.json`]: man('7fd5aabf24eccbae6aa7df9ae969e1beea46b821612ce23a04b08032cd4cb5e8'), [`firmware-${MODEL}/nand.bin`]: 'old' }), back = installFakeOpfs(root);
+    try {
+      const old = await OPFS.info(), loaded = await OPFS.load(nodeHash);
+      ok(!!M.res_nand && old === null && loaded === null, `a cache with an older NAND extract is not used: ${JSON.stringify(old)} ${JSON.stringify(loaded)}`);
+      const b = new Uint8Array([1, 2, 3]);
+      await OPFS.store(b, b, { bin: { name: M.bin, size: 3 } }, nodeHash, { rom: M.rom_sha256, res: M.res_sha256, nand: M.res_nand?.extract_sha256 }, b);
+      const now = await OPFS.info();
+      ok(now?.nand?.sha256 === M.res_nand?.extract_sha256 && root.dump()[`firmware-${MODEL}/nand.bin`] === '\x01\x02\x03', `store() puts the new extract in its place: ${JSON.stringify(now)}`);
+    } finally { back(); }
+  }
   ok(OPFS.unsupported() !== null, 'the fake OPFS taken away again');
   // web/args.mjs: the page's creative_dial as play.mjs's --creative-dial reads it: decimal digits the position, any
   // other text left as text for the session to refuse (Number() made '' position 0)

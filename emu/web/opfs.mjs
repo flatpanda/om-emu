@@ -14,13 +14,18 @@
 // refuses (WebKitGTK 2.54 with its Storage API switched on: getDirectory rejects with UnknownError in an automation
 // session, createSyncAccessHandle with NotSupportedError outside one; docs/model-survey.md finding 78). The Worker then
 // runs from the .BIN alone.
-import { checkFirmware, checkNand } from '../src/fw/labfw.mjs';
-import { MODEL } from '../src/fw/model.mjs';
+import { checkFirmware } from '../src/fw/labfw.mjs';
+import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 
 export const DIR = `firmware-${MODEL}`;
 export const FILES = { rom: 'rom.bin', res: 'res.bin', nand: 'nand.bin', manifest: 'manifest.json' };
 // 2: the NAND extract added (a cache of version 1 has none: it is not used, and the .BIN is asked for again)
 export const VERSION = 2;
+// Whether a manifest's cache is one this page boots from: its version, and its NAND extract's digest the model's of now
+// (MODELS res_nand.extract_sha256). A cache made before the extract kept what it keeps now is not used: the cache holds
+// no other block of the NAND to make it again from, so the .BIN is asked for as at a first visit, and store() puts the
+// new extract in its place.
+const current = (m) => m?.version === VERSION && (m.nand?.sha256 ?? null) === (MODEL_INFO.res_nand?.extract_sha256 ?? null);
 // The directories of the cache before it was named by model alone (E143's was om1-firmware, another model's
 // om1-firmware-<code>): one whose manifest has this model's digests is moved to DIR the first time DIR is missing, so
 // the rename neither asks for the .BIN again nor strands its blocks in OPFS; one with another body's is left to it.
@@ -84,20 +89,20 @@ export async function store(rom, res, meta, createHash, sha = {}, nand = null) {
   await put(d, FILES.manifest, new TextEncoder().encode(JSON.stringify(manifest)));
   return manifest;
 }
-// The manifest, or null when nothing is cached.
+// The manifest, or null when nothing is cached that this page boots from (current).
 export async function info() {
   try {
     const d = await dir(false);
     const m = JSON.parse(new TextDecoder().decode(await get(d, FILES.manifest)));
-    return m.version === VERSION ? m : null;
+    return current(m) ? m : null;
   } catch { return null; }
 }
-// {rom, res, nand, manifest} from the cache, verified, or null when nothing (or an old version) is cached. nand: the
-// NAND extract's bytes (null on a body without one), its digest the model's (src/fw/labfw.mjs checkNand).
+// {rom, res, nand, manifest} from the cache, verified, or null when nothing (or an older cache, info) is cached. nand:
+// the NAND extract's bytes (null on a body without one), its digest the model's (current).
 export async function load(createHash) {
   const m = await info();
   if (!m) return null;
-  try { checkFirmware(m.rom?.sha256, m.res?.sha256); checkNand(m.nand?.sha256 ?? null); } catch (e) { await clear(); throw new Error(`OPFS cache: ${e.message} (cleared)`); }
+  try { checkFirmware(m.rom?.sha256, m.res?.sha256); } catch (e) { await clear(); throw new Error(`OPFS cache: ${e.message} (cleared)`); }
   const d = await dir(false);
   const rom = await get(d, FILES.rom), res = await get(d, FILES.res), nand = m.nand ? await get(d, FILES.nand) : null;
   for (const [k, b] of [['rom', rom], ['res', res], ...(nand ? [['nand', nand]] : [])]) {

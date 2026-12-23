@@ -167,7 +167,7 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // res_size and res_read; slot, where USTART_L loads sound 0; erase, the NAND access's erase operation; sound {load,
 // guard, end}, the sound area's address, the flash access guard's window for its writes, and the most of it a host's
 // image may cover; extract_sha256, the digest of the NAND extract the hosts keep (src/fw/labfw.mjs labNand; on node
-// unpacked/<code>/<bin>.nand.bin, nandPath). A body without it (or a host without env.nand) keeps the tables at 0
+// unpacked/<code>/<bin>.nand2.bin, nandPath). A body without it (or a host without env.nand) keeps the tables at 0
 // `power_native`: the power manager starts at the play bring-up and the power lever's off runs the firmware's own
 // power-off to its last write (src/lab/power.mjs H-PWRSTART, S-IOEXP, S-SHUTDOWN, H-POWER; docs/hle-gaps/4.7.md 4.7.4), at
 // the addresses src/fw/facts.mjs powerOff reads (fact 'power.off'); given for a body whose power-off is known to run so
@@ -278,11 +278,11 @@ export const MODELS = {
     // for it (0x50000735: writes and erases in 0x4e420000..0x4e460000) (D); end: the guard's next window, the RAM log
     // at 0x4e820000 (D), taken as the most a host's image may cover (I: the area's real extent is not known);
     // extract_sha256: the digest of the NAND extract the hosts keep (src/fw/labfw.mjs labNand, src/fw/nand.mjs
-    // nandExtract over this .BIN: 556 spans, 3,462,854 bytes, X)
+    // nandExtract over this .BIN: 557 spans, 5,822,171 bytes, X)
     res_nand: {
       loader: 0x501A8CA0, size: 0x501A976D, read: 0x501A921F, slot: 0xA4000000, erase: 0x10300,
       sound: { load: 0x4E420000, guard: [0x4E420000, 0x4E460000], end: 0x4E820000 },
-      extract_sha256: '7fd5aabf24eccbae6aa7df9ae969e1beea46b821612ce23a04b08032cd4cb5e8',
+      extract_sha256: 'd1bb5199e8621fc3dcbfd8393519393f75c4f7cbd723e7a493c9858d5cda6fa5',
     },
     // 0x5000314c / 0x50003156 run the heap's get 0x5000319c / release 0x50003466 with pool 2, whose block size is 16512
     // (the table 0x60029908) and whose memory is 0x62424700.. (0x50003211), S-HEAP's (D)
@@ -621,11 +621,11 @@ export const MODELS = {
     // (0x501ada85: 0x4e3e0000, E143's 0x4e420000; the loader's tables and its eleven sub-indexes, src/fw/facts.mjs
     // resTables); guard, the flash access guard 0x50000735's window for it (0x4e3e0000..0x4e420000, the window below
     // E143's); end, the guard's next window, the RAM log at 0x4e820000 as E143's (the area's real extent is I);
-    // extract_sha256: src/fw/nand.mjs nandExtract over this .BIN (561 spans, 3,702,566 bytes, X)
+    // extract_sha256: src/fw/nand.mjs nandExtract over this .BIN (562 spans, 6,061,883 bytes, X)
     res_nand: {
       loader: 0x501ADA65, size: 0x501AE532, read: 0x501ADFE4, slot: 0xA4000000, erase: 0x10300,
       sound: { load: 0x4E3E0000, guard: [0x4E3E0000, 0x4E420000], end: 0x4E820000 },
-      extract_sha256: '5bde705136ba26e45a71f63611a17cf5511d908e83f52cb9b3be7d8ea2a70a92',
+      extract_sha256: '2a68d594f6c2242212e8acd164a035b69b9ed8815fdc1fd034c8f3ff2201c4bf',
     },
     // the SCPU's block at file offset 0x0e520000, byte-identical to E143's (docs/om1-scpu-spec.md section 2; D: the same
     // sha256), so E143's pins and gate
@@ -793,12 +793,12 @@ export const MODELS = {
     // erase operation 0x10300 (the type-2 write path's, 0x501b682f); the sound area: load, the loader's first read
     // (0x501b5a79: 0x4e3e0000, as E146's; its tables and eleven sub-indexes, src/fw/facts.mjs resTables); guard, the
     // flash access guard 0x50000724's window for it (0x4e3e0000..0x4e420000); end, the RAM log at 0x4e820000 as E143's
-    // (the area's real extent is I); extract_sha256: src/fw/nand.mjs nandExtract over this .BIN (559 spans, 3,522,305
+    // (the area's real extent is I); extract_sha256: src/fw/nand.mjs nandExtract over this .BIN (560 spans, 5,881,622
     // bytes, X)
     res_nand: {
       loader: 0x501B5A59, size: 0x501B6526, read: 0x501B5FD8, slot: 0xA4000000, erase: 0x10300,
       sound: { load: 0x4E3E0000, guard: [0x4E3E0000, 0x4E420000], end: 0x4E820000 },
-      extract_sha256: '7add9e8cefe5bef85d6248d0d22e00f1c8a6e086879c8737de03d131139f642e',
+      extract_sha256: '327182226aeb4dc9aee9ab99d318121ca7e64658e0b67dc2759c5acb0bb6a08f',
     },
     // property 4513 (the output device) reads the play path makes from one more site than E143's GUI (X)
     prop_sites: [0x503DAF24],
@@ -1790,7 +1790,10 @@ export const MODELS = {
 export const codeOf = (m) => 'E' + m.bin.slice(6, 9);
 export const romPath = (m) => `unpacked/${codeOf(m)}/${m.bin}.blk00000000.OE.0100.bin`;
 export const resPath = (m) => `unpacked/${codeOf(m)}/${m.bin}.${m.res_block}`;
-// the NAND extract of a body that gives res_nand (src/fw/labfw.mjs labNand, made at provisioning), else null
-export const nandPath = (m) => (m.res_nand ? `unpacked/${codeOf(m)}/${m.bin}.nand.bin` : null);
+// the NAND extract of a body that gives res_nand (src/fw/labfw.mjs labNand, made at provisioning), else null. The name
+// changes with what nandExtract keeps (2: Grainy Film's grain, until then .nand.bin), so an extract an older checkout
+// made is not taken for this one's: it counts as missing and is made again (host/firmware.mjs provision), and the older
+// file stays for a checkout that shares the directory
+export const nandPath = (m) => (m.res_nand ? `unpacked/${codeOf(m)}/${m.bin}.nand2.bin` : null);
 // the SCPU block of a body that gives scpu_lle, else null
 export const scpuPath = (m) => (m.scpu_lle ? `unpacked/${codeOf(m)}/${m.bin}.${m.scpu_lle.block}` : null);

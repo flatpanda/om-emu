@@ -33,8 +33,8 @@
 //   lab clock moves only by the lab's doorbells), lang CODE (play's --lang; default 'en', validated against the model's supported
 //   languages and kept across restart), osdErrors 'fail' (a step with an OSD engine refusal fails; the default on OSD_FAIL_BODIES) |
 //   'report' (the default on the other bodies), nand 'extract' (the default: unpacked/<code>'s NAND extract, whose
-//   records stop at 64 KiB) | 'bin' (the whole NAND read from the model's .BIN, checks/lib/env.mjs loadNandBin: a
-//   record the extract does not keep, such as E147's Grainy Film texture source, docs/hle-gaps/4.3.md 4.3.49),
+//   records stop at 64 KiB but for Grainy Film's grain, src/fw/nand.mjs KEPT_RESOURCES) | 'bin' (the whole NAND read
+//   from the model's .BIN, checks/lib/env.mjs loadNandBin: a record the extract does not keep),
 //   out DIR (session-N.json logs; relative paths of the tokens resolve
 //   against it), settle MS (the lab time after a press, a dial or a switch; default 600), tokens [TEXT...]
 //   (checked before the boot: a token the grammar or the model does not have throws TokenError), say(line) (the human

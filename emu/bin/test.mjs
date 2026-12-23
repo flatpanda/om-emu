@@ -2019,9 +2019,9 @@ if (take("Caduceus look code by calls")) {
 }
 // E147's still set-up (test_stillsetup.mjs): a shot at each creative-dial position, the constructor the picture mode
 // selects; stock Grainy Film's texture build at S2 on E147 and E143 (S-PIPETEX, S-PROCOPY; the whole NAND from the
-// .BIN); on E143 Grainy Film after a normal shot, chosen by keys on the Super Control Panel, and the control, the raw
-// settings write, which ends in MM's named stall (docs/hle-gaps/4.3.md 4.3.54, 4.3.66); with OM_CADUCEUS, Caduceus'
-// .hook_su run by S2 at COLOR and its Grain route's texture; each in a process of its own
+// .BIN, and the extract); on E143 Grainy Film after a normal shot, chosen by keys on the Super Control Panel, and the
+// control, the raw settings write, which ends in MM's named stall (docs/hle-gaps/4.3.md 4.3.54, 4.3.66); with
+// OM_CADUCEUS, Caduceus' .hook_su run by S2 at COLOR and its Grain route's texture; each in a process of its own
 if (take("E147's still set-up")) {
   const one = (arg, m = 'E147') => spawnPool(process.execPath, [new URL('../test/test_stillsetup.mjs', import.meta.url).pathname, arg], { env: { ...process.env, OM_EMU_MODEL: m } });
   const [r, g, g3, a3, c] = await Promise.all([one('--session'), one('--grain'), one('--grain', 'E143'), one('--grain-after', 'E143'), process.env.OM_CADUCEUS ? one('--caduceus') : null]);
@@ -2030,6 +2030,17 @@ if (take("E147's still set-up")) {
   [...(r.status === 0 ? [] : lines(r)), ...(g.status === 0 ? [] : lines(g)), ...(c === null || c.status === 0 ? [] : lines(c))].forEach((l) => console.log('  ', `E147: ${l.trim()}`));
   [...(g3.status === 0 ? [] : lines(g3)), ...(a3.status === 0 ? [] : lines(a3))].forEach((l) => console.log('  ', `E143: ${l.trim()}`));
   bad += (r.status === 0 ? 0 : 1) + (g.status === 0 ? 0 : 1) + (g3.status === 0 ? 0 : 1) + (a3.status === 0 ? 0 : 1) + (c === null || c.status === 0 ? 0 : 1);
+}
+// Grainy Film with the NAND extract every host keeps (test_stillsetup.mjs; docs/hle-gaps/4.8.md 4.8.43): by the
+// camera's own controls on E143, E146 and E147, and E146's texture build as the block above runs E143's and E147's
+if (take("Grainy Film by its controls (E143, E146, E147)")) {
+  const run = (m, arg) => spawnPool(process.execPath, [new URL('../test/test_stillsetup.mjs', import.meta.url).pathname, arg], { env: { ...process.env, OM_EMU_MODEL: m } });
+  const runs = [['E143', '--grain-detent'], ['E146', '--grain-detent'], ['E147', '--grain-detent'], ['E146', '--grain']].map(([m, arg]) => [m, arg, run(m, arg)]);
+  for (const [m, arg, p] of runs) {
+    const r = await p;
+    console.log(`Grainy Film (${m} ${arg}): ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { (r.stdout + r.stderr).trim().split('\n').forEach((l) => console.log('  ', l.trim())); bad += 1; }
+  }
 }
 // H-SHOTALLOC over 20 consecutive pictures (test_shotalloc.mjs): TAKE's shot table and MM's handles left as found
 // after each, on E143, E146 and E147, each in a process of its own; with the session's default white balance

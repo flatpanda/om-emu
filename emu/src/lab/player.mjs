@@ -601,6 +601,8 @@ export class Player {
     const used = [this.session?.uiin_init ? 'H-UIININIT' : 'H-UIINRING', 'H-UIIN', 'S-KEYBITS', 'H-G4SET', ...(this.session?.encoder ? ['H-ENCINIT', 'A-ENC-1'] : ['H-DIALSTEP']), ...(this.js_wired() ? ['H-JSINJECT'] : []), 'SWITCH', 'H-POWER', 'S-HEAP',
       'S-TAKEOVER', 'H-CONNECT', 'H-EYESTATE', 'H-IPIINIT', 'A-IPI', ...(this.session?.cpu2 ? CPU2_STAND_INS : ['S-CPU2']),
       ...(this.session?.cpu3 ? CPU3_STAND_INS.filter((x) => x !== 'S-DISPQ3' || !this.session.lab?.display_task) : []), ...(this.session?.cpu1 ? CPU1_STAND_INS.filter((x) => x !== 'H-SEG910' || this.session.cpu1.segs_after8.length) : [])];
+    if (this.session?.cpu1?.dsp?.ready) used.push('H-DSPINIT', 'S-DSPLOAD');                 // CPU 1's AF second stage asked for (dspeng.mjs)
+    if (this.session?.cpu1?.dsp?.unit?.runs) used.push('S-DSPENG', 'A-DSPENG-1');
     if (a.x_mutant !== 'no-aeinit') used.push('H-AEINIT');
     if ((a.a15 ?? 'auto') !== 'off') used.push('A15');
     if (this.session?.lab) used.push('H-IRQSTUB');                                        // interrupts at any boundary (kernel.mjs)

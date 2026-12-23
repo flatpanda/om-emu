@@ -74,6 +74,7 @@ import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
 import { Cpu2, CPU2_QUANTUM, CPU2_TASKS } from './cpu2.mjs';
 import { STUB } from './display.mjs';
+import { DspLab } from './dspeng.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { i32, i16, pack } from '../util/bytes.mjs';
 
@@ -158,14 +159,15 @@ export const DBG_OUT_START = [A(0x60042CEC), A(0x50024931), A(0x5012A5E8), 'DBG_
 export const DBG_OUT_LOOP = A(0x5012A631), DBG_OUT_RECV = A(0x5012A5FA), DBG_OUT_LINE = A(0xA32D4BC4);
 // H-CPU1TASKS: the CPU 1 tasks CPU 0's boot stages start (cores spec 3.7; the OlyTaSt sites of the id words, D), in the
 // boot's order, [task id word, its start site, entry, name, the site of the module init the stage calls before it, or
-// null]: SYS_WDT_CPU1 (stage 0, 0x50023fef), the DSP request service's three tasks (USTART2 0x501e917a..0x501e91b0;
-// the driver 0x504266fa drives the engine at 0x9d000000 + ch << 23 on a request, docs/hle-gaps/4.6.md 4.6.14), the
-// AF second stage's four (USTART3 0x501e9570..0x501e962d, after its AF module init 0x508bede6 at 0x501e9533, which
-// sets the AF work buffers' bases 0xa33cf904.. (0x50953235) that FCS_IP_2NDCPU_SUB clears at its start), FACE_BEAUTY
-// (USTART3's SDET stage, its init 0x50512a3c at 0x501e96c2), the GPU's C3D_EXE and C3D_UPDATE (USTART5
-// 0x501ea1d9, 0x501ea1f4) and the A53's power manager SYS_CA53_PWR_MNG (USTART_L 0x500243b6 after its stage 8 wait
-// 0x5002435c, its init 0x5003cc38 at 0x500243af with A-CA53OFF's window; its place among USTART5's starts, which also
-// follow stage 8, is I); a row's sixth element is the stub window [base, size, tag] open while its init runs. A body
+// null]: SYS_WDT_CPU1 (stage 0, 0x50023fef), the DSP request service's three tasks (USTART2 0x501e917a..0x501e91b0; the
+// driver 0x504266fa drives the engine at 0x9d000000 + ch << 23 on a request, docs/hle-gaps/4.6.md 4.6.14; its init and
+// the AF's job, src/lab/dspeng.mjs), the AF second stage's four (USTART3 0x501e9570..0x501e962d, after its AF module
+// init 0x508bede6 at 0x501e9533, which sets the AF work buffers' bases 0xa33cf904.. (0x50953235) that FCS_IP_2NDCPU_SUB
+// clears at its start), FACE_BEAUTY (USTART3's SDET stage, its init 0x50512a3c at 0x501e96c2), the GPU's C3D_EXE and
+// C3D_UPDATE (USTART5 0x501ea1d9, 0x501ea1f4) and the A53's power manager SYS_CA53_PWR_MNG (USTART_L 0x500243b6 after
+// its stage 8 wait 0x5002435c, its init 0x5003cc38 at 0x500243af with A-CA53OFF's window; its place among USTART5's
+// starts, which also follow stage 8, is I); a row's sixth element is the stub window [base, size, tag] open while its
+// init runs. A body
 // whose block starts no task of a row's name has not that task and the row is left out (boot_start): FACE_BEAUTY on
 // E146 and E147, whose USTART3 has no face beauty stage (D; the addresses at src/fw/models.mjs FACE_BEAUTY_NONE)
 export const CPU1_STARTS = [
@@ -346,6 +348,7 @@ export class Cpu1 {
     this.segments_after8();
     this.start_tasks();
     this.av_init();
+    this.dsp = new DspLab(this);                                        // H-DSPINIT, S-DSPLOAD (src/lab/dspeng.mjs)
   }
   // H-CPU1SEG8: the segment step posted from CPU 0 with CREQ(1, step, 8) as USTART_L2 posts it, run by CPUCALL_CPU1
   // in its task context, with A-DBGSUP's window open while it runs

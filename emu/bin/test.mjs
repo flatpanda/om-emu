@@ -451,6 +451,15 @@ if (take("the play module's pre-reduction codes 3 (E143)")) {
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
 }
+// the user's own photos in playback on E143 (test_playphoto.mjs playPhotoSession, docs/hle-gaps/4.8.md 4.8.43): a 4:2:0
+// file, one above 0x80000 bytes and one of an odd size, put on the card behind host/photo.mjs's header
+if (take("the user's photos in playback (E143)")) {
+  const { photoUnits, playPhotoSession } = await import('../test/test_playphoto.mjs');
+  const u = photoUnits(), r = await playPhotoSession();
+  console.log(`the user's photos in playback (E143): the header ${u.checks - u.bad.length}/${u.checks}; in play ${r.checks - r.bad.length}/${r.checks}`);
+  [...u.bad, ...r.bad].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + r.bad.length;
+}
 // PLAY and INFO of a file above the loader's 0x40000 bytes on E143 (test_playmod.mjs playPartsSession, H-TESTFRAME,
 // docs/hle-gaps/4.1.md 4.1.51): the stream's limit, the codec's stop at it and the go on with the rest
 if (take("the play module's stream in parts (E143)")) {

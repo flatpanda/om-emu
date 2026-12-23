@@ -74,7 +74,7 @@ const tester = () => { const bad = []; let checks = 0; return { bad, get checks(
 const ZZ = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42,
   49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63];
 const AC_SYMBOLS = (() => { const v = [0x00, 0xf0]; for (let r = 0; r < 16; r++) for (let s = 1; s <= 10; s++) v.push(r << 4 | s); return v; })();
-function encodeJpeg(w, h, planes, [hs, vs], q) {
+export function encodeJpeg(w, h, planes, [hs, vs], q) {
   const out = [];
   let acc = 0, n = 0;
   const put = (code, len) => { for (let i = len - 1; i >= 0; i--) { acc = acc << 1 | ((code >> i) & 1); if (++n === 8) { out.push(acc); if (acc === 0xff) out.push(0); acc = 0; n = 0; } } };
@@ -130,7 +130,7 @@ function encodeJpeg(w, h, planes, [hs, vs], q) {
     ...seg(0xda, [3, 1, 0x00, 2, 0x00, 3, 0x00, 0, 63, 0]), ...out, 0xff, 0xd9]);
 }
 // a picture with edges, ramps and texture: Y, Cb, Cr planes of w x h
-function picture(w, h) {
+export function picture(w, h) {
   const p = [new Uint8Array(w * h), new Uint8Array(w * h), new Uint8Array(w * h)];
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     p[0][y * w + x] = ((x * 5 + y * 3) & 255) ^ ((x >> 3 ^ y >> 2) & 1 ? 0x55 : 0) ^ ((x * 7919 + y * 104729) >> 4 & 15);

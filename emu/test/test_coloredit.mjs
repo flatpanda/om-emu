@@ -9,13 +9,14 @@
 //                 source's size, its luma the source's within the encoder's step (the control: the source upside down),
 //                 its chroma the tone's one pair (128, 128; 117, 141) or, for Saturation, 1.5 times the source's distance
 //                 from 128 (the control: the source's own chroma); the source's file and the files before it unchanged.
+//                 The file's second picture, 1600 x 1064 (the scaled encode), has the edited picture's means.
 //                 On E143 the requests as the GUI sends them: start 133, canColor 136, the preview 263, the save 142
 //   node emu/test/test_coloredit.mjs   (with OM_EMU_MODEL=E146 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
 
 export const COLOUR_EDIT_BODIES = ['E143', 'E146', 'E147'];
-const W = 1616, H = 1080, MCU_ROWS = H / 8;
+const W = 1616, H = 1080, MCU_ROWS = H / 8, SMALL = [1600, 1064];
 const SINGLE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE', WIZARD = 'SS_MENU_MAIN/ID_ST_WIZARD_MENU_ENTRY';
 // E143's asynchronous execute (the request at its +236) and synchronous set-up (d0), as in test_erase.mjs
 const RSB_EXECUTE_E143 = 0x50AD26FB, SYNC_REQUEST_E143 = 0x50AD4166, RSB_REQUEST = 236;
@@ -93,6 +94,12 @@ export async function colourEditSession() {
         const chroma = c.map((p, k) => far(p, (x, r) => e.want(sc[k].samples[r * p.width + x], k))), same = c.map((p, k) => far(p, (x, r) => sc[k].samples[r * p.width + x]));
         ok(pic.width === W && pic.height === H && y.h === 2 && y.v === 1 && luma < 1 && turned > 10, `${tag}: ${added[0]} is ${pic.width} x ${pic.height}, its luma ${luma.toFixed(3)} from the source's (upside down ${turned.toFixed(1)})`);
         ok(chroma.every((d) => d < 1) && same.every((d) => d > 4), `${tag}: its Cb and Cr are ${chroma.map((d) => d.toFixed(3)).join(', ')} from the expected values (from the source's own ${same.map((d) => d.toFixed(1)).join(', ')})`);
+        // the file's last picture, which the scaled encode makes from the edited one
+        const data = after.get(added[0]).data;
+        let at = data.length - 3;
+        while (at > 0 && !(data[at] === 0xff && data[at + 1] === 0xd8 && data[at + 2] === 0xff)) at--;
+        const small = decodeJpeg(data.subarray(at)), mean = (p) => p.samples.reduce((t, v) => t + v, 0) / p.samples.length, off = small.components.map((p, k) => Math.abs(mean(p) - mean(pic.components[k])));
+        ok(at > 0 && small.width === SMALL[0] && small.height === SMALL[1] && off.every((d) => d < 1), `${tag}: the second picture at ${at} is ${small.width} x ${small.height}, its means ${off.map((d) => d.toFixed(2)).join(', ')} from the picture's`);
       }
       const used = pl.stand_ins_in_use();
       ok(used.includes('A-IMGPIPE-18') && used.includes('A-IMGPIPE-19') === (e.tint === null) && !used.includes('S-PIPETEX'), `${tag}: the stand-ins in use: ${used.filter((x) => /IMGPIPE|PIPETEX/.test(x)).join(' ')}`);

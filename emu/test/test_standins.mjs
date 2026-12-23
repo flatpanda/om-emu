@@ -3,7 +3,7 @@
 //   standinsUnits    (firmware-free, over the tables) every label stand_ins_in_use() can return has a row with a text:
 //                    the label literals of its source, and the labels it takes from elsewhere, each from its own
 //                    table (CPU 1's, CPU 2's, CPU 3's and the native play module's lists, the sub-CPU's two, PER_SIO's devices', the
-//                    recorder's by its two forms, and every MODELS body's own return_stubs and call_skips). The
+//                    recorder's (rec.mjs REC_STAND_INS), and every MODELS body's own return_stubs and call_skips). The
 //                    function's sources are pinned: a label pushed in a form this test does not read (a new list, a
 //                    computed name) fails it until the test enumerates that source. Controls: the check reports a
 //                    label without a row, an empty text and a row table without the camera application's rows (the
@@ -11,7 +11,8 @@
 //                    two tables have one; the router's /api/screens answers the rows
 //   standinsSession  (the process's model through bin/session.mjs; E147 in bin/test.mjs's child) the labels a session
 //                    reports at run time (a start, S1, S2, playback, the menu: the summary's stand_ins) each have a row;
-//                    S2 on TAKE's native still route lists neither H-TAKEFILLS nor S-EXIFPRM (4.3.55)
+//                    S2 on TAKE's native still route lists neither H-TAKEFILLS nor S-EXIFPRM (4.3.55),
+//                    nor H-SHOTALLOC, and lists S-RECREQ and S-JPEGENC (4.3.67; both routes: test_sources.mjs --routes)
 //   node emu/test/test_standins.mjs [--units] [--session]       (OM_EMU_MODEL=E147 for the OM-3)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,7 +40,7 @@ export async function standinsUnits() {
   const { SCPUDEV_LABELS } = await import('../src/lab/scpudev.mjs');
   const { SCPUM4_LABELS } = await import('../src/lab/scpum4.mjs');
   const { sioDeviceLabels } = await import('../src/lab/sio.mjs');
-  const { recStandIns } = await import('../src/lab/rec.mjs');
+  const { recStandIns, REC_STAND_INS } = await import('../src/lab/rec.mjs');
   const { MODELS } = await import('../src/fw/models.mjs');
 
   // stand_ins_in_use()'s source: its label literals, and the other forms it pushes labels in
@@ -59,22 +60,21 @@ export async function standinsUnits() {
   ok(JSON.stringify(other) === JSON.stringify(KNOWN), `stand_ins_in_use takes labels from the sources this test reads: ${JSON.stringify(other)}, read ${JSON.stringify(KNOWN)}`);
   ok((without.match(/MODEL_INFO\.(return_stubs|call_skips)/g) ?? []).join() === 'MODEL_INFO.return_stubs,MODEL_INFO.call_skips', 'the two loops over the model\'s own stand-ins');
   // those sources, each from its own table
-  const rec = (image, precon, imgpro) => recStandIns({ image, precon_by_rec: () => precon, imgpro_by_rec: () => imgpro });
   const elsewhere = { 'CPU 1': CPU1_STAND_INS, 'CPU 2': CPU2_STAND_INS, 'CPU 3': CPU3_STAND_INS, 'the play module': PLAY_NATIVE_STAND_INS, 'the sub-CPU\'s model': SCPUDEV_LABELS, 'the SCPU\'s firmware': SCPUM4_LABELS, 'PER_SIO\'s devices': sioDeviceLabels(),
-    'the recorder': [...rec(true, true, true), ...rec(true, false, false), ...rec(false, false, false)] };
+    'the recorder': REC_STAND_INS };
   for (const [what, list] of Object.entries(elsewhere)) {
     ok(list.length > 0 && list.every((x) => LABEL.test(x)), `${what}: ${list.join(' ')}`);
     for (const x of list) labels.add(x);
   }
-  // the recorder's TAKE fills by route (rec.mjs recStandIns, docs/hle-gaps/4.3.md 4.3.55): on TAKE's native still route
-  // (the session's camapp.take.still) H-TAKEFILLS with H-STBPROP and S-AFMKNT, and S-EXIFPRM, only once they ran
-  // (rec.take_fill_runs, rec.exif_params); on the stand-in route as before, from the start
-  const fillsOf = (still, fills, exif) => recStandIns({ image: true, precon_by_rec: () => false, imgpro_by_rec: () => false, fills: {}, s: { camapp: { take: { still } } }, take_fill_runs: fills, exif_params: exif })
-    .filter((n) => ['H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM'].includes(n)).join(' ');
-  const ALL4 = 'H-TAKEFILLS H-STBPROP S-AFMKNT S-EXIFPRM';
-  const byRoute = { native: fillsOf(true, 0, 0), nativeRan: fillsOf(true, 1, 1), nativeExif: fillsOf(true, 0, 1), standIn: fillsOf(false, 0, 0), standInRan: fillsOf(false, 1, 1) };
-  ok(byRoute.native === '' && byRoute.nativeRan === ALL4 && byRoute.nativeExif === 'S-EXIFPRM' && byRoute.standIn === ALL4 && byRoute.standInRan === ALL4,
-    `the recorder's TAKE fills by route: ${JSON.stringify(byRoute)}`);
+  // the recorder's list is what ran, in REC_STAND_INS's order, with the closed sessions' (rec.mjs recStandIns,
+  // docs/hle-gaps/4.3.md 4.3.67); every label rec.mjs marks as run is one of REC_STAND_INS, and each of those is marked
+  const recSrc = fs.readFileSync(path.join(EMU, 'src/lab/rec.mjs'), 'utf8');
+  const marked = new Set([...[...recSrc.matchAll(/this\.ran\.add\('([^']+)'\)/g)].map((m) => m[1]),
+    ...[...recSrc.matchAll(/for \(const n of \[([^\]]+)\]\) this\.ran\.add\(n\)/g)].flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]))]);
+  const list = (ran, before) => recStandIns({ ran: new Set(ran) }, before && new Set(before)).join(' ');
+  ok(JSON.stringify([...marked].sort()) === JSON.stringify([...REC_STAND_INS].sort()), `the labels rec.mjs marks as run are REC_STAND_INS's: ${[...marked].join(' ')}`);
+  ok(list([]) === '' && list(['S-JPEGENC', 'H-RECINIT']) === 'H-RECINIT S-JPEGENC' && list([], ['S-JPEGENC']) === 'S-JPEGENC' && list(['H-RECINIT'], ['H-RECINIT', 'S-JPEGENC']) === 'H-RECINIT S-JPEGENC',
+    `the recorder lists what ran, once, in order: '${list([])}', '${list(['S-JPEGENC', 'H-RECINIT'])}', '${list([], ['S-JPEGENC'])}'`);
   const rows = standInRows();
   ok(missingRows(labels, rows).length === 0, `${labels.size} labels a session can report, without a row: ${missingRows(labels, rows).join(' ') || 'none'}`);
   // every body's own stand-ins, in that body's rows
@@ -124,9 +124,9 @@ export async function standinsSession() {
   // the session's S2 on TAKE's native still route (the default on E143 and E147: S-STLCAP and S-TAKEPIC took the
   // still's requests, REC recorded the picture): TAKE_MAIN made the shot's fills, so neither H-TAKEFILLS nor S-EXIFPRM
   // (rec.mjs recStandIns, docs/hle-gaps/4.3.md 4.3.55)
-  const twoOf = ['H-TAKEFILLS', 'S-EXIFPRM'].filter((n) => used.includes(n));
-  ok(['S-STLCAP', 'S-TAKEPIC', 'H-RECIMAGE'].every((n) => used.includes(n)) && twoOf.length === 0,
-    `${MODEL}: the native route's S2 lists neither H-TAKEFILLS nor S-EXIFPRM: ${used.filter((n) => /STLCAP|TAKEPIC|RECIMAGE|TAKEFILLS|EXIFPRM/.test(n)).join(' ')}`);
+  const twoOf = ['H-TAKEFILLS', 'S-EXIFPRM', 'H-SHOTALLOC'].filter((n) => used.includes(n));
+  ok(['S-STLCAP', 'S-TAKEPIC', 'H-RECIMAGE', 'S-RECREQ', 'S-JPEGENC'].every((n) => used.includes(n)) && twoOf.length === 0,
+    `${MODEL}: the native route's S2 lists S-RECREQ and S-JPEGENC, and none of H-TAKEFILLS, S-EXIFPRM and H-SHOTALLOC: ${used.filter((n) => /STLCAP|TAKEPIC|RECIMAGE|TAKEFILLS|EXIFPRM|SHOTALLOC|RECREQ|JPEGENC/.test(n)).join(' ')}`);
   return t;
 }
 

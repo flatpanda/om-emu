@@ -695,7 +695,7 @@ export async function storageSession() {
     const { decodeJpeg } = await import('../refs/jpeg.mjs');
     const { readExif, jpegSegments } = await import('../refs/exif.mjs');
     const { runtime, disasm } = await import('../src/lab/hle.mjs');
-    const { encoderStream } = await import('../src/lab/rec.mjs');
+    const { encoderStream, REC_STAND_INS } = await import('../src/lab/rec.mjs');
     const { pack } = await import('../src/util/bytes.mjs');
     const card = new SdCard();
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true },
@@ -708,7 +708,8 @@ export async function storageSession() {
       // the DCF name: the file letter, the month in hex and the day of the capture's stamp (docs/hle-gaps/4.8.md 4.8.9)
       const file1 = rec ? `${DIR}/P${DATE[1].toString(16).toUpperCase()}${String(DATE[2]).padStart(2, '0')}0001.${names.ext}` : FILE1;
       if (rec) {
-        ok(pl.stand_ins_in_use().includes('H-RECFILE') && !pl.stand_ins_in_use().includes('S-RECFILE'), `${MODEL}: REC_FILE natively, S-RECFILE not in use`);
+        const early = pl.stand_ins_in_use().filter((n) => REC_STAND_INS.includes(n) && !['H-EXIFINIT', 'H-STBPROP'].includes(n));
+        ok(!pl.stand_ins_in_use().includes('S-RECFILE') && !early.length, `${MODEL}: REC_FILE natively, S-RECFILE not in use; no stand-in of the recorder's listed before a picture (docs/hle-gaps/4.3.md 4.3.67): ${early.join(' ')}`);
         const lab = pl.session.lab, at = lab.alloc(new Uint8Array(10), 4);
         lab.sim.write(at, pack('<HBBBBBBH', ...DATE, 0, 0));
         lab.call(rec.R.clock_set, { a0: at }, null, null, 2000000);
@@ -791,7 +792,7 @@ export async function storageSession() {
           const hx8 = (v) => (v == null ? String(v) : `0x${(v >>> 0).toString(16).padStart(8, '0')}`);
           // the imgpro unit's init H-RECIMGPRO's at the picture, or H-IMGPROINIT's at the start where control camapp 3
           // ran it (rec.mjs imgpro_by_rec; docs/hle-gaps/4.3.md 4.3.30)
-          ok(['H-RECSHARED', rec.imgpro_by_rec() ? 'H-RECIMGPRO' : 'H-IMGPROINIT', 'H-RECIMAGE', 'S-RECREQ', 'S-IMGPRO'].every((n) => used.includes(n)) && !used.includes('S-RECIMAGE'), `REC_IMAGE natively, S-RECIMAGE not in use: ${used.filter((n) => /REC|IMGPRO|JPEG/.test(n)).join(' ')}`);
+          ok(['H-RECFILE', 'H-RECSHARED', rec.imgpro_by_rec() ? 'H-RECIMGPRO' : 'H-IMGPROINIT', 'H-RECIMAGE', 'S-RECREQ', 'S-IMGPRO'].every((n) => used.includes(n)) && !used.includes('S-RECIMAGE'), `REC_IMAGE natively, S-RECIMAGE not in use: ${used.filter((n) => /REC|IMGPRO|JPEG/.test(n)).join(' ')}`);
           ok(rec.images.length === 1 && run.task === rec.image.task.id && run.encoded === 1 && rec.waiting(rec.image.task.id), `the encode ran once in REC_IMAGE's task (${rec.image.task.id}), which waits on its queue again: ${JSON.stringify(run && { task: run.task, encoded: run.encoded })}`);
           // S-JPEGENC from ImageParam's parameter set on, at the points the rule reads (fact rec_image encode; E146
           // and E147 since 2026-11-11): CreateParam, the create (its handle in the packet, on E146 and E147 in the
@@ -811,7 +812,7 @@ export async function storageSession() {
           // after the shot api_rec's free has left the entry's flags 0, and the lookup then gives none (its log)
           const T = rec.shot, sh = run?.shot, eb = sh?.entry ?? new Uint8Array(32), h16 = (o) => eb[o] | eb[o + 1] << 8;
           const flagsNow = T && sh ? ((b) => b[0] | b[1] << 8)(s2.lab.sim.read(T.record.table + T.record.entry * sh.id, 2)) : null;
-          ok(T && sh && used.includes('H-SHOTALLOC') && sh.id >= 1 && sh.id < T.record.ids && (sh.flags & 0x55) === 0x55 && [2, 10, 12, 16, 24].every((o) => h16(o) !== 0)
+          ok(T && sh && used.includes('H-SHOTALLOC') === !pl.session.camapp?.takepic_replies && sh.id >= 1 && sh.id < T.record.ids && (sh.flags & 0x55) === 0x55 && [2, 10, 12, 16, 24].every((o) => h16(o) !== 0)
             && sh.record === setRuns[0] && sh.record === ((eb[T.record.at] | eb[T.record.at + 1] << 8 | eb[T.record.at + 2] << 16 | eb[T.record.at + 3] << 24) >>> 0) && flagsNow === 0,
             `H-SHOTALLOC: the shot ${sh?.id} of TAKE's table (ids below ${T?.record.ids}), its flags 0x${sh?.flags?.toString(16)} (want the bits 0x55), its handles ${[2, 10, 12, 16, 24].map((o) => `+${o} 0x${h16(o).toString(16)}`).join(' ')} (each not 0), its record ${hx8(sh?.record)} the EXIF set's block ${hx8(setRuns[0])}; the entry's flags after the shot ${flagsNow} (want 0: freed)`);
           // the still path's coverage (STILL_PATH; docs/hle-gaps/4.3.md 4.3.12): each landmark's runs in the shot, the
@@ -871,16 +872,11 @@ export async function storageSession() {
           const preconRan = precon === 'H-RECPRECON' ? rec.precon_init : !rec.precon_init && !used.includes('H-RECPRECON');
           const labSets = pl.session.camapp?.take?.still ? 0 : 1;
           ok(used.includes(precon) && preconRan && rec.exif_sets === labSets && setRuns.length === 1, `the EXIF set ran natively once, after IMG_PRECON's init by ${precon} (${used.filter((n) => /PRECON|EXPINIT|EXIF/.test(n)).join(' ')}): ${rec.exif_sets} by the lab's count, ${setRuns.length} seen at its entry 0x${rec.R.exif.set.toString(16)}`);
-          // H-TAKEFILLS and S-EXIFPRM listed where they ran (rec.mjs recStandIns, docs/hle-gaps/4.3.md 4.3.55): on TAKE's
-          // native still route TAKE_MAIN made the shot's fills and the lab ran neither (both counts 0), so neither is
-          // listed; the control: the same recorder read as the stand-in route's (no still states) lists both
-          const { recStandIns } = await import('../src/lab/rec.mjs');
-          const twoOf = (list) => ['H-TAKEFILLS', 'S-EXIFPRM'].filter((n) => list.includes(n)).join(' ');
-          const offRoute = twoOf(recStandIns(Object.assign(Object.create(rec), { s: {} })));
-          ok(pl.session.camapp?.take?.still
-            ? twoOf(used) === '' && rec.take_fill_runs === 0 && rec.exif_params === 0 && offRoute === 'H-TAKEFILLS S-EXIFPRM'
-            : twoOf(used) === 'H-TAKEFILLS S-EXIFPRM' && rec.take_fill_runs === 1 && rec.exif_params === 1,
-          `H-TAKEFILLS and S-EXIFPRM in the list where they ran (${pl.session.camapp?.take?.still ? 'native' : 'stand-in'} route): '${twoOf(used)}', runs ${rec.take_fill_runs} and ${rec.exif_params}; as the stand-in route's '${offRoute}'`);
+          // H-TAKEFILLS and S-EXIFPRM listed where they ran (rec.mjs recStandIns, docs/hle-gaps/4.3.md 4.3.55, 4.3.67):
+          // on TAKE's native still route TAKE_MAIN made the shot's fills and the lab ran neither (both counts 0)
+          const twoOf = ['H-TAKEFILLS', 'S-EXIFPRM'].filter((n) => used.includes(n)).join(' '), still2 = !!pl.session.camapp?.take?.still;
+          ok(still2 ? twoOf === '' && rec.take_fill_runs === 0 && rec.exif_params === 0 : twoOf === 'H-TAKEFILLS S-EXIFPRM' && rec.take_fill_runs === 1 && rec.exif_params === 1,
+            `H-TAKEFILLS and S-EXIFPRM in the list where they ran (${still2 ? 'native' : 'stand-in'} route): '${twoOf}', runs ${rec.take_fill_runs} and ${rec.exif_params}`);
           ok(tags.join(' ') === want && x?.exif?.get(0x9010) === x?.exif?.get(0x9011) && /^[+-]\d\d:\d\d$/.test(x?.exif?.get(0x9010) ?? ''),
             `the EXIF set's values: X and Y resolution, DigitalZoomRatio, ExposureTime and FNumber ${tags.join(' ')} (want ${want}), OffsetTime ${x?.exif?.get(0x9010)}`);
           // TAKE's exposure record as S-EXIFPRM copied it: its Tv (+6) and Av (+10) the settings 41002 and 41018 as

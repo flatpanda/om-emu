@@ -658,6 +658,7 @@ export class RecFile {
                                    // stack (recFileInline's version)
     this.reply = null;             // REC_FILE's reply to the last packet's requester, taken (recFileInline's version)
     this.pictures = 0;
+    this.ran = new Set();          // the stand-ins of REC_STAND_INS that ran (recStandIns)
     this.started = false;
     this.exif_make = null;         // H-EXIFINIT run: the template's Make (exif_init)
     // REC_IMAGE natively (the rule's facts) where REC is recFile's version, REC_FILE on its flag (src/fw/facts.mjs
@@ -712,6 +713,7 @@ export class RecFile {
     lab.call(X.init, null, null, null, 2000000);
     const make = this.text(X.template + X.tags.make, 24);
     if (!make) throw new RecError(`H-EXIFINIT: the EXIF template ${h8(X.template)} has no Make after the init`);
+    this.ran.add('H-EXIFINIT');
     return (this.exif_make = make);
   }
   // H-EXIFINIT, H-RECINIT, H-RECFILE (with REC_IMAGE natively also H-RECSHARED, H-RECIMGPRO, H-RECIMAGE; with the EXIF
@@ -726,20 +728,24 @@ export class RecFile {
       if (rc !== 0) throw new RecError(`H-RECPRECON: IMG_PRECON's init ${h8(A(PRECON_INIT))} returned ${rc}`);
       this.s.settle('H-RECPRECON');
       this.precon_init = true;
+      this.ran.add('H-RECPRECON');
     }
     // REC's init returns 0, or 8191 after its error log where a part of it fails (D on E143 and E144; X: 0 on both)
     const ri = lab.call(R.init, null, null, null, 2000000).d0 | 0;
     if (ri !== 0) throw new RecError(`H-RECINIT: REC's init ${h8(R.init)} returned ${ri}`);
     this.s.settle('H-RECINIT');
+    this.ran.add('H-RECINIT');
     if (I) {
       lab.call(I.shared.init, null, null, null, 2000000);
       if (lab.sim.read(I.shared.done, 1)[0] !== 1) throw new RecError(`H-RECSHARED: REC's shared init ${h8(I.shared.init)} left its done byte ${h8(I.shared.done)} unset`);
+      this.ran.add('H-RECSHARED');
       if (this.imgpro_by_rec()) {
         const unit = lab.sim.m.devices.imgpro;
         if (!unit) throw new RecError('H-RECIMGPRO: the board has no imgpro unit (src/fw/board.mjs imgpro)');
         for (const fn of I.imgpro) lab.call(fn, null, null, null, 200000);
         if (unit.powered || unit.runs) throw new RecError(`H-RECIMGPRO: the unit's init left it ${unit.powered ? 'powered' : 'with a run'}`);
         this.imgpro_init = true;
+        this.ran.add('H-RECIMGPRO');
       }
     }
     lab.lt.allow.add(R.task.entry);
@@ -747,12 +753,14 @@ export class RecFile {
     if (rc !== 0) throw new RecError(`H-RECFILE: act_tsk(${R.task.id}) = ${rc}`);
     this.s.settle('H-RECFILE');
     if (!this.waiting()) throw new RecError(`H-RECFILE: REC_FILE (task ${R.task.id}) is not waiting on its input after its start`);
+    this.ran.add('H-RECFILE');
     if (I) {
       lab.lt.allow.add(I.task.entry);
       const [rc2] = lab.nk.svc('act_tsk', { d0: I.task.id });
       if (rc2 !== 0) throw new RecError(`H-RECIMAGE: act_tsk(${I.task.id}) = ${rc2}`);
       this.s.settle('H-RECIMAGE');
       if (!this.waiting(I.task.id)) throw new RecError(`H-RECIMAGE: REC_IMAGE (task ${I.task.id}) is not waiting on its queue after its start`);
+      this.ran.add('H-RECIMAGE');
     }
     this.st.log.push(['rec', `EXIF template Make '${make}', REC_FILE (task ${R.task.id})${I ? ` and REC_IMAGE (task ${I.task.id})` : ''} waiting`]);
   }
@@ -772,6 +780,7 @@ export class RecFile {
     if (!T) return null;
     const lab = this.lab, sim = lab.sim, e0 = lab.kernel.errors.length;
     const app = this.s.camapp?.takepic_shot?.() ?? null;
+    if (app === null) this.ran.add('H-SHOTALLOC');
     const id = app ?? lab.call(T.alloc, null, null, null, 2000000).d0 & 0xFFFF;
     const logs = () => lab.kernel.errors.slice(e0).map(([c]) => h8(c)).join(' ') || 'none';
     if (id < 1 || id >= T.record.ids) throw new RecError(`H-SHOTALLOC: ${app !== null ? 'the take-picture request names' : `api_rec's take-buffer allocation ${h8(T.alloc)} gave`} the id ${id}, no shot of TAKE's table (its error logs: ${logs()})`);
@@ -864,6 +873,7 @@ export class RecFile {
     const logs = lab.kernel.errors.slice(e0).map(([c]) => h8(c));
     if (logs.length || gains.slice(0, 4).some((v) => v === 0)) throw new RecError(`H-RECWB: rec_precon_wb_exec ${h8(W.exec)} left the record's +${W.gains}.. ${gains.slice(0, 4).join(' ')} (error logs: ${logs.join(' ') || 'none'})`);
     this.wb_runs += 1;
+    this.ran.add('H-RECWB');
     return { gains };
   }
   // H-SHOTALLOC's end: the application's free of the shot (api_rec's free natively), after which TAKE's entry is free
@@ -914,6 +924,7 @@ export class RecFile {
       const empty = []; for (let k = 0; k < S.props.count; k++) if (!sim.u32(S.props.table + 8 * k + 4)) empty.push(k);
       if (empty.length) throw new RecError(`H-STBPROP: the fill ${h8(S.props.fill)} left ${empty.length} rows of the table ${h8(S.props.table)} without a pointer (rows ${empty.slice(0, 8).join(', ')})`);
       this.stb_props = true;
+      this.ran.add('H-STBPROP');
     }
     run("StlRdy1's request to the strobe sequence", S.request, { a0: F.context, a1: pk });
     const sb = sim.read(F.context + S.status, 2), status = sb[0] | sb[1] << 8;
@@ -936,6 +947,7 @@ export class RecFile {
       if ((r.a0 >>> 0) !== shot.record) throw new RecError(`S-AFMKNT: the AF maker-note fill ${h8(P.af)} called on ${h8(r.a0)}, not the shot's record ${h8(shot.record)}`);
       for (const at of P.crop) sim.write(shot.record + at, pack('<HHHH', ...AF_AREA));
       afs += 1;
+      this.ran.add('S-AFMKNT');
       h.finish(r);
     }, 'S-AFMKNT');
     try { run('takepic', P.fn, { d0: 0, a0: F.context, a1: pk }); } finally { lab.hooks.delete(runtime(P.af)); }
@@ -944,6 +956,7 @@ export class RecFile {
     run("TAKE's third fill and its EXIF set", P.third, { d0: 0, a0: F.context, a1: pk });
     this.exif_sets += 1;
     this.take_fill_runs += 1;
+    this.ran.add('H-TAKEFILLS');
     return { record };
   }
   // S-EXIFPRM: the shot's EXIF parameter block (the shot's record where H-SHOTALLOC allocated one, else a block of the
@@ -954,7 +967,7 @@ export class RecFile {
     // fills of the record itself before its reply, where S-TAKEPIC records the picture (S-AFMKNT's crop areas among
     // them), so neither H-TAKEFILLS nor the template: the record is read as TAKE left it
     const native = !!(shot?.app && this.s.camapp?.take?.still);
-    if (!native) this.exif_params += 1;
+    if (!native) { this.exif_params += 1; this.ran.add('S-EXIFPRM'); }
     const fills = !native && this.fills && shot ? this.take_fills(shot) : null;
     if (!fills && !native) {
       lab.call(X.copy, { a0: x }, null, null, 2000000);
@@ -1031,8 +1044,10 @@ export class RecFile {
     const shot = this.shot_alloc();
     // S-RAWFRAME: the shot's Bayer buffer filled with the lab's pattern, before S-EXIFPRM and REC_PREPRO's place
     const raw = shot && this.raw_geometry() ? rawFrame(lab, shot, this.raw) : null;
+    if (raw) for (const n of ['S-RAWFRAME', 'A-RAWFRAME-1']) this.ran.add(n);
     // S-RAWTHUMB: the shot's thumbnail, a reduction of S-RAWFRAME's pattern, for REC_PREPRO's white-balance step
     const wb = raw && this.wb_geometry() ? { thumb: rawThumb(lab, shot, this.raw, this.wb.thumb) } : null;
+    if (wb) for (const n of ['S-RAWTHUMB', 'A-RAWTHUMB-1']) this.ran.add(n);
     const { x, clock, date, take, exposure } = this.exif_param(shot);
     // H-RECWB: REC_PREPRO's white-balance step in its place, after TAKE's fills and before REC_IMAGE
     if (wb) Object.assign(wb, this.wb_step(shot));
@@ -1067,6 +1082,7 @@ export class RecFile {
       if (this.raw_pictures === 0) {
         lab.call(this.recraw.cic_init, null, null, null, 2000000);             // H-CICINIT
         this.s.settle('H-CICINIT');
+        this.ran.add('H-CICINIT');
       }
       this.raw_pictures += 1;
     }
@@ -1234,6 +1250,7 @@ export class RecFile {
       const img = image(at), addr = sim.u32(img + M.addr) >>> 0;
       sim.write(img + M.size, pack('<I', J.header + stream.length));
       run.encoded += 1; run.addr = addr;
+      this.ran.add('S-JPEGENC');
       run.task = lab.lt.current() === lab.nk.tcb(I.task.id) ? I.task.id : null;
       // (each encode's SlotNo: read only where a second image is made)
       run.encodes.push({ addr, size: J.header + stream.length, slot: two ? slotNo(at) : null, task: run.task });
@@ -1294,7 +1311,7 @@ export class RecFile {
       if (!unit12 || !pipe) throw new RecError('S-IMGPRO12, S-PIPESTILL: the board has no unit 12 or no pipeline block (src/fw/board.mjs imgpro12, imgpipe)');
       pipe.still_programs(native.resizers.words);
       pipe.still = true;
-      hookWindow(lab, native, () => { run.window += 1; });
+      hookWindow(lab, native, () => { run.window += 1; this.ran.add('H-WINDOW'); });
       hooked.push(native.call);
       lab.observe(E.run, (l, r) => {
         const at = r.a0 >>> 0; ours(at, 'the run'); run.run += 1; run.id = sim.u32(image(at) + E.id) >>> 0;
@@ -1331,6 +1348,7 @@ export class RecFile {
     }, 'S-RECREQ');
     try {
       const q = sim.read(I.task.queue, 2), r = lab.call(R.packet.post, { a0: pk, d0: q[0] | q[1] << 8 }, null, null, 2000000);
+      this.ran.add('S-RECREQ');
       if (r.d0 !== 1) throw new RecError(`${who}: the post ${h8(R.packet.post)} to REC_IMAGE's queue returned ${r.d0 | 0}`);
       const t0 = lab.lab_time();
       for (;;) {
@@ -1349,6 +1367,11 @@ export class RecFile {
       for (const b of run.backs) lab.hooks.delete(b);
       if (native) pipe.still = false;
     }
+    if (unit11 && unit11.runs > u11runs0) this.ran.add('S-IMGPRO11');
+    if (unit12 && unit12.runs > u12runs0) this.ran.add('S-IMGPRO12');
+    if (this.ran.has('S-IMGPRO11') || this.ran.has('S-IMGPRO12')) this.ran.add('A-IMGPRO11-1');
+    if (native && pipe.still_n > still0) this.ran.add('S-PIPESTILL');
+    if (cic && cic.runs > cic0) for (const n of ['S-CIC', 'A-CIC-1']) this.ran.add(n);
     const y = run.reply, fills = (imgpro?.log ?? []).filter((f) => f.n > runs0);
     // S-JPEGENC's steps
     const steps = { set: run.set, ...(set && { set_status: run.set_status }), run: run.run, ...(native && { run_status: run.run_status, window: run.window, unit11: (unit11?.runs ?? 0) - u11runs0, still: pipe.still_n - still0, unit12: unit12.runs - u12runs0 }), result: run.encoded, id: run.id, handle: run.handle, released: run.released };
@@ -1385,6 +1408,7 @@ export class RecFile {
   // then lab time until REC_FILE's handler returns. Returns {header, size} from the packet
   image_lab(pk, stream) {
     const lab = this.lab, sim = lab.sim, R = this.R, J = R.jpeg, I = J.image, P = R.packet.fields, who = 'S-RECIMAGE';
+    this.ran.add('S-RECIMAGE');
     sim.write(pk + P.ImgAspect, Uint8Array.of(ASPECT));
     // REC_IMAGE's image record where the body keeps the image's address and size there (E146 and E147, which run
     // REC_IMAGE natively; none on the E144 family): REC_IMAGE's own init of it, which clears it and points the packet
@@ -1398,6 +1422,7 @@ export class RecFile {
       sim.write(addr + J.header, stream);
       sim.write(at + I.size, pack('<I', J.header + stream.length));
       encoded += 1;
+      this.ran.add('S-JPEGENC');
       h.finish(r, { d0: 0 });
     }, 'S-JPEGENC');
     if (J.fill !== null) lab.hook(J.fill, (h, r) => {
@@ -1459,21 +1484,18 @@ export class RecFile {
     return { header, size };
   }
 }
-// The stand-ins a RecFile uses (src/lab/player.mjs's list): with REC_IMAGE natively (H-RECIMGPRO where the
-// application's start did not run the image library's init; H-RECPRECON where the EXIF set runs natively and
-// H-EXPINIT did not run IMG_PRECON's init; S-RAWFRAME and A-RAWFRAME-1 with H-SHOTALLOC where its geometry and MM's
-// block are found; S-RAWTHUMB, A-RAWTHUMB-1 and H-RECWB with it where OM_EMU_REC_WB is not off and their forms are found;
-// H-WINDOW, S-IMGPRO11, S-PIPESTILL and S-IMGPRO12 where it is 'run' and unit 11's forms are found, A-IMGPRO11-1 once
-// unit 11 or unit 12 ran),
-// the E144 family's and recFileInline's with S-RECIMAGE. On TAKE's native still route (take.mjs's take_still, the
-// session's camapp.take.still) TAKE_MAIN makes the shot's fills itself: there H-TAKEFILLS (with H-STBPROP and
-// S-AFMKNT, which the Player lists from the session where they ran) and S-EXIFPRM are listed only once they ran
-// (rec.take_fill_runs, rec.exif_params; docs/hle-gaps/4.3.md 4.3.55)
-export function recStandIns(rec) {
-  const native = !!rec.s?.camapp?.take?.still;
-  const fills = rec.fills && (!native || rec.take_fill_runs > 0), exifprm = !native || rec.exif_params > 0;
-  return rec.image ? ['H-EXIFINIT', ...(rec.precon_by_rec() ? ['H-RECPRECON'] : []), 'H-RECINIT', 'H-RECSHARED', ...(rec.imgpro_by_rec() ? ['H-RECIMGPRO'] : []), 'H-RECFILE', 'H-RECIMAGE', ...(rec.shot ? ['H-SHOTALLOC'] : []), ...(rec.shot && rec.raw_geometry() ? ['S-RAWFRAME', 'A-RAWFRAME-1'] : []), ...(rec.shot && rec.wb_geometry() ? ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB'] : []), ...(rec.unit11 ? ['H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', ...(rec.lab.sim.m.devices.imgpro11?.runs || rec.lab.sim.m.devices.imgpro12?.runs ? ['A-IMGPRO11-1'] : [])] : []), ...(fills ? ['H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT'] : []), ...(exifprm ? ['S-EXIFPRM'] : []), 'S-RECREQ', 'S-JPEGENC', ...(rec.raw_pictures ? ['H-CICINIT', 'S-CIC', 'A-CIC-1'] : [])]
-    : ['H-EXIFINIT', 'H-RECINIT', 'H-RECFILE', 'S-EXIFPRM', 'S-RECIMAGE', 'S-JPEGENC'];
+// The stand-ins a RecFile can use, in the order the list gives them. Each is added to rec.ran by its own code as it
+// runs, on both of TAKE's still routes, and listed from then on: before the first picture H-EXIFINIT alone, and
+// that only where the application's start ran it (take.mjs bring_up, take_still). On TAKE's native route the shot and
+// its fills are the application's and TAKE_MAIN's, so H-SHOTALLOC, H-TAKEFILLS and S-EXIFPRM are not in the list
+// (docs/hle-gaps/4.3.md 4.3.55, 4.3.67)
+export const REC_STAND_INS = ['H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
+  'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'S-RECIMAGE', 'S-JPEGENC',
+  'H-CICINIT', 'S-CIC', 'A-CIC-1'];
+// The ones that ran (src/lab/player.mjs's list); before: those of the player's earlier sessions, whose pictures the
+// card still holds (a power cycle)
+export function recStandIns(rec, before = new Set()) {
+  return REC_STAND_INS.filter((n) => rec.ran.has(n) || before.has(n));
 }
 // The lab's JPEG as the encoder's stream: without the JFIF APP0 that follows its SOI (the file's APPn segments are the
 // header's)

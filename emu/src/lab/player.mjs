@@ -435,6 +435,7 @@ export class Player {
     this.card_out_record = false;    // the first slot empty at the first session's start: session.json's card_out
     this.opened = false;             // a session was opened (the first one's start is the log's)
     this.patch_tasks = new Set();
+    this.rec_ran = new Set();        // the recorder's stand-ins that ran in the closed sessions (rec.mjs): the card keeps their pictures
     this.scene_used = false;         // a scene input turned S-SCENE's live view on in any session (stays: S-SCENE in use)
     this.scene_published = null;     // the session's S-SCENE state at its last published frame (scene_moved)
     this.scene_published_step = 0;   // the moving layers' 1/15 s step at that frame
@@ -517,6 +518,7 @@ export class Player {
     if (this.session !== null) {
       this.publish_audio();
       this.a15_frames_closed += this.session.a15_frames;
+      for (const n of this.session.storage?.rec?.ran ?? []) this.rec_ran.add(n);
       try { this.session.close(); } finally { this.session = null; }
     }
     this.scene_published = null;                       // the next session's scene is its own
@@ -705,7 +707,7 @@ export class Player {
     if (this.session?.audio_hw) used.push('H-AUDSTART', ...(this.session.audio_hw.stood_in() ? ['S-AUDCPU2'] : []), 'S-WM8946', 'A-AUDIO-1', 'H-AUDTIME',
       ...(this.session.audio_hw.codec?.cpu2_calls ? ['A-WM8946-1'] : []),
       ...(this.session.audio_hw.port.rxStats.starts ? ['A-AUDIO-2'] : []));   // --audio on (auto on E143): the audio hardware (audiohw.mjs); with --cpu2 native both CPU 2 starts run natively and core 2's codec calls are served (A-WM8946-1); A-AUDIO-2 once the port's RX has started (src/dev/audio.mjs)
-    if (this.session?.storage) used.push('H-FILEINIT', 'H-FILECLBK', 'S-SDHOST', 'S-SDCARD', 'S-FSNAND', ...(this.session.storage.f.album_init !== null ? ['S-ALBM'] : []), ...(this.session.storage.rec ? recStandIns(this.session.storage.rec) : ['S-RECFILE']));   // the file system native on a card (storage.mjs; S-ALBM where the body has an album manager; REC_FILE natively on E143, E146, E147, the E118 family and the E144 family but E145 and E132, REC_IMAGE on E143, E146 and E147, rec.mjs)
+    if (this.session?.storage) used.push('H-FILEINIT', 'H-FILECLBK', 'S-SDHOST', 'S-SDCARD', 'S-FSNAND', ...(this.session.storage.f.album_init !== null ? ['S-ALBM'] : []), ...(this.session.storage.rec ? recStandIns(this.session.storage.rec, this.rec_ran) : ['S-RECFILE']));   // the file system native on a card (storage.mjs; S-ALBM where the body has an album manager; REC_FILE natively on E143, E146, E147, the E118 family and the E144 family but E145 and E132, REC_IMAGE on E143, E146 and E147, rec.mjs)
     if (this.session?.resnand) used.push('H-RESINIT', 'S-RESNAND');                       // the resource tables from the host's NAND (resnand.mjs)
     if (this.session?.resnand && this.session.sound_area === 'S-SOUNDRES') used.push('S-SOUNDRES');   // the lab-made sound area (soundres.mjs)
     if (this.session?.storage?.powered) used.push('S-SDPOWER');                           // a card supply request answered

@@ -79,7 +79,7 @@
 // E-M1-Miii mods.json packs, --main's resource block and a container whose only change is its version field, on
 // made-up blocks (test_mods.mjs modsUnits).
 // The Stand-ins tab's rows: one for every label a session can report in use (test_standins.mjs standinsUnits).
-// What a picture is, said at the picture: the sentences and the two pages' copies (test_sources.mjs sourcesUnits).
+// What a picture is, said at the picture: the sentences and the two pages' use of them (test_sources.mjs sourcesUnits).
 // The lab's call on a synthetic block of hand-written functions (test_slice.mjs sliceUnits).
 // The interrupt routes of the IRQs several cores attach, their lookup and the INTC-call rule on hand-written bytes
 // (test_irqroute.mjs irqRouteUnits).
@@ -237,7 +237,7 @@ report('the touch INT\'s pin 110 in pin 108\'s group: high at reset, low raises 
 report('what a firmware file is: stock, another version, modified, unknown; --main on a .BIN container; the gate\'s reasons (src/fw/identify.mjs)', await identifyUnits());
 report('E-M1-Miii mods.json packs on the run-time image, --main\'s resource block, a container whose only change is its version field (test_mods.mjs)', modsUnits());
 report('the Stand-ins tab: a row for every label a session can report in use (src/lab/playapi.mjs standInRows)', await standinsUnits());
-report('what a picture is, said at the picture: the frame\'s and a taken picture\'s sentences, the pages\' copies (src/lab/sources.mjs)', await sourcesUnits());
+report('what a picture is, said at the picture: the frame\'s and a taken picture\'s sentences, the pages\' use (src/lab/sources.mjs)', await sourcesUnits());
 report('the lab\'s call on a synthetic block: derived frames, arguments, nested calls, the saved registers, typed faults (src/lab/hle.mjs HLE.call)', await sliceUnits());
 report('the scripted session: tokens, their Player inputs, the expects on fakes, bin/session.mjs\'s usage errors (host/session.mjs)', sessionUnits());
 report('the firmware\'s setting names: the block-2 table found by its form, its refusals, the lookups by id and name (src/fw/setnames.mjs)', setnamesUnits());

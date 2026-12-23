@@ -38,9 +38,10 @@ import { blocksPresent } from './blobs.mjs';
 
 export const PROG = 'play.mjs';
 export const PAGE = path.join(REPO, 'emu/web/play.html');
-const ASSETS = {
+export const ASSETS = {
   '/ui.css': [path.join(REPO, 'emu/web/ui.css'), 'text/css; charset=utf-8'],
   '/ui.mjs': [path.join(REPO, 'emu/web/ui.mjs'), 'application/javascript; charset=utf-8'],
+  '/src/lab/sources.mjs': [path.join(REPO, 'emu/src/lab/sources.mjs'), 'application/javascript; charset=utf-8'],   // (ui.mjs imports it)
 };
 export const OUT = path.join(REPO, 'emu/out/play', MODEL);
 // The options, in the order session.json's args keep

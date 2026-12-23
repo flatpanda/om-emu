@@ -2265,7 +2265,7 @@ if (take("the Stand-ins tab's rows")) {
   [...su.bad, ...ss.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += su.bad.length + ss.bad.length + (r.status === 0 ? 0 : 1);
 }
-// what a picture is, said at the picture (src/lab/sources.mjs; test_sources.mjs): the sentences and the pages' copies,
+// what a picture is, said at the picture (src/lab/sources.mjs; test_sources.mjs): the sentences and the pages,
 // then a scripted session's shots before and after S-SCENE's live view on E143 here and on E147 in a process of its own
 if (take("what a picture is")) {
   const { sourcesUnits, sourcesSession } = await import('../test/test_sources.mjs');
@@ -2276,6 +2276,15 @@ if (take("what a picture is")) {
   console.log(`what a picture is: units ${su.checks - su.bad.length}/${su.checks}; a session's shots on E143 ${ss.checks - ss.bad.length}/${ss.checks}; E147 ${r.status === 0 ? 'ok' : 'FAILED'}`);
   [...su.bad, ...ss.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += su.bad.length + ss.bad.length + (r.status === 0 ? 0 : 1);
+}
+// the recorder's stand-ins and the picture's sentence by TAKE's route (test_sources.mjs sourcesRoutes), E143 and E147
+if (take("a picture's sources by TAKE's route")) {
+  const file = new URL('../test/test_sources.mjs', import.meta.url).pathname;
+  const runs = await Promise.all(['E143', 'E147'].map((m) => spawnPool(process.execPath, [file, '--routes'], { env: { ...process.env, OM_EMU_MODEL: m } })));
+  runs.forEach((r, k) => {
+    console.log(`a picture's sources by TAKE's route: ${['E143', 'E147'][k]} ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { console.log((r.stdout + r.stderr).trim()); bad += 1; }
+  });
 }
 // the lab's call on a synthetic block (src/lab/hle.mjs HLE.call; test_slice.mjs), without firmware
 if (take("the lab's call on a synthetic block")) {

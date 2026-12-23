@@ -76,7 +76,7 @@ export async function shotAllocSession(shots = SHOTS) {
     const s = pl.session, lab = s.lab, sim = lab.sim, rec = s.storage?.rec, T = rec?.shot;
     // the session's white-balance option: 'on' with no rec_wb given (the default, 4.3.57), 'off' with --no-wb
     ok(s.rec_wb_option() === (WB ? 'on' : 'off'), `${MODEL}: the session's white-balance option is ${s.rec_wb_option()} (want ${WB ? "'on', the default" : "'off', --no-wb"})`);
-    ok(!!T && pl.stand_ins_in_use().includes('H-SHOTALLOC'), `${MODEL}: H-SHOTALLOC is in use (a body whose rule reads TAKE's shot: fact take_shot)`);
+    ok(!!T && !pl.stand_ins_in_use().includes('H-SHOTALLOC'), `${MODEL}: a body whose rule reads TAKE's shot (fact take_shot), H-SHOTALLOC not listed before it runs (docs/hle-gaps/4.3.md 4.3.67)`);
     if (!T) return t;
     const R = T.record, flagsOf = (id) => { const b = sim.read(R.table + R.entry * id, 2); return b[0] | b[1] << 8; };
     const inUse = () => { const ids = []; for (let id = 1; id < R.ids; id++) if (flagsOf(id) !== 0) ids.push(id); return ids; };
@@ -88,12 +88,12 @@ export async function shotAllocSession(shots = SHOTS) {
     const G = rec.raw_geometry(), srcs = [];
     // (MM's bank 0 starts at 0xb8000000, inside the E143 family's 512 MiB; with --dram 384 it lies past the lab's DRAM
     // and S-RAWFRAME gives that reason)
-    const inUse0 = pl.stand_ins_in_use().includes('S-RAWFRAME'), small = DRAM !== null && DRAM < 512;
-    ok(small ? !G && !inUse0 && /outside the lab's DRAM/.test(rec.raw_skip) : !!G && inUse0,
+    const small = DRAM !== null && DRAM < 512;
+    ok(small ? !G && /outside the lab's DRAM/.test(rec.raw_skip) : !!G,
       `S-RAWFRAME ${G ? 'in use' : `not in use (${rec.raw_skip})`} on ${MODEL}${DRAM ? ` with ${DRAM} MiB of DRAM` : ''} (want: in use where the lab's DRAM holds MM's Bayer block, not in use with --dram 384)`);
     // H-RECWB with S-RAWTHUMB: in use by default (with S-RAWFRAME), not with --no-wb
-    const W = rec.wb_geometry(), wbNames = ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB'], used = pl.stand_ins_in_use();
-    ok(WB && G ? !!W && wbNames.every((n) => used.includes(n)) : !W && wbNames.every((n) => !used.includes(n)),
+    const W = rec.wb_geometry(), wbNames = ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB'];
+    ok(WB && G ? !!W : !W,
       `H-RECWB and S-RAWTHUMB ${W ? 'in use' : `not in use (${rec.wb_skip ?? 'OM_EMU_REC_WB off'})`} on ${MODEL} (want: in use by default, not with --no-wb or without S-RAWFRAME)`);
     let around = null;
     if (G) {
@@ -160,6 +160,10 @@ export async function shotAllocSession(shots = SHOTS) {
         }
       }
     }
+    // the list after the pictures: H-SHOTALLOC, and the others where they ran
+    const used = pl.stand_ins_in_use(), has = (names, on) => names.every((n) => used.includes(n) === on);
+    ok(has(['H-SHOTALLOC'], true) && has(['S-RAWFRAME', 'A-RAWFRAME-1'], !!G) && has(wbNames, !!W),
+      `after the pictures the list has H-SHOTALLOC, S-RAWFRAME ${G ? '' : 'not '}and H-RECWB ${W ? '' : 'not '}in it: ${used.filter((n) => /SHOTALLOC|RAW|RECWB/.test(n)).join(' ')}`);
     const logged = lab.kernel.errors.slice(e0).map(([c]) => c >>> 0);
     ok(!logged.includes(NO_BUFFER) && !logged.includes(NO_HANDLE),
       `over ${shots} pictures no lookup of a missing buffer is logged (TAKE's ${h8(NO_BUFFER)}: ${logged.filter((c) => c === NO_BUFFER).length}, MM's ${h8(NO_HANDLE)}: ${logged.filter((c) => c === NO_HANDLE).length})`);

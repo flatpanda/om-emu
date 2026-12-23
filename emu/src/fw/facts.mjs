@@ -3330,13 +3330,18 @@ export function exifShot(img) {
 //   (0x50024ab6); cache_init, task_vars: USTART_L's lens data cache load and task variables, `call C; mov T,a0; call;
 //   call V` (0x5002420e, 0x50024222), V the function whose instructions run to the return that ends right before
 //   LENS_MAIN's entry (0x502a5dff, its `ret [],8` at 0x502a5e34)
-// - flags {valid, attach, ready}: lens 0's data-valid and attach flags (byte arrays by lens), whose accessors lie four
-//   in a row, valid's setter and getter, then attach's, `extbu d0; mov F,a0; movbu d1,(d0,a0)` to set and `movbu
+// - flags {valid, attach, ready, lock}: lens 0's data-valid and attach flags (byte arrays by lens), whose accessors
+//   lie four in a row, valid's setter and getter, then attach's, `extbu d0; mov F,a0; movbu d1,(d0,a0)` to set and `movbu
 //   (d0,a0),d0` to get, each then `retf` (0x501269fc..0x50126a2b); the attach getter is the first call of the record
 //   getter that getLensConnection's test calls (lensRecordGetter, 0x502ac597). ready, the sync layer's lens-ready
 //   byte: its getter and clearer, `movbu (R),d0; retf; clr d0; movbu d0,(R); retf` (0x502c41a7, 0x502c41b0), end
 //   right before the predicate on the lens (0x502c41ba) that the state poll's completion calls before it writes 1 to
 //   R, `mov 1,d0; movbu d0,(R)` within READY_SPAN bytes of the call (0x502c38ef, the store 0x502c3944)
+//   lock, the halfword the lens power-on path keeps the lens lock switch in (0x502c091e: 1 where LLPSW, 0x5014c015
+//   (0x121c), does not answer 0; 0x502c0a8f and 0x502c0a29 set and clear it later): its getter and that of the byte
+//   after it, `movhu (L),d0; retf; movbu (L+2),d0; retf` (0x502c0af8, 0x502c0b01), the one such pair of which a caller
+//   goes on to the attach getter for lens 0, `clr d0; call` within LOCK_SPAN bytes (the lens state 0x50127ba2, at
+//   0x50127bd3 and 0x50127bdf)
 // - cache_area [base, size]: the lens data caches' NAND, the rows {u32 base, u32 size, 0, 0} of the flash area
 //   driver's lens-cache table that follow one another from its first, `asl 4,d2; mov d2,a1; add T,a1; mov a1,(abs32)`
 //   (0x501a9597, T 0x602a4a24: 7 areas of 0x40000 from 0x416e0000; a string follows the table)
@@ -3347,6 +3352,7 @@ export function exifShot(img) {
 const LENS_FLAG_GET = [0x14, 0xfc, 0xdc, null, null, null, null, 0xf4, 0x00, 0xde, 0x00, 0x00];
 const LENS_FLAG_SET = [0x14, 0xfc, 0xdc, null, null, null, null, 0xf4, 0x50, 0xde, 0x00, 0x00];
 const LENS_READY_PAIR = [0xfc, 0xa8, null, null, null, null, 0xde, 0x00, 0x00, 0x00, 0xfc, 0x82, null, null, null, null, 0xde, 0x00, 0x00];
+const LENS_LOCK_PAIR = [0xfc, 0xac, null, null, null, null, 0xde, 0x00, 0x00, 0xfc, 0xa8, null, null, null, null, 0xde, 0x00, 0x00], LOCK_SPAN = 20;
 const LENS_CACHE_TABLE = [0xf8, 0xc2, 0x04, 0xf1, 0xe9, 0xfc, 0xd1, null, null, null, null, 0xfc, 0x84];
 const LENS_TASK_SPAN = 0x80, LENS_VARS_SPAN = 0x100, READY_SPAN = 0x80, RECEIVE_WALK = 6;
 // Whether the `movhu (Q),d0` at offset p is a receive: its first call within RECEIVE_WALK instructions is OlyQeRd
@@ -3364,12 +3370,13 @@ export function lensDriver(img, { kcb, taSt, qerd, commandQueue }) {
   // the boot's starts: the name's load right after `movhu (W),d0; [mov imm32,a2;] exth d0; call OlyTaSt`
   const names = ['LENS_MAIN', 'LENS_ASKDATA'], addr = new Map(names.flatMap((n) => findString(img, n, { nul: true, after: true }).map((o) => [(base + o) >>> 0, n])));
   // one walk of the fc-prefixed instructions: the names' loads, LENS_COMMAND's queue word's loads and the getter-clearer
-  // pairs of a byte (the ready byte's candidates)
-  const loads = new Map(names.map((n) => [n, []])), commandLoads = [], pairs = [];
+  // pairs of a byte (the ready byte's candidates) and the getter pairs of a halfword and the byte after it (the lock's)
+  const loads = new Map(names.map((n) => [n, []])), commandLoads = [], pairs = [], lockGets = [];
   for (let p = img.indexOf(0xfc); p >= 0 && p + 6 <= img.length; p = img.indexOf(0xfc, p + 1)) {
     const v = loadAt(img, p), o2 = img[p + 1];
     if (v !== null && addr.has(v)) loads.get(addr.get(v)).push(p);
     else if (o2 === 0xac && u32(img, p + 2) === commandQueue) commandLoads.push(p);
+    else if (o2 === 0xac && bytesAt(img, p, LENS_LOCK_PAIR) && u32(img, p + 11) === u32(img, p + 2) + 2) lockGets.push(p);
     else if (o2 === 0xa8 && bytesAt(img, p, LENS_READY_PAIR) && u32(img, p + 2) === u32(img, p + 12)) pairs.push(p);
   }
   const start = (name) => {
@@ -3416,14 +3423,20 @@ export function lensDriver(img, { kcb, taSt, qerd, commandQueue }) {
     if (callsTo(img, o + LENS_READY_PAIR.length).some((c) => { for (let k = c; k < c + READY_SPAN; k++) if (bytesAt(img, k, set)) return true; return false; })) ready.push(r);
   }
   if (ready.length > 1) throw new Error(`lensDriver: ${ready.length} lens-ready bytes (${ready.map(h8).join(', ')}), want one`);
+  // the lock halfword: the getter pair one of whose callers then asks for lens 0's attach flag
+  const locks = lockGets.filter((o) => callsTo(img, o).some((c) => {
+    for (let k = c + 1; k < c + LOCK_SPAN; k++) if (img[k] === 0x00 && callAt(img, k + 1)?.to === att) return true;
+    return false;
+  })).map((o) => u32(img, o + 2));
+  if (locks.length > 1) throw new Error(`lensDriver: ${locks.length} lens lock halfwords (${locks.map(h8).join(', ')}), want one`);
   // the lens caches' NAND: the table's rows that follow one another
   const t = oneAt(img, LENS_CACHE_TABLE, 'lensDriver', 'lens-cache table reads');
-  if (command.length !== 1 || vars.length !== 1 || !flagsHold || ready.length !== 1 || t === null) return undefined;
+  if (command.length !== 1 || vars.length !== 1 || !flagsHold || ready.length !== 1 || locks.length !== 1 || t === null) return undefined;
   const table = u32(img, t + 7) - base, area = [u32(img, table), 0];
   for (let k = table; u32(img, k) === area[0] + area[1] && u32(img, k + 4) > 0 && !u32(img, k + 8) && !u32(img, k + 12); k += 16) area[1] += u32(img, k + 4);
   return {
     module_init: 0x50000000 + init.to, cache_init: 0x50000000 + callAt(img, vars[0].at - 20).to, task_vars: 0x50000000 + vars[0].to,
-    tasks: [main.entry, command[0].entry, ask.entry], exec_queue: exec, flags: { valid, attach, ready: ready[0] }, cache_area: area,
+    tasks: [main.entry, command[0].entry, ask.entry], exec_queue: exec, flags: { valid, attach, ready: ready[0], lock: locks[0] }, cache_area: area,
   };
 }
 

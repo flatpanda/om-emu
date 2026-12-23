@@ -82,7 +82,7 @@ export const LENS_COMMAND_QUEUE_E143 = 0x60043226;
 export const LENS_DRIVER_E143 = {
   module_init: 0x502A5D10, cache_init: 0x502A6371, task_vars: 0x502A5DFF,
   tasks: [0x502A5E37, 0x50115A08, 0x502A8193], exec_queue: 0x60043220,
-  flags: { valid: 0xA32D4B98, attach: 0xA32D4B9A, ready: 0xA32D4B94 }, cache_area: [0x416E0000, 0x1C0000],
+  flags: { valid: 0xA32D4B98, attach: 0xA32D4B9A, ready: 0xA32D4B94, lock: 0xA32CAAC0 }, cache_area: [0x416E0000, 0x1C0000],
 };
 export const LENS_FOCAL_NOW_E143 = 0x50129980, LENS_ZOOM_TABLE_E143 = 1164;
 export const LENS_RECORD_E143 = 0xA32CAA8C;

@@ -1614,6 +1614,18 @@ if (take("the lens focus distance")) {
   [...fu.bad, ...runs.flatMap((r) => r.lines)].forEach((x) => console.log('  ', x));
   bad += fu.bad.length + runs.filter((r) => !r.ok).length;
 }
+// S-LENS on the native TAKE route (test_lensstandin.mjs; docs/hle-gaps/4.4.md 4.4.14): the three bodies whose lens runs
+// natively by default, each in a process of its own
+if (take("the stand-in lens on the native TAKE route")) {
+  const run = async (model) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_lensstandin.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: model } });
+    return { model, ok: r.status === 0, lines: r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `${model}: ${l.trim()}`) };
+  };
+  const runs = await Promise.all(['E143', 'E146', 'E147'].map(run));
+  console.log(`the stand-in lens on the native TAKE route: ${runs.map((r) => `${r.model} ${r.ok ? 'ok' : 'FAILED'}`).join(', ')}`);
+  runs.flatMap((r) => r.lines).forEach((x) => console.log('  ', x));
+  bad += runs.filter((r) => !r.ok).length;
+}
 // S-LENS's apertures in the exposure plan, and the plan of the bodies with a built-in lens (test_lensaperture.mjs): its
 // units here, E118, E120, E122, E145, E129 and E132 each in a process of its own
 if (take("the lens apertures in the plan")) {
@@ -2600,7 +2612,7 @@ if (take("Fn-type buttons in play")) {
   bad += fk.bad.length;
 }
 // a dial turn at P: the sub dial changes MODE_EXPREV and the shown compensation, the main dial shifts the program, and
-// with +/- held the main dial changes MODE_EXPREV; with S-LENS LLPSW refuses the turn (test_dialcomp.mjs, 4.7.28). The
+// with +/- held the main dial changes MODE_EXPREV; with S-LENS unlocked LLPSW refuses the turn (test_dialcomp.mjs, 4.7.28). The
 // sign from UI_IN's count to the dial step, the factory dial test's names (main the rear dial, sub the front) and the
 // dials at A, S and M (4.7.34); each detent a turn of the dial's encoder channel, IRQ 318's handler and the encoder
 // reader natively (H-ENCINIT, A-ENC-1: the block's model in test_encoder.mjs), H-DIALSTEP's writer the control (4.7.41); the dials in playback, and the dial controls' slots

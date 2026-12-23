@@ -51,7 +51,7 @@
 //               calls the record's callback natively with d0 0 and a0 the record, as the filter's completion does
 //               (0x50064d40..0x50064d5b; 0xffff there is its error)
 // The probe keeps H-LENSON (lens.mjs): the lens's bring-up comes before the application starts TAKE, whose start then
-// sends LENS_EXEC its own camera-on, which LENS_MAIN takes natively.
+// sends LENS_EXEC its own camera-on, which LENS_MAIN takes natively (with S-LENS, its reply: LENS_COMMANDS).
 //
 // Round 2, the release route to TAKE_EXEC (docs/hle-gaps/4.1.md 4.1.7): TAKE_MAIN and TAKE_MAIN_CP run natively too, and
 // under control camapp 3 (the components with their transactions native) the shooting sequence's own take requests
@@ -267,6 +267,13 @@ let TAKE_REQ_QUEUES = {
   0x2001: 'MOV_COMMAND', 0x2005: 'SDET_EXEC', 0x2006: 'WB_MOV',
 };
 let BC_EXEC = 0x09;
+// S-LENS's side of LENS_EXEC (with the native lens LENS_MAIN's own, the default; docs/hle-gaps/4.4.md 4.4.14; D):
+// TAKE_FUNC_CP's start sends command 1, or 4 by its argument (0x502cd9d1..0x502cd9f2, token 1), its stop 2 or 3
+// (0x503a0c97..0x503a0cb8, token 0x20), each with a 12-byte buffer. LENS_MAIN (0x502a5e37) runs the camera-on or -off
+// and replies {u16 0, token, buffer} to word 0 (0x502a5e8f..0x502a5ecb; its handler 0x502a5ed5 returns 0 on every
+// path, at once where the lens is on, or off, already). The two waits read the reply's status and token
+// (0x503a0f55..0x503a0f76). S-LENS's lens is on the mount and on from the bring-up, so the answer is the reply alone
+const LENS_COMMANDS = { 1: 'camera-on', 4: 'camera-on', 2: 'camera-off', 3: 'camera-off' };
 // BC_EXEC's commands as BC's task reads them (2026-12-04, docs/hle-gaps/4.1.md 4.1.32; D): its loop (0x5013e666:
 // receive 16 bytes from BC_EXEC) finds the command's handler in the table 0x60221ef8 ({command + 1, handler}, 64
 // entries, the runtime copy of 0x5013e6c7..) and, after it, replies {u16 the handler's status, token, parameter} to
@@ -736,6 +743,7 @@ export class TakeProbe {
       return prev(h, r);
     }
     if (task === 'TAKE_MAIN' && this.camapp.takepic_held?.highres) this.pixshift_merge(q, w, from);   // (throws)
+    if (q === QID.LENS_EXEC && this.camapp.slens() && this.s.opts.mutant !== 'no-lensexec') return this.lens_exec(h, r, task, w, via, from);   // S-LENS
     if (!TAKE_REQ_QUEUES[q]) throw new TakeError(`${task} sends to ${this.name(q)} (queue 0x${q.toString(16)}) [${w.map(h8).join(' ')}] from ${h8(from)} (via ${h8(via)}): not a queue the probe knows`);
     let answer = 'none: word 0 is 0, nothing waits';
     if (w[0] === CP_POST) {
@@ -758,6 +766,14 @@ export class TakeProbe {
       answer = `reply {0, token 0x${w[1].toString(16)}, 0} to TAKE_FUNC_POST`;
     } else if (w[0] !== 0) throw new TakeError(`${task} sends to ${this.name(q)} [${w.map(h8).join(' ')}] with reply queue ${w[0]} from ${h8(from)} (via ${h8(via)}): no reading of what waits there`);
     this.record({ task, queue: q, name: this.name(q), command: w[2], parameter: w[3], token: w[1], sync: false, from, via, answer });
+    h.finish(r, { d0: 0 });
+  }
+  // S-LENS (LENS_COMMANDS' comment): a request to LENS_EXEC, w its words, not posted; LENS_MAIN's reply after the step
+  lens_exec(h, r, task, w, via, from) {
+    const what = LENS_COMMANDS[w[2]];
+    if (!what || w[0] !== CP_POST) throw new TakeError(`S-LENS: ${task} sends LENS_EXEC command ${w[2]} [${w.map(h8).join(' ')}] from ${h8(from)}: not a camera-on or camera-off for TAKE_FUNC_CP_POST, the only requests read (LENS_COMMANDS)`);
+    this.pending.push({ what: `{0, 0x${w[1].toString(16)}, ${h8(w[3])}} -> TAKE_FUNC_CP_POST (LENS_EXEC ${w[2]}'s reply, the ${what}, S-LENS)`, run: () => this.reply(w[0], [0, w[1], w[3]]) });
+    this.record({ task, queue: QID.LENS_EXEC, name: 'LENS_EXEC', command: w[2], parameter: w[3], token: w[1], sync: false, from, via, answer: `S-LENS: LENS_MAIN's reply {0, token 0x${w[1].toString(16)}, parameter} to TAKE_FUNC_CP_POST` });
     h.finish(r, { d0: 0 });
   }
   // S-TAKEAE (the native route; the header's paragraph): a post to TAKE_EXPOSE of one of TAKE_AE's commands, w its

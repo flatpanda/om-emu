@@ -71,12 +71,74 @@ coincidence. This is not a full control-flow proof over every handler and every 
   was completed ([UDF spec](../../docs/om1-udf-spec.md)), before which it trapped. The check is
   `node emu/checks/check_nd128.mjs`, which needs the candidate's main code block in `artifacts/nd128/`.
 
-**Not yet confirmed:** whether the later image composition has its own ND64 limit, whether 128 frames complete safely,
-whether Live View and EXIF are right, and whether the camera's updater accepts the modified firmware. Other paths that
-read the original parameter directly, and the menus, may still see 6, which leaves a consistency problem. A passing
-checksum only shows the container is well formed locally; it does not show that the updater accepts the file or that
-the camera shoots normally. No camera write was done. The candidate carries a risk of bricking the camera and must not
-be treated as a finished image to flash until these questions are answered.
+**Not yet confirmed:** whether the camera's updater accepts the modified firmware, and how a playback screen shows the
+stop value. The image composition does have its own ND64 limit: its frame list holds 64 frames on the OM-1 and 128 on
+the Mark II, so the candidate's 128 frames do not fit (the section "The ND info consumer behind 0x553f48" below; Live
+View and EXIF are there too). Other paths that read the original parameter directly, and the menus, may still see 6,
+which leaves a consistency problem. A passing checksum only shows the container is well formed locally; it does not show
+that the updater accepts the file or that the camera shoots normally. No camera write was done. The candidate carries a
+risk of bricking the camera and must not be treated as a finished image to flash until these questions are answered.
+
+## The ND info consumer behind 0x553f48 (2026-12-22)
+
+**What was open.** Whether the code after the frame count accepts step 7: who reads the step, the number of frames and
+the composition count, and with which bounds, on E143 against E146, which has step 7 natively. Tags: X run, D read from
+the code or data at the address, I inferred, ? not known. Addresses are body offsets plus `0x50000000`; E146's are in
+brackets.
+
+**Answer: no.** The still composite's frame list, iseq_nd, holds 64 frames on E143 and 128 on E146. The 65th frame is
+refused by a guard, not written past the end (X). The three patches of the candidate do not touch that list, and it
+cannot grow by changing the compared constants alone: the list sits in a fixed block with other data behind it, and the
+message to the DSP has 64 entries in its layout (D, below).
+
+**The producer.** `0x502d0302` (called only at `0x50553f48`) writes three halfwords, {number = 1 << step, tv, step}, to
+`0x62a4b1b0` (D). They are read through the still set-up's base, `0x62a4a358` + 3640 + 32, 34 and 36, so a search for
+the absolute address finds no reader.
+
+| Consumer | E143 | E146 | Step 7 on E143 |
+|---|---|---|---|
+| Copy to the exposure request (two halfwords) | `0x503aac2d` | `0x503aae14` | **accepts** 128 (X) |
+| Exposure engine's frame counter | `0x5085fdb1`..`0x5085ff2c` | not read | **accepts**: a signed 16-bit count held to a minimum and compared with 0; no table by it in the part read (D) |
+| Frame list, store and read by index | `0x5086754b`, `0x508675a3`: `cmp 64` | `0x508810e6`, `0x50881140`: `cmp 128` | **refuses** index 64 and up with `0x9c02`, nothing written (X) |
+| Guard before a frame is added | `0x50865f4b`: count < 64 | `0x5087fbdb`: count < 128 | **refuses** with 64 held, `0x9c0a` (X) |
+| Guard before the composite starts | `0x50865ff8`: 1 to 64 | `0x5087fc8c`: 1 to 128 | **refuses** 65 and up, `0x9c0a`; accepts 64 (X) |
+| DSP message | `0x508661de`: 64 entries of 12 bytes, 804 bytes in all | 128 entries of 16 bytes, 2,088 in all | **no room** past 64 (D); the DSP side ? |
+| Picture parameters {tv, number, step} | `0x503bc767` to +40752 | to +40206 | **accepts** (X on E143) |
+| EXIF number and stop value (that +14612 is the stop value: I) | `0x50866d4d`: +6144 (32 bits), +14612 (8 bits) | `0x508808ea`: +6144, +14264 | **accepts** 128 and 7 (X) |
+| Level adjustment by step | `0x50483e82`, `0x504841ab`: step held to 5 | `0x50475fc7`, `0x50476353`: step held to 7 | **clamps**: 6 and 7 give step 5's -960, where E146 gives -1152 and -1344 (X) |
+| Live view's length (frame_max) | `0x502d0238`, tables by Tv | the same tables | **accepts**: step is not an input, 960 at most (D) |
+| Live view's ring of past frames | `0x506e9e46`: `cmp 960` | `0x506ce491`: `cmp 960` | **accepts**: 960 entries on both (X) |
+
+**The frame list.** E143's manager is at `0xa3390810`: the start bayer at +4, the count at +6, 64 entries of 10 bytes
+from +8, then the white-balance clip at +648 and the DSP parameters at +656; the live-view ring follows the block, at
+`0xa3390dc4` (D). E146's is at `0xa33c2cfc` with 128 entries. The dark-frame twin has the same limits (`0x50865fb3` and
+`0x50866067`, 64; `0x5087fc45` and `0x5087fcfd`, 128; D). The number of frames itself never reaches the list: it grows
+by one per handle, through `0x503ab1d7` -> `0x50863d48` -> `0x5086593e` -> `0x508660ac` (D). The code after the call at
+`0x503ab1d7` does not look at the result (D), and the start guard passes 64. So a 128-frame take would most likely
+expose 128 frames, composite the first 64 and record 128 in the EXIF (I: that each exposure queues one handle is read at
+`0x503aafbc`, but the whole take was not run).
+
+**Buffers.** The six 9-bit ND Bayer pools, `0x6700` to `0x6c00`, hold five times 192 and once 8 buffers of 2,833,152
+bytes on both bodies (`0x505347ff`..`0x50534901`, `0x50511884`..`0x50511986`, D): 968, enough for the 960-frame ring.
+The primary pool `0x0000` (33,549,312 bytes a buffer) holds 99 buffers on E143 and 216 on E146 (`0x50533b80`,
+`0x50510d58`), and the EXIF pool `0x1500`, 115 and 232 (`0x50533ee4`, `0x50511009`), as do the still handles
+(`0x503aa900`, `0x503aaae6`; D). Both differ by 117. Whether a composite needs more than E143's 99 at once is not known
+(?).
+
+**What a full patch needs.** Beyond the selector: a frame list, white-balance and DSP parameter block for 128 frames in
+other memory, every `cmp 64` of the module (D: `0x50865f7d`, `0x50865fb3`, `0x5086602d`, `0x50866067`, `0x508663f8`,
+`0x508664f5`, `0x50866aaf`, `0x50866bbe`, `0x5086752f`, `0x5086756d`, `0x508675c4`, `0x50867637`, `0x50867675`,
+`0x508676da`), and a DSP program that takes 128 entries. E146's message is not E143's with a longer list (its entries
+are 16 bytes), so its DSP program does not fit E143's code as it is (D for the layouts, I for the conclusion). The
+candidate should not be tried on a camera.
+
+**Run** (X): `node emu/test/test_ndinfo.mjs`, `bin/session.mjs` with the call op on E143 and E146: the rows marked X,
+with steps 6 and 7 on both bodies. The copies are run as slices with the test's inputs, the list functions whole. The
+control holds each body's readings to the other's limits and must find the 12 that differ. Not run: a take, the exposure
+engine, the composite, the DSP.
+
+**Open.** The exposure engine is read only around its counter, and only on E143; the DSP side's limit; how playback
+shows the stop value; what the 117 extra buffers of E146 are for.
 
 ## Reproduce
 
@@ -101,5 +163,5 @@ The excerpts in this directory, each a short objdump slice with main block file 
 - `E143-tv-table-select.dis`: the Tv table selection at `0x2cf4e3`.
 - `nd-strings.txt`: the `digital_nd_info` format string and the six ND Bayer buffer names, in both builds.
 
-The next step is to trace how the image engine consumes the composition info that `0x553f48` outputs, to establish its
-limits, the preview and EXIF; only then is there a basis for discussing a test on a camera.
+The next step, if any, is the DSP side of the composite: whether E143's DSP program can take more than 64 frames.
+Without that there is no basis for a test on a camera.

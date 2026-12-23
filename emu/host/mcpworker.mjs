@@ -11,12 +11,16 @@ import { parentPort } from 'node:worker_threads';
 import { openSession, parseToken } from './session.mjs';
 import { provision } from './firmware.mjs';
 import { nvramDefault } from './nvram.mjs';
-import { MODEL, MODEL_INFO, isUnmapped } from '../src/fw/model.mjs';
+import { settingNames } from './setnames.mjs';
+import { MODEL, MODEL_INFO, ON_LAB_MODEL, isUnmapped } from '../src/fw/model.mjs';
+import { PORTS } from '../src/fw/ports.mjs';
 import { CONTROLS } from '../src/lab/play.mjs';
 import { BODY_ALIASES, BODY_CONTROLS } from '../src/lab/playui.mjs';
 import { DRAW_TEXT } from '../src/lab/text.mjs';
+import { addr } from '../src/debug/protocol.mjs';
+import { hex8 } from '../src/util/hex.mjs';
 
-const TEXTS_MAX = 80, PANELS_MAX = 12, BOOT_WAIT_MS = 1500;
+const TEXTS_MAX = 80, PANELS_MAX = 12, BOOT_WAIT_MS = 1500, SETTINGS_MAX = 40;
 let sess = null, tmp = null;
 let watched = null, textGui = null, texts = new Map();      // the lab observed, and the texts drawn since the GUI state last changed
 
@@ -108,6 +112,54 @@ function keys() {
   return { model: MODEL, keys: of('key', 'shutter', 'inject'), dials: of('dial'), switches: of('switch', 'modedial', 'posswitch', 'display', 'power') };
 }
 
+// one debug op of the live route (src/debug/live.mjs, src/debug/protocol.mjs): its answer, or its error thrown
+function debugOp(op, fields = {}) {
+  const r = need().input({ type: 'debug', op, ...fields }).debug;
+  if (!r) throw new Error(`${op}: no answer (${sess.player?.phase ?? 'no session'})`);
+  if (!r.ok) throw new Error(`${op}: ${r.error?.type}: ${r.error?.message}`);
+  const { id, ok, ...rest } = r;
+  return rest;
+}
+// one token whose failure is the tool's
+function token(t) {
+  const rec = need().step(t);
+  if (!rec.ok) throw new Error(rec.error);
+  return rec;
+}
+
+// a setting by its id or the firmware's name, written with value; or the settings whose name holds query
+function setting(a) {
+  need();
+  if ((a.setting === undefined) === (a.query === undefined)) throw new Error('om_setting takes setting or query, one of them');
+  if (a.query !== undefined) {
+    if (a.value !== undefined) throw new Error('value goes with setting, not with query');
+    const q = a.query.toUpperCase(), ids = [];
+    settingNames(MODEL).names.forEach((n, id) => { if (n?.toUpperCase().includes(q)) ids.push(id); });
+    return { model: MODEL, found: ids.length, settings: ids.slice(0, SETTINGS_MAX).map((id) => debugOp('setting', { setting: id }).setting) };
+  }
+  const before = debugOp('setting', { setting: a.setting }).setting;
+  if (a.value === undefined) return before;
+  token(`SET:${before.id}=${a.value}`);
+  const { value, hex } = debugOp('setting', { setting: before.id }).setting;
+  return { id: before.id, name: before.name, before: before.value, value, hex };
+}
+// memory by the CPU's view: length bytes read, or the bytes hex written and read back
+function mem(a) {
+  if (a.hex !== undefined && a.length !== undefined) throw new Error('om_mem takes length (a read) or hex (a write), one of them');
+  const at = hex8(addr(a.address, 'address'));
+  if (a.hex !== undefined) token(`write:${at}=${a.hex.replace(/\s+/g, '')}`);
+  return { address: at, ...(a.hex !== undefined ? { written: true } : {}), hex: token(`read:${at}:${a.hex !== undefined ? a.hex.replace(/\s+/g, '').length / 2 : a.length ?? 64}`).hex };
+}
+// E143 addresses the lab uses, in the running model's build (src/fw/ports.mjs PORTS, as A() reads it)
+function port(a) {
+  const table = PORTS[MODEL] ?? {};
+  return { model: MODEL, addresses: a.addresses.map((x) => {
+    const e143 = addr(x, 'an address'), to = ON_LAB_MODEL ? e143 : table[e143];
+    return { e143: hex8(e143), address: to === undefined || to === null ? null : hex8(to >>> 0),
+      ...(to === undefined ? { why: 'not an address the lab ports (emu/bin/xto.mjs looks up any code address)' } : to === null ? { why: `no place found in ${MODEL}'s build` } : {}) };
+  }) };
+}
+
 function stop() {
   const sum = sess?.close() ?? null;
   sess = null;
@@ -115,7 +167,7 @@ function stop() {
   return { stopped: true, ...(sum ? { ok: sum.ok, errors: sum.errors, steps: sum.steps, nvram: sum.nvram, card: sum.card_file } : {}) };
 }
 
-const COMMANDS = { start, step, keys, stop, status: () => ({ ...status(), ...(sess ? { stand_ins: sess.summary().stand_ins } : {}) }), screenshot: (a) => screenshot(a.file) };
+const COMMANDS = { start, step, keys, setting, mem, port, stop, status: () => ({ ...status(), ...(sess ? { stand_ins: sess.summary().stand_ins } : {}) }), screenshot: (a) => screenshot(a.file) };
 parentPort.on('message', async ({ id, cmd, args }) => {
   try {
     parentPort.postMessage({ id, ok: true, result: await COMMANDS[cmd](args) });

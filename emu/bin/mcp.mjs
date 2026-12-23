@@ -45,6 +45,16 @@ export const TOOLS = [
   tool('om_screenshot', 'The camera\'s display as a PNG picture.', { file: str('Also keep the picture in this .png file.') }),
   tool('om_status', 'The running camera: model, GUI state, panels, the texts drawn since the GUI state last changed, errors, stand-ins in use.'),
   tool('om_keys', 'The keys, dials and switches of the running model, by the ids that tokens use.'),
+  tool('om_setting', 'Read a setting of the camera, change it, or find settings by name.', {
+    setting: str('A setting\'s id or the firmware\'s name for it, such as "44" or "MODE_MOVIE".'),
+    value: { type: 'integer', description: 'The value to write. Written through the firmware\'s own setter, without the checks of its menus.' },
+    query: str('Part of a name, instead of setting: lists the settings that match, with their values.'),
+  }),
+  tool('om_mem', 'Read or write the camera\'s memory by run-time address.', {
+    address: str('The address, such as "0xa32de590".'), length: int('Bytes to read. Default 64, at most 65536.'),
+    hex: str('Bytes to write instead, such as "01 00 ff".'),
+  }, ['address']),
+  tool('om_port', 'Translate OM-1 (E143) firmware addresses that om-emu uses to the running model.', { addresses: list('E143 addresses, such as ["0x502d00f1"].') }, ['addresses']),
   tool('om_stop', 'Close the camera and write its card and settings files.'),
 ];
 const INSTRUCTIONS = 'An emulator of Olympus / OM System cameras. Call om_start once, then om_step to press buttons and om_screenshot to look; the camera stays up between '
@@ -57,8 +67,8 @@ export function argError(schema, args) {
   for (const [k, v] of Object.entries(args)) {
     const p = Object.hasOwn(schema.properties, k) ? schema.properties[k] : null;
     if (!p) return `no argument ${JSON.stringify(k)} (${Object.keys(schema.properties).join(', ') || 'it takes none'})`;
-    if (p.type === 'array' ? !(Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' && x)) : p.type === 'integer' ? !(Number.isSafeInteger(v) && v >= 0) : typeof v !== p.type) {
-      return `${k} is not ${p.type === 'array' ? 'a list of non-empty strings' : p.type === 'integer' ? 'a whole number from 0' : `a ${p.type}`}: ${JSON.stringify(v)}`;
+    if (p.type === 'array' ? !(Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' && x)) : p.type === 'integer' ? !(Number.isSafeInteger(v) && v >= (p.minimum ?? -Infinity)) : typeof v !== p.type) {
+      return `${k} is not ${p.type === 'array' ? 'a list of non-empty strings' : p.type === 'integer' ? `a whole number${p.minimum === undefined ? '' : ` from ${p.minimum}`}` : `a ${p.type}`}: ${JSON.stringify(v)}`;
     }
     if (p.enum && !p.enum.includes(v)) return `${k} is one of ${p.enum.join(', ')}, not ${JSON.stringify(v)}`;
   }

@@ -56,7 +56,7 @@ export async function mcpUnits() {
   ok((await s.raw(null, '7')).error?.code === -32600, 'not a request: -32600');
   const st = await s.tool('om_status');
   ok(!st.bad && st.doc?.running === false, `om_status with no camera: ${st.text}`);
-  for (const [name, args] of [['om_step', { tokens: ['menu'] }], ['om_screenshot', {}], ['om_keys', {}]]) {
+  for (const [name, args] of [['om_step', { tokens: ['menu'] }], ['om_screenshot', {}], ['om_keys', {}], ['om_setting', { setting: '44' }], ['om_mem', { address: '0' }], ['om_port', { addresses: ['0x502d00f1'] }]]) {
     const r = await s.tool(name, args);
     ok(r.bad && /call om_start first/.test(r.text), `${name} with no camera: ${r.text}`);
   }
@@ -73,7 +73,7 @@ export async function mcpUnits() {
     ['om_step', { tokens: ['menu'], screenshot: true }, null], ['om_start', {}, null], ['om_start', { settle_ms: 0, device: 'evf' }, null],
     ['om_step', [], /not an object/], ['om_step', null, /not an object/], ['om_step', { tokens: [] }, /tokens is not a list/], ['om_step', { tokens: 'menu' }, /tokens is not a list/],
     ['om_step', { tokens: ['menu', 1] }, /tokens is not a list/], ['om_start', { modle: 'E143' }, /no argument "modle"/], ['om_start', { settle_ms: -1 }, /whole number/],
-    ['om_start', { wait_ms: '5' }, /whole number/], ['om_start', { device: 'lcd' }, /one of tft, evf/], ['om_start', { screenshot: 'yes' }, /not a boolean/], ['om_status', { a: 1 }, /takes none/],
+    ['om_start', { wait_ms: '5' }, /whole number/], ['om_setting', { setting: '44', value: -1 }, null], ['om_setting', { setting: '44', value: 1.5 }, /not a whole number: /], ['om_mem', {}, /address is missing/], ['om_start', { device: 'lcd' }, /one of tft, evf/], ['om_start', { screenshot: 'yes' }, /not a boolean/], ['om_status', { a: 1 }, /takes none/],
   ]) {
     const e = argError(of(name), args);
     ok(want ? want.test(e ?? '') : e === null, `argError ${name} ${J(args)}: ${e}`);
@@ -127,6 +127,19 @@ export async function mcpSession() {
     ok(!/MENU/.test(v.doc?.gui) && v.doc.errors.length === 1 && v.doc.stand_ins.length > 0, `om_status: the mistyped call ran nothing, the one failure listed: ${v.text.slice(0, 400)}`);
     const file = path.join(tmp, 'x.png'), p = await s.tool('om_screenshot', { file });
     ok(!p.bad && isPng(p.png) && p.png.equals(fs.readFileSync(file)), `om_screenshot to a file: ${p.text.slice(0, 300)}`);
+
+    // settings, memory and ports (on E143 an address is its own)
+    const m0 = await s.tool('om_setting', { setting: 'MODE_SLEEP' }), want = m0.doc?.value === 60 ? 180 : 60;
+    const m1 = await s.tool('om_setting', { setting: String(m0.doc?.id), value: want }), m2 = await s.tool('om_setting', { query: 'mode_sleep' });
+    ok(m0.doc?.name === 'MODE_SLEEP' && m1.doc?.before === m0.doc.value && m1.doc.value === want && m2.doc?.settings.some((x) => x.id === m0.doc.id && x.value === want), `om_setting: ${m0.text} ${m1.text} ${m2.text.slice(0, 300)}`);
+    for (const [args, why] of [[{ setting: 'MODE_NOPE' }, /MODE_NOPE/], [{}, /one of them/], [{ setting: '44', query: 'x' }, /one of them/]]) {
+      const r = await s.tool('om_setting', args);
+      ok(r.bad && why.test(r.text), `om_setting ${J(args)}: ${r.text.slice(0, 200)}`);
+    }
+    const at = '0x60f28f00', w0 = await s.tool('om_mem', { address: at, length: 4 }), w1 = await s.tool('om_mem', { address: at, hex: '01 02 a3 04' }), w2 = await s.tool('om_mem', { address: at, length: 6 });
+    ok(w0.doc?.hex === 'ffffffff' && w1.doc?.hex === '0102a304' && w2.doc?.hex === '0102a304ffff', `om_mem: ${w0.text} ${w1.text} ${w2.text}`);
+    const wb = await s.tool('om_mem', { address: 'here' }), po = await s.tool('om_port', { addresses: ['0x502d00f1'] });
+    ok(wb.bad && /address: a number/.test(wb.text) && po.doc?.addresses[0].address === '0x502d00f1', `om_mem, a bad address; om_port on E143: ${wb.text} ${po.text}`);
 
     // a second om_start closes the first camera
     const b = await s.tool('om_start', { wait_ms: 0 });

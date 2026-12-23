@@ -631,8 +631,8 @@
    "caves": [
     {
      "range": "0x60f49800..0x60fbc000",
-     "sites": 237,
-     "on_patched": 236,
+     "sites": 239,
+     "on_patched": 238,
      "not_patched": [
       {
        "at": "0x5001095c",
@@ -644,7 +644,7 @@
       "0x60f4b914",
       "0x60fb2cc1"
      ],
-     "digest": "43447480"
+     "digest": "adfe6c8e"
     }
    ],
    "allowed": true,
@@ -662,8 +662,8 @@
    "caves": [
     {
      "range": "0x60f49800..0x60fbe000",
-     "sites": 244,
-     "on_patched": 243,
+     "sites": 246,
+     "on_patched": 245,
      "not_patched": [
       {
        "at": "0x5001095c",
@@ -675,7 +675,7 @@
       "0x60f4b95c",
       "0x60fb2d65"
      ],
-     "digest": "ea33c4e6"
+     "digest": "5530ff27"
     }
    ],
    "allowed": true,
@@ -693,8 +693,8 @@
    "caves": [
     {
      "range": "0x60f49800..0x60fbe000",
-     "sites": 244,
-     "on_patched": 243,
+     "sites": 246,
+     "on_patched": 245,
      "not_patched": [
       {
        "at": "0x5001095c",
@@ -706,7 +706,7 @@
       "0x60f4b95c",
       "0x60fb2d65"
      ],
-     "digest": "ea33c4e6"
+     "digest": "5530ff27"
     }
    ],
    "allowed": true,
@@ -724,8 +724,8 @@
    "caves": [
     {
      "range": "0x60f49800..0x60fbe000",
-     "sites": 247,
-     "on_patched": 246,
+     "sites": 251,
+     "on_patched": 250,
      "not_patched": [
       {
        "at": "0x5001095c",
@@ -737,7 +737,7 @@
       "0x60f4b95c",
       "0x60fb3349"
      ],
-     "digest": "c507493a"
+     "digest": "5132f633"
     }
    ],
    "allowed": true,
@@ -755,8 +755,8 @@
    "caves": [
     {
      "range": "0x60f49800..0x60fbe000",
-     "sites": 247,
-     "on_patched": 246,
+     "sites": 251,
+     "on_patched": 250,
      "not_patched": [
       {
        "at": "0x5001095c",
@@ -768,7 +768,7 @@
       "0x60f4b95c",
       "0x60fb3349"
      ],
-     "digest": "c507493a"
+     "digest": "5132f633"
     }
    ],
    "allowed": true,
@@ -786,8 +786,8 @@
    "caves": [
     {
      "range": "0x60f49800..0x60fbf000",
-     "sites": 249,
-     "on_patched": 248,
+     "sites": 253,
+     "on_patched": 252,
      "not_patched": [
       {
        "at": "0x5001095c",
@@ -799,7 +799,7 @@
       "0x60f4b964",
       "0x60fb3ac9"
      ],
-     "digest": "1539d07f"
+     "digest": "5d40e148"
     }
    ],
    "allowed": true,
@@ -817,8 +817,8 @@
    "caves": [
     {
      "range": "0x60f49800..0x60fbf000",
-     "sites": 249,
-     "on_patched": 248,
+     "sites": 253,
+     "on_patched": 252,
      "not_patched": [
       {
        "at": "0x5001095c",
@@ -830,7 +830,7 @@
       "0x60f4b964",
       "0x60fb3c09"
      ],
-     "digest": "9ea6d5b6"
+     "digest": "95c757c9"
     }
    ],
    "allowed": true,
@@ -848,8 +848,8 @@
    "caves": [
     {
      "range": "0x60f49800..0x6101d000",
-     "sites": 251,
-     "on_patched": 250,
+     "sites": 255,
+     "on_patched": 254,
      "not_patched": [
       {
        "at": "0x5001095c",
@@ -861,7 +861,7 @@
       "0x60f4b4e8",
       "0x60fbfed2"
      ],
-     "digest": "a5d1c5b6"
+     "digest": "7c02210a"
     }
    ],
    "allowed": true,
@@ -879,8 +879,8 @@
    "caves": [
     {
      "range": "0x60f49800..0x6101d000",
-     "sites": 260,
-     "on_patched": 255,
+     "sites": 264,
+     "on_patched": 259,
      "not_patched": [
       {
        "at": "0x5001095c",
@@ -888,22 +888,22 @@
        "size": 2
       },
       {
-       "at": "0xa26df916",
+       "at": "0xa26efb16",
        "addr": "0x60f568f8",
        "size": 1
       },
       {
-       "at": "0xa26df923",
+       "at": "0xa26efb23",
        "addr": "0x60f568f9",
        "size": 1
       },
       {
-       "at": "0xa26f3b96",
+       "at": "0xa2703d96",
        "addr": "0x60f568f8",
        "size": 1
       },
       {
-       "at": "0xa26f3ba3",
+       "at": "0xa2703da3",
        "addr": "0x60f568f9",
        "size": 1
       }
@@ -912,7 +912,7 @@
       "0x60f4b4f4",
       "0x60fbff1a"
      ],
-     "digest": "6739e22f"
+     "digest": "810231ca"
     }
    ],
    "allowed": true,
@@ -930,8 +930,8 @@
    "caves": [
     {
      "range": "0x60f49800..0x6103f000",
-     "sites": 266,
-     "on_patched": 261,
+     "sites": 270,
+     "on_patched": 265,
      "not_patched": [
       {
        "at": "0x5001095c",
@@ -939,22 +939,22 @@
        "size": 2
       },
       {
-       "at": "0xa26df916",
+       "at": "0xa26efb16",
        "addr": "0x60f568f8",
        "size": 1
       },
       {
-       "at": "0xa26df923",
+       "at": "0xa26efb23",
        "addr": "0x60f568f9",
        "size": 1
       },
       {
-       "at": "0xa26f3b96",
+       "at": "0xa2703d96",
        "addr": "0x60f568f8",
        "size": 1
       },
       {
-       "at": "0xa26f3ba3",
+       "at": "0xa2703da3",
        "addr": "0x60f568f9",
        "size": 1
       }
@@ -963,7 +963,7 @@
       "0x60f4b4f4",
       "0x6101d01e"
      ],
-     "digest": "55384c9d"
+     "digest": "3b4fc2c0"
     }
    ],
    "allowed": true,
@@ -981,8 +981,8 @@
    "caves": [
     {
      "range": "0x60f49800..0x6103f000",
-     "sites": 253,
-     "on_patched": 248,
+     "sites": 257,
+     "on_patched": 252,
      "not_patched": [
       {
        "at": "0x5001095c",
@@ -990,22 +990,22 @@
        "size": 2
       },
       {
-       "at": "0xa26df916",
+       "at": "0xa26efb16",
        "addr": "0x60f56878",
        "size": 1
       },
       {
-       "at": "0xa26df923",
+       "at": "0xa26efb23",
        "addr": "0x60f56879",
        "size": 1
       },
       {
-       "at": "0xa26f3b96",
+       "at": "0xa2703d96",
        "addr": "0x60f56878",
        "size": 1
       },
       {
-       "at": "0xa26f3ba3",
+       "at": "0xa2703da3",
        "addr": "0x60f56879",
        "size": 1
       }
@@ -1014,7 +1014,7 @@
       "0x60f4b500",
       "0x60fbfca2"
      ],
-     "digest": "b866be4d"
+     "digest": "ef865ad6"
     }
    ],
    "allowed": true,

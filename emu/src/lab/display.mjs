@@ -167,11 +167,18 @@ export const MM_BANK_TABLE = A(0x606DC498), MM_BANKS = 0x77;
 // ---- live view through the firmware's own API (M7)
 export const TH_API = A(0x501C3F4D), THROUGH_PERMIT = A(0x501C40D0), PERMIT_WORD = A(0xA32DB3A8), OPENED_WORD = A(0xA32DB39C);
 export const IMG_STATE = A(0xA32DB480), CTRL_FIELD_BYTE = A(0xA32DDD3C), CMM_STATE_BYTE = A(0xA32DDB81), MM_ADDRESS = A(0x50534DD1);
+// the state's bytes per channel, what the request has less than E143's before its coordinates and whether they name the
+// element's size (fact display.through, src/fw/facts.mjs throughApi; without it E143's)
+const THROUGH = fact('display.through', null) ?? { stride: 3112, cut: 0, area: true };
+export const IMG_STATE_STRIDE = THROUGH.stride;
 export const BUS_WINDOW = A(0x50036DA4), BUS_RESTORE = A(0x50036D95), BUS_WINDOW_REG = 0x98100058, BUS_SEGMENT = 0x08000000;
 export const LV_BANK_TABLE = A(0x602C2D61);
-export const LV_BANKS = new Map([[0x0A, [0x98D4D800, 0x16F0800, 5]], [0x18, [0x98D4D800, 0x16F0800, 5]],
-  [0x0E, [0x95F6C800, 0x16F0800, 2]], [0x75, [0xEE087500, 0x16F0800, 5]]]);   // table order 0a, 18, 0e, 75
-export const LV_FROM_AREA = [5568, 2160];
+// MM's live-view banks, bank -> [base, size, count]: 0x0A the body's own (board fact lv_bank, src/fw/facts.mjs lvBank);
+// the other three E143's (the table LV_BANK_TABLE, order 0a, 18, 0e, 75; E146's and E147's are not read), which only
+// checks/check_liveview.mjs uses
+export const LV_BANKS = new Map([[0x0A, [BOARD.lv_bank.base, BOARD.lv_bank.size, BOARD.lv_bank.count]],
+  ...(BOARD.vsc.kind === 1 ? [[0x18, [0x98D4D800, 0x16F0800, 5]], [0x0E, [0x95F6C800, 0x16F0800, 2]], [0x75, [0xEE087500, 0x16F0800, 5]]] : [])]);
+export const LV_FROM_AREA = BOARD.lv_bank.area;
 export const LV_STRIDE = 2 * LV_FROM_AREA[0];
 // S-K3IMG (kind 3, the E118 family): the lab's own live-view buffer in the scene bank's element, which the lab's IMG1
 // attach (DisplayLab.live_view_k3) shows: 1920 x 1080 YC422 rows, so the scene's 1620 x 1080 fits from x 0, y 0
@@ -217,9 +224,30 @@ export const IMG_EDGE_REASONS = new Map([[1, 'plane not attached by a recorded a
   [2, 'steps, area, DMA address/stride/bursts, start position or format changed since the attach'],
   [3, 'a fetched column/row (second tap at the last column/row included) lies past the loaded frame'],
   [4, 'latched address/stride do not map onto the loaded frame']]);
-export const IMG_STEP_REGS = ['IMG1RSZ1', 'IMG1RSZ2', 'IMG1RSZ4', 'IMG1AREA1', 'IMG1AREA2', 'IMG1DMASADR', 'IMG1DMALD', 'IMG1DMABN', 'IMGDMASPOS', 'IMG1FMT'];
+// (kind 2: the same words under its names, with AREA3 the plane's height, a byte address in DMA9, the stride and the
+// bursts in 64 bytes in DMA15 and DMA21, the start position in DMA27 and the format and level in IMGPLANE1;
+// src/dev/vsccompose2.mjs 'IMG plane p in format 0')
+export const IMG_STEP_REGS = GEN2 ? ['RSZ1', 'RSZ2', 'RSZ4', 'AREA1', 'AREA3', 'DMA9', 'DMA15', 'DMA21', 'DMA27', 'IMGPLANE1', 'AREA2']
+  : ['IMG1RSZ1', 'IMG1RSZ2', 'IMG1RSZ4', 'IMG1AREA1', 'IMG1AREA2', 'IMG1DMASADR', 'IMG1DMALD', 'IMG1DMABN', 'IMGDMASPOS', 'IMG1FMT'];
 export const LV_SCALED = { tft: [[1620, 1080], [900, 600], [0, 0]], evf: [[1620, 1080], [1600, 1066], [0, 67]] };
-export const LV_SCALED_CROP = [1984, 540];
+// The scene's place in the bank's element: its middle, x to the nearest 64 pixels (E143 [1984, 540]; [1280, 540] in 4128 x
+// 2160, [128, 0] in 1920 x 1080)
+export const LV_SCALED_CROP = [64 * Math.round((LV_FROM_AREA[0] - LV_SCALED.tft[0][0]) / 128), (LV_FROM_AREA[1] - LV_SCALED.tft[0][1]) / 2];
+
+// A request's bytes in a build's layout {cut, area}: `cut` bytes less than E143's before the coordinates, and from_area not
+// among them where `area` is false (the bytes before the coordinates and the two fields after are 0 in every request
+// the lab makes there)
+export function packThRequest(q, { cut, area }) {
+  const r = new Uint8Array(TH_REQUEST_SIZE), at = 40 - cut, after = area ? at : at - 4;
+  r.set(pack('<IIIII', q.device_type >>> 0, q.address, q.c_address, q.layer_format, q.resize), 0);
+  r.set([q.lut_onoff, q.prm_pic_mode, q.input_color_space, q.output_color_space, q.output_bit_width], 21);
+  r.set(pack('<4H', ...q.from_coordinate, ...q.from_area), at);
+  r.set(pack('<6H', ...q.from_target, ...q.to_target, ...q.to_coordinate), after + 8);
+  r.set(pack('<5H', ...q.fit_coordinate, ...q.fit_size), after + 20);
+  r.set(pack('<Ih', q.egpk_exec, q.egpk_sv), after + 32);
+  r.set(pack('<IB', q.zebra_prm, q.drange_ptn), 216);
+  return r;
+}
 
 // The 224-byte request of the through-image API 0x501c3f4d (ThRequest: fields in this order,
 // pack, rec_view, scaled, replace(); shown as its fields in this order).
@@ -240,16 +268,7 @@ export class ThRequest {
   // a copy with the fields of f replaced: the constructor validates f's keys and copies every array field
   replace(f) { return new ThRequest(this.device_type, this.address, { ...this.toJSON(), ...f }); }
   toJSON() { return Object.fromEntries(TH_FIELDS.map((k) => [k, this[k]])); }
-  pack() {
-    const r = new Uint8Array(TH_REQUEST_SIZE);
-    r.set(pack('<IIIII', this.device_type >>> 0, this.address, this.c_address, this.layer_format, this.resize), 0);
-    r.set([this.lut_onoff, this.prm_pic_mode, this.input_color_space, this.output_color_space, this.output_bit_width], 21);
-    r.set(pack('<10H', ...this.from_coordinate, ...this.from_area, ...this.from_target, ...this.to_target, ...this.to_coordinate), 40);
-    r.set(pack('<5H', ...this.fit_coordinate, ...this.fit_size), 60);
-    r.set(pack('<Ih', this.egpk_exec, this.egpk_sv), 72);
-    r.set(pack('<IB', this.zebra_prm, this.drange_ptn), 216);
-    return r;
-  }
+  pack() { return packThRequest(this, THROUGH); }
   // rec_misc 0x5054c1ad's request (centre, size, aspect code; E = 0xFFFE)
   static rec_view(mask, address, centre, size, aspect, area = LV_FROM_AREA) {
     const E = 0xFFFE, [cx, cy] = centre, [w, h] = size;
@@ -1244,9 +1263,10 @@ export class DisplayLab extends OsdLab {
   // Read (data null) or write `rows` rows of n bytes at bus base + r * stride, mapping the window once per 128 MiB
   // segment with the firmware's own functions.
   bus_rows(base, stride, n, rows, data = null) {
-    // kind 3: the MM element's address is DRAM in the bus space itself, with no window to map (the kind-3 bodies place no
-    // BUS_WINDOW, docs/hle-gaps/4.9.md 4.9.4); the rows go through the bus device
-    if (K3) {
+    // kinds 2 and 3: no BUS_WINDOW to map the element with (the kind-3 bodies place none, docs/hle-gaps/4.9.md 4.9.4; the
+    // E144 family has no function that sets the window alone, src/fw/overrides-E144.mjs 0x50036da4): the rows go through
+    // the bus device
+    if (LATER) {
       const bus = this.sim.m.devices.bus;
       if (!bus.span(base, (rows - 1) * stride + n)) throw new FirmwareError(`bus_rows: ${h8(base)} is not in the bus's memory`);
       if (data !== null) { data.forEach((row, r) => bus.write(base + r * stride, row)); return []; }
@@ -1375,12 +1395,25 @@ export class DisplayLab extends OsdLab {
     });
     const [x, y] = request.from_coordinate;
     const start = (request.address + y * 2 * request.from_area[0] + 2 * (x & ~1)) >>> 0;
-    const img0 = this.sim.u32(IMG_STATE + 3112 * c);
+    const img0 = this.sim.u32(IMG_STATE + IMG_STATE_STRIDE * c);
     if (img0 === start && request.address) {
       this.img_attach.set(c, { regs: this.img_steps(c), src: [...request.from_target], base: start, stride: 2 * request.from_area[0], path: 'TH', frame: this._frame_rect() });
       this.img_path = 'level 4: live-view API 0x501c3f4d';
     }
     return { written: changed[0], mirror: changed[1], img0, request: address, start };
+  }
+  // The scaled request's source, size and place on the device's panel (H-REQ): LV_SCALED on kind 1. On kind 2 the panels
+  // differ per body (720 x 480, 1024 x 768; 1440 x 480 on E145, 960 x 480 on E129 and E132, whose pixels are not square),
+  // so the largest picture of the source's aspect in the channel's view (AREA22 and AREA24, as its open wrote them),
+  // centred, in even pixels. A panel pixel's shape is its OSD planes' steps, the canvas's pixels it covers each way (I:
+  // the GUI draws its canvas in square pixels)
+  lv_scaled(device) {
+    const fixed = lookup(LV_SCALED, device), [src] = fixed;
+    if (!GEN2) return fixed;
+    const base = VSC_CHANNEL[lookup(DEVICE, device).channel], vw = this.sim.u32(base + 0x0F8) & 0xFFFF, vh = this.sim.u32(base + 0x100) & 0xFFFF;
+    const [sh, sv] = this.vsc.osd_steps(lookup(DEVICE, device).channel) ?? [1, 1], aspect = (src[0] * sv) / (src[1] * sh);
+    const w = Math.min(vw, Math.floor(vh * aspect) & ~1), h = Math.min(vh, Math.floor(vw / aspect) & ~1);
+    return [src, [w, h], [(vw - w) >> 1, (vh - h) >> 1]];
   }
   _frame_rect() {
     if (!this.img) return null;
@@ -1438,7 +1471,7 @@ export class DisplayLab extends OsdLab {
     return { regs, src: [ff.bytes >> 1, ff.rows], base: ff.dst, stride: ff.pitch, path: 'fill' };
   }
   img_steps(c, mirror = false) {
-    const flags = this.vsc.flags(c, mirror ? 'm' : 'w'), base = VSC_CHANNEL[c] + (mirror ? 0x2000 : 0);
+    const flags = this.vsc.flags(c, mirror ? 'm' : 'w'), base = VSC_CHANNEL[c] + (mirror ? (GEN2 ? 0x400 : 0x2000) : 0);
     return IMG_STEP_REGS.map((n) => { const off = this.vsc.offsets.get(n); return flags[off >> 2] ? this.sim.u32(base + off) : null; });
   }
   // The TH attach's source = from_target at the crop origin, clipped to the loaded frame; null when the crop origin
@@ -1535,8 +1568,8 @@ export class DisplayLab extends OsdLab {
         let sadr, dmald;
         [rsz1, rsz2, rsz4, area1, area2, sadr, dmald] = regs;
         const spos = (regs[8] ?? 0) & 0xFF;                            // A18 start, as the model
-        const start = spos || ((sadr * 16) % 128) ? Math.floor(sadr * 16 / 128) * 128 + 2 * spos : sadr * 16;
-        offset = start - fit.base; stride = (dmald >>> 3) * 128;
+        const start = GEN2 ? sadr : spos || ((sadr * 16) % 128) ? Math.floor(sadr * 16 / 128) * 128 + 2 * spos : sadr * 16;
+        offset = start - fit.base; stride = GEN2 ? dmald * 64 : (dmald >>> 3) * 128;
         if (offset < 0 || stride !== fit.stride || (offset % stride) % 2) reason = 4;
       }
       if (!reason) {

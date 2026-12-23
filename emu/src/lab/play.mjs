@@ -4475,7 +4475,7 @@ export class PlaySession extends N.NavSession {
     const lv = this.lv, sc = this.scene;
     if (lv === null || sc === null || !sc.liveview || this.through_off || lv.device !== this.device) return false;
     // (kind 3: the lab's own IMG1 attach, S-K3IMG, whose state is the channel's registers, not IMG_STATE)
-    if (D.K3 ? this.lab.k3_attached(lv.device, lv.start) : this.lab.sim.u32(D.IMG_STATE + 3112 * lookup(D.DEVICE, lv.device).channel) === lv.start) return false;
+    if (D.K3 ? this.lab.k3_attached(lv.device, lv.start) : this.lab.sim.u32(D.IMG_STATE + D.IMG_STATE_STRIDE * lookup(D.DEVICE, lv.device).channel) === lv.start) return false;
     this.through_resends += 1;
     this.scene_attach();
     return true;
@@ -4501,10 +4501,12 @@ export class PlaySession extends N.NavSession {
     const lab = this.lab, dev = this.device;
     lab.through_permit(dev, 1);
     const address = lab.load_lv_frame(this.through_off ? this.black_frame() : this.scene_render(), SCENE_BANK, 1, D.LV_SCALED_CROP);
-    const [src, dst, at] = D.LV_SCALED[dev];
-    // S-K3IMG: no TH API on kind 3 (docs/hle-gaps/4.9.md 4.9.4); the mutant k3-no-img1 leaves IMG1 as the firmware has it
+    const [src, dst, at] = lab.lv_scaled(dev);
+    // S-K3IMG: no TH API on kind 3 (docs/hle-gaps/4.9.md 4.9.4); the mutant k3-no-img1 leaves IMG1 as the firmware has
+    // it, and th-no-request does where the TH API is (test/test_k2lv.mjs's control)
     const th = D.K3 ? (this.opts.mutant === 'k3-no-img1' ? { img0: address, start: address } : lab.live_view_k3(dev, address, src))
-      : lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, D.LV_SCALED_CROP, src, dst, at));
+      : this.opts.mutant === 'th-no-request' ? { img0: address, start: address }
+        : lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, D.LV_SCALED_CROP, src, dst, at));
     if (th.img0 !== th.start) throw new PlayError(`S-SCENE: the TH API left img[0] = ${h8(th.img0)}, not the request's start ${h8(th.start)}`);
     this.lv = { device: dev, address, start: th.start, key: this.through_off ? 'through off' : null, step: null };
     // the VSC's histogram unit reads the bank at the end of the frame it measures: the scene's frame of that time

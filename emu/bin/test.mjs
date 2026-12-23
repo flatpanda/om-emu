@@ -1416,6 +1416,22 @@ if (take("live view on the kind-3 VSC")) {
   fails.forEach((x) => console.log('  ', x));
   bad += ku.bad.length;
 }
+// the live view on the kind-2 VSC through the body's own TH API (test_k2lv.mjs; docs/model-survey.md finding 169): its
+// units here, a body of each bank, request layout and panel in a process of its own (E144 and E148 on the EVF too)
+if (take("live view on the kind-2 VSC")) {
+  const { k2lvUnits } = await import('../test/test_k2lv.mjs');
+  const runs = ['E144', 'E148', 'E137', 'E134', 'E125', 'E130', 'E145'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_k2lv.mjs', import.meta.url).pathname, '--session'],
+    { env: { ...process.env, OM_EMU_MODEL: m, OM_EMU_K2LV_EVF: m === 'E144' || m === 'E148' ? '1' : '' } })]);
+  const ku = await k2lvUnits(), out = [], fails = [...ku.bad];
+  for (const [m, run] of runs) {
+    const r = await run;
+    out.push(`${m} ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { bad += 1; fails.push(...(r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)); }
+  }
+  console.log(`live view on the kind-2 VSC: units ${ku.checks - ku.bad.length}/${ku.checks}; ${out.join(', ')}`);
+  fails.forEach((x) => console.log('  ', x));
+  bad += ku.bad.length;
+}
 // S-LENS's attach and valid flags in the body's own words (test_lensflags.mjs; docs/hle-gaps/4.4.md 4.4.8): its units
 // here, E118, E120 and E122 each in a process of its own
 if (take("the lens flags")) {

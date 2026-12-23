@@ -202,6 +202,71 @@ export function decodeJpeg(bytes) {
   }
 }
 
+// The lab's encoder of a 4:2:2 baseline JPEG (T.81) with every coefficient, for the device that stands at the camera's
+// JPEG codec (src/dev/imgpipe.mjs, its encode; docs/hle-gaps/4.3.md 4.3.62):
+//   encodeJpeg(w, h, [y, cb, cr], { quant: [q0, q1], huff: Map }) -> Uint8Array, SOI to EOI
+// y is w x h samples, cb and cr w / 2 x h; w a multiple of 16 and h of 8 (whole MCUs, no padding). quant: two tables of
+// 64 in zigzag order (Y's, then Cb's and Cr's), every entry 1..255; huff: the tables by class << 4 | id, each [bits,
+// vals] (as dhtTables gives them). The segments in the order of the firmware's own header maker (E143 0x50428ee6 op 0):
+// DQT, DHT, SOF0, SOS
+const FDCT_C = Float64Array.from({ length: 64 }, (_, i) => ((i >> 3) === 0 ? Math.SQRT1_2 : 1) * Math.cos(((2 * (i & 7) + 1) * (i >> 3) * Math.PI) / 16) / 2);
+export function encodeJpeg(w, h, [ys, cbs, crs], { quant, huff }) {
+  if (!(w > 0 && h > 0 && w < 65536 && h < 65536) || w % 16 || h % 8) throw new RangeError(`encodeJpeg: ${w} x ${h} is not whole 16 x 8 MCUs`);
+  if (quant.length !== 2 || quant.some((q) => q.length !== 64 || [...q].some((v) => !(v >= 1 && v <= 255)))) throw new RangeError('encodeJpeg: a quantization table entry outside 1..255');
+  const order = [0x00, 0x10, 0x01, 0x11], cw = w >> 1;
+  const table = (tc) => {                        // symbol -> code and length, by the symbol
+    if (!huff.has(tc)) throw new RangeError(`encodeJpeg: no Huffman table 0x${tc.toString(16)}`);
+    const out = new Array(256).fill(null);
+    for (const [sym, c] of codes(huff.get(tc))) out[sym] = c;
+    return out;
+  };
+  const dc = [table(0x00), table(0x01)], ac = [table(0x10), table(0x11)];
+  const bits = new Bits(), pred = [0, 0, 0], t = new Float64Array(64), z = new Int32Array(64);
+  const symbol = (tab, sym) => { const c = tab[sym]; if (!c) throw new RangeError(`encodeJpeg: no code for the symbol 0x${sym.toString(16)}`); bits.put(c[0], c[1]); };
+  const value = (v, size) => { if (size) bits.put(v < 0 ? v + (1 << size) - 1 : v, size); };
+  const sizeOf = (v) => 32 - Math.clz32(Math.abs(v));
+  const block = (s, pitch, o, comp) => {
+    const k1 = comp ? 1 : 0, q = quant[k1];
+    // A.3.3's forward DCT, rows then columns; each coefficient over its quantizer, rounded to nearest (A.3.4)
+    for (let y = 0; y < 8; y++) for (let u = 0; u < 8; u++) {
+      let a = 0;
+      for (let x = 0; x < 8; x++) a += FDCT_C[8 * u + x] * (s[o + y * pitch + x] - 128);
+      t[8 * y + u] = a;
+    }
+    for (let k = 0; k < 64; k++) {
+      const n = NATURAL[k], u = n & 7, v = n >> 3;
+      let a = 0;
+      for (let y = 0; y < 8; y++) a += FDCT_C[8 * v + y] * t[8 * y + u];
+      const r = Math.round(Math.abs(a) / q[k]);
+      z[k] = a < 0 ? -(k ? Math.min(r, 1023) : r) : k ? Math.min(r, 1023) : r;
+    }
+    const diff = z[0] - pred[comp], size = sizeOf(diff);
+    pred[comp] = z[0];
+    symbol(dc[k1], size); value(diff, size);
+    let run = 0;
+    for (let k = 1; k < 64; k++) {
+      if (z[k] === 0) { run += 1; continue; }
+      for (; run > 15; run -= 16) symbol(ac[k1], 0xf0);
+      const n = sizeOf(z[k]);
+      symbol(ac[k1], run << 4 | n); value(z[k], n);
+      run = 0;
+    }
+    if (run) symbol(ac[k1], 0);
+  };
+  for (let y = 0; y < h; y += 8) for (let x = 0; x < w; x += 16) {
+    block(ys, w, y * w + x, 0); block(ys, w, y * w + x + 8, 0);
+    block(cbs, cw, y * cw + (x >> 1), 1); block(crs, cw, y * cw + (x >> 1), 2);
+  }
+  const head = [0xff, 0xd8,
+    ...seg(0xdb, [0, ...quant[0], 1, ...quant[1]]),
+    ...seg(0xc4, order.flatMap((tc) => [tc, ...huff.get(tc)[0], ...huff.get(tc)[1]])),
+    ...seg(0xc0, [8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 0x21, 0, 2, 0x11, 1, 3, 0x11, 1]),
+    ...seg(0xda, [3, 1, 0x00, 2, 0x11, 3, 0x11, 0, 63, 0])];
+  const data = bits.flush(), out = new Uint8Array(head.length + data.length + 2);
+  out.set(head); out.set(data, head.length); out.set([0xff, 0xd9], head.length + data.length);
+  return out;
+}
+
 function scanOf(bytes, start, frame, no) {
   let p = start, acc = 0, left = 0;
   const bit = () => {

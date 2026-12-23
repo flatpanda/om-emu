@@ -157,14 +157,20 @@ export const FAMILIES = {
     // 0x504814ef, the codec's start 0x5050a2ba) and IRQ 288, which the library's init attaches with the handler
     // 0x5048bb88 at level 5 on CPUs 0..3 (0x5048c3a0..0x5048c40a), and IRQ 289, the codec-only program's end, which it
     // attaches alike with the handler 0x5048bd68 (0x5048c411..0x5048c47b; docs/hle-gaps/4.3.md 4.3.24). E143's (D); E146
-    // and E147 sit on the same board, their drivers not read; passive until a start
-    imgpipe: { base: 0x9C200000, codec: 0x99900000, irq: 288, irq2: 289 },
+    // and E147 sit on the same board, their drivers not read; passive until a start. IRQ 302, the codec's own end in its
+    // encode, attached alike at level 4 with the handler 0x5048c1f5 (0x5048c95d..0x5048c9c7; docs/hle-gaps/4.3.md
+    // 4.3.62; E146's and E147's handler, 0x5047e4d4 and 0x5048cdca, is E143's instruction for instruction, D)
+    imgpipe: { base: 0x9C200000, codec: 0x99900000, irq: 288, irq2: 289, irq_codec: 302 },
     // the play module's image banks on om1.bus (src/dev/bus.mjs; docs/hle-gaps/4.3.md 4.3.38): MM's bank 0x5a (one
     // element of 0x99c6000 bytes, 10368 x 7776, at 0xc620f400: the pool construction 0x50534630..0x50534645, D) and
     // bank 0x22 right after it (four elements of 0x99c6000, 5184 x 3888, at 0xcfbd5400: 0x50533f80..0x50533f95, D),
     // [bank 0x5a's base, bank 0x22's end). The full-size decode's codec work and destination and the view decode's
     // work lie in them (X). E146 and E147 give their own (src/fw/models.mjs)
     play_banks: [0xC620F400, 0xCFBD5400 + 4 * 0x99C6000],
+    // MM's variable pool 0x25 on om1.bus (docs/hle-gaps/4.3.md 4.3.62): the work buffers of the play module's edits, the
+    // step between the thumbnail's two scales at an edit's save (X). The pool's construction gives the base and the size
+    // (E143 0x505360ce, E146 0x5051326f, E147 0x505223b5: 0x08000000, 0x3000000 on each, D)
+    edit_pool: [0x08000000, 0x08000000 + 0x3000000],
     // the lens mount (src/dev/lensssc.mjs; docs/hle-gaps/4.4.md 4.4.1, 4.4.2): the lens serial controller's registers
     // (every operand of LENS_SSC 0x502c0ea5..0x502c2193) and its IRQ 14 (the open 0x502c0e4e attaches 0x502c12c0 at
     // level 3); the unit the lens path writes a few words of: the FCS unit, whose two words the open clears

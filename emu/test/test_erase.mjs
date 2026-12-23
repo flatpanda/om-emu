@@ -32,7 +32,7 @@
 //                 camapp 1, sent from the GUI natively: the wizard's Rating (the file rewritten in place), Protect
 //                 (read-only on the card), Erase Selected (PlyCom::erase, 301, the file erased), JPEG Edit's Black &
 //                 White (canColor answers no for the lab's 1620 x 1080 picture, no save) and Resize (its save, 120,
-//                 stops at the JPEG codec's encode, which S-IMGPIPE does not model; no file written).
+//                 encodes the 1280 x 960 picture and its thumbnail on S-IMGPIPE and writes a new file, 4.3.62).
 //   node emu/test/test_erase.mjs   (with OM_EMU_MODEL=E146 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -348,8 +348,9 @@ async function nativeEraseSession(Player, PLAYER_PARSER, env) {
 // the wizard's Protect, UP, OK: canProtect (299) and changeProtect (298), the entry read-only on the card. LEFT
 // (100-0001), REC: selectCurrent (305); Delete opens Erase Selected, UP, OK: PlyCom::erase (301), the file erased as
 // eraseSession reads it, the other two kept. RIGHT to 100-0003, JPEG Edit's Resize, 1280 x 960, OK: start (117),
-// getPossibleSize (118), makePreview (261) and save (120); the save's scale runs on S-IMGPIPE (1620 x 1080 into 1280 x
-// 960) and the session stops at the JPEG codec's encode, which S-IMGPIPE does not model; no file written
+// getPossibleSize (118), makePreview (261) and save (120); the save's scale (1620 x 1080 into 1280 x 960), its JPEG
+// encode (a measure, then the encode, docs/hle-gaps/4.3.md 4.3.62) and the thumbnail's run on S-IMGPIPE, and a new
+// file of 1280 x 960 lies on the card, shown in the view; the independent decoder reads it
 const RSB_EXECUTE_E143 = 0x50AD26FB, SYNC_REQUEST_E143 = 0x50AD4166;
 // play_color_check_edit_enable (by its trace "play_color_check_edit_enable in", 0x6197ce85): d0 the width, d1 the height
 // at its entry; 1 (enabled) where width x height <= 80621568, the width a multiple of 16 and the height of 8, else 2,
@@ -359,7 +360,7 @@ async function nativePlayEditSession(Player, PLAYER_PARSER, env) {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { openVolume } = await import('../refs/volume.mjs');
+  const { openVolume } = await import('../refs/volume.mjs'), { decodeJpeg: refDecode } = await import('../refs/jpeg.mjs');
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '3' }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab, cam = s.camapp, st = s.storage, m = lab.sim.m, pipe = m.devices.imgpipe;
@@ -386,10 +387,14 @@ async function nativePlayEditSession(Player, PLAYER_PARSER, env) {
     reads.clear();
     return got.map((f) => f.name).join(' ') || '-';
   };
-  // the device's bus errors as it prints them (S-IMGPIPE's refusal of the encode)
+  // the devices' bus errors as they print them
   const said = [], stderr = m.stderr;
   m.stderr = (x) => { said.push(String(x)); return stderr.call(m, x); };
   const T = 'E143 camapp 3 play edits';
+  // H-TESTFRAME: the shots' picture is the test's own 1620 x 1080 frame (the lab's scene is black here): Y in steps by
+  // squares of 72 pixels, brighter downwards, so that a picture upside down or beside its place differs
+  const frame = [1620, 1080, Array.from({ length: 1080 }, (_, y) => { const r = new Uint8Array(3240); for (let x = 0; x < 1620; x++) { r[2 * x] = 40 + 8 * Math.floor(y / 72) + 12 * ((Math.floor(x / 72) * 3 + Math.floor(y / 72)) % 5); r[2 * x + 1] = x & 1 ? 100 + 2 * Math.floor(y / 72) : 160 - 2 * Math.floor(x / 72); } return r; })];
+  s.picture_frame = () => frame;
   try {
     idle(1500e6);
     keys('s1', 's2', 's1', 's2', 's1', 's2');
@@ -457,25 +462,39 @@ async function nativePlayEditSession(Player, PLAYER_PARSER, env) {
       ok(after.files.get(f2)?.sha === before.files.get(f2).sha && (after.files.get(f2).attr & READ_ONLY) !== 0 && after.files.get(f3)?.sha === before.files.get(f3).sha,
         `${T}: Erase Selected kept ${f2} (protected) and ${f3} (rated) with their bytes`);
     }
-    // to 100-0003; JPEG Edit's Resize, 1280 x 960, OK: the save stops at the JPEG codec's encode
+    // to 100-0003; JPEG Edit's Resize, 1280 x 960, OK: the save writes 100-0004
     {
       const c = card();
       readFiles(c);
       press('right');
       const shown = readFiles(c);
       sent.length = 0;
-      const runs = pipe.runs;
-      let stop = null;
-      try { keys('ok', 'ok', 'up', 'ok', 'ok'); } catch (e) { stop = String(e?.message ?? e); }
-      const run = pipe.last(), refusal = said.find((x) => /imgpipe UNKNOWN write 0x99900008 /.test(x)) ?? '';
+      const n0 = pipe.runs, encodes = pipe.encodes;
+      keys('ok', 'ok', 'up', 'ok', 'ok');
+      idle(SETTLE_NS);
+      const runs = pipe.log.filter((r) => r.n > n0), enc = runs.filter((r) => r.encode), scale = runs.find((r) => r.memory && r.dst_width === 1280);
       ok(shown === f3 && inOrder(['a117', 's118', 's261', 'a120']), `${T}: RIGHT, ${shown} shown; Resize: requests [${sent.join(' ')}] (start a117, getPossibleSize s118, makePreview s261, save a120)`);
-      ok(pipe.runs > runs && run?.memory && run.width === 1620 && run.height === 1080 && run.dst_width === 1280 && run.dst_height === 960,
-        `${T}: the save's scale on S-IMGPIPE: ${run ? `${run.width} x ${run.height} into ${run.dst_width} x ${run.dst_height}${run.memory ? ' (the memory program)' : ''}` : 'none'}`);
-      ok(!!stop && /\(disasm 0x5050a2f2\) fault=2/.test(stop) && /value 0x00000001 .*the codec's encode/.test(refusal),
-        `${T}: the save stops at the JPEG codec's encode select 0x99900008 = 1 (0x5050a2f2): ${stop ? stop.slice(0, 160) : 'no stop'} | ${refusal.slice(0, 160)}`);
-      const after = card();
-      ok(after.files.size === 2 && [...after.files.values()].every((f) => f.sha === c.files.get(f.name)?.sha),
-        `${T}: after the stop ${after.files.size} files on the card (${[...after.files.keys()].join(' ')}), ${[...after.files.values()].filter((f) => f.sha !== c.files.get(f.name)?.sha).length} changed`);
+      ok(scale?.width === 1620 && scale.height === 1080 && scale.dst_height === 960 && enc.length === pipe.encodes - encodes && enc[0]?.src === scale.dst,
+        `${T}: the save's scale on S-IMGPIPE: ${scale ? `${scale.width} x ${scale.height} into ${scale.dst_width} x ${scale.dst_height}` : 'none'}, the encodes' source its destination`);
+      ok(JSON.stringify(enc.map((r) => [r.width, r.height, r.measure])) === '[[1280,960,true],[1280,960,false],[160,120,true],[160,120,false]]',
+        `${T}: the encodes (width, height, measure): ${JSON.stringify(enc.map((r) => [r.width, r.height, r.measure, r.bytes]))}`);
+      ok(!said.some((x) => /UNKNOWN/.test(x)) && name() === SINGLE && cam.card_images() === 3, `${T}: after the save ${name()}, ${cam.card_images()} counted; ${said.filter((x) => /UNKNOWN/.test(x)).join(' ').slice(0, 200) || 'no bus error'}`);
+      const after = card(), f4 = fileOf(after, 4);
+      ok(after.files.size === 3 && !!f4 && [...c.files.values()].every((f) => f.sha === after.files.get(f.name)?.sha),
+        `${T}: ${after.files.size} files on the card (${[...after.files.keys()].join(' ')}), the others with their bytes`);
+      if (f4) {
+        // the picture against the source at the resized grid (the scale's words take the whole 1620 x 1080 to 1280 x
+        // 960), by mean luma error; the control: the source upside down
+        const a = refDecode(after.files.get(f4).data), b = refDecode(c.files.get(f3).data), [ya, yb] = [a.components[0], b.components[0]];
+        const err = (flip) => { let sum = 0, n = 0; for (let y = 8; y < 952; y += 5) for (let x = 8; x < 1272; x += 5) { const sy = Math.round(((y + 0.5) * 1080) / 960 - 0.5), sx = Math.round(((x + 0.5) * 1620) / 1280 - 0.5); sum += Math.abs(ya.samples[y * ya.width + x] - yb.samples[(flip ? 1079 - sy : sy) * yb.width + sx]); n++; } return sum / n; };
+        const near = err(false), far = err(true);
+        ok(a.width === 1280 && a.height === 960 && ya.h === 2 && ya.v === 1 && near < 4 && far > 2 * near,
+          `${T}: ${f4} (${after.files.get(f4).size} bytes) decodes at ${a.width} x ${a.height}, mean luma error against the source ${near.toFixed(2)} (upside down ${far.toFixed(2)})`);
+        const view = pipe.last();
+        ok(readFiles(after).includes(f4) && view && !view.memory && !view.encode && view.width === 1280 && view.height === 960, `${T}: the view decodes the new file: ${view?.width} x ${view?.height}`);
+        const used = pl.stand_ins_in_use();
+        ok(['A-IMGPIPE-11', 'A-IMGPIPE-12', 'A-IMGPIPE-13'].every((x) => used.includes(x)), `${T}: the encode's assumptions are listed as in use`);
+      }
     }
   } catch (e) { bad.push(`${T}: ${String(e?.message ?? e).slice(0, 300)} (${name()})`); }
   finally { m.stderr = stderr; }

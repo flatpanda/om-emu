@@ -22,7 +22,7 @@
 //                  leave the file; OM_EMU_NVRAM=FILE keeps it there; E146 keeps its own file, refuses E143's, and
 //                  E143's stays as it was; E144, whose build lacks S-NVRAM's sites, runs blank by default and refuses
 //                  --nvram on
-//   node emu/test/test_nvram.mjs [units|lab|power|host]    (power: OM_EMU_MODEL=E146 or E147 for those bodies)
+//   node emu/test/test_nvram.mjs [units|lab|power|host]    (power: OM_EMU_MODEL=E146, E147 or E118 for those bodies)
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -158,17 +158,17 @@ export async function nvramSessions() {
 }
 
 // The power lever's off (H-POWER, S-SHUTDOWN) and the next start on the same file, on the model this process runs
-// (E143 in bin/test.mjs's process, E146 and E147 each in a child with OM_EMU_MODEL): the native power-off saves the B
+// (E143 in bin/test.mjs's process, E146, E147 and E118 each in a child with OM_EMU_MODEL): the native power-off saves the B
 // store into the SCPU window's backed-up words, which the file keeps; the next session restores them with M and E,
-// and the registry bootstrap prints 'BlR.' as the lab expects (menu.mjs B_WORDS); on E143 a setting changed before the
-// off is back. Controls: the same file with B's check word broken starts with 'BlD.' (the lab follows the firmware's
+// and the registry bootstrap prints 'BlR.' as the lab expects (menu.mjs B_WORDS); on E143 and E118 a setting changed
+// before the off is back. Controls: the same file with B's check word broken starts with 'BlD.' (the lab follows the firmware's
 // check, not the file's mere words), and the mutant nvram-b-unread (the lab's expectation before B was counted) stops
 // at the bootstrap's check
 export async function nvramPowerSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { MODEL, ON_LAB_MODEL } = await import('../src/fw/model.mjs');
+  const { MODEL, ON_LAB_MODEL, fact } = await import('../src/fw/model.mjs');
   const { B_WORDS, backupImageValid } = await import('../src/lab/menu.mjs');
   const out = path.join(J, `out/test-nvram-power-${MODEL}`);
   fs.rmSync(out, { recursive: true, force: true });
@@ -178,6 +178,9 @@ export async function nvramPowerSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { fileNvram } = await import('../host/nvram.mjs');
   const base = await labBase();
+  // a setting changed before the off is back: the front upper button's function, a value of the body's own list (E118's
+  // has no 3200; 437 is its Multi Function)
+  const value = ON_LAB_MODEL ? VALUE : { E118: 437 }[MODEL] ?? null;
   const open = (f, mutant = null) => {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: path.join(out, 'o'), no_wait_on_error: true, x_mutant: mutant }, { ...base, nvram: fileNvram(f) });
     pl.open_session();
@@ -189,20 +192,22 @@ export async function nvramPowerSession() {
   let pl = open(file);
   const gui = pl.session.lab.state();
   ok(loaded(pl) === '[]' && prints(pl) === '["FlD.","BlD.","ElD.","MlD."]', `a fresh file: loaded ${loaded(pl)}, prints ${prints(pl)}`);
-  if (ON_LAB_MODEL) pl.session.set(SID, VALUE);
+  if (value !== null) pl.session.set(SID, value);
   const rec = pl.power('off');
-  ok(rec?.power_off?.frames?.[0]?.cmd === '0x85' && pl.session === null, `the power lever's off runs the native power-off: ${JSON.stringify(rec?.power_off?.frames)}`);
+  const poweredOff = fact('scpu.backup', true) ? rec?.power_off?.frames?.[0]?.cmd === '0x85' : /^0x0104\b/.test(rec?.state_after ?? '');
+  ok(poweredOff && pl.session === null, `the power lever's off runs the native power-off: ${JSON.stringify(rec?.power_off?.frames ?? rec?.state_after)}`);
   const kept = JSON.parse(fs.readFileSync(file, 'utf8'));
   const words = B_WORDS.map((o) => kept.scpu?.[o]);
-  ok(words.every((w) => Number.isInteger(w)) && backupImageValid(words, 0x000A), `the file keeps the B image the power-off saved: ${JSON.stringify(kept.scpu)}`);
+  ok(words.every((w) => Number.isInteger(w)) && backupImageValid(words, fact('nvram.b_format', 0x000A)), `the file keeps the B image the power-off saved: ${JSON.stringify(kept.scpu)}`);
   pl = open(file);
   ok(loaded(pl) === '["M","E","B"]' && prints(pl) === '["FlD.","BlR.","ElR.","MlR."]', `the next start restores M, E and B: loaded ${loaded(pl)}, prints ${prints(pl)}`);
   ok(pl.session.lab.state() === gui, `the restored camera reaches the first start's screen: GUI 0x${pl.session.lab.state().toString(16)}, want 0x${gui.toString(16)}`);
-  if (ON_LAB_MODEL) ok(pl.session.get(SID) === VALUE, `setting ${SID} kept across the power-off: ${pl.session.get(SID)}, want ${VALUE}`);
+  if (value !== null) ok(pl.session.get(SID) === value, `setting ${SID} kept across the power-off: ${pl.session.get(SID)}, want ${value}`);
   pl.close_session();
   // control 1: B's check word broken (the sum no longer 0): the bootstrap builds B from its template, and so does the lab
   const broken = path.join(out, 'broken.json');
-  fs.writeFileSync(broken, JSON.stringify({ ...kept, scpu: { ...kept.scpu, 8: (kept.scpu[8] ^ 0x10000) >>> 0 } }));
+  const b0 = B_WORDS[0];
+  fs.writeFileSync(broken, JSON.stringify({ ...kept, scpu: { ...kept.scpu, [b0]: (kept.scpu[b0] ^ 0x10000) >>> 0 } }));
   pl = open(broken);
   ok(loaded(pl) === '["M","E"]' && prints(pl) === '["FlD.","BlD.","ElR.","MlR."]', `a broken B image: loaded ${loaded(pl)}, prints ${prints(pl)}`);
   pl.close_session();

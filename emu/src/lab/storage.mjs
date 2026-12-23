@@ -238,7 +238,9 @@ export class Storage {
     const lab = this.lab, f = this.f;
     this.install_host();
     lab.hook(f.command, (h, r) => this._command(h, r), 'S-SDCARD');
-    lab.hook(f.nand.access, (h, r) => this._nand(h, r), 'S-FSNAND');
+    const nand = (prev) => (h, r) => this._nand(h, r, prev);
+    if (lab.hooks.has(runtime(f.nand.access))) lab.wrap(f.nand.access, nand, `${lab.hooks.get(runtime(f.nand.access))[1]}, S-FSNAND`);
+    else lab.hook(f.nand.access, nand(null), 'S-FSNAND');
     if (f.card_power !== null) {
       const { send, ret } = f.card_power, power = (prev) => (h, r) => {
         if (r.mdr >>> 0 !== runtime(ret)) return prev(h, r);
@@ -679,10 +681,11 @@ export class Storage {
   }
   // S-FSNAND: the NAND access for the file system's area: read (op f.nand.read) or write (f.nand.write) of d0 bytes
   // between a0 (memory) and a1 (flash); any other access stops the session
-  _nand(h, r) {
+  _nand(h, r, prev = null) {
     const sim = this.lab.sim, { area: [base, size], read, write } = this.f.nand;
     const mem = r.a0 >>> 0, flash = r.a1 >>> 0, n = r.d0 >>> 0, op = r.d1 >>> 0, off = flash - base;
     if (off < 0 || off + n > size || (op !== read && op !== write)) {
+      if (prev) return prev(h, r);
       throw new StorageError(`S-FSNAND: NAND access 0x${op.toString(16)} of ${n} bytes at flash ${h8(flash)} from ${where(r.mdr)}: only the file system's area (${h8(base)}, ${size} bytes) is modelled`);
     }
     if (op === read) sim.write(mem, this.nand.subarray(off, off + n));

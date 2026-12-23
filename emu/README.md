@@ -77,7 +77,7 @@ monitor, `rotate`) start at their idle levels after any power-on. `bin/play.mjs`
 `--nvram off` (or `OM_EMU_NVRAM=off`) runs a blank camera at each start and leaves the file alone; `--nvram FILE` (or
 `OM_EMU_NVRAM=FILE`) keeps the state in FILE instead; `--nvram` wins over `OM_EMU_NVRAM`. Delete the file to start from
 a blank camera again. A file names its model and another model's is refused at start (exit 1), and so is a file that
-does not parse. The state is kept where the build places S-NVRAM's sites, E143, E146 and E147 (X: two sessions on a
+does not parse. The state is kept where the build places S-NVRAM's sites, E143, E146, E147 and E118 (X: two sessions on a
 fresh file restore M and E on each, and M, E and B after a power lever's off, `test_nvram.mjs power`); on the other
 bodies the player runs blank and its line says why (the flash task's post `0x5003d95c` has no place in their builds),
 and `--nvram on` or a file is refused there. `OM_EMU_SCPU=native` runs blank by default as well (the sub-CPU's own

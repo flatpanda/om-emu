@@ -135,14 +135,19 @@ export const REGISTRY_PRINTS = ['FlD.', 'BlD.', 'ElD.', 'MlD.'];
 // store through 0x5003d9da(d0 size, d1 0x10100, a0 source, a1 mirror), or posts it to the flash task (0x5003d95c, the
 // callback a stack argument, which the task calls with the write's result: 0x5003d8eb); 0x5003d9da programs the NAND
 // (controller 0x98d01800) and reads the page back into the mirror (D)
-const NAND_WRITE = A(0x5003D9DA), NAND_POST = A(0x5003D95C), STORE_SAVE_CFLUSH_RETURN = A(0x5003F67E), NAND_WRITE_OP = 0x10100;
-const STORE_MIRRORS = { M: [A(0xA36FD280), 0x40000], E: [A(0xA377D280), 0x30000] };
+const nv = (k, dflt) => (MODEL_INFO.nvram && k in MODEL_INFO.nvram ? MODEL_INFO.nvram[k] : dflt);
+const NAND_WRITE = A(0x5003D9DA), NAND_POST = nv('nand_post', A(0x5003D95C)), STORE_SAVE_CFLUSH_RETURN = nv('cflush_return', A(0x5003F67E)), NAND_WRITE_OP = nv('nand_write_op', 0x10100);
+const STORE_SIZES = nv('store_sizes', { M: 0x40000, E: 0x30000 });
+const STORE_MIRRORS = { M: [A(0xA36FD280), STORE_SIZES.M], E: [A(0xA377D280), STORE_SIZES.E] };
 // the replace-info state 0x5003e4da leaves for a NAND whose M log has no replaced area (the pointer pair and the
 // empty page it points to, D)
-const REPLACE_INFO = [[A(0xA32A9788), A(0xA3212700)], [A(0xA32A978C), A(0xA3212704)], [A(0xA3212700), 0]];
+const REPLACE_INFO = nv('replace_info', [[A(0xA32A9788), A(0xA3212700)], [A(0xA32A978C), A(0xA3212704)], [A(0xA3212700), 0]]);
+const DB_PRINTS = nv('db_prints', ['ES.', 'MS.', 'damage_info uninitialized!']);
+const DB_PRINTS_RESTORED = nv('db_prints_restored', []);
 // the SCPU words the camera keeps across power-off: the clock signature 0x00 (bits 7..2 = 42 once a clock set was
-// verified, 0x5005a59e) and the B store 0x08..0x3c
-const SCPU_BACKED = [0x00, ...Array.from({ length: 14 }, (_, i) => 0x08 + 4 * i)];
+// verified, 0x5005a59e) and the B store (E143: 0x08..0x3c, 14 words; E118: 0x04..0x3c, 15 words)
+export const B_WORDS = nv('b_words', Array.from({ length: 14 }, (_, i) => 0x08 + 4 * i));
+const SCPU_BACKED = [0x00, ...B_WORDS];
 // The B store has no NAND mirror: its 56 bytes (the registry bootstrap's `mov 56,d0` at 0x50040ba4) are the SCPU
 // window's words 0x08..0x3c. The bootstrap's B load 0x5003f578 reads them (0x5003f918 -> 0x5004e4de, word i at
 // 0x98e00008 + 4 i) into a buffer and checks them (0x5003f389 -> 0x5003f831): the first u16 equals the store's format
@@ -151,10 +156,9 @@ const SCPU_BACKED = [0x00, ...Array.from({ length: 14 }, (_, i) => 0x08 + 4 * i)
 // template ('BlD.', 0x601151be; D). The save 0x5003f5a2 counts at +4 (0x5003f8a6), sets the check u16 at +2
 // (0x5003f87c) and writes the words out (0x5003f930 -> 0x5004e4c9; D); the native power-off saves it (X: the words
 // zero after the start, an image after the power lever's off), a menu close does not. The format is the body's own
-// (fact nvram.b_format: E146's and E147's are 0x000a too, src/fw/models.mjs)
-export const B_WORDS = SCPU_BACKED.slice(1);
+// (fact nvram.b_format: E146's and E147's are 0x000a too, E118's 0x0009, src/fw/models.mjs)
 export function backupImageValid(words, format) {
-  if (words.length !== 14) return false;
+  if (words.length !== B_WORDS.length) return false;
   let sum = 0;
   for (const w of words) sum += (w & 0xFFFF) + (w >>> 16);
   return (words[0] & 0xFFFF) === (format & 0xFF) && (sum & 0xFFFF) === 0;
@@ -165,7 +169,9 @@ export function backupImageValid(words, format) {
 // other bodies the flash task's post 0x5003d95c is not placed. The hosts keep no state there and say why
 // (host/nvram.mjs, web/worker.mjs)
 export function nvramUnsupported() {
-  const sites = [['the NAND write', NAND_WRITE], ['the flash task\'s post', NAND_POST], ['the save\'s cache-flush return', STORE_SAVE_CFLUSH_RETURN],
+  const sites = [['the NAND write', NAND_WRITE],
+    ...(NAND_POST !== null ? [['the flash task\'s post', NAND_POST]] : []),
+    ...(STORE_SAVE_CFLUSH_RETURN !== null ? [['the save\'s cache-flush return', STORE_SAVE_CFLUSH_RETURN]] : []),
     ...Object.entries(STORE_MIRRORS).map(([k, [a]]) => [`store ${k}'s mirror`, a]), ...REPLACE_INFO.map(([a]) => ['the replace-info words', a])];
   const missing = sites.filter(([, a]) => isUnmapped(a)).map(([what]) => what);
   return missing.length ? `S-NVRAM's sites are not placed in ${MODEL_INFO.name}'s build (${[...new Set(missing)].join(', ')})` : null;
@@ -838,7 +844,7 @@ export class MenuLab extends T.TextDisplayLab {
     const loaded = nvram ? this.nvram_load(saved) : null;
     if (nvram) {                                      // S-NVRAM: the stores' saves run natively down to the NAND write
       this.hook(NAND_WRITE, (h, r) => this._s_nand_write(h, r, false), 'S-NVRAM');
-      this.hook(NAND_POST, (h, r) => this._s_nand_write(h, r, true), 'S-NVRAM (flash task)');
+      if (NAND_POST !== null) this.hook(NAND_POST, (h, r) => this._s_nand_write(h, r, true), 'S-NVRAM (flash task)');
     } else this.hook(FLASH_SAVE, (h, r) => this._s_flash_save(h, r), 'S-FLASHSAVE');
     // the sub-CPU's memory: S-NVRAM's, kept in its file, its date the host's local time at the session's start
     // advancing with lab time, else a blank one whose date advances with lab time (a session stays hermetic)
@@ -905,7 +911,7 @@ export class MenuLab extends T.TextDisplayLab {
     // S-NVRAM: the blank path's saves of E and M run natively and print their marks; the flash save calls the damage
     // check 0x50003d04, which prints and returns while the boot's init 0x50003cf9 (not run by the lab) has not set
     // (0x97f00264) (D)
-    const dbPrints = nvram ? (loaded.has('M') ? [] : ['ES.', 'MS.', 'damage_info uninitialized!']) : [];
+    const dbPrints = nvram ? (loaded.has('M') ? DB_PRINTS_RESTORED : DB_PRINTS) : [];
     // A model whose SCPU keeps no backup words (SCPU_BACKUP false) keeps its backup store B in flash: where its DB
     // reset writes a setting B holds, the write saves B natively and the store save prints its mark "BS." (E144 and
     // E145, through their resets' clock-settings write, X; E143 sends the same write to the SCPU, silently). Whether a
@@ -1083,7 +1089,7 @@ export class MenuLab extends T.TextDisplayLab {
   // patch_flushes by its return address)
   _k_cflush(hle, r) {
     const k = disasm(r.mdr);
-    if (k !== K_CFLUSH_RETURN && !knob('cflush_returns', []).includes(k) && !(this.env.nvram && k === STORE_SAVE_CFLUSH_RETURN)) {
+    if (k !== K_CFLUSH_RETURN && !knob('cflush_returns', []).includes(k) && !(this.env.nvram && STORE_SAVE_CFLUSH_RETURN !== null && k === STORE_SAVE_CFLUSH_RETURN)) {
       const patched = this.patch && this.patch.code(r.mdr) !== null && this.patch.hit((((r.mdr >>> 0) - this.patch.base) | 0) - 1, 1) !== null;
       if (!patched) throw new MenuError(`K-CFLUSH: 0x5004e68a called from ${where(r.mdr)}; only 0x50040863 (return ${h8(K_CFLUSH_RETURN)}) is listed`);
       if (!this.patch_flushes.includes(k)) this.patch_flushes.push(k);

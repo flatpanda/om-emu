@@ -1644,6 +1644,23 @@ export const MODELS = {
     // its own power-up list's INT waits (src/fw/facts.mjs touchIntWait, inline), register list (touchRegList,
     // S-TPREGLIST) and controller version (src/lab/touchpanel.mjs 0x1c14)
     frame_plane: null,
+    // S-NVRAM (src/lab/menu.mjs): the registry bootstrap 0x500551ab (rt 0x600761cb) sets up store E at mirror
+    // 0xa1eb2c00 size 0x10000 (format 0x35) and store M at mirror 0xa1e92c00 size 0x20000 (format 0x99), each with
+    // slot 1 null and no replace-info table; store B has format 0x0009 (0x600a162c) and 15 u32 words (60 bytes) in
+    // the SCPU window at 0x98e00004..0x98e0003c (0x60080558 / 0x6008056d, clamped to 0..14). Store save 0x50053ecf
+    // (rt 0x60074eef) calls NAND_WRITE 0x50052bb2 (rt 0x60073bd2) synchronously with op d1 = 0, with no flash-task
+    // post and no K_CFLUSH; settings-DB init 0x5028481c (rt 0x602a583c) prints ['ES.', 'MS.'] on a blank save (D, X)
+    nvram: {
+      b_format: 0x0009,
+      b_words: Array.from({ length: 15 }, (_, i) => 0x04 + 4 * i),
+      store_sizes: { M: 0x20000, E: 0x10000 },
+      nand_write_op: 0,
+      nand_post: null,
+      cflush_return: null,
+      replace_info: [],
+      db_prints: ['ES.', 'MS.'],
+      db_prints_restored: ['ES.', 'MS.'],
+    },
     overrides: {
       '0xa32d4b9a': { to: '0xa1c00364', why: 'S-LENS\'s attach flag (src/lab/camapp.mjs LENS_ATTACHED; LENS_DRIVER_E143 flags.attach): lens 0\'s connection word, u16 per lens. facts.mjs takes E143\'s attach flag as the word the record getter\'s first call reads (lensDriver, through lensMount\'s G); E118\'s G 0x5012eefb first calls 0x50126f64, `exthu d0; add d0,d0; mov 0xa1c00364,a0; movhu (d0,a0),d0`, and returns lens 0\'s record (0xa1c00608) only where it is non-zero; 0x50126f71 / 0x50126f88 clear it (D). On the camera it read 1 with a lens on (X, a RAM read, 2026-12-15). The map places neither E143 byte, so S-LENS wrote 0xa32d4b9a itself, plain RAM here, and G answered null with the 12-40 mounted (X; docs/hle-gaps/4.4.md 4.4.8)' },
       '0xa32d4b98': { to: '0x6182d0cc', why: 'S-LENS\'s valid flag (src/lab/camapp.mjs LENS_VALID; LENS_DRIVER_E143 flags.valid): lens 0\'s mount slot, u16 per lens. The mount case stores 1 in 0x6182d0cc (lens 0) at 0x5012a6b1, and in 0x6182d0cc and 0x6182d0ce (lens 1) at 0x5012a6bf / 0x5012a6c5, and 0x5012a6ce clears both and calls 0x50126f71; 0x5012a866 answers 1 for lens 0 alone, 2 for lens 1 alone, 3 for both (D). E143\'s single valid byte has no one counterpart; lens 0\'s slot is the one S-LENS\'s 12-40 takes (docs/hle-gaps/4.4.md 4.4.8)' },

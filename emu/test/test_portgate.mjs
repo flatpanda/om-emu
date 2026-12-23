@@ -7,7 +7,10 @@
 //     neither moved (PORTS) nor left (SAME) on a body: `node emu/bin/port.mjs CODE...`, or `all`;
 //   - an A() argument the port cannot see: computed (A(0x60043410 + 2 * k), the AVMDL id words of src/lab/cpu1.mjs
 //     until 2026-12-23), or a literal of other than eight digits;
-//   - an A(0x...) of a test, a check, a host or a page whose literal src/ does not name, unless OUTSIDE lists it;
+//   - an address given to A() from where the port does not look: a literal of a test, a check, a host or a page, or a
+//     constant of src/fw/facts-const.mjs, that src/ does not name as well, unless OUTSIDE lists it;
+//   - A() of an address that A() gave (D(USTART_L2) in src/lab/cpu2.mjs until 2026-12-23): right only while the body's
+//     address is not another E143 one;
 //   - an address of the code nothing places on a body (KEPT: A() gives E143's address there), unless REVIEWED lists it
 //     for that body with the reason.
 // Then A() itself on one ported body, a child process that also imports every module of src/lab, src/dev and src/debug
@@ -19,6 +22,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { PORTS, SAME, KEPT } from '../src/fw/ports.mjs';
 import { LIT, isPortedFile, inBuild, codeOnly } from '../src/fw/portlits.mjs';
+import * as NAMED from '../src/fw/facts-const.mjs';
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
 const hx = (v) => `0x${(v >>> 0).toString(16).padStart(8, '0')}`;
@@ -63,11 +67,15 @@ export const REVIEWED = [
   ['E118 E122', [0xa33d955c], 'take.mjs\'s ready byte of a native take'],
   ['E140 E142', [0xa33da778], 'play.mjs XCPU_WORD_SRC, read'],
 ];
-// The A(0x...) sites outside src/ whose literal src/ does not name (the port sees src/ only): [address, reason]
+// What the files outside src/ give A() that src/ does not name (the port sees src/ only), each in sessions of E143 alone,
+// where A() is the identity: file -> [addresses, what they are]
 export const OUTSIDE = new Map([
-  [0x51170be3, 'the canExecute query site, E143\'s sessions only (test_menurow.mjs, test_canexec.mjs)'],
-  [0x51170be5, 'its answer, the same'],
-  [0x503ee82b, 'the banks\' getter, under MODEL === \'E143\' (test_monitorpos.mjs)'],
+  ['test/test_menurow.mjs', [[0x51170be3, 0x51170be5], 'the canExecute query and its answer (menuRowSession)']],
+  ['test/test_canexec.mjs', [[0x51170be3, 0x51170be5], 'the same (canExecSession)']],
+  ['test/test_monitorpos.mjs', [[0x503ee82b], 'the banks\' getter, under MODEL === \'E143\'']],
+  ['test/test_audio.mjs', [[0x5014fc6e, 0x50aac800, 0x50aa9795, 0x50aa8a63, 0x51052c51], 'the AF beep\'s path (afBeepSession, afNotInFocusSession)']],
+  ['test/test_playmod.mjs', [[0x504782cf], 'the job record\'s kind (playLargeSession, which refuses another body)']],
+  ['test/test_scpvariant.mjs', [[0x5120faba, 0x603769b4, 0x51287dd2, 0x5120fd31], 'the variant picker (scpVariantSession)']],
 ]);
 
 // one line for a command that ports the bodies a literal misses
@@ -75,7 +83,7 @@ const command = (bodies, all) => `node emu/bin/port.mjs ${bodies.length === all.
 const lineOf = (text, at) => { let n = 1; for (let i = text.indexOf('\n'); i >= 0 && i < at; i = text.indexOf('\n', i + 1)) n++; return n; };
 
 // The gate on sources ([path below emu/, text]) and tables; returns {literals, sites, bad}
-export function portGate(sources, { ports = PORTS, same = SAME, kept = KEPT, reviewed = REVIEWED, outside = OUTSIDE } = {}) {
+export function portGate(sources, { ports = PORTS, same = SAME, kept = KEPT, reviewed = REVIEWED, outside = OUTSIDE, named = NAMED } = {}) {
   const bad = [], all = Object.keys(ports), stays = new Map(all.map((c) => [c, new Set(same[c] ?? [])]));
   const unseen = (v) => all.filter((c) => ports[c][v] === undefined && !stays.get(c).has(v));
   const literals = new Map();                              // an address of src/'s code -> the places that name it
@@ -90,12 +98,20 @@ export function portGate(sources, { ports = PORTS, same = SAME, kept = KEPT, rev
       if (!literals.has(v)) literals.set(v, []);
       literals.get(v).push(`${rel}:${lineOf(code, m.index)}`);
     }
-    if (takesA) for (const m of code.matchAll(/(?<![\w$.])A\(([^()]*)\)/g)) {
+    if (!takesA) continue;
+    // A() and the file's own short forms of it (`const D = (v) => runtime(A(v))`)
+    const short = [...code.matchAll(/const (\w+) = \((\w+)\) => (?:runtime\()?A\(\2\)/g)].map((m) => [m[1], m[2]]);
+    for (const m of code.matchAll(new RegExp(`(?<![\\w$.])(${['A', ...short.map(([n]) => n)].join('|')})\\(([^()]*)\\)`, 'g'))) {
+      const arg = m[2].trim(), at = `${rel}:${lineOf(code, m.index)}`;
+      if (short.some(([, p]) => p === arg)) continue;
       sites++;
-      const arg = m[1].trim(), at = `${rel}:${lineOf(code, m.index)}`;
-      if (/^0x[0-9a-fA-F]{8}$/.test(arg)) {
-        const v = parseInt(arg, 16) >>> 0, u = !inSrc && inBuild(v) && !outside.has(v) ? unseen(v) : [];
-        if (u.length) bad.push(`${at}: A(${hx(v)}): the port takes src/'s literals only and none of them is this one, so ${u.join(', ')} ${u.length > 1 ? 'have' : 'has'} no place for it: name it in emu/src and run ${command(u, all)}, or list it in OUTSIDE (emu/test/test_portgate.mjs) if no other body than E143 gets there`);
+      // the address: a literal, a constant of this file or one of src/fw/facts-const.mjs (NAME or NAME.key)
+      const [name, key] = arg.split('.'), own = /^\w+$/.test(arg) ? new RegExp(`\\b${arg} = (A\\()?(0x[0-9a-fA-F]{8})\\b`).exec(code) : null;
+      if (own?.[1]) { bad.push(`${at}: ${m[0]}: ${arg} is A()'s answer already, this translates it again: use it as it is (runtime(${arg}) for its run-time address)`); continue; }
+      const c = named[name], v = /^0x[0-9a-fA-F]{8}$/.test(arg) ? parseInt(arg, 16) >>> 0 : own ? parseInt(own[2], 16) >>> 0 : typeof c === 'number' && !key ? c >>> 0 : typeof c?.[key] === 'number' ? c[key] >>> 0 : null;
+      if (v !== null) {
+        const u = (!inSrc || !(own || /^0x/.test(arg))) && inBuild(v) && !outside.get(rel)?.[0].includes(v) ? unseen(v) : [];
+        if (u.length) bad.push(`${at}: ${m[0]}, ${hx(v)}: the port takes the literals of src/ but src/fw and none of them is this one, so ${u.join(', ')} ${u.length > 1 ? 'have' : 'has'} no place for it: name it in emu/src/lab and run ${command(u, all)}, or list it in OUTSIDE (emu/test/test_portgate.mjs) if no other body than E143 gets there`);
       } else if (/^[\d]/.test(arg) && !/[-+*|]/.test(arg)) bad.push(`${at}: A(${arg}): the port sees literals of eight hex digits only`);
       else if (/[-+*|]/.test(arg.replace(/\[[^\]]*\]/g, ''))) bad.push(`${at}: A(${arg}): the port does not see a computed address: add the offset to A() of its base`);
     }
@@ -170,7 +186,10 @@ export function portGateUnits() {
   ok(gone !== undefined, `control: ${hx(seen)} is in E147's table`);
   const outer = `const { A } = await import('../src/fw/model.mjs');\nA(${X});`;
   said('test/planted.mjs', outer, {}, ['test/planted.mjs:2', X, 'OUTSIDE']);
-  said('test/planted.mjs', outer, { outside: new Map([[unknown, 'x']]) }, []);
+  said('test/planted.mjs', outer, { outside: new Map([['test/planted.mjs', [[unknown], 'x']]]) }, []);
+  said('test/planted.mjs', `${outer.split('\n')[0]}\nconst F = ${X};\nA(F);`, {}, ['test/planted.mjs:3', X, 'OUTSIDE']);
+  said(lab, `${imp}const f = A(F_E143), g = A(G_E143.a);`, { named: { F_E143: seen, G_E143: { a: unknown } } }, [`${lab}:2`, 'A(G_E143.a)', X]);
+  said(lab, `${imp}const D = (v) => runtime(A(v));\nconst F = A(${hx(seen)}), G = D(${hx(seen)});\nD(F);`, {}, [`${lab}:4`, 'D(F)', 'already']);
   const kv = 0xa32ddaf6;
   said(lab, `${imp}const F = A(${hx(kv)});`, { reviewed: [] }, [`${lab}:2`, hx(kv), 'KEPT', 'REVIEWED']);
   said(lab, `${imp}const F = A(${hx(kv)});`, { reviewed: [[all.slice(1).join(' '), [kv], 'x']] }, [` on ${all[0]} (`]);

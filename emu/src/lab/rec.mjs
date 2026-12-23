@@ -192,8 +192,17 @@
 //               lens and the image size the template's.
 //               Where the rule reads no EXIF set (the E144 family, recFileInline's and the E118 family's versions) it
 //               does not run, and S-EXIFPRM formats the dates natively as it does and sets the zoom ratio 1/1 (I: no
-//               digital zoom), the shooting values the template's 0. Also the record's fields REC_IMAGE
-//               reads (below) that TAKE's fill takes from the settings store, each
+//               digital zoom). There four shooting values are made since 2026-12-23 (exif_values; fact 'exif_shot',
+//               src/fw/facts.mjs exifShot, D for the functions and offsets; docs/model-survey.md finding 175):
+//               ExposureTime and FNumber by the set's own two conversions of Tv and Av, settings 41002 and 41018,
+//               which TAKE's exposure record takes and S-EXPOSE's plan publishes, between the limits TAKE's
+//               shot-record fill takes (TAKE_EXPOSE's shutter range; settings 49418 and 50026, or on a built-in lens
+//               the set's two getters) at the step of setting 35818; ISO by the converter of rec_bracket_after_trig
+//               (S-RECIMAGE runs in its place) on the plan's Sv, setting 50522 (I: on the camera TAKE's state gives the
+//               Sv); FocalLength by the getter TAKE's lens step or, on a built-in lens, the set stores it from. The
+//               file says what the shooting screen shows (X: the 16 bodies, each at two brightnesses). The rest of the
+//               set's values (the lens, the maker notes' exposure and white balance) stay the template's. Also the
+//               record's fields REC_IMAGE reads (below) that TAKE's fill takes from the settings store, each
 //               read natively with the settings read 0x500417da as TAKE's fill reads it (D): the bracket's +38074,
 //               +38076, +38078, +38080 (ids 35217, 38737, 38769, 38785, halfwords) and +38086 (id 40401, a byte), from
 //               0x503bbd26..0x503bbd98, from which rec_bracket_entry (0x5053b1dc) takes the last frame's index
@@ -432,6 +441,10 @@ const KIND_MERGE = 11;                 // the shot record's kind byte of an HDR 
 // the crop areas' {x, y, xden, yden} as the full frame (I, by REC's arithmetic (x + 1) * width / xden - 1): S-EXIFPRM's,
 // and S-AFMKNT's in the AF maker-note fill's place, which writes them on the camera (docs/hle-gaps/4.3.md 4.3.13)
 const AF_AREA = [0, 0, 1, 1];
+// S-EXIFPRM's shooting values where the EXIF set does not run (exif_values): the settings the exposure plan publishes
+// (the property ids 0xa02a, 0xa03a and 0xc55a of src/fw/facts.mjs aePlan), and the Tv of a bulb shot, for which the set
+// stores the measured time instead (its `cmp -32768,d0` before the store src/fw/facts.mjs exifShot reads)
+const SHOT_TV = 41002, SHOT_AV = 41018, SHOT_SV = 50522, TV_BULB = -32768;
 // HeaderSize: rec_jpeg_make_header's (0x5054a5b9), and the header area rec_jpeg_exec reserves before the encode: its
 // buffer's size estimate adds it (0x5054a7b3) and its clear covers it (0x5054986f); the encoder's stream follows it
 // (I). E143's here; each body's is the rule's (jpeg.header: 41984 on E146 and E147 too)
@@ -715,6 +728,7 @@ export class RecFile {
     this.precon_init = false;      // H-RECPRECON run (H-EXPINIT had not run IMG_PRECON's init)
     this.exif_sets = 0;            // the EXIF set's native runs (S-EXIFPRM, where the rule reads it)
     this.take_fill_runs = 0;       // H-TAKEFILLS' runs
+    this.exif_shot = null;         // the last picture's shooting values where the EXIF set does not run (exif_values)
     this.exif_params = 0;          // S-EXIFPRM's runs (exif_param off TAKE's native still route, where it fills or
                                    // checks the record; on that route it only reads the record TAKE_MAIN filled)
     this.stb_props = false;        // H-STBPROP run (the strobe module's property table filled)
@@ -1021,6 +1035,31 @@ export class RecFile {
     this.ran.add('H-TAKEFILLS');
     return { record };
   }
+  // S-EXIFPRM where the EXIF set does not run: ExposureTime, FNumber, ISO and FocalLength into the block x, by the
+  // firmware's own conversions on the values TAKE's fills take (fact 'exif_shot', src/fw/facts.mjs exifShot; a body
+  // the rule does not read has the fact null and keeps the template's)
+  exif_values(x) {
+    const E = fact('exif_shot', null) ?? null;
+    this.exif_shot = null;
+    if (E === null) return;
+    const lab = this.lab, sim = lab.sim, s16 = (v) => (v << 16) >> 16, call = (fn, regs = null, stack = null) => lab.call(fn, regs, stack, null, 2000000);
+    const setting = (id) => s16(call(E.settings, { d0: id, d1: 0, a0: 0 }).d0);
+    // Tv and Av as TAKE's exposure record takes them, the limits and the step as its shot-record fill does; Sv the
+    // plan's (I: on the camera TAKE's state gives it, src/fw/facts.mjs exifShot)
+    const tv = setting(SHOT_TV), av = setting(SHOT_AV), sv = setting(SHOT_SV), step = setting(E.step);
+    const b = lab.alloc(new Uint8Array(4), 4);
+    call(E.range, { a0: b, a1: b + 2 });
+    const h = sim.read(b, 4), range = [s16(h[0] | h[1] << 8), s16(h[2] | h[3] << 8)], L = E.av.limits;
+    const limits = Array.isArray(L) ? L.map(setting) : [L.open, L.shown].map((fn) => s16(call(fn).d0));
+    const convert = (c, v, [d1, a1]) => { call(c.fn, { a0: x + c.at, d0: v, d1, a1 }, pack('<i', step)); return [sim.u32(x + c.at) >>> 0, sim.u32(x + c.at + 4) >>> 0]; };
+    // (a bulb shot's time is the record's measured one, which the lab does not make: the template's 0/100 stays)
+    const time = tv === TV_BULB ? [0, 100] : convert(E.tv, tv, range), fnumber = convert(E.av, av, limits), iso = call(E.iso.fn, { d0: sv }).d0 & 0xFFFF;
+    if (!time[1] || !fnumber[1]) throw new RecError(`S-EXIFPRM: the conversions of Tv ${tv} and Av ${av} (${h8(E.tv.fn)}, ${h8(E.av.fn)}) left a denominator 0: ${time.join('/')}, ${fnumber.join('/')}`);
+    sim.write(x + E.iso.at, pack('<H', iso));
+    const focal = [call(E.focal.getter).d0 >>> 0, E.focal.den];
+    sim.write(x + E.focal.at, pack('<II', ...focal));
+    this.exif_shot = { tv, av, sv, step, range, limits, time, fnumber, iso, focal };
+  }
   // S-EXIFPRM: the shot's EXIF parameter block (the shot's record where H-SHOTALLOC allocated one, else a block of the
   // lab's); returns its address and the capture's clock record
   exif_param(shot = null) {
@@ -1084,6 +1123,7 @@ export class RecFile {
       lab.call(D.format, { a0: x + D.original, a1: x + X.time, d0: D.code }, null, null, 2000000);
       for (const to of [D.created, D.modified]) lab.call(D.copy, { a0: x + to, a1: x + D.original }, null, null, 2000000);
       if (X.tags.zoom !== null) sim.write(x + X.tags.zoom, pack('<II', 1, 1));
+      this.exif_values(x);
     }
     // StlEnd's free of the exposure record's ring slot (H-TAKEFILLS)
     if (fills) lab.call(this.fills.ring.free, { a0: fills.record }, null, null, 2000000);

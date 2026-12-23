@@ -53,7 +53,7 @@ import path from 'node:path';
 import { modeDial, pictureErase, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
 import { PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
-  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
+  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
@@ -871,6 +871,20 @@ const TIMER_SLEEP_FOUND = { E143: 0x501C2E94, E144: 0x50170F80, E139: 0x50172271
 // callback and set the byte; E122's HFW touch init reaches 0x5030bb4c through the API wrapper 0x502f4a80)
 const TP_OPEN_FOUND = { E143: 0x501E40DA, E125: 0x5018504A, E134: 0x5017C073, E137: 0x5017677C, E144: 0x5018A04B, E122: 0x5030BB4C,
   E118: 0x502E3EFC };
+// The functions a still's Exif exposure and focal length come from (fact exif_shot; src/fw/facts.mjs exifShot,
+// docs/model-survey.md finding 175), as read in the disassembly (D, 2026-12-23): the EXIF set's conversions of Tv and
+// Av, REC_IMAGE's of the Sv, TAKE_EXPOSE's shutter range and the focal length's getter; E143, E146 and E147, whose set
+// runs natively, have none
+const EXIF_SHOT_FOUND = {
+  E144: [0x5042357D, 0x5042360A, 0x5043ACB0, 0x50442D5E, 0x500EE2BD], E148: [0x50428FA8, 0x50429035, 0x5044086E, 0x504488F8, 0x500EE2E0],
+  E139: [0x504218E3, 0x504219D9, 0x504383BF, 0x5044027B, 0x500EEEAE], E134: [0x5043786B, 0x50437961, 0x5044E860, 0x5045771B, 0x500E84BD],
+  E137: [0x5040A27B, 0x5040A308, 0x50421420, 0x50429DD1, 0x500DFC19], E142: [0x503EB16F, 0x503EB1FC, 0x50400D6F, 0x504088B5, 0x500D94E7],
+  E140: [0x503F7854, 0x503F78E1, 0x5040D347, 0x50414E50, 0x500D94B9], E125: [0x50425DEB, 0x50425E78, 0x5043CC0A, 0x504454C5, 0x500E2F1B],
+  E130: [0x503FBE50, 0x503FBEAB, 0x5040F9BD, 0x50416D29, 0x500DC6F9], E133: [0x503F07F6, 0x503F0851, 0x5040459A, 0x5040B89D, 0x500D4A11],
+  E145: [0x503F181A, 0x503F1862, 0x503FF2AF, 0x50404A20, 0x500F4E9D], E129: [0x503C8B35, 0x503C8B7D, 0x503D574F, 0x503DAACD, 0x500E476B],
+  E132: [0x503CD0FF, 0x503CD147, 0x503D9D5A, 0x503DF0D8, 0x500E470E], E122: [0x505A4AE0, 0x505A4B3B, 0x505B6264, 0x505BD5B5, 0x501662EC],
+  E118: [0x5059F98D, 0x5059F9E8, 0x505B4C9E, 0x505BBD88, 0x50154D26], E120: [0x50577419, 0x50577474, 0x5058C1B9, 0x5059323D, 0x50150AC1],
+};
 // The AE interpolation's init and form (ae; src/fw/facts.mjs aeInit): E143's as src/lab/play.mjs gives it by hand
 // (AE_INIT, AE_REGIONS; D: 0x50560b29's memsets, the div at 0x5056319c), E139's and E134's as read at their inits and
 // interpolations (D: 0x50411e84 and 0x50414400's div at 0x50414464; 0x50427066, three memsets then 0x50429171, and
@@ -1871,6 +1885,19 @@ export function factsTests() {
     // the camera application's module queues use) at the rule's
     if (code === 'E143' || PORTS[code]) ok(same(placed?.lens_driver, LENS_DRIVER_FOUND[code]), `${code}: lens_driver ${hx(placed?.lens_driver ?? placed)}, found ${hx(LENS_DRIVER_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_file, REC_FILE_FOUND[code]), `${code}: rec_file ${hx(placed?.rec_file ?? placed)}, found ${hx(REC_FILE_FOUND[code] ?? 'none')}`);
+    const es = placed?.exif_shot, xf = EXIF_SHOT_FOUND[code];
+    if (code === 'E143' || PORTS[code]) ok(xf ? !!es && same([es.tv.fn, es.av.fn, es.iso.fn, es.range, es.focal.getter], xf) && same(es, FACTS[code].exif_shot) : es === undefined, `${code}: exif_shot ${hx(es ?? placed)}, found ${hx(xf ?? 'none')}`);
+    // the rule refuses what it does not know: E144's image without the bulb store (none: undefined), with a second one,
+    // with the set's lower Tv limit read from another halfword than TAKE's fill writes, and without the ISO's store
+    if (code === 'E144') {
+      const BULB = 0x5030DE9A - 0x50000000, LIMIT = 0x5030DEED - 0x50000000, ISO = 0x503F371E - 0x50000000, read = (change) => {
+        const m = img.slice();
+        change(m);
+        try { return exifShot(m) === undefined ? 'none' : 'read'; } catch (e) { return e.message; }
+      };
+      const got4 = [read((m) => { m[BULB + 3] = 0x0b; }), read((m) => m.copyWithin(0x100, BULB, BULB + 25)), read((m) => { m[LIMIT + 2] += 8; }), read((m) => m.fill(0xcb, ISO, ISO + 2)), read(() => {})];
+      ok(got4[0] === 'none' && /2 bulb stores/.test(got4[1]) && /does not read Tv's limits/.test(got4[2]) && /0 stores of an Sv's ISO/.test(got4[3]) && got4[4] === 'read', `E144's changed Exif exposure refused: ${JSON.stringify(got4)}`);
+    }
     if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_image, REC_IMAGE_FOUND[code]), `${code}: rec_image ${hx(placed?.rec_image ?? placed)}, found ${hx(REC_IMAGE_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.play?.tasks, PLAY_FOUND[code]?.tasks) && same(placed?.play?.decode, PLAY_FOUND[code]?.decode), `${code}: play.tasks and play.decode ${hx(placed?.play ? { tasks: placed.play.tasks, decode: placed.play.decode } : placed)}, found ${hx(PLAY_FOUND[code] ?? 'none')}`);
     // playDecode refuses a builder without the destination's offsets: E143's image with the y offset's store

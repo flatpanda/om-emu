@@ -95,6 +95,7 @@ import { jpegOfFrame } from '../src/lab/jpeg.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
 import { readExif, jpegSegments } from '../refs/exif.mjs';
 import { MODELS } from '../src/fw/models.mjs';
+import { FACTS } from '../src/fw/ports.mjs';
 import { screenTexts, rowsOf, bandColour, cursorOf, canvasOf, MenuWalk, TEXT_LAYER, CLEAR_COLOUR } from '../src/lab/menuwalk.mjs';
 
 const throwsLike = (fn, re) => { try { fn(); return false; } catch (e) { return re.test(e.message); } };
@@ -102,6 +103,15 @@ const cmd = (index, rt, acmd = false) => index | (acmd ? 0x40 : 0) | rt << 8;
 // the remaining-shots and movie time queries (S-CARD's queries before: camapp.mjs SHOTS_QUERY, MOVIE_TIME_QUERY), at
 // the model's addresses (A: src/fw/model.mjs)
 export const cardQueries = (A) => ({ SHOTS: A(0x50419164), MOVIE: A(0x5042DA58) });
+// ExposureTime, FNumber, ISO and FocalLength of a picture of the default scene (EV 12) where the lab converts the plan
+// for the file (src/lab/rec.mjs exif_values; X, 2026-12-23, and the shooting screen's shutter, f-number and ISO on the
+// same frame): the E144 family and the older bodies 1/250 F5.6, the E118 family's f-number rounded down, E122's own
+// program, and the built-in lenses' wide end at 4.5 mm
+const SHOWN = [[1, 250], [56, 10], 200, [25, 1]], SHOWN_E118 = [[1, 250], [50, 10], 200, [25, 1]], SHOWN_TG = [[1, 500], [28, 10], 100, [450, 100]];
+const EXIF_SHOWN = {
+  ...Object.fromEntries(['E144', 'E148', 'E139', 'E134', 'E137', 'E142', 'E140', 'E125', 'E130', 'E133'].map((m) => [m, SHOWN])),
+  E118: SHOWN_E118, E120: SHOWN_E118, E122: [[1, 100], [35, 10], 200, [25, 1]], E145: SHOWN_TG, E129: SHOWN_TG, E132: SHOWN_TG,
+};
 // What each body's firmware writes in the file's Exif where REC_FILE runs natively (src/lab/rec.mjs): IFD0's Model
 // and the Exif version (X, read by refs/exif.mjs and exiftool, 2026-11-08; the Model strings are in each image, D:
 // E143 'OM-1' at body 0x76da8, E146 'OM-1MarkII' at 0x8c300, E147 'OM-3' at 0x74a84), the maker notes' 'OM SYSTEM'
@@ -903,6 +913,31 @@ export async function storageSession() {
           lab.call(rec.R.clock_set, { a0: at }, null, null, 2000000);
           ok(withSet === '2025:03:04 05:06:08' && without === '', `a fresh block with the clock at 2025-03-04 05:06:08: the EXIF set's DateTimeOriginal '${withSet}', without it '${without}' (the template's)`);
         }
+        // the bodies whose EXIF set the lab does not run (rec.mjs exif_values, fact exif_shot; docs/model-survey.md
+        // finding 175): ExposureTime, FNumber, ISO and FocalLength in the file are the plan's and the lens's. The plan
+        // to a third of a stop: the firmware's conversions round to its nominal values, the E118 family's f-number down
+        // (Av 1276, F5.6, is F5.0 in the file and on E118's screen, X), and exactly as the shooting screen shows them
+        // at the default scene (X, EXIF_SHOWN). Then two more blocks from S-EXIFPRM without a picture: at EV 8 they
+        // follow the plan there, and with the fact taken away (a build the rule does not read) they are the template's 0/100, 0/10, 0 and 0/10
+        if (!rec.exif_set()) {
+          const lab = s2.lab, E = FACTS[MODEL].exif_shot, KEYS = [0x829A, 0x829D, 0x8827, 0x920A], J = JSON.stringify;
+          const NEAR = 0.36;            // a third of a stop, and what a nominal value differs from its step by (F5.0: Av 1189)
+          const near = (v, w) => Math.abs(Math.log2(v / w)) < NEAR;
+          const follows = ([t, f, iso, fl], p) => !!p && near(t[0] / t[1], p.shutter_s) && Math.abs(2 * Math.log2(f[0] / f[1] / p.aperture)) < NEAR && near(iso, p.iso) && fl[0] / fl[1] === s2.camapp.lens_focal();
+          const inFile = KEYS.map((k) => x?.exif?.get(k)), plan = s2.camapp.plan;
+          ok(E && inFile.every((v) => v !== undefined) && follows(inFile, plan) && J(inFile) === J(EXIF_SHOWN[MODEL]), `ExposureTime, FNumber, ISO and FocalLength ${J(inFile)} are the plan's (${J(plan && [plan.shutter_s, plan.aperture, plan.iso])}), the lens's ${s2.camapp.lens_focal()} mm and what the screen shows (${J(EXIF_SHOWN[MODEL])})`);
+          const block = () => {
+            const at = rec.exif_param().x, two = (o) => [lab.sim.u32(at + o) >>> 0, lab.sim.u32(at + o + 4) >>> 0], b = lab.sim.read(at + E.iso.at, 2);
+            return [two(E.tv.at), two(E.av.at), b[0] | b[1] << 8, two(E.focal.at)];
+          };
+          pl.run_input({ type: 'scene', change: { ev: 8 } });
+          const dark = s2.camapp.expose(), at8 = block();
+          ok(follows(at8, dark) && J(at8) !== J(inFile) && dark.shutter_s > plan.shutter_s, `at EV 8 the four values are that plan's: ${J(at8)}, ${J(dark && [dark.shutter_s, dark.aperture, dark.iso])}`);
+          FACTS[MODEL].exif_shot = null;
+          let none;
+          try { none = block(); } finally { FACTS[MODEL].exif_shot = E; }
+          ok(J(none) === '[[0,100],[0,10],0,[0,10]]' && rec.exif_shot === null, `the control: without the rule's fact the four values stay the template's: ${J(none)}`);
+        }
         // the REC version before the family's (src/fw/facts.mjs recFileInline: E130, E133, E129, E132): REC_FILE's reply to
         // the requester taken with status 0, and the file's context, on rec_make_file's stack, read at the
         // registration: its stamp the FAT stamp of the clock's date, as the directory entry's
@@ -925,12 +960,6 @@ export async function storageSession() {
           // the directory entry's stamp is the capture's, packed from the shot's time record (the FAT date and time)
           const fd = (DATE[0] - 1980) << 9 | DATE[1] << 5 | DATE[2], ft = DATE[3] << 11 | DATE[4] << 5 | DATE[5] >> 1;
           ok(e && e.date === fd && e.time === ft && (e.attr & 0x20) !== 0 && img.file.stamp === ((fd << 16 | ft) >>> 0), `the directory entry's date and time 0x${e?.date.toString(16)} 0x${e?.time.toString(16)} are the clock's (0x${fd.toString(16)} 0x${ft.toString(16)}), an archive (attribute 0x${e?.attr.toString(16)}); the DCF block's stamp 0x${img.file.stamp?.toString(16)}`);
-          // the shooting values are the EXIF template's, held strictly: the EXIF set, which converts the record's Tv
-          // and Av, and REC_IMAGE's rec_bracket_after_trig, which converts its Sv, do not run, and the lab has no
-          // source for the three records on the family (docs/model-survey.md finding 147); a change that fills them
-          // updates this
-          const tags = [0x829A, 0x829D, 0x8827, 0x920A].map((k) => JSON.stringify(x?.exif?.get(k)));
-          ok(tags.join(' ') === '[0,100] [0,10] 0 [0,10]', `ExposureTime, FNumber, ISO and FocalLength are the template's 0/100, 0/10, 0 and 0/10: ${tags.join(' ')}`);
         }
       } else ok(data && want && data.every((b, i) => b === want[i]), 'the file\'s bytes are the JPEG the lab handed the file module');
       const d = data ? decodeJpeg(data) : null, [w, h, rows] = want ? s2.picture_frame(s2.camapp.views.get(img.release)) : [0, 0, []];
@@ -971,6 +1000,10 @@ export async function storageSession() {
           ok(en && en.size === im?.file?.size && en.cluster === im.file.cluster && x?.exif?.get(0x9003) === x?.ifd0.get(0x132) && d?.width > 0, `${what}: its directory entry ${JSON.stringify(en && { size: en.size, cluster: en.cluster })} is the fnode's (${im?.file?.size} bytes from cluster ${im?.file?.cluster}), its Exif dated ${x?.exif?.get(0x9003)} and its JPEG decoding (${d?.width} x ${d?.height})`);
           const used = cam.images.slice(1, n).reduce((a, i) => a + Math.ceil(i.file.size / per), 0);
           ok(v.freeClusters() === free0 - used && v.fsInfo()?.free === v.freeClusters(), `${what}: the FAT's free clusters ${v.freeClusters()}, ${used} less than after the first picture (${free0}); FSInfo's ${v.fsInfo()?.free}`);
+          // (taken at EV 8, the brightness the checks of the first picture left: that plan's values, not the first's)
+          const shows = [0x829A, 0x829D, 0x8827, 0x920A].map((k) => x?.exif?.get(k)), v8 = rec.exif_shot;
+          ok(v8 && JSON.stringify(shows) === JSON.stringify([v8.time, v8.fnumber, v8.iso, v8.focal]) && v8.tv === cam.plan?.tv && v8.av === cam.plan?.av && v8.sv === cam.plan?.sv && JSON.stringify(shows) !== JSON.stringify(EXIF_SHOWN[MODEL]),
+            `${what}: its ExposureTime, FNumber, ISO and FocalLength ${JSON.stringify(shows)} are the conversions of the plan at EV 8 (Tv ${cam.plan?.tv}, Av ${cam.plan?.av}, Sv ${cam.plan?.sv})`);
           ok(rec.records.length === n && rec.waiting(), `${what}: REC_FILE handled ${rec.records.length} packets and waits on its queue again`);
         };
         shot(2, 'a second S2');

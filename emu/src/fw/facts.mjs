@@ -3087,6 +3087,109 @@ export function builtinFocal(img) {
   return { getter: 0x50000000 + g, ...(inits.length && { zoom: { word, init: 0x50000000 + inits[0] } }) };
 }
 
+// How a still's Exif gets its exposure and its focal length where the EXIF set does not run whole (fact 'exif_shot',
+// src/lab/rec.mjs exif_values; docs/model-survey.md finding 175): the E144 family, the E118 family, the TG-7 and TG-5s
+// (recFileQueue's, recFileInline's and recFileFrame's bodies; on E143, E146 and E147 the set runs natively, so the
+// fact is not read there). D on every one of the 16 images, addresses E144's unless named:
+// - the EXIF set stores ExposureTime for a bulb shot from the measured time, `mov (8,sp),a0; mov 10,d1; mov
+//   (T,a0),d0; add ET,a0; clr d2; mov d2,mdr; divu d1,d0; mov d0,(a0); mov 100,d0; mov d0,(4,a0); bra END` (0x5030de9a;
+//   E122 0x5052debd, E145 0x502edb79), ET the tag table's 0x829a, and else from the record's Tv by the last call before
+//   END: tv.fn (0x5042357d; a0 the tag, d0 Tv, d1 the lower and a1 the upper limit, (4,sp) the exposure step), whose
+//   limits are the record's halfwords, `movhu (LO,a0),d1; movhu (HI,a0),d2`
+// - FNumber, the tag table's 0x829d, by the first call after its address is made behind END: av.fn (0x5042360a, the
+//   same arguments with Av: d1 the lens's open aperture and a1 the one shown for it, which it takes for an Av at the first
+//   or not above the second, E145 0x503f1862), the two the record's in the same form, or on the bodies with a built-in
+//   lens what two functions without arguments answer, a1's first, stored at the same two halfwords (E145 0x500f4f3c,
+//   0x500f4efb at 0x502edbe5 and 0x502edbf4; X: 512 and 530, F2.0)
+// - who writes those limits: TAKE's shot-record fill, in one run (0x502a7739; E122 0x50232883): settings 49418 and
+//   50026 by the settings read S into Av's, then `mov LO,a0; add; mov HI,a1; add; call RANGE` for Tv's (TAKE_EXPOSE's shutter
+//   range, 0x50442d5e: two halfword copies); the offsets must be the set's
+// - the step is setting 35818's, which the same fill keeps in the record (0x502a847a, +28892, the halfword the set
+//   reads: on all but the E118 family, whose set reads the setting itself into its frame)
+// - ISO, 0x8827, by rec_bracket_after_trig: `exth d2; mov d2,d0; call C; mov d0,dn; movhu dn,(ISO,am)`, C (0x5043acb0)
+//   the nominal ISO of an Sv: the record's (+28866), which TAKE's shot-record fill takes from its own state, not from a
+//   setting (0x502a845a; E122 0x502336e9)
+// - FocalLength, 0x920a, is TAKE's lens step's where the lens is on a mount: `call G,[],4; <a0 = record + FL>; mov
+//   d0,(a0)` and the denominator 1 (0x500e5270, d2 1 from 0x500e5234; E122 0x501552e1 and three more, one for a kind of
+//   lens), G (0x500ee2b5) the focal length in mm of the lens status record in a0, whose twin behind it (0x500ee2bd)
+//   takes the first mount's record itself: focal.getter. On a built-in lens it is the EXIF set's, hundredths of a mm
+//   (builtinFocal)
+// Returns {settings, step, tv: {at, fn}, range, av: {at, fn, limits}, iso: {at, fn}, focal: {at, getter, den}}, limits
+// the two settings' ids [d1's, a1's] or the two functions {open, shown}; undefined where the image holds no bulb store
+// of the form.
+// Throws where a form is missing or found twice, or where the set's limits are not at the fill's offsets.
+const SHOT_TAGS = { tv: 0x829a, av: 0x829d, iso: 0x8827, focal: 0x920a }, SHOT_LIMITS = [0xc10a, 0xc36a], SHOT_STEP = 0x8bea;
+const SHOT_BULB = [0x5c, 0x08, 0x85, 0x0a, 0xfa, 0x00, null, null, 0xfa, 0xd0, null, null, 0x08, 0xf2, 0xfa, 0xf2, 0x74, 0x60, 0x80, 0x64,
+  0xf8, 0x10, 0x04, 0xca, null];
+const SHOT_FILL = [0xfc, 0xcc, SHOT_LIMITS[0] & 0xff, SHOT_LIMITS[0] >> 8, 0, 0, 0x90, 0x00, 0x04, 0xdd, null, null, null, null, null, null, 0xf1, null, 0xfa, 0x70, null, null,
+  0xfc, 0xcc, SHOT_LIMITS[1] & 0xff, SHOT_LIMITS[1] >> 8, 0, 0, 0x90, 0x00, 0x04, 0xdd, null, null, null, null, null, null, 0xf1, null, 0xfa, 0x70, null, null,
+  0x24, null, null, 0xf1, null, 0x25, null, null, 0xf1, null, 0xdd];
+const SHOT_AV_SPAN = 0x180;
+export function exifShot(img) {
+  const rule = 'exifShot', D = (o) => h8(0x50000000 + o), u16 = (o) => img[o] | img[o + 1] << 8, half = (v) => [v & 0xff, v >> 8];
+  const dt = oneAt(img, [0x32, 0x01, 0x02, 0x00, 20, 0, 0, 0], rule, 'EXIF DateTime tag entries');
+  if (dt === null) return undefined;
+  let lo = dt;
+  while (EXIF_TAG_TYPES.has(u16(lo - 10)) && dt - lo < REC_TAG_SPAN * 12) lo -= 12;
+  const tag = {};
+  for (let o = lo; EXIF_TAG_TYPES.has(u16(o + 2)) && o - lo < REC_TAG_SPAN * 12; o += 12) for (const [k, id] of Object.entries(SHOT_TAGS)) if (tag[k] === undefined && u16(o) === id) tag[k] = u32(img, o + 8);
+  if (Object.keys(SHOT_TAGS).some((k) => !(tag[k] <= 0xffff))) return undefined;
+  const bulb = oneAt(img, SHOT_BULB.with(10, tag.tv & 0xff).with(11, tag.tv >> 8), rule, 'bulb stores of ExposureTime');
+  if (bulb === null) return undefined;
+  // the last call that ends at END, and the first behind the f-number's address
+  const end = bulb + SHOT_BULB.length - 2 + img[bulb + SHOT_BULB.length - 1], from = bulb + SHOT_BULB.length;
+  const inImage = (c) => c && c.to > 0 && c.to < img.length, tvs = [5, 7].map((n) => end - n).filter((o) => o >= from && inImage(callAt(img, o)) && callAt(img, o).len === end - o);
+  if (tvs.length !== 1) throw new Error(`${rule}: ${tvs.length} calls end where the bulb store ${D(bulb)} goes on, ${D(end)}, want one`);
+  let fn = end;
+  while (fn < end + SHOT_AV_SPAN && !(img[fn] === 0xfa && (img[fn + 1] & 0xec) === 0xc0 && u16(fn + 2) === tag.av)) fn++;
+  let av = fn + 4;
+  while (av < end + SHOT_AV_SPAN && !((img[av] === 0xdd || img[av] === 0xcd) && inImage(callAt(img, av)))) av++;
+  if (av >= end + SHOT_AV_SPAN) throw new Error(`${rule}: no conversion of the f-number behind ${D(end)}`);
+  const tvFn = callAt(img, tvs[0]).to, avFn = callAt(img, av).to;
+  if (tvFn === avFn) throw new Error(`${rule}: Tv and Av go through one function ${D(tvFn)}`);
+  // TAKE's fill of the limits, and the set's reads of them
+  const fill = oneAt(img, SHOT_FILL, rule, 'fills of the exposure limits');
+  if (fill === null) throw new Error(`${rule}: no fill of the exposure limits`);
+  const S = callAt(img, fill + 9).to, avLimits = [u16(fill + 20), u16(fill + 42)], tvLimits = [u16(fill + 45), u16(fill + 50)];
+  if (callAt(img, fill + 31).to !== S) throw new Error(`${rule}: the limits' fill ${D(fill)} reads its settings by two functions`);
+  const reads = ([a, b], x, y) => oneAt(img, [0xfa, 0x64, ...half(a), 0xfa, 0x68, ...half(b)], rule, 'reads of the limits', x, y) !== null;
+  if (!reads(tvLimits, from, end)) throw new Error(`${rule}: the EXIF set does not read Tv's limits +${tvLimits.join(', +')} before ${D(end)}`);
+  let limits = SHOT_LIMITS;
+  if (!reads(avLimits, end, av)) {
+    const own = oneAt(img, [0xdd, null, null, null, null, 0x00, 0x04, 0x5e, 0x08, 0xfa, 0xd2, ...half(avLimits[1]), 0xf0, 0x72, 0xdd, null, null, null, null, 0x00, 0x04, 0x5c, 0x08, 0x81,
+      0xfa, 0x74, ...half(avLimits[0])], rule, 'stores of the lens\'s Av limits', end, av);
+    if (own === null) throw new Error(`${rule}: the EXIF set neither reads Av's limits +${avLimits.join(', +')} nor stores them before ${D(av)}`);
+    limits = { open: 0x50000000 + callAt(img, own + 15).to, shown: 0x50000000 + callAt(img, own).to };
+  }
+  // the ISO's store, and the focal length's
+  const isos = [], focals = [];
+  for (let o = img.indexOf(0x1a); o >= 0; o = img.indexOf(0x1a, o + 1)) {
+    const c = img[o + 1] === 0x88 ? callAt(img, o + 2) : null, p = c && o + 2 + c.len;
+    if (inImage(c) && (img[p] & 0xfc) === 0x80 && img[p + 1] === 0xfa && (img[p + 2] & 0xf0) === 0x70 && u16(p + 3) === tag.iso) isos.push({ at: o, fn: c.to });
+  }
+  if (isos.length !== 1) throw new Error(`${rule}: ${isos.length} stores of an Sv's ISO (${isos.map((x) => D(x.at)).join(', ')}), want one`);
+  const own = builtinFocal(img);
+  if (!own) {
+    // (one store for each kind of lens: every one of them after a call of the one function)
+    const F = half(tag.focal), forms = [[0x24, ...F, 0xf1, null, 0x60, 0xf8, 0x18, 0x04], [0x5c, null, 0xfa, 0xd0, ...F, 0x60, 0x80, 0x01, 0xf8, 0x10, 0x04]];
+    for (const f of forms) {
+      for (let o = img.indexOf(f[0]); o >= 0; o = img.indexOf(f[0], o + 1)) {
+        if (!bytesAt(img, o, f) || img[o - 1] !== 0x04 || img[o - 2] !== 0x00) continue;
+        const c = img[o - 7] === 0xdd ? callAt(img, o - 7) : img[o - 5] === 0xcd ? callAt(img, o - 5) : null;
+        if (inImage(c) && !focals.includes(c.to)) focals.push(c.to);
+      }
+    }
+    if (focals.length !== 1) throw new Error(`${rule}: the lens's focal length is stored from ${focals.length} functions (${focals.map(D).join(', ')}), want one`);
+    if (!bytesAt(img, focals[0], [0xcd, null, null, null, null, 0xdf, 0x00, 0x04, 0x00, 0xdd])) throw new Error(`${rule}: no first mount's focal length behind ${D(focals[0])}`);
+  }
+  return {
+    settings: 0x50000000 + S, step: SHOT_STEP,
+    tv: { at: tag.tv, fn: 0x50000000 + tvFn }, range: 0x50000000 + callAt(img, fill + 54).to,
+    av: { at: tag.av, fn: 0x50000000 + avFn, limits }, iso: { at: tag.iso, fn: 0x50000000 + isos[0].fn },
+    focal: own ? { at: tag.focal, getter: own.getter, den: 100 } : { at: tag.focal, getter: 0x50000000 + focals[0] + 8, den: 1 },
+  };
+}
+
 // The lens driver's entry points and flags that the native lens runs (fact 'lens_driver', src/lab/lens.mjs; docs/
 // hle-gaps/4.4.md 4.4.2), read at the port's places of E143's CPU 0 kcb (KCB0_E143), OlyTaSt (OLYTAST_E143), OlyQeRd
 // (OLYQERD_E143) and LENS_COMMAND's queue-id word (LENS_COMMAND_QUEUE_E143 0x60043226, the module queue 0x31 of the
@@ -8183,7 +8286,8 @@ export function playDecode(img, issue) {
 // places the frame display mode set, or the set is not the clamp form; no prop part where a property read site is not;
 // no lens_driver part where CPU 0's kcb, OlyTaSt, OlyQeRd or LENS_COMMAND's queue word is not or the boot starts no
 // lens task; no rec_file part where CPU 0's kcb is not or none of recFile, recFileQueue, recFileInline and recFileFrame
-// reads one). Throws where both AE forms are found.
+// reads one; no exif_shot part where there is none either, or its exif has the EXIF set). Throws where both AE forms are
+// found.
 export function readPlacedFacts({ img, at }) {
   const facts = {}, getter = at(MODULE_STATE_GET), loader = at(LANG_LOADER), interp = at(AE_INTERP), component = at(COMPONENT_GETTER_E143);
   const qewr = at(OLYQEWR_E143), qerd = at(OLYQERD_E143), kcb = at(KCB0_E143), wup = at(WUP_TSK_E143), tsnd = at(TSND_DTQ_E143);
@@ -8277,6 +8381,9 @@ export function readPlacedFacts({ img, at }) {
   // the E118 family's REC version (recFileFrame: REC_FILE on its queue alone, the file context in the record's frame)
   const recFrame = rec === undefined && kcb !== null ? recFileFrame(img, kcb) : undefined;
   if (recFrame !== undefined) facts.rec_file = recFrame;
+  // the exposure and the focal length of a still's Exif as S-EXIFPRM converts them, on the bodies whose EXIF set the
+  // lab does not run (rec_file's exif without a set); null where exifShot reads none: the template's values stay
+  if (facts.rec_file !== undefined && facts.rec_file.exif.set === undefined) facts.exif_shot = exifShot(img) ?? null;
   // REC_IMAGE's parts where REC is recFile's version (REC_FILE on its flag, which REC's shared init binds); the E144
   // family's version (recFileQueue: REC_FILE on its queue alone) is not recImage's form
   if (recF !== undefined) facts.rec_image = recImage(img, kcb, recF);

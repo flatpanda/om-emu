@@ -384,21 +384,16 @@ const dualFacts = () => fact('dual_slot', DUAL_SLOT_E143);
 // a slot's file type for a JPEG quality: TAKE's fill writes 0 there for a quality other than RAW (4) and TIFF (3) where
 // MODE_RAW is not 1 (D: E143 0x503bbb62, E146 0x503bc48f)
 const TYPE_JPEG = 0, TYPE_RAW = 2, TYPE_RAWJPEG = 5;
-// RAW and RAW + JPEG (docs/hle-gaps/4.8.md 4.8.36), E143's, each address taken through A(): for a shot whose file type
+// RAW and RAW + JPEG (docs/hle-gaps/4.8.md 4.8.36, 4.8.39), E143's, each address taken through A(): for a shot whose file type
 // is 2 or 5 REC_IMAGE's frame runs rec_raw_exec (FileType 3; for 5 as the second frame, after the JPEG's): the header
 // area (rec_raw_make_header's size: S53140 + 166912 and two table sizes) and 33549312 bytes for the strip, the RAW
 // codec started on the Bayer buffer, the image library's request for the embedded pictures, rec_ImgPro_Orf_Result in
 // Jpeg_Result's place, the codec's end, the header.
 //   cic_init    the codec's module init (its unit off, IRQ 280 attached on CPUs 0..3), called at a boot stage the lab
 //               does not run (0x501ea010): H-CICINIT
-//   orf_result  rec_ImgPro_Orf_Result (a0 the packet): the destination records as Jpeg_Result's (ctx + base + size n),
-//               the preview's index at the packet's +304, the thumbnail's at +305 (ORF_FORM, `mov (20,sp),a3; mov
-//               a0,a2; add 304,a3; movbu (a3),d0; add 6688,a2; udfu01 56,d0`: a body with another form is refused)
-//   preview     the record's PreviewImageStart it writes (0x50542f29), and PREVIEW_ROOM the setting whose value is
-//               the preview's room (the copy of the thumbnail's 63488 bytes follows it, 0x505513dc..0x505513fd)
+//   orf_result  rec_ImgPro_Orf_Result (a0 the packet), whose reading of the destination records orfResult() takes from
+//               each body's code: E143's, E146's 0x5052015b and E147's 0x5052f24a
 const RECRAW_E143 = { cic_init: 0x51017051, orf_result: 0x50542E9E };
-const ORF_AT = 0x50, ORF_FORM = [0x5f, 0x14, 0x92, 0xfa, 0xd3, 0x30, 0x01, 0xf0, 0x43, 0xfa, 0xd2, 0x20, 0x1a, 0xf9, 0x14, 0x38];
-const ORF = { prev: 304, thumb: 305, preview: 52224 }, PREVIEW_ROOM = 53140, PREVIEW_CTX = 55;
 const CARD = 1;              // RecordDevice bit 0: the card (0x50540392, 0x50540418)
 const JPEG = 1;              // FileType: the extension and DCF kind tables' index 1 (0x5053fee3; JPG, kind 1)
 const SHOT = 1;              // HandleTarget: TAKE's shot id (I: the lab's one shot; 0x5053a41e accepts 1..117) where
@@ -616,6 +611,44 @@ export function jpegResultTail(img, result) {
   return { packet, start: D(start), resume: D(resume), ctx, base, size, prim, thumb, len, w: img[geo[0] + 2], h: img[geo[1] + 2], zero,
     tags: { thumb: u16(stores[0] + 2), width: u16(stores[2] + 2), height: u16(stores[3] + 2) } };
 }
+// S-JPEGENC's part of rec_ImgPro_Orf_Result (docs/hle-gaps/4.8.md 4.8.36, 4.8.39), read from the body's code (D, E143
+// 0x50542e9e, E146 0x5052015b, E147 0x5052f24a): the destination records are Jpeg_Result's (context + base + size n,
+// the length at +len; raw_facts checks that): the one `add B,a2` before the 51200-byte copy (base: B, 6688, 7444),
+// each index scaled by `udfu01 S,d0` (size: S, 56, 68). The instruction before that add reads the preview's index
+// (prev): `movbu (a3),d0` after `add I,a3` on the packet (E143, I 304), or `movbu (I,a1),d0` on the image record
+// (E146, E147, I 42), whose pointer is the packet's word at W, `add W,a3` (record: W, 180; null on the packet). The
+// first `mov (L,a1),d0` after it is the preview's length (len: L, 36, 48). Then PreviewImageStart, `mov V,d0; mov
+// d0,(T,a0)` (preview: V, 52224; E143 0x50542f29), and the setting that is the preview's room, `mov R,d0; mov 0,a0;
+// call` with the last `mov C,d1` before it (room: R, 53140; room_ctx: C, 55; the copy of the thumbnail's 63488 bytes
+// follows the room, 0x505513dc..0x505513fd). After the 51200-byte copy (`mov 51200,d0; call`, with a `mov d1,d3`
+// between on E146 and E147) the thumbnail's index (thumb): `movbu (I,a0),d0` on the packet (305), `movbu (I,a1),d0` on
+// the record (43). Returns the parts, or {skip: why} where one is not in its form
+export function orfResult(img, fn) {
+  const o0 = (fn - 0x50000000) >>> 0, at = (p, pat) => pat.every((v, k) => v === null || img[p + k] === v);
+  const u16 = (p) => img[p] | img[p + 1] << 8, u32 = (p) => (u16(p) | u16(p + 2) << 16) >>> 0;
+  const no = (why) => ({ skip: `rec_ImgPro_Orf_Result ${h8(fn)}: ${why}` }), ins = [];
+  for (let p = o0; p < o0 + JR_SPAN; p += insnLength(img[p], img[p + 1])) ins.push(p);
+  const copy = ins.findIndex((p, k) => at(p, JR_COPY) && [1, 2].some((n) => img[ins[k + n]] === 0xdd)), head = ins.slice(0, Math.max(copy, 0));
+  if (copy < 0) return no('no 51200-byte copy (mov 51200,d0; call within two)');
+  const bases = head.filter((p) => at(p, [0xfa, 0xd2]));
+  if (bases.length !== 1) return no(`${bases.length} adds of an offset to a2 before the copy, want one`);
+  const base = u16(bases[0] + 2), bi = ins.indexOf(bases[0]), pi = ins[bi - 1], a3 = head.slice(0, bi).filter((p) => at(p, [0xfa, 0xd3]));
+  const rec = at(pi, [0xf8, 0x41]);
+  if (a3.length !== 1 || !(rec || at(pi, [0xf0, 0x43]))) return no('the preview\'s index is neither movbu (a3),d0 after one add I,a3 nor movbu (I,a1),d0');
+  const prev = rec ? img[pi + 2] : u16(a3[0] + 2), record = rec ? u16(a3[0] + 2) : null;
+  const ln = head.find((p) => p > pi && at(p, [0xf8, 0x01]));
+  if (ln === undefined) return no('no load of the preview\'s length (mov (L,a1),d0)');
+  const starts = head.filter((p, k) => k > bi && at(p, [0xfc, 0xcc]) && at(ins[k + 1], [0xfa, 0x10]));
+  if (starts.length !== 1) return no(`${starts.length} constants stored in the EXIF record, want PreviewImageStart alone`);
+  const ri = ins.findIndex((p, k) => k > bi && k < copy && at(p, [0xfc, 0xcc]) && at(ins[k + 1], [0x90, 0x00]) && img[ins[k + 2]] === 0xdd);
+  const d1 = head.filter((p) => p < ins[ri] && img[p] === 0x85).at(-1);
+  if (ri < 0 || d1 === undefined) return no('no read of the preview\'s room (mov R,d0; mov 0,a0; call)');
+  const ti = ins.findIndex((p, k) => k > copy && at(p, rec ? [0xf8, 0x41] : [0xfa, 0x40]));
+  if (ti < 0) return no('no thumbnail index after the copy');
+  const sizes = new Set(ins.filter((p) => p < ins[ti] + 16 && at(p, [0xf9, 0x14])).map((p) => img[p + 2]));
+  if (sizes.size !== 1) return no(`the records' index scaled by ${sizes.size} sizes, want one`);
+  return { prev, thumb: rec ? img[ins[ti] + 2] : u16(ins[ti] + 2), record, base, size: [...sizes][0], len: img[ln + 2], preview: u32(starts[0] + 2), room: u32(ins[ri] + 2), room_ctx: img[d1 + 1] };
+}
 // S-JPEGENC's thumbnail (docs/hle-gaps/4.3.md 4.3.58): the lab's stream reduced to w x h (each sample the stream's
 // nearest, its chroma column's; I: the camera's reduction is the pipeline's, not read) and encoded as the stream is
 // (src/lab/jpeg.mjs, the stream's one DHT segment where it has one, A-JPEGDHT-1), without its JFIF APP0
@@ -801,17 +834,21 @@ export class RecFile {
     if (!record || lab.kernel.errors.length !== e0) throw new RecError(`H-SHOTALLOC: TAKE's lookup ${h8(T.record.fn)} gives the shot ${id} the record ${h8(record)} (error logs: ${logs()})`);
     return { id, record, flags, entry, ...(app !== null && { app: true }) };
   }
-  // RAW and RAW + JPEG on this body (RECRAW_E143): {cic_init, orf_result}, or {skip: the reason}
+  // RAW and RAW + JPEG on this body (RECRAW_E143): {cic_init, orf_result, orf: orfResult's reading}, or {skip: the
+  // reason}
   raw_facts() {
     if (this.recraw === undefined) {
-      const why = (skip) => { this.recraw = { skip }; return this.recraw; }, img = this.lab.image;
+      const why = (skip) => { this.recraw = { skip }; return this.recraw; };
       const none = Object.entries(RECRAW_E143).find(([, a]) => isUnmapped(A(a)));
       if (!this.image) return why('REC_IMAGE does not run natively');
       if (none) return why(`the port places no ${none[0]} (E143 ${h8(none[1])})`);
-      const F = Object.fromEntries(Object.entries(RECRAW_E143).map(([k, a]) => [k, A(a)])), at = F.orf_result - 0x50000000 + ORF_AT;
-      if (!ORF_FORM.every((v, i) => img[at + i] === v)) return why(`rec_ImgPro_Orf_Result ${h8(F.orf_result)} reads its destination records in another form`);
+      const F = Object.fromEntries(Object.entries(RECRAW_E143).map(([k, a]) => [k, A(a)])), O = orfResult(this.lab.image, F.orf_result);
+      if (O.skip) return why(O.skip);
+      // (the records are Jpeg_Result's, through the same image: supplyOrf reads them with its context and offsets)
+      const T = this.jpeg_tail(), rec = this.R.jpeg.image.record?.at ?? null;
+      if (O.base !== T.base || O.size !== T.size || O.len !== T.len || O.record !== rec) return why(`rec_ImgPro_Orf_Result ${h8(F.orf_result)} reads its records at ${O.base} + ${O.size} n, the length at +${O.len}, through ${O.record}, Jpeg_Result at ${T.base} + ${T.size} n, +${T.len}, through ${rec}`);
       if (!this.lab.sim.m.devices.cic) return why('the board has no RAW codec (src/fw/board.mjs cic)');
-      this.recraw = F;
+      this.recraw = { ...F, orf: O };
     }
     return this.recraw;
   }
@@ -1311,12 +1348,12 @@ export class RecFile {
     const shotKinds = type === TYPE_RAWJPEG ? ['jpeg', 'orf'] : type === TYPE_RAW ? ['orf'] : ['jpeg'], orf = shotKinds.includes('orf') ? this.recraw : null;
     const kinds = Array.from({ length: frames }, () => shotKinds).flat(), listed = orf || frames > 1;
     const cic = orf ? sim.m.devices.cic : null, cic0 = cic?.runs ?? 0, files = [];
-    const room = orf ? lab.call(I.settings, { d0: PREVIEW_ROOM, d1: PREVIEW_CTX, a0: 0 }, null, null, 2000000).d0 >>> 0 : 0;
+    const room = orf ? lab.call(I.settings, { d0: orf.orf.room, d1: orf.orf.room_ctx, a0: 0 }, null, null, 2000000).d0 >>> 0 : 0;
     const supplyOrf = (at) => {
       const img = image(at), addr = sim.u32(img + M.addr) >>> 0, recs = (sim.u32(img + E.id) + T.ctx + T.base) >>> 0;
       const rec = (k) => { const a = (recs + T.size * sim.read(img + k, 1)[0]) >>> 0; return { at: a, addr: sim.u32(a) >>> 0, w: u16(a + T.w), h: u16(a + T.h) }; };
-      const v = rec(ORF.prev), t = rec(ORF.thumb);
-      if (v.addr !== addr + ORF.preview || stream.length > room) throw new RecError(`S-JPEGENC: the .ORF's preview record ${h8(v.at)} gives the address ${h8(v.addr)}, want Addr ${h8(addr)} + ${ORF.preview}; the stream's ${stream.length} bytes, its room ${room}`);
+      const O = orf.orf, v = rec(O.prev), t = rec(O.thumb);
+      if (v.addr !== addr + O.preview || stream.length > room) throw new RecError(`S-JPEGENC: the .ORF's preview record ${h8(v.at)} gives the address ${h8(v.addr)}, want Addr ${h8(addr)} + ${O.preview}; the stream's ${stream.length} bytes, its room ${room}`);
       const small = t.w && t.h ? thumbStream(stream, t.w, t.h) : null;
       if (!small || t.addr < addr || t.addr + small.length > v.addr) throw new RecError(`S-JPEGENC: the .ORF's thumbnail record ${h8(t.at)} gives ${t.w} x ${t.h} at ${h8(t.addr)}, not a picture before the preview ${h8(v.addr)}`);
       for (const [q, b] of [[v, stream], [t, small]]) { sim.write(q.addr, b); sim.write(q.at + T.len, pack('<I', b.length)); }

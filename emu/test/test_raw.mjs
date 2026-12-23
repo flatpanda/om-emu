@@ -19,6 +19,10 @@ import { RUN_NS } from '../src/dev/cic.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
+import { MODEL } from '../src/fw/model.mjs';
+
+// the .ORF's Model on each body (test_storage.mjs EXIF_BODY's)
+const MODELS = { E143: 'OM-1', E146: 'OM-1MarkII', E147: 'OM-3' };
 
 const tester = () => { const bad = []; let checks = 0; return { bad, ok: (c, what) => { checks++; if (!c) bad.push(what); }, get checks() { return checks; } }; };
 
@@ -89,7 +93,7 @@ export async function rawSession() {
       if (!b) { ok(false, `${name} is not on the card`); return null; }
       const i0 = ifd(b, new DataView(b.buffer, b.byteOffset).getUint32(4, true)), ex = i0[0x8769] ? ifd(b, i0[0x8769].v) : {}, mn = ex[0x927c];
       if (process.env.RAW_DUMP) for (const [w, x] of [['ifd0', i0], ['exif', ex]]) for (const [k, e] of Object.entries(x)) console.log(name, w, (+k).toString(16), JSON.stringify(e), e.type === 2 ? str(b, e) : '');
-      ok(String.fromCharCode(...b.subarray(0, 4)) === 'IIRO' && str(b, i0[0x10f]) === 'OM Digital Solutions' && str(b, i0[0x110]) === 'OM-1' && mn && str(b, { at: mn.at, n: 10 }) === 'OM SYSTEM',
+      ok(String.fromCharCode(...b.subarray(0, 4)) === 'IIRO' && str(b, i0[0x10f]) === 'OM Digital Solutions' && str(b, i0[0x110]) === MODELS[MODEL] && mn && str(b, { at: mn.at, n: 10 }) === 'OM SYSTEM',
         `${name}: the firmware's header (${String.fromCharCode(...b.subarray(0, 4))}, ${str(b, i0[0x10f])}, ${str(b, i0[0x110])}, the maker note ${mn && str(b, { at: mn.at, n: 10 })})`);
       const at = i0[0x111]?.v, n = i0[0x117]?.v, strip = b.subarray(at, at + n), same = (x) => Buffer.compare(Buffer.from(x.buffer, x.byteOffset, x.length), Buffer.from(frame.buffer, frame.byteOffset, frame.length)) === 0;
       ok(n === 33549312 && n === frame.length && at + n === b.length, `${name}: one strip of ${n} bytes at ${at} to the file's end ${b.length} (the frame's ${frame.length})`);

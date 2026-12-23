@@ -51,18 +51,19 @@ export async function sessionlogUnits() {
   const U = await import('../web/ui.mjs');
 
   // ---- the options
-  const HOST_ONLY = ['evf_layout', 'port', 'no_browser', 'out', 'replay', 'x_trim_keep'];     // (evf_layout: a no-op)
+  const HOST_ONLY = ['evf_layout', 'port', 'no_browser', 'out', 'replay', 'x_trim_keep', 'card'];     // (evf_layout: a no-op; card: the kept card's file)
   const defaults = Object.fromEntries(ACTIONS.map((x) => [x.opt.slice(2).replaceAll('-', '_'), x.default ?? (x.repeat ? [] : null)]).filter(([k]) => !HOST_ONLY.includes(k)));
   ok(J(Object.entries(defaults).sort()) === J(Object.entries(F.SAVED_ARGS).sort()), `SAVED_ARGS is play.mjs's options that move the lab, with their defaults: ${J([defaults, F.SAVED_ARGS])}`);
   ok(J(F.savedArgs(playerArgs({}))) === J(F.SAVED_ARGS) && J(F.savedArgs(parsePlayArgs([]))) === J(F.SAVED_ARGS), 'both hosts\' default options are the defaults');
   const HOME = '/srv/someone/private', END = { phase: 'running', entry: null, lens: null };
-  const base = (o = {}) => ({ model: MODEL, firmware: F.firmwareDoc(), args: parsePlayArgs(['--out', `${HOME}/out`, '--port', '4711']), inputs: [], ...o });
+  const base = (o = {}) => ({ model: MODEL, firmware: F.firmwareDoc(), args: parsePlayArgs(['--out', `${HOME}/out`, '--port', '4711', '--card', `${HOME}/card.omsd`]), inputs: [], ...o });
   const argv = ['--hdmi', 'on', '--rotate', 'off', '--no-bgdraw', '--held', 'menu', '--held', 'ok', '--creative-dial', '3', '--a15', 'on', '--debug-api'];
   const opt = F.sessionFile(base({ args: parsePlayArgs(argv), lens_model: 'olympus-45-1.8' }), { ...END, lens: 'stand-in' });
   const words = opt.replay.split(' '), at = words.indexOf('--model');
   const back = parsePlayArgs(words.slice(at + 2).map((w) => (w === 'FILE' ? 'x.json' : w)));
   ok(words[0] === 'OM_EMU_LENS=stand-in' && words[at + 1] === MODEL && J({ ...F.savedArgs(back), idle: 'wall' }) === J(opt.args) && back.lens === 'olympus-45-1.8' && back.replay === 'x.json',
     `the file's replay command gives the session's options again: ${opt.replay}`);
+  ok(parsePlayArgs(['--card', '/x']).card === '/x' && !J(F.sessionFile(base(), END)).includes(HOME), 'the kept card\'s file is not in it');
   ok(F.sessionFile(base(), END).replay === `node emu/bin/play.mjs --model ${MODEL} --replay FILE`, 'default options: the model and the file alone');
 
   // ---- what the file discloses
@@ -160,7 +161,7 @@ export async function sessionlogUnits() {
 // ---- the pages in Chrome, and the replay on node -------------------------------------------------------------------------
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function startPlay(args) {
-  const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--no-browser', ...args], { env: { ...process.env, OM_EMU_NVRAM: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--no-browser', ...args], { env: { ...process.env, OM_EMU_NVRAM: '', OM_EMU_CARD: 'off' }, stdio: ['ignore', 'pipe', 'pipe'] });
   const p = { child, log: '', exited: null };
   child.stdout.on('data', (d) => { p.log += d; }); child.stderr.on('data', (d) => { p.log += d; });
   p.exited = new Promise((r) => child.on('close', r));
@@ -207,7 +208,7 @@ export async function sessionlogBrowser(host) {
     } else {
       const { serveSite } = await import('../bin/site.mjs');
       const s = await serveSite(EMU, '/');
-      server = s.server; url = `${s.origin}/web/index.html?model=E143`;
+      server = s.server; url = `${s.origin}/web/index.html?model=E143&card=0`;
     }
     c = await startChrome({ chrome, prof: path.join(tmp, 'chrome'), name: 'sessionlog' });
     await c.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });

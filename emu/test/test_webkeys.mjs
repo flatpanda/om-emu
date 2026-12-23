@@ -106,7 +106,7 @@ export async function webkeysBrowser() {
   if (!chrome) { ok(false, 'no Chrome or Chromium in the usual places (host/chrome.mjs CHROME_PATHS)'); return { ...t, checks: t.checks, notes }; }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const prof = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'webkeys-'));
-  const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--model', 'E143', '--no-browser', '--nvram', 'off', '--debug-api', '--out', path.join(prof, 'play')],
+  const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--model', 'E143', '--no-browser', '--nvram', 'off', '--card', 'off', '--debug-api', '--out', path.join(prof, 'play')],
     { env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   let log = '';
   child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });

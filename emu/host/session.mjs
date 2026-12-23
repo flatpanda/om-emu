@@ -31,10 +31,10 @@
 //   instructions move the lab clock at insnNs ns each, 2 by default, and the timer units and the cores' wakes run on
 //   the device event scheduler; src/dev/sched.mjs, A-INSNTIME, A-CORETIME, H-LABWAIT; the summary's time) | 'lab' (the
 //   lab clock moves only by the lab's doorbells), lang CODE (play's --lang; default 'en', validated against the model's supported
-//   languages and kept across restart), osdErrors 'fail' (a step with an OSD engine refusal fails; the default on OSD_FAIL_BODIES) |
-//   'report' (the default on the other bodies), nand 'extract' (the default: unpacked/<code>'s NAND extract, whose
-//   records stop at 64 KiB but for Grainy Film's grain, src/fw/nand.mjs KEPT_RESOURCES) | 'bin' (the whole NAND read
-//   from the model's .BIN, checks/lib/env.mjs loadNandBin: a record the extract does not keep),
+//   languages and kept across restart), osdErrors 'fail' (the default: a step with an OSD engine refusal fails) | 'report'
+//   (the step's record only lists it), nand 'extract' (the default: unpacked/<code>'s NAND extract, whose records stop
+//   at 64 KiB but for Grainy Film's grain, src/fw/nand.mjs KEPT_RESOURCES) | 'bin' (the whole NAND read from the model's
+//   .BIN, checks/lib/env.mjs loadNandBin: a record the extract does not keep),
 //   out DIR (session-N.json logs; relative paths of the tokens resolve
 //   against it), settle MS (the lab time after a press, a dial or a switch; default 600), tokens [TEXT...]
 //   (checked before the boot: a token the grammar or the model does not have throws TokenError), say(line) (the human
@@ -83,11 +83,6 @@ export const HITS_PER_STEP = 100;      // a record's hits: the first this many, 
 // trace:PC:stack=N's bound (src/debug/live.mjs STACK_WORDS_MAX, which the live route checks); dump:'s, in bytes (the
 // debug read's READ_MAX at a time)
 export const STACK_WORDS = 256, DUMP_MAX = 64 * 1024 * 1024;
-// --osd-errors' default: fail on the bodies whose stock flows were measured with no OSD engine refusal (X, 2026-11-14:
-// about 410 steps of INFO, the Super Control Panel, the menus, S1 and S2, playback and the dials on E143, E146 and
-// E147), report on the others: stock sessions on E118, E120, E125, E129, E130, E132, E133, E137, E140, E142 and E145
-// meet BMP_LUT refusals at the open, INFO or the menu (X, 2026-11-14), so a default fail would fail stock firmware there
-export const OSD_FAIL_BODIES = new Set(['E143', 'E146', 'E147']);
 export class TokenError extends UsageError {}
 export class SessionRefused extends Error {}
 export function validateLang(lang, supported) {
@@ -487,7 +482,7 @@ export async function openSession(o = {}) {
   const puts = pairs(o.cardPut, '--card-put'), gets = pairs(o.cardGet, '--card-get');
   // play's --a15 and --device: the A15 guard's mode (auto: under play's bracket guard) and the device shown at the start
   // (the eye sensor's or LV's switch tokens change it later; shot: takes the shown device's frame)
-  const a15Arg = o.a15 ?? 'auto', rotateArg = o.rotate ?? 'auto', deviceArg = o.device ?? 'tft', langArg = validateLang(o.lang), osdPolicy = o.osdErrors ?? (OSD_FAIL_BODIES.has(MODEL) ? 'fail' : 'report');
+  const a15Arg = o.a15 ?? 'auto', rotateArg = o.rotate ?? 'auto', deviceArg = o.device ?? 'tft', langArg = validateLang(o.lang), osdPolicy = o.osdErrors ?? 'fail';
   let cpuFaultsArg;
   try { cpuFaultsArg = cpuFaultMode(o.cpuFaults); } catch (e) { throw new TokenError(`--${e.message}`); }
   resetCpuFaultHits();                          // the run's hits, over every session (cpu_faults in the summary)
@@ -617,8 +612,11 @@ export async function openSession(o = {}) {
     osdSeen = { ...eng.failures };
     return Object.keys(d).length ? d : null;
   };
-  // --osd-errors fail (the default on OSD_FAIL_BODIES): a step whose OSD engine refused a picture fails, as a picture
-  // the lab could not draw is not verified; report (the default elsewhere): the record only lists them
+  // --osd-errors fail (the default): a step whose OSD engine refused a picture fails, as a picture the lab could not
+  // draw is not verified; report: the record only lists them. Stock firmware met none in 8,859 steps over the 19 bodies
+  // (275 to 570 each: INFO, the Super Control Panel, the menu's tabs and pages, playback with INFO's views, its menu
+  // and the erase, the dials and a random walk of the keys, on the TFT and, but on E133 and E145, the EVF; X,
+  // 2026-12-23). Playback's magnified and index views were not drawn there
   const osdFail = (rec, osd) => {
     rec.osd_errors = osd;
     const n = Object.values(osd).reduce((x, y) => x + y, 0);

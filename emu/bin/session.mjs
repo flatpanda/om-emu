@@ -14,8 +14,8 @@
 // play input tilt (degrees), which waits its own lab time.
 // --irq any, the default and the only choice, accepts interrupts at every instruction boundary where PSW IE and IM
 // allow it (emu/ARCHITECTURE.md F03; the TB-layout look model, tb, was removed on 2026-12-14).
-// --osd-errors fail fails a step in which the OSD engine refused a picture; report only lists them. The default is
-// fail on E143, E146 and E147, whose stock flows were measured with none, and report on the other bodies.
+// --osd-errors fail, the default, fails a step in which the OSD engine refused a picture (no body's stock screens
+// have one: host/session.mjs osdFail); report only lists them.
 // --nvram is off by default (a blank camera at each start), unlike play's: a scripted verification starts from a known
 // camera unless told otherwise. --card FILE is written back in place at each session's end, as play's OM_EMU_CARD.
 // --no-card starts with the first slot empty (the card, --card's or a blank one, out of it until card:in); card:out
@@ -76,7 +76,7 @@ const SPEC = [
   { opt: '--camapp', type: 'str', choices: ['auto', '1', '2', '3'], default: 'auto' },   // auto: 3 on E143, 1 elsewhere (src/lab/camapp.mjs CAMAPP_DEFAULT)
   { opt: '--play-native', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' },
   { opt: '--lang', type: 'str', default: 'en', metavar: 'CODE' },
-  { opt: '--osd-errors', type: 'str', choices: ['fail', 'report'] },       // the default: openSession's, per body
+  { opt: '--osd-errors', type: 'str', choices: ['fail', 'report'] },       // the default: openSession's, fail
   { opt: '--settle', type: 'int', metavar: 'MS' },
   { opt: '--out', type: 'path', metavar: 'DIR' },
   { opt: '--script', type: 'path', repeat: true, metavar: 'FILE' },

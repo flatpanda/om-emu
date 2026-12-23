@@ -430,6 +430,16 @@ if (take("the picture of a release")) {
   [...rs.flatMap((r) => r.bad), ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += rs.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, rc]) => rc !== 0).length;
 }
+// playback's enlarged view under control camapp 3 on E143 (test_playzoom.mjs, docs/hle-gaps/4.8.md 4.8.40): MAIN+1 to
+// two and three times, RIGHT, DOWN and back, each picture the test's own scale of the card's file; the control without
+// the view decode's work buffer; a 2592 x 1944 picture's prefiltered part (E146's and E147's by OM_EMU_MODEL, by hand)
+if (take("playback's enlarged view (E143)")) {
+  const { playZoomSession } = await import('../test/test_playzoom.mjs');
+  const r = await playZoomSession();
+  console.log(`playback's enlarged view (E143): ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // the image library's pre-reduction codes 3 in a play on E143 (test_playmod.mjs playLargeSession, H-TESTFRAME,
 // docs/hle-gaps/4.1.md 4.1.48): a 3240 x 2160 picture, PLAY with the codes 1 and INFO with the codes 3 through the
 // reduction unit, the job's kind 10 at the packing's fixed-taps branch, which is not taken

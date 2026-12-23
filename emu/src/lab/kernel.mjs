@@ -33,7 +33,7 @@ export const SVC = {
 export const E_OK = 0, E_QOVR = -43, E_TMOUT = -50, E_CTX = -25;
 export const TTS = { 1: 'RUN', 2: 'RDY', 4: 'WAI', 8: 'SUS', 0xC: 'WAS', 0x10: 'DMT' };
 export const TCB_STATE = 12, TCB_ID = 16, TCB_SP = 24;
-const TCB_TMO_NODE = 28;
+const TCB_PRI = 8, TCB_TMO_NODE = 28;
 export const TCB_CTSK = 68;
 
 class Idle extends Error {}           // _Idle: control flow out of kernel init
@@ -147,6 +147,8 @@ export class NativeKernel {
   tcb(tid) { return this.hle.sim.u32(this.kcb(204) + 4 * ((tid & 0xFFF) - 1)); }
   state(tid) { return u16(this.hle.sim.read(this.tcb(tid) + TCB_STATE, 2), 0); }
   entry(tid) { const p = this.tcb(tid); return p ? disasm_of(this.hle.sim.u32(p + TCB_CTSK + 8)) : null; }
+  // the task's priority now (chg_pri changes it), where priority() is the one it was created with
+  current_priority(tid) { return u16(this.hle.sim.read(this.tcb(tid) + TCB_PRI, 2), 0); }
   priority(tid) { return u16(this.hle.sim.read(this.tcb(tid) + TCB_CTSK + 12, 2), 0); }
   tasks() {
     const out = new Map(), sim = this.hle.sim;

@@ -18,8 +18,8 @@
 // synchronous send and the display manager's request run natively (no S-DISPQ run, no kept message: the task's queue
 // keeps them), core 3's message through CPU 0's CPUCONN proxy (S-DISPQ3) stays in the queue for the task to take, and
 // the lab's own commands (the start's OPEN) are a synchronous send made on the lab task (H-DISPSEND), which waits on
-// its reply queue while the kernel runs the DISPLAY task (priority 26 or 55, above the lab task's 60). Nothing runs
-// the loop on a harness stack.
+// its reply queue while the kernel runs the DISPLAY task (priority 26 or 55, above the 60 the lab task starts with;
+// check_replied for a session's 50). Nothing runs the loop on a harness stack.
 //
 // What S-DISPQ still does with it on: the DISPLAY task's replies to queue 6 (0x501c490c / 0x501c496d), which
 // S-CAMAPP's pump delivers after the step where the camera application runs natively and which are recorded and
@@ -42,7 +42,7 @@ import { packRegs } from './sim.mjs';
 export const DISPLAY_ENTRY = A(0x501C3035), DISPLAY_TID_WORD = A(0x60042D92), DISPLAY_QUEUE_WORD = A(0x600432D4);
 export const [RECV_CALL, RECV_RETURN] = fact('dispq.receive', DISPLAY_RECEIVE_E143);
 export const SYNC_SEND = A(0x5002E39D);
-const TTS_WAI = 4, MESSAGE_SIZE = 16;
+const TTS_RDY = 2, TTS_WAI = 4, MESSAGE_SIZE = 16;
 // K-DISPVSYNC: the lab time one wait of the DISPLAY task for a frame may take before it is an error (a frame is 16.7 ms
 // on the TFT and the EVF, 20 ms at the slowest of display.mjs PERIODS_US)
 const VSYNC_WAIT_LIMIT_NS = 200000000;
@@ -113,6 +113,15 @@ export class DisplayTask {
     const st = this.lab.nk.state(this.tid);
     if (st !== TTS_WAI || !this.waiting) throw new FirmwareError(`K-DISPTASK: after ${when} the DISPLAY task is not waiting in its receive (state ${st}, ${this.receives} receive(s))`);
   }
+  // after a synchronous send of the lab task's: the task has replied and has only its way back to its receive left.
+  // Where the lab task ranks above it (a session's 50, nav.mjs NAV_PRI, against 55 on the E118 family; 4.1.52) it is
+  // still ready then, as the kernel leaves it under any sender of a higher priority, and goes on when the lab
+  // task waits
+  check_replied(when) {
+    const nk = this.lab.nk;
+    if (nk.state(this.tid) === TTS_RDY && nk.current_priority(this.lab.lt.tid) < nk.current_priority(this.tid)) return;
+    this.check_waiting(when);
+  }
   _recv_call(r) {
     if (!this.running()) throw new FirmwareError(`K-DISPTASK: the DISPLAY loop's receive ${h8(RECV_CALL)} reached by task ${this.lab._tsnd_task?.() ?? '?'}, not the DISPLAY task`);
     if ((r.d0 & 0xFFFF) !== this.queue) throw new FirmwareError(`K-DISPTASK: the DISPLAY loop receives on queue ${r.d0 & 0xFFFF}, not ${this.queue}`);
@@ -167,7 +176,7 @@ export class DisplayTask {
     const status = r.d0 & 0xFFFF;
     this.lab_sends.push({ cmd, status });
     if (!this.taken.slice(n0).some((t) => t.cmd === cmd)) throw new FirmwareError(`H-DISPSEND: DISPLAY cmd ${cmd} returned ${status} and the DISPLAY task took no such message`);
-    this.check_waiting(`DISPLAY cmd ${cmd}`);
+    this.check_replied(`DISPLAY cmd ${cmd}`);
     return status;
   }
   // DisplayLab._sync_send with the task on: a synchronous DISPLAY send from a task runs natively; the DISPLAY task's

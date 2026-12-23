@@ -19,14 +19,14 @@
 //                  handled; its store into a palette allowed, and reported past the palettes, for another instruction,
 //                  and on patched bytes; the span ended at a preload row's destination inside it, a patch's bytes past
 //                  it kept
-//   strictRules    (the stock blocks unpacked) the rules on each body: PALETTES palettes, the in-place `.data` pieces of
+//   strictRules    (the stock blocks unpacked) the rules on each body: PALETTES palettes, PAGE_ITEM's page and lists, the in-place `.data` pieces of
 //                  IN_PLACE, the image's end of IMAGE_ENDS with nothing but 0xFF from the head's library copy on
 //   strictSession  (the stock blocks; each model in a child bin/session.mjs, four at once) STOCK_SESSIONS on E143,
 //                  E146, E147, E142 and E139 and MORE_SESSIONS (movie mode and a recording; a walk over the menu's
 //                  pages) on E143, E146, E147 and E139, and the first of them on the 14 other bodies, with --strict on:
 //                  no new site, and accesses allowed (the allowlist is what keeps them quiet; none on the E118 family,
-//                  which needs none); on E144 and E118 a patched store into the image reported, and on E144 a patched
-//                  store in the palette setter and a call of the stock setter past its palettes; a patch the
+//                  which needs none); on E144, E118 and E134 a patched store into the image reported, and on E134 a
+//                  patched store in the palette setter and a call of the stock setter past its palettes; a patch the
 //                  test writes on E142 (routines in section 1's 0xFF tail called by the call op): issue #48's read of
 //                  the init word 0x6025aa98 (init-read, copied to 0x61fc27d8), a byte store into section 3's range
 //                  (image-store) and a misaligned word load (misaligned, the call faulting), each on patched bytes;
@@ -53,6 +53,9 @@ export const STOCK_SESSIONS = [
 // E139: the display switch to the EVF stops the session with or without strict (H-RESEND: the EVF's DISPLAY send
 // differs from the one it expects, X 2026-11-23), so its scripts leave the EVF's tokens out too
 const NO_EVF = new Set(['E142', 'E139']);
+// E132 starts at its date and time setting, which has no Cancel: UP and OK five times set the clock (as
+// test/test_playinfo.mjs START_KEYS); left there, the script never leaves the page and draws no palette (X)
+const START_KEYS = { E132: Array(5).fill('up ok').join(' ') };
 // Two more scripts (2026-11-23): movie mode by the body's own control (E143 and E146 the mode dial's position 7, E139
 // its position 2, where setting 44 MODE_MOVIE reads 1, X; E147 the still / movie switch at 1), REC twice (a recording
 // of 3 s: the application starts RECORDING_MOVIE, X by S-RELSEQ's status), INFO, the menu's movie tab, playback; and
@@ -67,7 +70,7 @@ export const MORE_SESSIONS = [
 export const SESSION_MODELS = ['E143', 'E146', 'E147', 'E142', 'E139'];
 export function scriptsOf(model) {
   const all = model === 'E142' ? STOCK_SESSIONS : [...STOCK_SESSIONS, ...MORE_SESSIONS.map((x) => x.replace('MOVIE', MOVIE[model]))];
-  return all.map((x) => x.split(' ').filter((t) => !(NO_EVF.has(model) && t === 'eye')));
+  return all.map((x) => (START_KEYS[model] ? x.replace('wait:1500', `wait:1500 ${START_KEYS[model]} wait:1500`) : x).split(' ').filter((t) => !(NO_EVF.has(model) && t === 'eye')));
 }
 
 // The other bodies, each on the first stock script
@@ -80,13 +83,14 @@ const IN_PLACE = {
   E146: [[0x6034d000, 0x6037cde0], [0x60391800, 0x60398bd4], [0x6039a000, 0x603ad6d4]],
   E147: [[0x60357000, 0x60387094], [0x6039b800, 0x603a2bd4], [0x603a4000, 0x603b76d4]],
 };
+const PAGE_ITEM = { E144: [67, 3, true], E139: [67, 3, true], E134: [67, 3, true], E137: [61, 2, false], E142: [61, 2, false], E140: [61, 2, false], E125: [63, 2, false], E133: [61, 2, false], E130: [61, 2, false] };
 const IMAGE_ENDS = { E118: 0x61150fe0, E120: 0x61150fe0, E122: 0x61170fe0 };
 export async function strictRules() {
   const bad = [];
   let checks = 0, bodies = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODELS, romPath } = await import('../src/fw/models.mjs');
-  const { paletteSetter, inPlaceData, resetHead } = await import('../src/fw/facts.mjs');
+  const { paletteSetter, pageItem, inPlaceData, resetHead } = await import('../src/fw/facts.mjs');
   const { expandImage } = await import('../src/fw/expand.mjs');
   const { boardOf } = await import('../src/fw/board.mjs');
   const { strictRanges } = await import('../src/lab/strict.mjs');
@@ -99,6 +103,8 @@ export async function strictRules() {
     const p = paletteSetter(img);
     ok((p?.palettes.length ?? 0) === (PALETTES[model] ?? 0) && (p?.palettes ?? []).every(([lo, hi], i, a) => lo >= base && hi <= end && hi - lo === 1024 && (i === 0 || lo >= a[i - 1][1])),
       `${model}: ${p?.palettes.length ?? 'no'} palettes, want ${PALETTES[model] ?? 'none'}, apart and inside the block`);
+    const q = pageItem(img), wantQ = PAGE_ITEM[model] ?? null;
+    ok(JSON.stringify(q && [q.id, q.items.ranges.length, q.rows !== null]) === JSON.stringify(wantQ), `${model}: the page item edit (id, lists, the row's edit): ${JSON.stringify(q)}, want ${JSON.stringify(wantQ)}`);
     const d = inPlaceData(raw).map((c) => [c.start, c.end]);
     ok(JSON.stringify(d) === JSON.stringify(IN_PLACE[model] ?? []), `${model}: in-place .data ${d.map((x) => x.map(h8).join('..')).join(' ')}`);
     const { stores } = strictRanges({ base, end, preload }), want = IMAGE_ENDS[model] ?? end;
@@ -121,7 +127,7 @@ export async function strictUnits() {
   const { IMAGE_BASE } = await import('../src/fw/model.mjs');
   const { StrictLog, strictRanges, strictOn, strictCache, strictLine, allowed, STRICT_CLASSES, STRICT_CACHE_CLASSES } = await import('../src/lab/strict.mjs');
   const { STRICT_ALLOW, stockRules } = await import('../src/fw/strict-allow.mjs');
-  const { paletteSetter } = await import('../src/fw/facts.mjs');
+  const { paletteSetter, pageItem } = await import('../src/fw/facts.mjs');
 
   // the machine: a synthetic block at the lab's image base; `mov d0,(a0)` at +0x100, `mov (a0),d0` at +0x110,
   // `movhu (a0),d0`'s word cousin is not needed: a misaligned word load is `mov (a0),d0` with an odd a0
@@ -286,6 +292,17 @@ export async function strictUnits() {
     const QP = ruled([[SET + 14, 3]]);
     at(QP, SET + 15, W0);
     ok(QP.doc().findings.length === 1 && QP.doc().findings[0].patched === true && QP.doc().allowed.length === 0, `control: the setter's store on patched bytes reported, into a palette too: ${JSON.stringify(QP.doc())}`);
+    // the page item's edit at +0x5000 with its page's row at +0x6000 and the list at +0x6100: allowed into item 4 alone
+    const pg = pal.slice(), PI = 0x5000, ROW = 0x6000, LIST = 0x6100;
+    pg.set([0xa5, 67, 0xc9, 0x2e, 0x58, 0x04, 0xfa, 0xc8, 0x13, 0x27, 0xc9, 0x14, 0xf1, 0xec, 0xf0, 0x00, 0x2c, 0xc4, 0x00, 0xf8, 0x70, 0x22, 0xf1, 0xec, 0xf0, 0x00, 0x80, 0x04, 0xca, 0x0e,
+      0xf1, 0xec, 0xf0, 0x00, 0x00, 0xf8, 0x70, 0x22, 0xf1, 0xec, 0xf0, 0x00, 0xf8, 0x70, 0x20], PI - 6);
+    ok(throws(() => pageItem(pg), /no page row/), 'pageItem: the code without its page row refused');
+    pg.set([67, B, 4, 0, B, B + LIST].flatMap(le), ROW); pg.set(le(0x00c40004), LIST + 32);
+    const G = new StrictLog({ model: 'T' });
+    G.arm({ rom: pg, base: B, end: B + SIZE });
+    at(G, PI + 13, LIST + 34); at(G, PI + 36, LIST + 32); at(G, PI + 13, LIST + 36); at(G, PI + 10, LIST + 34);
+    ok(pageItem(pal) === null && G.doc().findings.map((x) => `${x.disasm} ${x.addr}`).join() === [[13, 36], [10, 34]].map(([o, a]) => `${h8(code(PI + o))} ${h8(B + LIST + a)}`).join(),
+      `pageItem: its stores into item 4 allowed; past the item, and by another instruction, reported: ${JSON.stringify(G.doc())}`);
     // the span's end: a preload row's destination inside the file, and a patch's bytes past it
     const cut = (changed) => strictRanges({ base: B, end: B + SIZE, preload: [[0x8000, 0x100, B + 0x30000], [0x9000, 0x100, 0x61000000]], changed }).stores.map((x) => [x.lo - B, x.hi - B]);
     ok(JSON.stringify(cut(null)) === JSON.stringify([[0, 0x30000]]) && JSON.stringify(cut([[0x100, 4], [0x2fffe, 4], [0x38000, 8]])) === JSON.stringify([[0, 0x30000], [0x30000, 0x30002], [0x38000, 0x38008]]),
@@ -378,25 +395,28 @@ export async function strictSession() {
     const R = 0x60210900;
     const e142 = path.join(tmp, 'e142.json');
     patchOf('E142', e142, [[R, LD(0x6025aa98), 'init word'], [R + 0x10, LD(0x61fc27d8), 'live copy'], [R + 0x20, SB(0x605b7400), 'section 3'], [R + 0x30, SB(0x6203c8ba), 'bss'], [R + 0x40, LD(0x601e356e), 'misaligned']]);
-    // E144 and E118: a patched routine in 0xFF bytes of the image storing into the image (E118's into the last loaded
-    // code section too, its control the .bss in the file's padding); on E144 also the palette setter patched to store
-    // through its table pointer (`mov d0,(a1)` in place of its store, reported at the setter's own store address),
-    // and in a run of its own the stock setter called with entry 0x4000, past every palette of row 1
-    const PAD = { E144: 0x60028100, E118: 0x60028100 }, SETTER = 0x50d2fe2c, RT = (a) => a - 0x50000000 + 0x60021020;
-    for (const [model, into, bss] of [['E144', 0x60a00000, null], ['E118', 0x60a00000, 0x61210000]]) {
-      const main = block(model), base = MODELS[model].image_base, file = path.join(tmp, `${model}.json`), at0 = PAD[model];
-      const routines = [[at0, SB(into)], ...(bss === null ? [] : [[at0 + 0x10, SB(bss)]]), ...(model === 'E144' ? [[RT(SETTER) + 15, [0x61, 0xcb]]] : [])];
-      fs.writeFileSync(file, JSON.stringify(routines.map(([a, bytes], i) => ({ block: 0, offset: a - base, old: Buffer.from(main.subarray(a - base, a - base + bytes.length)).toString('base64'), new: Buffer.from(bytes).toString('base64'), label: `r${i}` }))));
-      const calls = [`call:${h8(at0)}:frame=0/0`, ...(bss === null ? [] : [`call:${h8(at0 + 0x10)}:frame=0/0`]), ...(model === 'E144' ? [`call:${h8(SETTER)}:d0=1,d1=0,a0=0`] : [])];
+    // E144, E118 and E134: a patched routine in 0xFF bytes of the image storing into the image, with E118's control, a
+    // store into the .bss in its file's padding; on E134 (its code is not compressed in the file, as E144's is) also the
+    // palette setter patched to store through its table pointer (`mov d0,(a1)` in place of its store, at the same
+    // address), and in a run of its own the stock setter called with entry 0x4000, past every palette
+    const INTO = 0x60a00000, BSS = 0x61210000, SETTER = 0x50d17f60;
+    for (const [model, at0] of [['E144', 0x6002fa00], ['E118', 0x60028100], ['E134', 0x60028100]]) {
+      const main = block(model), base = MODELS[model].image_base, file = path.join(tmp, `${model}.json`), setter = SETTER + 15 - 0x50000000 + base;
+      const routines = [[at0, SB(INTO)], ...(model === 'E118' ? [[at0 + 0x10, SB(BSS)]] : []), ...(model === 'E134' ? [[setter, [0x61, 0xcb]]] : [])];
+      const old = (a, n) => main.subarray(a - base, a - base + n);
+      ok(routines.every(([a, b]) => a === setter ? h8(old(a, 2)[0] << 8 | old(a, 2)[1]) === '0x0000f3c5' : old(a, b.length).every((x) => x === 0xff)), `${model}: the control's bytes in the stock block are padding, or the setter's store`);
+      fs.writeFileSync(file, JSON.stringify(routines.map(([a, b], k) => ({ block: 0, offset: a - base, old: Buffer.from(old(a, b.length)).toString('base64'), new: Buffer.from(b).toString('base64'), label: `r${k}` }))));
+      const calls = [`call:${h8(at0)}:frame=0/0`, ...(model === 'E118' ? [`call:${h8(at0 + 0x10)}:frame=0/0`] : []), ...(model === 'E134' ? [`call:${h8(SETTER)}:d0=1,d1=0,a0=0`] : [])];
       const s = session(model, ['--strict', 'on', '--patch', file], ['wait:500', ...calls]), f = s.sum?.strict?.findings ?? [];
-      const one = f.find((x) => x.site === h8(at0)), set = f.find((x) => x.disasm === h8(SETTER + 15));
-      ok(s.rc === 0 && one?.class === 'image-store' && one.addr === h8(into) && one.patched === true, `${model}: a patched store into the image reported: rc ${s.rc} ${JSON.stringify(f).slice(0, 600)} ${s.rc ? s.err.slice(-300) : ''}`);
-      if (model === 'E144') ok(set?.patched === true && f.length === 2, `E144: a patched store in the palette setter reported: ${JSON.stringify(set)} of ${f.length}`);
-      else ok(f.length === 1, `${model}: its control, a store into the .bss at ${h8(bss)} in the file's padding, not reported (${f.length} findings)`);
+      const one = f.find((x) => x.site === h8(at0));
+      ok(s.rc === 0 && one?.class === 'image-store' && one.addr === h8(INTO) && one.patched === true, `${model}: a patched store into the image reported: rc ${s.rc} ${JSON.stringify(f).slice(0, 600)} ${s.rc ? s.err.slice(-300) : ''}`);
+      const set = f.find((x) => x.disasm === h8(SETTER + 15));
+      if (model === 'E134') ok(set?.patched === true && f.length === 2, `E134: a patched store in the palette setter reported: ${JSON.stringify(set)} of ${f.length}`);
+      else ok(f.length === 1, `${model}: nothing else reported${model === 'E118' ? `, its store into the .bss at ${h8(BSS)} in the file's padding among it` : ''} (${f.length} findings)`);
     }
     {
-      const s = session('E144', ['--strict', 'on'], ['wait:500', `call:${h8(SETTER)}:d0=1,d1=0x4000,a0=0`]), f = s.sum?.strict?.findings ?? [];
-      ok(s.rc === 0 && f.length === 1 && f[0].disasm === h8(SETTER + 15) && !f[0].patched, `E144: the stock setter called past its palettes reported: rc ${s.rc} ${JSON.stringify(f)} ${s.rc ? s.err.slice(-300) : ''}`);
+      const s = session('E134', ['--strict', 'on'], ['wait:500', `call:${h8(SETTER)}:d0=1,d1=0x4000,a0=0`]), f = s.sum?.strict?.findings ?? [];
+      ok(s.rc === 0 && f.length === 1 && f[0].disasm === h8(SETTER + 15) && !f[0].patched, `E134: the stock setter called past its palettes reported: rc ${s.rc} ${JSON.stringify(f)} ${s.rc ? s.err.slice(-300) : ''}`);
     }
     const calls = [0, 0x10, 0x20, 0x30, 0x40].map((o) => `call:${h8(R + o)}:frame=0/0`);
     const s = session('E142', ['--strict', 'on', '--patch', e142], ['wait:1000', ...calls]);

@@ -286,6 +286,40 @@ export function paletteSetter(img) {
   if (!palettes.length) throw new Error(`paletteSetter: row 1 of ${h8(table)} (the setter at ${h8(0x50000000 + at)}) names no palette of ${PALETTE_WORDS} words`);
   return { at: 0x50000000 + at, store: 0x50000000 + at + 15, table, palettes: palettes.sort((a, b) => a[0] - b[0]) };
 }
+// The menu page whose list a page's opening edits in place (src/fw/strict-allow.mjs): the opening tests the page's id
+// (E139 67 at 0x50e997b1), takes the page's list, and where a value is 10003 sets its item 4 to the halfwords 4 and
+// 196, else clears them: `cmp 10003,d0; bne; mov d3,a0; mov (a0),a0; mov 196,d0; movhu d0,(34,a0); .. mov 4,d0; bra;
+// .. clr d0; movhu d0,(34,a0); ..; movhu d0,(32,a0)` (E139 0x50e997b7, D). Found once on nine bodies, E144, E139, E134,
+// E137, E142, E140, E125, E133 and E130, on none of the ten others (X, a byte scan of the 19 images). The list is a
+// static table in a section of the block, and it is named by word +20 of the page's 24-byte row {id, .., .., 0, ..,
+// list} in a static page table: the rows with that id whose list's item 4 holds the word 0x00c40004, the value the
+// opening sets, are three on E144, E139 and E134, one in each of three page tables, and two on the six others (X). On
+// E144, E139 and E134 the code before it also points the row at another list and back, `mov (12,sp),a0; mov (a2),d0;
+// mov (1280,a0),a0; mov d0,(20,a0); bra` .. `mov (12,sp),a0; mov (1284,a0),a1; mov (1280,a0),a0; mov a1,(20,a0)`
+// (E139 0x50e98676, 0x50e98694, D). img: the image expanded in place. Returns {at, id, items: {stores: [the three
+// stores], ranges: [[lo, hi)] the item's word in each list}, rows: {stores: [the two], ranges: the rows' word +20} or
+// null}, or null where the build holds no such code; throws for two, or for one without such a row. (The two branches'
+// displacements are left open.)
+const PAGE_ITEM = [0xfa, 0xc8, 0x13, 0x27, 0xc9, null, 0xf1, 0xec, 0xf0, 0x00, 0x2c, 0xc4, 0x00, 0xf8, 0x70, 0x22, 0xf1, 0xec, 0xf0, 0x00, 0x80, 0x04, 0xca, null,
+  0xf1, 0xec, 0xf0, 0x00, 0x00, 0xf8, 0x70, 0x22, 0xf1, 0xec, 0xf0, 0x00, 0xf8, 0x70, 0x20];
+const PAGE_LIST = [0x5c, 0x0c, 0x72, 0xfa, 0x20, null, null, 0xf8, 0x10, 0x14, 0xca, null, ...Array(18).fill(null), 0x5c, 0x0c, 0xfa, 0x24, null, null, 0xfa, 0x20, null, null, 0xf8, 0x34, 0x14];
+const PAGE_ITEM_WORD = 0x00c40004;
+export function pageItem(img) {
+  const at = oneAt(img, PAGE_ITEM, 'pageItem', 'page item edits');
+  if (at === null) return null;
+  if (!bytesAt(img, at - 6, [0xa5, null, 0xc9, null, 0x58])) throw new Error(`pageItem: no 'cmp id,d1; bne; mov (d8,sp),d0' before ${h8(0x50000000 + at)}`);
+  const { base } = imageBase(img), id = img[at - 5], items = [], rows = [];
+  for (let o = 0; o + 24 <= img.length; o += 4) {
+    if (img[o] !== id || u32(img, o) !== id) continue;
+    const list = u32(img, o + 20) - base;
+    if (list < 0 || list + 36 > img.length || u32(img, list + 32) !== PAGE_ITEM_WORD) continue;
+    items.push([base + list + 32, base + list + 36]); rows.push([base + o + 20, base + o + 24]);
+  }
+  if (!rows.length) throw new Error(`pageItem: no page row {${id}, .., list} whose list's item 4 is ${h8(PAGE_ITEM_WORD)}`);
+  const dis = (o) => 0x50000000 + o, l = oneAt(img, PAGE_LIST, 'pageItem', 'page list edits'), order = (r) => r.sort((a, b) => a[0] - b[0]);
+  return { at: dis(at), id, items: { stores: [dis(at + 13), dis(at + 29), dis(at + 36)], ranges: order(items) },
+    rows: l === null ? null : { stores: [dis(l + 7), dis(l + 40)], ranges: order(rows) } };
+}
 // The block's own `.data` where the boot leaves it inside the run-time image (src/fw/strict-allow.mjs): the reset head's
 // copies that lie between section 1's loaded end and section 2's start, [{at, start, end}]. On the E143 family they are
 // three, in place (E143 0x6034d000..0x60379fc0, 0x60391800..0x60398bd4, 0x6039a000..0x603ad6d4, copied at 0x50000178,

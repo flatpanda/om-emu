@@ -726,6 +726,15 @@ if (take("the mode dial's Movie (E143 default, A-AUDIO-2)")) {
   [...ms.bad, ...mc.bad, ...mr.bad, ...mq.bad, ...mw.bad, ...mp.bad, ...recOthers.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += ms.bad.length + mc.bad.length + mr.bad.length + mq.bad.length + mw.bad.length + mp.bad.length + recOthers.filter(([, rc]) => rc !== 0).length;
 }
+// REC at the still / movie switch's S&Q on E147's default (test_moviedial.mjs movieSqSession; docs/hle-gaps/4.3.md
+// 4.3.64), in a process of its own: refused with the creative dial off its centre; at the centre the sets 60 / 30,
+// 15 / 30 and 120 / 60 counted at the recorded rate and stopped, then the standard movie; the control no-movframes
+if (take("REC at S&Q (E147 default)")) {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_moviedial.mjs', import.meta.url).pathname, 'sq'], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
+  const lines = (r.stdout + r.stderr).trim().split('\n');
+  console.log(`REC at S&Q (E147 default): ${lines[0]}`);
+  if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
+}
 // the recording time under REC at Movie on E143's default (test_moviedial.mjs movieRecTimeSession; docs/hle-gaps/4.3.md
 // 4.3.46, 4.3.47): the GUI's getTime poll, getMovieTime from START_SHOOTING_MOVIE to STOP_SHOOTING_MOVIE; S-MOVFRAMES'
 // frames at the movie module's rate since api_movie's start, so the recorded time follows lab time and the REC counter

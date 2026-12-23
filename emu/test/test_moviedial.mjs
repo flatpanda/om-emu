@@ -99,7 +99,14 @@
 //                  REC is 1097 in 115, TAKE_FUNC 31, 341 in 117, STANDBY (101), the counter's box the standby's again;
 //                  no file on the card; back at the stills position a full shot takes its picture. The control: the
 //                  mutant no-movframes (the copy left alone): the same start and stop, the counter not counting
-//   node emu/test/test_moviedial.mjs [session|control|rec|recp|power|probe|time|left|frames]
+//   movieSqSession (E147; docs/hle-gaps/4.3.md 4.3.64) REC at the still / movie switch's S&Q under the default: at the
+//                  creative dial's start position (COLOR) the application asks for the dial's centre and records
+//                  nothing; at the centre the S&Q sets 60 / 30, 15 / 30 and 120 / 60 (recorded / played) and then the
+//                  standard movie record and stop, S-MOVFRAMES counting at the recorded rate, so the firmware's movie
+//                  time query gives 2, 0.5, 2 and 1 seconds of clip per second of lab time, through its other variant
+//                  at 120. The control: the mutant no-movframes, 0 s recorded. Units: the pairs whose kind is no speed
+//                  of theirs, a rate and a code without a kind refused
+//   node emu/test/test_moviedial.mjs [session|control|rec|recp|power|probe|time|left|frames|sq]
 import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
@@ -527,6 +534,89 @@ async function movieRecBody() {
   return { checks, bad };
 }
 
+// REC at S&Q on E147 (the header; docs/hle-gaps/4.3.md 4.3.64). E147's addresses (disassembly notation, D): the settings
+// setter, MODE_IMAGE_QUALITY_MOVIE_SQ, the movie time query after its variant (d2 its record, +12 the ms recorded) and
+// the entry of its variant for a copy's +748 of 100 and more; the creative dial's centre and start positions
+const SQ_SET = 0x503F835F, SQ_QUALITY = 2237, QUERY_DONE = 0x50437D43, QUERY_FAST = 0x5045DF78, CREATIVE_CENTRE = 2;
+// the items that change beside the counter's box (X): the two that blink through a recording at the lab's scene (the mark
+// at the top left, the ISO box at the bottom right) and, on the variant for 100 and more, the time left, which counts down
+const sqBlink = (i) => (i % 900 >= 50 && i % 900 < 100 && i < 900 * 40) || (i % 900 >= 750 && i >= 900 * 520);
+const sqLeft = (i) => i % 900 >= 350 && i % 900 < 450 && i < 900 * 40;
+export async function movieSqSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  if (MODEL !== 'E147') return { checks: 1, bad: ['the S&Q session is E147\'s (OM_EMU_MODEL=E147)'] };
+  const { movFrames, movieSpeedOf } = await import('../src/lab/camapp.mjs');
+  const M = movFrames();
+  const speed = (code, v) => { try { const r = movieSpeedOf(M, code, v); return `${r.kind} ${r.fps.toFixed(2)}`; } catch (e) { return e.message; } };
+  ok(speed(30, 0) === '100 29.97' && speed(30, 60) === '50 59.94' && speed(30, 15) === '200 14.99' && speed(60, 120) === '50 119.88' && speed(60, 60) === '100 59.94' && speed(24, 1) === '2402 1.00',
+    `the kinds and rates: ${[[30, 0], [30, 60], [30, 15], [60, 120], [60, 60], [24, 1]].map(([c, v]) => speed(c, v))}`);
+  const no = [speed(50, 60), speed(30, 100), speed(30, 7), speed(31, 60)];
+  ok(/the kind 100 is not the pair's speed \(83\.4%\)/.test(no[0]) && /the kind 100 is not the pair's speed/.test(no[1]) && /\+14 7: none of/.test(no[2]) && /a code the movie time query does not convert/.test(no[3]) && no.every((m) => m.startsWith('S-MOVFRAMES: ')),
+    `the kinds that are no speed, a rate and a code without a kind are refused by name: ${no.join(' | ')}`);
+  for (const mutant of [false, true]) {
+    const tag = `E147 S&Q${mutant ? ', the mutant no-movframes' : ''}`;
+    let x = null;
+    try {
+      x = await open(null, null, mutant ? { x_mutant: 'no-movframes' } : {});
+      const { pl, s, lab, idle } = x, ca = s.camapp;
+      const u16 = (a) => { const b = lab.sim.read(a, 2); return b[0] | b[1] << 8; };
+      let last = null, fast = 0;
+      const seq = [], polls = [];
+      lab.observe(BODY_SEQ_PHASE_EVENT, (l, r) => { last = r.d3 >>> 0; const e = l.sim.u32((r.sp >>> 0) + 16) & 0xFFFF; if (e !== 944) seq.push(`${last}:${e}`); }, 'test: the sequence\'s phase and event');
+      lab.observe(QUERY_FAST, () => { if (ca.movframes?.stopped === null) fast += 1; }, 'test: the movie time query\'s variant');
+      lab.observe(QUERY_DONE, (l, r) => polls.push([l.lab_time(), l.sim.u32((r.d2 >>> 0) + 12) >>> 0]), 'test: the movie time query\'s record');
+      const rec = () => { s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); };
+      const turn = (id, value, ms) => { pl.run_input({ type: 'switch', id, value }); ca.pump(); idle(ms); };
+      const frame = () => Uint32Array.from(s.frame()[2]);
+      idle(1000);
+      turn('still_movie', 0, 1500);
+      if (!mutant) {
+        seq.length = 0;
+        rec(); idle(1500);
+        ok(seq.includes('101:829') && !seq.some((e) => e.startsWith('113:')) && last === PHASE_STILL && ca.movframes === null, `${tag}: with the creative dial at COLOR REC records nothing: ${seq}, phase ${last}`);
+        idle(3000);
+      }
+      turn('creative_dial', CREATIVE_CENTRE, 1500);
+      // [the set (2237; null: the switch at movie), recorded rate, rate code, kind]
+      for (const [set, v, code, kind] of mutant ? [[4, 60, 30, 50]] : [[4, 60, 30, 50], [10, 15, 30, 200], [9, 120, 60, 50], [null, 0, 30, 100]]) {
+        const t = `${tag}, ${set === null ? 'back at movie' : `the set ${v} at ${code}`}`;
+        turn('still_movie', 1, 1000);
+        if (set !== null) {
+          lab.call(SQ_SET, { d0: SQ_QUALITY, d1: set }, null, null, 50000000);
+          s.settle('test MODE_IMAGE_QUALITY_MOVIE_SQ');
+          turn('still_movie', 0, 1500);
+        }
+        seq.length = 0; polls.length = 0; fast = 0;
+        rec(); idle(1500);
+        const f1 = frame(); idle(2100);
+        const f2 = frame(), p1 = last, m1 = ca.movframes && { ...ca.movframes }, got = polls.slice(), n = fast, first = seq.splice(0);
+        rec(); idle(2000);
+        const end = ca.movframes && { ...ca.movframes }, kept = lab.sim.u32(M.copy + M.frames_at) >>> 0, second = seq.splice(0);
+        ok(['101:829', '113:344', '114:340'].every((e) => first.includes(e)) && p1 === PHASE_MOV_RECORDING && second.includes('115:1097') && second.includes('117:341') && last === PHASE_STILL,
+          `${t}: REC records (115) and the second REC stops it (101): ${first}, phase ${p1}; ${second}, phase ${last}`);
+        if (mutant) {
+          ok(ca.movframes === null && got.length > 0 && got.every(([, ms]) => ms === 0) && !differing(f1, f2).some(recBox), `${t}: the counter does not count: ${got.length} polls, ${got.at(-1)}, ${differing(f1, f2).filter(recBox).length} of its pixels change`);
+          continue;
+        }
+        ok(m1?.code === code && m1.kind === kind && m1.rec === v && u16(M.copy + M.speed.at) === v, `${t}: the mode's rate code ${code}, kind ${kind} and +14 ${v}: ${JSON.stringify(m1)}, the copy's ${u16(M.copy + M.speed.at)}`);
+        // the clip's seconds per second recorded are 100 / kind: each poll while recording, in whole seconds
+        const runs = got.filter(([at]) => at > m1.t0), want = ([at]) => Math.floor((at - m1.t0) / 1e9 * 100 / kind + 1e-3);
+        ok(runs.length > 3 && runs.at(-1)[1] === want(runs.at(-1)) * 1000 && runs.filter((p) => Math.abs(p[1] - want(p) * 1000) > 1000).length === 0,
+          `${t}: the query's recorded time runs at ${100 / kind} of lab time: ${runs.at(-1)} (want ${want(runs.at(-1))} s) over ${runs.length} polls`);
+        ok(v >= 100 ? n > 0 : n === 0, `${t}: the query's variant for 100 and more ran ${n} times`);
+        const d = differing(f1, f2);
+        ok(d.some(recBox) && d.every((i) => recBox(i) || sqBlink(i) || (v >= 100 && sqLeft(i))), `${t}: the REC counter counts: two frames 2.1 s apart differ in its box (${d.filter(recBox).length} of ${d.length} pixels) and in no item but the blinking ones${v >= 100 ? ' and the time left' : ''}`);
+        ok(end.stopped !== null && kept === Math.floor((end.stopped - end.t0) / 1e9 * (v ? v * 1000 / 1001 : 30000 / 1001)), `${t}: the count kept at the stop's: ${kept}, ${JSON.stringify(end)}`);
+      }
+      ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
+  return { checks, bad };
+}
+
 // the power lever's off at the dial's Movie (docs/hle-gaps/4.1.md 4.1.32's 2026-12-04 note), on --take native and
 // --take stand-in: in the movie standby (before any REC, and after a recording's start and stop) and during a
 // recording. TAKE_EXPOSE's state byte and EXP's error log 0x0e001f04 (TAKE_EXPOSE's state checks); TRA 692, the movie
@@ -927,11 +1017,11 @@ export async function movieFramePathSession() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession, frames: movieFramePathSession };
-  const run = which === 'all' ? Object.keys(parts) : [which];
+  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession, frames: movieFramePathSession, sq: movieSqSession };
+  const run = which === 'all' ? Object.keys(parts).filter((k) => k !== 'sq' || MODEL === 'E147') : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec, recp, power, probe, time, left or frames`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec, recp, power, probe, time, left, frames or sq`); process.exit(2); }
     const r = await parts[k]();
     console.log(`the mode dial's Movie (${MODEL}) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

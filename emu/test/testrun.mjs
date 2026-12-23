@@ -1,7 +1,7 @@
 // bin/test.mjs's blocks and its child processes, for bin/test-all.mjs's shards:
 //   spawnPool   spawnSync's result as a promise, at most OM_TEST_JOBS children of this process at once (default 8),
 //               each with an OM_CHECK_OUT of its own (a temporary directory removed after), so that two bodies' runs
-//               of one test module never share a check output directory
+//               of one test module never share a check output directory; timeout: SIGTERM after so many ms
 //   blockNames  the names of bin/test.mjs's blocks, in file order: each block is `if (take("name")) {` at the
 //               start of a line, its name unique
 //   assign      the blocks of each of n shards: a greedy bin-packing (the longest first, onto the shard with the
@@ -78,13 +78,13 @@ export function verdict(bad, { rows = ledger, strict = false, quiet = false } = 
 
 let running = 0;
 const waiting = [];
-export async function spawnPool(cmd, args, { env = process.env, cwd } = {}) {
+export async function spawnPool(cmd, args, { env = process.env, cwd, timeout } = {}) {
   if (running < JOBS) running++;
   else await new Promise((go) => waiting.push(go));            // the slot is handed over by the child that ends
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-testpool-'));
   try {
     return await new Promise((done) => {
-      const c = spawn(cmd, args, { env: { ...env, OM_CHECK_OUT: out }, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+      const c = spawn(cmd, args, { env: { ...env, OM_CHECK_OUT: out }, cwd, timeout, stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '', stderr = '';
       c.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
       c.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });

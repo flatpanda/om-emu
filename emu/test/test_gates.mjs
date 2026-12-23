@@ -6,7 +6,8 @@
 //   chromeGate  bin/webgate.mjs --quick (the Worker's shoot-tft in headless Chrome byte-identical to node's and
 //               bin/run.mjs's) and bin/sitegate.mjs (the published site's pages in Chrome). Without Chrome
 //               (host/chrome.mjs defaultChrome, OM_CHROME) or the .BIN (OM_BIN, OM_FW_DIR) the gate is named as not
-//               run; with both, any exit but 0 is a failure, a Chrome that does not start (exit 2) too
+//               run; with both, any exit but 0 is a failure, a Chrome that does not start (exit 2) and a gate stopped
+//               after GATE_MS too, with the last line it printed
 //   chromeGateUnits  (firmware-free) the two reasons for not running, on made-up paths; the tools themselves refuse
 //               there (exit 2, naming what is missing), never a pass
 //   OM_FW_DIR=fw node emu/test/test_gates.mjs [--units | --snap | --web | --site]
@@ -21,7 +22,9 @@ import { notRun, spawnPool } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const lab = (env = process.env) => ({ ...env, OM_EMU_MODEL: 'E143' });
-const tool = (dir, name, args, env = process.env) => spawnPool(process.execPath, [path.join(dir, 'bin', name), ...args], { env: lab(env) });
+// (sitegate waits up to 300 s for a page and then says which; a Chrome that answers nothing would hold the suite)
+const GATE_MS = 420000;
+const tool = (dir, name, args, { timeout = GATE_MS, env = process.env } = {}) => spawnPool(process.execPath, [path.join(dir, 'bin', name), ...args], { env: lab(env), timeout });
 const tail = (r) => `exit ${r.status}${r.signal ? ` (${r.signal})` : ''}: ${(r.stdout + r.stderr).trim().split('\n').filter((l) => /FAIL|rror|no /.test(l)).slice(-4).join(' | ').slice(0, 600)}`;
 
 export async function snapGate() {
@@ -44,11 +47,12 @@ export function chromeMissing(env = process.env) {
   if (!defaultChrome(env)) return NO_CHROME;
   return bin && fs.existsSync(bin) ? null : `no E143 .BIN (${bin ?? 'OM_BIN or OM_FW_DIR'})`;
 }
-export async function chromeGate(name, args = []) {
+export async function chromeGate(name, args = [], { timeout } = {}) {
   const why = chromeMissing();
   if (why) return { checks: 0, bad: [], not_run: [[`bin/${[name, ...args].join(' ')}`, why]] };
-  const r = await tool(EMU, name, args), whole = r.status === 0 && /^all passed$/m.test(r.stdout);
-  return { checks: 1, bad: whole ? [] : [`${name}: ${tail(r)}`] };
+  const t0 = performance.now(), r = await tool(EMU, name, args, { timeout });
+  const whole = r.status === 0 && /^all passed$/m.test(r.stdout), last = r.stdout.trim().split('\n').at(-1);
+  return { checks: 1, bad: whole ? [] : [`${name}: ${tail(r)}; ${((performance.now() - t0) / 1000).toFixed(0)} s, its last line: ${last.slice(0, 300)}`] };
 }
 
 export function chromeGateUnits() {

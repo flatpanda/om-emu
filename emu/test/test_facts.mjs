@@ -52,7 +52,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { modeDial, pictureErase, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
 import { PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
-import { imageBase, funcMovie, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
+import { imageBase, funcMovie, movieSecond, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, MOVIE_LEFT_E143, movieLeft, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
@@ -1024,6 +1024,27 @@ const DIRECT_FOUND = {
 const MOVIE_FOUND = {
   E143: 27, E146: 27, E147: 28, E139: 27, E144: 27, E148: 27, E134: 27, E125: 27,
   E137: 26, E140: 26, E142: 26, E145: 26, E118: 26, E120: 26, E122: 26, E129: 26, E130: 26, E132: 26, E133: 26,
+};
+// The recording's seconds (movie_second; src/fw/facts.mjs movieSecond) on every ported body but E143, E146 and E147:
+// E144's as read in its code by hand (D, 2026-12-23, docs/hle-gaps/4.3.md 4.3.77), the others' as the rule gave them,
+// each callback run in a recording (X, test_movieid.mjs movieCounterSession)
+const MOVIE_SECOND_FOUND = {
+  E144: { fn: 0x5031308E, time: 0xA269AD90, rec: 0xA269AD70 },
+  E148: { fn: 0x503175ED, time: 0xA26E94D4, rec: 0xA26E94B4 },
+  E139: { fn: 0x503101C9, time: 0xA26DD79C, rec: 0xA26DD77C },
+  E134: { fn: 0x5032B7CA, time: 0xA28C469C, rec: 0xA28C467C },
+  E137: { fn: 0x50300F26, time: 0xA265D4AC, rec: 0xA265D490 },
+  E142: { fn: 0x502E69E4, time: 0xA2734E00, rec: 0xA2734DE0 },
+  E140: { fn: 0x502F4E0B, time: 0xA2734E70, rec: 0xA2734E50 },
+  E125: { fn: 0x5031C9E2, time: 0xA276D52C, rec: 0xA276D510 },
+  E145: { fn: 0x502F2011, time: 0xA21F619C, rec: 0xA21F6180 },
+  E133: { fn: 0x502FBA0C, time: 0xA2AF3E84, rec: 0xA2AF3E68 },
+  E130: { fn: 0x503098E8, time: 0xA2B4A164, rec: 0xA2B4A148 },
+  E129: { fn: 0x502DDEF9, time: 0xA2B541E0, rec: 0xA2B541C4 },
+  E132: { fn: 0x502E03B2, time: 0xA2B54744, rec: 0xA2B54728 },
+  E118: { fn: 0x50520167, time: 0xA1C2FAD4, rec: 0xA1C2FAB8 },
+  E122: { fn: 0x505310D5, time: 0xA1C6FC1C, rec: 0xA1C6FC00 },
+  E120: { fn: 0x504F91FB, time: 0xA1C2EECC, rec: 0xA1C2EEB0 },
 };
 // The event broker init (broker.init; src/fw/facts.mjs brokerInit) as read at the functions (D: E143's lab
 // BROKER_INIT, E139's hand override's place before the rule, E137's, called by its wrapper 0x501dbcc5), and the
@@ -2198,6 +2219,15 @@ export function factsTests() {
     }
     if (Object.hasOwn(DIRECT_FOUND, code)) ok(same(got.func_direct, DIRECT_FOUND[code]), `${code}: func_direct ${hx(got.func_direct ?? got)}, found ${hx(DIRECT_FOUND[code] ?? 'none')}`);
     if (Object.hasOwn(MOVIE_FOUND, code)) ok(got.func_movie === MOVIE_FOUND[code], `${code}: func_movie ${hx(got.func_movie ?? got)}, found ${MOVIE_FOUND[code]}`);
+    if (code === 'E143' || PORTS[code]) ok(same(got.movie_second, MOVIE_SECOND_FOUND[code]), `${code}: movie_second ${hx(got.movie_second ?? got)}, found ${hx(MOVIE_SECOND_FOUND[code] ?? 'none')}`);
+    // and refuses a form it does not know: E144's image with another address stored (0x50312a90), with the
+    // time left's store reading the context's +24 (0x50325949) and with the context's getter reading a constant into d1
+    if (code === 'E144' && got.movie_second) {
+      const refused = (o, v, re) => { const m = run.slice(); m[o - 0x50000000] = v; try { movieSecond(m); return 'read'; } catch (e) { return re.test(e.message) || e.message; } };
+      const r = [refused(0x50312a90, 0xaf, /the callback 0x5031308e is stored into a record at , want one/), refused(0x50325949, 0x18, /0 bytes hold the time left's store back/),
+        refused(0x503282b2, 0xcd, /no call of the movie context's getter before/)];
+      ok(r.every((x) => x === true), `movieSecond: the callback not stored, no gated store and another getter refused: ${r.join(', ')}`);
+    }
     // the port places E143's function direct start at the rule's (bin/port.mjs, how 'direct-checks')
     if (got.func_direct && PORTS[code]) ok(PORTS[code][0x51068E37] === got.func_direct.run, `${code}: A() of the function direct start ${hx(PORTS[code][0x51068E37])}, the rule's ${hx(got.func_direct.run)}`);
     // the event broker init, and the port's place of E143's at the rule's (bin/port.mjs, how 'broker-slots')

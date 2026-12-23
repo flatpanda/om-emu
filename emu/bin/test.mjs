@@ -366,6 +366,21 @@ if (take("RECORDING_MOVIE's id per body")) {
   runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
   bad += runs.filter(([, rc]) => rc !== 0).length;
 }
+// the recording's seconds on the bodies of the fact movie_second (test_movieid.mjs movieCounterSession, every ported
+// body but E143, E146 and E147; docs/hle-gaps/4.3.md 4.3.77): the movie module's recorded time and time left by the
+// audio record's callback (S-MOVLEFT), the REC counter redrawn each second where the screen has one, standing after
+// the second REC; the control no-movframes on E144, E148, E139 and E137. Each in a process of its own
+if (take("the recording's seconds per body")) {
+  const { COUNTER_BODIES } = await import('../test/test_movieid.mjs');
+  const jobs = [...Object.keys(COUNTER_BODIES).map((m) => [m, null]), ...['E144', 'E148', 'E139', 'E137'].map((m) => [m, 'no-movframes'])];
+  const runs = await Promise.all(jobs.map(async ([m, mutant]) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_movieid.mjs', import.meta.url).pathname, 'counter', ...(mutant ? [mutant] : [])], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [mutant ? `${m} (${mutant})` : m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  console.log(`the recording's seconds per body: ${runs.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
+  bad += runs.filter(([, rc]) => rc !== 0).length;
+}
 // the Fn lever and the AF mode in the default session (test_fnlever.mjs, docs/hle-gaps/4.3.md 4.3.8; E143): the idle lever
 // at API_LEVER_SW_1, S-SEQSTANDBY at the standby gate, S1 with and without the half-press AF; the sequence parts' own
 // StartFocus by the focus mode under control camapp 3

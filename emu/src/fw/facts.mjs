@@ -7399,6 +7399,81 @@ export function funcDirect(img) {
   return found[0];
 }
 
+// The recording's seconds counted by the audio record's once-a-second callback, on the bodies whose movie module keeps
+// the recorded time itself (fact 'movie_second', src/lab/camapp.mjs S-MOVLEFT; docs/hle-gaps/4.3.md 4.3.77): E144's
+// addresses, D unless tagged:
+// - fn: the callback (0x5031308e) where it reads the movie context (`call G`, G `mov X,d0; mov d0,(a0); retf`), leaves
+//   both counts alone with the audio record's mode byte at 3 (`movbu (M),d0; cmp 3,d0; beq`: the video's file step
+//   counts them then, 0x503263c9) and else adds 600 to the context's +8 (`mov (8,a0),d0; add 600,d0; mov d0,(8,a0)`)
+//   and takes 1 off the time left, its +16. Its entry is the opening before that (`add -N,sp; clr d0; mov d0,(M,sp);
+//   mov 64,d0; mov imm32,a0`, on most after `movm [d2,d3],(sp)`), whose run-time address one store puts into the audio
+//   record (`mov F,dN; mov dN,(d16,a0)`, 0x50312a8e, +592 there)
+// - time: the context's +8, the recorded time in 1/600 s, which the movie time query's fill reads: `mov (time),d0`,
+//   times 1000 (over 600) into its record's +12 (0x50328218), or on the E118 family `mov (time),d1; mov d1,(8,a2)`
+//   (E118 0x50535c15)
+// - rec: the recording byte (0xa269ad70, the context less 24; less 20 on others), which holds the poll's store of the
+//   time left back: the remain query puts the card's movie time at the context's +20 and, only where the byte is 0, at
+//   +16 (`mov (20,aN),dM; mov dM,(16,aN)`, 0x50325947, the byte read just before by its getter 0x503282bb; one getter
+//   at every such store of a body). Its values are the recorder's (E144's setter 0x503281b5 of the next request's byte,
+//   E118's 0x50535bbf of the byte): 0 at the end, 1 (E144 0x5033d12b, E118 0x50547bd4), 2 (0x5033b84f, 0x50547e14)
+//   and on most bodies 3 and 4 (D); that 1 is the running recording's and 2 the stop's is from the handlers' order (I)
+// X, a scan of the images: one such callback on every ported body but E146 and E147 (where it takes 1 off two words
+// and the time is the video's frames, movieLeft and movieFrames). E143 has one too, but its query reads no word of it:
+// the one reader divides it by 600 (0x5044c56f). Returns undefined where no callback or no reader is; throws for two
+// of either and where the callback is not entered or stored as above
+const SECOND_ENTRY_SPAN = 0x80, SECOND_FILL_SPAN = 0x28;   // (E144: the core 0x4f bytes after the entry; the fill's store 0x20 bytes after its load)
+const SECOND_GATE_SPAN = 0x28, SECOND_REC_SPAN = 0x40;     // (E144: the store 0x1d bytes after the getter's call; the byte 24 before the context)
+export function movieSecond(img) {
+  const rule = 'movieSecond', n = null, D = (o) => h8(0x50000000 + o), cores = [];
+  for (let o = 0; o + 22 <= img.length; o++) {
+    if (img[o] === 0xfc && bytesAt(img, o, [0xfc, 0xa8, n, n, n, n, 0xa0, 0x03, 0xc8, 0x32, 0x5c, n, 0xf8, 0x00, 0x08, 0xfa, 0xc0, 0x58, 0x02, 0xf8, 0x10, 0x08])) cores.push(o);
+  }
+  if (!cores.length) return undefined;
+  if (cores.length > 1) throw new Error(`${rule}: ${cores.length} functions add 600 to a context's +8 (${cores.map(D)}), want one`);
+  const [core] = cores, get = callAt(img, core - 7);
+  if (!get || !bytesAt(img, get.to, [0xfc, 0xcc, n, n, n, n, 0x60, 0xde, 0x00, 0x00])) throw new Error(`${rule}: no call of the movie context's getter before ${D(core)}`);
+  const time = (u32(img, get.to + 2) + 8) >>> 0;
+  // the query's fill: the readers of the time (mov (time),d0 or d1)
+  const fills = [];
+  for (let o = 0; o + SECOND_FILL_SPAN <= img.length; o++) {
+    if (img[o] !== 0xfc || (img[o + 1] !== 0xa4 && img[o + 1] !== 0xa5) || u32(img, o + 2) !== time) continue;
+    if (img[o + 1] === 0xa5) { if (bytesAt(img, o + 6, [0xf8, 0x16, 0x08])) fills.push(o); continue; }
+    let thousand = false, kept = false;
+    for (let k = o + 6; k < o + SECOND_FILL_SPAN; k++) {
+      if (bytesAt(img, k, [0x24, 0xe8, 0x03]) || bytesAt(img, k, [0xfb, 0x14, 0xe8, 0x03])) thousand = true;
+      if (thousand && (bytesAt(img, k, [0xf8, 0x12, 0x0c]) || bytesAt(img, k, [0xf8, 0x10, 0x0c]))) kept = true;
+    }
+    if (kept) fills.push(o);
+  }
+  if (!fills.length) return undefined;
+  if (fills.length > 1) throw new Error(`${rule}: ${fills.length} fills read the recorded time ${h8(time)} (${fills.map(D)}), want one`);
+  let entry = core;
+  while (core - entry < SECOND_ENTRY_SPAN && !bytesAt(img, entry, [0xf8, 0xfe, n, 0x00, 0x42, n, 0x80, 0x40, 0xfc, 0xdc])) entry--;
+  if (core - entry >= SECOND_ENTRY_SPAN) throw new Error(`${rule}: no opening within ${SECOND_ENTRY_SPAN} bytes before ${D(core)}`);
+  if (bytesAt(img, entry - 2, [0xcf, 0xc0])) entry -= 2;
+  const run = (imageBase(img).base + entry) >>> 0, stores = [];
+  for (let o = 0; o + 10 <= img.length; o++) {
+    if (img[o] === 0xfc && (img[o + 1] & 0xfc) === 0xcc && u32(img, o + 2) === run && img[o + 6] === 0xfa && img[o + 7] === (0x10 | (img[o + 1] & 3) << 2)) stores.push(o);
+  }
+  // the recording byte: its getter (movbu (X),d0; movbu d0,(a0); retf, or with d1 after a test of a0) before a store
+  const recs = new Map();
+  for (let o = 0; o + 6 <= img.length; o++) {
+    if (img[o] !== 0xf8 || img[o + 3] !== 0xf8 || img[o + 2] !== 0x14 || img[o + 5] !== 0x10 || (img[o + 1] & 0xf0) !== 0 || img[o + 4] !== (0x10 | img[o + 1])) continue;
+    for (let k = o - 1; k > o - SECOND_GATE_SPAN && k > 0; k--) {
+      const c = callAt(img, k);
+      if (!c) continue;
+      const x = bytesAt(img, c.to, [0xfc, 0xa8, n, n, n, n, 0xf0, 0x50, 0xde]) ? u32(img, c.to + 2)
+        : bytesAt(img, c.to, [n, 0xb0, 0x00, 0xc9, 0x0a, 0xfc, 0xcc, n, n, n, n, 0xca, n, 0xfc, 0xa9, n, n, n, n, 0xf0, 0x54]) ? u32(img, c.to + 15) : null;
+      if (x === null || x >= time - 8 || x < time - 8 - SECOND_REC_SPAN) continue;
+      recs.set(x, [...(recs.get(x) ?? []), o]);
+      break;
+    }
+  }
+  if (recs.size !== 1) throw new Error(`${rule}: ${recs.size} bytes hold the time left's store back (${[...recs].map(([x, at]) => `${h8(x)} at ${at.map(D)}`).join('; ')}), want one`);
+  if (stores.length !== 1) throw new Error(`${rule}: the callback ${D(entry)} is stored into a record at ${stores.map(D)}, want one`);
+  return { fn: 0x50000000 + entry, time, rec: [...recs.keys()][0] };
+}
+
 // RECORDING_MOVIE's function direct id (fact 'func_movie', src/lab/camapp.mjs S-RELSEQ, whose observer at funcDirect's
 // start takes it as the recording): the id of its row in the function name table, rows of three words {id, 2, name}
 // after a row {0, 0, "NONE"} (E143 0x612c303c, its row 27 at 0x612c3180; the ids rise but need not be the row's index:
@@ -8568,7 +8643,7 @@ export function readPlacedFacts({ img, at }) {
 // {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
 // {board: {tp_int}, touch_pin: {callback, gio_slots}}, {shooting: {start, end, auto_through}}, {func_direct:
-// {run, id}}, {broker: {init}}, {card: {shots_query, detect, movie_rate}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
+// {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {broker: {init}}, {card: {shots_query, detect, movie_rate}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
 // banks, kind3}}, {recview: {word, standby}}, {cbs: {NAME: code}}, {mode_dial: {table, names}}, {prop_store: {init,
 // objects}}, {mm_init} and {ctors: [[table, count]]} (no memories, take, GUI task, handlers, task init, timer sleep, face colour, timer,
 // dial, touch, touch_api, shooting, func_direct, boot, dpc, sio, power_off, cbs or prop_store part where its rule reads
@@ -8625,6 +8700,8 @@ export function readFacts({ img, family, resLoad }) {
   if (direct !== undefined) facts.func_direct = direct;
   const movie = funcMovie(img);
   if (movie !== undefined) facts.func_movie = movie;
+  const second = movieSecond(img);
+  if (second !== undefined) facts.movie_second = second;
   facts.broker = { init: brokerInit(img) };
   facts.card = { shots_query: shotsQuery(img), detect: cardDetect(img), movie_rate: movieRate(img) };
   facts.boot = bootState(img);

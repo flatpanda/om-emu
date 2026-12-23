@@ -104,6 +104,8 @@
 //   node emu/bin/test.mjs --shard i/n   only the i-th of n shards' blocks (test/testrun.mjs), each after a marker line;
 //                                       bin/test-all.mjs runs the n shards at once and prints their output in this
 //                                       file's order
+//   node emu/bin/test.mjs --only TEXT   only the blocks whose name holds TEXT
+//   --strict-skips                      each part this machine cannot run (the last lines name them) is a failure
 import fs from 'node:fs';
 import { vectors } from '../test/test_vectors.mjs';
 import { coreTests } from '../test/test_core.mjs';
@@ -123,9 +125,16 @@ import { argsTests } from '../test/test_args.mjs';
 import { watchUnits, snapshotUnits, protocolUnits, limitUnits, attachUnits, traceRuleUnits } from '../test/test_debug.mjs';
 import { unpackTests } from '../test/test_unpack.mjs';
 import { shaTests, yccTests, controlsTests, hostApiTests, pageInputsTests, driverTests, bodyTests, resultBoxTests, pageTests, cardTests, setnamesBinTests, workerTests } from '../test/test_web.mjs';
-import { shardGate, spawnPool, JOBS } from '../test/testrun.mjs';
+import { shardGate, spawnPool, verdict, isNotRun, JOBS } from '../test/testrun.mjs';
 // Each block below is `if (take("name")) {`: under --shard i/n only the shard's own run (test/testrun.mjs assign)
-const { take, end: blocksEnd } = shardGate(new URL(import.meta.url));
+const { take, end: blocksEnd, shard, notRun } = shardGate(new URL(import.meta.url));
+{
+  const argv = process.argv.slice(2), valued = ['--shard', '--only'];
+  const odd = argv.find((x, i) => !valued.includes(x) && x !== '--strict-skips' && !valued.includes(argv[i - 1]));
+  if (odd !== undefined) { console.error(`test.mjs: ${odd}: not an option (--shard i/n, --only TEXT, --strict-skips)`); process.exit(2); }
+}
+const NO_CADUCEUS = 'OM_CADUCEUS not set (a caduceus-om3 checkout)';
+const parts = (r) => (r.not_run ?? []).forEach(([name, why]) => notRun(name, why));   // a test module's own list
 
 // OM_TEST_TIMES=path: each summary line this file prints (not indented, printed here and not by a test module) is
 // written to path with the wall time since the previous one, i.e. its block's time, as "seconds<TAB>line in
@@ -229,6 +238,7 @@ if (take("browser player hosts")) {
   console.log(`browser player hosts: request bodies ${pj.checks - pj.bad.length}/${pj.checks}; wait_result ${rbx.checks - rbx.bad.length}/${rbx.checks}; page after a stop ${pg.checks - pg.bad.length}/${pg.checks}; Card panel and session options ${cdt.checks - cdt.bad.length}/${cdt.checks}; setting names from block 2 ${snb.checks - snb.bad.length}/${snb.checks}; Worker in a node worker thread ${wk.checks - wk.bad.length}/${wk.checks}${wk.skipped.length ? `, ${wk.skipped.length} SKIPPED (no firmware: set OM_FW_DIR or OM_BIN)` : ''}`);
   [...pj.bad, ...rbx.bad, ...pg.bad, ...cdt.bad, ...snb.bad, ...wk.bad, ...wk.skipped.map((x) => `SKIPPED ${x}`)].forEach((x) => console.log('  ', x));
   bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + snb.bad.length + wk.bad.length + wk.skipped.length;
+  parts(wk);
 }
 // the published site's path logic and the player's download command (bin/site.mjs, src/fw/updater.mjs)
 if (take("site and download command")) {
@@ -1095,7 +1105,7 @@ if (take("ND info for step 7 (E143, E146)")) {
 }
 // caduceus-ep7's edits.json (src/fw/patch.mjs): the reader's rules on synthetic blocks, then each pinned release found
 // under ~/.om-emu/thirdparty/caduceus-ep7 (OM_THIRDPARTY) on E142 in a process of its own: pins, the patched blocks,
-// the flipped-expect controls and a --patch session to the menu (SKIPPED without the release's files)
+// the flipped-expect controls and a --patch session to the menu (not run without the release's files)
 if (take("caduceus-ep7 edits.json")) {
   const { ep7Units } = await import('../test/test_ep7edits.mjs');
   const rRun = spawnPool(process.execPath, [new URL('../test/test_ep7edits.mjs', import.meta.url).pathname, '--release'], { env: { ...process.env, OM_EMU_MODEL: 'E142' } });
@@ -1103,7 +1113,7 @@ if (take("caduceus-ep7 edits.json")) {
   const r = await rRun;
   const lines = (r.stdout + r.stderr).trim().split('\n');
   console.log(`caduceus-ep7 edits.json: units ${u.checks - u.bad.length}/${u.checks}; ${lines.filter((l) => !l.startsWith('   ')).join('; ')}`);
-  [...u.bad, ...(r.status === 0 ? [] : lines.filter((l) => l.startsWith('   ')).map((l) => `E142: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  [...u.bad, ...(r.status === 0 ? [] : lines.filter((l) => l.startsWith('   ') && !isNotRun(l)).map((l) => `E142: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += u.bad.length + (r.status === 0 ? 0 : 1);
 }
 // the boot's section loader (src/fw/sections.mjs, S-SECLOADED, S-STALERAM): the units, then E143 here and E147 in a
@@ -1279,8 +1289,8 @@ if (take("OSD runs across a row end (A-BMPWRAP)")) {
   const rRun = spawnPool(process.execPath, [new URL('../test/test_osdwrap.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
   const ou = osdWrapUnits();
   const r = await rRun;
-  const out = (r.stdout + r.stderr).trim().split('\n'), skipped = r.status === 0 && out.some((l) => l.includes(': skipped ('));
-  console.log(`OSD runs across a row end (A-BMPWRAP): units ${ou.checks - ou.bad.length}/${ou.checks}; their guides on E147 ${skipped ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : r.status === 0 ? 'ok' : 'FAILED'}`);
+  const out = (r.stdout + r.stderr).trim().split('\n'), skipped = r.status === 0 && out.some(isNotRun);
+  console.log(`OSD runs across a row end (A-BMPWRAP): units ${ou.checks - ou.bad.length}/${ou.checks}; their guides on E147 ${skipped ? 'NOT RUN' : r.status === 0 ? 'ok' : 'FAILED'}`);
   [...ou.bad, ...(r.status === 0 ? [] : out.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += ou.bad.length + (r.status === 0 ? 0 : 1);
 }
@@ -1609,7 +1619,7 @@ if (take("the page's lens part")) {
   const pu = lenspageUnits();
   const r = await rRun;
   const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
-  console.log(`the page's lens part: units ${pu.checks - pu.bad.length}/${pu.checks}; E118 in Chrome ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  console.log(`the page's lens part: units ${pu.checks - pu.bad.length}/${pu.checks}; E118 in Chrome ${r.status !== 0 ? 'FAILED' : isNotRun(r.stdout.trimEnd().split('\n').at(-1)) ? 'NOT RUN' : 'ok'}`);
   [...pu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += pu.bad.length + (r.status === 0 ? 0 : 1);
 }
@@ -2107,6 +2117,14 @@ if (take("the play workload's digest")) {
   rs.forEach((r) => { if (r.status !== 0) console.log('  ', r.stderr.trim().split('\n').at(-1)); });
   bad += rs.filter((r) => r.status !== 0).length;
 }
+// what did not run, named in the last lines (test/testrun.mjs notRun, verdict), here and in bin/test-all.mjs
+if (take("what did not run, named at the end")) {
+  const { ledgerUnits } = await import('../test/test_ledger.mjs');
+  const lu = ledgerUnits();
+  console.log(`what did not run, named at the end: ${lu.checks - lu.bad.length}/${lu.checks}`);
+  lu.bad.forEach((x) => console.log('  ', x));
+  bad += lu.bad.length;
+}
 // the MCP server (bin/mcp.mjs, host/mcpworker.mjs): its protocol without a camera, then a camera on E143 through it
 if (take("MCP server")) {
   const { mcpUnits, mcpSession } = await import('../test/test_mcp.mjs');
@@ -2143,6 +2161,7 @@ if (take("settings init chain")) {
   const others = await othersRun;
   console.log(`settings init chain: units ${cu.checks - cu.bad.length}/${cu.checks}; E143 ${cs.checks - cs.bad.length}/${cs.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
   [...cu.bad, ...cs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  parts(cu);
   bad += cu.bad.length + cs.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // the mode dial's B (test_bulb.mjs; docs/hle-gaps/4.3.md 4.3.76): the rule of the exposure module's parameter init on
@@ -2205,8 +2224,9 @@ if (take("Caduceus films below the pixels")) {
   const lu = looksUnits();
   const r = await rRun;
   const lines = r ? (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0) : [];
-  console.log(`Caduceus films below the pixels: units ${lu.checks - lu.bad.length}/${lu.checks}; E147 ${r === null ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : r.status === 0 ? 'ok' : 'FAILED'}`);
+  console.log(`Caduceus films below the pixels: units ${lu.checks - lu.bad.length}/${lu.checks}; E147 ${r === null ? 'NOT RUN' : r.status === 0 ? 'ok' : 'FAILED'}`);
   [...lu.bad, ...(r === null || r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  if (r === null) notRun("a release's films on E147", NO_CADUCEUS);
   bad += lu.bad.length + (r === null || r.status === 0 ? 0 : 1);
 }
 // a Caduceus film's look hooks on their outputs (test_lookhooks.mjs): the expectations' units, then, with OM_CADUCEUS,
@@ -2217,8 +2237,9 @@ if (take("Caduceus look hooks on their outputs")) {
   const lu = lookhooksUnits();
   const r = await rRun;
   const lines = r ? (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0) : [];
-  console.log(`Caduceus look hooks on their outputs: units ${lu.checks - lu.bad.length}/${lu.checks}; E147 ${r === null ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : r.status === 0 ? 'ok' : 'FAILED'}`);
+  console.log(`Caduceus look hooks on their outputs: units ${lu.checks - lu.bad.length}/${lu.checks}; E147 ${r === null ? 'NOT RUN' : r.status === 0 ? 'ok' : 'FAILED'}`);
   [...lu.bad, ...(r === null || r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  if (r === null) notRun("a release's films on E147", NO_CADUCEUS);
   bad += lu.bad.length + (r === null || r.status === 0 ? 0 : 1);
 }
 // Caduceus' look code by calls (test_lookcode.mjs): the readers' and the halation definition's units, then, with
@@ -2230,8 +2251,9 @@ if (take("Caduceus look code by calls")) {
   const lu = lookcodeUnits();
   const r = await rRun;
   const lines = r ? (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0) : [];
-  console.log(`Caduceus look code by calls: units ${lu.checks - lu.bad.length}/${lu.checks}; E147 ${r === null ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : r.status === 0 ? 'ok' : 'FAILED'}`);
+  console.log(`Caduceus look code by calls: units ${lu.checks - lu.bad.length}/${lu.checks}; E147 ${r === null ? 'NOT RUN' : r.status === 0 ? 'ok' : 'FAILED'}`);
   [...lu.bad, ...(r === null || r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  if (r === null) notRun("a release's films on E147", NO_CADUCEUS);
   bad += lu.bad.length + (r === null || r.status === 0 ? 0 : 1);
 }
 // E147's still set-up (test_stillsetup.mjs): a shot at each creative-dial position, the constructor the picture mode
@@ -2243,9 +2265,10 @@ if (take("E147's still set-up")) {
   const one = (arg, m = 'E147') => spawnPool(process.execPath, [new URL('../test/test_stillsetup.mjs', import.meta.url).pathname, arg], { env: { ...process.env, OM_EMU_MODEL: m } });
   const [r, g, g3, a3, c] = await Promise.all([one('--session'), one('--grain'), one('--grain', 'E143'), one('--grain-after', 'E143'), process.env.OM_CADUCEUS ? one('--caduceus') : null]);
   const lines = (x) => (x.stdout + x.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || x.status !== 0);
-  console.log(`E147's still set-up: dial ${r.status === 0 ? 'ok' : 'FAILED'}; Grainy Film ${g.status === 0 ? 'ok' : 'FAILED'} (E143 ${g3.status === 0 ? 'ok' : 'FAILED'}, after a shot ${a3.status === 0 ? 'ok' : 'FAILED'}); Caduceus ${c === null ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : c.status === 0 ? 'ok' : 'FAILED'}`);
+  console.log(`E147's still set-up: dial ${r.status === 0 ? 'ok' : 'FAILED'}; Grainy Film ${g.status === 0 ? 'ok' : 'FAILED'} (E143 ${g3.status === 0 ? 'ok' : 'FAILED'}, after a shot ${a3.status === 0 ? 'ok' : 'FAILED'}); Caduceus ${c === null ? 'NOT RUN' : c.status === 0 ? 'ok' : 'FAILED'}`);
   [...(r.status === 0 ? [] : lines(r)), ...(g.status === 0 ? [] : lines(g)), ...(c === null || c.status === 0 ? [] : lines(c))].forEach((l) => console.log('  ', `E147: ${l.trim()}`));
   [...(g3.status === 0 ? [] : lines(g3)), ...(a3.status === 0 ? [] : lines(a3))].forEach((l) => console.log('  ', `E143: ${l.trim()}`));
+  if (c === null) notRun("Caduceus' .hook_su at S2 on E147", NO_CADUCEUS);
   bad += (r.status === 0 ? 0 : 1) + (g.status === 0 ? 0 : 1) + (g3.status === 0 ? 0 : 1) + (a3.status === 0 ? 0 : 1) + (c === null || c.status === 0 ? 0 : 1);
 }
 // Grainy Film with the NAND extract every host keeps (test_stillsetup.mjs; docs/hle-gaps/4.8.md 4.8.43): by the
@@ -2393,24 +2416,26 @@ if (take("the still's stage builders")) {
 }
 // the caduceus-om3 releases (test_caduceus.mjs): the pins' units; with OM_CADUCEUS naming a caduceus-om3 checkout, each
 // release folder's files against its pins and its flow on E147 in processes of their own, under the strict mode with
-// its findings against test/fixtures/caduceus-strict.json (the folders without a flow pin too); without it SKIPPED
+// its findings against test/fixtures/caduceus-strict.json (the folders without a flow pin too); not run without it, and a
+// pinned release the checkout has not is named as not run
 if (take("caduceus-om3 releases")) {
   const { caduceusUnits } = await import('../test/test_caduceus.mjs');
   const cu = caduceusUnits();
-  let rc = 0, lines = ['SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)'];
+  let rc = 0, lines = ['NOT RUN'];
   if (process.env.OM_CADUCEUS) {
     const r = await spawnPool(process.execPath, [new URL('../test/test_caduceus.mjs', import.meta.url).pathname, '--session', '--strict'], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
     rc = r.status;
     lines = (r.stdout + r.stderr).trim().split('\n').map((l) => l.replace(/^caduceus-om3 releases: /, ''));
   }
   console.log(`caduceus-om3 releases: pin units ${cu.checks - cu.bad.length}/${cu.checks}; E147 ${lines[0]}${rc === 0 ? '' : ' FAILED'}`);
-  [...cu.bad, ...lines.slice(1).map((l) => l.trim())].forEach((x) => console.log('  ', x));
+  [...cu.bad, ...lines.slice(1).filter((l) => !isNotRun(l)).map((l) => l.trim())].forEach((x) => console.log('  ', x));
+  if (!process.env.OM_CADUCEUS) notRun('every release', NO_CADUCEUS);
   bad += cu.bad.length + (rc === 0 ? 0 : 1);
 }
 // the field-failure corpus (test_fieldfail.mjs): patched builds that failed on a camera and their fixed builds, the
 // bad one caught and the fixed one passing the same scenario, each build in a process of its own on its case's body;
 // the self-control (a synthetic hook to an unmapped address on E143) always runs, a third-party build missing under
-// $OM_THIRDPARTY is a skip, a case whose capability does not exist yet an xfail
+// $OM_THIRDPARTY is a skip, named as not run, a case whose capability does not exist yet an xfail
 if (take("field-failure corpus")) {
   const { fieldfailUnits, fieldfailTableUnits } = await import('../test/test_fieldfail.mjs');
   const rRun = spawnPool(process.execPath, [new URL('../test/test_fieldfail.mjs', import.meta.url).pathname, '--session']);
@@ -2418,7 +2443,7 @@ if (take("field-failure corpus")) {
   const r = await rRun;
   const lines = (r.stdout + r.stderr).trim().split('\n');
   console.log(`field-failure corpus: units ${fu.checks - fu.bad.length}/${fu.checks}, table ${ft.checks - ft.bad.length}/${ft.checks}; ${(lines[0] ?? '').replace(/^field-failure corpus: /, '')}${r.status === 0 ? '' : ' FAILED'}`);
-  [...fu.bad, ...ft.bad, ...lines.slice(1).map((l) => l.trim())].forEach((x) => console.log('  ', x));
+  [...fu.bad, ...ft.bad, ...lines.slice(1).filter((l) => !isNotRun(l)).map((l) => l.trim())].forEach((x) => console.log('  ', x));
   bad += fu.bad.length + ft.bad.length + (r.status === 0 ? 0 : 1);
 }
 // the firmware's own reset request named (test_verdicts.mjs, src/lab/verdicts.mjs): units, then in a process per body
@@ -2924,8 +2949,9 @@ if (take("the queue bind tables (H-QUEUEBIND)")) {
 if (take("the power manager's later inits (H-PWRLATER)")) {
   const { pwrLaterSession } = await import('../test/test_pwrlater.mjs');
   const pw = await pwrLaterSession();
-  console.log(`the power manager's later inits (H-PWRLATER): ${pw.checks - pw.bad.length}/${pw.checks}${pw.skipped.length ? `, ${pw.skipped.length} SKIPPED` : ''}`);
-  [...pw.bad, ...pw.skipped.map((x) => `SKIPPED ${x}`)].forEach((x) => console.log('  ', x));
+  console.log(`the power manager's later inits (H-PWRLATER): ${pw.checks - pw.bad.length}/${pw.checks}`);
+  pw.bad.forEach((x) => console.log('  ', x));
+  pw.skipped.forEach((x) => notRun('the power manager with H-PWRLATER', x));
   bad += pw.bad.length;
 }
 // the burst-fps delta between E143 and E146 on their unpacked blocks (test_burstfps.mjs;
@@ -2992,7 +3018,7 @@ if (take("host message latency (HTTP, Worker)")) {
     ['browser Worker message latency (E143)', await workerLatencyTests()],
   ]) {
     console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);
-    (r.skipped ?? []).forEach((x) => console.log('   skipped:', x));
+    (r.skipped ?? []).forEach((x) => notRun(label, x));
     r.bad.forEach((x) => console.log('  ', x));
     bad += r.bad.length;
   }
@@ -3074,6 +3100,7 @@ if (take("test-pure's firmware-free halves")) {
     ['the image engine\'s register file (S-DSPENG)', dspengUnits()],
   ]) {
     console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);
+    parts(r);
     r.bad.forEach((x) => console.log('  ', x));
     bad += r.bad.length;
   }
@@ -3094,6 +3121,7 @@ if (take("firmware facts")) {
   const fa = factsTests();
   console.log(`firmware facts (${fa.models} unpacked main blocks): ${fa.checks - fa.bad.length}/${fa.checks}`);
   fa.bad.forEach((x) => console.log('  ', x));
+  parts(fa);
   bad += fa.bad.length;
 }
 if (take("purity")) {
@@ -3107,5 +3135,4 @@ if (take("purity")) {
   tb.forEach((x) => console.log(`test blocks: ${x}`));
   bad += tb.length;
 }
-console.log(bad ? `FAILED (${bad})` : 'all passed');
-process.exit(bad ? 1 : 0);
+process.exit(verdict(bad, { strict: process.argv.includes('--strict-skips'), quiet: shard !== null }));

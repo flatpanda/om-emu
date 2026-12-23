@@ -3,31 +3,35 @@
 // blocks (test/testrun.mjs assign: a greedy bin-packing by test/blocktimes.json), its output (stdout and stderr in
 // one file) printed back here in bin/test.mjs's own block order as the blocks complete. The last line is bin/test.mjs's:
 // "all passed", or "FAILED (k)" with k the sum of the shards' failures, a shard that ended without its summary
-// counted as one; the exit status 1 on a failure, as bin/test.mjs's. Same blocks, same checks: each block runs exactly
-// once, in one shard.
-//   node emu/bin/test-all.mjs [--jobs n] [--pool k] [--write-times]
+// counted as one; the exit status 1 on a failure, as bin/test.mjs's. Before it, what this machine could not run (no
+// caduceus-om3 checkout, a release absent from it, no Chrome), by block and reason; the last line is then "all passed;
+// k not run". Same blocks, same checks: each block runs exactly once, in one shard.
+//   node emu/bin/test-all.mjs [--jobs n] [--pool k] [--strict-skips] [--write-times] [--tests FILE]
 //     --jobs n       shards (default: half the cores, at most 8)
 //     --pool k       each shard's OM_TEST_JOBS, the child processes a block runs at once (default 4)
+//     --strict-skips each part not run is a failure (testrun.mjs verdict)
+//     --tests FILE   another file of blocks than bin/test.mjs (test/test_ledger.mjs: made-up ones)
 //     --write-times  rewrite test/blocktimes.json with this run's block times (after a run with every shard whole)
 // Each shard gets an OM_CHECK_OUT of its own. A timing line per shard goes to stderr at the end.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { assign, blockNames, readTimes, MARK, TIMES_FILE } from '../test/testrun.mjs';
+import { assign, blockNames, notRunIn, readTimes, verdict, MARK, TIMES_FILE } from '../test/testrun.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name, dflt) => { const i = argv.indexOf(name); return i < 0 ? dflt : Number(argv[i + 1]); };
 const cores = os.availableParallelism?.() ?? os.cpus().length;
 const N = opt('--jobs', Math.max(1, Math.min(8, Math.floor(cores / 2))));
 const POOL = opt('--pool', 4);
-const writeTimes = argv.includes('--write-times');
-if (!Number.isInteger(N) || N < 1 || !Number.isInteger(POOL) || POOL < 1) {
-  console.error('usage: node emu/bin/test-all.mjs [--jobs n] [--pool k] [--write-times]');
+const writeTimes = argv.includes('--write-times'), strict = argv.includes('--strict-skips');
+const known = argv.every((x, i) => ['--jobs', '--pool', '--tests', '--write-times', '--strict-skips'].includes(x) || ['--jobs', '--pool', '--tests'].includes(argv[i - 1]));
+if (!known || !Number.isInteger(N) || N < 1 || !Number.isInteger(POOL) || POOL < 1) {
+  console.error('usage: node emu/bin/test-all.mjs [--jobs n] [--pool k] [--strict-skips] [--write-times] [--tests FILE]');
   process.exit(2);
 }
 
-const TEST = new URL('./test.mjs', import.meta.url).pathname;
+const TEST = argv.includes('--tests') ? path.resolve(argv[argv.indexOf('--tests') + 1]) : new URL('./test.mjs', import.meta.url).pathname;
 const names = blockNames(fs.readFileSync(TEST, 'utf8'));
 const { shards, load } = assign(names, N, readTimes());
 const owner = new Array(names.length);
@@ -108,7 +112,7 @@ for (const [k, p] of parsed.entries()) {
   const summary = lines.at(-1) ?? '';
   const m = /^FAILED \((\d+)\)$/.exec(summary);
   lines.slice(0, -1).forEach((l) => write(l));               // the block checks' lines (test/testrun.mjs end)
-  if (p.end === null || (!m && summary !== 'all passed')) {
+  if (p.end === null || (!m && !/^all passed(; \d+ not run)?$/.test(summary))) {
     failed++;
     write(`test-all: shard ${k + 1}/${N} ended without its summary (exit status ${run.exit.status}, signal ${run.exit.signal})`);
   } else if (m) failed += Number(m[1]);
@@ -134,5 +138,5 @@ if (writeTimes) {
   }
 }
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(failed ? `FAILED (${failed})` : 'all passed');
-process.exit(failed ? 1 : 0);
+const rows = parsed.flatMap((p) => [...p.blocks].flatMap(([k, text]) => notRunIn(text, names[k]))).sort((a, b) => names.indexOf(a.block) - names.indexOf(b.block));
+process.exit(verdict(failed, { rows, strict }));

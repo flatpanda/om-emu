@@ -22,6 +22,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createMachine } from '../src/machine.mjs';
 import { BOARD } from '../src/fw/board.mjs';
+import { notRun } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const tester = () => {
@@ -164,7 +165,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   if (all || process.argv.includes('--session')) {
     const s = await osdWrapSession();
-    if (s.skipped) console.log(`OSD runs across a row end, their guides on E147: skipped (${s.skipped})`);
+    if (s.skipped) { console.log('OSD runs across a row end, their guides on E147: NOT RUN'); notRun("v0.29's guides on E147", s.skipped); }
     else console.log(`OSD runs across a row end, their guides on E147: ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));
     fail += s.bad.length;

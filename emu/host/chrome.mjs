@@ -6,10 +6,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
-// the usual places of Chrome and Chromium on Linux and macOS
+// the usual places of Chrome and Chromium on Linux and macOS; OM_CHROME=PATH names another (a path that does not exist:
+// no Chrome, as on a machine without one)
 export const CHROME_PATHS = ['/usr/bin/google-chrome-stable', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium'];
-export const defaultChrome = () => CHROME_PATHS.find((p) => fs.existsSync(p)) ?? null;
+export const defaultChrome = (env = process.env) => (env.OM_CHROME ? [env.OM_CHROME] : CHROME_PATHS).find((p) => fs.existsSync(p)) ?? null;
+export const NO_CHROME = 'no Chrome or Chromium (OM_CHROME, or the places host/chrome.mjs CHROME_PATHS lists)';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

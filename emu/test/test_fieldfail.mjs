@@ -31,6 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { notRun } from './testrun.mjs';
 import { CASES as OM3_CASES, CAPABILITIES as FRAME_CAPABILITIES, RELEASE_URL as FRAME_RELEASE_URL } from './fieldfail-cases.mjs';
 import { CASES as EP7_E139_CASES, capabilityPresent as ep7CapabilityPresent } from './fieldfail-cases-ep7-e139.mjs';
 
@@ -492,6 +493,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`field-failure corpus: ${s.results.length} case(s): ${n('caught')} caught, ${n('missed')} missed, ${n('xfail')} xfail, ${n('skip')} skip${n('fixed-fails') ? `, ${n('fixed-fails')} fixed-fails` : ''}${n('crash') ? `, ${n('crash')} crash` : ''}`);
     s.notes.forEach((x) => console.log('   note:', x));
     s.bad.forEach((x) => console.log('  ', x));
+    for (const r of s.results) if (r.verdict === 'skip') notRun(r.id, r.why, { never: CASES.find((c) => c.id === r.id).bad.kind === 'unpublished' });
     fail += s.bad.length;
   }
   process.exit(fail ? 1 : 0);

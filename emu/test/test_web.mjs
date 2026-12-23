@@ -892,7 +892,7 @@ export async function workerTests() {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   const others = await modelWorkerTests();
-  return { checks: checks + others.checks, bad: [...bad, ...others.bad], skipped };
+  return { checks: checks + others.checks, bad: [...bad, ...others.bad], skipped, not_run: others.not_run };
 }
 
 // workerTests' kept settings of patched firmware (above): null, or what went wrong
@@ -943,15 +943,16 @@ async function kept(bin) {
 // Worker of its own (OM_EMU_MODEL in its env, as the page's ?model= gives it) until it runs with a frame: the Worker
 // must hand the player the run-time image (src/fw/expand.mjs), which the E144 and E118 families' blocks need (their
 // compressed sections and the reset head's copies) and the E143 family's do not, so the E143 boot above cannot tell.
-// A .BIN not on disk is left out, not counted as skipped.
+// A body whose .BIN is not on disk is in not_run, which bin/test.mjs names in its last lines.
 async function modelWorkerTests() {
   const bad = [];
   let checks = 0;
   const dir = process.env.OM_FW_DIR;
-  if (!dir) return { checks, bad };
+  const not_run = [];
   for (const [code, m] of Object.entries(MODELS)) {
-    const bin = path.join(dir, Number(code.slice(1)) < 140 ? 'old' : '', m.bin);
-    if (code === 'E143' || !fs.existsSync(bin)) continue;
+    if (code === 'E143') continue;
+    const bin = dir && path.join(dir, Number(code.slice(1)) < 140 ? 'old' : '', m.bin);
+    if (!bin || !fs.existsSync(bin)) { not_run.push([`the Worker with ${code}`, `no .BIN in ${dir ?? '$OM_FW_DIR (not set)'}`]); continue; }
     checks++;
     const w = new NodeWorker(new URL('./workershim.mjs', import.meta.url), { env: { ...process.env, OM_EMU_MODEL: code } });
     const end = await new Promise((resolve) => {
@@ -973,7 +974,7 @@ async function modelWorkerTests() {
     await w.terminate();
     if (end) bad.push(`worker with ${code}: ${String(end).split('\n')[0].slice(0, 300)}`);
   }
-  return { checks, bad };
+  return { checks, bad, not_run };
 }
 
 // The Worker's block 2 read (web/setnames.mjs) on synthetic containers: block 2 (flags 0x0106, scrambled) of 9 MiB with a

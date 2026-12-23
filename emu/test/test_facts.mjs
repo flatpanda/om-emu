@@ -1547,6 +1547,7 @@ const NAMES_FOUND = {
 export function factsTests() {
   const bad = [];
   let checks = 0, models = 0;
+  const not_run = [];                          // [name, why]: the bodies not at hand (bin/test.mjs names them)
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   // imageBase on synthetic heads
   const b = new Uint8Array(0x400).fill(0xff);
@@ -1595,7 +1596,7 @@ export function factsTests() {
   // every model whose main block is unpacked: the rule gives its MODELS image_base
   for (const [code, m] of Object.entries(MODELS)) {
     const file = path.join(REPO, romPath(m));
-    if (!fs.existsSync(file)) continue;
+    if (!fs.existsSync(file)) { not_run.push([`the rules on ${code}`, 'its main block is not unpacked']); continue; }
     models++;
     let got;
     try { got = imageBase(head(file)).base; } catch (e) { got = e.message; }
@@ -1698,6 +1699,7 @@ export function factsTests() {
   // the rules on every model with both blocks unpacked
   for (const [code, m] of Object.entries(MODELS)) {
     const file = path.join(REPO, romPath(m)), resFile = path.join(REPO, resPath(m));
+    if (fs.existsSync(file) && !fs.existsSync(resFile)) not_run.push([`the resource rules on ${code}`, 'its resource block is not unpacked']);
     if (!fs.existsSync(file) || !fs.existsSync(resFile)) continue;
     const raw = new Uint8Array(fs.readFileSync(file)), img = expandImage(raw, { base: m.image_base, preload: [] });
     // the block's load address, from its index area (src/lab/resources.mjs)
@@ -2423,7 +2425,7 @@ export function factsTests() {
   ok(v.u32(0x60400020) === 0x04030201 && v.u16(0x60400022) === 0x0403 && v.cstr(0x60400024) === 'A' && v.has(0x60400025) && !v.has(0x60400026), 'imageView: reads at its base');
   ok(throws(() => v.u32(0x60400024), ImageRangeError) && throws(() => v.u8(0x6040001f), ImageRangeError), 'imageView: a read outside the image is refused');
   buttonFacts(ok);
-  return { checks, bad, models };
+  return { checks, bad, models, not_run };
 }
 
 // The application's button map's tables on every body (src/fw/buttons.mjs buttonMap at the port's places of E143's

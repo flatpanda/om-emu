@@ -800,6 +800,14 @@ if (take("CPU 1 natively (--cpu1 auto) in play, its boot-stage tasks waiting")) 
   c1.bad.forEach((x) => console.log('  ', x));
   bad += c1.bad.length;
 }
+// the native cores in the debug API on E143: core:N and trace:PC@N through bin/session.mjs, the run with them the run
+// without (docs/hle-gaps/4.6.md 4.6.25)
+if (take("the native cores in the debug API (core:N, trace:PC@N)")) {
+  const { coreInspectUnits, coreInspectSession } = await import('../test/test_coreinspect.mjs');
+  const ci = [await coreInspectUnits(), await coreInspectSession()];
+  console.log(`the native cores in the debug API (core:N, trace:PC@N): ${ci.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}`);
+  for (const r of ci) { r.bad.forEach((x) => console.log('  ', x)); bad += r.bad.length; }
+}
 // the firmware's start tasks (bin/ustart.mjs, docs/hle-gaps/4.6.md 4.6.3): the start conditions' call sites in the image,
 // and the start probe's record of each start task run natively in a bare lab of its own (no session runs it)
 if (take("the start tasks")) {

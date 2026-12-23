@@ -40,11 +40,16 @@
 //                           runtime}], mem: [{addr, len, kind}], hooked: [{pc, hook, pass}], stack?} (hooked: the
 //                           armed pcs a lab hook holds now: a hook that is not a pass-through observer answers there in
 //                           place of the firmware, so its arrivals come as kind 'hook')
+//                           a pc entry {pc, core} records that core's arrivals alone (core 0, or a core the session runs
+//                           natively; any other is refused); a plain pc those of every core. Its hooked entry is {pc,
+//                           core, hook}, the lab's stop on that core: an arrival it answers is kind 'hook', one it lets
+//                           run is kind 'pc'
 //   hits {limit?}           the probes' hits since the last hits (kept across a session's close, so the hits of a
 //                           power-off are not lost), taken off the log: {hits: the first limit (default HITS_MAX)
-//                           [{kind: pc|hook|mem, pc, hook?, range?, addr?, size?, dir?, value?, regs, lab_ns, stack?}],
+//                           [{kind: pc|hook|mem, pc, core? (the core it happened on, whose regs these are; absent where
+//                           CPU 0 is the machine's only core), hook?, range?, addr?, size?, dir?, value?, regs, lab_ns, stack?}],
 //                           dropped (the hits beyond them: the log keeps the first HITS_MAX since the last take,
-//                           and counts the rest), counts {pc or 'mem:N': hits, each counted}}; pc in the disassembly
+//                           and counts the rest), counts {pc, 'pc@core' (a {pc, core} entry's) or 'mem:N': hits, each counted}}; pc in the disassembly
 //                           notation for an image address, regs as run
 //   tasks                   the kernel's tasks: [{tid, entry (disassembly notation), state, priority, sp (saved),
 //                           running}]
@@ -63,6 +68,10 @@
 //   cpu2                    native CPU 2 (src/lab/cpu2.mjs, src/core/cores.mjs): {active: false} when the session has
 //                           no native CPU 2, else {active: true, state: cores.state(), regs (hex8), status: cpu2.status(),
 //                           tasks: core 2's non-dormant tasks [{tid, entry, state, priority, sp, running}]}; non-mutating
+//   core {core}             a native core other than CPU 0 (1, 2 or 3; CPU 0's are regs and tasks): {core, active: false}
+//                           when the session does not run it natively, else {core, active: true, run: 'idle' (halted, or
+//                           asleep at its idle poll) | 'running' | 'parked', and state, regs, status and tasks as cpu2
+//                           gives them}; non-mutating
 //   setting {setting, read?}  a setting by id or by the firmware's own name (src/fw/setnames.mjs; the names from the
 //                           host's settingNames(), the body's block 2): {setting: {id, name (null for an id the
 //                           table does not name), value, hex}, steps} with value the settings getter's answer (the lab's GETTER, run
@@ -102,7 +111,7 @@ import { BASE, runtime, disasm } from '../lab/hle.mjs';
 import { GETTER } from '../lab/menu.mjs';
 import { SettingNameError } from '../fw/setnames.mjs';
 
-const RUN_CONTROL = new Set(['state', 'halt', 'cont', 'resume', 'step', 'break', 'breakpoints', 'watch', 'detach', 'tasks', 'standins', 'dml', 'pdt', 'ems1', 'cpu2', 'call', 'setting', 'probe', 'hits']);
+const RUN_CONTROL = new Set(['state', 'halt', 'cont', 'resume', 'step', 'break', 'breakpoints', 'watch', 'detach', 'tasks', 'standins', 'dml', 'pdt', 'ems1', 'cpu2', 'core', 'call', 'setting', 'probe', 'hits']);
 export const HITS_MAX = 10000;           // the probes' log: the first this many hits since the last take, the rest counted
 export const STACK_WORDS_MAX = 256;      // a probed pc's stack capture: at most this many words per hit
 const KIND_NAMES = { r: 'r', w: 'w', rw: 'rw' };
@@ -111,6 +120,14 @@ export function codePc(v, what) {
   const a = addr(v, what);
   return a >= BASE && a < BASE + (IMAGE_END - IMAGE_BASE) ? runtime(a) : a;
 }
+// A pc entry of a request: an address as codePc takes it, or {pc, core}; -> the run-time pc, or {pc, core}
+function corePc(v, what) {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return codePc(v, what);
+  const pc = codePc(v.pc, `${what}.pc`);
+  return absent(v.core) ? pc : { pc, core: count(v.core, `${what}.core`) };
+}
+// a pc entry's name in an answer: the notation, @core when it names one
+export const pcLabel = (x) => (typeof x === 'object' ? `${hex8(notationOf(x.pc))}@${x.core}` : hex8(notationOf(x)));
 // A run-time pc in the disassembly notation when it is an image address, else as run
 export const notationOf = (pc) => ((pc >>> 0) >= IMAGE_BASE && (pc >>> 0) < IMAGE_END ? disasm(pc >>> 0) : pc >>> 0);
 const isControl = (inp) => inp !== null && typeof inp === 'object' && inp.type === 'control';
@@ -264,6 +281,7 @@ export class LiveDebug {
       case 'break': this._break(q.pcs ?? [], 'pcs'); return { pcs: [...this.pcs].map(hex8) };
       case 'watch': {
         const ws = watchList(q.list ?? []);
+        q.list?.forEach((w, i) => { if (!absent(w.core)) throw new BadRequest(`list[${i}]: a watchpoint names no core (only a probe's pc does)`); });
         if (ws.some((w) => w.action === 'stop')) this._needRouted('a stopping watchpoint');
         this.dbg.watch(ws);
         this.watches = ws;
@@ -306,15 +324,25 @@ export class LiveDebug {
         return { runs: d.runs, busy: d.busy(), status: hex8(d.status), dropped: d.dropped,
           last: l === null ? null : { n: l.n, t_ns: l.t_ns, start: hex8(l.start), channels: l.channels, params: Object.fromEntries(Object.entries(l.params).map(([o, v]) => [hexU32(+o), hex8(v)])) } };
       }
-      case 'cpu2': return this._cpu2();
+      case 'cpu2': return this._core(2);
+      case 'core': {
+        const n = count(q.core, 'core');
+        if (n === 0) throw new BadRequest('core: CPU 0 is the session\'s own CPU (regs, tasks); core takes 1, 2 or 3');
+        if (n > 3) throw new BadRequest(`core: ${n} is not a CPU of the camera (1, 2 or 3)`);
+        const { active, ...r } = this._core(n), s = r.state;
+        return { core: n, active, ...(active ? { run: s.parked ? 'parked' : s.halted ? 'idle' : 'running' } : {}), ...r };
+      }
       default: throw new BadRequest(`unknown op ${JSON.stringify(q.op)}`);
     }
   }
   // ---- the probes (probe, hits)
   _probe(q) {
-    const pcs = [...new Set(list(q.pcs ?? [], 'pcs').map((x, i) => codePc(x, `pcs[${i}]`)))];
+    const cores = this.sim?.m.cores ?? null, own = [0, ...(cores ? cores.others : [])], seen = new Set();
+    const pcs = list(q.pcs ?? [], 'pcs').map((x, i) => corePc(x, `pcs[${i}]`)).filter((x) => !seen.has(pcLabel(x)) && seen.add(pcLabel(x)));
+    for (const x of pcs) if (typeof x === 'object' && !own.includes(x.core)) throw new BadRequest(`pc ${pcLabel(x)}: this session does not run core ${x.core} natively (its cores: ${own.join(', ')})`);
     const mem = list(q.mem ?? [], 'mem').map((w, i) => {
       dict(w, `mem[${i}]`);
+      if (!absent(w.core)) throw new BadRequest(`mem[${i}]: a range names no core (a hit's core says which made the access)`);
       const kind = w.kind ?? 'w';
       if (!Object.hasOwn(KIND_NAMES, kind)) throw new BadRequest(`mem[${i}].kind: 'r', 'w' or 'rw', got ${JSON.stringify(w.kind)}`);
       const lo = addr(w.addr, `mem[${i}].addr`), len = count(w.len, `mem[${i}].len`, 1);
@@ -325,20 +353,25 @@ export class LiveDebug {
     const stack = new Map(list(q.stack ?? [], 'stack').map((e, i) => {
       if (list(e, `stack[${i}]`).length !== 2) throw new BadRequest(`stack[${i}]: [pc, words]`);
       const pc = codePc(e[0], `stack[${i}] pc`), n = count(e[1], `stack[${i}] words`, 1);
-      if (!pcs.includes(pc)) throw new BadRequest(`stack[${i}]: ${hex8(notationOf(pc))} is not among pcs`);
+      if (!pcs.some((x) => (x.pc ?? x) === pc)) throw new BadRequest(`stack[${i}]: ${hex8(notationOf(pc))} is not among pcs`);
       if (n > STACK_WORDS_MAX) throw new BadRequest(`stack[${i}]: ${n} words is over ${STACK_WORDS_MAX}`);
       return [pc, n];
     }));
-    this.dbg.probes({ pcs, mem }, (rec) => this._hit(rec));
+    const stopName = (n, pc) => this.player.session?.[`cpu${n}`]?.table?.get(pc)?.[0] ?? null;    // the lab's stop on core n
+    this.dbg.probes({ pcs, mem, stopName }, (rec) => this._hit(rec));
     this.probes = pcs.length || mem.length ? { pcs, mem } : null;
     this.stackWords = this.probes ? stack : new Map();
     const hooked = [];
-    for (const pc of pcs) { const h = this.lab.hooks?.get(pc); if (h) hooked.push({ pc: hex8(notationOf(pc)), hook: h[1], pass: h[2] === true }); }
-    return { pcs: pcs.map((pc) => ({ pc: hex8(notationOf(pc)), runtime: hex8(pc) })), mem: mem.map((w) => ({ addr: hex8(w.lo), len: w.len, kind: w.kind })), hooked,
+    for (const x of pcs) {
+      const pc = x.pc ?? x, core = x.core ?? 0, named = typeof x === 'object' ? { core } : {}, h = core === 0 ? this.lab.hooks?.get(pc) : null;
+      if (h) hooked.push({ pc: hex8(notationOf(pc)), ...named, hook: h[1], pass: h[2] === true });
+      else if (core !== 0 && stopName(core, pc) !== null) hooked.push({ pc: hex8(notationOf(pc)), core, hook: stopName(core, pc) });
+    }
+    return { pcs: pcs.map((x) => ({ pc: hex8(notationOf(x.pc ?? x)), runtime: hex8(x.pc ?? x), ...(typeof x === 'object' ? { core: x.core } : {}) })), mem: mem.map((w) => ({ addr: hex8(w.lo), len: w.len, kind: w.kind })), hooked,
       ...(stack.size ? { stack: [...stack].map(([pc, n]) => [hex8(notationOf(pc)), n]) } : {}) };
   }
   _hit(rec) {
-    const key = rec.kind === 'mem' ? `mem:${rec.range}` : hex8(notationOf(rec.pc));
+    const key = rec.kind === 'mem' ? `mem:${rec.range}` : pcLabel(rec.named ? { pc: rec.pc, core: rec.core ?? 0 } : rec.pc);
     this.hitCounts.set(key, (this.hitCounts.get(key) ?? 0) + 1);
     if (this.hitLog.length >= HITS_MAX) { this.hitDropped += 1; return; }
     const n = rec.kind === 'mem' ? 0 : this.stackWords.get(rec.pc >>> 0) ?? 0;
@@ -358,7 +391,7 @@ export class LiveDebug {
   // The probes' hits since the last take: the first limit as the hits op answers them, the rest counted as dropped
   take_hits(limit = HITS_MAX) {
     const log = this.hitLog, n = Math.min(limit, log.length);
-    const hits = log.slice(0, n).map((h) => ({ kind: h.kind, pc: hex8(notationOf(h.pc)), ...(h.kind === 'hook' ? { hook: h.hook } : {}),
+    const hits = log.slice(0, n).map((h) => ({ kind: h.kind, pc: hex8(notationOf(h.pc)), ...(h.core !== undefined ? { core: h.core } : {}), ...(h.kind === 'hook' ? { hook: h.hook } : {}),
       ...(h.kind === 'mem' ? { range: h.range, addr: hex8(h.addr), size: h.size, dir: h.dir, value: hex8(h.value) } : {}), regs: regsHex(h.regs), lab_ns: h.lab_ns,
       ...(h.stack ? { stack: h.stack.map(hex8) } : {}) }));
     const out = { hits, dropped: this.hitDropped + log.length - n, counts: Object.fromEntries(this.hitCounts) };
@@ -371,7 +404,11 @@ export class LiveDebug {
     }
   }
   _break(pcs, what) {
-    const set = new Set(list(pcs, what).map((x, i) => codePc(x, `${what}[${i}]`)));   // notation as notation (probe, call)
+    const set = new Set(list(pcs, what).map((x, i) => {                              // notation as notation (probe, call)
+      const p = corePc(x, `${what}[${i}]`);
+      if (typeof p === 'object' && p.core !== 0) throw new BadRequest(`break ${pcLabel(p)}: a debug stop holds CPU 0 alone (core ${p.core} runs in turns inside CPU 0's continues); record core ${p.core}'s arrivals with probe {pcs: [{pc, core: ${p.core}}]}`);
+      return p.pc ?? p;
+    }));
     if (set.size) this._needRouted('break');
     this.pcs = set;
     this._hook();
@@ -470,22 +507,23 @@ export class LiveDebug {
     }
     return { tasks: out };
   }
-  _cpu2() {
-    const cpu2 = this.player.session?.cpu2 ?? null;
-    if (!cpu2) return { active: false };
-    const cores = cpu2.cores ?? this.sim.m.cores;
-    const state = cores.state(), raw = cores.regs(), regObj = {};
+  // native core n (src/lab/cpu1.mjs, cpu2.mjs, cpu3.mjs) as it stands: the ops cpu2 and core
+  _core(n) {
+    const cpu = this.player.session?.[`cpu${n}`] ?? null;
+    if (!cpu) return { active: false };
+    const cores = cpu.cores ?? this.sim.m.cores;
+    const state = cores.state(n), raw = cores.regs(n), regObj = {};
     for (let k = 0; k < 15; k++) regObj[REGS[k]] = raw[k] >>> 0;
     regObj.insns = state.insns >>> 0;
-    const nk2 = new NativeKernel(this.lab, 2), tasks = [];
-    if (nk2.kcb(56)) {
-      const runningPtr = nk2.kcb(96), running = runningPtr ? this.sim.u32(runningPtr) : 0;
-      for (const [tid, [entry, tstate]] of nk2.tasks()) {
+    const nk = new NativeKernel(this.lab, n), tasks = [];
+    if (nk.kcb(56)) {
+      const runningPtr = nk.kcb(96), running = runningPtr ? this.sim.u32(runningPtr) : 0;
+      for (const [tid, [entry, tstate]] of nk.tasks()) {
         if (tstate === 'DMT') continue;
-        const tcb = nk2.tcb(tid);
-        tasks.push({ tid, entry: hex8(entry), state: tstate, priority: nk2.priority(tid), sp: hex8(this.sim.u32(tcb + TCB_SP)), running: tcb === running });
+        const tcb = nk.tcb(tid);
+        tasks.push({ tid, entry: hex8(entry), state: tstate, priority: nk.priority(tid), sp: hex8(this.sim.u32(tcb + TCB_SP)), running: tcb === running });
       }
     }
-    return { active: true, state, regs: regsHex(regObj), status: cpu2.status(), tasks };
+    return { active: true, state, regs: regsHex(regObj), status: cpu.status(), tasks };
   }
 }

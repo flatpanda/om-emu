@@ -60,6 +60,7 @@ export class Debugger {
     this.m.setExecTrace(null); this.m.setMmioTrace(null); this.m.setIrqTrace(null);
     if (!this.m.paused()) { this.m.setWatchpoints([]); this.m.setProbes([], null); }
     if (this.lab) this.lab.probeHook = null;
+    if (this.lab && this.m.cores) this.m.cores.probeHook = null;
     this.probeSink = null;
     this.snaps.clear();
     if (!this.attached) this.sim.close();
@@ -214,13 +215,17 @@ export class Debugger {
   // instruction runs there; a pass-through observer's single step is the machine's probe); mem: [{lo, hi | len, kind
   // 'r' | 'w' | 'rw'}] ranges whose CPU accesses are recorded (log watchpoints beside watch()'s list). Nothing of the run
   // changes: no stop, no TB end, no interrupt look, no decode kind. Each hit is sink(record), the registers as numbers:
+  // A pc is a number (its arrivals on any core) or {pc, core} (on that core alone); a hit's core is the core it
+  // happened on (absent on a machine without the cores option) and its regs that core's, named: true when only a
+  // {pc, core} asked for it. Another core's stop that its handler answers in place of the instruction is a hook too
+  // (Cores.probeHook), its name stopName(core, pc)'s.
   //   {kind: 'pc', pc, regs, lab_ns}                  regs before the instruction runs
   //   {kind: 'hook', pc, hook: name, regs, lab_ns}    regs as the lab's hook takes the stop
   //   {kind: 'mem', range: index into mem, addr, size, dir 'r' | 'w', value, pc (the accessing instruction's), regs,
   //    lab_ns}                                        regs as the access happens (inside the instruction: its own
   //                                                   register writes may not all have happened)
   // probes() or probes({}) turns them off. Refused on a standalone machine (no lab clock, no hooks).
-  probes({ pcs = [], mem = [] } = {}, sink = null) {
+  probes({ pcs = [], mem = [], stopName = null } = {}, sink = null) {
     if (!this.lab) throw new Error('probes: only on a lab session (Debugger.attach(sim, {lab}))');
     const ranges = mem.map((w, i) => {
       const lo = Number(w.lo) >>> 0, hi = w.hi !== undefined ? Number(w.hi) : lo + Number(w.len);
@@ -228,22 +233,42 @@ export class Debugger {
       return { id: { [PROBE]: i }, lo, hi, kind: KINDS[w.kind ?? 'w'], stop: false };
     });
     const on = sink !== null && (pcs.length > 0 || ranges.length > 0);
-    const set = new Set(pcs.map((x) => x >>> 0));
+    const at = new Map();                       // pc -> null (any core) or the set of the cores named
+    for (const x of pcs) {
+      const named = typeof x === 'object', pc = (named ? x.pc : x) >>> 0;
+      if (!named) at.set(pc, null);
+      else if (!at.has(pc)) at.set(pc, new Set([x.core]));
+      else at.get(pc)?.add(x.core);
+    }
+    const armed = on && at.size > 0, cores = this.m.cores ?? null;
+    // the record of an arrival at pc on core n, or null when no probe asks for it there
+    const hit = (kind, pc, n, extra = {}) => {
+      const only = at.get(pc);
+      if (only === undefined || (only !== null && !only.has(n))) return null;
+      return { kind, pc, ...extra, ...(cores ? { core: n } : {}), ...(only !== null ? { named: true } : {}), regs: this.regs(), lab_ns: this._now() };
+    };
+    const log = (r) => { if (r !== null) sink(r); };
     this.probeSink = on ? sink : null;
-    this.m.setProbes(on ? [...set] : [], on && set.size ? (pc) => sink({ kind: 'pc', pc, regs: this.regs(), lab_ns: this._now() }) : null);
-    this.lab.probeHook = on && set.size ? (pc, hook) => { if (set.has(pc >>> 0)) sink({ kind: 'hook', pc: pc >>> 0, hook, regs: this.regs(), lab_ns: this._now() }); } : null;
+    this.m.setProbes(armed ? [...at.keys()] : [], armed ? (pc) => log(hit('pc', pc, cores ? cores.cur : 0)) : null);
+    this.lab.probeHook = armed ? (pc, hook) => log(hit('hook', pc >>> 0, 0, { hook })) : null;
+    if (cores) {
+      cores.probeHook = armed ? (pc, n) => {
+        const r = hit('hook', pc, n, { hook: stopName?.(n, pc) ?? `core ${n}'s stop` });
+        return r === null ? null : () => sink(r);
+      } : null;
+    }
     this.probed = on ? ranges : [];
     this._setWatch();
   }
   // The lab clock at a hit or probe, inside the running instruction: under machine time the instructions before it
-  // are committed first (src/dev/sched.mjs MachineTime.sync, as a device access commits them), so a RAM access's hit
-  // has its own instruction's time and not the last commit's
-  _now() { this.m.devices.time?.sync(); return this.m.devices.clock.t; }
+  // are counted (src/dev/sched.mjs MachineTime.now), so a RAM access's hit has its own instruction's time and not the
+  // last commit's, and nothing is committed: the run fires its events where it does unobserved
+  _now() { return this.m.devices.time?.now() ?? this.m.devices.clock.t; }
   // A lab's log hit: stamped with the lab clock and its number, kept as the machine keeps its own (src/machine.mjs).
   _logHit(rec) {
     const p = rec.id?.[PROBE];
     if (p !== undefined) {
-      if (this.probeSink !== null) this.probeSink({ kind: 'mem', range: p, addr: rec.addr, size: rec.size, dir: rec.dir, value: rec.value, pc: rec.pc, regs: this.regs(), lab_ns: this._now() });
+      if (this.probeSink !== null) this.probeSink({ kind: 'mem', range: p, ...(this.m.cores ? { core: this.m.cores.cur } : {}), addr: rec.addr, size: rec.size, dir: rec.dir, value: rec.value, pc: rec.pc, regs: this.regs(), lab_ns: this._now() });
       return;
     }
     rec.lab_ns = this._now(); rec.n = ++this.hits;

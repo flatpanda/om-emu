@@ -51,7 +51,9 @@ let WATCH = -1;                                      // the watched gate pc, or 
 // or at the budget or the insn limit calls nothing (the instruction does not run there), one whose fetch then faults,
 // is refused (S-STALERAM's guard) or leaves for a look first (code from a device, a faulting fetch with a request
 // pending) is called all the same, and one that comes back with the same insns count is not called again (P_PC,
-// P_N). A single step calls it too (probeStep, from the machine's step).
+// P_N). A single step calls it too (probeStep, from the machine's step and the other cores' steps at their stops,
+// src/core/cores.mjs). Every core meets the probes, with its own registers in R; the re-arrival record is the core's own
+// (coreInterp), so another core's hits between a core's two arrivals at one instruction do not count it twice.
 const PROBE = new Set();
 let PROBE_FN = null, P_PC = -1, P_N = -1;
 function markProbes() { for (const pc of PROBE) BPH[pc & 0xffff] = 1; }
@@ -99,7 +101,7 @@ let LOCAL_PAGE = -1;
 const localSlots = [];
 export function setLocalPage(p) { LOCAL_PAGE = p; localSlots.length = 0; }
 export function coreInterp() {
-  return { bp: [...BP], watch: WATCH, lookedPc: LOOKED_PC, lookedN: LOOKED_N };
+  return { bp: [...BP], watch: WATCH, lookedPc: LOOKED_PC, lookedN: LOOKED_N, probe: PROBE_FN === null ? null : { fn: PROBE_FN, pc: P_PC, n: P_N } };
 }
 export function setCoreInterp(s) {
   for (const b of BP) BPH[b & 0xffff] = 0;
@@ -110,6 +112,10 @@ export function setCoreInterp(s) {
   if (WATCH !== -1) BPH[WATCH & 0xffff] = 1;
   markProbes();
   LOOKED_PC = s.lookedPc; LOOKED_N = s.lookedN;
+  if (PROBE_FN !== null) {                             // (fn: a record of an earlier set of probes is void)
+    const p = s.probe ?? null, own = p !== null && p.fn === PROBE_FN;
+    P_PC = own ? p.pc : -1; P_N = own ? p.n : -1;
+  }
   for (const i of localSlots) if ((ctag[i] >>> 16) === LOCAL_PAGE) dropSlot(i);
   localSlots.length = 0;
 }

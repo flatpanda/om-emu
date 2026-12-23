@@ -4316,7 +4316,7 @@ export class PlaySession extends N.NavSession {
   }
   // S1 down: focus on the layer under the AF point (AF OK), or AF NG, or, where the release's S1 runs no AF (the camera
   // application's focus mode, camapp.mjs HALF_AF), nothing: the lens stays where it is; S2 down: a capture with the
-  // exposure in use; REC down: a clip starts or ends.
+  // exposure in use (on S-TAKEPIC's native route at the capture's start instead); REC down: a clip starts or ends.
   scene_key(cid, action) {
     const sc = this.scene;
     if (sc === null || !sc.liveview || action !== 'down') return null;
@@ -4329,13 +4329,13 @@ export class PlaySession extends N.NavSession {
       return { af: sc.af, focus_m: sc.lens.focus_m };
     }
     if (cid === 's2') {
-      const e = SC.exposureOf(sc);
-      const cap = { n: sc.captures.length + 1, lab_ns: this.lab.lab_time(), shutter_s: e.shutter_s, aperture: e.aperture, iso: e.iso, ev_offset: +e.ev_offset.toFixed(2), focus_m: sc.lens.focus_m, af: sc.af };
-      sc.captures.push(cap);
-      const view = { scene: structuredClone({ ...sc, captures: [], clips: [] }), t: this.lab.lab_time() / 1e9, frame_no: sc.frame_no + 1, capture: cap };
-      this.capture_frame = this.scene_render();    // S-RECVIEW: the frame the capture holds, for the rec view
+      // S-TAKEPIC's native route: the release takes the scene when its capture starts (camapp.mjs takepic_start), which
+      // is after this press (50 ms on E143, X; the self-timer's delay) or has none (a touch release), and a press that
+      // takes no picture takes no scene
+      if (this.camapp?.relseq_retired()) return null;
+      const view = this.scene_capture();
       this.camapp?.card_view(view);                // S-CARD: the scene the image keeps, for S-PLAYVIEW
-      return { capture: cap };
+      return { capture: view.capture };
     }
     if (cid === 'rec') {                 // REC down starts a clip, the next REC down ends it
       const now = this.lab.lab_time(), open = sc.clips.at(-1);
@@ -4345,6 +4345,19 @@ export class PlaySession extends N.NavSession {
       return { clip };
     }
     return null;
+  }
+  // S-SCENE's capture now, with the exposure in use: recorded, its frame held for the rec view (S-RECVIEW), and the view
+  // S-CARD keeps with the picture; null without the live view. noise: the seed of the picture's noise, else the count of
+  // the frames rendered so far
+  scene_capture(noise = null) {
+    const sc = this.scene;
+    if (sc === null || !sc.liveview) return null;
+    const e = SC.exposureOf(sc), lab_ns = this.lab.lab_time();
+    const cap = { n: sc.captures.length + 1, lab_ns, shutter_s: e.shutter_s, aperture: e.aperture, iso: e.iso, ev_offset: +e.ev_offset.toFixed(2), focus_m: sc.lens.focus_m, af: sc.af };
+    sc.captures.push(cap);
+    const view = { scene: structuredClone({ ...sc, captures: [], clips: [] }), t: lab_ns / 1e9, frame_no: noise ?? sc.frame_no + 1, capture: cap };
+    this.capture_frame = this.scene_render();
+    return view;
   }
   scene_render(t_s = this.lab.lab_time() / 1e9) {
     const sc = this.scene, [src] = D.LV_SCALED[this.device];

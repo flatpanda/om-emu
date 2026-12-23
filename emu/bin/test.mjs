@@ -2241,19 +2241,20 @@ if (take("MCP server")) {
   bad += mu.bad.length + ms.bad.length;
 }
 // the firmware's setting names (test_setnames.mjs): the rule's units, then a session resolving names on E143 here and
-// on E146, E147 and E122 (the 72-byte form) in processes of their own (MODE_MOVIE is 44, E122's MODE_EXPOSE 24, 897's
+// on E146, E147 and E122 (the 72-byte form) in processes of their own, and the ids E130's and E133's own tables
+// confirm (MODE_LANGUAGE 1709; docs/hle-gaps/4.6.md 4.6.28) (MODE_MOVIE is 44, E122's MODE_EXPOSE 24, 897's
 // name the body's, an unknown name refused; each value's own name)
 if (take("setting names")) {
-  const { setnamesUnits, setnamesSession } = await import('../test/test_setnames.mjs');
+  const { setnamesUnits, setnamesChecked, setnamesSession } = await import('../test/test_setnames.mjs');
   const othersRun = Promise.all(['E146', 'E147', 'E122'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_setnames.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
-  const nu = setnamesUnits(), ns = await setnamesSession();
+  const nu = setnamesUnits(), nc = await setnamesChecked(), ns = await setnamesSession();
   const others = await othersRun;
-  console.log(`setting names: units ${nu.checks - nu.bad.length}/${nu.checks}; E143 ${ns.checks - ns.bad.length}/${ns.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
-  [...nu.bad, ...ns.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
-  bad += nu.bad.length + ns.bad.length + others.filter(([, rc]) => rc !== 0).length;
+  console.log(`setting names: units ${nu.checks - nu.bad.length}/${nu.checks}; the ids the bodies' own tables confirm ${nc.checks - nc.bad.length}/${nc.checks}; E143 ${ns.checks - ns.bad.length}/${ns.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...nu.bad, ...nc.bad, ...ns.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += nu.bad.length + nc.bad.length + ns.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // the settings init chain run whole by default (test_setchain.mjs): the rule's units on synthetic and unpacked bodies,
 // then a session with the chain against one with its off switch on E143 here and on E146 and E147 in processes of

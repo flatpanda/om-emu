@@ -67,6 +67,7 @@ import { blobs } from '../src/lab/resources.mjs';
 import { CARD_VIEW, jpegRgba, keptCardOf } from './cardfiles.mjs';
 import { browserNvram } from './nvram.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
+import { LANG_SETTING } from '../src/lab/text.mjs';
 import { SdCard, memoryCard, cardSectors, cardGiB } from '../src/lab/sdcard.mjs';
 import { keptCard } from '../src/lab/cardkeep.mjs';
 import { STORAGE } from '../src/lab/storage.mjs';
@@ -99,7 +100,7 @@ async function firmware(file, { cache = true } = {}) {
     lap('nand');
     let names = null, namesError = null;
     // (the main code block as the .BIN holds it: the value names' index, and the check of the older bodies' ids)
-    const main = { image: fw.rom, base: IMAGE_BASE, descriptors: A(DESCRIPTORS_E143), defaults: A(DEFAULTS_E143) };
+    const main = { image: fw.rom, base: IMAGE_BASE, descriptors: A(DESCRIPTORS_E143), defaults: A(DEFAULTS_E143), language: LANG_SETTING };
     try { names = await binSettingNames(read, fw.blocks, { model: MODEL, source: file.name, main }); } catch (e) {
       if (!(e instanceof SettingNameError)) throw e;
       namesError = e.message;

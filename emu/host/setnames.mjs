@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { MODELS, codeOf, romPath } from '../src/fw/models.mjs';
-import { PORTS } from '../src/fw/ports.mjs';
+import { PORTS, FACTS } from '../src/fw/ports.mjs';
 import { parseHead, decodeBlock, TYPES } from '../src/fw/olyfw.mjs';
 import { bodyNames, SettingNameError, NAMES_BLOCK_FLAGS, DESCRIPTORS_E143, DEFAULTS_E143 } from '../src/fw/setnames.mjs';
 import { REPO, binPin } from './blobs.mjs';
@@ -108,7 +108,7 @@ function portOf(code, a) {
 export function settingNames(code) {
   if (cache.has(code)) return cache.get(code);
   const { body, source } = block2(code);
-  const main = { image: mainBlock(code), base: MODELS[code].image_base, descriptors: portOf(code, DESCRIPTORS_E143), defaults: portOf(code, DEFAULTS_E143) };
+  const main = { image: mainBlock(code), base: MODELS[code].image_base, descriptors: portOf(code, DESCRIPTORS_E143), defaults: portOf(code, DEFAULTS_E143), language: FACTS[code]?.text?.lang_setting ?? null };
   const names = bodyNames(body, main, { model: code, source });
   cache.set(code, names);
   return names;

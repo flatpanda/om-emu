@@ -920,6 +920,15 @@ if (take("the mode dial outside the E143 family (H-STBCHARGE)")) {
   failed.forEach(([m, r]) => (r.stdout + r.stderr).trim().split('\n').filter(Boolean).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)));
   bad += failed.length;
 }
+// the dial's Movie on E143 with MODE_AUDIO_QUALITY at 96 kHz 24-bit (test_moviedial.mjs movieHiresSession;
+// docs/hle-gaps/4.5.md 4.5.5): RX on its 24-bit template through a REC and its stop; without the port's row, the refusal
+if (take("the movie's 96 kHz 24-bit audio input")) {
+  const { movieHiresSession } = await import('../test/test_moviedial.mjs');
+  const r = await movieHiresSession();
+  console.log(`the movie's 96 kHz 24-bit audio input (E143): ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // REC at the still / movie switch's S&Q on E147's default (test_moviedial.mjs movieSqSession; docs/hle-gaps/4.3.md
 // 4.3.64), in a process of its own: refused with the creative dial off its centre; at the centre the sets 60 / 30,
 // 15 / 30 and 120 / 60 counted at the recorded rate and stopped, then the standard movie; the control no-movframes

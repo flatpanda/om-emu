@@ -12,6 +12,11 @@
 //                  words as storage): RX records two slots and overruns, and the audio watchdog logs 0x06106002 and
 //                  0x06106005 and asks for the camera's reset (src/lab/verdicts.mjs: the sub-CPU's watchdog set to 1 s
 //                  at 0x5003cc5d, called from the audio watchdog's 0x50ab2221, which then branches to itself)
+//   movieHiresSession (E143; docs/hle-gaps/4.5.md 4.5.5) the same dial with MODE_AUDIO_QUALITY at 1
+//                  (MODE_AUDIO_QUALITY_96KHZ_24BIT_2CH), set through the setter at P: the recorder takes its 24-bit ring
+//                  (0x50aab2bc's kind 1, which it takes for 24 bits and 96000 Hz alone), RX runs on the 24-bit template at
+//                  one 2304-byte slot per 4 ms through a REC and its stop, no overrun, no watchdog log, and stops at P.
+//                  The control: the port without its 24-bit row stops at the RX start, naming both words
 //   movieRecSession  (E143) REC at the dial's Movie on --take stand-in (the default; named for the flip of
 //                  docs/hle-gaps/4.1.md 4.1.32, whose native route test_take_native.mjs recSession checks; 4.3.md 4.3.44,
 //                  4.3.45): the press
@@ -113,7 +118,7 @@
 //                  time query gives 2, 0.5, 2 and 1 seconds of clip per second of lab time, through its other variant
 //                  at 120. The control: the mutant no-movframes, 0 s recorded. Units: the pairs whose kind is no speed
 //                  of theirs, a rate and a code without a kind refused
-//   node emu/test/test_moviedial.mjs [session|control|rec|recp|power|probe|time|left|calc|leftrec|frames|sq]
+//   node emu/test/test_moviedial.mjs [session|control|hires|rec|recp|power|probe|time|left|calc|leftrec|frames|sq]
 import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
@@ -225,6 +230,56 @@ export async function movieDialControl() {
     ok(stop !== null && AUDIO_RESET.test(stop), `${tag}: the session stops at the audio watchdog's reset request: ${stop?.slice(0, 400)}`);
   } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
   x?.pl.close_session();
+  return { checks, bad };
+}
+
+// MODE_AUDIO_QUALITY's id by the body's own name table; the recorder's ring set-up (d0 1 for its 2304-byte periods)
+const RX_RING = 0x50AAB2BC, RX_SLOT24 = 2304;
+export async function movieHiresSession() {
+  const { settingNames } = await import('../host/setnames.mjs');
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  for (const control of [false, true]) {
+    const tag = control ? 'the port without its 24-bit row' : 'MODE_AUDIO_QUALITY 1';
+    let x = null;
+    try {
+      x = await open(null, control ? (port) => { const own = port.rxConfig.bind(port); port.rxConfig = () => { const f = own(); return f?.bytes === 3 ? null : f; }; } : null);
+      const { s, lab, port, idle, dial, wd } = x, rings = [];
+      const id = settingNames(MODEL).id('MODE_AUDIO_QUALITY');
+      lab.observe(RX_RING, (l, r) => rings.push(r.d0 >>> 0), 'test: the recorder\'s ring set-up');
+      idle(1000);
+      const was = lab.get(id);
+      s.set(id, 1);
+      ok(was === 0 && lab.get(id) === 1, `${tag}: the setting ${id} from ${was} to ${lab.get(id)}`);
+      const t0 = lab.lab_time();
+      let stop = null;
+      try { dial('MOVIE'); idle(3000); } catch (e) { stop = e.message; }
+      if (control) {
+        ok(stop !== null && /RX start with configuration \+0x04 0x1200201f \+0x0c 0x00000054: not a format the model has/.test(stop), `${tag}: the session stops at the RX start: ${stop?.slice(0, 200)}`);
+        x.pl.close_session(); x = null;
+        continue;
+      }
+      if (stop) throw new Error(stop);
+      const rx = port.status().rx, ms = (lab.lab_time() - t0) / 1e6;
+      ok(rings.length === 1 && rings[0] === 1, `${tag}: the recorder's ring is the 24-bit 96 kHz one: ${rings}`);
+      ok(lab.get(MODE_EXPOSE) === 76 && rx.starts === 1 && rx.running && rx.format === 's24 stereo 96 kHz' && rx.bytes === rx.slots * RX_SLOT24 && rx.slots > (ms - 1000) / 4 && rx.slots <= ms / 4 + 1,
+        `${tag}: RX runs at 96 kHz, 24 bits, one 2304-byte slot per 4 ms (${ms} ms): ${JSON.stringify(rx)}`);
+      const seq = [];
+      lab.observe(SEQ_PHASE_EVENT, (l, r) => { seq.push([r.d3 >>> 0, lab.sim.u32((r.sp >>> 0) + 16) & 0xFFFF]); }, 'test: the sequence\'s phase and event');
+      const rec = () => { s.key('rec', 'down'); s.camapp.pump(); idle(100); s.key('rec', 'up'); s.camapp.pump(); };
+      rec(); idle(2000);
+      const on = seq.at(-1)?.[0];
+      rec(); idle(2000);
+      const after = port.status().rx;
+      ok(on === PHASE_MOV_RECORDING && seq.at(-1)?.[0] === PHASE_STILL, `${tag}: REC records (phase ${on}, want ${PHASE_MOV_RECORDING}) and the second REC stops it (phase ${seq.at(-1)?.[0]}, want ${PHASE_STILL})`);
+      ok(after.running && after.overruns === 0 && after.late === 0 && wd().length === 0, `${tag}: no overrun, no late interrupt, no watchdog log: ${JSON.stringify(after)} ${wd()}`);
+      dial('P'); idle(2000);
+      const p = port.status().rx;
+      ok(lab.get(MODE_EXPOSE) === 3 && !p.running && p.recording === null && x.pl.phase === 'running', `${tag}: back at P RX has stopped: ${JSON.stringify(p)}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
   return { checks, bad };
 }
 
@@ -1161,11 +1216,11 @@ export async function movieFramePathSession() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession, calc: movieRemainCalcSession, leftrec: movieTimeLeftRecSession, frames: movieFramePathSession, sq: movieSqSession };
+  const parts = { session: movieDialSession, control: movieDialControl, hires: movieHiresSession, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession, calc: movieRemainCalcSession, leftrec: movieTimeLeftRecSession, frames: movieFramePathSession, sq: movieSqSession };
   const run = which === 'all' ? Object.keys(parts).filter((k) => k !== 'sq' || MODEL === 'E147') : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec, recp, power, probe, time, left, calc, leftrec, frames or sq`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, hires, rec, recp, power, probe, time, left, calc, leftrec, frames or sq`); process.exit(2); }
     const r = await parts[k]();
     console.log(`the mode dial's Movie (${MODEL}) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

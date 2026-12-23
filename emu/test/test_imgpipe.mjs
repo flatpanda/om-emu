@@ -35,6 +35,7 @@
 //   the prefiltered computation, and its refusals (a map word not written, another mask C);
 //   the direct and the memory program (the menu's background), the full-size decode into MM's bank 0x22 (1:1, the
 //   work buffer in bank 0x5a left as it was) and the memory program with the prefilter (OK in playback, camapp 3),
+//   also from a part of its source at a destination's x (the index view's page, docs/hle-gaps/4.8.md 4.8.37), and
 //   also into the image format 3079's two planes (E146's and E147's face detection, docs/hle-gaps/4.3.md 4.3.42: the
 //   luma a byte a pixel, the chroma plane's rows the even rows' Cb Cr pairs, nothing beside either) and its refusals
 //   (the chroma plane's address not written, the planes overlapping); S-PIPETEX's texture program (E147's Grainy Film
@@ -739,6 +740,44 @@ export function imgpipeUnits() {
   ok(refused(/\+0x2e8c not written/, mgo), `the memory program with the prefilter: a prefilter word not written since the last run is refused: ${said.slice(said.indexOf('('))}`);
   pmem({ [P.pfx]: 0x220045, [P.pfx_b]: 0x220045 });
   ok(refused(/do not make 128/, mgo), `the memory program with the prefilter: taps that do not make 128 are refused: ${said.slice(said.indexOf('('))}`);
+  // the memory program from a part of its source into a destination's x (docs/hle-gaps/4.8.md 4.8.37; X: the index
+  // view's page to its plane): a request for 80 x 48 pixels around (90, 50) of the picture at FDST, its centre (2c - 1)
+  // * 8, with the source's address and size still the whole picture's, to 60 x 36 at x 8, without the prefilter: the
+  // test's own interpolation of the picture cut to that part; controls: the centre one pixel on gives other bytes, the
+  // prefilter on a part and a part that leaves the picture are refused
+  {
+    const [qw, qh, cx, cy, tw2, th2, x] = [80, 48, 90, 50, 60, 36, 8], x0 = cx - qw / 2, y0 = cy - qh / 2;
+    const cut = { width: qw, height: qh, components: fpic.components.map((c) => {
+      const h2 = c.width === w ? 1 : 2, cw = qw / h2, o = new Uint8Array(cw * qh);
+      for (let j = 0; j < qh; j++) for (let i = 0; i < cw; i++) o[j * cw + i] = c.samples[(y0 + j) * c.width + x0 / h2 + i];
+      return { ...c, samples: o, width: cw, height: qh };
+    }) };
+    const e = expectedView(cut, tw2, th2, null);
+    const words = (c, d) => ({ [P.cx]: (2 * c - 1) * 8, [P.cy]: (2 * d - 1) * 8, [P.ccx]: (2 * c - 1) * 8, [P.ccy]: (2 * d - 1) * 8, [P.ax]: e.ax, [P.ay]: e.ay, [P.cax]: e.ax, [P.cay]: e.ay,
+      [P.x0]: Math.trunc((e.ax * -(tw2 - 1)) / 2), [P.y0]: Math.trunc((e.ay * -(th2 - 1)) / 2), [P.dcx]: -((tw2 - 1) << 11), [P.dcy]: -((th2 - 1) << 11),
+      [P.dst_size]: th2 << 16 | tw2, [P.dst_last]: (th2 - 1) << 16 | (tw2 - 1), [P.dst_x]: x });
+    const plain = () => { wr(0x004, 0x80201); wr(0x250, 0x80201); };
+    const part = (c, d) => {
+      bus.write(MDST - 32, psent);
+      const t1 = clock.t;
+      pmem(words(c, d)); plain(); mgo(); clock.advance(t1 + RUN_NS);
+      const got = mem(MDST - 32, psent.length);
+      let wrong = 0, spilled = 0;
+      for (let i = 0; i < got.length; i++) {
+        const o = i - 32 - 2 * x, r = Math.floor(o / (2 * ppitch)), k = o - r * 2 * ppitch;
+        if (r >= 0 && r < th2 && k < 2 * tw2) { if (got[i] !== e.out[r * 2 * tw2 + k]) wrong++; } else if (got[i] !== 0x5a) spilled++;
+      }
+      ack(); end();
+      return { wrong, spilled, last: u.last() };
+    };
+    const n0 = u.part_runs, at = part(cx, cy), on = part(cx + 1, cy);
+    ok(at.wrong === 0 && at.spilled === 0 && at.last.part === true && at.last.dst === MDST + 2 * x && at.last.dst_x === x && at.last.width === w && u.part_runs === n0 + 2 && on.wrong > 0,
+      `the memory program from a part of its source: ${qw} x ${qh} around (${cx}, ${cy}) at ${tw2} x ${th2} from pixel ${x} (${at.wrong} bytes differ, ${at.spilled} beside them; the centre one pixel on ${on.wrong})`);
+    pmem(words(cx, cy));
+    ok(refused(/prefilter on a part of the source/, mgo), `the memory program from a part of its source: the prefilter is refused: ${said.slice(said.indexOf('('))}`);
+    pmem(words(20, cy)); plain();
+    ok(refused(/leaves the source's/, mgo), `the memory program from a part of its source: a part outside the picture is refused: ${said.slice(said.indexOf('('))}`);
+  }
   // the same program into the image format 3079 (+0x8b8 0x1000007): the luma plane at MDST, rows of 128 bytes (+0x8ac
   // in units of 128 pixels), the chroma plane at +0xb574 << 4 with half the rows
   const ypitch = 128, CDST = MDST + ypitch * pdh + 256, fsent2 = new Uint8Array(CDST + ypitch * (pdh >> 1) + 32 - (MDST - 32)).fill(0x5a);

@@ -950,6 +950,7 @@ function apply_dial_rows(image) {
     else Object.assign(c, { dial: [c.dial[0], k], status: 'wired', reason: null });
   }
 }
+const REC_EV = 'EV_PRESS_MOVIE_KEY';
 export function apply_uiin_layout(image) {
   if (LAYOUT_APPLIED) return;
   const { groups } = uiin_layout(image);
@@ -1015,6 +1016,17 @@ export function apply_uiin_layout(image) {
   MONITOR_PINS.clear();
   for (const [c, at] of monitorPins) MONITOR_PINS.set(c, at);
   UIIN_ENTRIES.clear();
+  // REC's code is the one the build names EV_PRESS_MOVIE_KEY: 0x120a on every body but E133 (E-PL9), whose names have
+  // 0x1209 there and 0x120a as EV_PRESS_CUSTOM3_KEY (D, a key each in its group 1; docs/hle-gaps/4.5.md 4.5.4). There
+  // the row that holds REC's code (exp, 0x1209) and REC's trade codes, so both keys stay on the page
+  const rec = BY_ID.get('rec'), tables = Tables.of(image);
+  if (tables.ev_name(0x02000000 | rec.uiin[3]) !== REC_EV) {
+    const l = [...at.keys()].filter((code) => tables.ev_name(0x02000000 | code) === REC_EV), other = CONTROLS.find((c) => c !== rec && c.uiin?.[3] === l[0]);
+    if (l.length !== 1) throw new PlayError(`UI_IN tables: ${l.length} keys named ${REC_EV} on ${MODEL}, want one`);
+    const e = rec.uiin;
+    rec.uiin = [...at.get(l[0])];
+    if (other) other.uiin = e;
+  }
   for (const c of CONTROLS) {
     if (!c.uiin) continue;
     if (c.uiin[3] === MODE_DIAL_CODE) { c.uiin = [MODE_DIAL.group, ...groups[MODE_DIAL.group].entries[0]]; continue; }

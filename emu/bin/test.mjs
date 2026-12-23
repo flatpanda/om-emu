@@ -348,8 +348,8 @@ if (take("movie observers under camapp 2")) {
   bad += mo.bad.length;
 }
 // RECORDING_MOVIE's function direct id read from each build's function name table (fact func_movie, src/fw/facts.mjs
-// funcMovie): REC twice on E137, E142 and E134, each in a process of its own, S-RELSEQ's recording started by the id
-// (test_movieid.mjs MOVIE_ID_BODIES, docs/hle-gaps/4.5.md 4.5.3)
+// funcMovie): REC twice on nine bodies, each in a process of its own, S-RELSEQ's recording started by the id, its post
+// to CPU 2 answered through the body's own rings (test_movieid.mjs MOVIE_ID_BODIES, docs/hle-gaps/4.5.md 4.5.3, 4.5.4)
 if (take("RECORDING_MOVIE's id per body")) {
   const { MOVIE_ID_BODIES } = await import('../test/test_movieid.mjs');
   const runs = await Promise.all(MOVIE_ID_BODIES.map(async (m) => {

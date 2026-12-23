@@ -4665,29 +4665,55 @@ export function dcfCounts(img) {
 //   all's: with the option bit 0x10 the edit's walk keeps every picture whose Exif Rating (tag 0x4746) is +20 or
 //   more (0x508734aa, 0x50873fbc; S-MDACTRL's rating-exclusive erase all, command 6). An image without it gives
 //   rating_erase null.
-// The entry of each is the greatest call target within API_ENTRY bytes before its id's load. One load of each id
-// in d0 on 17 images, none on E118 and E120 (X, a byte scan; E144's and E130's functions read as E143's, D: E144
-// 0x502dfa9f.., E130 0x502d7450..). Returns {object_delete, attribute, erase_all, unlock_all, rating_erase}, or null where the first two ids are
-// not loaded; throws for an id loaded twice, a load with no call target before it, or a function without its code or
-// its read within API_BODY bytes of whole instructions.
+// The entry of each is the greatest call target within API_ENTRY bytes before its id's load that starts a function. One
+// load of each id in d0 on 17 images, none on E118 and E120 (X, a byte scan; E144's and E130's functions read as E143's, D: E144
+// 0x502dfa9f.., E130 0x502d7450..).
+// Those two builds trace with the function's name instead of the id (`mov 1,d0; mov NAME,a0; call`, D: E118
+// 0x502babe1, "api_picfile_Erase_Object"), which the other images but E122 do not hold (X); E122 loads both, in the
+// same functions. So where an image loads neither of the first two ids, each function is the one that loads its name:
+// - api_picfile_Erase_Object (E118 0x502babdd, E120 0x502af026) is the object delete, E143's instruction for
+//   instruction but for the traces: parts 1, 2, 3 to the options 4, 2, 1 and code 40, else 0 and 33 (0x502bac3a);
+// - api_picfile_Get_AttrObject (0x502bad05, 0x502af15c) reads the byte +89 (0x502bad2b, 0x502af182; E120's clears
+//   bit 0 on a medium whose state, its 0x502abde6, is 2);
+// - api_picfile_EraseAll_Object (0x502bac7c, 0x502af0cc) sends 37 (0x502bacc5, 0x502af115);
+// - api_picfile_LockAll_Object (0x502bb4f6, 0x502af9f1) sends 35 for d1 1, else 36, with the option 0x40000, in d1
+//   (`mov 35,d1; bra; mov 36,d1`, 0x502bb55d, 0x502afa58), after a `mov 36,d1` that is its block's length.
+// The rating's erase has no name there and is null.
+// Returns {object_delete, attribute, erase_all, unlock_all, rating_erase}, or null where neither the first two ids nor
+// their names are loaded; throws for an id or a name loaded twice, a load with no call target before it, or a function
+// without its code or its read within API_BODY bytes of whole instructions.
 const API_OBJECT_DELETE = 0x7000F, API_ATTRIBUTE = 0x70012, API_ERASE_ALL = 0x70010, API_UNLOCK_ALL = 0x70025, API_RATING_ERASE = 0x7004E, API_ENTRY = 0x20, API_BODY = 0x200;
+const API_NAMES = new Map([[API_OBJECT_DELETE, 'Erase_Object'], [API_ATTRIBUTE, 'Get_AttrObject'], [API_ERASE_ALL, 'EraseAll_Object'], [API_UNLOCK_ALL, 'LockAll_Object']]);
 const DCFED_OBJ_DEL = 0x21, DCFED_OBJ_UNLOCK = 0x24, DCFED_ALL_DELETE = 0x25, FNODE_ATTR = 89;
+const LOCK_OR_UNLOCK = [0x85, DCFED_OBJ_UNLOCK - 1, 0xca, 0x04, 0x85, DCFED_OBJ_UNLOCK];   // mov 35,d1; bra; mov 36,d1
 export function pictureErase(img) {
   const rule = 'pictureErase', D = (o) => h8(0x50000000 + o);
+  const idLoad = (id) => oneAt(img, [0xfc, 0xcc, ...le32(id)], rule, `loads of the API id 0x${id.toString(16)} in d0`);
+  const nameLoad = (id) => {
+    if (!API_NAMES.has(id)) return null;
+    const { base } = imageBase(img), name = `api_picfile_${API_NAMES.get(id)}`;
+    const at = findString(img, name, { nul: true, after: true }).flatMap((o) => loadsOf(img, (base + o) >>> 0));
+    if (at.length > 1) throw new Error(`${rule}: ${at.length} loads of ${name} (${at.map(D).join(', ')}), want one`);
+    return at.length ? at[0] : null;
+  };
+  const named = idLoad(API_OBJECT_DELETE) === null && idLoad(API_ATTRIBUTE) === null, loadOf = named ? nameLoad : idLoad;
+  // a function's entry: right after another's return, or after its own `movm [..],(sp); add -n,sp` (callScan reads calls
+  // at every byte, so a target can lie inside an instruction: E122's 0x502d735c, X)
+  const starts = (o) => isRet(img, o - 3) || (img[o - 5] === 0xcf && img[o - 3] === 0xf8 && img[o - 2] === 0xfe);
   const fn = (id, what, has) => {
-    const load = oneAt(img, [0xfc, 0xcc, ...le32(id)], rule, `loads of the API id 0x${id.toString(16)} in d0`);
+    const load = loadOf(id);
     if (load === null) return null;
     const { to } = callScan(img);
     let entry = -1;
-    for (let i = 0; i < to.length; i++) if (to[i] <= load && to[i] > load - API_ENTRY && to[i] > entry) entry = to[i];
-    if (entry < 0) throw new Error(`${rule}: no call target within 0x${API_ENTRY.toString(16)} bytes before the id's load at ${D(load)}`);
+    for (let i = 0; i < to.length; i++) if (to[i] <= load && to[i] > load - API_ENTRY && to[i] > entry && starts(to[i])) entry = to[i];
+    if (entry < 0) throw new Error(`${rule}: no function's call target within 0x${API_ENTRY.toString(16)} bytes before the ${named ? 'name' : 'id'}'s load at ${D(load)}`);
     for (let q = entry; q < entry + API_BODY; q += insnLength(img[q], img[q + 1])) if (has(q)) return 0x50000000 + entry;
-    throw new Error(`${rule}: the function at ${D(entry)} (API id 0x${id.toString(16)}) has no ${what} within 0x${API_BODY.toString(16)} bytes`);
+    throw new Error(`${rule}: the function at ${D(entry)} (API ${named ? API_NAMES.get(id) : `id 0x${id.toString(16)}`}) has no ${what} within 0x${API_BODY.toString(16)} bytes`);
   };
   const del = fn(API_OBJECT_DELETE, "`mov 33,d0` (the DCF edit's object delete)", (q) => img[q] === 0x80 && img[q + 1] === DCFED_OBJ_DEL);
   const attr = fn(API_ATTRIBUTE, "`movbu (89,aN),dM` (the fnode's attribute)", (q) => img[q] === 0xf8 && (img[q + 1] & 0xf0) === 0x40 && img[q + 2] === FNODE_ATTR);
   const all = fn(API_ERASE_ALL, "`mov 37,d0` (the DCF edit's ALL_DELETE)", (q) => img[q] === 0x80 && img[q + 1] === DCFED_ALL_DELETE);
-  const unlock = fn(API_UNLOCK_ALL, "`mov 36,d0` (the DCF edit's OBJ_UNLOCK)", (q) => img[q] === 0x80 && img[q + 1] === DCFED_OBJ_UNLOCK);
+  const unlock = fn(API_UNLOCK_ALL, "`mov 36,d0` (the DCF edit's OBJ_UNLOCK)", (q) => (img[q] === 0x80 && img[q + 1] === DCFED_OBJ_UNLOCK) || (named && bytesAt(img, q, LOCK_OR_UNLOCK)));
   const rating = fn(API_RATING_ERASE, "`mov 37,d0` (the DCF edit's ALL_DELETE)", (q) => img[q] === 0x80 && img[q + 1] === DCFED_ALL_DELETE);
   return del === null || attr === null ? null : { object_delete: del, attribute: attr, erase_all: all, unlock_all: unlock, rating_erase: rating };
 }

@@ -48,7 +48,7 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
+import { pictureErase, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
 import { PLAY_ISSUE_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
@@ -1406,15 +1406,19 @@ const RESEND_FOUND = { E143: 0x503EC117, E144: 0x502CE574, E139: 0x502CBCDB, E13
   E125: 0x502D85C4, E130: 0x502C8BDB, E118: undefined };
 // The picture file API's object delete and attribute (erase; src/fw/facts.mjs pictureErase), as read (D: E144's code 33
 // at 0x502dfb7a and its fnode +89 read at 0x502dfe5a, E130's at 0x502d7564 and 0x502d7899, each after its API id's
-// load as E143's), and none on E118 and E120, which load neither id (X: a byte scan). The unlock all (id 0x70025) on
-// the 17 others, the rating-exclusive erase all (id 0x7004e) on E143, E146, E147 and E148 alone (X, 2026-11-22: the
-// rule on every body; E146 0x503fb432 and 0x503fe7db, E147 0x504092a8 and 0x5040c651, each the call its
+// load as E143's), and E118's and E120's by the functions' names, which their builds load instead of the ids (D: E118's
+// code 33 at 0x502bac3a and its fnode +89 read at 0x502bad2b, E120's at 0x502af083 and 0x502af182). The unlock all (id
+// 0x70025, LockAll_Object) on all 19, the rating-exclusive erase all (id 0x7004e) on E143, E146, E147 and E148 alone
+// (X, 2026-11-22: the rule on every body; E146 0x503fb432 and 0x503fe7db, E147 0x504092a8 and 0x5040c651, each the call
+// its
 // executeUnlockAllStart and executeRatingExclusiveEraseAllStart make, D: E146 0x50cfc533 and 0x50cfc605, E147
 // 0x50d07afc and 0x50d07bce)
 const ERASE_FOUND = { E143: ERASE_E143, E144: { object_delete: 0x502DFAA5, attribute: 0x502DFDE3, erase_all: 0x502DFC28, unlock_all: 0x502E13BD, rating_erase: null },
   E130: { object_delete: 0x502D7450, attribute: 0x502D7809, erase_all: 0x502D762C, unlock_all: 0x502D9143, rating_erase: null },
   E146: { object_delete: 0x503F9B1B, attribute: 0x503F9E58, erase_all: 0x503F9C9D, unlock_all: 0x503FB432, rating_erase: 0x503FE7DB },
-  E147: { object_delete: 0x50407991, attribute: 0x50407CCE, erase_all: 0x50407B13, unlock_all: 0x504092A8, rating_erase: 0x5040C651 }, E118: null, E120: null };
+  E147: { object_delete: 0x50407991, attribute: 0x50407CCE, erase_all: 0x50407B13, unlock_all: 0x504092A8, rating_erase: 0x5040C651 },
+  E118: { object_delete: 0x502BABDD, attribute: 0x502BAD05, erase_all: 0x502BAC7C, unlock_all: 0x502BB4F6, rating_erase: null },
+  E120: { object_delete: 0x502AF026, attribute: 0x502AF15C, erase_all: 0x502AF0CC, unlock_all: 0x502AF9F1, rating_erase: null } };
 // The SD card's HLS media status word (media_status; src/fw/facts.mjs mediaStatus), as read (D: the setter's medium 4
 // store, E144 0x5084940a, E137 0x507b72ef, E130 0x506ff7fd, E122 0x506a75e9; the map had E137's, E130's and E122's 8
 // bytes low, on the second slot's word)
@@ -1688,6 +1692,17 @@ export function factsTests() {
     if (got.menu?.task !== undefined && PORTS[code]) ok(PORTS[code][0x5115BA0C] === got.menu.task, `${code}: A() of the GUI task ${hx(PORTS[code][0x5115BA0C])}, the rule's ${hx(got.menu.task)}`);
     if (Object.hasOwn(MM_INIT_FOUND, code)) ok(got.mm_init === MM_INIT_FOUND[code], `${code}: mm_init ${hx(got.mm_init ?? got)}, found ${hx(MM_INIT_FOUND[code])}`);
     if (Object.hasOwn(ERASE_FOUND, code)) ok(same(got.erase, ERASE_FOUND[code]), `${code}: erase ${hx(got.erase === undefined ? got : got.erase)}, found ${hx(ERASE_FOUND[code])}`);
+    // controls: E122 loads both the ids and the names, and without the first two ids its names give the same functions;
+    // on E118 another name for the object delete leaves no erase, and another code in it is refused
+    if (code === 'E122' || code === 'E118') {
+      const erase = (...bytes) => { const b = new Uint8Array(img); for (const [o, was, to] of bytes) { ok(b[o] === was, `${code} control: byte 0x${o.toString(16)} is 0x${b[o].toString(16)}`); b[o] = to; } try { return pictureErase(b); } catch (e) { return e.message; } };
+      if (code === 'E122') { const e = erase([0x2D7235, 0x0F, 0xFF], [0x2D746C, 0x12, 0xFF]); ok(same(e, got.erase), `E122 control: without the ids the names give ${hx(e)}`); }
+      else {
+        const e = erase([0x3AB4DD, 0x45, 0x46]), c = erase([0x2BAC3B, 0x21, 0x22]);
+        ok(e === null, `E118 control: no api_picfile_Erase_Object, erase ${hx(e)}`);
+        ok(/API Erase_Object\) has no `mov 33,d0`/.test(c), `E118 control: the code 33 changed: ${hx(c)}`);
+      }
+    }
     if (Object.hasOwn(MEDIA_STATUS_FOUND, code)) ok(got.media_status === MEDIA_STATUS_FOUND[code], `${code}: media_status ${hx(got.media_status ?? got)}, found ${hx(MEDIA_STATUS_FOUND[code])}`);
     // the port places E143's media status word at the rule's (bin/port.mjs, how 'status-setter')
     if (got.media_status !== undefined && PORTS[code]) ok(PORTS[code][MEDIA_STATUS_E143] === got.media_status, `${code}: A() of the media status ${hx(PORTS[code][MEDIA_STATUS_E143])}, the rule's ${hx(got.media_status)}`);

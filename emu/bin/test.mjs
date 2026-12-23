@@ -47,11 +47,11 @@
 // family (S2's file with its header maker's Exif) and SDXC cards on E143 (test_storage.mjs), the host's card writer and the
 // firmware mounting what it wrote on E143 and E147 (test_cardfs.mjs), a power-on with no card and the media status
 // around a removal on E143 and E147 (test_nocard.mjs), the MCP server with a camera on E143 (test_mcp.mjs), INFO's still information
-// in playback with two pictures, RIGHT, LEFT, OK's wizard, INFO's three views and the erase or its refusal on the 19
-// bodies (test_playinfo.mjs), the erase in playback natively on fifteen bodies and its refusal on the four others
-// (test_erase.mjs), turned pictures in playback on E143, E146 and E147 (test_playrotate.mjs),
-// the playback menu's Erase All natively on E143, E146, E147 and E148 (test_eraseall.mjs), its Copy All to
-// the second card natively on E143, E146, E139, E125 and E134 (test_copyall.mjs), the creative dial refused on E143 and turned on E147 (test_cdial.mjs), the still / movie switch
+// in playback with two pictures, RIGHT, LEFT, OK's wizard, INFO's three views and the erase on the 19 bodies
+// (test_playinfo.mjs), the erase in playback natively on the 19 bodies (test_erase.mjs), turned pictures in playback on
+// E143, E146 and E147 (test_playrotate.mjs), the playback menu's Erase All natively on E143, E146, E147 and E148 (test_eraseall.mjs), its Copy All to the second card natively on E143, E146,
+// E139, E125 and E134 (test_copyall.mjs), the creative dial refused on E143 and turned on E147 (test_cdial.mjs),
+// the still / movie switch
 // refused on E143 and moved on E147 (test_smswitch.mjs), the E-P7's Shortcut button refused on E143 and opening the
 // Colour Profile page on E142 (test_shortcut.mjs), the display switch both ways with a shot on each display and
 // the TFT's frame at idle on E146 and E147, LV in S2's rec view on all three (test_dispswitch.mjs), the scripted session through

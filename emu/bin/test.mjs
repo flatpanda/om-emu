@@ -749,14 +749,27 @@ if (take("the recording time under REC at Movie (E143 default)")) {
 }
 // the movie standby's time left and time code on E143's default (test_moviedial.mjs movieTimeLeftSession;
 // docs/hle-gaps/4.3.md 4.3.52): getMovieCountdownTime's time left is the movie time query's +0, DCF remain's words
-// from the card's free space (whole 8 MiB), lower with a file over part of the card; forcing getTime's time left
-// leaves the item, forcing the countdown's redraws it; the time code's seconds and frame redraw the time code item
+// from the card's free space (whole 4 MiB units less one), lower with a file over part of the card; forcing getTime's
+// time left leaves the item, forcing the countdown's redraws it; the time code's seconds and frame redraw its item
 if (take("the movie standby's time left (E143 default)")) {
   const { movieTimeLeftSession } = await import('../test/test_moviedial.mjs');
   const tl = await movieTimeLeftSession();
   console.log(`the movie standby's time left (E143 default): ${tl.checks - tl.bad.length}/${tl.checks}`);
   tl.bad.forEach((x) => console.log('  ', x));
   bad += tl.bad.length;
+}
+// the movie's time left computed and counting down on E143's default (test_moviedial.mjs movieRemainCalcSession and
+// movieTimeLeftRecSession; docs/hle-gaps/4.3.md 4.3.65): 0x5044871c called in seven movie modes against the image's rate
+// tables; while recording one second off per second through the movie module's own store (S-MOVLEFT), the control the
+// mutant no-movleft
+if (take("the movie's time left while recording (E143 default)")) {
+  const { movieRemainCalcSession, movieTimeLeftRecSession } = await import('../test/test_moviedial.mjs');
+  for (const [what, run] of [['computed', movieRemainCalcSession], ['while recording', movieTimeLeftRecSession]]) {
+    const r = await run();
+    console.log(`the movie's time left ${what} (E143 default): ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    bad += r.bad.length;
+  }
 }
 // what S-MOVFRAMES stands for (test_moviedial.mjs movieFramePathSession; docs/hle-gaps/4.3.md 4.3.51): recording on
 // E143's default, the through request 7's event slots never run (no notifier, no slot +4 or +12 of TAKE_MOV's record,

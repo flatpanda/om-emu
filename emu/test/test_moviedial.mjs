@@ -75,12 +75,18 @@
 //                  counting; the copy written as a set-up would (code 60, 750 frames) gives 12 s recorded and redraws
 //                  the counter's box; written back, 0 s again
 //   movieTimeLeftSession (E143, the default) the movie standby's time left and time code (docs/hle-gaps/4.3.md
-//                  4.3.52): one 8 GiB card, blank, then with a file over 30000 of its free clusters: the GUI's
+//                  4.3.52): one 8 GiB card, blank, then with a file over 30100 of its free clusters: the GUI's
 //                  getMovieCountdownTime draws the movie time query's +0, DCF remain's word, which the movie module's
-//                  remain query computes from the card's free space (in whole 8 MiB): lower in proportion on the part
+//                  remain query computes from the card's free space (whole 4 MiB units less one): lower on the part
 //                  filled card, the item redrawn; the record filled by 0x5045ada2 (the copy's +716 at 0), the time
 //                  code 0. The controls: getTime's time left forced leaves the item, the countdown's forced redraws it;
 //                  the time code's store written redraws the time code item alone
+//   movieRemainCalcSession (E143, the default; docs/hle-gaps/4.3.md 4.3.65) the time left's computation (0x5044871c)
+//                  called through the debug API's call op in seven movie modes at two free spaces, against the same
+//                  arithmetic from the image's tables; the control: a rate table read one column off does not match
+//   movieTimeLeftRecSession (E143, the default and the mutant no-movleft; 4.3.65) the time left while recording: down
+//                  by one a second through the movie module's own store (S-MOVLEFT), the setting 15209 1 from REC to
+//                  the stop, back to the card's value after it, held at 0; the control keeps the standby's value
 //   movieFramePathSession (E143, the default and the mutant no-movframes) what S-MOVFRAMES stands for
 //                  (docs/hle-gaps/4.3.md 4.3.51): recording, the through request 7 is open with TAKE_MOV's record's
 //                  frame callbacks installed behind its event slots (slot +4 at 0x62a415dc, its wrapper at
@@ -106,7 +112,7 @@
 //                  time query gives 2, 0.5, 2 and 1 seconds of clip per second of lab time, through its other variant
 //                  at 120. The control: the mutant no-movframes, 0 s recorded. Units: the pairs whose kind is no speed
 //                  of theirs, a rate and a code without a kind refused
-//   node emu/test/test_moviedial.mjs [session|control|rec|recp|power|probe|time|left|frames|sq]
+//   node emu/test/test_moviedial.mjs [session|control|rec|recp|power|probe|time|left|calc|leftrec|frames|sq]
 import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
@@ -328,7 +334,7 @@ export async function movieRecSession() {
           ok(hits.start === 1 && hits.mstart === 1 && acked(l1, 30).length === 1, `${tag}: the recorder starts once, api_movie's start once, TAKE_FUNC 30 answered by S-MODACK: ${JSON.stringify(hits)}, ${acked(l1, 30).length} reply`);
           ok(has(first, PHASE_MOV_FINISH, REC_STARTED) && p1 === PHASE_MOV_RECORDING, `${tag}: 340 in MOV_READY_FINISH (114), then MOV_RECORDING (115) to the second REC: ${JSON.stringify(events(first).slice(0, 10))}, phase ${p1}`);
           const d12 = differing(f1, f2);
-          ok(standby.every((f) => !like(f, f1)) && d12.length > 0 && d12.every(recBox), `${tag}: the GUI's REC screen is up while recording and its counter counts (S-MOVFRAMES, 4.3.47): one frame 1 s apart differs in the counter's box alone (${d12.filter(recBox).length} of ${d12.length} pixels)`);
+          ok(standby.every((f) => !like(f, f1)) && d12.some(recBox) && d12.every((i) => recBox(i) || leftBox(i)), `${tag}: the GUI's REC screen is up while recording and its counter counts (S-MOVFRAMES, 4.3.47): one frame 1 s apart differs in the counter's box and the time left's (S-MOVLEFT, 4.3.65) alone (${d12.filter(recBox).length} and ${d12.filter(leftBox).length} of ${d12.length} pixels)`);
           ok(has(second, PHASE_MOV_RECORDING, REC_STOP) && hits.mstop === 1 && acked(l2, 31).length === 1 && has(second, PHASE_MOV_STOP, REC_STOPPED),
             `${tag}: the second REC is 1097 in 115, api_movie's stop (TAKE_FUNC 31, S-MODACK's reply), 341 in 117: ${JSON.stringify(events(second).slice(0, 10))}, ${JSON.stringify(hits)}`);
           ok(p2 === PHASE_STILL && second.findIndex(([p]) => p === PHASE_STILL) > second.findIndex(([p, e]) => p === PHASE_MOV_STOP && e === REC_STOPPED) && sync(l2, 7).length === 1,
@@ -761,7 +767,7 @@ export async function movieRecTimeSession() {
       lab.observe(GET_TIME, () => { path = null; }, 'test: getTime');
       lab.observe(GET_MOVIE_TIME, () => { path = 'movie'; }, 'test: getMovieTime');
       lab.observe(GET_MOVIE_TIME_MEDIA, () => { path = 'media'; }, 'test: getMovieTimeInMedia');
-      lab.observe(GET_TIME_OUT, (l, r) => { polls.push({ t: lab.lab_time(), path, left: l.sim.u32((r.sp >>> 0) + 44) >>> 0, rec: l.sim.u32((r.sp >>> 0) + 40) >>> 0, st: l.sim.u32(SHOOT_STATE_MOVIE) >>> 0 }); }, 'test: getTime\'s outputs');
+      lab.observe(GET_TIME_OUT, (l, r) => { polls.push({ t: lab.lab_time(), path, left: l.sim.u32((r.sp >>> 0) + 44) >>> 0, rec: l.sim.u32((r.sp >>> 0) + 40) >>> 0, word: l.sim.u32(REMAIN_WORDS + 4) >>> 0, st: l.sim.u32(SHOOT_STATE_MOVIE) >>> 0 }); }, 'test: getTime\'s outputs');
       lab.observe(RECORDED_RET, (l, r) => { recorded.push(r.d0 >>> 0); }, 'test: api_movie\'s recorded time');
       lab.observe(MOVIE_SETUP, () => { hits.setup += 1; }, 'test: the movie module\'s set-up');
       lab.observe(TAKE_MOV_STEP, () => { hits.step += 1; }, 'test: TAKE_MOV\'s bit 1 step');
@@ -787,22 +793,25 @@ export async function movieRecTimeSession() {
       const f2 = frame(), during = polls.splice(0), rret = recorded.splice(0), ms = (lab.lab_time() - ta) / 1e6, d12 = differing(f1, f2);
       ok(during.length >= Math.floor(ms / 200) - 1 && during.every((p) => p.path === 'movie' && p.st === 1),
         `${tag}: recording, the GUI polls getTime every 200 ms with getMovieTime (state word 10 at 1, START_SHOOTING_MOVIE): ${span(during)} in ${ms} ms`);
-      ok(hits.setup === 0 && hits.step === 0 && hits.post108 === 0 && hits.send1325 === 0,
-        `${tag}: the movie module's set-up and TAKE_MOV's take step do not run, no notification 1325 and no UPDATE_SHOOTING_TIME (108): ${JSON.stringify(hits)}`);
+      // S-MOVLEFT's callback publishes the display event 0x04070100 once a second, which sends 1325 and posts 108 (4.3.65)
+      const secs = counted ? ca.movleft_seconds : 0;
+      ok(hits.setup === 0 && hits.step === 0 && hits.post108 === secs && hits.send1325 === secs && (counted ? secs >= 2 : true),
+        `${tag}: the movie module's set-up and TAKE_MOV's take step do not run, one notification 1325 and one UPDATE_SHOOTING_TIME (108) per second taken off the time left (${secs}): ${JSON.stringify(hits)}`);
       const [code, frames] = info();
       if (counted) {
         // each poll's recorded time is the whole seconds of the frames at 59.94 fps counted from api_movie's start up
-        // to the poll, and the time left goes down by as much (getMovieTime: left = total - recorded, 4.3.46)
+        // to the poll, and the time left is the remain word less it (getMovieTime: left = total - recorded, 4.3.46; the
+        // word goes down by one a second itself, S-MOVLEFT, 4.3.65)
         const want = (p) => Math.floor(Math.floor((p.t - t0) / 1e9 * (60000 / 1001)) / (60000 / 1001));
-        const off = during.filter((p) => p.rec !== want(p) || p.left !== left - p.rec);
+        const off = during.filter((p) => p.rec !== want(p) || p.left !== p.word - p.rec);
         ok(t0 !== null && t0 < ta && off.length === 0 && during.at(-1).rec >= 2 && during.at(-1).rec > during[0].rec,
-          `${tag}: getTime's recorded time follows lab time from api_movie's start (${during.map((p) => `${p.rec}@${((p.t - t0) / 1e9).toFixed(2)}`).join(' ')}), the time left ${left} s less it: ${off.length} off`);
+          `${tag}: getTime's recorded time follows lab time from api_movie's start (${during.map((p) => `${p.rec}@${((p.t - t0) / 1e9).toFixed(2)}`).join(' ')}), the time left the remain word (${[...new Set(during.map((p) => p.word))]}, from ${left}) less it: ${off.length} off`);
         ok(rret.length >= during.length && rret.at(-1) === during.at(-1).rec * 600 && rret.every((v, i) => i === 0 || v >= rret[i - 1]),
           `${tag}: api_movie's recorded time (1/600 s) grows with the polls: ${[...new Set(rret)]}`);
         const fnow = Math.floor((lab.lab_time() - t0) / 1e9 * (60000 / 1001));
         ok(code === 60 && Math.abs(frames - fnow) <= 12 && errs() === e0,
           `${tag}: the movie info holds the movie module's rate code ${code} (60, 59.94 fps) and ${frames} frames (${fnow} at lab now), and the query logs no 0x39000903 (${errs() - e0})`);
-        ok(d12.length > 0 && d12.every(recBox), `${tag}: the REC counter counts: two frames 2 s apart differ in its box alone (${d12.filter(recBox).length} of ${d12.length} pixels)`);
+        ok(d12.some(recBox) && d12.some(leftBox) && d12.every((i) => recBox(i) || leftBox(i)), `${tag}: the REC counter and the time left count: two frames 2 s apart differ in their boxes alone (${d12.filter(recBox).length} and ${d12.filter(leftBox).length} of ${d12.length} pixels)`);
         ok(x.pl.stand_ins_in_use().includes('S-MOVFRAMES'), `${tag}: the status lists S-MOVFRAMES: ${x.pl.stand_ins_in_use().filter((n) => /MOV/.test(n))}`);
         rec(); idle(1500);
         const kept = info()[1], tstop = ca.movframes?.stopped ?? null;
@@ -855,7 +864,9 @@ export async function movieRecTimeSession() {
 // The time left item's box and the time code item's box on the 900 x 600 frame, the getTime output (0x50adda40, (44,sp))
 const CD_QUERY_RET = 0x503f3dda, CD_OUT = 0x503f3e2a, REMAIN_QUERY = 0x5042dacb, REMAIN_STORE = 0x5045c4ac, REMAIN_WORDS = 0xa32ed404;
 const FILL_RECORD = 0x5045ada2, FILL_RECORD_716 = 0x5045ae5d, TIME_CODE_FILL = 0x5044f25f, TC_SEC = 0xa32ec7c0, TC_FRAME = 0xa32ec7c4;
-const LEFT_FLAG = 15209, FILE_CLUSTERS = 30000, UNIT = 16384;
+// The card's space DCF remain passes: the free allocation units (UNIT sectors, the volume's 128 clusters) less one for
+// its reserve of some 50 clusters (0x5088825f). FILE_CLUSTERS leaves an odd unit count, so whole 8 MiB would not match
+const LEFT_FLAG = 15209, FILE_CLUSTERS = 30100, UNIT = 8192;
 const leftBox = (i) => i % 900 >= 300 && i % 900 < 480 && Math.floor(i / 900) < 40;
 const tcBox = (i) => i % 900 >= 60 && i % 900 < 300 && Math.floor(i / 900) >= 45 && Math.floor(i / 900) < 85;
 const boxOf = (f, box) => f.filter((_, i) => box(i));
@@ -932,16 +943,134 @@ export async function movieTimeLeftSession() {
     const a = await level('a blank 8 GiB card formatted at the start', false);
     for (const k of ['state', 'selected', 'bus4']) card[k] = { state: 'idle', selected: false, bus4: false }[k];
     const freeA = free(), filled = openCardFs(cardDevice(card)).fill('PART.BIN', { clusters: FILE_CLUSTERS }), freeB = free();
-    const spc = openVolume((lba, n) => card.read(lba, n)).spc, units = (f) => Math.floor(f * spc / UNIT) * UNIT;
+    const spc = openVolume((lba, n) => card.read(lba, n)).spc, units = (f) => (Math.floor(f * spc / UNIT) - 1) * UNIT;
     const b = await level(`the card with ${FILE_CLUSTERS} clusters taken`, true);
     const want = Math.floor(a.left * freeB / freeA);
     ok(filled.clusters === FILE_CLUSTERS && freeB === freeA - FILE_CLUSTERS && b.left < a.left && Math.abs(b.left - want) <= 1,
       `the time left follows the card's free space: ${a.left} s at ${freeA} free clusters, ${b.left} s at ${freeB} (${want} in proportion)`);
-    // the space DCF remain passes is the free space in sectors, in whole 8 MiB (16384 sectors) down: X at both levels
+    // the space DCF remain passes is the free allocation units less one, in sectors: X at both levels
     ok(a.space.length === 1 && b.space.length === 1 && a.space[0] === units(freeA) && b.space[0] === units(freeB) && b.space[0] < a.space[0],
-      `the remain query's space (DCF remain's): ${a.space} and ${b.space} sectors, the free clusters' ${freeA * spc} and ${freeB * spc} in whole 8 MiB down (${units(freeA)}, ${units(freeB)})`);
+      `the remain query's space (DCF remain's): ${a.space} and ${b.space} sectors, the free clusters' ${freeA * spc} and ${freeB * spc} in whole units of 4 MiB down, less one (${units(freeA)}, ${units(freeB)})`);
     ok(!same(boxOf(a.f0, leftBox), boxOf(b.f0, leftBox)), 'the time left item differs between the two fill levels');
   } catch (e) { bad.push(`the time left: ${e.message.slice(0, 800)}`); checks++; }
+  return { checks, bad };
+}
+
+// The time left's computation (docs/hle-gaps/4.3.md 4.3.65), E143's: 0x5044871c (d0 the copy's recording byte, a0 a
+// block: +0 the slot, +2 the resolution code, +4 the free space in sectors, +8 the free DCF file count; it answers +16
+// the header in sectors, +20 the bytes a second, +32 the time left in 1/600 s), the property read and set (d0 the
+// object, d1 the element), the movie mode's object and its columns, the codec's and the sound's objects; the tables
+// (run time, main block): bits a second by resolution column (40 bytes), rate (8) and long GOP (4) for codec 0 and 1,
+// those of a speed movie by rate, the sound's bits a second and the header's bytes by column (60) and rate (12)
+const REMAIN_CALC = 0x5044871c, PROP_READ = 0x500417da, PROP_WRITE = 0x5004188b, RESERVE = 0x5045558b, FS_KIND = 0x504556cf;
+const MODE_OBJ = 0xf021, RES_OBJ = 0xf031, SIZE_OBJ = 0xf041, FPS_OBJ = 0xf061, SPEED_OBJ = 0x6c22, CODEC_OBJ = 0x6c31, SOUND_OBJ = 0x1d61;
+const RATES = [0x606d9840, 0x606d9908], SPEED_RATES = [0x606d98e0, 0x606d99a8], SOUND_RATES = 0x60358de4, HEADERS = 0x606d99d0;
+const RES_COL = { 9: 0, 8: 0, 6: 1, 3: 2 }, FPS_ROW = { 60: 0, 50: 1, 30: 2, 25: 3, 24: 4, 23: 4 };
+const FILE_LIMIT = 8388608, FILE_SPARE = 81920;
+export async function movieRemainCalcSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage } = await import('../checks/lib/env.mjs');
+  const { IMAGE_BASE } = await import('../src/fw/model.mjs');
+  const { openSession } = await import('../host/session.mjs');
+  const img = loadImage(), dv = new DataView(img.buffer, img.byteOffset, img.byteLength), word = (a) => dv.getUint32(a - IMAGE_BASE, true);
+  const s = await openSession({ model: MODEL, say: () => {} });
+  try {
+    s.step('wait:1500');
+    const call = (q) => {
+      const r = s.input({ type: 'debug', op: 'call', limit: 5000000, ...q }), d = r.debug ?? r;
+      if (!d.ok || d.end !== 'return') throw new Error(`the call of 0x${q.fn.toString(16)}: ${JSON.stringify(d.error ?? d).slice(0, 300)}`);
+      return d;
+    };
+    const get = (id, i = 0) => Number(call({ fn: PROP_READ, regs: { d0: id, d1: i, a0: 0 } }).regs.d0) >>> 0;
+    const calc = (res, free) => {
+      const r = call({ fn: REMAIN_CALC, regs: { d0: 0, a0: 'scratch' }, scratch: 64, mem: [['scratch+2', Buffer.from([res, 0]).toString('hex')], ['scratch+4', `=${free}`], ['scratch+8', '=8999100']], read: [['scratch', 36]] });
+      const b = Buffer.from(r.reads[0].hex, 'hex');
+      return { ret: Number(r.regs.d0) & 0xffff, header: b.readUInt32LE(16), rate: b.readUInt32LE(20), left: b.readUInt32LE(32) / 600 };
+    };
+    const sectors = (b) => Math.ceil(b / 512);
+    const reserve = Number(call({ fn: RESERVE, regs: { d0: 0 } }).regs.d0) >>> 0, fs = Number(call({ fn: FS_KIND, regs: { d0: 0 } }).regs.d0) & 0xffff;
+    ok(fs === 2 && reserve === 4194304, `the card is FAT32 (kind ${fs}, a file's limit ${FILE_LIMIT} sectors), its reserve one unit of ${reserve} bytes`);
+    // the firmware's arithmetic: the video's rate and 3 % over it plus the sound's, in bytes; each 4 GiB file's header
+    // and 40 MiB are taken off, and the reserve; whole seconds. shift: the control's, a rate column off
+    const seconds = (m, free, shift = 0) => {
+      const speed = get(SPEED_OBJ, m), codec = get(CODEC_OBJ) === 1 ? 1 : 0, col = RES_COL[get(RES_OBJ, m)], row = FPS_ROW[get(FPS_OBJ, m)], gop = get(SIZE_OBJ, m) === 5 ? 0 : 4;
+      const bits = speed ? word(SPEED_RATES[codec] + row * 8 + (speed >= 200 ? 0 : 4)) : word(RATES[codec] + col * 40 + ((row + shift) % 5) * 8 + gop);
+      const rate = (Math.floor(bits / 100) * 103 + word(SOUND_RATES + (speed === 0 && get(SOUND_OBJ) === 1 ? 8 : 0))) >>> 3, header = sectors(word(HEADERS + col * 60 + row * 12));
+      const left = free <= sectors(reserve) + header + FILE_SPARE ? 0 : Math.floor((free - Math.ceil(free / FILE_LIMIT) * (FILE_SPARE + header) - sectors(reserve)) / sectors(rate));
+      return { bits, rate, header, left };
+    };
+    const mode0 = get(MODE_OBJ), got = {};
+    try {
+      for (const m of [0, 1, 2, 3, 5, 7, 8]) for (const free of [16646144, 14721024]) {
+        call({ fn: PROP_WRITE, regs: { d0: MODE_OBJ, d1: 0, a0: 0, a1: m } });
+        const c = calc(get(RES_OBJ, m), free), w = seconds(m, free);
+        (got[m] ??= []).push(c.left);
+        ok(get(MODE_OBJ) === m && c.ret === 0 && c.rate === w.rate && c.header === w.header && c.left === w.left,
+          `movie mode ${m} at ${free} free sectors: ${JSON.stringify(c)}, computed ${JSON.stringify(w)}`);
+        if (m === 7 && free === 16646144) ok(seconds(m, free, 3).left !== c.left, `the control: mode 7 with another rate's row does not give ${c.left} s`);
+      }
+    } finally { call({ fn: PROP_WRITE, regs: { d0: MODE_OBJ, d1: 0, a0: 0, a1: mode0 } }); }
+    ok(mode0 === 1 && got[1][0] === 325 && new Set(Object.values(got).map((v) => v[0])).size >= 5, `the default's mode ${mode0} gives ${got[1][0]} s, the seven modes ${JSON.stringify(got)}`);
+  } catch (e) { bad.push(`the time left's computation: ${e.message.slice(0, 800)}`); checks++; }
+  await s.close();
+  return { checks, bad };
+}
+
+// The time left while recording (4.3.65): the movie module's once-a-second callback of the audio record and its store's
+// return address (0x50431c2d's, run time), the poll's store (0x50448d7c's), the setting 15209 through the property map
+const SECOND_CB = 0x50431c01, SECOND_RET = 0x60452c54, POLL_RET = 0x60469da3;
+export async function movieTimeLeftRecSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  for (const [tag, extra] of [['the default, REC at Movie: the time left', {}], ['the mutant no-movleft, REC at Movie: the time left', { x_mutant: 'no-movleft' }]]) {
+    const counts = !extra.x_mutant;
+    let x = null;
+    try {
+      x = await open(null, null, extra);
+      const { s, lab, idle, dial, frame } = x, ca = s.camapp;
+      const cd = [], stores = [];
+      let cbs = 0;
+      lab.observe(CD_OUT, (l, r) => { cd.push({ t: lab.lab_time(), left: l.sim.u32(r.a3 >>> 0) >>> 0 }); }, 'test: the countdown\'s outputs');
+      lab.observe(REMAIN_STORE, (l, r) => { stores.push([r.d0 >>> 0, r.d1 >>> 0, r.mdr >>> 0]); }, 'test: the remain words\' store');
+      lab.observe(SECOND_CB, () => { cbs += 1; }, 'test: the audio record\'s once-a-second callback');
+      const words = () => [0, 4].map((o) => lab.sim.u32(REMAIN_WORDS + o) >>> 0);
+      const rec = () => { s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); };
+      idle(1000); dial('MOVIE'); idle(1500);
+      const left = cd.at(-1)?.left, f0 = lab.get(LEFT_FLAG);
+      stores.length = 0;
+      rec(); idle(400);
+      const t0 = ca.movframes?.t0, a = frame();
+      cd.length = 0; stores.length = 0;
+      idle(3000);
+      const b = frame(), polls = cd.splice(0), st = stores.splice(0), f1 = lab.get(LEFT_FLAG), n = Math.floor((lab.lab_time() - t0) / 1e9), d = differing(a, b);
+      ok(left === 325 && f0 === 0 && f1 === 1, `${tag}: ${left} s in the standby with the setting ${LEFT_FLAG} ${f0}, ${f1} while recording`);
+      if (counts) {
+        ok(cbs === n && n >= 3 && st.length === n && st.every(([p, q, r], i) => p === left - 1 - i && q === p && r === SECOND_RET),
+          `${tag}: each second one callback (${cbs} in ${n} s), the only store of the remain words, one less each: ${JSON.stringify(st)}`);
+        // a callback runs at the end of the 50 ms slice its second falls in: a poll in that slice still reads the one before
+        const off = polls.filter((p) => { const e = (p.t - t0) / 1e9; return p.left !== left - Math.floor(e) && !(e % 1 < 0.1 && p.left === left - Math.floor(e) + 1); });
+        ok(polls.length >= 10 && off.length === 0 && polls.at(-1).left === left - n, `${tag}: the countdown follows (${[...new Set(polls.map((p) => p.left))]}), ${off.length} of ${polls.length} polls off`);
+        ok(d.some(leftBox), `${tag}: the time left item redrawn (${d.filter(leftBox).length} pixels)`);
+        ok(x.pl.stand_ins_in_use().includes('S-MOVLEFT'), `${tag}: the status lists S-MOVLEFT`);
+        for (const o of [0, 4]) lab.sim.write(REMAIN_WORDS + o, Uint8Array.of(1, 0, 0, 0));
+        idle(2500);
+        ok(words().every((v) => v === 0) && cd.at(-1).left === 0, `${tag}: from 1 s left the words go to 0 and stay: ${words()}, the countdown ${cd.at(-1)?.left}`);
+      } else {
+        ok(cbs === 0 && st.length > 0 && st.every(([p, q, r]) => p === left && q === left && r === POLL_RET) && polls.length >= 10 && polls.every((p) => p.left === left),
+          `${tag}: every poll stores the card's value again and the countdown stays: ${JSON.stringify([...new Set(st.map(String))])}, ${[...new Set(polls.map((p) => p.left))]}`);
+        ok(d.length > 0 && !d.some(leftBox) && !x.pl.stand_ins_in_use().includes('S-MOVLEFT'), `${tag}: the time left item unchanged, no S-MOVLEFT`);
+      }
+      rec(); idle(1500);
+      cd.length = 0; stores.length = 0; idle(600);
+      ok(cd.length > 0 && cd.every((p) => p.left === left) && stores.every(([,, r]) => r === POLL_RET) && lab.get(LEFT_FLAG) === 0,
+        `${tag}: after the stop the polls compute from the card again (${[...new Set(cd.map((p) => p.left))]}), the setting ${lab.get(LEFT_FLAG)}`);
+      ok(x.pl.phase === 'running', `${tag}: the session runs on: ${x.pl.phase}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
   return { checks, bad };
 }
 
@@ -1017,11 +1146,11 @@ export async function movieFramePathSession() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession, frames: movieFramePathSession, sq: movieSqSession };
+  const parts = { session: movieDialSession, control: movieDialControl, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession, calc: movieRemainCalcSession, leftrec: movieTimeLeftRecSession, frames: movieFramePathSession, sq: movieSqSession };
   const run = which === 'all' ? Object.keys(parts).filter((k) => k !== 'sq' || MODEL === 'E147') : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec, recp, power, probe, time, left, frames or sq`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, rec, recp, power, probe, time, left, calc, leftrec, frames or sq`); process.exit(2); }
     const r = await parts[k]();
     console.log(`the mode dial's Movie (${MODEL}) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

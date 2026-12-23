@@ -591,8 +591,8 @@ CONTROLS.push(row('lock', 'Lock lever', 'none', null, [null, null, null], { stat
 // its own, one bit at its polarity per position, which E143's tables lack. A ported model whose tables hold it gets its
 // positions (apply_uiin_layout: uiin is the first entry's, positions every entry's [group, byte, bit, polarity]); the
 // value of an input is a position, from 0, in entry order. What each position selects is the body's own reading
-// (MODELS creative_dial, with its evidence: E147's, a setting each turn sets natively); a body whose tables hold the
-// code and whose MODELS entry names nothing has the dial decoded only (E122)
+// (MODELS creative_dial, with its evidence: E147's and E122's, a setting each turn sets natively); a body whose tables
+// hold the code and whose MODELS entry names nothing has the dial decoded only (none)
 const CREATIVE_DIAL_CODE = 0x1906;
 CONTROLS.push(row('creative_dial', 'Creative dial', 'posswitch', null, [null, null, null], { posswitch: CREATIVE_DIAL_CODE, positions: null, labels: null,
   status: 'not-wired', reason: "0x1906 is not in E143's UI_IN tables" }));

@@ -1666,8 +1666,10 @@ export const MODELS = {
     // its own power-up list's INT waits (src/fw/facts.mjs touchIntWait, inline), register list (touchRegList,
     // S-TPREGLIST) and controller version (src/lab/touchpanel.mjs 0x1c14)
     frame_plane: null,
-    // E122's compensation dial (0x1905) is not in E118's UI_IN tables (X: the lab's reading of them, src/lab/play.mjs)
+    // no position switch but the mode dial: neither E122's compensation dial (0x1905) nor its creative dial (0x1906) is
+    // in E118's UI_IN tables (X: the lab's reading of them, src/lab/play.mjs)
     switch_idle: null, comp_dial: null,
+    creative_dial: null,
     // S-NVRAM (src/lab/menu.mjs): the registry bootstrap 0x500551ab (rt 0x600761cb) sets up store E at mirror
     // 0xa1eb2c00 size 0x10000 (format 0x35) and store M at mirror 0xa1e92c00 size 0x20000 (format 0x99), each with
     // slot 1 null and no replace-info table; store B has format 0x0009 (0x600a162c) and 15 u32 words (60 bytes) in
@@ -1722,6 +1724,14 @@ export const MODELS = {
     // reference for E118 and E120 (port_via E122), with E122's own overrides first
     port_via: 'E130',
     overrides: OVERRIDES_E122,
+    // the creative dial (src/lab/play.mjs creative_dial): UI_IN's 0x1906 on five bits, answered through 0x50177f87's
+    // value table as 0x1905 below (its pointers at 0x615fcc00, 0x50178006; D). A turn to position k sets setting 906, and 1083 with
+    // it, to 976, 910, 907, 908, 909 for k = 0..4 (X), ids the build names (src/fw/setnames.mjs, D):
+    // MODE_COLORTONE_DIAL_MONOCHROME_CREATOR, _COLOR_CREATOR_2, _NEUTRAL, _ART and _COLOR_CREATOR. The application opens
+    // the page of each but NEUTRAL (X: panels 25, 129, 82 and 129; "Mono Profile 1" in the Super Control Panel at 0,
+    // "Pop Art" at 3), so 0, 1, 3 and 4 have E147's labels. A turn while such a page is open is acted on when the page
+    // closes, by OK or by itself (X); what holds it is ?
+    creative_dial: { labels: ['MONO', 'COLOR', 'NEUTRAL', 'ART', 'CRT'] },
     // the exposure compensation dial (src/lab/play.mjs comp_dial): UI_IN's 0x1905 on bits 0..18 of group 9, polarity 1
     // (its tables, X). UI_IN's level getter 0x50177e44 answers it through 0x50177f87: the board's value table (the
     // pointers at 0x615fcbf0, 0x50177fdc) at the decoded position's index (byte 0xa1c5802d, 19 for none; D). A turn to
@@ -1808,8 +1818,10 @@ export const MODELS = {
     g4set: G4SET_UNCHECKED,
     // the touch panel runs (no touch: false) since 2026-11-10, as E122's (docs/model-survey.md findings 84 to 89)
     frame_plane: null,
-    // E122's compensation dial (0x1905) is not in E120's UI_IN tables (X: the lab's reading of them, src/lab/play.mjs)
+    // no position switch but the mode dial: neither E122's compensation dial (0x1905) nor its creative dial (0x1906) is
+    // in E120's UI_IN tables (X: the lab's reading of them, src/lab/play.mjs)
     switch_idle: null, comp_dial: null,
+    creative_dial: null,
     overrides: {
       '0x5014b7c7': { to: '0x5015d3a6', why: 'the dial init (DIAL_INIT): the dial module init, which sets up the dial slots from 0xa1c17b80 with the fixed id table 0x601a8810 (D); E122\'s, which selects a table by board, does not carry (menu)' },
       '0x51049ebb': { to: '0x508eaf45', why: 'CA_MAIN, the camera application\'s main task: its object of 68 bytes created, its constructor 0x5090c80e and run 0x5090c824 called, then 0x508eafe2, as E122\'s 0x50b738ce in short call forms (D); neither map places it (camapp)' },

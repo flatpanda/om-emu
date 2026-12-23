@@ -18,9 +18,15 @@
 //                 process): the dial is not wired, and an input or a start position for it is refused with the reason;
 //                 the mode dial and the Fn lever moved, the lever off and power on: both where they were (the status,
 //                 the lever's bit, the firmware's dial index), and at their idle positions after a restart
-//   node emu/test/test_cdial.mjs              (OM_EMU_MODEL=E147 for the OM-3)
+//                 E122 (a child with OM_EMU_MODEL=E122; docs/model-survey.md finding 174): wired with its five
+//                 labels, the start at 1; each position, turned to with no page open (OK closes the one before it),
+//                 sets setting 906 to the id the build names for the label (src/fw/setnames.mjs: _MONOCHROME_CREATOR,
+//                 _COLOR_CREATOR_2, _NEUTRAL, _ART, _COLOR_CREATOR; control: the names one position on fit none) and
+//                 opens a page but at 2; a turn while a page is open sets nothing until OK closes it (as observed)
+//   node emu/test/test_cdial.mjs              (OM_EMU_MODEL=E147 for the OM-3, E122 for the PEN-F)
 
 const FAMILY = 897;                              // the picture-mode family the dial sets (src/fw/models.mjs creative_dial)
+const FAMILY_E122 = 906;                         // the same on E122
 
 export async function cdialSession() {
   const bad = [];
@@ -68,6 +74,32 @@ export async function cdialSession() {
     st = s2().status();
     ok(st.mode_dial === mode_start() && s2().bit_of('lever') === lever0 && !('carried' in st), `E143 control: a restart after the off starts fresh: mode dial ${st.mode_dial}, lever ${s2().bit_of('lever')}, carried ${JSON.stringify(st.carried)}`);
     p2.close_session();
+    return { checks, bad };
+  }
+  if (MODEL === 'E122') {
+    const { settingNames } = await import('../host/setnames.mjs');
+    const pl = open(), s = pl.session, c = BY_ID.get('creative_dial'), names = settingNames(MODEL).names, SHOOT = 0x0108;
+    const NAMES = ['MONOCHROME_CREATOR', 'COLOR_CREATOR_2', 'NEUTRAL', 'ART', 'COLOR_CREATOR'].map((n) => `MODE_COLORTONE_DIAL_${n}`);
+    s.idle_slice(s.lab.lab_time() + 2000e6);
+    const idle = (ms) => { s.camapp.pump(); s.idle_slice(s.lab.lab_time() + ms * 1e6); };
+    const turn = (value) => { pl.run_input({ type: 'switch', id: 'creative_dial', value }); idle(1500); };
+    const close = () => { for (const action of ['down', 'up']) { pl.run_input({ type: 'key', id: 'ok', action }); idle(action === 'down' ? 100 : 1500); } };
+    const family = () => s.get(FAMILY_E122), named = () => names[family()];
+    ok(c.status === 'wired' && c.labels.join() === 'MONO,COLOR,NEUTRAL,ART,CRT' && s.status().creative_dial === 1 && named() === NAMES[1], `E122: the dial ${c.status} ${c.labels}, the start ${s.status().creative_dial} ${named()}`);
+    const got = [];
+    for (const k of [0, 2, 3, 4, 1]) {
+      turn(k);
+      got.push([k, named()]);
+      ok(named() === NAMES[k] && (s.lab.state() !== SHOOT) === (k !== 2), `E122: position ${k} (${c.labels[k]}): setting 906 ${family()} ${named()}, want ${NAMES[k]}; the GUI ${s.lab.state().toString(16)}`);
+      if (s.lab.state() !== SHOOT) close();
+      ok(s.lab.state() === SHOOT, `E122: back on the shooting screen after ${c.labels[k]}: ${s.lab.state().toString(16)}`);
+    }
+    ok(got.every(([k, n]) => n !== NAMES[(k + 1) % 5]), 'E122 control: the names one position on fit none');
+    turn(0); turn(3);
+    const held = named();
+    close();
+    ok(held === NAMES[0] && named() === NAMES[3], `E122: a turn to ART with MONO's page open: ${held} until the page closes, then ${named()}`);
+    pl.close_session();
     return { checks, bad };
   }
   let pl = open();

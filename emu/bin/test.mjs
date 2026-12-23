@@ -665,6 +665,18 @@ if (take("Focus BKT's series to its second frame")) {
   [...fb.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += fb.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// High Res Shot from the REC key (test_highres.mjs, docs/hle-gaps/4.3.md 4.3.75): TAKE_EXEC 18 is TAKE_MAIN's, and the
+// session ends by name at the pixel-shift merge with no picture; controls: the request not noted (the mutant
+// takepic-no-highres), and High Res Shot off again, one ordinary picture; E146 and E147 each in a process of its own
+if (take("High Res Shot (TAKE_EXEC 18)")) {
+  const { highResUnits, highResSession } = await import('../test/test_highres.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_highres.mjs', import.meta.url).pathname, 'session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const hu = await highResUnits(), hs = await highResSession();
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n')]; }));
+  console.log(`High Res Shot (TAKE_EXEC 18): the request ${hu.checks - hu.bad.length}/${hu.checks}; in play ${hs.checks - hs.bad.length}/${hs.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...hu.bad, ...hs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += hu.bad.length + hs.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // S-DISPQ's queue (test_dispq.mjs, docs/hle-gaps/4.1.md 4.1.9): the discipline's order without firmware, and under
 // control camapp 3 PLAY at the start's end: task 168's synchronous cmd 4, sent while cmd 15 waits, kept and run after
 // it, its reply to its own queue; PLAY shows No Picture; control: the dispq-at-once mutant stops at depth 1

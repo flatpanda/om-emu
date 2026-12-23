@@ -1777,6 +1777,7 @@ export class PlaySession extends N.NavSession {
     this.gio_route = null;         // H-GIOKEYS' inputs: the key init's group whose GIO bits go through their pins (gio_push)
     this.gio_presses = [];         // [group, pins moved, lab ns until UI_IN's old state took them] per pin input
     this.keybits_pushes = [];      // S-KEYBITS: [group, the image pushed (hex)] per push the lab makes
+    this.on_idle_tick = null;      // the Player's: called with an idle slice's target where its tick acted (idle_slice)
     this.yields = new Map();       // H-YIELDREST: a native task's last dly_tsk(0), task id -> lab time (yield_rest)
     this.yield_rests = 0;          // the steps H-YIELDREST ran lab time in
     this.rest_off = false;         // a --replay's wait to an input's logged lab time ends at it (replay_wait)
@@ -3115,7 +3116,9 @@ export class PlaySession extends N.NavSession {
       uiin_decoded: decoded.map(h8) };
   }
   // ---- lab time and frames (H-IDLE)
-  // One ELAPSE slice to target (ns) between inputs: the budgets of a WAIT of that length, no step record.
+  // One ELAPSE slice to target (ns) between inputs: the budgets of a WAIT of that length, no step record. Where its
+  // tick acted (a delivery, a log entry or lab time moved) the Player is told its target, for the log that --replay
+  // reads (player.mjs log_input).
   idle_slice(target) {
     const lab = this.lab;
     const now = lab.lab_time();
@@ -3134,7 +3137,11 @@ export class PlaySession extends N.NavSession {
       if (e instanceof FirmwareError) throw new N.NavError(`idle slice to ${target} ns: ${e.message.slice(0, 600)}\n` + this.diagnose());
       throw e;
     }
-    if (this.camapp !== null && this.camapp.started) this.camapp.tick();
+    if (this.camapp !== null && this.camapp.started) {
+      const ca = this.camapp, t0 = lab.lab_time(), n0 = ca.delivered, l0 = ca.log.length;
+      ca.tick();
+      if (this.on_idle_tick !== null && (lab.lab_time() !== t0 || ca.delivered !== n0 || ca.log.length !== l0)) this.on_idle_tick(target);
+    }
     this.audio_hw?.drain();
     this.check_sends(`an idle slice to ${target} ns`);
     this.check_xcpu(`an idle slice to ${target} ns`);
@@ -3435,7 +3442,7 @@ export class PlaySession extends N.NavSession {
       const c0 = lab.uiin_codes.length;
       lab.cpu_store(HDMI_DOORBELL, (UNPLUG << 24) >>> 0);
       this.hdmi_plugged = false;
-      return this.wait_until(lab.lab_time() + HDMI_PLUG_MS * 1000000, tag, true,
+      return this.hdmi_settle(tag,
         { kind: 'hdmi', extra: () => ({ hdmi: this.hdmi_status(), uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => h8(x)) }) });
     }
     if (this.hdmi_plugged) throw new ValueError('hdmi plug: the cable is in already');
@@ -3451,12 +3458,21 @@ export class PlaySession extends N.NavSession {
     // as the chain runs past the step), so that setOutputType's read (0x50abd8aa through 0x50ab651a) sees the HDMI
     // output and lays the GUI out for it (X: with the panel's value it prints "not connected to HDMI";
     // docs/hle-gaps/4.9.md 4.9.3, 4.1.md 4.1.23)
-    // One slice, not input_wait's (emu/FIDELITY-NOTES.md 1.5): sliced, the plug's TRA 588 and its output change are
-    // delivered at 50 ms, not 100, and on E146 under control camapp 1 the GUI then goes on to state 0x505 with the
-    // HDMI planes on (DMAEN 7), where from 100 ms it stays in 0x108 with none, and the unplug's TRA 588 asks for the
-    // output device 1, which S-OUTDEV does not stand in (X, 2026-12-14, test/test_hdmi.mjs); which the camera does is ?
-    return this.wait_until(lab.lab_time() + HDMI_PLUG_MS * 1000000, tag, true,
+    return this.hdmi_settle(tag,
       { kind: 'hdmi', extra: () => ({ hdmi: this.hdmi_status(), uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => h8(x)) }) });
+  }
+  // The plug's and the unplug's HDMI_PLUG_MS. Under control camapp 3 in input_wait's slices, with the camera
+  // application's deliveries between them. Under another camapp in one slice: there S-TRAACK answers the application's
+  // TRA 588 at its exec and S-OUTDEV opens the device at a tick, while on the camera the exec returns after the open
+  // (X, E146 under camapp 3: 588 at 120.3 ms after the plug, CapIod's open to 827.4, the sender's next step at 828.3).
+  // One slice keeps that order one way, the open after the application's own work; in slices it hangs on where a tick
+  // falls beside the exec. X, E146: a plug up to 10 ms after the start had the open run at the exec, the GUI went on to
+  // SS_PLAY_SINGLE (0x505) and its unplug asked S-OUTDEV for device 1; 20 ms to 2 s after it, sliced or not, the GUI
+  // stayed in 0x108 (docs/hle-gaps/4.9.md 4.9.6). The mutant hdmi-slices slices it there too
+  hdmi_settle(tag, opts) {
+    const t_ns = this.lab.lab_time() + HDMI_PLUG_MS * 1000000;
+    if (this.camapp?.native_tra || this.opts.mutant === 'hdmi-slices') return this.input_wait(t_ns, tag, opts);
+    return this.wait_until(t_ns, tag, true, opts);
   }
   // The camera's tilt (acc.mjs): roll and pitch in degrees, level (0, 0) at the start. ACC_MAIN takes the new sample at
   // its next cycle; the step waits TILT_MS of lab time (ROTATE_TILT_MS with --rotate on) and records the sample, the
@@ -3677,9 +3693,9 @@ export class PlaySession extends N.NavSession {
   // the camera application's deliveries between two slices of a wait (camapp.tick, as after an idle slice)
   wait_tick() { if (this.camapp !== null && this.camapp.started) this.camapp.tick(); }
   // The settle inside one Player input (the tilt's TILT_MS or ROTATE_TILT_MS, the card's CARD_MS, the USB cable's
-  // USB_SETTLE_MS; the step begun; the HDMI cable's stays one slice, hdmi_input): lab time to t_ns in WAIT:ms's slices
-  // of at most WAIT_SLICE_MS with the camera application's deliveries after each but the last (emu/FIDELITY-NOTES.md
-  // 1.5), so a stand-in's reply or timed callback due inside the settle is delivered at the slice it falls in, not held
+  // USB_SETTLE_MS, under control camapp 3 the HDMI cable's HDMI_PLUG_MS, hdmi_settle; the step begun): lab time to
+  // t_ns in WAIT:ms's slices of at most WAIT_SLICE_MS with the camera application's deliveries after each but the last
+  // (emu/FIDELITY-NOTES.md 1.5), so a stand-in's reply or timed callback due inside the settle is delivered at the slice it falls in, not held
   // to the input's end. A delivery that has the application call shutDown with H-POWER's follow armed (power_off_due: the USB
   // unplug with the lever off) ends the settle there: the follow (power_down) runs the power-off's lab time from that
   // call to its last write, as it does from a shutDown at the step's end; slices run on past it would run the power-off

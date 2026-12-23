@@ -2109,16 +2109,16 @@ if (take("the native lens")) {
 // Adjust's way back inside one WAIT:2000 and the control's at its end, and an input's settle in the same slices (the
 // tilt, the card, the USB and HDMI plugs: PlaySession input_wait), on E143 here, E146 and E147 in their own processes
 if (take("play's WAIT slices")) {
-  const { waitSliceUnits, waitSliceSession, waitSliceInputs } = await import('../test/test_waitslice.mjs');
+  const { waitSliceUnits, waitSliceSession, waitSliceInputs, waitSliceReplay } = await import('../test/test_waitslice.mjs');
   const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_waitslice.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
-  const wu = waitSliceUnits(), ws = await waitSliceSession(), wi = await waitSliceInputs();
+  const wu = waitSliceUnits(), ws = await waitSliceSession(), wi = await waitSliceInputs(), wr = await waitSliceReplay();
   const others = await othersRun;
-  console.log(`play's WAIT slices: units ${wu.checks - wu.bad.length}/${wu.checks}; in play (E143) ${ws.checks - ws.bad.length}/${ws.checks}, inputs' settles ${wi.checks - wi.bad.length}/${wi.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
-  [...wu.bad, ...ws.bad, ...wi.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
-  bad += wu.bad.length + ws.bad.length + wi.bad.length + others.filter(([, rc]) => rc !== 0).length;
+  console.log(`play's WAIT slices: units ${wu.checks - wu.bad.length}/${wu.checks}; in play (E143) ${ws.checks - ws.bad.length}/${ws.checks}, inputs' settles ${wi.checks - wi.bad.length}/${wi.checks}, a wall-paced session's --replay ${wr.checks - wr.bad.length}/${wr.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...wu.bad, ...ws.bad, ...wi.bad, ...wr.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += wu.bad.length + ws.bad.length + wi.bad.length + wr.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // the resource tables from the NAND (H-RESINIT, S-RESNAND): the NAND view, the extract and the sound area's builder,
 // then the tables and the resource API's answers in play on E143 (the .BIN, the browser's extract, a lab-made sound

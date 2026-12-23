@@ -224,8 +224,8 @@ class Counts extends Map {
   toObject() { return Object.fromEntries(this); }
 }
 // A --replay file: one document {inputs: [entry, ...]} when its name ends in .json (session.json), else one entry per
-// non-blank line (session.jsonl). An entry is {input: {...}, lab_ns?, idx?}; lab_ns, when given, an integer. A
-// malformed file is a ValueError.
+// non-blank line (session.jsonl). An entry is {input: {...}, lab_ns?, idx?, idle_slices?}; lab_ns, when given, an
+// integer; idle_slices a list of them (log_input). A malformed file is a ValueError.
 function replayEntries(file, text) {
   const name = String(file).split('/').at(-1);
   const parse = (t, where) => {
@@ -245,6 +245,9 @@ function replayEntries(file, text) {
     if (!isDict(e) || !isDict(e.input)) throw new ValueError(`--replay ${file}: entry ${i + 1}: not an object with an input object`);
     const t = get(e, 'lab_ns');
     if (t !== null && !Number.isSafeInteger(t)) throw new ValueError(`--replay ${file}: entry ${i + 1}: lab_ns ${brief(t)} is not an integer`);
+    const slices = get(e, 'idle_slices');
+    if (slices !== null && !(Array.isArray(slices) && slices.every(Number.isSafeInteger)))
+      throw new ValueError(`--replay ${file}: entry ${i + 1}: idle_slices ${brief(slices)} is not a list of integers`);
   });
   return entries;
 }
@@ -421,6 +424,7 @@ export class Player {
     this.trim_keep = a.x_trim_keep || 2000;
     this.replay_m = null;
     this.replay_limit = null;
+    this.idle_slices = [];           // the idle slices since the last log entry whose tick acted (log_input)
     this.a15_frames_closed = 0;
     this.replaying = false;
     this.live = null;                // the live debug route (debug_input), made at the first debug input
@@ -496,6 +500,8 @@ export class Player {
     // after enter returned or raised (a failed enter closes and nulls the lab).
     try { s.enter(); } finally { this.env.onPlaySession?.(this, s, s.lab ?? null); }
     this.off_positions = null;                 // taken by this session (its status: carried)
+    this.idle_slices = [];
+    s.on_idle_tick = (t) => { this.idle_slices.push(t); };
     this.session = s;
     this.patch_audit = patchAudit(s.lab);      // a patch overlay's audit after the bring-up (src/lab/patchaudit.mjs)
     this.down.clear();
@@ -1434,7 +1440,13 @@ export class Player {
   // Append to the session log (in memory, the last 20,000; every entry also goes to session.jsonl).
   log_input(inp, rec, lab_ns = null) {
     this.log_count += 1;
-    const entry = { seq: has(inp, 'seq') ? inp.seq : null, idx: this.log_count, lab_ns, input: without(inp, ['t_wall', 'seq']), record: light(rec), frame: this.frame ? this.frame[3] : null };
+    // the idle slices since the last entry whose tick acted (a stand-in's reply or timed callback delivered there), by
+    // their targets: --replay runs a slice to each (run_replay). The other slices' ticks found nothing due, so one wait
+    // over them runs the same (X, 2026-12-22, E143: every slice's target logged gave the same replay)
+    const slices = lab_ns === null ? [] : this.idle_slices.filter((t) => t <= lab_ns);
+    this.idle_slices = [];
+    const entry = { seq: has(inp, 'seq') ? inp.seq : null, idx: this.log_count, lab_ns, ...(slices.length ? { idle_slices: slices } : {}),
+      input: without(inp, ['t_wall', 'seq']), record: light(rec), frame: this.frame ? this.frame[3] : null };
     this.log.push(entry);
     this.env.onLogEntry?.(entry);
     if (this.log.length > 20000) {
@@ -1472,6 +1484,7 @@ export class Player {
   // next entry's lab time; restart, power and camapp run where they were logged.
   run_replay(entries) {
     this.idle = 'off';
+    const slicesOf = (e) => (this.a.x_mutant === 'replay-one-wait' ? [] : get(e, 'idle_slices') ?? []);
     try {
       for (let i = 0; i < entries.length; i++) {
         const e = entries[i], lab_ns = get(e, 'lab_ns');
@@ -1494,11 +1507,16 @@ export class Player {
         this.replay_limit = lab_ns || s.lab.lab_time();
         if (lab_ns && lab_ns > s.lab.lab_time()) {
           const m = this.marks();
-          s.replay_wait(lab_ns, this.a.x_mutant);    // ends at the logged lab time, no step rest after it (play.mjs)
+          // the session's idle slices that delivered, to the same targets (one already past: no slice); a log without
+          // them, or the mutant replay-one-wait, waits once and delivers at the input
+          for (const t of slicesOf(e)) s.idle_slice(t);
+          if (lab_ns > s.lab.lab_time()) s.replay_wait(lab_ns, this.a.x_mutant);    // ends there, no step rest after it (play.mjs)
           if (this.a.x_mutant === 'replay-frame-wait') this.publish_frame();     // a frame after each wait
           else if (this.replay_m === null) this.replay_m = m;
         }
-        this.replay_limit = nxt || null;
+        // a frame does not run past the next entry's lab time, nor past an idle slice's delivery before it
+        const due = i + 1 < entries.length ? slicesOf(entries[i + 1]).find((t) => t > s.lab.lab_time()) : undefined;
+        this.replay_limit = due ?? (nxt || null);
         if (inp.type === 'internal') {
           const m = this.replay_m || this.marks();
           this.replay_m = null;

@@ -1588,6 +1588,25 @@ if (take("turned pictures in playback")) {
   [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// JPEG Edit's Black & White, Sepia and Saturation under camapp 3 (the pipeline block's colour program, docs/hle-gaps/4.8.md
+// 4.8.42): each from a 1616 x 1080 picture to a new file, read back from the card by the independent readers: E143
+// here, E146 and E147 each in a process of its own
+if (take("playback's colour edits")) {
+  const { colourEditSession, COLOUR_EDIT_BODIES } = await import('../test/test_coloredit.mjs');
+  const { spawn } = await import('node:child_process');
+  const one = (m) => new Promise((done) => {
+    const c = spawn(process.execPath, [new URL('../test/test_coloredit.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
+    c.on('close', (rc) => done([m, rc, out.trim().split('\n')]));
+  });
+  const othersRun = Promise.all(COLOUR_EDIT_BODIES.filter((m) => m !== 'E143').map(one));
+  const r = await colourEditSession();
+  const others = await othersRun;
+  console.log(`playback's colour edits: E143 ${r.checks - r.bad.length}/${r.checks}; ${others.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // the playback menu's Erase All (S-MDACTRL's erase all with the picture file API's own call, the DCF edit's ALL_DELETE
 // in FILECLBK): three pictures, one locked by the DCF edit, Erase All through the menu, the card read back by the
 // independent FAT reader, the locked one kept; unlocked, all gone; Save's command refused: E143 here, E146, E147 and

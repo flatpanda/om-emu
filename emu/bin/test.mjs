@@ -1895,13 +1895,23 @@ if (take("H-SHOTALLOC over 20 pictures (E143)")) {
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ') || !/^H-SHOTALLOC over/.test(l)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
   }
 }
-// RAW and RAW + JPEG on the card (test_raw.mjs; docs/hle-gaps/4.8.md 4.8.36): the .ORF with the firmware's header and
-// S-RAWFRAME's frame as its uncompressed strip (S-CIC), read back from the card, on E143
+// RAW and RAW + JPEG on the card (test_raw.mjs; docs/hle-gaps/4.8.md 4.8.36, 4.8.39): the .ORF with the firmware's
+// header and S-RAWFRAME's frame as its uncompressed strip (S-CIC), read back from the card, rec_ImgPro_Orf_Result's
+// records as the body's code reads them, and PLAY of a RAW picture from its preview, on E143, E146 and E147
+const rawBody = async (m) => {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_raw.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+  const lines = (r.stdout + r.stderr).trim().split('\n'), sums = lines.filter((l) => /^\S.*: \d+\/\d+$/.test(l));
+  console.log(sums.length ? `${m}: ${sums.join('; ')}` : `RAW and RAW + JPEG on the card (${m}): FAILED`);
+  if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
+};
 if (take("RAW and RAW + JPEG on the card (E143)")) {
-  const r = await spawnPool(process.execPath, [new URL('../test/test_raw.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E143' } });
-  const lines = (r.stdout + r.stderr).trim().split('\n');
-  console.log(lines.find((l) => /^RAW and RAW/.test(l)) ?? 'RAW and RAW + JPEG on the card: FAILED');
-  if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `E143: ${l.trim()}`)); bad += 1; }
+  await rawBody('E143');
+}
+if (take("RAW and RAW + JPEG on the card (E146)")) {
+  await rawBody('E146');
+}
+if (take("RAW and RAW + JPEG on the card (E147)")) {
+  await rawBody('E147');
 }
 // The WB and ISO brackets (test_bracket.mjs; docs/hle-gaps/4.3.md 4.3.70): REC_IMAGE's loop makes a file a frame, their
 // Exif ISO and maker-note WhiteBalanceBracket each frame's own; control: the frame count forced to 1 stops the session

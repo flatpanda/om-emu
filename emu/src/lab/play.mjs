@@ -1872,9 +1872,11 @@ export class PlaySession extends N.NavSession {
     const llpsw = CONTROLS.find((c) => c.uiin?.[3] === LLPSW)?.uiin ?? null;
     this.lens = MODEL_INFO.lens_native && native && this.storage_runs() ? new NativeLens(this, llpsw) : null;
     if (this.lens) this.lens.lock(this.images);
-    // S-LENS locked on the mount too (models.mjs slens_locked): the application refuses every dial turn while the lens
-    // lock pin switch reads pressed (its CHECK_LLPSW_KEY_IS_NOT_PRESS, docs/hle-gaps/4.7.md 4.7.28 and 4.7.55)
-    this.slens_locked = !this.lens && LENS_MOUNT && !!MODEL_INFO.slens_locked && this.opts.mutant !== 'slens-unlocked';
+    // S-LENS locked on the mount too, on every body with a mount and no native lens: the application refuses every dial
+    // turn while the lens lock pin switch reads pressed (its CHECK_LLPSW_KEY_IS_NOT_PRESS, docs/hle-gaps/4.7.md 4.7.28,
+    // 4.7.55 and 4.7.57). The E118 family's switch is a type-2 entry, released in every idle image. The option
+    // 'stand-in' on a body with the native lens keeps the switch pressed: the refusal's control (test_dialcomp.mjs)
+    this.slens_locked = !this.lens && LENS_MOUNT && !MODEL_INFO.lens_native && !!llpsw && this.opts.mutant !== 'slens-unlocked';
     if (this.slens_locked) lockLens(this.images, llpsw);
     // the second card slot (storage.mjs STORAGE.slots, a body with its facts): its card, the host's (env.card2) or
     // none; while the slot is empty its card switch is at the no-card level in the idle image, before the groups are
@@ -1900,7 +1902,8 @@ export class PlaySession extends N.NavSession {
     // S-TOUCHMAP and S-CAFWD do not apply: a lab post besides the application's would be a second touch, and
     // S-CAFWD's answer of 0 kept the GUI's answer from the waiting task, which then forwarded no key (the stop of the
     // native lens until 2026-10-29)
-    // S-LENS locked on the mount turns the condition true as the native lens does (X, E148: the mask's bit 20 clear)
+    // S-LENS locked on the mount turns the condition true as the native lens does (X, the mask's bit 20 clear on each
+    // body: test_dials.mjs)
     this.app_touch = this.lens !== null || this.slens_locked;
   }
   storage_runs() { return !!STORAGE && !envVar(this.env, 'no_storage', 'OM_NO_STORAGE'); }

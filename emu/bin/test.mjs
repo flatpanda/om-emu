@@ -1577,13 +1577,22 @@ if (take("the camera's screens with a lens asked for")) {
     bad += u.bad.length;
   }
 }
-// the OM-5 II's dials, ART and SCN and the viewfinder switch (test_e148.mjs): each case's session in a process of its
-// own
-if (take("the OM-5 II's dials, choice screens and viewfinder")) {
+// the dials of the 13 bodies with S-LENS (test_dials.mjs): each body's sessions, the controls among them, in a process
+// of its own
+if (take("the dials with S-LENS")) {
+  const { DIAL_BODIES } = await import('../test/test_dials.mjs');
+  const rs = await Promise.all(DIAL_BODIES.map((m) => spawnPool(process.execPath, [new URL('../test/test_dials.mjs', import.meta.url).pathname, m])));
+  const failed = rs.flatMap((r, i) => (r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `${DIAL_BODIES[i]}: ${l.trim()}`)));
+  console.log(`the dials with S-LENS: ${rs.filter((r) => r.status === 0).length}/${rs.length} bodies`);
+  failed.forEach((x) => console.log('  ', x));
+  bad += rs.filter((r) => r.status !== 0).length;
+}
+// the OM-5 II's ART and SCN and the viewfinder switch (test_e148.mjs): each case's session in a process of its own
+if (take("the OM-5 II's choice screens and viewfinder")) {
   const { E148_CASES } = await import('../test/test_e148.mjs');
   const rs = await Promise.all(E148_CASES.map((c) => spawnPool(process.execPath, [new URL('../test/test_e148.mjs', import.meta.url).pathname, c], { env: { ...process.env, OM_EMU_MODEL: 'E148' } })));
   const failed = rs.flatMap((r, i) => (r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `${E148_CASES[i]}: ${l.trim()}`)));
-  console.log(`the OM-5 II's dials, choice screens and viewfinder: ${rs.filter((r) => r.status === 0).length}/${rs.length} cases`);
+  console.log(`the OM-5 II's choice screens and viewfinder: ${rs.filter((r) => r.status === 0).length}/${rs.length} cases`);
   failed.forEach((x) => console.log('  ', x));
   bad += rs.filter((r) => r.status !== 0).length;
 }

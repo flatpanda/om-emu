@@ -157,13 +157,13 @@ export async function nvramSessions() {
   return { checks, bad };
 }
 
-// The power lever's off (H-POWER, S-SHUTDOWN) and the next start on the same file, on the model this process runs
-// (E143 in bin/test.mjs's process, E146, E147 and E118 each in a child with OM_EMU_MODEL): the native power-off saves the B
-// store into the SCPU window's backed-up words, which the file keeps; the next session restores them with M and E,
-// and the registry bootstrap prints 'BlR.' as the lab expects (menu.mjs B_WORDS); on E143 and E118 a setting changed
-// before the off is back. Controls: the same file with B's check word broken starts with 'BlD.' (the lab follows the firmware's
-// check, not the file's mere words), and the mutant nvram-b-unread (the lab's expectation before B was counted) stops
-// at the bootstrap's check
+// The power lever's off (H-POWER, S-SHUTDOWN) and the next start on the same file, on the model this process runs (E143
+// in bin/test.mjs's process, E146, E147 and E118 each in a child with OM_EMU_MODEL): the native power-off saves the B
+// store into the SCPU window's backed-up words, which the file keeps; the next session restores them with M and E, and
+// the registry bootstrap prints 'BlR.' as the lab expects (menu.mjs B_WORDS); on E143 and E118 a setting changed before
+// the off is back. Controls: the same file with B's check word broken starts with 'BlD.' (the lab follows the
+// firmware's check, not the file's mere words), and the mutant nvram-b-unread (the lab's expectation before B was
+// counted) stops at the bootstrap's check
 export async function nvramPowerSession() {
   const bad = [];
   let checks = 0;

@@ -1845,6 +1845,17 @@ if (take("dial turn and exposure compensation")) {
   DIAL_ENCODER_BODIES.forEach((m, i) => { if (rs[i].status !== 0) (rs[i].stdout + rs[i].stderr).trim().split('\n').filter(Boolean).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); });
   bad += eu.bad.length + dc.bad.length + ds.bad.length + dp.bad.length + dk.bad.length + failed.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the dials in the menu (group 170), at Movie, with the Fn lever's second set (MODE_DIAL_*_CHANGE_*) and grip 2's dials on
+// E143, E146 and E147, each detent through IRQ 318 (test_dialcomp.mjs dialFunctions, 4.7.50)
+if (take("dials in the menu, at movie and on the grip")) {
+  const { DIAL_FUNCTION_BODIES } = await import('../test/test_dialcomp.mjs');
+  const bodies = ['E143', ...DIAL_FUNCTION_BODIES];
+  const rs = await Promise.all(bodies.map((m) => spawnPool(process.execPath, [new URL('../test/test_dialcomp.mjs', import.meta.url).pathname, '--functions'], { env: { ...process.env, OM_EMU_MODEL: m } })));
+  const failed = bodies.filter((m, i) => rs[i].status !== 0);
+  console.log(`dials in the menu, at movie and on the grip: ${bodies.length - failed.length}/${bodies.length} bodies${failed.length ? ' FAILED' : ''}`);
+  bodies.forEach((m, i) => { if (rs[i].status !== 0) (rs[i].stdout + rs[i].stderr).trim().split('\n').filter(Boolean).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); });
+  bad += failed.length;
+}
 // the idle key image releases every type-2 entry of each body's UI_IN tables; the picture-function rows (test_keyidle.mjs)
 if (take("idle key image")) {
   const { keyIdleTests } = await import('../test/test_keyidle.mjs');

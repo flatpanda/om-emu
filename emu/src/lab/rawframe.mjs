@@ -143,7 +143,7 @@ export function pixel(data, G, x, y) {
 
 // S-RAWFRAME on a shot {id}: TAKE's Bayer handle and MM's address natively, MM's block from the handle's pool, the
 // pattern written. Returns {handle, address, size, block, base, geometry}; throws where the buffer is missing or the
-// frame does not fit MM's block
+// frame does not fit MM's block; {outside: true} where the block is not the lab's memory (nothing written)
 export function rawFrame(lab, shot, G) {
   const sim = lab.sim, e0 = lab.kernel.errors.length;
   const handle = lab.call(G.bayer, { d0: shot.id }, null, null, 2000000).d0 & 0xFFFF;
@@ -154,10 +154,12 @@ export function rawFrame(lab, shot, G) {
   const n = handle & 0xFF, count = sim.read(pool + G.pool_count, 2), block = sim.u32(pool + POOL_BLOCK) >>> 0, base = sim.u32(pool + POOL_BASE) >>> 0;
   if (n > u16(count, 0) || address !== (base + block * (n - 1)) >>> 0) throw new RawFrameError(`S-RAWFRAME: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${u16(count, 0)} blocks)`);
   const data = pattern(G);
-  if (!mapped(sim, address) || !mapped(sim, address + data.length - 1)) throw new RawFrameError(`S-RAWFRAME: MM's block ${h8(address)}..${h8(address + data.length)} of the handle 0x${handle.toString(16)} lies outside the lab's DRAM`);
   if (data.length > block) throw new RawFrameError(`S-RAWFRAME: the frame's ${data.length} bytes do not fit MM's block of 0x${block.toString(16)}`);
-  sim.write(address, data);
-  return { handle, address, size: data.length, block, base, geometry: { src: G.src, bits: G.bits, stride: G.stride, width: G.width, height: G.height, crop: G.crop } };
+  // a burst's later shot: MM's block past the lab's 512 MiB (E143: the fifth of bank 0's, 0xbfffb000..0xc1ff9c00; the
+  // camera's DRAM is larger, docs/hle-gaps/4.3.md 4.3.14): not written, as geometry() skips a first block outside it
+  const outside = !mapped(sim, address) || !mapped(sim, address + data.length - 1);
+  if (!outside) sim.write(address, data);
+  return { handle, address, size: data.length, block, base, ...(outside ? { outside } : {}), geometry: { src: G.src, bits: G.bits, stride: G.stride, width: G.width, height: G.height, crop: G.crop } };
 }
 
 // S-RAWTHUMB (by default, OM_EMU_REC_WB=off the opt-out, src/lab/rec.mjs H-RECWB; docs/hle-gaps/4.3.md 4.3.18): the shot's thumbnail
@@ -193,7 +195,7 @@ const THUMB_E143 = {
 };
 // clr d0; movbu d0,(52,sp); movhu (OFF,a3),d0; movbu d0,(57,sp); movbu (MODE,a3),d0; cmp 12,d0 (MODE at bytes 13..16)
 const WORK_FORM = [0x00, 0xf8, 0x92, 0x34, 0xfa, 0x63, null, null, 0xf8, 0x92, 0x39, 0xfc, 0x43, null, null, null, null, 0xa0, 0x0c];
-const WORK_MODE = 13, WORK_STILL = 0, WORK_MODE_T1 = 12;
+const WORK_MODE = 13, WORK_MODE_T1 = 12;
 // add 37,d0; mov d0,(16,sp); mov d0,a0; movbu (a0),d1; mov d3,d0; udfu01 10,d0; add T1,d0; mov d0,(20,sp); cmp 1,d1;
 // beq; mov d3,d0; udfu01 10,d0; add T0,d0; mov d0,(20,sp) (T1 at bytes 14..17, T0 at 30..33)
 const SIZE_FORM = [0x28, 0x25, 0x42, 0x10, 0xf1, 0xe0, 0xf0, 0x44, 0x8c, 0xf9, 0x14, 0x0a, 0xfc, 0xc0, null, null, null, null,
@@ -278,9 +280,9 @@ export function rawThumb(lab, shot, G, T) {
   if (!pool || (method !== G.pool_addr && !one)) throw new RawFrameError(`S-RAWTHUMB: the thumbnail handle 0x${handle.toString(16)}'s pool ${h8(pool)} has the address method ${h8(method)}, neither bank 0's class ${h8(G.pool_addr)} nor one of one region`);
   const n = handle & 0xFF, count = one ?? u16(sim.read(pool + G.pool_count, 2), 0), block = sim.u32(pool + POOL_BLOCK) >>> 0, base = sim.u32(pool + POOL_BASE) >>> 0;
   if (n < 1 || n > count || address !== (base + block * (n - 1)) >>> 0) throw new RawFrameError(`S-RAWTHUMB: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${count} blocks)`);
-  // the size table's row 0 (the step's +36 cleared), T1 where the record's mode byte is 12
+  // the size table's row 0 (the step's +36 cleared), T1 where the record's mode byte is 12 and T0 for every other value
+  // (0x50538430: one compare, a still's 0 and a SH1 / SH2 shot's 1 alike, D)
   const mode = sim.read(shot.record + T.mode, 1)[0], row = sim.read(mode === WORK_MODE_T1 ? T.t1 : T.t0, 4), width = u16(row, 0), height = u16(row, 2);
-  if (mode !== WORK_STILL && mode !== WORK_MODE_T1) throw new RawFrameError(`S-RAWTHUMB: the shot record's +${T.mode} is ${mode}, neither a still's ${WORK_STILL} nor ${WORK_MODE_T1}: its thumbnail is not read`);
   const data = thumbPattern(G, width, height);
   if (!width || !height || data.length > block) throw new RawFrameError(`S-RAWTHUMB: the thumbnail's ${width} x ${height} x ${PLANES} halfwords do not fit MM's block of 0x${block.toString(16)}`);
   if (!mapped(sim, address) || !mapped(sim, address + data.length - 1)) throw new RawFrameError(`S-RAWTHUMB: MM's block ${h8(address)}..${h8(address + data.length)} lies outside the lab's DRAM`);

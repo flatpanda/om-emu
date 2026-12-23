@@ -1140,6 +1140,7 @@ export class RecFile {
       if (media !== 0 || media2 !== NO_MEDIA) no(`Media ${media}, Media2 ${media2}: only the first slot alone is read`);
       if (this.raw_facts().skip) no(`not read on this body: ${this.recraw.skip}`);
       if (!raw) no(`S-RAWFRAME is not in use (${this.raw_skip}): no frame to record`);
+      if (raw.outside) no(`the shot's frame ${h8(raw.address)} lies past the lab's DRAM (a burst's later shot): no frame to record`);
       if (this.raw_pictures === 0) {
         lab.call(this.recraw.cic_init, null, null, null, 2000000);             // H-CICINIT
         this.s.settle('H-CICINIT');

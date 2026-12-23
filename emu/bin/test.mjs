@@ -636,6 +636,19 @@ if (take("TAKE_PROXY and a burst (H-TAKEPROXY, S-UHSCAP)")) {
   [...bs.bad, ...bc.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += bs.bad.length + bc.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// an HDR bracketing series and HDR1 (test_hdrshot.mjs, docs/hle-gaps/4.3.md 4.3.73): MODE_BRACKET_HDR at 3 frames,
+// 2.0 EV (E143 also 5 frames) gives a file a frame at the series' exposures; HDR1 stops by name at the merge's record
+// request; the mutant no-recprepro (no reply, no file) and the setting off (one still) the controls; E146 and E147 each
+// in a process of its own
+if (take("HDR bracketing and HDR1 in play")) {
+  const { seriesSession, mergeSession, controlSession } = await import('../test/test_hdrshot.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_hdrshot.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const parts = [await seriesSession(), await mergeSession(), await controlSession()];
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)]; }));
+  console.log(`HDR bracketing and HDR1 in play: the series, the merge's stop, the controls ${parts.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...parts.flatMap((r) => r.bad), ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += parts.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, rc]) => rc !== 0).length;
+}
 // S-DISPQ's queue (test_dispq.mjs, docs/hle-gaps/4.1.md 4.1.9): the discipline's order without firmware, and under
 // control camapp 3 PLAY at the start's end: task 168's synchronous cmd 4, sent while cmd 15 waits, kept and run after
 // it, its reply to its own queue; PLAY shows No Picture; control: the dispq-at-once mutant stops at depth 1

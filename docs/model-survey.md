@@ -3592,8 +3592,11 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    - *Where the firmware reads the step.* builtin_zoom writes it where the focal length getter of finding 158 looks:
      the TG-5's zoom number byte, 1 to 21, or the TG-7's position word, with the step's position from the firmware's
      own table (the rule now gives both addresses, D: `0x61c67b3e` and `0x601b1f38`, along the getter's calls
-     `0x500f4943`, `0x500e95f3`, `0x500f1bea`). The getter, run natively, answers each of the 21 focal lengths of
-     BUILTIN_LENSES on the three (X), so a picture's record and INFO carry the zoom's: 18 mm at the tele end (X).
+     `0x500f4943`, `0x500e95f3`, `0x500f1bea`). The getter, run natively, answers each of the lens's 21
+     focal lengths on the three (X), so a picture's record and INFO carry the zoom's: 18 mm at the tele end (X).
+   - *Where the lab gets the zoom steps.* From the user's firmware, when a session starts (`src/lab/play.mjs`
+     builtinSteps): the repository keeps only where the table is, which the rule now gives as well, `table` {first, row}
+     (D: the last arm of the getter's lookup, E145 `0x500f4993`, E129 `0x500e47c1`, E132 `0x500e4764`).
    - *The lens on the page.* 4.5-18 mm, F2.0 and F4.9 at the ends (the maker's specification; the steps between are
      estimated), on a sensor of 6.17 x 4.55 mm. A scene starts at 4.5 mm, where it was a free 25 mm.
    **Open.** ZOOM_MAIN itself and its speed; the exposure plan, which stays 0 on these bodies at every zoom step (X:

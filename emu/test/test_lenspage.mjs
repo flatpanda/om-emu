@@ -77,7 +77,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { LENSES, lensOf, stepOf, BUILTIN_LENSES } from '../src/lab/lenses.mjs';
+import { LENSES, lensOf, stepOf, builtinLens, BUILTIN_LENSES } from '../src/lab/lenses.mjs';
 import * as SC from '../src/lab/scene.mjs';
 import { sceneCarry, focalSlider, focalBeforeScene, zoomControl, nearestStep, lensText, apMenu, apLabel, sceneAperture, apBeforeScene, apInUse, cameraFnumber, cameraShutter, cameraIso, shutterSync, shutterInUse, isoSync, isoInUse, formatSessionText, STOPS, AP_DEFAULT, AP_AUTO } from '../web/ui.mjs';
 
@@ -341,8 +341,9 @@ export function lenspageUnits() {
   ok(wrongZoom.length === 0, `the zoom control on the ${Object.keys(LENSES).length} lenses: the range, held at either end, each end's focal length and widest f-number: ${J(wrongZoom.map((L) => L.key))}`);
   ok(J(zoomControl(P60, 30).ends) === J([{ focal: '12 mm', aperture: 'f/3.5' }, { focal: '60 mm', aperture: 'f/5.6' }]) && J(zoomControl(P45, 45).ends) === J([{ focal: '45 mm', aperture: 'f/1.8' }]),
     `the zoom control's ends: the 12-60 F3.5-5.6, the 45mm F1.8: ${J([zoomControl(P60, 30), zoomControl(P45, 45)])}`);
-  const starts = [null, ...Object.values(LENSES), ...Object.values(BUILTIN_LENSES)].map((L) => [L?.key ?? null, focalBeforeScene(L, 25), SC.startScene(L).lens.focal_mm]);
-  ok(starts.every(([, page, scene]) => page === scene) && Object.values(BUILTIN_LENSES).every((L) => focalBeforeScene(L, 25) === 4.5),
+  const builtin = Object.keys(BUILTIN_LENSES).map((m) => builtinLens(m, [450, 640, 900, 1270, 1800]));   // (made-up zoom steps)
+  const starts = [null, ...Object.values(LENSES), ...builtin].map((L) => [L?.key ?? null, focalBeforeScene(L, 25), SC.startScene(L).lens.focal_mm]);
+  ok(starts.every(([, page, scene]) => page === scene) && builtin.every((L) => focalBeforeScene(L, 25) === 4.5),
     `the focal length shown before a scene: the one the scene starts at, on every lens, a built-in one at its wide end: ${J(starts.filter(([, page, scene]) => page !== scene))}`);
   const zfree = zoomControl(null, 25), zfar = zoomControl(null, 300);
   ok(zfree.min === 8 && zfree.max === 150 && zfree.value === 25 && !zfree.disabled && zfree.tag === 'no lens' && J(zfree.ends) === J([{ focal: '8 mm', aperture: '–' }, { focal: '150 mm', aperture: '–' }])

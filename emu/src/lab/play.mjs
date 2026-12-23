@@ -15,7 +15,7 @@ import { Accelerometer } from './acc.mjs';
 import { Storage, STORAGE, SECOND } from './storage.mjs';
 import { SdCard, cardSectors } from './sdcard.mjs';
 import { NativeLens, lockLens } from './lens.mjs';
-import { lensOf, BUILTIN_LENSES } from './lenses.mjs';
+import { lensOf, builtinLens, BUILTIN_LENSES, BUILTIN_RANGE, MAX_ZOOM_STEPS } from './lenses.mjs';
 import { ResNand } from './resnand.mjs';
 import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits, ioexpKeyPath, ioexpPbhInit } from './power.mjs';
 import { SCAN_IDLE } from './scpudev.mjs';
@@ -47,7 +47,7 @@ import { Tally } from '../util/tally.mjs';
 import { displayed_windows } from './windows.mjs';
 import { SettingsIds } from './settings_ids.mjs';
 import * as SC from './scene.mjs';
-import { CamApp, LENS_MOUNT, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_LEGACY_SCP } from './camapp.mjs';
+import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_LEGACY_SCP } from './camapp.mjs';
 import { MecCount } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
@@ -204,6 +204,15 @@ const adInit = () => {
   if (!ON_LAB_MODEL && !FACTS[MODEL]?.adc) return null;
   return fact('adc', AD_E143);
 };
+// The zoom steps of a body with a built-in lens, in hundredths of a mm, from its firmware's own table (fact lens.focal's
+// table, src/fw/facts.mjs builtinFocal): a u32 a zoom number, from the first to the lens's tele end (lenses.mjs
+// BUILTIN_RANGE). Read at a session's start and kept nowhere else; builtinLens refuses steps that do not rise
+function builtinSteps(image) {
+  if (!LENS_FOCAL?.table) throw new Unported('the built-in lens: no zoom table read (fact lens.focal)');
+  const v = imageView(image, IMAGE_BASE, MODEL), { first, row } = LENS_FOCAL.table, steps = [];
+  while (steps.at(-1) !== BUILTIN_RANGE[1] && steps.length < MAX_ZOOM_STEPS) steps.push(v.u32(first + row * steps.length));
+  return steps;
+}
 // The module init's calls, from its bytes (E143 0x5014bf91..0x5014bfc5, D): `clr d0; movbu d0,(B); mov d0,(W)`, then
 // calls, `cd rel16 regs size` or `dd rel32 regs size`, up to `ret [],4`. {stores: [B, W], calls: [disassembly
 // notation]}; throws for any other shape
@@ -1835,8 +1844,9 @@ export class PlaySession extends N.NavSession {
     this.lens_asked = LENS_MOUNT ? this.lens_model_option() : null;
     this.lens_model = this.lens_asked ?? lensOf();
     // (the lens as S-SCENE keeps it, scene.mjs mountLens, for the page before any scene: its status's lens_mount; null
-    // without the option, S-SCENE's focal length and aperture then free; a body without a mount, its built-in lens)
-    this.scene_lens = LENS_MOUNT ? this.lens_asked : BUILTIN_LENSES[MODEL] ?? null;
+    // without the option, S-SCENE's focal length and aperture then free; a body without a mount, its built-in lens with
+    // the zoom steps of its firmware)
+    this.scene_lens = LENS_MOUNT ? this.lens_asked : BUILTIN_LENSES[MODEL] ? builtinLens(MODEL, builtinSteps(env.rom)) : null;
     this.lens_mount = SC.startScene(this.scene_lens).lens.mount ?? null;
     const native = this.lens_option() === 'native';
     const llpsw = CONTROLS.find((c) => c.uiin?.[3] === LLPSW)?.uiin ?? null;

@@ -362,13 +362,14 @@ const NO_TOUCH_DRIVER = ['E145', 'E129', 'E132'];
 const NO_LENS_MOUNT = ['E145', 'E129', 'E132'];
 // The built-in lens's focal length getter the EXIF set stores FocalLength from, and the TG-5's zoom number byte with
 // the variable init that stores 1 there first, the TG-7's position word with its table (E145 0x500e95f3, 0x500f1bea,
-// through 0x500f4943) (lens.focal; src/fw/facts.mjs builtinFocal), as read in their code (D:
+// through 0x500f4943), and where the zoom table's first column starts, the lookups' last arms (E145 0x500f4993, E129
+// 0x500e47c1, E132 0x500e4764) (lens.focal; src/fw/facts.mjs builtinFocal), as read in their code (D:
 // the stores E145 0x502edd6c, E129 0x502d9732, E132 0x502dba13; the getters' table reads E145 0x500f4943, E129
 // 0x500e477d, E132 0x500e4720; the inits' callers E129 0x500e4203, E132 0x500e41a6); null on the 16 with a mount (X)
 const BUILTIN_FOCAL_FOUND = {
-  E145: { getter: 0x500F4E9D, position: { word: 0x61C67B3E, table: 0x601B1F38 } },
-  E129: { getter: 0x500E476B, zoom: { word: 0x625AF788, init: 0x500E5A69 } },
-  E132: { getter: 0x500E470E, zoom: { word: 0x625AF788, init: 0x500E5A0C } },
+  E145: { getter: 0x500F4E9D, table: { first: 0x601B278C, row: 56 }, position: { word: 0x61C67B3E, table: 0x601B1F38 } },
+  E129: { getter: 0x500E476B, table: { first: 0x6058365C, row: 52 }, zoom: { word: 0x625AF788, init: 0x500E5A69 } },
+  E132: { getter: 0x500E470E, table: { first: 0x605836BC, row: 52 }, zoom: { word: 0x625AF788, init: 0x500E5A0C } },
 };
 // The lens driver's words per lens, aperture derive and focus distance (lens.flags, lens.aperture, lens.focus;
 // src/fw/facts.mjs lensWords, lensAperture, lensFocus): E143's derive as the lab gave it (src/lab/camapp.mjs

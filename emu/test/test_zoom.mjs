@@ -5,8 +5,9 @@
 //     the motor (zoomDriveAt): from either end to the other in ZOOM_SWEEP_NS, the middle of the time at the geometric
 //         middle of the range; whole mm, rising, held at the end, where it says it stops; from a focal length between,
 //         the part of the time left; no time, no move; the wide direction the tele's mirror
-//     the built-in lenses (BUILTIN_LENSES): 21 steps, which the scene and the motor keep to, and the field of view of
-//         their own sensor
+//     the built-in lenses (builtinLens) on made-up zoom steps, the firmware's being read from it at a session's start:
+//         the scene and the motor keep to them; the field of view of their own sensor; steps that do not rise from
+//         4.5 to 18 mm refused
 //     a scene moved by it (scene.mjs zoomTo): the step, the widest aperture and the aperture in use at the new focal
 //         length; the scene before it unchanged
 //   zoomSession (E118, the 12-50 F3.5-6.3 EZ on the mount, wall-paced as the page's sessions are, on a clock of the test)
@@ -24,7 +25,7 @@
 //         firmware's own focal length getter (fact lens.focal, run natively) answering the scene's focal length at each;
 //         let go, it stops; held to the end, 18 mm; a picture there keeps 18 mm; T in playback: no zoom
 //     W (0x000b, EV_PRESS_ZOOMDOWN_KEY) back to 4.5 mm; a focal length asked between two steps, the nearest
-//     the getter at every zoom step: the 21 focal lengths of lenses.mjs BUILTIN_LENSES
+//     the getter at every zoom step: the 21 focal lengths the session read from the firmware's table (play.mjs builtinSteps)
 //     the lens's lever refused as a scene input: the zoom is the keys'; the log replayed
 //   zoomNative (E143, the 12-50 on the native lens, S-LENSMCU): the plan after the zoom is the one an input made later
 //     gives, by the lever and by the slider, at either end (the lens tells its step up to 100 ms late); the log replayed
@@ -56,17 +57,21 @@ export async function zoomUnits() {
   }
   const s0 = SC.mountLens(SC.defaultScene(), lensOf(POWER[0])), before = J(s0), s1 = SC.zoomTo(s0, 50);
   ok(s1.lens.focal_mm === 50 && s1.lens.mount.step_mm === 50 && s1.lens.max_aperture === 6.3 && s1.lens.aperture === 6.3 && J(s0) === before, `a scene moved to 50 mm: ${J(s1.lens)}`);
-  // the built-in lenses: 21 zoom steps, held to them by the scene and the motor; their own sensor size
-  const { BUILTIN_LENSES } = await import('../src/lab/lenses.mjs');
-  for (const [m, L] of Object.entries(BUILTIN_LENSES)) {
+  // the built-in lenses on 21 made-up zoom steps, held to them by the scene and the motor; their own sensor size
+  const { BUILTIN_LENSES, builtinLens } = await import('../src/lab/lenses.mjs');
+  const made = Array.from({ length: 21 }, (_, i) => Math.round(450 * 4 ** (i / 20)));
+  for (const m of Object.keys(BUILTIN_LENSES)) {
+    const L = builtinLens(m, made);
     const sc = SC.startScene(L), at = (f) => SC.applySceneChange(sc, { focal_mm: f }).lens;
     ok(L.zoom.length === 21 && L.zoom[0] === 4.5 && L.zoom[20] === 18 && L.wide[0] === 2 && L.wide[20] === 4.9 && !Object.hasOwn(LENSES, L.key), `${m}: 4.5-18 mm in 21 steps, F2.0-4.9, not in the catalogue`);
     ok(sc.lens.focal_mm === 4.5 && at(9.5).focal_mm === L.zoom[11] && at(9.5).mount.step_mm === L.zoom[11] && at(400).focal_mm === 18, `${m}: a scene starts at the wide end and takes the nearest step: ${J([at(9.5).focal_mm, at(400).focal_mm])}`);
     const seen = Array.from({ length: 401 }, (_, i) => zoomDriveAt(L, { dir: 1, from_ns: 0, from_mm: 4.5 }, i / 400 * ZOOM_SWEEP_NS).focal_mm);
     ok(J([...new Set(seen)]) === J(L.zoom), `${m}: the motor passes every zoom step and no other`);
   }
+  const refused = [made.slice(1), made.slice(0, -1), [450, 700, 700, 1800], [450, 900, 800, 1800], []].map((f) => { try { return builtinLens('E145', f).key; } catch (e) { return e instanceof RangeError; } });
+  ok(refused.every((x) => x === true), `zoom steps that do not rise from 4.5 to 18 mm refused: ${J(refused)}`);
   // the field of view: the TG-7's 4.5 mm on its own sensor as the same angle on the Four Thirds one
-  const boxes = (sc) => SC.subjectsAt(SC.applySceneChange(sc, { preset: 'moving' }), 1), tg = boxes(SC.startScene(BUILTIN_LENSES.E145)), ft = boxes(SC.applySceneChange(SC.defaultScene(), { focal_mm: 4.5 * 17.4 / 6.17 }));
+  const boxes = (sc) => SC.subjectsAt(SC.applySceneChange(sc, { preset: 'moving' }), 1), tg = boxes(SC.startScene(builtinLens('E145', made))), ft = boxes(SC.applySceneChange(SC.defaultScene(), { focal_mm: 4.5 * 17.4 / 6.17 }));
   ok(tg.length > 0 && J(tg, round) === J(ft, round), `4.5 mm on the 1/2.3-inch sensor, 12.7 mm on Four Thirds: the same subjects: ${J([tg, ft], round).slice(0, 400)}`);
   return t;
 }
@@ -141,11 +146,12 @@ export async function zoomSession() {
 export async function zoomBuiltin() {
   const t = tester(), { ok } = t;
   const { BUILTIN_LENSES } = await import('../src/lab/lenses.mjs'), { MODEL } = await import('../src/fw/model.mjs');
-  const L = BUILTIN_LENSES[MODEL], h = await player(), s = h.pl.session, cam = s.camapp, focal = () => s.scene?.lens.focal_mm ?? null;
+  const h = await player(), s = h.pl.session, L = s.scene_lens, cam = s.camapp, focal = () => s.scene?.lens.focal_mm ?? null;
   const key = (id, action) => h.input({ type: 'key', id, action }), press = (id, ms = 1200) => { key(id, 'down'); h.run(150); key(id, 'up'); h.run(ms); };
   const name = () => s.lab.state_names.get(s.lab.state()) ?? '';
   h.run(1500);
-  ok(s.lens_mount?.key === L.key && s.scene === null && s.camapp.lens_focal() === 4.5, `the built-in lens at its wide end: ${J([s.lens_mount?.key, cam.lens_focal()])}`);
+  ok(L.zoom.length === 21 && L.zoom[0] === 4.5 && L.zoom[20] === 18, `the lens's zoom steps read from the firmware: ${L.zoom.length}, ${L.zoom[0]} to ${L.zoom.at(-1)} mm`);
+  ok(s.lens_mount?.key === BUILTIN_LENSES[MODEL][0] && s.scene === null && s.camapp.lens_focal() === 4.5, `the built-in lens at its wide end: ${J([s.lens_mount?.key, cam.lens_focal()])}`);
   press('zoom_up', 300);
   ok(!cam.exposes() && s.scene === null && s.zoom_drive === null, `T at the start's prompt: no zoom: ${J([name(), focal()])}`);
   for (const k of [...(MODEL === 'E132' ? ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] : []), 's1']) press(k);   // (test_playinfo.mjs START_KEYS)

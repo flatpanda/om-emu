@@ -1164,7 +1164,7 @@ const familyPress = (s, k, probe = () => {}) => { s.key(k, 'down'); s.camapp.pum
 // leave it, as bin/modelcheck.mjs START_PROMPT answers it (docs/model-survey.md findings 17 and 24; X, frames): the
 // TG-7's and the TG-5's Cancel on MENU, the industrial TG-5's five fields given their first values with UP and taken
 // with OK, the fifth OK setting the clock. S1 then leaves the clock warning (familyStart)
-const START_PROMPT = { E145: ['menu'], E129: ['menu'], E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
+export const START_PROMPT = { E145: ['menu'], E129: ['menu'], E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
 // the start, its date and time setting answered where the body opens one (held strictly: a start that ends elsewhere
 // fails), then S1 where it did (the clock warning off)
 const familyStart = (s, model) => {

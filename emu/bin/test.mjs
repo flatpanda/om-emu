@@ -840,6 +840,17 @@ if (take("the mode dial's Movie (E143 default, A-AUDIO-2)")) {
   [...ms.bad, ...mc.bad, ...mr.bad, ...mq.bad, ...mw.bad, ...mp.bad, ...recOthers.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += ms.bad.length + mc.bad.length + mr.bad.length + mq.bad.length + mw.bad.length + mp.bad.length + recOthers.filter(([, rc]) => rc !== 0).length;
 }
+// the mode dial on the bodies outside the E143 family (test_modedial.mjs; docs/model-survey.md finding 172), each in a
+// process of its own: every position redraws, PLAY and MENU answer after it (H-STBCHARGE, the strobe's charge task), the
+// control no-stbcharge wedged at the first charge request; the pop-up strobe's switch decides the request
+if (take("the mode dial outside the E143 family (H-STBCHARGE)")) {
+  const { BODIES, SWITCH_BODIES } = await import('../test/test_modedial.mjs');
+  const runs = [...new Set([...BODIES, ...SWITCH_BODIES])].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_modedial.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const rs = await Promise.all(runs.map(async ([m, p]) => [m, await p])), failed = rs.filter(([, r]) => r.status !== 0);
+  console.log(`the mode dial outside the E143 family (H-STBCHARGE): ${rs.length - failed.length}/${rs.length} bodies`);
+  failed.forEach(([m, r]) => (r.stdout + r.stderr).trim().split('\n').filter(Boolean).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)));
+  bad += failed.length;
+}
 // REC at the still / movie switch's S&Q on E147's default (test_moviedial.mjs movieSqSession; docs/hle-gaps/4.3.md
 // 4.3.64), in a process of its own: refused with the creative dial off its centre; at the centre the sets 60 / 30,
 // 15 / 30 and 120 / 60 counted at the recorded rate and stopped, then the standard movie; the control no-movframes

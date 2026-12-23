@@ -122,8 +122,8 @@ the list's entries `{u16 id, u8 row, u8}`: `0x503d9e3f(a, b)` copies each entry'
 8-byte entries `{u16 id, u32 value}`: `0x503da39f(a, b)` writes them into the working copy. The DB init's reset
 `0x503d9cdd` resets every id (`0x503d9bf3`, which writes the default into the property, the working copy and both rows),
 saves the rows into banks 0..8 (`0x503ee7ef`), and for n = 1..4 applies the defaults of 34, 59, 99 and 100 in turn
-(`0x503da39f(34, 0)` for n = 1, ...), calls `0x503d3f6c(n)` and `0x503d3f6c(4 + n)`, which fill the custom banks n and 4
-+ n and set their state settings 2999 + n and 3003 + n to 2 (hle-gaps/4.7.md 4.7.35, 4.7.54), and resets again.
+(`0x503da39f(34, 0)` for n = 1, ...), calls `0x503d3f6c(n)` and `0x503d3f6c(4 + n)`, which fill the custom banks n and
+4 + n and set their state settings 2999 + n and 3003 + n to 2 (hle-gaps/4.7.md 4.7.35, 4.7.54), and resets again.
 
 Two RAM arrays stage a change: A at `0x62a65e18` (4 bytes per id 0..2128, then the 3000s, 4000s, 4500s, 10000s and
 15000s) and B at `0x62a686e0` (the same form). A mode change (the sequence `0x503d39bb..0x503d3b4a`, reached from the

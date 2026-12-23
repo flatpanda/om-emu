@@ -947,7 +947,10 @@ const DF_COLOUR_INIT = A(0x51016EB1), DF_COLOUR = A(0x51016E3E), PROP_DATA = A(0
 const DF_SETTINGS = [[12417, A(0x62F4FE60)], [61473, A(0x62F4FE64)], [35185, A(0x62F4FE68)]];
 const DF_STATE = A(0x5100DFBC), DF_ERASE = A(0x5100D19E), DF_DRAW = A(0x5100D1B8), DF_FLUSH_RETURN = A(0x5100D2A7), K_CFLUSH = A(0x5004E68A);
 const DF_MODE = A(0xA3209010), DF_MASK = A(0xA3209012), DF_PENDING = A(0x62F4FE57), TFT_CHANNEL = 2, EVF_CHANNEL = 1, FACE_COLOURS = 8;
-const TFT_FRAME_STATE = A(0xA32DDAF6), DF_FUNCTIONS = [DF_COLOUR_INIT, DF_COLOUR, FACE_COLOUR_SET, DF_STATE, DF_ERASE, DF_DRAW];
+// the channels' frame-state bytes: the base is what the ports place. The byte's own address is a sum no code holds:
+// written as a literal it stayed E143's on E146 and E147, on E146 in the EVF channel's geometry block, whose
+// from_target pointer it broke (no scale for IMG1, so no EVF frame with a live view: docs/hle-gaps/4.2.md 4.2.11, X)
+const TFT_FRAME_STATE = A(0xA32DDAF4) + TFT_CHANNEL, DF_FUNCTIONS = [DF_COLOUR_INIT, DF_COLOUR, FACE_COLOUR_SET, DF_STATE, DF_ERASE, DF_DRAW];
 // DISP_FRAME's wait for the frame plane's buffer swap (0x5100d398..: while the channel's shown address is one of its two
 // buffers, OlyTaSS(1) and read again, 0x501c4291) sleeps on the display clock (A10, as the display task's sleeps do):
 // natively the lab task would sleep with no timer to wake it.

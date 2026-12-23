@@ -159,6 +159,9 @@ export function exposureOf(scene) {
   return { shutter_s: t, aperture: N, iso, exposure, ev_offset: ev, clipped: ev < -2 ? 'under' : ev > 2 ? 'over' : null };
 }
 
+// The shutter time that puts mid-grey at mid-grey at an aperture and ISO, held to the live view's range
+export const meteredShutter = (scene, N, iso) => clamp(N * N / (2 ** scene.ev * iso / 100), ...LIVE_VIEW_SHUTTER);
+
 // The lens as it is used: the f-number of the exposure in use (the camera's in auto once it has planned).
 const lensInUse = (scene) => ({ ...scene.lens, aperture: exposureOf(scene).aperture });
 // The circle of confusion of a layer at z (m), in mm on the sensor.

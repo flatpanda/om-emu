@@ -761,6 +761,7 @@ export class Player {
     if (this.session?.camapp?.take?.uhs_frames) used.push('S-UHSCAP');                       // a SH1 burst's frames
     if (this.session?.camapp?.take?.prepros) used.push('S-RECPREPRO');                       // a series' frames (take.mjs, 4.3.73)
     if (this.session?.camapp?.take?.bc_answers?.length) used.push('S-TAKEBC');
+    if (this.session?.camapp?.take?.darksubs) used.push('S-DARKSUB');                        // a shot with a dark frame (take.mjs, 4.3.76)
     if (this.session?.camapp?.take?.afinfo_skips && !used.includes('S-AFMKNT')) used.push('S-AFMKNT');   // TAKE_MAIN's own takepic at StlTake (take.mjs, 4.1.33)
     if (this.session?.camapp?.take?.cam_fe_inited) used.push('H-CAMINIT2', 'S-CAMFE', 'A-CAMFE-1', 'A-CAMFE-2', 'A-CAMFE-3', 'A-CAMFE-4');   // and cam_fe
     if (this.session?.camapp?.take?.exp_tid != null) used.push('H-EXPINIT');                 // and --cpu2 native

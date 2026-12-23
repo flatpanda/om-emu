@@ -204,6 +204,11 @@
 //               image-library job on the unit at 0x9c600000 the lab does not model (op 3, mode 0): not run, as the AF
 //               library does not run in the lab (S-AFRESULT's reason); the AF fields it writes into the record are not
 //               written (I)
+//   S-DARKSUB   a shot with a dark frame (B, a long time of M or S; docs/hle-gaps/4.3.md 4.3.76): the image library's
+//               job that takes the dark frame off the exposure, at TAKE_MAIN's call of it (0x503bdd9c): not run, status
+//               0. S-TAKEPIC holds BULB's exposure open and times the dark frame (still_step, still_open_stop,
+//               still_capture_end), and S-TAKEAE keeps only EXP_MOVIE's answer until the still end where the 0x601's
+//               +45 is 0 (0x503b7105..: a shot with a dark frame): its callback's token 84 makes the still end itself
 // E146 and E147 (2026-12-05, docs/hle-gaps/4.1.md 4.1.34): the tables' addresses go through A() (src/fw/ports.mjs, the
 // port's map; each was in it already), checked where a body differs by the code that uses them: the queue ids by name
 // in the body's queue run (QID, bind_queues; one higher from TAKE_FUNC on), TAKE_FOCUS's relay offsets by the relays'
@@ -356,7 +361,25 @@ const STILL = {
   // token 38 and 0x400 token 39 (its table 0x605c2324), and the completion 0x503b9044 token 42; the mask's 0x120 only
   // where TAKE's context +3122 is 3, as in an HDR series: another mask throws
   end_readout: { from: A(0x503B9040), type: 5, events: [[0x100, 0x20], [0x100, 0x100], [0x100, 0x400], 'completion'] },
-  sync: { [A(0x503B9314)]: 'request 7 of type 9 or 10 (0x503b92c5)', [A(0x503B92B3)]: 'request 137 (0x503b928e)' },
+  // the exposure record the capture request's +4 names (docs/hle-gaps/4.3.md 4.3.76; D): its Tv +6 (0x8000 an exposure
+  // held open: BULB and TIME, which the plan gives the same code; 0x8001 Live Composite's), the bulb limit +28 in ms
+  // (setting object 39586's minutes, 0x503b8938..0x503b895e), the time exposed +68 in ms, which takepic copies into
+  // the shot's record +38212 (0x503bcf0e) and the EXIF set divides into ExposureTime (0x5042c3a6), and the running
+  // time +72 in ms, which the tokens of the events below read (0x503b2792, 0x503b28ea, 0x503b2950). The driver that
+  // writes +68 and +72 on the camera does not run in the lab: S-TAKEPIC writes both (I)
+  exposure: { tv: 6, open: -32768, composite: -32767, limit: 28, exposed: 68, running: 72 },
+  // an exposure held open: TAKE_EXEC's commands 15 and 16 (0x503b241d) and 14 (0x503b661c) make the synchronous request
+  // 7 of these packet types; the running time's event (token 25, which posts the application the time at each 500 ms)
+  stop: { 2: 'the exposure\'s end', 3: 'the exposure\'s end, the shot given up' }, open_step: [0x100, 0x4000],
+  // the capture request of an exposure and its dark frame (packet +12 and +14 both 1, where long-exposure noise
+  // reduction takes one: B, and a long time of M or S; 0x503b8995..0x503b89a9: 0x62a4af7a 0x35 and no 0x600 or 0x700
+  // slot): the events at the exposure's end, then those at the dark frame's. Event 0xb00 bit 2 and 0x500 bit 2 come for
+  // each frame and clear 0x1 and 0x4, then 0x10 and 0x20 (0x503b8bab.., 0x503b8cd0..); 0x500 bit 1 readies the dark
+  // frame's record once 0x4 is clear (0x503b8c77..). The dark's running time (event 0x100 bit 0x8000, token 26) is taken
+  // from the exposed time the token 33 kept (0x503b2795, 0x503b295e): the dark frame lasts as long as the exposure (D)
+  dark: { exposure: [[0xB00, 1], [0x100, 0x20], [0x100, 0x2000], [0x100, 0x40000], [0xB00, 2], [0x500, 2]],
+    frame: [[0xB00, 1], [0x500, 1], [0xB00, 2], [0x500, 2], 'completion'], step: [0x100, 0x8000] },
+  sync: { [A(0x503B9314)]: 'request 7 of type 2, 3, 9 or 10 (0x503b92c5)', [A(0x503B92B3)]: 'request 137 (0x503b928e)' },
   // and 50, the frame's exposure figures a burst's frame end asks for (0x506ddec0, UHS_E143's comment)
   bc_from: { [A(0x503B2C39)]: 7, [A(0x506DDF02)]: 50 },   // S-TAKEBC's command by its call's return (10 and 23 natively: the header's StlTake paragraph)
   bc_exec: [{ queue: 0x09, command: 2, token: 58, callback: true }, { queue: 0x09, command: 25, token: 61 },
@@ -365,8 +388,20 @@ const STILL = {
   // callback itself); round 3: TAKE_EXPOSE's still end (0x505919db, from TAKE_MAIN's 0x503b719f at 0x503b71bd, its one
   // call in the image) and StlEnd2's exit (its call of the state change at 0x503b420e)
   exp601: { handler: A(0x505940A7), flag: 45, callback: 48, still_state: A(0x62ABD8D0), end: A(0x505919DB), stlend2_exit: A(0x503B420E) },
+  // after S-DARKSUB, by the call's return: TAKE_MAIN's request 7 that reads the reduced picture back from memory for the
+  // shot's block values (0x503bb52b from 0x503b808f; its completion 0x503bb824 sets TAKE_MAIN's flag bit 1, on which it
+  // waits, 0x503bb7cd; its three result blocks are zeroed when it is built, 0x503bb568..0x503bb58c, and stay 0, I), then
+  // request 151 (0x503b94a1 from 0x503b2f28; its completion 0x503b94e4 posts token 88, which clears word 0's 0x1000,
+  // 0x503b6f07; what the driver does for it is not read): accepted, the completion with status 0 after the step
+  after: { [A(0x503BB7B5)]: { id: 7, what: 'the picture less its dark frame, from memory' }, [A(0x503B94D2)]: { id: 151, what: '0x503b94a1, after the dark frame' } },
+  // TAKE_MAIN's call of the image library with the exposure, its dark frame and their result (0x503bdd95, from
+  // 0x503b7e61 where 0x62a4af6c is set: a shot with a dark frame; S-DARKSUB)
+  darksub: A(0x503BDD9C),
   afinfo: A(0x509B08F0), af_area: [0, 0, 1, 1],   // (S-AFMKNT's areas, rec.mjs AF_AREA)
 };
+const STILL_LIVE_TAKE = 16;   // TAKE_MAIN's state StlLiveTake (0x605bfbc8's names, D)
+// the running time's steps the token 25 and 26 handlers post (0x503b28ed.., 0x503b2958..)
+export const STILL_STEP_MS = 500;
 // A series on TAKE_MAIN's high-speed states (docs/hle-gaps/4.3.md 4.3.73; D on E143): HsContTake 25 -> HsContWait 26 ->
 // HsContRdy 27 -> 25 for each further frame (command 12), then HsContEndPre 28 and HsContEnd 29. What StlTake's does
 // not ask for:
@@ -529,6 +564,7 @@ export class TakeProbe {
     // (E146 and E147 too since 4.1.35: STILL's addresses are in the port's map, D, X their run)
     this.still = this.native_route && !!session.opts.take_still && session.opts.mutant !== 'takepic-hold';
     this.still_reqs = [];                                 // S-TAKEPIC's StlTake requests {kind, q, cb, events, t_ns}
+    this.darksubs = 0;                                    // S-DARKSUB's jobs not run
     this.afinfo_skips = 0;                                // S-AFINFO's calls not run
     this.exp601_calls = 0;                                // S-TAKEAE's 0x601 callbacks
     this.ae601 = null;                                    // S-TAKEAE's open 0x601 AE {items, answer, p} (round 3)
@@ -875,6 +911,12 @@ export class TakeProbe {
     if (this.still && task === 'TAKE_MAIN' && this.still_request(h, r, q, id, cb)) return;   // S-TAKEPIC at StlTake
     if (this.still && task === 'TAKE_MAIN' && id === 7 && disasm(r.mdr) === UHS_E143.from) return this.uhs_request(h, r, q, cb);   // S-UHSCAP
     if (!CAM_REQUESTS[id] && !through) {
+      // LIVE TIME (and BULB with Live Bulb's display on, I) shoots from TAKE_MAIN's state StlLiveTake (16): its request 7
+      // reads the frame out while it is exposed (events 0x100, 0x500, 0x600, 0x700, 0xb00 and 0xc00 of a slot table of
+      // its own, 0x503be756.., X), which S-TAKEPIC does not model (docs/hle-gaps/4.3.md 4.3.76)
+      const st = task === 'TAKE_MAIN' ? lab.sim.read(TAKE_MAIN_E143.state, 2) : null;
+      const live = st && (st[0] | st[1] << 8) === STILL_LIVE_TAKE;
+      if (live && id === 7) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's capture request at ${h8(q)} from ${h8(disasm(r.mdr))} in StlLiveTake is a live exposure's (LIVE TIME): its readouts while exposing are not modelled`);
       const slots = [];
       for (let n = 1; n <= 13; n++) { const f = lab.sim.u32(q + 76 + 4 * (n - 1)) >>> 0; if (f) slots.push(`event 0x${(n << 8).toString(16)}: ${h8(disasm(f))} mask ${h8(lab.sim.u32(q + 128 + 4 * (n - 1)))}`); }
       throw new TakeError(`${task} makes the camera driver's request ${id} (bytes +2 ${b[2]}, +3 ${b[3]}; completion ${cb ? h8(disasm(cb)) : 'none'}, +64 ${h8(lab.sim.u32(q + 64))}, +68 ${h8(lab.sim.u32(q + 68))}${slots.length ? `; ${slots.join(', ')}` : ''}) from ${where(r.mdr)}: not a request the probe knows`);
@@ -923,32 +965,50 @@ export class TakeProbe {
     lab.observe(STILL.exp601.stlend2_exit, () => this.ae601_release(`StlEnd2's exit ${h8(STILL.exp601.stlend2_exit)}`), 'S-TAKEAE (StlEnd2\'s exit)');
     lab.hook(STILL.afinfo, (h, r) => this.afinfo(h, r), 'S-AFINFO');
     if (this.s.opts.mutant !== 'no-recprepro') lab.observe(SERIES.prepro_sent, (l, r) => this.series_prepro(r), 'S-RECPREPRO');
+    lab.hook(STILL.darksub, (h, r) => this.darksub(h, r), 'S-DARKSUB');
   }
   // S-TAKEPIC at StlTake (from cam_request; the header's StlTake paragraph): TAKE_MAIN's capture, readout and
   // synchronous requests by their call's return; true when taken
   still_request(h, r, q, id, cb) {
     const lab = this.lab, from = disasm(r.mdr), S = STILL;
-    const kind = from === S.capture.from ? 'capture' : from === S.readout.from ? (this.uhs_mode() ? 'readout_uhs' : 'readout') : from === S.end_readout.from ? 'end_readout' : S.sync[from] ? 'sync' : null;
+    const kind = from === S.capture.from ? 'capture' : from === S.readout.from ? (this.uhs_mode() ? 'readout_uhs' : 'readout') : from === S.end_readout.from ? 'end_readout' : S.after[from] ? 'after' : S.sync[from] ? 'sync' : null;
     if (!kind) return false;
     const pk = lab.sim.u32(q + 64) >>> 0, b = lab.sim.read(pk, 2), type = b[0] | b[1] << 8;
     if (kind === 'sync') {
       if (cb) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's ${S.sync[from]} at ${h8(q)} from ${h8(from)} has the completion ${h8(disasm(cb))}: not the synchronous request read`);
+      if (id === 7 && S.stop[type]) this.still_open_stop(type);
       this.record({ task: 'TAKE_MAIN', queue: null, name: `camera driver request ${id} (StlTake, ${S.sync[from]})`, command: id, parameter: q, token: null, sync: true, from, via: 'camera driver 0x502a4a46', answer: 'S-TAKEPIC: accepted (0), no completion' });
       h.finish(r, { d0: 0 });
       return true;
     }
     const spec = S[kind];
+    if (kind === 'after') {
+      if (id !== spec[from].id || !cb) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's request ${id} at ${h8(q)} from ${h8(from)} has the completion ${h8(cb && disasm(cb))}: not the request ${spec[from].id} read (${spec[from].what})`);
+      this.record({ task: 'TAKE_MAIN', queue: null, name: `camera driver request ${id} (StlTake, ${spec[from].what})`, command: id, parameter: q, token: null, sync: false, from, via: 'camera driver 0x502a4a46', answer: 'S-TAKEPIC: accepted (0), its completion after the step' });
+      h.finish(r, { d0: 0 });
+      this.still_events({ kind, id, q, cb, events: ['completion'] });
+      return true;
+    }
     if (id !== 7 || type !== spec.type || !cb) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's ${kind} request ${id} at ${h8(q)} from ${h8(from)} has the packet type ${type} and the completion ${h8(cb && disasm(cb))}: not the request 7 of type ${spec.type} read`);
+    const rq = { kind, q, cb, t_ns: lab.lab_time() }, count = lab.sim.read(pk + 12, 4);
+    if (kind === 'capture') {
+      const x = S.exposure, rec = lab.sim.u32(q + 4) >>> 0, t = lab.sim.read(rec + x.tv, 2), tv = ((t[0] | t[1] << 8) << 16) >> 16;
+      if (tv === x.composite) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's capture request at ${h8(q)} is Live Composite's (Tv 0x8001): its frames and their merging are not modelled`);
+      rq.rec = rec;
+      if (tv === x.open) rq.open = { limit_ms: lab.sim.u32(rec + x.limit) >>> 0 };
+      if (rq.open && !rq.open.limit_ms) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's capture request at ${h8(q)} holds the exposure open with no bulb limit in ${h8(rec)} +${x.limit}`);
+      if (count[0] === 1 && count[2] === 1) rq.dark = S.dark;
+      if (rq.dark && !rq.open) rq.shutter_s = 2 ** (-tv / 256);                    // a long time of M or S: the record's
+    }
     // (an event with a pending bit only where TAKE_MAIN waits on it; the mutant no-rsevent never sends the capture's
     // 0x400, the lab until 4.3.71)
     const waits = ([word, bit]) => (lab.sim.u32(TAKE_MAIN_E143.state + TAKE_MAIN_E143.pending + 4 * word) & bit) !== 0 && !(kind === 'capture' && this.s.opts.mutant === 'no-rsevent');
-    const events = spec.events.filter((e) => e === 'completion' || !e[2] || waits(e[2]));
-    for (const e of events) {
+    rq.events = (rq.dark ? rq.dark.exposure : spec.events).filter((e) => e === 'completion' || !e[2] || waits(e[2]));
+    for (const e of [...rq.events, ...(rq.dark ? [...rq.dark.frame, rq.dark.step] : []), ...(rq.open ? [S.open_step] : [])]) {
       if (e === 'completion') continue;
       const [ev, bit] = e, n = ev >> 8, slot = lab.sim.u32(q + 76 + 4 * (n - 1)) >>> 0, mask = lab.sim.u32(q + 128 + 4 * (n - 1)) >>> 0;
       if (!slot || !(mask & bit)) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's ${kind} request at ${h8(q)} has the event-${h8(ev)} slot ${h8(slot && disasm(slot))} with the mask ${h8(mask)}: no bit ${h8(bit)}`);
     }
-    const rq = { kind, q, cb, events, t_ns: lab.lab_time() };
     this.still_reqs.push(rq);
     this.record({ task: 'TAKE_MAIN', queue: null, name: `camera driver request 7 (StlTake, the ${kind}, type ${type})`, command: 7, parameter: q, token: null, sync: false, from, via: 'camera driver 0x502a4a46', answer: kind === 'capture' ? 'S-TAKEPIC: accepted (0); the lab\'s capture starts, its events and completion at its end' : 'S-TAKEPIC: accepted (0), its events and completion after the step' });
     h.finish(r, { d0: 0 });
@@ -957,14 +1017,14 @@ export class TakeProbe {
     else this.still_events(rq);
     return true;
   }
-  // S-TAKEPIC: a StlTake request's events (STILL[kind].events, those still_request kept), each a pending answer: its
+  // S-TAKEPIC: a StlTake request's events (rq.events, those still_request kept), each a pending answer: its
   // slot with the event's bit (calls, d0 the slot's u16 0, d1 the bit, a0 the request), the completion with status 0 and the request
   // One at a time: each event's item queues the next after its settle (deliver's then), behind what TAKE_MAIN's
   // handling of it asked for (BC's answers, the readout's events), so a module's answer comes before the next event
-  still_events(rq, k = 0) {
-    const lab = this.lab, e = rq.events[k];
+  still_events(rq, events = rq.events, k = 0) {
+    const lab = this.lab, e = events[k];
     if (e === undefined) return;
-    const next = () => this.still_events(rq, k + 1);
+    const next = () => this.still_events(rq, events, k + 1);
     if (e === 'completion') {
       const at = disasm(rq.cb);
       this.pending.push({ what: `S-TAKEPIC: StlTake's ${rq.kind} request 7's completion ${h8(at)}(0, request)`, run: () => lab.calls(at, { d0: 0, a0: rq.q }, undefined, undefined, LIMIT), then: next });
@@ -974,11 +1034,36 @@ export class TakeProbe {
     this.pending.push({ what: `S-TAKEPIC: StlTake's ${rq.kind} request 7's event ${h8(ev)} bit ${h8(bit)}: ${h8(at)}`, run: () => lab.calls(at, { d0: 0, d1: bit, a0: rq.q }, undefined, undefined, LIMIT), then: next });
   }
   // S-TAKEPIC (camapp.mjs takepic_capture): the capture's end, after the lab's picture: the capture request's events
-  still_capture_end() {
-    const rq = this.still_reqs.findLast((x) => x.kind === 'capture');
-    if (!rq || rq.ended) throw new TakeError('S-TAKEPIC: the capture\'s end with no open StlTake capture request');
+  // (ms the time exposed, written into the exposure record). An exposure with a dark frame ends twice: at the exposure's
+  // end its events and true (the dark frame starts, as long as the exposure), at the dark frame's the rest
+  still_capture_end(ms) {
+    const rq = this.still_capture_open(), x = STILL.exposure;
+    if (!rq) throw new TakeError('S-TAKEPIC: the capture\'s end with no open StlTake capture request');
+    if (!rq.exposed) for (const at of [x.exposed, x.running]) this.lab.sim.write(rq.rec + at, pack('<I', ms));
+    if (rq.dark && !rq.exposed) { rq.exposed = true; this.still_events(rq); return true; }
     rq.ended = true;
-    this.still_events(rq);
+    this.still_events(rq, rq.dark ? rq.dark.frame : rq.events);
+    return false;
+  }
+  // the capture request whose end is still due, or null
+  still_capture_open() {
+    const rq = this.still_reqs.findLast((x) => x.kind === 'capture');
+    return rq && !rq.ended ? rq : null;
+  }
+  // the running time of an exposure held open, or of a dark frame, ms: written, then its event's slot
+  still_step(ms) {
+    const rq = this.still_capture_open(), e = rq?.exposed ? rq.dark.step : rq?.open ? STILL.open_step : null;
+    if (e === null) return;
+    this.lab.sim.write(rq.rec + STILL.exposure.running, pack('<I', ms));
+    this.still_events(rq, [e]);
+  }
+  // TAKE_MAIN's stop of an exposure held open (STILL.stop): the lab's capture ends now. A stop with no such exposure
+  // running (a timed exposure's, or a second one) ends nothing, as before 4.3.76
+  still_open_stop(type) {
+    const rq = this.still_capture_open();
+    if (!rq?.open || rq.exposed || rq.stop) return;
+    rq.stop = type;
+    this.camapp.takepic_open_stop(STILL.stop[type]);
   }
   // S-TAKEAE (the header's StlTake paragraph): TAKE_EXPOSE's 0x601 with a callback at the parameter's +48: called after
   // the step (calls, no argument read by 0x503b7176)
@@ -1009,6 +1094,15 @@ export class TakeProbe {
       this.log.push(['ae', `TAKE_EXPOSE 0x601 (parameter ${h8(p)}) in HsContEnd: its callback ${at === null ? 'none' : h8(at)} after the step, EXP_MOVIE's answer held until TAKE_MAIN's still end (S-TAKEAE)`]);
       return;
     }
+    // Sent with +45 0 (a shot with a dark frame, 0x503b7105..0x503b712d) the still end is made by the callback's own token
+    // 84 (0x503b6b7e..0x503b6b93, the same test), so the callback goes after the step and EXP_MOVIE's answer alone is
+    // held (docs/hle-gaps/4.3.md 4.3.76)
+    if (cb && lab.sim.read(p + E.flag, 1)[0] === 0) {
+      this.pending.push(...items);
+      this.ae601 = { items: [], answer: false, p };
+      this.log.push(['ae', `TAKE_EXPOSE 0x601 (parameter ${h8(p)}, +${E.flag} 0): its callback ${h8(at)} after the step, EXP_MOVIE's answer held until TAKE_MAIN's still end (S-TAKEAE)`]);
+      return;
+    }
     this.ae601 = { items, answer: false, p };
     this.log.push(['ae', `TAKE_EXPOSE 0x601 (parameter ${h8(p)}): its AE held open, its callback ${at === null ? 'none' : h8(at)} and EXP_MOVIE's answer until TAKE_MAIN's still end (S-TAKEAE)`]);
   }
@@ -1031,6 +1125,15 @@ export class TakeProbe {
     this.afinfo_skips += 1;
     this.log.push(['afinfo', `the AF maker-note fill ${h8(STILL.afinfo)} on the record ${h8(rec)} from ${h8(disasm(r.mdr))}: not run, its crop areas the full frame (S-AFMKNT)`]);
     h.finish(r, {});
+  }
+  // S-DARKSUB: the image library's job that takes the dark frame off the exposure (0x5049076d, a job of the pipeline
+  // block with its unit at +0x2900, X), at its one call in TAKE_MAIN: not run, status 0. The request is zeroed when it
+  // is built (0x503bde06), so the four values and the flag the caller copies from it on 0 (0x503bddab..0x503bddcd)
+  // read 0. The lab's picture is S-SCENE's, which has no dark noise to take off (I)
+  darksub(h, r) {
+    this.darksubs += 1;
+    this.log.push(['darksub', `the image library's dark-frame job at ${h8(STILL.darksub)} (request ${h8(r.a0)}): not run, status 0 (S-DARKSUB)`]);
+    h.skip_call({ ...r, d0: 0 });
   }
   // H-STBSEQ (from bring_up, after H-STBINIT): STB_SEQ's module init natively, then its task started; it waits on its
   // queue. Checked: the init leaves the mechanism unit's +0x02c at 4 and the strobe unit's +0x024 at 1 (src/dev/mec.mjs)

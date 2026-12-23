@@ -15,7 +15,7 @@ import { Accelerometer } from './acc.mjs';
 import { Storage, STORAGE, SECOND } from './storage.mjs';
 import { SdCard, cardSectors } from './sdcard.mjs';
 import { NativeLens, lockLens } from './lens.mjs';
-import { lensOf } from './lenses.mjs';
+import { lensOf, BUILTIN_LENSES } from './lenses.mjs';
 import { ResNand } from './resnand.mjs';
 import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits, ioexpKeyPath, ioexpPbhInit } from './power.mjs';
 import { SCAN_IDLE } from './scpudev.mjs';
@@ -59,7 +59,7 @@ import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
 import { DisplayTask, displayTaskMode } from './disptask.mjs';
 import { BODY_ALIASES } from './playui.mjs';
-import { ZOOM_DIRS, zoomDriveAt } from './zoomdrv.mjs';
+import { ZOOM_DIRS, ZOOM_KEYS, zoomDriveAt } from './zoomdrv.mjs';
 import { EncoderPath, EncoderError, encoderInit, encoderBoard } from './encoder.mjs';
 
 export const UIIN_VARIANT = A(0xA32DAB38), XLAT = A(0x60E48E60), XLAT_SWITCH = A(0x60E49560), SWITCH_STATE = A(0x50424F9A);
@@ -1832,8 +1832,9 @@ export class PlaySession extends N.NavSession {
     this.lens_asked = LENS_MOUNT ? this.lens_model_option() : null;
     this.lens_model = this.lens_asked ?? lensOf();
     // (the lens as S-SCENE keeps it, scene.mjs mountLens, for the page before any scene: its status's lens_mount; null
-    // without the option, S-SCENE's focal length and aperture then free)
-    this.lens_mount = this.lens_asked ? SC.mountLens(SC.defaultScene(), this.lens_asked).lens.mount : null;
+    // without the option, S-SCENE's focal length and aperture then free; a body without a mount, its built-in lens)
+    this.scene_lens = LENS_MOUNT ? this.lens_asked : BUILTIN_LENSES[MODEL] ?? null;
+    this.lens_mount = SC.startScene(this.scene_lens).lens.mount ?? null;
     const native = this.lens_option() === 'native';
     const llpsw = CONTROLS.find((c) => c.uiin?.[3] === LLPSW)?.uiin ?? null;
     this.lens = MODEL_INFO.lens_native && native && this.storage_runs() ? new NativeLens(this, llpsw) : null;
@@ -3101,6 +3102,7 @@ export class PlaySession extends N.NavSession {
       this.camapp.key(['s1', 's2'].filter((k) => this.pressed.has(k) && !pressed0.has(k)), cid === 'rec' && action === 'down',
         ['s1', 's2'].filter((k) => !this.pressed.has(k) && pressed0.has(k)), shooting0);
     }
+    this.zoom_key(cid, action);                      // S-ZOOMDRV on a body with a built-in lens
     const extra = this.extra(c, action, codes, decoded);
     if (mapped.length) extra.keymap = mapped;
     return this.end(`key ${cid} ${action}`, 'key', posted, [], extra);
@@ -4299,6 +4301,8 @@ export class PlaySession extends N.NavSession {
   // layer under the AF point, S2 records a capture with the exposure in use, REC starts and ends a clip. That is the
   // harness's, not the firmware's: the camera application that would run AF, the release and the movie recording
   // does not run (docs/om1-shutter-spec.md).
+  // a new scene with the lens asked for on the mount, or the built-in lens (lenses.mjs); without either, a free thin lens
+  new_scene() { return { ...SC.startScene(this.scene_lens), liveview: false, captures: [], clips: [], frame_no: 0 }; }
   scene_input(change) {
     const lab = this.lab;
     const on0 = this.scene !== null && this.scene.liveview;
@@ -4315,8 +4319,8 @@ export class PlaySession extends N.NavSession {
       if (!ZOOM_DIRS.includes(drive)) throw new ValueError(`scene: zoom_drive ${show(drive)}: 1 (tele), -1 (wide) or 0 (stop)`);
       c = { ...c }; delete c.zoom_drive;
     }
-    // (a new scene with the lens asked for on the mount, lenses.mjs; without the lens model option, a free thin lens)
-    const base = this.scene ?? { ...(this.lens_asked ? SC.mountLens(SC.defaultScene(), this.lens_asked) : SC.defaultScene()), liveview: false, captures: [], clips: [], frame_no: 0 };
+    const base = this.scene ?? this.new_scene();
+    if (drive && base.lens.mount?.builtin) throw new ValueError('scene: zoom_drive: a built-in lens zooms by the camera\'s own keys, zoom_up and afon');
     if (drive && !base.lens.mount?.power) throw new ValueError(`scene: zoom_drive: ${base.lens.mount ? `the ${base.lens.mount.name} is no power zoom` : 'no lens asked for'}`);
     const next = { ...SC.applySceneChange(this.zoom_now(base) ?? base, c), liveview: base.liveview, captures: base.captures, clips: base.clips, frame_no: base.frame_no };
     if (want !== null) next.liveview = want;
@@ -4333,6 +4337,21 @@ export class PlaySession extends N.NavSession {
   zoom_run(dir) {
     this.zoom_drive = dir ? { dir, from_ns: this.lab.lab_time(), from_mm: this.scene.lens.focal_mm } : null;
     if (dir) this.zoom_driven = true;
+  }
+  // A built-in lens's zoom keys (ZOOM_KEYS), once UI_IN has had them: the motor runs while one is held, from a press on a
+  // screen the camera shoots from (camapp.mjs exposes); in the menu and in playback the firmware alone has the key
+  zoom_key(cid, action) {
+    const dir = this.scene_lens?.builtin ? ZOOM_KEYS[cid] : undefined;
+    if (dir === undefined) return;
+    if (action === 'down') {
+      if (!this.camapp?.started || !this.camapp.exposes()) return;
+      this.scene ??= this.new_scene();
+      this.scene = this.zoom_now() ?? this.scene;
+      this.zoom_run(dir);
+    } else if (this.zoom_drive?.dir === dir) {
+      this.scene = this.zoom_now() ?? this.scene;
+      this.zoom_run(0);
+    }
   }
   // the scene with the focal length the motor has reached now, or null where it has not moved since
   zoom_now(sc = this.scene) {

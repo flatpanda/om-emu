@@ -13,8 +13,8 @@
 //                     at every focal length, F5.6 asked at 60 mm stays F5.6 at 12 mm, the widest asked at 28 mm stays
 //                     below and follows the widest above, back and forth; the value asked and the focal length it was
 //                     asked at do not move with the zoom, a lens mounted takes the scene's aperture as asked at its
-//                     focal length; without a mount
-//                     (a built-in lens) the focal length and aperture stay free. S-LENSMCU as the 12-50: its
+//                     focal length; without a lens
+//                     asked for the focal length and aperture stay free (a built-in lens: test_zoom.mjs). S-LENSMCU as the 12-50: its
 //                     characteristics carry each step's apertures and its state the zoom step's aperture wide open
 //   lensmodelSession  (firmware) on the body of OM_EMU_MODEL (bin/test.mjs runs E118 in a process of its own) with
 //                     S-LENS's 12-50 (OM_EMU_LENS_MODEL=olympus-12-50-3.5-6.3) and the scene's live view at EV 7, dim

@@ -3260,7 +3260,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    then carries 45 (tenths of a mm) on the three, and `test/test_playinfo.mjs` holds 4.5 mm there (BUILTIN_FOCAL_MM)
    where it held 0. Open: the picture's Exif FocalLength on the three, which the EXIF set would store from the same G
    (the set does not run on them: with REC_FILE native, finding 156, E145's S2 file carries the template's 0/10, X,
-   exiftool `0.0 mm`); a zoom other than the wide end; the column's setting 17649 (the converter lens).
+   exiftool `0.0 mm`); the column's setting 17649 (the converter lens). A zoom other than the wide end: finding 168.
 159. **The picture file API's erase all, by the rule** (2026-11-16, `src/fw/facts.mjs` pictureErase, fact
    `erase.erase_all`; `src/lab/media.mjs` S-MDACTRL's erase all; hle-gaps/4.8.md 4.8.15). Answers findings 129's, 142's and
    154's "All Erase, not driven" for the bodies whose HLS function component runs the media control. E143's
@@ -3578,7 +3578,26 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    connect without S-TAKEOVER: its vt+20 fails the same way and the connect state stays 255 (X, E144 and E137).
    `--evf-layout` posts E143's index 131, which on the shifted event maps is another message; the ported bodies no
    longer need the option.
-
+168. **The TG-5's and TG-7's zoom: the lens, the two zoom keys, the step the firmware reads** (2026-12-23,
+   `src/lab/lenses.mjs` BUILTIN_LENSES, `src/lab/zoomdrv.mjs` S-ZOOMDRV, `src/lab/camapp.mjs` builtin_zoom,
+   `src/fw/facts.mjs` builtinFocal; `test/test_zoom.mjs`). Answers finding 158's open item on a zoom other than the wide
+   end, on E145, E129 and E132.
+   - *The keys (D for the codes and names; X for the presses).* UI_IN's group 1 byte 0 bit 4 is `0x000a`,
+     EV_PRESS_ZOOMUP_KEY (T), and bit 5 `0x000b`, EV_PRESS_ZOOMDOWN_KEY (W), the code that is AF-ON on E143. The pages
+     named the second "AF-ON" and had no button for the first; both are now W and T of the page's zoom control. A press
+     goes through UI_IN as before.
+   - *What moves the lens (A).* The zoom task ZOOM_MAIN is not run. While a key is held on a screen the camera shoots
+     from, S-ZOOMDRV moves the scene's focal length through the 21 zoom steps, 2 s from end to end (assumed). At the
+     date prompt, in the menu and in playback only the firmware has the key.
+   - *Where the firmware reads the step.* builtin_zoom writes it where the focal length getter of finding 158 looks:
+     the TG-5's zoom number byte, 1 to 21, or the TG-7's position word, with the step's position from the firmware's
+     own table (the rule now gives both addresses, D: `0x61c67b3e` and `0x601b1f38`, along the getter's calls
+     `0x500f4943`, `0x500e95f3`, `0x500f1bea`). The getter, run natively, answers each of the 21 focal lengths of
+     BUILTIN_LENSES on the three (X), so a picture's record and INFO carry the zoom's: 18 mm at the tele end (X).
+   - *The lens on the page.* 4.5-18 mm, F2.0 and F4.9 at the ends (the maker's specification; the steps between are
+     estimated), on a sensor of 6.17 x 4.55 mm. A scene starts at 4.5 mm, where it was a free 25 mm.
+   **Open.** ZOOM_MAIN itself and its speed; the exposure plan, which stays 0 on these bodies at every zoom step (X:
+   Tv, Av and Sv 0, before this too); the scene's live view, which does not attach (finding 166's open item).
 
 
 ## Per-body status

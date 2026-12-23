@@ -344,7 +344,7 @@ export function lenspageUnits() {
   ok(zfree.min === 8 && zfree.max === 150 && zfree.value === 25 && !zfree.disabled && zfree.tag === 'no lens' && J(zfree.ends) === J([{ focal: '8 mm', aperture: '–' }, { focal: '150 mm', aperture: '–' }])
     && zfar.value === 150 && zfar.text === '300 mm', `the zoom control with no lens asked for: 8..150, no apertures, the scene's own focal length: ${J([zfree, zfar])}`);
   const levers = Object.values(LENSES).filter((L) => zoomControl(L, 1).lever).map((L) => L.key);
-  ok(levers.length === 4 && levers.every((k) => LENSES[k].power) && !zfree.lever, `W and T on the power zooms alone: ${J(levers)}`);
+  ok(levers.length === 4 && levers.every((k) => LENSES[k].power && zoomControl(LENSES[k], 1).lever === 'lens') && zfree.lever === '', `W and T on the power zooms alone: ${J(levers)}`);
   const bars = ['web/play.html', 'web/index.html'].map((f) => fs.readFileSync(path.join(EMU, f), 'utf8')).map((h) => [/<span class="lensbar"[\s\S]*?\n<\/span>\n/.exec(h)?.[0], h.indexOf('id="lensbar"'), h.indexOf('class="cam"')]);
   ok(bars.every(([b, at, cam]) => b && at > 0 && at < cam) && bars[0][0] === bars[1][0], 'both pages have the same zoom control, before the camera\'s body');
 

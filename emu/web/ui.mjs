@@ -244,7 +244,7 @@ export function sceneCarry(sc, start_mm) {
 }
 
 // ---- The scene panel's lens part, as pure functions of the lens asked for (src/lab/scene.mjs mountLens: the
-// status's lens_mount before a scene, the scene's after; null without one or on a body with a built-in lens: the focal
+// status's lens_mount before a scene, the scene's after; a built-in lens is one; null without one: the focal
 // length and the aperture controls are then the scene's own, free) and of the scene, so that
 // test/test_lenspage.mjs checks what the panel shows without a browser: the line under the focal length, the focal
 // length slider and the aperture menu.
@@ -259,26 +259,31 @@ export function nearestStep(m, focal_mm) {
 }
 // the focal length slider with a lens on the mount: the lens's range, the focal length held to it and its text (null
 // without a mount: the slider keeps its own range)
+// The focal length the lens m takes for one asked: held to its range; a built-in lens's nearest zoom step
+export const focalOf = (m, mm) => (m?.builtin ? m.zoom[nearestStep(m, mm)] : m ? Math.min(m.zoom.at(-1), Math.max(m.zoom[0], mm)) : mm);
 export function focalSlider(m, focal_mm) {
   if (!m) return null;
-  const min = m.zoom[0], max = m.zoom.at(-1), value = Math.min(max, Math.max(min, focal_mm));
+  const min = m.zoom[0], max = m.zoom.at(-1), value = focalOf(m, focal_mm);
   return { min, max, value, text: `${value} mm` };
 }
 // The zoom control above the camera (#lens-zoom, a second view of the scene's focal length, #sc-focal): its range, the
 // focal length, and at each end the end's focal length with the lens's widest f-number there. A prime has one focal
 // length: the control is off, with that one end. Without a lens asked for (no mount) the scene's focal length is free
 // and no aperture is known: the page's own range, its ends' apertures '–', the text the scene's focal length even where
-// the range leaves it out. lever: a power zoom's W and T, held to zoom (S-ZOOMDRV)
+// the range leaves it out. lever: a power zoom's W and T, held to zoom
+// (S-ZOOMDRV): 'lens', the lens's own, or 'keys', a built-in lens's, the camera's two zoom keys. step: the sliders', whole
+// mm but on a built-in lens, whose zoom steps have fractions
 export function zoomControl(m, focal_mm) {
   const end = (mm, n) => ({ focal: `${mm} mm`, aperture: n === null ? '–' : `f/${fnum(n)}` });
   if (!m) {
     const [min, max] = FREE_FOCAL;
-    return { min, max, value: Math.min(max, Math.max(min, focal_mm)), text: `${focal_mm} mm`, disabled: false, lever: false, tag: 'no lens', ends: [end(min, null), end(max, null)],
+    return { min, max, value: Math.min(max, Math.max(min, focal_mm)), text: `${focal_mm} mm`, disabled: false, lever: '', step: '1', tag: 'no lens', ends: [end(min, null), end(max, null)],
       title: 'The scene\'s focal length, free: no lens is asked for. The camera has the 12-40mm F2.8 PRO on its mount and sees its zoom step nearest this focal length' };
   }
   const fs = focalSlider(m, focal_mm), prime = m.zoom.length === 1;
-  return { ...fs, disabled: prime, lever: m.power === true, tag: prime ? 'prime' : '', ends: prime ? [end(fs.min, m.wide[0])] : [end(fs.min, m.wide[0]), end(fs.max, m.wide.at(-1))],
-    title: prime ? `${m.name}: one focal length` : `${m.name}: its zoom ring${m.power ? ', and its zoom lever: hold W or T' : ''}. The camera sees the zoom step nearest this focal length` };
+  return { ...fs, disabled: prime, lever: m.builtin ? 'keys' : m.power ? 'lens' : '', step: m.builtin ? 'any' : '1', tag: prime ? 'prime' : '', ends: prime ? [end(fs.min, m.wide[0])] : [end(fs.min, m.wide[0]), end(fs.max, m.wide.at(-1))],
+    title: m.builtin ? `${m.name}, the camera's own lens: hold W or T, its zoom keys. The camera sees each of its ${m.zoom.length} zoom steps`
+      : prime ? `${m.name}: one focal length` : `${m.name}: its zoom ring${m.power ? ', and its zoom lever: hold W or T' : ''}. The camera sees the zoom step nearest this focal length` };
 }
 // The line under the focal length: the lens's name, its range and widest ends; at focal_mm the zoom step the firmware
 // sees and the step's widest and narrowest f-numbers; where the widest f-numbers come from (between the focal lengths
@@ -505,6 +510,7 @@ export function createPlayerUI(host) {
     document.querySelectorAll('[data-ctl]').forEach((b) => {
       const c = BYID[b.dataset.ctl];
       if (!c) return;
+      b.hidden = !!c.zoom;                         // (a built-in lens's zoom keys: the zoom control's W and T)
       if (c.label) b.textContent = c.label;
       b.classList.add(c.status === 'wired' ? 'wired' : c.status === 'decoded' ? 'decoded' : 'none');
       const holdHint = isHoldableControl(c) ? ' — Shift+click or right-click to hold down' : '';
@@ -756,8 +762,8 @@ export function createPlayerUI(host) {
     return focalWant !== null;
   }
   for (const id of FOCALS) {
-    sceneWire(id, 'focal_mm', Number, (v) => `${v} mm`);         // (the mounted lens's range and step: focalShow)
-    const moved = () => { const mm = Number($(id).value); focalWant = { mm, t: performance.now() }; focalShow(MOUNT, mm); };
+    sceneWire(id, 'focal_mm', (v) => focalOf(MOUNT, Number(v)), (v) => `${v} mm`);         // (the mounted lens's range and step: focalShow)
+    const moved = () => { const mm = focalOf(MOUNT, Number($(id).value)); focalWant = { mm, t: performance.now() }; focalShow(MOUNT, mm); };
     $(id).addEventListener('input', moved); $(id).addEventListener('change', moved);
     $(id).addEventListener('pointerdown', () => { focalDrag = true; });
   }
@@ -767,8 +773,9 @@ export function createPlayerUI(host) {
   addEventListener('pointerup', focalDrop); addEventListener('pointercancel', focalDrop); addEventListener('blur', focalDrop);
   // A power zoom's lever: held, the server's S-ZOOMDRV moves the focal length and the status moves the sliders. It is let
   // go as a camera button is (releasePointer; the window's blur). What a slider still had to send goes with it, not after
-  // it: a focal length set by hand stops the motor
-  const lever = (dir) => { sceneSend({ zoom_drive: dir }, true); };
+  // it: a focal length set by hand stops the motor. On a built-in lens they are the camera's zoom keys (BODY_CONTROLS zoom)
+  const zoomKey = (dir) => (MOUNT?.builtin ? Object.values(BYID).find((c) => c.zoom === dir)?.id : undefined);
+  const lever = (dir, on) => { const id = zoomKey(dir); if (id) control(id, on ? 'down' : 'up'); else sceneSend({ zoom_drive: on ? dir : 0 }, true); };
   document.querySelectorAll('[data-zoom]').forEach((b) => {
     b.addEventListener('contextmenu', (e) => e.preventDefault());
     b.addEventListener('pointerdown', (e) => {
@@ -776,8 +783,9 @@ export function createPlayerUI(host) {
       if ((e.button ?? 0) !== 0 || heldPointers.has(e.pointerId)) return;
       capture(b, e);
       focalWant = null;
-      b.classList.add('down'); lever(Number(b.dataset.zoom));
-      heldPointers.set(e.pointerId, () => { b.classList.remove('down'); lever(0); });
+      const dir = Number(b.dataset.zoom);
+      b.classList.add('down'); lever(dir, true);
+      heldPointers.set(e.pointerId, () => { b.classList.remove('down'); lever(dir, false); });
     });
   });
   sceneWire('sc-ap', 'aperture', Number, (v) => apLabel(MOUNT, v, apAt = Number($('sc-focal').value)));
@@ -847,7 +855,7 @@ export function createPlayerUI(host) {
     const z = zoomControl(m, focal_mm), key = JSON.stringify([m?.key ?? null, m?.zoom ?? null]);
     if (key !== mountKey) {
       mountKey = key;
-      for (const id of FOCALS) { $(id).min = String(z.min); $(id).max = String(z.max); }
+      for (const id of FOCALS) { $(id).step = z.step; $(id).min = String(z.min); $(id).max = String(z.max); }
       $('lens-zoom').disabled = z.disabled;
       $('lens-tag').textContent = z.tag;
       $('zoom-w').hidden = $('zoom-t').hidden = !z.lever;

@@ -1101,7 +1101,7 @@ export const CAMAPP_STAND_INS = {
   "S-EMS1": "the EMS1 engine of the camera front end (src/dev/ems1.mjs, board ems1): its registers as storage (the state, start, control and channel words, the common parameters, the five area channels' registers of the driver's table 0x602a3820, the power words, the clock tables, the four look-up tables, which read back what was written; any other address a bus error), the status write 1 to clear, a start (+0x008 with a channel's run bit 5k + 4, while the state word is 0) keeping the parameter image written since the last start (the debug API's ems1 op) and completing after 1 ms of lab time (A-EMS1-1) with each run channel's status bit and IRQ 276; the result RAMs read the lab's words (none) or 0; a nonzero block trigger is refused; nothing is written to memory: the engine's computation (its motion, statistics and correlation outputs by DMA) does not run. No camera flow the lab runs makes an EMS1 job: test_mdet.mjs runs the firmware's driver on it (docs/om1-subject-spec.md 2.4, 5.9)",
   "S-DML": "the DML engine (src/dev/dml.mjs, board dml): its registers as storage, the power words, a start (+0x010 = 1) that keeps the register image written since the last one (the debug API's dml op), zeroes the 9 classes of 32 records at (+0x1118) << 4, writes the records the lab gives (on E143 with S-TAKEMDET: S-SCENE's subjects of the offer's kind, each of them, placed in MDET's 640 x 480 frame through DISP_FRAME's own transform taken back, subject.mjs frames(), as body records of class 0 and the parts S-SCENE names at their own boxes in their class of the group, the racer's helmet in class 2 (part 2, I), all with score 0x0e00, mdet.mjs; MDET's own combination pairs each part with its body, docs/om1-subject-spec.md 5.6) and completes after 10 ms of lab time (A-DML-1) with status bit 14 (write 1 to clear) and IRQ 285; the network does not run",
   "S-LENS": "(unless the lens runs natively: the default on E143, E146 and E147, S-LENSMCU; OM_EMU_LENS=stand-in for S-LENS there) a lens on the mount, the session's lens model (src/lab/lenses.mjs, OM_EMU_LENS_MODEL or the page's lens_model: the M.Zuiko 12-40mm F2.8 PRO by default, or another of its Micro Four Thirds lenses): lens 0's attach and data-valid flags (0xa32d4b9a, 0xa32d4b98) are 1 and its record (0xa32caa8c -> the driver's static 0xa3193780) is filled through the driver's current copies and its own commits 0x502ac838 / 0x502acb96, the zoom entries at +1164; the field layout is the record dump's (0x50118662, 0x50118ab7, 0x50118d20), the values I (the 12-40's 12-40 mm, F2.8-F22 as APEX x 256 761 / 2283; a variable-aperture zoom's widest aperture per zoom step, measured or estimated between measured focal lengths); the driver's derived apertures and focal lengths run natively, the focal length again at each zoom step S-SCENE's focal length moves to, and for a variable-aperture zoom all of them with that step's aperture wide open and zoom entry, so the exposure plan opens no wider than the lens there; the lens-ready byte 0xa32d4b94 is 1 (0x50127ba2 answers 1, not 0x21, which DISP_FRAME requires, I); set before the application starts",
-  "S-ZOOMNO": "(E129 and E132, the TG-5) the built-in lens's zoom number byte (fact lens.focal's zoom.word) is 1, the wide end, as the lens module's variable init (zoom.init, which the boot's lens init calls, D) stores it first; the init itself is not run, as it goes on to divide by a rate the lab leaves 0 (X). The focal length getter the EXIF set calls then runs natively at a capture and the picture's record carries its 4.5 mm (docs/model-survey.md finding 158); the lab moves no zoom. Set before the application starts",
+  "S-ZOOMNO": "(E129 and E132, the TG-5) the built-in lens's zoom number byte (fact lens.focal's zoom.word) is 1, the wide end, as the lens module's variable init (zoom.init, which the boot's lens init calls, D) stores it first; the init itself is not run, as it goes on to divide by a rate the lab leaves 0 (X). The focal length getter the EXIF set calls then runs natively at a capture and the picture's record carries its 4.5 mm (docs/model-survey.md finding 158); S-ZOOMDRV writes the zoom's later steps there. Set before the application starts",
   "S-ANIMATION": "(camapp 1) the end of a GUI animation: in SS_MENU_LV/ID_ST_ANIMATION, which a press of right on the shooting screen enters on E118, E120, E122 and the other bodies of docs/hle-gaps/4.4.md 4.4.11, the lab posts EVT_END_ANIMATION (0x9ac9, its number in the body's event-name table: src/fw/facts.mjs animationEnd) through GESetEvent, which no HLS display component's completion posts here (docs/hle-gaps/4.1.md 4.1.50)",
   "S-EXPOSE": "the brightness the exposure plan follows: the AE result objects 0xc12a / 0xc0ba / 0xc0ca (the AE result writer 0x50596187 copies them from EXP's result record, in the callback TAKE_EXPOSE puts in its AE request to EXP; one per metering mode, I; read natively only by the plan and the application's get by index, docs/hle-gaps/4.2.md 4.2.2) set through the property setter 0x5004188b to the scene's BV = (EV100 - 5) x 256 (S-SCENE's scene, else its default EV 12), the zoom step nearest its focal length; take_expose_calculate 0x50597e82 runs natively, once the application has started on the shooting screen (else, as on --take native, where the GUI reaches it only after TAKE's power-on through start, at the first pump that finds it there: docs/hle-gaps/4.1.md 4.1.32; the mutant no-exposeshoot keeps the start's call alone) and after each input on the shooting screen; its plan (0x62a919dc +6 Tv, +10 Sv, +14 Av) is the shutter, aperture and ISO the screen shows and, in S-SCENE's auto, the live view's and the captures' exposure. The camera meters the live view continuously (EXP's AE requests, not run: the lab never reaches the through start's request, and posted by hand it stops before the callback, docs/hle-gaps/4.2.md 4.2.2)",
   "S-OUTDISP": "while the lab's display switch (SWITCH: H-CONNECT 131 with lOutput 7) has the EVF open, the application's getOutputDisplay (0x5104fd44) answers 6 (INTERNAL_EVF), the device H-CONNECT's lOutput 7 stands for; on the TFT it runs natively. Without it the application, told of the GUI's change, answers the TFT (its EVF branch needs a monitor position the lab's switch bits do not give, docs/om1-shutter-spec.md section 7 item 53) and sends 131 with lOutput 2, and the two alternate. The camera decides from the eye sensor, the monitor position and the settings (I). Under control camapp 3 it answers 6 from the start of a SWITCH to the EVF (play.mjs native_switch), the input that with H-EYESTATE starts the firmware's own output change (docs/hle-gaps/4.3.md 4.3.10). At the monitor's normal position (A-MONPINS-2) with H-EYESTATE's eye state at the finder (2) the function's own internal EVF branch answers 6 and it runs natively, under every control (docs/hle-gaps/4.7.md 4.7.32): listed there only when it answered, i.e. an EVF start before its first switch",
@@ -1307,6 +1307,7 @@ export class CamApp {
     else if (framePlaneFact()?.uploads[PLANE_AF_MODE - 1]) this.dispframe_task();     // H-DFTASK
     if (this.slens()) this.lens_mount();                                            // S-LENS
     if (LENS_FOCAL?.zoom) lab.sim.write(LENS_FOCAL.zoom.word, Uint8Array.of(1));    // S-ZOOMNO
+    if (LENS_FOCAL) this.zoom = 0;                                                  // (builtin_zoom)
     // the event broker's init before the HighLevel steps, as the boot runs them: its wrapper is called from a start
     // task that runs before the one that creates and inits the HighLevel object (E143: USRSTART2, then USRSTART4 at
     // 0x501e9dbc / 0x501e9dd1, with all of USRSTART3 between; the 18 other bodies' images hold the three calls after
@@ -1411,7 +1412,7 @@ export class CamApp {
   }
   // S-CARD: the lens's focal length in mm now (a capture's): the native lens's zoom (lens.mjs), S-LENS's zoom step, or
   // on a body with a built-in lens what the getter its EXIF set calls answers, run natively (LENS_FOCAL: hundredths of
-  // a mm; the wide end's 4.5 mm on the three, X, the lab moving no zoom); null where neither is (none of the 19)
+  // a mm at the zoom step builtin_zoom left; 4.5 mm at the start); null where neither is (none of the 19)
   lens_focal() {
     if (this.s.lens) return this.s.lens.mcu.focal();
     if (this.slens()) return this.lens_spec().zoom[this.zoom];
@@ -1433,7 +1434,7 @@ export class CamApp {
   lens_zoom(focal_mm) {
     const lab = this.s.lab;
     if (this.s.lens) { this.s.lens.zoom(focal_mm); return; }        // the native lens: its zoom ring (lens.mjs)
-    if (!LENS_MOUNT) return;
+    if (!LENS_MOUNT) { this.builtin_zoom(focal_mm); return; }
     const z = stepOf(this.lens_spec(), focal_mm);
     if (z === this.zoom) return;
     const L = this.lens_spec(), moves = varies(L);
@@ -1446,6 +1447,18 @@ export class CamApp {
     }
     lab.call(LENS_COMMIT_STATE, null, null, null, 200000);
     for (const f of moves ? LENS_DERIVE : [LENS_FOCAL_NOW]) lab.call(f, null, null, null, 200000);
+    this.zoom = z;
+  }
+  // S-ZOOMDRV on a body with a built-in lens (LENS_FOCAL): the zoom step nearest focal_mm where the firmware's focal
+  // length getter reads it, the TG-5's zoom number byte (1..21) or the TG-7's position word (the step's position in its
+  // table), as the zoom task the lab does not run would leave it
+  builtin_zoom(focal_mm) {
+    const L = this.s.scene_lens, F = LENS_FOCAL, lab = this.s.lab;
+    if (!L || !F) return;
+    const z = stepOf(L, focal_mm);
+    if (z === this.zoom) return;
+    if (F.zoom) lab.sim.write(F.zoom.word, Uint8Array.of(z + 1));
+    else if (F.position) lab.sim.write(F.position.word, lab.sim.read(F.position.table + 2 * z, 2));
     this.zoom = z;
   }
   // S-LENS: the scene's focus distance in the driver's state block (LENS_FOCUS), committed to the record; a native lens keeps
@@ -1470,7 +1483,7 @@ export class CamApp {
   expose() {
     const s = this.s, lab = s.lab;
     if (!this.started || !this.exposes()) return this.plan ?? null;
-    const sc = s.scene ?? SC.defaultScene();
+    const sc = s.scene ?? SC.startScene(s.scene_lens);
     this.lens_zoom(sc.lens.focal_mm);
     if (s.opts.mutant !== 'no-lens-focus') this.lens_focus(sc.lens.focus_m);
     const bv = Math.round((sc.ev - 5) * 256);

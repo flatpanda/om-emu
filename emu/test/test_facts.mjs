@@ -361,11 +361,12 @@ const NO_TOUCH_DRIVER = ['E145', 'E129', 'E132'];
 // 0x504106fc; X, a byte scan); the other 15 hold its one lens record test (X)
 const NO_LENS_MOUNT = ['E145', 'E129', 'E132'];
 // The built-in lens's focal length getter the EXIF set stores FocalLength from, and the TG-5's zoom number byte with
-// the variable init that stores 1 there first (lens.focal; src/fw/facts.mjs builtinFocal), as read in their code (D:
+// the variable init that stores 1 there first, the TG-7's position word with its table (E145 0x500e95f3, 0x500f1bea,
+// through 0x500f4943) (lens.focal; src/fw/facts.mjs builtinFocal), as read in their code (D:
 // the stores E145 0x502edd6c, E129 0x502d9732, E132 0x502dba13; the getters' table reads E145 0x500f4943, E129
 // 0x500e477d, E132 0x500e4720; the inits' callers E129 0x500e4203, E132 0x500e41a6); null on the 16 with a mount (X)
 const BUILTIN_FOCAL_FOUND = {
-  E145: { getter: 0x500F4E9D },
+  E145: { getter: 0x500F4E9D, position: { word: 0x61C67B3E, table: 0x601B1F38 } },
   E129: { getter: 0x500E476B, zoom: { word: 0x625AF788, init: 0x500E5A69 } },
   E132: { getter: 0x500E470E, zoom: { word: 0x625AF788, init: 0x500E5A0C } },
 };

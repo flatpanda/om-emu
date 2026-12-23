@@ -5,6 +5,8 @@
 //     the motor (zoomDriveAt): from either end to the other in ZOOM_SWEEP_NS, the middle of the time at the geometric
 //         middle of the range; whole mm, rising, held at the end, where it says it stops; from a focal length between,
 //         the part of the time left; no time, no move; the wide direction the tele's mirror
+//     the built-in lenses (BUILTIN_LENSES): 21 steps, which the scene and the motor keep to, and the field of view of
+//         their own sensor
 //     a scene moved by it (scene.mjs zoomTo): the step, the widest aperture and the aperture in use at the new focal
 //         length; the scene before it unchanged
 //   zoomSession (E118, the 12-50 F3.5-6.3 EZ on the mount, wall-paced as the page's sessions are, on a clock of the test)
@@ -16,8 +18,18 @@
 //     the log replayed (--replay's run_replay) on a second session: each input at the same lab time with the same focal
 //         length, zoom step and plan
 //     refusals: a zoom_drive that is none; the 12-40, no power zoom (its own session)
-//   node emu/test/test_zoom.mjs [--units] [--session] [--manual]          (OM_EMU_MODEL=E118 for the sessions)
-const J = JSON.stringify;
+//   zoomBuiltin (E145, E129 and E132: the TG-7 and the TG-5s, the built-in lens and the camera's own zoom keys)
+//     the lens on the page before a scene, at its wide end; T at the date prompt: the firmware has the key, no zoom
+//     T held on the shooting screen: UI_IN's EV_PRESS_ZOOMUP_KEY, the lens's zoom steps one after the other, and the
+//         firmware's own focal length getter (fact lens.focal, run natively) answering the scene's focal length at each;
+//         let go, it stops; held to the end, 18 mm; a picture there keeps 18 mm; T in playback: no zoom
+//     W (0x000b, EV_PRESS_ZOOMDOWN_KEY) back to 4.5 mm; a focal length asked between two steps, the nearest
+//     the getter at every zoom step: the 21 focal lengths of lenses.mjs BUILTIN_LENSES
+//     the lens's lever refused as a scene input: the zoom is the keys'; the log replayed
+//   node emu/test/test_zoom.mjs [--units] [--session] [--manual] [--builtin]     (OM_EMU_MODEL: E118 for the first two
+//       sessions, one of the three for the last; without an option, the units and every session, a process each)
+const J = (v, f) => JSON.stringify(v, f);
+const round = (_, v) => (typeof v === 'number' ? +v.toFixed(9) : v);
 const POWER = ['olympus-12-50-3.5-6.3', 'olympus-14-42-3.5-5.6-ez', 'panasonic-14-42-3.5-5.6-pz', 'panasonic-45-175-4-5.6-pz'];
 const tester = () => { const t = { checks: 0, bad: [], ok: (cond, what) => { t.checks++; if (!cond) t.bad.push(what); } }; return t; };
 
@@ -42,6 +54,18 @@ export async function zoomUnits() {
   }
   const s0 = SC.mountLens(SC.defaultScene(), lensOf(POWER[0])), before = J(s0), s1 = SC.zoomTo(s0, 50);
   ok(s1.lens.focal_mm === 50 && s1.lens.mount.step_mm === 50 && s1.lens.max_aperture === 6.3 && s1.lens.aperture === 6.3 && J(s0) === before, `a scene moved to 50 mm: ${J(s1.lens)}`);
+  // the built-in lenses: 21 zoom steps, held to them by the scene and the motor; their own sensor size
+  const { BUILTIN_LENSES } = await import('../src/lab/lenses.mjs');
+  for (const [m, L] of Object.entries(BUILTIN_LENSES)) {
+    const sc = SC.startScene(L), at = (f) => SC.applySceneChange(sc, { focal_mm: f }).lens;
+    ok(L.zoom.length === 21 && L.zoom[0] === 4.5 && L.zoom[20] === 18 && L.wide[0] === 2 && L.wide[20] === 4.9 && !Object.hasOwn(LENSES, L.key), `${m}: 4.5-18 mm in 21 steps, F2.0-4.9, not in the catalogue`);
+    ok(sc.lens.focal_mm === 4.5 && at(9.5).focal_mm === L.zoom[11] && at(9.5).mount.step_mm === L.zoom[11] && at(400).focal_mm === 18, `${m}: a scene starts at the wide end and takes the nearest step: ${J([at(9.5).focal_mm, at(400).focal_mm])}`);
+    const seen = Array.from({ length: 401 }, (_, i) => zoomDriveAt(L, { dir: 1, from_ns: 0, from_mm: 4.5 }, i / 400 * ZOOM_SWEEP_NS).focal_mm);
+    ok(J([...new Set(seen)]) === J(L.zoom), `${m}: the motor passes every zoom step and no other`);
+  }
+  // the field of view: the TG-7's 4.5 mm on its own sensor as the same angle on the Four Thirds one
+  const boxes = (sc) => SC.subjectsAt(SC.applySceneChange(sc, { preset: 'moving' }), 1), tg = boxes(SC.startScene(BUILTIN_LENSES.E145)), ft = boxes(SC.applySceneChange(SC.defaultScene(), { focal_mm: 4.5 * 17.4 / 6.17 }));
+  ok(tg.length > 0 && J(tg, round) === J(ft, round), `4.5 mm on the 1/2.3-inch sensor, 12.7 mm on Four Thirds: the same subjects: ${J([tg, ft], round).slice(0, 400)}`);
   return t;
 }
 
@@ -66,6 +90,8 @@ async function player(over = {}) {
   return h;
 }
 const scene = (change) => ({ type: 'scene', change });
+// a process each: the option, the model, the lens asked for
+export const SESSIONS = [['--session', 'E118', 'olympus-12-50-3.5-6.3'], ['--manual', 'E118', 'olympus-12-40-2.8'], ['--builtin', 'E145'], ['--builtin', 'E129'], ['--builtin', 'E132']];
 
 export async function zoomSession() {
   const t = tester(), { ok } = t;
@@ -110,6 +136,60 @@ export async function zoomSession() {
   r.pl.close_session();
   return t;
 }
+export async function zoomBuiltin() {
+  const t = tester(), { ok } = t;
+  const { BUILTIN_LENSES } = await import('../src/lab/lenses.mjs'), { MODEL } = await import('../src/fw/model.mjs');
+  const L = BUILTIN_LENSES[MODEL], h = await player(), s = h.pl.session, cam = s.camapp, focal = () => s.scene?.lens.focal_mm ?? null;
+  const key = (id, action) => h.input({ type: 'key', id, action }), press = (id, ms = 1200) => { key(id, 'down'); h.run(150); key(id, 'up'); h.run(ms); };
+  const name = () => s.lab.state_names.get(s.lab.state()) ?? '';
+  h.run(1500);
+  ok(s.lens_mount?.key === L.key && s.scene === null && s.camapp.lens_focal() === 4.5, `the built-in lens at its wide end: ${J([s.lens_mount?.key, cam.lens_focal()])}`);
+  press('zoom_up', 300);
+  ok(!cam.exposes() && s.scene === null && s.zoom_drive === null, `T at the start's prompt: no zoom: ${J([name(), focal()])}`);
+  for (const k of [...(MODEL === 'E132' ? ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] : []), 's1']) press(k);   // (test_playinfo.mjs START_KEYS)
+  ok(cam.exposes(), `the shooting screen: ${name()}`);
+  const seen = [];
+  const watch = (ms) => { for (let k = 0; k < ms / 50; k++) { h.run(50); seen.push([focal(), cam.lens_focal(), cam.zoom]); } };
+  key('zoom_up', 'down');
+  const uiin = h.pl.log.at(-1).record.uiin?.map((x) => x.ev);
+  watch(900); key('zoom_up', 'up');
+  const at = focal();
+  h.run(300);
+  ok(J(uiin) === J(['EV_PRESS_ZOOMUP_KEY']) && seen.every(([f, g, z], i) => f === g && f === L.zoom[z] && (i === 0 || f >= seen[i - 1][0])) && new Set(seen.map((x) => x[0])).size >= 7,
+    `T held: the firmware's key, its focal length getter the scene's at each step: ${J([uiin, seen])}`);
+  ok(at > 4.5 && at < 18 && focal() === at && s.zoom_drive === null, `T let go: stopped at ${at} mm: ${focal()}`);
+  key('zoom_up', 'down'); h.run(2200); key('zoom_up', 'up'); h.run(100);
+  ok(focal() === 18 && cam.lens_focal() === 18, `T held to the end: ${J([focal(), cam.lens_focal()])}`);
+  press('s1'); press('s2', 2500);
+  ok(cam.images.at(-1)?.focal_mm === 18, `a picture at 18 mm keeps it: ${J(cam.images.map((x) => x.focal_mm))}`);
+  key('afon', 'down');
+  const down = h.pl.log.at(-1).record.uiin?.map((x) => x.ev);
+  h.run(700); key('afon', 'up'); h.run(100);
+  const mid = focal();
+  ok(J(down) === J(['EV_PRESS_ZOOMDOWN_KEY']) && mid < 18 && mid > 4.5 && cam.lens_focal() === mid, `W held: ${J([down, mid, cam.lens_focal()])}`);
+  press('play');
+  const playing = name(), before = focal();
+  key('zoom_up', 'down'); h.run(400); key('zoom_up', 'up'); h.run(300);
+  ok(/PLAY/.test(playing) && focal() === before && s.zoom_drive === null, `T in playback, ${playing}: the lens still: ${J([before, focal()])}`);
+  press('play');
+  ok(cam.exposes(), `back on the shooting screen: ${name()}`);
+  h.input(scene({ focal_mm: 9.5 })); h.run(100);
+  ok(focal() === L.zoom[11] && cam.lens_focal() === L.zoom[11], `9.5 mm asked: ${J([focal(), cam.lens_focal()])}`);
+  h.input(scene({ zoom_drive: 1 }));
+  ok(/own keys/.test(h.pl.input_error ?? '') && focal() === L.zoom[11], `the lever as a scene input refused: ${J(h.pl.input_error)}`);
+  h.run(100);
+  ok(h.pl.phase === 'running', `the session running: ${h.pl.phase} ${J(h.pl.error)}`);
+  const log = JSON.parse(J(h.pl.log)), live = h.seen.map(([inp, ...v]) => [inp.type, inp.id ?? null, ...v]);
+  const table = L.zoom.map((f) => { cam.builtin_zoom(f); return cam.lens_focal(); });
+  ok(J(table) === J(L.zoom), `the firmware's focal length at each of its zoom steps: ${J(table)}`);
+  h.pl.close_session();
+  const r = await player({ idle: 'off' });
+  r.pl.run_replay(log);
+  const again = r.seen.map(([inp, ...v]) => [inp.type, inp.id ?? null, ...v]), i = live.findIndex((x, k) => J(x) !== J(again[k]));
+  ok(live.length === log.length && again.length === live.length && i < 0, `the replay: ${live.length} inputs, ${again.length} replayed, the first different ${i}: ${J([live[i], again[i]])}`);
+  r.pl.close_session();
+  return t;
+}
 export async function zoomManual() {
   const t = tester(), h = await player();
   h.run(200);
@@ -127,14 +207,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (all || argv.includes('--units')) say('the zoom motor', await zoomUnits());
   if (argv.includes('--session')) say(`the zoom motor on ${model}, the 12-50`, await zoomSession());
   if (argv.includes('--manual')) say(`the zoom motor on ${model}, the 12-40`, await zoomManual());
-  if (all) {                                                           // each session in a process of its own: the lens is fixed at the start
-    const one = ([flag, lens]) => new Promise((res) => {
+  if (argv.includes('--builtin')) say(`the zoom motor on ${model}, its built-in lens`, await zoomBuiltin());
+  if (all) {                                             // each session in a process of its own: the model and the lens are fixed at the start
+    const one = ([flag, model, lens = '']) => new Promise((res) => {
       const c = spawn(process.execPath, [new URL(import.meta.url).pathname, flag], { env: { ...process.env, OM_EMU_MODEL: model, OM_EMU_LENS_MODEL: lens } });
       let out = '';
       c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
       c.on('close', (code) => { process.stdout.write(out); if (code) n += 1; res(); });
     });
-    await Promise.all([['--session', 'olympus-12-50-3.5-6.3'], ['--manual', 'olympus-12-40-2.8']].map(one));
+    await Promise.all(SESSIONS.map(one));
   }
   process.exit(n ? 1 : 0);
 }

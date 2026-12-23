@@ -195,7 +195,8 @@ panel's focal length, so a move of either shows on both, and the first move star
 prime has one focal length and its control is off. With no lens asked for the slider runs over the scene's free range,
 8 to 150 mm, with no apertures. A power zoom (the 12-50 EZ, the 14-42 EZ, the Lumix PZ 14-42 and PZ 45-175) also has its
 lever, W and T at the slider's ends: the lens zooms while one is held, 2 s from end to end (S-ZOOMDRV; the speed is
-assumed).
+assumed). On the TG-5 and TG-7 W and T are the camera's own zoom keys: the firmware gets each press, and the built-in
+lens zooms from the shooting screens only, not at the date prompt a session may start with, in the menu or in playback.
 
 With a lens asked for, the aperture control works as the camera's:
 
@@ -206,7 +207,10 @@ With a lens asked for, the aperture control works as the camera's:
   use, in the read-out, is that value held to the lens's widest at each focal length: F3.5 chosen at 12 mm follows the
   widest, F5.6 chosen at 60 mm stays F5.6 back at 12 mm.
 
-A body with a built-in lens (the TG-5, TG-7) has no mount: the option does nothing there. In auto, with a lens asked for
+A body with a built-in lens (the TG-5, TG-7) has no mount: the option does nothing there, and the page has that lens,
+4.5-18 mm at the firmware's own 21 zoom steps, starting at the wide end. Its widest apertures are the maker's, F2.0 and
+F4.9, estimated between. The scene's live view does not attach on these bodies (the kind-2 VSC, `docs/model-survey.md` finding
+166), so the zoom shows on the slider and in a picture's focal length, not in the image. In auto, with a lens asked for
 or not, the panel writes the shutter time and the ISO as the camera's screen does (1/250, not 1/259).
 
 **The camera application.** Every play session runs the firmware's camera application (CA_MAIN) natively (S-CAMAPP,

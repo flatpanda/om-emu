@@ -189,6 +189,22 @@ function lens([key, brand, name, record, [make, model], points, narrow, source, 
   });
 }
 
+// The built-in lens of the bodies without a mount (the TG-5, its industrial version and the TG-7), described apart from
+// the catalogue: no other body can have it, and no lens option takes it. The three have the same: 4.5-18 mm (25-100 mm in
+// 35 mm terms), F2.0 to F4.9 (the maker's specification; between the ends estimated), the narrowest F18 at the tele end
+// (F8 at the wide end, not kept), a 1/2.3-inch sensor of 6.17 x 4.55 mm. Its zoom steps are the firmware's own zoom
+// numbers 1 to 21: hundredths of a mm in the table its focal length getter reads (D: fact lens.focal, src/fw/facts.mjs
+// builtinFocal, which names the tables; column 0). test/test_zoom.mjs asks the getter for them one by one.
+const TG7_FOCAL = [450, 470, 505, 540, 579, 637, 683, 731, 784, 840, 901, 965, 1035, 1109, 1188, 1273, 1365, 1462, 1566, 1679, 1800];
+const TG5_FOCAL = [450, 480, 514, 550, 587, 642, 686, 734, 786, 841, 899, 961, 1029, 1101, 1178, 1260, 1347, 1441, 1541, 1648, 1800];
+const builtin = (key, name, focal) => Object.freeze({ ...lens([key, 'Olympus / OM System', name, name, [0, 0], [[4.5, 2], [18, 4.9]], 18, 'maker specification', focal.map((f) => f / 100)]),
+  power: true, builtin: true, sensor_mm: Object.freeze([6.17, 4.55]) });
+export const BUILTIN_LENSES = Object.freeze({
+  E129: builtin('builtin-tg-5', 'TG-5 4.5-18mm F2.0-4.9', TG5_FOCAL),
+  E132: builtin('builtin-tg-5-industrial', 'TG-5 4.5-18mm F2.0-4.9', TG5_FOCAL),
+  E145: builtin('builtin-tg-7', 'TG-7 4.5-18mm F2.0-4.9', TG7_FOCAL),
+});
+
 export const LENSES = Object.freeze(Object.fromEntries(TABLE.map((row) => [row[0], lens(row)])));
 export const DEFAULT_LENS = 'olympus-12-40-2.8';
 // the brands in the catalogue's order, for the pages' groups

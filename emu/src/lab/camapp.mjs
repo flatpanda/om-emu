@@ -199,6 +199,9 @@ import * as K from './kernel.mjs';
 import { RECVIEW_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_FOCUS_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, CARD_DETECT_E143, STILL_E143, DCF_COUNTS_E143, ERASE_E143, objectNameId, PC_PD_NAME, TAKE_REQUESTS_E143, TAKE_COMPLETE_E143, MOVIE_FRAMES_E143, AF_RESULT_E143, HALF_AF_E143, TAKE_FREE_E143, valueAt } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { C3dStandIn } from './c3d.mjs';
+import { DISP_FRAME_START } from './cpu3.mjs';
+//   H-DFTASK   (the clamp-form bodies with an AF upload) DISP_FRAME as CPU 0's own task, started as the boot starts it;
+//              each upload wakes it natively, and it draws nothing without a live view (dispframe_task)
 //   S-CARD     a card in the SD slot. On a body whose file system runs natively (storage.mjs; MODELS card_fs)
 //              the card is a real block device (S-SDCARD) the firmware formats and mounts itself, and of S-CARD only
 //              these stay: the HLS media mount state (SD 0x60360bfc and 0x60360c08, read through 0x50aca51d by
@@ -889,6 +892,7 @@ const TFT_FRAME_STATE = A(0xA32DDAF6), DF_FUNCTIONS = [DF_COLOUR_INIT, DF_COLOUR
 // buffers, OlyTaSS(1) and read again, 0x501c4291) sleeps on the display clock (A10, as the display task's sleeps do):
 // natively the lab task would sleep with no timer to wake it.
 const DF_SWAP_SLEEPS = new Set([A(0x5100D3C5), A(0x5100D424)]), OLYTASS = A(0x5002C6E5);   // 0xa32ddaf4 + 2: 0 when the TFT display setup's configuration word is 0xFACE
+const OLY_TA_ST = A(0x5002C546);                                 // H-DFTASK's task start
 // S-TAKEFRAME / S-AFOSD: the CPU 1 side of the frame plane, the shared-memory API DISP_FRAME reads: the frame display
 // mode (0x500256d9, the TAKE module's 0x5039f583 at live view) and the AF module's OSD upload (0x500257ce: indicator, frame
 // count, frames of cx, cy, w, h; upload_af_info 0x508c8554).
@@ -1019,6 +1023,7 @@ export const CAMAPP_STAND_INS = {
   "S-PLAYCOMP": "the play component's answers (Cmp_PlayComponentBase, which only the HLS components create; OlyHfwOpePlyCom's wrappers 0x50acf156..0x50acf356 are answered in its place) for the image S-PLAYSEQ shows, the newest: getNumber its index, file number and folder 100, getStillInfo the picture's own record as S-PLAYSEQ's answer holds it (the date the camera's clock gave at the capture, its JPEG's size, its exposure time, f-number, bias and ISO from S-SCENE at the capture, 1/125 s alone without it, and the lens's focal length at the capture), get_img_type a still's type, 1 (as S-PLAYSEQ's getImageType, docs/model-survey.md finding 108; 0 before 2026-11-10), isProtect the picture's attribute bit 0, the DCF edit's lock, as the play start read it (finding 139; 0 before 2026-11-11), no recording; a move's completion clears the single-move state (0x60362a7c), as the component's start_single_move_current does. The other wrappers answer 0, each logged (I)",
   "S-PLAYVIEW": "(with S-SCENE's live view) while the GUI shows a card image, from startSingleFrame's finish to endPlayService (sync request 1) or the erase of the last picture (H-OBJDEL; then as at a play start with none, I), the live-view plane holds the frame S-SCENE renders again from the scene kept with the image (black for an image taken without it): the camera would decode the file onto its image plane, which the lab does not have (I: same plane, same scaling as S-RECVIEW)",
   "S-DISPFRAME": "CPU 3's task DISP_FRAME on the lab CPU: its start (the frame colour table 0x51016eb1, the data pointers of the three settings objects its draws read), the TFT and EVF channels' eight face-plane colours converted from that table as the channel setup does (0x501db1b4), the TFT frame-state byte 0xa32ddaf6 at 0 (the value of a display setup with the configuration word 0xFACE, I), and one turn of its loop, natively, for each post to its flag (ring [3][0], function 0x5002587a); its 1 ms sleeps while it waits for the frame plane's buffer swap (0x5100d398..) run on the display clock (A10), so the VSC latches the new address at a frame boundary. It draws the AF frames, the focus indicator and S-SUBJECT's subject frames into its 8-bit plane (VSC IMG3, format 2); the composite shows the plane under the A19 opt-in",
+  "H-DFTASK": "(the clamp-form bodies whose frame plane has an AF upload: E144, E139, E134, E137, E142, E140, E133, E125, E130) DISP_FRAME, there a task of CPU 0's own table (E144 0x31, entry 0x50ca0879), started at the camera application's start as the boot starts it: its module init and OlyTaSt of its id word, both read at the boot's own call sites (E144 0x5019007b, 0x50190082). It then runs natively in the kernel, woken by each S-AFOSD upload. It draws nothing yet: its draw asks the TAKE module's through permit (E144 0x50172776) and the display's through-image state (0x506060ef), and the frame plane's enable (0x50187a8a) asks the live view's plane, IMG1, to be on; the lab has no live view on these bodies' VSC, and on E142, E140, E133 and E130 its lens state also says no lens (docs/model-survey.md finding 166)",
   "S-RECVIEW": "(with S-SCENE's live view) from START_RECVIEW to END_RECVIEW (S-RELSEQ's; on S-TAKEPIC's native route, E143, E146 and E147, from the sequence's own REQUEST_DISPLAY_RECVIEW, CBS id 294, to its own END_RECVIEW, docs/hle-gaps/4.1.md 4.1.19) the live-view plane holds the frame S-SCENE rendered at the capture (S2 down, the exposure in use) instead of the live scene; the camera would show the developed image through its playback path, which the lab does not run (I)",
   "S-TAKEFRAME": "the frame display mode the TAKE module sets for the live view (0x5039f583 -> 0x500256d9): 4, the AF frames and the indicator (the mask TAKE requests in S-AF is I); on E143, where MDET_DL runs natively, with 1 added (TAKE's request 1, the subject frames DISP_FRAME draws from MDET's frame table) while S-TAKEMDET has subject detection started and the live scene is shown, and taken away otherwise (I: TAKE's live-view request sets that bit unless one of its conditions clears it, which are not read in a running camera, docs/om1-subject-spec.md 5.1 and U10). On the clamp form of the frame plane (the E144 family, fact frame_plane) 3, the one number its AF upload acts in and its own TAKE module asks for (E144 0x5028a982, D); E143's 4 is no number that set keeps (stored as 0, docs/model-survey.md finding 165)",
   "S-AFOSD": "the AF module's OSD upload (upload_af_info 0x508c8554 -> 0x500257ce) at S-RELSEQ's END_FOCUS (on S-AFRESULT's native route, at its AF result, by the same in-focus decision): in focus, indicator 1 and one frame at the AF target (centre 400, 300, 60 x 60 in DISP_FRAME's coordinates, I); not in focus, indicator 9 and no frame (I); at the S1 release, none; where S1 runs no AF (E143: MF or the half-press AF off, S-RELSEQ) no upload at all (I). A build whose frame plane has no AF upload (E145, the TG-7: modes 1 and 2 only, src/fw/facts.mjs framePlane) is given none: no code of its image stores the plane's mode-3 frames (X, a byte scan), so the camera's AF draws none there either (I)",
@@ -1253,6 +1258,7 @@ export class CamApp {
     // and the port places only some of them, X; whether and where it draws its AF frames is ?)
     if (this.s.cpu3) this.dispframe_native();                                      // --cpu3 native: on core 3
     else if (DF_FUNCTIONS.every((a) => !isUnmapped(a))) this.dispframe_start();
+    else if (framePlaneFact()?.uploads[PLANE_AF_MODE - 1]) this.dispframe_task();     // H-DFTASK
     if (this.slens()) this.lens_mount();                                            // S-LENS
     if (LENS_FOCAL?.zoom) lab.sim.write(LENS_FOCAL.zoom.word, Uint8Array.of(1));    // S-ZOOMNO
     // the event broker's init before the HighLevel steps, as the boot runs them: its wrapper is called from a start
@@ -1416,6 +1422,29 @@ export class CamApp {
     this.face_colours();
     s.settle('S-DISPFRAME start');
     this.df_state = 0;
+  }
+  // H-DFTASK: DISP_FRAME on a clamp-form body whose plane has an AF upload (fact frame_plane), a task of CPU 0's own
+  // table there (E144: id 0x31, entry 0x50ca0879, X), started as the boot starts it: the module's init at its call
+  // site (E144 0x5019007b -> 0x50ca082c), then OlyTaSt of the id word the start site loads (E144 0x50190082, D). The
+  // places are cpu3.mjs DISP_FRAME_START's, by the port, each checked against the code. The task then waits on its flag
+  // in the kernel, and each upload wakes it: no turn, swap-wait or colour stand-in. It draws only while the TAKE
+  // module's through permit and the display's through-image state are on (E144 0x50172776, 0x506060ef, D); the lab
+  // sets neither there, so it wakes and leaves its plane erased (docs/model-survey.md finding 166)
+  dispframe_task() {
+    const s = this.s, lab = s.lab, [word, site, entry, name, initSite] = DISP_FRAME_START;
+    const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
+    const at = lab.sim.read(runtime(site), 6), w = lab.sim.read(word, 2), id = w[0] | w[1] << 8;
+    if (at[0] !== 0xFC || at[1] !== 0xAC || u32(at, 2) !== word >>> 0) throw new FirmwareError(`H-DFTASK: ${name}'s start site ${h8(site)} does not load the id word ${h8(word)}`);
+    if (lab.nk.entry(id) !== entry || lab.nk.state(id) !== 0x10) throw new FirmwareError(`H-DFTASK: ${name}'s task 0x${id.toString(16)}: entry ${h8(lab.nk.entry(id) ?? 0)}, state 0x${lab.nk.state(id).toString(16)}: not ${h8(entry)}, dormant`);
+    const c = lab.sim.read(runtime(initSite), 7);
+    if (c[0] !== 0xDD) throw new FirmwareError(`H-DFTASK: ${name}'s init site ${h8(initSite)} is not a call d32`);
+    lab.lt.allow.add(entry);
+    lab.call(disasm((runtime(initSite) + u32(c, 1)) >>> 0), null, null, [c[5], c[6]], 200000);
+    const r = lab.call(OLY_TA_ST, { d0: id }, null, null, 200000);
+    if ((r.d0 | 0) !== 0) throw new FirmwareError(`H-DFTASK: OlyTaSt(0x${id.toString(16)}) = ${r.d0 | 0}`);
+    s.settle('H-DFTASK');
+    if ((lab.nk.state(id) & 0xF) !== 4) throw new FirmwareError(`H-DFTASK: ${name} (0x${id.toString(16)}) is 0x${lab.nk.state(id).toString(16)} after its start, not waiting`);
+    this.df_task = id;
   }
   // the TFT and EVF channels' eight face-plane colours from DISP_FRAME's colour table (see DF_COLOUR_INIT) and the TFT
   // frame-state byte (S-DISPFRAME's start; H-DFCOLOURS with --cpu3 native)

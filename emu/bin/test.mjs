@@ -307,7 +307,9 @@ if (take("camera application (S-CAMAPP) in play")) {
 }
 // the frame plane's AF mode (test_camapp.mjs framePlaneSession, docs/model-survey.md finding 165): E143 keeps its AF
 // bit 4; on the clamp-form bodies (fact frame_plane) S-TAKEFRAME sets 3 and S1's S-AFOSD upload gets past its mode
-// test, the control's 4 stored as 0 and the upload stopping there, each body in a process of its own, JOBS at once
+// test, the control's 4 stored as 0 and the upload stopping there; between them DISP_FRAME (H-DFTASK, finding 166)
+// sets no plane address with its gates closed and draws the frame into its plane with them opened by hand (not on E142,
+// E140, E133 and E130: no lens there). Each body in a process of its own, JOBS at once
 // (E145, E129 and E132, whose plane has no AF upload: 3 held, no upload)
 if (take("the frame plane's AF mode")) {
   const { framePlaneSession } = await import('../test/test_camapp.mjs');

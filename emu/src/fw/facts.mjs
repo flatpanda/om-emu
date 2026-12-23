@@ -7564,9 +7564,9 @@ export function playTasks(img) {
 //   0x518c3073): the caller's view centre less half the view's size, x rounded down to even (docs/hle-gaps/4.1.md
 //   4.1.49). The library adds y rows to the unit's destination (E143 0x5047f15d..0x5047f256: (address >> 4) + y x
 //   the row's 16-byte units, the job's +236; E146 0x50471028..0x50471122, E147 0x5047f894..0x5047f98e) and keeps x
-//   apart (not followed; every request seen has x 0). The destination's stores lie within 0x60 bytes of its 3074 load
-//   (the offsets' 0x50 to 0x54 bytes on), from any data register (E143's y from d1), the source's within 0x40 of its
-//   7170 load, from d0.
+//   apart (the resizer page's +0xb588, docs/hle-gaps/4.1.md 4.1.51; INFO's 24). The destination's stores lie within
+//   0x60 bytes of its 3074 load (the offsets' 0x50 to 0x54 bytes on), from any data register (E143's y from d1), the
+//   source's within 0x40 of its 7170 load, from d0.
 // Returns PLAY_DECODE_E143's shape; throws where the issue has not two callers or a part is not found.
 const PLAY_WAIT_SPAN = 0x40, PLAY_FIELDS_SPAN = 0x40, PLAY_DEST_SPAN = 0x60;
 export function playDecode(img, issue) {

@@ -71,7 +71,7 @@ const env = {
   // OM_EMU_CARD2_SIZE=GiB: its capacity when new, and without OM_EMU_CARD2 a blank card in memory for the player's
   // life. Without either the second slot is empty until a card input puts a card in (src/lab/play.mjs card_input)
   ...secondCard(process.env.OM_EMU_CARD2, process.env.OM_EMU_CARD2_SIZE, process.env.OM_EMU_CARD),
-  // OM_EMU_SCPU=native: the sub-CPU's own firmware in S-SCPUDEV's place, on E143 and E146 (menu.mjs scpu_native)
+  // OM_EMU_SCPU=native: the sub-CPU's own firmware in S-SCPUDEV's place, on E143, E146 and E147 (menu.mjs scpu_native)
   ...scpuEnv(),
   cardView: CARD_VIEW,               // the Card panel's reads of the card's files (web/cardfiles.mjs, refs/fat.mjs)
 };

@@ -2499,7 +2499,8 @@ if (take("static ES dependency cycle gate, CPU faults, magnify")) {
 }
 // bin/test-pure.mjs's units whose firmware sessions run above but whose firmware-free halves ran only there: the
 // session tool's call token, S-CAMFE's control plane, the second core on a blank image, HALF_AF's rule, and the
-// session CLI's --cpu2 / --camapp / --play-native, the resource-block patch, the live cpu2 op, the browser's URL args
+// session CLI's --cpu2 / --camapp / --play-native, the resource-block patch, the live cpu2 op, the browser's URL args,
+// the RAW codec's register file
 if (take("test-pure's firmware-free halves")) {
   const { callTokenUnits } = await import('../test/test_call.mjs');
   const { camFeUnits } = await import('../test/test_camfe.mjs');
@@ -2514,6 +2515,7 @@ if (take("test-pure's firmware-free halves")) {
   const { cores3Units } = await import('../test/test_cpu3.mjs');
   const { disptaskUnits } = await import('../test/test_disptask.mjs');
   const { cores1Units } = await import('../test/test_cpu1.mjs');
+  const { cicUnits } = await import('../test/test_raw.mjs');
   for (const [label, r] of [
     ['session call token units (host/session.mjs)', callTokenUnits()],
     ['S-CAMFE control plane units', camFeUnits()],
@@ -2529,6 +2531,7 @@ if (take("test-pure's firmware-free halves")) {
     ['browser player cpu2 / camapp / play_native URL args', webArgsUnits()],
     ['interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits()],
     ['interrupt routes against E143\'s bytes (src/fw/irqroute.mjs)', irqRouteFirmware()],
+    ['the RAW codec\'s register file (S-CIC)', cicUnits()],
   ]) {
     console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

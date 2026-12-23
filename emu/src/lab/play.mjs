@@ -4403,7 +4403,12 @@ export class PlaySession extends N.NavSession {
     const lab = this.lab, s = lab.state();
     let menu = null;
     if (s === MM.STATE_MENU && lab.var226 !== null) {
-      const st = this.state();
+      // the page's reading of the menu (property getters the lab calls), as the step records' (H-LABWAIT, nav.mjs end):
+      // it moves no lab time. X, 2026-12-22, E143: each status with the menu open took 3,436 ns, so an input in the
+      // menu ran that much after its logged lab time in a --replay
+      const mt = lab.sim.m, held = mt?.machineTime ? mt.timeHold(true) : false;
+      let st;
+      try { st = this.state(); } finally { if (mt?.machineTime) mt.timeHold(held); }
       const m = st.menu ?? {};
       menu = { screen: st.screen, tab_id: m.tab_id ?? null, page: m.page ?? null, pages: m.pages ?? null, row: m.cursor_row ?? null, f: m.f ?? null };
     }

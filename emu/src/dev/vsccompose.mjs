@@ -3,7 +3,7 @@
 // table and reg_class[]/features[], the A15 CTRL3 opt-in with its ASSUMED note, the plane geometry (A6, A7 PLANC 0,
 // A12, A16 bus spans, A18 start position), the OSDFMT/OSDCP2 rules, the lab view mask and plane order, the OSD planes
 // (8-bit index, nearest sampling, palette bank by OSDCP2, linear blend in tra / 31) and the IMG planes (format 0: YC
-// 4:2:2 Y0 Cb Y1 Cr, two-tap linear, opaque; ycComp, imgRow, drawImg), and with the A19 opt-in the face/AF frame
+// 4:2:2 Y0 Cb Y1 Cr, two-tap linear, opaque; imgRow, imgRows, drawImg), and with the A19 opt-in the face/AF frame
 // plane: IMG format 2, an 8-bit index into the eight YCbCr words at +0xD00..+0xD1C, index 0 transparent (drawFace);
 // with the A-VSCHIST-3 opt-in the histogram unit's registers in their writers' form (histForm); with the A-EVFLEVEL-1
 // opt-in the EVF's OSD planes at a level of its level table (evfLevelWord); with A-HILIGHT-1 and A-HILIGHT-2 the
@@ -176,20 +176,46 @@ export function blend(src, dst, tra) {
     | L[t | (src >>> 16 & 0xFF) << 8 | (dst >>> 16 & 0xFF)] << 16) >>> 0;
 }
 export const osdCol = (i, sh) => Math.floor((i * sh + 2048) / 4096);
-// ycComp: component 0 Y of pixel x (byte 2x), 1 Cb and 2 Cr of its pair (bytes 4 (x >> 1) + 1 / + 3)
-const ycComp = (b, x, comp) => (comp === 0 ? b[2 * x] : b[4 * (x >>> 1) + (comp === 1 ? 1 : 3)]);
-// imgRow: output pixel i from source column s = i * sh >> 12 and the fraction f = i * sh & 4095 (S and F
-// precomputed per plane), two taps when f != 0: (a * (4096 - f) + b * f + 2048) >> 12 per component
+// imgRow: a row b of YC 4:2:2 bytes (Y of pixel x at byte 2x, Cb and Cr of its pair at 4 (x >> 1) + 1 and + 3) as w
+// words Cr << 16 | Cb << 8 | Y: output pixel i from source column s = i * sh >> 12 and the fraction f = i * sh & 4095
+// (S and F precomputed per plane), two taps when f != 0: (a * (4096 - f) + b * f + 2048) >> 12 per component
+const IMG_HALF = 2048;
 export function imgRow(b, w, S, F, out) {
   for (let i = 0; i < w; i++) {
-    const s = S[i], f = F[i];
-    let word = 0;
-    for (let comp = 0; comp < 3; comp++) {
-      const a = ycComp(b, s, comp);
-      const value = f ? Math.floor((a * (4096 - f) + ycComp(b, s + 1, comp) * f + 2048) / 4096) : a;
-      word |= value << (8 * comp);
+    const s = S[i], f = F[i], p = 4 * (s >>> 1);
+    if (f === 0) { out[i] = b[2 * s] | b[p + 1] << 8 | b[p + 3] << 16; continue; }
+    const q = 4 * (s + 1 >>> 1), k = 4096 - f;
+    out[i] = (b[2 * s] * k + b[2 * s + 2] * f + IMG_HALF >> 12) | (b[p + 1] * k + b[q + 1] * f + IMG_HALF >> 12) << 8
+      | (b[p + 3] * k + b[q + 3] * f + IMG_HALF >> 12) << 16;
+  }
+}
+// imgRows: the plane's output rows j0 .. j1 - 1 as YC words (Cr << 16 | Cb << 8 | Y), put(j, row) for each (row is
+// reused): per output row j, source row r = j * sv / uv with remainder g; row r through imgRow, and for g != 0 row
+// r + 1 too, mixed per component (a * (uv - g) + c * g + uv / 2) / uv. uv is 4096 or 8192 (planeGeometry), so every
+// sum stays below 2^22. A row r + 1 that is the next output row's r is not taken again.
+export function imgRows(bus, pl, j0, j1, put) {
+  const { w, sh, sv, uv } = pl, hpos = (w - 1) * sh;
+  const last = Math.floor(hpos / 4096) + ((hpos % 4096) ? 1 : 0);
+  const b = new Uint8Array(4 * (Math.floor(last / 2) + 1)), mix = new Uint32Array(w);
+  const S = new Int32Array(w), F = new Int32Array(w);
+  for (let i = 0; i < w; i++) { const pos = i * sh; S[i] = Math.floor(pos / 4096); F[i] = pos % 4096; }
+  const half = uv / 2, shift = uv === 8192 ? 13 : 12;
+  // the two source rows held, by number
+  let top = new Uint32Array(w), bot = new Uint32Array(w), rTop = -1, rBot = -1;
+  const take = (r, out) => { bus.read((pl.base + r * pl.stride) >>> 0, b, 0, b.length); imgRow(b, w, S, F, out); };
+  for (let j = j0; j < j1; j++) {
+    const vpos = j * sv, r = Math.floor(vpos / uv), g = vpos % uv;
+    if (r === rBot) { [top, bot] = [bot, top]; [rTop, rBot] = [rBot, rTop]; }
+    if (r !== rTop) { take(r, top); rTop = r; }
+    if (g === 0) { put(j, top); continue; }
+    if (r + 1 !== rBot) { take(r + 1, bot); rBot = r + 1; }
+    const k = uv - g;
+    for (let i = 0; i < w; i++) {
+      const a = top[i], c = bot[i];
+      mix[i] = ((a & 0xFF) * k + (c & 0xFF) * g + half >> shift) | ((a >>> 8 & 0xFF) * k + (c >>> 8 & 0xFF) * g + half >> shift) << 8
+        | ((a >>> 16 & 0xFF) * k + (c >>> 16 & 0xFF) * g + half >> shift) << 16;
     }
-    out[i] = word;
+    put(j, mix);
   }
 }
 
@@ -350,36 +376,7 @@ class Compose {
     if (!this.v.bus.span(pl.base, span)) { this.cerror(E.DMA_RANGE, sadrOff, pl.base, span % 4294967296, p, 0); return E.DMA_RANGE; }
     return 0;
   }
-  // imgRows: the plane's output rows j0 .. j1 - 1 as YC words (Cr << 16 | Cb << 8 | Y), put(j, row) for each (row is
-  // reused): per output row j, source row r = j * sv / uv with remainder g; row r through imgRow, and for g != 0 row
-  // r + 1 too, mixed per component (a * (uv - g) + c * g + uv / 2) / uv. Every product stays below 2^53.
-  imgRows(pl, j0, j1, put) {
-    const hpos = (pl.w - 1) * pl.sh;
-    const last = Math.floor(hpos / 4096) + ((hpos % 4096) ? 1 : 0);
-    const bytes = 4 * (Math.floor(last / 2) + 1);
-    const b0 = new Uint8Array(bytes), b1 = new Uint8Array(bytes);
-    const top = new Uint32Array(pl.w), bot = new Uint32Array(pl.w);
-    const S = new Int32Array(pl.w), F = new Int32Array(pl.w);
-    for (let i = 0; i < pl.w; i++) { const pos = i * pl.sh; S[i] = Math.floor(pos / 4096); F[i] = pos % 4096; }
-    const uv = pl.uv, half = Math.floor(uv / 2);
-    for (let j = j0; j < j1; j++) {
-      const vpos = j * pl.sv, r = Math.floor(vpos / uv), g = vpos % uv;
-      this.v.bus.read((pl.base + r * pl.stride) >>> 0, b0, 0, bytes);
-      imgRow(b0, pl.w, S, F, top);
-      if (g) {
-        this.v.bus.read((pl.base + (r + 1) * pl.stride) >>> 0, b1, 0, bytes);
-        imgRow(b1, pl.w, S, F, bot);
-        const k = uv - g;
-        for (let i = 0; i < pl.w; i++) {
-          const a = top[i], c = bot[i];
-          top[i] = Math.floor(((a & 0xFF) * k + (c & 0xFF) * g + half) / uv)
-            | Math.floor(((a >>> 8 & 0xFF) * k + (c >>> 8 & 0xFF) * g + half) / uv) << 8
-            | Math.floor(((a >>> 16 & 0xFF) * k + (c >>> 16 & 0xFF) * g + half) / uv) << 16;
-        }
-      }
-      put(j, top);
-    }
-  }
+  imgRows(pl, j0, j1, put) { imgRows(this.v.bus, pl, j0, j1, put); }
   drawImg(pl) {
     const out = this.out, vw = this.vw;
     const u = pl.p === HI_LAYER_PLANE ? this.hilight : null;

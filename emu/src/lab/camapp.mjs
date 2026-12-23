@@ -1748,6 +1748,7 @@ export class CamApp {
     const held = this.takepic_held;
     this.takepic_held = { id: shot, used: false, native: true };
     this.log.push(['cbs', `TAKE_PROXY's event for the shot ${shot} of a burst: the lab's picture first (S-UHSCAP)`]);
+    this.expose_release();                                                         // (each frame its own scene)
     this.record_picture();
     this.takepic_held = held;
     this.takepic_shots?.add(shot);
@@ -2854,17 +2855,21 @@ export class CamApp {
       if (im.file) this.log.push(['card', `file ${im.file.path}, ${im.file.size} bytes`]);
     }
   }
-  // S-TAKEPIC's native route: the capture of the held take-picture request starts (the release counted, S-RECVIEW
-  // keyed to the sequence's, the mechanism's count, the shutter's sound); it ends after the exposure time, as
-  // S-RELSEQ's END_SHOOTING_PICTURE did (I: TAKE's capture is not modelled)
-  takepic_start(why, shot = this.takepic_held) {
-    const sc = this.s.scene, live = sc !== null && sc.liveview, now = this.s.lab.lab_time();
+  // the next release counted, and its scene kept for its picture
+  expose_release() {
     this.release += 1;
     // S-CARD: the scene this release exposes, taken here and not at the S2 press, which comes before the release has its
     // number, by a self-timer long before, or not at all (a touch release). Its noise is the release's own: the count of
     // rendered frames follows the composites taken, and a --replay takes fewer
     const view = this.s.scene_capture?.(this.release) ?? null;
     if (view) this.views.set(this.release, view);
+  }
+  // S-TAKEPIC's native route: the capture of the held take-picture request starts (the release counted, S-RECVIEW
+  // keyed to the sequence's, the mechanism's count, the shutter's sound); it ends after the exposure time, as
+  // S-RELSEQ's END_SHOOTING_PICTURE did (I: TAKE's capture is not modelled)
+  takepic_start(why, shot = this.takepic_held) {
+    const sc = this.s.scene, live = sc !== null && sc.liveview, now = this.s.lab.lab_time();
+    this.expose_release();
     this.log.push(['cbs', why]);
     if (shot) shot.captured = true;
     this.takepic_due_shot = shot;

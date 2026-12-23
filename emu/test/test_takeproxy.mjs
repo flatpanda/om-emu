@@ -2,7 +2,8 @@
 // 0x503a9880) runs natively and TAKE_MAIN's StlUhs takes its frames from the camera driver's stand-in. The drive is set
 // through its setting group (store 3265, the record by its value read from the body's descriptor), since E147's drive
 // key is not wired; on the process's model (OM_EMU_MODEL), E146 and E147 with control camapp 3 and CPUs 2 and 3 native
-//   burstSession   SH1 (the drive's value 40): S2 held 400 ms takes several pictures, each with its file on the card;
+//   burstSession   SH1 (the drive's value 40): S2 held 400 ms takes several pictures, each with its file on the card, the scene
+//                  of its own release;
 //                  TAKE_PROXY takes TAKE_PROXY_EXEC's command 0x80000000 and answers it itself (status 0 to TAKE_IMDFUNC,
 //                  posted by the task); TAKE_MAIN is back in state 0 with nothing pending after the releases, the request
 //                  is closed and each shot had TAKE_PROXY's event once; then drive 0 and one shot takes one picture
@@ -59,10 +60,13 @@ export async function burstSession() {
     const { pl, ca, take } = x;
     ok(take.proxy_tid === 120, `TAKE_PROXY runs (task ${take.proxy_tid})`);
     ok(x.drive(SH1) === SH1, `the drive reads ${x.lab.get(DRIVE)}, SH1's ${SH1}`);
+    pl.run_input({ type: 'scene', change: { liveview: true } }); ca.pump(); x.idle(300);
     const r0 = take.requests.length;
     x.release(400);
     const rq = take.requests.slice(r0), n = ca.card_images(), files = x.files();
     ok(n >= 2 && files.length === n && new Set(files).size === n, `S2 held 400 ms takes at least two pictures, each a file: ${n}, ${files.join(' ')}`);
+    const views = ca.images.map((im) => im.release);
+    ok(new Set(views).size === n && views.every((v) => ca.views.get(v)), `each picture is its own release's scene: ${views.join(' ')}`);
     const asked = rq.findIndex((q) => q.task === 'TAKE_MAIN' && q.name === 'TAKE_PROXY_EXEC' && (q.command >>> 0) === START && q.sync);
     const took = rq.findIndex((q, k) => k > asked && q.dir === 'in' && q.task === 'TAKE_PROXY' && q.queue === 'TAKE_PROXY_EXEC' && (q.command >>> 0) === START);
     const reply = rq.find((q, k) => k > took && q.task === 'TAKE_PROXY' && q.name === 'TAKE_IMDFUNC');

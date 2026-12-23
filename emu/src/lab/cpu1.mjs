@@ -136,7 +136,8 @@ export const AVM_IRQ_CALLBACKS = [[303, A(0x603956B4), A(0x6039626C)], [304, A(0
 // run-time 0x617b7f58); 0x1040 by 0x5166a27a (act_tsk), once (the flag 0x63016ea4) from 0x5167c8da, under the AVPI
 // audio and video sinks (CAvpiAsiAudioSink.cpp, CAvpiVsiVideoSink.cpp); MASTER_0, CORE_0..3 and CABAC_0..3 by
 // VCLib's open 0x51730bec (VCLibIFErrorCheck.cpp), in this order, each through 0x516c9828 (act_tsk), then command 8
-// to them (0x5172daa2)
+// to them (0x5172daa2). The pool's id words are the 21 halfwords from the first (one id after the other on every body, X),
+// so each is the first one's place + 2 k (the port sees literals only, so A() of the sum has no place on another body)
 const AVMDL = (k) => [A(0x60043410) + 2 * k, `AVMDL_THREAD${String(k).padStart(2, '0')}`, A(0x51669F7C), A(0x51669F44)];
 const VCLIB = (word, name, site) => [A(word), name, A(site), A(0x51730BEC)];
 export const AV_ON_DEMAND = [...Array(21).keys()].map(AVMDL).concat([[A(0x6004343C), 'task 0x1040', A(0x5166A27A), A(0x5166A27A)],

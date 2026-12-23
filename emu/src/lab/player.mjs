@@ -58,6 +58,7 @@ import { PLAY_NATIVE, PLAY_NATIVE_STAND_INS } from './playmod.mjs';
 import { camappOf, LENS_MOUNT } from './camapp.mjs';
 import { sceneKey } from './scene.mjs';
 import { cpuFaultMode, cpuFaultsDoc } from '../core/cpufaults.mjs';
+import { watchApp } from './appwait.mjs';
 
 export const PNG_CACHE = 8, SLICE_NS = 50000000;
 const GATE_SLICE_NS = 10000000, GATE_LIMIT_NS = 2000000000;
@@ -400,6 +401,7 @@ export class Player {
     this.stop = false;
     this.stop_seen = false;          // the stop as the ?sync=1 waiters see it (set_stop)
     this.session = null;
+    this.app_wait = null;            // the session's watch of the camera application's wait (src/lab/appwait.mjs), or null
     const cm = camappOf(a.camapp);                   // 'auto' or absent: camapp.mjs CAMAPP_DEFAULT (3 on E143)
     this.camapp_components = cm === 2 || cm === 3;   // S-BOOTDONE / S-CPU3 too (control camapp 2): the HLS components run
     this.camapp_native_tra = cm === 3;               // control camapp 3: the components with the transaction path native (camapp.mjs TRAACK_KEPT)
@@ -525,6 +527,7 @@ export class Player {
     this.idle_slices = [];
     s.on_idle_tick = (t) => { this.idle_slices.push(t); };
     this.session = s;
+    this.app_wait = watchApp(s.lab);           // the application stands in its own queue's wait here, at the shooting screen
     this.patch_audit = patchAudit(s.lab);      // a patch overlay's audit after the bring-up (src/lab/patchaudit.mjs)
     this.down.clear();
     this.touch_last = null;
@@ -539,7 +542,7 @@ export class Player {
       this.publish_audio();
       this.a15_frames_closed += this.session.a15_frames;
       for (const n of this.session.storage?.rec?.ran ?? []) this.rec_ran.add(n);
-      try { this.session.close(); } finally { this.session = null; }
+      try { this.session.close(); } finally { this.session = null; this.app_wait = null; }
     }
     this.scene_published = null;                       // the next session's scene is its own
     this.scene_published_step = 0;
@@ -572,6 +575,8 @@ export class Player {
       ...(this.cpu_faults_lenient ? { cpu_faults: cpuFaultsDoc() } : {}),                                  // --cpu-faults lenient only
       ...(this.env.nvram && s?.lab?.store_log?.nvram ? { nvram: { loaded: [...s.lab.store_log.nvram.loaded], saves: s.lab.store_log.nvram.saves.length } } : {}) };   // S-NVRAM only: the stores restored, the saves
     if (s !== null && s.lab !== null) {
+      const blocked = this.phase === 'error' ? null : this.app_blocked();
+      if (blocked !== null) doc.app_blocked = blocked;                                                   // only while it is
       try { Object.assign(doc, s.status()); } catch (e) {
         if (!(e instanceof LabError)) throw e;          // a JS failure is never a status_error
         doc.status_error = cut(e.message, 300);
@@ -582,6 +587,10 @@ export class Player {
     this.status_doc = doc;
     if (this.env.onStatus) this.env.onStatus(doc);
     this.box.notifyAll();
+  }
+  // the camera application blocked for good (src/lab/appwait.mjs), or null
+  app_blocked() {
+    try { return this.app_wait?.blocked() ?? null; } catch (e) { if (!(e instanceof LabError)) throw e; return null; }
   }
   // the audit after the bring-up and the tasks the patch made that started (H-PATCHTASK)
   patch_audit_doc() {

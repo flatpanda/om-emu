@@ -78,12 +78,13 @@ export const CASES = [...OM3_CASES, ...EP7_E139_CASES.map(adaptExtCase)];
 // ---- what a run saw -----------------------------------------------------------------------------------------------
 // A failed step's error text (and its token) -> its kind: the CPU's trap by its reason ('pc0', 'illegal', 'bus-error'
 // (an unmapped access), 'misaligned', 'undefined', 'hang', else 'trap'), 'firmware-reset' (the firmware asked for the
-// camera's reset, src/lab/verdicts.mjs), 'unloaded-code' (S-STALERAM: code the boot does not load), 'patched-hook' (the hook rule), 'hang' (a
-// budget ran out), 'expect' (a failed expect: token), 'refused' (an input the lab did not take), else 'error'
+// camera's reset, src/lab/verdicts.mjs), 'unloaded-code' (S-STALERAM: code the boot does not load), 'patched-hook' (the
+// hook rule), 'hang' (a budget ran out, or the camera application blocked for good, src/lab/appwait.mjs), 'expect' (a failed expect: token), 'refused' (an input the lab did not take), else 'error'
 export function classifyError(msg, token = '') {
   const m = String(msg ?? '');
   if (/^expect:/.test(token)) return 'expect';
   if (/the firmware asked for a reset of the camera/.test(m)) return 'firmware-reset';
+  if (/^the camera application is blocked: /.test(m)) return 'hang';
   if (/runs code the boot does not load|UnloadedCode/.test(m)) return 'unloaded-code';
   if (/lab hook .* on bytes the patch overlay changed|PatchHooked/.test(m)) return 'patched-hook';
   if (/more than \d+ stub calls|insn-limit|fault=7\b|instruction limit/.test(m)) return 'hang';
@@ -318,6 +319,7 @@ export function fieldfailUnits() {
     ['error: lab hook malloc reached at 0x50002fdc (disasm 0x50002fdc), on bytes the patch overlay changed (body 0x00002fdd+1)', 'patched-hook'],
     ['FirmwareError: more than 200000 stub calls', 'hang'],
     [RESET_MSG, 'firmware-reset'],
+    ['the camera application is blocked: the event task (task 147) has waited for the data queue 0x5d without a timeout for 5.0 s of lab time', 'hang'],
     ['Front upper button: not wired (0x1226 is not in E147\'s UI_IN tables)', 'refused'], ['KeyError: 7', 'error']];
   for (const [m, k] of kinds) ok(classifyError(m) === k, `classifyError(${JSON.stringify(m.slice(0, 50))}): ${classifyError(m)}, want ${k}`);
   ok(classifyError('GUI "SS_COMMON/ID_ST_CA_REQ_DISP", want one containing "MENU"', 'expect:gui~MENU') === 'expect', 'classifyError: a failed expect by its token');

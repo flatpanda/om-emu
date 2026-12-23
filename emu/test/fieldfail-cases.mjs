@@ -34,7 +34,7 @@ const CAD3 = 'https://github.com/androidfanman/caduceus-om3';
 export const CAPABILITIES = {
   // ---- detectors present now (test_fieldfail.mjs firedDetectors reads them off a run's observation)
   'lab-error': { kind: 'detector', now: true, what: 'a step (the open included) failed with a firmware or lab error: a CPU trap (pc 0, a bus error on an unmapped access, a misaligned access, an illegal instruction), code the boot does not load (S-STALERAM), a lab hook on patched bytes (the hook rule), a step that ran out of its instruction or stub budget (a hang), or another lab error' },
-  hang: { kind: 'detector', now: true, what: "a step ran out of its budget (the lab's stand-in for a watchdog: 'more than N stub calls', insn-limit), or an expect:gui the scenario names was not reached (the screen never got there)" },
+  hang: { kind: 'detector', now: true, what: "a step ran out of its budget (the lab's stand-in for a watchdog: 'more than N stub calls', insn-limit), the camera application blocked for good (src/lab/appwait.mjs), or an expect:gui the scenario names was not reached (the screen never got there)" },
   'firmware-reset': { kind: 'detector', now: true, what: "a step ended at the firmware's own reset request: it gave the sub-CPU's watchdog a time and waits for it to run out (src/lab/verdicts.mjs resetWatch)" },
   'gui-not-reached': { kind: 'detector', now: true, what: 'an expect:gui token of the scenario failed' },
   audit: { kind: 'detector', now: true, what: "the session's patch audit lists a lab hook on patched bytes or a patched byte the boot does not load (summary.patch_audit hooks / unloaded)" },

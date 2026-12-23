@@ -13,7 +13,20 @@
 //                  pc of the faulting instruction, a register; the S1 press after them goes on. A body whose
 //                  reporter has no class names (NO_CLASS) prints the rest. The controls: another class bit given
 //                  prints that class; without the mode's function the error is the lab's own alone
-//   node emu/test/test_verdicts.mjs [units|reset|nmi]
+//   waitUnits      (firmware-free) the camera application's watch (src/lab/appwait.mjs) on made-up control blocks: a
+//                  task's own wait learned and replaced by a shallower one, another endless wait reported at the bound
+//                  with its object and since when, and not before it; the controls: a timed wait, a wait that ended
+//                  between, another object, the own object waited for deeper in the stack; the stack's return addresses
+//   blockedSession (the process's body; E143, E140 and E144) with the answer one of the application's tasks waits for
+//                  withheld (withholdAnswers, made here and kept: it does not lean on a defect of the lab's that a
+//                  repair would end) P, INFO, P and S1 end ok:false, naming the task, what it waits for and the return
+//                  addresses: at the run's end, and in the step that passes the bound; the control: the same steps
+//                  with every answer pass, and no wait of the application's comes to a tenth of the bound
+//   The control block's words (D, E143): the block routine 0x50013713 writes the object's +2 (the kind: 4 semaphore
+//   0x50016875, 8 flag 0x50016add, 0x100 and 0x200 data queue send and receive 0x50016713, 0x500163c1) to +0x0e, its +0
+//   (the id) to +0x12 and WAI to +0x0c; a timed wait keeps its ticks at +0x24 (0x50016831), which the wake-up clears
+//   (0x50013785); the kinds 0x40 and 0x80 are ITRON's message box and mutex (X, D 0x50011407)
+//   node emu/test/test_verdicts.mjs [units|reset|nmi|wait|blocked]
 import { fileURLToPath } from 'node:url';
 
 const tester = () => {
@@ -62,6 +75,50 @@ export async function verdictUnits() {
   ok(one.set === 0x50000100 && one.word === 0x98e0008c && !('inline' in one), `the rule on one set: ${JSON.stringify(one)}`);
   ok(/0 sets of the sub-CPU's watchdog/.test(rule(image([0x100, wdt(0xffffff00)]))), 'control: another mask is not the watchdog\'s');
   ok(/2 sets of the sub-CPU's watchdog/.test(rule(image([0x100, wdt()], [0x200, wdt()]))), 'control: two sets are refused');
+  return t;
+}
+
+export async function waitUnits() {
+  const { AppWait, BOUND_NS, blockedText, stackReturns } = await import('../src/lab/appwait.mjs');
+  const { IMAGE_BASE } = await import('../src/fw/model.mjs');
+  const t = tester(), { ok } = t;
+  const mem = new Uint8Array(0x200), v = new DataView(mem.buffer);
+  let now = 0;
+  const put = (id, { state = 4, kind, obj, sp, ticks = 0 }) => { const p = id * 0x40; v.setUint16(p + 12, state, true); v.setUint16(p + 14, kind, true); v.setUint16(p + 18, obj, true); v.setUint32(p + 24, sp, true); v.setUint32(p + 36, ticks, true); };
+  const make = () => { now = 0; return new AppWait({ tasks: [{ id: 1, name: 'one' }, { id: 2, name: 'two' }], tcb: (id) => id * 0x40, read: (a, n) => mem.slice(a, a + n), now: () => now, chain: (sp) => [sp] }); };
+  const OWN = { kind: 0x40, obj: 3, sp: 0x900 }, DEEP = { kind: 0x200, obj: 0x5d, sp: 0x700 };
+  const at = (w, ns) => { now = ns; w.look(); };
+  put(1, OWN); put(2, { ...OWN, obj: 4 });
+  let w = make();
+  at(w, 0); at(w, 2 * BOUND_NS);
+  ok(w.blocked() === null && w.pending() === null, 'the own wait, however long, is none');
+  put(2, DEEP); at(w, 2 * BOUND_NS + 5);
+  ok(w.pending()?.task === 2 && w.blocked() === null, `another endless wait is pending, not yet reported: ${JSON.stringify(w.pending())}`);
+  now += BOUND_NS - 1;
+  ok(w.blocked() === null, 'one ns before the bound');
+  now += 1;
+  const b = w.blocked();
+  ok(b?.task === 2 && b.name === 'two' && b.on === 'data queue 0x5d' && b.own === 'message box 0x4' && b.since_ns === 2 * BOUND_NS + 5 && b.for_ns === BOUND_NS && b.return_addresses.join() === '0x00000700', `at the bound: ${JSON.stringify(b)}`);
+  ok(/two \(task 2\) has waited for the data queue 0x5d without a timeout for 5\.0 s/.test(blockedText(b)), `its text: ${blockedText(b)}`);
+  // the controls
+  const run = (steps) => { w = make(); put(1, OWN); put(2, OWN); at(w, 0); let k = 0; for (const [ns, x] of steps) { put(2, x); at(w, ns); k++; } return w.blocked(); };
+  const B = BOUND_NS;
+  ok(run([[1, DEEP], [B + 1, DEEP]]) !== null, 'the controls\' base case is reported');
+  ok(run([[1, { ...DEEP, ticks: 9 }], [B + 1, { ...DEEP, ticks: 1 }]]) === null, 'control: a timed wait');
+  ok(run([[1, DEEP], [B / 2, OWN], [B + 1, DEEP]]) === null, 'control: back in its own wait between');
+  ok(run([[1, DEEP], [B / 2, { ...DEEP, state: 2 }], [B + 1, DEEP]]) === null, 'control: ready between');
+  ok(run([[1, DEEP], [B / 2, { ...DEEP, obj: 0x5e }], [B + 1, { ...DEEP, obj: 0x5e }]]) === null, 'control: another object since');
+  ok(run([[1, { ...OWN, sp: 0x600 }], [B + 1, { ...OWN, sp: 0x600 }]]) === null, 'control: its own object from deeper in the stack');
+  // started in the middle of some work: the wait learned first gives way to the shallower one
+  w = make(); put(1, OWN); put(2, DEEP); at(w, 0); put(2, OWN); at(w, 1); at(w, 2 * B);
+  ok(w.blocked() === null && w.tasks[1].own.id === 3, 'a deep wait learned first is replaced by the loop\'s');
+  put(2, DEEP); at(w, 2 * B + 1); at(w, 3 * B + 1);
+  ok(w.blocked()?.on === 'data queue 0x5d', 'and is then a wait for something else');
+  // the stack's words that follow a CALL of the image
+  const img = new Uint8Array(0x400); img.set(call(0x100, 0x200, 8), 0x100); img.set(call(0x140, 0x200, 8), 0x140);
+  const words = [7, IMAGE_BASE + 0x145, 0x12345678, IMAGE_BASE + 0x146, IMAGE_BASE + 0x105];
+  ok(stackReturns(img, words).map(hx).join() === '0x50000145,0x50000105', `the return addresses: ${stackReturns(img, words).map(hx)}`);
+  ok(stackReturns(img, words, [[IMAGE_BASE + 0x140, IMAGE_BASE + 0x150]]).map(hx).join() === '0x50000105', 'the kernel\'s own left out');
   return t;
 }
 
@@ -147,14 +204,59 @@ export async function nmiSession() {
   return t;
 }
 
+// the answers one of the application's tasks waits for withheld: set_flg on the event flag such a task is in an endless
+// wait on, not its own, returns E_OK and sets nothing
+async function withholdAnswers(player) {
+  const { SVC } = await import('../src/lab/kernel.mjs');
+  const lab = player.session.lab, held = [];
+  for (const name of ['set_flg', 'iset_flg']) {
+    lab.hook(SVC[name], (h, r) => {
+      const t = player.app_wait.tasks.find((x) => { const w = player.app_wait.wait(x.id); return w && x.own && w.kind === 8 && w.id === (r.d0 & 0xffff) && (x.own.kind !== 8 || x.own.id !== w.id); });
+      if (!t) { lab.passthrough(r); return; }
+      held.push({ task: t.id, flag: r.d0 & 0xffff });
+      h.finish(r, { d0: 0 });
+    }, 'control-withheld-answer', true);
+  }
+  return held;
+}
+const BLOCK_STEPS = ['play', 'info', 'play', 's1'];
+export async function blockedSession() {
+  const t = tester(), { ok } = t;
+  const { openSession } = await import('../host/session.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { BOUND_NS } = await import('../src/lab/appwait.mjs');
+  for (const withheld of [false, true]) {
+    // the second way a step can end: goOn, with the bound passed during a step and not at the run's end
+    for (const goOn of withheld ? [false, true] : [false]) {
+      const s = await openSession({ model: MODEL, goOn }), tag = `${MODEL}${withheld ? ', an answer withheld' : ''}${goOn ? ', 6 s more' : ''}`;
+      const held = withheld ? await withholdAnswers(s.player) : [];
+      let r = s.first;
+      for (const tok of [...BLOCK_STEPS, ...(goOn ? ['wait:6000', 's1'] : [])]) if (r.ok || goOn) r = s.step(tok);
+      const longest = s.player.app_wait?.longest, status = s.player.app_blocked(), sum = s.close(), b = s.records.at(-1).app_blocked;
+      if (!withheld) {
+        ok(sum.ok && b === undefined && status === null && (longest?.ns ?? 0) < BOUND_NS / 10, `${tag}: ${sum.errors.at(-1) ?? 'ok'}, the longest other wait ${JSON.stringify(longest)}`);
+        continue;
+      }
+      ok(held.length > 0 && !sum.ok && b && b.task === held[0].task && b.on === `event flag 0x${held[0].flag.toString(16)}` && b.for_ns >= BOUND_NS && b.return_addresses.length > 0
+        && /: the camera application is blocked: .+ \(task \d+\) has waited for the event flag 0x[0-9a-f]+ without a timeout for [\d.]+ s /.test(sum.errors[0] ?? ''), `${tag}: ${JSON.stringify(held)}, ${JSON.stringify(b)}, ${sum.errors[0] ?? 'ok'}`);
+      if (goOn) {
+        const [w, k] = s.records.slice(-2);
+        ok(!w.ok && !k.ok && status !== null && sum.failed.step === w.step && s.records.slice(0, -2).every((x) => x.ok), `${tag}: the wait step fails and each later one: ${s.records.map((x) => `${x.token} ${x.ok}`)}`);
+      } else { ok(sum.failed?.step === BLOCK_STEPS.length, `${tag}: found at the run's end: ${JSON.stringify(sum.failed)?.slice(0, 120)}`); t.said = sum.errors[0]; }
+    }
+  }
+  return t;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const which = process.argv[2] ?? 'all', parts = { units: verdictUnits, reset: resetSession, nmi: nmiSession };
+  const which = process.argv[2] ?? 'all', parts = { units: verdictUnits, reset: resetSession, nmi: nmiSession, wait: waitUnits, blocked: blockedSession };
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     if (!parts[k]) { console.error(`test_verdicts.mjs: ${k}: not ${Object.keys(parts).join(' or ')}`); process.exit(2); }
     const r = await parts[k]();
     console.log(`verdicts ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
+    if (r.said) console.log('  ', r.said);
     failed += r.bad.length;
   }
   process.exit(failed ? 1 : 0);

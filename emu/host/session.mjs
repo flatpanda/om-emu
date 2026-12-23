@@ -50,7 +50,8 @@
 // a lab error during the boot is the first step's failure, not a throw.
 // The session's methods (each step's record is the JSON line bin/session.mjs prints):
 //   step(text)   one token -> {step, token, ok, phase, lab_ns, gui, frame, ...its result, cpu_faults? (lenient: the
-//                assumptions the step hit, {id: count}), error?}; after a failed step
+//                assumptions the step hit, {id: count}), app_blocked? (the camera application blocked for good, which
+//                fails the step: src/lab/appwait.mjs), error?}; after a failed step
 //                (a firmware or lab error, a refused input, a failed expect) the session takes no more steps; a step
 //                that met a debug stop returns the record that ran last (resume's), the others went to onRecord
 //   run(texts)   the tokens in order until one fails; their records (a debug stop takes its tokens from texts)
@@ -400,6 +401,7 @@ export async function openSession(o = {}) {
   const { startUnloaded, unloadedLine, startSecReady } = await import('../src/lab/patchaudit.mjs');
   const { secReadyLine, secReadyReport } = await import('../src/lab/secready.mjs');
   const { StrictLog, strictOn, strictCache, strictLine } = await import('../src/lab/strict.mjs');
+  const { BOUND_NS: APP_BOUND, blockedText } = await import('../src/lab/appwait.mjs');
   const { cpuFaultMode, cpuFaultsDoc, cpuFaultCounts, resetCpuFaultHits } = await import('../src/core/cpufaults.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { INSN_NS_DEFAULT } = await import('../src/dev/sched.mjs');
@@ -837,7 +839,24 @@ export async function openSession(o = {}) {
       if (BUG(e) && !(e instanceof LabError)) throw e;
       fail(running, e instanceof SessionRefused || e instanceof CardFsError ? e.message : `${e.name}: ${e.message}`);
     }
+    if (running.ok) {
+      const b = appBlocked();
+      if (b !== null) { running.app_blocked = b; fail(running, blockedText(b)); }
+    }
     return complete(running, st.kind);
+  };
+  // the camera application blocked for good (src/lab/appwait.mjs): the step that ends while it is fails, and so does
+  // each later one of a goOn run: no key reaches it. finish: the run's end, where it waits for something else than
+  // its queue but not yet BOUND_NS: lab time runs on until the wait ends or is that long
+  const appBlocked = (finish = false) => {
+    if (!pl?.session || pl.phase === 'error' || held || ended || !pl.app_wait) return null;
+    let w = pl.app_wait.pending();
+    if (w === null) return null;
+    for (let from = w.since_ns; finish && w !== null && w.since_ns === from && w.for_ns < APP_BOUND; w = pl.app_wait.pending()) {
+      const res = apply({ type: 'token', token: `WAIT:${WAIT_SLICE_MS}` });
+      if (pl.phase === 'error' || res.error || res.dropped || !pl.session) return null;
+    }
+    return pl.app_blocked();
   };
   // a step's record finished: the session's state after it, the probes' hits, and onRecord (once per record)
   const complete = (rec, kind = null) => {
@@ -1014,6 +1033,10 @@ export async function openSession(o = {}) {
           errors.push(e.message);
           failed ??= { step: null, token: '--card-get', message: e.message };
         }
+      }
+      if (failed === null) {
+        const b = appBlocked(true), rec = records.at(-1);
+        if (b !== null) { rec.app_blocked = b; fail(rec, blockedText(b)); }
       }
       note();
       const s = summary();

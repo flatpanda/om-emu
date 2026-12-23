@@ -2448,6 +2448,21 @@ if (take("the firmware's NMI report")) {
     bad += r.status === 0 ? 0 : 1;
   }
 }
+// the camera application blocked for good (test_verdicts.mjs blocked, src/lab/appwait.mjs): the watch's units, then a
+// session per body on E143, E140 and E144 with an answer withheld, named and failed, and the same steps without that
+if (take("the camera application blocked")) {
+  const { waitUnits } = await import('../test/test_verdicts.mjs');
+  const u = await waitUnits();
+  console.log(`the camera application blocked: units ${u.checks - u.bad.length}/${u.checks}`);
+  u.bad.forEach((x) => console.log('  ', x));
+  bad += u.bad.length;
+  for (const [m, run] of ['E143', 'E140', 'E144'].map((x) => [x, spawnPool(process.execPath, [new URL('../test/test_verdicts.mjs', import.meta.url).pathname, 'blocked'], { env: { ...process.env, OM_EMU_MODEL: x } })])) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`the camera application blocked (${m}): ${lines[0].replace(/^verdicts /, '')}${r.status === 0 ? '' : ' FAILED'}`);
+    if (r.status !== 0) lines.slice(1).forEach((x) => console.log('  ', x.trim()));
+    bad += r.status === 0 ? 0 : 1;
+  }
+}
 // the E-P7 and E-M1 III cases' shape and their pins against the files present (test_fieldfail_cases.mjs, firmware-free)
 if (take("field-failure cases, E-P7 and E-M1 III")) {
   const r = await spawnPool(process.execPath, [new URL('../test/test_fieldfail_cases.mjs', import.meta.url).pathname]);

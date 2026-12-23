@@ -217,6 +217,7 @@ export class LabTask {
     // frame in the kernel, in a settle (after its interrupt sources) and where nothing else made a task ready, that runs
     // lab time to the next device event and returns true (false: no such wait); null without the DISPLAY task
     this.idle_time = null;
+    this.wait_ended = null;       // called at the end of each settle and elapse_until (src/lab/appwait.mjs), or null
   }
   tcb(tid) { return this.nk.tcb(tid); }
   state(tid) { return this.nk.state(tid); }
@@ -405,6 +406,7 @@ export class LabTask {
     try { [rc] = this.nk.svc('twai_sem', { d0: this.settle_sem, d1: 0xFFFFFFFF }, null, limit); }
     finally { this.on_idle = previous; this.settling = false; this._settle_current = null; this._wait_end(); }
     if (rc !== E_OK) throw new FirmwareError(`settle: twai_sem = ${rc}`);
+    this.wait_ended?.();
     this.settle_log.push(log);
     return log;
   }
@@ -431,6 +433,7 @@ export class LabTask {
     try { [rc] = this.nk.svc('twai_sem', { d0: this.settle_sem, d1: 0xFFFFFFFF }, null, limit); }
     finally { this.on_idle = previous; this.settling = false; this._settle_current = null; this._wait_end(); }
     if (rc !== E_OK) throw new FirmwareError(`elapse: twai_sem = ${rc}`);
+    this.wait_ended?.();
     this.elapse_log.push([target, log]);
     return log;
   }

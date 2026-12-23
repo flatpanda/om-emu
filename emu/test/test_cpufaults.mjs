@@ -15,7 +15,7 @@ import { R, S, PC, PSW, MDR, FAULT, UNDEF, HAZ, SP, step, execInterrupt } from '
 import { run, stepAny } from '../src/core/interp.mjs';
 import { Fault } from '../src/core/mem.mjs';
 import { lockstep } from './test_core.mjs';
-import { CPU_ASSUMPTIONS, cpuFaults, cpuFaultMode, cpuFaultsDoc, cpuFaultsLine, resetCpuFaultHits } from '../src/core/cpufaults.mjs';
+import { CPU_ASSUMPTIONS, cpuFaults, cpuFaultMode, cpuFaultsDoc, cpuFaultsLine, resetCpuFaultHits, setCpuFaults } from '../src/core/cpufaults.mjs';
 
 const CODE = 0x1000, STACK = 0x20100;
 const Z = 1, N = 2, C = 4, V = 8;
@@ -195,6 +195,10 @@ export function cpuFaultUnits() {
   // the registry and the option
   createMachine({ rom: new Uint8Array(0) });
   ok(cpuFaults() === 'lenient' && cpuFaultMode(undefined) === 'lenient', `default mode ${cpuFaults()}, want lenient`);
+  // report (the firmware's NMI report at a trap, src/lab/nmi.mjs) takes the assumptions as lenient does
+  setCpuFaults('report');
+  ok(cpuFaults() === 'lenient' && cpuFaultsDoc().mode === 'report', `report: the cases' mode ${cpuFaults()}, the document's ${cpuFaultsDoc().mode}`);
+  setCpuFaults('lenient');
   let threw = false;
   try { cpuFaultMode('loose'); } catch { threw = true; }
   ok(threw, 'cpuFaultMode(\'loose\') did not throw');

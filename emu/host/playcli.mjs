@@ -105,10 +105,11 @@ const LOADED = { opt: '--loaded', type: 'str', choices: ['auto', 'on', 'off'], d
 // a 'play: patch audit: sec-ready: ...' line at the start, and the run-time watch of each session's lab, whose records
 // the status's and session.json's patch_audit.sec_ready carry. The lab's env too, not among session.json's args
 const SEC_READY = { opt: '--sec-ready', type: 'flag', default: false };
-// --cpu-faults lenient|strict: the CPU's strictness faults (src/core/cpufaults.mjs): lenient, the default since
+// --cpu-faults lenient|strict|report: the CPU's strictness faults (src/core/cpufaults.mjs): lenient, the default since
 // 2026-12-02, completes each with its named assumption's value and counts it in the status and session.json
-// (cpu_faults); strict stops at each as before. The lab's env too, not among session.json's args (give it again with --replay)
-const CPU_FAULTS = { opt: '--cpu-faults', type: 'str', choices: ['strict', 'lenient'], default: 'lenient' };
+// (cpu_faults); strict stops at each as before; report is lenient and adds the firmware's own NMI report to the error of
+// a trap (src/lab/nmi.mjs). The lab's env too, not among session.json's args (give it again with --replay)
+const CPU_FAULTS = { opt: '--cpu-faults', type: 'str', choices: ['strict', 'lenient', 'report'], default: 'lenient' };
 // --lens KEY|none|list: the lens on the mount (src/lab/lenses.mjs lensKeyOf: a key or a part only one has; none: no
 // lens asked for; list prints them and exits), OM_EMU_LENS_MODEL's value, over which it wins; the lab's env too, not
 // among session.json's args but its lens_model, which --replay asks for again (src/lab/player.mjs replayLensRefusal)

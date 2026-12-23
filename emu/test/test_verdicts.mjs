@@ -7,7 +7,13 @@
 //                  and on again) asks for no reset; the firmware's set called with 0 and 10 runs on on the compact map
 //                  and is kept in lab.watchdog_sets (E143's still ends at its unknown word); with 1 it ends with the
 //                  verdict, and so does a caller of the firmware's own that gives 1 (the fact's callers, read here)
-//   node emu/test/test_verdicts.mjs [units|reset]
+//   nmiSession     (the process's body; E143, E146 and E147, and any other) --cpu-faults report (src/lab/nmi.mjs): a
+//                  function of the image poked with a word load, called with an odd address and with an unmapped one,
+//                  and poked with an unknown opcode, fails with the firmware's own report: MISSA, MEM and UNIMP, the
+//                  pc of the faulting instruction, a register; the S1 press after them goes on. A body whose
+//                  reporter has no class names (NO_CLASS) prints the rest. The controls: another class bit given
+//                  prints that class; without the mode's function the error is the lab's own alone
+//   node emu/test/test_verdicts.mjs [units|reset|nmi]
 import { fileURLToPath } from 'node:url';
 
 const tester = () => {
@@ -95,8 +101,54 @@ export async function resetSession() {
   return t;
 }
 
+// the bodies whose NMI reporter names only the kind of NMI, not a system error's class (no "MISSA_ERROR" in the image, X)
+const NO_CLASS = ['E130', 'E129', 'E132', 'E118', 'E122', 'E120'];
+export async function nmiSession() {
+  const t = tester(), { ok } = t;
+  const { openSession } = await import('../host/session.mjs');
+  const { MODEL, IMAGE_BASE } = await import('../src/fw/model.mjs');
+  const { callAt } = await import('../src/fw/facts.mjs');
+  const { nmiReport } = await import('../src/lab/nmi.mjs');
+  const s = await openSession({ model: MODEL, goOn: true, cpuFaults: 'report' });
+  ok(s.first.ok && s.player.stand_ins_in_use().includes('S-NMIREPORT') && s.player.stand_ins_in_use().includes('A-NMIPC'), `${MODEL}: the start: ${s.first.error ?? 'ok'}`);
+  const lab = s.player.session.lab, img = lab.image, named = !NO_CLASS.includes(MODEL);
+  ok(named === (Buffer.from(img.buffer, img.byteOffset, img.length).indexOf('MISSA_ERROR') >= 0), `${MODEL}: the class names in the image: listed ${named}`);
+  // the function poked: the first one called that no hook of the lab's answers
+  let to = null;
+  for (let o = 0x8000; to === null; o++) { const c = callAt(img, o); if (c && c.to > 0x8000 && c.to < img.length && ![0, 1, 2, 3].some((k) => lab.hooks.has(IMAGE_BASE + c.to + k))) to = c.to; }
+  const rt = IMAGE_BASE + to, was = Buffer.from(img.subarray(to, to + 4)).toString('hex'), LOAD = '70f0fcff', UNKNOWN = 'f234ffff', MARK = 0x12345678;
+  const run = (code, a0) => { s.step(`write:${hx(rt)}=${code}`); const r = s.step(`call:${hx(0x50000000 + to)}:frame=0/4,a0=${hx(a0)},d1=${hx(MARK)}`); s.step(`write:${hx(rt)}=${was}`); return r; };
+  const field = (e, name) => new RegExp(`\\[${name}\\]\\s+([0-9A-F]{8})`).exec(e)?.[1];
+  // D1, and not A0: E137's slot loads its handler's address into a0 before the handler saves it (D, 0x5000efe8); the
+  // E118 family's handler saves and prints no data or address register
+  const regs = Buffer.from(img.buffer, img.byteOffset, img.length).indexOf('[D1]') >= 0;
+  const said = (r, name) => {
+    const e = r.error ?? '', others = ['MISSA', 'UNIMP', 'MEM', 'UNIMPEX'].filter((x) => x !== name && e.includes(`${x}_ERROR`));
+    ok(!r.ok && /fault=[123]: /.test(e) && /the firmware's NMI report \(--cpu-faults report\):\n/.test(e) && e.includes('FATAL_SYSTEM_ERROR') && (named ? e.includes(`]${name}_ERROR`) : !e.includes(`${name}_ERROR`)) && !others.length,
+      `${MODEL} ${name}: ${e.slice(-900) || 'ok'}`);
+    ok(parseInt(field(e, 'PC'), 16) === rt && (regs ? parseInt(field(e, 'D1'), 16) === MARK : field(e, 'D1') === undefined), `${MODEL} ${name}: the pc ${field(e, 'PC')}, d1 ${field(e, 'D1')}, want ${hx(rt)}, ${regs ? hx(MARK) : 'none'}`);
+  };
+  const ODD = IMAGE_BASE + 1, UNMAPPED = 0xe0000000;
+  said(run(LOAD, ODD), 'MISSA');
+  said(run(LOAD, UNMAPPED), 'MEM');
+  said(run(UNKNOWN, 4), 'UNIMP');
+  const keep = lab.fault_report;
+  lab.fault_report = (r) => nmiReport(lab, r, 32);
+  const other = run(LOAD, ODD);
+  ok(!other.ok && !other.error.includes('MISSA_ERROR') && other.error.includes('MEM_ERROR') === named, `${MODEL} control: a misaligned load with the class bit of MEM: ${other.error?.slice(-200)}`);
+  lab.fault_report = null;
+  const plain = run(LOAD, ODD);
+  ok(!plain.ok && !/NMI|SYS WANA/.test(plain.error) && /: fault 3 at pc /.test(plain.error), `${MODEL} control: without the mode: ${plain.error}`);
+  lab.fault_report = keep;
+  const after = s.step('s1');
+  ok(after.ok, `${MODEL}: S1 after the reports: ${after.error ?? 'ok'}`);
+  const sum = s.close();
+  ok(sum.cpu_faults?.mode === 'report', `${MODEL}: the summary's mode ${sum.cpu_faults?.mode}`);
+  return t;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const which = process.argv[2] ?? 'all', parts = { units: verdictUnits, reset: resetSession };
+  const which = process.argv[2] ?? 'all', parts = { units: verdictUnits, reset: resetSession, nmi: nmiSession };
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     if (!parts[k]) { console.error(`test_verdicts.mjs: ${k}: not ${Object.keys(parts).join(' or ')}`); process.exit(2); }

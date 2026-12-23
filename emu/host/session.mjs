@@ -20,7 +20,7 @@
 //   'off' (the default: a blank camera at each start) | FILE (kept there between sessions and runs, S-NVRAM),
 //   loaded 'auto'|'on'|'off' (S-STALERAM), secReady true (--sec-ready, src/lab/secready.mjs: the static section-order
 //   pass at the start, said and in the audit, and the run-time watch; needs patch or main), strict 'on'|'cache'|'off'
-//   (src/lab/strict.mjs; absent: OM_STRICT), cpuFaults 'lenient'|'strict' (src/core/cpufaults.mjs; lenient,
+//   (src/lab/strict.mjs; absent: OM_STRICT), cpuFaults 'lenient'|'strict'|'report' (src/core/cpufaults.mjs; lenient,
 //   the default, gives the summary's cpu_faults), creativeDial K, held [KEY...] (keys held down at power-on, released once
 //   the start is done: H-STARTKEY reads MENU's), a15 'auto'|'off'|'on' and device 'tft'|'evf' (play's --a15
 //   and --device), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
@@ -492,7 +492,7 @@ export async function openSession(o = {}) {
   // lenient: a step's record carries cpu_faults, {id: count} of the assumptions it hit, when it hit one
   let faultCounts = {};
   const stepFaults = (rec) => {
-    if (cpuFaultsArg !== 'lenient') return;
+    if (cpuFaultsArg === 'strict') return;
     const now = cpuFaultCounts(), d = {};
     for (const [id, n] of Object.entries(now)) if (n !== (faultCounts[id] ?? 0)) d[id] = n - (faultCounts[id] ?? 0);
     faultCounts = now;
@@ -968,7 +968,7 @@ export async function openSession(o = {}) {
     if (STORAGE) { try { cardRows = listing(); } catch (e) { if (BUG(e)) throw e; cardRows = { error: e.message }; } }
     return { summary: true, ok: failed === null, model: MODEL, osd_errors_policy: osdPolicy, patch: fw ? patchLine(fw.summary) : null, patch_audit: audit ?? startAudit, stand_ins: [...standins], pokes, harness_inputs: harness, calls,
       card: cardRows, card_file: cardFile, nvram: nv.file, errors: [...errors], steps: records.length, failed, ...(strictLog ? { strict: strictLog.doc() } : {}),
-      ...(cpuFaultsArg === 'lenient' ? { cpu_faults: cpuFaultsDoc() } : {}),
+      ...(cpuFaultsArg !== 'strict' ? { cpu_faults: cpuFaultsDoc() } : {}),
       traces: armedLog.length ? { armed: armedLog, now: describe(), counts: Object.fromEntries(hitTotals), hits_dropped: hitsDropped, stops: stopCount } : null, ended_at_stop: ended,
       ...(timeOpt ? { time: pl?.session?.lab?.sim?.m?.timeState() ?? null } : {}) };
   };

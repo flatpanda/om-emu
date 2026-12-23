@@ -2437,6 +2437,17 @@ if (take("the firmware's reset request")) {
     bad += r.status === 0 ? 0 : 1;
   }
 }
+// --cpu-faults report (test_verdicts.mjs nmi, src/lab/nmi.mjs): an injected misaligned load, unmapped load and unknown
+// opcode each end with the firmware's own NMI report, in a process per body: E143, E146, E147, the compact map's E144
+// and E118, whose reporter names no class (every other ported body by OM_EMU_MODEL, by hand)
+if (take("the firmware's NMI report")) {
+  for (const [m, run] of ['E143', 'E146', 'E147', 'E144', 'E118'].map((x) => [x, spawnPool(process.execPath, [new URL('../test/test_verdicts.mjs', import.meta.url).pathname, 'nmi'], { env: { ...process.env, OM_EMU_MODEL: x } })])) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`the firmware's NMI report (${m}): ${lines[0].replace(/^verdicts /, '')}${r.status === 0 ? '' : ' FAILED'}`);
+    if (r.status !== 0) lines.slice(1).forEach((x) => console.log('  ', x.trim()));
+    bad += r.status === 0 ? 0 : 1;
+  }
+}
 // the E-P7 and E-M1 III cases' shape and their pins against the files present (test_fieldfail_cases.mjs, firmware-free)
 if (take("field-failure cases, E-P7 and E-M1 III")) {
   const r = await spawnPool(process.execPath, [new URL('../test/test_fieldfail_cases.mjs', import.meta.url).pathname]);

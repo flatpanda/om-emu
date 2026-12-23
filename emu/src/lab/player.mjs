@@ -462,7 +462,7 @@ export class Player {
     this.audio = new AudioRing();    // the sessions' sound as published (publish_audio), for GET /api/audio
     // --cpu-faults (env.cpuFaults, src/core/cpufaults.mjs): lenient, the default, the realm's assumption hits (the host
     // resets them at its start) in the status and session.json (cpu_faults); strict, neither has the key
-    this.cpu_faults_lenient = cpuFaultMode(env.cpuFaults) === 'lenient';
+    this.cpu_faults_lenient = cpuFaultMode(env.cpuFaults) !== 'strict';
     if (env.flags) {                 // the node host: stop and signalled live in shared memory (host/labworker.mjs)
       const f = env.flags;
       Object.defineProperty(this, 'stop', { get: () => Atomics.load(f, 1) !== 0, set: (v) => { Atomics.store(f, 1, v ? 1 : 0); }, enumerable: true });
@@ -608,6 +608,7 @@ export class Player {
     if (a.x_mutant !== 'no-aeinit') used.push('H-AEINIT');
     if ((a.a15 ?? 'auto') !== 'off') used.push('A15');
     if (this.session?.lab) used.push('H-IRQSTUB');                                        // interrupts at any boundary (kernel.mjs)
+    if (this.session?.lab?.fault_report) used.push('S-NMIREPORT', 'A-NMIPC');                // --cpu-faults report (nmi.mjs)
     if (this.session?.lab?.lt?.task_psw) used.push('H-TASKPSW');                            // kernel.mjs TASK_PSW (the mutant no-taskpsw: 0)
     if (a.x_mutant !== 'no-dispq') used.push('S-DISPQ');                                     // :2519
     if (this.session?.lab?.display_task) used.push('K-DISPTASK', 'H-DISPSEND');            // OM_EMU_DISPLAY=task (disptask.mjs)

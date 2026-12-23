@@ -79,6 +79,7 @@ export class HLE {
     this.heap = HEAP;
     this.frames = new Map();
     this.stubObserver = null;          // capture's on_stub patch (tracer)
+    this.fault_report = null;          // _stopped's second text, or null (--cpu-faults report)
     // the debugger's exec probes (src/debug/debugger.mjs probes): (pc, name, regs) at a hook that answers in place of
     // the firmware (not a pass-through observer, whose single step meets the machine's probe), or null
     this.probeHook = null;
@@ -222,7 +223,7 @@ export class HLE {
     if (entry !== null) {
       // the CALL alone (a continue from fn's entry then stops at once at a hook or an end there, as without the step)
       const r = this.sim.run([], true);
-      if (r.fault) throw new FirmwareError(`stopped at ${where(r.pc)} fault=${r.fault}: ${this.stderr_tail()}`);
+      if (r.fault) throw this._stopped(r);
       const e = { ...r };
       for (const [name, value] of Object.entries(entry)) e[name] = value >>> 0;
       this.sim.set_registers(e);
@@ -310,9 +311,15 @@ export class HLE {
         stub(this, result);
         continue;
       }
-      throw new FirmwareError(`stopped at ${where(pc)} fault=${result.fault}: ${this.stderr_tail()}`);
+      throw this._stopped(result);
     }
     throw new FirmwareError(`more than ${limit} stub calls`);
+  }
+  // The error of a stop the harness did not ask for. fault_report (null, the default; menu.mjs, --cpu-faults report):
+  // what the firmware itself would print for the trap (nmi.mjs), added after the lab's own text
+  _stopped(r) {
+    const text = `stopped at ${where(r.pc)} fault=${r.fault}: ${this.stderr_tail()}`;
+    return new FirmwareError(r.fault && this.fault_report ? `${text}\n${this.fault_report(r)}` : text);
   }
   on_stub(name) {
     if (this.stubObserver) this.stubObserver(name);

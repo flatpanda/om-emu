@@ -238,6 +238,31 @@
 // program's end (+0x120 bit 20, the resizer's +0xb47c bit 0) A-IMGPIPE-1's time after the go, which the go enables
 // (+0x13c = 0x100000) and whose wait otherwise gives up after 1 s of lab time (X). The page +0x1000..+0x1600 is
 // storage only after the set-up wrote this program's mask A (+0x004, its first write, E147 0x50481b81; X).
+// The colour program (docs/hle-gaps/4.8.md 4.8.42; X, E143: the preview and the save of playback's Black & White, Sepia
+// and Saturation, a request of kind 3 with the stage 0xf001, its key 5, 5 and 0): the texture program's masks and the memory
+// program's go and input unit (a 3074 source), 1:1 into a 3074 destination. The packer for a kind-3 request of an image
+// source (0x504ef9f5 -> 0x504f6479 -> 0x504f5deb) runs one builder a stage into the block O (the page's +0x80 on). The
+// builders with nothing to do for this stage and key call the same small functions that switch a stage off for the kinds
+// 4 and 10 (0x504f6509, 0x504f655d), so all of O but two stages' words is those functions' constants (D; X, every word):
+//   O+0 0x01113104   bits 2..0 the source's class (4 a 3074 picture, 0x504f6489), bits 13..12 the tables' stage
+//                    (0x504f249f), 16 the luminance LUT (0x504f5328), 20 the gamma tables (0x504f327f), 24 the HSL records
+//                    (0x504f4c63) off; bit 8 is ?
+//   O+4 0x1000       the tone step off (0x504f55fd); O+128 4 (0x504f1237); O+132..+152 0 and O+156 0x404040 the six-axis
+//                    colour (0x504f26bd); O+160 0x01000100 (0x504f435c); O+188 0x08000800 and O+192 0 (0x504f3296); O+1124
+//                    0; O+1188 0x7f0000 (0x504f093c); O+108..+124 a second matrix, the identity in 1/8192 (0x504f121e)
+//   O+72..+84        the chroma control (0x504f5bed): 1 and three times a pair of 10-bit values, or 0 (0x504f5b64). The pairs
+//                    are the rows of the monochrome tones (0x606a7402, by the request's +924): 0x200, 0x200 neutral, then
+//                    0x1d4, 0x234 sepia, blue, purple, green; so the low half is Cb and the high Cr (I, by the tones' hues)
+//   O+88..+104       a 3 x 3 matrix, nine signed halfwords in 1/128 (0x504f115e): the identity (0x606cbee0), or for a
+//                    saturation level of -5..5 (the request's +922) the row 0x606cbfcc points at, each row made to add up
+//                    to 128 (0x504f0d7d). At -5 the rows are 83, 38, 7 / 19, 102, 7 / 19, 38, 71: a mix toward 0.30 R +
+//                    0.59 G + 0.11 B, so the matrix is on R, G, B and the unit converts on both sides of it (I). With
+//                    BT.601's weights a level is a chroma gain of 1 + level / 10 and moves the luma by less than 2
+//   A-IMGPIPE-18 (I): a stage its off function wrote passes the picture unchanged, and the chroma control replaces every
+//   chroma sample by its two values / 4. The three pairs are the same in every row; other pairs are refused
+//   A-IMGPIPE-19 (I): the matrix is applied to R, G, B of the full-range BT.601 the JPEG has, without a clip in between,
+//   and the result is rounded once. As its rows add up to 128 a grey stays, and Cb, Cr map to Cb, Cr alone
+// Any other word of the page, a scale, and a matrix together with the chroma control (none seen) are refused.
 // The encode program (docs/hle-gaps/4.3.md 4.3.62; X, E143, E146 and E147: the save of a playback Resize; the addresses
 // are E143's, the other two's codec start, interrupt handler and rate step the same but for the request's offsets, D).
 // Masks A 0, B 0, C 0x107; the go 0x50481bd1. The codec alone reads the 3074 picture at +0xb00c << 4 (the request's
@@ -397,6 +422,17 @@ const MEM_PITCH = 0x46c, MEM_HALF = 0xb554;
 const TEX_A = 0x80041, TEX_PAGE = [0x1000, 0x1600], TEX_PITCH_BYTES = 128;
 const TEX_INPUT = [[0x470, 0], [0x474, 0x76543210], [0x47c, 0], [0x480, 1], [0x484, 0x10000]];
 const TEX_NEED = [P.src, P.src_size, P.dst_size, P.dst_last, P.dst, P.format, P.pitch, MEM_PITCH, RSZ_ENABLE, ...TEX_INPUT.map(([o]) => o)];
+// the colour program (above): the stages' page as the off functions leave it, every word the set-up writes there (O at
+// +0x80: O+0..+192, O+452..+464, O+1124 and O+1188), 0 but for STAGE_OFF's; the chroma control's and the matrix's words;
+// and the chain's words that put the stages' unit between the input and the resizer (X, I)
+const O_AT = TEX_PAGE[0] + 0x80, CHROMA = words(O_AT + 72, 4), MATRIX = words(O_AT + 88, 5);
+const STAGE_WORDS = [TEX_PAGE[0] + 0x14, TEX_PAGE[0] + 0x18, ...words(O_AT, 49), ...words(O_AT + 452, 4), O_AT + 1124, O_AT + 1188];
+const STAGE_OFF = new Map([[0, 0x01113104], [4, 0x1000], [108, 0x2000], [116, 0x2000], [124, 0x2000], [128, 4], [156, 0x404040],
+  [160, 0x01000100], [188, 0x08000800], [1188, 0x7f0000]].map(([o, v]) => [O_AT + o, v]));
+const COLOUR_CHAIN = [[0xcd4, 0x1000000], [0xcf0, 0xb]];
+const COLOUR_NEED = [P.src, P.src_size, P.dcx, P.dcy, P.dst_size, P.dst_last, P.dst, P.dst_x, P.format, P.pitch, MEM_PITCH, MEM_HALF, RSZ_ENABLE,
+  ...MEM_INPUT.map(([o]) => o), ...COLOUR_CHAIN.map(([o]) => o), ...STAGE_WORDS];
+const MATRIX_ONE = 128;
 const MEM_NEED = [P.src, P.src_size, P.cx, P.cy, P.ccx, P.ccy, P.ax, P.ay, P.axy, P.ayx, P.cax, P.cay, P.x0, P.y0, P.dcx, P.dcy,
   P.dst_size, P.dst_last, P.dst, P.dst_x, P.format, P.pitch, MEM_PITCH, MEM_HALF, ...MEM_INPUT.map(([o]) => o)];
 const J_DECODE = 0x8004, J_START = 1, J_MODE2 = 0x8002, J_LIMIT = 0xffff;
@@ -472,6 +508,22 @@ function turn(out, dw, dh, dir) {
   return { out: to, w, h };
 }
 
+// (a half rounds up; the 1e-9 keeps the float arithmetic's last bits from deciding it: the level +5's gain is 1.5)
+const nearest = (v) => clamp8(Math.floor(v + 0.5 + 1e-9));
+// A-IMGPIPE-19: the matrix m (nine numbers in 1/128, each row adding up to 128) on R, G, B as what it does to the
+// centred Cb and Cr: Y' = Y + yb Cb + yr Cr, Cb' = bb Cb + br Cr, Cr' = rb Cb + rr Cr (full-range BT.601)
+const KR = 0.299, KB = 0.114, KG = 1 - KR - KB;
+export function chromaMatrix(m) {
+  const of = (cb, cr) => {
+    const b = 2 * (1 - KB) * cb, r = 2 * (1 - KR) * cr, g = -(KR * r + KB * b) / KG;
+    const [r2, g2, b2] = [0, 3, 6].map((i) => (m[i] * r + m[i + 1] * g + m[i + 2] * b) / MATRIX_ONE);
+    const y = KR * r2 + KG * g2 + KB * b2;
+    return [y, (b2 - y) / (2 * (1 - KB)), (r2 - y) / (2 * (1 - KR))];
+  };
+  const [yb, bb, rb] = of(1, 0), [yr, br, rr] = of(0, 1);
+  return { yb, yr, bb, br, rb, rr };
+}
+
 export class ImgPipe {
   // cfg: the board's imgpipe {base, codec, irq}; bus: the machine's om1.bus (src/dev/bus.mjs)
   constructor(machine, clock, intc, bus, cfg) {
@@ -498,6 +550,8 @@ export class ImgPipe {
     this.limited_runs = 0;             // the decodes started on a part of the stream (A-IMGPIPE-10)
     this.part_runs = 0;                // the memory program's runs from a part of their source (the index view's copies)
     this.texture_runs = 0;             // S-PIPETEX: the texture program's runs (no pixel written)
+    this.colour_runs = 0;              // the colour program's runs (A-IMGPIPE-18)
+    this.matrix_runs = 0;              // those with a matrix that is not the identity (A-IMGPIPE-19)
     this.encodes = 0;                  // the encode program's runs, measures included (A-IMGPIPE-11 to -13)
     this.zero_quants = 0;              // those with a quantization table entry of 0 (A-IMGPIPE-13)
     this.encoding = false;             // the codec's encode select, as last written
@@ -578,9 +632,10 @@ export class ImgPipe {
     }
     if (off === GO.at(-1)[0] && value === 0 && this.written.has(0x004) && (MEM_A.includes(this.r(0x004)) || this.r(0x004) === MEM_A_FULL || this.texture()) && this.written.has(0x014) && this.written.has(0x01c)
       && this.r(0x01c) === 0 && (this.r(0x014) === MEM_B[0] || (this.r(0x014) === MEM_B[1] && this.r(0x004) === MEM_A[1]))) {
-      // the memory program's go, or the texture program's (S-PIPETEX)
+      // the memory program's go, or with the stages' mask the colour program's (a 3074 source) or the texture program's
+      // (S-PIPETEX)
       if (this.busy()) return no('a start while a run is in progress');
-      const why = this.texture() ? this.startTexture() : this.startMemory();
+      const why = !this.texture() ? this.startMemory() : this.r(MEM_INPUT[0][0]) === MEM_INPUT[0][1] ? this.startColour() : this.startTexture();
       this.written.clear(); this.jwritten.clear(); this.started = false;
       if (why) return no(why);
       this.regs[off >> 2] = value;
@@ -1042,6 +1097,54 @@ export class ImgPipe {
     this.texture_runs += 1;
     // no rows: the destination keeps its bytes
     this.pending = { rec: { n: this.runs, t_ns: this.clock.t, texture: true, src, src_pitch: spitch, width: w, height: h, work: null, dst, pitch, dst_width: w, dst_height: h, o80: r(TEX_PAGE[0] + 0x80) >>> 0 }, out: null, row: 0 };
+    this.due = this.clock.t + RUN_NS;
+    return null;
+  }
+  // The colour program's go (above; the memory program's, with the mask A 0x80041 and the memory program's input unit):
+  // the 3074 source 1:1 into the destination, its chroma replaced (A-IMGPIPE-18) or put through the matrix (A-IMGPIPE-19)
+  startColour() {
+    const r = (o) => this.r(o), at = (o) => `+0x${o.toString(16)} ${hex8(r(o))}`;
+    const bad = MEM_GO.filter(([o, v]) => !this.written.has(o) || r(o) !== v);
+    if (bad.length || this.written.has(0x0c8)) return `the colour program's go ${bad.map(([o]) => at(o)).join(', ')}${this.written.has(0x0c8) ? ', +0xc8 written' : ''}: only 0x5048198b's go without the codec is modelled`;
+    if (this.started) return 'the codec\'s start in a program without the codec';
+    const need = COLOUR_NEED.filter((o) => !this.written.has(o));
+    if (need.length) return `the colour program's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
+    if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
+    const ibad = [...MEM_INPUT, ...COLOUR_CHAIN].filter(([o, v]) => r(o) !== v);
+    if (ibad.length) return `the colour program's input unit and chain ${ibad.map(([o]) => at(o)).join(', ')}: only a 3074 picture from memory through the stages is modelled`;
+    // every stage but the chroma control and the matrix off (A-IMGPIPE-18)
+    const own = [...CHROMA, ...MATRIX], page = [...this.written].filter((o) => o >= TEX_PAGE[0] && o < TEX_PAGE[1] && !own.includes(o));
+    const on = page.filter((o) => !STAGE_WORDS.includes(o) || r(o) !== (STAGE_OFF.get(o) ?? 0)).sort((a, b) => a - b);
+    if (on.length) return `the colour program's stage words ${on.slice(0, 8).map(at).join(', ')}: only the chroma control (+0x10c8) and the matrix (+0x10d8) are modelled`;
+    const tint = r(CHROMA[0]), pair = r(CHROMA[1]), cb = pair & 0xffff, cr = pair >>> 16;
+    if (tint > 1 || CHROMA.slice(2).some((o) => r(o) !== pair) || (tint ? (cb | cr) & ~0x3fc : pair)) return `the chroma control ${CHROMA.map(at).join(', ')}: only one pair of whole 8-bit values is modelled`;
+    const m = MATRIX.flatMap((o) => [(r(o) << 16) >> 16, r(o) >> 16]), pad = m.pop(), plain = m.every((v, i) => v === (i % 4 ? 0 : MATRIX_ONE));
+    if (pad || [0, 3, 6].some((i) => m[i] + m[i + 1] + m[i + 2] !== MATRIX_ONE)) return `the colour matrix ${m.join(', ')}${pad ? ` and ${pad}` : ''}: its rows do not add up to ${MATRIX_ONE}`;
+    if (tint && !plain) return `the colour matrix ${m.join(', ')} together with the chroma control: which comes first is not read`;
+    const w = r(P.src_size) & 0xffff, h = r(P.src_size) >>> 16, ppx = ((r(MEM_PITCH) >>> 3) & 0x3fff) * PITCH_UNIT, src = (r(P.src) << 4) >>> 0;
+    if (!w || !h || (w & 1) || ppx < w || r(MEM_HALF) !== (ppx * h) >>> 4) return `the colour program's source ${w} x ${h} at a pitch of ${ppx} pixels, ${at(MEM_HALF)}`;
+    const spitch = ppx * 2, bytes = w * 2;
+    if (!this.bus.span(src, (h - 1) * spitch + bytes)) return `the source's ${h} rows of ${bytes} bytes from ${hex8(src)} (pitch ${spitch}) are not on the bus's memory`;
+    if (r(P.dst_size) !== r(P.src_size) || r(P.dst_last) !== (((h - 1) << 16) | (w - 1)) >>> 0) return `the colour program's destination ${hex8(r(P.dst_size))} / ${hex8(r(P.dst_last))} is not its source's ${w} x ${h} (no map: a scale is not modelled)`;
+    if (s32(r(P.dcx)) !== -((w - 1) << 11) || s32(r(P.dcy)) !== -((h - 1) << 11)) return `the colour program's centres ${hex8(r(P.dcx))}, ${hex8(r(P.dcy))} are not the destination's`;
+    const map = this.output(w, h);
+    if (typeof map === 'string') return map;
+    const out = new Uint8Array(bytes * h), row = new Uint8Array(bytes), k = plain ? null : chromaMatrix(m);
+    for (let y = 0; y < h; y++) {
+      this.bus.read(src + y * spitch, row);
+      if (tint) for (let o = 0; o < bytes; o += 4) { row[o + 1] = cb >> 2; row[o + 3] = cr >> 2; }
+      else if (k) for (let o = 0; o < bytes; o += 4) {
+        const b = row[o + 1] - 128, c = row[o + 3] - 128, dy = k.yb * b + k.yr * c;
+        row[o] = nearest(row[o] + dy); row[o + 2] = nearest(row[o + 2] + dy);
+        row[o + 1] = nearest(128 + k.bb * b + k.br * c); row[o + 3] = nearest(128 + k.rb * b + k.rr * c);
+      }
+      out.set(row, y * bytes);
+    }
+    this.runs += 1;
+    this.colour_runs += 1;
+    if (!plain) this.matrix_runs += 1;
+    this.pend({ n: this.runs, t_ns: this.clock.t, colour: true, src, src_pitch: spitch, width: w, height: h, work: null, dst: map.dst, pitch: map.pitch, dst_width: w, dst_height: h,
+      tint: tint ? [cb >> 2, cr >> 2] : null, matrix: plain ? null : m }, out, map);
     this.due = this.clock.t + RUN_NS;
     return null;
   }

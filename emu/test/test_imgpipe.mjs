@@ -46,7 +46,9 @@
 //   4.8.41: +0x8c4 1 to 3, scaled and without the map, against the test's own turns, and the refusals); S-PIPETEX's texture program (E147's Grainy Film
 //   texture build, docs/hle-gaps/4.3.md 4.3.49): a run with no pixel written and the memory program's end, and its
 //   refusals (the stages' page under another mask A, the memory program's input code, another destination size, a
-//   source off the bus's memory, a word not written); the memory program through the reduction unit and the encode
+//   source off the bus's memory, a word not written); the colour program (playback's Black & White, Sepia and
+//   Saturation, docs/hle-gaps/4.8.md 4.8.42): five pictures against the test's own arithmetic (A-IMGPIPE-18,
+//   A-IMGPIPE-19) and its refusals; the memory program through the reduction unit and the encode
 //   program (an edit's save in playback, docs/hle-gaps/4.3.md 4.3.62): the measure (its length, IRQ 302, no byte
 //   written), the encode (the same length, the block's end after the codec's, the independent decoder's samples near
 //   the source's and not a row off it), a quantization table of 0, and the refusals.
@@ -756,6 +758,75 @@ export function imgpipeUnits() {
   texture({}, { skip: [0x484] });
   ok(refused(/texture program's \+0x484 not written/, mgo), `the texture program: an input word not written since the last run is refused: ${said.slice(said.indexOf('('))}`);
   ok(u.texture_runs === truns + 1, `none of the refused texture programs ran (${u.texture_runs - truns})`);
+
+  // ---- the colour program (docs/hle-gaps/4.8.md 4.8.42), as playback's Black & White, Sepia and Saturation write it (X,
+  // E143): the texture program's masks, the memory program's input words, the stages' page with every stage off but the
+  // chroma control (+0x10c8..) and the matrix (+0x10d8..); a 96 x 32 source at a pitch of 128 pixels, 1:1 into a
+  // destination at 192
+  const KSRC = 0xA0480000, KDST = 0x98D4D800, CW = 96, CH = 32, KSP = 256, KDP = 384;
+  const pairs = (m) => Array.from({ length: 5 }, (_, i) => ((m[2 * i + 1] ?? 0) << 16 | (m[2 * i] & 0xffff)) >>> 0);
+  const ONE = [128, 0, 0, 0, 128, 0, 0, 0, 128], TONE = { bw: 0x02000200, sepia: 0x023401d4 };
+  const colour = ({ tone = null, m = ONE, over = {}, skip = [], extra = [] } = {}) => {
+    wr(0x2d8, 0x400021); wr(0x2e8, 0x400000); wr(0x2e0, 0); wr(0x2f4, 0x200002a); wr(0x2f8, 0x2611); rd(0x2f8);
+    wr(0x004, 0x80041); wr(0x014, 0x100001); wr(0x01c, 0); wr(0x2b4, rd(0x2b4));
+    const page = { 0x1014: 0, 0x1018: 0 };
+    for (let o = 0x1080; o <= 0x1140; o += 4) page[o] = 0;
+    for (const o of [0x1244, 0x1248, 0x124c, 0x1250, 0x14e4]) page[o] = 0;
+    Object.assign(page, { 0x1080: 0x1113104, 0x1084: 0x1000, 0x10ec: 0x2000, 0x10f4: 0x2000, 0x10fc: 0x2000, 0x1100: 4, 0x111c: 0x404040, 0x1120: 0x1000100, 0x113c: 0x8000800, 0x1524: 0x7f0000 });
+    pairs(m).forEach((v, i) => { page[0x10d8 + 4 * i] = v; });
+    if (tone !== null) { page[0x10c8] = 1; for (const o of [0x10cc, 0x10d0, 0x10d4]) page[o] = tone; }
+    const words = { ...page, 0x46c: KSP / 128 << 3, 0x470: 0x10000, 0x474: 0x76543210, 0x47c: 4, 0x480: 1, 0x484: 0x10000, 0xcd4: 0x1000000, 0xcf0: 0xb,
+      [P.pitch]: KDP / 128 << 3, [P.format]: 0x1000002, 0xb478: 0x1a40003, [P.src_size]: CH << 16 | CW, [P.src]: KSRC >>> 4, 0xb554: KSP / 2 * CH >>> 4, [P.dst]: KDST >>> 4, [P.dst_x]: 0,
+      [P.dcx]: -((CW - 1) << 11), [P.dcy]: -((CH - 1) << 11), [P.dst_size]: CH << 16 | CW, [P.dst_last]: (CH - 1) << 16 | (CW - 1), 0xb470: 0x47f, ...over };
+    for (const [o, v] of Object.entries(words)) if (!skip.includes(+o)) wr(+o, v);
+    for (const [o, v] of extra) wr(o, v);
+    wr(0x034, 0x100001); wr(0x03c, 0); wr(0x0cc, 0); wr(0x024, 0x80000); wr(0x220, 1); wr(0x13c, 0x100000); wr(0x140, 0); wr(0x0e8, 0x100000);
+  };
+  const csrc = new Uint8Array(KSP * CH).map((_, i) => { const y = Math.floor(i / KSP), x = (i % KSP) >> 1; return i % 2 ? (i % 4 === 1 ? 60 + ((x * 3 + y * 5) % 130) : 70 + ((x * 5 + y * 3) % 120)) : (x * 7 + y * 11) % 256; });
+  bus.write(KSRC, csrc);
+  // the expected pairs, the matrix on R, G, B written out (A-IMGPIPE-19), apart from the model's form of it
+  const clip = (v) => Math.max(0, Math.min(255, Math.floor(v + 0.5 + 1e-9)));
+  const wantColour = (tone, m) => {
+    const out = new Uint8Array(2 * CW * CH);
+    for (let y = 0; y < CH; y++) for (let x = 0; x < CW; x++) {
+      const at = (o) => csrc[y * KSP + 4 * (x >> 1) + o], Y = csrc[y * KSP + 2 * x], b = at(1) - 128, r = at(3) - 128, o = 2 * (y * CW + x);
+      if (tone !== null) { out[o] = Y; out[o + 1] = (x & 1 ? tone >>> 16 : tone & 0xffff) / 4; continue; }
+      const rgb = [Y + 1.402 * r, Y - (0.299 * 1.402 * r + 0.114 * 1.772 * b) / 0.587, Y + 1.772 * b];
+      const [R2, G2, B2] = [0, 3, 6].map((i) => (m[i] * rgb[0] + m[i + 1] * rgb[1] + m[i + 2] * rgb[2]) / 128), Y2 = 0.299 * R2 + 0.587 * G2 + 0.114 * B2;
+      out[o] = clip(Y2); out[o + 1] = clip(128 + (x & 1 ? (R2 - Y2) / 1.402 : (B2 - Y2) / 1.772));
+    }
+    return out;
+  };
+  const cruns = u.colour_runs, mruns = u.matrix_runs, PLUS5 = [173, -38, -7, -19, 154, -7, -19, -38, 185], results = [];
+  for (const [name, tone, m] of [['Black & White', TONE.bw, ONE], ['Sepia', TONE.sepia, ONE], ['Saturation 0', null, ONE], ['Saturation +5', null, PLUS5], ['Saturation -5', null, [83, 38, 7, 19, 102, 7, 19, 38, 71]]]) {
+    bus.write(KDST, new Uint8Array(KDP * CH).fill(0x5a));
+    t0 = clock.t;
+    colour({ tone, m });
+    mgo();
+    const running = u.busy() && !intc.high(irq);
+    clock.advance(t0 + RUN_NS);
+    const got = mem(KDST, KDP * CH), want = wantColour(tone, m), last = u.last();
+    let wrong = 0, spilled = 0, far = 0;
+    for (let i = 0; i < got.length; i++) { const x = i % KDP, o = Math.floor(i / KDP) * 2 * CW + x; if (x >= 2 * CW) { if (got[i] !== 0x5a) spilled++; } else if (got[i] !== want[o]) { wrong++; far = Math.max(far, Math.abs(got[i] - want[o])); } }
+    ok(running && !u.busy() && wrong === 0 && spilled === 0 && last.colour === true && last.src === KSRC && last.dst === KDST && rd(0xb47c) === 1 && rd(0x120) === 0x100000 && intc.high(irq),
+      `the colour program, ${name}: the ${CW} x ${CH} pairs are the test's own (${wrong} bytes differ, by ${far} at most, ${spilled} beside them), the memory program's end; ${JSON.stringify({ tint: last.tint, matrix: last.matrix })}`);
+    results.push(got.join());
+    ack(); end();
+  }
+  ok(new Set(results).size === 5 && u.colour_runs === cruns + 5 && u.matrix_runs === mruns + 2 && u.texture_runs === truns + 1, `the colour program: five runs, two with a matrix, five different pictures (${new Set(results).size})`);
+  // controls: any stage that is not off, a table's segment copied to the page, other chain or input words, the pair's
+  // words apart, a value of no whole 8 bits, a matrix that moves grey, a matrix with a tone, a scale, a word unwritten
+  for (const [name, re, q] of [['the gamma tables on (O+0 bit 20 clear)', /stage words \+0x1080 0x01013104/, { over: { 0x1080: 0x1013104 } }], ['the tone step on', /stage words \+0x1084/, { over: { 0x1084: 0 } }],
+    ['a six-axis word', /stage words \+0x1104 0x00050003/, { over: { 0x1104: 0x50003 } }], ['the second matrix changed', /stage words \+0x10ec/, { over: { 0x10ec: 0x2100 } }],
+    ['an HSL record copied', /stage words \+0x13c4/, { extra: [[0x13c4, 0]] }], ['another chain', /input unit and chain \+0xcf0/, { over: { 0xcf0: 0xe } }], ['the input code 0', /input unit and chain \+0x47c/, { over: { 0x47c: 0 } }],
+    ['the three pairs apart', /chroma control/, { tone: TONE.bw, over: { 0x10d4: TONE.sepia } }], ['a pair of no whole 8-bit value', /chroma control/, { tone: 0x02010200 }], ['a pair with the control off', /chroma control/, { over: { 0x10cc: TONE.bw, 0x10d0: TONE.bw, 0x10d4: TONE.bw } }],
+    ['a matrix whose rows do not make 128', /rows do not add up/, { m: [130, 0, 0, 0, 128, 0, 0, 0, 128] }], ['a matrix with a tone', /together with the chroma control/, { tone: TONE.sepia, m: PLUS5 }],
+    ['a scale', /a scale is not modelled/, { over: { [P.dst_size]: CH << 16 | (CW - 2), [P.dst_last]: (CH - 1) << 16 | (CW - 3) } }], ['a word left unwritten', /colour program's \+0x10c8 not written/, { skip: [0x10c8] }],
+    ['the image format of Shadow Adj', /format word 0x01000001/, { over: { [P.format]: 0x1000001 } }]]) {
+    colour(q);
+    ok(refused(re, mgo), `the colour program: ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+  }
+  ok(u.colour_runs === cruns + 5, `none of the refused colour programs ran (${u.colour_runs - cruns - 5})`);
 
   // ---- the full-size decode and the memory program with the prefilter (docs/hle-gaps/4.3.md 4.3.38), as OK in
   // playback runs them under camapp 3: the decode's words without the map's and the prefilter's (A 0x80001), the

@@ -54,11 +54,6 @@ export const ERASE_NATIVE = new Set(['E143', 'E146', 'E147', 'E144', 'E148', 'E1
 export const ERASE_DIALOG = new Set(['E143', 'E146', 'E147', 'E144', 'E148', 'E139', 'E134', 'E137', 'E142', 'E140', 'E125', 'E130', 'E133', 'E122', 'E118', 'E120']);
 // the bodies whose UI_IN tables hold no Delete key (finding 111; the player refuses the key there, X)
 export const NO_DELETE_KEY = new Set(['E145', 'E129', 'E132']);
-// of the native bodies, those whose shooting service starts again after PLAY's return from playback in the lab (X); on
-// the others S1 and S2 release nothing there, with or without an erase (X: PLAY and PLAY again with no picture on
-// E142; not the erase's, open), so the next picture's number is not taken there. E122's starts again (X, finding 155:
-// 100-0001 in a new folder, as E143's)
-export const SHOOTS_AFTER_PLAY = new Set(['E143', 'E146', 'E147', 'E144', 'E148', 'E139', 'E134', 'E125', 'E122']);
 const START_KEYS = { E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
 const WIZARD = 'SS_MENU_MAIN/ID_ST_WIZARD_MENU_ENTRY', SINGLE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE', NONE = 'SS_PLAY_SINGLE/ID_ST_NO_PICTURE';
 // FILECLBK's codes of the DCF edit's lock and unlock of one object (DCFED_OBJ_LOCK, DCFED_OBJ_UNLOCK: dcfedit's ops 4
@@ -205,11 +200,12 @@ export async function eraseSession() {
   press('play');
   ok(lab.state() === shooting, `${MODEL}: PLAY back to 0x${lab.state().toString(16)} ${name()}, the shooting screen's 0x${shooting.toString(16)}`);
   press('s1'); press('s2');
-  if (SHOOTS_AFTER_PLAY.has(MODEL)) {
+  // (on every native body: the shooting service starts again at PLAY's return, test/test_shotplay.mjs)
+  {
     const c = card(), pic = cam.images[cam.images.length - 1];
     ok(cam.card_images() === 1 && c.files.size === 1 && pic?.folder === 100 && pic?.number === 1,
       `${MODEL}: the next picture: ${cam.card_images()} counted, ${[...c.files.keys()].join(' ')} on the card, ${pic?.folder}-${String(pic?.number).padStart(4, '0')}`);
-  } else ok(!cam.shooting && cam.card_images() === 0, `${MODEL}: no shooting service after playback (SHOOTS_AFTER_PLAY): ${cam.shooting ? 'it runs' : 'none'}, ${cam.card_images()} counted`);
+  }
   // the requests S-PLAYSEQ refuses, each at its execute as the observer meets it (an RSB with that request)
   {
     const rsb = lab.alloc(new Uint8Array(RSB_REQUEST + 8), 4), req = lab.alloc(new Uint8Array(20), 4), n0 = cam.play_pending.length;

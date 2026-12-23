@@ -50,7 +50,7 @@ the OM-1, the extension is compiled out; **switch-case** = the pipeline is there
 
 | Feature | In OM-1 | Gating | Feasibility | Evidence |
 |---|---|---|---|---|
-| **Live ND ceiling ND64 -> ND128** | ND64 (step <= 6) | switch-case | **small patch** *(disasm-confirmed)* | step selector: E143 @0x502d00f1 handles cases 1-6; E146 @0x502e7ef3 adds case 7 (`f9 02 07` = x7, absent in E143). ND = 2^step. Needs the downstream pipeline to accept step 7 (both have six `..9BIT_BAYER` buffers; to verify) |
+| **Live ND ceiling ND64 -> ND128** | ND64 (step <= 6) | switch-case, then the composite's frame list | **not a small patch** *(2026-12-22)* | step selector: E143 @0x502d00f1 handles cases 1-6; E146 @0x502e7ef3 adds case 7 (`f9 02 07` = x7, absent in E143). ND = 2^step. The downstream pipeline does not accept step 7: the still composite's frame list holds 64 frames on E143, 128 on E146 ([ND128](../nd128/README.md)) |
 | **GPS location state + "Record GPS Location"** | state tracked, no API | build-partial | **easy, additive** *(dependencies disasm-confirmed)* | `getGpsLocationState` is a thin 5 -> 3 state remap; the `GPS_STATE_*` enum and the BLE receive path are already in the OM-1. Delta: 1 method, a 3-value enum, 1 menu / SDK entry. Low value (UX) |
 | **Configurable burst fps (CFPS)** | fps settings yes, SP2 CFPS no | build-partial | **cam.c port, no one-site patch** *(disasm-confirmed, 2026-12-14)* | `continue_fps` and `continue_fps_general` exist on E143 too (only the debug dump lacks their names) and read the same speed settings; the drive handler's two-flag gate (E146 0x503b95a6 vs E143 0x503b8e73) is Live GND joining Live ND; the delta is cam.c's SP2 sensor set-up, which gains CFPS while SP3 is dropped. See step 2 below |
 | **Live GND / digital graduated ND** (headline) | no | build-absent | hard port | the whole subsystem is absent: `g_stLiveGndInfo` 0 vs 1, `ag_gnd_coef_a` 0 vs 2, `isGndFilterAdjustment` 0 in E143; new reason code `CHECK_IS_NOT_DIGITAL_GND_FILTER`. Distinct from Live ND above |
@@ -68,12 +68,13 @@ the OM-1, the extension is compiled out; **switch-case** = the pipeline is there
 
 ## Unlock candidates, ranked by effort and value
 
-1. **Live ND -> ND128**, the single most actionable finding. The difference is one extra `switch` case (step 7 = x7) in
-   the digital-ND step processor (E143 @0x502d00f1). A patch adds the case-7 path and points it at an ND128 Tv entry.
-   **To verify first:** that the downstream digital-ND pipeline accepts step 7. The eight Tv tables and the six
-   Tv / frame-count arrays are byte-identical in the two builds; they are indexed by exposure, not one entry per ND
-   strength. An offline candidate that maps the ND64 slot to ND128 exists, with the image engine's behaviour still
-   unverified: see the [ND128 experiment](../nd128/README.md).
+1. **Live ND -> ND128**, no longer the most actionable finding (2026-12-22). The selector's difference is one extra
+   `switch` case (step 7 = x7) in the digital-ND step processor (E143 @0x502d00f1). A patch adds the case-7 path and
+   points it at an ND128 Tv entry. **Checked 2026-12-22:** the downstream pipeline does not accept step 7 (the
+   composite's frame list is 64 entries, the Mark II's 128). The eight Tv tables and the six Tv / frame-count arrays are
+   byte-identical in the two builds; they are indexed by exposure, not one entry per ND strength. An offline candidate
+   that maps the ND64 slot to ND128 exists, and its 128 frames do not fit that list: see the [ND128
+   experiment](../nd128/README.md).
 2. **Configurable burst fps**: the fps settings are already on E143; the Mark II's SP2 CFPS is new cam.c code, not a
    small edit (step 2 below, 2026-12-14). Not blocked by hardware (same sensor and TruePic X). Medium value.
 3. **GPS location state**: the easiest by dependencies (a thin accessor on existing state) but low value (UX only).
@@ -91,10 +92,10 @@ Tools: `tools/mn10300-objdump` and `tools/mn10300dis.sh` for spot disassembly, a
 mn103 module (`BLOBS.md` says where to get them). For call-graph work, load each `blk00000000` into IDA (mn103 module)
 as a flat little-endian image at base `0x50000000`.
 
-1. **The ND128 patch (highest priority):** the version-locked offline candidate and a no-op repack check are done, and
-   the exposure tables match the Mark II's. Trace the ND info consumer behind body offset `0x553f48` to verify the
-   remaining composition limits, the preview and EXIF before any test on a camera. The candidate remaps the ND64 slot
-   instead of adding a seventh menu entry.
+1. **The ND128 patch:** the version-locked offline candidate and a no-op repack check are done, and the exposure tables
+   match the Mark II's. The ND info consumer behind body offset `0x553f48` is traced (2026-12-22): the composite holds
+   64 frames, so the candidate must not go on a camera; what is left is whether E143's DSP program can take more. The
+   candidate remaps the ND64 slot instead of adding a seventh menu entry.
 2. **Scoping the burst-fps port:** the drive-handler delta is mapped (the section below, 2026-12-14); what is left is
    cam.c's SP2 CFPS block and its inputs.
 3. **GPS proof of concept:** trace `getGpsLocationState` from the menu / SDK actuator through the call graph to

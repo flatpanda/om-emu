@@ -233,6 +233,18 @@ if (take("browser player units")) {
   [...up.bad, ...up.skipped.map((x) => `SKIPPED ${x}`), ...sh.bad.slice(0, 10), ...yc.bad, ...ap.bad, ...pi.bad, ...ct.bad, ...dr.bad].forEach((x) => console.log('  ', x));
   bad += up.bad.length + up.skipped.length + sh.bad.length + yc.bad.length + ap.bad.length + pi.bad.length + ct.bad.length + dr.bad.length;
 }
+// The camera's own validation of an update file (test_fwcheck.mjs): the updater's function run natively on made-up files,
+// one per check, on E143, E146 and E147, and on E143 on the vendor's .BIN, its no-op repack and the ND128 candidate; each
+// body in a process of its own
+if (take("the updater's own validation of a .BIN")) {
+  const { fwcheckUnits } = await import('../test/test_fwcheck.mjs');
+  const bodies = [['E143', []], ['E146', ['--quick']], ['E147', ['--quick']]], file = new URL('../test/test_fwcheck.mjs', import.meta.url).pathname;
+  const runs = bodies.map(([m, more]) => spawnPool(process.execPath, [file, '--session', ...more], { env: { ...process.env, OM_EMU_MODEL: m } }));
+  const fu = await fwcheckUnits(), rs = await Promise.all(runs);
+  console.log(`the updater's own validation of a .BIN: units ${fu.checks - fu.bad.length}/${fu.checks}; ${rs.map((r, i) => `${bodies[i][0]} ${r.status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...fu.bad, ...rs.flatMap((r, i) => (r.stdout + r.stderr).trim().split('\n').filter((l) => r.status !== 0 || l.includes('SKIPPED')).map((l) => `${bodies[i][0]}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += fu.bad.length + rs.filter((r) => r.status !== 0).length;
+}
 if (take("browser player hosts")) {
   const pj = bodyTests(), rbx = await resultBoxTests(), pg = await pageTests(), cdt = await cardTests(), snb = await setnamesBinTests(), wk = await workerTests();
   console.log(`browser player hosts: request bodies ${pj.checks - pj.bad.length}/${pj.checks}; wait_result ${rbx.checks - rbx.bad.length}/${rbx.checks}; page after a stop ${pg.checks - pg.bad.length}/${pg.checks}; Card panel and session options ${cdt.checks - cdt.bad.length}/${cdt.checks}; setting names from block 2 ${snb.checks - snb.bad.length}/${snb.checks}; Worker in a node worker thread ${wk.checks - wk.bad.length}/${wk.checks}${wk.skipped.length ? `, ${wk.skipped.length} SKIPPED (no firmware: set OM_FW_DIR or OM_BIN)` : ''}`);

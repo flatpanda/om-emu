@@ -72,7 +72,7 @@
 // lookhooksUnits), the look code's readers and the halation pass's definition (test_lookcode.mjs lookcodeUnits), and
 // the caduceus-om3 release pins' checks on made-up folders (test_caduceus.mjs caduceusUnits), and the session's
 // card:out / card:in tokens (test_nocard.mjs nocardUnits), the MCP server's protocol (test_mcp.mjs mcpUnits), play's WAIT:ms in slices (test_waitslice.mjs waitSliceUnits), and the still's stage builders' read-set bookkeeping and
-// pins (test_stages.mjs stagesUnits, A-STAGEJOB).
+// pins (test_stages.mjs stagesUnits, A-STAGEJOB). An update file packed and read back (test_fwcheck.mjs fwcheckUnits).
 // bin/test.mjs runs all of these too, with everything else (and checks that every unit imported here is called there).
 // Also here and there, the small units: the memory map's rules at addRegion (test_mem.mjs memUnits).
 // The GIO key pins' groups on made-up pins (test_giokeys.mjs gioGroupUnits), and the touch INT's pin 110 in pin 108's
@@ -173,6 +173,7 @@ import { caduceusUnits } from '../test/test_caduceus.mjs';
 import { nocardUnits } from '../test/test_nocard.mjs';
 import { waitSliceUnits } from '../test/test_waitslice.mjs';
 import { stagesUnits } from '../test/test_stages.mjs';
+import { fwcheckUnits } from '../test/test_fwcheck.mjs';
 import { replayPhaseTests } from '../test/test_replay_phase.mjs';
 import { memprobeTests, memBoundTests } from '../test/test_memprobe.mjs';
 import { vscRebaseUnits } from '../test/test_vsc_rebase.mjs';
@@ -268,6 +269,7 @@ report('caduceus-om3 release pins: a changed or missing file, an unpinned folder
 report('the session\'s card tokens: card:out, card:in and the second slot\'s, the Player input each sends (test_nocard.mjs)', nocardUnits());
 report('play\'s WAIT:ms in 50 ms slices with the camera application\'s tick between them, on a fake lab, and the controls (test_waitslice.mjs)', waitSliceUnits());
 report('the still\'s stage builders: read sets, pins, the three bodies\' tables and the pins that agree between them (test_stages.mjs, A-STAGEJOB)', stagesUnits());
+report('an update file packed and read back, a head and tail that differ refused, the updater\'s validator found (test_fwcheck.mjs)', await fwcheckUnits());
 report('firmware map units (coverage option, decoder, union, blocks)', fwmapUnits());
 report('SCPU clock, ports, link pins and the sub-CPU (S-SCPUDEV)', scpuUnits());
 report('the firmware\'s reset request: its callers\' chain and the watchdog set\'s rule (test_verdicts.mjs)', await verdictUnits());

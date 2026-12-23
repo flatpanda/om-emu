@@ -15,7 +15,8 @@ import {
   TOUCH_INIT_E143, TOUCH_TASK_E143, TOUCH_TASK_ID_E143, OLYTAST_E143, OLYEVWT_E143, TP_FLAG_E143,
   WUP_TSK_E143, OLYTAWU_E143, TSND_DTQ_E143, DB_INIT_E143, FLASH_SAVE_E143, DB_SAVE_RETURN_E143,
   DIAL_INIT_E143, DIAL_TABLE_PTR_E143, TOUCH_E143, TOUCH_WALK, TP_OPEN_E143, TP_MASK_E143, TP_MASK_WORD_E143,
-  LENS_COMMAND_QUEUE_E143, LENS_FOCAL_NOW_E143, LENS_RECORD_E143, FACE_COLOUR_SET_E143, SHOOTING_E143,
+  LENS_COMMAND_QUEUE_E143, LENS_DRIVER_E143, LENS_APERTURE_E143, LENS_FOCAL_NOW_E143, LENS_RECORD_E143,
+  FACE_COLOUR_SET_E143, SHOOTING_E143,
   SHOTS_QUERY_E143, AD_E143, SECTION_SWITCH, STORAGE_LIB, MEDIA_STATUS_E143, MOUNT_STATE_E143, REC_FILE_E143,
   REC_IMAGE_E143, IMGPRO_UNIT_E143, DUAL_SLOT_E143, TAKE_API_POST_E143, TAKE_SEND_E143, TAKE_CONTROL_40_E143,
   TAKE_FUNC29_E143, TAKE_API_E143, TAKE_PACKET_KEEP_E143, TAKE_EVENT_POST_E143, TAKE_REPLY_E143,
@@ -2874,6 +2875,124 @@ export function lensStatic(img, record) {
   }
   if (found.length > 1) throw new Error(`lensStatic: ${found.length} aligned inits of the lens record pointer ${h8(record)}, want one`);
   return found[0] ?? null;
+}
+
+// The lens driver's attach and valid words on a build whose driver keeps two lenses' (fact 'lens.flags', and through
+// bin/port.mjs the places of E143's flag bytes LENS_DRIVER_E143 flags.attach and flags.valid; src/lab/camapp.mjs
+// S-LENS, which writes a 1 to each; docs/hle-gaps/4.4.md 4.4.8, 4.4.11). D, E118's addresses:
+// - attach, the connection words: the first call of the record getter that getLensConnection's test calls
+//   (lensRecordGetter, 0x5012eefb) is `exthu d0; add d0,d0; mov W,a0; movhu (d0,a0),d0; retf` (0x50126f64, W
+//   0xa1c00364), and the getter answers lens 0's record only where lens 0's word is not 0
+// - valid, the mount slots: the function that answers which lenses are mounted, 1 for lens 0 alone, 2 for lens 1 alone
+//   and 3 for both, opens `movhu (S),d0; cmp 1,d0; bne; movhu (S+2),d0; cmp 0,d0; bne; mov 1,d0` (0x5012a866, S
+//   0x6182d0cc), right after the slots' own getter, of the attach getter's form (0x5012a859)
+// The form on E118, E122, E120, E133 and E130 (X, a byte scan of each expanded image: one slot function each); the
+// other bodies with a lens mount keep a byte per lens (lensDriver), which the maps place. Returns {attach, valid}
+// (lens 0's words), or null where the getter's first call is not of the form; throws where the slots are not read.
+const LENS_WORD_GET = [0x1c, 0xe0, 0xfc, 0xdc, null, null, null, null, 0xf4, 0x80, 0xde, 0x00, 0x00];
+const LENS_SLOTS = [0xfc, 0xac, null, null, null, null, 0xa0, 0x01, 0xc9, 0x10, 0xfc, 0xac, null, null, null, null, 0xa0, 0x00, 0xc9, 0x06, 0x80, 0x01];
+export function lensWords(img) {
+  let p = lensRecordGetter(img), att;
+  for (let k = 0; p !== undefined && k < 16 && att === undefined; k++) { const c = callAt(img, p); if (c) att = c.to; else p += insnLength(img[p], img[p + 1]); }
+  if (att === undefined || !bytesAt(img, att, LENS_WORD_GET)) return null;
+  const s = oneAt(img, LENS_SLOTS, 'lensWords', 'mount slot tests');
+  if (s === null) throw new Error(`lensWords: a word per lens at ${h8(u32(img, att + 4))} and no mount slot test`);
+  const valid = u32(img, s + 2), get = s - LENS_WORD_GET.length;
+  if (u32(img, s + 12) !== valid + 2 || !bytesAt(img, get, LENS_WORD_GET) || u32(img, get + 4) !== valid) throw new Error(`lensWords: the mount slot test ${h8(0x50000000 + s)} does not follow its slots' getter`);
+  return { attach: u32(img, att + 4), valid };
+}
+
+// The lens driver's aperture derive (fact 'lens.aperture', and through bin/port.mjs the place of E143's
+// LENS_APERTURE_E143, src/lab/camapp.mjs LENS_DERIVE; docs/hle-gaps/4.4.md 4.4.10, 4.4.11): it clears a few words, takes
+// the state block (0) and the zoom entry (2) from the driver's block getter and copies the live aperture (state +12) and
+// the entry's two (+2, +4) to three halfwords that follow one another, `call P; mov a0,a2; add 12,a2; mov 2,d0; call P;
+// movhu (a2),d0; mov 2,a1; movhu d0,(W); add a0,a1; movhu (a1),d0; add 6,a0; movhu d0,(W+2)` (E143 0x502a63db, W
+// 0xa32ca5e6; E118 0x50127e12, W 0x6182d09c, D). Its entry is the `clr d0` of the stores to absolute words before the
+// first call, after a return. One on each of the 16 bodies with a lens mount, none on E145, E129 and E132 (X, a byte
+// scan). The maps had the E118 family's on another function (E118 0x501277fa, E122 0x50138857, E120 0x50125c59, D: it
+// clears three words and stores a pointer). Returns the entry (disassembly notation), or null where none is found;
+// throws for two, or where the opening is another.
+const APERTURE_COPY = [0xf0, 0x62, 0x95, 0x02, 0xfc, 0x83, null, null, null, null, 0xf1, 0x71, 0xf0, 0x61, 0x20, 0x06, 0xfc, 0x83];
+export function lensAperture(img) {
+  const at = oneAt(img, APERTURE_COPY, 'lensAperture', 'aperture copies');
+  if (at === null) return null;
+  const second = [5, 7].find((n) => callAt(img, at - n)?.len === n), args = at - second - 5;
+  const first = second === undefined || !bytesAt(img, args, [0x92, 0x22, 0x0c, 0x80, 0x02]) ? undefined
+    : [5, 7].find((n) => callAt(img, args - n)?.len === n && callAt(img, args - n).to === callAt(img, at - second).to);
+  let p = args - first;
+  while (img[p - 6] === 0xfc && img[p - 5] >= 0x81 && img[p - 5] <= 0x83) p -= 6;        // mov, movbu, movhu d0,(abs32)
+  if (first === undefined || u32(img, at + 18) !== u32(img, at + 6) + 2 || img[p - 1] !== 0x00 || !isRet(img, p - 4)) {
+    throw new Error(`lensAperture: the copy at ${h8(0x50000000 + at)} has not the derive's opening`);
+  }
+  return 0x50000000 + p - 1;
+}
+
+// Where the lens driver's state block keeps the focus distance (fact 'lens.focus', src/lab/camapp.mjs LENS_FOCUS;
+// docs/hle-gaps/4.4.md 4.4.9, 4.4.11): the driver's distance getter answers the record's +12, 0xffffffff at the top,
+// and where no record is there the state block's own word, `clr d0; call G; cmp 0,a0; beq; mov (12,a0),d0; cmp -1,d0;
+// bcs; mov -1,d0; bra; clr d0; call P; mov (n,a0),d0; ret`, G the record getter (lensRecordGetter), P the block getter
+// (0: the state block) (D: E118 0x50149760, E120 0x50145c1f, E122 0x5015ad55, E143 0x502bc49f). n is 8 on each of the
+// 16 bodies with a lens mount (X, a byte scan), the record being the block from +4 (the state commit). The drivers'
+// own dumps name the word, from the record's +4 on: "L_OBJdst(mm)" for its +8 on E143 (0x501186d3, the load
+// 0x501186e0), "L_OBJdst" on E118 (0x5013b2b5) and E122 (0x5014c134) (D). Returns n, or null where the build has no lens
+// record; throws where the getter is not found or found twice.
+const FOCUS_GET = [0xb0, 0x00, 0xc8, 0x0d, 0xf8, 0x00, 0x0c, 0xa0, 0xff, 0xc4, 0x11, 0x80, 0xff, 0xca, 0x0d, 0x00];
+export function lensFocus(img) {
+  const g = lensRecordGetter(img), found = [];
+  if (g === undefined) return null;
+  for (let o = img.indexOf(0xb0); o >= 0; o = img.indexOf(0xb0, o + 1)) {
+    if (!bytesAt(img, o, FOCUS_GET) || ![5, 7].some((n) => callAt(img, o - n)?.len === n && callAt(img, o - n).to === g && img[o - n - 1] === 0x00)) continue;
+    const q = o + FOCUS_GET.length, c = callAt(img, q);
+    if (c && bytesAt(img, q + c.len, [0xf8, 0x00, null, 0xdf])) found.push(img[q + c.len + 2]);
+  }
+  if (found.length !== 1) throw new Error(`lensFocus: ${found.length} focus distance getters, want one`);
+  return found[0];
+}
+
+// Where the exposure plan keeps Tv, Sv and Av (fact 'ae_plan', src/lab/camapp.mjs PLAN, S-EXPOSE's read of its result;
+// docs/hle-gaps/4.4.md 4.4.10, 4.4.11): the plan's publish sets the property of each from its field, `movhu (n,a2),Dn`
+// or `mov n,An; add a2,An; [mov An,(m,sp);] movhu (An),d0`, then `mov (W),a0; exth d0; mov d0,a1; mov ID,d0` (Sv's
+// 0xc55a and Av's 0xa03a), and Tv's 0xa02a from the field where a test before it takes it, `beq; movhu (n,a2),Dn; exth
+// Dn; mov Dn,a1` (D: E143 0x505989bb, 0x505989f2, 0x50598a30; E118 0x505bb826, 0x505bb85f, 0x505bb893). One publish on
+// each of the 19 bodies (X, a byte scan): +6, +10 and +14 on E143 and most; +2, +6 and +10 on E118, E122 and E120; +4,
+// +8 and +12 on E145, E129 and E132. Returns {tv, sv, av}; throws where one publish is not found.
+const PLAN_IDS = { tv: 0xa02a, sv: 0xc55a, av: 0xa03a }, PLAN_SPAN = 0xe0, PLAN_TV_SPAN = 12;
+export function aePlan(img) {
+  const load = (id) => [0xfc, 0xcc, id & 0xff, id >> 8, 0, 0];
+  const last = (id, from, to) => { for (let p = to; p >= from; p--) if (bytesAt(img, p, load(id))) return p; return null; };
+  // the field Sv's or Av's property value is loaded from, id's load at p
+  const field = (p) => {
+    let q = p - 9;                                                               // mov (W),a0; exth d0; mov d0,a1
+    if (!bytesAt(img, q, [0xfc, 0xa0, null, null, null, null, 0x18, 0xf1, 0xe1])) return null;
+    if (bytesAt(img, q - 3, [0xf8, 0x62])) return img[q - 1];
+    const n = img[q - 1] & 3;                                                      // movhu (An),d0
+    if (img[q - 2] !== 0xf0 || img[q - 1] !== (0x60 | n)) return null;
+    q -= 2;
+    if (img[q - 2] === (0x43 | n << 2)) q -= 2;                                      // mov An,(m,sp)
+    return bytesAt(img, q - 4, [0x90 | n << 2 | n, null, 0xf1, 0x78 | n]) ? img[q - 3] : null;
+  };
+  const found = [];
+  for (let o = img.indexOf(0xfc); o >= 0; o = img.indexOf(0xfc, o + 1)) {
+    if (!bytesAt(img, o, load(PLAN_IDS.av))) continue;
+    const av = field(o), t = av === null ? null : last(PLAN_IDS.tv, o - PLAN_SPAN, o), s = t === null ? null : last(PLAN_IDS.sv, t, o);
+    if (s === null || field(s) === null) continue;
+    let tv = null;
+    for (let p = t - PLAN_TV_SPAN; p < t && tv === null; p++) if (bytesAt(img, p, [0xc8, 0x05, 0xf8]) && (img[p + 3] & 0xf3) === 0x62) tv = img[p + 4];
+    if (tv !== null) found.push({ tv, sv: field(s), av });
+  }
+  if (found.length !== 1) throw new Error(`aePlan: ${found.length} publishes of the exposure plan, want one`);
+  return found[0];
+}
+
+// The event that ends a GUI animation (fact 'gui_events.animation_end', src/lab/camapp.mjs S-ANIMATION; docs/hle-gaps/
+// 4.1.md 4.1.50, 4.4.md 4.4.11): the number the firmware's event-name table, {u32 number, u32 name} (src/lab/play.mjs
+// EV_NAMES), gives "EVT_END_ANIMATION" (E118: the entry 0x60fa79f0, D). One string and one entry on each of the 19
+// bodies, 0x9ac9 on all (X). Throws where there is not one.
+export function animationEnd(img) {
+  const { base } = imageBase(img), at = findString(img, 'EVT_END_ANIMATION', { nul: true, after: true });
+  const entries = at.flatMap((o) => wordsOf(img, (base + o) >>> 0));
+  if (entries.length !== 1) throw new Error(`animationEnd: ${entries.length} table entries name EVT_END_ANIMATION, want one`);
+  return u32(img, entries[0] - 4);
 }
 
 // The IIC bus driver's completion waits (fact 'iic.waits', src/lab/play.mjs S-IICWAIT, which answers them at once as a
@@ -7521,7 +7640,7 @@ export function readPlacedFacts({ img, at }) {
 // routine (only vector_page and dram_size for reset_head null, the E143 family's; and vsc: {levels} on a kind-3 VSC's), {res: {font_limit, string_limit}},
 // {menu: {list_menu, tab_memory, page_memory, take, caller, task}}, {kernel: {cpus, handlers}}, {errlog: {entry}}, {scpu: {backup}}, {display:
 // {change_task, change_entry, queue_word, queue_id, task_init, frame_wait, timer_sleep, sync, face_colour}}, {timer:
-// {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal}}, {iic:
+// {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
 // {board: {tp_int}, touch_pin: {callback, gio_slots}}, {shooting: {start, end, auto_through}}, {func_direct:
 // {run, id}}, {broker: {init}}, {card: {shots_query, detect, movie_rate}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
@@ -7565,7 +7684,9 @@ export function readFacts({ img, family, resLoad }) {
   const dial = dialSelect(img);
   if (dial !== undefined) facts.dial = dial;
   facts.touch_panel = { driver: touchDriver(img) };
-  facts.lens = { mount: lensMount(img), focal: builtinFocal(img) };
+  facts.lens = { mount: lensMount(img), focal: builtinFocal(img), flags: lensWords(img), aperture: lensAperture(img), focus: lensFocus(img) };
+  facts.ae_plan = aePlan(img);
+  facts.gui_events = { animation_end: animationEnd(img) };
   facts.iic = { waits: iicWaits(img) };
   const touch = touchI2c(img);
   if (touch !== undefined) facts.touch = touch;
@@ -7633,7 +7754,9 @@ export function readFacts({ img, family, resLoad }) {
 // mount state's setter stores for medium 4 (mountState, 'mount-setter'); the touch panel's open by its
 // trace or its form (touchOpen, 'open-rule'); the display task init as the function that creates the DISPLAY queue
 // (displayTaskInit, 'queue-init'); the face plane's colour setter at the one that loads its trace (faceColourSet,
-// 'cpdata-trace').
+// 'cpdata-trace'); the lens driver's attach and valid flags at lens 0's words where it keeps a word per lens
+// (lensWords, 'lens-words'), its aperture derive at the function that copies the apertures (lensAperture,
+// 'aperture-copy').
 export function rulePlaces(facts) {
   return new Map([
     ...Object.entries(facts.touch ?? {}).map(([k, to]) => [TOUCH_E143[k], { to, how: 'touch-trace' }]),
@@ -7652,6 +7775,8 @@ export function rulePlaces(facts) {
     ...(facts.touch_api ? [[TP_OPEN_E143, { to: facts.touch_api.open, how: 'open-rule' }]] : []),
     ...(facts.display.task_init !== undefined ? [[DISPLAY_TASK_INIT_E143, { to: facts.display.task_init, how: 'queue-init' }]] : []),
     ...(facts.display.face_colour !== undefined ? [[FACE_COLOUR_SET_E143, { to: facts.display.face_colour, how: 'cpdata-trace' }]] : []),
+    ...(facts.lens.flags ? ['attach', 'valid'].map((k) => [LENS_DRIVER_E143.flags[k], { to: facts.lens.flags[k], how: 'lens-words' }]) : []),
+    ...(facts.lens.aperture !== null ? [[LENS_APERTURE_E143, { to: facts.lens.aperture, how: 'aperture-copy' }]] : []),
   ]);
 }
 // placedRulePlaces(facts, e143, place), from readPlacedFacts' result (e143: E143's main block; place: the port's

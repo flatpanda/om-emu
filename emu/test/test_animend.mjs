@@ -1,13 +1,14 @@
-// S-ANIMATION: the end of a GUI animation under camapp 1, where a body gives its event (src/lab/camapp.mjs S-ANIMATION;
-// src/fw/models.mjs animation_end; docs/hle-gaps/4.1.md 4.1.50):
-//   animendUnits    (firmware-free) only E118 gives animation_end, 0x9ac9 (EVT_END_ANIMATION in its event-name table);
-//                   the stand-in has its page text
-//   animendSession  (firmware) on the body of OM_EMU_MODEL (bin/test.mjs runs E118 in a process of its own): a press of
+// S-ANIMATION: the end of a GUI animation under camapp 1 (src/lab/camapp.mjs S-ANIMATION; src/fw/facts.mjs animationEnd;
+// docs/hle-gaps/4.1.md 4.1.50, 4.4.md 4.4.11):
+//   animendUnits    (firmware-free) the fact gui_events.animation_end is 0x9ac9 on every body (EVT_END_ANIMATION in its
+//                   event-name table), no models.mjs entry gives it, and the stand-in has its page text
+//   animendSession  (firmware) on the body of OM_EMU_MODEL (bin/test.mjs runs E118, E120 and E122, each in a process of
+//                   its own): a press of
 //                   right on the shooting screen passes the animation to the direct setting (SS_REC/ID_ST_SETVAL), with
 //                   S-ANIMATION posted and listed in use, and OK goes back to the shooting screen. Negative control (the
 //                   mutant no-animation-end): the same press leaves SS_MENU_LV/ID_ST_ANIMATION, and OK and right after
 //                   it do not move it (upstream main before this change behaved so, X 2026-12-16)
-//   node emu/test/test_animend.mjs [--units] [--session]          (OM_EMU_MODEL=E118 for the session)
+//   node emu/test/test_animend.mjs [--units] [--session]          (OM_EMU_MODEL=E118, E120 or E122 for the session)
 const J = JSON.stringify;
 const ANIMATION = 'SS_MENU_LV/ID_ST_ANIMATION', SETVAL = 'SS_REC/ID_ST_SETVAL', SHOOTING = 'SS_COMMON/ID_ST_CA_REQ_DISP';
 
@@ -16,9 +17,12 @@ export async function animendUnits() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODELS } = await import('../src/fw/models.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs');
   const { CAMAPP_STAND_INS } = await import('../src/lab/camapp.mjs');
-  const giving = Object.entries(MODELS).filter(([, m]) => m.animation_end !== undefined);
-  ok(J(giving.map(([k, m]) => [k, m.animation_end])) === J([['E118', 0x9AC9]]), `only E118 gives animation_end, 0x9ac9: ${J(giving.map(([k, m]) => [k, m.animation_end]))}`);
+  const other = Object.entries(FACTS).filter(([, f]) => f.gui_events.animation_end !== 0x9AC9).map(([k, f]) => [k, f.gui_events]);
+  ok(other.length === 0, `the event's number is 0x9ac9 on every body: ${J(other)}`);
+  const hand = Object.keys(MODELS).filter((k) => MODELS[k].animation_end !== undefined);
+  ok(hand.length === 0, `no body gives animation_end by hand: ${J(hand)}`);
   ok(typeof CAMAPP_STAND_INS['S-ANIMATION'] === 'string' && /E118/.test(CAMAPP_STAND_INS['S-ANIMATION']), 'S-ANIMATION has its page text');
   return { checks, bad };
 }
@@ -52,8 +56,7 @@ export async function animendSession() {
   const bad = [], notes = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
-  if (MODEL_INFO.animation_end === undefined) return { checks: 1, bad: [`${MODEL}: gives no animation_end (run with OM_EMU_MODEL=E118)`], notes };
+  const { MODEL } = await import('../src/fw/model.mjs');
   const r = await run(undefined), m = await run('no-animation-end');
   const at = (x, i) => x.states[i]?.[1];
   ok(!r.error && at(r, 0) === SHOOTING && at(r, 1) === SETVAL && at(r, 2) === SHOOTING && at(r, 3) === SETVAL,

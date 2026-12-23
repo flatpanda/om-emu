@@ -1589,26 +1589,6 @@ export const MODELS = {
     // 'E-M5MarkII', the firmware's count and directory entry; docs/model-survey.md finding 146)
     rec_native: true,
     board: { family: 'E118' },
-    // S-ANIMATION (src/lab/camapp.mjs): the event that ends SS_MENU_LV/ID_ST_ANIMATION, EVT_END_ANIMATION, posted through
-    // GESetEvent. Its number from the firmware's event-name table (src/lab/play.mjs EV_NAMES): the entry at 0x60fa79f0
-    // is {0x9ac9, 0x60fa67b9 -> "EVT_END_ANIMATION"} (D). Under camapp 1 nothing posts it: a press of right on the
-    // shooting screen enters ID_ST_ANIMATION and every later key leaves it there (X: test/test_animend.mjs, its mutant
-    // no-animation-end; docs/hle-gaps/4.1.md 4.1.50). Checked on E118 only
-    animation_end: 0x9AC9,
-    // S-LENS's focus distance (src/lab/camapp.mjs LENS_FOCUS): where in the lens driver's state block (S-LENS's
-    // LENS_STATE, 0xa1c0037c here) the mounted lens's focus distance is kept, a u32 in mm. The state commit 0x5012f1ee
-    // copies the block's 142 words to the record from +4 (D), so +8 is the record's +0x0c; on the camera with a 20 mm
-    // prime that word read 0xffffffff before an AF and 3660 after one (X, RAM reads; the yogihybo/Olympus-EM5ii-Firmware
-    // notes 29 section 2). The serial driver fills the block through the pointer 0x5012ef57 hands it (0: the state,
-    // 1: the character, 2: the zoom entry, D), so no code names the word itself. Checked on E118 only; E143's block
-    // also starts the record at +4 (its commit 0x502ac838, D), but what its +8 holds is not read
-    lens_focus: 8,
-    // S-EXPOSE's plan fields (src/lab/camapp.mjs PLAN): Tv, Sv and Av in the exposure plan (AE_PLAN, 0x618a470c here),
-    // 4 bytes before E143's (+6, +10, +14). The plan's publish, the same code on both bodies, sets Tv's property 0xa02a,
-    // Sv's 0xc55a and Av's 0xa03a from them: E118's 0x505bb7ba reads +2 (0x505bb826), +6 (0x505bb85f) and +10
-    // (0x505bb893), E143's 0x50598990 reads +6 (0x505989bb), +10 (0x505989f2) and +14 (0x50598a30) (D). At EV 12 both
-    // plans hold Tv 2051 / 2052, Sv 1536 and Av 1276 there (X; test/test_lensaperture.mjs, docs/hle-gaps/4.4.md 4.4.10)
-    ae_plan: { tv: 2, sv: 6, av: 10 },
     // H-CONNECT's connect state (src/lab/menu.mjs b2_snapshot): the word at +12 of the common display record
     // *(0x615e9b18), not E143's +16: it follows SetConnectState (0x50ba678b) 2 -> 5 -> 2 over a switch to the EVF and
     // back, where +16 stays 0xffff0000 (X: a Player session, the record dumped after each switch; docs/hle-gaps/4.9.md
@@ -1662,9 +1642,6 @@ export const MODELS = {
       db_prints_restored: ['ES.', 'MS.'],
     },
     overrides: {
-      '0xa32d4b9a': { to: '0xa1c00364', why: 'S-LENS\'s attach flag (src/lab/camapp.mjs LENS_ATTACHED; LENS_DRIVER_E143 flags.attach): lens 0\'s connection word, u16 per lens. facts.mjs takes E143\'s attach flag as the word the record getter\'s first call reads (lensDriver, through lensMount\'s G); E118\'s G 0x5012eefb first calls 0x50126f64, `exthu d0; add d0,d0; mov 0xa1c00364,a0; movhu (d0,a0),d0`, and returns lens 0\'s record (0xa1c00608) only where it is non-zero; 0x50126f71 / 0x50126f88 clear it (D). On the camera it read 1 with a lens on (X, a RAM read, 2026-12-15). The map places neither E143 byte, so S-LENS wrote 0xa32d4b9a itself, plain RAM here, and G answered null with the 12-40 mounted (X; docs/hle-gaps/4.4.md 4.4.8)' },
-      '0xa32d4b98': { to: '0x6182d0cc', why: 'S-LENS\'s valid flag (src/lab/camapp.mjs LENS_VALID; LENS_DRIVER_E143 flags.valid): lens 0\'s mount slot, u16 per lens. The mount case stores 1 in 0x6182d0cc (lens 0) at 0x5012a6b1, and in 0x6182d0cc and 0x6182d0ce (lens 1) at 0x5012a6bf / 0x5012a6c5, and 0x5012a6ce clears both and calls 0x50126f71; 0x5012a866 answers 1 for lens 0 alone, 2 for lens 1 alone, 3 for both (D). E143\'s single valid byte has no one counterpart; lens 0\'s slot is the one S-LENS\'s 12-40 takes (docs/hle-gaps/4.4.md 4.4.8)' },
-      '0x502a63c2': { to: '0x50127e05', why: 'S-LENS\'s aperture derive (src/lab/camapp.mjs LENS_DERIVE[0]): the copy of the live aperture and the zoom entry\'s apertures out of the driver\'s blocks. E143\'s calls the block pointer getter for the state (0) and the zoom entry (2), then stores state +12 and entry +2 / +4 at 0xa32ca5e6 / 5e8 / 5ea and again at 5d8 / 5da / 5dc; E118\'s 0x50127e05 is the same code, its getter 0x5012ef57 called at 0x50127e12 / 0x50127e1c, its stores 0x6182d09c / 09e / 0a0 and 0xa1c00368 / 36a / 36c (D). The leg map put it at 0x501277fa, which clears 0x6182d084..088 and stores a pointer (D). E118\'s exposure calculation reads the entry\'s two apertures at 0x6182d09e / 0x6182d0a0 (0x50593c99, 0x50593ca4: X, read watchpoints), as E143\'s reads 0xa32ca5e8 / 5ea; without them the plan\'s Av was 0 (X; docs/hle-gaps/4.4.md 4.4.10)' },
       '0x5014b7c7': { to: '0x5016558b', why: 'the dial init (DIAL_INIT): the dial module init, which sets up the dial slots from 0xa1c184a8 with the fixed id table 0x601b1e58 (D); E122\'s, which selects a table by board, does not carry (menu)' },
       '0x5002e758': { to: '0x5004c674', why: 'LEVEL_HANDLERS[2]: the kernel\'s level-handler table kcb[88] after its init holds 0x5004c674 (X); the leg map put levels 2 and 3 on level 1\'s handler and levels 4 and 5 one handler late (irq)' },
       '0x5002e715': { to: '0x5004c636', why: 'LEVEL_HANDLERS[3]: the kernel\'s level-handler table kcb[88] after its init holds 0x5004c636 (X); the leg map put levels 2 and 3 on level 1\'s handler and levels 4 and 5 one handler late (irq)' },

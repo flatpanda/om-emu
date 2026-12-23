@@ -1762,9 +1762,9 @@ if (take("Caduceus look code by calls")) {
 }
 // E147's still set-up (test_stillsetup.mjs): a shot at each creative-dial position, the constructor the picture mode
 // selects; stock Grainy Film's texture build at S2 on E147 and E143 (S-PIPETEX, S-PROCOPY; the whole NAND from the
-// .BIN); on E143 Grainy Film after a normal shot, REC's pool decision called after the settings write, and the control
-// without it (docs/hle-gaps/4.3.md 4.3.54); with OM_CADUCEUS, Caduceus' .hook_su run by S2 at COLOR and its Grain
-// route's texture; each in a process of its own
+// .BIN); on E143 Grainy Film after a normal shot, chosen by keys on the Super Control Panel, and the control, the raw
+// settings write, which ends in MM's named stall (docs/hle-gaps/4.3.md 4.3.54, 4.3.66); with OM_CADUCEUS, Caduceus'
+// .hook_su run by S2 at COLOR and its Grain route's texture; each in a process of its own
 if (take("E147's still set-up")) {
   const one = (arg, m = 'E147') => spawnPool(process.execPath, [new URL('../test/test_stillsetup.mjs', import.meta.url).pathname, arg], { env: { ...process.env, OM_EMU_MODEL: m } });
   const [r, g, g3, a3, c] = await Promise.all([one('--session'), one('--grain'), one('--grain', 'E143'), one('--grain-after', 'E143'), process.env.OM_CADUCEUS ? one('--caduceus') : null]);

@@ -38,11 +38,13 @@
 //                       are in use; controls: the start's picture mode written back (E147's ART: Pop Art, 100), the
 //                       next shot never calls the builder, and with the NAND extract the shot stops at the resource
 //                       0x8001's read (a large-data record of 2359296 bytes, E147's at 0x458c0800; S-RESNAND)
-//   grainAfterShotSession (E143; the .BIN) Grainy Film after a normal shot of the session: the first shot runs REC's
-//                       pool decision (MM's mode 2), the settings write of Grainy Film leaves it, REC's decision
-//                       called after the write sets mode 1 and the Grainy Film shot then builds its texture and writes
-//                       the session's second picture; control: without the call the shot stalls in MM's allocation
-//                       (docs/hle-gaps/4.3.md 4.3.54)
+//   grainAfterShotSession (E143; the .BIN) Grainy Film after a normal shot of the session, chosen by keys: the first
+//                       shot runs REC's pool decision (MM's mode 2); OK opens the Super Control Panel on its Picture
+//                       Mode cell and the main dial goes to Grainy Film, each detent's settings callback running the
+//                       decision, which sets mode 1 at the first art filter; the Grainy Film shot then builds its
+//                       texture and writes the session's second picture. Control: the raw settings write runs no
+//                       decision, and the shot ends in the error that names MM's retried request (4.3.54, 4.3.66)
+//   mmRetryForms      (the main blocks of E143, E146 and E147; with --grain-after) the rule's mode word and retry sleep
 //   node emu/test/test_stillsetup.mjs [--session] [--grain] [--grain-after] [--caduceus]
 //                       (OM_EMU_MODEL=E147; --grain also E143; --grain-after E143 only)
 //
@@ -299,8 +301,8 @@ export async function grainyFilmSession() {
         `Grainy Film: the build succeeds (the object made ready once, the failed build's release never) and the object is freed once after the shot: ${c(c1, TEX_READY)}, ${c(c1, TEX_FAILED)}, ${c(c1, TEX_FREED)}`);
       const ex = st('exif:DCIM/100OMSYS/*.JPG');
       ok(ex.ok && /OM-[13]/.test(ex.exif?.Model ?? ''), `Grainy Film: S2 wrote its picture: ${JSON.stringify(ex.exif?.Model)} ${failed ? JSON.stringify(failed).slice(0, 300) : ''}`);
-      // the control, after (E143: a Grainy Film shot after another shot of the session stops at nav's event-storm
-      // guard, docs/hle-gaps/4.3.md 4.3.49): the picture mode the start had, the builder never called
+      // the control, after (E143: a Grainy Film shot after another shot, the mode written raw, stalls in MM's allocation,
+      // docs/hle-gaps/4.3.md 4.3.54, 4.3.66): the picture mode the start had, the builder never called
       st(`call:${h8(PUT)}:d0=38017,d1=0,a0=0,a1=${m0}`);
       const m2 = mode(st), c2 = shoot(s, st);
       ok(!failed && m2 === m0 && (G.dial === null ? m0 !== GRAINY : m0 === POPART) && c(c2, TXGET) === 0 && c(c2, BUILD) === 0,
@@ -323,16 +325,20 @@ export async function grainyFilmSession() {
 // picture mode (2) gives mode 2, the pool of 4096 blocks of 0x11f80. The test's settings write is no such route, so a
 // Grainy Film shot after a normal one asks the mode-2 pool for the art pipeline's 0x0f000000 bytes, then for the
 // development's 0x0fff6000, which no longer fit: MM's allocation retries every ms of lab time and REC_IMAGE never
-// replies (4.3.49's event storm, S-RECREQ's wait inside one WAIT slice). The session: a normal shot (the decision
-// once, mode 2), the settings write of Grainy Film (mode still 2), then the firmware's decision called as the
-// firmware's routes call it (mode 1), and the Grainy Film shot runs as the first-shot case of grainyFilmSession does,
-// its picture the session's second. Control: the same without the decision's call, the second shot's MM retry sleep
-// over and over, the texture never freed and the step failed
+// replies. The camera's own change does run it (4.3.66): the Super Control Panel's Picture Mode cell writes item 111,
+// whose callback 0x5041382f calls the decision's wrapper at 0x5041384e. The session: a normal shot (the decision once,
+// mode 2), OK, the main dial a detent at a time until 38017 reads Grainy Film (mode 2 below the art filters, 1 from the
+// first one on), S1 back to the shooting screen, and the Grainy Film shot runs as the first-shot case of
+// grainyFilmSession does, its picture the session's second. Control: the raw settings write in place of the keys, no
+// decision, and the second shot fails with the error naming the request (src/lab/rec.mjs mmRetry)
 // E143's points (D): the decision's wrapper 0x5054afa8 (`call 0x5054b242; ret`; its callers 0x5041384e, 0x50447c8d
 // via 0x504590bd, 0x5054b041 in REC's first-use init 0x5054b00d, 0x518bb83b, 0x518bba27, 0x518bbad7, 0x518bbc99),
 // the mode setter 0x505357e3 (its compare of the mode word at +0x2f, `movhu (WORD),d0`: the word read from the
 // image), MM's retry sleep 0x50535aef (`call 0x5002c6e5` after the pool had no room; E147's MM_SLEEP above)
-const MM_MODE = { E143: { decide: 0x5054AFA8, setter: 0x505357E3, sleep: 0x50535AEF } };
+const MM_MODE = { E143: { decide: 0x5054AFA8, setter: 0x505357E3, sleep: 0x50535AEF, changed: 0x5041384E } };
+// the main dial's detents from the start's Natural (2) to Grainy Film (X: 3, 4, 5, 6, 10, 9, 100, 100, 101, 102, 102,
+// 103, 104, a filter's variants a detent each); more than MAX_DETENTS is a failure
+const MAX_DETENTS = 20;
 export async function grainAfterShotSession() {
   const t = tester(), { ok } = t;
   const { MODEL } = await import('../src/fw/model.mjs');
@@ -342,11 +348,11 @@ export async function grainAfterShotSession() {
   const GET = A(0x500417DA), PUT = A(0x5004188B);
   const { openSession } = await import('../host/session.mjs');
   const SHOT = 's1:down wait:300 s2:down wait:300 s2:up s1:up wait:5000'.split(' ');
-  const watch = [G.setup, G.builder, G.build, G.issue, G.copy, G.back, G.ready, G.failed, G.freed, M.decide, M.setter, M.sleep].map(h8);
+  const watch = [G.setup, G.builder, G.build, G.issue, G.copy, G.back, G.ready, G.failed, G.freed, M.decide, M.setter, M.sleep, M.changed].map(h8);
   const c = (counts, a) => counts[h8(a)] ?? 0;
-  for (const decide of [true, false]) {
+  for (const keys of [true, false]) {
     const s = await openSession({ model: MODEL, nand: 'bin', say: () => {} });
-    const who = decide ? 'Grainy Film after a shot' : 'control, no decision';
+    const who = keys ? 'Grainy Film by keys after a shot' : 'control, the raw settings write';
     let failed = null;
     const st = (tok) => { if (failed) return {}; const r = s.step(tok); if (!r.ok) failed = { tok, error: String(r.error) }; return r; };
     const shoot = () => {
@@ -369,14 +375,26 @@ export async function grainAfterShotSession() {
       const c1 = shoot();
       ok(!failed && m0 < 100 && c(c1, M.decide) === 1 && c(c1, M.setter) === 1 && sel() === 2 && c(c1, G.builder) === 0,
         `${who}: the first shot at the start's picture mode ${m0} runs REC's decision once (its first use), MM's mode ${sel()} (want 2), no texture: ${JSON.stringify(c1)} ${failed ? JSON.stringify(failed).slice(0, 300) : ''}`);
-      st(`call:${h8(PUT)}:d0=38017,d1=0,a0=0,a1=${GRAINY}`);
-      ok(mode() === GRAINY && sel() === 2, `${who}: the settings write gives Grainy Film (${mode()}) and leaves MM's mode at ${sel()} (2)`);
-      if (decide) {
-        st(`call:${h8(M.decide)}`);
-        ok(sel() === 1, `${who}: REC's decision called after the write sets MM's mode 1 (an art filter): ${sel()}`);
+      if (keys) {
+        const scp = st('ok');
+        st(`trace:${[M.decide, M.changed].map(h8).join(',')}`);
+        const went = [];
+        while (!failed && went.length < MAX_DETENTS && went.at(-1)?.[0] !== GRAINY) {
+          const n = st('main_dial:+1').hit_counts ?? {};
+          went.push([mode(), sel(), c(n, M.decide), c(n, M.changed)]);
+        }
+        st('trace:off');
+        ok(!failed && /DTL_SCP/.test(scp.gui ?? '') && went.at(-1)?.[0] === GRAINY, `${who}: OK opens the Super Control Panel (${scp.gui}) and the main dial reaches Grainy Film: ${JSON.stringify(went.map((x) => x[0]))} ${failed ? JSON.stringify(failed).slice(0, 300) : ''}`);
+        ok(went.length > 1 && went.some(([m]) => m < 100) && went.every(([m, w, d, by]) => w === (m >= 100 ? 1 : 2) && d >= 1 && d === by),
+          `${who}: each detent runs REC's decision, every time from the setting's callback (${h8(M.changed)}), MM's mode 2 below the art filters and 1 from 100 on; [38017, mode, decisions, from the callback]: ${JSON.stringify(went)}`);
+        const back = st('s1');
+        ok(/CA_REQ/.test(back.gui ?? ''), `${who}: S1 closes the panel to the shooting screen: ${back.gui}`);
+      } else {
+        st(`call:${h8(PUT)}:d0=38017,d1=0,a0=0,a1=${GRAINY}`);
+        ok(mode() === GRAINY && sel() === 2, `${who}: the settings write gives Grainy Film (${mode()}) and leaves MM's mode at ${sel()} (2)`);
       }
       const c2 = shoot();
-      if (decide) {
+      if (keys) {
         ok(!failed && c(c2, G.setup) === 1 && c(c2, G.builder) === 1 && c(c2, G.build) === 1 && c(c2, G.back) === 1 && c(c2, G.issue) === 4 && c(c2, G.copy) === 2,
           `${who}: the set-up asks the builder once, the build's 4 requests and 2 copies, back in the set-up: ${JSON.stringify(c2)} ${failed ? JSON.stringify(failed).slice(0, 600) : ''}`);
         ok(c(c2, G.ready) === 1 && c(c2, G.failed) === 0 && c(c2, G.freed) === 1 && c(c2, M.sleep) === 0 && c(c2, M.decide) === 0,
@@ -387,15 +405,38 @@ export async function grainAfterShotSession() {
       } else {
         ok(failed && c(c2, M.sleep) >= 100 && c(c2, G.back) === 1 && c(c2, G.freed) === 0 && sel() !== 1,
           `${who}: the Grainy Film shot after a normal one stalls in MM's allocation (its retry sleep ${c(c2, M.sleep)} times, want 100 or more) after the set-up, the texture never freed, the step failed: ${JSON.stringify(c2)} ${failed ? JSON.stringify(failed).slice(0, 300) : 'not failed'}`);
+        ok(/S-RECREQ: MM's still allocation retries for REC_IMAGE/.test(failed?.error ?? '') && /0x0fff6000 bytes, 3647 blocks of 0x11f80, asked by 0x[0-9a-f]+ \(disasm 0x5054b094\)/.test(failed.error) && /has 676 of its 4096 free \(MM's mode 2\)/.test(failed.error) && !/event storm/.test(failed.error),
+          `${who}: the error names the request MM retries, not the event storm: ${failed?.error.slice(0, 600)}`);
       }
     } finally {
       const sum = s.close();
-      if (decide) {
+      if (keys) {
         ok(['S-PIPETEX', 'S-PROCOPY'].every((l) => sum.stand_ins.includes(l)), `${who}: the texture program and the copy in use: ${JSON.stringify(sum.stand_ins.filter((l) => /PIPE|PRO/.test(l)))}`);
-        ok(sum.pokes.length === 0 && sum.harness_inputs.length === 0 && sum.calls.some((x) => x.fn === h8(M.decide)),
-          `${who}: no poke and no harness input; the decision is among the calls: ${JSON.stringify({ pokes: sum.pokes, harness: sum.harness_inputs, calls: sum.calls })}`);
+        ok(sum.pokes.length === 0 && sum.harness_inputs.length === 0 && sum.calls.length > 0 && sum.calls.every((x) => x.fn === h8(GET)),
+          `${who}: no poke and no harness input, and no call but the settings read: ${JSON.stringify({ pokes: sum.pokes, harness: sum.harness_inputs, calls: sum.calls })}`);
       }
     }
+  }
+  return t;
+}
+
+// MM's retry sleep and mode word by the rule (src/lab/rec.mjs mmRetry) in the main blocks of the bodies whose REC_IMAGE
+// runs natively, and refused where a form differs
+export async function mmRetryForms() {
+  const t = tester(), { ok } = t;
+  const { mmRetry } = await import('../src/lab/rec.mjs');
+  const { MODELS, romPath } = await import('../src/fw/models.mjs');
+  const { REPO } = await import('../checks/lib/env.mjs');
+  const want = { E143: [0xa31f8b8c, 0x50535aef], E146: [0xa31f908c, 0x50512ccf], E147: [0xa31f943c, 0x50521e53] };
+  for (const [code, [mode, sleep]] of Object.entries(want)) {
+    const img = new Uint8Array(fs.readFileSync(path.join(REPO, romPath(MODELS[code])))), R = mmRetry(img);
+    ok(!R.skip && R.mode === mode && R.sleep === sleep, `${code}: MM's mode word and retry sleep ${JSON.stringify(R)}, want ${h8(mode)}, ${h8(sleep)}`);
+    if (code !== 'E143') continue;
+    // controls: the sleep's `clr d0` changed, the free count's offset in the take (`add 80,d0`) changed
+    const noSleep = img.slice(); noSleep[sleep - 0x50000000 - 1] ^= 0xff;
+    ok(/0 asks/.test(mmRetry(noSleep).skip ?? ''), `control: another form at the retry sleep is refused: ${JSON.stringify(mmRetry(noSleep))}`);
+    const take = img.slice(); take[0x532e8e] ^= 0x04;
+    ok(/another form/.test(mmRetry(take).skip ?? ''), `control: another free count in the pool's take is refused: ${JSON.stringify(mmRetry(take))}`);
   }
   return t;
 }
@@ -416,6 +457,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     fail += s.bad.length;
   }
   if ((all && (process.env.OM_EMU_MODEL ?? 'E143') === 'E143') || process.argv.includes('--grain-after')) {
+    const u = await mmRetryForms();
+    console.log(`MM's retry sleep by the rule (E143, E146, E147): ${u.checks - u.bad.length}/${u.checks}`);
+    u.bad.forEach((x) => console.log('  ', x));
+    fail += u.bad.length;
     const s = await grainAfterShotSession();
     console.log(`${process.env.OM_EMU_MODEL ?? 'E143'}'s Grainy Film after a shot: ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));

@@ -9,7 +9,8 @@ import {
   INDEX_READ, LOADER_SPAN, GUI_TAKE_E143, GUICALLER_E143, GUI_TASK_E143, STATE_LOG_E143, STATE_TABLE_E143,
   MENU_STATE_NAMES, ICON_RETURN_E143, ICON_TABLE_E143, ICON_AUX_E143, API_OBJECT_E143, GUI_DEVICES_E143,
   GPI_TEXT_CALLBACK_E143, DISPLAY_TASK_INIT_E143, OLYQEWR_E143, VSC_LEVEL_WORDS, CBS_E143, ERRLOG_E143,
-  HANDLER_TABLE_E143, KCB0_E143, INIT_TASK_E143, OLYQERD_E143, DISPLAY_LOOP_E143, DISPLAY_REPLIES_E143,
+  HANDLER_TABLE_E143, IPI_DESC_E143, IPI_REGS_E143, IPI_POST_E143,
+  LEVEL_POST_RETURN_E143, LEVEL_FUNC_E143, KCB0_E143, INIT_TASK_E143, OLYQERD_E143, DISPLAY_LOOP_E143, DISPLAY_REPLIES_E143,
   UI_IN_E143, UI_IN_FLAG_E143, UI_IN_POST_E143, UI_IN_SINK_E143, POWER_OFF_E143, POWER_LATER_E143,
   TOUCH_INIT_E143, TOUCH_TASK_E143, TOUCH_TASK_ID_E143, OLYTAST_E143, OLYEVWT_E143, TP_FLAG_E143,
   WUP_TSK_E143, OLYTAWU_E143, TSND_DTQ_E143, DB_INIT_E143, FLASH_SAVE_E143, DB_SAVE_RETURN_E143,
@@ -1416,6 +1417,53 @@ export function handlerTables(img, cpus) {
   }
   if (found.size > 1) throw new Error(`handlerTables: handler-table stores of ${[...found].map(h8).join(', ')}, want one`);
   return found.size ? [...found][0] : undefined;
+}
+
+// The inter-CPU post's tables (fact 'kernel.ipi' {desc, regs}, and through bin/port.mjs the places of E143's IPI_DESC_E143
+// 0x60092cd4 and IPI_REGS_E143 0x60092dd4, src/lab/irq.mjs IPI_DESC, which S-CPU2 reads its rings through): the post
+// (E143 0x50035afd) indexes its ring descriptors, 16 bytes each, by target and by its own CPU number from (0x8050), in
+// one run `asl 6,d1` (4 CPUs) or `mul 48,d1` (3); `mov d1,a0; add imm32,a0; asl 4,dN; add dN,a0` (E143 0x50035b2f, N 0;
+// E144 0x50035372, N 0; E125 0x5003707a and E118 0x500507e0, N 2: D), and rings the doorbell through a word table that
+// follows the descriptors, one register per CPU (E143 `mov 0x60092dd4,a0` at 0x50035bc7; E118 0x50050886). One such run
+// on each of the 19 expanded images (X, a byte scan). The map had placed the table 0x20 off on E125 and E133 and at
+// other data on E118, E120, E122, E129, E130 and E132 (D). Checked: the row is 16 x kernel.cpus bytes, the table is
+// word-aligned in the image, each row's descriptors hold the doorbell bits 8, 16, 32 (, 64) in CPU order, and the
+// post loads the word table's address within IPI_POST_SPAN. Returns undefined where the run is not found; throws for
+// two, or where a check fails.
+const IPI_POST_SPAN = 0x100;
+export function ipiTables(img, cpus) {
+  const found = [];
+  for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) {
+    if (img[p + 1] !== 0xd0 || !bytesAt(img, p - 2, [0xf1, 0xe4])) continue;                                // mov d1,a0; add imm32,a0
+    const row = bytesAt(img, p - 5, [0xf8, 0xc1, 6]) ? 64 : bytesAt(img, p - 5, [0xf9, 0x15, 48]) ? 48 : 0;  // asl 6,d1 / mul 48,d1
+    const n = img[p + 7] & 3;
+    if (row && bytesAt(img, p + 6, [0xf8, 0xc0 | n, 4, 0xf1, 0x60 | n << 2])) found.push({ at: p, row, desc: u32(img, p + 2) });   // asl 4,dN; add dN,a0
+  }
+  if (found.length > 1) throw new Error(`ipiTables: descriptors indexed at ${found.map((f) => h8(0x50000000 + f.at)).join(', ')}, want one place`);
+  if (!found.length) return undefined;
+  const { at, row, desc } = found[0], regs = desc + row * cpus, o = desc - imageBase(img).base;
+  if (row !== 16 * cpus) throw new Error(`ipiTables: rows of ${row} bytes at ${h8(0x50000000 + at)}, want 16 for each of ${cpus} CPUs`);
+  if (desc & 3 || o < 0 || o + row * cpus + 4 * cpus > img.length) throw new Error(`ipiTables: the table ${h8(desc)} is not word-aligned in the image`);
+  for (let k = 0; k < cpus * cpus; k++) {
+    if (img[o + 16 * k + 12] !== 8 << k % cpus) throw new Error(`ipiTables: descriptor ${k} of ${h8(desc)} has the bit 0x${img[o + 16 * k + 12].toString(16)}, want 0x${(8 << k % cpus).toString(16)}`);
+  }
+  if (!loadsOf(img.subarray(at, at + IPI_POST_SPAN), regs).length) throw new Error(`ipiTables: the post at ${h8(0x50000000 + at)} does not load ${h8(regs)}, the word after its descriptors`);
+  return { desc, regs };
+}
+
+// The function the audio level's request posts to CPU 2 (fact 'xcpu.level_func', and through bin/port.mjs the place of
+// E143's LEVEL_FUNC_E143 0x50aaa173, src/lab/play.mjs XCPU_FUNC, the one post S-CPU2 serves), read at the port's place
+// of the return of E143's post 0x50aa9d4e: `mov imm32,a0; call` of the inter-CPU post ends there, and the immediate is
+// the function's run-time address (E143 0x60acb193; E118 0x60b24c1f at 0x50b0380f, D). It wakes AUD_LEVEL_MONITOR with
+// 3 through its queue (E143 0x50aaa17c), on E129, E130, E132, E133, E145 and the E118 family with 4, there bit 2 of
+// its event flag (E118 0x50b03c08; its test at 0x50b046e3); the monitor's branch for it is the same copy, word and
+// reply (E143 0x50aaaced, E118 0x50b046eb: D). The maps placed none on the E118 family. Returns the function
+// (disassembly notation); throws where the load or the call is not there, or the function lies outside the image.
+function levelFunc(img, ret, post) {
+  const o = ret - 0x50000000, v = loadAt(img, o - 13), c = callAt(img, o - 7), { base } = imageBase(img);
+  if (img[o - 12] !== 0xdc || v === null || c === null || c.len !== 7 || c.to !== post - 0x50000000) throw new Error(`levelFunc: no 'mov imm32,a0; call ${h8(post)}' before ${h8(ret)}`);
+  if (v < base || v >= base + img.length) throw new Error(`levelFunc: the function ${h8(v)} posted before ${h8(ret)} is not in the image`);
+  return 0x50000000 + v - base;
 }
 
 // CPU 0's init task (fact 'rtos.init_task', and through bin/port.mjs the place of E143's INIT_TASK_E143 0x5002cca5,
@@ -7391,6 +7439,8 @@ export function readPlacedFacts({ img, at }) {
   if (Object.keys(period).length) facts.frame_period = period;
   if (hwInit !== null) facts.hw_timer = hwTimer(img, hwInit);
   if (crtCall !== null) facts.crt = { clock_read: crtClockRead(img, crtCall) };
+  const levelRet = at(LEVEL_POST_RETURN_E143), ipiPost = at(IPI_POST_E143);
+  if (levelRet !== null && ipiPost !== null) facts.xcpu = { level_func: levelFunc(img, levelRet, ipiPost) };
   const rtos = { ...(kcb !== null && { init_task: initTask(img, kcb) }), ...(wup !== null && { ta_wu: taWu(img, wup) }), ...(tsnd !== null && { tsnd_sites: tsndSites(img, tsnd) }) };
   if (Object.keys(rtos).length) facts.rtos = rtos;
   if (flashSave !== null) facts.store = { ...(dbInit !== null && { db_save: dbSave(img, dbInit, flashSave) }), app_saves: appSaves(img, flashSave) };
@@ -7497,8 +7547,8 @@ export function readFacts({ img, family, resLoad }) {
   const take = guiTake(img);
   const caller = guiCaller(img, take), task = guiTask(img);
   facts.menu = { list_menu: listMenu(img), ...menuMemory(img), ...(take !== undefined && { take, caller }), ...(task !== undefined && { task }) };
-  const cpus = kernelCpus(img), handlers = handlerTables(img, cpus);
-  facts.kernel = { cpus, ...(handlers !== undefined && { handlers }) };
+  const cpus = kernelCpus(img), handlers = handlerTables(img, cpus), ipi = ipiTables(img, cpus);
+  facts.kernel = { cpus, ...(handlers !== undefined && { handlers }), ...(ipi !== undefined && { ipi }) };
   facts.errlog = { entry: errlogEntry(img) };
   facts.scpu = { backup: scpuBackup(img) };
   const frame = frameWait(img), sleep = timerSleep(img), sync = displaySync(img);
@@ -7576,7 +7626,8 @@ export function readFacts({ img, family, resLoad }) {
 // GUI task's take after its receive loop (guiTake, 'take-loop') and its caller word after it (guiCaller,
 // 'take-caller'); the GUI task's entry at its start trace's load (guiTask, 'task-trace'); the function direct start after its checks (funcDirect, 'direct-checks'); the event broker init by its opening and slot loop (brokerInit, 'broker-slots'); the
 // error log by its test of the id's module (errlogEntry, 'module-test'); the interrupt handler tables at the attach's
-// stores (handlerTables, 'attach-stores'); the remaining-shots query at the callee whose
+// stores (handlerTables, 'attach-stores'); the inter-CPU post's descriptors and doorbell registers where the post
+// indexes them (ipiTables, 'post-index'); the remaining-shots query at the callee whose
 // result the application's getAvailableShootCount stores (shotsQuery, 'shots-method'); the SD card's HLS media status
 // word at the one its setter's medium 4 stores (mediaStatus, 'status-setter'), its mount state word at the one the
 // mount state's setter stores for medium 4 (mountState, 'mount-setter'); the touch panel's open by its
@@ -7594,6 +7645,7 @@ export function rulePlaces(facts) {
     [BROKER_E143, { to: facts.broker.init, how: 'broker-slots' }],
     [ERRLOG_E143, { to: facts.errlog.entry, how: 'module-test' }],
     ...(facts.kernel.handlers !== undefined ? [[HANDLER_TABLE_E143, { to: facts.kernel.handlers, how: 'attach-stores' }]] : []),
+    ...(facts.kernel.ipi !== undefined ? [[IPI_DESC_E143, { to: facts.kernel.ipi.desc, how: 'post-index' }], [IPI_REGS_E143, { to: facts.kernel.ipi.regs, how: 'post-index' }]] : []),
     [SHOTS_QUERY_E143, { to: facts.card.shots_query, how: 'shots-method' }],
     [MEDIA_STATUS_E143, { to: facts.media_status, how: 'status-setter' }],
     [MOUNT_STATE_E143, { to: facts.mount_state, how: 'mount-setter' }],
@@ -7620,7 +7672,8 @@ export function rulePlaces(facts) {
 // 'timer-init'); the C-runtime clock read at the target of the call at the place of E143's
 // (crtClockRead, 'call-target'); the frame display mode set at the one the TAKE request's clamp calls (frameModeSet,
 // 'take-clamp'); the AF upload at the frame plane's mode-3 upload, unplaced where the plane has none (framePlane,
-// 'plane-mode'); the dial init at the dial-table store's select where dialStore reads it (dialStore, 'dial-store').
+// 'plane-mode'); the function the audio level's request posts to CPU 2 at that post's load (levelFunc, 'post-load');
+// the dial init at the dial-table store's select where dialStore reads it (dialStore, 'dial-store').
 export function placedRulePlaces(facts, e143, place) {
   const out = new Map();
   if (facts.store?.db_save !== undefined) out.set(DB_SAVE_RETURN_E143, { to: facts.store.db_save, how: 'db-save' });
@@ -7637,6 +7690,7 @@ export function placedRulePlaces(facts, e143, place) {
   if (facts.touch_mask) out.set(TP_MASK_WORD_E143, { to: facts.touch_mask.word, how: 'mask-store' });
   if (facts.ae) out.set(AE_INIT_E143, { to: facts.ae.init, how: facts.ae.rows === undefined ? 'ae-wrapper' : 'ae-rows' });
   for (const [dev, to] of Object.entries(facts.frame_period ?? {})) out.set(FRAME_PERIOD_E143[dev].word, { to, how: 'period-getter' });
+  if (facts.xcpu) out.set(LEVEL_FUNC_E143, { to: facts.xcpu.level_func, how: 'post-load' });
   if (facts.hw_timer) out.set(HW_TIMER_PTR_E143, { to: facts.hw_timer.ptr ?? null, how: 'timer-init' });
   if (facts.crt) out.set(K_CRT_134D_E143, { to: facts.crt.clock_read, how: 'call-target' });
   if (facts.frame_mode) out.set(FRAME_MODE_SET_E143, { to: facts.frame_mode.set, how: 'take-clamp' });

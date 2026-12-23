@@ -27,7 +27,8 @@
 //               touch panel's traced I2C functions against TOUCH_FOUND, the device open's frame wait and the
 //               software-timer sleep against FRAME_WAIT_FOUND and TIMER_SLEEP_FOUND, the shooting service's traces
 //               against SHOOTING_FOUND, the AE init against AE_FOUND and A(), the GUI task's take against TAKE_FOUND,
-//               its caller word against CALLER_FOUND and A(), the kernel's interrupt handler tables against HANDLERS_FOUND, the frame period words against PERIOD_FOUND and A(), the function direct start against DIRECT_FOUND and
+//               its caller word against CALLER_FOUND and A(), the kernel's interrupt handler tables against HANDLERS_FOUND, the inter-CPU post's against IPI_FOUND and A(), the
+//               function it posts for the audio level against LEVEL_FUNC_FOUND and A(), the frame period words against PERIOD_FOUND and A(), the function direct start against DIRECT_FOUND and
 //               A(), the event broker init against BROKER_FOUND and A(), the error log against ERRLOG_FOUND and A(),
 //               the touch panel's open against TP_OPEN_FOUND and A(), the play component's wrappers against
 //               WRAPPERS_FOUND and A(), the GUI state table's bound against STATES_FOUND, the menu's state, the icon words,
@@ -49,7 +50,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { queueIds, menuRecords, menuViewerRecord, playDecode, dialRows } from '../src/fw/facts.mjs';
 import { PLAY_ISSUE_E143 } from '../src/fw/facts-const.mjs';
-import { imageBase, funcMovie, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
+import { imageBase, funcMovie, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
@@ -862,6 +863,27 @@ const CALLER_FOUND = { E143: 0x60368B88, E122: 0x6160C04C, E118: 0x615E9970, E12
 const HANDLERS_FOUND = { E143: 0xA32600C0, E146: 0xA32600C0, E147: 0xA32600C0, E144: 0xA262EAD8, E139: 0xA266EAD8,
   E134: 0xA2853C1C, E137: 0xA25F08B8, E142: 0xA26CA7BC, E140: 0xA26CA7BC, E125: 0xA2701C0C, E145: 0xA216ADD8,
   E133: 0xA2A8770C, E130: 0xA2ADEF0C, E129: 0xA2ACAF0C, E132: 0xA2ACAF0C, E122: 0xA1BF3984, E118: 0xA1BB3994, E120: 0xA1BB3994 };
+// The inter-CPU post's ring descriptors and, after them, its doorbell registers (kernel.ipi; src/fw/facts.mjs
+// ipiTables): E143's as the lab gives them (src/lab/irq.mjs IPI_DESC), the others' as each post's `add imm32,a0` names
+// them (D: E144 0x50035377, E125 0x5003707f, E130 0x50037fcc, E118 0x500507e5), whose rows hold the rings' addresses
+// and bits 8, 16, 32 (, 64) (D, all 19). MAP_IPI: where the map alone had put the table on the bodies it misplaced
+const IPI_FOUND = {
+  E143: 0x60092CD4, E146: 0x600953EC, E147: 0x60090528, E144: 0x6007A728, E148: 0x6007B03C, E139: 0x6007D314, E134: 0x6007FCC4,
+  E137: 0x60077700, E142: 0x60075F54, E140: 0x60075F64, E125: 0x6007D28C, E145: 0x6007D0B0, E133: 0x604560EC, E130: 0x60456144,
+  E129: 0x6045A63C, E132: 0x6045A614, E118: 0x6009FB6C, E122: 0x600944B0, E120: 0x6009D1F8,
+};
+const MAP_IPI = { E125: 0x6007D2AC, E133: 0x6045610C, E130: 0x60454582, E129: 0x60458A6A, E132: 0x60458A46, E118: 0x6009E555,
+  E122: 0x60092EA1, E120: 0x6009BBE1 };
+const ipiFound = (code) => ({ desc: IPI_FOUND[code], regs: IPI_FOUND[code] + (['E143', 'E146', 'E147'].includes(code) ? 0x100 : 0x90) });
+// The function the audio level's request posts to CPU 2 (xcpu.level_func; src/fw/facts.mjs levelFunc): E143's as the
+// lab gives it (src/lab/play.mjs XCPU_FUNC), the others' where their maps placed E143's (D: each opens with E143's `add
+// -4,sp; movhu (word),d0`), and the E118 family's, which its maps placed nowhere, at the immediate each post loads (D:
+// E118 0x50b0380f, X: the entry S-CPU2 found in ring [2][0], 0x60b24c1f, E120's 0x60e7f27f)
+const LEVEL_FUNC_FOUND = {
+  E143: 0x50AAA173, E146: 0x50AB4173, E147: 0x50ABE173, E144: 0x50829126, E148: 0x50829126, E139: 0x507E50B9, E134: 0x508098AA,
+  E137: 0x50798897, E142: 0x5073F191, E140: 0x5073F191, E125: 0x5077FF46, E145: 0x50698538, E133: 0x506D1102, E130: 0x506E127B,
+  E129: 0x5066A380, E132: 0x5066A389, E118: 0x50B03BFF, E122: 0x50AC5548, E120: 0x50E5E25F,
+};
 // The frame period words (frame_period; src/fw/facts.mjs framePeriod) as found before the rule: E143's as the lab
 // gives them (src/lab/display.mjs DEVICE), E144's and E139's as their maps placed them (D: their getters 0x50021935 /
 // 0x50022011 and 0x50021740 / 0x5002201a), E134's EVF word as its hand override gave it (D: getter 0x50210666, setter
@@ -1297,7 +1319,7 @@ const E143_FACTS = {
   board: { vector_page: 0x60030000, dpc: { triggers: 0x9B880044, irqs: [53, 54, 55, 56, 57, 58] }, dram_size: 512 << 20 },
   res: { font_limit: E143_LOADER.font[1], string_limit: E143_LOADER.string[1] },
   menu: { list_menu: true, tab_memory: 1881, page_memory: 1882, take: 0x510C2A2E, caller: CALLER_FOUND.E143, task: GUI_TASK_FOUND.E143 },
-  kernel: { cpus: 4, handlers: HANDLERS_FOUND.E143 }, errlog: { entry: ERRLOG_FOUND.E143 }, scpu: { backup: true },
+  kernel: { cpus: 4, handlers: HANDLERS_FOUND.E143, ipi: ipiFound('E143') }, errlog: { entry: ERRLOG_FOUND.E143 }, scpu: { backup: true },
   display: { change_task: true, change_entry: null, queue_word: 0x600432D4, queue_id: 0x88, task_init: 0x501C2F13, init_2nd: null, frame_wait: 0x60043088, timer_sleep: 0x501C2E94,
     sync: { request: 0x503E4DD5, image_sync: 0x503E50EC, sync_set: 0x50AB43CD, kind: 1, panels: [2] } },
   timer: { reload_less_one: false }, dial: { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC },
@@ -1342,6 +1364,25 @@ export function factsTests() {
   ok(r.base === 0x60400020 && r.at === 0xb6 && r.target === 0x604000f9, `imageBase: jump at 0xb6 to 0x604000f9 gives ${JSON.stringify(r)}`);
   jump(b, 0x200, 0x600210c5);
   ok(throws(() => imageBase(b)), 'imageBase: two jumps are refused');
+  // ipiTables on a synthetic block (base 0x60021020) of 3 CPUs: the post's index run at 0x1000 with its load of the
+  // doorbell registers after it, the descriptors at 0x2000 (run-time 0x60023020). Controls: no run, a second one, the
+  // map's kind of place (off alignment), a wrong bit, rows of another CPU count, no load of the registers.
+  const ipi = (edit = () => {}, cpus = 3) => {
+    const g = new Uint8Array(0x4000), w32 = (o, v) => { for (let k = 0; k < 4; k++) g[o + k] = v >>> 8 * k & 0xff; };
+    g.set([0xfc, 0xdc, 0xc5, 0x10, 0x02, 0x60, 0xf0, 0xf4], 0x82);
+    const run = (o, table) => { g.set([0xf9, 0x15, 48, 0xf1, 0xe4, 0xfc, 0xd0, 0, 0, 0, 0, 0xf8, 0xc2, 4, 0xf1, 0x68], o); w32(o + 7, table); };
+    run(0x1000, 0x60023020); g.set([0xfc, 0xdc], 0x1080); w32(0x1082, 0x600230b0);
+    for (let k = 0; k < 9; k++) g[0x2000 + 16 * k + 12] = 8 << k % 3;
+    edit({ g, w32, run });
+    try { return ipiTables(g, cpus); } catch (e) { return e.message; }
+  };
+  ok(same(ipi(), { desc: 0x60023020, regs: 0x600230b0 }), `ipiTables: the post's tables (${hx(ipi())})`);
+  ok(ipi(({ g }) => { g[0x1002] = 32; }) === undefined, 'ipiTables control: no index run, no tables');
+  ok(/want one place/.test(ipi(({ run }) => run(0x1800, 0x60023020))), 'ipiTables: two index runs are refused');
+  ok(/not word-aligned/.test(ipi(({ w32 }) => w32(0x1007, 0x60023021))), 'ipiTables: a table off word alignment is refused');
+  ok(/has the bit/.test(ipi(({ w32 }) => w32(0x1007, 0x60023040))), 'ipiTables: a table two descriptors on is refused');
+  ok(/for each of 4 CPUs/.test(ipi(undefined, 4)), 'ipiTables: rows of another CPU count are refused');
+  ok(/does not load/.test(ipi(({ g }) => { g[0x1080] = 0; })), 'ipiTables: a post without the registers\' load is refused');
   // funcMovie on a synthetic block (base 0x60021020): the names at 0x1000, the table {0, 0, NONE}, {1, 2, OTHER},
   // {5, 2, RECORDING_MOVIE} at 0x1100; the controls: NONE's name, the row's kind, falling ids, a second table
   const fm = (edit) => {
@@ -1938,6 +1979,13 @@ export function factsTests() {
     // every body with a take has its caller where its port places E143's (the rule's place)
     if (got.menu?.take !== undefined && PORTS[code]) ok(PORTS[code][0x60368B88] === got.menu.caller, `${code}: A(GUICALLER) ${hx(PORTS[code][0x60368B88])}, the rule's ${hx(got.menu.caller)}`);
     if (Object.hasOwn(HANDLERS_FOUND, code)) ok(got.kernel?.handlers === HANDLERS_FOUND[code], `${code}: kernel.handlers ${hx(got.kernel ?? got)}, found ${hx(HANDLERS_FOUND[code])}`);
+    // the inter-CPU post's descriptors and doorbell registers, and the port's places of E143's at the rule's (how
+    // 'post-index'); control: where the map had misplaced the table, its place is not the rule's
+    ok(IPI_FOUND[code] !== undefined && same(got.kernel?.ipi, ipiFound(code)), `${code}: kernel.ipi ${hx(got.kernel ?? got)}, found ${hx(ipiFound(code))}`);
+    if (PORTS[code]) ok(same([PORTS[code][0x60092CD4], PORTS[code][0x60092DD4]], [got.kernel?.ipi?.desc, got.kernel?.ipi?.regs]), `${code}: A() of the ring descriptors and doorbell registers ${hx([PORTS[code][0x60092CD4], PORTS[code][0x60092DD4]])}, the rule's ${hx(got.kernel?.ipi)}`);
+    if (MAP_IPI[code]) ok(got.kernel?.ipi?.desc !== MAP_IPI[code], `${code} control: kernel.ipi.desc is not the map's ${hx(MAP_IPI[code])}`);
+    // the function the audio level's request posts to CPU 2, and the port's place of E143's at it ('post-load')
+    if (code === 'E143' || PORTS[code]) ok(LEVEL_FUNC_FOUND[code] !== undefined && placed?.xcpu?.level_func === LEVEL_FUNC_FOUND[code] && at(0x50AAA173) === LEVEL_FUNC_FOUND[code], `${code}: xcpu ${hx(placed?.xcpu ?? placed)}, A() ${hx(at(0x50AAA173))}, found ${hx(LEVEL_FUNC_FOUND[code])}`);
     // the frame period words at the port's places of the vtotal functions, and the port's A() of E143's words
     const pf = PERIOD_FOUND[code];
     if (pf && (code === 'E143' || PORTS[code])) {

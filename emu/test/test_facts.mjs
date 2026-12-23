@@ -55,7 +55,7 @@ import { PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_
 import { imageBase, funcMovie, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
-  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
+  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, MOVIE_LEFT_E143, movieLeft, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
 import { imageView, ImageRangeError } from '../src/fw/image.mjs';
@@ -752,6 +752,15 @@ const MOVIE_FRAMES_FOUND = {
     kinds: [[1, 0xA32E8094], [2, 0xA32E8098], [3, 0xA32E809C], [4, 0xA32E80A0], [9, 0xA32E80A4], [10, 0xA32E80A8], [7, 0xA32E80AC], [8, 0xA32E80B0]],
     kind_form: 'speed', speed: { at: 748, kinds: MOVIE_KINDS_E147 }, started: 0x503FBA7C, stop: 0x503FBB44 },
 };
+// The movie's time left counted down as S-MOVLEFT runs it (movie_left; src/fw/facts.mjs movieLeft) where recFile reads:
+// E143's as read for docs/hle-gaps/4.3.md 4.3.65, E146's and E147's as read in their code by hand (D, 2026-12-23,
+// 4.3.77): the callback E146 0x5042d7f0 / E147 0x5043bafd loads through 0x50450ed2 / 0x5045f5f9 and stores through
+// 0x50450eb0 / 0x5045f5d7 (the words); its address goes to 0xa32e247c / 0xa32e173c (0x5042d558, 0x5043b864), the
+// record's +56; the set-up stores the request's +11 at (751,sp), the copy's +743, which 0x50429aa4 / 0x50437da9 hand
+// to the remain computation 0x5043f422 / 0x5044d83b; the setter 0x50441ad2 / 0x5044ff37 is called with 3 and 0
+const MOVIE_LEFT_FOUND = { E143: MOVIE_LEFT_E143,
+  E146: { rec_at: 743, rec: 3, second: 0x5042D7F0, record: 0xA32E2444, words: [0xA32E9DC0, 0xA32E9DC4] },
+  E147: { rec_at: 743, rec: 3, second: 0x5043BAFD, record: 0xA32E1704, words: [0xA32E8DEC, 0xA32E8DF0] } };
 // TAKE's exposure for a still's record (take_exposure; src/fw/facts.mjs takeExposure) where recFile reads: E143's as
 // S-EXIFPRM gives it, E146's and E147's as read in their code by hand (D, 2026-11-14: StlRdy1's call of the ring's
 // getter E146 0x503bb6f1 / E147 0x503c597f, `udfu01 96,d0`, and of the fill with the record alone, E146 0x503bfe9c /
@@ -2003,6 +2012,21 @@ export function factsTests() {
         : [refused(0x5045107e, 0x65, /the request's kind 0x50451069 is neither a getter nor 100 where 0x50451166 answers 0/),
           refused(0x50451153, 0x0e, /the kind function's answer at 0x50451150 is not a halfword of 12-byte rows/), refused(0x5044ff8c, 0x63, /the count's increment at 0x5044ff78 does not give 1 for every kind but 100/)];
       ok(got.every((r) => r === true), `movieFrames (${code}): ${code === 'E143' ? 'the set-up\'s +28 read elsewhere and the start\'s other post' : 'the kind function\'s other answer, its rows and the increment\'s kind'} refused: ${got.join(', ')}`);
+    }
+    // the movie's time left counted down (movie_left, src/fw/facts.mjs movieLeft) on the same bodies, none on the others
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.movie_left, MOVIE_LEFT_FOUND[code]), `${code}: movie_left ${hx(placed?.movie_left ?? placed)}, found ${hx(MOVIE_LEFT_FOUND[code] ?? 'none')}`);
+    // and refuses a form it does not know: E143's image with the callback testing the mode 2 (0x50431c0e: cmp 3,d0),
+    // with its address stored 4 bytes on (0x504319aa), with the remain query handing on the copy's +710 (0x5042db24) and
+    // with a recording start setting 1 (0x504651ac: mov 3,d0)
+    if (code === 'E143' && placed?.movie_left) {
+      const refused = (o, v, re) => {
+        const m = run.slice();
+        m[o - 0x50000000] = v;
+        try { movieLeft(m, at, placed.movie_frames); return 'read'; } catch (e) { return re.test(e.message) || e.message; }
+      };
+      const got = [refused(0x50431c0f, 2, /callback at 0x50431c01 does not take 1 off two words/), refused(0x504319ac, 0xfc, /no user of the audio record hands on 0xa32e22c4/),
+        refused(0x5042db26, 0xc6, /is handed the copy's \+710, the set-up stores the recording byte at \+711/), refused(0x504651ad, 1, /setter 0x5044be0f is called with (3,1|1,3), want one/)];
+      ok(got.every((r) => r === true), `movieLeft: the callback's other mode, its slot elsewhere, the copy's other byte and a second recording value refused: ${got.join(', ')}`);
     }
     // TAKE's exposure for a still's record (take_exposure, src/fw/facts.mjs takeExposure) where recFile reads: E143's
     // equals the values S-EXIFPRM uses there; E146's and E147's as found (docs/hle-gaps/4.3.md 4.3.13)

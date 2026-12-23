@@ -26,7 +26,7 @@ import {
   TAKE_FREE_E143, TAKE_FREE_COPY_E143, TAKE_FREE_HANDLE_E143,
   TAKE_FREE_POST_E143, MODULE_EVENT_POST_E143, MOVIE_SETUP_E143, MOVIE_COPY_OUT_E143, MOVIE_RATE_GETTER_E143,
   MOVIE_RATE_CODES_E143, MOVIE_RATE_TABLE_E143, MOVIE_INCREMENT_E143, MOVIE_START_POST_E143, MOVIE_STOP_POST_E143,
-  MOVIE_RATE_CODES, MOVIE_RATES, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
+  MOVIE_RATE_CODES, MOVIE_RATES, MOVIE_SECOND_E143, MOVIE_REC_SET_E143, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
   dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, AE_INTERP, AE_INIT_E143, AE_PLAN_E143,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
@@ -5888,6 +5888,85 @@ export function movieFrames(img, at) {
     kind_form: kindForm, ...(speed ? { speed } : {}), started: 0x50000000 + started, stop: 0x50000000 + stop };
 }
 
+// The movie's time left counted down while recording as S-MOVLEFT runs it (fact 'movie_left', src/lab/camapp.mjs
+// MOVLEFT_E143; docs/hle-gaps/4.3.md 4.3.65, 4.3.77), read where movieFrames reads. D on E143 unless tagged; each site is
+// E143's instructions with the values read left open (X: E146 and E147 hold every form):
+// - second: the audio record's once-a-second callback (MOVIE_SECOND_E143), whole: it returns for a0 0 and for the
+//   record's mode byte at 3 (the video's frames count then), loads two words, takes 1 off each and stores them
+// - words: the two words its load (`mov W,a1; mov 8,d0; call`) and its store (`mov d0,(W); mov d1,(W + 4); retf`) name
+// - record: the callback's run-time address is written in one place, into the record's +56 (`mov F,d0; mov d0,(R + 56)`:
+//   MOVIE_RECORD_SECOND, the slot the audio driver calls, E143 0x50aad4d4), and R is what the record's users hand on
+//   (`mov R,d0; mov d0,(12,aN)`, one or more)
+// - rec_at: the byte the take job's set-up copies the request's +11 to (`movbu (11,a2),d0; movbu d0,(L,sp)`, L less its
+//   frame), and the same byte gates the words' store in the card's remain computation: of the store's callers one is
+//   `mov (G,sp),d0; cmp 0,d0; bne` past it, in a function that keeps its d0 (`movbu d0,(K,sp)` at its entry, `movbu
+//   (K,sp),d0; mov d0,(G,sp)`) and which one caller of the copy's reader hands the copy's +rec_at (`movbu
+//   (rec_at,aN),d0`, on E143 a `mov (n,sp),a0` more, then the call)
+// - rec: the recording byte's setter (MOVIE_REC_SET_E143) takes 0, 1 and 3; its callers pass one constant but 0
+// Throws where a site is not placed or not its form
+const MOVIE_RECORD_SECOND = 56, MOVIE_REMAIN_SPAN = 0x900, MOVIE_REMAIN_CALL_SPAN = 0x40;   // (E143: the store 0x660 bytes into the computation, its call 0x2c after the reader's)
+export function movieLeft(img, at, frames) {
+  const rule = 'movieLeft', { base } = imageBase(img), D = (o) => h8(0x50000000 + o), n = null;
+  const site = (e143, what) => {
+    const p = at(e143);
+    if (p === null) throw new Error(`${rule}: ${what} (E143 ${h8(e143)}) is not placed`);
+    return p - 0x50000000;
+  };
+  const u16 = (o) => img[o] | img[o + 1] << 8;
+  const second = site(MOVIE_SECOND_E143, 'the audio record\'s once-a-second callback');
+  const load = callAt(img, second + 19), store = callAt(img, second + 44);
+  if (!load || !store || !bytesAt(img, second, [0xf8, 0xfe, 0xf4, 0xb0, 0x00, 0xc8, 0x4e, 0xfc, 0xa8, n, n, n, n, 0xa0, 0x03, 0xc8, 0x44, 0x3c, 0x50, 0xdd, n, n, n, n, 0x00, 0x04,
+    0x58, 0x04, 0x85, 0x01, 0xf1, 0x04, 0x42, 0x04, 0x59, 0x08, 0x80, 0x01, 0xf1, 0x01, 0x46, 0x08, 0x58, 0x04, 0xdd])) {
+    throw new Error(`${rule}: the audio record's callback at ${D(second)} does not take 1 off two words`);
+  }
+  if (!bytesAt(img, load.to, [0xfc, 0xdd, n, n, n, n, 0x80, 0x08]) || !callAt(img, load.to + 8)) throw new Error(`${rule}: the words' load at ${D(load.to)} is not E143's form`);
+  if (!bytesAt(img, store.to, [0xfc, 0x81, n, n, n, n, 0xfc, 0x85, n, n, n, n, 0xde, 0x00, 0x00])) throw new Error(`${rule}: the words' store at ${D(store.to)} is not E143's form`);
+  const words = [u32(img, store.to + 2), u32(img, store.to + 8)];
+  if (u32(img, load.to + 2) !== words[0] || words[1] !== words[0] + 4) throw new Error(`${rule}: the callback loads ${h8(u32(img, load.to + 2))} and stores ${words.map(h8)}`);
+  // the copy's recording byte in the set-up
+  const setup = site(MOVIE_SETUP_E143, 'the take job\'s set-up');
+  let frame = null;
+  const recs = [];
+  for (let o = setup; o < setup + MOVIE_SETUP_SPAN; o++) {
+    if (frame === null && bytesAt(img, o, [0x3c, 0xf1, 0xd2, 0x2a, n])) frame = img[o + 4];
+    if (bytesAt(img, o, [0xf8, 0x42, 0x0b, 0xfa, 0x92, n, n])) recs.push(u16(o + 5) - frame);
+  }
+  if (frame === null || recs.length !== 1 || recs[0] < 0 || recs[0] >= frames.size) throw new Error(`${rule}: the set-up at ${D(setup)} stores the request's +11 at ${recs} of the ${frames.size}-byte copy, want one`);
+  // one pass over the block: the callback's address, the callers of the store, of the copy's reader and of the setter
+  const setter = site(MOVIE_REC_SET_E143, 'the recording byte\'s setter');
+  if (!bytesAt(img, setter, [0x82, 0x00, 0x89, 0x15, 0xa5, 0x03, 0xc8, 0x09, 0xa5, 0x01, 0xc8, 0x05, 0xa1, 0xc9, 0x0a, 0xfc, 0x8a])) throw new Error(`${rule}: the recording byte's setter at ${D(setter)} does not take 0, 1 and 3`);
+  const fn = (base + second) >>> 0, reader = frames.copy_out - 0x50000000, slots = [], stores = [], reads = [], sets = new Set();
+  for (let o = 0; o + 8 < img.length; o++) {
+    if (img[o] === (fn & 255) && u32(img, o) === fn) slots.push(o);
+    const c = callAt(img, o);
+    if (!c) continue;
+    if (c.to === store.to) stores.push(o);
+    if (c.to === reader) reads.push(o);
+    if (c.to === setter && img[o - 2] === 0x80 && img[o - 1] !== 0) sets.add(img[o - 1]);
+  }
+  if (slots.length !== 1 || !bytesAt(img, slots[0] - 2, [0xfc, 0xcc, n, n, n, n, 0xfc, 0x81])) throw new Error(`${rule}: the callback ${h8(fn)} is named at ${slots.map(D)}, want one \`mov F,d0; mov d0,(abs)\``);
+  const record = (u32(img, slots[0] + 6) - MOVIE_RECORD_SECOND) >>> 0;
+  let handed = 0;
+  for (let o = 0; o + 9 < img.length; o++) if (img[o] === 0xfc && img[o + 1] === 0xcc && u32(img, o + 2) === record && img[o + 6] === 0xf8 && (img[o + 7] & 0xfc) === 0x10 && img[o + 8] === 12) handed++;
+  if (!handed) throw new Error(`${rule}: no user of the audio record hands on ${h8(record)}, the callback's slot less ${MOVIE_RECORD_SECOND}`);
+  // the store's gate, and the copy's byte it tests
+  const gates = stores.filter((o) => bytesAt(img, o - 9, [0x58, n, 0xa0, 0x00, 0xc9, 0x0c]));
+  if (gates.length !== 1) throw new Error(`${rule}: ${gates.length} of the words' stores ${stores.map(D)} are behind a test of a frame word, want one`);
+  const gate = gates[0], word = img[gate - 8], handedTo = [];
+  for (const r of reads) for (let o = r; o < r + MOVIE_REMAIN_CALL_SPAN; o++) {
+    if (img[o] !== 0xfa || (img[o + 1] & 0xfc) !== 0x40) continue;               // movbu (d16,aN),d0
+    const c = callAt(img, o + 4) ?? (img[o + 4] === 0x5c ? callAt(img, o + 6) : null);
+    if (c && c.to < gate && gate - c.to < MOVIE_REMAIN_SPAN) handedTo.push([u16(o + 2), c.to]);
+  }
+  if (handedTo.length !== 1 || handedTo[0][0] !== recs[0]) throw new Error(`${rule}: the remain computation before ${D(gate)} is handed the copy's ${handedTo.map(([k]) => `+${k}`)}, the set-up stores the recording byte at +${recs[0]}`);
+  const calc = handedTo[0][1], kept = bytesAt(img, calc, [0xf8, 0x92, n]) ? img[calc + 2] : null;
+  let passed = 0;
+  for (let o = calc; o < gate; o++) if (bytesAt(img, o, [0xf8, 0xb8, kept, 0x42, word])) passed++;
+  if (kept === null || passed !== 1) throw new Error(`${rule}: the remain computation ${D(calc)} does not test its d0 at ${D(gate - 9)}`);
+  if (sets.size !== 1) throw new Error(`${rule}: the recording byte's setter ${D(setter)} is called with ${[...sets]}, want one constant but 0`);
+  return { rec_at: recs[0], rec: [...sets][0], second: 0x50000000 + second, record, words };
+}
+
 // TAKE_FOCUS's AF result as S-AFRESULT publishes it (fact 'af_result', src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.18,
 // 4.1.21), read at the E143 places where recFile reads REC_FILE (E143, E146, E147). D on E143 unless tagged; each site
 // is E143's instructions with the values read left open (X: E146 and E147 hold both forms):
@@ -8322,7 +8401,7 @@ export function playDecode(img, issue) {
 // forward}}, {touch_start: {init, id_word}}, {touch_mask: {word}},
 // {touch_regs}, {frame_mode: {set}}, {frame_plane: {mode, uploads}}, {prop: {device, evf_code}} and
 // {lens_driver: {module_init, cache_init, task_vars, tasks, exec_queue, flags, cache_area}} and {rec_file: {exif, init,
-// task, packet, jpeg, contexts, clock_set}}, {movie_frames} (with rec_file), {api: {table, count, queues, pc_pd}} (no api part where the API sender's
+// task, packet, jpeg, contexts, clock_set}}, {movie_frames, movie_left} (with rec_file), {api: {table, count, queues, pc_pd}} (no api part where the API sender's
 // return is not placed; no connect_state part where SetConnectState is not placed; no state_log part where
 // the GUI state log is not placed or has not one call; no gui_states part where the state table is not placed or
 // stateTableBound reads no bound; no still where the getStillInfo converter is not found, still null where
@@ -8462,6 +8541,8 @@ export function readPlacedFacts({ img, at }) {
   if (recF !== undefined) facts.take_free = takeFree(img, at);
   // the movie module's copy as S-MOVFRAMES writes it, on the same bodies
   if (recF !== undefined) facts.movie_frames = movieFrames(img, at);
+  // the movie's time left counted down as S-MOVLEFT runs it, on the same bodies
+  if (recF !== undefined) facts.movie_left = movieLeft(img, at, facts.movie_frames);
   // TAKE's exposure for a still's record as S-EXIFPRM gives it, on the same bodies
   if (recF !== undefined) facts.take_exposure = takeExposure(img, at);
   // TAKE's shot for a still as H-SHOTALLOC allocates it, on the same bodies

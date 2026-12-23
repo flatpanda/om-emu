@@ -909,14 +909,20 @@ if (take("the movie standby's time left (E143 default)")) {
 // the movie's time left computed and counting down on E143's default (test_moviedial.mjs movieRemainCalcSession and
 // movieTimeLeftRecSession; docs/hle-gaps/4.3.md 4.3.65): 0x5044871c called in seven movie modes against the image's rate
 // tables; while recording one second off per second through the movie module's own store (S-MOVLEFT), the control the
-// mutant no-movleft
+// mutant no-movleft; the same on E146 and E147 by the fact movie_left (4.3.77), each in a process of its own
 if (take("the movie's time left while recording (E143 default)")) {
   const { movieRemainCalcSession, movieTimeLeftRecSession } = await import('../test/test_moviedial.mjs');
+  const leftRuns = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_moviedial.mjs', import.meta.url).pathname, 'leftrec'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   for (const [what, run] of [['computed', movieRemainCalcSession], ['while recording', movieTimeLeftRecSession]]) {
     const r = await run();
     console.log(`the movie's time left ${what} (E143 default): ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     bad += r.bad.length;
+  }
+  for (const [m, p] of leftRuns) {
+    const r = await p, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`the movie's time left while recording (${m} default): ${lines[0]}`);
+    if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
   }
 }
 // what S-MOVFRAMES stands for (test_moviedial.mjs movieFramePathSession; docs/hle-gaps/4.3.md 4.3.51): recording on

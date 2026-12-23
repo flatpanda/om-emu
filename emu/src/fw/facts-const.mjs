@@ -208,6 +208,13 @@ export const MOVIE_RATE_CODES_E143 = 0x5044949B, MOVIE_RATE_TABLE_E143 = 0x50447
 // (the count's increment at each take job, 1 for every kind but 100, 4.3.47: read where the kind is E147's 'speed')
 export const MOVIE_INCREMENT_E143 = 0x5044C310;
 export const MOVIE_START_POST_E143 = 0x503F1AB8, MOVIE_STOP_POST_E143 = 0x503F1B80;
+// The movie's time left counted down while recording as S-MOVLEFT runs it (fact 'movie_left', src/fw/facts.mjs
+// movieLeft; MOVLEFT_E143 in src/lab/camapp.mjs; docs/hle-gaps/4.3.md 4.3.65, 4.3.77): E143's values (the recording
+// byte's offset in the movie module's copy and the value a recording's start gives it, the audio record's once-a-second
+// callback, that record and the remain words), and the two sites the rule reads at beside movieFrames': the callback
+// (0x50431c01) and the recording byte's setter (0x5044be0f)
+export const MOVIE_LEFT_E143 = { rec_at: 711, rec: 3, second: 0x50431C01, record: 0xA32E22C0, words: [0xA32ED404, 0xA32ED408] };
+export const MOVIE_SECOND_E143 = 0x50431C01, MOVIE_REC_SET_E143 = 0x5044BE0F;
 // the query's rate codes in their order (its index into the rate table) and the table's doubles (E143's, D)
 export const MOVIE_RATE_CODES = [23, 24, 25, 30, 50, 60], MOVIE_RATES = [23.97602, 24, 25, 29.97, 50, 59.94];
 export const TAKE_EXPOSURE_E143 = { record: { size: 96, fill: 0x503BF619, flags: 0x40000000, reads: [[41002, 6], [41034, 8], [41018, 10], [41082, 12]] },

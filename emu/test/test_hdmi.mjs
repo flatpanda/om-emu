@@ -49,7 +49,11 @@
 //                the palette set's warning; the unplug back to the TFT. Controls: channel 0 without A20 refuses
 //                playback's HILIGHT1 (E143) and without A19 the shot's colours; with the infoframe's words refused, as the
 //                model had them, the menu ends the session at 0xea0
-//   node emu/test/test_hdmi.mjs [--session] [--camapp3] [--menu]   (OM_EMU_MODEL=E146 node emu/test/test_hdmi.mjs --session: another body)
+//   hdmiLiveSession  (firmware, E143, E146 or E147; the same) S-SCENE's live view on and the cable in: channel 0 shows
+//                the scene's middle 4:3 part, luma by luma, under the GUI, the TFT its own; a moving scene, S1, the
+//                menu and playback over it and the way back, a shot's picture, the unplug (no attach, no permit, the
+//                TFT's IMG1) and a second plug. Control: with no request (hdmi-no-view) channel 0 has the GUI alone
+//   node emu/test/test_hdmi.mjs [--session] [--camapp3] [--menu] [--live]   (OM_EMU_MODEL=E146 node emu/test/test_hdmi.mjs --session: another body)
 import { createMachine, HDMI_WINDOW, HDMI_DOORBELL } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
@@ -532,6 +536,107 @@ async function menuBody(ok, bad) {
   try { cl.close_session(); } catch { /* the session stopped at the refusal */ }
 }
 
+// The live view on the HDMI output (src/lab/hdmilv.mjs; docs/hle-gaps/4.9.md 4.9.9)
+export async function hdmiLiveSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  try { await liveBody(ok); } catch (e) { ok(false, `${(await import('../src/fw/model.mjs')).MODEL}: session: ${e.message.slice(0, 600)}`); }
+  return { checks, bad };
+}
+async function liveBody(ok) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { IMG_STATE, PERMIT_WORD } = await import('../src/lab/display.mjs');
+  const { VIEW } = await import('../src/lab/hdmilv.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const open = (mutant) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: 'auto', hdmi: 'on', x_mutant: mutant }, env);
+    pl.open_session();
+    return pl;
+  };
+  const idle = (pl, ms) => { const { session: s } = pl, { lab } = s, to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const key = (pl, id) => { pl.run_input({ type: 'key', id, action: 'down' }); idle(pl, 150); pl.run_input({ type: 'key', id, action: 'up' }); idle(pl, 400); };
+  const plug = (pl) => { pl.run_input({ type: 'hdmi', action: 'plug' }); idle(pl, 2000); for (const c of [0, 2]) pl.session.lab.vsc.set_assume(c, pl.session.lab.vsc.assumed(c) | 1); };
+  const img0 = (lab, c) => lab.sim.u32(IMG_STATE + 3112 * c);
+  // channel 0's composite and how much of VIEW holds the scene's frame as the bank has it, luma by luma (the GUI's
+  // planes cover the rest)
+  const [vw, vh] = VIEW.size, [vx, vy] = VIEW.at;
+  const look = (pl) => {
+    const { session: s } = pl, { lab } = s;
+    s.scene_frame();
+    const c = lab.compose('hdmi', true, true), { img } = lab;
+    let same = 0;
+    if (c.raw.length && img) {
+      const rows = lab.bus_rows(img.base, img.stride, 2 * img.width, img.height), x0 = (img.width - vw) >> 1;
+      for (let y = 0; y < vh; y++) for (let x = 0; x < vw; x++) same += c.raw[4 * ((y + vy) * 1920 + x + vx)] === rows[y][2 * (x + x0)] ? 1 : 0;
+    }
+    return { status: c.status, errors: c.errors.slice(0, 3), drawn: c.header.drawn, same: same / (vw * vh), raw: c.raw };
+  };
+  const good = (c) => c.status === 'NONE' && c.errors.every((e) => e.name === 'PAL_UNWRITTEN');
+  const text = (c) => `${c.status} ${JSON.stringify(c.errors)}, drawn ${c.drawn}, ${(100 * c.same).toFixed(1)} % the scene's`;
+  const live = (c) => good(c) && !!(c.drawn & 1) && c.same > 0.8;
+
+  const pl = open(), s = pl.session, lab = s.lab;
+  pl.run_input({ type: 'scene', change: { preset: 'static', liveview: true } });
+  ok(img0(lab, 0) === 0 && s.hdmi_view.sends === 0 && !(lab.sim.u32(PERMIT_WORD) & 4), `${MODEL}: with no cable the live view is the panel's alone`);
+  plug(pl);
+  const first = look(pl);
+  ok(live(first) && s.hdmi_view.sends === 1, `${MODEL}: the plug with the live view on: channel 0 shows the scene under the GUI, one request: ${text(first)}, ${s.hdmi_view.sends}`);
+  const tft = lab.compose('tft', true, true);
+  ok(tft.status === 'NONE' && (tft.header.drawn & 1) && img0(lab, 2) === s.lv.start, `${MODEL}: the TFT keeps its own: ${JSON.stringify(tft.errors)} ${tft.status} drawn ${tft.header.drawn} img[0] 0x${img0(lab, 2).toString(16)}`);
+  pl.run_input({ type: 'scene', change: { preset: 'moving' } });
+  idle(pl, 300);
+  const a = look(pl);
+  idle(pl, 500);
+  const b = look(pl);
+  ok(live(a) && live(b) && a.raw.some((x, i) => x !== b.raw[i]) && s.hdmi_view.sends === 1, `${MODEL}: a moving scene moves on channel 0 with no further request: ${text(a)}; ${text(b)}`);
+  key(pl, 's1');
+  const s1 = look(pl);
+  ok(live(s1), `${MODEL}: S1: ${text(s1)}`);
+  key(pl, 'menu');
+  const menu = look(pl);
+  // (E143 takes IMG1 off channel 0; E146 and E147 keep it, with S-THROUGH's black in the bank, X)
+  ok(good(menu) && s.lv.key === 'through off' && !!(menu.drawn & 1) === (MODEL !== 'E143'), `${MODEL}: the menu in the scene's place: ${s.lv.key}, ${text(menu)}`);
+  key(pl, 'menu');
+  // the panel's own live view does not come back here on E147 (0 in its img[0], the same with no cable), nor then channel 0's
+  const back = look(pl), panel = img0(lab, 2) === s.lv.start;
+  ok(good(back) && (panel ? live(back) : MODEL === 'E147' && !(back.drawn & 1)), `${MODEL}: after the menu as the panel (${panel}): ${text(back)}`);
+  key(pl, 'play');
+  const play = look(pl);
+  ok(good(play) && !(play.drawn & 1), `${MODEL}: playback in its place, no picture on the card: ${text(play)}`);
+  key(pl, 'play');
+  const again = look(pl);
+  ok(live(again), `${MODEL}: after playback: ${text(again)}`);
+  // a shot, whose picture playback decodes into the rows of the live view's bank, left of the scene (display.mjs decoded_fit)
+  key(pl, 's2');
+  idle(pl, 1500);
+  key(pl, 'play');
+  const pic = look(pl);
+  ok(good(pic) && (pic.drawn & 1), `${MODEL}: the picture taken as channel 0's IMG1: ${text(pic)}`);
+  key(pl, 'play');
+  const last = look(pl);
+  ok(live(last), `${MODEL}: after the picture: ${text(last)}`);
+  pl.run_input({ type: 'hdmi', action: 'unplug' });
+  idle(pl, 1000);
+  const t2 = lab.compose('tft', true, true);
+  ok(lab.sim.u32(OPENED_WORD) === 1 && img0(lab, 0) === 0 && !lab.img_attach.has(0) && !(lab.sim.u32(PERMIT_WORD) & 4) && t2.status === 'NONE' && (t2.header.drawn & 1),
+    `${MODEL}: the unplug leaves no attach on channel 0 and the TFT its own: opened ${lab.sim.u32(OPENED_WORD)}, img[0] ${img0(lab, 0)}, permit ${lab.sim.u32(PERMIT_WORD)}, ${t2.status} drawn ${t2.header.drawn}`);
+  plug(pl);
+  const second = look(pl);
+  ok(live(second), `${MODEL}: a second plug: ${text(second)}`);
+  pl.close_session();
+
+  const cl = open('hdmi-no-view');
+  cl.run_input({ type: 'scene', change: { preset: 'static', liveview: true } });
+  plug(cl);
+  const none = look(cl);
+  ok(good(none) && none.drawn > 0 && !(none.drawn & 1) && none.same < 0.5, `${MODEL}: control, without the attach channel 0 has the GUI alone: ${text(none)}`);
+  cl.close_session();
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const u = hdmiUnits();
   console.log(`HDMI port units: ${u.checks - u.bad.length}/${u.checks}`);
@@ -552,6 +657,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.argv.includes('--menu')) {
     const r = await hdmiMenuSession();
     console.log(`the keys with the HDMI cable in: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    n += r.bad.length;
+  }
+  if (process.argv.includes('--live')) {
+    const r = await hdmiLiveSession();
+    console.log(`the live view on the HDMI output: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     n += r.bad.length;
   }

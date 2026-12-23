@@ -2365,6 +2365,7 @@ export class CamApp {
     }
     // H-REQ's request again after S-THROUGH's restart, where the application took IMG1 off meanwhile (play.mjs)
     if (s.through_resend?.()) this.log.push(['through', `the through image restarted with IMG1 off: H-REQ's TH request sent again on the ${s.device} (S-THROUGH)`]);
+    s.hdmi_view?.sync();                                                           // the HDMI output's own (hdmilv.mjs)
     // (camapp 3: the component's own TRA 588 opens the HDMI device, and the channel's line time is set at the end of
     // the DISPLAY run that opened it, play.mjs _dispq_run, before the GUI waits on its vsync in the same step)
     if (this.media && this.media.busy()) {                                         // S-MDACTRL / S-MEDIA (media.mjs)

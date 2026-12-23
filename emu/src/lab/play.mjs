@@ -11,6 +11,7 @@ import { SCPU_DOORBELL, HDMI_WINDOW, HDMI_DOORBELL } from '../machine.mjs';
 import { SET_INPUTS } from '../dev/scpu.mjs';
 import { PLUG, UNPLUG, EDID, W_EDID_LEN, W_CABLE, W_DDC_READS, W_SCDC_WRITES } from '../dev/hdmi.mjs';
 import { sinkEdid } from './edid.mjs';
+import { HdmiView } from './hdmilv.mjs';
 import { Accelerometer } from './acc.mjs';
 import { Storage, STORAGE, SECOND } from './storage.mjs';
 import { SdCard, cardSectors } from './sdcard.mjs';
@@ -1760,6 +1761,7 @@ export class PlaySession extends N.NavSession {
     this.scpu_port = scpuPort();
     this.hdmi_port = hdmi === 'on';
     this.hdmi_plugged = false;
+    this.hdmi_view = hdmi === 'on' ? new HdmiView(this) : null;   // the live view on channel 0 (hdmilv.mjs)
     this.audio_on = audioOn;
     this.audio_hw = null;          // the audio hardware (audiohw.mjs), from the bring-up on with --audio auto or on
     this.sound_area = null;        // the sound area S-RESNAND serves: 'host' (env.soundArea), S-SOUNDRES's or null (erased)
@@ -4483,6 +4485,7 @@ export class PlaySession extends N.NavSession {
   scene_through(on) {
     this.through_off = !on;
     if (on && this.lv !== null) this.through_restart = true;
+    if (on && this.hdmi_view) this.hdmi_view.due = true;
   }
   // While the application's histogram of the old area runs, a changed area waits: the unit measures IMG1 alone, and the
   // application asks for the new area only at its own next view (X, E143: at the super control panel's end, 0x50bb6c05
@@ -4567,6 +4570,7 @@ export class PlaySession extends N.NavSession {
     }
     // the VSC's histogram unit reads the bank at the end of the frame it measures: the scene's frame of that time
     lab.sim.m.devices.vsc.histSource = () => this.scene_frame(true);
+    this.hdmi_view?.attach();                      // and on the HDMI output, where it is open
   }
   scene_blank() {
     this.lab.load_lv_frame(this.black_frame(), SCENE_BANK, 1, D.LV_SCALED_CROP);

@@ -1268,6 +1268,18 @@ if (take("HDMI: the keys with the cable in (E143, E146, E147)")) {
   [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the live view on the HDMI output (src/lab/hdmilv.mjs), docs/hle-gaps/4.9.md 4.9.9
+if (take("HDMI: the live view with the cable in (E143, E146, E147)")) {
+  const { hdmiLiveSession } = await import('../test/test_hdmi.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const o = await spawnPool(process.execPath, [new URL('../test/test_hdmi.mjs', import.meta.url).pathname, '--live'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, o.status, (o.stdout + o.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || o.status !== 0)];
+  }));
+  const r = await hdmiLiveSession(), others = await othersRun;
+  console.log(`HDMI: the live view with the cable in: E143 ${r.checks - r.bad.length}/${r.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // the USB cable at the event level (S-USBCABLE): plug and unplug through the sub-CPU's PC13 on E143
 if (take("USB cable (E143)")) {
   const { usbSession } = await import('../test/test_usbcable.mjs');

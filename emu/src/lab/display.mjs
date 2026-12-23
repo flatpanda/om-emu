@@ -63,9 +63,11 @@ export function deviceMask(device) {
   if (mask === null) throw new FirmwareError(`${device}: this body's through permit, IMG fit and palette request take no device mask (E143's THROUGH_PERMIT, IMG_FIT and PALETTE_RESEND have no counterpart of that form here; src/lab/display.mjs DEVICE)`);
   return mask;
 }
+// the VSC channel of a device's composite and attach, channel 0 for 'hdmi' (which DEVICE, the panels' table, has not)
+const channelOf = (device) => (device === 'hdmi' ? HDMI_CHANNEL : lookup(DEVICE, device).channel);
 export const PERIODS_US = [16683, 20000, 10000, 8341];
 // E143's HDMI channel and its format table's period and vertical-total getters (docs/hle-gaps/4.9.md 4.9; D)
-export const HDMI_CHANNEL = 0, HDMI_MASK = 0xFF000004, HDMI_PERIOD_FN = A(0x501D5996), HDMI_VTOTAL_FN = A(0x501D5A67);
+export const HDMI_CHANNEL = 0, HDMI_MASK = 0xFF000004, HDMI_TYPE = 4, HDMI_PERIOD_FN = A(0x501D5996), HDMI_VTOTAL_FN = A(0x501D5A67);
 // a getter's form: `and 0xff000000,d0; lsr 24,d0; mul 80,d0; add table,d0; mov d0,a0; mov (field,a0),d0` (fc e0 00 00 00
 // ff, f8 c4 18, f9 14 50, fc c0 imm32, f1 e0, f8 00 field), the period's field 4, the vertical total's 40 (E143; E146
 // 0x501dba41 / 0x501dbb12, E147 0x501e339e / 0x501e346f, the same form, D)
@@ -208,7 +210,7 @@ export const ASSUMPTIONS = {
   "A10": "frame period from the firmware period word; OlyTaSS argument in ms",
   "A11": "O1BC..O3BC/IMG2BC/IMG3BC = 0x10F (the TFT/EVF open value) does not change the mixer output",
   "A12": "channel 2 IMG1 vertical step RSZ4 is in 1/8192 (all other planes and channels 1/4096)",
-  "A13": "registers the model does not read do not change the mixer output in the state the v1.9 TFT/EVF paths leave them in: CTRL2/CTRL3, SRAM1/SRAM3, VIDEOAREA3, HDLY, LPF at their v1.9 values, and the 245 registers those paths never write (AREA3, HIST/PEAK/HIAREA, HIBC, COLMAT, HILIGHT, PEAK2-14, TEST1, CMM, ZEBRA, 8MSK, NV*, YCEXT, OSDTAEN, MONDMA, CTRL1, ...) unwritten (FEATURE_UNOBSERVED otherwise); the 142 registers they write with values not checked are listed in spec section 7",
+  "A13": "registers the model does not read do not change the mixer output in the state the v1.9 TFT/EVF paths leave them in: CTRL2/CTRL3, SRAM1/SRAM3, VIDEOAREA3, HDLY, LPF at their v1.9 values, and the 245 registers those paths never write (AREA3, HIST/PEAK/HIAREA, HIBC, COLMAT, HILIGHT, PEAK2-14, TEST1, CMM, ZEBRA, 8MSK, NV*, YCEXT, OSDTAEN, MONDMA, CTRL1, ...) unwritten (FEATURE_UNOBSERVED otherwise; IMG2AREA3 = 0 under progressive scan passes, the copy 0x501e2484 makes of the unwritten IMG1AREA3); the 142 registers they write with values not checked are listed in spec section 7",
   "A14": "the composite is the mixer output before YGAIN/KNEE/ROT/RGBCNV/CRM/GAM/YCCNV/SETUP/YCCLIP/YCLPF (placed after the mixer by register order only); EVF programs non-identity KNEE/ROT",
   "A16": "VSC and OSD-engine DMA addresses are bus addresses in one flat space (om1.bus): bus 0xa0000000 + n = DRAM offset n (the CPU uncached view), the live-view bank ranges of table 0x602c2d61 are memory, any other bus address is DMA_RANGE",
   "A17": "CPU 0xb8000000..0xbfffffff shows bus segment (byte 3 of 0x98100058) << 27; bytes 0..2 only 14 15 16; reset 0x17161514 (the value 0x50036d95 restores)",
@@ -1337,7 +1339,7 @@ export class DisplayLab extends OsdLab {
   // go through the TH API that checks it.
   through_permit(device, on) {
     if (K3) return null;
-    const mask = deviceMask(device);
+    const mask = device === 'hdmi' ? HDMI_TYPE : deviceMask(device);
     this.step(`through permit 0x501c40d0(mask ${mask}, ${on})`, () => this.call(THROUGH_PERMIT, { d0: mask, d1: on }));
     const word = this.sim.u32(PERMIT_WORD);
     if (!!(word & mask) !== !!on) throw new FirmwareError(`through permit ${h8(PERMIT_WORD)} = 0x${word.toString(16)} after 0x501c40d0(${mask}, ${on})`);
@@ -1385,7 +1387,7 @@ export class DisplayLab extends OsdLab {
   // for the A6 guard when the firmware stored this request's start address as the channel's img[0]. Returns the
   // registers it changed in both banks.
   live_view(device, request, allow_errors = [], allow_errlog = []) {
-    const c = lookup(DEVICE, device).channel;
+    const c = channelOf(device);
     const before = [this.vsc.bank(c), this.vsc.bank(c, true)];
     const address = this.alloc(request.pack(), 16);
     this.step(`live-view API 0x501c3f4d (TH) on ${device}`, () => this.call(TH_API, { a0: address }, null, null, 20000), allow_errors, allow_errlog);
@@ -1462,7 +1464,8 @@ export class DisplayLab extends OsdLab {
     if ((rsz1 & 1) || ((rsz1 & 0x10) && rsz4 !== unit)) return null;
     const at = sadr * 16, stride = (dmald >>> 3) * 128;
     // the newest decode and the newest frame fill that hold IMG1's address: the newer of the two wrote it last
-    const fd = frames.findLast((f) => at >= f.dst && at < f.dst + f.dst_height * f.pitch);
+    // (a column of theirs: the scene's crop lies in a decode's rows, right of its columns, X: 4.9.9)
+    const fd = frames.findLast((f) => at >= f.dst && at < f.dst + f.dst_height * f.pitch && (at - f.dst) % f.pitch < 2 * f.dst_width);
     const fills = this.img_filled ? this.img_filled() : [];
     const ff = fills.findLast((f) => f.mode === 5 && at >= f.dst && at < f.dst + f.rows * f.pitch && (at - f.dst) % f.pitch < f.bytes);
     if (fd && !(ff && ff.t_ns > fd.t_ns)) return fd.pitch === stride ? { regs, src: [fd.dst_width, fd.dst_height], base: fd.dst, stride: fd.pitch, path: 'decode' } : null;
@@ -1601,7 +1604,7 @@ export class DisplayLab extends OsdLab {
   }
   _compose(device, next_frame, raw) {
     if (device === 'hdmi' && !this.line_ns?.has('hdmi')) throw new ValueError('compose hdmi: the HDMI channel is not running (the firmware has not opened the HDMI device)');
-    const c = device === 'hdmi' ? HDMI_CHANNEL : lookup(DEVICE, device).channel;
+    const c = channelOf(device);
     if (next_frame) {
       this.step(`next frame on ${device} (harness: composite = frame after the next boundary)`, () => {
         this.run_to_frame(c, `compose ${device}`);

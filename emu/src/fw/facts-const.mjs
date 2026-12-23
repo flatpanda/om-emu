@@ -19,6 +19,7 @@ export const ICON_RETURN_E143 = 0x51257D3D, ICON_TABLE_E143 = 0x62B3E364, ICON_A
 export const API_OBJECT_E143 = 0x603613B0;
 export const GUI_DEVICES_E143 = 0x62B3DC94, GPI_TEXT_CALLBACK_E143 = 0x510BC7D8;
 export const DISPLAY_TASK_INIT_E143 = 0x501C2F13;
+export const THROUGH_E143 = { api: 0x501C3F4D, state: 0xA32DB480 };
 export const OLYQEWR_E143 = 0x5002C151;
 export const DISPLAY_SYNC_E143 = { request: 0x503E4DD5, image_sync: 0x503E50EC, sync_set: 0x50AB43CD, kind: 1, panels: [2] };
 export const VSC_LEVEL_WORDS = [0x2E0, 0x2E4, 0x2E8];

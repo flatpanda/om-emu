@@ -54,7 +54,7 @@ import { imageBase, funcMovie, ipiTables, resLoader, readFacts, readPlacedFacts,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
-  TAKE_FILLS_E143, takeFills, mmBank0, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
+  TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
 import { imageView, ImageRangeError } from '../src/fw/image.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
@@ -1149,6 +1149,25 @@ const MM_BANK0_FOUND = {
   E146: { pool: 0xA31F4E58, base: 0xB8000000, block: 0x1FFEC00, at: 0x50510D83 },
   E147: { pool: 0xA31F5208, base: 0xB8000000, block: 0x1FFEC00, at: 0x5051FF0C },
 };
+// MM's live-view bank 0x0a (board.lv_bank; src/fw/facts.mjs lvBank): the element's picture and base in each image, five
+// elements everywhere (D: E143 0x50533dc1, E144 0x503ebfa1; X: E144's, E139's and E130's own MM getter gives the first
+// element's address there in a session, docs/model-survey.md finding 169)
+const LV_BANK_FOUND = Object.fromEntries([['E143 E146 E147', 0x98D4D800, [5568, 2160]], ['E139 E134 E125', 0xFAAF7400, [4128, 2160]],
+  ['E144 E148 E137 E142 E140 E145', 0xDEC39800, [1920, 1080]], ['E133 E130', 0xBE33D3C0, [1920, 1080]], ['E129', 0xBE2AB3C0, [1920, 1080]],
+  ['E132', 0xBE2773C0, [1920, 1080]], ['E118 E120', 0xBE47D3C0, [1920, 1080]], ['E122', 0xAE47D3C0, [1920, 1080]]]
+  .flatMap(([codes, base, area]) => codes.split(' ').map((c) => [c, { base, size: 2 * area[0] * area[1], count: 5, area }])));
+// The through-image API of the kind-2 bodies, the display state it fills and its request's layout (display.through;
+// src/fw/facts.mjs throughApi; X: each body's live view on through it leaves the request's start in the state's first
+// word, test/test_k2lv.mjs). The map had the state unplaced on E134 and E145 and the API on E145, E129 and E132 at the
+// getter 29 bytes before it, which returns (D)
+const THROUGH_FOUND = {
+  E144: { api: 0x5017256E, state: 0xA26920AC, stride: 3624, cut: 0, area: true }, E148: { api: 0x50172C79, state: 0xA26DF38C, stride: 3624, cut: 0, area: true },
+  E139: { api: 0x50173969, state: 0xA26D3CD4, stride: 3624, cut: 0, area: true }, E134: { api: 0x5016B245, state: 0xA28BABE8, stride: 3624, cut: 0, area: true },
+  E137: { api: 0x501600F7, state: 0xA26538C4, stride: 3624, cut: 0, area: true }, E142: { api: 0x50155AB7, state: 0xA272C538, stride: 3624, cut: 0, area: true },
+  E140: { api: 0x50155B24, state: 0xA272C58C, stride: 3624, cut: 0, area: true }, E145: { api: 0x501634A9, state: 0xA21C32AC, stride: 3648, cut: 0, area: true },
+  E133: { api: 0x50157948, state: 0xA2AE7D00, stride: 3648, cut: 4, area: true }, E130: { api: 0x5015DEBE, state: 0xA2B3E130, stride: 3648, cut: 4, area: true },
+  E129: { api: 0x50151861, state: 0xA2B22440, stride: 3648, cut: 4, area: true }, E132: { api: 0x5015184F, state: 0xA2B22444, stride: 3648, cut: 4, area: true },
+  E125: { api: 0x50170EEC, state: 0xA2764DDC, stride: 3648, cut: 4, area: false }, E143: null, E146: null, E147: null, E118: null, E122: null, E120: null };
 // The rec view component's state word and standby value (recview; D: E143 entryStandby 0x50c65ff2 -> 0x50c66a25 ->
 // 0x50ab5fe7, E142 0x508f1cee -> 0x508f2721 -> 0x5074b31c, whose word E142's getRecViewState gate 0x5074b283 reads)
 // and, read by form where the trace is not held, E120's (D: the standby entry 0x507913eb -> 0x50791b40 -> 0x50654c29,
@@ -1347,12 +1366,12 @@ const MOUNT_STATE_FOUND = { E143: MOUNT_STATE_E143, E130: 0x62399B24, E122: 0x61
 // E143's own facts: its loader's limits, its menus are ListMenu (src/lab/menu.mjs LIST_MENU) with their memories, its
 // traits and its dial select (src/lab/menu.mjs dialSelect)
 const E143_FACTS = {
-  board: { vector_page: 0x60030000, dpc: { triggers: 0x9B880044, irqs: [53, 54, 55, 56, 57, 58] }, dram_size: 512 << 20 },
+  board: { vector_page: 0x60030000, dpc: { triggers: 0x9B880044, irqs: [53, 54, 55, 56, 57, 58] }, dram_size: 512 << 20, lv_bank: LV_BANK_FOUND.E143 },
   res: { font_limit: E143_LOADER.font[1], string_limit: E143_LOADER.string[1] },
   menu: { list_menu: true, tab_memory: 1881, page_memory: 1882, take: 0x510C2A2E, caller: CALLER_FOUND.E143, task: GUI_TASK_FOUND.E143 },
   kernel: { cpus: 4, handlers: HANDLERS_FOUND.E143, ipi: ipiFound('E143') }, errlog: { entry: ERRLOG_FOUND.E143 }, scpu: { backup: true },
   display: { change_task: true, change_entry: null, queue_word: 0x600432D4, queue_id: 0x88, task_init: 0x501C2F13, init_2nd: null, frame_wait: 0x60043088, timer_sleep: 0x501C2E94,
-    sync: { request: 0x503E4DD5, image_sync: 0x503E50EC, sync_set: 0x50AB43CD, kind: 1, panels: [2] } },
+    sync: { request: 0x503E4DD5, image_sync: 0x503E50EC, sync_set: 0x50AB43CD, kind: 1, panels: [2] }, through: null },
   timer: { reload_less_one: false }, dial: { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC },
   touch_panel: { driver: true }, lens: { mount: true, focal: null, ...LENS_PARTS_FOUND.E143 }, ae_plan: AE_PLAN_FIELDS_E143, gui_events: { animation_end: ANIMATION_END_E143 }, iic: { waits: IIC_FOUND.E143 }, touch_api: { open: TP_OPEN_FOUND.E143 }, shooting: { start: 0x50AE1124, end: 0x50AD7E8A, auto_through: 0x50ABD373 },
   func_direct: { run: 0x51068E37, id: { sp: 28 } }, func_movie: MOVIE_FOUND.E143,
@@ -2028,6 +2047,29 @@ export function factsTests() {
     if (MM_BANK0_FOUND[code]) {
       let mm; try { mm = mmBank0(img); } catch (e) { mm = e.message; }
       ok(same(mm, MM_BANK0_FOUND[code]) && got.board?.dram_size === 512 << 20, `${code}: MM's bank 0 ${hx(mm)}, found ${hx(MM_BANK0_FOUND[code])}; dram_size ${hx(got.board?.dram_size)}, want 512 MiB`);
+    }
+    if (LV_BANK_FOUND[code]) {
+      // the ported body's board has what the rule reads; the controls: the picture's width moved off the element's size,
+      // and the one construction gone, are each refused
+      ok(same(got.board?.lv_bank, LV_BANK_FOUND[code]) && (!FACTS[code] || same(FACTS[code].board.lv_bank, got.board?.lv_bank)),
+        `${code}: board.lv_bank ${hx(got.board?.lv_bank ?? got)}, found ${hx(LV_BANK_FOUND[code])}, ports.mjs ${hx(FACTS[code]?.board.lv_bank)}`);
+      if (code === 'E144') {
+        const at = 0x3EBFA1, refused = (o, value) => { const x = img.slice(at, at + 0x40); x[o] = value; try { return JSON.stringify(lvBank(x)); } catch (e) { return e.message; } };
+        ok(same(lvBank(img.slice(at, at + 0x40)), LV_BANK_FOUND.E144) && /for 1921 x 1080 pixels/.test(refused(8, 0x81)) && /^lvBank: 0 constructions/.test(refused(42, 0x0B)),
+          `${code} control: lvBank on its construction alone, the width 1921, bank 0x0b: ${refused(8, 0x81)}; ${refused(42, 0x0B)}`);
+      }
+    }
+    if (Object.hasOwn(THROUGH_FOUND, code)) {
+      const t = THROUGH_FOUND[code];
+      ok(same(got.display?.through, t) && (!FACTS[code] || same(FACTS[code].display.through, t)) && (!t || (PORTS[code][0x501C3F4D] === t.api && PORTS[code][0xA32DB480] === t.state)),
+        `${code}: display.through ${hx(got.display?.through ?? got)}, found ${hx(t)}, ports.mjs ${hx(FACTS[code]?.display.through)}`);
+      if (code === 'E130') {
+        // the controls: the device mask's test gone, no API; the HDMI word at 80, a layout nobody read, refused
+        const at = 0x15DEBE, w = img.indexOf(0xF8, at + 0x36), x = img.slice(); x[at + 9] = 0xFE;
+        const y = img.slice(); y[w + 2] = 80; y[w + 4] = 84;
+        let said = 'no error'; try { throughApi(y); } catch (e) { said = e.message; }
+        ok(img[w + 2] === 92 && img[w + 4] === 96 && throughApi(x) === undefined && /0x5015debe \(80\)/i.test(said), `${code} control: throughApi without the mask test, with the word at 80: ${said}`);
+      }
     }
     if (Object.hasOwn(TOUCH_INT_FOUND, code)) ok(same(got.touch_int, TOUCH_INT_FOUND[code]), `${code}: touch_int ${hx(got.touch_int ?? got)}, found ${hx(TOUCH_INT_FOUND[code] ?? 'none')}`);
     if (Object.hasOwn(TP_PIN_FOUND, code)) {

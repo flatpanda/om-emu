@@ -233,6 +233,9 @@ export const FAMILIES = {
     // which rule of src/fw/facts.mjs reads the bodies' dram_size: 'mm-bank0' (mmBank0, mmDramSize); the other families
     // none ('gui': dramSize, the end of the GUI's first OSD bank)
     dram_rule: 'mm-bank0',
+    // the live view's bank (MM's 0x0a: src/dev/bus.mjs, src/lab/display.mjs): five elements of 5568 x 2160 YC422 pixels
+    // (the pool construction 0x50533dc1, D; src/fw/facts.mjs lvBank, which reads the same on E146 and E147)
+    lv_bank: { base: 0x98D4D800, size: 0x16F0800, count: 5, area: [5568, 2160] },
     // the flash library's run-time window: null (E143 runs it from its image) or {base, size, image: [file offset,
     // length, at]} (RAM holding that part of the main block at base + at)
     library: null,
@@ -335,7 +338,7 @@ export const FAMILIES = {
     imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, cic: UNKNOWN, dspeng: UNKNOWN, imgpipe: UNKNOWN,
     // per body, read by src/fw/facts.mjs (coreByte; resetHead's library and preload rows; vectorPage: 0x6003xxxx on
     // E144, 0x6041xxxx on the 0x60400020 bodies, X; dramSize: 256 MiB on E144, 512 MiB on the 0x60400020 bodies, X)
-    core_byte: UNKNOWN, library: UNKNOWN, preload: UNKNOWN, vector_page: UNKNOWN, dram_size: UNKNOWN,
+    core_byte: UNKNOWN, library: UNKNOWN, preload: UNKNOWN, vector_page: UNKNOWN, dram_size: UNKNOWN, lv_bank: UNKNOWN,
     // E143's scratch DRAM is dense E144 .bss (thousands of references in 0x620B..0x621B and 0x6231..0x6236): the
     // lab's scratch is a lab region outside the DRAM. The bodies at E144's base and at 0x60020020 load E143's scratch
     // DRAM as densely, the four at 0x60400020 (E133, E130, E129, E132) hardly at all (X: a census of `fc xx imm32`),
@@ -463,7 +466,7 @@ export const FAMILIES = {
     // tp_int: read per body by src/fw/facts.mjs touchIntPin (docs/hle-gaps/4.4.md 4.4.7)
     scpu_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN,
     imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, cic: UNKNOWN, dspeng: UNKNOWN, imgpipe: UNKNOWN,
-    core_byte: UNKNOWN, library: UNKNOWN, preload: UNKNOWN, vector_page: UNKNOWN, dram_size: UNKNOWN,
+    core_byte: UNKNOWN, library: UNKNOWN, preload: UNKNOWN, vector_page: UNKNOWN, dram_size: UNKNOWN, lv_bank: UNKNOWN,
     // E143's scratch DRAM holds E122's icons record (the loader's destination 0xa1fa6c00, 0x730a00 bytes decoded: X,
     // src/fw/facts.mjs resLoader and resources.mjs record): the lab's scratch is E144's lab region, which E118, E120
     // and E122 load no more of than E143 and E144 do (a few stray `fc xx imm32` matches per 64 KiB, X: a census)

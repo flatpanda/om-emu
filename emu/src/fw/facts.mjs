@@ -9,7 +9,7 @@ import {
   INDEX_READ, LOADER_SPAN, GUI_TAKE_E143, GUICALLER_E143, GUI_TASK_E143, STATE_LOG_E143, STATE_TABLE_E143,
   SET_CONNECT_E143, SWITCH_READER_E143,
   MENU_STATE_NAMES, ICON_RETURN_E143, ICON_TABLE_E143, ICON_AUX_E143, API_OBJECT_E143, GUI_DEVICES_E143,
-  GPI_TEXT_CALLBACK_E143, DISPLAY_TASK_INIT_E143, OLYQEWR_E143, VSC_LEVEL_WORDS, CBS_E143, ERRLOG_E143,
+  GPI_TEXT_CALLBACK_E143, DISPLAY_TASK_INIT_E143, THROUGH_E143, OLYQEWR_E143, VSC_LEVEL_WORDS, CBS_E143, ERRLOG_E143,
   HANDLER_TABLE_E143, IPI_DESC_E143, IPI_REGS_E143, IPI_POST_E143,
   LEVEL_POST_RETURN_E143, LEVEL_FUNC_E143, KCB0_E143, INIT_TASK_E143, OLYQERD_E143, DISPLAY_LOOP_E143, DISPLAY_REPLIES_E143,
   UI_IN_E143, UI_IN_FLAG_E143, UI_IN_POST_E143, UI_IN_SINK_E143, POWER_OFF_E143, POWER_LATER_E143,
@@ -7007,6 +7007,70 @@ export function mmDramSize({ base, block }, gui) {
   return end - 0xA0000000;
 }
 
+// The live view's bank, MM's 0x0a (board fact 'lv_bank': src/dev/bus.mjs backs it, src/lab/display.mjs puts S-SCENE's
+// frame in its first element). MM's init constructs each picture bank from its count and geometry: `mov COUNT,d0; mov
+// d0,(4,sp); clr d0; mov d0,(8,sp); mov WIDTH,d0; mov d0,(12,sp); mov HEIGHT,d0; mov d0,(16,sp); mov BYTES,d0; mov
+// d0,(20,sp); mov POOL,a0; mov BASE,d0; mov SIZE,d1; mov 0xa00,a1; call`, the handle the bank << 8 (D: E143 0x50533dc1,
+// E144 0x503ebfa1). One such site in each of the 19 images (X): 5568 x 2160 at 0x98d4d800 on E143, E146 and E147, 4128 x
+// 2160 at 0xfaaf7400 on E139, E134 and E125, 1920 x 1080 on the others, at 0xdec39800 (E144, E148, E137, E142, E140,
+// E145), 0xbe33d3c0 (E133, E130), 0xbe2ab3c0 (E129), 0xbe2773c0 (E132), 0xbe47d3c0 (E118, E120) and 0xae47d3c0 (E122).
+// The size is the picture's own, WIDTH x HEIGHT x BYTES with two bytes a pixel, on all of them. Returns {base, size,
+// count, area: [width, height]}; throws for none or several, or where the size is not the picture's.
+const LV_BANK_CALL = [0x80, null, 0x42, 0x04, 0x00, 0x42, 0x08, 0x2c, null, null, 0x42, 0x0c, 0x2c, null, null, 0x42, 0x10,
+  0x80, 0x02, 0x42, 0x14, 0xfc, 0xdc, null, null, null, null, 0xfc, 0xcc, null, null, null, null, 0xfc, 0xcd, null, null, null, null,
+  0x25, 0x00, 0x0a];
+export function lvBank(img) {
+  const hits = [];
+  for (let p = img.indexOf(0x80); p >= 0 && p + LV_BANK_CALL.length < img.length; p = img.indexOf(0x80, p + 1)) {
+    if (bytesAt(img, p, LV_BANK_CALL) && (img[p + LV_BANK_CALL.length] === 0xcd || img[p + LV_BANK_CALL.length] === 0xdd)) hits.push(p);
+  }
+  if (hits.length !== 1) throw new Error(`lvBank: ${hits.length} constructions of MM's bank 0x0a, want 1${hits.length ? `: ${hits.map((p) => h8(0x50000000 + p)).join(', ')}` : ''}`);
+  const [p] = hits, area = [img[p + 8] | img[p + 9] << 8, img[p + 13] | img[p + 14] << 8];
+  const base = u32(img, p + 29), size = u32(img, p + 35), count = img[p + 1];
+  if (!count || size !== 2 * area[0] * area[1] || base + count * size > 2 ** 32) throw new Error(`lvBank: ${h8(0x50000000 + p)} constructs ${count} x 0x${size.toString(16)} at ${h8(base)} for ${area.join(' x ')} pixels of two bytes`);
+  return { base, size, count, area };
+}
+
+// The through-image API of the bodies with the kind-2 VSC (fact 'display.through', src/lab/display.mjs live_view): the
+// function that takes the live view's request (a0) and hands it to each open channel's worker, and the display state
+// record its attach fills, whose first word is the channel's IMG1 address. The API opens `mov a0,a3; mov (a3),d3; cmp
+// 0,d3; beq; btst -256,d3; beq` (the device mask, refused outside 1..0xff) and, for the HDMI bit, reads the request's
+// word at N beside its bytes at N + 4 (`mov (N,a3),d0; mov N+4,a1; add a3,a1`; D: E144 0x5017256e with N 96, E130
+// 0x5015debe with 92, E125 0x50170eec with 88): one such function in each of the 13 images, none in the other six (X).
+// N tells the request's layout, E143's where it is 96: the coordinate, the element's size, the source, the target and its
+// place at 40, 44, 48, 52 and 56 (D: E144 0x50184223). At 92 the coordinates start `cut` = 4 bytes earlier (D: E130's
+// scaled attach 0x502040ae reads them at 36, 40, 44, 48 and 52), at 88 they do and the element's size is not among them
+// (`area` false; D: E125's 0x5017ee53 reads 36, 40, 44 and 48, and nothing it defaults to 1920 x 1080). The state record is indexed by the channel as `udfu01 STRIDE,dn; add STATE,..`:
+// the one of 3000 to 4200 bytes with 40 places or more (62 to 77 of them; the next has 16, X), 3624 bytes or 3648 where
+// E143's has 3112. Returns {api, state, stride, cut, area}, or undefined where no function has the form; throws for several,
+// or for no one record.
+const THROUGH_OPEN = [0x93, 0x7f, 0xaf, 0x00, 0xc8, null, 0xfc, 0xef, 0x00, 0xff, 0xff, 0xff, 0xc8, null];
+export function throughApi(img) {
+  const hits = [];
+  for (let p = img.indexOf(0x93); p >= 0 && p + 0x90 < img.length; p = img.indexOf(0x93, p + 1)) {
+    if (!bytesAt(img, p, THROUGH_OPEN)) continue;
+    const at = new Set();
+    for (let q = p + THROUGH_OPEN.length; q < p + 0x90; q++) if (bytesAt(img, q, [0x95, null, 0xf1, 0x7d])) at.add(img[q + 1]);
+    for (let q = p + THROUGH_OPEN.length; q < p + 0x90; q++) if (bytesAt(img, q, [0xf8, 0x03, null]) && at.has(img[q + 2] + 4)) { hits.push([p, img[q + 2]]); break; }
+  }
+  if (!hits.length) return undefined;
+  if (hits.length > 1 || ![96, 92, 88].includes(hits[0][1])) throw new Error(`throughApi: ${hits.map(([p, n]) => `${h8(0x50000000 + p)} (${n})`).join(', ')} have the form, want one with the word at 96, 92 or 88`);
+  const records = new Map();
+  for (let p = img.indexOf(0xfb); p >= 0 && p + 20 < img.length; p = img.indexOf(0xfb, p + 1)) {
+    const stride = img[p + 2] | img[p + 3] << 8;
+    if ((img[p + 1] & 0xfc) !== 0x14 || stride < 3000 || stride > 4200) continue;
+    for (let q = p + 4; q < p + 14; q++) {
+      if (img[q] !== 0xfc || ((img[q + 1] & 0xf8) !== 0xd0 && (img[q + 1] & 0xfc) !== 0xc0)) continue;
+      const state = u32(img, q + 2);
+      if (state >>> 28 === 0xA) records.set(`${stride} ${state}`, (records.get(`${stride} ${state}`) ?? 0) + 1);
+      break;
+    }
+  }
+  const state = [...records].filter(([, n]) => n >= 40).map(([k]) => k.split(' ').map(Number));
+  if (state.length !== 1) throw new Error(`throughApi: ${state.length} state records the display driver indexes by its channel, want 1`);
+  return { api: 0x50000000 + hits[0][0], state: state[0][1], stride: state[0][0], cut: hits[0][1] === 96 ? 0 : 4, area: hits[0][1] !== 88 };
+}
+
 // The application's module-9 state reads (fact 'app.module9_readers', src/lab/camapp.mjs S-TAKEOVER): the return
 // addresses of the calls of MODULE_STATE_GET (E143's 0x50ab5780, at its place in the build) that `mov 9,d0` (80 09)
 // directly precedes, call or calls, d16 or d32. E144 22 and E139 22, each the list src/fw/models.mjs gave by hand (D,
@@ -7878,13 +7942,13 @@ export function readFacts({ img, family, resLoad }) {
   facts.errlog = { entry: errlogEntry(img) };
   facts.scpu = { backup: scpuBackup(img) };
   const frame = frameWait(img), sleep = timerSleep(img), sync = displaySync(img);
-  const taskInit = displayTaskInit(img), faceColour = faceColourSet(img);
+  const taskInit = displayTaskInit(img), faceColour = faceColourSet(img), through = throughApi(img);
   facts.display = {
     change_task: displayChangeTask(img), change_entry: displayChangeEntry(img), ...displayQueue(img),
     ...(taskInit !== undefined && { task_init: taskInit }),
     init_2nd: displayInit2nd(img),
     frame_wait: frame ?? null, ...(sleep !== undefined && { timer_sleep: sleep }),
-    sync: sync ?? null, ...(faceColour !== undefined && { face_colour: faceColour }),
+    sync: sync ?? null, ...(faceColour !== undefined && { face_colour: faceColour }), through: through ?? null,
   };
   const lessOne = timerReloadLessOne(img);
   if (lessOne !== undefined) facts.timer = { reload_less_one: lessOne };
@@ -7933,6 +7997,7 @@ export function readFacts({ img, family, resLoad }) {
   facts.gui = guiCanvas(img);
   if (family.dram_rule !== 'mm-bank0' && family.dram_rule !== 'gui') throw new Error(`readFacts: board dram_rule ${JSON.stringify(family.dram_rule)} has no rule here`);
   facts.board.dram_size = family.dram_rule === 'mm-bank0' ? mmDramSize(mmBank0(img), facts.gui) : dramSize(facts.gui);
+  facts.board.lv_bank = lvBank(img);
   const recview = recViewStandby(img);
   facts.recview = recview ?? null;
   facts.touch_int = touchIntWait(img) ?? null;
@@ -7962,7 +8027,8 @@ export function readFacts({ img, family, resLoad }) {
 // mount state's setter stores for medium 4 (mountState, 'mount-setter'); the touch panel's open by its
 // trace or its form (touchOpen, 'open-rule'); the display task init as the function that creates the DISPLAY queue
 // (displayTaskInit, 'queue-init'); the face plane's colour setter at the one that loads its trace (faceColourSet,
-// 'cpdata-trace'); the lens driver's attach and valid flags at lens 0's words where it keeps a word per lens
+// 'cpdata-trace'); the through-image API by its form and the display state at the record its driver indexes (throughApi,
+// 'th-form'); the lens driver's attach and valid flags at lens 0's words where it keeps a word per lens
 // (lensWords, 'lens-words'), its aperture derive at the function that copies the apertures (lensAperture,
 // 'aperture-copy').
 export function rulePlaces(facts) {
@@ -7983,6 +8049,7 @@ export function rulePlaces(facts) {
     ...(facts.touch_api ? [[TP_OPEN_E143, { to: facts.touch_api.open, how: 'open-rule' }]] : []),
     ...(facts.display.task_init !== undefined ? [[DISPLAY_TASK_INIT_E143, { to: facts.display.task_init, how: 'queue-init' }]] : []),
     ...(facts.display.face_colour !== undefined ? [[FACE_COLOUR_SET_E143, { to: facts.display.face_colour, how: 'cpdata-trace' }]] : []),
+    ...(facts.display.through ? ['api', 'state'].map((k) => [THROUGH_E143[k], { to: facts.display.through[k], how: 'th-form' }]) : []),
     ...(facts.lens.flags ? ['attach', 'valid'].map((k) => [LENS_DRIVER_E143.flags[k], { to: facts.lens.flags[k], how: 'lens-words' }]) : []),
     ...(facts.lens.aperture !== null ? [[LENS_APERTURE_E143, { to: facts.lens.aperture, how: 'aperture-copy' }]] : []),
   ]);

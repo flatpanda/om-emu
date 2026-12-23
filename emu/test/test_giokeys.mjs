@@ -1,5 +1,5 @@
-// UI_IN's GIO key pins (src/dev/gio.mjs, board gio_keys; src/lab/play.mjs H-GIOKEYS and S-GPIO-TP's call-site answers;
-// docs/hle-gaps/4.7.md 4.7.21, 4.7.26), on E143, E146 and E147 (BODIES; bin/test.mjs runs E146 and E147 in their
+// UI_IN's GIO key pins (src/dev/gio.mjs, board gio_keys; src/lab/play.mjs H-GIOKEYS and the touch driver's reads;
+// docs/hle-gaps/4.7.md 4.7.21, 4.7.26, 4.7.52), on E143, E146 and E147 (BODIES; bin/test.mjs runs E146 and E147 in their
 // own processes):
 //   gioKeysUnits    (firmware: the body's image, no session) the key init's table read from its bytes names its pins
 //                   for group 1's bits (E143 and E146: 18, 47, 20, 48, 49, 108, 25, 131 for bits 0..7 and eight IO
@@ -12,9 +12,16 @@
 //                   and one whose loops disagree on the key count
 //   gioKeysSession  a play session's start: H-GIOKEYS in use, the key init run, the pins at the idle image's levels
 //                   in group 1's old state, every pin armed with none pending and its IRQ attached at level 5; with
-//                   the mutant no-uiininit no pin armed. A tap on the TFT gives HFW its PRESS (S-GPIO-TP answered at the
-//                   driver's reads). Evidence of the native path: pin 18 (OK) taken low and back high decodes OK's
+//                   the mutant no-uiininit no pin armed. A tap on the TFT gives HFW its PRESS (S-GPIO-TP not used).
+//                   Evidence of the native path: pin 18 (OK) taken low and back high decodes OK's
 //                   press 0x02000004 and release 0x02010004 through the pins' interrupt and UI_IN's own callback
+//   gioTouchPins    the touch driver's reads of pins 48, 49 and 108 at the pins' own levels (4.7.52), a tap at each
+//                   position the lab's monitor inputs give, the levels read back after each of the driver's four calls:
+//                   at the start (1, 1, 0) PRESS inside the down sample's step and CLICK, S-GPIO-TP neither listed nor
+//                   hooked; the monitor closed (49 at 0) the reports read and no gesture; open again as at the start;
+//                   rotated (1, 1, 1) the PRESS held in the driver's queue past the lift, then PRESS and CLICK.
+//                   Control: the mutant gpio-tp-ones (S-GPIO-TP's answers): listed, the pin 108 at 0 and read as 1, the
+//                   start's PRESS held as when rotated
 //   gioPressSession a play session's key inputs of group 1 through the pins (H-GIOKEYS' inputs, play.mjs gio_push):
 //                   AF-ON (0x000b) down sets its pin low, makes no S-KEYBITS push, and UI_IN decodes and forwards
 //                   EV_PRESS 0x0200000b (an EV name the application's tables give) once its callback has pushed; up,
@@ -41,7 +48,7 @@
 //                   with config0, where a store to +0 keeps its bits but bit 4, which reads the level. Controls: E145's
 //                   board (no touch panel) gives no tp_int, a pin 110 not given a level starts low, its type-1 bit
 //                   held, and a store to +0 of a pin not given config0 is refused
-//   node emu/test/test_giokeys.mjs [units|groups|touchint|session|press]
+//   node emu/test/test_giokeys.mjs [units|groups|touchint|session|touchpins|press]
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 // E143's (D): the GIO driver's pin table, its slot table and interrupt records (the port's places of them on the
@@ -290,13 +297,13 @@ export async function gioKeysSession() {
     ok(armed(gio).every(Boolean) && gio.pins.every((p, i) => !gio.pinPending(i)), `every pin armed, none pending: ${gio.pins.map((p, i) => `${p.pin} ${h8(gio.pinStatus(i))}/${h8(gio.pinEnable(i))}`).join(', ')}`);
     ok(gio.pins.length === BOARD.gio_keys.pins.length + 1 && gio.has(BOARD.tp_int.pin), `the key pins and the touch INT modelled: ${gio.pins.map((p) => p.pin).join(' ')}`);
     ok(gio.pins.every((p) => lab.nk.intc.level(p.irq) === 1 << 5 && lab.sim.u32(IRQ.HANDLER_TABLE + 4 * p.irq) !== 0), `the pins' IRQs attached at level 5: ${gio.pins.map((p) => `${p.irq}:${lab.nk.intc.level(p.irq).toString(16)}`).join(' ')}`);
-    // a tap: the touch driver accepts it (S-GPIO-TP at its reads)
+    // a tap: the touch driver accepts it at the pins' levels
     const g0 = lab.gestures.length;
     for (const action of ['down', 'up']) s.touch(action, ...TAP);
     s.idle_slice(lab.lab_time() + 500e6);
     while (s.pending_touch()) s.touch_gui_step();
     const gestures = lab.gestures.slice(g0).map((g) => [g.name, g.x, g.y]);
-    ok(gestures.some(([n, x, y]) => n === 'PRESS' && x === TAP[0] && y === TAP[1]) && s.gpio_tp_answered > 0, `the tap's gestures ${JSON.stringify(gestures)}, S-GPIO-TP answers ${s.gpio_tp_answered}`);
+    ok(gestures.some(([n, x, y]) => n === 'PRESS' && x === TAP[0] && y === TAP[1]) && s.gpio_tp_native && s.gpio_tp_answered === undefined, `the tap's gestures ${JSON.stringify(gestures)}, the pins' own levels ${s.gpio_tp_native}, S-GPIO-TP answers ${s.gpio_tp_answered}`);
     // OK through its pin: low, then high again, with lab time between
     const codes = (level) => { const n0 = lab.uiin_decoded.length; gio.setLevel(OK_PIN, level); s.step('WAIT:100'); return lab.uiin_decoded.slice(n0).map(([, c]) => c); };
     const down = codes(0), up = codes(1);
@@ -305,6 +312,52 @@ export async function gioKeysSession() {
   await session('no-uiininit', (pl, s, lab) => {
     const gio = lab.sim.m.devices.gio_keys;
     ok(!pl.stand_ins_in_use().includes('H-GIOKEYS') && !armed(gio).some(Boolean), `control (no-uiininit): no key pin armed (${keyPins(gio).map((i) => h8(gio.pinEnable(i))).join(' ')})`);
+  });
+  return t;
+}
+
+// The touch driver's pins (play.mjs GPIO_TP_READS: 48, 49, 108 for the queue, 49 for the gate) at their own levels
+const TP_PINS = [48, 49, 108];
+export async function gioTouchPins() {
+  const t = tester(), { ok } = t;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  if (!BODIES[MODEL]) return t;
+  const { GPIO_TP_READS } = await import('../src/lab/play.mjs');
+  // a tap: its gestures [name, x, y], whether the PRESS came inside the down sample's step, the reports read, and the
+  // values [pin, d0] the driver's calls returned (at each call's return: the native read's or the stand-in's)
+  const tap = (s, lab, reads) => {
+    const g0 = lab.gestures.length, r0 = lab.tp_reads.length;
+    reads.length = 0;
+    s.touch('down', ...TAP);
+    const soon = lab.gestures.slice(g0).some((g) => g.name === 'PRESS');
+    s.touch('up', ...TAP);
+    s.idle_slice(lab.lab_time() + 500e6);
+    while (s.pending_touch()) s.touch_gui_step();
+    return { gestures: lab.gestures.slice(g0).map((g) => [g.name, g.x, g.y]), soon, reports: lab.tp_reads.length - r0, reads: reads.slice() };
+  };
+  const watch = (lab) => { const reads = []; for (const [at, pin] of GPIO_TP_READS) lab.observe(at + 7, (l, r) => reads.push([pin, r.d0 >>> 0]), 'obs-tp-pin'); return reads; };
+  const TAPPED = JSON.stringify([['PRESS', ...TAP], ['CLICK', ...TAP]]), show = (x) => JSON.stringify(x);
+  const levels = (lab) => TP_PINS.map((p) => lab.sim.m.devices.gio_keys.getLevel(p));
+  const own = (r, lv) => TP_PINS.filter((p, i) => r.reads.some(([q]) => q === p) && r.reads.every(([q, v]) => q !== p || v === lv[i]));
+  await session(null, (pl, s, lab) => {
+    const reads = watch(lab), set = (id, v) => { s.switch_input(id, v); s.idle_slice(lab.lab_time() + 500e6); };
+    ok(s.gpio_tp_native === true && s.gpio_tp_answered === undefined && !pl.stand_ins_in_use().includes('S-GPIO-TP'), `S-GPIO-TP not used: native ${s.gpio_tp_native}, answers ${s.gpio_tp_answered}`);
+    const at = (what, want, pins, check) => {
+      const lv = levels(lab), r = tap(s, lab, reads);
+      ok(show(lv) === show(want) && show(own(r, lv)) === show(pins) && r.reports >= 2 && check(r), `${what}: levels ${lv}, ${show(r)}`);
+    };
+    at('the start', [1, 1, 0], TP_PINS, (r) => show(r.gestures) === TAPPED && r.soon);
+    set('monitor', 0);
+    at('the monitor closed', [1, 0, 0], [49], (r) => !r.gestures.length);
+    set('monitor', 1);
+    at('open again', [1, 1, 0], TP_PINS, (r) => show(r.gestures) === TAPPED && r.soon);
+    set('rotate', 1);
+    at('rotated', [1, 1, 1], TP_PINS, (r) => show(r.gestures) === TAPPED && !r.soon);
+  });
+  await session('gpio-tp-ones', (pl, s, lab) => {
+    const reads = watch(lab), lv = levels(lab), r = tap(s, lab, reads);
+    ok(!s.gpio_tp_native && s.gpio_tp_answered > 0 && pl.stand_ins_in_use().includes('S-GPIO-TP') && lv[2] === 0 && r.reads.every(([, v]) => v === 1) && show(r.gestures) === TAPPED && !r.soon,
+      `control (gpio-tp-ones): S-GPIO-TP's answers ${s.gpio_tp_answered}, levels ${lv}, ${show(r)}`);
   });
   return t;
 }
@@ -359,7 +412,7 @@ const bytesHexOf = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
   let failed = 0;
-  for (const [name, fn] of [['units', gioKeysUnits], ['groups', gioGroupUnits], ['touchint', gioTouchIntUnits], ['session', gioKeysSession], ['press', gioPressSession]]) {
+  for (const [name, fn] of [['units', gioKeysUnits], ['groups', gioGroupUnits], ['touchint', gioTouchIntUnits], ['session', gioKeysSession], ['touchpins', gioTouchPins], ['press', gioPressSession]]) {
     if (which !== 'all' && which !== name) continue;
     const r = await fn();
     console.log(`UI_IN's GIO key pins, ${name}: ${r.checks - r.bad.length}/${r.checks}`);

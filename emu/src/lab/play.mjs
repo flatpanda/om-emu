@@ -396,12 +396,16 @@ export const tpIntModelled = () => boardKnows('tp_int') && !(boardKnows('scpu_li
 const HFW_STATUS = [[A(0x50B76FE3), [16, 225]], [A(0x50B7706B), [128, 226]], [A(0x50B770F3), [1, 227]], [A(0x50B7717C), [32, 228]],
   [A(0x50B77205), [256, 229]], [A(0x50B77297), [64, 230]], [A(0x50B77320), [4096, 300]]];
 const GPIO_TP = [[48, 0x9B880E00], [49, 0x9B880E40], [108, 0x9B883E80]], GPIO_TP_PAGE = 0x9B880000;
-// S-GPIO-TP where the board's GIO key pins model 48, 49 and 108 (gio_keys, E143, E146, E147; src/dev/gio.mjs): there the pins
-// hold UI_IN's levels (H-GIOKEYS: the idle image's 1, 1, 0 for 0x2403, 0x2402, 0x2401, A-MONPINS-2; 0, 1, 0 with the
-// mutant monpins-selfie), at which the touch driver accepts no touch, and the stub's presets would not be read. The driver's four reads of them, the pin read
-// 0x5000297f called at 0x501e485a, 0x501e4864, 0x501e486e (`mov 48 / 49 / 108,d0` before each) and 0x501e4bbd (49),
-// the only calls of it with these pins in the image (D: a byte scan), are answered 1 at the call instead
-const GPIO_TP_READS = [[A(0x501E485A), 48], [A(0x501E4864), 49], [A(0x501E486E), 108], [A(0x501E4BBD), 49]], PIN_READ = A(0x5000297F);
+// The driver's four reads of the pins on E143, E146 and E147: the pin read 0x5000297f called at 0x501e485a, 0x501e4864,
+// 0x501e486e (`mov 48 / 49 / 108,d0` before each) and 0x501e4bbd (49), the only calls of it with these pins in the image
+// (D: a byte scan). What each decides (D, docs/hle-gaps/4.7.md 4.7.52): 49 alone gates a touch (0x501e4b95: at 0 "TP9"
+// "GIO LOW", and at UI_IN's 0x2402 closed "TP7" "TFT CLOSE"); all three at 1 (0x501e4854) put a PRESS, and what follows
+// it, in the gesture queue for 10 periods, else the gesture goes to HFW at once. There the board models the pins
+// (gio_keys, src/dev/gio.mjs) and H-GIOKEYS sets them to UI_IN's levels (1, 1, 0 at A-MONPINS-2's start; the monitor's
+// inputs move them, gio_push), so the reads run natively and S-GPIO-TP is not used. It stays where the board models
+// none of them (the presets), and where the key init has not set the levels (the mutant no-uiininit) or as the control
+// (the mutant gpio-tp-ones, the path before 4.7.52), as the answer 1 at the four calls
+export const GPIO_TP_READS = [[A(0x501E485A), 48], [A(0x501E4864), 49], [A(0x501E486E), 108], [A(0x501E4BBD), 49]], PIN_READ = A(0x5000297F);
 const GESTURES = new Map([[1, 'LIFTOFF'], [16, 'PRESS'], [32, 'CLICK'], [64, 'DCLICK'], [128, 'LONGPRESS'], [256, 'SLIDE'], [4096, 'FLICK']]);
 export const BGDRAW = A(0x50B3DCCA);
 const BGDRAW_CALLERS = [A(0x510C9A07), A(0x510C9CF5)];
@@ -2907,15 +2911,17 @@ export class PlaySession extends N.NavSession {
     this.touch_index = null;                          // S-TOUCHMAP's index: the first whose message is the touch message
     for (let i = 1; i <= 334 && this.touch_index === null; i++) if (lab.message_for(i) === TOUCH_MESSAGE) this.touch_index = i;
     if (this.touch_index === null) throw new PlayError(`S-TOUCHMAP: no sendEvent index for the touch message 0x${TOUCH_MESSAGE.toString(16)} in the event map`);
-    const allow = [...D.STUB_PAGES.map((p) => [p, 0x1000]), [GPIO_TP_PAGE, 0x1000]];
+    const gio = lab.sim.m.devices.gio_keys, modelled = GPIO_TP.filter(([pin]) => gio?.has(pin));
+    if (modelled.length && modelled.length !== GPIO_TP.length) throw new PlayError(`S-GPIO-TP: the board's GIO key pins model ${modelled.map(([p]) => p).join(', ')} of the touch driver's ${GPIO_TP.map(([p]) => p).join(', ')}`);
+    // the pins' own levels, where the key init has run on them (4.7.52); else S-GPIO-TP
+    this.gpio_tp_native = modelled.length > 0 && !!this.uiin_init?.keys && this.opts.mutant !== 'gpio-tp-ones';
+    if (modelled.length && !this.gpio_tp_native) this.gpio_tp_reads();
+    const allow = [...D.STUB_PAGES.map((p) => [p, 0x1000]), ...(this.gpio_tp_native ? [] : [[GPIO_TP_PAGE, 0x1000]])];
     const a = new Uint8Array(12 * allow.length);
     allow.forEach(([p, n], i) => a.set(pack('<III', p, n, 1), 12 * i));
     lab.sim.write(D.STUB + 0x100, a);
     // (H-IOEXPTASK's channel page, allowed before at its bring-up: again, in the first free entry)
     if (this.ioexp_task) allowIndexPage(lab.sim, this.ioexp_task.index, (what) => new PlayError(`H-IOEXPTASK: ${what}`));
-    const gio = lab.sim.m.devices.gio_keys, modelled = GPIO_TP.filter(([pin]) => gio?.has(pin));
-    if (modelled.length && modelled.length !== GPIO_TP.length) throw new PlayError(`S-GPIO-TP: the board's GIO key pins model ${modelled.map(([p]) => p).join(', ')} of the touch driver's ${GPIO_TP.map(([p]) => p).join(', ')}`);
-    if (modelled.length) this.gpio_tp_reads();
     const presets = [...D.STUB_PRESETS, ...(modelled.length ? [] : GPIO_TP.map(([, addr]) => [addr, 0x10]))];
     const pr = new Uint8Array(16 * presets.length);
     presets.forEach(([ad, v], i) => pr.set(pack('<IIII', ad, v, 0, 1), 16 * i));

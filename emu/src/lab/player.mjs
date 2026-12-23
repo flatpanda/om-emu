@@ -585,7 +585,7 @@ export class Player {
     if ((a.device ?? 'tft') === 'evf' && a.x_mutant !== 'evf-store-after-open') used.push('H-STOREFIRST');   // :2521
     if (!a.no_bgdraw) used.push('S-BGDRAW');
     if (this.idle === 'wall') used.push('H-IDLE');
-    if (a.touch !== 'off') used.push('H-TPINIT', ...(this.session?.tp_start === false ? [] : ['H-TPSTART']), 'S-TPREG', this.session?.lab?.tp_int ? 'A-TPINT' : 'S-TPINT', 'S-GPIO-TP', 'H-TOUCHGAP');   // A-TPINT: the INT on GIO pin 110 (play.mjs tp_int_check)
+    if (a.touch !== 'off') used.push('H-TPINIT', ...(this.session?.tp_start === false ? [] : ['H-TPSTART']), 'S-TPREG', this.session?.lab?.tp_int ? 'A-TPINT' : 'S-TPINT', ...(this.session?.gpio_tp_native ? [] : ['S-GPIO-TP']), 'H-TOUCHGAP');   // A-TPINT: the INT on GIO pin 110 (play.mjs tp_int_check)
     if (a.touch === 'gui' && !this.session?.app_touch) used.push('S-CAFWD', 'S-TOUCHMAP');   // not where the application forwards them (play.mjs app_touch)
     used.push(a.us_clock === 'reads' ? 'H-USCOUNT' : 'A-USLAB');                              // the us clock from the reset
     const mtime = this.machine_time();

@@ -2030,6 +2030,17 @@ if (take("UI_IN's GIO key pins")) {
   [...gg.bad, ...gt.bad, ...gu.bad, ...gs.bad, ...gp.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += gg.bad.length + gt.bad.length + gu.bad.length + gs.bad.length + gp.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the touch driver's reads of pins 48, 49 and 108 at the pins' own levels (docs/hle-gaps/4.7.md 4.7.52; test_giokeys.mjs
+// touchpins, E143 here, E146 and E147 in their own processes), the control the mutant gpio-tp-ones (S-GPIO-TP)
+if (take("the touch driver's pins")) {
+  const { gioTouchPins } = await import('../test/test_giokeys.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_giokeys.mjs', import.meta.url).pathname, 'touchpins'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const tp = await gioTouchPins(), others = await Promise.all(runs.map(async ([m, p]) => [m, await p]));
+  console.log(`the touch driver's pins: E143 ${tp.checks - tp.bad.length}/${tp.checks}; ${others.map(([m, r]) => `${m} ${r.status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  tp.bad.forEach((x) => console.log('  ', x));
+  others.filter(([, r]) => r.status !== 0).forEach(([m, r]) => console.log(`   ${m}: ${(r.stdout + r.stderr).trim()}`));
+  bad += tp.bad.length + others.filter(([, r]) => r.status !== 0).length;
+}
 // the 12-40 on the mount (S-LENS, or natively with S-LENSMCU) and the camera's own exposure plan (S-EXPOSE)
 if (take("lens and exposure plan (S-EXPOSE) in play")) {
   const { exposeSessions } = await import('../test/test_expose.mjs');

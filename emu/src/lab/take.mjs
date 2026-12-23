@@ -81,7 +81,8 @@
 //               drives (0x503ae440, its call's return 0x503ae4ea): accepted (0), then the frames the driver would take,
 //               one per UHS_FRAME_NS: the frame's number in its result, bit 1 (start) of each plane's slot, at the next
 //               frame bit 2 (end) of each, until the module's stop is taken; then the completion (UHS_E143's comment).
-//               Each picture is the lab's at TAKE_PROXY's event 0x0408003b for its shot (proxy_shot)
+//               Each picture is the lab's at TAKE_PROXY's event 0x0408003b for its shot (proxy_shot). SH1's request only:
+//               SH2's (and Pro Capture SH2's) has more slots and is refused by name (UHS_E143's comment)
 //   S-THRTAKEOVER (control camapp 3) the through image capability's state word (0x60362b38, CapThr_ThroughImage's
 //               "entryState": a byte scan finds only its getter 0x50bcccc9 and its setter 0x50bcecb8 naming it) set to
 //               0x01010202 through that setter, as the boot take-over (API 70405, 0x50adffda) sets it together with
@@ -397,6 +398,8 @@ let TAKE_PROXY_QUEUES = { 0xC5: 'TAKE_PROXY_EXEC', 0xC6: 'TAKE_PROXY_POST' };
 //              slot's own code (UHS_SLOT at UHS_SLOT_AT: E143 +744, E146 and E147 +804). A six-entry table keys the open frames by it
 //              (0x503c2555, -1 the free mark) and the stop is taken only at a frame whose number is not 0 (0x503ad287)
 //   mode       TAKE_MAIN's still kind, 4 in StlUhs and at its end: what HsContEnd's entry (0x503b58fa) tests
+// SH2's request (X at MF: the slots 0x200 mask 1, 0x300, 0x400 and 0xa00 mask 3 too, 0xb00 mask 0x63) is refused: when
+// the driver sends 0xb00's bits 0x20 and 0x40, which change the frame's packets (0x503af327, 0x503af372), is not read (?)
 // A frame's end also asks BC for the frame's exposure figures (command 50, 0x506ddefb), whose completion 0x506de11b
 // gives the frame back; the driver's completion waits for it (0x503c2345): S-TAKEBC answers it, its figures as they are
 const UHS_E143 = { from: A(0x503AE4EA), stopped: A(0x62A49350), mode: A(0x62A4AF8A), kind: 4, number: 40, rate: 28 };
@@ -764,7 +767,7 @@ export class TakeProbe {
       const at = sim.u32(q + 76 + 4 * (n - 1)) >>> 0, mask = sim.u32(q + 128 + 4 * (n - 1)) >>> 0;
       if (at && mask) slots.push({ ev: n << 8, at: disasm(at), mask });
     }
-    if (!cb || !slots.some((s) => s.ev === 0xB00) || slots.some((s) => (s.mask & 3) !== 3) || this.uhs) throw new TakeError(`S-UHSCAP: StlUhs's request 7 at ${h8(q)} has the completion ${h8(cb)} and the slots ${slots.map((s) => `${h8(s.ev)}: ${h8(s.at)} mask ${h8(s.mask)}`).join(', ') || 'none'}${this.uhs ? ', with the last burst still open' : ''}: not the request read`);
+    if (!cb || !slots.some((s) => s.ev === 0xB00) || slots.some((s) => (s.mask & ~0x10) !== 3) || this.uhs) throw new TakeError(`S-UHSCAP: StlUhs's request 7 at ${h8(q)} has the completion ${h8(cb)} and the slots ${slots.map((s) => `${h8(s.ev)}: ${h8(s.at)} mask ${h8(s.mask)}`).join(', ') || 'none'}${this.uhs ? ', with the last burst still open' : ''}: not SH1's request, the one read`);
     const code = sim.read(runtime(slots.find((s) => s.ev === 0xB00).at) + UHS_SLOT_AT, UHS_SLOT.length);
     if (!UHS_SLOT.every((v, i) => v === null || code[i] === v)) throw new TakeError(`S-UHSCAP: StlUhs's 0xb00 slot has another form on this body: ${Array.from(code, (b) => b.toString(16).padStart(2, '0')).join(' ')}`);
     const number = ((sim.u32(q + code[2]) >>> 0) + (code[6] | code[7] << 8) + UHS_E143.number) >>> 0;

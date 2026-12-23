@@ -654,6 +654,8 @@ export class Player {
     if (pipe?.zero_quants) used.push('A-IMGPIPE-13');                                       // a quantization table entry of 0 in it
     if (pipe?.work_runs) used.push('A-IMGPIPE-14');                                         // the view decode's picture in its work buffer
     if (pipe?.partial_runs) used.push('A-IMGPIPE-15');                                      // a reduction with a remainder (the enlarged view's navigator)
+    if (pipe?.turned_runs) used.push('A-IMGPIPE-16');                                       // a turned output (Rotate, a picture with an Orientation)
+    if (pipe?.rounded_runs) used.push('A-IMGPIPE-17');                                      // one from a row's end that is no multiple of 16 pixels
     if (pipe?.texture_runs) used.push('S-PIPETEX', 'A-IMGPIPE-1');                          // the texture program (E147's Grainy Film)
     if (this.session?.camapp?.play_faces) used.push('S-PLAYFACE', 'A-PLAYFACE-1');           // the play module's face detection answered (E146, E147)
     if (this.session?.camapp?.erased) used.push('H-OBJDEL');                                 // a picture erased in playback (camapp.mjs)

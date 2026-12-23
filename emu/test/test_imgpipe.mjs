@@ -42,7 +42,8 @@
 //   prefilter, the enlarged view's, 4.8.40), and
 //   also into the image format 3079's two planes (E146's and E147's face detection, docs/hle-gaps/4.3.md 4.3.42: the
 //   luma a byte a pixel, the chroma plane's rows the even rows' Cb Cr pairs, nothing beside either) and its refusals
-//   (the chroma plane's address not written, the planes overlapping); S-PIPETEX's texture program (E147's Grainy Film
+//   (the chroma plane's address not written, the planes overlapping), and with its output turned (docs/hle-gaps/4.8.md
+//   4.8.41: +0x8c4 1 to 3, scaled and without the map, against the test's own turns, and the refusals); S-PIPETEX's texture program (E147's Grainy Film
 //   texture build, docs/hle-gaps/4.3.md 4.3.49): a run with no pixel written and the memory program's end, and its
 //   refusals (the stages' page under another mask A, the memory program's input code, another destination size, a
 //   source off the bus's memory, a word not written); the memory program through the reduction unit and the encode
@@ -54,7 +55,7 @@
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
-import { RUN_NS, P, J } from '../src/dev/imgpipe.mjs';
+import { RUN_NS, P, J, TURN } from '../src/dev/imgpipe.mjs';
 import { jpegOfFrame, decodeJpeg } from '../src/lab/jpeg.mjs';
 import { decodeJpeg as refDecode } from '../refs/jpeg.mjs';
 
@@ -871,6 +872,60 @@ export function imgpipeUnits() {
     }
     pmem(words(20, cy)); plain();
     ok(refused(/leaves the source's/, mgo), `the memory program from a part of its source: a part outside the picture is refused: ${said.slice(said.indexOf('('))}`);
+  }
+  // the output's directions (docs/hle-gaps/4.8.md 4.8.41; X: the playback wizard's Rotate): +0x8c4 1, 2 and 3 with the
+  // start address where the library's packing puts it (0x5047f15d..0x5047f225), to 80 x 48 and, with ends that are no
+  // multiple of 16 pixels and an x, to 60 x 36 at x 8, and the program without the map (A 0x80001: 80 x 48 of the
+  // 160 x 96 buffer, 1:1). Expected: the test's own quarter turns, applied one after another to the straight run's
+  // pixels, each with its pair's chroma. Controls: the direction 0 at the same addresses' upright corner gives other
+  // bytes, and a fourth direction, the mirror bit, a turn in 3079 and a copy larger than its source are refused
+  {
+    const pixels = (out, dw, dh) => Array.from({ length: dh }, (_, y) => Array.from({ length: dw }, (_, x) => { const o = 2 * (y * dw + x), p = 2 * (y * dw + (x & ~1)); return [out[o], out[p + 1], out[p + 3]]; }));
+    const quarter = (g) => g[0].map((_, x) => g.map((row) => row[x]).reverse());                       // clockwise
+    const turned = (out, dw, dh, dir) => { let g = pixels(out, dw, dh); for (let k = { 0: 0, 1: 1, 3: 2, 2: 3 }[dir]; k > 0; k--) g = quarter(g); return g; };
+    const fits = { 80: pe.out, 60: expectedView(fpic, 60, 36, null).out };
+    const copied = new Uint8Array(2 * 80 * 48);
+    for (let y = 0; y < 48; y++) for (let x = 0; x < 80; x++) {
+      const [cy, cb, cr] = fpic.components, o = 2 * (y * 80 + x);
+      copied[o] = cy.samples[y * cy.width + x]; copied[o + 1] = (x & 1 ? cr : cb).samples[y * cb.width + (x >> 1)];
+    }
+    const TROW = 256, tsent = new Uint8Array(TROW * 96 + 64).fill(0x5a);
+    const run = (dir, dw, dh, x, copy, over = {}) => {
+      const e = expectedView(fpic, dw, dh, dw === 80 ? ptaps : null), [tw, th] = dir === 1 || dir === 2 ? [dh, dw] : [dw, dh];
+      const start = dir === 1 ? (tw >> 4) * 32 : dir === 2 ? (th - 1) * TROW : dir === 3 ? (th - 1) * TROW + ((x + tw) >> 4) * 32 : 0;
+      bus.write(MDST - 32, tsent);
+      const t1 = clock.t, skip = copy ? [P.cx, P.cy, P.ccx, P.ccy, P.ax, P.ay, P.axy, P.ayx, P.cax, P.cay, P.pf, P.pfx, P.pfx2, P.pfy, P.pfy2, P.pf_b, P.pfx_b, P.pfx2_b, P.pfy_b, P.pfy2_b] : [];
+      pmem({ [P.ax]: e.ax, [P.ay]: e.ay, [P.cax]: e.ax, [P.cay]: e.ay, [P.x0]: Math.trunc((e.ax * -(dw - 1)) / 2), [P.y0]: Math.trunc((e.ay * -(dh - 1)) / 2), [P.dcx]: -((dw - 1) << 11), [P.dcy]: -((dh - 1) << 11),
+        [P.dst_size]: dh << 16 | dw, [P.dst_last]: (dh - 1) << 16 | (dw - 1), [P.dst_x]: x, [P.dst]: (MDST + start) >>> 4, [TURN.dir]: dir, [TURN.mirror]: 0, ...over }, { skip });
+      if (copy || dw !== 80) { const a = copy ? 0x80001 : 0x80201; wr(0x004, a); wr(0x250, a); }
+      return { t1, tw, th };
+    };
+    const check = (dir, dw, dh, x, copy) => {
+      const { t1, tw, th } = run(dir, dw, dh, x, copy);
+      mgo(); clock.advance(t1 + RUN_NS);
+      const got = mem(MDST - 32, tsent.length), src = copy ? copied : fits[dw], want = turned(src, dw, dh, dir), straight = pixels(src, dw, dh), last = u.last();
+      let wrong = 0, spilled = 0, plain = 0;
+      for (let i = 0; i < got.length; i++) {
+        const o = i - 32 - 2 * x, r = Math.floor(o / TROW), k = o - r * TROW, c = k >> 1;
+        if (r < 0 || r >= th || c >= tw) { if (got[i] !== 0x5a) spilled++; continue; }
+        const part = k & 1 ? (c & 1 ? 2 : 1) : 0;
+        if (got[i] !== want[r][c & ~(k & 1)][part]) wrong++;
+        if (got[i] !== straight[r]?.[c & ~(k & 1)]?.[part]) plain++;
+      }
+      ack(); end();
+      ok(wrong === 0 && spilled === 0 && plain > 0 && last.turn === dir && last.dst === MDST + 2 * x && last.dst_width === tw && last.dst_height === th && !!last.full === !!copy,
+        `the output's direction ${dir}${copy ? ', without the map' : ''}: ${dw} x ${dh} as ${tw} x ${th} from pixel ${x}, the test's own turns (${wrong} bytes differ, ${spilled} beside them; ${plain} from the upright picture's)`);
+    };
+    const [n16, n17] = [u.turned_runs, u.rounded_runs];
+    for (const dir of [1, 2, 3]) { check(dir, 80, 48, 0, false); check(dir, 60, 36, 8, false); check(dir, 80, 48, 0, true); }
+    ok(u.turned_runs === n16 + 9 && u.rounded_runs === n17 + 2, `the turned runs are counted (${u.turned_runs - n16} of 9), those from an end rounded to 16 pixels apart (${u.rounded_runs - n17} of 2)`);
+    for (const [name, re, dir, copy, over] of [['a fourth direction', /direction 0x00000004/, 2, false, { [TURN.dir]: 4 }], ['the mirror bit', /mirror 0x00000001/, 0, false, { [TURN.mirror]: 1 }],
+      ['a turn into the image format 3079', /in the image format 3079/, 2, false, { [P.format]: 0x1000007 }],
+      ['a copy larger than its source', /copy's destination .* against the source's/, 2, true, { [P.dst_size]: 200 << 16 | 80, [P.dst_last]: 199 << 16 | 79 }]]) {
+      run(dir, 80, 48, 0, copy, over);
+      ok(refused(re, mgo), `the output's direction: ${name} is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+    }
+    wr(TURN.dir, 0); wr(TURN.mirror, 0);
   }
   // the same program into the image format 3079 (+0x8b8 0x1000007): the luma plane at MDST, rows of 128 bytes (+0x8ac
   // in units of 128 pixels), the chroma plane at +0xb574 << 4 with half the rows

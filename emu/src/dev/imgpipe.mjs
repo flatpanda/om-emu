@@ -94,6 +94,20 @@
 //           ((x + w) / 16) * 2 16-byte units past the row (0x5047f1bb..0x5047f201). I: that the unit starts each row
 //           there. The model writes each row 2x bytes on; an odd x (the builders clear bit 0), one of more than 16
 //           bits, one that leaves the pitch, and any for the two planes of 3079 (none seen) are refused
+//   +0x8c4 the output's direction, bits 7..6 of the destination's image format, and +0x8b4 its bit 5 (0x5047ec62..7b;
+//           the page writer 0x50482b9d copies both on every set-up): docs/hle-gaps/4.8.md 4.8.41. The source is turned
+//           on its way out, its sizes +0xb5a0 and +0xb5ac staying the unturned ones, and the packing puts +0xb560 at
+//           the corner the first pixel goes to (0x5047f15d..0x5047f225, for the low nibbles 1 and 2 of +0x8b8 alone):
+//             0  the first row (with +0x8b4 1 the last: upside down)
+//             1  the first row, height / 16 units of 32 bytes on (0x5047f18e): the right end, a quarter turn clockwise
+//             2  row width - 1 (0x5047f1ae): the lower left corner, a quarter turn counterclockwise
+//             3  row height - 1, (x + width) / 16 units on (0x5047f1bb; with +0x8b4 1 the first row): a half turn
+//           X: the wizard's Rotate gives 2, 3, 1 and 0 at its four UPs, and the view of a file so marked 2. A start at
+//           the right names the pixel past the row's last (D: height, not height - 1). A-IMGPIPE-16 (I): a turned pair
+//           takes the chroma of the source pair its even pixel comes from. A-IMGPIPE-17 (I): where width or height is
+//           not a multiple of 16 (X: the half turn's 900) the address is that end rounded down to 32 bytes, and the
+//           unit still fills the rectangle the request names. +0x8b4 1 (none seen), another direction and a turn into
+//           the format 3079 (whose address the packing leaves at the first row) are refused
 // The limited stream (docs/hle-gaps/4.1.md 4.1.51; X: PLAY of a file above 0x40000 bytes): the play module's loader reads
 // a file in pieces of 0x40000 (0x518a4f55) and has the view decoded once the first is in memory. The request's +40 (the
 // issue block's +20, 0x5048f3b1..ba) then holds the bytes there, -1 for the whole file; the codec's packing writes it to
@@ -194,6 +208,11 @@
 //           the prefilter takes its neighbours from the source past the part's edge (docs/hle-gaps/4.8.md 4.8.40)
 //           With A 0x80301 (bit 8, the prefilter; X: OK in playback's scale of the full-size picture, below) the
 //           prefilter's words are written as the decode's and taken as the decode's (A-IMGPIPE-2).
+//           With A 0x80001 (docs/hle-gaps/4.8.md 4.8.41; X: the view of a picture with an Orientation, decoded to 600 x
+//           400 and then turned into the through image's bank) neither: the packing leaves the map off where the
+//           source's part is the destination's size and there is no cross term (0x50478395..0x504783dc), so the picture
+//           passes 1:1 from +0xb550's first pixel (A-IMGPIPE-6). +0xb548 is the source buffer's size (X: 608 x 416
+//           around the 600 x 400), which may pass the destination's
 // The full-size decode and its scale (docs/hle-gaps/4.3.md 4.3.38; X, E143 under camapp 3: OK in single playback, before
 // the playback wizard is drawn): the decode's go and words with masks A 0x80001, B 0x100001, C 0x107 (A bits 8 and 9
 // clear: the set-up writes neither the prefilter's nor the map's page), the destination the source's size (+0xb5a0 =
@@ -367,6 +386,8 @@ const MEM_B = [0x100001, 0x101001];
 // its mask A: without the prefilter (a ratio of 1 or less), or with it (A bit 8; X: the full-size picture scaled to
 // the view after OK in playback, docs/hle-gaps/4.3.md 4.3.38)
 const MEM_A = [0x80201, 0x80301], MEM_PF = 0x100;
+// or with neither the prefilter nor the map (A bits 8 and 9 clear): the source 1:1 (docs/hle-gaps/4.8.md 4.8.41)
+const MEM_A_FULL = 0x80001;
 const MEM_PF_NEED = [P.pf, P.pfx, P.pfx2, P.pfy, P.pfy2, P.pf_b, P.pfx_b, P.pfx2_b, P.pfy_b, P.pfy2_b];
 const MEM_GO = [[0x034, 0x100001], [0x03c, 0], [0x0cc, 0], [0x024, 0x80000], [0x220, 1], [0x13c, END_BIT], [0x0e8, 0x100000]];
 const MEM_INPUT = [[0x470, 0x10000], [0x474, 0x76543210], [0x47c, 4], [0x480, 1], [0x484, 0x10000]];
@@ -384,6 +405,10 @@ const FORMAT_3074 = 2, PITCH_UNIT = 64, STREAM_ONE = 2, MODE_422 = 1;
 // 0x5047ed32..0x5047ed54), a luma plane of a byte a pixel from +0xb560 << 4 and a chroma plane of half its rows from
 // +0xb574 << 4 at the same pitch, +0x8ac bits 16..3 in units of 128 pixels (0x5047efb4..0x5047eff7); A-IMGPIPE-7
 const FORMAT_3079 = 7, DST2 = 0xb574, PITCH_BYTES = 128;
+// the output's direction and its mirror bit (above; 4.8.41): the source's quarter turn clockwise, counterclockwise and
+// its half turn. Not in P: the set-up writes the whole page, and a bare 0 is the straight output
+export const TURN = { dir: 0x8c4, mirror: 0x8b4 };
+const CW = 1, CCW = 2, HALF = 3;
 // the prefilter's mode: 0x500 with bit 0 (x) and bit 1 (y), or 0x100 with neither (0x504e23fd); its taps make 128
 const PF_ON = 0x500, PF_OFF = 0x100, PF_SUM = 128;
 // the stream is read from memory in pieces of this size until its EOI, up to the limit
@@ -433,6 +458,20 @@ function resample(ys, cbs, crs, w, cw, { dw, dh, ax, ay, x0, y0, bytes }) {
   return out;
 }
 
+// A-IMGPIPE-16: the 3074 rows `out` of dw x dh turned (dir CW, CCW or HALF), {out, w, h}: each pixel's luma from where
+// the turn puts it, a pair's chroma from the source pair its even pixel comes from
+function turn(out, dw, dh, dir) {
+  const [w, h] = dir === HALF ? [dw, dh] : [dh, dw], to = new Uint8Array(2 * w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const sx = dir === CW ? y : dw - 1 - (dir === CCW ? y : x), sy = dir === CW ? dh - 1 - x : dir === CCW ? x : dh - 1 - y;
+    const o = 2 * (y * w + x), at = 2 * (sy * dw + sx), pair = 2 * (sy * dw + (sx & ~1));
+    to[o] = out[at];
+    if (x & 1) continue;
+    to[o + 1] = out[pair + 1]; to[o + 3] = out[pair + 3];
+  }
+  return { out: to, w, h };
+}
+
 export class ImgPipe {
   // cfg: the board's imgpipe {base, codec, irq}; bus: the machine's om1.bus (src/dev/bus.mjs)
   constructor(machine, clock, intc, bus, cfg) {
@@ -448,12 +487,14 @@ export class ImgPipe {
     this.feed = null;                  // a limited stream in progress: {addr, bytes (those given so far), kind, stops}
     this.waiting = false;              // the codec stopped at the stream's limit
     this.runs = 0; this.touched = false;
-    this.direct_runs = 0; this.memory_runs = 0; this.full_runs = 0;   // the direct and the memory program's runs (A-IMGPIPE-3, A-IMGPIPE-4)
+    this.direct_runs = 0; this.memory_runs = 0; this.full_runs = 0;   // the direct and the memory program's runs (A-IMGPIPE-3, A-IMGPIPE-4), those without the map (A-IMGPIPE-6)
     this.planar_runs = 0;              // the runs into the image format 3079's two planes (A-IMGPIPE-7)
     this.reduced_runs = 0;             // the decodes through the reduction unit (A-IMGPIPE-8)
     this.partial_runs = 0;             // the runs through it whose source is not a whole number of its blocks (A-IMGPIPE-15)
     this.work_runs = 0;                // the view decodes whose picture went to the work buffer too (A-IMGPIPE-14)
     this.offset_runs = 0;              // the runs into a destination with an x (A-IMGPIPE-9)
+    this.turned_runs = 0;              // the runs whose output is turned (A-IMGPIPE-16)
+    this.rounded_runs = 0;             // those whose start at the right end is rounded to 32 bytes (A-IMGPIPE-17)
     this.limited_runs = 0;             // the decodes started on a part of the stream (A-IMGPIPE-10)
     this.part_runs = 0;                // the memory program's runs from a part of their source (the index view's copies)
     this.texture_runs = 0;             // S-PIPETEX: the texture program's runs (no pixel written)
@@ -535,7 +576,7 @@ export class ImgPipe {
       }
       if (off >= 0x300 && off !== P.limit0) return no('a unit\'s word written while the codec waits for the rest of its stream');
     }
-    if (off === GO.at(-1)[0] && value === 0 && this.written.has(0x004) && (MEM_A.includes(this.r(0x004)) || this.texture()) && this.written.has(0x014) && this.written.has(0x01c)
+    if (off === GO.at(-1)[0] && value === 0 && this.written.has(0x004) && (MEM_A.includes(this.r(0x004)) || this.r(0x004) === MEM_A_FULL || this.texture()) && this.written.has(0x014) && this.written.has(0x01c)
       && this.r(0x01c) === 0 && (this.r(0x014) === MEM_B[0] || (this.r(0x014) === MEM_B[1] && this.r(0x004) === MEM_A[1]))) {
       // the memory program's go, or the texture program's (S-PIPETEX)
       if (this.busy()) return no('a start while a run is in progress');
@@ -819,14 +860,25 @@ export class ImgPipe {
     return typeof out === 'string' ? out : { ...out, ax, ay, x0, y0, x1, y1, whole };
   }
   // The output unit's words for a destination of dw x dh: its address, pitch and row bytes, or the reason they are refused
-  // (and for the image format 3079 its chroma plane: c {dst, rows}); `bytes` is a row of the resampled 3074 pairs
+  // (and for the image format 3079 its chroma plane: c {dst, rows}); `bytes` is a row of the resampled 3074 pairs. With
+  // a direction (dir; `rounded`: A-IMGPIPE-17) dst is the turned rectangle's first row, found back from the corner
   output(dw, dh) {
     const r = (o) => this.r(o), fmt = r(P.format) & 0x10f;
     if (fmt !== FORMAT_3074 && fmt !== FORMAT_3079) return `the output's format word ${hex8(r(P.format))}: only the image formats 3074 and 3079 are modelled`;
     // A-IMGPIPE-9: the row starts x pixels on
     const x = r(P.dst_x);
     if (x >>> 16 || (x & 1) || (x && fmt !== FORMAT_3074)) return `the destination's x ${hex8(x)}${fmt === FORMAT_3074 ? '' : ' in the image format 3079'}: only an even pixel of the image format 3074's rows is modelled`;
-    const dst = ((r(P.dst) << 4) + 2 * x) >>> 0, pitch = ((r(P.pitch) >>> 3) & 0x3fff) * PITCH_BYTES, bytes = dw * 2;
+    const dir = r(TURN.dir), pitch = ((r(P.pitch) >>> 3) & 0x3fff) * PITCH_BYTES, bytes = dw * 2;
+    if (dir > HALF || r(TURN.mirror) !== 0 || (dir && fmt !== FORMAT_3074)) return `the output's direction ${hex8(dir)} and mirror ${hex8(r(TURN.mirror))}${fmt === FORMAT_3074 ? '' : ' in the image format 3079'}: only the turns 0 to 3 of the image format 3074 are modelled`;
+    if (dir) {
+      const [tw, th] = dir === HALF ? [dw, dh] : [dh, dw], end = dir === CW ? tw : dir === HALF ? x + tw : 0;
+      const dst = (r(P.dst) << 4) - (dir === CW ? 0 : (th - 1) * pitch) - (end >> 4) * 32 + 2 * x >>> 0, used = 2 * tw;
+      if (tw & 1) return `the turned picture's ${tw} x ${th}: an odd width in pixel pairs is not modelled`;
+      if (pitch < used + 2 * x) return `turned rows of ${used} bytes${x ? ` from pixel ${x}` : ''} at a pitch of ${pitch}`;
+      if (!this.bus.span(dst, (th - 1) * pitch + used)) return `the turned destination's ${th} rows of ${used} bytes from ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
+      return { dw, dh, dst, pitch, bytes, x, dir, rounded: (end & 15) !== 0 || (dir === HALF && x !== 0) };
+    }
+    const dst = ((r(P.dst) << 4) + 2 * x) >>> 0;
     // the bytes a row of a plane takes: 3074's pairs, 3079's luma (and its chroma's Cb Cr pairs) a byte a pixel
     const used = fmt === FORMAT_3079 ? dw : bytes;
     const fits = (a, rows) => { const last = a + (rows - 1) * pitch; return this.bus.span(a, used) && this.bus.span(last, used) && this.bus.span(a, last + used - a); };
@@ -839,11 +891,20 @@ export class ImgPipe {
     if (c.dst < dst + dh * pitch && dst < c.dst + c.rows * pitch) return `the chroma plane ${hex8(c.dst)} overlaps the luma plane ${hex8(dst)}`;
     return { dw, dh, dst, pitch, bytes, c };
   }
-  // The run's writes for the resampled 3074 rows `out` (bytes a row): as they are for 3074; for 3079 the luma plane
+  // The run's writes for the resampled 3074 rows `out` (bytes a row): as they are for 3074, or turned (the record's
+  // dst_width and dst_height are then the picture's as it lies in memory); for 3079 the luma plane
   // and the chroma plane, A-IMGPIPE-7 (I): each chroma row the Cb Cr pairs of the destination's even row (Cb first, as
   // in 3074's pairs)
   pend(rec, out, map) {
     if (map.x) { rec.dst_x = map.x; this.offset_runs += 1; }
+    if (map.dir) {
+      const t = turn(out, map.dw, map.dh, map.dir);
+      Object.assign(rec, { turn: map.dir, dst_width: t.w, dst_height: t.h });
+      this.turned_runs += 1;
+      if (map.rounded) this.rounded_runs += 1;
+      this.pending = { rec, out: t.out, row: 2 * t.w };
+      return;
+    }
     if (!map.c) { this.pending = { rec, out, row: map.bytes }; return; }
     const { dw, dh, bytes, c } = map, y = new Uint8Array(dw * dh), uv = new Uint8Array(dw * c.rows);
     for (let j = 0; j < dh; j++) for (let x = 0; x < dw; x++) y[j * dw + x] = out[j * bytes + 2 * x];
@@ -855,6 +916,21 @@ export class ImgPipe {
     this.planar_runs += 1;
     this.pending = { rec, out: y, row: dw, c: { dst: c.dst, rows: c.rows, out: uv } };
   }
+  // The map of a program without the map unit (A-IMGPIPE-6: the source 1:1 from its first pixel) and the output unit's
+  // words for a destination of dw x dh, or the reason they are refused
+  unmapped(dw, dh, what) {
+    const r = (o) => this.r(o);
+    if (s32(r(P.dcx)) !== -((dw - 1) << 11) || s32(r(P.dcy)) !== -((dh - 1) << 11)) return `the ${what}'s centres ${hex8(r(P.dcx))}, ${hex8(r(P.dcy))} are not the destination's`;
+    const out = this.output(dw, dh);
+    return typeof out === 'string' ? out : { ...out, ax: 4096, ay: 4096, x0: 0, y0: 0, x1: (dw - 1) << 12, y1: (dh - 1) << 12 };
+  }
+  // the memory program's without the map, from a source buffer of w x h
+  copyMap(w, h) {
+    const r = (o) => this.r(o), dw = r(P.dst_size) & 0xffff, dh = r(P.dst_size) >>> 16;
+    if (!dw || !dh || (dw & 1) || dw > w || dh > h || r(P.dst_last) !== (((dh - 1) << 16) | (dw - 1)) >>> 0) return `the copy's destination ${hex8(r(P.dst_size))} / ${hex8(r(P.dst_last))} against the source's ${w} x ${h}`;
+    const map = this.unmapped(dw, dh, 'copy');
+    return typeof map === 'string' ? map : { ...map, whole: dw === w && dh === h };
+  }
   // The full-size decode (docs/hle-gaps/4.3.md 4.3.38; the unit masks A 0x80001, B 0x100001, C 0x107: neither the
   // prefilter nor the map): the resizer's destination is the source's size and its centres the destination's, and the
   // codec's picture reaches it pixel for pixel (A-IMGPIPE-6: with the map unit off the resizer passes its source 1:1;
@@ -864,10 +940,8 @@ export class ImgPipe {
     const { width: w, height: h, components: [cy, cb, cr] } = pic;
     const dw = r(P.dst_size) & 0xffff, dh = r(P.dst_size) >>> 16;
     if (dw !== w || dh !== h || r(P.dst_last) !== (((h - 1) << 16) | (w - 1)) >>> 0) return `the full-size decode's destination ${hex8(r(P.dst_size))} / ${hex8(r(P.dst_last))} is not the source's ${w} x ${h}`;
-    if (s32(r(P.dcx)) !== -((w - 1) << 11) || s32(r(P.dcy)) !== -((h - 1) << 11)) return `the full-size decode's centres ${hex8(r(P.dcx))}, ${hex8(r(P.dcy))} are not the destination's`;
-    const out = this.output(w, h);
-    if (typeof out === 'string') return out;
-    const map = { ...out, ax: 4096, ay: 4096, x0: 0, y0: 0 };
+    const map = this.unmapped(w, h, 'full-size decode');
+    if (typeof map === 'string') return map;
     this.runs += 1;
     this.full_runs += 1;
     this.pend({ n: this.runs, t_ns: this.clock.t, full: true, stream: r(P.stream) >>> 0, bytes: pic.bytes, width: w, height: h, work, dst: map.dst, pitch: map.pitch, dst_width: w, dst_height: h,
@@ -883,8 +957,8 @@ export class ImgPipe {
     const bad = MEM_GO.filter(([o, v]) => !this.written.has(o) || r(o) !== v);
     if (bad.length || this.written.has(0x0c8)) return `the memory program's go ${bad.map(([o]) => `+0x${o.toString(16)} ${hex8(r(o))}`).join(', ')}${this.written.has(0x0c8) ? ', +0xc8 written' : ''}: only 0x5048198b's go without the codec is modelled`;
     if (this.started) return 'the codec\'s start in a program without the codec';
-    const pfon = (r(0x004) & MEM_PF) !== 0, pre = r(0x014) === MEM_B[1];
-    const need = [...MEM_NEED, ...(pfon ? MEM_PF_NEED : []), ...(pre ? Object.values(PRE) : [])].filter((o) => !this.written.has(o));
+    const pfon = (r(0x004) & MEM_PF) !== 0, pre = r(0x014) === MEM_B[1], copy = r(0x004) === MEM_A_FULL;
+    const need = [...MEM_NEED.filter((o) => !(copy && MAP_PF.has(o))), ...(pfon ? MEM_PF_NEED : []), ...(pre ? Object.values(PRE) : [])].filter((o) => !this.written.has(o));
     if (need.length) return `the memory program's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
     if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
     const ibad = MEM_INPUT.filter(([o, v]) => r(o) !== v);
@@ -896,7 +970,7 @@ export class ImgPipe {
     if (!this.bus.span(src, (h - 1) * spitch + sbytes)) return `the source's ${h} rows of ${sbytes} bytes from ${hex8(src)} (pitch ${spitch}) are not on the bus's memory`;
     // the map; with the reduction unit its source is the reduced picture, so it is read below, and a part of a source
     // that is reduced is refused there (none seen)
-    let map = pre ? null : this.map(w, h, true);
+    let map = pre ? null : copy ? this.copyMap(w, h) : this.map(w, h, true);
     if (typeof map === 'string') return map;
     // A bit 8: the prefilter, as in the decode (A-IMGPIPE-2)
     const f = pfon ? this.filters() : [null, null];
@@ -934,9 +1008,10 @@ export class ImgPipe {
     if (!whole) this.part_runs += 1;
     this.runs += 1;
     this.memory_runs += 1;
+    if (copy) this.full_runs += 1;
     if (red) this.reduced_runs += 1;
     if (red?.partial) this.partial_runs += 1;
-    this.pend({ n: this.runs, t_ns: this.clock.t, memory: true, src, src_pitch: spitch, width: w, height: h, work: null, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
+    this.pend({ n: this.runs, t_ns: this.clock.t, memory: true, ...(copy ? { full: true } : {}), src, src_pitch: spitch, width: w, height: h, work: null, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
       step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [fx, fy], ...(red ? { reduction: red.codes, reduced: red.size } : {}), ...(whole ? {} : { part: true }) }, resample(sy, sb, sr, rw, cw, at), map);
     this.due = this.clock.t + RUN_NS;
     return null;

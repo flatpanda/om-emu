@@ -2697,7 +2697,7 @@ export class CamApp {
     if (layout === null) this.log.push([kind, 'still information: the build\'s converter is of a form the rule does not read (fact play.still null): no focal length or ISO']);
     else {
       put(info + layout.focal.at, layout.focal.size === 2 ? '<H' : '<I', img?.focal_mm ? Math.round(img.focal_mm * 10) : 0);
-      put(info + layout.iso.at, layout.iso.size === 2 ? '<H' : '<I', cap ? cap.iso : 0);
+      put(info + layout.iso.at, layout.iso.size === 2 ? '<H' : '<I', cap ? Math.round(cap.iso) : 0);   // (S-EXPOSE's is 3.125 x 2^Sv: rarely whole)
     }
     this.log.push([kind, `getStillInfo: ${img ? `image ${this.play_cur + 1}, ${date.join('-')} (clock status ${img.clock?.status ?? '-'}), ${size.join('x')}, ${img.focal_mm ?? '-'} mm` : 'no image'}`]);
   }

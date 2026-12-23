@@ -1473,6 +1473,16 @@ if (take("menu row state and cursor memory")) {
   [...mu.bad, ...ms.bad].forEach((x) => console.log('  ', x));
   bad += mu.bad.length + ms.bad.length;
 }
+// canExecute's restriction table (test_canexec.mjs, E143): refs/restrict.mjs's refusals and controls on the image, then
+// the firmware's answers for the rows of tabs 1..7 with the defaults, five changed settings and three changed state
+// words, and seven menu pages' builder answers and label styles
+if (take("canExecute")) {
+  const { canExecUnits, canExecSession } = await import('../test/test_canexec.mjs');
+  const cu = await canExecUnits(), cs = await canExecSession();
+  console.log(`canExecute: the evaluation ${cu.checks - cu.bad.length}/${cu.checks}; the sessions ${cs.checks - cs.bad.length}/${cs.checks}`);
+  [...cu.bad, ...cs.bad].forEach((x) => console.log('  ', x));
+  bad += cu.bad.length + cs.bad.length;
+}
 // bin/nav.mjs's session: its bring-up's checks by the body's rules, OPEN at the build's index of E143's message to the
 // state named SS_MENU/ID_ST_MENU, DOWN, MENU, MENU, in nav's default time mode with no WAIT, the menu fields by rule;
 // bin/nav.mjs itself without --time (navCli); E143 here, the bodies of NAV_BODIES each in a process of its own, four

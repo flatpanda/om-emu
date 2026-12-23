@@ -890,6 +890,15 @@ if (take("patch overlays")) {
   [...pu.bad, ...ps.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += pu.bad.length + ps.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the consumers of the ND info for step 7, number 128 (test/test_ndinfo.mjs, analysis/nd128/README.md): bin/session.mjs
+// with the call op on E143 and on E146, one after the other
+if (take("ND info for step 7 (E143, E146)")) {
+  const { ndInfo } = await import('../test/test_ndinfo.mjs');
+  const r = ndInfo();
+  console.log(`ND info for step 7 (E143, E146): ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // caduceus-ep7's edits.json (src/fw/patch.mjs): the reader's rules on synthetic blocks, then each pinned release found
 // under ~/.om-emu/thirdparty/caduceus-ep7 (OM_THIRDPARTY) on E142 in a process of its own: pins, the patched blocks,
 // the flipped-expect controls and a --patch session to the menu (SKIPPED without the release's files)

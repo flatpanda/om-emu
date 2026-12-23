@@ -1914,6 +1914,9 @@ export class CamApp {
     lab._sync_send = (h, r) => {
       const q = r.d0 & 0xFFFF;
       if (q === fileq || q === uioutq || q === audq) return lab.passthrough(r);   // FILECLBK, UI_OUT and AUD_MAIN reply natively
+      // PLAY_MAIN too, where the play module runs (H-PLAYSTART): the index view's copy of its page to the plane, the
+      // play API's PLAY_EXEC command 10 (0x518a96e3; docs/hle-gaps/4.8.md 4.8.37), was answered here undone
+      if (this.play_native && q === apiQueues().PLAY_EXEC) { this.log.push(['playsync', `queue ${q} cmd ${r.d1} from ${where(r.mdr)}`]); return lab.passthrough(r); }
       if (!this.module_queues.has(q)) {
         try { return own(h, r); } catch (e) { if (!/its receiver does not run in the lab/.test(e.message)) throw e; }
       }

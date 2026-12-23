@@ -407,6 +407,16 @@ if (take("the play module native per body")) {
   [...pb.bad, ...pe.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += pb.bad.length + pe.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// playback's index view under control camapp 3 on E143 (test_playindex.mjs, docs/hle-gaps/4.8.md 4.8.37): three
+// pictures, PLAY and the main dial's -1 detent; the frame composes with each picture's thumbnail in its cell; the control
+// with the page's copy undone (E146's and E147's by OM_EMU_MODEL, by hand)
+if (take("playback's index view (E143)")) {
+  const { playIndexSession } = await import('../test/test_playindex.mjs');
+  const r = await playIndexSession(), c = await playIndexSession({ undone: true });
+  console.log(`playback's index view (E143): ${r.checks - r.bad.length}/${r.checks}; the control: ${c.checks - c.bad.length}/${c.checks}`);
+  [...r.bad, ...c.bad].forEach((x) => console.log('  ', x));
+  bad += r.bad.length + c.bad.length;
+}
 // the image library's pre-reduction codes 3 in a play on E143 (test_playmod.mjs playLargeSession, H-TESTFRAME,
 // docs/hle-gaps/4.1.md 4.1.48): a 3240 x 2160 picture, PLAY with the codes 1 and INFO with the codes 3 through the
 // reduction unit, the job's kind 10 at the packing's fixed-taps branch, which is not taken

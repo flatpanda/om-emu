@@ -617,7 +617,7 @@ export class Player {
     if (!a.no_bgdraw && !this.session?.lab?.bgdraw_native) used.push('S-BGDRAW');     // (control camapp 3: native)
     if (this.idle === 'wall') used.push('H-IDLE');
     if (a.touch !== 'off') used.push('H-TPINIT', ...(this.session?.tp_start === false ? [] : ['H-TPSTART']), 'S-TPREG', this.session?.lab?.tp_int ? 'A-TPINT' : 'S-TPINT', ...(this.session?.gpio_tp_native ? [] : ['S-GPIO-TP']), 'H-TOUCHGAP');   // A-TPINT: the INT on GIO pin 110 (play.mjs tp_int_check)
-    if (a.touch === 'gui' && !this.session?.app_touch) used.push('S-CAFWD', 'S-TOUCHMAP');   // not where the application forwards them (play.mjs app_touch)
+    if (a.touch === 'gui' && !this.session?.app_touch) used.push('S-TOUCHMAP');   // not where the application forwards them (play.mjs app_touch)
     used.push(a.us_clock === 'reads' ? 'H-USCOUNT' : 'A-USLAB');                              // the us clock from the reset
     const mtime = this.machine_time();
     if (mtime) used.push('A-INSNTIME', 'A-TIMESLICE', 'H-RUNTOPAST', 'H-LABWAIT');   // machine-owned time (--time machine, the default)

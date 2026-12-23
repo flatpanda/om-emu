@@ -1,5 +1,5 @@
 // Interactive play mode's session: the firmware tables, CONTROLS, idle_images,
-// PlayLab (observers and stand-ins: S-HEAP, S-DISPQ, blocked sends, S-BGDRAW, S-CAFWD, S-TPREG and the touch observers,
+// PlayLab (observers and stand-ins: S-HEAP, S-DISPQ, blocked sends, S-BGDRAW, S-TPREG and the touch observers,
 // the A15 bracket recorder, S-CPU2) and PlaySession (bring-up, every input: keys, the shutter
 // sequence, H-G4SET and H-JSINJECT, switches, the mode dial, dials, touch, the live display switch, the camera
 // application (S-CAMAPP, camapp.mjs), idle slices and frames, trim, status, the debug tokens). The Player (queue, lab time, replay) is in
@@ -26,7 +26,7 @@ import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
 import { allowIndexPage } from './shoe.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
-import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, heapBlocks } from '../fw/facts.mjs';
+import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, heapBlocks, caTouchEvent } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { TAKE_FILLS_E143, valueAt } from '../fw/facts-const.mjs';
 import * as D from './display.mjs';
@@ -434,8 +434,8 @@ export const GPIO_TP_READS = [[A(0x501E485A), 48], [A(0x501E4864), 49], [A(0x501
 const GESTURES = new Map([[1, 'LIFTOFF'], [16, 'PRESS'], [32, 'CLICK'], [64, 'DCLICK'], [128, 'LONGPRESS'], [256, 'SLIDE'], [4096, 'FLICK']]);
 export const BGDRAW = A(0x50B3DCCA);
 const BGDRAW_CALLERS = [A(0x510C9A07), A(0x510C9CF5)];
-const CA_CALL = A(0x51084994), CA_TOUCH_EVENT = 35;
-export const CAFWD_CALLERS = [A(0x5124F6AE), A(0x5124F5CC)];
+const CA_CALL = A(0x51084994);                       // its touch event: src/fw/facts.mjs caTouchEvent (E143 35)
+// (called with it from PostEventToCA, return address 0x5124F6AE, and sendEvent's touch branch, 0x5124F5CC)
 export const B7_GATE = A(0x603710F8), STATE_SHOOTING = 0x0108;
 const SHOOT_PANEL = 10, DATE_PROMPT_PANEL = MODEL_INFO.date_prompt_panel ?? 324;   // 324 on E143, E146 and E147; 206 on the bodies that name it
 const CONNECT_INDEX = MM.CONNECT_EVENT;
@@ -1453,19 +1453,19 @@ export class PlayLab extends N.NavLab {
     this.bgdraw.add(h8(ra));
     hle.finish_calls(r, { d0: 0 });
   }
-  // S-CAFWD
-  _s_cafwd(hle, r) {
-    const [ev, ...params] = unpack('<5I', this.sim.read(r.a1, 20));
-    if (ev !== CA_TOUCH_EVENT) { this.passthrough(r); return; }
-    if (!CAFWD_CALLERS.includes(disasm(r.mdr))) throw new PlayError(`S-CAFWD: touch forward (event 35) from ${where(r.mdr)}, not a pinned caller`);
-    this.cafwd.push({ step: this.step_tag, event: ev, param: params[0], params, caller: h8(disasm(r.mdr)) });
-    try { hle.finish(r, { d0: 0 }); } catch (e) { if (!(e instanceof FirmwareError)) throw e; hle.finish_calls(r, { d0: 0 }); }
-  }
-  // The GUI's touch answer to the camera application, natively (a session whose application forwards the touches
-  // itself, PlaySession.app_touch): recorded as S-CAFWD records it, and passed on
+  // The GUI's touch forward to the camera application (the CA caller with the body's touch event), natively, and
+  // recorded. S-CAFWD answered event 35 here with 0 until 2026-12-23, for a call through an object that is null in a lab
+  // without the camera application (docs/om1-input-spec.md section 6); a play session runs the application, and the
+  // call goes through (X, a tap on each of the 16 with a touch panel). 35 is E143's id: on 11 bodies it is another request, which so never
+  // reached the application (E133's Movie choice, docs/model-survey.md finding 176)
   _obs_cafwd(lab, r) {
     const [ev, ...params] = unpack('<5I', this.sim.read(r.a1, 20));
-    if (ev === CA_TOUCH_EVENT) this.cafwd.push({ step: this.step_tag, event: ev, param: params[0], params, caller: h8(disasm(r.mdr)) });
+    if (ev === this.ca_touch_event) this.cafwd.push({ step: this.step_tag, event: ev, param: params[0], params, caller: h8(disasm(r.mdr)) });
+  }
+  // the control (mutant cafwd-35): the event 35 answered with 0, the others native, as S-CAFWD did on every body
+  _cafwd_35(hle, r) {
+    if (this.sim.u32(r.a1) !== 35) { this.passthrough(r); return; }
+    try { hle.finish(r, { d0: 0 }); } catch (e) { if (!(e instanceof FirmwareError)) throw e; hle.finish_calls(r, { d0: 0 }); }
   }
   // S-TPSEND: a synchronous send to the touch task's queue from a display run runs the touch task's loop for that
   // message on a lab stack, as a DISPLAY send runs the DISPLAY loop: its wait on its flag returns the queue's bit, its
@@ -1926,9 +1926,7 @@ export class PlaySession extends N.NavSession {
     // 0x5104d642) is not 0. The mask's bit 20 is set while the application's condition 30 is false (the mask table
     // 0x612c4714), which follows the lens's attach: false with S-LENS (its record and flags do not turn it on) and
     // with the native lens detached by LLPSW, true with the native lens attached (X). Where the application forwards,
-    // S-TOUCHMAP and S-CAFWD do not apply: a lab post besides the application's would be a second touch, and
-    // S-CAFWD's answer of 0 kept the GUI's answer from the waiting task, which then forwarded no key (the stop of the
-    // native lens until 2026-10-29)
+    // S-TOUCHMAP does not apply: a lab post besides the application's would be a second touch
     // S-LENS locked on the mount turns the condition true as the native lens does (X, the mask's bit 20 clear on each
     // body: test_dials.mjs)
     this.app_touch = this.lens !== null || this.slens_locked;
@@ -2999,8 +2997,9 @@ export class PlaySession extends N.NavSession {
     lab.hooks.set(runtime(D.TP_I2C_READ), [(h, r) => lab._s_tpreg(h, r), 'S-TPREG']);
     lab.observe(HFW_CALLBACK, (l, r) => lab._hfw(l, r), 'obs-hfw-touch');
     for (const [addr, [, st]] of HFW_STATUS) lab.observe(addr, lab._hfw_status(st), `obs-hfw-${st}`);
-    if (this.app_touch) lab.observe(CA_CALL, (l, r) => lab._obs_cafwd(l, r), 'obs-cafwd');
-    else if ((this.opts.touch ?? 'gui') === 'gui' && this.opts.mutant !== 'no-cafwd') lab.hook(CA_CALL, (h, r) => lab._s_cafwd(h, r), 'S-CAFWD');
+    lab.ca_touch_event = caTouchEvent(lab.image, CA_CALL);
+    if (this.opts.mutant === 'cafwd-35') lab.hook(CA_CALL, (h, r) => lab._cafwd_35(h, r), 'cafwd-35');
+    else lab.observe(CA_CALL, (l, r) => lab._obs_cafwd(l, r), 'obs-cafwd');
     if (!lab.touch_init_early) lab.step(H_TPINIT, () => lab.call(TOUCH_INIT, null, null, null, 20000));
     this.tp_int_check();
     const tid = unpack('<h', lab.sim.read(TOUCH_TASK_ID, 2))[0];

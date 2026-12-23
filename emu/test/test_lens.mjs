@@ -20,7 +20,7 @@
 //                its first step, 12 mm), the zoom ring at 40 mm (the state's last step, 80 mm), no error log; a touch
 //                on the shooting screen forwarded to the GUI by the application
 //                itself (from the body's port of E143's forward), the GUI's two answers taken natively and no lab post
-//                (S-TOUCHMAP, S-CAFWD not in use; under control camapp 3, E143's default, the touch is a touch
+//                (S-TOUCHMAP not in use; under control camapp 3, E143's default, the touch is a touch
 //                release that takes a picture, and the test waits for its end), then OK
 //                opening the Super Control Panel and S1 returning (E146 and E147 too, whose touch panel runs since
 //                2026-11-14); the lens lock pin switch
@@ -216,8 +216,8 @@ export async function lensSession() {
   const polls = L.mcu.counts.get('c1 80');
   ok(polls >= 10, `the state poll runs on (about every 100 ms): ${polls} polls`);
   // a touch on the shooting screen: the application forwards it to the GUI itself and takes the GUI's answers (event
-  // 35 from PostEventToCA, natively), the lab posts none (no S-TOUCHMAP, S-CAFWD); OK then opens the Super Control
-  // Panel, as with S-LENS. The forward's call site is the body's port of E143's (src/lab/play.mjs CAFWD_CALLERS)
+  // 35 from PostEventToCA, natively), the lab posts none (no S-TOUCHMAP); OK then opens the Super Control
+  // Panel, as with S-LENS. The forward's call site is the body's port of E143's 0x5124f6ae (PostEventToCA)
   ok(unexpected(e0).length === 0, `no error log at the zoom ring: ${unexpected(e0)}`);
   ok(s.touch_on, 'the touch panel runs in the session');
   touchChecks(ok, pl, s, lab, used, `0x${A(0x5124f6ae).toString(16)}`);
@@ -239,7 +239,7 @@ export async function lensSession() {
   return { checks, bad };
 }
 function touchChecks(ok, pl, s, lab, used, caller) {
-  ok(s.app_touch && !used.includes('S-TOUCHMAP') && !used.includes('S-CAFWD'), `the application forwards the touches: ${used.filter((x) => /TOUCH|CAFWD/.test(x))}`);
+  ok(s.app_touch && !used.includes('S-TOUCHMAP'), `the application forwards the touches: ${used.filter((x) => /TOUCH/.test(x))}`);
   let seq = 10;
   const input = (inp) => { const q = seq++; pl.apply({ ...inp, t_wall: pl.wall(), seq: q }); return pl.box.pop(q); };
   const gui = () => lab.state();

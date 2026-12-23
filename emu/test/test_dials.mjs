@@ -1,7 +1,7 @@
 // The dials of the bodies with S-LENS (docs/hle-gaps/4.7.md 4.7.57), one in-process session of the body of OM_EMU_MODEL
 // per case:
 //   body     the stand-in lens locked on the mount: the lens lock switch LLPSW released, the application's touch
-//            inhibit mask's bit 20 clear, neither S-TOUCHMAP nor S-CAFWD in use. Each dial of the body: the counter
+//            inhibit mask's bit 20 clear, S-TOUCHMAP not in use. Each dial of the body: the counter
 //            writer raises by one the u16 the lab reads (src/lab/nav.mjs dialSlots) and changes nothing outside the
 //            dial's slot, and the GUI reads it. At each mode a detent and back: its code posted by UI_IN once and its
 //            word read each time (no dial_unread), the camera's plan moved (MOVES) and back, at P by the setting named
@@ -83,7 +83,7 @@ const CASES = {
   async body(ok) {
     const { pl, s, lab, idle, slots, power, dials, llpsw, mask, plan, raw, mode, has, dial, key, write, MODEL } = await session();
     const used = () => pl.stand_ins_in_use(), { modes = ALL } = BODIES[MODEL];
-    ok(s.lens === null && s.slens_locked && s.app_touch && used().includes('S-LENS') && !used().includes('S-TOUCHMAP') && !used().includes('S-CAFWD'), `S-LENS locked on the mount, no touch stand-in: ${used().filter((x) => /LENS|TOUCHMAP|CAFWD/.test(x))}`);
+    ok(s.lens === null && s.slens_locked && s.app_touch && used().includes('S-LENS') && !used().includes('S-TOUCHMAP'), `S-LENS locked on the mount, no touch stand-in: ${used().filter((x) => /LENS|TOUCHMAP/.test(x))}`);
     ok(llpsw() === 1 && !(mask() & MASK_LENS), `LLPSW released (its bit 1: ${llpsw()}), the touch inhibit mask ${hx(mask())} without bit 20`);
     ok(dials.length === (MODEL === 'E133' ? 1 : 2), `the dials wired: ${dials}`);
     for (const w of dials) {

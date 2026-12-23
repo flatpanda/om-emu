@@ -743,6 +743,18 @@ if (take("S-HEAP's block sizes and E125's panel at OK")) {
   console.log(lines[0]);
   if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
 }
+// the playback after a movie (test_moviestop.mjs, docs/model-survey.md finding 176): the GUI's touch event read on every
+// body; on E133 and E145, each in a process of its own, REC, REC, PLAY, PLAY; control: the event 35 answered in the
+// application's place, as S-CAFWD did, leaves E133's Movie choice on the black screen
+if (take("the playback after a movie on E133 and E145")) {
+  const { MOVIE_BODIES } = await import('../test/test_moviestop.mjs');
+  for (const m of MOVIE_BODIES) {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_moviestop.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    const lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(lines[0]);
+    if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
+  }
+}
 // TAKE's take-ready on the second shot (test_take_ready.mjs, camapp 3 with --take probe and --cpu2 native): the first
 // S1's 794 comes from TAKE_MAIN's event 0x04080032 through Com_EvSenderManager; S1's release stops the take-ready with
 // TAKE_EXEC command 7, which TAKE_MAIN does not read in RdyFcsRdy3, so the sequence waits in phase 111 and the second

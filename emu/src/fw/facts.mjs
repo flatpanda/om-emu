@@ -8156,6 +8156,26 @@ export function queueIds(img, table, names) {
   return out;
 }
 
+// The GUI event that forwards a touch to the camera application, read at the CA caller (its place, disassembly
+// notation; E143 0x51084994, the vt+4 method PostEventToCA calls): it looks the event up in a table of {event, code}
+// rows, `mov (a1),d3; mov <table>,a2; setlb; ... cmp <rows>,d1; lcs`, and sends one code, `cmp <code>,d2`, to an object
+// of its own instead of the application's queue; the row of that code is the touch forward. The ids are the build's: 35
+// on E143, E146, E147 and E148, 33 on E144, 32 on E139, E142 and E140, 31 on E134, 30 on E137, E125, E130 and E133, 38
+// on E145, 36 on E129, 37 on E132 and 28 on the E118 family (D; E133's PostEventToCA tests `cmp 30,d3` at 0x50e1b310
+// where E143's tests 35 at 0x5124f5e7). The opening is there once on each of the 19 images (X, a byte scan;
+// test/test_moviestop.mjs). Throws where it is not at the place, or no row or two hold the code
+const CA_CALLER = [0xcf, 0xe0, 0xf8, 0xfe, 0xcc, 0x08, 0x89, 0x7d, 0xfc, 0xde, null, null, null, null, 0xdb, 0x72, 0xa3, 0xc9, 0x07,
+  0xf8, 0x0a, 0x04, 0xca, 0x08, 0x44, 0x22, 0x08, 0xa5, null, 0xd4, 0xfc, 0xca];
+export function caTouchEvent(img, caller) {
+  const o = caller - 0x50000000, { base } = imageBase(img);
+  if (!bytesAt(img, o, CA_CALLER)) throw new Error(`caTouchEvent: no event table's lookup at ${h8(caller)}`);
+  const t = u32(img, o + 10) - base, rows = img[o + 28], code = u32(img, o + CA_CALLER.length), events = [];
+  if (t < 0 || t + 8 * rows > img.length) throw new Error(`caTouchEvent: the table ${h8(t + base)} is not in the image`);
+  for (let k = 0; k < rows; k++) if (u32(img, t + 8 * k + 4) === code) events.push(u32(img, t + 8 * k));
+  if (events.length !== 1) throw new Error(`caTouchEvent: ${events.length} of ${rows} events at ${h8(t + base)} give ${h8(code)}, want one`);
+  return events[0];
+}
+
 // The firmware heap's three pools, [[limit, block]] in bytes: malloc (its place, disassembly notation) takes the first
 // pool whose limit the request does not exceed, `cmp <limit>,d0; bhi <next>` three times, and every request gets that
 // pool's whole block. Two forms of what follows a compare are read:

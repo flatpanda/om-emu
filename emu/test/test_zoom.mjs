@@ -26,8 +26,10 @@
 //     W (0x000b, EV_PRESS_ZOOMDOWN_KEY) back to 4.5 mm; a focal length asked between two steps, the nearest
 //     the getter at every zoom step: the 21 focal lengths of lenses.mjs BUILTIN_LENSES
 //     the lens's lever refused as a scene input: the zoom is the keys'; the log replayed
-//   node emu/test/test_zoom.mjs [--units] [--session] [--manual] [--builtin]     (OM_EMU_MODEL: E118 for the first two
-//       sessions, one of the three for the last; without an option, the units and every session, a process each)
+//   zoomNative (E143, the 12-50 on the native lens, S-LENSMCU): the plan after the zoom is the one an input made later
+//     gives, by the lever and by the slider, at either end (the lens tells its step up to 100 ms late); the log replayed
+//   node emu/test/test_zoom.mjs [--units] [--session] [--manual] [--builtin] [--native]     (OM_EMU_MODEL: E118 for the first two
+//       sessions, one of the three for --builtin, E143 for --native; without an option, the units and every session, a process each)
 const J = (v, f) => JSON.stringify(v, f);
 const round = (_, v) => (typeof v === 'number' ? +v.toFixed(9) : v);
 const POWER = ['olympus-12-50-3.5-6.3', 'olympus-14-42-3.5-5.6-ez', 'panasonic-14-42-3.5-5.6-pz', 'panasonic-45-175-4-5.6-pz'];
@@ -91,7 +93,7 @@ async function player(over = {}) {
 }
 const scene = (change) => ({ type: 'scene', change });
 // a process each: the option, the model, the lens asked for
-export const SESSIONS = [['--session', 'E118', 'olympus-12-50-3.5-6.3'], ['--manual', 'E118', 'olympus-12-40-2.8'], ['--builtin', 'E145'], ['--builtin', 'E129'], ['--builtin', 'E132']];
+export const SESSIONS = [['--session', 'E118', 'olympus-12-50-3.5-6.3'], ['--manual', 'E118', 'olympus-12-40-2.8'], ['--builtin', 'E145'], ['--builtin', 'E129'], ['--builtin', 'E132'], ['--native', 'E143', 'olympus-12-50-3.5-6.3']];
 
 export async function zoomSession() {
   const t = tester(), { ok } = t;
@@ -190,6 +192,28 @@ export async function zoomBuiltin() {
   r.pl.close_session();
   return t;
 }
+export async function zoomNative() {
+  const t = tester(), { ok } = t, h = await player(), s = h.pl.session, plan = () => { const p = s.camapp.plan; return [s.scene.lens.focal_mm, p.tv, p.av, p.sv]; };
+  h.run(1500);
+  h.input(scene({ liveview: true, ev: 7 })); h.run(500);
+  ok(s.lens !== null, 'the lens on the mount is the native one');
+  for (const [what, moves, want] of [['T held to the end', [{ zoom_drive: 1 }, 3000, { zoom_drive: 0 }], 50], ['W held to the end', [{ zoom_drive: -1 }, 3000, { zoom_drive: 0 }], 12], ['the slider to 50 mm', [{ focal_mm: 50 }], 50], ['the slider to 12 mm', [{ focal_mm: 12 }], 12]]) {
+    for (const m of moves) if (typeof m === 'number') h.run(m); else h.input(scene(m));
+    h.run(600);
+    const after = plan();
+    h.input(scene({ focus_m: want === 50 ? 9 : 8 })); h.run(100);           // (an input that changes nothing the plan reads)
+    ok(after[0] === want && J(after) === J(plan()) && after[2] >= 512 * Math.log2(want === 50 ? 6.3 : 3.5) - 1, `${what}: the plan is the step's: ${J([after, plan()])}`);
+  }
+  ok(h.pl.phase === 'running', `the session running: ${h.pl.phase} ${J(h.pl.error)}`);
+  const log = JSON.parse(J(h.pl.log)), live = h.seen.map(([inp, ...v]) => [inp.type, ...v]);
+  h.pl.close_session();
+  const r = await player({ idle: 'off' });
+  r.pl.run_replay(log);
+  const again = r.seen.map(([inp, ...v]) => [inp.type, ...v]), i = live.findIndex((x, k) => J(x) !== J(again[k]));
+  ok(live.length === log.length && again.length === live.length && i < 0, `the replay: ${live.length} inputs, ${again.length} replayed, the first different ${i}: ${J([live[i], again[i]])}`);
+  r.pl.close_session();
+  return t;
+}
 export async function zoomManual() {
   const t = tester(), h = await player();
   h.run(200);
@@ -208,6 +232,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (argv.includes('--session')) say(`the zoom motor on ${model}, the 12-50`, await zoomSession());
   if (argv.includes('--manual')) say(`the zoom motor on ${model}, the 12-40`, await zoomManual());
   if (argv.includes('--builtin')) say(`the zoom motor on ${model}, its built-in lens`, await zoomBuiltin());
+  if (argv.includes('--native')) say(`the zoom motor on ${model}, the native lens`, await zoomNative());
   if (all) {                                             // each session in a process of its own: the model and the lens are fixed at the start
     const one = ([flag, model, lens = '']) => new Promise((res) => {
       const c = spawn(process.execPath, [new URL(import.meta.url).pathname, flag], { env: { ...process.env, OM_EMU_MODEL: model, OM_EMU_LENS_MODEL: lens } });

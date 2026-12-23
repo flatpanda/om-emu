@@ -1584,6 +1584,8 @@ export class PlayLab extends N.NavLab {
 
 // S-SCENE's live-view bank (display.mjs LV_BANKS: 0x0A, the bank check_liveview's M7 runs use)
 const SCENE_BANK = 0x0A;
+// a native lens's state poll, 100 ms (lens.mjs zoom), and the reply's way to the record: a zoom step is in by then
+const LENS_REPORT_NS = 150000000;
 // S-SCENE's frame step for a moving scene: 1/15 s of lab time (player.mjs scene_moved publishes a frame per step)
 const SCENE_STEP_NS = 1e9 / 15;
 
@@ -1797,6 +1799,7 @@ export class PlaySession extends N.NavSession {
     this.scene = null;             // S-SCENE, once a scene input turns the live view on
     this.zoom_drive = null;        // S-ZOOMDRV while the zoom lever is held: { dir, from_ns, from_mm } (zoomdrv.mjs)
     this.zoom_driven = false;      // S-ZOOMDRV ran in this session
+    this.zoom_replan = null;       // the lab time a native lens has told the camera its new zoom step by (zoom_tick)
     this.lv = null;                // the live view's attach: { device, address, start, key, step }
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
     this.through_restart = false;  // S-THROUGH: the application restarted it, H-REQ's request due again (through_resend)
@@ -4326,6 +4329,7 @@ export class PlaySession extends N.NavSession {
     if (want !== null) next.liveview = want;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-S-SCENE`);
     this.scene = next;
+    if (this.lens && next.lens.focal_mm !== base.lens.focal_mm) this.zoom_replan = lab.lab_time() + LENS_REPORT_NS;
     if (drive !== null) this.zoom_run(drive);
     else if (c !== null && Object.hasOwn(c, 'focal_mm')) this.zoom_drive = null;   // (moved by hand: the motor stops)
     if (next.liveview && !on0) this.scene_attach();
@@ -4362,17 +4366,24 @@ export class PlaySession extends N.NavSession {
   }
   // The motor's run up to now, after an idle slice, a wait's slice and a step: the scene's focal length, and at a new zoom
   // step the camera's (S-EXPOSE's plan with its lens_zoom; between two steps the firmware sees nothing). At the end of
-  // the range it stops. True where the focal length moved: the slice is then one a --replay runs (on_idle_tick)
+  // the range it stops. True where the focal length moved or the camera planned again: the slice is then one a --replay runs (on_idle_tick)
   zoom_tick() {
-    if (!this.zoom_drive) return false;
+    // a native lens (lens.mjs) tells the camera its step in its next state reply, up to 100 ms after: planned at the
+    // change alone, the exposure stayed the step before's until the next input (X, E143 with the 12-50)
+    const due = !!this.zoom_replan && this.lab.lab_time() >= this.zoom_replan;
+    if (due) { this.zoom_replan = null; this.camapp?.expose(); }
+    if (!this.zoom_drive) return due;
     const next = this.zoom_now();
     if (next !== null) {
       const step = this.scene.lens.mount.step_mm;
       this.scene = next;
-      if (next.lens.mount.step_mm !== step) this.camapp?.expose();
+      if (next.lens.mount.step_mm !== step) {
+        this.camapp?.expose();
+        if (this.lens) this.zoom_replan = this.lab.lab_time() + LENS_REPORT_NS;
+      }
     }
     if (zoomDriveAt(this.scene.lens.mount, this.zoom_drive, this.lab.lab_time()).end) this.zoom_drive = null;
-    return next !== null;
+    return due || next !== null;
   }
   // S1 down: focus on the layer under the AF point (AF OK), or AF NG, or, where the release's S1 runs no AF (the camera
   // application's focus mode, camapp.mjs HALF_AF), nothing: the lens stays where it is; S2 down: a capture with the

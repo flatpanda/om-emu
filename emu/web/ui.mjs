@@ -308,12 +308,13 @@ export function apMenu(widest, cur, estimated = false) {
 }
 // The f-number as the camera's screen shows it (I: the OM-5 II's shooting screen against its plan, P, S and A with the
 // Lumix 12-60, ten cases, test/test_lenspage.mjs CAMERA_SCREEN): the plan's aperture at the nearest third stop by its
-// nominal name (f/3.74 F3.5, f/4.76 F5.0, f/5.72 F5.6; half way, the narrower: 13.5 thirds F5.0), never wider than the
+// nominal name (f/3.74 F3.5, f/4.76 F5.0, f/5.72 F5.6; half way, the narrower: 13.5 thirds F5.0,
+// and 17.496 F8.0, an OM-1's screen: half a third is 43 of the APEX x 256 units, not 42.7), never wider than the
 // lens's widest at the step, whose own value it shows then (f/5.19 where the widest is 5.1: F5.1, not F5.0; f/5.30 at
 // the widest 5.3: F5.3). Compared as the firmware's APEX x 256 (src/lab/lenses.mjs apexOf).
 const NOMINAL = [1, 1.1, 1.2, 1.4, 1.6, 1.8, 2, 2.2, 2.5, 2.8, 3.2, 3.5, 4, 4.5, 5, 5.6, 6.3, 7.1, 8, 9, 10, 11, 13, 14, 16, 18, 20, 22, 25, 29, 32];
 export function cameraFnumber(N, widest = null) {
-  const av = Math.round(512 * Math.log2(N)), k = Math.round(av * 3 / 256);
+  const av = Math.round(512 * Math.log2(N)), k = Math.floor((av + 43) * 3 / 256);
   if (widest !== null && k * 256 / 3 < Math.round(512 * Math.log2(widest))) return widest;
   return NOMINAL[k] ?? Number((2 ** (k / 6)).toPrecision(2));
 }

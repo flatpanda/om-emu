@@ -185,8 +185,9 @@ export function lenspageUnits() {
   const names = Array.from({ length: 28 }, (_, k) => cameraFnumber(2 ** (k / 6)));
   ok(J(names) === J([1, 1.1, 1.2, 1.4, 1.6, 1.8, 2, 2.2, 2.5, 2.8, 3.2, 3.5, 4, 4.5, 5, 5.6, 6.3, 7.1, 8, 9, 10, 11, 13, 14, 16, 18, 20, 22]),
     `every third stop by its nominal name, f/1 to f/22: ${J(names)}`);
-  ok(cameraFnumber(4.6, 4.7) === 4.7 && cameraFnumber(5.04, 4.7) === 5 && cameraFnumber(2.83) === 2.8 && cameraFnumber(2 ** (13.5 / 6)) === 5,
-    'never wider than the widest given (its value then), none given, half way the narrower');
+  ok(cameraFnumber(4.6, 4.7) === 4.7 && cameraFnumber(5.04, 4.7) === 5 && cameraFnumber(2.83) === 2.8 && cameraFnumber(2 ** (13.5 / 6)) === 5
+    && cameraFnumber(2 ** (1493 / 512)) === 8 && cameraFnumber(2 ** (1492 / 512)) === 7.1,
+    'never wider than the widest given (its value then), none given, half way the narrower (Av 1493, F8.0 on the OM-1\'s screen with the 12-50 at 50 mm)');
 
   // ---- the shutter time and the ISO as the camera's screen shows them
   const tvBad = CAMERA_TV.filter(([tv, want]) => cameraShutter(2 ** (-tv / 256)) !== want), svBad = CAMERA_SV.filter(([sv, want]) => cameraIso(3.125 * 2 ** (sv / 256)) !== want);
@@ -455,17 +456,18 @@ export async function lenspageBrowser() {
     r = await until((x) => x.mount === 'olympus-12-50-3.5-6.3' && x.scene?.lv && x.scene.focal === 12 && x.scene.set === 4.9, 90000);
     ok(r?.min === '12' && r.max === '50' && r.focal === '12' && r.focalText === '12 mm' && r.apText === 'f/4.9 at 12 mm' && r.scene.mode === 'manual' && r.scene.ev === 7 && r.line.includes('zoom step 12 mm'),
       `the 12-50 picked in manual: 12 mm, "f/4.9 at 12 mm", manual, live view and brightness carried: ${J(r)}`);
-    // its lever: T held from the page for a while, let go off the button; then W to the wide end, where it stops by itself
-    const lever = (id, ms) => ev(`(async () => { const b = document.getElementById(${J(id)}), o = { pointerId: 9, bubbles: true, button: 0 }, v = () => Number(document.getElementById('lens-zoom').value), seen = [b.hidden];
-      b.dispatchEvent(new PointerEvent('pointerdown', o)); for (const t0 = Date.now(); Date.now() - t0 < ${ms};) { await new Promise((r) => setTimeout(r, 100)); if (seen.at(-1) !== v()) seen.push(v()); }
+    // its lever: T held from the page until the slider has moved a few times (the motor runs in lab time, which a busy
+    // computer slows), let go off the button; then W to the wide end, where it stops by itself
+    const lever = (id, until) => ev(`(async () => { const b = document.getElementById(${J(id)}), o = { pointerId: 9, bubbles: true, button: 0 }, v = () => Number(document.getElementById('lens-zoom').value), seen = [b.hidden];
+      b.dispatchEvent(new PointerEvent('pointerdown', o)); for (const t0 = Date.now(); Date.now() - t0 < 30000 && !(${until});) { await new Promise((r) => setTimeout(r, 100)); if (seen.at(-1) !== v()) seen.push(v()); }
       document.body.dispatchEvent(new PointerEvent('pointerup', o)); return seen; })()`);
-    const tele = await lever('zoom-t', 800);
+    const tele = await lever('zoom-t', 'seen.length >= 5');
     await sleep(700);
     r = await read(); await sleep(500);
     const still = await read();
     ok(tele[0] === false && tele.length >= 4 && tele.slice(1).every((v, i) => i === 0 || v > tele[i]) && r.scene.focal > 12 && still.scene.focal === r.scene.focal && still.zoom[2] === String(r.scene.focal),
       `the 12-50's T held: the slider rises, and stays where T was let go: ${J([tele, r.scene?.focal, still.scene?.focal, still.zoom])}`);
-    await lever('zoom-w', 3500);
+    await lever('zoom-w', 'v() === 12');
     r = await until((x) => x.scene?.focal === 12 && x.zoom[2] === '12', 10000);
     ok(r?.scene?.focal === 12 && r.zoom[2] === '12' && r.focal === '12', `W held to the wide end: ${J([r?.scene?.focal, r?.zoom])}`);
     await use('sc-mode', 'auto');

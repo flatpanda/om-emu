@@ -1427,18 +1427,21 @@ if (take("the menu's erase all")) {
 // the playback menu's Copy All (S-MDACTRL's copy all, the picture file API's call natively, FILECLBK's code 38): two
 // pictures on card 1, Copy All, the copy screen's choice and Yes, card 2 read back with card 1's files: E143 here,
 // E146, E139, E125 and E134 (S-MDAEND's end there; on E134 card 2 the slave ASIC's, through S-SASICFILE) each in a
-// process of its own (docs/hle-gaps/4.8.md 4.8.27, 4.8.30, 4.8.35)
+// process of its own (docs/hle-gaps/4.8.md 4.8.27, 4.8.30, 4.8.35); then slot 2 to slot 1, a full target and the
+// target taken out during the copy (4.8.38)
 if (take("the menu's copy all")) {
-  const { copyAllSession } = await import('../test/test_copyall.mjs');
-  const r = await copyAllSession();
-  console.log(`the menu's copy all: ${r.checks - r.bad.length}/${r.checks}`);
-  r.bad.forEach((x) => console.log('  ', x));
-  bad += r.bad.length;
+  const { copyAllSession, copyBackSession } = await import('../test/test_copyall.mjs');
+  for (const session of [copyAllSession, copyBackSession]) {
+    const r = await session();
+    console.log(`the menu's copy all${session === copyBackSession ? ', slot 2 to slot 1 and its errors' : ''}: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    bad += r.bad.length;
+  }
   const runs = ['E146', 'E139', 'E125', 'E134'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_copyall.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   for (const [m, run] of runs) {
     const c = await run;
-    console.log(`the menu's copy all on ${m}: ${(c.stdout.match(/copy all: (\S+)/) ?? [])[1] ?? 'no result'}`);
-    if (c.status !== 0) { console.log(c.stdout.split('\n').slice(1).join('\n') + (c.stderr ?? '')); bad += 1; }
+    console.log(`the menu's copy all on ${m}: ${[...c.stdout.matchAll(/copy all, .*: (\S+)/g)].map((x) => x[1]).join(' and ') || 'no result'}`);
+    if (c.status !== 0) { console.log(c.stdout + (c.stderr ?? '')); bad += 1; }
   }
 }
 // touch in play: a tap on the shooting screen's touch mode icon reaching HFW and the frame, E143 here, E146, E147 and

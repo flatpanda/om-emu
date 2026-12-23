@@ -55,6 +55,11 @@ const G4SET_UNCHECKED = false;
 // (docs/model-survey.md finding 60), so the camera logs it too before its first one (I)
 const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0: the movie module\'s info is set up at a movie take, none yet (the time left is the card\'s)'];
 
+// FACE_BEAUTY, a CPU 1 task of E143's (src/lab/cpu1.mjs CPU1_STARTS), which E146 and E147 have not (D: no start in the
+// block logs the name "TSK_FACE_BEAUTY", src/fw/facts.mjs taskStarts; their CPU 1 has 96 static tasks to E143's 97): its
+// addresses have no place there, where the map pairs them with the start next to FCS_IP_RANGING_SUB's
+const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id word'], ['0x501e96c2', "init's call"], ['0x501e96c9', 'start'], ['0x50512a3c', 'init'], ['0x50512a46', 'entry']]
+  .map(([a, what]) => [a, { to: null, why: `FACE_BEAUTY's ${what}: the build has not the task; USTART3 goes from FCS_IP_RANGING_SUB's start to a CPU 0 task's (${near}, id word ${word}), the map's pair, and on to its next stage mark (D)` }]));
 // `scpu_port`: UI_IN's group 0 through the SCPU interface's port and event words (src/lab/play.mjs H-SCPUIRQ,
 // H-UIINPORT, H-SCPUPORT; docs/hle-gaps/4.7.md 4.7.2), in the model's disassembly notation: irq [handler, level], the IRQ
 // 320 handler the SCPU init attaches; register, the IRQ 320 callback registration; callback, UI_IN's callback, which
@@ -746,6 +751,7 @@ export const MODELS = {
     extra_tasks: [
       0x501DC568,   // started by the display task init (E143 0x501c2f13 starts no task; E147 starts 0x501e3eca)
     ],
+    overrides: FACE_BEAUTY_NONE('0x501efcab', '0x60042e20'),
   },
   E147: {
     name: 'OM-3', bin: 'OLY_E_147_1100_0000_0000.BIN', version: '1.1', res_block: 'blk02000000.OE.0101.bin', checked: true,
@@ -999,6 +1005,7 @@ export const MODELS = {
         { pin: 30, word: 0x9B880980, status: 0x9B882FBC, enable: 0x9B8830FC, bits: [0x1, 0x2], irq: 78, shared: false },
       ] },
     },
+    overrides: FACE_BEAUTY_NONE('0x501f7a74', '0x60042da0'),
   },
   E144: {
     name: 'OM-5', bin: 'OLY_E_144_1200_0000_0000.BIN', version: '1.2', res_block: 'blk017c0000.OE.0101.bin', checked: true,

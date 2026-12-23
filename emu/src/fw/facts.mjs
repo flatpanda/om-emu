@@ -3618,6 +3618,37 @@ export function stageZeroCalls(img) {
   return { steps, dbg_init, empty, skipped, pool: { init: 0x50000000 + q, src, dst, records, count } };
 }
 
+// The boot's and the modules' task starts by the tasks' own names (src/lab/cpu1.mjs H-CPU1TASKS, H-CPU1AVM;
+// docs/hle-gaps/4.6.md 4.6.27). A start is `movhu (WORD),d0; exth d0` or, for an id given as an immediate, `mov
+// imm16,d0`, then `call OlyTaSt` and the log mark of the start, `mov NAME,a0; call MARK,[d2],8`, whose string is the
+// task's name (E143 0x501e917a: WORD 0x60043476, "DSP0", MARK 0x5002cdb7; D, the same form on E143, E146 and E147). A
+// start without the mark, or with the stages' other mark (`call 0x500039f7,[],4`), is not listed. taSt: OlyTaSt's place
+// (disassembly notation). Returns [{site: the id's load, word (null for an immediate), id (null for a word), name,
+// next: the address after the mark's call}] in the block's order; throws where the marks go to more than one function,
+// or where no start has the form.
+export function taskStarts(img, taSt) {
+  const rule = 'taskStarts', to = taSt - 0x50000000, { base } = imageBase(img), out = [], marks = new Set();
+  const nameAt = (v) => {
+    const o = v - base;
+    if (o < 0 || o >= img.length) return null;
+    let s = '';
+    for (let k = o; k < img.length && img[k] >= 0x20 && img[k] < 0x7f && s.length < 64; k++) s += String.fromCharCode(img[k]);
+    return s.length && img[o + s.length] === 0 ? s : null;
+  };
+  for (let p = img.indexOf(0xdd, 7); p >= 0 && p + 20 <= img.length; p = img.indexOf(0xdd, p + 1)) {
+    if (p + s32(img, p + 1) !== to) continue;
+    const word = bytesAt(img, p - 7, [0xfc, 0xac]) && img[p - 1] === 0x18, imm = !word && img[p - 3] === 0x2c;
+    if (!(word || imm) || !bytesAt(img, p + 7, [0xfc, 0xdc]) || !bytesAt(img, p + 13, [0xdd]) || !bytesAt(img, p + 18, [0x80, 0x08])) continue;
+    const name = nameAt(u32(img, p + 9));
+    if (name === null) continue;
+    marks.add(p + 13 + s32(img, p + 14));
+    const site = p - (word ? 7 : 3);
+    out.push({ site: 0x50000000 + site, word: word ? u32(img, site + 2) : null, id: word ? null : img[site + 1] | img[site + 2] << 8, name, next: 0x50000000 + p + 20 });
+  }
+  if (marks.size !== 1) throw new Error(`${rule}: the starts through ${h8(taSt)} log their names with ${marks.size} functions (${[...marks].map((m) => h8(0x50000000 + m)).join(', ')}), want one`);
+  return out;
+}
+
 // The A/D driver's init (fact 'adc', src/lab/play.mjs H-ADINIT; docs/hle-gaps/4.7.md 4.7.20), which the boot calls at
 // stage 0_3..0_l (E143 0x5004d3c3 from 0x50023f55, D) and which alone fills the channel table the driver's requests
 // look their channel up in (0x5004d62d). Its form (E143 0x5004d3c3..0x5004d42b, D): `clr d0` and three stores of the

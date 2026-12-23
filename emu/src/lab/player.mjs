@@ -489,7 +489,7 @@ export class Player {
       ...((a.cpu2 ?? 'auto') !== 'auto' ? { cpu2: a.cpu2 } : {}),   // CPU 2 natively (cpu2.mjs); absent when auto (native on E143)
       ...((a.irq ?? 'any') !== 'any' ? { irq: a.irq } : {}),   // another value goes on to PlaySession, which refuses it; absent by default (any)
       ...((a.cpu3 ?? 'auto') !== 'auto' ? { cpu3: a.cpu3 } : {}),   // CPU 3 natively (cpu3.mjs); absent when auto (native on E143 with CPU 2)
-      ...((a.cpu1 ?? 'auto') !== 'auto' ? { cpu1: a.cpu1 } : {}),   // CPU 1 natively (cpu1.mjs); absent when auto (native on E143 with CPU 2)
+      ...((a.cpu1 ?? 'auto') !== 'auto' ? { cpu1: a.cpu1 } : {}),   // CPU 1 natively (cpu1.mjs); absent when auto (native on E143_FAMILY with CPU 2)
       ...((a.time ?? 'machine') !== 'machine' ? { time: a.time } : {}),   // lab: the lab clock alone (play.mjs PlaySession); absent when machine (the default since 2026-12-03, src/dev/sched.mjs)
       ...((a.insn_ns ?? null) !== null ? { insn_ns: a.insn_ns } : {}),   // its rate (A-INSNTIME); absent: 2 ns
       ...((a.creative_dial ?? null) !== null ? { creative_dial: a.creative_dial } : {}),   // the creative dial's start position

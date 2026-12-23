@@ -33,7 +33,9 @@
 // inside the range the reset head's third copy (0x5000019b, 0x73d4 bytes in place, src/fw/facts.mjs headCopies, D)
 // puts at 0x60391800..0x60398bd4. Section 8's statics (I: a byte scan of the block for words naming that range finds
 // 1,308 in section 8 and at most 61 in any other section, X), which no stock site wrote while section 8's code did
-// not run. CPU 1 runs natively on E143 alone (--cpu1, src/lab/play.mjs), so no E146 or E147 session meets them (X).
+// not run. Widened 2026-12-23 for E146 and E147, where CPU 1 went native then: the same 10 sites at their builds' places,
+// each into the range their third head copy puts in place (E146 0x5000019b, E147 0x5000018a, 0x73d4 bytes, D), and
+// the same scan: 1,308 words in section 8 on E146 and 1,309 on E147, at most 12 in any other section (X).
 export const STRICT_ALLOW = {
   E143: [
     { kind: 'image-store', addr: [0x6034d000, 0x60379fc0], why: "the reset head's copy at 0x50000178 puts 0x6034d000..0x60379fc0 in place; stock code writes it from the boot on (in-place statics, I)" },
@@ -43,10 +45,12 @@ export const STRICT_ALLOW = {
   E147: [
     { kind: 'image-store', addr: [0x60357000, 0x60387094], why: "the reset head's copy at 0x50000167 puts 0x60357000..0x60387094 in place; stock code writes it from the boot on (in-place statics, I)" },
     { kind: 'image-store', at: [0x510d4681, 0x510d4683], why: 'table setter 0x510d4672: word d1 of the table at word +4 of row d0 of 0x60379534; a stock row points into section 7 (0x614a65d8..)' },
+    { kind: 'image-store', addr: [0x6039b800, 0x603a2bd4], why: "the reset head's copy at 0x5000018a puts 0x6039b800..0x603a2bd4 in place; section 8's code (segment 8's step and the AV middleware on CPU 1) writes it (its statics, I)" },
   ],
   E146: [
     { kind: 'image-store', addr: [0x6034d000, 0x6037cde0], why: "the reset head's copy at 0x50000178 puts 0x6034d000..0x6037cde0 in place; stock code writes it from the boot on (in-place statics, I)" },
     { kind: 'image-store', at: [0x510c80d9, 0x510c80db], why: 'table setter 0x510c80ca: word d1 of the table at word +4 of row d0 of 0x6036f834; a stock row points into section 7 (0x6147ae80..)' },
+    { kind: 'image-store', addr: [0x60391800, 0x60398bd4], why: "the reset head's copy at 0x5000019b puts 0x60391800..0x60398bd4 in place; section 8's code (segment 8's step and the AV middleware on CPU 1) writes it (its statics, I)" },
   ],
   E139: [
     { kind: 'image-store', at: [0x50cd8295, 0x50cd8297], why: 'table setter 0x50cd8286: word d1 of the table at word +4 of row d0 of 0x61e9d270; stock rows point into 0x6115b980..0x6115d1b8 of the image' },

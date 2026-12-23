@@ -1,5 +1,6 @@
-// CPU 1 natively (--cpu1 auto, the default on E143 since 2026-12-02, or native; src/lab/cpu1.mjs, src/core/cores.mjs;
-// docs/hle-gaps/4.6.md 4.6.16, 4.6.17), E143:
+// CPU 1 natively (--cpu1 auto, the default on E143 since 2026-12-02 and on E146 and E147 since 2026-12-23, or native;
+// src/lab/cpu1.mjs, src/core/cores.mjs; docs/hle-gaps/4.6.md 4.6.16, 4.6.17, 4.6.27), E143 and, with OM_EMU_MODEL, E146
+// and E147 (the addresses below are E143's; what a body's build reads instead is in BODY):
 //   cores1Units  (no firmware) a machine with the cores option's more: [3, 1]: each core reads its own core number at
 //                0x8050; core 0's quantum gives cores 2, 3 and 1 a turn each; a doorbell on bank 1 raises core 1's
 //                request and none of the others'; with more: [1] alone the machine has cores 0, 2 and 1
@@ -25,7 +26,15 @@
 //                in CPU 1's task context (the firmware's 0x50002d55 run by CPUCALL_CPU1 through CREQ from the test)
 //                reaches the lab's prints once, as printed, through CPU 1's buffer, DBG_MESSAGE_CPU1, CPU 0's buffer
 //                and DBG_OUT
-//   node emu/test/test_cpu1.mjs [--units]
+//                On E146 and E147 the same but for FACE_BEAUTY, which their blocks do not start (H-CPU1TASKS leaves it
+//                out and says so), and the ids, one less each past it; and the negative control there: AVM_SCA's
+//                immediate id changed to E143's 0x103f in the block, which the session's open refuses by name. The
+//                option checks at the end are E143's alone
+//   taskStartUnits (the blocks of E143, E146 and E147) src/fw/facts.mjs taskStarts: each row of CPU 1's starts once, by
+//                its name, the AV init's 25 in its order one after the other with AVM_SCA's id (0x103f; 0x103e on E146
+//                and E147), FACE_BEAUTY's start on E143 alone; the controls on a copy: a changed immediate and a changed
+//                name read as changed, a start whose mark goes to another function refused
+//   [OM_EMU_MODEL=E146|E147] node emu/test/test_cpu1.mjs [--units | --starts]
 import { fileURLToPath } from 'node:url';
 
 const MOV_ID = [0x30, 0x50, 0x80], ST = (a) => [0xFC, 0x81, a & 0xff, (a >>> 8) & 0xff, (a >>> 16) & 0xff, a >>> 24];
@@ -64,14 +73,68 @@ export async function cores1Units() {
   return { checks, bad };
 }
 
+// what the three builds differ in (X, each in its default session's boot record; the constructors and sites D too): the
+// idle loop's halt and the boot's instructions, segment 8's constructors, A-DBGSUP's reads and writes in steps 8 and 9
+// and in step 10, the AV init, the static tasks, the tasks not started, DBG_MESSAGE_CPU1's and DBG_OUT's ids, the first
+// AVMDL_THREAD's and MASTER_0's
+const BODY = {
+  E143: { idle: '0x50038b09', insns: 61807, ctors: ['0x516798e9', '0x5167cae9', '0x5167d517', '0x516c11fb', '0x517114ce', '0x51760ef1'], step: [48, 56], step10: [22, 74],
+    av: '0x50527bcf', tasks: 97, absent: [], dbgMsg: 0x9023, dbgOut: 0x8095, avmdl: 0x102a, master: 0x1051 },
+  E146: { idle: '0x50038f3a', insns: 61485, ctors: ['0x516838e9', '0x51686ae9', '0x51687517', '0x516cb1fb', '0x5171b4ce', '0x5176aef1'], step: [160, 168], step10: [46, 98],
+    av: '0x50504a5e', tasks: 96, absent: ['FACE_BEAUTY'], dbgMsg: 0x9022, dbgOut: 0x8098, avmdl: 0x1029, master: 0x1050 },
+  E147: { idle: '0x50038eb8', insns: 61485, ctors: ['0x5168d8e9', '0x51690ae9', '0x51691517', '0x516d532c', '0x517256c8', '0x51775161'], step: [160, 168], step10: [46, 98],
+    av: '0x50513b30', tasks: 96, absent: ['FACE_BEAUTY'], dbgMsg: 0x9022, dbgOut: 0x8095, avmdl: 0x1029, master: 0x1050 },
+};
 // the boot's record on core 1 (cpu1.mjs note), in order, through H-CPU1SEG8 and A-DBGSUP, then H-SEG910's two steps on CPU 0
-const BOOT_LOG = ['stand-in H-CPU1RELEASE: (0x97f006fc) = 0x77777777', 'skip H-CPU1CACHE: (0x98100408) = 16', 'skip H-CPU1UART: "1"', 'skip K-BOOTSYNC1: 0x50015a61',
+const bootLog = ({ idle, insns, ctors, step: [r, w], step10: [r10, w10] }) => ['stand-in H-CPU1RELEASE: (0x97f006fc) = 0x77777777', 'skip H-CPU1CACHE: (0x98100408) = 16', 'skip H-CPU1UART: "1"', 'skip K-BOOTSYNC1: 0x50015a61',
   'stand-in K-STARTBITS: (u16)0x97f00000 0x0 -> 0xd', 'start BOOT_CPU1', 'skip H-CPU1UART: "!"', 'start CPUCONN1', 'start CPUCALL1', 'start CONTEST_CPU1',
-  'boot idle at 0x50038b09 after 61807 instructions',
-  'stand-in H-CPU1SEG8: segment 8\'s step on CPU 1: its 6 constructors (0x516798e9, 0x5167cae9, 0x5167d517, 0x516c11fb, 0x517114ce, 0x51760ef1), the stage word 0x0000007f -> 0x000000ff',
-  'stand-in A-DBGSUP: 48 reads and 56 writes of the block 0x99700000 by core 1',
-  'stand-in H-SEG910: segment 9\'s step on CPU 0: the stage word 0x000000ff -> 0x000001ff; A-DBGSUP: 48 reads and 56 writes of the block 0x99700000 by CPU 0',
-  'stand-in H-SEG910: segment 10\'s step on CPU 0: the stage word 0x000001ff -> 0x000003ff; A-DBGSUP: 22 reads and 74 writes of the block 0x99700000 by CPU 0'];
+  `boot idle at ${idle} after ${insns} instructions`,
+  `stand-in H-CPU1SEG8: segment 8's step on CPU 1: its 6 constructors (${ctors.join(', ')}), the stage word 0x0000007f -> 0x000000ff`,
+  `stand-in A-DBGSUP: ${r} reads and ${w} writes of the block 0x99700000 by core 1`,
+  `stand-in H-SEG910: segment 9's step on CPU 0: the stage word 0x000000ff -> 0x000001ff; A-DBGSUP: ${r} reads and ${w} writes of the block 0x99700000 by CPU 0`,
+  `stand-in H-SEG910: segment 10's step on CPU 0: the stage word 0x000001ff -> 0x000003ff; A-DBGSUP: ${r10} reads and ${w10} writes of the block 0x99700000 by CPU 0`];
+
+// AVM_SCA's start in the block's AV init (`mov imm16,d0`): the immediate's offset
+const scaImm = (starts) => starts.find((x) => x.name === 'AVM_SCA').site - 0x50000000 + 1;
+export async function taskStartUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const fs = await import('node:fs'), path = await import('node:path');
+  const { taskStarts } = await import('../src/fw/facts.mjs');
+  const { MODELS, romPath } = await import('../src/fw/models.mjs');
+  const { PORTS } = await import('../src/fw/ports.mjs');
+  const NAMES = ['SYS_WDT1', 'DSP0', 'DSP1', 'DSP2', 'FCS_IMG_2NDCPU_MAIN', 'FCS_IP_2', 'FCS_IP_2NDCPU_SUB', 'FCS_IP_RANGING_SUB', 'DBG_MESS1', 'C3D_EXE', 'C3D_UPDATE', 'TSK_CA53PWR_MNGR'];
+  const BACD = ['VDE', 'VDE_A', 'VEN', 'VEN_A'].flatMap((k) => [0, 1, 2, 3].map((n) => `AVPI_${k}_BACD_TASK${n}`));
+  const AV = ['AVM0', 'AVM2', 'AVM_CPUSW', 'AVM_MEDIAPATH_1', 'AVM_MEDIAPATH_2', 'AVM_FILE', 'AVM_FILE_CPUSW', 'AVM_SCA', ...BACD, 'AVM_MP4'];
+  const TA_ST = 0x5002C546, h = (v) => (v >>> 0).toString(16);
+  for (const m of ['E143', 'E146', 'E147']) {
+    const file = path.join(new URL('../../', import.meta.url).pathname, romPath(MODELS[m]));
+    if (!fs.existsSync(file)) continue;
+    const at = (v) => (m === 'E143' ? v : PORTS[m][v] ?? v), img = new Uint8Array(fs.readFileSync(file)), r = taskStarts(img, at(TA_ST));
+    const of = (n) => r.filter((x) => x.name === n);
+    ok(NAMES.every((n) => of(n).length === 1), `${m}: CPU 1's boot starts by name ${NAMES.map((n) => `${n} ${of(n).map((x) => h(x.site))}`)}`);
+    ok(of('DSP0')[0]?.site === at(0x501E917A) && of('DSP0')[0].word === at(0x60043476), `${m}: DSP0's start ${JSON.stringify(of('DSP0'))}`);
+    const fb = of('TSK_FACE_BEAUTY');
+    ok(m === 'E143' ? fb.length === 1 && fb[0].site === 0x501E96C9 && fb[0].word === 0x600433D2 : fb.length === 0 && PORTS[m][0x501E96C9] === null && PORTS[m][0x600433D2] === null,
+      `${m}: FACE_BEAUTY's start ${JSON.stringify(fb)}, its place ${PORTS[m]?.[0x501E96C9]}`);
+    const init = Number(BODY[m].av), k = r.findIndex((x) => x.site >= init), av = r.slice(k, k + 25);
+    ok(av.map((x) => x.name).join() === AV.join() && av.every((x, i) => i === 0 || x.site === av[i - 1].next) && r[k + 25]?.site !== av[24].next && av[0].site < init + 0x80,
+      `${m}: the AV init's starts ${av.map((x) => x.name)}`);
+    ok(of('AVM_SCA').length === 1 && of('AVM_SCA')[0].word === null && of('AVM_SCA')[0].id === (m === 'E143' ? 0x103f : 0x103e), `${m}: AVM_SCA's id ${JSON.stringify(of('AVM_SCA'))}`);
+    if (m !== 'E143') continue;
+    // the controls, on a copy: the immediate, the name's first letter, and the mark's callee of DSP0's start
+    const c = img.slice(), o = of('DSP0')[0].site - 0x50000000, name = img[o + 16] | img[o + 17] << 8 | img[o + 18] << 16 | img[o + 19] << 24;
+    c[scaImm(r)] ^= 1; c[(name >>> 0) - MODELS.E143.image_base] = 0x58;
+    const r2 = taskStarts(c, TA_ST);
+    ok(r2.find((x) => x.name === 'AVM_SCA')?.id === 0x103e && !r2.some((x) => x.name === 'DSP0') && r2.some((x) => x.name === 'XSP0'), 'control: a changed immediate and a changed name read as changed');
+    c[o + 21] ^= 1;
+    let threw = null;
+    try { taskStarts(c, TA_ST); } catch (e) { threw = e.message; }
+    ok(threw !== null && /2 functions/.test(threw), `control: a start whose mark goes to another function is refused (${threw})`);
+  }
+  return { checks, bad };
+}
 export async function cpu1Session() {
   const bad = [];
   let checks = 0;
@@ -83,19 +146,30 @@ export async function cpu1Session() {
     DBG_OUT_START } = await import('../src/lab/cpu1.mjs');
   const { NativeKernel } = await import('../src/lab/kernel.mjs');
   const { runtime } = await import('../src/lab/hle.mjs');
+  const { A, MODEL } = await import('../src/fw/model.mjs');
+  const { taskStarts } = await import('../src/fw/facts.mjs');
+  const { bootFacts } = await import('../src/lab/menu.mjs');
+  const B = BODY[MODEL], BOOT_LOG = bootLog(B);
+  if (!B) throw new Error(`test_cpu1: ${MODEL}'s CPU 1 is not native in the lab (${Object.keys(BODY)})`);
   const { i32 } = await import('../src/util/bytes.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
   const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);
-  // the live scene on the shooting screen, 300 ms, S1 down and 600 ms (the AF frame), S1 up and 600 ms. Under control
+  // the live scene on the shooting screen, 600 ms, S1 down and 600 ms (the AF frame), S1 up and 600 ms. Under control
   // camapp 3 (E143's default since 2026-12-03) the GUI's histogram takes the live scene's bins 117 to 150 ms after it
   // (X, 2026-12-03: its first OSD_DRAW_CPU2 reply then), so a frame at 100 ms, which the idle slices' end puts anywhere
-  // in that span with the cores' instructions on machine time, is before or after it by the session's cores; 300 ms
-  // is past it. The scene comes past the start's date prompt (the shooting screen, panel 10, in 50 ms slices, at most
+  // in that span with the cores' instructions on machine time, is before or after it by the session's cores; and
+  // on E143 the GUI takes an element at the screen's bottom left (x 2..51, y 499..529) off between 257 and 390 ms after
+  // it in the --cpu1 stand-in session, 374 and 490 ms in the native one, both then on one picture (X); 600 ms is past
+  // both. The scene comes past the start's date prompt (the shooting screen, panel 10, in 50 ms slices, at most
   // 1 s): since H-AUDSTART runs before the lens's start (docs/hle-gaps/4.1.md 4.1.37, 4.1.42) the prompt's end (the
   // lens's state event) falls inside the start's step or after it by the session's cores (X: the --cpu3 stand-in
   // session's start ended on panel 10 at 3374.88 ms, the --cpu1 stand-in session's on the prompt at 3372.56), and the
-  // frames after a scene given on the prompt differ from those after one given on panel 10
+  // frames after a scene given on the prompt differ from those after one given on panel 10. It comes at one lab time in
+  // every session, SCENE_AT: the scene's noise is drawn from the count of its rendered frames (play.mjs scene_render),
+  // and E146's start ends at 3474 ms with core 1 and at 3539 ms without, so a scene given at the start's end was
+  // rendered 3 times by the first frame here in one and twice in the other, the same picture but for its noise (X)
+  const SCENE_AT = 4000e6;
   const shoot = (pl) => {
     const s = pl.session, lab = s.lab;
     let seq = 1;
@@ -105,8 +179,10 @@ export async function cpu1Session() {
     const past = lab.lab_time() + 1000e6;
     while (lab.panels.at(-1)?.[1] !== 10 && lab.lab_time() < past) { s.idle_slice(Math.min(past, lab.lab_time() + 50e6)); s.frame(); }
     if (lab.panels.at(-1)?.[1] !== 10) throw new Error('the start\'s date prompt did not give way to the shooting screen within 1 s');
+    if (lab.lab_time() > SCENE_AT) throw new Error(`the start took to ${lab.lab_time() / 1e6} ms, past the scene's time`);
+    while (lab.lab_time() < SCENE_AT) s.idle_slice(Math.min(SCENE_AT, lab.lab_time() + 50e6));
     input({ type: 'scene', change: { liveview: true } });
-    idle(300);
+    idle(600);
     const f0 = frame();
     input({ type: 'key', id: 's1', action: 'down' });
     idle(600);
@@ -135,14 +211,17 @@ export async function cpu1Session() {
       const s = pl.session, c1 = s.cpu1, lab = s.lab, st = c1.status(), used = pl.stand_ins_in_use(), intc = lab.nk.intc;
       const boot = s.steps.flatMap((x) => x.cpu1 ?? []).map(([k, d]) => `${k} ${d}`);
       ok(!('cpu1' in pl.opts()) && CPU1_STAND_INS.every((x) => used.includes(x)), `native by default: the option and the stand-ins (${used.filter((x) => /CPU1|BOOTSYNC1|CFLUSH1|DBGSUP|CA53OFF/.test(x))})`);
-      ok(st.boot.kind === 'halt' && st.boot.pc === '0x50038b09' && !st.parked && st.interleave && lab.sim.m.cores.others.join() === '2,3,1' && s.cpu3 !== null,
-        `native: core 1 boots to the idle loop's halt 0x50038b09 (${JSON.stringify(st.boot)}, parked ${st.parked})`);
+      ok(st.boot.kind === 'halt' && st.boot.pc === B.idle && !st.parked && st.interleave && lab.sim.m.cores.others.join() === '2,3,1' && s.cpu3 !== null,
+        `native: core 1 boots to the idle loop's halt ${B.idle} (${JSON.stringify(st.boot)}, parked ${st.parked})`);
       ok(JSON.stringify(boot.slice(0, BOOT_LOG.length)) === JSON.stringify(BOOT_LOG), `native: the boot's record ${JSON.stringify(boot.slice(0, BOOT_LOG.length + 1))}`);
       const k1 = new NativeKernel(lab, 1), tasks = k1.tasks();
-      const want = CPU1_STARTS.map(([, , , name]) => name), got = c1.tasks_started.map(([, name]) => name);
+      const want = CPU1_STARTS.map(([, , , name]) => name).filter((n) => !B.absent.includes(n)), got = c1.tasks_started.map(([, name]) => name);
       const ids = c1.tasks_started.map(([id]) => Number(id));
-      ok(k1.kcb_addr === KCB1 && tasks.size >= 97 && JSON.stringify(got) === JSON.stringify(want) && ids.every((id) => (k1.state(id) & 0xF) === 4),
+      ok(k1.kcb_addr === KCB1 && tasks.size >= B.tasks && JSON.stringify(got) === JSON.stringify(want) && ids.every((id) => (k1.state(id) & 0xF) === 4),
         `native: CPU 1's kernel has ${tasks.size} tasks; started ${JSON.stringify(c1.tasks_started)}, each waiting (${ids.map((id) => k1.state(id))})`);
+      // the static ids run from 0x1001 to DSP2's, the last (E143 0x1061: 97 tasks; 96 without FACE_BEAUTY)
+      ok(JSON.stringify(c1.tasks_absent) === JSON.stringify(B.absent) && B.absent.every((n) => boot.includes(`absent H-CPU1TASKS: ${n}: ${MODEL}'s block starts no task "TSK_${n}"`))
+        && Number(c1.tasks_started.find(([, n]) => n === 'DSP2')?.[0]) === 0x1000 + B.tasks, `native: the rows not started ${JSON.stringify(c1.tasks_absent)}, DSP2 ${c1.tasks_started.find(([, n]) => n === 'DSP2')}`);
       // the doorbells: CPU 0 to bank 1 +0x808 (the CREQs from CPU 0: 8; cpu_conn calls: 1), CPU 1's proxy to bank 0 (+0x808 = 2, the return)
       const [, rows] = intc.xcpu(0), bank1 = new Set(rows.filter(([b]) => b === 1).map(([, v]) => v));
       const proxy = [...c1.run_devices].flatMap(([, e]) => e.first).filter(([d, a, v]) => d === 'W' && a === '0x99200808' && v === '0x00000002');
@@ -154,12 +233,13 @@ export async function cpu1Session() {
       const avState = c1.av_tasks.map(([id, core]) => new NativeKernel(lab, core).state(Number(id)) & 0xF);
       const open = (base) => [...Array(32).keys()].some((i) => sim.u32(0x89900100 + 12 * i) === base && (sim.u32(0x89900108 + 12 * i) & 1));
       const window = open(0x99700000) || open(0x98808000), off = c1.ca53off;
-      ok(avLog === 'init H-CPU1AVM: the AV init 0x50527bcf on CPU 0, 25 tasks waiting (CPU 0 2, CPU 1 22, CPU 2 1)' && c1.av_tasks.length === AVM_TASKS.length && avState.every((x) => x === 4)
+      ok(avLog === `init H-CPU1AVM: the AV init ${B.av} on CPU 0, 25 tasks waiting (CPU 0 2, CPU 1 22, CPU 2 1)` && c1.av_tasks.length === AVM_TASKS.length && avState.every((x) => x === 4)
         && AVM_IRQS.every((irq) => lv[1][irq] === 0x20 && lv[0][irq] === 0 && lv[2][irq] === 0 && lv[3][irq] === 0),
         `native: H-CPU1AVM (${avLog}; states ${avState}; IRQ levels ${AVM_IRQS.map((irq) => [0, 1, 2, 3].map((b) => lv[b][irq]))})`);
       // H-SEG910's steps 9 and 10 follow segment 8's (docs/hle-gaps/4.6.md 4.6.21): the highest segment 10, the word 0x3ff
-      ok(!window && sim.u32(0xA32DF1FC) === 10 && sim.u32(0xA32DF1F4) === 0x3ff && c1.dbgsup.reads.join() === '0,48,0,0' && c1.dbgsup.writes.join() === '0,56,0,0',
-        `native: A-DBGSUP's window closed (${window}), core 1's accesses ${JSON.stringify(c1.dbgsup)}, the highest segment ${sim.u32(0xA32DF1FC)}, the stage word 0x${sim.u32(0xA32DF1F4).toString(16)}`);
+      const highest = sim.u32(A(0xA32DF1FC)), stages = sim.u32(bootFacts().stage);
+      ok(!window && highest === 10 && stages === 0x3ff && !used.includes('S-STAGE9') && c1.dbgsup.reads.join() === `0,${B.step[0]},0,0` && c1.dbgsup.writes.join() === `0,${B.step[1]},0,0`,
+        `native: A-DBGSUP's window closed (${window}), core 1's accesses ${JSON.stringify(c1.dbgsup)}, the highest segment ${highest}, the stage word 0x${stages.toString(16)}, S-STAGE9 ${used.includes('S-STAGE9')}`);
       // A-CA53OFF: SYS_CA53_PWR_MNG's init on CPU 0 read 0x98808048 and the status 0x9880804c and wrote 0x98808048 once
       ok(off !== null && off.reads.join() === '2,0,0,0' && off.writes.join() === '1,0,0,0' && boot.includes('stand-in A-CA53OFF: 2 reads and 1 writes of 0x98808000..0x98808fff by CPU 0 in SYS_CA53_PWR_MNG\'s init'),
         `native: A-CA53OFF (${JSON.stringify(off)})`);
@@ -177,8 +257,8 @@ export async function cpu1Session() {
         return [name, id, k1.state(id), site(pc, name.startsWith('AVMDL_THREAD') ? AV_ON_DEMAND[0][0] : word)];   // the pool loads the first word
       });
       const avmdl = demand.slice(0, 21).map(([, id]) => id), base = avmdl[0];
-      ok(demand.length === 31 && demand.every(([, id, st, s]) => ((id >> 12) & 3) === 1 && st === 0x10 && s) && avmdl.every((id, k) => id === base + k) && base === 0x102a
-        && demand.slice(22).map(([, id]) => id).join() === [0x1051, 0x1052, 0x1056, 0x1053, 0x1057, 0x1054, 0x1058, 0x1055, 0x1059].join(),
+      ok(demand.length === 31 && demand.every(([, id, st, s]) => ((id >> 12) & 3) === 1 && st === 0x10 && s) && avmdl.every((id, k) => id === base + k) && base === B.avmdl
+        && demand.slice(22).map(([, id]) => id).join() === [0, 1, 5, 2, 6, 3, 7, 4, 8].map((k) => B.master + k).join(),
         `native: the 31 on-demand AV tasks dormant, their start sites as read (${JSON.stringify(demand.filter(([, id, st, s]) => st !== 0x10 || !s || ((id >> 12) & 3) !== 1))})`);
       const cbs = AVM_IRQ_CALLBACKS.flatMap(([, w0, w1]) => [sim.u32(w0), sim.u32(w1)]);
       ok(cbs.every((v) => v === 0), `native: the codec IRQs' callback words are empty (${cbs.map((v) => v.toString(16))})`);
@@ -191,9 +271,9 @@ export async function cpu1Session() {
       const k0 = new NativeKernel(lab, 0), dbgMsg = c1.tasks_started.find(([, n]) => n === 'DBG_MESSAGE_CPU1');
       const outId = (() => { const b = sim.read(DBG_OUT_START[0], 2); return b[0] | b[1] << 8; })();
       const dbgPrints = () => lab.kernel.events.filter((e) => e[0] === 'print' && e[1] === 'dbg_out').map((e) => e[2]);
-      ok(dbgMsg?.[0] === '0x9023' && (k1.state(0x9023) & 0xF) === 4 && c1.dbg_out === 0x8095 && outId === 0x8095 && (k0.state(0x8095) & 0xF) === 4
-        && used.includes('H-DBGOUT') && boot.includes('start H-DBGOUT: DBG_OUT 0x8095 through OlyTaSt on CPU 0') && c1.dbg_lines.length === 0 && dbgPrints().length === 0,
-        `native: DBG_MESSAGE_CPU1 and DBG_OUT started, waiting, no line yet (${JSON.stringify(dbgMsg)}, states ${k1.state(0x9023)} / ${k0.state(0x8095)}, lines ${JSON.stringify(c1.dbg_lines)})`);
+      ok(Number(dbgMsg?.[0]) === B.dbgMsg && (k1.state(B.dbgMsg) & 0xF) === 4 && c1.dbg_out === B.dbgOut && outId === B.dbgOut && (k0.state(B.dbgOut) & 0xF) === 4
+        && used.includes('H-DBGOUT') && boot.includes(`start H-DBGOUT: DBG_OUT 0x${B.dbgOut.toString(16)} through OlyTaSt on CPU 0`) && c1.dbg_lines.length === 0 && dbgPrints().length === 0,
+        `native: DBG_MESSAGE_CPU1 and DBG_OUT started, waiting, no line yet (${JSON.stringify(dbgMsg)}, states ${k1.state(B.dbgMsg)} / ${k0.state(B.dbgOut)}, lines ${JSON.stringify(c1.dbg_lines)})`);
     } catch (e) { bad.push(`native: ${e.message.slice(0, 800)}`); }
     pl.close_session();
   }
@@ -215,16 +295,29 @@ export async function cpu1Session() {
       const before = dbgPrints().length;
       const line = 'om-emu: a print on CPU 1\n', lb = new Uint8Array(128);
       for (let i = 0; i < line.length; i++) lb[i] = line.charCodeAt(i);
-      const at = lab.alloc(lb), tramp = lab.alloc(new Uint8Array(16), 16), rel = (runtime(0x50002D55) - tramp - 3) | 0;
+      const at = lab.alloc(lb), tramp = lab.alloc(new Uint8Array(16), 16), rel = (runtime(A(0x50002D55)) - tramp - 3) | 0;
       sim.write(tramp, Uint8Array.from([0xF8, 0xFE, 0xFC, 0xDD, rel & 0xff, (rel >> 8) & 0xff, (rel >> 16) & 0xff, rel >>> 24, 0x30, 0x1C, 0xF8, 0xFE, 0x04, 0xF0, 0xFC]));
-      const creq = lab.call(0x50036120, { d0: 1, a0: tramp, a1: at }, null, [0xF0, 0x38], 200000);
+      const creq = lab.call(A(0x50036120), { d0: 1, a0: tramp, a1: at }, null, [0xF0, 0x38], 200000);
       s.settle('test: a print on CPU 1');
       for (let i = 0; i < 3; i++) { s.idle_slice(lab.lab_time() + 10e6); s.frame(); }
       ok(before === 0 && (creq.d0 | 0) === 0 && JSON.stringify(dbgPrints()) === JSON.stringify([line]) && JSON.stringify(c1.dbg_lines.map(([t]) => t)) === JSON.stringify([line])
-        && !c1.status().parked && (k1.state(0x9023) & 0xF) === 4 && (k0.state(0x8095) & 0xF) === 4,
-        `a print on CPU 1 reaches the lab's prints through DBG_MESSAGE_CPU1 and DBG_OUT (before ${before}, CREQ ${creq.d0 | 0}, prints ${JSON.stringify(dbgPrints())}, states ${k1.state(0x9023)} / ${k0.state(0x8095)})`);
+        && !c1.status().parked && (k1.state(B.dbgMsg) & 0xF) === 4 && (k0.state(B.dbgOut) & 0xF) === 4,
+        `a print on CPU 1 reaches the lab's prints through DBG_MESSAGE_CPU1 and DBG_OUT (before ${before}, CREQ ${creq.d0 | 0}, prints ${JSON.stringify(dbgPrints())}, states ${k1.state(B.dbgMsg)} / ${k0.state(B.dbgOut)})`);
     } catch (e) { bad.push(`a print on CPU 1: ${e.message.slice(0, 600)}`); }
     pl.close_session();
+  }
+  if (MODEL !== 'E143') {
+    // the negative control: AVM_SCA's immediate made E143's 0x103f, here task 0x1040's place in the static table: the
+    // id is dormant but at another entry, and the open refuses it by name
+    const rom = env.rom.slice(), imm = scaImm(taskStarts(rom, A(0x5002C546)));
+    const was = rom[imm] | rom[imm + 1] << 8;
+    rom[imm] = 0x3f; rom[imm + 1] = 0x10;
+    let err = null;
+    const pl = new Player(args, { ...env, rom });
+    try { pl.open_session(); } catch (e) { err = e.message; }
+    pl.close_session();
+    ok(was === 0x103e && err !== null && /H-CPU1AVM: AVM_SCA's task 0x103f on CPU 1: entry 0x[0-9a-f]{8}, state 0x10: not/.test(err), `control: AVM_SCA's id 0x${was.toString(16)} made 0x103f is refused (${err?.slice(0, 300)})`);
+    return { checks, bad };
   }
   {
     const pl = new Player({ ...args, cpu1: 'native', cpu3: 'stand-in' }, env);
@@ -259,9 +352,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log(`the machine's core 1: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
   let n = u.bad.length;
-  if (!process.argv.includes('--units')) {
+  const s = await taskStartUnits();
+  console.log(`the blocks' task starts by name: ${s.checks - s.bad.length}/${s.checks}`);
+  s.bad.forEach((x) => console.log('  ', x));
+  n += s.bad.length;
+  if (!process.argv.includes('--units') && !process.argv.includes('--starts')) {
     const r = await cpu1Session();
-    console.log(`CPU 1 natively: ${r.checks - r.bad.length}/${r.checks}`);
+    console.log(`CPU 1 natively (${process.env.OM_EMU_MODEL ?? 'E143'}): ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     n += r.bad.length;
   }

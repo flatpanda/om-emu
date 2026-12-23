@@ -62,8 +62,8 @@ import { BODY_ALIASES } from './playui.mjs';
 import { EncoderPath, EncoderError, encoderInit, encoderBoard } from './encoder.mjs';
 
 export const UIIN_VARIANT = A(0xA32DAB38), XLAT = A(0x60E48E60), XLAT_SWITCH = A(0x60E49560), SWITCH_STATE = A(0x50424F9A);
-// the E143 family: the bodies whose CPU 2 and CPU 3 (src/lab/cpu2.mjs, cpu3.mjs, A()) and TAKE's tasks (src/lab/take.mjs;
-// docs/hle-gaps/4.1.md 4.1.34) run natively in the lab; CPU 1 stays E143's (its AV init's starts are not ported)
+// the E143 family: the bodies whose CPUs 1, 2 and 3 (src/lab/cpu1.mjs, cpu2.mjs, cpu3.mjs, A()) and TAKE's tasks
+// (src/lab/take.mjs; docs/hle-gaps/4.1.md 4.1.34) run natively in the lab
 export const E143_FAMILY = ['E143', 'E146', 'E147'];
 const EV_NAMES = A(0x60DD3150), MSG_NAMES = A(0x6159A3A4), EV_MAP = MM.EV_MAP;
 export const UI_IN = A(0x5014B736), UI_IN_PUSH = A(0x5014CB74), UI_IN_RING_INIT = A(0x5014CB5F);
@@ -1653,14 +1653,14 @@ export class PlaySession extends N.NavSession {
     if (cpu3 === 'native' && !E143_FAMILY.includes(MODEL)) throw new ValueError(`--cpu3 native: ${MODEL}'s CPU 3 addresses are not read (E143, E146 and E147 only, src/lab/cpu3.mjs)`);
     if (cpu3 === 'native' && !cpu2Native) throw new ValueError('--cpu3 native: needs CPU 2 native (--cpu2 auto or native, not under --strict cache)');
     const cpu3Native = cpu3 === 'native' || (cpu3 === 'auto' && E143_FAMILY.includes(MODEL) && cpu2Native);
-    // CPU 1 natively (--cpu1 auto|stand-in|native, E143 only; src/lab/cpu1.mjs, docs/hle-gaps/4.6.md 4.6.16,
-    // 4.6.17): a further core beside CPU 2's (and CPU 3's), which it needs native; auto (the default since 2026-12-02)
-    // is native where CPU 2 is native on E143 and stand-in otherwise
+    // CPU 1 natively (--cpu1 auto|stand-in|native; E143, and E146 and E147 since 2026-12-23; src/lab/cpu1.mjs,
+    // docs/hle-gaps/4.6.md 4.6.16, 4.6.17, 4.6.27): a further core beside CPU 2's (and CPU 3's), which it needs native;
+    // auto (the default since 2026-12-02) is native where CPU 2 is native on E143_FAMILY and stand-in otherwise
     const cpu1 = opts.cpu1 ?? 'auto';
     if (!['auto', 'stand-in', 'native'].includes(cpu1)) throw new ValueError(`cpu1 ${show(cpu1)}: auto, stand-in or native`);
-    if (cpu1 === 'native' && !ON_LAB_MODEL) throw new ValueError(`--cpu1 native: ${MODEL}'s CPU 1 addresses are not read (E143 only, src/lab/cpu1.mjs)`);
+    if (cpu1 === 'native' && !E143_FAMILY.includes(MODEL)) throw new ValueError(`--cpu1 native: ${MODEL}'s CPU 1 addresses are not read (E143, E146 and E147 only, src/lab/cpu1.mjs)`);
     if (cpu1 === 'native' && !cpu2Native) throw new ValueError('--cpu1 native: needs CPU 2 native (--cpu2 auto or native, not under --strict cache)');
-    const cpu1Native = cpu1 === 'native' || (cpu1 === 'auto' && ON_LAB_MODEL && cpu2Native);
+    const cpu1Native = cpu1 === 'native' || (cpu1 === 'auto' && E143_FAMILY.includes(MODEL) && cpu2Native);
     // the TAKE probe (--take probe; src/lab/take.mjs): TAKE_FUNC and TAKE_FUNC_CP natively with S-TAKEREQ;
     // --take native (take.mjs's native route, docs/hle-gaps/4.1.md 4.1.28 to 4.1.32): the probe's tasks with
     // S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-THRREADY, H-TAKEMOV and S-TAKEPIC's capture before TAKE_MAIN, the boot
@@ -1672,9 +1672,9 @@ export class PlaySession extends N.NavSession {
     // bit 8 (0x5099e823 on the sender's stack; CPU 3's post follows, 0x5099e83e), which with --cpu1 stand-in no core
     // takes: the step stops on the unserviced doorbell), and stand-in otherwise; opts.take holds the route taken
     // (absent for stand-in). Since 2026-12-05 (4.1.34) on E146 and E147 too (E143_FAMILY): --take native there needs CPUs
-    // 2 and 3 native (their --cpu2 / --cpu3 native, opt-in there), and auto takes the same rule but for CPU 1, whose
-    // native run is E143's alone (their native route makes no CPU 1 post in the measured sessions: the AF debug copy
-    // 0x5099e808 has no place in their builds, X), so with their defaults (camapp 1, CPUs stand-in) auto stays stand-in
+    // 2 and 3 native, and auto takes the same rule but for CPU 1, native there too since 2026-12-23 and not needed
+    // (their native route makes no CPU 1 post in the measured sessions: the AF debug copy 0x5099e808 has no place in
+    // their builds, X), so --cpu1 stand-in keeps the route there
     const takeAsked = opts.take ?? 'auto';
     if (!['auto', 'stand-in', 'probe', 'native'].includes(takeAsked)) throw new ValueError(`take ${show(takeAsked)}: auto, stand-in, probe or native`);
     if (!['auto', 'stand-in'].includes(takeAsked) && !E143_FAMILY.includes(MODEL)) throw new ValueError(`--take ${takeAsked}: ${MODEL}'s TAKE addresses are not read (E143, E146 and E147 only, src/lab/take.mjs)`);

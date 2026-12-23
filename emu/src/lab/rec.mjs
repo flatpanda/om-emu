@@ -1269,6 +1269,7 @@ export class RecFile {
       for (const [q, b] of [[v, stream], [t, small]]) { sim.write(q.addr, b); sim.write(q.at + T.len, pack('<I', b.length)); }
       run.results.push({ preview: { ...v, len: stream.length }, thumb: { ...t, len: small.length } });
       run.encoded += 1;
+      this.ran.add('S-JPEGENC');
       run.task = lab.lt.current() === lab.nk.tcb(I.task.id) ? I.task.id : null;
       run.encodes.push({ kind: 'orf', addr, slot: null, task: run.task });
     };

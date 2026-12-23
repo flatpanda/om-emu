@@ -4,7 +4,8 @@
 //                   plane S-SCENE's (the drawn scene, or black) once S-SCENE's live view has been on and no live-view
 //                   image before, never a sensor image; a picture taken in the session by the stand-ins in use (the
 //                   firmware's header and the lab's JPEG under S-JPEGENC, the Exif by the route that ran: TAKE_MAIN's
-//                   fills, H-TAKEFILLS or S-EXIFPRM's inputs; S-RECFILE's whole file without it, nothing where no
+//                   fills, H-TAKEFILLS or S-EXIFPRM's inputs; with S-CIC the .ORF's S-RAWFRAME pattern beside the
+//                   .JPG's; S-RECFILE's whole file without S-JPEGENC, nothing where no
 //                   picture was taken); every stand-in a sentence names has a row in the Stand-ins
 //                   tab; both pages take the sentences from the module through web/ui.mjs showSources (run on a made-up
 //                   status for every device, scene and recorder), carry none of their own, and the play server
@@ -46,17 +47,22 @@ export async function sourcesUnits() {
   const NATIVE = ['H-EXIFINIT', 'S-RECREQ', 'S-JPEGENC'], FILLS = ['H-TAKEFILLS', 'S-EXIFPRM', 'S-JPEGENC'], INPUTS = ['S-EXIFPRM', 'S-RECIMAGE', 'S-JPEGENC'];
   const tail = 'S-SCENE\'s frame at the capture with each 8 x 8 block its mean (black without the live view), not the camera\'s development. A file put on the card from elsewhere is what it was.';
   const header = (exif) => `A picture taken in this session is the firmware's own file header (${exif}) followed by the lab's JPEG (S-JPEGENC): ${tail}`;
+  // a RAW picture in the session: the .ORF's image data is S-RAWFRAME's, its preview the lab's JPEG
+  const RAW = ['H-EXIFINIT', 'S-RAWFRAME', 'S-RECREQ', 'S-JPEGENC', 'H-CICINIT', 'S-CIC', 'A-CIC-1'];
+  const raw = (exif) => `An .ORF taken in this session is the firmware's own file header (${exif}) followed by S-RAWFRAME's pattern, not a sensor image, uncompressed (S-CIC); the lab's JPEG (S-JPEGENC) is only its preview and thumbnail. A .JPG taken in this session is the firmware's own file header (its Exif filled the same way) followed by the lab's JPEG: ${tail}`;
   for (const [what, list, want] of [
     ['on the native route', NATIVE, header('its Exif from the shot\'s record as the firmware\'s own TAKE_MAIN filled it')],
     ['on the stand-in route with TAKE\'s fills', FILLS, header('its Exif from the shot\'s record, filled by TAKE\'s own code run by the lab: H-TAKEFILLS')],
     ['with S-EXIFPRM alone', INPUTS, header('its Exif filled from S-EXIFPRM\'s inputs')],
     ['where the recorder does not run', ['S-RECFILE'], `A picture taken in this session is S-RECFILE's file, a JPEG the lab encodes, with no EXIF: ${tail}`],
+    ['with a RAW picture', RAW, raw('its Exif from the shot\'s record as the firmware\'s own TAKE_MAIN filled it')],
+    ['with a RAW picture on the stand-in route', ['H-TAKEFILLS', 'S-EXIFPRM', ...RAW], raw('its Exif from the shot\'s record, filled by TAKE\'s own code run by the lab: H-TAKEFILLS')],
     ['before a picture', ['H-EXIFINIT'], '']]) {
     ok(pictureSource(['S-CARD', ...list]) === want, `a picture ${what}: ${pictureSource(['S-CARD', ...list])}`);
   }
   ok(pictureSource(undefined) === '', 'no sentence without a list');
   // every stand-in a sentence names has a row
-  const texts = [...Object.values(SOURCES.frame).flatMap((x) => Object.values(x)), ...Object.values(SOURCES.picture)];
+  const texts = [...Object.values(SOURCES.frame).flatMap((x) => Object.values(x)), ...Object.values(SOURCES.picture), ...Object.values(SOURCES.raw)];
   const named = new Set(texts.flatMap((x) => x.match(/\b[SH]-[A-Z0-9]+\b/g) ?? [])), rows = standInRows();
   ok(named.size >= 4 && [...named].every((l) => typeof rows[l] === 'string'), `the stand-ins the sentences name have rows: ${[...named].filter((l) => !(l in rows)).join(' ') || [...named].join(' ')}`);
   // the pages: no sentence of their own, showSources from ui.mjs, which picks what the module's functions pick; the
@@ -68,13 +74,13 @@ export async function sourcesUnits() {
       `${page}: the line under the status bar, the Card panel's note, the call from showStatus`);
   }
   let same = true, n = 0;
-  for (const device of ['tft', 'evf', undefined]) for (const scene of [false, true]) for (const list of [NATIVE, FILLS, INPUTS, ['S-RECFILE'], []]) {
+  for (const device of ['tft', 'evf', undefined]) for (const scene of [false, true]) for (const list of [NATIVE, FILLS, INPUTS, RAW, ['S-RECFILE'], []]) {
     const els = { 's-source': { textContent: null }, 'card-source': { textContent: null } }, stand_ins = [...list, ...(scene ? ['S-SCENE', 'H-REQ'] : [])];
     showSources({ device, stand_ins }, (id) => els[id]);
     same &&= els['s-source'].textContent === (device ? 'What this picture is: ' + frameSource(device, scene) : '') && els['card-source'].textContent === pictureSource(stand_ins);
     n += 1;
   }
-  ok(same && n === 30, `showSources picks what frameSource and pictureSource pick (${n} cases)`);
+  ok(same && n === 36, `showSources picks what frameSource and pictureSource pick (${n} cases)`);
   const { ASSETS } = await import('../host/playcli.mjs');
   const imports = [...fs.readFileSync(path.join(EMU, 'web/ui.mjs'), 'utf8').matchAll(/^import .* from '([^']+)';/gm)].map((m) => new URL(m[1], 'http://play/ui.mjs').pathname);
   ok(imports.length > 0 && imports.every((p) => ASSETS[p]?.[0] === path.join(EMU, p) && fs.existsSync(ASSETS[p][0])), `the play server serves what ui.mjs imports: ${imports.join(' ')}`);

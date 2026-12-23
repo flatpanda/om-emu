@@ -9,7 +9,8 @@
 //               P1010002.JPG and P1010002.ORF. An .ORF has the firmware's header (IIRO, Make, Model), its strip where
 //               StripOffsets and StripByteCounts say, up to the file's end, holding S-RAWFRAME's frame byte for byte
 //               (the border the firmware fills, rec_raw_fill_garbage_area, is 0 in the frame too), and the uncompressed
-//               form's tags (rec_raw_cic_error's); the embedded preview decodes. The JPEGs decode.
+//               form's tags (rec_raw_cic_error's); the embedded preview decodes. The JPEGs decode. After the RAW
+//               picture alone S-JPEGENC (the .ORF's preview) is listed and the picture's sentence says the .ORF
 //               Controls: a frame shifted by one byte does not compare equal; the setting back to HQ alone gives one
 //               .JPG and no codec run
 //   node emu/test/test_raw.mjs [--units] [--session]
@@ -68,6 +69,7 @@ export async function rawSession() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { SdCard } = await import('../src/lab/sdcard.mjs');
+  const { SOURCES, pictureSource } = await import('../src/lab/sources.mjs');
   const { geometry, pattern } = await import('../src/lab/rawframe.mjs');
   const card = new SdCard();
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' },
@@ -102,12 +104,14 @@ export async function rawSession() {
       ok(cs[0x100]?.v === 1 && px?.width > 0 && mn.at + pv + pl2 <= at, `${name}: the preview the maker note names (${pl2} bytes at ${mn.at + pv}) decodes: ${px?.width ? `${px.width} x ${px.height}` : px}`);
       return b;
     };
-    const used = () => pl.stand_ins_in_use(), RAWS = ['S-CIC', 'A-CIC-1', 'H-CICINIT'];
+    const used = () => pl.stand_ins_in_use(), RAWS = ['S-CIC', 'A-CIC-1', 'H-CICINIT', 'S-JPEGENC'];
     ok(RAWS.every((n) => !used().includes(n)), 'no RAW stand-in is in use before a RAW picture');
     s.set_group(Q, [4, 1]); idle(300); shoot();
     ok(names() === 'P1010001.ORF', `RAW: the card holds ${names()}`);
     orf('P1010001.ORF');
     ok(RAWS.every((n) => used().includes(n)), `the RAW stand-ins are in use: ${used().filter((n) => RAWS.includes(n)).join(' ')}`);
+    const said = pictureSource(used());
+    ok(used().includes('S-RAWFRAME') && said === SOURCES.raw[used().includes('H-TAKEFILLS') ? 'fills' : 'take'], `RAW alone: the picture's sentence says the .ORF's image data: ${said}`);
     s.set_group(Q, [1, 1]); idle(300); shoot();
     ok(names() === 'P1010001.ORF,P1010002.JPG,P1010002.ORF', `RAW + JPEG: the card holds ${names()}`);
     orf('P1010002.ORF');

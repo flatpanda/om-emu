@@ -239,8 +239,11 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const stubWord = (a) => { try { return stub.read(a, 4, true); } catch (e) { if (e === BUS) return null; throw e; } };
   const timer2 = boardKnows('timer2') ? new Timer2(m, lclock, intc, BOARD.timer2, stubWord, sched) : null;
   // the A/D converter, on a board that gives it (src/dev/adc.mjs; passive until the firmware starts a conversion),
-  // after the second timer unit: the last of the lab clock's sources
+  // after the second timer unit
   const adc = boardKnows('adc') ? new Adc(m, lclock, intc, BOARD.adc) : null;
+  // the SCPU's alarm channels, on a board that gives them (src/dev/scpu.mjs; passive until the firmware starts one),
+  // after the A/D converter among the lab clock's sources
+  scpu.connectAlarms();
   // the dial encoder block, on a board that gives it (src/dev/encoder.mjs; passive until the firmware writes it; no
   // clock source: a count moves only when the lab turns a channel)
   const encoder = boardKnows('encoder') ? new Encoder(m, intc, BOARD.encoder) : null;

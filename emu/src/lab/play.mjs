@@ -83,6 +83,21 @@ const JS_DIR_CODE = 0x1234, JS_DIR2_CODE = 0x1236, JS_QUERY = A(0x50425355);
 // a session is brought up: E143's does (X); a model's MODELS g4set gives its own with its evidence, and a model
 // without one is refused there
 const g4set = () => fact('g4set', true);
+// The SCPU init's two IRQ attaches, read from the run-time image (E143 0x5004de8e..0x5004deae, E146 0x5004f910, E147
+// 0x5004f64c, D): `mov 320,d0; mov L,d1; mov H,a0; call attach` with H the event handler `events` (a disassembly
+// address), then the same for the alarm channels' IRQ (board scpu.timers.irq). Returns {start, end: the run-time pcs
+// they lie between, level: IRQ 321's, handler: its run-time address}; refuses on none or two
+export function scpuAttaches(image, events, eventIrq, alarmIrq) {
+  const dv = new DataView(image.buffer, image.byteOffset, image.byteLength), want = runtime(events), at = [];
+  const site = (i, n) => image[i] === 0x2C && dv.getUint16(i + 1, true) === n && image[i + 3] === 0x85 && image[i + 5] === 0xFC && image[i + 6] === 0xDC && image[i + 11] === 0xCD;
+  for (let i = image.indexOf(0x2C); i >= 0 && i + 32 <= image.length; i = image.indexOf(0x2C, i + 1)) {
+    if (site(i, eventIrq) && dv.getUint32(i + 7, true) === want && site(i + 16, alarmIrq)) at.push(i);
+  }
+  const target = (i) => i + 11 + dv.getInt16(i + 12, true), wrapper = runtime(IRQ.ATTACH_WRAPPER) - IMAGE_BASE;
+  if (at.length !== 1 || target(at[0]) !== wrapper || target(at[0] + 16) !== wrapper) throw new PlayError(`H-SCPUIRQ: ${at.length} places of the image attach IRQ ${eventIrq} to ${h8(events)} and IRQ ${alarmIrq} after it: the SCPU init's attaches are not read`);
+  const i = at[0];
+  return { start: IMAGE_BASE + i, end: IMAGE_BASE + i + 32, level: image[i + 20], handler: dv.getUint32(i + 23, true) };
+}
 // UI_IN's group 0 (the power lever, the Fn lever, S1, 0x1229 and three of the SCPU's request lines) through the SCPU
 // interface's port and event words (src/dev/scpu.mjs, board scpu.events) on a body that gives the firmware's part
 // (src/fw/models.mjs scpu_port; docs/hle-gaps/4.7.md 4.7.2), null elsewhere: the bring-up attaches IRQ 320 and registers
@@ -2551,13 +2566,13 @@ export class PlaySession extends N.NavSession {
     }
   }
   // H-SCPUIRQ: what the SCPU init (not run) does for the event word: the ports at the idle image's levels, their
-  // events cleared as the init clears them (127 to the event word), IRQ 320 attached to its handler at the init's level
-  // through the firmware's attach (checked as H-IPIINIT's). H-UIINPORT: UI_IN's callback registered through the
-  // firmware's registration, as UI_IN's port init (not run) registers it, and group 0's old state set from the port
-  // byte by the firmware's own init, which UI_IN's start stage (not run) calls first: group 0 then decodes no code at
-  // bring-up. A later registration of another callback is refused (none has the firmware's evidence); PER_SCPU's own
-  // callback is registered natively before, at its task's start (H-SCPUSTART, src/lab/scpulink.mjs), and acts on the
-  // message port's events (docs/hle-gaps/4.7.md 4.7.2)
+  // events cleared as the init clears them (127 to the event word), and the init's own two attaches (scpuAttaches): IRQ
+  // 320 to its handler and the alarm channels' IRQ 321 to theirs (docs/hle-gaps/4.7.md 4.7.56), checked as
+  // H-IPIINIT's. H-UIINPORT: UI_IN's callback registered through the firmware's registration, as UI_IN's port init (not
+  // run) registers it, and group 0's old state set from the port byte by the firmware's own init, which UI_IN's start
+  // stage (not run) calls first: group 0 then decodes no code at bring-up. A later registration of another callback is
+  // refused (none has the firmware's evidence); PER_SCPU's own callback is registered natively before, at its task's
+  // start (H-SCPUSTART, src/lab/scpulink.mjs), and acts on the message port's events (docs/hle-gaps/4.7.md 4.7.2)
   scpu_port_bring_up() {
     const lab = this.lab, ev = BOARD.scpu.events, { irq: [handler, level], register, callback, old_state } = this.scpu_port;
     const g0 = uiin_layout(lab.image).groups[SCPU_PORT_GROUP];
@@ -2565,10 +2580,11 @@ export class PlaySession extends N.NavSession {
     const port = this.images[SCPU_PORT_GROUP][0];
     this.port_levels(port);
     lab.cpu_store(MM.SCPU + ev.pending, (1 << ev.count) - 1);
-    const r = lab.call(IRQ.ATTACH_WRAPPER, { d0: ev.irq, d1: level, a0: runtime(handler) }, null, null, 20000);
-    const lv = lab.nk.intc.level(ev.irq), table = lab.sim.u32(IRQ.HANDLER_TABLE + 4 * ev.irq);
-    if (r.d0 !== 0 || lv !== 1 << level || table !== runtime(handler)) {
-      throw new PlayError(`H-SCPUIRQ: attach(${ev.irq}, ${level}, ${h8(handler)}) = ${r.d0}, level register 0x${lv.toString(16)}, handler ${h8(table)}`);
+    const at = scpuAttaches(lab.image, handler, ev.irq, BOARD.scpu.timers.irq);
+    lab.call(disasm(at.start), null, null, [0, 0], 20000, new Set([at.end]));
+    for (const [irq, l, h] of [[ev.irq, level, runtime(handler)], [BOARD.scpu.timers.irq, at.level, at.handler]]) {
+      const lv = lab.nk.intc.level(irq), table = lab.sim.u32(IRQ.HANDLER_TABLE + 4 * irq);
+      if (lv !== 1 << l || table !== h) throw new PlayError(`H-SCPUIRQ: after the SCPU init's attaches ${where(at.start)}: IRQ ${irq}'s level register 0x${lv.toString(16)} (want level ${l}), handler ${h8(table)} (want ${h8(h)})`);
     }
     if (!this.uiin_init) {                          // (H-UIININIT: UI_IN's init registered it, its observer stays)
       lab.observe(register, (l, r2) => this.scpu_callback_check(r2), 'obs-scpu-callback');

@@ -70,9 +70,16 @@ export const FAMILIES = {
     // (0x5004e501, from 0x5014e4d6, where a boot key 0x01000003 becomes 0x01000006 when the word holds 0x01000006) and
     // clears it (0x5004e4f3(0), 0x5014e4f4), and its key list copy writes 0x01000006 there (0x5014e864), D; it starts
     // at 0 (I: what the word holds across a power-off is not read). E146's and E147's readers are not read
+    // timers: the two alarm channels, their status word and the IRQ they drive, which the SCPU init attaches after 320
+    // (0x5004de9e..a9, handler 0x5004e243; the words of the set, start, stop, count and handler functions
+    // 0x5004e03e..0x5004e334, D; E146 and E147 name the same words as often, D; docs/hle-gaps/4.7.md 4.7.56)
     scpu: {
       command: 0xf4, clock: [0xe8, 0xec], ticks: true, storage: [[0x00, 0x04], [0x08, 0x3c], [0x90, 0x90], [0x9c, 0x9c]],
       events: { pending: 0x98, ports: 0xa0, count: 7, irq: 320, message: 3 },
+      timers: {
+        irq: 321, status: 0x94,
+        channels: [{ compare: 0xbc, count: 0xc0, ctl: 0xc4, done: 0xc8 }, { compare: 0xcc, count: 0xd0, ctl: 0xd4, done: 0xd8 }],
+      },
     },
     // The MN's GIO pins of the sub-CPU link (src/dev/linkpins.mjs, src/lab/scpulink.mjs; docs/om1-scpu-spec.md 3.1):
     // PER_SCPU's pin numbers (ready 102: its edge callbacks 0x5005c989 / 0x5005c9dc; request 103: 0x5005b72d(103, 0);

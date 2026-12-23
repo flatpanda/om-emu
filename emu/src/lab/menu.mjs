@@ -967,13 +967,13 @@ export class MenuLab extends T.TextDisplayLab {
   // are CPU 1's and do not run. So the bits are those of the sections in order up to the first whose constructors the
   // lab has not run (all of them ok): 0x7f where run_static_ctors ran, 0x1f where it did not; section 8's bit and
   // those after it stay clear (their steps follow section 8's on the camera). Elsewhere the stage step is another form
-  // (E129's, docs/model-survey.md), read for stage 1 alone: bit 0. So too on the flash-copy family's loader (fact
-  // sections.head null: E125, E130, E133, E137, E140, E142): there the boot calls the per-section step from other
+  // (E129's, docs/model-survey.md), read for stage 1 alone: bit 0. So too on the flash-copy family's loader (board
+  // fact reset_head: E125, E130, E133, E137, E140, E142): there the boot calls the per-section step from other
   // places (stage 1's from the boot task, the others' from module code; E142's addresses in src/fw/facts.mjs
   // sectionLoader, D) and the lab reads neither their order nor their constructor blocks
   stage_bits() {
     const f = sectionsFact();
-    if (f === null || f.head === null) return 1;
+    if (f === null || BOARD.reset_head === 'flash-copy') return 1;
     const tables = fact('ctors', CTORS_E143), ran = new Set([tables[0][0], ...this.ctor_tables_ran()]);
     let bits = 0;
     for (const s of bootLoads(this.env.rom, IMAGE_BASE, f).sections) {

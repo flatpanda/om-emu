@@ -15,10 +15,9 @@
 //                   end its end word holds in the patched image, where the patch raised that word (caduceus-om3's
 //                   section 6 on E147, 0xf5800 bytes, their report). Known with the stock image at hand
 //                   (env.stockRom) whenever the build's section end words are read: from bootLoads in the loaded-ranges
-//                   mode (E143, E146, E147), or directly from fact sections.ends on the flash-copy family (E125, E130,
-//                   E133, E137, E140, E142) and when --loaded is off. There the patch keeps its own variables, so these
-//                   stores are one finding per range (ownRanges, the sites counted) and never take a stock-range
-//                   image-store's place under the cap
+//                   mode, or directly from fact sections.ends when --loaded is off. There the patch keeps its own
+//                   variables, so these stores are one finding per range (ownRanges, the sites counted) and never take
+//                   a stock-range image-store's place under the cap
 //   init-read       a load from the source of a boot copy of image data to another address (src/fw/board.mjs preload:
 //                   the E144 family's reset head copies, E142 among them; the lab makes them at the load, src/fw/
 //                   expand.mjs relocate, so every CPU load of a source comes after its copy). caduceus-ep7's issue #48:
@@ -34,10 +33,11 @@
 //   cache-stale-read      a cached load of bytes a CPU uncached store changed behind the line the cache holds
 //   cache-lost-write      a dirty line's write-back (an eviction, K-CFLUSH) over bytes a CPU uncached store changed
 //   cache-uncached-stale  an uncached load of bytes a cached store changed that only the cache holds yet
-// Stock firmware's own sites of these classes are an allowlist (src/fw/strict-allow.mjs: stockRules, read from the stock
-// image by rule, and STRICT_ALLOW, by hand from stock sessions): a site in it is counted as allowed, not reported,
-// unless its instruction lies on bytes a patch overlay changed (src/lab/patchaudit.mjs PatchRanges.code). Everything is CPU accesses (src/core/mem.mjs
-// setStrict): the lab's own reads and writes (stand-ins, the debugger, DMA) never report.
+// Stock firmware's own sites of these classes are an allowlist (src/fw/strict-allow.mjs: stockRules, read from the
+// stock image by rule, and STRICT_ALLOW, by hand from stock sessions): a site in it is counted as allowed, not
+// reported, unless its instruction lies on bytes a patch overlay changed (src/lab/patchaudit.mjs PatchRanges.code).
+// Everything is CPU accesses (src/core/mem.mjs setStrict): the lab's own reads and writes (stand-ins, the debugger,
+// DMA) never report.
 import { ctx } from '../core/mem.mjs';
 import { SECTIONS_E143 } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
@@ -82,7 +82,7 @@ export function strictRanges({ base, end, preload = [], loads = null, changed = 
   for (const g of [...(loads?.gaps ?? []), ...(loads?.unshown ?? [])]) {
     reads.push({ lo: g.lo, hi: g.hi, cls: 'unloaded-read', range: g.kind ? `not shown loaded (${g.kind})` : `past section ${g.n}'s loaded end ${h8(g.end)}` });
   }
-  reads.sort((a, b) => a.lo - b.lo);
+  reads.sort((a, b) => (a.cls === b.cls ? a.lo - b.lo : a.cls === 'init-read' ? -1 : 1));   // a copy's source lies in a gap (E142's in section 1's): init-read names it
   const ram = Math.min(end, ...preload.map(([, , dst]) => dst).filter((dst) => dst > base));
   const stores = [{ lo: base >>> 0, hi: ram >>> 0 }];
   for (const [off, len] of changed ?? []) if (base + off + len > ram && base + off < end) stores.push({ lo: Math.max(ram, base + off), hi: Math.min(end, base + off + len) });
@@ -90,12 +90,11 @@ export function strictRanges({ base, end, preload = [], loads = null, changed = 
 }
 
 // The ranges a patch made the boot load (cave-store): loads, the patched image's (src/fw/sections.mjs bootLoads, or
-// null), stock the stock run-time image (or null), base its run-time address; where loads is null (the flash-copy
-// family, whose reset head copies are not read so bootLoads does not run: E125, E130, E133, E137, E140, E142, or
-// --loaded off), rom (the patched image) and ends (the section end words' run-time addresses, fact sections.ends,
-// section 1 first) give the same check directly. Each section whose end word holds a higher end in the patched image
-// than in the stock one gives [stock end, patched end) ({lo, hi, n, word, stock}); [] without stock or without
-// either loads or (rom and ends).
+// null), stock the stock run-time image (or null), base its run-time address; where loads is null (--loaded off), rom
+// (the patched image) and ends (the section end words' run-time addresses, fact sections.ends, section 1 first) give
+// the same check directly. Each section whose end word holds a higher end in the patched image than in the stock one
+// gives [stock end, patched end) ({lo, hi, n, word, stock}); [] without stock or without either loads or (rom and
+// ends).
 export function ownRanges(loads, stock, base, rom = null, ends = null) {
   if (!stock) return [];
   const out = [];
@@ -119,8 +118,9 @@ export function ownRanges(loads, stock, base, rom = null, ends = null) {
   return out;
 }
 
-// The first of a model's allowlist entries ({kind, at: [lo, hi) code notation, addr: [lo, hi) run-time or addrs: several
-// such, sorted, why}; at or addr absent: any) matching a site (kind, its code-notation pc, its run-time address in the cached view), or null
+// The first of a model's allowlist entries ({kind, at: [lo, hi) code notation, addr: [lo, hi) run-time or addrs:
+// several such, sorted, why}; at or addr absent: any) matching a site (kind, its code-notation pc, its run-time address
+// in the cached view), or null
 const inSorted = (list, a) => {
   let lo = 0, hi = list.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid][1] <= a) lo = mid + 1; else hi = mid; }   // the first that ends past a
@@ -155,7 +155,7 @@ export class StrictLog {
   // rom: the run-time image in use, base / end the block's span, preload the board's rows, loads the loaded-ranges
   // mode's ranges (or null), patchRanges the overlay's changed [offset, length] (or null), stock the stock run-time
   // image (or null: no cave-store range), ends optional section end-word addresses when loads is null (default:
-  // fact sections.ends for this.model, so flash-copy-family bodies get cave-store without bootLoads), dram the cached
+  // fact sections.ends for this.model), dram the cached
   // DRAM view's size (the data-cache model's range from 0x60000000). Each machine gets a new cache model, empty
   arm({ rom, base, end, preload = [], loads = null, patchRanges = null, stock = null, ends = null, dram = 0 }) {
     const r = strictRanges({ base, end, preload, loads, changed: patchRanges });

@@ -94,9 +94,10 @@ export const CASES = [
       camera_fixed: 'v0.33a reads the live .data copy 0x61fc27d8 (part table 0x61fc27d0 + 8) and keeps the stock label ' +
         'when it is 0; owner: Shortcut, Down, repeatedly, no crash, the Film label shows',
     },
-    // om-emu keeps the whole image in DRAM from the reset (FIDELITY-NOTES 7.18), so the word reads its patched value
-    // as in their flat-image emulator: only a strict mode that flags a read of a flash init-image word after the boot's
-    // .data copy catches it. sn_gd reads the SD loader's state u16 0x622cbcc2 first (movhu at 0x61242c5a, add -1,
+    // The word lies in section 1's gap, which the boot never loads. Since 2026-12-23 the loaded-ranges mode covers E142
+    // (on with a patch), so the word reads S-STALERAM's fill and the bad build stops at Down, the camera's step, with
+    // --strict or without (X); with --loaded off it reads its patched value, as in their flat-image emulator, and only
+    // --strict's init-read catches it. sn_gd reads the SD loader's state u16 0x622cbcc2 first (movhu at 0x61242c5a, add -1,
     // cmp 0xa941, bcc at 0x61242c68 to the stock label at 0x61242cb5) and keeps the stock label while it is 0; the
     // loader v3 (0x605b7400) leaves it 0 unless E142's copied mask 0xa272e420 has bits 0 to 8 set at S1 (and 511 /
     // cmp 511 / bne at 0x605b742b), the gate test 7a stops at. With the Shortcut input alone the case ran missed (X,

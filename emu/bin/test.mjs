@@ -1110,13 +1110,15 @@ if (take("caduceus-ep7 edits.json")) {
 // process of its own (the model is fixed when the lab is imported)
 if (take("section loader")) {
   const { sectionsUnits, sectionsSession } = await import('../test/test_sections.mjs');
-  const rRun = spawnPool(process.execPath, [new URL('../test/test_sections.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
+  const others = ['E147', 'E142'].map((m) => spawnPool(process.execPath, [new URL('../test/test_sections.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } }).then((r) => ({ m, r })));
   const su = await sectionsUnits(), ss = await sectionsSession();
-  const r = await rRun;
-  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0);
-  console.log(`section loader: units ${su.checks - su.bad.length}/${su.checks}; on E143 ${ss.checks - ss.bad.length}/${ss.checks}; E147 ${r.status === 0 ? 'ok' : 'FAILED'}`);
-  [...su.bad, ...ss.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
-  bad += su.bad.length + ss.bad.length + (r.status === 0 ? 0 : 1);
+  console.log(`section loader: units ${su.checks - su.bad.length}/${su.checks}; on E143 ${ss.checks - ss.bad.length}/${ss.checks}`);
+  [...su.bad, ...ss.bad].forEach((x) => console.log('  ', x));
+  bad += su.bad.length + ss.bad.length;
+  for (const { m, r } of await Promise.all(others)) {
+    console.log(`section loader on ${m}: ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { (r.stdout + r.stderr).trim().split('\n').forEach((l) => console.log('  ', l)); bad += 1; }
+  }
 }
 // machine-owned time (src/dev/sched.mjs, --time machine): E143's open, S1 / S2, menu and playback with it (also with
 // --irq any) and without (the units are test-pure's)

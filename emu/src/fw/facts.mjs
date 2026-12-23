@@ -242,11 +242,30 @@ function headWalk(img, rule) {
 // to, dst, len}], ends: [{at, word, end}]}: ends are the end words the walk stores and never loads whose value lies in
 // the run-time image (E147 0x629607a0 = 0x603a3804, stored at 0x50000103: a range ends there that no copy of the head
 // names; ? who loads it). Throws for no such copy, copies to two routines, an unknown length, or one not in place.
+// The E144 and E118 families' heads copy with the other routine and no mode word: a0 the flash source at
+// 0x40000000.., a1 the destination, d0 (or d1) the length, the rows resetHead reads (E142 0x500001d9..0x50000261, calls
+// of 0x5000142e, D). Those that land in place are the block's first piece and the flash library (E142
+// 0x60030000..0x600d0800, 0x6143ca00..0x6143e200); the .data pieces go out to RAM past the block (resetHead's preload),
+// so the bytes they come from are never put in DRAM at their own address: copies holds the first two, out the rest
+// ([{at, file, dst, len}]; the word loop's source, which the head reads from DRAM, not among them). A head with copies
+// of both forms is refused. flash: the flash address of block byte 0 (0x50000020; E142 0x406a0020), which the section
+// table's sources count from (src/fw/sections.mjs).
 export function headCopies(img) {
   const { base, calls, stores, loads } = headWalk(img, 'headCopies');
   const flash = (a) => a !== null && a >= FLASH_VIEW + BASE_PAGE_OFFSET && a < FLASH_VIEW + BASE_PAGE_OFFSET + img.length;
   const dram = (a) => a !== null && cached(a) >= base && cached(a) < base + img.length;
   const rows = calls.filter((c) => dram(c.a0) && flash(c.a1) && c.d1 === HEAD_COPY_MODE);
+  const other = calls.filter((c) => c.a0 !== null && c.a1 !== null && c.a0 >= 0x40000000 && c.a0 < 0x48000000);   // resetHead's
+  if (rows.length && other.length) throw new Error(`headCopies: copies of both forms, at ${h8(FLASH_VIEW + rows[0].at)} and ${h8(FLASH_VIEW + other[0].at)}`);
+  const unloaded = () => [...stores].filter(([w, s]) => !loads.has(w) && s.value !== null && cached(s.value) > base && cached(s.value) <= base + img.length)
+    .map(([word, s]) => ({ at: FLASH_VIEW + s.at, word, end: cached(s.value) }));
+  if (other.length) {
+    const r = resetHead(img), flashed = r.copies.filter((c) => c.flash !== null), inside = (c) => c.dst === base + c.file && c.dst + c.len <= base + img.length;
+    for (const c of flashed) if (!c.len) throw new Error(`headCopies: the copy at ${h8(FLASH_VIEW + c.at)} has length ${c.len === null ? 'unknown' : h8(c.len)}`);
+    const copies = flashed.filter(inside).map((c) => ({ at: FLASH_VIEW + c.at, to: FLASH_VIEW + other[0].to, dst: c.dst, len: c.len }));
+    return { flash: r.flash_base, copies, out: flashed.filter((c) => !inside(c)).map((c) => ({ at: FLASH_VIEW + c.at, file: c.file, dst: c.dst, len: c.len })),
+      ends: unloaded().filter((e) => !copies.some((c) => c.dst + c.len === e.end)) };
+  }
   if (!rows.length) throw new Error('headCopies: no copy from the flash view into the run-time image');
   if (new Set(rows.map((c) => c.to)).size !== 1) throw new Error(`headCopies: copies to ${new Set(rows.map((c) => c.to)).size} routines, want 1`);
   const copies = rows.map((c) => {
@@ -255,9 +274,7 @@ export function headCopies(img) {
     if (dst !== base + file) throw new Error(`headCopies: the copy at ${h8(FLASH_VIEW + c.at)} moves block offset ${h8(file)} to ${h8(dst)}, not in place (${h8(base + file)})`);
     return { at: FLASH_VIEW + c.at, to: FLASH_VIEW + c.to, dst, len: c.d0 };
   });
-  const ends = [...stores].filter(([w, s]) => !loads.has(w) && s.value !== null && cached(s.value) > base && cached(s.value) <= base + img.length)
-    .map(([word, s]) => ({ at: FLASH_VIEW + s.at, word, end: cached(s.value) }));
-  return { copies, ends };
+  return { flash: FLASH_VIEW + BASE_PAGE_OFFSET, copies, out: [], ends: unloaded() };
 }
 
 // The OSD palettes' entry setter (src/fw/strict-allow.mjs: a stock store into the image's code sections), set(palette
@@ -268,9 +285,9 @@ export function headCopies(img) {
 // object, count 256); row 0 is null and the rows run to the next null one: 130 palettes on E143, E146 and E147, 136 on
 // E148, 61 on E144, 60 on E139, 59 on the ten others, every one of them inside the block (X). img is the run-time image
 // (src/fw/expand.mjs: on the E144 family TABLE lies in a preload row's copy). The setter checks neither index (D), so
-// what stock code gives it is palettes' words alone, and a store of it elsewhere is a caller's error. Returns {at, store
-// (the store's address), table (disassembly notation but table), palettes: [[lo, hi)] run-time, in address order}, or
-// null where the build holds no such setter; throws for two, or for a table without a palette in row 1.
+// what stock code gives it is palettes' words alone, and a store of it elsewhere is a caller's error. Returns {at,
+// store (the store's address), table (disassembly notation but table), palettes: [[lo, hi)] run-time, in address
+// order}, or null where the build holds no such setter; throws for two, or for a table without a palette in row 1.
 const PALETTE_SET = [0x1c, 0x54, 0xfc, 0xdd, null, null, null, null, 0xf3, 0x91, 0x1d, 0xf8, 0x25, 0x04, 0x55, 0xf3, 0xc5, 0xde, 0x00, 0x00];
 const PALETTE_WORDS = 256;
 export function paletteSetter(img) {
@@ -320,17 +337,17 @@ export function pageItem(img) {
   return { at: dis(at), id, items: { stores: [dis(at + 13), dis(at + 29), dis(at + 36)], ranges: order(items) },
     rows: l === null ? null : { stores: [dis(l + 7), dis(l + 40)], ranges: order(rows) } };
 }
-// The block's own `.data` where the boot leaves it inside the run-time image (src/fw/strict-allow.mjs): the reset head's
-// copies that lie between section 1's loaded end and section 2's start, [{at, start, end}]. On the E143 family they are
-// three, in place (E143 0x6034d000..0x60379fc0, 0x60391800..0x60398bd4, 0x6039a000..0x603ad6d4, copied at 0x50000178,
-// 0x5000019b and 0x500001ba, D), and stock code names them in its own stores: `mov / movbu / movhu Rn,(abs32)` into
-// them 4451, 199 and 4 times on E143, 4513, 199 and 4 on E146, 4550, 199 and 4 on E147 (X, a byte scan), against none
-// into the head's last copy and one to five byte matches in the 0xef000 bytes of its first. The E144 and E118 families'
-// heads copy the rows from the same place in the block out to RAM (resetHead's preload), so there it is []; so it is
-// where the build has no section loader the rule reads.
+// The block's own `.data` where the boot leaves it inside the run-time image (src/fw/strict-allow.mjs): the reset
+// head's copies that lie between section 1's loaded end and section 2's start, [{at, start, end}]. On the E143 family
+// they are three, in place (E143 0x6034d000..0x60379fc0, 0x60391800..0x60398bd4, 0x6039a000..0x603ad6d4, copied at
+// 0x50000178, 0x5000019b and 0x500001ba, D), and stock code names them in its own stores: `mov / movbu / movhu
+// Rn,(abs32)` into them 4451, 199 and 4 times on E143, 4513, 199 and 4 on E146, 4550, 199 and 4 on E147 (X, a byte
+// scan), against none into the head's last copy and one to five byte matches in the 0xef000 bytes of its first. The
+// E144 and E118 families' heads copy the rows from the same place in the block out to RAM (resetHead's preload), so
+// there it is []; so it is where the build has no section loader the rule reads.
 export function inPlaceData(img) {
   const f = sectionLoader(img);
-  if (f === null || f.head === null) return [];
+  if (f === null) return [];
   const { base } = imageBase(img), end1 = u32(img, f.ends[0] - base), start2 = u32(img, f.table + 12 - base);
   return headCopies(img).copies.filter((c) => c.dst >= end1 && c.dst + c.len <= start2).map((c) => ({ at: c.at, start: c.dst, end: c.dst + c.len }));
 }
@@ -4324,12 +4341,12 @@ export function bootState(img) {
 // module code, 0x50170df8..0x50171bae; COPIED is named by those two functions alone, X: a byte scan; D). Their END lacks
 // the leading `clr d1` on E130 and E133 (0x50022879, 0x500229bf: a case out of range returns d0 as it came, D), the
 // switch's only other form. X, a byte scan of the 18 expanded images: E125, E130, E133, E137, E140 and E142 hold this
-// form, E143, E146 and E147 the first, the 9 others neither. Their reset head's copies are not headCopies' (it reads
-// the E143 family's head, which runs from the flash view), so head is null there: what the boot loads (bootLoads,
-// the loaded-ranges mode, --sec-ready) is not read for them; S-SECLOADED, which needs only the mask and the count, is.
+// form, E143, E146 and E147 the first, the 9 others neither. Their reset head's copies are headCopies' second form
+// (since 2026-12-23; head was null there before), so what the boot loads (bootLoads, the loaded-ranges mode) is read
+// for both; --sec-ready is not theirs: it needs the order their start tasks wait in, which is E143's alone.
 // Returns {loader, switch (disassembly notation), table, copied, ends: [the run-time address of each case's immediate,
-// section 1 first], head: [the call sites of the reset head's copies, headCopies] or null}, or null where the build
-// holds no such loader; throws for two, or for a switch or case of another form.
+// section 1 first], head: [the call sites of the reset head's copies into the block, headCopies]}, or null where the
+// build holds no such loader; throws for two, or for a switch or case of another form.
 const SECTION_LOAD = [0xf1, 0xe3, 0x8f, 0xff, 0xe3, 0xcd, null, null, 0x00, 0x00, 0x82, 0x8c, 0x14, 0xf9, 0x14, 0x0c, 0xf1, 0xe2, 0xfc, 0xd2];
 const SECTION_LOAD_FC = [0x42, 0x04, 0x83, 0x2b, 0xff, 0xcd, null, null, 0x00, 0x00, 0x82, 0x8c, 0x14, 0xf9, 0x14, 0x0c, 0xf1, 0xe3, 0xfc, 0xd3];
 const SECTION_MASK = [0x17, 0x80, 0x01, 0xf2, 0x9c, 0xfc, 0xa5, null, null, null, null, 0xf2, 0x14, 0xfc, 0x81];
@@ -4346,7 +4363,7 @@ export function sectionLoader(img) {
   if (mask === null) throw new Error(`sectionLoader: no 'mov (W),d1; or d1,d0; mov d0,(W)' within 0x${SECTION_SPAN.toString(16)} bytes of load_section ${h8(0x50000000 + at)}`);
   const sw = callAt(img, at + 5).to;
   const ends = sectionEnds(img, base, 0x50000000 + sw, 'sectionLoader');
-  const head = a !== null ? headCopies(img).copies.map((c) => c.at) : null;
+  const head = headCopies(img).copies.map((c) => c.at);
   return { loader: 0x50000000 + at, switch: 0x50000000 + sw, table: u32(img, at + 20), copied: mask, ends, head };
 }
 // The run-time addresses of the end switch's case immediates (sectionLoader) at sw (disassembly notation), read from img

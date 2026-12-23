@@ -98,8 +98,8 @@ const NVRAM = { opt: '--nvram', type: 'str', metavar: 'on|off|FILE' };
 const CARD_PUT = { opt: '--card-put', type: 'str', repeat: true, metavar: 'DOS/PATH=LOCAL' };
 // --loaded auto|on|off: the loaded-ranges mode (S-STALERAM, src/lab/sim.mjs loadedRanges): the DRAM the boot does not
 // load or is not shown to load holds a fill, and code run there stops the session; auto, the default, is on with
-// --patch or --main on a body whose section loader the lab reads (E143, E146, E147), off otherwise. The lab's env too,
-// not among session.json's args
+// --patch or --main on a body whose section loader the lab reads (E143, E146, E147, E125, E130, E133, E137, E140,
+// E142), off otherwise. The lab's env too, not among session.json's args
 const LOADED = { opt: '--loaded', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' };
 // --sec-ready (with --patch or --main, on E143, E146 and E147; src/lab/secready.mjs): the static section-order pass in
 // a 'play: patch audit: sec-ready: ...' line at the start, and the run-time watch of each session's lab, whose records

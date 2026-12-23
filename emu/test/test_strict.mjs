@@ -19,8 +19,9 @@
 //                  handled; its store into a palette allowed, and reported past the palettes, for another instruction,
 //                  and on patched bytes; the span ended at a preload row's destination inside it, a patch's bytes past
 //                  it kept
-//   strictRules    (the stock blocks unpacked) the rules on each body: PALETTES palettes, PAGE_ITEM's page and lists, the in-place `.data` pieces of
-//                  IN_PLACE, the image's end of IMAGE_ENDS with nothing but 0xFF from the head's library copy on
+//   strictRules    (the stock blocks unpacked) the rules on each body: PALETTES palettes, PAGE_ITEM's page and lists,
+//                  the in-place `.data` pieces of IN_PLACE, the image's end of IMAGE_ENDS with nothing but 0xFF from
+//                  the head's library copy on
 //   strictSession  (the stock blocks; each model in a child bin/session.mjs, four at once) STOCK_SESSIONS on E143,
 //                  E146, E147, E142 and E139 and MORE_SESSIONS (movie mode and a recording; a walk over the menu's
 //                  pages) on E143, E146, E147 and E139, and the first of them on the 14 other bodies, with --strict on:

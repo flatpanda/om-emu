@@ -3,8 +3,11 @@
 //   sectionsUnits    (firmware-free) on a synthetic block with E143's forms (a reset head with three copies, one end
 //                    word it stores and never loads, load_section, its end switch with three cases, the table): the
 //                    rule's fact, none without a loader and two refused, a case of another form refused; the flash-copy
-//                    family's form (E142's) read with head null, which bootLoads refuses, its switch also without
-//                    clr d1 (E130, E133), and a block with both forms refused; the head's
+//                    family's form (E142's), its switch also without clr d1 (E130, E133), and a block with both forms
+//                    of loader or of head copies refused; that family's head (a copy in place, a .data piece copied
+//                    out to RAM, the library in place) and its loaded ranges: the piece's own bytes in section 1's
+//                    gap, an image grown past the block read to the block's end, a patch's bytes in the piece not
+//                    called unloaded and those beside it called so; the E143 family's
 //                    copies (add, sub a0 and imm16 lengths), an unknown length and a copy not in place refused; the
 //                    reader's sections, head copies and gaps (a head copy splits a gap, the stored end closes one up
 //                    to it) and the ranges not shown loaded (the head's past its copies below section 1, the piece up
@@ -25,11 +28,19 @@
 //                    listed at the start as its own class, the control in the 0xFF tail of the head's first copy runs
 //                    with a clean audit; on E143 also S-SECLOADED in a nav session: the copied mask 0x3ff, and 0 with the
 //                    stand-in left out (lab.no_secloaded)
-//   node emu/test/test_sections.mjs [--session]
+//   sectionsFlash    (the blocks unpacked of E125, E130, E133, E137, E140 and E142) the rule's fact against
+//                    src/fw/ports.mjs; the pinned head copies, .data pieces, section 1 and section count; every byte
+//                    of a gap that is not 0xFF in one of the .data pieces
+//   sectionsFlashSession (E142's block, OM_EMU_MODEL=E142) stock firmware with --loaded on through S1, S2, playback and
+//                    the menu, its menu frame the one --loaded off gives; a call from section 1's 0xFF tail to a
+//                    routine past its end stops with the gap named, the default with --patch; the controls: with
+//                    --loaded off it runs, and in the tail it runs; --sec-ready refused by name
+//   node emu/test/test_sections.mjs [--session]   (OM_EMU_MODEL=E147 or E142 for those bodies)
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { sectionLoader, headCopies, SECTIONS_E143 } from '../src/fw/facts.mjs';
+import { unloadedRuns } from '../src/lab/patchaudit.mjs';
 import { bootLoads, gapAt, gapMessage, unshownMessage, rangeMessage, POISON } from '../src/fw/sections.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
@@ -45,6 +56,26 @@ const W1 = 0x62960798, W2 = 0x6296079c, W3 = 0x629607a0;   // the head's end wor
 const SECS = [[0x10000, 0x14000], [0x20000, 0x22000], [0x30000, 0x38000]];     // [start, end) offsets
 const HEAD = [[0x0fe0, 0x8000], [0x16000, 0x1000], [0x3a000, 0x1000]];         // [offset, length]
 const CLOSED = 0x1c000;                                                          // W3's end: a range ends there
+// The flash-copy family's head (flash: block byte 0's flash address there): HEAD's first copy and its third, the
+// library's, in place, and its second out to RAM at OUT; section 1's gap then runs on to section 2
+const FLASH = 0x406a0020, OUT = 0x61f98540;
+export function synthFlashBlock() {
+  const { b, ends } = synthBlock();
+  let p = 0xa5;
+  const put = (...x) => { b.set(x.flat(), p); p += x.flat().length; }, sites = [];
+  b.fill(0xff, p, COPY);
+  HEAD.forEach(([o, len], i) => {
+    const end = BASE + o + len, dst = i === 1 ? OUT : BASE + o;
+    put(0xfc, 0xcc, le(end), 0xfc, 0x81, le(W1 + 4 * i), 0xfc, 0xa4, le(W1 + 4 * i));                                   // mov END,d0; mov d0,(W); mov (W),d0
+    put(0xfc, 0xdc, le(FLASH + o), 0xfc, 0xdd, le((dst + 0x40000000) >>> 0), 0xfc, 0xc0, le(-(BASE + o) >>> 0));       // mov FLASH,a0; mov DST,a1; add -START,d0
+    sites.push(0x50000000 + p);
+    put(0xcd, (COPY - p) & 0xff, (COPY - p) >> 8 & 0xff, 0x00, 0x00);
+  });
+  put(0xdf, 0x00, 0x00);
+  b.set([0x42, 0x04, 0x83, 0x2b, 0xff], LOAD); b.set([0xf1, 0xe3, 0xfc, 0xd3], LOAD + 16);
+  SECS.forEach(([s], n) => b.set(le(FLASH + s), TABLE + 12 * n + 4));
+  return { b, sites, ends };
+}
 export function synthBlock() {
   const b = new Uint8Array(SIZE).fill(0xff);
   let p = 0;
@@ -91,13 +122,24 @@ export function sectionsUnits() {
   ok(throws(() => sectionLoader(two), /2 section loads/), 'sectionLoader: two loaders refused');
   const badCase = b.slice(); badCase[CASES + 8 + 1] = 0xcd;
   ok(throws(() => sectionLoader(badCase), /case \d at .* is not 'mov imm32,d0'/), "sectionLoader: a case that is not 'mov imm32,d0' refused");
-  // the flash-copy family's form (E142's register allocation: the argument kept at (4,sp), the row in a3): the same
-  // fact with head null, whose loaded ranges bootLoads refuses to read; its switch also without the leading clr d1
-  // (E130, E133); a block holding both forms refused
-  const fc = b.slice(); fc.set([0x42, 0x04, 0x83, 0x2b, 0xff], LOAD); fc.set([0xf1, 0xe3, 0xfc, 0xd3], LOAD + 16);
+  // the flash-copy family's form (E142's register allocation: the argument kept at (4,sp), the row in a3) with its
+  // head: the same fact, head its two copies into the block; its switch also without the leading clr d1 (E130, E133);
+  // a block holding both forms of loader refused, and one with both forms of head copy
+  const { b: fc, sites: fsites } = synthFlashBlock();
   const ffc = sectionLoader(fc);
-  ok(same(ffc, { ...want, head: null }), `sectionLoader, the flash-copy form: ${JSON.stringify(ffc)}`);
-  ok(throws(() => bootLoads(fc, BASE, ffc), /reset head copies are not read/), 'bootLoads: the flash-copy form (head null) refused');
+  ok(same(ffc, { ...want, head: [fsites[0], fsites[2]] }), `sectionLoader, the flash-copy form: ${JSON.stringify(ffc)}`);
+  const fl = bootLoads(fc, BASE, ffc), wantFl = [[0x14000, 0x20000, 1], [0x22000, 0x30000, 2], [0x38000, 0x3a000, 3], [0x3b000, SIZE, 3]];
+  const gapsOf = (l) => l.gaps.map((g) => [g.lo - BASE, g.hi - BASE, g.n]);
+  ok(same(gapsOf(fl), wantFl) && same(fl.out, [{ at: fsites[1], lo: BASE + 0x16000, hi: BASE + 0x17000, dst: OUT }]) && same(fl.unshown.map((u) => [u.lo - BASE, u.hi - BASE, u.kind]), [[0x8fe0, 0x10000, 'head']]),
+    `bootLoads, the flash-copy form: gaps ${JSON.stringify(gapsOf(fl))} out ${JSON.stringify(fl.out)} unshown ${JSON.stringify(fl.unshown.map((u) => [h8(u.lo), h8(u.hi)]))}`);
+  const grown = new Uint8Array(SIZE + 0x2000).fill(0xee); grown.set(fc);
+  ok(same(gapsOf(bootLoads(grown, BASE, ffc, BASE + SIZE)), wantFl) && gapsOf(bootLoads(grown, BASE, ffc))[3][1] === SIZE + 0x2000,
+    "bootLoads: an image grown past the block read to the block's end given; the control, without it, to the image's");
+  const runs = unloadedRuns([[0x15000, 4], [0x15ffe, 4], [0x16010, 8], [0x16ffc, 8]], fl, BASE).map((x) => [x.at, x.len]);
+  ok(same(runs, [[h8(BASE + 0x15000), 4], [h8(BASE + 0x15ffe), 2], [h8(BASE + 0x17000), 4]]), `unloadedRuns: a patch's bytes in a .data piece are loaded, those beside it not: ${JSON.stringify(runs)}`);
+  const mixed = b.slice(); mixed.set(fc.subarray(0xa5, fsites[0] - 0x50000000 + 5), 0xa5);   // the first copy in the other form, the rest E143's
+  mixed.fill(0xcb, fsites[0] - 0x50000000 + 5, sites[1] - 0x50000000 - 26);
+  ok(throws(() => headCopies(mixed), /copies of both forms/), 'headCopies: copies of both forms refused');
   const bare = fc.slice(); bare.copyWithin(SWITCH, SWITCH + 1, SWITCH + 22);     // the call still lands on SWITCH
   ok(same(sectionLoader(bare)?.ends, ends), `sectionLoader: the switch without clr d1 read (${JSON.stringify(sectionLoader(bare)?.ends)})`);
   const both = b.slice(); both.set(fc.subarray(LOAD, LOAD + 0x80), 0x900);
@@ -290,13 +332,89 @@ export async function sectionsSession() {
   return { checks, bad };
 }
 
+// The flash-copy family: [sections, section 1's end, the head's copies into the block, the .data pieces copied out]
+const FLASH_FOUND = {
+  E125: [9, 0x60257000, [[0x60030000, 0x600d8800], [0x61470000, 0x61471800]], [[0x60266000, 0x3569c], [0x6029e000, 0x4b50], [0x602a6000, 4], [0x602aa000, 0x2d2c]]],
+  E130: [9, 0x60610800, [[0x60410000, 0x604b0800], [0x6173ca00, 0x6173e200]], [[0x60631800, 0x2d754], [0x60671800, 0x4b50], [0x60679800, 4], [0x6067d800, 4]]],
+  E133: [9, 0x60601000, [[0x60410000, 0x604b0800], [0x617bca00, 0x617be200]], [[0x6061f800, 0x2ef18], [0x6065f800, 0x4b50], [0x60667800, 4], [0x6066b800, 4]]],
+  E137: [10, 0x6022d800, [[0x60030000, 0x600d0800], [0x61483000, 0x61484800]], [[0x60250000, 0x32d10], [0x60288000, 0x48c4], [0x60290000, 4], [0x60294000, 0x2d2c]]],
+  E140: [9, 0x60210800, [[0x60030000, 0x600d0800], [0x6143ca00, 0x6143e200]], [[0x6023f800, 0x2d60c], [0x6027f800, 0x48c4], [0x60287800, 4], [0x6028b800, 4]]],
+  E142: [9, 0x60211000, [[0x60030000, 0x600d0800], [0x6143ca00, 0x6143e200]], [[0x60230800, 0x2e350], [0x60270800, 0x48c4], [0x60278800, 4], [0x6027c800, 4]]],
+};
+export async function sectionsFlash() {
+  const bad = [];
+  let checks = 0, bodies = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODELS, romPath } = await import('../src/fw/models.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  const { expandBlobs } = await import('../src/fw/expand.mjs');
+  for (const [model, [count, end1, head, out]] of Object.entries(FLASH_FOUND)) {
+    const m = MODELS[model], file = path.join(EMU, '..', romPath(m));
+    if (!fs.existsSync(file)) continue;
+    bodies++;
+    const img = expandBlobs(new Uint8Array(fs.readFileSync(file))), base = m.image_base, f = sectionLoader(img);
+    ok(same(f, FACTS[model].sections), `${model}: the fact is src/fw/ports.mjs's: ${JSON.stringify(f)}`);
+    const L = bootLoads(img, base, f);
+    ok(L.count === count && L.sections[0].end === end1 && same(L.head.map((c) => [c.start, c.end]), head) && same(L.out.map((c) => [c.lo, c.hi - c.lo]), out),
+      `${model}: ${L.count} sections, section 1 to ${h8(L.sections[0].end)}, head ${JSON.stringify(L.head.map((c) => [h8(c.start), h8(c.end)]))}, out ${JSON.stringify(L.out.map((c) => [h8(c.lo), h8(c.hi)]))}`);
+    let other = 0;
+    for (const g of [...L.gaps, ...L.unshown]) for (let a = g.lo; a < g.hi; a++) if (img[a - base] !== 0xff && !L.out.some((c) => a >= c.lo && a < c.hi)) other++;
+    ok(other === 0, `${model}: ${other} bytes in the gaps neither 0xFF nor a .data piece the head copies out`);
+  }
+  return { checks, bad, bodies };
+}
+
+// On E142 (OM_EMU_MODEL): the loaded-ranges mode on stock firmware and with a patch in section 1's 0xFF tail
+export async function sectionsFlashSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
+  const { loadImage } = await import('../checks/lib/env.mjs');
+  if (MODEL !== 'E142') { ok(false, `runs on E142 (OM_EMU_MODEL=E142), not ${MODEL}`); return { checks, bad }; }
+  const main = loadImage(), base = MODEL_INFO.image_base, SITE = 0x60210900, TAIL = 0x60210940, PAST = 0x60211010;
+  const tmp = path.join(process.env.HOME, '.cache/om-emu-tmp/test-sections-' + process.pid);
+  fs.mkdirSync(tmp, { recursive: true });
+  try {
+    const gapFile = path.join(tmp, 'gap.json'), tailFile = path.join(tmp, 'tail.json');
+    patchFile(main, base, gapFile, SITE, PAST);
+    patchFile(main, base, tailFile, SITE, TAIL);
+    const dbg = (file, ...extra) => spawnSync(process.execPath, [path.join(EMU, 'bin/debug.mjs'), '--entry', h8(SITE), '--stop', h8(SITE + 7), '--patch', file, ...extra], { encoding: 'utf8', env: process.env });
+    const d0 = (r) => { try { return JSON.parse(r.stdout).registers.d0; } catch { return null; } };
+    const g = dbg(gapFile), off = dbg(gapFile, '--loaded', 'off'), tail = dbg(tailFile);
+    ok(g.status === 1 && g.stderr.includes(`FirmwareError: pc ${h8(PAST)} runs code the boot does not load: 0x60211000..0x60280800 lies past section 1's loaded end 0x60211000`),
+      `E142: a routine past section 1's end: rc ${g.status} ${g.stderr.split('\n').filter((l) => /Error|patch audit/.test(l)).join(' / ').slice(0, 400)}`);
+    ok(off.status === 0 && d0(off) === '0x12345678', `E142: --loaded off runs it: rc ${off.status} d0 ${d0(off)} ${off.stderr.slice(-200)}`);
+    ok(tail.status === 0 && d0(tail) === '0x12345678', `E142: in section 1's loaded tail it runs: rc ${tail.status} d0 ${d0(tail)} ${tail.stderr.slice(-200)}`);
+    const run = (loaded, ...extra) => {
+      const png = path.join(tmp, `${loaded}.png`);
+      const r = spawnSync(process.execPath, [path.join(EMU, 'bin/session.mjs'), '--model', 'E142', '--loaded', loaded, ...extra, 'wait:500', 's1', 's2', 'wait:500', 'play', 'wait:500', 'play', 'wait:500', 'menu', 'wait:300', `shot:${png}`], { encoding: 'utf8', env: process.env, maxBuffer: 64 << 20 });
+      let sum = null;
+      try { sum = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
+      return { rc: r.status, sum, err: r.stderr, png: fs.existsSync(png) ? fs.readFileSync(png) : null };
+    };
+    const a = run('on'), z = run('off');
+    ok(a.rc === 0 && a.sum?.stand_ins?.includes('S-STALERAM') && z.rc === 0 && !z.sum?.stand_ins?.includes('S-STALERAM') && a.png && z.png && a.png.equals(z.png),
+      `E142: stock firmware with --loaded on, its menu the one --loaded off draws: rc ${a.rc} ${z.rc} ${a.err.slice(-300)}`);
+    const sec = run('auto', '--patch', tailFile, '--sec-ready');
+    ok(sec.rc !== 0 && /--sec-ready: the order E142's start tasks wait for its sections in is not read/.test(sec.err), `E142: --sec-ready refused by name: rc ${sec.rc} ${sec.err.slice(-300)}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const u = await sectionsUnits();
+  const flash = process.env.OM_EMU_MODEL in FLASH_FOUND;            // the units' machine is at E143's run-time base
+  const u = flash ? { checks: 0, bad: [] } : await sectionsUnits();
   console.log(`section loader units: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
-  let fail = u.bad.length;
+  const fl = await sectionsFlash();
+  console.log(`section loader, the flash-copy family's ${fl.bodies} bodies: ${fl.checks - fl.bad.length}/${fl.checks}`);
+  fl.bad.forEach((x) => console.log('  ', x));
+  let fail = u.bad.length + fl.bad.length;
   if (process.argv.includes('--session')) {
-    const s = await sectionsSession();
+    const s = await (flash ? sectionsFlashSession() : sectionsSession());
     console.log(`section loader on ${(await import('../src/fw/model.mjs')).MODEL}: ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));
     fail += s.bad.length;

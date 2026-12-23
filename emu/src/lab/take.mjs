@@ -470,8 +470,9 @@ export class TakeProbe {
     lab.observe(CAM_THROUGH.stop, () => this.through_end(), 'S-TAKECAM (the through stop)');
     lab.observe(TAKE_AE.exp_frame_wait, (l, r) => this.take_ae_wait(r), 'S-TAKEAE (EXP frame wait)');
     lab.hook(CAM_E143.exp.frame_wait, (h, r) => this.exp_flag_wait(h, r), 'S-TAKEAE (EXP flag wait)');
-    lab.observe(THR_READY.wait, () => this.thr_ready('TAKE_FUNC_CP'), 'S-THRREADY (TAKE_FUNC_CP 85\'s wait)');
-    lab.observe(THR_READY.wait_func, () => this.thr_ready('TAKE_FUNC'), 'S-THRREADY (TAKE_FUNC 25\'s wait)');
+    lab.observe(THR_READY.wait, () => this.thr_ready(this.task() === 'TAKE_FUNC' ? 'TAKE_FUNC' : 'TAKE_FUNC_CP', THR_READY.wait),
+      'S-THRREADY (the live-view mode update\'s wait)');
+    lab.observe(THR_READY.wait_func, () => this.thr_ready('TAKE_FUNC', THR_READY.wait_func), 'S-THRREADY (TAKE_FUNC 25\'s wait)');
     lab.hook(USF.gate_on, (h, r) => this.usf_gate(h, r), 'S-TAKEUSF');
     lab.wrap(OLYQEWR, (prev) => (h, r) => (this.tids && this.task() ? this.send(h, r, prev) : prev(h, r)), null);
     this.neighbours_install();                                          // round 2 (below)
@@ -647,13 +648,14 @@ export class TakeProbe {
     h.finish(r, { d0: 0 });
   }
   // S-THRREADY (the native route; THR_READY's comment): TAKE_FUNC_CP (command 85) or TAKE_FUNC (command 25's through
-  // start in movie mode) is about to wait on TAKE_FUNC_CP's flag for THR_READY.bit with TAKE's through running; where
-  // the through request's frame path has not run (its history word 0) and has not set the bit for this through (the
-  // guard byte 0), after the step the firmware's own setter natively and its guard store, as 0x506ddf22..0x506ddf2b
-  // make them
-  thr_ready(waiter) {
+  // start in movie mode, command 80's mode update at REC's prepare at P) is about to wait on TAKE_FUNC_CP's flag for
+  // THR_READY.bit with TAKE's through running; where the through request's frame path has not run (its history word 0)
+  // and has not set the bit for this through (the guard byte 0), after the step the firmware's own setter natively and
+  // its guard store, as 0x506ddf22..0x506ddf2b make them
+  thr_ready(waiter, site) {
     const lab = this.lab, T = THR_READY;
     if (!this.native_route || this.s.opts.mutant === 'no-thrready' || this.task() !== waiter) return;
+    if (waiter === 'TAKE_FUNC' && site === T.wait && this.s.opts.mutant === 'thrready-cp-only') return;
     const guard = lab.sim.read(T.guard, 1)[0], hist = lab.sim.u32(T.history) >>> 0;
     if (!this.through_rq || guard !== 0 || hist !== 0) { this.log.push(['thrready', `${waiter} waits for ${h8(T.bit)}: not answered (through ${!!this.through_rq}, guard ${guard}, history ${h8(hist)})`]); return; }
     this.pending.push({ what: `S-THRREADY: ${h8(T.setter)} sets TAKE_FUNC_CP's flag bit ${h8(T.bit)} (${waiter} waits)`, run: () => {
@@ -661,7 +663,7 @@ export class TakeProbe {
       lab.sim.write(T.guard, pack('<B', 1));
       this.thr_ready_sets += 1;
     } });
-    this.record({ task: waiter, queue: null, name: 'through frame-path flag', command: T.bit, parameter: lab.sim.read(T.ready, 1)[0], token: null, sync: true, from: waiter === 'TAKE_FUNC' ? T.wait_func : T.wait, via: 'flag (0x600431a0)', answer: 'S-THRREADY: the setter 0x5039f1bb after the step' });
+    this.record({ task: waiter, queue: null, name: 'through frame-path flag', command: T.bit, parameter: lab.sim.read(T.ready, 1)[0], token: null, sync: true, from: site, via: 'flag (0x600431a0)', answer: 'S-THRREADY: the setter 0x5039f1bb after the step' });
   }
   // a synchronous request from TAKE: recorded, status 0
   sync_request(h, r, path) {
@@ -1392,6 +1394,11 @@ const FCS_REQ = {
 // where its argument's byte (40,sp) and its context's +232 both read 1 (0x506d88ff..0x506d8911, D; what they stand
 // for is ?): a power-on in movie mode (the dial's Movie, E147's switch at a movie position) takes it, a still start does
 // not (X, docs/hle-gaps/4.1.md 4.1.41); S-THRREADY answers it as TAKE_FUNC_CP's (wait_func)
+// The wait at 0x5039c828 is in the live-view mode update 0x5039c70e, which TAKE_FUNC runs too, in its command 80
+// (0x5039bb7e -> 0x5039c2bc -> 0x5039c70e). It waits while the context's bit 0x100000 is clear (0x5039c7ec), which the
+// update sets behind the wait (0x5039c847): at the dial's Movie TAKE_FUNC_CP 85 did that at the dial's change, so
+// REC's prepare does not wait; at the dial's P the prepare's own command 80 (TAKE_MAIN's 0x503c2e5b) is the first
+// (X, docs/hle-gaps/4.3.md 4.3.63). The mutant thrready-cp-only leaves that one unanswered (the control)
 const THR_READY = { wait: A(0x5039C828), wait_func: A(0x506D8927), bit: 0x400000, setter: A(0x5039F1BB), guard: A(0x62A415BF), history: A(0x62A4164C), ready: A(0x62A3F392) };
 // S-FCSRESULT: TAKE_FOCUS's context pointer, its result and end relays and the words they call (TAKE_MAIN's tokens 2
 // and 3), and RELEASE_READY_START's command

@@ -33,9 +33,10 @@
 //                   S-TAKEREQ answers (4.1.32)
 //   recAtPSession   (E143, E146, E147) REC at the mode dial's P by the REC key's still function MODE_CUSTOM_SW_2's
 //                   blank-store default (docs/hle-gaps/4.3.md 4.3.50): HIGHRES on E143 and E146 (High Res Shot on, then
-//                   off; no MovieOn, no prepare), RECORDING_MOVIE on E147; on E143 with the setting at REC (44) too:
-//                   MovieOn, MOV_READY and TAKE_MAIN's prepare, which posts no take-ready event at P (no RecReady, left
-//                   in MOV_READY: the open state)
+//                   off; no MovieOn, no prepare), RECORDING_MOVIE on E147; on E143 and E146 with the setting at REC
+//                   (44) too: MovieOn, MOV_READY, TAKE_MAIN's prepare, whose TAKE_FUNC 80 waits for the through frame
+//                   bit (S-THRREADY, 4.3.63), RecReady and the recording; the second REC stops it, twice, then a full
+//                   shot; the mutant thrready-cp-only stays in MOV_READY (4.3.50's open state)
 //   controls        the mutants on the native route: no-fcsresult (TAKE_MAIN stays in RdyFcsRdy1 with the result and end
 //                   pending, 0x42, no 781 or 794), no-takeae (TAKE_EXPOSE's 0x400 posts EXP_MOVIE 0x502 natively and
 //                   TAKE_MAIN waits for its token 11 in RdyFcsRdy1, no 794; the session is closed before EXP_MOVIE's 2 s
@@ -455,6 +456,7 @@ export async function recSession() {
     ok(['113:794', '113:344', '114:340'].every((e) => start.includes(e)) && start.some((e) => e.startsWith('115:')), `${tag}: the prepare's take-ready (794), RecReady (344) in 113, the recording's start (340) in 114, phase 115: ${start}`);
     ok(rq.some((q) => q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && q.command === 2) && rq.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC' && q.command === 30),
       `${tag}: TAKE_MAIN takes the prepare (TAKE_EXEC 2), TAKE_FUNC takes command 30`);
+    ok(!rq.some((q) => q.name === 'through frame-path flag'), `${tag}: no through-frame wait at REC (the dial's change made the movie live view; REC at P waits, recAtPSession)`);
     const r1 = take.requests.length;
     s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(2000);
     const stop = seq.splice(0), rq2 = take.requests.slice(r1);
@@ -492,8 +494,10 @@ export async function recSession() {
 // blank-store default makes REC at P function HIGHRES on E143 and E146 (754) and RECORDING_MOVIE on E147 (44; X).
 // The function's name is its row in the image's function name table ({id, 2, name} rows from NONE's, found by the
 // rule funcNames below). HIGHRES toggles High Res Shot (MODE_PIXSHIFT_SR_MENU) and starts no movie; RECORDING_MOVIE
-// at P goes the components' movie route (MovieOn, MOV_READY) and the prepare's take-ready runs in TAKE_MAIN, which
-// posts no take-ready event at P (the open state, 4.3.50: no RecReady, the sequence left in MOV_READY)
+// at P goes the components' movie route (MovieOn, MOV_READY) and the prepare's take-ready runs in TAKE_MAIN. Its
+// TAKE_FUNC 80 is the first live-view mode update to movie there and waits in TAKE_FUNC for the through frame bit,
+// which S-THRREADY sets (4.3.63); unanswered (thrready-cp-only) TAKE_MAIN waits for TAKE_FUNC's reply, posts no
+// take-ready event and the sequence is left in MOV_READY
 const FUNC_DIRECT_RUN = A(0x51068E37);
 const PHASE_STILL = 101, PHASE_MOV_READY = 113, MOVIE_ON = 829, REC_READY = 344, TAKE_READY_EVENT = 0x04080032;
 function funcNames(image, base) {
@@ -521,14 +525,16 @@ export async function recAtPSession() {
   const names = funcNames(loadImage(), IMAGE_BASE), ids = settingNames(MODEL);
   const SW2 = ids.id('MODE_CUSTOM_SW_2'), PIXSHIFT = ids.id('MODE_PIXSHIFT_SR_MENU');
   const fd = fact('func_direct.id', { sp: 28 });
-  // the body's default; on E143 also MODE_CUSTOM_SW_2 set to REC (44, its E143 value) through the settings' setter and
-  // the dial's step to Movie and back (the components' trigger set follows the mode change)
-  for (const assign of ON_LAB_MODEL ? [null, 44] : [null]) {
-    const tag = `--take native, REC at P${assign === null ? '' : `, MODE_CUSTOM_SW_2 = ${assign}`}`;
+  // the body's default; on E143 and E146 also MODE_CUSTOM_SW_2 set to REC (44) through the settings' setter and the
+  // dial's step to another position and back (the components' trigger set follows the mode change; E146's to A, its
+  // Movie waits for CPU 2, recSession); then the control
+  const REC44 = MODEL === 'E147' ? null : 44;
+  for (const [assign, mutant] of [...(REC44 === null ? [] : [[null, null]]), [REC44, null], [REC44, 'thrready-cp-only']]) {
+    const tag = `--take native, REC at P${assign === null ? '' : `, MODE_CUSTOM_SW_2 = ${assign}`}${mutant ? `, the mutant ${mutant}` : ''}`;
     let x = null;
     try {
-      x = await open();
-      const { pl, s, lab, ca, take, idle, dial, seq, state } = x;
+      x = await open(mutant ? { x_mutant: mutant } : {});
+      const { pl, s, lab, ca, take, idle, dial, seq, state, shot } = x;
       const funcs = [];
       lab.observe(FUNC_DIRECT_RUN, (l, r) => funcs.push(fd.reg ? r[fd.reg] >>> 0 : lab.sim.u32((r.sp >>> 0) + fd.sp)), 'test: the function direct\'s id');
       idle(1000);
@@ -536,7 +542,7 @@ export async function recAtPSession() {
         const { API_SET } = await import('../src/lab/menu.mjs');
         lab.call(API_SET, { d0: SW2, d1: assign }, null, null, 50000000);
         s.settle('test MODE_CUSTOM_SW_2');
-        idle(300); dial('MOVIE'); idle(1500); dial('P'); idle(1500);
+        idle(300); dial(ON_LAB_MODEL ? 'MOVIE' : 'A'); idle(1500); dial('P'); idle(1500);
       }
       const sw2 = lab.get(SW2), sr0 = lab.get(PIXSHIFT), r0 = take.requests.length;
       seq.length = 0; funcs.length = 0;
@@ -557,9 +563,24 @@ export async function recAtPSession() {
         ok(on >= 0 && first[on + 1]?.startsWith(`${PHASE_MOV_READY}:`), `${tag}: REC at P is MovieOn (829) in 101, then MOV_READY (113): ${first.slice(0, 10)}`);
         const prep = rq.findIndex((q) => q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && q.command === 2);
         ok(prep >= 0 && rq[prep].state === 0, `${tag}: TAKE_MAIN takes the prepare (TAKE_EXEC 2) in Idle: ${JSON.stringify(rq[prep])}`);
-        // (the open state, 4.3.50: at Movie TAKE_MAIN posts 0x04080032 and the sequence takes 794 and 344)
-        ok(!rq.some((q) => q.dir === 'out' && q.task === 'TAKE_MAIN' && q.event === TAKE_READY_EVENT) && !first.includes(`${PHASE_MOV_READY}:${REC_READY}`) && first.at(-1)?.startsWith(`${PHASE_MOV_READY}:`),
-          `${tag}: the take-ready at P posts no 0x04080032, no RecReady (344), the sequence left in MOV_READY (113): ${first.slice(-6)}, TAKE_MAIN in ${state()}`);
+        const waits = (l) => l.filter((q) => q.name === 'through frame-path flag' && q.task === 'TAKE_FUNC' && /^S-THRREADY/.test(q.answer));
+        const ev = rq.findIndex((q) => q.dir === 'out' && q.task === 'TAKE_MAIN' && q.event === TAKE_READY_EVENT);
+        if (mutant) {
+          ok(waits(rq).length === 0 && ev < 0 && !first.includes(`${PHASE_MOV_READY}:${REC_READY}`) && first.at(-1)?.startsWith(`${PHASE_MOV_READY}:`),
+            `${tag}: TAKE_FUNC 80's wait unanswered: no 0x04080032, no RecReady (344), left in MOV_READY (113): ${first.slice(-6)}, TAKE_MAIN in ${state()}`);
+        } else {
+          const w = rq.indexOf(waits(rq)[0]);
+          ok(waits(rq).length === 1 && w > prep && ev > w, `${tag}: the prepare's TAKE_FUNC 80 waits once for the through frame bit (S-THRREADY), then TAKE_MAIN posts 0x04080032: ${prep} ${w} ${ev}`);
+          const started = (l) => ['113:794', `${PHASE_MOV_READY}:${REC_READY}`, '114:340'].every((e) => l.includes(e)) && l.at(-1)?.startsWith('115:');
+          const rec = (ms) => { seq.length = 0; s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(ms); return seq.splice(0); };
+          const stopped = (l) => ['115:1097', '117:341'].every((e) => l.includes(e)) && l.at(-1)?.startsWith(`${PHASE_STILL}:`);
+          ok(started(first), `${tag}: 794 and RecReady (344) in 113, the start (340) in 114, MOV_RECORDING (115): ${first}`);
+          const stop = rec(2000), again = rec(3000), stop2 = rec(2000);
+          ok(stopped(stop), `${tag}: the second REC stops it: 1097 in 115, 341 in 117, back in STANDBY: ${stop}`);
+          ok(started(again) && stopped(stop2), `${tag}: a second recording starts and stops: ${again} / ${stop2}`);
+          const o = shot();
+          ok(o.pics === 1 && o.state === 'Idle', `${tag}: after it a full shot takes a picture (${o.pics}), TAKE_MAIN in ${o.state}`);
+        }
       }
       ok(pl.phase === 'running', `${tag}: the session runs on (${pl.phase})`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }

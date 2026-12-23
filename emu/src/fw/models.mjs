@@ -134,6 +134,10 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // Adjust's sampling loop calls instead of malloc and free; S-HEAP (src/lab/play.mjs), whose memory is that pool's,
 // serves them too. A body without it runs them natively
 //
+// `heap_blocks`: 'pool' where S-HEAP hands out blocks of the firmware heap's own sizes (src/fw/facts.mjs heapBlocks) in
+// place of the request rounded up to 16 bytes: a body whose code stores past the end of a block it asked for, which the
+// camera's block has room for (E125, docs/model-survey.md finding 176)
+//
 // `card_fs`: whether the card's file system runs natively (src/lab/storage.mjs; docs/hle-gaps/4.8.md 4.8.4): native, at
 // the seams src/fw/facts.mjs fileSystem reads (fact storage); errlog, the error logs its card's queries make in the lab
 // (src/lab/display.mjs EXPECTED_ERRLOG); hls, the HLS media side's addresses (src/lab/media.mjs: Card Formatting from
@@ -1438,6 +1442,12 @@ export const MODELS = {
                     // 0x5078d2ba..d3) and starts in the camera application's start (S-CAMAPP, X); E143 has no battery
                     // manager (no "OlyHfwBatteryManager" string, X)
     ],
+    // the Super Control Panel's constructor 0x50e3656c fills 13 words from +196 (0x50e366ba..0x50e366f3, the loop's
+    // `cmp 13,d2` at 0x50e366f1), to +248, of an object its creators allocate with 240 bytes (0x50e3676a, 0x50e3679a:
+    // D). The camera's 240-byte request gets a 2112-byte block (heapBlocks: 128 / 192, 2048 / 2112, 16384 / 16448);
+    // packed at 16 bytes the last two words fell on the child object allocated next, 1 over its vtable word
+    // (X: 0x50e366e7), and the panel's destructor 0x50e366fa faulted on it at 0x50e3672e
+    heap_blocks: 'pool',
     // S-CARD's mount test (src/lab/camapp.mjs): E125's DCF remain count 0x505f49ad tests the drive status 0x5061cb03
     // returns for its error bits only, `btst 63,d0; mov 1,d1; beq` at 0x505f49d0, where E143's (0x5087d7dc) goes on
     // only with the mount bit 0x1000 set too, `btst 4096,d1; bne` at 0x5087d80a, the status's bit 12 copied from the

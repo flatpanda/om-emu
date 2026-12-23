@@ -8156,6 +8156,47 @@ export function queueIds(img, table, names) {
   return out;
 }
 
+// The firmware heap's three pools, [[limit, block]] in bytes: malloc (its place, disassembly notation) takes the first
+// pool whose limit the request does not exceed, `cmp <limit>,d0; bhi <next>` three times, and every request gets that
+// pool's whole block. Two forms of what follows a compare are read:
+// - an index, `clr d0` / `mov 1,d0` / `mov 2,d0`, all to one call whose callee loads the table of the block sizes,
+//   `mov <table>,a1`, a run-time address of three words (E143 0x50002fdc, 0x5000319c, 0x60029908; the E143 family,
+//   E144, E148, E139, E137, E142, E140 and E145, D);
+// - the pool's own get, `mov <function>,a0`, which turns the block's index into its address, `udf00 <block>,Dn; add
+//   <pool>,Dn` (E125 0x500021de: 0x5000247b, 0x5000260b, 0x5000255c; E129, E132 and the E118 family, D).
+// A block is 64 bytes longer than its pool's limit on each of them (X, test/test_scpok.mjs). E134, E130 and E133 pass
+// a pool id word instead (`mov 0x10001,d0`), whose sizes no caller needs: not read, thrown like any other form
+const HEAP_POOLS = 3, HEAP_GET_SPAN = 0xa0, HEAP_INDEX_SPAN = 0x40;
+export function heapBlocks(img, malloc) {
+  const no = (why) => { throw new Error(`heapBlocks: malloc ${h8(malloc)}: ${why}`); };
+  const { base } = imageBase(img), at = (v) => (v >= base && v - base < img.length ? v - base : no(`${h8(v)} is not in the image`));
+  const limits = [], blocks = [];
+  let o = malloc - 0x50000000, last = 0;
+  for (let k = 0; k < HEAP_POOLS; k++) {
+    if (!bytesAt(img, o, [0xfa, 0xc8, null, null, 0xc5, null])) no(`no 'cmp <limit>,d0; bhi' for pool ${k}`);
+    limits.push(img[o + 2] | img[o + 3] << 8);
+    last = o + 6;
+    if (bytesAt(img, last, [0xfc, 0xdc])) {
+      const get = at(loadAt(img, last)), found = [];
+      for (let p = get; p < get + HEAP_GET_SPAN && !(p > get && isRet(img, p - 3)); p++) {
+        if (img[p] === 0xfb && img[p + 1] < 4 && bytesAt(img, p + 4, [0xfc, 0xc0 | img[p + 1]])) found.push(img[p + 2] | img[p + 3] << 8);
+      }
+      if (found.length !== 1) no(`pool ${k}'s get ${h8(0x50000000 + get)} scales its index ${found.length} times, want one`);
+      blocks.push(found[0]);
+    } else if (!bytesAt(img, last, k ? [0x80, k] : [0x00])) no(`pool ${k} is neither an index nor a get`);
+    o += 4 + (img[o + 5] << 24 >> 24);
+  }
+  if (!blocks.length) {
+    const c = callAt(img, last + 2) ?? no('no call after the pool index');
+    let t = null;
+    for (let p = c.to; t === null && p < c.to + HEAP_INDEX_SPAN; p++) if (bytesAt(img, p, [0xfc, 0xdd])) t = at(loadAt(img, p));
+    if (t === null) no(`${h8(0x50000000 + c.to)} loads no table of block sizes`);
+    for (let k = 0; k < HEAP_POOLS; k++) blocks.push(u32(img, t + 4 * k));
+  }
+  if (blocks.length !== HEAP_POOLS || blocks.some((b, k) => b < limits[k] || (k && limits[k] <= limits[k - 1]))) no(`limits ${limits}, blocks ${blocks}`);
+  return limits.map((l, k) => [l, blocks[k]]);
+}
+
 // The play module's start (fact 'play.tasks', src/lab/playmod.mjs H-PLAYSTART; docs/hle-gaps/4.8.md 4.8.11, 4.8.18):
 // USTART5 starts its six tasks one after the other, each as `movhu (W),d0; exth d0; call OlyTaSt` (fc ac W, 18, a
 // 7-byte call) and then logs it by name, `mov <name>,a0` (fc dc) 14 bytes after the movhu, the names the six

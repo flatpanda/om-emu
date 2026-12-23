@@ -734,6 +734,15 @@ if (take("S-HEAP's fill")) {
   [...hu.bad, ...hs.bad].forEach((x) => console.log('  ', x));
   bad += hu.bad.length + hs.bad.length;
 }
+// S-HEAP's block sizes (test_scpok.mjs, docs/model-survey.md finding 176): the firmware heap's pools read on every body;
+// on E125, in a process of its own, OK, a value change and OK again on every cell of the Super Control Panel, whose
+// object stores 8 bytes past its request; control: the lab's 16-byte packing stops at the second OK
+if (take("S-HEAP's block sizes and E125's panel at OK")) {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_scpok.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E125' } });
+  const lines = (r.stdout + r.stderr).trim().split('\n');
+  console.log(lines[0]);
+  if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
+}
 // TAKE's take-ready on the second shot (test_take_ready.mjs, camapp 3 with --take probe and --cpu2 native): the first
 // S1's 794 comes from TAKE_MAIN's event 0x04080032 through Com_EvSenderManager; S1's release stops the take-ready with
 // TAKE_EXEC command 7, which TAKE_MAIN does not read in RdyFcsRdy3, so the sequence waits in phase 111 and the second

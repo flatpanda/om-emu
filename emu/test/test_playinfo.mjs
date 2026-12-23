@@ -35,7 +35,8 @@
 //                    view bank, 4.3.38; on E146 and E147 between them the face detection's 3079 picture, 4.3.42),
 //                    then a second (infoSession3): INFO's checks with the native play module answering, two shots,
 //                    PLAY, RIGHT, LEFT, INFO three times, the record against the file's Exif and SOF and the
-//                    histogram request's answer against the VSC unit's runs (4.3.59)
+//                    histogram request's answer against the VSC unit's runs (4.3.59), the first picture before the
+//                    clock is set and the second after it and at another compensation (4.3.68)
 //   node emu/test/test_playinfo.mjs   (with OM_EMU_MODEL=E122 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -186,20 +187,29 @@ export async function playInfoSession() {
 // The camapp 3 counterpart of playInfoSession's INFO checks (E143's default; E146 and E147 with camapp 3;
 // docs/hle-gaps/4.3.md 4.3.59): two shots, PLAY, RIGHT, LEFT, INFO three times and PLAY back, with no stand-in
 // answering the play requests (neither S-PLAYSEQ nor S-PLAYCOMP in use: the native play module and its component).
+// The first picture is taken with the clock unset and no compensation; then the clock is set (CLOCK_SET), the sub dial
+// turned two detents (the compensation at P) and the second picture taken, so the two files differ in the date, the
+// exposure time, the FNumber and the ExposureBiasValue and the record itself tells which file is shown (4.3.68).
 // Checked: each step's GUI state; the component's getNumber (OlyHfwOpePlyCom's wrapper, the index, file number and
-// folder at its return) 2, 1, 2 for PLAY, RIGHT and LEFT, RIGHT's frame another and LEFT's PLAY's; at INFO's detail
-// view the record the converter (fact play.still convert) leaves against the file shown, read back from the card by
-// refs/volume.mjs: the date its Exif DateTimeOriginal holds (0000:00:00 00:00:00 with the clock unset, X), the
-// picture's size its SOF's (refs/jpeg.mjs), the exposure time its ExposureTime, the focal length its FocalLength in
-// tenths of a mm and the ISO (the GUI's +88, src/fw/facts.mjs STILL_GUI) its ISOSpeedRatings, the size and the
-// exposure not 0 (the date alone could match a cleared record); and the histogram request (PlyCom's getHistogram,
+// folder at its return) 2, 1, 2 for PLAY, RIGHT and LEFT, RIGHT's frame another and LEFT's PLAY's; at PLAY, RIGHT,
+// LEFT and INFO's detail view the record the converter (fact play.still convert) leaves against the file shown, read
+// back from the card by refs/volume.mjs, and against the other file (the control: the date, exposure time, FNumber and
+// bias are not that one's): the date its Exif DateTimeOriginal holds (0000:00:00 00:00:00 with the clock unset, X; with
+// it set, between the camera's clock read before and after the shot), the picture's size its SOF's (refs/jpeg.mjs), the
+// exposure time its ExposureTime, the focal length its FocalLength in tenths of a mm, the ISO (the GUI's +88,
+// src/fw/facts.mjs STILL_GUI) its ISOSpeedRatings, the bias its ExposureBiasValue and the FNumber its FNumber, the size
+// and the exposure not 0; and the histogram request (PlyCom's getHistogram,
 // sync 7: its copy reads the response's flag at +4 and the four series of `d2` u32 bins at +8, +1036, +2064, +3092,
 // E143 0x50acdeb0..0x50acdf8e, D) answered by the play component: the flag 1 and the four series the VSC histogram
 // unit's last four runs on the TFT channel (Y, R, G, B, docs/hle-gaps/4.2.md 4.2.7), each with a bin set, as the
 // device ended them
 const INFO_C3 = new Set(['E143', 'E146', 'E147']);
-// the GUI record's ISO (src/fw/facts.mjs STILL_GUI, D) and the Exif tags read (refs/exif.mjs)
-const GUI_ISO = 88, EXIF = { date: 0x9003, exp: 0x829A, focal: 0x920A, iso: 0x8827 };
+// the GUI record's ISO (src/fw/facts.mjs STILL_GUI, D), its hour, minute and second, its expBias and its FNumber (the
+// fields the dump 0x50acd02d names; the offsets X, 4.3.68), and the Exif tags read (refs/exif.mjs)
+const GUI_ISO = 88, GUI_TIME = [4, 5, 6], GUI_BIAS = 48, GUI_FNUMBER = 80;
+const EXIF = { date: 0x9003, exp: 0x829A, focal: 0x920A, iso: 0x8827, bias: 0x9204, fnumber: 0x829D };
+// the clock setting: the lab's S-SCPU-CLOCK (src/lab/nav.mjs clock), seconds since 1970 of the date the camera then has
+const CLOCK_SET = Date.UTC(2026, 9, 7, 10, 30, 0) / 1000;
 // OlyHfwOpePlyCom's getNumber wrapper (src/lab/camapp.mjs PLAY_COMPONENT) and getHistogram's first read of the
 // response (`movbu (4,a0),d0`, a0 the response; E143's, ported by A), the response's series (D, above) and the TFT
 // channel (docs/om1-vsc-spec.md section 1)
@@ -213,7 +223,7 @@ async function infoSession3(Player, PLAYER_PARSER, env, MODEL) {
   const { openVolume } = await import('../refs/volume.mjs');
   const { decodeJpeg } = await import('../refs/jpeg.mjs');
   const { readExif } = await import('../refs/exif.mjs');
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '3' }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, device: 'tft', camapp: '3' }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab, vsc = lab.sim.m.devices.vsc, still = fact('play.still', STILL_E143);
   const tag = `${MODEL} camapp 3`, rd = (a, n) => lab.sim.read(a, n), u32 = (a) => lab.sim.u32(a) >>> 0;
@@ -241,7 +251,17 @@ async function infoSession3(Player, PLAYER_PARSER, env, MODEL) {
   vsc.histEnd = (c) => { histEnd(c); const b = c === TFT_CH ? vsc.histBins(c) : null; if (b?.bins) runs.push(b.bins); };
   try {
     s.idle_slice(lab.lab_time() + 1500e6);
-    for (const k of ['s1', 's2', 's1', 's2']) press(k);
+    const clock = () => s.camapp.clock(), sec = (d) => Date.UTC(d[0], d[1] - 1, ...d.slice(2)) / 1000;
+    const unset = clock();
+    for (const k of ['s1', 's2']) press(k);
+    pl.run_input({ type: 'token', token: `CLOCK:${CLOCK_SET}` });
+    if (pl.error) throw pl.error;
+    for (let k = 0; k < 2; k++) { s.dial_input('sub', 1); idle(500e6); }
+    const before = clock();
+    for (const k of ['s1', 's2']) press(k);
+    const after = clock();
+    ok(unset?.status !== 0 && before?.status === 0 && after?.status === 0 && sec(before.date) >= CLOCK_SET && sec(after.date) > sec(before.date) && sec(after.date) < CLOCK_SET + 60,
+      `${tag}: the camera's clock unset at the first shot (status ${unset?.status}), then set by CLOCK:${CLOCK_SET}: ${JSON.stringify(before)} before the second shot, ${JSON.stringify(after)} after it`);
     const shooting = lab.state(), used = pl.stand_ins_in_use(), files = s.storage?.files ?? [];
     ok(files.length === 2 && used.includes('H-PLAYSTART') && !used.includes('S-PLAYSEQ') && !used.includes('S-PLAYCOMP'),
       `${tag}: two files (${files.length}), the play module native (H-PLAYSTART ${used.includes('H-PLAYSTART')}, S-PLAYSEQ ${used.includes('S-PLAYSEQ')}, S-PLAYCOMP ${used.includes('S-PLAYCOMP')})`);
@@ -250,12 +270,28 @@ async function infoSession3(Player, PLAYER_PARSER, env, MODEL) {
       const e = vol.find(f.path.slice(3).replaceAll('\\', '/')), b = e ? vol.data(e) : null;
       return b && { number: Number(f.path.match(/(\d{4})\.JPG$/i)?.[1]), jpeg: decodeJpeg(b), exif: readExif(b)?.exif ?? new Map() };
     });
+    // what each file holds in the record's terms, and what the record holds
+    const wants = pictures.map((p) => {
+      const x = p?.exif ?? new Map(), focal = x.get(EXIF.focal);
+      return { date: (x.get(EXIF.date) ?? '').split(/[: ]/).map(Number), size: [p?.jpeg.width, p?.jpeg.height], exp: x.get(EXIF.exp),
+        focal: focal ? Math.round(focal[0] * 10 / focal[1]) : null, iso: x.get(EXIF.iso), bias: x.get(EXIF.bias), fnumber: x.get(EXIF.fnumber) };
+    });
+    const held = (g) => ({ date: [le(g, GUI.year, 2), g[GUI.month], g[GUI.day], ...GUI_TIME.map((o) => g[o])], size: [le(g, GUI.width, 2), le(g, GUI.height, 2)],
+      exp: [le(g, GUI.exp, 4), le(g, GUI.exp + 4, 4)], focal: le(g, GUI.focal, 4), iso: le(g, GUI_ISO, 4),
+      bias: [le(g, GUI_BIAS, 4) | 0, le(g, GUI_BIAS + 4, 4) | 0], fnumber: [le(g, GUI_FNUMBER, 4), le(g, GUI_FNUMBER + 4, 4)] });
+    const same = (p, q) => JSON.stringify(p) === JSON.stringify(q), [w1, w2] = wants;
+    ok(w1 && w2 && ['exp', 'fnumber', 'bias'].every((f) => w1[f] && w2[f] && !same(w1[f], w2[f])) && w1.bias[0] === 0 && w2.bias[0] < 0,
+      `${tag}: the two files' exposures differ by the compensation: ${JSON.stringify(w1)}, ${JSON.stringify(w2)}`);
+    ok(w1 && w2 && same(w1.date, [0, 0, 0, 0, 0, 0]) && w2.date.length === 6 && sec(w2.date) >= sec(before.date) && sec(w2.date) <= sec(after.date),
+      `${tag}: the files' Exif dates: ${w1?.date.join(' ')} with the clock unset, ${w2?.date.join(' ')} with it set (between ${before.date.join(' ')} and ${after.date.join(' ')})`);
     const step = (k, gui, index) => {
-      numbers.length = 0;
+      numbers.length = 0; records.length = 0;
       press(k);
-      const n = numbers.at(-1), pic = pictures[index - 1];
+      const n = numbers.at(-1), pic = pictures[index - 1], g = records.at(-1), got = g ? held(g) : null, want = wants[index - 1], other = wants[2 - index];
       ok(name() === gui && JSON.stringify(n) === JSON.stringify([index, pic?.number, FOLDER]),
         `${tag}: ${k.toUpperCase()} ${name()}, getNumber ${JSON.stringify(n)} (${JSON.stringify([index, pic?.number, FOLDER])} expected)`);
+      ok(got && same(got, want) && got.size[0] > 0 && got.exp[0] > 0 && got.exp[1] > 0 && ['date', 'exp', 'fnumber', 'bias'].every((f) => !same(got[f], other?.[f])),
+        `${tag}: ${k.toUpperCase()}'s record ${JSON.stringify(got)} (${records.length} conversions), file ${index}'s ${JSON.stringify(want)}, the other's ${JSON.stringify(other)}`);
     };
     step('play', SINGLE, 2);
     const f0 = digest();
@@ -264,17 +300,8 @@ async function infoSession3(Player, PLAYER_PARSER, env, MODEL) {
     step('left', SINGLE, 2);
     const f2 = digest();
     ok(f1 !== f0 && f2 === f0, `${tag}: RIGHT's frame ${f1 === f0 ? "PLAY's" : 'another'}, LEFT's ${f2 === f0 ? "PLAY's" : 'another'}`);
-    records.length = 0; hists.length = 0;
+    hists.length = 0;
     step('info', 'SS_PLAY_SINGLE/ID_ST_DISP_DETAIL', 2);
-    const g = records.at(-1), pic = pictures[1], x = pic?.exif;
-    if (g && pic) {
-      const date = (x.get(EXIF.date) ?? '').split(/[: ]/).map(Number), exp = x.get(EXIF.exp), focal = x.get(EXIF.focal);
-      const got = { date: [le(g, GUI.year, 2), g[GUI.month], g[GUI.day], g[4], g[5]], size: [le(g, GUI.width, 2), le(g, GUI.height, 2)],
-        exp: [le(g, GUI.exp, 4), le(g, GUI.exp + 4, 4)], focal: le(g, GUI.focal, 4), iso: le(g, GUI_ISO, 4) };
-      const want = { date: date.slice(0, 5), size: [pic.jpeg.width, pic.jpeg.height], exp, focal: focal ? Math.round(focal[0] * 10 / focal[1]) : null, iso: x.get(EXIF.iso) };
-      ok(date.length === 6 && JSON.stringify(got) === JSON.stringify(want) && got.size[0] > 0 && got.exp[0] > 0 && got.exp[1] > 0,
-        `${tag}: INFO's record ${JSON.stringify(got)}, the file's ${JSON.stringify(want)} (Exif DateTimeOriginal '${x.get(EXIF.date)}')`);
-    } else ok(false, `${tag}: INFO converts no still information (${records.length} records) or no picture`);
     // the histogram request: the component's answer is the unit's four runs
     const hst = hists.at(-1), sum = (b) => b.reduce((p, q) => p + q, 0);
     ok(hst && hst.flag === 1 && hst.runs.length === 4 && hst.series.every((b, k) => b.length === hst.runs[k].length && b.every((v, i) => v === hst.runs[k][i]) && sum(b) > 0),

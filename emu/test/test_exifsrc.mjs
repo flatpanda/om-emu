@@ -11,8 +11,9 @@
 //                       picture, the lens flag's bit 12 set; the file's ISO and StandardOutputSensitivity the
 //                       conversion of that Sv (within a sixth of a stop of its APEX speed 3.125 x 2^(Sv / 256), and
 //                       exactly REC_IMAGE's converter's answer, at the place the rule reads, fact rec_image iso, whose
-//                       answers for the Svs 1536, 1706 and 2048 are 200, 320 and 800), and its FNumber not the
-//                       template's 0/10; the
+//                       answers for the Svs 1536, 1706 and 2048 are 200, 320 and 800, and which rounds an Sv off its
+//                       46 steps to the nearest one, 4.3.68), its GainControl the ISO against the base speed's, and
+//                       its FNumber not the template's 0/10; the
 //                       second picture after S-SCENE's EV 6 (darker; the scene's change through the Player's apply,
 //                       which replans) has another Sv and Av, and its ISO and FNumber follow (the control that
 //                       they are the record's and not constants). The third picture is the
@@ -38,6 +39,14 @@ const h8 = (v) => `0x${(v >>> 0).toString(16).padStart(8, '0')}`;
 const SV = { E143: 38174, E146: 37826, E147: 37826 }, LENS_FLAG = { E143: 37982, E146: 37634, E147: 37634 }, LENS_BIT = 0x1000;
 const SV_SETTING = 50522, PROP_LOG = 0x24000615, DARK_EV = 6;
 const ISO_TAG = 0x8827, SOS_TAG = 0x8831, FNUMBER_TAG = 0x829D;
+const GAIN_TAG = 0xA407;
+// REC_IMAGE's ISO converter (docs/hle-gaps/4.3.md 4.3.68; D): its word table's 46 ISOs, a third of a stop apart from Sv
+// 768 on, and its index function's limits: step 0 up to Sv 810, each next limit 85, 85, 86 higher (E143's halfwords
+// 0x606efb24), an Sv on a limit still the lower step, past the last limit the last step
+// computed here: each ISO is twice the one a stop below, 128 and 1280 rounded to 125 and 1250
+const ISO_STEPS = [25, 30, 40, 50, 64, 80];
+while (ISO_STEPS.length < 46) { const v = 2 * ISO_STEPS.at(-3); ISO_STEPS.push(v === 128 ? 125 : v === 1280 ? 1250 : v); }
+const ISO_SV0 = 768, ISO_LIMIT0 = 810, ISO_LIMIT_STEPS = [85, 85, 86], BASE_SV = 1536;
 // ExifImageWidth, ExifImageHeight, IFD1's ThumbnailOffset and ThumbnailLength; the control's width
 const WIDTH_TAG = 0xA002, HEIGHT_TAG = 0xA003, THUMB_AT_TAG = 0x201, THUMB_LEN_TAG = 0x202, WIDTH_CONTROL = 4000;
 
@@ -110,6 +119,17 @@ export async function exifSourcesSession() {
     const known = [[1536, 200], [1706, 320], [2048, 800]], answers = known.map(([sv]) => conv(sv));
     ok(Number.isInteger(rec.image?.iso) && known.every(([, iso], k) => answers[k] === iso),
       `REC_IMAGE's ISO converter ${h8(rec.image?.iso)} (fact rec_image iso): ${known.map(([sv], k) => `Sv ${sv} ${answers[k]}`).join(', ')} (want ${known.map(([sv, iso]) => `${sv} ${iso}`).join(', ')})`);
+    // the converter off its steps: at each limit, one past it, at each step's own Sv, and far below and past the table
+    const limits = [ISO_LIMIT0], own = (k) => ISO_SV0 + 256 * k / 3, last = ISO_STEPS.length - 1;
+    for (let k = 1; k < last; k++) limits.push(limits[k - 1] + ISO_LIMIT_STEPS[(k - 1) % 3]);
+    const asks = [[-32768, 0], [0, 0], [32767, last], ...limits.flatMap((v, k) => [[v, k], [v + 1, k + 1]]), ...ISO_STEPS.map((_, k) => [Math.round(own(k)), k])];
+    const off = asks.map(([sv, k]) => [sv, conv(sv), ISO_STEPS[k]]).filter(([, got, want]) => got !== want);
+    ok(!off.length, `the ISO converter over its ${ISO_STEPS.length} steps, ${asks.length} calls: ${off.length} wrong ([Sv, answer, want] ${JSON.stringify(off.slice(0, 6))})`);
+    // to the nearest step: every limit within 2/256 EV of the middle of its two steps; the control: rounding down (the
+    // step at or below the Sv) is wrong one past every limit
+    const middle = Math.max(...limits.map((v, k) => Math.abs(v - (own(k) + own(k + 1)) / 2)));
+    const down = limits.filter((v) => conv(v + 1) === ISO_STEPS.findLast((_, k) => own(k) <= v + 1)).length;
+    ok(middle < 2 && down === 0, `an Sv off the steps goes to the nearest: the limits within ${middle.toFixed(2)} of the middle, ${down} of the ${limits.length} answers one past a limit are the step below`);
     const pics = [];
     for (const [k, pre] of [[0, null], [1, { type: 'scene', change: { ev: DARK_EV }, t_wall: pl.wall(), seq: 1 }]]) {
       if (pre) { pl.apply(pre); if (pl.error) throw pl.error; run({ type: 'token', token: 'WAIT:300' }); }
@@ -124,7 +144,8 @@ export async function exifSourcesSession() {
         `picture ${k + 1}: TAKE_MAIN's lens fill ${h8(P.lens)} and StlRdy1's strobe request ${h8(S.request)} natively once each (${runs.lens - r0.lens}, ${runs.strobe - r0.strobe}), H-TAKEFILLS never (${rec.take_fill_runs}), the EXIF set once (${seen.length}), no ${h8(PROP_LOG)} (${props(PROP_LOG) - e0})`);
       ok(got && got.status === 0 && got.sv !== 0 && got.sv === want && (got.flag & LENS_BIT) !== 0,
         `picture ${k + 1}: the strobe decision's status +${S.status} ${got?.status}, the record's Sv +${SV[MODEL]} ${got?.sv} the plan's setting ${SV_SETTING} ${want}, the lens flag +${LENS_FLAG[MODEL]} ${h8(got?.flag ?? 0)} (bit 12 the lens step's)`);
-      const c = conv(got?.sv ?? 0);
+      const c = conv(got?.sv ?? 0), base = conv(BASE_SV), gain = c <= base ? 0 : c <= 2 * base ? 1 : 2, tag = x?.exif?.get(GAIN_TAG);
+      ok(tag === gain, `picture ${k + 1}: the file's GainControl ${tag}, the ISO ${c} against the base speed's ${base}: ${gain} (0 up to it, 1 up to twice it, 2 past that)`);
       ok(x && near(p.iso, got?.sv ?? 0) && p.iso === c && p.sos === p.iso && p.f !== '[0,10]' && p.f !== undefined,
         `picture ${k + 1}: the file's ISO ${p.iso} and StandardOutputSensitivity ${p.sos} are the record's Sv ${got?.sv} (APEX ${apex(got?.sv ?? 0).toFixed(1)}, the converter's ${c}), its FNumber ${p.f} not the template's [0,10]`);
     }

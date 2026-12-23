@@ -1530,15 +1530,15 @@ if (take("the lens focus distance")) {
   [...fu.bad, ...runs.flatMap((r) => r.lines)].forEach((x) => console.log('  ', x));
   bad += fu.bad.length + runs.filter((r) => !r.ok).length;
 }
-// S-LENS's apertures in the exposure plan (test_lensaperture.mjs): its units here, E118, E120 and E122 each in a
-// process of its own
+// S-LENS's apertures in the exposure plan, and the plan of the bodies with a built-in lens (test_lensaperture.mjs): its
+// units here, E118, E120, E122, E145, E129 and E132 each in a process of its own
 if (take("the lens apertures in the plan")) {
   const { lensapertureUnits } = await import('../test/test_lensaperture.mjs');
   const run = async (model) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_lensaperture.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: model } });
     return { model, ok: r.status === 0, lines: r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `${model}: ${l.trim()}`) };
   };
-  const rRuns = Promise.all(['E118', 'E120', 'E122'].map(run));
+  const rRuns = Promise.all(['E118', 'E120', 'E122', 'E145', 'E129', 'E132'].map(run));
   const au = await lensapertureUnits();
   const runs = await rRuns;
   console.log(`the lens apertures in the plan: units ${au.checks - au.bad.length}/${au.checks}; ${runs.map((r) => `${r.model} ${r.ok ? 'ok' : 'FAILED'}`).join(', ')}`);

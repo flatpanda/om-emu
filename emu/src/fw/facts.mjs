@@ -27,7 +27,7 @@ import {
   TAKE_FREE_POST_E143, MODULE_EVENT_POST_E143, MOVIE_SETUP_E143, MOVIE_COPY_OUT_E143, MOVIE_RATE_GETTER_E143,
   MOVIE_RATE_CODES_E143, MOVIE_RATE_TABLE_E143, MOVIE_INCREMENT_E143, MOVIE_START_POST_E143, MOVIE_STOP_POST_E143,
   MOVIE_RATE_CODES, MOVIE_RATES, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
-  dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, AE_INTERP, AE_INIT_E143,
+  dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, AE_INTERP, AE_INIT_E143, AE_PLAN_E143,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
   API_SEND_RETURN_E143, API_TARGETS_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, PC_PD_NAME, PLAY_TASK_NAMES, PLAY_DECODE_E143, PLAY_ISSUE_E143,
@@ -3319,7 +3319,9 @@ export function lensFocus(img) {
 // each of the 19 bodies (X, a byte scan): +6, +10 and +14 on E143 and most; +2, +6 and +10 on E118, E122 and E120; +4,
 // +8 and +12 on E145, E129 and E132. Returns {tv, sv, av}; throws where one publish is not found.
 const PLAN_IDS = { tv: 0xa02a, sv: 0xc55a, av: 0xa03a }, PLAN_SPAN = 0xe0, PLAN_TV_SPAN = 12;
-export function aePlan(img) {
+export const aePlan = (img) => planPublish(img).fields;
+// (the publish: {at: the offset of its Av's id load, fields: aePlan's answer})
+function planPublish(img) {
   const load = (id) => [0xfc, 0xcc, id & 0xff, id >> 8, 0, 0];
   const last = (id, from, to) => { for (let p = to; p >= from; p--) if (bytesAt(img, p, load(id))) return p; return null; };
   // the field Sv's or Av's property value is loaded from, id's load at p
@@ -3340,10 +3342,33 @@ export function aePlan(img) {
     if (s === null || field(s) === null) continue;
     let tv = null;
     for (let p = t - PLAN_TV_SPAN; p < t && tv === null; p++) if (bytesAt(img, p, [0xc8, 0x05, 0xf8]) && (img[p + 3] & 0xf3) === 0x62) tv = img[p + 4];
-    if (tv !== null) found.push({ tv, sv: field(s), av });
+    if (tv !== null) found.push({ at: o, fields: { tv, sv: field(s), av } });
   }
   if (found.length !== 1) throw new Error(`aePlan: ${found.length} publishes of the exposure plan, want one`);
   return found[0];
+}
+
+// Where the exposure calculation of the row form's bodies keeps its plan (fact 'ae' plan, aeRows; through bin/port.mjs
+// the place of E143's AE_PLAN_E143, how 'plan-commit'; src/lab/camapp.mjs AE_PLAN, S-EXPOSE; docs/model-survey.md
+// finding 175). E143's AE library copies the plan to the first region its init clears (0x62a919dc: the clear at
+// 0x50560b2a, the copy at 0x50561089), and S-EXPOSE reads it there. The init of E145, E129 and E132 clears no region
+// (aeRegions), and their maps' answers for that word are named by no instruction (E145 0x61d319fa: X, a byte scan).
+// Their calculation makes the plan on its stack, publishes it from there (aePlan's publish, called with a0 = sp + n)
+// and ends with its copy to a static block: `mov sp,a1; add n,a1; mov W,a0; mov -19,d1; setlb; mov (a1),d0; inc4 a1;
+// mov d0,(a0); inc4 a0; inc d1; lne; add m,sp; ret`, 76 bytes (D: E145 0x5040398a, W 0x61d3aa34, after the publish's
+// call at 0x50403949; E129 0x503d9aed, W 0x6267a520; E132 0x503de0f8, W 0x6267e920). The other bodies but E143, E146
+// and E147 end theirs with the same copy to a block of their own (X, a byte scan), which nothing here reads. Returns
+// W; throws where the image does not hold one such copy, or where no call within PLAN_COMMIT_SPAN bytes before it
+// goes to the publish.
+const PLAN_COMMIT = [0x3d, 0xfa, 0xd1, null, null, 0xfc, 0xdc, null, null, null, null, 0x85, null, 0xdb, 0x71, 0x51, 0x60, 0x50, 0x44, 0xd9, 0xfa, 0xfe, null, null, 0xdf];
+const PLAN_COMMIT_SPAN = 0x100, PLAN_COMMIT_WORD = 7, PUBLISH_SPAN = 0x200;
+export function aePlanCommit(img) {
+  const at = oneAt(img, PLAN_COMMIT, 'aePlanCommit', 'copies of the exposure plan'), pub = planPublish(img).at;
+  if (at === null) throw new Error('aePlanCommit: 0 copies of the exposure plan, want one');
+  let called = false;
+  for (let p = at - PLAN_COMMIT_SPAN; p < at && !called; p++) { const c = callAt(img, p); called = c !== null && c.to <= pub && pub - c.to < PUBLISH_SPAN; }
+  if (!called) throw new Error(`aePlanCommit: no call of the plan's publish within ${PLAN_COMMIT_SPAN} bytes before the copy at ${h8(0x50000000 + at)}`);
+  return u32(img, at + PLAN_COMMIT_WORD);
 }
 
 // The event that ends a GUI animation (fact 'gui_events.animation_end', src/lab/camapp.mjs S-ANIMATION; docs/hle-gaps/
@@ -7696,8 +7721,9 @@ function aeRegions(img, init, end) {
 // references, X). So the interpolation cannot divide by zero, whether the init ran or not: table false. The rule checks
 // the guard: a `beq` past the first `div` within AE_ROWS_WALK instructions of each load of the rows' address (the div
 // is 61 and 62 instructions after it on these, X). One run on E145, E129 and E132, none on the other fifteen bodies (X,
-// a byte scan of each expanded image). Returns {init, regions, table: false, rows} (the entry, entryOf the run within
-// AE_ROWS_SPAN bytes; its opening memsets, none on these; the rows' address), or undefined where no run is; throws
+// a byte scan of each expanded image). Returns {init, regions, table: false, rows, plan} (the entry, entryOf the run
+// within AE_ROWS_SPAN bytes; its opening memsets, none on these; the rows' address; the exposure plan's block,
+// aePlanCommit), or undefined where no run is; throws
 // where the run is not one, has no entry, no load of its rows, or a division after one with no such guard.
 const AE_ROWS = 2, AE_ROWS_SPAN = 0x400, AE_ROWS_WALK = 80, AE_KIND_READ = [0x2c, 0x3a, 0x19, 0x90, 0x00];
 function aeRows(img) {
@@ -7730,7 +7756,7 @@ function aeRows(img) {
     if (img[p] === 0xf2 && !guard) throw new Error(`aeRows: the division at ${h8(0x50000000 + p)} after the rows' load at ${h8(0x50000000 + l)} has no beq past it`);
   }
   if (!loads.length) throw new Error(`aeRows: no 'mov ${h8(rows)},a0' loads the rows the run at ${h8(0x50000000 + at)} fills`);
-  return { init: 0x50000000 + init, regions: aeRegions(img, init, at), table: false, rows };
+  return { init: 0x50000000 + init, regions: aeRegions(img, init, at), table: false, rows, plan: aePlanCommit(img) };
 }
 
 // A display device's frame period word (fact 'frame_period', and through bin/port.mjs the places of E143's words
@@ -8438,7 +8464,8 @@ export function rulePlaces(facts) {
 }
 // placedRulePlaces(facts, e143, place), from readPlacedFacts' result (e143: E143's main block; place: the port's
 // place(), E143 address -> {to} or null): E143's AE init at the one the interpolation's wrapper follows (aeInit, how
-// 'ae-wrapper') or at the row form's (aeRows, 'ae-rows'); E143's frame period words at the words the getters after the
+// 'ae-wrapper') or at the row form's (aeRows, 'ae-rows'), and there the exposure plan at the block its calculation
+// copies it to (aePlanCommit, 'plan-commit'); E143's frame period words at the words the getters after the
 // vtotal functions read (framePeriod, 'period-getter'); each of E143's play component wrappers (componentWrappers,
 // 'component-method') at the wrapper here that calls the place of its method, or the same vtable slot; where its method
 // is not placed, at the wrapper the map placed it on if no other took that one; else, or where two of E143's would
@@ -8474,6 +8501,7 @@ export function placedRulePlaces(facts, e143, place) {
   if (facts.touch_task) out.set(TP_FLAG_E143, { to: facts.touch_task.flag, how: 'touch-wait' });
   if (facts.touch_mask) out.set(TP_MASK_WORD_E143, { to: facts.touch_mask.word, how: 'mask-store' });
   if (facts.ae) out.set(AE_INIT_E143, { to: facts.ae.init, how: facts.ae.rows === undefined ? 'ae-wrapper' : 'ae-rows' });
+  if (facts.ae?.plan !== undefined) out.set(AE_PLAN_E143, { to: facts.ae.plan, how: 'plan-commit' });
   for (const [dev, to] of Object.entries(facts.frame_period ?? {})) out.set(FRAME_PERIOD_E143[dev].word, { to, how: 'period-getter' });
   if (facts.xcpu) out.set(LEVEL_FUNC_E143, { to: facts.xcpu.level_func, how: 'post-load' });
   if (facts.hw_timer) out.set(HW_TIMER_PTR_E143, { to: facts.hw_timer.ptr ?? null, how: 'timer-init' });

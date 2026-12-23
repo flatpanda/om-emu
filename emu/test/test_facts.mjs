@@ -53,7 +53,7 @@ import path from 'node:path';
 import { modeDial, pictureErase, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
 import { PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
-  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
+  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
@@ -876,13 +876,15 @@ const TP_OPEN_FOUND = { E143: 0x501E40DA, E125: 0x5018504A, E134: 0x5017C073, E1
 // interpolations (D: 0x50411e84 and 0x50414400's div at 0x50414464; 0x50427066, three memsets then 0x50429171, and
 // 0x50429386, which divides nowhere), and E125's and E137's inits, which their maps place elsewhere (D: 0x50415967 and
 // 0x503f97c3 open with the memsets of 76, 84 and 16 bytes), and E145's row form (D: 0x503e4fce, which fills the y
-// column of the rows at 0x61a31714 and opens with no memset)
+// column of the rows at 0x61a31714 and opens with no memset), with the block the exposure calculation of the three
+// row-form bodies copies its plan to (aePlanCommit; D: E145 0x5040398a, E129 0x503d9aed, E132 0x503de0f8)
 const AE_FOUND = {
   E143: { init: 0x50560B29, regions: [[0x62A919DC, 80], [0x62A91A2C, 88], [0x62A91A84, 16], [0x62A91ABA, 104]], table: true },
   E139: { init: 0x50411E84, regions: [[0x62167D90, 76], [0x62167DDC, 84], [0x62167E30, 16], [0x62167E66, 104]], table: true },
   E134: { init: 0x50427066, regions: [[0x6237CE98, 76], [0x6237CEE4, 84], [0x6237CF38, 16]], table: false },
   E125: { init: 0x50415967 }, E137: { init: 0x503F97C3 },
-  E145: { init: 0x503E4FCE, regions: [], table: false, rows: 0x61A31714 },
+  E145: { init: 0x503E4FCE, regions: [], table: false, rows: 0x61A31714, plan: 0x61D3AA34 },
+  E129: { regions: [], table: false, plan: 0x6267A520 }, E132: { regions: [], table: false, plan: 0x6267E920 },
 };
 // The shooting service's start and end trace loads and its through-image control's entry (shooting; src/fw/facts.mjs
 // shootingService): E139's and E134's as read at the loads (D: 0x5081c17b / 0x5081271b; 0x5084050b, after the
@@ -2307,6 +2309,21 @@ export function factsTests() {
     if (af && (code === 'E143' || PORTS[code])) ok(ae && Object.keys(af).every((k) => same(ae[k], af[k])), `${code}: ae ${hx(ae ?? placed)}, found ${hx(af)}`);
     // the port places E143's AE init at the rule's (bin/port.mjs, how 'ae-wrapper')
     if (ae && PORTS[code]) ok(PORTS[code][0x50560B29] === ae.init, `${code}: A() of the AE init ${hx(PORTS[code][0x50560B29])}, the rule's ${hx(ae.init)}`);
+    // the port places E143's exposure plan at the row form's (bin/port.mjs, how 'plan-commit'), at the first region the
+    // init clears on the others
+    if (ae && PORTS[code]) ok(PORTS[code][AE_PLAN_E143] === (ae.plan ?? ae.regions[0]?.[0]), `${code}: A() of the exposure plan ${hx(PORTS[code][AE_PLAN_E143])}, the rule's ${hx(ae.plan ?? ae.regions[0])}`);
+    // the plan's rule refuses a form it does not know: E145's image with the copy's length loaded into another register,
+    // with a second such copy, and with the publish's call before the copy made a call of another function
+    if (code === 'E145') {
+      const COPY = 0x5040398A - 0x50000000, CALL = 0x50403949 - 0x50000000, refused = (change, re) => {
+        const m = img.slice();
+        change(m);
+        try { return hx(aePlanCommit(m)); } catch (e) { return re.test(e.message) || e.message; }
+      };
+      const got3 = [refused((m) => { m[COPY + 11] = 0x84; }, /0 copies/), refused((m) => m.copyWithin(0x100, COPY, COPY + 25), /2 copies/),
+        refused((m) => { m[CALL + 2] += 0x10; }, /no call of the plan's publish/)];
+      ok(got3.every((x) => x === true), `E145's changed plan copies refused: ${JSON.stringify(got3)}`);
+    }
     if (LANG_FOUND[code] && (code === 'E143' || PORTS[code])) ok(placed?.text?.lang_setting === LANG_FOUND[code], `${code}: text.lang_setting ${hx(placed?.text ?? placed)}, found ${LANG_FOUND[code]}`);
     let r;
     try { r = resLoader(img, resLoad); } catch (e) { r = e.message; }

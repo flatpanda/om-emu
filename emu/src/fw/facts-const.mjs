@@ -87,7 +87,7 @@ export const LENS_DRIVER_E143 = {
 export const LENS_FOCAL_NOW_E143 = 0x50129980, LENS_ZOOM_TABLE_E143 = 1164;
 export const LENS_RECORD_E143 = 0xA32CAA8C;
 export const LENS_APERTURE_E143 = 0x502A63C2, LENS_FOCUS_E143 = 8;
-export const AE_PLAN_FIELDS_E143 = { tv: 6, sv: 10, av: 14 };
+export const AE_PLAN_E143 = 0x62A919DC, AE_PLAN_FIELDS_E143 = { tv: 6, sv: 10, av: 14 };
 export const ANIMATION_END_E143 = 0x9AC9;
 export const IIC_WAITS_E143 = [0x5004CBF6];
 export const TOUCH_ARGS_E143 = { write_len: { sp: 20 }, read_len: { reg: 'a1' }, read_addr: ['d1'] };

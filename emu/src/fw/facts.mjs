@@ -2229,32 +2229,97 @@ export function dialStore(img, ptr) {
   return found.values().next().value;
 }
 
-// The dial slots (src/lab/play.mjs apply_uiin_layout, H-DIALSTEP; docs/hle-gaps/4.7.md 4.7.42): the lookup that the
-// counter writer (E143's 0x5014bae6), UI_IN's count getter (0x5014ba1c) and its position getter (0x5014ba93) call with
-// a dial code walks N rows of 8 bytes {u32 code, u8 channel, u8, u16} from the pointer the dial-table select stored
-// (fact 'dial' table_ptr) and returns the index of the row whose code it is, 255 for none; the callers take the slot
-// at the pointer + 4 + 16 x index (E143's 0x5014bb88: `mov d0,d3; clr d0; clr d2; mov (ptr),a0; setlb; extbu d0;
-// asl 3,d0; mov (d0,a0),d1; cmp d3,d1; bne; mov d2,d0; bra; inc d2; mov d2,d0; extbu d2; cmp N,d2; llt; mov 255,d0`,
-// D). So a dial's slot is its row's index, not its channel byte (E148's rows: sub index 0 channel 1, main index 1
-// channel 2, D). Found by these bytes with the body's pointer, once on each of E143 (N 4), E146 (4), E147 (2), E144
-// (3), E148 (2), E139 (4), E134 (0x50109139, 4), E137 (3), E142, E140, E130 (2), E145, E133, E129 and E132 (1); on
-// E125 and E122, whose selects have other forms, and on E118 and E120, which keep no pointer, none (X, a byte scan of
-// each expanded image). Returns {lookup, rows: [{code, channel}]}: the lookup (disassembly notation) and the first N
-// rows of table0, the table board 0 selects (img the run-time image), or undefined where no lookup reads the pointer.
+// The dial slots (src/lab/play.mjs apply_uiin_layout, H-DIALSTEP; docs/hle-gaps/4.7.md 4.7.42, 4.7.57): the lookup that
+// the counter writer (E143's 0x5014bae6), UI_IN's count getter (0x5014ba1c) and its position getter (0x5014ba93) call
+// with a dial code walks N rows {u32 code, u8 channel, ...} of the dial table and returns the index of the row whose
+// code it is, 255 for none; the callers take the slot of that index (dialCounters below). E143's 0x5014bb88: `mov
+// d0,d3; clr d0; clr d2; mov (ptr),a0; setlb; extbu d0; asl 3,d0; mov (d0,a0),d1; cmp d3,d1; bne; mov d2,d0; bra; inc
+// d2; mov d2,d0; extbu d2; cmp N,d2; llt; mov 255,d0` (D): rows of 8 bytes from the pointer the dial-table select
+// stored (fact 'dial' table_ptr). So a dial's slot is its row's index, not its channel byte (E148's rows: sub index 0
+// channel 1, main index 1 channel 2, D). Three parts differ by body (D): the row's size, `asl 3` or, on the E118
+// family, `udfu01 36,d0` (a multiply; rows of 36 bytes); the table, through the pointer or, on E118 and E120, which
+// keep no pointer (table_ptr null), `mov table0,a0`; the loop's end, `llt` or, on the E118 family and E125, `lcs`.
+// Found by these bytes with the body's pointer or table, once on each of E143 (N 4), E146 (4), E147 (2), E144 (3), E148
+// (2), E139 (4), E134 (0x50109139, 4), E137 (3), E142, E140, E130 (2), E145, E133, E129, E132 (1), E125 (0x500ff568,
+// 4), E118 (0x50166503, 5), E122 (0x50177987, 2) and E120 (0x5015dd8e, 2) (X, a byte scan of each expanded image).
+// Returns {lookup, rows: [{code, channel}]}: the lookup (disassembly notation) and the first N rows of table0, the
+// table the body's board selects (img the run-time image), or undefined where no lookup reads the pointer or the table.
 // Throws for two lookups.
-const DIAL_LOOKUP = [0x83, 0x00, 0x08, 0xfc, 0xa0, null, null, null, null, 0xdb, 0x14, 0xf8, 0xc0, 0x03, 0xf3, 0x10, 0xad, 0xc9, 0x05,
-  0x88, 0xca, 0x0b, 0x48, 0x88, 0x16, 0xaa, null, 0xd0, 0x2c, 0xff, 0x00];
+const DIAL_LOOKUP = [0x83, 0x00, 0x08, 0xfc, null, null, null, null, null, 0xdb, 0x14], DIAL_LOOKUP_TAIL = [0xf3, 0x10, 0xad, 0xc9, 0x05,
+  0x88, 0xca, 0x0b, 0x48, 0x88, 0x16, 0xaa, null, null, 0x2c, 0xff, 0x00];
+// `asl k,Dn` or `udfu01 k,Dn` at p: the factor it multiplies Dn by and its length, or null
+const dialScale = (img, p) => (img[p] === 0xf8 && (img[p + 1] & 0xfc) === 0xc0 ? { by: 1 << img[p + 2], len: 3 }
+  : img[p] === 0xf9 && (img[p + 1] & 0xfc) === 0x14 ? { by: img[p + 2], len: 3 } : null);
 export function dialRows(img, ptr, table0) {
-  if (!Number.isInteger(ptr) || !Number.isInteger(table0)) return undefined;
-  const { base } = imageBase(img), want = DIAL_LOOKUP.map((x, i) => (i >= 5 && i < 9 ? (ptr >>> 8 * (i - 5)) & 0xff : x)), found = [];
-  for (let o = img.indexOf(0x83); o >= 0 && o + want.length <= img.length; o = img.indexOf(0x83, o + 1)) {
-    if (bytesAt(img, o, want)) found.push(o);
+  if (!(Number.isInteger(ptr) || ptr === null) || !Number.isInteger(table0)) return undefined;
+  const { base } = imageBase(img), found = [];
+  const want = DIAL_LOOKUP.map((x, i) => (i === 4 ? (ptr === null ? 0xdc : 0xa0) : i >= 5 && i < 9 ? ((ptr ?? table0) >>> 8 * (i - 5)) & 0xff : x));
+  for (let o = img.indexOf(0x83); o >= 0 && o + 32 <= img.length; o = img.indexOf(0x83, o + 1)) {
+    if (!bytesAt(img, o, want)) continue;
+    const scale = dialScale(img, o + want.length), t = o + want.length + (scale?.len ?? 0);
+    if (scale && bytesAt(img, t, DIAL_LOOKUP_TAIL) && [0xd0, 0xd4].includes(img[t + 13])) found.push({ o, size: scale.by, n: img[t + 12] });
   }
   if (!found.length) return undefined;
-  if (found.length > 1) throw new Error(`dialRows: dial lookups of ${h8(ptr)} at ${found.map((o) => h8(0x50000000 + o)).join(', ')}, want one`);
-  const n = img[found[0] + 26], at = table0 - base;
-  if (at < 0 || at + 8 * n > img.length) throw new Error(`dialRows: the dial table ${h8(table0)} (${n} rows) is not in the image`);
-  return { lookup: 0x50000000 + found[0], rows: [...Array(n).keys()].map((k) => ({ code: u32(img, at + 8 * k), channel: img[at + 8 * k + 4] })) };
+  if (found.length > 1) throw new Error(`dialRows: dial lookups of ${h8(ptr ?? table0)} at ${found.map((f) => h8(0x50000000 + f.o)).join(', ')}, want one`);
+  const [{ o, size, n }] = found, at = table0 - base;
+  if (at < 0 || at + size * n > img.length) throw new Error(`dialRows: the dial table ${h8(table0)} (${n} rows) is not in the image`);
+  return { lookup: 0x50000000 + o, rows: [...Array(n).keys()].map((k) => ({ code: u32(img, at + size * k), channel: img[at + size * k + 4] })) };
+}
+
+// The dial slots' counter words (src/lab/play.mjs dial_input, src/lab/nav.mjs dial; docs/hle-gaps/4.7.md 4.7.57), from
+// the counter writer (E143's 0x5014bae6(dial code, count)): it calls the lookup above (`mov d1,d3; call lookup; movbu
+// d0,(4,sp); mov d3,d0; exth d0; cmp 0,d0; blt`), and each of its two arms, a count of 0 or more and one below 0, takes
+// the slot's address as base + stride x index and adds the count to the u16 at the slot's `up` or `down` (D). The
+// stride is 16 (`asl 4`), the words at +8 and +10, on 15 bodies; 28 (`udfu01 28`) with the words at +20 and +22 on E125
+// (0x500ff2b1), E118 (0x501660ff), E122 (0x50177583) and E120 (0x5015d98a), whose slots hold 12 bytes more in front of
+// them (D). An arm names the word before the scale (`mov 8,a1`: E143) or after the base (`mov 8,a0`, with no position
+// kept: E146, E147, E144, E148, E145), read either way. Returns {writer, base, stride, up, down} (writer in disassembly
+// notation), or undefined where no writer of this opening calls the lookup. Throws for two writers, an arm that is not
+// scale, base and word once each before its load, or arms of two slots.
+const DIAL_WRITER = [0x87, 0xcd, null, null, 0xc0, 0x08, 0xf8, 0x92, 0x04, 0x8c, 0x18, 0xa0, 0x00, 0xc0, null, 0xf8, 0xb8, 0x04];
+const DIAL_ARM = 9;
+function dialArm(img, p, what) {
+  const got = { stride: [], base: [], word: [] };
+  for (let k = 0; k < DIAL_ARM && !(img[p] === 0xf0 && (img[p + 1] & 0xfe) === 0x64); k++) {      // to `movhu (a0 / a1),d1`
+    const op = img[p], o2 = img[p + 1], scale = dialScale(img, p);
+    if (scale) got.stride.push(scale.by);
+    if (op === 0xfc && [0xc0, 0xc1, 0xd0, 0xd1].includes(o2)) got.base.push(u32(img, p + 2));      // add imm32,Dn / An
+    if (op === 0x90 || op === 0x95) got.word.push(o2);                                              // mov imm8,a0 / a1
+    p += insnLength(op, o2);
+  }
+  if (img[p] !== 0xf0 || Object.values(got).some((x) => x.length !== 1)) throw new Error(`dialCounters: ${what} is not one scale, base and word: ${JSON.stringify(got)}`);
+  return { stride: got.stride[0], base: got.base[0], word: got.word[0] };
+}
+export function dialCounters(img, lookup) {
+  const found = [];
+  for (let o = img.indexOf(0x87); o >= 0 && o + DIAL_WRITER.length <= img.length; o = img.indexOf(0x87, o + 1)) {
+    if (bytesAt(img, o, DIAL_WRITER) && callAt(img, o + 1)?.to === lookup - 0x50000000) found.push(o);
+  }
+  if (!found.length) return undefined;
+  if (found.length > 1) throw new Error(`dialCounters: counter writers calling ${h8(lookup)} at ${found.map((o) => h8(0x50000000 + o)).join(', ')}, want one`);
+  const [o] = found, writer = 0x50000000 + o, neg = o + 13 + img[o + 14];
+  const up = dialArm(img, o + DIAL_WRITER.length, `${h8(writer)}'s arm of a count from 0`), down = dialArm(img, neg, `${h8(writer)}'s arm of a count below 0`);
+  if (up.stride !== down.stride || up.base !== down.base) throw new Error(`dialCounters: the arms of ${h8(writer)} name two slots: ${JSON.stringify([up, down])}`);
+  return { writer, base: up.base, stride: up.stride, up: up.word, down: down.word };
+}
+
+// Where UI_IN's dial step posts a dial's code (src/lab/play.mjs uiin_codes' observer; docs/hle-gaps/4.7.md 4.7.57): the
+// return address of its call of UI_IN's external post (E143's 0x50025095, `post`), E143's 0x5014bc0c in
+// 0x5014bbcf(code, kind), called from the callback 0x5014bbb0 with the code's low half or'ed with 0x02030000 (D). The
+// step lies after the lookup on 15 bodies, its return 119 to 161 bytes on, and between the writer and the lookup on
+// E125 (0x500ff399), E118 (0x50166294), E122 (0x50177718) and E120 (0x5015db1f), D; the map places E143's return 8
+// bytes early or not at all on 12 of them. It is the one call of `post` from the writer to DIAL_STEP_SPAN bytes past
+// the lookup; the next one, the post of UI_IN's sink, is 1300 bytes on or more (X, a scan of each image). Throws for
+// none or two.
+const DIAL_STEP_SPAN = 0x100;
+export function dialPost(img, { writer, lookup }, post) {
+  const at = [];
+  for (let o = writer - 0x50000000; o < lookup - 0x50000000 + DIAL_STEP_SPAN; o++) {
+    const c = callAt(img, o);
+    if (c?.to === post - 0x50000000) at.push(0x50000000 + o + c.len);
+  }
+  if (at.length !== 1) throw new Error(`dialPost: ${at.length} calls of ${h8(post)} between the counter writer ${h8(writer)} and the lookup ${h8(lookup)} + 0x${DIAL_STEP_SPAN.toString(16)}, want one`);
+  return at[0];
 }
 
 // The joystick init of a build whose multi-selectors hang on the sub-CPU (src/lab/play.mjs H-JSINIT; docs/hle-gaps/4.7.md

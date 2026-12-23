@@ -26,7 +26,7 @@ import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
 import { allowIndexPage } from './shoe.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
-import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialRows, joystickInit } from '../fw/facts.mjs';
+import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { TAKE_FILLS_E143, valueAt } from '../fw/facts-const.mjs';
 import * as D from './display.mjs';
@@ -79,7 +79,13 @@ const UI_IN_POST = A(0x5014C956), UI_IN_FWD = A(0x5014C3EB), UI_IN_SINK = A(0xA3
 // its post with the code in d0 (D); a build that inlines the forward (the E118 family) has the sink's test at three
 // places of its post, each with the code in a register of its own (D)
 const uiInForward = () => fact('ui_in.forward', [{ at: UI_IN_FWD, reg: 'd0' }]);
-const UI_IN_DIRECT = new Map([[A(0x5014BC0C), 'dial step'], [A(0x5014E374), 'joystick']]);
+// the posts that pass the forward by, by their return address: the dial step's (E143's 0x5014bc0c) where the image has
+// it (src/fw/facts.mjs dialPost, on every body; the map's place missed it on most), the joystick's by the map
+const uiInDirect = (image) => {
+  const slots = N.dialSlots(image), out = new Map([[A(0x5014E374), 'joystick']]);
+  if (slots) out.set(dialPost(image, slots, UI_IN_POST_EXT), 'dial step');
+  return out;
+};
 export const G4_IMAGE = A(0x629887E4);
 const JS_DIR_CODE = 0x1234, JS_DIR2_CODE = 0x1236, JS_QUERY = A(0x50425355);
 // H-G4SET: whether group 4 (E143: HDMI, CEC, lens) goes through the firmware's own group-4 producer G4_SET, read when
@@ -988,28 +994,21 @@ let LAYOUT_APPLIED = false;
 // the joystick init of a body whose multi-selectors hang on its sub-CPU (src/fw/facts.mjs joystickInit: E134, E139), else
 // null; set by apply_uiin_layout
 let JS_INIT = null;
-// The dial controls' slots (H-DIALSTEP; docs/hle-gaps/4.7.md 4.7.42): the counter writer, UI_IN's getters and the lab's
-// unread check take the slot of the row whose code is the dial's in the body's dial table (src/fw/facts.mjs
-// dialRows: the row's index). A dial whose code no row holds is not wired; on E143 the rows must give main 2 and
-// sub 3, grip 2's main and sub 0 and 1, and hold no vertical dial and no grip 1 dial (an error otherwise). A build
-// whose lookup dialRows does not find (E125, E122, E118, E120) keeps E143's slots for main and sub, unchecked (Open in
-// 4.7.42), and wires no other dial
-export function dial_rows(image) {
-  const sel = MM.dialSelect();
-  return dialRows(image, sel.table_ptr, sel.table0) ?? null;
-}
+// The dial controls' slots (H-DIALSTEP; docs/hle-gaps/4.7.md 4.7.42, 4.7.57): the counter writer, UI_IN's getters and
+// the lab's unread check take the slot of the row whose code is the dial's in the body's dial table (nav.mjs dialSlots:
+// the row's index). A dial whose code no row holds is not wired, nor any on a build whose lookup or writer is not of a
+// form read there (none of the 19); on E143 the rows must give main 2 and sub 3, grip 2's main and sub 0 and 1, and
+// hold no vertical dial and no grip 1 dial (an error otherwise)
 function apply_dial_rows(image) {
-  const got = dial_rows(image);
+  const got = N.dialSlots(image);
   if (!got) {
-    for (const c of CONTROLS) {
-      if (c.kind === 'dial' && !['main_dial', 'sub_dial'].includes(c.id)) Object.assign(c, { dial: [c.dial[0], null], status: 'not-wired', reason: `${MODEL}'s dial lookup is not read (src/fw/facts.mjs dialRows finds none)` });
-    }
+    for (const c of CONTROLS) if (c.kind === 'dial') Object.assign(c, { dial: [c.dial[0], null], status: 'not-wired', reason: `${MODEL}'s dial slots are not read (src/fw/facts.mjs dialRows, dialCounters)` });
     return;
   }
-  const table = h8(MM.dialSelect().table0);
+  const table = h8(got.table);
   for (const c of CONTROLS) {
     if (c.kind !== 'dial') continue;
-    const k = got.rows.findIndex((r) => r.code === c.dial[0]);
+    const k = got.slot(c.dial[0]);
     if (ON_LAB_MODEL) {
       if (k !== (c.status === 'not-wired' ? -1 : c.dial[1])) throw new PlayError(`dial table ${table}: ${c.id}'s 0x${fx(c.dial[0], 8)} at row ${k}, CONTROLS says ${c.dial[1]}`);
       continue;
@@ -1207,6 +1206,7 @@ export class PlayLab extends N.NavLab {
     this.observe(UI_IN_POST, (lab, r) => lab.uiin_decoded.push([lab.step_tag, r.d0]), 'obs-uiin-post');
     for (const { at, reg } of uiInForward()) this.observe(at, (lab, r) => lab.uiin_codes.push([lab.step_tag, r[reg]]), 'obs-uiin-fwd');
     this.uiin_direct = new Tally();
+    this.uiin_direct_at = uiInDirect(this.image);
     this.observe(UI_IN_POST_EXT, (lab, r) => this._uiin_post_ext(lab, r), 'obs-uiin-post-ext');
     this.heap_sizes = new Map();
     this.heap_owner = new Map();                       // block -> [malloc's caller (disassembly), task id]
@@ -1362,7 +1362,7 @@ export class PlayLab extends N.NavLab {
     return out;
   }
   _uiin_post_ext(lab, r) {
-    const who = UI_IN_DIRECT.get(disasm(r.mdr));
+    const who = this.uiin_direct_at.get(disasm(r.mdr));
     if (who !== undefined) {
       this.uiin_direct.add(who);
       this.uiin_codes.push([this.step_tag, r.d0]);
@@ -3677,8 +3677,9 @@ export class PlaySession extends N.NavSession {
     const [dial_id, row_slot] = c.dial;
     // with H-ENCINIT the slot is the dial's row of the firmware's dial table (E147's main and sub at 0 and 1), else CONTROLS'
     const slot = this.encoder ? this.encoder.slot(dial_id, PlayError) : row_slot;
-    const base = this.encoder ? this.encoder.f.slots + 16 * slot : N.dial_counters(slot);
-    const word = base + (detents > 0 ? 8 : 10);
+    // the slot's two counter words (nav.mjs dialSlots; the mutant: E143's 16-byte slots on every body)
+    const slots = N.dialSlots(lab.image), words = this.opts.mutant === 'dial-stride16' ? slots.base + 16 * slot + 8 : slots.words(slot);
+    const word = words + (detents > 0 ? 0 : 2);
     const posted = [];
     let codes = [], unread = null;
     const nabs = Math.abs(detents);
@@ -3699,10 +3700,10 @@ export class PlaySession extends N.NavSession {
         const [idx] = this.keymap(code_);
         if (idx !== null && this.opts.mutant !== 'dial-unread') { this.event(idx); posted.push(idx); }
       }
-      const left = lab.sim.read(base + 8, 4);
+      const left = lab.sim.read(words, 4);
       if (left.some((x) => x)) {
-        lab.sim.write(base + 8, new Uint8Array(4));
-        unread = `dial ${which}: the GUI did not read the counter word ${h8(base + 8)} (${bytesHex(left)}) after detent ${k + 1} of ${nabs} ` +
+        lab.sim.write(words, new Uint8Array(4));
+        unread = `dial ${which}: the GUI did not read the counter word ${h8(words)} (${bytesHex(left)}) after detent ${k + 1} of ${nabs} ` +
           `(UI_IN posted ${show(got.map(h8))}); the words are cleared, the input not taken`;
         break;
       }

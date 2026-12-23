@@ -48,7 +48,7 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { queueIds, menuRecords, menuViewerRecord, playDecode, dialRows } from '../src/fw/facts.mjs';
+import { queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
 import { PLAY_ISSUE_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
@@ -161,8 +161,8 @@ const DIAL_FOUND = {
 // The dial lookup and board 0's dial rows (src/fw/facts.mjs dialRows; docs/hle-gaps/4.7.md 4.7.42): [lookup, [[code,
 // channel] per row]], D from each image (E143's lookup 0x5014bb88 is the one H-DIALSTEP's writer 0x5014bae6 calls;
 // E134's 0x50109139 the one its 0x50109097 calls). E134's rows hold the vertical dials 0x02031907 / 0x02031908; E148's
-// put the sub dial at index 0 on channel 1, so a slot is the index, not the channel. null: no lookup of this form reads
-// the select's pointer (E125, E122) or the build keeps no pointer (E118, E120)
+// put the sub dial at index 0 on channel 1, so a slot is the index, not the channel. E118, E122 and E120: rows of 36
+// bytes, E118's and E120's at a fixed table (4.7.57)
 const DIAL_ROWS_FOUND = {
   E143: [0x5014BB88, [[0x02032104, 0], [0x02032105, 1], [0x02031902, 2], [0x02031903, 3]]],
   E146: [0x5014F8E9, [[0x02032104, 0], [0x02032105, 1], [0x02031902, 2], [0x02031903, 3]]],
@@ -174,13 +174,30 @@ const DIAL_ROWS_FOUND = {
   E137: [0x500FEE1F, [[0x02032103, 0], [0x02031903, 1], [0x02031902, 2]]],
   E142: [0x500F64EB, [[0x02031902, 0], [0x02031903, 1]]],
   E140: [0x500F652B, [[0x02031902, 0], [0x02031903, 1]]],
-  E125: null,
+  E125: [0x500FF568, [[0x02032105, 0], [0x02032104, 1], [0x02031902, 2], [0x02031903, 3]]],
   E145: [0x50108996, [[0x02031902, 0]]],
   E133: [0x500F3E91, [[0x02031902, 0]]],
   E130: [0x500FAE1E, [[0x02031902, 0], [0x02031903, 1]]],
   E129: [0x500F5645, [[0x02031902, 0]]],
   E132: [0x500F55E8, [[0x02031902, 0]]],
-  E118: null, E122: null, E120: null,
+  E118: [0x50166503, [[0x02032104, 0], [0x02032105, 1], [0x02031902, 2], [0x02031903, 3], [0x02032103, 0]]],
+  E122: [0x50177987, [[0x02031903, 0], [0x02031902, 1]]],
+  E120: [0x5015DD8E, [[0x02031903, 0], [0x02031902, 1]]],
+};
+// The counter writer's slots (dialCounters: [writer, base, stride, up, down]) and the return of the dial step's post
+// (dialPost), D from each image (docs/hle-gaps/4.7.md 4.7.57): 28-byte slots with the words at +20 and +22 on E125,
+// E118, E122 and E120, E143's 16 bytes, +8 and +10 on the others. The writer and the base are the map's places too
+const DIAL_SLOTS_FOUND = {
+  E143: [0x5014BAE6, 0xA32DAAB4, 16, 8, 10, 0x5014BC0C], E146: [0x5014F85C, 0xA32DAAB4, 16, 8, 10, 0x5014F96D],
+  E147: [0x50156BB5, 0xA32D9C4C, 16, 8, 10, 0x50156CC6], E144: [0x5010F3E7, 0xA26914F8, 16, 8, 10, 0x5010F4F8],
+  E148: [0x5010FB23, 0xA26DE7D0, 16, 8, 10, 0x5010FC34], E139: [0x5010FE20, 0xA26D2F98, 16, 8, 10, 0x5010FF63],
+  E134: [0x50109097, 0xA28B9ECC, 16, 8, 10, 0x501091BD], E137: [0x500FED7D, 0xA2652C68, 16, 8, 10, 0x500FEEA3],
+  E142: [0x500F6449, 0xA272BA40, 16, 8, 10, 0x500F6569], E140: [0x500F6489, 0xA272BA94, 16, 8, 10, 0x500F65A9],
+  E125: [0x500FF2B1, 0xA2764310, 28, 20, 22, 0x500FF399], E145: [0x50108909, 0xA21C2714, 16, 8, 10, 0x50108A1A],
+  E133: [0x500F3DEF, 0xA2AE7158, 16, 8, 10, 0x500F3F08], E130: [0x500FAD7C, 0xA2B3D588, 16, 8, 10, 0x500FAE9B],
+  E129: [0x500F55A3, 0xA2B21C48, 16, 8, 10, 0x500F56C2], E132: [0x500F5546, 0xA2B21C48, 16, 8, 10, 0x500F5665],
+  E118: [0x501660FF, 0xA1C184A8, 28, 20, 22, 0x50166294], E122: [0x50177583, 0xA1C57F3C, 28, 20, 22, 0x50177718],
+  E120: [0x5015D98A, 0xA1C17B80, 28, 20, 22, 0x5015DB1F],
 };
 // The display task init (display.task_init; src/fw/facts.mjs displayTaskInit): E143's (D: its boot calls it at
 // 0x50024a6c), E144's and E134's as src/fw/models.mjs gave them by hand before the rule (D: E144 called at 0x50024ef2;
@@ -1640,13 +1657,26 @@ export function factsTests() {
       const a = (v) => (PORTS[code]?.[v] === undefined ? v : PORTS[code][v]);
       ok(d.select === (df?.select ?? a(0x5014B7C7)) && (a(0xA32DAAB0) === null || d.table_ptr === a(0xA32DAAB0)), `${code}: dialSelect ${hx(d)}, A() init ${hx(a(0x5014B7C7))} pointer ${hx(a(0xA32DAAB0))}`);
     }
-    // the dial lookup and its rows (dialRows) as found; on E143 a pointer no lookup reads gives none (the control)
+    // the dial lookup and its rows (dialRows), the slots' words (dialCounters) and the dial step's post (dialPost) as
+    // found; on E143 a pointer no lookup reads gives none, and a writer whose second arm's word or slot is changed is
+    // refused or read as changed (the controls)
     if (Object.hasOwn(DIAL_ROWS_FOUND, code)) {
       let dr;
-      try { dr = d ? dialRows(run, d.table_ptr, d.table0) : undefined; } catch (e) { dr = e.message; }
+      const sel = d ?? m.dial;
+      try { dr = sel ? dialRows(run, sel.table_ptr, sel.table0) : undefined; } catch (e) { dr = e.message; }
       const rows = dr && typeof dr === 'object' ? [dr.lookup, dr.rows.map((x) => [x.code, x.channel])] : dr ?? null;
       ok(same(rows, DIAL_ROWS_FOUND[code]), `${code}: dialRows ${hx(rows)}, found ${hx(DIAL_ROWS_FOUND[code])}`);
-      if (code === 'E143') ok(dialRows(run, d.table_ptr + 4, d.table0) === undefined, `${code}: dialRows of the pointer + 4 finds no lookup`);
+      let dc;
+      try {
+        const f = dialCounters(run, dr.lookup);
+        dc = [f.writer, f.base, f.stride, f.up, f.down, dialPost(run, { ...dr, ...f }, at(0x50025095))];
+      } catch (e) { dc = e.message; }
+      ok(same(dc, DIAL_SLOTS_FOUND[code]) && dc[0] === at(0x5014BAE6) && dc[1] === at(0xA32DAAB4), `${code}: dialCounters, dialPost ${hx(dc)}, found ${hx(DIAL_SLOTS_FOUND[code])}, the map's ${hx([at(0x5014BAE6), at(0xA32DAAB4)])}`);
+      if (code === 'E143') {
+        ok(dialRows(run, d.table_ptr + 4, d.table0) === undefined, `${code}: dialRows of the pointer + 4 finds no lookup`);
+        const changed = (o, v) => { const b = run.slice(); b[o - 0x50000000] = v; try { return dialCounters(b, dr.lookup); } catch (e) { return e.message; } };
+        ok(/two slots/.test(changed(0x5014BB24, 5)) && changed(0x5014BB21, 12).down === 12 && changed(0x5014BAE6, 0x86) === undefined, `${code}: dialCounters with the second arm's scale, its word, the opening changed`);
+      }
     }
     // the DISPLAY queue word is the map's DISPLAY_QUEUE, its id as found
     if (code === 'E143' || PORTS[code]) {

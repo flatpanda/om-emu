@@ -261,6 +261,9 @@ export function nearestStep(m, focal_mm) {
 // without a mount: the slider keeps its own range)
 // The focal length the lens m takes for one asked: held to its range; a built-in lens's nearest zoom step
 export const focalOf = (m, mm) => (m?.builtin ? m.zoom[nearestStep(m, mm)] : m ? Math.min(m.zoom.at(-1), Math.max(m.zoom[0], mm)) : mm);
+// The focal length shown before a scene: where the scene will start (src/lab/scene.mjs startScene), a built-in lens at its
+// wide end, a lens on the mount at the page's own focal length held to its range
+export const focalBeforeScene = (m, mm) => (m?.builtin ? m.zoom[0] : focalOf(m, mm));
 export function focalSlider(m, focal_mm) {
   if (!m) return null;
   const min = m.zoom[0], max = m.zoom.at(-1), value = focalOf(m, focal_mm);
@@ -879,7 +882,7 @@ export function createPlayerUI(host) {
   function showScene(sc, mount = null) {
     MOUNT = sc?.lens.mount ?? mount;
     if (!sc && !MOUNT) $('sc-apnote').hidden = true;
-    if (!focalBusy(sc)) focalShow(MOUNT, sc ? sc.lens.focal_mm : Number($('sc-focal').value));
+    if (!focalBusy(sc)) focalShow(MOUNT, sc ? sc.lens.focal_mm : focalBeforeScene(MOUNT, Number($('sc-focal').value)));
     if (!sc && MOUNT && document.activeElement !== $('sc-ap')) {      // before a scene: the menu as the lens allows it
       const ap = apBeforeScene(MOUNT, Number($('sc-focal').value), Number($('sc-ap').value), apPicked, apAt, $('sc-mode').value);
       apAt = ap.at;

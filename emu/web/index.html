@@ -398,7 +398,7 @@ PP.onEvent = (m) => {
   }
   else if (m.type === 'progress' && m.stage === 'nvram-error') $('optnote').textContent = 'S-NVRAM: a save was not kept in this browser: ' + m.message;
 };
-const startOpts = (on) => { for (const id of [...START_OPTS.map(([i]) => i), 'opt-card', 'opt-patch']) $(id).disabled = !on || (id === 'opt-nvram' && !!noOpfs); };
+const startOpts = (on) => { for (const id of [...START_OPTS.map(([i]) => i), 'opt-lensmodel', 'opt-card', 'opt-patch']) $(id).disabled = !on || (id === 'opt-nvram' && !!noOpfs); };
 $('model').innerHTML = (MODEL.error ? '<option value="" disabled>choose a model</option>' : '') +
   MODEL_LIST.map((m) => `<option value="${esc(m.model)}">${esc(m.label)}</option>`).join('');
 $('model').value = MODEL.model ?? '';

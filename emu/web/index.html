@@ -44,8 +44,9 @@
   <label class="tb" title="lens_model: the lens on the mount, natively (S-LENSMCU) or stood in (S-LENS) (src/lab/lenses.mjs): its ID, name, zoom steps and widest aperture at each step reach the lens driver, so the exposure plan opens no wider than the lens at the focal length (a variable-aperture zoom's widest aperture follows the scene's focal length), and the scene's focal length keeps to the lens's range; a body with a built-in lens has none to change">Lens <select id="opt-lensmodel" aria-label="lens on the mount"></select></label>
   <label class="tb" title="S-NVRAM (on by default; nvram=0 in the query when off): the camera's settings and clock kept in this browser (OPFS) between sessions, one document per model (patched firmware keeps its own), in place of S-SETSAVE: a camera whose clock was set starts without the date prompt; off, every start is a blank camera"><input type="checkbox" id="opt-nvram"> Keep the settings</label>
   <button class="tb" id="nvclear">Forget the kept settings</button>
-  <label class="tb" title="S-SDCARD's capacity (card_size, in GiB): the card the session starts with, in memory while this player runs. Above 32 GiB an SDXC card, which E143's firmware formats exFAT (docs/hle-gaps/4.8.md 4.8.6); the Card panel reads it with refs/exfat.mjs">Card <select id="opt-card" aria-label="card size">
+  <label class="tb" title="S-SDCARD's capacity (card_size, in GiB): the card the session starts with, kept in this browser (OPFS) between sessions, one card per model, unless the query has card=0 (then blank, in memory while this player runs); a kept card of another size is refused, not replaced. Above 32 GiB an SDXC card, which E143's firmware formats exFAT (docs/hle-gaps/4.8.md 4.8.6); the Card panel reads it with refs/exfat.mjs">Card <select id="opt-card" aria-label="card size">
     <option value="">8 GiB SDHC</option><option value="64">64 GiB SDXC</option><option value="128">128 GiB SDXC</option></select></label>
+  <button class="tb" id="cardclear">Forget the kept card</button>
   <label class="tb" title="--patch FILE: a JSON patch file (emu/README.md &quot;Patch overlays&quot;) applied in this browser to the stock blocks after they are checked: every patch's old bytes must be the stock block's and no two may overlap (a digest-anchored file, caduceus-om3's patch.json: its before and after digests must be the stock block's and the result's), else the start is refused; what such a file holds that the lab does not apply is listed. The status then shows a patched line with the patched block's sha256. The file is read here, never uploaded or cached">Patch <input type="file" id="opt-patch" accept=".json,application/json" aria-label="patch file"></label>
   <span class="note" id="optnote">Fixed for the session once it starts.</span>
 </div>
@@ -278,7 +279,7 @@ const ui = createPlayerUI({
   getModel: () => MODEL,
   settingName: (id) => NAMES?.name(id) ?? null,
   hdmiHow: 'reload the page with the HDMI port start option (?hdmi=on; E143, E146, E147)',
-  sessionHow: 'These are fixed when the session starts: the start options above the camera (the page\'s query: hdmi=on, rotate=off, lens=stand-in, lens_model=olympus-12-50-3.5-6.3, nvram=0, card_size=GiB).',
+  sessionHow: 'These are fixed when the session starts: the start options above the camera (the page\'s query: hdmi=on, rotate=off, lens=stand-in, lens_model=olympus-12-50-3.5-6.3, nvram=0, card=0, card_size=GiB).',
   cardApi: (p) => PP.api(p),
   async drawCardImage(r, canvas) {
     const w = +r.headers.get('X-Image-Width'), h = +r.headers.get('X-Image-Height'), rgba = await r.bytes();
@@ -295,6 +296,8 @@ for (const k of ['lang', 'device', 'a15', 'start', 'tab', 'idle', 'touch', 'us_c
 for (const k of ['no_bgdraw', 'debug_api']) if (Q.get(k) === '1') ARGS[k] = true;
 // the kept settings (S-NVRAM) are on unless the query says nvram=0, as bin/play.mjs keeps them unless --nvram off
 if (Q.get('nvram') !== '0') ARGS.nvram = true;
+// and so is the kept card (src/lab/cardkeep.mjs), unless the query says card=0
+if (Q.get('card') !== '0') ARGS.card = true;
 // the start options (HDMI port, PER_ROTATE, the stand-in lens, kept settings): the query's, changed here until the
 // start (the query follows, so a reload keeps them); kept settings: checked by default, nvram=0 in the query when
 // unchecked; PER_ROTATE: checked by default (rotate auto, on where the body has it), rotate=off when unchecked
@@ -349,6 +352,7 @@ $('opt-patch').onchange = (e) => {
   };
 }
 $('nvclear').onclick = () => PP.worker && PP.worker.postMessage({ type: 'clear-nvram' });
+$('cardclear').onclick = () => PP.worker && confirm('Forget the kept card? The pictures on it are gone from this browser.') && PP.worker.postMessage({ type: 'clear-card' });
 const fwStatus = (t) => { $('fwstatus').textContent = t; };
 const MiB = (n) => (n / 2 ** 20).toFixed(1) + ' MiB';
 let bootError = null;                // the message of a boot that failed (the file input is offered again)
@@ -388,13 +392,15 @@ PP.onEvent = (m) => {
     // a browser without OPFS (web/opfs.mjs unsupported): the player runs from the .BIN alone, nothing is kept
     noOpfs = m.opfs ?? null;
     if (noOpfs) {
-      $('fwclear').disabled = $('nvclear').disabled = $('opt-nvram').disabled = true;
-      $('optnote').textContent = `This browser keeps no settings: ${noOpfs}.`;
+      $('fwclear').disabled = $('nvclear').disabled = $('cardclear').disabled = $('opt-nvram').disabled = true;
+      $('optnote').textContent = `This browser keeps no settings and no card: ${noOpfs}.`;
       if (bootError === null && !started) fwStatus(`Choose or drop the camera's firmware file (${MODEL.bin}) at each visit: ${noOpfs}, so it is not cached. It is read here; nothing is uploaded.`);
     }
   }
   else if (m.type === 'progress' && m.stage === 'cache-cleared') { $('fwcache').disabled = true; fwStatus('the cached firmware is gone from this browser'); }
   else if (m.type === 'progress' && m.stage === 'nvram-cleared') $('optnote').textContent = 'the kept settings, the stock build\'s and every patched build\'s, are gone from this browser (a running session with them keeps its own until it saves again)';
+  else if (m.type === 'progress' && m.stage === 'card-cleared') $('optnote').textContent = 'the kept card, the stock build\'s and every patched build\'s, is gone from this browser (a running session goes on with its own, and keeps it again at its next write)';
+  else if (m.type === 'progress' && m.stage === 'card-error') $('optnote').textContent = m.message;
   else if (m.type === 'progress' && m.stage === 'setting-names') {
     NAMES = m.names ? new SettingNames(m.names, { model: MODEL.model, source: m.source, unplaced: m.unplaced, unchecked: m.unchecked }) : null;
     $('setname-q').disabled = !NAMES;

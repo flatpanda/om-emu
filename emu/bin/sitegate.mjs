@@ -117,7 +117,7 @@ await page.shot('player-help');
 await page.close();
 
 // ---- a second player page started by a drop (the OPFS cache from the first is not used: a dropped file is unpacked)
-const drop = await openPage(BASE + 'web/index.html?idle=off&nvram=0');
+const drop = await openPage(BASE + 'web/index.html?idle=off&nvram=0&card=0');
 if (!await drop.until(READY, 60000)) fail('the player page (idle off) did not get ready');
 else {
   // (the Lens start option, as the page's user picks it: the address takes it too)

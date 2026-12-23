@@ -401,7 +401,7 @@ export async function nvramHost() {
     await visit(pl);
   } finally { await pl.close(); }
   ok(fs.existsSync(f146) && JSON.parse(fs.readFileSync(f146, 'utf8')).model === 'E146' && bytes(file) === afterSecond, 'E146 writes its own file, E143\'s stays as it was');
-  const node = (args) => spawnSync(process.execPath, [path.join(J, 'bin/play.mjs'), '--no-browser', '--idle', 'off', '--out', path.join(out, 'refused'), ...args],
+  const node = (args) => spawnSync(process.execPath, [path.join(J, 'bin/play.mjs'), '--no-browser', '--card', 'off', '--idle', 'off', '--out', path.join(out, 'refused'), ...args],
     { cwd: REPO, env, encoding: 'utf8', timeout: 120000 });
   let r = node(['--model', 'E146', '--nvram', file]);
   ok(r.status === 1 && r.stderr.includes('the state of a E143, not of this E146') && !/play: http/.test(r.stdout), `E143's file on E146 refused: rc ${r.status} ${r.stderr.slice(0, 300)}`);

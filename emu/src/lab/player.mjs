@@ -65,6 +65,7 @@ import { sessionFile, firmwareDoc, cardDoc, replayModelRefusal, replayFileRefusa
 export const PNG_CACHE = 8, SLICE_NS = 50000000;
 const GATE_SLICE_NS = 10000000, GATE_LIMIT_NS = 2000000000;
 export const BEHIND_NS = 250000000;
+const CARD_SETTLE_NS = 3000000000;       // card_settle: H, longer than a picture's write takes
 const DIAL_CAP = 8, TOUCH_MIN_NS = 20000000, TOUCH_GAP_CAP_NS = 2000000000, TOUCH_TAP_CAP_NS = 320000000;
 const ORDER_WAIT_S = 0.3;
 export const TRIM_EVERY = 100;
@@ -385,6 +386,18 @@ export function replayCardOut(file, text, read) {
   return rec;
 }
 
+// A --replay file's record of a kept card that was not blank at its first session's start (src/lab/cardkeep.mjs):
+// {sectors, stored (sectors written)}, or null. session.json's card_kept field; for a session.jsonl, the
+// session.card.json beside it. The card itself is not in the log and a replay starts with a blank one, so the host says
+// so (host/playcli.mjs); nothing else reads it, and a record that does not parse is replayCardOut's to report.
+export function replayCardKept(file, text, read) {
+  try {
+    const json = /[^/]\.json$/.test(String(file));
+    const k = json ? JSON.parse(text).card_kept : JSON.parse(read(String(file).replace(/(\.jsonl)?$/, '.card.json'))).kept;
+    return isDict(k) && Number.isInteger(k.sectors) && Number.isInteger(k.stored) ? k : null;
+  } catch { return null; }
+}
+
 export class Player {
   constructor(a, env) {
     this.a = a;
@@ -461,6 +474,7 @@ export class Player {
     this.carried_record = null;      // where the first session's controls started (off_positions then): session.json's carried
     this.card_out_record = false;    // the first slot empty at the first session's start: session.json's card_out
     this.cards_start = { card: null, card2: null };   // the slots' cards then, {sectors, blank}: session.json's card, card2
+    this.card_kept_record = null;    // the kept card at the first session's start, unless blank: session.json's card_kept
     this.opened = false;             // a session was opened (the first one's start is the log's)
     this.patch_tasks = new Set();
     this.rec_ran = new Set();        // the recorder's stand-ins that ran in the closed sessions (rec.mjs): the card keeps their pictures
@@ -524,7 +538,10 @@ export class Player {
       if (this.off_positions !== null) this.env.logSink?.('session.carried.json', JSON.stringify(this.off_positions));
       // and the first card slot, when it starts empty (the holder's out; replayCardOut)
       this.card_out_record = !!STORAGE && this.env.card?.out === true;
-      if (this.card_out_record) this.env.logSink?.('session.card.json', JSON.stringify({ out: true }));
+      // and a kept card with something on it (replayCardKept)
+      const kept = STORAGE && this.env.card?.kept ? this.env.card.open() : null;
+      if (kept?.data.size) this.card_kept_record = { sectors: kept.sectors, stored: kept.data.size };
+      if (this.card_out_record || this.card_kept_record) this.env.logSink?.('session.card.json', JSON.stringify({ out: this.card_out_record, ...(this.card_kept_record ? { kept: this.card_kept_record } : {}) }));
     }
     const s = new PlaySession(this.env, { opts: this.opts(), lang: a.lang, device: a.device, start: tab, out: `${a.out}/shots`, tag: 'play',
       a15: (a.a15 ?? 'auto') === 'on' });
@@ -551,6 +568,7 @@ export class Player {
     if (this.patch_audit) this.patch_audit_doc();      // the session's patch tasks, kept for session.json
     if (this.live !== null) this.live.closed();
     if (this.session !== null) {
+      this.card_settle();
       this.publish_audio();
       this.a15_frames_closed += this.session.a15_frames;
       for (const n of this.session.storage?.rec?.ran ?? []) this.rec_ran.add(n);
@@ -558,6 +576,17 @@ export class Player {
     }
     this.scene_published = null;                       // the next session's scene is its own
     this.scene_published_step = 0;
+  }
+  // A session that ends (a stop, a restart, a lens change) while its card is being written runs on until the card is at
+  // rest, CARD_SETTLE_NS of lab time at most, so that the kept card (src/lab/cardkeep.mjs) has the last picture. Not
+  // after an error, and not in a session without a kept card, whose lab time and log stay as they were
+  card_settle() {
+    const s = this.session, st = s.storage;
+    if (!this.env.card?.kept || !st?.card.dirty || this.phase === 'error') return;
+    try {
+      const end = s.lab.lab_time() + CARD_SETTLE_NS;
+      while (!st.settled() && s.lab.lab_time() < end) s.idle_slice(s.lab.lab_time() + SLICE_NS);
+    } catch (e) { if (!(e instanceof LabError)) throw e; }     // not at rest: Storage.close keeps the card before it
   }
   anchor() {
     this.w_a = this.wall();
@@ -1150,6 +1179,7 @@ export class Player {
   tick() {
     this._tick();
     this.publish_audio();
+    this.env.card?.tick?.(this.session?.storage ?? null);     // a kept card, saved once at rest (src/lab/cardkeep.mjs)
   }
   _tick() {
     if (this.live !== null) {                       // the live debug route: a cont's maxMs, a halted session
@@ -1605,6 +1635,7 @@ export class Player {
       ...(this.carried_record ? { carried: this.carried_record } : {}),     // the first session's controls (--replay)
       ...(this.card_out_record ? { card_out: true } : {}),               // and its first card slot empty (--replay)
       ...Object.fromEntries(Object.entries(this.cards_start).filter(([, c]) => c).map(([k, c]) => [k, cardDoc(c)])),   // the slots' cards: their capacity, blank or not
+      ...(this.card_kept_record ? { card_kept: this.card_kept_record } : {}),   // and a kept card not blank (--replay)
       ...(this.cpu_faults_lenient ? { cpu_faults: cpuFaultsDoc() } : {}) };   // --cpu-faults lenient: the assumption hits
   }
   // At exit: session.json.

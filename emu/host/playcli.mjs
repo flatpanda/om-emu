@@ -19,7 +19,7 @@ import { RuntimeError, ValueError } from '../src/lab/errors.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { Tables } from '../src/lab/play.mjs';
-import { replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayLensRefusal, lensAsked, lensOption, replayNvramRecord } from '../src/lab/player.mjs';
+import { replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayLensRefusal, lensAsked, lensOption, replayNvramRecord, replayCardKept } from '../src/lab/player.mjs';
 import { replayModelRefusal, replayFileRefusal, replayCards } from '../src/lab/sessionfile.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { nvramChoice, fileNvram } from './nvram.mjs';
@@ -31,7 +31,8 @@ import { createPlayServer, pngCache, pngRgba } from './server.mjs';
 import { jpegRgba } from '../web/cardfiles.mjs';
 import { cardGiB, cardSectors } from '../src/lab/sdcard.mjs';
 import { cardPut, CardFsError } from '../src/lab/cardfs.mjs';
-import { fileCard } from './card.mjs';
+import { cardChoice, openKeptCard, holdCard } from './card.mjs';
+import { STORAGE } from '../src/lab/storage.mjs';
 import { installSignals, installLabKill } from './signals.mjs';
 import { installMemProbe } from './memprobe.mjs';
 import { stackOf } from '../checks/lib/errors.mjs';
@@ -93,8 +94,13 @@ const MAIN = { opt: '--main', type: 'path', metavar: 'FILE' };
 // patched build's own, ~/.om-emu/nvram-<model>-<its main block's sha256, 8 hex digits>.json; off a blank camera at each
 // start), the lab's env too and not among session.json's args, whose nvram records what each session started from
 const NVRAM = { opt: '--nvram', type: 'str', metavar: 'on|off|FILE' };
+// --card on|off|FILE: where the card in the first slot is kept between runs (src/lab/cardkeep.mjs, host/card.mjs
+// cardChoice): on, the default, is the model's own file, ~/.om-emu/card-<model>.omsd, or with --patch or --main the
+// patched build's own; off a blank card at each start; the lab's env too, not among session.json's args, whose
+// card_kept says that the first session started with a card that was not blank
+const CARD = { opt: '--card', type: 'str', metavar: 'on|off|FILE' };
 // --card-put DOS/PATH=LOCAL (repeatable): LOCAL's bytes written to the card at DOS/PATH before the first session's
-// insertion mounts it (src/lab/cardfs.mjs withCardFiles, in the lab worker), on the card OM_EMU_CARD keeps, which must
+// insertion mounts it (src/lab/cardfs.mjs withCardFiles, in the lab worker), on the kept card (CARD), which must
 // be one the firmware formatted (node emu/bin/card.mjs new); the lab's env too, not among session.json's args
 const CARD_PUT = { opt: '--card-put', type: 'str', repeat: true, metavar: 'DOS/PATH=LOCAL' };
 // --loaded auto|on|off: the loaded-ranges mode (S-STALERAM, src/lab/sim.mjs loadedRanges): the DRAM the boot does not
@@ -117,11 +123,11 @@ const CPU_FAULTS = { opt: '--cpu-faults', type: 'str', choices: ['strict', 'leni
 const LENS = { opt: '--lens', type: 'str', metavar: 'KEY|none|list' };
 // The parsed options: every option's key in ACTIONS' order, then no_wait_on_error; the --patch files, if any, as the
 // non-enumerable patch, --main's file (null when not given) as the non-enumerable main, --nvram's value (null when
-// not given) as the non-enumerable nvram, the --card-put items as the non-enumerable card_put ([] when none) and
-// --loaded's as loaded, --sec-ready's as sec_ready, --cpu-faults' as cpu_faults, --lens's key ('' for none, null when
+// not given) as the non-enumerable nvram, --card's as card, the --card-put items as the non-enumerable card_put ([]
+// when none) and --loaded's as loaded, --sec-ready's as sec_ready, --cpu-faults' as cpu_faults, --lens's key ('' for none, null when
 // not given) as lens.
 export function parsePlayArgs(argv) {
-  const r = parseArgs(PROG, argv, [...ACTIONS, PATCH, MAIN, NVRAM, CARD_PUT, LOADED, SEC_READY, CPU_FAULTS, LENS]);
+  const r = parseArgs(PROG, argv, [...ACTIONS, PATCH, MAIN, NVRAM, CARD, CARD_PUT, LOADED, SEC_READY, CPU_FAULTS, LENS]);
   if (r.sec_ready && r.main === undefined && !r.patch.length) r.error('--sec-ready needs --patch or --main (the overlay it watches)');
   if ((r.x_mutant || r.x_trim_keep !== null) && !r.debug_api) r.error('--x-mutant and --x-trim-keep need --debug-api');
   if (r.insn_ns !== null && (r.time !== 'machine' || r.insn_ns < 1)) r.error('--insn-ns NS: a positive integer of ns, with --time machine');
@@ -130,6 +136,7 @@ export function parsePlayArgs(argv) {
   Object.defineProperty(a, 'patch', { value: r.patch });
   Object.defineProperty(a, 'main', { value: r.main ?? null });
   Object.defineProperty(a, 'nvram', { value: r.nvram ?? null });
+  Object.defineProperty(a, 'card', { value: r.card ?? null });
   for (const item of r.card_put) if (!/^[^=]+=.+$/.test(item)) r.error(`--card-put ${item}: DOS/PATH=LOCAL`);
   Object.defineProperty(a, 'card_put', { value: r.card_put });
   Object.defineProperty(a, 'loaded', { value: r.loaded });
@@ -238,9 +245,9 @@ export async function main(argv) {
   // checked here (a file of another model, or one that does not parse, is refused before the server starts); a
   // --replay's is its log's (the Player's: replayNvramRecord, in memory), never a file's
   // (patched firmware: the default file is the patched build's own, keyed by its main block's sha256)
+  const build = overlay ? overlay.summary.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? MODEL_INFO.rom_sha256 : null;
   const nv = nvramChoice({ arg: a.nvram, env: process.env.OM_EMU_NVRAM || null, model: MODEL, unsupported: nvramUnsupported(),
-    scpuNative: process.env.OM_EMU_SCPU === 'native' && !!MODEL_INFO.scpu_lle, replay: a.replay !== null,
-    build: overlay ? overlay.summary.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? MODEL_INFO.rom_sha256 : null });
+    scpuNative: process.env.OM_EMU_SCPU === 'native' && !!MODEL_INFO.scpu_lle, replay: a.replay !== null, build });
   if (nv.refuse) {
     report(`${PROG}: ${nv.refuse}`);
     return 1;
@@ -251,14 +258,40 @@ export async function main(argv) {
       return 1;
     }
   }
+  // the card in the first slot: kept by default in the model's file, --card / OM_EMU_CARD to choose, read here so that a
+  // damaged one, or one of another size than OM_EMU_CARD_SIZE's, is refused before the server starts. Another player
+  // that runs with the same file has it: the default then is a blank card for this one, a file asked for is refused
+  const cd = cardChoice({ arg: a.card, env: process.env.OM_EMU_CARD || null, model: MODEL, native: !!STORAGE, replay: a.replay !== null, build });
+  if (cd.refuse) {
+    report(`${PROG}: ${cd.refuse}`);
+    return 1;
+  }
+  let keptNow = null, held = null;
+  if (cd.file) {
+    try {
+      held = holdCard(cd.file);
+      if (held.release) process.on('exit', held.release);
+      else {
+        const by = `${cd.file} is in use by another player (process ${held.pid}, ${held.lock})`;
+        if (cd.explicit) throw new Error(`the kept card ${by}`);
+        cd.line = `play: card not kept: ${by}: a blank card for this one (--card FILE for a kept card of its own)`;
+        cd.file = null;
+      }
+      if (cd.file) keptNow = openKeptCard(cd.file, process.env.OM_EMU_CARD_SIZE ? { sectors: cardSectors(process.env.OM_EMU_CARD_SIZE) } : {}).open();
+    } catch (e) {
+      if (e instanceof TypeError || e instanceof ReferenceError) throw e;     // a bug, not a refusal
+      report(`${PROG}: ${e.message} (--card off for a blank card, --card FILE for another)`);
+      return 1;
+    }
+  }
   // --card-put: the local files read here, and put on a copy of the kept card in memory, so a refusal (no
-  // OM_EMU_CARD, a blank or missing card, a name the volume does not take, a full card) stops the start; the lab worker
+  // kept card, a blank or missing card, a name the volume does not take, a full card) stops the start; the lab worker
   // puts the same files on the card it opens
   let cardFiles = null;
   if (a.card_put.length) {
-    const file = process.env.OM_EMU_CARD;
+    const file = cd.file;
     if (!file) {
-      report(`${PROG}: --card-put needs the card kept in a file, OM_EMU_CARD=FILE (a card the firmware formatted: node emu/bin/card.mjs new FILE)`);
+      report(`${PROG}: --card-put needs the card kept in a file, OM_EMU_CARD=FILE or --card FILE (a card the firmware formatted: node emu/bin/card.mjs new FILE)`);
       return 1;
     }
     try {
@@ -266,13 +299,14 @@ export async function main(argv) {
         const at = item.indexOf('='), local = item.slice(at + 1);
         try { return { path: item.slice(0, at), bytes: new Uint8Array(fs.readFileSync(local)) }; } catch (e) { throw new CardFsError(`${local}: cannot read it (${e.code ?? e.message})`); }
       });
-      cardPut(fileCard(file, process.env.OM_EMU_CARD_SIZE ? { sectors: cardSectors(process.env.OM_EMU_CARD_SIZE) } : {}).open(), cardFiles);
+      cardPut(keptNow, cardFiles);
     } catch (e) {
       if (e instanceof TypeError || e instanceof ReferenceError) throw e;     // a bug, not a refusal
       report(`${PROG}: --card-put refused: ${file}: ${e.message}`);
       return 1;
     }
   }
+  keptNow = null;                  // the lab worker reads its own
   let replayNvram = null;          // the log's record, for the line and the session line (a malformed one is the Player's to report)
   if (replayText !== null) {
     try { replayNvram = replayNvramRecord(a.replay, replayText, (p) => fs.readFileSync(p, 'utf8')); } catch { /* the Player raises it */ }
@@ -297,7 +331,7 @@ export async function main(argv) {
   if (a.cpu_faults === 'strict') say('play: cpu-faults: strict (each CPU strictness fault stops the lab as before, no assumption taken; src/core/cpufaults.mjs)');
   if (a.time === 'lab') say('play: time: lab (the lab clock moves only by the lab\'s doorbells; machine-owned time, src/dev/sched.mjs, is the default)');
   else if (a.insn_ns !== null) say(`play: time: machine at ${a.insn_ns} ns per instruction of every core (--insn-ns; A-INSNTIME, A-CORETIME; src/dev/sched.mjs)`);
-  if (cardFiles) say(`play: --card-put: ${cardFiles.map((f) => `${f.path} (${f.bytes.length} bytes)`).join(', ')} onto ${process.env.OM_EMU_CARD} before the first session`);
+  if (cardFiles) say(`play: --card-put: ${cardFiles.map((f) => `${f.path} (${f.bytes.length} bytes)`).join(', ')} onto ${cd.file} before the first session`);
   const rom = overlay?.rom ?? loadImage();
   let switchTo = null, trying = null, lensTo = null;
   // POST /api/model: a reason to refuse, or null (the switch is taken: playapi queues the quit). A switch never
@@ -331,7 +365,7 @@ export async function main(argv) {
   // session line (GET /api/session): fixed for the process, set in the environment before the start
   const lensModel = process.env.OM_EMU_LENS_MODEL ? lensOf(process.env.OM_EMU_LENS_MODEL) : null;     // (an unknown key stops the start)
   const session = { host: 'node', lens: process.env.OM_EMU_LENS || 'native', lens_model: lensModel?.key ?? null, lens_name: lensModel?.name ?? null, nvram: replayNvram ? `the log ${a.replay}` : nv.file,
-    card: process.env.OM_EMU_CARD || null, card_size: process.env.OM_EMU_CARD_SIZE ? cardGiB(process.env.OM_EMU_CARD_SIZE) : null,
+    card: cd.file, card_size: process.env.OM_EMU_CARD_SIZE ? cardGiB(process.env.OM_EMU_CARD_SIZE) : null,
     ...(overlay ? { patch: overlay.summary } : {}) };
   overlay = null;                      // the worker makes its own blocks (patches)
   const api = new PlayApi(proxy, { tables: Tables.of(rom), framePng: pngCache(), check, page: new Uint8Array(fs.readFileSync(PAGE)),
@@ -353,13 +387,20 @@ export async function main(argv) {
   say(`play: ${url}`);
   say(a.replay === null ? nv.line : replayNvram ? `play: --replay: each session starts from the kept state its log records (S-NVRAM, in memory)${nv.envIgnored ? '; OM_EMU_NVRAM ignored' : ''}`
     : `play: --replay: the log kept no state, a blank camera at each start (S-SETSAVE)${nv.envIgnored ? '; OM_EMU_NVRAM ignored' : ''}`);
-  const cardNote = replayText === null ? null : replayCards(a.replay, replayText).note;
-  if (cardNote) say(`play: --replay: ${cardNote}`);
+  if (cd.line) say(cd.line);
+  else {                               // --replay: a blank card, said where the log or the user has another
+    const k = replayText === null ? null : replayCardKept(a.replay, replayText, (p) => fs.readFileSync(p, 'utf8'));
+    const cards = replayText === null ? null : replayCards(a.replay, replayText);     // (a saved session has only these)
+    if (k) say(`play: --replay: a blank card at each start: the log's first session started with a kept card (${k.stored} sectors written), which the log does not hold, so what the sessions show of its pictures and file numbers differs`);
+    if (cards?.note && (!k || cards.card2?.blank === false)) say(`play: --replay: ${cards.note}`);
+    if (cd.envIgnored) say('play: --replay: OM_EMU_CARD ignored, a blank card at each start');
+  }
   say('Ctrl+C to quit');
   let worker = null, second = false;
   const probe = installMemProbe(process.env.OM_HOST_MEM, wallClock, { isolate: 'main' });   // OM_HOST_MEM: main isolate (worker sampled in host/labworker.mjs)
   const finish = (rc, { log = true } = {}) => {
     clearInterval(probe);                     // null (no OM_HOST_MEM): a no-op
+    held?.release?.();                        // before a restart, which may go on with another model's card
     proxy.stopped();
     srv.close();
     srv.closeIdleConnections();
@@ -385,9 +426,9 @@ export async function main(argv) {
   }
   // a 16 MB stack (node's default is 4 MB): headroom for a request body that nests deeply, should a message of the lab
   // show part of it
-  worker = new Worker(new URL('./labworker.mjs', import.meta.url), { workerData: { args: a, flags, port: port2, out, argv, patches, nvram: nv.file, cardFiles, loaded: a.loaded, secReady, cpuFaults: a.cpu_faults }, transferList: [port2],
+  worker = new Worker(new URL('./labworker.mjs', import.meta.url), { workerData: { args: a, flags, port: port2, out, argv, patches, nvram: nv.file, card: cd.file, cardFiles, loaded: a.loaded, secReady, cpuFaults: a.cpu_faults }, transferList: [port2],
     resourceLimits: { stackSizeMb: 16 } });
-  worker.on('message', (m) => proxy.onMessage(m));
+  worker.on('message', (m) => { if (m.type === 'say') say(m.text); else proxy.onMessage(m); });
   const ended = await new Promise((resolve) => {
     worker.on('error', (e) => resolve({ type: 'crash', stack: stackOf(e) }));
     worker.on('exit', () => resolve(proxy.ended ?? { type: 'crash', stack: 'Error: the lab worker exited without a result' }));

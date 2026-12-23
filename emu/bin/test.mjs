@@ -2056,6 +2056,17 @@ if (take("non-volatile state, later bodies (S-NVRAM)")) {
   failed.flatMap(([m, , lines]) => lines.map((l) => `${m}: ${l.trim()}`)).forEach((x) => console.log('  ', x));
   bad += failed.length;
 }
+// the kept card (src/lab/cardkeep.mjs): bin/play.mjs keeps it by default per model, across a lens change and a killed
+// server; the browser player in OPFS across a reload without notice (Chrome and the .BIN, else skipped and said so)
+if (take("the kept card")) {
+  const { cardkeepUnits } = await import('../test/test_cardkeep.mjs');
+  const run = spawnPool(process.execPath, [new URL('../test/test_cardkeep.mjs', import.meta.url).pathname, '--host', '--browser'], { env: { ...process.env } });
+  const u = await cardkeepUnits(), r = await run;
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => /SKIPPED/.test(l) || (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
+  console.log(`the kept card: units ${u.checks - u.bad.length}/${u.checks}; the players ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  [...u.bad, ...lines].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + (r.status === 0 ? 0 : 1);
+}
 // the creative dial (UI_IN's position switch 0x1906): refused on E143 with its reason; turned through its positions on
 // E147 and E122, each in a process of its own (the model is fixed when the lab is imported), where each sets the
 // picture-mode family

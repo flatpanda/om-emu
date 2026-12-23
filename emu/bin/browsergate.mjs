@@ -209,7 +209,7 @@ async function runBrowser(name) {
 
     // ---- a second page from the OPFS cache the first one filled, where the browser keeps one (CACHES); where it does
     // not, the first page said why and the second offers no cache and says so
-    await S.navigate(BASE + 'web/index.html');
+    await S.navigate(BASE + 'web/index.html?card=0');
     if (CACHES[name]) {
       const cached = await S.until(`${READY} && !document.getElementById('fwcache').disabled ? document.getElementById('fwstatus').textContent : null`, 60000);
       if (!cached) fail(`the second page offers no cached firmware: ${JSON.stringify(await state()).slice(0, 600)}`);

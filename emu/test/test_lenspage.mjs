@@ -354,7 +354,7 @@ export async function lenspageBrowser() {
   const chrome = defaultChrome();
   if (!chrome) return { ...t, notes, not_run: NO_CHROME };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--model', 'E118', '--lens', '150-600', '--no-browser', '--nvram', 'off'],
+  const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--model', 'E118', '--lens', '150-600', '--no-browser', '--nvram', 'off', '--card', 'off'],
     { env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   let log = '';
   child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });

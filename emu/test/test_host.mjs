@@ -30,12 +30,12 @@ const STOPPED = 'play: stopped; session log ';                 // the stopped li
 
 // One play.mjs child: the URL from its first lines, a urllib-like client (a connection per request). A blank camera
 // at each start (--nvram off: the host's kept state, host/nvram.mjs, never enters a test) unless args name --nvram or
-// --replay (whose log decides).
+// --replay (whose log decides); a blank card too (OM_EMU_CARD=off, host/card.mjs), unless env names one.
 export async function startPlay(tag, args, { env = process.env } = {}) {
   const out = path.join(TMP, tag);
   fs.rmSync(out, { recursive: true, force: true });
   const p = spawn(process.execPath, [PLAY, '--no-browser', '--debug-api', '--out', out, '--a15', 'off', ...(args.includes('--nvram') || args.includes('--replay') ? [] : ['--nvram', 'off']), ...args],
-    { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'], env });
+    { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'], env: env.OM_EMU_CARD && env !== process.env ? env : { ...env, OM_EMU_CARD: 'off' } });
   const lines = [], errs = [];
   let buf = '';
   p.stderr.on('data', (d) => errs.push(String(d)));
@@ -432,7 +432,7 @@ async function busyPort(bad) {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const port = srv.address().port;
   try {
-    const p = spawn(process.execPath, [PLAY, '--no-browser', '--nvram', 'off', '--port', String(port), '--out', path.join(TMP, 'port')], { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(process.execPath, [PLAY, '--no-browser', '--nvram', 'off', '--card', 'off', '--port', String(port), '--out', path.join(TMP, 'port')], { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] });
     const out = [], err = [];
     p.stdout.on('data', (d) => out.push(String(d)));
     p.stderr.on('data', (d) => err.push(String(d)));

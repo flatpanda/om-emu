@@ -5,15 +5,18 @@
 //                                                            args: the page's options (playerArgs), and the env
 //                                                            options lens: 'stand-in' (S-LENS; the native lens is the
 //                                                            default), nvram: true (S-NVRAM in OPFS; the page sends it
-//                                                            unless its query has nvram=0) and card_size:
-//                                                            GiB (a new card's capacity, in memory for the Worker's
-//                                                            life; above 32 an SDXC card), and patch: {name, text} (a
+//                                                            unless its query has nvram=0), card: true (the card kept
+//                                                            in OPFS, src/lab/cardkeep.mjs; sent unless the query has
+//                                                            card=0, a blank card in memory for the Worker's life) and
+//                                                            card_size: GiB (a new card's capacity, and the kept
+//                                                            one's, else refused; above 32 an SDXC card), and patch: {name, text} (a
 //                                                            patch file, src/fw/patch.mjs, applied to the stock blocks
 //                                                            after their check and the cache; a refusal fails the boot,
 //                                                            as {name, error} does: the page could not read the file)
 //                   {type: 'clear-nvram'}                    forget S-NVRAM's kept documents, the stock build's and
 //                                                            every patched build's (progress nvram-cleared, dirs: the
 //                                                            OPFS directories removed)
+//                   {type: 'clear-card'}                     forget the kept cards the same way (card-cleared, dirs)
 //                   {type: 'req', id, method, path, body, t_page}   an API request (src/lab/playapi.mjs); t_page: the
 //                                                            page's send time in seconds (timeOrigin + now), the t_wall
 //                                                            of an input it submits
@@ -23,7 +26,8 @@
 //                   {type: 'gate', job, file?}               bin/webgate.mjs only: run web/runner.mjs (no Player)
 //   worker -> page  {type: 'progress', stage, ...}, {type: 'error', message, stack}  (stage nvram-error: a kept
 //                                                            settings write failed, or this browser keeps none, the
-//                                                            session runs on; stage cache: manifest, and opfs, why
+//                                                            session runs on; stage card-error: the same of the kept
+//                                                            card; stage card-kept: a save of it done; stage cache: manifest, and opfs, why
 //                                                            this browser has no OPFS or null; stage firmware:
 //                                                            cache_error, why the blocks were not cached, or null)
 //                   {type: 'status', doc}                    every published status (status_doc)
@@ -60,10 +64,12 @@ import { rgbaOf } from './frame.mjs';
 import * as OPFS from './opfs.mjs';
 import { runScenario, playWorkload } from './runner.mjs';
 import { blobs } from '../src/lab/resources.mjs';
-import { CARD_VIEW, jpegRgba } from './cardfiles.mjs';
+import { CARD_VIEW, jpegRgba, keptCardOf } from './cardfiles.mjs';
 import { browserNvram } from './nvram.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
-import { memoryCard, cardSectors, cardGiB } from '../src/lab/sdcard.mjs';
+import { SdCard, memoryCard, cardSectors, cardGiB } from '../src/lab/sdcard.mjs';
+import { keptCard } from '../src/lab/cardkeep.mjs';
+import { STORAGE } from '../src/lab/storage.mjs';
 import { LENSES } from '../src/lab/lenses.mjs';
 import { binSettingNames } from './setnames.mjs';
 import { SettingNameError, DESCRIPTORS_E143, DEFAULTS_E143 } from '../src/fw/setnames.mjs';
@@ -130,7 +136,7 @@ function sendFrame() {
 async function boot(msg) {
   if (booting || player) throw new Error(`boot: the Player is already ${player ? 'running (a restart is a new Worker)' : 'starting'}`);
   booting = true;
-  let a;
+  let a, card = null, held = null;     // held: the kept card's lock, while this Worker's player may write it
   try {
     const fw = await firmware(msg.file ?? null, { cache: msg.cache !== false });
     post({ type: 'progress', stage: 'firmware', from: fw.from, rom: fw.rom.length, res: fw.res.length, nand: fw.nand?.length ?? 0, manifest: fw.manifest, cache_error: fw.cacheError ?? null, T: fw.T });
@@ -156,9 +162,7 @@ async function boot(msg) {
     // size the card does not take fails the boot with its reason)
     const lens = msg.args?.lens === 'stand-in' ? 'stand-in' : 'native', lensModel = msg.args?.lens_model || null;
     const lensName = LENSES[lensModel]?.name ?? null;
-    const cardSize = msg.args?.card_size ? cardGiB(msg.args.card_size) : null;
-    const card = cardSize !== null ? memoryCard({ sectors: cardSectors(cardSize) }) : null;
-    card?.open();
+    const cardSize = msg.args?.card_size ? cardGiB(msg.args.card_size) : null, sectors = cardSize !== null ? cardSectors(cardSize) : null;
     // (a browser without OPFS, or a body whose S-NVRAM sites the lab does not place, keeps no settings: the session
     // runs without S-NVRAM and the page says why). Patched firmware keeps its own document, keyed by its main block's
     // sha256 (the stock one for a patch to the resource block alone), as bin/play.mjs keys its default file
@@ -167,6 +171,22 @@ async function boot(msg) {
     const build = patch ? patch.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? MODEL_INFO.rom_sha256 : null, nvDir = OPFS.nvramDir(build);
     const nvram = msg.args?.nvram && !noKeep ? browserNvram(await OPFS.loadNvram(nvDir), (text) => OPFS.storeNvram(text, nvDir),
       (e) => post({ type: 'progress', stage: 'nvram-error', message: String(e?.message ?? e) }), `this browser (OPFS ${nvDir}${build ? ', the patched build\'s own' : ''})`) : null;
+    // the card in the slot: the one kept in this browser, the stock build's or the patched build's own, held against
+    // other tabs; a damaged one, or one of another size than card_size, fails the boot and stays as it is. Where it
+    // cannot be kept the page says why and the card is a blank one in memory, as with card=0
+    if (msg.args?.card && STORAGE) {
+      const cDir = OPFS.cardDir(build), note = (message) => post({ type: 'progress', stage: 'card-error', message });
+      const why = OPFS.unsupported() ?? (held = await OPFS.holdCard(cDir)).why ?? null;
+      if (why) note(`the card is not kept: ${why}`);
+      else {
+        let last = await OPFS.loadCard(cDir);
+        const c = last ? keptCardOf(last.bytes, `OPFS ${cDir}`, sectors) : new SdCard(sectors === null ? {} : { sectors });
+        last = last && { slot: last.slot, save: last.save };
+        card = keptCard({ card: c, note, place: { file: `this browser (OPFS ${cDir}${build ? ', the patched build\'s own' : ''})`,
+          put: async (bytes) => { last = await OPFS.storeCard(bytes, last, cDir); post({ type: 'progress', stage: 'card-kept', save: last.save, bytes: bytes.length }); } } });
+      }
+    }
+    if (card === null && sectors !== null) { card = memoryCard({ sectors }); card.open(); }
     const env = {
       rom: fw.rom, resBlock: fw.res, createHash, wallClock, asyncHost: true, refuseUnported: true,
       // the NAND the bring-up's resource tables are read from (src/lab/resnand.mjs): the extract, a read beyond it
@@ -192,10 +212,11 @@ async function boot(msg) {
     };
     player = new Player(a, env);
     api = new PlayApi(player, { tables: Tables.of(fw.rom), frameRgba: (w, h, raw) => rgbaOf(w, h, raw), onSubmit: () => driver?.kick(),
-      cardImage: jpegRgba, session: { host: 'browser', lens, lens_model: lensModel, lens_name: lensName, nvram: nvram ? nvram.file : null, card: null, card_size: cardSize, cpu2: a.cpu2, camapp: a.camapp, play_native: a.play_native, ...(patch ? { patch } : {}) } });
+      cardImage: jpegRgba, session: { host: 'browser', lens, lens_model: lensModel, lens_name: lensName, nvram: nvram ? nvram.file : null, card: card?.kept ? card.file : null, card_size: cardSize, cpu2: a.cpu2, camapp: a.camapp, play_native: a.play_native, ...(patch ? { patch } : {}) } });
     driver = new Driver(player);
   } catch (err) {                       // nothing started: the page may boot again (another file, the cache)
     player = api = driver = null;
+    held?.release?.();
     post({ type: 'boot-failed', message: String(err?.message ?? err) });
     throw err;
   } finally { booting = false; }
@@ -212,6 +233,8 @@ async function boot(msg) {
     player.status_doc = { ...player.status_doc, phase: 'stopped', seq: player.status_seq };
     post({ type: 'status', doc: player.status_doc });
     api.notify();
+    while (card?.pending?.()) await card.pending();      // the session's last save of the kept card
+    held?.release?.();
     post({ type: 'stopped' });
   }
 }
@@ -256,6 +279,7 @@ onmessage = (e) => {
     else if (msg.type === 'clear-cache') OPFS.clear().then(() => post({ type: 'progress', stage: 'cache-cleared' }), fail);
     else if (msg.type === 'cache-info') OPFS.info().then((m) => post({ type: 'progress', stage: 'cache', manifest: m, opfs: OPFS.unsupported() }), fail);
     else if (msg.type === 'clear-nvram') OPFS.clearNvram().then((dirs) => post({ type: 'progress', stage: 'nvram-cleared', dirs }), fail);
+    else if (msg.type === 'clear-card') OPFS.clearCard().then((dirs) => post({ type: 'progress', stage: 'card-cleared', dirs }), fail);
     else if (msg.type === 'quit') { if (player) { player.set_stop(); driver.kick(); } }
     else fail(new Error(`worker: message type ${msg.type}`));
   } catch (err) { fail(err); }

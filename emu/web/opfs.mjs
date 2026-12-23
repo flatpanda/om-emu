@@ -7,7 +7,8 @@
 // damaged cache never boots a lab, and so is a manifest whose digests are not the model's (src/fw/labfw.mjs: a cache
 // written before that check existed).
 // One directory per model (src/fw/model.mjs MODEL), so each body's firmware stays cached beside the others. The
-// camera's kept settings (S-NVRAM, on by default) live beside it in a directory of their own (loadNvram, storeNvram).
+// camera's kept settings (S-NVRAM, on by default) live beside it in a directory of their own (loadNvram, storeNvram),
+// and so does the kept card (loadCard, storeCard).
 // A browser without OPFS (no navigator.storage.getDirectory: WebKitGTK as it ships, node's worker threads) keeps
 // nothing: unsupported() names why, info() and loadNvram() find nothing, clear() and clearNvram() have nothing to
 // remove, and store() and storeNvram() throw that reason, as they throw any failure of a browser whose OPFS is there but
@@ -157,4 +158,68 @@ export async function clearNvram() {
     try { await r.removeEntry(name, { recursive: true }); gone.push(name); } catch { /* gone meanwhile */ }
   }
   return gone;
+}
+
+// The kept card of the browser player (src/lab/cardkeep.mjs, as host/card.mjs keeps bin/play.mjs's in a file): a
+// directory of its own per model and patched build, as the settings'. A save never writes over the card before it: the
+// new image goes to the free one of two names, then its manifest (its save's number, length and sha256), then the old
+// pair is removed, so a tab closed at any point leaves a whole card. An image with no manifest is a save that did not
+// end: it is not read, and the next save writes over it.
+export const CARD_DIR = `card-${MODEL}`;
+export const cardDir = (build = null) => (build ? `${CARD_DIR}-${build.slice(0, 8)}` : CARD_DIR);
+const OWN_CARD = new RegExp(`^${CARD_DIR}(-[0-9a-f]{8})?$`);
+const SLOTS = ['a', 'b'], cardFile = (s) => `card-${s}.omsd`, cardManifest = (s) => `card-${s}.json`;
+const sha256 = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
+const absent = (e) => { if (e?.name !== 'NotFoundError') throw e; };
+
+// {bytes, slot, save}: the newest whole save in dir, or null when none is kept; one that does not match its manifest
+// is an error that names it, and nothing is removed
+export async function loadCard(dir = CARD_DIR) {
+  if (unsupported()) return null;
+  let d, best = null, broken = null;
+  try { d = await (await root()).getDirectoryHandle(dir); } catch (e) { absent(e); return null; }
+  for (const slot of SLOTS) {
+    let text;
+    try { text = new TextDecoder().decode(await get(d, cardManifest(slot))); } catch (e) { absent(e); continue; }
+    try {
+      const m = JSON.parse(text);
+      if (!Number.isInteger(m.save)) throw new Error('no save number');
+      if (best === null || m.save > best.m.save) best = { slot, m };
+    } catch (e) { broken = `OPFS ${dir}/${cardManifest(slot)}: ${e.message}`; }
+  }
+  if (best === null) { if (broken) throw new Error(`the kept card ${broken}`); return null; }
+  const where = `OPFS ${dir}/${cardFile(best.slot)}`;
+  let bytes;
+  try { bytes = await get(d, cardFile(best.slot)); } catch (e) { absent(e); throw new Error(`the kept card ${where} is missing`); }
+  if (bytes.length !== best.m.len || await sha256(bytes) !== best.m.sha256) throw new Error(`the kept card ${where} is damaged: it does not match its manifest`);
+  return { bytes, slot: best.slot, save: best.m.save };
+}
+// Keep a card's image in dir; last: what loadCard or the last storeCard returned (null: none kept). Returns the new one
+export async function storeCard(bytes, last, dir = CARD_DIR) {
+  const d = await (await root()).getDirectoryHandle(dir, { create: true });
+  const slot = last?.slot === 'a' ? 'b' : 'a', save = (last?.save ?? 0) + 1;
+  const drop = async (name) => { try { await d.removeEntry(name); } catch (e) { absent(e); } };
+  await drop(cardManifest(slot));
+  await put(d, cardFile(slot), bytes);
+  await put(d, cardManifest(slot), new TextEncoder().encode(JSON.stringify({ version: 1, save, len: bytes.length, sha256: await sha256(bytes) })));
+  if (last) { await drop(cardManifest(last.slot)); await drop(cardFile(last.slot)); }
+  return { slot, save };
+}
+// Forget this model's kept cards, the stock build's and every patched build's; returns the directories removed
+export async function clearCard() {
+  if (unsupported()) return [];
+  const r = await root(), names = [];
+  for await (const name of r.keys()) if (OWN_CARD.test(name)) names.push(name);
+  for (const name of names.sort()) try { await r.removeEntry(name, { recursive: true }); } catch (e) { absent(e); }
+  return names;
+}
+// One tab to a kept card: two that start from the same one would each save its own pictures over the other's. The
+// Worker holds a Web Lock while its player runs, which the browser drops with the Worker; ms: how long to wait for one
+// (a reload's old Worker may still be going). Returns {release()}, or {why} it is not held.
+export async function holdCard(dir = CARD_DIR, ms = 3000) {
+  if (typeof navigator.locks?.request !== 'function') return { why: 'this browser has no Web Locks, which keep two tabs from writing the same card' };
+  return new Promise((resolve) => {
+    navigator.locks.request(`om-emu ${dir}`, { signal: AbortSignal.timeout(ms) }, () => new Promise((release) => { resolve({ release }); }))
+      .catch((e) => resolve({ why: ['TimeoutError', 'AbortError'].includes(e?.name) ? `another tab runs with it (OPFS ${dir})` : String(e?.message ?? e) }));
+  });
 }

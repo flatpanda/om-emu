@@ -3,10 +3,14 @@
 // start without a format, and the pictures stay on it. Off unless the host passes a file (OM_EMU_CARD); without it
 // every session starts with a blank card. Its capacity is the saved card's, or for a new card the host's size
 // (OM_EMU_CARD_SIZE in GiB, src/lab/sdcard.mjs cardSectors: above 32 an SDXC card), else the default 8 GiB SDHC card.
-// Node-only (host/).
+// bin/play.mjs keeps the card by default, one file per model (cardChoice, openKeptCard, holdCard below); fileCard is
+// the scripted sessions' (host/session.mjs --card), which start blank unless given a file. Node-only (host/).
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from './atomic.mjs';
+import { keptCard } from '../src/lab/cardkeep.mjs';
+import { keptCardOf } from '../web/cardfiles.mjs';
 import { SdCard, cardImage, cardFromImage, cardSectors, memoryCard } from '../src/lab/sdcard.mjs';
 
 // sectors: the capacity a new card gets (null: the default card's); a saved card of another capacity is refused, so
@@ -29,6 +33,80 @@ export function fileCard(file, { sectors = null } = {}) {
       writeFileAtomic(file, cardImage(card));
     },
   };
+}
+
+// The player's default place for a model's card: ~/.om-emu/card-<model>.omsd, a patched build's own as host/nvram.mjs
+// nvramDefault keys its settings: card-<model>-<the first 8 hex digits of its main code block's sha256>.omsd
+export const cardDefault = (model, build = null) => path.join(os.homedir(), '.om-emu', `card-${model}${build ? `-${build.slice(0, 8)}` : ''}.omsd`);
+
+// bin/play.mjs's choice (host/playcli.mjs), as host/nvram.mjs nvramChoice makes the settings': arg, the --card value
+// (on, off or a file) or null; env, OM_EMU_CARD (the same values; empty is unset); --card wins over OM_EMU_CARD, which
+// wins over the default, on. native: the lab runs this model's card file system; replay: --replay is given, which
+// always starts with a blank card; build: patched firmware's main code block sha256, or null. Returns {file (null: not
+// kept), explicit (asked for, not the default), line (the startup line; null under --replay), envIgnored (--replay with
+// a card asked for by OM_EMU_CARD)}, or {refuse: the reason to stop before the server starts}.
+export function cardChoice({ arg, env, model, native = true, replay = false, build = null }) {
+  const source = arg !== null && arg !== undefined ? '--card' : env ? 'OM_EMU_CARD' : null;
+  const value = source === '--card' ? arg : source ? env : 'on', explicit = source !== null;
+  if (value === '') return { refuse: '--card: on, off or a file' };
+  if (replay) {
+    if (source === '--card' && value !== 'off') return { refuse: '--card with --replay: a replay starts with a blank card, never with a kept one' };
+    return { file: null, explicit: false, line: null, envIgnored: source === 'OM_EMU_CARD' && value !== 'off' };
+  }
+  if (value === 'off') return { file: null, explicit, line: `play: card not kept (${source} off): a blank card at each start (S-SDCARD)` };
+  if (!native) {
+    const why = `the lab does not run ${model}'s card file system (src/fw/models.mjs card_fs)`;
+    return explicit ? { refuse: `${source} ${value}: ${why}` } : { file: null, explicit, line: `play: card not kept on ${model}: ${why}` };
+  }
+  const file = value === 'on' ? cardDefault(model, build) : path.resolve(value);
+  return { file, explicit, line: `play: card kept in ${file} (S-SDCARD${build && value === 'on' ? ', the patched build\'s own' : ''}; --card off for a blank card)` };
+}
+
+// The kept card in file as env.card (src/lab/cardkeep.mjs), or a new one of `sectors` where there is no file yet; a
+// damaged file or a card of another size is refused (web/cardfiles.mjs keptCardOf), the file left alone. Each save
+// replaces the file whole (atomic.mjs), but only the file this process read or wrote last: one that something else
+// changed meanwhile (bin/card.mjs put, a copy put back) is not overwritten, and the card goes on in a file beside it.
+export function openKeptCard(file, { sectors = null, note = () => {} } = {}) {
+  const stamp = (f) => {
+    try { const s = fs.statSync(f); return `${s.ino} ${s.size} ${s.mtimeMs}`; } catch (e) { if (e.code !== 'ENOENT') throw e; return null; }
+  };
+  let mine = stamp(file);
+  const card = mine === null ? new SdCard(sectors === null ? {} : { sectors }) : keptCardOf(new Uint8Array(fs.readFileSync(file)), file, sectors);
+  const place = {
+    file,
+    put(bytes) {
+      const there = stamp(place.file);
+      if (there !== null && there !== mine) {
+        const { dir, name, ext } = path.parse(place.file);
+        let n = 2, other;
+        do other = path.join(dir, `${name}-${n++}${ext}`); while (fs.existsSync(other));
+        note(`${place.file} was changed by something else while this player ran, and is left as it is: this player's card is kept in ${other} from here on`);
+        place.file = other;
+      }
+      fs.mkdirSync(path.dirname(place.file), { recursive: true });
+      writeFileAtomic(place.file, bytes);
+      mine = stamp(place.file);
+    },
+  };
+  return keptCard({ card, place, note });
+}
+
+// One player to a kept card: two that start from the same file would each save its own pictures over the other's. The
+// holder's process id is in <file>.lock while it runs (a restart by process.execve keeps the id, so it finds its own);
+// a lock whose process is gone, or from before the machine's last start, is taken over. Returns {release()}, or {pid, lock} of the player that holds it.
+export function holdCard(file) {
+  const lock = `${file}.lock`, release = () => { try { if (fs.readFileSync(lock, 'utf8') === String(process.pid)) fs.rmSync(lock); } catch { /* gone */ } };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (;;) {
+    try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); return { release }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    let pid = 0, old = false;
+    try { pid = Number(fs.readFileSync(lock, 'utf8')); old = fs.statSync(lock).mtimeMs < Date.now() - os.uptime() * 1000; } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+    if (pid === process.pid) return { release };
+    let alive = false;
+    if (!old && Number.isInteger(pid) && pid > 0) try { process.kill(pid, 0); alive = true; } catch (e) { alive = e.code === 'EPERM'; }
+    if (alive) return { pid, lock };
+    fs.rmSync(lock, { force: true });
+  }
 }
 
 // A blank card formatted by the firmware (bin/card.mjs new): a headless play session of the lab's model starts with

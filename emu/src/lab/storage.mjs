@@ -89,6 +89,7 @@
 //               (the card holder's out) none: the media manager sends an empty slot's port nothing (X, the second
 //               slot under control camapp 3)
 import { FirmwareError, where, disasm, runtime } from './hle.mjs';
+import { LabError } from './errors.mjs';
 import { pack } from '../util/bytes.mjs';
 import { RTOS } from './rtos.mjs';
 import { K_CFLUSH } from './menu.mjs';
@@ -192,11 +193,11 @@ const fatStamp = ([y, mo, d, h, mi, s]) => ((y - 1980) << 25 | mo << 21 | d << 1
 const CLOCK_RECORD = 10, CLOCK_STATUS = 8;
 
 export class Storage {
-  // session: the PlaySession; f: STORAGE. The card: the host's (env.card: {open() -> SdCard, save(card), out}, node's
-  // OM_EMU_CARD, host/card.mjs), else a blank one for the session. The holder's out (true: the first slot is empty) is
-  // the slot's state between sessions, as the last session left it (close()) or as the host starts it (a session
-  // with no card: host/session.mjs --no-card): the card stays out of the slot at the next start, as a camera powered
-  // on without its card
+  // session: the PlaySession; f: STORAGE. The card: the host's (env.card: {open() -> SdCard, save(card), out}; the
+  // players' kept one, src/lab/cardkeep.mjs), else a blank one for the session. The holder's out (true: the first
+  // slot is empty) is the slot's state between sessions, as the last session left it (close()) or as the host starts
+  // it (a session with no card: host/session.mjs --no-card): the card stays out of the slot at the next start, as a
+  // camera powered on without its card
   constructor(session, f) {
     this.s = session; this.lab = session.lab; this.f = f;
     this.host = this.lab.env.card ?? null;
@@ -442,6 +443,8 @@ export class Storage {
     if (!this.card.present) throw new StorageError(`${who}: the insertion's requests with the card out of the slot`);
     let err = this._fat(c.mount, 'mount', who);
     if (err === f.unformatted) {
+      // a kept card with anything on it is the user's: never formatted without the user (src/lab/cardkeep.mjs)
+      if (this.host?.kept && this.card.data.size) throw new StorageError(`${who}: ${MODEL}'s firmware does not take the file system on the kept card ${this.host.file} (mount 0x${err.toString(16)}), and the insertion would format it: the card is left as it is (start with another card, or a blank one)`);
       err = this._fat(c.format, 'format', who);
       if (err !== 0) throw new StorageError(`${who}: the format returned 0x${err.toString(16)}`);
       this.formatted = true;
@@ -704,9 +707,20 @@ export class Storage {
     this.log.push(['nand', `${op === read ? 'read' : 'write'} ${n} bytes at +0x${off.toString(16)} from ${where(r.mdr)}`]);
     h.finish(r, { d0: 0 });
   }
-  // the host keeps the card when the session ends, if the firmware wrote to it, and the first slot's state (out)
+  // The card is at rest: FILECLBK waits with nothing in hand, no format or card change runs (media.mjs) and the
+  // recorder's tasks, once started, wait for a picture (rec.mjs). False in a lab that can no longer be read
+  settled() {
+    const rec = this.rec;
+    try {
+      return this.fileclbk === null || (this.idle() && !this.s.camapp?.media?.busy()
+        && (!rec?.started || (rec.waiting() && (!rec.image || rec.waiting(rec.image.task.id)))));
+    } catch (e) { if (!(e instanceof LabError)) throw e; return false; }
+  }
+  // the host keeps the card when the session ends, if the firmware wrote to it, and the first slot's state (out); the
+  // players' kept card (src/lab/cardkeep.mjs) only at rest
   close() {
-    if (this.host && this.card.take_dirty()) this.host.save(this.card);
+    if (this.host?.kept && this.card.dirty && !this.settled()) this.host.unsettled();
+    else if (this.host && this.card.take_dirty()) this.host.save(this.card);
     if (this.host) this.host.out = !this.card.present;
     const c2 = this.second?.card ?? null;
     if (c2 && this.second.host && c2.take_dirty()) this.second.host.save(c2);

@@ -1770,6 +1770,8 @@ export class CamApp {
   // command 11 starts (its end: takepic_capture)
   takepic_still_capture() {
     const held = this.takepic_held;
+    // (silent Sequential: command 18 with High Res Shot off, 4.3.72; its shot ids are TAKE's own)
+    if (held?.highres && !this.take.highres_mode()) throw new FirmwareError(`S-TAKEPIC: StlTake's capture request for TAKE_EXEC 18 with High Res Shot off (silent Sequential's series): its frames' shots are not modelled (docs/hle-gaps/4.3.md 4.3.72)`);
     // (a series: command 11's shot is captured, and perhaps replied to, when the next capture's request comes)
     if (this.takepic_series.length && (!held || held.captured)) return this.takepic_series_capture();
     if (!held?.native || held.captured || this.takepic_due !== null) throw new FirmwareError(`S-TAKEPIC: StlTake's capture request with ${held ? `the shot ${held.id} ${held.captured ? 'captured' : 'held'}${held.native ? '' : ' (not the still states\')'}` : 'no take-picture request noted'}${this.takepic_due !== null ? ', a capture still due' : ''}`);
@@ -2935,7 +2937,7 @@ export class CamApp {
     if (!held || (held.series && !held.captured)) throw new FirmwareError(`S-TAKEPIC: TAKE_MAIN's reply {${words.map(h8).join(', ')}} to queue ${q} with ${held ? `the shot ${held.id} not captured` : 'no open take-picture request of the still states'}`);
     // (Focus BKT, Focus Stacking: each further frame has its own focus, and the lens has not moved: TAKE_FOCUS 0x603
     // finds no focus position in the lens record, docs/hle-gaps/4.3.md 4.3.74)
-    if (held.w[2] === TAKE_NEXT && this.take.focus_series()) throw new FirmwareError(`S-TAKEPIC: Focus BKT or Focus Stacking: the picture of the series' next frame, the shot ${held.id}: the lab's lens gives no focus position and did not move since the first frame, and a frame of the same focus is not recorded for it (docs/hle-gaps/4.3.md 4.3.74)`);
+    if (held.focus) throw new FirmwareError(`S-TAKEPIC: Focus BKT or Focus Stacking: the picture of the series' next frame, the shot ${held.id}: the lab's lens gives no focus position and did not move since the first frame, and a frame of the same focus is not recorded for it (docs/hle-gaps/4.3.md 4.3.74)`);
     if (held.highres) throw this.takepic_highres_refused(`TAKE_MAIN's reply to the take-picture request of token ${h8(words[1])}`);
     held.replied = true;
     this.log.push(['cbs', `TAKE_MAIN's reply to the take-picture request of token ${h8(words[1])}: the lab's picture first (S-TAKEPIC)`]);

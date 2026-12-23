@@ -57,6 +57,11 @@ function regClassOf(off) {
   for (const [first, last, cls] of REG_CLASS) if (off >= first && off <= last) return cls;
   return RC_NONE;
 }
+// IMG2AREA3 = 0 under progressive scan (A13): 0x501e2484(channel) copies IMG1's area, scaler and format registers onto
+// IMG2's when a panel is opened again with the through image on it (X: the TFT at the HDMI cable's plug with the live
+// view on, docs/hle-gaps/4.9.md 4.9.9), and with them IMG1AREA3, never written, which reads 0. The register is field
+// mode's: its setters write it only with SYNC1 bit 24 clear (0x501dfdba..0x501dfe27, D)
+const IMG2AREA3 = 0x440, PROGRESSIVE = 1 << 24;
 const P_IMG1 = 0, P_IMG2 = 1, P_IMG3 = 2, P_OSD1 = 3, PLANES = 6;
 const UNAPPLIED = BOARD.vsc.unapplied;
 // The highlight and shadow unit (docs/hle-gaps/4.2.md 4.2.10; D, E143's addresses): the window HIAREA1 {x, width},
@@ -520,6 +525,7 @@ export function compose(v, c) {
         v.noteRecord(NOTE.ASSUMED, c, off, k.m[w]);
         continue;
       }
+      if (off === IMG2AREA3 && k.mw(w) && k.m[w] === 0 && (k.m[R.SYNC1 / 4] & PROGRESSIVE)) continue;
       if (want === UNW ? k.mw(w) : (!k.mw(w) || k.m[w] !== want)) {
         k.cerror(E.FEATURE_UNOBSERVED, off, k.m[w], k.mw(w), want, 0);
         status = E.FEATURE_UNOBSERVED;

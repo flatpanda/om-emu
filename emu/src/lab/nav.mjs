@@ -4,13 +4,13 @@
 // WAIT_SLICE_MS, which check_nav rebinds for a session, are live bindings with setters here (setNavPri,
 // setWaitSliceMs). screenshot writes through env.writeOutputs (PNG and zlib live in
 // checks/lib/png.mjs, so src/ stays Worker-safe); the session's out directory is a relative path the writer resolves.
-import { A, ON_LAB_MODEL, isUnmapped, refuseUnmapped } from '../fw/model.mjs';
+import { A, ON_LAB_MODEL, fact, isUnmapped, refuseUnmapped } from '../fw/model.mjs';
 import { TOUCH_E143, OLYTASS_E143, touchWake, menuRecords, menuViewerRecord } from '../fw/facts.mjs';
 import * as D from './display.mjs';
 import * as K from './kernel.mjs';
 import * as MM from './menu.mjs';
 import * as M from './menudata.mjs';
-import { FirmwareError, disasm, where } from './hle.mjs';
+import { FirmwareError, disasm, runtime, where } from './hle.mjs';
 import { ValueError, IndexError, lookup } from './errors.mjs';
 import { Unported } from '../core/mem.mjs';
 import { show } from '../util/show.mjs';
@@ -63,12 +63,14 @@ const REDISPLAY = A(0x510BD84B), HELP_FLAG = 2421;
 // H-GUICONNECT (NavSession gui_connect): the TFT's lOutput in the connect message (the application's start's, X on
 // E118), and the span before the GUI task's take its gate is read in (E118's gate 0x39 bytes before the take
 // 0x50b93379, E120's 0x509140a9 before 0x509140e2, D)
-const CONNECT_TFT = 2, CONNECT_GATE_SPAN = 0x60;
+const CONNECT_TFT = 2, CONNECT_GATE_SPAN = 0x60, CONNECT_STATE_EVF = 5;
 // The connect message on a build without the gate: E143's message at sendEvent index MM.CONNECT_EVENT (131, play's
 // H-CONNECT index), 0x9601, posted at the build's index of it (two lower on the shifted maps, 129, X)
 export const CONNECT_MESSAGE = 0x9601;
 // S-DISPSYNC (NavSession dispsync_release): the releases one step may make (play's bound, src/lab/camapp.mjs pump)
 const DISPSYNC_RELEASES = 20;
+// The SUBTAB token (NavSession sub_tab): the presses one token may make
+const SUBTAB_PRESSES = 64;
 const GATE = [0xfa, 0xb4, 0x8c, 0x01, 0xfc, 0xc8], GATE_TAIL = [0x00, 0x00, 0xc9];
 // The message the GUI task's gate waits for: `mov (396,sp),d0; cmp imm32,d0; bne` (fa b4 8c 01, fc c8 imm32, c9)
 // within CONNECT_GATE_SPAN bytes before the take (src/lab/menu.mjs DISPATCH, fact 'menu.take'); null where there is
@@ -123,6 +125,9 @@ const zstr = (b) => utf16.decode(b).split('\0')[0];
 export const dial_counters = (slot) => MM.DIAL_COUNTERS + 16 * slot;
 
 export class NavError extends FirmwareError {}
+// the VSC's CTRL3 read-modify-write the A15 bracket recorder watches (NavLab install_brackets)
+export const CTRL_OR = A(0x501E04B7);
+const bracketState = () => ({ calls: 0, pairs: 0, open: null, bad: null, closed_last: null, last: [] });
 
 // 108-byte value/label record (0x51188203); E147's are 124 bytes, the literal to the record's end (menu_layout).
 function decode_record(raw) {
@@ -181,6 +186,15 @@ export function decode_var226(raw, img, layout = LAYOUT_E143) {
 // the row array holding the cursor, else 0), and the seven label and value records ([type, string, image] by the
 // ListMenu record's order, I). The Menu_Viewer keeps no page number in the record (its tabs scroll their
 // rows): page and pages stay null, as tab_id (the tab table's ids are the viewer's own, not the menu tables' M.tabs).
+// The Custom Menu's sub-tabs (rec.sub; docs/model-survey.md finding 167), whose cursor is layer 1's: where the sub-tabs
+// are a column of eight (A1, A2, ... beside the tabs), the viewer writes the current one's icon at its place of the
+// array on layer 1 only, 0 at the others' (E144 0x50e6a3e0.., E137 0x50d71518..0x50d7155f, D); where they are the seven
+// rows of the page (E122, E118, E120: "AF/MF", "Button/Dial", ...), the array holds every row's icon and the cursor
+// is layer 1's row (E122 0x50c826d6..0x50c82760, D). The record holds no
+// place in the whole list but the scroll bar's word, that place / 7, in both forms (E144 0x50e69e6a, D; X: 1 already at
+// the column's eighth, D1): sub_tab is the one place n * page + slot whose seventh it is (n >= 7, so one page fits),
+// sub_page that page, from 0; null off the sub-tabs. Inside a sub-tab's own rows (layer 2, panel 212 for 211) another
+// viewer runs, which sets variable 56 and not this record: the record keeps the sub-tab it was entered from
 const VIEWER_ROWS = 7;
 export function decode_viewer(raw, rec) {
   const u = (o) => raw[o] | raw[o + 1] << 8, only = (xs) => (xs.length === 1 ? xs[0] : null);
@@ -200,10 +214,17 @@ export function decode_viewer(raw, rec) {
   }
   const r1 = at(rec.rows.r1, VIEWER_ROWS, (x) => x !== 0), r2 = at(rec.rows.r2, VIEWER_ROWS, (x) => x !== 0);
   const cursor_row = r1.length ? only(r1) : only(r2);
+  const s = rec.sub, icons = at(s.at, s.n, (x) => x !== 0), list = s.n === VIEWER_ROWS;
+  const slot = list ? (r1.length && icons.includes(cursor_row) ? cursor_row : null) : only(icons);
+  const place = (p) => s.n * p + slot, seventh = (p) => Math.floor(place(p) / VIEWER_ROWS);
+  let page = slot === null ? null : 0;
+  while (page !== null && seventh(page) < u(s.scroll)) page += 1;
+  if (page !== null && seventh(page) !== u(s.scroll)) page = null;
+  const sub = { sub_tab: page === null ? null : place(page), sub_page: page };
   const recs = (base) => Array.from({ length: VIEWER_ROWS }, (_, k) => base + rec.stride * k).map((o) => [u(o), u(o + 4), u(o + 2)]);
   const labels = recs(rec.labels), values = recs(rec.values), rows = labels.filter((x) => x[0]).length;
   return { tab_index, tab_id: null, page: null, pages: null, page_id: null, cursor_row, f: null, rows, number: null,
-    labels: labels.slice(0, rows), values: values.slice(0, rows), layer: r1.length ? 1 : r2.length ? 2 : 0 };
+    labels: labels.slice(0, rows), values: values.slice(0, rows), layer: r1.length || slot !== null ? 1 : r2.length ? 2 : 0, ...sub };
 }
 // closed (GUI 0x0104), sub (a panel other than 329 shown last), popup, help, page; 'unknown' otherwise.
 export function screen_of(state, v, layout = LAYOUT_E143) {
@@ -294,6 +315,58 @@ export class NavLab extends MM.MenuLab {
       return put(hle, r);
     });
   }
+  // ---- M10B: the A15 bracket recorder, chained behind the B2 observer that already hooks 0x501e04b7
+  install_brackets() {
+    if (isUnmapped(CTRL_OR)) { this.brackets = null; return; }   // no CTRL3 OR placed (src/lab/menu.mjs B2 observers): no brackets
+    this.brackets = new Map();
+    const prev = this.hooks.get(runtime(CTRL_OR));
+    // with machine-owned time (src/dev/sched.mjs) a bracket's instructions take lab time: the guard then asks for no
+    // frame boundary of the channel inside it (the channel's frame count), the narrowed A15 statement's condition
+    const machineTime = this.sim.m.machineTime;
+    const rec = (hle, r) => {
+      const ch = r.d0 & 0xFF, en = r.d1 & 0xFF, t = this.lab_time(), ra = disasm(r.mdr), f = machineTime ? this.vsc.channel(ch).frames : 0;
+      if (!this.brackets.has(ch)) this.brackets.set(ch, this.constructor._bracket_state());
+      const b = this.brackets.get(ch);
+      b.calls += 1;
+      b.last.push([en, t, h8(ra)]);
+      if (b.last.length > 16) b.last.shift();
+      if (en === 0) {
+        if (b.open !== null && b.bad === null) b.bad = `(ch ${ch}, 0) from ${h8(ra)} inside the open bracket from ${b.open[1]}`;
+        b.open = machineTime ? [t, h8(ra), f] : [t, h8(ra)];
+      } else if (b.open !== null) {
+        if (machineTime) { if (f !== b.open[2] && b.bad === null) b.bad = `bracket ${b.open[1]}..${h8(ra)} spans ${f - b.open[2]} frame boundaries of channel ${ch}`; }
+        else if (t !== b.open[0] && b.bad === null) b.bad = `bracket ${b.open[1]}..${h8(ra)} spans ${t - b.open[0]} ns of lab time`;
+        b.closed_last = [b.open[1], h8(ra)];
+        b.open = null;
+        b.pairs += 1;
+      }
+      return prev[0](hle, r);
+    };
+    this.hooks.set(runtime(CTRL_OR), [rec, prev[1]]);
+  }
+  open(device) {
+    if (this.brackets !== undefined && this.brackets !== null) this.brackets.set(lookup(D.DEVICE, device).channel, this.constructor._bracket_state());
+    super.open(device);
+  }
+  // Before the firmware opens the device itself (control camapp 3's display switch, PlaySession.native_switch): the
+  // A15 bracket record of its channel starts again, as at the lab's own OPEN. No DISPLAY command of the lab's.
+  native_open_begin(device) {
+    if (this.brackets !== undefined && this.brackets !== null) this.brackets.set(lookup(D.DEVICE, device).channel, this.constructor._bracket_state());
+  }
+  // The bracket guard's verdict for the shown channel: 'closed' (A15 may be assumed), or why not.
+  a15_verdict(device) {
+    const ch = lookup(D.DEVICE, device).channel;
+    const ctrl3 = this.vsc.bank(ch, true).get('CTRL3') ?? null;
+    const b = this.brackets?.get(ch) || this.constructor._bracket_state();
+    const out = { channel: ch, ctrl3: ctrl3 === null ? null : '0x' + ctrl3.toString(16), calls: b.calls, pairs: b.pairs,
+      closed_last: b.closed_last, last: b.last.slice(-4) };
+    if (ctrl3 !== 0x41) return { ...out, verdict: 'ctrl3', why: `latched CTRL3 is ${out.ctrl3}, not 0x41` };
+    if (b.bad) return { ...out, verdict: 'unpaired', why: b.bad };
+    if (b.open !== null) return { ...out, verdict: 'open', why: `(ch ${ch}, 0) from ${b.open[1]} not closed` };
+    if (!b.pairs) return { ...out, verdict: 'no-bracket', why: 'CTRL3 0x41 with no bracket recorded since the channel\'s OPEN' };
+    return { ...out, verdict: 'closed', why: `${b.pairs} closed bracket(s) since the channel's OPEN` };
+  }
+  static _bracket_state() { return bracketState(); }
   _var(lab, r) {
     const { id, size } = this.menu_record;
     if ((r.d0 & 0xFFFF) === id) {
@@ -401,24 +474,59 @@ export class NavSession {
   // edge (X, E129 and E132; play, whose application sends the connect at its start, shows layout 0 and both). So on
   // the TFT the session posts the connect on every ported body, as the application's start does in play: E143's
   // CONNECT_MESSAGE at the build's index of it, lOutput 2. Layout 1 -> 0 on E129 and E132, 1 -> 1 on the 16 other
-  // ported bodies (X); E143, the lab model, whose checked sessions run without it, and the EVF without the gate run
-  // none (E143's TFT handler keeps layout 1, D above). gui_connected: null, or {index, message, loutput, gate (the
-  // GUI waits for it), layout: [the byte before, after]}
+  // ported bodies (X); E143, the lab model, whose checked sessions run without it, runs none (its TFT handler keeps
+  // layout 1, D above).
+  // The EVF's (docs/model-survey.md finding 167): on every ported body whose bring-up opens the EVF the session posts
+  // the connect with lOutput 7, after S-TAKEOVER (module 9 state 2, MM.TAKEOVER_STATE), both as a play session does
+  // (src/lab/play.mjs takeover_bring_up and connect). Without the state the connect's camera API vt+20 (ChangeOutline)
+  // takes its RPC path and returns 0xf0000001, no connect state is set and the menu keeps the layout 1 (X, E144 and
+  // E137); with it vt+20 returns 0, SetConnectState(5) follows and the menu draws the EVF's layout 0 as play's (X).
+  // S-TAKEOVER's guard comes with it, with the readers play allows on a ported body (fact app.module9_readers: the
+  // connect's own path reads module 9 at E144 0x5083cb8f, E137 0x507ab606, X); another reader is an error, and so is a
+  // connect that does not leave the connect state 5. gui_connected: null, or {index, message, loutput, gate (the GUI
+  // waits for it), layout: [the byte before, after]}, on the EVF also connect (the state after) and takeover
   gui_connect() {
     this.gui_connected = null;
     const gate = connect_gate(this.lab.image);
-    if (gate === null && (ON_LAB_MODEL || this.device !== 'tft')) return;
+    if (gate === null && ON_LAB_MODEL) return;
     const message = gate ?? CONNECT_MESSAGE;
     let index = 1;
     for (; index <= 334 && this.message(index) !== message; index++);
     if (index > 334) throw new NavError(`H-GUICONNECT: no sendEvent index for the ${gate === null ? '' : 'GUI\'s gate '}connect message 0x${fx(message, 4)} in the build's event map`);
-    const loutput = this.device === 'evf' ? MM.CONNECT_LOUTPUT : CONNECT_TFT;
+    const evf = this.device === 'evf', loutput = evf ? MM.CONNECT_LOUTPUT : CONNECT_TFT;
+    if (evf) this.gui_takeover();
     const layout0 = this.lab.sim.read(MM.LAYOUT_BYTE, 1)[0];
     this.begin('H-GUICONNECT');
     this.post(index, loutput);
     this.settle('H-GUICONNECT');
     if (this.lab.state() !== MM.STATE_POWER_ON) throw new NavError(`H-GUICONNECT: GUI state ${this.lab.state_name(this.lab.state())} after the connect message, not POWER_ON`);
     this.gui_connected = { index, message: h4(message), loutput, gate: gate !== null, layout: [layout0, this.lab.sim.read(MM.LAYOUT_BYTE, 1)[0]] };
+    if (!evf) return;
+    const connect = this.lab.b2_snapshot().connect;
+    if (connect !== CONNECT_STATE_EVF) throw new NavError(`H-GUICONNECT: connect state ${connect} after the EVF's connect message, not ${CONNECT_STATE_EVF}; trace ${show(this.lab.b2_trace.slice(-12))}`);
+    Object.assign(this.gui_connected, { connect, takeover: MM.TAKEOVER_STATE });
+    this.a15_guard();
+  }
+  // S-TAKEOVER before the EVF's connect, as play's takeover_bring_up: the B2 observers with their module-9 guard, then
+  // the firmware's setter with state 2
+  gui_takeover() {
+    const lab = this.lab;
+    // the readers a play session lets through on a ported body: its build's own (src/lab/camapp.mjs CamApp)
+    if (lab.b2_trace === undefined) lab.install_b2_observers(fact('app.module9_readers', []));
+    lab.install_brackets();
+    const before = lab.b2_snapshot();
+    lab.call(MM.MODULE_STATE_SET, { d0: MM.TAKEOVER_MODULE, d1: MM.TAKEOVER_STATE }, null, null, 200);
+    lab.takeover_log = { before, connect: null, takeover: { module: MM.TAKEOVER_MODULE, state: MM.TAKEOVER_STATE } };
+  }
+  // The EVF's connect ORs CTRL3 (X, E146 and E147: 0x41 latched, which the composite refuses, FEATURE_UNOBSERVED):
+  // after it and at each step's end A15 is assumed on the EVF as play's --a15 auto does (src/lab/play.mjs a15_apply), only
+  // while NavLab.a15_verdict reads every bracket closed; --a15 assumes it whatever the verdict
+  a15_guard() {
+    const lab = this.lab;
+    if (this.a15 || !this.gui_connected?.takeover || !lab.brackets) return;
+    const ch = D.DEVICE.evf.channel, on = lab.a15_verdict('evf').verdict === 'closed';
+    lab.vsc.set_assume(ch, (lab.vsc.assumed(ch) & ~1) | (on ? 1 : 0));
+    if (on) lab.assumptions_in_use.add('A15');
   }
   // S-DISPSYNC in nav (src/lab/camapp.mjs has the stand-in's text, src/fw/facts.mjs displaySync the evidence): with
   // the lab's own creation of the GUI no application runs, and on the bodies whose GUI asks for the display sync at
@@ -526,7 +634,7 @@ export class NavSession {
       settings: lab.settings_log.length, log: lab.log.length, panels: lab.panels.length, writes: lab.writes.length,
       errors: lab.kernel.errors.length, kernel: lab.kernel.events.length, rpc: lab.rpc_log.length,
       sends: lab.dropped_sends.length, var: lab.var226_steps.length, stubs: new Tally(lab.stub_hits), lost: lab.exec_lost,
-      rests: this.gui_rests?.length ?? 0 };
+      rests: this.gui_rests?.length ?? 0, released: this.dispsync_released?.length ?? 0 };
     this.t0 = performance.now();
     this.state0 = lab.state();
   }
@@ -581,8 +689,9 @@ export class NavSession {
     return rest;
   }
   end(token, kind, indices, hooks, extra = null) {
-    const lab = this.lab, m = this.marks, released = this.dispsync_released.length, rested = this.marks.rests ?? this.gui_rests.length;
+    const lab = this.lab, m = this.marks, released = this.marks.released ?? this.dispsync_released.length, rested = this.marks.rests ?? this.gui_rests.length;
     this.dispsync_release();                                                // S-DISPSYNC (nav's own GUI only)
+    this.a15_guard();
     lab.harvest();
     const lost = lab.exec_lost - m.lost;
     const stubs = {};
@@ -651,6 +760,7 @@ export class NavSession {
       const index = this.index_of(name === 'OPEN' ? OPEN : CLOSE);
       return this.end(t, 'event', [index], [this.event(index)]);
     }
+    if (name === 'SUBTAB') return this.sub_tab(integer(t, arg), t);
     if (name === 'EV') {
       const parts = arg.split(':').map((x) => integer(t, x));
       return this.end(t, 'event', [parts[0]], [this.event(parts[0], parts.length > 1 ? parts[1] : 0)]);
@@ -729,6 +839,33 @@ export class NavSession {
     this.device = device;
     const png = this.screenshot(device, `${this.out}/${String(this.steps.length).padStart(2, '0')}-SWITCH-${device}`);
     return this.end(tag || `SWITCH:${device}`, 'switch', [], [], { png, device, resend: sends.map(([c, d, r]) => [c, bytesHex(d), h8(r)]) });
+  }
+  // SUBTAB:n: the Custom Menu's sub-tab at place n (0 the first, decode_viewer's sub_tab) by the keys a user presses,
+  // on a body whose menu is the Menu_Viewer, from the Custom Menu's tab or its sub-tabs: RIGHT from the tab column, then
+  // DOWN or UP until the record reads n. Each press must move the record by one place in its direction; one that does
+  // not (another tab, past the last sub-tab, the cursor inside a sub-tab's rows, whose viewer sets another variable)
+  // is an error. One step record, its indices all the presses'
+  sub_tab(n, tag = null) {
+    const lab = this.lab, rec = lab.menu_record?.kind === 'viewer' ? lab.menu_record.viewer : null;
+    if (n < 0) throw new ValueError(`SUBTAB:${n}: a sub-tab's place, 0 the first`);
+    if (tag === null) this.begin(`${String(this.steps.length).padStart(2, '0')}-SUBTAB:${n}`);
+    if (rec === null) throw new NavError(`SUBTAB:${n}: this body's menu is not the Menu_Viewer (its sub-tabs are not read)`);
+    if (lab.state() !== MM.STATE_MENU || lab.var226 === null) throw new NavError(`SUBTAB:${n}: the menu is not open (GUI ${lab.state_name(lab.state())})`);
+    const now = () => decode_viewer(lab.var226, rec), indices = [], hooks = [];
+    const press = (key, want) => {
+      if (indices.length >= 2 * SUBTAB_PRESSES) throw new NavError(`SUBTAB:${n}: more than ${SUBTAB_PRESSES} presses`);
+      const sets = lab.var226_steps.length;
+      for (const i of [KEYS[key], KEYS[key] + 2].map((e) => this.index_of(e))) { indices.push(i); hooks.push(this.event(i)); }
+      this.dispsync_release();
+      lab.step_storm += STORM;                                             // each press the budget of a step
+      const got = now().sub_tab;
+      if (lab.var226_steps.length === sets || got !== want) throw new NavError(`SUBTAB:${n}: ${key} ${lab.var226_steps.length === sets ? 'did not set the menu viewer\'s record' : `reads sub-tab ${got}`}, not sub-tab ${want} (tab #${now().tab_index})`);
+      return got;
+    };
+    let at = now().sub_tab;
+    if (at === null) at = press('RIGHT', 0);
+    while (at !== n) at = press(at < n ? 'DOWN' : 'UP', at + (at < n ? 1 : -1));
+    return this.end(tag ?? `SUBTAB:${n}`, 'click', indices, hooks);
   }
   press(key, kind = 'click') { return this.step(kind !== 'click' ? `${key}:${kind}` : key); }
   // |n| dial events; the sign selects the S-DIAL counter word: + -> +8, - -> +10.
@@ -817,7 +954,7 @@ export class NavSession {
     if (lab.var226 !== null && lab.menu_record.kind === 'viewer') {
       const v = decode_viewer(lab.var226, lab.menu_record.viewer);
       out.menu = {};
-      for (const k of ['tab_index', 'tab_id', 'page', 'pages', 'page_id', 'cursor_row', 'f', 'rows', 'number', 'labels', 'values', 'layer']) out.menu[k] = v[k];
+      for (const k of ['tab_index', 'tab_id', 'page', 'pages', 'page_id', 'cursor_row', 'f', 'rows', 'number', 'labels', 'values', 'layer', 'sub_tab', 'sub_page']) out.menu[k] = v[k];
       ids = MM.MENU_MEMORY ?? [];
     } else if (lab.var226 !== null) {
       const v = decode_var226(lab.var226, this.img, lab.menu_record.layout);

@@ -2432,15 +2432,24 @@ export function menuRecords(img, setter) {
 //   six-tab branch writes no flag on any layer and the current tab's icon from a column of its own on each
 //   (0x50d70c06..0x50d70c53, D). Returns {site (the setter's call, disassembly notation), id, offset (rec), size,
 //   rows: {r1, r2}, labels, values, stride, tab: {kind: 'flags', at} | {kind: 'icons', branches: [{flags, icons, n}],
-//   table: [[icon, ...] per entry]}}, or undefined where no row part is held (the ListMenu bodies); throws for two row
-//   parts, a setter call or tab part not found once, a clear loop without its count or icon array, other than one
-//   tab table read, or a table whose icons are not distinct
+//   table: [[icon, ...] per entry]}, sub: {at, n, scroll}}, or undefined where no row part is held (the ListMenu
+//   bodies); throws for two row parts, a setter call or tab part not found once, a clear loop without its count or icon
+//   array, other than one tab table read, a table whose icons are not distinct, or a sub-tab part or scroll
+//   words not found once;
+// - the Custom Menu's sub-tab part (docs/model-survey.md finding 167), whose start clears the sub-tabs' u16 array: `mov
+//   <2n>,d1; add <rec>,d0; mov d0,(m,sp); add <at>,d0; mov d0,(k,sp); mov d0,a0; clr d0; call` (one on each of the 15;
+//   E144 0x50e6a3e0: 3230, eight; E137 0x50d71145 and the eight others of its form: 3202, eight; E122 0x50c8258a, E118,
+//   E120: 3202, seven, D), and the scroll bar's words, written together where the list of layer 1 is longer than seven,
+//   else 0: `mov 1,d1; add <rec>,a2; movhu d1,(a2); movhu d0,(<scroll>,a2); movhu d2,(<parts>,a2)`: d0 layer 1's cursor
+//   / 7, d2 the list's length / 7 rounded up (E144 0x50e69e2c..0x50e69e7c, E122 0x50c81f5f: 4 and 2, D)
 const VIEWER_ROWS = [0xf1, 0xd0, 0xfa, 0xc0, null, null, 0x42, null, 0x28, null, 0x42, null, 0xf1, 0xe0, 0x00, 0x85, 0x0e];
 const VIEWER_ROWS_R2 = [0x58, null, 0x85, 0x0e, 0x28, null, 0x42, null, 0xf1, 0xe0, 0x00];
 const VIEWER_ROWS_REC = [0x58, null, 0x2d, 0x06, 0x02, 0x28, null];
 const VIEWER_SETS = [[0x78, 0xfa, 0xd2, null, null, 0x98, 0x1a, 0xf1, 0xe9], [0x78, 0xfa, 0xd3, null, null, 0x1a, 0xf1, 0xe9, 0x9c]];
 const VIEWER_TAB_FLAGS = [0x24, null, null, 0xf1, 0x74, 0x80, 0x01, 0xf4, 0xcc];
 const SET_SPAN = 0x1000, TAB_SPAN = 0xc0, TAB_LOOP_SPAN = 0x80, TAB_CLEAR_SPAN = 0x30, TAB_PART_SPAN = 0x300, VIEWER_ROW_RECORDS = 7, VIEWER_RECORDS_SIZE = 518;
+const VIEWER_SUB = [0x85, null, 0xfa, 0xc0, null, null, 0x42, null, 0xfa, 0xc0, null, null, 0x42, null, 0xf1, 0xe0, 0x00];
+const VIEWER_SCROLL = [0x85, 0x01, 0xfa, 0xd2, null, null, 0xf0, 0x76, 0xf8, 0x72, null, 0xf8, 0x7a, null], VIEWER_SUB_SIZES = [14, 16];
 export function menuViewerRecord(img, setter) {
   const imm16 = (o) => img[o] | img[o + 1] << 8, z = setter - 0x50000000, { base } = imageBase(img);
   const heads = [];
@@ -2516,8 +2525,15 @@ export function menuViewerRecord(img, setter) {
     if (new Set(all).size !== all.length) throw new Error(`menuViewerRecord: the tab table ${h8(table.at)}'s icons ${JSON.stringify(icons)} are not distinct`);
     tab = { kind: 'icons', branches: branches.sort((x, y) => x.flags - y.flags), table: icons };
   }
+  const subs = [], scrolls = [];
+  for (let o = img.indexOf(0x85); o >= 0; o = img.indexOf(0x85, o + 1)) {
+    if (imm16(o + 4) !== rec) continue;
+    if (bytesAt(img, o, VIEWER_SUB) && VIEWER_SUB_SIZES.includes(img[o + 1]) && callAt(img, o + VIEWER_SUB.length)) subs.push({ at: imm16(o + 10), n: img[o + 1] / 2 });
+    if (bytesAt(img, o, VIEWER_SCROLL)) scrolls.push(img[o + 10]);
+  }
+  if (subs.length !== 1 || scrolls.length !== 1) throw new Error(`menuViewerRecord: ${subs.length} sub-tab parts and ${scrolls.length} scroll word stores for the record at ${rec} of the viewer, want one of each`);
   return { ...sets[0], offset: rec, rows: { r1: h.r1, r2: h.r2 }, labels: h.labels, values: h.values,
-    stride: VIEWER_RECORDS_SIZE / VIEWER_ROW_RECORDS, tab };
+    stride: VIEWER_RECORDS_SIZE / VIEWER_ROW_RECORDS, tab, sub: { ...subs[0], scroll: scrolls[0] } };
 }
 
 // The touch panel controller's interrupt wait (fact 'touch_int', src/lab/menu.mjs S-TPINTWAIT): the touch driver

@@ -38,7 +38,7 @@ const M8_TEXTS = {
   "ELAPSE": "time mode: the lab task waits while lab time runs to a target (RUN_TO_EVENT); the timers' IRQs are accepted wherever PSW allows; inside display steps OlyTaSS (A10) moves the clock without servicing them (overruns counted)",
   "H-TIMER": "M8: the software-timer boot step 0x50058959 (called at 0x5002cd82) runs natively in display start; the hardware-timer init 0x500642dd (0x5002cd7b) does not: table pointer 0xa32ca47c = 0 and the low-RAM u16 at 6 * ch + 2 = 0 for ch 16..31 are asserted, so 0x50064323/0x50064352/0x5006437d return 0x5201/0x5202/0 without touching hardware; 0x50064478/0x5006449b/0x500644fa raise if reached",
   "store-first": "M8 option (--store-first): the store init runs after display task init and before the first DISPLAY OPEN (boot order, settings spec section 4); the default keeps M6's order",
-  "S-TAKEOVER": "M8, evf_layout only: 0x50ab6299(9, 2) natively after GUI creation, the value API 70405 writes at 0x50ae0048 (boot take-over 0x501e6adb); module 9 may then be read (0x50ab5780) only by ChangeOutline (returns 0x50abcfd7, 0x50abcfe2); the camera's state at menu time is not known",
+  "S-TAKEOVER": "M8, evf_layout, and on a body other than E143 the EVF's connect (H-GUICONNECT, src/lab/nav.mjs gui_takeover): 0x50ab6299(9, 2) natively after GUI creation, the value API 70405 writes at 0x50ae0048 (boot take-over 0x501e6adb); module 9 may then be read (0x50ab5780) only by ChangeOutline (returns 0x50abcfd7, 0x50abcfe2); the camera's state at menu time is not known",
   "H-CONNECT": "M8, evf_layout only: sendEvent(0x83, 7) in POWER_ON, then settle: GUI message 0x9601, lOutput 7, the INTERNAL_EVF row of the sender 0x5105053c (its EVF row is lOutput 3); which row the camera takes is not traced",
   "H-RESEND": "M8 (the SWITCH token): 0x503e52c7(kind 1 TFT / 32 EVF, {1, 1, 1}) natively, the request openDevice 0x50d83338 makes after its open (0x50d8350d..0x50d83535); openDevice's caller is not traced",
   "H-UPDATE": "M8 (the SWITCH token): the GUI's re-display wrapper 0x510bd84b (gpiUpdateDisplay(1)) from the lab task after the switch; which code updates the display after a switch on the camera is not traced",
@@ -178,7 +178,7 @@ function run(a) {
         const tab = mn.tab_id ?? (mn.tab_index === undefined || mn.tab_index === null ? null : `#${mn.tab_index}`);
         const writes = show(rec.writes.map((w) => [w.id, w.d1, w.a1, w.ret]));
         say(`${String(rec.n).padStart(2, '0')} ${pad(tok, 10)} ${rec.state_before.slice(0, 6)} -> ${st.gui} ${st.gui_name}: panel ` +
-          `${st.panel} tab ${tab} page ${g('page')}/${g('pages')} row ${g('cursor_row')}; writes ${writes}; ` +
+          `${st.panel} tab ${tab}${mn.sub_tab === undefined || mn.sub_tab === null ? '' : ` sub #${mn.sub_tab}`} page ${g('page')}/${g('pages')} row ${g('cursor_row')}; writes ${writes}; ` +
           `${rec.engine_commands} engine cmds, hooks ${show(rec.hooks)}, ${rec.seconds.toFixed(2)} s` + (rec.png ? `; ${rec.png}` : ''));
       }
       const hits = lab.stub_hits.entries().filter(([[ph]]) => ['store', 'persist', 'menu', 'bring-up'].includes(ph)).sort((x, y) => cmpTuple(x[0], y[0]));
@@ -189,7 +189,7 @@ function run(a) {
       // S-MODACK's synchronous sends where they ran
       const ps = lab.power_started;
       const body = [...(ps?.dpc ? ['H-DPCINIT', 'A-DPC-1'] : []), ...(ps?.sio ? ['H-SIOMAP', 'S-SIOIIC', 'A-SIOIIC-1', ...ps.sio.labels] : []),
-        ...(ps ? ['H-PWRTASK'] : []), ...(lab.gui_sleep_ms ? ['H-GUISLEEP'] : []), ...(nav.gui_connected ? ['H-GUICONNECT'] : []),
+        ...(ps ? ['H-PWRTASK'] : []), ...(lab.gui_sleep_ms ? ['H-GUISLEEP'] : []), ...(nav.gui_connected ? ['H-GUICONNECT', ...(nav.gui_connected.takeover ? ['S-TAKEOVER'] : []), ...(lab.brackets && lab.assumptions_in_use.has('A15') ? ['A15'] : [])] : []),
         ...(nav.dispsync_released.length ? ['S-DISPSYNC'] : []), ...(nav.gui_rests.length ? ['H-CHAINREST'] : []),
         ...(lab.modack_sends.length ? ['S-MODACK'] : [])];
       const used = [...(a.time ? ['H-BOOTTIME', 'H-DEFER', 'ELAPSE'] : ['H-TIMER']), ...(a.store_first ? ['store-first'] : []),

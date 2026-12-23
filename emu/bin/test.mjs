@@ -1449,6 +1449,24 @@ if (take("nav layout")) {
   [...nl.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += nl.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// nav on the EVF: the connect with lOutput 7 after S-TAKEOVER on the ported bodies whose nav opens the EVF, the menu in
+// layout 0; E143 here (no connect), EVF_BODIES each in a process, four at a time (test_navevf.mjs)
+if (take("nav evf")) {
+  const { navEvf, EVF_BODIES } = await import('../test/test_navevf.mjs');
+  const { spawn } = await import('node:child_process');
+  const ne = await navEvf();
+  const run = (m) => new Promise((done) => {
+    const c = spawn(process.execPath, [new URL('../test/test_navevf.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
+    c.on('close', (rc) => done([m, rc, out.trim().split('\n')]));
+  });
+  const others = [];
+  for (let i = 0; i < EVF_BODIES.length; i += 4) others.push(...await Promise.all(EVF_BODIES.slice(i, i + 4).map(run)));
+  console.log(`nav evf: E143 ${ne.checks - ne.bad.length}/${ne.checks}; ${others.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...ne.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += ne.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // the menu's decoded navigation rules on E143: the decode's anchors in the image, and nav sessions with Loop in Menu
 // Tab, Page Cursor Position Save and Menu Start Position set, every step against the Nav reference, with controls
 // (test_navrules.mjs)

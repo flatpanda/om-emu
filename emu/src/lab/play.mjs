@@ -415,7 +415,7 @@ export const B7_GATE = A(0x603710F8), STATE_SHOOTING = 0x0108;
 const SHOOT_PANEL = 10, DATE_PROMPT_PANEL = MODEL_INFO.date_prompt_panel ?? 324;   // 324 on E143, E146 and E147; the E118 family's 206
 const CONNECT_INDEX = MM.CONNECT_EVENT;
 const LOUTPUT = { tft: 2, evf: 7 }, CONNECT_STATE = { tft: 2, evf: 5 };
-const CTRL_OR = A(0x501E04B7);
+const CTRL_OR = N.CTRL_OR;
 const XCPU_POST_RETURN = A(0x50AA9D55), XCPU_WAIT_RETURN = A(0x50AA9D6E), XCPU_FUNC = A(0x50AAA173);
 const XCPU_REPLY_SITE = A(0x50AAAD56), XCPU_REPLY_FUNC = A(0x50AAAF97);
 const XCPU_SWAP_FLAG = A(0x62EE93E8), XCPU_SRC = A(0x62EE9408), XCPU_DST = A(0xA33DA484), XCPU_N = 28;
@@ -1101,8 +1101,6 @@ function is_call16_to(image, site, target) {
 
 export class PlayError extends FirmwareError {}
 
-const bracketState = () => ({ calls: 0, pairs: 0, open: null, bad: null, closed_last: null, last: [] });
-
 // NavLab + the play observers and stand-ins (installed by PlaySession.play_bring_up, not in the constructor).
 // S-HEAP's opt-in fill (OM_HEAP_FILL=HEX, opts.heap_fill; off by default): a word, written over every block S-HEAP hands
 // out and every block it takes back. S-HEAP's new blocks come from memory nothing else used, so a field the code never
@@ -1484,57 +1482,6 @@ export class PlayLab extends N.NavLab {
       lab.status_gesture.set(lab.tp_status.length - 1, lab.gestures.length ? lab.gestures[lab.gestures.length - 1] : null);
     };
   }
-  // ---- M10B: the A15 bracket recorder, chained behind the B2 observer that already hooks 0x501e04b7
-  install_brackets() {
-    if (isUnmapped(CTRL_OR)) { this.brackets = null; return; }   // no CTRL3 OR placed (src/lab/menu.mjs B2 observers): no brackets
-    this.brackets = new Map();
-    const prev = this.hooks.get(runtime(CTRL_OR));
-    // with machine-owned time (src/dev/sched.mjs) a bracket's instructions take lab time: the guard then asks for no
-    // frame boundary of the channel inside it (the channel's frame count), the narrowed A15 statement's condition
-    const machineTime = this.sim.m.machineTime;
-    const rec = (hle, r) => {
-      const ch = r.d0 & 0xFF, en = r.d1 & 0xFF, t = this.lab_time(), ra = disasm(r.mdr), f = machineTime ? this.vsc.channel(ch).frames : 0;
-      if (!this.brackets.has(ch)) this.brackets.set(ch, this.constructor._bracket_state());
-      const b = this.brackets.get(ch);
-      b.calls += 1;
-      b.last.push([en, t, h8(ra)]);
-      if (b.last.length > 16) b.last.shift();
-      if (en === 0) {
-        if (b.open !== null && b.bad === null) b.bad = `(ch ${ch}, 0) from ${h8(ra)} inside the open bracket from ${b.open[1]}`;
-        b.open = machineTime ? [t, h8(ra), f] : [t, h8(ra)];
-      } else if (b.open !== null) {
-        if (machineTime) { if (f !== b.open[2] && b.bad === null) b.bad = `bracket ${b.open[1]}..${h8(ra)} spans ${f - b.open[2]} frame boundaries of channel ${ch}`; }
-        else if (t !== b.open[0] && b.bad === null) b.bad = `bracket ${b.open[1]}..${h8(ra)} spans ${t - b.open[0]} ns of lab time`;
-        b.closed_last = [b.open[1], h8(ra)];
-        b.open = null;
-        b.pairs += 1;
-      }
-      return prev[0](hle, r);
-    };
-    this.hooks.set(runtime(CTRL_OR), [rec, prev[1]]);
-  }
-  open(device) {
-    if (this.brackets !== undefined && this.brackets !== null) this.brackets.set(lookup(D.DEVICE, device).channel, this.constructor._bracket_state());
-    super.open(device);
-  }
-  // Before the firmware opens the device itself (control camapp 3's display switch, PlaySession.native_switch): the
-  // A15 bracket record of its channel starts again, as at the lab's own OPEN. No DISPLAY command of the lab's.
-  native_open_begin(device) {
-    if (this.brackets !== undefined && this.brackets !== null) this.brackets.set(lookup(D.DEVICE, device).channel, this.constructor._bracket_state());
-  }
-  // The bracket guard's verdict for the shown channel: 'closed' (A15 may be assumed), or why not.
-  a15_verdict(device) {
-    const ch = lookup(D.DEVICE, device).channel;
-    const ctrl3 = this.vsc.bank(ch, true).get('CTRL3') ?? null;
-    const b = this.brackets?.get(ch) || this.constructor._bracket_state();
-    const out = { channel: ch, ctrl3: ctrl3 === null ? null : '0x' + ctrl3.toString(16), calls: b.calls, pairs: b.pairs,
-      closed_last: b.closed_last, last: b.last.slice(-4) };
-    if (ctrl3 !== 0x41) return { ...out, verdict: 'ctrl3', why: `latched CTRL3 is ${out.ctrl3}, not 0x41` };
-    if (b.bad) return { ...out, verdict: 'unpaired', why: b.bad };
-    if (b.open !== null) return { ...out, verdict: 'open', why: `(ch ${ch}, 0) from ${b.open[1]} not closed` };
-    if (!b.pairs) return { ...out, verdict: 'no-bracket', why: 'CTRL3 0x41 with no bracket recorded since the channel\'s OPEN' };
-    return { ...out, verdict: 'closed', why: `${b.pairs} closed bracket(s) since the channel's OPEN` };
-  }
   // ---- M10B: S-CPU2
   install_xcpu(image) {
     const intc = this.nk.intc;
@@ -1554,7 +1501,6 @@ export class PlayLab extends N.NavLab {
     this.observe(IRQ.IPI_HANDLER0, (lab) => { lab.ipi_handler_runs += 1; }, 'obs-ipi-handler');
     this.observe(XCPU_WAIT_RETURN, (lab, r) => this._xcpu_wait_return(lab, r), 'obs-xcpu-wait');
   }
-  static _bracket_state() { return bracketState(); }
   // (write index *, read index *, ring, bit) of ring [target][core] from the image's table (D): 16-byte descriptors,
   // one row per CPU, so its base moves 16 x the body's CPU count per target (E143's 4: 64; the E144 family's 3: 48,
   // E148's post 0x600563b2 `mul 48,d1` then `mov 0x6007b03c,a0`; E147's 4: 64).

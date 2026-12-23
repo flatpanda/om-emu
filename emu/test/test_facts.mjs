@@ -1245,6 +1245,8 @@ const MENU_VIEWER_FOUND = { E143: null, E146: null, E147: null, E148: null,
   E145: [0x50D583C8, 49, 4304, 5568, 66, 80, 94, 612, VIEWER_ICONS, '6x4'], E129: [0x50D1951C, 49, 4304, 5568, 66, 80, 94, 612, VIEWER_ICONS, '6x4'],
   E132: [0x50D2AB82, 49, 4304, 5568, 66, 80, 94, 612, VIEWER_ICONS, '6x4'], E118: [0x50C6C641, 49, 3742, 4992, 66, 80, 94, 612, VIEWER_ICONS, '6x3'],
   E120: [0x509ECEE0, 49, 3742, 4992, 66, 80, 94, 612, VIEWER_ICONS, '6x3'], E122: [0x50C81DBA, 49, 3742, 4992, 66, 80, 94, 612, VIEWER_ICONS, '6x3'] };
+// its Custom Menu's sub-tab part (docs/model-survey.md finding 167): [the array's offset, its places, the scroll word]
+const menuSubFound = (code) => (['E144', 'E139', 'E134'].includes(code) ? [3230, 8, 4] : ['E118', 'E120', 'E122'].includes(code) ? [3202, 7, 4] : [3202, 8, 4]);
 // The touch register list (touch_regs; src/fw/facts.mjs touchRegList): E118's power-up list's op 9 (D: 0x502e4eee,
 // the table 0x615de290, `cmp 10,d3; blt`, {0x48, 0x1c, b0, b1}); none on E120, E122 and E143 (X: the transport's
 // open has no other caller there)
@@ -1623,10 +1625,17 @@ export function factsTests() {
       const tryMv = (b) => { try { return mv(b); } catch (e) { return e.message; } };
       const got = tryMv(img);
       ok(same(got, MENU_VIEWER_FOUND[code]), `${code}: menuViewerRecord ${JSON.stringify(got)}, found ${JSON.stringify(MENU_VIEWER_FOUND[code])}`);
+      if (MENU_VIEWER_FOUND[code] !== null) {
+        const s = menuViewerRecord(img, at(MENU_VAR_SET_E143)).sub;
+        ok(same([s.at, s.n, s.scroll], menuSubFound(code)), `${code}: menuViewerRecord's sub-tab part ${JSON.stringify(s)}, found ${JSON.stringify(menuSubFound(code))}`);
+      }
       if (code === 'E122') {
         const cut = img.slice(); cut.fill(0xcb, 0xC81DB7, 0xC81DBA);
         const moved = img.slice(); moved[0xC82057] = 0xd8;
         const [c, m] = [tryMv(cut), tryMv(moved)];
+        // the sub-tab part's `mov 14,d1` (0x50c8258a) made `mov 12,d1`
+        const nosub = img.slice(); nosub[0xC8258B] = 0x0c;
+        ok(img[0xC8258B] === 0x0e && /0 sub-tab parts and 1 scroll word stores/.test(tryMv(nosub)), `E122 control: the sub-tab part's size changed ${JSON.stringify(tryMv(nosub))}`);
         ok(img[0xC82055] === 0xfc && img[0xC82057] === 0xd0 && /0 setter calls for the record at 4992/.test(c) && /reads 2 tab tables/.test(m),
           `E122 controls: the setter's size load made nops ${JSON.stringify(c)}; the six-tab branch's table moved ${JSON.stringify(m)}`);
       }

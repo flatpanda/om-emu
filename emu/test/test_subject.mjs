@@ -40,6 +40,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as SC from '../src/lab/scene.mjs';
+import { SENSOR_FRAME } from '../src/lab/lvarea.mjs';
 import { transformOf, toMdet, corners } from '../src/lab/subject.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
@@ -66,6 +67,10 @@ const raceScene = (name = null) => {
 // frame mirrored about the TFT panel's centre (x -> 900 - x, its 900-wide output); S-TAKEFRAME's mode (the stand-in
 // route) never has the bit
 const MONITOR_POSITION = 0x6035e87c, FRAME_MODE = 0xa3209010, FRAME_MIRROR = 0x80, PANEL_W = 900;
+// S-SCENE's boxes (fractions of its 4:3 frame) on output dev's panel, where H-REQ's request shows the frame: the
+// application's own 4:3 area (src/lab/lvarea.mjs; X, test/test_lvarea.mjs)
+const AREA = { tft: [[800, 600], [50, 0]], evf: [[1440, 1080], [80, 4]] };
+const onPanel = (box, dev) => box.map((u, i) => AREA[dev][1][i % 2] + u * AREA[dev][0][i % 2]);
 const mirrored = (b) => [PANEL_W - b[2], b[1], PANEL_W - b[0], b[3]];
 
 // The bounding box [x0, y0, x1, y1] (pixels, x1 / y1 exclusive) of the rider renderFrame draws: its pixels brighter
@@ -156,17 +161,15 @@ export async function subjectSession() {
   process.env.OM_CHECK_OUT = out;
   const { withPlay } = await import('../checks/lib/playhttp.mjs');
   const { read_png } = await import('../checks/lib/png.mjs');
-  const { LV_SCALED } = await import('../src/lab/display.mjs');
   const sha = (b) => Buffer.from(b).toString('base64').length + ':' + Buffer.from(b).subarray(-64).toString('hex');
   const png = (b) => { const f = path.join(out, 'f.png'); fs.writeFileSync(f, b); return read_png(f); };
   // the frame colour: DISP_FRAME's colour 3, grey 170 (its table 0x51016e3e, X: the drawn pixels)
   const GREY = [170, 170, 170];
   // the rider's box on the TFT at scene time t (the larger copy, while the moving layer wraps): S-SCENE's frame is
-  // shown at LV_SCALED.tft
+  // shown in the application's area (onPanel)
   const panelBox = (speed, t) => {
-    const [[sw, sh], [pw, ph], [ox, oy]] = LV_SCALED.tft;
-    const [s] = SC.subjectsAt(riderScene(speed), t, sh / sw).sort((a, b) => b.area - a.area);
-    return s ? [ox + s.box[0] * pw, oy + s.box[1] * ph, ox + s.box[2] * pw, oy + s.box[3] * ph] : null;
+    const [s] = SC.subjectsAt(riderScene(speed), t, SENSOR_FRAME[1] / SENSOR_FRAME[0]).sort((a, b) => b.area - a.area);
+    return s ? onPanel(s.box, 'tft') : null;
   };
   // S-SCENE's frame step (play.mjs SCENE_STEP_NS), S-TAKEMDET's offer pace, rounded up to whole milliseconds
   const STEP_MS = 67;
@@ -215,7 +218,8 @@ export async function subjectSession() {
         `the default session runs TAKE's native route (H-TAKEINIT listed) at the normal position: ${s.stand_ins.filter((x) => /TAKE|MONPINS/.test(x))}`);
       ok(drawn(edgeCover(png(f), still, GREY)), `setting 1: DISP_FRAME draws the frame on the rider's box ${JSON.stringify(still.map(Math.round))}: edges ${fmt(edgeCover(png(f), still, GREY))}`);
       // the still aspects 16:9 and 3:4 (settings id 269: DISP_FRAME's aspect codes 3 and 9): LAF's pair follows the
-      // offers' code, and the frame the letterbox's clip (the TFT's rows: 16:9 clip y 47..553, 3:4 clip x 225..675)
+      // offers' code, while the image keeps its area under the running histogram (play.mjs hist_quiet), and the frame the
+      // letterbox's clip (the TFT's rows: 16:9 clip y 47..553, 3:4 clip x 225..675)
       for (const [value, clip] of [[3, [0, 47, 900, 553]], [9, [225, 0, 675, 600]]]) {
         await pl.input({ type: 'token', token: `SET:269=${value}` });
         await offer(2);
@@ -316,7 +320,6 @@ async function inProcess(what, { device = 'tft', mdet = true, race = false, cama
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL_INFO } = await import('../src/fw/model.mjs');
-  const { LV_SCALED } = await import('../src/lab/display.mjs');
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device, ...(camapp ? { camapp } : {}), ...(mutant ? { x_mutant: mutant } : {}), ...(take ? { take } : {}) },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 });
   const facts = MODEL_INFO.mdet, GREY = (128 << 16) | (128 << 8) | 170;
@@ -327,9 +330,8 @@ async function inProcess(what, { device = 'tft', mdet = true, race = false, cama
     const idle = (ms) => s.idle_slice(lab.lab_time() + ms * 1e6);
     // the subjects' boxes on output dev's panel, the larger first; cover(i, dev) on the output shown, dev
     const boxesOn = (dev) => {
-      const [[sw, sh], [pw, ph], [ox, oy]] = LV_SCALED[dev];
-      return SC.subjectsAt(race ? raceScene() : riderScene(0), 0, sh / sw).sort((a, b) => b.area - a.area)
-        .map((r) => [ox + r.box[0] * pw, oy + r.box[1] * ph, ox + r.box[2] * pw, oy + r.box[3] * ph]);
+      return SC.subjectsAt(race ? raceScene() : riderScene(0), 0, SENSOR_FRAME[1] / SENSOR_FRAME[0]).sort((a, b) => b.area - a.area)
+        .map((r) => onPanel(r.box, dev));
     };
     const boxes = boxesOn(device);
     // mirror: the box mirrored about the TFT panel's centre (mirrored above), where DISP_FRAME draws it at the

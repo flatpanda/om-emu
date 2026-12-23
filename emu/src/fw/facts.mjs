@@ -3530,6 +3530,41 @@ export function queueBindInit(img) {
   throw new Error(`${rule}: the init ${D(o)} (called at ${D(site + 6 + mark.len)}) has neither form`);
 }
 
+// The live view's image area on the display as the application computes it (src/lab/lvarea.mjs; docs/hle-gaps/4.9.md
+// 4.9.8; D, the addresses E143's). CapHis asks DISPLAY cmd 13 for a histogram of the live view's image: 0x50bb6092
+// takes the display's image view from its display component (the virtual at +24 of the object at +280: 0x50d85921(d0
+// the area, a1 {width, height}, d1 {ratio}); CapHis is the only reader followed), fits the aspect ratio into it
+// (0x50bb6a08, `fit` below) and centres the result. Two forms, each found once or not at all (no more than one, else a throw):
+// - fit (0x50bb6a08, on all 19 images read, the E118 family's too): `mov d1,d2; mov a1,(4,sp); mov d0,d3; mov a0,a3; mov d2,a0;
+//   mov (a0),d0; cmp 0,d0; bne; mov (280,a3),a0`, and at +0x37 `cmp 2,d1; bne; mov ID,d0; call GETTER`: the still
+//   aspect's property (269 MODE_ASPECT_RATIO; the E118 family 270) and the property getter;
+// - view (0x50d85921, the `movm` its virtual call enters, five bytes before `mov d1,a3; mov a1,(24,sp); mov d0,d3; mov
+//   a0,a2; call; cmp 0,d0; beq`), and in it `cmp 32,d0; bne; mov a2,a0; call STYLE; cmp 0,d0; beq; mov sp,a2; add N,a2;
+//   mov 4,d0; mov a2,a0; call CORNERS`: on the EVF (32) with the finder style that leaves room for the shooting data
+//   (STYLE 0x50d85a63) the view is record 4 of the layout table (CORNERS 0x503e42e0), else the whole display.
+// The eight bodies with that EVF style hold view: E143, E146, E147, E139, E140, E142, E144 and E148. Returns {fit,
+// view, style, corners, getter, aspect, finder} (disassembly notation; aspect and finder the ids of the two properties,
+// finder MODE_FINDER_STYLE_MENU, `mov ID,d0; call; cmp 1,d0; beq; cmp 2,d0; bne` in STYLE), undefined without view
+const AREA_FIT = [0x86, 0x47, 0x04, 0x83, 0x93, 0xf1, 0xe8, 0x70, 0xa0, 0x00, 0xc9, 0x12, 0xfa, 0x23, 0x18, 0x01];
+const AREA_FIT_ASPECT = [0xa5, 0x02, 0xc9, 0x0c, 0x2c, null, null, 0xdd];
+const AREA_VIEW = [0xcf, 0xf0, 0xf8, 0xfe, null, 0xf1, 0xe7, 0x47, 0x18, 0x83, 0x92, 0xdd, null, null, null, null, null, null, 0xa0, 0x00, 0xc8];
+const AREA_VIEW_EVF = [0xa0, 0x20, 0xc9, null, 0x98, 0xcd, null, null, null, null, 0xa0, 0x00, 0xc8, null, 0x3e, 0x22, null, 0x80, 0x04, 0x98, 0xdd];
+const AREA_STYLE = [0x2c, null, null, 0xdd, null, null, null, null, null, null, 0xa0, 0x01, 0xc8, null, 0xa0, 0x02, 0xc9];
+export function liveArea(img) {
+  const rule = 'liveArea', D = (o) => h8(0x50000000 + o);
+  const find = (pat, from, to) => { const out = []; for (let p = img.indexOf(pat[0], from); p >= 0 && p < to; p = img.indexOf(pat[0], p + 1)) if (bytesAt(img, p, pat)) out.push(p); return out; };
+  const views = find(AREA_VIEW, 0, img.length);
+  if (!views.length) return undefined;
+  const fits = find(AREA_FIT, 0, img.length);
+  if (views.length !== 1 || fits.length !== 1) throw new Error(`${rule}: ${views.length} view getters (${views.map(D)}) and ${fits.length} aspect fits (${fits.map(D)}), want one of each`);
+  const [view] = views, [fit] = fits, ids = find(AREA_FIT_ASPECT, fit, fit + 0x60), evf = find(AREA_VIEW_EVF, view, view + 0x60);
+  if (ids.length !== 1 || evf.length !== 1) throw new Error(`${rule}: ${ids.length} reads of the aspect's property in ${D(fit)} and ${evf.length} EVF branches in ${D(view)}, want one of each`);
+  const n = (o) => 0x50000000 + callAt(img, o).to, style = n(evf[0] + 5), menu = find(AREA_STYLE, style - 0x50000000, style - 0x50000000 + 0x40);
+  if (menu.length !== 1) throw new Error(`${rule}: ${menu.length} tests of the finder style in ${h8(style)}, want one`);
+  return { fit: 0x50000000 + fit, view: 0x50000000 + view, style, corners: n(evf[0] + 20), getter: n(ids[0] + 7),
+    aspect: img[ids[0] + 5] | img[ids[0] + 6] << 8, finder: img[menu[0] + 1] | img[menu[0] + 2] << 8 };
+}
+
 // The other calls of the boot's stage 0_3..0_l, next to the queue bind tables' init (H-STAGE0, src/lab/display.mjs
 // boot_time; docs/hle-gaps/4.6.md 4.6.22). The stage is a row of marks, `mov MARK,a0; call LOG` with MARK the run-time
 // address of a string of its own ("0_3", "0_5", "0_7", "0_9", "0_c", "0_j", "0_k", "QIS", "QIE", "0_l"), each followed

@@ -1432,6 +1432,21 @@ if (take("live view on the kind-2 VSC")) {
   fails.forEach((x) => console.log('  ', x));
   bad += ku.bad.length;
 }
+// the live view's area on both displays against the application's own histogram request (test_lvarea.mjs, H-REQ;
+// docs/hle-gaps/4.9.md 4.9.8): its units here, E143, E146 and E147 each in a process of its own
+if (take("the live view's area")) {
+  const { lvAreaUnits } = await import('../test/test_lvarea.mjs');
+  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_lvarea.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const lu = await lvAreaUnits(), out = [], fails = [...lu.bad];
+  for (const [m, run] of runs) {
+    const r = await run;
+    out.push(`${m} ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { bad += 1; fails.push(...(r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)); }
+  }
+  console.log(`the live view's area: units ${lu.checks - lu.bad.length}/${lu.checks}; ${out.join(', ')}`);
+  fails.forEach((x) => console.log('  ', x));
+  bad += lu.bad.length;
+}
 // S-LENS's attach and valid flags in the body's own words (test_lensflags.mjs; docs/hle-gaps/4.4.md 4.4.8): its units
 // here, E118, E120 and E122 each in a process of its own
 if (take("the lens flags")) {

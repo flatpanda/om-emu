@@ -39,6 +39,7 @@ import { ValueError, KeyError, AssertionError, lookup } from './errors.mjs';
 import { packRegs } from './sim.mjs';
 import { Unported } from '../core/mem.mjs';
 import { show } from '../util/show.mjs';
+import { deepEqual } from '../util/equal.mjs';
 import { decimalInt } from '../util/parse.mjs';
 import { pack, unpack, bytesHex, bytesBase64 as base64 } from '../util/bytes.mjs';
 import { hex, hexDigits as fx, hex8 as h8, hex4 as h4 } from '../util/hex.mjs';
@@ -47,6 +48,7 @@ import { Tally } from '../util/tally.mjs';
 import { displayed_windows } from './windows.mjs';
 import { SettingsIds } from './settings_ids.mjs';
 import * as SC from './scene.mjs';
+import * as LV from './lvarea.mjs';
 import { CamApp, LENS_MOUNT, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_LEGACY_SCP } from './camapp.mjs';
 import { MecCount } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
@@ -1600,6 +1602,7 @@ export class PlayLab extends N.NavLab {
 const SCENE_BANK = 0x0A;
 // S-SCENE's frame step for a moving scene: 1/15 s of lab time (player.mjs scene_moved publishes a frame per step)
 const SCENE_STEP_NS = 1e9 / 15;
+const HIST_QUIET_FRAMES = 4;                 // hist_quiet: longer than the unit's pause between two runs of one view (X)
 
 // A time-mode NavSession with play inputs. kw: the keyword arguments (opts, lang, device, start, tag, a15, ...).
 export class PlaySession extends N.NavSession {
@@ -1809,9 +1812,11 @@ export class PlaySession extends N.NavSession {
     this.yield_rests = 0;          // the steps H-YIELDREST ran lab time in
     this.rest_off = false;         // a --replay's wait to an input's logged lab time ends at it (replay_wait)
     this.scene = null;             // S-SCENE, once a scene input turns the live view on
-    this.lv = null;                // the live view's attach: { device, address, start, key, step }
+    this.lv = null;                // the live view's attach: { device, address, start, geometry, key, step }
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
     this.through_restart = false;  // S-THROUGH: the application restarted it, H-REQ's request due again (through_resend)
+    this.hist_mark = null;         // hist_quiet's: the channel, its unit's runs and its frame when last seen busy
+    this.lv_watched = false;       // the aspect ratio's and the EVF style's writes observed (scene_attach)
     this.through_resends = 0;      // the H-REQ requests sent again after a restart (through_resend)
     this.capture_frame = null; this.recview_hold = false;   // S-RECVIEW: the last capture's frame, held during the rec view
     this.playview_hold = false;    // S-PLAYVIEW: a card image's frame shown
@@ -4001,8 +4006,8 @@ export class PlaySession extends N.NavSession {
     const lab = this.lab, d = lookup(D.DEVICE, want), from = this.device;
     // (through-no-resend is S-THROUGH's, not a switch's; no-chain-rest leaves H-CHAINREST out here as in the lab's own;
     // monpins-selfie, lvstate-default and lvstate-prop-only are the start's, A-MONPINS-2's and H-LVSTATE's; wait-one-slice a WAIT's,
-    // input-one-slice an input's settle's)
-    if (this.opts.mutant && !['through-no-resend', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
+    // input-one-slice an input's settle's; lv-scaled is H-REQ's fixed layout, lv_geometry)
+    if (this.opts.mutant && !['through-no-resend', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
     if (BOARD.vsc.kind === 3) throw new ValueError(`display switch under control camapp 3 on ${MODEL} (VSC kind 3): the channel's line time at the firmware's own open is not set`);
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
@@ -4341,7 +4346,7 @@ export class PlaySession extends N.NavSession {
     const t = this.lab.lab_time() / 1e9;
     if (cid === 's1' && this.camapp?.s1_af === false) return { af: sc.af, focus_m: sc.lens.focus_m, half_af: false };
     if (cid === 's1') {
-      const z = SC.focusAt(sc, t);
+      const [w, h] = this.lv_frame(), z = SC.focusAt(sc, t, h / w);
       if (z === null) sc.af = 'ng';
       else { sc.lens.focus_m = z; sc.af = 'ok'; SC.touchScene(sc); }
       return { af: sc.af, focus_m: sc.lens.focus_m };
@@ -4378,9 +4383,21 @@ export class PlaySession extends N.NavSession {
     return view;
   }
   scene_render(t_s = this.lab.lab_time() / 1e9) {
-    const sc = this.scene, [src] = D.LV_SCALED[this.device];
+    const sc = this.scene, src = this.lv_frame();
     sc.frame_no += 1;
     return SC.renderFrame(sc, src[0], src[1], t_s, sc.frame_no);
+  }
+  // The size of S-SCENE's live-view frame: the whole 4:3 sensor where the firmware's own area places it (lvarea.mjs), else
+  // the lab's 3:2 frame (LV_SCALED: a body without that rule, or the mutant lv-scaled)
+  lv_frame() { return this.lv_native() ? LV.SENSOR_FRAME : D.LV_SCALED[this.device][0]; }
+  lv_native() { return this.opts.mutant !== 'lv-scaled' && LV.areaFns(this.lab.image) !== undefined; }
+  // H-REQ's geometry on the lab's device now: the frame, the crop of it shown ([x, y], [w, h]) and the rectangle of the
+  // display it fills ([w, h], [x, y])
+  lv_geometry() {
+    const frame = this.lv_frame(), area = this.lv_native() ? LV.lvArea(this.lab, this.device) : null;
+    if (area === null) { const [src, size, at] = this.lab.lv_scaled(this.device); return { frame, crop: [0, 0], src, size, at }; }
+    const [crop, src] = LV.sensorCrop(area.size, frame);
+    return { frame, crop, src, size: area.size, at: area.at };
   }
   // The live view's step and its time (s): a moving scene is rendered once per 1/15 s of lab time, at the step's
   // start (so the subjects of subject.mjs are where the shown frame has them); a still one at step 0, now.
@@ -4426,7 +4443,7 @@ export class PlaySession extends N.NavSession {
   // S-PLAYVIEW (at S-PLAYSEQ's startSingleFrame finish and endPlayService): while the GUI shows a card image, the
   // live-view plane holds the frame rendered again from the scene the image kept (view: S-CARD's, false for an image
   // taken without the live view: black; null: the play service ended), the file's own frame (picture_frame) fitted in
-  // it, between black bars where its aspect is not 3:2. The camera decodes the file onto its image plane (I: same
+  // it, between black bars where its aspect is not the view's. The camera decodes the file onto its image plane (I: same
   // plane, same scaling as S-RECVIEW; the bars as the play module's own view, X on E143: 1600 x 1200 to 800 x 600 at
   // x 50 of 900).
   scene_playview(view) {
@@ -4436,11 +4453,12 @@ export class PlaySession extends N.NavSession {
     this.lab.load_lv_frame(view ? this.fit_frame(this.picture_frame(view)) : this.black_frame(), SCENE_BANK, 1, D.LV_SCALED_CROP);
     this.playview_hold = true;
   }
-  // a frame of any size (YC422 rows) in the live-view bank's, as large as fits, its samples the nearest, black around
+  // a frame of any size (YC422 rows) in the live-view bank's, as large as fits in the part H-REQ shows of it (its
+  // geometry's crop), its samples the nearest, black around
   fit_frame([w, h, rows]) {
-    const [W, H, black] = this.black_frame(), k = Math.min(W / w, H / h);
-    if (w === W && h === H) return [w, h, rows];
-    const fw = 2 * Math.round(w * k / 2), fh = Math.round(h * k), x0 = (W - fw) >> 2 << 1, y0 = (H - fh) >> 1;
+    const [W, H, black] = this.black_frame(), { crop: [cx, cy], src: [sw, sh] } = this.lv.geometry, k = Math.min(sw / w, sh / h);
+    if (w === W && h === H && sw === W && sh === H) return [w, h, rows];
+    const fw = 2 * Math.round(w * k / 2), fh = Math.round(h * k), x0 = cx + ((sw - fw) >> 2 << 1), y0 = cy + ((sh - fh) >> 1);
     const at = Array.from({ length: fw }, (_, x) => Math.min(w - 1, Math.floor((x + 0.5) / k)));
     return [W, H, black.map((b, y) => {
       if (y < y0 || y >= y0 + fh) return b;
@@ -4466,8 +4484,20 @@ export class PlaySession extends N.NavSession {
   // attach; so when the channel's img[0] no longer holds the request's frame, its request is sent again. Under control
   // camapp 3 the menu's DISPLAY cmd 28 on the EVF carries an IMG1 entry with the address 0 (img[0] = 0, IMG1 off) and
   // the close's carries none (docs/hle-gaps/4.3.md 4.3.41, X); on the TFT and under camapp 1 img[0] is kept and nothing
-  // is sent. Called at a step's end (CamApp.pump), where the harness may call the firmware; true when it sent. The
+  // is sent, unless the image's area changed meanwhile (the aspect ratio or the EVF's style set in the menu: lvarea.mjs).
+  // Called at a step's end (CamApp.pump), where the harness may call the firmware; true when it sent. The
   // mutant through-no-resend sends nothing (test/test_subject.mjs's control)
+  // While the application's histogram of the old area runs, a changed area waits: the unit measures IMG1 alone, and the
+  // application asks for the new area only at its own next view (X, E143: at the super control panel's end, 0x50bb6c05
+  // with the new aspect, then 0x503ed528; with the panel or the menu open its histogram is stopped). In which order the
+  // camera changes the two is not read (?)
+  hist_quiet(c) {
+    const ch = this.lab.sim.m.devices.vsc.ch[c], q = this.hist_mark;
+    if (!ch || ch.histRuns === undefined) return true;            // no unit modelled (the later kinds)
+    if (ch.hist === 0 && q !== null && q.c === c && q.runs === ch.histRuns) return ch.frames - q.frames >= HIST_QUIET_FRAMES;
+    this.hist_mark = { c, runs: ch.histRuns, frames: ch.frames };
+    return false;
+  }
   through_resend() {
     if (!this.through_restart) return false;
     this.through_restart = false;
@@ -4475,24 +4505,29 @@ export class PlaySession extends N.NavSession {
     const lv = this.lv, sc = this.scene;
     if (lv === null || sc === null || !sc.liveview || this.through_off || lv.device !== this.device) return false;
     // (kind 3: the lab's own IMG1 attach, S-K3IMG, whose state is the channel's registers, not IMG_STATE)
-    if (D.K3 ? this.lab.k3_attached(lv.device, lv.start) : this.lab.sim.u32(D.IMG_STATE + D.IMG_STATE_STRIDE * lookup(D.DEVICE, lv.device).channel) === lv.start) return false;
+    const on = D.K3 ? this.lab.k3_attached(lv.device, lv.start) : this.lab.sim.u32(D.IMG_STATE + D.IMG_STATE_STRIDE * lookup(D.DEVICE, lv.device).channel) === lv.start;
+    if (on) {
+      if (!this.hist_quiet(lookup(D.DEVICE, lv.device).channel)) { this.through_restart = true; return false; }
+      if (deepEqual(this.lv_geometry(), lv.geometry)) return false;
+    }
     this.through_resends += 1;
     this.scene_attach();
     return true;
   }
   // S-RECFILE (storage.mjs): the frame of a picture's file, S-SCENE's frame rendered again from the scene kept with the
   // capture (camapp.mjs S-CARD's view), or black for a capture without the live view, at the size the camera records
-  // (rec.mjs H-PICSIZE; the live view's 3:2 where REC_FILE is not native, S-RECFILE). Its field is the part of the live view's 3:2 frame that the aspect keeps, as the live view's own
-  // measuring area is (D, 4:3: 800 x 600 of its 900 x 600 at x 50, docs/hle-gaps/4.2.md 4.2.7): the whole height where
-  // the picture is narrower than 3:2 (the sides cut), else the whole width (the renderer keeps the middle rows)
+  // (rec.mjs H-PICSIZE; 3:2 where REC_FILE is not native, S-RECFILE). Its field is the part of the live view's frame
+  // (lv_frame) that the aspect keeps: of the 4:3 sensor the whole width, as H-REQ's crop of it (lvarea.mjs sensorCrop);
+  // of the lab's 3:2 frame the whole height where the picture is narrower (the sides cut; D, 4:3: 800 x 600 of its 900 x
+  // 600 at x 50, docs/hle-gaps/4.2.md 4.2.7), else the whole width (the renderer keeps the middle rows)
   picture_frame(view, [w, h] = this.storage?.rec?.picture_size() ?? D.LV_SCALED[this.device][0]) {
     if (!view) return this.black_frame([w, h]);
-    const [src] = D.LV_SCALED[this.device], full = Math.max(w, 2 * Math.round(h * src[0] / src[1] / 2));
+    const src = this.lv_frame(), full = Math.max(w, 2 * Math.round(h * src[0] / src[1] / 2));
     const x = (full - w) >> 2 << 1;
     const [, , rows] = SC.renderFrame(view.scene, full, h, view.t, view.frame_no);
     return [w, h, full === w ? rows : rows.map((r) => r.subarray(2 * x, 2 * (x + w)))];
   }
-  black_frame([w, h] = D.LV_SCALED[this.device][0]) {
+  black_frame([w, h] = this.lv_frame()) {
     const row = new Uint8Array(2 * w);
     for (let x = 0; x < row.length; x += 2) row[x + 1] = 128;
     return [w, h, Array.from({ length: h }, () => row)];
@@ -4501,14 +4536,21 @@ export class PlaySession extends N.NavSession {
     const lab = this.lab, dev = this.device;
     lab.through_permit(dev, 1);
     const address = lab.load_lv_frame(this.through_off ? this.black_frame() : this.scene_render(), SCENE_BANK, 1, D.LV_SCALED_CROP);
-    const [src, dst, at] = lab.lv_scaled(dev);
+    const g = this.lv_geometry(), [x, y] = D.LV_SCALED_CROP;
     // S-K3IMG: no TH API on kind 3 (docs/hle-gaps/4.9.md 4.9.4); the mutant k3-no-img1 leaves IMG1 as the firmware has
     // it, and th-no-request does where the TH API is (test/test_k2lv.mjs's control)
-    const th = D.K3 ? (this.opts.mutant === 'k3-no-img1' ? { img0: address, start: address } : lab.live_view_k3(dev, address, src))
+    const th = D.K3 ? (this.opts.mutant === 'k3-no-img1' ? { img0: address, start: address } : lab.live_view_k3(dev, address, g.src))
       : this.opts.mutant === 'th-no-request' ? { img0: address, start: address }
-        : lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, D.LV_SCALED_CROP, src, dst, at));
+        : lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, [x + g.crop[0], y + g.crop[1]], g.src, g.size, g.at));
     if (th.img0 !== th.start) throw new PlayError(`S-SCENE: the TH API left img[0] = ${h8(th.img0)}, not the request's start ${h8(th.start)}`);
-    this.lv = { device: dev, address, start: th.start, key: this.through_off ? 'through off' : null, step: null };
+    this.lv = { device: dev, address, start: th.start, geometry: g, key: this.through_off ? 'through off' : null, step: null };
+    // a write of the aspect ratio or of the EVF's style (the super control panel's too, which stops no through image):
+    // H-REQ's request due again, sent where the area changed (through_resend); I: the camera's next frame has the new area
+    const fns = this.lv_native() ? LV.areaFns(lab.image) : undefined;
+    if (fns !== undefined && !this.lv_watched) {
+      this.lv_watched = true;
+      lab.observe(MM.PROP_SET, (l, r) => { if ([fns.aspect, fns.finder].includes(r.d0 & 0xFFFF) && this.lv !== null) { this.through_restart = true; this.hist_mark = null; } }, 'obs-lv-area');
+    }
     // the VSC's histogram unit reads the bank at the end of the frame it measures: the scene's frame of that time
     lab.sim.m.devices.vsc.histSource = () => this.scene_frame(true);
   }

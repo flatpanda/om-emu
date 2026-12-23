@@ -733,9 +733,6 @@ export const MODELS = {
     // REC_FILE and REC_IMAGE natively, at the addresses recFile and recImage read (X: test_storage's S2 file, its Exif
     // Model 'OM-1MarkII', made in REC_IMAGE's task 28 since 2026-11-10, docs/hle-gaps/4.3.md 4.3.5)
     rec_native: true,
-    // S-NVRAM's B store (src/lab/menu.mjs B_WORDS): its format, the halfword the registry bootstrap gives the store
-    // (`movhu (0x6009a3cc),d0` at 0x50041778, E143's 0x50040b71; 0x000a, D)
-    nvram: { b_format: 0x000A },
     // as E143's (D): the GIO init 0x50002a21 ends with 0x50002b5e (0x50002a2e), slots at 0xa32c1f74; the EDID state is
     // the word 0x62a67880 its getter 0x501d8647 reads. The hot-plug handler's work runs in the display init's HDMI task
     // 0x501dc568 (extra_tasks), not in task 16 as E143's
@@ -894,9 +891,6 @@ export const MODELS = {
     // REC_FILE and REC_IMAGE natively, at the addresses recFile and recImage read (X: test_storage's S2 file, its Exif
     // Model 'OM-3', made in REC_IMAGE's task 28 since 2026-11-10, docs/hle-gaps/4.3.md 4.3.5)
     rec_native: true,
-    // S-NVRAM's B store (src/lab/menu.mjs B_WORDS): its format, the halfword the registry bootstrap gives the store
-    // (`movhu (0x60095508),d0` at 0x500416f7, E143's 0x50040b71; 0x000a, D)
-    nvram: { b_format: 0x000A },
     // the creative dial (src/lab/play.mjs creative_dial): UI_IN's 0x1906 on bits 0..4 of group 5, polarity 1 (its
     // tables, X). UI_IN's level getter 0x501570c5 answers 0x1906 through 0x501571c5: the entry of the board's value
     // table (0x60360010 + 4 board) at the decoded position's index (byte 0xa32d9d0e, 0..4; D). A turn to position k
@@ -1670,23 +1664,6 @@ export const MODELS = {
     // in E118's UI_IN tables (X: the lab's reading of them, src/lab/play.mjs)
     switch_idle: null, comp_dial: null,
     creative_dial: null,
-    // S-NVRAM (src/lab/menu.mjs): the registry bootstrap 0x500551ab (rt 0x600761cb) sets up store E at mirror
-    // 0xa1eb2c00 size 0x10000 (format 0x35) and store M at mirror 0xa1e92c00 size 0x20000 (format 0x99), each with
-    // slot 1 null and no replace-info table; store B has format 0x0009 (0x600a162c) and 15 u32 words (60 bytes) in
-    // the SCPU window at 0x98e00004..0x98e0003c (0x60080558 / 0x6008056d, clamped to 0..14). Store save 0x50053ecf
-    // (rt 0x60074eef) calls NAND_WRITE 0x50052bb2 (rt 0x60073bd2) synchronously with op d1 = 0, with no flash-task
-    // post and no K_CFLUSH; settings-DB init 0x5028481c (rt 0x602a583c) prints ['ES.', 'MS.'] on a blank save (D, X)
-    nvram: {
-      b_format: 0x0009,
-      b_words: Array.from({ length: 15 }, (_, i) => 0x04 + 4 * i),
-      store_sizes: { M: 0x20000, E: 0x10000 },
-      nand_write_op: 0,
-      nand_post: null,
-      cflush_return: null,
-      replace_info: [],
-      db_prints: ['ES.', 'MS.'],
-      db_prints_restored: ['ES.', 'MS.'],
-    },
     overrides: {
       '0x5014b7c7': { to: '0x5016558b', why: 'the dial init (DIAL_INIT): the dial module init, which sets up the dial slots from 0xa1c184a8 with the fixed id table 0x601b1e58 (D); E122\'s, which selects a table by board, does not carry (menu)' },
       '0x5002e758': { to: '0x5004c674', why: 'LEVEL_HANDLERS[2]: the kernel\'s level-handler table kcb[88] after its init holds 0x5004c674 (X); the leg map put levels 2 and 3 on level 1\'s handler and levels 4 and 5 one handler late (irq)' },

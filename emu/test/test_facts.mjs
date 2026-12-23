@@ -38,7 +38,9 @@
 //               SIO_FOUND, the GUI canvas, OSD banks
 //               and kind-3 area against GUI_FOUND, MM's bank 0 on the E143 family against MM_BANK0_FOUND, the rec view component's state word against RECVIEW_FOUND, CPU 0's
 //               init task and OlyTaWu against RTOS_FOUND and A(), the DB init's and the application's flash saves
-//               against STORE_FOUND, APP_SAVES_FOUND and APP_SAVES_COUNT, the touch I2C length arguments against
+//               against STORE_FOUND, APP_SAVES_FOUND and APP_SAVES_COUNT, the settings stores' form against NVRAM_FOUND
+//               (with a control: a bootstrap whose E store has no size is refused), the touch I2C length arguments
+//               against
 //               TOUCH_ARGS_FOUND, the frame display mode set against FRAME_MODE_FOUND and A(), the frame plane's
 //               uploads against PLANE_FOUND and A() of the AF upload, the output-device
 //               property against PROP_DEVICE_FOUND, the mode dial's table and names against MODE_DIAL_FOUND, the
@@ -48,8 +50,8 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { modeDial, pictureErase, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
-import { PLAY_ISSUE_E143 } from '../src/fw/facts-const.mjs';
+import { modeDial, pictureErase, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
+import { PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
@@ -1118,6 +1120,24 @@ const APP_SAVES_COUNT = {
   E143: 3, E147: 3, E146: 3, E144: 3, E139: 3, E134: 3, E125: 5, E137: 5, E142: 5, E140: 5, E145: 5, E133: 5, E130: 5,
   E129: 5, E132: 5, E118: 5, E122: 5, E120: 5,
 };
+// The settings stores as S-NVRAM keeps them (nvram; src/fw/facts.mjs nvramStores): E143's and E118's as
+// src/lab/menu.mjs and src/fw/models.mjs gave them by hand before the rule (D, X), B's format of E146 and E147
+// likewise, the save's post of E144 and E134 and the mirrors of E137 as disassembled (D: 0x5003c6e4.., 0x5003ddbf..,
+// the bootstrap)
+const NVRAM_FOUND = {
+  E143: NVRAM_E143, E146: { b: NVRAM_E143.b }, E147: { b: NVRAM_E143.b },
+  E118: { write_op: 0, post: null, cflush_return: null, mirrors: { M: [0xA1E92C00, 0x20000], E: [0xA1EB2C00, 0x10000] },
+    b: { format: 0x0009, at: 0x04, words: 15 }, replace_info: [], restore_saves: true },
+  E144: { write_op: 0, post: 0x5003B841, mirrors: { M: [0xA29D7000, 0x40000], E: [0xA2A57000, 0x10000] }, restore_saves: false },
+  E134: { post: 0x5003CEED, replace_info: [] }, E137: { post: null, mirrors: { M: [0xA294E000, 0x40000], E: [0xA298E000, 0x10000] } },
+  E129: { b: { format: 0x000C, at: 0x0C, words: 13 } }, E145: { b: { format: 0x000D, at: 0x0C, words: 13 } },
+};
+// The control: E143's image with store E's size load (`mov 196608,d0` at 0x50040c0e, D) taken out is refused
+function nvramControl(img, dbSave) {
+  const x = Uint8Array.from(img), a = { boot: REGISTRY_INIT_E143, save: STORE_SAVE_E143, write: NAND_WRITE_E143, cflush: K_CFLUSH_E143, dbInit: DB_INIT_E143, dbSave };
+  x.fill(0xcb, 0x40c0e, 0x40c14);
+  try { nvramStores(x, a); return false; } catch (e) { return /nvramStores: the registry bootstrap 0x50040aeb sets store E up by/.test(e.message) && same(nvramStores(img, a), NVRAM_E143); }
+}
 // The touch I2C functions' length arguments (touch_args; src/fw/facts.mjs touchArgs) at the port's places: E143's as the
 // lab read them before the rule (src/lab/display.mjs: the write's u16 at sp+20, the read's a1; D, 0x501e4e10 and
 // 0x501e4f2e), E144's and E142's driver's (D: E142's write `movhu (292,sp),d2` after `add -268,sp`, its read
@@ -2166,6 +2186,11 @@ export function factsTests() {
     if (STORE_FOUND[code] && (code === 'E143' || PORTS[code])) ok(placed?.store?.db_save === STORE_FOUND[code], `${code}: store ${hx(placed?.store ?? placed)}, found ${hx(STORE_FOUND[code])}`);
     if (APP_SAVES_COUNT[code] && (code === 'E143' || PORTS[code])) ok(placed?.store?.app_saves?.length === APP_SAVES_COUNT[code] && (APP_SAVES_FOUND[code] ?? []).every((ra) => placed.store.app_saves.includes(ra)), `${code}: app saves ${hx(placed?.store?.app_saves ?? placed)}, found ${APP_SAVES_COUNT[code]} with ${hx(APP_SAVES_FOUND[code] ?? [])}`);
     if (placed?.store?.db_save !== undefined && PORTS[code]) ok(PORTS[code][0x503C5537] === placed.store.db_save, `${code}: A() of the DB init's flash save return ${hx(PORTS[code][0x503C5537])}, the rule's ${hx(placed.store.db_save)}`);
+    if (code === 'E143' || PORTS[code]) {
+      const nv = placed?.nvram, want = NVRAM_FOUND[code] ?? {};
+      ok(!!nv && Object.keys(want).every((k) => same(nv[k], want[k])), `${code}: nvram ${hx(nv ?? placed)}, found ${hx(want)}`);
+      if (nv && code === 'E143') ok(nvramControl(img, placed.store.db_save), 'nvram: a registry bootstrap that gives store E no size is not refused');
+    }
     if (TOUCH_ARGS_FOUND[code] && (code === 'E143' || PORTS[code])) ok(same(placed?.touch_args, TOUCH_ARGS_FOUND[code]), `${code}: touch_args ${hx(placed?.touch_args ?? placed)}, found ${hx(TOUCH_ARGS_FOUND[code])}`);
     if (GUI_FOUND[code]) ok(same(got.gui, GUI_FOUND[code]), `${code}: gui ${hx(got.gui ?? got)}, found ${hx(GUI_FOUND[code])}`);
     if (MM_BANK0_FOUND[code]) {

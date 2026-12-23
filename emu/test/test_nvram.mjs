@@ -20,8 +20,7 @@
 //                  repeats it frame for frame from the recorded state without touching the file, and without the
 //                  record it does not (negative control); --nvram off and OM_EMU_NVRAM=off give a blank camera and
 //                  leave the file; OM_EMU_NVRAM=FILE keeps it there; E146 keeps its own file, refuses E143's, and
-//                  E143's stays as it was; E144, whose build lacks S-NVRAM's sites, runs blank by default and refuses
-//                  --nvram on
+//                  E143's stays as it was; so does E144
 //   node emu/test/test_nvram.mjs [units|lab|power|host]    (power: OM_EMU_MODEL=E146, E147 or E118 for those bodies)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -72,7 +71,7 @@ export async function nvramUnits() {
   const throwsLike = (f, re) => { try { f(); return false; } catch (e) { return re.test(e.message); } };
   ok(throwsLike(() => D.nvramDecode({ ...j, model: 'E999' }, 'x'), /the state of a E999/), 'a document of another model refused');
   ok(throwsLike(() => D.nvramDecode({ M: 'abc' }, 'x'), /store M is not base64/), 'a store that is not base64 refused');
-  ok(D.nvramDecode({ M: j.M }, 'x').M.length === 30, 'a document without a model (older files) is taken');
+  ok(D.nvramDecode({ M: j.M }, 'x').M.length === 30, 'a document without a model (older files, on E143, E146 and E147) is taken');
   // the record: a fake host whose document another writer changes between two sessions
   let hostDoc = null, t = 1000;
   const host = { file: 'f', doc: () => hostDoc, load: () => D.nvramDecode(hostDoc, 'f'), save: (n, d) => { hostDoc = D.nvramSave(hostDoc, n, d); },
@@ -169,7 +168,7 @@ export async function nvramPowerSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL, ON_LAB_MODEL, fact } = await import('../src/fw/model.mjs');
-  const { B_WORDS, backupImageValid } = await import('../src/lab/menu.mjs');
+  const { B_WORDS, B_FORMAT, backupImageValid } = await import('../src/lab/menu.mjs');
   const out = path.join(J, `out/test-nvram-power-${MODEL}`);
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
@@ -198,7 +197,7 @@ export async function nvramPowerSession() {
   ok(poweredOff && pl.session === null, `the power lever's off runs the native power-off: ${JSON.stringify(rec?.power_off?.frames ?? rec?.state_after)}`);
   const kept = JSON.parse(fs.readFileSync(file, 'utf8'));
   const words = B_WORDS.map((o) => kept.scpu?.[o]);
-  ok(words.every((w) => Number.isInteger(w)) && backupImageValid(words, fact('nvram.b_format', 0x000A)), `the file keeps the B image the power-off saved: ${JSON.stringify(kept.scpu)}`);
+  ok(words.every((w) => Number.isInteger(w)) && backupImageValid(words, B_FORMAT), `the file keeps the B image the power-off saved: ${JSON.stringify(kept.scpu)}`);
   pl = open(file);
   ok(loaded(pl) === '["M","E","B"]' && prints(pl) === '["FlD.","BlR.","ElR.","MlR."]', `the next start restores M, E and B: loaded ${loaded(pl)}, prints ${prints(pl)}`);
   ok(pl.session.lab.state() === gui, `the restored camera reaches the first start's screen: GUI 0x${pl.session.lab.state().toString(16)}, want 0x${gui.toString(16)}`);
@@ -320,7 +319,7 @@ export async function nvramHost() {
   ok(fs.existsSync(other), 'OM_EMU_NVRAM=FILE written');
   ok(bytes(file) === afterSecond, 'the opt-outs and another file leave the default file as it was');
 
-  // 5. per model: E146 keeps its own file; E143's refused there; E144 has no S-NVRAM sites
+  // 5. per model: E146 and E144 keep their own files; E143's refused on both
   const f146 = path.join(home, '.om-emu/nvram-E146.json');
   pl = await open('e146', ['--model', 'E146']);
   try {
@@ -332,13 +331,14 @@ export async function nvramHost() {
     { cwd: REPO, env, encoding: 'utf8', timeout: 120000 });
   let r = node(['--model', 'E146', '--nvram', file]);
   ok(r.status === 1 && r.stderr.includes('the state of a E143, not of this E146') && !/play: http/.test(r.stdout), `E143's file on E146 refused: rc ${r.status} ${r.stderr.slice(0, 300)}`);
-  r = node(['--model', 'E144', '--nvram', 'on']);
-  ok(r.status === 1 && /--nvram on: S-NVRAM's sites are not placed in OM-5's build/.test(r.stderr), `--nvram on on E144 refused: rc ${r.status} ${r.stderr.slice(0, 300)}`);
+  r = node(['--model', 'E144', '--nvram', file]);
+  ok(r.status === 1 && r.stderr.includes('the state of a E143, not of this E144'), `E143's file on E144 refused: rc ${r.status} ${r.stderr.slice(0, 300)}`);
+  const f144 = path.join(home, '.om-emu/nvram-E144.json');
   pl = await open('e144', ['--model', 'E144']);
   try {
-    ok(/^play: settings not kept on E144: S-NVRAM's sites are not placed/.test(lineOf(pl)) && used(await pl.status()) === 'S-SETSAVE', `E144 by default: ${lineOf(pl)}`);
+    ok(lineOf(pl).includes(f144) && used(await pl.status()) === 'S-NVRAM', `E144's line: ${lineOf(pl)}`);
   } finally { await pl.close(); }
-  ok(!fs.existsSync(path.join(home, '.om-emu/nvram-E144.json')), 'E144 writes no file');
+  ok(fs.existsSync(f144) && JSON.parse(fs.readFileSync(f144, 'utf8')).model === 'E144' && bytes(file) === afterSecond, 'E144 writes its own file, E143\'s stays as it was');
   return { checks, bad };
 }
 

@@ -63,6 +63,17 @@ export const TOUCH_TASK_QUEUE_E143 = { flag: 0x6004306C, queue: 0x600432E8, bit:
 export const WUP_TSK_E143 = 0x50016BF0, OLYTAWU_E143 = 0x5002C6A7;
 export const TSND_DTQ_E143 = 0x50016578;
 export const DB_INIT_E143 = 0x503C5473, FLASH_SAVE_E143 = 0x503EEE94, DB_SAVE_RETURN_E143 = 0x503C5537;
+// The settings stores' save and set-up (fact 'nvram', src/fw/facts.mjs nvramStores; S-NVRAM, src/lab/menu.mjs): the
+// places the rule reads at (the registry bootstrap, the store save, the NAND write, the kernel's cache flush) and what
+// it reads on E143, equal to the values src/lab/menu.mjs named by hand before the rule (D: the bootstrap 0x50040aeb..
+// 0x50040cd6, the save's calls at 0x5003f677, 0x5003f69f and 0x5003f6bd, the replace-info set-up
+// 0x5003e4da..0x5003e4ec, the B words' getter 0x5004e4de, the DB init's bne at 0x503c5524 over its flash save)
+export const REGISTRY_INIT_E143 = 0x50040AEB, STORE_SAVE_E143 = 0x5003F5DD, NAND_WRITE_E143 = 0x5003D9DA, K_CFLUSH_E143 = 0x5004E68A;
+export const NVRAM_E143 = {
+  write_op: 0x10100, post: 0x5003D95C, cflush_return: 0x5003F67E,
+  mirrors: { M: [0xA36FD280, 0x40000], E: [0xA377D280, 0x30000] }, b: { format: 0x000A, at: 0x08, words: 14 },
+  replace_info: [[0xA32A9788, 0xA3212700], [0xA32A978C, 0xA3212704], [0xA3212700, 0]], restore_saves: false, damage_check: true,
+};
 export const DIAL_INIT_E143 = 0x5014B7C7, DIAL_TABLE_PTR_E143 = 0xA32DAAB0;
 export const TOUCH_E143 = { i2c_write: 0x501E4DFD, i2c_read: 0x501E4F2A }, TOUCH_WALK = 0x20;
 export const TP_OPEN_E143 = 0x501E40DA;

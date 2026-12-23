@@ -30,7 +30,7 @@ import {
   dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, AE_INTERP, AE_INIT_E143,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
-  API_SEND_RETURN_E143, API_TARGETS_E143, PC_PD_NAME, PLAY_TASK_NAMES, PLAY_DECODE_E143, PLAY_ISSUE_E143,
+  API_SEND_RETURN_E143, API_TARGETS_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, PC_PD_NAME, PLAY_TASK_NAMES, PLAY_DECODE_E143, PLAY_ISSUE_E143,
 } from './facts-const.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';
@@ -2112,6 +2112,116 @@ function dbSave(img, init, save) {
   }
   if (!isRet(img, p) || saves.length !== 1) throw new Error(`dbSave: the DB init ${h8(init)} ${isRet(img, p) ? `calls the flash save ${h8(save)} ${saves.length} times` : `has no return within 0x${DB_INIT_SPAN.toString(16)} bytes`}, want once`);
   return saves[0];
+}
+
+// The settings stores as S-NVRAM keeps them (fact 'nvram', src/lab/menu.mjs), read at the port's places of E143's
+// registry bootstrap 0x50040aeb, store save 0x5003f5dd, NAND write 0x5003d9da, cache flush 0x5004e68a and DB init
+// (dbInit; dbSave: its flash save's return). One form each on all 19 expanded images (D, X: test/test_facts.mjs):
+// - the bootstrap creates the stores F, B, E, M and a fifth one after another, each `call create` (E143 0x5003f2f9),
+//   then setters: format (d0 the halfword at the store's template), mirror(d0 slot, a1 address), template(a1), data(a1)
+//   and size(d0); F has one mirror slot, B none (its image is the SCPU window's words), E and M two, the second null.
+//   M's and E's {mirror, size}: 256 KiB and 192 KiB on the E143 family, 256 and 64 KiB on the E144 family, 128 and 64
+//   KiB on the E118 family (X);
+// - B's format is its template's halfword and its size four bytes a word of the SCPU window, whose getter clamps the
+//   index and loads the window's address: `cmp N-1,d1; ble; mov N-1,d0; extbu d0; asl2 d0; mov 0x98e000xx,a0; mov
+//   (d0,a0),d0; retf` (E143 0x5004e4e0: 14 words from 0x08; E129, E132 and E145 13 from 0x0c; the E118 family 15 from
+//   0x04; each ends at 0x3c, D);
+// - the save calls the NAND write once, with d1 its op (E143 0x10100, the others 0), and where the function takes a
+//   callback a `bra` after that call skips the second branch, whose last call posts the write to the flash task with
+//   the same op, the callback at (4,sp) (E143 0x5003d95c, E144 0x5003b841, E134 0x5003ceed); the later E144-family
+//   bodies and the E118 family have the first branch alone (post null). It flushes the cache once before it, or not at
+//   all (the E118 family: cflush_return null);
+// - the replace-info set-up `mov W,a2; mov a2,(P); [mov a2,a1;] mov W+4,d0; mov d0,(Q)` (E143 0x5003e4da, E144
+//   0x5003affb): the pointer pair and the page it leaves for a NAND whose M log has no replaced area (its word 0
+//   cleared); none on the bodies without that log (replace_info []);
+// - restore_saves: whether the DB init saves the stores also when the bootstrap restored them: where it does not, a
+//   `bne` or `beq` goes past its flash save to the save's return (E143 0x503c5524, E144 0x502af8f5, E130 0x502acc1f);
+//   the E118 family's `beq` goes to the save's call itself, past the reset alone (E118 0x50284826, D);
+// - damage_check: whether the flash save calls the damage check, which prints "damage_info uninitialized!" while the
+//   boot has not set its flag (E143 0x50003d04, called at 0x504209f5, D): the ten images that hold the text print it in
+//   the DB init's save, the nine others not (X).
+// Returns {write_op, post, cflush_return, mirrors: {M, E: [address, size]}, b: {format, at, words}, replace_info,
+// restore_saves, damage_check}; throws where a part has another form.
+const NV_CREATE_SPAN = 0x200, NV_SAVE_SPAN = 0x140;
+export function nvramStores(img, { boot, save, write, cflush, dbInit, dbSave: saved }) {
+  const rule = 'nvramStores', base = imageBase(img).base, D = (o) => h8(0x50000000 + o);
+  // the bootstrap's calls up to the fifth store's creation, with the d0 and a1 each is given
+  const calls = [];
+  let p = boot - 0x50000000, d0 = null, a1 = null, create = null, made = 0;
+  for (const end = p + NV_CREATE_SPAN; p < end && made < 5; p += insnLength(img[p], img[p + 1])) {
+    const c = callAt(img, p), op = img[p], o2 = img[p + 1];
+    if (isRet(img, p)) break;
+    if (c) {
+      create ??= c.to;
+      if (c.to === create) made++;
+      calls.push({ to: c.to, d0, a1, store: made });
+      d0 = a1 = null;
+    } else if (op === 0x00) d0 = 0;                                           // clr d0
+    else if (op === 0x80) d0 = img[p + 1];                                    // mov imm8,d0
+    else if (op === 0xfc && o2 === 0xcc) d0 = u32(img, p + 2);                // mov imm32,d0
+    else if (op === 0xfc && o2 === 0xac) d0 = { at: u32(img, p + 2) };        // movhu (abs32),d0
+    else if (op === 0x95) a1 = img[p + 1];                                    // mov imm8,a1
+    else if (op === 0xfc && o2 === 0xdd) a1 = u32(img, p + 2);                // mov imm32,a1
+  }
+  if (made !== 5) throw new Error(`${rule}: the registry bootstrap ${h8(boot)} creates ${made} stores within 0x${NV_CREATE_SPAN.toString(16)} bytes, want 5`);
+  const [F, B, E, M] = [1, 2, 3, 4].map((k) => calls.filter((c) => c.store === k && c.to !== create));
+  const [format, mirror, template, data, size] = E.length === 6 ? [E[0].to, E[1].to, E[3].to, E[4].to, E[5].to] : [];
+  const store = (name, s, slots) => {
+    const form = [format, ...slots.map(() => mirror), template, data, size], z = s.at(-1);
+    if (E.length !== 6 || s.length !== form.length || s.some((c, k) => c.to !== form[k]) || s[0].d0?.at === undefined || s[0].d0.at !== s.at(-3).a1 ||
+        !Number.isInteger(z.d0) || slots.some((n, k) => s[k + 1].d0 !== k || (n ? !(s[k + 1].a1 > 0xff) : s[k + 1].a1 !== 0))) {
+      throw new Error(`${rule}: the registry bootstrap ${h8(boot)} sets store ${name} up by ${s.map((c) => `${D(c.to)}(${typeof c.d0 === 'number' ? h8(c.d0) : c.d0 ? `(${h8(c.d0.at)})` : '-'}, ${c.a1 === null ? '-' : h8(c.a1)})`).join(' ')}, not in E143's form`);
+    }
+    const f = s[0].d0.at - base;
+    if (f < 0 || f + 2 > img.length) throw new Error(`${rule}: store ${name}'s format word ${h8(s[0].d0.at)} lies outside the image`);
+    return { format: img[f] | img[f + 1] << 8, mirror: slots.length ? s[1].a1 : null, size: z.d0 };
+  };
+  store('F', F, [true]);
+  const b = store('B', B, []), e = store('E', E, [true, false]), m = store('M', M, [true, false]);
+  // B's words
+  const getters = [];
+  for (let q = img.indexOf(0xa5); q >= 0; q = img.indexOf(0xa5, q + 1)) {
+    if (bytesAt(img, q, [0xa5, null, 0xc3, 0x04, 0x80, img[q + 1], 0x14, 0x54, 0xfc, 0xdc, null, 0x00, 0xe0, 0x98, 0xf3, 0x00, 0xde])) getters.push([img[q + 10], img[q + 1] + 1, q]);
+  }
+  if (getters.length !== 1 || getters[0][1] * 4 !== b.size) throw new Error(`${rule}: ${getters.length} getters of the SCPU window's backed-up words (${getters.map(([o, n, q]) => `${n} from 0x${o.toString(16)} at ${D(q)}`).join(', ')}), want one of store B's ${b.size} bytes`);
+  // the save, to its last return (the first two are its refusal's and its unchanged store's)
+  const w = write - 0x50000000, sites = [], flushes = [];
+  let d1 = null, last = null, post = null;
+  for (let q = save - 0x50000000, end = q + NV_SAVE_SPAN; q < end; q += insnLength(img[q], img[q + 1])) {
+    const c = callAt(img, q);
+    if (c) {
+      last = { to: c.to, d1, at: q, next: q + c.len };
+      d1 = null;
+      if (c.to === w) sites.push(last);
+      if (cflush !== null && c.to === cflush - 0x50000000) flushes.push(0x50000000 + last.next);
+    } else if (img[q] === 0x04) d1 = 0;                                       // clr d1
+    else if (img[q] === 0xfc && img[q + 1] === 0xcd) d1 = u32(img, q + 2);    // mov imm32,d1
+    if (sites.length && isRet(img, q)) break;
+    if (sites.length === 1 && img[sites[0].next] === 0xca) {                  // the bra over the post's branch
+      const to = sites[0].next + (img[sites[0].next + 1] << 24 >> 24);
+      if (q + insnLength(img[q], img[q + 1]) === to && last !== sites[0] && last.next === to) post = last;
+    }
+  }
+  const branch = sites.length === 1 && img[sites[0].next] === 0xca;
+  if (sites.length !== 1 || !Number.isInteger(sites[0].d1) || flushes.length > 1 || (branch ? post === null || post.d1 !== sites[0].d1 : !bytesAt(img, sites[0].next, [0x1c]))) {
+    throw new Error(`${rule}: the store save ${h8(save)} calls the NAND write ${h8(write)} at ${sites.map((s) => `${D(s.at)} (d1 ${s.d1})`).join(', ') || 'no place'}, its other branch ${post ? `${D(post.to)} (d1 ${post.d1})` : 'none'}, the cache flush ${flushes.length} times: not in E143's form`);
+  }
+  // the replace-info words
+  const info = [];
+  for (let q = img.indexOf(0xfc); q >= 0; q = img.indexOf(0xfc, q + 1)) {
+    if (img[q + 1] !== 0xde || img[q + 6] !== 0xfc || img[q + 7] !== 0x88) continue;
+    const W = u32(img, q + 2), n = img[q + 12] === 0xfc ? q + 12 : q + 13;
+    if (img[n] === 0xfc && img[n + 1] === 0xcc && u32(img, n + 2) === ((W + 4) >>> 0) && img[n + 6] === 0xfc && img[n + 7] === 0x81) info.push([[u32(img, q + 8), W], [u32(img, n + 8), (W + 4) >>> 0], [W, 0]]);
+  }
+  if (info.length > 1) throw new Error(`${rule}: ${info.length} set-ups of the replace-info words, want one or none`);
+  // the DB init's branch past its flash save
+  let skips = 0;
+  for (let q = dbInit - 0x50000000; q < saved - 0x50000000; q += insnLength(img[q], img[q + 1])) if ((img[q] === 0xc9 || img[q] === 0xc8) && q + (img[q + 1] << 24 >> 24) === saved - 0x50000000) skips++;
+  return {
+    write_op: sites[0].d1, post: post ? 0x50000000 + post.to : null, cflush_return: flushes[0] ?? null,
+    mirrors: { M: [m.mirror, m.size], E: [e.mirror, e.size] }, b: { format: b.format, at: getters[0][0], words: getters[0][1] },
+    replace_info: info[0] ?? [], restore_saves: skips === 0, damage_check: hasString(img, 'damage_info uninitialized!'),
+  };
 }
 
 // The application's flash saves besides the DB init's (fact 'store.app_saves', src/lab/menu.mjs S-FLASHSAVE), read at
@@ -8016,7 +8126,8 @@ export function playDecode(img, issue) {
 // placement; null: not placed). Returns {app: {module9_readers, module9_switch, module9_outline, module9_pair}},
 // {connect_state: {at}}, {state_log: {regs}}, {gui_states: {parents}}, {dispq: {sends, loop, start, replies, resend}},
 // {play: {wrappers, still}}, {text: {lang_setting}}, {ae: {init, regions, table, rows (the row form's only)}}, {frame_period: {tft,
-// evf}}, {rtos: {init_task, ta_wu, tsnd_sites}}, {store: {db_save, app_saves}}, {hw_timer: {ptr} or {table}}, {crt:
+// evf}}, {rtos: {init_task, ta_wu, tsnd_sites}}, {store: {db_save, app_saves}}, {nvram: {write_op,
+// post, cflush_return, mirrors, b, replace_info, restore_saves, damage_check}}, {hw_timer: {ptr} or {table}}, {crt:
 // {clock_read}}, {touch_args: {write_len, read_len, read_addr}}, {dial: {select, select_end, table_ptr, table0, init}}, {ui_in: {task,
 // forward}}, {touch_start: {init, id_word}}, {touch_mask: {word}},
 // {touch_regs}, {frame_mode: {set}}, {frame_plane: {mode, uploads}}, {prop: {device, evf_code}} and
@@ -8032,7 +8143,8 @@ export function playDecode(img, issue) {
 // request, the display's synchronous send or the kernel's is not, no dispq part without any;
 // no init_task or ta_wu where CPU 0's kcb or wup_tsk is not, no
 // tsnd_sites where tsnd_dtq is not; no store part where the flash save is not, no db_save where the DB init is not; no
-// hw_timer part where the hardware-timer init is not, no crt part where the clock read's call is not; no touch_args
+// nvram part where one of the registry bootstrap, the store save, the NAND write and the DB init is not; no hw_timer
+// part where the hardware-timer init is not, no crt part where the clock read's call is not; no touch_args
 // part where touchArgs reads neither length; no dial part where the dial table pointer is not or dialStore reads none,
 // as where readFacts' dialSelect reads the select; no touch_start part where CPU 0's kcb, the touch task or OlyTaSt is
 // not or touchStart finds no start; no touch_mask part where the touch mask set is not placed or the build has no
@@ -8097,6 +8209,10 @@ export function readPlacedFacts({ img, at }) {
   const rtos = { ...(kcb !== null && { init_task: initTask(img, kcb) }), ...(wup !== null && { ta_wu: taWu(img, wup) }), ...(tsnd !== null && { tsnd_sites: tsndSites(img, tsnd) }) };
   if (Object.keys(rtos).length) facts.rtos = rtos;
   if (flashSave !== null) facts.store = { ...(dbInit !== null && { db_save: dbSave(img, dbInit, flashSave) }), app_saves: appSaves(img, flashSave) };
+  const boot = at(REGISTRY_INIT_E143), save = at(STORE_SAVE_E143), nandWrite = at(NAND_WRITE_E143);
+  if (![boot, save, nandWrite, dbInit].includes(null) && facts.store?.db_save !== undefined) {
+    facts.nvram = nvramStores(img, { boot, save, write: nandWrite, cflush: at(K_CFLUSH_E143), dbInit, dbSave: facts.store.db_save });
+  }
   const touchLen = touchArgs(img, tpWrite, tpRead);
   if (Object.keys(touchLen).length) facts.touch_args = touchLen;
   const dial = dialPtr !== null ? dialStore(img, dialPtr) : undefined;

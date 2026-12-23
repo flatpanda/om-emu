@@ -1,0 +1,110 @@
+// A burst drive's S2 (src/lab/take.mjs H-TAKEPROXY, S-UHSCAP; docs/hle-gaps/4.3.md 4.3.72): TAKE_PROXY (task 120, entry
+// 0x503a9880) runs natively and TAKE_MAIN's StlUhs takes its frames from the camera driver's stand-in. The drive is set
+// through its setting group (store 3265, the record by its value read from the body's descriptor), since E147's drive
+// key is not wired; on the process's model (OM_EMU_MODEL), E146 and E147 with control camapp 3 and CPUs 2 and 3 native
+//   burstSession   SH1 (the drive's value 40): S2 held 400 ms takes several pictures, each with its file on the card;
+//                  TAKE_PROXY takes TAKE_PROXY_EXEC's command 0x80000000 and answers it itself (status 0 to TAKE_IMDFUNC,
+//                  posted by the task); TAKE_MAIN is back in state 0 with nothing pending after the releases, the request
+//                  is closed and each shot had TAKE_PROXY's event once; then drive 0 and one shot takes one picture
+//   burstControl   the mutant no-takeproxy (the task not started, the lab until 4.3.72): the same S2 stops the session at
+//                  TAKE_MAIN's synchronous request to queue 0xc5, no picture taken
+//   node emu/test/test_takeproxy.mjs [burst|control]
+import { fileURLToPath } from 'node:url';
+import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
+
+const DRIVE = 3265, SINGLE = 0, SH1 = 40;
+const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };
+const START = 0x80000000, PICTURE = 0x0408003B;
+const MAIN_STATE = A(0x62A3F018), MAIN_PENDING = MAIN_STATE + 0x24;     // and two more words (docs/hle-gaps/4.1.md 4.1.10)
+const h8 = (v) => '0x' + (v >>> 0).toString(16);
+
+async function open(extra = {}) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PlaySession } = await import('../src/lab/play.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  const { SdCard } = await import('../src/lab/sdcard.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const card = new SdCard();
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'native', ...BODY_OPTS, ...extra }, env);
+  pl.open_session();
+  const s = pl.session, lab = s.lab, ca = s.camapp, take = ca.take;
+  const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  // the drive by its value: the group's record; the setter from a burst back to 0 reads more settings than the play's
+  // budget (test_audio.mjs), raised for this call
+  const drive = (value) => {
+    const sim = lab.sim, d = lab.descriptor(DRIVE), b = sim.read(d.address + 12, 4), elem = b[2] | b[3] << 8, n = (b[0] | b[1] << 8) / elem;
+    const at = sim.u32(d.address + 4) >>> 0, table = sim.u32(d.address + 8) >>> 0;
+    const i = Array.from({ length: n }, (_, k) => sim.u32(table + 4 * k) >>> 0).indexOf(value), hooks = PlaySession.SET_HOOKS;
+    if (i < 0) throw new Error(`the drive group has no record of the value ${value}`);
+    PlaySession.SET_HOOKS = 20000;
+    try { s.set_group(DRIVE, Array.from({ length: elem / 4 }, (_, k) => sim.u32(at + elem * i + 4 * k) >>> 0)); } finally { PlaySession.SET_HOOKS = hooks; }
+    ca.pump(); idle(500);
+    return lab.get(DRIVE);
+  };
+  const key = (k, dir, ms) => { s.key(k, dir); ca.pump(); idle(ms); };
+  const release = (held) => { key('s1', 'down', 600); key('s2', 'down', held); s.key('s2', 'up'); ca.pump(); key('s1', 'up', 4000); };
+  const main = () => [lab.sim.u32(MAIN_STATE) & 0xFFFF, ...[0, 4, 8].map((k) => lab.sim.u32(MAIN_PENDING + k) >>> 0)];
+  const files = () => { const v = openVolume((lba, n) => card.read(lba, n)), d = v.find('DCIM/100OMSYS'); return d ? v.list(d).filter((e) => /^P\d{7}\.JPG$/.test(e.name) && e.size > 0).map((e) => e.name) : []; };
+  return { pl, s, lab, ca, take, idle, drive, release, main, files };
+}
+const tester = () => { const bad = []; let checks = 0; return { bad, ok: (c, what) => { checks++; if (!c) bad.push(what); return !!c; }, get checks() { return checks; } }; };
+
+export async function burstSession() {
+  const t = tester(), { ok } = t;
+  let x = null;
+  try {
+    x = await open();
+    const { pl, ca, take } = x;
+    ok(take.proxy_tid === 120, `TAKE_PROXY runs (task ${take.proxy_tid})`);
+    ok(x.drive(SH1) === SH1, `the drive reads ${x.lab.get(DRIVE)}, SH1's ${SH1}`);
+    const r0 = take.requests.length;
+    x.release(400);
+    const rq = take.requests.slice(r0), n = ca.card_images(), files = x.files();
+    ok(n >= 2 && files.length === n && new Set(files).size === n, `S2 held 400 ms takes at least two pictures, each a file: ${n}, ${files.join(' ')}`);
+    const asked = rq.findIndex((q) => q.task === 'TAKE_MAIN' && q.name === 'TAKE_PROXY_EXEC' && (q.command >>> 0) === START && q.sync);
+    const took = rq.findIndex((q, k) => k > asked && q.dir === 'in' && q.task === 'TAKE_PROXY' && q.queue === 'TAKE_PROXY_EXEC' && (q.command >>> 0) === START);
+    const reply = rq.find((q, k) => k > took && q.task === 'TAKE_PROXY' && q.name === 'TAKE_IMDFUNC');
+    ok(asked >= 0 && took > asked && reply?.status === 0 && /^native/.test(reply.answer ?? ''), `TAKE_MAIN's command ${h8(START)} is taken and answered by the task: asked ${asked}, taken ${took}, ${JSON.stringify(reply ?? null)}`);
+    const shots = rq.filter((q) => q.task === 'TAKE_PROXY' && (q.event >>> 0) === PICTURE).map((q) => q.parameter);
+    ok(shots.length === n && new Set(shots).size === n, `TAKE_PROXY's event ${h8(PICTURE)} once for each picture's shot: ${shots.join(' ')}`);
+    ok(take.uhs === null && take.uhs_frames >= n, `the driver's request is closed after ${take.uhs_frames} frames`);
+    ok(x.main().every((v) => v === 0), `TAKE_MAIN is in state 0 with nothing pending: ${x.main().map(h8).join(' ')}`);
+    const used = pl.stand_ins_in_use();
+    ok(['H-TAKEPROXY', 'S-UHSCAP'].every((l) => used.includes(l)), `the session lists H-TAKEPROXY and S-UHSCAP: ${used.filter((l) => /TAKEP|UHS/.test(l)).join(' ')}`);
+    ok(x.drive(SINGLE) === SINGLE, `the drive reads ${x.lab.get(DRIVE)} again`);
+    x.release(600);
+    ok(ca.card_images() === n + 1 && x.files().length === n + 1 && x.main().every((v) => v === 0), `a single shot after the burst takes one picture: ${ca.card_images()} from ${n}, TAKE_MAIN ${x.main().map(h8).join(' ')}`);
+  } catch (e) { ok(false, `${e.message.slice(0, 800)}`); }
+  x?.pl.close_session();
+  return t;
+}
+
+export async function burstControl() {
+  const t = tester(), { ok } = t;
+  let x = null, stop = null;
+  try {
+    x = await open({ x_mutant: 'no-takeproxy' });
+    ok(x.take.proxy_tid === null && !x.pl.stand_ins_in_use().includes('H-TAKEPROXY'), `no-takeproxy: TAKE_PROXY is not started (${x.take.proxy_tid})`);
+    x.drive(SH1);
+    try { x.release(400); } catch (e) { stop = e.message; }
+    ok(/TAKE_MAIN asks TAKE_PROXY_EXEC \(queue 0xc5\) command 2147483648 synchronously/.test(stop ?? ''), `no-takeproxy: S2 stops at TAKE_MAIN's request: ${(stop ?? 'no stop').slice(0, 300)}`);
+    ok(x.ca.card_images() === 0, `no-takeproxy: no picture: ${x.ca.card_images()}`);
+  } catch (e) { ok(false, `no-takeproxy: ${e.message.slice(0, 800)}`); }
+  try { x?.pl.close_session(); } catch { /* the session has stopped */ }
+  return t;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const which = process.argv[2] ?? 'all', parts = { burst: burstSession, control: burstControl };
+  if (which !== 'all' && !parts[which]) { console.error(`test_takeproxy.mjs: ${which}: not burst or control`); process.exit(2); }
+  let failed = 0;
+  for (const k of which === 'all' ? Object.keys(parts) : [which]) {
+    const r = await parts[k]();
+    console.log(`a burst drive with TAKE_PROXY native on ${MODEL}, ${k}: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((v) => console.log('  ', v));
+    failed += r.bad.length;
+  }
+  process.exit(failed ? 1 : 0);
+}

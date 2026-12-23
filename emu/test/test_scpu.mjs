@@ -486,9 +486,10 @@ export async function scpuSession() {
   const posted = sl.scpu_requests.map((r) => '0x' + r.request.slice(0, 2)), requests = posted.slice(0, posted.length - pm.filter((f) => f.cmd !== '0x8f').length);
   ok(frames[0]?.cmd === '0x85' && frames[0].data === '020000' && frames[0].reply === '0585028501', `${MODEL}: PER_SCPU's start sends 0x85 {2} first, answered [5, 0x85, 2, 0x85, 1]: ${JSON.stringify(frames[0])}`);
   ok(posted.length > 0 && JSON.stringify(cmds.slice(1).filter((c) => c !== '0x8f')) === JSON.stringify(posted), `${MODEL}: every request the API posted reaches the sub-CPU as a frame, in order (with PER_SCPU's polls between): ${JSON.stringify(cmds)} for ${JSON.stringify(posted)}`);
-  // the store init's requests (H-UIINSCAN's or H-UIININIT's 0x88 waits at a site of its own, checked by the scan's bring-up; the power
-  // manager's requests wait at their own, checked by its start)
-  const waited = sl.scpu_requests.slice(0, requests.length).filter((r) => r.request.slice(0, 2) !== '88' && r.request.slice(40, 48) !== '00000000').length;   // a completion at +20
+  // the store init's requests (H-UIINSCAN's or H-UIININIT's 0x88 waits at a site of its own, checked by the scan's bring-up,
+  // and H-JSINIT's 0xa1 on E134 and E139 at its own, checked by test_joystick.mjs; the power manager's requests wait at
+  // their own, checked by its start)
+  const waited = sl.scpu_requests.slice(0, requests.length).filter((r) => !['88', 'a1'].includes(r.request.slice(0, 2)) && r.request.slice(40, 48) !== '00000000').length;   // a completion at +20
   ok(sl.scpu_waits.length === waited && sl.scpu_waits.every((w) => w.rc === 0), `${MODEL}: the requesters' waits return E_OK: ${JSON.stringify(sl.scpu_waits)}`);
   const scan = s.uiin_scan ?? s.uiin_init?.scan ?? null, scans = MODEL_INFO.scpu?.port_scan ?? MODEL === 'E143';   // (H-UIININIT's own scan where the module init runs)
   ok(scans ? scan?.reply === '04880000' && scan.report && before.at(-1) === '0x88' : scan === null && !cmds.includes('0x88'),
@@ -507,10 +508,11 @@ export async function scpuSession() {
   ok(pins.startsWith('r1 s1 r0 s0 q1 r1 q0 r0 r1 r0 r1 q1 '), `${MODEL}: the pins in PER_SCPU's order (r ready, s reset, q request): ${pins}`);
   ok(lab.nk.state(link.tid) === 4 && lab.scpu_dev.state === 'idle' && lab.scpu_dev.powered && !link.open, `${MODEL}: PER_SCPU waits, the sub-CPU idle with its gate open, the channel closed`);
   // the power manager's 0x14 and the battery check's 0x11: taken as the image they are read from does, E143's on E143
-  // and E146, E147's own on E147, refused on E139 and E134 (src/lab/menu.mjs; docs/hle-gaps/4.7.md 4.7.6, 4.7.19,
-  // 4.7.45, 4.7.53)
+  // and E146, E147's own on E147, refused on E139 and E134, whose images are read for the 0xa1 alone (src/lab/menu.mjs;
+  // docs/hle-gaps/4.7.md 4.7.6, 4.7.19, 4.7.45, 4.7.49, 4.7.53)
   const image = ['E143', 'E146'].includes(MODEL) ? 'E143' : MODEL === 'E147' ? 'E147' : null;
-  ok((lab.scpu_dev.image?.body ?? null) === image, `${MODEL}: S-SCPUDEV ${image ? `takes the 0x14 and answers the 0x11 as ${image}'s image` : 'refuses the 0x14 and the 0x11'} (${lab.scpu_dev.image?.body ?? 'none'})`);
+  const read = lab.scpu_dev.image, takes = read?.sources && read.battery ? read.body : null;
+  ok(takes === image && (image !== null || (!read?.sources && !read?.battery)), `${MODEL}: S-SCPUDEV ${image ? `takes the 0x14 and answers the 0x11 as ${image}'s image` : 'refuses the 0x14 and the 0x11'} (${JSON.stringify(read)})`);
   if (MODEL === 'E147') await scpuBlockE147(ok);
   // (a log the body's entry expects is not PER_SCPU's: E147's card's file system asks the SCPU clock first, models.mjs)
   const own = lab.kernel.errors.filter(([c]) => (c >>> 16) === 0x1900 && !EXPECTED_ERRLOG.has(c >>> 0)).map(([c]) => '0x' + c.toString(16));

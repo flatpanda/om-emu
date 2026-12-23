@@ -14,7 +14,8 @@ import { sinkEdid } from './edid.mjs';
 import { Accelerometer } from './acc.mjs';
 import { Storage, STORAGE, SECOND } from './storage.mjs';
 import { SdCard, cardSectors } from './sdcard.mjs';
-import { NativeLens } from './lens.mjs';
+import { NativeLens, lockLens } from './lens.mjs';
+import { lensOf } from './lenses.mjs';
 import { ResNand } from './resnand.mjs';
 import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits, ioexpKeyPath } from './power.mjs';
 import { SCAN_IDLE } from './scpudev.mjs';
@@ -46,7 +47,7 @@ import { Tally } from '../util/tally.mjs';
 import { displayed_windows } from './windows.mjs';
 import { SettingsIds } from './settings_ids.mjs';
 import * as SC from './scene.mjs';
-import { CamApp, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_LEGACY_SCP } from './camapp.mjs';
+import { CamApp, LENS_MOUNT, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_LEGACY_SCP } from './camapp.mjs';
 import { MecCount } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
@@ -1816,11 +1817,21 @@ export class PlaySession extends N.NavSession {
     // the lens on the mount natively (lens.mjs), the default on a body that gives it (models.mjs lens_native) and runs
     // the card's file system, whose NAND access the lens data cache shares (S-LENSNAND); its lock pin switch released
     // in the idle image before the groups are pushed (its entry of the body's UI_IN tables, CONTROLS). Elsewhere, and
-    // with the lens option 'stand-in', S-LENS (camapp.mjs)
+    // with the lens option 'stand-in', S-LENS (camapp.mjs). Either is the lens of the lens model option (lenses.mjs),
+    // or the 12-40 without one
+    this.lens_asked = LENS_MOUNT ? this.lens_model_option() : null;
+    this.lens_model = this.lens_asked ?? lensOf();
+    // (the lens as S-SCENE keeps it, scene.mjs mountLens, for the page before any scene: its status's lens_mount; null
+    // without the option, S-SCENE's focal length and aperture then free)
+    this.lens_mount = this.lens_asked ? SC.mountLens(SC.defaultScene(), this.lens_asked).lens.mount : null;
     const native = this.lens_option() === 'native';
     const llpsw = CONTROLS.find((c) => c.uiin?.[3] === LLPSW)?.uiin ?? null;
     this.lens = MODEL_INFO.lens_native && native && this.storage_runs() ? new NativeLens(this, llpsw) : null;
     if (this.lens) this.lens.lock(this.images);
+    // S-LENS locked on the mount too (models.mjs slens_locked): the application refuses every dial turn while the lens
+    // lock pin switch reads pressed (its CHECK_LLPSW_KEY_IS_NOT_PRESS, docs/hle-gaps/4.7.md 4.7.28 and 4.7.49)
+    this.slens_locked = !this.lens && LENS_MOUNT && !!MODEL_INFO.slens_locked && this.opts.mutant !== 'slens-unlocked';
+    if (this.slens_locked) lockLens(this.images, llpsw);
     // the second card slot (storage.mjs STORAGE.slots, a body with its facts): its card, the host's (env.card2) or
     // none; while the slot is empty its card switch is at the no-card level in the idle image, before the groups are
     // pushed (S-KEYBITS: the level the camera's switch has without a card, docs/hle-gaps/4.8.md 4.8.12)
@@ -1845,7 +1856,8 @@ export class PlaySession extends N.NavSession {
     // S-TOUCHMAP and S-CAFWD do not apply: a lab post besides the application's would be a second touch, and
     // S-CAFWD's answer of 0 kept the GUI's answer from the waiting task, which then forwarded no key (the stop of the
     // native lens until 2026-10-29)
-    this.app_touch = this.lens !== null;
+    // S-LENS locked on the mount turns the condition true as the native lens does (X, E148: the mask's bit 20 clear)
+    this.app_touch = this.lens !== null || this.slens_locked;
   }
   storage_runs() { return !!STORAGE && !envVar(this.env, 'no_storage', 'OM_NO_STORAGE'); }
   // H-RECWB with S-RAWTHUMB and the parameter set natively (src/lab/rec.mjs): env.rec_wb or OM_EMU_REC_WB 'on' (the
@@ -1864,6 +1876,12 @@ export class PlaySession extends N.NavSession {
     const v = envVar(this.env, 'lens', 'OM_EMU_LENS', 'native');
     if (v !== 'native' && v !== 'stand-in') throw new ValueError(`the lens option ${show(v)}: native or stand-in`);
     return v;
+  }
+  // the lens model option (env.lens_model, node's OM_EMU_LENS_MODEL): a key of lenses.mjs, the lens S-LENS or S-LENSMCU
+  // puts on the mount, or null when none is asked for; a body with a built-in lens has none to change
+  lens_model_option() {
+    const v = envVar(this.env, 'lens_model', 'OM_EMU_LENS_MODEL') || null;
+    try { return v === null ? null : lensOf(v); } catch (e) { throw new ValueError(e.message); }
   }
   close() {
     if (this.storage) { const st = this.storage; this.storage = null; st.close(); }
@@ -4170,7 +4188,8 @@ export class PlaySession extends N.NavSession {
       if (typeof want !== 'boolean') throw new ValueError(`scene: liveview ${show(want)}: true or false`);
       c = { ...c }; delete c.liveview;
     }
-    const base = this.scene ?? { ...SC.defaultScene(), liveview: false, captures: [], clips: [], frame_no: 0 };
+    // (a new scene with the lens asked for on the mount, lenses.mjs; without the lens model option, a free thin lens)
+    const base = this.scene ?? { ...(this.lens_asked ? SC.mountLens(SC.defaultScene(), this.lens_asked) : SC.defaultScene()), liveview: false, captures: [], clips: [], frame_no: 0 };
     const next = { ...SC.applySceneChange(base, c), liveview: base.liveview, captures: base.captures, clips: base.clips, frame_no: base.frame_no };
     if (want !== null) next.liveview = want;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-S-SCENE`);
@@ -4356,6 +4375,7 @@ export class PlaySession extends N.NavSession {
       harness_entries: lists, heap, layout: lab.b2_snapshot(), a15: this.a15_status(), a15_frames: this.a15_frames, switches: this.switches,
       eye: lab.sim.read(EYE_WORD, 1)[0], xcpu: lab.xcpu_log ? lab.xcpu_log.length : 0, xcpu_waiting: lab.xcpu_waiting ?? 0,
       ...(this.camapp !== null ? { camapp: this.camapp.status() } : {}),
+      ...(this.lens_mount !== null ? { lens_mount: this.lens_mount } : {}),
       ...(this.scene !== null ? { scene: { ...SC.sceneReport(this.scene), liveview: this.scene.liveview, captures: this.scene.captures.slice(-5), clips: this.scene.clips.slice(-5) } } : {}) };
   }
   // The page's A15 line: the text while the shown frame rests on A15, else the guard's verdict.

@@ -1214,10 +1214,13 @@ lab's stand-ins for its key mapping, request sequences and display-switch re-ent
 
 **Exposure.** The plan runs at the application's start and after each input on the shooting screen, not continuously
 (the camera's LV AE task with its 18 x 18 grids does not run; the live-view statistics seam, hle-gaps/4.2.md §4.2, would
-run it); one lens, the 12-40 at the zoom step nearest the scene's focal length (S-LENSMCU's replies on E143, E146 and
-E147 by default, S-LENS's record elsewhere and with `OM_EMU_LENS=stand-in`) (the lens table `0x506ea4f3` names the
-others, their characteristics are not in the firmware); a dial turn changes the exposure compensation on the native
-lens's sessions (4.7.28); S-LENS's sessions keep the function-execute check's refusal.
+run it); one lens at a time, the 12-40 or the lens asked for (`src/lab/lenses.mjs`, 76 Micro Four Thirds lenses, a
+variable-aperture zoom's widest aperture following the zoom into the plan, hle-gaps/4.4.md 4.4.11), at the zoom step
+nearest the scene's focal length (S-LENSMCU's replies on E143, E146 and E147 by default, S-LENS's record elsewhere and
+with `OM_EMU_LENS=stand-in`) (the lens table `0x506ea4f3` names the lenses, their characteristics are not in the
+firmware); a dial turn changes the exposure on the native lens's sessions (4.7.28) and on E148, whose stand-in lens is
+locked on the mount (4.7.49); the other S-LENS sessions keep the function-execute check's refusal, but E118's, which
+takes its dial turns.
 
 **Verifying modified firmware (2026-11-13, updated 2026-11-14).** What the lab cannot check of a patched build, with its
 owner (`analysis/caduceus-om3/README.md` section 4.4 lists them for the downstream user, section 7 ranks the

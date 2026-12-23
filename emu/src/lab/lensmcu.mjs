@@ -1,9 +1,9 @@
 // S-LENSMCU: the lens's own microcontroller at the far end of the lens serial controller (src/dev/lensssc.mjs;
 // docs/hle-gaps/4.4.md 4.4.2, the evidence), a model of the frames the body's lens driver sends and of the replies its
-// parsers read. The lens is the one S-LENS stood for, the M.Zuiko 12-40mm F2.8 PRO (LENS_1240): its identity, name,
-// focal lengths and apertures are the values S-LENS wrote into the driver's record (I: the lens's published
-// specification), now carried by the protocol's replies; a field the lab has no value for is 0 (A-LENSMCU-1). This
-// module needs no firmware (the tests).
+// parsers read. The lens is one of lenses.mjs, the session's lens model (the M.Zuiko 12-40mm F2.8 PRO by default, the
+// lens S-LENS stood for): its identity, name, focal lengths and apertures at each zoom step are the values S-LENS
+// writes into the driver's record (I: the lens's published specification), here carried by the protocol's replies; a
+// field the lab has no value for is 0 (A-LENSMCU-1). This module needs no firmware (the tests).
 //
 // The seam (what a later model of the lens's firmware puts in its place): frame(f) -> the reply's bytes on the wire
 // (or null for none), f = {cls, code, p1, p2, tx, mode, count, dma} as the controller sees the frame: its header's class,
@@ -47,6 +47,7 @@
 // version. A-LENSMCU-2 (A): the protocol version is 0x130a, the newest the driver tests for (0x50122ad9), with no block
 // mode; which version the 12-40 reports is ?.
 import { FirmwareError } from './errors.mjs';
+import { lensOf, stepOf, apertures, focalOf } from './lenses.mjs';
 
 export class LensError extends FirmwareError {}
 
@@ -56,14 +57,9 @@ const DRIVE_CODES = new Set([0xd0, 0xd1, 0xd2, 0xd7, 0xdc, 0xdd]);
 const hx = (v, n = 2) => (v >>> 0).toString(16).padStart(n, '0');
 export const frameName = (f) => `${hx(f.cls)} ${hx(f.code)} [${hx(f.p1)} ${hx(f.p2)}]${f.tx.length ? ` data ${Array.from(f.tx, (b) => hx(b)).join(' ')}` : ''}`;
 
-// The lens (I: the 12-40mm F2.8 PRO's specification, as S-LENS had it): the ID S-LENS wrote (the lens table entry
-// 0x1019, 0x506ea4f3), its name, the zoom steps' focal lengths in mm and the apertures as APEX x 256 (F2.8 761,
-// F22 2283, the unit 0x5057379f converts), wide open and stopped down at every step
-export const LENS_1240 = Object.freeze({
-  id: [0x00, 0x00, 0x19, 0x10, 0x00, 0x00], name: '12-40mm F2.8 PRO',
-  zoom: [12, 14, 17, 20, 25, 30, 35, 40], ap: [761, 2283],
-  version: 0x130a, clock_khz: 500,
-});
+// the protocol version (A-LENSMCU-2) and the serial clock in kHz the lens reports, the same for every lens of
+// lenses.mjs
+const MCU_VERSION = 0x130a, MCU_CLOCK_KHZ = 500;
 
 // a little-endian writer
 class Out {
@@ -82,7 +78,7 @@ const BYTES_PER_STEP = 1;
 const CHECKED = (cls) => (cls & 0xf0) === 0xc0 || (cls & 0xf0) === 0x80;
 
 export class LensMcu {
-  constructor(lens = LENS_1240) {
+  constructor(lens = lensOf()) {
     this.lens = lens;
     this.zoom = 0;                 // the zoom step the ring is at (S-SCENE's focal length, the nearest step)
     this.frames = [];              // every frame: [name, reply length] (the last ones: PlaySession.trim cuts it)
@@ -91,8 +87,7 @@ export class LensMcu {
   }
   // the zoom ring set to the step nearest focal_mm; true when the step changed
   setFocal(focal_mm) {
-    let z = 0;
-    this.lens.zoom.forEach((fl, i) => { if (Math.abs(fl - focal_mm) < Math.abs(this.lens.zoom[z] - focal_mm)) z = i; });
+    const z = stepOf(this.lens, focal_mm);
     if (z === this.zoom) return false;
     this.zoom = z;
     return true;
@@ -145,7 +140,7 @@ export class LensMcu {
   // 8193 hands the u16 to 0x502b2bcf, which only records it (0xa32caa8c +16, when 0x50126a08 says so); what the
   // fields mean is not read, 0 here (A-LENSMCU-1)
   drive() { return new Out().u16(0).u8(0).u8(0).done(); }
-  version() { return new Out().u16(this.lens.version).u16(this.lens.clock_khz).done(); }
+  version() { return new Out().u16(MCU_VERSION).u16(MCU_CLOCK_KHZ).done(); }
   blockMode() { return new Out().u16(0).u16(0).done(); }
   identity() { return new Out().bytes(this.lens.id, 6).zeros(12).u16(0).done(); }
   functions() { return new Out().u8(0).done(); }
@@ -164,12 +159,13 @@ export class LensMcu {
     const L = this.lens, n = L.zoom.length, k = 0, m = k + 1, o = new Out();
     o.u32(0).bytes(L.id, 6);
     const name = new Array(32).fill(0);
-    for (let i = 0; i < L.name.length && i < 32; i++) name[i] = L.name.charCodeAt(i);
-    o.bytes(name).u8(n).u8(0).u8(BYTES_PER_STEP).u8(0).u8(0).u8(k).u16(L.zoom[0]).u16(L.zoom[n - 1]).zeros(12).u16(0);
+    for (let i = 0; i < L.record.length && i < 32; i++) name[i] = L.record.charCodeAt(i);
+    o.bytes(name).u8(n).u8(0).u8(BYTES_PER_STEP).u8(0).u8(0).u8(k).u16(focalOf(L, 0)).u16(focalOf(L, n - 1)).zeros(12).u16(0);
     const col = (fn) => { for (let i = 0; i < n; i++) o.u16(fn(i)); };
-    col((i) => L.zoom[i]);                                    // +0 the focal length
-    col(() => L.ap[0]); col(() => L.ap[1]);                   // +2, +4
-    col(() => L.ap[0]); col(() => L.ap[1]);                   // +6, +8
+    col((i) => focalOf(L, i));                                // +0 the focal length
+    const ap = (i, k) => apertures(L, i)[k];                  // the step's widest (0) and narrowest (1)
+    col((i) => ap(i, 0)); col((i) => ap(i, 1));               // +2, +4
+    col((i) => ap(i, 0)); col((i) => ap(i, 1));               // +6, +8
     col(() => 0); col(() => 0); col(() => 0);                 // +10, +12, +14
     o.zeros(65).u8(0).u16(0).u16(0).u16(0);
     col(() => 0);                                             // +1776
@@ -189,10 +185,10 @@ export class LensMcu {
   // L_ZMENC), a byte (+9), u16 (+12, read x 5; 0xffff reads -1), u16 the actual aperture (+16, L_APACTnow; its copy
   // at +18 is left alone for this sub-code, bit 0x400), two bytes (+20, +21), 8 u16 for the parameter's bit 1 (+22),
   // and a list of (first parameter, 0 here, + 1) u16 (+40; 0x8000 ends it). The values S-LENS wrote (status 0x8000,
-  // the zoom step, the aperture wide open) and 0 elsewhere (A-LENSMCU-1); another parameter is not decoded
+  // the zoom step, the aperture wide open at that step) and 0 elsewhere (A-LENSMCU-1); another parameter is not decoded
   state(f) {
     if (f.p1 !== 0 || f.p2 !== 6) throw new LensError(`S-LENSMCU: the state frame ${frameName(f)} is not decoded (only [00 06])`);
-    const o = new Out().u32(0x8000).u8(this.zoom).u8(0).u16(0).u16(this.lens.ap[0]).u8(0).u8(0);
+    const o = new Out().u32(0x8000).u8(this.zoom).u8(0).u16(0).u16(apertures(this.lens, this.zoom)[0]).u8(0).u8(0);
     o.zeros(16);                                          // the parameter's bit 1: 8 u16
     o.u16(0);                                             // the list: one entry
     return o.done();

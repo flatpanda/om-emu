@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import vm from 'node:vm';
-import { cardPanelSteps, shutterSync, SHUTTERS, createHoldLatch, isHoldableControl, fwKeyControls } from '../web/ui.mjs';
+import { cardPanelSteps, shutterSync, cameraShutter, SHUTTERS, createHoldLatch, isHoldableControl, fwKeyControls } from '../web/ui.mjs';
 import { BODY_CONTROLS, BODY_ALIASES } from '../src/lab/playui.mjs';
 import { defaultScene, applySceneChange, sceneReport } from '../src/lab/scene.mjs';
 
@@ -217,8 +217,8 @@ export async function webSelftestUnits() {
   }
   for (const ev of [12, 6, 18]) {
     const ex = report({ ev, shutter_s: 1 / 125 }).exposure, got = shutterSync(ex, shOpts);
-    ok(ex.mode === 'auto' && got.value === '' && got.disabled === true && got.text === `auto 1/${Math.round(1 / ex.shutter_s)}`,
-      `shutterSync auto at EV ${ev}: the 'auto' entry, disabled, the computed time shown: ${JSON.stringify(got)}`);
+    ok(ex.mode === 'auto' && got.value === '' && got.disabled === true && got.text === `auto ${cameraShutter(ex.shutter_s)}`,
+      `shutterSync auto at EV ${ev}: the 'auto' entry, disabled, the computed time shown as the camera's screen writes it: ${JSON.stringify(got)}`);
   }
 
   // 3. Behavioral test A: closed panel, default tab, normal Take out -> Put in round-trip

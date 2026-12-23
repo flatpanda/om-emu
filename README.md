@@ -90,6 +90,8 @@ node emu/bin/fetch-fw.mjs --check      # verify what is on disk again, change no
 emu/play.sh                            # the interactive player, opened in your default browser
 emu/play.sh --model list               # the bodies, their firmware versions, whether each is on disk
 emu/play.sh --model E146               # another body (its firmware is fetched on first use)
+emu/play.sh --lens list                # the 76 lenses and their keys
+emu/play.sh --lens 12-50               # a given lens (any part of a key that only one lens has)
 emu/play.sh --no-browser               # print the player's localhost URL instead of opening it
 ```
 
@@ -98,6 +100,10 @@ checks its digest, and unpacks the two blocks the lab reads (and, for the OM-1, 
 `unpacked/<code>/` with the JavaScript unpacker. The API serves only each body's latest release, so a release newer
 than the one pinned in `BLOBS.sha256` is refused. With the files in place, `sha256sum --ignore-missing -c BLOBS.sha256`
 checks them independently.
+
+`--lens list` prints the lenses the lab can mount, by brand, each with its key. They are defined in
+[emu/src/lab/lenses.mjs](emu/src/lab/lenses.mjs) (`TABLE`), with their apertures and where those come from, and both
+player pages list them in their lens menu.
 
 The player serves its page and API on `127.0.0.1` only. It can also run entirely in the browser, with the lab in a
 Web Worker and no server of its own, as on [the published site](https://flatpanda.github.io/om-emu/). To run that

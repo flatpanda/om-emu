@@ -186,6 +186,7 @@ import { packRegs } from './sim.mjs';
 import { pack, unpack } from '../util/bytes.mjs';
 import { hex, hex8 as h8 } from '../util/hex.mjs';
 import * as SC from './scene.mjs';
+import { lensOf, stepOf, apertures, focalOf, varies } from './lenses.mjs';
 import { jpegOfFrame } from './jpeg.mjs';
 import { HlsMedia, MEDIA_NO_MOUNT, MEDIA_NOT_PRESENT, MEDIA_OK } from './media.mjs';
 import { SubjectFrames } from './subject.mjs';
@@ -235,17 +236,25 @@ import { C3dStandIn } from './c3d.mjs';
 //              the synchronous getNumber (5) and getStillInfo (3) are answered from the image shown where PlyCom asks no
 //              component, the histogram (7) as empty
 //   S-LENS     (unless the lens runs natively, the default on E143, E146 and E147: src/lab/lens.mjs and S-LENSMCU,
-//              docs/hle-gaps/4.4.md 4.4.2, 4.4.3; OM_EMU_LENS=stand-in takes S-LENS there) a lens on the mount, the M.Zuiko 12-40mm F2.8 PRO: lens 0's attach
+//              docs/hle-gaps/4.4.md 4.4.2, 4.4.3; OM_EMU_LENS=stand-in takes S-LENS there) a lens on the mount, the
+//              M.Zuiko 12-40mm F2.8 PRO or the lens asked for (OM_EMU_LENS_MODEL, one of src/lab/lenses.mjs's 76
+//              Micro Four Thirds lenses): lens 0's attach
 //              flag (0xa32d4b9a, read by 0x50126a20) and its data-valid flag (0xa32d4b98, 0x50126a08) are 1, so getLensConnection (0x504106f8) answers 1 and
 //              the application leaves MF (S-AF on the screen, the AF target shown). Its record is the one the lens
 //              driver's init (0x502ac2ce) points 0xa32caa8c at (static 0xa3193780), filled as the driver fills it: the
 //              current STATE, CHARACTER and zoom-entry copies (0x502ac60b 0/1/2) written, then committed by the driver's
 //              own 0x502ac838 and 0x502acb96, the zoom entries 1..n-1 written at +1164 + 16 i; the field names and
 //              widths are the record dump's (0x50118662 STATE, 0x50118ab7 CHARACTER, 0x50118d20 CHARACTER_ZM). The
-//              values are I (the lens's published specification: 12-40 mm, F2.8-F22, as APEX x 256 apertures, 761 and
-//              2283, the unit 0x5057379f converts; the zoom steps LENS_ZOOM); the lens ID is the entry 0x1019 of the
-//              lens table (0x506ea4f3). The driver's derived values then run natively (0x502a63c2 apertures,
-//              0x50129a3e / 0x50129980 / 0x501299a2 focal lengths). No focus confirmation is drawn after END_FOCUS.
+//              values are I (the lens's published specification and measured widest apertures, lenses.mjs: the
+//              12-40's 12-40 mm, F2.8-F22, as APEX x 256 apertures, 761 and 2283, the unit 0x5057379f converts, at
+//              every zoom step; a variable-aperture zoom's widest aperture per step; the record name in the style of
+//              the brand's EXIF LensModel; focal lengths in whole mm); the lens ID is its entry of the lens table
+//              (0x506ea4f3: the 12-40's 0x1019, the 12-50's 0x1010; exiftool's LensType). The driver's derived values
+//              then run natively (0x502a63c2 apertures, 0x50129a3e / 0x50129980 / 0x501299a2 focal lengths). At a zoom
+//              change (S-SCENE's focal length, the nearest step) the step is written and committed and the focal length
+//              derived again; for a variable-aperture zoom the aperture wide open there and the step's zoom entry are
+//              written too and every derived value runs again, so the exposure plan opens no wider than the step's
+//              widest aperture (docs/hle-gaps/4.4.md 4.4.11). No focus confirmation is drawn after END_FOCUS.
 //              Set before CA_MAIN starts
 //   S-ZOOMNO   (E129 and E132, the TG-5: fact lens.focal's zoom, src/fw/facts.mjs builtinFocal, which names the
 //              addresses: they are the TG-5's own, not E143's for the port) the built-in lens's zoom number byte is 1,
@@ -857,8 +866,9 @@ const LENS_COMMIT_STATE = A(0x502AC838), LENS_COMMIT_CHARACTER = A(0x502ACB96);
 // the record's zoom table, 16 bytes a step (src/fw/facts.mjs lensZoomTable: E143's 1164, the E144 family's 1156)
 const lensZoomTable = () => fact('lens_record.zoom_table', LENS_ZOOM_TABLE_E143);
 const LENS_DERIVE = [A(0x502A63C2), A(0x50129A3E), A(0x50129980), A(0x501299A2)], LENS_FOCAL_NOW = A(0x50129980);
-const LENS_ID = [0x00, 0x00, 0x19, 0x10, 0x00, 0x00], LENS_NAME = '12-40mm F2.8 PRO';
-const LENS_ZOOM = [12, 14, 17, 20, 25, 30, 35, 40], LENS_AP = [761, 2283];    // mm; APEX x 256 (F2.8, F22)
+// (the lens S-LENS mounts: the session's lens model, lenses.mjs, the 12-40mm F2.8 PRO by default; the record's name
+// field is 32 bytes)
+const LENS_NAME_BYTES = 32;
 // S-LENS: the focus distance's place in the state block, a u32 in mm, where a body gives it (src/fw/models.mjs
 // lens_focus: E118's +8, the evidence there); null elsewhere, where S-LENS keeps no focus distance
 const LENS_FOCUS = MODEL_INFO.lens_focus ?? null;
@@ -866,6 +876,9 @@ const LENS_FOCUS = MODEL_INFO.lens_focus ?? null;
 const BV_OBJECTS = [0xC12A, 0xC0BA, 0xC0CA], PROP_SET = A(0x5004188B), EXPOSE_CALC = A(0x50597E82);
 // (the plan's Tv, Sv and Av: E143's offsets, or a body's own where it gives them, src/fw/models.mjs ae_plan: E118's)
 const AE_PLAN = A(0x62A919DC), PLAN = MODEL_INFO.ae_plan ?? { tv: 6, sv: 10, av: 14 }, STATE_SHOOTING = 0x0108;
+// the GUI's screens that pick the ART filter or the scene over the live view, where a body's mode dial at ART or SCN
+// lands and stays until OK (SS_MENU_LV's states, by the build's own names: E148 0x040f..0x0412, 0x0419 and 0x041a)
+const MODE_PICK_STATE = /\/ID_ST_(ART_SELECT|SCN_SELECT|SCN_TOP)_MODE_/;
 // S-ANIMATION: the event that ends a GUI animation state, where a body gives it (src/fw/models.mjs animation_end: E118's,
 // the evidence there); null elsewhere, where nothing is posted
 const ANIMATION_END = MODEL_INFO.animation_end ?? null;
@@ -1048,7 +1061,7 @@ export const CAMAPP_STAND_INS = {
   "S-PDT": "the PDT / TRC unit (src/dev/pdt.mjs, board pdt): its registers as storage (the common page's resets and LLF tables, each engine's control words, parameters and results; any other address a bus error), a start of either engine (+0x2018 / +0x3018 bit 0) refused while the unit or the engine is held in reset, keeping the parameter image written since the last start (the debug API's pdt op), setting the result registers from the lab's words (none in a session: no camera flow the lab runs starts an engine) and completing after 2 ms of lab time (A-PDT-1) with status bit 0 (write 1 to clear) and IRQ 279 (PDT) or 278 (TRC), delivered by the lab through CPU 3's handler; neither engine's computation runs (docs/om1-subject-spec.md 5.8)",
   "S-EMS1": "the EMS1 engine of the camera front end (src/dev/ems1.mjs, board ems1): its registers as storage (the state, start, control and channel words, the common parameters, the five area channels' registers of the driver's table 0x602a3820, the power words, the clock tables, the four look-up tables, which read back what was written; any other address a bus error), the status write 1 to clear, a start (+0x008 with a channel's run bit 5k + 4, while the state word is 0) keeping the parameter image written since the last start (the debug API's ems1 op) and completing after 1 ms of lab time (A-EMS1-1) with each run channel's status bit and IRQ 276; the result RAMs read the lab's words (none) or 0; a nonzero block trigger is refused; nothing is written to memory: the engine's computation (its motion, statistics and correlation outputs by DMA) does not run. No camera flow the lab runs makes an EMS1 job: test_mdet.mjs runs the firmware's driver on it (docs/om1-subject-spec.md 2.4, 5.9)",
   "S-DML": "the DML engine (src/dev/dml.mjs, board dml): its registers as storage, the power words, a start (+0x010 = 1) that keeps the register image written since the last one (the debug API's dml op), zeroes the 9 classes of 32 records at (+0x1118) << 4, writes the records the lab gives (on E143 with S-TAKEMDET: S-SCENE's subjects of the offer's kind, each of them, placed in MDET's 640 x 480 frame through DISP_FRAME's own transform taken back, subject.mjs frames(), as body records of class 0 and the parts S-SCENE names at their own boxes in their class of the group, the racer's helmet in class 2 (part 2, I), all with score 0x0e00, mdet.mjs; MDET's own combination pairs each part with its body, docs/om1-subject-spec.md 5.6) and completes after 10 ms of lab time (A-DML-1) with status bit 14 (write 1 to clear) and IRQ 285; the network does not run",
-  "S-LENS": "(unless the lens runs natively: the default on E143, E146 and E147, S-LENSMCU; OM_EMU_LENS=stand-in for S-LENS there) a lens on the mount, the M.Zuiko 12-40mm F2.8 PRO: lens 0's attach and data-valid flags (0xa32d4b9a, 0xa32d4b98) are 1 and its record (0xa32caa8c -> the driver's static 0xa3193780) is filled through the driver's current copies and its own commits 0x502ac838 / 0x502acb96, the zoom entries at +1164; the field layout is the record dump's (0x50118662, 0x50118ab7, 0x50118d20), the values I (12-40 mm, F2.8-F22 as APEX x 256 761 / 2283); the driver's derived apertures and focal lengths run natively; the lens-ready byte 0xa32d4b94 is 1 (0x50127ba2 answers 1, not 0x21, which DISP_FRAME requires, I); set before the application starts",
+  "S-LENS": "(unless the lens runs natively: the default on E143, E146 and E147, S-LENSMCU; OM_EMU_LENS=stand-in for S-LENS there) a lens on the mount, the session's lens model (src/lab/lenses.mjs, OM_EMU_LENS_MODEL or the page's lens_model: the M.Zuiko 12-40mm F2.8 PRO by default, or another of its Micro Four Thirds lenses): lens 0's attach and data-valid flags (0xa32d4b9a, 0xa32d4b98) are 1 and its record (0xa32caa8c -> the driver's static 0xa3193780) is filled through the driver's current copies and its own commits 0x502ac838 / 0x502acb96, the zoom entries at +1164; the field layout is the record dump's (0x50118662, 0x50118ab7, 0x50118d20), the values I (the 12-40's 12-40 mm, F2.8-F22 as APEX x 256 761 / 2283; a variable-aperture zoom's widest aperture per zoom step, measured or estimated between measured focal lengths); the driver's derived apertures and focal lengths run natively, the focal length again at each zoom step S-SCENE's focal length moves to, and for a variable-aperture zoom all of them with that step's aperture wide open and zoom entry, so the exposure plan opens no wider than the lens there; the lens-ready byte 0xa32d4b94 is 1 (0x50127ba2 answers 1, not 0x21, which DISP_FRAME requires, I); set before the application starts",
   "S-ZOOMNO": "(E129 and E132, the TG-5) the built-in lens's zoom number byte (fact lens.focal's zoom.word) is 1, the wide end, as the lens module's variable init (zoom.init, which the boot's lens init calls, D) stores it first; the init itself is not run, as it goes on to divide by a rate the lab leaves 0 (X). The focal length getter the EXIF set calls then runs natively at a capture and the picture's record carries its 4.5 mm (docs/model-survey.md finding 158); the lab moves no zoom. Set before the application starts",
   "S-ANIMATION": "(camapp 1, a body that gives animation_end: E118) the end of a GUI animation: in SS_MENU_LV/ID_ST_ANIMATION the lab posts the body's EVT_END_ANIMATION (E118 0x9ac9) through GESetEvent, which no HLS display component's completion posts here (src/fw/models.mjs animation_end; docs/hle-gaps/4.1.md 4.1.50)",
   "S-EXPOSE": "the brightness the exposure plan follows: the AE result objects 0xc12a / 0xc0ba / 0xc0ca (the AE result writer 0x50596187 copies them from EXP's result record, in the callback TAKE_EXPOSE puts in its AE request to EXP; one per metering mode, I; read natively only by the plan and the application's get by index, docs/hle-gaps/4.2.md 4.2.2) set through the property setter 0x5004188b to the scene's BV = (EV100 - 5) x 256 (S-SCENE's scene, else its default EV 12), the zoom step nearest its focal length; take_expose_calculate 0x50597e82 runs natively, once the application has started on the shooting screen (else, as on --take native, where the GUI reaches it only after TAKE's power-on through start, at the first pump that finds it there: docs/hle-gaps/4.1.md 4.1.32; the mutant no-exposeshoot keeps the start's call alone) and after each input on the shooting screen; its plan (0x62a919dc +6 Tv, +10 Sv, +14 Av) is the shutter, aperture and ISO the screen shows and, in S-SCENE's auto, the live view's and the captures' exposure. The camera meters the live view continuously (EXP's AE requests, not run: the lab never reaches the through start's request, and posted by hand it stops before the callback, docs/hle-gaps/4.2.md 4.2.2)",
@@ -1317,27 +1330,40 @@ export class CamApp {
   }
   // S-LENS applies on a body with a lens mount whose lens does not run natively (play.mjs lens, lens.mjs)
   slens() { return LENS_MOUNT && !this.s.lens; }
-  // S-LENS: the 12-40 mounted (see S-LENS above)
+  // the lens S-LENS mounts: the session's lens model (play.mjs lens_model, lenses.mjs), the 12-40 when none is asked
+  // for
+  lens_spec() { return this.s.lens_model ?? lensOf(); }
+  // S-LENS: a zoom entry, the step z's focal length and apertures, at `at` (L_FLenc, L_APmin, L_APmax, L_APACTmin,
+  // L_APACTmax: the widest and the narrowest aperture twice, APEX x 256)
+  lens_entry(at, z) {
+    const L = this.lens_spec(), sim = this.s.lab.sim, [wide, narrow] = apertures(L, z);
+    sim.write(at, pack('<H', focalOf(L, z)));
+    for (let k = 0; k < 4; k++) sim.write(at + 2 + 2 * k, pack('<H', k % 2 ? narrow : wide));
+  }
+  // S-LENS: the lens mounted (see S-LENS above), at its wide end
   lens_mount() {
-    const lab = this.s.lab, sim = lab.sim;
+    const lab = this.s.lab, sim = lab.sim, L = this.lens_spec();
     const u16 = (v) => pack('<H', v & 0xFFFF);
+    if (L.record.length >= LENS_NAME_BYTES) throw new FirmwareError(`S-LENS: the lens name ${JSON.stringify(L.record)} does not fit the record's ${LENS_NAME_BYTES} bytes with its end`);
+    const [wide] = apertures(L, 0);
     sim.write(LENS_VALID, Uint8Array.of(1));
     const record = lensStatic();
     sim.write(LENS_RECORD, pack('<I', record));
     sim.write(LENS_STATE, pack('<I', 0x8000));                    // L_STATUS_M
-    sim.write(LENS_STATE + 12, u16(LENS_AP[0]));                  // L_APACTnow
-    sim.write(LENS_STATE + 14, u16(LENS_AP[0]));                  // L_APACTnow(infinity)
-    sim.write(LENS_CHARACTER + 4, Uint8Array.from(LENS_ID));      // L_ID[]
-    sim.write(LENS_CHARACTER + 10, Uint8Array.from(LENS_NAME, (c) => c.charCodeAt(0)));   // L_NAME[]
-    sim.write(LENS_CHARACTER + 42, Uint8Array.of(LENS_ZOOM.length));                     // L_ZMENCdiv: the zoom entries
-    sim.write(LENS_CHARACTER + 48, u16(LENS_ZOOM[0]));            // L_FLwide
-    sim.write(LENS_CHARACTER + 50, u16(LENS_ZOOM.at(-1)));        // L_FLtele
-    const entry = (at, fl) => { sim.write(at, u16(fl)); for (let k = 0; k < 4; k++) sim.write(at + 2 + 2 * k, u16(LENS_AP[k % 2])); };
-    entry(LENS_ZOOM_ENTRY, LENS_ZOOM[0]);                         // L_FLenc, L_APmin, L_APmax, L_APACTmin, L_APACTmax
+    sim.write(LENS_STATE + 12, u16(wide));                        // L_APACTnow: wide open
+    sim.write(LENS_STATE + 14, u16(wide));                        // L_APACTnow(infinity)
+    sim.write(LENS_CHARACTER + 4, Uint8Array.from(L.id));         // L_ID[]
+    const name = new Uint8Array(LENS_NAME_BYTES);                 // L_NAME[], its end and the rest 0
+    name.set(Array.from(L.record, (c) => c.charCodeAt(0)));
+    sim.write(LENS_CHARACTER + 10, name);
+    sim.write(LENS_CHARACTER + 42, Uint8Array.of(L.zoom.length));  // L_ZMENCdiv: the zoom entries
+    sim.write(LENS_CHARACTER + 48, u16(focalOf(L, 0)));           // L_FLwide
+    sim.write(LENS_CHARACTER + 50, u16(focalOf(L, L.zoom.length - 1)));  // L_FLtele
+    this.lens_entry(LENS_ZOOM_ENTRY, 0);                          // the current zoom entry: the wide end's
     lab.call(LENS_COMMIT_STATE, null, null, null, 200000);
     lab.call(LENS_COMMIT_CHARACTER, null, null, null, 200000);
     const table = lensZoomTable();
-    LENS_ZOOM.forEach((fl, i) => { if (i) entry(record + table + 16 * i, fl); });
+    L.zoom.forEach((fl, i) => { if (i) this.lens_entry(record + table + 16 * i, i); });
     this.zoom = 0;
     this.focus_mm = null;
     for (const f of LENS_DERIVE) lab.call(f, null, null, null, 200000);
@@ -1347,7 +1373,7 @@ export class CamApp {
   // a mm; the wide end's 4.5 mm on the three, X, the lab moving no zoom); null where neither is (none of the 19)
   lens_focal() {
     if (this.s.lens) return this.s.lens.mcu.focal();
-    if (this.slens()) return LENS_ZOOM[this.zoom];
+    if (this.slens()) return this.lens_spec().zoom[this.zoom];
     if (!LENS_FOCAL) return null;
     return (this.s.lab.call(LENS_FOCAL.getter, null, null, null, 2000000).d0 >>> 0) / 100;
   }
@@ -1360,17 +1386,25 @@ export class CamApp {
     const b = lab.sim.read(rec, CLOCK_RECORD);
     return { date: [b[0] | b[1] << 8, b[2], b[3], b[4], b[5], b[6]], status: b[CLOCK_STATUS] | b[CLOCK_STATUS + 1] << 8 };
   }
-  // S-LENS: the zoom step nearest focal_mm (L_ZMENC), committed, and the driver's current focal length again
+  // S-LENS: the zoom step nearest focal_mm (L_ZMENC), committed, and the driver's current focal length again. A
+  // variable-aperture zoom reports with it the aperture wide open at that step (L_APACTnow) and the step's zoom entry,
+  // and the driver's apertures and focal lengths are all derived again (LENS_DERIVE), so its widest aperture follows
   lens_zoom(focal_mm) {
     const lab = this.s.lab;
     if (this.s.lens) { this.s.lens.zoom(focal_mm); return; }        // the native lens: its zoom ring (lens.mjs)
     if (!LENS_MOUNT) return;
-    let z = 0;
-    LENS_ZOOM.forEach((fl, i) => { if (Math.abs(fl - focal_mm) < Math.abs(LENS_ZOOM[z] - focal_mm)) z = i; });
+    const z = stepOf(this.lens_spec(), focal_mm);
     if (z === this.zoom) return;
+    const L = this.lens_spec(), moves = varies(L);
     lab.sim.write(LENS_STATE + 4, Uint8Array.of(z));
+    if (moves) {
+      const wide = pack('<H', apertures(L, z)[0]);
+      lab.sim.write(LENS_STATE + 12, wide);
+      lab.sim.write(LENS_STATE + 14, wide);
+      this.lens_entry(LENS_ZOOM_ENTRY, z);
+    }
     lab.call(LENS_COMMIT_STATE, null, null, null, 200000);
-    lab.call(LENS_FOCAL_NOW, null, null, null, 200000);
+    for (const f of moves ? LENS_DERIVE : [LENS_FOCAL_NOW]) lab.call(f, null, null, null, 200000);
     this.zoom = z;
   }
   // S-LENS: the scene's focus distance in the driver's state block (LENS_FOCUS), committed to the record, where the
@@ -1384,11 +1418,17 @@ export class CamApp {
     lab.call(LENS_COMMIT_STATE, null, null, null, 200000);
     this.focus_mm = mm;
   }
+  // Whether the GUI is on a screen the camera plans its exposure on: the shooting screen, or the live view under the
+  // choice of the ART filter or the scene (docs/hle-gaps/4.4.md 4.4.12)
+  exposes() {
+    const lab = this.s.lab, st = lab.state();
+    return st === STATE_SHOOTING || (this.s.opts.mutant !== 'no-exposepick' && MODE_PICK_STATE.test(lab.state_names.get(st) ?? ''));
+  }
   // S-EXPOSE: the camera's exposure plan for the scene's brightness; null before the application has started or off
-  // the shooting screen (the last plan stays)
+  // the screens it plans on (exposes; the last plan stays)
   expose() {
     const s = this.s, lab = s.lab;
-    if (!this.started || lab.state() !== STATE_SHOOTING) return this.plan ?? null;
+    if (!this.started || !this.exposes()) return this.plan ?? null;
     const sc = s.scene ?? SC.defaultScene();
     this.lens_zoom(sc.lens.focal_mm);
     if (s.opts.mutant !== 'no-lens-focus') this.lens_focus(sc.lens.focus_m);

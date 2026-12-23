@@ -19,6 +19,12 @@
 // - GET / serves opts.page (bytes, with __POSTER__ replaced) when given, else 404.
 // - /api/pagetest hands the body to opts.onPagetest instead of writing <out>/pagetest.json (an error it throws escapes
 //   the handler).
+// - /api/lens: GET answers the lens asked for (the session's lens model, '' for none: the 12-40, the scene's zoom
+//   free), whether the body has a lens mount and the lenses of src/lab/lenses.mjs; POST {lens} changes the lens through
+//   the host (opts.onLens(key), which restarts the server with it, or without one for ''): 400 for a key the catalogue
+//   does not have, the document again for the lens on the mount, 409 on a body with a built-in lens or with the host's
+//   reason, 501 when the host cannot restart (no opts.onLens: the browser's Worker, whose start options pick the lens),
+//   else {lens, switching: true}, the session stopping as for /api/quit.
 // - /api/model: GET answers the run's model and the models
 //   (src/fw/modeldoc.mjs modelDoc); POST {model} switches the host to another model: 400 for a code MODELS does not
 //   have, the document again for the run's own, 501 when the host cannot switch (no opts.onSwitch: the browser's
@@ -30,7 +36,8 @@
 //   ({id, ok, ...}) once it ran, or after ?timeout=S (default 300) {ok: false, error: {type: 'Timeout'}}; an input the
 //   Player refused before the route (no session) answers {ok: false, error: {type: 'Refused', message}}.
 // - GET /api/session: what the session was started with that the page cannot change: the host's opt-ins
-//   (opts.session: {host, lens (the lens option: 'native', the default, or 'stand-in'), nvram (where S-NVRAM keeps the
+//   (opts.session: {host, lens (the lens option: 'native', the default, or 'stand-in'), lens_model and lens_name (the
+//   lens asked for, src/lab/lenses.mjs: its key and name, or null), nvram (where S-NVRAM keeps the
 //   camera's state: a file, the browser's OPFS or a --replay's log; or null), card (where the card is kept between
 //   sessions, or null: in memory), card_size (a new
 //   card's capacity in GiB, or null: the default 8 GiB SDHC card; above 32 an SDXC card, src/lab/sdcard.mjs), and
@@ -55,8 +62,9 @@
 // The host calls notify() after every published status, frame and sound and when the Player stops,
 // and onFrame(w, h, raw, meta) from the Player's env.onFrame, which keeps the newest composite for /api/frame.
 // Worker-safe.
+import { LENSES } from './lenses.mjs';
 import { controlsDoc, screensDoc, STAND_INS, BODY_CONTROLS } from './playui.mjs';
-import { CAMAPP_STAND_INS } from './camapp.mjs';
+import { CAMAPP_STAND_INS, LENS_MOUNT } from './camapp.mjs';
 import { jsonType } from './player.mjs';
 import { CONTROLS, apply_uiin_layout, rotateOn } from './play.mjs';
 import { decimalInt, decimalNumber } from '../util/parse.mjs';
@@ -225,13 +233,14 @@ export class PlayApi {
     }
     if (path === '/api/log') return this.send(200, { inputs: [...pl.log] });
     if (path === '/api/model') return this.send(200, modelDoc(MODEL));
+    if (path === '/api/lens') return this.send(200, this.lensDoc());
     if (path === '/api/session') return this.send(200, this.sessionDoc());
     if (path === '/api/card' || path === '/api/card/file' || path === '/api/card/image') return this.card(path, args);
     return this.send(404, { error: 'not found' });
   }
   sessionDoc() {
     const a = this.player.a;
-    return { host: null, lens: 'native', nvram: null, card: null, card_size: null, ...(this.opts.session ?? {}), hdmi: a.hdmi ?? 'off', audio: a.audio ?? 'auto', rotate: rotateOn(a.rotate) ? 'on' : 'off', debug_api: !!a.debug_api,
+    return { host: null, lens: 'native', lens_model: null, lens_name: null, nvram: null, card: null, card_size: null, ...(this.opts.session ?? {}), hdmi: a.hdmi ?? 'off', audio: a.audio ?? 'auto', rotate: rotateOn(a.rotate) ? 'on' : 'off', debug_api: !!a.debug_api,
       ...((a.creative_dial ?? null) !== null ? { creative_dial: a.creative_dial } : {}), card_image: !!this.opts.cardImage };
   }
   // /api/controls' live rows as the model's UI_IN tables wire them (plus per-body control labels/names from BODY_CONTROLS):
@@ -359,7 +368,25 @@ export class PlayApi {
         return this.send(200, { model: code, switching: true });
       });
     }
+    if (path === '/api/lens') {
+      const key = isDict(body) ? body.lens : undefined;
+      if (typeof key !== 'string' || (key !== '' && !Object.hasOwn(LENSES, key))) return this.send(400, { error: 'lens' });
+      const doc = this.lensDoc();
+      if (key === doc.lens) return this.send(200, doc);
+      if (!LENS_MOUNT) return this.send(409, { error: 'lens', reason: `${MODEL} has a built-in lens: no lens to change` });
+      if (!this.opts.onLens) return this.send(501, { error: 'lens' });
+      return Promise.resolve(this.opts.onLens(key)).then((why) => {
+        if (why) return this.send(409, { error: 'lens', reason: why });
+        this.quit();
+        return this.send(200, { lens: key, switching: true });
+      });
+    }
     return this.send(404, { error: 'not found' });
+  }
+  // GET /api/lens: the lens asked for (the session's lens model, src/lab/lenses.mjs, or ''), whether the body has a
+  // lens mount, and the lenses a POST /api/lens may put there (the host restarts the server with it)
+  lensDoc() {
+    return { lens: this.opts.session?.lens_model ?? '', mount: LENS_MOUNT, lenses: Object.values(LENSES).map((L) => ({ key: L.key, brand: L.brand, name: L.name })) };
   }
   // queued, no stop here: the loop always runs it, after the inputs before it
   quit() {

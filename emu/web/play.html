@@ -9,6 +9,7 @@
 <body>
 <div class="wrap">
 <h1>OM-Emu <select id="model" aria-label="camera model" title="The camera model: another one restarts the play server on it" disabled></select>
+  <select id="lens" aria-label="lens on the mount" title="The lens on the mount (src/lab/lenses.mjs): another one restarts the play server with it, on the same camera model. No lens asked for: the 12-40mm F2.8 PRO on the mount, the scene's focal length and aperture free" disabled hidden></select>
   <small id="sub"></small><small class="refused" id="modelnote"></small></h1>
 
 <div class="cam" id="cam">
@@ -120,6 +121,8 @@
     <label><span>Brightness</span><input id="sc-ev" type="range" min="-2" max="18" step="0.5" value="12"><output></output></label>
     <h4>Lens</h4>
     <label><span>Focal length</span><input id="sc-focal" type="range" min="8" max="150" step="1" value="25"><output></output></label>
+    <div class="lensinfo" id="sc-lens" hidden></div>
+    <div class="lensinfo" id="sc-apnote" hidden>aperture set by the camera: at A and M, turn its dials</div>
     <label><span>Aperture</span><select id="sc-ap"></select><output></output></label>
     <label><span>Focus</span><input id="sc-focus" type="range" min="0" max="100" step="1" value="42"><output></output></label>
     <label><span>AF point x</span><input id="sc-afx" type="range" min="0" max="1" step="0.01" value="0.5"><output></output></label>
@@ -250,10 +253,52 @@ $('model').onchange = async (e) => {
   $('ovl').textContent = `the play server did not come back on ${label} within 60 s (see its terminal)`;
 };
 
+// ---- the lens (GET /api/lens): the picker, shown on a body with a lens mount. A pick is POST /api/lens: the server
+// stops the session and restarts with that lens on the same model (or answers why not); the page reloads once it is
+// back
+let LENS = null;
+// a lens change restarts the server and the page reloads into a new session, which has no scene: the page keeps its
+// scene (null without one) in sessionStorage under CARRY and, once the new session runs, sends its inputs with the zoom
+// at the new lens's shortest focal length (ui.mjs restoreScene, sceneCarry)
+const CARRY = 'om-emu-scene-carry';
+function showLens(d) {
+  LENS = d;
+  const sel = $('lens');
+  const brands = [...new Set(d.lenses.map((l) => l.brand))];   // one group per brand, in the catalogue's order
+  sel.innerHTML = '<option value="">no lens asked for</option>' + brands.map((b) => `<optgroup label="${esc(b)}">` + d.lenses.filter((l) => l.brand === b)
+    .map((l) => `<option value="${esc(l.key)}">${esc(l.name)}</option>`).join('') + '</optgroup>').join('');
+  sel.value = d.lens; sel.hidden = !d.mount; sel.disabled = !d.mount;
+}
+$('lens').onchange = async (e) => {
+  const key = e.target.value, label = key ? `the ${e.target.selectedOptions[0].textContent}` : 'no lens asked for';
+  e.target.value = LENS.lens;                   // until the server has taken the change
+  $('modelnote').textContent = '';
+  let r, d;
+  try { r = await fetch('/api/lens', { method: 'POST', headers: H, body: JSON.stringify({ lens: key }) }); d = await r.json(); }
+  catch (err) { d = { reason: err.message }; }
+  if (!d.switching) {
+    if (r?.status !== 200) { $('modelnote').textContent = `no change to ${label}: ${d.reason || d.error}`; ui.note(`no change to ${label}: ${d.reason || d.error}`); }
+    return;
+  }
+  switching = true; ui.stop();
+  try { sessionStorage.setItem(CARRY, JSON.stringify(ui.carryScene())); } catch (_) { /* no storage: the scene is not carried */ }
+  $('model').disabled = true; $('lens').disabled = true;
+  $('ovl').textContent = `changing to ${label}: the play server restarts with it (see its terminal)`; $('screen').classList.add('show-ovl');
+  for (const t0 = performance.now(); performance.now() - t0 < 60000;) {
+    await sleep(500);
+    try { if ((await (await ui.api('/api/lens')).json()).lens === key) { location.reload(); return; } } catch (_) { /* restarting */ }
+  }
+  $('ovl').textContent = `the play server did not come back with ${label} within 60 s (see its terminal)`;
+};
+
 (async function init() {
   try {
     showModel(await (await ui.api('/api/model')).json());
+    showLens(await (await ui.api('/api/lens')).json());
     await ui.start();
+    let carry = null;                           // after a lens change: {scene} the page had (live view, brightness, ...)
+    try { carry = JSON.parse(sessionStorage.getItem(CARRY) || 'null'); sessionStorage.removeItem(CARRY); } catch (_) { /* none */ }
+    if (carry && typeof carry === 'object' && Object.hasOwn(carry, 'scene')) ui.restoreScene(carry);
   } catch (e) { $('ovl').textContent = 'cannot reach the play server (wrong token?)'; $('screen').classList.add('show-ovl'); }
 })();
 </script>

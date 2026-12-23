@@ -1,8 +1,8 @@
 // S-K3IMG and the display switch on the kind-3 VSC (the E118 family; src/lab/display.mjs live_view_k3, src/lab/play.mjs
 // live_switch and connect; src/fw/models.mjs connect_state_at, tp_mask_shooting, module9_switch_readers;
 // docs/hle-gaps/4.9.md 4.9.4):
-//   k3lvUnits    (firmware-free) the hand values are E118's alone (every other body keeps E143's rule); the kind-3 flag
-//                is the E118 family's alone
+//   k3lvUnits    (firmware-free) the hand values are E118's alone (every other body keeps E143's rule), but for
+//                module9_switch_readers, which E148 gives too; the kind-3 flag is the E118 family's alone
 //   k3lvSession  (firmware) on the body of OM_EMU_MODEL (bin/test.mjs runs E118 in a process of its own), from the
 //                shooting screen (panel 10): live view on puts the scene on the TFT (the frame differs from live view off)
 //                with the lab's IMG1 attach in the channel; the eye sensor switches to the EVF (1024 x 768, the attach
@@ -18,9 +18,10 @@ export async function k3lvUnits() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODELS } = await import('../src/fw/models.mjs');
-  for (const [key, want] of [['connect_state_at', 12], ['tp_mask_shooting', 0x1F1], ['module9_switch_readers', [0x506ADC1B]]]) {
+  for (const [key, want] of [['connect_state_at', [['E118', 12]]], ['tp_mask_shooting', [['E118', 0x1F1]]],
+    ['module9_switch_readers', [['E148', [0x5083A98D]], ['E118', [0x506ADC1B]]]]]) {
     const giving = Object.entries(MODELS).filter(([, m]) => m[key] !== undefined).map(([k, m]) => [k, m[key]]);
-    ok(J(giving) === J([['E118', want]]), `only E118 gives ${key}, ${J(want)}: ${J(giving)}`);
+    ok(J(giving) === J(want), `the bodies that give ${key}, ${J(want)}: ${J(giving)}`);
   }
   const { FAMILIES } = await import('../src/fw/board.mjs');
   const k3 = Object.entries(FAMILIES).filter(([, f]) => f.vsc?.kind === 3).map(([k]) => k);

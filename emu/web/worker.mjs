@@ -64,6 +64,7 @@ import { CARD_VIEW, jpegRgba } from './cardfiles.mjs';
 import { browserNvram } from './nvram.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { memoryCard, cardSectors, cardGiB } from '../src/lab/sdcard.mjs';
+import { LENSES } from '../src/lab/lenses.mjs';
 import { binSettingNames } from './setnames.mjs';
 import { SettingNameError } from '../src/fw/setnames.mjs';
 
@@ -145,12 +146,14 @@ async function boot(msg) {
     // run-time image, a mods.json pack's, gave it already: only the preload rows are left).
     fw.rom = expandImage(fw.rom, { expanded: !!patch?.blocks.some((b) => b.block === 'image') });
     a = playerArgs(msg.args);
-    // the options the lab takes in its env (the page's lens=stand-in, kept settings unless nvram=0, and card_size=GiB):
-    // the lens stood in by
-    // S-LENS in place of the native lens, the default (src/lab/play.mjs lens_option), the camera's state kept in this
+    // the options the lab takes in its env (the page's lens=stand-in, lens_model=, kept settings unless nvram=0, and
+    // card_size=GiB): the lens stood in by S-LENS in place of the native lens, the default (src/lab/play.mjs
+    // lens_option), the lens on the mount (lens_model_option, a key of src/lab/lenses.mjs: the session refuses
+    // another), the camera's state kept in this
     // browser (S-NVRAM, web/nvram.mjs), a card of that capacity in the slot (src/lab/sdcard.mjs; opened here, so that a
     // size the card does not take fails the boot with its reason)
-    const lens = msg.args?.lens === 'stand-in' ? 'stand-in' : 'native';
+    const lens = msg.args?.lens === 'stand-in' ? 'stand-in' : 'native', lensModel = msg.args?.lens_model || null;
+    const lensName = LENSES[lensModel]?.name ?? null;
     const cardSize = msg.args?.card_size ? cardGiB(msg.args.card_size) : null;
     const card = cardSize !== null ? memoryCard({ sectors: cardSectors(cardSize) }) : null;
     card?.open();
@@ -168,7 +171,7 @@ async function boot(msg) {
       // refused
       ...(fw.nand ? { nand: extractSource(decodeExtract(fw.nand)) } : {}),
       cardView: CARD_VIEW,                // the Card panel's reads of the card's files (web/cardfiles.mjs)
-      lens, ...(nvram ? { nvram } : {}),
+      lens, lens_model: lensModel, ...(nvram ? { nvram } : {}),
       ...(card ? { card } : {}),
       ...(patch ? { patch, patchRanges } : {}),     // and the bytes it changed (src/lab/patchaudit.mjs)
       // the live debug route's setting op by name (src/debug/live.mjs): this body's names, or why there are none
@@ -187,7 +190,7 @@ async function boot(msg) {
     };
     player = new Player(a, env);
     api = new PlayApi(player, { tables: Tables.of(fw.rom), frameRgba: (w, h, raw) => rgbaOf(w, h, raw), onSubmit: () => driver?.kick(),
-      cardImage: jpegRgba, session: { host: 'browser', lens, nvram: nvram ? nvram.file : null, card: null, card_size: cardSize, cpu2: a.cpu2, camapp: a.camapp, play_native: a.play_native, ...(patch ? { patch } : {}) } });
+      cardImage: jpegRgba, session: { host: 'browser', lens, lens_model: lensModel, lens_name: lensName, nvram: nvram ? nvram.file : null, card: null, card_size: cardSize, cpu2: a.cpu2, camapp: a.camapp, play_native: a.play_native, ...(patch ? { patch } : {}) } });
     driver = new Driver(player);
   } catch (err) {                       // nothing started: the page may boot again (another file, the cache)
     player = api = driver = null;

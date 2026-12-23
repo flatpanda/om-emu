@@ -1222,6 +1222,50 @@ if (take("the lens apertures in the plan")) {
   [...au.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += au.bad.length + (r.status === 0 ? 0 : 1);
 }
+// the lens model on the mount, the 12-50's apertures in E118's exposure plan (test_lensmodel.mjs): its units here, E118
+// in a process of its own
+if (take("the lens models")) {
+  const { lensmodelUnits } = await import('../test/test_lensmodel.mjs');
+  const rRun = spawnPool(process.execPath, [new URL('../test/test_lensmodel.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E118' } });
+  const mu = await lensmodelUnits();
+  const r = await rRun;
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
+  console.log(`the lens models: units ${mu.checks - mu.bad.length}/${mu.checks}; E118 ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  [...mu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += mu.bad.length + (r.status === 0 ? 0 : 1);
+}
+// the page's lens part (test_lenspage.mjs): its units here, and the node player on E118 with its page in Chrome, a
+// lens change with and without a scene, in a process of its own
+if (take("the page's lens part")) {
+  const { lenspageUnits } = await import('../test/test_lenspage.mjs');
+  const rRun = spawnPool(process.execPath, [new URL('../test/test_lenspage.mjs', import.meta.url).pathname, '--browser'], { env: { ...process.env } });
+  const pu = lenspageUnits();
+  const r = await rRun;
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
+  console.log(`the page's lens part: units ${pu.checks - pu.bad.length}/${pu.checks}; E118 in Chrome ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  [...pu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += pu.bad.length + (r.status === 0 ? 0 : 1);
+}
+// the camera's own screens with a lens asked for against none (test_lensgui.mjs): E118 and E143, a process a walk
+if (take("the camera's screens with a lens asked for")) {
+  const { lensguiSession, LENSGUI_MODELS } = await import('../test/test_lensgui.mjs');
+  for (const m of LENSGUI_MODELS) {
+    const u = await lensguiSession(m);
+    console.log(`the camera's screens with a lens asked for, ${m}: ${u.checks - u.bad.length}/${u.checks}`);
+    u.bad.forEach((x) => console.log('  ', x));
+    bad += u.bad.length;
+  }
+}
+// the OM-5 II's dials, ART and SCN and the viewfinder switch (test_e148.mjs): each case's session in a process of its
+// own
+if (take("the OM-5 II's dials, choice screens and viewfinder")) {
+  const { E148_CASES } = await import('../test/test_e148.mjs');
+  const rs = await Promise.all(E148_CASES.map((c) => spawnPool(process.execPath, [new URL('../test/test_e148.mjs', import.meta.url).pathname, c], { env: { ...process.env, OM_EMU_MODEL: 'E148' } })));
+  const failed = rs.flatMap((r, i) => (r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `${E148_CASES[i]}: ${l.trim()}`)));
+  console.log(`the OM-5 II's dials, choice screens and viewfinder: ${rs.filter((r) => r.status === 0).length}/${rs.length} cases`);
+  failed.forEach((x) => console.log('  ', x));
+  bad += rs.filter((r) => r.status !== 0).length;
+}
 // a power-on with the first card slot empty and the media status around a removal (test_nocard.mjs): its units, E143
 // here, E147 in a process of its own
 if (take("no card at the start, the media status")) {

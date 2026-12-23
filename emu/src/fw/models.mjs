@@ -152,6 +152,8 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // `serv_main`: SERV_MAIN, the AF module's event service, where the lab runs it (src/lab/play.mjs H-SERVSTART: E143,
 // E146 and E147, whose camapp 3 posts the AF module's events to it at every shot): init and task as ui_out's. A body
 // without it does not run SERV_MAIN
+// `slens_locked`: a body with S-LENS whose lens lock pin switch is released, as a lens locked on the mount leaves it.
+// Checked on E148 only; without it the application refuses the dial turns where it asks the switch
 // `lens_native`: the lens on the mount runs natively, the default (src/lab/lens.mjs with S-LENSMCU; OM_EMU_LENS=stand-in
 // takes S-LENS; docs/hle-gaps/4.4.md 4.4.2), on a body whose card's file system runs too; the driver's addresses are read
 // by src/fw/facts.mjs lensDriver (fact lens_driver). A body without it has S-LENS (src/lab/camapp.mjs)
@@ -1092,6 +1094,15 @@ export const MODELS = {
     // with 66 (X: port.json port_via.map and map, bin/port.mjs), and the OM-5 it succeeds has the same main block size
     // and its resource block at the same file offset
     port_via: 'E144',
+    // the module 9 read a switch to the EVF makes besides E143's (src/lab/play.mjs live_switch): 0x5083a98d is E143's
+    // 0x50abb039, the first of the USB test's two reads, which the map leaves unplaced here. The test and the reader
+    // before it read at 0x5083a971, 0x5083a97c, 0x5083a98d and 0x5083a998, E143's at 0x50abb01d, 0x50abb028, 0x50abb039
+    // and 0x50abb044: the same steps 0xb, 0x11 and 0xb, the other three paired by the map (D: fact app.module9_readers;
+    // X: the switch TFT -> EVF reads module 9 from it)
+    module9_switch_readers: [0x5083A98D],
+    // S-LENS locked on the mount (src/lab/play.mjs): the lens lock pin switch LLPSW released in the idle image, so the
+    // application takes the dial turns, and forwards the touches itself (X; docs/hle-gaps/4.7.md 4.7.49)
+    slens_locked: true,
     // E144's knobs this body takes through that map (src/fw/knobs.mjs; src/fw/ports.mjs KNOBS): its state block's save
     // 0x50003c39 has E144's 0x50003a64 line for line (its first read 0x50003c3d is of 0x61e5d500 where E144's 0x50003a66
     // reads 0x61e635f4, and its cache flush 0x50048f9f returns to 0x50003c75 as E144's 0x5004821b does to 0x50003aa0; D)

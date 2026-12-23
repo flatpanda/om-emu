@@ -64,6 +64,7 @@ import { MODEL } from '../src/fw/model.mjs';
 import { pngRgba } from '../host/server.mjs';
 import { buildExfat } from './test_storage.mjs';
 import { MODELS } from '../src/fw/models.mjs';
+import { LENSES } from '../src/lab/lenses.mjs';
 import { binSettingNames } from '../web/setnames.mjs';
 import { nameTable, readNames, SettingNameError, NAME_RECORD } from '../src/fw/setnames.mjs';
 import { decodeBlock, walkBytes } from '../src/fw/olyfw.mjs';
@@ -572,7 +573,32 @@ export async function cardTests() {
     return { status: res.status, type: h.get('content-type'), h, body: res.body, doc: () => JSON.parse(new TextDecoder().decode(res.body)) };
   };
   const s = await get(api, '/api/session');
-  ok(JSON.stringify(s.doc()) === JSON.stringify({ host: 'test', lens: 'stand-in', nvram: null, card: null, card_size: null, hdmi: 'off', audio: 'auto', rotate: rotateOn(undefined) ? 'on' : 'off', debug_api: false, card_image: true }), `GET /api/session: ${JSON.stringify(s.doc())}`);
+  ok(JSON.stringify(s.doc()) === JSON.stringify({ host: 'test', lens: 'stand-in', lens_model: null, lens_name: null, nvram: null, card: null, card_size: null, hdmi: 'off', audio: 'auto', rotate: rotateOn(undefined) ? 'on' : 'off', debug_api: false, card_image: true }), `GET /api/session: ${JSON.stringify(s.doc())}`);
+  // the lens picker's routes (GET / POST /api/lens): the session's lens, the catalogue, a change refused or taken
+  const lensReq = async (a, body) => {
+    const r = a.handle({ method: 'POST', path: '/api/lens', headers: {}, body: JSON.stringify(body) });
+    while (a.player.q.length || a.player.held.length) a.player.tick();
+    const res = await r;
+    return { status: res.status, doc: JSON.parse(new TextDecoder().decode(res.body)) };
+  };
+  const ld = (await get(api, '/api/lens')).doc();
+  ok(ld.lens === '' && ld.mount === true && ld.lenses.length === Object.keys(LENSES).length && ld.lenses[0].key === Object.keys(LENSES)[0]
+    && ld.lenses.every((l) => l.key && l.brand && l.name && l.name === LENSES[l.key].name),
+  `GET /api/lens: no lens asked for, the catalogue with brands: ${JSON.stringify(ld).slice(0, 300)}`);
+  const lBad = await lensReq(api, { lens: '7-14' }), lSame = await lensReq(api, { lens: '' }), lNone = await lensReq(api, { lens: 'olympus-12-50-3.5-6.3' });
+  ok(lBad.status === 400 && lSame.status === 200 && lSame.doc.lens === '' && lNone.status === 501,
+    `POST /api/lens: an unknown lens 400, the session's own its document, a host that cannot restart 501: ${JSON.stringify([lBad, lSame, lNone])}`);
+  const lensApi = (onLens) => new PlayApi(mkPlayer({ cardView: CARD_VIEW }), { tables: null, frameRgba: () => null, session: { host: 'test', lens_model: 'olympus-12-40-2.8' }, onLens });
+  const lRefused = await lensReq(lensApi(() => 'a reason'), { lens: 'olympus-12-50-3.5-6.3' });
+  ok(lRefused.status === 409 && lRefused.doc.reason === 'a reason', `POST /api/lens: the host's refusal 409 with its reason: ${JSON.stringify(lRefused)}`);
+  let asked = null;
+  const lApi = lensApi((k) => { asked = k; return null; }), lTaken = await lensReq(lApi, { lens: 'olympus-12-50-3.5-6.3' });
+  while (lApi.player.q.length || lApi.player.held.length) lApi.player.tick();     // the quit it queued
+  ok(lTaken.status === 200 && lTaken.doc.switching === true && asked === 'olympus-12-50-3.5-6.3' && lApi.player.stop,
+    `POST /api/lens: a change taken, the host asked for the 12-50 and the session stopping: ${JSON.stringify(lTaken)} ${asked} ${lApi.player.stop}`);
+  asked = null;
+  const lBack = await lensReq(lensApi((k) => { asked = k; return null; }), { lens: '' });
+  ok(lBack.status === 200 && lBack.doc.switching === true && asked === '', `POST /api/lens: from the 12-40 back to no lens asked for: ${JSON.stringify([lBack, asked])}`);
   const c = await get(api, '/api/card'), cd = c.doc();
   ok(c.status === 200 && JSON.stringify(cd.slot) === JSON.stringify({ present: true, mounted: false, session: false, file: 'kept.omsd', kind: 'SDHC', sectors: 16777216 }) && cd.files?.length === 4 && cd.volume?.type === 'FAT16',
     `GET /api/card: ${c.status} ${JSON.stringify(cd).slice(0, 300)}`);

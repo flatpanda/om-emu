@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import { newFlags, postInput } from '../host/portqueue.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];      // the protocol versions this server's subset is the same in
@@ -54,6 +55,11 @@ export const TOOLS = [
     address: str('The address, such as "0xa32de590".'), length: int('Bytes to read. Default 64, at most 65536.'),
     hex: str('Bytes to write instead, such as "01 00 ff".'),
   }, ['address']),
+  tool('om_debug', 'The debugger: registers, single steps, stack, tasks. Breakpoints are om_step tokens: break:PC or break:mem:ADDR:LEN:w arms one, and the step that meets it returns with status.paused; '
+    + 'the firmware stays held between calls while you look with om_debug, om_mem and om_screenshot, until om_step resume. break:off disarms. '
+    + 'Ops: regs; reg {name}; setReg {name, value}; setRegs {regs}; step {n} (at a stop); stack {words}; tasks; state; disasm {addr, n}; trace; standins {limit}; cpu2; stderr; stats.', {
+    op: str('The op.'), args: { type: 'object', description: 'The op\'s fields, such as {"n": 4} for step.' },
+  }, ['op']),
   tool('om_port', 'Translate OM-1 (E143) firmware addresses that om-emu uses to the running model.', { addresses: list('E143 addresses, such as ["0x502d00f1"].') }, ['addresses']),
   tool('om_stop', 'Close the camera and write its card and settings files.'),
 ];
@@ -67,8 +73,8 @@ export function argError(schema, args) {
   for (const [k, v] of Object.entries(args)) {
     const p = Object.hasOwn(schema.properties, k) ? schema.properties[k] : null;
     if (!p) return `no argument ${JSON.stringify(k)} (${Object.keys(schema.properties).join(', ') || 'it takes none'})`;
-    if (p.type === 'array' ? !(Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' && x)) : p.type === 'integer' ? !(Number.isSafeInteger(v) && v >= (p.minimum ?? -Infinity)) : typeof v !== p.type) {
-      return `${k} is not ${p.type === 'array' ? 'a list of non-empty strings' : p.type === 'integer' ? `a whole number${p.minimum === undefined ? '' : ` from ${p.minimum}`}` : `a ${p.type}`}: ${JSON.stringify(v)}`;
+    if (p.type === 'array' ? !(Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' && x)) : p.type === 'integer' ? !(Number.isSafeInteger(v) && v >= (p.minimum ?? -Infinity)) : p.type === 'object' ? v === null || typeof v !== 'object' || Array.isArray(v) : typeof v !== p.type) {
+      return `${k} is not ${p.type === 'array' ? 'a list of non-empty strings' : p.type === 'integer' ? `a whole number${p.minimum === undefined ? '' : ` from ${p.minimum}`}` : `${p.type === 'object' ? 'an' : 'a'} ${p.type}`}: ${JSON.stringify(v)}`;
     }
     if (p.enum && !p.enum.includes(v)) return `${k} is one of ${p.enum.join(', ')}, not ${JSON.stringify(v)}`;
   }
@@ -81,7 +87,8 @@ function spawn(model) {
   const waiting = new Map();
   let gone = null;
   // the lab's own output is not the protocol's: the worker's stdout goes to this process's stderr
-  const w = new Worker(WORKER_URL, { env: { ...process.env, OM_EMU_MODEL: model }, stdout: true });
+  const flags = newFlags();                     // a camera held at a breakpoint waits on them (host/portqueue.mjs)
+  const w = new Worker(WORKER_URL, { workerData: { flags }, env: { ...process.env, OM_EMU_MODEL: model }, stdout: true });
   w.stdout.pipe(process.stderr, { end: false });
   const end = (why) => {
     gone ??= why;
@@ -93,7 +100,7 @@ function spawn(model) {
     call: (cmd, args = {}) => new Promise((resolve, reject) => {
       if (gone) { reject(gone); return; }
       waiting.set(nextId, { resolve, reject });
-      w.postMessage({ id: nextId++, cmd, args });
+      postInput(w, flags, { id: nextId++, cmd, args });
     }),
     end: () => w.terminate(),
   };

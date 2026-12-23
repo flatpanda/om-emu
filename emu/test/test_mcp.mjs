@@ -3,7 +3,8 @@
 //               and how, the end of stdin; the arguments' check; every tool named in docs/mcp.md and no other
 //   mcpSession  (firmware, E143) a camera through the server: the boot's picture, a menu and its texts, a failed expect
 //               and a refused control with the next call going on, a lab error with nothing but restart after it, a
-//               second om_start, om_stop; the control: openSession without goOn refuses the step after a failure
+//               second om_start, om_stop; settings and memory; a breakpoint held over several calls (registers, single
+//               steps, a refused key), let go with the same picture as a run without it, om_stop at one; the control: openSession without goOn refuses the step after a failure
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -56,7 +57,7 @@ export async function mcpUnits() {
   ok((await s.raw(null, '7')).error?.code === -32600, 'not a request: -32600');
   const st = await s.tool('om_status');
   ok(!st.bad && st.doc?.running === false, `om_status with no camera: ${st.text}`);
-  for (const [name, args] of [['om_step', { tokens: ['menu'] }], ['om_screenshot', {}], ['om_keys', {}], ['om_setting', { setting: '44' }], ['om_mem', { address: '0' }], ['om_port', { addresses: ['0x502d00f1'] }]]) {
+  for (const [name, args] of [['om_step', { tokens: ['menu'] }], ['om_screenshot', {}], ['om_keys', {}], ['om_setting', { setting: '44' }], ['om_mem', { address: '0' }], ['om_port', { addresses: ['0x502d00f1'] }], ['om_debug', { op: 'regs' }]]) {
     const r = await s.tool(name, args);
     ok(r.bad && /call om_start first/.test(r.text), `${name} with no camera: ${r.text}`);
   }
@@ -73,7 +74,8 @@ export async function mcpUnits() {
     ['om_step', { tokens: ['menu'], screenshot: true }, null], ['om_start', {}, null], ['om_start', { settle_ms: 0, device: 'evf' }, null],
     ['om_step', [], /not an object/], ['om_step', null, /not an object/], ['om_step', { tokens: [] }, /tokens is not a list/], ['om_step', { tokens: 'menu' }, /tokens is not a list/],
     ['om_step', { tokens: ['menu', 1] }, /tokens is not a list/], ['om_start', { modle: 'E143' }, /no argument "modle"/], ['om_start', { settle_ms: -1 }, /whole number/],
-    ['om_start', { wait_ms: '5' }, /whole number/], ['om_setting', { setting: '44', value: -1 }, null], ['om_setting', { setting: '44', value: 1.5 }, /not a whole number: /], ['om_mem', {}, /address is missing/], ['om_start', { device: 'lcd' }, /one of tft, evf/], ['om_start', { screenshot: 'yes' }, /not a boolean/], ['om_status', { a: 1 }, /takes none/],
+    ['om_start', { wait_ms: '5' }, /whole number/], ['om_setting', { setting: '44', value: -1 }, null], ['om_setting', { setting: '44', value: 1.5 }, /not a whole number: /], ['om_mem', {}, /address is missing/],
+    ['om_debug', { op: 'step', args: { n: 2 } }, null], ['om_debug', { op: 'step', args: [2] }, /args is not an object/], ['om_start', { device: 'lcd' }, /one of tft, evf/], ['om_start', { screenshot: 'yes' }, /not a boolean/], ['om_status', { a: 1 }, /takes none/],
   ]) {
     const e = argError(of(name), args);
     ok(want ? want.test(e ?? '') : e === null, `argError ${name} ${J(args)}: ${e}`);
@@ -107,6 +109,7 @@ export async function mcpSession() {
     const code = await s.end();
     ok(code === 0 && s.unasked.length === 0, `the server's end: exit ${code}, stdout ${J(s.unasked).slice(0, 300)}`);
   };
+  let menuFrame = null;                          // the menu's picture in a run with no breakpoint
   const flow = withServer(async (s) => {
     const a = await s.tool('om_start', { screenshot: true });
     ok(!a.bad && a.doc?.status.model === 'E143' && a.doc.status.phase === 'running' && isPng(a.png), `om_start: ${a.text.slice(0, 600)}`);
@@ -116,6 +119,7 @@ export async function mcpSession() {
     // the failed step: what ran, what did not, no picture; the camera as it was, and the next call goes on
     const f = await s.tool('om_step', { tokens: ['menu', 'expect:gui~NOPE', 'down'], screenshot: true });
     ok(f.bad && f.doc?.ok === false && f.doc.steps.length === 2 && f.doc.steps[0].ok && J(f.doc.not_run) === '["down"]' && /expect failed/.test(f.doc.error) && !f.png, `a failed expect: ${f.text.slice(0, 600)}`);
+    menuFrame = f.doc?.steps[0].frame ?? null;
     ok(f.doc?.status.stopped === false && /MENU/.test(f.doc.status.gui) && f.doc.status.drawn_text.length > 3, `the menu is up, its texts read: ${J(f.doc?.status)}`);
     const g = await s.tool('om_step', { tokens: ['down', 'expect:gui~MENU'], screenshot: true });
     ok(!g.bad && g.doc?.steps.length === 2 && isPng(g.png) && g.doc.status.frame !== f.doc?.status.frame, `the call after it goes on: ${g.text.slice(0, 600)}`);
@@ -157,7 +161,30 @@ export async function mcpSession() {
     const r = await s.tool('om_step', { tokens: ['restart', 'wait:1500', 'menu', 'expect:gui~MENU'] });
     ok(!r.bad && r.doc?.status.stopped === false && r.doc.status.errors.length === 2, `restart after it: ${r.text.slice(0, 900)}`);
   });
-  await Promise.all([flow, stopped]);
+  let heldFrame = null;
+  const debug = withServer(async (s) => {
+    const PC = '0x510a568c';                     // where the menus' caller of DrawText gets it back (X: mdr at DrawText)
+    await s.tool('om_start');
+    const e = await s.tool('om_debug', { op: 'step' }), y = await s.tool('om_debug', { op: 'cont' });
+    ok(e.bad && /only at a debug stop/.test(e.text) && y.bad && /om_step's token resume/.test(y.text), `om_debug step with nothing held, cont: ${e.text} ${y.text}`);
+    const b = await s.tool('om_step', { tokens: [`break:${PC}`, 'menu', 'down'] });
+    ok(!b.bad && b.doc?.status.paused?.pc === PC && b.doc.steps.at(-1).stopped?.kind === 'break' && J(b.doc.not_run) === '["down"]', `a breakpoint met: ${b.text.slice(0, 900)}`);
+    const r0 = await s.tool('om_debug', { op: 'regs' }), r1 = await s.tool('om_debug', { op: 'step', args: { n: 2 } }), v = await s.tool('om_status');
+    ok(r0.doc?.pc === PC && r1.doc?.pc !== PC && Number(r1.doc.regs.insns) === Number(r0.doc.regs.insns) + 2 && v.doc?.paused.pc === r1.doc.pc && v.doc.lab_ns - b.doc.status.lab_ns < 1000, `registers and two steps, held: ${r0.text} ${r1.text} ${J(v.doc?.paused)}`);
+    const m = await s.tool('om_mem', { address: r0.doc?.regs.sp, length: 4 }), k = await s.tool('om_debug', { op: 'stack', args: { words: 1 } }), p = await s.tool('om_screenshot');
+    ok(/^[0-9a-f]{8}$/.test(m.doc?.hex) && k.doc?.stack.length === 1 && isPng(p.png), `memory, the stack and the picture at the stop: ${m.text} ${k.text}`);
+    const w = await s.tool('om_step', { tokens: ['down', 'ok'] }), q = await s.tool('om_step', { tokens: ['oops:'] });
+    ok(w.bad && /at a debug stop only/.test(w.doc?.error) && w.doc.status.paused && q.bad && /not a token/.test(q.text), `a key and a mistyped token at the stop: ${w.text.slice(0, 300)} ${q.text.slice(0, 100)}`);
+    const n = await s.tool('om_step', { tokens: ['resume', 'down'] });
+    ok(!n.bad && n.doc?.status.paused?.pc === PC && n.doc.steps.at(-1).token === 'resume' && J(n.doc.not_run) === '["down"]', `resume to the next stop: ${n.text.slice(0, 600)}`);
+    const g = await s.tool('om_step', { tokens: ['break:off', 'resume', 'expect:gui~MENU', 'down'] });
+    heldFrame = g.doc?.steps[1]?.frame ?? null;
+    ok(!g.bad && g.doc?.steps.length === 4 && !g.doc.status.paused, `break:off, resume and on: ${g.text.slice(0, 600)}`);
+    const h = await s.tool('om_step', { tokens: [`break:${PC}`, 'menu', 'menu'] }), z = await s.tool('om_stop'), o = await s.tool('om_status');
+    ok(h.doc?.status.paused && !z.bad && z.doc?.stopped && o.doc?.running === false, `om_stop with the firmware held: ${h.text.slice(0, 300)} ${z.text.slice(0, 300)}`);
+  });
+  await Promise.all([flow, stopped, debug]);
+  ok(menuFrame !== null && menuFrame === heldFrame, `the menu's picture after the stops is the unstopped run's: ${heldFrame}, ${menuFrame}`);
 
   // the control: without goOn the session takes no step after a failure (the scripting contract)
   const { openSession } = await import('../host/session.mjs');

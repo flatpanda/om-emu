@@ -798,10 +798,11 @@ export function imgpipeUnits() {
     return out;
   };
   const cruns = u.colour_runs, mruns = u.matrix_runs, PLUS5 = [173, -38, -7, -19, 154, -7, -19, -38, 185], results = [];
-  for (const [name, tone, m] of [['Black & White', TONE.bw, ONE], ['Sepia', TONE.sepia, ONE], ['Saturation 0', null, ONE], ['Saturation +5', null, PLUS5], ['Saturation -5', null, [83, 38, 7, 19, 102, 7, 19, 38, 71]]]) {
+  for (const [name, tone, m, over = {}] of [['Black & White', TONE.bw, ONE], ['Sepia', TONE.sepia, ONE], ['Saturation 0', null, ONE], ['Saturation +5', null, PLUS5], ['Saturation -5', null, [83, 38, 7, 19, 102, 7, 19, 38, 71]],
+    ['Saturation +5 with the last Sepia\'s pair left in the control that is off', null, PLUS5, { 0x10cc: TONE.sepia, 0x10d0: TONE.sepia, 0x10d4: TONE.sepia }]]) {
     bus.write(KDST, new Uint8Array(KDP * CH).fill(0x5a));
     t0 = clock.t;
-    colour({ tone, m });
+    colour({ tone, m, over });
     mgo();
     const running = u.busy() && !intc.high(irq);
     clock.advance(t0 + RUN_NS);
@@ -813,20 +814,20 @@ export function imgpipeUnits() {
     results.push(got.join());
     ack(); end();
   }
-  ok(new Set(results).size === 5 && u.colour_runs === cruns + 5 && u.matrix_runs === mruns + 2 && u.texture_runs === truns + 1, `the colour program: five runs, two with a matrix, five different pictures (${new Set(results).size})`);
+  ok(new Set(results).size === 5 && results[5] === results[3] && u.colour_runs === cruns + 6 && u.matrix_runs === mruns + 3 && u.texture_runs === truns + 1, `the colour program: six runs, three with a matrix, five different pictures (${new Set(results).size})`);
   // controls: any stage that is not off, a table's segment copied to the page, other chain or input words, the pair's
   // words apart, a value of no whole 8 bits, a matrix that moves grey, a matrix with a tone, a scale, a word unwritten
   for (const [name, re, q] of [['the gamma tables on (O+0 bit 20 clear)', /stage words \+0x1080 0x01013104/, { over: { 0x1080: 0x1013104 } }], ['the tone step on', /stage words \+0x1084/, { over: { 0x1084: 0 } }],
     ['a six-axis word', /stage words \+0x1104 0x00050003/, { over: { 0x1104: 0x50003 } }], ['the second matrix changed', /stage words \+0x10ec/, { over: { 0x10ec: 0x2100 } }],
     ['an HSL record copied', /stage words \+0x13c4/, { extra: [[0x13c4, 0]] }], ['another chain', /input unit and chain \+0xcf0/, { over: { 0xcf0: 0xe } }], ['the input code 0', /input unit and chain \+0x47c/, { over: { 0x47c: 0 } }],
-    ['the three pairs apart', /chroma control/, { tone: TONE.bw, over: { 0x10d4: TONE.sepia } }], ['a pair of no whole 8-bit value', /chroma control/, { tone: 0x02010200 }], ['a pair with the control off', /chroma control/, { over: { 0x10cc: TONE.bw, 0x10d0: TONE.bw, 0x10d4: TONE.bw } }],
+    ['the three pairs apart', /chroma control/, { tone: TONE.bw, over: { 0x10d4: TONE.sepia } }], ['a pair of no whole 8-bit value', /chroma control/, { tone: 0x02010200 }],
     ['a matrix whose rows do not make 128', /rows do not add up/, { m: [130, 0, 0, 0, 128, 0, 0, 0, 128] }], ['a matrix with a tone', /together with the chroma control/, { tone: TONE.sepia, m: PLUS5 }],
     ['a scale', /a scale is not modelled/, { over: { [P.dst_size]: CH << 16 | (CW - 2), [P.dst_last]: (CH - 1) << 16 | (CW - 3) } }], ['a word left unwritten', /colour program's \+0x10c8 not written/, { skip: [0x10c8] }],
     ['the image format of Shadow Adj', /format word 0x01000001/, { over: { [P.format]: 0x1000001 } }]]) {
     colour(q);
     ok(refused(re, mgo), `the colour program: ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
   }
-  ok(u.colour_runs === cruns + 5, `none of the refused colour programs ran (${u.colour_runs - cruns - 5})`);
+  ok(u.colour_runs === cruns + 6, `none of the refused colour programs ran (${u.colour_runs - cruns - 6})`);
 
   // ---- the full-size decode and the memory program with the prefilter (docs/hle-gaps/4.3.md 4.3.38), as OK in
   // playback runs them under camapp 3: the decode's words without the map's and the prefilter's (A 0x80001), the
@@ -1124,6 +1125,59 @@ export function imgpipeUnits() {
     encode(opt);
     ok(refused(re, go), `the encode program: ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
   }
+
+  // ---- the scaled encode (docs/hle-gaps/4.8.md 4.8.42), as the save of an edited 1616 x 1080 picture runs it (X, E143):
+  // the memory program's words and the encode's in one go, the resizer's destination the codec's source. The 160 x 96
+  // picture to 64 x 40, encoded: a measure, then the stream; the buffer between them stays as it was
+  const [zw, zh] = [64, 40], ZBUF = 0xA0680000, ZPITCH = 128, zsrc = { width: ew, height: eh, components: [0, 1, 2].map((c) => ({ width: c ? ew / 2 : ew, height: eh,
+    samples: Uint8Array.from({ length: (c ? ew / 2 : ew) * eh }, (_, i) => { const pw = c ? ew / 2 : ew; return erow[Math.floor(i / pw)][(c ? 4 : 2) * (i % pw) + (c ? 2 * c - 1 : 0)]; }) })) };
+  const ze = expectedView(zsrc, zw, zh, null);
+  erow.forEach((r, y) => bus.write(OUT + y * EPITCH, r));
+  const scaled = ({ measure = false, over = {}, late = {}, skip = [] } = {}) => {
+    const cap = 0x10000, mapped = { 0x46c: (EPITCH / 128) << 3, 0x470: 0x10000, 0x474: 0x76543210, 0x47c: 4, 0x480: 1, 0x484: 0x10000,
+      [P.cx]: (ew - 1) << 3, [P.cy]: (eh - 1) << 3, [P.ccx]: (ew - 1) << 3, [P.ccy]: (eh - 1) << 3, [P.ax]: ze.ax, [P.ay]: ze.ay, [P.axy]: 0, [P.ayx]: 0, [P.cax]: ze.ax, [P.cay]: ze.ay,
+      [P.format]: 0x1000002, [P.pitch]: (ZPITCH / 128) << 3, 0xb478: 0x1a40003, 0xb47c: 0, [P.x0]: Math.trunc((ze.ax * -(zw - 1)) / 2), [P.y0]: Math.trunc((ze.ay * -(zh - 1)) / 2),
+      [P.src_size]: eh << 16 | ew, [P.src]: OUT >>> 4, 0xb554: (EPITCH / 2 * eh) >>> 4, [P.dst]: ZBUF >>> 4, [P.dst_x]: 0, [P.dcx]: -((zw - 1) << 11), [P.dcy]: -((zh - 1) << 11),
+      [P.dst_size]: zh << 16 | zw, [P.dst_last]: (zh - 1) << 16 | (zw - 1), 0xb470: 0x47f };
+    encode({ measure, cap, masks: [0x80201, 0x100001, 0x107], skip: [0x168, 0x1a4],
+      over: { ...mapped, 0xb008: zw / 16, 0xb00c: ZBUF >>> 4, 0xb010: ZPITCH >>> 4, 0xb018: ((zw / 16 + 1) >> 1) << 5, 0xb080: zh / 8, 0xb08c: zw / 16, ...over },
+      jover: { 0x1058: zw / 16 * (zh / 8) - 1, 0x1060: zw, 0x1064: zh } });
+    if (!skip.includes(0x1a4)) wr(0x1a4, rd(0x1a4) | 32);
+    const g = { 0x0c8: 0x102, 0x12c: 60, 0x034: 0x100001, 0x03c: 0x107, 0x0cc: 5, 0x024: 0x80000, 0x220: 1, 0x13c: 0x100000, 0x140: measure ? 4 : 8, 0x0e8: 0x100000, ...late };
+    for (const o of [0x0c8, 0x12c, 0x034, 0x03c, 0x0cc, 0x024, 0x220, 0x13c, 0x140, 0x0e8]) wr(o, g[o]);
+  };
+  // the handlers: IRQ 302's (in a measure +0x108 = 4, 0x5048c26c), then IRQ 288's
+  const zclear = (measure) => { const e = codecEnd(); if (measure) wr(0x108, 4); const a = ack(); end(); return { ...e, a }; };
+  bus.write(EDST - 32, esent);
+  bus.write(ZBUF, new Uint8Array(ZPITCH * zh).fill(0x5a));
+  const zruns = u.scaled_encodes;
+  t0 = clock.t;
+  scaled({ measure: true }); go();
+  const zidle = u.busy() && !intc.high(irq3) && !intc.high(irq);
+  clock.advance(t0 + RUN_NS);
+  const zboth = intc.high(irq3) && intc.high(irq), zm = zclear(true), znone = mem(EDST - 32, esent.length).every((b) => b === 0x5a);
+  t0 = clock.t;
+  scaled(); go(); clock.advance(t0 + RUN_NS);
+  const zboth2 = intc.high(irq3) && intc.high(irq), z8 = rd(0x12c), zs = zclear(false);
+  {
+    const d = refDecode(mem(EDST, zs.length));
+    const err = (c, dy) => { const pl = d.components[c], off = c === 0 ? 0 : c === 1 ? 1 : 3; let sum = 0, n = 0; for (let y = 0; y < zh - 1; y++) for (let x = 0; x < pl.width; x++) { sum += Math.abs(pl.samples[y * pl.width + x] - ze.out[(y + dy) * 2 * zw + (c ? 4 : 2) * x + off]); n++; } return sum / n; };
+    const e0 = [0, 1, 2].map((c) => err(c, 0)), e1 = err(0, 1);
+    ok(zidle && zboth && zm.code === 1 && znone && zboth2 && zs.code === 1 && zs.length === zm.length && z8 & 8 && !u.busy() && u.scaled_encodes === zruns + 2,
+      `the scaled encode: the measure (${zm.length} bytes, none written) and the encode (${zs.length}), each with the codec's end and the resizer's after RUN_NS`);
+    ok(d.width === zw && d.height === zh && e0.every((x) => x < 3) && e1 > 2 * e0[0] && mem(ZBUF, ZPITCH * zh).every((b) => b === 0x5a) && u.last().encode && u.last().scaled.width === ew,
+      `the scaled encode: the independent decoder reads ${d.width} x ${d.height}, mean errors ${e0.map((x) => x.toFixed(2)).join(', ')} against the test's own scaling (one row off, ${e1.toFixed(2)}); the buffer between them untouched`);
+  }
+  const zcases = [
+    ['a resizer\'s destination apart from the codec\'s source', /is not the codec's/, { over: { [P.dst]: (ZBUF + 0x1000) >>> 4 } }],
+    ['a destination size apart from the codec\'s', /is not the codec's/, { over: { [P.dst_size]: zh << 16 | (zw - 16) } }],
+    ['the whole picture\'s size at +0xb018', /against the words' MCUs/, { over: { 0xb018: (((zw / 16 + 1) >> 1) * zh / 8) << 5 } }],
+    ['the encode\'s own +0x0c8', /scaled encode's go \+0xc8 0x00000002/, { late: { 0x0c8: 2 } }],
+    ['the measure\'s enable for an encode', /enables \+0x140 0x00000004/, { late: { 0x140: 4 } }],
+    ['+0x1a4 not written', /\+0x1a4/, { skip: [0x1a4] }],
+    ['an input code other than 4', /\+0x47c|0, 0, 0x107/, { over: { 0x47c: 3 } }],
+  ];
+  for (const [name, re, opt] of zcases) ok(refused(re, () => { scaled(opt); go(); }), `the scaled encode: ${name} is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
   said = '';
   ok(throwsAs(() => encode({ masks: [0x98080, 0x1190101, 0x507] }), BUS), `the encode under the still program's unit masks is refused: ${said.slice(said.indexOf('('))}`);
   return { checks: t.checks, bad: t.bad };

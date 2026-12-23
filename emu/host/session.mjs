@@ -511,7 +511,7 @@ export async function openSession(o = {}) {
   if (!['auto', 'off', 'on'].includes(a15Arg)) throw new TokenError(`--a15 ${a15Arg}: auto, off or on`);
   if (!['auto', 'off', 'on'].includes(rotateArg)) throw new TokenError(`--rotate ${rotateArg}: auto, off or on`);
   if (!['tft', 'evf'].includes(deviceArg)) throw new TokenError(`--device ${deviceArg}: tft or evf`);
-  if (deviceArg === 'evf' && !BY_ID.has('eye')) throw new TokenError(`--device evf: ${MODEL} has no eye sensor in the lab (no EVF to start on)`);
+  if (deviceArg === 'evf' && BY_ID.get('eye').status === 'not-wired') throw new TokenError(`--device evf: ${BY_ID.get('eye').reason} to start on`);
   if (o.main && o.patch?.length) throw new TokenError('--main and --patch exclude each other (--main is the whole change to the main code block)');
   if ((gets.length || puts.length) && !STORAGE) throw new TokenError(`--card-put / --card-get: ${MODEL} has no card with a file system in the lab (S-CARD)`);
 

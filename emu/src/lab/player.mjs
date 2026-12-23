@@ -387,6 +387,7 @@ export class Player {
     // cycle) as the last session left it (the holder's out): the host's (env.card, OM_EMU_CARD), else one in memory
     // for the player's life
     this.env = STORAGE && !env.card ? { ...env, card: memoryCard() } : env;
+    if (a.device === 'evf' && BY_ID.get('eye').status === 'not-wired') throw new ValueError(`--device evf: ${BY_ID.get('eye').reason}`);
     // the second slot (a body whose second slot the lab models): the host's card (env.card2, OM_EMU_CARD2), else
     // empty until a card input puts a card in, which then stays for the player's life; a host's second card on a
     // body whose second slot the lab does not model is refused, not left out
@@ -624,7 +625,7 @@ export class Player {
     if (this.session?.lab?.sim?.m?.devices?.timer2) used.push('A-TMR2');                    // the E118 family's second timer unit
     // the image sensor stand-in's live view: through the TH API (H-REQ), or on the kind-3 VSC the lab's IMG1 attach
     if (this.scene_used) used.push('S-SCENE', ...(this.session?.lab?.img_path?.includes('S-K3IMG') ? ['S-K3IMG'] : ['H-REQ']));
-    if (this.session?.eye_word_writes) used.push('S-EYEWORD');                             // kind 3: the eye state written by the lab
+    if (this.session?.eye_word_writes) used.push('S-EYEWORD');                             // no eye-state setter placed: the eye state written by the lab
     if (this.session?.dpc_init && !this.session?.lens) used.push('H-DPCINIT', 'A-DPC-1');  // the deferred calls' init at the bring-up (the lens's below)
     if (this.session?.lab?.queue_bind) used.push('H-QUEUEBIND');                            // the queue bind tables' init (display.mjs boot_time)
     if (this.session?.lab?.stage0) used.push('H-STAGE0');                                  // the stage 0_3..0_l's other calls (display.mjs boot_time)

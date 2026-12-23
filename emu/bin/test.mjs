@@ -1471,6 +1471,21 @@ if (take("the live view's area")) {
   fails.forEach((x) => console.log('  ', x));
   bad += lu.bad.length;
 }
+// the eye sensor / LV switch on the E144 family's bodies (test_eyeswitch.mjs; docs/model-survey.md finding 170): its
+// units here, each body with an EVF and each that refuses it (no EVF) in a process of its own
+if (take("the eye switch on the E144 family")) {
+  const { eyeswitchUnits, EYE_BODIES, NO_EVF } = await import('../test/test_eyeswitch.mjs');
+  const runs = [...EYE_BODIES, ...NO_EVF].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_eyeswitch.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const eu = await eyeswitchUnits(), out = [], fails = [...eu.bad];
+  for (const [m, run] of runs) {
+    const r = await run;
+    out.push(`${m} ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { bad += 1; fails.push(...(r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)); }
+  }
+  console.log(`the eye switch on the E144 family: units ${eu.checks - eu.bad.length}/${eu.checks}; ${out.join(', ')}`);
+  fails.forEach((x) => console.log('  ', x));
+  bad += eu.bad.length;
+}
 // S-LENS's attach and valid flags in the body's own words (test_lensflags.mjs; docs/hle-gaps/4.4.md 4.4.8): its units
 // here, E118, E120 and E122 each in a process of its own
 if (take("the lens flags")) {

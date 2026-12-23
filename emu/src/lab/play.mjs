@@ -703,6 +703,12 @@ for (const [g, b, bit, code, t, p] of FW_KEYS) {
     reason: gui[0] ? null : NO_EV.has(code) ? 'UI_IN decodes it natively; the code has no EV name (no row in 0x60e48e60 or the switch table), so nothing pairs with it'
       : 'UI_IN decodes it natively; its EV name has no GUI message by the pairing rule and no explicit row is chosen (which GUI input the camera application makes of it is ?)' }));
 }
+// a body with no EVF has neither display control: an input of them is refused by name (display_input), where the open of
+// a second display ended the session (X: E142's with errlog 0x37003107, E145's with 0x37003100, E133's, E129's and
+// E132's with no palette request sent; docs/model-survey.md finding 170)
+if (MODEL_INFO.panels?.evf === null) {
+  for (const c of CONTROLS) if (c.kind === 'display') Object.assign(c, { status: 'not-wired', reason: `${MODEL} has no EVF` });
+}
 for (const c of CONTROLS) { c.status ??= 'wired'; c.reason ??= null; }
 export const BY_ID = new Map(CONTROLS.map((c) => [c.id, c]));
 export const controlId = (cid) => (typeof cid === 'string' && Object.hasOwn(BODY_ALIASES[MODEL] ?? {}, cid) ? BODY_ALIASES[MODEL][cid] : cid);
@@ -3136,9 +3142,10 @@ export class PlaySession extends N.NavSession {
     let lout = lookup(LOUTPUT, device);
     const mut = this.opts.mutant;
     if (mut === 'tft-loutput-1' && device === 'tft') lout = 1;    // the TFT sent as lOutput 1
-    // (kind 3: the build's index of the connect message, as gui_connect finds it: 129 on E118, whose 131 carries 0x9622,
-    // X; the other bodies keep E143's 131, docs/hle-gaps/4.9.md 4.9.4; the mutant k3-connect-131 sends E143's index there)
-    const index = D.K3 && mut !== 'k3-connect-131' ? this.connect_index() : CONNECT_INDEX;
+    // the build's index of the connect message, as gui_connect finds it: E143's 131, 129 on E118, whose 131 carries
+    // 0x9622, and on E137, E125, E140 and E130 (X; docs/hle-gaps/4.9.md 4.9.4, docs/model-survey.md finding 170; the
+    // mutant k3-connect-131 sends E143's index on every body)
+    const index = mut !== 'k3-connect-131' ? this.connect_index() : CONNECT_INDEX;
     if (mut !== 'no-connect') this.event(index, lout);     // :1790
     const trace = lab.b2_trace.slice(n0);
     const names = trace.map((t) => t[1]);
@@ -3676,6 +3683,8 @@ export class PlaySession extends N.NavSession {
   // LV button / eye sensor (M10B): a live switch with the GUI told. The eye sensor's state is the shown device: with no
   // value it changes it, value 1 / 0 asks for the EVF / the TFT; LV switches to the other device.
   display_input(cid, value = null) {
+    const c = BY_ID.get(cid);
+    if (c.status === 'not-wired') throw new ValueError(`${c.name}: not wired (${c.reason})`);
     let want;
     if (cid === 'eye') {
       const v = typeof value === 'boolean' ? +value : value;       // a boolean counts as 0 or 1
@@ -3896,12 +3905,13 @@ export class PlaySession extends N.NavSession {
     // skips it for LV; eye-inverted swaps the states)
     if (cause === 'eye' || this.opts.mutant !== 'lv-no-eyestate') {
       const state = this.opts.mutant !== 'eye-inverted' ? lookup(EYE_STATE, want) : 3 - lookup(EYE_STATE, want);
-      if (D.K3 && isUnmapped(EYE_SET)) {
-        // S-EYEWORD (kind 3): the eye-state setter is not placed on these bodies, so the lab writes the state word the
-        // setter writes on E143 (EYE_WORD, placed); nothing native to check it against (docs/hle-gaps/4.9.md 4.9.4).
-        // A change is published as their eye driver's update publishes it and E143's setter does, the module event
-        // EYE_EVENT with the state as its argument (D; 4.9.5): the application's EV_EYESENSOR_STATUS, whose dispatch
-        // ends the start's clock prompt within the step. The mutant k3-no-eye-event leaves the event out
+      if (isUnmapped(EYE_SET)) {
+        // S-EYEWORD (kind 3, and E140 and E130): the eye-state setter is not placed on these bodies, so the lab writes
+        // the state word the setter writes on E143 (EYE_WORD, placed); nothing native to check it against
+        // (docs/hle-gaps/4.9.md 4.9.4). A change is published as their eye driver's update publishes it and E143's setter
+        // does, the module event EYE_EVENT with the state as its argument (D; 4.9.5, and for E140 and E130
+        // docs/model-survey.md finding 170): the application's EV_EYESENSOR_STATUS, whose dispatch ends the start's
+        // clock prompt within the step on kind 3. The mutant k3-no-eye-event leaves the event out
         const changed = lab.sim.read(EYE_WORD, 1)[0] !== state;
         lab.sim.write(EYE_WORD, Uint8Array.of(state));
         if (changed && this.opts.mutant !== 'k3-no-eye-event') lab.call(MODULE_EVENT_PUBLISH, { d0: EYE_EVENT, d1: state, a0: 0 }, null, null, 20000);
@@ -3981,7 +3991,7 @@ export class PlaySession extends N.NavSession {
       panels_on_connect: on_connect, ctrl3, resend: sends.map(([c, d, r]) => [c, bytesHex(d), h8(r)]),
       ...(chain.slices ? { chain_rest: chain } : {}), ...(recview ? { from_recview: true } : {}), ...(prompt ? { prompt_ended: true } : {}),
       ...(tp_mask ? { [tp_mask.scp ? 'tp_mask_scp' : 'tp_mask_race']: tp_mask } : {}) };
-    const indices = [CONNECT_INDEX];
+    const indices = [this.connect_index()];
     return this.end(`${cause} -> SWITCH:${want}`, 'display', indices, [], { device: want, switch: rec, state_from: h4(state0) });
   }
   // SWITCH under control camapp 3 (docs/hle-gaps/4.3.md 4.3.10): the firmware's own output change. The lab gives two

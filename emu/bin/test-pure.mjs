@@ -180,6 +180,7 @@ import { httpLatencyUnits } from '../test/test_latency.mjs';
 import { checksTimeUnits } from '../test/test_checks_time.mjs';
 import { memSnapshotUnits } from '../test/test_mem_snapshot.mjs';
 import { webSelftestUnits } from '../test/test_web_selftest.mjs';
+import { webkeysUnits } from '../test/test_webkeys.mjs';
 import { slot2StatusUnits } from '../test/test_slot2_status.mjs';
 import { panelDoneUnits } from '../test/test_paneldone.mjs';
 import { debugInspectUnits } from '../test/test_debug_inspect.mjs';
@@ -327,6 +328,7 @@ report('node host HTTP input-to-status latency, with injected-delay negative con
 report('checks.mjs portable /usr/bin/time RSS parsing and command selection (F40)', checksTimeUnits());
 report('memSnapshot skipping unmutated read-only ROM pages (F25)', memSnapshotUnits());
 report('web pages ?selftest=1 Card panel coverage (web/play.html, web/index.html)', await webSelftestUnits());
+report('the pages\' keys: the focused control\'s or the camera\'s, where the focus came from, the buttons\' names (web/ui.mjs)', webkeysUnits());
 report('second card slot HLS media status word under camapp 1 (units)', slot2StatusUnits());
 report('S-PANELDONE gate flag-satisfaction checks (src/lab/menu.mjs)', panelDoneUnits());
 report('debug API non-mutating breakpoints and watchpoints inspection ops', debugInspectUnits());

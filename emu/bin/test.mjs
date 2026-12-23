@@ -1632,6 +1632,18 @@ if (take("the page's lens part")) {
   [...pu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += pu.bad.length + (r.status === 0 ? 0 : 1);
 }
+// who gets a key on the page, the focused control or the camera (test_webkeys.mjs): its units here, and the node player on
+// E143 with its page in Chrome, real keys and clicks and the page's own self-test, in a process of its own
+if (take("the page's keys")) {
+  const { webkeysUnits } = await import('../test/test_webkeys.mjs');
+  const rRun = spawnPool(process.execPath, [new URL('../test/test_webkeys.mjs', import.meta.url).pathname, '--browser'], { env: { ...process.env } });
+  const pu = webkeysUnits();
+  const r = await rRun;
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
+  console.log(`the page's keys: units ${pu.checks - pu.bad.length}/${pu.checks}; E143 in Chrome ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  [...pu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E143: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += pu.bad.length + (r.status === 0 ? 0 : 1);
+}
 // the camera's own screens with a lens asked for against none (test_lensgui.mjs): E118 and E143, a process a walk
 if (take("the camera's screens with a lens asked for")) {
   const { lensguiSession, LENSGUI_MODELS } = await import('../test/test_lensgui.mjs');

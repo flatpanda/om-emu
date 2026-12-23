@@ -650,9 +650,10 @@ if (take("HDR bracketing and HDR1 in play")) {
   bad += parts.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, rc]) => rc !== 0).length;
 }
 // Focus BKT on TAKE_MAIN's still states (test_focusbkt.mjs, docs/hle-gaps/4.3.md 4.3.74): BC_EXEC command 25 with token
-// 62 answered, the next picture's still request, then the stop by name at REC_EXEC_MAIN's command 19; the mutant
-// no-bkt62 stops at the BC_EXEC request; E146 and E147 each in a process of its own
-if (take("Focus BKT's series to REC's request")) {
+// 62 answered, the next picture's still request, REC_EXEC_MAIN's command 19 and the first picture, then the stop
+// by name before the second one; the mutant no-bkt62 stops at the BC_EXEC request; E146 and E147 each in a
+// process of its own
+if (take("Focus BKT's series to its second frame")) {
   const { focusBktSession } = await import('../test/test_focusbkt.mjs');
   const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_focusbkt.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   const fb = await focusBktSession();
@@ -660,7 +661,7 @@ if (take("Focus BKT's series to REC's request")) {
     const r = await p;
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
-  console.log(`Focus BKT's series to REC's request: ${fb.checks - fb.bad.length}/${fb.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  console.log(`Focus BKT's series to its second frame: ${fb.checks - fb.bad.length}/${fb.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
   [...fb.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += fb.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }

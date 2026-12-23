@@ -4,9 +4,10 @@
 //                     back), then S1 and S2: after the first picture HsContTake asks BC_EXEC command 25 with token 62,
 //                     TAKE_MAIN takes its reply (status 0) in HsContRdy, TAKE_FOCUS's TAKE_CONTINUE_BRACKET (0x603) has
 //                     run and the next picture's still request 7 has its event 0x100 (token 23) and its completion
-//                     (token 43); the run stops at TAKE_MAIN's REC_EXEC_MAIN command 19 with token 71 for a picture of
-//                     the series (Mode 8200), by name. The control: the mutant no-bkt62 stops at the BC_EXEC request, as
-//                     before 4.3.74, and never makes the next still request
+//                     (token 43); TAKE_MAIN's REC_EXEC_MAIN command 19 with token 71 (Mode 8200, the readout word 2) is
+//                     answered; the first picture alone is recorded and the run stops by name before the second
+//                     one, whose focus the lab's lens does not give. The control: the mutant no-bkt62 stops at the
+//                     BC_EXEC request, as before 4.3.74, and never makes the next still request
 // Run alone: node emu/test/test_focusbkt.mjs (OM_EMU_MODEL for another body; exit 1 on a failed check).
 const CAMERA2 = ['wait:1500', 'menu', 'wait:400', 'sub_dial:-1', 'sub_dial:-1', 'sub_dial:-1', 'wait:300'];
 const SHOTS = 3, DIGIT_FROM = 9;   // the number's last digit from 99, one DOWN each
@@ -30,7 +31,7 @@ export async function focusBktSession() {
         const r = s.step(`setting:${name}`);
         ok(r.ok && r.setting.value === value, `${name} is ${r.setting?.value ?? r.error}, not ${value}`);
       }
-      const take = s.player.session.camapp.take, from = take.requests.length;
+      const ca = s.player.session.camapp, take = ca.take, from = take.requests.length;
       if (mutant) s.player.session.opts.mutant = mutant;
       let stop = null;
       for (const t of ['s1:down', 'wait:700', 's2:down', 'wait:1000']) { const r = s.step(t); if (!r.ok) { stop = r.error; break; } }
@@ -47,7 +48,9 @@ export async function focusBktSession() {
       const focus = at((x) => x.dir === 'out' && x.name === 'TAKE_FOCUS' && x.command === 0x603 && x.sync);
       ok(focus > asked && next > focus, `TAKE_FOCUS 0x603 at ${focus}, the next still request at ${next}, after the BC_EXEC request at ${asked}`);
       ok(took(23, 27) > next && took(43, 27) > next, `the next still request's tokens 23 and 43 at ${took(23, 27)} and ${took(43, 27)}, after ${next}`);
-      ok(/TAKE_MAIN asks REC_EXEC_MAIN command 19 with reply token 71 .*Mode 8200, \+84 2, shot 1\)/.test(stop ?? ''), `the stop is ${stop}, not REC_EXEC_MAIN's command 19`);
+      const rec = at((x) => x.dir === 'out' && x.task === 'TAKE_MAIN' && x.name === 'REC_EXEC_MAIN' && x.command === 19 && x.token === 71), images = ca.images.length;
+      ok(/Mode 8200, \+84 2:/.test(rq[rec]?.answer ?? ''), `REC_EXEC_MAIN's command 19 at ${rec}: ${rq[rec]?.answer}, not of Mode 8200 with +84 2`);
+      ok(/Focus BKT or Focus Stacking: the picture of the series' next frame, the shot 2: .* is not recorded for it/.test(stop ?? '') && images === 1, `the stop is ${stop}, not the second frame's picture, or ${images} pictures, not 1`);
     } catch (e) {
       ok(false, `threw ${e.stack ?? e}`);
     } finally { s.close(); }

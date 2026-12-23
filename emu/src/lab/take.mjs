@@ -378,7 +378,10 @@ const STILL = {
 //                148 bytes have the shot at +8, the Mode 8200 at +72 and at +84 2 where 0x62a4b99c or 0x62a4b99e is 1
 //                (Focus BKT, Focus Stacking, docs/hle-gaps/4.3.md 4.3.74), else 0: with 2 REC_MAIN hands the Mode to CPU
 //                2's REC_MAIN_CPU2 (0x50539af1..0x50539b23; the task 0x5053d5dc), which works on the shot's readout
-//                (0x50538536 from 0x5053d694; I: its development), which the lab does not run
+//                (0x50538536 from 0x5053d694; I: its development), which the lab does not run. The frames of such a
+//                series differ in focus alone, which the lab's lens does not give (TAKE_FOCUS 0x603 finds the lens
+//                record's +40 and +22 0 and ends the series, 4.3.74): camapp.mjs takepic_still_reply stops by name
+//                before the second one's picture
 //   prepro_sent  the return of 0x503c0d61's call of REC's pre-process request 0x5053a473 (mode 0x2001 at the block's
 //                +20, the callback 0x503c0fbf at its +92): it fills a slot of the packet ring 0xa3323328 and sets CPU
 //                2's REC_MAIN_CPU2 flag (the word 0x6004365a), whose task hands the packet to REC_PREPRO_STLNML
@@ -395,7 +398,7 @@ const STILL = {
 //                waits; +45 and +48 are cleared after it, 0x50594221): so S-TAKEAE gives the callback after the
 //                0x601's step there and holds the answer alone
 const SERIES = {
-  next: A(0x503B91A2), rec: { queue: 0x47, command: 19, token: 71, mode_at: 72, mode: 8200, readout_at: 84 }, end_state: 29,
+  next: A(0x503B91A2), rec: { queue: 0x47, command: 19, token: 71, mode_at: 72, mode: 8200, readout_at: 84, readout: 2 }, end_state: 29,
   prepro_sent: A(0x503C0EE9), slot_find: A(0x5054E61B), slot_take: A(0x5054E855), flag: A(0x6004365A), callback: A(0x503C0FBF),
   bit: 2, owner: 1, packet: 316, taken: A(0x5053976D), at: null,   // (at: slot_reader's {callback, status}, at first use)
 };
@@ -526,6 +529,7 @@ export class TakeProbe {
     this.uhs_frames = 0;                                  // its frames started, all bursts
     this.next_caps = [];                                  // a series' further ones (SERIES.next), {q, t_ns}
     this.prepros = 0;                                     // S-RECPREPRO's answers so far
+    this.rec_readout = 0;                                 // the last SERIES.rec request's readout word
     this.bc_answers = [];                                 // S-TAKEBC's answers {command, record, t_ns}
   }
   queue_word(n) { const b = this.lab.sim.read(TAKE_E143.queue_words + 2 * (n - 1), 2); return b[0] | b[1] << 8; }
@@ -1059,6 +1063,8 @@ export class TakeProbe {
     this.record({ task: 'TAKE_MAIN', queue: null, name: `camera driver request 7 (HsContRdy, the series' next still ${h8(SERIES.next)}, type ${type})`, command: 7, parameter: q, token: null, sync: false, from: disasm(r.mdr), via: 'camera driver 0x502a4a46', answer: `S-STLCAP: accepted (0), then its event 0x100 bits ${bits.map(h8).join(' and ')} and its completion after the step` });
     h.finish(r, { d0: 0 });
   }
+  // whether the open series is Focus BKT's or Focus Stacking's: its REC request's readout word (SERIES.rec)
+  focus_series() { return this.rec_readout === SERIES.rec.readout; }
   // S-RECPREPRO (SERIES' comment): REC's pre-process request, made by TAKE_MAIN at SERIES.prepro_sent's call (its
   // result r.d0): after the step REC_MAIN's own reader of the answer, on the slot the request took: the slot found by
   // the flag and state it was marked with, taken (its record's callback and status; the slot free), the callback called
@@ -1211,6 +1217,7 @@ export class TakeProbe {
     if (this.still && this.task() === 'TAKE_MAIN' && q === R.queue && w[2] === R.command && w[1] === R.token) {
       const u16 = (at) => { const b = this.lab.sim.read((w[3] >>> 0) + at, 2); return b[0] | b[1] << 8; }, mode = u16(R.mode_at), readout = u16(R.readout_at);
       if (mode !== R.mode) throw new TakeError(`S-TAKEREQ: TAKE_MAIN asks REC_EXEC_MAIN ${w[2]} of Mode ${mode} (+${R.readout_at} ${readout}): not the Mode ${R.mode} read (${h8(w[3])})`);
+      this.rec_readout = readout;
       this.pending.push({ what: `{0, 0x${w[1].toString(16)}, ${h8(w[3])}} -> TAKE_POST (REC_EXEC_MAIN ${w[2]}'s reply)`, run: () => this.reply(TAKE_POST, [0, w[1], w[3]]) });
       return `S-TAKEREQ: REC_MAIN's reply {0, token 0x${w[1].toString(16)}, parameter} to TAKE_POST (Mode ${mode}, +${R.readout_at} ${readout}: its work on the shot's readout is not run)`;
     }

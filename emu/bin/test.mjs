@@ -1702,6 +1702,25 @@ if (take("playback's colour edits")) {
   [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the shooting service ended by PLAY and started again at its return, through the firmware's own start (S-SEQSTANDBY at
+// endShootingService's gate, docs/model-survey.md finding 171), a second and a third picture on the card, and the gate
+// left alone as the control: the eight bodies whose shooting phase is a word, each in a process of its own
+if (take("the shooting service after playback")) {
+  const { shotplayUnits, SHOTPLAY_BODIES } = await import('../test/test_shotplay.mjs');
+  const { spawn } = await import('node:child_process');
+  const one = (m) => new Promise((done) => {
+    const c = spawn(process.execPath, [new URL('../test/test_shotplay.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
+    c.on('close', (rc) => done([m, rc, out.trim().split('\n')]));
+  });
+  const got = [], queue = [...SHOTPLAY_BODIES], units = await shotplayUnits();
+  await Promise.all(Array.from({ length: JOBS }, async () => { while (queue.length) got.push(await one(queue.shift())); }));
+  got.sort((x, y) => SHOTPLAY_BODIES.indexOf(x[0]) - SHOTPLAY_BODIES.indexOf(y[0]));
+  console.log(`the shooting service after playback: units ${units.checks - units.bad.length}/${units.checks}; ${got.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...units.bad, ...got.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += units.bad.length + got.filter(([, rc]) => rc !== 0).length;
+}
 // the playback menu's Erase All (S-MDACTRL's erase all with the picture file API's own call, the DCF edit's ALL_DELETE
 // in FILECLBK): three pictures, one locked by the DCF edit, Erase All through the menu, the card read back by the
 // independent FAT reader, the locked one kept; unlocked, all gone; Save's command refused: E143 here, E146, E147 and

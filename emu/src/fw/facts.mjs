@@ -3268,6 +3268,32 @@ export function shootingService(img) {
   return Object.keys(out).length ? out : undefined;
 }
 
+// The standby gate of OlyHfwOpeShoot::endShootingService on the bodies whose shooting phase is a word (fact
+// 'shooting_end', src/lab/camapp.mjs S-SEQSTANDBY): the one call within SHOOTING_END_SPAN bytes after the function's
+// opening trace (shootingService's end), before the load of the refusal it guards (0xf0000058, returned with the service
+// left running), of a plain word getter `mov (W),d0; retf` (fc a4 W, de 00 00) followed by `cmp n,d0; beq`. E142
+// 0x5076a800 calls 0x5074aab2 (the port's place of E143's phase query 0x50ab57e9; W 0x61fa748c) and wants 1, the
+// number the sequence's standby stores there (its setter 0x5074b69a, trace "SEQ=%d"; CmpShc_ShootingSequenceBase at
+// 0x508e63fd, D); the same form on E140, E137, E133, E130, E145, E129 and E132 (D, X: the rule on each image). The
+// bodies whose query asks a sequence controller (E143 0x50ab57e9: E146, E147, E144, E148, E139, E134, E125) compare
+// 101 and then 100, the query's answer with no controller, so their end passes without one (their
+// compared word, the service's own, comes after the refusal); the E118 family's end asks no phase (D). Returns {gate:
+// the call's return address, query, word, standby} (disassembly notation, W run-time), or undefined where there is no
+// such call; throws for two.
+const SHOOTING_END_SPAN = 0x100, END_REFUSED = 0xf0000058;
+export function shootingEnd(img) {
+  const end = shootingService(img)?.end;
+  if (end === undefined) return undefined;
+  const from = end - 0x50000000, got = [];
+  for (let p = from; p < from + SHOOTING_END_SPAN && loadAt(img, p) !== END_REFUSED; p += insnLength(img[p], img[p + 1])) {
+    const c = callAt(img, p), q = c && p + c.len;
+    if (!c || !bytesAt(img, c.to, [0xfc, 0xa4]) || !bytesAt(img, c.to + 6, [0xde, 0, 0])) continue;
+    if (img[q] === 0xa0 && img[q + 2] === 0xc8) got.push({ gate: 0x50000000 + q, query: 0x50000000 + c.to, word: u32(img, c.to + 2), standby: img[q + 1] });
+  }
+  if (got.length > 1) throw new Error(`shootingEnd: ${got.length} compared word getters after ${h8(end)} (${got.map((g) => h8(g.gate)).join(', ')}), want one`);
+  return got[0];
+}
+
 // The remaining-shots query (fact 'card.shots_query', and through bin/port.mjs the place of E143's SHOTS_QUERY_E143
 // 0x50419164, src/lab/camapp.mjs S-CARD, which answers it in d0): the function the application's
 // OlyHfwOpeShoot::getAvailableShootCount calls for the count, the callee of the call between the method's start and end
@@ -8063,6 +8089,8 @@ export function readFacts({ img, family, resLoad }) {
   if (tpOpen !== undefined) facts.touch_api = { open: tpOpen };
   const shooting = shootingService(img);
   if (shooting !== undefined) facts.shooting = shooting;
+  const shootEnd = shootingEnd(img);
+  if (shootEnd !== undefined) facts.shooting_end = shootEnd;
   const direct = funcDirect(img);
   if (direct !== undefined) facts.func_direct = direct;
   const movie = funcMovie(img);

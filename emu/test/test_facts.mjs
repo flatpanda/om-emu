@@ -26,7 +26,7 @@
 //               against IIC_FOUND, the
 //               touch panel's traced I2C functions against TOUCH_FOUND, the device open's frame wait and the
 //               software-timer sleep against FRAME_WAIT_FOUND and TIMER_SLEEP_FOUND, the shooting service's traces
-//               against SHOOTING_FOUND, the AE init against AE_FOUND and A(), the GUI task's take against TAKE_FOUND,
+//               against SHOOTING_FOUND, the shooting end's gate against SHOOTING_END_FOUND, the AE init against AE_FOUND and A(), the GUI task's take against TAKE_FOUND,
 //               its caller word against CALLER_FOUND and A(), the kernel's interrupt handler tables against HANDLERS_FOUND, the inter-CPU post's against IPI_FOUND and A(), the
 //               function it posts for the audio level against LEVEL_FUNC_FOUND and A(), the frame period words against PERIOD_FOUND and A(), the function direct start against DIRECT_FOUND and
 //               A(), the event broker init against BROKER_FOUND and A(), the error log against ERRLOG_FOUND and A(),
@@ -872,6 +872,11 @@ const AE_FOUND = {
 // 0x506aad24, which prints its d0)
 const SHOOTING_FOUND = { E139: { start: 0x5081C17B, end: 0x5081271B, auto_through: 0x507F7C2C },
   E134: { start: 0x5084050B, end: 0x50836B06, auto_through: 0x5081C396 }, E145: { start: 0x506CD5F7, end: 0x506C409A, auto_through: 0x506AAD24 } };
+// endShootingService's standby gate (shooting_end; src/fw/facts.mjs shootingEnd) where the shooting phase is a word (D:
+// E142 0x5076a800, E137 0x507c49ee, E140 0x5076a4e7, E133 0x506fc43a, E130 0x5070c14e, E129 0x50694f0a; E145's and
+// E132's by the same form), none on the others
+const SHOOTING_END_FOUND = { E137: [0x507C49F5, 0x61E99A1C], E142: [0x5076A807, 0x61FA748C], E140: [0x5076A4EE, 0x61FA74FC], E145: [0x506C4147, 0x61A33D8C],
+  E133: [0x506FC441, 0x623977A8], E130: [0x5070C155, 0x62398190], E129: [0x50694F11, 0x623932A0], E132: [0x506953A6, 0x62393570] };
 // The GUI task's take (menu.take; src/fw/facts.mjs guiTake) as read after its receive loops (D: E143's call
 // 0x510c2a2e, the lab's DISPATCH; E144 0x50d1c54d and E139 0x50cc49a6, the calls their maps placed; E134 0x50d04704,
 // the compare after the load, where its hand override had the load 0x50d04700; E137 0x50c5ee9a; E118 0x50b93379 and
@@ -2023,6 +2028,10 @@ export function factsTests() {
     const mem = got.menu && [got.menu.tab_memory, got.menu.page_memory];
     ok(same(mem, MEMORY_FOUND[code] ?? [undefined, undefined]), `${code}: menu memories ${hx(mem ?? got)}, found ${hx(MEMORY_FOUND[code] ?? 'none')}`);
     if (SHOOTING_FOUND[code]) ok(same(got.shooting, SHOOTING_FOUND[code]), `${code}: shooting ${hx(got.shooting ?? got)}, found ${hx(SHOOTING_FOUND[code])}`);
+    if (got.shooting) {
+      const e = got.shooting_end, want = SHOOTING_END_FOUND[code];
+      ok(want ? same(e && [e.gate, e.word, e.standby], [...want, 1]) : e === undefined, `${code}: shooting_end ${hx(e ?? 'none')}, found ${hx(want ?? 'none')}`);
+    }
     if (Object.hasOwn(DIRECT_FOUND, code)) ok(same(got.func_direct, DIRECT_FOUND[code]), `${code}: func_direct ${hx(got.func_direct ?? got)}, found ${hx(DIRECT_FOUND[code] ?? 'none')}`);
     if (Object.hasOwn(MOVIE_FOUND, code)) ok(got.func_movie === MOVIE_FOUND[code], `${code}: func_movie ${hx(got.func_movie ?? got)}, found ${MOVIE_FOUND[code]}`);
     // the port places E143's function direct start at the rule's (bin/port.mjs, how 'direct-checks')

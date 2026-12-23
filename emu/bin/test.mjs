@@ -1891,6 +1891,16 @@ if (take("RAW and RAW + JPEG on the card (E143)")) {
   console.log(lines.find((l) => /^RAW and RAW/.test(l)) ?? 'RAW and RAW + JPEG on the card: FAILED');
   if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `E143: ${l.trim()}`)); bad += 1; }
 }
+// The WB and ISO brackets (test_bracket.mjs; docs/hle-gaps/4.3.md 4.3.70): REC_IMAGE's loop makes a file a frame, their
+// Exif ISO and maker-note WhiteBalanceBracket each frame's own; control: the frame count forced to 1 stops the session
+if (take("the WB and ISO brackets (E143, E146, E147)")) {
+  for (const model of ['E143', 'E146', 'E147']) {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_bracket.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: model } });
+    const lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`${model}: ${lines.find((l) => /^the WB and ISO/.test(l)) ?? 'the WB and ISO brackets: FAILED'}`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
+  }
+}
 // H-SERVSTART over 8 full shots under control camapp 3 (test_servmain.mjs; E143's default, E146 and E147 with camapp
 // 3): SERV_MAIN takes the AF module's four events of each shot, so the fifth and later shots record; its control (the
 // mutant no-servstart) stops at the send to the full queue 253: the fifth S1's, the fourth shot's last on E143's native

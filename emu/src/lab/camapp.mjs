@@ -2745,13 +2745,21 @@ export class CamApp {
     const img = { folder: CARD_FOLDER, number: this.images.length + 1, release: this.release, clock: this.clock(), focal_mm: this.lens_focal() };
     this.images.push(img);
     if (s.storage) {                                                               // S-RECFILE (storage.mjs)
-      const frame = s.picture_frame(this.views.get(img.release) ?? null);
+      const frame = s.picture_frame(this.views.get(img.release) ?? null), n0 = s.storage.files.length;
       img.file = s.storage.write_picture(jpegOfFrame(frame, this.play_native ? { dht: this.play_native.dht } : {}), to.drives, to.mode);   // A-JPEGDHT-1
       img.folder = img.file.folder; img.number = img.file.number;                 // its DCF name's numbers
       img.size = [frame[0], frame[1]];                                              // the JPEG's own size
+      // a bracketed shot's other frames (docs/hle-gaps/4.3.md 4.3.70): a picture each, by its DCF number on the first
+      // one's card (RAW + JPEG's two files are one)
+      for (const file of s.storage.files.slice(n0)) {
+        if (file.path[0] !== img.file.path[0] || this.images.at(-1).number === file.number) continue;
+        this.images.push({ ...img, file, folder: file.folder, number: file.number });
+      }
     }
-    this.log.push(['card', `image ${img.folder}-${String(img.number).padStart(4, '0')} saved`]);
-    if (img.file) this.log.push(['card', `file ${img.file.path}, ${img.file.size} bytes`]);
+    for (const im of this.images.slice(this.images.indexOf(img))) {
+      this.log.push(['card', `image ${im.folder}-${String(im.number).padStart(4, '0')} saved`]);
+      if (im.file) this.log.push(['card', `file ${im.file.path}, ${im.file.size} bytes`]);
+    }
   }
   // S-TAKEPIC's native route: the capture of the held take-picture request starts (the release counted, S-RECVIEW
   // keyed to the sequence's, the mechanism's count, the shutter's sound); it ends after the exposure time, as

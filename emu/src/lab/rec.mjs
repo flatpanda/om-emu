@@ -421,7 +421,7 @@ const CTX = { dcf: 8, fnode: 36, status: 84 }, DCF_STAMP = 16;
 // (the E118 family's file, read at FILECLBK's reply) the DCF block's fnode (the open's back at +24, as E143's, D:
 // src/fw/facts.mjs recFileFrame's record), FILECLBK's message {reply queue, word, code, block} (STORAGE_LIB there)
 // and its reply of a message put back on its queue (src/lab/storage.mjs REQUEUE)
-const DCF_ENTRY = { name: 16, size: 24, cluster: 40 }, DCF_FNODE = 24, MSG = { code: 8, block: 12 }, REQUEUE = 0xFFF0;
+const DCF_ENTRY = { drive: 6, name: 16, size: 24, cluster: 40 }, DCF_FNODE = 24, MSG = { code: 8, block: 12 }, REQUEUE = 0xFFF0;
 const SLICE_MS = 5, LIMIT_MS = 20000, WAI = 4;
 // MM's still allocation asking the same request of a pool whose free count has not moved for this much lab time is a
 // stall (H: a harness limit as LIMIT_MS is, in no stand-in's name; mmRetry below, docs/hle-gaps/4.3.md 4.3.66). A shot
@@ -1127,7 +1127,8 @@ export class RecFile {
       if (P.RecordDevice !== null) put('RecordDevice', '<H', CARD);
       put('FileType', '<B', JPEG);
     }
-    const { header, size, size2 = size } = this.image ? this.image_native(pk, stream, take, exposure, shot, second, !!wb, type) : this.image_lab(pk, stream);
+    const frames = this.image ? this.frames(x) : 1;
+    const { header, size, size2 = size } = this.image ? this.image_native(pk, stream, take, exposure, shot, second, !!wb, type, frames) : this.image_lab(pk, stream);
     if (raw) this.images[this.images.length - 1].raw = raw;
     if (wb) this.images[this.images.length - 1].wb = wb;
     if (shot && !shot.app) this.shot_free(shot);         // (S-TAKEPIC: the application frees its own shot; on E143
@@ -1137,7 +1138,19 @@ export class RecFile {
       const { files, encodes } = this.images.at(-1);
       if (files.length !== encodes.length || files.some((f, i) => f.size !== encodes[i].size)) throw new RecError(`REC_FILE: the files ${JSON.stringify(files)} for the images ${JSON.stringify(encodes)}`);
       this.pictures += 1;
-      return files.map((f, i) => ({ ...f, drive: media, clock, header: encodes[i].header, date }));
+      return files.map((f, i) => ({ ...f, clock, header: encodes[i].header, date }));
+    }
+    // (a bracketed shot: each frame's file on each drive, as registered, in the frames' order; the second drive's is
+    // the frame's second image where the slots' settings differ)
+    if (frames > 1) {
+      const { files, encodes } = this.images.at(-1), drives = media2 === NO_MEDIA ? [media] : [media, media2], per = second ? 2 : 1;
+      const want = Array.from({ length: frames * drives.length }, (_, i) => {
+        const f = Math.floor(i / drives.length), k = i % drives.length;
+        return [drives[k], encodes[f * per + (second ? k : 0)].size];
+      });
+      if (JSON.stringify(files.map((f) => [f.drive, f.size])) !== JSON.stringify(want)) throw new RecError(`REC_FILE: the bracketed shot's files ${JSON.stringify(files)}, want [drive, size] ${JSON.stringify(want)}`);
+      this.pictures += 1;
+      return files.map((f) => ({ ...f, clock, header, date }));
     }
     // the file, from REC_FILE's context of the packet's Media (rec_file_record picks it by Media's value, the second
     // for 1: 0x5053ff29..0x5053ff37, D; its fnode and DCF block, storage.mjs REC's layouts); where rec_make_file keeps
@@ -1212,6 +1225,18 @@ export class RecFile {
       throw new RecError(`REC_FILE: its requests ${JSON.stringify(run.requests.map(([c, v]) => [`0x${c.toString(16)}`, `0x${v.toString(16)}`]))} (want the open, the chain write, the entry and the registration, each answered 0), its allocations ${JSON.stringify(run.allocs)} (want one of ${size} bytes), the file ${JSON.stringify(run.file)}, its reply ${JSON.stringify(run.reply)}`);
     }
   }
+  // The frames REC_IMAGE makes of the shot whose record is x (docs/hle-gaps/4.3.md 4.3.70), as rec_bracket_entry
+  // counts them (0x5053b321..0x5053b382, D; the offsets are fact rec_image's take, whose first five entries are the
+  // bracket test's fields in this order): 1 where the two white-balance brackets (A-B +38074, G-M +38076) are off and
+  // the ISO bracket's count (+38086) is 1, else the product of the A-B count (+38078), the G-M count (+38080) and the
+  // ISO count. RAW + JPEG makes two images of each (its multiplier). A product of 0 is the last index 65535 there
+  frames(x) {
+    const [ab, gm, abs, gms, isos] = this.image.take.map(([, at, n]) => { const b = this.lab.sim.read(x + at, n); return n === 1 ? b[0] : b[0] | b[1] << 8; });
+    if (ab === 0 && gm === 0 && isos === 1) return 1;
+    const n = abs * gms * isos;
+    if (n === 0) throw new RecError(`S-RECREQ: the shot record's bracket fields (A-B ${ab}, G-M ${gm}; the counts ${abs}, ${gms}, ISO ${isos}) give 0 frames, which REC_IMAGE would take as 65536 (docs/hle-gaps/4.3.md 4.3.70)`);
+    return n;
+  }
   // S-RECREQ's post of the packet pk to REC_IMAGE's queue (REC_PREPRO's post; on E146 and E147 REC_RAWNR's),
   // REC_IMAGE's task natively with S-JPEGENC's encode (the lab's stream), REC_FILE natively, S-RECREQ's reply taken;
   // lab time runs until the reply and both tasks wait again. Returns {header, size} as REC_FILE's packet has them at
@@ -1225,7 +1250,10 @@ export class RecFile {
   // each its own packet to REC_FILE (docs/hle-gaps/4.8.md 4.8.36). For the .ORF S-JPEGENC writes the lab's stream as
   // the preview and its reduction as the thumbnail at rec_ImgPro_Orf_Result's entry, which then runs natively; the
   // strip is the firmware's uncompressed copy of the frame, as S-CIC reaches the output limit
-  image_native(pk, stream, take, exposure, shot, two = false, set = false, type = TYPE_JPEG) {
+  // frames: a bracketed shot's count (frames()): the loop makes each frame from the one exposure, with its own file
+  // (each RAW + JPEG frame a JPEG, then an .ORF; each Dual Independent frame both slots' images, SlotNo 0 then 1:
+  // 0x5053dfd2 puts the first slot's settings back at each frame's start), and REC_FILE replies once, for the last
+  image_native(pk, stream, take, exposure, shot, two = false, set = false, type = TYPE_JPEG, frames = 1) {
     const lab = this.lab, sim = lab.sim, R = this.R, J = R.jpeg, P = R.packet.fields, I = this.image, who = 'S-RECREQ';
     const imgpro = lab.sim.m.devices.imgpro, runs0 = imgpro?.runs ?? 0;
     const alive = lab.alloc(new Uint8Array(4), 4);
@@ -1280,7 +1308,8 @@ export class RecFile {
       run.encodes.push({ addr, size: J.header + stream.length, slot: two ? slotNo(at) : null, task: run.task });
     };
     // rec_ImgPro_Orf_Result's preview and thumbnail
-    const kinds = type === TYPE_RAWJPEG ? ['jpeg', 'orf'] : type === TYPE_RAW ? ['orf'] : ['jpeg'], orf = kinds.includes('orf') ? this.recraw : null;
+    const shotKinds = type === TYPE_RAWJPEG ? ['jpeg', 'orf'] : type === TYPE_RAW ? ['orf'] : ['jpeg'], orf = shotKinds.includes('orf') ? this.recraw : null;
+    const kinds = Array.from({ length: frames }, () => shotKinds).flat(), listed = orf || frames > 1;
     const cic = orf ? sim.m.devices.cic : null, cic0 = cic?.runs ?? 0, files = [];
     const room = orf ? lab.call(I.settings, { d0: PREVIEW_ROOM, d1: PREVIEW_CTX, a0: 0 }, null, null, 2000000).d0 >>> 0 : 0;
     const supplyOrf = (at) => {
@@ -1297,20 +1326,25 @@ export class RecFile {
       run.task = lab.lt.current() === lab.nk.tcb(I.task.id) ? I.task.id : null;
       run.encodes.push({ kind: 'orf', addr, slot: null, task: run.task });
     };
-    const hooked = [I.reply.fn, E.set_call, E.run, E.result, T.start, E.release, ...(set ? [E.set_call + 7] : []), ...(orf ? [orf.orf_result, this.st.f.fileclbk.reply] : [])];
+    const hooked = [I.reply.fn, E.set_call, E.run, E.result, T.start, E.release, ...(set ? [E.set_call + 7] : []), ...(orf ? [orf.orf_result] : []), ...(listed ? [this.st.f.fileclbk.reply] : [])];
     if (orf) {
       lab.hook(orf.orf_result, (h, r) => { const at = r.a0 >>> 0; ours(at, 'rec_ImgPro_Orf_Result'); supplyOrf(at); lab.passthrough(r); }, 'S-JPEGENC');
-      // REC_FILE's files as FILECLBK replies: a directory entry's block (0x5054acea: +16 its name, 8 + 3 characters,
-      // +24 the size, +40 the first cluster), and the one registration of the DCF object (0x5054ae50), whose fnode
-      // holds the folder, the number and the stamp of them all: RAW + JPEG is one object of two files
+    }
+    if (listed) {
+      // REC_FILE's files as FILECLBK replies: a directory entry's block (0x5054acea: +6 its drive (X), +16 its name, 8 +
+      // 3 characters, +24 the size, +40 the first cluster), and the one registration of the DCF object (0x5054ae50),
+      // whose fnode holds the folder, the number and the stamp of them all: RAW + JPEG is one object of two files, each
+      // frame of a bracketed shot an object of its own. On two cards both entries come before both registrations (X),
+      // so an entry goes to the registration of its drive
       const C = this.st.f.rec.codes, entries = [];
       lab.observe(this.st.f.fileclbk.reply, (l, r) => {
         const msg = r.a0 >>> 0, code = sim.u32(msg + MSG.code) >>> 0, blk = sim.u32(msg + MSG.block) >>> 0;
         if ((r.d0 & 0xFFFF) !== 0) return;
-        if (code === C.entry) entries.push({ name: this.text(sim.u32(blk + DCF_ENTRY.name) >>> 0, 11), size: sim.u32(blk + DCF_ENTRY.size) >>> 0, cluster: sim.u32(blk + DCF_ENTRY.cluster) >>> 0 });
+        if (code === C.entry) entries.push({ drive: u16(blk + DCF_ENTRY.drive), name: this.text(sim.u32(blk + DCF_ENTRY.name) >>> 0, 11), size: sim.u32(blk + DCF_ENTRY.size) >>> 0, cluster: sim.u32(blk + DCF_ENTRY.cluster) >>> 0 });
         if (code !== C.register) return;
-        const f = this.dcf_file(sim.u32(blk + DCF_FNODE) >>> 0, blk, `the registration's block ${h8(blk)}`);
-        for (const e of entries.splice(0)) files.push({ ...f, path: `${f.path.slice(0, f.path.lastIndexOf('\\') + 1)}${e.name.slice(0, 8)}.${e.name.slice(8)}`, size: e.size, cluster: e.cluster });
+        const drive = u16(blk + this.st.rec_layout().drive), f = { ...this.dcf_file(sim.u32(blk + DCF_FNODE) >>> 0, blk, `the registration's block ${h8(blk)}`, drive), drive };
+        for (const e of entries.filter((x) => x.drive === drive)) files.push({ ...f, path: `${f.path.slice(0, f.path.lastIndexOf('\\') + 1)}${e.name.slice(0, 8)}.${e.name.slice(8)}`, size: e.size, cluster: e.cluster });
+        entries.splice(0, entries.length, ...entries.filter((x) => x.drive !== drive));
       }, 'obs-rec-fileclbk');
     }
     // the firmware's error logs from the post to the parameter set's call (ImageParam's sources, docs/hle-gaps/4.3.md
@@ -1403,27 +1437,29 @@ export class RecFile {
     const record = { task: run.task, encoded: run.encoded, steps, results: run.results, errlog: run.errlog, reply: y, alive: sim.u32(alive) >>> 0, fills: fills.map((f) => ({ mode: f.mode, dst: f.dst, bytes: f.bytes, rows: f.rows, value: f.value })), take, exposure,
       shot: shot && { id: shot.id, record: shot.record, flags: shot.flags, entry: shot.entry } };
     this.images.push(record);
-    // one encode, or two with SlotNo 0 then 1 (the second image's Addr and Size the packet's BuffAddrDoubleSlot and
-    // BuffSizeDoubleSlot at REC_FILE's reply), each in REC_IMAGE's task
-    if (orf) return this.image_orf(record, run, kinds, files, stream, set, cic.log.filter((c) => c.n > cic0));
-    const n = two ? 2 : 1, [e1, e2] = run.encodes;
-    record.encodes = run.encodes;
-    const second = !two || (e1?.slot === 0 && e2?.slot === 1 && y.addr2 === e2.addr && y.size2 === y.header + stream.length && e2.addr !== e1.addr);
+    record.encodes = run.encodes; record.frames = frames;
+    if (listed) record.files = files;
+    // one encode a frame, or two with SlotNo 0 then 1 (the second image's Addr and Size the packet's BuffAddrDoubleSlot
+    // and BuffSizeDoubleSlot at REC_FILE's reply), each in REC_IMAGE's task; the reply is the last frame's
+    if (orf) return this.image_orf(record, run, kinds, stream, set, cic.log.filter((c) => c.n > cic0));
+    const per = two ? 2 : 1, n = per * frames, [e1, e2] = run.encodes.slice(-per);
+    const second = !two || (run.encodes.length === n && run.encodes.every((e, i) => e.slot === i % 2) && y.addr2 === e2.addr && y.size2 === y.header + stream.length && e2.addr !== e1.addr);
     if (run.encoded !== n || run.results.length !== n || run.set !== n || (set && (run.set_status.length !== n || run.set_status.some((v) => v !== 0))) || run.run !== n || !run.id || run.id !== run.handle || run.released !== n || run.encodes.some((e) => e.task !== I.task.id) || y.status !== 0 || y.header !== J.header || y.addr !== e1?.addr || y.size !== y.header + stream.length || !second || record.alive !== 0) {
       throw new RecError(`${who}: REC_IMAGE encoded ${run.encoded} times (want ${n})${run.task === I.task.id ? ' in its task' : ''} (S-JPEGENC's steps ${JSON.stringify(steps)}, the encodes ${JSON.stringify(run.encodes)}), REC_FILE replied status 0x${y.status.toString(16)}, HeaderSize ${y.header}, BuffAddr1 ${h8(y.addr)}, BuffSize1 ${y.size}${two ? `, BuffAddrDoubleSlot ${h8(y.addr2)}, BuffSizeDoubleSlot ${y.size2}` : ''} (the stream ${stream.length} bytes), pAlive ${record.alive}`);
     }
     return { header: y.header, size: y.size, ...(two && { size2: y.size2 }) };
   }
-  // image_native's end for RAW and RAW + JPEG: each frame encoded in its order in REC_IMAGE's task, one codec run on
-  // the shot's Bayer buffer into the .ORF's strip, answered with the limit, and REC_FILE's one reply (Free, the last
+  // image_native's end for RAW and RAW + JPEG: each frame encoded in its order in REC_IMAGE's task, one codec run an
+  // .ORF on the shot's Bayer buffer into its strip, answered with the limit, and REC_FILE's one reply (Free, the last
   // frame's) for the .ORF: its header area up to the strip and the strip's bytes. Returns {header, size} of the .ORF
-  image_orf(record, run, kinds, files, stream, set, codec) {
-    const n = kinds.length, y = run.reply, J = this.R.jpeg, I = this.image, last = run.encodes.at(-1), c = codec[0], who = 'S-RECREQ';
-    record.encodes = run.encodes; record.files = files; record.codec = codec;
+  image_orf(record, run, kinds, stream, set, codec) {
+    const n = kinds.length, y = run.reply, J = this.R.jpeg, I = this.image, last = run.encodes.at(-1), who = 'S-RECREQ';
+    const orfs = run.encodes.filter((e) => e.kind === 'orf');
+    record.codec = codec;
     for (const e of run.encodes) if (e.kind !== 'orf') { e.kind = 'jpeg'; e.header = J.header; }
-    if (last && c) { last.header = c.dst - last.addr; last.size = last.header + c.limit; }
+    orfs.forEach((e, i) => { const c = codec[i]; if (c) { e.header = c.dst - e.addr; e.size = e.header + c.limit; } });
     if (run.encodes.map((e) => e.kind).join() !== kinds.join() || run.encodes.some((e) => e.task !== I.task.id) || run.results.length !== n || run.set !== n || (set && (run.set_status.length !== n || run.set_status.some((v) => v !== 0)))
-      || run.run !== n || run.released !== n || codec.length !== 1 || y.status !== 0 || y.addr !== last.addr || y.header !== last.header || y.size !== last.size || record.alive !== 0) {
+      || run.run !== n || run.released !== n || codec.length !== orfs.length || y.status !== 0 || y.addr !== last.addr || y.header !== last.header || y.size !== last.size || record.alive !== 0) {
       throw new RecError(`${who}: REC_IMAGE made the images ${JSON.stringify(run.encodes)} (want ${kinds.join(', ')}; S-JPEGENC's steps ${JSON.stringify(record.steps)}), the RAW codec's runs ${JSON.stringify(codec)}, REC_FILE's reply ${JSON.stringify(y)}, pAlive ${record.alive}`);
     }
     return { header: y.header, size: y.size };

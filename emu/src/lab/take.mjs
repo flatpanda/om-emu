@@ -376,10 +376,10 @@ const STILL = {
 //                parameter a block it frees at the reply): REC_MAIN's reply form is {u16 status, token, parameter}
 //                (0x5053984b), and TAKE's handler (0x503b76a8 -> 0x503c04f4) reads the status, 0 or 7937. The parameter's
 //                148 bytes have the shot at +8, the Mode 8200 at +72 and at +84 2 where 0x62a4b99c or 0x62a4b99e is 1
-//                (Focus BKT, Focus Stacking, docs/hle-gaps/4.3.md 4.3.74), else 0: with 2 REC_MAIN hands the Mode to CPU
+//                (Focus BKT, Focus Stacking, 4.3.74; High Res Shot, 4.3.75), else 0: with 2 REC_MAIN hands the Mode to CPU
 //                2's REC_MAIN_CPU2 (0x50539af1..0x50539b23; the task 0x5053d5dc), which works on the shot's readout
-//                (0x50538536 from 0x5053d694; I: its development), which the lab does not run. The frames of such a
-//                series differ in focus alone, which the lab's lens does not give (TAKE_FOCUS 0x603 finds the lens
+//                (0x50538536 from 0x5053d694; I: its development), which the lab does not run. The frames of a
+//                focus series differ in focus alone, which the lab's lens does not give (TAKE_FOCUS 0x603 finds the lens
 //                record's +40 and +22 0 and ends the series, 4.3.74): camapp.mjs takepic_still_reply stops by name
 //                before the second one's picture
 //   prepro_sent  the return of 0x503c0d61's call of REC's pre-process request 0x5053a473 (mode 0x2001 at the block's
@@ -412,6 +412,15 @@ function slot_reader(image) {
   if (b[0] !== 0x5C || b[2] !== 0xF8 || b[3] !== 0xBC || b[5] !== 0xF0 || b[6] !== 0xF0 || bases.length !== 1) throw new TakeError(`S-RECPREPRO: REC_MAIN's reader before ${h8(SERIES.taken)} is not mov (X,sp),a0; movhu (Y,sp),d0; calls (a0) on one packet at (B,sp) (${bases.length} places)`);
   return { callback: b[1] - bases[0], status: b[4] - bases[0] };
 }
+// High Res Shot (TAKE_EXEC 18, camapp.mjs takepic_highres; docs/hle-gaps/4.3.md 4.3.75; D unless tagged): after StlRdy2
+// TAKE_MAIN goes to HsContTake (the capture, STILL.capture's own builder and call), HsContWait and HsContRdy for each
+// frame (X). It asks what a series asks, and gets the same answers (SERIES):
+// - HsContRdy's request 7 for the next frame, its packet's type 4 (still_next)
+// - REC_EXEC_MAIN 19 (SERIES.rec) with the readout word 2: REC's white-balance values of the frame for the merge
+//   (0x50538536), not computed. TAKE_MAIN then calls REC's image library itself (0x503c0d61 -> 0x5053a473), which fails
+//   without REC's tasks and logs 0x1e040001 and 0x1e00000c (X); S-RECPREPRO leaves the call alone (series_prepro)
+// Then the frame's hand-over to the merge (0x503b737e -> 0x50863e9c -> 0x50867bc4, ISEQ_MAIN from 0x5086ff0f) is
+// refused by name (pixshift_merge): ISEQ_MAIN's tasks and the image engine's 8-frame compose do not run in the lab
 const CAM_REQUESTS = { 148: 'TAKE_FUNC_CP command 0, 0x502cd948', 6: 'TAKE_FUNC_CP command 0, 0x502cda61', 5: 'TAKE_FUNC_CP command 25, 0x506d99db' };
 const LIMIT = 2000000;
 // The answers due after the step, S-TAKEREQ's (TakeProbe.pending) and S-MODACK's (CamApp.acks): each entry is stamped
@@ -670,6 +679,7 @@ export class TakeProbe {
       this.record({ task, queue: q, name: this.name(q), command: reply ? null : w[2], parameter: w[3], token: w[1], status: reply ? w[0] & 0xFFFF : null, sync: via === NB.imd_send_return, from, via, answer: reply ? 'native: TAKE\'s reply to the requester' : 'native' });
       return prev(h, r);
     }
+    if (task === 'TAKE_MAIN' && this.camapp.takepic_held?.highres) this.pixshift_merge(q, w, from);   // (throws)
     if (!TAKE_REQ_QUEUES[q]) throw new TakeError(`${task} sends to ${this.name(q)} (queue 0x${q.toString(16)}) [${w.map(h8).join(' ')}] from ${h8(from)} (via ${h8(via)}): not a queue the probe knows`);
     let answer = 'none: word 0 is 0, nothing waits';
     if (w[0] === CP_POST) {
@@ -1051,8 +1061,8 @@ export class TakeProbe {
   }
   // S-STLCAP on a series (SERIES' comment): HsContRdy's still request 7 (SERIES.next), as still_cap: accepted, its
   // event-0x100 slot with each of STILL.bits its mask asks for (0x100 always; 0x10 where TAKE's context +3122 is 1 or
-  // 2), then its completion, after the step. The packet's type is 0, or 4 where +3122 is 3 (an HDR series', X), for
-  // which the slot leaves out its call 0x503b2c44 and gives the same token 23
+  // 2), then its completion, after the step. The packet's type is 0, or 4 where +3122 is 3 (an HDR series', High Res
+  // Shot's; X), for which the slot leaves out its call 0x503b2c44 and gives the same token 23
   still_next(h, r, q, cb) {
     const lab = this.lab, slot = lab.sim.u32(q + 76) >>> 0, mask = lab.sim.u32(q + 128) >>> 0, pk = lab.sim.u32(q + 64) >>> 0, t = lab.sim.read(pk, 2);
     const bits = STILL.bits.filter((b) => mask & b), type = t[0] | t[1] << 8;
@@ -1060,10 +1070,11 @@ export class TakeProbe {
     for (const b of bits) this.pending.push({ what: `S-STLCAP: the next still request 7's event 0x100 bit ${h8(b)}: ${h8(disasm(slot))}`, run: () => lab.calls(disasm(slot), { d0: 0, d1: b, a0: q }, undefined, undefined, LIMIT) });
     this.pending.push({ what: `S-STLCAP: the next still request 7's completion ${h8(disasm(cb))}(0, request)`, run: () => lab.calls(disasm(cb), { d0: 0, a0: q }, undefined, undefined, LIMIT) });
     this.next_caps.push({ q, t_ns: lab.lab_time() });
-    this.record({ task: 'TAKE_MAIN', queue: null, name: `camera driver request 7 (HsContRdy, the series' next still ${h8(SERIES.next)}, type ${type})`, command: 7, parameter: q, token: null, sync: false, from: disasm(r.mdr), via: 'camera driver 0x502a4a46', answer: `S-STLCAP: accepted (0), then its event 0x100 bits ${bits.map(h8).join(' and ')} and its completion after the step` });
+    this.record({ task: 'TAKE_MAIN', queue: null, name: `camera driver request 7 (HsContRdy, ${this.camapp.takepic_held?.highres ? 'High Res Shot\'s next frame' : `the series' next still ${h8(SERIES.next)}`}, type ${type})`, command: 7, parameter: q, token: null, sync: false, from: disasm(r.mdr), via: 'camera driver 0x502a4a46', answer: `S-STLCAP: accepted (0), then its event 0x100 bits ${bits.map(h8).join(' and ')} and its completion after the step` });
     h.finish(r, { d0: 0 });
   }
-  // whether the open series is Focus BKT's or Focus Stacking's: its REC request's readout word (SERIES.rec)
+  // whether the open series (of command 12's frames, so not High Res Shot) is Focus BKT's or Focus Stacking's: its REC
+  // request's readout word (SERIES.rec)
   focus_series() { return this.rec_readout === SERIES.rec.readout; }
   // S-RECPREPRO (SERIES' comment): REC's pre-process request, made by TAKE_MAIN at SERIES.prepro_sent's call (its
   // result r.d0): after the step REC_MAIN's own reader of the answer, on the slot the request took: the slot found by
@@ -1085,6 +1096,10 @@ export class TakeProbe {
       lab.calls(cb, { d0: status }, undefined, undefined, LIMIT);
     } });
     this.log.push(['series', `REC's pre-process request (mode 0x2001) made; REC_PREPRO_STLNML's answer after the step (S-RECPREPRO)`]);
+  }
+  // High Res Shot: TAKE_MAIN's send to queue q (w its words): the merge's own request ends the session by name
+  pixshift_merge(q, w, from) {
+    if (this.name(q) === 'ISEQ_MAIN') throw new TakeError(`High Res Shot: TAKE_MAIN hands a frame to the pixel-shift merge (ISEQ_MAIN, queue 0x${q.toString(16)}, [${w.map(h8).join(' ')}] from ${h8(from)}), which the lab does not run: no picture is written (docs/hle-gaps/4.3.md 4.3.75)`);
   }
   // S-TAKEBC: BC's API (a0 the record) from STILL.bc_from's call (StlRdy2's 7): not run; after the step its completion
   // (+4) with the status 0 and the record. Anything else natively
@@ -1217,6 +1232,7 @@ export class TakeProbe {
     if (this.still && this.task() === 'TAKE_MAIN' && q === R.queue && w[2] === R.command && w[1] === R.token) {
       const u16 = (at) => { const b = this.lab.sim.read((w[3] >>> 0) + at, 2); return b[0] | b[1] << 8; }, mode = u16(R.mode_at), readout = u16(R.readout_at);
       if (mode !== R.mode) throw new TakeError(`S-TAKEREQ: TAKE_MAIN asks REC_EXEC_MAIN ${w[2]} of Mode ${mode} (+${R.readout_at} ${readout}): not the Mode ${R.mode} read (${h8(w[3])})`);
+      if (this.camapp.takepic_held?.highres && readout !== R.readout) throw new TakeError(`High Res Shot: TAKE_MAIN asks REC_EXEC_MAIN ${w[2]} of Mode ${mode} with the readout word ${readout}: not the merge's ${R.readout}`);
       this.rec_readout = readout;
       this.pending.push({ what: `{0, 0x${w[1].toString(16)}, ${h8(w[3])}} -> TAKE_POST (REC_EXEC_MAIN ${w[2]}'s reply)`, run: () => this.reply(TAKE_POST, [0, w[1], w[3]]) });
       return `S-TAKEREQ: REC_MAIN's reply {0, token 0x${w[1].toString(16)}, parameter} to TAKE_POST (Mode ${mode}, +${R.readout_at} ${readout}: its work on the shot's readout is not run)`;

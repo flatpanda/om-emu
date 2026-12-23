@@ -1760,7 +1760,7 @@ export function factsTests() {
     // values S-MODPOST's and S-TAKERDY's E143 lists use; E146's and E147's as found (docs/hle-gaps/4.1.md 4.1.13)
     if (code === 'E143' || PORTS[code]) ok(same(placed?.take_requests, TAKE_REQUESTS_FOUND[code]), `${code}: take_requests ${hx(placed?.take_requests ?? placed)}, found ${hx(TAKE_REQUESTS_FOUND[code] ?? 'none')}`);
     // and refuses a form it does not know: E143's image with the event's `mov imm32,d1` made `mov imm32,d0`
-    // (0x503c325b: fc cd -> fc cc) and with RdyTrig2Wait's row of command 11 made 13 (its command table's row, D)
+    // (0x503c325b: fc cd -> fc cc) and with RdyTrig2Wait's row of command 11 or 18 made 13 (its command table's rows, D)
     if (code === 'E143' && placed?.take_requests) {
       const refused = (o, v, re) => {
         const m = run.slice();
@@ -1768,10 +1768,10 @@ export function factsTests() {
         try { takeRequests(m, at, at(OLYQEWR_E143)); return 'read'; } catch (e) { return re.test(e.message) || e.message; }
       };
       const { base } = imageBase(run), u32r = (a) => (run[a - base] | run[a - base + 1] << 8 | run[a - base + 2] << 16 | run[a - base + 3] << 24) >>> 0;
-      const state5 = 0x605BFBC8 + 20 * 5, row11 = (() => { for (let p = u32r(state5 + 12); ; p += 8) if ((run[p - base] | run[p - base + 1] << 8) === 11) return p - base; })();
+      const state5 = 0x605BFBC8 + 20 * 5, rowOf = (c) => { for (let p = u32r(state5 + 12); ; p += 8) if ((run[p - base] | run[p - base + 1] << 8) === c) return p - base; };
       const event = refused(0x503c325b - 0x50000000, 0xcc, /TAKE_MAIN's event post at 0x503c3254 is not E143's form/);
-      const row = refused(row11, 13, /TAKE_MAIN's RdyTrig2Wait takes the commands .* not 7, 11/);
-      ok(event === true && row === true, `takeRequests: the event's load into another register and RdyTrig2Wait without command 11 refused: ${event}, ${row}`);
+      const row = refused(rowOf(11), 13, /TAKE_MAIN's RdyTrig2Wait takes the commands .* not 7, 11/), row18 = refused(rowOf(18), 13, /TAKE_MAIN's RdyTrig2Wait takes the commands .* not 7, 11, 18/);
+      ok(event === true && row === true && row18 === true, `takeRequests: the event's load into another register and RdyTrig2Wait without command 11 or 18 refused: ${event}, ${row}, ${row18}`);
     }
     // TAKE's take-complete event (take_complete, src/fw/facts.mjs takeComplete) where recFile reads: E143's equals the
     // value S-TAKECMPL uses there; E146's and E147's as found (docs/hle-gaps/4.1.md 4.1.19)

@@ -150,7 +150,7 @@ export const TAKE_REQUESTS_E143 = { api_post: 0x503EBE71, take_send: 0x502CE58C,
 export const TAKE_API_POST_E143 = 0x503EBE46, TAKE_SEND_E143 = 0x502CE57B, TAKE_CONTROL_40_E143 = 0x50417EFD;
 export const TAKE_FUNC29_E143 = 0x503A05FB, TAKE_API_E143 = 0x50417CD9, TAKE_PACKET_KEEP_E143 = 0x503C275C;
 export const TAKE_EVENT_POST_E143 = 0x503C3262, TAKE_REPLY_E143 = 0x502CE5E6, TAKE_MAIN_E143 = 0x503996C3;
-export const TAKE_COMMANDS = { Idle: [0, 7], RdyTrig2Wait: [7, 11] };
+export const TAKE_COMMANDS = { Idle: [0, 7], RdyTrig2Wait: [7, 11, 18] };
 // TAKE's take-complete event (fact 'take_complete', src/fw/facts.mjs takeComplete; S-TAKECMPL): E143's values, and the
 // two sites the rule reads at: StlEnd2's deferred post (0x503b41e1) and Standby's keep of the packet's queue word
 // after its command 11 / 18 test (0x503b7901)

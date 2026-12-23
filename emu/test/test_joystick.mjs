@@ -12,7 +12,7 @@
 //                    vjs_ok back; on E139 the vjs_ rows are not wired. The control no-jsinit (the init left out): the
 //                    rows post nothing and the screen stays
 //   node emu/test/test_joystick.mjs [units|session]          (OM_EMU_MODEL=E134 or E139)
-import { JOYSTICK_IMAGES, ScpuDev, ScpuError, ScpuMemory } from '../src/lab/scpudev.mjs';
+import { SCPU_IMAGES, ScpuDev, ScpuError, ScpuMemory } from '../src/lab/scpudev.mjs';
 
 export const JS_BODIES = ['E134', 'E139'];
 const JS = {
@@ -37,11 +37,15 @@ export async function joystickUnits() {
   const image = loadImage(), entry = A(0x5014C12E), f = joystickInit(image, entry), want = JS[MODEL] ?? null;
   ok(JSON.stringify(f) === JSON.stringify(want), `${MODEL}: joystickInit ${JSON.stringify(f)}, want ${JSON.stringify(want)}`);
   // S-SCPUDEV
-  const dev = (joystick) => new ScpuDev(new ScpuMemory(() => 0), { words: [], quiet: [], joystick });
-  for (const [sha, e] of JOYSTICK_IMAGES) {
+  const dev = (image) => new ScpuDev(new ScpuMemory(() => 0), { words: [], quiet: [], image });
+  const read = [...SCPU_IMAGES].filter(([, e]) => e.joystick);
+  ok(JSON.stringify(read.map(([, e]) => e.body)) === JSON.stringify(JS_BODIES), `the images the 0xa1 is read from: ${JSON.stringify(read)}`);
+  for (const [sha, { body, joystick }] of read) {
     const r = [...dev(sha).read(0xa1, new Uint8Array(0))];
-    ok(r.length === JS[e.body].codes.length && r.length === e.selectors && r.every((b) => b === 0x1f), `${e.body}'s image: 0xa1 answers ${r}`);
+    ok(r.length === JS[body].codes.length && r.length === joystick.selectors && r.every((b) => b === 0x1f), `${body}'s image: 0xa1 answers ${r}`);
   }
+  const other = [...SCPU_IMAGES].find(([, e]) => !e.joystick)[0];
+  ok(throws(() => dev(other).read(0xa1, new Uint8Array(0)), /command 0xa1/) instanceof ScpuError, 'control: an image read for other commands has its 0xa1 refused');
   ok(throws(() => dev(null).read(0xa1, new Uint8Array(0)), /command 0xa1/) instanceof ScpuError, 'control: a body without a read image has its 0xa1 refused');
   if (!want) return t;
   const at = want.init - 0x50000000, bent = image.slice();
@@ -62,9 +66,9 @@ export async function joystickUnits() {
   const all = new Uint8Array(fs.readFileSync(file)), b = walkBytes(all).blocks.find((x) => x.off === SCPU[MODEL].off);
   const data = b && decodeBlock(all.subarray(b.off, b.off + 64 + b.len), b).data;
   const w = (a) => new DataView(data.buffer, data.byteOffset).getUint32(a - 0x08000000, true);
-  const sha = data && createHash('sha256').update(data).digest('hex'), e = JOYSTICK_IMAGES.get(sha);
+  const sha = data && createHash('sha256').update(data).digest('hex'), e = SCPU_IMAGES.get(sha);
   ok(sha === MODEL_INFO.scpu_sha256 && e?.body === MODEL, `${MODEL}: the SCPU block's sha256 ${sha}`);
-  if (data) ok(w(w(SCPU[MODEL].table + 4 * 0xa) + 4) === (e.handler | 1) >>> 0, `${MODEL}: the command table's 0xa1 handler 0x${w(w(SCPU[MODEL].table + 4 * 0xa) + 4).toString(16)}`);
+  if (data) ok(w(w(SCPU[MODEL].table + 4 * 0xa) + 4) === (e?.joystick.handler | 1) >>> 0, `${MODEL}: the command table's 0xa1 handler 0x${w(w(SCPU[MODEL].table + 4 * 0xa) + 4).toString(16)}`);
   return t;
 }
 

@@ -182,11 +182,11 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // given for a body whose S2 is known to record so (X). A body without it keeps S-RECFILE (src/lab/storage.mjs)
 //
 // `scpu_lle`: the sub-CPU's own firmware, which the lab can run on the STM32L4 machine in S-SCPUDEV's place (opt-in,
-// src/lab/scpum4.mjs; docs/om1-scpu-spec.md section 8 step 6), given only for a body whose image that machine is
-// known to boot: block, the SCPU block's file name in unpacked/<code> beside the main block's (scpuPath; a full unpack
-// of the .BIN makes it, BLOBS.md), and sha256, its digest; pins, the image's link pins (the MN's request line in, the
-// ready and message lines out, scpu spec 3.1); gate, the SRAM byte of its command manager's power-on flag (in the
-// image's address notation). A body without it keeps S-SCPUDEV
+// src/lab/scpum4.mjs; docs/om1-scpu-spec.md section 8 step 6), given only for a body whose image that machine is known
+// to boot: block, the SCPU block's file name in unpacked/<code> beside the main block's (scpuPath; a full unpack of the
+// .BIN makes it, BLOBS.md; else it is read from the .BIN, at the offset the name gives), and sha256, its digest; pins,
+// the image's link pins (the MN's request line in, the ready and message lines out, scpu spec 3.1); gate, the SRAM byte
+// of its command manager's power-on flag (in the image's address notation). A body without it keeps S-SCPUDEV
 export const MODELS = {
   E143: {
     name: 'OM-1', bin: 'OLY_E_143_1900_0000_0000.BIN', version: '1.9', res_block: 'blk02000000.OE.0101.bin',
@@ -799,14 +799,16 @@ export const MODELS = {
     // at 0x50057330 and 0x5005733d pass index 2, byte 0 (D); port_scan: UI_IN's port-scan request 0x50059f64 and the
     // inbound 0x08 handler 0x5005a038 are E143's instruction for instruction (D; src/lab/play.mjs H-UIINSCAN)
     scpu: { words: [[2, 0]], quiet: [], port_scan: true },
-    // the power-source notice 0x14 (src/lab/scpudev.mjs A-SCPUSRC-1; docs/hle-gaps/4.1.md 4.1.34): E147's SCPU block
-    // (blk0e520000, sha256 9a9e7abe...) is not E143's, so its handler is not read; taken as E143's under the assumption
-    scpu_sources: 'A-SCPUSRC-1',
-    // the SCPU block's sha256 (file offset 0x0e520000, sha1 89b94842759c..., docs/om1-scpu-spec.md section 2; not in
-    // unpacked/E147, tools/olyfw.py extracts it from the .BIN): S-SCPUDEV answers the battery check's 0x11 as this
-    // image does (src/lab/scpudev.mjs BATTERY_IMAGES; its path E143's instruction for instruction, docs/hle-gaps/4.7.md
-    // 4.7.45)
-    scpu_sha256: '9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377',
+    // the SCPU's block at file offset 0x0e520000 (sha1 89b94842759c..., docs/om1-scpu-spec.md section 2), a build of its
+    // own; a session without the block in unpacked/E147 reads it from the .BIN (checks/lib/env.mjs). S-SCPUDEV takes the
+    // 0x14 and answers the 0x11 as this image does (src/lab/scpudev.mjs SCPU_IMAGES; docs/hle-gaps/4.7.md 4.7.45,
+    // 4.7.53). pins (D, 4.7.53): its GIO table 0x8005e7c gives ports 28, 35 and 34 E143's PB12, PC3 and PC2, and its
+    // command manager uses them as E143's does: 28's level read (0x80120f2), 35 driven by 0x80120ca, 34 by 0x8012386
+    // and 0x8012710. gate: the literal 0x8012aa8 its power-on gate 0x8012256 and the release 0x8012540 load (D)
+    scpu_lle: {
+      block: 'blk0e520000.OE.0107.bin', sha256: '9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377',
+      pins: { request: 'PB12', ready: 'PC3', message: 'PC2' }, gate: 0x200083a0,
+    },
     // as E143's (D): the SCPU init attaches 0x5004f9bc at level 5 (0x5004f64c..57), its registration 0x5004f690 keeps
     // its count at 0xa32bff60 (E143's 0xa32bff5c); UI_IN's port init registers 0x501595dc (0x501595b6..bc); its start
     // stage calls 0x501595c6 (0x5015707b)
@@ -1153,7 +1155,7 @@ export const MODELS = {
     // in the image (X: a byte scan for 0x5005d36a's head finds none; its sub-CPU is another lineage, with keys)
     scpu: { words: [[2, 0]], quiet: [], port_scan: false },
     // the SCPU block's sha256 (file offset 0x06880000, docs/om1-scpu-spec.md section 2; not in unpacked/E139, read from
-    // fw/): the image S-SCPUDEV's 0xa1 is read from (src/lab/scpudev.mjs JOYSTICK_IMAGES)
+    // fw/): the image S-SCPUDEV's 0xa1 is read from (src/lab/scpudev.mjs SCPU_IMAGES)
     scpu_sha256: '0f0f90933d52df1e7fccc410b5b3f3a34ebfcebd385c94a4f960d599b43a0d09',
     overrides: {
       '0x5005b424': { to: '0x50051e16', why: 'PER_SCPU\'s task entry (src/lab/scpulink.mjs PER_SCPU_TASK), which the map from E144 (whose PER_SCPU differs) pairs with a generic table walker at 0x50051cbc: 0x50051e16 runs the reset check 0x5005360d (pin 57 pulsed when the cause is 0 or 8) and the init 0x50051eb2 (block flag, the IRQ 320 callback, pin 77\'s mode, handler and enable, pin 76 = 1, the 0x85 {2} send 0x5005364e), then loops on PER_SCPU_RECEIVE through the table machine with event 11 deferred outside states 0 and 2 (0x50051e25..0x50051e8b), as E143\'s 0x5005b424 (D)' },
@@ -1250,7 +1252,7 @@ export const MODELS = {
     // port-scan request of E143's shape in the image (X: a byte scan for 0x5005d36a's head finds none)
     scpu: { words: [[23, 0]], quiet: [0x21], port_scan: false },
     // the SCPU block's sha256 (file offset 0x07400000, docs/om1-scpu-spec.md section 2; not in unpacked/E134, read from
-    // fw/): the image S-SCPUDEV's 0xa1 is read from (src/lab/scpudev.mjs JOYSTICK_IMAGES)
+    // fw/): the image S-SCPUDEV's 0xa1 is read from (src/lab/scpudev.mjs SCPU_IMAGES)
     scpu_sha256: 'dbe849ba727d546f2cb56f3d3b05a3d8d046090caf8a7375328a3510f7d473f0',
     overrides: {
       '0x5002bfb9': { to: '0x500302c9', why: 'the queue bind tables\' init (H-QUEUEBIND): the call the boot makes between its marks "QIS" and "QIE", the clear form (src/fw/facts.mjs queueBindInit, test_queuebind.mjs; D); the map gave 0x50002ad1, not that call\'s target (bin/port.mjs all, 2026-12-14)' },

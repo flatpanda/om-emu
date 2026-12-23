@@ -3,7 +3,7 @@
 // machine of steps 3-5 (src/core/m4/periph/stm32l4.mjs), behind S-SCPUDEV's seam (src/lab/scpudev.mjs; connect, pin,
 // exchange, step), so that src/lab/scpulink.mjs and the MN side (PER_SCPU, S-SIO2, the pins, the window's port 3) run
 // unchanged. Opt-in (src/lab/menu.mjs scpu_native: env.scpu 'native', node's OM_EMU_SCPU=native) on a body whose image
-// the machine is known to boot (E143, and E146 with the same image); elsewhere and by default S-SCPUDEV.
+// the machine is known to boot (E143, E146 with the same image, E147 with its own); elsewhere and by default S-SCPUDEV.
 //
 // The wiring (the image's pins, scpu_lle.pins, D: scpu spec 3.1; the MN's ends are its board's, src/fw/board.mjs
 // scpu_link and scpu.events / scpu.message, so no body has code of its own here):

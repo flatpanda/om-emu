@@ -20,12 +20,13 @@
 //              size, clocking an unarmed SPI, an event the command manager has no transition for, a quiet command
 //              that is not a write of its own); the power manager's 0x14: a write with no reply and no message, the
 //              two slots' inserted and second bytes kept as the sub-CPU keeps them (byte 0 unread), 0xff again
-//              after a reset, the refusals (a size but 5, the PBH's battery inserted, a body with another sub-CPU
-//              image, the sibling write 0x13) and the bodies that take it (E143, E146: the image's digest); the
+//              after a reset, the refusals (a size but 5, the PBH's battery inserted on E143's image, a body with
+//              another sub-CPU image, the sibling write 0x13), E147's image keeping the PBH's byte like any other
+//              (docs/hle-gaps/4.7.md 4.7.53) and the bodies that take it (E143, E146, E147: the image's digest); the
 //              battery information 0x11: slot 0's request {0, 0, kind, 0} for kinds 0..2 answered by the message
 //              0x11 of 57 bytes {0, 0, kind, 1, 0x33, 1, 51 zeros} through the poll (no pack answering), byte 0
 //              not 0 and a kind above 4 taken with no message, the refusals (kinds 3 and 4, slot 1, a body with
-//              another sub-CPU image, a quiet 0x11); E147's image (its digest, MODELS scpu_sha256) answered alike
+//              another sub-CPU image, a quiet 0x11); E147's image (its digest, MODELS scpu_lle) answered alike
 //              (docs/hle-gaps/4.7.md 4.7.45), with no digest or another refused;
 //              the inbound direction: a message drops the message line while idle
 //              and the poll's reply carries it, a second waits in the queue, one during a transaction drops the line
@@ -36,9 +37,9 @@
 //   scpuSession  (firmware; the model of OM_EMU_MODEL) a play session's start through the link: the stand-ins, the
 //              frames of PER_SCPU's start and the store init with their replies, IRQ 119 attached, the pins in
 //              PER_SCPU's order, PER_SCPU waiting with no errlog of its own; S-SCPUDEV taking the power manager's
-//              0x14 on E143 and E146 only (docs/hle-gaps/4.7.md 4.7.6) and the battery check's 0x11 as E143's image
-//              on E143 and E146, as E147's on E147 (4.7.45: on E147 its SCPU block read from the .BIN, its digest,
-//              its 0x11 handler, battery task and queue); H-UIINSCAN's 0x88 where the body has it;
+//              0x14 (docs/hle-gaps/4.7.md 4.7.6) and the battery check's 0x11 as E143's image on E143 and E146, as
+//              E147's on E147 (4.7.45, 4.7.53: on E147 its SCPU block read from the .BIN, its digest, its 0x11 and
+//              0x14 handlers, battery task and queue, message 11's path); H-UIINSCAN's 0x88 where the body has it;
 //              the inbound path natively: 0x08 {0} polled and dispatched to the producer, PC13 high reported as 0x08
 //              {1} and decoded by UI_IN as the switch 0x0400; a body without the link's pins stops at its start; on
 //              a body that runs its power manager and power-off (power.mjs: E143, E146, E147): the power manager's start frames
@@ -52,7 +53,7 @@ import { createMachine, SCPU_DOORBELL } from '../src/machine.mjs';
 import { SET_INPUTS } from '../src/dev/scpu.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
-import { ScpuMemory, ScpuDev, ScpuError, dateBytes, dateClass, RTC_INVALID, SOURCES_IMAGE, BATTERY_IMAGES } from '../src/lab/scpudev.mjs';
+import { ScpuMemory, ScpuDev, ScpuError, dateBytes, dateClass, RTC_INVALID, SCPU_IMAGES } from '../src/lab/scpudev.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { bytesHex } from '../src/util/bytes.mjs';
 
@@ -217,8 +218,8 @@ function mnScript(dev) {
     },
   };
 }
-const booted = (now, quiet = [0x21], sources = false, battery = undefined) => {
-  const dev = new ScpuDev(new ScpuMemory(() => now.t), { words: [[2, 0]], quiet, sources, ...(battery === undefined ? {} : { battery }) }), mn = mnScript(dev);
+const booted = (now, quiet = [0x21], image = null) => {
+  const dev = new ScpuDev(new ScpuMemory(() => now.t), { words: [[2, 0]], quiet, image }), mn = mnScript(dev);
   mn.boot();
   return [dev, mn];
 };
@@ -281,7 +282,7 @@ function devTests(ok) {
 // one (0xff with the inserted byte 0, else 1 for recommend 1, 0 for 2, 0xff for any other), builds no reply and
 // sends no message; `kept` below is the two slots' [inserted byte, second byte]
 function sourceTests(ok, now) {
-  const on = (sources = true, battery = undefined) => { const [d, m] = booted(now, [], sources, battery); m.send(0x85, [2, 0, 0]); return [d, m]; };
+  const on = (image = MODELS.E143.scpu_lle.sha256) => { const [d, m] = booted(now, [], image); m.send(0x85, [2, 0, 0]); return [d, m]; };
   const kept = (d) => JSON.stringify(d.sources.map((s) => [s.inserted, s.second]));
   const [dev, mn] = on();
   ok(kept(dev) === '[[255,255],[255,255]]', `the two slots' bytes after the start: ${kept(dev)}`);
@@ -305,11 +306,17 @@ function sourceTests(ok, now) {
   ok(throwsAs(() => m3.send(0x14, [0, 1, 1, 3, 3]), ScpuError), 'a 0x14 with the PBH\'s battery inserted stops the session: the grip\'s bring-up is not modelled');
   const [, m4] = on();
   ok(throwsAs(() => m4.send(0x13, [0]), ScpuError), 'the power manager\'s 0x13 stays refused');
-  const [d6, m6] = on(false);
+  const [d6, m6] = on(null);
   ok(throwsAs(() => m6.send(0x14, [0, 1, 0, 3, 0]), ScpuError) && kept(d6) === '[[255,255],[255,255]]', 'a body whose sub-CPU image is not the one read has its 0x14 refused');
   ok(throwsAs(() => new ScpuDev(new ScpuMemory(() => 0), { words: [], quiet: [0x14] }), ScpuError), '0x14 cannot be a body\'s quiet write');
-  const taking = Object.keys(MODELS).filter((m) => MODELS[m].scpu_lle?.sha256 === SOURCES_IMAGE);
-  ok(JSON.stringify(taking) === JSON.stringify(['E143', 'E146']), `the bodies whose sub-CPU image is the one 0x14 is read from (src/lab/menu.mjs takes it on those): ${taking}`);
+  const taking = Object.keys(MODELS).map((m) => [m, SCPU_IMAGES.get(MODELS[m].scpu_lle?.sha256 ?? MODELS[m].scpu_sha256)]).map(([m, x]) => [m, x?.sources && x.body]).filter(([, b]) => b);
+  ok(JSON.stringify(taking) === JSON.stringify([['E143', 'E143'], ['E146', 'E143'], ['E147', 'E147']]), `the bodies whose sub-CPU image is one 0x14 is read from (src/lab/menu.mjs takes it on those): ${JSON.stringify(taking)}`);
+  // E147's image (docs/hle-gaps/4.7.md 4.7.53): the same bytes kept, and nothing done for the PBH's byte at 1
+  const [d8, m8] = on(MODELS.E147.scpu_lle.sha256);
+  m8.send(0x14, [0, 1, 0, 3, 0]);
+  ok(kept(d8) === '[[1,255],[0,255]]' && d8.labels.length === 2, `E147's image: 0x14 {0, 1, 0, 3, 0} kept as E143's, no label but S-SCPUDEV's: ${kept(d8)}, ${d8.labels}`);
+  m8.send(0x14, [0, 1, 1, 1, 2]);
+  ok(kept(d8) === '[[1,1],[1,0]]' && m8.st.message === 1 && d8.state === 'idle', `E147's image: the PBH's battery inserted is kept like the body's (its 0x8025e50 is empty): ${kept(d8)}, ${d8.state}`);
   batteryTests(ok, on);
 }
 
@@ -334,21 +341,19 @@ function batteryTests(ok, on) {
   ok(throwsAs(() => m2.send(0x11, [0, 0, 3, 0, 0, 0]), ScpuError), 'kind 3 (the pack request of another form, 0x8019c44) is refused');
   const [, m3] = on();
   ok(throwsAs(() => m3.send(0x11, [0, 1, 0, 0]), ScpuError), 'slot 1 (the PBH\'s pack, its own UART) is refused');
-  const [, m4] = on(false);
+  const [, m4] = on(null);
   ok(throwsAs(() => m4.send(0x11, [0, 0, 0, 0]), ScpuError), 'a body whose sub-CPU image is not the one read has its 0x11 refused');
   ok(throwsAs(() => new ScpuDev(new ScpuMemory(() => 0), { words: [], quiet: [0x11] }), ScpuError), '0x11 cannot be a body\'s quiet write');
   // E147's image (docs/hle-gaps/4.7.md 4.7.45): its 0x11 path is E143's instruction for instruction, so the same
-  // answer, with the 0x14 taken under A-SCPUSRC-1 (sources 'assumed'); the digest is the one MODELS gives E147
-  const e147 = MODELS.E147.scpu_sha256;
-  ok(BATTERY_IMAGES.get(e147)?.body === 'E147' && BATTERY_IMAGES.get(e147).handler === 0x8014349 && BATTERY_IMAGES.get(SOURCES_IMAGE)?.handler === 0x80150a5 && BATTERY_IMAGES.size === 2,
-    `the images the 0x11 is read from: ${JSON.stringify([...BATTERY_IMAGES])}, E147's scpu_sha256 ${e147}`);
-  const [d7, m7] = on('assumed', e147);
-  ok(d7.battery?.body === 'E147' && m7.send(0x11, [0, 0, 0, 0]) === null && m7.send(0x8f, [], true) === BAT_ANSWER && m7.send(0x8f, [], true) === '04000000',
+  // answer; the digest is the one MODELS gives E147
+  const e147 = MODELS.E147.scpu_lle.sha256, e143 = MODELS.E143.scpu_lle.sha256;
+  ok(SCPU_IMAGES.get(e147)?.body === 'E147' && SCPU_IMAGES.get(e147).battery.handler === 0x8014349 && SCPU_IMAGES.get(e143)?.battery.handler === 0x80150a5 && [...SCPU_IMAGES.values()].filter((x) => x.battery).length === 2,
+    `the images the 0x11 is read from: ${JSON.stringify([...SCPU_IMAGES])}, E147's digest ${e147}`);
+  const [d7, m7] = on(e147);
+  ok(d7.image?.body === 'E147' && m7.send(0x11, [0, 0, 0, 0]) === null && m7.send(0x8f, [], true) === BAT_ANSWER && m7.send(0x8f, [], true) === '04000000',
     `E147's image: 0x11 {0, 0, 0, 0} answered by the poll's 57-byte message as E143's: ${d7.frames.at(-2)?.reply}`);
-  const [, m8] = on('assumed', null);
-  ok(throwsAs(() => m8.send(0x11, [0, 0, 0, 0]), ScpuError), 'control: the same body with no image digest has its 0x11 refused');
-  const [, m9] = on('assumed', 'c0ffee');
-  ok(throwsAs(() => m9.send(0x11, [0, 0, 0, 0]), ScpuError), 'control: a digest that is not one of the images read has its 0x11 refused');
+  const [, m8] = on('c0ffee'), [, m9] = on('c0ffee');
+  ok(throwsAs(() => m8.send(0x11, [0, 0, 0, 0]), ScpuError) && throwsAs(() => m9.send(0x14, [0, 1, 0, 3, 0]), ScpuError), 'control: a digest that is not one of the images read has its 0x11 and its 0x14 refused');
 }
 
 // The inbound direction, as PER_SCPU drives it: a message drops the message line, the MN polls [2, 0x8f] while the
@@ -501,14 +506,11 @@ export async function scpuSession() {
   const pins = lab.sim.m.devices.linkpins.log.map(([n, v]) => `${({ ready: 'r', reset: 's', request: 'q' })[n]}${v}`).join(' ');
   ok(pins.startsWith('r1 s1 r0 s0 q1 r1 q0 r0 r1 r0 r1 q1 '), `${MODEL}: the pins in PER_SCPU's order (r ready, s reset, q request): ${pins}`);
   ok(lab.nk.state(link.tid) === 4 && lab.scpu_dev.state === 'idle' && lab.scpu_dev.powered && !link.open, `${MODEL}: PER_SCPU waits, the sub-CPU idle with its gate open, the channel closed`);
-  // the power manager's 0x14: taken where the sub-CPU's image is the one its handler is read from (E143's, which E146
-  // carries), refused on the other linked bodies (src/lab/menu.mjs; docs/hle-gaps/4.7.md 4.7.6)
-  const sources = ['E143', 'E146'].includes(MODEL);
-  ok(lab.scpu_dev.takesSources === sources, `${MODEL}: S-SCPUDEV ${sources ? 'takes' : 'refuses'} the power manager's 0x14 (takesSources ${lab.scpu_dev.takesSources})`);
-  // the battery check's 0x11: answered by the image it is read from, E143's on E143 and E146, E147's own on E147
-  // (docs/hle-gaps/4.7.md 4.7.19, 4.7.45), refused on E139 and E134
-  const battery = sources ? 'E143' : MODEL === 'E147' ? 'E147' : null;
-  ok((lab.scpu_dev.battery?.body ?? null) === battery, `${MODEL}: S-SCPUDEV ${battery ? `answers the 0x11 as ${battery}'s image` : 'refuses the 0x11'} (${lab.scpu_dev.battery?.body ?? 'none'})`);
+  // the power manager's 0x14 and the battery check's 0x11: taken as the image they are read from does, E143's on E143
+  // and E146, E147's own on E147, refused on E139 and E134 (src/lab/menu.mjs; docs/hle-gaps/4.7.md 4.7.6, 4.7.19,
+  // 4.7.45, 4.7.53)
+  const image = ['E143', 'E146'].includes(MODEL) ? 'E143' : MODEL === 'E147' ? 'E147' : null;
+  ok((lab.scpu_dev.image?.body ?? null) === image, `${MODEL}: S-SCPUDEV ${image ? `takes the 0x14 and answers the 0x11 as ${image}'s image` : 'refuses the 0x14 and the 0x11'} (${lab.scpu_dev.image?.body ?? 'none'})`);
   if (MODEL === 'E147') await scpuBlockE147(ok);
   // (a log the body's entry expects is not PER_SCPU's: E147's card's file system asks the SCPU clock first, models.mjs)
   const own = lab.kernel.errors.filter(([c]) => (c >>> 16) === 0x1900 && !EXPECTED_ERRLOG.has(c >>> 0)).map(([c]) => '0x' + c.toString(16));
@@ -612,11 +614,13 @@ function inboundSession(ok, s, MODEL, G4_SET, G4_IMAGE) {
     `${MODEL}: the application's reaction ends at S-TAKEOVER's scope (at ${reader}) or runs: ${stop?.message.split('\n')[0] ?? 'ran'}`);
 }
 
-// E147's SCPU block read from its .BIN (fw/, else $OM_FW_DIR; not in unpacked/E147): the block at 0x0e520000 loads at
-// 0x08000000, its sha256 is MODELS' scpu_sha256 (BATTERY_IMAGES' E147 entry), its command table gives 0x11 the
+// E147's SCPU block read from its .BIN (fw/, else $OM_FW_DIR): the block at 0x0e520000 loads at
+// 0x08000000, its sha256 is MODELS' scpu_lle's (SCPU_IMAGES' E147 entry), its command table gives 0x11 the
 // handler 0x8014349 (E143's 0x80150a5 at the same index, 0x80049c0) and the task table the battery task 0x80185b1
 // (0x8005698, its stack 0x200052c0; E143's 0x8019a2d), and the battery task's queue is 59 (`movs r0, #0x3b` at
-// 0x80185e2; E143's 60)
+// 0x80185e2; E143's 60); the 0x14's path (docs/hle-gaps/4.7.md 4.7.53): its handler in the command table, message 11's
+// row of the power manager's dispatch (the tbb table 0x80254c8, its branch 0x80254f4), the manager's object in message
+// 11's literal, and the function a changed inserted byte calls, `bx lr`
 async function scpuBlockE147(ok) {
   const fs = await import('node:fs'), path = await import('node:path');
   const { binPin } = await import('../host/blobs.mjs');
@@ -631,11 +635,17 @@ async function scpuBlockE147(ok) {
   const data = b && decodeBlock(all.subarray(b.off, b.off + 64 + b.len), b).data;
   const w = (a) => new DataView(data.buffer, data.byteOffset).getUint32(a - 0x08000000, true);
   const sha = data && createHash('sha256').update(data).digest('hex');
-  ok(b?.load === 0x08000000 && sha === m.scpu_sha256 && BATTERY_IMAGES.get(sha)?.body === 'E147', `E147: the SCPU block at 0x0e520000 (load ${b && h8(b.load)}), sha256 ${sha}`);
+  ok(b?.load === 0x08000000 && sha === m.scpu_lle.sha256 && SCPU_IMAGES.get(sha)?.body === 'E147', `E147: the SCPU block at 0x0e520000 (load ${b && h8(b.load)}), sha256 ${sha}`);
   if (!data) return;
-  const e = BATTERY_IMAGES.get(m.scpu_sha256);
+  const { battery: e, sources: p } = SCPU_IMAGES.get(m.scpu_lle.sha256);
   ok(w(0x800499c) === e.handler && w(0x8005698) === e.task && w(0x80056a0) === 0x200052c0 && data[0x185e2] === 0x3b && data[0x185e3] === 0x20,
     `E147: 0x11's handler ${h8(w(0x800499c))}, the battery task ${h8(w(0x8005698))} (stack ${h8(w(0x80056a0))}), its queue ${data[0x185e2]}`);
+  const h = (a) => data[a - 0x08000000] | data[a - 0x08000000 + 1] << 8;
+  // a 16-bit `b` at a: its target; message 11's case of the tbb: its branch
+  const b16 = (a) => ((h(a) & 0xf800) === 0xe000 ? a + 4 + ((h(a) & 0x7ff) << 21 >> 20) : null);
+  const row = 0x80254c8 + 2 * data[0x254c8 + 11 - 1];
+  ok(w(0x80049a8) === p.handler && row === 0x80254f4 && b16(row) === p.message && w(0x8025e48) === p.slots && p.pbh === null && h(0x8025e50) === 0x4770,
+    `E147: 0x14's handler ${h8(w(0x80049a8))}, message 11's branch ${h8(row)} to ${h8(b16(row) ?? 0)}, the manager's object ${h8(w(0x8025e48))}, 0x8025e50 ${h(0x8025e50).toString(16)} (bx lr)`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

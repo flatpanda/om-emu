@@ -30,7 +30,10 @@
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
-import { LensMcu, LENS_1240, LensError } from '../src/lab/lensmcu.mjs';
+import { LensMcu, LensError } from '../src/lab/lensmcu.mjs';
+import { LENSES, apertures } from '../src/lab/lenses.mjs';
+// the default lens, the 12-40mm F2.8 PRO (src/lab/lenses.mjs), and its apertures in APEX x 256 (the same at every step)
+const LENS_1240 = LENSES['olympus-12-40-2.8'], AP_1240 = apertures(LENS_1240, 0);
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e === cls || e instanceof cls) return true; throw e; } };
 const SSC = BOARD.lens.ssc;
@@ -107,8 +110,8 @@ function mcuTests(ok) {
   const n = LENS_1240.zoom.length, ch = f(0xc3, 0xf0, 0, 1);
   const u16 = (b, o) => b[o] | b[o + 1] << 8;
   const name = String.fromCharCode(...ch.subarray(10, 42)).replace(/\0+$/, '');
-  ok(name === LENS_1240.name && ch[42] === n && u16(ch, 48) === 12 && u16(ch, 50) === 40, `id 64: the name, the steps, wide and tele: ${JSON.stringify([name, ch[42], u16(ch, 48), u16(ch, 50)])}`);
-  ok(JSON.stringify(Array.from({ length: n }, (_, i) => u16(ch, 66 + 2 * i))) === JSON.stringify(LENS_1240.zoom) && u16(ch, 66 + 2 * n) === LENS_1240.ap[0], 'id 64: the zoom entries\' focal lengths, then their apertures');
+  ok(name === LENS_1240.record && ch[42] === n && u16(ch, 48) === 12 && u16(ch, 50) === 40, `id 64: the name, the steps, wide and tele: ${JSON.stringify([name, ch[42], u16(ch, 48), u16(ch, 50)])}`);
+  ok(JSON.stringify(Array.from({ length: n }, (_, i) => u16(ch, 66 + 2 * i))) === JSON.stringify(LENS_1240.zoom) && u16(ch, 66 + 2 * n) === AP_1240[0], 'id 64: the zoom entries\' focal lengths, then their apertures');
   // the size the driver's check wants (0x502b0a2c): 66 + 16n + 72 + 4n + 4 + 720 + 44 (k = 0) + 72, plus the +1840 column's n bytes as u16, the check byte
   ok(ch.length === 66 + 16 * n + 72 + 5 * n + 4 + 720 + 44 + 72 + 1, `id 64: the block's length ${ch.length}`);
   ok(f(0xc1, 0xfe).length === n + 1 && f(0x81, 0xe4).length === 2 * n + 1 && f(0xc2, 0xf3).length === 34 * n + 1, 'ids 71, 76, 7: per zoom step');
@@ -118,7 +121,7 @@ function mcuTests(ok) {
     && throwsAs(() => f(0xa0, 0xb0, 0x01, 0, undefined, 33, false), LensError), 'type 1, the AF mode set: no reply; another sub-code is refused');
   ok(mcu.setFocal(25) && mcu.focal() === 25 && !mcu.setFocal(26), 'the zoom ring takes the nearest step, and a change only once');
   const st = f(0xc1, 0x80, 0, 6);
-  ok(st.length === 31 && (st[0] | st[1] << 8 | st[2] << 16) === 0x8000 && st[4] === 4 && u16(st, 8) === LENS_1240.ap[0], `id 69: the status, the zoom step 4, the aperture: ${[...st.subarray(0, 12)]}`);
+  ok(st.length === 31 && (st[0] | st[1] << 8 | st[2] << 16) === 0x8000 && st[4] === 4 && u16(st, 8) === AP_1240[0], `id 69: the status, the zoom step 4, the aperture: ${[...st.subarray(0, 12)]}`);
   ok(throwsAs(() => f(0xc1, 0x80, 1, 6), LensError) && throwsAs(() => f(0xc1, 0x77), LensError), 'another state parameter and an unknown frame are refused');
   let msg = '';
   try { f(0xc1, 0x77, 2, 3); } catch (e) { msg = e.message; }
@@ -174,15 +177,15 @@ export async function lensSession() {
   for (const end = lab.lab_time() + 1500e6; lab.lab_time() < end;) s.idle_slice(Math.min(end, lab.lab_time() + 50e6));
   const rec = lab.sim.u32(A(RECORD_PTR)), rd = (o, n) => [...lab.sim.read(rec + o, n)], u16 = (o) => lab.sim.u32(rec + o) & 0xffff;
   const name = String.fromCharCode(...rd(1106, 32)).replace(/\0.*$/, '');
-  ok(JSON.stringify(rd(1100, 6)) === JSON.stringify(LENS_1240.id) && name === LENS_1240.name && rd(1138, 1)[0] === LENS_1240.zoom.length && u16(1144) === 12 && u16(1146) === 40,
+  ok(JSON.stringify(rd(1100, 6)) === JSON.stringify(LENS_1240.id) && name === LENS_1240.record && rd(1138, 1)[0] === LENS_1240.zoom.length && u16(1144) === 12 && u16(1146) === 40,
     `the record's identity: ID ${rd(1100, 6)}, name ${JSON.stringify(name)}, ${rd(1138, 1)} steps, ${u16(1144)}..${u16(1146)} mm`);
-  ok(LENS_1240.zoom.every((fl, i) => u16(1164 + 16 * i) === fl && u16(1166 + 16 * i) === LENS_1240.ap[0] && u16(1168 + 16 * i) === LENS_1240.ap[1]), 'the zoom entries: focal length and apertures per step');
+  ok(LENS_1240.zoom.every((fl, i) => u16(1164 + 16 * i) === fl && u16(1166 + 16 * i) === AP_1240[0] && u16(1168 + 16 * i) === AP_1240[1]), 'the zoom entries: focal length and apertures per step');
   // the zoom step S-SCENE's default focal length gives (25 mm, step 4), which S-EXPOSE turns the ring to on the shooting
   // screen, where every start of these bodies ends (E146's and E147's since H-CHAINREST, src/lab/play.mjs: until
   // 2026-11-14 theirs ended before it, the GUI at 0x102 and the lens at its first step, X)
   ok(lab.state() === 0x0108, `the start ended on the shooting screen: 0x${lab.state().toString(16)}`);
   const step = 4;
-  ok(lab.sim.u32(rec + 4) === 0x8000 && rd(8, 1)[0] === step && u16(16) === LENS_1240.ap[0], `the state: status 0x${lab.sim.u32(rec + 4).toString(16)}, zoom step ${rd(8, 1)} (want ${step}), aperture ${u16(16)}`);
+  ok(lab.sim.u32(rec + 4) === 0x8000 && rd(8, 1)[0] === step && u16(16) === AP_1240[0], `the state: status 0x${lab.sim.u32(rec + 4).toString(16)}, zoom step ${rd(8, 1)} (want ${step}), aperture ${u16(16)}`);
   const fl = focal.map((a) => lab.sim.u32(a));
   ok(JSON.stringify(fl) === JSON.stringify([24, 80, 2 * LENS_1240.zoom[step]]), `the 35 mm focal lengths the driver derives: ${fl}`);
   // the bring-up's three 0x100000ff logs (0x5089d53e, 0x5089d853) are the session's without the native lens too (X:

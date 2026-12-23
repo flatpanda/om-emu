@@ -89,14 +89,39 @@ export const SHUTTERS = [8000, 4000, 2000, 1000, 500, 250, 125, 60, 30, 15, 8, 4
 // A shutter time as the Shutter control and its output write it: 1/250, 2".
 export const shutterText = (t) => (t >= 1 ? `${t}"` : `1/${Math.round(1 / t)}`);
 
+// The shutter time and the ISO as the camera's screen shows them (I: the OM-5 II's shooting screen against its plan, P,
+// S and SCN, test/test_lenspage.mjs CAMERA_TV and CAMERA_SV): the plan's value at the nearest third stop by its nominal
+// name (1/258.8 1/250, 1/16 1/15, 1.52 s 1.6"; ISO 1131 1250: half way, the faster), as cameraFnumber's aperture.
+// Compared as the firmware's APEX x 256: Tv 0 is 1", Sv 1280 ISO 100.
+// (the names of 100 and up, one a third of a stop: the same ten in each decade up to 10000, then twice the name a stop
+// below)
+const DECADE = [100, 125, 160, 200, 250, 320, 400, 500, 640, 800];
+const HUNDREDS = [...DECADE, ...DECADE.map((n) => 10 * n), 10000];
+while (HUNDREDS.length < 31) HUNDREDS.push(2 * HUNDREDS.at(-3));
+const SHORT = ['1"', ...[1.3, 1.6, 2, 2.5, 3, 4, 5, 6, 8, 10, 13, 15, 20, 25, 30, 40, 50, 60, 80, ...HUNDREDS.slice(0, 26)].map((d) => `1/${d}`)];
+const LONG = [1, 1.3, 1.6, 2, 2.5, 3.2, 4, 5, 6, 8, 10, 13, 15, 20, 25, 30, 40, 50, 60].map((s) => `${s}"`);
+const ISO_NAMES = [50, 64, 80, ...HUNDREDS], ISO_50 = 12;
+const thirds = (apex) => Math.round(Math.round(256 * apex) * 3 / 256);
+export function cameraShutter(t) {
+  const k = thirds(-Math.log2(t));
+  return (k >= 0 ? SHORT[k] : LONG[-k]) ?? shutterText(+t.toPrecision(2));
+}
+export const cameraIso = (iso) => ISO_NAMES[thirds(Math.log2(iso / 3.125)) - ISO_50] ?? Math.round(iso);
+// The exposure in use as the read-out writes it: in auto as the camera's screen shows it, else the values set
+export const shutterInUse = (e) => (e.mode === 'auto' ? cameraShutter(e.shutter_s) : e.shutter_s >= 1 ? `${e.shutter_s.toFixed(1)}"` : shutterText(e.shutter_s));
+export const isoInUse = (e) => `ISO ${e.mode === 'auto' ? cameraIso(e.iso) : e.iso}`;
+// The ISO control, as the Shutter control below: in auto off on its 'auto' entry (the camera's ISO is mostly no option
+// of the list, which showed blank)
+export const isoSync = (e) => (e.mode === 'auto' ? { value: '', disabled: true, text: `auto ${isoInUse(e)}` } : { value: String(e.iso), disabled: false, text: isoInUse(e) });
+
 // The Shutter control against the scene the server reports (its exposure's mode, and shutter_s, the time in use: see
 // src/lab/scene.mjs exposureOf). Manual: the time in use is the set one, so the select takes the option nearest it in
 // stops (the exact one when the list has it) and the output shows the time itself. Auto: the time in use is the auto
 // exposure's (a continuous value, or the camera's plan) and no option of the list, so the select is off on its 'auto'
-// entry (value '') and the output shows the computed time.
+// entry (value '') and the output shows the computed time as the camera's screen does (cameraShutter).
 export function shutterSync(exposure, options) {
   const t = exposure.shutter_s;
-  if (exposure.mode === 'auto') return { value: '', disabled: true, text: `auto ${shutterText(t)}` };
+  if (exposure.mode === 'auto') return { value: '', disabled: true, text: `auto ${cameraShutter(t)}` };
   let best = options[0];
   for (const v of options) if (Math.abs(Math.log(v / t)) < Math.abs(Math.log(best / t))) best = v;
   return { value: String(best), disabled: false, text: shutterText(t) };
@@ -105,9 +130,10 @@ export function shutterSync(exposure, options) {
 // The session line: what the session was started with, and whether the lab runs it (the stand-ins in use)
 export function formatSessionText(d, s = {}, sessionHow = '') {
   const used = new Set(s.stand_ins || []);
-  const lens = used.has('S-LENSMCU') ? 'the lens natively (S-LENSMCU answers as the 12-40mm F2.8 PRO; docs/hle-gaps/4.4.md 4.4.2)'
-    : d.lens === 'stand-in' ? 'the lens stood in (S-LENS), as asked'
-    : 'the lens stood in (S-LENS: this body has no native lens in the lab, src/fw/models.mjs lens_native, or no session runs)';
+  const model = d.lens_name ? `, the ${d.lens_name}` : '';           // the lens asked for (src/lab/lenses.mjs), or none
+  const lens = used.has('S-LENSMCU') ? `the lens natively (S-LENSMCU answers as the ${d.lens_name || '12-40mm F2.8 PRO'}; docs/hle-gaps/4.4.md 4.4.2)`
+    : d.lens === 'stand-in' ? `the lens stood in (S-LENS${model}), as asked`
+    : `the lens stood in (S-LENS${model}: this body has no native lens in the lab, src/fw/models.mjs lens_native, or no session runs)`;
   const nv = !d.nvram ? 'the settings not kept (S-SETSAVE: every start is a blank camera at the date prompt)'
     : `the settings and the clock kept in ${d.nvram} (S-NVRAM${used.has('S-NVRAM') ? '' : ', not in use yet'}: a camera whose clock was set starts without the date prompt)`;
   const card = (d.card ? `the card kept in ${d.card}` : 'the card kept in memory while this player runs') + (d.card_size != null ? ` (a new card of ${d.card_size} GiB)` : '');
@@ -195,6 +221,110 @@ export function createHoldLatch({ getControl, onDown, onUp, onNote, onUpdate }) 
       notify();
     },
   };
+}
+
+// The scene inputs that rebuild a session's scene in a new session after a lens change (it restarts the play server,
+// and a new session has no scene). start_mm: the new lens's shortest focal length, where a lens change leaves the zoom.
+// The preset first (it resets the layers), then the scene's values with the focal length at start_mm and the aperture
+// as asked for, which the camera keeps and asks again there (src/lab/scene.mjs mountFollow: held to the new lens's
+// widest at that focal length), then each layer's depth and speed. Without a scene, the focal length and the page's
+// default aperture asked there (the new session's scene, live view off, starts there: not the default asked at the
+// scene's own 25 mm, "f/4.5 at 25 mm" on the 12-60 at 12 mm). Without start_mm (no lens asked for, a free thin lens)
+// the focal length is kept, held to the page's own slider ([] without a scene).
+const FREE_FOCAL = [8, 150];                            // (#sc-focal's range in the pages)
+export function sceneCarry(sc, start_mm) {
+  if (!sc) return start_mm === undefined ? [] : [{ focal_mm: start_mm, aperture: AP_DEFAULT }];
+  const aperture = sc.lens.mount?.set_aperture ?? sc.lens.aperture;
+  const e = sc.exposure;
+  return [
+    { preset: sc.preset, ev: sc.ev, focal_mm: start_mm ?? Math.min(FREE_FOCAL[1], Math.max(FREE_FOCAL[0], sc.lens.focal_mm)), aperture, focus_m: sc.lens.focus_m, mode: e.mode, shutter_s: e.shutter_s,
+      iso: e.iso, comp_ev: e.comp_ev, af_point: [...sc.af_point], liveview: !!sc.liveview },
+    ...sc.layers.map((l, index) => ({ layer: { index, depth_m: l.depth_m, speed: l.speed } })),
+  ];
+}
+
+// ---- The scene panel's lens part, as pure functions of the lens asked for (src/lab/scene.mjs mountLens: the
+// status's lens_mount before a scene, the scene's after; null without one or on a body with a built-in lens: the focal
+// length and the aperture controls are then the scene's own, free) and of the scene, so that
+// test/test_lenspage.mjs checks what the panel shows without a browser: the line under the focal length, the focal
+// length slider and the aperture menu.
+export const STOPS = [1.2, 1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11, 16, 22];
+export const AP_DEFAULT = 2.8;                          // the page's aperture at the start, the scene's (scene.mjs defaultScene)
+const fnum = (n) => String(Number(n.toFixed(1)));       // an f-number with one decimal at most, as the camera shows it
+// the zoom step nearest a focal length (the first of two as near: src/lab/lenses.mjs stepOf)
+export function nearestStep(m, focal_mm) {
+  let z = 0;
+  m.zoom.forEach((fl, i) => { if (Math.abs(fl - focal_mm) < Math.abs(m.zoom[z] - focal_mm)) z = i; });
+  return z;
+}
+// the focal length slider with a lens on the mount: the lens's range, the focal length held to it and its text (null
+// without a mount: the slider keeps its own range)
+export function focalSlider(m, focal_mm) {
+  if (!m) return null;
+  const min = m.zoom[0], max = m.zoom.at(-1), value = Math.min(max, Math.max(min, focal_mm));
+  return { min, max, value, text: `${value} mm` };
+}
+// The line under the focal length: the lens's name, its range and widest ends; at focal_mm the zoom step the firmware
+// sees and the step's widest and narrowest f-numbers; where the widest f-numbers come from (between the focal lengths
+// a source gives them at, estimated, and the step marked so)
+export function lensText(m, focal_mm) {
+  const z = nearestStep(m, focal_mm), prime = m.zoom.length === 1, est = m.est ?? m.zoom.map(() => false);
+  const ends = prime ? `f/${fnum(m.wide[0])}` : m.wide[0] === m.wide.at(-1) ? `f/${fnum(m.wide[0])} at every focal length` : `f/${fnum(m.wide[0])} at ${m.zoom[0]} mm to f/${fnum(m.wide.at(-1))} at ${m.zoom.at(-1)} mm`;
+  const range = prime ? `${m.zoom[0]} mm` : `${m.zoom[0]}-${m.zoom.at(-1)} mm`;
+  const step = prime ? '' : `zoom step ${m.zoom[z]} mm: `;
+  const known = m.zoom.filter((_, i) => !est[i]);
+  const source = !est.some(Boolean) ? `widest f-numbers: ${m.source}` : `widest f-numbers measured at ${known.join(', ')} mm (${m.source}), estimated between`;
+  return `${m.name} · ${range}, widest ${ends}\n${step}f/${fnum(m.wide[z])} wide open${est[z] ? ' (estimated)' : ''}, f/${fnum(m.narrow)} narrowest\n${source}`;
+}
+// the aperture menu: the stops no wider than the widest at the step (a value is chosen where the focal length is), that
+// widest itself when it is no stop ("wide open"), and the aperture set when it is neither (the menu would
+// show it blank)
+export function apMenu(widest, cur, estimated = false) {
+  const list = STOPS.filter((n) => n >= widest - 1e-9).map((n) => [`f/${n}`, n]);
+  if (!list.some(([, n]) => Math.abs(n - widest) < 1e-9)) list.unshift([`f/${fnum(widest)} (wide open${estimated ? ', estimated' : ''})`, widest]);
+  if (!list.some(([, n]) => Math.abs(n - cur) < 1e-9)) list.push([`f/${fnum(cur)}`, cur]);
+  return list.sort((a, b) => a[1] - b[1]);
+}
+// The f-number as the camera's screen shows it (I: the OM-5 II's shooting screen against its plan, P, S and A with the
+// Lumix 12-60, ten cases, test/test_lenspage.mjs CAMERA_SCREEN): the plan's aperture at the nearest third stop by its
+// nominal name (f/3.74 F3.5, f/4.76 F5.0, f/5.72 F5.6; half way, the narrower: 13.5 thirds F5.0), never wider than the
+// lens's widest at the step, whose own value it shows then (f/5.19 where the widest is 5.1: F5.1, not F5.0; f/5.30 at
+// the widest 5.3: F5.3). Compared as the firmware's APEX x 256 (src/lab/lenses.mjs apexOf).
+const NOMINAL = [1, 1.1, 1.2, 1.4, 1.6, 1.8, 2, 2.2, 2.5, 2.8, 3.2, 3.5, 4, 4.5, 5, 5.6, 6.3, 7.1, 8, 9, 10, 11, 13, 14, 16, 18, 20, 22, 25, 29, 32];
+export function cameraFnumber(N, widest = null) {
+  const av = Math.round(512 * Math.log2(N)), k = Math.round(av * 3 / 256);
+  if (widest !== null && k * 256 / 3 < Math.round(512 * Math.log2(widest))) return widest;
+  return NOMINAL[k] ?? Number((2 ** (k / 6)).toPrecision(2));
+}
+// the aperture in use as the camera's screen shows it in auto (the camera's plan), the exposure's own elsewhere
+export const apInUse = (sc) => `f/${fnum(sc.exposure.mode === 'auto' ? cameraFnumber(sc.exposure.aperture, sc.lens.max_aperture) : sc.exposure.aperture)}`;
+// the aperture asked for as the page shows it, with the focal length it was asked at where the lens's widest varies
+// with the focal length ("f/4.7 at 28 mm"): the value the camera keeps, which the zoom does not move
+export const apLabel = (m, n, at) => `f/${fnum(n)}` + (m && at != null && new Set(m.wide).size > 1 ? ` at ${Math.round(at)} mm` : '');
+// The aperture part of the panel from the scene the server reports (src/lab/scene.mjs sceneReport). Without a lens
+// asked for, the scene's own aperture on the page's stops, in either mode. With one, in auto, the
+// scene's exposure is the camera's (its plan, S-EXPOSE, whatever the camera's mode: P, A, S, M, iAUTO...), so the
+// control mirrors it as the Shutter control does: off on its 'auto' entry, the output the f-number in use, the one the
+// camera's screen shows (the scene's own aperture, not used then, would differ from it: f/5 on the panel, F5.6 on the
+// camera after a lens change). In manual, the value asked for (the mount's, else the scene's), the menu at the step and
+// the label "f/4.7 at 28 mm"; the aperture in use, which follows the focal length, is the read-out's.
+export const AP_AUTO = [['auto', '']], AP_FREE = STOPS.map((n) => [`f/${n}`, n]);
+export function sceneAperture(sc) {
+  const m = sc.lens.mount ?? null;
+  if (!m) return { value: sc.lens.aperture, disabled: false, list: AP_FREE, text: `f/${sc.lens.aperture}` };
+  if (sc.exposure.mode === 'auto') return { value: '', disabled: true, list: AP_AUTO, text: `auto ${apInUse(sc)}` };
+  const value = m.set_aperture ?? sc.lens.aperture;
+  return { value, disabled: false, list: apMenu(sc.lens.max_aperture, value, !!m.est?.[m.zoom.indexOf(m.step_mm)]), text: apLabel(m, value, m.set_focal_mm) };
+}
+// The aperture part before a scene, by the page's exposure mode. Auto: off on its 'auto' entry (the camera's f-number
+// comes with the scene's report). Manual: until the menu is used (picked) the scene's default as the scene will take
+// it, held to the widest at focal_mm and asked there (no higher for having been shown at a longer focal length); once
+// used, the value and where it was asked kept whatever the focal length
+export function apBeforeScene(m, focal_mm, value, picked, at, mode = 'manual') {
+  if (mode === 'auto') return { value: '', disabled: true, at, list: AP_AUTO, text: 'auto' };
+  const z = nearestStep(m, focal_mm), widest = m.wide[z];
+  const cur = picked ? value : Math.min(m.narrow, Math.max(AP_DEFAULT, widest)), where = picked ? at : focal_mm;
+  return { value: cur, disabled: false, at: where, list: apMenu(widest, cur, !!m.est?.[z]), text: apLabel(m, cur, where) };
 }
 
 export function createPlayerUI(host) {
@@ -558,7 +688,7 @@ export function createPlayerUI(host) {
     else if (s.frame_error) eb.innerHTML = `<div class="note">frame not updated: ${esc(s.frame_error)}</div>`;
     else eb.innerHTML = '';
     if (s.dropped && Object.keys(s.dropped).length) $('s-last').title = 'dropped: ' + JSON.stringify(s.dropped);
-    showScene(s.scene);
+    showScene(s.scene, s.lens_mount ?? null);
     showSubject(s);
     showPorts(s);
     showStandIns(s);
@@ -572,21 +702,23 @@ export function createPlayerUI(host) {
   function note(t) { $('s-last').textContent = t; logEvent('! ' + t); }
 
   // ---- S-SCENE controls ------------------------------------------------------------------------------------------------
-  const STOPS = [1.2, 1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11, 16, 22];
   const ISOS = [64, 100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600];
   const focusOf = (v) => +(0.25 * Math.pow(4000, v / 100)).toPrecision(3);          // the slider: 0.25 m .. 1 km, logarithmic
   const sliderOf = (m) => Math.round(100 * Math.log(m / 0.25) / Math.log(4000));
   const opt = (el, items) => { el.innerHTML = items.map(([l, v]) => `<option value="${v}">${l}</option>`).join(''); };
-  opt($('sc-ap'), STOPS.map((n) => [`f/${n}`, n])); $('sc-ap').value = '2.8';
+  opt($('sc-ap'), AP_FREE); $('sc-ap').value = String(AP_DEFAULT);
   opt($('sc-sh'), SHUTTERS); $('sc-sh').value = String(1 / 125);
-  $('sc-sh').insertAdjacentHTML('afterbegin', '<option value="" disabled>auto</option>');   // shown while the mode is auto
   opt($('sc-iso'), ISOS.map((n) => [String(n), n])); $('sc-iso').value = '200';
+  for (const id of ['sc-sh', 'sc-iso']) $(id).insertAdjacentHTML('afterbegin', '<option value="" disabled>auto</option>');   // shown while the mode is auto
   let sceneTimer = null, scenePending = {};
   function sceneSend(change, now) {
     Object.assign(scenePending, change);
     clearTimeout(sceneTimer);
     sceneTimer = setTimeout(() => { const c = scenePending; scenePending = {}; sceneTimer = null; send({ type: 'scene', change: c }); }, now ? 0 : 150);
   }
+  let MOUNT = null, mountKey = '';   // (the lens on the mount: lensLine below)
+  // before a scene: where the aperture was asked (apAt) and whether the menu was used (apPicked; apBeforeScene)
+  let apAt = null, apPicked = false;
   function sceneWire(id, field, conv, show) {
     const el = $(id), out = el.parentElement.querySelector('output');
     const upd = (now) => { const v = conv(el.value); if (out) out.textContent = show ? show(v) : v; if (field) sceneSend({ [field]: v }, now); };
@@ -597,8 +729,10 @@ export function createPlayerUI(host) {
   sceneWire('sc-lv', 'liveview', (v) => v === '1', (v) => (v ? 'on' : 'off'));
   sceneWire('sc-preset', 'preset', (v) => v, () => '');
   sceneWire('sc-ev', 'ev', Number, (v) => `EV ${v}`);
-  sceneWire('sc-focal', 'focal_mm', Number, (v) => `${v} mm`);
-  sceneWire('sc-ap', 'aperture', Number, (v) => `f/${v}`);
+  sceneWire('sc-focal', 'focal_mm', Number, (v) => `${v} mm`);   // (the mounted lens's range and step: lensLine)
+  $('sc-focal').addEventListener('input', () => lensLine(MOUNT, Number($('sc-focal').value)));
+  sceneWire('sc-ap', 'aperture', Number, (v) => apLabel(MOUNT, v, apAt = Number($('sc-focal').value)));
+  $('sc-ap').addEventListener('change', () => { apPicked = true; });
   sceneWire('sc-focus', 'focus_m', (v) => focusOf(Number(v)), (v) => `${v} m`);
   sceneWire('sc-mode', 'mode', (v) => v, () => '');
   sceneWire('sc-sh', 'shutter_s', Number, shutterText);
@@ -642,23 +776,62 @@ export function createPlayerUI(host) {
     put('sc-preset', sc.preset, '');
     put('sc-ev', sc.ev, `EV ${sc.ev}`);
     put('sc-focal', sc.lens.focal_mm, `${sc.lens.focal_mm} mm`);
-    put('sc-ap', sc.lens.aperture, `f/${sc.lens.aperture}`);
+    // the aperture as asked for and where (the camera keeps it; the aperture in use, the camera's display, is below)
+    const ap = sceneAperture(sc);
+    apOptions(ap.list);
+    put('sc-ap', ap.value, ap.text, ap.disabled);
+    $('sc-apnote').hidden = !ap.disabled;
     put('sc-focus', sliderOf(sc.lens.focus_m), `${sc.lens.focus_m} m`);
     put('sc-afx', sc.af_point[0], sc.af_point[0]);
     put('sc-afy', sc.af_point[1], sc.af_point[1]);
     put('sc-mode', sc.exposure.mode, '');
     const sh = shutterSync(sc.exposure, SHUTTERS.map(([, v]) => v));
     put('sc-sh', sh.value, sh.text, sh.disabled);
-    put('sc-iso', sc.exposure.iso, `ISO ${sc.exposure.iso}`);
+    const iso = isoSync(sc.exposure);
+    put('sc-iso', iso.value, iso.text, iso.disabled);
     put('sc-comp', sc.exposure.comp_ev, `${sc.exposure.comp_ev > 0 ? '+' : ''}${sc.exposure.comp_ev} EV`);
   }
-  function showScene(sc) {
+  // The lens's line under the focal length (lensText), shown from the start so that nothing moves when a scene starts.
+  // A new lens gives the slider its range (focalSlider): the value the browser holds to it is shown with it, never the
+  // text of a value the new range left out (the slider showed "25 mm" at the 150-600's 150 mm)
+  function lensLine(m, focal_mm) {
+    const el = $('sc-lens');
+    el.hidden = !m;
+    if (!m) return;
+    const key = JSON.stringify([m.key, m.zoom]), fs = focalSlider(m, focal_mm);
+    if (key !== mountKey) {
+      mountKey = key;
+      const sl = $('sc-focal');
+      sl.min = String(fs.min); sl.max = String(fs.max); sl.value = String(fs.value);
+      sl.parentElement.querySelector('output').textContent = fs.text;
+    }
+    el.textContent = lensText(m, fs.value);
+  }
+  let apKey = JSON.stringify(AP_FREE);
+  function apOptions(list) {
+    const key = JSON.stringify(list);
+    if (key === apKey) return;
+    apKey = key;
+    opt($('sc-ap'), list);
+  }
+  // (sc-apnote, shown while the aperture control is off: how to choose the aperture on the camera)
+  function showScene(sc, mount = null) {
+    MOUNT = sc?.lens.mount ?? mount;
+    if (!sc && !MOUNT) $('sc-apnote').hidden = true;
+    if (document.activeElement !== $('sc-focal')) lensLine(MOUNT, sc ? sc.lens.focal_mm : Number($('sc-focal').value));
+    if (!sc && MOUNT && document.activeElement !== $('sc-ap')) {      // before a scene: the menu as the lens allows it
+      const ap = apBeforeScene(MOUNT, Number($('sc-focal').value), Number($('sc-ap').value), apPicked, apAt, $('sc-mode').value);
+      apAt = ap.at;
+      apOptions(ap.list);
+      $('sc-ap').value = String(ap.value); $('sc-ap').disabled = ap.disabled; $('sc-apnote').hidden = !ap.disabled;
+      $('sc-ap').parentElement.querySelector('output').textContent = ap.text;
+    }
     if (!sc) { sceneSync(null); $('sc-read').textContent = 'live view off: turn it on above (a scene input; it stays in the session log, --replay repeats it)'; return; }
     sceneSync(sc);
     sceneLayers(sc.layers);
-    const e = sc.exposure, sh = e.shutter_s >= 1 ? `${e.shutter_s.toFixed(1)}"` : `1/${Math.round(1 / e.shutter_s)}`;
-    const caps = (sc.captures || []).map((c) => `#${c.n} ${c.shutter_s >= 1 ? c.shutter_s + '"' : '1/' + Math.round(1 / c.shutter_s)} f/${c.aperture} ISO ${c.iso} (${c.ev_offset >= 0 ? '+' : ''}${c.ev_offset} EV) focus ${c.focus_m} m AF ${c.af}`).join('\n');
-    $('sc-read').textContent = `live view ${sc.liveview ? 'on' : 'off'} · exposure in use ${sh} f/${e.aperture} ISO ${e.iso}` +
+    const e = sc.exposure;
+    const caps = (sc.captures || []).map((c) => `#${c.n} ${c.shutter_s >= 1 ? c.shutter_s + '"' : '1/' + Math.round(1 / c.shutter_s)} f/${fnum(c.aperture)} ISO ${c.iso} (${c.ev_offset >= 0 ? '+' : ''}${c.ev_offset} EV) focus ${c.focus_m} m AF ${c.af}`).join('\n');
+    $('sc-read').textContent = `live view ${sc.liveview ? 'on' : 'off'} · exposure in use ${shutterInUse(e)} ${apInUse(sc)} ${isoInUse(e)}` +
       ` (${e.ev_offset >= 0 ? '+' : ''}${e.ev_offset} EV against mid-grey${e.clipped ? ', ' + e.clipped + 'exposed' : ''}) · focus ${sc.lens.focus_m} m · AF ${sc.af} (S1)\n` +
       sc.layers.map((l) => `${l.name.padEnd(10)} ${String(l.depth_m).padStart(6)} m  ${String(l.speed).padStart(5)} m/s  circle of confusion ${(l.coc_mm * 1000).toFixed(0)} µm`).join('\n') +
       (caps ? `\ncaptures (S2):\n${caps}` : '') +
@@ -968,5 +1141,15 @@ export function createPlayerUI(host) {
     if (new URLSearchParams(location.search).get('selftest') === '1') selftest();
   }
 
-  return { cv, g, api, note, loadSession, start, stop: () => { stopped = true; }, getStatus: () => STATUS };
+  // a lens change: the scene to carry into the next session ({scene}, null without one), and once that session runs
+  // its inputs (sceneCarry) with the zoom at the new lens's shortest focal length (its status's lens_mount)
+  const carryScene = () => ({ scene: STATUS.scene ?? null });
+  async function restoreScene(carry) {
+    if (!await until(() => STATUS.phase === 'running' && frameSeq >= 1, 60000)) return false;
+    const changes = sceneCarry(carry.scene, STATUS.lens_mount?.zoom[0]);
+    for (const change of changes) send({ type: 'scene', change });
+    return changes.length > 0;
+  }
+
+  return { cv, g, api, note, loadSession, start, stop: () => { stopped = true; }, getStatus: () => STATUS, carryScene, restoreScene };
 }

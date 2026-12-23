@@ -38,7 +38,9 @@
 // the camera front end's control plane as cam.c's second init programs it, with the clock enables of the sensor's
 // power-on (test_camfe.mjs camFeUnits, S-CAMFE),
 // the lens serial controller, the deferred-call triggers and S-LENSMCU's replies (test_lens.mjs),
-// PER_SIO's served IIC transfers and the TG-5's charger (test_sio.mjs),
+// the lens models on the mount, S-SCENE's mount and S-LENSMCU's apertures per zoom step (test_lensmodel.mjs),
+// the page's lens part: the focal length slider, the lens line, the aperture menu and a lens change
+// (test_lenspage.mjs), PER_SIO's served IIC transfers and the TG-5's charger (test_sio.mjs),
 // the debug API's argument checks, halt,
 // trace filters and live-route units (test_live.mjs liveUnits: a machine on a blank image), the call op's argument
 // checks and the exec trace's registers (test_call.mjs callUnits) and the session tool's call token's mid-function
@@ -130,6 +132,8 @@ import { heapFillUnits } from '../test/test_heapfill.mjs';
 import { fnLeverUnits } from '../test/test_fnlever.mjs';
 import { camFeUnits } from '../test/test_camfe.mjs';
 import { lensUnits } from '../test/test_lens.mjs';
+import { lensmodelUnits } from '../test/test_lensmodel.mjs';
+import { lenspageUnits } from '../test/test_lenspage.mjs';
 import { sioUnits } from '../test/test_sio.mjs';
 import { liveUnits } from '../test/test_live.mjs';
 import { callUnits, callTokenUnits } from '../test/test_call.mjs';
@@ -285,6 +289,8 @@ report('S-HEAP\'s fill option: off, a hex word, refusals (src/lab/play.mjs heapF
 report('S-RELSEQ\'s S1 by the focus mode (HALF_AF) and S-SEQSTANDBY\'s rest test (src/lab/camapp.mjs)', await fnLeverUnits());
 report('the camera front end\'s control plane: the second init\'s program, A-CAMFE-1 / 2, SSG1\'s command unit (A-CAMFE-3 / 4), refusals (S-CAMFE)', camFeUnits());
 report('the lens serial controller, deferred-call triggers and the lens (S-LENSMCU)', lensUnits());
+report('the lens models: the catalogue, S-SCENE\'s mount, S-LENSMCU\'s apertures per step (src/lab/lenses.mjs)', await lensmodelUnits());
+report('the page\'s lens part: the focal length slider, the lens line, the aperture menu, the scene carried across a lens change (web/ui.mjs)', lenspageUnits());
 report('PER_SIO\'s served IIC transfers and the TG-5\'s charger (S-SIOIIC, S-CHARGER)', sioUnits());
 report('debug API: argument checks, halt, trace filters, live route', await liveUnits());
 report('debug API: the call op\'s argument checks, the exec trace\'s registers (src/debug/call.mjs)', callUnits());

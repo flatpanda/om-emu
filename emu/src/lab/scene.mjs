@@ -15,6 +15,11 @@
 // the exposure time. Noise grows with the square root of ISO; it is seeded by the frame number. In auto, once the
 // camera has planned (camapp.mjs S-EXPOSE sets exposure.camera), the shutter time, f-number and ISO are the camera's:
 // the firmware's own exposure plan for the scene's EV, and the scene's aperture, ISO and compensation are not used.
+// With a lens asked for (mountLens: the lens model option's, lenses.mjs) the thin lens keeps to that lens: its focal
+// length to the lens's range, its widest f-number to the lens's at the zoom step nearest the focal length (a variable-
+// aperture zoom's follows the focal length), and a set aperture wider than that is held at it.
+
+import { stepOf } from './lenses.mjs';
 
 const SENSOR_MM = [17.4, 13.0];                  // Four Thirds image area (17.4 x 13.0 mm)
 const MIN_FOCUS_M = 0.25;
@@ -59,6 +64,36 @@ export function defaultScene() {
 }
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+// The lens on the mount (lenses.mjs: key, name, zoom steps, widest f-number per step and whether it is estimated,
+// narrowest, the source of the widest f-numbers), kept on the scene's lens as `mount` with the step the focal length
+// is at, the aperture asked for and the focal length it was asked at. A scene with none (no lens asked for, or a body
+// with a built-in lens) keeps its free focal length and aperture. The focal length is held to the lens's range. As on
+// the camera (an OM-5 II with the Lumix 12-60 F3.5-5.6, by the user): the aperture asked for is a value the camera
+// keeps, never wider than the lens allows where it is asked (at 60 mm nothing wider than F5.6 can be chosen), and the
+// aperture in use is that value held to the step's widest and the lens's narrowest. So F3.5 asked at 12 mm follows the
+// widest at every focal length, F5.6 asked at 60 mm stays F5.6 back at 12 mm, and a value asked between stays below and
+// follows the widest up where the lens cannot open that wide, coming back to it on the way down (mountFollow, after
+// every change). The value asked for stays as it was set (the page shows it with the focal length it was asked at);
+// only the camera's display, the aperture in use, follows the focal length. A lens mounted takes the scene's aperture
+// as asked at its focal length.
+export function mountLens(scene, lens) {
+  const s = structuredClone(scene);
+  s.lens.mount = lens === null ? null : { key: lens.key, name: lens.name, zoom: [...lens.zoom], wide: [...lens.wide], est: [...lens.est], narrow: lens.narrow, source: lens.source, step_mm: null,
+    set_aperture: null, set_focal_mm: null };
+  return mountFollow(s, s.lens.aperture);
+}
+// (asked: the aperture a change asks for, or undefined)
+function mountFollow(s, asked) {
+  const m = s.lens.mount;
+  if (!m) return s;
+  s.lens.focal_mm = clamp(s.lens.focal_mm, m.zoom[0], m.zoom.at(-1));
+  const z = stepOf(m, s.lens.focal_mm);
+  m.step_mm = m.zoom[z];
+  s.lens.max_aperture = m.wide[z]; s.lens.min_aperture = m.narrow;
+  if (asked !== undefined) { m.set_aperture = clamp(asked, m.wide[z], m.narrow); m.set_focal_mm = s.lens.focal_mm; }
+  s.lens.aperture = clamp(m.set_aperture ?? s.lens.aperture, s.lens.max_aperture, s.lens.min_aperture);
+  return s;
+}
 const num = (v, lo, hi, what) => {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new RangeError(`scene: ${what} ${JSON.stringify(v)}: a number from ${lo} to ${hi}`);
   return v;
@@ -72,8 +107,8 @@ export function applySceneChange(scene, change) {
       if (!Object.hasOwn(PRESETS, v)) throw new RangeError(`scene: preset ${JSON.stringify(v)}: one of ${Object.keys(PRESETS).join(', ')}`);
       s.preset = v; s.layers = PRESETS[v].map((l) => ({ ...l }));
     } else if (k === 'ev') s.ev = num(v, -6, 20, 'ev');
-    else if (k === 'focal_mm') s.lens.focal_mm = num(v, 7, 400, 'focal_mm');
-    else if (k === 'aperture') s.lens.aperture = num(v, s.lens.max_aperture, s.lens.min_aperture, 'aperture');
+    else if (k === 'focal_mm') s.lens.focal_mm = s.lens.mount ? num(v, 1, 2000, 'focal_mm') : num(v, 7, 400, 'focal_mm');   // (a mounted lens: held to its range below)
+    else if (k === 'aperture') s.lens.aperture = s.lens.mount ? num(v, 0.7, 64, 'aperture') : num(v, s.lens.max_aperture, s.lens.min_aperture, 'aperture');
     else if (k === 'focus_m') { s.lens.focus_m = num(v, MIN_FOCUS_M, 10000, 'focus_m'); s.af = 'idle'; }
     else if (k === 'mode') { if (v !== 'auto' && v !== 'manual') throw new RangeError(`scene: mode ${JSON.stringify(v)}: auto or manual`); s.exposure.mode = v; }
     else if (k === 'shutter_s') s.exposure.shutter_s = num(v, 1 / 32000, 60, 'shutter_s');
@@ -92,7 +127,7 @@ export function applySceneChange(scene, change) {
       }
     } else throw new RangeError(`scene: unknown field ${JSON.stringify(k)}`);
   }
-  return s;
+  return mountFollow(s, Object.hasOwn(change, 'aperture') ? s.lens.aperture : undefined);
 }
 
 // A scene's version: a count kept beside the object (not on it, so it stays out of records, spreads and clones),

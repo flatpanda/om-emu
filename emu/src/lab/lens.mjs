@@ -38,7 +38,7 @@ import { FirmwareError, where, runtime } from './hle.mjs';
 import { OLYQEWR } from './display.mjs';
 import * as K from './kernel.mjs';
 import * as N from './nav.mjs';
-import { LensMcu, LENS_1240, frameName } from './lensmcu.mjs';
+import { LensMcu, frameName } from './lensmcu.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { pack32 } from '../util/bytes.mjs';
 
@@ -51,6 +51,14 @@ const LENS_START_MS = 1000, LENS_STEP_MS = 10;
 const LENS_CAMERA_ON = 1;
 const AREA_WRITE = 0x10108;            // the flash area driver's write (S-LENSNAND below)
 
+// The idle image's LLPSW released, its bit at the other level than the entry's polarity (E143's bit 0 reads as
+// EV_PRESS_LLPSW): a lens locked on the mount (before UI_IN's groups are pushed)
+export function lockLens(images, llpsw) {
+  if (!llpsw) throw new NativeLensError('the mount: LLPSW (0x121c) is not in the body\'s UI_IN tables');
+  const [g, b, bit, , , pol] = llpsw;
+  if (pol) images[g][b] &= ~(1 << bit) & 0xFF; else images[g][b] |= 1 << bit;
+}
+
 export class NativeLens {
   // session: the PlaySession; llpsw: LLPSW's entry of the body's UI_IN tables [group, byte, bit, code, type, polarity]
   // (play.mjs CONTROLS)
@@ -61,20 +69,14 @@ export class NativeLens {
     ({ read: this.nand_read, write: this.nand_write } = fact('storage', STORAGE_E143).nand);
     this.nand_erase = MODEL_INFO.res_nand?.erase ?? null;   // the flash area driver's erase (S-RESNAND's too)
     this.llpsw = llpsw;
-    this.mcu = new LensMcu(LENS_1240);
+    this.mcu = new LensMcu(session.lens_model);
     this.ssc = null;
     this.area = null;                    // S-LENSNAND: the caches' area once the firmware writes or erases it
     this.nand_writes = 0; this.nand_erases = 0;
     this.log = [];                       // [kind, detail] of every stand-in action
     this.started = false;
   }
-  // the idle image's LLPSW released, its bit at the other level than the entry's polarity (E143's bit 0 reads as
-  // EV_PRESS_LLPSW): a lens locked on the mount (before UI_IN's groups are pushed)
-  lock(images) {
-    if (!this.llpsw) throw new NativeLensError('the mount: LLPSW (0x121c) is not in the body\'s UI_IN tables');
-    const [g, b, bit, , , pol] = this.llpsw;
-    if (pol) images[g][b] &= ~(1 << bit) & 0xFF; else images[g][b] |= 1 << bit;
-  }
+  lock(images) { lockLens(images, this.llpsw); }
   bring_up() {
     const s = this.s, lab = s.lab, f = this.f, devs = lab.sim.m.devices;
     if (!devs.lens || !devs.dpc) throw new NativeLensError('H-LENSINIT: the board gives no lens controller or deferred-call triggers (src/fw/board.mjs lens, dpc)');

@@ -6,7 +6,8 @@
 // - the landing page (emu/index.html) at the prefix, its player link resolving under the prefix;
 // - the player opened by that link: the firmware help names the model's .BIN and the download command; the .BIN chosen
 //   through the file input; the session running on the shooting screen (GUI 0x0108) with a frame drawn;
-// - a second player page (idle off) started by dropping the .BIN on the page (Input.dispatchDragEvent);
+// - a second player page (idle off) started by dropping the .BIN on the page (Input.dispatchDragEvent), with a lens of the
+//   Lens start option on the mount (the first page has none asked for);
 // - every request of the pages and their Workers is a body-less GET under the prefix, the server answered each with 200
 //   (a 301 for the prefix without its slash), and no page or Worker threw.
 // On the lab model only (src/fw/model.mjs LAB_MODEL). Screenshots go to emu/out/web/site/.
@@ -81,6 +82,10 @@ async function openPage(url) {
   const shot = (name) => screenshot(path.join(PNG, `${name}.png`));
   return { S, ev, until, shot, close };
 }
+// the lens on the mount (src/lab/lenses.mjs): the start option's menu, the address, the session's and the scene panel's
+const LENS_KEY = 'olympus-12-50-3.5-6.3';
+const LENS = `(() => { const q = (id) => document.getElementById(id); return { menu: q('opt-lensmodel').value, query: new URLSearchParams(location.search).get('lens_model'),
+  mount: window.__playPage?.status?.lens_mount?.key ?? null, hidden: q('sc-lens').hidden, line: q('sc-lens').textContent, min: q('sc-focal').min, max: q('sc-focal').max }; })()`;
 const READY = `!!window.__playPage && document.readyState === 'complete'`;
 const SHOOTING = `(() => { const p = window.__playPage, s = p && p.status, d = p && p.drawn; return s && d && s.phase === 'running' && s.gui === '0x0108' && d.seq >= 1 ? { gui: s.gui, gui_name: s.gui_name, seq: d.seq, lab_s: s.lab_ns / 1e9, fwstatus: document.getElementById('fwstatus').textContent } : null; })()`;
 
@@ -105,6 +110,8 @@ await page.shot('player-help');
   const st = await page.until(SHOOTING, 300000);
   if (!st) fail(`the player under ${PREFIX} did not reach the shooting screen (GUI 0x0108) from the file input: ${JSON.stringify(await page.ev(`(() => { const p = window.__playPage; return { status: p.status && { phase: p.status.phase, gui: p.status.gui, error: p.status.error }, fw: document.getElementById('fwstatus').textContent }; })()`)).slice(0, 600)}`);
   else log(`player (idle wall) from the file input: shooting screen ${st.gui} ${st.gui_name}, frame ${st.seq}, lab ${st.lab_s.toFixed(2)} s, ${Math.round(performance.now() - t0)} ms after the file was set; ${st.fwstatus}`);
+  const l = await page.ev(LENS);
+  if (l.menu !== '' || l.mount !== null || !l.hidden) fail(`no lens asked for: ${JSON.stringify(l)}`);
   await page.shot('player-shooting');
 }
 await page.close();
@@ -113,12 +120,17 @@ await page.close();
 const drop = await openPage(BASE + 'web/index.html?idle=off&nvram=0');
 if (!await drop.until(READY, 60000)) fail('the player page (idle off) did not get ready');
 else {
+  // (the Lens start option, as the page's user picks it: the address takes it too)
+  await drop.ev(`(() => { const s = document.getElementById('opt-lensmodel'); s.value = '${LENS_KEY}'; s.dispatchEvent(new Event('change')); return true; })()`);
   const t0 = performance.now();
   const at = { x: 600, y: 400 }, data = { items: [], files: [BIN], dragOperationsMask: 1 };
   for (const type of ['dragEnter', 'dragOver', 'drop']) await drop.S('Input.dispatchDragEvent', { type, ...at, data });
   const st = await drop.until(SHOOTING, 300000);
   if (!st) fail(`the dropped .BIN did not start the player to the shooting screen: ${await drop.ev(`document.getElementById('fwstatus').textContent`)}`);
   else log(`player (idle off) from a drop: shooting screen ${st.gui} ${st.gui_name}, frame ${st.seq}, ${Math.round(performance.now() - t0)} ms after the drop; ${st.fwstatus}`);
+  const l = st && await drop.until(`(() => { const l = ${LENS}; return l.mount && !l.hidden ? l : null; })()`, 10000);
+  if (st && !(l?.mount === LENS_KEY && l.query === LENS_KEY && l.min === '12' && l.max === '50' && l.line.includes('12-50mm F3.5-6.3 EZ'))) fail(`the Lens option's 12-50: ${JSON.stringify(l ?? await drop.ev(LENS))}`);
+  else if (st) log(`the Lens option: ${l.mount} on the mount, the zoom ${l.min}..${l.max} mm, ?lens_model=${l.query}`);
   await drop.shot('player-drop');
 }
 await drop.close();

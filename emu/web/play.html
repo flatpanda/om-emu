@@ -8,9 +8,15 @@
 </head>
 <body>
 <div class="wrap">
+<div class="head">
 <h1>OM-Emu <select id="model" aria-label="camera model" title="The camera model: another one restarts the play server on it" disabled></select>
-  <select id="lens" aria-label="lens on the mount" title="The lens on the mount (src/lab/lenses.mjs): another one restarts the play server with it, on the same camera model. No lens asked for: the 12-40mm F2.8 PRO on the mount, the scene's focal length and aperture free" disabled hidden></select>
-  <small id="sub"></small><small class="refused" id="modelnote"></small></h1>
+  <select id="lens" aria-label="lens on the mount" title="The lens on the mount (src/lab/lenses.mjs): another one restarts the play server with it, on the same camera model. No lens asked for: the 12-40mm F2.8 PRO on the mount, the scene's focal length and aperture free" disabled hidden></select></h1>
+<span class="lensbar" id="lensbar" role="group" aria-label="lens zoom">
+  <span class="lbl">Lens zoom</span><span class="tag" id="lens-tag"></span><output></output>
+  <span class="end" id="lens-wide"></span><input id="lens-zoom" type="range" min="8" max="150" step="1" value="25" aria-label="focal length"><span class="end" id="lens-tele"></span>
+</span>
+<div><small id="sub"></small><small class="refused" id="modelnote"></small></div>
+</div>
 
 <div class="cam" id="cam">
   <div class="top">

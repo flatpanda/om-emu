@@ -189,6 +189,12 @@ Labs' reviews, a user's own Lumix 12-60 F3.5-5.6 and M.Zuiko 150-600), else the 
 interpolated between, which the panel marks "(estimated)". The camera's exposure plan follows them: on E118 at EV 7 the
 12-50 opens to F3.5 at 12 mm, F5.1 at 25 mm and F6.3 at 50 mm, the ISO making up the difference.
 
+The zoom control above the camera, at its right end, is the lens's own and not a control of the body: a slider between
+the lens's shortest and longest focal lengths, with its widest aperture under each. It is a second view of the scene
+panel's focal length, so a move of either shows on both, and the first move starts the scene as the panel's does. A
+prime has one focal length and its control is off. With no lens asked for the slider runs over the scene's free range,
+8 to 150 mm, with no apertures.
+
 With a lens asked for, the aperture control works as the camera's:
 
 - In the scene's auto the exposure is the camera's plan, whatever the camera's mode, so the control is off on 'auto' and

@@ -5,6 +5,9 @@
 //     focal length slider (focalSlider): the lens's range; the page's default 25 mm on the 150-600 is 150 mm and its
 //         text "150 mm" (the slider showed "25 mm" at the lens's 150 mm); held at either end; a prime's one focal
 //         length; no mount, no change of the slider's range
+//     zoom control above the camera (zoomControl): on every lens of the catalogue its range, its ends' focal lengths and
+//         widest f-numbers, a prime off with one end; no lens asked for: 8..150, no apertures, the scene's focal length
+//         as it is; both pages have it, the same, before the camera's body and not in it
 //     zoom step (nearestStep): exact, the nearer of two, the first of two as near, held at either end, the catalogue's
 //     lens line (lensText): a variable-aperture zoom's ends, its step and widest there, its source; an estimated step
 //         marked and the measured focal lengths named; a constant aperture "at every focal length"; a prime
@@ -67,7 +70,8 @@
 //         12-50 picked: 12 mm, "f/4.9 at 12 mm", manual, live view and brightness carried; the scene back in auto and
 //         the 150-600 picked: 150 mm, the control "auto" with the camera's f-number, never wider than f/5; "no lens
 //         asked for" picked: no mount, no lens line, the slider 8..150, the aperture control on in auto, the scene
-//         carried; running
+//         carried; running. The zoom control: its ends with the 150-600, the 12-60 and no lens; moved, the scene and the
+//         scene panel's slider follow, and it follows that one; let go, it gives the focus back
 //   node emu/test/test_lenspage.mjs [--units] [--browser]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -75,7 +79,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LENSES, lensOf, stepOf } from '../src/lab/lenses.mjs';
 import * as SC from '../src/lab/scene.mjs';
-import { sceneCarry, focalSlider, nearestStep, lensText, apMenu, apLabel, sceneAperture, apBeforeScene, apInUse, cameraFnumber, cameraShutter, cameraIso, shutterSync, shutterInUse, isoSync, isoInUse, formatSessionText, STOPS, AP_DEFAULT, AP_AUTO } from '../web/ui.mjs';
+import { sceneCarry, focalSlider, zoomControl, nearestStep, lensText, apMenu, apLabel, sceneAperture, apBeforeScene, apInUse, cameraFnumber, cameraShutter, cameraIso, shutterSync, shutterInUse, isoSync, isoInUse, formatSessionText, STOPS, AP_DEFAULT, AP_AUTO } from '../web/ui.mjs';
 
 const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const J = JSON.stringify;
@@ -327,6 +331,21 @@ export function lenspageUnits() {
     ok(wrong.length === 0, `${mode}, from the 12-60 at 60 mm to each of the ${Object.keys(LENSES).length} lenses: its shortest focal length, the aperture asked held to its widest there: ${J(wrong.slice(0, 4))}`);
   }
 
+  // ---- the zoom control above the camera
+  const wrongZoom = Object.values(LENSES).filter((L) => {
+    const z = zoomControl(L, 1), t = zoomControl(L, 5000), prime = L.zoom.length === 1, a = L.zoom[0], b = L.zoom.at(-1);
+    const ends = [[a, L.wide[0]], [b, L.wide.at(-1)]].slice(0, prime ? 1 : 2).map(([f, n]) => ({ focal: `${f} mm`, aperture: `f/${fnum(n)}` }));
+    return !(z.min === a && z.max === b && z.value === a && z.text === `${a} mm` && t.value === b && z.disabled === prime && z.tag === (prime ? 'prime' : '') && J(z.ends) === J(ends));
+  });
+  ok(wrongZoom.length === 0, `the zoom control on the ${Object.keys(LENSES).length} lenses: the range, held at either end, each end's focal length and widest f-number: ${J(wrongZoom.map((L) => L.key))}`);
+  ok(J(zoomControl(P60, 30).ends) === J([{ focal: '12 mm', aperture: 'f/3.5' }, { focal: '60 mm', aperture: 'f/5.6' }]) && J(zoomControl(P45, 45).ends) === J([{ focal: '45 mm', aperture: 'f/1.8' }]),
+    `the zoom control's ends: the 12-60 F3.5-5.6, the 45mm F1.8: ${J([zoomControl(P60, 30), zoomControl(P45, 45)])}`);
+  const zfree = zoomControl(null, 25), zfar = zoomControl(null, 300);
+  ok(zfree.min === 8 && zfree.max === 150 && zfree.value === 25 && !zfree.disabled && zfree.tag === 'no lens' && J(zfree.ends) === J([{ focal: '8 mm', aperture: '–' }, { focal: '150 mm', aperture: '–' }])
+    && zfar.value === 150 && zfar.text === '300 mm', `the zoom control with no lens asked for: 8..150, no apertures, the scene's own focal length: ${J([zfree, zfar])}`);
+  const bars = ['web/play.html', 'web/index.html'].map((f) => fs.readFileSync(path.join(EMU, f), 'utf8')).map((h) => [/<span class="lensbar"[\s\S]*?\n<\/span>\n/.exec(h)?.[0], h.indexOf('id="lensbar"'), h.indexOf('class="cam"')]);
+  ok(bars.every(([b, at, cam]) => b && at > 0 && at < cam) && bars[0][0] === bars[1][0], 'both pages have the same zoom control, before the camera\'s body');
+
   // ---- wiring
   const html = fs.readFileSync(path.join(EMU, 'web/play.html'), 'utf8'), ui = fs.readFileSync(path.join(EMU, 'web/ui.mjs'), 'utf8');
   const keep = html.indexOf('sessionStorage.setItem(CARRY, JSON.stringify(ui.carryScene()))'), reload = html.indexOf('location.reload()', keep);
@@ -370,7 +389,7 @@ export async function lenspageBrowser() {
     // what the page shows, and the server's status: the scene, the camera's plan (the exposure in use in auto)
     const read = () => ev(`(async () => { const q = (id) => document.getElementById(id), out = (id) => q(id).parentElement.querySelector('output').textContent;
       const s = await fetch('/api/status', { headers: { 'X-Token': new URLSearchParams(location.search).get('t') } }).then((r) => r.json());
-      return { lens: q('lens').value, min: q('sc-focal').min, max: q('sc-focal').max, focal: q('sc-focal').value, focalText: out('sc-focal'), ap: q('sc-ap').value, apOff: q('sc-ap').disabled, apText: out('sc-ap'), note: !q('sc-apnote').hidden,
+      return { zoom: [q('lens-zoom').min, q('lens-zoom').max, q('lens-zoom').value, out('lens-zoom'), q('lens-wide').innerText.trim().split(/\\s*\\n\\s*/).join(' '), q('lens-tele').innerText.trim().split(/\\s*\\n\\s*/).join(' '), q('lens-tag').textContent], lens: q('lens').value, min: q('sc-focal').min, max: q('sc-focal').max, focal: q('sc-focal').value, focalText: out('sc-focal'), ap: q('sc-ap').value, apOff: q('sc-ap').disabled, apText: out('sc-ap'), note: !q('sc-apnote').hidden,
         readout: (/exposure in use \\S+ (f\\/[\\d.]+)/.exec(q('sc-read').textContent) || [])[1] ?? null, line: q('sc-lens').textContent, phase: s.phase, frame: s.frame_seq, mount: s.lens_mount?.key ?? null,
         mode: s.mode_dial ?? null, modes: s.mode_dial_positions?.length ?? 0,
         scene: s.scene ? { focal: s.scene.lens.focal_mm, lv: s.scene.liveview, ev: s.scene.ev, mode: s.scene.exposure.mode, inUse: s.scene.exposure.aperture, widest: s.scene.lens.max_aperture, set: s.scene.lens.mount?.set_aperture, at: s.scene.lens.mount?.set_focal_mm } : null }; })()`);
@@ -387,6 +406,7 @@ export async function lenspageBrowser() {
     let r = await until((x) => x.phase === 'running' && x.frame >= 1 && x.line.includes('zoom step'));
     ok(r?.min === '150' && r.max === '600' && r.focal === '150' && r.focalText === '150 mm' && r.line.includes('zoom step 150 mm: f/5 wide open') && r.scene === null && r.apOff && r.apText === 'auto' && r.note,
       `before a scene, the 150-600: the slider 150..600 at 150 mm, "150 mm", the line at 150 mm, the aperture off on 'auto' with its note: ${J(r)}`);
+    ok(J(r?.zoom) === J(['150', '600', '150', '150 mm', '150 mm f/5', '600 mm f/6.3', '']), `the zoom control with the 150-600: ${J(r?.zoom)}`);
     await pick('panasonic-12-60-3.5-5.6');
     r = await until((x) => x.mount === 'panasonic-12-60-3.5-5.6' && x.scene !== null && x.phase === 'running' && x.readout !== null, 90000);
     ok(r?.lens === 'panasonic-12-60-3.5-5.6' && r.min === '12' && r.max === '60' && r.focal === '12' && r.focalText === '12 mm' && r.line.includes('zoom step 12 mm: f/3.5 wide open')
@@ -396,7 +416,18 @@ export async function lenspageBrowser() {
     const zoomed = [];
     for (const f of [60, 12]) { await use('sc-focal', f); r = await until((x) => x.scene?.lv && x.scene.focal === f && x.line.includes(`zoom step ${f} mm`) && mirrors(x)); zoomed.push([f, r?.apText, camera(r), r?.scene?.widest]); }
     ok(zoomed.every(([, text, cam, w]) => text === `auto ${cam}` && Number(cam.slice(2)) >= w), `live view on, the zoom to 60 and 12 mm: the control following the camera's plan: ${J(zoomed)}`);
+    // the zoom control: the same focal length, from either side
+    await use('lens-zoom', 40);
+    const both = await ev(`['sc-focal', 'lens-zoom'].map((id) => document.getElementById(id).value)`);
+    r = await until((x) => x.scene?.focal === 40 && x.zoom[2] === '40');
+    ok(J(both) === J(['40', '40']) && r?.scene?.focal === 40 && r.focal === '40' && r.focalText === '40 mm' && r.line.includes('zoom step') && J(r.zoom) === J(['12', '60', '40', '40 mm', '12 mm f/3.5', '60 mm f/5.6', '']),
+      `the zoom control to 40 mm: the scene, the panel's slider at once and after the status: ${J([both, r?.scene?.focal, r?.focal, r?.zoom])}`);
+    const focus = await ev(`(() => { const el = document.getElementById('lens-zoom'); el.focus(); el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); const during = document.activeElement === el;
+      el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); return [during, document.activeElement === el]; })()`);
+    ok(J(focus) === J([true, false]), `the zoom control let go gives the focus back to the camera's keys: ${J(focus)}`);
     await use('sc-focal', 30);
+    r = await until((x) => x.scene?.focal === 30 && x.zoom[2] === '30');
+    ok(r?.zoom[2] === '30' && r.zoom[3] === '30 mm', `the panel's slider to 30 mm: the zoom control follows: ${J(r?.zoom)}`);
     const start = r?.mode ?? 0, modes = [];
     for (let k = 0; k < (r?.modes ?? 0); k++) {     // (E118's positions have no names in its build: by number)
       await modeDial(k);
@@ -433,6 +464,7 @@ export async function lenspageBrowser() {
     const hidden = await ev(`document.getElementById('sc-lens').hidden`);
     ok(r?.lens === '' && r.mount === null && hidden && r.min === '8' && r.max === '150' && r.focalText === '150 mm' && !r.apOff && !r.note && !r.apText.startsWith('auto') && r.scene.ev === 7,
       `"no lens asked for" picked: no mount, no lens line, the slider 8..150, the aperture control on in auto without its note, the scene carried: ${J([hidden, r])}`);
+    ok(J(r?.zoom) === J(['8', '150', '150', '150 mm', '8 mm –', '150 mm –', 'no lens']), `the zoom control with no lens asked for: ${J(r?.zoom)}`);
     ok(r?.phase === 'running', `the session running at the end: ${r?.phase}`);
     notes.push(`player ${url.replace(/\?t=.*/, '')}`);
   } catch (e) {

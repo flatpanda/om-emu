@@ -784,13 +784,13 @@ export function displayInit2nd(img) {
 // (X, a byte scan of each expanded image at the port's place of OlyQeWr).
 const DQ_WALK = 8;
 // The DISPLAY queue's calls of fn: each `movhu (word),d0` whose first call within DQ_WALK instructions is fn, as
-// {at: the load's offset, ret: the call's return address}.
+// {at: the load's offset, call: the call's address, ret: its return's}.
 function queueCalls(img, fn) {
   const out = [];
   for (const p of halfLoads(img, displayQueue(img).queue_word)) {
     for (let q = p, k = 0; k < DQ_WALK; k++) {
       const c = callAt(img, q);
-      if (c) { if (0x50000000 + c.to === fn) out.push({ at: p, ret: 0x50000000 + q + c.len }); break; }
+      if (c) { if (0x50000000 + c.to === fn) out.push({ at: p, call: 0x50000000 + q, ret: 0x50000000 + q + c.len }); break; }
       q += insnLength(img[q], img[q + 1]);
     }
   }
@@ -1553,6 +1553,17 @@ function initTask(img, kcb) {
 const LOOP_SPAN = 0x100;
 function displayLoop(img, kcb, qerd) {
   return taskRunningTo(img, kcb, queueCalls(img, qerd).map((c) => c.at), LOOP_SPAN, 'displayLoop', 'a receive on the DISPLAY queue');
+}
+// The DISPLAY task's receive (fact 'dispq.receive', src/lab/disptask.mjs K-DISPTASK): the call of OlyQeRd its loop
+// (displayLoop) makes for each message, and its return. The one queueCalls receive that the entry runs to: E143's
+// 0x501c308b, returning to 0x501c3092 (D); on E118, E122 and E120, where no map placed E143's, 0x502cf5b8, 0x502f512f
+// and 0x502c2bcb (D); one on each of the 18 expanded images (X). The call's a0 is a stack packet {buffer, 16}, so
+// where the message lies in the task's frame (sp + 36 on E148 to sp + 72 on E134) is read there at run time. Returns
+// [call, return] (disassembly notation); throws unless exactly one.
+function displayReceive(img, entry, qerd) {
+  const e = entry - 0x50000000, found = queueCalls(img, qerd).filter(({ at }) => at > e && at - e <= LOOP_SPAN && runsTo(img, e, at));
+  if (found.length !== 1) throw new Error(`displayReceive: the DISPLAY task's entry ${h8(entry)} runs to ${found.length} receives on the DISPLAY queue within ${LOOP_SPAN} bytes, want one`);
+  return [found[0].call, found[0].ret];
 }
 // The DISPLAY task's start-up (fact 'dispq.start', src/lab/display.mjs S-DISPSTART): the calls its entry (displayLoop)
 // makes before it first reaches its receive, which the task makes once, when it starts, and then loops on the
@@ -7897,7 +7908,7 @@ export function readPlacedFacts({ img, at }) {
   if (devices !== undefined) facts.gui_devices = devices;
   const loop = kcb !== null && qerd !== null ? displayLoop(img, kcb, qerd) : null;
   const resend = [PALETTE_RESEND_E143, DISPLAY_SYNC_SEND_E143, SYNC_SEND_E143].map(at);
-  const dispq = { ...(qewr !== null && { sends: displaySends(img, qewr) }), ...(loop !== null && { loop, start: displayStart(img, loop, qerd) }),
+  const dispq = { ...(qewr !== null && { sends: displaySends(img, qewr) }), ...(loop !== null && { loop, receive: displayReceive(img, loop, qerd), start: displayStart(img, loop, qerd) }),
     ...(loop !== null && qewr !== null && { replies: displayReplies(img, loop, qewr) }),
     ...(!resend.includes(null) && { resend: resendReturn(img, ...resend) }) };
   if (Object.keys(dispq).length) facts.dispq = dispq;

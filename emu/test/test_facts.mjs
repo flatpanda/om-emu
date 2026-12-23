@@ -201,6 +201,10 @@ const DISPQ_FOUND = { E144: [0x50172492], E139: [0x5017388D] };
 // port placed before the rule (task 58: its entry after a `ret [],4`, the trace call first, the receive at 0x501eb289,
 // D)
 const LOOP_FOUND = { E143: 0x501C3035, E144: 0x50170FFF, E145: 0x501EB256 };
+// The DISPLAY task's receive (dispq.receive; src/fw/facts.mjs displayReceive), its call and its return: E143's
+// (src/lab/disptask.mjs, D) and the E118 family's, where no map placed E143's (D: the OlyQeRd call after the entry's
+// start-up); elsewhere the port's places of E143's two are the rule's (X)
+const RECEIVE_FOUND = { E143: [0x501C308B, 0x501C3092], E118: [0x502CF5B8, 0x502CF5BF], E122: [0x502F512F, 0x502F5136], E120: [0x502C2BCB, 0x502C2BD2] };
 // The API target table's module queues (src/fw/facts.mjs apiTargets, fact api): the table, its count and the five
 // queues the port's queue-id words read as another queue's on the E118 family, each as its name in the object-name
 // table ({char name[24], u16 id} records) gives it (X: E143 and the family; docs/model-survey.md finding 99); E120 has
@@ -1731,6 +1735,10 @@ export function factsTests() {
     if (DISPQ_FOUND[code]) ok(Array.isArray(dq) && DISPQ_FOUND[code].every((x) => dq.includes(x)), `${code}: dispq.sends ${hx(dq ?? placed)} lacks one of ${hx(DISPQ_FOUND[code])}`);
     // the DISPLAY task loop, and the port's place of E143's at the rule's (bin/port.mjs, how 'queue-receive')
     if (LOOP_FOUND[code] && (code === 'E143' || PORTS[code])) ok(placed?.dispq?.loop === LOOP_FOUND[code], `${code}: dispq.loop ${hx(placed?.dispq ?? placed)}, found ${hx(LOOP_FOUND[code])}`);
+    if (code === 'E143' || PORTS[code]) {
+      const want = RECEIVE_FOUND[code] ?? [0x501C308B, 0x501C3092].map((v) => PORTS[code][v] ?? null);
+      ok(same(placed?.dispq?.receive, want), `${code}: dispq.receive ${hx(placed?.dispq ?? placed)}, found ${hx(want)}`);
+    }
     if (START_FOUND[code] && (code === 'E143' || PORTS[code])) ok(same(placed?.dispq?.start, START_FOUND[code]), `${code}: dispq.start ${hx(placed?.dispq ?? placed)}, found ${hx(START_FOUND[code])}`);
     if (placed?.dispq?.loop !== undefined && PORTS[code]) ok((PORTS[code][0x501C3035] === undefined ? 0x501C3035 : PORTS[code][0x501C3035]) === placed.dispq.loop, `${code}: A() of the DISPLAY loop ${hx(PORTS[code][0x501C3035])}, the rule's ${hx(placed.dispq.loop)}`);
     // the UI_IN task, and the port's place of E143's at the rule's (bin/port.mjs, how 'flag-wait')

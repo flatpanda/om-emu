@@ -1159,7 +1159,7 @@ export async function hlsOutIn(card, tag, ok, bad, notes) {
 // Menu's first row, five tabs down; Card Setup offers All Erase and Format while the card holds a picture, and the
 // confirm's cursor is on No (X, the walker's notes). The path is checked by what the application does at its end: the
 // media control's start with the format's command, which S-MDAEND reads where the application makes it
-const familyPress = (s, k, probe = () => {}) => { s.key(k, 'down'); s.camapp.pump(); s.idle_slice(s.lab.lab_time() + 150e6); probe(); s.key(k, 'up'); s.camapp.pump(); s.idle_slice(s.lab.lab_time() + 600e6); probe(); };
+const familyPress = (s, k, probe = () => {}) => { s.key(k, 'down'); s.camapp.pump(); probe(); s.idle_slice(s.lab.lab_time() + 150e6); probe(); s.key(k, 'up'); s.camapp.pump(); s.idle_slice(s.lab.lab_time() + 600e6); probe(); };
 // The bodies whose start ends in the date and time setting on an unset clock (GUI state 0x1103), and the keys that
 // leave it, as bin/modelcheck.mjs START_PROMPT answers it (docs/model-survey.md findings 17 and 24; X, frames): the
 // TG-7's and the TG-5's Cancel on MENU, the industrial TG-5's five fields given their first values with UP and taken
@@ -1204,8 +1204,9 @@ async function hlsFormatFamily(card, tag, ok, bad, notes) {
     familyPress(s, 'menu');
     ok(lab.state() !== shooting, `${tag}: MENU left the shooting screen (state 0x${lab.state().toString(16)})`);
     // the format runs (S-MDAEND's start seen, its end not yet): the card input is refused, as E143's during S-MDACTRL.
-    // Tried at the first look after the start, within the key's press: E133's format ends 0.2 to 0.4 s after Yes's
-    // press, before the press's settling is over (X)
+    // Tried at the first look after the start, as Yes goes down: E133's format process sends its end 185 ms after that
+    // with DISPLAY as a kernel task, 380 ms with the lab's runs, whose vsync waits hold it up (X; docs/hle-gaps/4.1.md
+    // 4.1.52), and the look 150 ms into the press then comes after the end
     // The format's time: from the press of the key whose press saw the start (Yes) to the first look that sees its end
     let held = null, pressed = null, yes = null, done = null;
     const probe = () => {
@@ -1224,7 +1225,7 @@ async function hlsFormatFamily(card, tag, ok, bad, notes) {
     const log = media.log.concat(s.camapp.log.filter(([k]) => k.startsWith('media')).map(([k, d]) => [k.slice(6), d]));
     ok(media.formats === 1 && media.ended === 1 && media.mda === null, `${tag}: Format, Yes: the application's media control started the format and S-MDAEND ran its end: ${JSON.stringify(media.status())}`);
     const vol = openVolume(read);
-    notes.push(`${tag}: the menu's format done within ${(took / 1e6).toFixed(0)} ms of lab time after Yes's press (looks 150 and 750 ms into the press, then every 50 ms): ${layout(mbrPartition(read(0, 1)), vol)}`);
+    notes.push(`${tag}: the menu's format done within ${(took / 1e6).toFixed(0)} ms of lab time after Yes's press (looks as it goes down, 150 and 750 ms into the press, then every 50 ms): ${layout(mbrPartition(read(0, 1)), vol)}`);
     ok(vol.type === first.type && vol.label === first.label && vol.list().length === 0, `${tag}: read back: a ${vol.type} '${vol.label.trim()}' volume (the insertion's ${first.type} '${first.label.trim()}') with an empty root: ${JSON.stringify(vol.list().map((e) => e.name))}`);
     ok(!vol.find(FILE1) && vol.freeClusters() === fresh, `${tag}: the picture is gone: ${vol.freeClusters()} clusters free, a fresh volume's ${fresh}`);
     if (vol.type === 'exFAT') ok(vol.check().length === 0 && vol.backupMatches(), `${tag}: the formatted exFAT volume is consistent`);

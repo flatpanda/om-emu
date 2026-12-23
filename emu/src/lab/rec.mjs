@@ -427,6 +427,8 @@ const MM_STALL_MS = 2000;
 const TAKE_PACKET = 64, TAKE_PACKET_RECORD = 60;
 // a shot table entry's flag for the shot's record (TAKE's allocation 0x503afff1, docs/hle-gaps/4.3.md 4.3.13; D)
 const SHOT_RECORD_FLAG = 4;
+const KIND_MERGE = 11;                 // the shot record's kind byte of an HDR merge's frame (merge_frame)
+
 // the crop areas' {x, y, xden, yden} as the full frame (I, by REC's arithmetic (x + 1) * width / xden - 1): S-EXIFPRM's,
 // and S-AFMKNT's in the AF maker-note fill's place, which writes them on the camera (docs/hle-gaps/4.3.md 4.3.13)
 const AF_AREA = [0, 0, 1, 1];
@@ -724,6 +726,7 @@ export class RecFile {
     // TAKE's own fills of the shot (H-TAKEFILLS, where the exposure and the shot are read: fact 'take_fills',
     // src/fw/facts.mjs takeFills)
     this.fills = this.exposure && this.shot ? fact('take_fills', TAKE_FILLS_E143) : null;
+    this.kind_at = null;           // merge_frame's rule (thumbGeometry's reading)
     this.raw = undefined;          // S-RAWFRAME's geometry with H-SHOTALLOC's shot (raw_geometry(): read at first use)
     // H-RECWB with S-RAWTHUMB, and the parameter set natively (with S-RAWFRAME: wb_geometry()) (the session's
     // env.rec_wb, else OM_EMU_REC_WB: 'on' by default since 2026-12-14, 'off' the opt-out, src/lab/play.mjs rec_wb)
@@ -833,6 +836,17 @@ export class RecFile {
     const record = lab.call(T.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0;
     if (!record || lab.kernel.errors.length !== e0) throw new RecError(`H-SHOTALLOC: TAKE's lookup ${h8(T.record.fn)} gives the shot ${id} the record ${h8(record)} (error logs: ${logs()})`);
     return { id, record, flags, entry, ...(app !== null && { app: true }) };
+  }
+  // whether TAKE filled the shot id's record as a frame of an HDR merge (HDR1, HDR2; docs/hle-gaps/4.3.md 4.3.73): its
+  // kind byte (+38764 on E143, the offset the white-balance step reads it at) is 11, which the shot-record fill writes
+  // where the record's +38118 is neither 0 nor 3 (0x503bc713..0x503bc723); a bracketing series' frames have a still's 0
+  // (X). False where no rule reads the record or the byte
+  merge_frame(id) {
+    if (!this.shot) return false;
+    const lab = this.lab, T = (this.kind_at ??= thumbGeometry(lab.sim));
+    if (T.skip) return false;
+    const record = lab.call(this.shot.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0;
+    return !!record && lab.sim.read(record + T.mode, 1)[0] === KIND_MERGE;
   }
   // RAW and RAW + JPEG on this body (RECRAW_E143): {cic_init, orf_result, orf: orfResult's reading}, or {skip: the
   // reason}
@@ -1105,7 +1119,7 @@ export class RecFile {
     const shot = this.shot_alloc();
     // S-RAWFRAME: the shot's Bayer buffer filled with the lab's pattern, before S-EXIFPRM and REC_PREPRO's place
     const raw = shot && this.raw_geometry() ? rawFrame(lab, shot, this.raw) : null;
-    if (raw) for (const n of ['S-RAWFRAME', 'A-RAWFRAME-1']) this.ran.add(n);
+    if (raw && !raw.outside) for (const n of ['S-RAWFRAME', 'A-RAWFRAME-1']) this.ran.add(n);
     // S-RAWTHUMB: the shot's thumbnail, a reduction of S-RAWFRAME's pattern, for REC_PREPRO's white-balance step
     const wb = raw && this.wb_geometry() ? { thumb: rawThumb(lab, shot, this.raw, this.wb.thumb) } : null;
     if (wb) for (const n of ['S-RAWTHUMB', 'A-RAWTHUMB-1']) this.ran.add(n);
@@ -1140,7 +1154,7 @@ export class RecFile {
       if (media !== 0 || media2 !== NO_MEDIA) no(`Media ${media}, Media2 ${media2}: only the first slot alone is read`);
       if (this.raw_facts().skip) no(`not read on this body: ${this.recraw.skip}`);
       if (!raw) no(`S-RAWFRAME is not in use (${this.raw_skip}): no frame to record`);
-      if (raw.outside) no(`the shot's frame ${h8(raw.address)} lies past the lab's DRAM (a burst's later shot): no frame to record`);
+      if (raw.outside) no(`the shot's Bayer buffer ${h8(raw.address)} lies outside the CPU's view of the DRAM: no frame written`);
       if (this.raw_pictures === 0) {
         lab.call(this.recraw.cic_init, null, null, null, 2000000);             // H-CICINIT
         this.s.settle('H-CICINIT');

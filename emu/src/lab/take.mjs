@@ -344,6 +344,11 @@ const STILL = {
   // the same request at the end of a burst (HsContEnd, 0x62a4af8a 4: readout_kind): that state waits on token 35 (word
   // 1's 0x20) too, which the packet types 5 and 6 post at bit 0x20 (0x503b8a94), in the request's mask (0x503b8f21)
   readout_uhs: { from: A(0x503B8F7B), type: 6, events: [[0x100, 0x20], [0x100, 0x100], [0x100, 0x400], 'completion'] },
+  // (a series', docs/hle-gaps/4.3.md 4.3.73) HsContEnd's readout, type 5 (0x503b8f8f, from its continuation 0x503b5dd6
+  // at 0x503b5df4), with the capture's slot 0x503b8a0b, whose bits give for the types 5 and 6 0x20 token 35, 0x100
+  // token 38 and 0x400 token 39 (its table 0x605c2324), and the completion 0x503b9044 token 42; the mask's 0x120 only
+  // where TAKE's context +3122 is 3, as in an HDR series: another mask throws
+  end_readout: { from: A(0x503B9040), type: 5, events: [[0x100, 0x20], [0x100, 0x100], [0x100, 0x400], 'completion'] },
   sync: { [A(0x503B9314)]: 'request 7 of type 9 or 10 (0x503b92c5)', [A(0x503B92B3)]: 'request 137 (0x503b928e)' },
   // and 50, the frame's exposure figures a burst's frame end asks for (0x506ddec0, UHS_E143's comment)
   bc_from: { [A(0x503B2C39)]: 7, [A(0x506DDF02)]: 50 },   // S-TAKEBC's command by its call's return (10 and 23 natively: the header's StlTake paragraph)
@@ -354,6 +359,44 @@ const STILL = {
   exp601: { handler: A(0x505940A7), flag: 45, callback: 48, still_state: A(0x62ABD8D0), end: A(0x505919DB), stlend2_exit: A(0x503B420E) },
   afinfo: A(0x509B08F0), af_area: [0, 0, 1, 1],   // (S-AFMKNT's areas, rec.mjs AF_AREA)
 };
+// A series on TAKE_MAIN's high-speed states (docs/hle-gaps/4.3.md 4.3.73; D on E143): HsContTake 25 -> HsContWait 26 ->
+// HsContRdy 27 -> 25 for each further frame (command 12), then HsContEndPre 28 and HsContEnd 29. What StlTake's does
+// not ask for:
+//   next         HsContRdy's still request 7 (0x503b9069 builds it, 0x503b9197 sends it; its slot 0x503b91a6 gives
+//                tokens 23 and, for the bit 0x10, 87; its completion 0x503b923a token 43): S-STLCAP
+//   rec          TAKE's record sequencer's REC_EXEC_MAIN command 19 of token 71 (0x503c15fa, the first frame's; the
+//                parameter a block it frees at the reply): REC_MAIN's reply form is {u16 status, token, parameter}
+//                (0x5053984b), and TAKE's handler (0x503b76a8 -> 0x503c04f4) reads the status, 0 or 7937
+//   prepro_sent  the return of 0x503c0d61's call of REC's pre-process request 0x5053a473 (mode 0x2001 at the block's
+//                +20, the callback 0x503c0fbf at its +92): it fills a slot of the packet ring 0xa3323328 and sets CPU
+//                2's REC_MAIN_CPU2 flag (the word 0x6004365a), whose task hands the packet to REC_PREPRO_STLNML
+//                (0x5053d7a7 -> 0x5053990f); that writes the result at the packet's status (+208 on E143), marks the slot
+//                for REC_MAIN (0x5054e6eb at 0x50552fc8) and sets its flag; REC_MAIN finds the slot (0x5054e61b), takes
+//                it (0x5054e855, d1 1) and calls the packet's callback with its status (0x50539736..0x5053976d). TAKE's
+//                callback posts mailbox token 71, which sets the frame's record bit 1; without it the frame has no
+//                token 69 and no reply. The lab runs no REC_PREPRO_STLNML (H-CPU2TASKS): S-RECPREPRO makes REC_MAIN's
+//                reading of the slot, with the result 0. What the pre-process works out for the frame is not made (?)
+//   end_state    HsContEnd's continuation 0x503b5dd6 (the readout whose token 39 calls the still end 0x503b719f,
+//                0x503b5b62) waits for pending word 1's 0x10000, which only the 0x601's callback (token 84,
+//                0x503b5cbb) clears, where StlTake's still end comes without it (0x503b306d). TAKE_EXPOSE calls the
+//                callback from EXP's side of the AE (0x50594488), the request to EXP_MOVIE still open (0x505964e7
+//                waits; +45 and +48 are cleared after it, 0x50594221): so S-TAKEAE gives the callback after the
+//                0x601's step there and holds the answer alone
+const SERIES = {
+  next: A(0x503B91A2), rec: { queue: 0x47, command: 19, token: 71 }, end_state: 29,
+  prepro_sent: A(0x503C0EE9), slot_find: A(0x5054E61B), slot_take: A(0x5054E855), flag: A(0x6004365A), callback: A(0x503C0FBF),
+  bit: 2, owner: 1, packet: 316, taken: A(0x5053976D), at: null,   // (at: slot_reader's {callback, status}, at first use)
+};
+// where REC_MAIN's reader finds the callback and the status in the packet it took (D): its `calls (a0)` SERIES.taken
+// follows `mov (X,sp),a0; movhu (Y,sp),d0` (5c X; f8 bc Y), and the packet lies at `mov sp,a3; add B,a3` (3f 23 B),
+// one in the function before it: X - B and Y - B, 12 and 208 on E143 (0x50539768), 8 and 184 on E146 and E147
+// (0x50516c9e, 0x50525d86)
+function slot_reader(image) {
+  const o = SERIES.taken - 0x50000000, b = image.subarray(o - 5, o + 2), bases = [];
+  for (let k = o - 0xC0; k < o - 5; k++) if (image[k] === 0x3F && image[k + 1] === 0x23) bases.push(image[k + 2]);
+  if (b[0] !== 0x5C || b[2] !== 0xF8 || b[3] !== 0xBC || b[5] !== 0xF0 || b[6] !== 0xF0 || bases.length !== 1) throw new TakeError(`S-RECPREPRO: REC_MAIN's reader before ${h8(SERIES.taken)} is not mov (X,sp),a0; movhu (Y,sp),d0; calls (a0) on one packet at (B,sp) (${bases.length} places)`);
+  return { callback: b[1] - bases[0], status: b[4] - bases[0] };
+}
 const CAM_REQUESTS = { 148: 'TAKE_FUNC_CP command 0, 0x502cd948', 6: 'TAKE_FUNC_CP command 0, 0x502cda61', 5: 'TAKE_FUNC_CP command 25, 0x506d99db' };
 const LIMIT = 2000000;
 // The answers due after the step, S-TAKEREQ's (TakeProbe.pending) and S-MODACK's (CamApp.acks): each entry is stamped
@@ -411,7 +454,7 @@ const UHS_FRAME_NS = 50e6;
 export const THR_TAKEOVER = { set: 0x50BCECB8, word: 0x60362B38, value: 0x01010202 };   // E143's (camapp.mjs thr_takeover ports them, A())
 // S-TAKEREQ's queues for TAKE_MAIN's requests: CPU 3's FACE_FD (queue 2 of CPU 3's run in the object-name table,
 // pointer at 0x6034d0d4 + 0x20 * 5 + 4 * 3)
-Object.assign(TAKE_REQ_QUEUES, { 0x3002: 'FACE_FD' });
+Object.assign(TAKE_REQ_QUEUES, { 0x3002: 'FACE_FD', [SERIES.rec.queue]: 'REC_EXEC_MAIN' });
 // CA53_POWER_MNG_REQ (0x1018, the id word 0x600435a6; 2026-12-04, docs/hle-gaps/4.1.md 4.1.32; D unless tagged):
 // TAKE_POWER_MANAGER's slot 1 is the A53. TAKE_FUNC 29 (0x5039c6a3) asks it state 2 where the settings 61633 and 7729
 // both read 1 (0x506d8cd0), else 0 (0x506d8c72 -> TAKE_POWER_MANAGER_EXEC, no callbacks); the EXEC handler 0x503a949f
@@ -469,6 +512,8 @@ export class TakeProbe {
     this.still_caps = [];                                 // S-STLCAP's requests {q, t_ns}
     this.uhs = null;                                      // S-UHSCAP's open request {q, cb, slots, number, frames, next}
     this.uhs_frames = 0;                                  // its frames started, all bursts
+    this.next_caps = [];                                  // a series' further ones (SERIES.next), {q, t_ns}
+    this.prepros = 0;                                     // S-RECPREPRO's answers so far
     this.bc_answers = [];                                 // S-TAKEBC's answers {command, record, t_ns}
   }
   queue_word(n) { const b = this.lab.sim.read(TAKE_E143.queue_words + 2 * (n - 1), 2); return b[0] | b[1] << 8; }
@@ -596,8 +641,7 @@ export class TakeProbe {
     if (this.still && task === 'TAKE_PROXY' && q === TAKE_EVENT.queue && w[1] === PROXY_SHOT_EVENT) return this.proxy_shot(h, r, q, w, via, from);
     // S-TAKEPIC at StlTake (the header's StlTake paragraph): TAKE_MAIN's reply to the take-picture request it took
     // (the request's reply queue and token), taken off; after the step the lab's picture, then this reply
-    const held = this.still && task === 'TAKE_MAIN' ? this.camapp.takepic_held : null;
-    if (held?.native && !held.replied && n === 12 && q === held.w[0] && w[1] === held.w[1]) {
+    if (this.still && task === 'TAKE_MAIN' && n === 12 && this.camapp.takepic_open(q, w[1])) {
       const words = [w[0] & 0xFFFF, w[1], w[2]];
       this.record({ task, queue: q, name: this.name(q), command: null, parameter: w[2], token: w[1], status: words[0], sync: false, from, via, answer: 'S-TAKEPIC: TAKE_MAIN\'s reply to the take-picture request, posted after the lab\'s picture' });
       this.pending.push({ what: `S-TAKEPIC: the lab's picture, then TAKE_MAIN's reply {${words[0]}, ${h8(words[1])}, ${h8(words[2])}} to queue ${q}`, run: () => this.camapp.takepic_still_reply(q, words) });
@@ -801,6 +845,7 @@ export class TakeProbe {
     const q = r.a0 >>> 0, b = lab.sim.read(q, 4), id = b[0] | b[1] << 8, cb = CAM_NO_COMPLETION.has(id) ? 0 : lab.sim.u32(q + CAM.callback) >>> 0;
     const through = id === 7 && task === 'TAKE_FUNC' && disasm(r.mdr) === CAM_THROUGH.from;   // the through start's frame request
     if (this.still && id === 7 && task === 'TAKE_MAIN' && disasm(r.mdr) === STILL.from) return this.still_cap(h, r, q, cb);   // S-STLCAP
+    if (this.still && id === 7 && task === 'TAKE_MAIN' && disasm(r.mdr) === SERIES.next) return this.still_next(h, r, q, cb);   // S-STLCAP
     if (this.still && task === 'TAKE_MAIN' && this.still_request(h, r, q, id, cb)) return;   // S-TAKEPIC at StlTake
     if (this.still && task === 'TAKE_MAIN' && id === 7 && disasm(r.mdr) === UHS_E143.from) return this.uhs_request(h, r, q, cb);   // S-UHSCAP
     if (!CAM_REQUESTS[id] && !through) {
@@ -851,12 +896,13 @@ export class TakeProbe {
     lab.observe(STILL.exp601.end, () => this.ae601_release(`TAKE_EXPOSE's still end ${h8(STILL.exp601.end)}`), 'S-TAKEAE (the still end)');
     lab.observe(STILL.exp601.stlend2_exit, () => this.ae601_release(`StlEnd2's exit ${h8(STILL.exp601.stlend2_exit)}`), 'S-TAKEAE (StlEnd2\'s exit)');
     lab.hook(STILL.afinfo, (h, r) => this.afinfo(h, r), 'S-AFINFO');
+    if (this.s.opts.mutant !== 'no-recprepro') lab.observe(SERIES.prepro_sent, (l, r) => this.series_prepro(r), 'S-RECPREPRO');
   }
   // S-TAKEPIC at StlTake (from cam_request; the header's StlTake paragraph): TAKE_MAIN's capture, readout and
   // synchronous requests by their call's return; true when taken
   still_request(h, r, q, id, cb) {
     const lab = this.lab, from = disasm(r.mdr), S = STILL;
-    const kind = from === S.capture.from ? 'capture' : from === S.readout.from ? (this.uhs_mode() ? 'readout_uhs' : 'readout') : S.sync[from] ? 'sync' : null;
+    const kind = from === S.capture.from ? 'capture' : from === S.readout.from ? (this.uhs_mode() ? 'readout_uhs' : 'readout') : from === S.end_readout.from ? 'end_readout' : S.sync[from] ? 'sync' : null;
     if (!kind) return false;
     const pk = lab.sim.u32(q + 64) >>> 0, b = lab.sim.read(pk, 2), type = b[0] | b[1] << 8;
     if (kind === 'sync') {
@@ -930,6 +976,13 @@ export class TakeProbe {
       this.log.push(['ae', `TAKE_EXPOSE 0x601 (parameter ${h8(p)}): its callback ${at === null ? 'none' : h8(at)} after the step (S-TAKEAE, ${burst ? 'a burst\'s end' : 'the mutant no-aehold'})`]);
       return;
     }
+    // a series' end (SERIES.end_state's comment): the callback after the 0x601's step, EXP_MOVIE's answer alone held
+    if (lab.sim.read(TAKE_MAIN_E143.state, 1)[0] === SERIES.end_state) {
+      this.pending.push(...items);
+      this.ae601 = { items: [], answer: false, p };
+      this.log.push(['ae', `TAKE_EXPOSE 0x601 (parameter ${h8(p)}) in HsContEnd: its callback ${at === null ? 'none' : h8(at)} after the step, EXP_MOVIE's answer held until TAKE_MAIN's still end (S-TAKEAE)`]);
+      return;
+    }
     this.ae601 = { items, answer: false, p };
     this.log.push(['ae', `TAKE_EXPOSE 0x601 (parameter ${h8(p)}): its AE held open, its callback ${at === null ? 'none' : h8(at)} and EXP_MOVIE's answer until TAKE_MAIN's still end (S-TAKEAE)`]);
   }
@@ -979,6 +1032,39 @@ export class TakeProbe {
     this.still_caps.push({ q, t_ns: lab.lab_time() });
     this.record({ task: 'TAKE_MAIN', queue: null, name: 'camera driver request 7 (StlRdy2, the still 0x503b8462)', command: 7, parameter: q, token: null, sync: false, from: disasm(r.mdr), via: 'camera driver 0x502a4a46', answer: `S-STLCAP: accepted (0), then its event 0x100 bits ${STILL.bits.map(h8).join(' and ')} and its completion after the step` });
     h.finish(r, { d0: 0 });
+  }
+  // S-STLCAP on a series (SERIES' comment): HsContRdy's still request 7 (SERIES.next), as still_cap: accepted, its
+  // event-0x100 slot with each of STILL.bits its mask asks for (0x100 always; 0x10 where TAKE's context +3122 is 1 or
+  // 2), then its completion, after the step. The packet's type is 0, or 4 where +3122 is 3 (an HDR series', X), for
+  // which the slot leaves out its call 0x503b2c44 and gives the same token 23
+  still_next(h, r, q, cb) {
+    const lab = this.lab, slot = lab.sim.u32(q + 76) >>> 0, mask = lab.sim.u32(q + 128) >>> 0, pk = lab.sim.u32(q + 64) >>> 0, t = lab.sim.read(pk, 2);
+    const bits = STILL.bits.filter((b) => mask & b), type = t[0] | t[1] << 8;
+    if (!cb || !slot || !(mask & 0x100) || (mask & ~(STILL.bits[0] | STILL.bits[1])) || (type !== 0 && type !== 4)) throw new TakeError(`S-STLCAP: HsContRdy's still request 7 at ${h8(q)} has the packet type ${type}, the completion ${h8(cb)}, the event-0x100 slot ${h8(slot)} with the mask ${h8(mask)}: not the request whose slots were read (${h8(SERIES.next)})`);
+    for (const b of bits) this.pending.push({ what: `S-STLCAP: the next still request 7's event 0x100 bit ${h8(b)}: ${h8(disasm(slot))}`, run: () => lab.calls(disasm(slot), { d0: 0, d1: b, a0: q }, undefined, undefined, LIMIT) });
+    this.pending.push({ what: `S-STLCAP: the next still request 7's completion ${h8(disasm(cb))}(0, request)`, run: () => lab.calls(disasm(cb), { d0: 0, a0: q }, undefined, undefined, LIMIT) });
+    this.next_caps.push({ q, t_ns: lab.lab_time() });
+    this.record({ task: 'TAKE_MAIN', queue: null, name: `camera driver request 7 (HsContRdy, the series' next still ${h8(SERIES.next)})`, command: 7, parameter: q, token: null, sync: false, from: disasm(r.mdr), via: 'camera driver 0x502a4a46', answer: `S-STLCAP: accepted (0), then its event 0x100 bits ${bits.map(h8).join(' and ')} and its completion after the step` });
+    h.finish(r, { d0: 0 });
+  }
+  // S-RECPREPRO (SERIES' comment): REC's pre-process request, made by TAKE_MAIN at SERIES.prepro_sent's call (its
+  // result r.d0): after the step REC_MAIN's own reader of the answer, on the slot the request took: the slot found by
+  // the flag and state it was marked with, taken (its record's callback and status; the slot free), the callback called
+  // with the status, which the request left 0 (REC_PREPRO_STLNML's done)
+  series_prepro(r) {
+    const lab = this.lab, V = SERIES, rc = r.d0 << 16 >> 16, at = (V.at ??= slot_reader(lab.image));
+    if (rc !== 0) throw new TakeError(`S-RECPREPRO: REC refused TAKE_MAIN's pre-process request (${rc}, from ${h8(V.prepro_sent)}): no slot of its packet ring (H-RECSHARED) or no post; the series' shot would wait for ever`);
+    this.pending.push({ what: 'S-RECPREPRO: REC_PREPRO_STLNML\'s answer to the series\' pre-process request', run: () => {
+      const b = lab.sim.read(V.flag, 2), buf = lab.alloc(new Uint8Array(V.packet), 4);
+      const k = lab.call(V.slot_find, { d0: b[0] | b[1] << 8, d1: V.bit, a0: V.owner }, null, null, LIMIT).d0 & 0xFF;
+      if (k > 1) throw new TakeError(`S-RECPREPRO: no slot of REC's ring holds the request for the flag ${b[0] | b[1] << 8} (0x5054e61b gives ${k})`);
+      lab.call(V.slot_take, { d0: k, d1: 1, a0: buf }, null, null, LIMIT);
+      const cb = disasm(lab.sim.u32(buf + at.callback) >>> 0), s = lab.sim.read(buf + at.status, 2), status = s[0] | s[1] << 8;
+      if (cb !== V.callback || status !== 0) throw new TakeError(`S-RECPREPRO: the slot ${k} holds the callback ${h8(cb)} and the status ${status}, not TAKE's ${h8(V.callback)} and 0`);
+      this.prepros += 1;
+      lab.calls(cb, { d0: status }, undefined, undefined, LIMIT);
+    } });
+    this.log.push(['series', `REC's pre-process request (mode 0x2001) made; REC_PREPRO_STLNML's answer after the step (S-RECPREPRO)`]);
   }
   // S-TAKEBC: BC's API (a0 the record) from STILL.bc_from's call (StlRdy2's 7): not run; after the step its completion
   // (+4) with the status 0 and the record. Anything else natively
@@ -1107,6 +1193,11 @@ export class TakeProbe {
   main_reply(q, w) {
     const bc = this.still && this.task() === 'TAKE_MAIN' ? STILL.bc_exec.find((x) => x.queue === q && x.command === w[2] && x.token === w[1]) : null;
     if (bc) return this.still_bc_exec(q, w, bc);                       // StlTake's BC_EXEC (the header's StlTake paragraph)
+    const R = SERIES.rec;
+    if (this.still && this.task() === 'TAKE_MAIN' && q === R.queue && w[2] === R.command && w[1] === R.token) {
+      this.pending.push({ what: `{0, 0x${w[1].toString(16)}, ${h8(w[3])}} -> TAKE_POST (REC_EXEC_MAIN ${w[2]}'s reply)`, run: () => this.reply(TAKE_POST, [0, w[1], w[3]]) });
+      return `S-TAKEREQ: REC_MAIN's reply {0, token 0x${w[1].toString(16)}, parameter} to TAKE_POST`;
+    }
     if (!MAIN_REPLIES.some((x) => x.queue === q && x.command === w[2] && x.token === w[1])) throw new TakeError(`${this.task()} asks ${this.name(q)} command 0x${w[2].toString(16)} with reply token ${w[1]} on TAKE_POST: no reading of what TAKE_MAIN's handler for that token reads`);
     this.pending.push({ what: `{0, 0x${w[1].toString(16)}, 0} -> TAKE_POST (${this.name(q)}'s reply)`, run: () => this.reply(TAKE_POST, [0, w[1], 0]) });
     return `reply {0, token 0x${w[1].toString(16)}, 0} to TAKE_POST`;
@@ -1632,7 +1723,7 @@ export const QID = {
   TAKE_FUNC_IMDFUNC: 0xA7, BC_EXEC: 0x09, STB_EXTERNAL: 0x57, STB_SEQ: 0x58, TAKE_EXPOSE: 0x5B, TAKE_FCS_POST: 0x5C, TAKE_FOCUS: 0x5D,
   TAKE_POWER_MANAGER_EXEC: 0xD7, TAKE_POWER_MANAGER_POST: 0xD8, TAKE_EXEC: 0x5A, TAKE_POST: 0x63, TAKE_IMDFUNC: 0xA8,
   TAKE_MAIN_CP: 0xB8, TAKE_PROXY_EXEC: 0xC5, TAKE_PROXY_POST: 0xC6, EXP_MOVIE: 0x17, EXP_MOVIE_POST: 0x18, FCS_MOVIE_EXEC: 0x1C, FCS_MOVIE_POST: 0x1D,
-  FCS_IP_EXEC: 0xA3, FCS_IP_POST: 0xA4, API_EVENT: 0x06, LENS_EXEC: 0x2E,
+  FCS_IP_EXEC: 0xA3, FCS_IP_POST: 0xA4, API_EVENT: 0x06, LENS_EXEC: 0x2E, REC_EXEC_MAIN: 0x47,
 };
 // S-FCSRESULT's context offsets by the relays' own code (D): the result relay opens `mov (CTX),a0; mov (R,a0),a0`
 // (fc a0 CTX; f8 20 R), the end relay `mov (CTX),d0; mov E,a0` (fc a4 CTX; 90 E): E143 108 and 116 (0x509ad948,
@@ -1677,7 +1768,7 @@ function bind_queues(lab) {
   CA53_PWR.post = re(CA53_PWR.post);
   for (const m of MAIN_REPLIES) m.queue = re(m.queue);
   STB_E143.queue = re(STB_E143.queue);
-  STILL.stbseq.queue = re(STILL.stbseq.queue); for (const x of STILL.bc_exec) x.queue = re(x.queue);
+  SERIES.rec.queue = re(SERIES.rec.queue); STILL.stbseq.queue = re(STILL.stbseq.queue); for (const x of STILL.bc_exec) x.queue = re(x.queue);
   FOCUS_E143.queue = re(FOCUS_E143.queue); FOCUS_E143.post = re(FOCUS_E143.post);
   TAKE_EVENT.queue = re(TAKE_EVENT.queue);
   CAM_E143.exp.queues = CAM_E143.exp.queues.map(re);

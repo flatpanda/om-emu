@@ -113,6 +113,7 @@ const rowBytes = (G) => G.stride / 10 * 16, frameBytes = (G) => rowBytes(G) * G.
 // the first byte of pixel x's pair in its row
 const pairAt = (x) => Math.floor(x / 10) * 16 + (x % 10 >> 1) * 3;
 // whether an address is memory of the lab's (a read of an unmapped address is refused)
+const DRAM_VIEW_END = 0xC0000000;   // the end of the DRAM's uncached view (4.3.17: MM's own classifier splits there too)
 function mapped(sim, a) {
   try { sim.read(a >>> 0, 1); return true; } catch { return false; }
 }
@@ -143,7 +144,9 @@ export function pixel(data, G, x, y) {
 
 // S-RAWFRAME on a shot {id}: TAKE's Bayer handle and MM's address natively, MM's block from the handle's pool, the
 // pattern written. Returns {handle, address, size, block, base, geometry}; throws where the buffer is missing or the
-// frame does not fit MM's block; {outside: true} where the block is not the lab's memory (nothing written)
+// frame does not fit MM's block. A block past the bus's 0xc0000000 (bank 0's fifth on: a series' fifth frame, a burst's
+// fifth shot) is outside the CPU's view of the DRAM (docs/hle-gaps/4.3.md 4.3.17), where the lab has no memory: nothing
+// written, the record has outside true, and the caller refuses what reads the frame (a RAW file)
 export function rawFrame(lab, shot, G) {
   const sim = lab.sim, e0 = lab.kernel.errors.length;
   const handle = lab.call(G.bayer, { d0: shot.id }, null, null, 2000000).d0 & 0xFFFF;
@@ -154,12 +157,11 @@ export function rawFrame(lab, shot, G) {
   const n = handle & 0xFF, count = sim.read(pool + G.pool_count, 2), block = sim.u32(pool + POOL_BLOCK) >>> 0, base = sim.u32(pool + POOL_BASE) >>> 0;
   if (n > u16(count, 0) || address !== (base + block * (n - 1)) >>> 0) throw new RawFrameError(`S-RAWFRAME: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${u16(count, 0)} blocks)`);
   const data = pattern(G);
+  if (address + data.length > DRAM_VIEW_END) return { handle, address, size: data.length, block, base, outside: true };
+  if (!mapped(sim, address) || !mapped(sim, address + data.length - 1)) throw new RawFrameError(`S-RAWFRAME: MM's block ${h8(address)}..${h8(address + data.length)} of the handle 0x${handle.toString(16)} lies outside the lab's DRAM`);
   if (data.length > block) throw new RawFrameError(`S-RAWFRAME: the frame's ${data.length} bytes do not fit MM's block of 0x${block.toString(16)}`);
-  // a burst's later shot: MM's block past the lab's 512 MiB (E143: the fifth of bank 0's, 0xbfffb000..0xc1ff9c00; the
-  // camera's DRAM is larger, docs/hle-gaps/4.3.md 4.3.14): not written, as geometry() skips a first block outside it
-  const outside = !mapped(sim, address) || !mapped(sim, address + data.length - 1);
-  if (!outside) sim.write(address, data);
-  return { handle, address, size: data.length, block, base, ...(outside ? { outside } : {}), geometry: { src: G.src, bits: G.bits, stride: G.stride, width: G.width, height: G.height, crop: G.crop } };
+  sim.write(address, data);
+  return { handle, address, size: data.length, block, base, geometry: { src: G.src, bits: G.bits, stride: G.stride, width: G.width, height: G.height, crop: G.crop } };
 }
 
 // S-RAWTHUMB (by default, OM_EMU_REC_WB=off the opt-out, src/lab/rec.mjs H-RECWB; docs/hle-gaps/4.3.md 4.3.18): the shot's thumbnail

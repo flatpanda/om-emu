@@ -755,7 +755,11 @@ export class DisplayLab extends OsdLab {
       if (!evSaved) throw new FirmwareError(`${label}: OlyEvWt is not hooked, so a wait on another flag has no stand-in to run`);
       let waits = 0;
       this.hook(OLYEVWT, (hle, r) => {
-        if ((r.d0 & 0xFFFF) !== flag) { evSaved[0](hle, r); return; }
+        // (as qerd above, another task's wait on the flag is not the run's: the touch task itself, native in a play
+        // session, takes a message the run's command posts to its queue and waits again. E122's and E120's cmd 6, the
+        // switch back to the TFT, posts cmd 8 there; taken for the run's, that wait ended the run on the touch task
+        // and left the lab task waiting for good, X; docs/hle-gaps/4.9.md 4.9.5)
+        if ((r.d0 & 0xFFFF) !== flag || (runner !== null && this.lt.current() !== runner)) { evSaved[0](hle, r); return; }
         waits += 1;
         if (waits > 1) throw new TaskDone();
         if (r.a0) this.sim.write(r.a0, pack('<I', wait.bit));

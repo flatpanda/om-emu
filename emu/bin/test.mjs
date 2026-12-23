@@ -1644,6 +1644,20 @@ if (take("the page's keys")) {
   [...pu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E143: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += pu.bad.length + (r.status === 0 ? 0 : 1);
 }
+// the session as a file (test_sessionlog.mjs): its units here, and on E143 in Chrome the node player's page and the
+// browser player's, each one's Save session given to play.mjs --replay, one after the other in a process of its own
+if (take("the session as a file")) {
+  const { sessionlogUnits } = await import('../test/test_sessionlog.mjs');
+  const u = await sessionlogUnits();
+  console.log(`the session as a file: units ${u.checks - u.bad.length}/${u.checks}`);
+  u.bad.forEach((x) => console.log('  ', x));
+  bad += u.bad.length;
+  for (const host of ['play', 'web']) {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_sessionlog.mjs', import.meta.url).pathname, '--browser', host], { env: { ...process.env } });
+    console.log(`the session as a file, ${host} in Chrome: ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { (r.stdout + r.stderr).trim().split('\n').forEach((l) => console.log('  ', l)); bad += 1; }
+  }
+}
 // the camera's own screens with a lens asked for against none (test_lensgui.mjs): E118 and E143, a process a walk
 if (take("the camera's screens with a lens asked for")) {
   const { lensguiSession, LENSGUI_MODELS } = await import('../test/test_lensgui.mjs');

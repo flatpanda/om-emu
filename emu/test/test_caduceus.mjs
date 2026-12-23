@@ -18,7 +18,9 @@
 //                   with one digest character changed fails. A run that cannot make the section-6 control (v0.29
 //                   absent or failing its pins) says so in a note.
 // The flow (flowRun): a card bin/card.mjs made, with the pinned card files put; the session under the loaded-ranges
-// mode (the patch audit pinned); 4.5 s of lab time, the copied mask and their state word (0 before the half press);
+// mode (the patch audit pinned); 4.5 s of lab time, the copied mask and their state word (0 before the half press,
+// but for v0.26.2 and v0.27, whose power-on worker loads the films once the boot's stage word holds 0x2e9: since
+// 2026-12-23, with CPU 1 native on E147, docs/hle-gaps/4.6.md 4.6.27);
 // S1 (the state word set: their card load ran; with flow.curves, v0.30 on, the head of the copy of CURVES.BIN they
 // keep in store M); OK OK to the Picture Mode page; with films: the string getter's names
 // of FILM 1, 2 and 20 (the ids their title and list ask for), right x5 to FILM 2, OK; S2 and the picture's Exif (their
@@ -204,7 +206,7 @@ async function flowRun(dir, version, flow, tmp, strict = false) {
     o.mask = hex('read:0xa32de590:4');
     const before = hex('read:0x62b4dd16:2');
     run('s1', 'wait:1200');
-    o.state = { before_s1: before, after_s1: set(hex('read:0x62b4dd16:2')) };
+    o.state = { before_s1: set(before), after_s1: set(hex('read:0x62b4dd16:2')) };
     // v0.30 on: the card's CURVES.BIN kept in settings store M at +0x3BE20 (their docs/FORMATS.md; M's RAM image
     // 0x62920700, section 2.5 of the study): its magic, version and length after the first S1
     if (flow.curves) o.curves = hex('read:0x6295c520:8');

@@ -29,6 +29,8 @@
 //           resizer's end
 //     +0x134, +0x13c, +0x140  IRQ 288's enables of +0x110, +0x120 and +0x12c (the handler 0x5048bb88 ands each pair
 //           and clears the three enables): the line is high while a pair has a common bit (I, from the handler)
+//     +0x150, +0x154  the same handler's second enables, of +0x120 and +0x12c, which the go of a limited stream sets
+//           (below; 0 for a whole one)
 //     +0x228, +0x2b4  read, masked and written back by the set-up and the end (0x50481c62, 0x504813c8, 0x5048150d):
 //           storage
 //     +0x2f8  written 0x2611 after the clock words; the driver then waits until its low byte reads 0 (0x5048d523..
@@ -46,7 +48,8 @@
 //
 // The program's words, each written since the last run (the set-up writes all of them before every go):
 //   +0xae00 = 2 and +0xae04 the stream's address, the request's source word 0 (0x50477451..54): the file from SOI (X);
-//           +0xae0c = +0xae10 = 0xffffffff (no limit: the model reads to the stream's EOI)
+//           +0xae0c = +0xae10 = 0xffffffff (no limit: the model reads to the stream's EOI), or +0xae0c the bytes of
+//           the stream that are in memory so far (the limited stream, below)
 //   +0xb004 = 1 and +0xb088 bits 2..0 = 1: the mode of 8-line MCUs (0x504772af..bf, 0x5047733b..43; X: the request's
 //           source format 7170, a 4:2:2 picture); another mode is refused. +0xb08c the MCUs a row, ceil(width / 16),
 //           +0xb080 the MCU rows, ceil(height / 8)
@@ -73,6 +76,27 @@
 //           in units of 64 pixels (0x5047ef83..b0). The low nibble 7 for the image format 3079 (0x5047ed32..54;
 //           docs/hle-gaps/4.3.md 4.3.42): a luma plane of a byte a pixel at +0xb560 and a chroma plane at +0xb574 with
 //           half its rows at the same pitch, +0x8ac in units of 128 pixels (0x5047efb4..f7), A-IMGPIPE-7
+//   +0xb588 the destination's x in pixels of its row (the request's destination +16, 0x5047f26d..71; y goes into
+//           +0xb560 as rows): A-IMGPIPE-9 (docs/hle-gaps/4.1.md 4.1.51; X: 24 for INFO's detail view, 0 in every other
+//           run seen). D, from the library's other uses of the word: where one picture is written by two halves
+//           (0x50473944..0x504739b5) the size is halved and w / 2 added to the word (for the format 3298 the address
+//           moves instead); the packing at 0x504792d0..0x5047937a writes it beside a last pixel +0xb5ac of w + 2x - 1,
+//           a margin of x on both sides; and the address of a picture written from its last pixel is taken at
+//           ((x + w) / 16) * 2 16-byte units past the row (0x5047f1bb..0x5047f201). I: that the unit starts each row
+//           there. The model writes each row 2x bytes on; an odd x (the builders clear bit 0), one of more than 16
+//           bits, one that leaves the pitch, and any for the two planes of 3079 (none seen) are refused
+// The limited stream (docs/hle-gaps/4.1.md 4.1.51; X: PLAY of a file above 0x40000 bytes): the play module's loader reads
+// a file in pieces of 0x40000 (0x518a4f55) and has the view decoded once the first is in memory. The request's +40 (the
+// issue block's +20, 0x5048f3b1..ba) then holds the bytes there, -1 for the whole file; the codec's packing writes it to
+// +0xae0c where it is not 0 and sets the job's +168 bit 16 (0x50477464..7d), for which the go enables +0x150 = 0x100000
+// and +0x154 = 4 in place of +0x13c (0x50481af6..0x50481b24; -1: +0x13c, 0x50481b26..3f). IRQ 288's handler ands them
+// with +0x120 and +0x12c (0x5048bc65..7a) and takes +0x12c bit 2 as phase 10. The next issue (d0 not 0, 0x5048f33e,
+// 0x504938d8) then calls 0x504818db: with more bytes it adds them to +0xae0c and enables the pair again, with -1 it
+// writes -1 and enables only the end; both write +0x0f4 = 4, the codec's go on (D). A-IMGPIPE-10 (I): the codec stops
+// where it needs a byte at or past +0xae04 + +0xae0c, sets +0x12c bit 2 RUN_NS after the go, and goes on from there
+// at +0x0f4 = 4. The model keeps the bytes it was given at each stop, so what memory holds past the limit is never
+// decoded, and computes the picture when the stream is complete within the limit. The direct program's limited stream
+// (+0x17c = 5, 0x50481c17) stays refused
 //   +0x2e60 the prefilter's mode, 0x500 with bit 0 for x and bit 1 for y, and its taps: +0x2e64 the x filter's centre
 //           tap | the next << 16, +0x2e68 its outer tap; +0x2e6c, +0x2e70 the y filter's; +0x2e7c..+0x2e8c the same
 //           again (0x504e2425: for each axis whose ratio is above 1024, the row 0x504e23a5 finds by the ratio, .10
@@ -218,13 +242,17 @@ const PIPE_SIZE = 0x70000, REGS_SIZE = 0x25000, CODEC_SIZE = 0x2000;
 // the block's words the model gives a behaviour
 const COMMIT = 0x2f8, GO = [[0x0c8, 0x102], [0x0cc, 5], [0x0e8, 0x100000], [0x0f4, 5]];
 export const STATUS = [0x10c, 0x110, 0x11c, 0x120, 0x12c];
-const IRQ_PAIRS = [[0x110, 0x134], [0x120, 0x13c], [0x12c, 0x140]];
+const LIMIT_PAIRS = [[0x120, 0x150], [0x12c, 0x154]];
+const IRQ_PAIRS = [[0x110, 0x134], [0x120, 0x13c], [0x12c, 0x140], ...LIMIT_PAIRS];
 const END_STATUS = 0x120, END_BIT = 0x100000, RSZ_ENABLE = 0xb478, RSZ_STATUS = 0xb47c, RSZ_END = 1;
 // S-IMGPIPE's direct program (the codec alone, docs/hle-gaps/4.3.md 4.3.24): the go 0x50481bd1's words, the unit
 // masks, IRQ 289's enables (its handler 0x5048bd68 ands +0x110 with +0x15c and +0x12c with +0x168) and the end, +0x12c
 // bit 0 (the one bit the set-up enables, +0x168 = 1 at 0x50481c23; the handler takes bits 0x6d as phase 12)
 const DIRECT_GO = [[0x0c8, 2], [0x03c, 7], [0x0cc, 5]], DIRECT_MASKS = [[0x004, 0], [0x014, 0], [0x01c, 7]];
 const IRQ2_PAIRS = [[0x110, 0x15c], [0x12c, 0x168]], DIRECT_ENABLE = 0x168, DIRECT_STATUS = 0x12c, DIRECT_END = 1;
+// the limited stream (above): no limit, the enables its go and its go on write, the codec's stop (+0x12c bit 2) and the
+// go's last word written to go on
+const NO_LIMIT = 0xffffffff, LIMIT_ENABLES = [[0x150, END_BIT], [0x154, 4]], STREAM_STATUS = 0x12c, STREAM_STOP = 4, GO_ON = 4;
 // the codec's output words of the direct program (0x504772af..0x504773ee, the packing; X: 0, 50, 104, 0, 60000, 0x100
 // for the menu's background): +0xb000 0 (the branch that takes the request's destination record, 0x504773dc), +0xb008
 // the MCUs a row again, +0xb010 the destination's pitch in bytes >> 4 (its halfword +10 times 2, 0x504773e7..ee),
@@ -272,12 +300,12 @@ const STILL_OWN = new Set([0x1a4]);
 // S-PIPESTILL: the words the still's set-up reads back, storage (X; read-modify-writes, below)
 const STILL_READS = new Set([0xcf0, 0xcfc, 0x1a4]);
 // the words the driver reads on this path
-const READS = new Set([0x110, 0x120, 0x12c, 0x134, 0x13c, 0x140, 0x15c, DIRECT_ENABLE, 0x228, 0x2b4, COMMIT, RSZ_ENABLE, RSZ_STATUS]);
+const READS = new Set([0x110, 0x120, 0x12c, 0x134, 0x13c, 0x140, 0x150, 0x154, 0x15c, DIRECT_ENABLE, 0x228, 0x2b4, COMMIT, RSZ_ENABLE, RSZ_STATUS]);
 // the program's words (above)
 export const P = { stream_mode: 0xae00, stream: 0xae04, limit0: 0xae0c, limit1: 0xae10, mode: 0xb004, codec: 0xb088,
   mcu_cols: 0xb08c, mcu_rows: 0xb080, work: 0xb00c, src: 0xb550, src_size: 0xb548, cx: 0x249c, cy: 0x24a0, ccx: 0x24a4,
   ccy: 0x24a8, ax: 0x24ac, ay: 0x24b0, axy: 0x24b4, ayx: 0x24b8, cax: 0x24bc, cay: 0x24c0, x0: 0xb514, y0: 0xb518,
-  dcx: 0xb598, dcy: 0xb59c, dst_size: 0xb5a0, dst_last: 0xb5ac, dst: 0xb560, format: 0x8b8, pitch: 0x8ac,
+  dcx: 0xb598, dcy: 0xb59c, dst_size: 0xb5a0, dst_last: 0xb5ac, dst: 0xb560, dst_x: 0xb588, format: 0x8b8, pitch: 0x8ac,
   pf: 0x2e60, pfx: 0x2e64, pfx2: 0x2e68, pfy: 0x2e6c, pfy2: 0x2e70, pf_b: 0x2e7c, pfx_b: 0x2e80, pfx2_b: 0x2e84, pfy_b: 0x2e88, pfy2_b: 0x2e8c };
 // the codec's words: the reset, the mode select, the init's, and the decode's
 export const J = { reset: 0x000c, encode: 0x0008, on: 0x0004, init: 0x1004, mode: 0x1000, mode2: 0x100c, lim0: 0x1028, lim1: 0x102c };
@@ -326,7 +354,7 @@ const TEX_A = 0x80041, TEX_PAGE = [0x1000, 0x1600], TEX_PITCH_BYTES = 128;
 const TEX_INPUT = [[0x470, 0], [0x474, 0x76543210], [0x47c, 0], [0x480, 1], [0x484, 0x10000]];
 const TEX_NEED = [P.src, P.src_size, P.dst_size, P.dst_last, P.dst, P.format, P.pitch, MEM_PITCH, RSZ_ENABLE, ...TEX_INPUT.map(([o]) => o)];
 const MEM_NEED = [P.src, P.src_size, P.cx, P.cy, P.ccx, P.ccy, P.ax, P.ay, P.axy, P.ayx, P.cax, P.cay, P.x0, P.y0, P.dcx, P.dcy,
-  P.dst_size, P.dst_last, P.dst, P.format, P.pitch, MEM_PITCH, MEM_HALF, ...MEM_INPUT.map(([o]) => o)];
+  P.dst_size, P.dst_last, P.dst, P.dst_x, P.format, P.pitch, MEM_PITCH, MEM_HALF, ...MEM_INPUT.map(([o]) => o)];
 const J_DECODE = 0x8004, J_START = 1, J_MODE2 = 0x8002, J_LIMIT = 0xffff;
 const FORMAT_3074 = 2, PITCH_UNIT = 64, STREAM_ONE = 2, MODE_422 = 1;
 // the image format 3079 (docs/hle-gaps/4.3.md 4.3.42): +0x8b8's low nibble 7 (the set-up's class 3 subtype 7,
@@ -392,10 +420,14 @@ export class ImgPipe {
     this.jwritten = new Set();         // the codec's
     this.started = false;              // the codec's start written since the last run
     this.due = Infinity; this.pending = null;
+    this.feed = null;                  // a limited stream in progress: {addr, bytes (those given so far), kind, stops}
+    this.waiting = false;              // the codec stopped at the stream's limit
     this.runs = 0; this.touched = false;
     this.direct_runs = 0; this.memory_runs = 0; this.full_runs = 0;   // the direct and the memory program's runs (A-IMGPIPE-3, A-IMGPIPE-4)
     this.planar_runs = 0;              // the runs into the image format 3079's two planes (A-IMGPIPE-7)
     this.reduced_runs = 0;             // the decodes through the reduction unit (A-IMGPIPE-8)
+    this.offset_runs = 0;              // the runs into a destination with an x (A-IMGPIPE-9)
+    this.limited_runs = 0;             // the decodes started on a part of the stream (A-IMGPIPE-10)
     this.texture_runs = 0;             // S-PIPETEX: the texture program's runs (no pixel written)
     this.encodes = 0;                  // the encode program's runs, measures included (A-IMGPIPE-11 to -13)
     this.zero_quants = 0;              // those with a quantization table entry of 0 (A-IMGPIPE-13)
@@ -435,7 +467,7 @@ export class ImgPipe {
     for (const n of [1, 2]) if (!Number.isInteger(words?.[n]) || words[n] <= 0 || 4 * words[n] > 0x10000) throw new Error(`S-PIPESTILL: resizer program ${n} of ${words?.[n]} words`);
     this.still_ranges = [...STILL_RANGES.slice(0, -2), ...[1, 2].map((n) => [RESIZER_PROGRAM[n], RESIZER_PROGRAM[n] + 4 * words[n]])];
   }
-  busy() { return this.due !== Infinity || this.pending !== null; }
+  busy() { return this.due !== Infinity || this.pending !== null || this.waiting; }
   r(off) { return off < REGS_SIZE ? this.regs[off >> 2] : (this.far.get(off) ?? 0); }
   update() {
     this.intc.setLine(this.cfg.irq, IRQ_PAIRS.some(([s, e]) => (this.r(s) & this.r(e)) !== 0));
@@ -443,7 +475,7 @@ export class ImgPipe {
     if (this.cfg.irq_codec !== null) this.intc.setLine(this.cfg.irq_codec, this.jirq);
   }
   read(off, size, dbg) {
-    if (size !== 4 || (off & 3) || !(READS.has(off) || (this.still && STILL_READS.has(off)) || (off === ENC_FULL && this.encodeMasks()))) return this.unknown('read', this.cfg.base + off, size, 0, dbg);
+    if (size !== 4 || (off & 3) || !(READS.has(off) || (this.still && STILL_READS.has(off)) || (off === ENC_FULL && this.encodeMasks()) || (this.waiting && off === P.limit0))) return this.unknown('read', this.cfg.base + off, size, 0, dbg);
     return this.regs[off >> 2];
   }
   write(off, value, size, dbg) {
@@ -464,6 +496,17 @@ export class ImgPipe {
       this.regs[off >> 2] = 0; return;
     }
     if (off === COMMIT) { this.regs[off >> 2] = (value & ~0xff) >>> 0; return; }
+    if (this.waiting) {
+      // between the codec's stop and its go on the driver writes the new limit, the enables and the go on
+      if (off === GO.at(-1)[0]) {
+        const why = this.goOn(value);
+        if (!this.feed) { this.written.clear(); this.jwritten.clear(); this.started = false; }
+        if (why) return no(why);
+        this.regs[off >> 2] = value;
+        return;
+      }
+      if (off >= 0x300 && off !== P.limit0) return no('a unit\'s word written while the codec waits for the rest of its stream');
+    }
     if (off === GO.at(-1)[0] && value === 0 && this.written.has(0x004) && (MEM_A.includes(this.r(0x004)) || this.texture()) && this.written.has(0x014) && this.written.has(0x01c)
       && this.r(0x01c) === 0 && (this.r(0x014) === MEM_B[0] || (this.r(0x014) === MEM_B[1] && this.r(0x004) === MEM_A[1]))) {
       // the memory program's go, or the texture program's (S-PIPETEX)
@@ -488,8 +531,9 @@ export class ImgPipe {
     if (off === GO.at(-1)[0]) {
       if (this.busy()) return no('a start while a run is in progress');
       const why = this.start(value);
-      // a refused start (a bus error, which stops a session) ends the program too
-      this.written.clear(); this.jwritten.clear(); this.started = false;
+      // a refused start (a bus error, which stops a session) ends the program too; a limited stream's words stay the
+      // run's until its last part
+      if (!this.feed) { this.written.clear(); this.jwritten.clear(); this.started = false; }
       if (why) return no(why);
       this.regs[off >> 2] = value;
       return;
@@ -553,6 +597,62 @@ export class ImgPipe {
       }
     }
   }
+  // A-IMGPIPE-10: the limited stream's next part, from the bytes given so far to the limit, and the picture if the
+  // stream is complete within it: pic, null where the codec stops at the limit, or the reason it is refused
+  feedStream() {
+    const f = this.feed, limit = this.r(P.limit0), at = f.bytes.length;
+    let pic;
+    if (limit === NO_LIMIT) {
+      // the rest up to the EOI: read in pieces as decode() does
+      for (let n = CHUNK; ; n *= 2) {
+        const len = Math.min(n, this.bus.left(f.addr + at), STREAM_MAX);
+        if (!len) return 'the stream\'s address is not on the bus\'s memory';
+        pic = this.parse(this.more(f, len));
+        if (pic !== null || len < n || len === STREAM_MAX) return pic ?? `the stream at ${hex8(f.addr)}: the data ends before its last block`;
+      }
+    }
+    if (limit <= at || limit > STREAM_MAX) return `the stream's limit ${hex8(limit)} after ${hex8(at)} bytes`;
+    if (!this.bus.span(f.addr + at, limit - at)) return `the stream's ${hex8(limit)} bytes from ${hex8(f.addr)} are not on the bus's memory`;
+    f.bytes = this.more(f, limit - at);
+    return this.parse(f.bytes);
+  }
+  // the bytes given so far and the next len of memory after them
+  more(f, len) {
+    const all = new Uint8Array(f.bytes.length + len), next = new Uint8Array(len);
+    this.bus.read(f.addr + f.bytes.length, next);
+    all.set(f.bytes); all.set(next, f.bytes.length);
+    return all;
+  }
+  // the picture of a stream's bytes, null where they end before its last block, or the reason they are refused
+  parse(bytes) {
+    try { return decodeJpeg(bytes); } catch (e) {
+      if (!(e instanceof RangeError)) throw e;
+      return /the data ends before/.test(e.message) ? null : `the stream at ${hex8(this.feed.addr)}: ${e.message}`;
+    }
+  }
+  // the limited stream's part decoded: the run, or the codec's stop at the limit
+  advanceStream() {
+    const pic = this.feedStream(), { kind, stops } = this.feed;
+    if (pic === null) { this.feed.stops += 1; this.due = this.clock.t + RUN_NS; return null; }
+    this.feed = null;
+    if (typeof pic === 'string') return pic;
+    const why = this.run(pic, kind);
+    if (why === null) { this.limited_runs += 1; this.pending.rec.stops = stops; }
+    return why;
+  }
+  // +0x0f4 while the codec waits at the stream's limit (0x504818db: 4, after the new limit and the enables)
+  goOn(value) {
+    const r = (o) => this.r(o), limit = r(P.limit0), f = this.feed;
+    this.waiting = false;
+    let why = null;
+    if (value !== GO_ON) why = `${hex8(value)} while the codec waits for the rest of its stream: only its go on, 4, is modelled`;
+    else if (limit === NO_LIMIT ? LIMIT_ENABLES.some(([o]) => r(o) !== 0) || r(0x13c) !== END_BIT : LIMIT_ENABLES.some(([o, v]) => r(o) !== v)) {
+      why = `the go on's limit ${hex8(limit)} with the enables +0x13c ${hex8(r(0x13c))}, +0x150 ${hex8(r(0x150))}, +0x154 ${hex8(r(0x154))}`;
+    }
+    if (why === null) return this.advanceStream();
+    this.feed = null;
+    return why;
+  }
   // The go's last word: the run the words written since the last one describe, or the reason it is refused
   start(value) {
     if (DIRECT_MASKS.every(([o, v]) => this.written.has(o) && this.r(o) === v)) return this.startDirect(value);
@@ -569,15 +669,26 @@ export class ImgPipe {
     const need = [...Object.values(P), ...(pre ? Object.values(PRE) : [])].filter((o) => !this.written.has(o) && !(full && MAP_PF.has(o)) && !(nopf && MEM_PF_NEED.includes(o)));
     if (need.length) return `the ${full ? 'full-size ' : ''}decode's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
     if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
-    if (r(P.stream_mode) !== STREAM_ONE || r(P.limit0) !== 0xffffffff || r(P.limit1) !== 0xffffffff) return `the stream's mode ${r(P.stream_mode)} and limits ${hex8(r(P.limit0))}, ${hex8(r(P.limit1))}`;
+    const limit = r(P.limit0);
+    if (r(P.stream_mode) !== STREAM_ONE || r(P.limit1) !== NO_LIMIT) return `the stream's mode ${r(P.stream_mode)} and limits ${hex8(limit)}, ${hex8(r(P.limit1))}`;
+    if (limit !== NO_LIMIT && LIMIT_ENABLES.some(([o, v]) => !this.written.has(o) || r(o) !== v)) return `the stream's limit ${hex8(limit)} without its go's enables (+0x150 ${hex8(r(0x150))}, +0x154 ${hex8(r(0x154))})`;
     if (r(P.mode) !== MODE_422 || (r(P.codec) & 7) !== MODE_422) return `the codec's sampling mode ${r(P.mode)} / ${r(P.codec) & 7}: only the 4:2:2 mode is modelled`;
     const work = (r(P.work) << 4) >>> 0;
     if (r(P.src) !== r(P.work)) return `the resizer's source ${hex8(r(P.src))} is not the codec's output ${hex8(r(P.work))} (a crop is not modelled)`;
     // A-IMGPIPE-5: the codec's output is not written to the work buffer (the model hands the planes to the resizer);
     // a work buffer that holds the lab's own data (the bus DRAM) is refused
     if (this.bus.dram(work)) return `the work buffer ${hex8(work)} is on the lab's DRAM: its layout is not modelled`;
+    const kind = { full, nopf, pre };
+    if (limit !== NO_LIMIT) {
+      this.feed = { addr: r(P.stream), bytes: new Uint8Array(0), kind, stops: 0 };
+      return this.advanceStream();
+    }
     const pic = this.decode(r(P.stream));
-    if (typeof pic === 'string') return pic;
+    return typeof pic === 'string' ? pic : this.run(pic, kind);
+  }
+  // The decode's run on its picture (kind: which of the decode's unit masks, start()), or the reason it is refused
+  run(pic, { full, nopf, pre }) {
+    const r = (o) => this.r(o), work = (r(P.work) << 4) >>> 0;
     const { width: w, height: h, components: [cy, cb, cr] } = pic;
     if (pic.components.length !== 3 || cy.h !== 2 || cy.v !== 1 || [cb, cr].some((c) => c.h !== 1 || c.v !== 1)) return `the stream's sampling ${pic.components.map((c) => `${c.h}x${c.v}`)} is not 4:2:2`;
     if (r(P.src_size) !== ((h << 16) | w) >>> 0 || r(P.mcu_cols) !== Math.ceil(w / 16) || r(P.mcu_rows) !== Math.ceil(h / 8)) return `the stream's ${w} x ${h} against the words' size ${hex8(r(P.src_size))} and MCUs ${r(P.mcu_cols)} x ${r(P.mcu_rows)}`;
@@ -659,13 +770,16 @@ export class ImgPipe {
   output(dw, dh) {
     const r = (o) => this.r(o), fmt = r(P.format) & 0x10f;
     if (fmt !== FORMAT_3074 && fmt !== FORMAT_3079) return `the output's format word ${hex8(r(P.format))}: only the image formats 3074 and 3079 are modelled`;
-    const dst = (r(P.dst) << 4) >>> 0, pitch = ((r(P.pitch) >>> 3) & 0x3fff) * PITCH_BYTES, bytes = dw * 2;
+    // A-IMGPIPE-9: the row starts x pixels on
+    const x = r(P.dst_x);
+    if (x >>> 16 || (x & 1) || (x && fmt !== FORMAT_3074)) return `the destination's x ${hex8(x)}${fmt === FORMAT_3074 ? '' : ' in the image format 3079'}: only an even pixel of the image format 3074's rows is modelled`;
+    const dst = ((r(P.dst) << 4) + 2 * x) >>> 0, pitch = ((r(P.pitch) >>> 3) & 0x3fff) * PITCH_BYTES, bytes = dw * 2;
     // the bytes a row of a plane takes: 3074's pairs, 3079's luma (and its chroma's Cb Cr pairs) a byte a pixel
     const used = fmt === FORMAT_3079 ? dw : bytes;
     const fits = (a, rows) => { const last = a + (rows - 1) * pitch; return this.bus.span(a, used) && this.bus.span(last, used) && this.bus.span(a, last + used - a); };
-    if (pitch < used) return `rows of ${used} bytes at a pitch of ${pitch}`;
+    if (pitch < used + 2 * x) return `rows of ${used} bytes${x ? ` from pixel ${x}` : ''} at a pitch of ${pitch}`;
     if (!fits(dst, dh)) return `the destination's ${dh} rows of ${used} bytes from ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
-    if (fmt === FORMAT_3074) return { dw, dh, dst, pitch, bytes };
+    if (fmt === FORMAT_3074) return { dw, dh, dst, pitch, bytes, x };
     if (!this.written.has(DST2)) return 'the image format 3079\'s chroma plane +0xb574 not written since the last run';
     const c = { dst: (r(DST2) << 4) >>> 0, rows: (dh + 1) >> 1 };
     if (!fits(c.dst, c.rows)) return `the chroma plane's ${c.rows} rows of ${used} bytes from ${hex8(c.dst)} (pitch ${pitch}) are not on the bus's memory`;
@@ -676,6 +790,7 @@ export class ImgPipe {
   // and the chroma plane, A-IMGPIPE-7 (I): each chroma row the Cb Cr pairs of the destination's even row (Cb first, as
   // in 3074's pairs)
   pend(rec, out, map) {
+    if (map.x) { rec.dst_x = map.x; this.offset_runs += 1; }
     if (!map.c) { this.pending = { rec, out, row: map.bytes }; return; }
     const { dw, dh, bytes, c } = map, y = new Uint8Array(dw * dh), uv = new Uint8Array(dw * c.rows);
     for (let j = 0; j < dh; j++) for (let x = 0; x < dw; x++) y[j * dw + x] = out[j * bytes + 2 * x];
@@ -912,6 +1027,13 @@ export class ImgPipe {
   // the lab clock: the destination's rows written, the resizer's end raised
   complete(at) {
     if (this.due > at) return;
+    if (this.feed) {
+      // A-IMGPIPE-10: the codec at the stream's limit
+      this.due = Infinity; this.waiting = true;
+      this.regs[STREAM_STATUS >> 2] = (this.regs[STREAM_STATUS >> 2] | STREAM_STOP) >>> 0;
+      this.update();
+      return;
+    }
     if (this.pending.rec.encode) { this.completeEncode(); return; }
     const { rec, out, row, c } = this.pending;
     this.due = Infinity; this.pending = null;

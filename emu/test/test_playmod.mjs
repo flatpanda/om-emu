@@ -11,7 +11,8 @@
 //                    taps of the library's row for 1620 to 900), and IMG1 shows that bank one pixel per pixel. INFO's
 //                    detail view (474 x 316) takes the library's pre-reduction (ratios 3504 and 3507, codes 1 and 1),
 //                    which runs on the model through its reduction unit (docs/hle-gaps/4.1.md 4.1.45): 810 x 540, then
-//                    474 x 316 into the second bank 62 rows down, its bytes the test's own computation (A-IMGPIPE-8),
+//                    474 x 316 into the second bank 62 rows down and 24 pixels on (A-IMGPIPE-9, 4.1.51), its bytes
+//                    the test's own computation (A-IMGPIPE-8), the row's first 24 pixels the fill's as those past it,
 //                    and IMG1 at the bank's start fits the frame the imgpro unit's fill cleared around it (the IMG edge
 //                    guard's decoded_fit); A-IMGPIPE-8 is in use, S-PLAYDEC is not.
 //                    The same on E146 and E147, whose request the body's own layout gives (playDecode) and whose play
@@ -31,8 +32,9 @@
 //                    row for the ratio (the threshold table's) is the identity (128, 0, 0) at E143's and E146's 1036
 //                    and 1037, so the packing does not call A bit 8's writer and the run has no taps, and the row of
 //                    1663 (80, 31, -7) at E147's 1620 and 1622, whose run has those taps; IMG1 shows the fill's frame
-//   node emu/test/test_playmod.mjs [--dram 384] [--large]    (OM_EMU_MODEL=E146 / E147 for the other bodies; with
-//                    --dram, the TFT's session alone; --large: playLargeSession below, E143, alone)
+//   playPartsSession  PLAY and INFO of a file above 0x40000 bytes, its stream given in two parts (4.1.51; below)
+//   node emu/test/test_playmod.mjs [--dram 384] [--large] [--parts]    (OM_EMU_MODEL=E146 / E147 for the other bodies; with
+//                    --dram, the TFT's session alone; --large: playLargeSession below, E143, alone; --parts: playPartsSession, alone)
 import { fileURLToPath } from 'node:url';
 
 // the single-frame view by its state name (the GUI's codes differ: E143 0x0508, E146 and E147 0x0105, X)
@@ -147,19 +149,24 @@ export async function playBodySession() {
     let istop = null;
     try { press('info'); } catch (e) { istop = e.message; }
     if (istop !== null) throw new Error(istop);
-    const dd = pm.decodes.at(-1) ?? {}, ir = pm.unit.last() ?? {}, idst = DETAIL_BANK + DETAIL_ROW * run.pitch;
+    const dd = pm.decodes.at(-1) ?? {}, ir = pm.unit.last() ?? {}, idst = DETAIL_BANK + DETAIL_ROW * run.pitch + 2 * DETAIL_X;
     ok(pm.decodes.length === 2 && pm.unit.runs === 2 && dd.dst_width === DETAIL[0] && dd.dst_height === DETAIL[1] && JSON.stringify(dd.ratio) === JSON.stringify(DETAIL_RATIO) && JSON.stringify(dd.reduction) === '[1,1]'
       && JSON.stringify(ratios.at(-1)) === JSON.stringify(DETAIL_RATIO) && ir.stream === dd.src && ir.dst === idst && JSON.stringify([ir.reduction, ir.reduced, ir.dst_width, ir.dst_height, ir.taps]) === JSON.stringify([[1, 1], REDUCED, ...DETAIL, [DETAIL_TAPS, DETAIL_TAPS]]),
       `${MODEL}: INFO's request ${JSON.stringify(dd)}, the library's ratios ${JSON.stringify(ratios.at(-1))}; the run ${JSON.stringify(ir)}`);
     // INFO's offsets: y rows into the unit's destination (+0xb560), x to the resizer page's +0xb588 apart from it
-    // (docs/hle-gaps/4.1.md 4.1.49; the model writes the view at the row's start, x not applied: open)
-    ok(dd.dst === DETAIL_BANK && dd.dst_x === DETAIL_X && dd.dst_y === DETAIL_ROW && ir.dst === dd.dst + dd.dst_y * run.pitch && pm.unit.r(0xB588) === dd.dst_x,
-      `${MODEL}: INFO's view offsets ${dd.dst_x}, ${dd.dst_y} (want ${DETAIL_X}, ${DETAIL_ROW}), the run ${ir.dst?.toString(16)} at the destination plus y rows, +0xb588 ${pm.unit.r(0xB588)}`);
+    // (docs/hle-gaps/4.1.md 4.1.49), by which the rows start x pixels on (A-IMGPIPE-9, 4.1.51)
+    ok(dd.dst === DETAIL_BANK && dd.dst_x === DETAIL_X && dd.dst_y === DETAIL_ROW && ir.dst === dd.dst + dd.dst_y * run.pitch + 2 * dd.dst_x && ir.dst_x === DETAIL_X && pm.unit.r(0xB588) === dd.dst_x,
+      `${MODEL}: INFO's view offsets ${dd.dst_x}, ${dd.dst_y} (want ${DETAIL_X}, ${DETAIL_ROW}), the run ${ir.dst?.toString(16)} at the destination plus y rows and x pixels, +0xb588 ${pm.unit.r(0xB588)}`);
     const irow = 2 * DETAIL[0], igot = new Uint8Array(irow * DETAIL[1]);
     for (let y = 0; y < DETAIL[1]; y++) bus.read(idst + y * run.pitch, igot, y * irow, irow);
     const iwant = expectedView(pic, ...DETAIL, DETAIL_TAPS, [1, 1]).out;
     let iwrong = 0;
     for (let i = 0; i < igot.length; i++) if (igot[i] !== iwant[i]) iwrong++;
+    // the frame around the view: the 24 pixels before each row hold the fill's bytes, as the 24 past it do; control: the
+    // view's own first 24 pixels do not
+    const strip = (x) => { const b = new Uint8Array(48 * DETAIL[1]); for (let y = 0; y < DETAIL[1]; y++) bus.read(idst - 2 * DETAIL_X + 2 * x + y * run.pitch, b, 48 * y, 48); return b; };
+    const before = strip(0), past = strip(DETAIL_X + DETAIL[0]), fillPair = before.subarray(0, 4), filled = (b) => b.every((v, i) => v === fillPair[i & 3]);
+    ok(filled(before) && filled(past) && !filled(strip(DETAIL_X)) && pl.stand_ins_in_use().includes('A-IMGPIPE-9'), `${MODEL}: the 24 pixels before INFO's view (${[...fillPair]}) are the fill's, as those past it: ${filled(before)}, ${filled(past)}; the view's own ${filled(strip(DETAIL_X))}`);
     const fi = lab.decoded_fit(TFT, lab.img_steps(TFT)), iused = pl.stand_ins_in_use();
     ok(iwrong === 0 && s.status().gui_name.endsWith('ID_ST_DISP_DETAIL') && fi?.path === 'fill' && fi.base === DETAIL_BANK && JSON.stringify(fi.src) === JSON.stringify(VIEW) && iused.includes('A-IMGPIPE-8') && !iused.includes('S-PLAYDEC'),
       `${MODEL}: INFO (${s.status().gui_name}): the detail view's ${igot.length} bytes against the test's averaged computation (${iwrong} differ); IMG1's frame ${JSON.stringify(fi && { ...fi, regs: undefined })}; A-IMGPIPE-8 in use ${iused.includes('A-IMGPIPE-8')}`);
@@ -310,7 +317,7 @@ export async function playLargeSession() {
     const dd = pm.decodes.at(-1) ?? {}, ir = pm.unit.last() ?? {};
     const [iw, ia] = pic && ir.dst ? view(...DETAIL, DETAIL_TAPS, [3, 3], [1, 1], ir.dst, ir.pitch) : [-1, 0];
     ok(s.status().gui_name.endsWith('ID_ST_DISP_DETAIL') && pm.unit.runs === 2 && dd.dst_width === DETAIL[0] && dd.dst_height === DETAIL[1] && JSON.stringify(dd.reduction) === '[3,3]' && JSON.stringify(ratios.at(-1)) === JSON.stringify(LARGE_DETAIL_RATIO)
-      && units.at(-1) === 0x303 && ir.dst === DETAIL_BANK + DETAIL_ROW * run.pitch && JSON.stringify([ir.reduction, ir.reduced, ir.dst_width, ir.dst_height, ir.taps]) === JSON.stringify([[3, 3], REDUCED, ...DETAIL, [DETAIL_TAPS, DETAIL_TAPS]]) && iw === 0 && ia > 0,
+      && units.at(-1) === 0x303 && ir.dst === DETAIL_BANK + DETAIL_ROW * run.pitch + 2 * DETAIL_X && JSON.stringify([ir.reduction, ir.reduced, ir.dst_width, ir.dst_height, ir.taps]) === JSON.stringify([[3, 3], REDUCED, ...DETAIL, [DETAIL_TAPS, DETAIL_TAPS]]) && iw === 0 && ia > 0,
       `INFO (${s.status().gui_name}): the request ${JSON.stringify({ dst_width: dd.dst_width, dst_height: dd.dst_height, reduction: dd.reduction })}, the library's ratios ${JSON.stringify(ratios.at(-1))}, the unit's codes ${units.map((c) => c.toString(16))}; the run ${JSON.stringify({ dst: ir.dst, reduction: ir.reduction, reduced: ir.reduced, taps: ir.taps })}; ${iw} bytes differ from the averaged computation, ${ia} between it and the codes 1 and 1's`);
     ok(JSON.stringify(kinds) === JSON.stringify([[PLAY_KIND, 0], [PLAY_KIND, 0]]) && fixed === 0 && pl.stand_ins_in_use().includes('A-IMGPIPE-8'),
       `the job's record at the branch: [kind, +14] ${JSON.stringify(kinds)} (want the play module's kind 10 and 0 twice); the fixed-taps branch taken ${fixed} times`);
@@ -319,13 +326,86 @@ export async function playLargeSession() {
   return { checks, bad };
 }
 
+// playPartsSession (docs/hle-gaps/4.1.md 4.1.51): PLAY and INFO of a file above the loader's 0x40000 bytes (0x518a4f55):
+// the shot's picture the test's own 3240 x 2160 frame with a pseudo-random mean in each 8 x 8 block (H-TESTFRAME), a file
+// of about 440 KB. Each view's request is one decode in two issues: the first with the 0x40000 bytes loaded, at whose
+// end the codec stops (phase 10 of the library's callback), the second with the rest (0x504818db with -1); one run each,
+// the view's bytes the test's own computation from the whole file; A-IMGPIPE-10 in use. Control: the same frame in
+// 64 x 64 squares (playLargeSession's) makes a file below the piece, decoded in one part without it
+function noisyFrame([w, h]) {
+  let seed = 12345;
+  const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 24, cols = Math.ceil(w / 8), means = () => Array.from({ length: cols }, rnd), rows = [];
+  let ys, cb, cr;
+  for (let y = 0; y < h; y++) {
+    if (y % 8 === 0) { ys = means(); cb = means(); cr = means(); }
+    const r = new Uint8Array(2 * w);
+    for (let x = 0; x < w; x++) { r[2 * x] = ys[x >> 3]; r[2 * x + 1] = (x & 1 ? cr : cb)[x >> 4]; }
+    rows.push(r);
+  }
+  return [w, h, rows];
+}
+const LOAD_PIECE = 0x40000;
+export async function playPartsSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  const { decodeJpeg } = await import('../refs/jpeg.mjs');
+  const { expectedView } = await import('./test_imgpipe.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '3' }, env);
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, ca = s.camapp, pm = ca.play_native, bus = lab.sim.m.devices.bus, used = () => pl.stand_ins_in_use().includes('A-IMGPIPE-10');
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const key = (k, d) => { s.key(k, d); ca.pump(); };
+    const press = (k) => { key(k, 'down'); idle(100); key(k, 'up'); idle(900); };
+    const shot = (frame) => {
+      s.picture_frame = () => frame;                                                  // H-TESTFRAME
+      idle(2000);
+      key('s1', 'down'); idle(600); key('s2', 'down'); idle(700);
+      key('s2', 'up'); key('s1', 'up'); idle(2000);
+      const img = ca.images.at(-1), st = s.storage, vol = openVolume((lba, n) => st.card.read(lba, n));
+      return vol.data(vol.find(img.file.path.slice(3).replaceAll('\\', '/')));
+    };
+    // the stream's limit at each go on (+0xae0c as 0x504818db writes it)
+    const adds = [], unit = pm.unit, goOn = unit.goOn.bind(unit);
+    unit.goOn = (v) => { adds.push(unit.r(0xAE0C)); return goOn(v); };
+    // the control first: PLAY of the small file, then back to shooting
+    const small = shot(largeFrame(LARGE));
+    press('play');
+    ok(small.length < LOAD_PIECE && pm.decodes.length === 1 && pm.decodes[0].parts === undefined && pm.unit.runs === 1 && pm.unit.last().stops === undefined && !adds.length && !used(),
+      `${MODEL}: PLAY of a ${small.length}-byte file: one part (${JSON.stringify(pm.decodes[0]?.parts)}), ${pm.unit.runs} run, ${adds.length} goes on, A-IMGPIPE-10 ${used()}`);
+    press('play');
+    const file = shot(noisyFrame(LARGE)), pic = decodeJpeg(file);
+    ok(file.length > LOAD_PIECE && file.length < 2 * LOAD_PIECE && pic.width === LARGE[0] && pic.height === LARGE[1], `${MODEL}: the shot's file: ${file.length} bytes, ${pic.width} x ${pic.height}`);
+    for (const [k, state, size, taps, codes] of [['play', 'ID_ST_DISP_SIMPLE', VIEW, TAPS, [1, 1]], ['info', 'ID_ST_DISP_DETAIL', DETAIL, DETAIL_TAPS, [3, 3]]]) {
+      const n = pm.decodes.length, runs = pm.unit.runs, waits = pm.waits;
+      adds.length = 0;
+      press(k);
+      const dec = pm.decodes.at(-1), run = pm.unit.last(), row = 2 * size[0], got = new Uint8Array(row * size[1]);
+      for (let y = 0; y < size[1]; y++) bus.read(run.dst + y * run.pitch, got, y * row, row);
+      const want = expectedView(pic, ...size, taps, codes).out, wrong = got.reduce((a, b, i) => a + (b !== want[i] ? 1 : 0), 0);
+      ok(s.status().gui_name.endsWith(state) && pm.decodes.length === n + 1 && dec.parts === 2 && pm.waits === waits + 2 && pm.unit.runs === runs + 1 && run.stops === 1 && run.bytes === file.length
+        && JSON.stringify(adds) === JSON.stringify([0xffffffff]) && run.dst === dec.dst + dec.dst_y * run.pitch + 2 * dec.dst_x && wrong === 0 && used(),
+        `${MODEL}: ${k} (${s.status().gui_name}): ${pm.decodes.length - n} request in ${dec.parts} parts, the limits at the goes on ${adds.map((v) => v.toString(16))}, ${pm.unit.runs - runs} run of ${run.bytes} bytes after ${run.stops} stop; ${wrong} bytes differ from the whole file's computation`);
+    }
+  } catch (e) { bad.push(`${MODEL}: ${e.message.slice(0, 800)}`); }
+  finally { pl.close_session(); }
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { MODEL } = await import('../src/fw/model.mjs');
-  const large = process.argv.includes('--large'), r = large ? await playLargeSession() : await playBodySession();
-  console.log(`${large ? 'the play module\'s pre-reduction codes 3 with a 3240 x 2160 picture' : 'the play module natively under control camapp 3'} (${MODEL}): ${r.checks - r.bad.length}/${r.checks}`);
+  const parts = process.argv.includes('--parts'), large = process.argv.includes('--large'), r = parts ? await playPartsSession() : large ? await playLargeSession() : await playBodySession();
+  console.log(`${parts ? 'the play module\'s view decode of a file above 0x40000 bytes' : large ? 'the play module\'s pre-reduction codes 3 with a 3240 x 2160 picture' : 'the play module natively under control camapp 3'} (${MODEL}): ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
-  const e = DRAM === null && !large ? await evfPlaySession() : { checks: 0, bad: [] };
-  if (DRAM === null && !large) console.log(`the EVF's view (${MODEL}): ${e.checks - e.bad.length}/${e.checks}`);
+  const e = DRAM === null && !large && !parts ? await evfPlaySession() : { checks: 0, bad: [] };
+  if (DRAM === null && !large && !parts) console.log(`the EVF's view (${MODEL}): ${e.checks - e.bad.length}/${e.checks}`);
   e.bad.forEach((x) => console.log('  ', x));
   process.exit(r.bad.length || e.bad.length ? 1 : 0);
 }

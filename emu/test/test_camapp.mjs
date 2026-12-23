@@ -891,7 +891,7 @@ const PD_RATIO = 0x504782AC, PD_VIEW_RATIO = [1844, 1844], PD_DETAIL = [474, 316
 // INFO's detail view through the reduction unit (docs/hle-gaps/4.1.md 4.1.45, X): the reduced picture, the prefilter's
 // row (the library's row for 3504, whose taps repeat those of the reduced ratio's row) and the destination's row in
 // the second bank (+0xb560)
-const PD_REDUCED = [810, 540], PD_DETAIL_TAPS = [74, 33, -6], PD_DETAIL_ROW = 62;
+const PD_REDUCED = [810, 540], PD_DETAIL_TAPS = [74, 33, -6], PD_DETAIL_ROW = 62, PD_DETAIL_X = 24;
 export async function playDecodeSession() {
   const bad = [];
   let checks = 0;
@@ -1019,8 +1019,9 @@ export async function playDecodeSession() {
       ok(pm.decodes.length === n0 + 1 && dd.dst_width === PD_DETAIL[0] && dd.dst_height === PD_DETAIL[1] && JSON.stringify(dd.ratio) === JSON.stringify(PD_DETAIL_RATIO)
         && JSON.stringify(dd.reduction) === JSON.stringify([1, 1]) && pm.unit.runs === s0 + 1 && seen.ratios.length === n0 + 1 && JSON.stringify(seen.ratios.at(-1)) === JSON.stringify(PD_DETAIL_RATIO),
         `${tag}: INFO (${info}): the detail view's request ${JSON.stringify(dd)} (want ${PD_DETAIL}, ratios ${PD_DETAIL_RATIO}, codes 1, 1); runs ${pm.unit.runs - s0}, the library's ratios ${JSON.stringify(seen.ratios.slice(n0))}`);
-      // the run through the reduction unit: 810 x 540, then the detail view into a bank of the two, 62 rows down (X)
-      const file = files[PD_SCENE.length - 2], ibank = PD_BANKS.find((b) => run.dst === b + PD_DETAIL_ROW * PD_PITCH) ?? PD_BANKS[1], dst = ibank + PD_DETAIL_ROW * PD_PITCH, row = 2 * PD_DETAIL[0];
+      // the run through the reduction unit: 810 x 540, then the detail view into a bank of the two, 62 rows down and 24
+      // pixels on (X; A-IMGPIPE-9, docs/hle-gaps/4.1.md 4.1.51)
+      const file = files[PD_SCENE.length - 2], ibank = PD_BANKS.find((b) => run.dst === b + PD_DETAIL_ROW * PD_PITCH + 2 * PD_DETAIL_X) ?? PD_BANKS[1], dst = ibank + PD_DETAIL_ROW * PD_PITCH + 2 * PD_DETAIL_X, row = 2 * PD_DETAIL[0];
       const want = expectedView(decodeJpeg(file), ...PD_DETAIL, PD_DETAIL_TAPS, [1, 1]), picked = expectedView(decodeJpeg(file), ...PD_DETAIL, PD_DETAIL_TAPS, [1, 1], true);
       const got = new Uint8Array(row * PD_DETAIL[1]);
       for (let y = 0; y < PD_DETAIL[1]; y++) bus.read(dst + y * PD_PITCH, got, y * row, row);

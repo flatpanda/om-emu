@@ -417,6 +417,15 @@ if (take("the play module's pre-reduction codes 3 (E143)")) {
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
 }
+// PLAY and INFO of a file above the loader's 0x40000 bytes on E143 (test_playmod.mjs playPartsSession, H-TESTFRAME,
+// docs/hle-gaps/4.1.md 4.1.51): the stream's limit, the codec's stop at it and the go on with the rest
+if (take("the play module's stream in parts (E143)")) {
+  const { playPartsSession } = await import('../test/test_playmod.mjs');
+  const r = await playPartsSession();
+  console.log(`the play module's stream in parts (E143): ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // control camapp 3 against the golden sessions (test_c3power.mjs, docs/hle-gaps/4.3.md 4.3.6, 4.3.10): where the power-off
 // stops and why, the lever's off in the components, the display switch as the firmware's own output change, the
 // sequence parts' module-9 read, tokens-3b's inputs with the EVF's level drawn (A-EVFLEVEL-1, 4.3.29)

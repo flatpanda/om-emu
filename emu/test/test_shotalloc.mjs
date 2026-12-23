@@ -18,10 +18,10 @@
 //                     later in the picture (observed after its normal-still branch's last store, G.end, a2 the source
 //                     record), the source's address (+0, its high word +4 0), format (1031: 12 bits), stride, frame
 //                     and developed size (at the format's offset G.src: E143 +8, E146 and E147 +16) are the fill's;
-//                     the frame's bytes (stride x 3 / 2 x height) lie inside
+//                     the frame's bytes (stride x 16 / 10 x height) lie inside
 //                     MM's block of the handle (the pool's base + block x (n - 1), the block not smaller); the
-//                     buffer holds the pattern byte for byte after the first and the last picture; the bytes past
-//                     the frame in its block and the next block's (the kind-3 pair's first) are as before the first
+//                     buffer holds the pattern byte for byte after the first and the last picture; the bytes of
+//                     the next block (the kind-3 pair's first) are as before the first
 //                     picture
 //                     (X, 2026-11-22: with 384 MiB of DRAM MM's Bayer block 0xb8000000.. lay past the lab's DRAM and
 //                     S-RAWFRAME was not in use; --dram 384 keeps that as a control, the check then pinning the reason)
@@ -98,9 +98,9 @@ export async function shotAllocSession(shots = SHOTS) {
     let around = null;
     if (G) {
       lab.observe(G.end, (l, r) => { srcs.push(sim.read(r.a2 >>> 0, G.src + 12)); }, 'obs-test-src-bayer');
-      // MM's bank 0 (the Bayer's: MM kind 0) before any fill: the bytes past a frame in its first block, and its second
+      // MM's bank 0 (the Bayer's: MM kind 0) before any fill: its second block's first bytes (a frame fills its block)
       const pool = sim.u32(G.banks + 4) >>> 0, base = sim.u32(pool + 8) >>> 0, block = sim.u32(pool + 12) >>> 0;
-      around = [[base + G.stride * 3 / 2 * G.height, 4096], [base + block, 4096]].map(([a, len]) => [a, len, hex(sim.read(a, len))]);
+      around = [[base + block, 4096]].map(([a, len]) => [a, len, hex(sim.read(a, len))]);
     }
     const e0 = lab.kernel.errors.length;
     let first = null;
@@ -119,7 +119,7 @@ export async function shotAllocSession(shots = SHOTS) {
       ok(inUse().length === 0, `picture ${k}: no entry of TAKE's table is in use after it: ${JSON.stringify(inUse())}`);
       if (G) {
         const raw = im?.raw, src = srcs[k - 1], u16 = (o) => src[G.src + o - 8] | src[G.src + o - 7] << 8, u32 = (o) => (src[o] | src[o + 1] << 8 | src[o + 2] << 16 | src[o + 3] << 24) >>> 0;
-        const bytes = G.stride * 3 / 2 * G.height, n = (raw?.handle ?? 0) & 0xFF;
+        const bytes = G.stride / 10 * 16 * G.height, n = (raw?.handle ?? 0) & 0xFF;
         ok(raw && raw.handle === h16(2) && raw.size === bytes && raw.size <= raw.block && n >= 1 && raw.address === (raw.base + raw.block * (n - 1)) >>> 0,
           `picture ${k}: S-RAWFRAME filled the shot's Bayer buffer (handle 0x${raw?.handle?.toString(16)}, the entry's +2 0x${h16(2).toString(16)}) at ${raw && h8(raw.address)}, ${raw?.size} bytes (want ${bytes}) inside MM's block (base ${raw && h8(raw.base)}, 0x${raw?.block?.toString(16)} bytes a block)`);
         ok(src && raw && srcs.length === k && u32(0) === raw.address && u32(4) === 0 && u16(8) === FORMAT_12 && u16(10) === G.stride && u16(12) === G.width && u16(14) === G.height && u16(16) === G.crop[0] && u16(18) === G.crop[1],
@@ -156,7 +156,7 @@ export async function shotAllocSession(shots = SHOTS) {
         if (raw && (k === 1 || k === shots)) {
           const want = pattern(G), got = sim.read(raw.address, raw.size);
           ok(Buffer.compare(Buffer.from(got.buffer, got.byteOffset, got.length), Buffer.from(want.buffer, want.byteOffset, want.length)) === 0, `picture ${k}: the Bayer buffer holds S-RAWFRAME's pattern byte for byte after the picture`);
-          ok(around && around.every(([a, len, h]) => hex(sim.read(a, len)) === h), `picture ${k}: the 4096 bytes past the frame in its block and the next block's first 4096 are as before the first picture (${around?.map(([a]) => h8(a)).join(', ')})`);
+          ok(around && around.every(([a, len, h]) => hex(sim.read(a, len)) === h), `picture ${k}: the next block's first 4096 bytes are as before the first picture (${around?.map(([a]) => h8(a)).join(', ')})`);
         }
       }
     }

@@ -48,7 +48,7 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { pictureErase, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
+import { modeDial, pictureErase, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
 import { PLAY_ISSUE_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
@@ -1225,9 +1225,12 @@ const THROUGH_FOUND = {
 // and E122's (0x507d53b9, its gate 0x50696381)
 // The mode dial's code table and the names of its codes (mode_dial; src/fw/facts.mjs modeDial): E143's as the lab gives
 // them (D: the table 0x602243a0 its dial-index reader 0x5014c0de reads, the MODEDIAL_ pairs 0x51a389fb), and E147's, whose
-// table 0x60240b00 holds MY_MODE5 63 where E143's has MOVIE, named by its modedial_to_code table 0x5034c894 (D)
+// table 0x60240b00 holds MY_MODE5 63 where E143's has MOVIE, named by its modedial_to_code table 0x5034c894 (D);
+// E118's and E120's, whose readers 0x501675f2 and 0x5015e30d read theirs through 0x5016a090 and 0x50160c54 (D)
+const OLD_DIAL_NAMES = [[1, 'P'], [2, 'A'], [3, 'S'], [4, 'M'], [10, 'MOVIE'], [42, 'SCENE_NAVIGATION'], [49, 'I_AUTO'], [51, 'ARTFILTER'], [57, 'PHOTO_SESSION']];
 const MODE_DIAL_FOUND = { E143: MODE_DIAL_E143, E147: { table: 0x60240B00, names: [[1, 'P'], [2, 'A'], [3, 'S'], [4, 'M'], [53, 'MY_MODE1'],
-  [54, 'MY_MODE2'], [55, 'MY_MODE3'], [56, 'MY_MODE4'], [62, 'B'], [63, 'MY_MODE5']] } };
+  [54, 'MY_MODE2'], [55, 'MY_MODE3'], [56, 'MY_MODE4'], [62, 'B'], [63, 'MY_MODE5']] },
+  E118: { table: 0x601B2BD0, names: OLD_DIAL_NAMES }, E120: { table: 0x601A8FD8, names: OLD_DIAL_NAMES } };
 const RECVIEW_FOUND = { E143: { word: 0x6035E9C8, standby: 1 }, E142: { word: 0x61FA73A0, standby: 1 },
   E120: { word: 0x615E07A0, standby: 1 }, E118: { word: 0x615DEC74, standby: 1 }, E122: { word: 0x61600A74, standby: 1 } };
 // The touch controller's INT wait (touch_int; src/fw/facts.mjs touchIntWait): E120's and E122's (D: the waits
@@ -2072,6 +2075,11 @@ export function factsTests() {
       ok(calls.length === 2 && got3.every((r) => r === true), `strobeCharge: E140's changed forms refused: ${JSON.stringify(got3)}`);
     }
     if (MODE_DIAL_FOUND[code]) ok(same(got.mode_dial, MODE_DIAL_FOUND[code]), `${code}: mode_dial ${hx(got.mode_dial ?? got)}, found ${hx(MODE_DIAL_FOUND[code])}`);
+    if (code === 'E118') {                         // control: the table's own function with another return, no reader
+      const cut = new Uint8Array(img), dial = () => { try { return modeDial(cut); } catch (e) { return e.message; } };
+      cut[0x16A09A] = 0xdf;
+      ok(img[0x16A09A] === 0xde && same(dial(), { table: null, names: [] }), `E118 control: the dial table's function changed: ${JSON.stringify(dial())}`);
+    }
     ok(typeof got.prop_store?.init === 'number' && (!PROP_STORE_FOUND[code] || same(got.prop_store, PROP_STORE_FOUND[code])), `${code}: prop_store ${hx(got.prop_store ?? got)}, found ${hx(PROP_STORE_FOUND[code] ?? 'one')}`);
     ok(typeof got.pic_sizes === 'number' && got.pic_sizes === (PIC_SIZES_FOUND[code] ?? got.pic_sizes) && (code === 'E143' || FACTS[code].pic_sizes === got.pic_sizes), `${code}: pic_sizes ${hx(got.pic_sizes)}, found ${hx(PIC_SIZES_FOUND[code] ?? 'one')}, the ports' ${hx(FACTS[code]?.pic_sizes)}`);
     // the constructor tables as found, and where the port places E143's three the lab runs (the memory managers' and

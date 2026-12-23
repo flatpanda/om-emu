@@ -51,7 +51,8 @@
 // (test_playinfo.mjs), the erase in playback natively on the 19 bodies (test_erase.mjs), turned pictures in playback on
 // E143, E146 and E147 (test_playrotate.mjs), the playback menu's Erase All natively on E143, E146, E147 and E148 (test_eraseall.mjs), its Copy All to the second card natively on E143, E146,
 // E139, E125 and E134 (test_copyall.mjs), the creative dial refused on E143 and turned on E147 (test_cdial.mjs),
-// the PEN-F's compensation dial (test_compdial.mjs), the still / movie switch
+// the PEN-F's compensation dial (test_compdial.mjs), the mode dial's names on E118 and E120
+// (test_dialnames.mjs), the still / movie switch
 // refused on E143 and moved on E147 (test_smswitch.mjs), the E-P7's Shortcut button refused on E143 and opening the
 // Colour Profile page on E142 (test_shortcut.mjs), the display switch both ways with a shot on each display and
 // the TFT's frame at idle on E146 and E147, LV in S2's rec view on all three (test_dispswitch.mjs), the scripted session through
@@ -1977,6 +1978,14 @@ if (take("still / movie switch")) {
   console.log(`still / movie switch: E143 ${sm.checks - sm.bad.length}/${sm.checks}; E147 ${r.status === 0 ? 'ok' : 'FAILED'}`);
   [...sm.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += sm.bad.length + (r.status === 0 ? 0 : 1);
+}
+// the mode dial's names and start position on E118 and E120 (test_dialnames.mjs), each in a process of its own: E118's
+// names against the firmware's own mode guide at each position
+if (take("mode dial names")) {
+  const bodies = ['E118', 'E120'], rs = await Promise.all(bodies.map((m) => spawnPool(process.execPath, [new URL('../test/test_dialnames.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })));
+  console.log(`mode dial names: ${bodies.map((m, i) => `${m} ${rs[i].status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  rs.forEach((r, i) => { if (r.status !== 0) (r.stdout + r.stderr).trim().split('\n').forEach((l) => console.log('  ', `${bodies[i]}: ${l.trim()}`)); });
+  bad += rs.filter((r) => r.status !== 0).length;
 }
 // the PEN-F's exposure compensation dial (UI_IN's position switch 0x1905, test_compdial.mjs): refused on E143 with its
 // reason; turned through its 19 positions on E122 in a process of its own, where each sets the compensation

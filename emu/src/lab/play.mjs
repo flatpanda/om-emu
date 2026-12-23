@@ -817,11 +817,12 @@ export const MODE_DIAL = { group: 2, positions: Array.from({ length: 10 }, (_, k
 // names the codes (fact mode_dial, src/fw/facts.mjs modeDial, D) and the application takes the code as its mode (X).
 // E143's ten positions are S, M, B, MY_MODE1..4, MOVIE, P, A. On the page: P, A, S, M and B as named, MY_MODEn as Cn
 // (the dial's custom positions C1..C4: E143's shooting screen shows P with C1..C4 there, X), MOVIE as Movie and the
-// other bodies' I_AUTO, ARTFILTER and SCENE_NAVIGATION as the dial labels iAUTO, ART and SCN (I); any other name as the
-// build has it, and a code the build does not name (or a position past the table's run) as "position k". Which way
-// round the positions lie on the body and whether the dial turns past its ends is not in the firmware (?): the page
-// steps them in entry order, wrapping.
-const MODE_LABELS = { MOVIE: 'Movie', I_AUTO: 'iAUTO', ARTFILTER: 'ART', SCENE_NAVIGATION: 'SCN' };
+// other bodies' I_AUTO, ARTFILTER and SCENE_NAVIGATION as the dial labels iAUTO, ART and SCN (I); E118's and E120's
+// PHOTO_SESSION, at which E118's mode guide reads "Combines two or more template images into one image" (X), as Photo
+// Story, the camera's name for that mode (I); any other name as the build has it, and a code the build does not name
+// (or a position past the table's run) as "position k". Which way round the positions lie on the body and whether the
+// dial turns past its ends is not in the firmware (?): the page steps them in entry order, wrapping.
+const MODE_LABELS = { MOVIE: 'Movie', I_AUTO: 'iAUTO', ARTFILTER: 'ART', SCENE_NAVIGATION: 'SCN', PHOTO_SESSION: 'Photo Story' };
 export const mode_label = (name) => MODE_LABELS[name] ?? name.replace(/^MY_MODE(\d)$/, 'C$1');
 // [{code, name, label}] of each position, the codes read from the dial table in the run-time image v
 export function mode_dial_names(v, n) {

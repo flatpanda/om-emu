@@ -1067,20 +1067,32 @@ export function cbsIds(img) {
 // 56, 10, 1, 2 for positions 0..9, then 0; D), and the build names the codes in two tables of its own: MODEDIAL_<name>
 // pairs {u32 code, u32 *name} (E143 0x51a389fb: P 1, A 2, S 3, M 4, B 62, MOVIE 10, MY_MODE1..4 53..56, ...) and the
 // modedial_to_code table {u32 *name, u32 code} from NON 0 and P 1 (E143 0x5034416c, which has no B; E147's
-// 0x5034c894 has MY_MODE5 63, which its MODEDIAL_ pairs lack). The reader is held once on each of the 16 unpacked
-// bodies that have it (E118 and E120 hold none, X, a byte scan of each); a few codes have no name in their build (E134's
+// 0x5034c894 has MY_MODE5 63, which its MODEDIAL_ pairs lack). The reader is held once on each of 17 unpacked bodies;
+// E118's and E120's reads the table in a function of its own, `cmp 6401,d1` ... `extbu d0; call H` (fa c9 01 19 .. 14
+// cd; E118 0x5016761f and 0x50167629, H 0x5016a090; E120 0x5015e33a and 0x5015e344, H 0x50160c54), H `extbu d0; asl2
+// d0; mov imm32,a0; mov (d0,a0),d0; retf`, once on each of the two and on no other (X, a byte scan of each; D). A few codes have no name in their build (E134's
 // 62, which E143 names B; the 61 of E142, E140, E133 and E130; the 60 of E129 and E132, X). The application takes the
 // code as its dial state: on E143 the HLS changeMode gets it as modeDial and the GUI's getModeDialState answers the
 // API enum's value of its name for each of the ten positions (P 9, A 10, S 11, M 12, B 28, MY_SET1..4 15..18,
 // MOVIE 5; X, docs/om1-input-spec.md section 9). Returns {table, names: [[code, name]]}: the table's run-time address
 // and the name of each code of its run (up to its first 0, at most MODE_DIAL_RUN words) that the build names, by
 // code; table null and no names where the build holds no reader; throws for two readers or two names of one code.
-const MODE_DIAL_QUERY = [0xfa, 0xca, 0x01, 0x19], MODE_DIAL_LOAD = 24, MODE_DIAL_RUN = 16, MODEDIAL = 'MODEDIAL_';
+const MODE_DIAL_QUERY = [0xfa, 0xca, 0x01, 0x19], MODE_DIAL_LOAD = 24, MODE_DIAL_RUN = 16, MODE_DIAL_QUERY_D1 = [0xfa, 0xc9, 0x01, 0x19],
+  MODE_DIAL_CALL = [0x14, 0xcd], MODE_DIAL_GET = [0x14, 0x54, 0xfc, 0xdc, null, null, null, null, 0xf3, 0x00, 0xde], MODEDIAL = 'MODEDIAL_';
 export function modeDial(img) {
   const { base } = imageBase(img), at = [];
   for (let o = img.indexOf(MODE_DIAL_QUERY[0]); o >= 0; o = img.indexOf(MODE_DIAL_QUERY[0], o + 1)) {
     if (!bytesAt(img, o, MODE_DIAL_QUERY)) continue;
     for (let k = o + MODE_DIAL_QUERY.length; k < o + MODE_DIAL_LOAD; k++) if (img[k] === 0xfc && img[k + 1] === 0xdc && img[k + 6] === 0xf3 && img[k + 7] === 0x94) at.push(k);
+  }
+  if (!at.length) {
+    for (let o = img.indexOf(MODE_DIAL_QUERY_D1[0]); o >= 0; o = img.indexOf(MODE_DIAL_QUERY_D1[0], o + 1)) {
+      if (!bytesAt(img, o, MODE_DIAL_QUERY_D1)) continue;
+      for (let k = o + MODE_DIAL_QUERY_D1.length; k < o + MODE_DIAL_LOAD; k++) {
+        const c = bytesAt(img, k, MODE_DIAL_CALL) ? callAt(img, k + 1) : null;
+        if (c && bytesAt(img, c.to, MODE_DIAL_GET)) at.push(c.to + 2);
+      }
+    }
   }
   if (!at.length) return { table: null, names: [] };
   if (at.length > 1) throw new Error(`modeDial: dial table reads at ${at.map((k) => h8(0x50000000 + k)).join(', ')}, want one`);

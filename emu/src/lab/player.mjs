@@ -34,7 +34,7 @@
 // host's reader of the card's files): between ticks, with or without a session, outside the session log and the B7
 // gate, answering with the result's card field (card_files).
 import * as P from './play.mjs';
-import { PlaySession, PlayError, BY_ID, MODE_DIAL, B7_GATE } from './play.mjs';
+import { PlaySession, PlayError, BY_ID, MODE_DIAL, B7_GATE, envVar } from './play.mjs';
 import { LabError, ValueError, KeyError } from './errors.mjs';
 import { Unported } from '../core/mem.mjs';
 import { HostStopped } from '../machine.mjs';
@@ -55,7 +55,7 @@ import { CPU2_STAND_INS } from './cpu2.mjs';
 import { CPU3_STAND_INS } from './cpu3.mjs';
 import { CPU1_STAND_INS } from './cpu1.mjs';
 import { PLAY_NATIVE, PLAY_NATIVE_STAND_INS } from './playmod.mjs';
-import { camappOf } from './camapp.mjs';
+import { camappOf, LENS_MOUNT } from './camapp.mjs';
 import { sceneKey } from './scene.mjs';
 import { cpuFaultMode, cpuFaultsDoc } from '../core/cpufaults.mjs';
 
@@ -293,6 +293,24 @@ export function replayCamappRefusal(file, text, camapp) {
   const logged = isDict(doc) && isDict(doc.args) ? doc.args.camapp ?? null : null;
   if (logged === null || camappOf(logged) === camappOf(camapp)) return null;
   return `--replay ${file}: the session ran with control camapp ${camappOf(logged)} (--camapp ${show(logged)}): refused with control camapp ${camappOf(camapp)} (give --camapp ${camappOf(logged)})`;
+}
+// The lens a session on this body asks for (play.mjs lens_model_option: a key of src/lab/lenses.mjs), or null: none
+// asked for, or a body with a built-in lens, where the option does nothing
+export const lensAsked = (env) => (LENS_MOUNT ? envVar(env, 'lens_model', 'OM_EMU_LENS_MODEL') || null : null);
+// A --replay document's lens against this run's (lens: lensAsked): the reason to refuse the replay, or null. The lens
+// sets the zoom steps and the apertures the exposure plan and the scene take, so the same inputs give another session
+// with another lens. session.json's lens_model field names the lens asked for; a session.json without one ran with none
+// asked for (one made on 2026-12-23, between the option and this field, may not have). A session.jsonl is not checked
+export function replayLensRefusal(file, text, lens) {
+  const name = String(file).split('/').at(-1);
+  if (!name.endsWith('.json') || name === '.json') return null;
+  let doc;
+  try { doc = JSON.parse(text); } catch { return null; }
+  if (!isDict(doc)) return null;
+  const logged = doc.lens_model ?? null;
+  if (logged === lens) return null;
+  const ran = logged === null ? 'no lens asked for' : `the lens ${show(logged)}`;
+  return `--replay ${file}: the session ran with ${ran}: refused with ${lens === null ? 'none' : show(lens)} (give --lens ${logged ?? 'none'})`;
 }
 // A --replay file's record of the camera's kept state (S-NVRAM, src/lab/nvramdoc.mjs recordNvram): session.json's nvram
 // field; for a session.jsonl, the session.nvram.json beside it (the Player writes it at each session's start, so a log
@@ -994,6 +1012,8 @@ export class Player {
     if (whyTime !== null) throw new ValueError(whyTime);
     const whyCamapp = text !== null ? replayCamappRefusal(this.a.replay, text, this.a.camapp) : null;
     if (whyCamapp !== null) throw new ValueError(whyCamapp);
+    const whyLens = text !== null ? replayLensRefusal(this.a.replay, text, lensAsked(this.env)) : null;
+    if (whyLens !== null) throw new ValueError(whyLens);
     const replay = text !== null ? replayEntries(this.a.replay, text) : null;
     // a replay's camera starts from what the log's sessions started from, held in memory (the host's own kept state,
     // if it passed one, is neither read nor written), or blank when the log kept none
@@ -1479,9 +1499,10 @@ export class Player {
     this.flush_log();
     const s = this.session;
     const frames = this.a15_frames_closed + (s !== null ? s.a15_frames : 0);
-    const args = { ...this.a };
+    const args = { ...this.a }, lens = lensAsked(this.env);
     const doc = { args, stand_ins: this.stand_ins_in_use(), assumptions_in_use: frames ? { A15: { frames, mode: this.a.a15 ?? 'auto' } } : {}, inputs: this.log,
       ...(this.env.patch ? { patch: this.env.patch } : {}),        // the patch overlay the firmware ran with (src/fw/patch.mjs)
+      ...(lens !== null ? { lens_model: lens } : {}),              // the lens asked for (src/lab/lenses.mjs; --replay)
       ...(this.patch_audit ? { patch_audit: this.patch_audit_doc() } : {}),   // and its audit (src/lab/patchaudit.mjs)
       ...(this.nvram_record ? { nvram: this.nvram_record } : {}),    // S-NVRAM: what each session started from (--replay)
       ...(this.carried_record ? { carried: this.carried_record } : {}),     // the first session's controls (--replay)

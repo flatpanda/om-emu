@@ -74,6 +74,23 @@ export async function lensmodelUnits() {
   ok(arg() === null && arg('--lens', '12-50') === 'olympus-12-50-3.5-6.3' && arg('--lens', 'none') === '' && arg('--lens', 'list') === 'list'
     && arg('--lens', '12-50', '--lens', 'none') === '' && /^--lens 12-60: one of /.test(arg('--lens', '12-60')) && !('lens' in JSON.parse(J(parsePlayArgs(['--lens', '12-50'])))),
   `play.mjs --lens: not given, a part of a key, none, list, the last one wins, a refusal, not among session.json's args: ${J([arg('--lens', '12-50'), arg('--lens', '12-60')])}`);
+  // the lens in the session log: session.json's lens_model, and a --replay with another lens, or with one where the log
+  // has none (and the other way round), refused; by the Player's run() too, before a session starts
+  const { Player, replayLensRefusal } = await import('../src/lab/player.mjs');
+  const logOf = (lens_model) => {
+    const files = {}, pl = new Player({ idle: 'off', out: '/tmp', tab: '7,1,1' }, { wallClock: () => 0, lens_model, logSink: (f, t) => { files[f] = t; } });
+    pl.write_log();
+    return files['session.json'];
+  };
+  const with50 = logOf(L50.key), without = logOf(''), why = (text, lens, f = 'd/session.json') => replayLensRefusal(f, text, lens);
+  ok(JSON.parse(with50).lens_model === L50.key && !('lens_model' in JSON.parse(without)), `session.json names the lens asked for, and none without one: ${J([JSON.parse(with50).lens_model, JSON.parse(without).lens_model])}`);
+  ok(why(with50, L50.key) === null && why(without, null) === null && why('{', L50.key) === null && why('{"input":{}}\n', L50.key, 'd/session.jsonl') === null,
+    'a log of the same lens replays; a malformed one and a session.jsonl are not checked');
+  ok(/ran with the lens .*12-50.*refused with none \(give --lens olympus-12-50-3\.5-6\.3\)$/.test(why(with50, null) ?? '') && /refused with .*45-1\.8/.test(why(with50, 'olympus-45-1.8') ?? '')
+    && /ran with no lens asked for: refused with .*12-50.*\(give --lens none\)$/.test(why(without, L50.key) ?? ''), `a log of another lens is refused: ${J([why(with50, null), why(without, L50.key)])}`);
+  let run = null;
+  try { new Player({ idle: 'off', out: '/tmp', tab: '7,1,1', replay: 'd/session.json' }, { wallClock: () => 0, lens_model: 'olympus-45-1.8', readReplay: () => with50 }).run(); } catch (e) { run = e.message; }
+  ok(run === why(with50, 'olympus-45-1.8'), `the Player refuses it too: ${run}`);
   ok(stepOf(L50, 27) === z25 + 1 && stepOf(L50, 49) === L50.zoom.length - 1 && stepOf(L50, 5) === 0, 'the nearest zoom step');
   // S-SCENE with the 12-50 on the mount
   let sc = SC.mountLens(SC.defaultScene(), L50);

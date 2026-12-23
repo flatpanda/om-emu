@@ -177,6 +177,10 @@ To choose one:
 - In the browser player: the Lens menu of the start options, or `?lens_model=` in the address. Choose it before the
   start.
 
+`session.json` names the lens asked for (`lens_model`), and `--replay` of it needs the same lens: with another, or with
+one where the session had none, `play.mjs` refuses the replay and names the `--lens` to give. A `session.jsonl` names no
+lens and is not checked.
+
 The lens's ID (exiftool's LensType), name, zoom steps and widest aperture at each step reach the lens driver, through
 S-LENS or S-LENSMCU (`docs/hle-gaps/4.4.md` 4.4.12). The scene panel's focal length is then the zoom: it keeps to the
 lens's range, the firmware sees the zoom step nearest it, and the panel shows that step and the lens's widest aperture

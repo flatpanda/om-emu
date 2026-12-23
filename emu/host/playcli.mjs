@@ -19,7 +19,7 @@ import { RuntimeError, ValueError } from '../src/lab/errors.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { Tables } from '../src/lab/play.mjs';
-import { replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayNvramRecord } from '../src/lab/player.mjs';
+import { replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayLensRefusal, lensAsked, replayNvramRecord } from '../src/lab/player.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { nvramChoice, fileNvram } from './nvram.mjs';
 import { PlayApi } from '../src/lab/playapi.mjs';
@@ -111,7 +111,7 @@ const SEC_READY = { opt: '--sec-ready', type: 'flag', default: false };
 const CPU_FAULTS = { opt: '--cpu-faults', type: 'str', choices: ['strict', 'lenient'], default: 'lenient' };
 // --lens KEY|none|list: the lens on the mount (src/lab/lenses.mjs lensKeyOf: a key or a part only one has; none: no
 // lens asked for; list prints them and exits), OM_EMU_LENS_MODEL's value, over which it wins; the lab's env too, not
-// among session.json's args
+// among session.json's args but its lens_model, which --replay asks for again (src/lab/player.mjs replayLensRefusal)
 const LENS = { opt: '--lens', type: 'str', metavar: 'KEY|none|list' };
 // The parsed options: every option's key in ACTIONS' order, then no_wait_on_error; the --patch files, if any, as the
 // non-enumerable patch, --main's file (null when not given) as the non-enumerable main, --nvram's value (null when
@@ -217,6 +217,12 @@ export async function main(argv) {
   const whyCamapp = replayText === null ? null : replayCamappRefusal(a.replay, replayText, a.camapp);
   if (whyCamapp !== null) {
     report(`${PROG}: ${whyCamapp}`);
+    return 1;
+  }
+  // and of a session whose session.json names another lens, or none (replayLensRefusal, the Player's too)
+  const whyLens = replayText === null ? null : replayLensRefusal(a.replay, replayText, lensAsked({}));
+  if (whyLens !== null) {
+    report(`${PROG}: ${whyLens}`);
     return 1;
   }
   // the camera's non-volatile state (S-NVRAM): kept by default in the model's file, --nvram / OM_EMU_NVRAM to choose,

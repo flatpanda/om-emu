@@ -2042,16 +2042,22 @@ if (take("the monitor's normal position")) {
   [...mu.bad, ...ms.bad, ...mr.bad, ...ml.bad, ...md.bad, ...mc.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += mu.bad.length + ms.bad.length + mr.bad.length + ml.bad.length + md.bad.length + mc.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
-// The menu's Reset item (test_menureset.mjs, E143): the chain from the menu's reset to the two list resets, their
-// lists, defaults and the rules of MODE_LV_STATE and MODE_SELF_SHOT_ONOFF; in a session the menu walked to each form,
-// No as the control, the basic form keeping MODE_RECVIEW, MODE_LV_STATE and MODE_SELF_SHOT_ONOFF, the full one
-// restoring them, neither running the store's reset (docs/hle-gaps/4.7.md 4.7.46)
+// The menu's Reset item (test_menureset.mjs): the chain from the menu's reset to the two list resets, their lists,
+// defaults and, on E143, the rules of MODE_LV_STATE and MODE_SELF_SHOT_ONOFF; in a session the menu walked to each form,
+// No as the control, the basic form keeping MODE_RECVIEW, MODE_LV_STATE, MODE_SELF_SHOT_ONOFF and the custom banks, the
+// full one restoring them, neither running the store's reset, the store saved by a later menu close and read back; the
+// full form at C1. E143 here, E146 and E147 each in a process of its own (docs/hle-gaps/4.7.md 4.7.46, 4.7.54)
 if (take("the menu's reset")) {
-  const { menuResetUnits, menuResetSession } = await import('../test/test_menureset.mjs');
-  const ru = await menuResetUnits(), rs = await menuResetSession();
-  console.log(`the menu's reset: units ${ru.checks - ru.bad.length}/${ru.checks}; in play ${rs.checks - rs.bad.length}/${rs.checks}`);
-  [...ru.bad, ...rs.bad].forEach((x) => console.log('  ', x));
-  bad += ru.bad.length + rs.bad.length + (ru.checks && rs.checks ? 0 : 1);
+  const { menuResetUnits, menuResetSession, menuResetCustom } = await import('../test/test_menureset.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_menureset.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const ru = await menuResetUnits(), rs = await menuResetSession(), rc = await menuResetCustom();
+  const others = await Promise.all(runs.map(async ([m, p]) => {
+    const r = await p;
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`the menu's reset: units ${ru.checks - ru.bad.length}/${ru.checks}; in play ${rs.checks - rs.bad.length}/${rs.checks}; at C1 ${rc.checks - rc.bad.length}/${rc.checks}; ${others.map(([m, st]) => `${m} ${st === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...ru.bad, ...rs.bad, ...rc.bad, ...others.flatMap(([m, st, lines]) => (st === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += ru.bad.length + rs.bad.length + rc.bad.length + others.filter(([, st]) => st !== 0).length + (ru.checks && rs.checks && rc.checks ? 0 : 1);
 }
 // E147's multi-selector (test_multisel.mjs): the key log (E147's dispatcher site 0x500261d4) and the camera
 // application's direction query compare 0x1234 on every body and ask UI_IN's state query, which branches on it on E143

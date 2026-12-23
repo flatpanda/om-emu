@@ -53,7 +53,7 @@ import path from 'node:path';
 import { modeDial, pictureErase, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
 import { PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
-  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
+  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, MOVIE_LEFT_E143, movieLeft, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
@@ -1502,7 +1502,7 @@ const E143_FACTS = {
   board: { vector_page: 0x60030000, dpc: { triggers: 0x9B880044, irqs: [53, 54, 55, 56, 57, 58] }, dram_size: 512 << 20, lv_bank: LV_BANK_FOUND.E143 },
   res: { font_limit: E143_LOADER.font[1], string_limit: E143_LOADER.string[1] },
   menu: { list_menu: true, tab_memory: 1881, page_memory: 1882, take: 0x510C2A2E, caller: CALLER_FOUND.E143, task: GUI_TASK_FOUND.E143 },
-  kernel: { cpus: 4, handlers: HANDLERS_FOUND.E143, ipi: ipiFound('E143') }, errlog: { entry: ERRLOG_FOUND.E143 }, scpu: { backup: true },
+  kernel: { cpus: 4, handlers: HANDLERS_FOUND.E143, ipi: ipiFound('E143') }, errlog: { entry: ERRLOG_FOUND.E143 }, scpu: { backup: true, watchdog: WATCHDOG_E143 },
   display: { change_task: true, change_entry: null, queue_word: 0x600432D4, queue_id: 0x88, task_init: 0x501C2F13, init_2nd: null, frame_wait: 0x60043088, timer_sleep: 0x501C2E94,
     sync: { request: 0x503E4DD5, image_sync: 0x503E50EC, sync_set: 0x50AB43CD, kind: 1, panels: [2] }, through: null },
   timer: { reload_less_one: false }, dial: { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC },

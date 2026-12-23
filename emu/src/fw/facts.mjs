@@ -745,6 +745,38 @@ export function guiDevices(img, cb) {
 // each expanded image), E144's settings-DB init saving its backup store itself (D, src/fw/models.mjs E144).
 export const scpuBackup = (img) => hasString(img, 'ScpuBkupW');
 
+// The sub-CPU's watchdog (fact 'scpu.watchdog'): {set, word, inline?}. set(n) is the one function that gives it n
+// seconds: it waits for the SCPU window's command word to read 0, puts n in the low bits of the window's watchdog word
+// (word: bits 5..0 in seconds on the compact map, E144 0x50001a27 on +0x8c; bits 13..0 in 1/1024 s on E143's, n << 10,
+// 0x5000275e on +0xdc) and sends the command 0x20041001 (D). Its own traces name it: "WDT_SET_TIME_OVER :" for an n
+// over 15 and "WDT_CHECK_ERROR" for n = 0 with no time set (E143 0x60025eac, 0x60025ec0; E139's has the second, D). The
+// command alone is no sign of it: a dozen and more other places of an image send it. n = 0 stops the watchdog, 10 is
+// the running system's, and after a 1 every caller branches to itself (D, the 19 ported bodies' callers), so a 1 is the
+// firmware's way to a reset; E130's 0x500498ed gives 2 and E118's 0x500fca1f 10 before such a branch (D;
+// src/lab/verdicts.mjs).
+// The rule: the word's address loaded into an An, read, the count's extension, `and ~mask` with the mask of either map,
+// and within 16 bytes the command's load; the entry is the called function that runs to it (entryOf).
+// inline: the command loads of the places that write the word and send the command themselves and then branch to
+// themselves (`mov 0x20041001,d0; mov d0,(command); bra self`, E144 0x500006cc after `mov 129,d0; mov
+// d0,(0x98e0008c)`, E118 0x500fc904 after 138: 1 s and 10 s with bit 7, D); no key where there is none.
+const WDT_COMMAND = [0xfc, 0xcc, 0x01, 0x10, 0x04, 0x20], WDT_MASKS = [~63 >>> 0, ~16383 >>> 0], WDT_SPAN = 0x60;
+export function scpuWatchdog(img) {
+  const rule = 'scpuWatchdog', D = (o) => h8(0x50000000 + o), found = [], inline = [];
+  for (let c = img.indexOf(0xfc); c >= 0; c = img.indexOf(0xfc, c + 1)) {
+    if (!bytesAt(img, c, WDT_COMMAND)) continue;
+    if (bytesAt(img, c + 6, [0xfc, 0x81, null, null, 0xe0, 0x98, 0xca, 0x00])) { inline.push(0x50000000 + c); continue; }
+    for (let p = c - 16; p < c; p++) {
+      if (img[p] !== 0xfc || img[p + 1] !== 0xe1 || !WDT_MASKS.includes(u32(img, p + 2))) continue;
+      const w = p - 8;                                   // mov word,An; mov (An),d1; exthu / extbu of the count
+      if (w >= 0 && img[w] === 0xfc && (img[w + 1] & 0xfc) === 0xdc && (img[w + 6] & 0xfc) === 0x74) found.push({ at: c, word: u32(img, w + 2) });
+    }
+  }
+  if (found.length !== 1) throw new Error(`${rule}: ${found.length} sets of the sub-CPU's watchdog (${found.map((f) => D(f.at)).join(', ')}), want one`);
+  const set = entryOf(img, found[0].at, WDT_SPAN);
+  if (set === undefined) throw new Error(`${rule}: the set at ${D(found[0].at)} is in no called function`);
+  return { set: 0x50000000 + set, word: found[0].word, ...(inline.length && { inline }) };
+}
+
 // Whether the display's device changes run in a task of their own, E143's DISPLAY_CHANGE (fact
 // 'display.change_task'): the image holds that task's start trace "[CHG] CHG MAIN S", which its loop loads after
 // each receive from the CHANGE queue (E143 0x501c6dc2, D). E143, E146 and E147 hold it, the 15 other bodies not (X,
@@ -8730,7 +8762,7 @@ export function readPlacedFacts({ img, at }) {
 // sram, sram_size, vsc), resLoad its resource block's load address (src/lab/resources.mjs loadAddress). Returns {board:
 // {core_byte, library, preload, vector_page, dram_size}} for a family whose reset head copies with the flash-copy
 // routine (only vector_page and dram_size for reset_head null, the E143 family's; and vsc: {levels} on a kind-3 VSC's), {res: {font_limit, string_limit}},
-// {menu: {list_menu, tab_memory, page_memory, take, caller, task}}, {kernel: {cpus, handlers}}, {errlog: {entry}}, {scpu: {backup}}, {display:
+// {menu: {list_menu, tab_memory, page_memory, take, caller, task}}, {kernel: {cpus, handlers}}, {errlog: {entry}}, {scpu: {backup, watchdog}}, {display:
 // {change_task, change_entry, queue_word, queue_id, task_init, frame_wait, timer_sleep, sync, face_colour}}, {timer:
 // {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
@@ -8761,7 +8793,7 @@ export function readFacts({ img, family, resLoad }) {
   const cpus = kernelCpus(img), handlers = handlerTables(img, cpus), ipi = ipiTables(img, cpus);
   facts.kernel = { cpus, ...(handlers !== undefined && { handlers }), ...(ipi !== undefined && { ipi }) };
   facts.errlog = { entry: errlogEntry(img) };
-  facts.scpu = { backup: scpuBackup(img) };
+  facts.scpu = { backup: scpuBackup(img), watchdog: scpuWatchdog(img) };
   const frame = frameWait(img), sleep = timerSleep(img), sync = displaySync(img);
   const taskInit = displayTaskInit(img), faceColour = faceColourSet(img), through = throughApi(img);
   facts.display = {

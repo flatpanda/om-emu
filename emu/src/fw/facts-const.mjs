@@ -101,6 +101,8 @@ export const DPC_E143 = { init: 0x50050279 };
 export const AD_E143 = { init: 0x5004D3C3, configs: 0x60118724, table: 0xA32BFF10, count: 0xA32BFF14, irq: 319 };
 export const SIO_E143 = { tx_start: 0x5005DC03, rx_start: 0x5005DEF6, done: [0xA32C96B0, 0xA32C96DC], dispatch: 0x5005ED65, restart: 0xA32C9760, channels: 0xA32C9E48, map_init: 0x5005F0B2 };
 export const BOOT_E143 = { key: 0xA32DAB30, stage: 0xA32DF1F4 };
+// The sub-CPU's watchdog: its set (n << 10 into +0xdc of the SCPU window; src/fw/facts.mjs scpuWatchdog, D)
+export const WATCHDOG_E143 = { set: 0x5000275E, word: 0x98E000DC };
 export const SECTIONS_E143 = { loader: 0x50024E6B, switch: 0x50024E02, table: 0x60029B1C, copied: 0xA32DF1F8,
   ends: [0x60045E3A, 0x60045E42, 0x60045E7A, 0x60045E4A, 0x60045E6A, 0x60045E52, 0x60045E5A, 0x60045E72, 0x60045E62, 0x60045E83],
   head: [0x50000155, 0x50000178, 0x5000019B, 0x500001BA, 0x500001DC] };

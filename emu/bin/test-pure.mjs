@@ -106,6 +106,7 @@ import { sourcesUnits } from '../test/test_sources.mjs';
 import { sliceUnits } from '../test/test_slice.mjs';
 import { fwmapUnits } from '../test/test_fwmap.mjs';
 import { scpuUnits } from '../test/test_scpu.mjs';
+import { verdictUnits } from '../test/test_verdicts.mjs';
 import { hdmiUnits } from '../test/test_hdmi.mjs';
 import { vsc3Units } from '../test/test_vsc3.mjs';
 import { vsc2ImgUnits } from '../test/test_vsc2img.mjs';
@@ -260,6 +261,7 @@ report('play\'s WAIT:ms in 50 ms slices with the camera application\'s tick betw
 report('the still\'s stage builders: read sets, pins, the three bodies\' tables and the pins that agree between them (test_stages.mjs, A-STAGEJOB)', stagesUnits());
 report('firmware map units (coverage option, decoder, union, blocks)', fwmapUnits());
 report('SCPU clock, ports, link pins and the sub-CPU (S-SCPUDEV)', scpuUnits());
+report('the firmware\'s reset request: its callers\' chain and the watchdog set\'s rule (test_verdicts.mjs)', await verdictUnits());
 report('HDMI port: transmitter, hot-plug pin, sink (S-HDMISINK)', hdmiUnits());
 report('kind-3 VSC COMPOSE on E122\'s and E118\'s boards (planes, palette groups, order codes, scaler, levels, refusals, the line compare)', vsc3Units());
 report('kind-2 IMG planes on E137\'s board (format 3 decode and blend, alpha off, the refusals: format 0, scaled, level, window, unwritten)', vsc2ImgUnits());

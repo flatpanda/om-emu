@@ -10,8 +10,8 @@
 //                  positions with no RX start
 //   movieDialControl  (E143) the default with the port's RX interrupt withheld (as the 4.1.25 probe that kept the RX
 //                  words as storage): RX records two slots and overruns, and the audio watchdog logs 0x06106002 and
-//                  0x06106005 and resets the camera through the SCPU window's +0xdc (0x500027aa, which the window's
-//                  model refuses: the stop that probe saw)
+//                  0x06106005 and asks for the camera's reset (src/lab/verdicts.mjs: the sub-CPU's watchdog set to 1 s
+//                  at 0x5003cc5d, called from the audio watchdog's 0x50ab2221, which then branches to itself)
 //   movieRecSession  (E143) REC at the dial's Movie on --take stand-in (the default; named for the flip of
 //                  docs/hle-gaps/4.1.md 4.1.32, whose native route test_take_native.mjs recSession checks; 4.3.md 4.3.44,
 //                  4.3.45): the press
@@ -29,8 +29,8 @@
 //                  stop with no RX overrun and back in STANDBY (H-TASKPSW: the stop's tasks take their interrupts, 4.1.27).
 //                  Back at P a full shot takes its picture. The stand-ins: S-MODACK, S-TAKERDY, A-AUDIO-2,
 //                  S-MOVFRAMES, no S-RELSEQ. The controls: the mutant no-taskpsw (on the default; the lab task's calls and the idle point's dispatch
-//                  with PSW 0: a stop of the sweep overruns RX and the audio watchdog's reset stops the session through
-//                  the SCPU window's +0xdc), the mutant takerdy-no-prepare (--take stand-in; S-MODACK's E_OK alone, 4.3.44's state:
+//                  with PSW 0: a stop of the sweep overruns RX and the audio watchdog's reset request stops the
+//                  session), the mutant takerdy-no-prepare (--take stand-in; S-MODACK's E_OK alone, 4.3.44's state:
 //                  no 344, the sequence left in 113, no picture at P), and control camapp 1 (S-RELSEQ's recording,
 //                  RECORDING_MOVIE at the first press, its recording time off S-CARD's movie time, no file on the card
 //                  either, and a picture at P after it)
@@ -118,6 +118,8 @@ import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
 const MODE_EXPOSE = 24, WD_MISSED = 0x06106002, WD_RESET = 0x06106005;
+// the audio watchdog's reset request as src/lab/verdicts.mjs names it: its call chain and its branch to itself
+const AUDIO_RESET = /asked for a reset of the camera: it set the sub-CPU's watchdog to 1 s from \S+ \(disasm 0x5003cc5d\), called from \S+ \(disasm 0x50ab2221\), and waits for it at \S+ \(disasm 0x50ab2228\)/;
 // E143's addresses (disassembly notation) for movieRecSession: the shooting sequence's dispatch after its phase read
 // (CmpShc_ShootingSequenceBase 0x50c5b2d4: d3 the phase, the halfword at sp+16 the event id), the recorder's start
 // (CapMov_MovieRecorderSLR 0x50bf1aad, which calls api_movie's start through 0x50bf1874), api_movie's start and stop
@@ -220,8 +222,7 @@ export async function movieDialControl() {
     const rx = port.status().rx, w = wd();
     ok(rx.slots === 2 && rx.overruns === 1, `${tag}: RX records its two armed slots and overruns: ${JSON.stringify(rx)}`);
     ok(w.length === 2 && w[0] === WD_MISSED && w[1] === WD_RESET, `${tag}: the audio watchdog logs 0x06106002 then 0x06106005: ${w.map((c) => c.toString(16))}`);
-    ok(stop !== null && /disasm 0x500027aa/.test(stop) && /scpu UNKNOWN read 0x98e000dc/.test(stop),
-      `${tag}: the session stops at the watchdog's reset, the SCPU window's +0xdc read: ${stop?.split('\n').filter((l) => /stopped|scpu UNKNOWN/.test(l)).join(' | ').slice(0, 300)}`);
+    ok(stop !== null && AUDIO_RESET.test(stop), `${tag}: the session stops at the audio watchdog's reset request: ${stop?.slice(0, 400)}`);
   } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
   x?.pl.close_session();
   return { checks, bad };
@@ -296,9 +297,9 @@ export async function movieRecSession() {
       if (nopsw) {
         // the control: the lab task's calls and the idle point's dispatch with PSW 0 (docs/hle-gaps/4.1.md 4.1.27's state before), the tasks
         // they wake running with interrupts off up to the next idle point: a phase of the sweep overruns RX at the stop
-        // and the audio watchdog resets the camera through the SCPU window's +0xdc
+        // and the audio watchdog asks for the camera's reset
         const out = sweep(), last = out[out.length - 1];
-        ok(out.length < 8 && last.overruns === 1 && last.wd === 2 && /disasm 0x500027aa/.test(last.err ?? '') && /scpu UNKNOWN read 0x98e000dc/.test(last.err ?? ''),
+        ok(out.length < 8 && last.overruns === 1 && last.wd === 2 && AUDIO_RESET.test(last.err ?? ''),
           `${tag}: a stop in the sweep overruns RX and the session stops at the watchdog's reset: ${out.map(show).join('; ')}`);
         x.pl.close_session(); x = null;
         continue;

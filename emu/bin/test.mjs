@@ -855,7 +855,7 @@ if (take("H-IOEXPTASK's GPIO keys")) {
 // the mode dial's Movie on E143's default path and the audio port's RX (test_moviedial.mjs; docs/hle-gaps/4.1.md 4.1.26):
 // P to Movie and back with AUD_MAIN's RX recording silence (A-AUDIO-2), no watchdog log, the movie screen camapp 1's
 // but for the histogram's pixels; its control (camapp 1) starts no RX; with the RX interrupt withheld the audio
-// watchdog resets the camera through the SCPU window's +0xdc; REC at Movie on the default (docs/hle-gaps/4.3.md
+// watchdog asks for the camera's reset (src/lab/verdicts.mjs); REC at Movie on the default (docs/hle-gaps/4.3.md
 // 4.3.44, 4.3.45): MovieOn to MOV_READY, TAKE_EXEC's synchronous command 2 under S-MODACK with S-TAKERDY's take-ready
 // event, RecReady, the recorder's start (TAKE_FUNC 30), MOV_RECORDING, the second REC's stop (TAKE_FUNC 31) back to
 // STANDBY, no card file, a picture at P after it; its controls (the mutant takerdy-no-prepare: 4.3.44's state, left in
@@ -2420,6 +2420,22 @@ if (take("field-failure corpus")) {
   console.log(`field-failure corpus: units ${fu.checks - fu.bad.length}/${fu.checks}, table ${ft.checks - ft.bad.length}/${ft.checks}; ${(lines[0] ?? '').replace(/^field-failure corpus: /, '')}${r.status === 0 ? '' : ' FAILED'}`);
   [...fu.bad, ...ft.bad, ...lines.slice(1).map((l) => l.trim())].forEach((x) => console.log('  ', x));
   bad += fu.bad.length + ft.bad.length + (r.status === 0 ? 0 : 1);
+}
+// the firmware's own reset request named (test_verdicts.mjs, src/lab/verdicts.mjs): units, then in a process per body
+// on E143, E144 and E118 the stock flow (none), the watchdog's set called with 0, 10 and 1, and its callers that give 1
+if (take("the firmware's reset request")) {
+  const { verdictUnits } = await import('../test/test_verdicts.mjs');
+  const u = await verdictUnits();
+  const runs = ['E143', 'E144', 'E118'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_verdicts.mjs', import.meta.url).pathname, 'reset'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  console.log(`the firmware's reset request: units ${u.checks - u.bad.length}/${u.checks}`);
+  u.bad.forEach((x) => console.log('  ', x));
+  bad += u.bad.length;
+  for (const [m, run] of runs) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`the firmware's reset request (${m}): ${lines[0].replace(/^verdicts /, '')}${r.status === 0 ? '' : ' FAILED'}`);
+    lines.slice(1).forEach((x) => console.log('  ', x.trim()));
+    bad += r.status === 0 ? 0 : 1;
+  }
 }
 // the E-P7 and E-M1 III cases' shape and their pins against the files present (test_fieldfail_cases.mjs, firmware-free)
 if (take("field-failure cases, E-P7 and E-M1 III")) {

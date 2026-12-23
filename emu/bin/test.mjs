@@ -611,6 +611,18 @@ if (take("the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC befo
   [...ns.bad, ...nt.bad, ...nr.bad, ...nq.bad, ...np.bad, ...nc.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += ns.bad.length + nt.bad.length + nr.bad.length + nq.bad.length + np.bad.length + nc.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// Silent Single, the electronic shutter, on TAKE_MAIN's still states (test_silentshot.mjs, docs/hle-gaps/4.3.md 4.3.71):
+// two shots at drive 30 give two pictures, the capture's event 0x100 bit 0x400 ending StlTake, and a mechanical shot
+// the readout's; the mutant no-rsevent (the lab before) stays in StlTake; E146 and E147 each in a process of its own
+if (take("Silent Single")) {
+  const { silentSession } = await import('../test/test_silentshot.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_silentshot.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const ss = await silentSession();
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n')]; }));
+  console.log(`Silent Single: two shots, a mechanical one, MENU and PLAY, with a control: ${ss.checks - ss.bad.length}/${ss.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...ss.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += ss.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // S-DISPQ's queue (test_dispq.mjs, docs/hle-gaps/4.1.md 4.1.9): the discipline's order without firmware, and under
 // control camapp 3 PLAY at the start's end: task 168's synchronous cmd 4, sent while cmd 15 waits, kept and run after
 // it, its reply to its own queue; PLAY shows No Picture; control: the dispq-at-once mutant stops at depth 1

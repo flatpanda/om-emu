@@ -667,8 +667,8 @@ Their main driver (`tools/emulator/session_ed1.mjs`, D) against `bin/session.mjs
   pipeline unit, and the lab has no model of the page it writes: the session stops there (4.6, X). So such a film is
   checked by calls, not by a shot.
 - **The bus window inside a call**: a buffer that the window maps (where the camera keeps its images) is not reached
-  by a call: the mapper's own flush, the window's second register and its cached view stop it (4.6), so `hl_run` is
-  checked on a buffer in main DRAM only.
+  by a call: the mapper's own flush and the window's second register stop it (4.6); a buffer in the window's present
+  segment is reached since the lab's DRAM is 512 MiB (2026-11-23, X in `test_lookcode.mjs`).
 - **The colour wheel's plane**: the GPU plane is not composed (`PLANC_UNOBSERVED`, stock too), so on the wheel's pages
   the published frame stays the one before them and `shot:` cannot show the wheel or its guides (X).
 - **The boot order** of sections against the tasks that call into them (FIDELITY 7.18).
@@ -918,17 +918,19 @@ lab answers at once for the stock callers it lists and refused for theirs; the l
 patched bytes too (H-PATCHFLUSH, `emu/FIDELITY-NOTES.md` 7.16: no stock caller's code is there, and the lab has no
 caches), without which the call on the first frame ended at that flush, 766 instructions in.
 
-The bus window does not work inside a call, in three places. (1) A buffer outside main DRAM and outside the window's
-present segment, as the camera's image buffers are (their notes give a still's texture at bus `0x4dfd4400`), goes
-through the firmware's window mapper `0x5004fff8`, which flushes the cache itself (return `0x50050030`), a stock
-caller the lab does not list: the call is refused there, which the test keeps as a control. (2) With that flush
-answered (a trial change, not kept), the mapper's next step reads the window's second register `0x9810004c` (at
+A move of the bus window does not work inside a call, in two places, and until 2026-11-23 a third stopped its present
+segment too. (1) A buffer outside main DRAM and outside the window's present segment, as the camera's image buffers are
+(their notes give a still's texture at bus `0x4dfd4400`), goes through the firmware's window mapper `0x5004fff8`, which
+flushes the cache itself (return `0x50050030`), a stock caller the lab does not list: the call is refused there, which
+the test keeps as a control. (2) With that flush answered (a trial change, not kept), the mapper's next step reads the
+window's second register `0x9810004c` (at
 `0x5005003e`), which the lab's window device does not have (it models `0x98100058` alone): a bus error. What that
 register is has not been read (?), so the mapper's caller is not listed. (3) A buffer in the window's present
 segment (`0xb8000000..0xbfffffff` after the boot) needs no mapper, but their pass reads its rows through the
-window's cached view, `0x40000000` below the window (their source: `0x78000000..0x7fffffff`), which the lab does not
-map: an access fault, the test's second control. So the pass's arithmetic and its direct branch are checked; the
-window branch (the mapper, the window's cached view and the flush after each row) is not.
+window's cached view, `0x40000000` below the window (their source: `0x78000000..0x7fffffff`), which the lab did not map:
+an access fault. Since the E143 family's DRAM is 512 MiB it backs that view, and the call reads its rows there and
+returns (X, `test_lookcode.mjs`). So the pass's arithmetic, its direct branch and the window branch on the present
+segment are run; the mapper is not.
 
 **What stands between the hook sites and the JPEG**, in the camera's order (I for the order):
 
@@ -977,8 +979,8 @@ window branch (the mapper, the window's cached view and the flush after each row
 7. **The CPU passes on pixels** (`hl_run`, `xb_gs`): they would run on the lab's CPU once a developed image is in
    memory after the Soft Focus blend, so they wait on 3 and 4 (I). Before that, `hl_run` called on a frame in a call's
    scratch gives their definition's frame byte for byte (X, above); a buffer where the camera keeps the image goes
-   through the bus window, which a call does not get through (the mapper's own cache flush and second register, the
-   window's cached view; above), and the CPU grain (`xb_gs`'s luma pass) is not tried.
+   through a move of the bus window, which a call does not get through (the mapper's own cache flush and second
+   register; above), and the CPU grain (`xb_gs`'s luma pass) is not tried.
 8. **Container component 2** (the white frames' layers): not loaded (`frames` not applied, 4.1). Size: days (I); the
    blend itself is the unit's.
 
@@ -1035,9 +1037,8 @@ front dial (section 3's table).
 - Which bits of the stage list's flags (the job's +60) the camera sets on a still, and what its request holds where
   the tests' jobs leave 0; the hook test takes their `tonecall`'s mask, the stage test all ones (4.6, ?). One
   development job dumped from a camera would answer both (`docs/hle-gaps/8.md` section 8).
-- What the bus window's second register `0x9810004c` is, which E147's window mapper reads after its flush, and how the
-  window's cached view (`0x78000000..0x7fffffff` by their source) maps (4.6, `docs/om1-vsc-spec.md`); both stand
-  between a call and `hl_run`'s window branch.
+- What the bus window's second register `0x9810004c` is, which E147's window mapper reads after its flush (4.6,
+  `docs/om1-vsc-spec.md`); it stands between a call and a move of the window.
 - Who sets the stages `0x0901` and `0x0902` and the level byte +1751 on a key-12 request (the stock grain's combiners 31
   and 32, `docs/hle-gaps/4.3.md` 4.3.12), and what the texture's build `0x504ae099` writes on the pipeline unit's pages.
 - Why the firmware's `fopen` found `DEBUG.TXT` but not `DEBUG.ON` in the lab (their notebook; not tried on a camera).
@@ -1071,8 +1072,8 @@ and 6 (halation by a call, on a buffer in main DRAM) in the fourth (4.1, 4.6). W
 4. **The second slot's media word** where no media manager runs: a rule for the setter's second-slot store, then
    S-MEDIA and S-CARD writing it (`docs/hle-gaps/4.8.md` 4.8.3). Size: a few days (I). Payoff: E143 and E146 only; the
    OM-3 has one slot.
-5. **The bus window inside a call**, for `hl_run`'s window branch: what the register `0x9810004c` is, the mapper's
-   flush listed once its caller is read, and the window's cached view (6). Size: days to a week, if the register's
+5. **The bus window inside a call**, for `hl_run`'s window branch: what the register `0x9810004c` is, and the mapper's
+   flush listed once its caller is read (6). Size: days to a week, if the register's
    role can be read (I). Payoff: low until a film sets halation.
 6. **CPU 1 for section 8's constructors**: the six constructors and the step that sets stage 8's bit, run on a CPU 1
    of the lab's (`docs/hle-gaps/4.6.md` 4.6, 4.6.4), not by setting the bits. Size: weeks (I: the lab runs no CPU 1).

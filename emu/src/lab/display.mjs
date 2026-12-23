@@ -755,7 +755,11 @@ export class DisplayLab extends OsdLab {
       if (!evSaved) throw new FirmwareError(`${label}: OlyEvWt is not hooked, so a wait on another flag has no stand-in to run`);
       let waits = 0;
       this.hook(OLYEVWT, (hle, r) => {
-        if ((r.d0 & 0xFFFF) !== flag) { evSaved[0](hle, r); return; }
+        // (as qerd above, another task's wait on the flag is not the run's: the touch task itself, native in a play
+        // session, takes a message the run's command posts to its queue and waits again. E122's and E120's cmd 6, the
+        // switch back to the TFT, posts cmd 8 there; taken for the run's, that wait ended the run on the touch task
+        // and left the lab task waiting for good, X; docs/hle-gaps/4.9.md 4.9.5)
+        if ((r.d0 & 0xFFFF) !== flag || (runner !== null && this.lt.current() !== runner)) { evSaved[0](hle, r); return; }
         waits += 1;
         if (waits > 1) throw new TaskDone();
         if (r.a0) this.sim.write(r.a0, pack('<I', wait.bit));
@@ -1173,9 +1177,19 @@ export class DisplayLab extends OsdLab {
     if (this.img.bus) rows = this.bus_rows(this.img.base, this.img.stride, n, this.img.height);
     else { rows = []; for (let y = 0; y < this.img.height; y++) rows.push(this.sim.read(IMG_BASE + y * IMG_STRIDE, n)); }
     if (this._sha(rows) !== this.img.sha256) {
+      // the firmware's own picture there since: playback's page in the live view's bank (X: the index view's way back
+      // fills all of bank 0, 11136 x 2160 bytes, and draws the page in it, docs/hle-gaps/4.8.md 4.8.37). The loaded
+      // frame is gone; a plane attached to it is then refused (_th_source), until the lab loads a frame again
+      if (this.img.bus && this.unit_overwrote(this.img)) { this.img = null; return; }
       const where_ = this.img.bus ? `live-view bank 0x${fx(this.img.bank, 2)} element ${this.img.element}` : `IMG region ${h8(IMG_BASE)}`;
       throw new FirmwareError(`${where_}: test frame rows changed since they were loaded`);
     }
+  }
+  // Whether a run of the pipeline block or of the imgpro unit wrote into the rows of the frame `img` since its load
+  unit_overwrote(img) {
+    const end = img.base + (img.height - 1) * img.stride + 2 * img.width;
+    const hit = (r, rows) => r.t_ns >= img.loaded_ns && r.dst < end && r.dst + rows * r.pitch > img.base;
+    return (this.img_filled?.() ?? []).some((r) => hit(r, r.rows)) || (this.img_decoded?.() ?? []).some((r) => hit(r, r.dst_height));
   }
   // ---- bus (A16/A17): the firmware's live-view buffers
   // LV_BANKS against the static table 0x602c2d61 in the image (run time address)
@@ -1287,7 +1301,7 @@ export class DisplayLab extends OsdLab {
       if (!bus.span(base, (height - 1) * stride + 2 * width)) throw new FirmwareError(`load_lv_frame: ${h8(base)} is not in the bus's memory`);
       rows.forEach((row, r) => bus.write(base + r * stride, row));
     }
-    this.img = { width, height, base, stride, sha256: this._sha(rows), bus: true, bank, element, crop: [x, y], address };
+    this.img = { width, height, base, stride, sha256: this._sha(rows), bus: true, bank, element, crop: [x, y], address, loaded_ns: this.lab_time() };
     return address;
   }
   // Native 0x501c40d0(d0 = mask, d1 = on): the through permit the TH API checks (0x501c41a5).

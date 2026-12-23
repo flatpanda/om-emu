@@ -28,7 +28,9 @@
 //                format 3074 (0x518b4643), +10 u16 the pitch in pixels rounded up to 64, +12 / +14 the width and
 //                height, +16 / +18 the view's x and y in it (the caller's centre less half the view, 0x518b4674..
 //                0x518b4697; recorded as dst_x, dst_y; the library adds y rows to the resizer's destination, its
-//                +0xb560, and keeps x apart: docs/hle-gaps/4.1.md 4.1.49). The issue makes it the library's kind 10 (0x5048f39d), whose generic handler 0x5046d994
+//                +0xb560, and puts x in +0xb588, A-IMGPIPE-9: docs/hle-gaps/4.1.md 4.1.49, 4.1.51). Of a file above
+//                0x40000 bytes the first issue gives the bytes loaded so far, and an issue with d0 not 0 goes on with
+//                the same decode (0x5048f33e, 0x504938d8 -> 0x504818db; the record's parts, A-IMGPIPE-10, 4.1.51). The issue makes it the library's kind 10 (0x5048f39d), whose generic handler 0x5046d994
 //                packs the pipeline block's words, sets its units up and starts them; the codec at 0x99900000 decodes
 //                the stream and the resizer writes the destination (src/dev/imgpipe.mjs, the block's and the codec's
 //                model: the decode with the lab's own baseline decoder, the scaling under A-IMGPIPE-2, the run's time
@@ -135,6 +137,15 @@ export class PlayModule {
     const u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
     lab.hook(P.issue.fn, (h, r) => {
       if (!P.issue.from.includes(disasm(r.mdr))) throw new PlayModError(`the image library's issue ${h8(P.issue.fn)} from ${where(r.mdr)}: only the play module's decode is known to call it`);
+      // d0 not 0: the rest of the stream of the decode in progress (0x5048f33b..3e), not a request of its own
+      if (r.d0 >>> 0) {
+        const cur = this.decodes.at(-1);
+        if (!cur) throw new PlayModError(`the image library's issue ${h8(P.issue.fn)} goes on (d0 ${h8(r.d0)}) with no decode issued`);
+        cur.parts = (cur.parts ?? 1) + 1;
+        this.ca.log.push(['playdec', `view decode from ${h8(cur.from)}: part ${cur.parts} of its stream`]);
+        lab.passthrough(r);
+        return;
+      }
       const blk = r.a0 >>> 0, req = u32(blk), dst = u32(blk + 4), Q = P.request, D = P.dest;
       const rec = { from: disasm(r.mdr), t_ns: this.unit.clock.t, src: u32(req + Q.src), format: u16(req + Q.format), width: u16(req + Q.width), height: u16(req + Q.height),
         area_width: u16(req + Q.area_width), area_height: u16(req + Q.area_height),

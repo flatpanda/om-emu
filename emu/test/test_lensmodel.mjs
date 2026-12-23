@@ -1,5 +1,5 @@
 // The lens model on the mount (src/lab/lenses.mjs; play.mjs lens_model_option; camapp.mjs S-LENS lens_mount and
-// lens_zoom; lensmcu.mjs; scene.mjs mountLens; docs/hle-gaps/4.4.md 4.4.11):
+// lens_zoom; lensmcu.mjs; scene.mjs mountLens; docs/hle-gaps/4.4.md 4.4.12):
 //   lensmodelUnits    (firmware-free) the catalogue: every lens has its brand in its name, a record name of at most 31
 //                     characters, an ID of its own, at most 32 zoom steps and a widest f-number that never opens as the
 //                     focal length grows; the 12-40 keeps F2.8-F22 (761 / 2283) at every step; the 12-50 EZ is
@@ -188,8 +188,8 @@ export async function lensmodelSession() {
   const bad = [], notes = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
-  if (MODEL_INFO.ae_plan === undefined) return { checks: 1, bad: [`${MODEL}: gives no ae_plan (run with OM_EMU_MODEL=E118)`], notes };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  if (MODEL !== 'E118') return { checks: 1, bad: [`${MODEL}: the table is E118's (run with OM_EMU_MODEL=E118)`], notes };
   process.env.OM_EMU_LENS_MODEL = 'olympus-12-50-3.5-6.3';
   const r = await run([12, 25, 50, 12]);
   process.env.OM_EMU_LENS_MODEL = 'olympus-45-1.8';

@@ -18,10 +18,10 @@
 //                     later in the picture (observed after its normal-still branch's last store, G.end, a2 the source
 //                     record), the source's address (+0, its high word +4 0), format (1031: 12 bits), stride, frame
 //                     and developed size (at the format's offset G.src: E143 +8, E146 and E147 +16) are the fill's;
-//                     the frame's bytes (stride x 3 / 2 x height) lie inside
+//                     the frame's bytes (stride x 16 / 10 x height) lie inside
 //                     MM's block of the handle (the pool's base + block x (n - 1), the block not smaller); the
-//                     buffer holds the pattern byte for byte after the first and the last picture; the bytes past
-//                     the frame in its block and the next block's (the kind-3 pair's first) are as before the first
+//                     buffer holds the pattern byte for byte after the first and the last picture; the bytes of
+//                     the next block (the kind-3 pair's first) are as before the first
 //                     picture
 //                     (X, 2026-11-22: with 384 MiB of DRAM MM's Bayer block 0xb8000000.. lay past the lab's DRAM and
 //                     S-RAWFRAME was not in use; --dram 384 keeps that as a control, the check then pinning the reason)
@@ -76,7 +76,7 @@ export async function shotAllocSession(shots = SHOTS) {
     const s = pl.session, lab = s.lab, sim = lab.sim, rec = s.storage?.rec, T = rec?.shot;
     // the session's white-balance option: 'on' with no rec_wb given (the default, 4.3.57), 'off' with --no-wb
     ok(s.rec_wb_option() === (WB ? 'on' : 'off'), `${MODEL}: the session's white-balance option is ${s.rec_wb_option()} (want ${WB ? "'on', the default" : "'off', --no-wb"})`);
-    ok(!!T && pl.stand_ins_in_use().includes('H-SHOTALLOC'), `${MODEL}: H-SHOTALLOC is in use (a body whose rule reads TAKE's shot: fact take_shot)`);
+    ok(!!T && !pl.stand_ins_in_use().includes('H-SHOTALLOC'), `${MODEL}: a body whose rule reads TAKE's shot (fact take_shot), H-SHOTALLOC not listed before it runs (docs/hle-gaps/4.3.md 4.3.67)`);
     if (!T) return t;
     const R = T.record, flagsOf = (id) => { const b = sim.read(R.table + R.entry * id, 2); return b[0] | b[1] << 8; };
     const inUse = () => { const ids = []; for (let id = 1; id < R.ids; id++) if (flagsOf(id) !== 0) ids.push(id); return ids; };
@@ -88,19 +88,19 @@ export async function shotAllocSession(shots = SHOTS) {
     const G = rec.raw_geometry(), srcs = [];
     // (MM's bank 0 starts at 0xb8000000, inside the E143 family's 512 MiB; with --dram 384 it lies past the lab's DRAM
     // and S-RAWFRAME gives that reason)
-    const inUse0 = pl.stand_ins_in_use().includes('S-RAWFRAME'), small = DRAM !== null && DRAM < 512;
-    ok(small ? !G && !inUse0 && /outside the lab's DRAM/.test(rec.raw_skip) : !!G && inUse0,
+    const small = DRAM !== null && DRAM < 512;
+    ok(small ? !G && /outside the lab's DRAM/.test(rec.raw_skip) : !!G,
       `S-RAWFRAME ${G ? 'in use' : `not in use (${rec.raw_skip})`} on ${MODEL}${DRAM ? ` with ${DRAM} MiB of DRAM` : ''} (want: in use where the lab's DRAM holds MM's Bayer block, not in use with --dram 384)`);
     // H-RECWB with S-RAWTHUMB: in use by default (with S-RAWFRAME), not with --no-wb
-    const W = rec.wb_geometry(), wbNames = ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB'], used = pl.stand_ins_in_use();
-    ok(WB && G ? !!W && wbNames.every((n) => used.includes(n)) : !W && wbNames.every((n) => !used.includes(n)),
+    const W = rec.wb_geometry(), wbNames = ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB'];
+    ok(WB && G ? !!W : !W,
       `H-RECWB and S-RAWTHUMB ${W ? 'in use' : `not in use (${rec.wb_skip ?? 'OM_EMU_REC_WB off'})`} on ${MODEL} (want: in use by default, not with --no-wb or without S-RAWFRAME)`);
     let around = null;
     if (G) {
       lab.observe(G.end, (l, r) => { srcs.push(sim.read(r.a2 >>> 0, G.src + 12)); }, 'obs-test-src-bayer');
-      // MM's bank 0 (the Bayer's: MM kind 0) before any fill: the bytes past a frame in its first block, and its second
+      // MM's bank 0 (the Bayer's: MM kind 0) before any fill: its second block's first bytes (a frame fills its block)
       const pool = sim.u32(G.banks + 4) >>> 0, base = sim.u32(pool + 8) >>> 0, block = sim.u32(pool + 12) >>> 0;
-      around = [[base + G.stride * 3 / 2 * G.height, 4096], [base + block, 4096]].map(([a, len]) => [a, len, hex(sim.read(a, len))]);
+      around = [[base + block, 4096]].map(([a, len]) => [a, len, hex(sim.read(a, len))]);
     }
     const e0 = lab.kernel.errors.length;
     let first = null;
@@ -119,7 +119,7 @@ export async function shotAllocSession(shots = SHOTS) {
       ok(inUse().length === 0, `picture ${k}: no entry of TAKE's table is in use after it: ${JSON.stringify(inUse())}`);
       if (G) {
         const raw = im?.raw, src = srcs[k - 1], u16 = (o) => src[G.src + o - 8] | src[G.src + o - 7] << 8, u32 = (o) => (src[o] | src[o + 1] << 8 | src[o + 2] << 16 | src[o + 3] << 24) >>> 0;
-        const bytes = G.stride * 3 / 2 * G.height, n = (raw?.handle ?? 0) & 0xFF;
+        const bytes = G.stride / 10 * 16 * G.height, n = (raw?.handle ?? 0) & 0xFF;
         ok(raw && raw.handle === h16(2) && raw.size === bytes && raw.size <= raw.block && n >= 1 && raw.address === (raw.base + raw.block * (n - 1)) >>> 0,
           `picture ${k}: S-RAWFRAME filled the shot's Bayer buffer (handle 0x${raw?.handle?.toString(16)}, the entry's +2 0x${h16(2).toString(16)}) at ${raw && h8(raw.address)}, ${raw?.size} bytes (want ${bytes}) inside MM's block (base ${raw && h8(raw.base)}, 0x${raw?.block?.toString(16)} bytes a block)`);
         ok(src && raw && srcs.length === k && u32(0) === raw.address && u32(4) === 0 && u16(8) === FORMAT_12 && u16(10) === G.stride && u16(12) === G.width && u16(14) === G.height && u16(16) === G.crop[0] && u16(18) === G.crop[1],
@@ -156,10 +156,14 @@ export async function shotAllocSession(shots = SHOTS) {
         if (raw && (k === 1 || k === shots)) {
           const want = pattern(G), got = sim.read(raw.address, raw.size);
           ok(Buffer.compare(Buffer.from(got.buffer, got.byteOffset, got.length), Buffer.from(want.buffer, want.byteOffset, want.length)) === 0, `picture ${k}: the Bayer buffer holds S-RAWFRAME's pattern byte for byte after the picture`);
-          ok(around && around.every(([a, len, h]) => hex(sim.read(a, len)) === h), `picture ${k}: the 4096 bytes past the frame in its block and the next block's first 4096 are as before the first picture (${around?.map(([a]) => h8(a)).join(', ')})`);
+          ok(around && around.every(([a, len, h]) => hex(sim.read(a, len)) === h), `picture ${k}: the next block's first 4096 bytes are as before the first picture (${around?.map(([a]) => h8(a)).join(', ')})`);
         }
       }
     }
+    // the list after the pictures: H-SHOTALLOC, and the others where they ran
+    const used = pl.stand_ins_in_use(), has = (names, on) => names.every((n) => used.includes(n) === on);
+    ok(has(['H-SHOTALLOC'], true) && has(['S-RAWFRAME', 'A-RAWFRAME-1'], !!G) && has(wbNames, !!W),
+      `after the pictures the list has H-SHOTALLOC, S-RAWFRAME ${G ? '' : 'not '}and H-RECWB ${W ? '' : 'not '}in it: ${used.filter((n) => /SHOTALLOC|RAW|RECWB/.test(n)).join(' ')}`);
     const logged = lab.kernel.errors.slice(e0).map(([c]) => c >>> 0);
     ok(!logged.includes(NO_BUFFER) && !logged.includes(NO_HANDLE),
       `over ${shots} pictures no lookup of a missing buffer is logged (TAKE's ${h8(NO_BUFFER)}: ${logged.filter((c) => c === NO_BUFFER).length}, MM's ${h8(NO_HANDLE)}: ${logged.filter((c) => c === NO_HANDLE).length})`);

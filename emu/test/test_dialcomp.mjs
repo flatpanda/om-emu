@@ -37,8 +37,10 @@
 //                     back), each through CPlaySingleFrame's function 0x510c7b64 of group 340 (24 by default); the
 //                     application's dial step is not called; with the group at 23 (the control) the two swap
 //   dialControls      (no session; --controls, OM_EMU_MODEL=E134 / E145) the dial controls' slots by the body's dial table
-//   node emu/test/test_dialcomp.mjs [--body | --controls]   (OM_EMU_MODEL=E146 / E147 with --body, E134 / E145 with
-//                     --controls)
+//   dialFunctions     the dials in the menu, at Movie, with the Fn lever's second set, and the grip's (4.7.50; E143,
+//                     E146 and E147, --functions; below)
+//   node emu/test/test_dialcomp.mjs [--body | --controls | --functions]   (OM_EMU_MODEL=E146 / E147 with --body, E134 /
+//                     E145 with --controls, E146 / E147 with --functions)
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -75,7 +77,7 @@ async function session(lensOption, camapp, out, writer = false) {
   pl.open_session();
   const s = pl.session, lab = s.lab;
   s.idle_slice(lab.lab_time() + 1500e6);
-  const { MODEL } = await import('../src/fw/model.mjs');
+  const { MODEL, A } = await import('../src/fw/model.mjs');
   const sets = [], llpsw = [], path_ = { isr: 0, reader: 0, writer: 0 };
   if (MODEL === 'E143') {                        // E143's addresses (dialEncoderBody observes the other bodies' own)
     lab.observe(ENC_ISR, () => { path_.isr++; }, 'T-ENCISR');
@@ -87,7 +89,7 @@ async function session(lensOption, camapp, out, writer = false) {
     lab.observe(LLPSW_CHECK, () => { inCheck = true; }, 'T-LLPSW');
     lab.observe(LLPSW_CHECK_RET, (L, r) => { if (inCheck) llpsw.push(r.d0 | 0); inCheck = false; }, 'T-LLPSWRET');
   }
-  const raw = (id) => lab.call(RAW_GET, { d0: id }, null, null, 200000).d0 | 0;
+  const raw = (id) => lab.call(A(RAW_GET), { d0: id }, null, null, 200000).d0 | 0;
   const dial = (which, n) => {
     sets.length = 0; llpsw.length = 0; path_.isr = 0; path_.reader = 0; path_.writer = 0;
     const r = s.dial_input(which, n); s.idle_slice(lab.lab_time() + 500e6); return r;
@@ -370,12 +372,12 @@ export async function dialPlaySession() {
 
 // 4.7.42, no session: the dial controls of the body of OM_EMU_MODEL after apply_uiin_layout (src/lab/play.mjs
 // apply_dial_rows): each dial wired at the index of its code's row in the body's dial table, the others not wired.
-// E143: main 2, sub 3, the vertical dials not wired; E134: sub 0, main 1, vertical sub 2, vertical main 3; E145, whose
+// E143: main 2, sub 3, grip 2's main 0 and sub 1, the vertical dials and grip 1's not wired; E134: sub 0, main 1, vertical sub 2, vertical main 3; E145, whose
 // table holds the main dial alone: main 0, the sub dial not wired (and the vertical dials)
 const DIAL_CONTROLS = {
-  E143: { main_dial: 2, sub_dial: 3, vmain_dial: null, vsub_dial: null },
-  E134: { main_dial: 1, sub_dial: 0, vmain_dial: 3, vsub_dial: 2 },
-  E145: { main_dial: 0, sub_dial: null, vmain_dial: null, vsub_dial: null },
+  E143: { main_dial: 2, sub_dial: 3, vmain_dial: null, vsub_dial: null, grip1_sub_dial: null, grip2_main_dial: 0, grip2_sub_dial: 1 },
+  E134: { main_dial: 1, sub_dial: 0, vmain_dial: 3, vsub_dial: 2, grip1_sub_dial: null, grip2_main_dial: null, grip2_sub_dial: null },
+  E145: { main_dial: 0, sub_dial: null, vmain_dial: null, vsub_dial: null, grip1_sub_dial: null, grip2_main_dial: null, grip2_sub_dial: null },
 };
 export async function dialControls() {
   const bad = [];
@@ -395,6 +397,170 @@ export async function dialControls() {
   return { checks, bad };
 }
 
+// 4.7.50: the dial functions beyond the shooting screen's first set and playback, each detent through IRQ 318, on E143,
+// E146 and E147 (the settings by the body's own names). On E143 the firmware's own handlers are observed too.
+//   menu   the tab page: the main dial moves the page, the sub dial the tab, neither reading group 170; a list (Setup
+//          page 1 row 2): both dials move the cursor, the main dial "+" down and the sub dial "+" up. Group 170 at 21
+//          (MODE_DIAL_MAIN_ / SUB_MENU 2 / 3, written raw; 22 by default): the main dial no longer moves it, the sub
+//          dial still does (the control)
+//   lever  the Fn lever at its second position with MODE_LEVER_SWITCH_TYPE 8 (written raw): P, A, S and M take the
+//          MODE_DIAL_*_CHANGE_* settings (1266..1273); the controls: the type at its default 4, and the lever's first
+//          position, take the first set
+//   movie  the dials at Movie: the settings of MODE_MOVIE_DIAL_*, by MODE_EXPOSE 76, 77, 89 and 90 (E143: the last
+//          three written raw); with MODE_MOVIE_LEVER_SWITCH_TYPE 8 at the second position the microphone level
+//   grip   (E143, E146) grip 2's dials: not posted while the grip is away (the control), turned on by EV_GRIP2_DETECT,
+//          then the main and sub dial's functions through dials 0x01010004 / 0x01010005, off again when it goes
+export const DIAL_FUNCTION_BODIES = ['E146', 'E147'];
+const TAB_MAIN = 0x511BD4AD, TAB_SUB = 0x511BD526, LIST_MAIN = 0x51162A69, API_GET = 0x50B4E86D, GRIP_SWITCH = 'fw_2003';
+export async function dialFunctions() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const show = (x) => JSON.stringify(x);
+  const { MODEL, A } = await import('../src/fw/model.mjs');
+  const { BY_ID } = await import('../src/lab/play.mjs');
+  const { settingNames } = await import('../host/setnames.mjs');
+  const NM = settingNames(MODEL), id = (n) => NM.id(n), lab143 = MODEL === 'E143';
+  const { pl, s, lab, sets, raw } = await session('native', null, path.join(J, `out/test-dialfn-${MODEL}`));
+  const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const key = (k) => { s.key(k, 'down'); s.camapp.pump(); idle(100); s.key(k, 'up'); s.camapp.pump(); idle(900); };
+  const sw = (cid, v) => { s.switch_input(cid, v); s.camapp.pump(); idle(1000); };
+  const set = (name, v) => { lab.call(A(RAW_SET), { d0: id(name), d1: v }, null, null, 200000); };
+  const get = (name) => raw(id(name));
+  const gui = () => s.status().gui_name, frame = () => s.frame()[2];
+  const seen = [], steps = [], enc = lab.sim.m.devices.encoder;
+  if (lab143) {
+    lab.observe(TAB_MAIN, (L, r) => seen.push(['tab main', r.d1 | 0]), 'T-TABMAIN');
+    lab.observe(TAB_SUB, (L, r) => seen.push(['tab sub', r.d1 | 0]), 'T-TABSUB');
+    lab.observe(LIST_MAIN, (L, r) => seen.push(['list main', r.d1 | 0]), 'T-LISTMAIN');
+    lab.observe(API_GET, (L, r) => { if ((r.d0 & 0xFFFF) === id('MODE_DIAL_MAIN_MENU')) seen.push(['get 170']); }, 'T-APIGET');
+    lab.observe(DIAL_STEP, (L, r) => steps.push([r.d0 >>> 0, r.d1 | 0]), 'T-DIALSTEP');
+  }
+  const total = () => enc.turns.reduce((a, b) => a + b, 0);
+  let inMenu = true;                                   // the frames are compared in the menu only
+  const turn = (which, n) => {
+    seen.length = 0; steps.length = 0; sets.length = 0;
+    const n0 = total(), r = s.dial_input(which, n);
+    idle(300);
+    return { path: r.dial?.path, turns: total() - n0, codes: (r.uiin ?? []).map((x) => x.code), unread: r.dial_unread, seen: [...seen], steps: [...steps], sets: [...sets], frame: inMenu ? frame() : null };
+  };
+  const native = (t) => t.path === 'encoder' && t.turns === 1 && t.codes.length === 1 && !t.unread;
+  const tag = (which, n) => `${MODEL} ${which.toUpperCase()}${n > 0 ? '+' : ''}${n}`;
+
+  // the menu's tab page
+  key('menu');
+  ok(/^SS_MENU\//.test(gui()), `${MODEL} MENU: ${gui()}`);
+  const page = frame(), moved = [];
+  for (const which of ['main', 'sub']) {
+    const a = turn(which, 1), b = turn(which, -1);
+    moved.push(a.frame);
+    ok(native(a) && native(b) && !same(a.frame, page) && same(b.frame, page), `${tag(which, 1)} then -1 on the tab page: ${show([a.path, a.codes, b.codes])}, moved ${!same(a.frame, page)}, back ${same(b.frame, page)}`);
+    if (lab143) ok(show([a.seen, b.seen]) === show([[[`tab ${which}`, -1]], [[`tab ${which}`, 1]]]), `${tag(which, 1)}, -1: the tab viewer's handler and no read of 170: ${show([a.seen, b.seen])}`);
+  }
+  ok(!same(moved[0], moved[1]), `${MODEL} tab page: the main dial's page is not the sub dial's`);
+  // a list of the menu, the group at 22 and at 21
+  key('down'); key('ok');
+  const top = frame();
+  ok(/^SS_MENU\//.test(gui()) && !same(top, page), `${MODEL} the list: ${gui()}`);
+  for (const [group, main, sub] of [[22, 3, 2], [21, 2, 3]]) {
+    set('MODE_DIAL_MAIN_MENU', main); set('MODE_DIAL_SUB_MENU', sub);
+    const m1 = turn('main', 1), m2 = turn('main', -1), s1 = turn('sub', 1), s2 = turn('sub', -1);
+    ok([m1, m2, s1, s2].every(native), `${MODEL} group ${group}: each detent through the encoder: ${show([m1, m2, s1, s2].map((t) => [t.path, t.turns, t.codes, t.unread]))}`);
+    ok(same(m1.frame, top) === (group === 21) && same(m2.frame, top), `${MODEL} group ${group}, MAIN+1: the cursor ${same(m1.frame, top) ? 'stays' : 'moves'}, MAIN-1 back ${same(m2.frame, top)}`);
+    ok(!same(s1.frame, top) && same(s2.frame, top), `${MODEL} group ${group}, SUB+1: the cursor ${same(s1.frame, top) ? 'stays' : 'moves'}, SUB-1 back ${same(s2.frame, top)}`);
+    if (lab143) {
+      ok(show(m1.seen) === show([['list main', -1], ['get 170']]) && s1.seen.length === 0, `group ${group}: the list's main handler reads 170, the sub dial's path does not: ${show([m1.seen, s1.seen])}`);
+      if (group === 22) {
+        // three rows: MAIN+1 is the second, SUB+1 (up from the first, wrapping) the third, which MAIN+1 twice gives too
+        turn('main', 1);
+        const third = turn('main', 1).frame;
+        ok(!same(m1.frame, s1.frame) && same(third, s1.frame), 'the list: MAIN+1 goes down, SUB+1 up');
+        turn('main', -1); turn('main', -1);
+      }
+    }
+  }
+  set('MODE_DIAL_MAIN_MENU', 3); set('MODE_DIAL_SUB_MENU', 2);
+  key('menu'); key('menu');
+  inMenu = false;
+  ok(lab.state() === SHOOTING, `${MODEL} back on the shooting screen: ${gui()}`);
+
+  // what a pair of detents changes: per dial [its setting, the way of "+" (MAIN+1 up, SUB+1 down)]; the value moves
+  // that way and comes back, and the other dial's setting stays
+  const pair = (what, mainSet, subSet, dials = ['main', 'sub'], ids = [MAIN, SUB]) => {
+    dials.forEach((which, k) => {
+      const mine = k ? subSet : mainSet, other = k ? mainSet : subSet, v0 = get(mine), o0 = get(other);
+      const a = turn(which, 1), v1 = get(mine), o1 = get(other), b = turn(which, -1);
+      ok(native(a) && native(b) && v1 !== v0 && get(mine) === v0 && (mine === other || o1 === o0), `${tag(which, 1)}, ${what}: ${mine} ${v0} -> ${v1} -> ${get(mine)}, ${other} ${o0} -> ${o1}, ${show([a.codes, a.unread])}`);
+      if (lab143) {
+        ok(show(a.sets) === show([[k ? 'down' : 'up', id(mine)]]) && show(b.sets) === show([[k ? 'up' : 'down', id(mine)]]), `${tag(which, 1)}, -1, ${what}: ${show([a.sets, b.sets])}`);
+        if (ids) ok(show(a.steps) === show([[ids[k], k ? -1 : 1]]), `${tag(which, 1)}, ${what}: the dial step ${show(a.steps)}`);
+        else ok(a.steps.length === 0, `${tag(which, 1)}, ${what}: the dial step is not reached: ${show(a.steps)}`);
+      }
+    });
+  };
+  const names = s.status().mode_dial_positions.map((x) => x.name);
+  const lever = BY_ID.get('lever').status === 'wired' && !!BY_ID.get('lever').uiin;
+  // the Fn lever's second position (bit 0; the session starts at the first, bit 1)
+  const TYPE = 'MODE_LEVER_SWITCH_TYPE', WB = 'MODE_WB_STILL', ISO = 'MODE_ISO_STILL', EXP = 'MODE_EXPREV';
+  if (lever) {
+    ok(get(TYPE) === 4, `${MODEL} ${TYPE} ${get(TYPE)}, want 4 on the blank store`);
+    sw('lever', 0);
+    pair('type 4, the second position (the control)', 'MODE_PROGRAM_SHIFT', EXP);
+    set(TYPE, 8);
+    pair('P, CHANGE', WB, ISO);
+    sw('lever', 1);
+    pair('type 8, the first position (the control)', 'MODE_PROGRAM_SHIFT', EXP);
+    if (lab143) {
+      for (const [m, mainSet, subSet] of [['A', WB, ISO], ['S', WB, ISO], ['M', ISO, EXP]]) {
+        sw('mode_dial', names.indexOf(m)); sw('lever', 0); set(TYPE, 8);     // the mode change recalls the type
+        pair(`${m}, CHANGE`, mainSet, subSet);
+        set(TYPE, 4); sw('lever', 1);
+      }
+      sw('mode_dial', names.indexOf('P'));
+    }
+    set(TYPE, 4);
+  }
+
+  // grip 2's dials
+  if (BY_ID.get('grip2_main_dial').status === 'wired') {
+    for (const which of ['grip2_main', 'grip2_sub']) {
+      const t = turn(which, 1);
+      ok(t.turns === 1 && t.codes.length === 0 && /did not read the counter word/.test(t.unread ?? '') && t.steps.length === 0, `${tag(which, 1)}, the grip away: turned ${t.turns}, posted ${show(t.codes)}, ${t.unread}`);
+    }
+    sw(GRIP_SWITCH, 0);
+    pair('the grip there', 'MODE_PROGRAM_SHIFT', EXP, ['grip2_main', 'grip2_sub'], [0x01010004, 0x01010005]);
+    const t0 = turn('grip2_main', 1), t1 = turn('grip2_sub', 1);
+    ok(show([t0.codes, t1.codes]) === show([['0x02032104'], ['0x02032105']]), `${MODEL} the grip's codes: ${show([t0.codes, t1.codes])}`);
+    turn('grip2_main', -1); turn('grip2_sub', -1);
+    sw(GRIP_SWITCH, 1);
+    const t = turn('grip2_main', 1);
+    ok(t.codes.length === 0 && !!t.unread, `${MODEL} the grip gone again: ${show(t.codes)}, ${t.unread}`);
+  } else ok(MODEL === 'E147', `${MODEL}: no grip 2 dial wired`);
+
+  // Movie
+  if (MODEL === 'E147') sw('still_movie', 1); else sw('mode_dial', names.indexOf('MOVIE'));
+  idle(1000);
+  ok(get('MODE_MOVIE') === 1 && lab.state() === SHOOTING, `${MODEL} Movie: MODE_MOVIE ${get('MODE_MOVIE')}, ${gui()}`);
+  const AV = 'MODE_APERTURE_MOVIE', TV = 'MODE_SHUTTER_MOVIE', first = get('MODE_EXPOSE');
+  if (first === 76) pair('Movie P', EXP, EXP); else ok(false, `${MODEL} Movie: MODE_EXPOSE ${first}, want 76`);
+  if (lab143) {
+    for (const [e, mainSet, subSet] of [[77, AV, EXP], [89, TV, EXP], [90, TV, AV]]) { set('MODE_EXPOSE', e); pair(`Movie, MODE_EXPOSE ${e}`, mainSet, subSet); }
+    set('MODE_EXPOSE', 76);
+    sw('lever', 0); set('MODE_MOVIE_LEVER_SWITCH_TYPE', 8);
+    // the four CHANGE settings of 76 name MODE_MIC_LEVEL (650), which the application steps itself, as 652 here
+    pair('Movie P, CHANGE', 'MODE_MIC_LEVEL_LINE_IN', 'MODE_MIC_LEVEL_LINE_IN', ['main', 'sub'], null);
+  }
+  pl.close_session?.();
+  return { checks, bad };
+}
+
+if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes('--functions')) {
+  const r = await dialFunctions();
+  const { MODEL } = await import('../src/fw/model.mjs');
+  console.log(`the dials in the menu, at Movie, the lever's set and the grip on ${MODEL}: ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  process.exit(r.bad.length ? 1 : 0);
+}
 if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes('--body')) {
   const r = await dialEncoderBody();
   const { MODEL } = await import('../src/fw/model.mjs');

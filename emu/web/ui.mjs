@@ -1,6 +1,7 @@
 // Shared browser UI for web/play.html (node HTTP host) and web/index.html (browser Web Worker host):
 // controls, keyboard/pointer/touch input, status/frame/audio loops, S-SCENE, Card/HDMI/tilt panel,
 // tabs, and ?selftest=1. Browser-only (no Node built-ins).
+import { frameSource, pictureSource } from '../src/lab/sources.mjs';
 
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -11,6 +12,14 @@ export function pcm16(b64) {
   const s = atob(b64), out = new Int16Array(s.length >> 1);
   for (let i = 0; i < out.length; i++) out[i] = (s.charCodeAt(2 * i) | s.charCodeAt(2 * i + 1) << 8) << 16 >> 16;
   return out;
+}
+
+// What the frame and a taken picture are, in words (src/lab/sources.mjs), by the status's device and stand-ins in use:
+// the line under the status bar and the Card panel's note
+export function showSources(s, get = $) {
+  const used = s.stand_ins || [];
+  get('s-source').textContent = s.device ? 'What this picture is: ' + frameSource(s.device === 'evf' ? 'evf' : 'tft', used.includes('S-SCENE')) : '';
+  get('card-source').textContent = pictureSource(used);
 }
 
 // The Card panel: open it, wait for the initial read (refs/volume.mjs), exercise Read the card and Take out / Put in

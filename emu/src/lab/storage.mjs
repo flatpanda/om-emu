@@ -317,10 +317,18 @@ export class Storage {
   // card in the slot. The words are the expander driver's, which does not run in the lab (S-IOEXP): a bit that no
   // longer holds what the lab wrote was written by the firmware, and the session stops. A body whose detect reads
   // UI_IN's level alone (pins null: E139, E134, E125) has no pin: its detect follows the card switches' levels in
-  // S-KEYBITS' image, which the session sets (play.mjs card_switch)
+  // S-KEYBITS' image, which the session sets (play.mjs card_switch). With H-IOEXPTASK the pins are the chip's, which the
+  // card switches' levels move (play.mjs gio_push), and the driver fills the shadow: checked here, nothing written
   detect_pins() {
     const sim = this.lab.sim, pins = this.f.slots.detect.pins;
     if (pins === null) return;
+    if (this.s.ioexp_task) {
+      pins.forEach(([word, bit], i) => {
+        const level = this.card_of(i)?.present ? 0 : PIN_NO_CARD;
+        if (((sim.u32(word) >>> bit) & 1) !== level) throw new StorageError(`S-SDCARD: slot ${i + 1}'s card-detect pin (${h8(word)} bit ${bit}) reads ${1 - level} in the IO expander's input shadow, not its card's ${level}`);
+      });
+      return;
+    }
     if (this.pins) pins.forEach(([word, bit], i) => {
       if (((sim.u32(word) >>> bit) & 1) !== this.pins[i]) throw new StorageError(`S-SDCARD: slot ${i + 1}'s card-detect pin (${h8(word)} bit ${bit}) no longer reads ${this.pins[i]}: the firmware wrote the IO expander's input shadow`);
     });
@@ -549,7 +557,8 @@ export class Storage {
   rec_picture(bytes, [drive, drive2] = [DRIVE], mode = 0) {
     const files = this.rec.record(bytes, drive, drive2, mode);
     for (const [i, file] of files.entries()) {
-      this._slot(i ? drive2 : drive).next_file = file.number + 1;
+      // (a RAW picture's one or two files name their drive: both on the first)
+      this._slot(file.drive ?? (i ? drive2 : drive)).next_file = file.number + 1;
       this.files.push(file);
       this.log.push(['rec', `${file.path}: ${file.size} bytes (header ${file.header}) from cluster ${file.cluster}, dated '${file.date}'`]);
     }

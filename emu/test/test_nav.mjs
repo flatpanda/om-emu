@@ -13,7 +13,11 @@
 //               E143's 226, E146's 227, E148's 234, E147's 232) read tab 7, page 1 of 6, row 0 after OPEN, row 1
 //               after DOWN, page 2 row 0 after RIGHT; on the 15 Menu_Viewer bodies the Menu_Viewer's info record
 //               (VIEWER_RECORDS, decode_viewer; finding 164) reads tab #0 row null after OPEN, tab #1 row null with
-//               other labels after DOWN, tab #1 row 0 on layer 1 after RIGHT, page and pages null; the menu's
+//               other labels after DOWN, tab #1 row 0 on layer 1 after RIGHT, page and pages null; there too the
+//               Custom Menu's sub-tabs (finding 167): none on its tab, RIGHT and eight DOWNs read sub-tab 0 to 8 (E145
+//               has eight; pages of eight, of seven on LIST_BODIES), each under a title of its own, the token
+//               SUBTAB:1 comes back to sub-tab 1 and its title, LEFT leaves them; the controls: the last one's record
+//               with its scroll word 0 reads another place, and SUBTAB on another tab is an error; the menu's
 //               texts are drawn and its frame differs from the start's (on SYNC_HELD's bodies since nav releases the
 //               display sync, S-DISPSYNC); DOWN keeps the menu's state and changes the frame; MENU, MENU end at
 //               the closed state 0x0104. The control, on a body whose map is shifted (OPEN's index not E143's): E143's
@@ -66,6 +70,10 @@ export const MENU_RECORDS = { E143: 226, E146: 227, E147: 232, E148: 234 };
 // the Menu_Viewer's info record of the other 15 (src/fw/facts.mjs menuViewerRecord, src/lab/nav.mjs decode_viewer;
 // docs/model-survey.md finding 164): its variable, 47 on E142 and E140, 49 on the others (D)
 export const VIEWER_RECORDS = Object.fromEntries(NAV_BODIES.filter((m) => !Object.hasOwn(MENU_RECORDS, m)).map((m) => [m, ['E142', 'E140'].includes(m) ? 47 : 49]));
+// the bodies whose Custom Menu lists its sub-tabs as the page's rows, not in a column (decode_viewer, finding 167)
+export const LIST_BODIES = ['E122', 'E118', 'E120'];
+// the last sub-tab the test walks to: the ninth, or the body's last (E145: eight, A to H, X)
+const SUB_TABS = { E145: 7 };
 export const NO_TIME_STOPS = ['E146', 'E147', 'E125', 'E122', 'E145', 'E129', 'E132', 'E118', 'E120'];
 const OPEN_MESSAGE = 0x9624, CLOSED = 0x0104;
 
@@ -141,6 +149,28 @@ export async function navSession() {
       const g = nav.step('RIGHT'), md = d.state.menu, mg = g.state.menu;
       ok(md?.tab_index === 1 && md.cursor_row === null && md.layer === 0 && show(md.labels) !== show(m0?.labels) && mg?.tab_index === 1 && mg.cursor_row === 0 && mg.layer === 1,
         `${MODEL}: the menu fields follow DOWN (${show(vf(md))}, other labels) and RIGHT (${show(vf(mg))})`);
+      // the Custom Menu's sub-tabs: its tab by its title, RIGHT and eight DOWNs, SUBTAB back
+      const list = LIST_BODIES.includes(MODEL), n = list ? 7 : 8, last = SUB_TABS[MODEL] ?? 8;
+      let t = nav.step('LEFT');
+      for (let k = 0; k < 6 && !t.texts.includes('Custom Menu'); k++) t = nav.step('DOWN');
+      ok(t.texts.includes('Custom Menu') && t.state.menu.sub_tab === null && t.state.menu.layer === 0, `${MODEL}: the Custom Menu's tab reads no sub-tab (tab #${t.state.menu.tab_index}, ${show(t.state.menu.sub_tab)})`);
+      // what names the sub-tab on the screen: the title (A1. AF/MF), or in the list the row's label record
+      const name = (x) => (list ? show(x.state.menu.sub_tab === null ? null : [x.state.menu.sub_page, x.state.menu.cursor_row]) : x.texts.find((y) => /^[A-Z][0-9]?\. /.test(y)));
+      const seen = [nav.step('RIGHT')];
+      for (let k = 1; k <= last; k++) seen.push(nav.step('DOWN'));
+      ok(seen.every((x, k) => x.state.menu.sub_tab === k && x.state.menu.sub_page === Math.floor(k / n) && x.state.menu.layer === 1 && x.state.menu.cursor_row === (list ? k % n : null)),
+        `${MODEL}: RIGHT and ${last} DOWNs read sub-tabs 0 to ${last} (${show(seen.map((x) => [x.state.menu.sub_tab, x.state.menu.sub_page, x.state.menu.cursor_row]))})`);
+      const names = seen.map(name);
+      ok(!names.includes(undefined) && new Set(names).size === last + 1 && (list || names[0].startsWith('A')), `${MODEL}: each sub-tab has a name of its own (${show(names)})`);
+      const raw = nav.lab.var226.slice(), v = nav.lab.menu_record.viewer;
+      raw.fill(0, v.sub.scroll, v.sub.scroll + 2);
+      ok(N.decode_viewer(raw, v).sub_tab !== last, `${MODEL}: control: sub-tab ${last}'s record with its scroll word 0 reads ${N.decode_viewer(raw, v).sub_tab}`);
+      const back = nav.step('SUBTAB:1'), drawn = back.texts.filter((y) => /^[A-Z][0-9]?\. /.test(y));
+      ok(back.state.menu.sub_tab === 1 && back.indices.length === 2 * (last - 1) && (list || drawn[drawn.length - 1] === names[1]), `${MODEL}: SUBTAB:1 comes back to sub-tab 1 (${show([back.state.menu.sub_tab, back.indices.length, drawn])})`);
+      const left = nav.step('LEFT'), other = nav.step('UP');
+      let refused = null;
+      try { nav.step('SUBTAB:0'); } catch (e) { refused = e.message; }
+      ok(left.state.menu.sub_tab === null && other.state.menu.sub_tab === null && /SUBTAB:0: RIGHT reads sub-tab null/.test(refused ?? ''), `${MODEL}: LEFT leaves the sub-tabs; control: SUBTAB on tab #${other.state.menu.tab_index} is refused (${refused?.slice(0, 120)})`);
     } else if (want !== null) {
       const g = nav.step('RIGHT'), md = d.state.menu, mg = g.state.menu;
       ok(md?.page === 1 && md.cursor_row === 1 && mg?.tab_id === MM.SETUP_TAB && mg.page === 2 && mg.cursor_row === 0 && show(mg.labels) !== show(md.labels),

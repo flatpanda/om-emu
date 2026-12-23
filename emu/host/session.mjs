@@ -41,7 +41,10 @@
 //   lines: the patched firmware, the patch audit, the kept state, the card), onRecord(record) (each step's record as
 //   it ends, in step order: a debug stop's record ends at the stop, before the records of the tokens run there),
 //   atStop(record) (a debug stop's tokens for a lone step(): called at the stop and after each token run there, it
-//   returns the next token's text, 'resume' to let the firmware go on, or null to end the run at the stop).
+//   returns the next token's text, 'resume' to let the firmware go on, or null to end the run at the stop),
+//   goOn true (for a caller that decides each token from the last record, bin/mcp.mjs: a failed step does not end the
+//   session while the camera still runs, and after a lab error a restart token starts a new one; the record's ok and
+//   error and the summary's ok, failed (the first failure) and errors are as without it; absent: the run ends there).
 // It throws TokenError (a usage error) or SessionRefused (an option refused: a patch, the nvram file, a --card-put, an
 // --out it cannot make; a local file a step cannot write is that step's failure, 'FILE: cannot write it (CODE)');
 // a lab error during the boot is the first step's failure, not a throw.
@@ -54,7 +57,8 @@
 // Traces and stops (the live debug route's probe, break and watch ops, src/debug/live.mjs; the armed sets are the
 // script's: sent whole at each trace: or break: token and again after each restart): trace:PC[,PC...] and
 // trace:mem:ADDR:LEN[:r|w|rw] record each hit while later steps run (a step's record: hits, the first HITS_PER_STEP,
-// hits_dropped, hit_counts), trace:off disarms; break:PC[,PC...] and break:mem:ADDR:LEN[:r|w|rw] stop the firmware
+// hits_dropped, hit_counts), trace:off disarms; trace:PC@N records core N's arrivals alone (a stop holds CPU 0 only, so
+// break: takes none); core:N reads native CPU 1, 2 or 3 (the route's core op); break:PC[,PC...] and break:mem:ADDR:LEN[:r|w|rw] stop the firmware
 // inside the step that meets one (its record: stopped), where only the AT_STOP kinds run until resume, whose record
 // carries the rest of that step; break:off disarms. A run that ends at a stop (its tokens done) or fails there ends
 // with the firmware held (StopEnd unwinds the tick: nothing runs after the stop) and the summary's ended_at_stop.
@@ -113,7 +117,7 @@ export function validatePlayNative(playNative) {
 }
 class StopEnd extends Error {}          // unwinds a held debug stop at the script's end or a failure there
 // the steps that run at a debug stop (the firmware held inside a tick): reads, pokes, checks, the card, arming, resume
-const AT_STOP = new Set(['read', 'dump', 'write', 'call', 'setting', 'expect', 'card-ls', 'card-get', 'exif', 'shot', 'trace', 'break', 'resume']);
+const AT_STOP = new Set(['read', 'dump', 'write', 'call', 'setting', 'expect', 'card-ls', 'card-get', 'exif', 'shot', 'core', 'trace', 'break', 'resume']);
 
 // ---- the token grammar (firmware-free) --------------------------------------------------------------------------
 // A script's text as tokens: '#' at a token's start comments out the rest of its line; tokens are separated by white
@@ -144,7 +148,7 @@ const PLAY_TOKEN = /^(?:(?:WAIT|WAIT_UNTIL|EV|SET|CLOCK|GET|XCALL|WINDOWS):\S+|O
 // play's tokens that are harness inputs, not the camera's (the summary lists them): a GUI event posted, a setting
 // set through its native setter, the clock set, a native call of the lab's
 const HARNESS_TOKEN = /^(?:EV:|SET:|CLOCK:|XCALL:|OPEN$|CLOSE$)/;
-const RESERVED = ['wait', 'hold', 'tilt', 'switch', 'restart', 'shot', 'read', 'dump', 'write', 'call', 'setting', 'exif', 'expect', 'trace', 'break', 'resume'];
+const RESERVED = ['wait', 'hold', 'tilt', 'switch', 'restart', 'shot', 'read', 'dump', 'write', 'call', 'setting', 'exif', 'expect', 'core', 'trace', 'break', 'resume'];
 // a setting as a token gives it: an id (decimal or 0x) or a name of the firmware's own (MODE_MOVIE), resolved per body
 // by openSession (src/fw/setnames.mjs; the names read from the user's firmware, host/setnames.mjs)
 const SETTING = '(?:\\d+|0x[0-9a-fA-F]+|[A-Z][A-Z0-9_]*)';
@@ -162,6 +166,16 @@ const addrOf = (t, s, what) => {
   const v = intValue(s);
   if (v === null || v < 0 || v > 0xffffffff) throw new TokenError(`${t}: ${what} ${JSON.stringify(s)} is not a 32-bit address`);
   return v;
+};
+// a trace: or break: token's PC[@N]: the pc, or {pc, core}; break: holds CPU 0 alone
+const pcOf = (t, s, kind) => {
+  const m = /^(.*)@([^@]*)$/.exec(s), pc = addrOf(t, m ? m[1] : s, 'the pc');
+  if (!m) return pc;
+  const core = /^[0-3]$/.test(m[2]) ? Number(m[2]) : null;
+  if (core === null) throw new TokenError(`${t}: the core ${JSON.stringify(m[2])} is not 0..3`);
+  if (kind === 'trace') return { pc, core };
+  if (core !== 0) throw new TokenError(`${t}: a debug stop holds CPU 0 alone; trace:${m[1]}@${core} records core ${core}'s arrivals`);
+  return pc;
 };
 const hexOf = (t, s) => {
   if (!/^(?:[0-9a-fA-F]{2})+$/.test(s)) throw new TokenError(`${t}: ${JSON.stringify(s)} is not hex bytes (an even number of hex digits)`);
@@ -226,14 +240,14 @@ export function parseToken(t) {
       const n = intValue(m[7]);
       if (m[1] !== 'trace') throw new TokenError(`${t}: stack=N is trace's (a stop's read: reads the stack there)`);
       if (n === null || n < 1 || n > STACK_WORDS) throw new TokenError(`${t}: stack=${m[7]} is not 1..${STACK_WORDS} words`);
-      return step('trace', { pcs: m[6].split(',').map((a) => addrOf(t, a, 'the pc')), stack: n });
+      return step('trace', { pcs: m[6].split(',').map((a) => pcOf(t, a, 'trace')), stack: n });
     }
-    if (m[6] !== undefined) return step(m[1], { pcs: m[6].split(',').map((a) => addrOf(t, a, 'the pc')) });
+    if (m[6] !== undefined) return step(m[1], { pcs: m[6].split(',').map((a) => pcOf(t, a, m[1])) });
     const len = intValue(m[4]), lo = addrOf(t, m[3], 'the address');
     if (len === null || len < 1 || lo + len > 2 ** 32) throw new TokenError(`${t}: the length ${JSON.stringify(m[4])} is not 1.. bytes within 32 bits`);
     return step(m[1], { mem: { addr: lo, len, kind: m[5] ?? 'w' } });
   }
-  if ((m = /^(trace|break):/.exec(t))) throw new TokenError(`${t}: ${m[1]}:PC[,PC...]${m[1] === 'trace' ? '[:stack=N]' : ''}, ${m[1]}:mem:ADDR:LEN[:r|w|rw] or ${m[1]}:off`);
+  if ((m = /^(trace|break):/.exec(t))) throw new TokenError(`${t}: ${m[1]}:PC[,PC...]${m[1] === 'trace' ? '[:stack=N]' : ''}, ${m[1]}:mem:ADDR:LEN[:r|w|rw] or ${m[1]}:off${m[1] === 'trace' ? ' (PC@N: core N)' : ''}`);
   if ((m = /^dump:([^:]+):([^:]+):(.+)$/.exec(t))) {   // dump:ADDR:LEN:FILE: LEN bytes from ADDR into FILE (under --out)
     const len = intValue(m[2]), lo = addrOf(t, m[1], 'the address');
     if (len === null || len < 1 || len > DUMP_MAX) throw new TokenError(`${t}: the length ${JSON.stringify(m[2])} is not 1..${DUMP_MAX} bytes`);
@@ -241,6 +255,8 @@ export function parseToken(t) {
     return step('dump', { addr: lo, len, file: m[3] });
   }
   if ((m = /^dump(?::|$)/.exec(t))) throw new TokenError(`${t}: dump:ADDR:LEN:FILE (LEN 1..${DUMP_MAX} bytes)`);
+  if ((m = /^core:([1-3])$/.exec(t))) return step('core', { core: Number(m[1]) });
+  if (/^core(?::|$)/.test(t)) throw new TokenError(`${t}: core:1, core:2 or core:3 (CPU 0's registers are in a stop's record)`);
   if (t === 'resume') return step('resume');
   if ((m = /^card:(out|in)(?::([12]))?$/.exec(t))) return step('card', { action: m[1] === 'out' ? 'remove' : 'insert', slot: Number(m[2] ?? 1) });
   if (/^card:/.test(t)) throw new TokenError(`${t}: card:out or card:in, :2 for the second slot`);
@@ -257,7 +273,7 @@ export function parseToken(t) {
     return step('dial', { id: m[1], detents: n });
   }
   if (new RegExp(`^${ID}$`).test(t)) return step('press', { id: t });
-  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], shot:FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, exif:DOS, expect:..., trace:PC[,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume)`);
+  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], shot:FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, exif:DOS, expect:..., trace:PC[@CORE][,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume, core:N)`);
 }
 // A call:@FILE token's request: the file's text (name: the file, for the refusals) as a JSON object of the call op's
 // fields (CALL_FILE_KEYS; src/debug/call.mjs checks their values), else TokenError
@@ -304,7 +320,7 @@ export function stepInputs(st, settle = SETTLE_MS) {
     case 'hold': return [key(st.id, 'down'), ...wait(st.ms), key(st.id, 'up'), ...wait(settle)];
     case 'edge': return [key(st.id, st.action)];
     case 'display': return [key(st.id, 'down'), ...wait(settle)];      // a display control's press (openSession: lv, eye)
-    case 'dial': return [{ type: 'dial', id: st.id.replace(/_dial$/, ''), detents: st.detents }, ...wait(settle)];   // the Player's dial ids: main, sub
+    case 'dial': return [{ type: 'dial', id: st.id.replace(/_dial$/, ''), detents: st.detents }, ...wait(settle)];   // the Player's dial ids: main, sub, grip2_main, ...
     case 'wait': return wait(st.ms);
     case 'token': return [{ type: 'token', token: st.token }];
     case 'switch': return [{ type: 'switch', id: st.id, ...('value' in st ? { value: st.value } : { step: st.by }) }, ...wait(settle)];
@@ -333,7 +349,7 @@ export function expectFails(e, got) {
   }
   if (e.what === 'setting') {
     const r = got.setting(e.id ?? e.setting);
-    return (r.value === e.value) === (e.op === '=') ? null : `setting ${r.id}${r.name ? ` (${r.name})` : ''} reads ${r.value}, want ${e.op === '=' ? '' : 'anything but '}${e.value}`;
+    return (r.value === e.value) === (e.op === '=') ? null : `setting ${r.id}${r.name ? ` (${r.name})` : ''} reads ${r.value}${r.value_name ? ` (${r.value_name})` : ''}, want ${e.op === '=' ? '' : 'anything but '}${e.value}`;
   }
   if (e.what === 'card') return got.card(e.path) ? null : `no ${e.path} on the card`;
   if (e.what === 'standin') return got.standins.includes(e.name) ? null : `${e.name} is not among the stand-ins in use`;
@@ -387,7 +403,7 @@ export async function openSession(o = {}) {
   const { cpuFaultMode, cpuFaultsDoc, cpuFaultCounts, resetCpuFaultHits } = await import('../src/core/cpufaults.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { INSN_NS_DEFAULT } = await import('../src/dev/sched.mjs');
-  const { codePc, notationOf } = await import('../src/debug/live.mjs');
+  const { codePc, notationOf, pcLabel } = await import('../src/debug/live.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { BY_ID, controlId } = await import('../src/lab/play.mjs');
   const { BODY_ALIASES } = await import('../src/lab/playui.mjs');
@@ -420,7 +436,7 @@ export async function openSession(o = {}) {
       const aliases = Object.keys(BODY_ALIASES[MODEL] ?? {});
       throw new TokenError(`${st.text}: ${MODEL} has no control ${JSON.stringify(rawId)} (${[...BY_ID.keys()].filter((k) => !k.startsWith('fw_')).concat(aliases).join(', ')}, fw_<code>)`);
     }
-    if (st.kind === 'dial' && BY_ID.get(id).kind !== 'dial') throw new TokenError(`${st.text}: ${id} is not a dial (main_dial, sub_dial)`);
+    if (st.kind === 'dial' && BY_ID.get(id).kind !== 'dial') throw new TokenError(`${st.text}: ${id} is not a dial (${[...BY_ID.values()].filter((c) => c.kind === 'dial').map((c) => c.id).join(', ')})`);
     // a display control (lv, eye): the Player switches the display at its key's down and takes no up (player.mjs), so
     // the token is the down and the settle (a toggle); an edge or a hold of it is refused
     if (id !== undefined && BY_ID.get(id).kind === 'display' && ['press', 'hold', 'edge'].includes(st.kind)) {
@@ -583,6 +599,8 @@ export async function openSession(o = {}) {
   // where a held stop's tokens come from (run()'s list; else options.atStop), the records completed
   const traced = { pcs: [], mem: [], stack: new Map() }, stops = { pcs: [], mem: [] }, armedLog = [], hitTotals = new Map(), completed = new WeakSet();
   let hitsDropped = 0, stopCount = 0, running = null, held = null, ended = null, source = null, stopError = null;
+  // the camera cannot run on: a lab error, or a host error inside a call: (the phase stays, the machine refuses to run)
+  const stopped = () => pl?.phase === 'error' || (pl?.session?.lab?.sim?.m?.failed?.() ?? null) !== null;
   const fail = (rec, message) => { rec.ok = false; rec.error = message; failed ??= { step: rec.step, token: rec.token, message }; errors.push(`step ${rec.step} (${rec.token}): ${message}`); };
   const labMessage = () => pl?.error?.message ?? 'the session stopped';
   // the OSD engine's refusals since the last record ({NAME: count}, src/dev/engine.mjs failures), or null; the firmware
@@ -728,10 +746,10 @@ export async function openSession(o = {}) {
     records.push(rec);
     running = rec;
     try {
-      if (failed) throw new SessionRefused(`the run failed at step ${failed.step}`);
+      if (failed && !(o.goOn && (st.kind === 'restart' || !stopped()))) throw new SessionRefused(`the run failed at step ${failed.step}`);
       if (ended) throw new SessionRefused(`the run ended at the debug stop of step ${ended.step}`);
       if (held && !AT_STOP.has(st.kind)) {
-        throw new SessionRefused(`${st.text}: at a debug stop only read:, dump:, write:, call:, expect:, card-ls, card-get:, exif:, shot:, trace:, break:, setting: and resume run (the firmware is held inside a tick); resume first`);
+        throw new SessionRefused(`${st.text}: at a debug stop only read:, dump:, write:, call:, expect:, card-ls, card-get:, exif:, shot:, trace:, break:, setting:, core: and resume run (the firmware is held inside a tick); resume first`);
       }
       if (st.kind === 'restart') {
         const positions = pl?.phase === 'off' ? pl.off_positions : null;    // after power:off; else a battery pull, a fresh start
@@ -743,7 +761,10 @@ export async function openSession(o = {}) {
         if (pl.phase === 'error') fail(rec, labMessage());
         else if (traced.pcs.length || traced.mem.length || stops.pcs.length || stops.mem.length) sendArmed(rec, true, true);   // the script's traces and stops, on the new session
       } else if (st.kind === 'trace' || st.kind === 'break') arm(st, rec);
-      else if (st.kind === 'resume') {
+      else if (st.kind === 'core') {
+        const { id: _id, ok: _ok, ...core } = debugOp('core', { core: st.core });
+        rec.core = core;
+      } else if (st.kind === 'resume') {
         if (!held) throw new SessionRefused('resume: the session is not at a debug stop');
       } else if (st.kind === 'shot') {
         if (!frame) throw new SessionRefused('no frame published yet in this session');
@@ -767,10 +788,11 @@ export async function openSession(o = {}) {
         Object.assign(rec, { path: x.path, exif: x.fields });
       } else if (st.kind === 'expect') {
         const e = st.expect;
+        let read = null;                           // what expect:setting: read, for its record
         const why = expectFails(e, { gui: pl?.session ? (pl.publish_status(), pl.status_doc.gui_name ?? null) : null, mem: memHex,
           card: (p) => find(p), exif: (p) => exifOf(p)?.fields ?? null, standins: pl ? pl.stand_ins_in_use() : [],
-          setting: (v) => debugOp('setting', { setting: v }).setting });
-        if (e.what === 'setting') rec.setting = { id: e.id, name: e.name };
+          setting: (v) => (read = debugOp('setting', { setting: v }).setting) });
+        if (e.what === 'setting') rec.setting = { id: e.id, name: e.name, ...(read ? { value: read.value, value_name: read.value_name ?? null } : {}) };
         rec.expect = e.what;
         if (why !== null) fail(rec, `expect failed: ${why}`);
       } else {
@@ -803,8 +825,8 @@ export async function openSession(o = {}) {
         if (st.kind === 'token' && HARNESS_TOKEN.test(st.token)) harness.push({ step: rec.step, token: st.token });
         // play's GET: and SET: (by id or by name): the setting with its name, and what the Player's record read
         if (st.kind === 'token' && st.setting && rec.ok) {
-          const got = last?.record?.get ?? last?.record?.set ?? null;
-          rec.setting = { id: st.setting.id, name: st.setting.name, ...(got ? { value: got.read_back ?? got.value } : {}) };
+          const got = last?.record?.get ?? last?.record?.set ?? null, value = got ? got.read_back ?? got.value : null;
+          rec.setting = { id: st.setting.id, name: st.setting.name, ...(got ? { value, value_name: namesOr()?.valueName(st.setting.id, value) ?? null } : {}) };
         }
       }
     } catch (e) {
@@ -844,7 +866,7 @@ export async function openSession(o = {}) {
   // ---- traces and stops (trace:, break:, resume): the live debug route's probe, break and watch ops on the
   // session's Player (src/debug/live.mjs), the script's armed sets sent whole at each change and after each restart
   const label = (w) => `${h8(w.addr)}+${w.len}:${w.kind}`;
-  const describe = () => ({ trace: { pcs: traced.pcs.map((pc) => h8(notationOf(pc))), mem: traced.mem.map(label),
+  const describe = () => ({ trace: { pcs: traced.pcs.map(pcLabel), mem: traced.mem.map(label),
       ...(traced.stack.size ? { stack: Object.fromEntries([...traced.stack].map(([pc, n]) => [h8(notationOf(pc)), n])) } : {}) },
     break: { pcs: stops.pcs.map((pc) => h8(notationOf(pc))), mem: stops.mem.map(label) } });
   const debugOp = (op, body) => {
@@ -872,8 +894,8 @@ export async function openSession(o = {}) {
     if (st.kind === 'break' && !st.off && !source && !o.atStop) throw new SessionRefused('break: a debug stop runs the script\'s next tokens where it is held: run() (bin/session.mjs) or options.atStop gives them, a lone step() does not');
     if (st.off) { set.pcs = []; set.mem = []; set.stack?.clear(); } else {
       for (const a of st.pcs ?? []) {
-        const pc = codePc(a, 'pc');
-        if (!set.pcs.includes(pc)) set.pcs.push(pc);
+        const pc = codePc(a.pc ?? a, 'pc'), x = a.core === undefined ? pc : { pc, core: a.core };
+        if (!set.pcs.some((y) => pcLabel(y) === pcLabel(x))) set.pcs.push(x);
         if (set.stack) { if (st.stack) set.stack.set(pc, st.stack); else set.stack.delete(pc); }   // the pc's last trace: token's stack=
       }
       if (st.mem) set.mem.push(st.mem);
@@ -975,6 +997,7 @@ export async function openSession(o = {}) {
       return res;
     },
     status: () => pl.status_doc,
+    stopped,
     summary,
     close: () => {
       if (closed) return summary();

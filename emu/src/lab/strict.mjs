@@ -12,7 +12,7 @@
 //                   found none into the image (their report)
 //   cave-store      a store into a range the patch made the boot load: a section's range from its stock end to the
 //                   end its end word holds in the patched image, where the patch raised that word (caduceus-om3's
-//                   section 6, 0x60f49800..0x6103f000 on E147, their report). Known with the stock image at hand
+//                   section 6 on E147, 0xf5800 bytes, their report). Known with the stock image at hand
 //                   (env.stockRom) whenever the build's section end words are read: from bootLoads in the loaded-ranges
 //                   mode (E143, E146, E147), or directly from fact sections.ends on the flash-copy family (E125, E130,
 //                   E133, E137, E140, E142) and when --loaded is off. There the patch keeps its own variables, so these

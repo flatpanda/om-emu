@@ -33,7 +33,7 @@
 //                                                            (src/lab/audio.mjs: seq, t_lab_ns, rate, channels,
 //                                                            frames, source, samples), the samples copied
 //                   {type: 'log', entries}                   the session-log entries as the Player flushes them
-//                   {type: 'progress', stage: 'setting-names', count, source, names, error}   the firmware's setting
+//                   {type: 'progress', stage: 'setting-names', count, source, names, unplaced, unchecked, error}   the firmware's setting
 //                                                            names (web/setnames.mjs: block 2 of the dropped .BIN),
 //                                                            names[id], or names null and error why not (no table in
 //                                                            the body's block 2, a boot from the cache); the live
@@ -48,7 +48,7 @@
 import { labFirmware, labNand } from '../src/fw/labfw.mjs';
 import { extractSource, decodeExtract } from '../src/fw/nand.mjs';
 import { expandImage, expandBlobs } from '../src/fw/expand.mjs';
-import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
+import { MODEL, MODEL_INFO, IMAGE_BASE, A } from '../src/fw/model.mjs';
 import { createHash } from '../src/util/sha256.mjs';
 import { PatchRefused, readPatchText, applyPatches, patchLayout } from '../src/fw/patch.mjs';
 import { Player } from '../src/lab/player.mjs';
@@ -66,7 +66,7 @@ import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { memoryCard, cardSectors, cardGiB } from '../src/lab/sdcard.mjs';
 import { LENSES } from '../src/lab/lenses.mjs';
 import { binSettingNames } from './setnames.mjs';
-import { SettingNameError } from '../src/fw/setnames.mjs';
+import { SettingNameError, DESCRIPTORS_E143, DEFAULTS_E143 } from '../src/fw/setnames.mjs';
 
 const wallClock = () => (performance.timeOrigin + performance.now()) / 1000;
 const post = (m, transfer = []) => postMessage(m, transfer);
@@ -92,7 +92,9 @@ async function firmware(file, { cache = true } = {}) {
     const nand = await labNand(read, fw.blocks, createHash, fw.res_load);
     lap('nand');
     let names = null, namesError = null;
-    try { names = await binSettingNames(read, fw.blocks, { model: MODEL, source: file.name }); } catch (e) {
+    // (the main code block as the .BIN holds it: the value names' index, and the check of the older bodies' ids)
+    const main = { image: fw.rom, base: IMAGE_BASE, descriptors: A(DESCRIPTORS_E143), defaults: A(DEFAULTS_E143) };
+    try { names = await binSettingNames(read, fw.blocks, { model: MODEL, source: file.name, main }); } catch (e) {
       if (!(e instanceof SettingNameError)) throw e;
       namesError = e.message;
     }
@@ -133,7 +135,7 @@ async function boot(msg) {
     const fw = await firmware(msg.file ?? null, { cache: msg.cache !== false });
     post({ type: 'progress', stage: 'firmware', from: fw.from, rom: fw.rom.length, res: fw.res.length, nand: fw.nand?.length ?? 0, manifest: fw.manifest, cache_error: fw.cacheError ?? null, T: fw.T });
     const names = fw.names;
-    post({ type: 'progress', stage: 'setting-names', count: names?.count ?? 0, source: names?.source ?? null, names: names?.names ?? null, error: fw.namesError });
+    post({ type: 'progress', stage: 'setting-names', count: names?.count ?? 0, source: names?.source ?? null, names: names?.names ?? null, unplaced: names?.unplaced ?? null, unchecked: names?.unchecked ?? null, error: fw.namesError });
     // a patch overlay (the page's Patch start option): on the verified stock blocks, after the cache took them
     let patch = null, patchRanges = null;
     if (msg.args?.patch) {

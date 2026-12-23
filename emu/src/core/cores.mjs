@@ -29,12 +29,16 @@
 // more; the lab reports it). A fault parks the core with its trap line. Any error the handler throws parks it too, with
 // the error kept (problem()), so that a firmware outcome on core 2 never stops core 0 mid-instruction.
 import { R, S, PC, PSW, admits, execInterrupt, trapLines } from './cpu.mjs';
-import { run, cutRun, coreInterp, setCoreInterp, setLocalPage, stepAny, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './interp.mjs';
+import { run, cutRun, coreInterp, setCoreInterp, setLocalPage, stepAny, probeStep, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './interp.mjs';
 import { Fault, K_RAM, U8, addRegion, allocWindow, markDirty, pageState, setPageState, dbgRead, dbgWrite } from './mem.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 const CORE_S = ['insns', 'irqReq', 'irqWait', 'kick', 'limit', 'fault'];
 export const CORE_PAGE = 0x0000, LOCAL_PAGE = 0x5000, CORE_ID = 0x8050;
+
+// one instruction at a stop of another core's (a halt or poll pc it goes on from, a stop its handler lets run): the
+// debugger's exec probes see it as they see run()'s, which returns at the breakpoint before it looks at them
+function stepOff() { probeStep(); stepAny(); }
 
 class Ctx {
   constructor(n) {
@@ -61,6 +65,10 @@ export class Cores {
     for (const n of others) this.ctx[n] = new Ctx(n);
     this.onStop = null;              // the stop handler of a core without its own (onStops)
     this.onStops = {};               // core -> its stop handler
+    // the debugger's exec probes at another core's stop (src/debug/debugger.mjs probes), or null: (pc, core) before the
+    // handler runs -> null, or a function called when the handler answered in place of the instruction ('go', a park);
+    // a 'step' meets the probes as an instruction (stepOff)
+    this.probeHook = null;
     this.stats = { turns: 0, insns: 0, switches: 0, halts: 0, wakes: 0, skipped: 0 };   // the second core's
     this.statsOf = { [second]: this.stats };
     for (const n of more) this.statsOf[n] = { turns: 0, insns: 0, switches: 0, halts: 0, wakes: 0, skipped: 0 };
@@ -245,7 +253,7 @@ export class Cores {
       c.halted = false; c.poll = null; visit = irq; resumed = false; st.wakes += 1;
       if (irq && c.halts.has(R[PC] >>> 0)) c.woken.add(R[PC] >>> 0);   // the handler's return here goes on (_turn)
       if (changed) {                                         // go on from the poll pc: off its breakpoint by a step
-        try { stepAny(); } catch (e) { if (!(e instanceof Fault)) throw e; return this._fault(c, e); }
+        try { stepOff(); } catch (e) { if (!(e instanceof Fault)) throw e; return this._fault(c, e); }
         used += 1; visit = true;
       }
     }
@@ -287,7 +295,7 @@ export class Cores {
         // back at a halt pc an interrupt woke it at (the handler's return, or a dispatch back to the halted task): the
         // halt is over, so the core goes on from it; any other arrival halts
         if (c.woken.delete(pc)) {
-          try { stepAny(); } catch (e) { if (!(e instanceof Fault)) throw e; return this._fault(c, e); }
+          try { stepOff(); } catch (e) { if (!(e instanceof Fault)) throw e; return this._fault(c, e); }
           used += 1; visit = true; continue;
         }
         c.halted = true; st.halts += 1; return { kind: 'halt', pc };
@@ -302,18 +310,20 @@ export class Cores {
           return { kind: 'halt', pc, poll: true };
         }
         c.pollSeen.set(pc, bytes);
-        try { stepAny(); } catch (e) { if (!(e instanceof Fault)) throw e; return this._fault(c, e); }
+        try { stepOff(); } catch (e) { if (!(e instanceof Fault)) throw e; return this._fault(c, e); }
         used += 1; visit = true; continue;
       }
       let act;
-      const h = this.onStops[c.n] ?? this.onStop;
+      const h = this.onStops[c.n] ?? this.onStop, answered = this.probeHook === null ? null : this.probeHook(pc, c.n);
       try { act = h ? h(pc, api) : 'park'; } catch (e) {
+        if (answered !== null) answered();
         this.problems.push(e); c.parked = `core ${c.n} at ${h8(pc)}: ${e.message}`;
         return { kind: 'parked', pc };
       }
+      if (answered !== null && act !== 'step') answered();
       if (act === 'go') { visit = true; continue; }
       if (act === 'step') {
-        try { stepAny(); } catch (e) { if (!(e instanceof Fault)) throw e; return this._fault(c, e); }
+        try { stepOff(); } catch (e) { if (!(e instanceof Fault)) throw e; return this._fault(c, e); }
         used += 1; visit = true; continue;
       }
       if (act !== 'park') throw new Error(`cores: onStop returned ${act}`);

@@ -22,6 +22,7 @@
 // the dial encoder block's registers and IRQ 318 (test_encoder.mjs encoderUnits, A-ENC-1),
 // the OSD engine's picture runs across a row end (test_osdwrap.mjs osdWrapUnits, A-BMPWRAP),
 // the imgpro unit's register file and fills (test_imgpro.mjs imgproUnits, S-IMGPRO),
+// the RAW codec's register file (test_raw.mjs cicUnits, S-CIC),
 // unit 11's register file (test_imgpro11.mjs imgpro11Units, S-IMGPRO11),
 // the image engine's emulator on the words fenykl's own Python ran (test_fenykl.mjs fenyklWordUnits),
 // unit 12's register file and the pipeline block's still mode (test_imgpro11.mjs stillUnits, S-IMGPRO12, S-PIPESTILL),
@@ -69,7 +70,7 @@
 // values (test_looks.mjs looksUnits), the look hooks' expectations from their source's tables (test_lookhooks.mjs
 // lookhooksUnits), the look code's readers and the halation pass's definition (test_lookcode.mjs lookcodeUnits), and
 // the caduceus-om3 release pins' checks on made-up folders (test_caduceus.mjs caduceusUnits), and the session's
-// card:out / card:in tokens (test_nocard.mjs nocardUnits), play's WAIT:ms in slices (test_waitslice.mjs waitSliceUnits), and the still's stage builders' read-set bookkeeping and
+// card:out / card:in tokens (test_nocard.mjs nocardUnits), the MCP server's protocol (test_mcp.mjs mcpUnits), play's WAIT:ms in slices (test_waitslice.mjs waitSliceUnits), and the still's stage builders' read-set bookkeeping and
 // pins (test_stages.mjs stagesUnits, A-STAGEJOB).
 // bin/test.mjs runs all of these too, with everything else (and checks that every unit imported here is called there).
 // Also here and there, the small units: the memory map's rules at addRegion (test_mem.mjs memUnits).
@@ -80,7 +81,7 @@
 // E-M1-Miii mods.json packs, --main's resource block and a container whose only change is its version field, on
 // made-up blocks (test_mods.mjs modsUnits).
 // The Stand-ins tab's rows: one for every label a session can report in use (test_standins.mjs standinsUnits).
-// What a picture is, said at the picture: the sentences and the two pages' copies (test_sources.mjs sourcesUnits).
+// What a picture is, said at the picture: the sentences and the two pages' use of them (test_sources.mjs sourcesUnits).
 // The lab's call on a synthetic block of hand-written functions (test_slice.mjs sliceUnits).
 // The interrupt routes of the IRQs several cores attach, their lookup and the INTC-call rule on hand-written bytes
 // (test_irqroute.mjs irqRouteUnits).
@@ -117,6 +118,7 @@ import { ems1Units } from '../test/test_ems1.mjs';
 import { encoderUnits } from '../test/test_encoder.mjs';
 import { osdWrapUnits } from '../test/test_osdwrap.mjs';
 import { imgproUnits } from '../test/test_imgpro.mjs';
+import { cicUnits } from '../test/test_raw.mjs';
 import { imgpro11Units, stillUnits } from '../test/test_imgpro11.mjs';
 import { fenyklWordUnits } from '../test/test_fenykl.mjs';
 import { jpegUnits, imgpipeUnits, decodedFitUnits } from '../test/test_imgpipe.mjs';
@@ -154,6 +156,7 @@ import { nvramUnits } from '../test/test_nvram.mjs';
 import { cardfsUnits, cardCliTests } from '../test/test_cardfs.mjs';
 import { sessionUnits } from '../test/test_session.mjs';
 import { setnamesUnits } from '../test/test_setnames.mjs';
+import { mcpUnits } from '../test/test_mcp.mjs';
 import { traceUnits } from '../test/test_trace.mjs';
 import { toolsUnits } from '../test/test_tools.mjs';
 import { looksUnits } from '../test/test_looks.mjs';
@@ -180,6 +183,7 @@ import { magnifyUnits } from '../test/test_magnify.mjs';
 import { sessionCliUnits } from '../test/test_session_cli.mjs';
 import { resPatchUnits } from '../test/test_respatch.mjs';
 import { debugCpu2Units } from '../test/test_debug_cpu2.mjs';
+import { coreInspectUnits } from '../test/test_coreinspect.mjs';
 import { webArgsUnits } from '../test/test_web_args.mjs';
 import { irqRouteUnits } from '../test/test_irqroute.mjs';
 
@@ -238,7 +242,7 @@ report('the touch INT\'s pin 110 in pin 108\'s group: high at reset, low raises 
 report('what a firmware file is: stock, another version, modified, unknown; --main on a .BIN container; the gate\'s reasons (src/fw/identify.mjs)', await identifyUnits());
 report('E-M1-Miii mods.json packs on the run-time image, --main\'s resource block, a container whose only change is its version field (test_mods.mjs)', modsUnits());
 report('the Stand-ins tab: a row for every label a session can report in use (src/lab/playapi.mjs standInRows)', await standinsUnits());
-report('what a picture is, said at the picture: the frame\'s and a taken picture\'s sentences, the pages\' copies (src/lab/sources.mjs)', await sourcesUnits());
+report('what a picture is, said at the picture: the frame\'s and a taken picture\'s sentences, the pages\' use (src/lab/sources.mjs)', await sourcesUnits());
 report('the lab\'s call on a synthetic block: derived frames, arguments, nested calls, the saved registers, typed faults (src/lab/hle.mjs HLE.call)', await sliceUnits());
 report('the scripted session: tokens, their Player inputs, the expects on fakes, bin/session.mjs\'s usage errors (host/session.mjs)', sessionUnits());
 report('the firmware\'s setting names: the block-2 table found by its form, its refusals, the lookups by id and name (src/fw/setnames.mjs)', setnamesUnits());
@@ -268,6 +272,7 @@ report('the EMS1 engine\'s register file: tables, images, results, completions, 
 report('the dial encoder block: the driver\'s words, the counters\' turns, the pending bits and IRQ 318, refusals (A-ENC-1)', encoderUnits());
 report('the OSD engine\'s picture runs across a row end: drawn as one stream, counted, the refusals kept (A-BMPWRAP)', osdWrapUnits());
 report('the imgpro unit\'s register file: the fills, their bytes and ends, refusals (S-IMGPRO)', imgproUnits());
+report('the RAW codec\'s register file: a run\'s end at the output limit, refusals (S-CIC)', cicUnits());
 report('unit 11\'s register file: the start pair, the end and its IRQ, refusals (S-IMGPRO11)', imgpro11Units());
 report('the image engine\'s emulator (src/dev/fenykl/) on fenykl\'s recorded words: notes and states as the Python\'s', fenyklWordUnits());
 report('unit 12\'s register file and the pipeline block\'s still mode: storage, the still\'s go kept, refusals (S-IMGPRO12, S-PIPESTILL)', stillUnits());
@@ -318,12 +323,14 @@ report('E147 AEL/AFL (0x120b) control wiring, H-ADINIT on E143, E146 and E147, a
 report('session CLI --cpu2 / --camapp / --play-native options (bin/session.mjs, host/session.mjs)', sessionCliUnits());
 report('resource-block (0101) patch extraction, diff and summary (src/fw/respatch.mjs)', resPatchUnits());
 report('live debug API cpu2 inspection op (src/debug/live.mjs)', debugCpu2Units());
+report('the native cores in the debug API: the core op, probes that name a core (src/debug/, src/core/cores.mjs)', await coreInspectUnits());
 report('browser player cpu2 / camapp / play_native URL args and session text (web/args.mjs, web/ui.mjs)', webArgsUnits());
 report('interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits());
 if (runFacts) {
   const fa = factsTests();
   report(`firmware facts (${fa.models} unpacked main blocks)`, fa);
 }
+report('MCP server: the protocol, the tools\' arguments, docs/mcp.md (bin/mcp.mjs)', await mcpUnits());
 const pu = purity();
 report('purity', { checks: pu.files, bad: pu.bad });
 console.log(bad ? `FAILED (${bad})` : 'all passed');

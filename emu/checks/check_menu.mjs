@@ -90,7 +90,7 @@ let ENV = null;
 const env = () => (ENV ??= labEnv({ resBlock: loadBlock(), ...(STATS ? { beginSession: () => ({ stats: STATS, attach() {}, close(hle, closeSim) { closeSim(); } }) } : {}) }));
 // OM_STATS (check_perf P6): sim.mjs's process-wide Stats, written as JSON at exit (insns, g_digest, seconds.c)
 const STATS = process.env.OM_STATS && isMainThread ? new Stats(createHash) : null;
-let REFS_LOADED = false;                  // refs/menuref.mjs, refs/font.mjs or refs/settings.mjs imported (D18)
+let REFS_LOADED = false;                  // a module of REFERENCE_MODULES imported (D18)
 
 export function sessions(mode) {
   if (mode === 'quick') return [['p1-en-A', 1, 'en', 'tft', 'skip', 1, null]];
@@ -151,7 +151,7 @@ function normalise_pass(lab, draws) {
   }
   return [texts, images, fills];
 }
-export const REFERENCE_MODULES = ['refs/menuref.mjs', 'refs/font.mjs', 'refs/settings.mjs'];
+export const REFERENCE_MODULES = ['refs/menuref.mjs', 'refs/font.mjs', 'refs/settings.mjs', 'refs/restrict.mjs'];
 
 export function run_lab(spec, mutant = null) {
   const [label, page, lang, device, u1, cursor, seed] = spec;
@@ -304,19 +304,29 @@ class Refs {
   static async load() {
     const MR = await import('../refs/menuref.mjs');
     const S = await import('../refs/settings.mjs');
+    const RS = await import('../refs/restrict.mjs');
     REFS_LOADED = true;
-    return new Refs(MR, S);
+    return new Refs(MR, S, RS);
   }
-  constructor(MR, S) {
+  constructor(MR, S, RS) {
     this.MR = MR;
     this.S = S;
+    this.RS = RS;
     this.settings = STORE === 'native' ? new S.Settings(loadImage(), { sha256: (b) => createHash('sha256').update(b).digest('hex') }) : null;
     this.cache = new Map();
   }
   store(seed, persisted = null) { return new StoreView(this.settings, seed, persisted); }
-  // the items canExecute restricts (refs/menuref.mjs INPUTS row_state_defaults): with the native store's defaults, none
-  // with the empty store
-  restricted() { return STORE === 'native' ? this.MR.RESTRICTED_DEFAULTS : new Set(); }
+  // the items canExecute restricts: with the native store refs/restrict.mjs's evaluation of the defaults under the
+  // session's writes and seed, in the menu lab's camera state (menu_state); none with the empty store (INPUTS
+  // row_state_defaults)
+  restricted(seed = null, persisted = null) {
+    if (STORE !== 'native') return new Set();
+    const { RawStore, Restrictions, isStateProperty, menu_state } = this.RS;
+    const written = [...(persisted ?? []), ...(seed ?? [])], state = menu_state(this.settings);
+    const props = new Map(written.filter(([id]) => isStateProperty(id)));            // 3009 and the like: no setting
+    const store = new RawStore(this.settings, new Map(written.filter(([id]) => !isStateProperty(id))));
+    return new Restrictions(this.settings, { store, state: { ...state, properties: { get: (id) => (props.has(id) ? props.get(id) : state.properties.get(id)) } } });
+  }
   get(lang, layout = 1) {
     const k = `${lang}/${layout}`;
     if (!this.cache.has(k)) this.cache.set(k, new this.MR.Reference({ lang, layout, image: loadImage(), block: loadBlock(), M, R }));
@@ -325,8 +335,8 @@ class Refs {
   model(s, kw = {}) {
     const ref = this.get(s.lang, s.evf_layout ? 0 : 1);
     const k = { ...kw };
-    if (!('restricted' in k)) k.restricted = this.restricted();
     const persisted = new Map((s.persist ?? []).map((x) => [x.id, x.value]));
+    if (!('restricted' in k)) k.restricted = this.restricted(s.seed, persisted);
     return [ref, ref.page(s.page, s.cursor, this.store(s.seed, persisted), undefined, k.restricted)];
   }
 }
@@ -725,7 +735,7 @@ export async function check(mode = 'default', write_notes = false) {
   for (const r of results) {
     if (r.cursor === 1) continue;
     const [ref, model] = models.get(r.label);
-    const base = ref.page(r.page, 1, refs.store(r.seed), undefined, refs.restricted());
+    const base = ref.page(r.page, 1, refs.store(r.seed), undefined, refs.restricted(r.seed));
     const diff = new Set();
     const n = Math.min(model.elements.length, base.elements.length);
     for (let i = 0; i < n; i++) if (!deepEqual(model.elements[i].toJSON(), base.elements[i].toJSON())) diff.add(model.elements[i].child);      // not a predicate: the elements that changed, compared whole with the allowed rows below
@@ -897,7 +907,7 @@ function negative_controls(refs, by, models, rasters) {
   const clone = (e, kw = {}) => new MR.Element(e.layer, e.kind, e.child, { ...e.data, ...kw });
   const els = model.elements;
   detected(els.map((e) => (e.kind === 'text' && e.child >= 62 && e.child <= 68 ? clone(e, { align: [0, e.data.align[1]] }) : e)), 'values left-aligned');
-  const nxt = ref.page(1, 1, refs.store(new Map([[21, 1]])), undefined, refs.restricted());
+  const nxt = ref.page(1, 1, refs.store(new Map([[21, 1]])), undefined, refs.restricted(new Map([[21, 1]])));
   detected(nxt.elements, 'value lookup takes the next list entry');
   detected(els.map((e) => (e.kind === 'text' && e.data.colour === 13 ? clone(e, { colour: 22 }) : e)), 'colour 22 for style 1');
   const shift = (e) => {
@@ -942,7 +952,7 @@ function negative_controls(refs, by, models, rasters) {
     const [r4] = models.get('p4-en-A');
     const keep = r4.bt_state;
     r4.bt_state = 1;
-    try { on('p4-en-A', r4.page(4, 1, refs.store(null), undefined, STORE === 'native' ? MR.RESTRICTED_DEFAULTS : new Set()).elements, 'Bluetooth state 1'); } finally { r4.bt_state = keep; }
+    try { on('p4-en-A', r4.page(4, 1, refs.store(null), undefined, refs.restricted()).elements, 'Bluetooth state 1'); } finally { r4.bt_state = keep; }
   }
   const b = by.get('p1-ja-B');
   if (b !== undefined) {

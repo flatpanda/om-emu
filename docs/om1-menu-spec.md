@@ -233,8 +233,8 @@ not derived from code, each tested by `check_menu`:
 | input | tag | value |
 |---|---|---|
 | paint-pass FILL colours | X | GUI layer 0/1/2: 127 / 255 / 31; source not traced |
-| row state s | D | 1 where canExecute of the row's item answers 0, else 0 (section 17; `row_items`); canExecute's answers are the input below; other tabs are refused (their answers are not observed; tab 5 page 1, cursor 3, draws labels in colours 22/25, styles 7/8) |
-| canExecute's answers | X | with the firmware defaults 0 for items 1131 (page 1 row 2, video Card Slot Settings) and 2031 (page 4 row 1, Bluetooth), rows from 0, 1 for every other Setup item (style 7, colour 22; style 8 under the cursor); with M5's empty store 1 for every item (`RESTRICTED_DEFAULTS`; the restriction table is not modelled, section 17) |
+| row state s | D | 1 where canExecute of the row's item answers 0, else 0 (section 17; `row_items`); canExecute's answers are computed from the store and a named camera state (section 19); for tabs other than Setup only the row states are predicted (`row_states`; tab 5 page 1, cursor 3, draws labels in colours 22/25, styles 7/8) |
+| canExecute's answers | D, X | with the firmware defaults 0 for items 1131 (page 1 row 2, video Card Slot Settings) and 2031 (page 4 row 1, Bluetooth), rows from 0, 1 for every other Setup item (style 7, colour 22; style 8 under the cursor); with M5's empty store 1 for every item (`RESTRICTED_DEFAULTS`, which `refs/restrict.mjs` computes, section 19) |
 | cursor row | D | `cursor_row(v, rows)` (section 17): v + 1 = 0 -> row 0; v = 0 -> the last row; else (v - 1) & 0xffff if below rows, else row 0; so v - 1 for 1..rows (X: page 2 (3 rows) 0 -> row 2 and 5 -> row 0, page 1 (6 rows) 7 -> row 0, rows from 0); a value that is not an integer is refused |
 | paint order, layer | I | per layer: the FILL, then visible children in index order; layer = descriptor +16 - 1 |
 | text box | I | (0, 0, w-1, h-1), origin = rect (x, y) |
@@ -268,7 +268,7 @@ Default matrix (native store since M6): pages 1-6 en (U1 A), page 6 ja (A), page
 | R1 | image placement in the rect | read (section 5) |
 | R2 | page bars | read (section 7) |
 | R3 | tab states | read (section 6/7) |
-| R4 | f read (1; 2 while a value popup is open, M6); s and the cursor rule read (section 17); canExecute's restriction rows not modelled (an input), other tabs refused | partly open |
+| R4 | f read (1; 2 while a value popup is open, M6); s and the cursor rule read (section 17); canExecute's restriction table read and evaluated (section 19); the camera state it reads is an input | closed but for item 3265 |
 | S-SEND | queue 10 cmd 10 from the menu entry dropped; the receiver's effect | open |
 | S-PROP | property 4513 for the GUI = the display device; the branch it selects | open (needed: without it nothing is shown) |
 | R5 | handlers `0x511bf596`, `0x511bf765`, `0x511bf7a2`, `0x511bf8d2` | read (sections 16, 18) |
@@ -641,17 +641,16 @@ page 2, v = 5 -> 0 (+68 = 6); page 2 with the empty store's 0 -> 2 (+68 = 1); pa
 style 8. Variable 226's cursor row and label styles equal the reference's on all eight sessions.
 
 **The reference.** `emu/refs/menuref.mjs` reads the rows' items from `0x614da31c` (`row_items`; it refuses kind 88,
-an item in `0x614db058` and a list that is not the label order), takes s from the items of `RESTRICTED_DEFAULTS`
-(`check_menu`'s native store; none with `--store empty`) and the cursor row from `cursor_row`; `Nav` enters a page
-on OPEN by the same rule and refuses OK on a Setup row whose item is restricted. check_menu group 0 pins the cursor
-rows of values 0, 4, 5, 7, -1 (and refuses 1.5 and null); `test_menurow.mjs` pins the rule's vectors (the units, in
-`bin/test-pure.mjs` too) and the sessions, with two controls: without the restricted items the reference mispredicts
+an item in `0x614db058` and a list that is not the label order), takes s from a set of items or a `Restrictions`
+(section 19; `check_menu`'s native store; none with `--store empty`) and the cursor row from `cursor_row`; `Nav` enters
+a page on OPEN by the same rule and refuses OK on a Setup row whose item is restricted. check_menu group 0 pins the
+cursor rows of values 0, 4, 5, 7, -1 (and refuses 1.5 and null); `test_menurow.mjs` pins the rule's vectors (the units,
+in `bin/test-pure.mjs` too) and the sessions, with two controls: without the restricted items the reference mispredicts
 pages 1 and 4, and v - 1 is not the lab's row for 0, 5 and 7.
 
-**Open.** canExecute's restriction rows are not modelled, so the restricted items are an input (X) per store; which
-of 2031's conditions restricts it is not read (1131's are in docs/hle-gaps/4.3.md). Other tabs stay refused: their
-items' answers are not observed. `0x511b5768`'s scroll term (pages over 7 rows; none on Setup), kind 88's variant 11
-and `0x51171ffc` are not read. The paint pass's FILL colours 127 / 255 / 31 remain observed only (section 10).
+**Open.** canExecute's table is read in section 19. `0x511b5768`'s scroll term (pages over 7 rows; none on Setup), kind
+88's variant 11 and `0x51171ffc` are not read. The paint pass's FILL colours 127 / 255 / 31 remain observed only
+(section 10).
 
 ## 18. Page 6's clock and Firmware Version rows (2026-12-14)
 
@@ -719,3 +718,99 @@ conversion `0x5005a59e` and the path for property 1468 != 0 (`0x50b574e1`, `0x50
 only: no time zone or world-time setting has been changed in a session. A date the API returns with year != 0 but month
 or day 0 cannot come from `0x5012b9ab`'s check and is not modelled. Children 125..131 (B+2086+28r) are written by
 neither handler and stay empty on page 6; who writes them is not traced.
+
+## 19. canExecute's restriction table (2026-12-22)
+
+Open until here: which rows of a menu page are grey was an input. Section 17 reads that the page builder stores s = 1
+where canExecute answers 0 for the row's item, and took the two Setup items it answers 0 for (1131, 2031) as observed
+(R4); other tabs were refused. The table is read here (D) and evaluated in `emu/refs/restrict.mjs`, and the firmware's
+own canExecute answers as the evaluation does for 188 of the 189 rows of tabs 1..7 compared (X,
+`emu/test/test_canexec.mjs`); it refuses the last, item 3265. E143 v1.9.
+
+**The query (D).** `0x50b01314` calls `0x50b7ae3f`, which is code, not the table:
+
+| step | code | what |
+|---|---|---|
+| own row | `0x50b7aeae`, `0x50b7e4b8` | the item's row in **`0x60e4bdcc`**, 637 x 12 bytes {u16 item, u32 list, u8 count}; the list is `count` condition numbers (u8), run in order through the functions `0x60e4ad9c`[n]; the first that answers non-zero restricts |
+| no row | `0x50b7e5b5` | the store's rule of the item's own id |
+| exclusive modes | `0x50b7ae66` | for an item of the 15 at `0x6035ea44` (477, 471, 266, 681, 1679, 1430, 770, 1320, 475, 90, 146, 140, 216, 404, 855) that is not restricted itself: every other mode its column of `0x6035ebb4` names and that is on (`0x50ab6dbd`: its setting differs from the off value in `0x6035ea80`) must be unrestricted too |
+
+Items 5093, 5100 and 5101 are asked per medium (`0x50b7aec5..0x50b7af16`); no row of tabs 1..7 has them.
+
+**The reasons (D).** A condition number is the reason. The kinds:
+
+| conditions | what |
+|---|---|
+| 0 | the store's rule (`0x50b7e680`) of the item, or of the setting `0x60e4e0f0` maps it to (5226 -> 1320, 5227 -> 1679, 5228 -> 266, 5229 -> 477, 5230 -> 1430, 5235 -> 855, 5239 -> 1139, 5243 -> 577, 5339 -> 31, 5355 -> 773) |
+| 22..28, 30..38, 41, 42, 46, 82..84, 111..120, 137..144, 146, 149, 156 | settings: the shooting mode 24, 26, 44 (1 = movie), 109, the shutter 4, 477, 471, 266, 681, 1679, 2030, 1129, ... |
+| 1..5, 8, 14..16, 53..56, 60..62, 122, 126, 129..131 | the busy word, the two slots' media status, mount state, media bits and image counts |
+| 45, 47..50, 57, 121, 135, 153 | other camera state (below) |
+| 64..81, 123 | parents: restricted when every child item's row restricts, asked from the last child on (`0x50b7e5f7`); 6, 7 and 9..12 are the two-slot form of it, with two children |
+
+**The store's rules (D).** `0x503c4be9(id, 2, 3200)` -> `0x503d217f`: 332 records of 20 bytes at `0x605e1004` {u16 id,
+u16 source, u32 cases, u16 count, two functions}; a case is {u32 terms, u16 count, u32 map, u16 count}, a term {u16
+property, s16 value, u32 fn}. The first case whose terms all hold decides, and restricts (256) when its map sends every
+value to one value (`0x503d2711..0x503d2743`). Terms 3327, 3438, 3439 and 3440 are computed (`0x503d72ba`,
+`0x503d230f`, `0x503d754f`, `0x503d7609`). 30 ids have a handler of their own (`0x605c9990`); of the menu's rows only
+3265 does.
+
+**The Setup rows with the defaults.** 1131: 15261 = 0 and 15262 = 0, the slots' media flags (hle-gaps/4.3.md). 2031:
+its rule `0x605e2760`, case 1 (from 0) of 4, 3031 = 0 and 3034 = 0; what writes those two properties is not read.
+
+**Camera state, not settings.** The evaluation takes it by name (`CAMERA_STATE`) and refuses, with the name, when an
+answer hangs on one it was not given:
+
+| name | what | menu lab (X) |
+|---|---|---|
+| properties | the ids 3000..9999 and 15000 up, and 10021; the rows read 3008, 3031, 3034, 3255, 3271, 4513, 15205, 15209, 15258, 15261, 15262, 15265, 15272, 15276, 15280, 15281, 15286 | 4513 = 1, the others 0 |
+| busy | word `0x6035e8a0` (condition 1) | 0 |
+| play_word | word `0x6035e9d4` | 0 |
+| media_status | words `0x60360bec`, `0x60360be4`, or the override `0x60360bf0` | 0, 0 (NO_MOUNT) |
+| mount_state | words `0x60360bfc`, `0x60360c08` | 0, 0 |
+| media_bits | `0x508965c4(slot)` | 0x8600, 0x8600 |
+| image_total, image_count | `0x503fdc1d(slot)`, `0x503feea4(slot, type)` | 0 |
+| play_open | `0x503fd58b(medium, 1)` (condition 15) | not read |
+| api_5041342a, api_503efc6d, api_50424ff1, api_5041fdff | those functions' answers (conditions 29, 57, 121, 50) | 0x21, 0, 3, 0 |
+| date_5041d661, date_5041fb85 | date status words (conditions 45, 135) | not read |
+
+The shooting mode and the drive (24, 26, 44, 109, 41, 4) are properties of the store with firmware defaults, so they
+are given as settings, not state. A write's effect on other ids is not modelled: `RawStore` takes every changed id by
+name. In the lab the setter also makes 759 = 1 with 471 = 30, and 266 = 1 and 1805 = 1 with 1430 = 1 or 425 = 0 (X).
+
+**The reference.** `refs/restrict.mjs` `Restrictions` answers `restricted_by(item)` (the item and condition that
+restrict, or null); `menu_state` is the menu lab's camera state above. `refs/menuref.mjs` has `row_states(img, M, tab,
+page, restrictions)` for the pages of tabs 1..7, and `page()` and `Nav` take a `Restrictions` where they took a set.
+`check_menu` computes the Setup rows' s from each session's store instead of `RESTRICTED_DEFAULTS`, which stays as the
+pinned answer for the defaults. Elements and pixels are still predicted for the Setup tab only. Conditions only read,
+so where a later condition restricts, the answer stands even if an earlier one is unknown; the reason named is then the
+known one.
+
+**In the lab (X, `test_canexec.mjs`).** One menu session calls `0x50b01314` for all 189 rows (tab 1 page 1 has none
+listed: item 10 is in the replacement table `0x614db058`), with the raw value of every property the evaluation read
+compared too. 188 rows agree in each of nine cases; 3265 is refused (the lab answers 1).
+
+| case | restricted beside the defaults' |
+|---|---|
+| defaults | tab 1: 1417; tab 2: 5226, 5227, 5228, 5230, 5235; tab 3: 5239, 5243; tab 4: 1418; tab 5: 3237, 5256, 5078, 5283; tab 6: none; tab 7: 1131, 2031 |
+| 2030 = 1 | 5342, 1684 |
+| 681 = 1 | 2108, 241, 1682 |
+| 44 = 1 | 22 more on tabs 1, 2, 3, 6 and 7 |
+| 477 = 1 | 5238, 439, 81, 5355 |
+| 471 = 30 | 111, 60, 143, 35, 180, 5224 |
+
+The other three cases put a busy word 1, media status OK / PROTECT and mount state 3 in the lab's memory. Then seven
+menu pages (7/1, 7/4, 2/1, 4/1, 3/3 with the defaults, 7/4 with 2030 = 1, 2/2 with 681 = 1): the answers the builder
+gets at `0x51170be5` and the label styles 1 / 7 / 8 of variable 226 are the reference's. Controls: the evaluation
+without the change mispredicts in each changed case, a changed rule value frees 1131, and seven state names, each
+taken away, are refused by name.
+
+**Golden.** Nothing under `emu/src` changed.
+
+**Open.** Not in the evaluation, and refused by number when an answer needs them: 3265's rule handler (`0x503d124a`),
+term 3440's value list (`0x503c7b13`), condition 100's chain with a play word, and conditions 13, 58, 59 and 132, which
+rows of tabs 1..7 or their children have (1684's child 5347, 5078's children 5096 and 5097, 3237). Of the 157 conditions
+50 more are not in it either, which no row of those tabs or its children has, but an exclusive mode's row may
+(`0x50b7ae66`; 477's did until 137..149 and 156 were read). Tab 8 builds its
+rows with `0x51170f96` (kinds 244..248), not read. What sets 3031 and 3034 is not read, so
+2031's grey row on a camera with a phone paired stays open. The camera states with a card and pictures are compared
+only through the status and mount words above, not with a mounted card.

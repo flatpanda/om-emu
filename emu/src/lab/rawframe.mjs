@@ -32,10 +32,13 @@
 //                 address before them a doubleword, `mov d0,(a2); mov d1,(4,a2)` from rec_misc_select_bayer, E146
 //                 0x50527017, D), and keep the flag in (20,sp) where E143 has (24,sp): the form reads the format's
 //                 offset F from its store and wants the five stores after it at F + 2 .. F + 10 (G.src = F)
-//   A-RAWFRAME-1  (I) the layout the pipeline unit reads is not read: the fill takes the stride in pixels, two
-//                 12-bit pixels packed little-endian in three bytes (8040 bytes a row, 31,452,480 bytes, inside
-//                 MM's block; 16 bits a pixel would not fit it: 41,940,480), the colour filter RGGB from the first
-//                 row, and the 152 pixels past the frame's 5208 in each row 0
+//   the row       ten 12-bit pixels in 16 bytes, so 8576 bytes a row and 33,549,312 a frame (D since 2026-12-22,
+//                 docs/hle-gaps/4.8.md 4.8.36: REC's fill of a frame's right border, rec_raw_fill_garbage_area
+//                 0x50551583, takes the source's address + 128 bytes for each 80 pixels and its pitch as stride / 10 x
+//                 8 halfwords; the same product is MM's block and the uncompressed strip's size 0x505501d0)
+//   A-RAWFRAME-1  (I) inside the 16 bytes: five pairs of pixels, each packed little-endian in three bytes, then one
+//                 byte 0; the colour filter RGGB from the first row, and the 152 pixels past the frame's 5208 in each
+//                 row 0
 // The pattern: R = 4095 x / (width - 1), B = 4095 y / (height - 1), both greens 2048 (a ramp in each channel, so a
 // reader can tell rows, columns and the colour sites apart; it is no scene and no white balance)
 import { A, isUnmapped } from '../fw/model.mjs';
@@ -106,7 +109,9 @@ export function geometry(sim, R = RAWFRAME_E143) {
   if (!mapped(sim, base) || !mapped(sim, base + bytes - 1)) return { skip: `MM's Bayer block ${h8(base)}..${h8(base + bytes)} (bank 0, its block 0x${(sim.u32(pool + POOL_BLOCK) >>> 0).toString(16)} bytes) lies outside the lab's DRAM` };
   return G;
 }
-const frameBytes = (G) => G.stride * 3 / 2 * G.height;
+const rowBytes = (G) => G.stride / 10 * 16, frameBytes = (G) => rowBytes(G) * G.height;
+// the first byte of pixel x's pair in its row
+const pairAt = (x) => Math.floor(x / 10) * 16 + (x % 10 >> 1) * 3;
 // whether an address is memory of the lab's (a read of an unmapped address is refused)
 function mapped(sim, a) {
   try { sim.read(a >>> 0, 1); return true; } catch { return false; }
@@ -117,13 +122,13 @@ let cached = null;
 export function pattern(G) {
   const key = `${G.bits}:${G.stride}:${G.width}:${G.height}`;
   if (cached?.key === key) return cached.data;
-  if (G.bits !== 12 || G.stride % 2 !== 0 || G.width > G.stride) throw new RangeError(`S-RAWFRAME: no packing for ${G.bits} bits, stride ${G.stride}, width ${G.width}`);
-  const row = G.stride * 3 / 2, data = new Uint8Array(row * G.height);
+  if (G.bits !== 12 || G.stride % 10 !== 0 || G.width > G.stride) throw new RangeError(`S-RAWFRAME: no packing for ${G.bits} bits, stride ${G.stride}, width ${G.width}`);
+  const row = rowBytes(G), data = new Uint8Array(row * G.height);
   for (let y = 0; y < G.height; y++) {
     const B = Math.round(4095 * y / (G.height - 1)), o = y * row;
     for (let x = 0; x < G.width; x += 2) {
       const p0 = y & 1 ? 2048 : Math.round(4095 * x / (G.width - 1)), p1 = y & 1 ? B : 2048;
-      const q = o + x * 3 / 2;
+      const q = o + pairAt(x);
       data[q] = p0 & 0xFF; data[q + 1] = p0 >> 8 | (p1 & 0xF) << 4; data[q + 2] = p1 >> 4;
     }
   }
@@ -132,7 +137,7 @@ export function pattern(G) {
 }
 // one pixel of a packed frame (for checks)
 export function pixel(data, G, x, y) {
-  const q = y * G.stride * 3 / 2 + (x & ~1) * 3 / 2;
+  const q = y * rowBytes(G) + pairAt(x);
   return x & 1 ? data[q + 1] >> 4 | data[q + 2] << 4 : data[q] | (data[q + 1] & 0xF) << 8;
 }
 

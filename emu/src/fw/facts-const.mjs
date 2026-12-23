@@ -12,6 +12,7 @@ export const GUI_TAKE_E143 = 0x510C2A2E;
 export const GUICALLER_E143 = 0x60368B88;
 export const GUI_TASK_E143 = 0x5115BA0C;
 export const STATE_LOG_E143 = 0x5124BA59;
+export const SET_CONNECT_E143 = 0x510C4946, SWITCH_READER_E143 = 0x50ABE026;
 export const STATE_TABLE_E143 = 0x61596FB8, STATE_PARENTS_E143 = 12;
 export const MENU_STATE_NAMES = ['SS_MENU', 'ID_ST_MENU'];
 export const ICON_RETURN_E143 = 0x51257D3D, ICON_TABLE_E143 = 0x62B3E364, ICON_AUX_E143 = 0x60370AF8;
@@ -34,6 +35,8 @@ export const SETTINGS_CHAIN_E143 = { entry: 0x503DAE30, steps: [0x503EB7F4, 0x50
 export const CTORS_E143 = [[0x60714E78, 15], [0x60EF9AD0, 48], [0x615C71D4, 64], [0x617D0310, 6]];
 export const ERRLOG_E143 = 0x50047313;
 export const HANDLER_TABLE_E143 = 0xA32600C0;
+export const IPI_DESC_E143 = 0x60092CD4, IPI_REGS_E143 = 0x60092DD4, IPI_POST_E143 = 0x50035AFD;
+export const LEVEL_POST_RETURN_E143 = 0x50AA9D55, LEVEL_FUNC_E143 = 0x50AAA173;
 export const KCB0_E143 = 0x6004381C, INIT_TASK_E143 = 0x5002CCA5;
 export const OLYQERD_E143 = 0x5002C067, DISPLAY_LOOP_E143 = 0x501C3035;
 export const DISPLAY_START_E143 = [0x501C3075];
@@ -68,6 +71,9 @@ export const LENS_DRIVER_E143 = {
 };
 export const LENS_FOCAL_NOW_E143 = 0x50129980, LENS_ZOOM_TABLE_E143 = 1164;
 export const LENS_RECORD_E143 = 0xA32CAA8C;
+export const LENS_APERTURE_E143 = 0x502A63C2, LENS_FOCUS_E143 = 8;
+export const AE_PLAN_FIELDS_E143 = { tv: 6, sv: 10, av: 14 };
+export const ANIMATION_END_E143 = 0x9AC9;
 export const IIC_WAITS_E143 = [0x5004CBF6];
 export const TOUCH_ARGS_E143 = { write_len: { sp: 20 }, read_len: { reg: 'a1' }, read_addr: ['d1'] };
 export const FACE_COLOUR_SET_E143 = 0x501E061A;
@@ -184,6 +190,8 @@ export const MOVIE_FRAMES_E143 = { copy: 0xA32ED128, size: 728, copy_out: 0x5045
   kind_form: 'getter', started: 0x503F1AB8, stop: 0x503F1B80 };
 export const MOVIE_SETUP_E143 = 0x5045C3FD, MOVIE_COPY_OUT_E143 = 0x5045C4BB, MOVIE_RATE_GETTER_E143 = 0x5044D53E;
 export const MOVIE_RATE_CODES_E143 = 0x5044949B, MOVIE_RATE_TABLE_E143 = 0x50447CA1;
+// (the count's increment at each take job, 1 for every kind but 100, 4.3.47: read where the kind is E147's 'speed')
+export const MOVIE_INCREMENT_E143 = 0x5044C310;
 export const MOVIE_START_POST_E143 = 0x503F1AB8, MOVIE_STOP_POST_E143 = 0x503F1B80;
 // the query's rate codes in their order (its index into the rate table) and the table's doubles (E143's, D)
 export const MOVIE_RATE_CODES = [23, 24, 25, 30, 50, 60], MOVIE_RATES = [23.97602, 24, 25, 29.97, 50, 59.94];

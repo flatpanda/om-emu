@@ -169,7 +169,7 @@ export function sessionUnits() {
     ['expect:standin:NAME', 'expect:standin:S-CARD', 'expect'], ['expect:exif:DOS/PATH:FIELD=TEXT (or ~TEXT)', 'expect:exif:DCIM/X.JPG:Model=OM-3', 'expect'],
     ['expect:exif:DOS/PATH:FIELD=TEXT (or ~TEXT)', 'expect:exif:DCIM/X.JPG:Model~OM', 'expect'],
     ['trace:PC[,PC...][:stack=N]', 'trace:0x50436558,0x60457578:stack=4', 'trace'], ['trace:mem:ADDR:LEN[:r|w|rw]', 'trace:mem:0x10:4:rw', 'trace'], ['trace:off', 'trace:off', 'trace'],
-    ['break:PC[,PC...]', 'break:0x50436558', 'break'], ['break:mem:ADDR:LEN[:r|w|rw]', 'break:mem:0x10:4', 'break'], ['break:off', 'break:off', 'break'], ['until resume', 'resume', 'resume'],
+    ['break:PC[,PC...]', 'break:0x50436558', 'break'], ['break:mem:ADDR:LEN[:r|w|rw]', 'break:mem:0x10:4', 'break'], ['break:off', 'break:off', 'break'], ['until resume', 'resume', 'resume'], ['core:N', 'core:2', 'core'],
     ['card:out', 'card:out', 'card'], ['card:in', 'card:in', 'card'], ['card:out:2', 'card:out:2', 'card'], ['card:in:2', 'card:in:2', 'card'],
     ['tilt:roll=R[,pitch=P]', 'tilt:roll=52', 'tilt'],
   ];

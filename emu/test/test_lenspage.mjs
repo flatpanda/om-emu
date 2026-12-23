@@ -1,6 +1,6 @@
 // The page's lens part (web/ui.mjs: the line under the focal length, the focal length slider, the aperture control and
 // read-out, the scene carried across a lens change; web/play.html: the lens picker; src/lab/scene.mjs mountLens,
-// mountFollow, sceneReport; docs/hle-gaps/4.4.md 4.4.11):
+// mountFollow, sceneReport; docs/hle-gaps/4.4.md 4.4.12):
 //   lenspageUnits (firmware-free)
 //     focal length slider (focalSlider): the lens's range; the page's default 25 mm on the 150-600 is 150 mm and its
 //         text "150 mm" (the slider showed "25 mm" at the lens's 150 mm); held at either end; a prime's one focal

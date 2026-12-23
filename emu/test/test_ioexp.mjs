@@ -47,16 +47,30 @@
 //                  longer write, A-IOEXP-2's reads before a write (0x62, 0xd9..0xdb, 0xc4: 0, recorded) and any other
 //                  refused, 0x91 / 0x10 / 0x07 as A-IOEXP-1, the line low while an event is held and high once the FIFO
 //                  is read empty, 0x0b..0x0e the keys held (bit 7 while another follows, then 0x7f), another address,
-//                  a write to the FIFO and a ninth event refused
+//                  a write to the FIFO and a ninth event refused; the GPIO pins (4.7.51, A-IOEXP-3): a given pin's
+//                  level in its port's register with the other bits as written, a change latched and the line low
+//                  only with the edge (0xcc) and the enable (0xd2) set, both pins of two ports in 0xd9..0xdb, a 1 at
+//                  0xdc clearing its own bit alone, no event for an unchanged level; a pin without a level, an
+//                  output, a level-sensitive pin and a write to the masked status refused
+//   pbhShapes      (the firmware's bytes, the process's model) ioexpPbhInit: the PBH expander's init and its task's id
+//                  word from the call after the body expander's in the boot's starter; with that call broken refused
 //   taskSession    (a play session with H-IOEXPTASK, OM_IOEXP_TASK=native, on the process's model: E143, E146) the
 //                  driver init natively: its configuration over channel 10 (A-IOEXP-2's five reads, the mark 0x5a,
 //                  the pins' mask 0x7bc060 at 0xdc..0xde), PER_IOEXP waiting, its callback registered (no
 //                  H-IOEXPIRQ); |o| down and up and MENU down reach UI_IN through the chip's FIFO, the native callback,
 //                  event 4 and the task's handler (its reads 91 91 07 10 10 91 91 over the channel), group 3's image,
-//                  with S-IOEXP not listed (S-IOEXPPBH, H-IOEXPTASK, S-IOEXPCHIP are) and no body request taken by
-//                  a stand-in. Negative control: the mutant no-ioexpline (the chip's line kept from the SCPU's port)
+//                  with S-IOEXP not listed (H-IOEXPPBH, H-IOEXPTASK, S-IOEXPCHIP are) and no request taken by a
+//                  stand-in. Negative control: the mutant no-ioexpline (the chip's line kept from the SCPU's port)
 //                  leaves |o|'s event in the FIFO and stops the step
-//   node emu/test/test_ioexp.mjs [units|shapes|session|keys-units|keys-shapes|keys-session|task-units|task-session]
+//   gpioSession    (the same session, E143 and E146; docs/hle-gaps/4.7.md 4.7.51) group 1's keys on the expanders: the
+//                  start makes no S-KEYBITS push of the group (the key init reads the pins), PER_IOEXP_PBH waits with
+//                  its pins at 1; 0x1711, 0x1712 and the lens lock 0x121c, each away and back, move the chip's pin
+//                  and decode their one code through 0x91 bit 0, the pin's callback and its push, with no S-KEYBITS
+//                  push; the first card out and in through pin 15 with the SD driver's shadow following; 0x2005 and
+//                  0x2006 (the holder's pins) refused with nothing changed. Negative controls: no-ioexpline (the line
+//                  kept from the port) stops 0x1711's step with its bit not in UI_IN's working image; no-giopress
+//                  makes it an S-KEYBITS push with no pin moved
+//   node emu/test/test_ioexp.mjs [units|shapes|session|keys-units|keys-shapes|keys-session|task-units|pbh-shapes|task-session|gpio-session]
 import { fileURLToPath } from 'node:url';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
@@ -418,6 +432,47 @@ export async function ioexpTaskUnits() {
     `0x0b..0x0d for none, |o|, MENU and |o|: ${keys([0x01, 0x11])}; key reads ${chip.key_reads}`);
   const four = thrown(() => keys([1, 2, 3, 4]));
   ok(/not 3 or fewer/.test(four ?? ''), `four held: ${four}`);
+  // the GPIO pins (A-IOEXP-3), configured as the driver does: both edges, the enable, an output beside them
+  const gl = [], g = new BodyExpanderChip((low) => gl.push(low), () => [], [[15, 0], [19, 0], [5, 1]]);
+  const wr = (...b) => g.write(0x45, Uint8Array.from(b)), gr = (reg, n = 1) => { g.write(0x45, Uint8Array.of(reg)); return g.read(0x45, n).join(); };
+  g.set_pin(15, 1); g.set_pin(15, 0);                     // before the configuration: nothing enabled, the line high
+  ok(gl.length === 0 && gr(0x91) === '0', `an unconfigured chip's pin: lines ${gl}, 0x91 ${gr(0x91)}`);
+  wr(0xdc, 0xff); wr(0xdd, 0xff); wr(0xde, 0xff);
+  wr(0xc2, 0x04, 0x30); wr(0xc4, 0x00, 0x04); wr(0xc7, 0x30); wr(0xc8, 0x04);
+  wr(0xcc, 0x60); wr(0xcd, 0xc0); wr(0xce, 0x7b); wr(0xd2, 0x00); wr(0xd3, 0xc0); wr(0xd4, 0x79);
+  g.set_pin(5, 0);
+  ok(gl.length === 0 && gr(0x91) === '0' && gr(0xd9, 3) === '0,0,0', `a pin not enabled: lines ${gl}, 0xd9 ${gr(0xd9, 3)}`);
+  g.set_pin(15, 1); g.set_pin(19, 1); g.set_pin(19, 1);
+  ok(gl.join() === 'true' && gr(0x91) === '1' && gr(0xd9, 3) === '0,128,8' && gr(0xc2) === '132' && gr(0xc4) === '8', `two pins: lines ${gl}, 0xd9 ${gr(0xd9, 3)}, 0xc2 ${gr(0xc2)}, 0xc4 ${gr(0xc4)}`);
+  wr(0xdd, 0x80);
+  const one = [gr(0x91), gr(0xd9, 3), gl.join()].join(' ');
+  wr(0xde, 0x08);
+  ok(one === '1 0,0,8 true' && gr(0x91) === '0' && gl.join() === 'true,false', `cleared one by one: ${one}, then 0x91 ${gr(0x91)}, lines ${gl}`);
+  const none = thrown(() => g.set_pin(14, 1)), mis = thrown(() => wr(0xd9, 1));
+  wr(0xc9, 0x20); wr(0xc7, 0xb0);
+  const lvl = thrown(() => g.set_pin(5, 1)), out = thrown(() => g.set_pin(15, 0));
+  ok(/pin 14, which the session gave none/.test(none ?? '') && /masked status 0xd9/.test(mis ?? '') && /pin 5, level-sensitive/.test(lvl ?? '') && /pin 15, an output/.test(out ?? ''), `refused: ${[none, mis, lvl, out].map((x) => (x ?? 'taken').slice(0, 70))}`);
+  return { checks, bad };
+}
+
+// H-IOEXPPBH's addresses from the image's bytes (E143 and E146, the bodies with the expanders)
+export async function ioexpPbhShapes() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL, MODEL_INFO, IMAGE_BASE } = await import('../src/fw/model.mjs');
+  const { loadImage } = await import('../checks/lib/env.mjs');
+  const { ioexpPbhInit } = await import('../src/lab/power.mjs');
+  const { runtime } = await import('../src/lab/hle.mjs');
+  const want = { E143: [0x500540FC, 0x60042E3E, 0x50024095], E146: [0x50055B7E, 0x60042E66, 0x50024172] }[MODEL], image = loadImage(), h = (v) => `0x${(v >>> 0).toString(16)}`;
+  if (!want) return { checks, bad };
+  const p = ioexpPbhInit(image, IMAGE_BASE, MODEL_INFO.ioexp_irq.init);
+  ok(p.init === want[0] && p.task === want[1], `${MODEL}: the PBH expander's init ${h(p.init)}, its task's id word ${h(p.task)}`);
+  const broken = new Uint8Array(image), at = runtime(want[2]) - IMAGE_BASE;
+  broken[at + 1] ^= 0x04;
+  let e = null;
+  try { ioexpPbhInit(broken, IMAGE_BASE, MODEL_INFO.ioexp_irq.init); } catch (x) { e = x.message; }
+  ok(/0 calls of the body expander's init/.test(e ?? ''), `${MODEL} control: the boot's call broken: ${e ?? 'read'}`);
   return { checks, bad };
 }
 
@@ -451,7 +506,7 @@ export async function ioexpTaskSession() {
           `${MODEL}: H-IOEXPTASK: task ${t?.tid} state 0x${t && lab.nk.state(t.tid).toString(16)}, H-IOEXPIRQ ${JSON.stringify(s.ioexp_irq)}, group ${s.ioexp_keys_group}, index ${t?.index}, transfers at the init ${t?.transfers}`);
         ok([...chip.reset_reads].join() === '217,218,219,98,196' && w(0x62) === 0x5a && [0xdc, 0xdd, 0xde].map(w).join() === '96,192,123' && chip.key_reads === 1,
           `${MODEL}: the init's reads before a write ${[...chip.reset_reads].map((r) => r.toString(16))}, the mark ${w(0x62)}, the pins' mask ${[0xdc, 0xdd, 0xde].map(w)}, UI_IN's key read ${chip.key_reads}`);
-        ok(['H-IOEXPTASK', 'S-IOEXPCHIP', 'A-IOEXP-1', 'A-IOEXP-2', 'S-IOEXPPBH', 'S-SIOIIC', 'A-SIOIIC-1'].every((x) => used.includes(x)) && !used.includes('S-IOEXP') && !used.includes('H-IOEXPIRQ'),
+        ok(['H-IOEXPTASK', 'S-IOEXPCHIP', 'A-IOEXP-1', 'A-IOEXP-2', 'A-IOEXP-3', 'H-IOEXPPBH', 'S-SIOIIC', 'A-SIOIIC-1'].every((x) => used.includes(x)) && !used.includes('S-IOEXP') && !used.includes('H-IOEXPIRQ'),
           `${MODEL}: in use ${used.filter((x) => /IOEXP|SIO/.test(x))}`);
         const img = () => lab.sim.read(ik.image, ik.bytes), x0 = s.ioexp.taken.length;
         let n = chip.log.length;
@@ -482,9 +537,70 @@ export async function ioexpTaskSession() {
   return { checks, bad };
 }
 
+// group 1's keys on the IO expanders with H-IOEXPTASK, on the process's model (E143, E146)
+export async function ioexpGpioSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { bytesHex } = await import('../src/util/bytes.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const was = process.env.OM_IOEXP_TASK, h = (v) => `0x${(v >>> 0).toString(16)}`;
+  process.env.OM_IOEXP_TASK = 'native';
+  const run = async (mutant, body) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant }, env);
+    pl.open_session();
+    try { body(pl, pl.session, pl.session.lab, pl.session.ioexp_task.chip); } catch (e) { bad.push(`${MODEL} ${mutant ?? 'gpio'}: ${e.message.slice(0, 600)}`); checks++; }
+    pl.close_session();
+  };
+  // an input: S-KEYBITS' pushes of group 1, the chip's operations, the codes decoded, the message it stopped with
+  const step = (s, lab, chip, fn) => {
+    const k0 = s.keybits_pushes.length, d0 = lab.uiin_decoded.length;
+    let stop = null;
+    chip.log = [];
+    try { fn(); } catch (e) { stop = e.message.split('\n')[0]; }
+    return { pushes: s.keybits_pushes.slice(k0).filter(([g]) => g === 1), ops: chip.log.slice(), codes: lab.uiin_decoded.slice(d0).map(([, c]) => c), stop };
+  };
+  const show = (r) => JSON.stringify({ ...r, ops: r.ops.map(([o, g, v]) => `${o} ${g.toString(16)}=${v.toString(16)}`).join(' '), codes: r.codes.map(h) }).slice(0, 700);
+  // the pin moved, then the event: 0x91 bit 0, the pin's masked status and its clear, 0x91 0 at the handler's end
+  const through = (r, pin, level, code) => {
+    const port = pin >> 3, b = 1 << (pin & 7), has = (o, g, v) => r.ops.some((x) => x[0] === o && x[1] === g && x[2] === v), last = r.ops.filter(([o, g]) => o === 'read' && g === 0x91).at(-1);
+    return r.stop === null && !r.pushes.length && has('pin', pin, level) && has('read', 0x91, 1) && has('read', 0xd9 + port, b) && has('write', 0xdc + port, b) && last?.[2] === 0 && r.codes.filter((c) => c === code).length === 1;
+  };
+  try {
+    await run(null, (pl, s, lab, chip) => {
+      const used = pl.stand_ins_in_use(), work = Number(s.uiin_init.keys.work);
+      ok(!s.keybits_pushes.some(([g]) => g === 1) && s.uiin_init.keys.old === '5ff2' && lab.nk.state(s.ioexp_pbh.tid) === 0x4 && ['H-IOEXPPBH', 'A-IOEXP-3'].every((x) => used.includes(x)) && !used.includes('S-IOEXP'),
+        `${MODEL}: the start: S-KEYBITS ${JSON.stringify(s.keybits_pushes)}, group 1 ${s.uiin_init.keys.old}, the PBH's task ${JSON.stringify(s.ioexp_pbh)} state ${lab.nk.state(s.ioexp_pbh.tid)}`);
+      for (const [id, pin, code] of [['fw_1711', 19, 0x02021711], ['fw_1712', 20, 0x02021712], ['fw_121c', 14, 0x0202121C]]) {
+        const v0 = chip.pins.get(pin), a = step(s, lab, chip, () => s.switch_input(id, 1 - v0)), b = step(s, lab, chip, () => s.switch_input(id, v0));
+        ok(through(a, pin, 1 - v0, code) && through(b, pin, v0, code), `${MODEL}: ${id} (pin ${pin}) away ${show(a)}; back ${show(b)}`);
+      }
+      const shadow = () => (lab.sim.u32(0xA32C5314) >>> 7) & 1, was0 = shadow();
+      const o = step(s, lab, chip, () => s.card_input('remove')), s1 = shadow(), i = step(s, lab, chip, () => s.card_input('insert'));
+      ok(through(o, 15, 1, 0x02021506) && through(i, 15, 0, 0x02021506) && [was0, s1, shadow()].join() === '0,1,0', `${MODEL}: the card out ${show(o)}; in ${show(i)}; the detect's shadow ${[was0, s1, shadow()]}`);
+      const w0 = bytesHex(lab.sim.read(work, 2)), n = s.steps.length, k = step(s, lab, chip, () => s.key('fw_2005', 'down')), sw = step(s, lab, chip, () => s.switch_input('fw_2006', 0));
+      ok([k, sw].every((r) => /found no holder/.test(r.stop ?? '') && !r.ops.length && !r.codes.length && !r.pushes.length) && s.steps.length === n && bytesHex(lab.sim.read(work, 2)) === w0, `${MODEL}: the holder's pins: ${show(k)}; ${show(sw)}`);
+    });
+    // negative controls: the chip's line kept from the SCPU's port; group 1 left to S-KEYBITS
+    await run('no-ioexpline', (pl, s, lab, chip) => {
+      const r = step(s, lab, chip, () => s.switch_input('fw_1711', 1));
+      ok(/does not hold pin expander 19/.test(r.stop ?? '') && !r.codes.length && !r.pushes.length && chip.low, `${MODEL} no-ioexpline: ${show(r)}`);
+    });
+    await run('no-giopress', (pl, s, lab, chip) => {
+      const r = step(s, lab, chip, () => s.switch_input('fw_1711', 1));
+      ok(r.pushes.length === 1 && !r.ops.length && r.codes.includes(0x02021711), `${MODEL} no-giopress: ${show(r)}`);
+    });
+  } finally { if (was === undefined) delete process.env.OM_IOEXP_TASK; else process.env.OM_IOEXP_TASK = was; }
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { units: ioexpUnits, shapes: ioexpShapes, session: ioexpSession, 'keys-units': ioexpKeysUnits, 'keys-shapes': ioexpKeysShapes, 'keys-session': ioexpKeysSession, 'task-units': ioexpTaskUnits, 'task-session': ioexpTaskSession };
+  const parts = { units: ioexpUnits, shapes: ioexpShapes, session: ioexpSession, 'keys-units': ioexpKeysUnits, 'keys-shapes': ioexpKeysShapes, 'keys-session': ioexpKeysSession, 'task-units': ioexpTaskUnits, 'pbh-shapes': ioexpPbhShapes, 'task-session': ioexpTaskSession, 'gpio-session': ioexpGpioSession };
   const run = which === 'all' ? Object.keys(parts) : [which];
   let failed = 0;
   for (const k of run) {

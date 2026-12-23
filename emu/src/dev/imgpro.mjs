@@ -2,10 +2,11 @@
 // image library's unit 7 (its record 0x50481790(7), its trace record 0x50483474(7, ...)), which the library's request
 // kinds 6, 13, 14, 16 and 17 drive (the kind table 0x6065a834: 13, 14, 16 and 17 to the handler 0x5046daa2, 6 to
 // 0x5046dc32). A register file at the board's base with the behaviour the firmware's driver relies on, and of the
-// unit's operations only the fills of kind 14 (op 3, modes 4 and 5), whose arithmetic the firmware's set-up gives;
-// every other operation is refused (a bus error at the start), so nothing the lab does not know is computed. Evidence D
-// unless tagged (the words the driver writes and reads are D; how the unit reads them is I, from the set-up's
-// arithmetic and the callers' use of the fill); addresses E143's.
+// unit's operations only the fills of kind 14 (op 3, modes 4 and 5) and kind 13's copies (op 3, modes 0 and 1,
+// below), whose arithmetic the firmware's set-up gives; every other operation is refused (a bus error at the start),
+// so nothing the lab does not know is computed. Evidence D unless tagged (the words the driver writes and reads
+// are D; how the unit reads them is I, from the set-up's arithmetic and the callers' use of the fill); addresses
+// E143's.
 //
 //   +0x000  written 1 by the unit's init 0x5050a6b2 (last) and by the end 0x5050a8e1, which reads it back (0x5050a923):
 //           storage, and the model's power-down (I: the pair of +0x004)
@@ -49,9 +50,23 @@
 // 0x5048fceb): mode +0x380 = 0, kind 13's linear copy (0x5050af26: +0x080 the source >> 4, +0x084 the destination >> 4,
 // +0x390 both low 7 bits, +0x384 the count; X: 0x4dfd4400 to 0x4ef04400, 0xf30000 bytes, 1536 rows of the texture's
 // 10368), only between two ranges neither of which touches the bus's memory (the texture's area lies outside it, X):
-// the lab holds no byte there, so the run moves none and raises its end after A-IMGPRO-1's time. A copy with either
-// range on the bus's memory is refused (what the unit does with the bytes is not modelled), and so is one whose
-// +0x080 / +0x084 and +0x390 disagree.
+// the lab holds no byte there, so the run moves none and raises its end after A-IMGPRO-1's time.
+// The same copy between two ranges wholly on the bus's memory moves the bytes (docs/hle-gaps/4.8.md 4.8.36): D, the
+// request is a memcpy, 0x5048ee39(dst, src, count), REC's own wrapper of which is traced as rec_ImgPro_mdl_memcpy, and
+// its set-up gives +0x390 the source's low 7 bits and the destination's << 16 (0x5050af72..7f; E147's bands have both
+// 0), any alignment. The set-up may split off a tail (0x5050afa3..e6), which the handler starts itself after the first
+// part's end, writing +0x080, +0x084, +0x384 and +0x390 again and keeping +0x108 and +0x380, which it has just read as
+// 3 and 0 (0x5048bff9..0x5048c056). A copy with one range on the bus's memory and the other off it is refused, and so
+// is one whose +0x080 / +0x084 and +0x390 disagree.
+// Kind 13's rectangle copy (docs/hle-gaps/4.8.md 4.8.37; X, E143: playback's index view, each thumbnail from the page it
+// was scaled into to its cell in the plane, 144 x 108 pixels, through the library's scale 0x5048f7fc, which sends a scale
+// of one 3074 image to another of the same size as kind 13, 0x5048f80a..0x5048f873): mode +0x380 = 1, the set-up
+// 0x5050b000..0x5050b0b3 (D): the first rows at +0x080 << 4 and +0x084 << 4 (each image's address >> 4 plus its pitch
+// >> 4 times its y), the pitches +0x0b4 << 4 and +0x0b8 << 4 bytes, +0x390 the columns in bytes, the source's |
+// the destination's << 16, +0x394 = the width in bytes | the rows << 16 (a pixel 2 bytes where the destination format's
+// low 5 bits are 2, 1 otherwise, 0x5050b006..12). A-IMGPRO-2 (I: the unit's own reading of the words is not read): the
+// rows' bytes go over as they are, taken at the start. Both rectangles must lie on the bus's memory and apart from each
+// other (the unit's order is not read).
 // A-IMGPRO-1: a run's bytes are written and its end raised RUN_NS of lab time after the start (I: the unit's time is
 // not known; the firmware waits for the interrupt up to 1000 ms, 0x5049362a, so only the lab's pace depends on it).
 // A width other than 4, an unaligned access, an address outside the map, a debugger write and a start while a run is in
@@ -75,6 +90,8 @@ const FILL_WORDS = { 4: [0x084, 0x384, 0x390, 0x398], 5: [0x084, 0x0b8, 0x390, 0
 const OP_FILL = 3, LINEAR = 4, RECT = 5;
 // S-PROCOPY: kind 13's linear copy, the mode and its words (0x5050af26)
 const COPY = 0, COPY_WORDS = [0x080, 0x084, 0x384, 0x390];
+// kind 13's rectangle copy, the mode and its words (0x5050b000..0x5050b0b3)
+const RCOPY = 1, RCOPY_WORDS = [0x080, 0x084, 0x0b4, 0x0b8, 0x390, 0x394];
 // A-IMGPRO-1: 1 ms of lab time a run
 export const RUN_NS = 1e6;
 const RUNS_KEPT = 16;
@@ -90,9 +107,11 @@ export class Imgpro {
     this.armed = false;                // +0x00c written 1 since the last start
     this.written = new Set();          // the parameter words written since the last start
     this.due = Infinity; this.pending = null;
+    this.data = null;                  // a rectangle copy's bytes, until its end
     this.runs = 0; this.touched = false;
     this.copies = 0;                   // S-PROCOPY: the linear copies between ranges off the bus's memory (no byte moved)
-    this.log = [];                     // the newest runs: {n, t_ns, op, mode, dst, bytes, rows, pitch, value}
+    this.rect_copies = 0;              // the rectangle copies (A-IMGPRO-2)
+    this.log = [];                     // the newest runs: {n, t_ns, op, mode, dst, bytes, rows, pitch, value} (a copy's src too)
     this.dropped = 0;
     intc.drive(this.cfg.irq);
     addRegion({ base: cfg.base, size: IMGPRO_SIZE, kind: K_MMIO, name: 'om1.imgpro',
@@ -145,7 +164,8 @@ export class Imgpro {
   start() {
     const op = this.r(OP), mode = this.r(MODE);
     if (op === OP_FILL && mode === COPY) return this.startCopy();
-    if (op !== OP_FILL || (mode !== LINEAR && mode !== RECT)) return `op ${op} mode ${mode}: only kind 14's fills (op 3, modes 4 and 5) are modelled`;
+    if (op === OP_FILL && mode === RCOPY) return this.startRectCopy();
+    if (op !== OP_FILL || (mode !== LINEAR && mode !== RECT)) return `op ${op} mode ${mode}: only kind 14's fills (op 3, modes 4 and 5) and kind 13's copies (modes 0 and 1) are modelled`;
     const need = [OP, MODE, ...FILL_WORDS[mode]].filter((o) => !this.written.has(o));
     if (need.length) return `the fill's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last start`;
     const extra = [...this.written].filter((o) => o !== OP && o !== MODE && !FILL_WORDS[mode].includes(o));
@@ -176,22 +196,48 @@ export class Imgpro {
     this.due = this.clock.t + RUN_NS;
     return null;
   }
-  // S-PROCOPY: kind 13's linear copy (mode 0), between two ranges off the bus's memory: no byte moved, the end raised
+  // kind 13's linear copy (mode 0): between two ranges on the bus's memory the bytes; S-PROCOPY: between two ranges off
+  // it no byte moved, the end raised
   startCopy() {
     const need = [OP, MODE, ...COPY_WORDS].filter((o) => !this.written.has(o));
     if (need.length) return `the linear copy's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last start`;
     const extra = [...this.written].filter((o) => o !== OP && o !== MODE && !COPY_WORDS.includes(o));
     if (extra.length) return `${extra.map((o) => '+0x' + o.toString(16)).join(', ')} written since the last start: kind 13's linear copy writes only its own words`;
-    const lo = this.r(0x390), bytes = this.r(0x384), src = (this.r(0x080) << 4) >>> 0, dst = (this.r(0x084) << 4) >>> 0;
-    if (lo > 127 || (src & 0x70) !== (lo & 0x70) || (dst & 0x70) !== (lo & 0x70)) return `the linear copy's +0x080 ${hex8(this.r(0x080))}, +0x084 ${hex8(this.r(0x084))} and +0x390 ${hex8(lo)} disagree`;
-    const from = ((src & ~0x7f) | lo) >>> 0, to = ((dst & ~0x7f) | lo) >>> 0;
+    const low = this.r(0x390), lo = low & 0xffff, hi = low >>> 16, bytes = this.r(0x384), src = (this.r(0x080) << 4) >>> 0, dst = (this.r(0x084) << 4) >>> 0;
+    if (lo > 127 || hi > 127 || (src & 0x70) !== (lo & 0x70) || (dst & 0x70) !== (hi & 0x70)) return `the linear copy's +0x080 ${hex8(this.r(0x080))}, +0x084 ${hex8(this.r(0x084))} and +0x390 ${hex8(low)} disagree`;
+    const from = ((src & ~0x7f) | lo) >>> 0, to = ((dst & ~0x7f) | hi) >>> 0;
     if (!bytes) return 'an empty linear copy';
-    // any byte of either range on the bus's memory: the copy would move bytes the lab holds (not modelled)
+    const moved = this.bus.span(from, bytes) && this.bus.span(to, bytes);
     const touches = (a) => { for (let o = 0; o < bytes; o += 0x1000) if (this.bus.span(a + o, 1)) return true; return this.bus.span(a + bytes - 1, 1); };
-    if (touches(from) || touches(to)) return `the linear copy of ${bytes} bytes from ${hex8(from)} to ${hex8(to)} touches the bus's memory: only a copy off it (no byte held) is modelled`;
+    if (!moved && (touches(from) || touches(to))) return `the linear copy of ${bytes} bytes from ${hex8(from)} to ${hex8(to)} lies on the bus's memory only in part`;
     this.runs += 1;
-    this.copies += 1;
-    this.pending = { n: this.runs, t_ns: this.clock.t, op: OP_FILL, mode: COPY, src: from, dst: to, bytes, rows: 0, pitch: bytes, value: null };
+    if (!moved) this.copies += 1;
+    this.pending = { n: this.runs, t_ns: this.clock.t, op: OP_FILL, mode: COPY, src: from, dst: to, bytes, rows: 0, pitch: bytes, value: null, moved };
+    this.written.clear();
+    this.armed = false;
+    this.due = this.clock.t + RUN_NS;
+    return null;
+  }
+  // Kind 13's rectangle copy (mode 1, A-IMGPRO-2): the source's rows read at the start, written with the end
+  startRectCopy() {
+    const need = [OP, MODE, ...RCOPY_WORDS].filter((o) => !this.written.has(o));
+    if (need.length) return `the rectangle copy's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last start`;
+    const extra = [...this.written].filter((o) => o !== OP && o !== MODE && !RCOPY_WORDS.includes(o));
+    if (extra.length) return `${extra.map((o) => '+0x' + o.toString(16)).join(', ')} written since the last start: kind 13's rectangle copy writes only its own words`;
+    const cols = this.r(0x390), span = this.r(0x394), bytes = span & 0xffff, rows = span >>> 16;
+    const src = ((this.r(0x080) << 4) + (cols & 0xffff)) >>> 0, dst = ((this.r(0x084) << 4) + (cols >>> 16)) >>> 0;
+    const spitch = (this.r(0x0b4) << 4) >>> 0, pitch = (this.r(0x0b8) << 4) >>> 0;
+    if (!bytes || !rows) return `an empty rectangle copy (${bytes} bytes, ${rows} rows)`;
+    if ((cols & 0xffff) + bytes > spitch || (cols >>> 16) + bytes > pitch) return `a rectangle copy of rows of ${bytes} bytes from ${cols & 0xffff} to ${cols >>> 16} at the pitches ${spitch} and ${pitch}`;
+    const ssize = (rows - 1) * spitch + bytes, dsize = (rows - 1) * pitch + bytes;
+    if (!this.bus.span(src, ssize) || !this.bus.span(dst, dsize)) return `the rectangle copy's ${rows} rows of ${bytes} bytes from ${hex8(src)} (pitch ${spitch}) to ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
+    if (src < dst + dsize && dst < src + ssize) return `the rectangle copy's source ${hex8(src)} and destination ${hex8(dst)} overlap: the unit's order is not read`;
+    const data = new Uint8Array(rows * bytes);
+    for (let k = 0; k < rows; k++) this.bus.read(src + k * spitch, data.subarray(k * bytes, (k + 1) * bytes));
+    this.runs += 1;
+    this.rect_copies += 1;
+    this.data = data;
+    this.pending = { n: this.runs, t_ns: this.clock.t, op: OP_FILL, mode: RCOPY, src, src_pitch: spitch, dst, bytes, rows, pitch, value: null };
     this.written.clear();
     this.armed = false;
     this.due = this.clock.t + RUN_NS;
@@ -200,11 +246,18 @@ export class Imgpro {
   // the lab clock: the run's bytes written, its end raised
   complete(at) {
     if (this.due > at) return;
-    const p = this.pending;
-    this.due = Infinity; this.pending = null;
-    const row = new Uint8Array(p.bytes);
-    for (let i = 0; i < p.bytes; i++) row[i] = (p.value >>> (8 * ((p.dst + i) & 3))) & 0xff;
-    for (let k = 0; k < p.rows; k++) this.bus.write(p.dst + k * p.pitch, row);
+    const p = this.pending, data = this.data;
+    this.due = Infinity; this.pending = null; this.data = null;
+    if (p.mode === COPY) {
+      // (the handler's chained tail keeps the copy's +0x108 and +0x380)
+      this.written.add(OP); this.written.add(MODE);
+      if (p.moved) { const b = new Uint8Array(p.bytes); this.bus.read(p.src, b); this.bus.write(p.dst, b); }
+    } else if (data) for (let k = 0; k < p.rows; k++) this.bus.write(p.dst + k * p.pitch, data, k * p.bytes, p.bytes);
+    else {
+      const row = new Uint8Array(p.bytes);
+      for (let i = 0; i < p.bytes; i++) row[i] = (p.value >>> (8 * ((p.dst + i) & 3))) & 0xff;
+      for (let k = 0; k < p.rows; k++) this.bus.write(p.dst + k * p.pitch, row);
+    }
     this.log.push(p);
     if (this.log.length > RUNS_KEPT) { this.log.shift(); this.dropped += 1; }
     this.status = (this.status | S_END) >>> 0;

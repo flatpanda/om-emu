@@ -891,7 +891,7 @@ const PD_RATIO = 0x504782AC, PD_VIEW_RATIO = [1844, 1844], PD_DETAIL = [474, 316
 // INFO's detail view through the reduction unit (docs/hle-gaps/4.1.md 4.1.45, X): the reduced picture, the prefilter's
 // row (the library's row for 3504, whose taps repeat those of the reduced ratio's row) and the destination's row in
 // the second bank (+0xb560)
-const PD_REDUCED = [810, 540], PD_DETAIL_TAPS = [74, 33, -6], PD_DETAIL_ROW = 62;
+const PD_REDUCED = [810, 540], PD_DETAIL_TAPS = [74, 33, -6], PD_DETAIL_ROW = 62, PD_DETAIL_X = 24;
 export async function playDecodeSession() {
   const bad = [];
   let checks = 0;
@@ -1019,8 +1019,9 @@ export async function playDecodeSession() {
       ok(pm.decodes.length === n0 + 1 && dd.dst_width === PD_DETAIL[0] && dd.dst_height === PD_DETAIL[1] && JSON.stringify(dd.ratio) === JSON.stringify(PD_DETAIL_RATIO)
         && JSON.stringify(dd.reduction) === JSON.stringify([1, 1]) && pm.unit.runs === s0 + 1 && seen.ratios.length === n0 + 1 && JSON.stringify(seen.ratios.at(-1)) === JSON.stringify(PD_DETAIL_RATIO),
         `${tag}: INFO (${info}): the detail view's request ${JSON.stringify(dd)} (want ${PD_DETAIL}, ratios ${PD_DETAIL_RATIO}, codes 1, 1); runs ${pm.unit.runs - s0}, the library's ratios ${JSON.stringify(seen.ratios.slice(n0))}`);
-      // the run through the reduction unit: 810 x 540, then the detail view into a bank of the two, 62 rows down (X)
-      const file = files[PD_SCENE.length - 2], ibank = PD_BANKS.find((b) => run.dst === b + PD_DETAIL_ROW * PD_PITCH) ?? PD_BANKS[1], dst = ibank + PD_DETAIL_ROW * PD_PITCH, row = 2 * PD_DETAIL[0];
+      // the run through the reduction unit: 810 x 540, then the detail view into a bank of the two, 62 rows down and 24
+      // pixels on (X; A-IMGPIPE-9, docs/hle-gaps/4.1.md 4.1.51)
+      const file = files[PD_SCENE.length - 2], ibank = PD_BANKS.find((b) => run.dst === b + PD_DETAIL_ROW * PD_PITCH + 2 * PD_DETAIL_X) ?? PD_BANKS[1], dst = ibank + PD_DETAIL_ROW * PD_PITCH + 2 * PD_DETAIL_X, row = 2 * PD_DETAIL[0];
       const want = expectedView(decodeJpeg(file), ...PD_DETAIL, PD_DETAIL_TAPS, [1, 1]), picked = expectedView(decodeJpeg(file), ...PD_DETAIL, PD_DETAIL_TAPS, [1, 1], true);
       const got = new Uint8Array(row * PD_DETAIL[1]);
       for (let y = 0; y < PD_DETAIL[1]; y++) bus.read(dst + y * PD_PITCH, got, y * row, row);
@@ -1115,6 +1116,12 @@ export async function modeDialSession() {
 // its `bne`, E144 0x50025904, or the target of its `beq`, E134 0x50022c09) once. The control: the
 // set given E143's 4 stores 0, and the next S1's upload stops at its test. A body whose plane has no AF upload (E145,
 // E129, E132) still holds 3 and S-AFOSD gives none.
+// Between the two, H-DFTASK (finding 166): DISP_FRAME, a task of CPU 0 there, waits after its start and draws the frame
+// into its plane (the frame plane's DMA address and stride, channel 0's 0x40 and 0x58) at S1 and erases it at S1 up,
+// with its draw's two gates opened by hand: the through permit word and the display's through-image state byte, both
+// read from the draw's own code. On E142, E140, E133 and E130 a third gate stays closed, the lens state's bit 0x20 (no
+// usable lens), and no plane address is set. The control is the S1 before, gates as the lab leaves them: no plane address is set.
+// The plane is not enabled either way (DMA7 bit 8), since the enable asks for IMG1, the live view the lab lacks there.
 export async function framePlaneSession() {
   const bad = [];
   let checks = 0;
@@ -1122,6 +1129,7 @@ export async function framePlaneSession() {
   const { ON_LAB_MODEL, MODEL } = await import('../src/fw/model.mjs');
   const { FACTS } = await import('../src/fw/ports.mjs');
   const { frameModeAf } = await import('../src/lab/camapp.mjs');
+  const { runtime } = await import('../src/lab/hle.mjs');
   const fp = ON_LAB_MODEL ? null : FACTS[MODEL]?.frame_plane ?? null;
   if (fp === null) { ok(frameModeAf() === 4, `${MODEL}: no clamp-form plane, S-TAKEFRAME's AF request ${frameModeAf()} (want E143's bit 4)`); return { checks, bad }; }
   ok(frameModeAf() === 3, `${MODEL}: S-TAKEFRAME's AF request on the clamp form ${frameModeAf()} (want 3)`);
@@ -1161,6 +1169,45 @@ export async function framePlaneSession() {
     ok(log.join('|') === 'indicator 1, 1 frame(s)' && acted === 1 && mode() === 3, `${MODEL}: S1: S-AFOSD ${JSON.stringify(log)}, the upload past its mode test ${acted} time(s) (want 1), mode ${mode()}`);
     key('up');
     idle(300);
+    // H-DFTASK's draw. The gates: the draw calls `call G; movbu (1,a0),d0; ret` (the state byte) and a permit test that
+    // reads its word and ands it with the display's mask (`mov (abs32),Dn; mov a2,d0`), one of each
+    const task = s.camapp.df_task, entry = lab.nk.entry(task), rd = (a, len) => lab.sim.read(runtime(a), len);
+    const i32 = (b, o) => b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24;
+    const target = (b, o, a) => (b[o] === 0xDD ? (a + i32(b, o + 1)) >>> 0 : b[o] === 0xCD ? (a + (i32(b, o) << 8 >> 16)) >>> 0 : null);
+    const draw = rd(entry, 0x1200), getters = new Set(), words = new Set(), states = new Set();
+    for (let o = 0; o + 5 <= draw.length; o++) {
+      const t = target(draw, o, entry + o);
+      if (t === null || t < 0x50000000 || t >= 0x51000000) continue;
+      const b = rd(t, 0x48), after = o + (draw[o] === 0xDD ? 8 : 6);        // `call F; mov d0,Dn or An; btst 32,d0`: the lens state
+      if (draw[after] === 0xF8 && draw[after + 1] === 0xEC && draw[after + 2] === 0x20) states.add(t);
+      const g = target(b, 0, t), e = b[0] === 0xDD ? 7 : 5;
+      if (g !== null && b[e] === 0xF8 && b[e + 1] === 0x40 && b[e + 2] === 1 && b[e + 3] === 0xDF) getters.add(g);
+      for (let k = 0; k < 0x40; k++) if (b[k] === 0xFC && (b[k + 1] & 0xFC) === 0xA4 && b[k + 6] === 0xF1 && b[k + 7] === 0xD8) words.add(i32(b, k + 2) >>> 0);
+    }
+    ok(getters.size === 1 && words.size === 1 && states.size === 1, `${MODEL}: DISP_FRAME's draw has one state getter, permit word and lens state: ${[getters, words, states].map((v) => [...v].map(h8).join(' ')).join(', ')}`);
+    if (getters.size !== 1 || words.size !== 1 || states.size !== 1) return { checks, bad };
+    const reg = (off) => lab.sim.u32((0x9C000000 + off) >>> 0);
+    const drawn = () => {                                   // the plane's pixels: their count, colours and box
+      const a = reg(0x40), stride = reg(0x58) * 64, p = lab.sim.read(a, stride * 240), xs = [], ys = [], colours = new Set();
+      p.forEach((v, i) => { if (v) { xs.push(i % stride); ys.push(Math.floor(i / stride)); colours.add(v); } });
+      return { n: xs.length, colours: [...colours], w: Math.max(...xs) - Math.min(...xs) + 1, h: Math.max(...ys) - Math.min(...ys) + 1 };
+    };
+    const waiting = () => (lab.nk.state(task) & 0xF) === 4;
+    ok(waiting() && reg(0x40) === 0, `${MODEL}: control: DISP_FRAME 0x${task.toString(16)} waiting ${waiting()}, its gates closed: plane address ${h8(reg(0x40))} after S1 (want 0)`);
+    lab.sim.write([...words][0], Uint8Array.of(3));
+    lab.sim.write(lab.call([...getters][0], { d0: 1 }, null, null, 2000).a0 + 1, Uint8Array.of(1));
+    key('down');
+    idle(600);
+    const noLens = (lab.call([...states][0], null, null, null, 20000).d0 & 0x20) !== 0;
+    ok(noLens === ['E142', 'E140', 'E133', 'E130'].includes(MODEL), `${MODEL}: the lens state's no-lens bit ${noLens}`);
+    const on = reg(0x40) ? drawn() : null;
+    if (noLens) ok(on === null, `${MODEL}: S1 with no lens: DISP_FRAME's plane ${JSON.stringify(on)} (want none)`);
+    else ok(on !== null && on.n === 116 && on.colours.join() === '6' && on.w === 30 && on.h === 30, `${MODEL}: S1 with the gates open: DISP_FRAME's plane ${JSON.stringify(on)} (want the 30 x 30 outline, 116 pixels of colour 6)`);
+    key('up');
+    idle(300);
+    const off = reg(0x40) ? drawn() : null;
+    ok((noLens ? off === null : off !== null && off.n === 0) && waiting(), `${MODEL}: S1 up: the plane ${JSON.stringify(off)} (want no pixel), the task waiting ${waiting()}`);
+    ok((reg(0x30) & 0x28) === 0, `${MODEL}: IMG1 and the frame plane off throughout: DMA7 ${h8(reg(0x30))}`);
     // the control: E143's AF bit, which this set does not know
     s.camapp.frame_mode(4);
     ok(mode() === 0, `${MODEL}: control: the set given E143's 4 stores ${mode()} (want 0)`);

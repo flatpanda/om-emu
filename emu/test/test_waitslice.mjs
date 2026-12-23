@@ -21,9 +21,14 @@
 //                     ticks after each slice but the last; X, 2026-12-14: the tilt's DISPLAY reply, the USB plug's
 //                     long timer 0x03010033 (due inside the settle) and the card insert's long timer 0x03010032 (due
 //                     in the insert's own step before it) land at a tick inside the settle; the control, the mutant
-//                     input-one-slice: each settle one slice, those deliveries at its end. The HDMI cable's plug
-//                     stays one slice either way (play.mjs hdmi_input), its output change (S-PROP's 4513 = 16) at
-//                     the settle's end
+//                     input-one-slice: each settle one slice, those deliveries at its end. The HDMI cable's plug:
+//                     its output change (S-PROP's 4513 = 16) at a tick inside the settle, under the control at its end
+//                     (under control camapp 1 its settle stays one slice, play.mjs hdmi_settle; the units)
+//   waitSliceReplay   (firmware, E143) a session paced by a scripted wall clock (--idle wall: idle slices of 12 to 22 ms,
+//                     a tick after each), then its --replay: the log names the idle slices whose tick delivered
+//                     (idle_slices), and the replay runs a slice to each, so every input runs at its logged lab time
+//                     with the same GUI states; the control, the mutant replay-one-wait: one wait to each input, as
+//                     before 2026-12-22, S1's press late by the chain its deliveries start at the wait's end
 //   node emu/test/test_waitslice.mjs [--session]   (OM_EMU_MODEL=E147 node emu/test/test_waitslice.mjs --session)
 import { createHash } from 'node:crypto';
 import { PlaySession, WAIT_SLICE_MS } from '../src/lab/play.mjs';
@@ -87,6 +92,14 @@ export function waitSliceUnits() {
     const want = mutant ? [1, 0] : [6, 5];
     ok(rec.wait.slices === want[0] && ticks.length === want[1] && lab.t === 300e6 && rec.kind === 'card' && rec.card === 1,
       `an input's 300 ms settle${mutant ? ` under the mutant ${mutant} (control)` : ''}: ${want[0]} slices, ${want[1]} ticks, its kind and extra (${rec.wait.slices}, ${ticks.length}, ${rec.kind}, ${rec.card})`);
+  }
+  // the HDMI cable's settle: sliced under control camapp 3, one slice where S-OUTDEV opens the device (hdmi_settle)
+  for (const [native_tra, mutant, slices, n] of [[true, null, 2, 1], [false, null, 1, 0], [true, 'input-one-slice', 1, 0], [false, 'hdmi-slices', 2, 1]]) {
+    const { s, lab, ticks } = fakeSession(PlaySession, { mutant });
+    s.camapp.native_tra = native_tra;
+    const rec = s.hdmi_settle('hdmi plug', { kind: 'hdmi' });
+    ok(rec.wait.slices === slices && ticks.length === n && lab.t === 100e6 && rec.kind === 'hdmi',
+      `the HDMI settle ${native_tra ? 'under' : 'without'} camapp 3's own transactions${mutant ? `, the mutant ${mutant} (control)` : ''}: ${slices} slices, ${n} ticks (${rec.wait.slices}, ${ticks.length})`);
   }
   {                                                                         // a shutDown at a tick ends the settle there
     const { s, lab, ticks } = fakeSession(PlaySession);
@@ -240,8 +253,11 @@ export async function waitSliceInputs() {
     const a = sl[name], b = one[name];
     ok(a.kind === kind && b.kind === kind && (ms === null || (a.target === ms && b.target === ms)), `${name}: a ${kind} step with its ${a.target} ms settle (${a.kind}, ${b.kind}, ${b.target} ms)`);
     ok(b.slices === 1 && b.ticks.every((x) => !x.inside), `${name}, the mutant input-one-slice (control): one slice, no delivery inside the settle (${b.slices}, ${JSON.stringify(b.ticks.map((x) => x.at))})`);
-    if (name === 'hdmi plug') ok(a.slices === 1 && a.ticks.every((x) => !x.inside) && at(a, /S-PROP: property 4513 = 16/)?.at >= a.target, `${name}: one slice (hdmi_input), the output change at its end (${a.slices}, ${show(at(a, /S-PROP: property 4513 = 16/))})`);
-    else ok(a.slices > 1 && a.end < a.target + 50, `${name}: the settle in slices of at most 50 ms (${a.slices} slices, end ${a.end} ms of ${a.target})`);
+    if (name === 'hdmi plug') {
+      // (its chain runs lab time past the settle's end inside that tick, so the slices are not counted)
+      const re = /S-PROP: property 4513 = 16/, x = at(a, re), y = at(b, re);
+      ok(x?.inside && y && !y.inside && y.at >= b.target, `${name}: the output change at a tick inside the settle (${show(x)}), under the control at its end (${show(y)})`);
+    } else ok(a.slices > 1 && a.end < a.target + 50, `${name}: the settle in slices of at most 50 ms (${a.slices} slices, end ${a.end} ms of ${a.target})`);
   }
   // the deliveries due inside the settle: at a tick inside it sliced, at the end under the control
   const reply = /^dispq DISPLAY reply/;
@@ -253,6 +269,52 @@ export async function waitSliceInputs() {
       `${name}: ${what}${timer === null ? '' : ` (due at ${due} ms)`} delivered at a tick inside the settle (${show(a)})`);
     ok(b && !b.inside && b.at >= one[name].target, `${name}, the control: ${what} delivered only at the settle's end (${show(b)}, target ${one[name].target} ms)`);
   }
+  return { checks, bad };
+}
+
+// A session on a scripted wall clock (ticks of 12 to 22 ms) with its inputs, then its --replay, without and with the
+// mutant replay-one-wait; per run the key inputs' lab times and GUI states
+export async function waitSliceReplay() {
+  const E = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const bad = [];
+  let checks = 0, wall = 100, doc = null, n = 0;
+  const ok = (c, m) => { checks += 1; if (!c) bad.push(`${MODEL}: ${m}`); };
+  const base = { rom: E.loadImage(), resBlock: E.loadBlock(), nand: E.loadNand(), createHash: E.createHash, ...E.scpuEnv(),
+    logSink: (name, body) => { if (name === 'session.json') doc = JSON.parse(body); } };
+  const args = { ...PLAYER_PARSER, no_browser: true, a15: 'on', out: '<out>', no_wait_on_error: true };
+  const live = new Player({ ...args, idle: 'wall' }, { ...base, wallClock: () => wall });
+  live.open_session();
+  const tick = () => { wall += (12 + ((n++ * 7) % 11)) / 1000; live.tick(); };
+  for (const [ms, id, action] of [[1500, 's1', 'down'], [300, 's1', 'up'], [700, 'menu', 'down'], [100, 'menu', 'up'], [400, 'right', 'down'], [100, 'right', 'up']]) {
+    for (const to = wall + ms / 1000; wall < to && live.phase !== 'error';) tick();
+    const c = live.log_count;
+    live.submit({ type: 'key', id, action });
+    for (let i = 0; i < 100 && live.log_count === c && live.phase !== 'error'; i++) tick();
+  }
+  live.write_log();
+  live.close_session();
+  const text = JSON.stringify(doc), slices = live.slices;
+  const keys = (d) => (d?.inputs ?? []).filter((e) => e.input.type === 'key').map((e) => ({ id: `${e.input.id}:${e.input.action}`, ns: e.lab_ns, after: e.record?.state_after ?? null }));
+  const want = keys(doc), named = doc.inputs.reduce((k, e) => k + (e.idle_slices?.length ?? 0), 0);
+  ok(live.phase !== 'error' && want.length === 6, `the wall-paced session: ${want.length} key inputs, ${live.error?.message ?? 'no error'}`);
+  ok(named > 0 && named < slices / 10 && doc.inputs[0].idle_slices?.length > 0, `its log names the idle slices that delivered (${named} of ${slices}), S1's press after some of them`);
+  const replay = (mutant, log = text) => {
+    doc = null;
+    const p = new Player({ ...args, idle: 'off', replay: 'log/session.json', ...(mutant ? { x_mutant: mutant } : {}) }, { ...base, wallClock: () => performance.now() / 1000, readReplay: () => log });
+    p.submit({ type: 'control', op: 'quit' });
+    try { p.run(); } catch (e) { return { got: [], off: [], error: e.message }; }
+    const got = keys(doc);
+    return { got, off: got.map((k, i) => k.ns - (want[i]?.ns ?? NaN)), error: p.error?.message ?? null };
+  };
+  const r = replay(null), c = replay('replay-one-wait');
+  ok(!r.error && r.off.length === want.length && r.off.every((d) => d === 0) && r.got.every((k, i) => k.id === want[i].id && k.after === want[i].after),
+    `its --replay: every input at its logged lab time with the same GUI state (off by ${JSON.stringify(r.off)} ns) ${r.error ?? ''}`);
+  ok(!c.error && c.off[0] > 1e6, `control: the --replay under the mutant replay-one-wait has S1's press late (off by ${JSON.stringify(c.off)} ns) ${c.error ?? ''}`);
+  const x = replay(null, JSON.stringify({ inputs: [{ lab_ns: 1, idle_slices: [1.5], input: { type: 'key', id: 's1', action: 'down' } }] }));
+  ok(/idle_slices \[1\.5\] is not a list of integers/.test(x.error ?? ''), `a log with a malformed idle_slices is refused: ${x.error}`);
   return { checks, bad };
 }
 
@@ -270,6 +332,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`an input's settle in slices: ${i.checks - i.bad.length}/${i.checks}`);
     i.bad.forEach((x) => console.log('  ', x));
     n += i.bad.length;
+    if ((process.env.OM_EMU_MODEL ?? 'E143') === 'E143') {
+      const p = await waitSliceReplay();
+      console.log(`a wall-paced session's --replay: ${p.checks - p.bad.length}/${p.checks}`);
+      p.bad.forEach((x) => console.log('  ', x));
+      n += p.bad.length;
+    }
   }
   process.exitCode = n ? 1 : 0;
 }

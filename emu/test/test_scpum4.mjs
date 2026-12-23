@@ -7,20 +7,24 @@
 //                  request 1, peripheral to memory) lands whole in memory with no overrun, a reply channel 5 feeds
 //                  goes out in order, and without the bit times between the bytes the receive FIFO overruns and
 //                  nothing reaches memory (the time is what lets the DMA move)
-//   scpuM4Session  (firmware; the model of OM_EMU_MODEL, E143 or E146, the bodies with scpu_lle) a play session's start
+//   scpuM4Sources  (the SCPU image; the bodies with scpu_lle) the power manager's 0x14 on the image alone, a scripted MN
+//                  on the link: the two bytes a slot its message 11 keeps in SRAM equal S-SCPUDEV's after each frame,
+//                  the start's included, and the link carries no message; on E147 the PBH's battery inserted too (its
+//                  build has no grip, docs/hle-gaps/4.7.md 4.7.53); control: the model fed another frame differs
+//   scpuM4Session  (firmware; the model of OM_EMU_MODEL, E143, E146 or E147, the bodies with scpu_lle) a play session's start
 //                  twice, with S-SCPUDEV and with the sub-CPU's own firmware (env.scpu 'native'): the stand-ins name
 //                  the latter's labels and not S-SCPUDEV; its frame log (PER_SCPU's 0x85 {2}, the store init's
 //                  requests, H-UIINSCAN's 0x88) equals S-SCPUDEV's, and so do the transfers' bytes both ways and the
 //                  pins' levels from the first request on; the gate open in the sub-CPU's SRAM; PER_SCPU waiting with
 //                  no errlog of its own; the sub-CPU's time no further ahead of lab time than A-SCPUM4-1's answer windows;
-//                  on a body that runs its power-off (power.mjs, E143), the lever's off: the power-off's frames (0x85
+//                  on a body that runs its power-off (power.mjs, power_native), the lever's off: the power-off's frames (0x85
 //                  {1, 0, 0} and its reply), the pins and the lab time of its end equal S-SCPUDEV's, pin 102 low at the end
 //   node emu/test/test_scpum4.mjs [--session]      (OM_EMU_MODEL=E146 node emu/test/test_scpum4.mjs --session)
 import { MemoryBus } from '../src/core/m4/bus.mjs';
 import { Scheduler } from '../src/core/m4/periph/sched.mjs';
 import { Spi } from '../src/core/m4/periph/spi.mjs';
 import { Dma, ccr } from '../src/core/m4/periph/dma.mjs';
-import { ScpuDev, ScpuMemory } from '../src/lab/scpudev.mjs';
+import { ScpuDev, ScpuMemory, SCPU_IMAGES } from '../src/lab/scpudev.mjs';
 import { ScpuM4, LeadClock, WireFrames, clockBytes, LEAD_S, BOOT_S, LINK_HZ } from '../src/lab/scpum4.mjs';
 import { bytesHex } from '../src/util/bytes.mjs';
 
@@ -151,6 +155,32 @@ export function scpuM4Units() {
   return { checks, bad };
 }
 
+// (the SCPU image) the 0x14 on the image against S-SCPUDEV's model of it: 0.2 s of lab time after each frame, then the
+// slots' bytes in the power manager's object
+function sourcesTests(ok, tag, image, lle) {
+  const read = SCPU_IMAGES.get(lle.sha256), t = { ns: 0 };
+  ok(read, `${tag}: its SCPU image is one S-SCPUDEV's 0x14 is read from`);
+  if (!read) return;
+  const m4 = new ScpuM4(image, { now: () => t.ns, lle }), wire = new WireFrames(), a = tappedMn(m4, wire);
+  const dev = new ScpuDev(new ScpuMemory(() => 1000), { words: [], quiet: [], image: lle.sha256 }), b = tappedMn(dev, new WireFrames());
+  const settle = () => { for (let k = 0; k < 10; k++) { t.ns += 20e6; a.drain(); } };
+  const slot = (i) => [...m4.m.sram.subarray(read.sources.slots - 0x20000000 + 10 * i, read.sources.slots - 0x20000000 + 10 * i + 2)];
+  const kept = () => JSON.stringify([slot(0), slot(1)]), model = () => JSON.stringify(dev.sources.map((s) => [s.inserted, s.second]));
+  a.boot(); b.boot(); settle();
+  for (const m of [a, b]) m.send(0x85, [2, 0, 0]);
+  settle();
+  ok(kept() === '[[255,255],[255,255]]' && kept() === model(), `${tag}: the slots' bytes after the start: ${kept()}, the model's ${model()}`);
+  const frames = [[0, 1, 0, 3, 0], [0, 1, 0, 1, 0], [9, 1, 0, 2, 2], [0, 2, 0, 1, 0], [0, 0, 0, 1, 1], ...(read.sources.pbh === null ? [[0, 1, 1, 1, 2], [0, 1, 0, 3, 0]] : [])];
+  for (const f of frames) {
+    for (const m of [a, b]) m.send(0x14, f);
+    settle();
+    ok(kept() === model() && m4.out.message === 1, `${tag}: 0x14 {${f}}: the image keeps ${kept()}, the model ${model()}, the message line ${m4.out.message}`);
+  }
+  b.send(0x14, [0, 1, 0, 2, 0]);
+  ok(kept() !== model(), `${tag}: control: the model after another frame differs: ${model()}`);
+  ok(JSON.stringify(wire.frames.map((f) => f.cmd)) === JSON.stringify(['0x85', ...frames.map(() => '0x14')]) && wire.frames.slice(1).every((f) => f.reply === null), `${tag}: each 0x14 a write with no reply: ${JSON.stringify(wire.frames)}`);
+}
+
 // (firmware) A play session's start twice: S-SCPUDEV, then the sub-CPU's own firmware; what the link carried in each
 const PLAY_ARGS = { no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
 function linkRecord(pl) {
@@ -173,6 +203,7 @@ export async function scpuM4Session() {
     if (/no SCPU block/.test(e.message)) skipped.push(`${MODEL}: ${e.message}`); else ok(false, `${MODEL}: ${e.message}`);
     return { checks, bad, skipped };
   }
+  sourcesTests(ok, MODEL, scpuImage, MODEL_INFO.scpu_lle);
   const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   // S-SCPUDEV, whatever OM_EMU_SCPU says
   const p0 = new Player({ ...PLAYER_PARSER, ...PLAY_ARGS }, { ...base, scpu: 'off' });

@@ -14,7 +14,7 @@ import * as T from './text.mjs';
 import { FirmwareError, disasm, runtime, where } from './hle.mjs';
 import { EXEC_SLOTS, GUI_GUARDS, KIND3_RECORD, NRECORDS, REGISTRY, STRIDE, EngineError } from './osd.mjs';
 import { RTOS } from './rtos.mjs';
-import { ScpuDev, ScpuMemory, SOURCES_IMAGE, SCAN_IDLE } from './scpudev.mjs';
+import { ScpuDev, ScpuMemory, SCAN_IDLE } from './scpudev.mjs';
 import { ScpuLink, PER_SCPU_TASK } from './scpulink.mjs';
 import { ValueError, RuntimeError, AssertionError } from './errors.mjs';
 import { packRegs, sectionsFact } from './sim.mjs';
@@ -49,9 +49,9 @@ export const MODULE_STATE_SET = A(0x50AB6299), MODULE_STATE_GET = A(0x50AB5780),
 export const TAKEOVER_READERS = [A(0x50ABCFD7), A(0x50ABCFE2)];
 export const CONNECT_EVENT = 0x83, CONNECT_LOUTPUT = 7, LAYOUT_BYTE = A(0x60368BA4);
 const CCOMMON = A(0x60368BAC);
-// the connect state's offset in the common display record *(CCOMMON), which SetConnectState writes: E143's +16, or the
-// body's hand value (src/fw/models.mjs connect_state_at: E118's +12, the evidence there)
-const CONNECT_STATE_AT = MODEL_INFO.connect_state_at ?? 16;
+// the connect state's offset in the common display record *(CCOMMON), which SetConnectState writes (src/fw/facts.mjs
+// connectStateAt): E143's +16, the E118 family's +12, +20 on E145, E129 and E132
+const CONNECT_STATE_AT = fact('connect_state.at', 16);
 const B2_OBSERVED = [[A(0x510C412A), 'ConnectChangePlay'], [A(0x50AFCD3A), 'vt+20'], [A(0x510C4946), 'SetConnectState'],
   [A(0x510C812D), 'ChangeFinderStyle'], [A(0x510C2DB4), 'SetLayoutMode'], [A(0x501E04B7), 'ctrl_or']];
 const B2_RETURNS = new Set([A(0x50AFCD3A)]);
@@ -735,7 +735,7 @@ export class MenuLab extends T.TextDisplayLab {
       }
     };
     // (ctrl_or, the VSC's CTRL3 read-modify-write, only where the port places it: the kind-3 VSC's builds, the E118
-    // family's, have no counterpart the map finds, X; src/lab/play.mjs install_brackets)
+    // family's, have no counterpart the map finds, X; src/lab/nav.mjs install_brackets)
     for (const [address, name] of B2_OBSERVED) if (name !== 'ctrl_or' || !isUnmapped(address)) this.observe(address, entry(name, address), `obs-${name}`);
     const point = (name, reg) => (lab, r) => {
       const v = r[reg] >>> 0;
@@ -855,13 +855,13 @@ export class MenuLab extends T.TextDisplayLab {
     // 0x5002bdd8 on their flags) and the replies' readers run natively and are observed. A model whose SCPU keeps no
     // backup words or clock (SCPU_BACKUP; E144: no Sctime/ScpuBkup requests, D) has none of these sites, and the lab
     // does not start its PER_SCPU. The sub-CPU is S-SCPUDEV, or its own firmware (scpu_native). S-SCPUDEV takes the
-    // power manager's 0x14 on the bodies whose sub-CPU image is the one its handler is read from (scpu_lle's digest
-    // that image's: E143 and E146, which carries it byte for byte; docs/hle-gaps/4.7.md 4.7.6), and the battery check's
-    // 0x11 on the bodies whose image's digest (scpu_lle's, else scpu_sha256) is one it is read from (E143, E146, E147;
-    // 4.7.19, 4.7.45)
+    // power manager's 0x14, the battery check's 0x11 and the joystick init's 0xa1 on the bodies whose sub-CPU image
+    // (scpu_lle's digest, else scpu_sha256) is one their handlers are read from (scpudev.mjs SCPU_IMAGES: 0x14 and 0x11
+    // E143, E146, which carries E143's byte for byte, and E147, docs/hle-gaps/4.7.md 4.7.6, 4.7.19, 4.7.45, 4.7.53; 0xa1
+    // E134 and E139, 4.7.49)
     if (SCPU_BACKUP) {
       this.scpu_dev = this.scpu_native() ? this.scpu_m4(nvram)
-        : new ScpuDev(this.scpu_memory, { words: fact('scpu.words', [[2, 0]]), quiet: fact('scpu.quiet', []), sources: MODEL_INFO.scpu_lle?.sha256 === SOURCES_IMAGE || (MODEL_INFO.scpu_sources === 'A-SCPUSRC-1' && 'assumed'), battery: MODEL_INFO.scpu_lle?.sha256 ?? MODEL_INFO.scpu_sha256 ?? null, scan: this.scan_idle ?? SCAN_IDLE });
+        : new ScpuDev(this.scpu_memory, { words: fact('scpu.words', [[2, 0]]), quiet: fact('scpu.quiet', []), image: MODEL_INFO.scpu_lle?.sha256 ?? MODEL_INFO.scpu_sha256 ?? null, scan: this.scan_idle ?? SCAN_IDLE });
       this.store_log.scpu_frames = this.scpu_dev.frames;
       this.scpu_link = new ScpuLink(this, this.scpu_dev);
       this.scpu_link.bring_up();
@@ -994,8 +994,8 @@ export class MenuLab extends T.TextDisplayLab {
   }
   // The sub-CPU's own firmware at the far end of the link (src/lab/scpum4.mjs; docs/om1-scpu-spec.md section 8 step 6),
   // opt-in (env.scpu 'native', node's OM_EMU_SCPU=native) on a body whose SCPU image the STM32L4 machine is known to
-  // boot (src/fw/models.mjs scpu_lle: E143, and E146 with the same image); the host passes the image (env.scpuImage) and
-  // constructor (env.ScpuM4; node: checks/lib/env.mjs scpuEnv). Elsewhere, and by default, S-SCPUDEV
+  // boot (src/fw/models.mjs scpu_lle: E143, E146 with the same image, E147 with its own); the host passes the image
+  // (env.scpuImage) and constructor (env.ScpuM4; node: checks/lib/env.mjs scpuEnv). Elsewhere, and by default, S-SCPUDEV
   // The settings init chain run whole in H-STOREINIT's place: {entry, steps, tail} (settingsChainOf) where the body's
   // image holds it, by default; null for the narrow H-STOREINIT, where the image holds no chain the rule reads or the
   // host turns it off (env.settings_chain, node's OM_EMU_SETTINGS_CHAIN: '0' off, '1' on, refused where no chain is

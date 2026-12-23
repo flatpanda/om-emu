@@ -7,14 +7,23 @@
 //               at 0x0108. With S-USBHOST (host true): the state query reads 1, the handler issues command 38
 //               PC_START_PC_USB_SELECT (CA's parameter trace, case 38 at 0x5105d4e4), the GUI goes to 0x0105
 //               ID_ST_WARNING ("One Moment"), the PC application's sub-app SubAppStatePc starts and runs startPc
-//               (0x51061b50: setUsbControlType, connect), and then waits: 2 s on the GUI is still at 0x0105 (the
-//               open: what the sub-app waits for there, 4.10.4)
-//   node emu/test/test_usbselect.mjs [control|host]
+//               (0x51061b50: setUsbControlType, connect): mode 2, MTP, which is what the select setting 82 at its
+//               default gives with the shipping info DPS (property 4517) at the image's template 0; 2 s on the GUI is
+//               still at 0x0105 (4.10.5)
+//   usbDpsSession(leverOff)  (firmware, E143) the same start with S-USBHOST and A-SHIPDPS (4517 = 1): the plug keeps
+//               mode 0, startPc does not run and the GUI goes to 0x0a01 SS_USB/USB_MENU, its rows in the OSD planes
+//               and its texts drawn; then the unplug. leverOff true: the lever's off keeps the session, and the
+//               unplug's OLY_USB_DISCONNECTED makes the application's own power-off, followed to its last write.
+//               leverOff false: UP moves the cursor bar and wraps from Storage to Exit, OK takes mode 6 (wait for the
+//               disconnect), and the unplug calls the same shutDown, refused with the lever on (4.3.md 4.3.43)
+//   node emu/test/test_usbselect.mjs [control|host|dps|exit]
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 // CA_MAIN's event name lookup (d0 the code), OLY_USB_CONNECTED; the shooting state's handler for it; the case of
 // command 38 in CA's parameter trace 0x5105d291; SubAppStatePc's startPc (D; docs/hle-gaps/4.10.md 4.10.2, 4.10.4)
 const CA_LOOKUP = 0x51049F69, USB_CONNECTED = 0x01060000, USB_HANDLER = 0x51065A27, PARAM_38 = 0x5105D4E4, START_PC = 0x51061B50;
-const GUI_SHOOTING = 0x0108, GUI_WARNING = 0x0105;
+const GUI_SHOOTING = 0x0108, GUI_WARNING = 0x0105, GUI_USB_MENU = 0x0A01;
+// the USB mode setting, the shipping info DPS and the PC application's mode word (docs/hle-gaps/4.10.md 4.10.5)
+const USB_MODE = 82, DPS = 4517, PC_MODE = 0x62B2E0F0;
 
 export async function usbSelectSession(host) {
   const bad = [];
@@ -52,9 +61,69 @@ export async function usbSelectSession(host) {
   ok(hits.get(PARAM_38) >= 1 && lab.state() === GUI_WARNING, `S-USBHOST: command 38 PC_START_PC_USB_SELECT is issued and the GUI goes to 0x0105 ("One Moment"): ${hits.get(PARAM_38)}, ${h8(lab.state())}`);
   ok(hits.get(START_PC) === 1, `S-USBHOST: the PC application's SubAppStatePc runs startPc once: ${hits.get(START_PC)}`);
   ok(used.includes('S-USBHOST') && used.includes('S-USBCABLE'), `S-USBHOST and S-USBCABLE listed: ${used.filter((x) => x.startsWith('S-USB'))}`);
-  // X 2026-11-24: nothing the lab runs answers what the sub-app waits for after startPc (docs/hle-gaps/4.10.md 4.10.4)
+  // the control of usbDpsSession: 4517 at the template's 0 makes Select mode 2, MTP, connected without a question
+  ok(lab.get(DPS) === 0 && lab.sim.u32(PC_MODE) === 2, `S-USBHOST: the shipping info DPS reads 0 and the PC mode is 2: ${lab.get(DPS)}, ${lab.sim.u32(PC_MODE)}`);
   idle(2000);
-  ok(lab.state() === GUI_WARNING, `S-USBHOST: 2 s on the GUI is still at 0x0105 (what the PC application waits for is open): ${h8(lab.state())}`);
+  ok(lab.state() === GUI_WARNING, `S-USBHOST: 2 s on the GUI is still at 0x0105: ${h8(lab.state())}`);
+  return { checks, bad };
+}
+
+export async function usbDpsSession(leverOff) {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { displayed_windows } = await import('../src/lab/windows.mjs');
+  if (MODEL !== 'E143') return { checks, bad: [`the USB select path is E143's here, not ${MODEL}'s`] };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' }, env);
+  pl.camapp_components = true; pl.camapp_native_tra = true;
+  pl.usb_start = 'out'; pl.usb_host = true; pl.usb_dps = true;
+  pl.open_session();
+  const s = pl.session, lab = s.lab, mode = () => lab.sim.u32(PC_MODE);
+  const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  let startPc = 0;
+  lab.observe(START_PC, () => { startPc++; }, 'test: startPc');
+  ok(lab.get(USB_MODE) === 255 && lab.get(DPS) === 1 && lab.state() === GUI_SHOOTING, `the start: setting 82 Select (255), DPS 1, the shooting screen: ${lab.get(USB_MODE)}, ${lab.get(DPS)}, ${h8(lab.state())}`);
+  ok(pl.stand_ins_in_use().includes('A-SHIPDPS'), 'A-SHIPDPS listed');
+  const plug = pl.run_input({ type: 'usb', action: 'plug' });
+  ok(!plug.error && lab.state() === GUI_USB_MENU && lab.state_names.get(lab.state()) === 'SS_USB/USB_MENU', `the plug takes the GUI to 0x0a01 SS_USB/USB_MENU: ${h8(lab.state())} ${plug.error ?? ''}`);
+  ok(mode() === 0 && startPc === 0, `the PC mode is 0 (select) and startPc has not run: ${mode()}, ${startPc}`);
+  // the screen's rows (X 2026-12-22: five rows of 64 lines from line 141: Storage, MTP, RAW/Control, USB PD, Exit), as
+  // the GUI drew them: a row's pixels over the three displayed OSD planes, the cursor's differing from the rest
+  const rowsOf = () => {
+    s.to_boundary();
+    const win = displayed_windows(lab, 'tft', 900);
+    // the row's bytes at its left end, clear of the text, and whether the row holds more than that one background
+    return [0, 1, 2, 3, 4].map((k) => {
+      const at = (x, y) => [0, 1, 2].map((l) => win.get(l)[y * 900 + x]).join();
+      const y0 = 141 + 64 * k, bg = at(20, y0 + 30);
+      let text = 0;
+      for (let y = y0 + 8; y < y0 + 56; y++) for (let x = 300; x < 600; x++) if (at(x, y) !== bg) text++;
+      return { bg, text };
+    });
+  };
+  const cursorOf = (rows) => { const odd = rows.map((r, k) => [r.bg, k]).filter(([b]) => rows.filter((r) => r.bg === b).length === 1); return odd.length === 1 ? odd[0][1] : null; };
+  const first = rowsOf();
+  ok(first.every((r) => r.text > 300) && cursorOf(first) === 0, `five rows with text, the cursor on the first: ${JSON.stringify(first)}`);
+  if (leverOff) {
+    const lever = pl.power('off');
+    ok(pl.session === s && lever?.kept_on && lab.state() === GUI_USB_MENU, `the lever's off with the cable in keeps the session on the select screen: ${lever?.kept_on} ${h8(lab.state())}`);
+    const rec = pl.run_input({ type: 'usb', action: 'unplug' });
+    ok(!rec.error && rec.power_off?.frames?.some((f) => f.cmd === '0x85') && pl.session === null, `the unplug: the application's power-off to its last write, the session closed: ${JSON.stringify(rec.power_off?.frames)} ${rec.error ?? ''}`);
+    return { checks, bad };
+  }
+  const press = (id) => { for (const action of ['down', 'up']) pl.run_input({ type: 'key', id, action }); idle(600); };
+  press('up');
+  ok(cursorOf(rowsOf()) === 4, `UP wraps the cursor to the last row: ${cursorOf(rowsOf())}`);
+  press('ok');
+  ok(mode() === 6 && startPc === 0 && lab.state() === GUI_WARNING, `OK on Exit: mode 6, no startPc, 0x0105: ${mode()}, ${startPc}, ${h8(lab.state())}`);
+  let err = null;
+  try { const r = pl.run_input({ type: 'usb', action: 'unplug' }); err = r.error ? { message: String(r.error) } : null; } catch (e) { err = e; }
+  ok(/H-POWER: at the USB unplug with the power lever on the application calls shutDown\(1, 1\) from .*0x5107f160/.test(err?.message ?? ''), `the unplug with the lever on: the application's shutDown, refused by H-POWER: ${err?.message.split('\n')[0] ?? 'no error'}`);
   return { checks, bad };
 }
 
@@ -64,6 +133,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   for (const host of [false, true]) {
     if (which && which !== (host ? 'host' : 'control')) continue;
     const r = await usbSelectSession(host);
+    checks += r.checks; bad = bad.concat(r.bad);
+  }
+  for (const leverOff of [true, false]) {
+    if (which && which !== (leverOff ? 'dps' : 'exit')) continue;
+    const r = await usbDpsSession(leverOff);
     checks += r.checks; bad = bad.concat(r.bad);
   }
   for (const b of bad) console.log('FAIL', b);

@@ -1,6 +1,7 @@
 // OM-Emu's DMA bus "om1.bus" as the OSD engine sees it, and its backed ranges:
 // 0xA0000000 + DRAM size = the lab DRAM, and the two live-view bank ranges and the play module's banks (the board's
-// play_banks, where it gives them), RAM allocated lazily (zero until written; the ranges may overlap and share pages).
+// play_banks and edit_pool, where it gives them), RAM
+// allocated lazily (zero until written; the ranges may overlap and share pages).
 // The CPU window 0xB8000000..0xBFFFFFFF and its register 0x98100058 (A17): the window aliases om1.bus at (byte 3 of the
 // register) << 27, re-pointed by every valid CPU store to the register (a debugger store is refused). Its reads, bad
 // offsets, widths and values are printed bus errors. A remap re-points the window's 64 KiB pages (mem.mjs remapPages):
@@ -24,8 +25,10 @@ const SEGMENT = 2 ** 27, PAGE = 0x10000;
 const WIN_BUF = new Uint8Array(4);
 export class Bus {
   // play: the board's play_banks [first, end) (src/fw/board.mjs; MM's banks 0x5a and 0x22, which the play module's
-  // image programs use: docs/hle-gaps/4.3.md 4.3.38), rounded out to 4 KiB, or null
-  constructor(machine = null, play = null) {
+  // image programs use: docs/hle-gaps/4.3.md 4.3.38), rounded out to 4 KiB, or null; pool: its
+  // edit_pool [first, end), the work buffers of the play module's edits (4.3.62), whole pages below the live-view
+  // banks, or null
+  constructor(machine = null, play = null, pool = null) {
     this.m = machine;
     this.winreg = WINREG_RESET;
     this.base = [BUS_DRAM, LV[0][0], LV[1][0]];
@@ -34,6 +37,10 @@ export class Bus {
       const lo = Math.floor(play[0] / PAGE4K) * PAGE4K, hi = Math.ceil(play[1] / PAGE4K) * PAGE4K;
       if (!(lo >= BUS_DRAM + DRAM_SIZE && hi <= 2 ** 32 && lo < hi)) throw new Error(`om1.bus: the play banks ${play.map((x) => '0x' + hex8Digits(x)).join('..')} are not above the bus DRAM`);
       this.base.push(lo); this.size.push(hi - lo);
+    }
+    if (pool) {
+      if (!(pool[0] < pool[1] && pool[1] <= LV[0][0] && pool[0] % PAGE4K === 0 && pool[1] % PAGE4K === 0)) throw new Error(`om1.bus: the edit pool ${pool.map((x) => '0x' + hex8Digits(x)).join('..')} is not whole pages below the live-view banks`);
+      this.base.push(pool[0]); this.size.push(pool[1] - pool[0]);
     }
     this.lvPages = new Map();                 // 4 KiB page number -> Uint8Array
     this.onRemap = null;                      // the machine's: (segment) after every remap

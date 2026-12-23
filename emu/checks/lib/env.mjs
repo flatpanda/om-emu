@@ -15,6 +15,7 @@ import { coverageOption } from './coverage.mjs';
 import { PatchRefused, readPatchText, applyPatches, patchLayout, mainFilePatches } from '../../src/fw/patch.mjs';
 import { extractSource, decodeExtract } from '../../src/fw/nand.mjs';
 import { identifyBytes } from '../../src/fw/identify.mjs';
+import { parseHead, decodeBlock } from '../../src/fw/olyfw.mjs';
 import { ScpuM4 } from '../../src/lab/scpum4.mjs';
 
 export const REPO = path.resolve(new URL('../../../', import.meta.url).pathname);
@@ -137,18 +138,26 @@ export async function loadNandBin() {
   return (nandBin = nandSource(read, (await walk(read, size)).blocks));
 }
 // The sub-CPU's own image for OM_EMU_SCPU=native (src/lab/scpum4.mjs; src/fw/models.mjs scpu_lle): the body's SCPU
-// block from unpacked/<code>, refused when it is not the one scpu_lle pins; null on a body without one (its lab keeps
-// S-SCPUDEV). bin/fetch-fw.mjs makes only the main and resource blocks; a full unpack makes this one (BLOBS.md).
+// block from unpacked/<code>, or without it from the .BIN (fw/, else $OM_FW_DIR; the block's name gives its offset),
+// refused when it is not the one scpu_lle pins; null on a body without one (its lab keeps S-SCPUDEV). bin/fetch-fw.mjs
+// makes only the main and resource blocks; a full unpack makes this one (BLOBS.md).
 let scpuImage;
 export function loadScpuImage() {
   if (scpuImage !== undefined) return scpuImage;
   const lle = MODEL_INFO.scpu_lle;
   if (!lle) return (scpuImage = null);
-  const file = path.join(REPO, scpuPath(MODEL_INFO));
-  if (!fs.existsSync(file)) throw new Error(`${file}: no SCPU block (bin/fetch-fw.mjs unpacks the main and resource blocks only; every block: BLOBS.md, tools/olyfw.py --dump)`);
-  const b = readBytes(file), h = sha256(b);
+  const dir = process.env.OM_FW_DIR, bin = MODEL_INFO.bin, unpacked = path.join(REPO, scpuPath(MODEL_INFO));
+  const file = [unpacked, path.join(REPO, 'fw', bin), ...(dir ? [path.resolve(REPO, dir, bin), path.resolve(dir, bin)] : [])].find((f) => fs.existsSync(f));
+  if (!file) throw new Error(`${unpacked}: no SCPU block, and no ${bin} in fw/ or $OM_FW_DIR to read it from (every block: BLOBS.md, tools/olyfw.py --dump)`);
+  const b = file === unpacked ? readBytes(file) : binBlock(file, parseInt(/^blk([0-9a-f]{8})\./.exec(lle.block)[1], 16)), h = sha256(b);
   if (h !== lle.sha256) throw new Error(`${file}: sha256 ${h.slice(0, 16)}..., src/fw/models.mjs scpu_lle pins ${lle.sha256.slice(0, 16)}...`);
   return (scpuImage = b);
+}
+// the body of the block at offset `off` of a .BIN container, descrambled (src/fw/olyfw.mjs)
+function binBlock(file, off) {
+  const fd = fs.openSync(file, 'r');
+  const read = (at, len) => { const u = new Uint8Array(len); if (fs.readSync(fd, u, 0, len, at) !== len) throw new Error(`${file}: ends inside the block at 0x${off.toString(16)}`); return u; };
+  try { const head = { off, ...parseHead(read(off, 32)) }; return decodeBlock(read(off, 64 + head.len), head).data; } finally { fs.closeSync(fd); }
 }
 // A lab env's sub-CPU: with OM_EMU_SCPU=native, on a body that gives scpu_lle, its own firmware (env.scpu, scpuImage, ScpuM4)
 export const scpuEnv = () => (process.env.OM_EMU_SCPU === 'native' && MODEL_INFO.scpu_lle ? { scpu: 'native', scpuImage: loadScpuImage(), ScpuM4 } : {});

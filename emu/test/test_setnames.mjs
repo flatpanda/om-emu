@@ -7,7 +7,10 @@
 //                    with them a step off, a tie no refusal and no id taken, the ids taken by the evidence around them
 //                    (a lone record a step off, a stretch a step off, no evidence, fewer than four above); refused: ids
 //                    not rising, a kind over 2, the id table not the records' ids, a byte after the last record, a
-//                    record's last words, both forms; the descriptor DB's reader); SettingNames by id and by name, an
+//                    record's last words, both forms; the descriptor DB's reader); the default table filling the holes
+//                    the DB leaves, and only those; the value names of both forms (the 52-byte one's by a synthetic
+//                    index in a main block; refused: no index, two, ids that fall, an index that does not end with the
+//                    value table); SettingNames by id and by name, an
 //                    id past the table (no name), a name the body lacks, one checkIds72 did not take and one the
 //                    table gives twice refused
 //   setnamesSession  (the process's model, E143, E146, E147 or E122; bin/test.mjs runs each in a process of its own)
@@ -15,17 +18,20 @@
 //                    by the getter equal to play's GET:44 (E122: MODE_EXPOSE and 24, 3 at P); 897's name the body's
 //                    (E147 MODE_COLORTONE_DIAL, E143 and E146 MODE_COLORTONE_DIAL_NEUTRAL, E122
 //                    MODE_TONE_CONTROL_LOW_GENERAL); on E122 the 72-byte form's sparse ids (2 no name, MODE_ISO 6,
-//                    723 names to id 1109; MODE_ACCESSORIES, which the table gives 15130 with no evidence there,
+//                    770 names to id 1109; MODE_ACCESSORIES, which the table gives 15130 with no evidence there,
 //                    refused by name, GET:15130 read with no name); expect:setting by name; SET:MODE_SLEEP=60 read
 //                    back by name;
-//                    an id past the table (4000) read with no name; on E147 MODE_MOVIE 1 at the still / movie
+//                    MODE_EXPOSE's 3 and MODE_SLEEP's 60 with the value's own name in setting:, expect:setting:, GET:
+//                    and SET:, and for every setting that reads neither 0 nor 1; an id with no name (3265) read; on the newer
+//                    bodies the ids past the first range (EXPOSE_TV 4000, MODE_RESET_TYPE set and read
+//                    at 10003) and MODE_LANGUAGE, whose id the firmware's list does not give, refused by name; on E147 MODE_MOVIE 1 at the still / movie
 //                    switch's position 0 and 0 at 2, MODE_ACTION_DIAL 2 at 0; the live route's setting op through
 //                    input(): read false, an unknown name refused (BadRequest), a malformed request refused; a token
 //                    naming a setting the body lacks a usage error before the boot (bin/session.mjs exit 2)
 //   node emu/test/test_setnames.mjs [--units] [--session]       (OM_EMU_MODEL=E146, E147 or E122 for those bodies)
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { recordAt, nameTable, readNames, checkIds72, descriptorLists, SettingNames, SettingNameError, NAME_RECORD, NAME_RECORD_72 } from '../src/fw/setnames.mjs';
+import { recordAt, nameTable, readNames, checkIds72, descriptorLists, defaultValues, valueIndex, placeNames, bodyNames, SettingNames, SettingNameError, NAME_RECORD, NAME_RECORD_72 } from '../src/fw/setnames.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const tester = () => {
@@ -90,7 +96,7 @@ function units72({ ok }) {
   // the ids checked against the descriptor DB: lists a step off (the negative control: E132's and E137's tables)
   for (const d of [1, -1]) {
     const e = thrown(() => readNames(b, tb, { allowed: allowedFor(REC72, d) }));
-    ok(e instanceof SettingNameError && new RegExp(`from id 0 \\(MODE_DRIVE\\) to 15130: 0 of their 6 value lists are the descriptor DB's at their id, ${d < 0 ? 6 : 0} at their id less one, ${d > 0 ? 6 : 0} at their id plus one`).test(e.message), `72-byte form: descriptor lists at the id ${d > 0 ? 'plus' : 'less'} one refused: ${e?.message}`);
+    ok(e instanceof SettingNameError && /the body's descriptor DB confirms none of its 8 records' ids; their ids are not the store's/.test(e.message), `72-byte form: descriptor lists at the id ${d > 0 ? 'plus' : 'less'} one refused: ${e?.message}`);
   }
   // a list equal at its id and a step off: no refusal, and no evidence, so no id taken (the negative control of the
   // window: a tie takes nothing)
@@ -107,6 +113,19 @@ function units72({ ok }) {
   wr.push({ id: 24, kind: 2, name: 'M24', values: [] }, { id: 40, kind: 1, name: 'M40', values: [900, 901] });
   const win = [...checkIds72(wr, al)];
   ok(JSON.stringify(win) === '[0,1,2,3,4,5,6,7]', `checkIds72: the ids taken by the evidence around them: ${JSON.stringify(win)}`);
+  // the default table: records 0..19 of distinct lists, the DB with 0..7 and 12..19 at their ids, 8 and 9 a step off
+  // and nothing on 10 and 11. The DB alone leaves 6..13; the defaults of 10 and 11 at their ids add 12 and 13 (9 against,
+  // three for), and 17..19 stay past the DB's last id. The controls: defaults a step off, and defaults of 1, add none
+  const dr = Array.from({ length: 20 }, (_, i) => ({ id: i, kind: 1, name: `M${i}`, values: [10 * i + 10, 10 * i + 11] })), da = new Map();
+  for (const r of dr) if (r.id < 8 || r.id > 11) da.set(r.id, r.values);
+  da.set(9, dr[8].values); da.set(10, dr[9].values);
+  const dflt = (d) => (id) => (id >= 0 && id < 20 ? 10 * (id - d) + 10 : null), took = (f) => [...checkIds72(dr, da, f)].sort((x, y) => x - y).join(' ');
+  ok(took(null) === '0 1 2 3 4 5 14 15 16', `checkIds72 by the DB alone: ${took(null)}`);
+  ok(took(dflt(0)) === '0 1 2 3 4 5 12 13 14 15 16', `checkIds72: the defaults fill a hole: ${took(dflt(0))}`);
+  ok(took(dflt(1)) === took(null) && took(() => 1) === took(null), `checkIds72: defaults a step off, or 1, fill none: ${took(dflt(1))} | ${took(() => 1)}`);
+  const di = new Uint8Array(16); new DataView(di.buffer).setUint32(8, 85, true);
+  const dv = defaultValues(di, 0x1000, 0x1004);
+  ok(dv(1) === 85 && dv(0) === 0 && dv(3) === null && dv(-1) === null, `defaultValues: ${[dv(1), dv(0), dv(3), dv(-1)]}`);
   // the form's refusals
   const r72 = (what, blk, re) => { const e = thrown(() => nameTable(blk)); ok(e instanceof SettingNameError && re.test(e.message), `72-byte form refused, ${what}: ${e?.message ?? 'taken'}`); };
   r72('ids not rising', body72([REC72[0], [9, 1, 'MODE_AE', [0, 1]], [5, 1, 'MODE_ISO', [0, 2]]]), /record 2 \(MODE_ISO\) has id 5, not above 9/);
@@ -130,6 +149,66 @@ function units72({ ok }) {
   ok(thrown(() => descriptorLists(img, base, base + 0x500)) instanceof SettingNameError, 'descriptorLists: a DB outside the image refused');
 }
 
+// The value names: the 52-byte form's by an index in the main code block, the 72-byte form's by its records
+function unitsValues({ ok }) {
+  const enc = new TextEncoder(), N = 70, names = Array.from({ length: N }, (_, i) => (i === 0 ? 'MODE_DRIVE' : i === N - 1 ? 'MODE_LABEL_PLAT_END' : `MODE_N${i}`));
+  const b = body(0x4000, 0x100, names), bv = new DataView(b.buffer), V = 0x100 + N * NAME_RECORD + 0x40;
+  // id 0: 0 OFF, 1 ON; id 2 (its values from the fourth record): -7 M7, 3 THREE, 3 again; the others none
+  [[0, 'MODE_OFF'], [1, 'MODE_ON'], [5, 'MODE_UNUSED'], [-7, 'MODE_M7'], [3, 'MODE_THREE'], [3, 'MODE_THREE_AGAIN']].forEach(([v, s], k) => { bv.setInt32(V + 56 * k, v, true); b.set(enc.encode(s), V + 56 * k + 4); });
+  const main = ({ at = 0x200, img = new Uint8Array(0x2000), fall = false, end = 3, table = false, type = 2 } = {}) => {
+    const iv = new DataView(img.buffer);
+    for (let i = 0; i < N; i++) {
+      iv.setUint16(at - 2 * N + 2 * i, fall && i === 5 ? 1 : i, true);
+      iv.setUint8(at + 16 * i, i === 1 ? 1 : 0); iv.setUint32(at + 16 * i + 4, 52 * i, true);
+      iv.setUint32(at + 16 * i + 8, i === 2 ? 56 * 3 : 0, true); iv.setUint32(at + 16 * i + 12, i === 0 ? 2 : i === 2 ? end : 0, true);
+    }
+    iv.setUint32(at + 16 * N, 0xffffffff, true);
+    // the descriptor DB at 0x1c00: id 2 with a value table (its allowed -7, 3 answered as 200 and 400); no more
+    iv.setUint16(0x1c00, 2, true); iv.setUint32(0x1c04, 0x60021020 + 0x1c40, true); iv.setUint32(0x1c08, table ? 0x60021020 + 0x1c50 : 0, true);
+    iv.setUint16(0x1c0c, 4, true); iv.setUint16(0x1c0e, 2, true); iv.setUint8(0x1c11, type);
+    iv.setUint16(0x1c40, 0xfff9, true); iv.setUint16(0x1c42, 3, true); iv.setUint32(0x1c50, 200, true); iv.setUint32(0x1c54, 400, true);
+    return { image: img, base: 0x60021020, descriptors: 0x60021020 + 0x1c00 };
+  };
+  const x = valueIndex(main().image), n = bodyNames(b, main(), { model: 'EX', source: 'X.BIN' });
+  ok(x.at === 0x200 && x.recs.length === N && x.ids[2] === 2 && n.valuesError === null, `valueIndex: ${JSON.stringify([x.at, x.recs.length])} ${n.valuesError}`);
+  ok(n.valueName(0, 1) === 'MODE_ON' && n.valueName(2, -7) === 'MODE_M7' && n.valueName(2, 0xfff9) === 'MODE_M7' && n.valueName(2, 3) === 'MODE_THREE', `value names: ${[n.valueName(0, 1), n.valueName(2, -7), n.valueName(2, 0xfff9), n.valueName(2, 3)]}`);
+  ok(n.valueName(0, 5) === null && n.valueName(1, 0) === null && n.valueName(3, 0) === null && n.valueName(999, 0) === null, 'no name: a value another setting has, a number (type 1), a setting with none, an id past the table');
+  const tb = bodyNames(b, main({ table: true })), gr = bodyNames(b, main({ type: 6 }));
+  ok(tb.valueName(2, 200) === 'MODE_M7' && tb.valueName(2, 400) === 'MODE_THREE' && tb.valueName(2, 3) === null && tb.valueName(0, 1) === 'MODE_ON', `a descriptor's value table: the getter's 200 names the property's -7, 3 no name: ${[tb.valueName(2, 200), tb.valueName(2, 400), tb.valueName(2, 3)]}`);
+  ok(gr.valueName(2, 3) === null && gr.valueName(0, 1) === 'MODE_ON', `a group's value (a record's index) has no name: ${gr.valueName(2, 3)}`);
+  const without = (what, m, re) => { const w = bodyNames(b, m, { model: 'EX', source: 'X.BIN' }); ok(w.name(2) === 'MODE_N2' && w.valueName(0, 1) === null && re.test(w.valuesError), `names without value names, ${what}: ${w.valuesError}`); };
+  without('no main block', null, /was not given/);
+  without('no index', { image: new Uint8Array(0x2000), base: 0 }, /^no index of the setting names' values/);
+  without('two indexes', main({ at: 0x1000, img: main().image }), /^2 indexes .* at offsets 0x200, 0x1000; want one/);
+  without('ids that fall', main({ fall: true }), /^no index/);
+  without('an index past the value table', main({ end: 4 }), /holds 6 records, the main code block's index gives 7/);
+  // the ids by the index's list (placeNames): records 0..5 at their index, 8 at id 8, 10 at id 9 (the table holds one
+  // name more than the store there), 20 and 24 at 3000 and 3004, 69 (MODE_LABEL_PLAT_END) not listed, 70 (EXPOSE_TV,
+  // past the table) at 4000; the control: the names by record, without an index, are at other ids
+  const E = body(0x4000, 0x100, [...names, 'EXPOSE_TV']), px = { ids: [0, 1, 2, 3, 4, 5, 8, 9, 3000, 3004, 4000], recs: [0, 1, 2, 3, 4, 5, 8, 10, 20, 24, 70].map((k) => ({ name: 52 * k })) };
+  const pn = placeNames(E, { offset: 0x100 }, names, px), sn = new SettingNames(pn.names, { model: 'EX', unplaced: pn.unplaced }), no9 = thrown(() => sn.id('MODE_N9')), no30 = thrown(() => sn.id('MODE_N30'));
+  ok(sn.id('MODE_N6') === 6 && sn.id('MODE_N7') === 7 && sn.id('MODE_N10') === 9 && sn.name(9) === 'MODE_N10' && sn.id('MODE_N22') === 3002 && sn.id('EXPOSE_TV') === 4000 && sn.name(20) === null && pn.unplaced.size === 69 - 24 + 1 + 9,
+    `placeNames: ${JSON.stringify([sn.id('MODE_N6'), sn.name(9), sn.id('MODE_N22'), sn.id('EXPOSE_TV'), sn.name(20), pn.unplaced.size])}`);
+  ok(no9 instanceof SettingNameError && /EX's setting id of MODE_N9 is not known: its record 9 .* goes from 8 \(record 8\) to 9 \(record 10\) there/.test(no9.message) && no30 instanceof SettingNameError && /from 3004 \(record 24\) to 4000 \(record 70\)/.test(no30.message) && names.indexOf('MODE_N10') === 10,
+    `placeNames: a name between ids that part refused: ${no9?.message} | ${no30?.message}`);
+  const cut = thrown(() => placeNames(b, { offset: 0x100 }, names, { ids: [0, 1], recs: [{ name: 0 }, { name: 52 * (N + 1) }] }));
+  ok(cut instanceof SettingNameError && /gives setting 1 the name record 71, which is not a name/.test(cut.message), `placeNames: an index past the names refused: ${cut?.message}`);
+  const end = placeNames(E, { offset: 0x100 }, names, { ids: [0, 1], recs: [{ name: 0 }, { name: 52 }] });
+  ok(end.unplaced.size === N - 2 && /ends at 1 \(record 1\)/.test(end.unplaced.get('MODE_N2')), `placeNames: names after the list's end not placed: ${end.unplaced.get('MODE_N2')}`);
+  // the 72-byte form: the records' own lists, but not where the descriptor allows mostly other values
+  const b7 = body72(), im = new Uint8Array(0x1000), dv = new DataView(im.buffer), base = 0x1000;
+  let at = 0x800;
+  REC72.filter((r) => r[3].length).forEach(([id, , , vals], i) => {
+    // MODE_AE (1): the DB's list has two of the record's five values and three others
+    const l = id === 1 ? [0, 1, 7, 8, 9] : vals, o = 0x100 + 20 * i;
+    dv.setUint16(o, id, true); dv.setUint32(o + 4, base + at, true); dv.setUint16(o + 12, 2 * l.length, true); dv.setUint16(o + 14, 2, true); im[o + 17] = 1;
+    l.forEach((v) => { dv.setUint16(at, v & 0xffff, true); at += 2; });
+  });
+  const o7 = bodyNames(b7, { image: im, base, descriptors: base + 0x100, defaults: base + 0xc00 }, { model: 'EX', source: 'X.BIN' });
+  ok(o7.name(0) === 'MODE_DRIVE' && o7.valueName(0, 5) === 'MODE_DRIVE_5' && o7.valueName(0, 6) === null && o7.name(1) === 'MODE_AE' && o7.valueName(1, 0) === null && o7.valueName(6, 0) === null,
+    `72-byte value names: ${[o7.name(0), o7.valueName(0, 5), o7.name(1), o7.valueName(1, 0), o7.valueName(6, 0)]}`);
+}
+
 export function setnamesUnits() {
   const t = tester(), { ok } = t;
   const b = body(4096, 0x3f0, [...TABLE, 'COUNT_STB_LIGHT', 'DAMAGE_INFO']);
@@ -150,6 +229,7 @@ export function setnamesUnits() {
   old.set(new TextEncoder().encode('MODE_DRIVE'), 0x404); old.set([0x38, 0x3b, 1, 0, 6], 0x434); old.set(new TextEncoder().encode('MODE_AE'), 0x44c);
   refused('72-byte records without their header', old, /no table/);
   units72(t);
+  unitsValues(t);
   const pad = body(4096, 0x100, TABLE); pad[0x100 + 52 + 40] = 1;
   ok(recordAt(pad, 0x100 + 52) === null, 'a record whose padding is not NUL is no name');
   ok(recordAt(body(64, 0, ['Mode_x']), 0) === null && recordAt(body(64, 0, ['X'.repeat(52)]), 0) === null, 'lower case, and 52 characters with no NUL, are no name');
@@ -178,7 +258,7 @@ export async function setnamesSession() {
   ok(names.name(ID) === NAME && names.name(897) === FAMILY[MODEL], `${MODEL}: ${ID} ${names.name(ID)}, 897 ${names.name(897)}`);
   if (OLD) {
     const acc = thrown(() => names.id('MODE_ACCESSORIES')), named = [...names.names.keys()].filter((i) => names.names[i] !== null);
-    ok(names.name(2) === null && names.name(6) === 'MODE_ISO' && named.length === 723 && named.at(-1) === 1109 && names.name(15130) === null && names.name(3000) === null
+    ok(names.name(2) === null && names.name(6) === 'MODE_ISO' && named.length === 770 && named.at(-1) === 1109 && names.name(15130) === null && names.name(3000) === null
       && acc instanceof SettingNameError && /names MODE_ACCESSORIES at id 15130, which its descriptor DB does not confirm there/.test(acc.message),
       `E122: 2 ${names.name(2)}, 6 ${names.name(6)}, ${named.length} names to ${named.at(-1)}, MODE_ACCESSORIES ${acc?.message}`);
   }
@@ -199,12 +279,21 @@ export async function setnamesSession() {
       ok(acc2.ok && acc2.setting?.id === 15130 && acc2.setting?.name === null && Number.isInteger(acc2.setting?.value) && acc instanceof TokenError && /does not confirm there/.test(acc.message),
         `E122: GET:15130 ${JSON.stringify(acc2.setting)}, setting:MODE_ACCESSORIES ${acc?.message}`);
     }
+    const x = rec('setting:MODE_EXPOSE'), xg = rec('GET:24');
+    ok(x.setting?.value === 3 && x.setting?.hex === '0x00000003' && x.setting?.value_name === 'MODE_EXPOSE_PROGRAM' && xg.setting?.value === 3 && xg.setting?.value_name === 'MODE_EXPOSE_PROGRAM',
+      `${MODEL}: MODE_EXPOSE's value by its name: ${JSON.stringify(x.setting)} ${JSON.stringify(xg.setting)}`);
     const e = rec('expect:setting:MODE_EXPOSE=3');
-    ok(e.ok && e.setting?.id === 24, `${MODEL}: expect:setting:MODE_EXPOSE=3 at P: ${JSON.stringify(e)}`);
+    ok(e.ok && e.setting?.id === 24 && e.setting?.value === 3 && e.setting?.value_name === 'MODE_EXPOSE_PROGRAM', `${MODEL}: expect:setting:MODE_EXPOSE=3 at P: ${JSON.stringify(e)}`);
     const set = rec('SET:MODE_SLEEP=60'), back = rec('setting:32');
-    ok(set.ok && set.setting?.id === 32 && set.setting?.value === 60 && back.setting?.value === 60 && back.setting?.name === 'MODE_SLEEP', `${MODEL}: SET:MODE_SLEEP=60 read back: ${JSON.stringify(set.setting)} ${JSON.stringify(back.setting)}`);
-    const past = rec('setting:4000');
-    ok(past.ok && past.setting?.name === null && Number.isInteger(past.setting?.value), `${MODEL}: an id past the table: ${JSON.stringify(past.setting)}`);
+    ok(set.ok && set.setting?.id === 32 && set.setting?.value === 60 && set.setting?.value_name === 'MODE_SLEEP_1' && back.setting?.value_name === 'MODE_SLEEP_1' && back.setting?.value === 60 && back.setting?.name === 'MODE_SLEEP', `${MODEL}: SET:MODE_SLEEP=60 read back: ${JSON.stringify(set.setting)} ${JSON.stringify(back.setting)}`);
+    const past = rec('setting:3265');
+    ok(past.ok && past.setting?.name === null && past.setting?.value_name === null && Number.isInteger(past.setting?.value), `${MODEL}: an id with no name: ${JSON.stringify(past.setting)}`);
+    if (!OLD) {
+      // past the first id range the ids are the firmware's own list's (docs/hle-gaps/4.6.md 4.6.24)
+      const ev = rec('setting:4000'), id = names.id('MODE_ANTI_SHAKE_ORIGINALLY'), as = rec('setting:MODE_ANTI_SHAKE_ORIGINALLY'), st = rec('SET:MODE_RESET_TYPE=1'), sb = rec('GET:10003'), lang = thrown(() => s.step('setting:MODE_LANGUAGE'));
+      ok(ev.ok && ev.setting?.name === 'EXPOSE_TV' && id === (MODEL === 'E147' ? 3028 : 3026) && as.setting?.id === id && st.ok && st.setting?.id === 10003 && sb.setting?.value === 1 && sb.setting?.name === 'MODE_RESET_TYPE'
+        && lang instanceof TokenError && /setting id of MODE_LANGUAGE is not known/.test(lang.message), `${MODEL}: ids past the first range: ${JSON.stringify([ev.setting, id, as.setting, st.error ?? st.setting, sb.setting])}, ${lang?.message}`);
+    }
     if (MODEL === 'E147') {
       // the name and the role: the still / movie switch moves MODE_MOVIE and MODE_ACTION_DIAL (docs/hle-gaps/4.1.md 4.1.13)
       const sw = rec('switch:still_movie=0'), m0 = rec('setting:MODE_MOVIE'), ad = rec('setting:MODE_ACTION_DIAL'), sw2 = rec('switch:still_movie=2'), m2 = rec('setting:MODE_MOVIE');
@@ -217,8 +306,23 @@ export async function setnamesSession() {
     ok(r0?.ok && JSON.stringify(r0.setting) === JSON.stringify({ id: ID, name: NAME }) && r0.steps === undefined, `${MODEL}: setting read false: ${JSON.stringify(r0)}`);
     ok(nope && !nope.ok && nope.error?.type === 'BadRequest' && new RegExp(`${MODEL} has no setting named MODE_NOPE`).test(nope.error.message), `${MODEL}: an unknown name refused: ${JSON.stringify(nope)}`);
     ok(bad && !bad.ok && badRead && !badRead.ok, `${MODEL}: malformed requests refused: ${JSON.stringify(bad?.error)} ${JSON.stringify(badRead?.error)}`);
+    // every setting with value names, read by the getter: each value but 0 and 1 (which most lists hold) has its name
+    // (X: 257 values on E143, 180 on E122); the control: the names of the setting next to it, for fewer
+    let many = 0, byNext = 0;
+    const none = [], ids = [...names.values.keys()].filter((i) => names.values.get(i).size);
+    ids.forEach((id, i) => {
+      const r = op({ setting: id }).setting;
+      if (r.value === 0 || r.value === 1) return;
+      many++;
+      if (r.value_name === null) none.push(`${id}=${r.value}`);
+      if (names.valueName(ids[(i + 1) % ids.length], r.value) !== null) byNext++;
+    });
+    ok(many > 100 && !none.length && byNext < 0.75 * many, `${MODEL}: ${many} settings read neither 0 nor 1, without a value name: ${none.join(' ') || 'none'}; by the next setting's names ${byNext}`);
     // a token naming a setting the body lacks: a usage error, from the module and from the command line before the boot
     ok(thrown(() => s.step('setting:MODE_NOPE')) instanceof TokenError, `${MODEL}: setting:MODE_NOPE a TokenError`);
+    // last: a failed expect ends the session's script
+    const en = rec('expect:setting:MODE_EXPOSE=4');
+    ok(!en.ok && /setting 24 \(MODE_EXPOSE\) reads 3 \(MODE_EXPOSE_PROGRAM\), want 4/.test(en.error ?? ''), `${MODEL}: expect:setting:MODE_EXPOSE=4 fails with the value's name: ${en.error}`);
   } finally { s.close(); }
   const c = spawnSync(process.execPath, [path.join(EMU, 'bin/session.mjs'), '--model', MODEL, 'wait:100', 'expect:setting:MODE_NOPE=1'], { encoding: 'utf8', timeout: 120000 });
   ok(c.status === 2 && /expect:setting:MODE_NOPE=1: .*has no setting named MODE_NOPE/.test(c.stderr) && !c.stdout.trim(), `${MODEL}: bin/session.mjs with an unknown name: rc ${c.status} ${c.stderr.slice(0, 300)}`);

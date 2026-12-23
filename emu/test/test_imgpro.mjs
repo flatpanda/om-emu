@@ -8,8 +8,9 @@
 // a pitch of 11136 into a live-view bank, 0x800b800b) and the linear fill both ways the fill 0x5048ee61 splits it,
 // their bytes written and the end raised RUN_NS of lab time after the start (A-IMGPRO-1), the IRQ while the end and the
 // enable are set, the status write 1 to clear; S-PROCOPY's linear copy off the bus's memory (no byte moved, its end
-// raised) and its refusals (a copy touching the bus's memory, +0x390 disagreeing, another word written). The firmware's
-// own driver on the model runs in test_camapp.mjs
+// raised), the copy within it (the bytes, the chained tail) and the refusals (a copy partly on the bus's memory, +0x390
+// disagreeing, another word written); kind 13's rectangle copy (A-IMGPRO-2: the rows' bytes between two pitches,
+// nothing beside them) and its refusals. The firmware's own driver on the model runs in test_camapp.mjs
 // (traRoutingSession, control camapp 3).
 //   node emu/test/test_imgpro.mjs
 import { createMachine } from '../src/machine.mjs';
@@ -118,17 +119,61 @@ export function imgproUnits() {
   ok(!u.busy() && rd(0x020) === 1 && intc.line[irq] === 1 && cr.mode === 0 && cr.src === TEX && cr.dst === TEX + BAND && cr.bytes === BAND && cr.rows === 0,
     `after RUN_NS its end and IRQ 300, no row written: ${JSON.stringify(cr)}`);
   wr(0x020, 1);
-  // controls: a copy that touches the bus's memory (its bytes are the lab's), one whose ends disagree with +0x390, one
-  // with another parameter word written
-  copy(D, D + 256, 64);
-  refused('a linear copy within the bus\'s memory is refused (what the unit does with bytes the lab holds is not modelled)', 'touches the bus\'s memory');
+  // controls: a copy with one range on the bus's memory, one whose ends disagree with +0x390, one with another
+  // parameter word written
   copy(TEX + BAND, D, 64);
-  refused('a linear copy into the bus\'s memory is refused', 'touches the bus\'s memory');
+  refused('a linear copy into the bus\'s memory from off it is refused', 'only in part');
   copy(TEX, TEX + BAND, 64); wr(0x390, 0x20);
   refused('a linear copy whose +0x080 / +0x084 and +0x390 disagree is refused', 'disagree');
   copy(TEX, TEX + BAND, 64); wr(0x0b4, 8);
   refused('a linear copy with another parameter word written is refused', '+0xb4 written since the last start');
   ok(u.runs === 5 && u.copies === 1 && !u.busy(), `none of the refused copies ran (${u.runs} runs, ${u.copies} copies)`);
+  // kind 13's rectangle copy (mode 1, 0x5050b000..b0b3; A-IMGPRO-2, docs/hle-gaps/4.8.md 4.8.37; X: the index view's
+  // cells, 288 bytes x 108 rows from a pitch of 11136 to one of 1920): the rows' bytes as they were at the start
+  const RS = 0x9A448E00, RD = 0xB8109C80, SP = 11136, DP = 1920, RB = 288, RR = 108, COLS = [0x6c, 0x6c];
+  const rcopy = (over = {}) => { for (const [o, v] of Object.entries({ 0x108: 3, 0x080: RS >>> 4, 0x084: RD >>> 4, 0x0b4: SP >>> 4, 0x0b8: DP >>> 4, 0x380: 1, 0x390: (COLS[1] << 16 | COLS[0]) >>> 0, 0x394: (RR << 16 | RB) >>> 0, ...over })) if (v !== null) wr(+o, v); };
+  for (let k = 0; k < RR; k++) bus.write(RS + COLS[0] + k * SP - 4, Uint8Array.from({ length: RB + 8 }, (_, i) => (i * 7 + k * 13) & 0xff));
+  bus.write(RD, new Uint8Array(RR * DP + 512).fill(0xee));
+  rcopy(); go();
+  bus.write(RS + COLS[0], Uint8Array.of(0x5b, 0x58, 0x59, 0x5e));
+  ok(u.busy() && u.runs === 6 && u.rect_copies === 1 && mem(RD + COLS[1], 4).every((b) => b === 0xee), 'a rectangle copy starts a run, nothing written yet');
+  clock.advance(clock.t + RUN_NS, false);
+  let rwrong = 0, rspilled = 0;
+  mem(RD, RR * DP + 512).forEach((b, i) => {
+    const o = i - COLS[1], k = Math.floor(o / DP), x = o - k * DP;
+    if (k >= 0 && k < RR && x < RB) { if (b !== (((x + 4) * 7 + k * 13) & 0xff)) rwrong++; } else if (b !== 0xee) rspilled++;
+  });
+  const rr = u.last();
+  ok(rwrong === 0 && rspilled === 0 && rd(0x020) === 1 && rr.mode === 1 && rr.src === RS + COLS[0] && rr.src_pitch === SP && rr.dst === RD + COLS[1] && rr.pitch === DP && rr.bytes === RB && rr.rows === RR,
+    `after RUN_NS the ${RR} rows are at the destination (${rwrong} bytes differ, ${rspilled} beside them): ${JSON.stringify(rr)}`);
+  wr(0x020, 1);
+  rcopy({ 0x0b4: null });
+  refused('a rectangle copy whose source pitch was not written since the last start is refused', 'rectangle copy\'s +0xb4 not written');
+  rcopy({ 0x384: 64 });
+  refused('a rectangle copy with another parameter word written is refused', '+0x384 written since the last start');
+  rcopy({ 0x394: RR << 16 });
+  refused('an empty rectangle copy is refused', 'an empty rectangle copy');
+  rcopy({ 0x0b8: 256 >>> 4 });
+  refused('a rectangle copy past its pitch is refused', 'at the pitches 11136 and 256');
+  rcopy({ 0x084: 0x90000000 >>> 4 });
+  refused('a rectangle copy off the bus\'s memory is refused', 'are not on the bus\'s memory');
+  rcopy({ 0x084: (RS + SP) >>> 4 });
+  refused('a rectangle copy onto its own source is refused', 'overlap: the unit\'s order is not read');
+  ok(u.runs === 6 && u.rect_copies === 1 && !u.busy(), `none of the refused rectangle copies ran (${u.runs} runs)`);
+  // the same copy within the bus's memory (docs/hle-gaps/4.8.md 4.8.36): the bytes, from and to any alignment, nothing
+  // beside them; then the handler's chained tail, which writes only the four words again (0x5048c028..56)
+  const S = D + 0x1003, E = D + 0x2041, n = 300, pat = Uint8Array.from({ length: n + 20 }, (_, i) => (i * 7 + 1) & 0xff);
+  const words = (src, dst, bytes) => { wr(0x080, src >>> 4); wr(0x084, dst >>> 4); wr(0x384, bytes); wr(0x390, ((dst & 127) << 16 | (src & 127)) >>> 0); };
+  bus.write(S, pat); bus.write(E - 4, new Uint8Array(n + 40).fill(0xee));
+  wr(0x108, 3); wr(0x380, 0); words(S, E, n); go();
+  clock.advance(clock.t + RUN_NS, false);
+  const got = new Uint8Array(n + 24); bus.read(E - 4, got);
+  ok(u.runs === 7 && u.copies === 1 && u.last().moved && got.every((v, i) => v === (i >= 4 && i < n + 4 ? pat[i - 4] : 0xee)), 'a linear copy within the bus\'s memory moves its bytes and no other');
+  wr(0x020, 1); wr(0x008, 1); words(S + n, E + n, 20); wr(0x00c, 1); wr(0x018, 1);
+  clock.advance(clock.t + RUN_NS, false);
+  bus.read(E - 4, got);
+  ok(u.runs === 8 && got.every((v, i) => v === (i >= 4 ? pat[i - 4] : 0xee)), 'the chained tail, its operation and mode kept, moves the rest');
+  wr(0x020, 1);
   ok(throwsAs(() => wr(0x084, 1, 2), BUS) && throwsAs(() => rd(0x086), BUS) && throwsAs(() => u.write(0x084, 1, 4, true), BUS) && throwsAs(() => rd(0x084, 1), BUS)
     && throwsAs(() => wr(0x028, 2), BUS),
     'a halfword, an unaligned word, a debugger write, a byte read and an enable bit other than bit 0 are bus errors');

@@ -15,8 +15,8 @@ export const STRIDE = 1664, ROWS = 1200, SETUP_TAB_ID = 7;
 export const LUT_LIMIT = new Map([[0, 256], [1, 256], [2, 64]]);
 export const INPUTS = {
   clear: ['X', 'paint-pass FILL colour per GUI layer 127 / 255 / 31; the source of these values is not traced'],
-  row_state_s: ['D', "s = 0x511bdb2c(model, 0, r) -> 0x511b5689: the page's level-0 object (class 0x614dbaac) vt+12 = 0x51170321, its u16 state[r] (+76; 1 for r past the +72 rows). The Setup pages' builder 0x51170a91 (page kinds 88..94 and 207..243 in 0x614dacf8) stores state[r] = 0 where canExecute (0x50b012a0 slot 0 vt+0 = 0x50b01314 -> 0x50b7ae3f) of the row's item answers 1, else 1 (0x51170bd5..0x51170c04); the item is entry r of the kind's row list in 0x614da31c (variant 0 except on kind 88), unless the table 0x614db058 replaces it (no Setup item is there). canExecute's restriction table is not modelled: its answers are the input row_state_defaults. Other tabs are refused: their answers are not observed"],
-  row_state_defaults: ['X', 'canExecute answers 0 (s = 1) for items 1131 (video Card Slot Settings, page 1) and 2031 (Bluetooth, page 4) with the blank-store defaults and 1 for every other Setup item (RESTRICTED_DEFAULTS; the query per row read at 0x51170be3 in the lab, pages 1-6); with M5\'s empty store 1 for every Setup item'],
+  row_state_s: ['D', "s = 0x511bdb2c(model, 0, r) -> 0x511b5689: the page's level-0 object (class 0x614dbaac) vt+12 = 0x51170321, its u16 state[r] (+76; 1 for r past the +72 rows). The Setup pages' builder 0x51170a91 (page kinds 88..94 and 207..243 in 0x614dacf8) stores state[r] = 0 where canExecute (0x50b012a0 slot 0 vt+0 = 0x50b01314 -> 0x50b7ae3f) of the row's item answers 1, else 1 (0x51170bd5..0x51170c04); the item is entry r of the kind's row list in 0x614da31c (variant 0 except on kind 88), unless the table 0x614db058 replaces it (no Setup item is there). canExecute's answers follow from the store and the camera state (refs/restrict.mjs, spec section 19; row_states); the camera state is the input"],
+  row_state_defaults: ['X', 'canExecute answers 0 (s = 1) for items 1131 (video Card Slot Settings, page 1) and 2031 (Bluetooth, page 4) with the blank-store defaults and 1 for every other Setup item (RESTRICTED_DEFAULTS; the query per row read at 0x51170be3 in the lab, pages 1-6; refs/restrict.mjs computes the same two); with M5\'s empty store 1 for every Setup item'],
   cursor_row: ['D', "the page's level-0 object is built (kind-6 factory 0x5117027b -> 0x51170a4f) with +68 = m = v + 1, v the cursor memory as the store's 32-bit word (0x511bdfea); the builder ends (0x51170c47..0x51170c72): m = 0 -> the first row (+88), m = 1 -> the last row (+90), else r = (m - 2) & 0xffff, r if r < rows, else the first row; +92 = 1 (0x51170a62) makes every row count for +88/+90 (0x51170c1b..0x51170c34), so first = 0 and last = rows - 1 (cursor_row). Lab (X): page 2 (3 rows) v 0 -> row 2 and v 5 -> row 0, page 1 v 7 -> row 0, rows from 0"],
   paint_order: ['I', 'per GUI layer (descriptor +16 - 1): FILL of the panel, then the visible children in index order'],
   text_box: ['I', "text widget DrawText box = (0, 0, w-1, h-1), gc+12/+14 = -(x, y) of the layout's rect"],
@@ -68,6 +68,14 @@ export function row_items(img, pageId) {
     throw new ValueError(`page 0x${pageId.toString(16)}: no variant-0 row list`);
   }
   throw new ValueError(`page 0x${pageId.toString(16)}: kind ${kind} not in the row lists`);
+}
+// The rows of page `page` (1-based) of tab `tab` (1..7) with their state s: [{ item, s, by }], by = [item, condition] of
+// the restriction (null where canExecute answers 1). restrictions: a Restrictions of refs/restrict.mjs, which refuses a
+// row whose answer hangs on an input it does not have.
+export function row_states(img, M, tab, page, restrictions) {
+  const t = M.tab_entry(img, tab), pageId = t.pages.at(page - 1);
+  if (!(page >= 1) || pageId === undefined) throw new ValueError(`tab ${tab}: no page ${page}`);
+  return row_items(img, pageId).map((item) => { const by = restrictions.restricted_by(item); return { item, s: by === null ? S_ROW : 1, by }; });
 }
 export const CARD_SLOT = 0x511BF488, SAVE_FOLDER = 0x511BF4F4, DPI = 0x511BF55D;
 // Handler 0x511bf596 (Monitor Adjust 5339, EVF Adjust 3416; menu spec section 16): it leaves the value record zeroed
@@ -223,10 +231,11 @@ export class Reference {
   // ---- the page model
   // Elements of Setup page `page` (1-based) with cursor-memory value `cursor` and store values (a mapping with get(id,
   // default)). Returns {page_id, elements, unverified, var, theme, cursor_row, s_rows}. restricted: the items whose
-  // canExecute answers 0 (INPUTS row_state_s; RESTRICTED_DEFAULTS with the blank-store defaults, none with M5's empty store).
+  // canExecute answers 0 (INPUTS row_state_s): a set (RESTRICTED_DEFAULTS with the blank-store defaults, none with M5's
+  // empty store) or a Restrictions of refs/restrict.mjs, asked per row.
   page(page, cursor, store = null, tab = SETUP_TAB_ID, restricted = new Set()) {
     const M = this.M;
-    if (tab !== SETUP_TAB_ID) throw new ValueError(`tab ${tab}: only the Setup tab (${SETUP_TAB_ID}) is modelled; the row state s needs canExecute's answers for the rows' items (INPUTS row_state_s), observed on the Setup tab only`);
+    if (tab !== SETUP_TAB_ID) throw new ValueError(`tab ${tab}: only the Setup tab (${SETUP_TAB_ID}) is modelled (its row states alone: row_states)`);
     store = store ?? { get: (sid, d = 0) => d };
     const t = M.tab_entry(this.img, tab);
     const tabIndex = t.index;
@@ -593,7 +602,8 @@ export class NavRefusal extends ValueError {}
 const refuse = (m) => new NavRefusal(m);
 
 // Predicted menu state per script token. store: a mapping with get(id) (defaults + inputs); writes go to an overlay.
-//   new Nav(store, { image, M, restricted = RESTRICTED_DEFAULTS }) (restricted: INPUTS row_state_s)
+//   new Nav(store, { image, M, restricted = RESTRICTED_DEFAULTS }) (restricted: INPUTS row_state_s; a set or a
+//   Restrictions of refs/restrict.mjs)
 export class Nav {
   constructor(store, { image, M, restricted = RESTRICTED_DEFAULTS }) {
     this.img = new M.Image(image);

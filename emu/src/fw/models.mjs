@@ -184,11 +184,11 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // given for a body whose S2 is known to record so (X). A body without it keeps S-RECFILE (src/lab/storage.mjs)
 //
 // `scpu_lle`: the sub-CPU's own firmware, which the lab can run on the STM32L4 machine in S-SCPUDEV's place (opt-in,
-// src/lab/scpum4.mjs; docs/om1-scpu-spec.md section 8 step 6), given only for a body whose image that machine is
-// known to boot: block, the SCPU block's file name in unpacked/<code> beside the main block's (scpuPath; a full unpack
-// of the .BIN makes it, BLOBS.md), and sha256, its digest; pins, the image's link pins (the MN's request line in, the
-// ready and message lines out, scpu spec 3.1); gate, the SRAM byte of its command manager's power-on flag (in the
-// image's address notation). A body without it keeps S-SCPUDEV
+// src/lab/scpum4.mjs; docs/om1-scpu-spec.md section 8 step 6), given only for a body whose image that machine is known
+// to boot: block, the SCPU block's file name in unpacked/<code> beside the main block's (scpuPath; a full unpack of the
+// .BIN makes it, BLOBS.md; else it is read from the .BIN, at the offset the name gives), and sha256, its digest; pins,
+// the image's link pins (the MN's request line in, the ready and message lines out, scpu spec 3.1); gate, the SRAM byte
+// of its command manager's power-on flag (in the image's address notation). A body without it keeps S-SCPUDEV
 export const MODELS = {
   E143: {
     name: 'OM-1', bin: 'OLY_E_143_1900_0000_0000.BIN', version: '1.9', res_block: 'blk02000000.OE.0101.bin',
@@ -801,14 +801,16 @@ export const MODELS = {
     // at 0x50057330 and 0x5005733d pass index 2, byte 0 (D); port_scan: UI_IN's port-scan request 0x50059f64 and the
     // inbound 0x08 handler 0x5005a038 are E143's instruction for instruction (D; src/lab/play.mjs H-UIINSCAN)
     scpu: { words: [[2, 0]], quiet: [], port_scan: true },
-    // the power-source notice 0x14 (src/lab/scpudev.mjs A-SCPUSRC-1; docs/hle-gaps/4.1.md 4.1.34): E147's SCPU block
-    // (blk0e520000, sha256 9a9e7abe...) is not E143's, so its handler is not read; taken as E143's under the assumption
-    scpu_sources: 'A-SCPUSRC-1',
-    // the SCPU block's sha256 (file offset 0x0e520000, sha1 89b94842759c..., docs/om1-scpu-spec.md section 2; not in
-    // unpacked/E147, tools/olyfw.py extracts it from the .BIN): S-SCPUDEV answers the battery check's 0x11 as this
-    // image does (src/lab/scpudev.mjs BATTERY_IMAGES; its path E143's instruction for instruction, docs/hle-gaps/4.7.md
-    // 4.7.45)
-    scpu_sha256: '9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377',
+    // the SCPU's block at file offset 0x0e520000 (sha1 89b94842759c..., docs/om1-scpu-spec.md section 2), a build of its
+    // own; a session without the block in unpacked/E147 reads it from the .BIN (checks/lib/env.mjs). S-SCPUDEV takes the
+    // 0x14 and answers the 0x11 as this image does (src/lab/scpudev.mjs SCPU_IMAGES; docs/hle-gaps/4.7.md 4.7.45,
+    // 4.7.53). pins (D, 4.7.53): its GIO table 0x8005e7c gives ports 28, 35 and 34 E143's PB12, PC3 and PC2, and its
+    // command manager uses them as E143's does: 28's level read (0x80120f2), 35 driven by 0x80120ca, 34 by 0x8012386
+    // and 0x8012710. gate: the literal 0x8012aa8 its power-on gate 0x8012256 and the release 0x8012540 load (D)
+    scpu_lle: {
+      block: 'blk0e520000.OE.0107.bin', sha256: '9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377',
+      pins: { request: 'PB12', ready: 'PC3', message: 'PC2' }, gate: 0x200083a0,
+    },
     // as E143's (D): the SCPU init attaches 0x5004f9bc at level 5 (0x5004f64c..57), its registration 0x5004f690 keeps
     // its count at 0xa32bff60 (E143's 0xa32bff5c); UI_IN's port init registers 0x501595dc (0x501595b6..bc); its start
     // stage calls 0x501595c6 (0x5015707b)
@@ -1101,7 +1103,7 @@ export const MODELS = {
     // X: the switch TFT -> EVF reads module 9 from it)
     module9_switch_readers: [0x5083A98D],
     // S-LENS locked on the mount (src/lab/play.mjs): the lens lock pin switch LLPSW released in the idle image, so the
-    // application takes the dial turns, and forwards the touches itself (X; docs/hle-gaps/4.7.md 4.7.49)
+    // application takes the dial turns, and forwards the touches itself (X; docs/hle-gaps/4.7.md 4.7.55)
     slens_locked: true,
     // E144's knobs this body takes through that map (src/fw/knobs.mjs; src/fw/ports.mjs KNOBS): its state block's save
     // 0x50003c39 has E144's 0x50003a64 line for line (its first read 0x50003c3d is of 0x61e5d500 where E144's 0x50003a66
@@ -1163,6 +1165,9 @@ export const MODELS = {
     // at 0x50051013 and 0x50051020 pass index 2, byte 0 (D); port_scan false: no port-scan request of E143's shape
     // in the image (X: a byte scan for 0x5005d36a's head finds none; its sub-CPU is another lineage, with keys)
     scpu: { words: [[2, 0]], quiet: [], port_scan: false },
+    // the SCPU block's sha256 (file offset 0x06880000, docs/om1-scpu-spec.md section 2; not in unpacked/E139, read from
+    // fw/): the image S-SCPUDEV's 0xa1 is read from (src/lab/scpudev.mjs SCPU_IMAGES)
+    scpu_sha256: '0f0f90933d52df1e7fccc410b5b3f3a34ebfcebd385c94a4f960d599b43a0d09',
     overrides: {
       '0x5005b424': { to: '0x50051e16', why: 'PER_SCPU\'s task entry (src/lab/scpulink.mjs PER_SCPU_TASK), which the map from E144 (whose PER_SCPU differs) pairs with a generic table walker at 0x50051cbc: 0x50051e16 runs the reset check 0x5005360d (pin 57 pulsed when the cause is 0 or 8) and the init 0x50051eb2 (block flag, the IRQ 320 callback, pin 77\'s mode, handler and enable, pin 76 = 1, the 0x85 {2} send 0x5005364e), then loops on PER_SCPU_RECEIVE through the table machine with event 11 deferred outside states 0 and 2 (0x50051e25..0x50051e8b), as E143\'s 0x5005b424 (D)' },
       '0x50002b5d': { to: '0x500022c3', why: 'the GIO init\'s slot reset (src/lab/scpulink.mjs GIO_SLOTS), which the map places inside another function (0x50001e0e): 0x500022c3 writes 255 and five zero words to each of the 232 slot states from 0xa26bb79c, the free mark the mode function 0x5004c5ee takes a slot by (0x5004c948), as E143\'s 0x50002b5d for its 325 (D)' },
@@ -1257,8 +1262,12 @@ export const MODELS = {
     // completion and nothing waiting for it (0x50109328..0x50109342, D; its meaning is ?); port_scan false: no
     // port-scan request of E143's shape in the image (X: a byte scan for 0x5005d36a's head finds none)
     scpu: { words: [[23, 0]], quiet: [0x21], port_scan: false },
+    // the SCPU block's sha256 (file offset 0x07400000, docs/om1-scpu-spec.md section 2; not in unpacked/E134, read from
+    // fw/): the image S-SCPUDEV's 0xa1 is read from (src/lab/scpudev.mjs SCPU_IMAGES)
+    scpu_sha256: 'dbe849ba727d546f2cb56f3d3b05a3d8d046090caf8a7375328a3510f7d473f0',
     overrides: {
       '0x5002bfb9': { to: '0x500302c9', why: 'the queue bind tables\' init (H-QUEUEBIND): the call the boot makes between its marks "QIS" and "QIE", the clear form (src/fw/facts.mjs queueBindInit, test_queuebind.mjs; D); the map gave 0x50002ad1, not that call\'s target (bin/port.mjs all, 2026-12-14)' },
+      '0x5014e374': { to: '0x50109a26', why: 'the joystick decoder publish return, not paired by the map: the decoder 0x5010968f posts through 0x50109872 and 0x5010993e, whose last call, at 0x50109a1f, is the publisher 0x500228b0 with d1 0, a0 0, as E143\'s 0x5014e36d and E139\'s 0x50110803 (D; X: test_joystick)' },
       '0x5005b424': { to: '0x500527ef', why: 'PER_SCPU\'s task entry (src/lab/scpulink.mjs PER_SCPU_TASK), which neither map places right: 0x500527ef runs the reset check 0x50053f90 (pin 57 pulsed when the cause is 0 or 8) and the init 0x5005288b (pins 77 and 76 as E139\'s, the 0x85 {2} send 0x50053fd1), then loops on PER_SCPU_RECEIVE through the table machine (0x500527fe..0x50052864), as E139\'s 0x50051e16 and E143\'s 0x5005b424 (D)' },
       '0x50002b5d': { to: '0x50001ce5', why: 'the GIO init\'s slot reset (src/lab/scpulink.mjs GIO_SLOTS), which neither map places: 0x50001ce5 writes 255 and five zero words to each slot state from 0xa28a1e30, the free mark the mode function 0x5004cff0 takes a slot by, as E139\'s 0x500022c3 (D)' },
       '0x50023bab': { to: '0x5021050d', why: 'the EVF vtotal getter (display.mjs DEVICE.evf), which neither map places (E139\'s is the direct map\'s alignment 0x50021641): after the retf at 0x5021050a, `movbu (0x62316834),d1; mov 819,d2; cmp 1,d1` with 787 for mode 1 and 900 for a 20000 us period read through 0x50210666, as E139\'s 0x50021641 (D)' },
@@ -1600,40 +1609,16 @@ export const MODELS = {
     // 'E-M5MarkII', the firmware's count and directory entry; docs/model-survey.md finding 146)
     rec_native: true,
     board: { family: 'E118' },
-    // S-ANIMATION (src/lab/camapp.mjs): the event that ends SS_MENU_LV/ID_ST_ANIMATION, EVT_END_ANIMATION, posted through
-    // GESetEvent. Its number from the firmware's event-name table (src/lab/play.mjs EV_NAMES): the entry at 0x60fa79f0
-    // is {0x9ac9, 0x60fa67b9 -> "EVT_END_ANIMATION"} (D). Under camapp 1 nothing posts it: a press of right on the
-    // shooting screen enters ID_ST_ANIMATION and every later key leaves it there (X: test/test_animend.mjs, its mutant
-    // no-animation-end; docs/hle-gaps/4.1.md 4.1.50). Checked on E118 only
-    animation_end: 0x9AC9,
-    // S-LENS's focus distance (src/lab/camapp.mjs LENS_FOCUS): where in the lens driver's state block (S-LENS's
-    // LENS_STATE, 0xa1c0037c here) the mounted lens's focus distance is kept, a u32 in mm. The state commit 0x5012f1ee
-    // copies the block's 142 words to the record from +4 (D), so +8 is the record's +0x0c; on the camera with a 20 mm
-    // prime that word read 0xffffffff before an AF and 3660 after one (X, RAM reads; the yogihybo/Olympus-EM5ii-Firmware
-    // notes 29 section 2). The serial driver fills the block through the pointer 0x5012ef57 hands it (0: the state,
-    // 1: the character, 2: the zoom entry, D), so no code names the word itself. Checked on E118 only; E143's block
-    // also starts the record at +4 (its commit 0x502ac838, D), but what its +8 holds is not read
-    lens_focus: 8,
-    // S-EXPOSE's plan fields (src/lab/camapp.mjs PLAN): Tv, Sv and Av in the exposure plan (AE_PLAN, 0x618a470c here),
-    // 4 bytes before E143's (+6, +10, +14). The plan's publish, the same code on both bodies, sets Tv's property 0xa02a,
-    // Sv's 0xc55a and Av's 0xa03a from them: E118's 0x505bb7ba reads +2 (0x505bb826), +6 (0x505bb85f) and +10
-    // (0x505bb893), E143's 0x50598990 reads +6 (0x505989bb), +10 (0x505989f2) and +14 (0x50598a30) (D). At EV 12 both
-    // plans hold Tv 2051 / 2052, Sv 1536 and Av 1276 there (X; test/test_lensaperture.mjs, docs/hle-gaps/4.4.md 4.4.10)
-    ae_plan: { tv: 2, sv: 6, av: 10 },
-    // H-CONNECT's connect state (src/lab/menu.mjs b2_snapshot): the word at +12 of the common display record
-    // *(0x615e9b18), not E143's +16: it follows SetConnectState (0x50ba678b) 2 -> 5 -> 2 over a switch to the EVF and
-    // back, where +16 stays 0xffff0000 (X: a Player session, the record dumped after each switch; docs/hle-gaps/4.9.md
-    // 4.9.4). Checked on E118 only
-    connect_state_at: 12,
+    // the start's clock prompt (the unset clock's warning over the shooting screen; src/lab/play.mjs live_switch): GUI
+    // state 0x0108 panel 206, where E143's is 324 (X: ShowPanelEx(206) at the start, the frame's orange clock and Y/M/D,
+    // then panel 10 about 3 s of lab time on; docs/hle-gaps/4.9.md 4.9.5)
+    date_prompt_panel: 206,
     // A-TPMASK-1 (src/lab/play.mjs tp_mask_check): the TFT shooting screen's (0x0108 panel 10) gesture mask is 0x1f1,
     // E143's TP_MASK_START, not E143's 0x11f1: the word (0x62a3ebc0's counterpart) reads 0x1f1 on panel 10 once the
     // start's panel 206 (0x11f1, about 2 s of lab time) has gone, and after every rebuild over a switch back to the TFT,
-    // written by TP_MASK from the GUI task (X: a Player session; docs/hle-gaps/4.9.md 4.9.4). Checked on E118 only
+    // written by TP_MASK from the GUI task (X: a Player session; docs/hle-gaps/4.9.md 4.9.4). E118's
+    // alone: E122's and E120's word reads E143's 0x11f1 there (X, 4.9.5)
     tp_mask_shooting: 0x01F1,
-    // the module 9 reads a switch back to the TFT may make (src/lab/play.mjs live_switch): 0x506adc1b, the return of a
-    // second `mov 9,d0; call 0x506a73a9` (80 09 cd 93 97 at 0x506adc14) in the same case switch as 0x506adc76 (80 09 cd 38
-    // 97 at 0x506adc6f), E143's 0x50abe026 there (D: the bytes; X: the switch EVF -> TFT reads module 9 from both)
-    module9_switch_readers: [0x506ADC1B],
     // through E122 (port_via): the family's reference, whose overrides it takes over (the evidence at E122's entry)
     port_via: 'E122',
     // as E122's (src/fw/models.mjs E122, the evidence there): the reset path's early driver inits, the table walk
@@ -1673,9 +1658,6 @@ export const MODELS = {
       db_prints_restored: ['ES.', 'MS.'],
     },
     overrides: {
-      '0xa32d4b9a': { to: '0xa1c00364', why: 'S-LENS\'s attach flag (src/lab/camapp.mjs LENS_ATTACHED; LENS_DRIVER_E143 flags.attach): lens 0\'s connection word, u16 per lens. facts.mjs takes E143\'s attach flag as the word the record getter\'s first call reads (lensDriver, through lensMount\'s G); E118\'s G 0x5012eefb first calls 0x50126f64, `exthu d0; add d0,d0; mov 0xa1c00364,a0; movhu (d0,a0),d0`, and returns lens 0\'s record (0xa1c00608) only where it is non-zero; 0x50126f71 / 0x50126f88 clear it (D). On the camera it read 1 with a lens on (X, a RAM read, 2026-12-15). The map places neither E143 byte, so S-LENS wrote 0xa32d4b9a itself, plain RAM here, and G answered null with the 12-40 mounted (X; docs/hle-gaps/4.4.md 4.4.8)' },
-      '0xa32d4b98': { to: '0x6182d0cc', why: 'S-LENS\'s valid flag (src/lab/camapp.mjs LENS_VALID; LENS_DRIVER_E143 flags.valid): lens 0\'s mount slot, u16 per lens. The mount case stores 1 in 0x6182d0cc (lens 0) at 0x5012a6b1, and in 0x6182d0cc and 0x6182d0ce (lens 1) at 0x5012a6bf / 0x5012a6c5, and 0x5012a6ce clears both and calls 0x50126f71; 0x5012a866 answers 1 for lens 0 alone, 2 for lens 1 alone, 3 for both (D). E143\'s single valid byte has no one counterpart; lens 0\'s slot is the one S-LENS\'s 12-40 takes (docs/hle-gaps/4.4.md 4.4.8)' },
-      '0x502a63c2': { to: '0x50127e05', why: 'S-LENS\'s aperture derive (src/lab/camapp.mjs LENS_DERIVE[0]): the copy of the live aperture and the zoom entry\'s apertures out of the driver\'s blocks. E143\'s calls the block pointer getter for the state (0) and the zoom entry (2), then stores state +12 and entry +2 / +4 at 0xa32ca5e6 / 5e8 / 5ea and again at 5d8 / 5da / 5dc; E118\'s 0x50127e05 is the same code, its getter 0x5012ef57 called at 0x50127e12 / 0x50127e1c, its stores 0x6182d09c / 09e / 0a0 and 0xa1c00368 / 36a / 36c (D). The leg map put it at 0x501277fa, which clears 0x6182d084..088 and stores a pointer (D). E118\'s exposure calculation reads the entry\'s two apertures at 0x6182d09e / 0x6182d0a0 (0x50593c99, 0x50593ca4: X, read watchpoints), as E143\'s reads 0xa32ca5e8 / 5ea; without them the plan\'s Av was 0 (X; docs/hle-gaps/4.4.md 4.4.10)' },
       '0x5014b7c7': { to: '0x5016558b', why: 'the dial init (DIAL_INIT): the dial module init, which sets up the dial slots from 0xa1c184a8 with the fixed id table 0x601b1e58 (D); E122\'s, which selects a table by board, does not carry (menu)' },
       '0x5002e758': { to: '0x5004c674', why: 'LEVEL_HANDLERS[2]: the kernel\'s level-handler table kcb[88] after its init holds 0x5004c674 (X); the leg map put levels 2 and 3 on level 1\'s handler and levels 4 and 5 one handler late (irq)' },
       '0x5002e715': { to: '0x5004c636', why: 'LEVEL_HANDLERS[3]: the kernel\'s level-handler table kcb[88] after its init holds 0x5004c636 (X); the leg map put levels 2 and 3 on level 1\'s handler and levels 4 and 5 one handler late (irq)' },
@@ -1702,6 +1684,10 @@ export const MODELS = {
     // 'PEN-F', the firmware's count and directory entry; docs/model-survey.md finding 146)
     rec_native: true,
     board: { family: 'E118' },
+    // the start's clock prompt (the unset clock's warning over the shooting screen; src/lab/play.mjs live_switch): GUI
+    // state 0x0108 panel 206, where E143's is 324 (X: ShowPanelEx(206) at the start, the frame's orange clock and Y/M/D,
+    // then panel 10 about 3 s of lab time on; docs/hle-gaps/4.9.md 4.9.5)
+    date_prompt_panel: 206,
     // the map from E143 leaves 116 of the lab's addresses unplaced; through E125 113 (107 of its overrides carried, 62
     // nulls, 26 failed), through E130 114 (122 carried, 71 nulls, 18 failed); through E142, E137, E144 and E140 the
     // port stops at the hardware-timer rule on a carried place (X: bin/port.mjs with each). E130 is taken, the family's
@@ -1762,6 +1748,10 @@ export const MODELS = {
     // 'E-M10MarkII', the firmware's count and directory entry; docs/model-survey.md finding 146)
     rec_native: true,
     board: { family: 'E118' },
+    // the start's clock prompt (the unset clock's warning over the shooting screen; src/lab/play.mjs live_switch): GUI
+    // state 0x0108 panel 206, where E143's is 324 (X: ShowPanelEx(206) at the start, the frame's orange clock and Y/M/D,
+    // then panel 10 about 3 s of lab time on; docs/hle-gaps/4.9.md 4.9.5)
+    date_prompt_panel: 206,
     // through E122 (port_via): the family's reference, whose overrides it takes over (the evidence at E122's entry)
     port_via: 'E122',
     // as E122's (src/fw/models.mjs E122, the evidence there): the reset path's early driver inits, the table walk

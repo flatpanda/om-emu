@@ -80,7 +80,8 @@
 //              the process runs the copy natively (the picture file API's copy all from its switch, FILECLBK code
 //              38, its own end check), and at a result of kind 72, status 0, its call event's function (the
 //              format's closure's: the result callback's post, the media lock's end) runs with its argument,
-//              natively, without the DCF numbering mount; any other result stops the session
+//              natively, without the DCF numbering mount; an error's result (kinds 70, 71 and 118) goes the same way,
+//              by the same site and function (4.8.38): the application draws its own message
 import { FirmwareError, disasm, runtime, where } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { RTOS } from './rtos.mjs';
@@ -114,8 +115,9 @@ const FACT = { [WHAT.erase_all]: 'erase_all', [WHAT.unlock_all]: 'unlock_all', [
 // S-MDAEND's copy all (E139, E125 and E134, f.cab.copy_all): the call event the process sends at the end of every command but
 // the format (E139 0x507f2511, E125 0x5078cb7a: +28 the function, +32 its argument, D) and the argument, the result
 // callback's event (E139 0x507f30e6 by 0x507f33e0: +20 the status, +24 the kind, D), whose kind is 72 at the end and
-// 70, 71 or 118 at an error (the process, E139 0x50805c47..0x50805d1d, D)
-const CALL_ARG = 32, RESULT_STATUS = 20, RESULT_KIND = 24, KIND_DONE = 72;
+// 70, 71 or 118 at an error (the process, E139 0x50805c47..0x50805d1d, D): 118 where the file module's status is a full
+// card's, 71 after the application's cancel, 70 any other error and a copy that added no picture (4.8.38)
+const CALL_ARG = 32, RESULT_STATUS = 20, RESULT_KIND = 24, KIND_DONE = 72, KIND_ERRORS = new Set([70, 71, 118]);
 
 export class HlsMedia {
   // session: the PlaySession; storage: its Storage (storage.mjs), whose facts carry hls
@@ -127,6 +129,7 @@ export class HlsMedia {
     this.erases = 0;                // S-MDACTRL: erase alls finished (the rating-exclusive one too)
     this.unlocks = 0;               // S-MDACTRL: unlock alls finished
     this.copies = 0;                // S-MDACTRL: copy alls finished
+    this.copy_errors = [];          // S-MDAEND: copy alls ended by an error, [kind, status]
     this.native_copies = 0;         // copy alls started and left to the function component natively (control camapp 3)
     this.switched = false;          // S-MEDIA: the slot's card switch changed, not yet handled
     this.switched2 = false;         // S-MEDIA: the second slot's (a body whose second slot the lab models)
@@ -171,12 +174,14 @@ export class HlsMedia {
       const sim = lab.sim, ev = r.a0 >>> 0, idb = sim.read(ev + 4, 2), id = idb[0] | idb[1] << 8;
       if (other.has(r.mdr >>> 0)) {
         // the copy all's end (the path of every command but the format, D): a call event {+28 the function, +32 its
-        // argument, the result callback's event}; its result {+20 the status, +24 the kind} the end's (72, 0) alone
+        // argument, the result callback's event}; its result {+20 the status, +24 the kind} the end's (72, 0) or an
+        // error's: one site and one function for both, no test of the kind between the result and the send (E139
+        // 0x50805eb1..0x50805f12, D; docs/hle-gaps/4.8.md 4.8.38)
         const fn = sim.u32(ev + c.closure) >>> 0, arg = sim.u32(ev + CALL_ARG) >>> 0;
         const status = arg ? sim.u32(arg + RESULT_STATUS) >>> 0 : null, kind = arg ? sim.u32(arg + RESULT_KIND) >>> 0 : null;
         if (this.mda?.what !== WHAT.copy_all) throw new MediaError(`S-MDAEND: the media control's request ${id} to the camera base from ${where(r.mdr)}, the path of another command or an error, after the ${this.mda?.what ?? 'no'} start: not modelled`);
-        if (!fn || kind !== KIND_DONE || status !== 0) throw new MediaError(`S-MDAEND: the ${this.mda.what}'s end: request ${id} from ${where(r.mdr)}, its function ${h8(fn)}, the result's kind ${kind} and status ${status === null ? null : h8(status)}, not the end (${KIND_DONE}, 0): the application's error path is not modelled`);
-        this.ends.push({ ev, id, fn, arg, from: where(r.mdr) });
+        if (!fn || !(kind === KIND_DONE ? status === 0 : KIND_ERRORS.has(kind))) throw new MediaError(`S-MDAEND: the ${this.mda.what}'s end: request ${id} from ${where(r.mdr)}, its function ${h8(fn)}, the result's kind ${kind} and status ${status === null ? null : h8(status)}: neither the end (${KIND_DONE}, 0) nor an error the process gives (${[...KIND_ERRORS].join(', ')})`);
+        this.ends.push({ ev, id, fn, arg, kind, status, from: where(r.mdr) });
         return;
       }
       if (!sites.has(r.mdr >>> 0)) return;
@@ -208,12 +213,12 @@ export class HlsMedia {
     // the media lock's end. No DCF numbering mount: the copy adds pictures to the card copied to and leaves the
     // numbering of the card the application records on (I, as S-MDACTRL's copy all)
     if (e.arg !== undefined) {
-      this.log.push(['end', `request ${e.id} to the camera base from ${e.from}: the ${this.mda.what}'s end, its function ${h8(disasm(e.fn))} run with ${h8(e.arg)}`]);
+      this.log.push(['end', `request ${e.id} to the camera base from ${e.from}: the ${this.mda.what}'s end, kind ${e.kind}, status ${h8(e.status)}, its function ${h8(disasm(e.fn))} run with ${h8(e.arg)}`]);
       this.mda = null;
       lab.calls(disasm(e.fn), { a0: e.arg }, undefined, undefined, LIMIT);
       this.s.settle('S-MDAEND');
       this.ended += 1;
-      this.copies += 1;
+      if (e.kind === KIND_DONE) this.copies += 1; else this.copy_errors.push([e.kind, e.status]);
       return;
     }
     this.storage.renumber('S-MDAEND');

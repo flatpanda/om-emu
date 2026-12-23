@@ -761,8 +761,10 @@ function p10aPin() {
 // earlier digest 4b4fc460d0ef2f10); 124_055_917 until machine-owned time became createMachine's default (2026-12-03,
 // src/dev/sched.mjs): 296 more, register digest 57566c3022117bdf (X: OM_MACHINE=time=lab gives that count and the
 // earlier digest 5603caba973cab31), as the firmware's instructions now move lab time and the devices' events fall due
-// between the lab's doorbells
-const FIXED_INSNS = 124_056_213;
+// between the lab's doorbells; 124_056_213 until the lab task's calls and the idle dispatch started with a task's PSW
+// (H-TASKPSW, 1faf68e9, 2026-12-03): 6,030 more, register digest 28da68e2227d8211 (X: that commit's parent gives the
+// earlier count and digest), as the tasks those calls wake now take interrupts
+const FIXED_INSNS = 124_062_243;
 const CHECK_MENU = path.join(path.dirname(new URL(import.meta.url).pathname), 'check_menu.mjs');
 // check_menu --quick in a child with OM_STATS and OM_COMPOSITES, these machine options added to the run's:
 // [exit code, stdout without timings, stats, {session label: sha256 of its composite words}].

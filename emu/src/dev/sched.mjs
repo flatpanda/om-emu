@@ -118,6 +118,13 @@ export class MachineTime {
     this.inSync = true;
     try { this.clock.advance(target, false); } finally { this.inSync = false; }
   }
+  // the lab time with the instructions since the mark counted, nothing committed: what sync() would set the clock to.
+  // For an observer (the debugger's probes and log hits), whose sync() would fire an event that a device write
+  // scheduled inside the slice earlier than the unobserved run does
+  now() {
+    const n = this.insns() - this.mark;
+    return n <= 0 || this.held ? this.clock.t : this.clock.t + n * this.nsPerInsn;
+  }
   // the instructions of the next slice: to the first at or past the next event, at most quantum, at most max
   budget(max) {
     if (this.held) return Math.min(this.quantum, max);

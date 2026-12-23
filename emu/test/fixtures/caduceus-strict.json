@@ -1,6 +1,319 @@
 {
  "about": "The strict mode's findings (src/lab/strict.mjs, --strict) for each caduceus-om3 release folder on E147, for emu/test/test_caduceus.mjs --session --strict: the release's flow (its pin's, or the default flow for a folder with no pin) under the strict mode with a menu open after it, the findings in strictPin's form. Observations only: no byte of a release.",
  "releases": {
+  "v0.16": {
+   "sites": 0,
+   "classes": {},
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.17": {
+   "sites": 0,
+   "classes": {},
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.18": {
+   "sites": 0,
+   "classes": {},
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.19": {
+   "sites": 0,
+   "classes": {},
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.20": {
+   "sites": 0,
+   "classes": {},
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.21": {
+   "sites": 0,
+   "classes": {},
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.22": {
+   "sites": 0,
+   "classes": {},
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.24.1": {
+   "sites": 0,
+   "classes": {},
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.25": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60f59800",
+     "sites": 30,
+     "on_patched": 30,
+     "not_patched": [],
+     "span": [
+      "0x60f4adf4",
+      "0x60f4b0b4"
+     ],
+     "digest": "2f463a56"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.26": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60f59800",
+     "sites": 32,
+     "on_patched": 32,
+     "not_patched": [],
+     "span": [
+      "0x60f4adf4",
+      "0x60f59060"
+     ],
+     "digest": "657109e6"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.26.1": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60f59800",
+     "sites": 32,
+     "on_patched": 32,
+     "not_patched": [],
+     "span": [
+      "0x60f4adf4",
+      "0x60f59060"
+     ],
+     "digest": "657109e6"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.26.2": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60f59800",
+     "sites": 36,
+     "on_patched": 36,
+     "not_patched": [],
+     "span": [
+      "0x60f4b054",
+      "0x60f596e5"
+     ],
+     "digest": "202a5797"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.27": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60f99800",
+     "sites": 56,
+     "on_patched": 56,
+     "not_patched": [],
+     "span": [
+      "0x60f4b088",
+      "0x60f71ed2"
+     ],
+     "digest": "ad3533d8"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.27.1": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60f99800",
+     "sites": 56,
+     "on_patched": 56,
+     "not_patched": [],
+     "span": [
+      "0x60f4b088",
+      "0x60f71ec6"
+     ],
+     "digest": "95a33893"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.28-alpha": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60f99800",
+     "sites": 58,
+     "on_patched": 58,
+     "not_patched": [],
+     "span": [
+      "0x60f4b4e8",
+      "0x60f6a002"
+     ],
+     "digest": "55263e64"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.28": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60f99800",
+     "sites": 70,
+     "on_patched": 70,
+     "not_patched": [],
+     "span": [
+      "0x60f4b4e8",
+      "0x60f6a0df"
+     ],
+     "digest": "e5791ea3"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.29-beta": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60fa3000",
+     "sites": 105,
+     "on_patched": 105,
+     "not_patched": [],
+     "span": [
+      "0x60f4b4e8",
+      "0x60f903f4"
+     ],
+     "digest": "48e52775"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
   "v0.29": {
    "sites": 0,
    "classes": {
@@ -21,6 +334,224 @@
       "0x60f903f4"
      ],
      "digest": "c964d44a"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.29.1": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60fa3000",
+     "sites": 105,
+     "on_patched": 105,
+     "not_patched": [],
+     "span": [
+      "0x60f4b4e8",
+      "0x60f903f4"
+     ],
+     "digest": "c964d44a"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.29.2": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60fa3000",
+     "sites": 145,
+     "on_patched": 145,
+     "not_patched": [],
+     "span": [
+      "0x60f4b4e8",
+      "0x60f91026"
+     ],
+     "digest": "9d7f10d6"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.29.3": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60fa3000",
+     "sites": 145,
+     "on_patched": 145,
+     "not_patched": [],
+     "span": [
+      "0x60f4b4fc",
+      "0x60f91afe"
+     ],
+     "digest": "6fde06b4"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.29.4": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60fa3000",
+     "sites": 147,
+     "on_patched": 147,
+     "not_patched": [],
+     "span": [
+      "0x60f4b520",
+      "0x60f91b66"
+     ],
+     "digest": "ee0600b2"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.29.5": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60fa3000",
+     "sites": 180,
+     "on_patched": 180,
+     "not_patched": [],
+     "span": [
+      "0x60f4b520",
+      "0x60f95383"
+     ],
+     "digest": "020d7102"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.30": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60fb5000",
+     "sites": 235,
+     "on_patched": 234,
+     "not_patched": [
+      {
+       "at": "0x5001095c",
+       "addr": "0x60f92ee4",
+       "size": 2
+      }
+     ],
+     "span": [
+      "0x60f4b5c0",
+      "0x60fae50d"
+     ],
+     "digest": "d4029c1f"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.30.1": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60fb5000",
+     "sites": 235,
+     "on_patched": 234,
+     "not_patched": [
+      {
+       "at": "0x5001095c",
+       "addr": "0x60f92ee4",
+       "size": 2
+      }
+     ],
+     "span": [
+      "0x60f4b5c0",
+      "0x60fae50d"
+     ],
+     "digest": "5d4eff1d"
+    }
+   ],
+   "allowed": true,
+   "dropped": 0
+  },
+  "v0.30.2": {
+   "sites": 0,
+   "classes": {
+    "cave-store": 1
+   },
+   "on_patched": 0,
+   "span": null,
+   "not_patched": [],
+   "digest": "e3b0c44298fc1c14",
+   "caves": [
+    {
+     "range": "0x60f49800..0x60fb5000",
+     "sites": 235,
+     "on_patched": 234,
+     "not_patched": [
+      {
+       "at": "0x5001095c",
+       "addr": "0x60f92ee4",
+       "size": 2
+      }
+     ],
+     "span": [
+      "0x60f4b5c0",
+      "0x60fae50d"
+     ],
+     "digest": "5d4eff1d"
     }
    ],
    "allowed": true,

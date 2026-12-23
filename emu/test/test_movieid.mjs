@@ -8,14 +8,19 @@
 // (X: no recording then).
 //   OM_EMU_MODEL=E137 node emu/test/test_movieid.mjs
 // The movie control a body's REC needs before it records (switch id and value: E139's mode dial at 2, as
-// test_strict.mjs MOVIE); a body not named starts the function at REC from its default session (X: E118, E120, E122,
-// E125, E130, E134, E137, E140, E142, E144, E148). It passes on E134, E137, E139, E140, E142, E144 and E148 (X,
-// 2026-12-14). On the E118 family, E125 and E130 S-RELSEQ's movie callbacks stop the session in S-CPU2, whose ring
-// read faults at a wild address (X; I: the port's place of E143's descriptors 0x60092cd4 is not word-aligned there,
-// E118 0x6009e555, E125 0x6007d197; docs/hle-gaps/4.5.md 4.5.3). On E143, E146 and E147 the movie runs on S-TAKEPIC's native route, S-RELSEQ retired.
-export const MOVIE_CONTROL = { E139: ['mode_dial', 2] };
-// the bodies test.mjs runs it on: E137 (26, the body docs/model-survey.md read as 90), E142 (26) and E134 (27)
-export const MOVIE_ID_BODIES = ['E137', 'E142', 'E134'];
+// test_strict.mjs MOVIE, E145's at 0); a body not named starts the function at REC from its default session. On the
+// E118 family, E125 and E130 S-RELSEQ's movie callbacks reach S-CPU2, whose ring descriptors and allow-listed function
+// the rules ipiTables and levelFunc place (docs/hle-gaps/4.5.md 4.5.4). On E143, E146 and E147 the movie runs on
+// S-TAKEPIC's native route, S-RELSEQ retired.
+export const MOVIE_CONTROL = { E139: ['mode_dial', 2], E145: ['mode_dial', 0] };
+// The keys that leave the date and time setting the start ends in on an unset clock (as test_storage.mjs START_PROMPT),
+// where REC does nothing (X), and the key that closes E145's guide of the dial's movie position ("Start/stop movie
+// recording."), which otherwise takes the first REC (X)
+const START_PROMPT = { E145: ['menu'], E129: ['menu'], E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
+const GUIDE_KEY = { E145: 's1' };
+// the bodies test.mjs runs it on: E137 (26, the body docs/model-survey.md read as 90), E142 (26) and E134 (27), the
+// five whose S-CPU2 read misplaced descriptors, and E133, whose REC is the key 0x1209
+export const MOVIE_ID_BODIES = ['E137', 'E142', 'E134', 'E118', 'E120', 'E122', 'E125', 'E130', 'E133'];
 
 export async function movieIdSession() {
   const bad = [];
@@ -25,6 +30,7 @@ export async function movieIdSession() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL, fact } = await import('../src/fw/model.mjs');
+  const { BY_ID } = await import('../src/lab/play.mjs');
   const want = fact('func_movie', 27);
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
@@ -37,9 +43,15 @@ export async function movieIdSession() {
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const rec = () => { s.key('rec', 'down'); ca.pump(); idle(150); s.key('rec', 'up'); ca.pump(); };
     const funcs = (l) => l.filter(([k]) => k === 'func').map(([, d]) => Number(String(d).replace('function direct ', '')));
+    const press = (k) => { s.key(k, 'down'); ca.pump(); idle(150); s.key(k, 'up'); ca.pump(); idle(600); };
     idle(1500);
+    for (const k of START_PROMPT[MODEL] ?? []) press(k);
     const control = MOVIE_CONTROL[MODEL];
     if (control) { pl.run_input({ type: 'switch', id: control[0], value: control[1] }); idle(1500); }
+    if (GUIDE_KEY[MODEL]) press(GUIDE_KEY[MODEL]);
+    // the key the lab's REC is, by the body's own EV names
+    const code = BY_ID.get('rec').uiin[3], ev = s.tables.ev_name(0x02000000 | code);
+    ok(ev === 'EV_PRESS_MOVIE_KEY', `${MODEL}: REC's key 0x${code.toString(16)} is ${ev}`);
     drain();
     rec(); idle(2500);
     const l1 = drain(), rec1 = ca.status().recording_s;
@@ -49,6 +61,9 @@ export async function movieIdSession() {
     ok(f1.length >= 1 && [...f1, ...f2].every((f) => f === want), `${MODEL}: REC starts function ${want} (fact func_movie): functions ${f1} then ${f2}`);
     ok(rec1 >= 1.5 && rec2 === null, `${MODEL}: REC starts S-RELSEQ's recording (${rec1} s) and REC again ends it (${rec2})`);
     if (want === 26) ok(![...f1, ...f2].includes(27), `${MODEL} control: no function 27 (E143's RECORDING_MOVIE) started: ${f1} ${f2}`);
+    // S-CPU2 served the start's post through the body's own rings (the reply in ring [0][2], bit 0x20)
+    const posts = lab.xcpu_log.filter((x) => x.reply);
+    ok(posts.length >= 1 && posts.every((x) => x.reply.bit === 0x20), `${MODEL}: S-CPU2 answered ${posts.length} posts, bits ${posts.map((x) => x.reply.bit)}`);
     ok(pl.stand_ins_in_use().includes('S-RELSEQ'), `${MODEL}: S-RELSEQ in use`);
   } catch (e) {
     bad.push(`${MODEL} movie id session: ${e.stack ?? e}`);

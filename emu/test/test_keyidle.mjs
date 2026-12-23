@@ -5,8 +5,8 @@
 // picfn_right, shortcut 0x1224 and BODY_KEYS: custom_key 0x1208, E134's custom11, custom12, vcustom1..5, zoom_up
 // 0x000a, grip2_ok..grip2_right 0x2008..0x200c) are wired exactly on the bodies whose tables hold their codes as keys,
 // the wired set and the EV names the body's build gives them (or none) as BODY_KEY_EV pins, and no type-2 key is left
-// without a row (NO_ROW_YET, empty since 2026-12-14); vjs_ok (0x1237) is wired exactly where the code entry branches on
-// its code (uiin_inject_codes) and is not wired with its reason elsewhere. No session runs: each body's
+// without a row (NO_ROW_YET, empty since 2026-12-14); vjs_ok (0x1237) and the vjs_ directions (0x1236) are wired exactly
+// where the code entry branches on their codes (uiin_inject_codes) and the joystick decoder's code table holds them, not wired with its reason elsewhere. No session runs: each body's
 // main block, its tables read by uiin_layout, in a child process of its own (the model is fixed when the lab is
 // imported).
 //   keyIdleTests  every body of src/fw/ports.mjs PORTS and E143; a body whose unpacked block is missing is a failure
@@ -43,8 +43,10 @@ export const BODY_KEY_EV = {
 // the type-2 codes still without a row: none since 0x000a and 0x2008..0x200c got theirs (docs/hle-gaps/4.7.md 4.7.29
 // Open (3), 4.7.39)
 export const NO_ROW_YET = [];
-// the bodies whose UI_IN code entry branches on vjs_ok's 0x1237 (D, uiin_inject_codes; docs/hle-gaps/4.7.md 4.7.39)
-export const VJS_BODIES = ['E134', 'E139'];
+// the bodies whose UI_IN code entry branches on the second multi-selector's 0x1237 and 0x1236 (D, uiin_inject_codes;
+// docs/hle-gaps/4.7.md 4.7.39), and those of them whose joystick decoder's code table holds the codes (D, 4.7.49)
+const VJS_BRANCHES = ['E134', 'E139'];
+export const VJS_BODIES = ['E134'];
 // The application's button behind each wired row of bodykey (and on E143 the rows of 4.7.38's chain and
 // test_fnkeys' functions), by src/fw/buttons.mjs buttonMap on the body's main block (docs/hle-gaps/4.7.md 4.7.38):
 // [button index, still setting, movie setting, the still setting's default], null where a step has none (the button
@@ -119,12 +121,15 @@ export async function bodyTests() {
     ok(pin !== undefined && (pin === null ? ev[0] === null && ev[1] === null : ev[0] === `EV_PRESS_${pin}` && ev[1] === `EV_RELEASE_${pin}`),
       `${c.id} (0x${c.bodykey.toString(16)}): the build names ${ev.join(' / ')}, pinned ${pin}`);
   }
-  // vjs_ok: wired exactly where the code entry branches on 0x1237, on the pinned bodies; its EV names wherever wired
-  const vjs = P.BY_ID.get('vjs_ok'), branches = P.uiin_inject_codes(image).has(P.VJS_OK_CODE);
-  ok(branches === VJS_BODIES.includes(MODEL), `vjs_ok: the code entry ${branches ? 'branches' : 'does not branch'} on 0x1237; pinned ${VJS_BODIES.join(', ')}`);
-  ok(branches ? vjs.status === 'wired' && vjs.reason === null : vjs.status === 'not-wired' && /has no branch for 0x1237 on /.test(vjs.reason) && vjs.reason.endsWith(MODEL),
-    `vjs_ok: ${vjs.status} (${vjs.reason})`);
-  if (branches) {
+  // the vjs_ rows: wired exactly where the code entry branches on their codes and the decoder's table holds them, on the
+  // pinned bodies; vjs_ok's EV names wherever wired
+  const vjs = P.CONTROLS.filter((c) => c.id.startsWith('vjs_')), injected = P.uiin_inject_codes(image), branches = vjs.every((c) => injected.has(c.inject[0]));
+  ok(vjs.length === 9 && branches === VJS_BRANCHES.includes(MODEL), `vjs_*: ${vjs.length} rows, the code entry ${branches ? 'branches' : 'does not branch'} on them; pinned ${VJS_BRANCHES.join(', ')}`);
+  for (const c of vjs) {
+    ok(VJS_BODIES.includes(MODEL) ? c.status === 'wired' && c.reason === null
+      : c.status === 'not-wired' && (branches ? /is not in the joystick decoder's code table on / : /has no branch for 0x123[67] on /).test(c.reason) && c.reason.includes(MODEL), `${c.id}: ${c.status} (${c.reason})`);
+  }
+  if (VJS_BODIES.includes(MODEL)) {
     const ev = [0x02000000, 0x02010000].map((k) => t.ev_name((k | P.VJS_OK_CODE) >>> 0));
     ok(ev.join() === 'EV_PRESS_VERTICAL_JOYSTICK_OK_KEY,EV_RELEASE_VERTICAL_JOYSTICK_OK_KEY', `vjs_ok: the build names ${ev.join(' / ')}`);
   }

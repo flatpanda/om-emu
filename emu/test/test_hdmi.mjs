@@ -182,6 +182,8 @@ async function sessionBody(ok, bad) {
   }
   const rec = pl.run_input({ type: 'hdmi', action: 'plug' });
   const taken = intc.sync().slice(taken0).map((x) => x[0] ?? x).filter((n) => n === irq || n === hpd.irq);
+  // S-OUTDEV opens the device at the step's end: the settle is one slice here, in slices under camapp 3 (hdmi_settle)
+  ok(rec.wait?.slices === 1, `${MODEL}: under control camapp 1 the plug's settle is one slice: ${rec.wait?.slices}`);
   ok(rec.kind === 'hdmi' && rec.hdmi?.edid_state === '0xf0' && rec.hdmi?.ddc_reads === 2 && rec.hdmi?.cable === 'in', `${MODEL}: the plug ends with the EDID read and parsed: ${JSON.stringify(rec.hdmi)}`);
   // E143, E146, E147 (S-OUTDEV): IRQ 239 a third time for the SCDC write's bits 7, 6 (A-HDMIDDCW), taken inside its
   // poll since the DISPLAY task runs it at a task's PSW (H-TASKPSW; with PSW 0 it waited and merged with the next), a

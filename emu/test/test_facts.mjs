@@ -27,7 +27,8 @@
 //               touch panel's traced I2C functions against TOUCH_FOUND, the device open's frame wait and the
 //               software-timer sleep against FRAME_WAIT_FOUND and TIMER_SLEEP_FOUND, the shooting service's traces
 //               against SHOOTING_FOUND, the AE init against AE_FOUND and A(), the GUI task's take against TAKE_FOUND,
-//               its caller word against CALLER_FOUND and A(), the kernel's interrupt handler tables against HANDLERS_FOUND, the frame period words against PERIOD_FOUND and A(), the function direct start against DIRECT_FOUND and
+//               its caller word against CALLER_FOUND and A(), the kernel's interrupt handler tables against HANDLERS_FOUND, the inter-CPU post's against IPI_FOUND and A(), the
+//               function it posts for the audio level against LEVEL_FUNC_FOUND and A(), the frame period words against PERIOD_FOUND and A(), the function direct start against DIRECT_FOUND and
 //               A(), the event broker init against BROKER_FOUND and A(), the error log against ERRLOG_FOUND and A(),
 //               the touch panel's open against TP_OPEN_FOUND and A(), the play component's wrappers against
 //               WRAPPERS_FOUND and A(), the GUI state table's bound against STATES_FOUND, the menu's state, the icon words,
@@ -49,8 +50,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { queueIds, menuRecords, menuViewerRecord, playDecode, dialRows } from '../src/fw/facts.mjs';
 import { PLAY_ISSUE_E143 } from '../src/fw/facts-const.mjs';
-import { imageBase, funcMovie, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
-  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
+import { imageBase, funcMovie, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
+  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
@@ -61,8 +62,8 @@ import { FAMILIES, UNKNOWN, mergeBoard, boardOf } from '../src/fw/board.mjs';
 import { MODELS, romPath, resPath } from '../src/fw/models.mjs';
 import { PORTS, FACTS } from '../src/fw/ports.mjs';
 import { KNOBS } from '../src/fw/knobs.mjs';
-import { nameTable, SettingNameError } from '../src/fw/setnames.mjs';
-import { block2, settingNames } from '../host/setnames.mjs';
+import { nameTable, readNames, records72, checkIds72, descriptorLists, defaultValues, SettingNameError, DESCRIPTORS_E143, DEFAULTS_E143 } from '../src/fw/setnames.mjs';
+import { block2, mainBlock, settingNames } from '../host/setnames.mjs';
 import { buttonMap, eventTable, evEventTable, defaultsTable, ButtonMapError } from '../src/fw/buttons.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
@@ -368,6 +369,20 @@ const BUILTIN_FOCAL_FOUND = {
   E129: { getter: 0x500E476B, zoom: { word: 0x625AF788, init: 0x500E5A69 } },
   E132: { getter: 0x500E470E, zoom: { word: 0x625AF788, init: 0x500E5A0C } },
 };
+// The lens driver's words per lens, aperture derive and focus distance (lens.flags, lens.aperture, lens.focus;
+// src/fw/facts.mjs lensWords, lensAperture, lensFocus): E143's derive as the lab gave it (src/lab/camapp.mjs
+// LENS_DERIVE); E118's as src/fw/models.mjs gave them by hand before the rules (D and X: docs/hle-gaps/4.4.md 4.4.8 to
+// 4.4.10); E120's and E122's as read in their code (D: 4.4.11)
+const LENS_PARTS_FOUND = {
+  E143: { flags: null, aperture: LENS_APERTURE_E143, focus: LENS_FOCUS_E143 },
+  E118: { flags: { attach: 0xA1C00364, valid: 0x6182D0CC }, aperture: 0x50127E05, focus: 8 },
+  E120: { flags: { attach: 0xA1BFFDB4, valid: 0x6182D73C }, aperture: 0x50126264, focus: 8 },
+  E122: { flags: { attach: 0xA1C3FDEC, valid: 0x6184D730 }, aperture: 0x50138E62, focus: 8 },
+  E145: { flags: null, aperture: null, focus: null },
+};
+// The exposure plan's fields (ae_plan; src/fw/facts.mjs aePlan): E118's as src/fw/models.mjs gave them by hand (D:
+// 0x505bb826, 0x505bb85f, 0x505bb893), E145's as read at its publish (D: 0x50404435 on)
+const AE_PLAN_FOUND = { E143: AE_PLAN_FIELDS_E143, E118: { tv: 2, sv: 6, av: 10 }, E145: { tv: 4, sv: 8, av: 12 } };
 // The lens driver's entry points, LENS_EXEC's queue, the lens-0 flags and the lens caches' NAND (lens_driver;
 // src/fw/facts.mjs lensDriver) at the port's places: E143's as src/fw/models.mjs gave them by hand before the rule
 // (lens_native, D), E146's and E147's as read in their code (D: the boot's starts of LENS_MAIN and LENS_ASKDATA at
@@ -696,6 +711,13 @@ const TAKE_FREE_FOUND = { E143: TAKE_FREE_E143, E146: { command: 16, handle_at: 
 // 3, 4, 9, 10, 7, 8 from (0xa32e7fa4), words 0xa32e8034..); the request fill's +8 the kind getter E146 0x50442afa
 // (0xa32e8dbc..) and on E147 0x50451069, which answers 100 where the +14 getter 0x50451166 (0xa32e8094..) answers 0;
 // api_movie's start and stop posts E146 0x503edce5 / 0x503eddad, E147 0x503fba7c / 0x503fbb44
+// (0x5045f57c stores the request's +14 at (756,sp); the pairs at run time 0x606591c0 and the 12-byte rows at 0x60659100,
+// docs/hle-gaps/4.3.md 4.3.64: [+14, the kind at the codes 23, 24, 25, 30, 50, 60])
+const MOVIE_KINDS_E147 = [[1, [2400, 2402, 2503, 3000, 5005, 6000]], [2, [1200, 1201, 1251, 1500, 2502, 3000]], [3, [800, 801, 834, 1000, 1669, 2000]],
+  [6, [400, 400, 417, 500, 835, 1000]], [8, [300, 300, 313, 375, 626, 750]], [12, [200, 200, 208, 250, 417, 500]], [15, [160, 160, 167, 200, 334, 400]],
+  [24, [100, 100, 104, 125, 209, 250]], [25, [96, 96, 100, 120, 200, 240]], [30, [80, 80, 83, 100, 167, 200]], [50, [48, 48, 50, 60, 100, 120]],
+  [60, [40, 40, 42, 50, 100, 100]], [100, [100, 100, 25, 100, 50, 100]], [120, [20, 100, 100, 25, 100, 50]], [200, [100, 100, 13, 100, 25, 100]],
+  [240, [10, 100, 100, 12, 100, 25]]];
 const MOVIE_FRAMES_FOUND = {
   E143: MOVIE_FRAMES_E143,
   E146: { copy: 0xA32E9AC4, size: 760, copy_out: 0x50450EBF, code_at: 752, frames_at: 756, mode_ptr: 0xA32E8CFC,
@@ -705,7 +727,7 @@ const MOVIE_FRAMES_FOUND = {
   E147: { copy: 0xA32E8AF0, size: 760, copy_out: 0x5045F5E6, code_at: 752, frames_at: 756, mode_ptr: 0xA32E7FA4,
     rates: [[1, 0xA32E8034], [2, 0xA32E8038], [3, 0xA32E803C], [4, 0xA32E8040], [9, 0xA32E8044], [10, 0xA32E8048], [7, 0xA32E804C], [8, 0xA32E8050]],
     kinds: [[1, 0xA32E8094], [2, 0xA32E8098], [3, 0xA32E809C], [4, 0xA32E80A0], [9, 0xA32E80A4], [10, 0xA32E80A8], [7, 0xA32E80AC], [8, 0xA32E80B0]],
-    kind_form: 'speed', started: 0x503FBA7C, stop: 0x503FBB44 },
+    kind_form: 'speed', speed: { at: 748, kinds: MOVIE_KINDS_E147 }, started: 0x503FBA7C, stop: 0x503FBB44 },
 };
 // TAKE's exposure for a still's record (take_exposure; src/fw/facts.mjs takeExposure) where recFile reads: E143's as
 // S-EXIFPRM gives it, E146's and E147's as read in their code by hand (D, 2026-11-14: StlRdy1's call of the ring's
@@ -862,6 +884,27 @@ const CALLER_FOUND = { E143: 0x60368B88, E122: 0x6160C04C, E118: 0x615E9970, E12
 const HANDLERS_FOUND = { E143: 0xA32600C0, E146: 0xA32600C0, E147: 0xA32600C0, E144: 0xA262EAD8, E139: 0xA266EAD8,
   E134: 0xA2853C1C, E137: 0xA25F08B8, E142: 0xA26CA7BC, E140: 0xA26CA7BC, E125: 0xA2701C0C, E145: 0xA216ADD8,
   E133: 0xA2A8770C, E130: 0xA2ADEF0C, E129: 0xA2ACAF0C, E132: 0xA2ACAF0C, E122: 0xA1BF3984, E118: 0xA1BB3994, E120: 0xA1BB3994 };
+// The inter-CPU post's ring descriptors and, after them, its doorbell registers (kernel.ipi; src/fw/facts.mjs
+// ipiTables): E143's as the lab gives them (src/lab/irq.mjs IPI_DESC), the others' as each post's `add imm32,a0` names
+// them (D: E144 0x50035377, E125 0x5003707f, E130 0x50037fcc, E118 0x500507e5), whose rows hold the rings' addresses
+// and bits 8, 16, 32 (, 64) (D, all 19). MAP_IPI: where the map alone had put the table on the bodies it misplaced
+const IPI_FOUND = {
+  E143: 0x60092CD4, E146: 0x600953EC, E147: 0x60090528, E144: 0x6007A728, E148: 0x6007B03C, E139: 0x6007D314, E134: 0x6007FCC4,
+  E137: 0x60077700, E142: 0x60075F54, E140: 0x60075F64, E125: 0x6007D28C, E145: 0x6007D0B0, E133: 0x604560EC, E130: 0x60456144,
+  E129: 0x6045A63C, E132: 0x6045A614, E118: 0x6009FB6C, E122: 0x600944B0, E120: 0x6009D1F8,
+};
+const MAP_IPI = { E125: 0x6007D2AC, E133: 0x6045610C, E130: 0x60454582, E129: 0x60458A6A, E132: 0x60458A46, E118: 0x6009E555,
+  E122: 0x60092EA1, E120: 0x6009BBE1 };
+const ipiFound = (code) => ({ desc: IPI_FOUND[code], regs: IPI_FOUND[code] + (['E143', 'E146', 'E147'].includes(code) ? 0x100 : 0x90) });
+// The function the audio level's request posts to CPU 2 (xcpu.level_func; src/fw/facts.mjs levelFunc): E143's as the
+// lab gives it (src/lab/play.mjs XCPU_FUNC), the others' where their maps placed E143's (D: each opens with E143's `add
+// -4,sp; movhu (word),d0`), and the E118 family's, which its maps placed nowhere, at the immediate each post loads (D:
+// E118 0x50b0380f, X: the entry S-CPU2 found in ring [2][0], 0x60b24c1f, E120's 0x60e7f27f)
+const LEVEL_FUNC_FOUND = {
+  E143: 0x50AAA173, E146: 0x50AB4173, E147: 0x50ABE173, E144: 0x50829126, E148: 0x50829126, E139: 0x507E50B9, E134: 0x508098AA,
+  E137: 0x50798897, E142: 0x5073F191, E140: 0x5073F191, E125: 0x5077FF46, E145: 0x50698538, E133: 0x506D1102, E130: 0x506E127B,
+  E129: 0x5066A380, E132: 0x5066A389, E118: 0x50B03BFF, E122: 0x50AC5548, E120: 0x50E5E25F,
+};
 // The frame period words (frame_period; src/fw/facts.mjs framePeriod) as found before the rule: E143's as the lab
 // gives them (src/lab/display.mjs DEVICE), E144's and E139's as their maps placed them (D: their getters 0x50021935 /
 // 0x50022011 and 0x50021740 / 0x5002201a), E134's EVF word as its hand override gave it (D: getter 0x50210666, setter
@@ -1209,6 +1252,8 @@ const MENU_VIEWER_FOUND = { E143: null, E146: null, E147: null, E148: null,
   E145: [0x50D583C8, 49, 4304, 5568, 66, 80, 94, 612, VIEWER_ICONS, '6x4'], E129: [0x50D1951C, 49, 4304, 5568, 66, 80, 94, 612, VIEWER_ICONS, '6x4'],
   E132: [0x50D2AB82, 49, 4304, 5568, 66, 80, 94, 612, VIEWER_ICONS, '6x4'], E118: [0x50C6C641, 49, 3742, 4992, 66, 80, 94, 612, VIEWER_ICONS, '6x3'],
   E120: [0x509ECEE0, 49, 3742, 4992, 66, 80, 94, 612, VIEWER_ICONS, '6x3'], E122: [0x50C81DBA, 49, 3742, 4992, 66, 80, 94, 612, VIEWER_ICONS, '6x3'] };
+// its Custom Menu's sub-tab part (docs/model-survey.md finding 167): [the array's offset, its places, the scroll word]
+const menuSubFound = (code) => (['E144', 'E139', 'E134'].includes(code) ? [3230, 8, 4] : ['E118', 'E120', 'E122'].includes(code) ? [3202, 7, 4] : [3202, 8, 4]);
 // The touch register list (touch_regs; src/fw/facts.mjs touchRegList): E118's power-up list's op 9 (D: 0x502e4eee,
 // the table 0x615de290, `cmp 10,d3; blt`, {0x48, 0x1c, b0, b1}); none on E120, E122 and E143 (X: the transport's
 // open has no other caller there)
@@ -1272,6 +1317,12 @@ const MM_INIT_FOUND = { E143: null, E144: null, E134: null, E122: 0x50483A1F, E1
 // 0x510c2b0a a0 and a1; E139 0x50cc4a51, its value by hand before the rule, E122 0x50b983a0, E118 0x50b93405 and E120
 // 0x5091416e, d1 and a0)
 const STATE_LOG_FOUND = { E143: ['a0', 'a1'], E139: ['d1', 'a0'], E122: ['d1', 'a0'], E118: ['d1', 'a0'], E120: ['d1', 'a0'] };
+// The connect state's offset (connect_state.at; src/fw/facts.mjs connectStateAt) as read at SetConnectState (D: the store
+// at E143 0x510c4948, E118 0x50ba678d, E122 0x50bb24ce, E120 0x509274ff, E142 0x50cf8e78, E129 0x50c1d308), and the
+// switch's second module-9 read (app.module9_switch; switchReader; D: E118 0x506adc16, E122 0x5069c57a, E120
+// 0x5065aa7a are the calls), none on E143, E146 and E144
+const CONNECT_AT_FOUND = { E143: 16, E118: 12, E122: 12, E120: 12, E142: 16, E129: 20 };
+const SWITCH_READER_FOUND = { E143: null, E146: null, E144: null, E118: 0x506ADC1B, E122: 0x5069C57F, E120: 0x5065AA7F };
 // The picture file API's object delete and attribute (erase; src/fw/facts.mjs pictureErase), as read (D: E144's code 33
 // at 0x502dfb7a and its fnode +89 read at 0x502dfe5a, E130's at 0x502d7564 and 0x502d7899, each after its API id's
 // load as E143's), and none on E118 and E120, which load neither id (X: a byte scan). The unlock all (id 0x70025) on
@@ -1297,11 +1348,11 @@ const E143_FACTS = {
   board: { vector_page: 0x60030000, dpc: { triggers: 0x9B880044, irqs: [53, 54, 55, 56, 57, 58] }, dram_size: 512 << 20 },
   res: { font_limit: E143_LOADER.font[1], string_limit: E143_LOADER.string[1] },
   menu: { list_menu: true, tab_memory: 1881, page_memory: 1882, take: 0x510C2A2E, caller: CALLER_FOUND.E143, task: GUI_TASK_FOUND.E143 },
-  kernel: { cpus: 4, handlers: HANDLERS_FOUND.E143 }, errlog: { entry: ERRLOG_FOUND.E143 }, scpu: { backup: true },
+  kernel: { cpus: 4, handlers: HANDLERS_FOUND.E143, ipi: ipiFound('E143') }, errlog: { entry: ERRLOG_FOUND.E143 }, scpu: { backup: true },
   display: { change_task: true, change_entry: null, queue_word: 0x600432D4, queue_id: 0x88, task_init: 0x501C2F13, init_2nd: null, frame_wait: 0x60043088, timer_sleep: 0x501C2E94,
     sync: { request: 0x503E4DD5, image_sync: 0x503E50EC, sync_set: 0x50AB43CD, kind: 1, panels: [2] } },
   timer: { reload_less_one: false }, dial: { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC },
-  touch_panel: { driver: true }, lens: { mount: true, focal: null }, iic: { waits: IIC_FOUND.E143 }, touch_api: { open: TP_OPEN_FOUND.E143 }, shooting: { start: 0x50AE1124, end: 0x50AD7E8A, auto_through: 0x50ABD373 },
+  touch_panel: { driver: true }, lens: { mount: true, focal: null, ...LENS_PARTS_FOUND.E143 }, ae_plan: AE_PLAN_FIELDS_E143, gui_events: { animation_end: ANIMATION_END_E143 }, iic: { waits: IIC_FOUND.E143 }, touch_api: { open: TP_OPEN_FOUND.E143 }, shooting: { start: 0x50AE1124, end: 0x50AD7E8A, auto_through: 0x50ABD373 },
   func_direct: { run: 0x51068E37, id: { sp: 28 } }, func_movie: MOVIE_FOUND.E143,
   broker: { init: 0x502A48B6 }, card: { shots_query: SHOTS_FOUND.E143, detect: { table: DETECT_FOUND.E143[0], drives: DETECT_FOUND.E143[1] }, movie_rate: null, slots: SLOTS_FOUND.E143 },
   boot: { key: 0xA32DAB30, stage: 0xA32DF1F4 }, sections: SECTIONS_E143, mm_init: null, dpc: { init: 0x50050279 }, adc: AD_E143, sio: SIO_E143, storage: STORAGE_E143, recorder: RECORDER_E143, dcf: { counts: DCF_COUNTS_E143 }, erase: ERASE_E143, media_status: MEDIA_STATUS_E143, mount_state: MOUNT_STATE_E143, power_off: { usb_disconnect: 0x510617BD }, gui: E143_GUI, recview: RECVIEW_FOUND.E143, touch_int: null,
@@ -1314,19 +1365,28 @@ const E143_FACTS = {
 // counted up to MODE_LABEL_PLAT_END, the next one COUNT_STB_LIGHT on each); for the 72-byte form (docs/hle-gaps/4.6.md
 // 4.6.23) {offset of the first record (MODE_DRIVE's id word), count of records, record: 72} (X, 2026-12-14: a walk of
 // the records from MODE_DRIVE less 4 to the first that holds no name, their ids strictly rising) and `ids`, what
-// host/setnames.mjs takes of the table (checkIds72 against the body's descriptor DB): [the names taken, the highest id
-// taken] (X, 2026-12-14: a name only where the DB's evidence around its id is for it; MODE_RESET_TYPE, the table's
-// 10003, not taken on any of them: on E129 the DB holds its list at 10002), or the record id of the run that fails on
-// E132 and E137, whose ids are not the store's; null where the rule refuses (E120, E140, E142 and E145 hold no
-// MODE_DRIVE)
+// host/setnames.mjs takes of the table (checkIds72 against the body's descriptor DB and default table): [the names
+// taken, the highest id taken] (X, 2026-12-22: a name only where the evidence around its id is for it; MODE_RESET_TYPE,
+// the table's 10003, not taken on any of them: on E129 and E132 the DB holds its list at 10002). `defaults`: of the
+// records the DB alone takes with a default other than 0 and 1, [those whose list holds the default of their id, all of
+// them], the default table a second witness the DB-only choice does not read (X; at the id plus one at most half).
+// `values`: how many settings have value names (docs/hle-gaps/4.6.md 4.6.24), none on E130 and E133;
+// `placed`: the 52-byte names by the firmware's own list of ids (placeNames; X, 2026-12-22): [the names with an id, the
+// highest such id, the names whose id the list does not fix]. null where the rule refuses (E120, E140, E142 and E145
+// hold no MODE_DRIVE)
 const NAMES_FOUND = {
-  E147: { offset: 0x28803F0, count: 2343 }, E146: { offset: 0x28803F0, count: 2226 }, E143: { offset: 0x28C03F0, count: 2205 },
-  E148: { offset: 0x18403F0, count: 2352 }, E144: { offset: 0x1C403F0, count: 1966 }, E139: { offset: 0x20403F0, count: 1948 },
-  E134: { offset: 0x20403F0, count: 1912 }, E133: { offset: 0x1A003E0, count: 1676 }, E130: { offset: 0x1A003E0, count: 1676 },
-  E137: { offset: 0x1EC0400, count: 1298, record: 72, ids: 226 }, E125: { offset: 0x1E80400, count: 1331, record: 72, ids: [903, 1451] },
-  E129: { offset: 0x1940400, count: 501, record: 72, ids: [294, 1482] }, E132: { offset: 0x1940400, count: 501, record: 72, ids: 463 },
-  E118: { offset: 0x1214400, count: 886, record: 72, ids: [608, 892] },
-  E122: { offset: 0x13C0400, count: 1116, record: 72, ids: [723, 1109] },
+  E147: { offset: 0x28803F0, count: 2343, values: 1470, placed: [2468, 15325, 71] },
+  E146: { offset: 0x28803F0, count: 2226, values: 1292, placed: [2359, 15285, 63] },
+  E143: { offset: 0x28C03F0, count: 2205, values: 1271, placed: [2338, 15285, 63] },
+  E148: { offset: 0x18403F0, count: 2352, values: 1272, placed: [2477, 15325, 71] },
+  E144: { offset: 0x1C403F0, count: 1966, values: 1245, placed: [2106, 15130, 55] },
+  E139: { offset: 0x20403F0, count: 1948, values: 1247, placed: [2088, 15130, 55] },
+  E134: { offset: 0x20403F0, count: 1912, values: 1261, placed: [2055, 15130, 54] },
+  E133: { offset: 0x1A003E0, count: 1676, values: null }, E130: { offset: 0x1A003E0, count: 1676, values: null },
+  E137: { offset: 0x1EC0400, count: 1298, record: 72, ids: [185, 233], defaults: [41, 46], values: 152 }, E125: { offset: 0x1E80400, count: 1331, record: 72, ids: [921, 1451], defaults: [214, 214], values: 820 },
+  E129: { offset: 0x1940400, count: 501, record: 72, ids: [301, 1482], defaults: [81, 81], values: 264 }, E132: { offset: 0x1940400, count: 501, record: 72, ids: [206, 621], defaults: [35, 36], values: 184 },
+  E118: { offset: 0x1214400, count: 886, record: 72, ids: [625, 892], defaults: [148, 148], values: 560 },
+  E122: { offset: 0x13C0400, count: 1116, record: 72, ids: [770, 1109], defaults: [159, 159], values: 693 },
   E120: null, E140: null, E142: null, E145: null,
 };
 
@@ -1342,6 +1402,25 @@ export function factsTests() {
   ok(r.base === 0x60400020 && r.at === 0xb6 && r.target === 0x604000f9, `imageBase: jump at 0xb6 to 0x604000f9 gives ${JSON.stringify(r)}`);
   jump(b, 0x200, 0x600210c5);
   ok(throws(() => imageBase(b)), 'imageBase: two jumps are refused');
+  // ipiTables on a synthetic block (base 0x60021020) of 3 CPUs: the post's index run at 0x1000 with its load of the
+  // doorbell registers after it, the descriptors at 0x2000 (run-time 0x60023020). Controls: no run, a second one, the
+  // map's kind of place (off alignment), a wrong bit, rows of another CPU count, no load of the registers.
+  const ipi = (edit = () => {}, cpus = 3) => {
+    const g = new Uint8Array(0x4000), w32 = (o, v) => { for (let k = 0; k < 4; k++) g[o + k] = v >>> 8 * k & 0xff; };
+    g.set([0xfc, 0xdc, 0xc5, 0x10, 0x02, 0x60, 0xf0, 0xf4], 0x82);
+    const run = (o, table) => { g.set([0xf9, 0x15, 48, 0xf1, 0xe4, 0xfc, 0xd0, 0, 0, 0, 0, 0xf8, 0xc2, 4, 0xf1, 0x68], o); w32(o + 7, table); };
+    run(0x1000, 0x60023020); g.set([0xfc, 0xdc], 0x1080); w32(0x1082, 0x600230b0);
+    for (let k = 0; k < 9; k++) g[0x2000 + 16 * k + 12] = 8 << k % 3;
+    edit({ g, w32, run });
+    try { return ipiTables(g, cpus); } catch (e) { return e.message; }
+  };
+  ok(same(ipi(), { desc: 0x60023020, regs: 0x600230b0 }), `ipiTables: the post's tables (${hx(ipi())})`);
+  ok(ipi(({ g }) => { g[0x1002] = 32; }) === undefined, 'ipiTables control: no index run, no tables');
+  ok(/want one place/.test(ipi(({ run }) => run(0x1800, 0x60023020))), 'ipiTables: two index runs are refused');
+  ok(/not word-aligned/.test(ipi(({ w32 }) => w32(0x1007, 0x60023021))), 'ipiTables: a table off word alignment is refused');
+  ok(/has the bit/.test(ipi(({ w32 }) => w32(0x1007, 0x60023040))), 'ipiTables: a table two descriptors on is refused');
+  ok(/for each of 4 CPUs/.test(ipi(undefined, 4)), 'ipiTables: rows of another CPU count are refused');
+  ok(/does not load/.test(ipi(({ g }) => { g[0x1080] = 0; })), 'ipiTables: a post without the registers\' load is refused');
   // funcMovie on a synthetic block (base 0x60021020): the names at 0x1000, the table {0, 0, NONE}, {1, 2, OTHER},
   // {5, 2, RECORDING_MOVIE} at 0x1100; the controls: NONE's name, the row's kind, falling ids, a second table
   const fm = (edit) => {
@@ -1376,10 +1455,31 @@ export function factsTests() {
     try { blk = block2(code).body; } catch (e) { if (e instanceof SettingNameError && / is here: /.test(e.message)) continue; throw e; }
     let got;
     try { got = nameTable(blk); } catch (e) { if (!(e instanceof SettingNameError)) throw e; got = null; }
-    const { ids, ...want } = NAMES_FOUND[code] ?? { ids: undefined };
+    const { ids, defaults, values, placed, ...want } = NAMES_FOUND[code] ?? {};
     ok(same(got, NAMES_FOUND[code] === null ? null : want), `${code}: nameTable ${hx(got)}, found ${hx(NAMES_FOUND[code])}`);
+    if (values !== undefined) {
+      const n = settingNames(code);
+      ok((n.values?.size ?? null) === values && n.valueName(24, 3) === (values === null ? null : 'MODE_EXPOSE_PROGRAM') && n.valueName(24, 0x7fff) === null, `${code}: value names of ${n.values?.size} settings (${n.valuesError}), want ${values}; MODE_EXPOSE 3 ${n.valueName(24, 3)}`);
+    }
+    if (placed !== undefined) {
+      // the ids past the first range: MODE_ANTI_SHAKE_ORIGINALLY 13 after MODE_THROUGH_CAMERA_CONTROL_PC, EXPOSE_TV
+      // 4000; every setting with value names has a name; E134's record 1840 at 1839, its record 1839 with no id; the
+      // language, not in the list, refused by name (control: its record's index is not the id the loader reads)
+      const n = settingNames(code), at = [...n.names.keys()].filter((i) => n.names[i] !== null), lang = thrown(() => n.id('MODE_LANGUAGE'));
+      ok(same([at.length, at.at(-1), n.unplaced.size], placed), `${code}: names placed ${JSON.stringify([at.length, at.at(-1), n.unplaced.size])}, want ${JSON.stringify(placed)}`);
+      ok(n.id('MODE_ANTI_SHAKE_ORIGINALLY') === n.id('MODE_THROUGH_CAMERA_CONTROL_PC') + 13 && n.id('EXPOSE_TV') === 4000 && [...n.values.keys()].every((i) => n.name(i) !== null)
+        && (code !== 'E134' || (n.name(1839) === 'MODE_MF_ASSIST_FOCUS_INDICATOR' && thrown(() => n.id('MODE_TAKE_DRIVE_EXIF')) instanceof SettingNameError)),
+        `${code}: MODE_ANTI_SHAKE_ORIGINALLY ${n.id('MODE_ANTI_SHAKE_ORIGINALLY')}, EXPOSE_TV ${n.id('EXPOSE_TV')}, 1839 ${n.name(1839)}`);
+      const record = readNames(blk, got).indexOf('MODE_LANGUAGE'), id = code === 'E143' ? 3009 : FACTS[code].text.lang_setting;
+      ok(lang instanceof SettingNameError && /setting id of MODE_LANGUAGE is not known/.test(lang.message) && record > 0 && record !== id && n.name(record) !== 'MODE_LANGUAGE', `${code}: MODE_LANGUAGE (record ${record}, the loader reads ${id}): ${lang?.message}`);
+    }
     if (ids === undefined) continue;
-    // the 72-byte form: [names taken, the highest id taken], or refused at the run the scan found; where taken,
+    const img = mainBlock(code), at_ = (a) => PORTS[code][a], recs = records72(blk, got), dflt = defaultValues(img, MODELS[code].image_base, at_(DEFAULTS_E143));
+    const byDb = checkIds72(recs, descriptorLists(img, MODELS[code].image_base, at_(DESCRIPTORS_E143)));
+    const held = (d) => { const l = recs.filter((q) => byDb.has(q.id) && q.kind === 1 && q.values.length > 1 && dflt(q.id + d) > 1); return [l.filter((q) => q.values.some((x) => (x & 0xffff) === (dflt(q.id + d) & 0xffff))).length, l.length]; };
+    const at0 = held(0), at1 = held(1);
+    ok(same(at0, defaults) && 2 * at1[0] <= at1[1], `${code}: the DB's ids hold their default in ${at0.join(' of ')}, want ${defaults.join(' of ')}; at the id plus one ${at1.join(' of ')}, want at most half`);
+    // the 72-byte form: [names taken, the highest id taken], with
     // MODE_DRIVE 0, MODE_EXPOSE 24 and MODE_SLEEP 32 named and MODE_RESET_TYPE refused as not confirmed at 10003
     let took;
     try {
@@ -1389,10 +1489,9 @@ export function factsTests() {
       else if (!(rt instanceof SettingNameError && /names MODE_RESET_TYPE at id 10003, which its descriptor DB does not confirm there/.test(rt.message))) took = `MODE_RESET_TYPE ${rt?.message ?? n.id('MODE_RESET_TYPE')}`;
     } catch (e) {
       if (!(e instanceof SettingNameError)) throw e;
-      took = e.message.match(/records from id (\d+) .*their ids are not the store's/)?.[1] ?? e.message;
-      if (/^\d+$/.test(took)) took = Number(took);
+      took = e.message;
     }
-    ok(same(took, ids), `${code}: the 72-byte table ${typeof took === 'number' ? `refused from ${took}` : JSON.stringify(took)}, want ${typeof ids === 'number' ? `refused from ${ids}` : `${ids[0]} names taken, to id ${ids[1]}`}`);
+    ok(same(took, ids), `${code}: the 72-byte table ${JSON.stringify(took)}, want ${ids[0]} names taken, to id ${ids[1]}`);
   }
   // mergeBoard: one level deep, hand over family, a fact given both ways refused, UNKNOWN reads throw
   const fam = { a: 1, t: { x: 1, y: 2 }, u: UNKNOWN, v: { w: UNKNOWN, z: 3 } };
@@ -1409,7 +1508,8 @@ export function factsTests() {
   // the reference's MODELS entry gives is the body's to decide, given in its own entry with its evidence or read by a
   // rule (src/fw/ports.mjs FACTS), so a body does not run with a stand-in of its reference's left out unnoticed (E118
   // and E120 through E122 stopped at fact() on g4set, docs/model-survey.md finding 37). Not to decide: the firmware's
-  // identity and the port's own fields, the knobs not listed in `carry` and the stand-ins that are a body's own by
+  // identity (its sub-CPU image's digest, scpu_sha256, with it) and the port's own fields, the knobs not listed in
+  // `carry` and the stand-ins that are a body's own by
   // nature (src/fw/knobs.mjs: return_stubs, call_skips, vsync_alias_flags), ui_out, the lamps' module, which the lab
   // runs where the card's file system is native and needs it (E134; E125, ported through it, keeps S-CARD's card) and
   // where the AF beep asks it for its sound (E143), serv_main, the AF module's event service, which the lab runs where
@@ -1423,7 +1523,7 @@ export function factsTests() {
   // through it, by recFileInline (docs/model-survey.md findings 123, 131 to 136, 156), and engine, the image engine's
   // job facts, read in each body's own firmware where they were checked (E137, host/dspjob.mjs)
   const OWN = new Set(['name', 'bin', 'version', 'res_block', 'rom_len', 'rom_sha256', 'image_base', 'res_len', 'res_sha256',
-    'panels', 'card_fs', 'board', 'port_via', 'overrides', 'carry', 'checked', 'return_stubs', 'call_skips',
+    'scpu_sha256', 'panels', 'card_fs', 'board', 'port_via', 'overrides', 'carry', 'checked', 'return_stubs', 'call_skips',
     'vsync_alias_flags', 'ui_out', 'serv_main', 'res_nand', 'rec_native', 'engine', ...Object.keys(KNOBS)]);
   for (const [code, m] of Object.entries(MODELS)) {
     if (!m.port_via) continue;
@@ -1501,6 +1601,8 @@ export function factsTests() {
     // the port places E143's mount state word at the rule's (bin/port.mjs, how 'mount-setter')
     if (got.mount_state !== undefined && PORTS[code]) ok(PORTS[code][MOUNT_STATE_E143] === got.mount_state, `${code}: A() of the mount state ${hx(PORTS[code][MOUNT_STATE_E143])}, the rule's ${hx(got.mount_state)}`);
     if (STATE_LOG_FOUND[code]) ok(same(placed?.state_log?.regs, STATE_LOG_FOUND[code]), `${code}: state_log ${hx(placed?.state_log ?? placed)}, found ${hx(STATE_LOG_FOUND[code])}`);
+    if (CONNECT_AT_FOUND[code]) ok(placed?.connect_state?.at === CONNECT_AT_FOUND[code], `${code}: connect_state ${hx(placed?.connect_state ?? placed)}, found ${CONNECT_AT_FOUND[code]}`);
+    if (Object.hasOwn(SWITCH_READER_FOUND, code)) ok(placed?.app?.module9_switch === SWITCH_READER_FOUND[code], `${code}: app.module9_switch ${hx(placed?.app?.module9_switch ?? placed?.app ?? placed)}, found ${hx(SWITCH_READER_FOUND[code])}`);
     if (TASK_INIT_FOUND[code]) ok(got.display?.task_init === TASK_INIT_FOUND[code], `${code}: display.task_init ${hx(got.display ?? got)}, found ${hx(TASK_INIT_FOUND[code])}`);
     // the port places E143's display task init at the rule's (bin/port.mjs, how 'queue-init')
     if (got.display?.task_init !== undefined && PORTS[code]) ok(PORTS[code][0x501C2F13] === got.display.task_init, `${code}: A() of the display task init ${hx(PORTS[code][0x501C2F13])}, the rule's ${hx(got.display.task_init)}`);
@@ -1559,10 +1661,17 @@ export function factsTests() {
       const tryMv = (b) => { try { return mv(b); } catch (e) { return e.message; } };
       const got = tryMv(img);
       ok(same(got, MENU_VIEWER_FOUND[code]), `${code}: menuViewerRecord ${JSON.stringify(got)}, found ${JSON.stringify(MENU_VIEWER_FOUND[code])}`);
+      if (MENU_VIEWER_FOUND[code] !== null) {
+        const s = menuViewerRecord(img, at(MENU_VAR_SET_E143)).sub;
+        ok(same([s.at, s.n, s.scroll], menuSubFound(code)), `${code}: menuViewerRecord's sub-tab part ${JSON.stringify(s)}, found ${JSON.stringify(menuSubFound(code))}`);
+      }
       if (code === 'E122') {
         const cut = img.slice(); cut.fill(0xcb, 0xC81DB7, 0xC81DBA);
         const moved = img.slice(); moved[0xC82057] = 0xd8;
         const [c, m] = [tryMv(cut), tryMv(moved)];
+        // the sub-tab part's `mov 14,d1` (0x50c8258a) made `mov 12,d1`
+        const nosub = img.slice(); nosub[0xC8258B] = 0x0c;
+        ok(img[0xC8258B] === 0x0e && /0 sub-tab parts and 1 scroll word stores/.test(tryMv(nosub)), `E122 control: the sub-tab part's size changed ${JSON.stringify(tryMv(nosub))}`);
         ok(img[0xC82055] === 0xfc && img[0xC82057] === 0xd0 && /0 setter calls for the record at 4992/.test(c) && /reads 2 tab tables/.test(m),
           `E122 controls: the setter's size load made nops ${JSON.stringify(c)}; the six-tab branch's table moved ${JSON.stringify(m)}`);
       }
@@ -1710,7 +1819,8 @@ export function factsTests() {
     if (code === 'E143' || PORTS[code]) ok(same(placed?.movie_frames, MOVIE_FRAMES_FOUND[code]), `${code}: movie_frames ${hx(placed?.movie_frames ?? placed)}, found ${hx(MOVIE_FRAMES_FOUND[code] ?? 'none')}`);
     // and refuses a form it does not know: E143's image with the set-up's store of the request's +28 reading +24
     // (0x5045c467: 1c -> 18) and with api_movie's start posting another function (0x503f1aa4: mov 25,d0 -> 26); E147's
-    // with its kind function answering 101 where the +14 getter answers 0 (0x5045107e: mov 100,a3 -> 101)
+    // with its kind function answering 101 where the +14 getter answers 0 (0x5045107e: mov 100,a3 -> 101), with its rows 14
+    // bytes apart (0x50451153: udf00 12 -> 14) and with the count's increment testing the kind 99 (0x5044ff8c)
     if ((code === 'E143' || code === 'E147') && placed?.movie_frames) {
       const refused = (o, v, re) => {
         const m = run.slice();
@@ -1719,8 +1829,9 @@ export function factsTests() {
       };
       const got = code === 'E143'
         ? [refused(0x5045c467, 0x18, /0 stores of the request's \+28 .* in the set-up at 0x5045c3fd/), refused(0x503f1aa4, 0x1a, /api_movie's start before 0x503f1ab8 is not E143's post of TAKE_FUNC 30/)]
-        : [refused(0x5045107e, 0x65, /the request's kind 0x50451069 is neither a getter nor 100 where 0x50451166 answers 0/)];
-      ok(got.every((r) => r === true), `movieFrames (${code}): ${code === 'E143' ? 'the set-up\'s +28 read elsewhere and the start\'s other post' : 'the kind function\'s other answer'} refused: ${got.join(', ')}`);
+        : [refused(0x5045107e, 0x65, /the request's kind 0x50451069 is neither a getter nor 100 where 0x50451166 answers 0/),
+          refused(0x50451153, 0x0e, /the kind function's answer at 0x50451150 is not a halfword of 12-byte rows/), refused(0x5044ff8c, 0x63, /the count's increment at 0x5044ff78 does not give 1 for every kind but 100/)];
+      ok(got.every((r) => r === true), `movieFrames (${code}): ${code === 'E143' ? 'the set-up\'s +28 read elsewhere and the start\'s other post' : 'the kind function\'s other answer, its rows and the increment\'s kind'} refused: ${got.join(', ')}`);
     }
     // TAKE's exposure for a still's record (take_exposure, src/fw/facts.mjs takeExposure) where recFile reads: E143's
     // equals the values S-EXIFPRM uses there; E146's and E147's as found (docs/hle-gaps/4.3.md 4.3.13)
@@ -1840,6 +1951,24 @@ export function factsTests() {
     ok(got.board?.vsc?.levels === LEVELS_FOUND[code], `${code}: board.vsc ${hx(got.board?.vsc ?? got)}, found ${LEVELS_FOUND[code] === undefined ? 'none (not kind 3)' : `levels ${LEVELS_FOUND[code]}`}`);
     ok(got.touch_panel?.driver === !NO_TOUCH_DRIVER.includes(code), `${code}: touch_panel ${hx(got.touch_panel ?? got)}, found ${NO_TOUCH_DRIVER.includes(code) ? 'no driver' : 'a driver'}`);
     ok(got.lens?.mount === !NO_LENS_MOUNT.includes(code), `${code}: lens ${hx(got.lens ?? got)}, found ${NO_LENS_MOUNT.includes(code) ? 'no mount' : 'a mount'}`);
+    const lp = LENS_PARTS_FOUND[code], ap = AE_PLAN_FOUND[code];
+    if (lp) ok(same({ flags: got.lens?.flags, aperture: got.lens?.aperture, focus: got.lens?.focus }, lp), `${code}: lens ${hx(got.lens ?? got)}, found ${hx(lp)}`);
+    if (ap) ok(same(got.ae_plan, ap), `${code}: ae_plan ${hx(got.ae_plan ?? got)}, found ${hx(ap)}`);
+    // the rules refuse a form they do not know: E118's image with the slot test's second load, the derive's `clr d0`,
+    // the distance getter's compare, the publish's Tv field load and the event's name changed
+    if (code === 'E118') {
+      const refused = (rule, at, v, re) => {
+        const m = img.slice();
+        m[at - 0x50000000] = v;
+        try { return JSON.stringify(rule(m)); } catch (e) { return re.test(e.message) || e.message; }
+      };
+      const name = [...'EVT_END_ANIMATION'].map((c) => c.charCodeAt(0));
+      let at = 0x50F85799 - 0x50000000;
+      if (!name.every((c, k) => img[at + k] === c)) at = -1;
+      const got5 = [refused(lensWords, 0x5012A872, 0xD0, /does not follow/), refused(lensAperture, 0x50127E05, 0x04, /opening/), refused(lensFocus, 0x50149770, 0xFE, /0 focus/),
+        refused(aePlan, 0x505BB826, 0xF9, /0 publishes/), at > 0 ? refused(animationEnd, 0x50000000 + at + 4, 0x58, /0 table entries/) : 'no name'];
+      ok(got5.every((x) => x === true), `E118's changed forms refused: ${JSON.stringify(got5)}`);
+    }
     ok(same(got.lens?.focal, BUILTIN_FOCAL_FOUND[code] ?? null), `${code}: lens.focal ${hx(got.lens?.focal ?? got.lens)}, found ${hx(BUILTIN_FOCAL_FOUND[code] ?? null)}`);
     if (IIC_FOUND[code]) ok(same(got.iic?.waits, IIC_FOUND[code]), `${code}: iic ${hx(got.iic ?? got)}, found ${hx(IIC_FOUND[code])}`);
     const tp = got.touch && [got.touch.i2c_write, got.touch.i2c_read];
@@ -1938,6 +2067,13 @@ export function factsTests() {
     // every body with a take has its caller where its port places E143's (the rule's place)
     if (got.menu?.take !== undefined && PORTS[code]) ok(PORTS[code][0x60368B88] === got.menu.caller, `${code}: A(GUICALLER) ${hx(PORTS[code][0x60368B88])}, the rule's ${hx(got.menu.caller)}`);
     if (Object.hasOwn(HANDLERS_FOUND, code)) ok(got.kernel?.handlers === HANDLERS_FOUND[code], `${code}: kernel.handlers ${hx(got.kernel ?? got)}, found ${hx(HANDLERS_FOUND[code])}`);
+    // the inter-CPU post's descriptors and doorbell registers, and the port's places of E143's at the rule's (how
+    // 'post-index'); control: where the map had misplaced the table, its place is not the rule's
+    ok(IPI_FOUND[code] !== undefined && same(got.kernel?.ipi, ipiFound(code)), `${code}: kernel.ipi ${hx(got.kernel ?? got)}, found ${hx(ipiFound(code))}`);
+    if (PORTS[code]) ok(same([PORTS[code][0x60092CD4], PORTS[code][0x60092DD4]], [got.kernel?.ipi?.desc, got.kernel?.ipi?.regs]), `${code}: A() of the ring descriptors and doorbell registers ${hx([PORTS[code][0x60092CD4], PORTS[code][0x60092DD4]])}, the rule's ${hx(got.kernel?.ipi)}`);
+    if (MAP_IPI[code]) ok(got.kernel?.ipi?.desc !== MAP_IPI[code], `${code} control: kernel.ipi.desc is not the map's ${hx(MAP_IPI[code])}`);
+    // the function the audio level's request posts to CPU 2, and the port's place of E143's at it ('post-load')
+    if (code === 'E143' || PORTS[code]) ok(LEVEL_FUNC_FOUND[code] !== undefined && placed?.xcpu?.level_func === LEVEL_FUNC_FOUND[code] && at(0x50AAA173) === LEVEL_FUNC_FOUND[code], `${code}: xcpu ${hx(placed?.xcpu ?? placed)}, A() ${hx(at(0x50AAA173))}, found ${hx(LEVEL_FUNC_FOUND[code])}`);
     // the frame period words at the port's places of the vtotal functions, and the port's A() of E143's words
     const pf = PERIOD_FOUND[code];
     if (pf && (code === 'E143' || PORTS[code])) {

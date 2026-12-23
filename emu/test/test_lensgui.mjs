@@ -1,5 +1,5 @@
 // The camera's own screens with a lens asked for (src/lab/lenses.mjs, OM_EMU_LENS_MODEL) against the same walk with no
-// lens asked for (docs/hle-gaps/4.4.md 4.4.11), on E118 (S-LENS) and E143 (the native lens, S-LENSMCU):
+// lens asked for (docs/hle-gaps/4.4.md 4.4.12), on E118 (S-LENS) and E143 (the native lens, S-LENSMCU):
 //   the walk     at EV 8: MENU, DOWN, MENU, the zoom to the lens's wide end, its tele end and back, OK (the Super
 //                Control Panel), MENU, PLAY, PLAY, four positions of the mode dial and, on E143, the EVF and back to
 //                the monitor

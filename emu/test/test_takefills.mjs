@@ -59,7 +59,7 @@ export async function takeFillsSession() {
   try {
     pl.open_session();
     const s = pl.session, lab = s.lab, sim = lab.sim, rec = s.storage?.rec, F = rec?.fills;
-    ok(!!F && pl.stand_ins_in_use().includes('H-TAKEFILLS'), `${MODEL}: H-TAKEFILLS is in use (a body whose rule reads TAKE's fills: fact take_fills)`);
+    ok(!!F && !pl.stand_ins_in_use().includes('H-TAKEFILLS'), `${MODEL}: a body whose rule reads TAKE's fills (fact take_fills), H-TAKEFILLS not listed before it runs`);
     if (!F) return t;
     const run = (inp) => { pl.run_input(inp); if (pl.error) throw pl.error; };
     const shoot = () => { for (const inp of [{ type: 'key', id: 's1', action: 'down' }, { type: 'key', id: 's2', action: 'down' }, { type: 'token', token: 'WAIT:700' },

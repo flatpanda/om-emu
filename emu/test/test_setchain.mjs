@@ -97,7 +97,7 @@ export async function setchainSession() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { settingNames } = await import('../host/setnames.mjs');
-  const names = settingNames(MODEL);
+  const names = settingNames(MODEL), ids = [...names.names.keys()].filter((i) => names.name(i) !== null);
   const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), wallClock: () => performance.now() / 1000 };
   const C1 = 3;                                      // the mode dial's C1 (MY_MODE1) on E143, E146 and E147
   // TAKE's stand-in route (--take stand-in): on E143's native route (--take auto under camapp 3, docs/hle-gaps/4.1.md
@@ -117,7 +117,7 @@ export async function setchainSession() {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'stand-in' }, { ...base, ...(chain === null ? {} : { settings_chain: chain }) });
     pl.open_session();
     const s = pl.session, out = { phases: s.lab.store_log.phases.map((p) => p.label), standins: pl.stand_ins_in_use(), at: [] };
-    const look = () => ({ t: s.lab.lab_time(), frame: Buffer.from(s.frame('boundary', true)[2]).toString('base64'), values: Array.from({ length: names.count }, (_, i) => s.get(i)) });
+    const look = () => ({ t: s.lab.lab_time(), frame: Buffer.from(s.frame('boundary', true)[2]).toString('base64'), values: ids.map((i) => s.get(i)) });
     const idle = (k) => {
       if (at) { for (const to of at[k]) s.idle_slice(to); return; }
       const tos = out.at[k] = [s.lab.lab_time() + 1500e6];
@@ -135,7 +135,7 @@ export async function setchainSession() {
   ok(on.phases[1]?.startsWith('settings init chain ') && off.phases[1]?.startsWith('property store init '), `${MODEL}: the store's phases: ${JSON.stringify(on.phases)} / ${JSON.stringify(off.phases)}`);
   ok(!on.standins.includes('H-STOREINIT') && off.standins.includes('H-STOREINIT'), `${MODEL}: H-STOREINIT in use with the chain ${on.standins.includes('H-STOREINIT')}, without ${off.standins.includes('H-STOREINIT')}`);
   for (const k of ['start', 'dial']) {
-    const diff = on[k].values.map((v, i) => (v === off[k].values[i] ? null : `${i} ${names.name(i)}: ${v} / ${off[k].values[i]}`)).filter(Boolean);
+    const diff = on[k].values.map((v, i) => (v === off[k].values[i] ? null : `${ids[i]} ${names.name(ids[i])}: ${v} / ${off[k].values[i]}`)).filter(Boolean);
     ok(!diff.length, `${MODEL} ${k}: ${diff.length} settings differ (chain / narrow): ${diff.slice(0, 6).join('; ')}`);
     ok(on[k].frame === off[k].frame && on[k].t === off[k].t, `${MODEL} ${k}: frame ${on[k].frame === off[k].frame ? 'same' : 'differs'}, lab time ${on[k].t} / ${off[k].t}`);
   }

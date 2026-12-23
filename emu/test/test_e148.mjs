@@ -1,5 +1,5 @@
 // The OM-5 II's (E148) dials, ART and SCN positions and viewfinder switch in the lab with S-LENS (docs/hle-gaps/4.7.md
-// 4.7.49, 4.4.md 4.4.12, 4.9.md 4.9.5), one in-process session each:
+// 4.7.55, 4.4.md 4.4.13, 4.9.md 4.9.7), one in-process session each:
 //   dials    the mode dial at P, S, A and M, each dial a detent and back: the camera's plan moves as the dial's setting
 //            does (P the compensation and the program shift, S the time, A the aperture, M both) and comes back; iAUTO,
 //            whose dials do nothing, unchanged; then a touch, after which the keys and the dials still work (the

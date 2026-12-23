@@ -473,6 +473,20 @@ const USB_MODULE9_READERS = [A(0x50ABB01D), A(0x50B7A2DE)], USB_SETTLE_MS = 1500
 // second read 0x50abb028, 0x50b7a2c4's second 0x50b7a2ee, the two of 0x50d78440.. (0x50d78459, 0x50d78469) and, once
 // CA_MAIN's OLY_USB_CONNECTED handler issues PC_START_PC_USB_SELECT (S-USBHOST), 0x50abe6f0
 export const USB_CMP_MODULE9_READERS = [A(0x50ABB028), A(0x50B7A2EE), A(0x50D78459), A(0x50D78469), A(0x50ABE6F0)];
+// Why the body takes no usb input (S-USBCABLE), or null where it does: the cable's level reaches UI_IN by the sub-CPU's
+// port scan alone, so a body without the sub-CPU's model, or whose UI_IN asks for no scan (E139, E134: fact
+// scpu.port_scan false), has no way in for it. Asked before a session too (host/session.mjs, the Player's ports)
+export function usbRefusal() {
+  if (!fact('scpu.backup', true)) return `${MODEL} has no sub-CPU model here (S-SCPUDEV)`;
+  return uiinScan() ? null : `${MODEL}'s UI_IN asks the sub-CPU for no port scan here (fact scpu.port_scan), which is how the cable's level reaches it (S-USBCABLE)`;
+}
+// Why the second slot takes no card input at run time, or null where it does (card_input below, the Player's ports)
+export function slot2Refusal() {
+  if (!STORAGE?.hls) return `${MODEL} has no card in the lab with its file system and its HLS media side (src/fw/models.mjs card_fs)`;
+  if (!STORAGE.slots) return `the lab models one card slot on ${MODEL}`;
+  if (!STORAGE.hls.slots[SECOND]) return `${MODEL}'s HLS media side has no second slot's switch and media kind read (src/fw/facts.mjs mediaHls): the second card goes in at the start only (OM_EMU_CARD2)`;
+  return null;
+}
 // S-USBHOST (docs/hle-gaps/4.10.md 4.10.4, D unless tagged): the USB driver's state query 0x5102b555
 // (isCommunicateUsbDevice's end, API 68118) builds {u8 cmd 8, u8 seq, u16 state} on its stack (`mov 8,d0; movbu
 // d0,(4,sp)` at 0x5102b56d), sends it synchronously (0x5002e39d, the call at 0x5102b585) to the queue whose id is the
@@ -3304,14 +3318,32 @@ export class PlaySession extends N.NavSession {
     const assumed = !!((comp.header.assumed ?? 0) & 1);
     this.a15_last = { ...a15, assumed, status: comp.status };
     this.last_planes = { device: dev, planes: comp.planes };
-    if (assumed) { this.a15_frames += 1; this.lab.assumptions_in_use.add('A15'); }
+    return this.composed(comp, raw);
+  }
+  // A composite as frame() gives it, or raises; one that rests on A15 counted
+  composed(comp, raw) {
+    if ((comp.header.assumed ?? 0) & 1) { this.a15_frames += 1; this.lab.assumptions_in_use.add('A15'); }
     const bad = comp.errors.filter((e) => e.name !== 'PAL_UNWRITTEN').map(D.format_vsc_error);
     if (comp.status !== 'NONE' || bad.length) throw new PlayError(`composite ${comp.status}: ${show(bad.slice(0, 3))}`);
     const h = comp.header;
     return [h.width, h.height, comp[raw ? 'raw' : 'words']];
   }
+  // The HDMI output's picture as VSC channel 0 stands now ([width, height, raw bytes]) under the session's A15 rule, or
+  // raises: the firmware brackets this channel's CTRL3 writes as the panel's (X, E143 and E147: one closed bracket
+  // after a plug). A look between steps: no frame is run to and no lab time passes (H-LABWAIT, as status()'s menu),
+  // and the shown device's frame and its A15 line stay
+  hdmi_frame() {
+    if (!this.hdmi_port) throw new ValueError('hdmi: the session has no HDMI port (--hdmi on)');
+    if (!this.hdmi_plugged) throw new ValueError('hdmi: no picture, the cable is out');
+    if (!this.lab.line_ns.has('hdmi')) throw new ValueError('hdmi: no picture, the firmware has not opened the HDMI device');
+    const mt = this.lab.sim.m, held = mt?.machineTime ? mt.timeHold(true) : false;
+    try {
+      this.a15_apply('hdmi');
+      return this.composed(this.lab.compose('hdmi', false, true), true);
+    } finally { if (mt?.machineTime) mt.timeHold(held); }
+  }
   a15_apply(dev) {
-    const lab = this.lab, ch = lookup(D.DEVICE, dev).channel;
+    const lab = this.lab, ch = dev === 'hdmi' ? D.HDMI_CHANNEL : lookup(D.DEVICE, dev).channel;
     if (this.a15_mode === 'on') return { mode: 'on', verdict: 'assumed (--a15 on)' };
     const v = this.a15_mode === 'auto' ? lab.a15_verdict(dev) : { verdict: 'off' };
     const on = this.a15_mode === 'auto' && (v.verdict === 'closed' || this.opts.mutant === 'a15-no-guard');   // a15-no-guard: an open bracket assumed closed
@@ -3503,6 +3535,8 @@ export class PlaySession extends N.NavSession {
   usb_input(action) {
     const lab = this.lab, dev = lab.scpu_dev;
     if (!lab.scpu_link || typeof dev?.port !== 'function') throw new ValueError(`usb: ${MODEL} has no sub-CPU model here (S-SCPUDEV)`);
+    const why = usbRefusal();
+    if (why !== null) throw new ValueError(`usb: ${why}`);
     if (action !== 'plug' && action !== 'unplug') throw new ValueError(`usb: action ${show(action)} (plug, unplug)`);
     const plug = action === 'plug';
     const cable = this.usb_cable_in();                           // the sub-CPU's PC13 low: a cable in
@@ -3671,10 +3705,13 @@ export class PlaySession extends N.NavSession {
     // (E139 and E125: the HLS side's facts read the first slot's switch and media kind alone, src/fw/facts.mjs
     // mediaHls, so the second slot's change at run time is not modelled there; docs/hle-gaps/4.8.md 4.8.17. E134's
     // second slot comes from src/fw/models.mjs card_fs.hls_second, 4.8.34)
-    if (!media.f.slots[drive]) throw new ValueError(`card ${action}${at}: ${MODEL}'s HLS media side has no second slot's switch and media kind read (src/fw/facts.mjs mediaHls): the second card goes in at the start only (OM_EMU_CARD2)`);
+    if (!media.f.slots[drive]) throw new ValueError(`card ${action}${at}: ${slot2Refusal()}`);
     const sw = media.f.slots[drive].switch, tag = `card ${action}${drive ? ' 2' : ''}`, lab = this.lab;
     if (card === null) {                                                           // a new card for the second slot
-      card = new SdCard(size === null ? {} : { sectors: cardSectors(size) });
+      try { card = new SdCard(size === null ? {} : { sectors: cardSectors(size) }); } catch (e) {
+        if (!(e instanceof RangeError)) throw e;
+        throw new ValueError(`card ${action}${at}: size ${show(size)}: ${e.message}`);
+      }
       card.remove();
       st.put_card(card);
       lab.env.card2?.put?.(card);

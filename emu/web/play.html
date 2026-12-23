@@ -150,15 +150,22 @@
   <div class="read" id="sc-subject"></div>
 </details>
 <details class="scene ports" id="cardpanel">
-  <summary>Card, HDMI, tilt and the session's options</summary>
+  <summary>Card, HDMI, USB, tilt and the session's options</summary>
   <p class="note" id="sess-line">reading the session…</p>
   <div class="row"><span class="lbl">HDMI</span>
     <button class="tb" id="hdmi-plug" disabled>Plug in</button><button class="tb" id="hdmi-unplug" disabled>Unplug</button>
     <span class="note" id="hdmi-state"></span></div>
+  <div class="row"><span class="lbl">USB</span>
+    <button class="tb" id="usb-plug" disabled>Plug in</button><button class="tb" id="usb-unplug" disabled>Unplug</button>
+    <span class="note" id="usb-state"></span></div>
   <div class="row"><span class="lbl">Card</span>
     <button class="tb" id="card-remove" disabled>Take out</button><button class="tb" id="card-insert" disabled>Put in</button>
     <button class="tb" id="card-read">Read the card</button>
     <span class="note" id="card-state"></span></div>
+  <div class="row"><span class="lbl">Card 2</span>
+    <button class="tb" id="card2-remove" disabled>Take out</button><button class="tb" id="card2-insert" disabled>Put in</button>
+    <select id="card2-size" style="width:auto" title="the capacity of the new blank card the first Put in puts into the empty second slot" disabled><option value="8">8 GiB</option><option value="64">64 GiB</option><option value="128">128 GiB</option></select>
+    <span class="note" id="card2-state"></span></div>
   <div class="row"><span class="lbl">Tilt</span>
     <label class="note">roll <input type="range" id="tilt-roll" min="-45" max="45" step="1" value="0"> <output id="tilt-roll-v">0°</output></label>
     <label class="note">pitch <input type="range" id="tilt-pitch" min="-45" max="45" step="1" value="0"> <output id="tilt-pitch-v">0°</output></label>

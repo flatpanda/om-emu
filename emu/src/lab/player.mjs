@@ -35,7 +35,7 @@
 // gate, answering with the result's card field (card_files). So does {type: 'sessionlog'} (the players' Save session,
 // session_log): the session so far as a file --replay runs, in the result's log field.
 import * as P from './play.mjs';
-import { PlaySession, PlayError, BY_ID, KEPT_SWITCHES, MODE_DIAL, B7_GATE, envVar } from './play.mjs';
+import { PlaySession, PlayError, BY_ID, KEPT_SWITCHES, MODE_DIAL, B7_GATE, envVar, usbRefusal, slot2Refusal } from './play.mjs';
 import { LabError, ValueError, KeyError } from './errors.mjs';
 import { Unported } from '../core/mem.mjs';
 import { HostStopped } from '../machine.mjs';
@@ -1066,6 +1066,18 @@ export class Player {
     const lens = MODEL_INFO.lens_native && lensOption(this.env) === 'stand-in' ? 'stand-in' : null;
     this.finish(inp, null, null, { log: sessionFile(this.session_doc(), { phase: this.phase, entry, lens }) });
   }
+  // What the USB port and the second card slot hold ({type: 'ports'}: the Card panel's rows, src/lab/playapi.mjs
+  // /api/ports), or why this body has none of it in the lab: a read as cardfiles is (nothing of the lab runs, not in the
+  // log or --replay). The answer is the result's ports field: {session, usb: {cable: 'in' | 'out' | null (no session)}
+  // or {refused}, card2: {present, kind, sectors, file} (kind and sectors null while the slot never held a card) or
+  // {refused}}. Not in the status: its documents stay what they were
+  ports(inp) {
+    const s = this.session, usb = usbRefusal(), slot2 = slot2Refusal();
+    const card = s ? s.storage?.second?.card ?? null : this.env.card2?.open() ?? null;
+    this.finish(inp, null, null, { ports: { session: s !== null,
+      usb: usb !== null ? { refused: usb } : { cable: s === null ? null : s.usb_cable_in() ? 'in' : 'out' },
+      card2: slot2 !== null ? { refused: slot2 } : { present: !!card?.present, kind: card?.kind ?? null, sectors: card?.sectors ?? null, file: this.env.card2?.file ?? null } } });
+  }
   run() {
     // the --replay file's entries (env.readReplay: the host's file read); a read error, a malformed file or a patched
     // session's log without the overlay (replayPatchRefusal) is raised out of run(), before the session starts
@@ -1151,6 +1163,7 @@ export class Player {
       if (get(inp, 'type') === 'control') this.control(inp);
       else if (get(inp, 'type') === 'cardfiles') this.card_files(inp);    // the card stays readable while off
       else if (get(inp, 'type') === 'sessionlog') this.session_log(inp);
+      else if (get(inp, 'type') === 'ports') this.ports(inp);
       else this.finish(inp, null, `no session (${this.phase})`);
       return;
     }
@@ -1269,6 +1282,7 @@ export class Player {
     if (t === 'debug') { this.debug_input(inp); return; }
     if (t === 'cardfiles') { this.card_files(inp); return; }
     if (t === 'sessionlog') { this.session_log(inp); return; }
+    if (t === 'ports') { this.ports(inp); return; }
     const held_ns = this.hold_for_gate(inp);
     if (this.session === null) { this.finish(inp, null, 'no session'); return; }
     this.set_phase('busy');

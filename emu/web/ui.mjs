@@ -22,6 +22,21 @@ export function showSources(s, get = $) {
   get('card-source').textContent = pictureSource(used);
 }
 
+// The Card panel's USB and second-slot rows from GET /api/ports (src/lab/player.mjs ports; null: not read yet, {error}:
+// not readable): each row's text, and which of its controls can be used; live: the session takes inputs. A body
+// without the port or the slot gives the lab's reason. card2.size: Put in makes a new card, of the size chosen
+export function portRows(d, live) {
+  const none = { plug: false, unplug: false, remove: false, insert: false, size: false };
+  if (!d || d.error) { const text = d ? `not read: ${d.error}` : ''; return { usb: { ...none, text }, card2: { ...none, text } }; }
+  const on = live && d.session, { usb, card2: c } = d;
+  const had = !c.refused && c.kind !== null;
+  return {
+    usb: usb.refused ? { ...none, text: usb.refused } : { ...none, plug: on && usb.cable === 'out', unplug: on && usb.cable === 'in',
+      text: usb.cable === null ? 'no session' : `cable ${usb.cable} (S-USBCABLE: the level at the sub-CPU's pin; no host answers behind it)` },
+    card2: c.refused ? { ...none, text: c.refused } : { ...none, remove: on && c.present, insert: on && !c.present, size: on && !had,
+      text: [had ? (c.present ? 'in the slot' : 'out of the slot') : 'the slot is empty; Put in puts a new blank card in', had ? `a ${+(c.sectors / 2097152).toFixed(2)} GiB ${c.kind} card` : '', had && c.file ? `kept in ${c.file}` : ''].filter(Boolean).join(' · ') },
+  };
+}
 // The Card panel: open it, wait for the initial read (refs/volume.mjs), exercise Read the card and Take out / Put in
 // (leaving the card back in the slot), and restore the panel and tab state.
 export async function cardPanelSteps(step, env) {
@@ -948,6 +963,7 @@ export function createPlayerUI(host) {
   // ---- the card, the HDMI port and the session's options (GET /api/session, /api/card, /api/card/file, /api/card/image) --
   const UNPLUG_WHY = 'the cable comes out: the transmitter flags the change (A-HDMI-1) and the firmware reports the disconnect to UI_IN natively; on E143 the HDMI output stays open (nothing in the lab switches back)';
   const CARD_THUMBS = 24;             // thumbnails drawn per read of the card, the newest files first
+  let PORTS = null, portsLive = false, portBusy = false;
   let SESSION = null, CARD = null, cardImages = null, cardReading = null, cardAgain = false;
   // a card's capacity from its sectors (the slot's), as 'N GiB' (sectors of 512 bytes)
   const cardGiB = (sectors) => `${+(sectors / 2097152).toFixed(2)} GiB`;
@@ -981,10 +997,34 @@ export function createPlayerUI(host) {
     const rot = SESSION.rotate === 'on';
     $('tilt-roll').min = rot ? -180 : -45; $('tilt-roll').max = rot ? 180 : 45;
     $('tilt-pitch').min = rot ? -90 : -45; $('tilt-pitch').max = rot ? 90 : 45;
+    showPortRows(s);
     showCardButtons(s);
     // a new picture on the card (S-RECFILE): read it again while the panel is open
     const n = s.camapp ? s.camapp.card_images : null;
     if ($('cardpanel').open && n != null && n !== cardImages) { cardImages = n; cardRefresh(); }
+  }
+  // the USB and second-slot rows; read when the panel opens, after their inputs, and again when a session starts to run
+  // with the panel open (a restart starts with the cable out)
+  function showPortRows(s) {
+    const live = LIVE.has(s.phase), rows = portRows(PORTS, live);
+    if (live && !portsLive && $('cardpanel').open) portsRefresh();
+    portsLive = live;
+    for (const [id, on] of [['usb-plug', rows.usb.plug], ['usb-unplug', rows.usb.unplug], ['card2-remove', rows.card2.remove], ['card2-insert', rows.card2.insert], ['card2-size', rows.card2.size]]) $(id).disabled = !on || portBusy;
+    $('usb-state').textContent = rows.usb.text; $('card2-state').textContent = rows.card2.text;
+  }
+  async function portsRefresh() {
+    try {
+      const r = await host.cardApi('/api/ports'), d = await r.json();
+      PORTS = r.status === 200 ? d : { error: d.error || `status ${r.status}` };
+    } catch (e) { PORTS = { error: e.message }; }
+    showPortRows(STATUS);
+  }
+  async function portInput(inp) {
+    portBusy = true; showPortRows(STATUS);
+    const res = await sendWait(inp);
+    portBusy = false;
+    if (res && res.error) note('refused: ' + res.error);
+    await portsRefresh();
   }
   function showCardButtons(s) {
     const slot = CARD && CARD.slot, live = LIVE.has(s.phase);
@@ -1086,6 +1126,10 @@ export function createPlayerUI(host) {
   }
   $('hdmi-plug').onclick = () => send({ type: 'hdmi', action: 'plug' });
   $('hdmi-unplug').onclick = () => send({ type: 'hdmi', action: 'unplug' });       // the transmitter's side A-HDMI-1
+  $('usb-plug').onclick = () => portInput({ type: 'usb', action: 'plug' });
+  $('usb-unplug').onclick = () => portInput({ type: 'usb', action: 'unplug' });
+  $('card2-remove').onclick = () => portInput({ type: 'card', action: 'remove', slot: 2 });
+  $('card2-insert').onclick = () => portInput({ type: 'card', action: 'insert', slot: 2, ...(portRows(PORTS, true).card2.size ? { size: Number($('card2-size').value) } : {}) });
   $('card-remove').onclick = () => cardInput('remove');
   $('card-insert').onclick = () => cardInput('insert');
   $('card-read').onclick = () => cardRefresh();
@@ -1093,7 +1137,7 @@ export function createPlayerUI(host) {
     $(id).addEventListener('input', () => { $(id + '-v').textContent = $(id).value + '°'; });
     $(id).addEventListener('change', () => send({ type: 'tilt', roll: Number($('tilt-roll').value), pitch: Number($('tilt-pitch').value) }));
   }
-  $('cardpanel').addEventListener('toggle', () => { if ($('cardpanel').open) { loadSession(); cardRefresh(); } });
+  $('cardpanel').addEventListener('toggle', () => { if ($('cardpanel').open) { loadSession(); cardRefresh(); portsRefresh(); } });
 
   function logEvent(t) { const el = $('eventlog'); el.textContent = (t + '\n' + el.textContent).slice(0, 40000); }
   function logRecord(r) {

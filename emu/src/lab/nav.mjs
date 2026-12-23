@@ -367,7 +367,7 @@ export class NavLab extends MM.MenuLab {
   }
   // The bracket guard's verdict for the shown channel: 'closed' (A15 may be assumed), or why not.
   a15_verdict(device) {
-    const ch = lookup(D.DEVICE, device).channel;
+    const ch = device === 'hdmi' ? D.HDMI_CHANNEL : lookup(D.DEVICE, device).channel;
     const ctrl3 = this.vsc.bank(ch, true).get('CTRL3') ?? null;
     const b = this.brackets?.get(ch) || this.constructor._bracket_state();
     const out = { channel: ch, ctrl3: ctrl3 === null ? null : '0x' + ctrl3.toString(16), calls: b.calls, pairs: b.pairs,

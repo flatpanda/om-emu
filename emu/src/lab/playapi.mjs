@@ -56,6 +56,8 @@
 // - GET /api/session-log: the session so far as one file for --replay (src/lab/player.mjs session_log,
 //   src/lab/sessionfile.mjs: what is in it), a {type: 'sessionlog'} input on the queue, answered once it ran
 //   (?timeout=S, default 60; none: 504; 409 once the session has stopped).
+// - GET /api/ports: the USB cable and the second card slot, or the reason the body has none in the lab (the Card
+//   panel's rows): a {type: 'ports'} input (src/lab/player.mjs ports), answered as /api/card is.
 // - GET /api/audio?after=N: the sound the Player published after its event N (src/lab/audio.mjs audioDoc: {seq,
 //   dropped, events}, each event's samples as base64 of little-endian 16-bit words), a long poll as /api/status is:
 //   it answers once an event after N is there (or at once when N is not the newest seq, a page of an earlier
@@ -239,6 +241,7 @@ export class PlayApi {
     if (path === '/api/lens') return this.send(200, this.lensDoc());
     if (path === '/api/session') return this.send(200, this.sessionDoc());
     if (path === '/api/session-log') return this.sessionLog(args);
+    if (path === '/api/ports') return this.ports(args);
     if (path === '/api/card' || path === '/api/card/file' || path === '/api/card/image') return this.card(path, args);
     return this.send(404, { error: 'not found' });
   }
@@ -276,6 +279,15 @@ export class PlayApi {
       if (res === null) return pl.stop ? gone() : this.send(504, { error: `no answer in ${timeout} s` });
       return res.error !== null ? this.send(409, { error: res.error }) : this.send(200, res.log);
     });
+  }
+  // GET /api/ports (the header says what it answers)
+  ports(args) {
+    const pl = this.player, timeout = Object.hasOwn(args, 'timeout') ? decimalNumber(args.timeout) : CARD_TIMEOUT_S;
+    if (timeout === null) return this.send(400, { error: 'timeout' });
+    const seq = pl.submit({ type: 'ports' });
+    this.opts.onSubmit?.(seq);
+    return pl.wait_result(seq, timeout).then((res) => (res === null ? this.send(504, { error: `no answer in ${timeout} s` })
+      : res.error !== null ? this.send(409, { error: res.error }) : this.send(200, res.ports)));
   }
   // GET /api/card, /api/card/file and /api/card/image (the header says what each answers)
   card(path, args) {

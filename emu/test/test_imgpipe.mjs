@@ -21,7 +21,10 @@
 //   the decode through the reduction unit (masks B 0x101001, INFO's detail view; docs/hle-gaps/4.1.md 4.1.45): 160 x
 //   96 reduced by 2 and 2 and scaled to 36 x 20, against the test's averaged computation (A-IMGPIPE-8), apart from
 //   the first sample's; its refusals (the codes' word not written, a code that is no row's, no code, each of the
-//   unit's routing words, the source's centres, a plane not a whole number of blocks, the second instance's word);
+//   unit's routing words, the source's centres, the second instance's word);
+//   sizes that are no whole number of its blocks (168 x 96 by 8 and 2, 166 x 98 by 4 and 4; docs/hle-gaps/4.8.md
+//   4.8.40, A-IMGPIPE-15), the centre of a size rounded up and a picture smaller than a block refused; the view decode's
+//   picture in its work buffer (A-IMGPIPE-14) and that buffer's refusals;
 //   the codes 3 and 3 (40 x 24 to 18 x 10) and 7 and 3 (20 x 24 to 10 x 10) against the averaged computation, and the
 //   packing's fixed-taps branch's words (the taps 34, 29, 18 without the unit, 4.1.48): the prefiltered decode, apart
 //   from the reduced computation;
@@ -35,7 +38,8 @@
 //   the prefiltered computation, and its refusals (a map word not written, another mask C);
 //   the direct and the memory program (the menu's background), the full-size decode into MM's bank 0x22 (1:1, the
 //   work buffer in bank 0x5a left as it was) and the memory program with the prefilter (OK in playback, camapp 3),
-//   also from a part of its source at a destination's x (the index view's page, docs/hle-gaps/4.8.md 4.8.37), and
+//   also from a part of its source at a destination's x (the index view's page, docs/hle-gaps/4.8.md 4.8.37; with the
+//   prefilter, the enlarged view's, 4.8.40), and
 //   also into the image format 3079's two planes (E146's and E147's face detection, docs/hle-gaps/4.3.md 4.3.42: the
 //   luma a byte a pixel, the chroma plane's rows the even rows' Cb Cr pairs, nothing beside either) and its refusals
 //   (the chroma plane's address not written, the planes overlapping); S-PIPETEX's texture program (E147's Grainy Film
@@ -173,15 +177,18 @@ export const framesAt1620 = (s) => { const frame = s.picture_frame; s.picture_fr
 const TAPS = { 2048: [64, 34, -2], 1024: null };   // the library's rows for a ratio of 2 (thresholds 1909 < 2048 <= 2068) and of 1
 // codes [x, y]: the reduction unit's (A-IMGPIPE-8, docs/hle-gaps/4.1.md 4.1.45) ahead of the prefilter, each plane's
 // blocks of code + 1 samples per axis averaged and rounded to nearest (pick: the block's first sample instead, the
-// control's decimation)
-export function expectedView(pic, dw, dh, taps, codes = null, pick = false) {
-  const reduce = (c) => {
+// control's decimation). Of a size that is no whole number of blocks the whole luma blocks, and the chroma for their
+// width halved and rounded up, the last block's mean over the samples it has (A-IMGPIPE-15, 4.8.md 4.8.40).
+// part {w, h, cx, cy}: the view shows w x h pixels around (cx, cy) of the picture, which the prefilter runs over whole
+export function expectedView(pic, dw, dh, taps, codes = null, pick = false, part = null) {
+  const lumaW = codes ? Math.floor(pic.components[0].width / (codes[0] + 1)) : 0;
+  const reduce = (c, k) => {
     if (!codes) return c;
-    const fx = codes[0] + 1, fy = codes[1] + 1, cw = c.width / fx, chh = c.height / fy, o = new Uint8Array(cw * chh);
+    const fx = codes[0] + 1, fy = codes[1] + 1, cw = k ? Math.ceil(lumaW / 2) : lumaW, chh = Math.floor(c.height / fy), o = new Uint8Array(cw * chh);
     for (let y = 0; y < chh; y++) for (let x = 0; x < cw; x++) {
-      let sum = 0;
-      for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) sum += c.samples[(y * fy + j) * c.width + x * fx + i];
-      o[y * cw + x] = pick ? c.samples[y * fy * c.width + x * fx] : Math.round(sum / (fx * fy));
+      let sum = 0, n = 0;
+      for (let j = 0; j < fy; j++) for (let i = 0; i < fx && x * fx + i < c.width; i++) { sum += c.samples[(y * fy + j) * c.width + x * fx + i]; n++; }
+      o[y * cw + x] = pick ? c.samples[y * fy * c.width + x * fx] : Math.round(sum / n);
     }
     return { samples: o, width: cw, height: chh };
   };
@@ -200,8 +207,9 @@ export function expectedView(pic, dw, dh, taps, codes = null, pick = false) {
     return pass(pass(c.samples, true), false);
   };
   const Y = filt(cy), B = filt(cb), R = filt(cr);
-  const ax = Math.floor(((w - 1) * 100 * 4096) / ((dw - 1) * 100)), ay = Math.floor(((h - 1) * 100 * 4096) / ((dh - 1) * 100));
-  const x0 = (w - 1) * 2048 + Math.trunc((ax * -(dw - 1)) / 2), y0 = (h - 1) * 2048 + Math.trunc((ay * -(dh - 1)) / 2);
+  const { w: vw, h: vh, cx, cy: vcy } = part ?? { w, h, cx: w / 2, cy: h / 2 };
+  const ax = Math.floor(((vw - 1) * 100 * 4096) / ((dw - 1) * 100)), ay = Math.floor(((vh - 1) * 100 * 4096) / ((dh - 1) * 100));
+  const x0 = (2 * cx - 1) * 2048 + Math.trunc((ax * -(dw - 1)) / 2), y0 = (2 * vcy - 1) * 2048 + Math.trunc((ay * -(dh - 1)) / 2);
   const tap = (s, sw, sh, X, Yq) => {
     const xi = Math.floor(X / 4096), fx = X - xi * 4096, yi = Math.floor(Yq / 4096), fy = Yq - yi * 4096, x1 = Math.min(sw - 1, xi + 1), y1 = Math.min(sh - 1, yi + 1);
     const top = s[yi * sw + xi] * (4096 - fx) + s[yi * sw + x1] * fx, bot = s[y1 * sw + xi] * (4096 - fx) + s[y1 * sw + x1] * fx;
@@ -239,15 +247,17 @@ export function imgpipeUnits() {
   const SRC = 0xA0100000, DST = 0x98D4D800, WORK = 0xCFBD5400;
   // q.codes [x, y]: the reduction unit's codes (masks B 0x101001, its words at +0xf00, +0xce8, +0xcd8, +0xd00, +0xd04
   // and the resizer's +0xb4dc as INFO's detail view writes them, X), the map's centres and steps the reduced picture's
+  // the codec's output words as the packing writes them with C bit 8 (0x504773be..ee, X: 1620 pixels at a pitch of 1664)
+  const outWords = (w) => ({ 0xb000: 0, 0xb008: Math.ceil(w / 16), 0xb010: Math.ceil(w / 64) * 8, 0xb014: 0, 0xb018: ((Math.ceil(w / 16) + 1) >> 1) << 5, 0xb020: 0x100 });
   const request = (q, over = {}, { codec = true, masks = q.codes ? [0x80301, 0x101001, 0x107] : [0x80301, 0x100001, 0x107], skip = [] } = {}) => {
-    const e = expectedView(q.pic, q.dw, q.dh, q.taps, q.codes ?? null), [rw, rh] = q.codes ? [q.w / (q.codes[0] + 1), q.h / (q.codes[1] + 1)] : [q.w, q.h];
+    const e = expectedView(q.pic, q.dw, q.dh, q.taps, q.codes ?? null), [rw, rh] = q.codes ? [Math.floor(q.w / (q.codes[0] + 1)), Math.floor(q.h / (q.codes[1] + 1))] : [q.w, q.h];
     const pre = q.codes ? { 0xf00: q.codes[0] | q.codes[1] << 8, 0xce8: 1, 0xcd8: 0xd1a00, 0xd00: 1, 0xd04: 0, 0xb4dc: 0x1a01 } : {};
     // the clock words and the unit masks, the mode words' read and write back
     wr(0x2d8, 0x400181); wr(0x2e8, 0x400000); wr(0x2e0, 0x107); wr(0x2f4, 0x200002a); wr(0x2f8, 0x2611); rd(0x2f8);
     wr(0x004, masks[0]); wr(0x014, masks[1]); wr(0x01c, masks[2]); wr(0x2b4, rd(0x2b4) & ~masks[1]); wr(0x228, (rd(0x228) & ~3) | 1);
     const tapw = q.taps ? [(q.taps[1] << 16 | q.taps[0]) >>> 0, q.taps[2] & 0xffff] : [0, 0], pfm = q.taps ? 0x503 : 0x100;
     const words = { [P.stream_mode]: 2, [P.stream]: q.stream, [P.limit0]: 0xffffffff, [P.limit1]: 0xffffffff, [P.mode]: 1, [P.codec]: 0x30001,
-      [P.mcu_cols]: Math.ceil(q.w / 16), [P.mcu_rows]: Math.ceil(q.h / 8), [P.work]: q.work >>> 4, [P.src]: q.work >>> 4, [P.src_size]: q.h << 16 | q.w,
+      [P.mcu_cols]: Math.ceil(q.w / 16), [P.mcu_rows]: Math.ceil(q.h / 8), [P.work]: q.work >>> 4, ...outWords(q.w), [P.src]: q.work >>> 4, [P.src_size]: q.h << 16 | q.w,
       [P.cx]: (rw - 1) << 3, [P.cy]: (rh - 1) << 3, [P.ccx]: (rw - 1) << 3, [P.ccy]: (rh - 1) << 3, [P.ax]: e.ax, [P.ay]: e.ay, [P.axy]: 0, [P.ayx]: 0, [P.cax]: e.ax, [P.cay]: e.ay,
       [P.x0]: Math.trunc((e.ax * -(q.dw - 1)) / 2), [P.y0]: Math.trunc((e.ay * -(q.dh - 1)) / 2), [P.dcx]: -((q.dw - 1) << 11), [P.dcy]: -((q.dh - 1) << 11),
       [P.dst_size]: q.dh << 16 | q.dw, [P.dst_last]: (q.dh - 1) << 16 | (q.dw - 1), [P.dst]: q.dst >>> 4, [P.dst_x]: q.x ?? 0, [P.format]: 0x1000002, [P.pitch]: Math.ceil(q.pitch / 64) << 3,
@@ -388,13 +398,62 @@ export function imgpipeUnits() {
       request(qr, over, opt);
       ok(refused(re, go), `with the reduction unit, ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
     }
-    // a plane that is not a whole number of blocks: 168 x 96 with the x code 7 (Y 21, the chroma 10.5 blocks)
-    const [w7, h7] = [168, 96], p7 = picture(w7, h7), s7 = jpegOfFrame([w7, h7, rowsOf(w7, h7, p7)]);
-    bus.write(SRC, s7);
-    request({ ...qr, pic: refDecode(s7), w: w7, h: h7, dw: 16, dh: 20, codes: [7, 1] });
-    ok(refused(/not a whole number of the reduction's 8 x 2 blocks/, go), `with the reduction unit, a chroma plane of 84 samples under the x code 7 is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+    // sizes that are no whole number of blocks (A-IMGPIPE-15, docs/hle-gaps/4.8.md 4.8.40; X: the enlarged view's
+    // navigator, 1620 x 1080 by 4 and 4): 168 x 96 by 8 and 2 (Y 21, the chroma 10.5 blocks: the eleventh has 4 of its 8
+    // columns) and 166 x 98 by 4 and 4 (Y 41.5 x 24.5: 41 x 24; the chroma 20.75: 21, 3 of 4 columns). Controls: the
+    // computation with the picture cut to the chroma's whole blocks differs, and so does nothing past the last luma
+    // block; the centres of the size rounded up are refused
+    for (const [w7, h7, codes, dw7, dh7, size] of [[168, 96, [7, 1], 20, 20, [21, 48]], [166, 98, [3, 3], 40, 20, [41, 24]]]) {
+      const p7 = picture(w7, h7), s7 = encodeJpeg(w7, h7, p7, [2, 1], 3), pic7 = refDecode(s7), n = u.partial_runs;
+      bus.write(SRC, s7);
+      const q7 = { ...qr, pic: pic7, w: w7, h: h7, dw: dw7, dh: dh7, codes }, t7 = clock.t, e7 = request(q7);
+      go(); clock.advance(t7 + RUN_NS);
+      const g7 = mem(DST, 2 * 256 * dh7), rb = 2 * dw7, lastC = Math.floor(pic7.components[1].width / (codes[0] + 1));
+      // the control's chroma: the last whole block's samples again in the block the picture fills in part
+      const cut = { ...pic7, components: pic7.components.map((c, k) => (k ? { ...c, samples: c.samples.map((v, i) => { const x = i % c.width; return x >= lastC * (codes[0] + 1) ? c.samples[i - (codes[0] + 1)] : v; }) } : c)) };
+      const c7 = expectedView(cut, dw7, dh7, qr.taps, codes).out;
+      let bad7 = 0, apart7 = 0;
+      for (let y = 0; y < dh7; y++) for (let x = 0; x < rb; x++) { if (g7[y * 512 + x] !== e7.out[y * rb + x]) bad7++; if (e7.out[y * rb + x] !== c7[y * rb + x]) apart7++; }
+      ok(!u.busy() && bad7 === 0 && apart7 > 0 && JSON.stringify(u.last().reduced) === JSON.stringify(size) && u.partial_runs === n + 1,
+        `the reduction unit on ${w7} x ${h7} by ${codes.map((c) => c + 1)}: ${u.last().reduced} and the test's own computation (${bad7} bytes differ; ${apart7} from the last whole chroma block repeated)`);
+      ack(); end();
+      request(q7, { [P.cx]: size[0] << 3, [P.ccx]: size[0] << 3 });
+      ok(refused(/centres/, go), `the reduction unit on ${w7} x ${h7}: the centre of a size rounded up is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+    }
+    // a picture smaller than a block (its one MCU's 4 rows by 8)
+    const s4 = encodeJpeg(16, 4, picture(16, 4), [2, 1], 3);
+    bus.write(SRC, s4);
+    request({ ...qr, codes: [1, 1] }, { [P.src_size]: 4 << 16 | 16, [P.mcu_cols]: 1, [P.mcu_rows]: 1, 0xf00: 0x701 });
+    ok(refused(/smaller than one of the reduction's 2 x 8 blocks/, go), `the reduction unit on a picture of 4 rows by 8 is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
     ok(throwsAs(() => wr(0xf04, 0x101), BUS), 'the reduction unit\'s second instance\'s codes word +0xf04 is a bus error');
     bus.write(SRC, stream);
+  }
+
+  // the view decode's work buffer (A-IMGPIPE-14, docs/hle-gaps/4.8.md 4.8.40): the codec's picture in it as 3074 pairs at
+  // +0xb010's pitch with the end, before the reduction and the prefilter, nothing beside the rows; its refusals
+  for (const [name, codes, w8] of [['the view decode', null, w], ['the decode through the reduction unit', [1, 1], w], ['a width of 150 at a pitch of 192 pixels', null, 150]]) {
+    const s8 = w8 === w ? ac : encodeJpeg(w8, h, picture(w8, h), [2, 1], 3), pic = refDecode(s8), wp = Math.ceil(w8 / 64) * 128, blank = new Uint8Array(wp * h + 64).fill(0x5a);
+    bus.write(SRC, s8); bus.write(WORK - 32, blank);
+    const t8 = clock.t, n = u.work_runs;
+    request({ ...q0, pic, w: w8, dw: 36, dh: 20, codes });
+    go();
+    const early = mem(WORK - 32, blank.length).every((b) => b === 0x5a);
+    clock.advance(t8 + RUN_NS);
+    const got = mem(WORK - 32, blank.length), [Y, B, R] = pic.components;
+    let wrong = 0, beside = 0;
+    for (let i = 0; i < got.length; i++) {
+      const o = i - 32, y = Math.floor(o / wp), k = o - y * wp, x = k >> 1;
+      if (y < 0 || y >= h || k >= 2 * w8) { if (got[i] !== 0x5a) beside++; continue; }
+      if (got[i] !== (k & 1 ? (x & 1 ? R : B).samples[y * B.width + (x >> 1)] : Y.samples[y * Y.width + x])) wrong++;
+    }
+    ok(early && wrong === 0 && beside === 0 && u.work_runs === n + 1, `${name}: the codec's ${w8} x ${h} picture in the work buffer as 3074 pairs (${wrong} bytes differ, ${beside} beside them)`);
+    ack(); end();
+  }
+  bus.write(SRC, stream);
+  for (const [name, re, over, opt] of [['rows longer than its pitch', /work buffer's rows of 320 bytes at a pitch of 256/, { 0xb010: 16 }], ['off the bus\'s memory', /work buffer's .* not on the bus's memory/, { [P.work]: 0x90000000 >>> 4, [P.src]: 0x90000000 >>> 4 }],
+    ['the codec\'s output for a source from memory', /codec's output words \+0xb000 0x00000001/, { 0xb000: 1 }], ['its pitch not written since the last run', /\+0xb010 not written/, {}, { skip: [0xb010] }]]) {
+    request(q0, over, opt);
+    ok(refused(re, go), `the view decode's work buffer: ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
   }
 
   // the destination's x (A-IMGPIPE-9, docs/hle-gaps/4.1.md 4.1.51; X: INFO's detail view, 24): the rows of the 80 x 48
@@ -796,8 +855,20 @@ export function imgpipeUnits() {
     const n0 = u.part_runs, at = part(cx, cy), on = part(cx + 1, cy);
     ok(at.wrong === 0 && at.spilled === 0 && at.last.part === true && at.last.dst === MDST + 2 * x && at.last.dst_x === x && at.last.width === w && u.part_runs === n0 + 2 && on.wrong > 0,
       `the memory program from a part of its source: ${qw} x ${qh} around (${cx}, ${cy}) at ${tw2} x ${th2} from pixel ${x} (${at.wrong} bytes differ, ${at.spilled} beside them; the centre one pixel on ${on.wrong})`);
-    pmem(words(cx, cy));
-    ok(refused(/prefilter on a part of the source/, mgo), `the memory program from a part of its source: the prefilter is refused: ${said.slice(said.indexOf('('))}`);
+    // with the prefilter (docs/hle-gaps/4.8.md 4.8.40; X: the enlarged view of a picture above twice the view's size), in
+    // the picture's middle and at its corners: it runs over the whole source; control: the part cut out first, its edge
+    // samples repeated, gives other bytes
+    for (const [c, d] of [[cx, cy], [qw / 2, qh / 2], [w - qw / 2, h - qh / 2]]) {
+      const pw = expectedView(fpic, tw2, th2, ptaps, null, false, { w: qw, h: qh, cx: c, cy: d }).out, cw = expectedView(cut, tw2, th2, ptaps).out, t1 = clock.t;
+      bus.write(MDST - 32, psent);
+      pmem(words(c, d)); mgo(); clock.advance(t1 + RUN_NS);
+      const got = mem(MDST + 2 * x, 2 * ppitch * th2);
+      let wrong = 0, apart = 0;
+      for (let j = 0; j < th2; j++) for (let k = 0; k < 2 * tw2; k++) { if (got[j * 2 * ppitch + k] !== pw[j * 2 * tw2 + k]) wrong++; if (pw[j * 2 * tw2 + k] !== cw[j * 2 * tw2 + k]) apart++; }
+      ok(wrong === 0 && apart > 0 && u.last().part === true && JSON.stringify(u.last().taps) === JSON.stringify([ptaps, ptaps]),
+        `the memory program from a part of its source around (${c}, ${d}) with the prefilter: the picture prefiltered whole, then the part (${wrong} bytes differ; ${apart} from ${c === cx ? 'the part cut out first' : 'the middle\'s'})`);
+      ack(); end();
+    }
     pmem(words(20, cy)); plain();
     ok(refused(/leaves the source's/, mgo), `the memory program from a part of its source: a part outside the picture is refused: ${said.slice(said.indexOf('('))}`);
   }

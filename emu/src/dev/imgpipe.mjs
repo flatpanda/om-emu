@@ -55,9 +55,17 @@
 //           +0xb080 the MCU rows, ceil(height / 8)
 //           (0x504772d5..fe); +0xb00c the codec's output address >> 4, the request's source +28 (0x504773c2..ca: a
 //           work buffer of the play module's: X, bus 0xcfbd5400 and 0xe2f61400, MM's bank 0x22, and 0xc620f400, bank
-//           0x5a, which om1.bus backs since 4.3.38, src/fw/board.mjs play_banks). A-IMGPIPE-5 (I): the model keeps the
-//           decoded planes to itself and leaves the buffer as it was (the output's layout there is not read); a work
-//           buffer on the lab's DRAM is refused
+//           0x5a, which om1.bus backs since 4.3.38, src/fw/board.mjs play_banks); a work buffer on the lab's DRAM is
+//           refused. +0xb010 its pitch in bytes >> 4: the source record's halfword +10 in pixels, rounded up to 64,
+//           times 2 (0x504773cd..ee; X: 1664 pixels for a width of 1620). C bit 8 makes the packing take both from the
+//           source record, where the direct program (below) takes the destination's (0x504773be..c0), and +0xb018 the
+//           bytes / 16 of one MCU row, not of the picture (0x5047734a..73; X: 0x660); the other words are the direct
+//           program's (+0xb000 0, +0xb020 bits 9..8 = 1, X). A-IMGPIPE-14 (docs/hle-gaps/4.8.md 4.8.40): a view
+//           decode leaves the codec's picture there, before the reduction and the prefilter, as the direct program's
+//           3074 pairs: playback's enlarged view is a memory program whose source is that address, pitch and size
+//           (X), as the image format 3074 (its input code 4, D), and nothing else writes there first (X: zero without
+//           this). A-IMGPIPE-5 (I): the full-size decode's own work buffer (bank 0x5a), which no program read so far,
+//           is left as it was
 //   +0xb550 the resizer's source address >> 4, the same buffer (0x5047991b..36; a crop offset added, 0x50479937..65:
 //           refused when not 0), +0xb548 the source's width | height << 16 (0x504799a8..db)
 //   +0x249c, +0x24a0 the source's centre, (width - 1) << 3 and (height - 1) << 3 (0x504785b1..); +0x24ac, +0x24b0 the
@@ -117,8 +125,8 @@
 // divides the source's size by code + 1 per axis (0x50478485..0x504784d4; X: the centres +0x249c / +0x24a0 and the
 // steps are those of 810 x 540), while the resizer's source words (+0xb548, +0xb550) stay the codec's 1620 x 1080
 // (X). A-IMGPIPE-8 (I): the unit averages each block of code + 1 samples per axis of every plane, the chroma at its
-// own resolution, rounded to nearest; a plane whose size is not a whole number of blocks is refused (what the unit
-// does with a remainder is not read). The codes 3 and 3 run too (4.1.48; X: INFO's 474 x 316 of a 3240 x 2160
+// own resolution, rounded to nearest (a size that is not a whole number of blocks: A-IMGPIPE-15, below).
+// The codes 3 and 3 run too (4.1.48; X: INFO's 474 x 316 of a 3240 x 2160
 // picture, 810 x 540 and the row 74, 33, -6). The packing's fixed-taps branch (0x504782f3..0x5047835b, for a job
 // record of the kind 0 whose +14 has the low nibble 2 to 5; never a play module request, whose kind is 10 or 3)
 // writes the row at 0x6065aece, 34, 29, 18, as the taps of each axis with a code and clears the codes, so the block
@@ -180,7 +188,10 @@
 //           +26 (0x50478420..34, 0x50478445..5d, 0x504784e3..e5, 0x504785b3..c8), which is (width - 1) * 8 for the whole
 //           picture; a request for a part of it leaves +0xb548 and +0xb550 the whole picture's and moves the centre
 //           (X: the index view's copy of 900 x 564 from row 2 of its 5568 x 2160 page, docs/hle-gaps/4.8.md 4.8.37).
-//           The model takes a part whose positions all lie in the source, without the prefilter
+//           The model takes a part whose positions all lie in the source. The part is the map's alone: no other word
+//           names it (X: two steps of the enlarged view's pan differ in +0x249c / +0x24a4 alone, or +0x24a0 / +0x24a8,
+//           and in the destination's address), so
+//           the prefilter takes its neighbours from the source past the part's edge (docs/hle-gaps/4.8.md 4.8.40)
 //           With A 0x80301 (bit 8, the prefilter; X: OK in playback's scale of the full-size picture, below) the
 //           prefilter's words are written as the decode's and taken as the decode's (A-IMGPIPE-2).
 // The full-size decode and its scale (docs/hle-gaps/4.3.md 4.3.38; X, E143 under camapp 3: OK in single playback, before
@@ -190,6 +201,12 @@
 // the codec's work in bank 0x5a (0xc620f400). A-IMGPIPE-6 (I): with the map off the resizer passes the codec's picture
 // 1:1 (+0xb514 / +0xb518 hold the view's start again and are not used). The next go is the memory program with the
 // prefilter, from 0xcfbd5400 to 900 x 600 in the live-view bank's second element 0x9a43e000, which IMG1 then shows.
+// The reduction's remainder (docs/hle-gaps/4.8.md 4.8.40; X: the enlarged view's navigator, 1620 x 1080 by 4 and 4 to
+// 232 x 154, whose chroma planes are 810 wide): the map's packing divides the source's size and twice its centre by
+// code + 1 and drops the remainder (divu, 0x5047849f, 0x504784a9, 0x504784c9, 0x504784d0; D), so the map ends in the
+// last whole luma block, and what is past it is not sampled. A-IMGPIPE-15 (I): where the reduced width is odd (405) the
+// chroma planes have a sample for its last column too (203), whose block the source fills in part (808 and 809 of
+// 808..811): the mean of the samples the source has there. A source smaller than one block is refused
 // S-PIPETEX, the texture program (docs/hle-gaps/4.3.md 4.3.49; X, E147: the cached texture builder 0x504ac901's build
 // 0x504ae099, a request of kind 3 with the stage 0xf002 issued through 0x50494b24, for Grainy Film's texture): masks
 // A 0x80041 (the input unit +0x400, bit 6 the stages' block at +0x1000, which the set-up writes through 0x50482e53 at
@@ -434,6 +451,8 @@ export class ImgPipe {
     this.direct_runs = 0; this.memory_runs = 0; this.full_runs = 0;   // the direct and the memory program's runs (A-IMGPIPE-3, A-IMGPIPE-4)
     this.planar_runs = 0;              // the runs into the image format 3079's two planes (A-IMGPIPE-7)
     this.reduced_runs = 0;             // the decodes through the reduction unit (A-IMGPIPE-8)
+    this.partial_runs = 0;             // the runs through it whose source is not a whole number of its blocks (A-IMGPIPE-15)
+    this.work_runs = 0;                // the view decodes whose picture went to the work buffer too (A-IMGPIPE-14)
     this.offset_runs = 0;              // the runs into a destination with an x (A-IMGPIPE-9)
     this.limited_runs = 0;             // the decodes started on a part of the stream (A-IMGPIPE-10)
     this.part_runs = 0;                // the memory program's runs from a part of their source (the index view's copies)
@@ -675,7 +694,7 @@ export class ImgPipe {
     const is = (ms) => ms.every(([o, v]) => this.written.has(o) && r(o) === v);
     const full = is(FULL_MASKS), nopf = is(NOPF_MASKS), pre = is(PRE_MASKS);
     if (!is(MASKS) && !full && !nopf && !pre) return `the unit masks ${MASKS.map(([o]) => hex8(r(o))).join(', ')} are not the decode's ${MASKS.map(([, v]) => hex8(v)).join(', ')}, the decode's without the prefilter ${NOPF_MASKS.map(([, v]) => hex8(v)).join(', ')}, with the reduction unit ${PRE_MASKS.map(([, v]) => hex8(v)).join(', ')} nor the full-size decode's ${FULL_MASKS.map(([, v]) => hex8(v)).join(', ')}`;
-    const need = [...Object.values(P), ...(pre ? Object.values(PRE) : [])].filter((o) => !this.written.has(o) && !(full && MAP_PF.has(o)) && !(nopf && MEM_PF_NEED.includes(o)));
+    const need = [...Object.values(P), ...(full ? [] : [D.out_mode, D.out_pitch, D.out_b020]), ...(pre ? Object.values(PRE) : [])].filter((o) => !this.written.has(o) && !(full && MAP_PF.has(o)) && !(nopf && MEM_PF_NEED.includes(o)));
     if (need.length) return `the ${full ? 'full-size ' : ''}decode's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
     if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
     const limit = r(P.limit0);
@@ -684,9 +703,10 @@ export class ImgPipe {
     if (r(P.mode) !== MODE_422 || (r(P.codec) & 7) !== MODE_422) return `the codec's sampling mode ${r(P.mode)} / ${r(P.codec) & 7}: only the 4:2:2 mode is modelled`;
     const work = (r(P.work) << 4) >>> 0;
     if (r(P.src) !== r(P.work)) return `the resizer's source ${hex8(r(P.src))} is not the codec's output ${hex8(r(P.work))} (a crop is not modelled)`;
-    // A-IMGPIPE-5: the codec's output is not written to the work buffer (the model hands the planes to the resizer);
-    // a work buffer that holds the lab's own data (the bus DRAM) is refused
-    if (this.bus.dram(work)) return `the work buffer ${hex8(work)} is on the lab's DRAM: its layout is not modelled`;
+    // a work buffer that holds the lab's own data (the bus DRAM) is refused; the view decode's gets the codec's picture
+    // (A-IMGPIPE-14, codecRows), the full-size decode's does not (A-IMGPIPE-5)
+    if (this.bus.dram(work)) return `the work buffer ${hex8(work)} is on the lab's DRAM: not modelled`;
+    if (!full && (r(D.out_mode) !== 0 || (r(D.out_b020) & 0x300) !== OUT_B020)) return `the codec's output words +0xb000 ${hex8(r(D.out_mode))}, +0xb020 ${hex8(r(D.out_b020))}: only the direct program's 0 and 0x100 are modelled`;
     const kind = { full, nopf, pre };
     if (limit !== NO_LIMIT) {
       this.feed = { addr: r(P.stream), bytes: new Uint8Array(0), kind, stops: 0 };
@@ -702,6 +722,8 @@ export class ImgPipe {
     if (pic.components.length !== 3 || cy.h !== 2 || cy.v !== 1 || [cb, cr].some((c) => c.h !== 1 || c.v !== 1)) return `the stream's sampling ${pic.components.map((c) => `${c.h}x${c.v}`)} is not 4:2:2`;
     if (r(P.src_size) !== ((h << 16) | w) >>> 0 || r(P.mcu_cols) !== Math.ceil(w / 16) || r(P.mcu_rows) !== Math.ceil(h / 8)) return `the stream's ${w} x ${h} against the words' size ${hex8(r(P.src_size))} and MCUs ${r(P.mcu_cols)} x ${r(P.mcu_rows)}`;
     if (full) return this.startFull(pic, work);
+    const codec = this.codecRows(pic, work);
+    if (typeof codec === 'string') return codec;
     // the reduction unit (A-IMGPIPE-8): the planes reduced by code + 1 per axis, the map's source the reduced picture
     const red = pre ? this.reduce(pic) : null;
     if (typeof red === 'string') return red;
@@ -719,14 +741,31 @@ export class ImgPipe {
     }
     this.runs += 1;
     if (red) this.reduced_runs += 1;
+    if (red?.partial) this.partial_runs += 1;
     this.pend({ n: this.runs, t_ns: this.clock.t, stream: r(P.stream) >>> 0, bytes: pic.bytes, width: w, height: h, work, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
       step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [fx, fy], ...(red ? { reduction: red.codes, reduced: red.size } : {}) }, resample(cy.samples, cb.samples, cr.samples, sw, cb.width, map), map);
+    this.pending.codec = codec;
+    this.work_runs += 1;
     this.due = this.clock.t + RUN_NS;
     return null;
   }
+  // A-IMGPIPE-14: the codec's picture as the view decode leaves it in its work buffer, the 3074 pairs Y Cb Y Cr of the
+  // direct program (A-IMGPIPE-3) in rows +0xb010 << 4 bytes apart: {dst, pitch, rows, row, out}, or why it is refused
+  codecRows(pic, work) {
+    const { width: w, height: h, components: [cy, cb, cr] } = pic, row = 2 * w, pitch = (this.r(D.out_pitch) << 4) >>> 0;
+    if (pitch < row) return `the work buffer's rows of ${row} bytes at a pitch of ${pitch}`;
+    if (!this.bus.span(work, (h - 1) * pitch + row)) return `the work buffer's ${h} rows of ${row} bytes from ${hex8(work)} (pitch ${pitch}) are not on the bus's memory`;
+    const out = new Uint8Array(row * h);
+    for (let y = 0; y < h; y++) for (let x = 0, o = y * row, l = y * cy.width, c = y * cb.width; x < w; x++, o += 2) {
+      out[o] = cy.samples[l + x]; out[o + 1] = (x & 1 ? cr : cb).samples[c + (x >> 1)];
+    }
+    return { dst: work, pitch, rows: h, row, out };
+  }
   // The reduction unit's words and its run on the decoded planes (pic's components, reduced in place): {codes: [x, y],
-  // size: [width, height] reduced}, or the reason it is refused. A-IMGPIPE-8 (I): each plane's blocks of code + 1
-  // samples per axis averaged, rounded to nearest
+  // size: [width, height] reduced, partial: a plane is no whole number of blocks}, or the reason it is refused.
+  // A-IMGPIPE-8 (I): each plane's blocks of code + 1 samples per axis averaged, rounded to nearest; the size is the
+  // library's own, the remainder dropped (D), and a chroma block the source fills in part the mean of what it has
+  // (A-IMGPIPE-15)
   reduce(pic) {
     const r = (o) => this.r(o), v = r(PRE.codes), kx = v & 0xff, ky = (v >>> 8) & 0xff;
     if (v >>> 16 || !PRE_CODES.includes(kx) || !PRE_CODES.includes(ky) || !(kx | ky)) return `the reduction unit's codes ${hex8(v)}: not two of ${PRE_CODES}`;
@@ -734,17 +773,20 @@ export class ImgPipe {
       return `the reduction unit's words +0xce8 ${hex8(r(PRE.input))}, +0xcd8 ${hex8(r(PRE.next))}, +0xd00 ${hex8(r(PRE.on))}, +0xd04 ${hex8(r(PRE.flag))}, +0xb4dc ${hex8(r(PRE.rsz))}: only the first instance between the codec and the next unit is modelled`;
     }
     const fx = kx + 1, fy = ky + 1;
-    for (const c of pic.components) if (c.width % fx || c.height % fy) return `a plane of ${c.width} x ${c.height} is not a whole number of the reduction's ${fx} x ${fy} blocks: the remainder is not modelled`;
+    const [cy] = pic.components, lw = Math.floor(cy.width / fx), h = Math.floor(cy.height / fy);
+    if (!lw || !h) return `a picture of ${cy.width} x ${cy.height} is smaller than one of the reduction's ${fx} x ${fy} blocks`;
+    const partial = pic.components.some((c) => c.width % fx || c.height % fy);
     for (const c of pic.components) {
-      const w = c.width / fx, h = c.height / fy, out = new Uint8Array(w * h), n = fx * fy;
+      const w = c === cy ? lw : (lw + 1) >> 1, out = new Uint8Array(w * h);
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const cols = Math.min(fx, c.width - x * fx), n = cols * fy;
         let sum = 0;
-        for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) sum += c.samples[(y * fy + j) * c.width + x * fx + i];
+        for (let j = 0; j < fy; j++) for (let i = 0; i < cols; i++) sum += c.samples[(y * fy + j) * c.width + x * fx + i];
         out[y * w + x] = Math.floor((sum + (n >> 1)) / n);
       }
       Object.assign(c, { samples: out, width: w, height: h });
     }
-    return { codes: [kx, ky], size: [pic.components[0].width, pic.components[0].height] };
+    return { codes: [kx, ky], size: [lw, h], partial };
   }
   // The prefilter's mode and taps, both sets alike: [x taps or null, y taps or null], or the reason they are refused
   filters() {
@@ -860,11 +902,12 @@ export class ImgPipe {
     const f = pfon ? this.filters() : [null, null];
     if (typeof f === 'string') return f;
     const [fx, fy] = f, whole = pre || map.whole;
-    if (!whole && (fx || fy)) return `the prefilter on a part of the source (centres ${hex8(r(P.cx))}, ${hex8(r(P.cy))}): what it takes beyond the part's edge is not read`;
-    // the samples the map reads: the whole source, or for a part of it the columns and rows from the first position's
-    // to the last one's right and lower neighbours, the first column even (a pixel pair's)
-    const c0 = whole ? 0 : (map.x0 >>> 12) & ~1, r0 = whole ? 0 : map.y0 >>> 12;
-    const pw = whole ? w : Math.min(w, ((map.x1 >>> 12) + 4) & ~1) - c0, ph = whole ? h : Math.min(h, (map.y1 >>> 12) + 2) - r0;
+    // the samples the run reads: the whole source for the reduction unit, else the pixel pairs and rows from the first
+    // position's to the last one's right and lower neighbours, with the prefilter two more samples of each plane on
+    // every side (its outer taps' reach), as far as the source goes: the prefilter runs over the source, not the part
+    const m = fx || fy ? 2 : 0;
+    const c0 = pre ? 0 : 2 * Math.max(0, (map.x0 >>> 13) - m), r0 = pre ? 0 : Math.max(0, (map.y0 >>> 12) - m);
+    const pw = pre ? w : Math.min(w, 2 * ((map.x1 >>> 13) + 2 + m)) - c0, ph = pre ? h : Math.min(h, (map.y1 >>> 12) + 2 + m) - r0;
     // the 3074 pairs Y Cb Y Cr into planes at their own resolution
     const row = new Uint8Array(pw * 2);
     let cw = pw >> 1, sy = new Uint8Array(pw * ph), sb = new Uint8Array(cw * ph), sr = new Uint8Array(cw * ph);
@@ -892,6 +935,7 @@ export class ImgPipe {
     this.runs += 1;
     this.memory_runs += 1;
     if (red) this.reduced_runs += 1;
+    if (red?.partial) this.partial_runs += 1;
     this.pend({ n: this.runs, t_ns: this.clock.t, memory: true, src, src_pitch: spitch, width: w, height: h, work: null, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
       step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [fx, fy], ...(red ? { reduction: red.codes, reduced: red.size } : {}), ...(whole ? {} : { part: true }) }, resample(sy, sb, sr, rw, cw, at), map);
     this.due = this.clock.t + RUN_NS;
@@ -1059,8 +1103,9 @@ export class ImgPipe {
       return;
     }
     if (this.pending.rec.encode) { this.completeEncode(); return; }
-    const { rec, out, row, c } = this.pending;
+    const { rec, out, row, c, codec } = this.pending;
     this.due = Infinity; this.pending = null;
+    if (codec) for (let y = 0; y < codec.rows; y++) this.bus.write(codec.dst + y * codec.pitch, codec.out, y * codec.row, codec.row);
     if (out) for (let y = 0; y < rec.dst_height; y++) this.bus.write(rec.dst + y * rec.pitch, out, y * row, row);
     if (c) for (let y = 0; y < c.rows; y++) this.bus.write(c.dst + y * rec.pitch, c.out, y * row, row);
     this.keep(rec);

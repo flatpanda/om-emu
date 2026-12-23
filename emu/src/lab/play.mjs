@@ -1185,6 +1185,7 @@ export class PlayLab extends N.NavLab {
     this.opts = opts;
     this.uiin_codes = []; this.uiin_decoded = []; this.gestures = []; this.tp_status = []; this.cafwd = [];
     this.bgdraw = new Tally();
+    this.bgdraw_native = false;    // S-BGDRAW's two callers run natively too (camapp.mjs, control camapp 3)
     this.tp_image = new Uint8Array(11);
     this.tp_touch = { action: 'up', x: 0, y: 0 };      // the touch S-TPREG's controller answers from (PlaySession.touch)
     this.tp_flip = true;
@@ -1400,10 +1401,14 @@ export class PlayLab extends N.NavLab {
     }
     hle.finish(r);
   }
-  // S-BGDRAW
+  // S-BGDRAW. Where the camera application's components run with their transactions native (control camapp 3,
+  // bgdraw_native, camapp.mjs), the draw is not stood in for: OlyHfwOpeBGrCtl::draw asks the shooting component by
+  // TRA 992 for its type 0 (the shooting screen), and the component's rcvShtDrawThrough sets the through permit by a
+  // DISPLAY cmd 5 with IMG1 and IMG3 kept and IMG2 0. That request takes the menu's background plane off (the addresses:
+  // docs/hle-gaps/4.2.md 4.2.11, D, X). The mutant bgdraw-stand-in keeps the stand-in (test/test_lvmenu.mjs's control)
   _s_bgdraw(hle, r) {
     const ra = disasm(r.mdr);
-    if (!BGDRAW_CALLERS.includes(ra)) {
+    if (!BGDRAW_CALLERS.includes(ra) || this.bgdraw_native) {
       this.bgdraw.add(`native ${h8(ra)}`);
       this.passthrough(r);
       return;
@@ -4004,10 +4009,11 @@ export class PlaySession extends N.NavSession {
   // without it the step saw no output change (docs/hle-gaps/4.1.md 4.1.36).
   native_switch(want, cause) {
     const lab = this.lab, d = lookup(D.DEVICE, want), from = this.device;
-    // (through-no-resend is S-THROUGH's, not a switch's; no-chain-rest leaves H-CHAINREST out here as in the lab's own;
+    // (through-no-resend is S-THROUGH's and bgdraw-stand-in S-BGDRAW's, not a switch's; no-chain-rest leaves
+    // H-CHAINREST out here as in the lab's own;
     // monpins-selfie, lvstate-default and lvstate-prop-only are the start's, A-MONPINS-2's and H-LVSTATE's; wait-one-slice a WAIT's,
     // input-one-slice an input's settle's; lv-scaled is H-REQ's fixed layout, lv_geometry)
-    if (this.opts.mutant && !['through-no-resend', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
+    if (this.opts.mutant && !['through-no-resend', 'bgdraw-stand-in', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
     if (BOARD.vsc.kind === 3) throw new ValueError(`display switch under control camapp 3 on ${MODEL} (VSC kind 3): the channel's line time at the firmware's own open is not set`);
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
@@ -4478,15 +4484,6 @@ export class PlaySession extends N.NavSession {
     this.through_off = !on;
     if (on && this.lv !== null) this.through_restart = true;
   }
-  // H-REQ after S-THROUGH's restart: on the camera MVR_IMG's tasks call the TH API for the through image's frames
-  // (docs/hle-gaps/4.2.md 4.2, D), so once the through image runs again IMG1 holds its frame whatever a request of the
-  // application's did to it meanwhile (I: per frame, from the callers' task code). H-REQ asks the TH API once, at the
-  // attach; so when the channel's img[0] no longer holds the request's frame, its request is sent again. Under control
-  // camapp 3 the menu's DISPLAY cmd 28 on the EVF carries an IMG1 entry with the address 0 (img[0] = 0, IMG1 off) and
-  // the close's carries none (docs/hle-gaps/4.3.md 4.3.41, X); on the TFT and under camapp 1 img[0] is kept and nothing
-  // is sent, unless the image's area changed meanwhile (the aspect ratio or the EVF's style set in the menu: lvarea.mjs).
-  // Called at a step's end (CamApp.pump), where the harness may call the firmware; true when it sent. The
-  // mutant through-no-resend sends nothing (test/test_subject.mjs's control)
   // While the application's histogram of the old area runs, a changed area waits: the unit measures IMG1 alone, and the
   // application asks for the new area only at its own next view (X, E143: at the super control panel's end, 0x50bb6c05
   // with the new aspect, then 0x503ed528; with the panel or the menu open its histogram is stopped). In which order the
@@ -4498,15 +4495,32 @@ export class PlaySession extends N.NavSession {
     this.hist_mark = { c, runs: ch.histRuns, frames: ch.frames };
     return false;
   }
+  // H-REQ again: on the camera MVR_IMG's tasks call the TH API for the through image's frames (docs/hle-gaps/4.2.md 4.2,
+  // D), so once the through image runs again IMG1 holds its frame whatever a request of the application's did to it
+  // meanwhile (I: per frame, from the callers' task code). H-REQ asks the TH API once, at the attach; so when the
+  // channel's img[0] no longer holds the request's frame, its request is sent again. Under control camapp 3 the menu's
+  // DISPLAY cmd 28 on the EVF carries an IMG1 entry with the address 0 (img[0] = 0, IMG1 off) and the close's carries
+  // none (docs/hle-gaps/4.3.md 4.3.41, X); a shot's startPaintBlack and playback's entry take IMG1 off on both panels.
+  // When it is due: with the application's draw native (bgdraw_native, camapp 3) whenever the through permit is on,
+  // the TH API's one gate on the TFT and the EVF (0x501c41a5, docs/om1-vsc-spec.md 10.2, D), which the application
+  // clears with the image planes (setThroughPermit(0), startPaintBlack) and sets again (setThroughPermit(1) from
+  // rcvShtDrawThrough and endPaintBlack, with IMG1 "keep": docs/hle-gaps/4.2.md 4.2.11, D, X); else once per
+  // S-THROUGH restart, as before. Where img[0] still holds the frame it is sent only after a restart or a write of the
+  // aspect ratio or the EVF's style (scene_attach) that changed the image's area (lvarea.mjs). Called at a step's end
+  // (CamApp.pump), where the harness may call the firmware; true when it sent. The mutant through-no-resend sends
+  // nothing (test/test_subject.mjs's control)
   through_resend() {
-    if (!this.through_restart) return false;
+    const lab = this.lab, lv = this.lv, sc = this.scene, by_permit = lab.bgdraw_native && !D.K3, due = this.through_restart;
+    if (!due && !by_permit) return false;
     this.through_restart = false;
     if (this.opts.mutant === 'through-no-resend' || this.opts.mutant === 'k3-no-img1') return false;
-    const lv = this.lv, sc = this.scene;
-    if (lv === null || sc === null || !sc.liveview || this.through_off || lv.device !== this.device) return false;
+    if (lv === null || sc === null || !sc.liveview || this.through_off || this.playview_hold) return false;
+    if (lv.device !== this.device) return false;
+    if (by_permit && !lab.through_permitted(lv.device)) { this.through_restart = due; return false; }   // (a changed area waits)
     // (kind 3: the lab's own IMG1 attach, S-K3IMG, whose state is the channel's registers, not IMG_STATE)
-    const on = D.K3 ? this.lab.k3_attached(lv.device, lv.start) : this.lab.sim.u32(D.IMG_STATE + D.IMG_STATE_STRIDE * lookup(D.DEVICE, lv.device).channel) === lv.start;
+    const on = D.K3 ? lab.k3_attached(lv.device, lv.start) : lab.sim.u32(D.IMG_STATE + D.IMG_STATE_STRIDE * lookup(D.DEVICE, lv.device).channel) === lv.start;
     if (on) {
+      if (!due) return false;
       if (!this.hist_quiet(lookup(D.DEVICE, lv.device).channel)) { this.through_restart = true; return false; }
       if (deepEqual(this.lv_geometry(), lv.geometry)) return false;
     }
@@ -4535,7 +4549,7 @@ export class PlaySession extends N.NavSession {
   scene_attach() {
     const lab = this.lab, dev = this.device;
     lab.through_permit(dev, 1);
-    const address = lab.load_lv_frame(this.through_off ? this.black_frame() : this.scene_render(), SCENE_BANK, 1, D.LV_SCALED_CROP);
+    const address = lab.load_lv_frame(this.through_off ? this.black_frame() : this.recview_hold ? this.capture_frame : this.scene_render(), SCENE_BANK, 1, D.LV_SCALED_CROP);
     const g = this.lv_geometry(), [x, y] = D.LV_SCALED_CROP;
     // S-K3IMG: no TH API on kind 3 (docs/hle-gaps/4.9.md 4.9.4); the mutant k3-no-img1 leaves IMG1 as the firmware has
     // it, and th-no-request does where the TH API is (test/test_k2lv.mjs's control)

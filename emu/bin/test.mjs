@@ -1822,6 +1822,19 @@ if (take("subject frames")) {
   [...su.bad, ...ss.bad, ...se.bad, ...sw.bad, ...sr.bad, ...sa.bad].forEach((x) => console.log('  ', x));
   bad += su.bad.length + ss.bad.length + se.bad.length + sw.bad.length + sr.bad.length + sa.bad.length;
 }
+// the live view after the menu's close, a shot, its rec view and playback, on the composites of a moving scene on the
+// TFT and the EVF: E146 and E147 each in a process of its own, E143 here with its controls (test_lvmenu.mjs)
+if (take("live view after the menu")) {
+  const { lvmenuSession } = await import('../test/test_lvmenu.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_lvmenu.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  const lm = await lvmenuSession(), others = await othersRun;
+  console.log(`live view after the menu: E143 ${lm.checks - lm.bad.length}/${lm.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...lm.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += lm.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // CPU 3's MDET_DL natively with S-DML: the engine's register file without firmware, then a play session on E143 where
 // the chain from mdet_dl_start to dml_start_callback runs at each kind and the register images follow the firmware's
 // tables, the rider is reported and two racers are reported each combined with its helmet; TAKE's message 81 takes

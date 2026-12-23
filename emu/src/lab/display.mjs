@@ -1330,6 +1330,8 @@ export class DisplayLab extends OsdLab {
     this.img = { width, height, base, stride, sha256: this._sha(rows), bus: true, bank, element, crop: [x, y], address, loaded_ns: this.lab_time() };
     return address;
   }
+  // The device's through permit as 0x501c41a5 reads it: (0xa32db3a8 & mask) != 0 (not kind 3's, which takes no mask)
+  through_permitted(device) { return !!(this.sim.u32(PERMIT_WORD) & deviceMask(device)); }
   // Native 0x501c40d0(d0 = mask, d1 = on): the through permit the TH API checks (0x501c41a5).
   // Kind 3: none (null); its permit takes no device mask (DEVICE's note) and the lab's IMG1 attach (live_view_k3) does not
   // go through the TH API that checks it.

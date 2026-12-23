@@ -457,8 +457,10 @@ export async function subjectEvfSwitchSession() {
   return { checks: r.checks + c.checks, bad: [...r.bad, ...c.bad] };
 }
 
-// The same inputs under control camapp 3 (E143's default; docs/hle-gaps/4.3.md 4.3.41). After LV the EVF has no
-// frame plane, as under camapp 1 (the application's switch posts no face request either). MENU in takes IMG1 off on the
+// The same inputs under control camapp 3 (E143's default; docs/hle-gaps/4.3.md 4.3.41). After LV the EVF
+// has its frame plane at once: the GUI's background draw runs natively, and the shooting component's answer asks for the
+// EVF's face layer too (rcvShtDrawThrough; docs/hle-gaps/4.2.md 4.2.11). Control: with the draw answered by the lab (the
+// mutant bgdraw-stand-in) there is none, as under camapp 1. MENU in takes IMG1 off on the
 // EVF (the application's DISPLAY cmd 28 with an IMG1 entry of address 0: DMAEN 0x27 -> 0x17; on the TFT it stays on);
 // MENU out restarts the through image (S-THROUGH's ctrl 1), and H-REQ's TH request, sent again because img[0] no longer
 // holds its frame, puts IMG1 back (DMAEN bit 5). The face set-up 0x501dcc5f then shows the handle's first buffer
@@ -467,8 +469,8 @@ export async function subjectEvfSwitchSession() {
 // 0x1f), the set-up shows the second buffer (0xb520bf80 / 0xb5337f80) and no frame is seen
 export async function subjectEvfSwitchCamapp3() {
   const r = await evfSwitchCamapp3(null);
-  const c = await evfSwitchCamapp3('through-no-resend');
-  return { checks: r.checks + c.checks, bad: [...r.bad, ...c.bad] };
+  const c = await evfSwitchCamapp3('through-no-resend'), d = await evfSwitchCamapp3('bgdraw-stand-in');
+  return { checks: r.checks + c.checks + d.checks, bad: [...r.bad, ...c.bad, ...d.bad] };
 }
 function evfSwitchCamapp3(mutant) {
   return inProcess(`TFT -> EVF switch, control camapp 3${mutant ? `, mutant ${mutant}` : ''}`, { mutant }, ({ s, idle, cover, ok }) => {
@@ -478,8 +480,10 @@ function evfSwitchCamapp3(mutant) {
     s.display_input('lv'); s.camapp.pump();
     for (let i = 0; i < 6; i++) idle(70);
     const c1 = cover(0, 'evf'), f1 = b().get('IMG3FMT');
-    ok(s.device === 'evf' && f1 === 0 && lab.sim.read(EVF_STATE, 1)[0] === 1 && c1.every((v) => v < 0.2),
-      `camapp 3, after LV: no frame plane (IMG3 FMT ${f1}, the frame-state byte ${lab.sim.read(EVF_STATE, 1)[0]}): edges ${fmt(c1)}`);
+    const stood = mutant === 'bgdraw-stand-in';
+    ok(s.device === 'evf' && f1 === (stood ? 0 : 2) && lab.sim.read(EVF_STATE, 1)[0] === (stood ? 1 : 0) && c1.every((v) => (stood ? v < 0.2 : v >= 0.7)),
+      `camapp 3${stood ? `, control ${mutant}` : ''}, after LV: ${stood ? 'no frame plane' : 'the frame plane, the frame on the rider'} (IMG3 FMT ${f1}, the frame-state byte ${lab.sim.read(EVF_STATE, 1)[0]}): edges ${fmt(c1)}`);
+    if (stood) return;
     const press = (k) => { s.key(k, 'down'); s.camapp.pump(); idle(150); s.key(k, 'up'); s.camapp.pump(); idle(300); };
     const sent0 = s.through_resends;
     press('menu');

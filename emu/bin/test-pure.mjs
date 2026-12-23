@@ -289,7 +289,7 @@ report('S-TAKERDY: the take requests it follows with TAKE\'s event or leaves una
 report('the Setup menu\'s cursor row for a cursor memory: the builder 0x51170a91\'s end (refs/menuref.mjs cursor_row)', menuRowUnits());
 report('Setup page 6\'s clock date from the sub-CPU counter and its handlers\' swprintf conversions (refs/menuref.mjs scpu_date, wsprintf)', menuPage6Units());
 report('S-DISPQ\'s queue: posts in an open DISPLAY run kept for the outermost run\'s end, in order (src/lab/dispq.mjs)', await dispqUnits());
-report('K-DISPTASK\'s option: lab by default, task, refusals (src/lab/disptask.mjs)', await disptaskUnits());
+report('K-DISPTASK\'s option: auto by default, task, lab, refusals (src/lab/disptask.mjs)', await disptaskUnits());
 report('S-HEAP\'s fill option: off, a hex word, refusals (src/lab/play.mjs heapFill)', heapFillUnits());
 report('S-RELSEQ\'s S1 by the focus mode (HALF_AF) and S-SEQSTANDBY\'s rest test (src/lab/camapp.mjs)', await fnLeverUnits());
 report('the camera front end\'s control plane: the second init\'s program, A-CAMFE-1 / 2, SSG1\'s command unit (A-CAMFE-3 / 4), refusals (S-CAMFE)', camFeUnits());

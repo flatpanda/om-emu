@@ -1097,10 +1097,11 @@ if (take("--cpu-faults lenient, E143 boot to playback")) {
 }
 // K-DISPTASK (src/lab/disptask.mjs, OM_EMU_DISPLAY auto, the default): the DISPLAY task as a kernel task, the frames of
 // the lab's runs (the start, S1, S2, playback, the menu; 4.1.9's race; --cpu3 native; the HDMI plug), then the default
-// session and the HDMI plug on E146 and E147, each in a process of its own
+// session and the HDMI plug on E146 and E147, and the default session from the TFT and the EVF with the shifted-message
+// control on one body of each other display board (E144, E125, E145 with no EVF, E122), each in a process of its own
 if (take("K-DISPTASK, the DISPLAY task as a kernel task")) {
   const { disptaskSession } = await import('../test/test_disptask.mjs');
-  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+  const othersRun = Promise.all(['E146', 'E147', 'E144', 'E125', 'E145', 'E122'].map(async (m) => {
     const c = await spawnPool(process.execPath, [new URL('../test/test_disptask.mjs', import.meta.url).pathname, '--model'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, c.status, (c.stdout + c.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || c.status !== 0)];
   }));

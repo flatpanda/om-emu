@@ -1174,9 +1174,14 @@ export class PlayLab extends N.NavLab {
   kernel_display(device = 'tft', ctors = true, before_open = null) {
     // K-DISPTASK (OM_EMU_DISPLAY auto, the default, or task; src/lab/disptask.mjs): the DISPLAY task started before the
     // start's OPEN; lab keeps S-DISPQ's runs
-    this.display_task = displayTaskMode(envVar(this.env, 'display_task', 'OM_EMU_DISPLAY', 'auto'), MODEL, !!(this.lt && this.nk)) === 'task' ? new DisplayTask(this) : null;
+    this.display_task = displayTaskMode(envVar(this.env, 'display_task', 'OM_EMU_DISPLAY', 'auto'), !!(this.lt && this.nk)) === 'task' ? new DisplayTask(this) : null;
+    // the boot starts it (OlyTaSt of its id word) after the display task init and, on the 16 bodies with one, the touch
+    // init (D, docs/hle-gaps/4.1.md 4.1.52), and its start-up may open the TFT, whose open posts to the touch task
+    // (E122, E120): started before the init, that message stayed unseen and the next sender waited for good (X, their
+    // EVF start). Where H-TPINIT comes after the open (E143) the task starts first
+    const start_task = () => { if (this.display_task) this.step('K-DISPTASK act_tsk(DISPLAY task)', () => this.display_task.start()); };
     super.kernel_display(device, ctors, () => {
-      if (this.display_task) this.step('K-DISPTASK act_tsk(DISPLAY task)', () => this.display_task.start());
+      if (!this.touch_init_early) start_task();
       if (before_open) before_open();
       if (this.touch_init_early && TOUCH_PIN && !MODEL_INFO.boot_drivers && this.sim.m.devices.gio_keys?.has(BOARD.tp_int.pin)) {
         // H-GIOSLOTS (A-TPINT on the E144 family): the slot reset before the init's registration; on the E118 family
@@ -1184,7 +1189,7 @@ export class PlayLab extends N.NavLab {
         this.step('H-GIOSLOTS (the touch INT)', () => this.call(TOUCH_PIN.gio_slots, null, null, null, 20000));
         this.tp_gio_slots = true;
       }
-      if (this.touch_init_early) this.step(H_TPINIT, () => this.call(TOUCH_INIT, null, null, null, 20000));
+      if (this.touch_init_early) { this.step(H_TPINIT, () => this.call(TOUCH_INIT, null, null, null, 20000)); start_task(); }
     });
   }
   play_init(opts) {

@@ -1033,8 +1033,7 @@ export async function playDecodeSession() {
       ok(run.stream === dd.src && run.bytes === file.length && run.dst === dst && JSON.stringify([run.reduction, run.reduced, run.dst_width, run.dst_height, run.taps]) === JSON.stringify([[1, 1], PD_REDUCED, ...PD_DETAIL, [PD_DETAIL_TAPS, PD_DETAIL_TAPS]])
         && wrong === 0 && pl.stand_ins_in_use().includes('A-IMGPIPE-8') && !pl.stand_ins_in_use().includes('S-PLAYDEC'),
         `${tag}: INFO's detail view decodes picture 2's file through the reduction unit: ${JSON.stringify(run)}; the ${got.length} bytes at 0x${dst.toString(16)} against the test's averaged computation: ${wrong} differ (${apart} differ from the blocks' first samples: the lab's stream keeps each 8 x 8 block's mean, so the two agree here; test_imgpipe.mjs tells them apart)`);
-      // IMG1 on the TFT latched at the bank's start: the guard's frame is the fill's around the detail view (E143's
-      // composite is refused before the guard by HIAREA1-3, A13, docs/hle-gaps/4.1.md 4.1.43)
+      // IMG1 on the TFT latched at the bank's start: the guard's frame is the fill's around the detail view
       const fi = lab.decoded_fit(PD_TFT, lab.img_steps(PD_TFT));
       ok(info === GUI_DISP_DETAIL && fi?.path === 'fill' && fi.base === ibank && fi.stride === PD_PITCH && JSON.stringify(fi.src) === JSON.stringify(PD_VIEW),
         `${tag}: INFO (${info}): IMG1 at the bank's start (0x${ibank.toString(16)}) fits the fill's frame around the detail view (${JSON.stringify(fi && { ...fi, regs: undefined })})`);

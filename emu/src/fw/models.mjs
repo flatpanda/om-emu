@@ -23,10 +23,10 @@ import { OVERRIDES_E144 } from './overrides-E144.mjs';
 import { OVERRIDES_E122 } from './overrides-E122.mjs';
 
 // The VSC register blocks the kind-1 compositor composes without (board vsc.unapplied; src/dev/vsccompose.mjs A21):
-// the highlight block (HIAREA1..3, HIBC, HILIGHT1..4: 0x48c..0x494, 0x4cc, 0x5d0..0x5dc), which E147's playback detail
-// turns on for its highlight and shadow warning, and the NV block (NVEN, NV11SET1..NV23SET6: 0x9a0..0xc54), which E147
-// sets for its EVF (X). Open: what either does to the panel's picture; the composite shows the planes without them
-const VSC_UNAPPLIED = [[0x48C, 0x494], [0x4CC, 0x4CC], [0x5D0, 0x5DC], [0x9A0, 0xC54]];
+// the NV block (NVEN, NV11SET1..NV23SET6: 0x9a0..0xc54), which E147 sets for its EVF (X). Open: what it does to the
+// panel's picture; the composite shows the planes without it. The highlight block (0x48c..0x494, 0x4cc, 0x5d0..0x5dc)
+// was in it until the unit was drawn (A-HILIGHT-1 and A-HILIGHT-2, docs/hle-gaps/4.2.md 4.2.10)
+const VSC_UNAPPLIED = [[0x9A0, 0xC54]];
 // UI_IN's GIO key pins on E143 and E146 (src/dev/gio.mjs, board gio_keys; each body's entry gives the evidence)
 const GIO_KEYS_E143 = { pins: [
   { pin: 18, word: 0x9B880680, status: 0x9B882F8C, enable: 0x9B8830CC, bits: [0x1, 0x2], irq: 66, shared: false },

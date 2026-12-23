@@ -12,7 +12,7 @@ import { CLOCK_NONE } from './timer.mjs';
 import { IRQ_VSC } from './intc.mjs';
 import { vscTables } from './vscregs.mjs';
 import { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, chanDbg, udiv } from './vscdefs.mjs';
-import { compose, histMeasure } from './vsccompose.mjs';
+import { compose, histMeasure, hilightBlink } from './vsccompose.mjs';
 import { compose2 } from './vsccompose2.mjs';
 import { hex8, hexU32 as hex } from '../util/hex.mjs';
 
@@ -252,6 +252,10 @@ export class Vsc {
   levelAssumed() { return this.dget(D.LEVEL_ASSUMED); }
   // the composites with the highlight unit set up and off (A-HILIGHT-1, vsccompose.mjs)
   hilightOff() { return this.dget(D.HILIGHT_OFF); }
+  // the composites with the unit on, drawn (A-HILIGHT-2, vsccompose.mjs)
+  hilightOn() { return this.dget(D.HILIGHT_ON); }
+  // channel c's blink: true or false as its frame shows the unit's colours, null where nothing blinks (kind 1 alone)
+  hilightBlink(c) { return LATER ? null : hilightBlink(this, c); }
   // the last ended run's bins on channel c as the unit holds them (the lab's view, no read counted): null where no
   // run ended since the last began, else { source, bins } (source false: none, its bins 0) or { why: [code, a0, a1] }
   histBins(c) {

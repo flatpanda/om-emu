@@ -457,6 +457,7 @@ export class Player {
     this.scene_used = false;         // a scene input turned S-SCENE's live view on in any session (stays: S-SCENE in use)
     this.scene_published = null;     // the session's S-SCENE state at its last published frame (scene_moved)
     this.scene_published_step = 0;   // the moving layers' 1/15 s step at that frame
+    this.blink_published = null;     // the highlight warning's blink at the last published frame (blink_turned)
     this.audio = new AudioRing();    // the sessions' sound as published (publish_audio), for GET /api/audio
     // --cpu-faults (env.cpuFaults, src/core/cpufaults.mjs): lenient, the default, the realm's assumption hits (the host
     // resets them at its start) in the status and session.json (cpu_faults); strict, neither has the key
@@ -727,6 +728,7 @@ export class Player {
     if (vsc?.histAssumed()) used.push('A-VSCHIST-3');                                     // camapp 3 (vsccompose.mjs)
     if (vsc?.levelAssumed()) used.push('A-EVFLEVEL-1');                                   // camapp 3: an EVF OSD level drawn (vsccompose.mjs)
     if (vsc?.hilightOff()) used.push('A-HILIGHT-1');                                      // the highlight unit set up and off (vsccompose.mjs)
+    if (vsc?.hilightOn()) used.push('A-HILIGHT-2');                                       // and on, drawn
     if (this.session?.camapp?.imgpro_inited) used.push('H-IMGPROINIT');                     // camapp 3 (camapp.mjs)
     if (this.session?.camapp?.stage9_set) used.push('S-STAGE9');                             // camapp 3 without H-SEG910 (camapp.mjs)
     const imgpro = this.session?.lab?.sim?.m?.devices?.imgpro;                              // the imgpro unit (imgpro.mjs)
@@ -792,10 +794,12 @@ export class Player {
     let w, h, pixels;
     try { [w, h, pixels] = s.frame(policy, true); } catch (e) {
       if (!(e instanceof PlayError)) throw e;
+      this.blink_published = s.hilight_blink?.() ?? null;
       this.frame_error = cut(e.message, 600);
       return null;
     }
     this.frame_error = null;
+    this.blink_published = s.hilight_blink?.() ?? null;
     const sha = this.env.createHash('sha256').update(pixels).digest('hex').slice(0, 16);
     this.frame_seq += 1;
     this.frame = [null, s.device, s.lab.lab_time(), sha];
@@ -1149,6 +1153,11 @@ export class Player {
     this.scene_published_step = step;
     return true;
   }
+  // The highlight warning blinks by itself (the VSC's unit, A-HILIGHT-2): its turn is a new frame with a still GUI
+  blink_turned() {
+    const b = this.session?.hilight_blink?.() ?? null;
+    return b !== null && b !== this.blink_published;
+  }
   after_lab_time(m, force = false) {
     const s = this.session;
     if (s === null) return;
@@ -1159,7 +1168,7 @@ export class Player {
     }
     const now = this.marks();
     const scene = this.scene_moved();                // S-SCENE: a new live-view frame is a new frame even with a still GUI
-    if (force || scene || now.length !== m.length || now.some((x, i) => x !== m[i])) {
+    if (force || scene || this.blink_turned() || now.length !== m.length || now.some((x, i) => x !== m[i])) {
       if (this.replay_limit !== null && this.a.x_mutant !== 'replay-no-limit') {   // --replay (replay-no-limit drops the limit)
         const nb = s.next_boundary();
         if (nb !== null && nb > Math.max(this.replay_limit, s.lab.lab_time())) {

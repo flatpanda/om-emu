@@ -3206,6 +3206,8 @@ export class PlaySession extends N.NavSession {
   // The OSD planes' scaler on the shown device's channel ([sh, sv] or null; display.mjs VscDebug osd_steps), where
   // the GUI's canvas lies on frame()'s composite
   osd_steps() { return this.lab.vsc.osd_steps(lookup(D.DEVICE, this.device).channel); }
+  // The highlight unit's blink on the shown device (true, false; null: nothing blinks; src/dev/vsccompose.mjs)
+  hilight_blink() { return this.lab.sim.m.devices.vsc.hilightBlink(lookup(D.DEVICE, this.device).channel); }
   // Composite of the shown device: [width, height, words or raw bytes] or raises.
   frame(policy = 'boundary', raw = false) {
     let dev = this.device;

@@ -5,13 +5,24 @@
 //                    Off (A-HILIGHT-1): HILIGHT1 written 0 with the seven other registers written leaves the composite
 //                    word for word as it is, header ASSUMED bit 6, an ASSUMED note per register, HILIGHT_OFF counting
 //                    it. Controls: without the opt-in, and with HILIGHT1 never written, each is FEATURE_UNOBSERVED
-//   node emu/test/test_hilight.mjs [--units]
+//                    On (A-HILIGHT-2): the pixels at or above the highlight's level and at or below the shadow's in the two
+//                    colours, by hand, at three pairs of levels, each mode alone, a window over a part of the picture,
+//                    the EVF's channel; blinking, over 12 frames. Controls: each register outside its writers' form,
+//                    and the unit on without the opt-in, are FEATURE_UNOBSERVED
+//   hilightSession   (the process's model, E143 by default; E146 and E147) the camera's own warning in a play session.
+//                    The live view of a clipped test chart with 'Highlight & Shadow' on in an information view: INFO
+//                    reaches the view, IMG1 is the chart with its pixels at 255 and 0 in HILIGHT3's and HILIGHT4's
+//                    colours, steady, and the next INFO shows the chart again. Playback: INFO's detail view with a ramp
+//                    of every Y over its picture shows it in the blink's one half and marked in the other, and each of
+//                    INFO, PLAY back, MENU and MENU publishes a new frame. The levels follow settings 317 and 318
+//                    Controls: without A-HILIGHT-2 the detail view is refused, and without A-HILIGHT-1 PLAY back's
+//   node emu/test/test_hilight.mjs [--units] [--session]       (OM_EMU_MODEL=E146, E147)
 import fs from 'node:fs';
 import path from 'node:path';
 
 const IMAGE = path.join(path.resolve(new URL('../../', import.meta.url).pathname), 'unpacked/E143/OLY_E_143_1900_0000_0000.BIN.blk00000000.OE.0100.bin');
 const HI = { HIAREA1: 0x48C, HIAREA2: 0x490, HIAREA3: 0x494, HIBC: 0x4CC, HILIGHT1: 0x5D0, HILIGHT2: 0x5D4, HILIGHT3: 0x5D8, HILIGHT4: 0x5DC };
-const ALL = Object.values(HI).sort((a, b) => a - b), A_OFF = 64;
+const ALL = Object.values(HI).sort((a, b) => a - b), A_OFF = 64, A_ON = 128;
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const h = (x) => '0x' + (x >>> 0).toString(16);
 const tester = (tag) => {
@@ -54,7 +65,7 @@ export async function hilightUnits() {
       for (let k = 0; k < v.dget(V.D.ERR_TOTAL); k++) errs.push([v.dget(V.D.ERR_RING + 32 * k), v.dget(V.D.ERR_RING + 32 * k + 12)]);
       for (let k = 0; k < v.dget(V.D.NOTE_TOTAL); k++) if (v.dget(V.D.NOTE_RING + 16 * k) === V.NOTE.ASSUMED) notes.push(v.dget(V.D.NOTE_RING + 16 * k + 8) & 0xFFFF);
       return { status, refused: errs.filter(([e]) => e === V.E.FEATURE_UNOBSERVED).map(([, o]) => o).sort((a, b) => a - b), errs: errs.length,
-        notes: notes.sort((a, b) => a - b), assumed: hd(14), frame: hd(3), words: Array.from(v.out.subarray(0, hd(1) * hd(2))), off: v.dget(V.D.HILIGHT_OFF) };
+        notes: notes.sort((a, b) => a - b), assumed: hd(14), frame: hd(3), words: Array.from(v.out.subarray(0, hd(1) * hd(2))), off: v.dget(V.D.HILIGHT_OFF), on: v.dget(V.D.HILIGHT_ON) };
     };
     return { v, reg, compose };
   };
@@ -75,12 +86,149 @@ export async function hilightUnits() {
       ok(d.status === V.E.FEATURE_UNOBSERVED && same(d.refused, ALL) && d.off === 0, `HILIGHT1 ${h(x)} is not off: refused at the eight: ${d.refused.map(h)}`);
     }
   }
+  // on (A-HILIGHT-2): by hand, IMG1's Y against the levels 192 + ([15:8] / 4) and [7:0] / 4
+  const marked = (words, high, low, inside = () => true) => words.map((w, k) => {
+    const x = k % 64 - 4, y = Math.floor(k / 64) - 2;
+    if (x < 0 || x >= 16 || y < 0 || y >= 8 || !inside(x + 4, y + 2)) return w;
+    return high !== null && YS[x] >= high ? RUN.HILIGHT3 : low !== null && YS[x] <= low ? RUN.HILIGHT4 : w;
+  });
+  const drawn = (what, regs, high, low, inside, C = 2) => {
+    const b = C === 2 ? base : fresh({}, 0, C).compose(), c = fresh({ ...RUN, HILIGHT1: 0x110, ...regs }, A_ON, C).compose(), want = marked(b.words, high, low, inside);
+    ok(b.status === 0 && c.status === 0 && c.errs === 0 && same(c.words, want) && !same(want, b.words) && c.assumed === A_ON && same(c.notes, ALL) && c.on === 1 && c.off === 0,
+      `${what}: ${c.status}, ${c.words.filter((w, k) => w !== want[k]).length} pixels wrong of ${want.filter((w, k) => w !== b.words[k]).length} marked, ASSUMED ${h(c.assumed)}, counted ${c.on}`);
+  };
+  drawn('both steady at 255 and 0 (the live view\'s 0x110)', {}, 255, 0);
+  drawn('at 250 and 5', { HILIGHT2: 250 * 4 % 256 << 8 | 5 * 4 }, 250, 5);
+  drawn('at the ends 192 and 63', { HILIGHT2: 63 * 4 }, 192, 63);
+  drawn('the highlight alone', { HILIGHT1: 0x100 }, 255, null);
+  drawn('the shadow alone', { HILIGHT1: 0x010 }, null, 0);
+  drawn('a window over a part of the picture', { HILIGHT2: 63 * 4, HIAREA1: (40 + 6) << 16 | 12, HIAREA2: (4 + 3) << 16 | 4, HIAREA3: 7 }, 192, 63, (x, y) => x >= 6 && x < 18 && y >= 3 && y < 7);
+  drawn('on the EVF\'s channel 1', { HILIGHT2: 63 * 4 }, 192, 63, undefined, 1);
+  drawn('steady with no blink period', { HIBC: 0 }, 255, 0);
+  // blinking (playback's 0x220): the colours for HIBC frames of the channel's count, then not for HIBC frames, and the
+  // blink's state the player asks for; one mode blinking beside a steady one
+  {
+    const u = fresh({ ...RUN, HIBC: 3 }, A_ON), seen = [], wrong = [];
+    const v = fresh({ ...RUN, HILIGHT1: 0x120, HIBC: 3 }, A_ON);
+    for (let k = 0; k < 12; k++) {
+      const c = u.compose(), shown = Math.floor(c.frame / 3) % 2 === 0, d = v.compose(), dShown = Math.floor(d.frame / 3) % 2 === 0;
+      seen.push(shown);
+      if (c.status || d.status || !same(c.words, shown ? marked(base.words, 255, 0) : base.words) || u.v.hilightBlink(2) !== shown) wrong.push(k);
+      if (!same(d.words, marked(base.words, 255, dShown ? 0 : null))) wrong.push(`${k} mixed`);
+    }
+    ok(!wrong.length && seen.filter(Boolean).length === 6 && seen.join().includes('true,true,true,false,false,false'), `the blink over 12 frames: wrong at ${wrong.join(' ') || 'none'}, shown ${seen.map(Number).join('')}`);
+    const still = fresh({ ...RUN, HILIGHT1: 0x110 }, A_ON);
+    still.compose();
+    ok(still.v.hilightBlink(2) === null && fresh(RUN, 0).v.hilightBlink(2) === null, 'nothing blinks in the steady modes, nor without the opt-in');
+  }
+  // outside the writers' forms, one register at a time, and without the opt-in: refused at the eight
+  for (const [n, x] of [['HILIGHT1', 0x111], ['HILIGHT1', 0x330], ['HILIGHT1', 0x130], ['HILIGHT1', 0x1110], ['HILIGHT2', 0x1FC00], ['HILIGHT2', 0xFD00], ['HILIGHT2', 0xFC02],
+    ['HILIGHT3', 0x01D33289], ['HILIGHT4', 0x016EE54A], ['HIBC', 0], ['HIBC', 0x11F], ['HIAREA1', 40 << 16], ['HIAREA1', 40 << 16 | 65],
+    ['HIAREA1', 39 << 16 | 64], ['HIAREA2', 4 << 16 | 33], ['HIAREA3', 5], ['HIAREA3', null], ['HILIGHT4', null]]) {
+    const c = fresh({ ...RUN, [n]: x }, A_ON | A_OFF).compose(), want = x === null ? ALL.filter((o) => o !== HI[n]) : ALL;
+    ok(c.status === V.E.FEATURE_UNOBSERVED && same(c.refused, want) && c.on === 0 && c.assumed === 0, `${n} ${x === null ? 'never written' : h(x)} is refused: ${c.status}, ${c.refused.map(h)}`);
+  }
+  const n = fresh(RUN, A_OFF).compose();
+  ok(n.status === V.E.FEATURE_UNOBSERVED && same(n.refused, ALL), `on without A-HILIGHT-2 is refused at the eight: ${n.refused.map(h)}`);
+  return { checks: t.checks, bad: t.bad };
+}
+
+// 'Highlight & Shadow' of the live view's first custom information view (MODE_RECINFO_PATTERN_CUSTOM1_HIGHLIGHT_SHADOW),
+// by the bodies' own setting names; the two levels' settings MODE_HISTOGRAM_HIGHLIGHT_LEVEL and _SHADOW_LEVEL
+const NAMES = ['MODE_RECINFO_PATTERN_CUSTOM1_HIGHLIGHT_SHADOW', 'MODE_HISTOGRAM_HIGHLIGHT_LEVEL', 'MODE_HISTOGRAM_SHADOW_LEVEL'];
+
+export async function hilightSession() {
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const t = tester(`${MODEL} highlight warning`), { ok } = t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { settingNames } = await import('../host/setnames.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, device: 'tft' }, env);
+  const TFT = 2;
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, vsc = lab.sim.m.devices.vsc, m = vsc.ch[TFT].m, reg = (n) => m[HI[n] / 4];
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const gui = () => lab.state_names.get(lab.state());
+    const key = (k, hold = 150, rest = 1000) => { s.key(k, 'down'); s.camapp.pump(); idle(hold); s.key(k, 'up'); s.camapp.pump(); idle(rest); return gui(); };
+    const [warn, hiLevel, shLevel] = NAMES.map((n) => settingNames(MODEL).resolve(n).id ?? settingNames(MODEL).resolve(n));
+    const set = (id, v) => { pl.run_input({ type: 'token', token: `SET:${id}=${v}` }); if (pl.error) throw pl.error; };
+    // the whole frame's words, or the refusal; IMG1 alone (the lab's view mask)
+    const frame = () => { try { return s.frame()[2]; } catch (e) { return e.message.slice(0, 160); } };
+    const img = () => { lab.vsc.set_view(TFT, 1); const c = lab.compose('tft', false, false); lab.vsc.set_view(TFT, 0x3F); return c.words; };
+    const mark = (words, high, low) => words.map((w) => ((w & 0xFF) >= high ? reg('HILIGHT3') : (w & 0xFF) <= low ? reg('HILIGHT4') : w));
+    const count = (words, c) => words.reduce((n, w) => n + (w === c ? 1 : 0), 0);
+    idle(1000);
+    // the live view: a chart two stops over, so that its patches clip at both ends
+    pl.run_input({ type: 'scene', change: { preset: 'chart', liveview: true, mode: 'manual', shutter_s: 1 / 60, iso: 200, aperture: 5.6 } });
+    if (pl.error) throw pl.error;
+    key('s1');
+    set(warn, 1);
+    frame();
+    const chart = img();
+    let n = 0;
+    while (n < 6 && reg('HILIGHT1') === 0) { key('info'); frame(); n += 1; }
+    const lv = frame(), lvImg = img(), hi = count(lvImg, reg('HILIGHT3')), lo = count(lvImg, reg('HILIGHT4'));
+    ok(reg('HILIGHT1') === 0x110 && Array.isArray(lv) && same(lvImg, mark(chart, 255, 0)) && hi > 10000 && lo > 1000 && s.hilight_blink() === null && pl.stand_ins_in_use().includes('A-HILIGHT-2'),
+      `the live view's warning after ${n} INFO: HILIGHT1 ${h(reg('HILIGHT1'))}, ${Array.isArray(lv) ? 'composes' : lv}, IMG1 as by hand ${same(lvImg, mark(chart, 255, 0))} (${hi} pixels ${h(reg('HILIGHT3'))}, ${lo} ${h(reg('HILIGHT4'))})`);
+    key('info');
+    const next = frame();
+    ok(reg('HILIGHT1') === 0 && Array.isArray(next) && same(img(), chart), `INFO again: HILIGHT1 ${h(reg('HILIGHT1'))}, ${Array.isArray(next) ? 'composes' : next}, the chart without marks`);
+    // playback, at levels of the settings
+    set(hiLevel, 250); set(shLevel, 5);
+    s.key('s1', 'down'); s.camapp.pump(); idle(600); key('s2', 700, 100); s.key('s1', 'up'); s.camapp.pump(); idle(2000);
+    const shown = [];
+    const publish = (what) => { const seq = pl.frame_seq; pl.publish_frame(); shown.push([what, pl.frame_seq - seq, pl.frame?.[3], pl.frame_error?.slice(0, 160) ?? null]); };
+    publish('shooting');
+    key('play'); publish('play');
+    const detail = key('info'); publish('info');
+    ok(detail === 'SS_PLAY_SINGLE/ID_ST_DISP_DETAIL' && reg('HILIGHT1') === 0x220 && reg('HILIGHT2') === (250 * 4 & 0xFF) << 8 | 5 * 4, `${detail}: HILIGHT1 ${h(reg('HILIGHT1'))}, HILIGHT2 ${h(reg('HILIGHT2'))} from the settings' 250 and 5, HIBC ${reg('HIBC')}`);
+    // a ramp of every Y over the middle of IMG1's plane, in both halves of the blink
+    const base = m[0x390 / 4] << 4 >>> 0, stride = (m[0x3A8 / 4] >>> 3) * 128, row = new Uint8Array(1024);
+    for (let x = 0; x < 512; x++) { row[2 * x] = x >> 1; row[2 * x + 1] = 128; }
+    for (let j = 200; j < 300; j++) vsc.bus.write(base + j * stride, row);
+    const halves = {};
+    for (let k = 0; k < 40 && !(halves.true && halves.false); k++) { frame(); halves[s.hilight_blink()] ??= [img(), vsc.ch[TFT].frames]; idle(50); }
+    const raw = halves.false?.[0] ?? [], on = halves.true?.[0] ?? [], want = mark(raw, 250, 5);
+    const ramp = on.slice(250 * 900, 250 * 900 + 512), wantRamp = Array.from({ length: 512 }, (_, x) => (x >> 1 >= 250 ? reg('HILIGHT3') : x >> 1 <= 5 ? reg('HILIGHT4') : 0x808000 | x >> 1));
+    // the fill around the picture is the panel's black, Y 11, above the shadow's level
+    ok(raw.length === 540000 && same(on, want) && same(ramp, wantRamp) && raw[599 * 900] === on[599 * 900], `the detail view in the blink's two halves: ${raw.length} and ${on.length} pixels, marked as by hand ${same(on, want)}, the ramp ${same(ramp, wantRamp)}; around the picture ${h(raw[599 * 900])}`);
+    // the idle player publishes the blink's turns
+    const f0 = new Set();
+    for (let k = 0; k < 24; k++) { const mk = pl.marks(); s.idle_slice(lab.lab_time() + 50e6); pl.after_lab_time(mk); f0.add(pl.frame[3]); }
+    ok(f0.size === 2, `1.2 s idle in the detail view publish ${f0.size} different frames`);
+    lab.assume('A-HILIGHT-2', false, [TFT]);
+    const off2 = frame();
+    lab.assume('A-HILIGHT-2', true, [TFT]);
+    ok(typeof off2 === 'string' && off2.includes('FEATURE_UNOBSERVED'), `without A-HILIGHT-2 the detail view is refused: ${Array.isArray(off2) ? 'composes' : off2}`);
+    key('info'); publish('info off');
+    key('info'); publish('info simple');
+    key('play'); publish('play back');
+    ok(reg('HILIGHT1') === 0 && reg('HIAREA1') !== 0 && gui() === 'SS_COMMON/ID_ST_CA_REQ_DISP', `PLAY back: ${gui()}, HILIGHT1 0 and the window still written (${h(reg('HIAREA1'))})`);
+    lab.assume('A-HILIGHT-1', false, [TFT]);
+    const off1 = frame();
+    lab.assume('A-HILIGHT-1', true, [TFT]);
+    ok(typeof off1 === 'string' && off1.includes('FEATURE_UNOBSERVED'), `without A-HILIGHT-1 the shooting screen is refused then: ${Array.isArray(off1) ? 'composes' : off1}`);
+    key('menu'); publish('menu');
+    key('menu'); publish('menu close');
+    ok(shown.every(([, k, , e]) => k === 1 && e === null) && shown.every(([, , sha], k) => k === 0 || sha !== shown[k - 1][2]),
+      `each step publishes a new frame: ${JSON.stringify(shown)}`);
+  } catch (e) { t.bad.push(`${MODEL}: ${e.message.slice(0, 600)}`); }
+  finally { try { pl.close_session(); } catch { /* the session stopped */ } }
   return { checks: t.checks, bad: t.bad };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const u = await hilightUnits();
-  console.log(`the VSC's highlight unit: ${u.checks - u.bad.length}/${u.checks}`);
-  u.bad.forEach((x) => console.log('  ', x));
-  process.exit(u.bad.length ? 1 : 0);
+  const only = process.argv.slice(2), runs = [['--units', 'the VSC\'s highlight unit', hilightUnits], ['--session', 'the highlight warning in play', hilightSession]];
+  let bad = 0;
+  for (const [flag, what, run] of runs) {
+    if (only.length && !only.includes(flag)) continue;
+    const r = await run();
+    console.log(`${what}: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    bad += r.bad.length;
+  }
+  process.exit(bad ? 1 : 0);
 }

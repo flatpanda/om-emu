@@ -6,7 +6,8 @@
 // 4:2:2 Y0 Cb Y1 Cr, two-tap linear, opaque; ycComp, imgRow, drawImg), and with the A19 opt-in the face/AF frame
 // plane: IMG format 2, an 8-bit index into the eight YCbCr words at +0xD00..+0xD1C, index 0 transparent (drawFace);
 // with the A-VSCHIST-3 opt-in the histogram unit's registers in their writers' form (histForm); with the A-EVFLEVEL-1
-// opt-in the EVF's OSD planes at a level of its level table (evfLevelWord). histMeasure: the
+// opt-in the EVF's OSD planes at a level of its level table (evfLevelWord); with A-HILIGHT-1 and A-HILIGHT-2 the
+// highlight and shadow unit, off and on (hilightForm, hilightRow). histMeasure: the
 // histogram unit's bins of a frame, counted from the IMG plane the unit's source field names, sampled as drawImg
 // samples it (imgRows).
 import { MODEL_INFO } from '../fw/model.mjs';
@@ -70,6 +71,26 @@ const HI_OFFS = new Set(Object.values(HI)), HILIGHT1 = HI.HILIGHT1;
 // picture as it is. DISPLAY cmd 7 writes them, before cmd 8 sets a mode, and the end (cmd 8 with both modes 0) leaves
 // them written (D); that the chip looks at none of them while both modes are 0 is I
 const A_HILIGHT_OFF_BIT = 64;
+// A-HILIGHT-2 (opt-in, CH_ASSUME bit 7): the unit on, its registers in their writers' forms (hilightForm), drawn over
+// the picture layer. D: the modes; the thresholds, which the two starts (playback's 0x50ac4b40, the live view's
+// 0x50bd1de0..0x50bd2102) take from 192..255 for the highlight and 0..63 for the shadow (0x50ac4c9c, 0x50ac4d16;
+// 0x50bd1f65, 0x50bd1ff4) and the setter stores as the low byte of 4 x the level, so as the low byte of a 10-bit level
+// whose top bits are 11 and 00 (that split is I); the colours, full-range BT.601 YCbCr as every colour of the VSC
+// (0x501dcdd0..0x501dcee3); the blink half period, (cycle in ms / 2) / the frame's ms (0x501e1983..0x501e19a7; 31
+// frames of the default 1000 ms cycle at 60 Hz, X). I: the level compared is the plane's Y as the resizer puts it on
+// the output, at or above the highlight's (its top value 255 could mark nothing otherwise) and at or below the
+// shadow's (its 0 likewise); a marked pixel is replaced whole by its colour, under the planes above; layer 0 is IMG1; a
+// blinking mode shows the colour for the first half period of the channel's frame count, then not for the next (the
+// chip's phase is ?)
+const A_HILIGHT_ON_BIT = 128, HI_LAYER_PLANE = 0;
+const blinkOn = (frames, half) => Math.floor(frames / half) % 2 === 0;
+// Whether channel c's latched bank blinks and, if so, whether its frame shows the colours (true, false), else null: a
+// frame of the same planes differs from the last at each turn, which the player publishes (src/lab/player.mjs)
+export function hilightBlink(v, c) {
+  const ch = v.ch[c], mf = v.mFlags(c), modes = ch.m[HILIGHT1 / 4], half = ch.m[HI.HIBC / 4];
+  if (!ch.latched || !(v.dbg[chanDbg(c, CH.ASSUME)] & A_HILIGHT_ON_BIT) || !v.dbg[mf + HILIGHT1 / 4] || !v.dbg[mf + HI.HIBC / 4]) return null;
+  return half && ((modes >>> 8 & 3) === 2 || (modes >>> 4 & 3) === 2) ? blinkOn(ch.frames, half) : null;
+}
 // A19's PLANC values: bit 12, the per-pixel alpha flag the format setter 0x501e1e95 sets for format 2, with the level
 // field [8:1] at 0 (an EVF or TFT start: planc[2] never set) or at 128, A7's full level (after a cmd 28 or a re-open),
 // or at 58 (0x1074): the application's face-layer request on the EVF, whose transmittance api_disp's 0x503e69b8 forces
@@ -171,6 +192,7 @@ class Compose {
     // quiet (histMeasure): the geometry's errors and notes are counted and returned, not recorded: the unit's
     // measurement is no composite, and its refusal is recorded once, at the read of its bins
     this.quiet = false;
+    this.hilight = null;                            // A-HILIGHT-2: the unit's state for this frame (hilightForm)
   }
   mw(i) { return this.v.dbg[this.mf + i]; }
   cerror(code, off, value, a0, a1, a2) { this.errors++; if (!this.quiet) this.v.recordError(code, this.c, off, value, a0, a1, a2); }
@@ -198,6 +220,32 @@ class Compose {
       case HIST.HISTAREA2: return (x & 0xFFFF) > 0 && x >>> 16 >= this.oy && (x >>> 16) + (x & 0xFFFF) <= this.oy + this.vh;
       case HIST.HISTAREA3: return !!this.mw(HIST.HISTAREA2 / 4) && x === this.m[HIST.HISTAREA2 / 4] >>> 16;
       default: return false;
+    }
+  }
+  // A-HILIGHT-2: the latched highlight unit on and in its writers' forms, as { high, low, highColour, lowColour, x0, y0,
+  // x1, y1 } (a level is null where its mode is off or its blink hides it in this frame; the window in output pixels),
+  // else null: HILIGHT1 modes 0..2, not both 0, on the layer 0 (playback's start writes 0, 0x50ac4b4a; the live
+  // view's its caller's, 0, X); HILIGHT2 without the low-pass filter [23:16] (both starts' is 0, 0x50ac4b6d, 0x50bd1e3e) and each level a multiple of 4; the colours 24 bits; the window not empty and inside
+  // the panel's (x << 16 | width, y << 16 | height), HIAREA3 its y; HIBC the half period alone, not 0 where a mode blinks
+  hilightForm(frames) {
+    for (const off of HI_OFFS) if (!this.mw(off / 4)) return null;
+    const m = (off) => this.m[off / 4], modes = m(HI.HILIGHT1), high = modes >>> 8 & 3, low = modes >>> 4 & 3, levels = m(HI.HILIGHT2);
+    const a1 = m(HI.HIAREA1), a2 = m(HI.HIAREA2), half = m(HI.HIBC), x0 = (a1 >>> 16) - this.ox, y0 = (a2 >>> 16) - this.oy;
+    const x1 = x0 + (a1 & 0xFFFF), y1 = y0 + (a2 & 0xFFFF);
+    if ((modes & ~0x330) || !modes || high === 3 || low === 3 || (levels & ~0xFCFC) || m(HI.HILIGHT3) >>> 24 || m(HI.HILIGHT4) >>> 24) return null;
+    if (x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0 || x1 > this.vw || y1 > this.vh || m(HI.HIAREA3) !== a2 >>> 16) return null;
+    if (half & ~0xFF || (!half && (high === 2 || low === 2))) return null;
+    const shown = (mode) => mode === 1 || (mode === 2 && blinkOn(frames, half));
+    return { high: shown(high) ? 192 + (levels >>> 10) : null, low: shown(low) ? (levels & 0xFF) >>> 2 : null,
+      highColour: m(HI.HILIGHT3), lowColour: m(HI.HILIGHT4), x0, y0, x1, y1 };
+  }
+  // A-HILIGHT-2: output row j of the layer's plane, its marked pixels replaced
+  hilightRow(u, pl, j, row) {
+    const y = pl.y0 + j, high = u.high ?? 256, low = u.low ?? -1;
+    if (y < u.y0 || y >= u.y1) return;
+    for (let i = Math.max(0, u.x0 - pl.x0), end = Math.min(pl.w, u.x1 - pl.x0); i < end; i++) {
+      const level = row[i] & 0xFF;
+      if (level >= high) row[i] = u.highColour; else if (level <= low) row[i] = u.lowColour;
     }
   }
   // Returns 0, PLANE_NOT_DRAWN or an error code; fills pl.
@@ -321,7 +369,8 @@ class Compose {
   }
   drawImg(pl) {
     const out = this.out, vw = this.vw;
-    this.imgRows(pl, 0, pl.h, (j, row) => out.set(row, (pl.y0 + j) * vw + pl.x0));
+    const u = pl.p === HI_LAYER_PLANE ? this.hilight : null;
+    this.imgRows(pl, 0, pl.h, (j, row) => { if (u) this.hilightRow(u, pl, j, row); out.set(row, (pl.y0 + j) * vw + pl.x0); });
   }
   // A19: rows of 8-bit indices; output pixel (i, j) takes source column floor(i * sh / 4096) of source row
   // floor(j * sv / uv) (nearest neighbour: an index is not interpolated; unscaled on the TFT, twice the size on the
@@ -421,6 +470,7 @@ export function compose(v, c) {
     const hdmi = c === 0 && HDMI_A13;
     if (c !== 1 && c !== 2 && !hdmi) { k.cerror(E.FEATURE_UNOBSERVED, 0, c, 0, 0, 0); status = E.FEATURE_UNOBSERVED; break run; }
     const hiOff = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_HILIGHT_OFF_BIT) && !!k.mw(HILIGHT1 / 4) && k.m[HILIGHT1 / 4] === 0;
+    k.hilight = v.dbg[chanDbg(c, CH.ASSUME)] & A_HILIGHT_ON_BIT ? k.hilightForm(ch.frames) : null;
     let f = 0;
     for (const off of v.chanRegs) {                  // ascending offsets
       let want = UNW;
@@ -446,13 +496,13 @@ export function compose(v, c) {
         v.noteRecord(NOTE.ASSUMED, c, off, k.m[w]);
         continue;
       }
-      // A-HILIGHT-1 (opt-in): the unit's registers while it is off
-      if (hiOff && HI_OFFS.has(off)) {
-        if (k.mw(w)) { hdr[HDR.ASSUMED] |= A_HILIGHT_OFF_BIT; v.noteRecord(NOTE.ASSUMED, c, off, k.m[w]); }
+      // A-HILIGHT-1 and A-HILIGHT-2 (opt-in): the unit's registers while it is off, and on in its writers' forms
+      if ((hiOff || k.hilight) && HI_OFFS.has(off)) {
+        if (k.mw(w)) { hdr[HDR.ASSUMED] |= hiOff ? A_HILIGHT_OFF_BIT : A_HILIGHT_ON_BIT; v.noteRecord(NOTE.ASSUMED, c, off, k.m[w]); }
         continue;
       }
-      // A21: a register block the board's compositor does not apply (BOARD.vsc.unapplied; E147's highlight and NV
-      // blocks, src/fw/models.mjs VSC_UNAPPLIED): the composite shows the planes without it
+      // A21: a register block the board's compositor does not apply (BOARD.vsc.unapplied; E146's and E147's NV
+      // block, src/fw/models.mjs VSC_UNAPPLIED): the composite shows the planes without it
       if (UNAPPLIED.some(([lo, hi]) => off >= lo && off <= hi)) {
         if (k.mw(w)) v.noteRecord(NOTE.ASSUMED, c, off, k.m[w]);
         continue;
@@ -469,6 +519,7 @@ export function compose(v, c) {
     }
     if (hdr[HDR.ASSUMED] & A_VSCHIST3_BIT) v.dset(D.HIST_ASSUMED, v.dget(D.HIST_ASSUMED) + 1);
     if (hdr[HDR.ASSUMED] & A_HILIGHT_OFF_BIT) v.dset(D.HILIGHT_OFF, v.dget(D.HILIGHT_OFF) + 1);
+    if (hdr[HDR.ASSUMED] & A_HILIGHT_ON_BIT) v.dset(D.HILIGHT_ON, v.dget(D.HILIGHT_ON) + 1);
     k.face = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A19_BIT);
     k.evfLevel = c === EVF_CHANNEL && !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_EVFLEVEL_BIT);
     if (k.face) { hdr[HDR.ASSUMED] |= A19_BIT; v.noteRecord(NOTE.ASSUMED, c, FACE_FIRST, FACE_FMT); }

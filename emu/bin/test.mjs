@@ -523,13 +523,20 @@ if (take("the VSC's histogram unit in play")) {
   [...hl.bad, ...hi.bad, ...he.bad].forEach((x) => console.log('  ', x));
   bad += hl.bad.length + hi.bad.length + he.bad.length;
 }
-// the VSC's highlight and shadow unit in a composite (test_hilight.mjs, docs/hle-gaps/4.2.md 4.2.10)
+// the VSC's highlight and shadow unit in a composite, and the camera's warning in the live view and in playback on E143,
+// E146 and E147, each in a process of its own (test_hilight.mjs, docs/hle-gaps/4.2.md 4.2.10)
 if (take("the VSC's highlight unit")) {
   const { hilightUnits } = await import('../test/test_hilight.mjs');
+  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_hilight.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   const hu = await hilightUnits();
   console.log(`the VSC's highlight unit: ${hu.checks - hu.bad.length}/${hu.checks}`);
   hu.bad.forEach((x) => console.log('  ', x));
   bad += hu.bad.length;
+  for (const [m, run] of runs) {
+    const r = await run;
+    console.log(`${m}: ${r.stdout.trim() || r.stderr.trim().slice(0, 400)}`);
+    if (r.status !== 0) bad += 1;
+  }
 }
 // the imgpro unit's model (S-IMGPRO) on a bare machine; the firmware's driver on it runs in camapp 3 above
 if (take("the imgpro unit (S-IMGPRO)")) {

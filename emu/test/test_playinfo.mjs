@@ -4,8 +4,8 @@
 //                    pictures on the card), PLAY (the newest shown), RIGHT (the other picture: the image S-PLAYSEQ
 //                    shows moves and the GUI's frame changes), LEFT (back: the frame PLAY drew), INFO three times
 //                    (the detail view, the view without information, the simple view again) and PLAY back to the
-//                    shooting screen, each step's GUI state checked (frames are compared before INFO only: E143's
-//                    composite after INFO is refused for its highlight and shadow registers, finding 80), and at
+//                    shooting screen, each step's GUI state checked (frames are compared before INFO only;
+//                    test_hilight.mjs compares those after it), and at
 //                    the detail view the GUI's still information record as
 //                    the firmware's own converter (fact play.still's convert: src/fw/facts.mjs stillFields) fills it,
 //                    read at the converter's last return. Where PlyCom asks the play module (the E118 family:

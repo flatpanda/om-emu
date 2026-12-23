@@ -33,7 +33,7 @@
 //                                                            (src/lab/audio.mjs: seq, t_lab_ns, rate, channels,
 //                                                            frames, source, samples), the samples copied
 //                   {type: 'log', entries}                   the session-log entries as the Player flushes them
-//                   {type: 'progress', stage: 'setting-names', count, source, names, error}   the firmware's setting
+//                   {type: 'progress', stage: 'setting-names', count, source, names, unplaced, unchecked, error}   the firmware's setting
 //                                                            names (web/setnames.mjs: block 2 of the dropped .BIN),
 //                                                            names[id], or names null and error why not (no table in
 //                                                            the body's block 2, a boot from the cache); the live
@@ -134,7 +134,7 @@ async function boot(msg) {
     const fw = await firmware(msg.file ?? null, { cache: msg.cache !== false });
     post({ type: 'progress', stage: 'firmware', from: fw.from, rom: fw.rom.length, res: fw.res.length, nand: fw.nand?.length ?? 0, manifest: fw.manifest, cache_error: fw.cacheError ?? null, T: fw.T });
     const names = fw.names;
-    post({ type: 'progress', stage: 'setting-names', count: names?.count ?? 0, source: names?.source ?? null, names: names?.names ?? null, error: fw.namesError });
+    post({ type: 'progress', stage: 'setting-names', count: names?.count ?? 0, source: names?.source ?? null, names: names?.names ?? null, unplaced: names?.unplaced ?? null, unchecked: names?.unchecked ?? null, error: fw.namesError });
     // a patch overlay (the page's Patch start option): on the verified stock blocks, after the cache took them
     let patch = null, patchRanges = null;
     if (msg.args?.patch) {

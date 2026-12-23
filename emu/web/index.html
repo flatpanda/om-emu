@@ -329,7 +329,7 @@ const setnameLookup = async () => {
   if (!q || !NAMES) { a.textContent = ''; return; }
   let s;
   try { s = NAMES.resolve(q); } catch (e) { a.textContent = e.message; return; }
-  a.textContent = `id ${s.id} · ${s.name ?? '(no name: past the table)'}`;
+  a.textContent = `id ${s.id} · ${s.name ?? '(no name)'}`;
   if (!ARGS.debug_api) return;
   try {
     const d = await (await PP.api('/api/debug', { op: 'setting', setting: s.id })).json();
@@ -363,9 +363,9 @@ PP.onEvent = (m) => {
   else if (m.type === 'progress' && m.stage === 'cache-cleared') { $('fwcache').disabled = true; fwStatus('the cached firmware is gone from this browser'); }
   else if (m.type === 'progress' && m.stage === 'nvram-cleared') $('optnote').textContent = 'the kept settings, the stock build\'s and every patched build\'s, are gone from this browser (a running session with them keeps its own until it saves again)';
   else if (m.type === 'progress' && m.stage === 'setting-names') {
-    NAMES = m.names ? new SettingNames(m.names, { model: MODEL.model, source: m.source }) : null;
+    NAMES = m.names ? new SettingNames(m.names, { model: MODEL.model, source: m.source, unplaced: m.unplaced, unchecked: m.unchecked }) : null;
     $('setname-q').disabled = !NAMES;
-    $('setnames-line').textContent = NAMES ? `The setting names: ${NAMES.count} (ids 0..${NAMES.count - 1}), this body's own, read from ${m.source}'s block 2 in this browser and kept for the session only.`
+    $('setnames-line').textContent = NAMES ? `The setting names: ${NAMES.count} (ids 0..${NAMES.names.length - 1}${NAMES.count < NAMES.names.length ? ', with gaps' : ''}), this body's own, read from ${m.source}'s block 2 in this browser and kept for the session only.`
       : `No setting names in this session (ids only): ${m.error}`;
   }
   else if (m.type === 'progress' && m.stage === 'nvram-error') $('optnote').textContent = 'S-NVRAM: a save was not kept in this browser: ' + m.message;

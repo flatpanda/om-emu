@@ -804,7 +804,7 @@ export async function workerTests() {
         const si = await req(15, 'POST', '/api/debug', { op: 'setting', setting: 44, read: false });
         const sx = await req(16, 'POST', '/api/debug', { op: 'setting', setting: 'MODE_NOPE' });
         const sx3 = await req('16v', 'POST', '/api/debug', { op: 'setting', setting: 'MODE_EXPOSE' });
-        if (!snp || snp.error !== null || snp.source !== path.basename(bin) || snp.count !== snp.names?.length || snp.names[44] !== 'MODE_MOVIE' || snp.names[0] !== 'MODE_DRIVE' || snp.names.at(-1) !== 'MODE_LABEL_PLAT_END' ||
+        if (!snp || snp.error !== null || snp.source !== path.basename(bin) || snp.count !== snp.names?.filter((x) => x !== null).length || snp.names[44] !== 'MODE_MOVIE' || snp.names[0] !== 'MODE_DRIVE' || snp.names[4000] !== 'EXPOSE_TV' || snp.names.includes('MODE_LANGUAGE') || !snp.unplaced?.has('MODE_LANGUAGE') ||
           sm?.doc?.setting?.id !== 44 || sm.doc.setting.name !== 'MODE_MOVIE' || !Number.isInteger(sm.doc.setting.value) || sx3?.doc?.setting?.value !== 3 || sx3.doc.setting.value_name !== 'MODE_EXPOSE_PROGRAM' || !(sm.doc.steps > 0) ||
           JSON.stringify(si?.doc?.setting) !== '{"id":44,"name":"MODE_MOVIE"}' ||
           sx?.doc?.ok !== false || !/setting MODE_NOPE: E143 has no setting named MODE_NOPE \(its table: \d+ names/.test(sx.doc.error?.message ?? '')) {

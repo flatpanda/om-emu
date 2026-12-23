@@ -373,7 +373,8 @@ export class SettingNames {
       this.ids.set(s, this.ids.has(s) ? -1 : i);
     }
   }
-  get count() { return this.names.length; }
+  // how many ids have a name (the array's length is the highest such id plus one)
+  get count() { return this.names.reduce((n, s) => n + (s !== null), 0); }
   name(id) { return Number.isInteger(id) && id >= 0 && id < this.names.length ? this.names[id] ?? null : null; }
   // A value is looked up as it is; one of 0x8000..0xffff that has no name of its own as the s16 it holds (the
   // firmware's search takes d0's low half signed for E143's 263 and 2114, 0x519c8d88..0x519c8db2: D)
@@ -387,7 +388,7 @@ export class SettingNames {
     if (this.unplaced?.has(name)) throw new SettingNameError(`${this.model ?? 'this body'}'s setting id of ${name} is not known: ${this.unplaced.get(name)}`);
     if (i === undefined && this.unchecked?.has(name)) throw new SettingNameError(`${this.model ?? 'this body'}'s 72-byte table names ${name} at id ${this.unchecked.get(name)}, which its descriptor DB does not confirm there (checkIds72): not taken`);
     if (i === undefined) {
-      const n = this.names.filter((x) => x !== null).length;
+      const n = this.count;
       throw new SettingNameError(`${this.model ?? 'this body'} has no setting named ${name} (its table: ${n} names, ids 0..${this.names.length - 1}${n < this.names.length ? ' with gaps' : ''})`);
     }
     if (i < 0) throw new SettingNameError(`${this.model ?? 'this body'}'s table names ${name} more than once`);

@@ -3442,10 +3442,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    second DOWN goes to row 2, Shooting Menu 2's row 1 passed over, X). Controls
    (`test/test_facts.mjs`, E122): the setter call's size load made nops finds no call, and the six-tab branch's table
    moved by one entry reads two tables (each an error, not a guess); the ListMenu four hold no row part.
-   **Open.** The Custom Menu's sub-tabs (E144's A1, A2, A3 move a u16 flag at 4466.. on its own layer, and its second
-   layer's update sets no variable 49, X) are not decoded; the layer itself is read only through the row arrays (null
-   row on layer 0); on E144's Setup Menu DOWN from row 6 goes to row 1 (X, not read why); the labels' and values'
-   records are read in the ListMenu record's order (type, image, string; I).
+   **Open.** The Custom Menu's sub-tabs are decoded since 2026-12-22 (finding 167; its second layer's rows, variable 56,
+   are not); the layer itself is read only through the row arrays (null row on layer 0); on E144's Setup Menu DOWN from
+   row 6 goes to row 1 (X, not read why); the labels' and values' records are read in the ListMenu record's order (type,
+   image, string; I).
 
 165. **The E144 family's AF-frame upload: S-TAKEFRAME asks for mode 3** (2026-12-14, `src/lab/camapp.mjs` frameModeAf,
    S-TAKEFRAME; `test/test_camapp.mjs` framePlaneSession). Answers finding 22's and the E125 status's open item on
@@ -3477,13 +3477,107 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      S-AFOSD gives none. E143, E146 and E118 keep 4 (or none). E144's upload now stores its count (1) and its frame;
      before the change the count stayed 0 (X).
    - *The frames.* S1's frame is the same as before the change on E144 and E125 (X, the composite's sha after S1 and 600
-     ms). DISP_FRAME on these bodies is a CPU 1 task, task 31 (entry `0x50ca0879` on E144, `0x50bd304f` on E125), and it
-     stays dormant in the lab (X, its state DMT after the start). S-DISPFRAME does not run it: its turn is E143's loop,
-     and that loop's draw `0x5100d1b8` has no place on these builds. The AF upload sets flag 103's bit `0x1000` and
-     nobody takes it. `bin/modelcheck.mjs E144 E125 --no-port` passes on the TFT and the EVF (X).
-   **Open.** Who starts DISP_FRAME (task 31) on the E144 family, and whether its draws then show S-AFOSD's frame (the
-   8-byte frame layout is E143's, I). Where the clamp form's AF indicator comes from, since its upload carries none.
-   What E144's `0x5057ec4a` and `0x5056d9c4` test.
+     ms). DISP_FRAME on these bodies is a task of CPU 0's own table (`0x31` on E144, entry `0x50ca0879`, and on E125,
+     `0x50bd304f`; this finding first said CPU 1's task 31, which was wrong), and it stayed dormant in the lab until
+     finding 166 (X, its state DMT after the start). S-DISPFRAME does not run it: its turn is E143's loop, and that
+     loop's draw `0x5100d1b8` has no place on these builds. The AF upload set flag 103's bit `0x1000` and nobody took
+     it; since finding 166 the task does. `bin/modelcheck.mjs E144 E125 --no-port` passes on the TFT and the EVF (X).
+   **Open.** (Who starts DISP_FRAME, and that its draw takes S-AFOSD's 8-byte frame: answered, finding 166.) Where the
+   clamp form's AF indicator comes from, since its upload carries none. What E144's `0x5057ec4a` and `0x5056d9c4` test.
+
+166. **The E144 family's DISP_FRAME: a task of CPU 0, started, and what its draw waits for** (2026-12-22,
+   `src/lab/camapp.mjs` dispframe_task, H-DFTASK; `test/test_camapp.mjs` framePlaneSession). Answers finding 165's open
+   item on who starts DISP_FRAME. The AF frame is still not in the picture: the draw needs a live view, which the lab
+   does not have on the kind-2 VSC.
+   - *The task.* Finding 165 had the CPU and the id wrong. DISP_FRAME is in CPU 0's own task table on these bodies: id
+     `0x31` (49) on E144 (entry `0x50ca0879`) and E125 (`0x50bd304f`), `0x30` on E139, E142, E140, E133 and E130 (X).
+     Task 31 is REC_FILE (`0x503f5dc0`). The lab's kernel has no task rows for CPUs 1 and 2 (X).
+   - *Who starts it (D, E144).* A boot start stage: the call at `0x5019007b` runs the module's init `0x50ca082c` (mode
+     byte, buffers), then `0x50190082` loads the id word `0x6004138e` and calls OlyTaSt `0x50030849`. E125: init site
+     `0x5018a9eb`, start site `0x5018a9f2`, word `0x60040c52`. The port already placed all of these on the twelve
+     bodies: they are the places of cpu3.mjs `DISP_FRAME_START` (E143 `0x501ea067`, `0x501ea06e`, `0x600436bc`).
+   - *The loop (D, E144).* From `0x50ca08b9`: wait on flag 103 for `0x1111` (`0x50ca0986`), latch the mode byte, then
+     by mode 1, 2 or 3 the draw `0x50ca0b66`, which waits for the buffer swap, copies the count and the frames and
+     draws them into the back buffer of an 8-bit plane.
+   - *H-DFTASK.* On the nine bodies whose plane has an AF upload the camera application's start now starts the task as
+     the boot does, each place checked against the code. It waits in the kernel and each S-AFOSD upload wakes it
+     natively (X): no turn, swap-wait or colour stand-in as S-DISPFRAME has on E143. E145, E129 and E132 are left as
+     they were (no AF upload).
+   - *What the draw asks first (D, E144 `0x50ca0d30`..`0x50ca0e78`).* (1) The through permit `0x50172776`: the
+     display's bit in `0xa2691f88`, set by `0x50172698`, which the TAKE module calls (`0x5028dd65`). (2) `0x506060ef`:
+     byte +1 of the display's state record (`0x621350c8` for the TFT), set by a display update with the flags `0x100`
+     or `0x300` and cleared by `0x200` or `0x400`; read as "the through image is shown" (I). (3) Bit `0x20` of
+     `0x501f64b0` clear: the lens state, 33 with no usable lens. If one fails it only erases. The lab leaves (1) and (2)
+     closed on all nine bodies. (3) is closed too on E142, E140, E133 and E130 (state `0x21`, X): on E142 the mount
+     word `0x621d04c6` is 0, which S-LENS does not write.
+   - *What the plane's enable asks (D).* `0x50187a8a` sets DMA7 bit 8 (IMG3) only while bit `0x20` (IMG1, the live
+     view) is on, and returns otherwise. **This is the first thing the lab lacks:** S-SCENE's live view does not attach
+     on E144 (X: `0x50534dd1(0x0a01) = 0xdec39800`, while the bank table read at `0x6020b7d9` gives `0x98d4d800`).
+   - *Run (X).* `test/test_camapp.mjs plane`, the `bin/test.mjs` block "the frame plane's AF mode", 12/12 on each of the
+     nine. Control: with the gates as the lab leaves them S1 sets no plane address. With (1) and (2) opened by hand,
+     on E144, E139, E134, E137 and E125, S1 draws S-AFOSD's frame into the plane: a 30 x 30 outline, 116 pixels of
+     colour 6, at x 205..234, y 135..164 of the 448-byte-wide plane (box read on E144, E125 and E139), format 2, scaled
+     1:2. S1 up erases it. On E142, E140, E133 and E130 (3) keeps the plane unset. In a probe, not in the test, with
+     (3) opened as well E142 and E140 draw the same frame; on E133 and E130 (3) was not opened. IMG1 and IMG3 are off
+     in every one of these runs, so **no run shows the frame in a composite**.
+     `bin/modelcheck.mjs E144 --no-port` passes on the TFT and the EVF, `E142` on the TFT.
+   **Golden.** None re-recorded or run. `golden.json` names no scenario of these nine bodies (a text search), and E143,
+   E146 and E147 do not take the new path, so no golden value is expected to move.
+   **Open.** The live view on the kind-2 VSC, in this order: the live-view bank's place on E144 (which of the two
+   addresses is wrong is not read); IMG1 as YC (format 0) and scaled in `vsccompose2.mjs`, which refuses both; then
+   A19's format 2 with the 1:2 scaler there for IMG3, and the eight face colours. Then gates (1) and (2) from the lab's
+   own live-view state instead of by hand. The mount word on E142 and E140, and what gives `0x21` on E133 and E130.
+
+167. **Nav: the Custom Menu's sub-tabs on the 15 Menu_Viewer bodies, and the EVF's connect on every ported body**
+   (2026-12-22, `src/fw/facts.mjs` menuViewerRecord `sub`, `src/lab/nav.mjs` decode_viewer, sub_tab, gui_connect,
+   gui_takeover and a15_guard; `test/test_nav.mjs`, `test/test_navevf.mjs`, `test/test_facts.mjs`). Answers finding
+   164's open item on the sub-tabs and hle-gaps/4.7.md 4.7.22's on the EVF.
+   - *The sub-tabs' array.* The viewer's sub-tab part starts by clearing one u16 array of the info record: `mov
+     <2n>,d1; add <rec>,d0; ...; add <at>,d0; ...; call`, one place in each of the 15 images (E144 `0x50e6a3e0`, E137
+     `0x50d71145`, E122 `0x50c8258a`, D). On E144, E139 and E134 it is eight places at 3230, on E137, E142, E140, E125,
+     E130, E133, E145, E129 and E132 eight at 3202: the column A1, A2, ... beside the tabs. The part writes the
+     current sub-tab's icon at its place on layer 1, and 0 at the others' and on layer 0 (E137
+     `0x50d71518..0x50d7155f`, D). On E122, E118 and E120 it is seven at 3202: there the sub-tabs are the page's rows
+     ("AF/MF", "Button/Dial", ...), the array holds each row's icon and the cursor is layer 1's row (E122
+     `0x50c826d6..0x50c82760`, D). The u16 flag at 4466 that finding 164 saw is a second array of the E144, E139 and
+     E134 records only (1 at the shown sub-tab, on layer 0 too, X); the rule does not need it.
+   - *The place in the whole list.* The record does not hold it. The scroll bar's word at 4 is layer 1's cursor / 7, and
+     the word at 2 the list's length / 7 rounded up, both 0 for a list of seven or fewer (E144 `0x50e69e2c..0x50e69e8d`,
+     D). The column turns its page at eight, so the word is 1 already at the column's eighth place (D1 on E144, X). Nav
+     takes the one place `n * page + slot` whose seventh is the word. `state.menu` gains `sub_tab` (from 0, null off the
+     sub-tabs) and `sub_page`, `layer` is 1 on the column (it read 0), and the step line shows `tab #4 sub #9`.
+   - *SUBTAB:n.* A nav token that goes to sub-tab n by the keys: RIGHT from the Custom Menu's tab, then DOWN or UP, one
+     step record for all presses. Each press must move the record by one place; another tab, a place past the last or
+     the cursor inside a sub-tab's rows is an error, and so is a ListMenu body.
+   - *The EVF's connect.* Posted alone (`0x9601`, lOutput 7) it does nothing to the menu (X, E144 and E137): the camera
+     API's vt+20 (ChangeOutline) takes its RPC path and returns `0xf0000001`, no connect state is set and the layout
+     stays 1, the frames those of a session without it. A play session sets module 9 to 2 first (S-TAKEOVER). Nav now
+     does the same on the EVF (gui_takeover, with S-TAKEOVER's reader guard and play's readers of a ported body, fact
+     `app.module9_readers`; the connect's own path reads module 9 at E144 `0x5083cb8f`, E137 `0x507ab606`, X). vt+20
+     then returns 0, SetConnectState(5) follows and the menu runs in layout 0; another connect state is an error. This
+     also holds for E118, whose connect goes through its gate and had left layout 1. E143 posts none, as before.
+   - *A15.* On E146 and E147 the connect leaves CTRL3 `0x41` on the EVF, which the composite refuses. Nav assumes A15
+     there as play's `--a15 auto` does, only while every `0x501e04b7` bracket since the recorder's start is closed; the
+     recorder (install_brackets, a15_verdict) moved from PlayLab to NavLab, its code unchanged.
+   X: Shooting Menu 2 on the EVF against play's frame of it (`bin/session.mjs --device evf`): with the connect E144,
+   E137 and E118 differ from play in one row only (Multiple Exposure, dimmed in nav), without it across the whole frame.
+   E146's menu had its value column and last tab past the right edge; with the connect it has play's layout, but play's
+   frame is darker and three card rows are not dimmed there. `test/test_nav.mjs` on all 19 bodies: on the 15, RIGHT and
+   eight DOWNs read sub-tabs 0 to 8 (E145 has eight, A to H: 0 to 7), each with a name of its own (the drawn title "A1.
+   AF/MF"; on the E118 family page and row), SUBTAB:1 comes back. Controls: the scroll word made 0, SUBTAB on another
+   tab. `test/test_navevf.mjs` on E146, E147, E144, E148, E139, E137, E140, E125 and E118: connect state 5, layout 0,
+   OPEN and DOWN composed. Controls: without S-TAKEOVER the connect is refused (state 255), without the connect layout 1
+   and other frames. `test/test_facts.mjs`: the sub-tab part on the 15, E122's with another size finds none.
+   **Golden.** None expected: E143's nav is unchanged and play's code only moved.
+   **Open.** Inside a sub-tab's rows another viewer runs (panel 212 for 211) and sets variable 56 (E144 3284 bytes, E137
+   3202, E122 3182), not 49: the menu fields then keep the sub-tab it was entered from, and its row is not decoded (X:
+   the u16 at 6 + 2 * row is 2 at the cursor, on E144, E137 and E122; no rule reads it). Nav on the EVF does not come up
+   on E134, E130, E122 and E120 (a synchronous send of command 5 to queue 151, 150, 156 and 156), E145 (errlog
+   `0x37003100` in the EVF's OPEN), E133 (a trap at `0x50011a72`) and E129 and E132 (VSC channel 0 not running), with
+   the connect and without it (X, not read why; not checked which of them have an EVF). On the TFT nav posts the
+   connect without S-TAKEOVER: its vt+20 fails the same way and the connect state stays 255 (X, E144 and E137).
+   `--evf-layout` posts E143's index 131, which on the shifted event maps is another message; the ported bodies no
+   longer need the option.
 
 
 
@@ -3531,8 +3625,8 @@ byte without it, and every running body's tft child was unchanged, X). `bin/mode
 card image, playback `0x608` SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE, INFO `0x60b`, back to `0x108`) and on the EVF, whose
 start powers the TFT down, the EVF up and runs the DISPLAY_CHANGE task natively, and whose frame is the 1024 x 768
 EVF shooting screen (finding 10, X). Since 2026-11-02 its menu shows its rows: its OSD planes are stacked the other
-way round from E139's (finding 66). Open: IMG planes (live view, playback) are not modelled on the kind-2 VSC yet;
-which register selects a kind-2 channel's timing bank is ?.
+way round from E139's (finding 66). Open: the live view's IMG plane (YC, scaled) is not modelled on the kind-2 VSC yet
+(the live view also holds back the AF frame, finding 166); which register selects a kind-2 channel's timing bank is ?.
 Since 2026-11-11 its application's own Format and the card out and in run (S-MDAEND, S-MEDIA; findings 151 and 152),
 and Delete's eraseCurrent runs natively (finding 140).
 
@@ -3600,7 +3694,7 @@ rule (`displaySends`). Open: when the camera releases the sync at the start (I: 
 finding 100 reads the release on the E118 family, at the display's first image update, I; E137's code is not
 checked); the
 touch write is still the direct map's wrong `0x50177137`; the operating-time count would write NAND natively once the
-SCPU counter advances; the movie function id (90 on E137 where E143's `FUNC_RECORDING_MOVIE` is 27) is unknown.
+SCPU counter advances; the movie function id is 26 (hle-gaps/4.5.md 4.5.3).
 `bin/modelcheck.mjs` passes on the TFT and the EVF (2026-10-23, X; its change task `0x5016187e`).
 Since 2026-11-11 its application's Format and the card out and in run (findings 151 and 152), and Delete opens the
 erase dialog, its eraseCurrent native (findings 138 and 140).
@@ -3655,11 +3749,10 @@ display init's second part at the first DISPLAY OPEN (`displayInit2nd`, H-DISPIN
 task's start (`touchStart`), the frame display mode set (`frameModeSet`), the output-device property 4013 (`propDevice`,
 S-PROP), the DISPLAY task's start-up calls (`displayStart`, S-DISPSTART) and the HighLevel init (`callContested`). Its
 frame was one colour until S-DISPSYNC sent the kind-1 image sync (E137's status above): E125's GUI sends no further
-ordinary update after the sync-word clear, where E137's, E142's and E140's do. Open: S-TAKEFRAME passes E143's AF-frames
-bit 4, which the clamp form's set stores as mode 0 (`0x50021ea7`, D), while the AF upload acts in mode 3 only
-(`0x50021f60`, D), on the whole E144 family; UI_IN's key dispatch `0x500ffa76` logs errlog `0x28001412` for each pushed
-key, its callback word `(0xa2764448)` being 0 (D), with no effect checked. `bin/modelcheck.mjs` passes on the TFT and
-the EVF (2026-10-23, X); its change task is the static one, run as on E143 (`display.change_task`).
+ordinary update after the sync-word clear, where E137's, E142's and E140's do. Open: UI_IN's key dispatch `0x500ffa76`
+logs errlog `0x28001412` for each pushed key, its callback word `(0xa2764448)` being 0 (D), with no effect checked.
+`bin/modelcheck.mjs` passes on the TFT and the EVF (2026-10-23, X); its change task is the static one, run as on E143
+(`display.change_task`).
 Since 2026-11-11 its application's Format (after its card choice) and the card out and in run (findings 151 and
 152), and Delete opens the erase dialog, its eraseCurrent native (findings 138 and 140).
 The re-port of 2026-11-13 rebuilt its direct map under a new seed set (`src/lab`'s literals changed) and moved nine

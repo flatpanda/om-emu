@@ -122,7 +122,8 @@ the list's entries `{u16 id, u8 row, u8}`: `0x503d9e3f(a, b)` copies each entry'
 8-byte entries `{u16 id, u32 value}`: `0x503da39f(a, b)` writes them into the working copy. The DB init's reset
 `0x503d9cdd` resets every id (`0x503d9bf3`, which writes the default into the property, the working copy and both rows),
 saves the rows into banks 0..8 (`0x503ee7ef`), and for n = 1..4 applies the defaults of 34, 59, 99 and 100 in turn
-(`0x503da39f(34, 0)` for n = 1, ...), calls `0x503d3f6c(n)` and `0x503d3f6c(4 + n)` (not traced) and resets again.
+(`0x503da39f(34, 0)` for n = 1, ...), calls `0x503d3f6c(n)` and `0x503d3f6c(4 + n)`, which fill the custom banks n and 4
++ n and set their state settings 2999 + n and 3003 + n to 2 (hle-gaps/4.7.md 4.7.35, 4.7.54), and resets again.
 
 Two RAM arrays stage a change: A at `0x62a65e18` (4 bytes per id 0..2128, then the 3000s, 4000s, 4500s, 10000s and
 15000s) and B at `0x62a686e0` (the same form). A mode change (the sequence `0x503d39bb..0x503d3b4a`, reached from the
@@ -344,7 +345,8 @@ the block where a record `MODE_DRIVE` is followed by records starting `MODE_`, t
 is not one, its last `MODE_LABEL_PLAT_END`; no such run, two of them or a run ending elsewhere is refused. On the 19
 MODELS bodies (pinned in `emu/test/test_facts.mjs` NAMES_FOUND). The older bodies hold another form, 72-byte records
 `{u16 id, u16 kind, name, value list}` in id order with gaps, a record's name taken only where the body's own
-descriptor DB's evidence around its id is for it (none past about id 1500; `docs/hle-gaps/4.6.md` 4.6.23):
+descriptor DB's evidence around its id is for it, or, below the DB's last taken id, its default (none past about id
+1500; `docs/hle-gaps/4.6.md` 4.6.23, 4.6.24):
 
 | Body | Offset in block 2 | Names (ids 0..n-1) |
 |---|---|---|
@@ -356,11 +358,12 @@ descriptor DB's evidence around its id is for it (none past about id 1500; `docs
 | E139 | `0x20403f0` | 1,948 |
 | E134 | `0x20403f0` | 1,912 |
 | E130, E133 | `0x1a003e0` | 1,676 |
-| E125 | `0x1e80400`, 72-byte records (`docs/hle-gaps/4.6.md` 4.6.23) | 903 taken of 1,331 records, ids 0..1451 |
-| E122 | `0x13c0400`, 72-byte records | 723 taken of 1,116, ids 0..1109 |
-| E118 | `0x1214400`, 72-byte records | 608 taken of 886, ids 0..892 |
-| E129 | `0x1940400`, 72-byte records | 294 taken of 501, ids 0..1482 |
-| E132, E137 | refused: 72-byte records (`0x1940400`, `0x1ec0400`) whose ids fail the check against the body's descriptor DB, not the store's (4.6.23) | |
+| E125 | `0x1e80400`, 72-byte records (`docs/hle-gaps/4.6.md` 4.6.23) | 921 taken of 1,331 records, ids 0..1451 |
+| E122 | `0x13c0400`, 72-byte records | 770 taken of 1,116, ids 0..1109 |
+| E118 | `0x1214400`, 72-byte records | 625 taken of 886, ids 0..892 |
+| E129 | `0x1940400`, 72-byte records | 301 taken of 501, ids 0..1482 |
+| E132 | `0x1940400`, 72-byte records (4.6.24) | 206 taken of 501, ids 0..621 |
+| E137 | `0x1ec0400`, 72-byte records (4.6.24) | 185 taken of 1,298, ids 0..233 |
 | E120, E140, E142, E145 | refused: no `MODE_DRIVE` record in block 2 | |
 
 Only E143's and E146's block 2 are unpacked (`unpacked/`, pinned in `BLOBS.sha256`); the others are read from the
@@ -374,24 +377,26 @@ of E143's 2,205 ids, so a name is only ever resolved in the body's own table. A 
 to 51 in its record: six ids of each table read `MODE_CURSOR_SELECT_CONTROLES_COLOR_CREATOR_2_VIVID_` (E143's 1084 and
 1089..1093, E147's 1120 and 1125..1129), which the tools refuse by name and print for each id.
 
-**That the index is the id.** X: a session reads through the settings getter, by name, the setting the role says
-(`emu/test/test_setnames.mjs` on E143, E146 and E147): `MODE_MOVIE` (44) is 0 at P; on E147 the still / movie switch
-at its position 0 (S&Q) sets `MODE_MOVIE` 1 and `MODE_ACTION_DIAL` (2188) 2, and at 2 `MODE_MOVIE` back to 0
-(`docs/hle-gaps/4.1.md` 4.1.13, 4.1.46); `MODE_EXPOSE` (24) is 3 at P (section 2.2); `SET:MODE_SLEEP=60` reads back 60 at 32. D:
-the menu memories `emu/src/fw/facts.mjs` menuMemory reads from the code by rule are each body's
-`MODE_RECENTLY_OPEN_TAB_MENU` and `MODE_RECENTLY_OPEN_PAGE` (E143 and E146 1881 and 1882, E147 and E148 1909 and
-1910). The ids the docs cite with a role now carry the name where it settles or checks the role; what the names
-contradict is under Contradictions below.
+**That the index is the id.** This holds through the first id range only: from index 2129 on the newer bodies' names
+stand at other ids (`docs/hle-gaps/4.6.md` 4.6.24 Open 1). X: a session reads through the settings getter, by name, the
+setting the role says (`emu/test/test_setnames.mjs` on E143, E146 and E147): `MODE_MOVIE` (44) is 0 at P; on E147 the
+still / movie switch at its position 0 (S&Q) sets `MODE_MOVIE` 1 and `MODE_ACTION_DIAL` (2188) 2, and at 2 `MODE_MOVIE`
+back to 0 (`docs/hle-gaps/4.1.md` 4.1.13, 4.1.46); `MODE_EXPOSE` (24) is 3 at P (section 2.2); `SET:MODE_SLEEP=60` reads
+back 60 at 32. D: the menu memories `emu/src/fw/facts.mjs` menuMemory reads from the code by rule are each body's
+`MODE_RECENTLY_OPEN_TAB_MENU` and `MODE_RECENTLY_OPEN_PAGE` (E143 and E146 1881 and 1882, E147 and E148 1909 and 1910).
+The ids the docs cite with a role now carry the name where it settles or checks the role; what the names contradict is
+under Contradictions below.
 
 **The tools.** Nothing of the table is in the repository: the names are firmware bytes, read from the user's own
 firmware at run time and held in memory for the process (`emu/host/setnames.mjs`: block 2 from `unpacked/` where it is
 there and pinned, else from the `.BIN` through the container reader, its checksum checked and the same `.BIN`'s main
 code block checked against the body's MODELS digest). The debug API's `setting` op (`emu/README.md` "The debug API")
-answers a setting by id or name with its name and its value by the getter; the scripted session takes `setting:ID`,
-`setting:NAME`, `expect:setting:NAME=V` and play's `GET:NAME` and `SET:NAME=V`, and prints the name next to the id in
-its records (`emu/README.md` "Scripted sessions"). A name the body lacks is refused (a usage error before the boot in a
-script); an id past the table answers with no name. The browser player reads block 2 from the dropped `.BIN` in its
-Worker by the same rule (`emu/web/setnames.mjs`, since 2026-12-14); booted from its cache it has no names.
+answers a setting by id or name with its name and its value by the getter and the value's own name (`value_name`;
+`docs/hle-gaps/4.6.md` 4.6.24); the scripted session takes `setting:ID`, `setting:NAME`, `expect:setting:NAME=V` and
+play's `GET:NAME` and `SET:NAME=V`, and prints the name next to the id in its records (`emu/README.md` "Scripted
+sessions"). A name the body lacks is refused (a usage error before the boot in a script); an id past the table answers
+with no name. The browser player reads block 2 from the dropped `.BIN` in its Worker by the same rule
+(`emu/web/setnames.mjs`, since 2026-12-14); booted from its cache it has no names.
 
 **Contradictions.** Caduceus for OM-3's "1880..1884 Save Settings of C1..C5 (`MODE_AUTO_SET_MYSET1` ...)" holds for
 1880..1883 (`MODE_AUTO_SET_MYSET1..4`) on E147; 1884 is `MODE_LOCK_SHOULDER_BUTTON`, and C5's is 2176,

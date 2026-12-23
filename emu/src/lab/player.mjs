@@ -656,6 +656,7 @@ export class Player {
     if (this.session?.lab?.tp_reglists) used.push('S-TPREGLIST');                          // a touch register list written (E118)
     if (this.session?.lab?.scpu_link) used.push('H-SCPUSTART', 'S-SIO2', ...this.session.lab.scpu_dev.labels, 'A-LINKPINS-1');   // a body whose PER_SCPU runs natively against the sub-CPU's model (S-SCPUDEV) or its own firmware (scpum4.mjs)
     if (this.session?.scpu_port) used.push('H-SCPUIRQ', 'H-UIINPORT', 'H-SCPUPORT');        // a body whose group 0 comes through the SCPU's ports
+    if (this.session?.joystick_init) used.push('H-JSINIT');                                  // the joystick init over the link (E134, E139)
     if (this.session?.uiin_scan) used.push('H-UIINSCAN');                                    // UI_IN's port scan over the link
     // the power manager natively, its IO expanders' stand-in where the body has them, and the power-off at the lever's
     // off (power.mjs): S-SHUTDOWN's call of shutDown while the USB cable is in, but under control camapp 3, where the

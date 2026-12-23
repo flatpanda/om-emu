@@ -24,7 +24,7 @@ import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
 import { allowIndexPage } from './shoe.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
-import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialRows } from '../fw/facts.mjs';
+import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialRows, joystickInit } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { TAKE_FILLS_E143, valueAt } from '../fw/facts-const.mjs';
 import * as D from './display.mjs';
@@ -77,7 +77,7 @@ const UI_IN_POST = A(0x5014C956), UI_IN_FWD = A(0x5014C3EB), UI_IN_SINK = A(0xA3
 const uiInForward = () => fact('ui_in.forward', [{ at: UI_IN_FWD, reg: 'd0' }]);
 const UI_IN_DIRECT = new Map([[A(0x5014BC0C), 'dial step'], [A(0x5014E374), 'joystick']]);
 export const G4_IMAGE = A(0x629887E4);
-const JS_DIR_CODE = 0x1234, JS_QUERY = A(0x50425355);
+const JS_DIR_CODE = 0x1234, JS_DIR2_CODE = 0x1236, JS_QUERY = A(0x50425355);
 // H-G4SET: whether group 4 (E143: HDMI, CEC, lens) goes through the firmware's own group-4 producer G4_SET, read when
 // a session is brought up: E143's does (X); a model's MODELS g4set gives its own with its evidence, and a model
 // without one is refused there
@@ -604,16 +604,21 @@ export const BODY_KEYS = [
 for (const [id, name, code] of BODY_KEYS) {
   CONTROLS.push(row(id, name, 'key', null, [null, null, null], { bodykey: code, status: 'not-wired', reason: `0x${fx(code, 4)} is not in E143's UI_IN tables` }));
 }
-// The E-M1X's and E-M1 Mark III's second multi-selector press (docs/hle-gaps/4.7.md 4.7.39): UI_IN's code entry on E134
-// and E139 compares 0x1237 with 0x1235, 0x1234 and 0x1236 and sends it to the same joystick decoder (E134 0x5010968f),
-// which takes 0x1235 and 0x1237 at 0 press / 1 release (D); 0x1237's EV names are EV_PRESS_ / EV_RELEASE_VERTICAL_
-// JOYSTICK_OK_KEY. A row of bodyinject is H-JSINJECT's, wired by apply_uiin_layout where the entry branches on its code
-// and not wired otherwise (E143's entry has no branch for it). On E134 and E139 the decoder posts nothing in the lab, for
-// 0x1235 and 0x1234 as well: its code lookup (E134 0x50109a29) reads its table through a word (E134 0xa28b9f44) only
-// the joystick init (E134 0x5010947e) writes, and the lab does not run that init (X)
+// The E-M1X's second multi-selector (docs/hle-gaps/4.7.md 4.7.39, 4.7.49): UI_IN's code entry on E134 and E139 compares
+// 0x1237 and 0x1236 with 0x1235 and 0x1234 and sends them to the same joystick decoder (E134 0x5010968f), which takes
+// 0x1237 at 0 press / 1 release and 0x1236 at 0x1234's values 0..8 (D); 0x1237's EV names are EV_PRESS_ / EV_RELEASE_
+// VERTICAL_JOYSTICK_OK_KEY, 0x1236 has none. The decoder's code table (joystickInit) holds both on E134 and neither on
+// E139 (D). A row of bodyinject is H-JSINJECT's, wired by apply_uiin_layout where the entry branches on its code and the
+// table holds it, and not wired otherwise (E143's entry has no branch for it)
 export const VJS_OK_CODE = 0x1237;
 CONTROLS.push(row('vjs_ok', 'Vertical multi-selector press', 'inject', null, [null, null, null], { inject: [VJS_OK_CODE, 0, 1], bodyinject: true,
   status: 'not-wired', reason: "UI_IN's code entry 0x5014c12e has no branch for 0x1237 on E143" }));
+const VJS_DIRS = [['vjs_up', 'up', 0], ['vjs_down', 'down', 1], ['vjs_left', 'left', 2], ['vjs_right', 'right', 3],
+  ['vjs_ul', 'up-left', 4], ['vjs_ur', 'up-right', 5], ['vjs_dl', 'down-left', 6], ['vjs_dr', 'down-right', 7]];
+for (const [id, name, v] of VJS_DIRS) {
+  CONTROLS.push(row(id, `Vertical multi-selector ${name}`, 'inject', null, [null, null, null], { inject: [JS_DIR2_CODE, v, 8], bodyinject: true,
+    status: 'not-wired', reason: "UI_IN's code entry 0x5014c12e has no branch for 0x1236 on E143" }));
+}
 // The vertical dials (docs/hle-gaps/4.7.md 4.7.42): E134's dial table 0x601bcb8c holds 0x02031908
 // EV_CHANGE_VERTICAL_SUB_DIAL (index 2) and 0x02031907 EV_CHANGE_VERTICAL_MAIN_DIAL (index 3) besides the main and
 // sub dials (D); E143's holds neither. Wired by apply_uiin_layout with the slot of their row where the body's table
@@ -924,6 +929,9 @@ export function uiin_inject_codes(image) {
 // is the one group of several entries that are all MODE_DIAL_CODE. On E143 the image's matrix must be the tables above
 // (an error otherwise).
 let LAYOUT_APPLIED = false;
+// the joystick init of a body whose multi-selectors hang on its sub-CPU (src/fw/facts.mjs joystickInit: E134, E139), else
+// null; set by apply_uiin_layout
+let JS_INIT = null;
 // The dial controls' slots (H-DIALSTEP; docs/hle-gaps/4.7.md 4.7.42): the counter writer, UI_IN's getters and the lab's
 // unread check take the slot of the row whose code is the dial's in the body's dial table (src/fw/facts.mjs
 // dialRows: the row's index). A dial whose code no row holds is not wired; on E143 the rows must give main 2 and
@@ -976,9 +984,12 @@ export function apply_uiin_layout(image) {
   TYPE2_KEYS.splice(0, TYPE2_KEYS.length, ...groups.flatMap(({ entries }, g) => entries.filter((e) => e[3] === 2).map(([b, bit, , , pol]) => [g, b, bit, pol])));
   // H-JSINJECT's controls: wired where the code entry branches on their code (uiin_inject_codes); on E143 it must
   const injected = uiin_inject_codes(image);
+  JS_INIT = isUnmapped(UIIN_INJECT) ? null : joystickInit(image, UIIN_INJECT);
+  const held = JS_INIT && new Set(JS_INIT.codes.flat());      // the decoder's code table: a code outside it posts nothing
   for (const c of CONTROLS) {
-    if (c.bodyinject) {                            // vjs_ok: only some bodies' entries branch on its code
-      if (injected.has(c.inject[0])) Object.assign(c, { status: 'wired', reason: null });
+    if (c.bodyinject) {                            // vjs_*: only some bodies' entries branch on their codes
+      if (injected.has(c.inject[0]) && held && !held.has(c.inject[0])) c.reason = `0x${fx(c.inject[0], 4)} is not in the joystick decoder's code table on ${MODEL}: one multi-selector`;
+      else if (injected.has(c.inject[0])) Object.assign(c, { status: 'wired', reason: null });
       else c.reason = `UI_IN's code entry ${h8(UIIN_INJECT)} has no branch for 0x${fx(c.inject[0], 4)} on ${MODEL}`;
       continue;
     }
@@ -1775,7 +1786,7 @@ export class PlaySession extends N.NavSession {
         set_bit(this.images[g], b, bit, lever);
       }
     }
-    this.js_held = null; this.js_posted = null;
+    this.js_held = new Map(); this.js_posted = null;   // js_held: the direction held, by the selector's code
     this.play_log = [];
     this.notes = [];
     // a model whose touch driver is not modelled (MODEL_INFO.touch === false) or that has none (D.HAS_TOUCH) runs as
@@ -2001,6 +2012,7 @@ export class PlaySession extends N.NavSession {
       if (lab.sim.u32(wp) !== start || lab.sim.u32(rp) !== start) throw new PlayError('H-UIINRING: the ring init did not set the ring pointers');
       this.boot_key_bring_up();
     }
+    if (lab.scpu_link && JS_INIT && o.mutant !== 'no-jsinit') this.joystick_bring_up(JS_INIT);   // H-JSINIT
     // H-UIINSTART: UI_IN's start stage's A/D call after the module init, before the task starts, as the boot runs it
     if (native && this.ad_init && uiinInit().start && o.mutant !== 'no-uiinstart') this.uiin_start_bring_up(uiinInit().start);
     // H-ENCINIT: the encoder init after the start stage, as the boot's step calls them (src/lab/encoder.mjs); the
@@ -2557,6 +2569,25 @@ export class PlaySession extends N.NavSession {
     const { callback } = this.scpu_port;
     if (r.a0 !== runtime(callback)) throw new PlayError(`IRQ ${BOARD.scpu.events.irq} callback ${h8(disasm(r.a0))} registered from ${where(r.mdr)}: only UI_IN's (${h8(callback)}) is modelled`);
   }
+  // H-JSINIT (E134, E139; docs/hle-gaps/4.7.md 4.7.49; D): the joystick init, which UI_IN's module init stage calls right
+  // after the module init (E134 0x50108d52), then its start stage's half (0x50108d64), both natively from the lab task
+  // before UI_IN's task starts, each with a settle. The init sets the decoder's code table word and sends the sub-CPU
+  // the read 0xa1 (S-SCPUDEV answers); its completion sets the flag the start stage waits for, which then makes each
+  // selector's state of its byte. Checked: the word, one 0xa1 frame, every state 0 (at rest). The stages' other calls
+  // (the module init, the encoder's) stay out, as before (H-UIINRING)
+  joystick_bring_up(f) {
+    const lab = this.lab, dev = lab.scpu_dev, f0 = dev.frames.length, n = f.codes.length;
+    lab.call(f.init, null, null, null, 200000);
+    this.settle('H-JSINIT init');
+    // (E134's dial init's 0x21, sent before, may still be on its way: it is not the joystick's)
+    const frames = dev.frames.slice(f0), reply = lab.sim.read(f.reply, n).slice();
+    if (frames.filter((x) => x.cmd === '0x' + f.command.toString(16)).length !== 1) throw new PlayError(`H-JSINIT: after the joystick init ${h8(f.init)}: frames ${show(frames)}, not one 0x${f.command.toString(16)}`);
+    lab.call(f.start, null, null, null, 200000);
+    this.settle('H-JSINIT start');
+    const state = lab.sim.read(f.state, n), word = lab.sim.u32(f.word);
+    if (!word || state.some((x) => x !== 0)) throw new PlayError(`H-JSINIT: the code table word ${h8(f.word)} = ${h8(word)}, the reply ${bytesHex(reply)}, the states ${bytesHex(state)}: not every selector at rest`);
+    this.joystick_init = { word: h8(word), reply: bytesHex(reply), codes: f.codes.map((l) => l.map(hex)) };
+  }
   // H-UIINSCAN (UIIN_PORT_SCAN): the request natively from the lab task, then a settle; checked: one 0x88 frame, its
   // reply's busy byte 0, no errlog of PER_SCPU's, group 4's image (UI_IN's, through the producer) still the idle image,
   // so no code decoded
@@ -2983,16 +3014,18 @@ export class PlaySession extends N.NavSession {
     } else if (c.kind === 'inject') {                  // H-JSINJECT
       const [code, v_on, v_off] = c.inject;
       const values = [];
-      if (code === JS_DIR_CODE) {
-        // one direction at a time: a second direction pressed while one is held goes through the centre (8) first
-        if (action === 'down' && this.js_held !== cid) {
-          if (this.js_held !== null) { values.push(v_off); this.pressed.delete(this.js_held); }
+      if (code === JS_DIR_CODE || code === JS_DIR2_CODE) {
+        // one direction of a selector at a time: a second direction pressed while one is held goes through the centre
+        // (8) first
+        const held = this.js_held.get(code);
+        if (action === 'down' && held !== cid) {
+          if (held !== undefined) { values.push(v_off); this.pressed.delete(held); }
           values.push(v_on);
-          this.js_held = cid;
+          this.js_held.set(code, cid);
           this.pressed.add(cid);
-        } else if (action === 'up' && this.js_held === cid) {
+        } else if (action === 'up' && held === cid) {
           values.push(v_off);
-          this.js_held = null;
+          this.js_held.delete(code);
           this.pressed.delete(cid);
         }
       } else if ((action === 'down') !== this.pressed.has(cid)) {

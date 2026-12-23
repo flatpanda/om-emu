@@ -1470,7 +1470,8 @@ export function factsTests() {
   // the reference's MODELS entry gives is the body's to decide, given in its own entry with its evidence or read by a
   // rule (src/fw/ports.mjs FACTS), so a body does not run with a stand-in of its reference's left out unnoticed (E118
   // and E120 through E122 stopped at fact() on g4set, docs/model-survey.md finding 37). Not to decide: the firmware's
-  // identity and the port's own fields, the knobs not listed in `carry` and the stand-ins that are a body's own by
+  // identity (its sub-CPU image's digest, scpu_sha256, with it) and the port's own fields, the knobs not listed in
+  // `carry` and the stand-ins that are a body's own by
   // nature (src/fw/knobs.mjs: return_stubs, call_skips, vsync_alias_flags), ui_out, the lamps' module, which the lab
   // runs where the card's file system is native and needs it (E134; E125, ported through it, keeps S-CARD's card) and
   // where the AF beep asks it for its sound (E143), serv_main, the AF module's event service, which the lab runs where
@@ -1484,7 +1485,7 @@ export function factsTests() {
   // through it, by recFileInline (docs/model-survey.md findings 123, 131 to 136, 156), and engine, the image engine's
   // job facts, read in each body's own firmware where they were checked (E137, host/dspjob.mjs)
   const OWN = new Set(['name', 'bin', 'version', 'res_block', 'rom_len', 'rom_sha256', 'image_base', 'res_len', 'res_sha256',
-    'panels', 'card_fs', 'board', 'port_via', 'overrides', 'carry', 'checked', 'return_stubs', 'call_skips',
+    'scpu_sha256', 'panels', 'card_fs', 'board', 'port_via', 'overrides', 'carry', 'checked', 'return_stubs', 'call_skips',
     'vsync_alias_flags', 'ui_out', 'serv_main', 'res_nand', 'rec_native', 'engine', ...Object.keys(KNOBS)]);
   for (const [code, m] of Object.entries(MODELS)) {
     if (!m.port_via) continue;

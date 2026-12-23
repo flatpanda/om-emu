@@ -858,10 +858,10 @@ export class MenuLab extends T.TextDisplayLab {
     // power manager's 0x14 on the bodies whose sub-CPU image is the one its handler is read from (scpu_lle's digest
     // that image's: E143 and E146, which carries it byte for byte; docs/hle-gaps/4.7.md 4.7.6), and the battery check's
     // 0x11 on the bodies whose image's digest (scpu_lle's, else scpu_sha256) is one it is read from (E143, E146, E147;
-    // 4.7.19, 4.7.45)
+    // 4.7.19, 4.7.45), and the joystick init's 0xa1 on E134 and E139 by theirs (4.7.49)
     if (SCPU_BACKUP) {
       this.scpu_dev = this.scpu_native() ? this.scpu_m4(nvram)
-        : new ScpuDev(this.scpu_memory, { words: fact('scpu.words', [[2, 0]]), quiet: fact('scpu.quiet', []), sources: MODEL_INFO.scpu_lle?.sha256 === SOURCES_IMAGE || (MODEL_INFO.scpu_sources === 'A-SCPUSRC-1' && 'assumed'), battery: MODEL_INFO.scpu_lle?.sha256 ?? MODEL_INFO.scpu_sha256 ?? null, scan: this.scan_idle ?? SCAN_IDLE });
+        : new ScpuDev(this.scpu_memory, { words: fact('scpu.words', [[2, 0]]), quiet: fact('scpu.quiet', []), sources: MODEL_INFO.scpu_lle?.sha256 === SOURCES_IMAGE || (MODEL_INFO.scpu_sources === 'A-SCPUSRC-1' && 'assumed'), battery: MODEL_INFO.scpu_lle?.sha256 ?? MODEL_INFO.scpu_sha256 ?? null, joystick: MODEL_INFO.scpu_sha256 ?? null, scan: this.scan_idle ?? SCAN_IDLE });
       this.store_log.scpu_frames = this.scpu_dev.frames;
       this.scpu_link = new ScpuLink(this, this.scpu_dev);
       this.scpu_link.bring_up();

@@ -2141,6 +2141,48 @@ export function dialRows(img, ptr, table0) {
   return { lookup: 0x50000000 + found[0], rows: [...Array(n).keys()].map((k) => ({ code: u32(img, at + 8 * k), channel: img[at + 8 * k + 4] })) };
 }
 
+// The joystick init of a build whose multi-selectors hang on the sub-CPU (src/lab/play.mjs H-JSINIT; docs/hle-gaps/4.7.md
+// 4.7.49), from UI_IN's code entry (E143's 0x5014c12e by the port). The entry's first `call d16` after its last `cmp
+// imm16,d1; beq / bne` is the joystick decoder (E134 0x5010968f, E139 0x50110473), the decoder's first the code
+// lookup (E134 0x50109a29, E139 0x50110814), which walks N 12-byte entries {u32 press code, u32 direction code, u32}
+// through a pointer word. The one init of JS_INIT_FORM that stores the word (E134 0x5010947e, E139 0x5011029c, D) takes the
+// table by the core id from 8 pointers and sends the sub-CPU a read command (0xa1) for N bytes, one a selector; the
+// function after it, JS_START_FORM (E134 0x501094e6, E139 0x50110304, D), waits for the reply and turns each byte into the
+// selector's state. Returns {word, init, start, command, reply, state, codes: [[press, direction], ...]} (init and start
+// in disassembly notation), or null where the entry has no decoder or its lookup reads a table at a fixed address
+// (E143, E146: `add imm32,a0`). Throws where a word is read and the init or the start is not of these forms.
+const JS_LOOKUP_COUNT = 0x24, JS_VARIANTS = 8, JS_ENTRY = 12;
+const JS_CALL = [0xdd, null, null, null, null, null, null], JS_ABS = [null, null, null, null];
+const jsInitForm = (word) => [...JS_CALL, 0x14, 0x54, 0xfc, 0xdc, ...JS_ABS, 0xf3, 0x10, 0xfc, 0xdc, ...JS_ABS, 0xfc, 0x85, ...le32(word),
+  0x00, 0x85, 0x0a, ...JS_CALL, 0x3c, 0x50, 0x00, 0xfc, 0x82, ...JS_ABS, 0xfc, 0x82, ...JS_ABS, 0xfc, 0x82, ...JS_ABS, 0x2c, null, 0x00, 0xf8, 0x92, 0x04,
+  0x00, 0x42, 0x08, 0x42, 0x0c, 0x80, null, 0x42, 0x10, 0xfc, 0xcc, ...JS_ABS, 0x42, 0x14, 0xfc, 0xcc, ...JS_ABS, 0x42, 0x18, 0x00, 0x42, 0x1c, ...JS_CALL,
+  0xdf, 0x00, 0x20];
+const jsStartForm = (reply) => [0x00, 0xfc, 0x82, ...JS_ABS, 0x80, 0xff, 0x42, 0x04, 0xfc, 0xac, ...JS_ABS, 0x3c, 0x18, 0x20, 0x08, 0x85, 0x01, 0x95, 0x01,
+  ...JS_CALL, 0xfc, 0xdc, ...JS_ABS, ...JS_CALL, 0x08, 0x0c, 0xfc, 0xdd, ...JS_ABS, 0xdb, 0x16, 0xf1, 0xe8, 0xfc, 0xd0, ...le32(reply)];
+export function joystickInit(img, entry) {
+  const rule = 'joystickInit', call16 = (from, span) => { for (let o = from; o < from + span; o++) if (img[o] === 0xcd) return callAt(img, o).to; return null; };
+  const e = entry - 0x50000000;
+  let tail = null;
+  for (let o = e; o < e + 0x30; o++) if (img[o] === 0xfa && img[o + 1] === 0xc9 && [0xc8, 0xc9].includes(img[o + 4])) tail = o + 6;
+  const decoder = tail === null ? null : call16(tail, 0x10), lookup = decoder === null ? null : call16(decoder, 0x20);
+  if (lookup === null) return null;
+  let word = null;
+  for (let o = lookup; o < lookup + 0x12 && word === null; o++) if (img[o] === 0xfc && img[o + 1] === 0xa0) word = u32(img, o + 2);
+  if (word === null) return null;
+  if (img[lookup + JS_LOOKUP_COUNT] !== 0xa5) throw new Error(`${rule}: the lookup ${h8(0x50000000 + lookup)} of ${h8(word)} does not end in \`cmp N,d1\``);
+  const n = img[lookup + JS_LOOKUP_COUNT + 1], form = jsInitForm(word), o = oneAt(img, form, rule, `inits of the joystick table word ${h8(word)}`);
+  if (o === null) throw new Error(`${rule}: no init stores the joystick table word ${h8(word)}`);
+  const cmd = form.indexOf(0x2c), len = form.indexOf(0x80, cmd), command = img[o + cmd + 1], reply = u32(img, o + len + 6), start = o + form.length;
+  if (img[o + len + 1] !== n) throw new Error(`${rule}: the init ${h8(0x50000000 + o)} asks for ${img[o + len + 1]} bytes, its table has ${n} entries`);
+  const sf = jsStartForm(reply);
+  if (!bytesAt(img, start, sf)) throw new Error(`${rule}: the function ${h8(0x50000000 + start)} after the init is not the start stage that reads ${h8(reply)}`);
+  const { base } = imageBase(img), sel = u32(img, o + 11) - base, tables = [...Array(JS_VARIANTS).keys()].map((k) => u32(img, sel + 4 * k));
+  if (new Set(tables).size !== 1 || tables[0] < base || tables[0] - base + JS_ENTRY * n > img.length) throw new Error(`${rule}: the joystick tables ${tables.map(h8).join(', ')} are not one table in the image`);
+  const at = tables[0] - base;
+  return { word, init: 0x50000000 + o, start: 0x50000000 + start, command, reply, state: u32(img, start + sf.length - 14),
+    codes: [...Array(n).keys()].map((k) => [u32(img, at + JS_ENTRY * k), u32(img, at + JS_ENTRY * k + 4)]) };
+}
+
 // The touch panel's I2C write and read on a build whose driver traces them (fact 'touch', and through bin/port.mjs
 // the places of E143's TP_I2C_WRITE 0x501e4dfd and TP_I2C_READ 0x501e4f2a, src/lab/display.mjs, which trace nothing):
 // a function that logs "[TP_I2C] write start" / "[TP_I2C] read start" as its first call, `mov <name>,a0; call` a few

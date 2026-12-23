@@ -126,6 +126,16 @@
 // frame check, the record request and the sender to the MN, are E143's instruction for instruction but for the branch
 // targets, the log strings' addresses and the queue ids (the battery task's 59 for 60, the link's 51 for 52), so its
 // answer is E143's.
+// The multi-selectors (docs/hle-gaps/4.7.md 4.7.49, D both ends): E134's and E139's sub-CPUs, of other lineages, own them
+// (joystick.c). The MN's joystick init sends the read 0xa1 without data; the handler (E134 0x801195a, E139 0x800d0fc)
+// sets the module's report flag (E134 0x8011c24, E139 0x800d38a) and answers the scan's bytes, one a selector: two on
+// E134 (from 0x20024c26), one on E139 (from 0x20009ca4). A byte's bits 0..4 are the levels of the selector's five GIO
+// ports (E134 0x80119f4, E139 0x800d156), bit 0 the press, 1 where the line is high; the scan puts 0x1f with the
+// press line and the count released (E134 0x8011a5c, E139 0x800d1ae) and takes 0x1f for a selector at rest (E134
+// 0x8011bb4, E139 0x800d30c). The model answers every selector at rest (a model choice: nobody touches it). A change
+// while the flag is set goes to the MN as the message 0x22 with the same bytes (E134 0x8011c02, E139 0x800d368), the
+// raw producer of the MN's 0x1234..0x1237 (its handler E134 0x5010971d); the model posts none: the lab's rows enter
+// at UI_IN's code entry (H-JSINJECT). A body whose image is not one of JOYSTICK_IMAGES has its 0xa1 refused.
 import { FirmwareError } from './hle.mjs';
 import { bytesHex } from '../util/bytes.mjs';
 
@@ -155,6 +165,12 @@ export const SOURCES_IMAGE = '2d930ac588014c250391d6af3a49fe7372852fc5eafbac5d2a
 export const BATTERY_IMAGES = new Map([
   [SOURCES_IMAGE, { body: 'E143', handler: 0x80150a5, task: 0x8019a2d }],
   ['9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377', { body: 'E147', handler: 0x8014349, task: 0x80185b1 }],
+]);
+// the sub-CPU images the multi-selectors' path is read from, by sha256 (MODELS scpu_sha256), with the bytes 0xa1 answers
+const JOYSTICK = 0xa1, JOYSTICK_REST = 0x1f;
+export const JOYSTICK_IMAGES = new Map([
+  ['dbe849ba727d546f2cb56f3d3b05a3d8d046090caf8a7375328a3510f7d473f0', { body: 'E134', handler: 0x801195a, selectors: 2 }],
+  ['0f0f90933d52df1e7fccc410b5b3f3a34ebfcebd385c94a4f960d599b43a0d09', { body: 'E139', handler: 0x800d0fc, selectors: 1 }],
 ]);
 const blankSources = () => SOURCE_SLOTS.map(() => ({ inserted: SOURCE_UNKNOWN, second: SOURCE_UNKNOWN }));
 // the port scan's inputs, by the GIO port the scan reads (0x80128e0) and the result bit it gives (D)
@@ -261,8 +277,9 @@ export class ScpuDev {
   // memory: an ScpuMemory; body: {words: the backup words the body uses, [index, byte]; quiet: its writes without
   // an effect (facts scpu.words, scpu.quiet); sources: whether its sub-CPU's image is the one the power manager's
   // 0x14 is read from (E143's), without which that command is refused; battery: the sub-CPU image's sha256 when it is
-  // one of BATTERY_IMAGES, without which the 0x11 is refused (by default E143's with sources)}
-  constructor(memory, { words, quiet, sources = false, battery = sources === true ? SOURCES_IMAGE : null, scan = SCAN_IDLE }) {
+  // one of BATTERY_IMAGES, without which the 0x11 is refused (by default E143's with sources); joystick: the same of
+  // JOYSTICK_IMAGES, without which the 0xa1 is refused}
+  constructor(memory, { words, quiet, sources = false, battery = sources === true ? SOURCES_IMAGE : null, scan = SCAN_IDLE, joystick = null }) {
     this.memory = memory;
     this.words = words;
     this.takesSources = sources === true;
@@ -297,6 +314,7 @@ export class ScpuDev {
     this.offArg = 0;                         // mode 1's second byte, kept by the 0x85 handler (the task's +21)
     this.scan = { ...SCAN_IDLE, ...scan };   // the port scan's input levels (USB_IDLE's choice of PC13)
     this.scanReport = false;                 // the scan's report enabled (by a 0x88 read)
+    this.selectors = Array(JOYSTICK_IMAGES.get(joystick)?.selectors ?? 0).fill(JOYSTICK_REST);   // the multi-selectors' bytes
     this.sources = blankSources();           // the power manager's two slots: the two bytes it keeps of each
     this.log = [];                           // the sub-CPU's own events: messages, power states (text)
   }
@@ -571,7 +589,7 @@ export class ScpuDev {
   size(cmd, data, n, name) { if (data.length !== n) this.fail(`${name} (${hx(cmd)}) with ${data.length} data bytes: its senders send ${n}`); }
   unknown(cmd, data) {
     const h = HANDLERS.get(cmd);
-    return this.fail(`command ${hx(cmd)} (data ${bytesHex(data)}): not modelled (${h ? `the sub-CPU's handler ${hx(h, 7)}; ` : 'no handler in the sub-CPU\'s table; '}only 0x85, 0x01 / 0x81, 0x06 / 0x86, 0x88, 0x82 of the scan's ports${this.takesSources ? ', 0x12 {5}, 0x14 and 0x11 of slot 0' : this.battery ? ', 0x12 {5} and 0x11 of slot 0' : ' and 0x12 {5}'}${this.quiet.size ? ` and the body's quiet ${[...this.quiet].map((c) => hx(c)).join(', ')}` : ''} are)`);
+    return this.fail(`command ${hx(cmd)} (data ${bytesHex(data)}): not modelled (${h ? `the sub-CPU's handler ${hx(h, 7)}; ` : 'no handler in the sub-CPU\'s table; '}only 0x85, 0x01 / 0x81, 0x06 / 0x86, 0x88, 0x82 of the scan's ports${this.takesSources ? ', 0x12 {5}, 0x14 and 0x11 of slot 0' : this.battery ? ', 0x12 {5} and 0x11 of slot 0' : ' and 0x12 {5}'}${this.quiet.size ? ` and the body's quiet ${[...this.quiet].map((c) => hx(c)).join(', ')}` : ''} are${this.selectors.length ? ', and 0xa1' : ''})`);
   }
   // the register a word request {index, ..., byte} names, refused unless the body uses it
   word(data) {
@@ -651,6 +669,10 @@ export class ScpuDev {
       this.size(cmd, data, 0, 'port scan');
       this.scanReport = true;
       return new Uint8Array([this.scanResult(), 0]);
+    }
+    if (cmd === JOYSTICK && this.selectors.length) {                        // the selectors' bytes, at rest
+      this.size(cmd, data, 0, 'multi-selectors');
+      return Uint8Array.from(this.selectors);
     }
     return this.unknown(cmd, data);
   }

@@ -1867,6 +1867,17 @@ if (take("unnamed body keys")) {
   BODYKEY_BODIES.forEach((m, i) => { if (rs[i].status !== 0) (rs[i].stdout + rs[i].stderr).trim().split('\n').filter(Boolean).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); });
   bad += bk.bad.length + failed.length;
 }
+// E134's and E139's multi-selectors (H-JSINIT, S-SCPUDEV's 0xa1; test_joystick.mjs, docs/hle-gaps/4.7.md 4.7.49): the
+// rule and the sub-CPU's image, the AF target moved as by the arrows; E143's units here, each body in its own process
+if (take("the sub-CPU's multi-selectors")) {
+  const { joystickUnits, JS_BODIES } = await import('../test/test_joystick.mjs');
+  const runs = JS_BODIES.map((m) => spawnPool(process.execPath, [new URL('../test/test_joystick.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } }));
+  const ju = await joystickUnits(), rs = await Promise.all(runs);
+  console.log(`the sub-CPU's multi-selectors: E143 units ${ju.checks - ju.bad.length}/${ju.checks}; ${JS_BODIES.map((m, i) => `${m} ${rs[i].status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  ju.bad.forEach((x) => console.log('  ', x));
+  JS_BODIES.forEach((m, i) => { if (rs[i].status !== 0) (rs[i].stdout + rs[i].stderr).trim().split('\n').filter(Boolean).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); });
+  bad += ju.bad.length + rs.filter((r) => r.status !== 0).length;
+}
 // UI_IN's module init natively (H-UIININIT, S-WAKEFACTOR; test_uiininit.mjs): its calls from its bytes, the key
 // table at the power button's factor; a start and MENU, down, OK, MENU the same as with S-BOOTKEY's path; the default
 // start with no cable. E143 here, E146 and E147 each in a process of its own (docs/hle-gaps/4.7.md 4.7.23)

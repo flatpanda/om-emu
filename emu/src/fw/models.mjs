@@ -1152,6 +1152,9 @@ export const MODELS = {
     // at 0x50051013 and 0x50051020 pass index 2, byte 0 (D); port_scan false: no port-scan request of E143's shape
     // in the image (X: a byte scan for 0x5005d36a's head finds none; its sub-CPU is another lineage, with keys)
     scpu: { words: [[2, 0]], quiet: [], port_scan: false },
+    // the SCPU block's sha256 (file offset 0x06880000, docs/om1-scpu-spec.md section 2; not in unpacked/E139, read from
+    // fw/): the image S-SCPUDEV's 0xa1 is read from (src/lab/scpudev.mjs JOYSTICK_IMAGES)
+    scpu_sha256: '0f0f90933d52df1e7fccc410b5b3f3a34ebfcebd385c94a4f960d599b43a0d09',
     overrides: {
       '0x5005b424': { to: '0x50051e16', why: 'PER_SCPU\'s task entry (src/lab/scpulink.mjs PER_SCPU_TASK), which the map from E144 (whose PER_SCPU differs) pairs with a generic table walker at 0x50051cbc: 0x50051e16 runs the reset check 0x5005360d (pin 57 pulsed when the cause is 0 or 8) and the init 0x50051eb2 (block flag, the IRQ 320 callback, pin 77\'s mode, handler and enable, pin 76 = 1, the 0x85 {2} send 0x5005364e), then loops on PER_SCPU_RECEIVE through the table machine with event 11 deferred outside states 0 and 2 (0x50051e25..0x50051e8b), as E143\'s 0x5005b424 (D)' },
       '0x50002b5d': { to: '0x500022c3', why: 'the GIO init\'s slot reset (src/lab/scpulink.mjs GIO_SLOTS), which the map places inside another function (0x50001e0e): 0x500022c3 writes 255 and five zero words to each of the 232 slot states from 0xa26bb79c, the free mark the mode function 0x5004c5ee takes a slot by (0x5004c948), as E143\'s 0x50002b5d for its 325 (D)' },
@@ -1246,8 +1249,12 @@ export const MODELS = {
     // completion and nothing waiting for it (0x50109328..0x50109342, D; its meaning is ?); port_scan false: no
     // port-scan request of E143's shape in the image (X: a byte scan for 0x5005d36a's head finds none)
     scpu: { words: [[23, 0]], quiet: [0x21], port_scan: false },
+    // the SCPU block's sha256 (file offset 0x07400000, docs/om1-scpu-spec.md section 2; not in unpacked/E134, read from
+    // fw/): the image S-SCPUDEV's 0xa1 is read from (src/lab/scpudev.mjs JOYSTICK_IMAGES)
+    scpu_sha256: 'dbe849ba727d546f2cb56f3d3b05a3d8d046090caf8a7375328a3510f7d473f0',
     overrides: {
       '0x5002bfb9': { to: '0x500302c9', why: 'the queue bind tables\' init (H-QUEUEBIND): the call the boot makes between its marks "QIS" and "QIE", the clear form (src/fw/facts.mjs queueBindInit, test_queuebind.mjs; D); the map gave 0x50002ad1, not that call\'s target (bin/port.mjs all, 2026-12-14)' },
+      '0x5014e374': { to: '0x50109a26', why: 'the joystick decoder publish return, not paired by the map: the decoder 0x5010968f posts through 0x50109872 and 0x5010993e, whose last call, at 0x50109a1f, is the publisher 0x500228b0 with d1 0, a0 0, as E143\'s 0x5014e36d and E139\'s 0x50110803 (D; X: test_joystick)' },
       '0x5005b424': { to: '0x500527ef', why: 'PER_SCPU\'s task entry (src/lab/scpulink.mjs PER_SCPU_TASK), which neither map places right: 0x500527ef runs the reset check 0x50053f90 (pin 57 pulsed when the cause is 0 or 8) and the init 0x5005288b (pins 77 and 76 as E139\'s, the 0x85 {2} send 0x50053fd1), then loops on PER_SCPU_RECEIVE through the table machine (0x500527fe..0x50052864), as E139\'s 0x50051e16 and E143\'s 0x5005b424 (D)' },
       '0x50002b5d': { to: '0x50001ce5', why: 'the GIO init\'s slot reset (src/lab/scpulink.mjs GIO_SLOTS), which neither map places: 0x50001ce5 writes 255 and five zero words to each slot state from 0xa28a1e30, the free mark the mode function 0x5004cff0 takes a slot by, as E139\'s 0x500022c3 (D)' },
       '0x50023bab': { to: '0x5021050d', why: 'the EVF vtotal getter (display.mjs DEVICE.evf), which neither map places (E139\'s is the direct map\'s alignment 0x50021641): after the retf at 0x5021050a, `movbu (0x62316834),d1; mov 819,d2; cmp 1,d1` with 787 for mode 1 and 900 for a 20000 us period read through 0x50210666, as E139\'s 0x50021641 (D)' },

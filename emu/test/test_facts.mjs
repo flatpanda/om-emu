@@ -62,8 +62,8 @@ import { FAMILIES, UNKNOWN, mergeBoard, boardOf } from '../src/fw/board.mjs';
 import { MODELS, romPath, resPath } from '../src/fw/models.mjs';
 import { PORTS, FACTS } from '../src/fw/ports.mjs';
 import { KNOBS } from '../src/fw/knobs.mjs';
-import { nameTable, SettingNameError } from '../src/fw/setnames.mjs';
-import { block2, settingNames } from '../host/setnames.mjs';
+import { nameTable, records72, checkIds72, descriptorLists, defaultValues, SettingNameError, DESCRIPTORS_E143, DEFAULTS_E143 } from '../src/fw/setnames.mjs';
+import { block2, mainBlock, settingNames } from '../host/setnames.mjs';
 import { buttonMap, eventTable, evEventTable, defaultsTable, ButtonMapError } from '../src/fw/buttons.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
@@ -1358,19 +1358,21 @@ const E143_FACTS = {
 // counted up to MODE_LABEL_PLAT_END, the next one COUNT_STB_LIGHT on each); for the 72-byte form (docs/hle-gaps/4.6.md
 // 4.6.23) {offset of the first record (MODE_DRIVE's id word), count of records, record: 72} (X, 2026-12-14: a walk of
 // the records from MODE_DRIVE less 4 to the first that holds no name, their ids strictly rising) and `ids`, what
-// host/setnames.mjs takes of the table (checkIds72 against the body's descriptor DB): [the names taken, the highest id
-// taken] (X, 2026-12-14: a name only where the DB's evidence around its id is for it; MODE_RESET_TYPE, the table's
-// 10003, not taken on any of them: on E129 the DB holds its list at 10002), or the record id of the run that fails on
-// E132 and E137, whose ids are not the store's; null where the rule refuses (E120, E140, E142 and E145 hold no
+// host/setnames.mjs takes of the table (checkIds72 against the body's descriptor DB and default table): [the names
+// taken, the highest id taken] (X, 2026-12-22: a name only where the evidence around its id is for it; MODE_RESET_TYPE,
+// the table's 10003, not taken on any of them: on E129 and E132 the DB holds its list at 10002). `defaults`: of the
+// records the DB alone takes with a default other than 0 and 1, [those whose list holds the default of their id, all of
+// them], the default table a second witness the DB-only choice does not read (X; at the id plus one at most half).
+// `values`: how many settings have value names (docs/hle-gaps/4.6.md 4.6.24), none on E130 and E133; null where the rule refuses (E120, E140, E142 and E145 hold no
 // MODE_DRIVE)
 const NAMES_FOUND = {
-  E147: { offset: 0x28803F0, count: 2343 }, E146: { offset: 0x28803F0, count: 2226 }, E143: { offset: 0x28C03F0, count: 2205 },
-  E148: { offset: 0x18403F0, count: 2352 }, E144: { offset: 0x1C403F0, count: 1966 }, E139: { offset: 0x20403F0, count: 1948 },
-  E134: { offset: 0x20403F0, count: 1912 }, E133: { offset: 0x1A003E0, count: 1676 }, E130: { offset: 0x1A003E0, count: 1676 },
-  E137: { offset: 0x1EC0400, count: 1298, record: 72, ids: 226 }, E125: { offset: 0x1E80400, count: 1331, record: 72, ids: [903, 1451] },
-  E129: { offset: 0x1940400, count: 501, record: 72, ids: [294, 1482] }, E132: { offset: 0x1940400, count: 501, record: 72, ids: 463 },
-  E118: { offset: 0x1214400, count: 886, record: 72, ids: [608, 892] },
-  E122: { offset: 0x13C0400, count: 1116, record: 72, ids: [723, 1109] },
+  E147: { offset: 0x28803F0, count: 2343, values: 1470 }, E146: { offset: 0x28803F0, count: 2226, values: 1292 }, E143: { offset: 0x28C03F0, count: 2205, values: 1271 },
+  E148: { offset: 0x18403F0, count: 2352, values: 1272 }, E144: { offset: 0x1C403F0, count: 1966, values: 1245 }, E139: { offset: 0x20403F0, count: 1948, values: 1247 },
+  E134: { offset: 0x20403F0, count: 1912, values: 1261 }, E133: { offset: 0x1A003E0, count: 1676, values: null }, E130: { offset: 0x1A003E0, count: 1676, values: null },
+  E137: { offset: 0x1EC0400, count: 1298, record: 72, ids: [185, 233], defaults: [41, 46], values: 152 }, E125: { offset: 0x1E80400, count: 1331, record: 72, ids: [921, 1451], defaults: [214, 214], values: 820 },
+  E129: { offset: 0x1940400, count: 501, record: 72, ids: [301, 1482], defaults: [81, 81], values: 264 }, E132: { offset: 0x1940400, count: 501, record: 72, ids: [206, 621], defaults: [35, 36], values: 184 },
+  E118: { offset: 0x1214400, count: 886, record: 72, ids: [625, 892], defaults: [148, 148], values: 560 },
+  E122: { offset: 0x13C0400, count: 1116, record: 72, ids: [770, 1109], defaults: [159, 159], values: 693 },
   E120: null, E140: null, E142: null, E145: null,
 };
 
@@ -1439,10 +1441,19 @@ export function factsTests() {
     try { blk = block2(code).body; } catch (e) { if (e instanceof SettingNameError && / is here: /.test(e.message)) continue; throw e; }
     let got;
     try { got = nameTable(blk); } catch (e) { if (!(e instanceof SettingNameError)) throw e; got = null; }
-    const { ids, ...want } = NAMES_FOUND[code] ?? { ids: undefined };
+    const { ids, defaults, values, ...want } = NAMES_FOUND[code] ?? {};
     ok(same(got, NAMES_FOUND[code] === null ? null : want), `${code}: nameTable ${hx(got)}, found ${hx(NAMES_FOUND[code])}`);
+    if (values !== undefined) {
+      const n = settingNames(code);
+      ok((n.values?.size ?? null) === values && n.valueName(24, 3) === (values === null ? null : 'MODE_EXPOSE_PROGRAM') && n.valueName(24, 0x7fff) === null, `${code}: value names of ${n.values?.size} settings (${n.valuesError}), want ${values}; MODE_EXPOSE 3 ${n.valueName(24, 3)}`);
+    }
     if (ids === undefined) continue;
-    // the 72-byte form: [names taken, the highest id taken], or refused at the run the scan found; where taken,
+    const img = mainBlock(code), at_ = (a) => PORTS[code][a], recs = records72(blk, got), dflt = defaultValues(img, MODELS[code].image_base, at_(DEFAULTS_E143));
+    const byDb = checkIds72(recs, descriptorLists(img, MODELS[code].image_base, at_(DESCRIPTORS_E143)));
+    const held = (d) => { const l = recs.filter((q) => byDb.has(q.id) && q.kind === 1 && q.values.length > 1 && dflt(q.id + d) > 1); return [l.filter((q) => q.values.some((x) => (x & 0xffff) === (dflt(q.id + d) & 0xffff))).length, l.length]; };
+    const at0 = held(0), at1 = held(1);
+    ok(same(at0, defaults) && 2 * at1[0] <= at1[1], `${code}: the DB's ids hold their default in ${at0.join(' of ')}, want ${defaults.join(' of ')}; at the id plus one ${at1.join(' of ')}, want at most half`);
+    // the 72-byte form: [names taken, the highest id taken], with
     // MODE_DRIVE 0, MODE_EXPOSE 24 and MODE_SLEEP 32 named and MODE_RESET_TYPE refused as not confirmed at 10003
     let took;
     try {
@@ -1452,10 +1463,9 @@ export function factsTests() {
       else if (!(rt instanceof SettingNameError && /names MODE_RESET_TYPE at id 10003, which its descriptor DB does not confirm there/.test(rt.message))) took = `MODE_RESET_TYPE ${rt?.message ?? n.id('MODE_RESET_TYPE')}`;
     } catch (e) {
       if (!(e instanceof SettingNameError)) throw e;
-      took = e.message.match(/records from id (\d+) .*their ids are not the store's/)?.[1] ?? e.message;
-      if (/^\d+$/.test(took)) took = Number(took);
+      took = e.message;
     }
-    ok(same(took, ids), `${code}: the 72-byte table ${typeof took === 'number' ? `refused from ${took}` : JSON.stringify(took)}, want ${typeof ids === 'number' ? `refused from ${ids}` : `${ids[0]} names taken, to id ${ids[1]}`}`);
+    ok(same(took, ids), `${code}: the 72-byte table ${JSON.stringify(took)}, want ${ids[0]} names taken, to id ${ids[1]}`);
   }
   // mergeBoard: one level deep, hand over family, a fact given both ways refused, UNKNOWN reads throw
   const fam = { a: 1, t: { x: 1, y: 2 }, u: UNKNOWN, v: { w: UNKNOWN, z: 3 } };

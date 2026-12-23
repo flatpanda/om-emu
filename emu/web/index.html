@@ -342,7 +342,7 @@ const setnameLookup = async () => {
   if (!ARGS.debug_api) return;
   try {
     const d = await (await PP.api('/api/debug', { op: 'setting', setting: s.id })).json();
-    if ($('setname-q').value.trim() === q) a.textContent = d.ok === false ? `id ${s.id} · ${s.name ?? '-'} · ${d.error?.message}` : `id ${s.id} · ${s.name ?? '-'} = ${d.setting.value} (${d.setting.hex})`;
+    if ($('setname-q').value.trim() === q) a.textContent = d.ok === false ? `id ${s.id} · ${s.name ?? '-'} · ${d.error?.message}` : `id ${s.id} · ${s.name ?? '-'} = ${d.setting.value} (${d.setting.hex}${d.setting.value_name ? `, ${d.setting.value_name}` : ''})`;
   } catch (e) { /* the id and name stay */ }
 };
 $('setname-q').onchange = setnameLookup;

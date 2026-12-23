@@ -1604,7 +1604,7 @@ if (take("scripted session")) {
 }
 // the firmware's setting names (test_setnames.mjs): the rule's units, then a session resolving names on E143 here and
 // on E146, E147 and E122 (the 72-byte form) in processes of their own (MODE_MOVIE is 44, E122's MODE_EXPOSE 24, 897's
-// name the body's, an unknown name refused)
+// name the body's, an unknown name refused; each value's own name)
 if (take("setting names")) {
   const { setnamesUnits, setnamesSession } = await import('../test/test_setnames.mjs');
   const othersRun = Promise.all(['E146', 'E147', 'E122'].map(async (m) => {

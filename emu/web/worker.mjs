@@ -48,7 +48,7 @@
 import { labFirmware, labNand } from '../src/fw/labfw.mjs';
 import { extractSource, decodeExtract } from '../src/fw/nand.mjs';
 import { expandImage, expandBlobs } from '../src/fw/expand.mjs';
-import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
+import { MODEL, MODEL_INFO, IMAGE_BASE, A } from '../src/fw/model.mjs';
 import { createHash } from '../src/util/sha256.mjs';
 import { PatchRefused, readPatchText, applyPatches, patchLayout } from '../src/fw/patch.mjs';
 import { Player } from '../src/lab/player.mjs';
@@ -65,7 +65,7 @@ import { browserNvram } from './nvram.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { memoryCard, cardSectors, cardGiB } from '../src/lab/sdcard.mjs';
 import { binSettingNames } from './setnames.mjs';
-import { SettingNameError } from '../src/fw/setnames.mjs';
+import { SettingNameError, DESCRIPTORS_E143, DEFAULTS_E143 } from '../src/fw/setnames.mjs';
 
 const wallClock = () => (performance.timeOrigin + performance.now()) / 1000;
 const post = (m, transfer = []) => postMessage(m, transfer);
@@ -91,7 +91,9 @@ async function firmware(file, { cache = true } = {}) {
     const nand = await labNand(read, fw.blocks, createHash, fw.res_load);
     lap('nand');
     let names = null, namesError = null;
-    try { names = await binSettingNames(read, fw.blocks, { model: MODEL, source: file.name }); } catch (e) {
+    // (the main code block as the .BIN holds it: the value names' index, and the check of the older bodies' ids)
+    const main = { image: fw.rom, base: IMAGE_BASE, descriptors: A(DESCRIPTORS_E143), defaults: A(DEFAULTS_E143) };
+    try { names = await binSettingNames(read, fw.blocks, { model: MODEL, source: file.name, main }); } catch (e) {
       if (!(e instanceof SettingNameError)) throw e;
       namesError = e.message;
     }

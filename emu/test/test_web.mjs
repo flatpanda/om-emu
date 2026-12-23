@@ -803,11 +803,12 @@ export async function workerTests() {
         const sm = await req(14, 'POST', '/api/debug', { op: 'setting', setting: 'MODE_MOVIE' });
         const si = await req(15, 'POST', '/api/debug', { op: 'setting', setting: 44, read: false });
         const sx = await req(16, 'POST', '/api/debug', { op: 'setting', setting: 'MODE_NOPE' });
+        const sx3 = await req('16v', 'POST', '/api/debug', { op: 'setting', setting: 'MODE_EXPOSE' });
         if (!snp || snp.error !== null || snp.source !== path.basename(bin) || snp.count !== snp.names?.length || snp.names[44] !== 'MODE_MOVIE' || snp.names[0] !== 'MODE_DRIVE' || snp.names.at(-1) !== 'MODE_LABEL_PLAT_END' ||
-          sm?.doc?.setting?.id !== 44 || sm.doc.setting.name !== 'MODE_MOVIE' || !Number.isInteger(sm.doc.setting.value) || !(sm.doc.steps > 0) ||
+          sm?.doc?.setting?.id !== 44 || sm.doc.setting.name !== 'MODE_MOVIE' || !Number.isInteger(sm.doc.setting.value) || sx3?.doc?.setting?.value !== 3 || sx3.doc.setting.value_name !== 'MODE_EXPOSE_PROGRAM' || !(sm.doc.steps > 0) ||
           JSON.stringify(si?.doc?.setting) !== '{"id":44,"name":"MODE_MOVIE"}' ||
           sx?.doc?.ok !== false || !/setting MODE_NOPE: E143 has no setting named MODE_NOPE \(its table: \d+ names/.test(sx.doc.error?.message ?? '')) {
-          bad.push(`worker: the setting names: progress ${JSON.stringify(snp && { ...snp, names: snp.names?.length })}, by name ${JSON.stringify(sm?.doc)?.slice(0, 200)}, by id ${JSON.stringify(si?.doc)?.slice(0, 200)}, unknown ${JSON.stringify(sx?.doc)?.slice(0, 200)}`);
+          bad.push(`worker: the setting names: progress ${JSON.stringify(snp && { ...snp, names: snp.names?.length })}, by name ${JSON.stringify(sm?.doc)?.slice(0, 200)}, by id ${JSON.stringify(si?.doc)?.slice(0, 200)}, unknown ${JSON.stringify(sx?.doc)?.slice(0, 200)}, MODE_EXPOSE ${JSON.stringify(sx3?.doc)?.slice(0, 200)}`);
         }
         // the Card panel's routes in the Worker: the card the firmware formatted at the start (FAT32), read with
         // refs/fat.mjs (web/cardfiles.mjs as env.cardView); the session's options as the Worker hosts them

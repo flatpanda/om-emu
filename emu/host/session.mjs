@@ -346,7 +346,7 @@ export function expectFails(e, got) {
   }
   if (e.what === 'setting') {
     const r = got.setting(e.id ?? e.setting);
-    return (r.value === e.value) === (e.op === '=') ? null : `setting ${r.id}${r.name ? ` (${r.name})` : ''} reads ${r.value}, want ${e.op === '=' ? '' : 'anything but '}${e.value}`;
+    return (r.value === e.value) === (e.op === '=') ? null : `setting ${r.id}${r.name ? ` (${r.name})` : ''} reads ${r.value}${r.value_name ? ` (${r.value_name})` : ''}, want ${e.op === '=' ? '' : 'anything but '}${e.value}`;
   }
   if (e.what === 'card') return got.card(e.path) ? null : `no ${e.path} on the card`;
   if (e.what === 'standin') return got.standins.includes(e.name) ? null : `${e.name} is not among the stand-ins in use`;
@@ -783,10 +783,11 @@ export async function openSession(o = {}) {
         Object.assign(rec, { path: x.path, exif: x.fields });
       } else if (st.kind === 'expect') {
         const e = st.expect;
+        let read = null;                           // what expect:setting: read, for its record
         const why = expectFails(e, { gui: pl?.session ? (pl.publish_status(), pl.status_doc.gui_name ?? null) : null, mem: memHex,
           card: (p) => find(p), exif: (p) => exifOf(p)?.fields ?? null, standins: pl ? pl.stand_ins_in_use() : [],
-          setting: (v) => debugOp('setting', { setting: v }).setting });
-        if (e.what === 'setting') rec.setting = { id: e.id, name: e.name };
+          setting: (v) => (read = debugOp('setting', { setting: v }).setting) });
+        if (e.what === 'setting') rec.setting = { id: e.id, name: e.name, ...(read ? { value: read.value, value_name: read.value_name ?? null } : {}) };
         rec.expect = e.what;
         if (why !== null) fail(rec, `expect failed: ${why}`);
       } else {
@@ -819,8 +820,8 @@ export async function openSession(o = {}) {
         if (st.kind === 'token' && HARNESS_TOKEN.test(st.token)) harness.push({ step: rec.step, token: st.token });
         // play's GET: and SET: (by id or by name): the setting with its name, and what the Player's record read
         if (st.kind === 'token' && st.setting && rec.ok) {
-          const got = last?.record?.get ?? last?.record?.set ?? null;
-          rec.setting = { id: st.setting.id, name: st.setting.name, ...(got ? { value: got.read_back ?? got.value } : {}) };
+          const got = last?.record?.get ?? last?.record?.set ?? null, value = got ? got.read_back ?? got.value : null;
+          rec.setting = { id: st.setting.id, name: st.setting.name, ...(got ? { value, value_name: namesOr()?.valueName(st.setting.id, value) ?? null } : {}) };
         }
       }
     } catch (e) {

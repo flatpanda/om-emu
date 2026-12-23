@@ -74,8 +74,10 @@
 //                           gives them}; non-mutating
 //   setting {setting, read?}  a setting by id or by the firmware's own name (src/fw/setnames.mjs; the names from the
 //                           host's settingNames(), the body's block 2): {setting: {id, name (null for an id the
-//                           table does not name), value, hex}, steps} with value the settings getter's answer (the lab's GETTER, run
-//                           as call runs it, so also at a debug stop); read false: the id and name only. A name the body does
+//                           table does not name), value, hex, value_name}, steps} with value the settings getter's answer (the lab's
+//                           GETTER, run as call runs it, so also at a debug stop) and value_name the firmware's name for
+//                           it (3 of MODE_EXPOSE: MODE_EXPOSE_PROGRAM; null where it has none or the host has no
+//                           names); read false: the id and name only. A name the body does
 //                           not have, or any name on a host that offers no names or says why it has none (the
 //                           browser's Worker booted from its cache), is refused
 //   call {fn, ...}          a firmware function run natively through the lab's harness, its hooks and stand-ins
@@ -497,7 +499,7 @@ export class LiveDebug {
     if (this.watches.some((w) => w.action === 'stop')) throw new BadRequest('setting: a stopping watchpoint is armed (the getter runs as call runs it): give it action \'log\' or clear it');
     const r = runCall(this.lab, this.dbg, callSpec({ fn: GETTER, regs: { d0: s.id }, limit: 100000 }), { atStop: this.at !== null });
     const d0 = Number(r.regs.d0) >>> 0;
-    return { setting: { id: s.id, name: s.name, value: d0 | 0, hex: hex8(d0) }, steps: r.steps };
+    return { setting: { id: s.id, name: s.name, value: d0 | 0, hex: hex8(d0), value_name: names?.valueName(s.id, d0 | 0) ?? null }, steps: r.steps };
   }
   _tasks() {
     const nk = this.lab.nk, sim = this.sim, running = sim.u32(nk.kcb(96)), out = [];

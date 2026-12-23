@@ -32,6 +32,9 @@ the server's rights: the card, settings and picture files a call names, and the 
 | `om_screenshot` | the display as a PNG picture, kept in `file` if given |
 | `om_status` | the model, the GUI state, the panels, the texts drawn, the errors so far, the stand-ins in use |
 | `om_keys` | the keys, dials and switches of the running model, with the body's own names for them |
+| `om_setting` | reads a setting by id or name, writes it with `value`, or lists those whose name holds `query` |
+| `om_mem` | reads `length` bytes at `address`, or writes `hex` there |
+| `om_port` | the running model's address for each E143 address the lab uses |
 | `om_stop` | closes the camera and writes its card and settings files |
 
 ## Using it
@@ -62,4 +65,7 @@ What to know when reading the answers:
 - **`drawn_text` is what the firmware drew, not what is on the display.** It is every string drawn since the GUI state
   last changed, in the order last drawn; one drawn over since is still in it. The picture shows what is up.
 - **Lab time moves only by the tokens.** Nothing happens between the calls; give an animation or a recording a `wait:`.
+- **A write is yours, not the firmware's.** `om_setting` with a `value` skips the checks of the camera's menus, and
+  `om_mem` with `hex` changes memory under the running firmware: what the camera does afterwards may be something it
+  never does. The names of settings are read from the model's `.BIN`; without it, use the ids.
 - `break:` needs its following tokens in the same script, so it is refused here; `trace:` works.

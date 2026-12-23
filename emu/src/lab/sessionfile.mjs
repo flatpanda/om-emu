@@ -1,0 +1,114 @@
+// The session as one file a user can attach to a report (the players' Save session, GET /api/session-log,
+// src/lab/player.mjs session_log): session.json's document (Player.session_doc) as bin/play.mjs --replay reads it, made
+// for giving away. Only what is named here goes into it:
+//   - the options that move the lab (SAVED_ARGS): no output directory, replay path, port or other host option;
+//   - the inputs without the page's id, its count and its clock (PAGE_FIELDS), which a replay does not read;
+//   - a patch overlay's summary with its files' names, not their paths; not the patch itself;
+//   - the kept state each session started from (S-NVRAM, src/lab/nvramdoc.mjs) with the host's local time then: the
+//     camera's settings as they were, whatever was entered in its menus among them. A replay needs it;
+//   - of the card only its capacity and whether it was blank: its files are not in the document.
+// An error's text is left out (it may name a file of the host), and so are environment variables: the lens stand-in and
+// the lens model, which can come from one, are recorded as the options they are.
+// And what --replay refuses of a log that names its model, options or missing inputs (replay*Refusal; the others are
+// player.mjs's). Pure: no host APIs.
+import { MODEL, MODEL_INFO } from '../fw/model.mjs';
+import { MODELS } from '../fw/models.mjs';
+import { show } from '../util/show.mjs';
+
+export const SESSION_FORMAT = 'om-emu session', SESSION_VERSION = 1;
+// the play options a session depends on, with their defaults (host/playcli.mjs ACTIONS; test_sessionlog.mjs compares)
+export const SAVED_ARGS = Object.freeze({ lang: 'en', device: 'tft', a15: 'auto', start: 'shooting', tab: '7,1,1', idle: 'wall', touch: 'gui',
+  us_clock: 'lab', hdmi: 'off', audio: 'auto', rotate: 'auto', take: 'auto', cpu2: 'auto', irq: 'any', cpu3: 'auto', cpu1: 'auto', time: 'machine',
+  insn_ns: null, camapp: 'auto', play_native: 'auto', creative_dial: null, held: Object.freeze([]), no_bgdraw: false, compose: 'boundary', debug_api: false,
+  x_mutant: null });
+const PAGE_FIELDS = ['client', 'cseq', 't_client'];
+// session_doc's fields that go into the file as they are
+const AS_IS = ['model', 'firmware', 'stand_ins', 'assumptions_in_use', 'lens_model', 'patch_audit', 'nvram', 'carried', 'card_out', 'card', 'card2', 'inputs_dropped', 'cpu_faults'];
+const NOT_COMPARED = ['idle', 'time', 'camapp', 'debug_api'];     // a replay's own (idle), player.mjs's refusals, one-sided
+
+const isDict = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+const fileName = (p) => String(p).split(/[/\\]/).at(-1);
+export const firmwareDoc = (code = MODEL) => ({ bin: MODELS[code].bin, version: MODELS[code].version });
+const called = (code, fw) => `${code}${MODELS[code] ? ` (${MODELS[code].name})` : ''}${fw?.version ? ` firmware ${fw.version}` : ''}`;
+
+export function savedArgs(a) {
+  return Object.fromEntries(Object.entries(SAVED_ARGS).map(([k, d]) => [k, a[k] ?? d]));
+}
+// an option as play.mjs's command line gives it; [] for its default
+function optionWords(k, v) {
+  if (same(v, SAVED_ARGS[k])) return [];
+  const opt = `--${k.replaceAll('_', '-')}`;
+  if (v === true) return [opt];
+  return Array.isArray(v) ? v.flatMap((x) => [opt, String(x)]) : [opt, String(v)];
+}
+// a patch summary (src/fw/patch.mjs applyPatches) with each file's name in place of its path, wherever a text gives it
+export function patchNames(patch) {
+  const files = [...patch.files].sort((x, y) => y.length - x.length);
+  const text = (s) => files.reduce((t, f) => t.replaceAll(f, fileName(f)), s);
+  const walk = (v) => (typeof v === 'string' ? text(v) : Array.isArray(v) ? v.map(walk)
+    : isDict(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v);
+  return walk(patch);
+}
+// the command that plays the file back, FILE in its place
+function replayCommand(doc) {
+  const words = Object.entries(doc.args).flatMap(([k, v]) => (k === 'idle' ? [] : optionWords(k, v)));
+  return [...(doc.lens ? [`OM_EMU_LENS=${doc.lens}`] : []), 'node emu/bin/play.mjs --model', doc.model, ...words, ...(doc.lens_model ? ['--lens', doc.lens_model] : []),
+    '--replay FILE'].join(' ') + (doc.patch ? ` (and the session's --patch or --main file: ${doc.patch.files.join(', ')})` : '');
+}
+// a slot's card at the first session's start ({sectors, blank}: Storage.card_start) as the log keeps it
+export const cardDoc = (c) => (c.blank ? c : { ...c, note: 'the card was not blank: its files are not in this document, and a replay starts with a blank card of its capacity' });
+
+// base: Player.session_doc()'s document; end: {phase, entry (the log's last entry, at the moment of the save: --replay
+// runs on to it; null with no session), lens ('stand-in' when S-LENS took the native lens's place, else null)}
+export function sessionFile(base, end) {
+  const doc = { format: SESSION_FORMAT, version: SESSION_VERSION, replay: null, phase: end.phase, args: savedArgs(base.args) };
+  for (const k of AS_IS) if (base[k] !== undefined) doc[k] = base[k];
+  if (base.patch) doc.patch = patchNames(base.patch);
+  if (end.lens) doc.lens = end.lens;
+  doc.inputs = [...base.inputs, ...(end.entry ? [end.entry] : [])].map((e) => ({ ...e, input: Object.fromEntries(Object.entries(e.input).filter(([k]) => !PAGE_FIELDS.includes(k))) }));
+  doc.replay = replayCommand(doc);
+  return doc;
+}
+
+// The document of a --replay file named *.json, or null (a session.jsonl, or a file replayEntries refuses)
+function documentOf(file, text) {
+  const name = String(file).split('/').at(-1);
+  if (!name.endsWith('.json') || name === '.json') return null;
+  try { const doc = JSON.parse(text); return isDict(doc) ? doc : null; } catch { return null; }
+}
+// The reason to refuse a --replay of another model's log, or of another firmware release's, or null. A log that names
+// no model (a session.jsonl, a session.json made before 2026-12-23) is not checked.
+export function replayModelRefusal(file, text) {
+  const doc = documentOf(file, text);
+  if (typeof doc?.model !== 'string') return null;
+  if (doc.model !== MODEL) return `--replay ${file}: the session ran on ${called(doc.model, doc.firmware)}: refused on ${called(MODEL, MODEL_INFO)} (give --model ${doc.model})`;
+  const bin = doc.firmware?.bin;
+  if (typeof bin === 'string' && bin !== MODEL_INFO.bin) return `--replay ${file}: the session ran on ${called(MODEL, doc.firmware)} (${bin}): refused on firmware ${MODEL_INFO.version} (${MODEL_INFO.bin})`;
+  return null;
+}
+// The reason to refuse a --replay of a log without its first inputs (the Player keeps the last 20,000), or of a saved
+// session (SESSION_FORMAT) under other options than its own, or null: a: this run's options, lens: its lens option
+// ('native' or 'stand-in'). A session.json's options are its user's to give again, as before.
+export function replayFileRefusal(file, text, a, lens) {
+  const doc = documentOf(file, text);
+  if (doc === null) return null;
+  if (doc.inputs_dropped) return `--replay ${file}: the first ${show(doc.inputs_dropped)} inputs of the session are not in it (the player keeps the last 20,000): refused, the rest does not repeat the session (its session.jsonl, where the play server wrote one, has them all)`;
+  if (doc.format !== SESSION_FORMAT) return null;
+  if (doc.version !== SESSION_VERSION) return `--replay ${file}: a saved session of version ${show(doc.version)}, not ${SESSION_VERSION}: refused`;
+  const run = savedArgs(a), args = savedArgs(isDict(doc.args) ? doc.args : {});
+  const other = Object.keys(SAVED_ARGS).filter((k) => !NOT_COMPARED.includes(k) && !same(args[k], run[k]));
+  if (args.debug_api && !run.debug_api) other.push('debug_api');
+  const why = other.map((k) => { const w = optionWords(k, args[k]); return w.length ? w.join(' ') : `no --${k.replaceAll('_', '-')}`; });
+  if ((doc.lens === 'stand-in') !== (lens === 'stand-in') && MODEL_INFO.lens_native) why.push(doc.lens === 'stand-in' ? 'OM_EMU_LENS=stand-in' : 'no OM_EMU_LENS=stand-in');
+  return why.length ? `--replay ${file}: the session ran with ${why.join(', ')}: refused with other options (give them as its replay field does)` : null;
+}
+// The cards a log's first session started with, {card, card2} ({sectors, blank} or null), so that a replay starts with blank
+// ones of their capacities; note: what a card that was not blank means for the replay, or null
+export function replayCards(file, text) {
+  const doc = documentOf(file, text);
+  const of = (c) => (isDict(c) && Number.isSafeInteger(c.sectors) ? { sectors: c.sectors, blank: c.blank !== false } : null);
+  const card = of(doc?.card), card2 = of(doc?.card2);
+  const kept = [[card, 'first'], [card2, 'second']].filter(([c]) => c && !c.blank).map(([, n]) => n);
+  return { card, card2, note: kept.length ? `the card in the ${kept.join(' and the ')} slot was not blank when the session began and its files are not in the log: the replay starts with a blank one, so what depends on them (playback, file numbers, the space left) differs` : null };
+}

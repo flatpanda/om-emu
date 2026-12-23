@@ -201,12 +201,14 @@ export class Storage {
     this.s = session; this.lab = session.lab; this.f = f;
     this.host = this.lab.env.card ?? null;
     this.card = this.host ? this.host.open() : new SdCard();
+    this.card_start = { sectors: this.card.sectors, blank: this.card.data.size === 0 };    // before the insertion's format (the session log)
     if (this.host?.out) this.card.remove(); else this.card.insert();
     // the second slot (f.slots: a body with its facts), empty unless the host gives its card (env.card2: {open() ->
     // SdCard or null, save(card)}) or the Player's card input puts one in (put_card); its own state, as the first
     // slot's below (inserted: held(), its mount request sent and no removal since)
     this.second = f.slots ? { host: this.lab.env.card2 ?? null, card: null, mounted: false, removals: 0, insertions: 0, formatted: false, dcf: null,
       next_file: null, drive_status: null, inserted: false } : null;
+    this.card2_start = session.card2 ? { sectors: session.card2.sectors, blank: session.card2.data.size === 0 } : null;
     if (this.second) this.put_card(session.card2 ?? null);         // (the session opened the host's, play.mjs)
     this.port_commands = [0, 0];   // S-SDCARD: the commands of each port
     this.pins = null;              // the card-detect pins' levels the lab wrote (f.slots), checked at each later write

@@ -19,7 +19,8 @@ import { RuntimeError, ValueError } from '../src/lab/errors.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { Tables } from '../src/lab/play.mjs';
-import { replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayLensRefusal, lensAsked, replayNvramRecord } from '../src/lab/player.mjs';
+import { replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayLensRefusal, lensAsked, lensOption, replayNvramRecord } from '../src/lab/player.mjs';
+import { replayModelRefusal, replayFileRefusal, replayCards } from '../src/lab/sessionfile.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { nvramChoice, fileNvram } from './nvram.mjs';
 import { PlayApi } from '../src/lab/playapi.mjs';
@@ -201,6 +202,13 @@ export async function main(argv) {
   if (a.replay) {
     try { replayText = fs.readFileSync(a.replay, 'utf8'); } catch { /* the Player's read raises it */ }
   }
+  // a log of another model or firmware release, one without its first inputs, and a saved session under other options
+  // (src/lab/sessionfile.mjs, the Player's too)
+  const whyFile = replayText === null ? null : replayModelRefusal(a.replay, replayText) ?? replayFileRefusal(a.replay, replayText, a, lensOption({}));
+  if (whyFile !== null) {
+    report(`${PROG}: ${whyFile}`);
+    return 1;
+  }
   if (a.replay && !patches) {
     const why = replayText === null ? null : replayPatchRefusal(a.replay, replayText, null);
     if (why !== null) {
@@ -345,6 +353,8 @@ export async function main(argv) {
   say(`play: ${url}`);
   say(a.replay === null ? nv.line : replayNvram ? `play: --replay: each session starts from the kept state its log records (S-NVRAM, in memory)${nv.envIgnored ? '; OM_EMU_NVRAM ignored' : ''}`
     : `play: --replay: the log kept no state, a blank camera at each start (S-SETSAVE)${nv.envIgnored ? '; OM_EMU_NVRAM ignored' : ''}`);
+  const cardNote = replayText === null ? null : replayCards(a.replay, replayText).note;
+  if (cardNote) say(`play: --replay: ${cardNote}`);
   say('Ctrl+C to quit');
   let worker = null, second = false;
   const probe = installMemProbe(process.env.OM_HOST_MEM, wallClock, { isolate: 'main' });   // OM_HOST_MEM: main isolate (worker sampled in host/labworker.mjs)

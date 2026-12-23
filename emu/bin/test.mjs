@@ -2017,6 +2017,17 @@ if (take("the WB and ISO brackets (E143, E146, E147)")) {
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
   }
 }
+// the image engine's job at S2 of a sequential and of an AE bracket (test_dspeng.mjs; docs/hle-gaps/4.6.md 4.6.26): the
+// AF second stage's request from CPU 1, its end through the firmware's handler and callbacks, the stop after it; the
+// controls: a single picture asks for none, no unit, no second end of the capture
+if (take("the image engine's AF job at S2 of a sequential (E143)")) {
+  const runs = ['sequential', 'bracket', 'single', 'no-device', 'no-second-end'].map((c) => [c, spawnPool(process.execPath, [new URL('../test/test_dspeng.mjs', import.meta.url).pathname, '--case', c], { env: { ...process.env, OM_EMU_MODEL: 'E143' } })]);
+  for (const [c, run] of runs) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(lines.find((l) => /^the image engine, /.test(l)) ?? `the image engine, ${c}: FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${c}: ${l.trim()}`)); bad += 1; }
+  }
+}
 // H-SERVSTART over 8 full shots under control camapp 3 (test_servmain.mjs; E143's default, E146 and E147 with camapp
 // 3): SERV_MAIN takes the AF module's four events of each shot, so the fifth and later shots record; its control (the
 // mutant no-servstart) stops at the send to the full queue 253: the fifth S1's, the fourth shot's last on E143's native
@@ -2716,6 +2727,7 @@ if (take("test-pure's firmware-free halves")) {
   const { disptaskUnits } = await import('../test/test_disptask.mjs');
   const { cores1Units } = await import('../test/test_cpu1.mjs');
   const { cicUnits } = await import('../test/test_raw.mjs');
+  const { dspengUnits } = await import('../test/test_dspeng.mjs');
   for (const [label, r] of [
     ['session call token units (host/session.mjs)', callTokenUnits()],
     ['S-CAMFE control plane units', camFeUnits()],
@@ -2732,6 +2744,7 @@ if (take("test-pure's firmware-free halves")) {
     ['interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits()],
     ['interrupt routes against E143\'s bytes (src/fw/irqroute.mjs)', irqRouteFirmware()],
     ['the RAW codec\'s register file (S-CIC)', cicUnits()],
+    ['the image engine\'s register file (S-DSPENG)', dspengUnits()],
   ]) {
     console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

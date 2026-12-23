@@ -352,6 +352,10 @@ const STILL = {
   // readout's steps (0x60359714), the electronic one's in the capture's (0x6035ad24), after 0x40000 (D; E146 and E147
   // the same tables). The other one sent as well logs 0x25002003 (X)
   capture: { from: A(0x503B89F7), type: 1, events: [[0xB00, 1], [0x100, 0x20], [0x100, 0x2000], [0x100, 0x40000], [0x100, 0x400, [2, 0x8]], [0xB00, 2], [0x500, 2], [0x600, 2], [0x700, 2], [0xC00, 2], 'completion'] },
+  // the capture's one more event where its packet has a second output (docs/hle-gaps/4.6.md 4.6.26): StlTake sets bit 3
+  // of the wait byte where the packet's words +12 and +16 are both not 0 (0x503b89ce..0x503b89dd; 0xcf in a sequential
+  // or a bracket, X), and only the slot 0x300's bit 2 clears it, as the other ends then posting token 30 at 0 (0x503b8dfc)
+  capture_second: { wait: A(0x62A4AF7A), bit: 8, event: [0x300, 2], before: 0x500 },
   readout: { from: A(0x503B8F7B), type: 6, events: [[0x100, 0x100], [0x100, 0x400, [0, 0x80]], 'completion'] },
   // the same request at the end of a burst (HsContEnd, 0x62a4af8a 4: readout_kind): that state waits on token 35 (word
   // 1's 0x20) too, which the packet types 5 and 6 post at bit 0x20 (0x503b8a94), in the request's mask (0x503b8f21)
@@ -1048,6 +1052,7 @@ export class TakeProbe {
     const rq = this.still_capture_open(), x = STILL.exposure;
     if (!rq) throw new TakeError('S-TAKEPIC: the capture\'s end with no open StlTake capture request');
     if (!rq.exposed) for (const at of [x.exposed, x.running]) this.lab.sim.write(rq.rec + at, pack('<I', ms));
+    if (!rq.exposed) this.capture_second_end(rq);
     if (rq.dark && !rq.exposed) { rq.exposed = true; this.still_events(rq); return true; }
     rq.ended = true;
     this.still_events(rq, rq.dark ? rq.dark.frame : rq.events);
@@ -1072,6 +1077,17 @@ export class TakeProbe {
     if (!rq?.open || rq.exposed || rq.stop) return;
     rq.stop = type;
     this.camapp.takepic_open_stop(STILL.stop[type]);
+  }
+  // S-TAKEPIC: a capture request with a second output (STILL.capture_second) also gives that output's end; without it
+  // TAKE_MAIN waits for it with no error and the session takes no further picture (the mutant no-second-end, the control)
+  capture_second_end(rq) {
+    const sim = this.lab.sim, S = STILL.capture_second, [ev, bit] = S.event, n = ev >> 8;
+    if (!(sim.read(S.wait, 1)[0] & S.bit) || this.s.opts.mutant === 'no-second-end') return;
+    const slot = sim.u32(rq.q + 76 + 4 * (n - 1)) >>> 0, mask = sim.u32(rq.q + 128 + 4 * (n - 1)) >>> 0;
+    if (!slot || !(mask & bit)) throw new TakeError(`S-TAKEPIC: TAKE_MAIN waits for the capture's event ${h8(ev)}, whose slot is ${h8(slot && disasm(slot))} with the mask ${h8(mask)}`);
+    rq.events = [...rq.events];
+    rq.events.splice(rq.events.findIndex((e) => e[0] === S.before), 0, S.event);
+    this.log.push(['still', `S-TAKEPIC: the capture request ${h8(rq.q)} has a second output: its end ${h8(ev)} bit ${bit} too`]);
   }
   // S-TAKEAE (the header's StlTake paragraph): TAKE_EXPOSE's 0x601 with a callback at the parameter's +48: called after
   // the step (calls, no argument read by 0x503b7176)

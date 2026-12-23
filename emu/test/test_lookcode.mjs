@@ -35,15 +35,15 @@
 //                      level (their code against their own definition); a glowing frame at levels 1 and 5, one with a
 //                      pitch wider than the row, one of four cell rows whose glow fades down the rows, a frame too
 //                      bright (left alone), a dark one, levels 0 and 6 (refused); the cache flush hl_run makes is the
-//                      patch's own (H-PATCHFLUSH). The lab's limits, as controls: a record whose bus address is outside
+//                      patch's own (H-PATCHFLUSH). The lab's limit, as a control: a record whose bus address is outside
 //                      main DRAM goes through the firmware's window mapper, whose own flush the lab does not list
-//                      (that call is refused, naming the stock caller, and the session goes on); one in the bus
-//                      window's present segment is read through the window's cached view, which the lab does not map
-//                      (an access fault)
+//                      (that call is refused, naming the stock caller, and the session goes on). One in the bus
+//                      window's present segment is read through the window's cached view, DRAM of the lab's since the
+//                      E143 family's 512 MiB (src/fw/facts.mjs mmDramSize), with no mapper: the call returns
 //                    Pokes: only the calls' writes into their own scratch, put back. What the called code wrote stays,
 //                    as after any call: their state bytes in their code block (the texture flag, the request and the
 //                    context they remember, which point into the scratch) are left as the last call set them, and the
-//                    two controls end inside their pass, before it frees its three blocks. No shot follows them here.
+//                    control ends inside their pass, before it frees its three blocks. No shot follows them here.
 //   node emu/test/test_lookcode.mjs [--units] [--session]   (OM_EMU_MODEL=E147 OM_CADUCEUS=CHECKOUT for the session)
 //
 // E147 facts used (D, the stock block; notation; run-time = notation + 0x10021020): the work-list builder 0x50497cd7
@@ -485,11 +485,12 @@ export async function lookcodeSession() {
       const again = pass('a bright spot, level 5, after the refusal', 1984, 64, 1984, SPOT, 5);
       if (again) ok(again.changed === runs[1]?.changed && against(again).first === null, `the session goes on after the refused call: the same frame again, ${again.changed} bytes changed`);
       // a buffer in the bus window's present segment needs no mapper: their pass reads its rows through the window's
-      // cached view, 0x40000000 below the window, which the lab does not map
+      // cached view, 0x40000000 below the window, DRAM of the lab's (an access fault until 2026-11-23, when the lab's
+      // DRAM ended at 0xb8000000)
       const seg = parseInt(rd(WINREG, 4).slice(6, 8), 16), bus = ((seg << 27) + 0x07000000) >>> 0, view = (bus - 0x40000000) >>> 0;
       const near = call('hl_run on a buffer in the bus window\'s segment', { fn: HL, frame: B.hlFrame, regs: { a0: 'scratch', d0: 3 }, scratch: 64, limit: 20000000, mem: record(hex([bus & 0xff, (bus >> 8) & 0xff, (bus >> 16) & 0xff, bus >>> 24]), 64, 64, 64) }, true);
-      ok(seg === 0x17 && near && !near.ok && near.error?.type === 'CallFault' && near.error.detail?.fault === 2 && (near.error.detail.stderr ?? []).some((l) => l.includes(`address=${h8(view)}`)),
-        `control: a buffer in the window's present segment (${h8(seg << 27)}, bus ${h8(bus)}) is read through the window's cached view, which the lab does not map: an access fault at ${h8(view)}: ${JSON.stringify(near?.error?.message ?? near?.end)} ${JSON.stringify(near?.error?.detail?.stderr)}`);
+      ok(seg === 0x17 && near?.ok && near.end === 'return',
+        `a buffer in the window's present segment (${h8(seg << 27)}, bus ${h8(bus)}) is read through the window's cached view (${h8(view)}), and the call returns: ${JSON.stringify(near?.error?.message ?? near?.end)} ${JSON.stringify(near?.stubs)}`);
       // the cache flushes hl_run made are listed as the patch's own
       const e = failed ? null : s.step('expect:standin:H-PATCHFLUSH');
       if (e) ok(e.ok, `the stand-ins in use list H-PATCHFLUSH after their halation pass's flushes: ${e.error ?? 'listed'}`);

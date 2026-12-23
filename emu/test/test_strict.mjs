@@ -14,10 +14,19 @@
 //                  (cache-stale-read, once), a cached and an uncached store over it written back by K-CFLUSH and by an
 //                  eviction (cache-lost-write); controls: a flush between, a cached store in place of the uncached
 //                  one, strict without the model; the log's cache range and doc; strictCache
+//                  The rules (paletteSetter, stockRules, strictRanges' end): on a synthetic block with the palette
+//                  setter and a table of two palettes, the setter read, none and two and a table without a palette
+//                  handled; its store into a palette allowed, and reported past the palettes, for another instruction,
+//                  and on patched bytes; the span ended at a preload row's destination inside it, a patch's bytes past
+//                  it kept
+//   strictRules    (the stock blocks unpacked) the rules on each body: PALETTES palettes, the in-place `.data` pieces of
+//                  IN_PLACE, the image's end of IMAGE_ENDS with nothing but 0xFF from the head's library copy on
 //   strictSession  (the stock blocks; each model in a child bin/session.mjs, four at once) STOCK_SESSIONS on E143,
 //                  E146, E147, E142 and E139 and MORE_SESSIONS (movie mode and a recording; a walk over the menu's
-//                  pages) on E143, E146, E147 and E139 with --strict on: no new site, and accesses allowed (the
-//                  allowlist is what keeps them quiet); a patch the
+//                  pages) on E143, E146, E147 and E139, and the first of them on the 14 other bodies, with --strict on:
+//                  no new site, and accesses allowed (the allowlist is what keeps them quiet; none on the E118 family,
+//                  which needs none); on E144 and E118 a patched store into the image reported, and on E144 a patched
+//                  store in the palette setter and a call of the stock setter past its palettes; a patch the
 //                  test writes on E142 (routines in section 1's 0xFF tail called by the call op): issue #48's read of
 //                  the init word 0x6025aa98 (init-read, copied to 0x61fc27d8), a byte store into section 3's range
 //                  (image-store) and a misaligned word load (misaligned, the call faulting), each on patched bytes;
@@ -61,6 +70,48 @@ export function scriptsOf(model) {
   return all.map((x) => x.split(' ').filter((t) => !(NO_EVF.has(model) && t === 'eye')));
 }
 
+// The other bodies, each on the first stock script
+export const RULE_MODELS = ['E144', 'E148', 'E134', 'E137', 'E140', 'E125', 'E145', 'E133', 'E130', 'E129', 'E132', 'E118', 'E122', 'E120'];
+
+// What the rules read per body (X): palettes named by the setter's table; the in-place .data; the image's end
+const PALETTES = { E143: 130, E146: 130, E147: 130, E144: 61, E148: 136, E139: 60, E134: 59, E137: 59, E142: 59, E140: 59, E125: 59, E145: 59, E133: 59, E130: 59, E129: 59, E132: 59 };
+const IN_PLACE = {
+  E143: [[0x6034d000, 0x60379fc0], [0x60391800, 0x60398bd4], [0x6039a000, 0x603ad6d4]],
+  E146: [[0x6034d000, 0x6037cde0], [0x60391800, 0x60398bd4], [0x6039a000, 0x603ad6d4]],
+  E147: [[0x60357000, 0x60387094], [0x6039b800, 0x603a2bd4], [0x603a4000, 0x603b76d4]],
+};
+const IMAGE_ENDS = { E118: 0x61150fe0, E120: 0x61150fe0, E122: 0x61170fe0 };
+export async function strictRules() {
+  const bad = [];
+  let checks = 0, bodies = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODELS, romPath } = await import('../src/fw/models.mjs');
+  const { paletteSetter, inPlaceData, resetHead } = await import('../src/fw/facts.mjs');
+  const { expandImage } = await import('../src/fw/expand.mjs');
+  const { boardOf } = await import('../src/fw/board.mjs');
+  const { strictRanges } = await import('../src/lab/strict.mjs');
+  for (const [model, m] of Object.entries(MODELS)) {
+    const file = path.join(EMU, '..', romPath(m));
+    if (!fs.existsSync(file)) continue;
+    bodies++;
+    const base = m.image_base, end = base + m.rom_len, preload = boardOf(model).preload;
+    const raw = expandImage(new Uint8Array(fs.readFileSync(file)), { base, preload: [] }), img = expandImage(raw, { base, preload, expanded: true });
+    const p = paletteSetter(img);
+    ok((p?.palettes.length ?? 0) === (PALETTES[model] ?? 0) && (p?.palettes ?? []).every(([lo, hi], i, a) => lo >= base && hi <= end && hi - lo === 1024 && (i === 0 || lo >= a[i - 1][1])),
+      `${model}: ${p?.palettes.length ?? 'no'} palettes, want ${PALETTES[model] ?? 'none'}, apart and inside the block`);
+    const d = inPlaceData(raw).map((c) => [c.start, c.end]);
+    ok(JSON.stringify(d) === JSON.stringify(IN_PLACE[model] ?? []), `${model}: in-place .data ${d.map((x) => x.map(h8).join('..')).join(' ')}`);
+    const { stores } = strictRanges({ base, end, preload }), want = IMAGE_ENDS[model] ?? end;
+    ok(stores.length === 1 && stores[0].lo === base && stores[0].hi === want, `${model}: the image's span ends ${h8(stores[0].hi)}, want ${h8(want)}`);
+    if (want !== end) {
+      const lib = resetHead(raw).library.image, from = lib[0] + lib[1];
+      const at = raw.findIndex((x, i) => i >= from && x !== 0xff);
+      ok(base + from < want && at === -1, `${model}: 0xFF from the library copy's end ${h8(base + from)} to the file's end (${at === -1 ? 'yes' : `not at ${h8(base + at)}`})`);
+    }
+  }
+  return { checks, bad, bodies };
+}
+
 export async function strictUnits() {
   const bad = [];
   let checks = 0;
@@ -69,7 +120,8 @@ export async function strictUnits() {
   const mem = await import('../src/core/mem.mjs');
   const { IMAGE_BASE } = await import('../src/fw/model.mjs');
   const { StrictLog, strictRanges, strictOn, strictCache, strictLine, allowed, STRICT_CLASSES, STRICT_CACHE_CLASSES } = await import('../src/lab/strict.mjs');
-  const { STRICT_ALLOW } = await import('../src/fw/strict-allow.mjs');
+  const { STRICT_ALLOW, stockRules } = await import('../src/fw/strict-allow.mjs');
+  const { paletteSetter } = await import('../src/fw/facts.mjs');
 
   // the machine: a synthetic block at the lab's image base; `mov d0,(a0)` at +0x100, `mov (a0),d0` at +0x110,
   // `movhu (a0),d0`'s word cousin is not needed: a misaligned word load is `mov (a0),d0` with an odd a0
@@ -207,6 +259,37 @@ export async function strictUnits() {
     const C = log([], null, 2);
     for (let k = 0; k < 4; k++) { pc = B + 0x200 + k; C.report('store', B + 0x4000, 4, 'w', 0); }
     ok(C.doc().findings.length === 2 && C.doc().dropped === 2 && strictLine(C.doc()).endsWith('2 more site(s) not kept'), `the cap: ${JSON.stringify(C.doc())}`);
+    // the rules on a synthetic stock block: the reset jump (imageBase), the palette setter at +0x1000, its table at
+    // +0x2000 of a null row, two palettes at +0x3000 and +0x4000 (each its words, then its object) and a null row
+    const pal = new Uint8Array(SIZE).fill(0xff), SET = 0x1000, TAB = 0x2000, W0 = 0x3000, W1 = 0x4000;
+    pal.set([0xfc, 0xdc, ...le(B + 0xa5), 0xf0, 0xf4], 0x82);
+    pal.set([0x1c, 0x54, 0xfc, 0xdd, ...le(B + TAB), 0xf3, 0x91, 0x1d, 0xf8, 0x25, 0x04, 0x55, 0xf3, 0xc5, 0xde, 0x00, 0x00], SET);
+    pal.set([0, B + W0 + 0x400, B + W1 + 0x400, 0].flatMap(le), TAB);
+    for (const w of [W0, W1]) pal.set([256, B + w].flatMap(le), w + 0x400);
+    const ps = paletteSetter(pal);
+    ok(ps.at === code(SET) && ps.store === code(SET + 15) && ps.table === B + TAB && JSON.stringify(ps.palettes) === JSON.stringify([[B + W0, B + W0 + 0x400], [B + W1, B + W1 + 0x400]]), `paletteSetter: ${JSON.stringify(ps)}`);
+    const none = pal.slice(), two = pal.slice(), empty = pal.slice();
+    none[SET + 16] = 0xc4; two.copyWithin(0x1800, SET, SET + 20); empty.set(le(0), TAB + 4);
+    ok(paletteSetter(none) === null && stockRules(none).length === 0 && throws(() => paletteSetter(two), /2 palette setters/) && throws(() => paletteSetter(empty), /names no palette/), 'paletteSetter: none read as null, two refused, a table without a palette refused');
+    const ruled = (ranges = null) => {
+      const l = new StrictLog({ model: 'T' });
+      l.arm({ rom: ranges ? pal.slice() : pal, base: B, end: B + SIZE, patchRanges: ranges, stock: ranges ? pal : null });
+      return l;
+    };
+    const at = (l, o, to) => { pc = B + o; l.report('store', B + to, 4, 'w', 1); };
+    const Q = ruled();
+    at(Q, SET + 15, W0); at(Q, SET + 15, W1 + 0x3fc);
+    ok(Q.doc().findings.length === 0 && Q.doc().allowed[0]?.n === 2, `the setter's store into its palettes allowed: ${JSON.stringify(Q.doc())}`);
+    at(Q, SET + 15, W0 + 0x400); at(Q, SET + 11, W0); at(Q, 0x1100, W0);
+    ok(Q.doc().findings.map((x) => `${x.disasm} ${x.addr}`).join() === [[SET + 15, W0 + 0x400], [SET + 11, W0], [0x1100, W0]].map(([o, a]) => `${h8(code(o))} ${h8(B + a)}`).join(),
+      `control: past a palette's words, another instruction of the setter, and another function: each reported: ${JSON.stringify(Q.doc().findings)}`);
+    const QP = ruled([[SET + 14, 3]]);
+    at(QP, SET + 15, W0);
+    ok(QP.doc().findings.length === 1 && QP.doc().findings[0].patched === true && QP.doc().allowed.length === 0, `control: the setter's store on patched bytes reported, into a palette too: ${JSON.stringify(QP.doc())}`);
+    // the span's end: a preload row's destination inside the file, and a patch's bytes past it
+    const cut = (changed) => strictRanges({ base: B, end: B + SIZE, preload: [[0x8000, 0x100, B + 0x30000], [0x9000, 0x100, 0x61000000]], changed }).stores.map((x) => [x.lo - B, x.hi - B]);
+    ok(JSON.stringify(cut(null)) === JSON.stringify([[0, 0x30000]]) && JSON.stringify(cut([[0x100, 4], [0x2fffe, 4], [0x38000, 8]])) === JSON.stringify([[0, 0x30000], [0x30000, 0x30002], [0x38000, 0x38008]]),
+      `strictRanges: the image ends at a preload row's destination inside it, a patch's bytes past it kept: ${JSON.stringify(cut([[0x100, 4], [0x2fffe, 4], [0x38000, 8]]))}`);
   } finally { mem.ctx.pc = pc0; mem.ctx.insns = ins0; mem.ctx.mdr = mdr0; }
   // strictOn
   ok(strictOn('on', {}) && !strictOn('off', { OM_STRICT: '1' }) && strictOn(undefined, { OM_STRICT: '1' }) && strictOn(undefined, { OM_STRICT: 'on' }) && !strictOn(undefined, {}) && !strictOn(undefined, { OM_STRICT: '0' }),
@@ -217,7 +300,7 @@ export async function strictUnits() {
   // the allowlist's shape
   const KINDS = new Set([...STRICT_CLASSES, ...STRICT_CACHE_CLASSES]);
   const shape = Object.entries(STRICT_ALLOW).flatMap(([model, list]) => list.filter((e) => !KINDS.has(e.kind) || (!e.at && !e.addr) || (e.at && !(e.at[0] < e.at[1])) || (e.addr && !(e.addr[0] < e.addr[1])) || !(e.why?.length > 8)).map((e) => `${model} ${JSON.stringify(e)}`));
-  ok(shape.length === 0 && SESSION_MODELS.every((k) => STRICT_ALLOW[k]?.length), `the allowlist's entries: ${shape.join('; ')}`);
+  ok(shape.length === 0, `the allowlist's entries: ${shape.join('; ')}`);
   ok(SESSION_MODELS.every((m) => scriptsOf(m).length === (m === 'E142' ? 2 : 4) && scriptsOf(m).every((t) => !t.includes('MOVIE') && !(NO_EVF.has(m) && t.includes('eye'))))
     && scriptsOf('E147')[2].includes('switch:still_movie=1') && scriptsOf('E139')[2].includes('switch:mode_dial=2'), 'the stock scripts per model');
   return { checks, bad };
@@ -251,17 +334,17 @@ export async function strictSession() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODELS, romPath } = await import('../src/fw/models.mjs');
   // the stock sessions: no new site, some accesses allowed (OM_STRICT_JOBS at once, default 4)
-  const runs = SESSION_MODELS.flatMap((model) => scriptsOf(model).map((tokens, i) => ({ model, i, tokens })));
+  const runs = [...SESSION_MODELS.flatMap((model) => scriptsOf(model).map((tokens, i) => ({ model, i, tokens }))), ...RULE_MODELS.map((model) => ({ model, i: 0, tokens: scriptsOf(model)[0] }))];
   const queue = [...runs], jobs = Math.max(1, Number(process.env.OM_STRICT_JOBS) || 4);
   await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length) { const r = queue.shift(); r.s = await sessionAsync(r.model, ['--strict', 'on', ...(r.model === 'E143' ? ['--camapp', '1'] : [])], r.tokens); } }));
-  for (const model of SESSION_MODELS) {
+  for (const model of [...SESSION_MODELS, ...RULE_MODELS]) {
     let allowedN = 0;
     for (const { i, s } of runs.filter((r) => r.model === model)) {
       const st = s.sum?.strict;
       allowedN += st?.allowed?.reduce((x, e) => x + e.n, 0) ?? 0;
       ok(s.rc === 0 && st && st.findings.length === 0, `${model} stock session ${i + 1} with --strict on: rc ${s.rc}, ${st ? `${st.findings.length} new site(s) ${JSON.stringify(st.findings.slice(0, 4))}` : 'no strict in the summary'} ${s.rc ? s.err.slice(-300) : ''}`);
     }
-    ok(allowedN > 0, `${model}: the stock sessions' accesses at allowed sites: ${allowedN} (the allowlist keeps them quiet)`);
+    ok(allowedN > 0 === model in PALETTES, `${model}: the stock sessions' accesses at allowed sites: ${allowedN} (the allowlist keeps them quiet)`);
   }
   // --strict cache under the default --cpu2 auto on E143: CPU 2 stood in, said so, the cache model in the doc, no new
   // site; its control, --cpu2 native asked for, is refused (src/lab/sim.mjs; bin/session.mjs has no --cpu2, so openSession)
@@ -295,6 +378,26 @@ export async function strictSession() {
     const R = 0x60210900;
     const e142 = path.join(tmp, 'e142.json');
     patchOf('E142', e142, [[R, LD(0x6025aa98), 'init word'], [R + 0x10, LD(0x61fc27d8), 'live copy'], [R + 0x20, SB(0x605b7400), 'section 3'], [R + 0x30, SB(0x6203c8ba), 'bss'], [R + 0x40, LD(0x601e356e), 'misaligned']]);
+    // E144 and E118: a patched routine in 0xFF bytes of the image storing into the image (E118's into the last loaded
+    // code section too, its control the .bss in the file's padding); on E144 also the palette setter patched to store
+    // through its table pointer (`mov d0,(a1)` in place of its store, reported at the setter's own store address),
+    // and in a run of its own the stock setter called with entry 0x4000, past every palette of row 1
+    const PAD = { E144: 0x60028100, E118: 0x60028100 }, SETTER = 0x50d2fe2c, RT = (a) => a - 0x50000000 + 0x60021020;
+    for (const [model, into, bss] of [['E144', 0x60a00000, null], ['E118', 0x60a00000, 0x61210000]]) {
+      const main = block(model), base = MODELS[model].image_base, file = path.join(tmp, `${model}.json`), at0 = PAD[model];
+      const routines = [[at0, SB(into)], ...(bss === null ? [] : [[at0 + 0x10, SB(bss)]]), ...(model === 'E144' ? [[RT(SETTER) + 15, [0x61, 0xcb]]] : [])];
+      fs.writeFileSync(file, JSON.stringify(routines.map(([a, bytes], i) => ({ block: 0, offset: a - base, old: Buffer.from(main.subarray(a - base, a - base + bytes.length)).toString('base64'), new: Buffer.from(bytes).toString('base64'), label: `r${i}` }))));
+      const calls = [`call:${h8(at0)}:frame=0/0`, ...(bss === null ? [] : [`call:${h8(at0 + 0x10)}:frame=0/0`]), ...(model === 'E144' ? [`call:${h8(SETTER)}:d0=1,d1=0,a0=0`] : [])];
+      const s = session(model, ['--strict', 'on', '--patch', file], ['wait:500', ...calls]), f = s.sum?.strict?.findings ?? [];
+      const one = f.find((x) => x.site === h8(at0)), set = f.find((x) => x.disasm === h8(SETTER + 15));
+      ok(s.rc === 0 && one?.class === 'image-store' && one.addr === h8(into) && one.patched === true, `${model}: a patched store into the image reported: rc ${s.rc} ${JSON.stringify(f).slice(0, 600)} ${s.rc ? s.err.slice(-300) : ''}`);
+      if (model === 'E144') ok(set?.patched === true && f.length === 2, `E144: a patched store in the palette setter reported: ${JSON.stringify(set)} of ${f.length}`);
+      else ok(f.length === 1, `${model}: its control, a store into the .bss at ${h8(bss)} in the file's padding, not reported (${f.length} findings)`);
+    }
+    {
+      const s = session('E144', ['--strict', 'on'], ['wait:500', `call:${h8(SETTER)}:d0=1,d1=0x4000,a0=0`]), f = s.sum?.strict?.findings ?? [];
+      ok(s.rc === 0 && f.length === 1 && f[0].disasm === h8(SETTER + 15) && !f[0].patched, `E144: the stock setter called past its palettes reported: rc ${s.rc} ${JSON.stringify(f)} ${s.rc ? s.err.slice(-300) : ''}`);
+    }
     const calls = [0, 0x10, 0x20, 0x30, 0x40].map((o) => `call:${h8(R + o)}:frame=0/0`);
     const s = session('E142', ['--strict', 'on', '--patch', e142], ['wait:1000', ...calls]);
     const sites = s.sum?.strict?.findings ?? [];
@@ -322,6 +425,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`strict mode units: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
   let fail = u.bad.length;
+  const rules = await strictRules();
+  console.log(`strict mode rules on ${rules.bodies} bodies: ${rules.checks - rules.bad.length}/${rules.checks}`);
+  rules.bad.forEach((x) => console.log('  ', x));
+  fail += rules.bad.length;
   if (process.argv.includes('--session')) {
     const s = await strictSession();
     console.log(`strict mode sessions: ${s.checks - s.bad.length}/${s.checks}`);

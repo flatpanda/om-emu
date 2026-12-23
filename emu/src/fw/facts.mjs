@@ -260,6 +260,47 @@ export function headCopies(img) {
   return { copies, ends };
 }
 
+// The OSD palettes' entry setter (src/fw/strict-allow.mjs: a stock store into the image's code sections), set(palette
+// d0, entry d1, colour a0): `exthu d0; asl2 d0; mov TABLE,a1; mov (d0,a1),a1; exthu d1; mov (4,a1),a1; asl2 d1; mov
+// a0,(d1,a1); retf` (E143 0x510bb065, TABLE 0x603708ec; E142 0x50cf0bbe, 0x61fc1644, D). Found once on each of the 16
+// E143- and E144-family bodies and on none of the three E118-family ones (X, a byte scan of the 19 images). TABLE's
+// row n points to palette n's object {count, words, ...}, its count words right before it (words + 4 count = the
+// object, count 256); row 0 is null and the rows run to the next null one: 130 palettes on E143, E146 and E147, 136 on
+// E148, 61 on E144, 60 on E139, 59 on the ten others, every one of them inside the block (X). img is the run-time image
+// (src/fw/expand.mjs: on the E144 family TABLE lies in a preload row's copy). The setter checks neither index (D), so
+// what stock code gives it is palettes' words alone, and a store of it elsewhere is a caller's error. Returns {at, store
+// (the store's address), table (disassembly notation but table), palettes: [[lo, hi)] run-time, in address order}, or
+// null where the build holds no such setter; throws for two, or for a table without a palette in row 1.
+const PALETTE_SET = [0x1c, 0x54, 0xfc, 0xdd, null, null, null, null, 0xf3, 0x91, 0x1d, 0xf8, 0x25, 0x04, 0x55, 0xf3, 0xc5, 0xde, 0x00, 0x00];
+const PALETTE_WORDS = 256;
+export function paletteSetter(img) {
+  const at = oneAt(img, PALETTE_SET, 'paletteSetter', 'palette setters');
+  if (at === null) return null;
+  const { base } = imageBase(img), table = u32(img, at + 4), palettes = [];
+  const word = (a) => (a >= base && a + 4 <= base + img.length ? u32(img, a - base) : null);
+  for (let n = 1; ; n++) {
+    const object = word(table + 4 * n), count = object ? word(object) : null, words = object ? word(object + 4) : null;
+    if (count !== PALETTE_WORDS || words === null || words < base || words + 4 * count !== object) break;
+    palettes.push([words, object]);
+  }
+  if (!palettes.length) throw new Error(`paletteSetter: row 1 of ${h8(table)} (the setter at ${h8(0x50000000 + at)}) names no palette of ${PALETTE_WORDS} words`);
+  return { at: 0x50000000 + at, store: 0x50000000 + at + 15, table, palettes: palettes.sort((a, b) => a[0] - b[0]) };
+}
+// The block's own `.data` where the boot leaves it inside the run-time image (src/fw/strict-allow.mjs): the reset head's
+// copies that lie between section 1's loaded end and section 2's start, [{at, start, end}]. On the E143 family they are
+// three, in place (E143 0x6034d000..0x60379fc0, 0x60391800..0x60398bd4, 0x6039a000..0x603ad6d4, copied at 0x50000178,
+// 0x5000019b and 0x500001ba, D), and stock code names them in its own stores: `mov / movbu / movhu Rn,(abs32)` into
+// them 4451, 199 and 4 times on E143, 4513, 199 and 4 on E146, 4550, 199 and 4 on E147 (X, a byte scan), against none
+// into the head's last copy and one to five byte matches in the 0xef000 bytes of its first. The E144 and E118 families'
+// heads copy the rows from the same place in the block out to RAM (resetHead's preload), so there it is []; so it is
+// where the build has no section loader the rule reads.
+export function inPlaceData(img) {
+  const f = sectionLoader(img);
+  if (f === null || f.head === null) return [];
+  const { base } = imageBase(img), end1 = u32(img, f.ends[0] - base), start2 = u32(img, f.table + 12 - base);
+  return headCopies(img).copies.filter((c) => c.dst >= end1 && c.dst + c.len <= start2).map((c) => ({ at: c.at, start: c.dst, end: c.dst + c.len }));
+}
+
 // The address of the board's core byte (src/fw/board.mjs core_byte, which the lab's core-id getter returns): the
 // operand of the one getter `movbu (abs32),d0; retf` (fc a8 abs32 de 00 00) whose abs32 lies in the SRAM sram..sram +
 // size (E144 0x5000276d: movbu (0x8ff00198),d0, D; one per body on the E144 and E118 families, X). Throws unless

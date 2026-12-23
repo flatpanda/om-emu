@@ -1169,11 +1169,11 @@ if (take("K-DISPTASK, the DISPLAY task as a kernel task")) {
 // the strict mode (src/lab/strict.mjs, src/core/mem.mjs setStrict, src/fw/strict-allow.mjs): the units, then the stock
 // sessions and the patched routines, each model in a bin/session.mjs child of the test's own
 if (take("strict mode")) {
-  const { strictUnits, strictSession } = await import('../test/test_strict.mjs');
-  const u = await strictUnits(), s = await strictSession();
-  console.log(`strict mode: units ${u.checks - u.bad.length}/${u.checks}; sessions ${s.checks - s.bad.length}/${s.checks}`);
-  [...u.bad, ...s.bad].forEach((x) => console.log('  ', x));
-  bad += u.bad.length + s.bad.length;
+  const { strictUnits, strictRules, strictSession } = await import('../test/test_strict.mjs');
+  const u = await strictUnits(), rl = await strictRules(), s = await strictSession();
+  console.log(`strict mode: units ${u.checks - u.bad.length}/${u.checks}; rules on ${rl.bodies} bodies ${rl.checks - rl.bad.length}/${rl.checks}; sessions ${s.checks - s.bad.length}/${s.checks}`);
+  [...u.bad, ...rl.bad, ...s.bad].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + rl.bad.length + s.bad.length;
 }
 // the strict mode's cave-store class (src/lab/strict.mjs ownRanges): stores into a range the patch made the boot load
 // aggregated per range, a stock range's per site, the cap per class (firmware-free)

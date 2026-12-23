@@ -3169,6 +3169,14 @@ if (take("static ES dependency cycle gate, CPU faults, magnify")) {
     bad += r.bad.length;
   }
 }
+// the gate of src/fw/ports.mjs: every E143 address the lab names has been through bin/port.mjs on every body
+if (take("the address tables' gate")) {
+  const { portGateUnits } = await import('../test/test_portgate.mjs');
+  const r = portGateUnits();
+  console.log(`the address tables' gate (src/fw/ports.mjs): ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // bin/test-pure.mjs's units whose firmware sessions run above but whose firmware-free halves ran only there: the
 // session tool's call token, S-CAMFE's control plane, the second core on a blank image, HALF_AF's rule, and the
 // session CLI's --cpu2 / --camapp / --play-native, the resource-block patch, the live cpu2 op, the browser's URL args,

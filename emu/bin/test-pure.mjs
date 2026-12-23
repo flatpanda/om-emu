@@ -87,6 +87,8 @@
 // The interrupt routes of the IRQs several cores attach, their lookup and the INTC-call rule on hand-written bytes
 // (test_irqroute.mjs irqRouteUnits).
 // The CPU's strictness faults as named assumptions in both modes (test_cpufaults.mjs cpuFaultUnits).
+// The gate of src/fw/ports.mjs: an E143 address of src/ the port has not seen on a body, by name (test_portgate.mjs
+// portGateUnits).
 //   node emu/bin/test-pure.mjs [--facts | --no-facts]
 import { vectors } from '../test/test_vectors.mjs';
 import { coreTests } from '../test/test_core.mjs';
@@ -188,6 +190,7 @@ import { slot2StatusUnits } from '../test/test_slot2_status.mjs';
 import { panelDoneUnits } from '../test/test_paneldone.mjs';
 import { debugInspectUnits } from '../test/test_debug_inspect.mjs';
 import { cycleUnits } from '../test/test_cycles.mjs';
+import { portGateUnits } from '../test/test_portgate.mjs';
 import { magnifyUnits } from '../test/test_magnify.mjs';
 import { sessionCliUnits } from '../test/test_session_cli.mjs';
 import { sessTokenUnits } from '../test/test_sesstokens.mjs';
@@ -340,6 +343,7 @@ report('second card slot HLS media status word under camapp 1 (units)', slot2Sta
 report('S-PANELDONE gate flag-satisfaction checks (src/lab/menu.mjs)', panelDoneUnits());
 report('debug API non-mutating breakpoints and watchpoints inspection ops', debugInspectUnits());
 report('static ES dependency cycle gate across emu/src (0 cycles)', cycleUnits());
+report('the address tables\' gate: every E143 address of src/ ported on every body, A() refuses any other (src/fw/ports.mjs, src/fw/portlits.mjs)', portGateUnits());
 report('E147 AEL/AFL (0x120b) control wiring, H-ADINIT on E143, E146 and E147, and envVar helper', magnifyUnits());
 report('session CLI --cpu2 / --camapp / --play-native options (bin/session.mjs, host/session.mjs)', sessionCliUnits());
 report('the session\'s touch:, scene:, usb:, hdmi: and second-slot tokens, the pages\' rows of the two ports (test_sesstokens.mjs)', sessTokenUnits());

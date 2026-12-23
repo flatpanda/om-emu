@@ -155,10 +155,11 @@ export { KeyError, AssertionError, ValueError, RuntimeError, FirmwareError };
 // call's mark. A later lab of the session is traced as NAME#2, NAME#3, ...; the inputs list the names in `labs`, and a
 // replay that opens others throws Divergence.
 export const CALLS2_FORMAT = 'om-emu-player-inputs/1';
-// The play workload's digest (workloadDigest) under interrupt acceptance at any boundary, the default since 2026-12-02;
-// under --irq tb it was 4562d7fe531f6c21: the same frames, lab time and GUI state, 21 of the last 2,000 hook-log
-// entries in another order (an ISR's iOlyEvSt, taken inside a task, now logged before that task's OlyEvWt, X)
-export const WORKLOAD_DIGEST = '58f8e76be106a51a';
+// The play workload's digest (workloadDigest) under E143's defaults. It covers every frame, the lab time and the hook
+// log, so any change of a default that the workload meets moves it: bin/test.mjs runs it, and a commit that moves it
+// re-pins it here with its reason. This value is df6c3538's (2026-12-14, group 1's keys through their GIO pins), the
+// last of 21 commits that moved it from 2026-12-02's 58f8e76be106a51a (emu/FIDELITY-NOTES.md, "The play workload")
+export const WORKLOAD_DIGEST = 'f5e3dbdfd8f5b9b0';
 // The play parser's defaults and the keys the recording adds: the ctor's kwargs must have exactly
 // these keys.
 export const PLAYER_PARSER = { lang: 'en', device: 'tft', evf_layout: false, a15: 'auto', start: 'shooting', tab: '7,1,1', idle: 'wall',

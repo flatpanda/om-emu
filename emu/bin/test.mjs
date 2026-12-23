@@ -1721,6 +1721,16 @@ if (take("scripted session")) {
   [...su.bad, ...ss.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += su.bad.length + ss.bad.length + (r.status === 0 ? 0 : 1);
 }
+// the play workload's digest (bin/playperf.mjs against scenarios/session_replay.mjs WORKLOAD_DIGEST, which bin/webgate.mjs
+// holds node's and Chrome's workloads to), whole and in 1 M instruction slices, a process each: a change of a default
+// that moves it re-pins it with its reason
+if (take("the play workload's digest")) {
+  const PERF = new URL('./playperf.mjs', import.meta.url).pathname;
+  const rs = await Promise.all([[], ['--slice', '1000000']].map((a) => spawnPool(process.execPath, [PERF, ...a], { env: { ...process.env, OM_EMU_MODEL: 'E143' } })));
+  console.log(`the play workload's digest: ${rs.filter((r) => r.status === 0).length}/${rs.length}`);
+  rs.forEach((r) => { if (r.status !== 0) console.log('  ', r.stderr.trim().split('\n').at(-1)); });
+  bad += rs.filter((r) => r.status !== 0).length;
+}
 // the MCP server (bin/mcp.mjs, host/mcpworker.mjs): its protocol without a camera, then a camera on E143 through it
 if (take("MCP server")) {
   const { mcpUnits, mcpSession } = await import('../test/test_mcp.mjs');

@@ -193,7 +193,9 @@ The zoom control above the camera, at its right end, is the lens's own and not a
 the lens's shortest and longest focal lengths, with its widest aperture under each. It is a second view of the scene
 panel's focal length, so a move of either shows on both, and the first move starts the scene as the panel's does. A
 prime has one focal length and its control is off. With no lens asked for the slider runs over the scene's free range,
-8 to 150 mm, with no apertures.
+8 to 150 mm, with no apertures. A power zoom (the 12-50 EZ, the 14-42 EZ, the Lumix PZ 14-42 and PZ 45-175) also has its
+lever, W and T at the slider's ends: the lens zooms while one is held, 2 s from end to end (S-ZOOMDRV; the speed is
+assumed).
 
 With a lens asked for, the aperture control works as the camera's:
 

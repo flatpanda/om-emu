@@ -59,6 +59,7 @@ import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
 import { DisplayTask, displayTaskMode } from './disptask.mjs';
 import { BODY_ALIASES } from './playui.mjs';
+import { ZOOM_DIRS, zoomDriveAt } from './zoomdrv.mjs';
 import { EncoderPath, EncoderError, encoderInit, encoderBoard } from './encoder.mjs';
 
 export const UIIN_VARIANT = A(0xA32DAB38), XLAT = A(0x60E48E60), XLAT_SWITCH = A(0x60E49560), SWITCH_STATE = A(0x50424F9A);
@@ -1794,6 +1795,8 @@ export class PlaySession extends N.NavSession {
     this.yield_rests = 0;          // the steps H-YIELDREST ran lab time in
     this.rest_off = false;         // a --replay's wait to an input's logged lab time ends at it (replay_wait)
     this.scene = null;             // S-SCENE, once a scene input turns the live view on
+    this.zoom_drive = null;        // S-ZOOMDRV while the zoom lever is held: { dir, from_ns, from_mm } (zoomdrv.mjs)
+    this.zoom_driven = false;      // S-ZOOMDRV ran in this session
     this.lv = null;                // the live view's attach: { device, address, start, key, step }
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
     this.through_restart = false;  // S-THROUGH: the application restarted it, H-REQ's request due again (through_resend)
@@ -1901,6 +1904,7 @@ export class PlaySession extends N.NavSession {
     super.begin(tag);
   }
   end(token, kind, indices, hooks, extra = null) {
+    this.zoom_tick();                                                       // S-ZOOMDRV
     if (this.camapp !== null && this.camapp.started) this.camapp.tick();   // S-MODACK replies, a due END_RECVIEW
     const vrest = this.rest_off ? null : this.vsync_rest(`step ${token}`);                                 // K-DISPVSYNC
     const rest = this.rest_off ? { ns: 0, slices: 0, tasks: [] } : this.yield_rest(`step ${token}`);   // H-YIELDREST
@@ -3167,10 +3171,12 @@ export class PlaySession extends N.NavSession {
       if (e instanceof FirmwareError) throw new N.NavError(`idle slice to ${target} ns: ${e.message.slice(0, 600)}\n` + this.diagnose());
       throw e;
     }
+    const zoomed = this.zoom_tick();                    // S-ZOOMDRV
+    if (zoomed && this.on_idle_tick !== null) this.on_idle_tick(target);
     if (this.camapp !== null && this.camapp.started) {
       const ca = this.camapp, t0 = lab.lab_time(), n0 = ca.delivered, l0 = ca.log.length;
       ca.tick();
-      if (this.on_idle_tick !== null && (lab.lab_time() !== t0 || ca.delivered !== n0 || ca.log.length !== l0)) this.on_idle_tick(target);
+      if (!zoomed && this.on_idle_tick !== null && (lab.lab_time() !== t0 || ca.delivered !== n0 || ca.log.length !== l0)) this.on_idle_tick(target);
     }
     this.audio_hw?.drain();
     this.check_sends(`an idle slice to ${target} ns`);
@@ -3736,7 +3742,7 @@ export class PlaySession extends N.NavSession {
     return this.wait_until(this.lab.lab_time() + Math.trunc(ms * 1000000), tag || `WAIT:${ms}`, true, { slice_ms: WAIT_SLICE_MS, between: () => this.wait_tick() });
   }
   // the camera application's deliveries between two slices of a wait (camapp.tick, as after an idle slice)
-  wait_tick() { if (this.camapp !== null && this.camapp.started) this.camapp.tick(); }
+  wait_tick() { this.zoom_tick(); if (this.camapp !== null && this.camapp.started) this.camapp.tick(); }
   // The settle inside one Player input (the tilt's TILT_MS or ROTATE_TILT_MS, the card's CARD_MS, the USB cable's
   // USB_SETTLE_MS, under control camapp 3 the HDMI cable's HDMI_PLUG_MS, hdmi_settle; the step begun): lab time to
   // t_ns in WAIT:ms's slices of at most WAIT_SLICE_MS with the camera application's deliveries after each but the last
@@ -4303,16 +4309,51 @@ export class PlaySession extends N.NavSession {
       if (typeof want !== 'boolean') throw new ValueError(`scene: liveview ${show(want)}: true or false`);
       c = { ...c }; delete c.liveview;
     }
+    let drive = null;                                                       // S-ZOOMDRV's lever
+    if (c !== null && typeof c === 'object' && !Array.isArray(c) && Object.hasOwn(c, 'zoom_drive')) {
+      drive = c.zoom_drive;
+      if (!ZOOM_DIRS.includes(drive)) throw new ValueError(`scene: zoom_drive ${show(drive)}: 1 (tele), -1 (wide) or 0 (stop)`);
+      c = { ...c }; delete c.zoom_drive;
+    }
     // (a new scene with the lens asked for on the mount, lenses.mjs; without the lens model option, a free thin lens)
     const base = this.scene ?? { ...(this.lens_asked ? SC.mountLens(SC.defaultScene(), this.lens_asked) : SC.defaultScene()), liveview: false, captures: [], clips: [], frame_no: 0 };
-    const next = { ...SC.applySceneChange(base, c), liveview: base.liveview, captures: base.captures, clips: base.clips, frame_no: base.frame_no };
+    if (drive && !base.lens.mount?.power) throw new ValueError(`scene: zoom_drive: ${base.lens.mount ? `the ${base.lens.mount.name} is no power zoom` : 'no lens asked for'}`);
+    const next = { ...SC.applySceneChange(this.zoom_now(base) ?? base, c), liveview: base.liveview, captures: base.captures, clips: base.clips, frame_no: base.frame_no };
     if (want !== null) next.liveview = want;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-S-SCENE`);
     this.scene = next;
+    if (drive !== null) this.zoom_run(drive);
+    else if (c !== null && Object.hasOwn(c, 'focal_mm')) this.zoom_drive = null;   // (moved by hand: the motor stops)
     if (next.liveview && !on0) this.scene_attach();
     else if (!next.liveview && on0) this.scene_blank();
     lab.harvest();
     return this.end('S-SCENE', 'scene', [], [], { scene: SC.sceneReport(next), liveview: next.liveview });
+  }
+  // S-ZOOMDRV (zoomdrv.mjs): the lever pressed toward tele (1) or wide (-1), or let go (0), at this lab time
+  zoom_run(dir) {
+    this.zoom_drive = dir ? { dir, from_ns: this.lab.lab_time(), from_mm: this.scene.lens.focal_mm } : null;
+    if (dir) this.zoom_driven = true;
+  }
+  // the scene with the focal length the motor has reached now, or null where it has not moved since
+  zoom_now(sc = this.scene) {
+    const d = this.zoom_drive;
+    if (!d || !sc?.lens.mount) return null;
+    const { focal_mm } = zoomDriveAt(sc.lens.mount, d, this.lab.lab_time());
+    return focal_mm === sc.lens.focal_mm ? null : SC.zoomTo(sc, focal_mm);
+  }
+  // The motor's run up to now, after an idle slice, a wait's slice and a step: the scene's focal length, and at a new zoom
+  // step the camera's (S-EXPOSE's plan with its lens_zoom; between two steps the firmware sees nothing). At the end of
+  // the range it stops. True where the focal length moved: the slice is then one a --replay runs (on_idle_tick)
+  zoom_tick() {
+    if (!this.zoom_drive) return false;
+    const next = this.zoom_now();
+    if (next !== null) {
+      const step = this.scene.lens.mount.step_mm;
+      this.scene = next;
+      if (next.lens.mount.step_mm !== step) this.camapp?.expose();
+    }
+    if (zoomDriveAt(this.scene.lens.mount, this.zoom_drive, this.lab.lab_time()).end) this.zoom_drive = null;
+    return next !== null;
   }
   // S1 down: focus on the layer under the AF point (AF OK), or AF NG, or, where the release's S1 runs no AF (the camera
   // application's focus mode, camapp.mjs HALF_AF), nothing: the lens stays where it is; S2 down: a capture with the

@@ -7,7 +7,7 @@
 //         length; no mount, no change of the slider's range
 //     zoom control above the camera (zoomControl): on every lens of the catalogue its range, its ends' focal lengths and
 //         widest f-numbers, a prime off with one end; no lens asked for: 8..150, no apertures, the scene's focal length
-//         as it is; both pages have it, the same, before the camera's body and not in it
+//         as it is; a lever (W and T) on the four power zooms alone; both pages have it, the same, before the camera's body and not in it
 //     zoom step (nearestStep): exact, the nearer of two, the first of two as near, held at either end, the catalogue's
 //     lens line (lensText): a variable-aperture zoom's ends, its step and widest there, its source; an estimated step
 //         marked and the measured focal lengths named; a constant aperture "at every focal length"; a prime
@@ -343,6 +343,8 @@ export function lenspageUnits() {
   const zfree = zoomControl(null, 25), zfar = zoomControl(null, 300);
   ok(zfree.min === 8 && zfree.max === 150 && zfree.value === 25 && !zfree.disabled && zfree.tag === 'no lens' && J(zfree.ends) === J([{ focal: '8 mm', aperture: '–' }, { focal: '150 mm', aperture: '–' }])
     && zfar.value === 150 && zfar.text === '300 mm', `the zoom control with no lens asked for: 8..150, no apertures, the scene's own focal length: ${J([zfree, zfar])}`);
+  const levers = Object.values(LENSES).filter((L) => zoomControl(L, 1).lever).map((L) => L.key);
+  ok(levers.length === 4 && levers.every((k) => LENSES[k].power) && !zfree.lever, `W and T on the power zooms alone: ${J(levers)}`);
   const bars = ['web/play.html', 'web/index.html'].map((f) => fs.readFileSync(path.join(EMU, f), 'utf8')).map((h) => [/<span class="lensbar"[\s\S]*?\n<\/span>\n/.exec(h)?.[0], h.indexOf('id="lensbar"'), h.indexOf('class="cam"')]);
   ok(bars.every(([b, at, cam]) => b && at > 0 && at < cam) && bars[0][0] === bars[1][0], 'both pages have the same zoom control, before the camera\'s body');
 
@@ -453,6 +455,19 @@ export async function lenspageBrowser() {
     r = await until((x) => x.mount === 'olympus-12-50-3.5-6.3' && x.scene?.lv && x.scene.focal === 12 && x.scene.set === 4.9, 90000);
     ok(r?.min === '12' && r.max === '50' && r.focal === '12' && r.focalText === '12 mm' && r.apText === 'f/4.9 at 12 mm' && r.scene.mode === 'manual' && r.scene.ev === 7 && r.line.includes('zoom step 12 mm'),
       `the 12-50 picked in manual: 12 mm, "f/4.9 at 12 mm", manual, live view and brightness carried: ${J(r)}`);
+    // its lever: T held from the page for a while, let go off the button; then W to the wide end, where it stops by itself
+    const lever = (id, ms) => ev(`(async () => { const b = document.getElementById(${J(id)}), o = { pointerId: 9, bubbles: true, button: 0 }, v = () => Number(document.getElementById('lens-zoom').value), seen = [b.hidden];
+      b.dispatchEvent(new PointerEvent('pointerdown', o)); for (const t0 = Date.now(); Date.now() - t0 < ${ms};) { await new Promise((r) => setTimeout(r, 100)); if (seen.at(-1) !== v()) seen.push(v()); }
+      document.body.dispatchEvent(new PointerEvent('pointerup', o)); return seen; })()`);
+    const tele = await lever('zoom-t', 800);
+    await sleep(700);
+    r = await read(); await sleep(500);
+    const still = await read();
+    ok(tele[0] === false && tele.length >= 4 && tele.slice(1).every((v, i) => i === 0 || v > tele[i]) && r.scene.focal > 12 && still.scene.focal === r.scene.focal && still.zoom[2] === String(r.scene.focal),
+      `the 12-50's T held: the slider rises, and stays where T was let go: ${J([tele, r.scene?.focal, still.scene?.focal, still.zoom])}`);
+    await lever('zoom-w', 3500);
+    r = await until((x) => x.scene?.focal === 12 && x.zoom[2] === '12', 10000);
+    ok(r?.scene?.focal === 12 && r.zoom[2] === '12' && r.focal === '12', `W held to the wide end: ${J([r?.scene?.focal, r?.zoom])}`);
     await use('sc-mode', 'auto');
     await until((x) => x.scene?.mode === 'auto' && mirrors(x));
     await pick('olympus-150-600-5-6.3');

@@ -29,7 +29,9 @@
 //   ends;
 // - steps: the zoom steps' focal lengths where they are given and not derived: the 12-40's, the default lens, are those
 //   the lab had before the catalogue, so that a session without a lens option is the same (25 mm, S-SCENE's default, is
-//   one).
+//   one);
+// - power: whether the zoom is a motor's, run by a lever on the lens (POWER_ZOOMS, below the table), which S-ZOOMDRV
+//   stands for (zoomdrv.mjs).
 // From these: zoom, the zoom steps' focal lengths in mm (L_ZMENCdiv steps, at most 32: every focal length a point
 // names, the ends, and between them steps about 15 % apart; a prime has one); wide, the widest f-number at each step;
 // est, whether that value is estimated: a step a point covers has the source's value, est false; a step between two
@@ -172,6 +174,10 @@ function wideAt(points, edges, f) {
   const n = na * (nb / na) ** (Math.log(f / fa) / Math.log(fb / fa));
   return [Math.round(n * 100) / 100, true];
 }
+// the power zooms: the 12-50's and the Lumix PZ lenses' lever, the 14-42 EZ's ring, which only commands its motor (the
+// makers' specifications)
+const POWER_ZOOMS = new Set(['olympus-12-50-3.5-6.3', 'olympus-14-42-3.5-5.6-ez', 'panasonic-14-42-3.5-5.6-pz', 'panasonic-45-175-4-5.6-pz']);
+
 function lens([key, brand, name, record, [make, model], points, narrow, source, steps]) {
   const edges = edgesOf(points), zoom = steps ?? stepsOf(points, edges), at = zoom.map((f) => wideAt(points, edges, f));
   if (zoom.length > MAX_ZOOM_STEPS) throw new RangeError(`the lens ${key}: ${zoom.length} zoom steps, at most ${MAX_ZOOM_STEPS}`);
@@ -179,7 +185,7 @@ function lens([key, brand, name, record, [make, model], points, narrow, source, 
   return Object.freeze({
     key, brand, name, record, id: Object.freeze([make, 0x00, model, 0x10, 0x00, 0x00]),
     zoom: Object.freeze(zoom), wide: Object.freeze(at.map((a) => a[0])), est: Object.freeze(at.map((a) => a[1])),
-    narrow, source, estimated: at.some((a) => a[1]),
+    narrow, source, estimated: at.some((a) => a[1]), power: POWER_ZOOMS.has(key),
   });
 }
 

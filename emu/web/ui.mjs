@@ -268,17 +268,17 @@ export function focalSlider(m, focal_mm) {
 // focal length, and at each end the end's focal length with the lens's widest f-number there. A prime has one focal
 // length: the control is off, with that one end. Without a lens asked for (no mount) the scene's focal length is free
 // and no aperture is known: the page's own range, its ends' apertures '–', the text the scene's focal length even where
-// the range leaves it out
+// the range leaves it out. lever: a power zoom's W and T, held to zoom (S-ZOOMDRV)
 export function zoomControl(m, focal_mm) {
   const end = (mm, n) => ({ focal: `${mm} mm`, aperture: n === null ? '–' : `f/${fnum(n)}` });
   if (!m) {
     const [min, max] = FREE_FOCAL;
-    return { min, max, value: Math.min(max, Math.max(min, focal_mm)), text: `${focal_mm} mm`, disabled: false, tag: 'no lens', ends: [end(min, null), end(max, null)],
+    return { min, max, value: Math.min(max, Math.max(min, focal_mm)), text: `${focal_mm} mm`, disabled: false, lever: false, tag: 'no lens', ends: [end(min, null), end(max, null)],
       title: 'The scene\'s focal length, free: no lens is asked for. The camera has the 12-40mm F2.8 PRO on its mount and sees its zoom step nearest this focal length' };
   }
   const fs = focalSlider(m, focal_mm), prime = m.zoom.length === 1;
-  return { ...fs, disabled: prime, tag: prime ? 'prime' : '', ends: prime ? [end(fs.min, m.wide[0])] : [end(fs.min, m.wide[0]), end(fs.max, m.wide.at(-1))],
-    title: prime ? `${m.name}: one focal length` : `${m.name}: its zoom ring. The camera sees the zoom step nearest this focal length` };
+  return { ...fs, disabled: prime, lever: m.power === true, tag: prime ? 'prime' : '', ends: prime ? [end(fs.min, m.wide[0])] : [end(fs.min, m.wide[0]), end(fs.max, m.wide.at(-1))],
+    title: prime ? `${m.name}: one focal length` : `${m.name}: its zoom ring${m.power ? ', and its zoom lever: hold W or T' : ''}. The camera sees the zoom step nearest this focal length` };
 }
 // The line under the focal length: the lens's name, its range and widest ends; at focal_mm the zoom step the firmware
 // sees and the step's widest and narrowest f-numbers; where the widest f-numbers come from (between the focal lengths
@@ -765,6 +765,21 @@ export function createPlayerUI(host) {
   // keyboard shortcuts would stop after every zoom (moved from the keyboard, it keeps the focus)
   const focalDrop = () => { if (focalDrag) { focalDrag = false; $('lens-zoom').blur(); } };
   addEventListener('pointerup', focalDrop); addEventListener('pointercancel', focalDrop); addEventListener('blur', focalDrop);
+  // A power zoom's lever: held, the server's S-ZOOMDRV moves the focal length and the status moves the sliders. It is let
+  // go as a camera button is (releasePointer; the window's blur). What a slider still had to send goes with it, not after
+  // it: a focal length set by hand stops the motor
+  const lever = (dir) => { sceneSend({ zoom_drive: dir }, true); };
+  document.querySelectorAll('[data-zoom]').forEach((b) => {
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if ((e.button ?? 0) !== 0 || heldPointers.has(e.pointerId)) return;
+      capture(b, e);
+      focalWant = null;
+      b.classList.add('down'); lever(Number(b.dataset.zoom));
+      heldPointers.set(e.pointerId, () => { b.classList.remove('down'); lever(0); });
+    });
+  });
   sceneWire('sc-ap', 'aperture', Number, (v) => apLabel(MOUNT, v, apAt = Number($('sc-focal').value)));
   $('sc-ap').addEventListener('change', () => { apPicked = true; });
   sceneWire('sc-focus', 'focus_m', (v) => focusOf(Number(v)), (v) => `${v} m`);
@@ -835,6 +850,7 @@ export function createPlayerUI(host) {
       for (const id of FOCALS) { $(id).min = String(z.min); $(id).max = String(z.max); }
       $('lens-zoom').disabled = z.disabled;
       $('lens-tag').textContent = z.tag;
+      $('zoom-w').hidden = $('zoom-t').hidden = !z.lever;
       $('lensbar').title = z.title;
       ['lens-wide', 'lens-tele'].forEach((id, i) => { $(id).innerHTML = z.ends[i] ? `${esc(z.ends[i].focal)}<b>${esc(z.ends[i].aperture)}</b>` : ''; });
     }

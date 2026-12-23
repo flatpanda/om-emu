@@ -13,7 +13,7 @@
   <select id="lens" aria-label="lens on the mount" title="The lens on the mount (src/lab/lenses.mjs): another one restarts the play server with it, on the same camera model. No lens asked for: the 12-40mm F2.8 PRO on the mount, the scene's focal length and aperture free" disabled hidden></select></h1>
 <span class="lensbar" id="lensbar" role="group" aria-label="lens zoom">
   <span class="lbl">Lens zoom</span><span class="tag" id="lens-tag"></span><output></output>
-  <span class="end" id="lens-wide"></span><input id="lens-zoom" type="range" min="8" max="150" step="1" value="25" aria-label="focal length"><span class="end" id="lens-tele"></span>
+  <span class="end" id="lens-wide"></span><button class="b wired" id="zoom-w" data-zoom="-1" title="The lens's zoom lever toward the wide end: hold it" hidden>W</button><input id="lens-zoom" type="range" min="8" max="150" step="1" value="25" aria-label="focal length"><button class="b wired" id="zoom-t" data-zoom="1" title="The lens's zoom lever toward the tele end: hold it" hidden>T</button><span class="end" id="lens-tele"></span>
 </span>
 <div><small id="sub"></small><small class="refused" id="modelnote"></small></div>
 </div>

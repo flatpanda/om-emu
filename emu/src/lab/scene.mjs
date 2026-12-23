@@ -78,8 +78,8 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // as asked at its focal length.
 export function mountLens(scene, lens) {
   const s = structuredClone(scene);
-  s.lens.mount = lens === null ? null : { key: lens.key, name: lens.name, zoom: [...lens.zoom], wide: [...lens.wide], est: [...lens.est], narrow: lens.narrow, source: lens.source, step_mm: null,
-    set_aperture: null, set_focal_mm: null };
+  s.lens.mount = lens === null ? null : { key: lens.key, name: lens.name, zoom: [...lens.zoom], wide: [...lens.wide], est: [...lens.est], narrow: lens.narrow, source: lens.source, power: lens.power,
+    step_mm: null, set_aperture: null, set_focal_mm: null };
   return mountFollow(s, s.lens.aperture);
 }
 // (asked: the aperture a change asks for, or undefined)
@@ -93,6 +93,11 @@ function mountFollow(s, asked) {
   if (asked !== undefined) { m.set_aperture = clamp(asked, m.wide[z], m.narrow); m.set_focal_mm = s.lens.focal_mm; }
   s.lens.aperture = clamp(m.set_aperture ?? s.lens.aperture, s.lens.max_aperture, s.lens.min_aperture);
   return s;
+}
+// The scene with its mounted lens at focal_mm, as S-ZOOMDRV moves it (play.mjs zoom_tick): a new scene, so that the one a
+// step has recorded keeps its focal length
+export function zoomTo(scene, focal_mm) {
+  return mountFollow({ ...scene, lens: { ...scene.lens, focal_mm, mount: { ...scene.lens.mount } }, exposure: { ...scene.exposure } });
 }
 const num = (v, lo, hi, what) => {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new RangeError(`scene: ${what} ${JSON.stringify(v)}: a number from ${lo} to ${hi}`);

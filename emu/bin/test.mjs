@@ -1346,6 +1346,16 @@ if (take("the page's lens part")) {
   [...pu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += pu.bad.length + (r.status === 0 ? 0 : 1);
 }
+// the zoom motor of a power zoom (test_zoom.mjs): its units here, E118 with the 12-50 and with the 12-40, a process each
+if (take("the zoom motor")) {
+  const { zoomUnits } = await import('../test/test_zoom.mjs');
+  const rRuns = Promise.all([['--session', 'olympus-12-50-3.5-6.3'], ['--manual', 'olympus-12-40-2.8']].map(([flag, lens]) =>
+    spawnPool(process.execPath, [new URL('../test/test_zoom.mjs', import.meta.url).pathname, flag], { env: { ...process.env, OM_EMU_MODEL: 'E118', OM_EMU_LENS_MODEL: lens } })));
+  const zu = await zoomUnits(), runs = await rRuns, failed = runs.filter((r) => r.status !== 0);
+  console.log(`the zoom motor: units ${zu.checks - zu.bad.length}/${zu.checks}; E118 ${failed.length ? 'FAILED' : 'ok'}`);
+  [...zu.bad, ...failed.flatMap((r) => (r.stdout + r.stderr).trim().split('\n').map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += zu.bad.length + failed.length;
+}
 // the camera's own screens with a lens asked for against none (test_lensgui.mjs): E118 and E143, a process a walk
 if (take("the camera's screens with a lens asked for")) {
   const { lensguiSession, LENSGUI_MODELS } = await import('../test/test_lensgui.mjs');

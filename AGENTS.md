@@ -92,6 +92,17 @@ Commands run from the repository's root. emu/README.md, "Tests", says what each 
 - In an agent's sandbox, tests that open a local port or Chrome may fail with EPERM: that is the sandbox, not the code.
   Behind a proxy, put `NODE_USE_ENV_PROXY=1` before the firmware commands, or node's `fetch` ignores the proxy.
 
+### Running them
+
+- One session keeps a core busy and takes about 1 GB. Count every job of every command running at once: `--jobs`
+  (`test-all.mjs`, by default half the cores and at most 8, `golden.mjs`, `checks.mjs`) and `OM_CADUCEUS_JOBS`,
+  `OM_STRICT_JOBS`, `OM_FIELDFAIL_JOBS`. Past the number of cores everything slows down, and tests that wait may fail.
+- `port.mjs all` takes minutes with its maps cached and over half an hour without. A new worktree starts with an empty
+  cache: set `OM_PORT_CACHE` to another checkout's `emu/out/port-cache`. `modelcheck.mjs` runs it too. Never run two in
+  one checkout: both rewrite ports.mjs.
+- Judge a run by its own exit code. A pipe (`| tail`) or a background shell can report 0 for a run that failed.
+- When a test fails, run it on `main` too before looking for the cause in your change.
+
 ## Trying a change on a camera
 
 `emu/bin/mcp.mjs` is an MCP server: a coding agent boots a body, presses keys and looks at the display, one call at a
@@ -111,6 +122,9 @@ docs/mcp.md has the setup, the tools and how to read their answers.
     node emu/bin/pubaudit.mjs HEAD --since FETCH_HEAD
 
 Push only when it exits 0. Commit with a noreply address. (emu/README.md, "Publication audit")
+
+It reads every commit since main, not only the last: data removed by a later commit is still found. Before the first
+push, rewrite the commit that added it. After, say so in the pull request, so that it is squashed.
 
 ## Pull requests
 

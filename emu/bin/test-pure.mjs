@@ -94,7 +94,7 @@ import { cpuFaultUnits } from '../test/test_cpufaults.mjs';
 import { purity } from '../test/test_pure.mjs';
 import { cache } from '../test/test_regress.mjs';
 import { shaTests, bodyTests, driverTests, resultBoxTests, pageTests, cardTests, setnamesBinTests } from '../test/test_web.mjs';
-import { sceneUnits } from '../test/test_scene.mjs';
+import { sceneUnits, renderUnits } from '../test/test_scene.mjs';
 import { factsTests } from '../test/test_facts.mjs';
 import { argsTests } from '../test/test_args.mjs';
 import { memUnits } from '../test/test_mem.mjs';
@@ -233,6 +233,7 @@ report('Card panel and session options (web/cardfiles.mjs, the card routes, web/
 report('the browser player\'s setting names from block 2 (web/setnames.mjs) on synthetic containers', await setnamesBinTests());
 report('the published site\'s files and the player\'s download command (bin/site.mjs, src/fw/updater.mjs)', siteTests());
 report('scene stand-in (S-SCENE)', sceneUnits());
+report('scene stand-in: renderFrame\'s bytes against its plain form (test/scene_ref.mjs)', renderUnits());
 report('audio output and the shutter sound (src/lab/audio.mjs, S-SHUTTERSND)', await audioUnits());
 report('audio port, sound IC and sink (src/dev/audio.mjs, S-WM8946, src/lab/audiohw.mjs)', audioHwUnits());
 report('patch overlays: file shapes, digest-anchored runs, --main, block references, old bytes, overlaps, ranges, digests, the hook rule, the audit, H-PATCHTASK, H-PATCHFLUSH, a patched replay (src/fw/patch.mjs, src/lab/patchaudit.mjs)', patchUnits());

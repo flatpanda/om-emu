@@ -278,11 +278,11 @@ if (take("debug API call op")) {
 }
 // the image sensor stand-in (S-SCENE): its model, and its live view in a play session with a --replay of it
 if (take("scene stand-in")) {
-  const { sceneUnits, sceneSession } = await import('../test/test_scene.mjs');
-  const su = sceneUnits(), ss = await sceneSession();
-  console.log(`scene stand-in: model ${su.checks - su.bad.length}/${su.checks}; live view in play ${ss.checks - ss.bad.length}/${ss.checks}`);
-  [...su.bad, ...ss.bad].forEach((x) => console.log('  ', x));
-  bad += su.bad.length + ss.bad.length;
+  const { sceneUnits, renderUnits, sceneSession } = await import('../test/test_scene.mjs');
+  const su = sceneUnits(), ru = renderUnits(), ss = await sceneSession();
+  console.log(`scene stand-in: model ${su.checks - su.bad.length}/${su.checks}; renderFrame against its plain form ${ru.checks - ru.bad.length}/${ru.checks}; live view in play ${ss.checks - ss.bad.length}/${ss.checks}`);
+  [...su.bad, ...ru.bad, ...ss.bad].forEach((x) => console.log('  ', x));
+  bad += su.bad.length + ru.bad.length + ss.bad.length;
 }
 // the lab's audio output and S-SHUTTERSND: the channel and the clicks, then one open and one close click per S2 in
 // play at the default drive and none at silent single (TAKE's shutter mode 2); the AF beep end to end: each half press in focus one beep on the host's audio output, S-SOUNDRES's samples

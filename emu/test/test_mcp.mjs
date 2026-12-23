@@ -1,0 +1,171 @@
+// The MCP server (bin/mcp.mjs, its camera host/mcpworker.mjs; docs/mcp.md):
+//   mcpUnits    (firmware-free) the server as a child, no camera started: the handshake, the tool list, what it refuses
+//               and how, the end of stdin; the arguments' check; every tool named in docs/mcp.md and no other
+//   mcpSession  (firmware, E143) a camera through the server: the boot's picture, a menu and its texts, a failed expect
+//               and a refused control with the next call going on, a lab error with nothing but restart after it, a
+//               second om_start, om_stop; the control: openSession without goOn refuses the step after a failure
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { TOOLS, argError } from '../bin/mcp.mjs';
+
+const SERVER = fileURLToPath(new URL('../bin/mcp.mjs', import.meta.url)), J = JSON.stringify;
+
+// the server as a child: request() sends one and waits for its answer, tool() a tools/call, end() closes stdin
+function server() {
+  const p = spawn(process.execPath, [SERVER], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, OM_EMU_MODEL: 'E143' } });
+  const waiting = new Map(), unasked = [];
+  let err = '', n = 0;
+  p.stderr.on('data', (d) => { err += d; });
+  readline.createInterface({ input: p.stdout }).on('line', (l) => {
+    let m = null;
+    try { m = JSON.parse(l); } catch { /* not the protocol's: kept below */ }
+    if (m && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); } else unasked.push(l);
+  });
+  const exit = new Promise((resolve) => p.on('exit', (code) => { waiting.forEach((r) => r({ exited: code, err })); resolve(code); }));
+  const raw = (id, text) => new Promise((resolve) => { waiting.set(id, resolve); p.stdin.write(`${text}\n`); });
+  const request = (method, params) => { const id = ++n; return raw(id, J({ jsonrpc: '2.0', id, method, params })); };
+  const tool = async (name, args) => {
+    const m = await request('tools/call', { name, arguments: args }), c = m.result?.content ?? [];
+    let doc = null;
+    try { doc = JSON.parse(c[0].text); } catch { /* a refusal is plain text */ }
+    return { bad: m.result?.isError === true, text: c[0]?.text ?? J(m), doc, png: c[1]?.type === 'image' ? Buffer.from(c[1].data, 'base64') : null };
+  };
+  return { raw, request, tool, unasked, exit, write: (t) => p.stdin.write(t), end: () => { p.stdin.end(); return exit; }, stderr: () => err };
+}
+
+export async function mcpUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (c, what) => { checks++; if (!c) bad.push(what); };
+  const s = server();
+  const init = await s.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 't', version: '0' } });
+  ok(init.result?.protocolVersion === '2024-11-05' && init.result.serverInfo.name === 'om-emu' && init.result.capabilities.tools, `initialize: ${J(init)}`);
+  const other = await s.request('initialize', { protocolVersion: '1999-01-01' });
+  ok(other.result?.protocolVersion === '2025-06-18', `initialize, an unknown version: the newest of the server's: ${J(other.result?.protocolVersion)}`);
+  s.write(`${J({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+  ok(J((await s.request('ping')).result) === '{}', 'ping');
+  const list = await s.request('tools/list');
+  ok(J(list.result?.tools) === J(TOOLS) && TOOLS.every((t) => t.description && t.inputSchema.type === 'object'), 'tools/list');
+  ok((await s.request('no/such')).error?.code === -32601, 'an unknown method: -32601');
+  ok((await s.request('tools/call', { name: 'om_nope' })).error?.code === -32602, 'an unknown tool: -32602');
+  ok((await s.raw(null, '{"jsonrpc":')).error?.code === -32700, 'a line that is not JSON: -32700');
+  ok((await s.raw(null, '7')).error?.code === -32600, 'not a request: -32600');
+  const st = await s.tool('om_status');
+  ok(!st.bad && st.doc?.running === false, `om_status with no camera: ${st.text}`);
+  for (const [name, args] of [['om_step', { tokens: ['menu'] }], ['om_screenshot', {}], ['om_keys', {}]]) {
+    const r = await s.tool(name, args);
+    ok(r.bad && /call om_start first/.test(r.text), `${name} with no camera: ${r.text}`);
+  }
+  const stop = await s.tool('om_stop');
+  ok(!stop.bad && stop.doc?.stopped === true, `om_stop with no camera: ${stop.text}`);
+  const model = await s.tool('om_start', { model: 'E999' });
+  ok(model.bad && /unknown model "E999"/.test(model.text), `an unknown model: ${model.text}`);
+  const wrong = await s.tool('om_step', { token: 'menu' });
+  ok(wrong.bad && /tokens is missing/.test(wrong.text), `a refused argument: ${wrong.text}`);
+  ok(await s.end() === 0 && s.unasked.length === 0, `the end of stdin: exit 0, nothing unasked for on stdout: ${J(s.unasked)} ${s.stderr()}`);
+
+  const of = (name) => TOOLS.find((t) => t.name === name).inputSchema;
+  for (const [name, args, want] of [
+    ['om_step', { tokens: ['menu'], screenshot: true }, null], ['om_start', {}, null], ['om_start', { settle_ms: 0, device: 'evf' }, null],
+    ['om_step', [], /not an object/], ['om_step', null, /not an object/], ['om_step', { tokens: [] }, /tokens is not a list/], ['om_step', { tokens: 'menu' }, /tokens is not a list/],
+    ['om_step', { tokens: ['menu', 1] }, /tokens is not a list/], ['om_start', { modle: 'E143' }, /no argument "modle"/], ['om_start', { settle_ms: -1 }, /whole number/],
+    ['om_start', { wait_ms: '5' }, /whole number/], ['om_start', { device: 'lcd' }, /one of tft, evf/], ['om_start', { screenshot: 'yes' }, /not a boolean/], ['om_status', { a: 1 }, /takes none/],
+  ]) {
+    const e = argError(of(name), args);
+    ok(want ? want.test(e ?? '') : e === null, `argError ${name} ${J(args)}: ${e}`);
+  }
+  const doc = fs.readFileSync(fileURLToPath(new URL('../../docs/mcp.md', import.meta.url)), 'utf8');
+  const named = [...new Set(doc.match(/\bom_[a-z]+\b/g))].sort(), have = TOOLS.map((t) => t.name).sort();
+  ok(J(named) === J(have), `docs/mcp.md names the server's tools: ${J(named)}, the server ${J(have)}`);
+  return { checks, bad };
+}
+
+export async function mcpSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (c, what) => { checks++; if (!c) bad.push(what); };
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'om-mcp-')), isPng = (b) => b?.subarray(1, 4).toString() === 'PNG';
+  // a callee that jumps into a range the boot does not load ends the lab (test_session.mjs's patch)
+  const { loadImage } = await import('../checks/lib/env.mjs');
+  const { sectionsFact } = await import('../src/lab/sim.mjs');
+  const { bootLoads } = await import('../src/fw/sections.mjs');
+  const { MODEL_INFO } = await import('../src/fw/model.mjs');
+  const main = loadImage(), base = MODEL_INFO.image_base, gap = bootLoads(main, base, sectionsFact()).gaps[0].lo + 0x10;
+  const SITE = 0x60F28F00, FN = 0x60F28F40, le = (v) => [v & 0xff, v >>> 8 & 0xff, v >>> 16 & 0xff, v >>> 24 & 0xff], b64 = (b) => Buffer.from(b).toString('base64');
+  const pt = (at, bytes) => ({ block: 0, offset: at - base, old: b64(main.subarray(at - base, at - base + bytes.length)), new: b64(bytes) });
+  const patch = path.join(tmp, 'callee.json'), call = `call:0x${FN.toString(16)}`;
+  fs.writeFileSync(patch, J([pt(SITE, [0xdd, ...le(FN - SITE), 0, 0]), pt(FN, [0xfc, 0xdc, ...le(gap), 0xf0, 0xf4])]));
+
+  // f on a server of its own, which then ends cleanly
+  const withServer = async (f) => {
+    const s = server();
+    try { await f(s); } catch (e) { bad.push(`${e.stack} ${s.stderr()}`); }
+    const code = await s.end();
+    ok(code === 0 && s.unasked.length === 0, `the server's end: exit ${code}, stdout ${J(s.unasked).slice(0, 300)}`);
+  };
+  const flow = withServer(async (s) => {
+    const a = await s.tool('om_start', { screenshot: true });
+    ok(!a.bad && a.doc?.status.model === 'E143' && a.doc.status.phase === 'running' && isPng(a.png), `om_start: ${a.text.slice(0, 600)}`);
+    const k = await s.tool('om_keys'), ids = (k.doc?.keys ?? []).map((c) => c.id);
+    ok(['s1', 'menu', 'ok'].every((id) => ids.includes(id)) && !ids.includes('bkt') && k.doc.dials.some((d) => d.id === 'main_dial'), `om_keys: ${k.text.slice(0, 300)}`);
+
+    // the failed step: what ran, what did not, no picture; the camera as it was, and the next call goes on
+    const f = await s.tool('om_step', { tokens: ['menu', 'expect:gui~NOPE', 'down'], screenshot: true });
+    ok(f.bad && f.doc?.ok === false && f.doc.steps.length === 2 && f.doc.steps[0].ok && J(f.doc.not_run) === '["down"]' && /expect failed/.test(f.doc.error) && !f.png, `a failed expect: ${f.text.slice(0, 600)}`);
+    ok(f.doc?.status.stopped === false && /MENU/.test(f.doc.status.gui) && f.doc.status.drawn_text.length > 3, `the menu is up, its texts read: ${J(f.doc?.status)}`);
+    const g = await s.tool('om_step', { tokens: ['down', 'expect:gui~MENU'], screenshot: true });
+    ok(!g.bad && g.doc?.steps.length === 2 && isPng(g.png) && g.doc.status.frame !== f.doc?.status.frame, `the call after it goes on: ${g.text.slice(0, 600)}`);
+    const u = await s.tool('om_step', { tokens: ['menu', 'nokey', 'ok'] });
+    ok(u.bad && u.doc?.steps.length === 1 && J(u.doc.not_run) === '["ok"]' && /no control "nokey"/.test(u.doc.error), `a control the body lacks: ${u.text.slice(0, 400)}`);
+    const t = await s.tool('om_step', { tokens: ['menu', 'wiat:5'] });
+    ok(t.bad && t.doc === null && /not a token/.test(t.text), `a mistyped token: ${t.text.slice(0, 200)}`);
+    const v = await s.tool('om_status');
+    ok(!/MENU/.test(v.doc?.gui) && v.doc.errors.length === 1 && v.doc.stand_ins.length > 0, `om_status: the mistyped call ran nothing, the one failure listed: ${v.text.slice(0, 400)}`);
+    const file = path.join(tmp, 'x.png'), p = await s.tool('om_screenshot', { file });
+    ok(!p.bad && isPng(p.png) && p.png.equals(fs.readFileSync(file)), `om_screenshot to a file: ${p.text.slice(0, 300)}`);
+
+    // a second om_start closes the first camera
+    const b = await s.tool('om_start', { wait_ms: 0 });
+    ok(!b.bad && b.doc?.status.errors.length === 0 && !b.png, `a second om_start: ${b.text.slice(0, 600)}`);
+    const z = await s.tool('om_stop'), w = await s.tool('om_status');
+    ok(!z.bad && z.doc?.stopped && z.doc.ok === true && w.doc?.running === false, `om_stop: ${z.text.slice(0, 400)} ${w.text.slice(0, 100)}`);
+  });
+  const stopped = withServer(async (s) => {
+    const b = await s.tool('om_start', { patch: [patch], wait_ms: 500 });
+    ok(!b.bad && b.doc?.status.patch, `om_start, patched: ${b.text.slice(0, 600)}`);
+    const e = await s.tool('om_step', { tokens: [call] });
+    ok(e.bad && e.doc?.status.stopped === true && /a restart token starts it again/.test(e.doc.error), `a host error inside a call: ${e.text.slice(0, 900)}`);
+    const n = await s.tool('om_step', { tokens: ['wait:100'] });
+    ok(n.bad && /the run failed at step/.test(n.doc?.error), `a step on the stopped camera: ${n.text.slice(0, 400)}`);
+    const r = await s.tool('om_step', { tokens: ['restart', 'wait:1500', 'menu', 'expect:gui~MENU'] });
+    ok(!r.bad && r.doc?.status.stopped === false && r.doc.status.errors.length === 2, `restart after it: ${r.text.slice(0, 900)}`);
+  });
+  await Promise.all([flow, stopped]);
+
+  // the control: without goOn the session takes no step after a failure (the scripting contract)
+  const { openSession } = await import('../host/session.mjs');
+  const c = await openSession({ model: 'E143' });
+  c.step('expect:gui=NOPE');
+  const after = c.step('wait:10');
+  ok(after.ok === false && /the run failed at step 1/.test(after.error), `control: openSession without goOn: ${J(after)}`);
+  c.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+  return { checks, bad };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const argv = process.argv.slice(2), all = !argv.includes('--units') && !argv.includes('--session');
+  let n = 0;
+  for (const [opt, what, f] of [['--units', 'MCP server units', mcpUnits], ['--session', 'MCP server with a camera (E143)', mcpSession]]) {
+    if (!all && !argv.includes(opt)) continue;
+    const r = await f();
+    console.log(`${what}: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    n += r.bad.length;
+  }
+  process.exitCode = n ? 1 : 0;
+}

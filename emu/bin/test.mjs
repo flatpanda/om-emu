@@ -284,6 +284,15 @@ if (take("scene stand-in")) {
   [...su.bad, ...ru.bad, ...ss.bad].forEach((x) => console.log('  ', x));
   bad += su.bad.length + ru.bad.length + ss.bad.length;
 }
+// the live view's plane in a composite against its old form, and the frames a moving scene publishes: none in the menu
+// and in playback while nothing draws, with a --replay
+if (take("live view compose and publish")) {
+  const { composeUnits, movedUnits, menuSession } = await import('../test/test_composefast.mjs');
+  const cu = composeUnits(), mu = movedUnits(), ms = await menuSession();
+  console.log(`live view compose and publish: the plane against its old form ${cu.checks - cu.bad.length}/${cu.checks}; a moving scene's frames ${mu.checks - mu.bad.length}/${mu.checks}; menu and playback in play ${ms.checks - ms.bad.length}/${ms.checks}`);
+  [...cu.bad, ...mu.bad, ...ms.bad].forEach((x) => console.log('  ', x));
+  bad += cu.bad.length + mu.bad.length + ms.bad.length;
+}
 // the lab's audio output and S-SHUTTERSND: the channel and the clicks, then one open and one close click per S2 in
 // play at the default drive and none at silent single (TAKE's shutter mode 2); the AF beep end to end: each half press in focus one beep on the host's audio output, S-SOUNDRES's samples
 // (H-UIOUTSTART, S-AFLOCK under --camapp 1, the audio hardware), none with the beep Off or without S-AFLOCK; and on the

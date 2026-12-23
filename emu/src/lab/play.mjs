@@ -1642,6 +1642,7 @@ export class PlayLab extends N.NavLab {
 
 // S-SCENE's live-view bank (display.mjs LV_BANKS: 0x0A, the bank check_liveview's M7 runs use)
 const SCENE_BANK = 0x0A;
+const VSC_DMAEN = 0x060, IMG1_DMASADR = 0x390;     // kind 1's channel registers scene_covered reads
 // S-SCENE's frame step for a moving scene: 1/15 s of lab time (player.mjs scene_moved publishes a frame per step)
 const SCENE_STEP_NS = 1e9 / 15;
 const HIST_QUIET_FRAMES = 4;                 // hist_quiet: longer than the unit's pause between two runs of one view (X)
@@ -4535,6 +4536,20 @@ export class PlaySession extends N.NavSession {
     if (key === lv.key && step === lv.step) return;
     lv.key = key; lv.step = step;
     this.lab.load_lv_frame(this.scene_render(t), SCENE_BANK, 1, D.LV_SCALED_CROP, direct);
+  }
+  // What the live-view plane shows in place of the scene, in words, or null while it shows the scene: a capture or a card
+  // image held (S-RECVIEW, S-PLAYVIEW; the frame's sha), black (S-THROUGH), or, on kind 1, IMG1 off or at another buffer
+  // than the scene's frame. X, E143 at play's defaults: the rec view clears DMAEN's IMG1 bit (0x2f to 0x0f), playback
+  // points IMG1 at its own page (0x98d4d800, the scene's frame at 0x9930a980). On kind 3 IMG1 off is the lab's to put
+  // back at the next composite (scene_frame), so it counts as the scene
+  scene_covered() {
+    const { lab, lv } = this, img = lab.img;
+    if (this.recview_hold || this.playview_hold) return `held ${img?.sha256}`;
+    if (this.through_off) return 'black';
+    if (BOARD.vsc.kind !== 1 || lv === null || lv.device !== this.device || !img?.bus) return null;
+    const m = lab.sim.m.devices.vsc.ch[lookup(D.DEVICE, lv.device).channel].m, at = (m[IMG1_DMASADR / 4] << 4) >>> 0;
+    if (!(m[VSC_DMAEN / 4] & 0x20)) return 'IMG1 off';
+    return at >= img.base && at < img.base + img.height * img.stride ? null : `IMG1 at ${h8(at)}`;
   }
   // S-RECVIEW (camapp mode, at the application's START_RECVIEW / END_RECVIEW callbacks): while the GUI shows its rec
   // view, the live-view plane holds the frame of the last capture instead of the live scene. The camera would show the

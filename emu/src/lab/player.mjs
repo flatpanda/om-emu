@@ -1155,11 +1155,13 @@ export class Player {
   // After lab work: touch gestures to the GUI, a new frame if something drew.
   // S-SCENE's live view changed since the last published frame (its scene, or a moving layer's 1/15 s step): the frame
   // is published although no GUI step or engine command happened (a recording clears the GUI). False with no live view.
+  // While the plane shows something else (play.mjs scene_covered) a moving layer makes no new frame: one when that
+  // begins, one when it changes, one when it ends.
   scene_moved() {
     const sc = this.session?.scene;
     if (!sc || !sc.liveview) return false;
     const moving = sc.layers.some((l) => l.speed);
-    const k = sceneKey(sc), step = moving ? Math.floor(this.session.lab.lab_time() / (1e9 / 15)) : 0;
+    const k = sceneKey(sc), step = !moving ? 0 : this.session.scene_covered() ?? Math.floor(this.session.lab.lab_time() / (1e9 / 15));
     if (k === this.scene_published && step === this.scene_published_step) return false;
     this.scene_published = k;
     this.scene_published_step = step;

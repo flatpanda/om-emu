@@ -1,0 +1,173 @@
+// A recording's .MOV file as the lab makes it (S-MOVFILE; src/lab/camapp.mjs movfile_run, docs/hle-gaps/4.3.md 4.3.81).
+// On the camera the AVM movie recorder writes it from the video encoder's and the audio encoder's streams, and none of
+// the three runs in the lab. The file is a QuickTime file by the format's public definition with the recording's own
+// numbers: its frames, its rate, its size, its sound and its time code. Nothing in it is given as the camera's: the
+// handlers, the encoder and the model name say om-emu.
+// - ftyp, moov, mdat (the picture's samples, then the sound's), and a second mdat with the time code's one sample: the
+//   order the firmware's own parser reads (E143 0x5052afc4: moov before mdat; the first time code word is read from the
+//   first payload word of the atom after the first mdat, 0x5052b355..0x5052b36f; D). Inside moov only atoms the parser
+//   knows, in 32-bit sizes (0x5052b0e6, D), and mvhd's timescale is the video's (0x5052b669, D)
+// - the picture track (A-MOVPIC): H.264 of its smallest form: one intra picture whose macroblocks are I_PCM, the frame
+//   given sample for sample, and for each later frame a picture that skips every macroblock, which repeats it. No
+//   motion is recorded: the lab has no encoder. Full-range BT.601 as the frame is (src/lab/scene.mjs)
+// - the sound track: linear PCM, the bytes the audio port received
+// - udta: the vendor atom the camera's playback asks for (0x5052b859, D), with the model name the lab's
+// Pure: no node built-in, no import. Sound is given in runs, so that a long silence takes no memory.
+export class MovError extends Error { constructor(m) { super(m); this.name = 'MovError'; } }
+const u8 = (...v) => Uint8Array.from(v);
+const u16 = (v) => u8(v >>> 8 & 255, v & 255);
+const u32 = (v) => { if (!Number.isInteger(v) || v < 0 || v > 0xFFFFFFFF) throw new MovError(`${v} does not fit 32 bits`); return u8(v >>> 24, v >>> 16 & 255, v >>> 8 & 255, v & 255); };
+const str = (t) => Uint8Array.from(t, (c) => c.charCodeAt(0));
+const zeros = (n) => new Uint8Array(n);
+const cat = (...parts) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+};
+const atom = (type, ...parts) => { const b = cat(...parts); return cat(u32(b.length + 8), str(type), b); };
+const f64 = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, v); return b; };
+const padded = (text, n) => { const b = zeros(n); b.set(str(text).subarray(0, n)); return b; };
+
+// ---- H.264 (ITU-T H.264 7.3; the clauses in brackets)
+class Bits {
+  constructor() { this.out = []; this.acc = 0; this.n = 0; }
+  u(v, n) { for (let i = n - 1; i >= 0; i--) { this.acc = this.acc << 1 | Math.floor(v / 2 ** i) % 2; if (++this.n === 8) { this.out.push(this.acc); this.acc = 0; this.n = 0; } } return this; }
+  ue(v) { const n = 31 - Math.clz32(v + 1); return this.u(0, n).u(v + 1, n + 1); }            // [9.1]
+  zero_align() { while (this.n) this.u(0, 1); return this; }
+  trail() { return this.u(1, 1).zero_align(); }                                                // [7.3.2.11]
+  bytes() { if (this.n) throw new MovError('the bits do not end on a byte'); return Uint8Array.from(this.out); }
+}
+// emulation prevention [7.4.1.1]: a 3 before a byte 0..3 that follows two zeros
+const escaped = (b) => { const o = []; let z = 0; for (const v of b) { if (z >= 2 && v <= 3) { o.push(3); z = 0; } o.push(v); z = v ? 0 : z + 1; } return Uint8Array.from(o); };
+const LEVEL = 52, FRAME_NUM_BITS = 16;                                                         // level 5.2 [A.3.1]: 4096 x 2160 at 60 a second
+export const spsOf = ([w, h], timescale, delta) => {
+  const mw = Math.ceil(w / 16), mh = Math.ceil(h / 16), below = mh * 16 - h;
+  if (w % 16) throw new MovError(`a picture ${w} wide is not whole macroblocks`);
+  const b = new Bits();
+  b.u(0x67, 8).u(66, 8).u(0xC0, 8).u(LEVEL, 8).ue(0);                                          // Constrained Baseline
+  b.ue(FRAME_NUM_BITS - 4).ue(2).ue(1).u(0, 1);                                                // picture order as decoded, one reference
+  b.ue(mw - 1).ue(mh - 1).u(1, 1).u(1, 1);
+  if (below) b.u(1, 1).ue(0).ue(0).ue(0).ue(below / 2); else b.u(0, 1);                         // (1080 of 1088 lines)
+  b.u(1, 1).u(1, 1).u(1, 8).u(0, 1);                                                           // VUI [E.1]: square samples, no overscan
+  b.u(1, 1).u(5, 3).u(1, 1).u(1, 1).u(2, 8).u(2, 8).u(6, 8).u(0, 1);                            // full range, matrix BT.601, primaries and transfer not said
+  b.u(1, 1).u(delta, 32).u(2 * timescale, 32).u(1, 1).u(0, 4);                                  // the frame rate, no HRD, no pic_struct, no restriction
+  return escaped(b.trail().bytes());
+};
+export const PPS = new Bits().u(0x68, 8).ue(0).ue(0).u(0, 2).ue(0).ue(0).ue(0).u(0, 3).ue(0).ue(0).ue(0).u(1, 1).u(0, 2).trail().bytes();
+const nal = (b) => cat(u32(b.length), b);
+// The intra picture of a frame [w, h, rows], rows as S-SCENE's (a line's bytes Y Cb Y Cr ...): each macroblock
+// mb_type 25 (I_PCM), zero bits to the byte, its 256 + 64 + 64 samples. A sample 0 is written 1, so that no emulation
+// prevention is needed; the chroma of two lines is their mean
+export function pcmPicture([w, h, rows]) {
+  const mw = w / 16, mh = Math.ceil(h / 16);
+  const head = new Bits().u(0x65, 8).ue(0).ue(7).ue(0).u(0, FRAME_NUM_BITS).ue(0).u(0, 2).ue(0).ue(1);   // slice header [7.3.3]: no deblocking
+  head.ue(25).zero_align();
+  const first = escaped(head.bytes()), out = new Uint8Array(4 + first.length + mw * mh * 386 - 2 + 1);
+  out.set(first, 4);
+  let o = 4 + first.length;
+  const line = (y) => rows[Math.min(y, h - 1)];
+  for (let my = 0; my < mh; my++) for (let mx = 0; mx < mw; mx++) {
+    if (mx || my) { out[o] = 0x0D; o += 2; }                                                   // ue(25) = 000011010, 7 zero bits
+    for (let y = 0; y < 16; y++) { const r = line(my * 16 + y); for (let x = 0, i = mx * 32; x < 16; x++, i += 2) out[o++] = r[i] || 1; }
+    for (const c of [1, 3]) for (let y = 0; y < 16; y += 2) {
+      const a = line(my * 16 + y), b = line(my * 16 + y + 1);
+      for (let x = 0, i = mx * 32 + c; x < 8; x++, i += 4) out[o++] = (a[i] + b[i] + 1) >> 1 || 1;
+    }
+  }
+  out[o++] = 0x80;                                                                             // rbsp_trailing_bits
+  if (o !== out.length) throw new MovError(`the intra picture is ${o} bytes, not ${out.length}`);
+  out.set(u32(o - 4), 0);
+  return out;
+}
+// Picture n (from 1): every macroblock skipped, the reference shown again
+export const skipPicture = (n, [w, h]) => nal(escaped(new Bits().u(0x41, 8).ue(0).ue(5).ue(0).u(n % 2 ** FRAME_NUM_BITS, FRAME_NUM_BITS)
+  .u(0, 1).u(0, 1).u(0, 1).ue(0).ue(1).ue(Math.ceil(w / 16) * Math.ceil(h / 16)).trail().bytes()));
+
+// ---- the container (QuickTime File Format)
+const MATRIX = cat(u32(0x10000), zeros(12), u32(0x10000), zeros(12), u32(0x40000000));
+const EPOCH_1904 = 2082844800;
+const NAME = 'om-emu S-MOVFILE';
+const hdlr = (kind, type) => { const n = str(NAME); return atom('hdlr', zeros(4), str(kind), str(type), zeros(12), u8(n.length), n); };
+const DINF = atom('dinf', atom('dref', zeros(4), u32(1), atom('alis', u32(1))));
+const stbl = (entry, stts, stsz, chunk, perChunk, extra = zeros(0)) => atom('stbl', atom('stsd', zeros(4), u32(1), entry), atom('stts', zeros(4), u32(1), u32(stts[0]), u32(stts[1])),
+  extra, atom('stsc', zeros(4), u32(1), u32(1), u32(perChunk), u32(1)), atom('stsz', zeros(4), stsz), atom('stco', zeros(4), u32(1), u32(chunk)));
+const track = (id, date, movieTime, size, volume, scale, time, type, media, table) => atom('trak',
+  atom('tkhd', u32(0xF), u32(date), u32(date), u32(id), u32(0), u32(movieTime), zeros(8), u16(0), u16(0), u16(volume), u16(0), MATRIX, u32(size[0] * 65536), u32(size[1] * 65536)),
+  atom('mdia', atom('mdhd', u32(0), u32(date), u32(date), u32(scale), u32(time), u16(0), u16(0)), hdlr('mhlr', type), atom('minf', media, hdlr('dhlr', 'alis'), DINF, table)));
+const gmin = atom('gmin', zeros(4), u16(0x40), u16(0x8000), u16(0x8000), u16(0x8000), u16(0), u16(0));
+// The rates of the movie: code (the movie module's, src/lab/camapp.mjs MOVFRAMES_E143) -> [timescale, a frame's time,
+// the whole frames a time code second counts (the time code library's, E143 0x50532b34: half of 50 and 60; D), udta's
+// rate code (0x5052b859's table, D)]
+export const MOV_RATES = { 23: [24000, 1001, 24, 1], 24: [24000, 1000, 24, 2], 25: [25000, 1000, 25, 3], 30: [30000, 1001, 30, 4], 50: [50000, 1000, 25, 6], 60: [60000, 1001, 30, 7] };
+// udta's TAGS, by the offsets the parser reads (E143 0x5052b859..0x5052bf9f, D): the rate's code, prms with the
+// version, the model name (the lab's), the halfword the camera's playback takes (0x518c4bdb: 0xff05 or 0x0105; what it
+// means, ?) and two dates, then the two small JPEGs. The fields not read are 0
+const PRMS = 512;
+function vendor(rate, model, date, thumb, screen) {
+  const p = zeros(PRMS);
+  p.set(padded(model, 23), 44);
+  p.set(u16(0x0105), 129);
+  for (const at of [131, 157]) p.set(padded(date, 25), at);
+  const tags = zeros(12);
+  tags[5] = rate << 4;
+  return atom('udta', atom('TAGS', tags, atom('OLYM', atom('prms', p), atom('thmb', u16(thumb.size[0]), u16(thumb.size[1]), u32(thumb.jpeg.length), thumb.jpeg), atom('scrn', u16(0), u32(screen.jpeg.length), screen.jpeg))));
+}
+// The start's time code, seconds of the day and a frame, as a time code track's frame count: drop frame leaves out 2
+// numbers each minute but every tenth (as the library's own count does, 0x5053266e: 17982 frames in ten minutes; D)
+export function tcFrames(seconds, frame, nominal, drop) {
+  const min = Math.floor(seconds / 60);
+  return seconds * nominal + frame - (drop ? 2 * (min - Math.floor(min / 10)) : 0);
+}
+const lengthOf = (runs) => runs.reduce((n, r) => n + (typeof r === 'number' ? r : r.length), 0);
+// The file: { code, frames, frame: [w, h, rows], sound: null or { rate, channels, bytes, runs: [bytes, or a count of
+// zeros, ...] }, tc: { seconds, frame, drop }, clock: [year, month, day, hour, minute, second], model, thumb and
+// screen: { size, jpeg } }. Returns { size, runs } (runs as the sound's), with its tracks' numbers
+export function movFile({ code, frames, frame, sound, tc, clock, model, thumb, screen }) {
+  const rate = MOV_RATES[code];
+  if (!rate) throw new MovError(`rate code ${code} is none of ${Object.keys(MOV_RATES)}`);
+  if (!(Number.isInteger(frames) && frames > 0)) throw new MovError(`${frames} frames`);
+  const [scale, delta, nominal, udta] = rate, size = [frame[0], frame[1]], time = frames * delta;   // (time: the picture's length)
+  const date = Math.floor(Date.UTC(clock[0], clock[1] - 1, ...clock.slice(2)) / 1000) + EPOCH_1904;
+  const sps = spsOf(size, scale, delta), intra = pcmPicture(frame), skips = Array.from({ length: frames - 1 }, (_, i) => skipPicture(i + 1, size));
+  const video = cat(...skips), vlen = intra.length + video.length;
+  const slen = sound ? lengthOf(sound.runs) : 0, unit = sound ? sound.channels * sound.bytes : 1;
+  if (slen % unit) throw new MovError(`${slen} bytes of sound are not whole samples of ${unit} bytes`);
+  const samples = slen / unit, heard = sound ? Math.round(samples / sound.rate * scale) : 0, drop = !!tc.drop;
+  if (drop && nominal !== 30) throw new MovError(`a drop frame time code at rate code ${code}`);
+  const start = tcFrames(tc.seconds, tc.frame, nominal, drop);
+  const avc1 = atom('avc1', zeros(6), u16(1), zeros(16), u16(size[0]), u16(size[1]), u32(0x480000), u32(0x480000), u32(0), u16(1), u8(NAME.length), padded(NAME, 31), u16(24), u16(0xFFFF),
+    atom('avcC', u8(1, 66, 0xC0, LEVEL, 0xFF, 0xE1), u16(sps.length), sps, u8(1), u16(PPS.length), PPS));
+  const sample = () => {
+    if (sound.bytes === 2 && sound.rate < 65536) return atom('sowt', zeros(6), u16(1), zeros(8), u16(sound.channels), u16(16), zeros(4), u32(sound.rate * 65536));
+    return atom('lpcm', zeros(6), u16(1), u16(2), zeros(6), u16(3), u16(16), u16(0xFFFE), u16(0), u32(65536), u32(72), f64(sound.rate), u32(sound.channels), u32(127 * 2 ** 24), u32(8 * sound.bytes),
+      u32(0xC), u32(unit), u32(1));                                                            // signed whole numbers, packed, low byte first
+  };
+  const tmcd = atom('tmcd', zeros(6), u16(1), u32(0), u32(drop ? 1 : 0), u32(scale), u32(Math.round(scale / delta / nominal) * delta), u8(nominal, 0));
+  const style = atom('tcmi', zeros(4), zeros(4), u16(12), u16(0), zeros(6), u16(0xFFFF), u16(0xFFFF), u16(0xFFFF), u8(0));
+  const ftyp = atom('ftyp', str('qt  '), u32(0), str('qt  '));
+  const dated = `${String(clock[0]).padStart(4, '0')}:${clock.slice(1, 3).map((v) => String(v).padStart(2, '0')).join(':')} ${clock.slice(3).map((v) => String(v).padStart(2, '0')).join(':')}`;
+  const moov = (at) => atom('moov',
+    atom('mvhd', u32(0), u32(date), u32(date), u32(scale), u32(Math.max(time, heard)), u32(0x10000), u16(0x100), zeros(10), MATRIX, zeros(24), u32(sound ? 4 : 3)),
+    track(1, date, time, size, 0, scale, time, 'vide', atom('vmhd', u32(1), zeros(8)), stbl(avc1, [frames, delta], cat(u32(0), u32(frames), u32(intra.length), ...skips.map((s) => u32(s.length))), at, frames, atom('stss', zeros(4), u32(1), u32(1)))),
+    ...(sound ? [track(2, date, heard, [0, 0], 0x100, sound.rate, samples, 'soun', atom('smhd', zeros(8)), stbl(sample(), [samples, 1], cat(u32(unit), u32(samples)), at + vlen, samples))] : []),
+    track(sound ? 3 : 2, date, time, [0, 0], 0, scale, time, 'tmcd', atom('gmhd', gmin, atom('tmcd', style)), stbl(tmcd, [1, time], cat(u32(4), u32(1)), at + vlen + slen + 8, 1)),
+    vendor(udta, model, dated, thumb, screen));
+  const at = ftyp.length + moov(0).length + 8, head = cat(ftyp, moov(at), u32(vlen + slen + 8), str('mdat'));
+  const runs = [head, intra, video, ...(sound?.runs ?? []), atom('mdat', u32(start))].filter((r) => typeof r === 'number' ? r : r.length);
+  return { size: lengthOf(runs), runs, video: { size, frames, scale, delta }, sound: sound ? { rate: sound.rate, channels: sound.channels, bytes: sound.bytes, samples } : null, start };
+}
+// The runs in pieces of n bytes (the last shorter)
+export function* pieces(runs, n) {
+  let out = new Uint8Array(n), k = 0;
+  for (const r of runs) {
+    const len = typeof r === 'number' ? r : r.length;
+    for (let i = 0; i < len;) {
+      const m = Math.min(n - k, len - i);
+      if (typeof r !== 'number') out.set(r.subarray(i, i + m), k);
+      k += m; i += m;
+      if (k === n) { yield out; out = new Uint8Array(n); k = 0; }
+    }
+  }
+  if (k) yield out.subarray(0, k);
+}

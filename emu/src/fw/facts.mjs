@@ -27,7 +27,8 @@ import {
   TAKE_FREE_E143, TAKE_FREE_COPY_E143, TAKE_FREE_HANDLE_E143,
   TAKE_FREE_POST_E143, MODULE_EVENT_POST_E143, MOVIE_SETUP_E143, MOVIE_COPY_OUT_E143, MOVIE_RATE_GETTER_E143,
   MOVIE_RATE_CODES_E143, MOVIE_RATE_TABLE_E143, MOVIE_INCREMENT_E143, MOVIE_START_POST_E143, MOVIE_STOP_POST_E143,
-  MOVIE_RATE_CODES, MOVIE_RATES, MOVIE_SECOND_E143, MOVIE_REC_SET_E143, MOVIE_TIMECODE_E143, MOVIE_FRAME_FILE_E143, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
+  MOVIE_RATE_CODES, MOVIE_RATES, MOVIE_SECOND_E143, MOVIE_REC_SET_E143, MOVIE_TIMECODE_E143, MOVIE_FRAME_FILE_E143, MOVIE_FILE_E143, MOVIE_DRIVE_E143,
+  MOVIE_LEAST_E143, MOVIE_SETTINGS_E143, MOVIE_TC_E143, MOVIE_DROP_E143, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
   dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, ENLARGE_CONVERT_E143, AE_INTERP, AE_INIT_E143, AE_PLAN_E143,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
@@ -6658,6 +6659,71 @@ export function movieTimecode(img, at) {
   if (!((out === 0xc9 && lim === 0 && to === 0) || (out === 0xc2 && lim > to))) throw new Error(`${rule}: the raw count's test of the recorded rate at ${D(counts[0])} keeps out one up to ${to}`);
   return { begin: 0x50000000 + begin, update: 0x50000000 + update, end: 0x50000000 + end, raw, to };
 }
+// The movie recorder's file as S-MOVFILE makes it (fact 'movie_file'; docs/hle-gaps/4.3.md 4.3.81), read at the E143
+// places on the three bodies of recFile (E143, E146, E147). D on E143; each site is E143's instructions with the values
+// read left open:
+// - open (0x5052ef51), the first file's opening of the AVM recorder's path callback 0x5052daec: for file index (its
+//   byte) it fills the block at block + 64 * index (+0 op 1, +2 the drive's byte, +4 the folder's name, +16 and +20 the
+//   camera's clock), has the file module's DCF number open the fnode (code 58) and answers the path in a0's buffer,
+//   "%c:\\DCIM\\%s\\%s" with the extension MOV; 0 is its good answer
+// - drive (0x5052d06f): the recorder's start clears three bytes, index the first, and stores its request's +3 in drive
+// - least (0x5052d47a), the stop's completion: the frames recorded (0x50528221) below a number by the movie's rate code
+//   (23, 24, 25, 30, 50, 60) and its record rate: [code, the least frames, the least where the record rate is 100, 120,
+//   200 or 240 (the two of them the code has: 100 and 200 at 25 and 50, else 120 and 240; none at 24)]. Below it the
+//   completion removes the file (remove, 0x5052d634) and cancels the fnode (op 8, code 56); else, for each file, it
+//   opens the file again to read, fills the fnode's cluster and size from it (fill, 0x50876993), stores op 2 in the
+//   block and kind in the fnode's +88, and registers it (code 51)
+// - settings (0x504648aa; the slot's, stored at +40, 0x50464ad3): the property ids the movie module collects a
+//   recording's settings by: the movie mode, the mode's picture size, and the slot movies are recorded to
+// - tc (0x5044f290, 0x5044d6ad): the time code's store, whole seconds and at +4 the frame's byte, as it is copied, and
+//   the pointer to the drop frame setting's byte
+// Throws where a site is not placed or not its form
+// (E143: the ladder to the completion's register, 0x5052d47a..0x5052d5f7; the settings to the slot's, 0x229 bytes)
+const MOVIE_FEW_AT = 0x1BA, MOVIE_DONE_SPAN = 0x1C0, MOVIE_SET_SPAN = 0x2C0;
+export function movieFile(img, at) {
+  const rule = 'movieFile', n = null, D = (o) => h8(0x50000000 + o), u16 = (o) => img[o] | img[o + 1] << 8;
+  const site = (e143, what, form) => {
+    const p = at(e143);
+    if (p === null) throw new Error(`${rule}: ${what} (E143 ${h8(e143)}) is not placed`);
+    if (!bytesAt(img, p - 0x50000000, form)) throw new Error(`${rule}: ${what} at ${h8(p)} is not E143's form`);
+    return p - 0x50000000;
+  };
+  const open = site(MOVIE_FILE_E143.open, 'the file\'s opening', [0x43, 0x14, 0xfc, 0xa8, n, n, n, n, 0xfc, 0xde, n, n, n, n, 0xf8, 0xc0, 0x06, 0x98, 0xf1, 0x60, 0x80, 0x01, 0xf0, 0x70,
+    0xfc, 0xa8, n, n, n, n, 0x3f, 0xf8, 0x70, 0x02]);
+  const index = u32(img, open + 4), block = u32(img, open + 10), drive = u32(img, open + 26);
+  const start = site(MOVIE_DRIVE_E143, 'the recorder\'s start', [0xfc, 0x82, n, n, n, n, 0xfc, 0x82, n, n, n, n, 0xf8, 0x42, 0x03, 0x9b, 0xfc, 0x82, n, n, n, n]);
+  if (u32(img, start + 2) !== index || u32(img, start + 18) !== drive) throw new Error(`${rule}: the recorder's start at ${D(start)} stores ${h8(u32(img, start + 2))} and ${h8(u32(img, start + 18))}, the opening reads ${h8(index)} and ${h8(drive)}`);
+  // the ladder: at each code its record rates' two tests and the two numbers
+  const pair = (a, least, b, few) => [0xf8, 0x04, 0x04, 0xfa, 0xc9, a, 0x00, 0xc8, 0x08, 0x8a, least, 0xa5, b, 0xc9, n, 0x8a, few];
+  const l = site(MOVIE_LEAST_E143, 'the stop\'s least frames', [0xf8, 0x00, 0x08, 0xa0, 23, 0xc8, 0x1c, 0xfa, 0xc8, 0x5e, 0x09, 0xc8, 0x16, 0x8a, n, 0xa0, 24, 0xc8, 0x69, 0xa0, 25, 0xc8, 0x1d,
+    0xa0, 30, 0xc8, 0x2a, 0xa0, 50, 0xc8, 0x39, 0xca, 0x4a, 0xf8, 0x04, 0x04, 0xfa, 0xc9, 240, 0x00, 0xc8, 0x17, 0x8a, n, 0xa5, 120, 0xc9, 0x4c, 0xca, 0x0f,
+    0xf8, 0x04, 0x04, 0xfa, 0xc9, 200, 0x00, 0xc8, 0x06, 0xa5, 100, 0xc9, 0x3d, 0x8a, n, 0xca, 0x39, ...pair(240, n, 120, n), 0xca, 0x26, ...pair(200, n, 100, n), 0xca, 0x13, ...pair(240, n, 120, n)]);
+  const least = [[23, img[l + 43], img[l + 64]], [24, img[l + 14], img[l + 14]], [25, img[l + 14], img[l + 64]], [30, img[l + 77], img[l + 83]], [50, img[l + 96], img[l + 102]], [60, img[l + 115], img[l + 121]]];
+  const fill = site(MOVIE_FILE_E143.fill, 'the fnode\'s fill', [0x92, 0x97, 0x3c, 0x20, 0x08, 0x43, 0x04, 0x9c, 0x3d, 0x21, 0x0c, 0x4b, 0x14, 0x3e]);
+  // the completion's register: the block's op 2, the fnode (the block's +24) its kind at +88; code 51
+  const done = [0xf8, 0xc2, 0x06, 0xf1, 0xe8, 0xfc, 0xd0, n, n, n, n, 0x80, 0x02, 0xf0, 0x70, 0xf8, 0x24, 0x18, 0x80, n, 0xf8, 0x51, 0x58, 0xfc, 0xac, n, n, n, n, 0x85, 51], regs = [];
+  let fills = 0;
+  for (let o = l; o < l + MOVIE_DONE_SPAN; o++) {
+    if (bytesAt(img, o, done) && u32(img, o + 7) === block) regs.push(img[o + 19]);
+    if (callAt(img, o)?.to === fill) fills++;
+  }
+  if (regs.length !== 1 || fills !== 1) throw new Error(`${rule}: the stop's completion after ${D(l)} registers ${regs.length} files and fills ${fills} fnodes, want one of each`);
+  // below the least: `mov imm32,a0; call` the remove, op 8 in the block and the fnode's kind
+  const r = l + MOVIE_FEW_AT;
+  if (!bytesAt(img, r, [0xfc, 0xdc, n, n, n, n, 0xdd, n, n, n, n, n, n, 0x82, 0x80, 0x08, 0xfc, 0x83, n, n, n, n, 0xfc, 0xa0, n, n, n, n, 0x80, regs[0], 0xf8, 0x50, 0x58]) || u32(img, r + 18) !== block) {
+    throw new Error(`${rule}: the stop's removal at ${D(r)} is not E143's form`);
+  }
+  const remove = 0x50000000 + callAt(img, r + 6).to;
+  const set = site(MOVIE_SETTINGS_E143, 'the movie\'s settings', [0x43, 0x08, 0x47, 0x04, 0xfc, 0xcc, n, n, 0x00, 0x00, 0x90, 0x00, 0x04, 0xdd, n, n, n, n, 0xc0, 0x0c, 0xf8, 0x92, 0x10, 0xf8, 0xba, 0x10,
+    0xfc, 0xcc, n, n, 0x00, 0x00, 0x89, 0x90, 0x00, 0xdd, n, n, n, n, 0xc0, 0x0c, 0x5c, 0x04]);
+  const asks = [0x2c, n, n, 0x90, 0x00, 0xdd, n, n, n, n, 0xc0, 0x0c, 0x5c, 0x04, 0x04, 0xf8, 0x50, 0x28], slots = [];
+  for (let o = set; o < set + MOVIE_SET_SPAN; o++) if (bytesAt(img, o, asks)) slots.push(u16(o + 1));
+  if (slots.length !== 1) throw new Error(`${rule}: the movie's settings at ${D(set)} store ${slots.length} answers at +40, want one`);
+  const tc = site(MOVIE_TC_E143, 'the time code\'s copy', [0xfc, 0xa4, n, n, n, n, 0xf8, 0x12, 0x10, 0xfc, 0xa8, n, n, n, n]), store = u32(img, tc + 2);
+  if (u32(img, tc + 11) !== store + 4) throw new Error(`${rule}: the time code's copy at ${D(tc)} reads ${h8(store)} and ${h8(u32(img, tc + 11))}`);
+  const drop = u32(img, site(MOVIE_DROP_E143, 'the drop frame setting\'s getter', [0xfc, 0xa0, n, n, n, n, 0xf0, 0x40, 0xde, 0x00, 0x00]) + 2);
+  return { open: 0x50000000 + open, index, drive, block, fill: 0x50000000 + fill, remove, kind: regs[0], least, tc: { store, drop }, settings: { mode: u16(set + 6), size: u16(set + 28), slot: slots[0] } };
+}
 
 // TAKE_FOCUS's AF result as S-AFRESULT publishes it (fact 'af_result', src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.18,
 // 4.1.21), read at the E143 places where recFile reads REC_FILE (E143, E146, E147). D on E143 unless tagged; each site
@@ -9905,6 +9971,8 @@ export function readPlacedFacts({ img, at }) {
   // the movie's time left counted down as S-MOVLEFT runs it, on the same bodies
   if (recF !== undefined) facts.movie_left = movieLeft(img, at, facts.movie_frames);
   if (recF !== undefined) facts.movie_timecode = movieTimecode(img, at);
+  // the movie recorder's file as S-MOVFILE makes it, on the same bodies
+  if (recF !== undefined) facts.movie_file = movieFile(img, at);
   // TAKE's exposure for a still's record as S-EXIFPRM gives it, on the same bodies
   if (recF !== undefined) facts.take_exposure = takeExposure(img, at);
   // TAKE's shot for a still as H-SHOTALLOC allocates it, on the same bodies

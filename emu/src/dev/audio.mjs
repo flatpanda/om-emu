@@ -136,6 +136,7 @@ export class AudioPort {
     this.recording = null;           // the RX slot being recorded: {slot, t0, end, addr, len}
     this.rxNext = 0;                 // the RX slot the port records next
     this.rxFormat = null;
+    this.rxTap = null;               // (t0, at, bytes, format) for each finished RX slot, or null (S-MOVFILE)
     this.rxStats = { starts: 0, slots: 0, bytes: 0, overruns: 0, late: 0, irqs: 0, stops: 0 };
     this.armed = [null, null];       // per slot: {addr, len} latched at its arm
     this.playing = null;             // the slot playing: {slot, t0, end, bytes}
@@ -327,10 +328,13 @@ export class AudioPort {
     this.recording = { slot: s, t0: t, end: t + Math.round(a.len / frame * 1e9 / this.rxFormat.rate), addr: a.addr, len: a.len };
     this.rxNext = 1 - s;
   }
-  // the clock: the RX slot being recorded ends at `at`: its bytes (silence, A-AUDIO-2) to memory, its done bit set
+  // what the port heard in a slot {t0, end, len}: silence (A-AUDIO-2)
+  rxBytes(r) { return new Uint8Array(r.len); }
+  // the clock: the RX slot being recorded ends at `at`: its bytes (A-AUDIO-2) to memory, its done bit set
   rxSlotEnd(at) {
-    const r = this.recording;
-    this.bus.write(r.addr, new Uint8Array(r.len));
+    const r = this.recording, bytes = this.rxBytes(r);
+    this.bus.write(r.addr, bytes);
+    this.rxTap?.(r.t0, at, bytes, this.rxFormat);
     this.rxStats.slots += 1; this.rxStats.bytes += r.len;
     if (this.rxStatus & R_DONE[r.slot]) this.rxStats.late += 1;    // that slot's last interrupt not taken yet
     this.rxStatus = (this.rxStatus | R_DONE[r.slot]) >>> 0;

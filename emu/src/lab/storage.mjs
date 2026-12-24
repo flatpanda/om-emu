@@ -75,6 +75,9 @@
 //               put the JPEG at the DCF name the numbering mount gave (folder 100: C:\DCIM\100OMSYS or 100OLYMP, file
 //               P1010001.JPG and on; the DCF module's initial names, storage.names, D), and the DCF database learns of
 //               the file at the next mount
+//   S-MOVFILE   (E143, E146, E147; since 2026-12-24, docs/hle-gaps/4.3.md 4.3.81) a movie recording's .MOV file, which
+//               the AVM movie recorder writes on the camera and which does not run here (write_movie below; the file's
+//               content src/lab/movfile.mjs)
 //   S-CARD      (the insertion) the media control's requests on a card insertion, sent to the file module's queue as
 //               the HLS media layer would send them (it does not run in the lab; which requests it sends, and in which
 //               order, is I): the FAT mount; on a card with no file system the format (the request Card Formatting
@@ -98,6 +101,7 @@ import { SdCard, SECTOR, NO_RESPONSE } from './sdcard.mjs';
 import { A, MODEL, MODEL_INFO, fact } from '../fw/model.mjs';
 import { RecFile, REC_NATIVE } from './rec.mjs';
 import { SlaveFile } from './sasicfile.mjs';
+import { pieces } from './movfile.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { STORAGE_E143, STORAGE_LIB, CARD_DETECT_E143, CARD_SLOTS_E143, RECORDER_E143, MEDIA_LIB } from '../fw/facts-const.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -187,6 +191,9 @@ const REC = {
   // flag of a JPEG recorded in mode 2 (fnode +86 bit 2, 0x5054ad8a)
   reserve_op: 3, modes: [2, 0], flag_mode2: 4, entry_op: 4, archive: 0x20,
 };
+// S-MOVFILE: the movie recorder's requests to the DCF number module at a recording's end (src/fw/facts.mjs movieFile):
+// the register's op in its block, and the op and code that cancel the fnode of a file it removed
+const MOV_REGISTER_OP = 2, MOV_CANCEL = { op: 8, code: 56 };
 const SECTORS = (bytes) => Math.ceil(bytes / SECTOR);   // 0x50880d1c's 512-byte form (the port state's +168 0, X)
 // the FAT time stamp of a clock record {u16 year, month, day, hour, minute, second} (0x5012ba46)
 const fatStamp = ([y, mo, d, h, mi, s]) => ((y - 1980) << 25 | mo << 21 | d << 16 | h << 11 | mi << 5 | s >> 1) >>> 0;
@@ -668,6 +675,63 @@ export class Storage {
     if (rc !== 0) throw new StorageError(`S-RECFILE: fclose(${path}) = ${rc}`);
     const file = { path, size: bytes.length, folder: this.dcf.folder, number: this.next_file };
     this.next_file += 1;
+    this.files.push(file);
+    return file;
+  }
+  // S-MOVFILE: a recording's file on a drive, in the movie recorder's own steps (F: fact 'movie_file', src/fw/facts.mjs
+  // movieFile): its opening of the first file, natively (the next DCF number's fnode, the folder where it is new, the
+  // path), the bytes through the file module's file requests, then its completion: the file opened again to fill the
+  // fnode's cluster and size, the fnode's kind, its registration in the DCF database. make(): the file's {size, runs}
+  // (src/lab/movfile.mjs). Returns {path, size, folder, number}, or null, with the reason logged, where the firmware
+  // opens none or the card is full: the file is then removed and its fnode cancelled, as the completion does with a
+  // recording too short (I: a camera ends the recording before the card is full and keeps the file)
+  write_movie(F, drive, make) {
+    const { lab, f } = this, sim = lab.sim, c = f.fileif, who = 'S-MOVFILE', codes = f.rec.codes;
+    const status = (code, op, label) => {
+      sim.write(F.block, pack('<H', op));
+      const st = this.ask(code, F.block, REC.block, label, who).status;
+      if (st !== 0) throw new StorageError(`${who}: ${label}: FILECLBK's status 0x${st.toString(16)}`);
+    };
+    const path = lab.alloc(new Uint8Array(REC.block), 4), u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
+    sim.write(F.index, Uint8Array.of(0));                                          // (its start's store: the first file)
+    sim.write(F.drive, Uint8Array.of(drive));
+    const rc = lab.call(F.open, { a0: path }, null, null, 2000000).d0 & 0xFFFF;
+    this.s.settle(who);
+    if (rc !== 0) { this.log.push(['movfile', `the recorder's opening of a file on drive ${drive} answers 0x${rc.toString(16)}: no file`]); return null; }
+    const fn = sim.u32(F.block + REC.fnode) >>> 0, dn = fn ? sim.u32(fn + REC.f.dnode) >>> 0 : 0, raw = sim.read(path, REC.block);
+    const name = String.fromCharCode(...raw.subarray(0, raw.indexOf(0)));
+    if (!fn || !dn || !name) throw new StorageError(`${who}: the opening answers 0 with the fnode ${h8(fn)}, its folder ${h8(dn)}, the path ${JSON.stringify(name)}`);
+    const number = u16(fn + REC.f.number);
+    const kind = () => sim.write(fn + REC.f.kind, Uint8Array.of(F.kind)), mov = make();
+    const fp = this.fileif(c.open, [path, this.cstr('wb')], 'fopen');
+    let done = 0;
+    if (fp) {
+      const mem = lab.alloc(new Uint8Array(WRITE_CHUNK), 64);
+      for (const part of pieces(mov.runs, WRITE_CHUNK)) {
+        sim.write(mem, part);
+        const n = this.fileif(c.write, [mem, 1, part.length, fp], 'fwrite');
+        done += n;
+        if (n !== part.length) break;
+      }
+      const rcc = this.fileif(c.close, [fp], 'fclose');
+      if (rcc !== 0) throw new StorageError(`${who}: fclose(${name}) = ${rcc}`);
+    }
+    if (done !== mov.size) {
+      if (fp) lab.call(F.remove, { a0: path }, null, null, 2000000);
+      kind();
+      status(MOV_CANCEL.code, MOV_CANCEL.op, 'dcf cancel');
+      this._slot(drive).next_file = number + 1;                                    // (a cancelled fnode's number is not given again, X)
+      this.log.push(['movfile', `${name}: ${fp ? `${done} of ${mov.size} bytes fit on the card` : 'fopen failed'}: no file`]);
+      return null;
+    }
+    const again = this.fileif(c.open, [path, this.cstr('rb')], 'fopen');
+    const filled = again ? lab.call(F.fill, { a0: fn, a1: again }, null, null, 2000000).d0 & 0xFFFF : -1;
+    if (again) this.fileif(c.close, [again], 'fclose');
+    if (filled !== 0) throw new StorageError(`${who}: ${name}: the fnode's fill from the file answers ${filled}`);
+    kind();
+    status(codes.register, MOV_REGISTER_OP, 'dcf register');
+    const file = { path: name, size: mov.size, folder: u16(dn + REC.d.number), number };
+    this._slot(drive).next_file = file.number + 1;
     this.files.push(file);
     return file;
   }

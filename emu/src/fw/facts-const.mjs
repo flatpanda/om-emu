@@ -251,6 +251,16 @@ export const MOVIE_LEFT_E143 = { rec_at: 711, rec: 3, second: 0x50431C01, record
 export const MOVIE_TIMECODE_E143 = { begin: 0x5044EFA6, update: 0x5044EEE3, end: 0x5044F02B, raw: 0xA32EC7BC, to: 0 };
 export const MOVIE_FRAME_FILE_E143 = 0x50449C20;
 export const MOVIE_SECOND_E143 = 0x50431C01, MOVIE_REC_SET_E143 = 0x5044BE0F;
+// The movie recorder's file as S-MOVFILE makes it (fact 'movie_file', src/fw/facts.mjs movieFile, which has the
+// evidence; src/lab/camapp.mjs movfile_run; docs/hle-gaps/4.3.md 4.3.81): E143's values, and the sites the rule reads
+// at (the file's opening is open's; the drive byte's store 0x5052d06f; the stop's completion from its frames' minimum
+// on, 0x5052d47a; the fnode's fill; the settings the movie module collects, 0x504648aa; the time code's
+// store as it is copied, 0x5044f290, and the drop frame byte's getter 0x5044d6ad)
+export const MOVIE_FILE_E143 = { open: 0x5052EF51, index: 0xA32FC102, drive: 0xA32FC103, block: 0xA32F7600, fill: 0x50876993, remove: 0x50895796, kind: 4,
+  least: [[23, 27, 5], [24, 27, 27], [25, 27, 5], [30, 33, 6], [50, 51, 9], [60, 63, 11]],
+  tc: { store: 0xA32EC7C0, drop: 0xA32EC704 }, settings: { mode: 61473, size: 61489, slot: 21201 } };
+export const MOVIE_DRIVE_E143 = 0x5052D06F, MOVIE_LEAST_E143 = 0x5052D47A, MOVIE_SETTINGS_E143 = 0x504648AA;
+export const MOVIE_TC_E143 = 0x5044F290, MOVIE_DROP_E143 = 0x5044D6AD;
 // the query's rate codes in their order (its index into the rate table) and the table's doubles (E143's, D)
 export const MOVIE_RATE_CODES = [23, 24, 25, 30, 50, 60], MOVIE_RATES = [23.97602, 24, 25, 29.97, 50, 59.94];
 export const TAKE_EXPOSURE_E143 = { record: { size: 96, fill: 0x503BF619, flags: 0x40000000, reads: [[41002, 6], [41034, 8], [41018, 10], [41082, 12]] },

@@ -87,7 +87,8 @@ export async function navSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
+  const { MODEL, MODEL_INFO, isUnmapped } = await import('../src/fw/model.mjs');
+  const { runtime } = await import('../src/lab/hle.mjs');
   const { show } = await import('../src/util/show.mjs');
   const N = await import('../src/lab/nav.mjs');
   const MM = await import('../src/lab/menu.mjs');
@@ -186,6 +187,13 @@ export async function navSession() {
     // the events noted at GESetEvent (its caller's frame: src/fw/facts.mjs eventSlot) and at the GUI task's take
     const noted = nav.lab.events.filter(([k]) => k === 'set' || k === 'take'), odd = noted.filter(([, id]) => !/^0x[0-9a-f]{4}$/.test(id));
     ok(noted.length > 0 && odd.length === 0, `${MODEL}: every event set and taken is a message id (${noted.length}, not one: ${show(odd.slice(0, 4))})`);
+    // S-RPC's origins (menu.mjs RPC_ORIGINS): at each placed site the call whose length gives its return (`call (aN)` 2
+    // bytes, `call d32` 7), and every mark a call left was taken at that return
+    const calls = MM.RPC_ORIGINS.filter(([, [site]]) => !isUnmapped(site)).map(([label, [site, length]]) => {
+      const [b0, b1] = nav.lab.sim.read(runtime(site), 2), is = b0 === 0xf0 && (b1 & 0xfc) === 0xf0 ? 2 : b0 === 0xdd ? 7 : null;
+      return { label, site: site.toString(16), length, is };
+    });
+    ok(calls.every((c) => c.is === c.length) && nav.lab.markers.length === 0, `${MODEL}: S-RPC's origins are calls of their lengths, no mark is left (${JSON.stringify(calls)}, ${show(nav.lab.markers)})`);
   } catch (e) {
     ok(false, `${MODEL}: ${e.message.slice(0, 600)}`);
   } finally { nav.close(); }

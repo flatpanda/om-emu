@@ -242,12 +242,14 @@ const NATIVE_HOOK_LIMIT = 2000000;
 export const CTOR_TABLES = fact('ctors', CTORS_E143).slice(1, -1);
 if (ON_LAB_MODEL && CTOR_TABLES.map(([t]) => t).join() !== [A(0x60EF9AD0), A(0x615C71D4)].join()) throw new Error('CTOR_TABLES: not E143\'s tables of modules 6 and 7');
 export const RPC_ENTRIES = [[A(0x50AF8487), A(0x50AF848C)], [A(0x50AC7347), A(0x50AC734C)]];
-// The two GUI calls S-RPC's log names as a request's origin (`origin`), each [call, its return address]. The return
+// The two GUI calls S-RPC's log names as a request's origin (`origin`), each [call, its length]: the return address is
+// the call's end (`call (a1)`, 2 bytes, 0x5120cc9a; `call d32`, 7, 0x512504f8; D, the same forms wherever the call has
+// a place), not a port of its own: the port places 0x5120cc9a off the call on E130, E133, E140 and E142. The return
 // address is also where the firmware goes round the finder-style call: `beq` at 0x5120cc67 (the halfword at (112,sp) is
 // 1) and `bne` at 0x5120cc79 (0x510e1ba1 answers other than 0) jump to 0x5120cc9a itself (D; the same two on E146,
 // E147, E144 and E148), the first at the Lens Info Settings screen's open (X); no branch reaches 0x512504f8 (D). So a
 // mark carries its call's sp, and the return takes only the mark its own call left (_pop_marker)
-const RPC_ORIGINS = [['finder-style', [A(0x5120CC98), A(0x5120CC9A)]], ['background-jpeg', [A(0x512504F1), A(0x512504F8)]]];
+export const RPC_ORIGINS = [['finder-style', [A(0x5120CC98), 2]], ['background-jpeg', [A(0x512504F1), 7]]];
 const RES_BITMAPS_CALLERS = [A(0x51251C22), A(0x51251C53)];   // the bitmaps record's loads (E143 record 37)
 
 // S-SASIC (_sync_send): the slave ASIC's queue and the task that reads it, by their names in the object-name table
@@ -1465,10 +1467,10 @@ export class MenuLab extends T.TextDisplayLab {
   }
   // ---- observers
   install_observers() {
-    for (const [label, [site, ret]] of RPC_ORIGINS) {
-      if (isUnmapped(site) || isUnmapped(ret)) continue;      // a diagnostic marker a ported model may not have
+    for (const [label, [site, length]] of RPC_ORIGINS) {
+      if (isUnmapped(site)) continue;      // a diagnostic marker a ported model may not have
       this.observe(site, (lab, r) => lab.markers.push({ label, sp: r.sp >>> 0 }), `obs-${label}`);
-      this.observe(ret, (lab, r) => lab._pop_marker(label, r.sp >>> 0), `obs-${label}-return`);
+      this.observe(site + length, (lab, r) => lab._pop_marker(label, r.sp >>> 0), `obs-${label}-return`);
     }
     const onSet = (lab, r) => { const w = unpack('<7I', lab.sim.read(r.sp + lab.event_slot, 28)); lab.events.push(['set', h4(w[0])]); };
     const onTake = (lab, r) => {

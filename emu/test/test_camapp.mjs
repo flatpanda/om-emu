@@ -292,8 +292,9 @@ export async function heapSession() {
 //     (camapp 2) it frees them and they are gone
 //   the 72-byte request object (vtable 0x60de54e8, 0x50ac722a) S-RPC answers at its method's entry 0x50ac734c,
 //     whose freeing after a reply no code of its class shows (D)
-// (S-HEAP rounds to 16 bytes) and nothing else: before S-DISPQ's replies went to the application's queue, its display manager's 192-byte
-// request buffers (0x503eb91b) stayed as well, 6 a pass (the control below)
+// (each in S-HEAP's 256-byte block, the firmware heap's smallest, docs/hle-gaps/4.4.md 4.4.16) and nothing else: before
+// S-DISPQ's replies went to the application's queue, its display manager's 192-byte request buffers (0x503eb91b) stayed
+// as well, 6 a pass (the control below)
 // Event 294 is the user setting manager's notification of a setting written (OlyHfwUserSettingManager.cpp, 0x50b7d1c7
 // -> the observer 0x50d7e0f4): 16 a pass since the monitor's normal start (2026-12-13, docs/hle-gaps/4.7.md 4.7.24),
 // 19 before: the selfie start's three more were 2108's writes at 0x5105a2cb (X: once a pass each at S2, the menu and
@@ -302,7 +303,8 @@ export async function heapSession() {
 // (679) and MODE_SELF_SHOT_CUSTOM (680) besides 2108: the application writes those two only where the Fn lever stands
 // at API_LEVER_SW_2 with MODE_AF_CHANGE still 0, the state the refused setFocusModeChange left the lab in (X: the same
 // three writes again with S-SEQSTANDBY's standby taken away and the lever moved; docs/hle-gaps/4.3.md 4.3.8)
-const HEAP_KINDS = [['event 294', 32, 0x60EF3504], ['event 0x60dcb42c', 32, 0x60DCB42C], ['S-RPC request', 80, 0x60DE54E8]];
+const HEAP_BLOCK = 256;
+const HEAP_KINDS = [['event 294', HEAP_BLOCK, 0x60EF3504], ['event 0x60dcb42c', HEAP_BLOCK, 0x60DCB42C], ['S-RPC request', HEAP_BLOCK, 0x60DE54E8]];
 const HEAP_PASS_KEPT = { default: { 'event 294': 16, 'event 0x60dcb42c': 1, 'S-RPC request': 5 }, components: { 'S-RPC request': 5 } };
 // (8 since H-TASKPSW, docs/hle-gaps/4.1.md 4.1.27: the pass's tasks take their interrupts inside their runs and the
 // display manager sends 8 requests in it; 6 before, X)
@@ -354,7 +356,7 @@ export async function heapWorkloadSession() {
       // control: S-DISPQ's replies recorded only, as before: the display manager's request buffers stay
       if (mode === 'default') {
         lab.dispq_deliver = null;
-        const p = pass(), n = p.grew[`192 bytes from 0x${DISPQ_BUFFER.toString(16)}`];
+        const p = pass(), n = p.grew[`${HEAP_BLOCK} bytes from 0x${DISPQ_BUFFER.toString(16)}`];
         ok(n === DISPQ_BUFFERS_A_PASS, `control: with S-DISPQ's replies not delivered a pass keeps ${n} (${JSON.stringify(p.grew)}) of the display manager's 192-byte buffers, want ${DISPQ_BUFFERS_A_PASS}`);
       }
     } catch (e) { bad.push(`${mode}: ${e.message.slice(0, 600)}`); }
@@ -482,7 +484,7 @@ export async function traRoutingSession() {
       lab.observe(0x50417CD9, (l, r) => takeApi.push(r.d0 >>> 0), 'test: the take API');
       lab.observe(0x50D77EAF, () => built794.push(lab.lab_time()), 'test: the 794 build');
       // passes of S1 and S2: the OXF main thread's events do not stay (docs/hle-gaps/4.4.md 4.4.2)
-      const oxf = () => [...lab.heap_sizes].filter(([a, size]) => size === 32 && [0x60EF3504, 0x60DCB42C].includes(lab.sim.u32(a) >>> 0)).length;
+      const oxf = () => [...lab.heap_sizes].filter(([a, size]) => size === HEAP_BLOCK && [0x60EF3504, 0x60DCB42C].includes(lab.sim.u32(a) >>> 0)).length;
       const pass = () => {
         s.key('s1', 'down'); s.camapp.pump(); idle(600);
         s.key('s2', 'down'); s.camapp.pump(); idle(700);

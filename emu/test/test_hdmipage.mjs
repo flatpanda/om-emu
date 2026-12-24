@@ -12,9 +12,10 @@
 //                    in this process with nobody looking, give at each of them the same lab time, the same frame of the
 //                    monitor and, by hdmi_frame (what the session token shot:hdmi: writes), the canvas's pixels; no
 //                    request while time is paused or the panel is closed; Full size; then in wall time a scene's live
-//                    view, the session saved while the picture is polled, whose --replay ends on the saved frame; Unplug
-//                    takes the picture away. Controls: MENU's picture is not the one before it, the canvas not the
-//                    monitor's frame, and the replay without the plug ends on another frame
+//                    view, Save HDMI picture's file, a refusal (made here) that takes the picture away and gives its
+//                    reason in the row, the session saved while the picture is polled, whose --replay ends on the saved
+//                    frame; Unplug takes the picture away. Controls: MENU's picture is not the one before it, the
+//                    canvas not the monitor's frame, and the replay without the plug ends on another frame
 //   node emu/test/test_hdmipage.mjs [--units] [--browser play|web] [--png DIR]   (OM_EMU_MODEL=E146: another body)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -178,7 +179,8 @@ export async function hdmipageBrowser(host, pngDir = null) {
   if (!MODEL_INFO.hdmi) throw new Error(`${MODEL} has no HDMI port in the lab`);
   const { bin } = MODEL_INFO, file = [process.env.OM_FW_DIR && path.join(process.env.OM_FW_DIR, bin), path.join(EMU, '../fw', bin)].find((f) => f && fs.existsSync(f));
   if (host === 'web' && !file) { t.not_run = `no ${bin} ($OM_FW_DIR or fw/)`; return t; }
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hdmipage-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hdmipage-')), dl = path.join(tmp, 'downloads');
+  fs.mkdirSync(dl);
   let c = null, server = null, play = null;
   const killPlay = () => { play?.kill('SIGKILL'); };
   process.on('exit', killPlay);                  // (a signal ends this process through host/chrome.mjs's handlers)
@@ -195,6 +197,7 @@ export async function hdmipageBrowser(host, pngDir = null) {
       server = s.server; url = `${s.origin}/web/index.html?model=${MODEL}&hdmi=on&idle=off&debug_api=1&nvram=0&card=0`;
     }
     c = await startChrome({ chrome, prof: path.join(tmp, 'chrome'), name: 'hdmipage' });
+    await c.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
     const errors = [];
     const p = await openPage(c, url, { waitLoad: true, onEvent: (m) => { if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text); } });
     const until = async (expr, what, ms = 300000) => {
@@ -209,10 +212,10 @@ export async function hdmipageBrowser(host, pngDir = null) {
     // the host's API as the page has it, every input sent through it in order, and the requests for the picture
     await p.ev(host === 'web'
       ? `(() => { const f = __player.api.bind(__player); window.T = { sent: [], asks: 0, api: (q, b) => __player.api(q, b) };
-           __player.api = (q, b) => { if (q.startsWith('/api/hdmi-frame')) T.asks++; if (q.startsWith('/api/input')) T.sent.push(b); return f(q, b); }; return 0; })()`
+           __player.api = async (q, b) => { if (q.startsWith('/api/hdmi-frame')) { T.asks++; if (T.refuse) return { status: 409, json: async () => ({ error: T.refuse }) }; } if (q.startsWith('/api/input')) T.sent.push(b); return f(q, b); }; return 0; })()`
       : `(() => { const f = window.fetch, H = { 'X-Token': new URLSearchParams(location.search).get('t'), 'Content-Type': 'application/json' };
            window.T = { sent: [], asks: 0, api: (q, b) => fetch(q, b === undefined ? { headers: H } : { method: 'POST', headers: H, body: JSON.stringify(b) }) };
-           window.fetch = (q, o) => { if (String(q).startsWith('/api/hdmi-frame')) T.asks++; if (String(q).startsWith('/api/input')) T.sent.push(JSON.parse(o.body)); return f(q, o); }; return 0; })()`);
+           window.fetch = async (q, o) => { if (String(q).startsWith('/api/hdmi-frame')) { T.asks++; if (T.refuse) return new Response(JSON.stringify({ error: T.refuse }), { status: 409 }); } if (String(q).startsWith('/api/input')) T.sent.push(JSON.parse(o.body)); return f(q, o); }; return 0; })()`);
     const status = () => p.ev(`T.api('/api/status?after=0').then((r) => r.json()).then((s) => ({ phase: s.phase, queue: s.queue, lab_ns: s.lab_ns, frame_seq: s.frame_seq, hdmi: s.hdmi, stand_ins: s.stand_ins, a15: s.a15_frames }))`);
     await until(`document.getElementById('phase').textContent === 'running' && T.api('/api/status?after=0').then((r) => r.json()).then((s) => s.frame_seq >= 1)`, 'the shooting screen');
     const input = async (inp) => {
@@ -285,6 +288,18 @@ export async function hdmipageBrowser(host, pngDir = null) {
     const live = await view();
     ok(!live.hidden && live.sha !== shas[0], `the live view is on it: ${live.sha}`);
     await shot('live');
+    // the picture as a file, and a refusal: the picture goes, its reason in the row, and it comes back once there is one
+    await p.ev(`document.getElementById('hdmi-save').click(), 0`);
+    const said = await until(`document.getElementById('hdmi-saved').textContent`, 'Save HDMI picture', 60000), name = /^Saved (hdmi-\S+\.png): 1920 x 1080$/.exec(said)?.[1] ?? '';
+    let png = null;
+    for (let i = 0; i < 300 && !png; i++) { try { const f = fs.readFileSync(path.join(dl, name)); if (f.length) png = f; } catch { /* not yet */ } await sleep(100); }
+    ok(name.startsWith(`hdmi-${MODEL}-`) && png?.readUInt32BE(16) === 1920 && png.readUInt32BE(20) === 1080, `Save HDMI picture: ${said}, ${png?.length} bytes`);
+    await p.ev(`T.refuse = 'composite ERROR: a test', 0`);
+    await until(`document.getElementById('hdmi-view').hidden`, 'the picture gone at a refusal', 60000);
+    const no = await view();
+    await p.ev(`T.refuse = null, 0`);
+    await until(`!document.getElementById('hdmi-view').hidden`, 'the picture back', 60000);
+    ok(no.sha === null && no.row.endsWith(' · no picture: composite ERROR: a test') && !(await view()).row.includes('no picture'), `a refusal takes the picture away with its reason in the row: ${J(no)}`);
     const doc = await p.ev(`T.api('/api/session-log').then((r) => r.json())`), saved = doc.inputs.at(-1).frame;
     const again = await replayed(base, J(doc)), ctl = await replayed(base, J({ ...doc, inputs: doc.inputs.filter((e) => e.input.type !== 'hdmi') }));
     ok(!doc.inputs.some((e) => e.input.type === 'hdmiframe') && again.error === null && again.last === saved, `the saved session, ${doc.inputs.length} inputs, replays to its last frame: ${J(again)}, ${saved}`);

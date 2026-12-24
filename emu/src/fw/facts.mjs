@@ -2657,6 +2657,24 @@ export function evfRefused(img, outputDisplay) {
   return [...found.values()][0];
 }
 
+// The id of the HLS request ChangeOutline sends for its output device (E143's TRA 588; src/lab/camapp.mjs S-TRAACK),
+// from the return of its first module-9 read (E143 0x50abcfd7, fact app.module9_outline): the one callee in the rest of
+// the function that builds a request with the device at +32, `mov ID,d0; movhu d0,(4,a0); mov d2,(32,a0)` (E143
+// 0x50abf14d; E122 0x5069d053, 12963; D). Throws unless there is exactly one
+const OUTLINE_SPAN = 0x200, REQUEST_SPAN = 0x20;
+export function outputDeviceRequest(img, outline) {
+  const o = outline - 0x50000000, ids = new Map();
+  for (let p = o; p < o + OUTLINE_SPAN; p++) {
+    const c = callAt(img, p);
+    if (!c || !(c.to >= 0 && c.to + 64 < img.length)) continue;
+    for (let q = c.to; q < c.to + REQUEST_SPAN; q++) {
+      if (img[q] === 0x2c && bytesAt(img, q + 3, [0xf8, 0x70, 0x04, 0xf8, 0x18, 0x20])) ids.set(c.to, img[q + 1] | img[q + 2] << 8);
+    }
+  }
+  if (ids.size !== 1) throw new Error(`outputDeviceRequest: ${ids.size} device requests built after ${h8(outline)}, want one`);
+  return [...ids.values()][0];
+}
+
 // The joystick init of a build whose multi-selectors hang on the sub-CPU (src/lab/play.mjs H-JSINIT; docs/hle-gaps/4.7.md
 // 4.7.49), from UI_IN's code entry (E143's 0x5014c12e by the port). The entry's first `call d16` after its last `cmp
 // imm16,d1; beq / bne` is the joystick decoder (E134 0x5010968f, E139 0x50110473), the decoder's first the code

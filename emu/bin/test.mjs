@@ -3347,6 +3347,20 @@ if (take("the monitor's position on the other bodies")) {
   for (const [m, r] of failed) console.log(`   ${m}: ${(r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 1).join(' | ').slice(0, 1500)}`);
   bad += failed.length;
 }
+// The monitor's switches as inputs under control camapp 1 (test_monitorrotate.mjs, docs/model-survey.md finding 180):
+// the output device's request id on all 19 bodies; in sessions of six rotate, lift and the monitor turned to the body on
+// the shooting screen, in the menu and in playback with at most two output changes a step, against the storm without
+// S-TAKEOVEREND and without the output's value. Each body in a process of its own
+if (take("the monitor's switches as inputs")) {
+  const { REQUEST } = await import('../test/test_monitorrotate.mjs');
+  const inPlay = ['E118', 'E122', 'E125', 'E140', 'E143', 'E144'];
+  const file = new URL('../test/test_monitorrotate.mjs', import.meta.url).pathname;
+  const got = await Promise.all(Object.keys(REQUEST).map(async (m) => [m, await spawnPool(process.execPath, inPlay.includes(m) ? [file] : [file, 'units'], { env: { ...process.env, OM_EMU_MODEL: m } })]));
+  const failed = got.filter(([, r]) => r.status !== 0);
+  console.log(`the monitor's switches as inputs: ${got.length - failed.length}/${got.length} bodies (${inPlay.join(', ')} in play too)`);
+  for (const [m, r] of failed) console.log(`   ${m}: ${(r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 1).join(' | ').slice(0, 1500)}`);
+  bad += failed.length;
+}
 // S-OUTDISP at the monitor's normal position (test_outdisp.mjs): the eye sensor's switches with the firmware's own
 // getOutputDisplay answers and S-OUTDISP unlisted, against the selfie start (S-OUTDISP answering; passed through, no
 // change) and the EVF start (S-OUTDISP answering). E143 here, E146 and E147 each in a process of its own

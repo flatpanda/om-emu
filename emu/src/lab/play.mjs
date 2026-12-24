@@ -3044,6 +3044,20 @@ export class PlaySession extends N.NavSession {
     lab.takeover_log = { before, connect: null, takeover: { module: MM.TAKEOVER_MODULE, state,
       label: `S-TAKEOVER 0x50ab6299(9, ${state}) at play bring-up: the value API 70405 writes on the boot take-over path (0x501e6adb) for its kind ${state === 1 ? '0 (0x50ae0008)' : '1 and 2 (0x50ae0048)'}; no live switch writes it` } };
   }
+  // S-TAKEOVEREND: the boot take-over's end, once, before the first input that moves a monitor switch, where S-TAKEOVER
+  // wrote state 2 (docs/model-survey.md finding 180). While module 9 is at 2 or 3 the camera API's ChangeOutline
+  // (E143 0x50abcf49) returns 0 at once for the output it has (0x50abcfd7..0x50abd032), without the Shooting module's
+  // reading of the monitor switches (0x50abe5ce, called at 0x50abd10a). The application compares that reading with the
+  // switches (0x5105105c) after each change and asks the GUI for the output again until they agree: with the state
+  // held at 2 for good, for ever (0x9601 and 0x9b01 in turn, the event storm). Under control camapp 3 with TAKE native
+  // the firmware ends the take-over itself during the start (state 0 from 0x50ca4ada, X), as this does. The mutant
+  // no-takeoverend leaves the state
+  takeover_end() {
+    if (this.takeover_ended || this.native_boot_through || this.opts.mutant === 'no-takeoverend') return;
+    this.lab.call(MM.MODULE_STATE_SET, { d0: MM.TAKEOVER_MODULE, d1: 0 }, null, null, 200);
+    for (const r of MODULE9_SECOND_READS) this.lab.takeover_allowed.add(r);   // the tests for 2, then 1: the second is reached at 0
+    this.takeover_ended = true;
+  }
   // --cpu2 native (cpu2.mjs): H-CPU2RELEASE and core 2 from its entry to its idle loop, then beside CPU 0
   cpu2_bring_up() {
     const lab = this.lab;
@@ -3568,6 +3582,7 @@ export class PlaySession extends N.NavSession {
     // (H-G4SET sets one code's state; a position switch in the producer's group is not modelled)
     if (c.kind === 'posswitch' && viaG4) throw new PlayError(`${c.name}: in UI_IN's group 4, which H-G4SET's producer pushes on ${MODEL}; a position there is not modelled`);
     this.begin(`${String(this.steps.length).padStart(2, '0')}-switch ${cid} ${value}`);
+    if (MONITOR_CODES.includes(code)) this.takeover_end();
     if (c.kind === 'modedial') { this.images[MODE_DIAL.group].set(mode_image(value)); this.mode_index = value; }
     else if (c.kind === 'posswitch') this.posswitch_image(c, value);
     else if (!viaG4) set_bit(this.images[g], b, bit, value);

@@ -12,7 +12,8 @@
 //   - A() of an address that A() gave (D(USTART_L2) in src/lab/cpu2.mjs until 2026-12-23): right only while the body's
 //     address is not another E143 one;
 //   - an address of the code nothing places on a body (KEPT: A() gives E143's address there), unless REVIEWED lists it
-//     for that body with the reason.
+//     for that body with the reason;
+//   - a row of REVIEWED for an address that has a place on the body by now, or that src/'s code no longer names.
 // Then A() itself on one ported body, a child process that also imports every module of src/lab, src/dev and src/debug
 // (an address computed into a constant before A() throws at the import). The controls plant each case in a copy.
 //   node emu/test/test_portgate.mjs
@@ -34,7 +35,7 @@ const hx = (v) => `0x${(v >>> 0).toString(16).padStart(8, '0')}`;
 const K3 = 'E118 E120 E122', SEVEN = `${K3} E125 E129 E130 E132 E133`, ALL_BUT_FAMILY = `${SEVEN} E134 E137 E139 E140 E142 E144 E145 E148`;
 export const REVIEWED = [
   ['*', [0xaaaa2222, 0xaaaa3333], 'patterns, not addresses: the lab call\'s callee-saved registers (hle.mjs SAVED)'],
-  [ALL_BUT_FAMILY, [0x65646362, 0x69686766, 0x6d6c6b6a, 0x71706f6e, 0x76543210], 'register values, not addresses: camfe.mjs\'s second init, imgpipe.mjs MEM_INPUT'],
+  [ALL_BUT_FAMILY, [0x65646362, 0x69686766, 0x6d6c6b6a, 0x71706f6e], 'register values, not addresses: camfe.mjs\'s second init, imgpipe.mjs MEM_INPUT'],
   ['*', [0x63fe0000, 0xa3fe0000, 0xa3df4000, 0xb69ec000], 'the A53\'s ISC pool and windows (a53isc.mjs), used as they are, not through A()'],
   ['*', [0xad300000], 'the lab\'s own IMG region (display.mjs IMG_BASE), checked against MM\'s banks where it is used'],
   ['E146 E147', [0xa2021000, 0xa2022000, 0xa2023000, 0xa2090000, 0xa20c0000, 0xa20f0000, 0xa2100000, 0xa2100100, 0xa2100200,
@@ -45,25 +46,28 @@ export const REVIEWED = [
   ['*', [0xa3193780], 'the lens record of a body without the fact lens_record.static (camapp.mjs lensStatic)'],
   [`${K3} E125 E129 E132 E139 E140 E142 E144`, [0xa32ddaf4], 'camapp.mjs TFT_FRAME_STATE\'s base; its byte is written with DISP_FRAME (E143, E146, E147) only'],
   [`${SEVEN} E134 E137`, [0xa3209010], 'camapp.mjs DF_MODE, read'],
-  [`${SEVEN} E134 E137 E140 E142 E145`, [0xa3212700, 0xa32a9788, 0xa32a978c], 'menu.mjs REPLACE_INFO, written when a saved settings store is put back'],
-  [ALL_BUT_FAMILY, [0xa3212704], 'menu.mjs REPLACE_INFO, a value written'],
   [SEVEN, [0xa3251704], 'cpu1.mjs ISC_NODE_RECORDS, read by test_cpu1.mjs only'],
   ['E125', [0xa3258360], 'cpu2.mjs RELEASE, written with CPU 2 native only'],
   ['E125', [0xa32c6502, 0xa32d7290], 'menu.mjs SCPU_REPLY_READERS, the replies\' buffers'],
   ['E129 E132 E133 E142 E145', [0xa32c1f44, 0xa32c1f48, 0xa32c1f4c], 'play.mjs EYE_WORD, EYE_CALLBACK, EYE_TIMER (display.mjs EVF_TIMER_HANDLE)'],
   [K3, [0xa32c5500, 0xa32c5620, 0xa32c5930], 'display.mjs HW_TIMER_TABLE, TIMER_TABLE, TICK_HANDLE, read by check_display.mjs only'],
   ['E129 E132 E145', [0xa32ca5f4, 0xa32caa38, 0xa32caa7c, 0xa32caa8c, 0xa32d4b94], 'camapp.mjs LENS_STATE, LENS_CHARACTER, LENS_ZOOM_ENTRY, LENS_RECORD, LENS_READY, written'],
-  [`${K3} E130 E133 E145`, [0xa32d4b98, 0xa32d4b9a], 'camapp.mjs LENS_VALID, LENS_ATTACHED, written'],
+  ['E145', [0xa32d4b98, 0xa32d4b9a], 'camapp.mjs LENS_VALID, LENS_ATTACHED, written'],
   ['E118 E120', [0xa32daab0], 'menu.mjs DIAL_TABLE_PTR, checked against the dial select\'s'],
   ['E122 E147', [0xa32daba8], 'play.mjs MODE_DIAL_INDEX, read for a report'],
-  [ALL_BUT_FAMILY, [0xa32db17c, 0xa32db180, 0xa32db198, 0xa32db19c, 0xa32db1b8, 0xa32db1bc, 0xa32db328], 'resnand.mjs TABLES, E143\'s; another body\'s are the fact\'s'],
+  // resnand.mjs TABLES, E143's; another body's are the fact's
+  [K3, [0xa32db17c, 0xa32db198], 'resnand.mjs TABLES'],
+  [`${K3} E125 E129 E132 E137 E139 E140 E142 E144 E148`, [0xa32db180], 'resnand.mjs TABLES'],
+  ['E130 E133 E134 E145', [0xa32db19c], 'resnand.mjs TABLES'],
+  ['E125 E137 E139 E140 E142 E144 E145 E148', [0xa32db1b8], 'resnand.mjs TABLES'],
+  [`${SEVEN} E137 E139 E140 E142 E144 E145 E148`, [0xa32db1bc], 'resnand.mjs TABLES'],
+  ['E134', [0xa32db328], 'resnand.mjs TABLES'],
   [K3, [0xa32db39c, 0xa32db3a8], 'display.mjs OPENED_WORD, PERMIT_WORD, read'],
-  [`${K3} E134 E145`, [0xa32db480], 'display.mjs IMG_STATE, read'],
-  [`${SEVEN} E137 E140 E142 E145 E148`, [0xa32ddb81], 'display.mjs CMM_STATE_BYTE, read by check_liveview.mjs only'],
+  [K3, [0xa32db480], 'display.mjs IMG_STATE, read'],
+  [`${K3} E129 E130 E132 E133 E137 E140 E142 E145 E148`, [0xa32ddb81], 'display.mjs CMM_STATE_BYTE, read by check_liveview.mjs only'],
   [`${K3} E130 E133 E134 E145`, [0xa32ddd3c], 'display.mjs CTRL_FIELD_BYTE, read by check_liveview.mjs only'],
   [ALL_BUT_FAMILY, [0xa32df1fc], 'cpu1.mjs SEG_HIGHEST, read with CPU 1 native only'],
   [K3, [0xa32df1f4], 'cpu1.mjs STAGE_WORD, read with CPU 1 native only'],
-  [ALL_BUT_FAMILY, [0xa32e22c0, 0xa32ed404, 0xa32ed408], 'camapp.mjs MOVLEFT_E143, E143\'s (S-MOVLEFT), not through A()'],
   ['E118 E122', [0xa33d955c], 'take.mjs\'s ready byte of a native take'],
   ['E140 E142', [0xa33da778], 'play.mjs XCPU_WORD_SRC, read'],
 ];
@@ -82,8 +86,9 @@ export const OUTSIDE = new Map([
 const command = (bodies, all) => `node emu/bin/port.mjs ${bodies.length === all.length ? 'all' : bodies.join(' ')}`;
 const lineOf = (text, at) => { let n = 1; for (let i = text.indexOf('\n'); i >= 0 && i < at; i = text.indexOf('\n', i + 1)) n++; return n; };
 
-// The gate on sources ([path below emu/, text]) and tables; returns {literals, sites, bad}
-export function portGate(sources, { ports = PORTS, same = SAME, kept = KEPT, reviewed = REVIEWED, outside = OUTSIDE, named = NAMED } = {}) {
+// The gate on sources ([path below emu/, text]) and tables; returns {literals, sites, bad}. whole: the sources are all of
+// emu/'s, so REVIEWED's rows are held against them too
+export function portGate(sources, { ports = PORTS, same = SAME, kept = KEPT, reviewed = REVIEWED, outside = OUTSIDE, named = NAMED, whole = false } = {}) {
   const bad = [], all = Object.keys(ports), stays = new Map(all.map((c) => [c, new Set(same[c] ?? [])]));
   const unseen = (v) => all.filter((c) => ports[c][v] === undefined && !stays.get(c).has(v));
   const literals = new Map();                              // an address of src/'s code -> the places that name it
@@ -122,6 +127,14 @@ export function portGate(sources, { ports = PORTS, same = SAME, kept = KEPT, rev
     const k = all.filter((c) => kept[c]?.includes(v) && !reviewed.some(([bodies, l]) => l.includes(v) && (bodies === '*' || bodies.split(' ').includes(c))));
     if (k.length) bad.push(`${at[0]}: nothing places ${hx(v)} on ${k.join(', ')} (emu/src/fw/ports.mjs KEPT), so A() gives E143's address there: place it (a rule of src/fw/facts.mjs, an override in src/fw/models.mjs, then ${command(k, all)}) or list it in REVIEWED (emu/test/test_portgate.mjs) with the reason`);
   }
+  if (whole) for (const [bodies, list] of reviewed) for (const v of list) {
+    const over = (bodies === '*' ? all : bodies.split(' ')).filter((c) => !kept[c]?.includes(v));
+    if (!literals.has(v)) bad.push(`REVIEWED excuses ${hx(v)}, which the code of emu/src does not name: take it out`);
+    else if (over.length) {
+      bad.push(`REVIEWED excuses ${hx(v)} on ${over.join(', ')}, where it has a place (emu/src/fw/ports.mjs KEPT does not `
+        + `list it): take ${over.length > 1 ? 'them' : 'it'} out, or a later loss of the place goes unseen`);
+    }
+  }
   return { literals: literals.size, sites, bad };
 }
 
@@ -157,7 +170,7 @@ export function portGateUnits() {
       if (f.endsWith('.mjs')) sources.push([`${dir}/${f.split(path.sep).join('/')}`, fs.readFileSync(path.join(ROOT, dir, f), 'utf8')]);
     }
   }
-  const all = Object.keys(PORTS), g = portGate(sources);
+  const all = Object.keys(PORTS), g = portGate(sources, { whole: true });
   checks += g.literals + g.sites; bad.push(...g.bad);
   ok(g.literals > 1000 && g.sites > 900, `the gate read ${g.literals} literals and ${g.sites} A() sites: too few, the scan is broken`);
   // the lists are the port's own shape
@@ -193,6 +206,14 @@ export function portGateUnits() {
   const kv = 0xa32ddaf6;
   said(lab, `${imp}const F = A(${hx(kv)});`, { reviewed: [] }, [`${lab}:2`, hx(kv), 'KEPT', 'REVIEWED']);
   said(lab, `${imp}const F = A(${hx(kv)});`, { reviewed: [[all.slice(1).join(' '), [kv], 'x']] }, [` on ${all[0]} (`]);
+  // REVIEWED's own rows, held against the whole of the sources: right, for a body where the address has its place, and
+  // for one the code does not name
+  const row = `${imp}const F = A(${hx(kv)});`, at = all.filter((c) => KEPT[c].includes(kv));
+  const rows = (...more) => [[at.join(' '), [kv], 'x'], ...more], placed = { ...KEPT, E147: KEPT.E147.filter((v) => v !== kv) };
+  ok(at.includes('E147'), `control: ${hx(kv)} is in E147's KEPT`);
+  said(lab, row, { reviewed: rows(), whole: true }, []);
+  said(lab, row, { kept: placed, reviewed: rows(), whole: true }, ['REVIEWED', hx(kv), 'on E147,']);
+  said(lab, row, { reviewed: rows(['*', [unknown], 'x']), whole: true }, ['REVIEWED', X, 'does not name']);
   // A() on a body
   const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--child', X], { env: { ...process.env, OM_EMU_MODEL: 'E147' }, encoding: 'utf8' });
   let got = null;

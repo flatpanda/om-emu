@@ -350,6 +350,10 @@ export class AudioPort {
     this.record(at);
     this.update();
   }
+  // RX is about to overrun: a slot's interrupt not taken yet, and the slot being recorded ends within ns, none armed
+  rxDue(ns) {
+    return this.recording !== null && (this.rxStatus & (R_DONE[0] | R_DONE[1])) !== 0 && this.rxArmed[this.rxNext] === null && this.recording.end - this.clock.t < ns;
+  }
   // the played slots since the last take, oldest first
   take() { const b = this.blocks; this.blocks = []; return b; }
   status() {

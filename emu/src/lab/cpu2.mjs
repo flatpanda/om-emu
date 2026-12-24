@@ -74,14 +74,17 @@ const BOOT_TURNS = 200, IDLE_TURNS = 500, DEVICE_LOG = 64, TASK_DEVICES = 8;
 // wake came with. While another core's idle step runs that core's turns CPU 0 does not run, and the core spins in the
 // wait up to the step's turn limit (X: AVM_CPUSW on CPU 1 at a movie's open, docs/hle-gaps/4.8.md 4.8.46; a print,
 // 4.6.md 4.6.19). So a step whose last SERVE_TURNS turns all ended with a TCB in CPU 0's list ends there, if an
-// interrupt is presented to CPU 0: the idle loop takes it and the core goes on beside CPU 0 (lab.cpu0_serves counts)
+// interrupt is presented to CPU 0: the idle loop takes it and the core goes on beside CPU 0 (lab.cpu0_serves counts).
+// A step also ends when a device's interrupt waits for CPU 0 and its data is lost soon (lab.cpu0_due, which audiohw.mjs
+// sets for the audio port's RX): a long job on core 3 kept CPU 0 from that interrupt for a whole 4 ms slot, and the port
+// stopped with an overrun (X: E146, the second stop of a movie recorded at P; test_take_native.mjs recp)
 const PENDING_WAKES = 332, NO_WAKE = 0xFFFFFFFF, SERVE_TURNS = 32;
 export function cpu0_serve(lab) {
   const nk = lab.nk;
   let turns = 0;
   return () => {
     turns = nk.hle.sim.u32(nk.kcb(PENDING_WAKES)) >>> 0 === NO_WAKE ? 0 : turns + 1;
-    if (turns < SERVE_TURNS || nk.intc === null) return false;
+    if ((turns < SERVE_TURNS && !lab.cpu0_due?.()) || nk.intc === null) return false;
     nk.intc.sync();
     if (nk.intc.level_mask() === 0) return false;
     lab.cpu0_serves = (lab.cpu0_serves ?? 0) + 1;

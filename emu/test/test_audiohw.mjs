@@ -255,6 +255,12 @@ function rxTests(ok) {
   clock.advance(t0 + 2 * PERIOD_NS, true);
   const st2 = rd(RX_STATUS);
   ok(st2 === R_DONE[1] && line() && silent(B) && held(C) && p.recording?.slot === 0, `slot B ends 4 ms later (0x${st2.toString(16)}), the re-armed slot A recording`);
+  // H-CPU0SERVE's question (rxDue): B's interrupt waits and no slot is armed after A, so within the last 2 ms it is due
+  const due = [p.rxDue(2e6)];
+  clock.advance(t0 + 2.75 * PERIOD_NS, true); due.push(p.rxDue(2e6));
+  p.rxStatus = 0x01000000; due.push(p.rxDue(2e6)); p.rxStatus = st2;
+  p.rxArmed[1] = { addr: B, len: SLOT }; due.push(p.rxDue(2e6)); p.rxArmed[1] = null;
+  ok(String(due) === 'false,true,false,false', `an overrun is due in the slot's last 2 ms with a done bit not taken and no slot armed, not before, without the bit or with a slot armed (${due})`);
   clock.advance(t0 + 3 * PERIOD_NS, true);      // B's interrupt not taken: late; slot B not armed: an overrun
   ok(p.rxStats.late === 0 && p.rxStats.overruns === 1 && p.recording === null && silent(C) && rd(RX_STATUS) === (R_DONE[0] | R_DONE[1]),
     `an end with the other slot not armed is an overrun and recording stops: ${JSON.stringify(p.rxStats)}`);

@@ -188,8 +188,9 @@ const dosPath = (t, s) => {
 // A scene: token's fields as the change the page sends (src/lab/play.mjs scene_input). The keys and their ranges are the
 // scene's own (scene.mjs applySceneChange), checked by openSession's checkScenes, so a field it gains needs nothing
 // here; only the forms are the token's: liveview 1|0, on|off or true|false; a number, or A/B as the quotient
-// (shutter_s=1/125); af_point=X/Y; layer.N.FIELD=V, a field of the preset's layer N (one layer a token)
-const SCENE_FORMS = 'scene:on, scene:off or scene:KEY=VALUE[,KEY=VALUE] (preset, liveview, ev, focal_mm, aperture, focus_m, mode, shutter_s, iso, comp_ev, af_point=X/Y, layer.N.depth_m, layer.N.speed)';
+// (shutter_s=1/125); af_point=X/Y; layer.N.FIELD=V, a field of the preset's layer N (one layer a token); photo=FILE.jpg,
+// a picture of the user's own as the scene (openSession's checkStep reads the file: host/scenephoto.mjs)
+const SCENE_FORMS = 'scene:on, scene:off or scene:KEY=VALUE[,KEY=VALUE] (preset, liveview, ev, focal_mm, aperture, focus_m, mode, shutter_s, iso, comp_ev, af_point=X/Y, layer.N.depth_m, layer.N.speed, photo=FILE.jpg, photo_mm)';
 const NUM = '-?\\d+(?:\\.\\d+)?';
 function sceneChange(t, text) {
   if (text === 'on' || text === 'off') return { liveview: text === 'on' };
@@ -460,6 +461,7 @@ export async function openSession(o = {}) {
   const { BY_ID, controlId, usbRefusal, slot2Refusal } = await import('../src/lab/play.mjs');
   const { LENS_MOUNT } = await import('../src/lab/camapp.mjs');
   const { applySceneChange, defaultScene, mountLens } = await import('../src/lab/scene.mjs');
+  const { readScenePhoto } = await import('./scenephoto.mjs');
   const { lensOf } = await import('../src/lab/lenses.mjs');
   const { ZOOM_DIRS } = await import('../src/lab/zoomdrv.mjs');
   const { HAS_TOUCH } = await import('../src/lab/display.mjs');
@@ -537,6 +539,12 @@ export async function openSession(o = {}) {
     if (gs) {
       const s = named(st.text, /^[A-Z]/.test(gs[2]) ? gs[2] : intValue(gs[2]) ?? gs[2]);
       return { ...st, token: `${gs[1]}:${s.id ?? gs[2]}${gs[3] ?? ''}`, setting: s };
+    }
+    if (st.kind === 'scene' && st.change.photo !== undefined) {  // scene:photo=FILE.jpg: the file read and decoded now
+      try { return { ...st, change: { ...st.change, photo: readScenePhoto(local(String(st.change.photo))) } }; } catch (e) {
+        if (e instanceof RangeError) throw new TokenError(`${st.text}: ${e.message}`);
+        throw e;
+      }
     }
     if (st.kind === 'call' && st.file !== undefined) {           // call:@FILE: the request read and checked now
       const file = local(st.file);
@@ -982,7 +990,7 @@ export async function openSession(o = {}) {
   const inputState = (st, t0) => {
     const s = pl.session;
     if (st.kind === 'touch') return { gestures: s.lab.gestures.filter((g) => g.lab_ns >= t0).map(({ name, x, y }) => ({ name, x, y })) };
-    if (st.kind === 'scene') return { scene: { liveview: !!s.scene?.liveview, preset: s.scene?.preset ?? null } };
+    if (st.kind === 'scene') return { scene: { liveview: !!s.scene?.liveview, preset: s.scene?.preset ?? null, ...(s.scene?.layers[0]?.photo ? { photo: s.scene.layers[0].photo } : {}) } };
     if (st.kind === 'cable') return { [st.port]: st.port === 'usb' ? { cable: s.usb_cable_in() ? 'in' : 'out' } : s.hdmi_status() };
     if (st.kind === 'card') return { slot: { slot: st.slot, present: !!s.storage?.card_of(st.slot - 1)?.present } };
     return {};

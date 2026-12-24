@@ -21,8 +21,10 @@ import { debugHost } from './debughost.mjs';
 import { createMemSampler } from './memprobe.mjs';
 import { labPosts } from './labposts.mjs';
 import { CARD_VIEW } from '../web/cardfiles.mjs';
+import { keepPhoto } from '../src/lab/scenephoto.mjs';
 
-const { args: a, flags, port, out, argv, patches, nvram: nvramFile, card: cardFile, cardFiles, loaded, secReady, cpuFaults } = workerData;
+const { args: a, flags, port, out, argv, patches, nvram: nvramFile, card: cardFile, cardFiles, loaded, secReady, cpuFaults, photos } = workerData;
+for (const p of photos ?? []) keepPhoto(p);      // --scene-photo: the pictures a --replay's log names (host/playcli.mjs)
 const post = (m, transfer) => parentPort.postMessage(m, transfer);
 const wallClock = () => Number(process.hrtime.bigint()) / 1e9;    // monotonic seconds, one clock on every thread
 // an input as the main thread posted it: its JSON text plus seq and t_wall

@@ -18,13 +18,19 @@
 // With a lens asked for (mountLens: the lens model option's, lenses.mjs) the thin lens keeps to that lens: its focal
 // length to the lens's range, its widest f-number to the lens's at the zoom step nearest the focal length (a variable-
 // aperture zoom's follows the focal length), and a set aperture wider than that is held at it.
+// A picture of the user's own can be the scene instead of the patterns (a change's photo, the preset 'photo';
+// scenephoto.mjs): one opaque layer at PHOTO_M metres, the picture on a mid-grey wall, as wide as fills the frame at the
+// focal length the lens then has (or photo_mm). The scene holds its digest and size, never its pixels.
 
 import { stepOf } from './lenses.mjs';
+import { SURROUND, photoDoc, photoKept, photoKey, drawPhoto } from './scenephoto.mjs';
 
 const SENSOR_MM = [17.4, 13.0];                  // Four Thirds image area (17.4 x 13.0 mm)
 const sensorOf = (scene) => scene.lens.mount?.sensor_mm ?? SENSOR_MM;   // (a built-in lens's body: its own)
 const MIN_FOCUS_M = 0.25;
 export const LIVE_VIEW_SHUTTER = [1 / 8000, 1 / 30];    // the auto exposure's shutter range for the live view
+
+const PHOTO_M = 3;                               // the user's picture stands where the test chart does
 
 const PRESETS = {
   // a park: sky and hills far away, a tree line in the middle, a signpost close by
@@ -118,7 +124,13 @@ export function applySceneChange(scene, change) {
   if (change === null || typeof change !== 'object' || Array.isArray(change)) throw new RangeError('scene: a change is an object');
   const s = structuredClone(scene);
   for (const [k, v] of Object.entries(change)) {
-    if (k === 'preset') {
+    if (k === 'photo') {
+      const photo = photoDoc(v);
+      s.preset = 'photo';
+      s.layers = [{ name: 'picture', depth_m: PHOTO_M, speed: 0, pattern: 'photo', photo: { ...photo, ...(photoKept(photo) ? {} : { missing: true }) }, width_m: 0 }];
+    } else if (k === 'photo_mm') num(v, 1, 2000, 'photo_mm');              // (the picture's width: after the loop)
+    else if (k === 'preset' && v === 'photo') throw new RangeError('scene: preset "photo": the user\'s picture comes with its own field, photo');
+    else if (k === 'preset') {
       if (!Object.hasOwn(PRESETS, v)) throw new RangeError(`scene: preset ${JSON.stringify(v)}: one of ${Object.keys(PRESETS).join(', ')}`);
       s.preset = v; s.layers = PRESETS[v].map((l) => ({ ...l }));
     } else if (k === 'ev') s.ev = num(v, -6, 20, 'ev');
@@ -142,7 +154,17 @@ export function applySceneChange(scene, change) {
       }
     } else throw new RangeError(`scene: unknown field ${JSON.stringify(k)}`);
   }
-  return mountFollow(s, Object.hasOwn(change, 'aperture') ? s.lens.aperture : undefined);
+  mountFollow(s, Object.hasOwn(change, 'aperture') ? s.lens.aperture : undefined);
+  if (Object.hasOwn(change, 'photo') || Object.hasOwn(change, 'photo_mm')) fitPhoto(s, change.photo_mm ?? s.lens.focal_mm);
+  return s;
+}
+// The picture as wide as fills the 4:3 frame at a focal length from where its layer stands, its aspect kept: what is
+// longer than the frame is cut
+function fitPhoto(s, focal_mm) {
+  const layer = s.layers.find((l) => l.photo);
+  if (!layer) throw new RangeError('scene: photo_mm: the scene is no picture (photo)');
+  const width = sensorOf(s)[0] * layer.depth_m / focal_mm;
+  layer.width_m = width * Math.max(1, 0.75 * layer.photo.w / layer.photo.h);
 }
 
 // A scene's version: a count kept beside the object (not on it, so it stays out of records, spreads and clones),
@@ -252,6 +274,8 @@ export const PATTERNS = {
     if (Y > 0.3) return put(o, 0.18, 0.18, 0.18, 1);
     sq ? put(o, 0.9, 0.9, 0.9, 1) : put(o, 0.05, 0.05, 0.05, 1);
   },
+  // the user's picture: the wall it is on, opaque, for focusAt; the picture itself is drawPhoto's (scenephoto.mjs)
+  photo(X, Y, o) { put(o, SURROUND, SURROUND, SURROUND, 1); },
 };
 
 // Where a pattern can be opaque: rectangles [X0, Y0, X1, Y1] (m, the pattern's coordinates, a centimetre wider than the
@@ -355,7 +379,8 @@ function drawLayer(layer, whole, w, h, mPerPx, shift, blurR, smearR, [ox, oy, pa
   x0 = Math.max(0, x0 - mx); y0 = Math.max(0, y0 - my); x1 = Math.min(w, x1 + mx); y1 = Math.min(h, y1 + my);
   const cw = x1 - x0, ch = y1 - y0, [lr, lg, lb, la] = planes;
   for (const p of [lr, lg, lb, la]) p.fill(0, 0, cw * ch);
-  for (const [xa, ya, xb, yb] of boxes) {
+  if (layer.photo) drawPhoto(layer, w, h, mPerPx, line, planes);      // (the bottom layer: the whole frame)
+  else for (const [xa, ya, xb, yb] of boxes) {
     for (let y = ya; y < yb; y++) {
       const Y = (h / 2 - y) * mPerPx + oy, o = (y - y0) * cw - x0;
       for (let x = xa; x < xb; x++) {
@@ -431,7 +456,7 @@ function composite(scene, w, h, t_s, window = null) {
     const blurPx = cocMm(lens, z) / mmPerPx / 2;
     const smearPx = Math.abs(layer.speed * exp.shutter_s) / mPerPx;
     const origin = [(u - 0.5) * (w / part) * mPerPx, (0.5 - v) * (h / part) * mPerPx, part];
-    const key = layer.speed ? null : [layer.pattern, w, h, mPerPx, shift, blurPx, n === 0, ...origin].join();
+    const key = layer.speed ? null : [layer.pattern, w, h, mPerPx, shift, blurPx, n === 0, ...origin, ...(layer.photo ? [photoKey(layer)] : [])].join();
     let drawn;
     if (key !== null && still[n]?.key === key) drawn = still[n].drawn;
     else {
@@ -553,6 +578,7 @@ export function focusAt(scene, t_s = 0, aspect = 2 / 3, window = null) {
 // the scene is synthetic); its extent runs from the wheels' outer edges and their bottom to the top of the head,
 // without the ground strip; it has no part. The racer is a motorcycle with its rider, a motorsport subject too, from
 // the tyres' outer edges and bottom to the helmet's top, with the helmet as its part. The ball is no class's.
+// The user's picture has none: nothing looks for one in it.
 export const SUBJECTS = {
   rider: { subject: 'motorsports', extent: [-0.9, -1.6, 0.9, 0.29] },
   racer: { subject: 'motorsports', extent: [-1.02, -1.6, 1.02, 0.03], parts: { helmet: [0.07, -0.27, 0.37, 0.03] } },
@@ -596,6 +622,7 @@ export function sceneReport(scene) {
   const e = exposureOf(scene), lens = { ...scene.lens, aperture: e.aperture };
   return {
     preset: scene.preset, ev: scene.ev, af: scene.af, af_point: scene.af_point,
+    ...(scene.layers[0]?.photo ? { photo: { ...scene.layers[0].photo } } : {}),       // the user's picture: its digest and size
     lens: { ...scene.lens },
     exposure: { mode: scene.exposure.mode, shutter_s: e.shutter_s, aperture: e.aperture, iso: e.iso, comp_ev: scene.exposure.comp_ev, ev_offset: +e.ev_offset.toFixed(2), clipped: e.clipped },
     layers: scene.layers.map((l) => ({ name: l.name, depth_m: l.depth_m, speed: l.speed, coc_mm: +cocMm(lens, l.depth_m).toFixed(4) })),

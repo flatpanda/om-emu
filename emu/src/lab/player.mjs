@@ -59,6 +59,7 @@ import { PLAY_NATIVE, PLAY_NATIVE_STAND_INS } from './playmod.mjs';
 import { camappOf, LENS_MOUNT } from './camapp.mjs';
 import { LATER } from './display.mjs';
 import { sceneKey } from './scene.mjs';
+import { takePhoto } from './scenephoto.mjs';
 import { cpuFaultMode, cpuFaultsDoc } from '../core/cpufaults.mjs';
 import { watchApp } from './appwait.mjs';
 import { sessionFile, firmwareDoc, cardDoc, replayModelRefusal, replayFileRefusal, replayCards } from './sessionfile.mjs';
@@ -1428,7 +1429,10 @@ export class Player {
     if (t === 'scene') {
       if (!has(inp, 'change')) throw new KeyError(show('change'));
       try {
-        const rec = s.scene_input(get(inp, 'change'));
+        // a picture's pixels are kept by the lab (scenephoto.mjs) and leave the input here, for its digest: the session
+        // log, the status and a saved session never have them
+        inp.change = takePhoto(inp.change);
+        const rec = s.scene_input(inp.change);
         if (s.scene?.liveview) this.scene_used = true;
         return rec;
       } catch (e) {

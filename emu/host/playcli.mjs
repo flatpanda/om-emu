@@ -20,7 +20,9 @@ import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { Tables } from '../src/lab/play.mjs';
 import { replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayLensRefusal, lensAsked, lensOption, replayNvramRecord, replayCardKept } from '../src/lab/player.mjs';
-import { replayModelRefusal, replayFileRefusal, replayCards } from '../src/lab/sessionfile.mjs';
+import { replayModelRefusal, replayFileRefusal, replayCards, replayPhotos } from '../src/lab/sessionfile.mjs';
+import { readScenePhoto } from './scenephoto.mjs';
+import { photoDoc } from '../src/lab/scenephoto.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { nvramChoice, fileNvram } from './nvram.mjs';
 import { PlayApi } from '../src/lab/playapi.mjs';
@@ -121,13 +123,17 @@ const CPU_FAULTS = { opt: '--cpu-faults', type: 'str', choices: ['strict', 'leni
 // lens asked for; list prints them and exits), OM_EMU_LENS_MODEL's value, over which it wins; the lab's env too, not
 // among session.json's args but its lens_model, which --replay asks for again (src/lab/player.mjs replayLensRefusal)
 const LENS = { opt: '--lens', type: 'str', metavar: 'KEY|none|list' };
+// --scene-photo FILE (repeatable, with --replay): the user's picture a log's scene was (src/lab/scenephoto.mjs), which
+// the log names by its digests and does not hold; the lab's env too, not among session.json's args
+const SCENE_PHOTO = { opt: '--scene-photo', type: 'path', repeat: true, metavar: 'FILE' };
 // The parsed options: every option's key in ACTIONS' order, then no_wait_on_error; the --patch files, if any, as the
 // non-enumerable patch, --main's file (null when not given) as the non-enumerable main, --nvram's value (null when
 // not given) as the non-enumerable nvram, --card's as card, the --card-put items as the non-enumerable card_put ([]
 // when none) and --loaded's as loaded, --sec-ready's as sec_ready, --cpu-faults' as cpu_faults, --lens's key ('' for none, null when
-// not given) as lens.
+// not given) as lens, the --scene-photo files as scene_photo.
 export function parsePlayArgs(argv) {
-  const r = parseArgs(PROG, argv, [...ACTIONS, PATCH, MAIN, NVRAM, CARD, CARD_PUT, LOADED, SEC_READY, CPU_FAULTS, LENS]);
+  const r = parseArgs(PROG, argv, [...ACTIONS, PATCH, MAIN, NVRAM, CARD, CARD_PUT, LOADED, SEC_READY, CPU_FAULTS, LENS, SCENE_PHOTO]);
+  if (r.scene_photo.length && r.replay === null) r.error('--scene-photo goes with --replay (in the page, the scene panel takes a picture)');
   if (r.sec_ready && r.main === undefined && !r.patch.length) r.error('--sec-ready needs --patch or --main (the overlay it watches)');
   if ((r.x_mutant || r.x_trim_keep !== null) && !r.debug_api) r.error('--x-mutant and --x-trim-keep need --debug-api');
   if (r.insn_ns !== null && (r.time !== 'machine' || r.insn_ns < 1)) r.error('--insn-ns NS: a positive integer of ns, with --time machine');
@@ -142,6 +148,7 @@ export function parsePlayArgs(argv) {
   Object.defineProperty(a, 'loaded', { value: r.loaded });
   Object.defineProperty(a, 'sec_ready', { value: r.sec_ready });
   Object.defineProperty(a, 'cpu_faults', { value: r.cpu_faults });
+  Object.defineProperty(a, 'scene_photo', { value: r.scene_photo });
   let lens = null;
   if (r.lens !== undefined && r.lens !== null) try { lens = r.lens === 'list' ? r.lens : lensKeyOf(r.lens); } catch (e) { r.error(`--lens ${e.message}`); }
   Object.defineProperty(a, 'lens', { value: lens });
@@ -241,6 +248,19 @@ export async function main(argv) {
     report(`${PROG}: ${whyLens}`);
     return 1;
   }
+  // the user's pictures the log's scenes were: what the log says of them, and the files given for them, each of which
+  // has to be one of the log's (by the file's digest, or by its pixels'); the lab worker keeps them
+  const wanted = replayText === null ? [] : replayPhotos(a.replay, replayText), photos = [], photoLines = [];
+  for (const f of a.scene_photo) {
+    let p;
+    try { p = readScenePhoto(f); } catch (e) { if (!(e instanceof RangeError)) throw e; report(`${PROG}: --scene-photo ${e.message}`); return 1; }
+    const { sha256 } = photoDoc(p), same = wanted.find((x) => x.sha256 === sha256), w = same ?? wanted.find((x) => x.file_sha256 === p.file_sha256);
+    if (!w) { report(`${PROG}: --scene-photo ${f}: not a picture of the log ${a.replay}${wanted.length ? '' : ', whose scene was no picture of the user\'s'}`); return 1; }
+    photos.push(p);
+    photoLines.push(`play: --replay: the scene's picture is ${f}${same ? '' : ' (decoded again here: its pixels can differ a little from the session\'s)'}`);
+  }
+  const without = wanted.filter((x) => !photos.some((p) => (x.file_sha256 && p.file_sha256 === x.file_sha256) || photoDoc(p).sha256 === x.sha256));
+  for (const x of without) photoLines.push(`play: --replay: the scene was a picture of the user's own (${x.w} x ${x.h}, sha256 ${x.sha256.slice(0, 16)}), which the log does not hold: a grey card with a cross stands in its place${x.file_sha256 ? ' (--scene-photo FILE gives it)' : ''}`);
   // the camera's non-volatile state (S-NVRAM): kept by default in the model's file, --nvram / OM_EMU_NVRAM to choose,
   // checked here (a file of another model, or one that does not parse, is refused before the server starts); a
   // --replay's is its log's (the Player's: replayNvramRecord, in memory), never a file's
@@ -368,6 +388,7 @@ export async function main(argv) {
     if (cards?.note && (!k || cards.card2?.blank === false)) say(`play: --replay: ${cards.note}`);
     if (cd.envIgnored) say('play: --replay: OM_EMU_CARD ignored, a blank card at each start');
   }
+  photoLines.forEach(say);
   say('Ctrl+C to quit');
   let worker = null, second = false;
   const probe = installMemProbe(process.env.OM_HOST_MEM, wallClock, { isolate: 'main' });   // OM_HOST_MEM: main isolate (worker sampled in host/labworker.mjs)
@@ -399,7 +420,7 @@ export async function main(argv) {
   }
   // a 16 MB stack (node's default is 4 MB): headroom for a request body that nests deeply, should a message of the lab
   // show part of it
-  worker = new Worker(new URL('./labworker.mjs', import.meta.url), { workerData: { args: a, flags, port: port2, out, argv, patches, nvram: nv.file, card: cd.file, cardFiles, loaded: a.loaded, secReady, cpuFaults: a.cpu_faults }, transferList: [port2],
+  worker = new Worker(new URL('./labworker.mjs', import.meta.url), { workerData: { args: a, flags, port: port2, out, argv, patches, nvram: nv.file, card: cd.file, cardFiles, loaded: a.loaded, secReady, cpuFaults: a.cpu_faults, photos }, transferList: [port2],
     resourceLimits: { stackSizeMb: 16 } });
   worker.on('message', (m) => { if (m.type === 'say') say(m.text); else proxy.onMessage(m); });
   const ended = await new Promise((resolve) => {

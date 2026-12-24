@@ -24,7 +24,7 @@
 //   the default, gives the summary's cpu_faults), creativeDial K, held [KEY...] (keys held down at power-on, released once
 //   the start is done: H-STARTKEY reads MENU's), a15 'auto'|'off'|'on' and device 'tft'|'evf' (play's --a15
 //   and --device), hdmi 'off'|'on' (play's --hdmi: the HDMI port, off by default; the hdmi: and shot:hdmi: tokens need it), usb 'cable'|'host' (play's --usb: host, a USB host behind the cable, S-USBHOST and A-SHIPDPS; each record then has usb), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
-//   has it: E143, E146, E147), cpu2 'auto'|'stand-in'|'native', camapp 'auto'|'1'|'2'|'3' (auto, the default: 3 on E143, 1 elsewhere), playNative 'auto'|'on'|'off'
+//   has it: E143, E146, E147), sleep 'off'|'on' (play's --sleep: the camera's own sleep, off by default; src/lab/sleep.mjs), cpu2 'auto'|'stand-in'|'native', camapp 'auto'|'1'|'2'|'3' (auto, the default: 3 on E143, 1 elsewhere), playNative 'auto'|'on'|'off'
 //   (play's --cpu2, --camapp and --play-native), irq 'any' (play's --irq, interrupt acceptance at every instruction
 //   boundary PSW allows; the TB-layout look model, tb, was removed on 2026-12-14),
 //   time 'machine' (the default since 2026-12-03; machine-owned time: every core's
@@ -493,6 +493,7 @@ export async function openSession(o = {}) {
   const { codePc, notationOf, pcLabel } = await import('../src/debug/live.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { BY_ID, controlId, usbRefusal, usbHostRefusal, slot2Refusal } = await import('../src/lab/play.mjs');
+  const { sleepRefusal } = await import('../src/lab/sleep.mjs');
   const { LENS_MOUNT, camappOf } = await import('../src/lab/camapp.mjs');
   const { applySceneChange, defaultScene, mountLens } = await import('../src/lab/scene.mjs');
   const { readScenePhoto } = await import('./scenephoto.mjs');
@@ -655,6 +656,11 @@ export async function openSession(o = {}) {
   if (irqArg !== 'any') throw new TokenError(`--irq ${irqArg}: any (the TB-layout look model, tb, was removed on 2026-12-14)`);
   const cpu2Arg = validateCpu2(o.cpu2), camappArg = validateCamapp(o.camapp), playNativeArg = validatePlayNative(o.playNative);
   if (usbArg === 'host') { const why = usbHostRefusal(camappOf(camappArg) === 3); if (why !== null) throw new TokenError(`--usb host: ${why}`); }
+  const sleepArg = o.sleep ?? 'off';
+  if (!['off', 'on'].includes(sleepArg)) throw new TokenError(`--sleep ${sleepArg}: off or on`);
+  const noSleep = sleepArg === 'on' ? sleepRefusal(camappOf(camappArg) === 3) : null;
+  if (noSleep !== null) throw new TokenError(`--${noSleep}`);
+
   const timeArg = o.time ?? 'machine', insnNs = o.insnNs ?? null;
   if (!['lab', 'machine'].includes(timeArg)) throw new TokenError(`--time ${timeArg}: lab or machine`);
   if (insnNs !== null && (timeArg !== 'machine' || !Number.isInteger(insnNs) || insnNs < 1)) throw new TokenError(`--insn-ns ${insnNs}: a positive integer of ns, with --time machine`);
@@ -730,7 +736,7 @@ export async function openSession(o = {}) {
   try { strictLog = o.strict instanceof StrictLog ? o.strict : strictOn(o.strict, process.env) ? new StrictLog({ model: MODEL, cache: strictCache(o.strict, process.env) }) : null; } catch (e) { throw new TokenError(`--${e.message}`); }
   if (strictLog) say(`strict: on (misaligned accesses, stores into the code image, reads of boot-copied or unloaded image words${strictLog.cacheOpts ? '; the data-cache model: stale cached reads, lost write-backs, stale uncached reads' : ''}; src/lab/strict.mjs)`);
   // the Player's options and env, as play's lab worker makes them (host/labworker.mjs), idle off
-  const a = { ...PLAYER_PARSER, no_browser: true, idle: 'off', debug_api: true, out: out ?? '<out>', no_wait_on_error: true, hdmi: hdmiArg, usb: usbArg, audio: 'auto', rotate: rotateArg,
+  const a = { ...PLAYER_PARSER, no_browser: true, idle: 'off', debug_api: true, out: out ?? '<out>', no_wait_on_error: true, hdmi: hdmiArg, usb: usbArg, audio: 'auto', rotate: rotateArg, sleep: sleepArg,
     take: 'auto', cpu2: cpu2Arg, camapp: camappArg, play_native: playNativeArg, creative_dial: o.creativeDial ?? null, held: (o.held ?? []).map(controlId), a15: a15Arg, device: deviceArg, lang: langArg,
     ...(irqArg !== 'any' ? { irq: irqArg } : {}), time: timeArg, ...(insnNs !== null ? { insn_ns: insnNs } : {}) };
   let frame = null, sessionNo = 0, cpu2Said = false;
@@ -997,6 +1003,10 @@ export async function openSession(o = {}) {
         if (last?.record?.power_save) {
           rec.power_save = last.record.power_save;
           if (rec.power_save.not_saved) say(`${st.text}: ${rec.power_save.not_saved}`);
+        }
+        if (last?.record?.sleep) {                 // the camera's own sleep (--sleep on): the session is over
+          rec.sleep = last.record.sleep;
+          say(`${st.text}: the camera switched itself off (${rec.sleep.how}); restart or a key wakes it as a new session`);
         }
         if (st.kind === 'token' && HARNESS_TOKEN.test(st.token)) harness.push({ step: rec.step, token: st.token });
         if (st.kind === 'card-put' && rec.ok) rec.put = last.record.cardput.files;

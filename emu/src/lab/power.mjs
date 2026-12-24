@@ -412,6 +412,12 @@ export class PowerOff {
     watch(at.entry, (r) => this.calls.push({ fn: 'shutDown', from: where(r.mdr), lab_ns: lab.lab_time(), mode: r.d0 >>> 0, reason: r.d1 >>> 0 }), 'obs-shutdown');
     watch(at.start, (r) => this.calls.push({ fn: 'startShutDown', from: where(r.mdr), lab_ns: lab.lab_time() }), 'obs-start-shutdown');
   }
+  // armed inside the application's own call of shutDown (r: the entry's registers), which is counted here: the camera's
+  // own sleep with an empty battery (src/lab/sleep.mjs), which comes at no input
+  arm_at(r) {
+    this.arm();
+    this.calls.push({ fn: 'shutDown', from: where(r.mdr), lab_ns: this.lab.lab_time(), mode: r.d0 >>> 0, reason: r.d1 >>> 0 });
+  }
   run() {
     const lab = this.lab, sd = this.f.shutdown, ioexp = this.ioexp, at = this.at, follow = this.follow;
     const count = (name) => this.calls.filter((c) => c.fn === name).length;

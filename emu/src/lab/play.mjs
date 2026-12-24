@@ -53,6 +53,7 @@ import * as SC from './scene.mjs';
 import * as LV from './lvarea.mjs';
 import { combineFrames } from './multiexp.mjs';
 import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY } from './camapp.mjs';
+import { CameraSleep, sleepRefusal } from './sleep.mjs';
 import { MecCount, STATE_WRITE } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
@@ -1789,6 +1790,11 @@ export class PlaySession extends N.NavSession {
     const rotate = opts.rotate ?? 'auto';
     if (!['off', 'on', 'auto'].includes(rotate)) throw new ValueError(`rotate ${show(rotate)}: off, on or auto`);
     if (rotate === 'on' && !accOf()?.rotate) throw new ValueError(`--rotate on: ${MODEL} has no PER_ROTATE in the lab (src/fw/models.mjs acc_native)`);
+    // the camera's own sleep (--sleep on; src/lab/sleep.mjs H-TTIMER, H-SLEEP); off, the default, keeps it awake (H-AWAKE)
+    const sleep = opts.sleep ?? 'off';
+    if (!['off', 'on'].includes(sleep)) throw new ValueError(`sleep ${show(sleep)}: off or on`);
+    const noSleep = sleep === 'on' ? sleepRefusal(!!opts.camapp_native_tra) : null;
+    if (noSleep !== null) throw new ValueError(`--${noSleep}`);
     // CPU 2 natively (--cpu2 auto|stand-in|native; native E143's default, and E146's and E147's since 2026-12-05,
     // docs/hle-gaps/4.1.md 4.1.34, 4.1.41; src/lab/cpu2.mjs, src/core/cores.mjs): the machine gets a second core; auto
     // (the default) is native on E143_FAMILY and stand-in elsewhere. The data-cache model (--strict cache,
@@ -2012,6 +2018,7 @@ export class PlaySession extends N.NavSession {
     this.cpu1 = null;              // --cpu1 native (cpu1.mjs): CPU 1 on a further core, from the bring-up on
     // the session's sound for the host (audio.mjs): only where the host plays it (env.onAudio, the players' pages)
     this.audio = typeof env.onAudio === 'function' ? new AudioOut() : null;
+    this.sleep = null;             // the camera's own sleep (sleep.mjs) with opts.sleep on
     this.acc = null;               // the accelerometer (acc.mjs) on a body that runs it (models.mjs acc_native)
     this.storage = null;           // the card and the file system (storage.mjs) on a body that runs them (models.mjs card_fs)
     this.resnand = null;           // H-RESINIT, S-RESNAND (resnand.mjs) on a body that gives res_nand, with the host's NAND
@@ -2188,6 +2195,7 @@ export class PlaySession extends N.NavSession {
   play_bring_up() {
     const lab = this.lab, o = this.opts;
     lab.play_init(o);
+    if (o.sleep === 'on') this.sleep = new CameraSleep(this);
     // H-YIELDREST's record: each native task's dly_tsk(0) (the kernel's SVC, K.SVC.dly_tsk; OlyTaSS passes its ms there,
     // D 0x5002c6e5), by task, at the lab time of the call
     const yieldMark = () => { const t = lab._tsnd_task() & 0xFFF; if (t !== (lab.lt.tid & 0xFFF)) this.yields.set(t, lab.lab_time()); };
@@ -2247,6 +2255,8 @@ export class PlaySession extends N.NavSession {
     if (lab.scpu_link && uiinScan() && !this.uiin_init) this.uiin_scan_bring_up();
     if (lab.scpu_link && POWER_OFF) this.power_manager_bring_up();
     this.idle_codes = lab.uiin_codes.map(([, c]) => c);
+    // H-TTIMER (the option sleep on, src/lab/sleep.mjs): SC_TTIMER, boot stage 1_o, after UI_IN's start
+    this.sleep?.bring_up();
     if (this.touch_on) this.touch_bring_up();
     if (o.take) this.stb_props_bring_up();               // H-STBPROP where TAKE's strobe runs (boot mark 1_H, after 1_G)
     if (!E143_FAMILY.includes(MODEL) && o.mutant !== 'no-stbcharge') this.stb_charge_bring_up();   // H-STBCHARGE (1_H, 2_g)
@@ -2288,6 +2298,7 @@ export class PlaySession extends N.NavSession {
     this.begin(`${String(this.steps.length).padStart(2, '0')}-S-CAMAPP start`);
     this.camapp = new CamApp(this);
     this.camapp.start();
+    this.sleep?.install();                           // H-SLEEP
     lab.gui_adopt();                                 // H-GUIBYAPP
     const chain = this.chain_rest('S-CAMAPP start');   // H-CHAINREST: the start's sleeps
     if (chain.slices) this.camapp.expose();            // S-EXPOSE: the plan on the screen the start reached
@@ -3655,6 +3666,8 @@ export class PlaySession extends N.NavSession {
   }
   // the application's shutDown made in the last step and followed by the armed follow, which power_down runs to the
   // last write (the Player then closes the session, as at the lever's off)
+  // the camera asleep, or its application powering it off by itself (H-SLEEP, src/lab/sleep.mjs due), or null
+  sleep_due() { return this.sleep?.due() ?? null; }
   power_off_due() { return !!this.power_off?.follow && this.power_off.calls.some((c) => c.fn === 'shutDown'); }
   // With S-NVRAM on a body whose power-off the lab does not run to its last write (no power_native): the lab time from
   // the lever's step to the application's call of the settings' flash save (E143 0x503eee94), after which the session
@@ -4156,7 +4169,8 @@ export class PlaySession extends N.NavSession {
     if (!(Number.isFinite(ms) && Math.trunc(ms * 1000000) > 0)) throw new ValueError(`${tag || 'WAIT'}: WAIT:ms takes a finite duration of at least 1 ns, not ${ms}`);
     if (this.opts.mutant === 'wait-one-slice') return super.wait(ms, tag);
     if (tag === null) this.begin(`${String(this.steps.length).padStart(2, '0')}-WAIT:${ms}`);
-    return this.wait_until(this.lab.lab_time() + Math.trunc(ms * 1000000), tag || `WAIT:${ms}`, true, { slice_ms: WAIT_SLICE_MS, between: () => this.wait_tick() });
+    return this.wait_until(this.lab.lab_time() + Math.trunc(ms * 1000000), tag || `WAIT:${ms}`, true, { slice_ms: WAIT_SLICE_MS, between: () => this.wait_tick(),
+      ...(this.sleep ? { stop: () => this.sleep_due() !== null } : {}) });     // (the camera's own sleep ends it)
   }
   // the camera application's deliveries between two slices of a wait (camapp.tick, as after an idle slice)
   wait_tick() { this.zoom_tick(); if (this.camapp !== null && this.camapp.started) this.camapp.tick(); }

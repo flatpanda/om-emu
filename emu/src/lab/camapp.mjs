@@ -10,10 +10,17 @@
 //              the places the application reads module 9's state join S-TAKEOVER's readers, its output-device read
 //              joins S-PROP's sites
 //   S-LONGTIMER the system timer module's long timers: the HLS timer service hands timers of 1000 ms and more to it
-//              (api_system.c 0x5041fd71 / 0x5041fd0d: timer number, ms; 0 ms stops), and the module publishes event
-//              0x03010000 | number when one runs out (the HLS timer 3..: 0x0301003x). The module does not run, so the
-//              application's 3 s and 1 s timers never ran out; S-LONGTIMER publishes the event (0x50025095) once the
-//              lab time is due
+//              through two API calls (timer number, ms; 0 ms stops), each a class of the module's: 0x5041fd71 class 0
+//              (0x50424b4f), 0x5041fd0d class 1 (0x50424b25). When a timer runs out the module publishes the event of
+//              its class and number, 0x03000000 | number for class 1 and 0x03010000 | number for class 0
+//              (0x50424d0f..0x50424d1f, 0x50424e39..0x50424e4e; D, the same on all 19 bodies). The module's task
+//              SC_TTIMER does not run here, so the application's 3 s and 1 s timers never ran out; S-LONGTIMER
+//              publishes the event (0x50025095) once the lab time is due. Until 2026-12-24 it gave both classes the
+//              base 0x03010000 and one place per number
+//   H-AWAKE    of those timers, class 1's numbers 0 and 1 are the camera's own power saving: 1 the sleep (setting 32,
+//              0x50b77ba7), 0 the power off (setting 115, 0x50b77b81), whose handler 0x50b7786f takes 0x03000001 and
+//              0x03000000. When one runs out its event is withheld: the camera stays awake, as a session left alone
+//              for a minute of lab time should. The option sleep on publishes them (src/lab/sleep.mjs)
 //   S-BOOTDONE (control camapp 2 only) the HLS components' boot completion: the camera base (Cab_CameraBase, vtable 0x60ef0b88) and the
 //              still-shooting category (CtgStl_StillImageShooting, 0x60ef81d0) wait in their state 3 for event 415,
 //              which the application's own HighLevel init sends as TRA 415 through the transaction exec (the event
@@ -364,7 +371,9 @@ const PLAY_FACE = {
   E146: { fn: 0x50818609, flag: 0x600431DA, bit: 0x80, queue: 0x50818690, set_call: 0x508186B2, done_log: 3304 },
   E147: { fn: 0x508208DE, flag: 0x6004314C, bit: 0x80, queue: 0x50820961, set_call: 0x50820983, done_log: 2858 },
 }[MODEL] ?? null, PLAY_FACE_KIND = 9;
-const LONG_TIMER_SET = [A(0x5041FD71), A(0x5041FD0D)], LONG_TIMER_EVENT = 0x03010000;
+// S-LONGTIMER: the module's two setters, each with the event base of its class; H-AWAKE: the power-saving timers' events
+const LONG_TIMER_SET = [[A(0x5041FD71), 0x03010000], [A(0x5041FD0D), 0x03000000]];
+export const SLEEP_EVENT = 0x03000001, DEEP_OFF_EVENT = 0x03000000;
 export const MODULE_EVENT_PUBLISH = A(0x50025095);
 export const CA_MODULE9_READERS = [A(0x50ABE026), A(0x50AF63F3), A(0x50ABB039), A(0x50ABA912), A(0x50AE0FA3), A(0x50AE138C), A(0x50AE1559), A(0x50AE1566), A(0x50AE15A2)];
 export const CA_PROP_SITE = A(0x50B76DBE);
@@ -1441,7 +1450,8 @@ export const CAMAPP_STAND_INS = {
   "S-MOVLEFT": "(every ported body: E143, E146, E147 with S-MOVFRAMES, the others at the end here; docs/hle-gaps/4.3.md 4.3.65, 4.3.77, 4.3.82; on E146 and E147 the recording byte's offset, the callback, its record and the words are the rule movieLeft's reads) the movie's time left going down while recording. The GUI's countdown draws the movie module's remain words (0xa32ed404, 0xa32ed408). Each poll's DCF remain computes them from the card's free space and stores them only while the recording byte in the movie module's copy (+711) is 0 (0x50448d73, D); while recording the movie module takes 1 off both each second: in the lab's modes in the audio record's once-a-second callback 0x50431c01 (its store 0x50431c2d), which the audio driver calls each time one second's samples are in (0x50aad4d4, D), and where the audio record's mode byte 0xa32e22ac is 3 (a kind other than 100, a speed, or the request's +10 at 106) in the movie file's step (0x5045a933, D), one at each whole second of the clip's frames, and there only at a recorded rate up to a bound the rule reads (0 on E143 and E146, 60 on E147: 0x5045a81b); at a higher one, mode 8's 120, neither writer takes one: the movie time query takes the recorded clip's seconds off the second word itself (0x5045af01, D). Neither MVR, which sets the recording byte (0x5044be0f) and starts the audio record (0x50431262), nor a sound input runs in the lab, so each poll stored the standby's value and the countdown stayed (X). From S-MOVFRAMES' start to its stop the stand-in writes the copy's +711 as 3, the value MVR's recording start sets (D), when the copy is read, and calls 0x50431c01 natively at each whole second of lab time since the start, or, at E147's S&Q rates up to 60, at each whole second of the clip's frames in the file step's place (whose take is the callback's own code, the rule compares them), and in mode 8 not at all; the store, the display event it publishes and the GUI's redraw are the firmware's. After the stop +711 is 0 again and the next poll computes from the card, on which S-MOVFILE's file takes less than a camera's would, so the time left returns to about the standby's (X). Its assumptions (I): that the audio record starts with S-MOVFRAMES' count, that the request's +10 is not 106 (which would give the other writer; who writes it is not read), and that no second is taken once a word is 0 (0x50431c01 does not test for it; on the camera the movie module ends the recording by then, in the lab it runs on with [00:00]). On the other ported bodies, with the file system native, the movie module keeps the recorded time itself (fact movie_second; E144's addresses, D): the movie time query reads a word in 1/600 s (0xa269ad90), to which the audio record's once-a-second callback (0x5031308e) adds 600, taking 1 off the time left beside it, and which one function puts to 0 (0x503249a9). Neither runs in the lab, so the recording screen's counter stood at REC 00:00 (X). From S-RELSEQ's START_SHOOTING_MOVIE to its STOP_SHOOTING_MOVIE the stand-in puts the word to 0, sets the recording byte (0xa269ad70), which holds the poll's store of the time left back, to 1 and at the end to 0, as the recorder does, and calls the callback natively at each whole second of lab time. Its assumptions (I): that the audio record starts with S-RELSEQ's recording, and that 1 is the byte's value while recording, of the recorder's 1, 2, 3 and 4 (the poll tests it for 0 alone, D). The time left these bodies draw is the card's, which no movie file fills in the lab: it stands. The mutant no-movleft (a test's control) leaves both alone, on the other bodies no-movframes too",
   "S-MOVFILE": "(E143, E146, E147 with S-MOVFRAMES; docs/hle-gaps/4.3.md 4.3.81; on E146 and E147 the recorder's sites and words are the rule movieFile's reads) a movie recording's .MOV file on the card. On the camera the AVM movie recorder opens it at the start (its path callback 0x5052daec), writes the encoders' streams into it, and at the stop registers it in the DCF database (0x5052d417); neither the encoders nor the recorder's tasks run in the lab, so no file was written, the next still took the movie's number and the time left did not fall (X). After S-MOVFRAMES' stop, once the stop's own code has returned, the stand-in makes the recorder's steps: its opening natively (0x5052ef51: the next DCF number's fnode and the path DCIM/100OMSYS/P1010001.MOV), on the card the movie's slot setting names; the bytes through the file module's own fopen, fwrite and fclose; then the completion's: the fnode's cluster and size filled from the file natively (0x50876993), its kind 4 and its registration (code 51). The DCF's next number, the card's free space and the time left follow. A recording of fewer frames than the recorder keeps (63 at 59.94 a second, by its table at 0x5052d47a; D) leaves no file, as on the camera. The file's content is the lab's, not the camera's (src/lab/movfile.mjs): a QuickTime file with S-MOVFRAMES' frame count at the mode's rate and size, the sound the bytes the audio port's RX received from the start to the stop (A-AUDIO-2: silence, or S-SOUNDIN's tone), the time code the raw count the movie module's own start gave the first frame (S-MOVFRAMES; 0 at a recorded rate without one), and a vendor atom in the form the firmware's playback parser reads (0x5052b859, D), with the model name om-emu and the body's code and, where the play module runs, the Huffman tables its thumbnail parse asks for (A-JPEGDHT-1): PLAY shows the file's movie view by H-MOVPSTART's player (X). Its assumptions (I): the file is named, stamped and written at the stop, not at the start; the card and the size are the settings' at the stop; a card too full for it gets no file, where a camera would have ended the recording and kept what it had; no recording is split in two files. Its picture is A-MOVPIC. The mutant no-movfile (a test's control) writes none",
   "A-MOVPIC": "(with S-MOVFILE) the picture in the lab's movie file: S-SCENE's frame at the recording's start, black without the live view, the same for each frame: one H.264 intra picture of uncompressed samples (I_PCM) at the mode's size and then pictures that repeat it. The lab has no video encoder: the file shows no motion, and its size (about 13 MB at 3840 x 2160, whatever the length, and 192 KB a second of sound) is not a camera's, so the time left falls by less than the time recorded",
-  "S-LONGTIMER": "the system timer module's long timers (1000 ms and more, set through api_system.c 0x5041fd71 / 0x5041fd0d by the HLS timer service): when one is due in lab time the module's event 0x03010000 | number is published, as the module would",
+  "S-LONGTIMER": "the system timer module's long timers (1000 ms and more, set through api_system.c 0x5041fd71 (class 0) / 0x5041fd0d (class 1) by the HLS timer service): when one is due in lab time the module's event of its class and number is published, 0x03010000 | number or 0x03000000 | number, as the module would (not with the option sleep on, where the module's task runs: H-TTIMER)",
+  "H-AWAKE": "(the option sleep off, the default) the camera stays awake: the event of its own sleep timer (0x03000001, MODE_SLEEP, a minute on a blank camera) or power-off timer (0x03000000) is withheld when S-LONGTIMER finds it due, so a session left alone keeps running; listed once one was. With the option sleep on (E143, E146, E147) the camera sleeps as its firmware does (H-TTIMER, H-SLEEP)",
   "S-BOOTDONE": "the HLS components' boot completion: the camera base (Cab_CameraBase) and the still-shooting category wait in their state 3 for event 415, which the application's HighLevel init sends as TRA 415 through the transaction exec (X), and S-TRAACK answers at the exec; S-BOOTDONE dispatches 415 to each waiting there, and 420 (the shooting mode) to the camera base waiting in its state 11, so the shoot mode, the category and Cmp_ShootingComponent are created and run on the OXF main thread (HIGHLEVEL_MAIN, started by S-CAMAPP). The component's sub-CPU status read (0x5012b8b7) returns 0. Not installed under control camapp 3, where the transaction path runs natively and the application's own TRA 415 and the mode change's 420 bring the camera base to its state 13 and the category to its state 11 (X)",
   "S-HISTEND": "(control camapp 3) the VSC histogram's end in DISPLAY cmd 15's wait: the shooting component starts the VSC's histogram on the TFT channel (0x501e14a4: INTEN1 bit 8, HIST1 = 1; X), a run every 50 ms, each ended by the VSC model (A-VSCHIST-1), its interrupt taken natively and its done callback (0x501d71e1) run by task 16 (X). DISPLAY cmd 15 (0x501d709f), which the menu sends inside a display run, waits up to 50 ms for the flag only that callback sets (D); in a display run lab time stands still, so the lab clock runs a frame at a time to the run's end (at most two frames) and the wait then runs natively and returns E_OK (X). The camera's DISPLAY task waits the same time for the same end (I)",
   "A-VSCHIST-1": "(control camapp 3) a run of the VSC's histogram unit, started by a write of HIST1 bit 0 (D: 0x501e14a4 writes HIST1 = 1 for every run), measures the frame that begins at the channel's next boundary and ends at the boundary after it, where INTST1 bit 8 is set and, with INTEN1 bit 8, raises the channel's IRQ; a run is one-shot. The firmware waits for the run's registers to latch before it starts one (0x501d6e17..a2, D), so a whole latched frame is the earliest the run can cover (I); the unit's real time per run is not known (?), and the lab's pace depends on it (a run every 50 ms of lab time, X). The run's bins are counted at that end, from the bank latched for the frame and the source plane's rows as memory holds them then (A-VSCHIST-4)",
@@ -1558,7 +1568,8 @@ export class CamApp {
     this.timer_abort = false;      // S-RELSEQ: the application aborted it in the run (tick ends the release)
     this.recview_play = false;     // S-RELSEQ: MODE_RECVIEW_AUTO's REQUEST_PLAY waits for its rec view and the keys up
     this.recview_cancel = null;    // S-RELSEQ: 'key' or 'service', what ended the rec view in the run (tick posts its end)
-    this.long_timers = new Map();   // S-LONGTIMER: timer number -> due lab ns
+    this.long_timers = new Map();   // S-LONGTIMER: the timer's event -> due lab ns
+    this.kept_awake = 0;            // H-AWAKE: the power-saving timers' events withheld
     this.movframes = null;     // S-MOVFRAMES: { code, t0 lab ns, stopped lab ns or null } of the last recording, or null
     this.movfile = null;       // S-MOVFILE: the running recording's { F, mode, view, tc, sound, start, stop } until its file is made, or null
     this.movfiles = 0;         // S-MOVFILE: the files written so far
@@ -2717,9 +2728,9 @@ export class CamApp {
       } else if (this.outdev_prop !== undefined) this.outdev_prop = r.d1 >>> 0;
     }, 'S-OUTDEV (output-device property)');
     if (this.components) lab.hook(SCPU_STATUS, (h, r) => h.finish(r, { d0: 0 }), 'S-BOOTDONE (sub-CPU status)');
-    for (const a of LONG_TIMER_SET) lab.observe(a, (l, r) => {
-      const n = r.d0 & 0xFF, ms = r.d1 >>> 0;
-      if (ms === 0) this.long_timers.delete(n); else this.long_timers.set(n, l.lab_time() + ms * 1e6);
+    if (!this.s.sleep) for (const [a, base] of LONG_TIMER_SET) lab.observe(a, (l, r) => {
+      const event = base | (r.d0 & 0xFF), ms = r.d1 >>> 0;
+      if (ms === 0) this.long_timers.delete(event); else this.long_timers.set(event, l.lab_time() + ms * 1e6);
     }, 'S-LONGTIMER');
     // with the file system native (storage.mjs) the firmware counts the card's remaining shots and movie time itself,
     // and its DCF remain count finds the drive mounted
@@ -4375,12 +4386,13 @@ export class CamApp {
     this.movleft_run();
     this.movfile_run();
     const t = this.s.lab.lab_time();
-    for (const [n, due] of [...this.long_timers].sort((a, b) => a[1] - b[1])) {
+    for (const [event, due] of [...this.long_timers].sort((a, b) => a[1] - b[1])) {
       if (due > t) continue;
-      this.long_timers.delete(n);
+      this.long_timers.delete(event);
+      if (event === SLEEP_EVENT || event === DEEP_OFF_EVENT) { this.kept_awake += 1; continue; }   // H-AWAKE
       this.delivered += 1;
-      this.log.push(['timer', `long timer ${h8(LONG_TIMER_EVENT | n)} ran out`]);
-      this.s.lab.call(MODULE_EVENT_PUBLISH, { d0: LONG_TIMER_EVENT | n, d1: 0 }, null, null, 50000000);
+      this.log.push(['timer', `long timer ${h8(event)} ran out`]);
+      this.s.lab.call(MODULE_EVENT_PUBLISH, { d0: event, d1: 0 }, null, null, 50000000);
       this.s.settle('S-LONGTIMER');
       this.pump();
     }

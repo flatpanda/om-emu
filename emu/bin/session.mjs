@@ -7,11 +7,14 @@
 //                            [--card-put DOS/PATH=LOCAL]... [--card-get DOS/PATH=LOCAL]... [--nvram off|FILE]
 //                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient|report] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--a15 auto|off|on] [--device tft|evf]
 //                            [--hdmi off|on] [--usb cable|host] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--irq any|tb] [--time lab|machine [--insn-ns NS]]
-//                            [--camapp auto|1|2|3] [--play-native auto|on|off] [--lang CODE]
+//                            [--camapp auto|1|2|3] [--play-native auto|on|off] [--lang CODE] [--sleep off|on]
 //                            [--osd-errors fail|report] [--settle MS] [--out DIR] [--script FILE]... [TOKEN...]
 // --rotate runs PER_ROTATE natively (play's --rotate, H-ROTINIT; auto by default: on where the body has it, E143,
 // E146 and E147; off keeps the orientation at 0), and tilt:roll=R[,pitch=P] is the
 // play input tilt (degrees), which waits its own lab time.
+// --sleep on lets the camera switch itself off as its firmware does (E143, E146, E147): after MODE_SLEEP's time without a
+// key (a minute on a blank camera) the wait it happens in ends, its record's sleep says how, and the session is closed as
+// after power:off (restart, or a key, wakes it). Off, the default, keeps it awake (H-AWAKE).
 // --irq any, the default and the only choice, accepts interrupts at every instruction boundary where PSW IE and IM
 // allow it (emu/ARCHITECTURE.md F03; the TB-layout look model, tb, was removed on 2026-12-14).
 // --osd-errors fail, the default, fails a step in which the OSD engine refused a picture (no body's stock screens
@@ -83,6 +86,7 @@ const SPEC = [
   { opt: '--hdmi', type: 'str', choices: ['off', 'on'], default: 'off' },
   { opt: '--usb', type: 'str', choices: ['cable', 'host'], default: 'cable' },   // host: a USB host behind the cable, the select screen at usb:plug
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
+  { opt: '--sleep', type: 'str', choices: ['off', 'on'], default: 'off' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--irq', type: 'str', choices: ['any'], default: 'any' },
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine (the default since 2026-12-03): src/dev/sched.mjs
@@ -118,7 +122,7 @@ async function main(argv) {
   let s;
   try {
     s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, cpuFaults: a.cpu_faults, secReady: a.sec_ready, strict: a.strict ?? undefined,
-      creativeDial: a.creative_dial, held: a.held, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, rotate: a.rotate, cpu2: a.cpu2, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
+      creativeDial: a.creative_dial, held: a.held, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, rotate: a.rotate, sleep: a.sleep, cpu2: a.cpu2, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
   } catch (e) {
     if (!(e instanceof SessionRefused)) throw e;
     err(e.message);

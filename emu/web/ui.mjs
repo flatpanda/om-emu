@@ -196,6 +196,7 @@ export function formatSessionText(d, s = {}, sessionHow = '') {
   const card = (d.card ? `the card kept in ${d.card}` : 'the card kept in memory while this player runs') + (d.card_size != null ? ` (a new card of ${d.card_size} GiB)` : '');
   const extra = [];
   if (d.usb === 'host') extra.push('a USB host behind the cable');
+  if (d.sleep === 'on') extra.push('the camera sleeps by itself (H-SLEEP)');
   if (d.cpu2 && d.cpu2 !== 'auto') extra.push(`cpu2 ${d.cpu2}`);
   if (d.time && d.time !== 'machine') extra.push(`time ${d.time}`);
   if (d.camapp && String(d.camapp) !== 'auto') extra.push(`camapp ${d.camapp}`);
@@ -863,7 +864,7 @@ export function createPlayerUI(host) {
     const ov = $('ovl'), mod = host.getModel ? host.getModel() : null;
     if (s.phase === 'starting' || s.phase === 'off' || s.phase === 'stopped' || s.phase === 'error') { latch.resetLocal(); sentDown.clear(); }
     if (s.phase === 'starting') { ov.textContent = 'starting the lab… (3-5 s)'; $('screen').classList.add('show-ovl'); }
-    else if (s.phase === 'off') { ov.textContent = `power off (H-POWER)\npress O or the power button to start a new session${s.settings_not_saved ? `\n${s.settings_not_saved}` : ''}`; $('screen').classList.add('show-ovl'); }
+    else if (s.phase === 'off') { ov.textContent = `${s.slept ? `the camera switched itself off (H-SLEEP)\nafter ${s.slept.after_s} s without a key, its Sleep setting\npress a key or the power button to wake it` : 'power off (H-POWER)\npress O or the power button to start a new session'}${s.settings_not_saved ? `\n${s.settings_not_saved}` : ''}`; $('screen').classList.add('show-ovl'); }
     else if (s.phase === 'stopped') { $('screen').classList.add('show-ovl'); }
     else if (s.phase === 'error') { ov.textContent = `lab error on ${mod ? mod.label : 'this model'}: its session stopped (see below)\nRestart starts a new session; the model menu above switches to another body`; $('screen').classList.add('show-ovl'); }
     else $('screen').classList.remove('show-ovl');

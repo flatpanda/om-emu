@@ -59,6 +59,7 @@ import { AudioRing } from './audio.mjs';
 import { patchLine } from '../fw/patch.mjs';
 import { patchAudit } from './patchaudit.mjs';
 import { recordNvram, replayNvram, nvramRecord } from './nvramdoc.mjs';
+import { SLEEP_SETTING, SLEPT_TEXT } from './sleep.mjs';
 import { CPU2_STAND_INS } from './cpu2.mjs';
 import { CPU3_STAND_INS } from './cpu3.mjs';
 import { CPU1_STAND_INS } from './cpu1.mjs';
@@ -226,7 +227,7 @@ function tokenInt(tok, parse) {
 const LIGHT_KEEP = ['n', 'token', 'kind', 'indices', 'messages', 'state_before', 'state_after', 'panels', 'engine_commands', 'errlog',
   'writes', 'seconds', 'control', 'action', 'uiin', 'camseq', 'gestures', 'tp_status', 'touch_posted', 'cafwd', 'mode_dial_index', 'position', 'device',
   'set', 'wait', 'get', 'tp_image', 'held_ms', 'uiin_decoded', 'dial_unread', 'dispq', 'keymap', 'switch', 'info', 'state_from', 'from_state',
-  'ca_posts', 'power_save', 'cardput'];
+  'ca_posts', 'power_save', 'cardput', 'sleep'];
 export function light(rec) {
   if (rec === null || rec === undefined) return null;
   const st = rec.state || {};
@@ -484,6 +485,8 @@ export class Player {
     this.replaying = false;
     this.live = null;                // the live debug route (debug_input), made at the first debug input
     this.patch_audit = null;         // a patch overlay's audit (open_session), and the patch's tasks started in any session
+    this.slept = null;               // the camera switched itself off (sleep_end): {how, after_s, text}, until the next session
+    this.woke_by = null;             // the key whose press woke it (wake), until its release
     this.off_positions = null;       // the physical controls' positions the power lever's off left, for the next power-on (power)
     this.settings_not_saved = null;  // the last power lever's off without the application's settings save: the statement (power)
     this.carried_record = null;      // where the first session's controls started (off_positions then): session.json's carried
@@ -526,6 +529,7 @@ export class Player {
     const a = this.a;
     return { start: a.start, touch: a.touch, us_clock: a.us_clock, bgdraw: !a.no_bgdraw, mutant: a.x_mutant, a15: a.a15 ?? 'auto', hdmi: a.hdmi ?? 'off', audio: a.audio ?? 'auto',
       ...((a.usb ?? 'cable') !== 'cable' ? { usb: a.usb } : {}),   // --usb host: S-USBHOST and A-SHIPDPS (play.mjs PlaySession); absent by default
+      ...((a.sleep ?? 'off') !== 'off' ? { sleep: a.sleep } : {}),   // the camera's own sleep (sleep.mjs); absent when off (the default, H-AWAKE)
       ...((a.rotate ?? 'auto') !== 'auto' ? { rotate: a.rotate } : {}),   // absent when auto (the default since 2026-11-23)
       ...((a.take ?? 'auto') !== 'auto' ? { take: a.take } : {}),   // TAKE's route (take.mjs); absent when auto (play.mjs: native on E143's camapp 3)
       ...((a.cpu2 ?? 'auto') !== 'auto' ? { cpu2: a.cpu2 } : {}),   // CPU 2 natively (cpu2.mjs); absent when auto (native on E143)
@@ -545,6 +549,7 @@ export class Player {
   open_session() {
     const a = this.a;
     this.lever_off_kept = false;                      // power(): the lever's off a session kept on (the USB cable in)
+    this.slept = this.woke_by = null;                 // sleep_end, wake
     this.set_phase('starting');
     const tab = a.tab.split(',').map(decimalInt);
     if (tab.length !== 3 || tab.includes(null)) throw new ValueError(`--tab ${show(a.tab)}: three integers T,P,C`);
@@ -634,6 +639,7 @@ export class Player {
       ...(this.env.patch ? { patch: this.env.patch } : {}),                                              // a patch overlay only
       ...(this.patch_audit ? { patch_audit: this.patch_audit_doc() } : {}),                              // likewise, once the lab is up
       ...(s?.lab?.sim?.strict ? { strict: s.lab.sim.strict.doc() } : {}),                                // --strict on only (src/lab/strict.mjs)
+      ...(this.slept !== null ? { slept: this.slept } : {}),                                             // likewise: the camera's own sleep (--sleep on)
       ...(this.settings_not_saved !== null ? { settings_not_saved: this.settings_not_saved } : {}),        // likewise, until the next session
       ...(this.cpu_faults_lenient ? { cpu_faults: cpuFaultsDoc() } : {}),                                  // --cpu-faults lenient only
       ...(this.env.nvram && s?.lab?.store_log?.nvram ? { nvram: { loaded: [...s.lab.store_log.nvram.loaded], saves: s.lab.store_log.nvram.saves.length } } : {}) };   // S-NVRAM only: the stores restored, the saves
@@ -689,7 +695,7 @@ export class Player {
     if (a.x_mutant !== 'no-dispq') used.push('S-DISPQ');                                     // :2519
     if (this.session?.lab?.display_task) used.push('K-DISPTASK', 'H-DISPSEND');            // OM_EMU_DISPLAY=task (disptask.mjs)
     if (this.session?.lab?.display_task?.vsync_waits) used.push('K-DISPVSYNC');            // the DISPLAY task's vsync waits in the kernel (disptask.mjs)
-    used.push('H-GUIBYAPP', 'S-CAMAPP', 'S-MODACK', 'S-RVSTANDBY', ...(this.camapp_native_tra ? [] : ['S-TRAACK']), ...(this.session?.camapp?.relseq_retired?.() ? [] : ['S-RELSEQ']), 'S-CARD', ...(this.session?.lens ? [] : ['S-LENS']), 'S-EXPOSE', 'S-LONGTIMER', ...(this.session?.cpu3 ? [] : ['S-DISPFRAME']), ...(this.session?.camapp?.df_task ? ['H-DFTASK'] : []), 'S-TAKEFRAME', 'S-AFOSD', ...(this.session?.cpu3 ? [] : ['S-CPU3']), 'S-RECVIEW', this.env.nvram ? 'S-NVRAM' : 'S-SETSAVE', ...(this.session?.lab?.store_chain ? [] : ['H-STOREINIT']), ...(this.session?.monitor_normal && !this.session?.camapp?.outdisp_answers ? [] : ['S-OUTDISP']), ...(this.session?.camapp?.animation_ends ? ['S-ANIMATION'] : []), 'S-THROUGH', ...(this.session?.camapp?.play_native ? PLAY_NATIVE_STAND_INS : ['S-PLAYSEQ', 'S-PLAYCOMP', 'S-PLAYVIEW']), ...(this.camapp_components && !this.camapp_native_tra ? ['S-BOOTDONE'] : []));   // the camera application runs natively
+    used.push('H-GUIBYAPP', 'S-CAMAPP', 'S-MODACK', 'S-RVSTANDBY', ...(this.camapp_native_tra ? [] : ['S-TRAACK']), ...(this.session?.camapp?.relseq_retired?.() ? [] : ['S-RELSEQ']), 'S-CARD', ...(this.session?.lens ? [] : ['S-LENS']), 'S-EXPOSE', ...(this.session?.sleep ? ['H-TTIMER', 'H-SLEEP'] : ['S-LONGTIMER']), ...(this.session?.camapp?.kept_awake ? ['H-AWAKE'] : []), ...(this.session?.cpu3 ? [] : ['S-DISPFRAME']), ...(this.session?.camapp?.df_task ? ['H-DFTASK'] : []), 'S-TAKEFRAME', 'S-AFOSD', ...(this.session?.cpu3 ? [] : ['S-CPU3']), 'S-RECVIEW', this.env.nvram ? 'S-NVRAM' : 'S-SETSAVE', ...(this.session?.lab?.store_chain ? [] : ['H-STOREINIT']), ...(this.session?.monitor_normal && !this.session?.camapp?.outdisp_answers ? [] : ['S-OUTDISP']), ...(this.session?.camapp?.animation_ends ? ['S-ANIMATION'] : []), 'S-THROUGH', ...(this.session?.camapp?.play_native ? PLAY_NATIVE_STAND_INS : ['S-PLAYSEQ', 'S-PLAYCOMP', 'S-PLAYVIEW']), ...(this.camapp_components && !this.camapp_native_tra ? ['S-BOOTDONE'] : []));   // the camera application runs natively
     if ((a.device ?? 'tft') === 'evf' && a.x_mutant !== 'evf-store-after-open') used.push('H-STOREFIRST');   // :2521
     if (!a.no_bgdraw && !this.session?.lab?.bgdraw_native) used.push('S-BGDRAW');     // (control camapp 3: native)
     if (this.idle === 'wall') used.push('H-IDLE');
@@ -1317,7 +1323,8 @@ export class Player {
       else if (get(inp, 'type') === 'cardfiles') this.card_files(inp);    // the card stays readable while off
       else if (get(inp, 'type') === 'sessionlog') this.session_log(inp);
       else if (get(inp, 'type') === 'ports') this.ports(inp);
-      else this.finish(inp, null, `no session (${this.phase})`);
+      else if (this.wakes(inp)) this.wake(inp);
+      else this.finish(inp, null, `no session (${this.phase}${this.slept !== null ? `: ${SLEPT_TEXT}` : ''})`);
       return;
     }
     let inp = this.next_input(false);
@@ -1350,6 +1357,7 @@ export class Player {
     const e0 = s.lab.events.length;
     s.idle_slice(Math.min(target, lab + SLICE_NS));
     for (const e of s.lab.events.slice(e0)) if (e[0] === 'take') this.idle_taken.set(e[1], (this.idle_taken.get(e[1]) ?? 0) + 1);
+    if (this.sleep_idle()) return;
     this.after_lab_time(m);
     this.flush_log();
     this.pace.push([this.wall(), s.lab.lab_time()]);
@@ -1413,6 +1421,7 @@ export class Player {
       }
       const m = this.marks();
       s.idle_slice(s.lab.lab_time() + GATE_SLICE_NS);
+      if (this.sleep_idle()) return 0;
       this.after_lab_time(m);
     }
     this.set_phase('running');
@@ -1463,6 +1472,7 @@ export class Player {
       throw e;
     }
     if (rec !== null && held_ns) rec.held_ms = round(held_ns / 1e6, 3);
+    if (rec !== null && this.session !== null) this.sleep_end(rec);   // the camera's own sleep in it (a WAIT)
     if (this.session === null) {                     // power off
       this.log_input(inp, rec, lab_ns);
       this.flush_log();
@@ -1506,6 +1516,11 @@ export class Player {
       const c = control_of(inp);
       const act = has(inp, 'action') ? inp.action : 'down';
       if (!['down', 'up', 'long'].includes(act)) throw new ValueError(`key ${c.id}: action ${field(inp, 'action', 40)} (down, up, long)`);
+      if (this.woke_by !== null) {                  // the release of the press that woke the camera (wake)
+        const woke = this.woke_by;
+        this.woke_by = null;
+        if (act === 'up' && c.id === woke) return null;
+      }
       if (act === 'down') this.down.add(c.id);
       else if (act === 'up') this.down.delete(c.id);
       if (c.kind === 'switch' || c.kind === 'fwswitch') {
@@ -1672,9 +1687,10 @@ export class Player {
   }
   // after the step that powers the camera off (the lever's off, or an unplug with the lever off): the firmware's
   // power-off to its last write, where the body runs it, into the step's record, then the session closed
-  power_close(rec) {
+  // (run false: the camera's sleep, which makes no power-off: sleep_end)
+  power_close(rec, run = true) {
     const s = this.session;
-    const off = s.power_down();
+    const off = run ? s.power_down() : null;
     if (off !== null) rec.power_off = { lab_ns: off.lab_ns, frames: off.frames, pins: off.pins, ready: off.ready, scpu: off.scpu, request_word: off.request_word, ...(off.follow && { follow: off.follow }), ...(off.shutdown_wait_ns && { shutdown_wait_ns: off.shutdown_wait_ns }) };
     // the physical controls stay where they are while the camera is off: the next power-on (control power) starts
     // there; a restart or camapp is a fresh start at the idle positions
@@ -1682,6 +1698,39 @@ export class Player {
     this.close_session();
     this.set_phase('off');
     return rec;
+  }
+  // The camera's own sleep (--sleep on; src/lab/sleep.mjs H-SLEEP): when the lab time that just ran put it to sleep, or
+  // had its application power it off (then the firmware's power-off to its last write), the session is closed as at the
+  // lever's off, rec.sleep and the status's slept say how. sleep_idle: the same in an idle slice, logged as an internal
+  // entry, at which --replay ends the session there too. Both: whether it did
+  sleep_end(rec) {
+    const s = this.session, due = s?.sleep_due?.() ?? null;
+    if (due === null) return false;
+    rec.sleep = { ...due, setting: s.lab.get(SLEEP_SETTING) };
+    this.slept = { how: due.how, after_s: rec.sleep.setting, text: SLEPT_TEXT };
+    this.power_close(rec, due.how === 'power off');
+    return true;
+  }
+  sleep_idle() {
+    const s = this.session;
+    if (!s?.sleep?.due()) return false;
+    const rec = { kind: 'sleep', token: 'sleep', state: {} }, lab_ns = s.lab.lab_time();
+    this.sleep_end(rec);
+    this.log_input({ type: 'internal', what: 'sleep' }, rec, lab_ns);
+    this.flush_log();
+    this.publish_status();
+    return true;
+  }
+  // a camera that switched itself off is woken by a key's press (the power lever's: control power) as a new session from
+  // the controls' positions, the press itself not given to it; logged as control power, which --replay runs
+  wakes(inp) {
+    if (this.slept === null || get(inp, 'type') !== 'key' || (get(inp, 'action') ?? 'down') !== 'down') return false;
+    return ['key', 'shutter', 'gui', 'fwkey', 'inject', 'power'].includes(BY_ID.get(P.controlId(inp.id))?.kind);
+  }
+  wake(inp) {
+    const id = P.controlId(inp.id);
+    this.control({ type: 'control', op: 'power', value: 1, woken_by: id, seq: inp.seq, t_wall: inp.t_wall });
+    if (this.session !== null) this.woke_by = id;
   }
   // restart, power (value 0, false or null off, anything else on; on when absent), camapp (value 2: a new session with
   // the HLS components running, 3: with their transactions native too, 'auto': the body's default, camapp.mjs
@@ -1820,6 +1869,14 @@ export class Player {
         // a frame does not run past the next entry's lab time, nor past an idle slice's delivery before it
         const due = i + 1 < entries.length ? slicesOf(entries[i + 1]).find((t) => t > s.lab.lab_time()) : undefined;
         this.replay_limit = due ?? (nxt || null);
+        if (inp.type === 'internal' && inp.what === 'sleep') {
+          this.replay_m = null;
+          if (!this.sleep_idle()) {
+            this.fail(new PlayError(`--replay: log entry ${label(get(e, 'idx'))}: the camera slept there in the session, and is awake here`));
+            return;
+          }
+          continue;
+        }
         if (inp.type === 'internal') {
           const m = this.replay_m || this.marks();
           this.replay_m = null;

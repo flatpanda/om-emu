@@ -5,13 +5,14 @@ import { ValueError } from '../src/lab/errors.mjs';
 
 const CHOICES = {
   usb: ['cable', 'host'],
+  sleep: ['off', 'on'],
   cpu2: ['auto', 'stand-in', 'native'],
   irq: ['any'],
   time: ['lab', 'machine'],
   camapp: ['auto', '1', '2', '3'],
   play_native: ['auto', 'on', 'off'],
 };
-const DEFAULTS = { usb: 'cable', cpu2: 'auto', irq: 'any', time: 'machine', camapp: 'auto', play_native: 'auto' };   // camapp auto: 3 on E143, 1 elsewhere
+const DEFAULTS = { usb: 'cable', sleep: 'off', cpu2: 'auto', irq: 'any', time: 'machine', camapp: 'auto', play_native: 'auto' };   // camapp auto: 3 on E143, 1 elsewhere
 
 // q: the page's options (web/index.html ARGS, strings as the query gives them)
 export function playerArgs(q = {}) {

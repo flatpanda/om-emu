@@ -8,7 +8,7 @@
 //                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient|report] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--a15 auto|off|on] [--device tft|evf]
 //                            [--hdmi off|on] [--usb cable|host] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--irq any|tb] [--time lab|machine [--insn-ns NS]]
 //                            [--camapp auto|1|2|3] [--play-native auto|on|off] [--lang CODE] [--sleep off|on]
-//                            [--osd-errors fail|report] [--frame-errors fail|report]
+//                            [--osd-errors fail|report] [--frame-errors fail|report] [--mask-report]
 //                            [--settle MS] [--out DIR] [--script FILE]... [TOKEN...]
 // --rotate runs PER_ROTATE natively (play's --rotate, H-ROTINIT; auto by default: on where the body has it, E143,
 // E146 and E147; off keeps the orientation at 0), and tilt:roll=R[,pitch=P] is the
@@ -23,6 +23,8 @@
 // --frame-errors report, the default, says in the records, the summary and the last line when the display's composite was
 // refused (the frame then stays the last one drawn: a stock screen the lab cannot compose, host/session.mjs frameFail)
 // and marks a shot of such an older frame (stale); fail fails both steps.
+// --mask-report adds the longest stretches the firmware ran with interrupts masked to each record (masked) and the
+// longest of the run to the summary (masked_longest) and to a line of its own; it never fails a step.
 // --nvram is off by default (a blank camera at each start), unlike play's: a scripted verification starts from a known
 // camera unless told otherwise. --card FILE is written back in place at each session's end, as play's OM_EMU_CARD.
 // --no-card starts with the first slot empty (the card, --card's or a blank one, out of it until card:in); card:out
@@ -100,6 +102,7 @@ const SPEC = [
   { opt: '--lang', type: 'str', default: 'en', metavar: 'CODE' },
   { opt: '--osd-errors', type: 'str', choices: ['fail', 'report'] },       // the default: openSession's, fail
   { opt: '--frame-errors', type: 'str', choices: ['fail', 'report'] },     // openSession's, report
+  { opt: '--mask-report', type: 'flag', default: false },
   { opt: '--settle', type: 'int', metavar: 'MS' },
   { opt: '--out', type: 'path', metavar: 'DIR' },
   { opt: '--script', type: 'path', repeat: true, metavar: 'FILE' },
@@ -127,7 +130,7 @@ async function main(argv) {
   let s;
   try {
     s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, cpuFaults: a.cpu_faults, secReady: a.sec_ready, strict: a.strict ?? undefined,
-      creativeDial: a.creative_dial, held: a.held, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, rotate: a.rotate, sleep: a.sleep, cpu2: a.cpu2, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, frameErrors: a.frame_errors, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
+      creativeDial: a.creative_dial, held: a.held, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, rotate: a.rotate, sleep: a.sleep, cpu2: a.cpu2, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, frameErrors: a.frame_errors, maskReport: a.mask_report, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
   } catch (e) {
     if (!(e instanceof SessionRefused)) throw e;
     err(e.message);
@@ -148,6 +151,10 @@ async function main(argv) {
   }
   if (sum.play_unanswered) {
     err(`playback requests with no answer modelled (S-PLAYSEQ, S-PLAYCOMP): ${Object.entries(sum.play_unanswered).map(([id, n]) => `${id} x${n}`).join(', ')}`);
+  }
+  if (a.mask_report) {
+    const { maskText } = await import('../src/lab/maskreport.mjs');
+    err(sum.masked_longest ? `interrupts masked longest at step ${sum.masked_longest.step} (${sum.masked_longest.token}): ${maskText(sum.masked_longest)}` : 'interrupts masked: no stretch seen');
   }
   const f = sum.failed;
   const poked = sum.pokes.length ? `; POKED: ${sum.pokes.length} write(s) (${sum.pokes.map((p) => `step ${p.step} ${p.addr ?? p.token}`).join(', ')}): the run depends on memory the firmware did not write` : '; no poke';

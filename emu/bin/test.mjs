@@ -2890,6 +2890,15 @@ if (take("date prompt's end at a switch")) {
   [...pe.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += pe.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the longest stretches with interrupts masked per step (--mask-report, test_maskwin.mjs): the PSW hook on a blank
+// machine, and E143 with a patched routine that masks, against the same one that does not and the stock camera
+if (take("session mask report")) {
+  const { maskUnits, maskSession } = await import('../test/test_maskwin.mjs');
+  const mu = maskUnits(), ms = await maskSession();
+  console.log(`masked stretches: units ${mu.checks - mu.bad.length}/${mu.checks}; sessions ${ms.checks - ms.bad.length}/${ms.checks}`);
+  [...mu.bad, ...ms.bad].forEach((x) => console.log('  ', x));
+  bad += mu.bad.length + ms.bad.length;
+}
 // the scripted session's traces, breakpoints and watchpoints (test_trace.mjs): its units, then whole runs through the
 // command line on E143 here and on E147 in a process of its own
 if (take("session traces and stops")) {

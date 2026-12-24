@@ -6,7 +6,7 @@ import { BOARD, boardKnows } from './fw/board.mjs';
 import { IMAGE_BASE } from './fw/model.mjs';
 import * as mem from './core/mem.mjs';
 import { Fault, Unported, K_RAM, K_ROM, K_ROMD, K_MMIO, BUS, addRegion, allocWindow } from './core/mem.mjs';
-import { R, S, PC, PSW, MDR, UNDEF, HAZ, HI, UC, UD, UV, resetCpu, execInterrupt, getRegs, setRegs, limitFault, trapLines, admits, setExecTrace, setCoverage, setFetchGuard } from './core/cpu.mjs';
+import { R, S, SP, PC, PSW, MDR, UNDEF, HAZ, HI, UC, UD, UV, resetCpu, execInterrupt, getRegs, setRegs, limitFault, trapLines, admits, setExecTrace, setCoverage, setFetchGuard, setPswTrace } from './core/cpu.mjs';
 import { run, resetInterp, configureInterp, setBreakpoints, setWatch, windowRemapped, stepAny, setForceHelper, flushDecode, interpState, setInterpState, setProbes, probeStep, probeForget, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './core/interp.mjs';
 import { Intc, setIrqTrace } from './dev/intc.mjs';
 import { snapshotDevices, restoreDevices, devicesBytes } from './debug/snapshot.mjs';
@@ -37,6 +37,7 @@ import { Adc } from './dev/adc.mjs';
 import { Encoder } from './dev/encoder.mjs';
 import { Cores } from './core/cores.mjs';
 import { setCpuFaults, cpuFaultMode } from './core/cpufaults.mjs';
+import { MaskWatch } from './core/maskwin.mjs';
 import { hex8 } from './util/hex.mjs';
 
 export { Unported };
@@ -61,6 +62,7 @@ export const SCPU_DOORBELL = 0x89A40000;
 export const HDMI_WINDOW = 0x89A50000, HDMI_DOORBELL = 0x89A51000;
 let generation = 0;
 const LONG_CONT = 50000;
+const MASK_STACK = 24;             // the stack words kept with a masked stretch (setMaskWatch)
 // S-STALERAM's fetch guard (cpu.mjs setFetchGuard): refuses an instruction with a byte in one of the gaps, in either
 // DRAM view
 function fetchGuard({ gaps, message }) {
@@ -258,6 +260,12 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // H-IRQSTUB (ISA spec 11.6): the pcs of the lab's own stub code ([lo, hi) ranges the lab gives with
   // setStubCode), where an admitted interrupt waits as for undefined flags (irq_wait) until the stub has left; null: none
   let stubCode = null;
+  const inStubCode = (pc) => {
+    if (stubCode === null) return false;
+    for (let k = 0; k < stubCode.length; k += 2) if (pc >= stubCode[k] && pc < stubCode[k + 1]) return true;
+    return false;
+  };
+  let maskWatch = null;           // setMaskWatch
   // machine-owned time (the time option): CPU 0's instruction counter, core 0's saved one during the second core's turn
   // ('core0': CPU 0's counter, core 0's saved one during another core's turn; 'all': the running core's and every
   // other core's saved one)
@@ -280,12 +288,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   }
   S.intc = {
     level: () => intc.irqLevel(R[PC]), accepted: (level, pc, insns) => intc.irqAccepted(level, pc, insns),
-    held: () => {
-      if (stubCode === null) return false;
-      const pc = R[PC] >>> 0;
-      for (let k = 0; k < stubCode.length; k += 2) if (pc >= stubCode[k] && pc < stubCode[k + 1]) return true;
-      return false;
-    },
+    held: () => inStubCode(R[PC] >>> 0),
     // the run loop's look at a gate-1 pc: would a look at pc take (or wait for) the request
     admitted: (pc) => admits(intc.irqLevel(pc)),
   };
@@ -362,7 +365,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     },
     // H-LABWAIT (src/dev/sched.mjs MachineTime.hold): the lab's own wait code begins (true) or ends (false); its
     // instructions move no time. Returns the hold before the call; false (and nothing) without the time option.
-    timeHold(on) { live(); return mtime === null ? false : mtime.hold(on); },
+    timeHold(on) { live(); if (maskWatch !== null) maskWatch.hold(on, S.insns); return mtime === null ? false : mtime.hold(on); },
     // the lab clock's next event (ns; CLOCK_NONE when none is due), null without the time option (src/lab/display.mjs
     // run_to_event)
     timeNext() { live(); return mtime === null ? null : lclock.next(); },
@@ -384,11 +387,12 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       if (n < 15) {
         R[n] = v | 0;
         if (n === PSW) { R[PSW] &= 0xffff; R[UNDEF] = 0; R[HAZ] = 0; }   // a debugger-written PSW is defined
-      } else if (n === 15) S.insns = v >>> 0;
+        if (n === PSW && maskWatch !== null) maskWatch.regs(S.insns, S.insns, R[PSW]);
+      } else if (n === 15) { if (maskWatch !== null) maskWatch.regs(S.insns, v >>> 0, R[PSW]); S.insns = v >>> 0; }
       else R[[HI, UC, UD, UV][n - 16]] = n === 19 ? v & 1 : v | 0;
       return true;
     },
-    setRegs(r16) { live(); runnable('setRegs'); notPaused('setRegs'); const pc = R[PC], n = S.insns; setRegs(r16); if (R[PC] !== pc || S.insns !== n) probeForget(); },
+    setRegs(r16) { live(); runnable('setRegs'); notPaused('setRegs'); const pc = R[PC], n = S.insns; setRegs(r16); if (R[PC] !== pc || S.insns !== n) probeForget(); if (maskWatch !== null) maskWatch.regs(n, S.insns, R[PSW]); },
     setBreakpoints(pcs) { live(); runnable('setBreakpoints'); notPaused('setBreakpoints'); setBreakpoints(pcs); },
     // H-IRQSTUB: the lab's stub code as [[lo, hi], ...] (pcs lo <= pc < hi), where an interrupt is not accepted (the
     // interrupt waits, looked at after every instruction, until pc leaves it). [] or null: none.
@@ -572,6 +576,19 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     // a single step, at the arrival before its fetch), with nothing of the run changed: no stop, no TB end, no look, no
     // decode kind, so the untraced run's instructions, interrupt looks and stops are the same. [] or null: off.
     setProbes(pcs, fn) { live(); notPaused('setProbes'); setProbes(fn === null ? [] : pcs.map((x) => x >>> 0), fn); },
+    // The masked stretches of CPU 0 (src/core/maskwin.mjs MaskWatch), from now on (true) or off. The run is the same.
+    setMaskWatch(on) {
+      live(); notPaused('setMaskWatch');
+      const stack = (sp) => { const b = mem.dbgRead(sp >>> 0, 4 * MASK_STACK); return b === null ? [] : [...new Uint32Array(b.buffer)]; };
+      maskWatch = on ? new MaskWatch({ lab: inStubCode, stack }) : null;
+      setPswTrace(on ? (before, after, pc, insns, level) => { if (cores === null || cores.cur === 0) maskWatch.psw(before, after, pc >>> 0, R[MDR] >>> 0, R[SP], insns, level); } : null);
+    },
+    // ... since the last call (MaskWatch.take), of a machine that stopped too; null when off
+    takeMasked(most) {
+      if (maskWatch === null) return null;
+      if (gen !== generation) maskWatch.forget();
+      return maskWatch.take(cores !== null && cores.cur !== 0 ? cores.ctx[0].S.insns : S.insns, most);
+    },
     // MMIO trace: fn(dir 0/1, addr, value, size, name, cpu 0/-1, err) (mem.mjs). null turns it off.
     setMmioTrace(fn) { live(); mem.setMmioTrace(fn); },
     // Interrupt trace: fn(0, irq, level, pc, insns) per presentation, fn(1, level, pc, insns) per acceptance.
@@ -625,6 +642,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       Object.assign(stats, snap.stats);
       pendingDebug = snap.pendingDebug;
       failed = null; lastStop = null; lastWatch = null; mem.clearWatchHit();
+      if (maskWatch !== null) maskWatch.forget();
     },
     snapshotBytes(snap) { return snap.mem.data.length + devicesBytes(snap.devices) + 4 * snap.R.length + (snap.cores ? 4 * snap.R.length : 0); },
     // The CPU's whole context at a stop, for a nested harness run there and back (src/debug/call.mjs at a debug stop):
@@ -641,8 +659,10 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     setCpuContext(c) {
       live(); runnable('setCpuContext'); notPaused('setCpuContext');
       if (c.gen !== myGen) throw new Error('setCpuContext: the context of another machine');
+      const n = S.insns;
       R.set(c.R);
       for (const [k, v] of Object.entries(c.S)) S[k] = v;
+      if (maskWatch !== null) maskWatch.regs(n, S.insns, R[PSW]);
       setInterpState(c.interp);
       pendingDebug = c.pendingDebug; lastStop = c.lastStop; lastWatch = c.lastWatch;
     },

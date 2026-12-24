@@ -59,7 +59,8 @@
 // forms (callTokenUnits), the machine's second core
 // on a blank image (test_cpu2.mjs coresUnits), the third (test_cpu3.mjs cores3Units), core 1 beside them (test_cpu1.mjs cores1Units), machine-owned time (test_mtime.mjs), its trace rules and edge
 // cases (test_debug.mjs traceRuleUnits: halfword device accesses, code on the lab stub, the bus window, code-fetch
-// faults, a watch hit in an interrupt entry) and the publication
+// faults, a watch hit in an interrupt entry), the watch of the stretches with interrupts masked (test_maskwin.mjs
+// maskUnits) and the publication
 // audit's rules on a throwaway repository (test_pubaudit.mjs), and the SCPU's Cortex-M4 core: its decoder, executor and
 // exception model on hand-written vectors and the QEMU-recorded differential vectors (test_m4.mjs), and the SCPU's STM32L4
 // peripheral models one by one against the reference manual's register semantics (test_stm32l4.mjs stm32Units), and
@@ -221,6 +222,7 @@ import { webkeysUnits } from '../test/test_webkeys.mjs';
 import { hdmipageUnits } from '../test/test_hdmipage.mjs';
 import { slot2StatusUnits } from '../test/test_slot2_status.mjs';
 import { panelDoneUnits } from '../test/test_paneldone.mjs';
+import { maskUnits } from '../test/test_maskwin.mjs';
 import { debugInspectUnits } from '../test/test_debug_inspect.mjs';
 import { cycleUnits } from '../test/test_cycles.mjs';
 import { portGateUnits } from '../test/test_portgate.mjs';
@@ -401,6 +403,7 @@ report('playback\'s enlarged view: the stand-ins\' arithmetic against the native
 report('the HDMI output\'s picture on the pages: its route, the node host\'s messages, when the page asks (test_hdmipage.mjs)', await hdmipageUnits());
 report('second card slot HLS media status word under camapp 1 (units)', slot2StatusUnits());
 report('S-PANELDONE gate flag-satisfaction checks (src/lab/menu.mjs)', panelDoneUnits());
+report('masked stretches: the PSW hook on a blank image and the watch (src/core/maskwin.mjs)', maskUnits());
 report('debug API non-mutating breakpoints and watchpoints inspection ops', debugInspectUnits());
 report('static ES dependency cycle gate across emu/src (0 cycles)', cycleUnits());
 report('the address tables\' gate: every E143 address of src/ ported on every body, A() refuses any other (src/fw/ports.mjs, src/fw/portlits.mjs)', portGateUnits());

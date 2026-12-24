@@ -24,7 +24,7 @@ export function resetCpu(limit) {
   R[PC] = 0x50000000; R[SP] = 0xA33FF000 | 0;           // reset
   S.insns = 0; S.irqReq = false; S.irqWait = false; S.kick = false; S.limit = limit; S.intc = null; S.fault = null; S.mutant = 0;
   S.vectorPage = VECTOR_PAGE;
-  XT = null; CV = null; FG = null;
+  XT = null; CV = null; FG = null; PT = null;
 }
 export function cv(a, w) {
   let v = 0;
@@ -197,6 +197,12 @@ export function setCoverage(f) { CV = f; }
 // into the cache, before the slot is filled. null (the default): one test per helper step and per decode.
 export let FG = null;
 export function setFetchGuard(f) { FG = f; }
+// The PSW hook (src/core/maskwin.mjs): PT(before, after, pc, insns after it, level) at each instruction that writes the
+// whole PSW (rti, mov Dm,PSW, and / or imm16,PSW), once nothing of it can fault, and at each accepted interrupt (its
+// level; null for an instruction). interp.mjs runs those instructions through step() and never inline. null (the
+// default): one test per PSW write, none per other instruction.
+let PT = null;
+export function setPswTrace(f) { PT = f; }
 
 // ---- step: one instruction, all memory accesses before register writes
 // refetch: an instruction fetched from MMIO (interp.mjs, mem.mjs cbIo): after the translator's reads of every byte the
@@ -314,7 +320,9 @@ export function step(refetch = false) {
             const swap = S.mutant === MUT_RTI_SWAP;    // check_irq negative control
             value = (swap ? ld32((R[SP] + 4) | 0) : ld16(R[SP])) & 0xffff; target = ld32(swap ? R[SP] : (R[SP] + 4) | 0);
             value = pswValue(value, pc);
+            const was = R[PSW];
             R[SP] = (R[SP] + 8) | 0; R[PSW] = value; R[UNDEF] = 0; newHazard = S.mutant === MUT_RTI_WINDOW ? 2 : 0; jump = true;
+            if (PT !== null) PT(was, value, pc, S.insns + 1, null);
           } else throw new Fault(1, pc);
           break;
         default: throw new Fault(1, pc);
@@ -401,6 +409,7 @@ export function step(refetch = false) {
             case 0: if (R[A0 + src] & 3) throw new Fault(3, R[A0 + src]); R[SP] = R[A0 + src]; break;
             case 2: R[MDR] = R[D0 + src]; break;
             case 3: value = pswValue(R[D0 + src] & 0xffff, pc);
+              if (PT !== null) PT(R[PSW], value, pc, S.insns + 1, null);
               R[PSW] = value; R[UNDEF] = 0; newHazard = 2; break;
             default: throw new Fault(1, pc);
           }
@@ -527,6 +536,7 @@ export function step(refetch = false) {
               else if (!wide) {
                 if (hazard && !assume(A_PSWDELAY, pc)) throw new Fault(6, pc);
                 value = pswValue(p === 0xfc ? R[PSW] & imm : R[PSW] | imm, pc);
+                if (PT !== null) PT(R[PSW], value, pc, S.insns + 1, null);
                 R[PSW] = value; R[UNDEF] &= p === 0xfc ? imm : ~imm; newHazard = 2;
               } else throw new Fault(1, pc);
               break;
@@ -614,6 +624,7 @@ export function execInterrupt() {
   R[PSW] = (psw & ~0xf00) | (level << 8);
   R[UNDEF] = 15;
   R[PC] = S.vectorPage | ivar;
+  if (PT !== null) PT(psw, R[PSW], R[PC], S.insns, level);
   S.intc.accepted(level, pc >>> 0, S.insns);
   return true;
 }

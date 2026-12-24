@@ -33,7 +33,9 @@
 //   lab clock moves only by the lab's doorbells), lang CODE (play's --lang; default 'en', validated against the model's supported
 //   languages and kept across restart), osdErrors 'fail' (the default: a step with an OSD engine refusal fails) | 'report'
 //   (the step's record only lists it), frameErrors 'report' (the default: a step with a refused composite, and
-//   a shot: of the older frame that is left, only say so, and the summary counts them) | 'fail' (they fail), nand 'extract'
+//   a shot: of the older frame that is left, only say so, and the summary counts them) | 'fail' (they fail),
+//   maskReport true (each record's masked and the summary's masked_longest: the longest stretches with interrupts
+//   masked, src/core/maskwin.mjs), nand 'extract'
 //   (the default: unpacked/<code>'s NAND extract, whose records stop
 //   at 64 KiB but for the images and Grainy Film's grain, src/fw/nand.mjs) | 'bin' (the whole NAND read from the model's
 //   .BIN, checks/lib/env.mjs loadNandBin: a record the extract does not keep),
@@ -517,6 +519,8 @@ export async function openSession(o = {}) {
   const { pngRaw } = await import('./server.mjs');
   const { callSpec } = await import('../src/debug/call.mjs');
   const { frameSource } = await import('../src/lab/sources.mjs');
+  const { onMachine } = await import('../src/machine.mjs');
+  const { maskDoc } = await import('../src/lab/maskreport.mjs');
   const { languages } = await import('../src/lab/resources.mjs');
   const { settingNames } = await import('./setnames.mjs');
   const { debugHost } = await import('./debughost.mjs');
@@ -802,6 +806,17 @@ export async function openSession(o = {}) {
     frameRefused.refused += count;
     frameRefused.first ??= { step: rec.step, token: rec.token, error: first };
     if (framePolicy === 'fail' && rec.ok) fail(rec, `${count} composite(s) of the display refused${now !== null ? ', the frame is an older one' : ''}: ${first}; --frame-errors report only reports them`);
+  };
+  // --mask-report: the longest stretches with interrupts masked since the last record (src/core/maskwin.mjs), the boot's
+  // in open's. A report, never a failure
+  let maskSim = null, maskImage = null, maskLongest = null;
+  const offMask = o.maskReport ? onMachine((m) => { m.setMaskWatch(true); maskSim = m; }) : null;
+  const maskStep = (rec) => {
+    const t = maskSim?.takeMasked(), img = pl?.session?.lab?.image ?? maskImage;
+    if (!t || !img) return;
+    maskImage = img;
+    rec.masked = maskDoc(img, t);
+    for (const r of [rec.masked.longest[0], rec.masked.open]) if (r && (maskLongest === null || r.insns > maskLongest.insns)) maskLongest = { step: rec.step, token: rec.token, ...r };
   };
   const note = () => {                             // what the run used, kept across sessions
     if (!pl) return;
@@ -1107,6 +1122,7 @@ export async function openSession(o = {}) {
       rec.carried = st2.carried ?? null;      // the controls' positions carried from power:off (null: a fresh start)
     }
     frameFail(rec);
+    maskStep(rec);
     const osd = osdErrors();
     if (osd) osdFail(rec, osd);
     drain(rec);
@@ -1212,6 +1228,7 @@ export async function openSession(o = {}) {
     stepFaults(rec);
     stepPlay(rec);
     frameFail(rec);
+    maskStep(rec);
     const osd = osdErrors();
     if (osd) osdFail(rec, osd);
     note();
@@ -1220,7 +1237,7 @@ export async function openSession(o = {}) {
   const summary = () => {
     let cardRows = null;
     if (STORAGE) { try { cardRows = listing(); } catch (e) { if (BUG(e)) throw e; cardRows = { error: e.message }; } }
-    return { summary: true, ok: failed === null, model: MODEL, osd_errors_policy: osdPolicy, frame_errors: { ...frameRefused, stale_shots: [...frameRefused.stale_shots] }, patch: fw ? patchLine(fw.summary) : null, patch_audit: audit ?? startAudit, stand_ins: [...standins], pokes, harness_inputs: harness, calls,
+    return { summary: true, ok: failed === null, model: MODEL, osd_errors_policy: osdPolicy, frame_errors: { ...frameRefused, stale_shots: [...frameRefused.stale_shots] }, ...(o.maskReport ? { masked_longest: maskLongest } : {}), patch: fw ? patchLine(fw.summary) : null, patch_audit: audit ?? startAudit, stand_ins: [...standins], pokes, harness_inputs: harness, calls,
       card: cardRows, card_file: cardFile, nvram: nv.file, errors: [...errors], steps: records.length, failed, ...(strictLog ? { strict: strictLog.doc() } : {}),
       ...(cpuFaultsArg !== 'strict' ? { cpu_faults: cpuFaultsDoc() } : {}),
       ...(Object.keys(playTotals).length ? { play_unanswered: { ...playTotals } } : {}),
@@ -1276,6 +1293,7 @@ export async function openSession(o = {}) {
         frameFail(rec);                            // (what input() or the wait above ran since the last record)
       }
       note();
+      offMask?.();
       const s = summary();
       try { closePlayer(); } catch (e) { if (BUG(e) && !(e instanceof LabError)) throw e; errors.push(`close: ${e.message}`); failed ??= { step: null, token: 'close', message: e.message }; return summary(); }
       return s;

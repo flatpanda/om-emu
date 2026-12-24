@@ -35,6 +35,15 @@ export async function lvLoupeUnits() {
   ok(mean([0.5, 0.5], [w / 2, h / 2]) < 3, `a window of half the frame in its middle: ${mean([0.5, 0.5], [w / 2, h / 2])} levels off a frame of twice the size`);
   ok(mean([0.6, 0.45], [224, 96]) < 3, `the same window at [0.6, 0.45]: ${mean([0.6, 0.45], [224, 96])}`);
   ok(mean([0.5, 0.5], [224, 96]) > 10, 'control: the middle window is not the other one');
+  // the user's own picture in the window (scenephoto.mjs), its rows moved by the window as its columns are
+  const { keepPhoto, dropPhotos } = await import('../src/lab/scenephoto.mjs');
+  const rgb = Uint8Array.from({ length: 3 * 160 * 120 }, (_, i) => { const p = Math.floor(i / 3), x = p % 160 >> 4, y = Math.floor(p / 160) >> 4; return 40 + (x * 37 + y * 71 + i % 3 * 50) % 180; });
+  const own = SC.applySceneChange(SC.applySceneChange(SC.defaultScene(), { focus_m: 3 }), { photo: keepPhoto({ w: 160, h: 120, rgb }) });
+  const [, , whole] = SC.renderFrame(own, 2 * w, 2 * h, 0, 1, 1), [, , part] = SC.renderFrame(own, w, h, 0, 1, 1, { at: [0.6, 0.45], part: 0.5 });
+  const off = ([x0, y0]) => { let d = 0; for (let y = 0; y < h; y++) for (let x = 0; x < 2 * w; x++) d += Math.abs(part[y][x] - whole[y + y0][x + 2 * x0]); return d / (2 * w * h); };
+  ok(off([224, 96]) < 3, `the user's picture in the window at [0.6, 0.45]: ${off([224, 96])} levels off a frame of twice the size`);
+  ok(off([224, 120]) > 10, `control: the same window without its rows' move: ${off([224, 120])}`);
+  dropPhotos();
   const box = [0.45, 0.5, 0.55, 0.6];
   ok(inWindow(box, null) === box, 'no window: the box as it is');
   const b = inWindow(box, { at: [0.5, 0.5], part: 0.25 }).map((v) => +v.toFixed(6));

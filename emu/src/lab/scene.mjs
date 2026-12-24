@@ -379,7 +379,7 @@ function drawLayer(layer, whole, w, h, mPerPx, shift, blurR, smearR, [ox, oy, pa
   x0 = Math.max(0, x0 - mx); y0 = Math.max(0, y0 - my); x1 = Math.min(w, x1 + mx); y1 = Math.min(h, y1 + my);
   const cw = x1 - x0, ch = y1 - y0, [lr, lg, lb, la] = planes;
   for (const p of [lr, lg, lb, la]) p.fill(0, 0, cw * ch);
-  if (layer.photo) drawPhoto(layer, w, h, mPerPx, line, planes);      // (the bottom layer: the whole frame)
+  if (layer.photo) drawPhoto(layer, w, h, mPerPx, line, planes, oy);      // (the bottom layer: the whole frame)
   else for (const [xa, ya, xb, yb] of boxes) {
     for (let y = ya; y < yb; y++) {
       const Y = (h / 2 - y) * mPerPx + oy, o = (y - y0) * cw - x0;

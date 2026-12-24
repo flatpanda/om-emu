@@ -105,13 +105,13 @@ function taps(n, texels, at) {
   return { first, count, cover, weights };
 }
 // The layer's picture over a w x h frame, into planes [r, g, b, opacity] (linear light, opaque everywhere): line[x] is
-// the world X (m, on the layer's plane) of column x's left edge, mPerPx a pixel's width. The picture is width_m wide
-// with its own aspect, centred
-export function drawPhoto(layer, w, h, mPerPx, line, [lr, lg, lb, la]) {
+// the world X (m, on the layer's plane) of column x's left edge, mPerPx a pixel's width, oy the world Y of the frame's
+// middle (0, or that of renderFrame's window). The picture is width_m wide with its own aspect, centred
+export function drawPhoto(layer, w, h, mPerPx, line, [lr, lg, lb, la], oy = 0) {
   const { photo, width_m } = layer, p = photoKept(photo) ?? missingCard(photo.w, photo.h), { w: tw, h: th, rgb } = p;
   const perM = tw / width_m, perMv = th / (width_m * photo.h / photo.w);
   const tx = taps(w, tw, (x) => { const u = line[x] * perM + tw / 2; return [u, u + mPerPx * perM]; });
-  const ty = taps(h, th, (y) => { const v = th / 2 - (h / 2 - y) * mPerPx * perMv; return [v, v + mPerPx * perMv]; });
+  const ty = taps(h, th, (y) => { const v = th / 2 - ((h / 2 - y) * mPerPx + oy) * perMv; return [v, v + mPerPx * perMv]; });
   // the texture's rows drawn across the frame's columns, as many kept as one output row takes
   const depth = Math.max(1, ...ty.count), across = Array.from({ length: depth }, () => new Float64Array(3 * w)), held = new Int32Array(depth).fill(-1);
   const row = (j) => {

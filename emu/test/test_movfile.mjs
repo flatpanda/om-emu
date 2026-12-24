@@ -221,7 +221,7 @@ export async function movfileSession() {
         const gui = s.status().gui_name;
         ok(gui === MOVIE && rcs.every((l) => l.length > 0 && l.every((v) => v === 0)), `${tag}: PLAY on the lab's own file: ${gui}, the player's answers ${JSON.stringify(rcs)}`);
         // (the length in 1/600 s, the longer of the picture and the sound; under a minute no number is left out of a drop frame time code)
-        ok(record?.size.join() === [v2.width, v2.height].join() && record.fps === 60 && Math.abs(record.length / 600 - Math.max(secondsOf(v2), secondsOf(a2))) < 1 / 300 && record.tc[0] * 30 + record.tc[1] === first,
+        ok(record?.size.join() === [v2.width, v2.height].join() && record.fps === Math.round(m2.fps) && Math.abs(record.length / 600 - Math.max(secondsOf(v2), secondsOf(a2))) < 1 / 300 && record.tc[0] * c2.entry.frames + record.tc[1] === first,
           `${tag}: the player's record ${JSON.stringify(record)}, the file ${v2.width} x ${v2.height}, ${secondsOf(v2).toFixed(4)} s of picture, ${secondsOf(a2).toFixed(4)} s of sound, from ${first}`);
       }
       ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);

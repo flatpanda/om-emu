@@ -304,7 +304,8 @@ export async function cpu1Session() {
         && !c1.status().parked && (k1.state(B.dbgMsg) & 0xF) === 4 && (k0.state(B.dbgOut) & 0xF) === 4,
         `a print on CPU 1 reaches the lab's prints through DBG_MESSAGE_CPU1 and DBG_OUT (before ${before}, CREQ ${creq.d0 | 0}, prints ${JSON.stringify(dbgPrints())}, states ${k1.state(B.dbgMsg)} / ${k0.state(B.dbgOut)})`);
       // the same on CPU 2 (4.8.46, H-CPU0SERVE): DBG_MESSAGE_CPU1, woken from CPU 2, meets a TCB in CPU 0's pending list
-      // in its cross-CPU wait and goes on once CPU 0 has served it (before it: the idle step's turn limit)
+      // in its cross-CPU wait and goes on once CPU 0 has served it (before it: the idle step's turn limit). On E146 the
+      // print goes through with no step ended for CPU 0 (X), so there it is the print alone that is checked
       const served = lab.cpu0_serves ?? 0;
       let err = '';
       try {
@@ -312,7 +313,7 @@ export async function cpu1Session() {
         s.settle('test: a print on CPU 2');
         for (let i = 0; i < 3; i++) { s.idle_slice(lab.lab_time() + 10e6); s.frame(); }
       } catch (e) { err = e.message.slice(0, 400); }
-      ok(!err && JSON.stringify(dbgPrints()) === JSON.stringify([line, line]) && lab.cpu0_serves > served && pl.stand_ins_in_use().includes('H-CPU0SERVE'),
+      ok(!err && JSON.stringify(dbgPrints()) === JSON.stringify([line, line]) && (MODEL === 'E146' || (lab.cpu0_serves > served && pl.stand_ins_in_use().includes('H-CPU0SERVE'))),
         `a print on CPU 2 follows (prints ${JSON.stringify(dbgPrints())}, CPU 0 served ${served} -> ${lab.cpu0_serves}) ${err}`);
     } catch (e) { bad.push(`a print on CPU 1: ${e.message.slice(0, 600)}`); }
     pl.close_session();

@@ -538,6 +538,9 @@ const TOUCH_MESSAGE = 0x9100;
 const GUI_BUSY_NOTE = 'e.g. Level Adjust -> Adjust: 0x5004ad13 sleeps for about 1 s while it takes 12 sensor samples';
 // H-CHAINREST's slice and bound of lab time (PlaySession.chain_rest; nav's gui_rest runs the same, src/lab/nav.mjs)
 const { CHAIN_SLICE_NS, CHAIN_LIMIT_NS } = N;
+// H-PROMPTREST's bound of lab time (PlaySession.prompt_rest): the application's display information timer, 200 ms (E137
+// 0x50c42288; E143's 0x51066b1c alike, D), and the timer service's delay, 14 to 16 ms (X: 216 ms from one to the next)
+const PROMPT_LIMIT_NS = 250000000;
 // The slice of play's WAIT:ms token (PlaySession wait): the idle player's slice (src/lab/player.mjs SLICE_NS) and a
 // scripted session's wait slice (host/session.mjs WAIT_SLICE_MS)
 export const WAIT_SLICE_MS = 50;
@@ -1893,6 +1896,7 @@ export class PlaySession extends N.NavSession {
     this.on_idle_tick = null;      // the Player's: called with an idle slice's target where its tick acted (idle_slice)
     this.yields = new Map();       // H-YIELDREST: a native task's last dly_tsk(0), task id -> lab time (yield_rest)
     this.yield_rests = 0;          // the steps H-YIELDREST ran lab time in
+    this.prompt_rests = 0;         // the switches H-PROMPTREST ran lab time in (prompt_rest)
     this.rest_off = false;         // a --replay's wait to an input's logged lab time ends at it (replay_wait)
     this.scene = null;             // S-SCENE, once a scene input turns the live view on
     this.zoom_drive = null;        // S-ZOOMDRV while the zoom lever is held: { dir, from_ns, from_mm } (zoomdrv.mjs)
@@ -3922,6 +3926,33 @@ export class PlaySession extends N.NavSession {
     if (slices) this.chain_rests += 1;
     return { ns: lab.lab_time() - t0, slices, asleep: this.chain_sleepers() };
   }
+  // H-PROMPTREST: a display switch at the start's clock prompt ends with the prompt back or gone, not between the two.
+  // The re-entry puts the prompt away (ShowPanelEx(0)); the GUI builds it again at the application's display information,
+  // message 0xf001. On E144 and E134 the application sends that within the step, from the event it posts at the display
+  // change's end (E134 0x0900001d after 0x04000018, X). On E137, E125, E140 and E130 that change's end sends nothing,
+  // and the message comes with the application's own timer CBK_TIMER_DISP_INFO_SEND, which sends it every 200 ms while
+  // the prompt is up, with or without a switch (E137 0x50c422f7 posts 0x0300006a; X on the four: 66 to 80 ms after the
+  // ShowPanelEx(0)). So where the step ends with no panel up, lab time runs on in slices, the stand-ins'
+  // replies after each as after an idle slice, until a panel is up, at most PROMPT_LIMIT_NS; a prompt that has not come
+  // back by then fails the switch's check. Returns {ns, slices}. The mutant no-prompt-rest leaves it out
+  // (docs/hle-gaps/4.9.md 4.9.10; test/test_eyeswitch.mjs)
+  prompt_rest(label, panel0) {
+    const lab = this.lab, t0 = lab.lab_time(), none = () => lab.panels.at(-1)?.[1] === 0;
+    let slices = 0;
+    if (panel0 !== DATE_PROMPT_PANEL || this.opts.mutant === 'no-prompt-rest') return { ns: 0, slices };
+    while (none() && lab.state() === STATE_SHOOTING && lab.lab_time() - t0 < PROMPT_LIMIT_NS) {
+      try {
+        lab.lt.elapse_until(lab.lab_time() + CHAIN_SLICE_NS, () => lab.lab_time(), (t) => lab.run_to_event(t), (this.settle_hooks ?? N.STEP_HOOKS) + N.WAIT_HOOKS_PER_MS);
+      } catch (e) {
+        if (e instanceof FirmwareError) throw new N.NavError(`${label}: H-PROMPTREST: ${e.message.slice(0, 600)}\n` + this.diagnose());
+        throw e;
+      }
+      if (this.camapp?.started) this.camapp.tick();
+      slices += 1;
+    }
+    if (slices) this.prompt_rests += 1;
+    return { ns: lab.lab_time() - t0, slices };
+  }
   // The camera application's tasks (camapp.mjs CA_TASK_ENTRIES) that are in a dly_tsk(0) now: in the kernel's timeout
   // queue, with lab time not yet past the tick of their last dly_tsk(0) (a later timed wait of theirs is not a yield)
   yielders() {
@@ -4134,6 +4165,7 @@ export class PlaySession extends N.NavSession {
     // 0x0106 (SS_COMMON/ID_ST_CHANGE_OUTLINE), from which it goes back to the screen it left (docs/hle-gaps/4.9.md 4.9.10)
     if (info.play_requests && this.opts.mutant !== 'play-unfinished') this.camapp.pump();
     const chain = this.chain_rest(`SWITCH:${want}`);              // H-CHAINREST: the re-entry's sleeps
+    const prompt_rest = this.prompt_rest(`SWITCH:${want}`, panel0);
     const on_connect = lab.panels.slice(np0).map(([, p]) => p);
     lab.harvest();
     const engine = lab.exec_history.length - e0;
@@ -4186,6 +4218,7 @@ export class PlaySession extends N.NavSession {
       const left = recview ? `the shooting screen the application re-enters from S2's rec view (${h4(STATE_SHOOTING)} panel ${SHOOT_PANEL})` : `the screen the switch left (${h4(state0)} panel ${panel0})`;
       problems.push(`the re-entry landed on GUI state ${h4(lab.state())} panel ${panel1}, not ${left}` +
         (chain.asleep.length ? `; task(s) ${show(chain.asleep)} still sleep after ${Math.round(chain.ns / 1e6)} ms of lab time (H-CHAINREST's bound)` : '') +
+        (prompt_rest.slices && panel1 === 0 ? `; the clock prompt was not built again in ${Math.round(prompt_rest.ns / 1e6)} ms of lab time (H-PROMPTREST's bound)` : '') +
         // E146's and E147's touch close waits for the touch task before its release (src/fw/models.mjs)
         (!this.touch_on && D.HAS_TOUCH ? '; the touch task does not run (touch off): where the touch driver\'s close waits for it (E146, E147), the application\'s event task stays in that close and the screen is not built again; run with the touch on' : ''));
     }
@@ -4205,7 +4238,7 @@ export class PlaySession extends N.NavSession {
     for (const d of Object.keys(D.DEVICE)) ctrl3[d] = lab.vsc.bank(D.DEVICE[d].channel, true).get('CTRL3') ?? null;
     const rec = { cause, connect: info, layout_before: layout0, layout_after: layout, module9_reads: reads.map(h8), eye, engine, problems,
       panels_on_connect: on_connect, ctrl3, resend: sends.map(([c, d, r]) => [c, bytesHex(d), h8(r)]),
-      ...(chain.slices ? { chain_rest: chain } : {}), ...(recview ? { from_recview: true } : {}), ...(prompt ? { prompt_ended: true } : {}), ...(returned ? { app_return: true } : {}),
+      ...(chain.slices ? { chain_rest: chain } : {}), ...(prompt_rest.slices ? { prompt_rest } : {}), ...(recview ? { from_recview: true } : {}), ...(prompt ? { prompt_ended: true } : {}), ...(returned ? { app_return: true } : {}),
       ...(tp_mask ? { [tp_mask.screen ? 'tp_mask_screen' : 'tp_mask_race']: tp_mask } : {}) };
     const indices = [this.connect_index()];
     return this.end(`${cause} -> SWITCH:${want}`, 'display', indices, [], { device: want, switch: rec, state_from: h4(state0) });

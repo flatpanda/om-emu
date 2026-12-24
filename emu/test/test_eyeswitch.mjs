@@ -8,15 +8,21 @@
 //                     EVF: from the shooting screen the eye sensor to the EVF, MENU and PLAY there and back, the eye
 //                     sensor to the TFT, LV both ways, every check of live_switch on: the device, the panel's size, the
 //                     screen and each display's frame kept, the palette request's return and the connect message at the
-//                     build's index; S-EYEWORD in use on E140 and E130 alone. On E144 and E139 also from the start's
-//                     clock prompt (panel 206). Controls, a session each: resend-return (another return expected) stops
+//                     build's index; S-EYEWORD in use on E140 and E130 alone. Also from the start's clock
+//                     prompt (panel 206): to the shooting screen on E144 and E139, to the prompt built again on E134
+//                     and, by the application's timer (H-PROMPTREST), on E137, E125, E140 and E130, there with two
+//                     controls: no-prompt-rest, and a prompt that never comes back. Controls, a session each:
+//                     resend-return (another return expected) stops
 //                     at H-RESEND; no-switch-readers stops at the module-9 check; on the four bodies whose index is not
 //                     131, k3-connect-131 stops at H-CONNECT. With no EVF (E142, E133, E145, E129, E132): the eye
 //                     sensor and LV refused by name, the session running on, and no start on the EVF
 //   node emu/test/test_eyeswitch.mjs [--units] [--session]     (OM_EMU_MODEL=... for the session)
 const J = JSON.stringify;
 export const EYE_BODIES = ['E144', 'E139', 'E134', 'E137', 'E125', 'E140', 'E130'], NO_EVF = ['E142', 'E133', 'E145', 'E129', 'E132'];
-const NO_SETTER = ['E140', 'E130'], INDEX_129 = ['E137', 'E125', 'E140', 'E130'], FROM_PROMPT = ['E144', 'E139'];
+const NO_SETTER = ['E140', 'E130'], INDEX_129 = ['E137', 'E125', 'E140', 'E130'];
+// the panel a switch at the clock prompt ends on: the shooting screen, or the prompt (206) built again, on the four of
+// PROMPT_REST by the application's timer after the step (H-PROMPTREST)
+const FROM_PROMPT = { E144: 10, E139: 10, E134: 206, E137: 206, E125: 206, E140: 206, E130: 206 }, PROMPT_REST = ['E137', 'E125', 'E140', 'E130'];
 
 export async function eyeswitchUnits() {
   const bad = [];
@@ -136,14 +142,32 @@ export async function eyeswitchSession() {
   ok(o.pl.stand_ins_in_use().includes('S-EYEWORD') === NO_SETTER.includes(MODEL), `${MODEL}: S-EYEWORD in use on ${NO_SETTER.join(' and ')} alone`);
   notes.push(`${MODEL}: module 9 read at ${[...read].map(hex).join(', ')}`);
   close(o);
-  if (FROM_PROMPT.includes(MODEL)) {
-    const p = await open();
+  {
+    const p = await open(), rest = PROMPT_REST.includes(MODEL), sws = [];
     p.idle(500);
-    const from = p.panel(), m = message(() => p.pl.run_input({ type: 'switch', id: 'eye', value: 1 })), after = p.panel();
+    const from = p.panel(), m = message(() => sws.push(p.pl.run_input({ type: 'switch', id: 'eye', value: 1 }).switch)), after = p.panel();
     p.idle(300);
-    const back = m ?? message(() => p.pl.run_input({ type: 'switch', id: 'eye', value: 0 }));
-    ok(from === 206 && m === null && after === 10 && back === null && p.s.device === 'tft', `${MODEL}: from the clock prompt (panel 206) to the shooting screen, and back: ${J([from, m, after, back])}`);
+    const back = m ?? message(() => sws.push(p.pl.run_input({ type: 'switch', id: 'eye', value: 0 }).switch)), at_back = p.panel();
+    const rested = sws.map((x) => x.prompt_rest?.ns ?? 0), used = p.pl.stand_ins_in_use().includes('H-PROMPTREST');
+    ok(from === 206 && m === null && after === FROM_PROMPT[MODEL] && back === null && at_back === after && p.s.device === 'tft', `${MODEL}: from the clock prompt (panel 206) to panel ${FROM_PROMPT[MODEL]}, and back: ${J([from, m, after, back, at_back])}`);
+    ok(used === rest && rested.every((ns) => (rest ? ns > 0 && ns <= 217e6 : ns === 0)), `${MODEL}: H-PROMPTREST ran lab time on ${PROMPT_REST.join(', ')} alone, within the timer's period: ${J([used, rested])}`);
+    const end = message(() => { p.press('s1'); p.idle(300); });
+    ok(end === null && p.panel() === 10, `${MODEL}: S1 leaves the shooting screen up after it: ${J([end, p.panel()])}`);
     close(p);
+    // controls: without the rest the step ends between the two; and a prompt the application never asks for (its display
+    // information, the GUI's message 0xf001, made another at the GUI's receive) fails the check after the bound
+    if (rest) {
+      const { SET_EVENT } = await import('../src/lab/menu.mjs');
+      for (const [what, more, drop, stop] of [['the mutant no-prompt-rest', { x_mutant: 'no-prompt-rest' }, false, /re-entry landed on GUI state 0x0108 panel 0, not the screen the switch left \(0x0108 panel 206\)$/],
+        ['a prompt that never comes back', {}, true, /panel 0, not the screen the switch left \(0x0108 panel 206\); the clock prompt was not built again in 25\d ms of lab time/]]) {
+        const c = await open(more);
+        c.idle(500);
+        if (drop) c.lab.wrap(SET_EVENT, (prev) => (h, r) => { const at = (r.sp + 28) >>> 0; if (c.lab.sim.u32(at) >>> 0 === 0xF001) c.lab.sim.write(at, Uint8Array.of(1, 0, 0, 0)); return prev(h, r); });
+        const e = message(() => c.pl.run_input({ type: 'switch', id: 'eye', value: 1 }));
+        ok(stop.test(e ?? ''), `${MODEL}: control, ${what}: ${e}`);
+        close(c);
+      }
+    }
   }
   for (const [mutant, stop] of [['resend-return', /H-RESEND on evf: DISPLAY sends .* returning to 0x00000000/], ['no-switch-readers', /SWITCH:evf: module 9 read from/],
     ...(index === 131 ? [] : [['k3-connect-131', /H-CONNECT 131:7 on evf: ConnectChangePlay did not run/]])]) {

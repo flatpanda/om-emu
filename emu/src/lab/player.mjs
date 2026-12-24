@@ -821,6 +821,7 @@ export class Player {
     if (this.session?.resnand && this.session.sound_area === 'S-SOUNDRES') used.push('S-SOUNDRES');   // the lab-made sound area (soundres.mjs)
     if (this.session?.storage?.powered) used.push('S-SDPOWER');                           // a card supply request answered
     if (this.session?.chain_rests) used.push('H-CHAINREST');                               // lab time run on through a chain's sleeps (play.mjs chain_rest)
+    if (this.session?.prompt_rests) used.push('H-PROMPTREST');                             // lab time run on until the clock prompt is back (play.mjs prompt_rest)
     if (this.session?.yield_rests) used.push('H-YIELDREST');                               // lab time run on through the application's one-tick yields (play.mjs yield_rest)
     if (this.session?.storage?.switches) used.push('S-SDSWITCH');                         // a card line request answered
     const media = this.session?.camapp?.media;

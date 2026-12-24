@@ -1,10 +1,10 @@
 // S-K3IMG and the display switch on the kind-3 VSC (the E118 family; src/lab/display.mjs live_view_k3, src/lab/play.mjs
-// live_switch and connect; src/fw/facts.mjs connectStateAt and switchReaders, src/fw/models.mjs tp_mask_shooting and
+// live_switch and connect; src/fw/facts.mjs connectStateAt and switchReaders, src/fw/models.mjs
 // date_prompt_panel; docs/hle-gaps/4.9.md 4.9.4, 4.9.5):
 //   k3lvUnits    (firmware-free) the facts the rules read: the connect state at +12 on the family alone, the switch's
-//                two module-9 reads on E118, E122 and E120, none on E146 and E147; the hand values: the gesture mask
-//                E118's alone, the clock prompt's panel 206 on the family and nine of the E144 family; the kind-3 flag
-//                is the family's alone
+//                two module-9 reads on E118, E122 and E120, none on E146 and E147; no hand value of
+//                the gesture mask on any body, the clock prompt's panel 206 on the family and nine of the E144 family;
+//                the kind-3 flag is the family's alone
 //   k3lvSession  (firmware) on the body of OM_EMU_MODEL (bin/test.mjs runs E118, E122 and E120, each in a process of
 //                its own), from the shooting screen (panel 10): live view on puts the scene on the TFT (the frame
 //                differs from live view off) with the lab's IMG1 attach in the channel; the eye sensor switches to the
@@ -15,7 +15,7 @@
 //                frames, fill the rectangle of that ratio in the middle of the display and none lies outside it;
 //                control: the mutant lv-scaled, the whole view at each. A second session switches both ways from the
 //                start's clock prompt (panel 206), which ends in the switch's step. Negative controls: the mutant
-//                k3-no-eye-event (S-EYEWORD without the module event) leaves the switch from the prompt on panel 0; on
+//                k3-no-eye-event (S-EYEWORD without the module event) ends the switch from the prompt on the prompt again; on
 //                E118 the mutant k3-no-img1 (no attach) leaves the live-view frame as with live view off, and the
 //                mutant k3-connect-131 (E143's index, 0x9622 on E118) fails H-CONNECT
 //   node emu/test/test_k3lv.mjs [--units] [--session]          (OM_EMU_MODEL=E118, E122 or E120 for the session)
@@ -128,8 +128,8 @@ export async function k3lvSession() {
   const perrs = p.steps.filter((t) => t.error);
   ok(!p.error && p.panel === 206 && !perrs.length && p.after === 10 && at(p, 'evf').device === 'evf' && at(p, 'tft').device === 'tft',
     `${MODEL}: from the start's clock prompt (panel 206) the switch ends on the shooting screen, and back: ${p.error ?? J([p.panel, p.after, p.steps])}`);
-  ok(e.panel === 206 && /re-entry landed on GUI state 0x0108 panel 0,/.test(at(e, 'evf').error ?? ''),
-    `${MODEL}, the mutant k3-no-eye-event: the switch from the prompt is left on panel 0: ${e.error ?? J(e.steps)}`);
+  ok(!e.error && e.panel === 206 && e.after === 206 && at(e, 'evf').device === 'evf',
+    `${MODEL}, the mutant k3-no-eye-event: the prompt is not ended, the application's timer builds it again (H-PROMPTREST): ${e.error ?? J([e.panel, e.after, e.steps])}`);
   const a = await run(undefined, aspectSteps), g = await run('k3-no-img1', aspectSteps), l = await run('lv-scaled', aspectSteps);
   const aerrs = [a, g, l].flatMap((x) => [x.error, ...x.steps.map((t) => t.error)]).filter(Boolean);
   ok(!aerrs.length && a.steps.length === 2 * ASPECTS.length && a.steps.every((t) => t.attached === true && t.device === t.name.slice(0, 3)), `${MODEL}: Image Aspect on both displays, every step composes with the attach: ${J([aerrs, a.steps])}`);

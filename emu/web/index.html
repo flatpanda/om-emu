@@ -122,7 +122,8 @@
   <div class="front"><div class="lbl">Front</div><button class="b" data-ctl="front1">Fn ▲</button><button class="b" data-ctl="front2">Fn ▼</button>
     <button class="tb hold-btn" id="holdmode" type="button" title="Latch a button down so you can turn a dial at the same time (or Shift+click / right-click any button; Esc releases)">Hold button</button>
     <span class="hold-status" id="holdstatus"></span>
-    <div class="note" style="margin-left:auto">Mouse on the monitor = touch (TFT only). Shift+click or right-click holds a button.</div></div>
+    <div class="note mousenote" style="margin-left:auto">Mouse on the monitor = touch (TFT only). Shift+click or right-click holds a button.</div>
+    <div class="note touchnote">A finger on the monitor = touch (TFT only). Hold button, then a button: it stays down.</div></div>
 </div>
 
 <div class="status" id="status">
@@ -297,7 +298,7 @@ const ui = createPlayerUI({
   getModel: () => MODEL,
   settingName: (id) => NAMES?.name(id) ?? null,
   hdmiHow: 'reload the page with the HDMI port start option (?hdmi=on; E143, E146, E147)',
-  sessionHow: 'These are fixed when the session starts: the start options above the camera (the page\'s query: hdmi=on, rotate=off, lens=stand-in, lens_model=olympus-12-50-3.5-6.3, nvram=0, card=0, card_size=GiB).',
+  sessionHow: 'These are fixed when the session starts: the start options, above the camera until then (the page\'s query: hdmi=on, rotate=off, lens=stand-in, lens_model=olympus-12-50-3.5-6.3, nvram=0, card=0, card_size=GiB).',
   cardApi: (p) => PP.api(p),
   async drawCardImage(r, canvas) {
     const w = +r.headers.get('X-Image-Width'), h = +r.headers.get('X-Image-Height'), rgba = await r.bytes();
@@ -471,6 +472,9 @@ window.__playPage = { get drawn() { return drawn; }, get status() { return ui.ge
 async function init() {
   await PP.waitFor(() => PP.status || PP.bootFailed, 600000);
   if (!PP.status) return;              // the boot failed (the file input is offered again) or never answered
+  // the session runs: the firmware file and the start options, fixed now, go below the camera, the title beside the zoom
+  $('lensbar').before($('model').closest('h1'));
+  $('scene').before($('fwbar'), $('fwhelp'), $('optbar'));
   try {
     await ui.start();
   } catch (e) { $('ovl').textContent = 'the Worker did not answer: ' + e.message; $('screen').classList.add('show-ovl'); }

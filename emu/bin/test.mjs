@@ -2004,6 +2004,14 @@ if (take("the page's keys")) {
   [...pu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E143: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += pu.bad.length + (r.status === 0 ? 0 : 1);
 }
+// the two pages in five windows, a phone's to a laptop's (test_webscreens.mjs): E143 in Chrome, in a process of its own
+if (take("the pages' windows")) {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_webscreens.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E143' } });
+  const lines = (r.stdout + r.stderr).trim().split('\n');
+  console.log(r.status === 0 ? lines[0] : 'the pages in five windows in Chrome (E143): FAILED');
+  if (r.status !== 0) lines.filter((l) => !l.startsWith('   the screen:')).forEach((x) => console.log('  ', x.trim()));
+  bad += r.status === 0 ? 0 : 1;
+}
 // the session as a file (test_sessionlog.mjs): its units here, and on E143 in Chrome the node player's page and the
 // browser player's, each one's Save session given to play.mjs --replay, one after the other in a process of its own
 if (take("the session as a file")) {

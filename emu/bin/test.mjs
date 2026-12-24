@@ -1097,8 +1097,8 @@ if (take("H-IOEXPTASK's GPIO keys")) {
 // watchdog asks for the camera's reset (src/lab/verdicts.mjs); REC at Movie on the default (docs/hle-gaps/4.3.md
 // 4.3.44, 4.3.45): MovieOn to MOV_READY, TAKE_EXEC's synchronous command 2 under S-MODACK with S-TAKERDY's take-ready
 // event, RecReady, the recorder's start (TAKE_FUNC 30), MOV_RECORDING, the second REC's stop (TAKE_FUNC 31) back to
-// STANDBY, no card file, a picture at P after it; its controls (the mutant takerdy-no-prepare: 4.3.44's state, left in
-// MOV_READY; camapp 1: S-RELSEQ's recording); the power lever's off at Movie on both TAKE routes (in the standby,
+// STANDBY, S-MOVFILE's file, a picture at P after it; its controls (the mutant takerdy-no-prepare: 4.3.44's state, left
+// in MOV_READY; camapp 1: S-RELSEQ's recording); the power lever's off at Movie on both TAKE routes (in the standby,
 // after a recording, during one; docs/hle-gaps/4.1.md 4.1.32's 2026-12-04 note) with the mutants takeae-500 and
 // no-shutdown-wait; TAKE_MAIN's own answer to the prepare under --take probe (H-TAKEMAIN); REC at P (4.3.50): HIGHRES
 // by MODE_CUSTOM_SW_2's default (High Res Shot on and off, no movie), and with the setting at REC on --take stand-in
@@ -1213,6 +1213,25 @@ if (take("the movie's time code (E143, E146, E147 default)")) {
   for (const [m, p] of others) {
     const r = await p, lines = (r.stdout + r.stderr).trim().split('\n');
     console.log(`the movie's time code (${m} default): ${lines[0]}`);
+    if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
+  }
+}
+// a movie recording's .MOV file (test_movfile.mjs; docs/hle-gaps/4.3.md 4.3.81): the lab's QuickTime file read by an
+// independent reader (emu/refs/mov.mjs); then REC, 3 s, REC at Movie leaves P1010001.MOV with the recording's frames,
+// sound and time code, which the firmware's own parser takes, the next still is 0002 (S-MOVFILE; the control the mutant
+// no-movfile), and the same on E146 and E147 by the fact movie_file, each in a process of its own
+if (take("a movie recording's file (S-MOVFILE)")) {
+  const { movfileUnits, movfileSession } = await import('../test/test_movfile.mjs');
+  const fileRuns = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_movfile.mjs', import.meta.url).pathname, 'session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  for (const [what, run] of [['the file', movfileUnits], ['E143 default', movfileSession]]) {
+    const r = await run();
+    console.log(`a movie recording's file (${what}): ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    bad += r.bad.length;
+  }
+  for (const [m, p] of fileRuns) {
+    const r = await p, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`a movie recording's file (${m} default): ${lines[0]}`);
     if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
   }
 }

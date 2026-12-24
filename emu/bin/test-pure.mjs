@@ -123,6 +123,7 @@ import { identifyUnits } from '../test/test_identify.mjs';
 import { modsUnits } from '../test/test_mods.mjs';
 import { standinsUnits } from '../test/test_standins.mjs';
 import { sourcesUnits } from '../test/test_sources.mjs';
+import { movfileUnits } from '../test/test_movfile.mjs';
 import { sliceUnits } from '../test/test_slice.mjs';
 import { fwmapUnits } from '../test/test_fwmap.mjs';
 import { scpuUnits } from '../test/test_scpu.mjs';
@@ -300,6 +301,7 @@ report('what a firmware file is: stock, another version, modified, unknown; --ma
 report('E-M1-Miii mods.json packs on the run-time image, --main\'s resource block, a container whose only change is its version field (test_mods.mjs)', modsUnits());
 report('the Stand-ins tab: a row for every label a session can report in use (src/lab/playapi.mjs standInRows)', await standinsUnits());
 report('what a picture is, said at the picture: the frame\'s and a taken picture\'s sentences, the pages\' use (src/lab/sources.mjs)', await sourcesUnits());
+report('a movie recording\'s file against an independent reader (src/lab/movfile.mjs, refs/mov.mjs; S-MOVFILE)', await movfileUnits());
 report('the lab\'s call on a synthetic block: derived frames, arguments, nested calls, the saved registers, typed faults (src/lab/hle.mjs HLE.call)', await sliceUnits());
 report('the scripted session: tokens, their Player inputs, the expects on fakes, bin/session.mjs\'s usage errors (host/session.mjs)', sessionUnits());
 report('the firmware\'s setting names: the block-2 table found by its form, its refusals, the lookups by id and name (src/fw/setnames.mjs)', setnamesUnits());

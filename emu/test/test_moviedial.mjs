@@ -29,16 +29,16 @@
 //                  its box alone changes in 1 s); the movie standby's key handler runs RECORDING_MOVIE (function 27) natively,
 //                  no S-RELSEQ callbacks for it (docs/hle-gaps/4.1.md 4.1.27). A second REC stops it: 1097 in 115,
 //                  api_movie's stop (TAKE_FUNC 31, S-MODACK's reply), 341 in 117, back to STANDBY (101) and the
-//                  take-ready's stop (TAKE_EXEC's synchronous command 7), the movie standby screen again. No file on
-//                  the card. Then eight recordings stopped at the eight 0.5 ms phases of AUD_MAIN's 4 ms RX slot, each
-//                  stop with no RX overrun and back in STANDBY (H-TASKPSW: the stop's tasks take their interrupts, 4.1.27).
-//                  Back at P a full shot takes its picture. The stand-ins: S-MODACK, S-TAKERDY, A-AUDIO-2,
-//                  S-MOVFRAMES, no S-RELSEQ. The controls: the mutant no-taskpsw (on the default; the lab task's calls and the idle point's dispatch
-//                  with PSW 0: a stop of the sweep overruns RX and the audio watchdog's reset request stops the
-//                  session), the mutant takerdy-no-prepare (--take stand-in; S-MODACK's E_OK alone, 4.3.44's state:
-//                  no 344, the sequence left in 113, no picture at P), and control camapp 1 (S-RELSEQ's recording,
-//                  RECORDING_MOVIE at the first press, its recording time off S-CARD's movie time, no file on the card
-//                  either, and a picture at P after it)
+//                  take-ready's stop (TAKE_EXEC's synchronous command 7), the movie standby screen again. S-MOVFILE's
+//                  file on the card (4.3.81; none in the controls). Then eight recordings stopped at the eight 0.5 ms
+//                  phases of AUD_MAIN's 4 ms RX slot, each stop with no RX overrun and back in STANDBY (H-TASKPSW: the
+//                  stop's tasks take their interrupts, 4.1.27). Back at P a full shot takes its picture. The stand-ins:
+//                  S-MODACK, S-TAKERDY, A-AUDIO-2, S-MOVFRAMES, no S-RELSEQ. The controls: the mutant no-taskpsw (on
+//                  the default; the lab task's calls and the idle point's dispatch with PSW 0: a stop of the sweep
+//                  overruns RX and the audio watchdog's reset request stops the session), the mutant takerdy-no-prepare
+//                  (--take stand-in; S-MODACK's E_OK alone, 4.3.44's state: no 344, the sequence left in 113, no
+//                  picture at P), and control camapp 1 (S-RELSEQ's recording, RECORDING_MOVIE at the first press, its
+//                  recording time off S-CARD's movie time, no file on the card either, and a picture at P after it)
 //   recAtPSession  (E143; docs/hle-gaps/4.3.md 4.3.50) REC at the dial's P: the REC key's still function is the setting
 //                  MODE_CUSTOM_SW_2 (48), whose blank-store default (754, the default table's; the movie mode's
 //                  MODE_MOVIE_CUSTOM_SW_2 1237 is 44, REC) maps to function 123, HIGHRES: on the default its press
@@ -119,8 +119,9 @@
 //                  TAKE_FUNC 30 natively, MOV_RECORDING (115); S-MOVFRAMES on the body's fact movie_frames counts at
 //                  the mode's rate code (E146 60, E147 30), so the REC counter's box and the time left's change in 1 s; the second
 //                  REC is 1097 in 115, TAKE_FUNC 31, 341 in 117, STANDBY (101), the counter's box the standby's again;
-//                  no file on the card; back at the stills position a full shot takes its picture. The control: the
-//                  mutant no-movframes (the copy left alone): the same start and stop, the counter not counting
+//                  S-MOVFILE's file on the card (none in the control); back at the stills position a full shot takes
+//                  its picture. The control: the mutant no-movframes (the copy left alone): the same start and stop,
+//                  the counter not counting
 //   movieSqSession (E147; docs/hle-gaps/4.3.md 4.3.64) REC at the still / movie switch's S&Q under the default: at the
 //                  creative dial's start position (COLOR) the application asks for the dial's centre and records
 //                  nothing; at the centre the S&Q sets 60 / 30, 15 / 30 and 120 / 60 (recorded / played) and then the
@@ -354,7 +355,7 @@ export async function movieRecSession() {
       // by the stop: x 155..222, y 502..529 of the 900 x 600 frame) or the time code's, which keeps its value at the
       // stop (docs/hle-gaps/4.3.md 4.3.82; movieTimeCodeSession checks it)
       const focal = (i) => i % 900 >= 150 && i % 900 < 230 && Math.floor(i / 900) >= 498 && Math.floor(i / 900) < 534;
-      const like = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && !focal(i) && !tcBox(i)) return false; return true; };
+      const like = (a, b, but = () => false) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && !focal(i) && !tcBox(i) && !but(i)) return false; return true; };
       const phase = () => last;
       const events = (list) => list.filter(([, e]) => e !== 944);
       const has = (list, p, e) => list.some(([pp, ee]) => pp === p && ee === e);
@@ -383,7 +384,9 @@ export async function movieRecSession() {
       const funcs = [...l1, ...l2].filter(([k]) => k === 'func').map(([, d]) => Number(d.replace('function direct ', '')));
       const sync = (list, cmd) => list.filter(([k, d]) => k === 'sync' && new RegExp(`^queue 90 cmd ${cmd} from .*disasm 0x503ec117`).test(d));
       const acked = (list, cmd) => list.filter(([k, d]) => k === 'ack' && new RegExp(`^queue 94 \\[0x00000006 0x[0-9a-f]{8} 0x${cmd.toString(16).padStart(8, '0')} `).test(d));
-      ok(same(after, before), `${tag}: no file is written to the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
+      // (S-MOVFILE's file, 4.3.81: test_movfile.mjs reads it)
+      if (!camapp && !mutant) ok(before.length === 0 && after.length === 1 && /^DCIM\/100OMSYS\/P1010001\.MOV \d{8}$/.test(after[0]), `${tag}: the recording's file on the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
+      else ok(same(after, before), `${tag}: no file is written to the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
       if (!camapp) {
         const on = first.findIndex(([p, e]) => p === PHASE_STILL && e === MOVIE_ON);
         ok(on >= 0 && first[on + 1]?.[0] === PHASE_MOV_READY, `${tag}: REC is MovieOn in phase 101, then MOV_READY (113): ${JSON.stringify(events(first).slice(0, 8))}`);
@@ -408,7 +411,7 @@ export async function movieRecSession() {
             `${tag}: the second REC is 1097 in 115, api_movie's stop (TAKE_FUNC 31, S-MODACK's reply), 341 in 117: ${JSON.stringify(events(second).slice(0, 10))}, ${JSON.stringify(hits)}`);
           ok(p2 === PHASE_STILL && second.findIndex(([p]) => p === PHASE_STILL) > second.findIndex(([p, e]) => p === PHASE_MOV_STOP && e === REC_STOPPED) && sync(l2, 7).length === 1,
             `${tag}: back to STANDBY (101) and the take-ready's stop (TAKE_EXEC's synchronous command 7): phase ${p2}, ${JSON.stringify(l2.filter(([k]) => k === 'sync'))}`);
-          ok(stopped.every((f) => standby.some((g) => like(f, g))) && stopped.every((f) => !like(f, f1)), `${tag}: after the stop the movie standby screen again, but for the focal length shown at the dial's step and the time code (${stopped.length} frames)`);
+          ok(stopped.every((f) => standby.some((g) => like(f, g, leftBox))) && stopped.every((f) => !like(f, f1)), `${tag}: after the stop the movie standby screen again, but for the focal length shown at the dial's step and the time code and the time left (S-MOVFILE's file takes a second of it) (${stopped.length} frames)`);
           ok(rx.overruns === 0 && rx.running, `${tag}: AUD_MAIN's RX runs on through the recording with no overrun: ${JSON.stringify(rx)}`);
           ok(used.includes('S-MODACK') && used.includes('S-TAKERDY') && used.includes('A-AUDIO-2') && used.includes('S-MOVFRAMES') && !used.includes('S-RELSEQ'), `${tag}: the stand-ins: S-MODACK, S-TAKERDY, A-AUDIO-2, S-MOVFRAMES, no S-RELSEQ: ${used.join(' ')}`);
         } else {
@@ -584,7 +587,8 @@ async function movieRecBody() {
         `${tag}: TAKE_MAIN takes the prepare (TAKE_EXEC 2) and TAKE_FUNC command 30, natively`);
       ok(['115:1097', '117:341'].every((e) => second.includes(e)) && p2 === PHASE_STILL && rq2.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC' && q.command === 31),
         `${tag}: the second REC: 1097 in 115, TAKE_FUNC 31, 341 in 117, back in STANDBY (101): ${second.slice(0, 10)}, phase ${p2}`);
-      ok(same(after, before), `${tag}: no file is written to the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
+      if (mutant) ok(same(after, before), `${tag}: no file is written to the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
+      else ok(before.length === 0 && after.length === 1 && /^DCIM\/100OMSYS\/P1010001\.MOV \d{7,8}$/.test(after[0]), `${tag}: the recording's file on the card (S-MOVFILE, 4.3.81): ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
       ok(standby.every((f) => !same(box(f), box(f1))) && stopped.every((f) => !same(box(f), box(f1)) && standby.some((g) => same(box(f), box(g)))),
         `${tag}: the REC counter's box is up while recording and the standby's again after the stop (${standby.length}, ${stopped.length} frames)`);
       const d12 = differing(f1, f2);
@@ -891,7 +895,7 @@ export async function movieRecTimeSession() {
         const kept = info()[1], tstop = ca.movframes?.stopped ?? null;
         polls.length = 0; idle(600);
         const after = polls.splice(0);
-        ok(tstop !== null && kept === Math.floor((tstop - t0) / 1e9 * (60000 / 1001)) && after.length > 0 && after.every((p) => p.path === 'media' && p.st === 0 && p.left === left),
+        ok(tstop !== null && kept === Math.floor((tstop - t0) / 1e9 * (60000 / 1001)) && after.length > 0 && after.every((p) => p.path === 'media' && p.st === 0 && p.left <= left && p.left >= left - 2),
           `${tag}: after the stop (STOP_SHOOTING_MOVIE) getMovieTimeInMedia again (${span(after)}), the movie info kept at the stop's count ${kept}`);
         // a second recording counts from 0 again (the movie module's request reset at a new take, 0x5042e03b)
         rec(); idle(800);
@@ -1147,7 +1151,8 @@ export async function movieTimeLeftRecSession() {
       }
       rec(); idle(1500);
       cd.length = 0; stores.length = 0; idle(600);
-      ok(cd.length > 0 && cd.every((p) => p.left === left) && stores.every(([,, r]) => r === POLL_RET) && lab.get(LEFT_FLAG) === 0,
+      // (less what S-MOVFILE's file takes of the card, 4.3.81: at most 2 s in these bodies' default modes)
+      ok(cd.length > 0 && cd.every((p) => p.left === cd[0].left && p.left <= left && p.left >= left - 2) && stores.every(([,, r]) => r === POLL_RET) && lab.get(LEFT_FLAG) === 0,
         `${tag}: after the stop the polls compute from the card again (${[...new Set(cd.map((p) => p.left))]}), the setting ${lab.get(LEFT_FLAG)}`);
       ok(x.pl.phase === 'running', `${tag}: the session runs on: ${x.pl.phase}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }

@@ -4186,10 +4186,11 @@ export class PlaySession extends N.NavSession {
     return { log, stop: () => { if (saved === undefined) lab.hooks.delete(key); else lab.hooks.set(key, saved); } };
   }
   // the values module 9 gave the components' sequence reader during the step (native_switch: any but S-TAKEOVER's 2
-  // makes that reader return at once). Returns {read, stop}
+  // makes that reader return at once); none where the place the port gives is not such a read (every body but E143, D).
+  // Returns {read, stop}
   sequence_reader_watch() {
     const lab = this.lab, read = [];
-    if (isUnmapped(MODULE9_SEQUENCE_READER) || lab.hooks.has(runtime(MODULE9_SEQUENCE_READER))) return { read, stop: () => {} };
+    if (isUnmapped(MODULE9_SEQUENCE_READER) || !readsModule9(lab.image, MODULE9_SEQUENCE_READER) || lab.hooks.has(runtime(MODULE9_SEQUENCE_READER))) return { read, stop: () => {} };
     lab.observe(MODULE9_SEQUENCE_READER, (l, r) => read.push(this.opts.mutant === 'sequence-reader-2' ? MM.TAKEOVER_STATE : r.d0 >>> 0), 'obs-module9-sequence');
     return { read, stop: () => lab.hooks.delete(runtime(MODULE9_SEQUENCE_READER)) };
   }

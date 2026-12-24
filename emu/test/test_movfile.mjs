@@ -124,7 +124,7 @@ export async function movfileSession() {
       const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
       const key = (k, d) => { s.key(k, d); ca.pump(); };
       const names = s.status().mode_dial_positions.map((p) => p.name);
-      const movie = (on) => { if (MODEL === 'E147') { pl.run_input({ type: 'switch', id: 'still_movie', value: on ? 1 : 0 }); ca.pump(); } else { s.switch_input('mode_dial', names.indexOf(on ? 'MOVIE' : 'P')); ca.pump(); } idle(1500); };
+      const movie = (on) => { if (MODEL === 'E147') { pl.run_input({ type: 'switch', id: 'still_movie', value: on ? 1 : 2 }); ca.pump(); } else { s.switch_input('mode_dial', names.indexOf(on ? 'MOVIE' : 'P')); ca.pump(); } idle(1500); };
       const files = () => {
         const v = openVolume((lba, n) => card.read(lba, n)), out = [];
         const walk = (dir, at) => { for (const e of v.list(dir)) if (e.name !== '.' && e.name !== '..') { if (e.dir) walk(e.cluster, `${at}${e.name}/`); else out.push({ path: at + e.name, size: e.size, data: () => v.data(e) }); } };

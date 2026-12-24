@@ -136,7 +136,7 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 //
 // `heap_blocks`: 'pool' where S-HEAP hands out blocks of the firmware heap's own sizes (src/fw/facts.mjs heapBlocks) in
 // place of the request rounded up to 16 bytes: a body whose code stores past the end of a block it asked for, which the
-// camera's block has room for (E125, docs/model-survey.md finding 176)
+// camera's block has room for (E125, docs/model-survey.md finding 176; E143, E146 and E147, docs/hle-gaps/4.4.md 4.4.16)
 //
 // `card_fs`: whether the card's file system runs natively (src/lab/storage.mjs; docs/hle-gaps/4.8.md 4.8.4): native, at
 // the seams src/fw/facts.mjs fileSystem reads (fact storage); errlog, the error logs its card's queries make in the lab
@@ -290,6 +290,12 @@ export const MODELS = {
     // 0x5000314c / 0x50003156 run the heap's get 0x5000319c / release 0x50003466 with pool 2, whose block size is 16512
     // (the table 0x60029908) and whose memory is 0x62424700.. (0x50003211), S-HEAP's (D)
     heap_pool: { get: 0x5000314C, put: 0x50003156, bytes: 16512 },
+    // the AF Target Mode Settings screen's constructor 0x511b1665 clears 2344 bytes from +2160 (0x511b16c0..0x511b16c8)
+    // of an object its creator 0x511b1645 allocates with 3040: 1464 bytes past it (D). The camera's 3040-byte request
+    // gets a 16512-byte block (heapBlocks: 192 / 256, 2112 / 2176, 16448 / 16512); packed at 16 bytes the clear took
+    // the next blocks, at the screen's second opening the 8-byte object of the GUI's sub-state: with its vtable word 0
+    // the dispatch at 0x51238a6f called address 0 (X; docs/hle-gaps/4.4.md 4.4.16)
+    heap_blocks: 'pool',
     // the power manager started and the power-off run natively (src/lab/power.mjs; docs/hle-gaps/4.7.md 4.7.4), at the
     // addresses src/fw/facts.mjs powerOff reads (POWER_OFF_E143 there, with their evidence)
     power_native: true,
@@ -688,6 +694,8 @@ export const MODELS = {
     },
     // as E143's (D): pool 2's get 0x5000314d and release 0x50003157, block 16512 (the table 0x60029910), memory 0x62424700
     heap_pool: { get: 0x5000314D, put: 0x50003157, bytes: 16512 },
+    // as E143's: the constructor 0x511c00e5 clears 2344 bytes from +2160 of 3040 (0x511c00ce, the memset at 0x511c0148)
+    heap_blocks: 'pool',
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card), and its HLS side (src/lab/media.mjs;
     // docs/hle-gaps/4.8.md 4.8.7): E143's (its entry has the meaning of each field), each function paired by the map
     // (bin/xto.mjs) and compared with E143's instruction for instruction but for absolute addresses and source line
@@ -963,6 +971,8 @@ export const MODELS = {
     // pool 2's get 0x50003136 and release 0x50003140 (mov 2,d0 into the heap's get 0x50003186 / release
     // 0x50003450), block 16512 (the table 0x60029914's word 2) (D)
     heap_pool: { get: 0x50003136, put: 0x50003140, bytes: 16512 },
+    // as E143's: the constructor 0x511d18f2 clears 2680 bytes from +2464 of 3456 (0x511d18db, the memset at 0x511d1955)
+    heap_blocks: 'pool',
     extra_tasks: [
       0x501E3ECA,   // started by the display task init (0x501cfd03, E143 0x501c2f13 starts no task), X
     ],

@@ -2619,9 +2619,9 @@ export class CamApp {
     const kind = playRequestKind(p.id, this.erase_unnative());
     if (kind?.refuse) throw new FirmwareError(`S-PLAYSEQ: ${kind.refuse} (from ${where(from)})`);
     if (kind?.erase) p.erase = true;
-    // the transaction frees the RSB before the lab finishes the request (X). In blocks of the firmware heap's sizes (E125,
-    // heap_blocks) an object of another size may take its block by then, the response block at a play start for one (X):
-    // the notify gets a copy of the RSB's head as it is here, which is all it reads (up to +252, D)
+    // the transaction frees the RSB before the lab finishes the request (X). In blocks of the firmware heap's sizes
+    // (MODEL_INFO.heap_blocks) an object of another size may take its block by then, the response block at a play start
+    // for one (X): the notify gets a copy of the RSB's head as it is here, which is all it reads (up to +252, D)
     if (this.s.lab.heap_pools.length) p.head = sim.read(rsb, RSB_HEAD);
     this.play_pending.push(p);
     this.play_exec = p;

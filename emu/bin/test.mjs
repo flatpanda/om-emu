@@ -804,6 +804,17 @@ if (take("S-HEAP's block sizes and E125's panel at OK")) {
   console.log(lines[0]);
   if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
 }
+// the AF Target Mode Settings screen (test_scpok.mjs, docs/hle-gaps/4.4.md 4.4.16) on E143, E146 and E147, each in a
+// process of its own: its constructor clears 1464 bytes (E147 1688) past its request, inside the pool's block; on E143
+// the page's rows and the screen again; control: the 16-byte packing, where that walk stops at 0x00008940
+if (take("the AF Target Mode Settings screen on S-HEAP's blocks")) {
+  for (const m of ['E143', 'E146', 'E147']) {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_scpok.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    const lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(lines[0]);
+    if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
+  }
+}
 // the playback after a movie (test_moviestop.mjs, docs/model-survey.md finding 176): the GUI's touch event read on every
 // body; on E133 and E145, each in a process of its own, REC, REC, PLAY, PLAY; control: the event 35 answered in the
 // application's place, as S-CAFWD did, leaves E133's Movie choice on the black screen

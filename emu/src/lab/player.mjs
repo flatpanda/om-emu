@@ -48,10 +48,10 @@ import { S } from '../core/cpu.mjs';
 import { MODEL, MODEL_INFO, fact } from '../fw/model.mjs';
 import { show } from '../util/show.mjs';
 import { decimalInt, intLiteral } from '../util/parse.mjs';
-import { base64Bytes } from '../util/bytes.mjs';
+import { base64Bytes, bytesBase64 } from '../util/bytes.mjs';
 import { setKey } from '../util/tracejson.mjs';
 import { LiveDebug } from '../debug/live.mjs';
-import { memoryCard, memorySlot } from './sdcard.mjs';
+import { memoryCard, memorySlot, cardImage } from './sdcard.mjs';
 import { STORAGE } from './storage.mjs';
 import { fatStamp, CardFsError } from './cardfs.mjs';
 import { recStandIns } from './rec.mjs';
@@ -78,6 +78,7 @@ export const BEHIND_NS = 250000000;
 const CARD_SETTLE_NS = 3000000000;       // card_settle, card_put: H, longer than a picture's write takes
 // one cardput input: a file at most as large as the Card panel reads back (web/cardfiles.mjs FILE_MAX), all of them, and
 // their number (H: each input is one JSON text, and the lab stands still while its files are written)
+const CARD_PART = 8 << 20;              // H: card_part's bytes in one answer
 const PUT_FILE_MAX = 16 << 20, PUT_MAX = 64 << 20, PUT_FILES = 100;
 const DIAL_CAP = 8, TOUCH_MIN_NS = 20000000, TOUCH_GAP_CAP_NS = 2000000000, TOUCH_TAP_CAP_NS = 320000000;
 const ORDER_WAIT_S = 0.3;
@@ -1107,14 +1108,33 @@ export class Player {
     let why = null;
     if (view === null) why = 'cardfiles: this host reads no card files (env.cardView)';
     else if (!STORAGE || !this.env.card) why = `cardfiles: ${MODEL} has no card with a file system in the lab (S-CARD)`;
-    else if (op !== 'list' && op !== 'read') why = `cardfiles: op ${field(inp, 'op', 40)} (list, read)`;
+    else if (!['list', 'read', 'copy', 'part'].includes(op)) why = `cardfiles: op ${field(inp, 'op', 40)} (list, read, copy, part)`;
     else if (op === 'read' && (typeof path !== 'string' || !path)) why = `cardfiles read: path ${field(inp, 'path', 80)} is not a file's path`;
     if (why !== null) { this.finish(inp, null, why); return; }
     const st = this.session?.storage ?? null, card = st ? st.card : this.env.card.open();
     const read = (lba, count) => card.read(lba, count);
     const slot = { present: card.present, mounted: st ? st.mounted : false, session: st !== null, file: this.env.card.file ?? null,
       kind: card.kind, sectors: card.sectors };
+    if (op === 'copy' || op === 'part') { this.finish(inp, null, null, { card: { slot, ...(op === 'copy' ? this.card_copy(st, card) : this.card_part(inp)) } }); return; }
     this.finish(inp, null, null, { card: { slot, ...(op === 'list' ? view.list(read) : view.read(read, path)) } });
+  }
+  // The whole card as one saved file (src/lab/sdcard.mjs cardImage: what bin/card.mjs and a kept card's file hold), for
+  // the user to take away. A copy of it at rest (Storage.settled) is made and held, then read in parts, so that no
+  // message holds all of a large card, and what the camera writes meanwhile is not in it. op copy: {id, size, part}, or
+  // {busy} while the camera writes to it (no lab time runs for it: asked again); op part {id, at}: {at, size, base64}.
+  // The last part, or another copy, lets the copy go
+  card_copy(st, card) {
+    if (st ? !st.settled() : this.env.card.torn) return { busy: st ? 'the camera is writing to the card' : 'the session ended while the card was being written: start one, and the camera reads what is there' };
+    this.copy = { id: (this.copy_no = (this.copy_no ?? 0) + 1), bytes: cardImage(card) };
+    return { id: this.copy.id, size: this.copy.bytes.length, part: CARD_PART };
+  }
+  card_part(inp) {
+    const c = this.copy ?? null, at = get(inp, 'at');
+    if (c === null || get(inp, 'id') !== c.id) return { error: 'this copy of the card is no longer held: save the card again' };
+    if (!Number.isInteger(at) || at < 0 || at >= c.bytes.length) return { error: `the copy has ${c.bytes.length} bytes: none at ${field(inp, 'at', 40)}` };
+    const bytes = c.bytes.subarray(at, at + CARD_PART);
+    if (at + bytes.length === c.bytes.length) this.copy = null;
+    return { at, size: bytes.length, base64: bytesBase64(bytes) };
   }
   // A cardput input's files as src/lab/cardfs.mjs cardPut takes them: {path (null: the next DCF name), bytes, stamp,
   // sha256}, checked before the card is touched

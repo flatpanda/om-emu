@@ -48,6 +48,7 @@
   <label class="tb" title="S-SDCARD's capacity (card_size, in GiB): the card the session starts with, kept in this browser (OPFS) between sessions, one card per model, unless the query has card=0 (then blank, in memory while this player runs); a kept card of another size is refused, not replaced. Above 32 GiB an SDXC card, which E143's firmware formats exFAT (docs/hle-gaps/4.8.md 4.8.6); the Card panel reads it with refs/exfat.mjs">Card <select id="opt-card" aria-label="card size">
     <option value="">8 GiB SDHC</option><option value="64">64 GiB SDXC</option><option value="128">128 GiB SDXC</option></select></label>
   <button class="tb" id="cardclear">Forget the kept card</button>
+  <label class="tb" title="A card saved with the Card panel's Save the card, or made with bin/card.mjs (.omsd): the session starts with it in the slot, and this browser then keeps it as the card of this model. It is checked first; a file that is damaged is refused, and a card this browser already keeps is replaced only when you say so">Card file <input type="file" id="opt-cardfile" accept=".omsd"></label>
   <label class="tb" title="--patch FILE: a JSON patch file (emu/README.md &quot;Patch overlays&quot;) applied in this browser to the stock blocks after they are checked: every patch's old bytes must be the stock block's and no two may overlap (a digest-anchored file, caduceus-om3's patch.json: its before and after digests must be the stock block's and the result's), else the start is refused; what such a file holds that the lab does not apply is listed. The status then shows a patched line with the patched block's sha256. The file is read here, never uploaded or cached">Patch <input type="file" id="opt-patch" accept=".json,application/json" aria-label="patch file"></label>
   <span class="note" id="optnote">Fixed for the session once it starts.</span>
 </div>
@@ -225,6 +226,8 @@
     <button class="tb" id="card-remove" disabled>Take out</button><button class="tb" id="card-insert" disabled>Put in</button>
     <button class="tb" id="card-read">Read the card</button>
     <button class="tb" id="card-add" disabled title="Your own pictures on the card, for the camera's playback: a JPEG it shows as it is, any other picture this browser reads converted to one. The card goes out of the slot and in again. Pictures can be dropped on the page too">Add pictures…</button>
+    <button class="tb" id="card-zip" disabled title="Every file of the card in one .zip">Download all</button>
+    <button class="tb" id="card-save" disabled title="The whole card as one file (.omsd), for the browser player's Card file option, bin/play.mjs --card and bin/card.mjs">Save the card</button>
     <input type="file" id="card-addfile" accept="image/*" multiple hidden>
     <span class="note" id="card-state"></span></div>
   <p class="note" id="card-added" role="status" style="white-space:pre-line"></p>
@@ -267,9 +270,10 @@ if (location.protocol === 'file:') {
     + 'python3 -m http.server -d emu 8000 --bind 127.0.0.1, and open http://127.0.0.1:8000/web/index.html';
 }
 </script>
+<dialog id="ask" class="ask"><p id="ask-text"></p><div class="answers" id="ask-answers"></div></dialog>
 <script type="module">
 import { PagePlayer } from './page.mjs';
-import { $, esc, createPlayerUI, showSources } from './ui.mjs';
+import { $, esc, createPlayerUI, saveName, showSources } from './ui.mjs';
 import { MODEL_LIST, modelDoc } from '../src/fw/modeldoc.mjs';
 import { fetchCommand } from '../src/fw/updater.mjs';
 import { SettingNames } from '../src/fw/setnames.mjs';
@@ -377,7 +381,44 @@ $('opt-patch').onchange = (e) => {
   };
 }
 $('nvclear').onclick = () => PP.worker && PP.worker.postMessage({ type: 'clear-nvram' });
-$('cardclear').onclick = () => PP.worker && confirm('Forget the kept card? The pictures on it are gone from this browser.') && PP.worker.postMessage({ type: 'clear-card' });
+// A question with its answers as buttons, in place of the page until one is pressed: resolves to the answer's name, null
+// for Escape. The camera's keys do not see what is typed in it
+const ask = (text, answers) => new Promise((resolve) => {
+  const d = $('ask');
+  $('ask-text').textContent = text;
+  $('ask-answers').replaceChildren(...answers.map(([name, label]) => { const b = document.createElement('button'); b.className = 'tb'; b.dataset.answer = name; b.textContent = label; b.onclick = () => d.close(name); return b; }));
+  d.returnValue = '';
+  d.onclose = () => resolve(d.returnValue || null);
+  d.showModal();
+});
+for (const t of ['keydown', 'keyup']) $('ask').addEventListener(t, (e) => e.stopPropagation());
+// The kept cards' bytes (dir: one's; null: all of this model's) as downloads; the names of what was saved, or an Error
+let keptAsked = null;
+async function saveKept(dir = null) {
+  const cards = await new Promise((resolve) => { keptAsked = resolve; PP.worker.postMessage({ type: 'kept-cards', dir }); });
+  const bad = cards.find((c) => c.error);
+  if (bad) throw new Error(bad.error);
+  return cards.map((c) => { const name = saveName(c.dir, '', 'omsd').replace('--', '-'); ui.download(new Blob([c.bytes]), name); return name; });
+}
+$('cardclear').onclick = async () => {
+  if (!PP.worker) return;
+  const a = await ask('Forget the kept card? The pictures on it are gone from this browser.', [['save', 'Save it to a file, then forget it'], ['forget', 'Forget it'], ['no', 'Keep it']]);
+  if (a !== 'save' && a !== 'forget') return;
+  if (a === 'save') {
+    try { const names = await saveKept(); if (!names.length) { $('optnote').textContent = 'this browser keeps no card'; return; } } catch (e) { $('optnote').textContent = `the card was not saved, and is still kept: ${e.message}`; return; }
+  }
+  PP.worker.postMessage({ type: 'clear-card' });
+};
+// a saved card to start with (the Worker checks it, and asks back where it would take a kept card's place: replaceCard)
+$('opt-cardfile').onchange = (e) => { delete ARGS.card_replace; if (e.target.files[0]) ARGS.card_file = e.target.files[0]; else delete ARGS.card_file; };
+async function replaceCard(m) {
+  const name = ARGS.card_file.name;
+  const a = await ask(`${m.message}. Start with ${name} in its place? The pictures on the kept card are then gone from this browser.`, [['save', 'Save the kept card to a file, then replace it'], ['replace', 'Replace it'], ['no', 'Keep the kept card']]);
+  if (a === 'save') { try { await saveKept(m.card_kept); } catch (e) { fwStatus(`not started, and the kept card is as it was: ${e.message}`); return; } }
+  if (a === 'save' || a === 'replace') { ARGS.card_replace = true; go(firmwareFile); return; }
+  delete ARGS.card_file; $('opt-cardfile').value = '';
+  fwStatus(`${name} is not used, and the kept card is as it was: start again to go on with it`);
+}
 const fwStatus = (t) => { $('fwstatus').textContent = t; };
 const MiB = (n) => (n / 2 ** 20).toFixed(1) + ' MiB';
 let bootError = null;                // the message of a boot that failed (the file input is offered again)
@@ -406,7 +447,9 @@ PP.onEvent = (m) => {
     PP.worker.postMessage({ type: 'cache-info' });
     fwStatus('could not start: ' + m.message);
     $('ovl').textContent = 'could not start: ' + m.message + '\nchoose the firmware .BIN above, or the model it is for'; $('screen').classList.add('show-ovl');
+    if (m.card_kept) replaceCard(m);
   }
+  else if (m.type === 'kept-cards') { keptAsked?.(m.cards); keptAsked = null; }
   else if (m.type === 'error' && m.message === bootError) return;
   else if (m.type === 'error') { fwStatus('error: ' + m.message); $('ovl').textContent = 'error: ' + m.message; $('screen').classList.add('show-ovl'); }
   else if (m.type === 'progress' && m.stage === 'unpack') fwStatus(`unpacking ${m.name} (${MiB(m.size)}) in this browser…`);
@@ -425,6 +468,7 @@ PP.onEvent = (m) => {
   else if (m.type === 'progress' && m.stage === 'cache-cleared') { $('fwcache').disabled = true; fwStatus('the cached firmware is gone from this browser'); }
   else if (m.type === 'progress' && m.stage === 'nvram-cleared') $('optnote').textContent = 'the kept settings, the stock build\'s and every patched build\'s, are gone from this browser (a running session with them keeps its own until it saves again)';
   else if (m.type === 'progress' && m.stage === 'card-cleared') $('optnote').textContent = 'the kept card, the stock build\'s and every patched build\'s, is gone from this browser (a running session goes on with its own, and keeps it again at its next write)';
+  else if (m.type === 'progress' && m.stage === 'card-file') { delete ARGS.card_file; delete ARGS.card_replace; $('optnote').textContent = `started with the card ${m.name}${m.kept ? ', which this browser now keeps' : ', in memory: this browser does not keep it'}`; }
   else if (m.type === 'progress' && m.stage === 'card-error') $('optnote').textContent = m.message;
   else if (m.type === 'progress' && m.stage === 'setting-names') {
     NAMES = m.names ? new SettingNames(m.names, { model: MODEL.model, source: m.source, unplaced: m.unplaced, unchecked: m.unchecked }) : null;
@@ -434,13 +478,13 @@ PP.onEvent = (m) => {
   }
   else if (m.type === 'progress' && m.stage === 'nvram-error') $('optnote').textContent = 'S-NVRAM: a save was not kept in this browser: ' + m.message;
 };
-const startOpts = (on) => { for (const id of [...START_OPTS.map(([i]) => i), 'opt-lensmodel', 'opt-card', 'opt-patch']) $(id).disabled = !on || (id === 'opt-nvram' && !!noOpfs); };
+const startOpts = (on) => { for (const id of [...START_OPTS.map(([i]) => i), 'opt-lensmodel', 'opt-card', 'opt-cardfile', 'opt-patch']) $(id).disabled = !on || (id === 'opt-nvram' && !!noOpfs); };
 $('model').innerHTML = (MODEL.error ? '<option value="" disabled>choose a model</option>' : '') +
   MODEL_LIST.map((m) => `<option value="${esc(m.model)}">${esc(m.label)}</option>`).join('');
 $('model').value = MODEL.model ?? '';
 $('model').onchange = (e) => { Q.set('model', e.target.value); location.search = Q.toString(); };
-let started = false;
-const go = (file) => { if (started) return; started = true; bootError = null; $('fwfile').disabled = true; $('fwcache').disabled = true; $('fwhelp').open = false; startOpts(false);
+let started = false, firmwareFile = null;     // the start's .BIN (null: the cache), for another try
+const go = (file) => { if (started) return; started = true; firmwareFile = file; bootError = null; $('fwfile').disabled = true; $('fwcache').disabled = true; $('fwhelp').open = false; startOpts(false);
   const boot = () => { PP.boot(file, ARGS); init(); };
   if (patchRead) patchRead.then(boot); else boot(); };
 $('screen').classList.add('show-ovl');

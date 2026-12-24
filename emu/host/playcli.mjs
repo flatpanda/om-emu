@@ -49,6 +49,7 @@ export const ASSETS = {
   // (what ui.mjs imports, by the paths its imports resolve to: test/test_sources.mjs)
   '/addphotos.mjs': [path.join(REPO, 'emu/web/addphotos.mjs'), 'application/javascript; charset=utf-8'],
   '/photo.mjs': [path.join(REPO, 'emu/web/photo.mjs'), 'application/javascript; charset=utf-8'],
+  '/zip.mjs': [path.join(REPO, 'emu/web/zip.mjs'), 'application/javascript; charset=utf-8'],
   '/src/lab/jpeg.mjs': [path.join(REPO, 'emu/src/lab/jpeg.mjs'), 'application/javascript; charset=utf-8'],
   '/src/lab/sources.mjs': [path.join(REPO, 'emu/src/lab/sources.mjs'), 'application/javascript; charset=utf-8'],
 };

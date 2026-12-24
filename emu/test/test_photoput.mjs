@@ -22,16 +22,28 @@
 //                    is still there and prevents the browser's answer to a drop (control: without its handlers); a file
 //                    that is no picture named with its reason; the kept card holds them after a restart; a saved
 //                    session replays without them and says so
-//   node emu/test/test_photoput.mjs [--session] [--browser]
+//   cardmoveUnits    without firmware: web/zip.mjs read back by a reader of this test's own (the central directory, each
+//                    local header, the CRC-32 by node's zlib; control: a changed byte), its refusals; the copy of the
+//                    card read in parts (Player.card_copy, card_part): a camera that writes, a copy that is gone
+//   cardmoveBrowser  (firmware E143 and Chrome) both pages: Download all's zip holds the files as /api/card/file gives
+//                    them, and unzip -t agrees where the computer has it; Save the card's file lists the same files with
+//                    bin/card.mjs and starts bin/session.mjs --card, whose PLAY shows the picture. index.html: a card
+//                    made with bin/card.mjs new and put starts it (Card file), is played and kept; a damaged one is
+//                    refused with the kept card as it was; with a card kept it asks: kept, or saved and replaced;
+//                    Forget the kept card saves it first when asked to
+//   node emu/test/test_photoput.mjs [--session] [--browser] [--move]
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { SdCard, SECTOR, cardImage } from '../src/lab/sdcard.mjs';
 import { openCardFs, cardPut, nextDcfPath } from '../src/lab/cardfs.mjs';
 import { sessionFile, replayCards } from '../src/lab/sessionfile.mjs';
 import { cameraPhoto } from '../web/photo.mjs';
+import { ZipWriter } from '../web/zip.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
 import { jpegSegments } from '../refs/exif.mjs';
@@ -250,6 +262,12 @@ export async function pagesHost(R, name) {
   };
   return { tmp, bin: fs.realpathSync(bin), base: `http://127.0.0.1:${server.address().port}`, open, close: () => { chrome.cleanup(); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } };
 }
+// The files a page's downloads leave in dir: next(re) the newest whose name matches, once it is whole
+export function downloads(page, dir) {
+  const had = new Set();
+  return { start: async () => { fs.mkdirSync(dir, { recursive: true }); await page.S('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: dir }); },
+    next: async (re, ms = 60000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) { const n = fs.readdirSync(dir).find((x) => re.test(x) && !had.has(x)); if (n) { had.add(n); return path.join(dir, n); } } return null; } };
+}
 const PIC = [960, 720];
 // the picture files of the pages' tests in dir: [name, its RGBA, the panel's word for it]
 export function pictureFiles(dir) {
@@ -347,8 +365,146 @@ export async function photoputBrowser() {
   return t;
 }
 
+// ---- the card out and in as a file -----------------------------------------------------------------------------------
+// a zip by its central directory: [{name, bytes, crc: whether the data has the CRC-32 it says}], each entry checked
+// against its local header; an Error for one that does not hold together
+export function readZip(b) {
+  const v = Buffer.from(b.buffer, b.byteOffset, b.length), end = v.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+  if (end < 0) throw new Error('no end record');
+  const n = v.readUInt16LE(end + 10), dir = v.readUInt32LE(end + 16), out = [];
+  if (dir + v.readUInt32LE(end + 12) !== end || v.readUInt16LE(end + 8) !== n) throw new Error('the end record does not match the directory');
+  let at = dir;
+  for (let i = 0; i < n; i++) {
+    if (v.readUInt32LE(at) !== 0x02014b50) throw new Error(`entry ${i}: no central header`);
+    const len = v.readUInt16LE(at + 28), name = v.toString('utf8', at + 46, at + 46 + len), size = v.readUInt32LE(at + 24), local = v.readUInt32LE(at + 42);
+    if (v.readUInt32LE(local) !== 0x04034b50 || v.compare(v, at + 6, at + 30, local + 4, local + 28) !== 0 || v.toString('utf8', local + 30, local + 30 + len) !== name) throw new Error(`${name}: the local header is not the directory's`);
+    const bytes = v.subarray(local + 30 + len, local + 30 + len + size);
+    out.push({ name, bytes: new Uint8Array(bytes), method: v.readUInt16LE(at + 10), crc: zlib.crc32(bytes) === v.readUInt32LE(at + 16), time: [v.readUInt16LE(at + 14), v.readUInt16LE(at + 12)] });
+    at += 46 + len + v.readUInt16LE(at + 30) + v.readUInt16LE(at + 32);
+  }
+  if (at !== end) throw new Error('bytes behind the directory');
+  return out;
+}
+export async function cardmoveUnits() {
+  const t = tester(), { ok } = t, a = new Uint8Array(70000).map((_, i) => (i * 31) >> 3), z = new ZipWriter();
+  z.add('DCIM/100OMSYS/P1010001.JPG', a, '2026-12-24 10:20:31'); z.add('LEER.TXT', new Uint8Array(0)); z.add('Bücher/ä.txt', Uint8Array.of(1, 2, 3), 'x');
+  const whole = new Uint8Array(Buffer.concat(z.end())), r = readZip(whole);
+  ok(r.length === 3 && r.every((f) => f.crc && f.method === 0) && same(r[0].bytes, a) && r[1].bytes.length === 0 && r[2].name === 'Bücher/ä.txt' && same(r[2].bytes, [1, 2, 3]), `the zip read back: ${J(r.map((f) => [f.name, f.bytes.length, f.crc]))}`);
+  ok(J(r[0].time) === J([(46 << 9) | (12 << 5) | 24, (10 << 11) | (20 << 5) | 15]) && J(r[2].time) === J([33, 0]), `its dates: ${J(r.map((f) => f.time))}`);
+  const hurt = whole.slice(); hurt[2000] ^= 1;
+  ok(!readZip(hurt)[0].crc && readZip(hurt)[2].crc && readZip(new Uint8Array(Buffer.concat(new ZipWriter().end()))).length === 0, 'control: a changed byte fails its file\'s CRC-32; a zip of no files');
+  for (const n of ['', '/A', 'A/../B', 'A//B', '..']) ok(/is no file name/.test(said(() => new ZipWriter().add(n, a))), `a name refused: ${J(n)}`);
+  const full = new ZipWriter(); full.at = 0xffffffff - 1000;
+  ok(/more than 65535 files or 4 GiB/.test(said(() => full.add('A', a))), 'past 4 GiB: refused');
+  // the copy of a card, in parts
+  const { Player } = await import('../src/lab/player.mjs'), { card_copy, card_part } = Player.prototype;
+  const card = new SdCard(); for (let i = 0; i < 20000; i++) card.data.set(i * 3, new Uint8Array(SECTOR).fill(i % 251 + 1));
+  const self = { env: { card: { torn: false } } }, st = { rest: false, settled() { return this.rest; } }, part = (id, at) => card_part.call(self, { type: 'cardfiles', op: 'part', id, at });
+  ok(/writing to the card/.test(card_copy.call(self, st, card).busy) && /ended while/.test(card_copy.call({ env: { card: { torn: true } } }, null, card).busy) && /no longer held/.test(part(1, 0).error), 'no copy while the camera writes, or of a torn card');
+  st.rest = true;
+  const image = cardImage(card), c = card_copy.call(self, st, card), got = [];
+  card.data.clear();                              // (what comes later is not in it)
+  ok(/none at/.test(part(c.id, c.size).error) && /none at/.test(part(c.id, 1.5).error) && /no longer held/.test(part(c.id + 1, 0).error), 'a part that is not there');
+  for (let at = 0; at < c.size; at += c.part) got.push(Buffer.from(part(c.id, at).base64, 'base64'));
+  ok(got.length === 2 && Buffer.concat(got).equals(Buffer.from(image)) && /no longer held/.test(part(c.id, 0).error), `the copy in ${got.length} parts is the card's image, and is let go after the last`);
+  return t;
+}
+
+const tool = (name, args, env = {}) => { const r = spawnSync(process.execPath, [path.join(EMU, `bin/${name}`), ...args], { encoding: 'utf8', env: { ...process.env, OM_EMU_CARD: 'off', ...env }, timeout: 300000, maxBuffer: 1 << 28 }); return { status: r.status, text: `${r.stdout}${r.stderr}` }; };
+// The card downloaded from a page whose camera has the pictures n on its card: the zip, and the whole card
+async function pageSaves(ok, page, dl, files, what, dir, read) {
+  const press = async (id) => { await page.until(`!document.getElementById('${id}').disabled`); await page.ev(`document.getElementById('${id}').click(), true`); };
+  await press('card-zip');
+  const zip = await dl.next(/^card-\w+-\d{8}-\d{6}\.zip$/), z = zip ? readZip(new Uint8Array(fs.readFileSync(zip))) : [];
+  const want = []; for (const p of files) want.push([p, await read(p)]);
+  ok(z.length === files.length && z.every((f, i) => f.name === want[i][0] && f.crc && same(f.bytes, want[i][1])), `${what}: Download all: ${zip && path.basename(zip)}, ${J(z.map((f) => [f.name, f.bytes.length, f.crc]))}, the files as /api/card/file gives them`);
+  const u = spawnSync('unzip', ['-tq', zip ?? ''], { encoding: 'utf8' });
+  if (!u.error) ok(u.status === 0, `${what}: unzip -t: ${u.status} ${u.stdout}${u.stderr}`);
+  await page.settled();
+  ok((await page.added()).startsWith(`Saved ${path.basename(zip ?? '')}: ${files.length} file(s)`), `${what}: its line: ${await page.added()}`);
+  await press('card-save');
+  const card = await dl.next(/^card-\w+-\d{8}-\d{6}\.omsd$/);
+  await page.settled();
+  const ls = tool('card.mjs', ['ls', card ?? '', path.dirname(files[0])]);
+  ok(card && ls.status === 0 && files.every((f) => ls.text.includes(path.basename(f))), `${what}: Save the card, then card.mjs ls: ${ls.status} ${ls.text.slice(0, 400)}; ${await page.added()}`);
+  return card;
+}
+
+export async function cardmoveBrowser() {
+  const t = tester(), { ok } = t, H = await pagesHost(t, 'cardmove');
+  if (!H) return t;
+  const { Play } = await import('../checks/lib/playhttp.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  try {
+    const pics = pictureFiles(H.tmp), [w, h] = PIC, two = [DCF(1), DCF(2)];
+    const addTwo = async (page) => { await page.until(`!document.getElementById('card-add').disabled`); await page.ev(`document.getElementById('cardpanel').open = true`); await page.choose('#card-addfile', [pics[0].file, pics[2].file]); await page.until(`(document.getElementById('card-added').textContent.match(/added as/g) ?? []).length === 2`); await page.settled(); };
+    // play.html
+    const pl = await Play.open(`cardmove-${process.pid}`);
+    try {
+      const page = await H.open(`${pl.base}/?t=${pl.token}`), dl = downloads(page, path.join(H.tmp, 'dl-play'));
+      await dl.start(); await addTwo(page);
+      await pageSaves(ok, page, dl, two, 'play.html', H.tmp, async (p) => (await pl.req('GET', `/api/card/file?path=${p}`))[2]);
+      const gone = await pl.req('GET', '/api/card/save?id=99&at=0');
+      ok(gone[0] === 404, `GET /api/card/save of a copy that is gone: ${gone[0]}`);
+    } finally { await pl.close(); fs.rmSync(pl.out, { recursive: true, force: true }); }
+    // index.html
+    const url = `${H.base}/web/index.html?model=${MODEL}&debug_api=1&nvram=0`, page = await H.open(url), dl = downloads(page, path.join(H.tmp, 'dl-index'));
+    await dl.start();
+    const get = (p) => page.ev(`(async () => (await window.__player.api(${J(p)})).json())()`), text = (id) => page.ev(`document.getElementById('${id}').textContent`);
+    const input = async (x) => { const d = await page.ev(`(async () => (await window.__player.api('/api/input?sync=1', ${J(x)})).json())()`); if (d.error ?? d.result?.error) throw new Error(d.error ?? d.result.error); };
+    const ready = async () => { await page.until(`!!window.__player?.worker && document.getElementById('fwstatus').textContent !== ''`); await page.ev(`(() => { if (window.__stages) return true; window.__stages = []; const f = window.__player.onEvent; window.__player.onEvent = (m) => { window.__stages.push(m.stage ?? m.type); f(m); }; return true; })()`); };
+    const reload = async () => { await page.S('Page.navigate', { url }); await sleep(500); await ready(); await page.until(`!document.getElementById('fwcache').disabled`, 20000); };
+    const start = () => page.ev(`document.getElementById('fwcache').click(), true`), settledStart = () => page.until(`window.__playPage?.status?.phase === 'running' || document.getElementById('ask').open || /could not start/.test(document.getElementById('fwstatus').textContent)`);
+    const answer = async (a) => { const q = await page.until(`document.getElementById('ask').open && document.getElementById('ask-text').textContent`, 60000); await page.ev(`document.querySelector('#ask [data-answer="${a}"]').click(), true`); return q; };
+    const listed = async () => (await get('/api/card')).files?.filter((f) => !f.dir).map((f) => f.path);
+    await ready(); await page.choose('#fwfile', [H.bin]); await settledStart(); await addTwo(page);
+    const read = async (p) => new Uint8Array(Buffer.from(await page.ev(`(async () => { const b = await (await window.__player.api('/api/card/file?path=${p}')).bytes(); let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); })()`), 'base64'));
+    const saved = await pageSaves(ok, page, dl, two, 'index.html', H.tmp, read);
+    // the saved card in a session of its own
+    if (saved) {
+      const out = path.join(H.tmp, 'session'), copy = path.join(H.tmp, 'copy.omsd'); fs.mkdirSync(out); fs.copyFileSync(saved, copy);
+      const s = tool('session.mjs', ['--model', MODEL, '--card', copy, '--out', out, 'wait:1500', 'play', 'wait:2000', 'expect:gui=SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE', `expect:card:${DCF(2)}`]);
+      ok(s.status === 0, `session.mjs --card with it: ${s.status} ${s.text.split('\n').slice(-3).join(' ').slice(-400)}`);
+    }
+    await page.until(`window.__stages.lastIndexOf('card-kept') > 0`, 90000); await sleep(1500);
+    // a card made with bin/card.mjs, while one is kept here
+    const made = path.join(H.tmp, 'made.omsd'), photo = path.join(H.tmp, 'photo.jpg'), mine = 'DCIM/123MINES/MINE0007.JPG';
+    fs.writeFileSync(photo, jpegOfRgba(w, h, pics[1].rgba));
+    const n1 = tool('card.mjs', ['new', made, '--model', MODEL]), n2 = tool('card.mjs', ['put', made, photo, mine, '--photo']);
+    ok(n1.status === 0 && n2.status === 0, `card.mjs new and put: ${n1.status}, ${n2.status} ${n1.text.slice(-200)} ${n2.text.slice(-200)}`);
+    const bad = path.join(H.tmp, 'bad.omsd'); fs.writeFileSync(bad, fs.readFileSync(made).subarray(0, -100));
+    await reload(); await page.choose('#opt-cardfile', [bad]); await start(); await settledStart();
+    const why = await text('fwstatus');
+    ok(/could not start: the card file bad\.omsd is damaged/.test(why) && !(await page.ev(`document.getElementById('ask').open`)), `a damaged file: ${why}`);
+    await page.choose('#opt-cardfile', [made]); await page.ev(`document.getElementById('fwstatus').textContent = 'again', true`); await start(); await settledStart();
+    const q = await answer('no');
+    ok(/this browser keeps a card already: made\.omsd was not used/.test(q) && /the kept card is as it was/.test(await page.until(`/is not used/.test(document.getElementById('fwstatus').textContent) && document.getElementById('fwstatus').textContent`)), `with a card kept it asks: ${q}`);
+    await page.until(`!document.getElementById('fwcache').disabled`, 20000); await start(); await settledStart();
+    ok(J(await listed()) === J(two), `refused and not replaced, the kept card is as it was: ${J(await listed())}`);
+    await reload(); await page.choose('#opt-cardfile', [made]); await start(); await settledStart(); await answer('save');
+    const old = await dl.next(new RegExp(`^card-${MODEL}-\\d{8}-\\d{6}\\.omsd$`)), oldLs = tool('card.mjs', ['ls', old ?? '', 'DCIM/100OMSYS']);
+    ok(oldLs.status === 0 && two.every((f) => oldLs.text.includes(path.basename(f))), `the kept card saved before it is replaced: ${oldLs.status} ${oldLs.text.slice(0, 300)}`);
+    await page.until(`window.__playPage?.status?.phase === 'running'`);
+    ok(J(await listed()) === J([mine]) && /started with the card made\.omsd, which this browser now keeps/.test(await text('optnote')), `the card file in the slot: ${J(await listed())}; ${await text('optnote')}`);
+    await input({ type: 'token', token: 'WAIT:1500' }); await input({ type: 'key', id: 'play', action: 'down' }); await input({ type: 'key', id: 'play', action: 'up' }); await input({ type: 'token', token: 'WAIT:2500' }); await sleep(1500);
+    const off = await page.seen(pics[1].rgba, w, h), other = await page.seen(pics[0].rgba, w, h);
+    ok(off <= 14 && other > 60, `PLAY shows its picture: ${off} levels off at most (control: another's ${other})`);
+    await reload(); await start(); await settledStart();
+    ok(J(await listed()) === J([mine]), `and it is the kept card after a reload: ${J(await listed())}`);
+    // forget it, saved first
+    await reload(); await page.ev(`document.getElementById('cardclear').click(), true`); await answer('no'); await sleep(500);
+    ok(!(await page.ev(`window.__stages.includes('card-cleared')`)), 'Forget the kept card, answered Keep it: kept');
+    await page.ev(`document.getElementById('cardclear').click(), true`); await answer('save');
+    const last = await dl.next(new RegExp(`^card-${MODEL}-\\d{8}-\\d{6}\\.omsd$`)), lastLs = tool('card.mjs', ['ls', last ?? '', path.dirname(mine)]);
+    ok(lastLs.status === 0 && lastLs.text.includes(path.basename(mine)) && await page.until(`window.__stages.includes('card-cleared')`, 20000), `and saved first: ${lastLs.status} ${lastLs.text.slice(0, 200)}`);
+    await start(); await settledStart();
+    ok(J(await listed()) === '[]', `then the card is blank: ${J(await listed())}`);
+  } catch (e) { t.bad.push(e.stack.slice(0, 1500)); } finally { H.close(); }
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const parts = [['units', photoputUnits, true], ['the pages\' conversion', addphotoUnits, true], ['session', photoputSession, process.argv.includes('--session')], ['the pages', photoputBrowser, process.argv.includes('--browser')]];
+  const parts = [['units', photoputUnits, true], ['the pages\' conversion', addphotoUnits, true], ['session', photoputSession, process.argv.includes('--session')], ['the pages', photoputBrowser, process.argv.includes('--browser')], ['the card as a file', cardmoveUnits, true], ['the card as a file, in the pages', cardmoveBrowser, process.argv.includes('--move')]];
   for (const [name, fn, on] of parts) {
     if (!on) continue;
     const r = await fn();

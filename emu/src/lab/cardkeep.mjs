@@ -49,6 +49,7 @@ export function keptCard({ card, place, note = () => {}, now = () => performance
   return {
     kept: true,                                      // Storage.close and insert ask for it
     get file() { return place.file; },
+    get torn() { return torn; },                     // the last session ended in the middle of a write
     open() { seen = -1; return card; },
     // the session's end (Storage.close), the card at rest
     save,

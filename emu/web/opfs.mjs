@@ -212,12 +212,18 @@ export async function storeCard(bytes, last, dir = CARD_DIR) {
   if (last) { await drop(cardManifest(last.slot)); await drop(cardFile(last.slot)); }
   return { slot, save };
 }
-// Forget this model's kept cards, the stock build's and every patched build's; returns the directories removed
-export async function clearCard() {
+// The directories of this model's kept cards, the stock build's and every patched build's
+export async function cardDirs() {
   if (unsupported()) return [];
-  const r = await root(), names = [];
-  for await (const name of r.keys()) if (OWN_CARD.test(name)) names.push(name);
-  for (const name of names.sort()) try { await r.removeEntry(name, { recursive: true }); } catch (e) { absent(e); }
+  const names = [];
+  for await (const name of (await root()).keys()) if (OWN_CARD.test(name)) names.push(name);
+  return names.sort();
+}
+// Forget this model's kept cards, the stock build's and every patched build's (only: the one in it); returns the directories removed
+export async function clearCard(only = null) {
+  if (unsupported()) return [];
+  const r = await root(), names = (await cardDirs()).filter((n) => only === null || n === only);
+  for (const name of names) try { await r.removeEntry(name, { recursive: true }); } catch (e) { absent(e); }
   return names;
 }
 // One tab to a kept card: two that start from the same one would each save its own pictures over the other's. The

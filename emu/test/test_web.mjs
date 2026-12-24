@@ -642,7 +642,7 @@ export async function cardTests() {
   op.submit({ type: 'cardfiles', op: 'erase' });
   op.tick();
   const opRes = op.pop_result(1);
-  ok(/op "erase" \(list, read\)/.test(opRes?.error ?? '') && opRes.card === undefined && opRes.dropped === false, `an unknown cardfiles op: ${JSON.stringify(opRes)}`);
+  ok(/op "erase" \(list, read, copy, part\)/.test(opRes?.error ?? '') && opRes.card === undefined && opRes.dropped === false, `an unknown cardfiles op: ${JSON.stringify(opRes)}`);
   // web/page.mjs: a binary answer's bytes and blob
   const PPb = new PagePlayer();
   PPb.worker = { postMessage() {} };

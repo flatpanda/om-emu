@@ -12,11 +12,17 @@
 //                                                            one's, else refused; above 32 an SDXC card), and patch: {name, text} (a
 //                                                            patch file, src/fw/patch.mjs, applied to the stock blocks
 //                                                            after their check and the cache; a refusal fails the boot,
-//                                                            as {name, error} does: the page could not read the file)
+//                                                            as {name, error} does: the page could not read the file),
+//                                                            and card_file: a saved card's File to start with, checked
+//                                                            as a kept card is and then the kept one (progress
+//                                                            card-file); where a card is kept already the boot fails
+//                                                            with card_kept (its directory) unless card_replace: true
 //                   {type: 'clear-nvram'}                    forget S-NVRAM's kept documents, the stock build's and
 //                                                            every patched build's (progress nvram-cleared, dirs: the
 //                                                            OPFS directories removed)
 //                   {type: 'clear-card'}                     forget the kept cards the same way (card-cleared, dirs)
+//                   {type: 'kept-cards', dir?}               the kept cards' saved bytes, all or the one of dir, for
+//                                                            the user to save before they go (type kept-cards)
 //                   {type: 'req', id, method, path, body, t_page}   an API request (src/lab/playapi.mjs); t_page: the
 //                                                            page's send time in seconds (timeOrigin + now), the t_wall
 //                                                            of an input it submits
@@ -44,7 +50,9 @@
 //                                                            debug route's setting op takes them (env.debugHost)
 //                   {type: 'res', id, status, headers, body}  the answer to a req
 //                   {type: 'boot-failed', message}           the boot ended before the Player started (the wrong
-//                                                            file, an empty or damaged cache): boot may be sent again
+//                                                            file, an empty or damaged cache): boot may be sent again.
+//                                                            card_kept: a card is kept where card_file would go
+//                   {type: 'kept-cards', cards}              the answer: [{dir, bytes} or {dir, error}]
 //                   {type: 'stopped'}                        the loop ended (the session closed, the log written)
 // Inputs that arrive during a tick wait in the event loop, as they wait in the node host's queue; every outbound event
 // is posted from inside the tick, and a busy Worker's postMessage is delivered at once, so the page sees status and
@@ -134,6 +142,22 @@ function sendFrame() {
   post({ type: 'frame', ...f.meta, w: f.w, h: f.h, rgba, rgba_sha16: createHash('sha256').update(rgba).digest('hex').slice(0, 16), conv_ms, t_post: wallClock() }, [rgba.buffer]);
 }
 
+// A saved card's file (the Card panel's Save the card, bin/card.mjs) as the card to start with: read whole, and refused,
+// before anything is kept, as a kept card would be. H: 1 GiB, a file whose sectors a tab can still hold
+const CARD_FILE_MAX = 2 ** 30;
+async function cardFile(file, sectors) {
+  if (file.size > CARD_FILE_MAX) throw new Error(`the card file ${file.name} is ${file.size} bytes, past the ${CARD_FILE_MAX} this page takes`);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  return { bytes, card: keptCardOf(bytes, file.name, sectors, 'the card file') };
+}
+async function keptCards(only) {
+  const cards = [];
+  for (const dir of (await OPFS.cardDirs()).filter((d) => !only || d === only)) {
+    try { const c = await OPFS.loadCard(dir); if (c) cards.push({ dir, bytes: c.bytes }); } catch (e) { cards.push({ dir, error: e.message }); }
+  }
+  post({ type: 'kept-cards', cards }, cards.flatMap((c) => (c.bytes ? [c.bytes.buffer] : [])));
+}
+
 async function boot(msg) {
   if (booting || player) throw new Error(`boot: the Player is already ${player ? 'running (a restart is a new Worker)' : 'starting'}`);
   booting = true;
@@ -175,18 +199,27 @@ async function boot(msg) {
     // the card in the slot: the one kept in this browser, the stock build's or the patched build's own, held against
     // other tabs; a damaged one, or one of another size than card_size, fails the boot and stays as it is. Where it
     // cannot be kept the page says why and the card is a blank one in memory, as with card=0
+    const given = msg.args?.card_file && STORAGE ? await cardFile(msg.args.card_file, sectors) : null;
     if (msg.args?.card && STORAGE) {
       const cDir = OPFS.cardDir(build), note = (message) => post({ type: 'progress', stage: 'card-error', message });
       const why = OPFS.unsupported() ?? (held = await OPFS.holdCard(cDir)).why ?? null;
       if (why) note(`the card is not kept: ${why}`);
       else {
-        let last = await OPFS.loadCard(cDir);
+        let last = null, broken = null;
+        try { last = await OPFS.loadCard(cDir); } catch (e) { if (!given) throw e; broken = e; }
+        if (given) {
+          if ((last || broken) && msg.args.card_replace !== true) throw Object.assign(new Error(`${broken ? broken.message : 'this browser keeps a card already'}: ${msg.args.card_file.name} was not used`), { card_kept: cDir });
+          if (broken) await OPFS.clearCard(cDir);       // (its saves' numbers are not known)
+          last = { ...await OPFS.storeCard(given.bytes, last, cDir), bytes: given.bytes };
+        }
         const c = last ? keptCardOf(last.bytes, `OPFS ${cDir}`, sectors) : new SdCard(sectors === null ? {} : { sectors });
         last = last && { slot: last.slot, save: last.save };
         card = keptCard({ card: c, note, place: { file: `this browser (OPFS ${cDir}${build ? ', the patched build\'s own' : ''})`,
           put: async (bytes) => { last = await OPFS.storeCard(bytes, last, cDir); post({ type: 'progress', stage: 'card-kept', save: last.save, bytes: bytes.length }); } } });
       }
     }
+    if (card === null && given) { const c = given.card; card = { open: () => c, save() {} }; }
+    if (given) post({ type: 'progress', stage: 'card-file', name: msg.args.card_file.name, sectors: given.card.sectors, kept: card.kept === true });
     if (card === null && sectors !== null) { card = memoryCard({ sectors }); card.open(); }
     const env = {
       rom: fw.rom, resBlock: fw.res, createHash, wallClock, asyncHost: true, refuseUnported: true,
@@ -220,7 +253,7 @@ async function boot(msg) {
   } catch (err) {                       // nothing started: the page may boot again (another file, the cache)
     player = api = driver = null;
     held?.release?.();
-    post({ type: 'boot-failed', message: String(err?.message ?? err) });
+    post({ type: 'boot-failed', message: String(err?.message ?? err), ...(err?.card_kept ? { card_kept: err.card_kept } : {}) });
     throw err;
   } finally { booting = false; }
   post({ type: 'progress', stage: 'session', args: a });
@@ -282,6 +315,7 @@ onmessage = (e) => {
     else if (msg.type === 'clear-cache') OPFS.clear().then(() => post({ type: 'progress', stage: 'cache-cleared' }), fail);
     else if (msg.type === 'cache-info') OPFS.info().then((m) => post({ type: 'progress', stage: 'cache', manifest: m, opfs: OPFS.unsupported() }), fail);
     else if (msg.type === 'clear-nvram') OPFS.clearNvram().then((dirs) => post({ type: 'progress', stage: 'nvram-cleared', dirs }), fail);
+    else if (msg.type === 'kept-cards') keptCards(msg.dir ?? null).catch(fail);
     else if (msg.type === 'clear-card') OPFS.clearCard().then((dirs) => post({ type: 'progress', stage: 'card-cleared', dirs }), fail);
     else if (msg.type === 'quit') { if (player) { player.set_stop(); driver.kick(); } }
     else fail(new Error(`worker: message type ${msg.type}`));

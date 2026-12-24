@@ -53,6 +53,10 @@
 //   X-Image-Size the picture's own width x height; 422 for a file the decoder refuses. P is percent-decoded; max is
 //   the drawn picture's larger side, 0 (default) for its own size. 409 for the Player's refusal (no reader, no card on
 //   this body), 404 {error, slot} for a file the volume does not give.
+// - GET /api/card/save: the whole card as a saved card's file (.omsd: bin/card.mjs, --card, the browser player's Card
+//   file option), in parts: {id, size, part} of a copy made of the card at rest, then /api/card/save?id=I&at=N its bytes
+//   from N, `part` of them at most (application/octet-stream), the last of which ends the copy. 409 {error, busy: true}
+//   while the camera writes to the card (ask again), 404 for a copy that is gone.
 // - POST /api/card/file {files: [{path, base64, date}, ...]}: files put on the running camera's card, a {type: 'cardput'}
 //   input (src/lab/player.mjs card_put: the card out of the slot, written, in again). path: a DOS path, or none for the
 //   next DCF name in DCIM; date ('YYYY:MM:DD HH:MM:SS'), or none, dates the entry. It never writes over a file. The
@@ -259,6 +263,7 @@ export class PlayApi {
     if (path === '/api/session-log') return this.sessionLog(args);
     if (path === '/api/ports') return this.ports(args);
     if (path === '/api/hdmi-frame') return this.hdmiFrame(args);
+    if (path === '/api/card/save') return this.saveCard(args);
     if (path === '/api/card' || path === '/api/card/file' || path === '/api/card/image') return this.card(path, args);
     return this.send(404, { error: 'not found' });
   }
@@ -322,6 +327,21 @@ export class PlayApi {
       this.hdmi = null;
       if (this.opts.framePng) return this.send(200, this.opts.framePng(w, h, r.raw, sha16), 'image/png', about);
       return this.send(200, this.frameRgba(w, h, r.raw), 'application/octet-stream', [...about, ['X-Image-Width', String(w)], ['X-Image-Height', String(h)]]);
+    });
+  }
+  // GET /api/card/save
+  saveCard(args) {
+    const pl = this.player, id = Object.hasOwn(args, 'id') ? intArg(args, 'id') : undefined, at = id === undefined ? 0 : intArg(args, 'at');
+    if (id === null || at === null) return this.send(400, { error: 'id, at' });
+    const seq = pl.submit(id === undefined ? { type: 'cardfiles', op: 'copy' } : { type: 'cardfiles', op: 'part', id, at });
+    this.opts.onSubmit?.(seq);
+    return pl.wait_result(seq, CARD_TIMEOUT_S).then((res) => {
+      if (res === null) return this.send(504, { error: `no answer in ${CARD_TIMEOUT_S} s` });
+      if (res.error !== null) return this.send(409, { error: res.error });
+      const { busy, error, base64, ...c } = res.card;
+      if (busy) return this.send(409, { error: busy, busy: true });
+      if (error !== undefined) return this.send(404, { error });
+      return id === undefined ? this.send(200, c) : this.send(200, base64Bytes(base64), 'application/octet-stream');
     });
   }
   // GET /api/card, /api/card/file and /api/card/image (the header says what each answers)

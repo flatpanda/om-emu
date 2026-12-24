@@ -76,14 +76,15 @@ export function cardList(read) {
 // web/worker.mjs): refused, with where it is kept, when the bytes are no whole card image, when its capacity is not the
 // one asked for (sectors; null: any), or when it holds something the readers find no whole volume in: the firmware
 // would take such a card as unformatted and format it, and the pictures on it are the user's. A blank card is taken.
-export function keptCardOf(bytes, where, sectors = null) {
+// what: what the refusal calls it (the browser player's Card file is checked so too, before it becomes the kept card)
+export function keptCardOf(bytes, where, sectors = null, what = 'the kept card') {
   let card;
-  try { card = cardFromImage(bytes); } catch (e) { throw new Error(`the kept card ${where} is damaged: ${e.message}`); }
+  try { card = cardFromImage(bytes); } catch (e) { throw new Error(`${what} ${where} is damaged: ${e.message}`); }
   const gib = (n) => `${+(n / cardSectors(1)).toFixed(2)} GiB`;
-  if (sectors !== null && card.sectors !== sectors) throw new Error(`the kept card ${where} is a card of ${gib(card.sectors)}, and the size asked for is ${gib(sectors)}`);
+  if (sectors !== null && card.sectors !== sectors) throw new Error(`${what} ${where} is a card of ${gib(card.sectors)}, and the size asked for is ${gib(sectors)}`);
   if (card.data.size) {
     const why = cardList((lba, count) => card.read(lba, count)).error;
-    if (why) throw new Error(`the kept card ${where} holds no file system that can be read: ${why}`);
+    if (why) throw new Error(`${what} ${where} holds no file system that can be read: ${why}`);
   }
   return card;
 }

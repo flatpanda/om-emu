@@ -388,7 +388,7 @@ export async function cardkeepBrowser() {
     await go('');
     ok(await running() === true && J(pictures(await card())) === J(first), 'the refusal and card=0 left the kept card');
     await page.S('Page.navigate', { url: url('') }); await sleep(300); await ready();
-    await page.ev(`window.confirm = () => true, document.getElementById('cardclear').click(), true`);
+    await page.ev(`document.getElementById('cardclear').click(), document.querySelector('#ask [data-answer="forget"]').click(), true`);
     ok(await until(`window.__seen.some((m) => m.stage === 'card-cleared' && m.dirs.length === 1)`, 20000), 'Forget the kept card');
     await go(null);
     ok(await running() === true && pictures(await card()).length === 0, 'then the card is blank');

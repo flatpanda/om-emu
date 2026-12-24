@@ -3,6 +3,7 @@
 // tabs, and ?selftest=1. Browser-only (no Node built-ins).
 import { frameSource, pictureSource } from '../src/lab/sources.mjs';
 import { cardPicture, drawFile } from './addphotos.mjs';
+import { ZipWriter } from './zip.mjs';
 
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1280,7 +1281,7 @@ export function createPlayerUI(host) {
   function showCardButtons(s) {
     const slot = CARD && CARD.slot, live = LIVE.has(s.phase);
     offer([['card-remove', !!(slot && slot.session && slot.present && live)], ['card-insert', !!(slot && slot.session && !slot.present && live)]]);
-    offer([['card-add', live && !adding]]);
+    offer([['card-add', live && !cardBusy], ['card-zip', live && !cardBusy], ['card-save', live && !cardBusy]]);
   }
   // GET /api/card: the card's document, then the list and the thumbnails; one read at a time (a call meanwhile reads
   // again after it)
@@ -1380,12 +1381,12 @@ export function createPlayerUI(host) {
   // converted first, and each file's line says what became of it. Parts of ADD_BYTES at most, each one card change
   const ADD_BYTES = 48 << 20, READ_MAX = 256 << 20;
   const NO_VIEW = 'In this session PLAY gives a picture\'s number and count, not the picture: this body\'s playback is not in the lab yet.';
-  let adding = false;
+  let cardBusy = false;               // pictures on their way to the card, or the card on its way to a file
   async function addPictures(files) {
-    if (adding || !files.length) return;
+    if (cardBusy || !files.length) return;
     const lines = [], show = (now) => { $('card-added').textContent = [...lines, now].filter(Boolean).join('\n'); };
     if (!LIVE.has(STATUS.phase)) { show('pictures can be added once the camera runs'); return; }
-    adding = true; showCardButtons(STATUS);
+    cardBusy = true; showCardButtons(STATUS);
     let part = [], size = 0;
     const put = async () => {
       if (!part.length) return;
@@ -1412,7 +1413,7 @@ export function createPlayerUI(host) {
         } catch (e) { lines.push(`not added: ${e.message}`); }
       }
       await put();
-    } finally { adding = false; showCardButtons(STATUS); }
+    } finally { cardBusy = false; showCardButtons(STATUS); }
     show('');
     await cardRefresh();
   }
@@ -1421,6 +1422,57 @@ export function createPlayerUI(host) {
     r.onload = () => resolve(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => reject(r.error);
     r.readAsDataURL(new Blob([bytes]));
   });
+  // the card to a file: work(say) returns the line to show at its end
+  async function cardToFile(work) {
+    if (cardBusy) return;
+    const say = (t) => { $('card-added').textContent = t; };
+    cardBusy = true; showCardButtons(STATUS);
+    try { say(await work(say)); } catch (e) { say(`not saved: ${e.message}`); } finally { cardBusy = false; showCardButtons(STATUS); }
+  }
+  const modelCode = () => host.getModel()?.model ?? 'camera';
+  // every file of the card in one zip, each read as Download reads it (a file past what that reads is named, not left out
+  // without a word)
+  onPress('card-zip', () => cardToFile(async (say) => {
+    await cardRefresh();
+    if (!CARD.files) return `not saved: the card is not read: ${CARD.error}`;
+    const files = CARD.files.filter((f) => !f.dir), zip = new ZipWriter(), left = [];
+    if (!files.length) return 'no files on the card';
+    for (const [i, f] of files.entries()) {
+      say(`reading ${f.path} (${i + 1} of ${files.length})…`);
+      const r = await host.cardApi(`/api/card/file?path=${encodeURIComponent(f.path)}`);
+      if (r.status !== 200) { left.push((await r.json()).error); continue; }
+      zip.add(f.path, new Uint8Array(await (await r.blob()).arrayBuffer()), f.mtime);
+    }
+    if (CARD.truncated) left.push(`the card has more files than the ${CARD.files.length} the panel lists`);
+    if (!zip.files) return `not saved: ${left.join('; ')}`;
+    const name = saveName('card', modelCode(), 'zip'), n = zip.files, blob = new Blob(zip.end(), { type: 'application/zip' });
+    download(blob, name);
+    return [`Saved ${name}: ${n} file(s), ${fmtBytes(blob.size)}`, ...left.map((x) => `left out: ${x}`)].join('\n');
+  }));
+  // the whole card as a file the players and bin/card.mjs take (GET /api/card/save), asked for again while the camera
+  // writes to it
+  onPress('card-save', () => cardToFile(async (say) => {
+    let r, c;
+    for (let t0 = Date.now(); ;) {
+      say('saving the card…');
+      r = await host.cardApi('/api/card/save'); c = await r.json();
+      if (r.status === 200) break;
+      if (!c.busy || !LIVE.has(STATUS.phase) || Date.now() - t0 > 30000) return `not saved: ${c.error}`;
+      say(`${c.error}: waiting…`);
+      await sleep(500);
+    }
+    const parts = [];
+    for (let at = 0; at < c.size; at += c.part) {
+      say(`saving the card: ${fmtBytes(at)} of ${fmtBytes(c.size)}…`);
+      r = await host.cardApi(`/api/card/save?id=${c.id}&at=${at}`);
+      if (r.status !== 200) return `not saved: ${(await r.json()).error}`;
+      parts.push(await r.blob());
+    }
+    const name = saveName('card', modelCode(), 'omsd'), blob = new Blob(parts);
+    if (blob.size !== c.size) return `not saved: ${blob.size} of the card's ${c.size} bytes came`;
+    download(blob, name);
+    return `Saved ${name} (${fmtBytes(blob.size)}): the whole card. The browser player starts with it (Card file), and so does bin/play.mjs --card FILE.`;
+  }));
   onPress('card-add', () => $('card-addfile').click());
   $('card-addfile').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; addPictures(files); };
   // files dropped anywhere on the page: never a navigation. A drop a part of the page has taken (preventDefault), and
@@ -1429,7 +1481,7 @@ export function createPlayerUI(host) {
   addEventListener('dragover', (e) => {
     if (!dropped(e)) return;
     e.preventDefault();
-    const on = LIVE.has(STATUS.phase) && !adding;
+    const on = LIVE.has(STATUS.phase) && !cardBusy;
     e.dataTransfer.dropEffect = on ? 'copy' : 'none';
     document.body.classList.toggle('dropping', on);
   });
@@ -1631,5 +1683,5 @@ export function createPlayerUI(host) {
     return changes.length > 0;
   }
 
-  return { cv, g, api, note, loadSession, start, stop: () => { stopped = true; }, getStatus: () => STATUS, carryScene, restoreScene };
+  return { cv, g, api, note, download, loadSession, start, stop: () => { stopped = true; }, getStatus: () => STATUS, carryScene, restoreScene };
 }

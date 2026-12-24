@@ -29,6 +29,12 @@ emu/golden.json shows what the lab did, not what a camera does.
 emu/bin/port.mjs translates every 32-bit hex literal in emu/src/lab, **comments included**. After adding or removing
 one, or changing a rule in facts.mjs, run `node emu/bin/port.mjs all` and commit emu/src/fw/ports.mjs with the change.
 
+- `A()` throws on a ported body for an address the port has not seen. `emu/test/test_portgate.mjs` (in `test-pure.mjs`)
+  names the literal, its line and the bodies.
+- Give `A()` an eight-digit literal: the port cannot see a computed address.
+- An address the port finds no place for on a body keeps E143's value there. The gate refuses it until `REVIEWED` in
+  test_portgate.mjs has a row for it with the reason.
+
 ## Firmware
 
 `test-pure.mjs` needs none. The other checks read the vendor's firmware, which is never committed. From the
@@ -47,14 +53,16 @@ The full suite and `modelcheck.mjs` use all 19 bodies (2.3 GB of `.BIN` files an
     done
     export OM_FW_DIR="$PWD/fw"                    # the unpacker, browser and site checks read the .BIN files from here
 
-`fetch-fw.mjs` writes only the two blocks the lab reads. The full suite also needs E143's SCPU block and block 2 of E143
+`fetch-fw.mjs` writes only the two blocks the lab reads and, for E143, E146 and E147, an extract of the NAND blocks
+(`.nand2.bin`). The full suite also needs E143's SCPU block and block 2 of E143
 and E146, and counts them as failures when they are missing. This writes all the blocks of both:
 
     (cd unpacked/E143 && python3 ../../tools/olyfw.py ../../fw/OLY_E_143_1900_0000_0000.BIN --dump)
     (cd unpacked/E146 && python3 ../../tools/olyfw.py ../../fw/OLY_E_146_1300_0000_0000.BIN --dump)
 
-Some tests also run builds published by other projects. Without them most are skipped, and the E-M1-Miii `mods.json`
-counts as a failure. Every file is pinned by SHA-256:
+Some tests also run builds published by other projects. Without them most are named as NOT RUN in the suite's last
+lines (`--strict-skips` makes those failures), and the E-M1-Miii `mods.json` counts as a failure. Every file is pinned
+by SHA-256:
 
     node emu/test/test_fieldfail.mjs --fetch      # into ~/.om-emu/thirdparty, mods.json included
     git clone --branch v0.40.3-beta4 https://github.com/androidfanman/caduceus-om3.git ../caduceus-om3
@@ -80,7 +88,7 @@ Commands run from the repository's root. emu/README.md, "Tests", says what each 
 |---|---|
 | any | `node emu/bin/test-pure.mjs --facts`, as CI does |
 | `emu/src/` | `node emu/bin/test-all.mjs`, `node emu/bin/golden.mjs check`, `node emu/bin/modelcheck.mjs` |
-| `emu/web/` | the page's own tests, then `node emu/bin/webgate.mjs` and `node emu/bin/sitegate.mjs` (Chrome) |
+| `emu/web/` | the page's own tests, then `node emu/bin/webgate.mjs` (Chrome); `test-all.mjs` runs only its `--quick` part, and `sitegate.mjs` |
 | an address in `emu/src/lab`, a rule in `facts.mjs` | `node emu/bin/port.mjs all`, then `node emu/bin/modelcheck.mjs` |
 | a stand-in | `node emu/test/test_standins.mjs` |
 
@@ -88,6 +96,8 @@ Commands run from the repository's root. emu/README.md, "Tests", says what each 
   emu/bin/test-pure.mjs **and** test.mjs.
 - Do not run `checks.mjs`, `checktrace.mjs` and `golden.mjs` at the same time: they share output directories.
 - Change `golden.json` or a pinned value only for an intended change, with its reason and evidence.
+- The players keep each body's card and settings in `~/.om-emu` between sessions. For a run by hand give `play.mjs`
+  `--card off --nvram off`; a test must never read or write them.
 - Wait for a state, not for a fixed time: the lab runs slower on a busy computer.
 - In an agent's sandbox, tests that open a local port or Chrome may fail with EPERM: that is the sandbox, not the code.
   Behind a proxy, put `NODE_USE_ENV_PROXY=1` before the firmware commands, or node's `fetch` ignores the proxy.

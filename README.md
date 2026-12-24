@@ -61,13 +61,14 @@ library's stage builders (colour, tone, gamma, YC packing, grain and the writer 
 unit's page) are called standalone on stock PEN-F, OM-1 and OM-3 firmware and pinned with every byte each reads
 (`emu/test/test_stages.mjs`); the job they run on is the test's (A-STAGEJOB), so a pinned value is the builder's answer
 to that job, not a camera's. Caduceus' Grain route is checked by calls down to the texture's gain and its halation pass
-on frames the test draws (`emu/test/test_lookcode.mjs`); a Caduceus film with Grain does not finish S2 in the lab.
+on frames the test draws (`emu/test/test_lookcode.mjs`); a Caduceus film with Grain finishes S2 with the whole NAND read
+from the `.BIN`, its texture stood in (S-PIPETEX, no pixel computed).
 
 Other bodies, through ports (as of 2026-11-19; `emu/bin/modelcheck.mjs` passes on all 18):
 
 | Body | Code | Status |
 |---|---|---|
-| OM-1 Mark II, OM-3 | E146, E147 | start, S1, S2, playback and the menu on the TFT; start, S1 and S2 on the EVF, whose playback and menu set a plane level (PLANC `0xb2`) the display model does not draw yet; the touch panel and the switch between the TFT and the EVF as on the OM-1 |
+| OM-1 Mark II, OM-3 | E146, E147 | start, S1, S2, playback and the menu on the TFT and the EVF; the touch panel and the switch between the TFT and the EVF as on the OM-1 |
 | OM-5 II, OM-5, E-M1 III, E-M1X, E-M5 III, E-M10 IV, E-M1 II, E-M10 III | E148, E144, E139, E134, E137, E140, E125, E130 | start, S1, S2, playback and the menu on the TFT and the EVF |
 | E-P7, E-PL9, TG-7, TG-5, TG-5 industrial | E142, E133, E145, E129, E132 | start, S1, S2, playback and the menu on the TFT, their only panel (the TG-7 and the TG-5s past the date and time setting they open on an unset clock) |
 | PEN-F, E-M5 II, E-M10 II | E122, E118, E120 | start, S1, S2, playback and the menu on the TFT and the EVF, the frames in the GUI's own palette, touch native; the remaining-shots count follows the card once INFO redraws the shooting screen, as the application asks for it only then |
@@ -96,10 +97,10 @@ emu/play.sh --no-browser               # print the player's localhost URL instea
 ```
 
 `fetch-fw.mjs` asks the vendor's public updater API for the `.BIN` (about 240 MB for the OM-1), stores it under `fw/`,
-checks its digest, and unpacks the two blocks the lab reads (and, for the OM-1, an extract of its NAND blocks) into
-`unpacked/<code>/` with the JavaScript unpacker. The API serves only each body's latest release, so a release newer
-than the one pinned in `BLOBS.sha256` is refused. With the files in place, `sha256sum --ignore-missing -c BLOBS.sha256`
-checks them independently.
+checks its digest, and unpacks the two blocks the lab reads (and, for the OM-1, the OM-1 Mark II and the OM-3, an
+extract of their NAND blocks) into `unpacked/<code>/` with the JavaScript unpacker. The API serves only each body's
+latest release, so a release newer than the one pinned in `BLOBS.sha256` is refused. With the files in place,
+`sha256sum --ignore-missing -c BLOBS.sha256` checks them independently.
 
 `--lens list` prints the lenses the lab can mount, by brand, each with its key. They are defined in
 [emu/src/lab/lenses.mjs](emu/src/lab/lenses.mjs) (`TABLE`), with their apertures and where those come from, and both

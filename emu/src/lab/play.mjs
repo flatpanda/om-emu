@@ -1325,6 +1325,7 @@ export class PlayLab extends N.NavLab {
   // A DISPLAY run is open while the DISPLAY loop runs a message (dispq.mjs), on the task the run is on; at the end of
   // the outermost one S-DISPQ runs the messages kept in it, in their order (_dispq_run)
   task_message(loop, queueAddress, msg, label, ...rest) {
+    if (loop === D.DISPLAY_LOOP) this.on_display_message?.(unpack('<4I', msg));
     if (loop !== D.DISPLAY_LOOP || !this.dq) return super.task_message(loop, queueAddress, msg, label, ...rest);
     const task = this.lt?.tid != null ? this.lt.current() : null;
     return this.dq.run(task, () => super.task_message(loop, queueAddress, msg, label, ...rest), (m) => this._dispq_run(m));
@@ -1661,7 +1662,9 @@ const SCENE_BANK = 0x0A;
 const VSC_DMAEN = 0x060, IMG1_DMASADR = 0x390;     // kind 1's channel registers scene_covered reads
 // S-SCENE's frame step for a moving scene: 1/15 s of lab time (player.mjs scene_moved publishes a frame per step)
 const SCENE_STEP_NS = 1e9 / 15;
-const HIST_QUIET_FRAMES = 4;                 // hist_quiet: longer than the unit's pause between two runs of one view (X)
+// hist_message: DISPLAY's commands for the histogram (api_histogram.c's set, start and stop; docs/om1-vsc-spec.md section
+// 13, D), and the set's mode byte for the live view's runs
+const HIST_SET = 13, HIST_START = 14, HIST_STOP = 15, HIST_LIVE = 1;
 
 // A time-mode NavSession with play inputs. kw: the keyword arguments (opts, lang, device, start, tag, a15, ...).
 export class PlaySession extends N.NavSession {
@@ -1876,7 +1879,7 @@ export class PlaySession extends N.NavSession {
     this.lv = null;                // the live view's attach: { device, address, start, geometry, key, step }
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
     this.through_restart = false;  // S-THROUGH: the application restarted it, H-REQ's request due again (through_resend)
-    this.hist_mark = null;         // hist_quiet's: the channel, its unit's runs and its frame when last seen busy
+    this.app_hist = { live: false, size: null, at: null, on: false, mask: 0 };   // the application's histogram (hist_message)
     this.lv_watched = false;       // the aspect ratio's and the EVF style's writes observed (scene_attach)
     this.through_resends = 0;      // the H-REQ requests sent again after a restart (through_resend)
     this.capture_frame = null; this.recview_hold = false;   // S-RECVIEW: the last capture's frame, held during the rec view
@@ -2045,6 +2048,7 @@ export class PlaySession extends N.NavSession {
     if (!['lab', 'reads'].includes(us)) throw new ValueError(`us_clock ${show(us)}: lab or reads`);
     if (us === 'reads') lab.sim.write(IRQ.TIMER_DEBUG + IRQ.T_USMODE, pack('<I', 0));
     lab.mutant = this.opts.mutant ?? null;           // (nvram-b-unread: menu.mjs nvram_load)
+    if (BOARD.vsc.kind === 1) lab.on_display_message = (words) => this.hist_message(words);   // (the later kinds: no unit)
     // H-LVSTATE (MODE_LV_STATE above; menu.mjs persist_inputs) at the normal start; the mutant lvstate-default leaves it
     lab.lv_state = this.monitor_normal && lab.mutant !== 'lvstate-default' ? [MODE_LV_STATE, 1] : null;
     if (lab.mutant === 'no-taskpsw') lab.lt.task_psw = 0;   // H-TASKPSW off from here (test_moviedial.mjs's control)
@@ -4166,8 +4170,8 @@ export class PlaySession extends N.NavSession {
     // (through-no-resend is S-THROUGH's and bgdraw-stand-in S-BGDRAW's, not a switch's; no-chain-rest leaves
     // H-CHAINREST out here as in the lab's own;
     // monpins-selfie, lvstate-default and lvstate-prop-only are the start's, A-MONPINS-2's and H-LVSTATE's; wait-one-slice a WAIT's,
-    // input-one-slice an input's settle's; lv-scaled is H-REQ's fixed layout, lv_geometry)
-    if (this.opts.mutant && !['through-no-resend', 'bgdraw-stand-in', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
+    // input-one-slice an input's settle's; lv-scaled is H-REQ's fixed layout, lv_geometry; hist-unfollowed hist_message's)
+    if (this.opts.mutant && !['through-no-resend', 'bgdraw-stand-in', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled', 'hist-unfollowed'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
     if (BOARD.vsc.kind === 3) throw new ValueError(`display switch under control camapp 3 on ${MODEL} (VSC kind 3): the channel's line time at the firmware's own open is not set`);
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
@@ -4555,8 +4559,9 @@ export class PlaySession extends N.NavSession {
   // display it fills ([w, h], [x, y])
   lv_geometry() {
     const frame = this.lv_frame();
-    let area = this.lv_native() ? LV.lvArea(this.lab, this.device) : null;
-    if (area !== null && this.hdmi_view?.open()) area = LV.areaOn(area, MODEL_INFO.panels[this.device]);   // (the area is the HDMI output's)
+    let area = this.lv_native() ? this.hist_area(D.DEVICE[this.device].mask) : null;
+    if (area === null && this.lv_native()) area = LV.lvArea(this.lab, this.device);
+    if (area !== null && !area.asked && this.hdmi_view?.open()) area = LV.areaOn(area, MODEL_INFO.panels[this.device]);   // (the area is the HDMI output's)
     if (area === null) { const [src, size, at] = this.lab.lv_scaled(this.device); return { frame, crop: [0, 0], src, size, at }; }
     const [crop, src] = LV.sensorCrop(area.size, frame);
     return { frame, crop, src, size: area.size, at: area.at };
@@ -4655,17 +4660,47 @@ export class PlaySession extends N.NavSession {
     if (on && this.lv !== null) this.through_restart = true;
     if (on && this.hdmi_view) this.hdmi_view.due = true;
   }
-  // While the application's histogram of the old area runs, a changed area waits: the unit measures IMG1 alone, and the
-  // application asks for the new area only at its own next view (X, E143: at the super control panel's end, 0x50bb6c05
-  // with the new aspect, then 0x503ed528; with the panel or the menu open its histogram is stopped). In which order the
-  // camera changes the two is not read (?)
-  hist_quiet(c) {
-    const ch = this.lab.sim.m.devices.vsc.ch[c], q = this.hist_mark;
-    if (!ch || ch.histRuns === undefined) return true;            // no unit modelled (the later kinds)
-    if (ch.hist === 0 && q !== null && q.c === c && q.runs === ch.histRuns) return ch.frames - q.frames >= HIST_QUIET_FRAMES;
-    this.hist_mark = { c, runs: ch.histRuns, frames: ch.frames };
+  // The application's histogram of the live view and H-REQ's rectangle: the unit measures IMG1 alone, so while that
+  // histogram runs IMG1 has the area it asked for last, whatever the aspect ratio's setting says by then. The application
+  // computes a new one only at its own next view (X, E143: at the super control panel's end, 0x50bb6c05 with the new
+  // aspect, then 0x503ed528; a shot stops the histogram and starts it again with the old area). words: a message DISPLAY
+  // takes, before its handler runs: a set keeps its area, a stop ends the histogram, and a start with an area IMG1 does
+  // not have sends H-REQ's request for it first, on the DISPLAY task's time (as disptask.mjs's HDMI line time): the
+  // start then waits for its own registers to latch, and IMG1's latch with them. On the camera the through image's
+  // requests come with its frames (through_resend); in which order the two change there is not read (?). True when it
+  // called the firmware. The mutant hist-unfollowed sends nothing and takes the setting's area (test/test_lvarea.mjs's
+  // control)
+  hist_message([, , cmd, param]) {
+    const h = this.app_hist, lab = this.lab;
+    if (cmd === HIST_STOP) h.on = false;
+    else if (cmd === HIST_SET) {
+      const b = lab.sim.read(param, 24), [x, y, w, height] = unpack('<4H', b.subarray(16));
+      Object.assign(h, { live: b[4] === HIST_LIVE, size: [w, height], at: [x, y] });
+    } else if (cmd === HIST_START) {
+      h.on = h.live;
+      h.mask = lab.sim.u32(param);
+      if (h.on && this.opts.mutant !== 'hist-unfollowed') return this.lv_follow();
+    }
     return false;
   }
+  // the area of the application's running histogram on the display with this device mask, else null
+  hist_area(mask) {
+    const { on, size, at, mask: of } = this.app_hist;
+    return on && (of & mask) && this.opts.mutant !== 'hist-unfollowed' ? { size, at, asked: true } : null;
+  }
+  // H-REQ's request for the area the application's histogram starts on, where IMG1 holds the scene's frame with another
+  // (where the application took IMG1 off or the through permit is off, through_resend sends it once it may)
+  lv_follow() {
+    const { lab, lv, hdmi_view: hv } = this, own = lv === null || !this.lv_native() || lv.device !== this.device ? null : this.hist_area(D.DEVICE[lv.device].mask);
+    let sent = false;
+    if (own !== null && lab.through_permitted(lv.device) && this.lv_held()) {
+      const g = this.lv_geometry();
+      if (!deepEqual(g, lv.geometry)) { this.lv_request(g, true); sent = true; }
+    }
+    return hv?.follow() || sent;
+  }
+  // whether the channel's img[0] holds the request's frame
+  lv_held() { return this.lab.sim.u32(D.IMG_STATE + D.IMG_STATE_STRIDE * lookup(D.DEVICE, this.lv.device).channel) === this.lv.start; }
   // H-REQ again: on the camera MVR_IMG's tasks call the TH API for the through image's frames (docs/hle-gaps/4.2.md 4.2,
   // D), so once the through image runs again IMG1 holds its frame whatever a request of the application's did to it
   // meanwhile (I: per frame, from the callers' task code). H-REQ asks the TH API once, at the attach; so when the
@@ -4683,18 +4718,19 @@ export class PlaySession extends N.NavSession {
   through_resend() {
     const lab = this.lab, lv = this.lv, sc = this.scene, by_permit = lab.bgdraw_native && !D.K3, due = this.through_restart;
     if (!due && !by_permit) return false;
-    this.through_restart = false;
-    if (this.opts.mutant === 'through-no-resend' || this.opts.mutant === 'k3-no-img1') return false;
-    if (lv === null || sc === null || !sc.liveview || this.through_off || this.playview_hold) return false;
-    if (lv.device !== this.device) return false;
-    if (by_permit && !lab.through_permitted(lv.device)) { this.through_restart = due; return false; }   // (a changed area waits)
+    if (this.opts.mutant === 'through-no-resend' || this.opts.mutant === 'k3-no-img1' || lv === null || sc === null || !sc.liveview) { this.through_restart = false; return false; }
+    // not now, and a changed area waits
+    if (this.through_off || this.playview_hold || lv.device !== this.device || (by_permit && !lab.through_permitted(lv.device))) return false;
     // (kind 3: the lab's own IMG1 attach, S-K3IMG, whose state is the channel's registers, not IMG_STATE)
-    const on = D.K3 ? lab.k3_attached(lv.device, lv.start) : lab.sim.u32(D.IMG_STATE + D.IMG_STATE_STRIDE * lookup(D.DEVICE, lv.device).channel) === lv.start;
+    const on = D.K3 ? lab.k3_attached(lv.device, lv.start) : this.lv_held();
     if (on) {
       if (!due) return false;
-      if (!this.hist_quiet(lookup(D.DEVICE, lv.device).channel)) { this.through_restart = true; return false; }
+      // while the application's histogram runs IMG1 keeps its area (hist_message), and the setting's waits for its stop
+      const asked = this.lv_native() && this.hist_area(D.DEVICE[lv.device].mask) !== null;
+      this.through_restart = asked;
       if (deepEqual(this.lv_geometry(), lv.geometry)) return false;
     }
+    this.through_restart = false;
     this.through_resends += 1;
     this.scene_attach();
     return true;
@@ -4721,24 +4757,30 @@ export class PlaySession extends N.NavSession {
     const lab = this.lab, dev = this.device;
     lab.through_permit(dev, 1);
     const address = lab.load_lv_frame(this.through_off ? this.black_frame() : this.recview_hold ? this.capture_frame : this.scene_render(), SCENE_BANK, 1, D.LV_SCALED_CROP);
-    const g = this.lv_geometry(), [x, y] = D.LV_SCALED_CROP;
-    // S-K3IMG: no TH API on kind 3 (docs/hle-gaps/4.9.md 4.9.4); the mutant k3-no-img1 leaves IMG1 as the firmware has
-    // it, and th-no-request does where the TH API is (test/test_k2lv.mjs's control)
-    const th = D.K3 ? (this.opts.mutant === 'k3-no-img1' ? { img0: address, start: address } : lab.live_view_k3(dev, address, g.src))
-      : this.opts.mutant === 'th-no-request' ? { img0: address, start: address }
-        : lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, [x + g.crop[0], y + g.crop[1]], g.src, g.size, g.at));
-    if (th.img0 !== th.start) throw new PlayError(`S-SCENE: the TH API left img[0] = ${h8(th.img0)}, not the request's start ${h8(th.start)}`);
-    this.lv = { device: dev, address, start: th.start, geometry: g, key: this.through_off ? 'through off' : null, step: null };
+    this.lv = { device: dev, address, start: null, geometry: null, key: this.through_off ? 'through off' : null, step: null };
+    this.lv_request(this.lv_geometry());
     // a write of the aspect ratio or of the EVF's style (the super control panel's too, which stops no through image):
     // H-REQ's request due again, sent where the area changed (through_resend); I: the camera's next frame has the new area
     const fns = this.lv_native() ? LV.areaFns(lab.image) : undefined;
     if (fns !== undefined && !this.lv_watched) {
       this.lv_watched = true;
-      lab.observe(MM.PROP_SET, (l, r) => { if ([fns.aspect, fns.finder].includes(r.d0 & 0xFFFF) && this.lv !== null) { this.through_restart = true; this.hist_mark = null; } }, 'obs-lv-area');
+      lab.observe(MM.PROP_SET, (l, r) => { if ([fns.aspect, fns.finder].includes(r.d0 & 0xFFFF) && this.lv !== null) this.through_restart = true; }, 'obs-lv-area');
     }
     // the VSC's histogram unit reads the bank at the end of the frame it measures: the scene's frame of that time
     lab.sim.m.devices.vsc.histSource = () => this.scene_frame(true);
     this.hdmi_view?.attach();                      // and on the HDMI output, where it is open
+  }
+  // H-REQ: the TH API's request for the frame in the bank, with this geometry (nested: display.mjs live_view)
+  lv_request(g, nested = false) {
+    const { lab, lv } = this, { device: dev, address } = lv, [x, y] = D.LV_SCALED_CROP;
+    // S-K3IMG: no TH API on kind 3 (docs/hle-gaps/4.9.md 4.9.4); the mutant k3-no-img1 leaves IMG1 as the firmware has
+    // it, and th-no-request does where the TH API is (test/test_k2lv.mjs's control)
+    const th = D.K3 ? (this.opts.mutant === 'k3-no-img1' ? { img0: address, start: address } : lab.live_view_k3(dev, address, g.src))
+      : this.opts.mutant === 'th-no-request' ? { img0: address, start: address }
+        : lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, [x + g.crop[0], y + g.crop[1]], g.src, g.size, g.at), [], [], nested);
+    if (th.img0 !== th.start) throw new PlayError(`S-SCENE: the TH API left img[0] = ${h8(th.img0)}, not the request's start ${h8(th.start)}`);
+    lv.start = th.start;
+    lv.geometry = g;
   }
   scene_blank() {
     this.lab.load_lv_frame(this.black_frame(), SCENE_BANK, 1, D.LV_SCALED_CROP);

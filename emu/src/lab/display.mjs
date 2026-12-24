@@ -1386,11 +1386,16 @@ export class DisplayLab extends OsdLab {
   // Native call of the through-image API 0x501c3f4d with `request` (ThRequest) in harness memory; records the attach
   // for the A6 guard when the firmware stored this request's start address as the channel's img[0]. Returns the
   // registers it changed in both banks.
-  live_view(device, request, allow_errors = [], allow_errlog = []) {
+  // nested: called while the DISPLAY task or another lab call runs (play.mjs hist_message): on the free nested-run slot, and
+  // not as a step of its own, so what it logs is the running step's
+  live_view(device, request, allow_errors = [], allow_errlog = [], nested = false) {
     const c = channelOf(device);
+    if (nested && this.call_depth && this.depth >= TASK_STACKS.length) throw new IndexError('live_view: no free nested-run slot');
+    const slot = nested && this.call_depth ? [TASK_CALLERS[this.depth], TASK_STACKS[this.depth]] : null;
     const before = [this.vsc.bank(c), this.vsc.bank(c, true)];
     const address = this.alloc(request.pack(), 16);
-    this.step(`live-view API 0x501c3f4d (TH) on ${device}`, () => this.call(TH_API, { a0: address }, null, null, 20000), allow_errors, allow_errlog);
+    const send = () => this.call(TH_API, { a0: address }, null, null, 20000, null, slot);
+    if (nested) send(); else this.step(`live-view API 0x501c3f4d (TH) on ${device}`, send, allow_errors, allow_errlog);
     const after = [this.vsc.bank(c), this.vsc.bank(c, true)];
     const changed = before.map((b, i) => {
       const out = new Map();

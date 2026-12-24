@@ -44,7 +44,7 @@ export class HdmiView {
   open() { return !!(this.s.lab.sim.u32(OPENED_WORD) & HDMI_MASK); }
   // the request's geometry now: the rectangle of the output and the middle part of the frame with its aspect ratio
   geometry() {
-    const { s, frame } = this, view = (s.lv_native() ? lvArea(s.lab, 'hdmi') : null) ?? VIEW;
+    const { s, frame } = this, view = (s.lv_native() ? s.hist_area(HDMI_TYPE) ?? lvArea(s.lab, 'hdmi') : null) ?? VIEW;
     const [[x, y], src] = sensorCrop(view.size, frame.size);
     return { crop: [frame.at[0] + x, frame.at[1] + y], src, size: view.size, at: view.at };
   }
@@ -53,12 +53,26 @@ export class HdmiView {
     const { s } = this, { lab } = s;
     if (!this.open() || !lab.line_ns.has('hdmi')) { this.closed(); return; }
     if (!this.due || s.lv === null || !s.scene?.liveview || s.through_off || s.opts.mutant === 'hdmi-no-view') return;
-    this.due = false;
-    const g = this.geometry();
-    const held = this.start !== null && lab.sim.u32(IMG_STATE + IMG_STATE_STRIDE * HDMI_CHANNEL) === this.start;
+    const g = this.geometry(), held = this.held();
+    // (while the application's histogram runs on the output its area holds, and the setting's waits: play.mjs hist_message)
+    this.due = held && s.lv_native() && s.hist_area(HDMI_TYPE) !== null;
     if (held && deepEqual(g, this.sent)) return;
     lab.through_permit('hdmi', 1);
-    const th = lab.live_view('hdmi', ThRequest.scaled(HDMI_TYPE, s.lv.address, g.crop, g.src, g.size, g.at));
+    this.request(g);
+  }
+  // whether channel 0's img[0] holds the request's frame
+  held() { return this.start !== null && this.s.lab.sim.u32(IMG_STATE + IMG_STATE_STRIDE * HDMI_CHANNEL) === this.start; }
+  // the application's histogram starts on the output (play.mjs lv_follow): its area first; true when it sent
+  follow() {
+    const { s } = this;
+    if (!s.lv_native() || s.hist_area(HDMI_TYPE) === null || !this.held() || !(s.lab.sim.u32(PERMIT_WORD) & HDMI_TYPE)) return false;
+    const g = this.geometry();
+    if (deepEqual(g, this.sent)) return false;
+    this.request(g, true);
+    return true;
+  }
+  request(g, nested = false) {
+    const th = this.s.lab.live_view('hdmi', ThRequest.scaled(HDMI_TYPE, this.s.lv.address, g.crop, g.src, g.size, g.at), [], [], nested);
     if (th.img0 !== th.start) throw new FirmwareError(`S-SCENE on HDMI: the TH API left img[0] = ${hex8(th.img0)}, not the request's start ${hex8(th.start)}`);
     this.start = th.start; this.sent = g;
     this.sends += 1;

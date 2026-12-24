@@ -7,7 +7,11 @@
 //                  the aspect ratio changed in the super control panel: every step runs and every frame is composed;
 //                  at each run of the VSC's histogram unit the area the firmware asked for (HISTAREA1/2, written by its
 //                  own request) is inside IMG1 (IMG1AREA1/2) and is H-REQ's rectangle, or the spot in its middle, on each
-//                  display. Negative control: the mutant lv-scaled (the fixed layout LV_SCALED) stops, E143 and E146 at
+//                  display. On each body also Image Aspect changed in the menu, 4:3 to 16:9 to 3:2, and written by a SET
+//                  token under the running histogram before a shot: the image has the area the application's histogram
+//                  starts on, from its first run (play.mjs hist_message); control: the mutant hist-unfollowed stops at
+//                  the write (HIST_UNMODELLED). On E143 the same write and shot with the HDMI cable in, where the
+//                  histogram runs on channel 0. Negative control: the mutant lv-scaled (the fixed layout LV_SCALED) stops, E143 and E146 at
 //                  INFO on the EVF (HIST_UNMODELLED), E147 at the switch to the EVF (the same, IMG1 not shown: HIST_WHY.PLANE)
 //   node emu/test/test_lvarea.mjs [--units] [--session]        (OM_EMU_MODEL=E143, E146 or E147 for the session)
 const J = JSON.stringify;
@@ -36,13 +40,13 @@ export async function lvAreaUnits() {
 }
 
 // one Player session through the steps; every histogram run's two rectangles are kept
-async function run(mutant, steps) {
+async function run(mutant, steps, options = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { SdCard } = await import('../src/lab/sdcard.mjs');
   const card = new SdCard(), holder = { open: () => card, save() {} };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, debug_api: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant },
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, debug_api: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant, ...options },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: holder });
   const r = { steps: [], runs: [] };
   try {
@@ -65,14 +69,18 @@ async function run(mutant, steps) {
     const act = { wait: (ms) => idle(+ms), eye: (v) => { pl.run_input({ type: 'switch', id: 'eye', value: +v }); idle(500); },
       lv: () => { pl.run_input({ type: 'scene', change: { preset: 'static', liveview: true } }); idle(300); },
       set: (v) => { pl.run_input({ type: 'token', token: `SET:${v}` }); idle(100); },
-      dial: (n) => { pl.run_input({ type: 'dial', id: 'main', detents: +n }); idle(300); }, key: press };
+      dial: (n) => { pl.run_input({ type: 'dial', id: 'main', detents: +n }); idle(300); }, key: press,
+      sub: (n) => { for (let i = 0; i < +n; i++) { pl.run_input({ type: 'dial', id: 'sub', detents: 1 }); idle(300); } },
+      plug: () => { pl.run_input({ type: 'hdmi', action: 'plug' }); idle(2000); },
+      shot: () => { for (const [id, action, ms] of [['s1', 'down', 600], ['s2', 'down', 700], ['s2', 'up', 0], ['s1', 'up', 2000]]) { pl.run_input({ type: 'key', id, action }); idle(ms); } } };
     for (const t of steps) {
       const [k, v] = t.split(':');
       now = t;
       try {
         (act[k] ?? ((x) => press(k, x)))(v);
         const f = s.frame('boundary');
-        r.steps.push({ name: t, device: s.device, size: [f[0], f[1]], area: s.lv && { size: s.lv.geometry.size, at: s.lv.geometry.at } });
+        r.steps.push({ name: t, device: s.device, size: [f[0], f[1]], area: s.lv && { size: s.lv.geometry.size, at: s.lv.geometry.at },
+          ...(s.hdmi_view?.sent ? { hdmi: s.hdmi_view.sent.size, files: s.storage.files.length } : { files: s.storage.files.length }) });
       } catch (e) { r.steps.push({ name: t, device: s.device, error: e.message.slice(0, 6000) }); break; }
     }
   } catch (e) { r.error = e.stack.slice(0, 900); }
@@ -106,7 +114,22 @@ export async function lvAreaSession() {
   ok(J(at('lv').area) === J({ size: [800, 600], at: [50, 0] }), `${MODEL}: the TFT's area: ${J(at('lv').area)}`);
   ok(J(at('eye:1').area) === J(WANT[MODEL]), `${MODEL}: the EVF's area: ${J(at('eye:1').area)}, want ${J(WANT[MODEL])}`);
   for (const d of ['tft', 'evf']) areas(r, d);
+  // Image Aspect in the menu: the application starts its histogram on the new area within the step that closes the menu
+  const WALK = ['wait:1500', 'lv', 'menu', 'sub:6', 'down', 'down', 'down', 'ok', 'down', 'ok', 'menu', 'wait:500'];
+  const w = await run(undefined, [...WALK, 'menu', 'ok', 'down', 'ok', 'menu', 'wait:500', 'info', 'info', 'info']), ws = w.steps.filter((t) => t.name === 'wait:500').map((t) => t.area);
+  ok(!w.error && !w.steps.some((t) => t.error) && J(ws) === J([{ size: [900, 506], at: [0, 47] }, { size: [900, 600], at: [0, 0] }]),
+    `${MODEL}: 16:9 and then 3:2 set in the menu: ${w.error ?? J([w.steps.filter((t) => t.error), ws])}`);
+  areas(w, 'tft');
+  const wc = (await run('hist-unfollowed', ['wait:1500', 'lv', 'set:269=4', 'wait:500'])).steps.at(-1);
+  ok(/HIST_UNMODELLED.* args 0x7 /.test(wc?.error ?? ''), `${MODEL}, the mutant hist-unfollowed stops at the write under the running histogram: ${J(wc)}`);
+  // written under the running histogram, then a shot: the application starts its histogram again on the old area first
+  const h = await run(undefined, ['wait:1500', 'lv', 'set:269=4', 'wait:500', 'shot', 'set:269=3', 'wait:500', 'shot']), hs = h.steps.map((t) => t.area?.size);
+  ok(!h.error && !h.steps.some((t) => t.error) && J([hs[3], hs[4], hs[6], hs[7]]) === J([[800, 600], [600, 600], [600, 600], [900, 506]]) && h.steps.at(-1).files === 2,
+    `${MODEL}: 1:1 and then 16:9 written before a shot: ${h.error ?? J(h.steps)}`);
+  areas(h, 'tft');
   if (MODEL === 'E143') {
+    const c = await run(undefined, ['wait:1500', 'lv', 'plug', 'set:269=4', 'wait:500', 'shot'], { hdmi: 'on' }), cs = c.steps.map((t) => t.hdmi);
+    ok(!c.error && !c.steps.some((t) => t.error) && J([cs[2], cs[4], cs[5]]) === J([[1440, 1080], [1440, 1080], [1080, 1080]]), `${MODEL}, the cable in: 1:1 written before a shot: ${c.error ?? J(c.steps)}`);
     // the super control panel's 4:3 to 16:9: IMG1 follows at once, the application's next request too (0x50bb6092)
     const p = await run(undefined, ['wait:1500', 'lv', 'key:ok', 'wait:500', 'key:down', 'key:down', 'key:down', 'key:up', 'key:right', 'key:right', 'dial:1', 'key:s1', 'wait:500', ...CYCLE]);
     const pe = p.steps.filter((t) => t.error), last = p.steps.at(-1);

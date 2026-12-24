@@ -162,6 +162,9 @@ export class DisplayTask {
     const rec = { ...t, replies: [] };
     if (lab.dispq) lab.dispq.push(rec);
     lab.dispq_open = rec;
+    // the session's look at the message before its handler runs (play.mjs hist_message); where it called the firmware,
+    // the task's registers are put back
+    if (lab.on_display_message?.(words)) lab.sim.set_registers(r);
   }
   // H-DISPSEND: one of the lab's own DISPLAY commands (the start's OPEN), the firmware's synchronous send made on the
   // lab task: its post wakes the DISPLAY task, which runs at once, and its receive on its own reply queue returns the

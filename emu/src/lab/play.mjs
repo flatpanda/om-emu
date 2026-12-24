@@ -449,6 +449,7 @@ const BGDRAW_CALLERS = [A(0x510C9A07), A(0x510C9CF5)];
 const CA_CALL = A(0x51084994);                       // its touch event: src/fw/facts.mjs caTouchEvent (E143 35)
 // (called with it from PostEventToCA, return address 0x5124F6AE, and sendEvent's touch branch, 0x5124F5CC)
 export const B7_GATE = A(0x603710F8), STATE_SHOOTING = 0x0108;
+const STATE_BLACK_SCREEN = 0x0104, GUI_TO_SHOOTING = 0x9052;    // the application's return to the shooting screen (live_switch)
 const SHOOT_PANEL = 10, DATE_PROMPT_PANEL = MODEL_INFO.date_prompt_panel ?? 324;   // 324 on E143, E146 and E147; 206 on the bodies that name it
 const CONNECT_INDEX = MM.CONNECT_EVENT;
 const LOUTPUT = { tft: 2, evf: 7 }, CONNECT_STATE = { tft: 2, evf: 5 };
@@ -477,6 +478,10 @@ const CONTROL_SETTINGS_ID = 330;
 // each test at its first read; the components' 0 (control camapp 3, 0x50ca4ae1) reaches the second (X: switch-scp's
 // LV and eye switch; docs/hle-gaps/4.3.md 4.3.6)
 const MODULE9_SECOND_READS = [MM.TAKEOVER_READERS[1], A(0x50ABB044)];
+// the components' sequence reader of module 9, which acts on S-TAKEOVER's 2 alone (0x50ce6f73: `cmp 2,d0; bne` to its
+// ret, D; docs/hle-gaps/4.3.md 4.3.43): in playback the play sequence reaches it at an output change under the native
+// play module (0x50ce5c6f from 0x50ce9d11, X, E143; docs/hle-gaps/4.9.md 4.9.10)
+const MODULE9_SEQUENCE_READER = A(0x50CE6F8B);
 // S-USBCABLE: the module-9 readers the USB switch's code reaches (X, E143 2026-10-25: docs/hle-gaps/4.7.md 4.7, the
 // inbound path in play) and the lab time a cable step runs
 const USB_MODULE9_READERS = [A(0x50ABB01D), A(0x50B7A2DE)], USB_SETTLE_MS = 1500;
@@ -3246,7 +3251,7 @@ export class PlaySession extends N.NavSession {
   // H-CONNECT: sendEvent(131, lOutput of device), then settle; checked through the B2 observers.
   connect(device) {
     const lab = this.lab;
-    const n0 = lab.b2_trace.length, r0 = lab.rpc_log.length;
+    const n0 = lab.b2_trace.length, r0 = lab.rpc_log.length, p0 = this.camapp?.play_pending.length ?? 0;
     const before = lab.b2_snapshot();
     let lout = lookup(LOUTPUT, device);
     const mut = this.opts.mutant;
@@ -3265,7 +3270,14 @@ export class PlaySession extends N.NavSession {
     const problems = [];
     if (!names.includes('ConnectChangePlay')) problems.push('ConnectChangePlay did not run');
     if (vt20.length && vt20[vt20.length - 1] !== 0) problems.push(`ChangeOutline vt+20 returned ${show(vt20)}`);
-    if (info.rpc) {
+    // In playback the GUI redraws the picture for the new display within the 131: the single frame's updateImage, one
+    // asynchronous play request (13; docs/hle-gaps/4.9.md 4.9.10), whose RSB is sent through S-RPC's second entry before
+    // S-PLAYSEQ takes it. Such a pair is a request the lab answers by name, and live_switch finishes it. Any other
+    // request here is one whose answer, S-RPC's 0, nothing stands behind. The mutant play-rpc-refused leaves the pair out
+    const plays = mut === 'play-rpc-refused' ? [] : (this.camapp?.play_pending ?? []).slice(p0).filter((x) => x.rsb !== undefined);
+    if (plays.length) info.play_requests = plays.map((x) => x.id);
+    const paired = plays.length === info.rpc && lab.rpc_log.slice(r0).every((x) => MM.RPC_ENTRIES[1].some((e) => h8(e) === x.entry));
+    if (info.rpc && !paired) {
       const rpcs = lab.rpc_log.slice(r0).map((x) => `${x.entry} from ${x.caller}` + (x.origin ? ` (${x.origin})` : ''));
       problems.push(`${info.rpc} RPC request(s) during the 131 (vt+20 returned ${show(vt20)}): ${show(rpcs.slice(0, 6))}`);
     }
@@ -4040,6 +4052,14 @@ export class PlaySession extends N.NavSession {
     else lab.observe(TP_MASK, (l, r) => f(r), 'obs-tpmask');
     return { log, stop: () => { if (saved === undefined) lab.hooks.delete(key); else lab.hooks.set(key, saved); } };
   }
+  // the values module 9 gave the components' sequence reader during the step (native_switch: any but S-TAKEOVER's 2
+  // makes that reader return at once). Returns {read, stop}
+  sequence_reader_watch() {
+    const lab = this.lab, read = [];
+    if (isUnmapped(MODULE9_SEQUENCE_READER) || lab.hooks.has(runtime(MODULE9_SEQUENCE_READER))) return { read, stop: () => {} };
+    lab.observe(MODULE9_SEQUENCE_READER, (l, r) => read.push(this.opts.mutant === 'sequence-reader-2' ? MM.TAKEOVER_STATE : r.d0 >>> 0), 'obs-module9-sequence');
+    return { read, stop: () => lab.hooks.delete(runtime(MODULE9_SEQUENCE_READER)) };
+  }
   tp_mask_check(watch, problems) {
     if (watch === null) return null;
     watch.stop();
@@ -4069,7 +4089,7 @@ export class PlaySession extends N.NavSession {
     this.begin(`${String(this.steps.length).padStart(2, '0')}-SWITCH:${want}`);
     const tp_watch = this.tp_mask_watch(want, state0);                 // A-TPMASK-1
     lab.harvest();
-    const e0 = lab.exec_history.length, m9 = lab.module9_reads.length;
+    const e0 = lab.exec_history.length, m9 = lab.module9_reads.length, ev0 = lab.events.length;
     const layout0 = lab.b2_snapshot();
     lab.open(want);
     // H-RESEND: not on kind 3, whose palette request takes a device type, not E143's mask (display.mjs DEVICE's note;
@@ -4102,6 +4122,9 @@ export class PlaySession extends N.NavSession {
     this.device = want;
     const np0 = lab.panels.length;
     const info = this.connect(want);
+    // S-PLAYSEQ's answer to the redraw the 131 asked for: until the single frame's callback posts its end the GUI is in
+    // 0x0106 (SS_COMMON/ID_ST_CHANGE_OUTLINE), from which it goes back to the screen it left (docs/hle-gaps/4.9.md 4.9.10)
+    if (info.play_requests && this.opts.mutant !== 'play-unfinished') this.camapp.pump();
     const chain = this.chain_rest(`SWITCH:${want}`);              // H-CHAINREST: the re-entry's sleeps
     const on_connect = lab.panels.slice(np0).map(([, p]) => p);
     lab.harvest();
@@ -4139,9 +4162,18 @@ export class PlaySession extends N.NavSession {
     const before = !on_connect.includes(DATE_PROMPT_PANEL) && on_connect.lastIndexOf(0) === on_connect.length - 2;
     const prompt = state0 === STATE_SHOOTING && panel0 === DATE_PROMPT_PANEL && lab.state() === STATE_SHOOTING && panel1 === SHOOT_PANEL
       && (ended || before);
+    // The application may itself end playback or the menu at the eye sensor's event: its state's row for the event sends
+    // the GUI the return to the shooting screen, message 0x9052 (sendEvent 64 with 1), at which the GUI leaves the
+    // screen for 0x0104 (SS_COMMON/ID_ST_BLACK_SCREEN), where the eye is at the finder and the monitor's position does
+    // not restrict the eye sensor (D: E118 0x50b85217, isEyeSensorRestrictSubAppMdlDispDevice 0x50b6e10f; E120 and E122
+    // have the same row; X on E118, from both: docs/hle-gaps/4.9.md 4.9.10). The switch then holds the re-entry to the
+    // shooting screen, only where the GUI's own state log has it leave the screen on that message. The mutant
+    // app-return-unheld leaves the rule out
+    const returned = state0 !== STATE_SHOOTING && lab.state() === STATE_SHOOTING && panel1 === SHOOT_PANEL && this.opts.mutant !== 'app-return-unheld'
+      && lab.events.slice(ev0).some(([k, msg, from, to]) => k === 'state' && msg === h4(GUI_TO_SHOOTING) && from.startsWith(h4(state0)) && to.startsWith(h4(STATE_BLACK_SCREEN)));
     const same = state0 === 0x0401 ? SCP_STATES.includes(lab.state())
       : recview ? lab.state() === STATE_SHOOTING && panel1 === SHOOT_PANEL
-        : prompt || (lab.state() === state0 && panel1 === panel0);
+        : prompt || returned || (lab.state() === state0 && panel1 === panel0);
     if (!same) {
       const left = recview ? `the shooting screen the application re-enters from S2's rec view (${h4(STATE_SHOOTING)} panel ${SHOOT_PANEL})` : `the screen the switch left (${h4(state0)} panel ${panel0})`;
       problems.push(`the re-entry landed on GUI state ${h4(lab.state())} panel ${panel1}, not ${left}` +
@@ -4165,7 +4197,7 @@ export class PlaySession extends N.NavSession {
     for (const d of Object.keys(D.DEVICE)) ctrl3[d] = lab.vsc.bank(D.DEVICE[d].channel, true).get('CTRL3') ?? null;
     const rec = { cause, connect: info, layout_before: layout0, layout_after: layout, module9_reads: reads.map(h8), eye, engine, problems,
       panels_on_connect: on_connect, ctrl3, resend: sends.map(([c, d, r]) => [c, bytesHex(d), h8(r)]),
-      ...(chain.slices ? { chain_rest: chain } : {}), ...(recview ? { from_recview: true } : {}), ...(prompt ? { prompt_ended: true } : {}),
+      ...(chain.slices ? { chain_rest: chain } : {}), ...(recview ? { from_recview: true } : {}), ...(prompt ? { prompt_ended: true } : {}), ...(returned ? { app_return: true } : {}),
       ...(tp_mask ? { [tp_mask.scp ? 'tp_mask_scp' : 'tp_mask_race']: tp_mask } : {}) };
     const indices = [this.connect_index()];
     return this.end(`${cause} -> SWITCH:${want}`, 'display', indices, [], { device: want, switch: rec, state_from: h4(state0) });
@@ -4202,7 +4234,7 @@ export class PlaySession extends N.NavSession {
     // H-CHAINREST out here as in the lab's own;
     // monpins-selfie, lvstate-default and lvstate-prop-only are the start's, A-MONPINS-2's and H-LVSTATE's; wait-one-slice a WAIT's,
     // input-one-slice an input's settle's; lv-scaled is H-REQ's fixed layout, lv_geometry; hist-unfollowed hist_message's)
-    if (this.opts.mutant && !['through-no-resend', 'bgdraw-stand-in', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled', 'hist-unfollowed'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
+    if (this.opts.mutant && !['through-no-resend', 'bgdraw-stand-in', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled', 'hist-unfollowed', 'sequence-reader-2'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
     if (BOARD.vsc.kind === 3) throw new ValueError(`display switch under control camapp 3 on ${MODEL} (VSC kind 3): the channel's line time at the firmware's own open is not set`);
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
@@ -4212,6 +4244,7 @@ export class PlaySession extends N.NavSession {
     const e0 = lab.exec_history.length, m9 = lab.module9_reads.length, err0 = lab.kernel.errors.length;
     const b0 = lab.b2_trace.length, np0 = lab.panels.length;
     const layout0 = lab.b2_snapshot(), opened0 = lab.sim.u32(D.OPENED_WORD) >>> 0, prop0 = lab.props.get(lab.prop_device);
+    const seq9 = this.sequence_reader_watch();
     lab.native_open_begin(want);
     this.device = want;                                            // S-OUTDISP's answer from here on (off the normal position)
     const state = lookup(EYE_STATE, want), eye0 = lab.sim.read(EYE_WORD, 1)[0];
@@ -4221,6 +4254,7 @@ export class PlaySession extends N.NavSession {
     this.settle(`SWITCH:${want}`);                                 // S-PROP follows CapIod's write (camapp.mjs prop_follow)
     this.camapp.pump();
     const chain = this.chain_rest(`SWITCH:${want}`);              // H-CHAINREST: the output change's sleeps
+    seq9.stop();
     lab.harvest();
     const trace = lab.b2_trace.slice(b0), names = trace.map((t) => t[1]);
     const vt20 = trace.filter((t) => t[1] === 'vt+20 ret').map((t) => t[2]);
@@ -4231,7 +4265,8 @@ export class PlaySession extends N.NavSession {
     const shown = trace.map((t) => [t[1], '0x' + t[2].toString(16), typeof t[3] === 'number' ? '0x' + t[3].toString(16) : t[3]]).slice(0, 24);
     const problems = [];
     if (errlog.length) problems.push(`firmware error log: ${errlog.map(([c, , , caller]) => `${h8(c)} from ${caller}`).join('; ')}`);
-    const may = new Set([MM.TAKEOVER_READERS[0], ...CA_MODULE9_READERS, ...MODULE9_SECOND_READS, ...MODULE9_BODY_READERS]);
+    const may = new Set([MM.TAKEOVER_READERS[0], ...CA_MODULE9_READERS, ...MODULE9_SECOND_READS, ...MODULE9_BODY_READERS,
+      ...(seq9.read.length && seq9.read.every((v) => v !== MM.TAKEOVER_STATE) ? [MODULE9_SEQUENCE_READER] : [])]);
     if (reads.some((x) => !may.has(x))) problems.push(`module 9 read from ${show(reads.map(hex))}`);
     // the screen after it is the firmware's (recorded, not a post-condition: the application's display change picks
     // it, e.g. it leaves the Super Control Panel for the shooting screen on the way to the EVF, X)

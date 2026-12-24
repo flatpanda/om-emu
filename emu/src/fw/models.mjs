@@ -167,7 +167,9 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // docs/hle-gaps/4.3.md 4.3.3, docs/hle-gaps/4.3.md 4.3.5), at the addresses and layouts src/fw/facts.mjs recFile and recImage read (facts 'rec_file' and
 // 'rec_image'; recImage throws where REC_IMAGE's forms differ, so a body with recFile's parts read has both); on the
 // E144 family's REC version (REC_FILE waiting on its queue alone, no header fill) at the addresses src/fw/facts.mjs
-// recFileQueue reads, with no 'rec_image': REC_IMAGE's part in the lab's call (H-EXIFINIT, H-RECINIT, H-RECFILE,
+// recFileQueue reads: REC_IMAGE natively on E144, E148 and E139, by recImageQueue ('rec_image'; H-RECIMAGE, S-RECREQ,
+// S-JPEGENC in rec_jpeg_make_image's place; docs/model-survey.md finding 177), on the others 'rec_image' null:
+// REC_IMAGE's part in the lab's call (H-EXIFINIT, H-RECINIT, H-RECFILE,
 // S-EXIFPRM, S-RECIMAGE, S-JPEGENC; E145's loop inlining its start and finish); on the REC version before the family's
 // (E130, E133, E129, E132: a 284-byte packet, REC_FILE's loop inlining its start and finish, rec_make_file's file
 // context on its stack, E132's reached through rec_file_destination_record) at the addresses src/fw/facts.mjs

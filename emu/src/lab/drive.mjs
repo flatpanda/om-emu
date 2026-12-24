@@ -1,13 +1,16 @@
 // The settings S-RELSEQ's release follows (camapp.mjs, control camapp 1; docs/hle-gaps/4.3.md 4.3.83): the drive's
 // group and the custom self timer's three settings, found in the body's descriptor DB, since their ids differ (the
-// drive is 3265 on nine of the nineteen bodies, 2075, 2081 or 3281 on the others; the custom timer starts at 468 or
-// 469). D, X. The rec view's time (19) has one id on every body (its name in the block of names of the bodies that have
-// one: MODE_RECVIEW; src/fw/setnames.mjs).
+// drive is 3265 on eight of the nineteen bodies, 2075, 2081 or 3281 on the others; the custom timer starts at 468 or
+// 469). D, X. The rec view's time (19) and the shutter time (4) have one id on every body (their names in the block of
+// names of the bodies that have one: MODE_RECVIEW, MODE_SHUTTER; src/fw/setnames.mjs).
 import { A, IMAGE_BASE } from '../fw/model.mjs';
 import { FirmwareError } from './hle.mjs';
 
 const DESCRIPTORS = A(0x60615DE4), RECORD = 20, GROUP = 6;
-export const MODE_RECVIEW = 19;
+export const MODE_SHUTTER = 4, MODE_RECVIEW = 19;
+// MODE_SHUTTER's values that are no time: BULB, LIVE TIME and LIVE COMP, at the dial's B or, on the bodies without
+// one, past 60 s in M (X: E130 and E122; docs/hle-gaps/4.3.md 4.3.76 for E143's)
+export const SHUTTER_BULB = -32768, SHUTTER_TIME = 32767, SHUTTER_COMP = -32767;
 // MODE_RECVIEW's values: 0 none, 3 to 200 its time in 0.1 s (MODE_RECVIEW_0_3S .. _20S), 255 MODE_RECVIEW_AUTO (the
 // playback opens). MODE_DRIVE's in the group: 0 MODE_DRIVE_NORMAL, 1 _SELF, 5 _SELF_CUSTOM (D, the value names)
 export const RECVIEW_AUTO = 255, RECVIEW_UNIT_MS = 100, DRIVE_NORMAL = 0, DRIVE_SELF = 1, DRIVE_CUSTOM = 5;

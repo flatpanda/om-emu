@@ -1997,12 +1997,12 @@ if (take("the shooting service after playback")) {
   bad += units.bad.length + got.filter(([, rc]) => rc !== 0).length;
 }
 // S-RELSEQ's release by the camera's settings (docs/hle-gaps/4.3.md 4.3.83): the rec view's length by MODE_RECVIEW, ended
-// by MENU, S1 and PLAY, and the playback at its AUTO; the drive's self timer, 2 s, 12 s and custom, aborted by MENU:
-// three bodies, each part in a process of its own
+// by MENU, S1 and PLAY, and the playback at its AUTO; the drive's self timer, 2 s, 12 s and custom, aborted by MENU;
+// BULB held to S2's release: three bodies, each part in a process of its own
 if (take("S-RELSEQ's release by the settings")) {
   const { relseqUnits, RELSEQ_BODIES, RELSEQ_PARTS } = await import('../test/test_relseq.mjs');
   const { spawn } = await import('node:child_process');
-  const runs = RELSEQ_BODIES.flatMap((m) => RELSEQ_PARTS.slice(1).map(([flag]) => [m, flag]));
+  const runs = RELSEQ_BODIES.flatMap((m) => RELSEQ_PARTS.slice(1).filter(([, , , bodies]) => !bodies || bodies.includes(m)).map(([flag]) => [m, flag]));
   const one = ([m, flag]) => new Promise((done) => {
     const c = spawn(process.execPath, [new URL('../test/test_relseq.mjs', import.meta.url).pathname, flag], { env: { ...process.env, OM_EMU_MODEL: m } });
     let out = '';

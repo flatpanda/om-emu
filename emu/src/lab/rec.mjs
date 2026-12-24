@@ -1193,8 +1193,11 @@ export class RecFile {
     const h = sim.read(b, 4), range = [s16(h[0] | h[1] << 8), s16(h[2] | h[3] << 8)], L = E.av.limits;
     const limits = Array.isArray(L) ? L.map(setting) : [L.open, L.shown].map((fn) => s16(call(fn).d0));
     const convert = (c, v, [d1, a1]) => { call(c.fn, { a0: x + c.at, d0: v, d1, a1 }, pack('<i', step)); return [sim.u32(x + c.at) >>> 0, sim.u32(x + c.at + 4) >>> 0]; };
-    // (a bulb shot's time is the record's measured one, which the lab does not make: the template's 0/100 stays)
-    const time = tv === TV_BULB ? [0, 100] : convert(E.tv, tv, range), fnumber = convert(E.av, av, limits), iso = call(E.iso.fn, { d0: sv }).d0 & 0xFFFF;
+    // (a bulb shot's time is the record's measured one in ms, n/10 over 100 as the EXIF set stores it, E143
+    // 0x5042c3a6 (D): S-RELSEQ's (camapp.mjs bulb_end), else the lab does not make it and the template's 0/100 stays)
+    const held = this.s.camapp?.held_ms ?? null;
+    if (tv === TV_BULB && held !== null) sim.write(x + E.tv.at, pack('<II', Math.floor(held / 10), 100));
+    const time = tv === TV_BULB ? [Math.floor((held ?? 0) / 10), 100] : convert(E.tv, tv, range), fnumber = convert(E.av, av, limits), iso = call(E.iso.fn, { d0: sv }).d0 & 0xFFFF;
     if (!time[1] || !fnumber[1]) throw new RecError(`S-EXIFPRM: the conversions of Tv ${tv} and Av ${av} (${h8(E.tv.fn)}, ${h8(E.av.fn)}) left a denominator 0: ${time.join('/')}, ${fnumber.join('/')}`);
     sim.write(x + E.iso.at, pack('<H', iso));
     // (REC_IMAGE natively on the E144 family: rec_bracket_after_trig writes the ISO again, from the record's Sv and the

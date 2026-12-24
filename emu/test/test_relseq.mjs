@@ -11,7 +11,10 @@
 //                  time and one (custom: its count) after it, E143's callbacks in its order, the count word the GUI
 //                  polls, the icon on the screen between; S1, S2 and PLAY change nothing in it, MENU aborts it with
 //                  no picture; PLAY opens after it. Control: the mutant no-selftimer takes the picture at once
-//   node emu/test/test_relseq.mjs [--units] [--recview] [--selftimer]          (exit 1 on a failure)
+//   bulbSession    (firmware) E144 at the dial's B and E130 in M past 60 s, MODE_SHUTTER -32768: no file while S2 is
+//                  held, one after it goes up whose ExposureTime is the time held, for two times; LIVE TIME's and LIVE
+//                  COMP's shots stop with their names. Control: the mutant bulb-default ends it at a shutter time
+//   node emu/test/test_relseq.mjs [--units] [--recview] [--selftimer] [--bulb]          (exit 1 on a failure)
 if (import.meta.url === `file://${process.argv[1]}`) process.env.OM_EMU_MODEL ??= 'E144';
 
 // one body of each GUI: E144 (E143's), E130 (the shooting phase a word) and E118 (no RecView names)
@@ -67,6 +70,14 @@ export async function relseqUnits() {
   ok(timer(0) === null && J(timer(5)) === '[1,12000,0]' && J(timer(24)) === '[3,1000,500]' && timer(5, { mutant: 'no-selftimer' }) === null,
     `the timer by the drive: ${J([timer(0), timer(5), timer(24)])}`);
   ok(/^S-RELSEQ: MODE_DRIVE 2 .* not modelled$/.test(timer(9)) && /^S-RELSEQ: the drive \(setting 7\) 6 has no record/.test(timer(6)), `a remote drive and an unknown value are refused: ${timer(9)} | ${timer(6)}`);
+  const bulb = (tv, timer = null, keys = ['s1', 's2']) => {
+    const c = stub(0);
+    c.s.lab.get = (id) => (id === 4 ? tv >>> 0 : NaN);
+    c.s.pressed = new Set(keys);
+    try { return c.release_bulb(timer); } catch (e) { return e.message; }
+  };
+  ok(bulb(2048) === false && bulb(-32768) === true && [bulb(32767), bulb(-32767), bulb(-32768, { left: 1 }), bulb(-32768, null, [])].every((e) => /^S-RELSEQ: a (LIVE TIME|LIVE COMP|BULB) shot .* not modelled/.test(e)),
+    `BULB by MODE_SHUTTER, LIVE TIME, LIVE COMP, a BULB after a timer and one with no S2 refused: ${J([bulb(2048), bulb(-32768), bulb(32767), bulb(-32767), bulb(-32768, { left: 1 }), bulb(-32768, null, [])])}`);
   const run = (t, now) => {
     const wrote = [], c = stub(0, { timer: { left: 1, ms: 2000, interval: 0, t0: 0, due: 2e9, ...t }, log: [], timed: [[1, 'START_EXPOSE', 0], [1, 'END_SELF_TIMER', 0], [1, 'START_SELF_TIMER', 0]] });
     Object.assign(c.s.lab, { lab_time: () => now, sim: { write: (a, b) => wrote.push(b[0] | b[1] << 8) } });
@@ -261,13 +272,96 @@ export async function selftimerSession() {
   return u;
 }
 
+// the mode dial and the main dial to BULB: the B position, or M and on past its longest time (60 s)
+const BULB_BODIES = ['E144', 'E130'], BULB = -32768, LIVE = [['LIVE TIME', 32767], ['LIVE COMP', -32767]];
+const shutter = (x) => (x.s.lab.get(4) << 16) >> 16;
+function toBulb(x) {
+  const names = x.s.status().mode_dial_positions.map((p) => p.name);
+  const turn = (n) => { x.s.dial_input('main', n); x.cam.pump(); x.idle(300); };
+  x.s.switch_input('mode_dial', names.indexOf(names.includes('B') ? 'B' : 'M'));
+  x.cam.pump();
+  x.idle(1000);
+  for (let n = 0; n < 80 && shutter(x) !== BULB; n++) turn(-1);
+  return turn;
+}
+
+export async function bulbSession() {
+  const u = checker(), { ok } = u;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  const { readExif } = await import('../refs/exif.mjs');
+  const exposure = (x) => {
+    const v = openVolume((lba, n) => x.s.storage.card.read(lba, n)), [a, b] = readExif(v.data(v.find(x.cam.images.at(-1).file.path.split('\\').slice(1).join('/')))).exif.get(0x829A);
+    return a / b;
+  };
+  // S2 held for ms: the files while it is, and after it
+  const hold = (x, ms) => {
+    const n = x.files().length;
+    x.edge('s1', 'down', 200);
+    x.posts.length = 0;
+    const t0 = x.s.lab.lab_time();
+    x.edge('s2', 'down', ms);
+    const r = { held: x.files().length - n, before: x.posts.map(([, k]) => k).join() };
+    r.ms = (x.s.lab.lab_time() - t0) / 1e6;
+    x.edge('s2', 'up', 0);
+    x.edge('s1', 'up', 600);
+    r.files = x.files().length - n;
+    r.after = x.posts.map(([, k]) => k).join();
+    if (r.files) r.exif = exposure(x);
+    return r;
+  };
+  {
+    const x = await openRelease(undefined);
+    try {
+      x.s.set(MODE_RECVIEW, 0);
+      const n = x.files().length;
+      x.shoot(400);
+      const short = exposure(x);
+      ok(x.files().length === n + 1 && short > 0 && short < 0.1, `${MODEL}: a shot before, at its shutter time: ${short} s`);
+      toBulb(x);
+      ok(shutter(x) === BULB, `${MODEL}: MODE_SHUTTER ${shutter(x)}`);
+      for (const ms of [900, 2500]) {
+        const r = hold(x, ms);
+        ok(r.held === 0 && r.files === 1 && r.before === 'START_SHOOTING_PICTURE,START_EXPOSE' && r.after === `${r.before},END_EXPOSE,END_SHOOTING_PICTURE,START_THROUGH_IMAGE_PROCESS`,
+          `${MODEL}: BULB held ${ms} ms: ${J(r)}`);
+        ok(Math.abs(r.exif * 1000 - r.ms) <= FRAME_MS, `${MODEL}: its ExposureTime ${r.exif} s, S2 held ${r.ms} ms`);
+      }
+    } catch (e) { ok(false, `${MODEL}: ${e.message.slice(0, 400)}`); }
+    x.close();
+  }
+  for (const [name, value] of LIVE) {
+    const x = await openRelease(undefined);
+    let e = null;
+    try {
+      const turn = toBulb(x);
+      for (let n = 0; n < 2 && shutter(x) !== value; n++) turn(-1);
+      ok(shutter(x) === value, `${MODEL}: the main dial past BULB: MODE_SHUTTER ${shutter(x)} (want ${value})`);
+      x.edge('s1', 'down', 200);
+      x.edge('s2', 'down', 200);
+    } catch (err) { e = err.message; }
+    ok(new RegExp(`S-RELSEQ: a ${name} shot .* is not modelled`).test(e ?? ''), `${MODEL}: ${name}'s shot stops by name: ${String(e).slice(0, 200)}`);
+    x.close();
+  }
+  {
+    const x = await openRelease('bulb-default');
+    try {
+      toBulb(x);
+      const r = hold(x, 900);
+      ok(r.held === 1, `${MODEL}, the mutant bulb-default: the picture while S2 is held: ${J(r)}`);
+    } catch (e) { ok(false, `${MODEL}, the mutant bulb-default: ${e.message.slice(0, 400)}`); }
+    x.close();
+  }
+  return u;
+}
+
+// [flag, name, part, the bodies it runs on (RELSEQ_BODIES)]
 export const RELSEQ_PARTS = [['--units', 'S-RELSEQ, units', relseqUnits], ['--recview', 'the rec view\'s length', recviewSession],
-  ['--selftimer', 'the self timer', selftimerSession]];
+  ['--selftimer', 'the self timer', selftimerSession], ['--bulb', 'BULB', bulbSession, BULB_BODIES]];
 if (import.meta.url === `file://${process.argv[1]}`) {
   const argv = process.argv.slice(2);
   let n = 0;
-  for (const [flag, name, fn] of RELSEQ_PARTS) {
-    if (argv.length && !argv.includes(flag)) continue;
+  for (const [flag, name, fn, bodies] of RELSEQ_PARTS) {
+    if (argv.length ? !argv.includes(flag) : bodies && !bodies.includes(process.env.OM_EMU_MODEL)) continue;
     const u = await fn();
     console.log(`${name}: ${u.checks - u.bad.length}/${u.checks}`);
     u.bad.forEach((x) => console.log('  ', x));

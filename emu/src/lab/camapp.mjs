@@ -811,7 +811,7 @@ const DCF_COUNTS_SLOT = 52;                              // the table's bytes a 
 // one's (0x50b7118d) CBC_PLAY_SINGLE_FRAME / CBS_FINISH_DRAW for id 8 (startSingleFrame); the GUI's callback handlers
 // turn them into EVT_GUI_END_PLAY_SINGLE_READY (0x5123bd97) and EVT_GUI_END_PLAY_SINGLE_DISPLAY (0x5123bdd2). A
 // synchronous request's id is set at 0x50ad4166 (OlyHfwOpePlyComSyncRsb): 1 is endPlayService (0x50acf764).
-const RSB_EXECUTE = A(0x50AD26FB), RSB_REQUEST = 236, SYNC_REQUEST = A(0x50AD4166), NOTIFY_DONE = 2;
+const RSB_EXECUTE = A(0x50AD26FB), RSB_REQUEST = 236, RSB_HEAD = 256, SYNC_REQUEST = A(0x50AD4166), NOTIFY_DONE = 2;
 const PLAY_START = 0, PLAY_SINGLE_FRAME = 8, PLAY_MOVE = 9, SYNC_PLAY_END = 1, SYNC_GET_NUMBER = 5, SYNC_CAN_MOVE = 344;
 const SYNC_RESPONSE = A(0x60360C88), SYNC_RESPONSE_GET = A(0x50AD46B4), RSB_RESULT = A(0x60360C64);
 const MOVE_LEFT = 3, MOVE_RIGHT = 4, MOVE_RESULT = 1;
@@ -1273,6 +1273,7 @@ export class CamApp {
     this.play_pending = [];    // S-PLAYSEQ: play requests to finish after the step
     this.play_cur = null;      // S-PLAYCOMP: the index of the image shown (in play_list)
     this.play_exec = null;     // S-PLAYSEQ: the play request whose transaction runs next
+    this.rsb_head = null;      // S-PLAYSEQ: the copy of a freed RSB's head the notify gets (play_execute)
     this.erased = 0;           // H-OBJDEL: the pictures erased
     this.tra_deleted = 0;      // S-TRAACK: the requests deleted after their exec
     this.outdev = null;        // S-OUTDEV (install, its rule): TRA 588 requests to take after the step
@@ -2573,9 +2574,10 @@ export class CamApp {
     if (p.erase) this.play_erase(p);                                              // H-OBJDEL
     this.log.push(['play', `request ${p.id} finished`]);
     if (p.id === PLAY_MOVE) lab.sim.write(MOVE_STATE, pack('<H', 0));             // S-PLAYCOMP: the move completes
-    const result = lab.alloc(new Uint8Array(4), 4);
+    const result = lab.alloc(new Uint8Array(4), 4), rsb = p.head ? (this.rsb_head ??= lab.alloc(p.head, 4)) : p.rsb;
+    if (p.head) lab.sim.write(rsb, p.head);
     lab.sim.write(SP + 4, new Uint8Array(4));                                       // the notify's stack argument
-    lab.calls(disasm(p.notify), { a0: result, a1: p.rsb, d0: p.id, d1: NOTIFY_DONE }, undefined, undefined, 50000000);
+    lab.calls(disasm(p.notify), { a0: result, a1: rsb, d0: p.id, d1: NOTIFY_DONE }, undefined, undefined, 50000000);
     s.settle(`S-PLAYSEQ ${p.id}`);
     if ((p.id === PLAY_SINGLE_FRAME || p.id === PLAY_MOVE) && this.play_cur !== null) s.scene_playview?.(this.views.get(this.shown().release) ?? false);
   }
@@ -2589,6 +2591,10 @@ export class CamApp {
     const kind = playRequestKind(p.id, this.erase_unnative());
     if (kind?.refuse) throw new FirmwareError(`S-PLAYSEQ: ${kind.refuse} (from ${where(from)})`);
     if (kind?.erase) p.erase = true;
+    // the transaction frees the RSB before the lab finishes the request (X). In blocks of the firmware heap's sizes (E125,
+    // heap_blocks) an object of another size may take its block by then, the response block at a play start for one (X):
+    // the notify gets a copy of the RSB's head as it is here, which is all it reads (up to +252, D)
+    if (this.s.lab.heap_pools.length) p.head = sim.read(rsb, RSB_HEAD);
     this.play_pending.push(p);
     this.play_exec = p;
   }

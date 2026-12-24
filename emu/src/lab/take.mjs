@@ -986,6 +986,7 @@ export class TakeProbe {
       throw new TakeError(`${task} makes the camera driver's request ${id} (bytes +2 ${b[2]}, +3 ${b[3]}; completion ${cb ? h8(disasm(cb)) : 'none'}, +64 ${h8(lab.sim.u32(q + 64))}, +68 ${h8(lab.sim.u32(q + 68))}${slots.length ? `; ${slots.join(', ')}` : ''}) from ${where(r.mdr)}: not a request the probe knows`);
     }
     let answer = 'none: no completion callback';
+    if (id === 8) answer = this.cam_exposure(q);
     if (through) { answer = 'accepted (0): no completion and no frame event (the front end runs no frame)'; this.through_rq = { q, cb }; }
     else if (cb) {
       const at = disasm(cb);
@@ -994,6 +995,16 @@ export class TakeProbe {
     }
     this.record({ task, queue: null, name: `camera driver request ${id} (${through ? 'TAKE_FUNC, the through start 0x506defa2' : CAM_REQUESTS[id]})`, command: id, parameter: b[3], token: null, sync: false, from: disasm(r.mdr), via: 'camera driver 0x502a4a46', answer });
     h.finish(r, { d0: 0 });
+  }
+  // S-TAKECAM's answer to request 8 (CAM_EXPOSURE's comment): cam.c's own fixed one, its number read from the handler
+  cam_exposure(q) {
+    const sim = this.lab.sim, b = sim.read(runtime(CAM_EXPOSURE), 32), f = [0xF0, 0x04, 0x80, null, 0x61, 0xF0, 0x00, 0x00, 0xF8, 0x70, 0x14];
+    if (!f.every((v, i) => v === null || b[17 + i] === v)) throw new TakeError(`S-TAKECAM: request 8's handler ${h8(CAM_EXPOSURE)} is not the form read (${[...b].map((v) => v.toString(16)).join(' ')})`);
+    const out = sim.u32(q + 12) >>> 0;
+    if (!out) return 'accepted (0): no record asked for';
+    sim.write(out, pack('<I', b[20]));
+    sim.write(out + 20, pack('<H', 0));
+    return `accepted (0): the record ${h8(out)} +0 ${b[20]}, +20 0, cam.c's answer without a running exposure`;
   }
   // S-TAKECAM's end of the through request (the native route; CAM_THROUGH's comment): TAKE_FUNC has set the through
   // stop (0x506defad); after the step the request's completion natively, with status 0 and the request, as cam.c calls
@@ -1879,6 +1890,15 @@ CAM_REQUESTS[8] = 'TAKE_FOCUS, the AF code 0x50908a84';
 // sequence's dispatcher a kind-3 message, and never the +72 slot, which the AF code's request on its stack leaves
 // unset (X: 0xa33d9591 there after the menu's close, which S-TAKECAM called before 2026-12-04, 4.1.29)
 const CAM_NO_COMPLETION = new Set([8]);
+// Request 8 asks for the running exposure: the driver fills the records the request's +4 and +12 point to. The lab runs
+// no sensor sequence, so there is none, and until the Mark II's MDET (docs/hle-gaps/4.6.md 4.6.31) the records kept
+// what the caller's stack held. The AF code copies +0 and +20 of the +12 record, the read-out mode's number, to where
+// LAF's FCS call looks the mode up (0x508ce5d9 -> 0x502c63fc, D): X, 0x1c8e on E143 (above 24, which skips the look-up)
+// and 4 on E147, which is no mode there (its table 0x6031e124 has 0..3, 6, 8, 64 and 200) and logged 0x14010001.
+// The stand-in writes cam.c's own fixed answer, which the handler gives while the byte 0x629a7aed is 1, before the
+// first exposure of a start by the +64 block: +0 the constant (E143 29, E147 30, read from the handler), +20 0
+// (0x50155705..0x50155714, D). That it is the live view's mode is I; the +4 record stays unwritten, as there
+const CAM_EXPOSURE = A(0x501556FB);
 // Round 4, cam.c and EXP natively (docs/hle-gaps/4.2.md 4.2.3; `--take probe`, E143):
 //   H-CAMINIT  before H-TAKEINIT: cam.c's first init (0x502a49ec, USTART's call at 0x50024aa2) natively: its error log
 //              state (0x501504c0), its four pools (0x501529dc: the request pool's free list at 0x6299726c, not

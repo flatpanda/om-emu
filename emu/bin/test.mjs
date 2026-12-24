@@ -532,6 +532,18 @@ if (take("playback's enlarged view (E143)")) {
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
 }
+// the same view without the play module, on E143 with control camapp 1 (test_playzoom1.mjs, docs/hle-gaps/4.8.md
+// 4.8.48): the stand-ins' arithmetic against the native module's records, then MAIN+1 to two and three times, RIGHT,
+// DOWN and back, the record and the picture; the controls without the part and with getEnlargeInfo unanswered (the other bodies
+// by OM_EMU_MODEL, by hand)
+if (take("playback's enlarged view without the play module (E143)")) {
+  const { zoomArithmetic, playZoomStandInSession } = await import('../test/test_playzoom1.mjs');
+  for (const r of [zoomArithmetic(), await playZoomStandInSession()]) {
+    console.log(`playback's enlarged view without the play module (E143): ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    bad += r.bad.length;
+  }
+}
 // the image library's pre-reduction codes 3 in a play on E143 (test_playmod.mjs playLargeSession, H-TESTFRAME,
 // docs/hle-gaps/4.1.md 4.1.48): a 3240 x 2160 picture, PLAY with the codes 1 and INFO with the codes 3 through the
 // reduction unit, the job's kind 10 at the packing's fixed-taps branch, which is not taken

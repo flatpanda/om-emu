@@ -108,6 +108,7 @@ import { shaTests, bodyTests, driverTests, resultBoxTests, pageTests, cardTests,
 import { sceneUnits, renderUnits } from '../test/test_scene.mjs';
 import { multiUnits } from '../test/test_multiexp.mjs';
 import { artUnits } from '../test/test_artbkt.mjs';
+import { zoomArithmetic } from '../test/test_playzoom1.mjs';
 import { composeUnits, movedUnits } from '../test/test_composefast.mjs';
 import { recviewUnits } from '../test/test_recview.mjs';
 import { factsTests } from '../test/test_facts.mjs';
@@ -372,6 +373,7 @@ report('checks.mjs portable /usr/bin/time RSS parsing and command selection (F40
 report('memSnapshot skipping unmutated read-only ROM pages (F25)', memSnapshotUnits());
 report('web pages ?selftest=1 Card panel coverage (web/play.html, web/index.html)', await webSelftestUnits());
 report('the pages\' keys: the focused control\'s or the camera\'s, where the focus came from, the buttons\' names (web/ui.mjs)', webkeysUnits());
+report('playback\'s enlarged view: the stand-ins\' arithmetic against the native module\'s records (src/lab/playzoom.mjs)', zoomArithmetic());
 report('second card slot HLS media status word under camapp 1 (units)', slot2StatusUnits());
 report('S-PANELDONE gate flag-satisfaction checks (src/lab/menu.mjs)', panelDoneUnits());
 report('debug API non-mutating breakpoints and watchpoints inspection ops', debugInspectUnits());

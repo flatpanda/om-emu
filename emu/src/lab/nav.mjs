@@ -316,7 +316,7 @@ export class NavLab extends MM.MenuLab {
     this.wrap(MM.SET_EVENT, (put) => (hle, r) => {
       this.step_sets += 1;
       this.set_callers.add(h8(disasm(r.mdr)));
-      const id = this.sim.u32(r.sp + 28);
+      const id = this.sim.u32(r.sp + this.event_slot);
       if (!this.pending_events.has(id)) {
         this.pending_events.add(id);
         if (!this.awaiting()) {

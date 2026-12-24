@@ -16,7 +16,8 @@
 //               other labels after DOWN, tab #1 row 0 on layer 1 after RIGHT, page and pages null; there too the
 //               Custom Menu's sub-tabs (finding 167): none on its tab, RIGHT and eight DOWNs read sub-tab 0 to 8 (E145
 //               has eight; pages of eight, of seven on LIST_BODIES), each under a title of its own, the token
-//               SUBTAB:1 comes back to sub-tab 1 and its title, LEFT leaves them; the controls: the last one's record
+//               SUBTAB:1 comes back to sub-tab 1 and its title, LEFT leaves them; every event the lab notes at
+//               GESetEvent and at the take is a message id (src/fw/facts.mjs eventSlot); the controls: the last one's record
 //               with its scroll word 0 reads another place, and SUBTAB on another tab is an error; the menu's
 //               texts are drawn and its frame differs from the start's (on SYNC_HELD's bodies since nav releases the
 //               display sync, S-DISPSYNC); DOWN keeps the menu's state and changes the frame; MENU, MENU end at
@@ -182,6 +183,9 @@ export async function navSession() {
     nav.step('MENU');
     if (nav.lab.state() !== CLOSED) nav.step('MENU');
     ok(nav.lab.state() === CLOSED, `${MODEL}: MENU, MENU close the menu (${h4(nav.lab.state())})`);
+    // the events noted at GESetEvent (its caller's frame: src/fw/facts.mjs eventSlot) and at the GUI task's take
+    const noted = nav.lab.events.filter(([k]) => k === 'set' || k === 'take'), odd = noted.filter(([, id]) => !/^0x[0-9a-f]{4}$/.test(id));
+    ok(noted.length > 0 && odd.length === 0, `${MODEL}: every event set and taken is a message id (${noted.length}, not one: ${show(odd.slice(0, 4))})`);
   } catch (e) {
     ok(false, `${MODEL}: ${e.message.slice(0, 600)}`);
   } finally { nav.close(); }

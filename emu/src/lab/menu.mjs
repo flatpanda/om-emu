@@ -22,7 +22,7 @@ import { show } from '../util/show.mjs';
 import { pack, unpack, unpackFrom, bytesHex } from '../util/bytes.mjs';
 import { hex, hexDigits as fx, hex8 as h8, hex4 as h4 } from '../util/hex.mjs';
 import { Tally } from '../util/tally.mjs';
-import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, exposureParams, EXPOSURE_PARAMS_E143, versionStore, VERSION_STORE_E143, VERSION_KIND, objectNameId, NVRAM_E143 } from '../fw/facts.mjs';
+import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, exposureParams, EXPOSURE_PARAMS_E143, versionStore, VERSION_STORE_E143, VERSION_KIND, objectNameId, NVRAM_E143, eventSlot } from '../fw/facts.mjs';
 import { bootLoads } from '../fw/sections.mjs';
 import { parseHead } from '../fw/olyfw.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
@@ -358,6 +358,7 @@ export class MenuLab extends T.TextDisplayLab {
   // ---- hook helpers
   on_stub(name) {
     super.on_stub(name);
+    this.event_slot = eventSlot(this.image, SET_EVENT);   // GESetEvent's event: 28 above its sp, E148 32 (D)
     if (!name.startsWith('obs-')) this.stub_hits.add([this.phase, name, this.in_display_run() ? 'display' : 'gui']);
   }
   // Let the hooked instruction at r.pc run natively once (a step ignores breakpoints).
@@ -1445,7 +1446,7 @@ export class MenuLab extends T.TextDisplayLab {
       this.observe(site, (lab) => lab.markers.push(label), `obs-${label}`);
       this.observe(ret, (lab) => lab._pop_marker(label), `obs-${label}-return`);
     }
-    const onSet = (lab, r) => { const w = unpack('<7I', lab.sim.read(r.sp + 28, 28)); lab.events.push(['set', h4(w[0])]); };
+    const onSet = (lab, r) => { const w = unpack('<7I', lab.sim.read(r.sp + lab.event_slot, 28)); lab.events.push(['set', h4(w[0])]); };
     const onTake = (lab, r) => {
       const w = unpack('<7I', lab.sim.read(r.sp + 396, 28));
       lab.events.push(['take', h4(w[0])]);

@@ -555,6 +555,26 @@ export function guiTake(img) {
   if (found.length > 1) throw new Error(`guiTake: message takes at ${found.map((o) => h8(0x50000000 + o)).join(', ')}, want one`);
   return found.length ? 0x50000000 + found[0] : undefined;
 }
+// Where GESetEvent (E143 0x510ba2c2, src/lab/menu.mjs SET_EVENT, given as `fn`) finds the event it is given: its caller
+// passes the seven words by value from (4,sp) on, so the first, the event's id, lies the call's frame + 4 bytes above
+// the function's sp. The function reads it at its entry and then again four times before its first return as `mov
+// sp,a0; add N,a0; mov (a0),dM`: E143 N 28 (0x510ba2dc; the return 0x510ba36c, `ret [d2,d3,a2,a3],24`), E148 32
+// (0x50d31201; the return 0x50d31291, 28: its frame holds one word more), 28 on the 17 others (D, X: each expanded
+// image, test/test_facts.mjs). Returns N; throws where the function reads none, two or one its return's frame does
+// not give
+const EVENT_SPAN = 0x140;
+export function eventSlot(img, fn) {
+  const slots = new Set();
+  let p = fn - 0x50000000;
+  for (const end = p + EVENT_SPAN; p < end && !isRet(img, p); p += insnLength(img[p], img[p + 1])) {
+    if (bytesAt(img, p, [0x3c, 0x20, null]) && (img[p + 3] & 0xf3) === 0x70) slots.add(img[p + 2]);
+  }
+  const frame = isRet(img, p) ? img[p + 2] : null, [slot] = slots;
+  if (slots.size !== 1 || slot !== frame + 4) {
+    throw new Error(`eventSlot: GESetEvent ${h8(fn)} reads its event at ${[...slots].map((n) => `(${n},sp)`).join(', ') || 'no place'}, its first return's frame ${frame ?? 'not found'}: want one place, the frame + 4`);
+  }
+  return slot;
+}
 // The GUI caller's word (fact 'menu.caller', and through bin/port.mjs the place of E143's GUICALLER_E143 0x60368b88,
 // src/lab/menu.mjs GUICALLER, whose object's first two bytes are the GUI state): the GUI task, after its take, hands
 // the message to the caller object, `mov (396,sp),d0; mov (408,sp),a1; mov (412,sp),d1; mov (abs32),a0; call` (E143

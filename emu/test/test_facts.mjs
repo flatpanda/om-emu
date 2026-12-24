@@ -50,7 +50,7 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { accelerometer, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
+import { accelerometer, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, menuRecords, menuViewerRecord, eventSlot, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
 import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143, UI_OUT_START_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
@@ -1523,6 +1523,10 @@ const TOUCH_MASK_FOUND = { E143: 0x62A3EBC0, E122: 0x6189F370 };
 const TOUCH_WAKE_FOUND = { E143: { wake: 0x501E4459, sleeps: [] }, E146: { wake: 0x501EAA94, sleeps: [1] }, E147: { wake: 0x501F2667, sleeps: [1] },
   E144: null, E148: null, E139: null, E134: null, E137: null, E142: null, E140: null, E125: null, E133: null, E130: null, E129: null, E132: null,
   E118: null, E122: null, E120: null };
+// Where GESetEvent reads the event it is given (src/fw/facts.mjs eventSlot at the places of E143's 0x510ba2c2;
+// src/lab/menu.mjs event_slot): 28 bytes above its sp on E143 (D), 32 on E148, whose frame is a word larger (D:
+// 0x50d311eb, 0x50d31291), 28 on the 17 others (X)
+const SET_EVENT_E143 = 0x510BA2C2, EVENT_SLOT = 28, EVENT_SLOT_E148 = 32;
 // The ListMenu viewers' records (src/fw/facts.mjs menuRecords at the place of E143's variable setter 0x51090ea1;
 // src/lab/nav.mjs menuRecord, docs/model-survey.md finding 163): [id, size, label id, label size] in address order.
 // E143's two viewers (D: 0x511bc4b3, 0x511be1bc), E146's, E147's and E148's (D: 0x511cd0dd, 0x511dec71, 0x50e57c5d for
@@ -2026,6 +2030,19 @@ export function factsTests() {
         const [n, t, b] = [tw(nop), tw(two), tw(bare)];
         ok(same(n, { wake: 0x501F2667, sleeps: [] }) && two_at === 0x1F3072 && /2 writes of the power mode register 0/.test(t) && /takes no mov N,d0/.test(b),
           `E147 controls: OlyTaSS made nops ${hx(n)}; the write copied (its call ${hx(two_at)}) ${hx(t)}; the sleep's d0 load made nops ${hx(b)}`);
+      }
+    }
+    // GESetEvent's event slot; on E148 the controls: one read moved to E143's place is refused (two places), and all
+    // four of them there (the return's frame does not give it)
+    if (code === 'E143' || PORTS[code]) {
+      const es = (b) => { try { return eventSlot(b, at(SET_EVENT_E143)); } catch (e) { return e.message; } };
+      const got = es(img), want = code === 'E148' ? EVENT_SLOT_E148 : EVENT_SLOT;
+      ok(got === want, `${code}: eventSlot ${got}, want ${want}`);
+      if (code === 'E148') {
+        const reads = [0xD31202, 0xD31226, 0xD3122E, 0xD3127A], put = (n) => { const x = img.slice(); for (const o of reads.slice(0, n)) x[o + 1] = EVENT_SLOT; return es(x); };
+        const [one, all] = [put(1), put(4)];
+        ok(reads.every((o) => img[o] === 0x20 && img[o + 1] === EVENT_SLOT_E148) && /at \(28,sp\), \(32,sp\), .*frame 28: want one place/.test(one) && /at \(28,sp\), .*frame 28: want one place/.test(all),
+          `E148 controls: one read at E143's slot ${one}; all four ${all}`);
       }
     }
     // the ListMenu viewers' records at the port's place of E143's variable setter; on E143 the control: the second

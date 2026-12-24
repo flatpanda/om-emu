@@ -6351,6 +6351,27 @@ export function takeFree(img, at) {
   return { command: TAKE_FREE_E143.command, handle_at: b + src - dst, flag_at: stores[0], event: calls[0] };
 }
 
+// REC_MAIN's receive as S-RECREQ runs it for an HDR merge's request (fact 'rec_request', src/lab/rec.mjs
+// request_packet; docs/hle-gaps/4.3.md 4.3.79): the function that holds the parameter copy takeFree reads
+// (TAKE_FREE_COPY_E143), called with a0 the packet and d0 the wait. D on E143, E146 and E147: it opens with the receive
+// of the 16-byte message {reply queue, token, command, parameter block} from REC_EXEC_MAIN's queue to its stack, `mov
+// d0,(4,sp); mov N,d0; mov d0,(8,sp); movhu (QUEUE),d0; mov a0,a3; mov sp,a0; mov a0,d2; add 48,d2; exth d0; mov d2,a0;
+// mov 16,d1; mov NAME,a1; call RECEIVE`, then `cmp 0,d0; beq` (E143 0x50539b9c..0x50539bc3, E146 0x50517142, E147
+// 0x5052622a). Returns {build: the function, receive: RECEIVE, back: the call's return}; throws where the copy lies in
+// no one function or the opening is another
+const REC_REQUEST_SPAN = 0x200, REC_REQUEST_CALL = 30;
+const REC_REQUEST_FORM = [0x42, 0x04, 0x2c, null, null, 0x42, 0x08, 0xfc, 0xac, null, null, null, null, 0x93, 0x3c, 0xf1, 0xd2, 0x2a, 0x30, 0x18,
+  0xf1, 0xe8, 0x85, 0x10, 0xfc, 0xdd, null, null, null, null];
+export function recRequest(img, at) {
+  const rule = 'recRequest', D = (o) => h8(0x50000000 + o), p = at(TAKE_FREE_COPY_E143);
+  if (p === null) throw new Error(`${rule}: REC_MAIN's parameter copy (E143 ${h8(TAKE_FREE_COPY_E143)}) is not placed`);
+  const copy = p - 0x50000000, e = entryOf(img, copy, REC_REQUEST_SPAN);
+  if (e === undefined) throw new Error(`${rule}: no called function runs to REC_MAIN's parameter copy ${D(copy)}`);
+  const c = callAt(img, e + REC_REQUEST_CALL), back = e + REC_REQUEST_CALL + (c?.len ?? 0);
+  if (!bytesAt(img, e, REC_REQUEST_FORM) || !c || !bytesAt(img, back, [0xa0, 0x00, 0xc8])) throw new Error(`${rule}: REC_MAIN's function at ${D(e)} does not open with E143's receive`);
+  return { build: 0x50000000 + e, receive: 0x50000000 + c.to, back: 0x50000000 + back };
+}
+
 // TAKE's exposure for a still's record as S-EXIFPRM gives it (fact 'take_exposure', src/lab/rec.mjs; docs/hle-gaps/4.3.md
 // 4.3.13), read where recFile reads REC_FILE (E143, E146, E147). D on E143 unless tagged; the single still's TAKE_MAIN
 // states in order are StlRdy1, StlRdy2 and StlTake (the state table as takeRequests reads it, by name):
@@ -9014,6 +9035,8 @@ export function readPlacedFacts({ img, at }) {
   // whether S1 runs an AF (the ids of the sequence parts' focus-mode test) as HALF_AF asks it, on the same bodies
   if (recF !== undefined) facts.half_af = halfAf(img, at);
   if (recF !== undefined) facts.take_free = takeFree(img, at);
+  // REC_MAIN's receive of a request as S-RECREQ runs it for an HDR merge, on the same bodies
+  if (recF !== undefined) facts.rec_request = recRequest(img, at);
   // the movie module's copy as S-MOVFRAMES writes it, on the same bodies
   if (recF !== undefined) facts.movie_frames = movieFrames(img, at);
   // the movie's time left counted down as S-MOVLEFT runs it, on the same bodies

@@ -193,6 +193,9 @@ export const HALF_AF_TEST_E143 = 0x50CCEF3C, HALF_AF_STAR_E143 = 0x50BCACCE, HAL
 export const TAKE_FREE_E143 = { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 };
 export const TAKE_FREE_COPY_E143 = 0x50539C5F, TAKE_FREE_HANDLE_E143 = 0x5053A339, TAKE_FREE_POST_E143 = 0x505421DB;
 export const MODULE_EVENT_POST_E143 = 0x50025095;
+// REC_MAIN's receive of a request (fact 'rec_request', src/fw/facts.mjs recRequest; S-RECREQ for an HDR merge): E143's
+// function that builds REC's packet from the requester's message, and its call of the queue receive with its return
+export const REC_REQUEST_E143 = { build: 0x50539B9C, receive: 0x5054DD40, back: 0x50539BC1 };
 // The movie module's copy as S-MOVFRAMES writes it (fact 'movie_frames', src/fw/facts.mjs movieFrames; MOVFRAMES_E143
 // in src/lab/camapp.mjs; docs/hle-gaps/4.3.md 4.3.47, 4.3.53): E143's values (the copy and its size, its one reader, the
 // rate code's and the frame count's offsets in it, the movie module's mode byte's pointer, the rate getter's and the

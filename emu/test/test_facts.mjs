@@ -55,7 +55,7 @@ import { PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_
 import { imageBase, funcMovie, movieSecond, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
-  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
+  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, REC_REQUEST_E143, recRequest, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
 import { imageView, ImageRangeError } from '../src/fw/image.mjs';
@@ -727,6 +727,11 @@ const HALF_AF_FOUND = { E143: HALF_AF_E143, E146: { prop: 25, store: 25, star: [
   E147: { prop: 25, store: 25, star: [11, 12], saf: 1961, caf: 1962, star_start: 2120 } };
 const TAKE_FREE_FOUND = { E143: TAKE_FREE_E143, E146: { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 },
   E147: { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 } };
+// REC_MAIN's receive of a request, which S-RECREQ runs for an HDR merge (rec_request; src/fw/facts.mjs recRequest):
+// E143's as the constants, E146's and E147's as read in their code by hand (D, docs/hle-gaps/4.3.md 4.3.79): the function that
+// opens with the receive of 16 bytes from REC_EXEC_MAIN's queue, the call at its +30
+const REC_REQUEST_FOUND = { E143: REC_REQUEST_E143, E146: { build: 0x50517142, receive: 0x5052c461, back: 0x50517167 },
+  E147: { build: 0x5052622a, receive: 0x5053b682, back: 0x5052624f } };
 // The movie module's copy as S-MOVFRAMES writes it (movie_frames; src/fw/facts.mjs movieFrames) where recFile reads:
 // E143's as S-MOVFRAMES' E143 values (src/lab/camapp.mjs MOVFRAMES_E143; docs/hle-gaps/4.3.md 4.3.47), E146's and
 // E147's as read in their code by hand (D, 2026-12-14, docs/hle-gaps/4.3.md 4.3.53): the copy's reader `mov C,a1; mov
@@ -2013,6 +2018,7 @@ export function factsTests() {
     // equal S-AFRESULT's and S-TAKEFREE's values there; E146's and E147's as found (docs/hle-gaps/4.1.md 4.1.21)
     if (code === 'E143' || PORTS[code]) ok(same(placed?.af_result, AF_RESULT_FOUND[code]), `${code}: af_result ${hx(placed?.af_result ?? placed)}, found ${hx(AF_RESULT_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.take_free, TAKE_FREE_FOUND[code]), `${code}: take_free ${hx(placed?.take_free ?? placed)}, found ${hx(TAKE_FREE_FOUND[code] ?? 'none')}`);
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_request, REC_REQUEST_FOUND[code]), `${code}: rec_request ${hx(placed?.rec_request ?? placed)}, found ${hx(REC_REQUEST_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.half_af, HALF_AF_FOUND[code]), `${code}: half_af ${hx(placed?.half_af ?? placed)}, found ${hx(HALF_AF_FOUND[code] ?? 'none')}`);
     // and refuses a form it does not know: E143's image with the test's S-AF compare made `cmp 2,d1` (0x50ccef6e:
     // a5 01 -> a5 02) and with the star-mode test's setting read going elsewhere (0x50bcacd1: the call's low byte + 1)
@@ -2037,6 +2043,9 @@ export function factsTests() {
       const af = refused(afResult, 0x509ade28, 0x00, /the in-focus publish at 0x509ade22 is not E143's/);
       const free = refused(takeFree, 0x50539d1c, 0xde, /0 stores of the packet's \+220 after REC_MAIN's parameter copy/);
       ok(af === true && free === true, `afResult / takeFree: the publish's other clear and REC_MAIN's store elsewhere refused: ${af}, ${free}`);
+      // and recRequest with REC_MAIN's receive asking for 20 bytes (0x50539bb3: 10 -> 14)
+      const req = refused(recRequest, 0x50539bb3, 0x14, /REC_MAIN's function at 0x50539b9c does not open with E143's receive/);
+      ok(req === true, `recRequest: a receive of another size refused: ${req}`);
     }
     // the movie module's copy (movie_frames, src/fw/facts.mjs movieFrames) where recFile reads: E143's equals the
     // values S-MOVFRAMES uses there; E146's and E147's as found (docs/hle-gaps/4.3.md 4.3.53)

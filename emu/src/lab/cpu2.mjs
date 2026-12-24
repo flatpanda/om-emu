@@ -68,6 +68,26 @@ export const CPU2_TASKS = new Map([[A(0x50008FBB), 'BOOT_CPU2'], [A(0x5002CED4),
 export const CPU2_STAND_INS = ['H-CPU2RELEASE', 'H-CPU2CACHE', 'H-CPU2UART', 'K-BOOTSYNC2', 'K-STARTBITS', 'H-CPU2POLL',
   'A-CPU2RESET', 'A-COREPAGE', 'A-COREID', 'A-INTERLEAVE', 'A-KICK', 'H-CPU2GATE', 'H-CPUCONN0', 'H-CPU2LOADER', 'H-CPU2TASKS'];
 const BOOT_TURNS = 200, IDLE_TURNS = 500, DEVICE_LOG = 64, TASK_DEVICES = 8;
+// H-CPU0SERVE: the kernel's cross-CPU wait 0x50017bdd (0x50017c26 -> 0x50010c71) goes on only when no other CPU's
+// pending-wake list holds a TCB (the list the word +332 of the per-CPU block points to, its first word -1 when empty,
+// 0x50010ca9..0x50010cb0, D). CPU 0 empties its own (0x50010be8) once it runs: at its idle point it takes the kick the
+// wake came with. While another core's idle step runs that core's turns CPU 0 does not run, and the core spins in the
+// wait up to the step's turn limit (X: AVM_CPUSW on CPU 1 at a movie's open, docs/hle-gaps/4.8.md 4.8.46; a print,
+// 4.6.md 4.6.19). So a step whose last SERVE_TURNS turns all ended with a TCB in CPU 0's list ends there, if an
+// interrupt is presented to CPU 0: the idle loop takes it and the core goes on beside CPU 0 (lab.cpu0_serves counts)
+const PENDING_WAKES = 332, NO_WAKE = 0xFFFFFFFF, SERVE_TURNS = 32;
+export function cpu0_serve(lab) {
+  const nk = lab.nk;
+  let turns = 0;
+  return () => {
+    turns = nk.hle.sim.u32(nk.kcb(PENDING_WAKES)) >>> 0 === NO_WAKE ? 0 : turns + 1;
+    if (turns < SERVE_TURNS || nk.intc === null) return false;
+    nk.intc.sync();
+    if (nk.intc.level_mask() === 0) return false;
+    lab.cpu0_serves = (lab.cpu0_serves ?? 0) + 1;
+    return true;
+  };
+}
 // CPU 0's side of the link (H-CPUCONN0): CPUCONN_CPU0 and CPUCALL_CPU0, which CPU 0's init task starts with act_tsk
 // (0x5002cd0c..0x5002cd2d: the id words 0x60042e50, 0x60042e52), [id word, entry, name]; and the proxy CPU 0's CPUCONN
 // creates for a call from CPU 2 (cores spec 5.1: entries 0x5002cf2d/4d/6e/8f by source)
@@ -352,11 +372,13 @@ export class Cpu2 {
   idle_step() {
     const cores = this.cores;
     if (!cores.runnable()) return false;
+    const serve = cpu0_serve(this.lab);
     for (let k = 0; k < IDLE_TURNS; k++) {
       const r = cores.idleTurn(CPU2_QUANTUM, cores.second);
       if (r.kind === 'parked') throw new FirmwareError(`--cpu2 native: ${cores.state().parked}`);
       if (r.kind === 'halted') return k ? 'again' : false;           // asleep with a request it does not admit
       if (!cores.runnable()) { this.idle_runs += 1; return 'again'; }
+      if (serve()) return 'again';                                    // H-CPU0SERVE
     }
     throw new FirmwareError(`--cpu2 native: core 2 ran ${IDLE_TURNS} turns at one idle point without sleeping (at ${h8(disasm(cores.state().pc))})`);
   }

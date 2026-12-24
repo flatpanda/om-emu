@@ -1722,7 +1722,7 @@ export class CamApp {
     const [rc] = lab.nk.svc('act_tsk', { d0: tid[0] });
     if (rc !== 0) throw new FirmwareError(`S-CAMAPP: act_tsk(${tid[0]}) = ${rc}`);
     s.settle('S-CAMAPP CA_MAIN');
-    this.play_native?.start();                                                      // H-PLAYSTART (playmod.mjs)
+    this.play_native?.start();                                                      // H-PLAYSTART, H-MOVPSTART (playmod.mjs)
     lab.gui_await();                                                                // H-GUIBYAPP
     this.pump();
     this.frame_mode(FRAME_MODE_AF);                                                 // S-TAKEFRAME
@@ -2621,6 +2621,8 @@ export class CamApp {
         h.finish(r, { d0: 0 });
         return;
       }
+      // MOVP_MAIN takes the movie player's requests and answers them (H-MOVPSTART, playmod.mjs MoviePlayer)
+      if (this.play_native?.movie && q === this.play_native.movie.queue) { this.play_native.movie.request(r); return lab.passthrough(r); }
       if (!this.module_queues.has(q)) {
         try { return own(h, r); } catch (e) { if (!/its receiver does not run in the lab/.test(e.message)) throw e; }
       }

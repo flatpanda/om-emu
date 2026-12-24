@@ -40,7 +40,7 @@ import { A } from '../fw/model.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
-import { Cpu2, CPU2_QUANTUM } from './cpu2.mjs';
+import { Cpu2, CPU2_QUANTUM, cpu0_serve } from './cpu2.mjs';
 import { FaceLab } from './face.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { i32, i16, unpack } from '../util/bytes.mjs';
@@ -308,11 +308,13 @@ export class Cpu3 {
   idle_step() {
     const cores = this.cores;
     if (!cores.runnable(CORE)) return false;
+    const serve = cpu0_serve(this.lab);
     for (let k = 0; k < IDLE_TURNS; k++) {
       const r = cores.idleTurn(CPU2_QUANTUM, CORE);
       if (r.kind === 'parked') throw new FirmwareError(`--cpu3 native: ${cores.state(CORE).parked}`);
       if (r.kind === 'halted') return k ? 'again' : false;
       if (!cores.runnable(CORE)) { this.idle_runs += 1; return 'again'; }
+      if (serve()) return 'again';                                    // H-CPU0SERVE (cpu2.mjs)
     }
     throw new FirmwareError(`--cpu3 native: core 3 ran ${IDLE_TURNS} turns at one idle point without sleeping (at ${h8(disasm(cores.state(CORE).pc))})`);
   }

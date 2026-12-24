@@ -72,7 +72,7 @@ import { taskStarts } from '../fw/facts.mjs';
 import { runtime, disasm, where } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
-import { Cpu2, CPU2_QUANTUM, CPU2_TASKS } from './cpu2.mjs';
+import { Cpu2, CPU2_QUANTUM, CPU2_TASKS, cpu0_serve } from './cpu2.mjs';
 import { STUB } from './display.mjs';
 import { DspLab } from './dspeng.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -89,7 +89,7 @@ const ISC_LOCK = A(0x97000000), STARTBITS = A(0x97F00000);
 const WDT_MAGIC = A(0x97F006FC), MAGIC = 0x77777777;
 const CMD_BLOCK = A(0x97F0009C), CMD_BLOCK_SIZE = 0x78, IDLE_LOOP = A(0x5003883A), HALT_WORD1 = A(0x97F000FC);
 const K_CFLUSH = A(0x5004E68A);
-const OLY_TA_ST = A(0x5002C546);
+export const OLY_TA_ST = A(0x5002C546);
 // CPU 0's CPUCONN proxy for a call from CPU 1 (cores spec 5.1: entries 0x5002cf2d/4d/6e/8f by source)
 const CPU0_PROXY1 = A(0x5002CF4D);
 // H-CPU1SEG8: the per-segment step (posted as its run-time address, a1 the segment), segment 8's constructor table
@@ -129,7 +129,8 @@ export const AVM_IRQS = [303, 304, 305, 306];
 // registers a callback before a codec opens (docs/hle-gaps/4.6.md 4.6.18)
 export const AVM_IRQ_CALLBACKS = [[303, A(0x603956B4), A(0x6039626C)], [304, A(0x603957EC), A(0x603963A4)], [305, A(0x603957F4), A(0x603963AC)]];
 // The AV back end's CPU 1 tasks that no boot stage starts: each is started on demand by an object of a movie
-// pipeline (record or playback), which no lab session builds (docs/hle-gaps/4.6.md 4.6.18). [the id word, name, the
+// pipeline (record or playback; docs/hle-gaps/4.6.md 4.6.18). The movie player's open starts AVMDL_THREADs
+// (playmod.mjs H-MOVPSTART, 4.8.46, X); no lab session starts the others. [the id word, name, the
 // site that loads the id word (D: movhu (word),dn), the function it lies in]: AVMDL_THREAD00..20, the AV framework's
 // thread pool 0x51669f44 (a 20-byte slot taken from the pool 0x603919a8, the slots from 0x60391804, gives the task
 // (0x60043410) + its index, act_tsk 0x5000f879), called only from a module method (0x516d288a, in a vtable at
@@ -229,6 +230,7 @@ export class Cpu1 {
     this.dbg_out = null;             // H-DBGOUT: DBG_OUT's id once started
     this.dbg_lines = [];             // H-DBGOUT: the lines DBG_OUT took, [text, lab ns]
     this.table = null;
+    this.on_demand = new Map();      // the tasks a pipeline starts on demand, allowed beside CPU1_TASKS: entry -> name (playmod.mjs H-MOVPSTART)
     this.polled = 0;
     this.boot_result = null;
     this.idle_runs = 0;
@@ -286,7 +288,7 @@ export class Cpu1 {
       t.set(fn, ['seg8_ctor', () => { self.seg8.push(h8(disasm(fn))); return 'step'; }]);
     }
     t.set(D(0x50011825), ['task_start', (api) => {
-      const entry = disasm(api.R[6] >>> 0), name = CPU1_TASKS.get(entry);
+      const entry = disasm(api.R[6] >>> 0), name = CPU1_TASKS.get(entry) ?? self.on_demand.get(entry);
       self.started.push([h8(entry), name ?? null]);
       if (!name) return api.park(`core 1 would start task entry ${h8(entry)} (exinf 0x${(api.R[2] >>> 0).toString(16)}): not modelled`);
       self.note('start', name);
@@ -545,11 +547,13 @@ export class Cpu1 {
   idle_step() {
     const cores = this.cores;
     if (!cores.runnable(CORE)) return false;
+    const serve = cpu0_serve(this.lab);
     for (let k = 0; k < IDLE_TURNS; k++) {
       const r = cores.idleTurn(CPU2_QUANTUM, CORE);
       if (r.kind === 'parked') throw new FirmwareError(`--cpu1 native: ${cores.state(CORE).parked}`);
       if (r.kind === 'halted') return k ? 'again' : false;
       if (!cores.runnable(CORE)) { this.idle_runs += 1; return 'again'; }
+      if (serve()) return 'again';                                    // H-CPU0SERVE (cpu2.mjs)
     }
     throw new FirmwareError(`--cpu1 native: core 1 ran ${IDLE_TURNS} turns at one idle point without sleeping (at ${h8(disasm(cores.state(CORE).pc))})`);
   }

@@ -17,6 +17,19 @@
 //                camera waits for first are not met in the lab then (X: the stages 8 and 10 not readied, USTART4's
 //                two bytes 0; what they mark is ?, docs/hle-gaps/4.8.md 4.8.11). PLAY_EXEC (0x3f) leaves S-MODACK:
 //                PLAY_MAIN takes the play API's requests and answers them to their reply queue
+//   H-MOVPSTART  the movie player (MoviePlayer below; docs/hle-gaps/4.8.md 4.8.46), with CPUs 1 and 2 native: USTART5's
+//                call of its init (0x501ea271 -> 0x518ccee0) and its starts through OlyTaSt, MOVP_MAIN (71, entry
+//                0x518ccf32), MOVP_VIDEO (72), MOVP_AUDIO (73) and, on CPU 2, MOVP_ASB (0x2014) at 0x501ea278..
+//                0x501ea2e3, and the six AV middleware starts right behind the AV init's call (H-CPU1AVM), AVM_COM0
+//                (0x8096), AVM_COM2, AVM_A0, AVM_V0, AVM_A2 and AVM_V2 at 0x501ea3c9..0x501ea46a: movp_open's second
+//                half asks AVM_COM0 (queue word 0x60042d0e) and waits for its answer without a timeout (X). Made from
+//                the lab task after H-PLAYSTART, each then waiting; what USTART5 does between them (the MOVE_* starts)
+//                is not run. The API's requests (the synchronous send 0x518d8f9e to the queue of the word 0x6004331c)
+//                go to MOVP_MAIN and are recorded; the AV framework's thread pool (AVMDL_THREAD00..20, cpu1.mjs
+//                AV_ON_DEMAND), which AVM_CPUSW starts for the open, is allowed on CPU 1. The view needs no picture
+//                of the stream: the file's own thumbnail is shown. Play Movie (movp_run, command 5) stops by name on
+//                CPU 1 at 0x50528cf8, the write of 16 to 0x98100c0c (it then waits for bit 4 to clear; called at
+//                0x5175164e in segment 8's codec code, D), before any access to the decode engines (X)
 //   S-IMGPIPE    the view's decode, the image library's request the play module makes: the library's issue
 //                0x5048f331 and its wait 0x5048f6e4, called only by the play module, from
 //                play_img_make_view_division (0x518b44fc: 0x518b478b, 0x518b4799) and the decode before it
@@ -49,7 +62,10 @@
 //                table whose code count is not 12 and an AC table whose count is not 162 (0x5042928a, 0x504292c0:
 //                12428, X: the lab's tables failed there and the header getter answered 6152). I: the encoder's own
 //                output is not read
-import { FirmwareError, where, disasm } from './hle.mjs';
+import { FirmwareError, where, disasm, runtime } from './hle.mjs';
+import { NativeKernel } from './kernel.mjs';
+import { CPU2_TASKS } from './cpu2.mjs';
+import { startsFor, OLY_TA_ST, AV_ON_DEMAND, AV_INIT_SITE } from './cpu1.mjs';
 import { dhtTables } from './jpeg.mjs';
 import { A, fact, ON_LAB_MODEL, MODEL } from '../fw/model.mjs';
 import { PLAY_TASKS_E143, PLAY_DECODE_E143, valueAt } from '../fw/facts-const.mjs';
@@ -97,6 +113,7 @@ export class PlayModule {
     this.tids = [];                // H-PLAYSTART: [tid, name] as started
     this.decodes = [];             // each request at the issue {from, src, format, width, height, dst, ...}
     this.waits = 0;
+    this.movie = null;             // H-MOVPSTART: the movie player, once started
     this._dht = null;
   }
   // A-JPEGDHT-1: the firmware's DHT segment, read from the image and checked (one segment of the four tables)
@@ -182,6 +199,71 @@ export class PlayModule {
     const busy = this.tids.filter(([t]) => (lab.nk.state(t) & 0xF) !== WAI || lab.nk.timed_waiters().includes(t));
     if (busy.length) throw new PlayModError(`H-PLAYSTART: ${busy.map(([t, n]) => `${n} (task ${t}, state 0x${lab.nk.state(t).toString(16)})`).join(', ')} not waiting after the start`);
     this.ca.log.push(['playmod', `${this.tids.map(([t, n]) => `${n} ${t}`).join(', ')} started and waiting`]);
+    // the mutant no-movpstart leaves the movie player out (test_playmovie.mjs's control)
+    if (this.s.cpu1 && this.s.cpu2 && this.s.opts.mutant !== 'no-movpstart') this.movie = new MoviePlayer(this).start();
+  }
+}
+// H-MOVPSTART (the head comment). The starts are read from the block by their log names (src/fw/facts.mjs taskStarts,
+// cpu1.mjs startsFor): each name once, each group's starts one after the other as USTART5 has them, MOVP_MAIN's right
+// behind the init's `call d32` (E143 0x501ea271) and AVM_COM0's right behind the AV init's (AV_INIT_SITE), so no
+// address of theirs is given here; MOVP_QUEUE is the id word MOVP_MAIN receives by (0x518ccfcc, 0x518ccfed, D)
+const MOVP_STARTS = ['MOVP_MAIN', 'MOVP_VIDEO', 'MOVP_AUDIO', 'MOVP_ASB'], AVM_STARTS = ['AVM_COM0', 'AVM_COM2', 'AVM_A0', 'AVM_V0', 'AVM_A2', 'AVM_V2'];
+const MOVP_QUEUE = A(0x6004331C), CALL_D32 = 0xDD, CALL_LEN = 7;
+export class MoviePlayer {
+  constructor(pm) {
+    this.s = pm.s; this.lab = pm.lab; this.ca = pm.ca;
+    this.queue = null;             // MOVP_MAIN's request queue
+    this.tids = [];                // [id, name] as started
+    this.requests = [];            // the API's requests {cmd, from, lab_ns}
+    this._k = new Map();
+  }
+  kernel(core) { if (!this._k.has(core)) this._k.set(core, new NativeKernel(this.lab, core)); return this._k.get(core); }
+  // a group's starts in the block, and the end of the call before the first
+  group(names, what) {
+    const starts = startsFor(this.lab.image), rows = names.map((name) => {
+      const hits = starts.filter((x) => x.name === name);
+      if (hits.length !== 1 || hits[0].word === null) throw new PlayModError(`H-MOVPSTART: the block starts ${name} at ${hits.map((x) => h8(x.site)).join(', ') || 'no site'}, want one start by an id word`);
+      return hits[0];
+    });
+    const apart = rows.findIndex((x, i) => i > 0 && x.site !== rows[i - 1].next);
+    if (apart > 0) throw new PlayModError(`H-MOVPSTART: ${names[apart]}'s start ${h8(rows[apart].site)} is not right behind ${names[apart - 1]}'s`);
+    const at = rows[0].site - CALL_LEN, c = this.lab.sim.read(runtime(at), CALL_LEN);
+    if (c[0] !== CALL_D32) throw new PlayModError(`H-MOVPSTART: no call d32 of ${what} right before ${names[0]}'s start (${h8(at)})`);
+    return { rows, at, init: disasm((runtime(at) + (c[1] | c[2] << 8 | c[3] << 16 | c[4] << 24)) >>> 0), frame: [c[5], c[6]] };
+  }
+  start() {
+    const lab = this.lab, sim = lab.sim, s = this.s, id16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
+    const movp = this.group(MOVP_STARTS, "the movie player's init"), avm = this.group(AVM_STARTS, "the AV middleware's init");
+    if (avm.at !== AV_INIT_SITE) throw new PlayModError(`H-MOVPSTART: ${AVM_STARTS[0]}'s start is behind ${h8(avm.at)}, not the AV init's call ${h8(AV_INIT_SITE)}`);
+    lab.call(movp.init, null, null, movp.frame, 2000000);
+    s.settle('H-MOVPSTART init');
+    for (const { word, name } of [...movp.rows, ...avm.rows]) {
+      const id = id16(word), core = (id >> 12) & 3, k = this.kernel(core), entry = k.entry(id);
+      if (![0, 2].includes(core) || entry === null || k.state(id) !== 0x10) throw new PlayModError(`H-MOVPSTART: ${name}'s id word ${h8(word)} names task 0x${id.toString(16)}, which is not a dormant task of CPU 0 or 2`);
+      const known = core === 0 || CPU2_TASKS.has(entry);
+      if (core === 0) lab.lt.allow.add(entry);
+      else if (!known) CPU2_TASKS.set(entry, name);
+      try {
+        const r = lab.call(OLY_TA_ST, { d0: id << 16 >> 16 }, null, null, 200000);
+        if ((r.d0 | 0) !== 0) throw new PlayModError(`H-MOVPSTART: OlyTaSt(0x${id.toString(16)}) for ${name} = ${r.d0 | 0}`);
+        s.settle(`H-MOVPSTART ${name}`);
+      } finally { if (!known) CPU2_TASKS.delete(entry); }
+      this.tids.push([id, name]);
+    }
+    const p = s.cpu1.problem() ?? s.cpu2.problem();
+    if (p) throw new PlayModError(`H-MOVPSTART: ${p}`);
+    const busy = this.tids.filter(([t]) => (this.kernel((t >> 12) & 3).state(t) & 0xF) !== WAI);
+    if (busy.length) throw new PlayModError(`H-MOVPSTART: ${busy.map(([t, n]) => `${n} (0x${t.toString(16)})`).join(', ')} not waiting after the start`);
+    const k1 = this.kernel(1);
+    for (const [word, name] of AV_ON_DEMAND) if (name.startsWith('AVMDL_THREAD')) s.cpu1.on_demand.set(k1.entry(id16(word)), name.slice(0, -2));
+    this.queue = id16(MOVP_QUEUE);
+    this.ca.log.push(['playmod', `H-MOVPSTART: the init ${h8(movp.init)}, ${this.tids.map(([t, n]) => `${n} 0x${t.toString(16)}`).join(', ')} started and waiting`]);
+    return this;
+  }
+  // one request of the API (0x518d8f49: d1 the command, 0 open, 1 close, 2 file information, D), on its way to MOVP_MAIN
+  request(r) {
+    this.requests.push({ cmd: r.d1 >>> 0, from: disasm(r.mdr), lab_ns: this.lab.lab_time() });
+    this.ca.log.push(['movpsync', `queue ${this.queue} cmd ${r.d1 >>> 0} from ${where(r.mdr)}`]);
   }
 }
 // the stand-ins the native play module uses, in place of S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW (src/lab/player.mjs)

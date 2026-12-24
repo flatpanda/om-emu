@@ -2657,6 +2657,25 @@ export function evfRefused(img, outputDisplay) {
   return [...found.values()][0];
 }
 
+// The word of the output the application has fixed (0 none), which getOutputDisplay returns before its eye sensor
+// branches (src/lab/camapp.mjs S-OUTDISP; docs/model-survey.md finding 180): of its callees that only load a word
+// (`mov (abs32),d0; retf [],0`), the one whose value it keeps, not 0, as its answer: `mov d0,Dn` before the test for 0
+// or right after it. E143 0x510501bf (0x62b2e0a4), E144 0x50cdcf70 (0x621b93c4), written 2 (the TFT) at MENU by
+// 0x50d06896 (D). Returns the word's address; throws unless exactly one call has the form
+const LOADS_WORD = [0xde, 0x00], keepsD0 = (b) => b >= 0x81 && b <= 0x83;
+export function fixedOutput(img, outputDisplay) {
+  const o = outputDisplay - 0x50000000, words = new Set();
+  for (let p = o; p < o + OUTPUT_SPAN; p++) {
+    const c = callAt(img, p);
+    if (!c || !(c.to >= 0 && c.to + 8 < img.length) || !bytesAt(img, c.to, [0xfc, 0xa4]) || !bytesAt(img, c.to + 6, LOADS_WORD)) continue;
+    const q = p + c.len, before = keepsD0(img[q]), t = before ? q + 1 : q;
+    if (!(img[t] === 0xa0 || (before && [0xa5, 0xaa, 0xaf].includes(img[t]))) || img[t + 1] !== 0 || img[t + 2] !== 0xc8) continue;
+    if (before || keepsD0(img[t + 4])) words.add((img[c.to + 2] | img[c.to + 3] << 8 | img[c.to + 4] << 16 | img[c.to + 5] << 24) >>> 0);
+  }
+  if (words.size !== 1) throw new Error(`fixedOutput: ${words.size} fixed outputs read in ${h8(outputDisplay)}, want one`);
+  return [...words][0];
+}
+
 // The id of the HLS request ChangeOutline sends for its output device (E143's TRA 588; src/lab/camapp.mjs S-TRAACK),
 // from the return of its first module-9 read (E143 0x50abcfd7, fact app.module9_outline): the one callee in the rest of
 // the function that builds a request with the device at +32, `mov ID,d0; movhu d0,(4,a0); mov d2,(32,a0)` (E143

@@ -792,6 +792,7 @@ export class Player {
     if (vsc?.histKeptReads()) used.push('A-VSCHIST-5');                                     // a sourceless run's, kept
     if (vsc?.histAssumed()) used.push('A-VSCHIST-3');                                     // camapp 3 (vsccompose.mjs)
     if (vsc?.levelAssumed()) used.push('A-EVFLEVEL-1');                                   // camapp 3: an EVF OSD level drawn (vsccompose.mjs)
+    if (vsc?.imgLevelAssumed()) used.push('A-IMGLEVEL-1');                                 // IMG2 drawn at a level (vsccompose.mjs)
     if (vsc?.hilightOff()) used.push('A-HILIGHT-1');                                      // the highlight unit set up and off (vsccompose.mjs)
     if (vsc?.hilightOn()) used.push('A-HILIGHT-2');                                       // and on, drawn
     if (this.session?.camapp?.imgpro_inited) used.push('H-IMGPROINIT');                     // camapp 3 (camapp.mjs)

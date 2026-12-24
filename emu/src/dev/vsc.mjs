@@ -254,6 +254,8 @@ export class Vsc {
   hilightOff() { return this.dget(D.HILIGHT_OFF); }
   // the composites with the unit on, drawn (A-HILIGHT-2, vsccompose.mjs)
   hilightOn() { return this.dget(D.HILIGHT_ON); }
+  // the composites that drew IMG2 at a level below 128 (A-IMGLEVEL-1)
+  imgLevelAssumed() { return this.dget(D.IMG_LEVEL); }
   // channel c's blink: true or false as its frame shows the unit's colours, null where nothing blinks (kind 1 alone)
   hilightBlink(c) { return LATER ? null : hilightBlink(this, c); }
   // the last ended run's bins on channel c as the unit holds them (the lab's view, no read counted): null where no

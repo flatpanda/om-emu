@@ -135,6 +135,16 @@ export function evfLevelWord(word, level) {
   const cb = 128 + ((((word >>> 8) & 0xFF) - 128) * level + 64 >> 7), cr = 128 + ((((word >>> 16) & 0xFF) - 128) * level + 64 >> 7);
   return ((word & 0xFF000000) | cr << 16 | cb << 8 | y) >>> 0;
 }
+// A-IMGLEVEL-1 (opt-in, bit 8 of the channel's assumptions: CH_ASSUME_HIGH's bit 0; docs/hle-gaps/4.3.md 4.3.80): IMG2 with a PLANC of 2 x a level 1..127 is
+// blended over the planes below it, (a L + b (128 - L) + 64) >> 7 per component. The level is 128 - the image request's
+// img_trans, a transmittance by its name (DISPLAY cmd 5 0x501da2e7..0x501da315, cmd 6 0x501db0f0..0x501db114, D);
+// Multiple Exposure's overlay of the last frame on the live view writes 39 (PLANC 0x4e, X). The curve is I. IMG1,
+// IMG3, an odd PLANC and one above 0x100 stay PLANC_UNOBSERVED
+const A_IMGLEVEL_BIT = 256;
+export function levelBlend(a, b, level) {
+  const k = 128 - level, f = (n) => ((a >>> n & 0xFF) * level + (b >>> n & 0xFF) * k + 64 >> 7) << n;
+  return (f(0) | f(8) | f(16)) >>> 0;
+}
 const HIST = { HIST1: 0x04C, HISTAREA1: 0x474, HISTAREA2: 0x478, HISTAREA3: 0x47C, HIST2: 0x748, HIST3: 0x74C };
 const HIST_OFFS = new Set(Object.values(HIST));
 // HIST2's fields the set-up writes in progressive scan: the bin count's code [1:0], the clip and scale enables (bits 4,
@@ -227,6 +237,7 @@ class Compose {
     // quiet (histMeasure): the geometry's errors and notes are counted and returned, not recorded: the unit's
     // measurement is no composite, and its refusal is recorded once, at the read of its bins
     this.quiet = false;
+    this.imgLevel = false; this.imgLevelDrawn = false;   // A-IMGLEVEL-1
     this.hilight = null;                            // A-HILIGHT-2: the unit's state for this frame (hilightForm)
   }
   mw(i) { return this.v.dbg[this.mf + i]; }
@@ -315,7 +326,8 @@ class Compose {
     } else if (osd && this.evfLevel && EVF_PLANCS.has(planc)) {      // A-EVFLEVEL-1 (opt-in): the EVF's OSD level
       pl.level = planc >>> 1;
     } else {
-      if (planc !== 0x100) { this.cerror(E.PLANC_UNOBSERVED, plancOff, planc, p, 0, 0); return E.PLANC_UNOBSERVED; }
+      if (p === P_IMG2 && this.imgLevel && planc < 0x100 && !(planc & 1)) pl.level = planc >>> 1;   // A-IMGLEVEL-1 (opt-in)
+      else if (planc !== 0x100) { this.cerror(E.PLANC_UNOBSERVED, plancOff, planc, p, 0, 0); return E.PLANC_UNOBSERVED; }
       if (!osd) {
         const fmt = this.need(R.IMG_FMT + 4 * q);
         if (fmt === null) return E.UNWRITTEN;
@@ -382,6 +394,7 @@ class Compose {
     const u = pl.p === HI_LAYER_PLANE ? this.hilight : null;
     this.imgRows(pl, 0, pl.h, (j, row) => {
       const at = (pl.y0 + j) * vw + pl.x0;
+      if (pl.level) { for (let i = 0; i < pl.w; i++) out[at + i] = levelBlend(row[i], out[at + i], pl.level); return; }   // A-IMGLEVEL-1
       out.set(row, at);
       if (u) this.hilightRow(u, pl, j, out.subarray(at, at + pl.w));   // (in the output: imgRows takes its row again)
     });
@@ -537,6 +550,7 @@ export function compose(v, c) {
     if (hdr[HDR.ASSUMED] & A_HILIGHT_ON_BIT) v.dset(D.HILIGHT_ON, v.dget(D.HILIGHT_ON) + 1);
     k.face = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A19_BIT);
     k.evfLevel = c === EVF_CHANNEL && !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_EVFLEVEL_BIT);
+    k.imgLevel = !!(v.dbg[chanDbg(c, CH.ASSUME_HIGH)] << 8 & A_IMGLEVEL_BIT);
     if (k.face) { hdr[HDR.ASSUMED] |= A19_BIT; v.noteRecord(NOTE.ASSUMED, c, FACE_FIRST, FACE_FMT); }
     else for (let off = FACE_FIRST; off <= FACE_LAST; off += 4) {
       if (k.mw(off / 4)) { k.cerror(E.FEATURE_UNOBSERVED, off, k.m[off / 4], 1, UNW, 0); status = E.FEATURE_UNOBSERVED; }
@@ -576,11 +590,15 @@ export function compose(v, c) {
         if (pl.level) { k.levelPlanes++; k.cnote(NOTE.ASSUMED, R.OSD_PLANC + 4 * (pl.p - P_OSD1), pl.level << 1); }
       }
       else if (pl.fmt === FACE_FMT) k.drawFace(pl);
-      else k.drawImg(pl);
+      else {
+        k.drawImg(pl);
+        if (pl.level) { k.imgLevelDrawn = true; k.cnote(NOTE.ASSUMED, R.IMG_PLANC + 4 * pl.p, pl.level << 1); }
+      }
       hdr[HDR.DRAWN] |= 1 << pl.p;
     }
     // A-EVFLEVEL-1: the composites that drew a plane at an EVF table level (the player's list)
     if (k.levelPlanes) { hdr[HDR.ASSUMED] |= A_EVFLEVEL_BIT; v.dset(D.LEVEL_ASSUMED, v.dget(D.LEVEL_ASSUMED) + 1); }
+    if (k.imgLevelDrawn) { hdr[HDR.ASSUMED] |= A_IMGLEVEL_BIT; v.dset(D.IMG_LEVEL, v.dget(D.IMG_LEVEL) + 1); }   // A-IMGLEVEL-1
   }
   hdr[HDR.ERRORS] = k.errors;
   hdr[HDR.PAL_UNWRITTEN] = k.palUnwritten;

@@ -749,13 +749,14 @@ if (take("HDR bracketing and HDR1 in play")) {
 }
 // Multiple Exposure (test_multiexp.mjs, docs/hle-gaps/4.3.md 4.3.80): two shots of two frames make one file, recorded at
 // the application's Mode 4097 request (S-MULTIEXP), with Auto Gain on E143 too; the setting written without the menu
-// (the first shot's own file) and the mode off (a file a shot) the controls; E146 and E147 each in a process of its own
+// (the first shot's own file) and the mode off (a file a shot) the controls; the live view under the frame's overlay
+// after the first shot (A-IMGLEVEL-1); E146 and E147 each in a process of its own
 if (take("Multiple Exposure in play")) {
-  const { multiUnits, controlSession, pairSession, aloneSession } = await import('../test/test_multiexp.mjs');
+  const { multiUnits, controlSession, pairSession, aloneSession, overlaySession } = await import('../test/test_multiexp.mjs');
   const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_multiexp.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
-  const parts = [multiUnits(), await controlSession(), await pairSession(), await aloneSession()];
+  const parts = [multiUnits(), await controlSession(), await pairSession(), await aloneSession(), await overlaySession()];
   const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)]; }));
-  console.log(`Multiple Exposure in play: the units, the mode off, the pairs, the shot alone ${parts.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  console.log(`Multiple Exposure in play: the units, the mode off, the pairs, the shot alone, the overlay ${parts.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
   [...parts.flatMap((r) => r.bad), ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += parts.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, rc]) => rc !== 0).length;
 }

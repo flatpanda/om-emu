@@ -34,7 +34,7 @@ export const OUTPUT = 0x89000000, DEBUG = 0x89800000, DOORBELL = 0x89810000, STU
 export const CMD_ADVANCE = 1, CMD_RUN_TO_FRAME = 2, CMD_COMPOSE = 3, CMD_CLEAR = 4, CMD_RUN_TO_EVENT = 5;
 export const DBG_ERR_TOTAL = 0x08, DBG_NOTE_TOTAL = 0x0C, DBG_T = 0x10, DBG_LAST_RESULT = 0x1C, DBG_ARG0 = 0x20;
 export const DBG_EVENT_SOURCES = 0x30, DBG_HIST_ZERO_READS = 0x34, DBG_HIST_ASSUMED = 0x38, DBG_HIST_KEPT_READS = 0x3C, DBG_CHAN = 0x40, DBG_HDR = 0x100, DBG_LEVEL_ASSUMED = 0x140, DBG_HILIGHT_OFF = 0x144, DBG_HILIGHT_ON = 0x148, DBG_PLANE = 0x180, DBG_ERR_RING = 0x400, DBG_NOTE_RING = 0x1000;
-export const CH_ASSUME = 0x38, CH_VIEW = 0x39, DBG_FLAGS = 0x4000, DBG_FLAGS_SIZE = 0x1400, ERR_SLOTS = 64, NOTE_SLOTS = 512;
+export const CH_ASSUME_HIGH = 0x36, CH_ASSUME = 0x38, CH_VIEW = 0x39, DBG_FLAGS = 0x4000, DBG_FLAGS_SIZE = 0x1400, ERR_SLOTS = 64, NOTE_SLOTS = 512;
 export const ERRORS = ['NONE', 'REG_UNKNOWN', 'WIDTH', 'MIRROR_WRITE', 'MIRROR_LIVE', 'RO_WRITE', 'DEBUG_CPU_WRITE',
   'DOORBELL', 'NOT_LATCHED', 'FIELD_MODE', 'WINDOW', 'MIX_UNOBSERVED', 'PLANC_UNOBSERVED', 'FMT_UNMODELLED',
   'SPOS_UNMODELLED', 'DMA_FIELD', 'DMABN_SHORT', 'DMA_RANGE', 'RSZ_UNMODELLED', 'PEAK_BC', 'BG_FIELD', 'OSDCP2_FIELD',
@@ -189,12 +189,13 @@ const LV_FROM_AREA_K3 = [1920, 1080], LV_STRIDE_K3 = 2 * LV_FROM_AREA_K3[0];
 export const TH_REQUEST_SIZE = 224;
 export const MM_UNALLOCATED = new Map([[0x08010004, 'MM handle -> address: bank element not allocated in the lab (observed, not decoded)'],
   [0x08010005, 'MM handle -> address: bank element not allocated in the lab (observed, not decoded)']]);
-export const A19_BIT = 4, A20_BIT = 8, A_VSCHIST3_BIT = 16, A_EVFLEVEL_BIT = 32, A_HILIGHT_OFF_BIT = 64, A_HILIGHT_ON_BIT = 128;
+export const A19_BIT = 4, A20_BIT = 8, A_VSCHIST3_BIT = 16, A_EVFLEVEL_BIT = 32, A_HILIGHT_OFF_BIT = 64, A_HILIGHT_ON_BIT = 128, A_IMGLEVEL_BIT = 256;
 export const OPT_IN = { A15: 'CTRL3 = 0x41, as left by the live-view setup (0x501e04b7(ch, 0) ORs 0x40 into the v1.9 value 1 in progressive scan), does not change the composite of the latched bank',
   A19: 'IMG3 with format 2 and PLANC 0x1000, 0x1100 or 0x1074 (bit 12, the format setter\'s per-pixel alpha bit, with the level field at 0, at A7\'s full 128 or at 58, the EVF face layer\'s transmittance 70 that api_disp 0x503e69b8 sets under camapp 3; the face/AF frame plane CPU 3\'s DISP_FRAME draws, A(0x501dcb1a) setup) is rows of 8-bit indices, nearest-neighbour scaled by its resize steps (output pixel i of row j takes source column floor(i * sh / 4096) of source row floor(j * sv / uv): one per pixel on the TFT, each twice on the EVF, sh = sv = 2048); index 0 leaves the pixel below, 1..7 replace it with the YCbCr word at +0xD00 + 4 * index (Cr << 16 | Cb << 8 | Y, as the channel setup A(0x501db1b4) converts the frame colours of A(0x51016e3e)); +0xD00..+0xD1C then do not change the composite otherwise',
   A20: 'HILIGHT1 (+0x5D0) written 0 shows what HILIGHT1 unwritten shows (A13): highlight and shadow off; its setters only read-modify-write bit 0 (the layer) and bits 0x330 (the two modes) (D)',
   'A-HILIGHT-1': 'the highlight unit\'s registers HIAREA1-3, HIBC and HILIGHT2-4 leave the composite unchanged while HILIGHT1 is written 0, the highlight\'s and the shadow\'s mode off: DISPLAY cmd 7 writes them before cmd 8 sets a mode, and the end, cmd 8 with both modes off, leaves them written (D: A(0x501e1ac2), A(0x501e1b8f)); that the chip looks at none of them then is I',
   'A-HILIGHT-2': 'the highlight unit on (HILIGHT1 [9:8] the highlight\'s and [5:4] the shadow\'s mode: 1 steady, 2 blinking), its registers in the forms of their writers: inside HIAREA the IMG1 pixels whose Y is at or above the highlight\'s level (HILIGHT2 [15:8], 192 + the byte / 4) show HILIGHT3\'s colour and those at or below the shadow\'s ([7:0] / 4) HILIGHT4\'s, under the planes above; a blinking mode shows them for HIBC frames of the channel\'s count and not for the next HIBC (D: the modes, the levels, the colours, the period; I: Y as the level compared, the whole replacement, the layer 0 as IMG1, the blink\'s phase)',
+  'A-IMGLEVEL-1': 'IMG2 at a PLANC of 2 x a level 1..127 is blended over the planes below it by level / 128 (D: the level is 128 - the image request\'s img_trans; I: the curve); any other PLANC but 0x100 stays PLANC_UNOBSERVED',
   'A-VSCHIST-3': 'the histogram unit\'s registers (HIST1, HISTAREA1-3, HIST2, HIST3) written in the forms of their only writers (the set-up A(0x501e127f), A(0x501e1488), the start A(0x501e14a4)) leave the mixer output unchanged: the unit is a measurement the CPU reads back (bins at +0x4000) and the histogram shown is drawn by CPU 2 into a GUI layer from them (D, X); that the unit adds nothing to the output is I',
   'A-EVFLEVEL-1': 'on the EVF (channel 1) an OSD plane whose PLANC is 2 x a level below 128 of the EVF level table A(0x602ae4b4) (126 .. 38: the brightness steps\' OSD levels, 101 at +-0 and 89 the menu\'s dim among them) shows its palette colours scaled toward black by level / 128, each pixel still blended by its own tra: the level is the OSD\'s own brightness, not its opacity (I: only the EVF\'s brightness path writes it, trading it against the panel\'s byte; the TFT\'s brightness writes none; DISPLAY cmd 5 / 6 name the IMG field a transmittance); any other level, plane or channel stays PLANC_UNOBSERVED' };
 // ASSUMPTIONS and STAND_INS_M8: the texts write_outputs records (checks/lib/png.mjs)
@@ -426,8 +427,13 @@ export class VscDebug {
   }
   // Lab plane view (not a hardware claim): only the planes of mask (bit p = PLANES[p]) are composited.
   set_view(c, mask) { this.sim.write(DEBUG + DBG_CHAN + 0x40 * c + CH_VIEW, new Uint8Array([mask & 0x3F])); }
-  set_assume(c, bits) { this.sim.write(DEBUG + DBG_CHAN + 0x40 * c + CH_ASSUME, new Uint8Array([bits])); }
-  assumed(c) { return this.sim.read(DEBUG + DBG_CHAN + 0x40 * c + CH_ASSUME, 1)[0]; }
+  // (the assumptions past the byte's eight in the byte CH_ASSUME_HIGH)
+  set_assume(c, bits) {
+    const at = DEBUG + DBG_CHAN + 0x40 * c;
+    this.sim.write(at + CH_ASSUME, new Uint8Array([bits]));
+    if (bits >>> 8 !== this.sim.read(at + CH_ASSUME_HIGH, 1)[0]) this.sim.write(at + CH_ASSUME_HIGH, new Uint8Array([bits >>> 8]));
+  }
+  assumed(c) { const at = DEBUG + DBG_CHAN + 0x40 * c; return this.sim.read(at + CH_ASSUME, 1)[0] | this.sim.read(at + CH_ASSUME_HIGH, 1)[0] << 8; }
   time() { const b = this.sim.read(DEBUG + DBG_T, 8); return u32(b, 0) + u32(b, 4) * 4294967296; }
   _ring(totalOffset, base, slots, size) {
     const total = this.u32(totalOffset), recs = [];
@@ -1547,10 +1553,10 @@ export class DisplayLab extends OsdLab {
     return sends;
   }
   // Opt-in assumptions in the VSC model's debug window: A15, A19, A20, A-VSCHIST-3, A-EVFLEVEL-1 (which acts on
-  // channel 1 alone), A-HILIGHT-1 and A-HILIGHT-2.
+  // channel 1 alone), A-HILIGHT-1, A-HILIGHT-2 and A-IMGLEVEL-1.
   assume(name, on, channels = [1, 2]) {
     const bit = { A15: 1, A19: A19_BIT, A20: A20_BIT, 'A-VSCHIST-3': A_VSCHIST3_BIT, 'A-EVFLEVEL-1': A_EVFLEVEL_BIT,
-      'A-HILIGHT-1': A_HILIGHT_OFF_BIT, 'A-HILIGHT-2': A_HILIGHT_ON_BIT }[name];
+      'A-HILIGHT-1': A_HILIGHT_OFF_BIT, 'A-HILIGHT-2': A_HILIGHT_ON_BIT, 'A-IMGLEVEL-1': A_IMGLEVEL_BIT }[name];
     if (bit === undefined) throw new ValueError(`unknown opt-in assumption ${name}`);
     for (const c of channels) this.vsc.set_assume(c, (this.vsc.assumed(c) & ~bit) | (on ? bit : 0));
     if (on) this.assumptions_in_use.add(name);

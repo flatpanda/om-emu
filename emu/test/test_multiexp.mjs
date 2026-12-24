@@ -8,11 +8,16 @@
 //                   second file. With Auto Gain the frames weigh a half each: a single picture's brightness
 //   aloneSession    the setting written without the menu: the application asks for the first shot's own file, and the
 //                   next two shots make one
+//   overlaySession  after the first shot's rec view the live view is shown again under the overlay plane the application
+//                   sets for the frame (IMG2PLANC 0x4e, level 39): each pixel the two planes' at 39 / 128
+//                   (A-IMGLEVEL-1). Control: without the assumption the composite is refused (PLANC_UNOBSERVED), as
+//                   it was when the display stayed on the black rec view
 //   controlSession  the mode off: two shots, two files, neither stand-in in use
-//   node emu/test/test_multiexp.mjs [units|pair|alone|control]       (OM_EMU_MODEL=E146 or E147)
+//   node emu/test/test_multiexp.mjs [units|pair|alone|overlay|control]       (OM_EMU_MODEL=E146 or E147)
 import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { gainFields, sourceGain, combineFrames, COMBINE, GAIN_ONE } from '../src/lab/multiexp.mjs';
+import { levelBlend } from '../src/dev/vsccompose.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
 
@@ -33,6 +38,7 @@ export function multiUnits() {
   }
   ok(/0 places/.test(gainFields(image()).skip) && /2 places/.test(gainFields(image(form(3, 2, true), form(3, 2, true))).skip), 'no place, or two: refused');
   ok(sourceGain({ frames: 2, auto: 0 }) === GAIN_ONE && sourceGain({ frames: 2, auto: 1 }) === GAIN_ONE / 2 && sourceGain({ frames: 3, auto: 1 }) === 680, 'the gains: 1.0 without Auto Gain, 256 / frames (whole) x 8 with it');
+  ok(levelBlend(0xC04020, 0x8080C8, 64) === 0xA06074 && levelBlend(0xFFFFFF, 0, 39) === 0x4E4E4E && levelBlend(0, 0x123456, 1) === 0x123455, `A-IMGLEVEL-1's blend: ${[levelBlend(0xC04020, 0x8080C8, 64), levelBlend(0xFFFFFF, 0, 39), levelBlend(0, 0x123456, 1)].map((v) => v.toString(16))}`);
   // 4 x 1 frames: grey levels, then colours
   const row = (...v) => [4, 1, [Uint8Array.from(v)]], grey = (y) => row(y, 128, y, 128, y, 128, y, 128), px = (f) => [...f[2][0]];
   const near = (a, b, d = 1) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= d);
@@ -73,7 +79,7 @@ async function open(settings, menu = true) {
   pl.run_input({ type: 'scene', change: { liveview: true } });
   idle(400);
   const shot = () => { const n = asked.length; key('s1', 'down'); idle(700); key('s2', 'down'); idle(300); key('s2', 'up'); key('s1', 'up'); idle(2500); return { files: ca.images.length, asked: asked.slice(n) }; };
-  return { pl, s, lab, ca, shot };
+  return { pl, s, lab, ca, shot, idle };
 }
 // the mean luma of each picture's file on the card
 function lumas(x) {
@@ -130,6 +136,36 @@ export async function pairSession() {
   return { checks: t.checks, bad: t.bad };
 }
 
+export async function overlaySession() {
+  const t = tester(), { ok } = t, tag = 'the overlay after the first of 2 frames', TFT = 2, PLANC = 0x4E, IMG2PLANC = 0x624, IMG1 = 1, IMG2 = 2;
+  let x = null;
+  try {
+    x = await open([[FRAMES, 2]]);
+    const { lab, s, pl } = x, vsc = lab.vsc, bank = lab.sim.m.devices.vsc.ch[TFT].m;
+    x.shot();
+    x.idle(1500);                                                                // (the rec view, 3 s, is over)
+    ok(vsc.bank(TFT).get('IMG2PLANC') === PLANC, `${tag}: IMG2 at the application's level: 0x${vsc.bank(TFT).get('IMG2PLANC')?.toString(16)}`);
+    const compose = (view) => { vsc.set_view(TFT, view); try { return lab.compose('tft', false); } finally { vsc.set_view(TFT, 0x3F); } };
+    const errs = (c) => c.errors.filter((e) => e.name !== 'PAL_UNWRITTEN').map((e) => e.name);
+    const all = compose(0x3F), below = compose(IMG1), both = compose(IMG1 | IMG2);
+    bank[IMG2PLANC / 4] = 0x100;                                                  // (IMG2's own pixels)
+    const above = compose(IMG1 | IMG2);
+    bank[IMG2PLANC / 4] = PLANC;
+    ok(all.status === 'NONE' && !errs(all).length && (all.header.drawn & 3) === 3 && all.header.assumed & 0x100, `${tag}: composed, both image planes drawn: ${all.status} ${errs(all)} ${all.header.drawn} ${all.header.assumed}`);
+    const want = below.words.map((b, i) => (above.words[i] === b ? null : levelBlend(above.words[i], b, PLANC / 2)));
+    const differ = both.words.filter((w, i) => want[i] !== null && w !== want[i]).length, mixed = want.filter((w) => w !== null).length;
+    ok(mixed > 100000 && differ === 0, `${tag}: ${mixed} pixels are the planes' at ${PLANC / 2} / 128: ${differ} are not`);
+    ok(new Set(below.words).size > 100 && s.scene_covered() === null, `${tag}: the live view below it: ${new Set(below.words).size} colours`);
+    ok(pl.stand_ins_in_use().includes('A-IMGLEVEL-1'), `${tag}: A-IMGLEVEL-1 in use`);
+    lab.assume('A-IMGLEVEL-1', false, [TFT]);
+    const off = compose(0x3F);
+    lab.assume('A-IMGLEVEL-1', true, [TFT]);
+    ok(errs(off).join() === 'PLANC_UNOBSERVED' && !(off.header.drawn & IMG2), `${tag}, without the assumption: refused: ${errs(off)}`);
+  } catch (e) { t.bad.push(`${tag}: ${e.message.slice(0, 600)}`); t.checks++; }
+  x?.pl.close_session();
+  return { checks: t.checks, bad: t.bad };
+}
+
 export async function aloneSession() {
   const t = tester(), { ok } = t, tag = '2 frames written without the menu';
   let x = null;
@@ -144,8 +180,8 @@ export async function aloneSession() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const parts = { units: multiUnits, control: controlSession, pair: pairSession, alone: aloneSession }, which = process.argv[2] ?? 'all';
-  if (which !== 'all' && !parts[which]) { console.error(`test_multiexp.mjs: ${which}: not units, pair, alone or control`); process.exit(2); }
+  const parts = { units: multiUnits, control: controlSession, pair: pairSession, alone: aloneSession, overlay: overlaySession }, which = process.argv[2] ?? 'all';
+  if (which !== 'all' && !parts[which]) { console.error(`test_multiexp.mjs: ${which}: not units, pair, alone, overlay or control`); process.exit(2); }
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     const r = await parts[k]();

@@ -708,6 +708,18 @@ if (take("Silent Single")) {
   [...ss.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += ss.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// no body IS fault after a shot (test_isfault.mjs, S-TAKEBC's command 23, docs/hle-gaps/4.7.md 4.7.58): BC's fault byte,
+// the panel's S-IS status and its picture before and after S2, the control bc23-native with the fault and the same
+// file; E146 and E147 each in a process of its own
+if (take("no body IS fault after a shot")) {
+  const { isFaultSession } = await import('../test/test_isfault.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_isfault.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const fs1 = await isFaultSession();
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n')]; }));
+  console.log(`no body IS fault after a shot, with a control: ${fs1.checks - fs1.bad.length}/${fs1.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...fs1.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += fs1.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // a burst drive's S2 with TAKE_PROXY native (test_takeproxy.mjs, H-TAKEPROXY and S-UHSCAP, docs/hle-gaps/4.3.md 4.3.72):
 // SH1 set through the drive's group, S2 held: several pictures with their files, TAKE_PROXY's own reply to TAKE_MAIN's
 // command 0x80000000, TAKE_MAIN back in state 0, then a single shot; the control no-takeproxy stops at that request; Pro

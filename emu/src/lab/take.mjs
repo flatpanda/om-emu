@@ -155,9 +155,10 @@
 //   S-TAKEBC    BC's API 0x5013e7be (the record's u16 command, its +4 a completion, its +12 a parameter) from TAKE_MAIN
 //               with command 7, which StlRdy2's path sends at 0x503b2c32 (the record 0x62a4b274: {7, the completion 0x503b994e, ..,
 //               the parameter}, 0x503b2c12..0x503b2c2c) (token 55, which
-//               clears StlRdy2's pending bit 0x20000 at 0x503b69da): not run (BC's driver 0x50145f7b does not run in
-//               the lab); after the step the completion with the status 0 and the record, as BC's completion
-//               0x5013ebee calls it (`calls (a1)` with a0 the record and d0 its u16 status, 0x5013efcb..0x5013efda).
+//               clears StlRdy2's pending bit 0x20000 at 0x503b69da): not run (BC's driver 0x50145f7b was never
+//               started in the lab and has no IS controller to talk to); after the step the completion with the
+//               status 0 and the record, as BC's completion 0x5013ebee calls it (`calls (a1)` with a0 the record and d0
+//               its u16 status, 0x5013efcb..0x5013efda).
 //               What BC's completion writes into the parameter for command 7 first (0x5013ec34..) is not written (I).
 //               BC's other commands from TAKE's tasks, and command 7 from another task, run natively
 // StlTake to StlEnd2 (docs/hle-gaps/4.1.md 4.1.33, round 2; with take_still): StlTake sets its pending words (0x62a3f03c..0x62a3f048,
@@ -177,13 +178,16 @@
 //               and command 25 with token 62, HsContTake's between two pictures of Focus BKT and Focus Stacking
 //               (0x503b4f0f..0x503b4f45), the same way: its handler 0x503b75d5 clears the pending bit 0x800000 and
 //               returns the reply's status (docs/hle-gaps/4.3.md 4.3.74)
-//               (BC's API commands 10 and 23, which the capture's slots give, 0x503b2d4a -> token 56 and 0x503b2d26 ->
-//               token 60, run natively: BC's driver refuses them, logging 0x2d000403 and 0x2d000001, and completes
-//               them; X. Answered with status 0 instead, the shot's record lookup 0x503afc3e logged 0x25000402 and
-//               the sequence lost its standby: BC's results in the parameter matter, I)
+//               (BC's API command 10, which the capture's slot gives, 0x503b2d4a -> token 56, runs natively: BC's
+//               driver is in state 0, not 4, logs 0x2d000403 and completes it with status 0; X)
 //   S-TAKEBC    also BC_EXEC command 2's driver completion: BC's command-2 handler
 //               (0x5014009f -> 0x501400bc) puts the parameter's word 0 into the record it hands BC's driver, and
 //               StlTake's is 0x503b2ce8, which posts mailbox token 59 and reads no argument: called after the reply
+//               and BC's API command 23 of the capture's slot (0x503b2d26, no parameter, only a status for token 60),
+//               with status 0 as command 7, but as the slot returns (docs/hle-gaps/4.7.md 4.7.58). Natively BC's
+//               driver finds the IS controller's pin 169 low, as the lab has no such controller, and gives 0x8221;
+//               BC's error routine then sets its fault byte for the session and the panel's status has the bit
+//               0x8000: S-IS Auto in orange (X). The mutant bc23-native is that
 //   S-TAKEAE    also TAKE_EXPOSE 0x601's callback: StlTake's 0x601 (sent at 0x503b7153, the parameter 0x62a4b654:
 //               +45 1, +48 the callback 0x503b7176, which posts TAKE_POST token 84) runs natively; TAKE_EXPOSE keeps the
 //               callback (0x505940e7..0x505940f3) and calls it through 0x5059448b at once only where its still state
@@ -400,7 +404,8 @@ const STILL = {
     frame: [[0xB00, 1], [0x500, 1], [0xB00, 2], [0x500, 2], 'completion'], step: [0x100, 0x8000] },
   sync: { [A(0x503B9314)]: 'request 7 of type 2, 3, 9 or 10 (0x503b92c5)', [A(0x503B92B3)]: 'request 137 (0x503b928e)' },
   // and 50, the frame's exposure figures a burst's frame end asks for (0x506ddec0, UHS_E143's comment)
-  bc_from: { [A(0x503B2C39)]: 7, [A(0x506DDF02)]: 50 },   // S-TAKEBC's command by its call's return (10 and 23 natively: the header's StlTake paragraph)
+  // S-TAKEBC's command by its call's return (10 natively, 23 since 4.7.58: the header's StlTake paragraph)
+  bc_from: { [A(0x503B2C39)]: 7, [A(0x506DDF02)]: 50, [A(0x503B2D26) + 0x21]: 23 },
   bc_exec: [{ queue: 0x09, command: 2, token: 58, callback: true }, { queue: 0x09, command: 25, token: 61 },
     { queue: 0x09, command: 25, token: 62 }],   // (62: Focus BKT's and Focus Stacking's, docs/hle-gaps/4.3.md 4.3.74)
   // TAKE_EXPOSE 0x601: its handler, the parameter's +45 and +48, TAKE_EXPOSE's still state (3: the handler calls the
@@ -601,6 +606,7 @@ export class TakeProbe {
     this.next_caps = [];                                  // a series' further ones (SERIES.next), {q, t_ns}
     this.prepros = 0;                                     // S-RECPREPRO's answers so far
     this.bc_answers = [];                                 // S-TAKEBC's answers {command, record, t_ns}
+    this.bc_due = null;                                   // its completions due as the pending item's call returns (deliver)
   }
   queue_word(n) { const b = this.lab.sim.read(TAKE_E143.queue_words + 2 * (n - 1), 2); return b[0] | b[1] << 8; }
   name(q) {
@@ -881,7 +887,8 @@ export class TakeProbe {
   // after the step (CamApp.pump): the answers TAKE waits for, each followed by a settle
   deliver() {
     const a = this.pending.shift();
-    a.run();
+    this.bc_due = [];                                    // (take_bc's command 23, asked by a capture slot this item calls)
+    try { a.run(); for (const run of this.bc_due) run(); } finally { this.bc_due = null; }
     this.log.push(['answer', a.what]);
     this.s.settle(`S-TAKEREQ ${a.what}`);
     a.then?.();                                          // (S-TAKEPIC's next event, still_events)
@@ -1265,18 +1272,24 @@ export class TakeProbe {
   pixshift_merge(q, w, from) {
     if (this.name(q) === 'ISEQ_MAIN') throw new TakeError(`High Res Shot: TAKE_MAIN hands a frame to the pixel-shift merge (ISEQ_MAIN, queue 0x${q.toString(16)}, [${w.map(h8).join(' ')}] from ${h8(from)}), which the lab does not run: no picture is written (docs/hle-gaps/4.3.md 4.3.75)`);
   }
-  // S-TAKEBC: BC's API (a0 the record) from STILL.bc_from's call (StlRdy2's 7): not run; after the step its completion
-  // (+4) with the status 0 and the record. Anything else natively
+  // S-TAKEBC: BC's API (a0 the record) from STILL.bc_from's call (StlRdy2's 7, the capture slot's 23): not run; after
+  // the step (23: as the slot returns) its completion (+4) with the status 0 and the record. Anything else natively
   take_bc(h, r) {
     const lab = this.lab, rec = r.a0 >>> 0, b = lab.sim.read(rec, 2), command = b[0] | b[1] << 8, task = this.tids ? this.task() : null;
     // (by the call's return: commands 10 and 23 come from the capture request's slots, which cam.c's notifier calls
-    // outside TAKE_MAIN; the mutant no-takebc: test_take_native.mjs still's control)
-    if (STILL.bc_from[disasm(r.mdr)] !== command || this.s.opts.mutant === 'no-takebc') return lab.passthrough(r);
+    // outside TAKE_MAIN; the mutants no-takebc: test_take_native.mjs still's control; bc23-native: test_isfault.mjs's)
+    const mutant = this.s.opts.mutant;
+    if (STILL.bc_from[disasm(r.mdr)] !== command || mutant === 'no-takebc' || (mutant === 'bc23-native' && command === 23)) return lab.passthrough(r);
     const cb = lab.sim.u32(rec + 4) >>> 0;
     if (!cb) throw new TakeError(`S-TAKEBC: TAKE's BC command ${command} at ${h8(rec)} from ${where(r.mdr)} has no completion`);
-    this.pending.push({ what: `S-TAKEBC: BC's command ${command} completion ${h8(disasm(cb))}(0, record)`, run: () => lab.calls(disasm(cb), { d0: 0, a0: rec }, undefined, undefined, LIMIT) });
+    const run = () => lab.calls(disasm(cb), { d0: 0, a0: rec }, undefined, undefined, LIMIT);
+    // the slot's command: once the slot has returned and before TAKE_MAIN runs; BC's driver completes it 3.6 us after
+    // the request (X). After the settle instead, token 24 comes before 61 and 70, the record lookup 0x503afc3e logs
+    // 0x25000402 and PLAY's work buffer then lies past the bank the lab backs: the shot kept its buffers (X; why, I)
+    if (command === 23 && this.bc_due) this.bc_due.push(run);
+    else this.pending.push({ what: `S-TAKEBC: BC's command ${command} completion ${h8(disasm(cb))}(0, record)`, run });
     this.bc_answers.push({ command, record: rec, t_ns: lab.lab_time() });
-    this.record({ task: task ?? 'TAKE_MAIN (a capture slot)', queue: null, name: `BC API command ${command}`, command, parameter: lab.sim.u32(rec + 12) >>> 0, token: null, sync: false, from: disasm(r.mdr), via: `BC ${h8(STILL.bc_api)}`, answer: `S-TAKEBC: not run; its completion ${h8(disasm(cb))} with status 0 after the step` });
+    this.record({ task: task ?? 'TAKE_MAIN (a capture slot)', queue: null, name: `BC API command ${command}`, command, parameter: lab.sim.u32(rec + 12) >>> 0, token: null, sync: false, from: disasm(r.mdr), via: `BC ${h8(STILL.bc_api)}`, answer: `S-TAKEBC: not run; its completion ${h8(disasm(cb))} with status 0 after the ${command === 23 && this.bc_due ? 'slot' : 'step'}` });
     h.finish(r, { d0: 0 });
   }
 

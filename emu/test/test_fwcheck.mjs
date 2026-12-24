@@ -37,7 +37,9 @@
 //                   2026-12-23, not in bin/test.mjs)
 //   node emu/test/test_fwcheck.mjs [--units] [--session] [--quick] [--bin FILE]
 //     --quick     without the whole files (22 s of CPU each)
-//     --bin FILE  only this: the validator's answer to a .BIN of the user's, for OM_EMU_MODEL's camera
+//     --bin FILE  only this: the validator's answer to a .BIN of the user's, for OM_EMU_MODEL's camera; exit status 0
+//                 only where its checks pass and it takes a block; 1 for an error code, an empty file, a file with no
+//                 block it knows and one its code stops on
 import fs from 'node:fs';
 import path from 'node:path';
 import * as F from '../src/fw/olyfw.mjs';
@@ -189,6 +191,22 @@ export async function openChecker() {
   return { verdict, entry, close: () => lab.close() };
 }
 
+// --bin: what is said of the user's file, {text, code (the exit status)}. The splitter gives an empty file no block, so
+// the validator finds nothing wrong with it: refused here, not passed on. Bytes that are no blocks can fill the
+// validator's rows (d3 0, as for 32 blocks in fwcheckSession) or stop its code (0xff bytes: a length past the memory)
+export function binAnswer(C, model, name, u8) {
+  if (u8.length === 0) return { text: `${name}: refused: the file is empty`, code: 1 };
+  let r;
+  try { r = C.verdict(u8, { d3: 0 }); } catch (e) {
+    if (e instanceof TypeError || e instanceof ReferenceError) throw e;     // a bug, not the firmware's stop
+    return { text: `${name}: no answer: ${model}'s updater stops on it: ${e.message.split('\n')[0].slice(0, 300)}`, code: 1 };
+  }
+  // a file of zeros is 32 blocks of length 0 of no known type to it: each sum is 0, and an unknown type is only printed
+  const took = r.prints.some((l) => / Gets\b/.test(l)), prints = [...new Set(r.prints)];
+  const what = r.code ? '' : took ? ' (its checks pass; the flash write and the boot are not run)' : ', but it took none of the blocks for one it writes (no "Gets" line)';
+  return { text: `${name}: ${model}'s updater answers ${h4(r.code)}${what}\n   ${prints.join('\n   ')}`, code: r.code || !took ? 1 : 0 };
+}
+
 // The model's .BIN: its pinned place, else $OM_FW_DIR's; null when it is not here
 async function binOf(info) {
   const { binPin } = await import('../host/blobs.mjs');
@@ -293,6 +311,12 @@ export async function fwcheckSession({ quick = false } = {}) {
       }
     }
     if (MODEL === 'E143') modeZero(C, check, block, good);
+    // --bin's words for files that are no update at all (the 0xff file stops the firmware's code: last on this lab)
+    for (const [what, u8, code, text] of [['a good block', good, 0, / answers 0x0000 \(its checks pass;/], ['an empty file', new Uint8Array(0), 1, /: refused: the file is empty$/],
+      ['a file of zeros', new Uint8Array(0x100000), 1, / answers 0x0000, but it took none of the blocks/], ['a file of 0xff', new Uint8Array(0x200000).fill(0xff), 1, /: no answer: E\d+'s updater stops on it: /]]) {
+      const a = binAnswer(C, MODEL, 'X.BIN', u8);
+      check(a.code === code && text.test(a.text), `--bin, ${what}: ${a.code}, ${a.text.slice(0, 300)}`);
+    }
   } finally { C.close(); }
   return { bad, checks: t.checks, not_run, notes };
 }
@@ -320,9 +344,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const has = (o) => process.argv.includes(o), bin = process.argv.indexOf('--bin');
   if (bin >= 0) {
     const file = process.argv[bin + 1], C = await openChecker(), { MODEL } = await import('../src/fw/model.mjs');
-    const r = C.verdict(new Uint8Array(fs.readFileSync(file)));
-    console.log(`${file}: ${MODEL}'s updater answers ${h4(r.code)}${r.code ? '' : ' (its checks pass; the flash write and the boot are not run)'}\n   ${r.prints.join('\n   ')}`);
-    process.exit(r.code ? 1 : 0);
+    const a = binAnswer(C, MODEL, file, new Uint8Array(fs.readFileSync(file)));
+    console.log(a.text);
+    process.exit(a.code);
   }
   let failed = 0;
   if (has('--units') || !has('--session')) {

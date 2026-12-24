@@ -748,20 +748,29 @@ if (take("HDR bracketing and HDR1 in play")) {
   bad += parts.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, rc]) => rc !== 0).length;
 }
 // Focus BKT on TAKE_MAIN's still states (test_focusbkt.mjs, docs/hle-gaps/4.3.md 4.3.74): BC_EXEC command 25 with token
-// 62 answered, the next picture's still request, REC_EXEC_MAIN's command 19 and the first picture, then the stop
-// by name before the second one; the mutant no-bkt62 stops at the BC_EXEC request; E146 and E147 each in a
-// process of its own
+// 62 answered, the next picture's still request, REC_EXEC_MAIN's command 19, then three pictures at three focus
+// positions of the lens and a series that ends at the far end of its range (docs/hle-gaps/4.4.md 4.4.15); the mutants
+// no-bkt62, lens-stuck and no-focusplan stop before the second picture; E146 and E147 each in a process of its own
 if (take("Focus BKT's series to its second frame")) {
   const { focusBktSession } = await import('../test/test_focusbkt.mjs');
-  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_focusbkt.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_focusbkt.mjs', import.meta.url).pathname, 'bkt'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   const fb = await focusBktSession();
   const others = await Promise.all(runs.map(async ([m, p]) => {
     const r = await p;
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
-  console.log(`Focus BKT's series to its second frame: ${fb.checks - fb.bad.length}/${fb.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  console.log(`Focus BKT's series: ${fb.checks - fb.bad.length}/${fb.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
   [...fb.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += fb.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
+// Focus Stacking (test_focusbkt.mjs focusStackSession, docs/hle-gaps/4.4.md 4.4.15): eight pictures at the plan's eight
+// focus positions, then the stop by name at the merge's record request; and S-LENSMCU's focus group, no firmware
+if (take('Focus Stacking to its merge')) {
+  const { focusStackSession, focusLensUnit } = await import('../test/test_focusbkt.mjs');
+  const u = focusLensUnit(), fs = await focusStackSession();
+  console.log(`Focus Stacking to its merge: ${fs.checks - fs.bad.length}/${fs.checks}; the lens's focus group ${u.checks - u.bad.length}/${u.checks}`);
+  [...u.bad, ...fs.bad].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + fs.bad.length;
 }
 // High Res Shot from the REC key (test_highres.mjs, docs/hle-gaps/4.3.md 4.3.75): TAKE_EXEC 18 is TAKE_MAIN's, and the
 // session ends by name at the pixel-shift merge with no picture; controls: the request not noted (the mutant

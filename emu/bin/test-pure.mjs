@@ -217,6 +217,7 @@ import { magnifyUnits } from '../test/test_magnify.mjs';
 import { sessionCliUnits } from '../test/test_session_cli.mjs';
 import { sessTokenUnits } from '../test/test_sesstokens.mjs';
 import { livehistUnits } from '../test/test_livehist.mjs';
+import { playHistUnits } from '../test/test_playinfo.mjs';
 import { resPatchUnits } from '../test/test_respatch.mjs';
 import { debugCpu2Units } from '../test/test_debug_cpu2.mjs';
 import { coreInspectUnits } from '../test/test_coreinspect.mjs';
@@ -383,8 +384,9 @@ report('the address tables\' gate: every E143 address of src/ ported on every bo
 report('E147 AEL/AFL (0x120b) control wiring, H-ADINIT on E143, E146 and E147, and envVar helper', magnifyUnits());
 report('session CLI --cpu2 / --camapp / --play-native options (bin/session.mjs, host/session.mjs)', sessionCliUnits());
 report('the session\'s touch:, scene:, usb:, hdmi: and second-slot tokens, the pages\' rows of the two ports (test_sesstokens.mjs)', sessTokenUnits());
-report('resource-block (0101) patch extraction, diff and summary (src/fw/respatch.mjs)', resPatchUnits());
 report('the live view\'s histogram: its scale and bins (src/dev/vsccompose.mjs; test_livehist.mjs)', await livehistUnits());
+report('playback\'s histogram: the picture in the box, the request (src/lab/playhist.mjs; test_playinfo.mjs)', await playHistUnits());
+report('resource-block (0101) patch extraction, diff and summary (src/fw/respatch.mjs)', resPatchUnits());
 report('live debug API cpu2 inspection op (src/debug/live.mjs)', debugCpu2Units());
 report('the native cores in the debug API: the core op, probes that name a core (src/debug/, src/core/cores.mjs)', await coreInspectUnits());
 report('browser player cpu2 / camapp / play_native URL args and session text (web/args.mjs, web/ui.mjs)', webArgsUnits());

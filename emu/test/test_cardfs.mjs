@@ -36,7 +36,7 @@
 //                   and on the card it saved; its refusals before the server starts)
 //   node emu/test/test_cardfs.mjs [--session]
 import { SdCard, SECTOR, cardImage, cardFromImage, cardSectors } from '../src/lab/sdcard.mjs';
-import { openCardFs, cardDevice, cardPut, withCardFiles, fatStamp, shortName, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
+import { openCardFs, cardDevice, cardPut, cardFile, withCardFiles, fatStamp, shortName, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
 import { FatVolume } from '../refs/fat.mjs';
 import { ExfatVolume } from '../refs/exfat.mjs';
 import { openVolume } from '../refs/volume.mjs';
@@ -215,6 +215,19 @@ export function cardfsUnits() {
   const back = cardFromImage(cardImage(card)), cv = openVolume((lba, n) => back.read(lba, n));
   ok(res.length === 2 && same(cv.data(cv.find('OM3MOD/LOOKS.BIN')), bytes(1000)) && cv.find('OM3MOD/DEBUG.TXT')?.size === 5 && cv.check().length === 0 && card.writes === writes && card.take_dirty() && [...card.data.values()].every((s) => s.some((b) => b)),
     'cardPut on a card: read back through its saved image, consistent, its command counters untouched, its dirty flag set (a session saves it), no zero sector stored');
+  // get: a file's bytes over several clusters on both volumes, nothing written; what is no file refused
+  const changed = card.take_dirty();
+  for (const [name, w] of [['FAT32', openCardFs(cardDevice(card))], ['exFAT', openCardFs(diskDevice(buildExfat()))]]) {
+    w.put('GET/LONG.BIN', bytes(200001, 3)); w.put('GET/NONE.BIN', bytes(0));
+    ok(same(w.get('GET/LONG.BIN'), bytes(200001, 3)) && w.get('\\GET\\NONE.BIN').length === 0 && throwsLike(() => w.get('GET/MISSING.BIN'), /no such file/) && throwsLike(() => w.get('GET'), /a directory/),
+      `${name}: get returns a file's bytes, refuses a missing file and a directory`);
+  }
+  card.take_dirty();
+  ok(!changed && same(cardFile(card, 'OM3MOD/LOOKS.BIN'), bytes(1000)) && !card.take_dirty(), 'cardFile: the bytes of a file on a card, the card not changed');
+  const wet = buildExfat(), dev = diskDevice(wet);
+  openCardFs(dev).put('WET.BIN', bytes(700));
+  wet.disk[wet.sec(0) + 106] |= 2;                             // VolumeDirty
+  ok(throwsLike(() => openCardFs(dev), /VolumeDirty/) && same(openCardFs(dev, { read: true }).get('WET.BIN'), bytes(700)), 'an exFAT volume marked dirty: refused to write, taken to read');
   // the session hook: the files at the first open only; a blank card refused at the open
   let opened = 0, got = null;
   const c2 = cardFromImage(cardImage(back)), hook = withCardFiles({ open: () => { opened++; return c2; }, save() {}, file: 'x' }, [{ path: 'HOOK.TXT', bytes: bytes(3) }], { results: (r) => { got = r; } });

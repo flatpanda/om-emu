@@ -105,13 +105,13 @@ function partsOf(path) {
 // The volume on a card (or any device of 512-byte sectors): the MBR's first partition, or sector 0 when that is the
 // boot sector; a FatWriter (FAT32) or an ExfatWriter. A blank card (no MBR, no boot sector) is refused: its format must
 // be the firmware's (bin/card.mjs new)
-export function openCardFs(dev) {
+export function openCardFs(dev, { read = false } = {}) {
   const s0 = dev.read(0, 1);
   if (s0.every((v) => v === 0)) throw new CardFsError('the card is blank (no partition table, no file system): the firmware formats a card, make one with node emu/bin/card.mjs new');
   let start = 0;
   if (ascii(s0, 3, 8) !== 'EXFAT   ' && s0[510] === 0x55 && s0[511] === 0xaa && s0[446 + 4] !== 0 && u16(s0, 11) !== SECTOR) start = u32(s0, 446 + 8);
   const b = start ? dev.read(start, 1) : s0;
-  if (ascii(b, 3, 8) === 'EXFAT   ') return new ExfatWriter(dev, start, b);
+  if (ascii(b, 3, 8) === 'EXFAT   ') return new ExfatWriter(dev, start, b, read);
   if (b[510] !== 0x55 || b[511] !== 0xaa) throw new CardFsError(`sector ${start} holds no boot sector (no 0x55aa): not a volume written here`);
   return new FatWriter(dev, start, b);
 }
@@ -136,6 +136,14 @@ class Writer {
     return this._do(() => {
       const parts = partsOf(path), dir = this._dir(parts.slice(0, -1), null, null);
       return { op: 'rm', path, ...this._rm(dir, parts.at(-1)) };
+    });
+  }
+  // a file's bytes; nothing is changed
+  get(path) {
+    return this._do(() => {
+      const parts = partsOf(path), e = this._find(this._dir(parts.slice(0, -1), null, null), parts.at(-1));
+      if (!e || e.dir) throw new CardFsError(`${path}: ${e ? 'a directory' : 'no such file'}`);
+      return this._data(e);
     });
   }
   // the directory at parts, made where missing when made is an array (it gets each new directory's path)
@@ -251,6 +259,15 @@ class FatWriter extends Writer {
       }
     });
   }
+  _data(e) {
+    const out = new Uint8Array(e.size), clusters = e.size ? this.chain(e.cluster) : [];
+    if (clusters.length * this.per < e.size) throw new CardFsError(`FAT: ${clusters.length} clusters do not hold ${e.size} bytes`);
+    for (let o = 0; o < e.size; o += SECTOR) {
+      const s = this.sec.get(this.sectorOf(clusters[Math.floor(o / this.per)]) + (o / SECTOR) % this.spc);
+      out.set(s.subarray(0, Math.min(SECTOR, e.size - o)), o);
+    }
+    return out;
+  }
   _root() { return { cluster: this.rootCluster }; }
   _open(e) { return { cluster: e.cluster }; }
   // a directory's 32-byte slots: [lba, offset] of slot i, and their count
@@ -360,7 +377,7 @@ const rotate16 = (c, v) => ((c & 1 ? 0x8000 : 0) + (c >>> 1) + v) & 0xffff;
 const rotate32 = (c, v) => ((c & 1 ? 2 ** 31 : 0) + (c >>> 1) + v) >>> 0;
 
 class ExfatWriter extends Writer {
-  constructor(dev, start, b) {
+  constructor(dev, start, b, read) {
     super();
     this.dev = dev; this.start = start; this.sec = new Sectors(dev);
     if (b[108] !== 9) throw new CardFsError(`exFAT: 2^${b[108]} bytes per sector, only 512 written here`);
@@ -368,7 +385,7 @@ class ExfatWriter extends Writer {
     this.fatOffset = u32(b, 80); this.fatLength = u32(b, 84); this.heapOffset = u32(b, 88);
     this.clusters = u32(b, 92); this.rootCluster = u32(b, 96); this.spc = 1 << b[109]; this.nfats = b[110];
     this.activeFat = this.nfats === 2 ? u16(b, 106) & 1 : 0;
-    if (u16(b, 106) & 2) throw new CardFsError('exFAT: the volume is marked dirty (VolumeDirty): not written here');
+    if (u16(b, 106) & 2 && !read) throw new CardFsError('exFAT: the volume is marked dirty (VolumeDirty): not written here');
     if (this.fatLength * SECTOR < 4 * (this.clusters + 2)) throw new CardFsError(`exFAT: a FAT of ${this.fatLength} sectors for ${this.clusters} clusters`);
     this.per = this.spc * SECTOR;
     this.type = 'exFAT';
@@ -449,6 +466,7 @@ class ExfatWriter extends Writer {
     });
   }
   // a directory: its clusters, whether they are contiguous (NoFatChain), and where its own set is (null: the root)
+  _data(e) { return this._read(this._open(e).clusters, e.size); }
   _root() { return { clusters: this.chain(this.rootCluster), contiguous: false, set: null }; }
   _open(e) {
     const n = Math.ceil(e.size / this.per);
@@ -576,6 +594,8 @@ export function cardPut(card, files, { stamp = FIXED_STAMP } = {}) {
   const fs = openCardFs(cardDevice(card));
   return files.map((f) => fs.put(f.path, f.bytes, { stamp }));
 }
+// The bytes of a file on a card, as its sectors hold it now (an exFAT volume a session has mounted may be marked dirty)
+export const cardFile = (card, path) => openCardFs(cardDevice(card), { read: true }).get(path);
 // A session's card (env.card: {open(), save(card)}, src/lab/storage.mjs) with files put on it at its first open,
 // before the firmware's insertion mounts it (the next opens, a player's power cycle, give the card as the last
 // session left it); results(list) is called with cardPut's results

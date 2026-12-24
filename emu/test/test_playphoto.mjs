@@ -30,7 +30,7 @@ const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 // a helper's file cut behind its APP1: the segments of the picture itself
 const app1End = (file) => { const s = jpegSegments(file)[1]; return s.at + 2 + s.length; };
 // the encoder's stream with its two Huffman tables under the ids 1 too: the camera's parse asks for all four
-function encodeJpeg(...a) {
+export function encodeJpeg(...a) {
   const b = encodeOneTable(...a), segs = jpegSegments(b), sos = segs.at(-1).at;
   const more = segs.filter((s) => s.marker === 0xc4).flatMap((s) => { const c = [...b.subarray(s.at, s.at + 2 + s.length)]; c[4] |= 1; return c; }), out = new Uint8Array(b.length + more.length);
   out.set(b.subarray(0, sos)); out.set(more, sos); out.set(b.subarray(sos), sos + more.length);

@@ -1962,6 +1962,21 @@ if (take("the second card slot by the rule")) {
   runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
   bad += runs.filter(([, rc]) => rc !== 0).length;
 }
+// INFO's histogram in playback, S-PLAYSEQ's answer from the picture's file (test_playinfo.mjs playHistSession;
+// docs/hle-gaps/4.2.md 4.2.15): its units here, each body in a process of its own
+if (take("INFO's histogram in playback")) {
+  const { playHistUnits } = await import('../test/test_playinfo.mjs');
+  const runs = ['E144', 'E139', 'E125', 'E118', 'E122', 'E143'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_playinfo.mjs', import.meta.url).pathname, '--hist'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const hu = await playHistUnits(), out = [], fails = [...hu.bad];
+  for (const [m, run] of runs) {
+    const r = await run;
+    out.push(`${m} ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { bad += 1; fails.push(...(r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)); }
+  }
+  console.log(`INFO's histogram in playback: units ${hu.checks - hu.bad.length}/${hu.checks}; ${out.join(', ')}`);
+  fails.forEach((x) => console.log('  ', x));
+  bad += hu.bad.length;
+}
 // Playback with two pictures (RIGHT, LEFT, OK's wizard and PLAY from it, INFO's three views, the erase dialog's request
 // performed or refused where Delete opens it) and INFO's still information, from the picture's own
 // record, camapp 1's session on every body: E143 here (S-PLAYCOMP's answer in the

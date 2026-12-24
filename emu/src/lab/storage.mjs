@@ -500,7 +500,7 @@ export class Storage {
     const [, ms] = this.request(this.f.codes.dcf, prm, 16, label, who);
     this.log.push([label, `${drive === DRIVE ? '' : `drive ${drive}: `}detect state ${lab.sim.read(this.f.detect + 2 * drive, 2)[0]} after ${ms} ms`]);
   }
-  // A picture of the DCF database by its index (from 1): {folder, number, attr, fnode} from its fnode (attr: its byte
+  // A picture of the DCF database by its index (from 1): {folder, number, attr, path, fnode} from its fnode (attr: its byte
   // +89, whose bit 0 is the DCF edit's lock, the picture's protection; date: the day of its directory entry's stamp,
   // +52, X: E143 and E144 with stamps of six days, +56 the same) and its folder's dnode, or null where the DCF process
   // answers none
@@ -512,7 +512,9 @@ export class Storage {
     const fn = status === 0 ? sim.u32(prm + DCF_FNODE_AT) >>> 0 : 0, dn = fn ? sim.u32(fn + REC.f.dnode) >>> 0 : 0;
     if (!dn) return null;
     const u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
-    return { folder: u16(dn + REC.d.number), number: u16(fn + REC.f.number), attr: sim.read(fn + REC.f.attr, 1)[0], fnode: fn, date: fatDay(sim.u32(fn + REC.f.stamp) >>> 0) };
+    const text = (a, n) => String.fromCharCode(...sim.read(a, n)).replace(/[\0 ].*$/s, '');
+    const path = `DCIM/${text(dn + REC.d.name, 8)}/${text(fn + REC.f.name, 8)}.${text(fn + REC.f.ext, 3)}`;
+    return { folder: u16(dn + REC.d.number), number: u16(fn + REC.f.number), attr: sim.read(fn + REC.f.attr, 1)[0], path, fnode: fn, date: fatDay(sim.u32(fn + REC.f.stamp) >>> 0) };
   }
   // The DCF numbering mount: the next folder and file (S-RECFILE's names)
   renumber(who, drive = DRIVE) {

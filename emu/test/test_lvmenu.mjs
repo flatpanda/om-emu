@@ -2,10 +2,11 @@
 // (E143, E146, E147: src/lab/play.mjs _s_bgdraw and through_resend, docs/hle-gaps/4.2.md 4.2.11). A play session on the
 // process's model with a moving scene, on the TFT and on the EVF, counts the distinct composites (the frames the page
 // gets, not registers) of one lab second:
-//   after the live view's attach, MENU in (one: the menu), MENU out (IMG2, the menu's background plane, off), a short
-//   S2 without a rec view (MODE_RECVIEW's default 0), one with it (5: the rec view's own IMG2 comes and goes), MENU in
-//   and out again, and on E143's TFT PLAY in and out: a moving picture each time but in the menu, with DMAEN's IMG1 bit
-//   on and its IMG2 bit off, and S-BGDRAW not listed.
+//   after the live view's attach, MENU in (at most one, the menu: a covered scene publishes no frame, play.mjs
+//   scene_covered), MENU out (IMG2, the menu's background plane, off), a short S2 without a rec view (MODE_RECVIEW's
+//   default 0), one with it (5: the rec view's own IMG2 comes and goes), MENU in and out again, and on E143's TFT PLAY
+//   in and out: a moving picture each time but in the menu, with DMAEN's IMG1 bit on and its IMG2 bit off, and S-BGDRAW
+//   not listed.
 // Controls, on E143's TFT: the mutant bgdraw-stand-in (the GUI's background draw answered by the lab, as before) leaves
 // IMG2 over the picture after the menu's close, one composite; the mutant through-no-resend has the picture after the
 // menu and, IMG1 off since the shot's paint black, one composite after the shot.
@@ -61,7 +62,7 @@ export async function lvmenuSession() {
   const menu = ({ press, second, show, name }) => {
     press('menu', 900);
     const r = second();
-    ok(r.n === 1 && (r.en & IMG2), `${name}, MENU in: the menu over its background plane: ${show(r)}`);
+    ok(r.n <= 1 && (r.en & IMG2), `${name}, MENU in: the menu over its background plane: ${show(r)}`);
     press('menu', 900);
   };
   // a shot with the setting MODE_RECVIEW at `value`: with it on, S-RECVIEW's hold comes on, and is over at the end

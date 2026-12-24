@@ -64,6 +64,7 @@ import { sessionFile, firmwareDoc, cardDoc, replayModelRefusal, replayFileRefusa
 
 export const PNG_CACHE = 8, SLICE_NS = 50000000;
 const GATE_SLICE_NS = 10000000, GATE_LIMIT_NS = 2000000000;
+const SHORTEST_WAIT_NS = 2000;               // --replay (run_replay): a wait shorter than this ends after its target
 export const BEHIND_NS = 250000000;
 const CARD_SETTLE_NS = 3000000000;       // card_settle: H, longer than a picture's write takes
 const DIAL_CAP = 8, TOUCH_MIN_NS = 20000000, TOUCH_GAP_CAP_NS = 2000000000, TOUCH_TAP_CAP_NS = 320000000;
@@ -1675,6 +1676,9 @@ export class Player {
           // the session's idle slices that delivered, to the same targets (one already past: no slice); a log without
           // them, or the mutant replay-one-wait, waits once and delivers at the input
           for (const t of slicesOf(e)) s.idle_slice(t);
+          // the input came right after such a slice, one that ran to a frame's boundary: the time between is that frame's
+          // composite, by the lab's own calls (X: 618 ns), less than a wait can run (its settle alone 1.6 us, X)
+          if (slicesOf(e).length && lab_ns > s.lab.lab_time() && lab_ns - s.lab.lab_time() < SHORTEST_WAIT_NS) this.publish_frame('here');
           if (lab_ns > s.lab.lab_time()) s.replay_wait(lab_ns, this.a.x_mutant);    // ends there, no step rest after it (play.mjs)
           if (this.a.x_mutant === 'replay-frame-wait') this.publish_frame();     // a frame after each wait
           else if (this.replay_m === null) this.replay_m = m;

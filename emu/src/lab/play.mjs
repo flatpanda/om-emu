@@ -3304,13 +3304,14 @@ export class PlaySession extends N.NavSession {
   osd_steps() { return this.lab.vsc.osd_steps(lookup(D.DEVICE, this.device).channel); }
   // The highlight unit's blink on the shown device (true, false; null: nothing blinks; src/dev/vsccompose.mjs)
   hilight_blink() { return this.lab.sim.m.devices.vsc.hilightBlink(lookup(D.DEVICE, this.device).channel); }
-  // Composite of the shown device: [width, height, words or raw bytes] or raises.
+  // Composite of the shown device: [width, height, words or raw bytes] or raises. policy: 'boundary' at its next frame
+  // boundary, 'here' as it stands (--replay, whose slice ran to the boundary), else the next frame.
   frame(policy = 'boundary', raw = false) {
     let dev = this.device;
     if (this.opts.mutant === 'wrong-channel') dev = dev === 'tft' ? 'evf' : 'tft';   // composes the other channel
     let a15, comp;
-    if (policy === 'boundary') {
-      this.to_boundary();
+    if (policy === 'boundary' || policy === 'here') {
+      if (policy === 'boundary') this.to_boundary();
       this.scene_frame();
       a15 = this.a15_apply(dev);
       comp = this.lab.compose(dev, false, raw);

@@ -226,6 +226,7 @@ import { sessionCliUnits } from '../test/test_session_cli.mjs';
 import { sessTokenUnits } from '../test/test_sesstokens.mjs';
 import { livehistUnits } from '../test/test_livehist.mjs';
 import { playHistUnits } from '../test/test_playinfo.mjs';
+import { usbModeUnits } from '../test/test_usbselect.mjs';
 import { resPatchUnits } from '../test/test_respatch.mjs';
 import { debugCpu2Units } from '../test/test_debug_cpu2.mjs';
 import { coreInspectUnits } from '../test/test_coreinspect.mjs';
@@ -403,6 +404,7 @@ report('playback\'s histogram: the picture in the box, the request (src/lab/play
 report('resource-block (0101) patch extraction, diff and summary (src/fw/respatch.mjs)', resPatchUnits());
 report('live debug API cpu2 inspection op (src/debug/live.mjs)', debugCpu2Units());
 report('the native cores in the debug API: the core op, probes that name a core (src/debug/, src/core/cores.mjs)', await coreInspectUnits());
+report('the USB mode\'s choice read by its form, --usb host\'s refusal (test_usbselect.mjs)', await usbModeUnits());
 report('browser player cpu2 / camapp / play_native URL args and session text (web/args.mjs, web/ui.mjs)', webArgsUnits());
 report('interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits());
 if (runFacts) {

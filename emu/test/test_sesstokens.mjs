@@ -61,6 +61,11 @@ export function sessTokenUnits() {
   ok(a.usb.plug && !a.usb.unplug && /cable out/.test(a.usb.text) && a.card2.insert && !a.card2.remove && a.card2.size && /empty/.test(a.card2.text), `the cable out, the slot empty: ${J(a)}`);
   const b = port({ cable: 'in' }, { present: true, kind: 'SDXC', sectors: 64 * 2097152, file: null });
   ok(!b.usb.plug && b.usb.unplug && /cable in/.test(b.usb.text) && !b.card2.insert && b.card2.remove && !b.card2.size && /in the slot.*64 GiB SDXC/.test(b.card2.text), `the cable in, a card in: ${J(b)}`);
+  // the USB row with a host behind the cable (--usb host), and what it says without one
+  const hostRow = (usb) => port(usb, { refused: 'one slot' }).usb, end = 'the connection stops here';
+  ok(/USB screen/.test(hostRow({ cable: 'out', host: 'on', choice: null, end: null }).text) && hostRow({ cable: 'out', host: 'on', choice: null, end: null }).plug
+    && /MTP chosen.*stops here/.test(hostRow({ cable: 'in', host: 'on', choice: 'MTP', end }).text) && !/no host/.test(hostRow({ cable: 'in', host: 'on', choice: 'MTP', end }).text), `the USB row with a host: ${J(hostRow({ cable: 'in', host: 'on', choice: 'MTP', end }))}`);
+  ok(/no host answers.*\?usb=host/.test(portRows({ session: true, usb: { cable: 'in' }, card2: { refused: 'one slot' } }, true, 'start with ?usb=host').usb.text), 'without a host the row says how to get one');
   const c = port({ cable: 'in' }, { present: false, kind: 'SDHC', sectors: 8 * 2097152, file: null });
   ok(c.card2.insert && !c.card2.remove && !c.card2.size && /out of the slot/.test(c.card2.text), `the card out: Put in puts the same card back, no size: ${J(c.card2)}`);
   const d = port({ refused: 'no port' }, { refused: 'one slot' });

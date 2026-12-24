@@ -6,7 +6,7 @@
 //   node emu/bin/session.mjs [--model CODE] [--patch FILE... | --main FILE] [--card FILE] [--no-card]
 //                            [--card-put DOS/PATH=LOCAL]... [--card-get DOS/PATH=LOCAL]... [--nvram off|FILE]
 //                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient|report] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--a15 auto|off|on] [--device tft|evf]
-//                            [--hdmi off|on] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--irq any|tb] [--time lab|machine [--insn-ns NS]]
+//                            [--hdmi off|on] [--usb cable|host] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--irq any|tb] [--time lab|machine [--insn-ns NS]]
 //                            [--camapp auto|1|2|3] [--play-native auto|on|off] [--lang CODE]
 //                            [--osd-errors fail|report] [--settle MS] [--out DIR] [--script FILE]... [TOKEN...]
 // --rotate runs PER_ROTATE natively (play's --rotate, H-ROTINIT; auto by default: on where the body has it, E143,
@@ -30,7 +30,7 @@
 // touch:down:X,Y, touch:move:X,Y, touch:up:X,Y (one sample), scene:on, scene:off (S-SCENE's live view) and
 // scene:KEY=VALUE[,KEY=VALUE] (the scene before the lens, preset=moving, ev=3, shutter_s=1/125, af_point=X/Y,
 // layer.0.speed=2, photo=FILE.jpg (a picture of your own, a baseline JPEG, as the scene), ...), usb:plug,
-// usb:unplug (the USB cable), hdmi:plug, hdmi:unplug (the HDMI cable, with --hdmi on),
+// usb:unplug (the USB cable; with --usb host a host answers and the camera shows its USB select screen), hdmi:plug, hdmi:unplug (the HDMI cable, with --hdmi on),
 // switch:ID=V,
 // switch:ID+N or switch:ID-N (creative_dial, mode_dial, still_movie, lever, ...), power:off, restart[:card=FILE] (a new session in this process
 // on the same nvram file and card, or the card FILE), shot:FILE.png (the last published frame, /api/frame's pixels),
@@ -77,6 +77,7 @@ const SPEC = [
   { opt: '--a15', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--device', type: 'str', choices: ['tft', 'evf'], default: 'tft' },
   { opt: '--hdmi', type: 'str', choices: ['off', 'on'], default: 'off' },
+  { opt: '--usb', type: 'str', choices: ['cable', 'host'], default: 'cable' },   // host: a USB host behind the cable, the select screen at usb:plug
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--irq', type: 'str', choices: ['any'], default: 'any' },
@@ -113,7 +114,7 @@ async function main(argv) {
   let s;
   try {
     s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, cpuFaults: a.cpu_faults, secReady: a.sec_ready, strict: a.strict ?? undefined,
-      creativeDial: a.creative_dial, held: a.held, a15: a.a15, device: a.device, hdmi: a.hdmi, rotate: a.rotate, cpu2: a.cpu2, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
+      creativeDial: a.creative_dial, held: a.held, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, rotate: a.rotate, cpu2: a.cpu2, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
   } catch (e) {
     if (!(e instanceof SessionRefused)) throw e;
     err(e.message);

@@ -24,15 +24,19 @@ export function showSources(s, get = $) {
 
 // The Card panel's USB and second-slot rows from GET /api/ports (src/lab/player.mjs ports; null: not read yet, {error}:
 // not readable): each row's text, and which of its controls can be used; live: the session takes inputs. A body
-// without the port or the slot gives the lab's reason. card2.size: Put in makes a new card, of the size chosen
-export function portRows(d, live) {
+// without the port or the slot gives the lab's reason. card2.size: Put in makes a new card, of the size chosen. usbHow:
+// how to start with a host behind the cable (--usb host), said while there is none; with one the row says where the
+// firmware is (src/lab/play.mjs usb_host_doc)
+export function portRows(d, live, usbHow = '') {
   const none = { plug: false, unplug: false, remove: false, insert: false, size: false };
   if (!d || d.error) { const text = d ? `not read: ${d.error}` : ''; return { usb: { ...none, text }, card2: { ...none, text } }; }
   const on = live && d.session, { usb, card2: c } = d;
   const had = !c.refused && c.kind !== null;
   return {
     usb: usb.refused ? { ...none, text: usb.refused } : { ...none, plug: on && usb.cable === 'out', unplug: on && usb.cable === 'in',
-      text: usb.cable === null ? 'no session' : `cable ${usb.cable} (S-USBCABLE: the level at the sub-CPU's pin; no host answers behind it)` },
+      text: usb.cable === null ? 'no session'
+        : usb.host === 'on' ? [`cable ${usb.cable}`, 'a USB host behind it (S-USBHOST, A-SHIPDPS)', usb.cable === 'out' ? 'Plug in brings up the camera\'s USB screen' : '', usb.choice ? `${usb.choice} chosen` : '', usb.end].filter(Boolean).join(' · ')
+        : `cable ${usb.cable} (S-USBCABLE: the level at the sub-CPU's pin; no host answers behind it${usbHow ? `, so the screen stays: ${usbHow}` : ''})` },
     card2: c.refused ? { ...none, text: c.refused } : { ...none, remove: on && c.present, insert: on && !c.present, size: on && !had,
       text: [had ? (c.present ? 'in the slot' : 'out of the slot') : 'the slot is empty; Put in puts a new blank card in', had ? `a ${+(c.sectors / 2097152).toFixed(2)} GiB ${c.kind} card` : '', had && c.file ? `kept in ${c.file}` : ''].filter(Boolean).join(' · ') },
   };
@@ -189,6 +193,7 @@ export function formatSessionText(d, s = {}, sessionHow = '') {
     : `the settings and the clock kept in ${d.nvram} (S-NVRAM${used.has('S-NVRAM') ? '' : ', not in use yet'}: a camera whose clock was set starts without the date prompt)`;
   const card = (d.card ? `the card kept in ${d.card}` : 'the card kept in memory while this player runs') + (d.card_size != null ? ` (a new card of ${d.card_size} GiB)` : '');
   const extra = [];
+  if (d.usb === 'host') extra.push('a USB host behind the cable');
   if (d.cpu2 && d.cpu2 !== 'auto') extra.push(`cpu2 ${d.cpu2}`);
   if (d.time && d.time !== 'machine') extra.push(`time ${d.time}`);
   if (d.camapp && String(d.camapp) !== 'auto') extra.push(`camapp ${d.camapp}`);
@@ -1248,7 +1253,8 @@ export function createPlayerUI(host) {
   // the USB and second-slot rows; read when the panel opens, after their inputs, and again when a session starts to run
   // with the panel open (a restart starts with the cable out)
   function showPortRows(s) {
-    const live = LIVE.has(s.phase), rows = portRows(PORTS, live);
+    // (with a USB host the status has the row's USB document, newer than the last read's: a key moves it on)
+    const live = LIVE.has(s.phase), rows = portRows(PORTS && !PORTS.error && s.usb ? { ...PORTS, usb: s.usb } : PORTS, live, host.usbHow);
     if (live && !portsLive && $('cardpanel').open) portsRefresh();
     portsLive = live;
     offer([['usb-plug', rows.usb.plug && !portBusy], ['usb-unplug', rows.usb.unplug && !portBusy]]);

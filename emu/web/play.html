@@ -232,7 +232,8 @@ const ui = createPlayerUI({
   },
   getModel: () => MODEL,
   hdmiHow: 'start the play server with --hdmi on (E143, E146, E147)',
-  sessionHow: 'These are fixed when the play server starts: --hdmi on, --rotate off, --nvram off|FILE, --card off|FILE, and OM_EMU_LENS=stand-in, OM_EMU_NVRAM=off|FILE and OM_EMU_CARD=FILE in its environment (emu/README.md "Run"; by default the settings are kept in ~/.om-emu/nvram-<model>.json and the card in ~/.om-emu/card-<model>.omsd).',
+  usbHow: 'start the play server with --usb host for the USB select screen (E143, E146, E147)',
+  sessionHow: 'These are fixed when the play server starts: --hdmi on, --usb host, --rotate off, --nvram off|FILE, --card off|FILE, and OM_EMU_LENS=stand-in, OM_EMU_NVRAM=off|FILE and OM_EMU_CARD=FILE in its environment (emu/README.md "Run"; by default the settings are kept in ~/.om-emu/nvram-<model>.json and the card in ~/.om-emu/card-<model>.omsd).',
   cardApi: (p) => fetch(p, { headers: H }),
   async drawCardImage(r, canvas) {
     const bm = await createImageBitmap(await r.blob());

@@ -26,7 +26,7 @@ import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
 import { allowIndexPage } from './shoe.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
-import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, heapBlocks, caTouchEvent } from '../fw/facts.mjs';
+import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, heapBlocks, caTouchEvent, callAt } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { GUI_TOUCH_E143, TAKE_FILLS_E143, valueAt } from '../fw/facts-const.mjs';
 import * as D from './display.mjs';
@@ -521,11 +521,55 @@ const USB_STATE_HOST = 1;
 // mode 0, the select screen; 0 gives 2, MTP with no question ("One Moment"); 2 gives 1, storage. The camera API names
 // 4517 the shipping info DPS (Maintenance::getShippingInfo, 0x50b7a915 index 2; API_SHIPPING_INFO_DPS). It is factory
 // data (kind 0x0da1); the lab has the image's template, 0
-const USB_DPS_SITE = A(0x510567F7), USB_DPS_ID = 4517, USB_DPS_SELECT = 1;
+const USB_DPS_ID = 4517, USB_DPS_SELECT = 1;
+// That choice as the run-time image has it (E143's first read 0x510567f7, and one place on E146 and on E147 too, D; the
+// addresses: docs/hle-gaps/4.10.md 4.10.6): `mov (W),d0; cmp 0,d0; bne`, then 4517 read three times by one getter and
+// compared with 1 (`clr d0`), 0 (`mov 2,d0`) and 2 (`mov 1,d0`), and `mov d0,(W)`. Returns {site: the first read, word:
+// W, the PC application's mode word}; refuses on none or two places
+export function usbModeChoice(image) {
+  const dv = new DataView(image.buffer, image.byteOffset, image.byteLength), at = [];
+  const is = (o, ...b) => b.every((x, k) => x === null || image[o + k] === x);
+  const read = (o) => (is(o, 0x2C, USB_DPS_ID & 0xFF, USB_DPS_ID >>> 8) ? callAt(image, o + 3) : null);
+  for (let i = image.indexOf(0xA4); i >= 0 && i + 80 <= image.length; i = image.indexOf(0xA4, i + 1)) {
+    let o = i + 9, get = null;
+    if (!is(i - 1, 0xFC, 0xA4) || !is(i + 5, 0xA0, 0x00, 0xC9)) continue;
+    const word = dv.getUint32(i + 1, true);
+    const all = [[1, [0x00, 0xCA, null]], [0, [0x80, 0x02, 0xCA, null]], [2, [0x80, 0x01]]].every(([v, set]) => {
+      const c = read(o);
+      if (!c || c.to !== (get ??= c.to)) return false;
+      o += 3 + c.len;
+      if (!is(o, 0xA0, v, 0xC9, null, ...set)) return false;
+      o += 4 + set.length;
+      return true;
+    });
+    if (all && is(o, 0xFC, 0x81) && dv.getUint32(o + 2, true) === word) at.push({ site: 0x50000000 + i + 9, word });
+  }
+  if (at.length !== 1) throw new PlayError(`usb_host: ${at.length} places of ${MODEL}'s image choose the USB mode by property ${USB_DPS_ID} (A-SHIPDPS)`);
+  return at[0];
+}
+// The mode word's values once a row of the select screen is chosen (X: each row's OK on E143, E146 and E147,
+// test/test_usbselect.mjs; 13 is E146's and E147's, whose screen has a sixth row): what each connects as
+export const USB_PC_MODES = new Map([[1, 'Storage'], [2, 'MTP'], [3, 'USB PD'], [6, 'Exit'], [10, 'RAW/Control'], [13, 'Webcam']]);
+const USB_MODE_EXIT = 6, USB_MENU_STATE = 'SS_USB/USB_MENU', USB_WAIT_STATE = 'SS_COMMON/ID_ST_WARNING';
 // the module-9 readers an unplug reaches once the PC application is at the select screen (X, E143, control camapp 3): the
 // components' 0x50d778bd..0x50d778d8, a 2 and a 1 as at 0x50d78459, and, past the application's shutDown, 0x50ce6f8b,
-// which acts on a 2 only (docs/hle-gaps/4.3.md 4.3.43); each reads the components' 0
+// which acts on a 2 only (docs/hle-gaps/4.3.md 4.3.43); each reads the components' 0. The last is not in E146's and
+// E147's code (their function makes its two calls and returns, D), where the map's place for it is another function's:
+// only a place that returns from the state's getter asked for module 9 is let through
 const USB_PC_MODULE9_READERS = [A(0x50D778C6), A(0x50D778D6), A(0x50CE6F8B)];
+const readsModule9 = (image, a) => {
+  const o = a - 0x50000000;
+  return [5, 7].some((n) => { const c = callAt(image, o - n); return c?.len === n && c.to === MM.MODULE_STATE_GET - 0x50000000 && image[o - n - 2] === 0x80 && image[o - n - 1] === MM.TAKEOVER_MODULE; });
+};
+// Why the body has no USB host behind the cable (--usb host: S-USBHOST and A-SHIPDPS), or null where it does. native:
+// whether control camapp 3 runs (at S-TAKEOVER's module 9 = 2 the application's filter drops the cable's code before
+// any handler, docs/hle-gaps/4.10.md 4.10.2). Asked before a session too (host/session.mjs)
+export function usbHostRefusal(native = true) {
+  const why = usbRefusal(), gone = [USB_STATE_CALL, USB_STATE_QUEUE_WORD, USB_STATE_WORD].find((a) => isUnmapped(a));
+  if (why !== null) return why;
+  if (gone !== undefined) return `${MODEL} does not place the USB driver's state query, ${h8(gone)} (S-USBHOST)`;
+  return native ? null : 'the USB host needs control camapp 3 (--camapp 3): under 1 and 2 the application drops the cable\'s code (S-TAKEOVER)';
+}
 // S-TOUCHMAP: HFW status -> GUI touch kind, by name (I)
 export const TOUCHMAP = new Map([[225, [1, 'TOUCH']], [226, [2, 'LONG TOUCH']], [227, [3, 'RELEASE']], [228, [4, 'TAP']],
   [230, [5, 'DOUBLE TAP']], [229, [6, 'SLIDE']], [300, [7, 'FLICK -> 7 (unnamed)']]]);
@@ -1701,6 +1745,14 @@ export class PlaySession extends N.NavSession {
       if (!MODEL_INFO.hdmi) throw new ValueError(`--hdmi on: ${MODEL} has no HDMI port in the lab (src/fw/models.mjs hdmi)`);
       env = { ...env, machine: { ...(env.machine ?? {}), hdmi: true } };
       k.hdmi = true;
+    }
+    // the USB cable's other end (--usb cable|host): host puts S-USBHOST and A-SHIPDPS behind an usb plug
+    const usb = opts.usb ?? 'cable';
+    if (!['cable', 'host'].includes(usb)) throw new ValueError(`usb ${show(usb)}: cable or host`);
+    if (usb === 'host') {
+      const why = usbHostRefusal(!!opts.camapp_native_tra);
+      if (why !== null) throw new ValueError(`--usb host: ${why}`);
+      opts.usb_host = opts.usb_dps = true;
     }
     // PER_ROTATE natively (a body with acc_native; src/lab/acc.mjs H-ROTINIT). auto, the
     // default since 2026-11-23, is on for those bodies and off for the others; off keeps the orientation at 0
@@ -3603,7 +3655,7 @@ export class PlaySession extends N.NavSession {
     for (const x of USB_MODULE9_READERS) lab.takeover_allowed.add(x);   // the unplug's code reads 0x50abb01d too (X)
     if (this.camapp?.native_tra) for (const x of USB_CMP_MODULE9_READERS) lab.takeover_allowed.add(x);
     if (this.opts.usb_host && !this.usb_host) this.usb_host_install();   // S-USBHOST
-    if (this.usb_dps) for (const x of USB_PC_MODULE9_READERS) lab.takeover_allowed.add(x);
+    if (this.usb_dps) for (const x of USB_PC_MODULE9_READERS) if (readsModule9(lab.image, x)) lab.takeover_allowed.add(x);
     const c0 = lab.uiin_codes.length, f0 = dev.frames.length, m0 = lab.module9_reads?.length ?? 0, state0 = lab.state();
     if (!plug && this.power_runs()) this.unplug_power_watch();
     dev.port('PC13', plug ? 0 : 1);
@@ -3648,10 +3700,11 @@ export class PlaySession extends N.NavSession {
   // request to the sub-CPU's USB PD side, not modelled). With the cable out, or from any other site, the send stays
   // S-MODACK's (E_OK, nothing written). Installed at the session's first cable step when opts.usb_host is set; the
   // site is checked by its bytes (the call of the synchronous send, the queue word's load, the state's store) and
-  // the queue word must hold PC_PD_CMD_EXEC's id. E143 only (the sites are not ported)
+  // the queue word must hold PC_PD_CMD_EXEC's id. E143, E146 and E147 (the bodies that take a usb input)
   usb_host_install() {
     const lab = this.lab, image = lab.image, sim = lab.sim;
-    for (const a of [USB_STATE_CALL, USB_STATE_QUEUE_WORD, USB_STATE_WORD]) if (isUnmapped(a)) throw new ValueError(`usb_host: ${MODEL} does not place ${h8(a)} (S-USBHOST is E143's)`);
+    const why = usbHostRefusal();
+    if (why !== null) throw new ValueError(`usb_host: ${why}`);
     const at = (a, n) => [...image.subarray(a - 0x50000000, a - 0x50000000 + n)];
     const le = (v) => [v & 0xFF, v >>> 8 & 0xFF, v >>> 16 & 0xFF, v >>> 24];
     const want = [[USB_STATE_CALL - 11, [0xFC, 0xAC, ...le(USB_STATE_QUEUE_WORD)]], [USB_STATE_RETURN, [0xF8, 0xBD, 0x06]],
@@ -3661,7 +3714,7 @@ export class PlaySession extends N.NavSession {
     const q = unpack('<H', sim.read(USB_STATE_QUEUE_WORD, 2))[0], pd = pcPdQueue();
     if (q !== pd) throw new PlayError(`S-USBHOST: the queue word ${h8(USB_STATE_QUEUE_WORD)} holds ${q}, not PC_PD_CMD_EXEC's ${pd}`);
     const prev = lab._sync_send.bind(lab);
-    this.usb_host = { queue: q, answers: [] };
+    this.usb_host = { queue: q, answers: [], mode_word: usbModeChoice(image).word };
     lab._sync_send = (h, r) => {
       if ((r.d0 & 0xFFFF) === q && r.d1 === USB_STATE_CMD && disasm(r.mdr) === USB_STATE_RETURN && this.usb_plugged === true) {
         sim.write((r.a0 >>> 0) + 2, pack('<H', USB_STATE_HOST));
@@ -3672,14 +3725,32 @@ export class PlaySession extends N.NavSession {
       return prev(h, r);
     };
   }
-  // A-SHIPDPS (USB_DPS_SITE's comment; docs/hle-gaps/4.10.md 4.10.5): the factory's shipping info DPS taken as 1, the
+  // What the host's end of the cable shows ({cable, host: 'on', choice, end}; null without S-USBHOST): the PC
+  // application's row (null before one is chosen) and, in words, where the camera waits. After a row's OK the firmware
+  // starts the connection (startPc) and stays at "One Moment": its other end, PC_USB's tasks and the DWC3 device
+  // behind them, is not modelled (docs/hle-gaps/4.10.md 4.10.6)
+  usb_host_doc() {
+    if (!this.opts.usb_host) return null;
+    const lab = this.lab, gui = lab.state_names.get(lab.state()), cable = this.usb_cable_in() ? 'in' : 'out', h = this.usb_host;
+    const mode = h && gui === USB_WAIT_STATE ? lab.sim.u32(h.mode_word) : null;
+    const off = 'an unplug makes the application power the camera off: move the power lever off first (with it on the lab stops there, H-POWER, 4.3.43)';
+    let choice = null, end = null;
+    if (cable === 'in' && h?.answers.length) {
+      if (gui === USB_MENU_STATE) end = `the select screen; ${off}`;
+      else if (mode) {
+        choice = USB_PC_MODES.get(mode) ?? `mode ${mode}`;
+        end = `${mode === USB_MODE_EXIT ? 'the firmware waits for the cable to be removed' : 'the connection stops here: PC_USB and the USB device controller (DWC3) are not modelled'}; ${off}`;
+      }
+    }
+    return { cable, host: 'on', choice, end };
+  }
+  // A-SHIPDPS (USB_DPS_ID's comment; docs/hle-gaps/4.10.md 4.10.5): the factory's shipping info DPS taken as 1, the
   // value with which the firmware's USB mode Select shows its select screen (D); that a sold camera holds 1 is I.
-  // Written once with the firmware's raw property write after the store's init, as S-PERSIST's values are. E143 only
-  // (the site is not ported)
+  // Written once with the firmware's raw property write after the store's init, as S-PERSIST's values are, on a body
+  // whose code chooses the mode by it (usbModeChoice)
   usb_dps_install() {
-    const lab = this.lab, o = USB_DPS_SITE - 0x50000000;
-    if (!ON_LAB_MODEL) throw new ValueError(`usb_dps: ${MODEL}'s select mode is not read (A-SHIPDPS is E143's)`);
-    if (lab.image[o] !== 0x2C || (lab.image[o + 1] | lab.image[o + 2] << 8) !== USB_DPS_ID) throw new PlayError(`A-SHIPDPS: ${h8(USB_DPS_SITE)} is not \`mov ${USB_DPS_ID},d0\``);
+    const lab = this.lab;
+    usbModeChoice(lab.image);
     const before = lab.get(USB_DPS_ID);
     lab.call(MM.PROP_SET, { d0: USB_DPS_ID, d1: USB_DPS_SELECT }, null, null, 20000);
     const after = lab.get(USB_DPS_ID);

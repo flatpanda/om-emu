@@ -2136,6 +2136,19 @@ if (take("live view after the menu")) {
   [...lm.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += lm.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the picture in the rec view against PLAY's view of its file, on the TFT and the EVF: its units and E143 here, E146 and
+// E147 each in a process of its own (test_recview.mjs, S-RECVIEW; docs/hle-gaps/4.1.md 4.1.53)
+if (take("the rec view's picture")) {
+  const { recviewUnits, recviewSession } = await import('../test/test_recview.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_recview.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  const ru = await recviewUnits(), rs = await recviewSession(), others = await othersRun;
+  console.log(`the rec view's picture: units ${ru.checks - ru.bad.length}/${ru.checks}, E143 ${rs.checks - rs.bad.length}/${rs.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...ru.bad, ...rs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += ru.bad.length + rs.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // CPU 3's MDET_DL natively with S-DML: the engine's register file without firmware, then a play session on E143 where
 // the chain from mdet_dl_start to dml_start_callback runs at each kind and the register images follow the firmware's
 // tables, the rider is reported and two racers are reported each combined with its helmet; TAKE's message 81 takes

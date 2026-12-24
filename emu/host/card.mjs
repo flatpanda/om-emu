@@ -91,6 +91,18 @@ export function openKeptCard(file, { sectors = null, note = () => {} } = {}) {
   return keptCard({ card, place, note });
 }
 
+// Who holds a kept card's lock: null (free, or left by a process that is gone), {own: true} (the process own), or
+// {pid, lock} of another player that runs
+export function cardHolder(file, own = process.pid) {
+  const lock = `${file}.lock`;
+  let pid = 0, old = false;
+  try { pid = Number(fs.readFileSync(lock, 'utf8')); old = fs.statSync(lock).mtimeMs < Date.now() - os.uptime() * 1000; } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+  if (pid === own) return { own: true };
+  if (old || !Number.isInteger(pid) || pid <= 0) return null;
+  try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return null; }
+  return { pid, lock };
+}
+
 // One player to a kept card: two that start from the same file would each save its own pictures over the other's. The
 // holder's process id is in <file>.lock while it runs (a restart by process.execve keeps the id, so it finds its own);
 // a lock whose process is gone, or from before the machine's last start, is taken over. Returns {release()}, or {pid, lock} of the player that holds it.
@@ -99,12 +111,9 @@ export function holdCard(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   for (;;) {
     try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); return { release }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-    let pid = 0, old = false;
-    try { pid = Number(fs.readFileSync(lock, 'utf8')); old = fs.statSync(lock).mtimeMs < Date.now() - os.uptime() * 1000; } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
-    if (pid === process.pid) return { release };
-    let alive = false;
-    if (!old && Number.isInteger(pid) && pid > 0) try { process.kill(pid, 0); alive = true; } catch (e) { alive = e.code === 'EPERM'; }
-    if (alive) return { pid, lock };
+    const by = cardHolder(file);
+    if (by?.own) return { release };
+    if (by) return by;
     fs.rmSync(lock, { force: true });
   }
 }

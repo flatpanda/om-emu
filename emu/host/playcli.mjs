@@ -31,7 +31,7 @@ import { createPlayServer, pngCache, pngRgba } from './server.mjs';
 import { jpegRgba } from '../web/cardfiles.mjs';
 import { cardGiB, cardSectors } from '../src/lab/sdcard.mjs';
 import { cardPut, CardFsError } from '../src/lab/cardfs.mjs';
-import { cardChoice, openKeptCard, holdCard } from './card.mjs';
+import { cardChoice, openKeptCard, holdCard, cardHolder } from './card.mjs';
 import { STORAGE } from '../src/lab/storage.mjs';
 import { installSignals, installLabKill } from './signals.mjs';
 import { installMemProbe } from './memprobe.mjs';
@@ -246,44 +246,15 @@ export async function main(argv) {
   // --replay's is its log's (the Player's: replayNvramRecord, in memory), never a file's
   // (patched firmware: the default file is the patched build's own, keyed by its main block's sha256)
   const build = overlay ? overlay.summary.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? MODEL_INFO.rom_sha256 : null;
-  const nv = nvramChoice({ arg: a.nvram, env: process.env.OM_EMU_NVRAM || null, model: MODEL, unsupported: nvramUnsupported(),
-    scpuNative: process.env.OM_EMU_SCPU === 'native' && !!MODEL_INFO.scpu_lle, replay: a.replay !== null, build });
-  if (nv.refuse) {
-    report(`${PROG}: ${nv.refuse}`);
+  // the card in the first slot likewise: a damaged one, or one of another size than OM_EMU_CARD_SIZE's, is refused here
+  const kept = keptStart(a, { build });
+  if (kept.refuse) {
+    report(`${PROG}: ${kept.refuse}`);
     return 1;
   }
-  if (nv.file) {
-    try { fileNvram(nv.file).load(); } catch (e) {
-      report(`${PROG}: ${/^S-NVRAM /.test(e.message) ? e.message : `S-NVRAM ${nv.file}: ${e.message}`} (--nvram off for a blank camera)`);
-      return 1;
-    }
-  }
-  // the card in the first slot: kept by default in the model's file, --card / OM_EMU_CARD to choose, read here so that a
-  // damaged one, or one of another size than OM_EMU_CARD_SIZE's, is refused before the server starts. Another player
-  // that runs with the same file has it: the default then is a blank card for this one, a file asked for is refused
-  const cd = cardChoice({ arg: a.card, env: process.env.OM_EMU_CARD || null, model: MODEL, native: !!STORAGE, replay: a.replay !== null, build });
-  if (cd.refuse) {
-    report(`${PROG}: ${cd.refuse}`);
-    return 1;
-  }
-  let keptNow = null, held = null;
-  if (cd.file) {
-    try {
-      held = holdCard(cd.file);
-      if (held.release) process.on('exit', held.release);
-      else {
-        const by = `${cd.file} is in use by another player (process ${held.pid}, ${held.lock})`;
-        if (cd.explicit) throw new Error(`the kept card ${by}`);
-        cd.line = `play: card not kept: ${by}: a blank card for this one (--card FILE for a kept card of its own)`;
-        cd.file = null;
-      }
-      if (cd.file) keptNow = openKeptCard(cd.file, process.env.OM_EMU_CARD_SIZE ? { sectors: cardSectors(process.env.OM_EMU_CARD_SIZE) } : {}).open();
-    } catch (e) {
-      if (e instanceof TypeError || e instanceof ReferenceError) throw e;     // a bug, not a refusal
-      report(`${PROG}: ${e.message} (--card off for a blank card, --card FILE for another)`);
-      return 1;
-    }
-  }
+  const { nv, cd } = kept;
+  let keptNow = kept.card;
+  if (kept.release) process.on('exit', kept.release);
   // --card-put: the local files read here, and put on a copy of the kept card in memory, so a refusal (no
   // kept card, a blank or missing card, a name the volume does not take, a full card) stops the start; the lab worker
   // puts the same files on the card it opens
@@ -337,15 +308,17 @@ export async function main(argv) {
   // POST /api/model: a reason to refuse, or null (the switch is taken: playapi queues the quit). A switch never
   // downloads or unpacks (the page has no view of the terminal's progress), and starts a new session in the chosen
   // model's default out directory, so --out (its session.json would be overwritten) and --replay (the log is the old
-  // model's) refuse it. A model the lab does not load on is refused before this session stops (labLoads).
+  // model's) refuse it, and so does --card-put (it would put the same files on the other model's card). A model the lab
+  // does not load on, or whose kept settings or card a start refuses, is refused before this session stops (labLoads).
   const onSwitch = async (code) => {
     if (switchTo || trying || lensTo !== null) return `already switching to ${switchTo ?? trying ?? lensText(lensTo)}`;
     if (patches) return `a session with ${a.main !== null ? '--main' : '--patch'} cannot switch (its patches are for ${MODEL}'s blocks): start ${PROG} --model ${code}`;
     if (a.out !== null || a.replay !== null) return `a session with ${a.out !== null ? '--out' : '--replay'} cannot switch: start ${PROG} --model ${code}`;
+    if (cardFiles) return `a session with --card-put cannot switch (its files are for ${MODEL}'s card): start ${PROG} --model ${code}`;
     if (nv.custom) return `a session whose state is kept in ${nv.file} (${nv.source}) cannot switch (the file is ${MODEL}'s): start ${PROG} --model ${code}`;
     if (!blocksPresent(MODELS[code])) return `no firmware for ${code} (${MODELS[code].name}): run node emu/bin/fetch-fw.mjs --model ${code}`;
     trying = code;
-    const why = await labLoads(code);
+    const why = await labLoads(code, a);
     trying = null;
     if (why) return why;
     switchTo = code;
@@ -400,7 +373,7 @@ export async function main(argv) {
   const probe = installMemProbe(process.env.OM_HOST_MEM, wallClock, { isolate: 'main' });   // OM_HOST_MEM: main isolate (worker sampled in host/labworker.mjs)
   const finish = (rc, { log = true } = {}) => {
     clearInterval(probe);                     // null (no OM_HOST_MEM): a no-op
-    held?.release?.();                        // before a restart, which may go on with another model's card
+    kept.release?.();                         // before a restart, which may go on with another model's card
     proxy.stopped();
     srv.close();
     srv.closeIdleConnections();
@@ -445,12 +418,52 @@ export async function main(argv) {
   return process.exitCode;
 }
 
-// Whether the lab loads on a model: a child node imports this module and the worker's Player there as bin/play.mjs
-// does (host/modelarg.mjs importLab), so a model that throws at import (src/fw/board.mjs: a board fact its family
-// lacks) is refused while this session runs instead of killing the re-executed server. null, or the child's refusal.
-function labLoads(code) {
+// What a start of this process's model with play's options a keeps between runs: {nv, cd (nvramChoice's and
+// cardChoice's), card (the kept card, read whole, or null), release (the hold on the card's file), or {refuse: why the
+// start stops before its server}. The settings' file and the card are kept by default in the model's own files;
+// --nvram / OM_EMU_NVRAM and --card / OM_EMU_CARD choose. Another player that runs with the same card file has it: the
+// default then is a blank card for this one, a file asked for is refused. own: null, or the process id of a player
+// that asks before it restarts on this model (labLoads): nothing is held then
+export function keptStart(a, { build = null, own = null } = {}) {
+  const replay = (a.replay ?? null) !== null;
+  const nv = nvramChoice({ arg: a.nvram, env: process.env.OM_EMU_NVRAM || null, model: MODEL, unsupported: nvramUnsupported(),
+    scpuNative: process.env.OM_EMU_SCPU === 'native' && !!MODEL_INFO.scpu_lle, replay, build });
+  if (nv.refuse) return { refuse: nv.refuse };
+  if (nv.file) {
+    try { fileNvram(nv.file).load(); } catch (e) {
+      return { refuse: `${/^S-NVRAM /.test(e.message) ? e.message : `S-NVRAM ${nv.file}: ${e.message}`} (--nvram off for a blank camera)` };
+    }
+  }
+  const cd = cardChoice({ arg: a.card, env: process.env.OM_EMU_CARD || null, model: MODEL, native: !!STORAGE, replay, build });
+  if (cd.refuse) return { refuse: cd.refuse };
+  if (!cd.file) return { nv, cd, card: null, release: null };
+  let held = null;
+  try {
+    held = own === null ? holdCard(cd.file) : cardHolder(cd.file, own);
+    if (held?.pid) {
+      const by = `${cd.file} is in use by another player (process ${held.pid}, ${held.lock})`;
+      if (cd.explicit) throw new Error(`the kept card ${by}`);
+      cd.line = `play: card not kept: ${by}: a blank card for this one (--card FILE for a kept card of its own)`;
+      cd.file = null;
+    }
+    const card = cd.file ? openKeptCard(cd.file, process.env.OM_EMU_CARD_SIZE ? { sectors: cardSectors(process.env.OM_EMU_CARD_SIZE) } : {}).open() : null;
+    return { nv, cd, card, release: held?.release ?? null };
+  } catch (e) {
+    held?.release?.();
+    if (e instanceof TypeError || e instanceof ReferenceError) throw e;     // a bug, not a refusal
+    return { refuse: `${e.message} (--card off for a blank card, --card FILE for another)` };
+  }
+}
+
+// Whether a start on a model would come up: a child node imports this module and the worker's Player there as
+// bin/play.mjs does (host/modelarg.mjs importLab), so a model that throws at import (src/fw/board.mjs: a board fact its family
+// lacks) is refused while this session runs instead of killing the re-executed server; so is one whose kept settings or
+// card the start would refuse (keptStart). null, or the child's refusal.
+function labLoads(code, a) {
+  const lab = (u) => `await importLab(${JSON.stringify(PROG)}, ${JSON.stringify(new URL(u, import.meta.url).href)})`;
   const src = `import { importLab } from ${JSON.stringify(new URL('./modelarg.mjs', import.meta.url).href)};` +
-    ['./playcli.mjs', '../src/lab/player.mjs'].map((u) => `await importLab(${JSON.stringify(PROG)}, ${JSON.stringify(new URL(u, import.meta.url).href)});`).join('');
+    `const { keptStart } = ${lab('./playcli.mjs')}; ${lab('../src/lab/player.mjs')};` +
+    `const { refuse } = keptStart(${JSON.stringify({ nvram: a.nvram, card: a.card })}, { own: ${process.pid} }); if (refuse) { process.stderr.write(refuse); process.exitCode = 1; }`;
   return new Promise((resolve) => {
     const c = spawn(process.execPath, ['--input-type=module', '-e', src], { env: { ...process.env, OM_EMU_MODEL: code }, stdio: ['ignore', 'ignore', 'pipe'] });
     let err = '';

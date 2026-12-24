@@ -7,7 +7,8 @@
 //                   overwritten, one player to a file; the browser's OPFS store: a save cut at each of its steps
 //                   leaves a whole card, a damaged one is refused, two Workers never hold the same one
 //   cardkeepHost    (firmware) bin/play.mjs with HOME a fresh directory: a picture is on the card after a lens change,
-//                   after a server killed without notice and after a clean stop; controls: --card off and a --replay
+//                   after a server killed without notice and after a clean stop; a switch of model whose kept card or
+//                   settings the start would refuse is refused, the session going on; controls: --card off and a --replay
 //                   start blank and leave the file; a second player on the same file gets a blank card
 //   cardkeepBrowser (firmware and Chrome) web/index.html: a picture is on the card after a reload that gave no notice;
 //                   controls: card=0 is blank, another card_size is refused, 'Forget the kept card' leaves none
@@ -272,6 +273,27 @@ export async function cardkeepHost() {
       ok(second.length === 2 && J(second[0]) === J(first[0]), `after the lens change: ${J(second)}`);
     });
     for (const l of two.lines) { const m = /^play: stopped; session log (.*)\/session\.json$/.exec(l); if (m) fs.rmSync(m[1], { recursive: true, force: true }); }
+    // (a switch of model: refused while this session runs where the other model's start would refuse what it keeps, or
+    // with --card-put; then taken, and the card of the model left is free)
+    const next = MODEL === 'E146' ? 'E147' : 'E146', keeps = (n) => path.join(home, `.om-emu/${n}`), local = path.join(scratch, 'x.bin');
+    const ask = async (p) => { const r = await p.req('POST', '/api/model', { model: next }); return [r[0], Buffer.from(r[2]).toString()]; };
+    const nvramToo = { env, cardFromEnv: true, nvramFromEnv: true }, sw = await NoOut.open('switch', [], nvramToo);
+    await withPlay(sw, async (p) => {
+      for (const [name, why] of [[`card-${next}.omsd`, /is damaged/], [`nvram-${next}.json`, /S-NVRAM /]]) {
+        fs.writeFileSync(keeps(name), 'not one of the lab\'s files');
+        const [status, text] = await ask(p);
+        ok(status === 409 && why.test(text) && text.includes(name) && (await p.status()).phase === 'running', `a switch to ${next} with a broken ${name}: ${status} ${text.slice(0, 300)}`);
+        fs.rmSync(keeps(name));
+      }
+      const n0 = p.lines.length, [status, text] = await ask(p), end = Date.now() + 90000;
+      while (Date.now() < end && !p.lines.slice(n0).some((l) => l === 'Ctrl+C to quit')) await sleep(100);
+      await p.wait_phase((s) => s.phase === 'running', 120);
+      ok(status === 200 && (await p.get('/api/session')).card === keeps(`card-${next}.omsd`) && !fs.existsSync(`${file}.lock`), `the switch with neither: ${status} ${text.slice(0, 200)}, ${file}.lock ${fs.existsSync(`${file}.lock`)}`);
+    });
+    fs.writeFileSync(local, 'x');
+    const put = await NoOut.open('switch-put', ['--card-put', `X.BIN=${local}`], { env, cardFromEnv: true });
+    await withPlay(put, async (p) => { const [status, text] = await ask(p); ok(status === 409 && /--card-put cannot switch/.test(text), `a switch with --card-put: ${status} ${text.slice(0, 200)}`); });
+    for (const l of [...sw.lines, ...put.lines]) { const m = /^play: stopped; session log (.*)\/session\.json$/.exec(l); if (m) fs.rmSync(m[1], { recursive: true, force: true }); }
     // 3. after a clean stop, and with no lock left
     ok(!fs.existsSync(`${file}.lock`), 'a clean stop leaves no lock');
     const kept = bytes();

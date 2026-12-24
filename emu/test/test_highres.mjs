@@ -11,7 +11,9 @@
 //                   with no picture on the card. The controls: the mutant takepic-no-highres (command 18 not noted)
 //                   ends at StlTake's capture request as before 4.3.75; with High Res Shot turned off again by a second
 //                   REC the same S1 + S2 is command 11 and one ordinary picture
-//   node emu/test/test_highres.mjs [units|session]
+//   highResTripod   (E143, E146, E147) MODE_PIXSHIFT_SR_MENU 1: S1 + S2 sends command 11 and seven 12s, and the session ends
+//                   by the same name at the first capture request, no picture on the card
+//   node emu/test/test_highres.mjs [units|session|tripod]
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { FACTS } from '../src/fw/ports.mjs';
 import { settingNames } from '../host/setnames.mjs';
@@ -115,11 +117,34 @@ export async function highResSession() {
   return { checks, bad };
 }
 
+export async function highResTripod() {
+  const bad = [], MENU = settingNames(MODEL).id('MODE_PIXSHIFT_SR_MENU');
+  let checks = 0, x = null, stop = null;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(`${MODEL}, tripod mode: ${what}`); };
+  try {
+    x = await open();
+    const { s, lab, ca, take, idle, key } = x;
+    idle(1200);
+    // the setting by its descriptor's own value row, as test_hdrshot.mjs sets MODE_BRACKET_HDR
+    const u32 = (a) => lab.sim.u32(a) >>> 0, d = lab.descriptor(MENU).address, size = u32(d + 12), row = size >>> 16, n = (size & 0xFFFF) / row;
+    const k = Array.from({ length: n }, (_, j) => u32(u32(d + 8) + 4 * j)).indexOf(1), S = s.constructor, budget = S.SET_HOOKS;
+    S.SET_HOOKS = 1000000;
+    try { s.set_group(MENU, Array.from({ length: row / 4 }, (_, j) => u32(u32(d + 4) + row * k + 4 * j))); } finally { S.SET_HOOKS = budget; }
+    ca.pump(); idle(500);
+    ok(lab.get(MENU) === 1, `MODE_PIXSHIFT_SR_MENU ${lab.get(MENU)}`);
+    try { key('s1', 'down', 700); key('s2', 'down', 400); key('s2', 'up', 0); key('s1', 'up', 2000); } catch (e) { stop = e.message; }
+    const c = take.requests.filter((r) => r.dir === 'in' && r.task === 'TAKE_MAIN' && r.queue === 'TAKE_EXEC').map((r) => r.command);
+    ok(c.filter((v) => v === 11).length === 1 && c.filter((v) => v === 12).length === 7 && !c.includes(18), `TAKE_MAIN takes command 11 and seven 12s: ${c}`);
+    ok(REFUSED.test(stop ?? '') && /tripod mode/.test(stop) && ca.release === 0 && ca.card_images() === 0, `ends by name before the first capture: ${ca.release} releases, ${ca.card_images()} pictures: ${stop}`);
+  } catch (e) { checks++; bad.push(`${MODEL}, tripod mode: ${e.message.slice(0, 800)}`); } finally { x?.pl.close_session(); }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const parts = { units: highResUnits, session: highResSession };
+  const parts = { units: highResUnits, session: highResSession, tripod: highResTripod };
   let bad = 0;
   for (const k of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(parts)) {
-    if (!parts[k]) { console.error(`test_highres.mjs: ${k}: not units or session`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_highres.mjs: ${k}: not units, session or tripod`); process.exit(2); }
     const r = await parts[k]();
     console.log(`High Res Shot ${k} (${MODEL}): ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

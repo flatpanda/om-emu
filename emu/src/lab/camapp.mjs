@@ -1823,6 +1823,8 @@ export class CamApp {
     const held = this.takepic_held;
     // (silent Sequential: command 18 with High Res Shot off, 4.3.72; its shot ids are TAKE's own)
     if (held?.highres && !this.take.highres_mode()) throw new FirmwareError(`S-TAKEPIC: StlTake's capture request for TAKE_EXEC 18 with High Res Shot off (silent Sequential's series): its frames' shots are not modelled (docs/hle-gaps/4.3.md 4.3.72)`);
+    // (tripod mode: TAKE_MAIN merges the same way, but the application sends command 11 and a 12 for each further frame)
+    if (held && !held.highres && this.take.highres_mode()) throw this.takepic_highres_refused(`StlTake's capture request for TAKE_EXEC ${held.w[2]} and ${this.takepic_series.length} commands ${TAKE_NEXT} (tripod mode)`);
     // (a series: command 11's shot is captured, and perhaps replied to, when the next capture's request comes)
     if (this.takepic_series.length && (!held || held.captured)) return this.takepic_series_capture();
     if (!held?.native || held.captured || this.takepic_due !== null) throw new FirmwareError(`S-TAKEPIC: StlTake's capture request with ${held ? `the shot ${held.id} ${held.captured ? 'captured' : 'held'}${held.native ? '' : ' (not the still states\')'}` : 'no take-picture request noted'}${this.takepic_due !== null ? ', a capture still due' : ''}`);

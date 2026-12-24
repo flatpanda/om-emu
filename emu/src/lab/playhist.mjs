@@ -10,7 +10,9 @@
 //                 3072 and 128; the driver scales a picture's bins to a sum of N / 2 (4.2.7)
 //   the picture   the file on the card, decoded, at the size it has in the box (X, E143 camapp 3: 1600 x 1200 counted
 //                 over 450 x 338), each pixel the file's nearest (I: the camera's decode and the display's resizer
-//                 filter, so a few of its bins differ by some counts)
+//                 filter, so a few of its bins differ by some counts); turned as its Exif Orientation asks (X, E143
+//                 camapp 3: 960 x 640 counted over 474 x 316 at 1 and 3, over 224 x 338 at 6 and 8; at 0, 2, 4, 5, 7
+//                 and 9 the module shows No Picture and counts none, so the answer is empty)
 import { histTally, histBins, histFactor } from '../dev/vsccompose.mjs';
 import { decodeJpeg } from './jpeg.mjs';
 import { cardFile, CardFsError } from './cardfs.mjs';
@@ -18,6 +20,7 @@ import { FirmwareError } from './errors.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 const RSB_SYNC_REQUEST = 188, PARAMS = 16, BOX = 4, COUNT = 16, LUMINANCE = 20;
+const SOS = 0xFFDA, APP1 = 0xFFE1, EXIF = [0x4578, 0x6966], LITTLE = 0x4949, ORIENTATION = 0x112;
 export const PLAY_BINS = new Map([
   [32, { n: 256, clip: 32 }], [64, { n: 1024, clip: 64 }], [128, { n: 3072, clip: 128 }]]);
 
@@ -48,7 +51,31 @@ export function jpeg_picture(bytes) {
   const d = decodeJpeg(bytes), { width: w, height: h, components: [Y, Cb, Cr] } = d;
   const of = (c, x, y) => c.samples[Math.floor(y * c.height / h) * c.width + Math.floor(x * c.width / w)];
   const colour = (x, y) => of(Y, x, y) | of(Cb, x, y) << 8 | of(Cr, x, y) << 16;
-  return { w, h, at: Cb && Cr ? colour : (x, y) => of(Y, x, y) | 0x808000 };
+  return turned({ w, h, at: Cb && Cr ? colour : (x, y) => of(Y, x, y) | 0x808000 }, orientation(bytes));
+}
+// a picture as an Orientation shows it (CP-3451: 3 its first row at the bottom, 6 at the right, 8 at the left)
+export function turned({ w, h, at }, code) {
+  switch (code) {
+    case 1: return { w, h, at };
+    case 3: return { w, h, at: (x, y) => at(w - 1 - x, h - 1 - y) };
+    case 6: return { w: h, h: w, at: (x, y) => at(y, h - 1 - x) };
+    case 8: return { w: h, h: w, at: (x, y) => at(w - 1 - y, x) };
+    default: throw new RangeError(`Orientation ${code}: the play module shows no such picture`);
+  }
+}
+// the Orientation in a JPEG's Exif APP1 (its IFD0's tag 0x112, a SHORT), 1 without one; a RangeError past its end
+export function orientation(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let at = 2; v.getUint16(at) !== SOS; at += 2 + v.getUint16(at + 2)) {
+    if (v.getUint16(at) !== APP1 || EXIF.some((x, k) => v.getUint16(at + 4 + 2 * k) !== x)) continue;
+    const tiff = at + 10, le = v.getUint16(tiff) === LITTLE, ifd = tiff + v.getUint32(tiff + 4, le);
+    for (let k = 0; k < v.getUint16(ifd, le); k++) {
+      const e = ifd + 2 + 12 * k;
+      if (v.getUint16(e, le) === ORIENTATION) return v.getUint16(e + 8, le);
+    }
+    return 1;
+  }
+  return 1;
 }
 export const frame_picture = ([w, h, rows]) =>
   ({ w, h, at: (x, y) => { const r = rows[y], p = 4 * (x >> 1); return r[2 * x] | r[p + 1] << 8 | r[p + 3] << 16; } });

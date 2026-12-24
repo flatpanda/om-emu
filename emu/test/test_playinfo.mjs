@@ -39,7 +39,7 @@
 //                    histogram request's answer against the VSC unit's runs (4.3.59), the first picture before the
 //                    clock is set and the second after it and at another compensation (4.3.68)
 //   playHistSession  (firmware) INFO's detail view on four pictures, control camapp 1 (docs/hle-gaps/4.2.md 4.2.15): one
-//                    put on the card before the session, one without a scene, two of the static scene at two
+//                    put on the card before the session, turned (Orientation 6), one without a scene, two of the static scene at two
 //                    exposures. On each the response's four series are the ones counted here from the card's file (read
 //                    by refs/volume.mjs, decoded by refs/jpeg.mjs) at the size it has in the request's box, no two
 //                    pictures' the same; on HIST_PANELS' bodies each column of the four panels has the height of its
@@ -94,6 +94,24 @@ function countedSeries(jpeg, [bw, bh]) {
   }
   const factor = 2 * Math.floor(8388608 / (w * h));
   return n.map((bins) => bins.map((v) => Math.min(32, Math.floor(v * factor / 131072))));
+}
+// a decoded JPEG turned as an Orientation shows it, by quarter turns of its planes: 6 one clockwise, 3 two, 8 three
+function turnedJpeg(jpeg, code) {
+  const quarter = ({ width: w, height: h, samples }) => {
+    const out = new samples.constructor(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out[x * h + h - 1 - y] = samples[y * w + x];
+    return { width: h, height: w, samples: out };
+  };
+  let p = jpeg;
+  for (let n = { 1: 0, 6: 1, 3: 2, 8: 3 }[code]; n > 0; n--) p = { width: p.height, height: p.width, components: p.components.map(quarter) };
+  return p;
+}
+// cameraPhoto's Exif with another Orientation: its IFD0's first entry, a SHORT of the value 1
+function withOrientation(bytes, code) {
+  const b = Uint8Array.from(bytes), at = 2 + 4 + 6 + 8 + 2;
+  if (b[at] !== 0x12 || b[at + 1] !== 1 || b[at + 8] !== 1) throw new Error('cameraPhoto\'s first entry is not the Orientation');
+  b[at + 8] = code;
+  return b;
 }
 const WIZARD = 'SS_MENU_MAIN/ID_ST_WIZARD_MENU_ENTRY', SINGLE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE';
 export async function playInfoSession() {
@@ -477,6 +495,12 @@ export async function playHistUnits() {
     const file = encodeJpeg(480, 320, picture(480, 320), s, 4), got = picture_series(jpeg_picture(file), ask);
     ok(J(got) === J(countedSeries(decodeJpeg(file), ask.box)) && new Set(got.map(J)).size === 4, `sampling ${s}: ${J(got)}`);
   }
+  // turned as the file's Orientation asks; a value the play module shows no picture for
+  const { cameraPhoto } = await import('../host/photo.mjs'), photo = cameraPhoto((await import('./test_playphoto.mjs')).encodeJpeg(480, 320, picture(480, 320), [2, 1], 4)).bytes;
+  const byCode = [1, 3, 6, 8].map((code) => [code, jpeg_picture(withOrientation(photo, code)), J(picture_series(jpeg_picture(withOrientation(photo, code)), ask))]);
+  ok(byCode.every(([code, p, got]) => got === J(countedSeries(turnedJpeg(decodeJpeg(photo), code), ask.box)) && J([p.w, p.h]) === (code < 6 ? '[480,320]' : '[320,480]')) && new Set(byCode.map((x) => x[2])).size > 1,
+    `Orientation 1, 3, 6 and 8: ${J(byCode.map(([code, p, got]) => [code, p.w, p.h, got.slice(0, 40)]))}`);
+  ok([0, 2, 5, 9].every((code) => { try { jpeg_picture(withOrientation(photo, code)); return false; } catch (e) { return e instanceof RangeError; } }), 'Orientation 0, 2, 5 and 9: no picture');
   // a picture of 20 million pixels keeps its scale (the factor of its own area would be 0)
   const flat = (w, h, word) => ({ w, h, at: () => word });
   ok(picture_series(flat(5184, 3888, 0x8080FF), ask).every((b) => b[31] === 32), 'a full-size white picture: the last bin at the clip');
@@ -516,6 +540,8 @@ export async function playHistSession() {
   const { cardPut } = await import('../src/lab/cardfs.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const { decodeJpeg } = await import('../refs/jpeg.mjs');
+  const { readExif } = await import('../refs/exif.mjs');
+  const fileShown = (b) => turnedJpeg(decodeJpeg(b), readExif(b)?.ifd0.get(0x112) ?? 1);
   const { picture } = await import('./test_imgpipe.mjs'), { encodeJpeg } = await import('./test_playphoto.mjs');
   // (the folder's name as the body makes it: src/fw/facts.mjs, the picture's first name)
   const dir = `DCIM/100${['E143', 'E146', 'E147', 'E144', 'E145', 'E148'].includes(MODEL) ? 'OMSYS' : 'OLYMP'}`;
@@ -523,7 +549,7 @@ export async function playHistSession() {
   for (const mutant of [undefined, 'hist-unfilled']) {
     const who = `${MODEL}${mutant ? `, the mutant ${mutant}` : ''}`, { card } = await formatCard();
     const photo = encodeJpeg(960, 640, picture(960, 640), [2, 1], 4);
-    cardPut(card, [{ path: `${dir}/P1010001.JPG`, bytes: cameraPhoto(photo, { date: '2026:12:23 10:20:30' }).bytes }]);
+    cardPut(card, [{ path: `${dir}/P1010001.JPG`, bytes: withOrientation(cameraPhoto(photo, { date: '2026:12:23 10:20:30' }).bytes, 6) }]);
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '1', x_mutant: mutant },
       { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
     pl.open_session();
@@ -541,7 +567,7 @@ export async function playHistSession() {
       for (let k = 0; k < 4; k++) {
         if (k) press('left');
         const img = cam.shown(), path = `${dir}/P101${String(img?.number).padStart(4, '0')}.JPG`;
-        const got = histogramResponse(lab, A), want = mutant ? got.series.map((b) => b.map(() => 0)) : countedSeries(decodeJpeg(vol.data(vol.find(path))), histBox(MODEL));
+        const got = histogramResponse(lab, A), want = mutant ? got.series.map((b) => b.map(() => 0)) : countedSeries(fileShown(vol.data(vol.find(path))), histBox(MODEL));
         ok(name() === DETAIL && got.flags.every((x) => x === (mutant ? 0 : 1)) && JSON.stringify(got.series) === JSON.stringify(want),
           `${who}: ${path}, ${name()}: flags ${got.flags}, series ${JSON.stringify(got.series)}, counted ${JSON.stringify(want)}`);
         if (!mutant) seen.set(JSON.stringify(got.series), path);

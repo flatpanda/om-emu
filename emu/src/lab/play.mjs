@@ -2177,6 +2177,7 @@ export class PlaySession extends N.NavSession {
     if (this.power_manager && (o.power_later ?? envVar(this.env, 'power_later', 'OM_POWER_LATER')) === 'on') this.power_manager.later = laterInits(this, this.power_manager.tid);
     this.end('play-bring-up', 'bring-up', [], [], { idle_codes: this.idle_codes.map(h8), ...(this.uiin_init && { uiin_init: this.uiin_init }), ...(this.uiin_start && { uiin_start: this.uiin_start }), ...(this.storage && { storage: { ...this.storage.status(), log: this.storage.take_log() } }),
       ...(this.resnand && { resnand: { ...this.resnand.status(), log: this.resnand.take_log() } }), ...(resnandSkipped && { resnand: { skipped: resnandSkipped } }),
+      ...(lab.fw_version === undefined && { fw_version: { skipped: 'S-FWVERSION not run: the host gives no env.romTail, the firmware version stays 0' } }),
       ...(this.lens && { lens: { ...this.lens.status(), log: this.lens.take_log() } }),
       ...(this.audio_hw && { audio: { ...this.audio_hw.status(), log: this.audio_hw.take_log() } }) });
     // S-CAMAPP: the application starts, creates the GUI (H-GUIBYAPP) and takes it to its screen, on the EVF for an EVF

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { workerData, parentPort } from 'node:worker_threads';
-import { loadImage, loadBlock, loadNand, createHash, scpuEnv, patchedFirmware } from '../checks/lib/env.mjs';
+import { loadImage, loadBlock, loadNand, loadRomTail, createHash, scpuEnv, patchedFirmware } from '../checks/lib/env.mjs';
 import { Player } from '../src/lab/player.mjs';
 import { PortQueue, F_KILL } from './portqueue.mjs';
 import { stackOf } from '../checks/lib/errors.mjs';
@@ -45,7 +45,7 @@ const kept = cardFile ? openKeptCard(cardFile, { ...cardSize, note: (text) => po
 // changed to the lab's patch rules (env.patchRanges, src/lab/patchaudit.mjs)
 const fw = patches ? patchedFirmware(patches) : null;
 const env = {
-  rom: fw?.rom ?? loadImage(), resBlock: fw?.resBlock ?? loadBlock(), nand: loadNand(), createHash, ...(trace?.fields ?? {}),
+  rom: fw?.rom ?? loadImage(), resBlock: fw?.resBlock ?? loadBlock(), nand: loadNand(), romTail: loadRomTail(), createHash, ...(trace?.fields ?? {}),
   ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: loadImage() } : {}),
   loaded,                            // --loaded: S-STALERAM (src/lab/sim.mjs loadedRanges)
   cpuFaults: cpuFaults ?? 'lenient',  // --cpu-faults (src/core/cpufaults.mjs)

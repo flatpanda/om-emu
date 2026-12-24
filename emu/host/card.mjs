@@ -125,7 +125,7 @@ export function holdCard(file) {
 // card). {card, storage: the insertion's summary (mounted, formatted, its log)}; a card the session did not leave
 // formatted and mounted is refused. The lab is imported here, after the caller fixed the model (host/modelarg.mjs)
 export async function formatCard({ sectors = null } = {}) {
-  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { loadImage, loadBlock, loadNand, loadRomTail, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { STORAGE } = await import('../src/lab/storage.mjs');
@@ -133,7 +133,7 @@ export async function formatCard({ sectors = null } = {}) {
   if (!STORAGE) throw new Error(`${MODEL}: the lab does not run this body's card file system natively (src/fw/models.mjs card_fs), so its firmware cannot format a card here`);
   const card = new SdCard(sectors === null ? {} : { sectors });
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true },
-    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), romTail: loadRomTail(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
   let storage;
   try {
     pl.open_session();

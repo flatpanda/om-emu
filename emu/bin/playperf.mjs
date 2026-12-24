@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { loadImage, loadBlock, loadNand } from './run.mjs';
+import { loadImage, loadBlock, loadNand, loadRomTail } from './run.mjs';
 import { WORKLOAD_DIGEST } from '../scenarios/session_replay.mjs';
 import { playWorkload } from '../scenarios/play_workload.mjs';
 import { coverageEnv } from '../checks/lib/coverage.mjs';
@@ -34,7 +34,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   const load = os.loadavg()[0];
   const t0 = performance.now();
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, ...(slice !== undefined ? { slice } : {}), ...coverageEnv() };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), romTail: loadRomTail(), createHash, ...(slice !== undefined ? { slice } : {}), ...coverageEnv() };
   const res = playWorkload(env);
   const { hashed, ...shown } = res;
   if (dump) fs.writeFileSync(dump, hashed);

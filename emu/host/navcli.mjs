@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MODEL } from '../src/fw/model.mjs';
-import { REPO, loadImage, loadBlock, createHash, exitFor, overlayPatches, patchedFirmware, envMachine } from '../checks/lib/env.mjs';
+import { REPO, loadImage, loadBlock, loadRomTail, createHash, exitFor, overlayPatches, patchedFirmware, envMachine } from '../checks/lib/env.mjs';
 import { PatchRefused, patchLine } from '../src/fw/patch.mjs';
 import { patchAudit, auditLine, startUnloaded, unloadedLine, startSecReady } from '../src/lab/patchaudit.mjs';
 import { secReadyLine, secReadyReport } from '../src/lab/secready.mjs';
@@ -140,7 +140,7 @@ function run(a) {
   const trace = installChildTrace({ argv: process.argv.slice(2), install: false });
   if (trace) process.on('exit', (code) => trace.finish(code));
   // machine: OM_MACHINE's options, as for the checks (time=lab: the lab clock alone; machine time is the default)
-  const env = { rom: fw?.rom ?? loadImage(), resBlock: fw?.resBlock ?? loadBlock(), createHash, machine: envMachine(), ...(trace?.fields ?? {}),
+  const env = { rom: fw?.rom ?? loadImage(), resBlock: fw?.resBlock ?? loadBlock(), romTail: loadRomTail(), createHash, machine: envMachine(), ...(trace?.fields ?? {}),
     ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: loadImage() } : {}), loaded: a.loaded, ...(secReady ? { secReady } : {}),
     writeOutputs: (lab, name, device, comp, dump, dir) => write_outputs(lab, name, device, comp, dump, dir) };
   const nav = new N.NavSession(env, { lang: a.lang, device: a.device, u1: a.u1, start, seed, open_menu: false, out, tag: a.tag,

@@ -674,7 +674,7 @@ export async function openSession(o = {}) {
   let frame = null, sessionNo = 0, cpu2Said = false;
   if (!timeOpt) say('time: lab (the lab clock moves only by the lab\'s doorbells; machine-owned time, src/dev/sched.mjs, is the default)');
   else if (insnNs !== null) say(`time: machine at ${timeOpt.nsPerInsn} ns per instruction of every core (--insn-ns; A-INSNTIME, A-CORETIME; src/dev/sched.mjs)`);
-  const baseEnv = { rom, resBlock, nand: nandArg === 'bin' ? await E.loadNandBin() : E.loadNand(), createHash: E.createHash, ...E.scpuEnv(),
+  const baseEnv = { rom, resBlock, nand: nandArg === 'bin' ? await E.loadNandBin() : E.loadNand(), romTail: E.loadRomTail(), createHash: E.createHash, ...E.scpuEnv(),
     ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: E.loadImage() } : {}), loaded: o.loaded ?? 'auto', cpuFaults: cpuFaultsArg, ...(secReady ? { secReady } : {}), ...(strictLog ? { strict: strictLog } : { strict: 'off' }),
     deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),
     wallClock: () => Number(process.hrtime.bigint()) / 1e9, debugHost: { ...debugHost, holdStop: (r) => holdStop(r) },

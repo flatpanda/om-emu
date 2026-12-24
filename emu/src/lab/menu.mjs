@@ -22,8 +22,9 @@ import { show } from '../util/show.mjs';
 import { pack, unpack, unpackFrom, bytesHex } from '../util/bytes.mjs';
 import { hex, hexDigits as fx, hex8 as h8, hex4 as h4 } from '../util/hex.mjs';
 import { Tally } from '../util/tally.mjs';
-import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, exposureParams, EXPOSURE_PARAMS_E143, objectNameId, NVRAM_E143 } from '../fw/facts.mjs';
+import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, exposureParams, EXPOSURE_PARAMS_E143, versionStore, VERSION_STORE_E143, VERSION_KIND, objectNameId, NVRAM_E143 } from '../fw/facts.mjs';
 import { bootLoads } from '../fw/sections.mjs';
+import { parseHead } from '../fw/olyfw.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 import { resetWatch } from './verdicts.mjs';
 import { nmiReport } from './nmi.mjs';
@@ -101,6 +102,13 @@ export function settingsChainOf(rom) {
 export function exposureParamsOf(rom) {
   const f = exposureParams(rom);
   if (ON_LAB_MODEL && JSON.stringify(f) !== JSON.stringify(EXPOSURE_PARAMS_E143)) throw new MenuError(`exposureParams: E143's init read as ${show(f)}, not ${show(EXPOSURE_PARAMS_E143)}`);
+  return f ?? null;
+}
+// the boot's firmware version step (S-FWVERSION, version_store below), read from the body's image by src/fw/facts.mjs
+// versionStore; null where it reads none
+export function versionStoreOf(rom) {
+  const f = versionStore(rom);
+  if (ON_LAB_MODEL && JSON.stringify(f) !== JSON.stringify(VERSION_STORE_E143)) throw new MenuError(`versionStore: E143's step read as ${show(f)}, not ${show(VERSION_STORE_E143)}`);
   return f ?? null;
 }
 export const API_SET = A(0x50AC4AFE), API_WRITE = A(0x50B4F28B);
@@ -941,7 +949,25 @@ export class MenuLab extends T.TextDisplayLab {
     // device state logs that slot's fill on first read (E140)
     const dbErrlog = db.errlog.filter(([c]) => !D.EXPECTED_ERRLOG.has(parseInt(c, 16)));
     if ((JSON.stringify(db.prints) !== JSON.stringify(dbPrints) && !backupSave) || dbErrlog.length) throw new MenuError(`settings-DB init: prints ${show(db.prints)}, errlog ${show(dbErrlog.slice(0, 4))}`);
+    this.version_store();
     this.store_log.scpu = this.scpu_registers();
+  }
+  // S-FWVERSION: the release the camera shows as its Firmware Version and writes in every file's Exif Software. The boot
+  // reads the main code block's container tail, 32 bytes, from its place in flash and, after the settings-DB init and
+  // before the EXIF module's init, stores the tail's version field (u16 at +16, BCD) in the camera state kind 0xc082
+  // through the state write (src/fw/facts.mjs versionStore, the addresses; docs/hle-gaps/4.7.md 4.7.58). The lab does
+  // not run those two boot steps: here the tail the host read from the user's .BIN (env.romTail) is put in the buffer
+  // the flash read fills, and the firmware's own state write stores the field, in the boot's order. The tail must be the
+  // block's whose place the boot reads. A host that gives no tail leaves the state at its template, 0 ("0.0")
+  version_store() {
+    const tail = this.env.romTail ?? null, f = tail === null ? null : versionStoreOf(this.env.rom);
+    if (f === null) return;
+    const h = parseHead(tail);
+    if (h.load + h.len + tail.length !== f.flash) throw new MenuError(`S-FWVERSION: the tail given is of a block whose tail lies at ${h8(h.load + h.len + tail.length)} in flash, and the boot reads ${h8(f.flash)}`);
+    this.sim.write(f.buffer, tail);
+    const r = this.native(f.set, { d0: VERSION_KIND, d1: 0, a0: 0, a1: h.ver }, `firmware version ${h4(h.ver)} to state 0xc082`);
+    if (r.prints.length || r.errlog.length) throw new MenuError(`S-FWVERSION: the state write ${h8(f.set)}: prints ${show(r.prints)}, errlog ${show(r.errlog)}`);
+    this.fw_version = h.ver;
   }
   // S-BOOTSTAGE: the boot's stages readied, their bits set in the stages' ready word (fact 'boot.stage',
   // src/fw/facts.mjs bootState) before the store's start, as the boot's stage steps would have set them, which the

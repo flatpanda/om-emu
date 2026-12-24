@@ -1418,6 +1418,52 @@ export function exposureParams(img) {
 // E143's (D, its disassembly)
 export const EXPOSURE_PARAMS_E143 = { init: 0x502D03A7, getter: 0x602F240B, word: 0xA333F7BC };
 
+// The boot's firmware version step (src/lab/menu.mjs S-FWVERSION; docs/hle-gaps/4.7.md 4.7.58), in its two parts (D, X:
+// one of each on all 19 bodies of MODELS):
+//   the flash read  32 bytes from the last 32 of the main block's place in flash (its container head's load address +
+//                   the body's length + 32: where the block's tail lies, X on the 19 .BINs) into a buffer: `mov FLASH,a1;
+//                   mov 32,d0; mov MODE,d1; call` (fc dd .. 80 20 2d|fccd .. dd), the buffer given just before, `mov
+//                   BUF,d0; call; mov d0,a0` (fc cc .. dd .. f1 e0; E143 0x50024626..0x50024643) or `mov BUF,a0` (fc dc
+//                   ..; E118 0x50176a85)
+//   the store       the camera state's write of kind 0xc082, index 0, with the version, the u16 at the buffer's +16: from
+//                   a copy of the buffer on the stack, `call COPY; movbu (21,sp),d2; movbu (20,sp),d3; asl 8,d2; or
+//                   d3,d2; mov d2,a1; mov 0xc082,d0; mov 0,a0; clr d1; call SET` (E143 0x501e9983..0x501e99a0; COPY
+//                   0x5012a7dc takes the 32 bytes at BUF), or from the buffer, `mov (BUF + 16),a1` beside the same
+//                   arguments (E125 0x5018a4a1, E118 0x50176aa5)
+// Returns {at (the store's state write), flash, buffer (run time), set (SET)}, or undefined where the image holds no
+// such store; throws for two, or for a store whose buffer no such read fills.
+export const VERSION_KIND = 0xC082;
+const VERSION_ARG = [0xfc, 0xcc, 0x82, 0xc0, 0x00, 0x00], VERSION_STACK = [0xf8, 0xba, 0x15, 0xf8, 0xbb, 0x14, 0xf8, 0xc2, 0x08, 0xf2, 0x1e, 0xf1, 0xe9];
+const VERSION_COPY = [0xb0, 0x00, 0xc9, 0x11, 0xfc, 0xdc, null, null, null, null, 0xdd, null, null, null, null, null, null, 0xca, 0x11, 0xfc, 0xdd, null, null, null, null, 0x80, 0x20, 0xdd];
+export function versionStore(img) {
+  const found = [], index = [0x90, 0x00, 0x04];           // mov 0,a0; clr d1
+  for (let o = img.indexOf(0xfc); o >= 0; o = img.indexOf(0xfc, o + 1)) {
+    if (img[o + 2] !== 0x82 || !bytesAt(img, o, VERSION_ARG)) continue;
+    const after = bytesAt(img, o + 6, index), set = callAt(img, o + (after ? 9 : 6));
+    if (!set) continue;
+    let buffer = null;
+    if (after && bytesAt(img, o - VERSION_STACK.length, VERSION_STACK)) {
+      const copy = callAt(img, o - VERSION_STACK.length - 7);
+      if (copy?.len === 7 && bytesAt(img, copy.to, VERSION_COPY)) buffer = u32(img, copy.to + 21);
+    } else if (bytesAt(img, o - 6, [0xfc, 0xa1]) && (after || bytesAt(img, o - 9, [0x04, 0x90, 0x00]))) buffer = u32(img, o - 4) - 16;
+    if (buffer !== null) found.push({ at: 0x50000000 + o, buffer, set: 0x50000000 + set.to });
+  }
+  if (!found.length) return undefined;
+  if (found.length > 1) throw new Error(`versionStore: ${found.length} stores of state kind 0xc082, at ${found.map((f) => h8(f.at)).join(', ')}; want one`);
+  const [{ at, buffer, set }] = found, reads = [];
+  for (let o = img.indexOf(0xfc); o >= 0; o = img.indexOf(0xfc, o + 1)) {
+    if (img[o + 1] !== 0xdd || img[o + 6] !== 0x80 || img[o + 7] !== 0x20) continue;
+    const mode = img[o + 8] === 0x2d ? 3 : bytesAt(img, o + 8, [0xfc, 0xcd]) ? 6 : 0;
+    if (!mode || callAt(img, o + 8 + mode)?.len !== 7) continue;
+    if ((bytesAt(img, o - 6, [0xfc, 0xdc]) && u32(img, o - 4) === buffer)
+      || (bytesAt(img, o - 15, [0xfc, 0xcc]) && u32(img, o - 13) === buffer && callAt(img, o - 9)?.len === 7 && bytesAt(img, o - 2, [0xf1, 0xe0]))) reads.push(u32(img, o + 2));
+  }
+  if (reads.length !== 1) throw new Error(`versionStore: ${reads.length} flash reads of 32 bytes into ${h8(buffer)}, which the store at ${h8(at)} takes the version from; want one`);
+  return { at, flash: reads[0], buffer, set };
+}
+// E143's (D, its disassembly)
+export const VERSION_STORE_E143 = { at: 0x501E9997, flash: 0x51FFFFE0, buffer: 0x61A92600, set: 0x5004188B };
+
 // The settings store's reset (docs/hle-gaps/4.7.md 4.7.35), read from the settings-DB init (E143 0x503c5473,
 // disassembly notation): where the store reads blank, the init keeps setting 15260 and resets the store, `mov
 // 15260,d0` (2c 9c 3b), the getter's call (7 bytes), `mov d0,d2; clr d0; mov d0,d1` (82 00 81), the reset's call (E143

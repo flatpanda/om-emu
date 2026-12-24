@@ -34,7 +34,8 @@ export function checkFirmware(rom_sha256, res_sha256) {
   if (res_sha256 !== MODEL_INFO.res_sha256) throw new WrongFirmware('the resource prefix', res_sha256);
 }
 
-// {rom, res (the prefix), rom_sha256, res_sha256, res_full (the whole resource block's length)}, or throws (a damaged
+// {rom, rom_tail (the main code block's container tail, 32 bytes: env.romTail, src/lab/menu.mjs S-FWVERSION), res
+// (the prefix), rom_sha256, res_sha256, res_full (the whole resource block's length)}, or throws (a damaged
 // container, a block missing, a checksum, a cut, WrongFirmware). The main code block is checked before the prefix is cut.
 // A file refused before its digest is known (no container, a block missing, a checksum) is refused with the same
 // error, its message followed by what the file is (identifyFirmware; e.id); what is accepted does not change, and
@@ -57,7 +58,7 @@ export async function labFirmware(read, size, createHash, { onBlock = null } = {
   const prefix = resPrefix(res.data, { load: res.block.load });
   const res_sha256 = hex(prefix);
   checkFirmware(rom_sha256, res_sha256);
-  return { rom: rom.data, res: prefix, rom_sha256, res_sha256, res_full: res.data.length, blocks, res_load: res.block.load };
+  return { rom: rom.data, rom_tail: rom.tail, res: prefix, rom_sha256, res_sha256, res_full: res.data.length, blocks, res_load: res.block.load };
 }
 
 // The NAND the hosts keep for the play bring-up's resource tables (src/lab/resnand.mjs) in the .BIN's place (the

@@ -130,7 +130,7 @@ const fw = await labFirmware(r.read, r.size, createHash);
 // in the Worker
 const extract = await labNand(r.read, fw.blocks, createHash, fw.res_load);
 r.close();
-const rom = fw.rom, prefix = fw.res, nand = extract ? { nand: extractSource(decodeExtract(extract.bytes)) } : {};
+const rom = fw.rom, prefix = fw.res, nand = { ...(extract ? { nand: extractSource(decodeExtract(extract.bytes)) } : {}), romTail: fw.rom_tail };
 log(`firmware ${BIN}: rom ${rom.length} bytes, resource prefix ${prefix.length} of ${fw.res_full}, both ${MODEL}'s; load ${load()}`);
 
 // ---- node (B2, and B5's other side)

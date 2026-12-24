@@ -1826,6 +1826,9 @@ export const MODELS = {
 };
 export const codeOf = (m) => 'E' + m.bin.slice(6, 9);
 export const romPath = (m) => `unpacked/${codeOf(m)}/${m.bin}.blk00000000.OE.0100.bin`;
+// the main code block's container tail (32 bytes, src/fw/olyfw.mjs), which provisioning keeps beside the blocks; a
+// checkout provisioned before it has none, and reads it from the .BIN (checks/lib/env.mjs loadRomTail)
+export const tailPath = (m) => `unpacked/${codeOf(m)}/${m.bin}.blk00000000.tail.bin`;
 export const resPath = (m) => `unpacked/${codeOf(m)}/${m.bin}.${m.res_block}`;
 // the NAND extract of a body that gives res_nand (src/fw/labfw.mjs labNand, made at provisioning), else null. The name
 // changes with what nandExtract keeps (2: Grainy Film's grain, until then .nand.bin), so an extract an older checkout

@@ -6,11 +6,12 @@
 //                     firmware draws in the clock row's cell (row 1, x >= 600: the glyph strings 70 and 77) ==
 //                     refs/menuref.mjs's image elements of that cell (image data, x, y, LUT bytes, in order) for the
 //                     sub-CPU counter the handler 0x511bf7a2 runs at (read at its entry), and the Firmware Version row's
-//                     text ("0.0", the version object's template) == the reference's; once with the firmware's own
+//                     text ("1.9", the release of the .BIN's block head, S-FWVERSION; "0.0", the version object's
+//                     template, without the .BIN) == the reference's; once with the firmware's own
 //                     counter (1970: the dashes) and once after CLOCK:1791369000 (S-SCPU-CLOCK: '26.10.07 and the time).
 //                     The controls: the reference with the date format store(20) = 1, with the counter one day on (or,
-//                     for the dashes, at EPOCH) does not match the drawn bitmaps, and with the version word 0x1900 it
-//                     predicts "1.9", which page 6 does not draw.
+//                     for the dashes, at EPOCH) does not match the drawn bitmaps, and with another version word (0, or
+//                     0x1900 without the .BIN) it predicts a text page 6 does not draw.
 // Run alone: node emu/test/test_menupage6.mjs [--units] (exit 1 on a failed check).
 import { createHash } from 'node:crypto';
 import { wsprintf, scpu_date } from '../refs/menuref.mjs';
@@ -47,18 +48,20 @@ export async function menuPage6Session() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { MODEL, A } = await import('../src/fw/model.mjs');
+  const { MODEL, MODEL_INFO, A } = await import('../src/fw/model.mjs');
   if (MODEL !== 'E143') return { checks, bad };
   const { openSession } = await import('../host/session.mjs');
   const { loadImage, loadBlock } = await import('../checks/lib/env.mjs');
   const MM = await import('../src/lab/menu.mjs');
   const M = await import('../src/lab/menudata.mjs'), R = await import('../src/lab/resources.mjs');
   const MR = await import('../refs/menuref.mjs'), S = await import('../refs/settings.mjs');
+  const { container } = await import('./test_fwversion.mjs');
+  const word = container(MODEL_INFO)?.version ?? MR.FW_VERSION_WORD, text = MR.wsprintf('%X.%X', word >> 12, word >> 8 & 15);
   const settings = new S.Settings(loadImage(), { sha256: (b) => createHash('sha256').update(b).digest('hex') });
   const store = (over = new Map()) => ({ get: (sid) => (over.has(sid) ? over.get(sid) : settings.default(sid)[0]) });
   const ref = new MR.Reference({ lang: 'en', layout: 1, image: loadImage(), block: loadBlock(), M, R });
   // the reference with these inputs (restored after): the image elements of the clock row's cell, the version's text
-  const predict = ({ seconds, st = store(), version = MR.FW_VERSION_WORD }) => {
+  const predict = ({ seconds, st = store(), version = word }) => {
     const keep = [ref.scpu_seconds, ref.fw_version];
     ref.scpu_seconds = seconds; ref.fw_version = version;
     try {
@@ -101,13 +104,13 @@ export async function menuPage6Session() {
       ok(want.cell.length === 17 && JSON.stringify(first) === JSON.stringify(want.cell), `${tag}: page 6 row 1: ${drawn.length} bitmaps drawn, ${want.cell.length} predicted; first lab ${JSON.stringify(first[0])} reference ${JSON.stringify(want.cell[0])}`);
       const texts = log.filter((d) => d.op === 'text' && d.text).map((d) => [d.text, d.colour]);
       const has = (t) => texts.some((x) => JSON.stringify(x) === JSON.stringify(t));
-      ok(JSON.stringify(want.version.map((x) => x[0])) === '["0.0"]' && has(want.version[0]), `${tag}: Firmware Version predicted ${JSON.stringify(want.version)}, drawn ${JSON.stringify(texts)}`);
+      ok(JSON.stringify(want.version.map((x) => x[0])) === JSON.stringify([text]) && has(want.version[0]), `${tag}: Firmware Version predicted ${JSON.stringify(want.version)}, drawn ${JSON.stringify(texts)}`);
       // controls
       const other = (p) => JSON.stringify(first) !== JSON.stringify(predict(p).cell);
       ok(other({ seconds: at[0], st: store(new Map([[MR.CLOCK_FORMAT_SETTING, 1]])) }), `${tag}: control: the reference with date format 1 matches the drawn bitmaps`);
       ok(other({ seconds: clock === null ? EPOCH : at[0] + 86400 }), `${tag}: control: the reference with another counter matches the drawn bitmaps`);
-      const v19 = predict({ seconds: at[0], version: 0x1900 }).version;
-      ok(JSON.stringify(v19.map((x) => x[0])) === '["1.9"]' && !has(v19[0]), `${tag}: control: version word 0x1900 predicts ${JSON.stringify(v19)}, which page 6 must not draw`);
+      const otherWord = word ? 0 : 0x1900, ov = predict({ seconds: at[0], version: otherWord }).version;
+      ok(JSON.stringify(ov.map((x) => x[0])) === (word ? '["0.0"]' : '["1.9"]') && !has(ov[0]), `${tag}: control: version word 0x${otherWord.toString(16)} predicts ${JSON.stringify(ov)}, which page 6 must not draw`);
     } catch (e) { checks++; bad.push(`${tag}: ${e.message.slice(0, 800)}`); } finally { s.close?.(); }
   }
   return { checks, bad };

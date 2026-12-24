@@ -16,6 +16,8 @@
 // session, createSyncAccessHandle with NotSupportedError outside one; docs/model-survey.md finding 78). The Worker then
 // runs from the .BIN alone.
 import { checkFirmware } from '../src/fw/labfw.mjs';
+import { isTailOf } from '../src/fw/olyfw.mjs';
+import { bytesHex, hexBytes } from '../src/util/bytes.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 
 export const DIR = `firmware-${MODEL}`;
@@ -79,11 +81,11 @@ const hex = (createHash, b) => createHash('sha256').update(b).digest('hex');
 
 // Store the blocks: meta = {bin: {name, size, lastModified}, res_full: the resource block's full length}; sha: the
 // blocks' sha256 when the caller has them ({rom, res, nand}), else computed here; nand: the NAND extract's bytes, or
-// null on a body without one.
-export async function store(rom, res, meta, createHash, sha = {}, nand = null) {
+// null on a body without one; romTail: the main code block's container tail (env.romTail), kept in the manifest.
+export async function store(rom, res, meta, createHash, sha = {}, nand = null, romTail = null) {
   const d = await dir(true);
   const manifest = { version: VERSION, ...meta, rom: { len: rom.length, sha256: sha.rom ?? hex(createHash, rom) }, res: { len: res.length, sha256: sha.res ?? hex(createHash, res) },
-    nand: nand ? { len: nand.length, sha256: sha.nand ?? hex(createHash, nand) } : null };
+    nand: nand ? { len: nand.length, sha256: sha.nand ?? hex(createHash, nand) } : null, ...(romTail ? { rom_tail: bytesHex(romTail) } : {}) };
   await put(d, FILES.rom, rom);
   await put(d, FILES.res, res);
   if (nand) await put(d, FILES.nand, nand);
@@ -98,8 +100,11 @@ export async function info() {
     return current(m) ? m : null;
   } catch { return null; }
 }
-// {rom, res, nand, manifest} from the cache, verified, or null when nothing (or an older cache, info) is cached. nand:
-// the NAND extract's bytes (null on a body without one), its digest the model's (current).
+// {rom, romTail, res, nand, manifest} from the cache, verified, or null when nothing (or an older cache, info) is
+// cached. nand: the NAND extract's bytes (null on a body without one), its digest the model's (current). romTail: the
+// main code block's container tail, or null from a cache made before it was kept (the camera then says version 0.0,
+// S-FWVERSION, until the .BIN is chosen again); one that is not the block's (src/fw/olyfw.mjs isTailOf) is a damaged
+// cache.
 export async function load(createHash) {
   const m = await info();
   if (!m) return null;
@@ -112,7 +117,9 @@ export async function load(createHash) {
       throw new Error(`OPFS cache: ${k} block does not match its manifest (cleared; load the .BIN again)`);
     }
   }
-  return { rom, res, nand, manifest: m };
+  const romTail = m.rom_tail ? hexBytes(m.rom_tail) : null;
+  if (romTail && !isTailOf(romTail, rom)) { await clear(); throw new Error('OPFS cache: the main code block\'s container tail does not match the block (cleared; load the .BIN again)'); }
+  return { rom, romTail, res, nand, manifest: m };
 }
 export async function clear() {
   if (unsupported()) return;                         // nothing kept

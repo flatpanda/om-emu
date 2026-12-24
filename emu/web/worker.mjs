@@ -110,16 +110,16 @@ async function firmware(file, { cache = true } = {}) {
     if (cache) {
       try {
         manifest = await OPFS.store(fw.rom, fw.res, { bin: { name: file.name, size: file.size, lastModified: file.lastModified }, res_full: fw.res_full }, createHash,
-          { rom: fw.rom_sha256, res: fw.res_sha256, nand: nand?.sha256 }, nand?.bytes ?? null);
+          { rom: fw.rom_sha256, res: fw.res_sha256, nand: nand?.sha256 }, nand?.bytes ?? null, fw.rom_tail);
       } catch (e) { cacheError = `${e?.name && e.name !== 'Error' ? e.name + ': ' : ''}${e?.message ?? e}`; }
       lap('opfs_write');
     }
-    return { rom: fw.rom, res: fw.res, nand: nand?.bytes ?? null, from: 'file', manifest, cacheError, names, namesError, T };
+    return { rom: fw.rom, romTail: fw.rom_tail, res: fw.res, nand: nand?.bytes ?? null, from: 'file', manifest, cacheError, names, namesError, T };
   }
   const c = await OPFS.load(createHash);
   lap('opfs_read');
   if (!c) throw new Error(`no firmware: choose the camera's .BIN file (${MODEL_INFO.bin}); it is read here and never uploaded`);
-  return { rom: c.rom, res: c.res, nand: c.nand, from: 'cache', manifest: c.manifest, T, names: null,
+  return { rom: c.rom, romTail: c.romTail, res: c.res, nand: c.nand, from: 'cache', manifest: c.manifest, T, names: null,
     namesError: `the firmware came from the cache in this browser, which keeps no block 2: choose ${MODEL_INFO.bin} to have the setting names (they are read from its block 2)` };
 }
 
@@ -193,6 +193,7 @@ async function boot(msg) {
       // the NAND the bring-up's resource tables are read from (src/lab/resnand.mjs): the extract, a read beyond it
       // refused
       ...(fw.nand ? { nand: extractSource(decodeExtract(fw.nand)) } : {}),
+      romTail: fw.romTail,                // the main block's container tail (src/lab/menu.mjs S-FWVERSION)
       cardView: CARD_VIEW,                // the Card panel's reads of the card's files (web/cardfiles.mjs)
       lens, lens_model: lensModel, ...(nvram ? { nvram } : {}),
       ...(card ? { card } : {}),
@@ -258,7 +259,7 @@ async function gate(msg) {
   const fw = await firmware(msg.file ?? null, { cache: msg.cache !== false });
   const job = msg.job, t0 = performance.now();
   let slices = 0;
-  const env = { rom: expandImage(fw.rom), resBlock: fw.res, ...(fw.nand ? { nand: extractSource(decodeExtract(fw.nand)) } : {}), createHash, ...(job.slice ? { slice: job.slice, onSlice: () => { slices++; } } : {}) };
+  const env = { rom: expandImage(fw.rom), resBlock: fw.res, ...(fw.nand ? { nand: extractSource(decodeExtract(fw.nand)) } : {}), romTail: fw.romTail, createHash, ...(job.slice ? { slice: job.slice, onSlice: () => { slices++; } } : {}) };
   let out;
   if (job.name === 'play-perf-workload') out = playWorkload(env);
   else if (job.name === 'lz4') {                  // the LZ4 decode of the two resource blobs (resources.blobs), timed

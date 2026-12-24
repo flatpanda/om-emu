@@ -1302,6 +1302,21 @@ if (take("page 6's clock and Firmware Version rows")) {
   [...pu.bad, ...ps.bad].forEach((x) => console.log('  ', x));
   bad += pu.bad.length + ps.bad.length;
 }
+// the firmware version the camera shows (S-FWVERSION, docs/hle-gaps/4.7.md 4.7.58; test_fwversion.mjs): the version step's
+// rule on every unpacked body against its .BIN, then a file's Exif Software and the menu's page against the .BIN's
+// version field, E143 here, E146, E147, E148 and E118 each in a process of its own
+if (take("the firmware version")) {
+  const { fwversionUnits, fwversionImages, fwversionSession } = await import('../test/test_fwversion.mjs');
+  const othersRun = Promise.all(['E146', 'E147', 'E148', 'E118'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_fwversion.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).split('\n').filter((l) => /^\s/.test(l))];
+  }));
+  const vu = fwversionUnits(), vi = fwversionImages(), vs = await fwversionSession(), others = await othersRun;
+  console.log(`the firmware version: the rule ${vu.checks - vu.bad.length}/${vu.checks}, the bodies ${vi.checks - vi.bad.length}/${vi.checks}, E143's session ${vs.checks - vs.bad.length}/${vs.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...vu.bad, ...vi.bad, ...vs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  parts(vi); parts(vs);
+  bad += vu.bad.length + vi.bad.length + vs.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // the MS count (H-MECCOUNT, docs/hle-gaps/4.6.md 4.6.6): the mechanism driver's counter sites on E143, E146 and E147 (each
 // in a process of its own), PAGE 2's MS row after three shots on E143, and the count over a power cycle under S-NVRAM
 if (take("the MS count")) {

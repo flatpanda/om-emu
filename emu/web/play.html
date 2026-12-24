@@ -167,6 +167,12 @@
   <div class="row"><span class="lbl">HDMI</span>
     <button class="tb" id="hdmi-plug" disabled>Plug in</button><button class="tb" id="hdmi-unplug" disabled>Unplug</button>
     <span class="note" id="hdmi-state"></span></div>
+  <div class="hdmiview" id="hdmi-view" hidden>
+    <div class="bar"><button class="tb" id="hdmi-save">Save HDMI picture</button><button class="tb" id="hdmi-full" aria-pressed="false" title="The picture pixel for pixel, to scroll, or fitted to the page">Full size</button>
+      <span class="note" id="hdmi-saved"></span></div>
+    <div class="out"><canvas id="hdmi-canvas" width="1" height="1"></canvas></div>
+    <p class="note" id="hdmi-caption"></p>
+  </div>
   <div class="row"><span class="lbl">USB</span>
     <button class="tb" id="usb-plug" disabled>Plug in</button><button class="tb" id="usb-unplug" disabled>Unplug</button>
     <span class="note" id="usb-state"></span></div>

@@ -166,6 +166,16 @@ body.dropping .wrap { outline: 2px dashed var(--accent); outline-offset: 4px; bo
 .ports .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .ports .row .lbl { min-width: 44px; }
 .ports .row .note { margin: 0; }
+/* the HDMI output's picture, whole in itself: as wide as fits, or (full) pixel for pixel in a box that scrolls */
+.hdmiview { max-width: 960px; margin: 8px 0; }
+.hdmiview .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 6px; }
+.hdmiview .bar .note { margin: 0; }
+.hdmiview .out { background: #000; border-radius: 6px; overflow: hidden; }
+.hdmiview canvas { display: block; width: 100%; height: auto; }
+.hdmiview.full { max-width: none; }
+.hdmiview.full .out { overflow: auto; max-height: 90vh; }
+.hdmiview.full canvas { width: auto; }
+.hdmiview .tb[aria-pressed="true"] { border-color: var(--accent); }
 .tb:disabled, .tb[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 .cardfiles td { vertical-align: middle; }
 canvas.thumb { width: 96px; height: auto; background: #000; border-radius: 3px; display: block; }

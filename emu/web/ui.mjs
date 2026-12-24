@@ -99,6 +99,23 @@ export async function cardPanelSteps(step, env) {
     { open: getEl('cardpanel').open, wasOpen, activeTab, prevTab, present: cEnd?.slot?.present ?? null });
 }
 
+// When the page asks for the HDMI output's picture again (createPlayerUI's hdmiPoll), h being its last request: at (when
+// its answer came) and took, both ms, and the frame shown and the lab time of the status when it was sent. Composing it
+// costs the lab's thread some 40 ms of CPU time, so: HDMI_POLL ms after the last answer once a new frame is shown,
+// and later where an answer takes long (twice the time it took, so the pictures never have the lab busy more than a third
+// of the time); every HDMI_SLOW ms while only lab time passes, since the output can change by itself (the highlight
+// warning blinks there and not on the frame shown); never where neither moved (time paused), as nothing ran. The wait
+// from now in ms, or null for never
+export const HDMI_POLL = 300, HDMI_SLOW = 1000;
+export function hdmiDue(h, now, frame, lab_ns) {
+  if (h.at === null) return 0;
+  const moved = frame !== h.frame;
+  if (!moved && lab_ns === h.lab_ns) return null;
+  return Math.max(0, h.at + Math.max(moved ? HDMI_POLL : HDMI_SLOW, 2 * h.took) - now);
+}
+// Whether the page has an HDMI picture to ask for, from the status's hdmi: the cable in and the output open
+export const hdmiShown = (port, live) => !!(live && port && port.cable === 'in' && port.open);
+
 // What a saved session holds (Save session; src/lab/sessionfile.mjs makes the file), the line under the buttons
 export const SAVE_NOTE = 'Save session writes a file for a report: every input to the camera with its time, the start options, the lens and the camera model and firmware version; '
   + 'the camera\'s kept settings as they were when the session began, with anything entered in its menus, and this computer\'s date and time then; '
@@ -717,6 +734,7 @@ export function createPlayerUI(host) {
         $('screen').classList.toggle('evf', dev === 'evf');
         await host.drawFrame(r, { cv, g, seq: frameSeq, dev });
         $('poster').style.display = 'none';
+        hdmiPoll();
       } catch (e) { await gone(); }
     }
   }
@@ -1096,7 +1114,7 @@ export function createPlayerUI(host) {
   }
 
   // ---- the card, the HDMI port and the session's options (GET /api/session, /api/card, /api/card/file, /api/card/image) --
-  const UNPLUG_WHY = 'the cable comes out: the transmitter flags the change (A-HDMI-1) and the firmware reports the disconnect to UI_IN natively; on E143 the HDMI output stays open (nothing in the lab switches back)';
+  const UNPLUG_WHY = 'the cable comes out: the transmitter flags the change (A-HDMI-1) and the firmware reports the disconnect to UI_IN natively and goes back to the monitor (under control camapp 1 the HDMI output stays open)';
   const CARD_THUMBS = 24;             // thumbnails drawn per read of the card, the newest files first
   let PORTS = null, portsLive = false, portBusy = false;
   let SESSION = null, CARD = null, cardImages = null, cardReading = null, cardAgain = false;
@@ -1122,12 +1140,14 @@ export function createPlayerUI(host) {
     let text;
     if (SESSION.hdmi !== 'on') text = `no HDMI port in this session: ${host.hdmiHow}`;
     else if (!port) text = LIVE.has(s.phase) ? `no HDMI port on ${mod && mod.model ? mod.model : 'this body'} in the lab (src/fw/models.mjs hdmi)` : `no session (${s.phase})`;
-    else text = `cable ${port.cable} · DDC reads ${port.ddc_reads} · the driver's EDID state ${port.edid_state}` + (port.open ? ` · the HDMI output open (format ${port.open.format}, ${port.open.vtotal} lines of ${port.open.line_ns} ns; S-OUTDEV)` : '') + (port.cable === 'in' ? ` · Unplug: ${UNPLUG_WHY}` : '');
+    else text = `cable ${port.cable} · DDC reads ${port.ddc_reads} · the driver's EDID state ${port.edid_state}` + (port.open && port.cable === 'in' ? ` · the HDMI output open (format ${port.open.format}, ${port.open.vtotal} lines of ${port.open.line_ns} ns; S-OUTDEV)` : '') + (port.cable === 'in' ? ` · Unplug: ${UNPLUG_WHY}` : '');
+    if (HDMI.why !== null) text += ` · no picture: ${HDMI.why}`;
     const cable = port && LIVE.has(s.phase) ? port.cable : null;
     offer([['hdmi-plug', cable !== null && cable !== 'in'], ['hdmi-unplug', cable === 'in']]);
     plug.title = port ? 'S-HDMISINK: a 1080p60 sink with the lab\'s EDID on the port; the firmware takes the hot-plug interrupt and reads the EDID over the DDC itself' : text;
     un.title = port ? UNPLUG_WHY : text;
     $('hdmi-state').textContent = text;
+    showHdmi(s);
     // the tilt's range: with PER_ROTATE (rotate on) any attitude, else within 45 degrees (A-ACC-2)
     const rot = SESSION.rotate === 'on';
     $('tilt-roll').min = rot ? -180 : -45; $('tilt-roll').max = rot ? 180 : 45;
@@ -1138,6 +1158,78 @@ export function createPlayerUI(host) {
     const n = s.camapp ? s.camapp.card_images : null;
     if ($('cardpanel').open && n != null && n !== cardImages) { cardImages = n; cardRefresh(); }
   }
+  // ---- the HDMI output's picture (GET /api/hdmi-frame), an element of its own under the HDMI row while the cable is in
+  // and the output open. It is asked for one request at a time, only while it or the row is on the screen (seen; Chrome
+  // tells once they are, IntersectionObserver) in a page that is shown, when hdmiDue says: after a frame, a status,
+  // a scroll or a timer. A refusal takes the picture away and gives its reason in the row; the next poll asks again.
+  const HDMI = { on: false, busy: false, run: 0, timer: null, seen: new Set(), sha: null, why: null, last: { at: null } };
+  const hdmiWatch = new IntersectionObserver((es) => { for (const e of es) { if (e.isIntersecting) HDMI.seen.add(e.target); else HDMI.seen.delete(e.target); } hdmiPoll(); });
+  hdmiWatch.observe($('hdmi-state').parentElement); hdmiWatch.observe($('hdmi-view'));
+  document.addEventListener('visibilitychange', () => hdmiPoll());
+  function showHdmi(s) {
+    const on = hdmiShown(s.hdmi, LIVE.has(s.phase));
+    if (on !== HDMI.on) {                         // the plug, the unplug, a session's end: what is in flight is not for it
+      HDMI.on = on; HDMI.run += 1; HDMI.last = { at: null };
+      const why = HDMI.why;
+      HDMI.why = null;
+      hdmiClear();
+      if (why !== null) { showPorts(s); return; }  // (the row without the reason)
+    }
+    hdmiPoll();
+  }
+  // no picture: the element goes, and the focus with it to the panel's own line if the keyboard had it on a button there
+  // (left to the browser it goes to the body, where the next Space is the shutter)
+  function hdmiClear() {
+    const view = $('hdmi-view'), cv = $('hdmi-canvas');
+    HDMI.sha = null;
+    if (view.contains(document.activeElement) && focusOrigin.byKey()) $('cardpanel').querySelector('summary').focus();
+    view.hidden = true;
+    cv.width = cv.height = 1;
+    $('hdmi-caption').textContent = $('hdmi-saved').textContent = '';
+    delete view.dataset.sha; delete view.dataset.labNs;
+  }
+  function hdmiPoll() {
+    clearTimeout(HDMI.timer); HDMI.timer = null;
+    if (!HDMI.on || HDMI.busy || stopped || document.hidden || !HDMI.seen.size) return;
+    const wait = hdmiDue(HDMI.last, performance.now(), frameSeq, STATUS.lab_ns);
+    if (wait === null) return;
+    if (wait > 0) HDMI.timer = setTimeout(hdmiPoll, wait); else hdmiFrame();
+  }
+  async function hdmiFrame() {
+    const run = HDMI.run, t0 = performance.now(), asked = { frame: frameSeq, lab_ns: STATUS.lab_ns };
+    let why = null;
+    HDMI.busy = true;
+    try {
+      const r = await host.cardApi('/api/hdmi-frame' + (HDMI.sha ? `?after=${HDMI.sha}` : ''));
+      if (run === HDMI.run) {
+        if (r.status === 200) {
+          await host.drawCardImage(r, $('hdmi-canvas'));
+          if (run === HDMI.run) HDMI.sha = r.headers.get('X-Frame-Sha');
+        } else if (r.status !== 204) why = (await r.json()).error || `status ${r.status}`;
+      }
+      if (run === HDMI.run && why === null) {
+        const view = $('hdmi-view'), cv = $('hdmi-canvas'), lab = r.headers.get('X-Lab-Ns');
+        view.hidden = false;
+        view.dataset.sha = HDMI.sha; view.dataset.labNs = lab;
+        $('hdmi-caption').textContent = `${cv.width} x ${cv.height} at ${(lab / 1e9).toFixed(2)} s · ` + frameSource('hdmi', (STATUS.stand_ins || []).includes('S-SCENE'));
+      }
+    } catch (e) { why = e.message; }
+    HDMI.busy = false;
+    if (run === HDMI.run) {
+      const now = performance.now(), had = HDMI.why;
+      HDMI.last = { ...asked, at: now, took: now - t0 };
+      HDMI.why = why;
+      if (why !== null) hdmiClear();
+      if (why !== had) { showPorts(STATUS); return; }
+    }
+    if (run !== HDMI.run) hdmiClear();             // (an answer drawn over the element emptied meanwhile)
+    hdmiPoll();
+  }
+  $('hdmi-save').onclick = () => {
+    const name = saveName('hdmi', host.getModel()?.model ?? 'camera', 'png'), cv = $('hdmi-canvas'), size = `${cv.width} x ${cv.height}`;
+    cv.toBlob((b) => { if (b) download(b, name); $('hdmi-saved').textContent = b ? `Saved ${name}: ${size}` : 'the picture was not saved'; }, 'image/png');
+  };
+  $('hdmi-full').onclick = () => { $('hdmi-full').setAttribute('aria-pressed', String($('hdmi-view').classList.toggle('full'))); };
   // One row's buttons, [id, whether it can be pressed now]. Chrome moves the focus off a button that is disabled, to the
   // body, where the next Space is the shutter: with the focus from the keyboard, it goes to the row's other button, or
   // where that is off too (an input under way, no session) the button stays focusable, its presses ignored (onPress)

@@ -799,7 +799,7 @@ export class Player {
     if (vsc?.histMeasured()) used.push('A-VSCHIST-4', ...(vsc.histColour() ? ['A-VSCHIST-6'] : []));   // bins counted
     if (vsc?.histKeptReads()) used.push('A-VSCHIST-5');                                     // a sourceless run's, kept
     if (vsc?.histAssumed()) used.push('A-VSCHIST-3');                                     // camapp 3 (vsccompose.mjs)
-    if (vsc?.levelAssumed()) used.push('A-EVFLEVEL-1');                                   // camapp 3: an EVF OSD level drawn (vsccompose.mjs)
+    if (vsc?.levelAssumed()) used.push(LATER ? 'A-EVFLEVEL-2' : 'A-EVFLEVEL-1');          // an EVF OSD level drawn (vsccompose2.mjs; camapp 3, vsccompose.mjs)
     if (vsc?.imgLevelAssumed()) used.push('A-IMGLEVEL-1');                                 // IMG2 drawn at a level (vsccompose.mjs)
     if (vsc?.hilightOff()) used.push('A-HILIGHT-1');                                      // the highlight unit set up and off (vsccompose.mjs)
     if (vsc?.hilightOn()) used.push(LATER ? 'A-HILIGHT-3' : 'A-HILIGHT-2');                // and on, drawn (vsccompose2.mjs on kinds 2 and 3)

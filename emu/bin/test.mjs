@@ -695,6 +695,21 @@ if (take("the kind-2 and kind-3 highlight unit")) {
     if (r.status !== 0) bad += 1;
   }
 }
+// the EVF's OSD level on kinds 2 and 3, firmware-free, and the menu on E122's and E144's EVF and TFT, each body in a
+// process of its own (test_evflevel2.mjs, docs/model-survey.md finding 181)
+if (take("the kind-2 and kind-3 OSD level")) {
+  const { evfLevel2Units } = await import('../test/test_evflevel2.mjs');
+  const runs = ['E122', 'E144'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_evflevel2.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const lu = evfLevel2Units();
+  console.log(`the kind-2 and kind-3 OSD level: ${lu.checks - lu.bad.length}/${lu.checks}`);
+  lu.bad.forEach((x) => console.log('  ', x));
+  bad += lu.bad.length;
+  for (const [m, run] of runs) {
+    const r = await run;
+    console.log(`${m}: ${r.stdout.trim() || r.stderr.trim().slice(0, 400)}`);
+    if (r.status !== 0) bad += 1;
+  }
+}
 // the imgpro unit's model (S-IMGPRO) on a bare machine; the firmware's driver on it runs in camapp 3 above
 if (take("the imgpro unit (S-IMGPRO)")) {
   const { imgproUnits } = await import('../test/test_imgpro.mjs');

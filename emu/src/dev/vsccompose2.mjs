@@ -91,8 +91,16 @@
 //                  names no level word (BOARD.vsc.levels false, src/fw/facts.mjs vscLevels: E118's open writes none,
 //                  D) has its planes drawn at the full level with the plane's ASSUMED bit (what the chip's unwritten
 //                  level word holds is ?; I: E118's clock warning then shows as E122's does)
-// On both kinds a level other than 0 is drawn as full (E144's EVF writes 0xcc, X; what the chip does with a level
-// below 0x100 is ?, as E143's PLANC, docs/om1-vsc-spec.md section 3, which E143's compositor refuses).
+//   level < 0x100  (both kinds; A-EVFLEVEL-2, opt-in, CH_ASSUME bit 5; docs/model-survey.md finding 181) the plane's
+//                  palette colours scaled toward black by level / 0x100, each pixel still blended by its own tra, as
+//                  A-EVFLEVEL-1 has it (vsccompose.mjs evfLevelWord). The percentage writers are the EVF's alone (E144
+//                  0x501892e3, E122 0x502f93f9 and 0x50309f62, D), and E144's EVF brightness table 0x601fac14 gives a
+//                  smaller percentage with more light of the panel (D: 88 % to 70 %), E143's trade; that the level is
+//                  the OSD's own brightness, not its opacity, is I. X: 0xcc on E144's EVF, 0xb2 and 0xcc on E122's;
+//                  no TFT session has one below 0x100. Without the opt-in the plane is drawn as full. A level above
+//                  0x100 is drawn as full too (I; X: 0x146, 128 %, after E139's EVF open; I: the stack byte its
+//                  brightness routine passes, 0x50174b6f, and leaves unwritten on the branch 0x50174b30). Each such
+//                  plane has its ASSUMED bit; a level the writers' & 510 cannot give is refused (PLANC_UNOBSERVED)
 // Kind-3 IMG planes use the same format-3 path as kind 2 (E118's Color Creator writes IMGCTL = 0x301000 with
 // LEVELS false, so the unwritten low 9 bits are assumed full level). That kind 3's IMG registers sit at kind 2's
 // offsets is X for E118's IMG2 only (the Color Creator wheel at its place); for IMG1, IMG3 and the other kind-3
@@ -115,7 +123,7 @@
 //                  (FEATURE_UNOBSERVED)
 import { BOARD } from '../fw/board.mjs';
 import { E, NOTE, D, CH, OUTPUT_SIZE, STORE_BASE, chanDbg } from './vscdefs.mjs';
-import { OSD, argbRow, blinkOn, drawOsdPlane, imgRows, osdClass, osdCol } from './vsccompose.mjs';
+import { OSD, argbRow, blinkOn, drawOsdPlane, evfLevelWord, imgRows, osdClass, osdCol } from './vsccompose.mjs';
 
 const R = { DMA7: 0x030, DMA9: 0x038, DMA12: 0x044, DMA15: 0x050, DMA18: 0x05C, DMA21: 0x068, DMAPOS: 0x080, AREA1: 0x0A4, AREA10: 0x0C8,
   AREA22: 0x0F8, AREA23: 0x0FC, AREA24: 0x100,
@@ -123,7 +131,7 @@ const R = { DMA7: 0x030, DMA9: 0x038, DMA12: 0x044, DMA15: 0x050, DMA18: 0x05C, 
 const HDR = { CHANNEL: 0, WIDTH: 1, HEIGHT: 2, FRAME: 3, ERRORS: 4, PAL_UNWRITTEN: 5, SKIPPED: 6, DRAWN: 7, OX: 8, OY: 9,
   MIX_FLAGS: 10, T_LO: 11, T_HI: 12, STATUS: 13, ASSUMED: 14, VIEW: 15 };
 const PLANES = 6, P_IMG1 = 0, P_OSD1 = 3;
-const A_HILIGHT_BIT = 128, HILIGHT_MODES = 0x330;
+const A_EVFLEVEL_BIT = 32, A_HILIGHT_BIT = 128, HILIGHT_MODES = 0x330;
 // The OSD order codes: code k's three OSD planes (0 OSD1, 1 OSD2, 2 OSD3) from the top. The table is the GUI's
 // (GPISetOsdOrder's six {code, plane, plane, plane} records, the same 24 bytes in E143, E144, E122, E118, E120 and
 // E130, D: docs/model-survey.md finding 96), the code the layer-custom path writes into OSD1. Reading a record as the
@@ -149,7 +157,7 @@ const KINDS = {
 const K = KINDS[BOARD.vsc.kind] ?? null;
 // kind 3: whether the build sets the level words (a build that names none draws its planes at the full level)
 const LEVELS = BOARD.vsc.kind !== 3 || BOARD.vsc.levels;
-const FULL_LEVEL = 0x100;
+const FULL_LEVEL = 0x100, LEVEL_BITS = 0x1FE;
 
 // IMG1 as channel c shows it from its latched bank (kinds 2 and 3), as vsccompose.mjs's imgPlane gives it: a plane in
 // format 0 inside the view at the full level. on: whether DMA7 must have it on (kind 3's own GUI redraws take it off
@@ -187,7 +195,7 @@ function hilightRow2(u, o, i0, i1) {
 export function compose2(v, c) {
   const ch = v.ch[c], m = ch.m, mf = v.mFlags(c), t = v.clock.t, out = v.out;
   const hdr = new Uint32Array(16);
-  let errors = 0, palUnwritten = 0, status = 0;
+  let errors = 0, palUnwritten = 0, status = 0, levelPlanes = 0;
   const cerror = (code, off, value, a0, a1, a2) => { errors++; v.recordError(code, c, off, value, a0, a1, a2); };
   const mw = (off) => v.dbg[mf + off / 4];
   const need = (off) => { if (!mw(off)) { cerror(E.UNWRITTEN, off, 0, 0, 0, 0); return null; } return m[off / 4]; };
@@ -337,7 +345,10 @@ export function compose2(v, c) {
         cerror(E.WINDOW, R.AREA10 + 12 * q, w1, w2, w3, 0); v.dset(info, E.WINDOW); hdr[HDR.SKIPPED] |= 1 << p; continue;
       }
       if (planc === 0) { v.noteRecord(NOTE.PLANC_ZERO, c, R.OSD7 + 4 * q, p); v.dset(info, 0x101); continue; }
-      if (!LEVELS) { hdr[HDR.ASSUMED] |= 1 << p; v.noteRecord(NOTE.ASSUMED, c, R.OSD7 + 4 * q, p); }
+      if (planc & ~LEVEL_BITS) {
+        cerror(E.PLANC_UNOBSERVED, R.OSD7 + 4 * q, planc, p, 0, 0); v.dset(info, E.PLANC_UNOBSERVED); hdr[HDR.SKIPPED] |= 1 << p; continue;
+      }
+      if (!LEVELS || planc !== FULL_LEVEL) { hdr[HDR.ASSUMED] |= 1 << p; v.noteRecord(NOTE.ASSUMED, c, R.OSD7 + 4 * q, p); }
       let sh = 4096, sv = 4096;
       if (rsz) {
         const zero = K.rszZero.find((k) => mw(R.RSZ[p] + k) && m[(R.RSZ[p] + k) / 4]);
@@ -357,11 +368,14 @@ export function compose2(v, c) {
       const x0 = xs - ox, y0 = ys - oy, pal = ch.store, pf = v.palFlags(c) + first;
       v.dset(info, 0x100);
       [x0, y0, pw, ph, base, stride, BOARD.vsc.base + BOARD.vsc.stride * c + bankOff].forEach((x, i) => v.dset(info + 4 + 4 * i, x));
+      // A-EVFLEVEL-2: the bank's words at the plane's level (the tra byte stays)
+      const levelOn = planc !== FULL_LEVEL && (v.dbg[chanDbg(c, CH.ASSUME)] & A_EVFLEVEL_BIT) !== 0, dim = levelOn && planc < FULL_LEVEL;
+      if (levelOn) levelPlanes += 1;
       const words = new Uint32Array(256), cls = new Uint8Array(256), entry = (x) => (P.mask !== null ? x & P.mask : x);
       for (let x = 0; x < 256; x++) {
         if (entry(x) >= P.entries) { cls[x] = OSD.OUTSIDE; continue; }
         const written = v.dbg[pf + entry(x)];                              // (nothing written yet: no storage either)
-        if (written) words[x] = pal[first + entry(x)];
+        if (written) words[x] = dim ? evfLevelWord(pal[first + entry(x)], planc >> 1) : pal[first + entry(x)];
         cls[x] = osdClass(words[x], written);                              // (bits above tra: refused as on E143)
       }
       const { count, first: at } = drawOsdPlane(v.bus, out, vw, { w: pw, h: ph, x0, y0, base, stride, sh, sv, uv: 4096 }, words, cls);
@@ -371,6 +385,8 @@ export function compose2(v, c) {
       if (field) cerror(E.PAL_FIELD, bankOff, field, p, words[at[OSD.FIELD]], 0);
       hdr[HDR.DRAWN] |= 1 << p;
     }
+    // A-EVFLEVEL-2: the composites that drew a plane at another level than full (the player's list)
+    if (levelPlanes) v.dset(D.LEVEL_ASSUMED, v.dget(D.LEVEL_ASSUMED) + 1);
   }
   hdr[HDR.ERRORS] = errors;
   hdr[HDR.PAL_UNWRITTEN] = palUnwritten;

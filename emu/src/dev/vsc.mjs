@@ -249,6 +249,7 @@ export class Vsc {
   // the composites that applied A-VSCHIST-3 (vsccompose.mjs histForm)
   histAssumed() { return this.dget(D.HIST_ASSUMED); }
   // the composites that drew an EVF OSD plane at a level of its level table (A-EVFLEVEL-1, vsccompose.mjs)
+  // or, on kinds 2 and 3, at another level than full (A-EVFLEVEL-2, vsccompose2.mjs)
   levelAssumed() { return this.dget(D.LEVEL_ASSUMED); }
   // the composites with the highlight unit set up and off (A-HILIGHT-1, vsccompose.mjs)
   hilightOff() { return this.dget(D.HILIGHT_OFF); }

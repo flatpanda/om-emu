@@ -51,7 +51,7 @@ export async function hilightUnits() {
       [0x5AC, 0x100], [0x5B0, 0x100], [0x5B4, 0x100], [0x720, 1 << 24], [0x728, 100], [0x420, 40 << 16 | 64],
       [0x424, 4 << 16 | 32], [0x63C, BG], [0x61C, 8], [0x638, 0x111111], [0x4C0, 0], [0x40C, 0x111], [0x410, 0x11], [0x4E0, 0],
       [0x060, 0x20], [0x42C, (40 + 4) << 16 | 16], [0x430, (4 + 2) << 16 | 8], [0x390, IMG >>> 4], [0x3A8, 8], [0x3C0, 8],
-      [0x400, 0], [0x620, 0x100], [0x4F0, 0]]) reg(off, open[off] ?? value);
+      [0x400, 0], [0x620, 0x100], [0x4F0, 0], ...(open[0x4FC] ? [[0x4FC, 0]] : [])]) reg(off, open[off] ?? value);
     const img = new Uint8Array(128 * 8);
     for (let j = 0; j < 8; j++) for (let i = 0; i < 16; i++) { img[128 * j + 2 * i] = YS[i]; img[128 * j + 2 * i + 1] = i & 1 ? CR : CB; }
     v.bus.write(IMG, img);
@@ -104,6 +104,15 @@ export async function hilightUnits() {
   drawn('the shadow alone', { HILIGHT1: 0x010 }, null, 0);
   drawn('a window over a part of the picture', { HILIGHT2: 63 * 4, HIAREA1: (40 + 6) << 16 | 12, HIAREA2: (4 + 3) << 16 | 4, HIAREA3: 7 }, 192, 63, (x, y) => x >= 6 && x < 18 && y >= 3 && y < 7);
   drawn('steady with no blink period', { HIBC: 0 }, 255, 0);
+  // IMG1 at twice its height, the rows between two of the source's mixed from both: the level is the output row's Y, and
+  // a marked row is not the source of the next one
+  {
+    const open = { 0x430: (4 + 2) << 16 | 14, 0x4F0: 0x10, 0x4FC: 0x1000 };
+    const b = fresh({}, 0, 2, open).compose(), c = fresh({ ...RUN, HILIGHT1: 0x110, HILIGHT2: 63 * 4 }, A_ON, 2, open).compose();
+    const want = b.words.map((w) => (w === BG ? w : (w & 0xFF) >= 192 ? RUN.HILIGHT3 : (w & 0xFF) <= 63 ? RUN.HILIGHT4 : w));
+    ok(b.status === 0 && c.status === 0 && want.filter((w, k) => w !== b.words[k]).length === 14 * YS.filter((y) => y >= 192 || y <= 63).length && same(c.words, want),
+      `twice the height: ${b.status} ${c.status}, ${c.words.filter((w, k) => w !== want[k]).length} pixels wrong of ${want.filter((w, k) => w !== b.words[k]).length} marked`);
+  }
   // the EVF's channel, its open the model's: E147's pairs 0x580..0x58c = 0 with a lead of 46 taken off the window's x (the
   // values its board accepts), a negative x in 13 bits here
   const lead = MODEL_INFO.vsc_features?.[0x580]?.[0] === 0 ? 46 : 0;

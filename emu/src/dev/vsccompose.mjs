@@ -380,7 +380,11 @@ class Compose {
   drawImg(pl) {
     const out = this.out, vw = this.vw;
     const u = pl.p === HI_LAYER_PLANE ? this.hilight : null;
-    this.imgRows(pl, 0, pl.h, (j, row) => { if (u) this.hilightRow(u, pl, j, row); out.set(row, (pl.y0 + j) * vw + pl.x0); });
+    this.imgRows(pl, 0, pl.h, (j, row) => {
+      const at = (pl.y0 + j) * vw + pl.x0;
+      out.set(row, at);
+      if (u) this.hilightRow(u, pl, j, out.subarray(at, at + pl.w));   // (in the output: imgRows takes its row again)
+    });
   }
   // A19: rows of 8-bit indices; output pixel (i, j) takes source column floor(i * sh / 4096) of source row
   // floor(j * sv / uv) (nearest neighbour: an index is not interpolated; unscaled on the TFT, twice the size on the

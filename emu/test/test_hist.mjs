@@ -52,11 +52,11 @@ const LIVE = { full: 0x00940320, spot: 0x01F20064, hist2: 0x00100112, hist3: { f
 // descriptor and the two series): x, y, width, height at +4, the series at +12 (the full area's) and +16 (the
 // spot's), the scale at +20, the bin count at +24, the two bin limits at +26 / +28 and the colours at +31..+34
 const DRAW_REQ = 0xA33EB558, DRAW_SERIES = [0xA33EB58C, 0xA33EB78C], OSD_STRIDE = 1664;
-// playback (X: INFO's request, CapPlh::execute 0x50be03c2): 32 bins, clip 32, the detail view's picture 474 x 316 at
-// {24, 62} of the window, HIST3[15:0] = 2 * (256 << 15 / (474 * 316)) = 112; CapPlh's buffers of kinds 1..4 (Y, R,
+// playback (X: INFO's request, CapPlh::execute 0x50be03c2): 32 bins, clip 32, the detail view's 4:3 picture (H-PICSIZE)
+// 450 x 338 at {36, 51} of the window, HIST3[15:0] = 2 * (256 << 15 / (450 * 338)) = 110; CapPlh's buffers of kinds 1..4 (Y, R,
 // G, B: 0x50be033a); the four panels of the detail view in GUI layer 1 (X): bars of 11 pixels every 10 from x 555,
 // the panels' bottom rows, 78 rows a panel
-const PLAY = { hist2: 0x00100110, hist3: 0x00200070, bins: 32, area: [24, 62, 474, 316], buffers: [0x62B1205C, 0x62B11E5C, 0x62B11C5C, 0x62B11A5C] };
+const PLAY = { hist2: 0x00100110, hist3: 0x0020006E, bins: 32, area: [36, 51, 450, 338], buffers: [0x62B1205C, 0x62B11E5C, 0x62B11C5C, 0x62B11A5C] };
 const PANEL = { x: 555, pitch: 10, bottoms: [129, 215, 301, 387], rows: 78 };
 const GUI_DISP_DETAIL = '0x050b';
 // the opened word and the histogram's run word (vsc spec section 13), the ISR's error log

@@ -105,8 +105,8 @@ const KNOWN_AUDIT = new Set(['hooks', 'ported', 'unloaded', 'tasks', 'sec_ready'
 const nonEmpty = (v) => v !== null && v !== undefined && v !== false && v !== 0 && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
 // A session's close summary and records -> the observation the detectors read (the child prints it). findings: the
 // opt-in reports' (the strict mode's strict.findings, --sec-ready's patch_audit.sec_ready.findings), one shape:
-// {class, site, disasm, addr?}
-export function observe(sum, records) {
+// {class, site, disasm, addr?}. mark: the case's, with how often its two pcs ran
+export function observe(sum, records, mark = null) {
   const steps = records.map((r) => ({ token: r.token, ok: r.ok, gui: r.gui ?? null, ...(r.ok ? {} : { error: String(r.error ?? '').slice(0, 2000), kind: classifyError(r.error, r.token) }) }));
   const a = sum.patch_audit;
   const extra = {};
@@ -115,7 +115,8 @@ export function observe(sum, records) {
   if (nonEmpty(sum.cpu_faults?.hits)) extra.cpu_faults = sum.cpu_faults.hits;
   for (const [k, v] of Object.entries(a ?? {})) if (!KNOWN_AUDIT.has(k) && nonEmpty(v)) extra[`patch_audit.${k}`] = v;
   const findings = [...(sum.strict?.findings ?? []), ...(a?.sec_ready?.findings ?? [])].map((f) => ({ class: f.class, site: f.site, disasm: f.disasm, ...(f.addr ? { addr: f.addr } : {}) }));
-  return { ok: sum.ok, failed: sum.failed ? { step: sum.failed.step, token: sum.failed.token, kind: classifyError(sum.failed.message, sum.failed.token ?? ''), message: String(sum.failed.message).slice(0, 2000) } : null,
+  const ran = (pc) => sum.traces?.counts?.[pc] ?? 0;
+  return { ...(mark ? { mark: { ...mark, hits: ran(mark.pc), ran: ran(mark.with) } } : {}), ok: sum.ok, failed: sum.failed ? { step: sum.failed.step, token: sum.failed.token, kind: classifyError(sum.failed.message, sum.failed.token ?? ''), message: String(sum.failed.message).slice(0, 2000) } : null,
     steps, audit: a ? { hooks: a.hooks?.length ?? null, unloaded: a.unloaded?.length ?? null } : null, findings, extra, errors: sum.errors.map((e) => String(e).slice(0, 2000)) };
 }
 // The detectors that fired on an observation: {name: what}. The present ones by the failed step's kind and the audit;
@@ -130,6 +131,7 @@ export function firedDetectors(obs, caps = CAPABILITIES) {
   if (f?.kind === 'hang') out.hang = out['lab-error'];
   else if (gui) out.hang = out['gui-not-reached'];
   if (obs.audit && (obs.audit.hooks > 0 || obs.audit.unloaded > 0)) out.audit = `patch audit: ${obs.audit.hooks ?? 0} hook(s) on patched bytes, ${obs.audit.unloaded ?? 0} unloaded run(s)`;
+  if (obs.mark?.hits > 0) out['marked-code'] = `${obs.mark.what}: ${obs.mark.pc} ran ${obs.mark.hits} time(s) in ${obs.mark.ran} run(s) of ${obs.mark.with}`;
   for (const [name, c] of Object.entries(caps)) {
     if (c.kind !== 'detector' || !c.classes) continue;
     const hit = (obs.findings ?? []).filter((f) => c.classes.includes(f.class));
@@ -151,6 +153,8 @@ export function verdict(c, caps, bad, fixed) {
   for (const [k, r] of [['bad', bad], ['fixed', fixed]]) if (r?.crash) return { verdict: 'crash', why: `${k} build's run crashed: ${r.crash}`, seen };
   const fixedBad = ff && (Object.keys(ff).length || !fixed.obs.ok);
   if (fixedBad) return { verdict: 'fixed-fails', why: `the fixed build ${Object.keys(ff).length ? `fired ${Object.keys(ff).join(', ')}` : `failed at step ${fixed.obs.failed?.step} (${fixed.obs.failed?.token}): ${fixed.obs.failed?.message?.split('\n')[0]}`}`, seen };
+  // the fixed build's quiet says something only if the code that decides the branch ran
+  if (fixed?.obs?.mark && !fixed.obs.mark.ran) return { verdict: 'fixed-fails', why: `the fixed build never ran ${fixed.obs.mark.with}, so ${fixed.obs.mark.pc} not running says nothing`, seen };
   if (missing.length) return { verdict: 'xfail', needs: missing, why: missing.map((n) => `needs ${n}${caps[n]?.why ? ` (${caps[n].why})` : ''}`).join('; ') + (c.blocked ? `; blocked: ${c.blocked}` : ''), seen, unexpected: fb && fb[c.detector] ? `the bad build fired ${c.detector} anyway` : null };
   for (const [k, r] of [['bad', bad], ['fixed', fixed]]) if (!r?.obs) return { verdict: 'skip', why: `${k} build: ${r?.skip ?? 'not run'}`, seen };
   if (!fb[c.detector]) return { verdict: 'missed', why: `${c.detector} did not fire on the bad build${Object.keys(fb).length ? ` (fired: ${Object.keys(fb).join(', ')})` : ''}`, seen };
@@ -254,9 +258,9 @@ export async function runBuild(c, which, tmp) {
     fileCard(local.card).save((await formatCard()).card);
   }
   const s = await openSession({ model: c.body, ...c.session, ...(CAPABILITIES[c.detector]?.session ?? {}), ...local, out });
-  if (s.first.ok) for (const t of c.scenario) { const r = s.step(t); if (!r.ok) break; }
+  if (s.first.ok) for (const t of [...(c.mark ? [`trace:${c.mark.with},${c.mark.pc}`] : []), ...c.scenario]) { const r = s.step(t); if (!r.ok) break; }
   const sum = s.close();
-  return { obs: observe(sum, s.records), seconds: (Date.now() - t0) / 1000 };
+  return { obs: observe(sum, s.records, c.mark), seconds: (Date.now() - t0) / 1000 };
 }
 
 // ---- the corpus ---------------------------------------------------------------------------------------------------
@@ -352,6 +356,14 @@ export function fieldfailUnits() {
   const o4 = observe(sumOf({ cpu_faults: { mode: 'lenient', hits: { 'A-CPU-DIV0': { count: 1, first_pc: '0x6034676f', last_pc: '0x6034676f' } } } }), []);
   ok(Object.keys(o3.extra).length === 0 && Object.keys(o4.extra).join() === 'cpu_faults' && o4.extra.cpu_faults['A-CPU-DIV0']?.count === 1,
     `observe: cpu_faults with no hit is not extra, a hit is: ${JSON.stringify(o3.extra)} / ${JSON.stringify(o4.extra)}`);
+  // a case's mark: fires on its pc's count, and a fixed build that never ran the deciding code is no pass
+  const MARK = { pc: '0x50000010', with: '0x50000000', what: 'no row' };
+  const marked = (counts) => ({ obs: observe(sumOf({ traces: { counts } }), [], MARK) });
+  const mBad = marked({ '0x50000000': 3, '0x50000010': 2 }), mFix = marked({ '0x50000000': 3 }), mNone = marked({});
+  const MC = { id: 'm', detector: 'marked-code', needs: [], mark: MARK };
+  ok(Object.keys(firedDetectors(mBad.obs)).join() === 'marked-code' && Object.keys(firedDetectors(mFix.obs)).length === 0, `firedDetectors: marked-code by its pc's count: ${JSON.stringify(firedDetectors(mBad.obs))}`);
+  ok(['caught', 'missed', 'fixed-fails', 'fixed-fails'].join() === [[mBad, mFix], [mFix, mFix], [mBad, mBad], [mBad, mNone]].map(([b, f]) => verdict(MC, {}, b, f).verdict).join(),
+    `verdict: marked-code caught, missed, the fix caught too, the fix never there: ${JSON.stringify(verdict(MC, {}, mBad, mNone))}`);
   // the rule
   const C = { id: 'x', detector: 'lab-error', needs: [] };
   const caps = { 'section-ready': { ok: false, why: 'not in this tree' }, have: { ok: true } };
@@ -418,7 +430,7 @@ export async function fieldfailTableUnits() {
   ok(!(await probeCapability('edits-json', fake({}))).ok, 'probe: a reader that refuses the sample as it refuses anything: no loader');
   const knows = (text) => { const d = JSON.parse(text); if (d.edits) throw new Error('probe.json: edit 0: expect 00 is not the stock byte'); throw new Error('probe.json: not a list of patches'); };
   ok((await probeCapability('edits-json', fake({}, knows))).ok, 'probe: a reader that refuses the sample for its content: the loader exists');
-  ok(!(await probeCapability('lv-magnify', fake({}))).ok && (await probeCapability('lab-error', fake({}))).ok, 'probe: a lab feature not built; a present detector');
+  ok(!(await probeCapability('staged-load', fake({}))).ok && (await probeCapability('lab-error', fake({}))).ok, 'probe: a lab feature not built; a present detector');
   // the table
   const ids = CASES.map((c) => c.id);
   ok(new Set(ids).size === ids.length, `cases: duplicate ids ${ids}`);
@@ -428,6 +440,7 @@ export async function fieldfailTableUnits() {
     for (const n of c.run_needs ?? []) ok(c.needs.includes(n) && CAPABILITIES[n]?.kind !== 'detector', `${c.id}: run_needs ${n} is not a non-detector need`);
     ok(CAPABILITIES[c.detector].now || c.needs.includes(c.detector), `${c.id}: its detector ${c.detector} is not present and not among its needs`);
     ok(Array.isArray(c.scenario) && c.scenario.length > 0 && typeof c.body === 'string', `${c.id}: no scenario or body`);
+    ok((c.detector === 'marked-code') === Boolean(c.mark) && (!c.mark || ([c.mark.pc, c.mark.with].every((x) => /^0x5[0-9a-f]{7}$/.test(x)) && c.mark.what)), `${c.id}: detector marked-code and a mark of two disassembly addresses go together`);
     for (const w of ['bad', 'fixed']) {
       const b = c[w];
       if (b.kind === 'release') {

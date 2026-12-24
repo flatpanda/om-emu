@@ -76,9 +76,9 @@ const GATE_SLICE_NS = 10000000, GATE_LIMIT_NS = 2000000000;
 const SHORTEST_WAIT_NS = 2000;               // --replay (run_replay): a wait shorter than this ends after its target
 export const BEHIND_NS = 250000000;
 const CARD_SETTLE_NS = 3000000000;       // card_settle, card_put: H, longer than a picture's write takes
+const CARD_PART = 8 << 20;              // H: card_part's bytes in one answer
 // one cardput input: a file at most as large as the Card panel reads back (web/cardfiles.mjs FILE_MAX), all of them, and
 // their number (H: each input is one JSON text, and the lab stands still while its files are written)
-const CARD_PART = 8 << 20;              // H: card_part's bytes in one answer
 const PUT_FILE_MAX = 16 << 20, PUT_MAX = 64 << 20, PUT_FILES = 100;
 const DIAL_CAP = 8, TOUCH_MIN_NS = 20000000, TOUCH_GAP_CAP_NS = 2000000000, TOUCH_TAP_CAP_NS = 320000000;
 const ORDER_WAIT_S = 0.3;
@@ -1102,7 +1102,8 @@ export class Player {
   // stays outside the session log, the GUI's event gate and --replay, as a debug input does. The answer is the result's
   // card field: {slot: {present, mounted, session, file, kind ('SDHC' or 'SDXC'), sectors (its capacity)}, ...the
   // reader's answer} (its error field when the volume cannot be read);
-  // the result's error is a refusal (no reader, no card on this body, an unknown op).
+  // the result's error is a refusal (no reader, no card on this body, an unknown op). op 'copy' and 'part' read the whole
+  // card instead: card_copy, card_part.
   card_files(inp) {
     const view = this.env.cardView ?? null, op = get(inp, 'op'), path = get(inp, 'path');
     let why = null;

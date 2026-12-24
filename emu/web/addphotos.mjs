@@ -1,7 +1,7 @@
 // The user's own picture files made ready for the running camera's card (the pages' Add pictures and their drop:
 // web/ui.mjs; the files then go to POST /api/card/file). A JPEG the camera's playback shows goes as it is, behind the
 // header of web/photo.mjs where it has none. Any other picture the browser reads (a PNG, a progressive or 4:4:4 JPEG, one
-// with a restart interval or with Huffman tables of its own) is decoded by the browser, drawn on white at a size of whole
+// with a restart interval, with Huffman tables of its own or of an odd size) is decoded by the browser, drawn on white at a size of whole
 // MCUs and encoded here, and `converted` says why. Node-free; the browser's part is drawFile alone.
 //   cardPicture(name, bytes, { modified, draw }) -> { bytes, date, width, height, converted (null or the reason) }
 //     modified: the file's time in ms, its date where the picture has none; draw: async (fit) -> { width, height, rgba }
@@ -97,8 +97,9 @@ export async function cardPicture(name, bytes, { modified = null, draw }) {
   let why;
   try {
     const p = cameraPhoto(bytes, { date });
-    if (p.bytes.length <= BYTES_MAX) return { bytes: p.bytes, date, width: p.width, height: p.height, converted: null };
-    why = `${p.bytes.length} bytes, past the ${BYTES_MAX} of one file`;
+    const odd = p.width % 2 || p.height % 2;         // (playback of odd sizes has stops left: hle-gaps/4.8.md 4.8.43)
+    if (!odd && p.bytes.length <= BYTES_MAX) return { bytes: p.bytes, date, width: p.width, height: p.height, converted: null };
+    why = odd ? `an odd size, ${p.width} x ${p.height}` : `${p.bytes.length} bytes, past the ${BYTES_MAX} of one file`;
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;
     why = bytes[0] === 0xff && bytes[1] === 0xd8 ? e.message.replace(/^\w+: /, '').replace(/ \(jpegtran .*\)$/, '') : 'not a JPEG';

@@ -150,6 +150,9 @@ export async function addphotoUnits() {
   ok(as.converted === null && draws === 0 && same(as.bytes, cameraPhoto(plain, { date: '2026:01:02 03:04:05' }).bytes) && as.date === '2026:01:02 03:04:05', `a JPEG the camera takes goes as it is: ${as.converted}`);
   const rst = restartJpeg(w, h, rgba), pic = await cardPicture('r.jpg', rst, { modified, draw }), png = await cardPicture('p.png', Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]), { draw });
   ok(/^a restart interval$/.test(pic.converted) && draws === 2 && lumaOff(pic.bytes, w, h, rgba) < 3 && png.converted === 'not a JPEG' && png.date === null && cameraPhoto(png.bytes).had_exif, `what is converted, and why: ${pic.converted}; ${png.converted}`);
+  const cut = Uint8Array.from(plain), sof = jpegSegments(cut).find((s) => s.marker === 0xc0).at; cut[sof + 8] = w - 1;    // the same MCUs, a column less
+  const odd = await cardPicture('o.jpg', cut, { draw });
+  ok(cameraPhoto(cut).width === w - 1 && odd.converted === `an odd size, ${w - 1} x ${h}` && odd.width === w, `a JPEG of an odd size is converted: ${odd.converted}`);
   const no = await cardPicture('x.bin', new Uint8Array(50), { draw: async () => { throw new Error('The source image could not be decoded.'); } }).then(() => 'no error', (e) => e.message);
   ok(no === 'x.bin: this browser does not read it as a picture (The source image could not be decoded.)', `a file that is no picture: ${no}`);
   // a body with no card on its HLS media side

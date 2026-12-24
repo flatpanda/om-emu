@@ -4313,9 +4313,16 @@ export function taskStarts(img, taSt) {
 //     `movhu (QUEUE),d0; movhu (FLAG),d1`), without which a message there wakes nobody;
 //   - the queues' id words are those of the object creates by name (0x5052489f: `movhu (WORD),d0; mov NAME,a0; exth d0`)
 //     for "FACE_EXEC" (FACE_MAIN's) and "FACE_FD".
-// Returns {fd, main: {site, word}, init, call, loads: [the two calls of res_read], queues: {exec, fd, flag}}, or null for
-// a build that starts neither task (E146 and E147: X, and none of the names is in their blocks). Throws where one of
-// the parts is there without the others, twice, or in another form
+// What the tasks do, for face.mjs and src/dev/faceeng.mjs: FACE_FD (0x505174e7) dispatches 17 commands through
+// 0x606d6d3c, FACE_MAIN (0x50510b2d) takes 1, 2, 4, 5 and 11; TAKE_FUNC sends FACE_EXEC 1 at 0x506d95be and 2 at
+// 0x506d95ee; TAKE_MAIN sends FACE_FD 16 or 15 by the test at 0x503c29d6. An image comes through FACE_FD's ring
+// (0x50523aa5; the live view's frame path 0x506de80c -> 0x5052183d). The engines: 0x99600000's driver is
+// 0x505201eb..0x50520f36, IRQ 287 (0x50524c5a), its handler 0x50520e84 with the acknowledge 0x50520e7b; 0x99a00000's
+// 0x50524ff7..0x50525480, IRQ 286 (0x50524cfb), 0x5052554e with 0x5052548f. The init between the two starts, 0x50510afd
+// at 0x501e96a0, is SDET's row's (src/lab/cpu2.mjs)
+// Returns {fd, main: {site, word}, init, call, loads: [the two calls of res_read], queues: {exec, fd, flag}}, or null
+// for a build that starts neither task (E146 and E147: X, and none of the names is in their blocks). Throws where one
+// of the parts is there without the others, twice, or in another form
 const FACE_CALL = (regs, size) => [0xdd, null, null, null, null, regs, size], FACE_RES = [0xfc, 0xcc, 0x0b, 0x80, 0, 0], FACE_A0 = [0xfc, 0xdc, null, null, null, null];
 const FACE_INIT_FORM = [...FACE_RES, 0x85, 1, ...FACE_CALL(0xe0, 0x10), 0x2e, 0, 4, 0xe8, 0x42, 4,
   ...FACE_RES, 0x85, 1, ...FACE_A0, 0x95, 0, ...FACE_CALL(0xf0, 0x28),

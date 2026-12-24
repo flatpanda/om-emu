@@ -1,16 +1,17 @@
-// CPU 3's face detector tasks FACE_FD and FACE_MAIN natively (E143 with CPU 3 native; docs/hle-gaps/4.6.md 4.6.30,
-// addresses E143's, D unless tagged; every place is read by the rule src/fw/facts.mjs faceTasks).
-// TAKE asks both synchronously. FACE_MAIN (0x50510b2d) takes FACE_EXEC: command 1 when a face mode comes on and 2 when
-// it goes off (TAKE_FUNC, 0x506d95be and 0x506d95ee), which it hands on to FACE_FD. FACE_FD (0x505174e7) takes its own
-// queue: from FACE_MAIN those two; from TAKE 15 at S1 and S2, or 16 with a face mode on (0x503c29d6), and 10 and 9 at
-// S2. Both reply {u16 status, token, word 3}. The detection itself starts when FACE_FD is given an image through its
-// ring (0x50523aa5), which only the live view's frame path does (0x506de80c -> 0x5052183d); the lab runs no frame
-// there, so these commands reach no engine (X).
-//   H-CPU3FACE  at the end of core 3's bring-up: the detector's boot step 0x505171ae (USTART_L's call at 0x5002427b,
-//               mark FDS), natively on CPU 0: IRQ 287's attach, and the bind of FACE_FD's queue to its flag, without
-//               which a message there wakes nobody (X: S1 then waits for command 15's reply for good); then the two
-//               task starts of USTART3 (0x501e9685, 0x501e96a7) as cpu3.mjs start_task makes them. The init the boot
-//               runs between them (0x50510afd: FACE_EXEC's bind, IRQ 286) is H-CPU2TASKS's, run before
+// CPU 3's face detector tasks FACE_FD and FACE_MAIN natively (E143 with CPU 3 native; docs/hle-gaps/4.6.md 4.6.30; D
+// unless tagged). Every place is read by the rule src/fw/facts.mjs faceTasks, whose comment has E143's addresses. They
+// are not written here on purpose: the port would look for them on every body, and a literal of these starts moves the
+// places it finds for SDET's (X, E147).
+// TAKE asks both synchronously. FACE_MAIN takes FACE_EXEC: command 1 when a face mode comes on and 2 when it goes off
+// (TAKE_FUNC), which it hands on to FACE_FD. FACE_FD takes its own queue: from FACE_MAIN those two; from TAKE 15 at S1
+// and S2, or 16 with a face mode on, and 10 and 9 at S2. Both reply {u16 status, token, word 3}. The detection itself
+// starts when FACE_FD is given an image through its ring, which only the live view's frame path does; the lab runs no
+// frame there, so these commands reach no engine (X).
+//   H-CPU3FACE  at the end of core 3's bring-up: the detector's boot step (USTART_L's, mark FDS), natively on CPU 0:
+//               IRQ 287's attach, and the bind of FACE_FD's queue to its flag, without which a message there wakes
+//               nobody (X: S1 then waits for command 15's reply for good); then the two task starts of USTART3 as
+//               cpu3.mjs start_task makes them. The init the boot runs between them (FACE_EXEC's bind, IRQ 286) is
+//               H-CPU2TASKS's for SDET, run before
 //   S-FACEDICT  that step's two reads of the detector's dictionary (resource 0x800b, items 1 and 0), skipped: only the
 //               engines read it (I), and the first is larger than the NAND extract's records
 //   the engines 0x99600000 and 0x99a00000 are refused by name (src/dev/faceeng.mjs), never answered

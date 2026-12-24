@@ -1,10 +1,9 @@
-// The face detector's two engines, refused by name (docs/hle-gaps/4.6.md 4.6.30; E143, D). CPU 3's task FACE_FD drives
-// them for an image it is given: the first at 0x99600000 (its driver 0x505201eb..0x50520f36 names +0x000..+0x40c8 and
-// starts it with 1, then 0, into +0x000; IRQ 287, attached on CPU 3 at level 5 by 0x50524c5a with the handler
-// 0x50520e84, whose acknowledge 0x50520e52 writes this engine's +0x008), the second at 0x99a00000
-// (0x50524ff7..0x50525480, +0x000..+0x4020; IRQ 286, by 0x50524cfb with 0x5052554e, whose 0x50525459 writes its
-// +0x008). What they compute is not known, so nothing is answered: every access is a bus error whose line names the
-// engine, and neither IRQ is ever raised. Without this region an access was the lab stub's bus error on a bare address.
+// The face detector's two engines, refused by name (docs/hle-gaps/4.6.md 4.6.30; E143, D; the code's addresses are at
+// src/fw/facts.mjs faceTasks). CPU 3's task FACE_FD drives them for an image it is given: the first at 0x99600000 (its
+// driver names +0x000..+0x40c8 and starts it with 1, then 0, into +0x000; IRQ 287, attached on CPU 3 at level 5 with a
+// handler that acknowledges at this engine's +0x008), the second at 0x99a00000 (+0x000..+0x4020; IRQ 286, the same).
+// What they compute is not known, so nothing is answered: every access is a bus error whose line names the engine, and
+// neither IRQ is ever raised. Without this region an access was the lab stub's bus error on a bare address.
 // The lab adds it where it starts the tasks (src/lab/face.mjs), as src/dev/camfe.mjs is added.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';

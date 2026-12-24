@@ -231,10 +231,10 @@ export async function standinViewSession() {
     press('play', 1500);
     const held = area(), [W, H, words] = s.frame();                                   // with the few OSD pixels of the simple view
     const near = ([w, h, rows]) => {
-      const k = Math.min(W / w, H / h), x0 = (W - w * k) / 2, y0 = (H - h * k) / 2;
+      const { pixel = 1 } = s.lv.geometry, k = Math.min(W * pixel / w, H / h), kx = k / pixel, x0 = (W - w * kx) / 2, y0 = (H - h * k) / 2;   // (E129: 960 x 480 pixels of 3:2)
       let sum = 0, n = 0;
       for (let y = 4; y < H - 4; y += 5) for (let x = 4; x < W - 4; x += 5) {
-        const X = Math.floor((x - x0) / k), Y = Math.floor((y - y0) / k), want = X >= 0 && X < w && Y >= 0 && Y < h ? rows[Y][2 * X] : 0;
+        const X = Math.floor((x - x0) / kx), Y = Math.floor((y - y0) / k), want = X >= 0 && X < w && Y >= 0 && Y < h ? rows[Y][2 * X] : 0;
         sum += Math.abs((words[y * W + x] & 0xff) - want); n++;
       }
       return sum / n;

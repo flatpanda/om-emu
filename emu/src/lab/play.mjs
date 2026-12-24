@@ -531,6 +531,8 @@ const POWER_SAVE_MS = 5000, POWER_SAVE_SLICE_MS = 20;
 // yield at lab time 3288515540 ns was released at 3289000000, the next 1 ms boundary), the slice the rest runs and its
 // bound
 const YIELD_TICK_NS = 1000000, YIELD_LIMIT_NS = 200000000;
+// the wait's kind in a blocked task's control block, the half-word after its state (D: src/lab/appwait.mjs WAIT_KINDS)
+const WAIT_SEMAPHORE = 4;
 const EYE_SET = A(0x50050EFD), EYE_STATE = { evf: 2, tft: 1 }, EYE_WORD = A(0xA32C1F44), EYE_CALLBACK = A(0xA32C1F48), EYE_TIMER = A(0xA32C1F4C);
 const EYE_EVENT = 0x02022301;
 // the property the eye callback's registration reads for the EVF's burn-in timer (docs/om1-vsc-spec.md section 9 item
@@ -1985,7 +1987,7 @@ export class PlaySession extends N.NavSession {
   end(token, kind, indices, hooks, extra = null) {
     if (this.camapp !== null && this.camapp.started) this.camapp.tick();   // S-MODACK replies, a due END_RECVIEW
     const vrest = this.rest_off ? null : this.vsync_rest(`step ${token}`);                                 // K-DISPVSYNC
-    const rest = this.rest_off ? { ns: 0, slices: 0, tasks: [] } : this.yield_rest(`step ${token}`);   // H-YIELDREST
+    const rest = this.rest_off ? { ns: 0, slices: 0, tasks: [] } : this.yield_rest(`step ${token}`, kind === 'key');   // H-YIELDREST
     this.audio_hw?.drain();                                                 // the audio port's PCM to the host
     const rec = super.end(token, kind, indices, hooks, extra);
     if (rest.slices) rec.yield_rest = rest;
@@ -3883,6 +3885,13 @@ export class PlaySession extends N.NavSession {
     }
     return out;
   }
+  // The GUI task where it waits for a semaphore with a timeout: inside a call whose work other tasks do (X, E143: the
+  // menu's opening, up to 1 s for the background picture's job); none under the stand-in for its background draw
+  gui_job() {
+    const { lab } = this, { nk, gui_tid: tid } = lab;
+    if (!lab.bgdraw_native || tid === null || !nk.timed_waiters().includes(tid)) return [];
+    return (lab.sim.u32(nk.tcb(tid) + K.TCB_STATE) >>> 16) === WAIT_SEMAPHORE ? [tid] : [];
+  }
   // WAIT:ms, play's own token (a script's, the interactive player's, a Player scenario's): lab time in slices of at most
   // WAIT_SLICE_MS toward the wait's end, each from where the last one ended, with the camera application's deliveries
   // (camapp.tick, as after an idle slice) after each slice but the last, whose step end delivers (end). The stand-ins'
@@ -3947,13 +3956,19 @@ export class PlaySession extends N.NavSession {
   // ran. X, control camapp 3 with the DISPLAY task (K-DISPTASK): at S2 the task (164) yielded with the shot's second
   // TRA 944 and DISPLAY cmd 18 still to come, the shot did not end, and a later lens attach did not enter the
   // sequence's STANDBY (test/test_c3power.mjs standbySession). On the camera the event runs a tick later; which other
-  // tasks run in that tick there is not modelled (the lab's idle runs them as lab time allows). Returns {ns, slices,
-  // tasks: the yielding tasks at the start}
-  yield_rest(label) {
-    const lab = this.lab, t0 = lab.lab_time(), tasks = lab.lt?.time_mode ? this.yielders() : [];
+  // tasks run in that tick there is not modelled (the lab's idle runs them as lab time allows). A key's step (key), with
+  // the GUI's background draw native (bgdraw_native), runs on too while the GUI waits for a job (gui_job): MENU's step
+  // ran past that wait only while a DISPLAY command waited for a frame, and without the draw's stand-in it ended in it,
+  // the GUI at ID_ST_MENU_ENTRY, so with idle off the next keys were lost (X, E143; test/test_web.mjs pageInputsTests).
+  // A job still on at the bound is left to the idle time. The tokens' steps end at the idle point (OPEN:
+  // docs/hle-gaps/4.3.md 4.3.27). Returns {ns, slices, tasks: the tasks waited for at the start}
+  yield_rest(label, key = false) {
+    const lab = this.lab, t0 = lab.lab_time(), job = () => (key ? this.gui_job() : []);
+    const tasks = lab.lt?.time_mode ? [...this.yielders(), ...job()] : [];
     let slices = 0;
-    while (tasks.length && this.yielders().length) {
+    while (tasks.length && (this.yielders().length || job().length)) {
       if (lab.lab_time() - t0 >= YIELD_LIMIT_NS) {
+        if (!this.yielders().length) break;
         throw new PlayError(`${label}: H-YIELDREST: the camera application's event task(s) ${show(this.yielders())} still yield in dly_tsk(0) after ${(lab.lab_time() - t0) / 1e6} ms of lab time (${slices} slices)\n` + this.diagnose());
       }
       try {

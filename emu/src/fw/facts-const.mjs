@@ -198,6 +198,10 @@ export const AF_PUBLISH_E143 = 0x50025088, AF_TAKE_CB_E143 = 0x509AD948;
 // (0x50bcacce) and the property getter the test calls (0x503ee3bf; its setting reads call 0x503c4ba8)
 export const HALF_AF_E143 = { prop: 25, store: 25, star: [11, 12], saf: 1933, caf: 1934, star_start: 2092 };
 export const HALF_AF_TEST_E143 = 0x50CCEF3C, HALF_AF_STAR_E143 = 0x50BCACCE, HALF_AF_PROP_GET_E143 = 0x503EE3BF;
+// The touch shutter's two requests on a body whose shooting component does not run (fact 'touch_shoot',
+// src/fw/facts.mjs touchShoot, which has the evidence; src/lab/camapp.mjs S-MOVAREA and S-RELSEQ): E143's
+export const TOUCH_SHOOT_E143 = { exec: 0x50AF7CBE, area: { tra: 988, fn: 0x50BCD19D, object: 0x60362B4C, alloc: 0x50D9BA50 },
+  gesture: { tra: 984, kind: 1 } };
 // REC_IMAGE's take-free event for the still record request (fact 'take_free', src/fw/facts.mjs takeFree; S-TAKEFREE):
 // E143's values (the request's command and the parameter block's HandleTarget and flag offsets), and the three sites
 // the rule reads at: REC_MAIN's receive's 15-word copy of the parameter block (its store 0x50539c5f), the still

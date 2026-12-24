@@ -7903,6 +7903,76 @@ export function movieSecond(img) {
   return { fn: 0x50000000 + entry, time, rec: [...recs.keys()][0] };
 }
 
+// The touch shutter's two transactions (fact 'touch_shoot', src/lab/camapp.mjs S-MOVAREA and S-RELSEQ;
+// docs/hle-gaps/4.3.md 4.3.84), by the traces of three functions, each held and loaded once on all 19 images (X, the
+// rule on each). D from E143's code, the others' by the same forms:
+// - OlyHfwOpeShoot::getMovableArea (its start trace loaded at 0x50adac35), the GUI's question which part of the screen
+//   a touch may name: it builds the request (0x50adacb6 -> 0x50ac13f8: `mov N,d0; movhu d0,(4,a0); mov d2,(32,a0)`, N
+//   the transaction's id, +32 the zoom type), calls the synchronous exec (0x50adacc0 -> 0x50af7cbe) and reads 16 bytes
+//   of its reply. area.tra is N: 988 on E143, E146 and E147, 994 on E144 and E139, 990 on E148, 989 on E137, E140 and
+//   E142, 999 on E145 and 16456 on the other nine; exec is the exec.
+// - The exec keeps a reply in its object (0x50af7d05..0x50af7d28): `mov STR,a0; mov 129,d1; call NEW; mov 16,a1; add
+//   a3,a1; mov a0,(a1); movhu (24,sp),d0; movhu d0,(28,a3)`: a block of the reply's length from NEW at +16, the length
+//   at +28 (what the reply's reader 0x50af7c75 takes, and the object's destructor 0x50af7c19 frees). area.alloc is NEW.
+// - CapThr_ThroughImage::getMovableArea(d0 the zoom type, a0 the object, a1 -> eight words) computes the area
+//   (0x50bcd19d, its start trace loaded in its first instructions): the shooting component's answer is its eight words
+//   as halfwords (0x50af4fe2..0x50af502e). area.fn is its entry, right after the `mov (W),a0; ret [a2,a3],12` that ends
+//   the class's instance getter; area.object is W.
+// - OlyHfwOpeShoot::notifyGesture(d0 the gesture, 0 the touch and 1 its end) builds the request of the same form with a
+//   second word at +36 (0x50ac132f), all its builders one id: gesture.tra, 984 on E143. A touch's is sent where
+//   OlyHfwOpeShoot::isTouchShootExc (named by its own trace) allows the shot. On E143, E146, E147, E144, E148, E139,
+//   E134, E137, E140 and E142 that test is asked for the second argument 1 alone (`mov (12,sp),d0; cmp 1,d0; bne`,
+//   0x50ade8df; +36 holds it): gesture.kind is 1. On the others every touch it notifies passes the test: kind null.
+// Returns undefined where an image holds none of the traces; throws for a trace held or loaded twice, or another form.
+const TOUCH_TRACES = { area: 'OlyHfwOpeShoot::getMovableArea start pArea = 0x%08x', fn: 'CapThr_ThroughImage::getMovableArea start movableArea = 0x%08x',
+  gesture: 'OlyHfwOpeShoot::notifyGesture start gesture = %d', test: 'OlyHfwOpeShoot::isTouchShootExc Not SHOOTING_TYPE_NORMAL' };
+const TOUCH_SPAN = 0x200, TOUCH_REQUEST = [0x60, 0x2c, null, null, 0xf8, 0x70, 0x04, 0xf8, 0x18, 0x20], TOUCH_HEAD = 0x10, TOUCH_FN_HEAD = 8;
+const TOUCH_INSTANCE = [0xfc, 0xa0, null, null, null, null, 0xdf, 0x30, 0x0c];
+const TOUCH_REPLY = [0xfc, 0xdc, null, null, null, null, 0x2d, null, null, 0xdd, null, null, null, null, null, null, 0x95, 0x10, 0xf1, 0x7d, 0xf0, 0x11, 0xf8, 0xbc, 0x18,
+  0xf8, 0x73, 0x1c];
+export function touchShoot(img) {
+  const { base } = imageBase(img), D = (o) => h8(0x50000000 + o), rule = 'touchShoot';
+  const load = {};
+  for (const [k, t] of Object.entries(TOUCH_TRACES)) {
+    const held = findString(img, t, { nul: true, after: true }), at = held.flatMap((o) => loadsOf(img, base + o));
+    if (!held.length) continue;
+    if (held.length > 1 || at.length !== 1) throw new Error(`${rule}: "${t}" is held ${held.length} times and loaded at ${at.map(D).join(', ')}, want once each`);
+    load[k] = at[0];
+  }
+  if (!Object.keys(load).length) return undefined;
+  for (const k of Object.keys(TOUCH_TRACES)) if (load[k] === undefined) throw new Error(`${rule}: the image does not hold "${TOUCH_TRACES[k]}"`);
+  // the request builders called within a function's span: {at, len, id}
+  const builders = (from) => {
+    const out = [];
+    for (let p = from; p < from + TOUCH_SPAN; p++) {
+      const c = callAt(img, p);
+      if (!c || c.to < 0 || c.to + 0x20 > img.length) continue;
+      for (let b = c.to; b < c.to + TOUCH_HEAD; b++) if (bytesAt(img, b, TOUCH_REQUEST)) out.push({ at: p, len: c.len, id: img[b + 2] | img[b + 3] << 8 });
+    }
+    return out;
+  };
+  // getMovableArea: its first builder; the exec is the next call after it
+  const ask = builders(load.area)[0];
+  if (!ask) throw new Error(`${rule}: no request built within 0x${TOUCH_SPAN.toString(16)} bytes after ${D(load.area)}`);
+  let exec = null;
+  for (let p = ask.at + ask.len; p < ask.at + 0x20 && exec === null; p += insnLength(img[p], img[p + 1])) exec = callAt(img, p);
+  if (exec === null) throw new Error(`${rule}: no call after the request's at ${D(ask.at)}`);
+  const kept = oneAt(img, TOUCH_REPLY, rule, 'reply copies in the exec', exec.to, exec.to + 0x100);
+  if (kept === null) throw new Error(`${rule}: the exec ${D(exec.to)} does not keep a reply at +16 and +28`);
+  let fn = null;
+  for (let p = load.fn; p >= load.fn - TOUCH_FN_HEAD && fn === null; p--) if (bytesAt(img, p - TOUCH_INSTANCE.length, TOUCH_INSTANCE)) fn = p;
+  if (fn === null) throw new Error(`${rule}: no instance getter ends within ${TOUCH_FN_HEAD} bytes before ${D(load.fn)}`);
+  const told = builders(load.gesture), ids = new Set(told.map((b) => b.id));
+  if (ids.size !== 1) throw new Error(`${rule}: notifyGesture builds the requests ${[...ids].join(', ') || 'none'}, want one id`);
+  const tests = [];
+  for (let p = load.gesture; p < load.gesture + TOUCH_SPAN; p++) { const c = callAt(img, p); if (c && load.test >= c.to && load.test < c.to + 0x20) tests.push(p); }
+  if (tests.length !== 1) throw new Error(`${rule}: notifyGesture calls isTouchShootExc at ${tests.map(D).join(', ') || 'no place'}, want one`);
+  // `mov (12,sp),d0; cmp K,d0`, a branch and `mov a2,a0` right before the test's call
+  const k = [7, 10].map((n) => tests[0] - n).find((o) => bytesAt(img, o, [0x58, 0x0c, 0xa0]));
+  return { exec: 0x50000000 + exec.to, area: { tra: ask.id, fn: 0x50000000 + fn, object: u32(img, fn - TOUCH_INSTANCE.length + 2), alloc: 0x50000000 + callAt(img, kept + 9).to },
+    gesture: { tra: told[0].id, kind: k === undefined ? null : img[k + 3] } };
+}
+
 // RECORDING_MOVIE's function direct id (fact 'func_movie', src/lab/camapp.mjs S-RELSEQ, whose observer at funcDirect's
 // start takes it as the recording): the id of its row in the function name table, rows of three words {id, 2, name}
 // after a row {0, 0, "NONE"} (E143 0x612c303c, its row 27 at 0x612c3180; the ids rise but need not be the row's index:
@@ -9388,7 +9458,7 @@ export function readPlacedFacts({ img, at }) {
 // {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
 // {board: {tp_int}, touch_pin: {callback, gio_slots}}, {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
-// {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {broker: {init}}, {card: {shots_query, detect, movie_rate}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
+// {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {touch_shoot: {exec, area: {tra, fn, object, alloc}, gesture: {tra, kind}}}, {broker: {init}}, {card: {shots_query, detect, movie_rate}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
 // banks, kind3}}, {recview: {word, standby}}, {cbs: {NAME: code}}, {mode_dial: {table, names}}, {prop_store: {init,
 // objects}}, {mm_init} and {ctors: [[table, count]]} (no memories, take, GUI task, handlers, task init, timer sleep, face colour, timer,
 // dial, touch, touch_api, shooting, func_direct, boot, dpc, sio, power_off, cbs or prop_store part where its rule reads
@@ -9449,6 +9519,8 @@ export function readFacts({ img, family, resLoad }) {
   if (movie !== undefined) facts.func_movie = movie;
   const second = movieSecond(img);
   if (second !== undefined) facts.movie_second = second;
+  const touchShot = touchShoot(img);
+  if (touchShot !== undefined) facts.touch_shoot = touchShot;
   facts.broker = { init: brokerInit(img) };
   facts.card = { shots_query: shotsQuery(img), detect: cardDetect(img), movie_rate: movieRate(img) };
   facts.boot = bootState(img);

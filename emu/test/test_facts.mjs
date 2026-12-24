@@ -52,7 +52,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { accelerometer, modeDial, pictureErase, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
 import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
-import { imageBase, funcMovie, movieSecond, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
+import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recImageQueue, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, REC_REQUEST_E143, recRequest, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
@@ -1093,6 +1093,33 @@ const MOVIE_FOUND = {
   E143: 27, E146: 27, E147: 28, E139: 27, E144: 27, E148: 27, E134: 27, E125: 27,
   E137: 26, E140: 26, E142: 26, E145: 26, E118: 26, E120: 26, E122: 26, E129: 26, E130: 26, E132: 26, E133: 26,
 };
+// The touch shutter's transactions (touch_shoot; src/fw/facts.mjs touchShoot): [the area question's id, the component's
+// function, its object's word, the reply's allocator, the gesture's id, its kind], the exec being the port's place of
+// E143's. E143's, E144's and E118's as read in their code by hand (D, docs/hle-gaps/4.3.md 4.3.84), the others' as the
+// rule gave them
+const TOUCH_SHOOT_REFUSED = [[0x50AC140F, 0x24, /no request built within 0x200 bytes after 0x50adac35/], [0x50AF7D20, 0x14, /the exec 0x50af7cbe does not keep a reply/],
+  [0x50BCD19C, 0x08, /no instance getter ends within 8 bytes before 0x50bcd1a1/], [0x50DD5238, 0x50, /the image does not hold "OlyHfwOpeShoot::isTouchShootExc/]];
+const TOUCH_SHOOT_FOUND = {
+  E143: [988, 0x50BCD19D, 0x60362B4C, 0x50D9BA50, 984, 1],
+  E146: [988, 0x50BDC6BD, 0x6036191C, 0x50DACAFF, 984, 1],
+  E147: [988, 0x50BED78F, 0x6036B4B4, 0x50DB82C0, 984, 1],
+  E144: [994, 0x5094E166, 0x61E45360, 0x50B1EB04, 990, 1],
+  E148: [990, 0x50952772, 0x61E45DDC, 0x50B1BB1B, 986, 1],
+  E139: [994, 0x50906C22, 0x61E86D50, 0x50AD3478, 990, 1],
+  E134: [16456, 0x509203EE, 0x620BF724, 0x50AEC698, 16452, 1],
+  E137: [989, 0x508A91D9, 0x61E9CDA0, 0x50A74B85, 985, 1],
+  E142: [989, 0x5085A5F5, 0x61FAAA90, 0x50A2EC15, 985, 1],
+  E140: [989, 0x5085376C, 0x61FAAAC4, 0x50A27C5D, 985, 1],
+  E125: [16456, 0x50893DE8, 0x61F9FAF8, 0x50A6EBAD, 16452, null],
+  E145: [999, 0x507AD922, 0x61A37248, 0x509876CA, 995, null],
+  E133: [16456, 0x507E51D2, 0x6239AC64, 0x509BA05C, 16452, null],
+  E130: [16456, 0x507F08D9, 0x6239B610, 0x509B9DBE, 16452, null],
+  E129: [16456, 0x50778813, 0x62396918, 0x5094780C, 16452, null],
+  E132: [16456, 0x5077AC35, 0x62396C44, 0x5095124C, 16452, null],
+  E118: [16456, 0x507909C1, 0x615E1DF4, 0x5093FA60, 16452, null],
+  E122: [16456, 0x507815B7, 0x61603C30, 0x5092FA58, 16452, null],
+  E120: [16456, 0x5073D0B3, 0x615E38FC, 0x508E96D0, 16452, null],
+};
 // The recording's seconds (movie_second; src/fw/facts.mjs movieSecond) on every ported body but E143, E146 and E147:
 // E144's as read in its code by hand (D, 2026-12-23, docs/hle-gaps/4.3.md 4.3.77), the others' as the rule gave them,
 // each callback run in a recording (X, test_movieid.mjs movieCounterSession)
@@ -1576,7 +1603,7 @@ const E143_FACTS = {
   timer: { reload_less_one: false }, dial: { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC },
   touch_panel: { driver: true }, lens: { mount: true, focal: null, ...LENS_PARTS_FOUND.E143 }, ae_plan: AE_PLAN_FIELDS_E143, gui_events: { animation_end: ANIMATION_END_E143 }, iic: { waits: IIC_FOUND.E143 }, touch_api: { open: TP_OPEN_FOUND.E143 }, shooting: { start: 0x50AE1124, end: 0x50AD7E8A, auto_through: 0x50ABD373 },
   release: RELEASE_FOUND.E143,
-  func_direct: { run: 0x51068E37, id: { sp: 28 } }, func_movie: MOVIE_FOUND.E143,
+  func_direct: { run: 0x51068E37, id: { sp: 28 } }, func_movie: MOVIE_FOUND.E143, touch_shoot: TOUCH_SHOOT_E143,
   broker: { init: 0x502A48B6 }, card: { shots_query: SHOTS_FOUND.E143, detect: { table: DETECT_FOUND.E143[0], drives: DETECT_FOUND.E143[1] }, movie_rate: null, slots: SLOTS_FOUND.E143 },
   boot: { key: 0xA32DAB30, stage: 0xA32DF1F4 }, sections: SECTIONS_E143, mm_init: null, dpc: { init: 0x50050279 }, adc: AD_E143, sio: SIO_E143, storage: STORAGE_E143, recorder: RECORDER_E143, dcf: { counts: DCF_COUNTS_E143 }, erase: ERASE_E143, media_status: MEDIA_STATUS_E143, mount_state: MOUNT_STATE_E143, power_off: { usb_disconnect: 0x510617BD }, gui: E143_GUI, recview: RECVIEW_FOUND.E143, touch_int: null,
   cbs: CBS_FOUND.E143, mode_dial: MODE_DIAL_FOUND.E143, prop_store: PROP_STORE_FOUND.E143, ctors: CTORS_E143,
@@ -2354,6 +2381,19 @@ export function factsTests() {
     if (Object.hasOwn(DIRECT_FOUND, code)) ok(same(got.func_direct, DIRECT_FOUND[code]), `${code}: func_direct ${hx(got.func_direct ?? got)}, found ${hx(DIRECT_FOUND[code] ?? 'none')}`);
     if (Object.hasOwn(MOVIE_FOUND, code)) ok(got.func_movie === MOVIE_FOUND[code], `${code}: func_movie ${hx(got.func_movie ?? got)}, found ${MOVIE_FOUND[code]}`);
     if (code === 'E143' || PORTS[code]) ok(same(got.movie_second, MOVIE_SECOND_FOUND[code]), `${code}: movie_second ${hx(got.movie_second ?? got)}, found ${hx(MOVIE_SECOND_FOUND[code] ?? 'none')}`);
+    if (code === 'E143' || PORTS[code]) {
+      const t = got.touch_shoot, exec = code === 'E143' ? TOUCH_SHOOT_E143.exec : PORTS[code][TOUCH_SHOOT_E143.exec];
+      ok(same(t && [t.area.tra, t.area.fn, t.area.object, t.area.alloc, t.gesture.tra, t.gesture.kind], TOUCH_SHOOT_FOUND[code]) && t.exec === exec,
+        `${code}: touch_shoot ${hx(t ?? got)}, found ${hx(TOUCH_SHOOT_FOUND[code] ?? 'none')} with the exec ${hx(exec)}`);
+      if (code === 'E143') ok(same(t, TOUCH_SHOOT_E143), `E143: touch_shoot ${hx(t)}, the lab's constant ${hx(TOUCH_SHOOT_E143)}`);
+    }
+    // and refuses a form it does not know: E143's image with the area's request keeping its first argument at +36,
+    // with the exec keeping the reply at +20, with the instance getter's end changed and with the test's trace gone
+    if (code === 'E143' && got.touch_shoot) {
+      const refused = (o, v, re) => { const m = run.slice(); if (m[o - 0x50000000] === v) return `${hx(o)} holds ${hx(v)}`; m[o - 0x50000000] = v; try { touchShoot(m); return 'read'; } catch (e) { return re.test(e.message) || e.message; } };
+      const r = TOUCH_SHOOT_REFUSED.map((x) => refused(...x));
+      ok(r.every((x) => x === true), `touchShoot: refused ${r.join(', ')}`);
+    }
     // and refuses a form it does not know: E144's image with another address stored (0x50312a90), with the
     // time left's store reading the context's +24 (0x50325949) and with the context's getter reading a constant into d1
     if (code === 'E144' && got.movie_second) {

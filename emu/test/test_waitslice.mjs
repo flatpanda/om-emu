@@ -12,7 +12,7 @@
 //                     on the shooting screen and at its message receive at a tick inside the wait (X, 2026-12-13: at
 //                     951 ms on E143 and E146, 400 ms on E147, as with 40 WAIT:50 inputs), the wait ends at its
 //                     target without a rest; the control, the mutant wait-one-slice: back only at the wait's end
-//                     (2052 ms, TAKE_FUNC's command 29 delivered there), on the same frame (the end screen unchanged);
+//                     (2052 ms, TAKE_FUNC's command 29 delivered there), on the same frame 500 ms later (the end screen unchanged);
 //                     on E143, a scripted session with the play tokens WAIT:1500 and WAIT:1000 (one input each) and its
 //                     --replay: the key inputs at their logged lab times with the same GUI states, the session's frames
 //   waitSliceInputs   (firmware, as waitSliceSession) the settle inside one Player input in the same slices (PlaySession
@@ -148,9 +148,11 @@ async function levelRun(mutant) {
     ca.tick = () => { tick(); ticks += 1; if (at === null && back()) at = (lab.lab_time() - t0) / 1e6; };
     const rec = pl.run_input({ type: 'token', token: 'WAIT:2000' });
     ca.tick = tick;
+    const end = (lab.lab_time() - t0) / 1e6, there = back();
+    s.wait(500);                                   // both at rest: the application starts its histogram after its way back
     const [, , words] = s.frame('boundary');
     const frame = createHash('sha256').update(Buffer.from(words.buffer ?? words)).digest('hex');
-    return { panel, at, ticks, end: (lab.lab_time() - t0) / 1e6, back: back(), frame, rest: rec?.yield_rest ?? null };
+    return { panel, at, ticks, end, back: there, frame, rest: rec?.yield_rest ?? null };
   } finally { pl.close_session(); }
 }
 
@@ -222,7 +224,6 @@ async function inputsRun(mutant) {
   pl.open_session();
   try {
     const s = pl.session, lab = s.lab, ca = s.camapp, tick = ca.tick.bind(ca), out = {};
-    for (let i = 0; i < 40 && s.gui_busy(); i++) s.wait(50);
     const inputs = [['tilt', { type: 'tilt', roll: 20, pitch: -10 }], ['usb plug', { type: 'usb', action: 'plug' }], ['card remove', { type: 'card', action: 'remove' }],
       ['card insert', { type: 'card', action: 'insert' }], ['hdmi plug', { type: 'hdmi', action: 'plug' }]];
     for (const [name, inp] of inputs) {

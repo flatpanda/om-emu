@@ -23,19 +23,18 @@ export const LISTED = [SHOOTING, /^SS_PLAY_SINGLE\/ID_ST_(DISP_(SIMPLE|DETAIL|OF
 // Known failures, exact (2026-12-24, X on the 19 bodies): body -> {the judge's words: why}. A request that a stand-in
 // answers later leaves its body's list below
 const WHY = {
-  13: 'a request of INFO\'s two last views; its name was not read', 18: 'getEnlargeInfo as a request: the magnified view', getEnlargeInfo: 'the magnified view\'s wrapper',
-  285: 'OlyHfwOpePlySel::start, at OK and Delete', 286: 'OlyHfwOpePlySel::singleMode, at OK and Delete', 290: 'OlyHfwOpePlySel::getCurrentInfo, in Protect',
-  298: 'the protection itself, at Protect\'s UP', 299: 'canProtect, at Protect\'s UP', 334: 'getFocusPosition, INFO\'s detailed view', 391: 'updateImage, at LEFT and RIGHT',
+  13: 'a request of INFO\'s two last views; its name was not read', 286: 'OlyHfwOpePlySel::singleMode, at OK and Delete', 334: 'getFocusPosition, INFO\'s detailed view', 391: 'updateImage, at LEFT and RIGHT',
   483: 'startShortMovieView: My Clips, whose callback takes kind 3 alone; the CBS it hands on was not read', getSelectPicNumber: 'the marked pictures\' count: S-PLAYCOMP gives 0',
   getSelectPicNumberSpecifyMedia: 'the marked pictures\' count: S-PLAYCOMP gives 0', isMovementAllowed: 'S-PLAYCOMP gives 0',
   'wrapper 0x507a4405': 'E125\'s, not named: S-PLAYCOMP gives 0', 'wrapper 0x5068cdb1': 'E132\'s, not named: S-PLAYCOMP gives 0',
 };
-const EVERY = [13, 285, 286, 334, 391], ZOOM = 'getEnlargeInfo', MARKED = 'getSelectPicNumber', MEDIA = 'getSelectPicNumberSpecifyMedia';
+const EVERY = [13, 286, 334, 391], MARKED = 'getSelectPicNumber', MEDIA = 'getSelectPicNumberSpecifyMedia';
+// (E129's, E132's and E145's magnified view asks for the marked pictures' count, X; the others ask at OK, or not)
 const UNANSWERED = {
-  E118: [...EVERY, 18, 483], E120: [...EVERY, 18, 483], E122: [...EVERY, 18, 483], E125: [...EVERY, ZOOM, MARKED, 'wrapper 0x507a4405', 483],
-  E129: [...EVERY, ZOOM], E130: [...EVERY, ZOOM, 483], E132: [...EVERY, ZOOM, 'wrapper 0x5068cdb1'], E133: [...EVERY, 483], E134: [...EVERY, ZOOM, MARKED, MEDIA],
-  E137: [...EVERY, ZOOM, 'isMovementAllowed', 483], E139: [...EVERY, ZOOM, MARKED, MEDIA], E140: [...EVERY, ZOOM, 'isMovementAllowed'],
-  E142: [...EVERY, ZOOM, 'isMovementAllowed'], E144: [...EVERY, ZOOM, MARKED, MEDIA, 290, 298, 299], E145: [...EVERY, ZOOM], E148: [...EVERY, ZOOM, MARKED, MEDIA],
+  E118: [...EVERY, 483], E120: [...EVERY, 483], E122: [...EVERY, 483], E125: [...EVERY, MARKED, 'wrapper 0x507a4405', 483],
+  E129: [...EVERY, MARKED], E130: [...EVERY, 483], E132: [...EVERY, MARKED, 'wrapper 0x5068cdb1'], E133: [...EVERY, 483], E134: [...EVERY, MARKED, MEDIA],
+  E137: [...EVERY, 'isMovementAllowed', 483], E139: [...EVERY, MARKED, MEDIA], E140: [...EVERY, 'isMovementAllowed'],
+  E142: [...EVERY, 'isMovementAllowed'], E144: [...EVERY, MARKED, MEDIA], E145: [...EVERY, MARKED], E148: [...EVERY, MARKED, MEDIA],
 };
 // My Clips stands behind the index view on the bodies that send 483 and takes no key there, PLAY and MENU included
 const CLIPS = 'SS_SHORT_MOVIE/ID_ST_SM_VIEW_INDEX_DISPLAY';

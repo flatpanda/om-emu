@@ -3271,6 +3271,21 @@ if (take("Fn-type buttons in play")) {
   fk.bad.forEach((x) => console.log('  ', x));
   bad += fk.bad.length;
 }
+// three stops of a menu that were the lab's: E148's second popup (the event's place at GESetEvent), the Lens Info
+// button's screens (the finder-style call's return address reached by a branch), and the settings saved at once with
+// no kept state (Reset Wi-Fi Settings, E148's Pixel Mapping); E143 here, the others each in a process of its own
+// (test_menustops.mjs, docs/hle-gaps/4.4.md 4.4.17)
+if (take("menu stops of the lab")) {
+  const { menuStops, STOP_BODIES } = await import('../test/test_menustops.mjs');
+  const othersRun = Promise.all(STOP_BODIES.map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_menustops.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  const ms = await menuStops(), others = await othersRun, failed = others.filter(([, rc]) => rc !== 0);
+  console.log(`menu stops of the lab: E143 ${ms.checks - ms.bad.length}/${ms.checks}, ${others.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines.at(-1).split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...ms.bad, ...failed.flatMap(([m, , lines]) => lines.map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += ms.bad.length + failed.length;
+}
 // a dial turn at P: the sub dial changes MODE_EXPREV and the shown compensation, the main dial shifts the program, and
 // with +/- held the main dial changes MODE_EXPREV; with S-LENS unlocked LLPSW refuses the turn (test_dialcomp.mjs, 4.7.28). The
 // sign from UI_IN's count to the dial step, the factory dial test's names (main the rear dial, sub the front) and the

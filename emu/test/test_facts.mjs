@@ -358,6 +358,13 @@ const ACC_FOUND = {
 const PIXEL_MAP_FOUND = { E143: PIXEL_MAP_E143, E146: { from: 0x503A8326, refused: 0x5100 }, E147: { from: 0x503B24DF, refused: 0x5100 } };
 // the bodies whose probe reads another sensor's or channel's (acc.dev, acc.who_am_i): the rule's, X
 const ACC_DEV = { E144: [10, 0x6A], E139: [9, 0x6A], E137: [10, 0x6A], E142: [9, 0x6A], E140: [10, 0x6A] };
+// The camera's own sleep (power.sleep; src/fw/facts.mjs powerSleep), as read by hand (D): SC_TTIMER's entry (E143's
+// static task 33), the return address of startSleep's settings save and the sleep task's queue word
+const POWER_SLEEP_FOUND = {
+  E143: { task: 0x5012ABFD, save: 0x50AF7532, queue: 0x6004324C },
+  E146: { task: 0x5012AF2E, save: 0x50B022FE, queue: 0x6004328A },
+  E147: { task: 0x50134D53, save: 0x50B0CBAA, queue: 0x600431FC },
+};
 // The touch task's command queue (touch_task; src/fw/facts.mjs touchQueue): E143's as the lab gives it
 // (src/fw/facts.mjs TOUCH_TASK_QUEUE_E143: the flag its loop waits on at 0x501e3ef2, the queue it receives from at
 // 0x501e4053, bit 8 tested at 0x501e4038, D), E134's (0x50217e68, 0x50217eb2, D) and E130's, whose flag is not the
@@ -2128,6 +2135,7 @@ export function factsTests() {
       try { accelerometer(two, kcb); } catch (e) { said = e.message; }
       ok(accelerometer(no, kcb) === undefined && /2 probes/.test(said), `E148: acc without a probe ${hx(accelerometer(no, kcb) ?? 'none')}, with two: ${said || 'taken'}`);
     }
+    if (code in POWER_SEQ_FOUND && (code === 'E143' || PORTS[code])) ok(same(placed?.power?.sleep, POWER_SLEEP_FOUND[code]), `${code}: power.sleep ${hx(placed?.power ?? placed)}, found ${hx(POWER_SLEEP_FOUND[code] ?? 'none')}`);
     if (LENS_TABLE_FOUND[code] && (code === 'E143' || PORTS[code])) ok(placed?.lens_record?.zoom_table === LENS_TABLE_FOUND[code], `${code}: lens_record ${hx(placed?.lens_record ?? placed)}, found ${LENS_TABLE_FOUND[code]}`);
     // the lens driver, and the port's places of E143's lens flags and LENS_EXEC's queue word (the map's, which S-LENS and
     // the camera application's module queues use) at the rule's

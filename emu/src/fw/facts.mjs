@@ -13,7 +13,7 @@ import {
   GPI_TEXT_CALLBACK_E143, DISPLAY_TASK_INIT_E143, THROUGH_E143, OLYQEWR_E143, VSC_LEVEL_WORDS, CBS_E143, ERRLOG_E143,
   HANDLER_TABLE_E143, IPI_DESC_E143, IPI_REGS_E143, IPI_POST_E143,
   LEVEL_POST_RETURN_E143, LEVEL_FUNC_E143, KCB0_E143, INIT_TASK_E143, OLYQERD_E143, DISPLAY_LOOP_E143, DISPLAY_REPLIES_E143,
-  UI_IN_E143, UI_IN_FLAG_E143, UI_IN_POST_E143, UI_IN_SINK_E143, POWER_OFF_E143, POWER_LATER_E143,
+  UI_IN_E143, UI_IN_FLAG_E143, UI_IN_POST_E143, UI_IN_SINK_E143, POWER_OFF_E143, POWER_LATER_E143, POWER_SLEEP_E143,
   TOUCH_INIT_E143, TOUCH_TASK_E143, TOUCH_TASK_ID_E143, OLYTAST_E143, OLYEVWT_E143, TP_FLAG_E143,
   WUP_TSK_E143, OLYTAWU_E143, TSND_DTQ_E143, DB_INIT_E143, FLASH_SAVE_E143, DB_SAVE_RETURN_E143,
   DIAL_INIT_E143, DIAL_TABLE_PTR_E143, TOUCH_E143, TOUCH_WALK, TP_OPEN_E143, TP_MASK_E143, TP_MASK_WORD_E143,
@@ -2168,6 +2168,45 @@ function powerLater(img, init) {
   const early = ends.find((x) => x !== late[0]).e;
   if (!callsTo(img, early).length || !callsTo(img, late[0].e).length) throw new Error(`${rule}: ${D(early)} or ${D(late[0].e)} is called by nothing`);
   return { handler: 0x50000000 + handler, early: 0x50000000 + early, late: 0x50000000 + late[0].e, a: late[0].set.a, c: late[0].set.c };
+}
+
+// The camera's own sleep (fact 'power.sleep', src/lab/sleep.mjs; docs/hle-gaps/4.7.md 4.7.59), read at the port's place
+// of E143's CPU 0 kcb and flash save, on the bodies whose power-off the rule above reads. E143's values
+// (POWER_SLEEP_E143), D:
+// - task: SC_TTIMER's entry, the software timer module's static task (task 33, 0x5012abfd): the last task entry before
+//   the one place that divides 500000 by its 25000 us tick, `add 500000,d2; .. mov 25000,d0` (0x5012acf8, +0xfb)
+// - save: the return address of the settings' save OlyHfwPower::startSleep makes before the camera sleeps: the one call
+//   of the flash save with both calls of sleepForSystem in the SLEEP_SPAN bytes after it (0x50af709c, the function that
+//   loads its trace "OlyHfwPower::sleepForSystem factor=%d"; called at 0x50af778d and 0x50af77a5): the call at
+//   0x50af752b, return 0x50af7532
+// - queue: the id word of the sleep task's queue: api_system's sleep call (0x5041f9b0), the one function sleepForSystem
+//   calls that sends command 1 with the ms to sleep, `movhu (W),d0; mov sp,a0; exth d0; add 28,a0; mov 1,d1; mov X,a1;
+//   call` (0x5041fa1b, the synchronous send 0x503ec094; W 0x6004324c)
+// Read the same on E146 and E147 (test/test_facts.mjs POWER_SLEEP_FOUND). Throws where a part is missing or found twice.
+const TTIMER_TICK = [0xfc, 0xca, 0x20, 0xa1, 0x07, 0x00, null, null, 0x2e, 0xa8, 0x61], TTIMER_SPAN = 0x200, SLEEP_SPAN = 0x400;
+const SLEEP_TRACE = 'OlyHfwPower::sleepForSystem factor=', SLEEP_SEND = [0xfc, 0xac, null, null, null, null, 0x3c, 0x18, 0x20, 0x1c, 0x85, 0x01, 0xfc, 0xdd];
+function powerSleep(img, kcb, save) {
+  const rule = 'powerSleep', { base } = imageBase(img), D = (o) => h8(0x50000000 + o);
+  // task
+  const tick = oneAt(img, TTIMER_TICK, rule, 'ticks of 25000 us');
+  const task = tick === null ? undefined : taskRows(img, kcb, rule).map((r) => r.entry).filter((e) => e - 0x50000000 <= tick && e - 0x50000000 > tick - TTIMER_SPAN).sort((x, y) => y - x)[0];
+  if (task === undefined) throw new Error(`${rule}: no static task's entry within ${TTIMER_SPAN} bytes before the timer module's 25000 us tick`);
+  // sleepForSystem, and the settings' save before its first call
+  const traces = findString(img, SLEEP_TRACE, { after: true }).flatMap((o) => loadsOf(img, (base + o) >>> 0));
+  const fn = traces.length ? entryOf(img, traces[0], SLEEP_SPAN) : undefined;
+  if (traces.length !== 1 || fn === undefined) throw new Error(`${rule}: ${traces.length} loads of sleepForSystem's trace${traces.length === 1 ? ' in no called function' : ''}, want one`);
+  const sleeps = callsTo(img, fn);
+  const saves = callsTo(img, save - 0x50000000).filter((o) => sleeps.filter((c) => c > o && c <= o + SLEEP_SPAN).length === 2);
+  if (saves.length !== 1) throw new Error(`${rule}: ${saves.length} calls of the flash save ${h8(save)} with two of sleepForSystem ${D(fn)} in the ${SLEEP_SPAN} bytes after them, want one`);
+  // queue
+  const queues = new Set();
+  for (let p = fn; p < fn + SLEEP_SPAN && !isRet(img, p);) {
+    const c = callAt(img, p);
+    if (c) for (let q = c.to; q < c.to + LATER_SPAN && !isRet(img, q); q += callAt(img, q)?.len ?? insnLength(img[q], img[q + 1])) if (bytesAt(img, q, SLEEP_SEND) && callAt(img, q + 18)) queues.add(u32(img, q + 2));
+    p += c?.len ?? insnLength(img[p], img[p + 1]);
+  }
+  if (queues.size !== 1) throw new Error(`${rule}: sleepForSystem ${D(fn)} reaches ${queues.size} sends of the sleep's command 1, want one`);
+  return { task, save: 0x50000000 + saves[0] + callAt(img, saves[0]).len, queue: [...queues][0] };
 }
 
 // The touch task's start in the boot (fact 'touch_start', and through bin/port.mjs the places of E143's touch init
@@ -9935,7 +9974,7 @@ export function readPlacedFacts({ img, at }) {
   if (Object.keys(uiIn).length) facts.ui_in = uiIn;
   if (kcb !== null) {
     const off = flashSave !== null ? powerOff(img, flashSave) : undefined;
-    facts.power = { task: powerTask(img, kcb), ...(flashSave !== null && { off }), ...(off && { later: powerLater(img, off.pwr.init) }) };
+    facts.power = { task: powerTask(img, kcb), ...(flashSave !== null && { off }), ...(off && { later: powerLater(img, off.pwr.init), sleep: powerSleep(img, kcb, flashSave) }) };
   }
   const pixmap = pixelMapping(img);
   if (pixmap !== undefined) facts.pixel_map = pixmap;

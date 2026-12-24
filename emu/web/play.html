@@ -123,11 +123,14 @@
   S2 records a capture with the exposure in use and REC starts and ends a clip: all three are the stand-in's, not the firmware's.
   The firmware's camera application answers S1 and S2 itself (the date prompt, the shooting information, the focus
   confirmation, the capture display for the shutter time in use, the rec view), with the modules' notifications of a release
-  stood in (S-RELSEQ). REC records with the mode dial at Movie (position 7) after the LLPSW firmware key (Firmware keys, 1.1.4 0x121c) is
-  released; with LLPSW pressed, as the lab's idle image has it, the application refuses the key's function.</p>
+  stood in (S-RELSEQ). On the OM-1 and OM-1 Mark II REC records with the mode dial at Movie: the lens is locked on the mount from the
+  start. Pressing the LLPSW firmware key (Firmware keys, 1.1.4 0x121c) detaches it, and REC then records nothing.</p>
   <div class="grid">
     <label><span>Live view</span><select id="sc-lv"><option value="0">off</option><option value="1">on</option></select><output></output></label>
-    <label><span>Scene</span><select id="sc-preset"><option value="static">static (park)</option><option value="moving">moving (rider, ball)</option><option value="chart">test chart</option><option value="race">race (two motorcycles)</option></select><output></output></label>
+    <label><span>Scene</span><select id="sc-preset"><option value="static">static (park)</option><option value="moving">moving (rider, ball)</option><option value="chart">test chart</option><option value="race">race (two motorcycles)</option><option value="photo" disabled>your picture</option></select><output></output></label>
+    <label><span>Your picture</span><button type="button" class="tb" id="sc-photo" title="A picture file of your own as the scene: any image this browser shows">Choose a file…</button><output></output></label>
+    <input type="file" id="sc-photofile" accept="image/*" hidden>
+    <div class="lensinfo" id="sc-photonote" role="status"></div>
     <label><span>Brightness</span><input id="sc-ev" type="range" min="-2" max="18" step="0.5" value="12"><output></output></label>
     <h4>Lens</h4>
     <label><span>Focal length</span><input id="sc-focal" type="range" min="8" max="150" step="1" value="25"><output></output></label>
@@ -146,6 +149,9 @@
     <div id="sc-layers" style="display:contents"></div>
   </div>
   <div class="read" id="sc-read"></div>
+  <p class="note">Your picture: choose a file above or drop it on this panel. The page decodes it and hands the pixels to the player on this computer; a saved session has only
+  its size and digests. It stands 3 m away and fills the frame at the focal length the lens has when you choose it, so zoom, focus,
+  exposure and noise act on it. Pictures over 1600 pixels a side are scaled down. It has no subjects for subject detection.</p>
   <p class="note">Subject detection: the scene's subjects are its patterns' (the moving scene's rider and the race
   scene's two motorcycles stand for motorsport subjects, the motorcycles' helmets for their parts); the scene takes no
   subjects of its own at run time. The camera's own setting chooses the kind (id 1682, 1

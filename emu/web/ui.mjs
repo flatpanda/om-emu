@@ -102,7 +102,7 @@ export async function cardPanelSteps(step, env) {
 // What a saved session holds (Save session; src/lab/sessionfile.mjs makes the file), the line under the buttons
 export const SAVE_NOTE = 'Save session writes a file for a report: every input to the camera with its time, the start options, the lens and the camera model and firmware version; '
   + 'the camera\'s kept settings as they were when the session began, with anything entered in its menus, and this computer\'s date and time then; '
-  + 'a patch\'s file name and digests, not the patch. It holds no pictures and no other card files, no firmware, and no paths or account names of this computer. Nothing is sent: the file goes to your downloads.';
+  + 'a patch\'s file name and digests, not the patch. It holds no pictures and no other card files (of a picture of yours used as the scene only its size and digests), no firmware, and no paths or account names of this computer. Nothing is sent: the file goes to your downloads.';
 // The name of a saved file: kind-MODEL-YYYYMMDD-HHMMSS.ext, in local time
 export function saveName(kind, model, ext, d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
@@ -114,6 +114,7 @@ export function savedText(doc, name) {
   return `Saved ${name}: ${n} input${n === 1 ? '' : 's'}. To play it back: ${doc.replay.replace('FILE', name)}`
     + (doc.phase === 'error' ? '. The session stopped with an error: the input it stopped at is not in the log, so describe it in the report' : '')
     + (doc.card && !doc.card.blank ? '. The card was not blank when the session began and its files are not in the file' : '')
+    + (doc.pictures ? '. The scene was your own picture, which is not in the file: a replay shows a grey card with a cross in its place unless --scene-photo gives it the picture\'s file' : '')
     + (doc.inputs_dropped ? `. The first ${doc.inputs_dropped} inputs are no longer kept, so it cannot be played back` : '');
 }
 
@@ -300,6 +301,24 @@ export function createFocusOrigin() {
 // control asks for what it reads: "Hinge"). A glyph (●, ▲, ½) is no word.
 export const buttonLabel = (name, text) => (/[a-z]{2}/i.test(text) && !name.toLowerCase().includes(text.toLowerCase()) ? `${text}: ${name}` : name);
 
+// A picture of the user's own as the scene (src/lab/scenephoto.mjs): its longest side as the page sends it (the module's
+// PHOTO_MAX), the picture as a scene input names it once the lab has it, and an input as the page's event log shows it
+export const PHOTO_SIDE = 1600;
+export const photoRef = ({ sha256, w, h, file_sha256 }) => ({ sha256, w, h, ...(file_sha256 ? { file_sha256 } : {}) });
+export const withoutPixels = (inp) => (inp?.change?.photo?.rgb === undefined ? inp : { ...inp, change: { ...inp.change, photo: { ...inp.change.photo, rgb: '(the picture)' } } });
+// The size a w x h picture is sent at, and RGBA bytes as the base64 of their RGB
+export function photoSize(w, h) {
+  const k = Math.min(1, PHOTO_SIDE / Math.max(w, h));
+  return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+}
+export function rgbBase64(rgba) {
+  const rgb = new Uint8Array(rgba.length / 4 * 3);
+  for (let i = 0, o = 0; i < rgba.length; i += 4) { rgb[o++] = rgba[i]; rgb[o++] = rgba[i + 1]; rgb[o++] = rgba[i + 2]; }
+  let s = '';
+  for (let i = 0; i < rgb.length; i += 0x6000) s += btoa(String.fromCharCode(...rgb.subarray(i, i + 0x6000)));     // (whole triples: no padding inside)
+  return s;
+}
+
 // The scene inputs that rebuild a session's scene in a new session after a lens change (it restarts the play server,
 // and a new session has no scene). start_mm: the new lens's shortest focal length, where a lens change leaves the zoom.
 // The preset first (it resets the layers), then the scene's values with the focal length at start_mm and the aperture
@@ -307,16 +326,18 @@ export const buttonLabel = (name, text) => (/[a-z]{2}/i.test(text) && !name.toLo
 // widest at that focal length), then each layer's depth and speed. Without a scene, the focal length and the page's
 // default aperture asked there (the new session's scene, live view off, starts there: not the default asked at the
 // scene's own 25 mm, "f/4.5 at 25 mm" on the 12-60 at 12 mm). Without start_mm (no lens asked for, a free thin lens)
-// the focal length is kept, held to the page's own slider ([] without a scene).
+// the focal length is kept, held to the page's own slider ([] without a scene). A picture of the user's own goes by its
+// digest (the new server does not have it: the panel asks for the file again), and fills the frame at the focal length.
 const FREE_FOCAL = [8, 150];                            // (#sc-focal's range in the pages)
 export function sceneCarry(sc, start_mm) {
   if (!sc) return start_mm === undefined ? [] : [{ focal_mm: start_mm, aperture: AP_DEFAULT }];
   const aperture = sc.lens.mount?.set_aperture ?? sc.lens.aperture;
-  const e = sc.exposure;
+  const e = sc.exposure, focal_mm = start_mm ?? Math.min(FREE_FOCAL[1], Math.max(FREE_FOCAL[0], sc.lens.focal_mm));
   return [
-    { preset: sc.preset, ev: sc.ev, focal_mm: start_mm ?? Math.min(FREE_FOCAL[1], Math.max(FREE_FOCAL[0], sc.lens.focal_mm)), aperture, focus_m: sc.lens.focus_m, mode: e.mode, shutter_s: e.shutter_s,
+    { ...(sc.photo ? { photo: photoRef(sc.photo) } : { preset: sc.preset }), ev: sc.ev, focal_mm, aperture, focus_m: sc.lens.focus_m, mode: e.mode, shutter_s: e.shutter_s,
       iso: e.iso, comp_ev: e.comp_ev, af_point: [...sc.af_point], liveview: !!sc.liveview },
     ...sc.layers.map((l, index) => ({ layer: { index, depth_m: l.depth_m, speed: l.speed } })),
+    ...(sc.photo ? [{ photo_mm: focal_mm }] : []),
   ];
 }
 
@@ -448,13 +469,13 @@ export function createPlayerUI(host) {
     if (stopped) return;
     const body = Object.assign({}, inp, { client: CLIENT, cseq: ++cseq, t_client: performance.now() });
     api('/api/input', body).catch(() => {});
-    logEvent('→ ' + JSON.stringify(inp));
+    logEvent('→ ' + JSON.stringify(withoutPixels(inp)));
   }
   // send, then the input's result (?sync=1): {record, error, ...}, or null when no answer came (the session stopped)
   async function sendWait(inp) {
     if (stopped) return null;
     const body = Object.assign({}, inp, { client: CLIENT, cseq: ++cseq, t_client: performance.now() });
-    logEvent('→ ' + JSON.stringify(inp));
+    logEvent('→ ' + JSON.stringify(withoutPixels(inp)));
     try { return (await (await api('/api/input?sync=1', body)).json()).result; } catch (e) { return null; }
   }
 
@@ -864,7 +885,50 @@ export function createPlayerUI(host) {
     if (out) out.textContent = show ? show(conv(el.value)) : conv(el.value);
   }
   sceneWire('sc-lv', 'liveview', (v) => v === '1', (v) => (v ? 'on' : 'off'));
-  sceneWire('sc-preset', 'preset', (v) => v, () => '');
+  sceneWire('sc-preset', null, (v) => v, () => '');
+  // The user's own picture: PHOTO is the last one the lab reported, by which the menu's entry asks for it again
+  let PHOTO = null;
+  const photoNote = (t) => { $('sc-photonote').textContent = t; };
+  $('sc-preset').addEventListener('change', () => {
+    const v = $('sc-preset').value;
+    delete scenePending.preset; delete scenePending.photo;
+    if (v !== 'photo' || PHOTO) sceneSend(v === 'photo' ? { photo: photoRef(PHOTO) } : { preset: v }, true);
+  });
+  // A file the browser decodes (its Exif orientation applied), on white where it is transparent, scaled to PHOTO_SIDE; the
+  // live view is turned on with it. The file's own digest lets a --replay be given the file (crypto.subtle: https and
+  // localhost)
+  async function scenePicture(file) {
+    photoNote(`${file.name}: reading it…`);
+    let bmp;
+    try { bmp = await createImageBitmap(file); } catch (e) { photoNote(`${file.name}: not a picture this browser decodes`); return; }
+    const [w, h] = photoSize(bmp.width, bmp.height), c = document.createElement('canvas'), from = `${bmp.width} x ${bmp.height}`;
+    c.width = w; c.height = h;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(bmp, 0, 0, w, h);
+    bmp.close();
+    const photo = { w, h, rgb: rgbBase64(x.getImageData(0, 0, w, h).data) };
+    if (globalThis.crypto?.subtle) photo.file_sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const r = await sendWait({ type: 'scene', change: { photo, liveview: true } });
+    photoNote(!r ? `${file.name}: no session took it` : r.error ? `${file.name}: ${r.error}` : `${file.name}: ${from}${from === `${w} x ${h}` ? '' : `, scaled to ${w} x ${h}`}`);
+  }
+  $('sc-photo').onclick = () => $('sc-photofile').click();
+  $('sc-photofile').addEventListener('change', () => { const f = $('sc-photofile').files[0]; $('sc-photofile').value = ''; if (f) scenePicture(f); });
+  // a picture dropped on this panel is the scene's; any other file goes on to the page (index.html: the firmware's)
+  const dragged = (e) => [...(e.dataTransfer?.items ?? [])].some((i) => i.kind === 'file' && i.type.startsWith('image/'));
+  $('scene').addEventListener('dragover', (e) => {
+    if (!dragged(e)) return;
+    e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy';
+    document.body.classList.remove('dropping');
+  });
+  $('scene').addEventListener('drop', (e) => {
+    const f = [...(e.dataTransfer?.files ?? [])].find((q) => q.type.startsWith('image/'));
+    if (!f) return;
+    e.preventDefault(); e.stopPropagation();
+    document.body.classList.remove('dropping');
+    scenePicture(f);
+  });
   sceneWire('sc-ev', 'ev', Number, (v) => `EV ${v}`);
   // The focal length has two controls, the scene panel's and the zoom control above the camera: a move of either shows on
   // both at once. While one is dragged, and until the server reports the focal length asked for (or FOCAL_WAIT ms went
@@ -946,6 +1010,11 @@ export function createPlayerUI(host) {
     };
     put('sc-lv', sc?.liveview ? '1' : '0', sc?.liveview ? 'on' : 'off');   // a new session (restart) has no scene
     if (!sc) return;
+    if (sc.photo && sc.photo.sha256 !== PHOTO?.sha256) {
+      PHOTO = sc.photo;
+      $('sc-preset').querySelector('option[value="photo"]').disabled = false;
+    }
+    if (sc.photo?.missing) photoNote('this session does not have your picture (a new player started): choose the file again; a grey card with a cross stands in its place');
     put('sc-preset', sc.preset, '');
     put('sc-ev', sc.ev, `EV ${sc.ev}`);
     // the aperture as asked for and where (the camera keeps it; the aperture in use, the camera's display, is below)
@@ -1023,6 +1092,7 @@ export function createPlayerUI(host) {
     const src = sub && sub.source === 'mdet' ? "MDET's table" : 'S-SUBJECT';
     $('sc-subject').textContent = !sub ? 'subject frames: none in this session'
       : `subject frames (${src}): ${sub.frames}${sub.frames ? ` on the ${sub.device}, setting 1682${nm1682()} = ${sub.kind} (${SUBJECT_KINDS[sub.kind] || '?'})` : ' now'}`;
+    if (s.scene?.photo) $('sc-subject').textContent += ' · your picture has no subjects for the detection';
   }
 
   // ---- the card, the HDMI port and the session's options (GET /api/session, /api/card, /api/card/file, /api/card/image) --
@@ -1265,7 +1335,7 @@ export function createPlayerUI(host) {
       <tr><td>Setup Menu, all tabs and pages, help, popups, sub-screens</td><td>0x0b02 / 329 …</td><td>MENU, keys, dials</td><td>native; the live view stops behind it (S-THROUGH); closing it skips the settings' flash save (S-SETSAVE)</td></tr>
       <tr><td>Playback, no picture</td><td>0x0505 / 324</td><td>PLAY before any S2</td><td>native "No Picture"</td></tr>
       <tr><td>Super Control Panel and its cells' screens</td><td>0x0403 / 467 …</td><td>OK on the shooting screen, then arrows / dials / OK</td><td>native</td></tr>
-      <tr><td>Focus confirmation, recording screen, rec view</td><td>0x0108</td><td>S1, REC (mode dial at Movie, LLPSW released), S2</td><td>native (S-DISPFRAME runs CPU 3's DISP_FRAME; S-RECVIEW holds the capture's frame)</td></tr>
+      <tr><td>Focus confirmation, recording screen, rec view</td><td>0x0108</td><td>S1, REC (mode dial at Movie), S2</td><td>native (S-DISPFRAME runs CPU 3's DISP_FRAME; S-RECVIEW holds the capture's frame)</td></tr>
       <tr><td>Every screen above on the EVF</td><td>layout byte 2 (0 in menus)</td><td>LV (V), eye sensor (N), or --device evf</td><td>the GUI is told (H-CONNECT 131) and the application re-enters the screen (S-OUTDISP); the EVF's bottom bar and repaint are still wrong (docs/om1-shutter-spec.md section 7 item 56)</td></tr>
       <tr><td>Playback of the pictures taken</td><td>0x0508 / 0x050b</td><td>S2, then PLAY; left / right, INFO; PLAY or S1 back</td><td>native GUI; S-CARD keeps the images, S-PLAYSEQ finishes the play module's requests, S-PLAYCOMP answers for the play component, S-PLAYVIEW shows the frame S-SCENE renders again from the scene kept with the image</td></tr></table>`;
     $('tab-standins').innerHTML = '<table><tr><th>Label</th><th>In use</th><th>What and why</th></tr>' +

@@ -7,10 +7,12 @@
 //                of its own), from the start on the TFT: live view on puts the scene in the frame, with the state's
 //                first word and the channel's DMA9 at the request's start and IMG1 on; a frame composes in each of S1,
 //                S2, INFO, MENU and PLAY, open and closed again; live view off takes the scene away. With an EVF, the
-//                same on and off from a start on it. Negative control: the mutant th-no-request (the bank filled, the
+//                same on and off from a start on it. On a body whose live view follows Image Aspect (lvarea.mjs), 1:1
+//                and 3:4, whose crop starts off the 64-byte boundary, compose and hold as well. Negative control: the mutant th-no-request (the bank filled, the
 //                TH API not asked) leaves each frame as the firmware has it: on is off's, and the scene's steps differ
 //   node emu/test/test_k2lv.mjs [--units] [--session]          (OM_EMU_MODEL=a kind-2 body for the session)
 const J = JSON.stringify;
+const ASPECTS = [['1:1', 4], ['3:4', 9], ['4:3', 1]];
 const KEYS = ['s1', 's2', 'info', 'menu', 'play'];
 
 export async function k2lvUnits() {
@@ -38,11 +40,11 @@ async function run(device, mutant) {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { SdCard } = await import('../src/lab/sdcard.mjs');
-  const D = await import('../src/lab/display.mjs');
+  const D = await import('../src/lab/display.mjs'), { areaFns } = await import('../src/lab/lvarea.mjs');
   const card = new SdCard(), holder = { open: () => card, save() {} };
-  const pl = new Player({ ...PLAYER_PARSER, device, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant },
+  const pl = new Player({ ...PLAYER_PARSER, device, no_browser: true, debug_api: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: holder });
-  const r = { steps: [] };
+  const r = { steps: [], crops: [] };
   try {
     pl.open_session();
     const s = pl.session, c = D.DEVICE[device].channel, ch = s.lab.sim.m.devices.vsc.ch[c];
@@ -60,6 +62,9 @@ async function run(device, mutant) {
     idle(5000);                                  // past the start's own redraws (E133's comes after 3 s)
     step('off', () => {});
     step('on', () => { pl.run_input({ type: 'scene', change: { liveview: true } }); idle(500); });
+    const fns = areaFns(s.lab.image);
+    r.aspects = fns !== undefined;
+    if (r.aspects) for (const [name, v] of ASPECTS) step(name, () => { pl.run_input({ type: 'token', token: `SET:${fns.aspect}=${v}` }); idle(500); r.crops.push(s.lv.geometry.crop[0] % 32); });
     if (device === 'tft') for (const id of KEYS) for (const n of id[0] === 's' ? [''] : ['', ' again']) step(id + n, () => key(id));
     step('gone', () => { pl.run_input({ type: 'scene', change: { liveview: false } }); idle(500); });
     r.used = pl.stand_ins_in_use();
@@ -79,8 +84,12 @@ export async function k2lvSession() {
   for (const device of process.env.OM_EMU_K2LV_EVF === '1' ? ['tft', 'evf'] : ['tft']) {
     const r = await run(device), m = await run(device, 'th-no-request'), who = `${MODEL} ${device}`;
     const errs = [...r.steps, ...m.steps].filter((t) => t.error);
-    ok(!r.error && !m.error && !errs.length && r.steps.length === (device === 'tft' ? 11 : 3), `${who}: every step composes: ${r.error ?? m.error ?? J(errs)}`);
+    ok(!r.error && !m.error && !errs.length && r.steps.length === (device === 'tft' ? 11 : 3) + (r.aspects ? ASPECTS.length : 0), `${who}: every step composes: ${r.error ?? m.error ?? J(errs)}`);
     ok(at(r, 'on').held === true && at(r, 'on').sha !== at(r, 'off').sha, `${who}: live view on, IMG1 at the request's start, changes the frame: ${J([at(r, 'off'), at(r, 'on')])}`);
+    if (r.aspects) {
+      ok(r.crops[0] && r.crops[1] && new Set(['on', '1:1', '3:4'].map((n) => at(r, n).sha)).size === 3,
+        `${who}: 1:1 and 3:4, cropped from ${J(r.crops)} pixels past a 64-byte boundary, are frames of their own: ${J(['on', '1:1', '3:4', '4:3'].map((n) => at(r, n)))}`);
+    }
     const lost = r.steps.filter((t) => t.held === false);
     ok(!lost.length, `${who}: IMG1 keeps the request's start in every step: ${J(lost)}`);
     ok(at(r, 'gone').sha !== at(r, 'on').sha && at(r, 'gone').held === null, `${who}: live view off takes the scene away: ${J([at(r, 'on'), at(r, 'gone')])}`);

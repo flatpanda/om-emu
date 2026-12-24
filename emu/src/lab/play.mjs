@@ -1880,6 +1880,7 @@ export class PlaySession extends N.NavSession {
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
     this.through_restart = false;  // S-THROUGH: the application restarted it, H-REQ's request due again (through_resend)
     this.app_hist = { live: false, size: null, at: null, on: false, mask: 0 };   // the application's histogram (hist_message)
+    this.lv_origin = D.LV_SCALED_CROP;   // where the scene's frame lies in the bank's element (lv_load)
     this.lv_area_due = false;      // the aspect ratio or the EVF's style written: IMG1's area to be looked at (through_resend)
     this.lv_watched = false;       // the aspect ratio's and the EVF style's writes observed (scene_attach)
     this.through_resends = 0;      // the H-REQ requests sent again after a restart (through_resend)
@@ -4589,14 +4590,14 @@ export class PlaySession extends N.NavSession {
     if (this.recview_hold || this.playview_hold) return;   // S-RECVIEW / S-PLAYVIEW: the shown capture stays
     const direct = in_event ? lv.address : null;
     if (this.through_off) {                        // S-THROUGH: black until the application starts the through image
-      if (lv.key !== 'through off') { lv.key = 'through off'; this.lab.load_lv_frame(this.black_frame(), SCENE_BANK, 1, D.LV_SCALED_CROP, direct); }
+      if (lv.key !== 'through off') { lv.key = 'through off'; this.lv_load(this.black_frame(), direct); }
       return;
     }
     const { step, t } = this.scene_step();
     const key = SC.sceneKey(sc);                   // the scene's fields (recomputed only after a change) and the step
     if (key === lv.key && step === lv.step) return;
     lv.key = key; lv.step = step;
-    this.lab.load_lv_frame(this.scene_render(t), SCENE_BANK, 1, D.LV_SCALED_CROP, direct);
+    this.lv_load(this.scene_render(t), direct);
   }
   // What the live-view plane shows in place of the scene, in words, or null while it shows the scene: a capture or a card
   // image held (S-RECVIEW, S-PLAYVIEW; the frame's sha), black (S-THROUGH), or, on kind 1, IMG1 off or at another buffer
@@ -4619,7 +4620,7 @@ export class PlaySession extends N.NavSession {
     const sc = this.scene, lv = this.lv;
     if (!on) { if (this.recview_hold) { this.recview_hold = false; if (lv) lv.key = null; } return; }
     if (sc === null || !sc.liveview || lv === null || !this.capture_frame) return;
-    this.lab.load_lv_frame(this.capture_frame, SCENE_BANK, 1, D.LV_SCALED_CROP);
+    this.lv_load(this.capture_frame);
     this.recview_hold = true;
   }
   // S-PLAYVIEW (at S-PLAYSEQ's startSingleFrame finish and endPlayService): while the GUI shows a card image, the
@@ -4632,7 +4633,7 @@ export class PlaySession extends N.NavSession {
     const sc = this.scene, lv = this.lv;
     if (view === null) { if (this.playview_hold) { this.playview_hold = false; if (lv) lv.key = null; } return; }
     if (sc === null || !sc.liveview || lv === null) return;
-    this.lab.load_lv_frame(view ? this.fit_frame(this.picture_frame(view)) : this.black_frame(), SCENE_BANK, 1, D.LV_SCALED_CROP);
+    this.lv_load(view ? this.fit_frame(this.picture_frame(view)) : this.black_frame());
     this.playview_hold = true;
   }
   // a frame of any size (YC422 rows) in the live-view bank's, as large as fits in the part H-REQ shows of it (its
@@ -4772,9 +4773,10 @@ export class PlaySession extends N.NavSession {
   scene_attach() {
     const lab = this.lab, dev = this.device;
     lab.through_permit(dev, 1);
-    const address = lab.load_lv_frame(this.through_off ? this.black_frame() : this.recview_hold ? this.capture_frame : this.scene_render(), SCENE_BANK, 1, D.LV_SCALED_CROP);
+    const frame = this.through_off ? this.black_frame() : this.recview_hold ? this.capture_frame : this.scene_render(), g = this.lv_geometry();
+    const address = this.lv_load(frame, null, g);
     this.lv = { device: dev, address, start: null, geometry: null, area: null, key: this.through_off ? 'through off' : null, step: null };
-    this.lv_request(this.lv_geometry());
+    this.lv_request(g);
     // a write of the aspect ratio or of the EVF's style (the super control panel's too, which stops no through image):
     // H-REQ's request due again, sent where the area changed (through_resend); I: the camera's next frame has the new area
     const fns = this.lv_native() ? LV.areaFns(lab.image) : undefined;
@@ -4786,9 +4788,17 @@ export class PlaySession extends N.NavSession {
     lab.sim.m.devices.vsc.histSource = () => this.scene_frame(true);
     this.hdmi_view?.attach();                      // and on the HDMI output, where it is open
   }
+  // S-SCENE's frame into the bank, at the lab's place in the buffer (LV_SCALED_CROP), the same for each frame of an
+  // attach. g: the geometry of the request to come. On kind 2 the place is moved left by up to 30 pixels, so that the
+  // request's crop starts on a 64-byte boundary: there the TH API leaves the rest of the start to the plane's position
+  // register, whose effect vsccompose2.mjs does not have (SPOS_UNMODELLED; 1:1 and 3:4 start at x 180 and 314)
+  lv_load(frame, direct = null, g = null) {
+    if (g !== null) this.lv_origin = [D.LV_SCALED_CROP[0] - (BOARD.vsc.kind === 2 ? g.crop[0] % 32 : 0), D.LV_SCALED_CROP[1]];
+    return this.lab.load_lv_frame(frame, SCENE_BANK, 1, this.lv_origin, direct);
+  }
   // H-REQ: the TH API's request for the frame in the bank, with this geometry (nested: display.mjs live_view)
   lv_request(g, nested = false) {
-    const { lab, lv } = this, { device: dev, address } = lv, [x, y] = D.LV_SCALED_CROP;
+    const { lab, lv } = this, { device: dev, address } = lv, [x, y] = this.lv_origin;
     // S-K3IMG: no TH API on kind 3 (docs/hle-gaps/4.9.md 4.9.4); the mutant k3-no-img1 leaves IMG1 as the firmware has
     // it, and th-no-request does where the TH API is (test/test_k2lv.mjs's control)
     const th = D.K3 ? (this.opts.mutant === 'k3-no-img1' ? { img0: address, start: address } : lab.live_view_k3(dev, address, g.src))
@@ -4800,7 +4810,7 @@ export class PlaySession extends N.NavSession {
     if (BOARD.vsc.kind === 1) lv.area = this.lv_area();
   }
   scene_blank() {
-    this.lab.load_lv_frame(this.black_frame(), SCENE_BANK, 1, D.LV_SCALED_CROP);
+    this.lv_load(this.black_frame());
     this.lv = null;
   }
   status() {

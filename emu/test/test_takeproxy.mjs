@@ -9,11 +9,13 @@
 //                  is closed and each shot had TAKE_PROXY's event once; then drive 0 and one shot takes one picture
 //   burstControl   the mutant no-takeproxy (the task not started, the lab until 4.3.72): the same S2 stops the session at
 //                  TAKE_MAIN's synchronous request to queue 0xc5, no picture taken
-//   node emu/test/test_takeproxy.mjs [burst|control]
+//   burstProCapture Pro Capture SH1 (the drive's value 42): TAKE_MAIN takes command 11 and 12s, and the session ends by name
+//                  at StlUhs's request, no frame started and no picture taken
+//   node emu/test/test_takeproxy.mjs [burst|control|procapture]
 import { fileURLToPath } from 'node:url';
 import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
-const DRIVE = 3265, SINGLE = 0, SH1 = 40;
+const DRIVE = 3265, SINGLE = 0, SH1 = 40, PRO_CAPTURE_SH1 = 42;
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };
 const START = 0x80000000, PICTURE = 0x0408003B;
 const MAIN_STATE = A(0x62A3F018), MAIN_PENDING = MAIN_STATE + 0x24;     // and two more words (docs/hle-gaps/4.1.md 4.1.10)
@@ -100,9 +102,25 @@ export async function burstControl() {
   return t;
 }
 
+export async function burstProCapture() {
+  const t = tester(), { ok } = t;
+  let x = null, stop = null;
+  try {
+    x = await open();
+    ok(x.drive(PRO_CAPTURE_SH1) === PRO_CAPTURE_SH1, `the drive reads ${x.lab.get(DRIVE)}, Pro Capture SH1's ${PRO_CAPTURE_SH1}`);
+    try { x.release(400); } catch (e) { stop = e.message; }
+    const c = x.take.requests.filter((r) => r.dir === 'in' && r.task === 'TAKE_MAIN' && r.queue === 'TAKE_EXEC').map((r) => r.command);
+    ok(c.includes(11) && c.includes(12) && !c.includes(18), `Pro Capture SH1: TAKE_MAIN takes command 11 and 12s: ${c}`);
+    ok(/^S-UHSCAP: Pro Capture SH1: .*pre-captured frames and its replies, one a shot, are not modelled/.test(stop ?? ''), `Pro Capture SH1: S2 stops by name: ${(stop ?? 'no stop').slice(0, 300)}`);
+    ok(x.take.uhs_frames === 0 && x.ca.card_images() === 0, `Pro Capture SH1: no frame and no picture: ${x.take.uhs_frames} ${x.ca.card_images()}`);
+  } catch (e) { ok(false, `Pro Capture SH1: ${e.message.slice(0, 800)}`); }
+  try { x?.pl.close_session(); } catch { /* the session has stopped */ }
+  return t;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const which = process.argv[2] ?? 'all', parts = { burst: burstSession, control: burstControl };
-  if (which !== 'all' && !parts[which]) { console.error(`test_takeproxy.mjs: ${which}: not burst or control`); process.exit(2); }
+  const which = process.argv[2] ?? 'all', parts = { burst: burstSession, control: burstControl, procapture: burstProCapture };
+  if (which !== 'all' && !parts[which]) { console.error(`test_takeproxy.mjs: ${which}: not burst, control or procapture`); process.exit(2); }
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     const r = await parts[k]();

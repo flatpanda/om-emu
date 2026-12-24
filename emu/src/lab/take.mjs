@@ -82,7 +82,8 @@
 //               one per UHS_FRAME_NS: the frame's number in its result, bit 1 (start) of each plane's slot, at the next
 //               frame bit 2 (end) of each, until the module's stop is taken; then the completion (UHS_E143's comment).
 //               Each picture is the lab's at TAKE_PROXY's event 0x0408003b for its shot (proxy_shot). SH1's request only:
-//               SH2's (and Pro Capture SH2's) has more slots and is refused by name (UHS_E143's comment)
+//               SH2's (and Pro Capture SH2's) has more slots and is refused by name (UHS_E143's comment), and so is Pro
+//               Capture SH1's, which comes with commands 11 and 12
 //   S-THRTAKEOVER (control camapp 3) the through image capability's state word (0x60362b38, CapThr_ThroughImage's
 //               "entryState": a byte scan finds only its getter 0x50bcccc9 and its setter 0x50bcecb8 naming it) set to
 //               0x01010202 through that setter, as the boot take-over (API 70405, 0x50adffda) sets it together with
@@ -912,6 +913,10 @@ export class TakeProbe {
       if (at && mask) slots.push({ ev: n << 8, at: disasm(at), mask });
     }
     if (!cb || !slots.some((s) => s.ev === 0xB00) || slots.some((s) => (s.mask & ~0x10) !== 3) || this.uhs) throw new TakeError(`S-UHSCAP: StlUhs's request 7 at ${h8(q)} has the completion ${h8(cb)} and the slots ${slots.map((s) => `${h8(s.ev)}: ${h8(s.at)} mask ${h8(s.mask)}`).join(', ') || 'none'}${this.uhs ? ', with the last burst still open' : ''}: not SH1's request, the one read`);
+    // Pro Capture SH1 (drive 42, X): the application asks with command 11 and a 12 for each frame of its count, each with
+    // a shot of its own that TAKE_MAIN answers one by one, and its first frames are those kept since S1 (I)
+    const held = this.camapp.takepic_held, more = this.camapp.takepic_series.length;
+    if (held && !held.highres) throw new TakeError(`S-UHSCAP: Pro Capture SH1: StlUhs's request 7 for TAKE_EXEC ${held.w[2]} and ${more} commands 12: its pre-captured frames and its replies, one a shot, are not modelled (docs/hle-gaps/4.3.md 4.3.72)`);
     const code = sim.read(runtime(slots.find((s) => s.ev === 0xB00).at) + UHS_SLOT_AT, UHS_SLOT.length);
     if (!UHS_SLOT.every((v, i) => v === null || code[i] === v)) throw new TakeError(`S-UHSCAP: StlUhs's 0xb00 slot has another form on this body: ${Array.from(code, (b) => b.toString(16).padStart(2, '0')).join(' ')}`);
     const number = ((sim.u32(q + code[2]) >>> 0) + (code[6] | code[7] << 8) + UHS_E143.number) >>> 0;

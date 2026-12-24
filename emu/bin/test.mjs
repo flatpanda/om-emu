@@ -710,16 +710,17 @@ if (take("Silent Single")) {
 }
 // a burst drive's S2 with TAKE_PROXY native (test_takeproxy.mjs, H-TAKEPROXY and S-UHSCAP, docs/hle-gaps/4.3.md 4.3.72):
 // SH1 set through the drive's group, S2 held: several pictures with their files, TAKE_PROXY's own reply to TAKE_MAIN's
-// command 0x80000000, TAKE_MAIN back in state 0, then a single shot; the control no-takeproxy stops at that request; E143
+// command 0x80000000, TAKE_MAIN back in state 0, then a single shot; the control no-takeproxy stops at that request; Pro
+// Capture SH1 stops by name; E143
 // here, E146 and E147 each in a process of its own
 if (take("TAKE_PROXY and a burst (H-TAKEPROXY, S-UHSCAP)")) {
-  const { burstSession, burstControl } = await import('../test/test_takeproxy.mjs');
+  const { burstSession, burstControl, burstProCapture } = await import('../test/test_takeproxy.mjs');
   const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_takeproxy.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
-  const bs = await burstSession(), bc = await burstControl();
+  const bs = await burstSession(), bc = await burstControl(), bp = await burstProCapture();
   const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n')]; }));
-  console.log(`TAKE_PROXY and a burst (H-TAKEPROXY, S-UHSCAP): SH1 ${bs.checks - bs.bad.length}/${bs.checks}, the control ${bc.checks - bc.bad.length}/${bc.checks}${others.map(([m, rc]) => `; ${m} ${rc === 0 ? 'passed' : 'FAILED'}`).join('')}`);
-  [...bs.bad, ...bc.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
-  bad += bs.bad.length + bc.bad.length + others.filter(([, rc]) => rc !== 0).length;
+  console.log(`TAKE_PROXY and a burst (H-TAKEPROXY, S-UHSCAP): SH1 ${bs.checks - bs.bad.length}/${bs.checks}, the control ${bc.checks - bc.bad.length}/${bc.checks}, Pro Capture SH1 ${bp.checks - bp.bad.length}/${bp.checks}${others.map(([m, rc]) => `; ${m} ${rc === 0 ? 'passed' : 'FAILED'}`).join('')}`);
+  [...bs.bad, ...bc.bad, ...bp.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += bs.bad.length + bc.bad.length + bp.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // an HDR bracketing series and HDR1 (test_hdrshot.mjs, docs/hle-gaps/4.3.md 4.3.73): MODE_BRACKET_HDR at 3 frames,
 // 2.0 EV (E143 also 5 frames) gives a file a frame at the series' exposures; HDR1 stops by name at the merge's record

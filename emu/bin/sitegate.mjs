@@ -83,7 +83,7 @@ async function openPage(url) {
   return { S, ev, until, shot, close };
 }
 // the lens on the mount (src/lab/lenses.mjs): the start option's menu, the address, the session's and the scene panel's
-const LENS_KEY = 'olympus-12-50-3.5-6.3';
+const LENS_KEY = 'olympus-12-50-3.5-6.3', LENS2_KEY = 'olympus-150-600-5-6.3';
 const LENS = `(() => { const q = (id) => document.getElementById(id); return { menu: q('opt-lensmodel').value, fixed: q('opt-lensmodel').disabled, query: new URLSearchParams(location.search).get('lens_model'),
   mount: window.__playPage?.status?.lens_mount?.key ?? null, hidden: q('sc-lens').hidden, line: q('sc-lens').textContent, min: q('sc-focal').min, max: q('sc-focal').max }; })()`;
 const READY = `!!window.__playPage && document.readyState === 'complete'`;
@@ -129,9 +129,21 @@ else {
   if (!st) fail(`the dropped .BIN did not start the player to the shooting screen: ${await drop.ev(`document.getElementById('fwstatus').textContent`)}`);
   else log(`player (idle off) from a drop: shooting screen ${st.gui} ${st.gui_name}, frame ${st.seq}, ${Math.round(performance.now() - t0)} ms after the drop; ${st.fwstatus}`);
   const l = st && await drop.until(`(() => { const l = ${LENS}; return l.mount && !l.hidden ? l : null; })()`, 10000);
-  if (st && !(l?.mount === LENS_KEY && l.query === LENS_KEY && l.fixed && l.min === '12' && l.max === '50' && l.line.includes('12-50mm F3.5-6.3 EZ'))) fail(`the Lens option's 12-50: ${JSON.stringify(l ?? await drop.ev(LENS))}`);
-  else if (st) log(`the Lens option: ${l.mount} on the mount, the zoom ${l.min}..${l.max} mm, ?lens_model=${l.query}, the menu fixed for the session`);
+  if (st && !(l?.mount === LENS_KEY && l.query === LENS_KEY && !l.fixed && l.min === '12' && l.max === '50' && l.line.includes('12-50mm F3.5-6.3 EZ'))) fail(`the Lens option's 12-50: ${JSON.stringify(l ?? await drop.ev(LENS))}`);
+  else if (st) log(`the Lens option: ${l.mount} on the mount, the zoom ${l.min}..${l.max} mm, ?lens_model=${l.query}`);
   await drop.shot('player-drop');
+  // (another lens while the session runs: the camera restarts with it from the cached firmware, its scene carried)
+  if (l) {
+    await drop.ev(`(() => { window.__before = true; return window.__player.api('/api/input', { type: 'scene', change: { liveview: true, focal_mm: 35 } }).then(() => true); })()`);
+    if (!await drop.until(`window.__playPage?.status?.scene?.lens?.focal_mm === 35`, 30000)) fail('the scene before the lens change did not go to 35 mm');
+    const t1 = performance.now();
+    await drop.ev(`(() => { const s = document.getElementById('opt-lensmodel'); s.value = '${LENS2_KEY}'; s.dispatchEvent(new Event('change')); return true; })()`);
+    const again = await drop.until(`!window.__before && ${READY} && ${SHOOTING}`, 300000);
+    const m = again && await drop.until(`(() => { const l = ${LENS}, s = window.__playPage.status; return l.mount && !l.fixed && s.scene?.lens?.focal_mm === 150 ? { ...l, live: s.scene.liveview, idle: new URLSearchParams(location.search).get('idle') } : null; })()`, 60000);
+    if (!(m?.mount === LENS2_KEY && m.menu === LENS2_KEY && m.query === LENS2_KEY && m.live && m.idle === 'off' && again.fwstatus.includes('from the cache'))) fail(`the lens changed while the session runs: ${JSON.stringify([again, m ?? await drop.ev(LENS)])}`);
+    else log(`the lens changed while the session runs: ${m.mount}, the zoom ${m.min}..${m.max} mm, live view carried, ${Math.round(performance.now() - t1)} ms after the pick; ${again.fwstatus}`);
+    await drop.shot('player-lens-change');
+  }
 }
 await drop.close();
 

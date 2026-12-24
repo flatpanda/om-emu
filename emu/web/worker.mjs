@@ -137,7 +137,7 @@ function sendFrame() {
 async function boot(msg) {
   if (booting || player) throw new Error(`boot: the Player is already ${player ? 'running (a restart is a new Worker)' : 'starting'}`);
   booting = true;
-  let a, card = null, held = null;     // held: the kept card's lock, while this Worker's player may write it
+  let a, nvram = null, card = null, held = null;     // held: the kept card's lock, while this Worker's player may write it
   try {
     const fw = await firmware(msg.file ?? null, { cache: msg.cache !== false });
     post({ type: 'progress', stage: 'firmware', from: fw.from, rom: fw.rom.length, res: fw.res.length, nand: fw.nand?.length ?? 0, manifest: fw.manifest, cache_error: fw.cacheError ?? null, T: fw.T });
@@ -170,7 +170,7 @@ async function boot(msg) {
     const noKeep = msg.args?.nvram ? nvramUnsupported() ?? OPFS.unsupported() : null;
     if (noKeep) post({ type: 'progress', stage: 'nvram-error', message: `the settings are not kept: ${noKeep}` });
     const build = patch ? patch.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? MODEL_INFO.rom_sha256 : null, nvDir = OPFS.nvramDir(build);
-    const nvram = msg.args?.nvram && !noKeep ? browserNvram(await OPFS.loadNvram(nvDir), (text) => OPFS.storeNvram(text, nvDir),
+    nvram = msg.args?.nvram && !noKeep ? browserNvram(await OPFS.loadNvram(nvDir), (text) => OPFS.storeNvram(text, nvDir),
       (e) => post({ type: 'progress', stage: 'nvram-error', message: String(e?.message ?? e) }), `this browser (OPFS ${nvDir}${build ? ', the patched build\'s own' : ''})`) : null;
     // the card in the slot: the one kept in this browser, the stock build's or the patched build's own, held against
     // other tabs; a damaged one, or one of another size than card_size, fails the boot and stays as it is. Where it
@@ -235,6 +235,7 @@ async function boot(msg) {
     post({ type: 'status', doc: player.status_doc });
     api.notify();
     while (card?.pending?.()) await card.pending();      // the session's last save of the kept card
+    while (nvram?.pending()) await nvram.pending();      // and of the kept settings
     held?.release?.();
     post({ type: 'stopped' });
   }

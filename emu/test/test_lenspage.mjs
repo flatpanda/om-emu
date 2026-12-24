@@ -365,6 +365,12 @@ export function lenspageUnits() {
   ok(ui.includes("put('sc-iso', iso.value, iso.text, iso.disabled)") && ui.includes("for (const id of ['sc-sh', 'sc-iso'])"), "the ISO control syncs through isoSync and has the 'auto' entry");
   ok(html.includes('<option value="">no lens asked for</option>') && fs.readFileSync(path.join(EMU, 'web/index.html'), 'utf8').includes("sel.add(new Option('no lens asked for', ''))"),
     'both pages\' lens menus open on "no lens asked for"');
+  // the browser page's lens change: the carry kept, the session stopped, then the page loaded again
+  const web = fs.readFileSync(path.join(EMU, 'web/index.html'), 'utf8'), from = web.indexOf('async function changeLens(sel)');
+  const order = ['if (!fwCached) { refuse(', 'sessionStorage.setItem(CARRY, ', "postMessage({ type: 'quit' })", 'PP.waitFor(() => PP.stopped', "location.replace('?' + next.toString())"].map((t) => web.indexOf(t, from));
+  ok(from > 0 && order.every((x, i) => x > (order[i - 1] ?? from)), `index.html's lens change: refused without a cached firmware, the carry kept, the session stopped, the page loaded again: ${J(order)}`);
+  const worker = fs.readFileSync(path.join(EMU, 'web/worker.mjs'), 'utf8'), saved = worker.indexOf('while (nvram?.pending()) await nvram.pending()');
+  ok(saved > 0 && worker.indexOf("post({ type: 'stopped' })", saved) > saved, 'the Worker answers stopped after the last save of the settings');
   const NOTE = '<div class="lensinfo" id="sc-apnote" hidden>aperture set by the camera: at A and M, turn its dials</div>';
   ok([html, fs.readFileSync(path.join(EMU, 'web/index.html'), 'utf8')].every((h) => h.includes(NOTE)), 'both pages have the aperture note, hidden until the control is off');
   const page = ui.indexOf('export function createPlayerUI');

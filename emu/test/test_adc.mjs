@@ -239,6 +239,7 @@ export async function adcSessionE147() {
 // stop at the battery check's 0x11 closes. Converter channels by E147's table: 0 (channel 2, BODY VBAT AD), 1
 // (channel 4, BODY TEMP AD), 3 (channel 1), 2 (channel 16, the reference)
 const E147_VBAT_CONV = 0, E147_TEMP_CONV = 1, E147_CH1_CONV = 3, E147_REF_CONV = 2, AD_READ_SAMPLES = 5;
+const E147_SETTLED_NS = 4000e6;
 async function laterE147(mutant, later = 'on') {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
@@ -255,7 +256,10 @@ async function laterE147(mutant, later = 'on') {
     try {
       pl.open_session();
       later = pl.session.power_manager?.later ?? null;
-      end = { gui: pl.session.status().gui, frame: pl.frame?.[3] ?? null, lab: pl.session.lab.lab_time() };
+      // (the later inits take lab time of their own, so the two starts are compared at one lab time)
+      while (pl.session.lab.lab_time() < E147_SETTLED_NS) pl.session.idle_slice(Math.min(E147_SETTLED_NS, pl.session.lab.lab_time() + 50e6));
+      pl.publish_frame();
+      end = { gui: pl.session.status().gui, frame: pl.frame?.[3] ?? null };
       pl.close_session();
     } catch (e) { error = e.message.split('\n')[0]; }
     return { error, later, end, adc: adc?.info() ?? null };

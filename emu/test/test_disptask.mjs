@@ -1,8 +1,8 @@
 // K-DISPTASK: the DISPLAY task as a real kernel task (src/lab/disptask.mjs; emu/ARCHITECTURE.md C04, docs/hle-gaps/4.1.md
-// 4.1.9, 2026-12-02), the default on E143, E146 and E147 (env.display_task / OM_EMU_DISPLAY 'auto'; 'lab' keeps S-DISPQ's
+// 4.1.9, 2026-12-02), the default on every body (4.1.52; env.display_task / OM_EMU_DISPLAY 'auto'; 'lab' keeps S-DISPQ's
 // runs):
 //   disptaskUnits    (firmware-free) the option: 'auto' by default, 'task', 'lab', any other value refused; auto is the
-//                    task on E143, E146 and E147 with a lab task, the lab's runs elsewhere
+//                    task with a lab task, the lab's runs without
 //   disptaskSession  each scenario run twice, OM_EMU_DISPLAY lab and task, on lab time (--time lab, runner's both),
 //                    the frames compared at each checkpoint:
 //                    (a) the default session: the start, S1 held, S2 (a shot), PLAY (the picture), PLAY back, MENU,
@@ -28,7 +28,10 @@
 //                    poll at IM 7 ends at its first read, A-HDMIDDCW; refused by K-DISPTASK until 2026-12-03)
 //   disptaskModelSession  (a), (d) and (e) on the model of OM_EMU_MODEL (E146, E147: bin/test.mjs runs each in a
 //                    process of its own); (e) with the task only, its frames checked for what they show (the lab's
-//                    runs stop in the HDMI open's run there)
+//                    runs stop in the HDMI open's run there). On any other body (a) from its own start (the unset
+//                    clock's prompt, PROMPT_KEYS) and (a) from a start on the EVF without the shot, where it has one;
+//                    then the control: the message read 8 bytes past the buffer the receive names stops the start at
+//                    H-DISPSEND. bin/test.mjs runs four of them (another display board each)
 //   node emu/test/test_disptask.mjs [--units | --model]   (OM_EMU_MODEL=E146 node emu/test/test_disptask.mjs --model)
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -54,9 +57,8 @@ export async function disptaskUnits() {
     let err = null;
     try { opt({ display_task: 'native' }); } catch (e) { err = e.message; }
     ok(err !== null && /auto, task or lab/.test(err), `another value is refused (${err})`);
-    ok(['E143', 'E146', 'E147'].every((m) => displayTaskMode('auto', m) === 'task') && ['E144', 'E145', 'E122'].every((m) => displayTaskMode('auto', m) === 'lab'),
-      'auto: the task on E143, E146, E147, the lab\'s runs on the other bodies');
-    ok(displayTaskMode('auto', 'E143', false) === 'lab' && displayTaskMode('task', 'E144') === 'task' && displayTaskMode('lab', 'E143') === 'lab', 'auto without a lab task is lab; task and lab as given');
+    ok(displayTaskMode('auto') === 'task' && displayTaskMode('auto', false) === 'lab' && displayTaskMode('task', false) === 'task' && displayTaskMode('lab') === 'lab',
+      'auto: the task, without a lab task the lab\'s runs; task and lab as given');
   } finally {
     if (saved === undefined) delete process.env.OM_EMU_DISPLAY; else process.env.OM_EMU_DISPLAY = saved;
   }
@@ -64,7 +66,7 @@ export async function disptaskUnits() {
 }
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
-const GUI_SHOOTING = '0x0108', GUI_NO_PICTURE = '0x0505', OXF_MAIN = 57, GUI_168 = 168, DISPLAY_TIDS = { E143: 54, E146: 55, E147: 55 }, TTS_WAI = 4, TTS_DMT = 0x10;
+const GUI_SHOOTING = '0x0108', GUI_NO_PICTURE = '0x0505', OXF_MAIN = 57, GUI_168 = 168, TTS_WAI = 4, TTS_DMT = 0x10;
 
 // the sessions' runner: run(mode, extra, setup, body) one session in a mode (setup(pl) before the start, body(ctx) the
 // scenario; the DISPLAY loop's harness runs after the start counted), both(tag, ...) in each mode with the frames compared
@@ -75,10 +77,15 @@ async function runner(t) {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const D = await import('../src/lab/display.mjs');
   const { MODEL } = await import('../src/fw/model.mjs');
-  const tid = DISPLAY_TIDS[MODEL];
   const env0 = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
   const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);
+  // the DISPLAY task's id: the one static task with the loop's entry
+  const displayTid = (lab) => {
+    const ids = [...lab.nk.tasks()].filter(([, [e]]) => e === D.DISPLAY_LOOP).map(([t]) => t);
+    if (ids.length !== 1) throw new Error(`static tasks with the DISPLAY loop's entry: ${JSON.stringify(ids)}`);
+    return ids[0];
+  };
   // one session in a mode: setup(pl) before the start, body(ctx) the scenario; the DISPLAY loop's harness runs after
   // the start counted
   const run = (mode, extra, setup, body) => {
@@ -95,9 +102,9 @@ async function runner(t) {
       const harness = [], tm = lab.task_message.bind(lab);
       lab.task_message = (loop, ...rest) => { if (loop === D.DISPLAY_LOOP) harness.push(rest[2]); return tm(loop, ...rest); };
       const out = body({ pl, s, lab, input, idle, frame, press });
-      const dt = lab.display_task;
+      const dt = lab.display_task, tid = displayTid(lab);
       return { ...out, harness, used: pl.stand_ins_in_use(), task: dt ? { ...dt.doc(), state: lab.nk.state(dt.tid), waiting: dt.waiting, taken_all: dt.taken } : null,
-        state54: lab.nk.state(tid) };
+        tid, idle_state: lab.nk.state(tid) };
     } finally { pl.close_session(); }
   };
   // both modes on lab time (--time lab): the two paths run different instructions (S-DISPQ's runs on harness stacks,
@@ -114,7 +121,7 @@ async function runner(t) {
     if (r.lab && r.task) ok(JSON.stringify(r.lab.frames) === JSON.stringify(r.task.frames), `${tag}: the frames with the task as with the lab's runs (${JSON.stringify(r.task.frames)} vs ${JSON.stringify(r.lab.frames)})`);
     return r;
   };
-  const waits = (x) => x.task && x.task.tid === tid && x.task.state === TTS_WAI && x.task.waiting && x.task.receives === x.task.taken + 1;
+  const waits = (x) => x.task && x.task.tid === x.tid && x.task.state === TTS_WAI && x.task.waiting && x.task.receives === x.task.taken + 1;
   // past the start's date prompt: the prompt gives way to the shooting screen (panel 10) at the application's take of
   // the native lens's state event 0x04060051 (S-EXPOSE's zoom, read at the lens's next 100 ms poll; docs/hle-gaps/4.1.md
   // 4.1.32, 4.1.37), which comes about 100 ms after the bring-up's end. Its lab time differs between the two modes even
@@ -129,18 +136,25 @@ async function runner(t) {
   };
   return { run, both, waits, pastPrompt, D: { ...D, MODEL } };
 }
-// (a) the default session
-function sessionA(t, { both, waits, pastPrompt }) {
+// the keys that take a body's start to the shooting screen where S1 alone does not: the TG bodies' date and time setting
+// on an unset clock (bin/modelcheck.mjs START_PROMPT, which has the evidence)
+const PROMPT_KEYS = { E145: ['menu'], E129: ['menu'], E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
+// (a) the default session, from the TFT or the EVF (no shot there); own: another body than E143, E146 and E147, whose
+// start's prompt stays until S1 (or PROMPT_KEYS) and whose first frame is the prompt's
+function sessionA(t, { both, waits, pastPrompt, D }, { device = 'tft', own = false } = {}) {
   const { ok } = t;
   {
-    const tag = 'start, S1, S2, PLAY, MENU';
-    const r = both(tag, {}, null, ({ s, input, idle, frame, press }) => {
+    const tag = `start${device === 'evf' ? ' on the EVF, S1' : ', S1, S2'}, PLAY, MENU`;
+    const r = both(tag, device === 'evf' ? { device } : {}, null, ({ s, input, idle, frame, press }) => {
       const frames = [], gui = [];
       const mark = (k) => { frames.push([k, frame()]); gui.push([k, s.status().gui]); };
-      if (!pastPrompt(s, () => s.frame())) throw new Error('the start\'s date prompt did not give way to the shooting screen within 1 s');
+      if (own) idle(1000);
+      else if (!pastPrompt(s, () => s.frame())) throw new Error('the start\'s date prompt did not give way to the shooting screen within 1 s');
       mark('start');
+      for (const k of (own && PROMPT_KEYS[D.MODEL]) || []) { press(k, 100); idle(300); }
       input({ type: 'key', id: 's1', action: 'down' }); idle(1200); mark('S1');
-      input({ type: 'key', id: 's2', action: 'down' }); idle(300); input({ type: 'key', id: 's2', action: 'up' }); input({ type: 'key', id: 's1', action: 'up' }); idle(5000); mark('shot');
+      if (device === 'tft') { input({ type: 'key', id: 's2', action: 'down' }); idle(300); input({ type: 'key', id: 's2', action: 'up' }); }
+      input({ type: 'key', id: 's1', action: 'up' }); idle(device === 'tft' ? 5000 : 1000); mark('S1 up');
       press('play'); idle(1500); mark('PLAY');
       press('play'); idle(1000); mark('PLAY back');
       press('menu'); idle(800); mark('MENU');
@@ -155,7 +169,7 @@ function sessionA(t, { both, waits, pastPrompt }) {
         `${tag}: the DISPLAY task took the ${k.task.taken} DISPLAY messages (the OPEN first, through H-DISPSEND: ${JSON.stringify(k.task.lab_sends)}), none ran on a harness stack (${JSON.stringify(k.harness)}), and it waits in its receive (state ${k.task.state}, ${k.task.receives} receives)`);
       ok(k.used.includes('K-DISPTASK') && k.used.includes('H-DISPSEND') && !l.used.includes('K-DISPTASK'), `${tag}: K-DISPTASK and H-DISPSEND in use with the task only`);
       ok(k.task.vsync_waits > 0 && k.used.includes('K-DISPVSYNC') && !l.used.includes('K-DISPVSYNC'), `${tag}: K-DISPVSYNC, the DISPLAY task's vsync waits blocked in the kernel (${k.task.vsync_waits}, ${k.task.vsync_ms} ms of lab time)`);
-      ok(l.task === null && l.state54 === TTS_DMT && l.harness.length >= 10, `control, the lab's runs: the DISPLAY task dormant (${l.state54}) and ${l.harness.length} runs on harness stacks`);
+      ok(l.task === null && l.idle_state === TTS_DMT && l.harness.length >= 10, `control, the lab's runs: the DISPLAY task dormant (${l.idle_state}) and ${l.harness.length} runs on harness stacks`);
     }
   }
 }
@@ -330,10 +344,28 @@ export async function disptaskSession() {
   return { checks: t.checks, bad: t.bad };
 }
 
-// (a) and (d) on the model of OM_EMU_MODEL
+// the control on another body: the message read 8 bytes past the buffer the loop's receive names (as with another
+// body's frame offset) is not the OPEN the lab sends, and the start stops at H-DISPSEND
+async function sessionShifted(t, { run, D }) {
+  const { DisplayTask } = await import('../src/lab/disptask.mjs');
+  const message = DisplayTask.prototype._message;
+  let err = null;
+  DisplayTask.prototype._message = function shifted(packet) { message.call(this, packet); this.buffer += 8; };
+  try { run('task', { time: 'lab' }, null, () => ({})); } catch (e) { err = e.message; } finally { DisplayTask.prototype._message = message; }
+  t.ok(err !== null && /H-DISPSEND: DISPLAY cmd 2 returned 0 and the DISPLAY task took no such message/.test(err), `control, the message read 8 bytes on (${D.MODEL}): the start stops at H-DISPSEND (${err?.slice(0, 300)})`);
+}
+
+// (a), (d) and (e) on the model of OM_EMU_MODEL
 export async function disptaskModelSession() {
   const t = tester();
   const R = await runner(t);
+  const { MODEL_INFO } = await import('../src/fw/model.mjs');
+  if (!MODEL_INFO.hdmi) {
+    sessionA(t, R, { own: true });
+    if (MODEL_INFO.panels.evf) sessionA(t, R, { own: true, device: 'evf' });
+    await sessionShifted(t, R);
+    return { checks: t.checks, bad: t.bad };
+  }
   sessionA(t, R);
   sessionD(t, R);
   sessionEModel(t, R);

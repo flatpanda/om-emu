@@ -34,6 +34,12 @@
 //             0x501d5149 takes the flag that only 0x96 bit 7 sets, the status reader 0x501d1985, and the open prints
 //             "Update Done" after it; no other register of the update is read back; I: done, and done at once)
 //   0xc00..0xc7f  the DDC buffer, storage; the EDID checks read it by bytes and words
+//   0xea0..0xebe  the Dynamic Range and Mastering infoframe (I: the name, by its type 0x87, version 1, length 26):
+//             0xea0 type, 0xea1 version, 0xea2 length, 0xea4..0xebe the 27 bytes after them, then 0xea3 the checksum
+//             the writer computes (D: the writer 0x501d1f40, its one caller 0x501d6188; docs/hle-gaps/4.9.md 4.9.9).
+//             Storage: the driver only writes them (D: no register number of the block at a call of the reader
+//             0x501d55d8). The packet goes on by 0x203 bit 0 and 0x204 / 0x205 bit 0, storage as before (D: the
+//             caller's 0x501d2bc6(64, 1) and 0x501d291c(0x10000, 1))
 //   the other registers of the words the driver's path uses (WORDS): storage, reset 0 (I). The HDMI open writes
 //             most of them once per open and reads few, each read back to be modified (D: the reads' callers)
 // Any other word, width or alignment, a write to a read-only register and a lane word of another form are UNKNOWN
@@ -99,10 +105,11 @@ const DDC_READ = 130, DDC_DONE_OK = 0xa0, HPD = 0x08, RX_SENSE = 0x10;
 const DDC_WRITE = 128, DDC_DONE_NACK = 0xc0, SCDC_SLAVE = 0xa8, SCDC_TMDS_CONFIG = 0x20, UPDCTRL = 0x11, UPDATE_REQUEST = 0x80;
 const UPDATE_DONE = 0x80;
 // the words of the driver's path (X: every word the HDMI init, the hot-plug handler, the EDID read and the IRQ 239
-// handler touch on E143, E146 and E147, and the HDMI open on E143), the DDC buffer's apart
+// handler touch on E143, E146 and E147, and the HDMI open on E143; 0xea0..0xebc the Dynamic Range and Mastering
+// infoframe's, which the menu's entry or its end writes on the three), the DDC buffer's apart
 const WORDS = new Set([0x04, 0x08, 0x0c, 0x10, 0x18, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x40, 0x4c, 0x5c, 0x70, 0x74, 0x90,
   0x94, 0x98, 0x9c, 0xa8, 0xac, 0xb0, 0xb4, 0xb8, 0xc0, 0xc4, 0x200, 0x204, 0x210, 0x224, 0x228, 0x264, 0x268, 0xa80,
-  0xa9c, 0xe00, 0xe04, 0xec0]);
+  0xa9c, 0xe00, 0xe04, 0xea0, 0xea4, 0xea8, 0xeac, 0xeb0, 0xeb4, 0xeb8, 0xebc, 0xec0]);
 // the lane page's other words (offsets from the lane word; X: the HDMI init's and the open's)
 const PHY_WORDS = new Set([0x04, 0x40, 0x44, 0x48, 0x54, 0xfc]), LANE_PAGE = 0x100;
 const READ_ONLY = new Set([SINK, SUMMARY]);

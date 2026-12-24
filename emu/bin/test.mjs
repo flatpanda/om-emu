@@ -25,7 +25,8 @@
 // synthesized shutter sound at a
 // release, and the AF beep end to end (test_audio.mjs), the audio hardware and AUD_EXEC's play path on E143
 // (test_audiohw.mjs), the SCPU's clock, ports, link pins and sub-CPU model
-// (test_scpu.mjs), the publication audit (test_pubaudit.mjs), patch overlays (test_patch.mjs: the rules, --patch and
+// (test_scpu.mjs), Interval Shooting by its alarm channels on E143, E146 and E147 (test_interval.mjs),
+// the publication audit (test_pubaudit.mjs), patch overlays (test_patch.mjs: the rules, --patch and
 // --main on E143 through debug.mjs, play.mjs and nav.mjs, the hook rule; an om3-patch-2 file and --main on E147),
 // caduceus-ep7's edits.json (test_ep7edits.mjs: the reader's rules, and each pinned release at hand on E142), the
 // boot's section loader (test_sections.mjs: the rules and the unloaded ranges on a synthetic block, a patched routine
@@ -46,10 +47,13 @@
 // family (S2's file with its header maker's Exif) and SDXC cards on E143 (test_storage.mjs), the host's card writer and the
 // firmware mounting what it wrote on E143 and E147 (test_cardfs.mjs), a power-on with no card and the media status
 // around a removal on E143 and E147 (test_nocard.mjs), the MCP server with a camera on E143 (test_mcp.mjs), INFO's still information
-// in playback with two pictures, RIGHT, LEFT, OK's wizard, INFO's three views and the erase or its refusal on the 19
-// bodies (test_playinfo.mjs), the erase in playback natively on fifteen bodies and its refusal on the four others
-// (test_erase.mjs), the playback menu's Erase All natively on E143, E146, E147 and E148 (test_eraseall.mjs), its Copy All to
-// the second card natively on E143, E146, E139, E125 and E134 (test_copyall.mjs), the creative dial refused on E143 and turned on E147 (test_cdial.mjs), the still / movie switch
+// in playback with two pictures, RIGHT, LEFT, OK's wizard, INFO's three views and the erase on the 19 bodies
+// (test_playinfo.mjs), the erase in playback natively on the 19 bodies (test_erase.mjs), turned pictures in playback on
+// E143, E146 and E147 (test_playrotate.mjs), the playback menu's Erase All natively on E143, E146, E147 and E148
+// (test_eraseall.mjs), its Copy All to the second card natively on E143, E146, E139, E125 and E134 (test_copyall.mjs),
+// the creative dial refused on E143 and turned on E147 and E122 (test_cdial.mjs),
+// the PEN-F's compensation dial (test_compdial.mjs), the mode dial's names on E118 and E120
+// (test_dialnames.mjs), the still / movie switch
 // refused on E143 and moved on E147 (test_smswitch.mjs), the E-P7's Shortcut button refused on E143 and opening the
 // Colour Profile page on E142 (test_shortcut.mjs), the display switch both ways with a shot on each display and
 // the TFT's frame at idle on E146 and E147, LV in S2's rec view on all three (test_dispswitch.mjs), the scripted session through
@@ -100,6 +104,8 @@
 //   node emu/bin/test.mjs --shard i/n   only the i-th of n shards' blocks (test/testrun.mjs), each after a marker line;
 //                                       bin/test-all.mjs runs the n shards at once and prints their output in this
 //                                       file's order
+//   node emu/bin/test.mjs --only TEXT   only the blocks whose name holds TEXT
+//   --strict-skips                      each part this machine cannot run (the last lines name them) is a failure
 import fs from 'node:fs';
 import { vectors } from '../test/test_vectors.mjs';
 import { coreTests } from '../test/test_core.mjs';
@@ -119,9 +125,16 @@ import { argsTests } from '../test/test_args.mjs';
 import { watchUnits, snapshotUnits, protocolUnits, limitUnits, attachUnits, traceRuleUnits } from '../test/test_debug.mjs';
 import { unpackTests } from '../test/test_unpack.mjs';
 import { shaTests, yccTests, controlsTests, hostApiTests, pageInputsTests, driverTests, bodyTests, resultBoxTests, pageTests, cardTests, setnamesBinTests, workerTests } from '../test/test_web.mjs';
-import { shardGate, spawnPool, JOBS } from '../test/testrun.mjs';
+import { shardGate, spawnPool, verdict, isNotRun, JOBS } from '../test/testrun.mjs';
 // Each block below is `if (take("name")) {`: under --shard i/n only the shard's own run (test/testrun.mjs assign)
-const { take, end: blocksEnd } = shardGate(new URL(import.meta.url));
+const { take, end: blocksEnd, shard, notRun } = shardGate(new URL(import.meta.url));
+{
+  const argv = process.argv.slice(2), valued = ['--shard', '--only'];
+  const odd = argv.find((x, i) => !valued.includes(x) && x !== '--strict-skips' && !valued.includes(argv[i - 1]));
+  if (odd !== undefined) { console.error(`test.mjs: ${odd}: not an option (--shard i/n, --only TEXT, --strict-skips)`); process.exit(2); }
+}
+const NO_CADUCEUS = 'OM_CADUCEUS not set (a caduceus-om3 checkout)';
+const parts = (r) => (r.not_run ?? []).forEach(([name, why]) => notRun(name, why));   // a test module's own list
 
 // OM_TEST_TIMES=path: each summary line this file prints (not indented, printed here and not by a test module) is
 // written to path with the wall time since the previous one, i.e. its block's time, as "seconds<TAB>line in
@@ -220,11 +233,24 @@ if (take("browser player units")) {
   [...up.bad, ...up.skipped.map((x) => `SKIPPED ${x}`), ...sh.bad.slice(0, 10), ...yc.bad, ...ap.bad, ...pi.bad, ...ct.bad, ...dr.bad].forEach((x) => console.log('  ', x));
   bad += up.bad.length + up.skipped.length + sh.bad.length + yc.bad.length + ap.bad.length + pi.bad.length + ct.bad.length + dr.bad.length;
 }
+// The camera's own validation of an update file (test_fwcheck.mjs): the updater's function run natively on made-up files,
+// one per check, on E143, E146 and E147, and on E143 on the vendor's .BIN, its no-op repack and the ND128 candidate; each
+// body in a process of its own
+if (take("the updater's own validation of a .BIN")) {
+  const { fwcheckUnits } = await import('../test/test_fwcheck.mjs');
+  const bodies = [['E143', []], ['E146', ['--quick']], ['E147', ['--quick']]], file = new URL('../test/test_fwcheck.mjs', import.meta.url).pathname;
+  const runs = bodies.map(([m, more]) => spawnPool(process.execPath, [file, '--session', ...more], { env: { ...process.env, OM_EMU_MODEL: m } }));
+  const fu = await fwcheckUnits(), rs = await Promise.all(runs);
+  console.log(`the updater's own validation of a .BIN: units ${fu.checks - fu.bad.length}/${fu.checks}; ${rs.map((r, i) => `${bodies[i][0]} ${r.status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...fu.bad, ...rs.flatMap((r, i) => (r.stdout + r.stderr).trim().split('\n').filter((l) => r.status !== 0 && !isNotRun(l)).map((l) => `${bodies[i][0]}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += fu.bad.length + rs.filter((r) => r.status !== 0).length;
+}
 if (take("browser player hosts")) {
   const pj = bodyTests(), rbx = await resultBoxTests(), pg = await pageTests(), cdt = await cardTests(), snb = await setnamesBinTests(), wk = await workerTests();
   console.log(`browser player hosts: request bodies ${pj.checks - pj.bad.length}/${pj.checks}; wait_result ${rbx.checks - rbx.bad.length}/${rbx.checks}; page after a stop ${pg.checks - pg.bad.length}/${pg.checks}; Card panel and session options ${cdt.checks - cdt.bad.length}/${cdt.checks}; setting names from block 2 ${snb.checks - snb.bad.length}/${snb.checks}; Worker in a node worker thread ${wk.checks - wk.bad.length}/${wk.checks}${wk.skipped.length ? `, ${wk.skipped.length} SKIPPED (no firmware: set OM_FW_DIR or OM_BIN)` : ''}`);
   [...pj.bad, ...rbx.bad, ...pg.bad, ...cdt.bad, ...snb.bad, ...wk.bad, ...wk.skipped.map((x) => `SKIPPED ${x}`)].forEach((x) => console.log('  ', x));
   bad += pj.bad.length + rbx.bad.length + pg.bad.length + cdt.bad.length + snb.bad.length + wk.bad.length + wk.skipped.length;
+  parts(wk);
 }
 // the published site's path logic and the player's download command (bin/site.mjs, src/fw/updater.mjs)
 if (take("site and download command")) {
@@ -264,11 +290,20 @@ if (take("debug API call op")) {
 }
 // the image sensor stand-in (S-SCENE): its model, and its live view in a play session with a --replay of it
 if (take("scene stand-in")) {
-  const { sceneUnits, sceneSession } = await import('../test/test_scene.mjs');
-  const su = sceneUnits(), ss = await sceneSession();
-  console.log(`scene stand-in: model ${su.checks - su.bad.length}/${su.checks}; live view in play ${ss.checks - ss.bad.length}/${ss.checks}`);
-  [...su.bad, ...ss.bad].forEach((x) => console.log('  ', x));
-  bad += su.bad.length + ss.bad.length;
+  const { sceneUnits, renderUnits, sceneSession } = await import('../test/test_scene.mjs');
+  const su = sceneUnits(), ru = renderUnits(), ss = await sceneSession();
+  console.log(`scene stand-in: model ${su.checks - su.bad.length}/${su.checks}; renderFrame against its plain form ${ru.checks - ru.bad.length}/${ru.checks}; live view in play ${ss.checks - ss.bad.length}/${ss.checks}`);
+  [...su.bad, ...ru.bad, ...ss.bad].forEach((x) => console.log('  ', x));
+  bad += su.bad.length + ru.bad.length + ss.bad.length;
+}
+// the live view's plane in a composite against its old form, and the frames a moving scene publishes: none in the menu
+// and in playback while nothing draws, with a --replay
+if (take("live view compose and publish")) {
+  const { composeUnits, movedUnits, menuSession } = await import('../test/test_composefast.mjs');
+  const cu = composeUnits(), mu = movedUnits(), ms = await menuSession();
+  console.log(`live view compose and publish: the plane against its old form ${cu.checks - cu.bad.length}/${cu.checks}; a moving scene's frames ${mu.checks - mu.bad.length}/${mu.checks}; menu and playback in play ${ms.checks - ms.bad.length}/${ms.checks}`);
+  [...cu.bad, ...mu.bad, ...ms.bad].forEach((x) => console.log('  ', x));
+  bad += cu.bad.length + mu.bad.length + ms.bad.length;
 }
 // the lab's audio output and S-SHUTTERSND: the channel and the clicks, then one open and one close click per S2 in
 // play at the default drive and none at silent single (TAKE's shutter mode 2); the AF beep end to end: each half press in focus one beep on the host's audio output, S-SOUNDRES's samples
@@ -362,6 +397,21 @@ if (take("RECORDING_MOVIE's id per body")) {
   runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
   bad += runs.filter(([, rc]) => rc !== 0).length;
 }
+// the recording's seconds on the bodies of the fact movie_second (test_movieid.mjs movieCounterSession, every ported
+// body but E143, E146 and E147; docs/hle-gaps/4.3.md 4.3.77): the movie module's recorded time and time left by the
+// audio record's callback (S-MOVLEFT), the REC counter redrawn each second where the screen has one, standing after
+// the second REC; the control no-movframes on E144, E148, E139 and E137. Each in a process of its own
+if (take("the recording's seconds per body")) {
+  const { COUNTER_BODIES } = await import('../test/test_movieid.mjs');
+  const jobs = [...Object.keys(COUNTER_BODIES).map((m) => [m, null]), ...['E144', 'E148', 'E139', 'E137'].map((m) => [m, 'no-movframes'])];
+  const runs = await Promise.all(jobs.map(async ([m, mutant]) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_movieid.mjs', import.meta.url).pathname, 'counter', ...(mutant ? [mutant] : [])], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [mutant ? `${m} (${mutant})` : m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  console.log(`the recording's seconds per body: ${runs.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
+  bad += runs.filter(([, rc]) => rc !== 0).length;
+}
 // the Fn lever and the AF mode in the default session (test_fnlever.mjs, docs/hle-gaps/4.3.md 4.3.8; E143): the idle lever
 // at API_LEVER_SW_1, S-SEQSTANDBY at the standby gate, S1 with and without the half-press AF; the sequence parts' own
 // StartFocus by the focus mode under control camapp 3
@@ -417,6 +467,29 @@ if (take("playback's index view (E143)")) {
   [...r.bad, ...c.bad].forEach((x) => console.log('  ', x));
   bad += r.bad.length + c.bad.length;
 }
+// the picture of a release is the scene at that release (test_livepic.mjs, docs/hle-gaps/4.3.md 4.3.69): three presets, a
+// touch release and the self-timer, each file the frame of its own scene; its size by the image aspect and playback's
+// Trim and Aspect of it; camapp 1's view of it. E146, E147, E144 and E118 (the last two camapp 1's alone) each in a
+// process of its own
+if (take("the picture of a release")) {
+  const T = await import('../test/test_livepic.mjs');
+  const runs = ['E146', 'E147', 'E144', 'E118'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_livepic.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const rs = [await T.livePictureSession(), await T.pictureEditSession(), await T.standinViewSession()];
+  const others = await Promise.all(runs.map(async ([m, p]) => { const c = await p; return [m, c.status, (c.stdout + c.stderr).trim().split('\n').filter((l) => l.startsWith('   '))]; }));
+  console.log(`the picture of a release: E143 ${rs.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...rs.flatMap((r) => r.bad), ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += rs.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, rc]) => rc !== 0).length;
+}
+// playback's enlarged view under control camapp 3 on E143 (test_playzoom.mjs, docs/hle-gaps/4.8.md 4.8.40): MAIN+1 to
+// two and three times, RIGHT, DOWN and back, each picture the test's own scale of the card's file; the control without
+// the view decode's work buffer; a 2592 x 1944 picture's prefiltered part (E146's and E147's by OM_EMU_MODEL, by hand)
+if (take("playback's enlarged view (E143)")) {
+  const { playZoomSession } = await import('../test/test_playzoom.mjs');
+  const r = await playZoomSession();
+  console.log(`playback's enlarged view (E143): ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // the image library's pre-reduction codes 3 in a play on E143 (test_playmod.mjs playLargeSession, H-TESTFRAME,
 // docs/hle-gaps/4.1.md 4.1.48): a 3240 x 2160 picture, PLAY with the codes 1 and INFO with the codes 3 through the
 // reduction unit, the job's kind 10 at the packing's fixed-taps branch, which is not taken
@@ -426,6 +499,15 @@ if (take("the play module's pre-reduction codes 3 (E143)")) {
   console.log(`the play module's pre-reduction codes 3 (E143): ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
+}
+// the user's own photos in playback on E143 (test_playphoto.mjs playPhotoSession, docs/hle-gaps/4.8.md 4.8.43): a 4:2:0
+// file, one above 0x80000 bytes and one of an odd size, put on the card behind host/photo.mjs's header
+if (take("the user's photos in playback (E143)")) {
+  const { photoUnits, playPhotoSession } = await import('../test/test_playphoto.mjs');
+  const u = photoUnits(), r = await playPhotoSession();
+  console.log(`the user's photos in playback (E143): the header ${u.checks - u.bad.length}/${u.checks}; in play ${r.checks - r.bad.length}/${r.checks}`);
+  [...u.bad, ...r.bad].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + r.bad.length;
 }
 // PLAY and INFO of a file above the loader's 0x40000 bytes on E143 (test_playmod.mjs playPartsSession, H-TESTFRAME,
 // docs/hle-gaps/4.1.md 4.1.51): the stream's limit, the codec's stop at it and the go on with the rest
@@ -489,6 +571,21 @@ if (take("the VSC's histogram unit in play")) {
   console.log(`the VSC's histogram unit in play: the live histogram ${hl.checks - hl.bad.length}/${hl.checks}; playback's ${hi.checks - hi.bad.length}/${hi.checks}; the EVF switch under a run ${he.checks - he.bad.length}/${he.checks}`);
   [...hl.bad, ...hi.bad, ...he.bad].forEach((x) => console.log('  ', x));
   bad += hl.bad.length + hi.bad.length + he.bad.length;
+}
+// the VSC's highlight and shadow unit in a composite, and the camera's warning in the live view and in playback (TFT,
+// EVF) on E143, E146 and E147, each in a process of its own (test_hilight.mjs, docs/hle-gaps/4.2.md 4.2.10)
+if (take("the VSC's highlight unit")) {
+  const { hilightUnits } = await import('../test/test_hilight.mjs');
+  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_hilight.mjs', import.meta.url).pathname, ...(m === 'E147' ? ['--units'] : []), '--session', '--evf'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const hu = await hilightUnits();
+  console.log(`the VSC's highlight unit: ${hu.checks - hu.bad.length}/${hu.checks}`);
+  hu.bad.forEach((x) => console.log('  ', x));
+  bad += hu.bad.length;
+  for (const [m, run] of runs) {
+    const r = await run;
+    console.log(`${m}: ${r.stdout.trim() || r.stderr.trim().slice(0, 400)}`);
+    if (r.status !== 0) bad += 1;
+  }
 }
 // the imgpro unit's model (S-IMGPRO) on a bare machine; the firmware's driver on it runs in camapp 3 above
 if (take("the imgpro unit (S-IMGPRO)")) {
@@ -599,6 +696,74 @@ if (take("the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC befo
   [...ns.bad, ...nt.bad, ...nr.bad, ...nq.bad, ...np.bad, ...nc.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += ns.bad.length + nt.bad.length + nr.bad.length + nq.bad.length + np.bad.length + nc.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// Silent Single, the electronic shutter, on TAKE_MAIN's still states (test_silentshot.mjs, docs/hle-gaps/4.3.md 4.3.71):
+// two shots at drive 30 give two pictures, the capture's event 0x100 bit 0x400 ending StlTake, and a mechanical shot
+// the readout's; the mutant no-rsevent (the lab before) stays in StlTake; E146 and E147 each in a process of its own
+if (take("Silent Single")) {
+  const { silentSession } = await import('../test/test_silentshot.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_silentshot.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const ss = await silentSession();
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n')]; }));
+  console.log(`Silent Single: two shots, a mechanical one, MENU and PLAY, with a control: ${ss.checks - ss.bad.length}/${ss.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...ss.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += ss.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
+// a burst drive's S2 with TAKE_PROXY native (test_takeproxy.mjs, H-TAKEPROXY and S-UHSCAP, docs/hle-gaps/4.3.md 4.3.72):
+// SH1 set through the drive's group, S2 held: several pictures with their files, TAKE_PROXY's own reply to TAKE_MAIN's
+// command 0x80000000, TAKE_MAIN back in state 0, then a single shot; the control no-takeproxy stops at that request; Pro
+// Capture SH1 stops by name; E143
+// here, E146 and E147 each in a process of its own
+if (take("TAKE_PROXY and a burst (H-TAKEPROXY, S-UHSCAP)")) {
+  const { burstSession, burstControl, burstProCapture } = await import('../test/test_takeproxy.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_takeproxy.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const bs = await burstSession(), bc = await burstControl(), bp = await burstProCapture();
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n')]; }));
+  console.log(`TAKE_PROXY and a burst (H-TAKEPROXY, S-UHSCAP): SH1 ${bs.checks - bs.bad.length}/${bs.checks}, the control ${bc.checks - bc.bad.length}/${bc.checks}, Pro Capture SH1 ${bp.checks - bp.bad.length}/${bp.checks}${others.map(([m, rc]) => `; ${m} ${rc === 0 ? 'passed' : 'FAILED'}`).join('')}`);
+  [...bs.bad, ...bc.bad, ...bp.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += bs.bad.length + bc.bad.length + bp.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
+// an HDR bracketing series and HDR1 (test_hdrshot.mjs, docs/hle-gaps/4.3.md 4.3.73): MODE_BRACKET_HDR at 3 frames,
+// 2.0 EV (E143 also 5 frames) gives a file a frame at the series' exposures; HDR1 stops by name at the merge's record
+// request; the mutant no-recprepro (no reply, no file) and the setting off (one still) the controls; E146 and E147 each
+// in a process of its own
+if (take("HDR bracketing and HDR1 in play")) {
+  const { seriesSession, mergeSession, controlSession } = await import('../test/test_hdrshot.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_hdrshot.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const parts = [await seriesSession(), await mergeSession(), await controlSession()];
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)]; }));
+  console.log(`HDR bracketing and HDR1 in play: the series, the merge's stop, the controls ${parts.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...parts.flatMap((r) => r.bad), ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += parts.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, rc]) => rc !== 0).length;
+}
+// Focus BKT on TAKE_MAIN's still states (test_focusbkt.mjs, docs/hle-gaps/4.3.md 4.3.74): BC_EXEC command 25 with token
+// 62 answered, the next picture's still request, REC_EXEC_MAIN's command 19 and the first picture, then the stop
+// by name before the second one; the mutant no-bkt62 stops at the BC_EXEC request; E146 and E147 each in a
+// process of its own
+if (take("Focus BKT's series to its second frame")) {
+  const { focusBktSession } = await import('../test/test_focusbkt.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_focusbkt.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const fb = await focusBktSession();
+  const others = await Promise.all(runs.map(async ([m, p]) => {
+    const r = await p;
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`Focus BKT's series to its second frame: ${fb.checks - fb.bad.length}/${fb.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...fb.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += fb.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
+// High Res Shot from the REC key (test_highres.mjs, docs/hle-gaps/4.3.md 4.3.75): TAKE_EXEC 18 is TAKE_MAIN's, and the
+// session ends by name at the pixel-shift merge with no picture; controls: the request not noted (the mutant
+// takepic-no-highres), and High Res Shot off again, one ordinary picture; tripod mode
+// (TAKE_EXEC 11 and seven 12s) refused by the same name; E146 and E147 each in a process of its own
+if (take("High Res Shot (TAKE_EXEC 18)")) {
+  const { highResUnits, highResSession, highResTripod } = await import('../test/test_highres.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_highres.mjs', import.meta.url).pathname, 'session', 'tripod'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const hu = await highResUnits(), hs = await highResSession(), ht = await highResTripod();
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n')]; }));
+  console.log(`High Res Shot (TAKE_EXEC 18): the request ${hu.checks - hu.bad.length}/${hu.checks}; in play ${hs.checks - hs.bad.length}/${hs.checks}; tripod mode ${ht.checks - ht.bad.length}/${ht.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...hu.bad, ...hs.bad, ...ht.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += hu.bad.length + hs.bad.length + ht.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // S-DISPQ's queue (test_dispq.mjs, docs/hle-gaps/4.1.md 4.1.9): the discipline's order without firmware, and under
 // control camapp 3 PLAY at the start's end: task 168's synchronous cmd 4, sent while cmd 15 waits, kept and run after
 // it, its reply to its own queue; PLAY shows No Picture; control: the dispq-at-once mutant stops at depth 1
@@ -617,6 +782,27 @@ if (take("S-HEAP's fill")) {
   console.log(`S-HEAP's fill: the option ${hu.checks - hu.bad.length}/${hu.checks}; in play (E143, 5 s idle, with a control) ${hs.checks - hs.bad.length}/${hs.checks}`);
   [...hu.bad, ...hs.bad].forEach((x) => console.log('  ', x));
   bad += hu.bad.length + hs.bad.length;
+}
+// S-HEAP's block sizes (test_scpok.mjs, docs/model-survey.md finding 176): the firmware heap's pools read on every body;
+// on E125, in a process of its own, OK, a value change and OK again on every cell of the Super Control Panel, whose
+// object stores 8 bytes past its request; control: the lab's 16-byte packing stops at the second OK
+if (take("S-HEAP's block sizes and E125's panel at OK")) {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_scpok.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E125' } });
+  const lines = (r.stdout + r.stderr).trim().split('\n');
+  console.log(lines[0]);
+  if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
+}
+// the playback after a movie (test_moviestop.mjs, docs/model-survey.md finding 176): the GUI's touch event read on every
+// body; on E133 and E145, each in a process of its own, REC, REC, PLAY, PLAY; control: the event 35 answered in the
+// application's place, as S-CAFWD did, leaves E133's Movie choice on the black screen
+if (take("the playback after a movie on E133 and E145")) {
+  const { MOVIE_BODIES } = await import('../test/test_moviestop.mjs');
+  for (const m of MOVIE_BODIES) {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_moviestop.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    const lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(lines[0]);
+    if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
+  }
 }
 // TAKE's take-ready on the second shot (test_take_ready.mjs, camapp 3 with --take probe and --cpu2 native): the first
 // S1's 794 comes from TAKE_MAIN's event 0x04080032 through Com_EvSenderManager; S1's release stops the take-ready with
@@ -703,7 +889,7 @@ if (take("H-IOEXPTASK's GPIO keys")) {
 // the mode dial's Movie on E143's default path and the audio port's RX (test_moviedial.mjs; docs/hle-gaps/4.1.md 4.1.26):
 // P to Movie and back with AUD_MAIN's RX recording silence (A-AUDIO-2), no watchdog log, the movie screen camapp 1's
 // but for the histogram's pixels; its control (camapp 1) starts no RX; with the RX interrupt withheld the audio
-// watchdog resets the camera through the SCPU window's +0xdc; REC at Movie on the default (docs/hle-gaps/4.3.md
+// watchdog asks for the camera's reset (src/lab/verdicts.mjs); REC at Movie on the default (docs/hle-gaps/4.3.md
 // 4.3.44, 4.3.45): MovieOn to MOV_READY, TAKE_EXEC's synchronous command 2 under S-MODACK with S-TAKERDY's take-ready
 // event, RecReady, the recorder's start (TAKE_FUNC 30), MOV_RECORDING, the second REC's stop (TAKE_FUNC 31) back to
 // STANDBY, no card file, a picture at P after it; its controls (the mutant takerdy-no-prepare: 4.3.44's state, left in
@@ -725,6 +911,26 @@ if (take("the mode dial's Movie (E143 default, A-AUDIO-2)")) {
   console.log(`the mode dial's Movie (E143 default, A-AUDIO-2): ${ms.checks - ms.bad.length}/${ms.checks}; its control (the RX interrupt withheld) ${mc.checks - mc.bad.length}/${mc.checks}; REC at Movie ${mr.checks - mr.bad.length}/${mr.checks}; REC at P ${mq.checks - mq.bad.length}/${mq.checks}; the lever's off at Movie ${mw.checks - mw.bad.length}/${mw.checks}; TAKE_MAIN's prepare (--take probe) ${mp.checks - mp.bad.length}/${mp.checks}; REC at Movie ${recOthers.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
   [...ms.bad, ...mc.bad, ...mr.bad, ...mq.bad, ...mw.bad, ...mp.bad, ...recOthers.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += ms.bad.length + mc.bad.length + mr.bad.length + mq.bad.length + mw.bad.length + mp.bad.length + recOthers.filter(([, rc]) => rc !== 0).length;
+}
+// the mode dial on the bodies outside the E143 family (test_modedial.mjs; docs/model-survey.md finding 172), each in a
+// process of its own: every position redraws, PLAY and MENU answer after it (H-STBCHARGE, the strobe's charge task), the
+// control no-stbcharge wedged at the first charge request; the pop-up strobe's switch decides the request
+if (take("the mode dial outside the E143 family (H-STBCHARGE)")) {
+  const { BODIES, SWITCH_BODIES } = await import('../test/test_modedial.mjs');
+  const runs = [...new Set([...BODIES, ...SWITCH_BODIES])].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_modedial.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const rs = await Promise.all(runs.map(async ([m, p]) => [m, await p])), failed = rs.filter(([, r]) => r.status !== 0);
+  console.log(`the mode dial outside the E143 family (H-STBCHARGE): ${rs.length - failed.length}/${rs.length} bodies`);
+  failed.forEach(([m, r]) => (r.stdout + r.stderr).trim().split('\n').filter(Boolean).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)));
+  bad += failed.length;
+}
+// the dial's Movie on E143 with MODE_AUDIO_QUALITY at 96 kHz 24-bit (test_moviedial.mjs movieHiresSession;
+// docs/hle-gaps/4.5.md 4.5.5): RX on its 24-bit template through a REC and its stop; without the port's row, the refusal
+if (take("the movie's 96 kHz 24-bit audio input")) {
+  const { movieHiresSession } = await import('../test/test_moviedial.mjs');
+  const r = await movieHiresSession();
+  console.log(`the movie's 96 kHz 24-bit audio input (E143): ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
 }
 // REC at the still / movie switch's S&Q on E147's default (test_moviedial.mjs movieSqSession; docs/hle-gaps/4.3.md
 // 4.3.64), in a process of its own: refused with the creative dial off its centre; at the centre the sets 60 / 30,
@@ -761,14 +967,20 @@ if (take("the movie standby's time left (E143 default)")) {
 // the movie's time left computed and counting down on E143's default (test_moviedial.mjs movieRemainCalcSession and
 // movieTimeLeftRecSession; docs/hle-gaps/4.3.md 4.3.65): 0x5044871c called in seven movie modes against the image's rate
 // tables; while recording one second off per second through the movie module's own store (S-MOVLEFT), the control the
-// mutant no-movleft
+// mutant no-movleft; the same on E146 and E147 by the fact movie_left (4.3.77), each in a process of its own
 if (take("the movie's time left while recording (E143 default)")) {
   const { movieRemainCalcSession, movieTimeLeftRecSession } = await import('../test/test_moviedial.mjs');
+  const leftRuns = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_moviedial.mjs', import.meta.url).pathname, 'leftrec'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   for (const [what, run] of [['computed', movieRemainCalcSession], ['while recording', movieTimeLeftRecSession]]) {
     const r = await run();
     console.log(`the movie's time left ${what} (E143 default): ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     bad += r.bad.length;
+  }
+  for (const [m, p] of leftRuns) {
+    const r = await p, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`the movie's time left while recording (${m} default): ${lines[0]}`);
+    if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
   }
 }
 // what S-MOVFRAMES stands for (test_moviedial.mjs movieFramePathSession; docs/hle-gaps/4.3.md 4.3.51): recording on
@@ -842,6 +1054,18 @@ if (take("CPU 1 natively (--cpu1 auto) in play, its boot-stage tasks waiting")) 
   c1.bad.forEach((x) => console.log('  ', x));
   bad += c1.bad.length;
 }
+// the same on E146 and E147, native there since 2026-12-23, each in a process of its own: their boot's record, the start
+// their blocks have not (FACE_BEAUTY), the frames as a --cpu1 stand-in session's, a changed AVM_SCA id refused; and the
+// rule the starts are read by on the three blocks (src/fw/facts.mjs taskStarts; docs/hle-gaps/4.6.md 4.6.27)
+if (take("CPU 1 natively on E146 and E147")) {
+  const others = await Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_cpu1.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`CPU 1 natively on E146 and E147: ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
+  bad += others.filter(([, rc]) => rc !== 0).length;
+}
 // the native cores in the debug API on E143: core:N and trace:PC@N through bin/session.mjs, the run with them the run
 // without (docs/hle-gaps/4.6.md 4.6.25)
 if (take("the native cores in the debug API (core:N, trace:PC@N)")) {
@@ -874,6 +1098,20 @@ if (take("SCPU clock, ports, link pins and the sub-CPU (S-SCPUDEV)")) {
   [...sc.bad, ...ss.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += sc.bad.length + ss.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// Interval Shooting in play, its pictures taken by the SCPU interface's alarm (docs/hle-gaps/4.7.md 4.7.56): E143
+// here, E146 and E147 in their own processes
+if (take("Interval Shooting (the SCPU's alarm channels)")) {
+  const { intervalSession, intervalPlay } = await import('../test/test_interval.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_interval.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  const is = await intervalSession(), ip = await intervalPlay(), others = await othersRun;   // (PLAY while it runs)
+  is.checks += ip.checks; is.bad.push(...ip.bad);
+  console.log(`Interval Shooting (the SCPU's alarm channels): E143 ${is.checks - is.bad.length}/${is.checks}, ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...is.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += is.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // patch overlays (src/fw/patch.mjs, src/lab/patchaudit.mjs): the rules on synthetic blocks, then --patch and --main on
 // E143 through bin/debug.mjs, bin/play.mjs and bin/nav.mjs with a tiny patch file the test writes, and an om3-patch-2
 // file the test writes and its block as --main on E147, in a process of its own (the model is fixed when the lab is
@@ -901,7 +1139,7 @@ if (take("ND info for step 7 (E143, E146)")) {
 }
 // caduceus-ep7's edits.json (src/fw/patch.mjs): the reader's rules on synthetic blocks, then each pinned release found
 // under ~/.om-emu/thirdparty/caduceus-ep7 (OM_THIRDPARTY) on E142 in a process of its own: pins, the patched blocks,
-// the flipped-expect controls and a --patch session to the menu (SKIPPED without the release's files)
+// the flipped-expect controls and a --patch session to the menu (not run without the release's files)
 if (take("caduceus-ep7 edits.json")) {
   const { ep7Units } = await import('../test/test_ep7edits.mjs');
   const rRun = spawnPool(process.execPath, [new URL('../test/test_ep7edits.mjs', import.meta.url).pathname, '--release'], { env: { ...process.env, OM_EMU_MODEL: 'E142' } });
@@ -909,20 +1147,22 @@ if (take("caduceus-ep7 edits.json")) {
   const r = await rRun;
   const lines = (r.stdout + r.stderr).trim().split('\n');
   console.log(`caduceus-ep7 edits.json: units ${u.checks - u.bad.length}/${u.checks}; ${lines.filter((l) => !l.startsWith('   ')).join('; ')}`);
-  [...u.bad, ...(r.status === 0 ? [] : lines.filter((l) => l.startsWith('   ')).map((l) => `E142: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  [...u.bad, ...(r.status === 0 ? [] : lines.filter((l) => l.startsWith('   ') && !isNotRun(l)).map((l) => `E142: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += u.bad.length + (r.status === 0 ? 0 : 1);
 }
 // the boot's section loader (src/fw/sections.mjs, S-SECLOADED, S-STALERAM): the units, then E143 here and E147 in a
 // process of its own (the model is fixed when the lab is imported)
 if (take("section loader")) {
   const { sectionsUnits, sectionsSession } = await import('../test/test_sections.mjs');
-  const rRun = spawnPool(process.execPath, [new URL('../test/test_sections.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
+  const others = ['E147', 'E142'].map((m) => spawnPool(process.execPath, [new URL('../test/test_sections.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } }).then((r) => ({ m, r })));
   const su = await sectionsUnits(), ss = await sectionsSession();
-  const r = await rRun;
-  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0);
-  console.log(`section loader: units ${su.checks - su.bad.length}/${su.checks}; on E143 ${ss.checks - ss.bad.length}/${ss.checks}; E147 ${r.status === 0 ? 'ok' : 'FAILED'}`);
-  [...su.bad, ...ss.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
-  bad += su.bad.length + ss.bad.length + (r.status === 0 ? 0 : 1);
+  console.log(`section loader: units ${su.checks - su.bad.length}/${su.checks}; on E143 ${ss.checks - ss.bad.length}/${ss.checks}`);
+  [...su.bad, ...ss.bad].forEach((x) => console.log('  ', x));
+  bad += su.bad.length + ss.bad.length;
+  for (const { m, r } of await Promise.all(others)) {
+    console.log(`section loader on ${m}: ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { (r.stdout + r.stderr).trim().split('\n').forEach((l) => console.log('  ', l)); bad += 1; }
+  }
 }
 // machine-owned time (src/dev/sched.mjs, --time machine): E143's open, S1 / S2, menu and playback with it (also with
 // --irq any) and without (the units are test-pure's)
@@ -958,10 +1198,11 @@ if (take("--cpu-faults lenient, E143 boot to playback")) {
 }
 // K-DISPTASK (src/lab/disptask.mjs, OM_EMU_DISPLAY auto, the default): the DISPLAY task as a kernel task, the frames of
 // the lab's runs (the start, S1, S2, playback, the menu; 4.1.9's race; --cpu3 native; the HDMI plug), then the default
-// session and the HDMI plug on E146 and E147, each in a process of its own
+// session and the HDMI plug on E146 and E147, and the default session from the TFT and the EVF with the shifted-message
+// control on one body of each other display board (E144, E125, E145 with no EVF, E122), each in a process of its own
 if (take("K-DISPTASK, the DISPLAY task as a kernel task")) {
   const { disptaskSession } = await import('../test/test_disptask.mjs');
-  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+  const othersRun = Promise.all(['E146', 'E147', 'E144', 'E125', 'E145', 'E122'].map(async (m) => {
     const c = await spawnPool(process.execPath, [new URL('../test/test_disptask.mjs', import.meta.url).pathname, '--model'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, c.status, (c.stdout + c.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || c.status !== 0)];
   }));
@@ -974,11 +1215,11 @@ if (take("K-DISPTASK, the DISPLAY task as a kernel task")) {
 // the strict mode (src/lab/strict.mjs, src/core/mem.mjs setStrict, src/fw/strict-allow.mjs): the units, then the stock
 // sessions and the patched routines, each model in a bin/session.mjs child of the test's own
 if (take("strict mode")) {
-  const { strictUnits, strictSession } = await import('../test/test_strict.mjs');
-  const u = await strictUnits(), s = await strictSession();
-  console.log(`strict mode: units ${u.checks - u.bad.length}/${u.checks}; sessions ${s.checks - s.bad.length}/${s.checks}`);
-  [...u.bad, ...s.bad].forEach((x) => console.log('  ', x));
-  bad += u.bad.length + s.bad.length;
+  const { strictUnits, strictRules, strictSession } = await import('../test/test_strict.mjs');
+  const u = await strictUnits(), rl = await strictRules(), s = await strictSession();
+  console.log(`strict mode: units ${u.checks - u.bad.length}/${u.checks}; rules on ${rl.bodies} bodies ${rl.checks - rl.bad.length}/${rl.checks}; sessions ${s.checks - s.bad.length}/${s.checks}`);
+  [...u.bad, ...rl.bad, ...s.bad].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + rl.bad.length + s.bad.length;
 }
 // the strict mode's cave-store class (src/lab/strict.mjs ownRanges): stores into a range the patch made the boot load
 // aggregated per range, a stock range's per site, the cap per class (firmware-free)
@@ -1082,8 +1323,8 @@ if (take("OSD runs across a row end (A-BMPWRAP)")) {
   const rRun = spawnPool(process.execPath, [new URL('../test/test_osdwrap.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
   const ou = osdWrapUnits();
   const r = await rRun;
-  const out = (r.stdout + r.stderr).trim().split('\n'), skipped = r.status === 0 && out.some((l) => l.includes(': skipped ('));
-  console.log(`OSD runs across a row end (A-BMPWRAP): units ${ou.checks - ou.bad.length}/${ou.checks}; their guides on E147 ${skipped ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : r.status === 0 ? 'ok' : 'FAILED'}`);
+  const out = (r.stdout + r.stderr).trim().split('\n'), skipped = r.status === 0 && out.some(isNotRun);
+  console.log(`OSD runs across a row end (A-BMPWRAP): units ${ou.checks - ou.bad.length}/${ou.checks}; their guides on E147 ${skipped ? 'NOT RUN' : r.status === 0 ? 'ok' : 'FAILED'}`);
   [...ou.bad, ...(r.status === 0 ? [] : out.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += ou.bad.length + (r.status === 0 ? 0 : 1);
 }
@@ -1116,6 +1357,30 @@ if (take("HDMI under control camapp 3 (E143)")) {
   console.log(`HDMI under control camapp 3 (E143): ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
+}
+// the keys with the HDMI cable in on E143, E146 and E147: MENU, playback and a shot on channel 0, the infoframe the menu sends
+if (take("HDMI: the keys with the cable in (E143, E146, E147)")) {
+  const { hdmiMenuSession } = await import('../test/test_hdmi.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const o = await spawnPool(process.execPath, [new URL('../test/test_hdmi.mjs', import.meta.url).pathname, '--menu'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, o.status, (o.stdout + o.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || o.status !== 0)];
+  }));
+  const r = await hdmiMenuSession(), others = await othersRun;
+  console.log(`HDMI: the keys with the cable in: E143 ${r.checks - r.bad.length}/${r.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
+// the live view on the HDMI output (src/lab/hdmilv.mjs), docs/hle-gaps/4.9.md 4.9.9
+if (take("HDMI: the live view with the cable in (E143, E146, E147)")) {
+  const { hdmiLiveSession } = await import('../test/test_hdmi.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const o = await spawnPool(process.execPath, [new URL('../test/test_hdmi.mjs', import.meta.url).pathname, '--live'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, o.status, (o.stdout + o.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || o.status !== 0)];
+  }));
+  const r = await hdmiLiveSession(), others = await othersRun;
+  console.log(`HDMI: the live view with the cable in: E143 ${r.checks - r.bad.length}/${r.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // the USB cable at the event level (S-USBCABLE): plug and unplug through the sub-CPU's PC13 on E143
 if (take("USB cable (E143)")) {
@@ -1277,6 +1542,52 @@ if (take("live view on the kind-3 VSC")) {
   fails.forEach((x) => console.log('  ', x));
   bad += ku.bad.length;
 }
+// the live view on the kind-2 VSC through the body's own TH API (test_k2lv.mjs; docs/model-survey.md finding 169): its
+// units here, a body of each bank, request layout and panel in a process of its own (E144 and E148 on the EVF too)
+if (take("live view on the kind-2 VSC")) {
+  const { k2lvUnits } = await import('../test/test_k2lv.mjs');
+  const runs = ['E144', 'E148', 'E137', 'E134', 'E125', 'E130', 'E145'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_k2lv.mjs', import.meta.url).pathname, '--session'],
+    { env: { ...process.env, OM_EMU_MODEL: m, OM_EMU_K2LV_EVF: m === 'E144' || m === 'E148' ? '1' : '' } })]);
+  const ku = await k2lvUnits(), out = [], fails = [...ku.bad];
+  for (const [m, run] of runs) {
+    const r = await run;
+    out.push(`${m} ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { bad += 1; fails.push(...(r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)); }
+  }
+  console.log(`live view on the kind-2 VSC: units ${ku.checks - ku.bad.length}/${ku.checks}; ${out.join(', ')}`);
+  fails.forEach((x) => console.log('  ', x));
+  bad += ku.bad.length;
+}
+// the live view's area on both displays against the application's own histogram request (test_lvarea.mjs, H-REQ;
+// docs/hle-gaps/4.9.md 4.9.8): its units here, E143, E146 and E147 each in a process of its own
+if (take("the live view's area")) {
+  const { lvAreaUnits } = await import('../test/test_lvarea.mjs');
+  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_lvarea.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const lu = await lvAreaUnits(), out = [], fails = [...lu.bad];
+  for (const [m, run] of runs) {
+    const r = await run;
+    out.push(`${m} ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { bad += 1; fails.push(...(r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)); }
+  }
+  console.log(`the live view's area: units ${lu.checks - lu.bad.length}/${lu.checks}; ${out.join(', ')}`);
+  fails.forEach((x) => console.log('  ', x));
+  bad += lu.bad.length;
+}
+// the eye sensor / LV switch on the E144 family's bodies (test_eyeswitch.mjs; docs/model-survey.md finding 170): its
+// units here, each body with an EVF and each that refuses it (no EVF) in a process of its own
+if (take("the eye switch on the E144 family")) {
+  const { eyeswitchUnits, EYE_BODIES, NO_EVF } = await import('../test/test_eyeswitch.mjs');
+  const runs = [...EYE_BODIES, ...NO_EVF].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_eyeswitch.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const eu = await eyeswitchUnits(), out = [], fails = [...eu.bad];
+  for (const [m, run] of runs) {
+    const r = await run;
+    out.push(`${m} ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { bad += 1; fails.push(...(r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)); }
+  }
+  console.log(`the eye switch on the E144 family: units ${eu.checks - eu.bad.length}/${eu.checks}; ${out.join(', ')}`);
+  fails.forEach((x) => console.log('  ', x));
+  bad += eu.bad.length;
+}
 // S-LENS's attach and valid flags in the body's own words (test_lensflags.mjs; docs/hle-gaps/4.4.md 4.4.8): its units
 // here, E118, E120 and E122 each in a process of its own
 if (take("the lens flags")) {
@@ -1307,15 +1618,27 @@ if (take("the lens focus distance")) {
   [...fu.bad, ...runs.flatMap((r) => r.lines)].forEach((x) => console.log('  ', x));
   bad += fu.bad.length + runs.filter((r) => !r.ok).length;
 }
-// S-LENS's apertures in the exposure plan (test_lensaperture.mjs): its units here, E118, E120 and E122 each in a
-// process of its own
+// S-LENS on the native TAKE route (test_lensstandin.mjs; docs/hle-gaps/4.4.md 4.4.14): the three bodies whose lens runs
+// natively by default, each in a process of its own
+if (take("the stand-in lens on the native TAKE route")) {
+  const run = async (model) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_lensstandin.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: model } });
+    return { model, ok: r.status === 0, lines: r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `${model}: ${l.trim()}`) };
+  };
+  const runs = await Promise.all(['E143', 'E146', 'E147'].map(run));
+  console.log(`the stand-in lens on the native TAKE route: ${runs.map((r) => `${r.model} ${r.ok ? 'ok' : 'FAILED'}`).join(', ')}`);
+  runs.flatMap((r) => r.lines).forEach((x) => console.log('  ', x));
+  bad += runs.filter((r) => !r.ok).length;
+}
+// S-LENS's apertures in the exposure plan, and the plan of the bodies with a built-in lens (test_lensaperture.mjs): its
+// units here, E118, E120, E122, E145, E129 and E132 each in a process of its own
 if (take("the lens apertures in the plan")) {
   const { lensapertureUnits } = await import('../test/test_lensaperture.mjs');
   const run = async (model) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_lensaperture.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: model } });
     return { model, ok: r.status === 0, lines: r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `${model}: ${l.trim()}`) };
   };
-  const rRuns = Promise.all(['E118', 'E120', 'E122'].map(run));
+  const rRuns = Promise.all(['E118', 'E120', 'E122', 'E145', 'E129', 'E132'].map(run));
   const au = await lensapertureUnits();
   const runs = await rRuns;
   console.log(`the lens apertures in the plan: units ${au.checks - au.bad.length}/${au.checks}; ${runs.map((r) => `${r.model} ${r.ok ? 'ok' : 'FAILED'}`).join(', ')}`);
@@ -1342,7 +1665,7 @@ if (take("the page's lens part")) {
   const pu = lenspageUnits();
   const r = await rRun;
   const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
-  console.log(`the page's lens part: units ${pu.checks - pu.bad.length}/${pu.checks}; E118 in Chrome ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  console.log(`the page's lens part: units ${pu.checks - pu.bad.length}/${pu.checks}; E118 in Chrome ${r.status !== 0 ? 'FAILED' : isNotRun(r.stdout.trimEnd().split('\n').at(-1)) ? 'NOT RUN' : 'ok'}`);
   [...pu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += pu.bad.length + (r.status === 0 ? 0 : 1);
 }
@@ -1357,6 +1680,32 @@ if (take("the zoom motor")) {
   [...zu.bad, ...failed.flatMap((r) => (r.stdout + r.stderr).trim().split('\n').map((l) => l.trim()))].forEach((x) => console.log('  ', x));
   bad += zu.bad.length + failed.length;
 }
+// who gets a key on the page, the focused control or the camera (test_webkeys.mjs): its units here, and the node player on
+// E143 with its page in Chrome, real keys and clicks and the page's own self-test, in a process of its own
+if (take("the page's keys")) {
+  const { webkeysUnits } = await import('../test/test_webkeys.mjs');
+  const rRun = spawnPool(process.execPath, [new URL('../test/test_webkeys.mjs', import.meta.url).pathname, '--browser'], { env: { ...process.env } });
+  const pu = webkeysUnits();
+  const r = await rRun;
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => (l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0);
+  console.log(`the page's keys: units ${pu.checks - pu.bad.length}/${pu.checks}; E143 in Chrome ${r.status !== 0 ? 'FAILED' : r.stdout.split('\n').some(isNotRun) ? 'NOT RUN' : 'ok'}`);
+  [...pu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E143: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += pu.bad.length + (r.status === 0 ? 0 : 1);
+}
+// the session as a file (test_sessionlog.mjs): its units here, and on E143 in Chrome the node player's page and the
+// browser player's, each one's Save session given to play.mjs --replay, one after the other in a process of its own
+if (take("the session as a file")) {
+  const { sessionlogUnits } = await import('../test/test_sessionlog.mjs');
+  const u = await sessionlogUnits();
+  console.log(`the session as a file: units ${u.checks - u.bad.length}/${u.checks}`);
+  u.bad.forEach((x) => console.log('  ', x));
+  bad += u.bad.length;
+  for (const host of ['play', 'web']) {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_sessionlog.mjs', import.meta.url).pathname, '--browser', host], { env: { ...process.env } });
+    console.log(`the session as a file, ${host} in Chrome: ${r.status !== 0 ? 'FAILED' : r.stdout.split('\n').some(isNotRun) ? 'NOT RUN' : 'ok'}`);
+    if (r.status !== 0) { (r.stdout + r.stderr).trim().split('\n').forEach((l) => console.log('  ', l)); bad += 1; }
+  }
+}
 // the camera's own screens with a lens asked for against none (test_lensgui.mjs): E118 and E143, a process a walk
 if (take("the camera's screens with a lens asked for")) {
   const { lensguiSession, LENSGUI_MODELS } = await import('../test/test_lensgui.mjs');
@@ -1367,13 +1716,22 @@ if (take("the camera's screens with a lens asked for")) {
     bad += u.bad.length;
   }
 }
-// the OM-5 II's dials, ART and SCN and the viewfinder switch (test_e148.mjs): each case's session in a process of its
-// own
-if (take("the OM-5 II's dials, choice screens and viewfinder")) {
+// the dials of the 13 bodies with S-LENS (test_dials.mjs): each body's sessions, the controls among them, in a process
+// of its own
+if (take("the dials with S-LENS")) {
+  const { DIAL_BODIES } = await import('../test/test_dials.mjs');
+  const rs = await Promise.all(DIAL_BODIES.map((m) => spawnPool(process.execPath, [new URL('../test/test_dials.mjs', import.meta.url).pathname, m])));
+  const failed = rs.flatMap((r, i) => (r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `${DIAL_BODIES[i]}: ${l.trim()}`)));
+  console.log(`the dials with S-LENS: ${rs.filter((r) => r.status === 0).length}/${rs.length} bodies`);
+  failed.forEach((x) => console.log('  ', x));
+  bad += rs.filter((r) => r.status !== 0).length;
+}
+// the OM-5 II's ART and SCN and the viewfinder switch (test_e148.mjs): each case's session in a process of its own
+if (take("the OM-5 II's choice screens and viewfinder")) {
   const { E148_CASES } = await import('../test/test_e148.mjs');
   const rs = await Promise.all(E148_CASES.map((c) => spawnPool(process.execPath, [new URL('../test/test_e148.mjs', import.meta.url).pathname, c], { env: { ...process.env, OM_EMU_MODEL: 'E148' } })));
   const failed = rs.flatMap((r, i) => (r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `${E148_CASES[i]}: ${l.trim()}`)));
-  console.log(`the OM-5 II's dials, choice screens and viewfinder: ${rs.filter((r) => r.status === 0).length}/${rs.length} cases`);
+  console.log(`the OM-5 II's choice screens and viewfinder: ${rs.filter((r) => r.status === 0).length}/${rs.length} cases`);
   failed.forEach((x) => console.log('  ', x));
   bad += rs.filter((r) => r.status !== 0).length;
 }
@@ -1467,6 +1825,60 @@ if (take("the erase in playback")) {
   console.log(`the erase in playback: E143 ${er.checks - er.bad.length}/${er.checks}; ${others.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
   [...er.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += er.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
+// turned pictures in playback (S-IMGPIPE's output directions, docs/hle-gaps/4.8.md 4.8.41): the wizard's Rotate at each
+// UP and after OK, the file's Orientation, a shot taken at roll 52: E143 here, E146 and E147 each in a process of its own
+if (take("turned pictures in playback")) {
+  const { rotateSession, ROTATE_BODIES } = await import('../test/test_playrotate.mjs');
+  const { spawn } = await import('node:child_process');
+  const one = (m) => new Promise((done) => {
+    const c = spawn(process.execPath, [new URL('../test/test_playrotate.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', () => {});
+    c.on('close', (rc) => done([m, rc, out.trim().split('\n')]));
+  });
+  const othersRun = Promise.all(ROTATE_BODIES.map(one)), r = await rotateSession(), others = await othersRun;
+  console.log(`turned pictures in playback: E143 ${r.checks - r.bad.length}/${r.checks}; ${others.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
+// JPEG Edit's Black & White, Sepia and Saturation under camapp 3 (the pipeline block's colour program, docs/hle-gaps/4.8.md
+// 4.8.42): each from a 1616 x 1080 picture to a new file, read back from the card by the independent readers: E143
+// here, E146 and E147 each in a process of its own
+if (take("playback's colour edits")) {
+  const { colourEditSession, COLOUR_EDIT_BODIES } = await import('../test/test_coloredit.mjs');
+  const { spawn } = await import('node:child_process');
+  const one = (m) => new Promise((done) => {
+    const c = spawn(process.execPath, [new URL('../test/test_coloredit.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
+    c.on('close', (rc) => done([m, rc, out.trim().split('\n')]));
+  });
+  const othersRun = Promise.all(COLOUR_EDIT_BODIES.filter((m) => m !== 'E143').map(one));
+  const r = await colourEditSession();
+  const others = await othersRun;
+  console.log(`playback's colour edits: E143 ${r.checks - r.bad.length}/${r.checks}; ${others.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
+// the shooting service ended by PLAY and started again at its return, through the firmware's own start (S-SEQSTANDBY at
+// endShootingService's gate, docs/model-survey.md finding 171), a second and a third picture on the card, and the gate
+// left alone as the control: the eight bodies whose shooting phase is a word, each in a process of its own
+if (take("the shooting service after playback")) {
+  const { shotplayUnits, SHOTPLAY_BODIES } = await import('../test/test_shotplay.mjs');
+  const { spawn } = await import('node:child_process');
+  const one = (m) => new Promise((done) => {
+    const c = spawn(process.execPath, [new URL('../test/test_shotplay.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
+    c.on('close', (rc) => done([m, rc, out.trim().split('\n')]));
+  });
+  const got = [], queue = [...SHOTPLAY_BODIES], units = await shotplayUnits();
+  await Promise.all(Array.from({ length: JOBS }, async () => { while (queue.length) got.push(await one(queue.shift())); }));
+  got.sort((x, y) => SHOTPLAY_BODIES.indexOf(x[0]) - SHOTPLAY_BODIES.indexOf(y[0]));
+  console.log(`the shooting service after playback: units ${units.checks - units.bad.length}/${units.checks}; ${got.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...units.bad, ...got.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += units.bad.length + got.filter(([, rc]) => rc !== 0).length;
 }
 // the playback menu's Erase All (S-MDACTRL's erase all with the picture file API's own call, the DCF edit's ALL_DELETE
 // in FILECLBK): three pictures, one locked by the DCF edit, Erase All through the menu, the card read back by the
@@ -1628,6 +2040,19 @@ if (take("subject frames")) {
   [...su.bad, ...ss.bad, ...se.bad, ...sw.bad, ...sr.bad, ...sa.bad].forEach((x) => console.log('  ', x));
   bad += su.bad.length + ss.bad.length + se.bad.length + sw.bad.length + sr.bad.length + sa.bad.length;
 }
+// the live view after the menu's close, a shot, its rec view and playback, on the composites of a moving scene on the
+// TFT and the EVF: E146 and E147 each in a process of its own, E143 here with its controls (test_lvmenu.mjs)
+if (take("live view after the menu")) {
+  const { lvmenuSession } = await import('../test/test_lvmenu.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_lvmenu.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  const lm = await lvmenuSession(), others = await othersRun;
+  console.log(`live view after the menu: E143 ${lm.checks - lm.bad.length}/${lm.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...lm.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += lm.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // CPU 3's MDET_DL natively with S-DML: the engine's register file without firmware, then a play session on E143 where
 // the chain from mdet_dl_start to dml_start_callback runs at each kind and the register images follow the firmware's
 // tables, the rider is reported and two racers are reported each combined with its helmet; TAKE's message 81 takes
@@ -1667,17 +2092,41 @@ if (take("non-volatile state (S-NVRAM)")) {
   [...nu.bad, ...nv.bad, ...np.bad, ...nh.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += nu.bad.length + nv.bad.length + np.bad.length + nh.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the same on the later bodies, each in a process of its own: a setting kept from the save the body makes (the menu's
+// close, or the power lever's off), M and E restored; one of each store form and save path
+if (take("non-volatile state, later bodies (S-NVRAM)")) {
+  const rs = await Promise.all(['E144', 'E148', 'E139', 'E134', 'E137', 'E142', 'E145', 'E125', 'E130', 'E122'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_nvram.mjs', import.meta.url).pathname, 'body'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  const failed = rs.filter(([, rc]) => rc !== 0);
+  console.log(`non-volatile state, later bodies (S-NVRAM): ${rs.length - failed.length}/${rs.length}`);
+  failed.flatMap(([m, , lines]) => lines.map((l) => `${m}: ${l.trim()}`)).forEach((x) => console.log('  ', x));
+  bad += failed.length;
+}
+// the kept card (src/lab/cardkeep.mjs): bin/play.mjs keeps it by default per model, across a lens change and a killed
+// server; the browser player in OPFS across a reload without notice (Chrome and the .BIN, else named as not run)
+if (take("the kept card")) {
+  const { cardkeepUnits } = await import('../test/test_cardkeep.mjs');
+  const run = spawnPool(process.execPath, [new URL('../test/test_cardkeep.mjs', import.meta.url).pathname, '--host', '--browser'], { env: { ...process.env } });
+  const u = await cardkeepUnits(), r = await run;
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => !isNotRun(l) && ((l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0));
+  console.log(`the kept card: units ${u.checks - u.bad.length}/${u.checks}; the players ${r.status !== 0 ? 'FAILED' : r.stdout.split('\n').some(isNotRun) ? 'ok (in Chrome NOT RUN)' : 'ok'}`);
+  [...u.bad, ...lines].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + (r.status === 0 ? 0 : 1);
+}
 // the creative dial (UI_IN's position switch 0x1906): refused on E143 with its reason; turned through its positions on
-// E147 in a process of its own (the model is fixed when the lab is imported), where each sets the picture-mode family
+// E147 and E122, each in a process of its own (the model is fixed when the lab is imported), where each sets the
+// picture-mode family
 if (take("creative dial")) {
   const { cdialSession } = await import('../test/test_cdial.mjs');
   const rRun = spawnPool(process.execPath, [new URL('../test/test_cdial.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
+  const pRun = spawnPool(process.execPath, [new URL('../test/test_cdial.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E122' } });
   const cd = await cdialSession();
-  const r = await rRun;
-  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0);
-  console.log(`creative dial: E143 ${cd.checks - cd.bad.length}/${cd.checks}; E147 ${r.status === 0 ? 'ok' : 'FAILED'}`);
-  [...cd.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
-  bad += cd.bad.length + (r.status === 0 ? 0 : 1);
+  const rs = [['E147', await rRun], ['E122', await pRun]], failed = rs.filter(([, r]) => r.status !== 0);
+  console.log(`creative dial: E143 ${cd.checks - cd.bad.length}/${cd.checks}; ${rs.map(([m, r]) => `${m} ${r.status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...cd.bad, ...failed.flatMap(([m, r]) => (r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += cd.bad.length + failed.length;
 }
 // the OM-3's still / movie switch (UI_IN's position switch 0x1909, test_smswitch.mjs): refused on E143 with its reason;
 // moved on E147 in a process of its own, where its positions set the movie mode and MODE_ACTION_DIAL (S&Q, movie,
@@ -1691,6 +2140,26 @@ if (take("still / movie switch")) {
   console.log(`still / movie switch: E143 ${sm.checks - sm.bad.length}/${sm.checks}; E147 ${r.status === 0 ? 'ok' : 'FAILED'}`);
   [...sm.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += sm.bad.length + (r.status === 0 ? 0 : 1);
+}
+// the mode dial's names and start position on E118 and E120 (test_dialnames.mjs), each in a process of its own: the
+// names against the firmware's own mode guide at each position
+if (take("mode dial names")) {
+  const bodies = ['E118', 'E120'], rs = await Promise.all(bodies.map((m) => spawnPool(process.execPath, [new URL('../test/test_dialnames.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })));
+  console.log(`mode dial names: ${bodies.map((m, i) => `${m} ${rs[i].status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  rs.forEach((r, i) => { if (r.status !== 0) (r.stdout + r.stderr).trim().split('\n').forEach((l) => console.log('  ', `${bodies[i]}: ${l.trim()}`)); });
+  bad += rs.filter((r) => r.status !== 0).length;
+}
+// the PEN-F's exposure compensation dial (UI_IN's position switch 0x1905, test_compdial.mjs): refused on E143 with its
+// reason; turned through its 19 positions on E122 in a process of its own, where each sets the compensation
+if (take("compensation dial")) {
+  const { compdialSession } = await import('../test/test_compdial.mjs');
+  const rRun = spawnPool(process.execPath, [new URL('../test/test_compdial.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E122' } });
+  const cd = await compdialSession();
+  const r = await rRun;
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0);
+  console.log(`compensation dial: E143 ${cd.checks - cd.bad.length}/${cd.checks}; E122 ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  [...cd.bad, ...(r.status === 0 ? [] : lines.map((l) => `E122: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += cd.bad.length + (r.status === 0 ? 0 : 1);
 }
 // the E-P7's Shortcut button (UI_IN key 0x1224, test_shortcut.mjs): refused on E143 with its reason; on E142 in a
 // process of its own, a press from the shooting screen opens the Colour Profile page
@@ -1732,6 +2201,16 @@ if (take("scripted session")) {
   [...su.bad, ...ss.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += su.bad.length + ss.bad.length + (r.status === 0 ? 0 : 1);
 }
+// the scripted session's touch:, scene:, usb:, hdmi: and second-slot tokens and the pages' rows of the two ports
+// (test_sesstokens.mjs): its units, E143 here, E147 (no second slot) in a process of its own
+if (take("the session's touch, scene and cable tokens")) {
+  const { sessTokenUnits, sessTokenSession } = await import('../test/test_sesstokens.mjs');
+  const rRun = spawnPool(process.execPath, [new URL('../test/test_sesstokens.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
+  const u = sessTokenUnits(), s = await sessTokenSession(), r = await rRun;
+  console.log(`the session's touch, scene and cable tokens: units ${u.checks - u.bad.length}/${u.checks}; E143 ${s.checks - s.bad.length}/${s.checks}; E147 ${r.status === 0 ? 'ok' : 'FAILED'}`);
+  [...u.bad, ...s.bad, ...(r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + s.bad.length + (r.status === 0 ? 0 : 1);
+}
 // the play workload's digest (bin/playperf.mjs against scenarios/session_replay.mjs WORKLOAD_DIGEST, which bin/webgate.mjs
 // holds node's and Chrome's workloads to), whole and in 1 M instruction slices, a process each: a change of a default
 // that moves it re-pins it with its reason
@@ -1742,6 +2221,32 @@ if (take("the play workload's digest")) {
   rs.forEach((r) => { if (r.status !== 0) console.log('  ', r.stderr.trim().split('\n').at(-1)); });
   bad += rs.filter((r) => r.status !== 0).length;
 }
+// the gates of bin/ that are tools of their own (test_gates.mjs): snapshot detours on kernel-5c and osd, with a machine
+// that restores no device as the control; in Chrome, the Worker against node (webgate --quick) and the published site
+if (take("snapshot detours (snapgate)")) {
+  const { snapGate } = await import('../test/test_gates.mjs');
+  const sg = await snapGate();
+  console.log(`snapshot detours (snapgate): ${sg.checks - sg.bad.length}/${sg.checks}`);
+  sg.bad.forEach((x) => console.log('  ', x));
+  bad += sg.bad.length;
+}
+if (take("gates in Chrome (webgate --quick, sitegate)")) {
+  const { chromeGate, chromeGateUnits } = await import('../test/test_gates.mjs');
+  const gu = chromeGateUnits(), wg = await chromeGate('webgate.mjs', ['--quick']), sg = await chromeGate('sitegate.mjs');
+  const say = (r) => (r.not_run ? 'NOT RUN' : r.bad.length ? 'FAILED' : 'ok');
+  console.log(`gates in Chrome: units ${gu.checks - gu.bad.length}/${gu.checks}; webgate --quick ${say(wg)}; sitegate ${say(sg)}`);
+  [...gu.bad, ...wg.bad, ...sg.bad].forEach((x) => console.log('  ', x));
+  [wg, sg].forEach(parts);
+  bad += gu.bad.length + wg.bad.length + sg.bad.length;
+}
+// what did not run, named in the last lines (test/testrun.mjs notRun, verdict), here and in bin/test-all.mjs
+if (take("what did not run, named at the end")) {
+  const { ledgerUnits } = await import('../test/test_ledger.mjs');
+  const lu = ledgerUnits();
+  console.log(`what did not run, named at the end: ${lu.checks - lu.bad.length}/${lu.checks}`);
+  lu.bad.forEach((x) => console.log('  ', x));
+  bad += lu.bad.length;
+}
 // the MCP server (bin/mcp.mjs, host/mcpworker.mjs): its protocol without a camera, then a camera on E143 through it
 if (take("MCP server")) {
   const { mcpUnits, mcpSession } = await import('../test/test_mcp.mjs');
@@ -1751,19 +2256,20 @@ if (take("MCP server")) {
   bad += mu.bad.length + ms.bad.length;
 }
 // the firmware's setting names (test_setnames.mjs): the rule's units, then a session resolving names on E143 here and
-// on E146, E147 and E122 (the 72-byte form) in processes of their own (MODE_MOVIE is 44, E122's MODE_EXPOSE 24, 897's
+// on E146, E147 and E122 (the 72-byte form) in processes of their own, and the ids E130's and E133's own tables
+// confirm (MODE_LANGUAGE 1709; docs/hle-gaps/4.6.md 4.6.28) (MODE_MOVIE is 44, E122's MODE_EXPOSE 24, 897's
 // name the body's, an unknown name refused; each value's own name)
 if (take("setting names")) {
-  const { setnamesUnits, setnamesSession } = await import('../test/test_setnames.mjs');
+  const { setnamesUnits, setnamesChecked, setnamesSession } = await import('../test/test_setnames.mjs');
   const othersRun = Promise.all(['E146', 'E147', 'E122'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_setnames.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
-  const nu = setnamesUnits(), ns = await setnamesSession();
+  const nu = setnamesUnits(), nc = await setnamesChecked(), ns = await setnamesSession();
   const others = await othersRun;
-  console.log(`setting names: units ${nu.checks - nu.bad.length}/${nu.checks}; E143 ${ns.checks - ns.bad.length}/${ns.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
-  [...nu.bad, ...ns.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
-  bad += nu.bad.length + ns.bad.length + others.filter(([, rc]) => rc !== 0).length;
+  console.log(`setting names: units ${nu.checks - nu.bad.length}/${nu.checks}; the ids the bodies' own tables confirm ${nc.checks - nc.bad.length}/${nc.checks}; E143 ${ns.checks - ns.bad.length}/${ns.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...nu.bad, ...nc.bad, ...ns.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += nu.bad.length + nc.bad.length + ns.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // the settings init chain run whole by default (test_setchain.mjs): the rule's units on synthetic and unpacked bodies,
 // then a session with the chain against one with its off switch on E143 here and on E146 and E147 in processes of
@@ -1778,7 +2284,22 @@ if (take("settings init chain")) {
   const others = await othersRun;
   console.log(`settings init chain: units ${cu.checks - cu.bad.length}/${cu.checks}; E143 ${cs.checks - cs.bad.length}/${cs.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
   [...cu.bad, ...cs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  parts(cu);
   bad += cu.bad.length + cs.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
+// the mode dial's B (test_bulb.mjs; docs/hle-gaps/4.3.md 4.3.76): the rule of the exposure module's parameter init on
+// synthetic and unpacked bodies, then on E143 here and on E146 and E147 in processes of their own BULB, LIVE TIME and
+// LIVE COMP selected, BULB's shot held to S2's release, and M's and P's held shots at their own times as its control
+if (take("the mode dial's B (E143, E146, E147)")) {
+  const { bulbUnits, bulbSession } = await import('../test/test_bulb.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_bulb.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  const bu = bulbUnits(), bs = await bulbSession(), others = await othersRun;
+  console.log(`the mode dial's B: the parameter init's rule ${bu.checks - bu.bad.length}/${bu.checks}; BULB held, LIVE TIME and LIVE COMP selected, M and P controls: E143 ${bs.checks - bs.bad.length}/${bs.checks}, ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...bu.bad, ...bs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += bu.bad.length + bs.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // the date prompt's end within a display switch's step (test_promptend.mjs): the event ring the chain's step 10 sizes,
 // the switch on the prompt with it and with its size zeroed, on E143 here and on E146 and E147 in processes of their own
@@ -1826,8 +2347,9 @@ if (take("Caduceus films below the pixels")) {
   const lu = looksUnits();
   const r = await rRun;
   const lines = r ? (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0) : [];
-  console.log(`Caduceus films below the pixels: units ${lu.checks - lu.bad.length}/${lu.checks}; E147 ${r === null ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : r.status === 0 ? 'ok' : 'FAILED'}`);
+  console.log(`Caduceus films below the pixels: units ${lu.checks - lu.bad.length}/${lu.checks}; E147 ${r === null ? 'NOT RUN' : r.status === 0 ? 'ok' : 'FAILED'}`);
   [...lu.bad, ...(r === null || r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  if (r === null) notRun("a release's films on E147", NO_CADUCEUS);
   bad += lu.bad.length + (r === null || r.status === 0 ? 0 : 1);
 }
 // a Caduceus film's look hooks on their outputs (test_lookhooks.mjs): the expectations' units, then, with OM_CADUCEUS,
@@ -1838,8 +2360,9 @@ if (take("Caduceus look hooks on their outputs")) {
   const lu = lookhooksUnits();
   const r = await rRun;
   const lines = r ? (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0) : [];
-  console.log(`Caduceus look hooks on their outputs: units ${lu.checks - lu.bad.length}/${lu.checks}; E147 ${r === null ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : r.status === 0 ? 'ok' : 'FAILED'}`);
+  console.log(`Caduceus look hooks on their outputs: units ${lu.checks - lu.bad.length}/${lu.checks}; E147 ${r === null ? 'NOT RUN' : r.status === 0 ? 'ok' : 'FAILED'}`);
   [...lu.bad, ...(r === null || r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  if (r === null) notRun("a release's films on E147", NO_CADUCEUS);
   bad += lu.bad.length + (r === null || r.status === 0 ? 0 : 1);
 }
 // Caduceus' look code by calls (test_lookcode.mjs): the readers' and the halation definition's units, then, with
@@ -1851,23 +2374,36 @@ if (take("Caduceus look code by calls")) {
   const lu = lookcodeUnits();
   const r = await rRun;
   const lines = r ? (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0) : [];
-  console.log(`Caduceus look code by calls: units ${lu.checks - lu.bad.length}/${lu.checks}; E147 ${r === null ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : r.status === 0 ? 'ok' : 'FAILED'}`);
+  console.log(`Caduceus look code by calls: units ${lu.checks - lu.bad.length}/${lu.checks}; E147 ${r === null ? 'NOT RUN' : r.status === 0 ? 'ok' : 'FAILED'}`);
   [...lu.bad, ...(r === null || r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  if (r === null) notRun("a release's films on E147", NO_CADUCEUS);
   bad += lu.bad.length + (r === null || r.status === 0 ? 0 : 1);
 }
 // E147's still set-up (test_stillsetup.mjs): a shot at each creative-dial position, the constructor the picture mode
 // selects; stock Grainy Film's texture build at S2 on E147 and E143 (S-PIPETEX, S-PROCOPY; the whole NAND from the
-// .BIN); on E143 Grainy Film after a normal shot, chosen by keys on the Super Control Panel, and the control, the raw
-// settings write, which ends in MM's named stall (docs/hle-gaps/4.3.md 4.3.54, 4.3.66); with OM_CADUCEUS, Caduceus'
-// .hook_su run by S2 at COLOR and its Grain route's texture; each in a process of its own
+// .BIN, and the extract); on E143 Grainy Film after a normal shot, chosen by keys on the Super Control Panel, and the
+// control, the raw settings write, which ends in MM's named stall (docs/hle-gaps/4.3.md 4.3.54, 4.3.66); with
+// OM_CADUCEUS, Caduceus' .hook_su run by S2 at COLOR and its Grain route's texture; each in a process of its own
 if (take("E147's still set-up")) {
   const one = (arg, m = 'E147') => spawnPool(process.execPath, [new URL('../test/test_stillsetup.mjs', import.meta.url).pathname, arg], { env: { ...process.env, OM_EMU_MODEL: m } });
   const [r, g, g3, a3, c] = await Promise.all([one('--session'), one('--grain'), one('--grain', 'E143'), one('--grain-after', 'E143'), process.env.OM_CADUCEUS ? one('--caduceus') : null]);
   const lines = (x) => (x.stdout + x.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || x.status !== 0);
-  console.log(`E147's still set-up: dial ${r.status === 0 ? 'ok' : 'FAILED'}; Grainy Film ${g.status === 0 ? 'ok' : 'FAILED'} (E143 ${g3.status === 0 ? 'ok' : 'FAILED'}, after a shot ${a3.status === 0 ? 'ok' : 'FAILED'}); Caduceus ${c === null ? 'SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)' : c.status === 0 ? 'ok' : 'FAILED'}`);
+  console.log(`E147's still set-up: dial ${r.status === 0 ? 'ok' : 'FAILED'}; Grainy Film ${g.status === 0 ? 'ok' : 'FAILED'} (E143 ${g3.status === 0 ? 'ok' : 'FAILED'}, after a shot ${a3.status === 0 ? 'ok' : 'FAILED'}); Caduceus ${c === null ? 'NOT RUN' : c.status === 0 ? 'ok' : 'FAILED'}`);
   [...(r.status === 0 ? [] : lines(r)), ...(g.status === 0 ? [] : lines(g)), ...(c === null || c.status === 0 ? [] : lines(c))].forEach((l) => console.log('  ', `E147: ${l.trim()}`));
   [...(g3.status === 0 ? [] : lines(g3)), ...(a3.status === 0 ? [] : lines(a3))].forEach((l) => console.log('  ', `E143: ${l.trim()}`));
+  if (c === null) notRun("Caduceus' .hook_su at S2 on E147", NO_CADUCEUS);
   bad += (r.status === 0 ? 0 : 1) + (g.status === 0 ? 0 : 1) + (g3.status === 0 ? 0 : 1) + (a3.status === 0 ? 0 : 1) + (c === null || c.status === 0 ? 0 : 1);
+}
+// Grainy Film with the NAND extract every host keeps (test_stillsetup.mjs; docs/hle-gaps/4.8.md 4.8.43): by the
+// camera's own controls on E143, E146 and E147, and E146's texture build as the block above runs E143's and E147's
+if (take("Grainy Film by its controls (E143, E146, E147)")) {
+  const run = (m, arg) => spawnPool(process.execPath, [new URL('../test/test_stillsetup.mjs', import.meta.url).pathname, arg], { env: { ...process.env, OM_EMU_MODEL: m } });
+  const runs = [['E143', '--grain-detent'], ['E146', '--grain-detent'], ['E147', '--grain-detent'], ['E146', '--grain']].map(([m, arg]) => [m, arg, run(m, arg)]);
+  for (const [m, arg, p] of runs) {
+    const r = await p;
+    console.log(`Grainy Film (${m} ${arg}): ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { (r.stdout + r.stderr).trim().split('\n').forEach((l) => console.log('  ', l.trim())); bad += 1; }
+  }
 }
 // H-SHOTALLOC over 20 consecutive pictures (test_shotalloc.mjs): TAKE's shot table and MM's handles left as found
 // after each, on E143, E146 and E147, each in a process of its own; with the session's default white balance
@@ -1882,13 +2418,46 @@ if (take("H-SHOTALLOC over 20 pictures (E143)")) {
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ') || !/^H-SHOTALLOC over/.test(l)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
   }
 }
-// RAW and RAW + JPEG on the card (test_raw.mjs; docs/hle-gaps/4.8.md 4.8.36): the .ORF with the firmware's header and
-// S-RAWFRAME's frame as its uncompressed strip (S-CIC), read back from the card, on E143
+// RAW and RAW + JPEG on the card (test_raw.mjs; docs/hle-gaps/4.8.md 4.8.36, 4.8.39): the .ORF with the firmware's
+// header and S-RAWFRAME's frame as its uncompressed strip (S-CIC), read back from the card, rec_ImgPro_Orf_Result's
+// records as the body's code reads them, and PLAY of a RAW picture from its preview, on E143, E146 and E147
+const rawBody = async (m) => {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_raw.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+  const lines = (r.stdout + r.stderr).trim().split('\n'), sums = lines.filter((l) => /^\S.*: \d+\/\d+$/.test(l));
+  console.log(sums.length ? `${m}: ${sums.join('; ')}` : `RAW and RAW + JPEG on the card (${m}): FAILED`);
+  if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
+};
 if (take("RAW and RAW + JPEG on the card (E143)")) {
-  const r = await spawnPool(process.execPath, [new URL('../test/test_raw.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E143' } });
-  const lines = (r.stdout + r.stderr).trim().split('\n');
-  console.log(lines.find((l) => /^RAW and RAW/.test(l)) ?? 'RAW and RAW + JPEG on the card: FAILED');
-  if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `E143: ${l.trim()}`)); bad += 1; }
+  await rawBody('E143');
+}
+if (take("RAW and RAW + JPEG on the card (E146)")) {
+  await rawBody('E146');
+}
+if (take("RAW and RAW + JPEG on the card (E147)")) {
+  await rawBody('E147');
+}
+// The WB and ISO brackets (test_bracket.mjs; docs/hle-gaps/4.3.md 4.3.70): REC_IMAGE's loop makes a file a frame, their
+// Exif ISO and maker-note WhiteBalanceBracket each frame's own; control: the frame count forced to 1 stops the session
+if (take("the WB and ISO brackets (E143, E146, E147)")) {
+  for (const model of ['E143', 'E146', 'E147']) {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_bracket.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: model } });
+    const lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`${model}: ${lines.find((l) => /^the WB and ISO/.test(l)) ?? 'the WB and ISO brackets: FAILED'}`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
+  }
+}
+// the image engine's job at S2 of a sequential and of an AE bracket (test_dspeng.mjs; docs/hle-gaps/4.6.md 4.6.26): the
+// AF second stage's request from CPU 1, its end through the firmware's handler and callbacks, the first frame's picture
+// and the stop at the series' end, drive 11 on E146 and E147 too; the controls: a single picture asks for none, no unit,
+// no second end of the capture
+if (take("the image engine's AF job at S2 of a sequential (E143, E146, E147)")) {
+  const cases = [...['sequential', 'bracket', 'single', 'no-device', 'no-second-end'].map((c) => ['E143', c]), ['E146', 'sequential'], ['E147', 'sequential']];
+  const runs = cases.map(([m, c]) => [`${m} ${c}`, spawnPool(process.execPath, [new URL('../test/test_dspeng.mjs', import.meta.url).pathname, '--case', c], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  for (const [c, run] of runs) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(lines.find((l) => /^the image engine, /.test(l)) ?? `the image engine, ${c}: FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${c}: ${l.trim()}`)); bad += 1; }
+  }
 }
 // H-SERVSTART over 8 full shots under control camapp 3 (test_servmain.mjs; E143's default, E146 and E147 with camapp
 // 3): SERV_MAIN takes the AF module's four events of each shot, so the fifth and later shots record; its control (the
@@ -1970,24 +2539,26 @@ if (take("the still's stage builders")) {
 }
 // the caduceus-om3 releases (test_caduceus.mjs): the pins' units; with OM_CADUCEUS naming a caduceus-om3 checkout, each
 // release folder's files against its pins and its flow on E147 in processes of their own, under the strict mode with
-// its findings against test/fixtures/caduceus-strict.json (the folders without a flow pin too); without it SKIPPED
+// its findings against test/fixtures/caduceus-strict.json (the folders without a flow pin too); not run without it, and a
+// pinned release the checkout has not is named as not run
 if (take("caduceus-om3 releases")) {
   const { caduceusUnits } = await import('../test/test_caduceus.mjs');
   const cu = caduceusUnits();
-  let rc = 0, lines = ['SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)'];
+  let rc = 0, lines = ['NOT RUN'];
   if (process.env.OM_CADUCEUS) {
     const r = await spawnPool(process.execPath, [new URL('../test/test_caduceus.mjs', import.meta.url).pathname, '--session', '--strict'], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
     rc = r.status;
     lines = (r.stdout + r.stderr).trim().split('\n').map((l) => l.replace(/^caduceus-om3 releases: /, ''));
   }
   console.log(`caduceus-om3 releases: pin units ${cu.checks - cu.bad.length}/${cu.checks}; E147 ${lines[0]}${rc === 0 ? '' : ' FAILED'}`);
-  [...cu.bad, ...lines.slice(1).map((l) => l.trim())].forEach((x) => console.log('  ', x));
+  [...cu.bad, ...lines.slice(1).filter((l) => !isNotRun(l)).map((l) => l.trim())].forEach((x) => console.log('  ', x));
+  if (!process.env.OM_CADUCEUS) notRun('every release', NO_CADUCEUS);
   bad += cu.bad.length + (rc === 0 ? 0 : 1);
 }
 // the field-failure corpus (test_fieldfail.mjs): patched builds that failed on a camera and their fixed builds, the
 // bad one caught and the fixed one passing the same scenario, each build in a process of its own on its case's body;
 // the self-control (a synthetic hook to an unmapped address on E143) always runs, a third-party build missing under
-// $OM_THIRDPARTY is a skip, a case whose capability does not exist yet an xfail
+// $OM_THIRDPARTY is a skip, named as not run, a case whose capability does not exist yet an xfail
 if (take("field-failure corpus")) {
   const { fieldfailUnits, fieldfailTableUnits } = await import('../test/test_fieldfail.mjs');
   const rRun = spawnPool(process.execPath, [new URL('../test/test_fieldfail.mjs', import.meta.url).pathname, '--session']);
@@ -1995,8 +2566,50 @@ if (take("field-failure corpus")) {
   const r = await rRun;
   const lines = (r.stdout + r.stderr).trim().split('\n');
   console.log(`field-failure corpus: units ${fu.checks - fu.bad.length}/${fu.checks}, table ${ft.checks - ft.bad.length}/${ft.checks}; ${(lines[0] ?? '').replace(/^field-failure corpus: /, '')}${r.status === 0 ? '' : ' FAILED'}`);
-  [...fu.bad, ...ft.bad, ...lines.slice(1).map((l) => l.trim())].forEach((x) => console.log('  ', x));
+  [...fu.bad, ...ft.bad, ...lines.slice(1).filter((l) => !isNotRun(l)).map((l) => l.trim())].forEach((x) => console.log('  ', x));
   bad += fu.bad.length + ft.bad.length + (r.status === 0 ? 0 : 1);
+}
+// the firmware's own reset request named (test_verdicts.mjs, src/lab/verdicts.mjs): units, then in a process per body
+// on E143, E144 and E118 the stock flow (none), the watchdog's set called with 0, 10 and 1, and its callers that give 1
+if (take("the firmware's reset request")) {
+  const { verdictUnits } = await import('../test/test_verdicts.mjs');
+  const u = await verdictUnits();
+  const runs = ['E143', 'E144', 'E118'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_verdicts.mjs', import.meta.url).pathname, 'reset'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  console.log(`the firmware's reset request: units ${u.checks - u.bad.length}/${u.checks}`);
+  u.bad.forEach((x) => console.log('  ', x));
+  bad += u.bad.length;
+  for (const [m, run] of runs) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`the firmware's reset request (${m}): ${lines[0].replace(/^verdicts /, '')}${r.status === 0 ? '' : ' FAILED'}`);
+    lines.slice(1).forEach((x) => console.log('  ', x.trim()));
+    bad += r.status === 0 ? 0 : 1;
+  }
+}
+// --cpu-faults report (test_verdicts.mjs nmi, src/lab/nmi.mjs): an injected misaligned load, unmapped load and unknown
+// opcode each end with the firmware's own NMI report, in a process per body: E143, E146, E147, the compact map's E144
+// and E118, whose reporter names no class (every other ported body by OM_EMU_MODEL, by hand)
+if (take("the firmware's NMI report")) {
+  for (const [m, run] of ['E143', 'E146', 'E147', 'E144', 'E118'].map((x) => [x, spawnPool(process.execPath, [new URL('../test/test_verdicts.mjs', import.meta.url).pathname, 'nmi'], { env: { ...process.env, OM_EMU_MODEL: x } })])) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`the firmware's NMI report (${m}): ${lines[0].replace(/^verdicts /, '')}${r.status === 0 ? '' : ' FAILED'}`);
+    if (r.status !== 0) lines.slice(1).forEach((x) => console.log('  ', x.trim()));
+    bad += r.status === 0 ? 0 : 1;
+  }
+}
+// the camera application blocked for good (test_verdicts.mjs blocked, src/lab/appwait.mjs): the watch's units, then a
+// session per body on E143, E140 and E144 with an answer withheld, named and failed, and the same steps without that
+if (take("the camera application blocked")) {
+  const { waitUnits } = await import('../test/test_verdicts.mjs');
+  const u = await waitUnits();
+  console.log(`the camera application blocked: units ${u.checks - u.bad.length}/${u.checks}`);
+  u.bad.forEach((x) => console.log('  ', x));
+  bad += u.bad.length;
+  for (const [m, run] of ['E143', 'E140', 'E144'].map((x) => [x, spawnPool(process.execPath, [new URL('../test/test_verdicts.mjs', import.meta.url).pathname, 'blocked'], { env: { ...process.env, OM_EMU_MODEL: x } })])) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`the camera application blocked (${m}): ${lines[0].replace(/^verdicts /, '')}${r.status === 0 ? '' : ' FAILED'}`);
+    if (r.status !== 0) lines.slice(1).forEach((x) => console.log('  ', x.trim()));
+    bad += r.status === 0 ? 0 : 1;
+  }
 }
 // the E-P7 and E-M1 III cases' shape and their pins against the files present (test_fieldfail_cases.mjs, firmware-free)
 if (take("field-failure cases, E-P7 and E-M1 III")) {
@@ -2015,7 +2628,7 @@ if (take("Fn-type buttons in play")) {
   bad += fk.bad.length;
 }
 // a dial turn at P: the sub dial changes MODE_EXPREV and the shown compensation, the main dial shifts the program, and
-// with +/- held the main dial changes MODE_EXPREV; with S-LENS LLPSW refuses the turn (test_dialcomp.mjs, 4.7.28). The
+// with +/- held the main dial changes MODE_EXPREV; with S-LENS unlocked LLPSW refuses the turn (test_dialcomp.mjs, 4.7.28). The
 // sign from UI_IN's count to the dial step, the factory dial test's names (main the rear dial, sub the front) and the
 // dials at A, S and M (4.7.34); each detent a turn of the dial's encoder channel, IRQ 318's handler and the encoder
 // reader natively (H-ENCINIT, A-ENC-1: the block's model in test_encoder.mjs), H-DIALSTEP's writer the control (4.7.41); the dials in playback, and the dial controls' slots
@@ -2459,8 +3072,9 @@ if (take("the queue bind tables (H-QUEUEBIND)")) {
 if (take("the power manager's later inits (H-PWRLATER)")) {
   const { pwrLaterSession } = await import('../test/test_pwrlater.mjs');
   const pw = await pwrLaterSession();
-  console.log(`the power manager's later inits (H-PWRLATER): ${pw.checks - pw.bad.length}/${pw.checks}${pw.skipped.length ? `, ${pw.skipped.length} SKIPPED` : ''}`);
-  [...pw.bad, ...pw.skipped.map((x) => `SKIPPED ${x}`)].forEach((x) => console.log('  ', x));
+  console.log(`the power manager's later inits (H-PWRLATER): ${pw.checks - pw.bad.length}/${pw.checks}`);
+  pw.bad.forEach((x) => console.log('  ', x));
+  pw.skipped.forEach((x) => notRun('the power manager with H-PWRLATER', x));
   bad += pw.bad.length;
 }
 // the burst-fps delta between E143 and E146 on their unpacked blocks (test_burstfps.mjs;
@@ -2527,7 +3141,7 @@ if (take("host message latency (HTTP, Worker)")) {
     ['browser Worker message latency (E143)', await workerLatencyTests()],
   ]) {
     console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);
-    (r.skipped ?? []).forEach((x) => console.log('   skipped:', x));
+    (r.skipped ?? []).forEach((x) => notRun(label, x));
     r.bad.forEach((x) => console.log('  ', x));
     bad += r.bad.length;
   }
@@ -2570,6 +3184,14 @@ if (take("static ES dependency cycle gate, CPU faults, magnify")) {
     bad += r.bad.length;
   }
 }
+// the gate of src/fw/ports.mjs: every E143 address the lab names has been through bin/port.mjs on every body
+if (take("the address tables' gate")) {
+  const { portGateUnits } = await import('../test/test_portgate.mjs');
+  const r = portGateUnits();
+  console.log(`the address tables' gate (src/fw/ports.mjs): ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // bin/test-pure.mjs's units whose firmware sessions run above but whose firmware-free halves ran only there: the
 // session tool's call token, S-CAMFE's control plane, the second core on a blank image, HALF_AF's rule, and the
 // session CLI's --cpu2 / --camapp / --play-native, the resource-block patch, the live cpu2 op, the browser's URL args,
@@ -2589,6 +3211,7 @@ if (take("test-pure's firmware-free halves")) {
   const { disptaskUnits } = await import('../test/test_disptask.mjs');
   const { cores1Units } = await import('../test/test_cpu1.mjs');
   const { cicUnits } = await import('../test/test_raw.mjs');
+  const { dspengUnits } = await import('../test/test_dspeng.mjs');
   for (const [label, r] of [
     ['session call token units (host/session.mjs)', callTokenUnits()],
     ['S-CAMFE control plane units', camFeUnits()],
@@ -2605,8 +3228,10 @@ if (take("test-pure's firmware-free halves")) {
     ['interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits()],
     ['interrupt routes against E143\'s bytes (src/fw/irqroute.mjs)', irqRouteFirmware()],
     ['the RAW codec\'s register file (S-CIC)', cicUnits()],
+    ['the image engine\'s register file (S-DSPENG)', dspengUnits()],
   ]) {
     console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);
+    parts(r);
     r.bad.forEach((x) => console.log('  ', x));
     bad += r.bad.length;
   }
@@ -2627,6 +3252,7 @@ if (take("firmware facts")) {
   const fa = factsTests();
   console.log(`firmware facts (${fa.models} unpacked main blocks): ${fa.checks - fa.bad.length}/${fa.checks}`);
   fa.bad.forEach((x) => console.log('  ', x));
+  parts(fa);
   bad += fa.bad.length;
 }
 if (take("purity")) {
@@ -2640,5 +3266,4 @@ if (take("purity")) {
   tb.forEach((x) => console.log(`test blocks: ${x}`));
   bad += tb.length;
 }
-console.log(bad ? `FAILED (${bad})` : 'all passed');
-process.exit(bad ? 1 : 0);
+process.exit(verdict(bad, { strict: process.argv.includes('--strict-skips'), quiet: shard !== null }));

@@ -5,7 +5,7 @@
 //   node emu/bin/card.mjs new CARD.omsd [--model CODE] [--size GiB] [--force]
 //   node emu/bin/card.mjs ls CARD.omsd [PATH] [--recursive]
 //   node emu/bin/card.mjs get CARD.omsd DOS/PATH LOCAL|-
-//   node emu/bin/card.mjs put CARD.omsd LOCAL DOS/PATH [--stamp now|YYYY-MM-DDTHH:MM:SS]
+//   node emu/bin/card.mjs put CARD.omsd LOCAL DOS/PATH [--stamp now|YYYY-MM-DDTHH:MM:SS] [--photo]
 //   node emu/bin/card.mjs mkdir CARD.omsd DOS/PATH [--stamp ...]
 //   node emu/bin/card.mjs rm CARD.omsd DOS/PATH
 // new: a blank card (--size GiB: above 32 an SDXC card; default the 8 GiB SDHC card) in a headless play session of the
@@ -15,9 +15,12 @@
 // --force. ls and get read the volume with the independent readers (refs/volume.mjs: refs/fat.mjs, refs/exfat.mjs, as
 // the tests and the player's Card panel do); put, mkdir and rm write it with src/lab/cardfs.mjs (FAT32: 8.3 names
 // only; parent directories made as needed; entries dated 1980-01-01 00:00:00 unless --stamp gives a time: now, or a
-// local time) and save CARD again (a temporary file, then a rename). DOS/PATH takes '/' or '\' and is compared
-// without case. Exit 0; 1 refused or failed (the reason on stderr after 'card.mjs: ': a LOCAL get cannot write, a CARD
-// that cannot be saved, left as it was); 2 a usage error (with the usage line).
+// local time) and save CARD again (a temporary file, then a rename). put --photo: LOCAL is a JPEG for the camera's
+// playback, which shows no picture for a file without an Exif header: one without gets a header (its size, a thumbnail,
+// and --stamp's time as its date), and one the camera would not show in full is refused (host/photo.mjs); DOS/PATH is
+// then a DCF name, as DCIM/100OMSYS/P1010002.JPG. DOS/PATH takes '/' or '\' and is compared without case. Exit 0; 1
+// refused or failed (the reason on stderr after 'card.mjs: ': a LOCAL get cannot write, a CARD that cannot be saved,
+// left as it was); 2 a usage error (with the usage line).
 import fs from 'node:fs';
 import path from 'node:path';
 import { takeModel } from '../host/modelarg.mjs';
@@ -27,6 +30,7 @@ import { cardImage, cardFromImage, cardSectors, SECTOR } from '../src/lab/sdcard
 import { openCardFs, cardDevice, fatStamp, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { mbrPartition } from '../refs/fat.mjs';
+import { cameraPhoto } from '../host/photo.mjs';
 
 const PROG = 'card.mjs';
 const CARD = { name: 'card', positional: true, metavar: 'CARD.omsd' };
@@ -35,7 +39,7 @@ const COMMANDS = {
   new: [CARD, { opt: '--size', type: 'str', metavar: 'GiB' }, { opt: '--force', type: 'flag' }],
   ls: [CARD, { name: 'path', positional: true, required: false, metavar: 'PATH' }, { opt: '--recursive', type: 'flag' }],
   get: [CARD, { name: 'path', positional: true, metavar: 'DOS/PATH' }, { name: 'local', positional: true, metavar: 'LOCAL|-' }],
-  put: [CARD, { name: 'local', positional: true, metavar: 'LOCAL' }, { name: 'path', positional: true, metavar: 'DOS/PATH' }, STAMP],
+  put: [CARD, { name: 'local', positional: true, metavar: 'LOCAL' }, { name: 'path', positional: true, metavar: 'DOS/PATH' }, STAMP, { opt: '--photo', type: 'flag' }],
   mkdir: [CARD, { name: 'path', positional: true, metavar: 'DOS/PATH' }, STAMP],
   rm: [CARD, { name: 'path', positional: true, metavar: 'DOS/PATH' }],
 };
@@ -131,6 +135,14 @@ function cmdWrite(cmd, a) {
   if (cmd === 'put') {
     try { bytes = new Uint8Array(fs.readFileSync(a.local)); } catch (e) { throw new Refused(`${a.local}: cannot read it (${e.code ?? e.message})`); }
   }
+  let photo = null;
+  if (a.photo) {
+    try { photo = cameraPhoto(bytes, a.stamp === undefined ? {} : { date: `${fatDate(stamp.date, stamp.time).replaceAll('-', ':')}:${String((stamp.time & 31) * 2).padStart(2, '0')}` }); } catch (e) {
+      if (e instanceof RangeError) throw new Refused(`${a.local}: ${e.message}`);
+      throw e;
+    }
+    bytes = photo.bytes;
+  }
   const card = readCard(a.card);
   let r;
   try {
@@ -139,7 +151,7 @@ function cmdWrite(cmd, a) {
   } catch (e) { if (e instanceof CardFsError) throw new Refused(`${a.card}: ${e.message}`); throw e; }
   saveCard(a.card, card);
   const made = r.made?.length ? ` (made ${r.made.join(', ')})` : '';
-  process.stdout.write(cmd === 'put' ? `${a.card}: ${r.replaced ? 'replaced' : 'wrote'} ${a.path}, ${r.size} bytes in ${r.clusters} cluster(s)${made}\n`
+  process.stdout.write(cmd === 'put' ? `${a.card}: ${r.replaced ? 'replaced' : 'wrote'} ${a.path}, ${r.size} bytes in ${r.clusters} cluster(s)${made}${photo ? `; a ${photo.width} x ${photo.height} picture, ${photo.sampling}, ${photo.had_exif ? 'its own Exif header kept' : 'an Exif header and a thumbnail put before it'}` : ''}\n`
     : cmd === 'mkdir' ? `${a.card}: ${r.made.length ? `made ${r.made.join(', ')}` : `${a.path} was there`}\n`
       : `${a.card}: deleted ${a.path} (${r.size} bytes, ${r.clusters} cluster(s) free again)\n`);
   return 0;

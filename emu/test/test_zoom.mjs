@@ -26,7 +26,8 @@
 //         let go, it stops; held to the end, 18 mm; a picture there keeps 18 mm; T in playback: no zoom
 //     W (0x000b, EV_PRESS_ZOOMDOWN_KEY) back to 4.5 mm; a focal length asked between two steps, the nearest
 //     the getter at every zoom step: the 21 focal lengths the session read from the firmware's table (play.mjs builtinSteps)
-//     the lens's lever refused as a scene input: the zoom is the keys'; the log replayed
+//     the lens's lever refused as a scene input: the zoom is the keys'; the exposure plan's aperture and the live view at
+//     either end; the log replayed
 //   zoomNative (E143, the 12-50 on the native lens, S-LENSMCU): the plan after the zoom is the one an input made later
 //     gives, by the lever and by the slider, at either end (the lens tells its step up to 100 ms late); the log replayed
 //   node emu/test/test_zoom.mjs [--units] [--session] [--manual] [--builtin] [--native]     (OM_EMU_MODEL: E118 for the first two
@@ -185,6 +186,11 @@ export async function zoomBuiltin() {
   ok(focal() === L.zoom[11] && cam.lens_focal() === L.zoom[11], `9.5 mm asked: ${J([focal(), cam.lens_focal()])}`);
   h.input(scene({ zoom_drive: 1 }));
   ok(/own keys/.test(h.pl.input_error ?? '') && focal() === L.zoom[11], `the lever as a scene input refused: ${J(h.pl.input_error)}`);
+  // the firmware's plan follows the zoom (docs/model-survey.md findings 168 and 175), and so does the live view's frame
+  h.input(scene({ liveview: true, ev: 8, focal_mm: 4.5 })); h.run(100);
+  const wide = [cam.plan.av, h.pl.frame?.[3]];
+  h.input(scene({ focal_mm: 18 })); h.run(100);
+  ok(wide[0] === 530 && cam.plan.av === 1198 && wide[1] && h.pl.frame[3] !== wide[1], `EV 8, 4.5 and 18 mm: the plan's Av 530 and 1198, another frame: ${J([wide, cam.plan.av, h.pl.frame?.[3]])}`);
   h.run(100);
   ok(h.pl.phase === 'running', `the session running: ${h.pl.phase} ${J(h.pl.error)}`);
   const log = JSON.parse(J(h.pl.log)), live = h.seen.map(([inp, ...v]) => [inp.type, inp.id ?? null, ...v]);

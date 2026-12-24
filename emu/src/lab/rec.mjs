@@ -192,8 +192,17 @@
 //               lens and the image size the template's.
 //               Where the rule reads no EXIF set (the E144 family, recFileInline's and the E118 family's versions) it
 //               does not run, and S-EXIFPRM formats the dates natively as it does and sets the zoom ratio 1/1 (I: no
-//               digital zoom), the shooting values the template's 0. Also the record's fields REC_IMAGE
-//               reads (below) that TAKE's fill takes from the settings store, each
+//               digital zoom). There four shooting values are made since 2026-12-23 (exif_values; fact 'exif_shot',
+//               src/fw/facts.mjs exifShot, D for the functions and offsets; docs/model-survey.md finding 175):
+//               ExposureTime and FNumber by the set's own two conversions of Tv and Av, settings 41002 and 41018,
+//               which TAKE's exposure record takes and S-EXPOSE's plan publishes, between the limits TAKE's
+//               shot-record fill takes (TAKE_EXPOSE's shutter range; settings 49418 and 50026, or on a built-in lens
+//               the set's two getters) at the step of setting 35818; ISO by the converter of rec_bracket_after_trig
+//               (S-RECIMAGE runs in its place) on the plan's Sv, setting 50522 (I: on the camera TAKE's state gives the
+//               Sv); FocalLength by the getter TAKE's lens step or, on a built-in lens, the set stores it from. The
+//               file says what the shooting screen shows (X: the 16 bodies, each at two brightnesses). The rest of the
+//               set's values (the lens, the maker notes' exposure and white balance) stay the template's. Also the
+//               record's fields REC_IMAGE reads (below) that TAKE's fill takes from the settings store, each
 //               read natively with the settings read 0x500417da as TAKE's fill reads it (D): the bracket's +38074,
 //               +38076, +38078, +38080 (ids 35217, 38737, 38769, 38785, halfwords) and +38086 (id 40401, a byte), from
 //               0x503bbd26..0x503bbd98, from which rec_bracket_entry (0x5053b1dc) takes the last frame's index
@@ -255,6 +264,8 @@
 //               NoRecord, Free and Dst 0, I: what REC_IMAGE's rec_bracket_update gives Free is not read), and with
 //               Free 0 and Dst 0 REC_FILE replies to the packet's ObjResponse, which no requester owns in the lab
 //               (ObjResponse 0): the reply is taken at REC's reply and answered as sent, as S-RECREQ takes E143's
+//   H-PICSIZE   the lab's picture has the firmware's own size for a picture of 1600 x 1200 at the shot's aspect, not
+//               the request's 5184 x 3888 (RecFile.picture_size; docs/hle-gaps/4.3.md 4.3.69)
 //   S-JPEGENC   the image pipeline's work inside rec_jpeg_exec, where the lab has no image pipeline: the JPEG encode
 //               writes the lab's JPEG stream (src/lab/jpeg.mjs, without its JFIF APP0: SOI, DQT, SOF0, DHT, SOS, the
 //               data, EOI) at Addr + HeaderSize and sets Size (+192; on E146 and E147 the image record's +12) to
@@ -273,7 +284,7 @@
 //               and its length (the primary's), and the lab's thumbnail (thumbStream: the stream reduced to the
 //               thumbnail record's 160 x 120) at that record's address in the header area and its length, so that
 //               Jpeg_Result's own tail writes IFD1's ThumbnailLength and ExifImageWidth / Height (the primary record's
-//               5184 x 3888, the request's, not the stream's 1620 x 1080) into the EXIF record (jpegResultTail reads
+//               5184 x 3888, the request's, not the stream's, H-PICSIZE) into the EXIF record (jpegResultTail reads
 //               the part on each body). The set divides the request's white balance R and B gains by the smaller of its two
 //               G gains (0x505099e0 from 0x50509ac9), which ImageParam copies from the shot record's +37810.. and
 //               REC_PREPRO's rec_precon_wb_exec fills on the camera: 0 here (X, D; with H-RECWB, OM_EMU_REC_WB=on, the
@@ -311,7 +322,8 @@ import { FirmwareError, MEMCPY, runtime, disasm, where } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { K_CFLUSH } from './menu.mjs';
 import { MODEL_INFO, fact, A, isUnmapped } from '../fw/model.mjs';
-import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143 } from '../fw/facts-const.mjs';
+import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143,
+  PIC_SIZES_E143 } from '../fw/facts-const.mjs';
 import { geometry as rawGeometry, rawFrame, thumbGeometry, rawThumb } from './rawframe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { insnLength } from '../core/cpu.mjs';
@@ -381,21 +393,16 @@ const dualFacts = () => fact('dual_slot', DUAL_SLOT_E143);
 // a slot's file type for a JPEG quality: TAKE's fill writes 0 there for a quality other than RAW (4) and TIFF (3) where
 // MODE_RAW is not 1 (D: E143 0x503bbb62, E146 0x503bc48f)
 const TYPE_JPEG = 0, TYPE_RAW = 2, TYPE_RAWJPEG = 5;
-// RAW and RAW + JPEG (docs/hle-gaps/4.8.md 4.8.36), E143's, each address taken through A(): for a shot whose file type
+// RAW and RAW + JPEG (docs/hle-gaps/4.8.md 4.8.36, 4.8.39), E143's, each address taken through A(): for a shot whose file type
 // is 2 or 5 REC_IMAGE's frame runs rec_raw_exec (FileType 3; for 5 as the second frame, after the JPEG's): the header
 // area (rec_raw_make_header's size: S53140 + 166912 and two table sizes) and 33549312 bytes for the strip, the RAW
 // codec started on the Bayer buffer, the image library's request for the embedded pictures, rec_ImgPro_Orf_Result in
 // Jpeg_Result's place, the codec's end, the header.
 //   cic_init    the codec's module init (its unit off, IRQ 280 attached on CPUs 0..3), called at a boot stage the lab
 //               does not run (0x501ea010): H-CICINIT
-//   orf_result  rec_ImgPro_Orf_Result (a0 the packet): the destination records as Jpeg_Result's (ctx + base + size n),
-//               the preview's index at the packet's +304, the thumbnail's at +305 (ORF_FORM, `mov (20,sp),a3; mov
-//               a0,a2; add 304,a3; movbu (a3),d0; add 6688,a2; udfu01 56,d0`: a body with another form is refused)
-//   preview     the record's PreviewImageStart it writes (0x50542f29), and PREVIEW_ROOM the setting whose value is
-//               the preview's room (the copy of the thumbnail's 63488 bytes follows it, 0x505513dc..0x505513fd)
+//   orf_result  rec_ImgPro_Orf_Result (a0 the packet), whose reading of the destination records orfResult() takes from
+//               each body's code: E143's, E146's 0x5052015b and E147's 0x5052f24a
 const RECRAW_E143 = { cic_init: 0x51017051, orf_result: 0x50542E9E };
-const ORF_AT = 0x50, ORF_FORM = [0x5f, 0x14, 0x92, 0xfa, 0xd3, 0x30, 0x01, 0xf0, 0x43, 0xfa, 0xd2, 0x20, 0x1a, 0xf9, 0x14, 0x38];
-const ORF = { prev: 304, thumb: 305, preview: 52224 }, PREVIEW_ROOM = 53140, PREVIEW_CTX = 55;
 const CARD = 1;              // RecordDevice bit 0: the card (0x50540392, 0x50540418)
 const JPEG = 1;              // FileType: the extension and DCF kind tables' index 1 (0x5053fee3; JPG, kind 1)
 const SHOT = 1;              // HandleTarget: TAKE's shot id (I: the lab's one shot; 0x5053a41e accepts 1..117) where
@@ -418,7 +425,7 @@ const CTX = { dcf: 8, fnode: 36, status: 84 }, DCF_STAMP = 16;
 // (the E118 family's file, read at FILECLBK's reply) the DCF block's fnode (the open's back at +24, as E143's, D:
 // src/fw/facts.mjs recFileFrame's record), FILECLBK's message {reply queue, word, code, block} (STORAGE_LIB there)
 // and its reply of a message put back on its queue (src/lab/storage.mjs REQUEUE)
-const DCF_ENTRY = { name: 16, size: 24, cluster: 40 }, DCF_FNODE = 24, MSG = { code: 8, block: 12 }, REQUEUE = 0xFFF0;
+const DCF_ENTRY = { drive: 6, name: 16, size: 24, cluster: 40 }, DCF_FNODE = 24, MSG = { code: 8, block: 12 }, REQUEUE = 0xFFF0;
 const SLICE_MS = 5, LIMIT_MS = 20000, WAI = 4;
 // MM's still allocation asking the same request of a pool whose free count has not moved for this much lab time is a
 // stall (H: a harness limit as LIMIT_MS is, in no stand-in's name; mmRetry below, docs/hle-gaps/4.3.md 4.3.66). A shot
@@ -429,9 +436,15 @@ const MM_STALL_MS = 2000;
 const TAKE_PACKET = 64, TAKE_PACKET_RECORD = 60;
 // a shot table entry's flag for the shot's record (TAKE's allocation 0x503afff1, docs/hle-gaps/4.3.md 4.3.13; D)
 const SHOT_RECORD_FLAG = 4;
+const KIND_MERGE = 11;                 // the shot record's kind byte of an HDR merge's frame (merge_frame)
+
 // the crop areas' {x, y, xden, yden} as the full frame (I, by REC's arithmetic (x + 1) * width / xden - 1): S-EXIFPRM's,
 // and S-AFMKNT's in the AF maker-note fill's place, which writes them on the camera (docs/hle-gaps/4.3.md 4.3.13)
 const AF_AREA = [0, 0, 1, 1];
+// S-EXIFPRM's shooting values where the EXIF set does not run (exif_values): the settings the exposure plan publishes
+// (the property ids 0xa02a, 0xa03a and 0xc55a of src/fw/facts.mjs aePlan), and the Tv of a bulb shot, for which the set
+// stores the measured time instead (its `cmp -32768,d0` before the store src/fw/facts.mjs exifShot reads)
+const SHOT_TV = 41002, SHOT_AV = 41018, SHOT_SV = 50522, TV_BULB = -32768;
 // HeaderSize: rec_jpeg_make_header's (0x5054a5b9), and the header area rec_jpeg_exec reserves before the encode: its
 // buffer's size estimate adds it (0x5054a7b3) and its clear covers it (0x5054986f); the encoder's stream follows it
 // (I). E143's here; each body's is the rule's (jpeg.header: 41984 on E146 and E147 too)
@@ -613,6 +626,44 @@ export function jpegResultTail(img, result) {
   return { packet, start: D(start), resume: D(resume), ctx, base, size, prim, thumb, len, w: img[geo[0] + 2], h: img[geo[1] + 2], zero,
     tags: { thumb: u16(stores[0] + 2), width: u16(stores[2] + 2), height: u16(stores[3] + 2) } };
 }
+// S-JPEGENC's part of rec_ImgPro_Orf_Result (docs/hle-gaps/4.8.md 4.8.36, 4.8.39), read from the body's code (D, E143
+// 0x50542e9e, E146 0x5052015b, E147 0x5052f24a): the destination records are Jpeg_Result's (context + base + size n,
+// the length at +len; raw_facts checks that): the one `add B,a2` before the 51200-byte copy (base: B, 6688, 7444),
+// each index scaled by `udfu01 S,d0` (size: S, 56, 68). The instruction before that add reads the preview's index
+// (prev): `movbu (a3),d0` after `add I,a3` on the packet (E143, I 304), or `movbu (I,a1),d0` on the image record
+// (E146, E147, I 42), whose pointer is the packet's word at W, `add W,a3` (record: W, 180; null on the packet). The
+// first `mov (L,a1),d0` after it is the preview's length (len: L, 36, 48). Then PreviewImageStart, `mov V,d0; mov
+// d0,(T,a0)` (preview: V, 52224; E143 0x50542f29), and the setting that is the preview's room, `mov R,d0; mov 0,a0;
+// call` with the last `mov C,d1` before it (room: R, 53140; room_ctx: C, 55; the copy of the thumbnail's 63488 bytes
+// follows the room, 0x505513dc..0x505513fd). After the 51200-byte copy (`mov 51200,d0; call`, with a `mov d1,d3`
+// between on E146 and E147) the thumbnail's index (thumb): `movbu (I,a0),d0` on the packet (305), `movbu (I,a1),d0` on
+// the record (43). Returns the parts, or {skip: why} where one is not in its form
+export function orfResult(img, fn) {
+  const o0 = (fn - 0x50000000) >>> 0, at = (p, pat) => pat.every((v, k) => v === null || img[p + k] === v);
+  const u16 = (p) => img[p] | img[p + 1] << 8, u32 = (p) => (u16(p) | u16(p + 2) << 16) >>> 0;
+  const no = (why) => ({ skip: `rec_ImgPro_Orf_Result ${h8(fn)}: ${why}` }), ins = [];
+  for (let p = o0; p < o0 + JR_SPAN; p += insnLength(img[p], img[p + 1])) ins.push(p);
+  const copy = ins.findIndex((p, k) => at(p, JR_COPY) && [1, 2].some((n) => img[ins[k + n]] === 0xdd)), head = ins.slice(0, Math.max(copy, 0));
+  if (copy < 0) return no('no 51200-byte copy (mov 51200,d0; call within two)');
+  const bases = head.filter((p) => at(p, [0xfa, 0xd2]));
+  if (bases.length !== 1) return no(`${bases.length} adds of an offset to a2 before the copy, want one`);
+  const base = u16(bases[0] + 2), bi = ins.indexOf(bases[0]), pi = ins[bi - 1], a3 = head.slice(0, bi).filter((p) => at(p, [0xfa, 0xd3]));
+  const rec = at(pi, [0xf8, 0x41]);
+  if (a3.length !== 1 || !(rec || at(pi, [0xf0, 0x43]))) return no('the preview\'s index is neither movbu (a3),d0 after one add I,a3 nor movbu (I,a1),d0');
+  const prev = rec ? img[pi + 2] : u16(a3[0] + 2), record = rec ? u16(a3[0] + 2) : null;
+  const ln = head.find((p) => p > pi && at(p, [0xf8, 0x01]));
+  if (ln === undefined) return no('no load of the preview\'s length (mov (L,a1),d0)');
+  const starts = head.filter((p, k) => k > bi && at(p, [0xfc, 0xcc]) && at(ins[k + 1], [0xfa, 0x10]));
+  if (starts.length !== 1) return no(`${starts.length} constants stored in the EXIF record, want PreviewImageStart alone`);
+  const ri = ins.findIndex((p, k) => k > bi && k < copy && at(p, [0xfc, 0xcc]) && at(ins[k + 1], [0x90, 0x00]) && img[ins[k + 2]] === 0xdd);
+  const d1 = head.filter((p) => p < ins[ri] && img[p] === 0x85).at(-1);
+  if (ri < 0 || d1 === undefined) return no('no read of the preview\'s room (mov R,d0; mov 0,a0; call)');
+  const ti = ins.findIndex((p, k) => k > copy && at(p, rec ? [0xf8, 0x41] : [0xfa, 0x40]));
+  if (ti < 0) return no('no thumbnail index after the copy');
+  const sizes = new Set(ins.filter((p) => p < ins[ti] + 16 && at(p, [0xf9, 0x14])).map((p) => img[p + 2]));
+  if (sizes.size !== 1) return no(`the records' index scaled by ${sizes.size} sizes, want one`);
+  return { prev, thumb: rec ? img[ins[ti] + 2] : u16(ins[ti] + 2), record, base, size: [...sizes][0], len: img[ln + 2], preview: u32(starts[0] + 2), room: u32(ins[ri] + 2), room_ctx: img[d1 + 1] };
+}
 // S-JPEGENC's thumbnail (docs/hle-gaps/4.3.md 4.3.58): the lab's stream reduced to w x h (each sample the stream's
 // nearest, its chroma column's; I: the camera's reduction is the pipeline's, not read) and encoded as the stream is
 // (src/lab/jpeg.mjs, the stream's one DHT segment where it has one, A-JPEGDHT-1), without its JFIF APP0
@@ -644,6 +695,14 @@ export function hookWindow(lab, W, onCall = () => {}) {
 // the rule's facts for this model (E143's given at REC_FILE_E143); throws on a body without them
 const recFacts = () => fact('rec_file', REC_FILE_E143);
 
+// H-PICSIZE (docs/hle-gaps/4.3.md 4.3.69): the size of the picture the lab records: the firmware's own for a picture of
+// its 1600 x 1200 size at the shot's aspect (fact 'pic_sizes', src/fw/facts.mjs picSizes: {u32 aspect, u16 width, u16
+// height}, ended by 128). A size of that table is what playback's edits look a picture up by (E143 0x50be6345, D), and
+// its sides are whole MCUs (16 x 8), as the colour edits' check wants them (0x518a6ae1). The aspect: where REC_IMAGE
+// runs natively the setting TAKE's fill copies to the shot's record (recImageFacts take, the entry ASPECT_FILL;
+// MODE_ASPECT_RATIO), elsewhere S-RECIMAGE's ASPECT. An aspect without a size (10, 17:9) is refused
+const ASPECT_FILL = 5, SIZES_END = 128;
+
 export class RecFile {
   // storage: src/lab/storage.mjs Storage (its session, its fnode and name layouts, the recorder's clock read)
   constructor(storage) {
@@ -669,6 +728,7 @@ export class RecFile {
     this.precon_init = false;      // H-RECPRECON run (H-EXPINIT had not run IMG_PRECON's init)
     this.exif_sets = 0;            // the EXIF set's native runs (S-EXIFPRM, where the rule reads it)
     this.take_fill_runs = 0;       // H-TAKEFILLS' runs
+    this.exif_shot = null;         // the last picture's shooting values where the EXIF set does not run (exif_values)
     this.exif_params = 0;          // S-EXIFPRM's runs (exif_param off TAKE's native still route, where it fills or
                                    // checks the record; on that route it only reads the record TAKE_MAIN filled)
     this.stb_props = false;        // H-STBPROP run (the strobe module's property table filled)
@@ -680,6 +740,7 @@ export class RecFile {
     // TAKE's own fills of the shot (H-TAKEFILLS, where the exposure and the shot are read: fact 'take_fills',
     // src/fw/facts.mjs takeFills)
     this.fills = this.exposure && this.shot ? fact('take_fills', TAKE_FILLS_E143) : null;
+    this.kind_at = null;           // merge_frame's rule (thumbGeometry's reading)
     this.raw = undefined;          // S-RAWFRAME's geometry with H-SHOTALLOC's shot (raw_geometry(): read at first use)
     // H-RECWB with S-RAWTHUMB, and the parameter set natively (with S-RAWFRAME: wb_geometry()) (the session's
     // env.rec_wb, else OM_EMU_REC_WB: 'on' by default since 2026-12-14, 'off' the opt-out, src/lab/play.mjs rec_wb)
@@ -790,17 +851,32 @@ export class RecFile {
     if (!record || lab.kernel.errors.length !== e0) throw new RecError(`H-SHOTALLOC: TAKE's lookup ${h8(T.record.fn)} gives the shot ${id} the record ${h8(record)} (error logs: ${logs()})`);
     return { id, record, flags, entry, ...(app !== null && { app: true }) };
   }
-  // RAW and RAW + JPEG on this body (RECRAW_E143): {cic_init, orf_result}, or {skip: the reason}
+  // whether TAKE filled the shot id's record as a frame of an HDR merge (HDR1, HDR2; docs/hle-gaps/4.3.md 4.3.73): its
+  // kind byte (+38764 on E143, the offset the white-balance step reads it at) is 11, which the shot-record fill writes
+  // where the record's +38118 is neither 0 nor 3 (0x503bc713..0x503bc723); a bracketing series' frames have a still's 0
+  // (X). False where no rule reads the record or the byte
+  merge_frame(id) {
+    if (!this.shot) return false;
+    const lab = this.lab, T = (this.kind_at ??= thumbGeometry(lab.sim));
+    if (T.skip) return false;
+    const record = lab.call(this.shot.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0;
+    return !!record && lab.sim.read(record + T.mode, 1)[0] === KIND_MERGE;
+  }
+  // RAW and RAW + JPEG on this body (RECRAW_E143): {cic_init, orf_result, orf: orfResult's reading}, or {skip: the
+  // reason}
   raw_facts() {
     if (this.recraw === undefined) {
-      const why = (skip) => { this.recraw = { skip }; return this.recraw; }, img = this.lab.image;
+      const why = (skip) => { this.recraw = { skip }; return this.recraw; };
       const none = Object.entries(RECRAW_E143).find(([, a]) => isUnmapped(A(a)));
       if (!this.image) return why('REC_IMAGE does not run natively');
       if (none) return why(`the port places no ${none[0]} (E143 ${h8(none[1])})`);
-      const F = Object.fromEntries(Object.entries(RECRAW_E143).map(([k, a]) => [k, A(a)])), at = F.orf_result - 0x50000000 + ORF_AT;
-      if (!ORF_FORM.every((v, i) => img[at + i] === v)) return why(`rec_ImgPro_Orf_Result ${h8(F.orf_result)} reads its destination records in another form`);
+      const F = Object.fromEntries(Object.entries(RECRAW_E143).map(([k, a]) => [k, A(a)])), O = orfResult(this.lab.image, F.orf_result);
+      if (O.skip) return why(O.skip);
+      // (the records are Jpeg_Result's, through the same image: supplyOrf reads them with its context and offsets)
+      const T = this.jpeg_tail(), rec = this.R.jpeg.image.record?.at ?? null;
+      if (O.base !== T.base || O.size !== T.size || O.len !== T.len || O.record !== rec) return why(`rec_ImgPro_Orf_Result ${h8(F.orf_result)} reads its records at ${O.base} + ${O.size} n, the length at +${O.len}, through ${O.record}, Jpeg_Result at ${T.base} + ${T.size} n, +${T.len}, through ${rec}`);
       if (!this.lab.sim.m.devices.cic) return why('the board has no RAW codec (src/fw/board.mjs cic)');
-      this.recraw = F;
+      this.recraw = { ...F, orf: O };
     }
     return this.recraw;
   }
@@ -959,6 +1035,31 @@ export class RecFile {
     this.ran.add('H-TAKEFILLS');
     return { record };
   }
+  // S-EXIFPRM where the EXIF set does not run: ExposureTime, FNumber, ISO and FocalLength into the block x, by the
+  // firmware's own conversions on the values TAKE's fills take (fact 'exif_shot', src/fw/facts.mjs exifShot; a body
+  // the rule does not read has the fact null and keeps the template's)
+  exif_values(x) {
+    const E = fact('exif_shot', null) ?? null;
+    this.exif_shot = null;
+    if (E === null) return;
+    const lab = this.lab, sim = lab.sim, s16 = (v) => (v << 16) >> 16, call = (fn, regs = null, stack = null) => lab.call(fn, regs, stack, null, 2000000);
+    const setting = (id) => s16(call(E.settings, { d0: id, d1: 0, a0: 0 }).d0);
+    // Tv and Av as TAKE's exposure record takes them, the limits and the step as its shot-record fill does; Sv the
+    // plan's (I: on the camera TAKE's state gives it, src/fw/facts.mjs exifShot)
+    const tv = setting(SHOT_TV), av = setting(SHOT_AV), sv = setting(SHOT_SV), step = setting(E.step);
+    const b = lab.alloc(new Uint8Array(4), 4);
+    call(E.range, { a0: b, a1: b + 2 });
+    const h = sim.read(b, 4), range = [s16(h[0] | h[1] << 8), s16(h[2] | h[3] << 8)], L = E.av.limits;
+    const limits = Array.isArray(L) ? L.map(setting) : [L.open, L.shown].map((fn) => s16(call(fn).d0));
+    const convert = (c, v, [d1, a1]) => { call(c.fn, { a0: x + c.at, d0: v, d1, a1 }, pack('<i', step)); return [sim.u32(x + c.at) >>> 0, sim.u32(x + c.at + 4) >>> 0]; };
+    // (a bulb shot's time is the record's measured one, which the lab does not make: the template's 0/100 stays)
+    const time = tv === TV_BULB ? [0, 100] : convert(E.tv, tv, range), fnumber = convert(E.av, av, limits), iso = call(E.iso.fn, { d0: sv }).d0 & 0xFFFF;
+    if (!time[1] || !fnumber[1]) throw new RecError(`S-EXIFPRM: the conversions of Tv ${tv} and Av ${av} (${h8(E.tv.fn)}, ${h8(E.av.fn)}) left a denominator 0: ${time.join('/')}, ${fnumber.join('/')}`);
+    sim.write(x + E.iso.at, pack('<H', iso));
+    const focal = [call(E.focal.getter).d0 >>> 0, E.focal.den];
+    sim.write(x + E.focal.at, pack('<II', ...focal));
+    this.exif_shot = { tv, av, sv, step, range, limits, time, fnumber, iso, focal };
+  }
   // S-EXIFPRM: the shot's EXIF parameter block (the shot's record where H-SHOTALLOC allocated one, else a block of the
   // lab's); returns its address and the capture's clock record
   exif_param(shot = null) {
@@ -1022,11 +1123,25 @@ export class RecFile {
       lab.call(D.format, { a0: x + D.original, a1: x + X.time, d0: D.code }, null, null, 2000000);
       for (const to of [D.created, D.modified]) lab.call(D.copy, { a0: x + to, a1: x + D.original }, null, null, 2000000);
       if (X.tags.zoom !== null) sim.write(x + X.tags.zoom, pack('<II', 1, 1));
+      this.exif_values(x);
     }
     // StlEnd's free of the exposure record's ring slot (H-TAKEFILLS)
     if (fills) lab.call(this.fills.ring.free, { a0: fills.record }, null, null, 2000000);
     const t = sim.read(x + X.time, 10);
     return { x, clock: { date: [t[0] | t[1] << 8, t[2], t[3], t[4], t[5], t[6]], status: t[8] | t[9] << 8 }, date: this.text(x + D.original, 20), take, exposure };
+  }
+  // H-PICSIZE: [width, height] of the picture the next record is given
+  picture_size() {
+    const lab = this.lab, id = this.image?.take[ASPECT_FILL][0];
+    const aspect = id === undefined ? ASPECT
+      : lab.call(this.image.settings, { d0: id, d1: 0, a0: 0 }, null, null, 2000000).d0 & 0xFF;
+    for (let at = runtime(fact('pic_sizes', PIC_SIZES_E143)), a; (a = lab.sim.u32(at) >>> 0) !== SIZES_END; at += 8) {
+      if (a !== aspect) continue;
+      const wh = lab.sim.u32(at + 4) >>> 0;
+      this.ran.add('H-PICSIZE');
+      return [wh & 0xFFFF, wh >>> 16];
+    }
+    throw new RecError(`H-PICSIZE: the image aspect ${aspect} has no size in the firmware's list`);
   }
   // The picture's file from the lab's JPEG (a JFIF file, src/lab/jpeg.mjs): S-EXIFPRM, then S-RECREQ and REC_IMAGE
   // natively with S-JPEGENC (the E144 family: S-RECIMAGE), then REC_FILE natively. media: the packet's Media, the
@@ -1044,7 +1159,7 @@ export class RecFile {
     const shot = this.shot_alloc();
     // S-RAWFRAME: the shot's Bayer buffer filled with the lab's pattern, before S-EXIFPRM and REC_PREPRO's place
     const raw = shot && this.raw_geometry() ? rawFrame(lab, shot, this.raw) : null;
-    if (raw) for (const n of ['S-RAWFRAME', 'A-RAWFRAME-1']) this.ran.add(n);
+    if (raw && !raw.outside) for (const n of ['S-RAWFRAME', 'A-RAWFRAME-1']) this.ran.add(n);
     // S-RAWTHUMB: the shot's thumbnail, a reduction of S-RAWFRAME's pattern, for REC_PREPRO's white-balance step
     const wb = raw && this.wb_geometry() ? { thumb: rawThumb(lab, shot, this.raw, this.wb.thumb) } : null;
     if (wb) for (const n of ['S-RAWTHUMB', 'A-RAWTHUMB-1']) this.ran.add(n);
@@ -1079,6 +1194,7 @@ export class RecFile {
       if (media !== 0 || media2 !== NO_MEDIA) no(`Media ${media}, Media2 ${media2}: only the first slot alone is read`);
       if (this.raw_facts().skip) no(`not read on this body: ${this.recraw.skip}`);
       if (!raw) no(`S-RAWFRAME is not in use (${this.raw_skip}): no frame to record`);
+      if (raw.outside) no(`the shot's Bayer buffer ${h8(raw.address)} lies outside the CPU's view of the DRAM: no frame written`);
       if (this.raw_pictures === 0) {
         lab.call(this.recraw.cic_init, null, null, null, 2000000);             // H-CICINIT
         this.s.settle('H-CICINIT');
@@ -1103,7 +1219,8 @@ export class RecFile {
       if (P.RecordDevice !== null) put('RecordDevice', '<H', CARD);
       put('FileType', '<B', JPEG);
     }
-    const { header, size, size2 = size } = this.image ? this.image_native(pk, stream, take, exposure, shot, second, !!wb, type) : this.image_lab(pk, stream);
+    const frames = this.image ? this.frames(x) : 1;
+    const { header, size, size2 = size } = this.image ? this.image_native(pk, stream, take, exposure, shot, second, !!wb, type, frames) : this.image_lab(pk, stream);
     if (raw) this.images[this.images.length - 1].raw = raw;
     if (wb) this.images[this.images.length - 1].wb = wb;
     if (shot && !shot.app) this.shot_free(shot);         // (S-TAKEPIC: the application frees its own shot; on E143
@@ -1113,7 +1230,19 @@ export class RecFile {
       const { files, encodes } = this.images.at(-1);
       if (files.length !== encodes.length || files.some((f, i) => f.size !== encodes[i].size)) throw new RecError(`REC_FILE: the files ${JSON.stringify(files)} for the images ${JSON.stringify(encodes)}`);
       this.pictures += 1;
-      return files.map((f, i) => ({ ...f, drive: media, clock, header: encodes[i].header, date }));
+      return files.map((f, i) => ({ ...f, clock, header: encodes[i].header, date }));
+    }
+    // (a bracketed shot: each frame's file on each drive, as registered, in the frames' order; the second drive's is
+    // the frame's second image where the slots' settings differ)
+    if (frames > 1) {
+      const { files, encodes } = this.images.at(-1), drives = media2 === NO_MEDIA ? [media] : [media, media2], per = second ? 2 : 1;
+      const want = Array.from({ length: frames * drives.length }, (_, i) => {
+        const f = Math.floor(i / drives.length), k = i % drives.length;
+        return [drives[k], encodes[f * per + (second ? k : 0)].size];
+      });
+      if (JSON.stringify(files.map((f) => [f.drive, f.size])) !== JSON.stringify(want)) throw new RecError(`REC_FILE: the bracketed shot's files ${JSON.stringify(files)}, want [drive, size] ${JSON.stringify(want)}`);
+      this.pictures += 1;
+      return files.map((f) => ({ ...f, clock, header, date }));
     }
     // the file, from REC_FILE's context of the packet's Media (rec_file_record picks it by Media's value, the second
     // for 1: 0x5053ff29..0x5053ff37, D; its fnode and DCF block, storage.mjs REC's layouts); where rec_make_file keeps
@@ -1188,6 +1317,18 @@ export class RecFile {
       throw new RecError(`REC_FILE: its requests ${JSON.stringify(run.requests.map(([c, v]) => [`0x${c.toString(16)}`, `0x${v.toString(16)}`]))} (want the open, the chain write, the entry and the registration, each answered 0), its allocations ${JSON.stringify(run.allocs)} (want one of ${size} bytes), the file ${JSON.stringify(run.file)}, its reply ${JSON.stringify(run.reply)}`);
     }
   }
+  // The frames REC_IMAGE makes of the shot whose record is x (docs/hle-gaps/4.3.md 4.3.70), as rec_bracket_entry
+  // counts them (0x5053b321..0x5053b382, D; the offsets are fact rec_image's take, whose first five entries are the
+  // bracket test's fields in this order): 1 where the two white-balance brackets (A-B +38074, G-M +38076) are off and
+  // the ISO bracket's count (+38086) is 1, else the product of the A-B count (+38078), the G-M count (+38080) and the
+  // ISO count. RAW + JPEG makes two images of each (its multiplier). A product of 0 is the last index 65535 there
+  frames(x) {
+    const [ab, gm, abs, gms, isos] = this.image.take.map(([, at, n]) => { const b = this.lab.sim.read(x + at, n); return n === 1 ? b[0] : b[0] | b[1] << 8; });
+    if (ab === 0 && gm === 0 && isos === 1) return 1;
+    const n = abs * gms * isos;
+    if (n === 0) throw new RecError(`S-RECREQ: the shot record's bracket fields (A-B ${ab}, G-M ${gm}; the counts ${abs}, ${gms}, ISO ${isos}) give 0 frames, which REC_IMAGE would take as 65536 (docs/hle-gaps/4.3.md 4.3.70)`);
+    return n;
+  }
   // S-RECREQ's post of the packet pk to REC_IMAGE's queue (REC_PREPRO's post; on E146 and E147 REC_RAWNR's),
   // REC_IMAGE's task natively with S-JPEGENC's encode (the lab's stream), REC_FILE natively, S-RECREQ's reply taken;
   // lab time runs until the reply and both tasks wait again. Returns {header, size} as REC_FILE's packet has them at
@@ -1201,7 +1342,10 @@ export class RecFile {
   // each its own packet to REC_FILE (docs/hle-gaps/4.8.md 4.8.36). For the .ORF S-JPEGENC writes the lab's stream as
   // the preview and its reduction as the thumbnail at rec_ImgPro_Orf_Result's entry, which then runs natively; the
   // strip is the firmware's uncompressed copy of the frame, as S-CIC reaches the output limit
-  image_native(pk, stream, take, exposure, shot, two = false, set = false, type = TYPE_JPEG) {
+  // frames: a bracketed shot's count (frames()): the loop makes each frame from the one exposure, with its own file
+  // (each RAW + JPEG frame a JPEG, then an .ORF; each Dual Independent frame both slots' images, SlotNo 0 then 1:
+  // 0x5053dfd2 puts the first slot's settings back at each frame's start), and REC_FILE replies once, for the last
+  image_native(pk, stream, take, exposure, shot, two = false, set = false, type = TYPE_JPEG, frames = 1) {
     const lab = this.lab, sim = lab.sim, R = this.R, J = R.jpeg, P = R.packet.fields, I = this.image, who = 'S-RECREQ';
     const imgpro = lab.sim.m.devices.imgpro, runs0 = imgpro?.runs ?? 0;
     const alive = lab.alloc(new Uint8Array(4), 4);
@@ -1256,14 +1400,15 @@ export class RecFile {
       run.encodes.push({ addr, size: J.header + stream.length, slot: two ? slotNo(at) : null, task: run.task });
     };
     // rec_ImgPro_Orf_Result's preview and thumbnail
-    const kinds = type === TYPE_RAWJPEG ? ['jpeg', 'orf'] : type === TYPE_RAW ? ['orf'] : ['jpeg'], orf = kinds.includes('orf') ? this.recraw : null;
+    const shotKinds = type === TYPE_RAWJPEG ? ['jpeg', 'orf'] : type === TYPE_RAW ? ['orf'] : ['jpeg'], orf = shotKinds.includes('orf') ? this.recraw : null;
+    const kinds = Array.from({ length: frames }, () => shotKinds).flat(), listed = orf || frames > 1;
     const cic = orf ? sim.m.devices.cic : null, cic0 = cic?.runs ?? 0, files = [];
-    const room = orf ? lab.call(I.settings, { d0: PREVIEW_ROOM, d1: PREVIEW_CTX, a0: 0 }, null, null, 2000000).d0 >>> 0 : 0;
+    const room = orf ? lab.call(I.settings, { d0: orf.orf.room, d1: orf.orf.room_ctx, a0: 0 }, null, null, 2000000).d0 >>> 0 : 0;
     const supplyOrf = (at) => {
       const img = image(at), addr = sim.u32(img + M.addr) >>> 0, recs = (sim.u32(img + E.id) + T.ctx + T.base) >>> 0;
       const rec = (k) => { const a = (recs + T.size * sim.read(img + k, 1)[0]) >>> 0; return { at: a, addr: sim.u32(a) >>> 0, w: u16(a + T.w), h: u16(a + T.h) }; };
-      const v = rec(ORF.prev), t = rec(ORF.thumb);
-      if (v.addr !== addr + ORF.preview || stream.length > room) throw new RecError(`S-JPEGENC: the .ORF's preview record ${h8(v.at)} gives the address ${h8(v.addr)}, want Addr ${h8(addr)} + ${ORF.preview}; the stream's ${stream.length} bytes, its room ${room}`);
+      const O = orf.orf, v = rec(O.prev), t = rec(O.thumb);
+      if (v.addr !== addr + O.preview || stream.length > room) throw new RecError(`S-JPEGENC: the .ORF's preview record ${h8(v.at)} gives the address ${h8(v.addr)}, want Addr ${h8(addr)} + ${O.preview}; the stream's ${stream.length} bytes, its room ${room}`);
       const small = t.w && t.h ? thumbStream(stream, t.w, t.h) : null;
       if (!small || t.addr < addr || t.addr + small.length > v.addr) throw new RecError(`S-JPEGENC: the .ORF's thumbnail record ${h8(t.at)} gives ${t.w} x ${t.h} at ${h8(t.addr)}, not a picture before the preview ${h8(v.addr)}`);
       for (const [q, b] of [[v, stream], [t, small]]) { sim.write(q.addr, b); sim.write(q.at + T.len, pack('<I', b.length)); }
@@ -1273,20 +1418,25 @@ export class RecFile {
       run.task = lab.lt.current() === lab.nk.tcb(I.task.id) ? I.task.id : null;
       run.encodes.push({ kind: 'orf', addr, slot: null, task: run.task });
     };
-    const hooked = [I.reply.fn, E.set_call, E.run, E.result, T.start, E.release, ...(set ? [E.set_call + 7] : []), ...(orf ? [orf.orf_result, this.st.f.fileclbk.reply] : [])];
+    const hooked = [I.reply.fn, E.set_call, E.run, E.result, T.start, E.release, ...(set ? [E.set_call + 7] : []), ...(orf ? [orf.orf_result] : []), ...(listed ? [this.st.f.fileclbk.reply] : [])];
     if (orf) {
       lab.hook(orf.orf_result, (h, r) => { const at = r.a0 >>> 0; ours(at, 'rec_ImgPro_Orf_Result'); supplyOrf(at); lab.passthrough(r); }, 'S-JPEGENC');
-      // REC_FILE's files as FILECLBK replies: a directory entry's block (0x5054acea: +16 its name, 8 + 3 characters,
-      // +24 the size, +40 the first cluster), and the one registration of the DCF object (0x5054ae50), whose fnode
-      // holds the folder, the number and the stamp of them all: RAW + JPEG is one object of two files
+    }
+    if (listed) {
+      // REC_FILE's files as FILECLBK replies: a directory entry's block (0x5054acea: +6 its drive (X), +16 its name, 8 +
+      // 3 characters, +24 the size, +40 the first cluster), and the one registration of the DCF object (0x5054ae50),
+      // whose fnode holds the folder, the number and the stamp of them all: RAW + JPEG is one object of two files, each
+      // frame of a bracketed shot an object of its own. On two cards both entries come before both registrations (X),
+      // so an entry goes to the registration of its drive
       const C = this.st.f.rec.codes, entries = [];
       lab.observe(this.st.f.fileclbk.reply, (l, r) => {
         const msg = r.a0 >>> 0, code = sim.u32(msg + MSG.code) >>> 0, blk = sim.u32(msg + MSG.block) >>> 0;
         if ((r.d0 & 0xFFFF) !== 0) return;
-        if (code === C.entry) entries.push({ name: this.text(sim.u32(blk + DCF_ENTRY.name) >>> 0, 11), size: sim.u32(blk + DCF_ENTRY.size) >>> 0, cluster: sim.u32(blk + DCF_ENTRY.cluster) >>> 0 });
+        if (code === C.entry) entries.push({ drive: u16(blk + DCF_ENTRY.drive), name: this.text(sim.u32(blk + DCF_ENTRY.name) >>> 0, 11), size: sim.u32(blk + DCF_ENTRY.size) >>> 0, cluster: sim.u32(blk + DCF_ENTRY.cluster) >>> 0 });
         if (code !== C.register) return;
-        const f = this.dcf_file(sim.u32(blk + DCF_FNODE) >>> 0, blk, `the registration's block ${h8(blk)}`);
-        for (const e of entries.splice(0)) files.push({ ...f, path: `${f.path.slice(0, f.path.lastIndexOf('\\') + 1)}${e.name.slice(0, 8)}.${e.name.slice(8)}`, size: e.size, cluster: e.cluster });
+        const drive = u16(blk + this.st.rec_layout().drive), f = { ...this.dcf_file(sim.u32(blk + DCF_FNODE) >>> 0, blk, `the registration's block ${h8(blk)}`, drive), drive };
+        for (const e of entries.filter((x) => x.drive === drive)) files.push({ ...f, path: `${f.path.slice(0, f.path.lastIndexOf('\\') + 1)}${e.name.slice(0, 8)}.${e.name.slice(8)}`, size: e.size, cluster: e.cluster });
+        entries.splice(0, entries.length, ...entries.filter((x) => x.drive !== drive));
       }, 'obs-rec-fileclbk');
     }
     // the firmware's error logs from the post to the parameter set's call (ImageParam's sources, docs/hle-gaps/4.3.md
@@ -1379,27 +1529,29 @@ export class RecFile {
     const record = { task: run.task, encoded: run.encoded, steps, results: run.results, errlog: run.errlog, reply: y, alive: sim.u32(alive) >>> 0, fills: fills.map((f) => ({ mode: f.mode, dst: f.dst, bytes: f.bytes, rows: f.rows, value: f.value })), take, exposure,
       shot: shot && { id: shot.id, record: shot.record, flags: shot.flags, entry: shot.entry } };
     this.images.push(record);
-    // one encode, or two with SlotNo 0 then 1 (the second image's Addr and Size the packet's BuffAddrDoubleSlot and
-    // BuffSizeDoubleSlot at REC_FILE's reply), each in REC_IMAGE's task
-    if (orf) return this.image_orf(record, run, kinds, files, stream, set, cic.log.filter((c) => c.n > cic0));
-    const n = two ? 2 : 1, [e1, e2] = run.encodes;
-    record.encodes = run.encodes;
-    const second = !two || (e1?.slot === 0 && e2?.slot === 1 && y.addr2 === e2.addr && y.size2 === y.header + stream.length && e2.addr !== e1.addr);
+    record.encodes = run.encodes; record.frames = frames;
+    if (listed) record.files = files;
+    // one encode a frame, or two with SlotNo 0 then 1 (the second image's Addr and Size the packet's BuffAddrDoubleSlot
+    // and BuffSizeDoubleSlot at REC_FILE's reply), each in REC_IMAGE's task; the reply is the last frame's
+    if (orf) return this.image_orf(record, run, kinds, stream, set, cic.log.filter((c) => c.n > cic0));
+    const per = two ? 2 : 1, n = per * frames, [e1, e2] = run.encodes.slice(-per);
+    const second = !two || (run.encodes.length === n && run.encodes.every((e, i) => e.slot === i % 2) && y.addr2 === e2.addr && y.size2 === y.header + stream.length && e2.addr !== e1.addr);
     if (run.encoded !== n || run.results.length !== n || run.set !== n || (set && (run.set_status.length !== n || run.set_status.some((v) => v !== 0))) || run.run !== n || !run.id || run.id !== run.handle || run.released !== n || run.encodes.some((e) => e.task !== I.task.id) || y.status !== 0 || y.header !== J.header || y.addr !== e1?.addr || y.size !== y.header + stream.length || !second || record.alive !== 0) {
       throw new RecError(`${who}: REC_IMAGE encoded ${run.encoded} times (want ${n})${run.task === I.task.id ? ' in its task' : ''} (S-JPEGENC's steps ${JSON.stringify(steps)}, the encodes ${JSON.stringify(run.encodes)}), REC_FILE replied status 0x${y.status.toString(16)}, HeaderSize ${y.header}, BuffAddr1 ${h8(y.addr)}, BuffSize1 ${y.size}${two ? `, BuffAddrDoubleSlot ${h8(y.addr2)}, BuffSizeDoubleSlot ${y.size2}` : ''} (the stream ${stream.length} bytes), pAlive ${record.alive}`);
     }
     return { header: y.header, size: y.size, ...(two && { size2: y.size2 }) };
   }
-  // image_native's end for RAW and RAW + JPEG: each frame encoded in its order in REC_IMAGE's task, one codec run on
-  // the shot's Bayer buffer into the .ORF's strip, answered with the limit, and REC_FILE's one reply (Free, the last
+  // image_native's end for RAW and RAW + JPEG: each frame encoded in its order in REC_IMAGE's task, one codec run an
+  // .ORF on the shot's Bayer buffer into its strip, answered with the limit, and REC_FILE's one reply (Free, the last
   // frame's) for the .ORF: its header area up to the strip and the strip's bytes. Returns {header, size} of the .ORF
-  image_orf(record, run, kinds, files, stream, set, codec) {
-    const n = kinds.length, y = run.reply, J = this.R.jpeg, I = this.image, last = run.encodes.at(-1), c = codec[0], who = 'S-RECREQ';
-    record.encodes = run.encodes; record.files = files; record.codec = codec;
+  image_orf(record, run, kinds, stream, set, codec) {
+    const n = kinds.length, y = run.reply, J = this.R.jpeg, I = this.image, last = run.encodes.at(-1), who = 'S-RECREQ';
+    const orfs = run.encodes.filter((e) => e.kind === 'orf');
+    record.codec = codec;
     for (const e of run.encodes) if (e.kind !== 'orf') { e.kind = 'jpeg'; e.header = J.header; }
-    if (last && c) { last.header = c.dst - last.addr; last.size = last.header + c.limit; }
+    orfs.forEach((e, i) => { const c = codec[i]; if (c) { e.header = c.dst - e.addr; e.size = e.header + c.limit; } });
     if (run.encodes.map((e) => e.kind).join() !== kinds.join() || run.encodes.some((e) => e.task !== I.task.id) || run.results.length !== n || run.set !== n || (set && (run.set_status.length !== n || run.set_status.some((v) => v !== 0)))
-      || run.run !== n || run.released !== n || codec.length !== 1 || y.status !== 0 || y.addr !== last.addr || y.header !== last.header || y.size !== last.size || record.alive !== 0) {
+      || run.run !== n || run.released !== n || codec.length !== orfs.length || y.status !== 0 || y.addr !== last.addr || y.header !== last.header || y.size !== last.size || record.alive !== 0) {
       throw new RecError(`${who}: REC_IMAGE made the images ${JSON.stringify(run.encodes)} (want ${kinds.join(', ')}; S-JPEGENC's steps ${JSON.stringify(record.steps)}), the RAW codec's runs ${JSON.stringify(codec)}, REC_FILE's reply ${JSON.stringify(y)}, pAlive ${record.alive}`);
     }
     return { header: y.header, size: y.size };
@@ -1490,7 +1642,7 @@ export class RecFile {
 // that only where the application's start ran it (take.mjs bring_up, take_still). On TAKE's native route the shot and
 // its fills are the application's and TAKE_MAIN's, so H-SHOTALLOC, H-TAKEFILLS and S-EXIFPRM are not in the list
 // (docs/hle-gaps/4.3.md 4.3.55, 4.3.67)
-export const REC_STAND_INS = ['H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
+export const REC_STAND_INS = ['H-PICSIZE', 'H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
   'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'S-RECIMAGE', 'S-JPEGENC',
   'H-CICINIT', 'S-CIC', 'A-CIC-1'];
 // The ones that ran (src/lab/player.mjs's list); before: those of the player's earlier sessions, whose pictures the

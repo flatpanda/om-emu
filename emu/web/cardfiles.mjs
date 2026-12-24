@@ -12,6 +12,7 @@ import { decodeJpeg } from '../refs/jpeg.mjs';
 import { RefError, ValueError } from '../refs/errors.mjs';
 import { ycc_to_rgb } from '../src/lab/display.mjs';
 import { bytesBase64 } from '../src/util/bytes.mjs';
+import { cardFromImage, cardSectors } from '../src/lab/sdcard.mjs';
 
 // the listing's bounds: directories below the root it walks into, entries it lists; the largest file read whole
 const LIST_DEPTH = 4, LIST_MAX = 2000, FILE_MAX = 16 << 20;
@@ -69,6 +70,22 @@ export function cardList(read) {
     return { volume: { type: vol.type, label: vol.label.trimEnd(), start: vol.start, clusters: vol.clusters, cluster_bytes: vol.spc * vol.bps,
       free_bytes: free === null ? null : free * vol.spc * vol.bps }, files, truncated };
   });
+}
+
+// A kept card from its saved bytes (src/lab/sdcard.mjs cardImage), for the hosts that keep it (host/card.mjs,
+// web/worker.mjs): refused, with where it is kept, when the bytes are no whole card image, when its capacity is not the
+// one asked for (sectors; null: any), or when it holds something the readers find no whole volume in: the firmware
+// would take such a card as unformatted and format it, and the pictures on it are the user's. A blank card is taken.
+export function keptCardOf(bytes, where, sectors = null) {
+  let card;
+  try { card = cardFromImage(bytes); } catch (e) { throw new Error(`the kept card ${where} is damaged: ${e.message}`); }
+  const gib = (n) => `${+(n / cardSectors(1)).toFixed(2)} GiB`;
+  if (sectors !== null && card.sectors !== sectors) throw new Error(`the kept card ${where} is a card of ${gib(card.sectors)}, and the size asked for is ${gib(sectors)}`);
+  if (card.data.size) {
+    const why = cardList((lba, count) => card.read(lba, count)).error;
+    if (why) throw new Error(`the kept card ${where} holds no file system that can be read: ${why}`);
+  }
+  return card;
 }
 
 // One file's bytes as base64 (the hosts' messages are JSON): {path, name, size, base64}, or {error} (no such file, a

@@ -174,6 +174,12 @@ export function exposureOf(scene) {
   return { shutter_s: t, aperture: N, iso, exposure, ev_offset: ev, clipped: ev < -2 ? 'under' : ev > 2 ? 'over' : null };
 }
 
+// An exposure from the camera's APEX codes (Tv and Sv in 1/256, Av in 1/256 of a step of F^2): { shutter_s, aperture, iso }
+export const apexExposure = (tv, av, sv) => ({ shutter_s: 2 ** (-tv / 256), aperture: 2 ** (av / 512), iso: 3.125 * 2 ** (sv / 256) });
+
+// The shutter time that puts mid-grey at mid-grey at an aperture and ISO, held to the live view's range
+export const meteredShutter = (scene, N, iso) => clamp(N * N / (2 ** scene.ev * iso / 100), ...LIVE_VIEW_SHUTTER);
+
 // The lens as it is used: the f-number of the exposure in use (the camera's in auto once it has planned).
 const lensInUse = (scene) => ({ ...scene.lens, aperture: exposureOf(scene).aperture });
 // The circle of confusion of a layer at z (m), in mm on the sensor.
@@ -187,8 +193,10 @@ export function cocMm(lens, z) {
 // than return arrays: renderFrame calls them once per pixel per layer.
 const hash = (x) => { let h = Math.imul(x | 0, 0x9E3779B1) ^ 0x85EBCA6B; h = Math.imul(h ^ (h >>> 15), 0x2C1B3C6D); return ((h ^ (h >>> 13)) >>> 0) / 4294967296; };
 const put = (o, r, g, b, a) => { o[0] = r; o[1] = g; o[2] = b; o[3] = a; };
-const ring = (X, Y, cx, cy, r0, r1) => { const d = Math.hypot(X - cx, Y - cy); return d < r1 && d > r0; };
-const PATTERNS = {
+// (Math.hypot, slow, only inside the circle's square: a hypotenuse is no shorter than a side)
+const disc = (dx, dy, r) => Math.abs(dx) < r && Math.abs(dy) < r && Math.hypot(dx, dy) < r;
+const ring = (X, Y, cx, cy, r0, r1) => { const dx = X - cx, dy = Y - cy; return disc(dx, dy, r1) && Math.hypot(dx, dy) > r0; };
+export const PATTERNS = {
   sky(X, Y, o) {
     const hill = 18 * Math.sin(X / 37) + 9 * Math.sin(X / 13 + 1.7) - 6;
     if (Y < hill) return put(o, 0.18, 0.32 + 0.06 * Math.sin(X / 5), 0.12, 1);
@@ -217,7 +225,7 @@ const PATTERNS = {
   rider(X, Y, o) {
     if (ring(X, Y, -0.55, -1.25, 0.29, 0.35) || ring(X, Y, 0.55, -1.25, 0.29, 0.35)) return put(o, 0.08, 0.08, 0.08, 1);   // the wheels
     if (Math.abs(Y + 0.85) < 0.04 && Math.abs(X) < 0.55) return put(o, 0.75, 0.15, 0.1, 1);
-    if (Math.hypot(X - 0.05, Y - 0.15) < 0.14) return put(o, 0.85, 0.7, 0.55, 1);
+    if (disc(X - 0.05, Y - 0.15, 0.14)) return put(o, 0.85, 0.7, 0.55, 1);
     if (Math.abs(X + 0.05) < 0.17 && Y > -0.85 && Y < 0.02) return put(o, 0.15, 0.35, 0.75, 1);
     if (Y < -1.6) return put(o, 0.32, 0.3, 0.28, 1);
     put(o, 0, 0, 0, 0);
@@ -225,7 +233,7 @@ const PATTERNS = {
   // a motorcycle with its rider, side on: two tyres, the fairing, the rider's suit and helmet (its visor dark)
   racer(X, Y, o) {
     if (ring(X, Y, -0.7, -1.28, 0.2, 0.32) || ring(X, Y, 0.7, -1.28, 0.2, 0.32)) return put(o, 0.06, 0.06, 0.06, 1);      // the tyres
-    if (Math.hypot(X - 0.22, Y + 0.12) < 0.15) return Y > -0.15 && Y < -0.06 && X > 0.24 ? put(o, 0.08, 0.08, 0.1, 1) : put(o, 0.92, 0.92, 0.9, 1);
+    if (disc(X - 0.22, Y + 0.12, 0.15)) return Y > -0.15 && Y < -0.06 && X > 0.24 ? put(o, 0.08, 0.08, 0.1, 1) : put(o, 0.92, 0.92, 0.9, 1);
     if ((X / 0.75) ** 2 + ((Y + 0.98) / 0.24) ** 2 < 1) return put(o, 0.9, 0.55, 0.08, 1);
     if (Math.abs(X + 0.05) < 0.2 && Y > -0.85 && Y < -0.26) return put(o, 0.12, 0.15, 0.4, 1);
     if (Y < -1.6) return put(o, 0.32, 0.3, 0.28, 1);
@@ -246,91 +254,235 @@ const PATTERNS = {
   },
 };
 
-// Separable box blur of radius r (pixels, fractional by blending) along x or y of a float plane, in place.
-function boxBlur(src, w, h, r, axis, tmp) {
-  if (r < 0.5) return;
-  const ri = Math.floor(r), frac = r - ri, n = axis === 0 ? w : h, lines = axis === 0 ? h : w;
-  const step = axis === 0 ? 1 : w, lstep = axis === 0 ? w : 1;
-  const norm = 1 / (2 * r + 1);
-  for (let l = 0; l < lines; l++) {
-    const base = l * lstep;
-    for (let i = 0; i < n; i++) tmp[i] = src[base + i * step];
-    // running sum over [i - ri, i + ri] with the edge pixels repeated, plus frac of the two next ones
-    const at = (i) => tmp[i < 0 ? 0 : i >= n ? n - 1 : i];
-    let sum = 0;
-    for (let k = -ri; k <= ri; k++) sum += at(k);
-    for (let i = 0; i < n; i++) {
-      src[base + i * step] = (sum + frac * (at(i - ri - 1) + at(i + ri + 1))) * norm;
-      sum += at(i + ri + 1) - at(i - ri);
+// Where a pattern can be opaque: rectangles [X0, Y0, X1, Y1] (m, the pattern's coordinates, a centimetre wider than the
+// shapes above) outside which it is transparent, so renderFrame does not ask it there. None: opaque everywhere.
+const INF = Infinity, GROUND = [-INF, -INF, INF, -1.6];
+export const EXTENTS = {
+  trees: [[-INF, -1.61, INF, 3.73]],
+  post: [[0.12, -1.01, 0.58, 0.31]],
+  rider: [[-0.91, -1.61, 0.91, 0.3], GROUND],
+  racer: [[-1.03, -1.61, 1.03, 0.04], GROUND],
+  ball: [[-0.12, -0.32, 0.12, -0.08]],
+};
+
+// Separable box blur of radius r >= 0.5 (pixels, fractional by blending) of a w x h float plane, src into dst: along x
+// (blurX) or y (blurY), the edge pixels repeated. Per line: sum the running sum over [i - ri, i + ri], plus frac of the
+// two next ones. A line's operations and their order are fixed (the frames are pinned by their bytes); blurY keeps one
+// sum per column and goes row by row, for the cache.
+function blurX(src, dst, w, h, r) {
+  const ri = Math.floor(r), frac = r - ri, norm = 1 / (2 * r + 1), last = w - 1;
+  const lo = Math.min(ri, w), hi = Math.max(lo, w - ri - 1);      // between them both taps lie inside the line
+  for (let y = 0, o = 0; y < h; y++, o += w) {
+    let sum = 0, a = src[o];                                      // a: the tap at i - ri - 1
+    for (let k = -ri; k <= ri; k++) sum += src[o + (k < 0 ? 0 : k > last ? last : k)];
+    for (let i = 0; i < lo; i++) {
+      const b = src[o + Math.min(i + ri + 1, last)], c = src[o];
+      dst[o + i] = (sum + frac * (a + b)) * norm;
+      sum += b - c; a = c;
+    }
+    for (let i = lo; i < hi; i++) {
+      const b = src[o + i + ri + 1], c = src[o + i - ri];
+      dst[o + i] = (sum + frac * (a + b)) * norm;
+      sum += b - c; a = c;
+    }
+    const b = src[o + last];
+    for (let i = hi; i < w; i++) {
+      const c = src[o + i - ri];
+      dst[o + i] = (sum + frac * (a + b)) * norm;
+      sum += b - c; a = c;
     }
   }
 }
+function blurY(src, dst, w, h, r, sums) {
+  const ri = Math.floor(r), frac = r - ri, norm = 1 / (2 * r + 1), last = h - 1;
+  const row = (y) => (y < 0 ? 0 : y > last ? last : y) * w;
+  sums.fill(0, 0, w);
+  for (let k = -ri; k <= ri; k++) { const o = row(k); for (let x = 0; x < w; x++) sums[x] += src[o + x]; }
+  for (let y = 0, o = 0; y < h; y++, o += w) {
+    const a = row(y - ri - 1), b = row(y + ri + 1), c = row(y - ri);
+    for (let x = 0; x < w; x++) {
+      const vb = src[b + x], sum = sums[x];
+      dst[o + x] = (sum + frac * (src[a + x] + vb)) * norm;
+      sums[x] = sum + (vb - src[c + x]);
+    }
+  }
+}
+
+// renderFrame's buffers, kept between frames: the composite R, G, B, five planes (a layer's r, g, b, opacity and the
+// blur's other side), a line of sums, columns and noise. And the blurred planes of the layers that stand still, by the
+// layer's place in the stack: such a layer is drawn again only when its key (all it is drawn from) changes.
+let buf = null;
+const still = [];
+function buffers(w, h) {
+  if (buf === null || buf.w !== w || buf.h !== h) {
+    const f32 = () => new Float32Array(w * h);
+    buf = { w, h, R: f32(), G: f32(), B: f32(), planes: [f32(), f32(), f32(), f32(), f32()], line: new Float64Array(w), noise: new Float64Array(w) };
+  }
+  return buf;
+}
+// One layer drawn and blurred: { x0, y0, cw, ch, planes } with planes r, g, b, opacity of cw x ch pixels at (x0, y0), or
+// null where nothing of it is in the frame. The box is where the pattern can be opaque plus the blur's reach, at each
+// pass its radius and one more pixel. Left of and above the box every plane is 0. Right of and below it the planes go
+// on as the box's last column and row: a running sum past the last opaque pixel keeps its rounding error, a constant
+// (often 0), and so does all that is blurred from it. So the blur of the box with its edges repeated is the blur of the
+// whole frame, bit for bit. The bottom layer (whole: true) takes the whole frame.
+function drawLayer(layer, whole, w, h, mPerPx, shift, blurR, smearR) {
+  const { planes, line } = buf, pat = PATTERNS[layer.pattern], px = new Float64Array(4);
+  // wrap moving layers so they keep crossing the frame
+  const span = w * mPerPx * 1.25;
+  for (let x = 0; x < w; x++) {
+    let X = (x - w / 2) * mPerPx - shift;
+    if (layer.speed) X = ((X % span) + span * 1.5) % span - span / 2;
+    line[x] = X;
+  }
+  const boxes = [];
+  let x0 = w, y0 = h, x1 = 0, y1 = 0;
+  for (const [X0, Y0, X1, Y1] of EXTENTS[layer.pattern] ?? [[-INF, -INF, INF, INF]]) {
+    let xa = 0, xb = w, ya = 0, yb = h;
+    while (xa < w && !(line[xa] >= X0 && line[xa] <= X1)) xa++;
+    while (xb > xa && !(line[xb - 1] >= X0 && line[xb - 1] <= X1)) xb--;
+    while (ya < h && (h / 2 - ya) * mPerPx > Y1) ya++;
+    while (yb > ya && (h / 2 - (yb - 1)) * mPerPx < Y0) yb--;
+    if (xa >= xb || ya >= yb) continue;
+    boxes.push([xa, ya, xb, yb]);
+    x0 = Math.min(x0, xa); y0 = Math.min(y0, ya); x1 = Math.max(x1, xb); y1 = Math.max(y1, yb);
+  }
+  if (whole) { x0 = y0 = 0; x1 = w; y1 = h; }
+  if (x0 >= x1) return null;
+  const reach = (r) => (r < 0.5 ? 0 : Math.floor(r) + 1), my = 3 * reach(blurR) + 1, mx = my + reach(smearR);
+  x0 = Math.max(0, x0 - mx); y0 = Math.max(0, y0 - my); x1 = Math.min(w, x1 + mx); y1 = Math.min(h, y1 + my);
+  const cw = x1 - x0, ch = y1 - y0, [lr, lg, lb, la] = planes;
+  for (const p of [lr, lg, lb, la]) p.fill(0, 0, cw * ch);
+  for (const [xa, ya, xb, yb] of boxes) {
+    for (let y = ya; y < yb; y++) {
+      const Y = (h / 2 - y) * mPerPx, o = (y - y0) * cw - x0;
+      for (let x = xa; x < xb; x++) {
+        pat(line[x], Y, px);
+        const a = px[3], i = o + x;
+        lr[i] = px[0] * a; lg[i] = px[1] * a; lb[i] = px[2] * a; la[i] = a;
+      }
+    }
+  }
+  // defocus (box blur x3 ~ a Gaussian of the circle of confusion's radius) and motion smear over the exposure
+  for (let p = 0; p < 4; p++) {
+    if (blurR >= 0.5) for (let k = 0; k < 3; k++) { blurX(planes[p], planes[4], cw, ch, blurR); blurY(planes[4], planes[p], cw, ch, blurR, line); }
+    if (smearR >= 0.5) { blurX(planes[p], planes[4], cw, ch, smearR); [planes[p], planes[4]] = [planes[4], planes[p]]; }
+  }
+  return { x0, y0, cw, ch, planes: planes.slice(0, 4) };
+}
+// The layer over the composite so far. A pixel past the box takes the box's last column's and row's value (drawLayer);
+// where that is 0 the composite stays.
+function overlay({ x0, y0, cw, ch, planes: [lr, lg, lb, la] }) {
+  const { w, h, R, G, B } = buf, end = ch * cw, zero = (i) => lr[i] === 0 && lg[i] === 0 && lb[i] === 0 && la[i] === 0;
+  let below = false;
+  for (let i = end - cw; i < end && !below; i++) below = !zero(i);
+  for (let y = y0; y < (below ? h : y0 + ch); y++) {
+    const o = Math.min(y - y0, ch - 1) * cw, j = y * w + x0;
+    for (let x = 0; x < cw; x++) {
+      const i = o + x, d = j + x, k = 1 - la[i];
+      R[d] = R[d] * k + lr[i]; G[d] = G[d] * k + lg[i]; B[d] = B[d] * k + lb[i];
+    }
+    const i = o + cw - 1;
+    if (x0 + cw === w || zero(i)) continue;
+    const k = 1 - la[i], r = lr[i], g = lg[i], b = lb[i];
+    for (let d = j + cw; d < (y + 1) * w; d++) { R[d] = R[d] * k + r; G[d] = G[d] * k + g; B[d] = B[d] * k + b; }
+  }
+}
+
+// The transfer curve 255 v^(1/2.2) for v in 0..1, exactly (enc) and from a table over sqrt(v) in GAMMA_N cells with
+// linear interpolation. Over s = sqrt(v) it is 255 s^(1/1.1), concave, so the table is never above it, and in cell j
+// below it by no more than 255 / 8 GAMMA_N^-2 (1/1.1) (1 - 1/1.1) (j / GAMMA_N)^(1/1.1 - 2) = 0.0014 j^-1.09: under
+// 7e-5 from cell GAMMA_LOW on; the cells before it take enc. A pixel's Y is a mean of its three values and its Cb and Cr
+// weigh them with 0.5 at most on each side, so each is off by less than GAMMA_ERR, which also covers the float32 the
+// plain form holds Cb and Cr in (2^-17). develop rounds what the table gives and takes the exact value where a rounding
+// boundary is that near, so its bytes are the exact curve's.
+const GAMMA_N = 4096, GAMMA_LOW = 16, GAMMA_ERR = 1e-4;
+let gamma = null;
+const enc = (v) => 255 * Math.pow(clamp(v, 0, 1), 1 / 2.2);
+const gammaTable = () => Float64Array.from({ length: GAMMA_N + 2 }, (_, i) => 255 * Math.pow((i / GAMMA_N) ** 2, 1 / 2.2));
 
 // Render the scene at lab time t_s (seconds) and frame number `frame` (the noise seed) as width x height linear RGB
 // floats (premultiplied composite of the layers), then expose, add noise, apply the transfer curve and return
 // [width, height, rows] with rows of YCbCr 4:2:2 bytes (Y0 Cb Y1 Cr), the live-view bank's format.
 // scale: the frame is rendered at width/scale x height/scale and each pixel repeated (the live view's cost).
+// The bytes are those of the plain form of this (test/scene_ref.mjs, which test_scene.mjs compares it with).
 export function renderFrame(scene, width, height, t_s, frame, scale = 2) {
-  const w = Math.ceil(width / scale), h = Math.ceil(height / scale), np = w * h;
-  const R = new Float32Array(np), G = new Float32Array(np), B = new Float32Array(np);
-  const lr = new Float32Array(np), lg = new Float32Array(np), lb = new Float32Array(np), la = new Float32Array(np);
-  const tmp = new Float32Array(Math.max(w, h)), px = new Float64Array(4);
+  const w = Math.ceil(width / scale), h = Math.ceil(height / scale);
+  const { R, G, B } = buffers(w, h);
   const { focal_mm: f } = scene.lens, exp = exposureOf(scene), lens = { ...scene.lens, aperture: exp.aperture };
   const mmPerPx = sensorOf(scene)[0] / w;
-  for (const layer of scene.layers) {
-    const pat = PATTERNS[layer.pattern];
+  scene.layers.forEach((layer, n) => {
     const z = layer.depth_m, shift = layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s;
     // world metres per pixel at this layer's distance (pinhole projection)
     const mPerPx = mmPerPx * z / f;
-    // wrap moving layers so they keep crossing the frame
-    const span = w * mPerPx * 1.25;
-    for (let y = 0; y < h; y++) {
-      const Y = (h / 2 - y) * mPerPx;
-      for (let x = 0; x < w; x++) {
-        let X = (x - w / 2) * mPerPx - shift;
-        if (layer.speed) X = ((X % span) + span * 1.5) % span - span / 2;
-        pat(X, Y, px);
-        const a = px[3], i = y * w + x;
-        lr[i] = px[0] * a; lg[i] = px[1] * a; lb[i] = px[2] * a; la[i] = a;
-      }
-    }
-    // defocus (box blur x3 ~ a Gaussian of the circle of confusion's radius) and motion smear over the exposure
     const blurPx = cocMm(lens, z) / mmPerPx / 2;
     const smearPx = Math.abs(layer.speed * exp.shutter_s) / mPerPx;
-    for (const plane of [lr, lg, lb, la]) {
-      for (let k = 0; k < 3; k++) { boxBlur(plane, w, h, blurPx / Math.sqrt(3), 0, tmp); boxBlur(plane, w, h, blurPx / Math.sqrt(3), 1, tmp); }
-      boxBlur(plane, w, h, smearPx / 2, 0, tmp);
+    const key = layer.speed ? null : [layer.pattern, w, h, mPerPx, shift, blurPx, n === 0].join();
+    let drawn;
+    if (key !== null && still[n]?.key === key) drawn = still[n].drawn;
+    else {
+      drawn = drawLayer(layer, n === 0, w, h, mPerPx, shift, blurPx / Math.sqrt(3), smearPx / 2);
+      if (key !== null && drawn) drawn.planes = drawn.planes.map((p) => p.slice(0, drawn.cw * drawn.ch));
+      still[n] = key === null ? null : { key, drawn };
     }
-    for (let i = 0; i < np; i++) { const k = 1 - la[i]; R[i] = R[i] * k + lr[i]; G[i] = G[i] * k + lg[i]; B[i] = B[i] * k + lb[i]; }
-  }
-  // exposure, noise, transfer curve (gamma 1/2.2), full-range BT.601
-  let seed = (frame * 2654435761) >>> 0 || 1;
-  const rnd = () => { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed / 4294967296; };
-  const sigma = 0.002 + 0.004 * Math.sqrt(exp.iso / 100);
-  const gain = exp.exposure;
-  const enc = (v) => 255 * Math.pow(clamp(v, 0, 1), 1 / 2.2);
-  const Yp = new Uint8Array(np), Cb = new Float32Array(np), Cr = new Float32Array(np);
-  for (let i = 0; i < np; i++) {
-    const n = (rnd() + rnd() + rnd() - 1.5) * sigma;
-    const r = enc(R[i] * gain + n), g = enc(G[i] * gain + n), b = enc(B[i] * gain + n);
-    Yp[i] = clamp(Math.round(0.299 * r + 0.587 * g + 0.114 * b), 0, 255);
-    Cb[i] = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-    Cr[i] = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-  }
-  const rows = [];
-  for (let y = 0; y < height; y++) {
-    const row = new Uint8Array(2 * width), sy = Math.min(h - 1, Math.floor(y / scale));
-    for (let x = 0; x < width; x += 2) {
-      const i0 = sy * w + Math.min(w - 1, Math.floor(x / scale)), i1 = sy * w + Math.min(w - 1, Math.floor((x + 1) / scale));
-      row[2 * x] = Yp[i0];
-      row[2 * x + 1] = clamp(Math.round((Cb[i0] + Cb[i1]) / 2), 0, 255);
-      row[2 * x + 2] = Yp[i1];
-      row[2 * x + 3] = clamp(Math.round((Cr[i0] + Cr[i1]) / 2), 0, 255);
-    }
-    rows.push(row);
-  }
-  return [width, height, rows];
+    if (n === 0) [R, G, B].forEach((p, c) => p.set(drawn.planes[c]));
+    else if (drawn) overlay(drawn);
+  });
+  return [width, height, develop(exp, frame, width, height, scale)];
 }
+// The composite's exposure, noise, transfer curve (gamma 1/2.2) and full-range BT.601, a row at a time: the output rows.
+const luma = (r, g, b) => clamp(Math.round(0.299 * r + 0.587 * g + 0.114 * b), 0, 255);
+const cbOf = (r, g, b) => 128 - 0.168736 * r - 0.331264 * g + 0.5 * b, crOf = (r, g, b) => 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+const exact = (i, gain, n, of) => of(enc(buf.R[i] * gain + n), enc(buf.G[i] * gain + n), enc(buf.B[i] * gain + n));
+function develop(exp, frame, width, height, scale) {
+  const { w, h, R, G, B, noise } = buf, T = gamma ??= gammaTable(), near = GAMMA_ERR, far = 1 - GAMMA_ERR;
+  const sigma = 0.002 + 0.004 * Math.sqrt(exp.iso / 100), gain = exp.exposure;
+  const Yp = new Uint8Array(w), Cb = new Float64Array(w), Cr = new Float64Array(w);
+  const col = Int32Array.from({ length: width + 1 }, (_, x) => Math.min(w - 1, Math.floor(x / scale)));
+  const rows = [];
+  let seed = (frame * 2654435761) | 0 || 1;           // xorshift32, three draws a pixel
+  for (let sy = 0, y = 0; sy < h; sy++) {
+    const o = sy * w;
+    for (let x = 0; x < w; x++) {
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+      let sum = seed >>> 0;
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+      sum += seed >>> 0;
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+      sum += seed >>> 0;
+      const n = (sum / 4294967296 - 1.5) * sigma, i = o + x;     // (the sum of three 32-bit draws is exact)
+      noise[x] = n;
+      const vr = R[i] * gain + n, vg = G[i] * gain + n, vb = B[i] * gain + n;
+      const sr = vr <= 0 ? 0 : vr >= 1 ? GAMMA_N : Math.sqrt(vr) * GAMMA_N, jr = sr | 0;
+      const sg = vg <= 0 ? 0 : vg >= 1 ? GAMMA_N : Math.sqrt(vg) * GAMMA_N, jg = sg | 0;
+      const sb = vb <= 0 ? 0 : vb >= 1 ? GAMMA_N : Math.sqrt(vb) * GAMMA_N, jb = sb | 0;
+      const r = jr >= GAMMA_LOW || sr === 0 ? T[jr] + (T[jr + 1] - T[jr]) * (sr - jr) : enc(vr);
+      const g = jg >= GAMMA_LOW || sg === 0 ? T[jg] + (T[jg + 1] - T[jg]) * (sg - jg) : enc(vg);
+      const b = jb >= GAMMA_LOW || sb === 0 ? T[jb] + (T[jb + 1] - T[jb]) * (sb - jb) : enc(vb);
+      const l = 0.299 * r + 0.587 * g + 0.114 * b + 0.5, li = l | 0, lf = l - li;
+      Yp[x] = lf > near && lf < far ? li : exact(i, gain, n, luma);
+      Cb[x] = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+      Cr[x] = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+    }
+    // the output rows of this one: the first drawn, the others its copies
+    let first = null;
+    for (; y < height && Math.min(h - 1, Math.floor(y / scale)) === sy; y++) {
+      if (first !== null) { rows.push(first.slice()); continue; }
+      const row = first = new Uint8Array(2 * width);
+      for (let x = 0; x < width; x += 2) {
+        const x0 = col[x], x1 = col[x + 1];
+        const cb = (Cb[x0] + Cb[x1]) / 2 + 0.5, bi = cb | 0, bf = cb - bi, cr = (Cr[x0] + Cr[x1]) / 2 + 0.5, ri = cr | 0, rf = cr - ri;
+        row[2 * x] = Yp[x0];
+        row[2 * x + 1] = bf > near && bf < far ? bi : exactMean(o + x0, o + x1, gain, noise[x0], noise[x1], cbOf);
+        row[2 * x + 2] = Yp[x1];
+        row[2 * x + 3] = rf > near && rf < far ? ri : exactMean(o + x0, o + x1, gain, noise[x0], noise[x1], crOf);
+      }
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+const exactMean = (i0, i1, gain, n0, n1, of) => clamp(Math.round((Math.fround(exact(i0, gain, n0, of)) + Math.fround(exact(i1, gain, n1, of))) / 2), 0, 255);
 
 // The S1 stand-in's focus at lab time t_s: the nearest opaque layer under the AF point (its distance), or null when
 // nothing is there closer than infinity that the lens can focus on (nearer than the minimum focus distance). aspect:

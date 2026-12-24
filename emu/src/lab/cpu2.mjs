@@ -41,7 +41,7 @@ import { hex8 as h8 } from '../util/hex.mjs';
 import { i32, i16 } from '../util/bytes.mjs';
 
 export const CPU2_QUANTUM = 2000;
-const D = (v) => runtime(A(v));                  // a code address in the disassembly notation, at run time
+const D = (v) => runtime(A(v));                  // an E143 code address in the disassembly notation, at run time
 
 const CPU2_ENTRY = A(0x50008F01);
 export const RELEASE = A(0xA3258360);
@@ -188,7 +188,7 @@ export class Cpu2 {
     t.set(D(0x5002D679), ['xcpu_conn', post('cpu_conn', (api) => ({ object: '0x' + (api.R[0] & 0xffff).toString(16), kind: api.u32(api.R[4] >>> 0) }))]);
     // H-CPU2LOADER: USTART_L2 returns from its entry at once (to the return address the kernel's task start left at
     // its sp); the control cpu2-loader runs it natively
-    if (this.s.opts.mutant !== 'cpu2-loader') t.set(D(USTART_L2), ['H-CPU2LOADER', (api) => {
+    if (this.s.opts.mutant !== 'cpu2-loader') t.set(runtime(USTART_L2), ['H-CPU2LOADER', (api) => {
       const ra = api.u32(api.R[8] >>> 0);
       self.note('skip', `H-CPU2LOADER: USTART_L2 returns to ${h8(disasm(ra))}`);
       api.R[9] = ra | 0;
@@ -322,7 +322,7 @@ export class Cpu2 {
     this.osd = { queue: q, routed: !!this.s.opts.camapp_native_tra, sent: 0, taken: [], replies: [], taken_n: 0, replies_n: 0 };   // taken, replies: the last ones (PlaySession.trim)
     const self = this, api16 = (api, a) => { const x = api.read(a, 2); return x[0] | x[1] << 8; };
     const add = new Map([
-      [D(OSD_TAKEN), ['OSD_DRAW_CPU2 takes', (api) => {
+      [runtime(OSD_TAKEN), ['OSD_DRAW_CPU2 takes', (api) => {
         const sp = api.R[8] >>> 0, req = api.u32(sp + 84);
         const plane = req ? api.u32(req) : 0;
         self.osd.taken_n += 1;
@@ -331,7 +331,7 @@ export class Cpu2 {
           n: req ? api16(api, req + 24) : 0, bins: h8(req ? api.u32(req + 12) : 0), scale: req ? api.u32(req + 20) : 0, lab_ns: self.lab.lab_time() });
         return 'step';
       }]],
-      [D(OSD_REPLY), ['OSD_DRAW_CPU2 replies', (api) => {
+      [runtime(OSD_REPLY), ['OSD_DRAW_CPU2 replies', (api) => {
         self.osd.replies_n += 1;
         self.osd.replies.push({ queue: api.R[0] & 0xffff, status: api16(api, api.R[6] >>> 0), lab_ns: self.lab.lab_time() });
         return 'step';

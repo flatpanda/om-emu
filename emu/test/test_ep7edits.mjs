@@ -13,7 +13,7 @@
 //               reader's, the patched blocks' sha256 against the pins; controls: one main edit's and one OSD edit's
 //               expect byte flipped each refused with the edit's address; then bin/session.mjs --patch: the start's
 //               live-view screen, MENU opens the menu, and the flipped file refused (exit 1) before any lab.
-//               A release whose folder is absent prints SKIPPED and passes
+//               A release whose folder is absent is named as not run (testrun.mjs notRun) and passes
 //   node emu/test/test_ep7edits.mjs [--release]
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,6 +21,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { PatchRefused, readPatchText, applyPatches, patchLayout } from '../src/fw/patch.mjs';
 import { createHash } from '../src/util/sha256.mjs';
+import { notRun } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const REPO = path.dirname(EMU);
@@ -99,15 +100,15 @@ export function ep7Units() {
 
 // ---- E142 ------------------------------------------------------------------------------------------------------------
 export async function ep7Release() {
-  const t = tester(), { ok } = t, notes = [];
+  const t = tester(), { ok } = t, not_run = [];
   const env = await import('../checks/lib/env.mjs');
   const { MODEL } = await import('../src/fw/model.mjs');
-  if (MODEL !== 'E142') { ok(false, `the release check runs on E142 (OM_EMU_MODEL=E142), not ${MODEL}`); return { ...t, notes }; }
+  if (MODEL !== 'E142') { ok(false, `the release check runs on E142 (OM_EMU_MODEL=E142), not ${MODEL}`); return { ...t, not_run }; }
   const blobs = fs.readFileSync(path.join(REPO, 'BLOBS.sha256'), 'utf8');
   const binSha = /^([0-9a-f]{64})\s+fw\/OLY_E_142_1100_0000_0000\.BIN$/m.exec(blobs)?.[1];
   for (const [tag, pin] of Object.entries(RELEASES)) {
     const dir = path.join(thirdparty(), 'caduceus-ep7', tag);
-    if (!fs.existsSync(path.join(dir, 'edits.json'))) { notes.push(`SKIPPED ${tag}: ${dir}/edits.json absent`); continue; }
+    if (!fs.existsSync(path.join(dir, 'edits.json'))) { not_run.push([`caduceus-ep7 ${tag}`, `not in ${path.dirname(dir)}`]); continue; }
     const files = {};
     for (const [f, want] of Object.entries(pin.files)) {
       let b = null;
@@ -156,15 +157,15 @@ export async function ep7Release() {
       ok(q.status === 1 && /--patch refused: .*old bytes differ/.test(q.stderr) && !q.stdout.includes('"step"'), `${tag} session control: the flipped file refused before any lab: exit ${q.status}, ${q.stderr.trim().split('\n').pop()}`);
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   }
-  return { ...t, notes };
+  return { ...t, not_run };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   let fail = 0;
   if (process.argv.includes('--release')) {
     const s = await ep7Release();
-    s.notes.forEach((x) => console.log(x));
     console.log(`caduceus-ep7 edits.json on E142: ${s.checks - s.bad.length}/${s.checks}`);
+    s.not_run.forEach(([name, why]) => notRun(name, why));
     s.bad.forEach((x) => console.log('  ', x));
     process.exitCode = s.bad.length ? 1 : 0;
   } else {

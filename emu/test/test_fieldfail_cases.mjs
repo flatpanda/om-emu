@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { CASES, CAPABILITIES, caseStatus, buildPath, buildPins } from './fieldfail-cases-ep7-e139.mjs';
 import { parseToken } from '../host/session.mjs';
 import { MODELS } from '../src/fw/models.mjs';
+import { notRun } from './testrun.mjs';
 
 const bad = [];
 let checks = 0;
@@ -89,7 +90,7 @@ for (const c of CASES) {
 }
 
 for (const c of CASES) console.log(`  ${c.id}: ${caseStatus(c).reason ?? 'live'}`);
-if (absent.length) console.log(`  not fetched (${absent.length}): ${[...new Set(absent)].join(', ')}`);
+for (const f of new Set(absent)) notRun(`the pin of ${f}`, 'not fetched (node emu/test/test_fieldfail.mjs --fetch)');
 if (bad.length) {
   for (const b of bad) console.log(`FAIL ${b}`);
   console.log(`test_fieldfail_cases: ${bad.length} of ${checks} checks failed`);

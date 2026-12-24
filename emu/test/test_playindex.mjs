@@ -34,7 +34,6 @@ export async function playIndexSession({ undone = false } = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const SC = await import('../src/lab/scene.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const { decodeJpeg } = await import('../refs/jpeg.mjs');
   const { expectedView } = await import('./test_imgpipe.mjs');
@@ -53,9 +52,7 @@ export async function playIndexSession({ undone = false } = {}) {
     idle(1500);
     s.scene_input({ liveview: true });
     for (const preset of PRESETS) {
-      // the picture's scene (S-CARD's view of the release to come: under the native take the S2 press's own is a
-      // release late, 4.8.37 Open)
-      ca.views.set(ca.release + 1, { scene: SC.applySceneChange(SC.defaultScene(), { preset }), t: 1, frame_no: 1, capture: null });
+      s.scene_input({ preset }); idle(300);
       key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(2000);
     }
     key('play', 'down'); idle(100); key('play', 'up'); idle(900);

@@ -351,12 +351,13 @@ export async function monitorPosLvKey() {
   const [d0, d1, d2] = d.states;
   ok(seq(d) === '0/3 1/2 0/3 1/2' && !d.used.includes('H-LVSTATE') && pressEvents(d), `${MODEL}: lvstate-default, three presses: ${seq(d)}; events ${three(d)}`);
   ok(d0.frame === n1.frame && d2.frame === n1.frame && d1.frame !== d0.frame, `${MODEL}: lvstate-default's frames ${d.states.map((x) => x.frame).join(' ')} (the normal start's SCP ${n1.frame})`);
-  // the live view a press reaches there against the normal start's: the pixels that differ (the histogram's box only,
-  // 2 columns at its left edge, x 14..15, y 110..172, on the three bodies; no histogram run follows the press, 4.7.37)
+  // the live view a press reaches there is the normal start's, its histogram too: the unit runs again after the press
+  // (X, 43 runs in 1.5 s on the three bodies) since the GUI's background draw is native (4.2.11); under S-BGDRAW none
+  // did, and 2 columns of the histogram's box differed
   let diff = 0, box = [Infinity, Infinity, -1, -1];
   const w = d.width;
   d1.words.forEach((c, i) => { if (c !== n0.words[i]) { diff++; const x = i % w, y = (i - x) / w; box = [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)]; } });
-  ok(diff === 126 && box.join() === '14,110,15,172', `${MODEL}: lvstate-default's live view against the normal start's: ${diff} pixels in ${box}`);
+  ok(diff === 0, `${MODEL}: lvstate-default's live view against the normal start's: ${diff} pixels in ${box}`);
   // control: at the selfie start 1256 reads 3200, the custom key's function is not CHANGE_LV_STATE and nothing toggles
   ok(seq(s) === '0/2 0/2 0/2 0/2' && s.states.every((x) => x.frame === s.states[0].frame) && evs(s).every((e) => e !== EV_EVFSW_PRESS && e !== EV_EVFSW_RELEASE)
     && evs(s).filter((e) => e === EV_CUSTOM_PRESS).length === 6 && (MODEL !== 'E143' || s.handler.length === 0),

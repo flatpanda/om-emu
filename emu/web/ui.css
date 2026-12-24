@@ -166,7 +166,7 @@ body.dropping .wrap { outline: 2px dashed var(--accent); outline-offset: 4px; bo
 .ports .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .ports .row .lbl { min-width: 44px; }
 .ports .row .note { margin: 0; }
-.tb:disabled { opacity: .45; cursor: not-allowed; }
+.tb:disabled, .tb[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 .cardfiles td { vertical-align: middle; }
 canvas.thumb { width: 96px; height: auto; background: #000; border-radius: 3px; display: block; }
 .cardview canvas { max-width: 100%; height: auto; background: #000; border-radius: 6px; display: block; margin-top: 6px; }

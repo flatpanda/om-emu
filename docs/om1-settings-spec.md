@@ -152,10 +152,11 @@ which finds it on all 18 unpacked bodies). The chain's other sixteen inits still
 
 **A change, measured (X; `emu/test/test_camapp.mjs` modeDialSession).** On the blank store each position's change sets
 its mode: MODE_EXPOSE (setting 24; the names are the firmware's, section 10) 3 at P, 4 at
-A, 5 at S, 6 at M and 76 at Movie, with MODE_CAMERA (26) alike; B sets MODE_DIAL_B_ONOFF (1444) to 1; C1..C4 recall the
-custom banks, which hold P with MODE_RAW (22) 1. A change touches 0 to 14 settings, and MODE_HQ_Q (12) and
-MODE_HDMI_INFO (820) keep their values; the shooting screen shows the mode (P, A, S, M, B, P with C1..C4 and LF+RAW, the
-movie screen), and OK and MENU work at every position tried (S, P).
+A, 5 at S, 6 at M and 76 at Movie, with MODE_CAMERA (26) alike; B sets MODE_DIAL_B_ONOFF (1444) to 1 and MODE_SHUTTER
+(4) to 0x8000 (BULB), and the main dial there moves both 4 and 1445 to 0x7fff (LIVE TIME) and 0x8001 (LIVE COMP) (since
+2026-12-23, docs/hle-gaps/4.3.md 4.3.76); C1..C4 recall the custom banks, which hold P with MODE_RAW (22) 1. A change
+touches 0 to 14 settings, and MODE_HQ_Q (12) and MODE_HDMI_INFO (820) keep their values; the shooting screen shows the
+mode (P, A, S, M, B, P with C1..C4 and LF+RAW, the movie screen), and OK and MENU work at every position tried (S, P).
 
 ## 3. The SCPU interface `0x98e00000` (`om1.scpu`)
 
@@ -174,7 +175,8 @@ the same block "retained registers"; both views are one device. Every firmware a
 | 0x90, 0x9c (E143 board) | 32-bit storage, reset 0 (since 2026-10-29) | the power-off (hle-gaps/4.7.md 4.7.4): `0x5004e50a` writes 0xffffffff to 0x90 (the wake / reset cause word, I) and commits; `0x5004dffc` writes 1 << n to 0x9c, `0x5004e02c` reads its bit n, `0x5004dfd0` writes 127 and commits, the power-off's last write | the power-off's two writes, at its end the session closes |
 | 0x98 (E143 board) | event word: a pending bit per port, set when the port's level changes (either way, I); a write clears the bits it has set (I); IRQ 320 high while a bit is pending | the IRQ 320 handler `0x5004e1fd` reads and writes it back; the SCPU init writes 127 (hle-gaps/4.7.md 4.7.2) | H-SCPUIRQ's 127; every group-0 input (H-SCPUPORT) |
 | 0xa0..0xb8 (E143 board) | port k at 0xa0 + 4k: bit 31 the level the lab sets through its doorbell, the other bits 0; a write keeps the configuration word, which changes nothing (A-SCPU-4; a bus error before 2026-10-29) | the port byte reader `0x5004df3f`; the port setter `0x5004e3fc` and the SCPU init write configuration words | UI_IN's callback and old-state init; UI_IN's power-off writes the ports (`0x5014c7fe`) |
-| any other offset, width or alignment | UNKNOWN: bus error, `om-emu: scpu UNKNOWN ...` | 0x04 (`0x5004e4f3`, callers `0x5014e4f4`/`0x5014e864`), 0x58, 0x80..0x8c, 0x94, 0xbc..0xdc, 0xe0, 0xe4, 0xf0, 0xf8: driver init, TX/RX `0x5004e000..0x5004e2ff`, boot `0x50002770..d8`, standby | never reached |
+| 0x94, 0xbc..0xd8 (E143 board) | the two alarm channels: compare, count, control, done, and their status bits; whole seconds of lab time, IRQ 321 (since 2026-12-23, hle-gaps/4.7.md 4.7.56; A-SCPU-5) | set, start, stop, count and handler `0x5004e03e..0x5004e334` | Interval Shooting |
+| any other offset, width or alignment | UNKNOWN: bus error, `om-emu: scpu UNKNOWN ...` | 0x04 (`0x5004e4f3`, callers `0x5014e4f4`/`0x5014e864`), 0x58, 0x80..0x8c, 0xdc, 0xe0, 0xe4, 0xf0, 0xf8: driver init, TX/RX `0x5004e000..0x5004e2ff`, boot `0x50002770..d8`, standby | never reached |
 
 Lab assumptions: **A-SCPU-1** a command completes before the first poll (the poll loop's exit value, like the
 panel-stub presets); **A-SCPU-2** reset 0 everywhere = a camera whose backup memory is blank, matching the zero flash
@@ -182,7 +184,8 @@ copy the registry reads (and, since S-SCPU and now S-SCPUDEV, a blank sub-CPU me
 clock's phase word takes 0 only (its one writer, `0x5004e355`, writes 0; what another value does is ?); **A-SCPU-4** a
 port word's bits other than bit 31 read 0 (the firmware's one reader in the lab takes bit 31 only; what the
 configuration bits read back is ?), and a configuration word written there is kept without an effect on the level or
-the events (its meaning is ?; UI_IN's power-off writes the ports, hle-gaps/4.7.md 4.7.4). What a window
+the events (its meaning is ?; UI_IN's power-off writes the ports, hle-gaps/4.7.md 4.7.4); **A-SCPU-5** an alarm's first
+second is a whole one from its start, and a stopped channel's count stands (hle-gaps/4.7.md 4.7.56). What a window
 command does in the sub-CPU is ?; the model only stores. The clock ticks with the lab clock, so a run stays
 deterministic. Debugger reads return the storage of any aligned offset and the clock as the CPU reads it; the harness
 writes MMIO with a CPU store from harness code (`DisplayLab.cpu_store`, `emu/src/lab/display.mjs`), because the
@@ -217,7 +220,7 @@ The display path reads four kinds through the camera-state read `0x500417da`; th
 | stand-in | what | evidence |
 |---|---|---|
 | K-CFLUSH | `0x5004e68a` returns at once; only from the call at `0x50040863` (return `0x5004086a`), others raise; 4 calls per session (check_nav group 2) | cache maintenance with a cross-core handshake: clears bit 1 (mask 2) of low-RAM `(0x8070)` (`0x5004e693..9a`), then loops while bit 3 (`btst 8` = mask 8) of it is set (`0x5004e69d..ac`); reads 1024 words each at `0x28a00000`/`0x28a80000`; sets bit 4 (mask 16) of a per-core register picked by `(0x8050)`: `0x98100000` for 0, `+ 0x400` for 1, `+ 0x800` for 2, `+ 0x1000` for any other value (`0x5004e6ce..0x5004e70e`, unmapped), and polls until that bit is clear again (`0x5004e716..27` for 0). Who clears bit 3 of `(0x8070)` and the register bit is not shown by this code (?) |
-| K-CRT-134D | `0x3ffe134d` returns the board's SCPU counter (`menu.mjs` `SCPU_CLOCK`: `0x98e000e8`; `0x98e00098` on the E144 family, whose window reads it: E144 `0x516824a1`, E137 `0x51462486`, D), as the window code does; from any caller | `call 0x3ffe134d; mov d0,(0x62965138)`; no other abs32 reference to `0x62965138`; per-core C-runtime window (lands mid-instruction at `0x5000236d`); the window code at `0x51a7034d` is `mov (0x98e000e8),d0; retf`, so the real call returns SCPU register `0xe8` (D, cores spec 8). E137 also reads it in an operating-time count that E143 and E144 stub out with a `retf` (E143 `0x5005a6db`, E144 `0x50050dc9`): `0x5004d531` adds the time since the start (`0x61f275f4`, kept by `0x5004d521`) to a NAND record at `0x40680000` through `0x50039157` when the counter has advanced, logs `0x19001003` when it went back and does nothing when it is equal; on the E144 family's board the lab's counter stands still (`emu/src/fw/board.mjs` scpu.ticks), so the start's count writes nothing (D; X, a probe of `0x50039157`); with a ticking counter E137's and E130's starts reach the NAND controller and stop there (X, 2026-10-23), so a NAND model comes first |
+| K-CRT-134D | `0x3ffe134d` returns the board's SCPU counter (`menu.mjs` `SCPU_CLOCK`: `0x98e000e8`; `0x98e00098` on the E144 family, whose window reads it: E144 `0x516824a1`, E137 `0x51462486`, D), as the window code does; from any caller | `call 0x3ffe134d; mov d0,(0x62965138)`; no other abs32 reference to `0x62965138`; per-core C-runtime window (lands mid-instruction at `0x5000236d`); the window code at `0x51a7034d` is `mov (0x98e000e8),d0; retf`, so the real call returns SCPU register `0xe8` (D, cores spec 8). E137 also reads it in an operating-time count that E143 and E144 stub out with a `retf` (E143 `0x5005a6db`, E144 `0x50050dc9`): `0x5004d531` adds the time since the start (`0x61f275f4`, kept by `0x5004d521`) to a NAND record at `0x40680000` through `0x50039157` when the counter has advanced, logs `0x19001003` when it went back and does nothing when it is equal; on the E144 family's board the lab's counter stands still (`emu/src/fw/board.mjs` scpu.ticks), so the start's count writes nothing (D; X, a probe of `0x50039157`); with a ticking counter E137's and E130's starts reach the NAND controller and stop there (X, 2026-10-23), so a NAND model comes first. S-NVRAM does not reach it: it sets the clock with its signature and runs the keeper `0x5004d521`, so the count finds no time gone (model-survey finding 173) |
 | S-SCPUDEV | the sub-CPU at the far end of PER_SCPU's link (`emu/src/lab/scpudev.mjs`, since 2026-10-23 in place of S-SCPU, which answered at the request API `0x5005cd17`, itself in place of S-SCPU-MSG): PER_SCPU runs natively (H-SCPUSTART) and carries each request as a frame over PER_SIO channel 2 (S-SIO2) and pins 102 / 103; the model answers per its firmware's handlers: `0x06` writes backup register 2, `0x86` reads it, `0x01` with status 0 sets the RTC and its valid flag (register 1) and with another status clears the flag, `0x81` answers the RTC or, without the flag, 2019-01-01 with status 10501. The requests' waits on the four SCPU flags `(0x6004315a/5c/5e/60)` run natively and return E_OK (observed at `0x5005a7f9`, `0x5005a85f`, `0x5012c87d`, `0x5012c8d3`). Any other command or word stops the session. Per session: `0x85 {2}` (PER_SCPU's start), `0x06 {2, 0x8000021c, 0}`, `0x01` with the reset date, `0x86 {2, 0}`, whose reply `1c020080` the reader `0x5005a86c` takes (X, `check_nav` STORE notes) | the transport and the handlers are D on both ends (hle-gaps/4.7.md 4.7.1, scpu spec 3); the sub-CPU acting at the MN's idle points (A-SCPUDEV-1), the zeros it shifts out while receiving, and its state across a reset are I |
 | S-FLASHSAVE | `0x503eee94` returns, d0 unchanged; only from the call at `0x503c5530` (return `0x503c5537`), others raise | a save of stores E and M to flash: it builds the request {mode 1, B 0, F 0, E 1, M 1, 0} (`0x503eeec3..d5`) for `0x50041f56`, whose mode 1 (`0x50041f7a..0x500420b6`) is the save path (success prints `FS.` `F1S.` `BS.` `ES.` `MS.`, strings `0x601151a4..b9`; loads print `lD`/`lR`). Per flagged store `0x5003f5dd` returns 0 if the RAM object equals the current flash slot (`0x50003881`), else picks the next slot (`0x5003f4ba`), copies, calls K-CFLUSH and programs the flash controller `0x98d01800` (unmapped; `0x5003d9da`/`0x5003d95c`). The DB init's last call on the blank path, its d0 discarded (`0x503c5537 mov a2,d0; ret`); skipping it loses nothing while persistence is not modelled |
 | S-PROP (extended) | property 4513 answered with the display device at return sites `0x503d72c5` and `0x503d2551` too, reached once the descriptor hash exists; the native value after init is 0 (pinned in `check_nav_notes.txt`) | `0x503d72c5` is a bit-4 test (`and 16,d0; cmp 16` at `0x503d72c5..cd`). `0x503d2551` is the raw property read in the setting-rule evaluator `0x503d23e7..0x503d25a6`: it compares exth(value) with the rule entry's s16 at (2,a2) (`0x503d2568..72`) and ANDs the entries of a group. All 11 rule entries for 4513 (`0x605c9e84`, `0x605c9eac`, `0x605c9ed4`, `0x605c9fdc`, `0x605c9ffc`, `0x605ca01c`, `0x605cce70..0x605ccee8`) require 4513 == 8, next to terms on 44, 1417, 453 (finder style) and 451. TFT (1) gives the same outcome as the native 0; EVF (8) makes the term true: in a 13-step EVF navigation run 2 of the 10 groups that read 4513 there evaluated true (TFT: 0 of 10; X, rule result a2 at `0x503d2585`). Which rules those are and what they change is ? |
@@ -297,12 +300,13 @@ independent dump, plus the investigation's executed spot values.
 
 ## 7. Persistence
 
-None by default: the store is RAM. Values survive leaving and reopening the menu within a session; a new session
+None without S-NVRAM: the store is RAM. Values survive leaving and reopening the menu within a session; a new session
 starts from the blank-store defaults plus its S-PERSIST inputs, and from a blank sub-CPU memory (S-SCPUDEV). S-NVRAM
-(opt-in, `OM_EMU_NVRAM=FILE` on the node host) keeps the stores' flash images, the window's backed-up words and the
-sub-CPU's memory in a file. Blockers: the flash controller `0x98d01800/04` (`0x500014e6`)
+(the players' default; `--nvram FILE` in `bin/session.mjs`) keeps the stores' flash images, the window's backed-up words
+and the sub-CPU's memory in a file. Blockers: the flash controller `0x98d01800/04` (`0x500014e6`)
 and the per-unit flash contents (store F at flash `0x400a0000`, 128 KiB). The blank path saves stores E and M to flash
-at once (S-FLASHSAVE); when the camera saves otherwise is ?.
+at once (S-FLASHSAVE); the camera also saves as the menu closes (E143's family, E144, E148, E139, E134) and at the power
+lever's off (X, model-survey finding 173).
 
 ## 8. Page 6 clock
 
@@ -358,7 +362,7 @@ descriptor DB's evidence around its id is for it, or, below the DB's last taken 
 | E144 | `0x1c403f0` | 1,966; 2,106, 15130, 55 |
 | E139 | `0x20403f0` | 1,948; 2,088, 15130, 55 |
 | E134 | `0x20403f0` | 1,912; 2,055, 15130, 54 |
-| E130, E133 | `0x1a003e0` | 1,676, at their index (not the id everywhere) |
+| E130, E133 | `0x1a003e0` | 1,676; 1,446, 2000, 230 by the bodies' own tables (4.6.28) |
 | E125 | `0x1e80400`, 72-byte records (`docs/hle-gaps/4.6.md` 4.6.23) | 921 taken of 1,331 records, ids 0..1451 |
 | E122 | `0x13c0400`, 72-byte records | 770 taken of 1,116, ids 0..1109 |
 | E118 | `0x1214400`, 72-byte records | 625 taken of 886, ids 0..892 |
@@ -380,7 +384,8 @@ to 51 in its record: six ids of each table read `MODE_CURSOR_SELECT_CONTROLES_CO
 
 **That the index is the id.** This holds through the first id range only (to 2126 on E143, 1838 on E134;
 `docs/hle-gaps/4.6.md` 4.6.24); past it the tools take the id from the firmware's own list and refuse a name whose id
-the list does not fix, such as `MODE_LANGUAGE` (the store's 3009 on E143). X: a session reads through the settings
+the list does not fix, such as `MODE_LANGUAGE` (the store's 3009 on E143). E130 and E133 have no such list, and a name
+has an id there only where their own tables confirm it (4.6.28). X: a session reads through the settings
 getter, by name, the setting the role says (`emu/test/test_setnames.mjs` on E143, E146 and E147): `MODE_MOVIE` (44) is 0
 at P; on E147 the still / movie switch at its position 0 (S&Q) sets `MODE_MOVIE` 1 and `MODE_ACTION_DIAL` (2188) 2, and
 at 2 `MODE_MOVIE` back to 0 (`docs/hle-gaps/4.1.md` 4.1.13, 4.1.46); `MODE_EXPOSE` (24) is 3 at P (section 2.2);

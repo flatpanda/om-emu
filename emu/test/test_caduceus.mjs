@@ -2,7 +2,7 @@
 // the OM-3, E147; analysis/caduceus-om3/README.md 4.2 and section 7's intro): an om-emu change that breaks a
 // camera-tested downstream build is seen here before it is published. Gated on OM_CADUCEUS, a caduceus-om3 checkout
 // (its releases/ folder is read, nothing else; nothing is fetched; a folder of their release assets as releases/<tag>/
-// does as well): without it the run prints one SKIPPED line and passes; a checkout with none of the pinned release folders fails (a wrong checkout or a changed layout). It drives
+// does as well): without it the run says it did not run (testrun.mjs notRun) and passes, as each pinned release absent from it does; a checkout with none of the pinned release folders fails (a wrong checkout or a changed layout). It drives
 // the patch reader (src/fw/patch.mjs), the scripted session (host/session.mjs openSession) and bin/card.mjs, and reads
 // the port map (src/fw/model.mjs A, fact) for the string getter, the SD medium word and section 6's end, and the stock
 // block (checks/lib/env.mjs) for the reader and the broken-sec6 control.
@@ -16,9 +16,11 @@
 //                   pinned ones (the flow below). Controls: v0.29's block with section 6's end word put back to stock
 //                   (made here from the release and the stock block, --main) stops at the open naming section 6; a pin
 //                   with one digest character changed fails. A run that cannot make the section-6 control (v0.29
-//                   absent or failing its pins) says so in a note.
+//                   absent or failing its pins) names it as not run.
 // The flow (flowRun): a card bin/card.mjs made, with the pinned card files put; the session under the loaded-ranges
-// mode (the patch audit pinned); 4.5 s of lab time, the copied mask and their state word (0 before the half press);
+// mode (the patch audit pinned); 4.5 s of lab time, the copied mask and their state word (0 before the half press,
+// but for v0.26.2 and v0.27, whose power-on worker loads the films once the boot's stage word holds 0x2e9: since
+// 2026-12-23, with CPU 1 native on E147, docs/hle-gaps/4.6.md 4.6.27);
 // S1 (the state word set: their card load ran; with flow.curves, v0.30 on, the head of the copy of CURVES.BIN they
 // keep in store M); OK OK to the Picture Mode page; with films: the string getter's names
 // of FILM 1, 2 and 20 (the ids their title and list ask for), right x5 to FILM 2, OK; S2 and the picture's Exif (their
@@ -44,6 +46,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { notRun } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 export const PINS = path.join(EMU, 'test/fixtures/caduceus-releases.json');
@@ -204,7 +207,7 @@ async function flowRun(dir, version, flow, tmp, strict = false) {
     o.mask = hex('read:0xa32de590:4');
     const before = hex('read:0x62b4dd16:2');
     run('s1', 'wait:1200');
-    o.state = { before_s1: before, after_s1: set(hex('read:0x62b4dd16:2')) };
+    o.state = { before_s1: set(before), after_s1: set(hex('read:0x62b4dd16:2')) };
     // v0.30 on: the card's CURVES.BIN kept in settings store M at +0x3BE20 (their docs/FORMATS.md; M's RAM image
     // 0x62920700, section 2.5 of the study): its magic, version and length after the first S1
     if (flow.curves) o.curves = hex('read:0x6295c520:8');
@@ -309,7 +312,7 @@ async function brokenSec6(dir, tmp) {
 
 // ---- the matrix (E147) ------------------------------------------------------------------------------------------
 export async function caduceusSession({ strict = false } = {}) {
-  const t = tester(), { ok, notes } = t;
+  const t = tester(), { ok, notes } = t, not_run = t.not_run = [];
   const root = process.env.OM_CADUCEUS;
   if (!root) { t.skipped = 'set OM_CADUCEUS to a caduceus-om3 checkout'; return t; }
   const { MODEL } = await import('../src/fw/model.mjs');
@@ -318,7 +321,7 @@ export async function caduceusSession({ strict = false } = {}) {
   const pins = JSON.parse(fs.readFileSync(PINS, 'utf8')).releases;
   const plan = folderPlan(fs.readdirSync(dir), pins);
   for (const v of plan.unpinned) notes.push(`${v}: unpinned (a new upstream release: pin it with --pin ${v})`);
-  for (const v of plan.absent) notes.push(`${v}: pinned, but not in ${dir} (an older checkout?)`);
+  for (const v of plan.absent) not_run.push([v, `pinned, but not in ${dir}`]);
   ok(plan.pinned.length > 0, `no pinned release folder in ${dir}: ${plan.absent.length} pinned, all absent (a wrong checkout or a changed layout)`);
   const tmp = path.join(process.env.HOME, '.cache/om-emu-tmp/test-caduceus-' + process.pid);
   fs.rmSync(tmp, { recursive: true, force: true });
@@ -349,6 +352,7 @@ export async function caduceusSession({ strict = false } = {}) {
     const jobs = Math.max(1, Number(process.env.OM_CADUCEUS_JOBS) || 3);
     // with strict, the folders without a pin too (their default flow; the strict findings alone are checked)
     const strictPins = strict ? JSON.parse(fs.readFileSync(STRICT_PINS, 'utf8')).releases : null;
+    if (strict) for (const v of folderPlan(fs.readdirSync(dir), strictPins).absent) if (!plan.absent.includes(v)) not_run.push([`${v} strict`, `pinned, but not in ${dir}`]);
     if (strict) runnable.push(...plan.unpinned.filter((v) => fs.existsSync(path.join(dir, v, 'patch.json'))));
     const one = (v) => new Promise((done) => {
       const c = spawn(process.execPath, [SELF, '--release', v, '--tmp', tmp, ...(strict ? ['--strict'] : [])], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
@@ -382,7 +386,7 @@ export async function caduceusSession({ strict = false } = {}) {
       ok(b.first.ok === false && /runs code the boot does not load: 0x60f49800\.\.0x6103f000 lies past section 6's loaded end/.test(b.first.error ?? ''),
         `broken-sec6: the open ${JSON.stringify(b.first).slice(0, 400)}`);
       ok(Array.isArray(b.unloaded) && b.unloaded.length === 651 && b.unloaded.every((u) => u.n === 6), `broken-sec6: the audit's unloaded ${JSON.stringify(b.unloaded?.length)}`);
-    } else notes.push('broken-sec6 control not run: v0.29 absent or not runnable');
+    } else not_run.push(['the broken-sec6 control', `v0.29 not in ${dir}, or failing its pins`]);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -424,11 +428,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   if (all || argv.includes('--session')) {
     const s = await caduceusSession({ strict: argv.includes('--strict') });
-    if (s.skipped) console.log(`caduceus-om3 releases: SKIPPED (${s.skipped})`);
+    if (s.skipped) { console.log('caduceus-om3 releases: NOT RUN'); notRun('every release', s.skipped); }
     else {
       console.log(`caduceus-om3 releases: ${s.checks - s.bad.length}/${s.checks}`);
       s.notes.forEach((x) => console.log('   note:', x));
       s.bad.forEach((x) => console.log('  ', x));
+      s.not_run.forEach(([name, why]) => notRun(name, why));
     }
     fail += s.bad.length;
   }

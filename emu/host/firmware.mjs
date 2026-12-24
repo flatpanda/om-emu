@@ -43,12 +43,16 @@ async function download(pin, say) {
 // Makes the run's model's blocks and NAND extract if one is missing; prints nothing when they are there. 0, or 1 with
 // the reason on stderr. verify: also check the digests of files that are there (and say so), and make them again when
 // they are not the model's; make false: only report what is missing or wrong. bin: the .BIN to unpack instead of a
-// local one.
+// local one. A lone missing NAND extract (a checkout provisioned before the extract, or before it kept what it keeps
+// now: src/fw/models.mjs nandPath's name) is made with make false too, without verify, where the .BIN is on disk: the
+// tools that never download then go on as before the change.
 export async function provision(prog, { make = true, verify = false, bin = null } = {}) {
   const say = (s) => process.stderr.write(`${prog}: ${s}\n`);
   const rom = path.join(REPO, romPath(MODEL_INFO)), res = path.join(REPO, resPath(MODEL_INFO)), dir = path.dirname(romPath(MODEL_INFO));
   const nand = nandPath(MODEL_INFO) && path.join(REPO, nandPath(MODEL_INFO));
   const fetchFw = `node emu/bin/fetch-fw.mjs --model ${MODEL}`;
+  const pin = binPin(MODEL_INFO), { OM_FW_DIR, OM_BIN } = process.env;
+  const local = [pin && path.join(REPO, pin.rel), OM_FW_DIR && path.join(OM_FW_DIR, MODEL_INFO.bin), OM_BIN && path.basename(OM_BIN) === MODEL_INFO.bin && OM_BIN].find((f) => f && fs.existsSync(f));
   try {
     if (blocksPresent(MODEL_INFO)) {
       if (!verify) return 0;
@@ -60,13 +64,11 @@ export async function provision(prog, { make = true, verify = false, bin = null 
       if (!wrong) { say(`${dir} holds ${MODEL}'s (${MODEL_INFO.name} v${MODEL_INFO.version}) blocks${nand ? ' and NAND extract' : ''} with their MODELS digests`); return 0; }
       say(`${dir}: ${wrong}`);
       if (!make) { say(`run ${fetchFw} to make them again`); return 1; }
-    } else if (!make) { say(`${dir} lacks ${MODEL}'s blocks${nand ? ' or NAND extract' : ''}: run ${fetchFw}`); return 1; }
-    const pin = binPin(MODEL_INFO);
+    } else if (nand && !verify && local && [rom, res].every((f) => fs.existsSync(f))) say(`${dir} lacks the NAND extract this checkout reads (${path.basename(nand)})`);
+    else if (!make) { say(`${dir} lacks ${MODEL}'s blocks${nand ? ' or NAND extract' : ''}: run ${fetchFw}`); return 1; }
     if (!pin) throw new Error(`BLOBS.sha256 pins no ${MODEL_INFO.bin}`);
-    const { OM_FW_DIR, OM_BIN } = process.env;
-    const local = [path.join(REPO, pin.rel), OM_FW_DIR && path.join(OM_FW_DIR, MODEL_INFO.bin), OM_BIN && path.basename(OM_BIN) === MODEL_INFO.bin && OM_BIN];
     if (bin && !fs.existsSync(bin)) throw new Error(`no such file: ${bin}`);
-    const file = bin ?? local.find((f) => f && fs.existsSync(f)) ?? await download(pin, say);
+    const file = bin ?? local ?? await download(pin, say);
     const whole = new Uint8Array(fs.readFileSync(file)), got = sha(whole);
     // a file that is not the pinned release: refused as before, and named by what it is (src/fw/identify.mjs)
     if (got !== pin.sha256) throw new Error(`${file}: sha256 ${got.slice(0, 16)}..., BLOBS.sha256 pins ${pin.sha256.slice(0, 16)}... for ${MODEL_INFO.bin} (not ${MODEL}'s v${MODEL_INFO.version} release): this file is ${identifyBytes(whole, createHash).reason}`);

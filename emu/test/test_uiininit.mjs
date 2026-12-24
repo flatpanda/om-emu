@@ -113,6 +113,7 @@ export async function uiinInitUnits() {
   return t;
 }
 
+const POLL_TURN_NS = 48000;    // one turn of a task that polls with dly_tsk(0) (X, E143; uiinInitSession's comment)
 // a session's start and KEYS on the process's model; usb_idle 'in' or null (the default)
 async function startAndKeys(mutant, usb, B, held = null) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -200,18 +201,21 @@ export async function uiinInitSession() {
   // H-STBPROP at the play bring-up (2026-12-13; docs/hle-gaps/4.3.md 4.3.48), whose 9042 ns of CPU 0 before the
   // cores' start move both runs' phases: DOWN's step ended 15904 ns earlier natively (5123935724 against
   // 5123951628; before the fill 5123945254 against 5123935724), four turns of 1988 instructions at 2 ns (I: two of
-  // each other core). The bound is two turns of each core and of CPU 0's quantum)
+  // each other core). X, E143 since MENU's step ends after the background picture's job (H-YIELDREST, 2026-12-23): the
+  // turn of a task that polls with dly_tsk(0), 48 us long, came inside DOWN's release step in the control (its yield at
+  // 4523649352) and 966 us later, after the step, natively (4524614922): DOWN's step ended 45736 ns earlier natively.
+  // The bound is two turns of each core and of CPU 0's quantum, and one such turn)
   // From the first key of group 1 (OK) on, the native run's keys go through their GIO pins (H-GIOKEYS' inputs,
   // play.mjs gio_push), whose callback debounces in lab time where the control's S-KEYBITS push takes none: from that
   // state on the native run is later, by one amount at every later state within the bound (X, 2026-12-14: OK's step
   // 66.7 ms later on E143, E146 and E147, against 75.6, 75.0 and 73.0 ms of pin time: the step ends at its own rests,
   // not at the pins' time), and the control routes none
-  const bound = 2 * Math.max(n.turn_ns, o.turn_ns), first = n.gio_ns.findIndex((x) => x > 0);
+  const bound = 2 * Math.max(n.turn_ns, o.turn_ns) + POLL_TURN_NS, first = n.gio_ns.findIndex((x) => x > 0);
   const lag = (k) => n.states[k].ns - o.states[k].ns;
   const near = (a, b) => a.length === b.length && first > 0 && lag(first) > bound && a.every((x, k) => x.gui === b[k].gui && x.frame === b[k].frame
     && Math.abs(lag(k) - (k < first ? 0 : lag(first))) <= bound);
   ok(near(n.states, o.states) && o.gio_ns.every((x) => x === 0),
-    `${MODEL}: the start and ${KEYS.join(', ')} (lab times within ${bound} ns, two turns of each core, before the first pin input, then later by one amount; pin time ${JSON.stringify(n.gio_ns)}): ${JSON.stringify(n.states)} natively, ${JSON.stringify(o.states)} without`);
+    `${MODEL}: the start and ${KEYS.join(', ')} (lab times within ${bound} ns, two turns of each core and a poll's, before the first pin input, then later by one amount; pin time ${JSON.stringify(n.gio_ns)}): ${JSON.stringify(n.states)} natively, ${JSON.stringify(o.states)} without`);
   ok(new Set(n.states.map((x) => x.gui)).size > 1, `${MODEL}: the keys change the screen: ${n.states.map((x) => x.gui).join(' ')}`);
   // the default: no cable. The scan's reply has bit 0 (PC13) set, the producer group's image holds the USB switch at
   // its no-cable state (the bit at the other level than its polarity, play.mjs IDLE_SWITCH_STATES), with the cable in

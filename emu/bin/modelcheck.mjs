@@ -120,22 +120,15 @@ const MENU_EVF_XFAIL = {};
 // held strictly as PROBE_XFAIL: from that step on each frame must be refused with errors of that kind in that range
 // alone (a frame drawn, or refused for another register, fails the run). Those steps' GUI states and card counts are
 // checked as on any body, the menu's steps by their states (open: another state than the shooting screen's; move:
-// the menu's state kept; close: the shooting screen's back), their frames' digests not. E143: INFO's detail view
-// writes the highlight unit's window HIAREA1-3 (0x48c..0x494; 0x501e1c14, 0x501e1c47, 0x501e1c51, D), which the
-// reference's compositor refuses as A13's never-written class; the window stays written, so every frame after it is
-// refused too (X: 0x00620384, 0x00080258, 0x00000008 on the TFT; HIAREA1 0x00300640 on the EVF, whose playback the
-// path runs since 4.1.44). The ported bodies leave the block unapplied (A21,
-// src/fw/models.mjs VSC_UNAPPLIED, I); E143 does not take that assumption (docs/hle-gaps/4.2.md 4.2.7, 4.2.9).
+// the menu's state kept; close: the shooting screen's back), their frames' digests not. None now. E143 was in
+// it from INFO on both panels until the highlight unit was drawn: INFO's detail view turns the highlight and shadow
+// warning on, whose registers (0x48c..0x494, 0x4cc, 0x5d0..0x5dc) the compositor refused as A13's never-written class,
+// and they stay written after it (docs/hle-gaps/4.2.md 4.2.9; since 4.2.10 the opt-ins A-HILIGHT-1 and A-HILIGHT-2)
 // E146 and E147 were in it from INFO on the TFT (IMG_EDGE_UNKNOWN at IMG1's 0x4f0, reason 1: S-PLAYDEC answered INFO's
 // pre-reduced decode without a pixel, docs/hle-gaps/4.1.md 4.1.43) until that decode ran on the pipeline block's
 // model through its reduction unit (4.1.45): IMG1 latched at the second bank's start then fits the frame the imgpro
 // unit's fill cleared around the detail view (src/lab/display.mjs decoded_fit), and their frames are drawn
-const FRAME_XFAIL = {
-  E143: { tft: { from: 'info', kind: 'FEATURE_UNOBSERVED', range: [0x48c, 0x494],
-    why: 'INFO\'s detail view writes HIAREA1-3 (the highlight unit\'s window), A13\'s never-written class on the reference\'s compositor; the window stays written after it' },
-    evf: { from: 'info', kind: 'FEATURE_UNOBSERVED', range: [0x48c, 0x494],
-      why: 'INFO\'s detail view writes HIAREA1-3 on the EVF\'s channel too (X: 0x00300640), as on the TFT (docs/hle-gaps/4.1.md 4.1.44)' } },
-};
+const FRAME_XFAIL = {};
 const PROBE_NS = 1200e6, PROBE_SHOTS = 777, WINDOW = 6, WINDOW_NS = 300e6;
 // the remaining-shots query (E143's, src/lab/camapp.mjs SHOTS_QUERY; the child places it through A())
 const SHOTS_QUERY = 0x50419164;

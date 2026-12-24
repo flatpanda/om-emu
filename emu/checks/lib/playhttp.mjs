@@ -55,15 +55,17 @@ export const startupReady = (s) => !s.replaying && !['starting', 'replaying'].in
 // withPlay(tag, args, fn) runs fn with it and closes it in finally. The child keeps no state between sessions
 // (--nvram off: a blank camera, whatever the host's own kept state, host/nvram.mjs) unless args name --nvram or
 // --replay (whose log decides, src/lab/player.mjs), or nvramFromEnv leaves the choice to OM_EMU_NVRAM in its env (the
-// test of that override).
+// test of that override). The card is a blank one the same way, by OM_EMU_CARD=off in the child's environment (not its
+// arguments, which name the golden child traces, checks/lib/childtrace.mjs), unless opts.env sets OM_EMU_CARD or
+// cardFromEnv leaves the choice to it and the default (test/test_cardkeep.mjs).
 export class Play {
   static async open(tag, args = [], opts = {}) {
     const pl = new this(tag, opts);
     await pl.init(args, opts);
     return pl;
   }
-  constructor(tag, { env = null, nvramFromEnv = false } = {}) {
-    this.env = env;
+  constructor(tag, { env = null, nvramFromEnv = false, cardFromEnv = false } = {}) {
+    this.env = cardFromEnv ? env : env?.OM_EMU_CARD ? env : { ...(env ?? process.env), OM_EMU_CARD: 'off' };
     this.nvramFromEnv = nvramFromEnv;
     this.tag = tag;
     this.out = path.join(OUT, tag);

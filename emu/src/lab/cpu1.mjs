@@ -1,10 +1,10 @@
-// CPU 1 natively (--cpu1 auto, E143's default where CPU 2 is native, or native; docs/hle-gaps/4.6.md 4.6.16,
-// 4.6.17): a further core of the machine (src/core/cores.mjs, the cores option's more: [..., 1]) run from CPU 1's
-// entry through its kernel to its idle loop, then beside CPUs 0, 2 (and 3) for the session, as CPU 2's
-// (src/lab/cpu2.mjs) and CPU 3's (src/lab/cpu3.mjs), and the CPU 1 tasks of CPU1_STARTS and of the AV init started on
-// it as CPU 0's boot stages start them, DBG_MESSAGE_CPU1 among them, with CPU 0's DBG_OUT (4.6.19). CPU 1's other
-// tasks wait on a movie pipeline (AV_ON_DEMAND), the A53 (the ISC and wireless side, FILEISCAM) or the debug shells,
-// and are not started (docs/hle-gaps/4.6.md 4.6.18).
+// CPU 1 natively (--cpu1 auto, the default on E143, E146 and E147 where CPU 2 is native, or native; the addresses
+// below are E143's; docs/hle-gaps/4.6.md 4.6.16, 4.6.17, 4.6.27): a further core of the machine (src/core/cores.mjs,
+// the cores option's more: [..., 1]) run from CPU 1's entry through its kernel to its idle loop, then beside CPUs 0, 2
+// (and 3) for the session, as CPU 2's (src/lab/cpu2.mjs) and CPU 3's (src/lab/cpu3.mjs), and the CPU 1 tasks of
+// CPU1_STARTS and of the AV init started on it as CPU 0's boot stages start them, DBG_MESSAGE_CPU1 among them, with
+// CPU 0's DBG_OUT (4.6.19). CPU 1's other tasks wait on a movie pipeline (AV_ON_DEMAND), the A53 (the ISC and wireless
+// side, FILEISCAM) or the debug shells, and are not started (docs/hle-gaps/4.6.md 4.6.18).
 //   H-CPU1RELEASE  core 1 out of reset at its entry 0x50008b7c (the run-time address CPU 0's reset head writes to
 //                  0x98d00140), PSW 0, every register 0 (A-CPU2RESET's rule), after H-CPU2RELEASE has written the
 //                  release flag 0xa3258360 and the tick magic 0x97f00088; and the watchdog magic (0x97f006fc) =
@@ -40,8 +40,10 @@
 //                  it, D) as a plain register file while the segment step runs: a read gives what was last written
 //                  there, 0 before (the lab stub's allow window, src/dev/stub.mjs). Every read the step makes feeds
 //                  only a write back to the block (read, and / or, write: 0x50039259, 0x5003946c, 0x500390fc..,
-//                  D), so the lab sees no value of it; what the regions do (a check of accesses to the code from
-//                  segment 8's start to segment 10's end, I) is not modelled. The window is closed after the step
+//                  D; E146 and E147 have a later version of these functions, which takes a semaphore of CPU 0's and
+//                  whose reads feed only writes too, D, 4.6.27), so the lab sees no value of it; what the regions do
+//                  (a check of accesses to the code from segment 8's start to segment 10's end, I) is not modelled.
+//                  The window is closed after the step
 //   A-CA53OFF      the power controller's page 0x98808000 as a plain register file while SYS_CA53_PWR_MNG's init
 //                  0x5003cc38 runs on CPU 0: its power-off of the A53's domain 0x50064057(2, 0) -> 0x5006425d sets bit
 //                  6 of 0x98808048 (read, or, write) and loops while bit 6 of 0x9880804c is set (0x5006426f..0x5006427b,
@@ -56,7 +58,7 @@
 //   H-CPU1TASKS    the CPU 1 tasks of CPU1_STARTS started as CPU 0's boot stages start them (the module init the
 //                  stage calls before each start, natively on CPU 0, then OlyTaSt from the lab task: cpu_conn kind 9
 //                  to CPU 1's CPUCONN, whose proxy for CPU 0 starts it there); the stages' other steps between are
-//                  not run
+//                  not run. A row whose task the body's block does not start is left out (FACE_BEAUTY on E146, E147)
 //   H-DBGOUT       CPU 0's DBG_OUT (0x8095, entry 0x5012a5e8; stage 1's start at 0x50024931) started from the lab
 //                  task through OlyTaSt before the CPU 1 starts, and its output: the line it takes from CPU 0's debug
 //                  buffer (the id word 0x60042d0a, which only DBG_MESSAGE_CPU1 writes) into 0xa32d4bc4 is recorded as
@@ -65,12 +67,14 @@
 //                  lab has no UART (as H-CPU2UART)
 // Core 1's task starts are guarded (CPU1_TASKS; any other entry parks it), its cross-core calls recorded and run
 // natively, its device accesses recorded by context, as core 2's and core 3's.
-import { A } from '../fw/model.mjs';
+import { A, MODEL, isUnmapped } from '../fw/model.mjs';
+import { taskStarts } from '../fw/facts.mjs';
 import { runtime, disasm, where } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
 import { Cpu2, CPU2_QUANTUM, CPU2_TASKS } from './cpu2.mjs';
 import { STUB } from './display.mjs';
+import { DspLab } from './dspeng.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { i32, i16, pack } from '../util/bytes.mjs';
 
@@ -98,14 +102,16 @@ export const SEGS_AFTER8 = [9, 10];
 // A-DBGSUP: the debug support block (its register table 0x600943b8 names 0x99700000..0x9970060c, D)
 const DBGSUP = A(0x99700000), DBGSUP_SIZE = 0x800, STUB_ALLOW = 0x100, STUB_NALLOW = 32;
 // H-CPU1AVM: the AV middleware init (USTART5's call at 0x501ea3c2: call d32 with mask 0, frame 4, D), and its starts in
-// its order (0x50527c33..0x50527ecb, D): [id word, or the id itself where the site loads an immediate (mov 0x103f,d0
-// at 0x50527cf0), core, entry, name]; the ids' cores and entries read in a session (X: each dormant there before)
+// its order (0x50527c33..0x50527ecb, D): [id word, or null where the site loads the id as an immediate, core, entry,
+// name]; the ids' cores and entries read in a session (X: each dormant there before). av_init reads the list from the
+// block (src/fw/facts.mjs taskStarts) and the immediate with it: AVM_SCA's is 0x103f on E143 (0x50527cf0) and 0x103e on
+// E146 and E147, whose CPU 1 has no FACE_BEAUTY and so one static task less before it (D, docs/hle-gaps/4.6.md 4.6.27)
 export const AV_INIT = A(0x50527BCF), AV_INIT_SITE = A(0x501EA3C2);
 const AVM_BACD = (word, entry, name) => [A(word), 1, A(entry), name];
 export const AVM_TASKS = [
   [A(0x60042CF4), 0, A(0x50527EE1), 'AVM0'], [A(0x600435D0), 2, A(0x50527EE1), 'AVM2'], [A(0x600433AE), 1, A(0x50528D5B), 'AVM_CPUSW'],
   [A(0x60043472), 1, A(0x5052FDB1), 'AVM_MEDIAPATH_1'], [A(0x60043474), 1, A(0x5052FDB1), 'AVM_MEDIAPATH_2'], [A(0x600433B0), 1, A(0x5052A3B8), 'AVM_FILE'],
-  [A(0x60042CF6), 0, A(0x5052AAAC), 'AVM_FILE_CPUSW'], [0x103F, 1, A(0x5166B267), 'AVM_SCA'],
+  [A(0x60042CF6), 0, A(0x5052AAAC), 'AVM_FILE_CPUSW'], [null, 1, A(0x5166B267), 'AVM_SCA'],
   AVM_BACD(0x6004343E, 0x5167F106, 'AVPI_VDE_BACD_TASK0'), AVM_BACD(0x60043440, 0x5167F13B, 'AVPI_VDE_BACD_TASK1'),
   AVM_BACD(0x60043442, 0x5167F171, 'AVPI_VDE_BACD_TASK2'), AVM_BACD(0x60043444, 0x5167F1A9, 'AVPI_VDE_BACD_TASK3'),
   AVM_BACD(0x60043446, 0x5167F1E1, 'AVPI_VDE_A_BACD_TASK0'), AVM_BACD(0x60043448, 0x5167F216, 'AVPI_VDE_A_BACD_TASK1'),
@@ -130,8 +136,9 @@ export const AVM_IRQ_CALLBACKS = [[303, A(0x603956B4), A(0x6039626C)], [304, A(0
 // run-time 0x617b7f58); 0x1040 by 0x5166a27a (act_tsk), once (the flag 0x63016ea4) from 0x5167c8da, under the AVPI
 // audio and video sinks (CAvpiAsiAudioSink.cpp, CAvpiVsiVideoSink.cpp); MASTER_0, CORE_0..3 and CABAC_0..3 by
 // VCLib's open 0x51730bec (VCLibIFErrorCheck.cpp), in this order, each through 0x516c9828 (act_tsk), then command 8
-// to them (0x5172daa2)
-const AVMDL = (k) => [A(0x60043410 + 2 * k), `AVMDL_THREAD${String(k).padStart(2, '0')}`, A(0x51669F7C), A(0x51669F44)];
+// to them (0x5172daa2). The pool's id words are the 21 halfwords from the first (one id after the other on every body, X),
+// so each is the first one's place + 2 k (the port sees literals only, so A() of the sum has no place on another body)
+const AVMDL = (k) => [A(0x60043410) + 2 * k, `AVMDL_THREAD${String(k).padStart(2, '0')}`, A(0x51669F7C), A(0x51669F44)];
 const VCLIB = (word, name, site) => [A(word), name, A(site), A(0x51730BEC)];
 export const AV_ON_DEMAND = [...Array(21).keys()].map(AVMDL).concat([[A(0x6004343C), 'task 0x1040', A(0x5166A27A), A(0x5166A27A)],
   VCLIB(0x6004345E, 'MASTER_0', 0x51730C3D), VCLIB(0x60043460, 'CORE_0', 0x51730C52), VCLIB(0x60043468, 'CABAC_0', 0x51730C67),
@@ -153,14 +160,17 @@ export const DBG_OUT_START = [A(0x60042CEC), A(0x50024931), A(0x5012A5E8), 'DBG_
 export const DBG_OUT_LOOP = A(0x5012A631), DBG_OUT_RECV = A(0x5012A5FA), DBG_OUT_LINE = A(0xA32D4BC4);
 // H-CPU1TASKS: the CPU 1 tasks CPU 0's boot stages start (cores spec 3.7; the OlyTaSt sites of the id words, D), in the
 // boot's order, [task id word, its start site, entry, name, the site of the module init the stage calls before it, or
-// null]: SYS_WDT_CPU1 (stage 0, 0x50023fef), the DSP request service's three tasks (USTART2 0x501e917a..0x501e91b0;
-// the driver 0x504266fa drives the engine at 0x9d000000 + ch << 23 on a request, docs/hle-gaps/4.6.md 4.6.14), the
-// AF second stage's four (USTART3 0x501e9570..0x501e962d, after its AF module init 0x508bede6 at 0x501e9533, which
-// sets the AF work buffers' bases 0xa33cf904.. (0x50953235) that FCS_IP_2NDCPU_SUB clears at its start), FACE_BEAUTY
-// (USTART3's SDET stage, its init 0x50512a3c at 0x501e96c2), the GPU's C3D_EXE and C3D_UPDATE (USTART5
-// 0x501ea1d9, 0x501ea1f4) and the A53's power manager SYS_CA53_PWR_MNG (USTART_L 0x500243b6 after its stage 8 wait
-// 0x5002435c, its init 0x5003cc38 at 0x500243af with A-CA53OFF's window; its place among USTART5's starts, which also
-// follow stage 8, is I); a row's sixth element is the stub window [base, size, tag] open while its init runs
+// null]: SYS_WDT_CPU1 (stage 0, 0x50023fef), the DSP request service's three tasks (USTART2 0x501e917a..0x501e91b0; the
+// driver 0x504266fa drives the engine at 0x9d000000 + ch << 23 on a request, docs/hle-gaps/4.6.md 4.6.14; its init and
+// the AF's job, src/lab/dspeng.mjs), the AF second stage's four (USTART3 0x501e9570..0x501e962d, after its AF module
+// init 0x508bede6 at 0x501e9533, which sets the AF work buffers' bases 0xa33cf904.. (0x50953235) that FCS_IP_2NDCPU_SUB
+// clears at its start), FACE_BEAUTY (USTART3's SDET stage, its init 0x50512a3c at 0x501e96c2), the GPU's C3D_EXE and
+// C3D_UPDATE (USTART5 0x501ea1d9, 0x501ea1f4) and the A53's power manager SYS_CA53_PWR_MNG (USTART_L 0x500243b6 after
+// its stage 8 wait 0x5002435c, its init 0x5003cc38 at 0x500243af with A-CA53OFF's window; its place among USTART5's
+// starts, which also follow stage 8, is I); a row's sixth element is the stub window [base, size, tag] open while its
+// init runs. A body
+// whose block starts no task of a row's name has not that task and the row is left out (boot_start): FACE_BEAUTY on
+// E146 and E147, whose USTART3 has no face beauty stage (D; the addresses at src/fw/models.mjs FACE_BEAUTY_NONE)
 export const CPU1_STARTS = [
   [A(0x60043400), A(0x50023FEF), A(0x5003CDBC), 'SYS_WDT_CPU1', null],
   [A(0x60043476), A(0x501E917A), A(0x504266FA), 'DSP0', null],
@@ -175,6 +185,11 @@ export const CPU1_STARTS = [
   [A(0x600433C2), A(0x501EA1D9), A(0x5101AA1C), 'C3D_EXE', null],
   [A(0x600433C6), A(0x501EA1F4), A(0x5101DC13), 'C3D_UPDATE', null],
   [A(0x600433F6), A(0x500243B6), A(0x5003C8F4), 'SYS_CA53_PWR_MNG', A(0x500243AF), [A(0x98808000), 0x1000, 'A-CA53OFF']]];
+// the tasks' names in the log marks of their starts (src/fw/facts.mjs taskStarts), where they are not the lab's (D)
+const START_NAMES = { SYS_WDT_CPU1: 'SYS_WDT1', FACE_BEAUTY: 'TSK_FACE_BEAUTY', DBG_MESSAGE_CPU1: 'DBG_MESS1', SYS_CA53_PWR_MNG: 'TSK_CA53PWR_MNGR' };
+// the block's task starts by name, read once per block (the rule scans the whole block)
+const startLists = new WeakMap();
+const startsFor = (img) => { if (!startLists.has(img)) startLists.set(img, taskStarts(img, OLY_TA_ST)); return startLists.get(img); };
 // the task entries core 1 may start: its init task's starts (D 0x50008c36..0x50008cf5: act_tsk of the id words
 // 0x60043404 / 06 and 0x600433d0), CPUCONN's proxies for a call from CPU 0, 2 or 3 (0x5002cf2d / 6e / 8f: each
 // 0x5002d5fe(source), then 0x5002d4d5 and 0x500107e0, D; CPU 2's and CPU 3's since 2026-12-13, which a print of
@@ -205,6 +220,7 @@ export class Cpu1 {
     this.run_locks = new Map();      // the kernel's ISC lock byte's accesses after its boot, by context: count
     this.flushes = [];               // K-CFLUSH1: the callers
     this.tasks_started = [];         // H-CPU1TASKS: [id, name]
+    this.tasks_absent = [];          // H-CPU1TASKS: the names of the rows this body's block starts no task of
     this.seg8 = [];                  // H-CPU1SEG8: the constructors run on core 1
     this.dbgsup = null;              // A-DBGSUP: the block's accesses during the step {reads, writes} by core
     this.segs_after8 = [];           // H-SEG910: [{n, word, highest, reads, writes}] for each step run on CPU 0
@@ -333,6 +349,7 @@ export class Cpu1 {
     this.segments_after8();
     this.start_tasks();
     this.av_init();
+    this.dsp = new DspLab(this);                                        // H-DSPINIT, S-DSPLOAD (src/lab/dspeng.mjs)
   }
   // H-CPU1SEG8: the segment step posted from CPU 0 with CREQ(1, step, 8) as USTART_L2 posts it, run by CPUCALL_CPU1
   // in its task context, with A-DBGSUP's window open while it runs
@@ -407,8 +424,13 @@ export class Cpu1 {
   av_init() {
     const lab = this.lab, sim = lab.sim, ks = new Map();
     const kernel = (core) => { if (!ks.has(core)) ks.set(core, new NativeKernel(lab, core)); return ks.get(core); };
-    const ids = AVM_TASKS.map(([word, core, entry, name]) => {
-      const id = word > 0xFFFF ? (() => { const b = sim.read(word, 2); return b[0] | b[1] << 8; })() : word, k = kernel(core);
+    // the init's own starts: AVM_TASKS in its order, one after the other, and no further one
+    const starts = startsFor(lab.image), from = starts.findIndex((x) => x.site >= AV_INIT), own = starts.slice(from, from + AVM_TASKS.length);
+    const off = AVM_TASKS.findIndex(([word, , , name], i) => own[i]?.name !== name || own[i].word !== word || (i > 0 && own[i].site !== own[i - 1].next));
+    if (from < 0 || off >= 0) throw new FirmwareError(`H-CPU1AVM: the init ${h8(AV_INIT)}'s start ${off} is ${own[off] ? `${own[off].name} at ${h8(own[off].site)}` : 'none'}, not ${AVM_TASKS[Math.max(off, 0)][3]}`);
+    if (starts[from + own.length]?.site === own.at(-1).next) throw new FirmwareError(`H-CPU1AVM: the init ${h8(AV_INIT)} starts ${starts[from + own.length].name} after ${own.at(-1).name}, which is not read`);
+    const ids = AVM_TASKS.map(([word, core, entry, name], i) => {
+      const id = word !== null ? (() => { const b = sim.read(word, 2); return b[0] | b[1] << 8; })() : own[i].id, k = kernel(core);
       if (((id >> 12) & 3) !== core || k.entry(id) !== entry || k.state(id) !== 0x10) {
         throw new FirmwareError(`H-CPU1AVM: ${name}'s task 0x${id.toString(16)} on CPU ${core}: entry ${h8(k.entry(id) ?? 0)}, state 0x${k.state(id).toString(16)}: not ${h8(entry)}, dormant`);
       }
@@ -433,10 +455,24 @@ export class Cpu1 {
   // H-CPU1TASKS: each task of CPU1_STARTS started as its CPU 0 boot stage starts it (cpu2.mjs start_task's rule);
   // H-DBGOUT's DBG_OUT in its place, stage 1, after stage 0's SYS_WDT_CPU1 and before USTART2's DSP0
   start_tasks() {
-    const [stage0, ...rest] = CPU1_STARTS;
+    const [stage0, ...rest] = CPU1_STARTS.filter((row) => this.boot_start(row));
     this.start_task(stage0);
     this.start_dbg_out();
     for (const row of rest) this.start_task(row);
+  }
+  // whether this body's boot starts a row's task: the block's one start of its name is the row's site and word; a block
+  // with no start of the name has not the task, which the port leaves unplaced too (src/fw/models.mjs overrides)
+  boot_start([word, site, , name]) {
+    const own = START_NAMES[name] ?? name, hits = startsFor(this.lab.image).filter((x) => x.name === own);
+    if (!hits.length && isUnmapped(site)) {
+      this.tasks_absent.push(name);
+      this.note('absent', `H-CPU1TASKS: ${name}: ${MODEL}'s block starts no task "${own}"`);
+      return false;
+    }
+    if (hits.length !== 1 || hits[0].site !== site || hits[0].word !== word) {
+      throw new FirmwareError(`H-CPU1TASKS: ${name}: the block starts "${own}" at ${hits.map((x) => h8(x.site)).join(', ') || 'no site'}, not once at ${h8(site)} by the id word ${h8(word)}`);
+    }
+    return true;
   }
   // H-DBGOUT: DBG_OUT started on CPU 0 through OlyTaSt from the lab task, its UART loop replaced by a print record
   start_dbg_out() {

@@ -13,6 +13,12 @@
 //                    value table); SettingNames by id and by name, an
 //                    id past the table (no name), a name the body lacks, one checkIds72 did not take and one the
 //                    table gives twice refused
+//                    the ids of a 52-byte table with no index (checkedNames): the value table's own ids, the descriptor
+//                    DB's window and the loader's language id; a name where the ids part refused; controls: the rule
+//                    off, each witness left out; ids that fall and witnesses apart refused
+//   setnamesChecked  (the user's firmware, no session) E130 and E133: 1446 names, MODE_LANGUAGE at the language loader's
+//                    1709 (the rule off: its record 1616), 230 names refused; the seven bodies with an index: the same
+//                    rule gives no name another id than the index
 //   setnamesSession  (the process's model, E143, E146, E147 or E122; bin/test.mjs runs each in a process of its own)
 //                    a session through host/session.mjs: setting:MODE_MOVIE and setting:44 the same setting, its value
 //                    by the getter equal to play's GET:44 (E122: MODE_EXPOSE and 24, 3 at P); 897's name the body's
@@ -28,10 +34,10 @@
 //                    switch's position 0 and 0 at 2, MODE_ACTION_DIAL 2 at 0; the live route's setting op through
 //                    input(): read false, an unknown name refused (BadRequest), a malformed request refused; a token
 //                    naming a setting the body lacks a usage error before the boot (bin/session.mjs exit 2)
-//   node emu/test/test_setnames.mjs [--units] [--session]       (OM_EMU_MODEL=E146, E147 or E122 for those bodies)
+//   node emu/test/test_setnames.mjs [--units] [--checked] [--session]       (OM_EMU_MODEL=E146, E147 or E122 for those bodies)
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { recordAt, nameTable, readNames, checkIds72, descriptorLists, defaultValues, valueIndex, placeNames, bodyNames, SettingNames, SettingNameError, NAME_RECORD, NAME_RECORD_72 } from '../src/fw/setnames.mjs';
+import { recordAt, nameTable, readNames, checkIds72, descriptorLists, defaultValues, valueIndex, placeNames, checkedNames, bodyNames, SettingNames, SettingNameError, NAME_RECORD, NAME_RECORD_72 } from '../src/fw/setnames.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const tester = () => {
@@ -176,11 +182,15 @@ function unitsValues({ ok }) {
   const tb = bodyNames(b, main({ table: true })), gr = bodyNames(b, main({ type: 6 }));
   ok(tb.valueName(2, 200) === 'MODE_M7' && tb.valueName(2, 400) === 'MODE_THREE' && tb.valueName(2, 3) === null && tb.valueName(0, 1) === 'MODE_ON', `a descriptor's value table: the getter's 200 names the property's -7, 3 no name: ${[tb.valueName(2, 200), tb.valueName(2, 400), tb.valueName(2, 3)]}`);
   ok(gr.valueName(2, 3) === null && gr.valueName(0, 1) === 'MODE_ON', `a group's value (a record's index) has no name: ${gr.valueName(2, 3)}`);
-  const without = (what, m, re) => { const w = bodyNames(b, m, { model: 'EX', source: 'X.BIN' }); ok(w.name(2) === 'MODE_N2' && w.valueName(0, 1) === null && re.test(w.valuesError), `names without value names, ${what}: ${w.valuesError}`); };
+  // (with a main block that holds no index a name stands only where the body's tables confirm its id, here nowhere)
+  const without = (what, m, re, named = true) => {
+    const w = bodyNames(b, m, { model: 'EX', source: 'X.BIN' }), no = thrown(() => w.id('MODE_N2'));
+    ok((named ? w.name(2) === 'MODE_N2' : w.count === 0 && /EX's setting id of MODE_N2 is not known: the body holds no list of setting ids/.test(no?.message)) && w.valueName(0, 1) === null && re.test(w.valuesError), `names without value names, ${what}: ${w.valuesError}, ${no?.message}`);
+  };
   without('no main block', null, /was not given/);
-  without('no index', { image: new Uint8Array(0x2000), base: 0 }, /^no index of the setting names' values/);
-  without('two indexes', main({ at: 0x1000, img: main().image }), /^2 indexes .* at offsets 0x200, 0x1000; want one/);
-  without('ids that fall', main({ fall: true }), /^no index/);
+  without('no index', { ...main({ fall: true }), image: main().image.fill(0, 0, 0x1c00) }, /^no index of the setting names' values/, false);
+  without('two indexes', main({ at: 0x1000, img: main().image }), /^2 indexes .* at offsets 0x200, 0x1000; want one/, false);
+  without('ids that fall', main({ fall: true }), /^no index/, false);
   without('an index past the value table', main({ end: 4 }), /holds 6 records, the main code block's index gives 7/);
   // the ids by the index's list (placeNames): records 0..5 at their index, 8 at id 8, 10 at id 9 (the table holds one
   // name more than the store there), 20 and 24 at 3000 and 3004, 69 (MODE_LABEL_PLAT_END) not listed, 70 (EXPOSE_TV,
@@ -209,6 +219,62 @@ function unitsValues({ ok }) {
     `72-byte value names: ${[o7.name(0), o7.valueName(0, 5), o7.name(1), o7.valueName(1, 0), o7.valueName(6, 0)]}`);
 }
 
+// The ids of a 52-byte table with no index, by the body's own tables (checkedNames): 60 names, MODE_N1..50 with a list
+// of their own each in the value table, the descriptor DB's at their index to 30 and five ids up past it; the values
+// that name a setting give 5 and 28 at their index, 40 and 48 five up; the loader's language id 100 at record 57
+function unitsChecked({ ok }) {
+  const N = 60, names = Array.from({ length: N }, (_, i) => ({ 0: 'MODE_DRIVE', 57: 'MODE_LANGUAGE', 59: 'MODE_LABEL_PLAT_END' })[i] ?? `MODE_N${i}`);
+  const lists = Array.from({ length: 50 }, (_, i) => [i + 1, [2, 60 + i]]), OWN = [[5, 'MODE_N5'], [28, 'MODE_N28'], [45, 'MODE_N40'], [53, 'MODE_N48']];
+  const block = (own = OWN) => {
+    const b = body(0x4000, 0x100, names), dv = new DataView(b.buffer), V = 0x100 + N * NAME_RECORD + 0x40;
+    [[0, 'MODE_OFF'], ...lists.flatMap(([i, l]) => l.map((v) => [v, `MODE_N${i}_V${v}`])), ...own].forEach(([v, s], k) => { dv.setInt32(V + 56 * k, v, true); b.set(new TextEncoder().encode(s), V + 56 * k + 4); });
+    return b;
+  };
+  const allowed = new Map(lists.map(([i, l]) => [i > 30 ? i + 5 : i, l]));
+  const run = (own, { language = 100, db = allowed } = {}) => { const r = checkedNames(block(own), { offset: 0x100 }, names, { allowed: db, language }); return new SettingNames(r.names, { model: 'EX', unplaced: r.unplaced }); };
+  const n = run(), id = (x, s) => { try { return x.id(s); } catch (e) { if (!(e instanceof SettingNameError)) throw e; return e.message; } };
+  ok(n.count === 29 + 9 + 1 && n.unplaced.size === N - 39 && [0, 5, 28].every((k) => n.id(names[k]) === k) && n.id('MODE_N40') === 45 && n.id('MODE_N44') === 49 && n.id('MODE_LANGUAGE') === 100 && n.name(44) === null && n.name(57) === null,
+    `checkedNames: ${JSON.stringify([n.count, n.unplaced.size, id(n, 'MODE_N44'), id(n, 'MODE_LANGUAGE')])}`);
+  ok(/EX's setting id of MODE_N33 is not known: .* do not confirm one for record 33 \(known around it: record 28 at 28, record 40 at 45\)/.test(id(n, 'MODE_N33')) && /record 58 \(known around it: record 57 at 100\)/.test(id(n, 'MODE_N58')),
+    `checkedNames: a name where the ids part, and one past the last known, refused: ${id(n, 'MODE_N33')} | ${id(n, 'MODE_N58')}`);
+  // the controls: the rule off (no main block), the language at its record; no value that names a setting, only the DB's
+  // window (to 27: four above); nothing but the language where the DB says nothing either
+  const off = bodyNames(block(), null, { model: 'EX' }), db = run([]), bare = run([], { db: new Map([[0, null]]) });
+  ok(off.id('MODE_LANGUAGE') === 57 && off.id('MODE_N44') === 44, `the rule off: names at their index, ${[off.id('MODE_LANGUAGE'), off.id('MODE_N44')]}`);
+  ok(db.count === 28 + 1 && db.id('MODE_N27') === 27 && /not known/.test(id(db, 'MODE_N28')) && bare.count === 1 && bare.id('MODE_LANGUAGE') === 100, `checkedNames by the DB alone, and by neither: ${db.count}, ${bare.count}`);
+  const nolang = run(OWN, { language: null });
+  ok(/not known/.test(id(nolang, 'MODE_LANGUAGE')), `checkedNames without the loader's id: MODE_LANGUAGE refused: ${id(nolang, 'MODE_LANGUAGE')}`);
+  const twice = run([...OWN, [6, 'MODE_N5']]), fall = thrown(() => run([[28, 'MODE_N28'], [20, 'MODE_N40']])), apart = thrown(() => run([[25, 'MODE_N20']]));
+  ok(twice.id('MODE_N5') === 5 && twice.count === 39, `a setting two values number: not a witness, the DB's stands: ${twice.count}`);
+  ok(fall instanceof SettingNameError && /record 40 \(MODE_N40\) has id 20, not above record 28's 28/.test(fall.message), `ids that fall refused: ${fall?.message}`);
+  ok(apart instanceof SettingNameError && /record 20 \(MODE_N20\) stands at id 25 by the value table's own ids and at 20 by the descriptor DB/.test(apart.message), `the two witnesses apart refused: ${apart?.message}`);
+}
+
+// The names the body's own tables confirm (checkedNames; the user's firmware, no session): on E130 and E133 the count,
+// MODE_LANGUAGE at the loader's 1709 and not at its record 1616 (the control: the rule off), MODE_INFO_NULL 2000, the
+// names where the ids part refused; on the seven bodies whose main block lists the ids, the rule against that list
+export async function setnamesChecked() {
+  const t = tester(), { ok } = t;
+  const { block2, mainBlock, settingNames } = await import('../host/setnames.mjs');
+  const { MODELS } = await import('../src/fw/models.mjs');
+  const { PORTS, FACTS } = await import('../src/fw/ports.mjs');
+  const { DESCRIPTORS_E143, DEFAULTS_E143 } = await import('../src/fw/setnames.mjs');
+  for (const code of ['E130', 'E133']) {
+    const n = settingNames(code), off = bodyNames(block2(code).body, null), last = n.names.length - 1, no = ['MODE_AF', 'MODE_CONTROL_PC', 'MODE_VIDEO_TYPE', 'MODE_LABEL_PLAT_END'].map((s) => thrown(() => n.id(s)));
+    ok(n.count === 1446 && n.unplaced.size === 230 && last === 2000 && n.name(1443) === 'MODE_SP_HDR_TYPE_HDR' && n.name(1444) === null && n.id('MODE_EXPOSE') === 24 && n.id('MODE_SLEEP') === 32 && n.id('MODE_INFO_NULL') === 2000,
+      `${code}: ${n.count} names to ${last}, ${n.unplaced.size} refused; 1443 ${n.name(1443)}, 1444 ${n.name(1444)}`);
+    ok(n.id('MODE_LANGUAGE') === 1709 && FACTS[code].text.lang_setting === 1709 && n.name(1616) === null && off.id('MODE_LANGUAGE') === 1616, `${code}: MODE_LANGUAGE ${n.id('MODE_LANGUAGE')}, the loader's ${FACTS[code].text.lang_setting}; the rule off ${off.id('MODE_LANGUAGE')}`);
+    ok(no.every((e) => e instanceof SettingNameError && /is not known: the body holds no list of setting ids/.test(e.message)), `${code}: names past the evidence refused: ${no.map((e) => e?.message ?? 'taken').join(' | ')}`);
+  }
+  for (const code of ['E134', 'E139', 'E143', 'E144', 'E146', 'E147', 'E148']) {
+    const b = block2(code).body, tb = nameTable(b), list = readNames(b, tb), img = mainBlock(code), base = MODELS[code].image_base, at = (a) => (code === 'E143' ? a : PORTS[code][a]);
+    const r = checkedNames(b, tb, list, { allowed: descriptorLists(img, base, at(DESCRIPTORS_E143)), defaults: defaultValues(img, base, at(DEFAULTS_E143)), language: FACTS[code]?.text?.lang_setting ?? 3009 });
+    const want = settingNames(code), both = [...r.names.keys()].filter((i) => r.names[i] !== null && !want.unplaced.has(r.names[i])), wrong = both.filter((i) => want.name(i) !== r.names[i]);
+    ok(both.length > 1600 && !wrong.length, `${code}: of ${both.length} names the rule gives an id, at another than the firmware's list: ${wrong.slice(0, 5).map((i) => `${r.names[i]} ${i}`).join(', ') || 'none'}`);
+  }
+  return t;
+}
+
 export function setnamesUnits() {
   const t = tester(), { ok } = t;
   const b = body(4096, 0x3f0, [...TABLE, 'COUNT_STB_LIGHT', 'DAMAGE_INFO']);
@@ -230,6 +296,7 @@ export function setnamesUnits() {
   refused('72-byte records without their header', old, /no table/);
   units72(t);
   unitsValues(t);
+  unitsChecked(t);
   const pad = body(4096, 0x100, TABLE); pad[0x100 + 52 + 40] = 1;
   ok(recordAt(pad, 0x100 + 52) === null, 'a record whose padding is not NUL is no name');
   ok(recordAt(body(64, 0, ['Mode_x']), 0) === null && recordAt(body(64, 0, ['X'.repeat(52)]), 0) === null, 'lower case, and 52 characters with no NUL, are no name');
@@ -330,10 +397,11 @@ export async function setnamesSession() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const all = !process.argv.includes('--units') && !process.argv.includes('--session');
+  const all = !['--units', '--checked', '--session'].some((x) => process.argv.includes(x));
   let bad = 0;
   const report = (name, r) => { console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); bad += r.bad.length; };
   if (all || process.argv.includes('--units')) report('setting names: the rule and the lookups', setnamesUnits());
+  if (all || process.argv.includes('--checked')) report('setting names: the ids the body\'s own tables confirm', await setnamesChecked());
   if (all || process.argv.includes('--session')) report(`setting names in a session (${process.env.OM_EMU_MODEL ?? 'E143'})`, await setnamesSession());
   process.exit(bad ? 1 : 0);
 }

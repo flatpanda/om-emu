@@ -428,7 +428,7 @@ export async function patchSession() {
       const fl = files.flatMap((f) => ['--patch', f]);
       const dfl = fl.map((x) => x === file ? mainOnly : x);     // debug.mjs refuses the file's resource patch first
       const runs = [['debug.mjs', ['--entry', '0x502d0336', ...dfl], /^debug.mjs: --patch refused: /],
-        ['play.mjs', ['--no-browser', '--nvram', 'off', '--idle', 'off', '--out', path.join(tmp, 'refused'), ...fl], /^play.mjs: --patch refused: /],
+        ['play.mjs', ['--no-browser', '--nvram', 'off', '--card', 'off', '--idle', 'off', '--out', path.join(tmp, 'refused'), ...fl], /^play.mjs: --patch refused: /],
         ['nav.mjs', ['--png', 'none', '--out', path.join(tmp, 'refused-nav'), ...fl, 'DOWN'], /^error: --patch refused: /]];
       for (const [tool, args, head] of runs) {
         const x = node([path.join(EMU, 'bin', tool), ...args], { timeout: 60000 });
@@ -461,7 +461,7 @@ export async function patchSession() {
       /\npatch audit: 1 patched range\(s\) where the boot does not load/.test(nm.stdout) &&
       nmj?.patch?.blocks?.[0]?.sha256 === wantSha && JSON.stringify({ ...nmj.patch_audit, unloaded: nmj.patch_audit?.unloaded?.length }) === '{"hooks":[],"ported":null,"unloaded":1,"tasks":[]}',
       `nav.mjs --main: rc ${nm.status} ${nm.stdout.slice(0, 400)} ${JSON.stringify(nmj?.patch_audit)} ${nm.stderr.slice(-300)}`);
-    for (const [tool, args] of [['debug.mjs', ['--entry', '0x502d0336']], ['play.mjs', ['--no-browser', '--nvram', 'off']], ['nav.mjs', ['--png', 'none', 'DOWN']]]) {
+    for (const [tool, args] of [['debug.mjs', ['--entry', '0x502d0336']], ['play.mjs', ['--no-browser', '--nvram', 'off', '--card', 'off']], ['nav.mjs', ['--png', 'none', 'DOWN']]]) {
       const x = node([path.join(EMU, 'bin', tool), ...args, '--main', mainBin, '--patch', file], { timeout: 60000 });
       ok(x.status === 2 && /--main and --patch exclude each other/.test(x.stderr), `${tool} --main with --patch: rc ${x.status} ${x.stderr.slice(0, 200)}`);
       const shortBin = path.join(tmp, 'short.bin');
@@ -614,7 +614,7 @@ export async function patchModelSession() {
       const rc = await pm.close();
       ok(rc === 0, `${MODEL} play --main exit ${rc}: ${pm.errs.join('').slice(-400)}`);
     }
-    const pw = node([path.join(EMU, 'bin/play.mjs'), '--model', MODEL, '--no-browser', '--nvram', 'off', '--out', path.join(tmp, 'refused'), '--patch', wrong], { timeout: 60000 });
+    const pw = node([path.join(EMU, 'bin/play.mjs'), '--model', MODEL, '--no-browser', '--nvram', 'off', '--card', 'off', '--out', path.join(tmp, 'refused'), '--patch', wrong], { timeout: 60000 });
     ok(pw.status === 1 && /^play.mjs: --patch refused: .*wrong.json: main_sha256_before [0-9a-f]{16}\.\.\. is not the stock main block's/.test(pw.stderr) && !/play: http/.test(pw.stdout),
       `${MODEL} play.mjs refuses a before digest that is not the stock block's: rc ${pw.status} ${pw.stderr.slice(0, 300)}`);
     const mw = node([path.join(EMU, 'bin/modelcheck.mjs'), '--patch', wrong, MODEL], { timeout: 120000 });

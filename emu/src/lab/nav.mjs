@@ -4,8 +4,8 @@
 // WAIT_SLICE_MS, which check_nav rebinds for a session, are live bindings with setters here (setNavPri,
 // setWaitSliceMs). screenshot writes through env.writeOutputs (PNG and zlib live in
 // checks/lib/png.mjs, so src/ stays Worker-safe); the session's out directory is a relative path the writer resolves.
-import { A, ON_LAB_MODEL, fact, isUnmapped, refuseUnmapped } from '../fw/model.mjs';
-import { TOUCH_E143, OLYTASS_E143, touchWake, menuRecords, menuViewerRecord } from '../fw/facts.mjs';
+import { A, MODEL, ON_LAB_MODEL, fact, isUnmapped, refuseUnmapped } from '../fw/model.mjs';
+import { dialRows, dialCounters, TOUCH_E143, OLYTASS_E143, touchWake, menuRecords, menuViewerRecord } from '../fw/facts.mjs';
 import * as D from './display.mjs';
 import * as K from './kernel.mjs';
 import * as MM from './menu.mjs';
@@ -41,7 +41,7 @@ export const CHAIN_SLICE_NS = 1000000, CHAIN_LIMIT_NS = 200000000;
 export function setNavPri(v) { NAV_PRI = v; }
 export function setWaitSliceMs(v) { WAIT_SLICE_MS = v; }
 const SHOW_PANEL = A(0x5124F726), VAR_SET = A(0x51090EA1), VAR_MENU = 226, VAR_SIZE = 2428, MENU_PANEL = M.MENU_PANEL;
-// sendEvent's indices of the keys (on; on + 1 long; on + 2 off), INFO, the dials ([index, the S-DIAL counter slot]),
+// sendEvent's indices of the keys (on; on + 1 long; on + 2 off), INFO, the dials ([index, the dial's UI_IN code]),
 // the menu's open and close: E143's (D: its event map EV_MAP). A session posts each at its build's index of E143's
 // message (MESSAGES; NavSession.index_of, the rule of S-TOUCHMAP, src/lab/play.mjs): the event maps of E137, E142,
 // E140, E125, E130, E133 and the E118 family lack E143's 107 and 108, so from there on each message sits two indices
@@ -49,7 +49,7 @@ const SHOW_PANEL = A(0x5124F726), VAR_SET = A(0x51090EA1), VAR_MENU = 226, VAR_S
 // and 160), while the keys', INFO's and the dials' indices are E143's on every body (X)
 const KEYS = { UP: 8, DOWN: 11, LEFT: 14, RIGHT: 17, OK: 20, MENU: 23 };
 export const INFO = [37, 38];
-export const DIALS = { MAIN: [59, 2], SUB: [60, 3] };
+export const DIALS = { MAIN: [59, 0x02031902], SUB: [60, 0x02031903] };
 export const OPEN = 0x87, CLOSE = 0x88;
 const NO_MESSAGE = 0x7FFF;
 export const STATE_CLOSED = 0x0104;
@@ -122,7 +122,19 @@ function integer(t, x) {
 }
 const utf16 = new TextDecoder('utf-16le');
 const zstr = (b) => utf16.decode(b).split('\0')[0];
-export const dial_counters = (slot) => MM.DIAL_COUNTERS + 16 * slot;
+// The dial slots of the build (docs/hle-gaps/4.7.md 4.7.57), read from its image (src/fw/facts.mjs dialRows,
+// dialCounters): {table, lookup, rows: [{code, channel}], writer, base, stride, up, down, slot(code), words(slot)}, a
+// dial's slot the index of its code's row (-1: none), words the address of the slot's two counter words, `up` ("+") and
+// `down` ("-"), adjacent u16s; null where the image has no lookup or no writer of the forms read. The base must be the
+// map's place of E143's slots
+let SLOTS;
+export function dialSlots(image) {
+  if (SLOTS !== undefined) return SLOTS;
+  const sel = MM.dialSelect(), got = dialRows(image, sel.table_ptr, sel.table0), f = got && dialCounters(image, got.lookup);
+  if (!f) return SLOTS = null;
+  if (f.base !== MM.DIAL_COUNTERS || f.down !== f.up + 2) throw new NavError(`the dial slots: ${h8(f.writer)} counts in ${h8(f.base)} +${f.up} / +${f.down}, the map's slots are ${h8(MM.DIAL_COUNTERS)}`);
+  return SLOTS = { table: sel.table0, ...got, ...f, slot: (code) => got.rows.findIndex((r) => r.code === code), words: (slot) => f.base + f.stride * slot + f.up };
+}
 
 export class NavError extends FirmwareError {}
 // the VSC's CTRL3 read-modify-write the A15 bracket recorder watches (NavLab install_brackets)
@@ -355,7 +367,7 @@ export class NavLab extends MM.MenuLab {
   }
   // The bracket guard's verdict for the shown channel: 'closed' (A15 may be assumed), or why not.
   a15_verdict(device) {
-    const ch = lookup(D.DEVICE, device).channel;
+    const ch = device === 'hdmi' ? D.HDMI_CHANNEL : lookup(D.DEVICE, device).channel;
     const ctrl3 = this.vsc.bank(ch, true).get('CTRL3') ?? null;
     const b = this.brackets?.get(ch) || this.constructor._bracket_state();
     const out = { channel: ch, ctrl3: ctrl3 === null ? null : '0x' + ctrl3.toString(16), calls: b.calls, pairs: b.pairs,
@@ -868,19 +880,21 @@ export class NavSession {
     return this.end(tag ?? `SUBTAB:${n}`, 'click', indices, hooks);
   }
   press(key, kind = 'click') { return this.step(kind !== 'click' ? `${key}:${kind}` : key); }
-  // |n| dial events; the sign selects the S-DIAL counter word: + -> +8, - -> +10.
+  // |n| dial events; the sign selects the S-DIAL counter word of the dial's slot (dialSlots): + -> up, - -> down.
   dial(which, n, count = 1, tag = null) {
     const sgn = (v) => (v >= 0 ? `+${v}` : `${v}`);
     if (tag === null) this.begin(`${String(this.steps.length).padStart(2, '0')}-${which.toUpperCase()}${sgn(n)}`);
-    const [e143, slot] = lookup(DIALS, which.toUpperCase()), index = this.index_of(e143);
-    const word = dial_counters(slot) + (n > 0 ? 8 : 10);
+    const [e143, code] = lookup(DIALS, which.toUpperCase()), index = this.index_of(e143);
+    const slots = dialSlots(this.lab.image), slot = slots?.slot(code) ?? -1;
+    if (slot < 0) throw new NavError(`dial ${which}: ${h8(code)} has no slot in ${MODEL}'s dial table`);
+    const words = slots.words(slot), word = words + (n > 0 ? 0 : 2);
     const hooks = [];
     for (let i = 0; i < Math.abs(n); i++) {
-      this.lab.sim.write(dial_counters(slot) + 8, new Uint8Array(4));
+      this.lab.sim.write(words, new Uint8Array(4));
       this.lab.sim.write(word, pack('<H', count));
       hooks.push(this.event(index));
-      const left = this.lab.sim.read(dial_counters(slot) + 8, 4);
-      if (left.some((b) => b)) throw new NavError(`dial ${which}: counters ${h8(dial_counters(slot) + 8)} not consumed (${bytesHex(left)}): the GUI did not read slot ${slot}`);
+      const left = this.lab.sim.read(words, 4);
+      if (left.some((b) => b)) throw new NavError(`dial ${which}: counters ${h8(words)} not consumed (${bytesHex(left)}): the GUI did not read slot ${slot}`);
     }
     return this.end(tag || `${which.toUpperCase()}${sgn(n)}`, 'dial', Array(Math.abs(n)).fill(index), hooks, { dial: { slot, word: h8(word), count } });
   }

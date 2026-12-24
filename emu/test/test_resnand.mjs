@@ -4,7 +4,8 @@
 //                   outside every block or across two answered null; overlapping blocks refused), the resource body
 //                   from the lab's copy (withBody; past it refused), the index rules (nandIndex: the head's version,
 //                   the entries up to an empty or erased one), the extract a browser keeps (the heads and tails, the
-//                   index areas, a sub-block's index, the small records; a large record refused; its bytes and back),
+//                   index areas, a sub-block's index, the small records; a large record refused, but for one keep names
+//                   by its sub-block and entry in the large-data block; its bytes and back),
 //                   the sound area builder in the TG-7's format with synthesized (lab-made) WAVE files read back by the
 //                   firmware's index rules (the OE head at 0x4e420000 with the area's length and flags 0x0103, entry 0
 //                   at +1024, 512-aligned entries padded with zeros, the container's checksum, each WAVE's format) and
@@ -111,6 +112,16 @@ export async function resnandUnits() {
     ok(kept(sub, 0x400) && kept(sub + 0x400, 0x100) && kept(rec, 0x300), 'the extract: a sub-block\'s index area and its small record, the top index\'s small record');
     ok(throwsAs(() => back.read(big, 16), N.NandError, /not in this host's extract/) && throwsAs(() => back.read(sub + 0x500, 16), N.NandError), `the extract: a record above ${N.RECORD_MAX} bytes is not kept, its read refused`);
     ok(back.read(0x50000000, 4) === null && x.spans.every(([a, b], i) => i === 0 || a >= x.spans[i - 1][0] + x.spans[i - 1][1].length), 'the extract: outside its areas null; its spans in order, not overlapping');
+    // a large record kept by its place in the large-data block's index (KEPT_RESOURCES: sub-block 0, entry 0), not by
+    // its size or address; control: the same block under other flags keeps none
+    const sub3 = L + 0x400, r0 = sub3 + 0x400, r1 = r0 + 0x11000, body3 = indexed(sub3, [[r0, 0x11000], [r1, 0x12000]], 0x30000, [[r0, noise(0x11000)], [r1, noise(0x12000)]]);
+    const top3 = indexed(L, [[sub3, 0x30000]], size, [[sub3, stored(0, body3, sub3).subarray(0, 0x30000 - 32)]]);
+    for (const [flags, want] of [[0x0106, [true, false]], [0x0101, [false, false]]]) {
+      const bin3 = stored(flags, top3, L), read3 = (off, len) => bin3.slice(off, off + len), src3 = N.nandSource(read3, (await walk(read3, bin3.length)).blocks);
+      const x3 = N.extractSource(N.decodeExtract(N.encodeExtract(await N.nandExtract(src3.areas, src3.read))));
+      const has = [[r0, 0x11000], [r1, 0x12000]].map(([a, n]) => { try { return same(x3.read(a, n), src3.read(a, n)); } catch (e) { if (!(e instanceof N.NandError)) throw e; return false; } });
+      ok(same(has, want), `the extract of a block of flags 0x${flags.toString(16)}: its sub-block 0's large records 0 and 1 kept: ${has}, want ${want}`);
+    }
     const xs = await N.nandExtract(src2.areas, src2.read, { skip: [L] });
     ok(xs.spans.length === 2 && xs.spans.every(([, b]) => b.length === 32), 'the extract of a skipped block: its head and tail only');
     ok(throwsAs(() => N.decodeExtract(new Uint8Array(12)), N.NandError, /not a NAND extract/), 'the extract: other bytes refused');
@@ -251,6 +262,15 @@ export async function resnandSession() {
   ok(same(sz, [...body.sizes, 0xFFFFFFFF]), `res_size(0, 0), (0, 37), (3, 0), (0x8000, 0), (0x8002, 0), (2, 0): ${sz.map(h8)}`);
   const vs = [0, 1, 3, 0x8000, 2].map((t) => A.version(t));
   ok(same(vs, [...body.versions, 0xFFFF0000]), `res_version(0, 1, 3, 0x8000, 2): ${vs.map(h8)}`);
+  // the large record the extract keeps (src/fw/nand.mjs KEPT_RESOURCES): the firmware's own type map names its
+  // sub-index (the byte table res_size's `add <map>,a0; movbu (a0),d0` reads at +0x66, D on the three), its res_size
+  // answers the grain's 1536 x 1536 bytes, and the record is in the extract; the next record of the same index is not
+  const map = lab.sim.u32(info.size + 0x68), kr = N.KEPT_RESOURCES[0], xsrc = loadNand();
+  const subIx = N.nandIndex(lab.sim.read(lab.sim.u32(L.sub[1] + 4 * kr.sub) - 32, 1024)), [e0k, e1k] = [subIx.entries[kr.id], subIx.entries[kr.id + 1]];
+  ok(same(lab.sim.read(info.size + 0x66, 2), [0xfc, 0xd0]) && lab.sim.read(map + (kr.type & 0xff) - 1, 1)[0] === kr.sub && A.size(kr.type, kr.id) === 1536 * 1536 && e0k.size === 1536 * 1536,
+    `the kept resource (0x${kr.type.toString(16)}, ${kr.id}): the firmware's map at ${h8(map)} gives sub-index ${lab.sim.read(map + (kr.type & 0xff) - 1, 1)[0]}, res_size ${A.size(kr.type, kr.id)}`);
+  ok(xsrc.read(e0k.address, e0k.size).length === e0k.size && e1k.size > N.RECORD_MAX && throwsAs(() => xsrc.read(e1k.address, 16), N.NandError, /not in this host's extract/),
+    `the extract holds it (${h8(e0k.address)}, ${e0k.size} bytes) and not the index's next record (${h8(e1k.address)}, ${e1k.size})`);
   const soundStep = lab.steps.find((x) => /H-RESINIT sound 0/.test(x.name ?? ''));
   ok(JSON.stringify(bring?.sound0) === JSON.stringify([h8(0), h8(0)]) && lab.kernel.errors.filter(([c]) => c === 0x1F000003).length === 1 && JSON.stringify(soundStep?.errlog?.map(([c]) => c)) === JSON.stringify([h8(0x1F000003)]),
     `the erased area: USTART_L's sound 0 load takes its error path, descriptor ${JSON.stringify(bring?.sound0)}, its step's log ${JSON.stringify(soundStep?.errlog ?? null)}`);
@@ -281,6 +301,7 @@ export async function resnandSession() {
       pl = open({ nand: N.nandSource(read, (await walk(read, size)).blocks) });
       const t1 = tables(pl.session.lab), b1 = pl.session.steps.find((y) => y.resnand)?.resnand;
       ok(same(t1, t0) && JSON.stringify(b1?.log) === JSON.stringify(bring?.log), 'the whole container: the same tables and the same reads');
+      ok(same(xsrc.read(e0k.address, e0k.size), N.nandSource(read, (await walk(read, size)).blocks).read(e0k.address, e0k.size)), 'the kept record is the .BIN\'s');
       pl.close_session();
       fs.closeSync(fd);
     }

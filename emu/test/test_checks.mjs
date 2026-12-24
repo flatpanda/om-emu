@@ -140,8 +140,7 @@ export async function checksTests() {
   r = runner(d, 'liveview-g3s4');
   if (r.status !== 1 || !/^FAIL liveview-g3s4 .*declared file .*planted\.json not written$/m.test(r.stdout)) bad.push(`NC-FILE: exit ${r.status}\n${r.stdout.slice(0, 400)}${r.stderr.slice(0, 300)}`);
   // NC-IMG1: IMG's rounding off by one
-  d = mutant(root, 'img1', [['src/dev/vsccompose.mjs', 'const value = f ? Math.floor((a * (4096 - f) + ycComp(b, s + 1, comp) * f + 2048) / 4096) : a;',
-    'const value = f ? Math.floor((a * (4096 - f) + ycComp(b, s + 1, comp) * f + 2047) / 4096) : a;']]);
+  d = mutant(root, 'img1', [['src/dev/vsccompose.mjs', 'const IMG_HALF = 2048;', 'const IMG_HALF = 2047;']]);
   why = goldenCatches(d, ['run/display']);
   if (why) bad.push(`NC-IMG1: ${why}`);
   // FAULT: one fault point per check, then the tautology mutant at the comparison it trips

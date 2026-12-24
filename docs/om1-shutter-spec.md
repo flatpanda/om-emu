@@ -241,9 +241,10 @@ tables every access is DENIED and raises a bus error (fault 2). That is the proj
   Banks (`display.mjs:73-74`): 0x0a and 0x18 at bus 0x98d4d800 (5 x 0x16f0800), 0x0e at
   0x95f6c800 (2), 0x75 at 0xee087500 (5); buffer 5568 x 2160, YCbCr 4:2:2 (IMG format 0, Y0 Cb
   Y1 Cr, full-range BT.601, A8), stride 11136 (`LV_FROM_AREA`, `LV_STRIDE`).
-- Request geometry is harness-chosen (H-REQ, `display.mjs:151-152 ThRequest.scaled`): the
-  camera's own builders `0x50453c2e`/`0x50453d88` (mvr) are not decoded; who drives the stills
-  live view on the camera is open (ROADMAP "Open follow-ups by milestone", live view; vsc spec section 8).
+- The request's target is the application's own live-view area (H-REQ, `src/lab/lvarea.mjs`,
+  hle-gaps 4.9.8), its source the lab's: the camera's own builders `0x50453c2e`/`0x50453d88` (mvr)
+  are not decoded; who drives the stills live view on the camera is open (ROADMAP "Open follow-ups
+  by milestone", live view; vsc spec section 8).
 - Compose: `vsccompose.mjs` draws IMG1 when DMAEN bit 0 is set, fetching `DMASADR << 4` from bus
   memory; A6 edge guard (IMG_EDGE_UNKNOWN unless the attach was recorded), A15 opt-in (CTRL3
   0x41) is needed on the TH path.
@@ -402,11 +403,12 @@ is unchanged.
 
 - **Live view (X).** The first scene input with `liveview: true` opens the through permit (`0x501c40d0`), writes a
   frame into live-view bank 0x0A element 1 through the firmware's bus window, and calls the TH API `0x501c3f4d` with the
-  harness-chosen scaled request of check_liveview (crop 1984,540, 1620x1080 to the panel, H-REQ). Before each composite
-  the frame is written again when the scene changed, or every 1/15 s of lab time while a layer moves. A display switch
-  attaches again on the new device. The composite needs A15 (CTRL3 0x41 on the TH path); the player's default `--a15 auto`
-  assumes it, because the TH call leaves the 0x501e04b7 brackets closed (X), and the status line says so. With
-  `--a15 off` the frame is refused with FEATURE_UNOBSERVED, as check_liveview shows.
+  scaled request H-REQ (the 1440x1080 sensor frame at 1984,540, its aspect's crop to the application's live-view area,
+  hle-gaps 4.9.8; check_liveview keeps the fixed 1620x1080 layout). Before each composite the frame is written again
+  when the scene changed, or every 1/15 s of lab time while a layer moves. A display switch attaches again on the new
+  device. The composite needs A15 (CTRL3 0x41 on the TH path); the player's default `--a15 auto` assumes it, because the
+  TH call leaves the 0x501e04b7 brackets closed (X), and the status line says so. With `--a15 off` the frame is refused
+  with FEATURE_UNOBSERVED, as check_liveview shows.
 - **The model (harness's own, not firmware evidence).** Three layers (sky and hills at 200 m, trees or a cyclist at
   8 m, a signpost or a ball at 1.5 m; or a test chart), a thin lens on the 17.4 mm wide Four Thirds sensor, defocus
   blur from the circle of confusion, motion smear over the exposure time, exposure 2^EV * t * (ISO / 100) / N^2 against
@@ -624,8 +626,9 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
 26. **The white frame (X, fixed).** The white frame during the browser recording was the S-SCENE live view at a manual
    2 s shutter (Y = 255) left on screen: the Player published a frame only when a GUI step or an engine command
    happened, and a recording clears the GUI, so the overexposed frame stayed after the exposure was changed back.
-   The Player now also publishes when the live view changes (`Player.scene_moved`, false without a live view, so
-   nothing recorded changes).
+   The Player now also publishes when the live view changes (`Player.scene_moved`, false without a live view, so nothing
+   recorded changes). Since 2026-12-23 a moving scene makes no frame while the plane shows something else
+   (`PlaySession.scene_covered`: the menu, the rec view, playback).
 27. **A card (X).** The application's media state comes from HLS variables the media reactive sets on a mount
    (`0x50aca6b1`: SD `0x60360bfc`, `0x60360c08`; setter log `set SD MOUNT STATUS is 0x%08x`), read by getMountState
    (`0x50ac968e` -> `0x50aca51d`; the application's media interface is the vtable at `0x60e03180`, getMountState its
@@ -1006,8 +1009,9 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    settings store (`0x503f019d` -> `0x500421cd`, which copies a dirty store to the next flash slot, K-CFLUSH, then
    programs the flash controller `0x98d01800`); S-SETSAVE returns 0 there, the value of the path for a store that is
    not dirty, as S-FLASHSAVE does for the DB init (settings spec). PLAY: playback's entry writes the VSC's HILIGHT1 with
-   highlight and zebra off, and the composite refused any write of that register, so the screen stayed on the last
-   good frame; vsc spec A20 (opt-in, on in camapp mode) accepts the value 0 (D). Playback then shows No Picture (S-CARD has no files).
+   highlight and shadow off, and the composite refused any write of that register, so the screen stayed on the last good
+   frame; vsc spec A20 (opt-in, on in camapp mode) accepts the value 0 (D). Playback then shows No Picture (S-CARD has
+   no files).
 53. **The EVF switch with the application running (X, open).** The lab's live switch (S-OUTSEQ, H-CONNECT 131 with
    lOutput 7) is the stand-in for the application's request; with the application running, the GUI's notification
    of the change reaches it, its getOutputDisplay (`0x5104fd44`) still answers the TFT (2) against the current 6, and
@@ -1026,8 +1030,9 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    OlyHfwOpeShoot::ctrlAutoThrough (`0x50abd373`) with 0 and as it closes with 1 (its own log). S-SCENE's frames
    followed neither, so the menu stood over the live scene; S-THROUGH stops them and shows black meanwhile (I: what the
    camera's live-view plane shows while the through image is stopped). Under control camapp 3 the menu's DISPLAY cmd 28
-   on the EVF also takes IMG1 off (an IMG1 entry of address 0, X); at the restart H-REQ's TH request is sent again
-   where IMG1 no longer holds its frame (`docs/hle-gaps/4.3.md` 4.3.41).
+   on the EVF also takes IMG1 off (an IMG1 entry of address 0, X); H-REQ's TH request is sent again once the firmware's
+   through permit is on and IMG1 no longer holds its frame (`docs/hle-gaps/4.3.md` 4.3.41, `docs/hle-gaps/4.2.md`
+   4.2.11).
 55. **The TFT layout at the application's start (X, S-ROOTLAYOUT).** The GUI's WinMain runs for every GUI root it
    creates and sets the root's layout with SetLayoutMode(1) (`0x510c2db4`, from `0x510c29cf`), which applies a mode
    (vt+252 `0x510a27c9`, the root's +82, which picks the widgets' 800- or 900-wide rects) only when the global byte
@@ -1217,7 +1222,9 @@ would set; the REC mark (item 35) and the lens record's layout (item 37).
    the pair and the mode 0, on E143, E146 and E147). That the electronic shutter makes no sound is I (item 61 above).
    **Open.** Shutter mode 1, at which TAKE sets efs_flg by the lens (`0x503b16e6..0x503b1707`, D), comes from no drive
    record; which setting gives it (the electronic first curtain, I) and how TAKE's modes map to the mec layer's curtain
-   types (`docs/hle-gaps/7.md` 7.3) are not traced. The lab's releases at the sequential, Pro Capture and silent
-   sequential drives stop before their capture (CPU 1's fault at `0x9d800004`, TAKE_PROXY_EXEC not answered) and its
-   self-timer releases do not reach the capture within 14 s (X), so only the single drives' silence is pinned; whether
-   the mechanism's count (H-MECCOUNT) steps at an electronic release is ?.
+   types (`docs/hle-gaps/7.md` 7.3) are not traced. The lab's SH1 takes a burst since 2026-12-23 (`docs/hle-gaps/4.3.md`
+   4.3.72); a mechanical sequential (drive 11) records its first picture and stops by name at the series' end
+   (`docs/hle-gaps/4.6.md` 4.6.26); the SH2, Pro Capture and silent sequential drives take no series (4.3.72 names where
+   each stops). Drive 34 records a picture within 14 s of S2's release (4.3.71; drives 5, 4 and 24 were not run there).
+   Only the single drives' silence is pinned; whether the mechanism's count (H-MECCOUNT) steps at an electronic release
+   is ?.

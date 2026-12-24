@@ -355,6 +355,7 @@ export async function gioTouchPins() {
     at('rotated', [1, 1, 1], TP_PINS, (r) => show(r.gestures) === TAPPED && !r.soon);
   });
   await session('gpio-tp-ones', (pl, s, lab) => {
+    s.idle_slice(lab.lab_time() + 500e6);            // (E146's session opens with the GUI still at work)
     const reads = watch(lab), lv = levels(lab), r = tap(s, lab, reads);
     ok(!s.gpio_tp_native && s.gpio_tp_answered > 0 && pl.stand_ins_in_use().includes('S-GPIO-TP') && lv[2] === 0 && r.reads.every(([, v]) => v === 1) && show(r.gestures) === TAPPED && !r.soon,
       `control (gpio-tp-ones): S-GPIO-TP's answers ${s.gpio_tp_answered}, levels ${lv}, ${show(r)}`);

@@ -23,10 +23,10 @@ import { OVERRIDES_E144 } from './overrides-E144.mjs';
 import { OVERRIDES_E122 } from './overrides-E122.mjs';
 
 // The VSC register blocks the kind-1 compositor composes without (board vsc.unapplied; src/dev/vsccompose.mjs A21):
-// the highlight block (HIAREA1..3, HIBC, HILIGHT1..4: 0x48c..0x494, 0x4cc, 0x5d0..0x5dc), which E147's playback detail
-// turns on for its highlight and shadow warning, and the NV block (NVEN, NV11SET1..NV23SET6: 0x9a0..0xc54), which E147
-// sets for its EVF (X). Open: what either does to the panel's picture; the composite shows the planes without them
-const VSC_UNAPPLIED = [[0x48C, 0x494], [0x4CC, 0x4CC], [0x5D0, 0x5DC], [0x9A0, 0xC54]];
+// the NV block (NVEN, NV11SET1..NV23SET6: 0x9a0..0xc54), which E147 sets for its EVF (X). Open: what it does to the
+// panel's picture; the composite shows the planes without it. The highlight block (0x48c..0x494, 0x4cc, 0x5d0..0x5dc)
+// was in it until the unit was drawn (A-HILIGHT-1 and A-HILIGHT-2, docs/hle-gaps/4.2.md 4.2.10)
+const VSC_UNAPPLIED = [[0x9A0, 0xC54]];
 // UI_IN's GIO key pins on E143 and E146 (src/dev/gio.mjs, board gio_keys; each body's entry gives the evidence)
 const GIO_KEYS_E143 = { pins: [
   { pin: 18, word: 0x9B880680, status: 0x9B882F8C, enable: 0x9B8830CC, bits: [0x1, 0x2], irq: 66, shared: false },
@@ -55,6 +55,11 @@ const G4SET_UNCHECKED = false;
 // (docs/model-survey.md finding 60), so the camera logs it too before its first one (I)
 const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0: the movie module\'s info is set up at a movie take, none yet (the time left is the card\'s)'];
 
+// FACE_BEAUTY, a CPU 1 task of E143's (src/lab/cpu1.mjs CPU1_STARTS), which E146 and E147 have not (D: no start in the
+// block logs the name "TSK_FACE_BEAUTY", src/fw/facts.mjs taskStarts; their CPU 1 has 96 static tasks to E143's 97): its
+// addresses have no place there, where the map pairs them with the start next to FCS_IP_RANGING_SUB's
+const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id word'], ['0x501e96c2', "init's call"], ['0x501e96c9', 'start'], ['0x50512a3c', 'init'], ['0x50512a46', 'entry']]
+  .map(([a, what]) => [a, { to: null, why: `FACE_BEAUTY's ${what}: the build has not the task; USTART3 goes from FCS_IP_RANGING_SUB's start to a CPU 0 task's (${near}, id word ${word}), the map's pair, and on to its next stage mark (D)` }]));
 // `scpu_port`: UI_IN's group 0 through the SCPU interface's port and event words (src/lab/play.mjs H-SCPUIRQ,
 // H-UIINPORT, H-SCPUPORT; docs/hle-gaps/4.7.md 4.7.2), in the model's disassembly notation: irq [handler, level], the IRQ
 // 320 handler the SCPU init attaches; register, the IRQ 320 callback registration; callback, UI_IN's callback, which
@@ -129,6 +134,10 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // Adjust's sampling loop calls instead of malloc and free; S-HEAP (src/lab/play.mjs), whose memory is that pool's,
 // serves them too. A body without it runs them natively
 //
+// `heap_blocks`: 'pool' where S-HEAP hands out blocks of the firmware heap's own sizes (src/fw/facts.mjs heapBlocks) in
+// place of the request rounded up to 16 bytes: a body whose code stores past the end of a block it asked for, which the
+// camera's block has room for (E125, docs/model-survey.md finding 176)
+//
 // `card_fs`: whether the card's file system runs natively (src/lab/storage.mjs; docs/hle-gaps/4.8.md 4.8.4): native, at
 // the seams src/fw/facts.mjs fileSystem reads (fact storage); errlog, the error logs its card's queries make in the lab
 // (src/lab/display.mjs EXPECTED_ERRLOG); hls, the HLS media side's addresses (src/lab/media.mjs: Card Formatting from
@@ -152,17 +161,16 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // `serv_main`: SERV_MAIN, the AF module's event service, where the lab runs it (src/lab/play.mjs H-SERVSTART: E143,
 // E146 and E147, whose camapp 3 posts the AF module's events to it at every shot): init and task as ui_out's. A body
 // without it does not run SERV_MAIN
-// `slens_locked`: a body with S-LENS whose lens lock pin switch is released, as a lens locked on the mount leaves it.
-// Checked on E148 only; without it the application refuses the dial turns where it asks the switch
 // `lens_native`: the lens on the mount runs natively, the default (src/lab/lens.mjs with S-LENSMCU; OM_EMU_LENS=stand-in
 // takes S-LENS; docs/hle-gaps/4.4.md 4.4.2), on a body whose card's file system runs too; the driver's addresses are read
-// by src/fw/facts.mjs lensDriver (fact lens_driver). A body without it has S-LENS (src/lab/camapp.mjs)
+// by src/fw/facts.mjs lensDriver (fact lens_driver). A body without it has S-LENS (src/lab/camapp.mjs), locked on the
+// mount (src/lab/play.mjs slens_locked; docs/hle-gaps/4.7.md 4.7.57)
 // `res_nand`: the resource tables are loaded natively from the NAND at the play bring-up where the host gives the
 // NAND (env.nand; src/lab/resnand.mjs H-RESINIT, S-RESNAND): loader, USTART_L's resource loader; size and read,
 // res_size and res_read; slot, where USTART_L loads sound 0; erase, the NAND access's erase operation; sound {load,
 // guard, end}, the sound area's address, the flash access guard's window for its writes, and the most of it a host's
 // image may cover; extract_sha256, the digest of the NAND extract the hosts keep (src/fw/labfw.mjs labNand; on node
-// unpacked/<code>/<bin>.nand.bin, nandPath). A body without it (or a host without env.nand) keeps the tables at 0
+// unpacked/<code>/<bin>.nand2.bin, nandPath). A body without it (or a host without env.nand) keeps the tables at 0
 // `power_native`: the power manager starts at the play bring-up and the power lever's off runs the firmware's own
 // power-off to its last write (src/lab/power.mjs H-PWRSTART, S-IOEXP, S-SHUTDOWN, H-POWER; docs/hle-gaps/4.7.md 4.7.4), at
 // the addresses src/fw/facts.mjs powerOff reads (fact 'power.off'); given for a body whose power-off is known to run so
@@ -273,11 +281,11 @@ export const MODELS = {
     // for it (0x50000735: writes and erases in 0x4e420000..0x4e460000) (D); end: the guard's next window, the RAM log
     // at 0x4e820000 (D), taken as the most a host's image may cover (I: the area's real extent is not known);
     // extract_sha256: the digest of the NAND extract the hosts keep (src/fw/labfw.mjs labNand, src/fw/nand.mjs
-    // nandExtract over this .BIN: 556 spans, 3,462,854 bytes, X)
+    // nandExtract over this .BIN: 557 spans, 5,822,171 bytes, X)
     res_nand: {
       loader: 0x501A8CA0, size: 0x501A976D, read: 0x501A921F, slot: 0xA4000000, erase: 0x10300,
       sound: { load: 0x4E420000, guard: [0x4E420000, 0x4E460000], end: 0x4E820000 },
-      extract_sha256: '7fd5aabf24eccbae6aa7df9ae969e1beea46b821612ce23a04b08032cd4cb5e8',
+      extract_sha256: 'd1bb5199e8621fc3dcbfd8393519393f75c4f7cbd723e7a493c9858d5cda6fa5',
     },
     // 0x5000314c / 0x50003156 run the heap's get 0x5000319c / release 0x50003466 with pool 2, whose block size is 16512
     // (the table 0x60029908) and whose memory is 0x62424700.. (0x50003211), S-HEAP's (D)
@@ -616,11 +624,11 @@ export const MODELS = {
     // (0x501ada85: 0x4e3e0000, E143's 0x4e420000; the loader's tables and its eleven sub-indexes, src/fw/facts.mjs
     // resTables); guard, the flash access guard 0x50000735's window for it (0x4e3e0000..0x4e420000, the window below
     // E143's); end, the guard's next window, the RAM log at 0x4e820000 as E143's (the area's real extent is I);
-    // extract_sha256: src/fw/nand.mjs nandExtract over this .BIN (561 spans, 3,702,566 bytes, X)
+    // extract_sha256: src/fw/nand.mjs nandExtract over this .BIN (562 spans, 6,061,883 bytes, X)
     res_nand: {
       loader: 0x501ADA65, size: 0x501AE532, read: 0x501ADFE4, slot: 0xA4000000, erase: 0x10300,
       sound: { load: 0x4E3E0000, guard: [0x4E3E0000, 0x4E420000], end: 0x4E820000 },
-      extract_sha256: '5bde705136ba26e45a71f63611a17cf5511d908e83f52cb9b3be7d8ea2a70a92',
+      extract_sha256: '2a68d594f6c2242212e8acd164a035b69b9ed8815fdc1fd034c8f3ff2201c4bf',
     },
     // the SCPU's block at file offset 0x0e520000, byte-identical to E143's (docs/om1-scpu-spec.md section 2; D: the same
     // sha256), so E143's pins and gate
@@ -729,9 +737,6 @@ export const MODELS = {
     // REC_FILE and REC_IMAGE natively, at the addresses recFile and recImage read (X: test_storage's S2 file, its Exif
     // Model 'OM-1MarkII', made in REC_IMAGE's task 28 since 2026-11-10, docs/hle-gaps/4.3.md 4.3.5)
     rec_native: true,
-    // S-NVRAM's B store (src/lab/menu.mjs B_WORDS): its format, the halfword the registry bootstrap gives the store
-    // (`movhu (0x6009a3cc),d0` at 0x50041778, E143's 0x50040b71; 0x000a, D)
-    nvram: { b_format: 0x000A },
     // as E143's (D): the GIO init 0x50002a21 ends with 0x50002b5e (0x50002a2e), slots at 0xa32c1f74; the EDID state is
     // the word 0x62a67880 its getter 0x501d8647 reads. The hot-plug handler's work runs in the display init's HDMI task
     // 0x501dc568 (extra_tasks), not in task 16 as E143's
@@ -746,6 +751,7 @@ export const MODELS = {
     extra_tasks: [
       0x501DC568,   // started by the display task init (E143 0x501c2f13 starts no task; E147 starts 0x501e3eca)
     ],
+    overrides: FACE_BEAUTY_NONE('0x501efcab', '0x60042e20'),
   },
   E147: {
     name: 'OM-3', bin: 'OLY_E_147_1100_0000_0000.BIN', version: '1.1', res_block: 'blk02000000.OE.0101.bin', checked: true,
@@ -787,12 +793,12 @@ export const MODELS = {
     // erase operation 0x10300 (the type-2 write path's, 0x501b682f); the sound area: load, the loader's first read
     // (0x501b5a79: 0x4e3e0000, as E146's; its tables and eleven sub-indexes, src/fw/facts.mjs resTables); guard, the
     // flash access guard 0x50000724's window for it (0x4e3e0000..0x4e420000); end, the RAM log at 0x4e820000 as E143's
-    // (the area's real extent is I); extract_sha256: src/fw/nand.mjs nandExtract over this .BIN (559 spans, 3,522,305
+    // (the area's real extent is I); extract_sha256: src/fw/nand.mjs nandExtract over this .BIN (560 spans, 5,881,622
     // bytes, X)
     res_nand: {
       loader: 0x501B5A59, size: 0x501B6526, read: 0x501B5FD8, slot: 0xA4000000, erase: 0x10300,
       sound: { load: 0x4E3E0000, guard: [0x4E3E0000, 0x4E420000], end: 0x4E820000 },
-      extract_sha256: '7add9e8cefe5bef85d6248d0d22e00f1c8a6e086879c8737de03d131139f642e',
+      extract_sha256: '327182226aeb4dc9aee9ab99d318121ca7e64658e0b67dc2759c5acb0bb6a08f',
     },
     // property 4513 (the output device) reads the play path makes from one more site than E143's GUI (X)
     prop_sites: [0x503DAF24],
@@ -889,9 +895,6 @@ export const MODELS = {
     // REC_FILE and REC_IMAGE natively, at the addresses recFile and recImage read (X: test_storage's S2 file, its Exif
     // Model 'OM-3', made in REC_IMAGE's task 28 since 2026-11-10, docs/hle-gaps/4.3.md 4.3.5)
     rec_native: true,
-    // S-NVRAM's B store (src/lab/menu.mjs B_WORDS): its format, the halfword the registry bootstrap gives the store
-    // (`movhu (0x60095508),d0` at 0x500416f7, E143's 0x50040b71; 0x000a, D)
-    nvram: { b_format: 0x000A },
     // the creative dial (src/lab/play.mjs creative_dial): UI_IN's 0x1906 on bits 0..4 of group 5, polarity 1 (its
     // tables, X). UI_IN's level getter 0x501570c5 answers 0x1906 through 0x501571c5: the entry of the board's value
     // table (0x60360010 + 4 board) at the decoded position's index (byte 0xa32d9d0e, 0..4; D). A turn to position k
@@ -999,6 +1002,7 @@ export const MODELS = {
         { pin: 30, word: 0x9B880980, status: 0x9B882FBC, enable: 0x9B8830FC, bits: [0x1, 0x2], irq: 78, shared: false },
       ] },
     },
+    overrides: FACE_BEAUTY_NONE('0x501f7a74', '0x60042da0'),
   },
   E144: {
     name: 'OM-5', bin: 'OLY_E_144_1200_0000_0000.BIN', version: '1.2', res_block: 'blk017c0000.OE.0101.bin', checked: true,
@@ -1007,6 +1011,11 @@ export const MODELS = {
     image_base: 0x60021020,
     res_len: 7835616, res_sha256: '1bc282d99c073bee159fbffa85c27b48782a7c083cfcc55bd086410790960b36',
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt (the unset clock's warning over the shooting screen; src/lab/play.mjs live_switch) is GUI
+    // state 0x0108 panel 206, as on the E118 family, not E143's 324 (X: ShowPanelEx(206) at the start, the frame's clock
+    // and Y/M/D, also on E139, E134, E137, E125, E140 and E130; the panel alone on E142 and E133; E148 shows 324;
+    // docs/model-survey.md finding 170)
+    date_prompt_panel: 206,
     overrides: OVERRIDES_E144,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card)
     // hls 'rule': the HLS media side (Format from Card Setup, the card out and in; src/lab/media.mjs S-MDAEND and
@@ -1053,6 +1062,8 @@ export const MODELS = {
     image_base: 0x60021020,
     res_len: 12582848, res_sha256: 'b31199742b06197e17bf3386ab48f3a936c8c333dd1b3b8a04a419bef862a369',
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt is E143's 324, not E144's 206 (X)
+    date_prompt_panel: 324,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card). hls: its HLS side
     // (src/lab/media.mjs; docs/model-survey.md finding 150). E148's application holds no media control process (no
     // OlyHfwOpeMdaCtrlProcessEvFw.cpp, X), unlike the family's other bodies: its OlyHfwOpeMdaCtrl sends the HLS
@@ -1096,15 +1107,6 @@ export const MODELS = {
     // with 66 (X: port.json port_via.map and map, bin/port.mjs), and the OM-5 it succeeds has the same main block size
     // and its resource block at the same file offset
     port_via: 'E144',
-    // the module 9 read a switch to the EVF makes besides E143's (src/lab/play.mjs live_switch): 0x5083a98d is E143's
-    // 0x50abb039, the first of the USB test's two reads, which the map leaves unplaced here. The test and the reader
-    // before it read at 0x5083a971, 0x5083a97c, 0x5083a98d and 0x5083a998, E143's at 0x50abb01d, 0x50abb028, 0x50abb039
-    // and 0x50abb044: the same steps 0xb, 0x11 and 0xb, the other three paired by the map (D: fact app.module9_readers;
-    // X: the switch TFT -> EVF reads module 9 from it)
-    module9_switch_readers: [0x5083A98D],
-    // S-LENS locked on the mount (src/lab/play.mjs): the lens lock pin switch LLPSW released in the idle image, so the
-    // application takes the dial turns, and forwards the touches itself (X; docs/hle-gaps/4.7.md 4.7.55)
-    slens_locked: true,
     // E144's knobs this body takes through that map (src/fw/knobs.mjs; src/fw/ports.mjs KNOBS): its state block's save
     // 0x50003c39 has E144's 0x50003a64 line for line (its first read 0x50003c3d is of 0x61e5d500 where E144's 0x50003a66
     // reads 0x61e635f4, and its cache flush 0x50048f9f returns to 0x50003c75 as E144's 0x5004821b does to 0x50003aa0; D)
@@ -1126,6 +1128,8 @@ export const MODELS = {
     res_len: 11726816, res_sha256: '0d4c92407626a32ae4173fc2d6efc5360d75b5c271f088339830ffe1455e157e',
     // TFT 1.037M dots, EVF 2.36M dots
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     // second_slot: the second card slot, its detect UI_IN's level alone (docs/hle-gaps/4.8.md 4.8.17). cab.copy_all: the
@@ -1182,6 +1186,8 @@ export const MODELS = {
     res_len: 22175200, res_sha256: '1b390ea79011cf8a4946344c909078b320f8dc46000ab9f07018b8e0c76e9176',
     // TFT 1.037M dots, EVF 2.36M dots
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // UI_OUT, the module of the camera's lamps (src/lab/play.mjs H-UIOUTSTART; D unless tagged): the boot calls its
     // init 0x5010cb57 after its checkpoint "2_9" (0x50180afd), then starts the task whose id is the halfword
     // 0x600413fa (41; the static row of task 41 at 0x500180a8 holds the entry 0x5010cbda) and names it "UI_OUT"
@@ -1281,6 +1287,8 @@ export const MODELS = {
     res_len: 24465888, res_sha256: '4d0643ac1b46c33c074f5fad669d197c80a62d9590586904e68a53379ff9712f',
     // TFT 1.037M dots, EVF 2.36M dots
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     card_fs: { native: true, hls: 'rule' },
@@ -1325,6 +1333,8 @@ export const MODELS = {
     res_len: 22091232, res_sha256: '61d008779b2952a50936d58aa45390a7b1e918f4edcd49f20b3c82d235dac9da',
     // TFT 1.037M dots; no EVF
     panels: { tft: [720, 480], evf: null },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     card_fs: { native: true, hls: 'rule' },
@@ -1347,6 +1357,11 @@ export const MODELS = {
     // EXPECTED_ERRLOG): IRQ 120 (0x5016c6d5), called at 0x50164055, the code at 0x5016406a (D); reached, X
     // the shared stand-in (G4SET_UNCHECKED); start and S1 run with it (X)
     g4set: G4SET_UNCHECKED,
+    // its state block's save 0x50003994 (E144's 0x50003a64, with a time check round each callback) and the cache flush
+    // in it, called from the RPC 0xc0036 handler (0x502d8a63, D) as E144's is; the power lever's off calls it after the
+    // settings' save (X). By hand: the map from E144 does not pair the flush's call (carryKnob)
+    cflush_returns: [0x500039E5],
+    block_save: { fn: 0x50003994, returns: [0x502D8A6A] },
   },
   E140: {
     name: 'E-M10 IV', bin: 'OLY_E_140_1100_0000_0000.BIN', version: '1.1', res_block: 'blk01900000.OE.0101.bin', checked: true,
@@ -1356,6 +1371,8 @@ export const MODELS = {
     res_len: 21919200, res_sha256: '483aa7d7b8b64f11d851f5e9083ceea479b22905f0b338ff9229600e5d315aa6',
     // TFT 1.037M dots, EVF 2.36M dots
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     card_fs: { native: true, hls: 'rule' },
@@ -1385,6 +1402,8 @@ export const MODELS = {
     res_len: 23330784, res_sha256: 'bd25f933ce5572b799776b5eaadc11876cd096e78a4182c71cebc44649ad386e',
     // TFT 1.037M dots, EVF 2.36M dots
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     // second_slot: the second card slot, its detect UI_IN's level alone (docs/hle-gaps/4.8.md 4.8.17). cab.copy_all: the
@@ -1423,6 +1442,12 @@ export const MODELS = {
                     // 0x5078d2ba..d3) and starts in the camera application's start (S-CAMAPP, X); E143 has no battery
                     // manager (no "OlyHfwBatteryManager" string, X)
     ],
+    // the Super Control Panel's constructor 0x50e3656c fills 13 words from +196 (0x50e366ba..0x50e366f3, the loop's
+    // `cmp 13,d2` at 0x50e366f1), to +248, of an object its creators allocate with 240 bytes (0x50e3676a, 0x50e3679a:
+    // D). The camera's 240-byte request gets a 2112-byte block (heapBlocks: 128 / 192, 2048 / 2112, 16384 / 16448);
+    // packed at 16 bytes the last two words fell on the child object allocated next, 1 over its vtable word
+    // (X: 0x50e366e7), and the panel's destructor 0x50e366fa faulted on it at 0x50e3672e
+    heap_blocks: 'pool',
     // S-CARD's mount test (src/lab/camapp.mjs): E125's DCF remain count 0x505f49ad tests the drive status 0x5061cb03
     // returns for its error bits only, `btst 63,d0; mov 1,d1; beq` at 0x505f49d0, where E143's (0x5087d7dc) goes on
     // only with the mount bit 0x1000 set too, `btst 4096,d1; bne` at 0x5087d80a, the status's bit 12 copied from the
@@ -1443,6 +1468,8 @@ export const MODELS = {
     res_len: 13577184, res_sha256: '5404cb456e2f5cddb7fa1ace6fa3210b6b2ea3e55908d71c3140434880b7fd98',
     // TFT 1.04M dots; no EVF
     panels: { tft: [720, 480], evf: null },
+    // no clock prompt: the start is on the date and time setting, GUI state 0x1103 panel 232 (X)
+    date_prompt_panel: null,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls, docs/model-survey.md finding 157)
     card_fs: { native: true, hls: 'rule' },
@@ -1468,6 +1495,8 @@ export const MODELS = {
     res_len: 21456352, res_sha256: 'd777456e3c2e41db6a55458cb8ec37d1a6589391f8103b3ec38be7cae59aaa43',
     // TFT 1.037M dots; no EVF
     panels: { tft: [720, 480], evf: null },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls, docs/model-survey.md finding 157)
     card_fs: { native: true, hls: 'rule' },
@@ -1491,6 +1520,8 @@ export const MODELS = {
     res_len: 21476832, res_sha256: 'a21935005597087e0a43f0a99cee28376c142a4e55339d76ab2ed8286228cb15',
     // TFT 1.037M dots, EVF 2.36M dots
     panels: { tft: [720, 480], evf: [1024, 768] },
+    // the start's clock prompt, as E144's (X)
+    date_prompt_panel: 206,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     card_fs: { native: true, hls: 'rule' },
@@ -1517,6 +1548,8 @@ export const MODELS = {
     res_len: 17276384, res_sha256: '110a674b5dfe8d127eb241b24c4cb60a5675ce14a1d435687a53eb36c6663f1b',
     // the vendor's specification gives the TFT as 460K dots, not its pixel geometry (I: unchecked); no EVF
     panels: { tft: null, evf: null },
+    // no clock prompt: the start is on the date and time setting, GUI state 0x1103 panel 232 (X)
+    date_prompt_panel: null,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls, docs/model-survey.md finding 157)
     card_fs: { native: true, hls: 'rule' },
@@ -1545,6 +1578,8 @@ export const MODELS = {
     res_len: 18550240, res_sha256: 'd0fa5807f2e4fbbf384b464082c35a9a59355c12fb73830987d15d08d4b162bc',
     // a TG-5 (the reply's model_name TG-5(KOUICHIRO)): its TFT of 460K dots, no geometry given; no EVF
     panels: { tft: null, evf: null },
+    // no clock prompt: the start is on the date and time setting, GUI state 0x1103 panel 232 (X)
+    date_prompt_panel: null,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls, docs/model-survey.md finding 157)
     card_fs: { native: true, hls: 'rule' },
@@ -1640,23 +1675,10 @@ export const MODELS = {
     // its own power-up list's INT waits (src/fw/facts.mjs touchIntWait, inline), register list (touchRegList,
     // S-TPREGLIST) and controller version (src/lab/touchpanel.mjs 0x1c14)
     frame_plane: null,
-    // S-NVRAM (src/lab/menu.mjs): the registry bootstrap 0x500551ab (rt 0x600761cb) sets up store E at mirror
-    // 0xa1eb2c00 size 0x10000 (format 0x35) and store M at mirror 0xa1e92c00 size 0x20000 (format 0x99), each with
-    // slot 1 null and no replace-info table; store B has format 0x0009 (0x600a162c) and 15 u32 words (60 bytes) in
-    // the SCPU window at 0x98e00004..0x98e0003c (0x60080558 / 0x6008056d, clamped to 0..14). Store save 0x50053ecf
-    // (rt 0x60074eef) calls NAND_WRITE 0x50052bb2 (rt 0x60073bd2) synchronously with op d1 = 0, with no flash-task
-    // post and no K_CFLUSH; settings-DB init 0x5028481c (rt 0x602a583c) prints ['ES.', 'MS.'] on a blank save (D, X)
-    nvram: {
-      b_format: 0x0009,
-      b_words: Array.from({ length: 15 }, (_, i) => 0x04 + 4 * i),
-      store_sizes: { M: 0x20000, E: 0x10000 },
-      nand_write_op: 0,
-      nand_post: null,
-      cflush_return: null,
-      replace_info: [],
-      db_prints: ['ES.', 'MS.'],
-      db_prints_restored: ['ES.', 'MS.'],
-    },
+    // no position switch but the mode dial: neither E122's compensation dial (0x1905) nor its creative dial (0x1906) is
+    // in E118's UI_IN tables (X: the lab's reading of them, src/lab/play.mjs)
+    switch_idle: null, comp_dial: null,
+    creative_dial: null,
     overrides: {
       '0x5014b7c7': { to: '0x5016558b', why: 'the dial init (DIAL_INIT): the dial module init, which sets up the dial slots from 0xa1c184a8 with the fixed id table 0x601b1e58 (D); E122\'s, which selects a table by board, does not carry (menu)' },
       '0x5002e758': { to: '0x5004c674', why: 'LEVEL_HANDLERS[2]: the kernel\'s level-handler table kcb[88] after its init holds 0x5004c674 (X); the leg map put levels 2 and 3 on level 1\'s handler and levels 4 and 5 one handler late (irq)' },
@@ -1694,6 +1716,24 @@ export const MODELS = {
     // reference for E118 and E120 (port_via E122), with E122's own overrides first
     port_via: 'E130',
     overrides: OVERRIDES_E122,
+    // the creative dial (src/lab/play.mjs creative_dial): UI_IN's 0x1906 on five bits, answered through 0x50177f87's
+    // value table as 0x1905 below (its pointers at 0x615fcc00, 0x50178006; D). A turn to position k sets setting 906, and 1083 with
+    // it, to 976, 910, 907, 908, 909 for k = 0..4 (X), ids the build names (src/fw/setnames.mjs, D):
+    // MODE_COLORTONE_DIAL_MONOCHROME_CREATOR, _COLOR_CREATOR_2, _NEUTRAL, _ART and _COLOR_CREATOR. The application opens
+    // the page of each but NEUTRAL (X: panels 25, 129, 82 and 129; "Mono Profile 1" in the Super Control Panel at 0,
+    // "Pop Art" at 3), so 0, 1, 3 and 4 have E147's labels. A turn while such a page is open is acted on when the page
+    // closes, by OK or by itself (X); what holds it is ?
+    creative_dial: { labels: ['MONO', 'COLOR', 'NEUTRAL', 'ART', 'CRT'] },
+    // the exposure compensation dial (src/lab/play.mjs comp_dial): UI_IN's 0x1905 on bits 0..18 of group 9, polarity 1
+    // (its tables, X). UI_IN's level getter 0x50177e44 answers it through 0x50177f87: the board's value table (the
+    // pointers at 0x615fcbf0, 0x50177fdc) at the decoded position's index (byte 0xa1c5802d, 19 for none; D). A turn to
+    // position k sets the exposure compensation, setting 2 (E143's MODE_EXPREV; E122's build has no name at that id; in
+    // 1/256 EV), natively to 768 - 256 k / 3:
+    // +3.0 EV at 0, 0 at 9, -3.0 at 18, and the start sets it from the dial too (X: test_compdial.mjs, every position,
+    // with the shooting screen's plan following). The dial stands at 0 EV unless it is turned: the lab's default idle
+    // position, the second, is +2.7 EV. Which way round it turns on the body is not in the firmware (?)
+    switch_idle: { 0x1905: 9 },
+    comp_dial: { labels: Array.from({ length: 19 }, (_, k) => (k === 9 ? '0.0' : `${k < 9 ? '+' : '-'}${(Math.abs(9 - k) / 3).toFixed(1)}`)) },
     // the early driver inits the reset path runs through 0x50062ed4 (called at 0x50000278, before the kernel): four
     // entries of the table 0x6012b74c, of which 0x50001b8d does the work (the GIO pins' configuration, 0x9b800000 and
     // 0x9b801000, and at 0x50001e0d..0x50001e6c the timer pool: its 15 records and the free masks 0xa1c3ac48 = 0x7fff,
@@ -1770,6 +1810,10 @@ export const MODELS = {
     g4set: G4SET_UNCHECKED,
     // the touch panel runs (no touch: false) since 2026-11-10, as E122's (docs/model-survey.md findings 84 to 89)
     frame_plane: null,
+    // no position switch but the mode dial: neither E122's compensation dial (0x1905) nor its creative dial (0x1906) is
+    // in E120's UI_IN tables (X: the lab's reading of them, src/lab/play.mjs)
+    switch_idle: null, comp_dial: null,
+    creative_dial: null,
     overrides: {
       '0x5014b7c7': { to: '0x5015d3a6', why: 'the dial init (DIAL_INIT): the dial module init, which sets up the dial slots from 0xa1c17b80 with the fixed id table 0x601a8810 (D); E122\'s, which selects a table by board, does not carry (menu)' },
       '0x51049ebb': { to: '0x508eaf45', why: 'CA_MAIN, the camera application\'s main task: its object of 68 bytes created, its constructor 0x5090c80e and run 0x5090c824 called, then 0x508eafe2, as E122\'s 0x50b738ce in short call forms (D); neither map places it (camapp)' },
@@ -1783,7 +1827,10 @@ export const MODELS = {
 export const codeOf = (m) => 'E' + m.bin.slice(6, 9);
 export const romPath = (m) => `unpacked/${codeOf(m)}/${m.bin}.blk00000000.OE.0100.bin`;
 export const resPath = (m) => `unpacked/${codeOf(m)}/${m.bin}.${m.res_block}`;
-// the NAND extract of a body that gives res_nand (src/fw/labfw.mjs labNand, made at provisioning), else null
-export const nandPath = (m) => (m.res_nand ? `unpacked/${codeOf(m)}/${m.bin}.nand.bin` : null);
+// the NAND extract of a body that gives res_nand (src/fw/labfw.mjs labNand, made at provisioning), else null. The name
+// changes with what nandExtract keeps (2: Grainy Film's grain, until then .nand.bin), so an extract an older checkout
+// made is not taken for this one's: it counts as missing and is made again (host/firmware.mjs provision), and the older
+// file stays for a checkout that shares the directory
+export const nandPath = (m) => (m.res_nand ? `unpacked/${codeOf(m)}/${m.bin}.nand2.bin` : null);
 // the SCPU block of a body that gives scpu_lle, else null
 export const scpuPath = (m) => (m.scpu_lle ? `unpacked/${codeOf(m)}/${m.bin}.${m.scpu_lle.block}` : null);

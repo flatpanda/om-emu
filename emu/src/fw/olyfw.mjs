@@ -2,8 +2,10 @@
 // checksum. A file is a run of blocks <head:32><body:len><tail:32> (head and tail: u16 type 'OE'/'OM'/'OA'/'OL', u16
 // model, u32 pad, u32 load address, u32 body length, u16 version, u16 pad, u16 flags, 6 pad bytes, u32 checksum). A body
 // with flags != 0 is scrambled: per aligned 16 bytes decoded[k] = encoded[PERM[k]] ^ 0xFF; an unaligned tail is kept as
-// it is. The checksum: the u32 sum over head, descrambled body and tail is 0. The walk stops at the first head of
-// another type and, like olyfw.py, at a block whose body overruns the file (recorded with its error).
+// it is. The checksum: the u32 sum over head, descrambled body and tail is 0. Head and tail hold the same first 28
+// bytes, all but the checksum (X: all 155 blocks of the 33 pinned .BINs); a block whose ends differ is refused
+// (endsDiffer below). The walk stops at the first head of another type and, like olyfw.py, at a block whose body
+// overruns the file (recorded with its error).
 // Worker-safe: the reader is read(offset, length) -> Uint8Array | Promise<Uint8Array> (a whole buffer, File.slice), so
 // the browser player reads the E143 .BIN (240,779,264 bytes) block by block. Gate B1 (test/test_unpack.mjs) checks it
 // byte for byte against the blocks in unpacked/E143.
@@ -13,7 +15,7 @@ export const PERM = [1, 3, 0, 2, 6, 4, 7, 5, 11, 10, 9, 8, 13, 14, 12, 15];
 export const TYPES = ['OE', 'OM', 'OA', 'OL'];
 // bytes that start with a container head (one of TYPES)
 export const isHead = (u8) => u8.length >= 2 && TYPES.includes(String.fromCharCode(u8[0], u8[1]));
-// What the container refuses (a block missing, a body that overruns the file, a checksum), told apart by type from a
+// What the container refuses (a block missing, a body that overruns the file, a head and tail that differ, a checksum), told apart by type from a
 // reader's own failure, which passes through as it came (src/fw/labfw.mjs)
 export class ContainerRefused extends Error {}
 
@@ -95,11 +97,24 @@ export function walkBytes(u8) {
   return { blocks, end: off };
 }
 
+// The first offset at which a block's head and tail (32 bytes each) differ before their checksum words, or -1. A sum of 0
+// does not show it: whoever writes a wrong field also makes the sum. The camera's updater compares only their first 20
+// bytes (E143 0x510348eb..0x510348ff, error 0x3202; D, X test/test_fwcheck.mjs), so the kind at 0x14 may differ there and
+// still be taken; this reader refuses that too.
+export const ENDS_SAME = 28;
+export function endsDiffer(head, tail) {
+  for (let i = 0; i < ENDS_SAME; i++) if (head[i] !== tail[i]) return i;
+  return -1;
+}
+export const endsText = (b, at) => `block at 0x${hex(b.off, 8)}: its head and tail differ at byte 0x${hex(at, 2)} (a damaged or badly packed .BIN)`;
+
 // One walked block: the body as stored and descrambled, the checksum total and whether it is 0 (olyfw.walk's fields).
 // decodeBlock: from its bytes all (head, body, tail), read or sliced by the caller.
 export function decodeBlock(all, b) {
   if (b.error) throw new ContainerRefused(`block at 0x${hex(b.off, 8)}: ${b.error}`);
   const head = all.subarray(0, 32), body = all.subarray(32, 32 + b.len), tail = all.subarray(32 + b.len, 64 + b.len);
+  const at = endsDiffer(head, tail);
+  if (at >= 0) throw new ContainerRefused(endsText(b, at));
   const scrambled = b.flags !== 0;
   const data = scrambled ? descramble(body) : body.slice();
   const total = (sum32(head) + sum32(data) + sum32(tail)) >>> 0;

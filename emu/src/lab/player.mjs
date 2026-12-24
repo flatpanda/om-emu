@@ -32,9 +32,10 @@
 // a halted session ticks only debug inputs and controls (the others wait held, in their order).
 // Card reads ({type: 'cardfiles', op, path?}, the players' Card panel) go to env.cardView (web/cardfiles.mjs, the
 // host's reader of the card's files): between ticks, with or without a session, outside the session log and the B7
-// gate, answering with the result's card field (card_files).
+// gate, answering with the result's card field (card_files). So does {type: 'sessionlog'} (the players' Save session,
+// session_log): the session so far as a file --replay runs, in the result's log field.
 import * as P from './play.mjs';
-import { PlaySession, PlayError, BY_ID, MODE_DIAL, B7_GATE, envVar } from './play.mjs';
+import { PlaySession, PlayError, BY_ID, KEPT_SWITCHES, MODE_DIAL, B7_GATE, envVar, usbRefusal, slot2Refusal } from './play.mjs';
 import { LabError, ValueError, KeyError } from './errors.mjs';
 import { Unported } from '../core/mem.mjs';
 import { HostStopped } from '../machine.mjs';
@@ -58,10 +59,14 @@ import { PLAY_NATIVE, PLAY_NATIVE_STAND_INS } from './playmod.mjs';
 import { camappOf, LENS_MOUNT } from './camapp.mjs';
 import { sceneKey } from './scene.mjs';
 import { cpuFaultMode, cpuFaultsDoc } from '../core/cpufaults.mjs';
+import { watchApp } from './appwait.mjs';
+import { sessionFile, firmwareDoc, cardDoc, replayModelRefusal, replayFileRefusal, replayCards } from './sessionfile.mjs';
 
 export const PNG_CACHE = 8, SLICE_NS = 50000000;
 const GATE_SLICE_NS = 10000000, GATE_LIMIT_NS = 2000000000;
+const SHORTEST_WAIT_NS = 2000;               // --replay (run_replay): a wait shorter than this ends after its target
 export const BEHIND_NS = 250000000;
+const CARD_SETTLE_NS = 3000000000;       // card_settle: H, longer than a picture's write takes
 const DIAL_CAP = 8, TOUCH_MIN_NS = 20000000, TOUCH_GAP_CAP_NS = 2000000000, TOUCH_TAP_CAP_NS = 320000000;
 const ORDER_WAIT_S = 0.3;
 export const TRIM_EVERY = 100;
@@ -208,7 +213,7 @@ function tokenInt(tok, parse) {
 const LIGHT_KEEP = ['n', 'token', 'kind', 'indices', 'messages', 'state_before', 'state_after', 'panels', 'engine_commands', 'errlog',
   'writes', 'seconds', 'control', 'action', 'uiin', 'camseq', 'gestures', 'tp_status', 'touch_posted', 'cafwd', 'mode_dial_index', 'position', 'device',
   'set', 'wait', 'get', 'tp_image', 'held_ms', 'uiin_decoded', 'dial_unread', 'dispq', 'keymap', 'switch', 'info', 'state_from', 'from_state',
-  'ca_posts'];
+  'ca_posts', 'power_save'];
 export function light(rec) {
   if (rec === null || rec === undefined) return null;
   const st = rec.state || {};
@@ -297,6 +302,8 @@ export function replayCamappRefusal(file, text, camapp) {
 // The lens a session on this body asks for (play.mjs lens_model_option: a key of src/lab/lenses.mjs), or null: none
 // asked for, or a body with a built-in lens, where the option does nothing
 export const lensAsked = (env) => (LENS_MOUNT ? envVar(env, 'lens_model', 'OM_EMU_LENS_MODEL') || null : null);
+// The lens option (play.mjs lens_option): 'native' or 'stand-in'
+export const lensOption = (env) => envVar(env, 'lens', 'OM_EMU_LENS', 'native');
 // A --replay document's lens against this run's (lens: lensAsked): the reason to refuse the replay, or null. The lens
 // sets the zoom steps and the apertures the exposure plan and the scene take, so the same inputs give another session
 // with another lens. session.json's lens_model field names the lens asked for; a session.json without one ran with none
@@ -350,9 +357,9 @@ export function replayCarried(file, text, read) {
     try { t = read(where); } catch (e) { if (e?.code === 'ENOENT') return null; throw e; }
     try { rec = JSON.parse(t); } catch (e) { throw new ValueError(`--replay ${file}: ${where}: ${e.message}`); }
   }
-  const keys = ['mode_dial', 'creative_dial', 'still_movie', 'lever'];
+  const keys = ['mode_dial', 'creative_dial', ...KEPT_SWITCHES, 'lever'];
   if (!isDict(rec) || !Object.keys(rec).every((k) => keys.includes(k) && Number.isInteger(rec[k])) || !Number.isInteger(rec.mode_dial))
-    throw new ValueError(`--replay ${file}: ${where === file ? 'its carried field' : where} ${show(rec)}: the controls' start positions ({mode_dial, creative_dial, still_movie or lever}, integers)`);
+    throw new ValueError(`--replay ${file}: ${where === file ? 'its carried field' : where} ${show(rec)}: the controls' start positions ({${keys.slice(0, -1).join(', ')} or lever}, integers)`);
   return rec;
 }
 
@@ -380,6 +387,18 @@ export function replayCardOut(file, text, read) {
   return rec;
 }
 
+// A --replay file's record of a kept card that was not blank at its first session's start (src/lab/cardkeep.mjs):
+// {sectors, stored (sectors written)}, or null. session.json's card_kept field; for a session.jsonl, the
+// session.card.json beside it. The card itself is not in the log and a replay starts with a blank one, so the host says
+// so (host/playcli.mjs); nothing else reads it, and a record that does not parse is replayCardOut's to report.
+export function replayCardKept(file, text, read) {
+  try {
+    const json = /[^/]\.json$/.test(String(file));
+    const k = json ? JSON.parse(text).card_kept : JSON.parse(read(String(file).replace(/(\.jsonl)?$/, '.card.json'))).kept;
+    return isDict(k) && Number.isInteger(k.sectors) && Number.isInteger(k.stored) ? k : null;
+  } catch { return null; }
+}
+
 export class Player {
   constructor(a, env) {
     this.a = a;
@@ -387,11 +406,13 @@ export class Player {
     // cycle) as the last session left it (the holder's out): the host's (env.card, OM_EMU_CARD), else one in memory
     // for the player's life
     this.env = STORAGE && !env.card ? { ...env, card: memoryCard() } : env;
+    if (a.device === 'evf' && BY_ID.get('eye').status === 'not-wired') throw new ValueError(`--device evf: ${BY_ID.get('eye').reason}`);
     // the second slot (a body whose second slot the lab models): the host's card (env.card2, OM_EMU_CARD2), else
     // empty until a card input puts a card in, which then stays for the player's life; a host's second card on a
     // body whose second slot the lab does not model is refused, not left out
     if (env.card2 && !STORAGE?.slots) throw new ValueError(`a second card (OM_EMU_CARD2, OM_EMU_CARD2_SIZE): ${MODEL}'s second card slot is not modelled (src/fw/models.mjs card_fs.second_slot)`);
     if (STORAGE?.slots && !this.env.card2) this.env = { ...this.env, card2: memorySlot() };
+    this.host_cards = { card: !!env.card, card2: !!env.card2 };
     this.nvram_record = null;        // S-NVRAM: what each session started from (session.json's nvram, nvram_use)
     if (env.nvram) this.nvram_use(env.nvram);
     this.wall = env.wallClock ?? (() => performance.now() / 1000);
@@ -399,6 +420,7 @@ export class Player {
     this.stop = false;
     this.stop_seen = false;          // the stop as the ?sync=1 waiters see it (set_stop)
     this.session = null;
+    this.app_wait = null;            // the session's watch of the camera application's wait (src/lab/appwait.mjs), or null
     const cm = camappOf(a.camapp);                   // 'auto' or absent: camapp.mjs CAMAPP_DEFAULT (3 on E143)
     this.camapp_components = cm === 2 || cm === 3;   // S-BOOTDONE / S-CPU3 too (control camapp 2): the HLS components run
     this.camapp_native_tra = cm === 3;               // control camapp 3: the components with the transaction path native (camapp.mjs TRAACK_KEPT)
@@ -420,6 +442,7 @@ export class Player {
     this.box = new ResultBox(() => this.stop_seen);
     this.results = this.box.results; // input seq -> the result (?sync=1); empty when the host keeps them (env.onResult)
     this.answered_seq = undefined;   // with env.onResult: the seq of the last input answered
+    this.frame_from = 0;             // the lab time its composite was asked for at (session_log)
     this.log = [];
     this.log_written = 0;
     this.log_count = 0;
@@ -449,18 +472,23 @@ export class Player {
     this.live = null;                // the live debug route (debug_input), made at the first debug input
     this.patch_audit = null;         // a patch overlay's audit (open_session), and the patch's tasks started in any session
     this.off_positions = null;       // the physical controls' positions the power lever's off left, for the next power-on (power)
+    this.settings_not_saved = null;  // the last power lever's off without the application's settings save: the statement (power)
     this.carried_record = null;      // where the first session's controls started (off_positions then): session.json's carried
     this.card_out_record = false;    // the first slot empty at the first session's start: session.json's card_out
+    this.cards_start = { card: null, card2: null };   // the slots' cards then, {sectors, blank}: session.json's card, card2
+    this.card_kept_record = null;    // the kept card at the first session's start, unless blank: session.json's card_kept
     this.opened = false;             // a session was opened (the first one's start is the log's)
     this.patch_tasks = new Set();
     this.rec_ran = new Set();        // the recorder's stand-ins that ran in the closed sessions (rec.mjs): the card keeps their pictures
+    this.closed_stand_ins = null;    // the last closed session's stand_ins_in_use()
     this.scene_used = false;         // a scene input turned S-SCENE's live view on in any session (stays: S-SCENE in use)
     this.scene_published = null;     // the session's S-SCENE state at its last published frame (scene_moved)
     this.scene_published_step = 0;   // the moving layers' 1/15 s step at that frame
+    this.blink_published = null;     // the highlight warning's blink at the last published frame (blink_turned)
     this.audio = new AudioRing();    // the sessions' sound as published (publish_audio), for GET /api/audio
     // --cpu-faults (env.cpuFaults, src/core/cpufaults.mjs): lenient, the default, the realm's assumption hits (the host
     // resets them at its start) in the status and session.json (cpu_faults); strict, neither has the key
-    this.cpu_faults_lenient = cpuFaultMode(env.cpuFaults) === 'lenient';
+    this.cpu_faults_lenient = cpuFaultMode(env.cpuFaults) !== 'strict';
     if (env.flags) {                 // the node host: stop and signalled live in shared memory (host/labworker.mjs)
       const f = env.flags;
       Object.defineProperty(this, 'stop', { get: () => Atomics.load(f, 1) !== 0, set: (v) => { Atomics.store(f, 1, v ? 1 : 0); }, enumerable: true });
@@ -489,7 +517,7 @@ export class Player {
       ...((a.cpu2 ?? 'auto') !== 'auto' ? { cpu2: a.cpu2 } : {}),   // CPU 2 natively (cpu2.mjs); absent when auto (native on E143)
       ...((a.irq ?? 'any') !== 'any' ? { irq: a.irq } : {}),   // another value goes on to PlaySession, which refuses it; absent by default (any)
       ...((a.cpu3 ?? 'auto') !== 'auto' ? { cpu3: a.cpu3 } : {}),   // CPU 3 natively (cpu3.mjs); absent when auto (native on E143 with CPU 2)
-      ...((a.cpu1 ?? 'auto') !== 'auto' ? { cpu1: a.cpu1 } : {}),   // CPU 1 natively (cpu1.mjs); absent when auto (native on E143 with CPU 2)
+      ...((a.cpu1 ?? 'auto') !== 'auto' ? { cpu1: a.cpu1 } : {}),   // CPU 1 natively (cpu1.mjs); absent when auto (native on E143_FAMILY with CPU 2)
       ...((a.time ?? 'machine') !== 'machine' ? { time: a.time } : {}),   // lab: the lab clock alone (play.mjs PlaySession); absent when machine (the default since 2026-12-03, src/dev/sched.mjs)
       ...((a.insn_ns ?? null) !== null ? { insn_ns: a.insn_ns } : {}),   // its rate (A-INSNTIME); absent: 2 ns
       ...((a.creative_dial ?? null) !== null ? { creative_dial: a.creative_dial } : {}),   // the creative dial's start position
@@ -506,23 +534,33 @@ export class Player {
     this.set_phase('starting');
     const tab = a.tab.split(',').map(decimalInt);
     if (tab.length !== 3 || tab.includes(null)) throw new ValueError(`--tab ${show(a.tab)}: three integers T,P,C`);
-    if (!this.opened) {                        // the log's start: a replay starts its first session there (replayCarried)
+    const first = !this.opened;
+    if (first) {                               // the log's start: a replay starts its first session there (replayCarried)
       this.opened = true;
       this.carried_record = this.off_positions;
       if (this.off_positions !== null) this.env.logSink?.('session.carried.json', JSON.stringify(this.off_positions));
       // and the first card slot, when it starts empty (the holder's out; replayCardOut)
       this.card_out_record = !!STORAGE && this.env.card?.out === true;
-      if (this.card_out_record) this.env.logSink?.('session.card.json', JSON.stringify({ out: true }));
+      // and a kept card with something on it (replayCardKept)
+      const kept = STORAGE && this.env.card?.kept ? this.env.card.open() : null;
+      if (kept?.data.size) this.card_kept_record = { sectors: kept.sectors, stored: kept.data.size };
+      if (this.card_out_record || this.card_kept_record) this.env.logSink?.('session.card.json', JSON.stringify({ out: this.card_out_record, ...(this.card_kept_record ? { kept: this.card_kept_record } : {}) }));
     }
     const s = new PlaySession(this.env, { opts: this.opts(), lang: a.lang, device: a.device, start: tab, out: `${a.out}/shots`, tag: 'play',
       a15: (a.a15 ?? 'auto') === 'on' });
     // env.onPlaySession (the session replayer's recorder): the session and its lab as they stand right
     // after enter returned or raised (a failed enter closes and nulls the lab).
-    try { s.enter(); } finally { this.env.onPlaySession?.(this, s, s.lab ?? null); }
+    try { s.enter(); } finally {
+      if (first && s.storage) this.cards_start = { card: s.storage.card_start, card2: s.storage.card2_start };
+      this.env.onPlaySession?.(this, s, s.lab ?? null);
+    }
     this.off_positions = null;                 // taken by this session (its status: carried)
+    this.settings_not_saved = null;
+    this.frame_from = 0;
     this.idle_slices = [];
     s.on_idle_tick = (t) => { this.idle_slices.push(t); };
     this.session = s;
+    this.app_wait = watchApp(s.lab);           // the application stands in its own queue's wait here, at the shooting screen
     this.patch_audit = patchAudit(s.lab);      // a patch overlay's audit after the bring-up (src/lab/patchaudit.mjs)
     this.down.clear();
     this.touch_last = null;
@@ -534,13 +572,26 @@ export class Player {
     if (this.patch_audit) this.patch_audit_doc();      // the session's patch tasks, kept for session.json
     if (this.live !== null) this.live.closed();
     if (this.session !== null) {
+      this.card_settle();
       this.publish_audio();
       this.a15_frames_closed += this.session.a15_frames;
       for (const n of this.session.storage?.rec?.ran ?? []) this.rec_ran.add(n);
-      try { this.session.close(); } finally { this.session = null; }
+      this.closed_stand_ins = this.stand_ins_in_use();
+      try { this.session.close(); } finally { this.session = null; this.app_wait = null; }
     }
     this.scene_published = null;                       // the next session's scene is its own
     this.scene_published_step = 0;
+  }
+  // A session that ends (a stop, a restart, a lens change) while its card is being written runs on until the card is at
+  // rest, CARD_SETTLE_NS of lab time at most, so that the kept card (src/lab/cardkeep.mjs) has the last picture. Not
+  // after an error, and not in a session without a kept card, whose lab time and log stay as they were
+  card_settle() {
+    const s = this.session, st = s.storage;
+    if (!this.env.card?.kept || !st?.card.dirty || this.phase === 'error') return;
+    try {
+      const end = s.lab.lab_time() + CARD_SETTLE_NS;
+      while (!st.settled() && s.lab.lab_time() < end) s.idle_slice(s.lab.lab_time() + SLICE_NS);
+    } catch (e) { if (!(e instanceof LabError)) throw e; }     // not at rest: Storage.close keeps the card before it
   }
   anchor() {
     this.w_a = this.wall();
@@ -567,9 +618,12 @@ export class Player {
       ...(this.env.patch ? { patch: this.env.patch } : {}),                                              // a patch overlay only
       ...(this.patch_audit ? { patch_audit: this.patch_audit_doc() } : {}),                              // likewise, once the lab is up
       ...(s?.lab?.sim?.strict ? { strict: s.lab.sim.strict.doc() } : {}),                                // --strict on only (src/lab/strict.mjs)
+      ...(this.settings_not_saved !== null ? { settings_not_saved: this.settings_not_saved } : {}),        // likewise, until the next session
       ...(this.cpu_faults_lenient ? { cpu_faults: cpuFaultsDoc() } : {}),                                  // --cpu-faults lenient only
       ...(this.env.nvram && s?.lab?.store_log?.nvram ? { nvram: { loaded: [...s.lab.store_log.nvram.loaded], saves: s.lab.store_log.nvram.saves.length } } : {}) };   // S-NVRAM only: the stores restored, the saves
     if (s !== null && s.lab !== null) {
+      const blocked = this.phase === 'error' ? null : this.app_blocked();
+      if (blocked !== null) doc.app_blocked = blocked;                                                   // only while it is
       try { Object.assign(doc, s.status()); } catch (e) {
         if (!(e instanceof LabError)) throw e;          // a JS failure is never a status_error
         doc.status_error = cut(e.message, 300);
@@ -580,6 +634,10 @@ export class Player {
     this.status_doc = doc;
     if (this.env.onStatus) this.env.onStatus(doc);
     this.box.notifyAll();
+  }
+  // the camera application blocked for good (src/lab/appwait.mjs), or null
+  app_blocked() {
+    try { return this.app_wait?.blocked() ?? null; } catch (e) { if (!(e instanceof LabError)) throw e; return null; }
   }
   // the audit after the bring-up and the tasks the patch made that started (H-PATCHTASK)
   patch_audit_doc() {
@@ -596,24 +654,30 @@ export class Player {
   // whether the body takes H-JSINJECT (UI_IN's code entry branches on the multi-selector's codes: play.mjs
   // uiin_inject_codes, apply_uiin_layout; E147's and most older builds' do not, docs/hle-gaps/4.7.md 4.7.33)
   js_wired() { return [...BY_ID.values()].some((c) => c.kind === 'inject' && c.status !== 'not-wired'); }
+  // the open session's; with none open the last one's, as it was at its close: what a step that then failed had used
+  // stays in its summary (most rows below are read from the session)
   stand_ins_in_use() {
+    if (this.session === null && this.closed_stand_ins !== null) return [...this.closed_stand_ins];
     const a = this.a;
     const used = [this.session?.uiin_init ? 'H-UIININIT' : 'H-UIINRING', 'H-UIIN', 'S-KEYBITS', 'H-G4SET', ...(this.session?.encoder ? ['H-ENCINIT', 'A-ENC-1'] : ['H-DIALSTEP']), ...(this.js_wired() ? ['H-JSINJECT'] : []), 'SWITCH', 'H-POWER', 'S-HEAP',
       'S-TAKEOVER', 'H-CONNECT', 'H-EYESTATE', 'H-IPIINIT', 'A-IPI', ...(this.session?.cpu2 ? CPU2_STAND_INS : ['S-CPU2']),
       ...(this.session?.cpu3 ? CPU3_STAND_INS.filter((x) => x !== 'S-DISPQ3' || !this.session.lab?.display_task) : []), ...(this.session?.cpu1 ? CPU1_STAND_INS.filter((x) => x !== 'H-SEG910' || this.session.cpu1.segs_after8.length) : [])];
+    if (this.session?.cpu1?.dsp?.ready) used.push('H-DSPINIT', 'S-DSPLOAD');                 // CPU 1's AF second stage asked for (dspeng.mjs)
+    if (this.session?.cpu1?.dsp?.unit?.runs) used.push('S-DSPENG', 'A-DSPENG-1');
     if (a.x_mutant !== 'no-aeinit') used.push('H-AEINIT');
     if ((a.a15 ?? 'auto') !== 'off') used.push('A15');
     if (this.session?.lab) used.push('H-IRQSTUB');                                        // interrupts at any boundary (kernel.mjs)
+    if (this.session?.lab?.fault_report) used.push('S-NMIREPORT', 'A-NMIPC');                // --cpu-faults report (nmi.mjs)
     if (this.session?.lab?.lt?.task_psw) used.push('H-TASKPSW');                            // kernel.mjs TASK_PSW (the mutant no-taskpsw: 0)
     if (a.x_mutant !== 'no-dispq') used.push('S-DISPQ');                                     // :2519
     if (this.session?.lab?.display_task) used.push('K-DISPTASK', 'H-DISPSEND');            // OM_EMU_DISPLAY=task (disptask.mjs)
     if (this.session?.lab?.display_task?.vsync_waits) used.push('K-DISPVSYNC');            // the DISPLAY task's vsync waits in the kernel (disptask.mjs)
     used.push('H-GUIBYAPP', 'S-CAMAPP', 'S-MODACK', 'S-RVSTANDBY', ...(this.camapp_native_tra ? [] : ['S-TRAACK']), ...(this.session?.camapp?.relseq_retired?.() ? [] : ['S-RELSEQ']), 'S-CARD', ...(this.session?.lens ? [] : ['S-LENS']), 'S-EXPOSE', 'S-LONGTIMER', ...(this.session?.cpu3 ? [] : ['S-DISPFRAME']), ...(this.session?.camapp?.df_task ? ['H-DFTASK'] : []), 'S-TAKEFRAME', 'S-AFOSD', ...(this.session?.cpu3 ? [] : ['S-CPU3']), 'S-RECVIEW', this.env.nvram ? 'S-NVRAM' : 'S-SETSAVE', ...(this.session?.lab?.store_chain ? [] : ['H-STOREINIT']), ...(this.session?.monitor_normal && !this.session?.camapp?.outdisp_answers ? [] : ['S-OUTDISP']), ...(this.session?.camapp?.animation_ends ? ['S-ANIMATION'] : []), 'S-THROUGH', ...(this.session?.camapp?.play_native ? PLAY_NATIVE_STAND_INS : ['S-PLAYSEQ', 'S-PLAYCOMP', 'S-PLAYVIEW']), ...(this.camapp_components && !this.camapp_native_tra ? ['S-BOOTDONE'] : []));   // the camera application runs natively
     if ((a.device ?? 'tft') === 'evf' && a.x_mutant !== 'evf-store-after-open') used.push('H-STOREFIRST');   // :2521
-    if (!a.no_bgdraw) used.push('S-BGDRAW');
+    if (!a.no_bgdraw && !this.session?.lab?.bgdraw_native) used.push('S-BGDRAW');     // (control camapp 3: native)
     if (this.idle === 'wall') used.push('H-IDLE');
     if (a.touch !== 'off') used.push('H-TPINIT', ...(this.session?.tp_start === false ? [] : ['H-TPSTART']), 'S-TPREG', this.session?.lab?.tp_int ? 'A-TPINT' : 'S-TPINT', ...(this.session?.gpio_tp_native ? [] : ['S-GPIO-TP']), 'H-TOUCHGAP');   // A-TPINT: the INT on GIO pin 110 (play.mjs tp_int_check)
-    if (a.touch === 'gui' && !this.session?.app_touch) used.push('S-CAFWD', 'S-TOUCHMAP');   // not where the application forwards them (play.mjs app_touch)
+    if (a.touch === 'gui' && !this.session?.app_touch) used.push('S-TOUCHMAP');   // not where the application forwards them (play.mjs app_touch)
     used.push(a.us_clock === 'reads' ? 'H-USCOUNT' : 'A-USLAB');                              // the us clock from the reset
     const mtime = this.machine_time();
     if (mtime) used.push('A-INSNTIME', 'A-TIMESLICE', 'H-RUNTOPAST', 'H-LABWAIT');   // machine-owned time (--time machine, the default)
@@ -622,7 +686,7 @@ export class Player {
     // the image sensor stand-in's live view: through the TH API (H-REQ), or on the kind-3 VSC the lab's IMG1 attach
     if (this.scene_used) used.push('S-SCENE', ...(this.session?.lab?.img_path?.includes('S-K3IMG') ? ['S-K3IMG'] : ['H-REQ']));
     if (this.session?.zoom_driven) used.push('S-ZOOMDRV');                                  // the zoom lever of a power zoom held
-    if (this.session?.eye_word_writes) used.push('S-EYEWORD');                             // kind 3: the eye state written by the lab
+    if (this.session?.eye_word_writes) used.push('S-EYEWORD');                             // no eye-state setter placed: the eye state written by the lab
     if (this.session?.dpc_init && !this.session?.lens) used.push('H-DPCINIT', 'A-DPC-1');  // the deferred calls' init at the bring-up (the lens's below)
     if (this.session?.lab?.queue_bind) used.push('H-QUEUEBIND');                            // the queue bind tables' init (display.mjs boot_time)
     if (this.session?.lab?.stage0) used.push('H-STAGE0');                                  // the stage 0_3..0_l's other calls (display.mjs boot_time)
@@ -630,6 +694,7 @@ export class Player {
     if (this.session?.uiin_start) used.push('H-UIINSTART');                                // UI_IN's start stage's A/D call and its polls (play.mjs)
     if (this.session?.ad_init && this.session.ad_reference_samples()) used.push('A-ADC-6');   // the reference channel, once sampled (play.mjs)
     if (this.session?.power_tid) used.push('H-PWRTASK');                                    // the power task started
+    if (this.session?.stb_charge_tid) used.push('H-STBCHARGE');                             // the strobe's charge task started (outside the E143 family)
     if (MODEL_INFO.boot_drivers) used.push('H-DRVINIT');                                    // the reset path's early driver inits (display.mjs)
     if (fact('mm_init', null)) used.push('H-MMINIT');                                       // the boot chain's stage-3 module init (osd.mjs)
     if (MODEL_INFO.frame_period_us) used.push('A-PERIOD');                                  // a frame period the build keeps nowhere
@@ -644,18 +709,26 @@ export class Player {
     const pipe = this.session?.lab?.sim?.m?.devices?.imgpipe;                               // S-IMGPIPE's direct and memory programs (imgpipe.mjs)
     if (pipe?.direct_runs) used.push('A-IMGPIPE-3');
     if (pipe?.memory_runs) used.push('A-IMGPIPE-4');
-    if (pipe?.full_runs) used.push('A-IMGPIPE-6');                                          // the full-size decode (OK in playback)
+    if (pipe?.full_runs) used.push('A-IMGPIPE-5', 'A-IMGPIPE-6');                           // the full-size decode (OK in playback)
     if (pipe?.planar_runs) used.push('A-IMGPIPE-7');                                        // a run into the format 3079 (E146, E147)
     if (pipe?.reduced_runs) used.push('A-IMGPIPE-8');                                       // a decode through the reduction unit (INFO's detail view)
     if (pipe?.offset_runs) used.push('A-IMGPIPE-9');                                        // a run into a row's middle (INFO's detail view, the index view)
     if (pipe?.limited_runs) used.push('A-IMGPIPE-10');                                      // a decode of a stream given in parts (a file above 0x40000 bytes)
     if (pipe?.encodes) used.push('A-IMGPIPE-11', 'A-IMGPIPE-12');                              // the encode program (an edit's save in playback)
     if (pipe?.zero_quants) used.push('A-IMGPIPE-13');                                       // a quantization table entry of 0 in it
+    if (pipe?.work_runs) used.push('A-IMGPIPE-14');                                         // the view decode's picture in its work buffer
+    if (pipe?.partial_runs) used.push('A-IMGPIPE-15');                                      // a reduction with a remainder (the enlarged view's navigator)
+    if (pipe?.turned_runs) used.push('A-IMGPIPE-16');                                       // a turned output (Rotate, a picture with an Orientation)
+    if (pipe?.rounded_runs) used.push('A-IMGPIPE-17');                                      // one from a row's end that is no multiple of 16 pixels
+    if (pipe?.colour_runs) used.push('A-IMGPIPE-18');                                       // the colour program (playback's Black & White, Sepia, Saturation)
+    if (pipe?.matrix_runs) used.push('A-IMGPIPE-19');                                       // its matrix other than the identity (Saturation at a level)
+    if (pipe?.v420_runs) used.push('A-IMGPIPE-20');                                        // a decode of a 4:2:0 file put on the card
+    if (pipe?.odd_runs) used.push('A-IMGPIPE-21');                                         // a decode of a picture of an odd size
     if (pipe?.texture_runs) used.push('S-PIPETEX', 'A-IMGPIPE-1');                          // the texture program (E147's Grainy Film)
     if (this.session?.camapp?.play_faces) used.push('S-PLAYFACE', 'A-PLAYFACE-1');           // the play module's face detection answered (E146, E147)
     if (this.session?.camapp?.erased) used.push('H-OBJDEL');                                 // a picture erased in playback (camapp.mjs)
     if (this.session?.camapp?.aflock_fed) used.push('S-AFLOCK');                             // an AF lock fed (E143)
-    if (this.session?.camapp?.standby_answers) used.push('S-SEQSTANDBY');                    // the standby gate answered (E143)
+    if (this.session?.camapp?.standby_answers || this.session?.camapp?.end_answers) used.push('S-SEQSTANDBY');   // the standby gate answered (E143), endShootingService's (E142's kind)
     if (this.session?.camapp?.modpost_taken) used.push('S-MODPOST');                         // a direct module post taken (E143)
     if (this.session?.camapp?.takerdy_events) used.push('S-TAKERDY');                        // a take-ready finished (E143, camapp 3)
     if (this.session?.camapp?.c3d?.draws) used.push('S-C3D');                                // Color Creator wheel drawn (c3d.mjs)
@@ -663,7 +736,7 @@ export class Player {
     if (this.session?.camapp?.takecmpl_events) used.push('S-TAKECMPL');                      // TAKE's take-complete event posted (with S-TAKEPIC)
     if (this.session?.camapp?.takefree_events) used.push('S-TAKEFREE');                      // REC_IMAGE's take-free event published (with S-TAKEPIC)
     if (this.session?.camapp?.movframes_writes) used.push('S-MOVFRAMES');                    // a recording's frame count written in the movie module's copy (E143, E146, E147)
-    if (this.session?.camapp?.movleft_seconds) used.push('S-MOVLEFT');                      // a recording's seconds taken off the movie's time left (E143)
+    if (this.session?.camapp?.movleft_seconds) used.push('S-MOVLEFT');                      // a recording's seconds taken off the movie's time left, on the bodies of movie_second added to the recorded time
     if (this.session?.camapp?.afresult_events) used.push('S-AFRESULT');                      // TAKE_FOCUS's AF result published (with S-TAKEPIC)
     if (this.session?.boot_key !== undefined) used.push('S-BOOTKEY');                       // UI_IN's boot key: the power switch
     if (this.session?.uiin_init) used.push('S-WAKEFACTOR');                                  // the power button's wake factor (play.mjs H-UIININIT)
@@ -717,6 +790,8 @@ export class Player {
     if (vsc?.histKeptReads()) used.push('A-VSCHIST-5');                                     // a sourceless run's, kept
     if (vsc?.histAssumed()) used.push('A-VSCHIST-3');                                     // camapp 3 (vsccompose.mjs)
     if (vsc?.levelAssumed()) used.push('A-EVFLEVEL-1');                                   // camapp 3: an EVF OSD level drawn (vsccompose.mjs)
+    if (vsc?.hilightOff()) used.push('A-HILIGHT-1');                                      // the highlight unit set up and off (vsccompose.mjs)
+    if (vsc?.hilightOn()) used.push('A-HILIGHT-2');                                       // and on, drawn
     if (this.session?.camapp?.imgpro_inited) used.push('H-IMGPROINIT');                     // camapp 3 (camapp.mjs)
     if (this.session?.camapp?.stage9_set) used.push('S-STAGE9');                             // camapp 3 without H-SEG910 (camapp.mjs)
     const imgpro = this.session?.lab?.sim?.m?.devices?.imgpro;                              // the imgpro unit (imgpro.mjs)
@@ -757,8 +832,12 @@ export class Player {
     if (this.session?.camapp?.take?.thr_takeover_set || this.session?.camapp?.thr_takeover_set) used.push('S-THRTAKEOVER');   // --take probe under camapp 3 (take.mjs), S-TAKEPIC's route (camapp.mjs)
     if (this.session?.camapp?.take?.cam_inited) used.push('H-CAMINIT');                      // --take probe (take.mjs)
     if (this.session?.camapp?.take?.stbseq_tid != null) used.push('H-STBSEQ');               // take_still (take.mjs, 4.1.33)
+    if (this.session?.camapp?.take?.proxy_tid) used.push('H-TAKEPROXY');                     // TAKE_PROXY natively (take.mjs)
     if (this.session?.camapp?.take?.still_caps?.length) used.push('S-STLCAP');
+    if (this.session?.camapp?.take?.uhs_frames) used.push('S-UHSCAP');                       // a SH1 burst's frames
+    if (this.session?.camapp?.take?.prepros) used.push('S-RECPREPRO');                       // a series' frames (take.mjs, 4.3.73)
     if (this.session?.camapp?.take?.bc_answers?.length) used.push('S-TAKEBC');
+    if (this.session?.camapp?.take?.darksubs) used.push('S-DARKSUB');                        // a shot with a dark frame (take.mjs, 4.3.76)
     if (this.session?.camapp?.take?.afinfo_skips && !used.includes('S-AFMKNT')) used.push('S-AFMKNT');   // TAKE_MAIN's own takepic at StlTake (take.mjs, 4.1.33)
     if (this.session?.camapp?.take?.cam_fe_inited) used.push('H-CAMINIT2', 'S-CAMFE', 'A-CAMFE-1', 'A-CAMFE-2', 'A-CAMFE-3', 'A-CAMFE-4');   // and cam_fe
     if (this.session?.camapp?.take?.exp_tid != null) used.push('H-EXPINIT');                 // and --cpu2 native
@@ -776,14 +855,18 @@ export class Player {
     const s = this.session;
     policy = policy || this.a.compose;
     let w, h, pixels;
+    const from = s.lab.lab_time();                     // (the composite runs lab time on to its boundary)
     try { [w, h, pixels] = s.frame(policy, true); } catch (e) {
       if (!(e instanceof PlayError)) throw e;
+      this.blink_published = s.hilight_blink?.() ?? null;
       this.frame_error = cut(e.message, 600);
       return null;
     }
     this.frame_error = null;
+    this.blink_published = s.hilight_blink?.() ?? null;
     const sha = this.env.createHash('sha256').update(pixels).digest('hex').slice(0, 16);
     this.frame_seq += 1;
+    this.frame_from = from;
     this.frame = [null, s.device, s.lab.lab_time(), sha];
     if (this.env.onFrame) this.env.onFrame(w, h, pixels, { seq: this.frame_seq, device: s.device, lab_ns: this.frame[2], sha16: sha });
     this.box.notifyAll();
@@ -1003,10 +1086,43 @@ export class Player {
       kind: card.kind, sectors: card.sectors };
     this.finish(inp, null, null, { card: { slot, ...(op === 'list' ? view.list(read) : view.read(read, path)) } });
   }
+  // The session so far as one file ({type: 'sessionlog'}: GET /api/session-log, the pages' Save session), read between
+  // ticks as a card's files are, with or without a session: the session goes on as if it had not been asked. The log
+  // ends with an entry at the lab time the frame shown was asked for at (or the last input's, when nothing was drawn
+  // since), so a replay runs on past the last input and ends on that frame. Not the save's own lab time: the frame
+  // before it can be a step of a moving scene behind it (X, 2026-12-23, E143 paused: the replay then ended one step on).
+  // A moving scene's noise can still differ on a replay: its seed counts the frames rendered (play.mjs scene_render),
+  // and a replay renders fewer (X: 7 for 8).
+  session_log(inp) {
+    const s = this.session;
+    let entry = null;
+    if (s !== null) {
+      const lab_ns = Math.max(this.frame_from, this.log.at(-1)?.lab_ns ?? 0);
+      const slices = this.idle_slices.filter((t) => t <= lab_ns);      // as log_input, taking nothing
+      entry = { seq: null, idx: this.log_count + 1, lab_ns, ...(slices.length ? { idle_slices: slices } : {}),
+        input: { type: 'internal', what: 'saved' }, record: null, frame: this.frame ? this.frame[3] : null };
+    }
+    const lens = MODEL_INFO.lens_native && lensOption(this.env) === 'stand-in' ? 'stand-in' : null;
+    this.finish(inp, null, null, { log: sessionFile(this.session_doc(), { phase: this.phase, entry, lens }) });
+  }
+  // What the USB port and the second card slot hold ({type: 'ports'}: the Card panel's rows, src/lab/playapi.mjs
+  // /api/ports), or why this body has none of it in the lab: a read as cardfiles is (nothing of the lab runs, not in the
+  // log or --replay). The answer is the result's ports field: {session, usb: {cable: 'in' | 'out' | null (no session)}
+  // or {refused}, card2: {present, kind, sectors, file} (kind and sectors null while the slot never held a card) or
+  // {refused}}. Not in the status: its documents stay what they were
+  ports(inp) {
+    const s = this.session, usb = usbRefusal(), slot2 = slot2Refusal();
+    const card = s ? s.storage?.second?.card ?? null : this.env.card2?.open() ?? null;
+    this.finish(inp, null, null, { ports: { session: s !== null,
+      usb: usb !== null ? { refused: usb } : { cable: s === null ? null : s.usb_cable_in() ? 'in' : 'out' },
+      card2: slot2 !== null ? { refused: slot2 } : { present: !!card?.present, kind: card?.kind ?? null, sectors: card?.sectors ?? null, file: this.env.card2?.file ?? null } } });
+  }
   run() {
     // the --replay file's entries (env.readReplay: the host's file read); a read error, a malformed file or a patched
     // session's log without the overlay (replayPatchRefusal) is raised out of run(), before the session starts
     const text = this.a.replay ? this.env.readReplay(this.a.replay) : null;
+    const whyFile = text !== null ? replayModelRefusal(this.a.replay, text) ?? replayFileRefusal(this.a.replay, text, this.a, lensOption(this.env)) : null;
+    if (whyFile !== null) throw new ValueError(whyFile);
     const why = text !== null ? replayPatchRefusal(this.a.replay, text, this.env.patch ?? null) : null;
     if (why !== null) throw new ValueError(why);
     const whyTime = text !== null ? replayTimeRefusal(this.a.replay, text, this.a.time ?? 'machine') : null;
@@ -1026,6 +1142,10 @@ export class Player {
       // and its first card slot as it was then: empty, or the card in (the host's card, else the player's in memory)
       const out = replayCardOut(this.a.replay, text, (p) => this.env.readReplay(p));
       if (out && !this.env.card) throw new ValueError(`--replay ${this.a.replay}: its first session started with the first card slot empty, and ${MODEL} has no card in the lab (S-CARD)`);
+      // (the log's cards: blank ones of their capacities, unless the host gives its own)
+      const { card, card2 } = replayCards(this.a.replay, text);
+      if (card && this.env.card && !this.host_cards.card) this.env.card = memoryCard({ sectors: card.sectors });
+      if (card2 && this.env.card2 && !this.host_cards.card2) this.env.card2 = memoryCard({ sectors: card2.sectors });
       if (this.env.card) this.env.card.out = out;
     }
     this.replaying = replay !== null;
@@ -1069,6 +1189,7 @@ export class Player {
   tick() {
     this._tick();
     this.publish_audio();
+    this.env.card?.tick?.(this.session?.storage ?? null);     // a kept card, saved once at rest (src/lab/cardkeep.mjs)
   }
   _tick() {
     if (this.live !== null) {                       // the live debug route: a cont's maxMs, a halted session
@@ -1081,6 +1202,8 @@ export class Player {
       if (inp === null) return;
       if (get(inp, 'type') === 'control') this.control(inp);
       else if (get(inp, 'type') === 'cardfiles') this.card_files(inp);    // the card stays readable while off
+      else if (get(inp, 'type') === 'sessionlog') this.session_log(inp);
+      else if (get(inp, 'type') === 'ports') this.ports(inp);
       else this.finish(inp, null, `no session (${this.phase})`);
       return;
     }
@@ -1125,15 +1248,22 @@ export class Player {
   // After lab work: touch gestures to the GUI, a new frame if something drew.
   // S-SCENE's live view changed since the last published frame (its scene, or a moving layer's 1/15 s step): the frame
   // is published although no GUI step or engine command happened (a recording clears the GUI). False with no live view.
+  // While the plane shows something else (play.mjs scene_covered) a moving layer makes no new frame: one when that
+  // begins, one when it changes, one when it ends.
   scene_moved() {
     const sc = this.session?.scene;
     if (!sc || !sc.liveview) return false;
     const moving = sc.layers.some((l) => l.speed);
-    const k = sceneKey(sc), step = moving ? Math.floor(this.session.lab.lab_time() / (1e9 / 15)) : 0;
+    const k = sceneKey(sc), step = !moving ? 0 : this.session.scene_covered() ?? Math.floor(this.session.lab.lab_time() / (1e9 / 15));
     if (k === this.scene_published && step === this.scene_published_step) return false;
     this.scene_published = k;
     this.scene_published_step = step;
     return true;
+  }
+  // The highlight warning blinks by itself (the VSC's unit, A-HILIGHT-2): its turn is a new frame with a still GUI
+  blink_turned() {
+    const b = this.session?.hilight_blink?.() ?? null;
+    return b !== null && b !== this.blink_published;
   }
   after_lab_time(m, force = false) {
     const s = this.session;
@@ -1145,7 +1275,7 @@ export class Player {
     }
     const now = this.marks();
     const scene = this.scene_moved();                // S-SCENE: a new live-view frame is a new frame even with a still GUI
-    if (force || scene || now.length !== m.length || now.some((x, i) => x !== m[i])) {
+    if (force || scene || this.blink_turned() || now.length !== m.length || now.some((x, i) => x !== m[i])) {
       if (this.replay_limit !== null && this.a.x_mutant !== 'replay-no-limit') {   // --replay (replay-no-limit drops the limit)
         const nb = s.next_boundary();
         if (nb !== null && nb > Math.max(this.replay_limit, s.lab.lab_time())) {
@@ -1191,6 +1321,8 @@ export class Player {
     if (t === 'control') { this.control(inp); return; }
     if (t === 'debug') { this.debug_input(inp); return; }
     if (t === 'cardfiles') { this.card_files(inp); return; }
+    if (t === 'sessionlog') { this.session_log(inp); return; }
+    if (t === 'ports') { this.ports(inp); return; }
     const held_ns = this.hold_for_gate(inp);
     if (this.session === null) { this.finish(inp, null, 'no session'); return; }
     this.set_phase('busy');
@@ -1405,7 +1537,12 @@ export class Player {
     }
     if (act === 'off') {
       s.power_arm();                                 // with no USB cable: the application's own shutdown followed (play.mjs)
-      return this.power_close(s.switch_input('power', 1 - s.bit_of('power')));
+      s.power_save_arm?.();                            // S-NVRAM without power_native: until the application's save
+      const rec = s.switch_input('power', 1 - s.bit_of('power'));
+      const save = s.power_save_wait?.() ?? null;
+      if (save !== null) rec.power_save = save;
+      this.settings_not_saved = save?.not_saved ?? null;
+      return this.power_close(rec);
     }
     return null;
   }
@@ -1495,20 +1632,27 @@ export class Player {
       this.log_written = this.log.length;
     }
   }
-  // At exit: session.json (arguments, stand-ins in use, the inputs in memory).
-  write_log() {
-    this.flush_log();
-    const s = this.session;
+  // session.json's document (the model, arguments, stand-ins in use, the inputs in memory), at any time of the session.
+  session_doc() {
+    const s = this.session, dropped = this.log_count - this.log.length;
     const frames = this.a15_frames_closed + (s !== null ? s.a15_frames : 0);
     const args = { ...this.a }, lens = lensAsked(this.env);
-    const doc = { args, stand_ins: this.stand_ins_in_use(), assumptions_in_use: frames ? { A15: { frames, mode: this.a.a15 ?? 'auto' } } : {}, inputs: this.log,
+    return { model: MODEL, firmware: firmwareDoc(), args, stand_ins: this.stand_ins_in_use(), assumptions_in_use: frames ? { A15: { frames, mode: this.a.a15 ?? 'auto' } } : {}, inputs: this.log,
+      ...(dropped ? { inputs_dropped: dropped } : {}),              // the oldest inputs, trimmed from memory (log_input)
       ...(this.env.patch ? { patch: this.env.patch } : {}),        // the patch overlay the firmware ran with (src/fw/patch.mjs)
       ...(lens !== null ? { lens_model: lens } : {}),              // the lens asked for (src/lab/lenses.mjs; --replay)
       ...(this.patch_audit ? { patch_audit: this.patch_audit_doc() } : {}),   // and its audit (src/lab/patchaudit.mjs)
       ...(this.nvram_record ? { nvram: this.nvram_record } : {}),    // S-NVRAM: what each session started from (--replay)
       ...(this.carried_record ? { carried: this.carried_record } : {}),     // the first session's controls (--replay)
       ...(this.card_out_record ? { card_out: true } : {}),               // and its first card slot empty (--replay)
+      ...Object.fromEntries(Object.entries(this.cards_start).filter(([, c]) => c).map(([k, c]) => [k, cardDoc(c)])),   // the slots' cards: their capacity, blank or not
+      ...(this.card_kept_record ? { card_kept: this.card_kept_record } : {}),   // and a kept card not blank (--replay)
       ...(this.cpu_faults_lenient ? { cpu_faults: cpuFaultsDoc() } : {}) };   // --cpu-faults lenient: the assumption hits
+  }
+  // At exit: session.json.
+  write_log() {
+    this.flush_log();
+    const doc = this.session_doc();
     if (this.env.logSink) this.env.logSink('session.json', JSON.stringify(doc));
   }
   // --replay: the logged inputs at their lab times (idle off between them); internal entries post the touch gestures at
@@ -1542,6 +1686,9 @@ export class Player {
           // the session's idle slices that delivered, to the same targets (one already past: no slice); a log without
           // them, or the mutant replay-one-wait, waits once and delivers at the input
           for (const t of slicesOf(e)) s.idle_slice(t);
+          // the input came right after such a slice, one that ran to a frame's boundary: the time between is that frame's
+          // composite, by the lab's own calls (X: 618 ns), less than a wait can run (its settle alone 1.6 us, X)
+          if (slicesOf(e).length && lab_ns > s.lab.lab_time() && lab_ns - s.lab.lab_time() < SHORTEST_WAIT_NS) this.publish_frame('here');
           if (lab_ns > s.lab.lab_time()) s.replay_wait(lab_ns, this.a.x_mutant);    // ends there, no step rest after it (play.mjs)
           if (this.a.x_mutant === 'replay-frame-wait') this.publish_frame();     // a frame after each wait
           else if (this.replay_m === null) this.replay_m = m;

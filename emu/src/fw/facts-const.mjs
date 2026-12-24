@@ -12,13 +12,16 @@ export const GUI_TAKE_E143 = 0x510C2A2E;
 export const GUICALLER_E143 = 0x60368B88;
 export const GUI_TASK_E143 = 0x5115BA0C;
 export const STATE_LOG_E143 = 0x5124BA59;
-export const SET_CONNECT_E143 = 0x510C4946, SWITCH_READER_E143 = 0x50ABE026;
+export const SET_CONNECT_E143 = 0x510C4946, MODULE9_OUTLINE_E143 = 0x50ABCFD7, MODULE9_PAIR_E143 = 0x50ABB039;
+export const PALETTE_RESEND_E143 = 0x503E52C7, DISPLAY_SYNC_SEND_E143 = 0x503EC094, SYNC_SEND_E143 = 0x5002E39D;
+export const RESEND_RETURN_E143 = 0x503EC117;
 export const STATE_TABLE_E143 = 0x61596FB8, STATE_PARENTS_E143 = 12;
 export const MENU_STATE_NAMES = ['SS_MENU', 'ID_ST_MENU'];
 export const ICON_RETURN_E143 = 0x51257D3D, ICON_TABLE_E143 = 0x62B3E364, ICON_AUX_E143 = 0x60370AF8;
 export const API_OBJECT_E143 = 0x603613B0;
 export const GUI_DEVICES_E143 = 0x62B3DC94, GPI_TEXT_CALLBACK_E143 = 0x510BC7D8;
 export const DISPLAY_TASK_INIT_E143 = 0x501C2F13;
+export const THROUGH_E143 = { api: 0x501C3F4D, state: 0xA32DB480 };
 export const OLYQEWR_E143 = 0x5002C151;
 export const DISPLAY_SYNC_E143 = { request: 0x503E4DD5, image_sync: 0x503E50EC, sync_set: 0x50AB43CD, kind: 1, panels: [2] };
 export const VSC_LEVEL_WORDS = [0x2E0, 0x2E4, 0x2E8];
@@ -29,6 +32,7 @@ export const CBS_E143 = { START_FOCUS: 213, END_FOCUS: 214, START_SHOOTING_PICTU
   UPDATE_SHOOTING_TIME: 108, START_THROUGH_IMAGE_PROCESS: 258 };
 export const MODE_DIAL_E143 = { table: 0x602243A0, names: [[1, 'P'], [2, 'A'], [3, 'S'], [4, 'M'], [10, 'MOVIE'], [53, 'MY_MODE1'],
   [54, 'MY_MODE2'], [55, 'MY_MODE3'], [56, 'MY_MODE4'], [62, 'B']] };
+export const PIC_SIZES_E143 = 0x50E56170;
 export const PROP_STORE_E143 = { init: 0x503EE2D6, objects: 0x62A65E0C };
 export const SETTINGS_CHAIN_E143 = { entry: 0x503DAE30, steps: [0x503EB7F4, 0x50424AB5, 0x504221BA, 0x5041F937, 0x503EDEEA, 0x503EE2D6, 0x503F0304,
   0x5040E420, 0x5042539D, 0x503EA27E, 0x504219FA, 0x503DE4FB, 0x503ED252, 0x503F55CA], tail: [0x503E8E8F, 0x50421080, 0x503ED455] };
@@ -39,7 +43,7 @@ export const IPI_DESC_E143 = 0x60092CD4, IPI_REGS_E143 = 0x60092DD4, IPI_POST_E1
 export const LEVEL_POST_RETURN_E143 = 0x50AA9D55, LEVEL_FUNC_E143 = 0x50AAA173;
 export const KCB0_E143 = 0x6004381C, INIT_TASK_E143 = 0x5002CCA5;
 export const OLYQERD_E143 = 0x5002C067, DISPLAY_LOOP_E143 = 0x501C3035;
-export const DISPLAY_START_E143 = [0x501C3075];
+export const DISPLAY_START_E143 = [0x501C3075], DISPLAY_RECEIVE_E143 = [0x501C308B, 0x501C3092];
 export const DISPLAY_REPLIES_E143 = [0x501C4913, 0x501C4974];
 export const UI_IN_E143 = 0x5014B736, UI_IN_FLAG_E143 = 0x60043010;
 export const UI_IN_POST_E143 = 0x5014C956, UI_IN_SINK_E143 = 0xA32DABA4;
@@ -59,6 +63,17 @@ export const TOUCH_TASK_QUEUE_E143 = { flag: 0x6004306C, queue: 0x600432E8, bit:
 export const WUP_TSK_E143 = 0x50016BF0, OLYTAWU_E143 = 0x5002C6A7;
 export const TSND_DTQ_E143 = 0x50016578;
 export const DB_INIT_E143 = 0x503C5473, FLASH_SAVE_E143 = 0x503EEE94, DB_SAVE_RETURN_E143 = 0x503C5537;
+// The settings stores' save and set-up (fact 'nvram', src/fw/facts.mjs nvramStores; S-NVRAM, src/lab/menu.mjs): the
+// places the rule reads at (the registry bootstrap, the store save, the NAND write, the kernel's cache flush) and what
+// it reads on E143, equal to the values src/lab/menu.mjs named by hand before the rule (D: the bootstrap 0x50040aeb..
+// 0x50040cd6, the save's calls at 0x5003f677, 0x5003f69f and 0x5003f6bd, the replace-info set-up
+// 0x5003e4da..0x5003e4ec, the B words' getter 0x5004e4de, the DB init's bne at 0x503c5524 over its flash save)
+export const REGISTRY_INIT_E143 = 0x50040AEB, STORE_SAVE_E143 = 0x5003F5DD, NAND_WRITE_E143 = 0x5003D9DA, K_CFLUSH_E143 = 0x5004E68A;
+export const NVRAM_E143 = {
+  write_op: 0x10100, post: 0x5003D95C, cflush_return: 0x5003F67E,
+  mirrors: { M: [0xA36FD280, 0x40000], E: [0xA377D280, 0x30000] }, b: { format: 0x000A, at: 0x08, words: 14 },
+  replace_info: [[0xA32A9788, 0xA3212700], [0xA32A978C, 0xA3212704], [0xA3212700, 0]], restore_saves: false, damage_check: true,
+};
 export const DIAL_INIT_E143 = 0x5014B7C7, DIAL_TABLE_PTR_E143 = 0xA32DAAB0;
 export const TOUCH_E143 = { i2c_write: 0x501E4DFD, i2c_read: 0x501E4F2A }, TOUCH_WALK = 0x20;
 export const TP_OPEN_E143 = 0x501E40DA;
@@ -67,12 +82,12 @@ export const LENS_COMMAND_QUEUE_E143 = 0x60043226;
 export const LENS_DRIVER_E143 = {
   module_init: 0x502A5D10, cache_init: 0x502A6371, task_vars: 0x502A5DFF,
   tasks: [0x502A5E37, 0x50115A08, 0x502A8193], exec_queue: 0x60043220,
-  flags: { valid: 0xA32D4B98, attach: 0xA32D4B9A, ready: 0xA32D4B94 }, cache_area: [0x416E0000, 0x1C0000],
+  flags: { valid: 0xA32D4B98, attach: 0xA32D4B9A, ready: 0xA32D4B94, lock: 0xA32CAAC0 }, cache_area: [0x416E0000, 0x1C0000],
 };
 export const LENS_FOCAL_NOW_E143 = 0x50129980, LENS_ZOOM_TABLE_E143 = 1164;
 export const LENS_RECORD_E143 = 0xA32CAA8C;
 export const LENS_APERTURE_E143 = 0x502A63C2, LENS_FOCUS_E143 = 8;
-export const AE_PLAN_FIELDS_E143 = { tv: 6, sv: 10, av: 14 };
+export const AE_PLAN_E143 = 0x62A919DC, AE_PLAN_FIELDS_E143 = { tv: 6, sv: 10, av: 14 };
 export const ANIMATION_END_E143 = 0x9AC9;
 export const IIC_WAITS_E143 = [0x5004CBF6];
 export const TOUCH_ARGS_E143 = { write_len: { sp: 20 }, read_len: { reg: 'a1' }, read_addr: ['d1'] };
@@ -86,6 +101,8 @@ export const DPC_E143 = { init: 0x50050279 };
 export const AD_E143 = { init: 0x5004D3C3, configs: 0x60118724, table: 0xA32BFF10, count: 0xA32BFF14, irq: 319 };
 export const SIO_E143 = { tx_start: 0x5005DC03, rx_start: 0x5005DEF6, done: [0xA32C96B0, 0xA32C96DC], dispatch: 0x5005ED65, restart: 0xA32C9760, channels: 0xA32C9E48, map_init: 0x5005F0B2 };
 export const BOOT_E143 = { key: 0xA32DAB30, stage: 0xA32DF1F4 };
+// The sub-CPU's watchdog: its set (n << 10 into +0xdc of the SCPU window; src/fw/facts.mjs scpuWatchdog, D)
+export const WATCHDOG_E143 = { set: 0x5000275E, word: 0x98E000DC };
 export const SECTIONS_E143 = { loader: 0x50024E6B, switch: 0x50024E02, table: 0x60029B1C, copied: 0xA32DF1F8,
   ends: [0x60045E3A, 0x60045E42, 0x60045E7A, 0x60045E4A, 0x60045E6A, 0x60045E52, 0x60045E5A, 0x60045E72, 0x60045E62, 0x60045E83],
   head: [0x50000155, 0x50000178, 0x5000019B, 0x500001BA, 0x500001DC] };
@@ -149,7 +166,7 @@ export const TAKE_REQUESTS_E143 = { api_post: 0x503EBE71, take_send: 0x502CE58C,
 export const TAKE_API_POST_E143 = 0x503EBE46, TAKE_SEND_E143 = 0x502CE57B, TAKE_CONTROL_40_E143 = 0x50417EFD;
 export const TAKE_FUNC29_E143 = 0x503A05FB, TAKE_API_E143 = 0x50417CD9, TAKE_PACKET_KEEP_E143 = 0x503C275C;
 export const TAKE_EVENT_POST_E143 = 0x503C3262, TAKE_REPLY_E143 = 0x502CE5E6, TAKE_MAIN_E143 = 0x503996C3;
-export const TAKE_COMMANDS = { Idle: [0, 7], RdyTrig2Wait: [7, 11] };
+export const TAKE_COMMANDS = { Idle: [0, 7], RdyTrig2Wait: [7, 11, 18] };
 // TAKE's take-complete event (fact 'take_complete', src/fw/facts.mjs takeComplete; S-TAKECMPL): E143's values, and the
 // two sites the rule reads at: StlEnd2's deferred post (0x503b41e1) and Standby's keep of the packet's queue word
 // after its command 11 / 18 test (0x503b7901)
@@ -193,6 +210,13 @@ export const MOVIE_RATE_CODES_E143 = 0x5044949B, MOVIE_RATE_TABLE_E143 = 0x50447
 // (the count's increment at each take job, 1 for every kind but 100, 4.3.47: read where the kind is E147's 'speed')
 export const MOVIE_INCREMENT_E143 = 0x5044C310;
 export const MOVIE_START_POST_E143 = 0x503F1AB8, MOVIE_STOP_POST_E143 = 0x503F1B80;
+// The movie's time left counted down while recording as S-MOVLEFT runs it (fact 'movie_left', src/fw/facts.mjs
+// movieLeft; MOVLEFT_E143 in src/lab/camapp.mjs; docs/hle-gaps/4.3.md 4.3.65, 4.3.77): E143's values (the recording
+// byte's offset in the movie module's copy and the value a recording's start gives it, the audio record's once-a-second
+// callback, that record and the remain words), and the two sites the rule reads at beside movieFrames': the callback
+// (0x50431c01) and the recording byte's setter (0x5044be0f)
+export const MOVIE_LEFT_E143 = { rec_at: 711, rec: 3, second: 0x50431C01, record: 0xA32E22C0, words: [0xA32ED404, 0xA32ED408] };
+export const MOVIE_SECOND_E143 = 0x50431C01, MOVIE_REC_SET_E143 = 0x5044BE0F;
 // the query's rate codes in their order (its index into the rate table) and the table's doubles (E143's, D)
 export const MOVIE_RATE_CODES = [23, 24, 25, 30, 50, 60], MOVIE_RATES = [23.97602, 24, 25, 29.97, 50, 59.94];
 export const TAKE_EXPOSURE_E143 = { record: { size: 96, fill: 0x503BF619, flags: 0x40000000, reads: [[41002, 6], [41034, 8], [41018, 10], [41082, 12]] },

@@ -686,6 +686,21 @@ export async function cardTests() {
     ok(JSON.stringify(gone) === JSON.stringify([OPFS.NVRAM_DIR, pdir]) && JSON.stringify(Object.keys(fake.dump())) === JSON.stringify([`firmware-${MODEL}/manifest.json`, 'nvram-E999/nvram.json']),
       `clearNvram: removed ${JSON.stringify(gone)}, left ${JSON.stringify(Object.keys(fake.dump()))}`);
   } finally { restore(); }
+  // the firmware cache (web/opfs.mjs current): a cache whose NAND extract is not the one the model's digest names (made
+  // before the extract kept Grainy Film's grain) counts as none, with no error, and store() replaces it; the control:
+  // the same manifest with the digest of now is the cache
+  {
+    const M = MODELS[MODEL], man = (sha256) => JSON.stringify({ version: OPFS.VERSION, rom: { len: 1, sha256: M.rom_sha256 }, res: { len: 1, sha256: M.res_sha256 }, nand: M.res_nand ? { len: 1, sha256 } : null });
+    const root = new FakeDir().seed({ [`firmware-${MODEL}/manifest.json`]: man('7fd5aabf24eccbae6aa7df9ae969e1beea46b821612ce23a04b08032cd4cb5e8'), [`firmware-${MODEL}/nand.bin`]: 'old' }), back = installFakeOpfs(root);
+    try {
+      const old = await OPFS.info(), loaded = await OPFS.load(nodeHash);
+      ok(!!M.res_nand && old === null && loaded === null, `a cache with an older NAND extract is not used: ${JSON.stringify(old)} ${JSON.stringify(loaded)}`);
+      const b = new Uint8Array([1, 2, 3]);
+      await OPFS.store(b, b, { bin: { name: M.bin, size: 3 } }, nodeHash, { rom: M.rom_sha256, res: M.res_sha256, nand: M.res_nand?.extract_sha256 }, b);
+      const now = await OPFS.info();
+      ok(now?.nand?.sha256 === M.res_nand?.extract_sha256 && root.dump()[`firmware-${MODEL}/nand.bin`] === '\x01\x02\x03', `store() puts the new extract in its place: ${JSON.stringify(now)}`);
+    } finally { back(); }
+  }
   ok(OPFS.unsupported() !== null, 'the fake OPFS taken away again');
   // web/args.mjs: the page's creative_dial as play.mjs's --creative-dial reads it: decimal digits the position, any
   // other text left as text for the session to refuse (Number() made '' position 0)
@@ -877,7 +892,7 @@ export async function workerTests() {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   const others = await modelWorkerTests();
-  return { checks: checks + others.checks, bad: [...bad, ...others.bad], skipped };
+  return { checks: checks + others.checks, bad: [...bad, ...others.bad], skipped, not_run: others.not_run };
 }
 
 // workerTests' kept settings of patched firmware (above): null, or what went wrong
@@ -928,15 +943,16 @@ async function kept(bin) {
 // Worker of its own (OM_EMU_MODEL in its env, as the page's ?model= gives it) until it runs with a frame: the Worker
 // must hand the player the run-time image (src/fw/expand.mjs), which the E144 and E118 families' blocks need (their
 // compressed sections and the reset head's copies) and the E143 family's do not, so the E143 boot above cannot tell.
-// A .BIN not on disk is left out, not counted as skipped.
+// A body whose .BIN is not on disk is in not_run, which bin/test.mjs names in its last lines.
 async function modelWorkerTests() {
   const bad = [];
   let checks = 0;
   const dir = process.env.OM_FW_DIR;
-  if (!dir) return { checks, bad };
+  const not_run = [];
   for (const [code, m] of Object.entries(MODELS)) {
-    const bin = path.join(dir, Number(code.slice(1)) < 140 ? 'old' : '', m.bin);
-    if (code === 'E143' || !fs.existsSync(bin)) continue;
+    if (code === 'E143') continue;
+    const bin = dir && path.join(dir, Number(code.slice(1)) < 140 ? 'old' : '', m.bin);
+    if (!bin || !fs.existsSync(bin)) { not_run.push([`the Worker with ${code}`, `no .BIN in ${dir ?? '$OM_FW_DIR (not set)'}`]); continue; }
     checks++;
     const w = new NodeWorker(new URL('./workershim.mjs', import.meta.url), { env: { ...process.env, OM_EMU_MODEL: code } });
     const end = await new Promise((resolve) => {
@@ -958,14 +974,14 @@ async function modelWorkerTests() {
     await w.terminate();
     if (end) bad.push(`worker with ${code}: ${String(end).split('\n')[0].slice(0, 300)}`);
   }
-  return { checks, bad };
+  return { checks, bad, not_run };
 }
 
 // The Worker's block 2 read (web/setnames.mjs) on synthetic containers: block 2 (flags 0x0106, scrambled) of 9 MiB with a
 // table across the reader's first 8 MiB chunk boundary, between a main and a resource block; its names those of
 // src/fw/setnames.mjs on olyfw's decodeBlock body (node's rule on the whole body), each read through a reader that
 // answers Promises as File.slice does. Refused (SettingNameError): a container with no block 2, one byte of block 2
-// changed (its checksum), a block 2 with no table (the control: a body whose names the rule does not find).
+// changed (its checksum), another version field in its tail with the checksum kept 0, a block 2 with no table (the control: a body whose names the rule does not find).
 export async function setnamesBinTests() {
   const bad = [];
   let checks = 0;
@@ -991,6 +1007,9 @@ export async function setnamesBinTests() {
   await refused('no block 2', cat(main, res), /^X\.BIN: no OE block with flags 0x0106 \(block 2/);
   const flipped = good.slice(); flipped[blk.off + 32 + (5 << 20)] ^= 1;
   await refused('a changed byte', flipped, /^X\.BIN: block 2 at 0x[0-9a-f]{8}: checksum total 0x[0-9a-f]{8}, not 0/);
+  const tail = good.slice(), tdv = new DataView(tail.buffer), tat = blk.off + 32 + blk.len;
+  tdv.setUint16(tat + 16, tdv.getUint16(tat + 16, true) + 1, true); tdv.setUint32(tat + 28, tdv.getUint32(tat + 28, true) - 1, true);
+  await refused('another version in its tail', tail, /^X\.BIN: block at 0x[0-9a-f]{8}: its head and tail differ at byte 0x10 /);
   await refused('no table in block 2', cat(main, res, synthBlock('OE', 0x0106, b2(false))), /^EX \(X\.BIN\): no table of 52-byte names from MODE_DRIVE/);
   return { checks, bad };
 }

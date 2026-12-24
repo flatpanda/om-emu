@@ -1,7 +1,8 @@
 // An Origin Private File System in memory, for the node tests of web/opfs.mjs (test_web.mjs, and test/workershim.mjs
 // when its env names one): directories and files with the calls web/opfs.mjs makes (getDirectoryHandle,
 // getFileHandle, removeEntry, keys, createSyncAccessHandle, getFile), a missing entry a NotFoundError as a browser's.
-// installFakeOpfs(root) puts navigator.storage.getDirectory and FileSystemFileHandle on globalThis and returns a
+// installFakeOpfs(root) puts navigator.storage.getDirectory, navigator.locks (request, exclusive, with a signal: a
+// FakeLocks, so two installs share one when it is passed) and FileSystemFileHandle on globalThis and returns a
 // function that puts back what was there.
 class NotFound extends Error { get name() { return 'NotFoundError'; } }
 
@@ -50,9 +51,19 @@ export class FakeDir {
   }
 }
 
-export function installFakeOpfs(root = new FakeDir()) {
+export class FakeLocks {
+  constructor() { this.held = new Map(); }
+  async request(name, { signal = null } = {}, fn) {
+    while (this.held.has(name)) await Promise.race([this.held.get(name), new Promise((_, no) => { signal?.addEventListener('abort', () => no(signal.reason)); })]);
+    const run = Promise.resolve().then(fn).finally(() => this.held.delete(name));
+    this.held.set(name, run.catch(() => {}));
+    return run;
+  }
+}
+
+export function installFakeOpfs(root = new FakeDir(), locks = new FakeLocks()) {
   const nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), fh = Object.getOwnPropertyDescriptor(globalThis, 'FileSystemFileHandle');
-  Object.defineProperty(globalThis, 'navigator', { value: { storage: { getDirectory: async () => root } }, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'navigator', { value: { storage: { getDirectory: async () => root }, locks }, configurable: true, writable: true });
   Object.defineProperty(globalThis, 'FileSystemFileHandle', { value: FakeFile, configurable: true, writable: true });
   return () => {
     for (const [k, d] of [['navigator', nav], ['FileSystemFileHandle', fh]]) {

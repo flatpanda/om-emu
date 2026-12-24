@@ -79,6 +79,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LENSES, lensOf, stepOf, builtinLens, BUILTIN_LENSES } from '../src/lab/lenses.mjs';
 import * as SC from '../src/lab/scene.mjs';
+import { notRun } from './testrun.mjs';
 import { sceneCarry, focalSlider, focalBeforeScene, zoomControl, nearestStep, lensText, apMenu, apLabel, sceneAperture, apBeforeScene, apInUse, cameraFnumber, cameraShutter, cameraIso, shutterSync, shutterInUse, isoSync, isoInUse, formatSessionText, STOPS, AP_DEFAULT, AP_AUTO } from '../web/ui.mjs';
 
 const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -375,11 +376,11 @@ export function lenspageUnits() {
 // ---- the node player and its page in Chrome ----------------------------------------------------------------------------
 export async function lenspageBrowser() {
   const t = tester(), { ok } = t, notes = [];
-  const { startChrome, openPage, defaultChrome } = await import('../host/chrome.mjs');
+  const { startChrome, openPage, defaultChrome, NO_CHROME } = await import('../host/chrome.mjs');
   const chrome = defaultChrome();
-  if (!chrome) { ok(false, 'no Chrome or Chromium in the usual places (host/chrome.mjs CHROME_PATHS)'); return { ...t, notes }; }
+  if (!chrome) return { ...t, notes, not_run: NO_CHROME };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--model', 'E118', '--lens', '150-600', '--no-browser', '--nvram', 'off'],
+  const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--model', 'E118', '--lens', '150-600', '--no-browser', '--nvram', 'off', '--card', 'off'],
     { env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   let log = '';
   child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
@@ -474,6 +475,9 @@ export async function lenspageBrowser() {
     await lever('zoom-w', 'v() === 12');
     r = await until((x) => x.scene?.focal === 12 && x.zoom[2] === '12', 10000);
     ok(r?.scene?.focal === 12 && r.zoom[2] === '12' && r.focal === '12', `W held to the wide end: ${J([r?.scene?.focal, r?.zoom])}`);
+    // a click no pointer made (Enter, a screen reader) is a short press of the lever, as of a camera button
+    const pulse = await ev(`(async () => { const b = document.getElementById('zoom-w'), on = () => b.classList.contains('down'); b.click(); const at = on(); await new Promise((r) => setTimeout(r, 1000)); return [at, on()]; })()`);
+    ok(J(pulse) === J([true, false]), `W clicked without a pointer: pressed, then let go: ${J(pulse)}`);
     await use('sc-mode', 'auto');
     await until((x) => x.scene?.mode === 'auto' && mirrors(x));
     await pick('olympus-150-600-5-6.3');
@@ -508,6 +512,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`the page's lens change in Chrome (E118): ${b.checks - b.bad.length}/${b.checks}`);
     b.notes.forEach((x) => console.log('   note:', x));
     b.bad.forEach((x) => console.log('  ', x));
+    if (b.not_run) notRun('the lens page on E118 in Chrome', b.not_run);
     n += b.bad.length;
   }
   process.exitCode = n ? 1 : 0;

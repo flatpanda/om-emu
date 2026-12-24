@@ -785,6 +785,7 @@ export async function playNativeSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const { decodeJpeg } = await import('../refs/jpeg.mjs');
+  const { framesAt1620 } = await import('./test_imgpipe.mjs');
   const { readExif, jpegSegments } = await import('../refs/exif.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   for (const control of [false, true]) {
@@ -794,6 +795,7 @@ export async function playNativeSession() {
     try {
       pl.open_session();
       const s = pl.session, lab = s.lab, ca = s.camapp, pm = ca.play_native;
+      framesAt1620(s);                                                               // H-TESTFRAME
       const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
       const key = (k) => { s.key(k, 'down'); s.camapp.pump(); idle(100); s.key(k, 'up'); s.camapp.pump(); idle(800); return s.status().gui; };
       const u32 = (a) => lab.sim.u32(a) >>> 0, rd = (a, n) => lab.sim.read(a, n), le = (b, o, n) => (n === 1 ? b[o] : n === 2 ? b[o] | b[o + 1] << 8 : (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0);
@@ -901,7 +903,7 @@ export async function playDecodeSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const { decodeJpeg } = await import('../refs/jpeg.mjs');
-  const { expectedView } = await import('./test_imgpipe.mjs');
+  const { expectedView, framesAt1620 } = await import('./test_imgpipe.mjs');
   const { runtime } = await import('../src/lab/hle.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const ref = {};                                                      // camapp 1: the views kept, each picture's frames
@@ -913,6 +915,7 @@ export async function playDecodeSession() {
     try {
       pl.open_session();
       const s = pl.session, lab = s.lab, ca = s.camapp, pm = ca.play_native;
+      framesAt1620(s);                                                               // H-TESTFRAME
       const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
       const key = (k) => { s.key(k, 'down'); s.camapp.pump(); idle(100); s.key(k, 'up'); s.camapp.pump(); idle(900); return s.status().gui; };
       // a picture: camapp 1 keeps the live view's scene with it (S-SCENE's view, as the Player's key input does);
@@ -1030,8 +1033,7 @@ export async function playDecodeSession() {
       ok(run.stream === dd.src && run.bytes === file.length && run.dst === dst && JSON.stringify([run.reduction, run.reduced, run.dst_width, run.dst_height, run.taps]) === JSON.stringify([[1, 1], PD_REDUCED, ...PD_DETAIL, [PD_DETAIL_TAPS, PD_DETAIL_TAPS]])
         && wrong === 0 && pl.stand_ins_in_use().includes('A-IMGPIPE-8') && !pl.stand_ins_in_use().includes('S-PLAYDEC'),
         `${tag}: INFO's detail view decodes picture 2's file through the reduction unit: ${JSON.stringify(run)}; the ${got.length} bytes at 0x${dst.toString(16)} against the test's averaged computation: ${wrong} differ (${apart} differ from the blocks' first samples: the lab's stream keeps each 8 x 8 block's mean, so the two agree here; test_imgpipe.mjs tells them apart)`);
-      // IMG1 on the TFT latched at the bank's start: the guard's frame is the fill's around the detail view (E143's
-      // composite is refused before the guard by HIAREA1-3, A13, docs/hle-gaps/4.1.md 4.1.43)
+      // IMG1 on the TFT latched at the bank's start: the guard's frame is the fill's around the detail view
       const fi = lab.decoded_fit(PD_TFT, lab.img_steps(PD_TFT));
       ok(info === GUI_DISP_DETAIL && fi?.path === 'fill' && fi.base === ibank && fi.stride === PD_PITCH && JSON.stringify(fi.src) === JSON.stringify(PD_VIEW),
         `${tag}: INFO (${info}): IMG1 at the bank's start (0x${ibank.toString(16)}) fits the fill's frame around the detail view (${JSON.stringify(fi && { ...fi, regs: undefined })})`);

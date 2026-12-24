@@ -5,7 +5,8 @@
 // SIGTERM, SIGINT, SIGHUP and /api/quit (exit 0, the stopped line, session.json), a second signal (exit 130, no
 // session.json), long polls and a ?sync=1 waiter answered at the stop, the status a stop publishes (seq, phase and
 // fields, after a signal and after /api/quit: 3d, J5), and the 2 ms order wait of a non-blocking
-// next_input on the host's queue (PortQueue) against none on the headless one, --debug-api's SIGUSR2 lab kill (the
+// next_input on the host's queue (PortQueue), held to a bare wait of 2 ms in the same run, against none on the
+// headless one, --debug-api's SIGUSR2 lab kill (the
 // error status without the lab's fields, then Restart: fix2); the HTTP front (fix1: a refused POST answered before its
 // body, a ?sync=1 timeout that is not a number refused, the request's error on stderr for a failed pagetest write, a
 // busy --port's message); an --out with '..' in the stopped line (fix2); the Card panel's routes (GET /api/session,
@@ -29,12 +30,12 @@ const STOPPED = 'play: stopped; session log ';                 // the stopped li
 
 // One play.mjs child: the URL from its first lines, a urllib-like client (a connection per request). A blank camera
 // at each start (--nvram off: the host's kept state, host/nvram.mjs, never enters a test) unless args name --nvram or
-// --replay (whose log decides).
+// --replay (whose log decides); a blank card too (OM_EMU_CARD=off, host/card.mjs), unless env names one.
 export async function startPlay(tag, args, { env = process.env } = {}) {
   const out = path.join(TMP, tag);
   fs.rmSync(out, { recursive: true, force: true });
   const p = spawn(process.execPath, [PLAY, '--no-browser', '--debug-api', '--out', out, '--a15', 'off', ...(args.includes('--nvram') || args.includes('--replay') ? [] : ['--nvram', 'off']), ...args],
-    { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'], env });
+    { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'], env: env.OM_EMU_CARD && env !== process.env ? env : { ...env, OM_EMU_CARD: 'off' } });
   const lines = [], errs = [];
   let buf = '';
   p.stderr.on('data', (d) => errs.push(String(d)));
@@ -217,8 +218,13 @@ async function stoppedSeq(bad) {
 }
 
 // next_input(block=False) with an input that overtook its page's order: the host's PortQueue waits
-// q.get(timeout=0.002), the headless ArrayQueue returns at once.
-async function orderWait(bad) {
+// q.get(timeout=0.002), the headless ArrayQueue returns at once. A single wait is the scheduler's as much as the
+// queue's (on 16 cores at a load of 176 one in a hundred bare 2 ms waits took 5.5 ms or more, the longest of 3000 15.7;
+// the host's 5.0 and 30.3: X, 2026-12-23), so each is tried ORDER_TRIES times by turns with a bare Atomics.wait of 2 ms,
+// and the best of the host's may be at most ORDER_SLACK_MS above the best bare one: under the 10 ms of the blocking
+// call's order wait. extra: the control's longer wait (a queue that waits so much more must fail)
+const ORDER_TRIES = 20, ORDER_SLACK_MS = 5;
+async function orderWait(bad, extra = 0) {
   const P = await import('../src/lab/player.mjs');
   const { PortQueue, newFlags } = await import('../host/portqueue.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -231,13 +237,31 @@ async function orderWait(bad) {
     const r = pl.next_input(false);
     return [r, performance.now() - t0];
   };
-  const ch = new MessageChannel();
-  const [r1, dt1] = time(new PortQueue(ch.port2, newFlags(), (m) => m));
-  const [r2, dt2] = time(new P.ArrayQueue());
+  const ch = new MessageChannel(), word = new Int32Array(new SharedArrayBuffer(4));
+  const host = new PortQueue(ch.port2, newFlags(), (m) => m), get = host.get.bind(host);
+  if (extra) host.get = (s) => get(s + extra / 1000);
+  let r1 = null, r2 = null, dt1 = Infinity, dt2 = Infinity, bare = Infinity;
+  for (let i = 0; i < ORDER_TRIES; i++) {
+    const t0 = performance.now();
+    Atomics.wait(word, 0, 0, 2);
+    bare = Math.min(bare, performance.now() - t0);
+    const [x1, d1] = time(host), [x2, d2] = time(new P.ArrayQueue());
+    r1 ??= x1; r2 ??= x2; dt1 = Math.min(dt1, d1); dt2 = Math.min(dt2, d2);
+  }
   ch.port1.close(); ch.port2.close();
-  if (r1 !== null || !(dt1 >= 2 && dt1 < 20)) bad.push(`order wait (PortQueue): ${r1 === null ? 'null' : 'an input'} after ${dt1.toFixed(2)} ms (want null after 2 ms)`);
-  if (r2 !== null || dt2 >= 2) bad.push(`order wait (ArrayQueue): ${r2 === null ? 'null' : 'an input'} after ${dt2.toFixed(2)} ms (want null at once)`);
-  return `order wait ${dt1.toFixed(2)} ms (host), ${dt2.toFixed(3)} ms (headless)`;
+  const best = `at best of ${ORDER_TRIES}`;
+  if (r1 !== null || !(dt1 >= 2 && dt1 < bare + ORDER_SLACK_MS)) bad.push(`order wait (PortQueue): ${r1 === null ? 'null' : 'an input'} after ${dt1.toFixed(2)} ms ${best} (want null after 2 ms; a bare wait of 2 ms ${bare.toFixed(2)})`);
+  if (r2 !== null || dt2 >= 1) bad.push(`order wait (ArrayQueue): ${r2 === null ? 'null' : 'an input'} after ${dt2.toFixed(2)} ms ${best} (want null at once)`);
+  return `order wait ${dt1.toFixed(2)} ms (host; bare ${bare.toFixed(2)}), ${dt2.toFixed(3)} ms (headless), ${best}`;
+}
+// its control: a queue that waits 50 ms more, and one that waits the blocking call's 10 ms, are found
+async function orderWaitControl(bad) {
+  for (const extra of [50, 8]) {
+    const found = [];
+    await orderWait(found, extra);
+    if (found.length !== 1 || !found[0].startsWith('order wait (PortQueue): null after')) bad.push(`order wait control: a queue waiting ${extra} ms more passed: ${JSON.stringify(found)}`);
+  }
+  return 'order wait control: 50 and 8 ms more are found';
 }
 
 // --debug-api: SIGUSR2 kills the lab from outside (a simulated lab crash): the error status, which
@@ -408,7 +432,7 @@ async function busyPort(bad) {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const port = srv.address().port;
   try {
-    const p = spawn(process.execPath, [PLAY, '--no-browser', '--nvram', 'off', '--port', String(port), '--out', path.join(TMP, 'port')], { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(process.execPath, [PLAY, '--no-browser', '--nvram', 'off', '--card', 'off', '--port', String(port), '--out', path.join(TMP, 'port')], { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] });
     const out = [], err = [];
     p.stdout.on('data', (d) => out.push(String(d)));
     p.stderr.on('data', (d) => err.push(String(d)));
@@ -421,7 +445,7 @@ async function busyPort(bad) {
 
 export async function hostTests({ only = null } = {}) {
   const bad = [], notes = [];
-  const cases = { order: orderWait, pl8b, busy: busyStatus, stops, stopped: stoppedSeq, labkill: labKill, front: httpFront, port: busyPort, dotdot, card: cardRoutes, audio: audioRoute };
+  const cases = { order: (b) => orderWait(b), ordercontrol: orderWaitControl, pl8b, busy: busyStatus, stops, stopped: stoppedSeq, labkill: labKill, front: httpFront, port: busyPort, dotdot, card: cardRoutes, audio: audioRoute };
   let checks = 0;
   try {
     for (const [name, f] of Object.entries(cases)) {

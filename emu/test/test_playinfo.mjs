@@ -4,8 +4,8 @@
 //                    pictures on the card), PLAY (the newest shown), RIGHT (the other picture: the image S-PLAYSEQ
 //                    shows moves and the GUI's frame changes), LEFT (back: the frame PLAY drew), INFO three times
 //                    (the detail view, the view without information, the simple view again) and PLAY back to the
-//                    shooting screen, each step's GUI state checked (frames are compared before INFO only: E143's
-//                    composite after INFO is refused for its highlight and shadow registers, finding 80), and at
+//                    shooting screen, each step's GUI state checked (frames are compared before INFO only;
+//                    test_hilight.mjs compares those after it), and at
 //                    the detail view the GUI's still information record as
 //                    the firmware's own converter (fact play.still's convert: src/fw/facts.mjs stillFields) fills it,
 //                    read at the converter's last return. Where PlyCom asks the play module (the E118 family:
@@ -344,11 +344,12 @@ async function wizardSession(Player, PLAYER_PARSER, env, MODEL) {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { expectedView } = await import('./test_imgpipe.mjs');
+  const { expectedView, framesAt1620 } = await import('./test_imgpipe.mjs');
   const { decodeJpeg: refDecode } = await import('../refs/jpeg.mjs');
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '3' }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab, pipe = lab.sim.m.devices.imgpipe, bus = lab.sim.m.devices.bus;
+  framesAt1620(s);                                                                  // H-TESTFRAME
   const [FULL_WORK, FULL_DST] = BANKS[MODEL], face = MODEL !== 'E143', want = face ? 3 : 2;
   // the 1.2 s after a key in 50 ms idle slices, as the Player's own loop runs them: CamApp's tick (S-TAKEPIC's capture,
   // TAKE's answers) comes at each slice's end, and a release whose S2 meets TAKE_MAIN's take-ready (RdyFastTrig2Wait)

@@ -28,7 +28,8 @@
 //                    a section whose stage bit was clear; as secReadyReport's {static, watched, findings by class}
 import { insnLength } from '../core/cpu.mjs';
 import { FirmwareError, ValueError } from './errors.mjs';
-import { IMAGE_BASE, MODEL, ON_LAB_MODEL, fact } from '../fw/model.mjs';
+import { IMAGE_BASE, IMAGE_END, MODEL, ON_LAB_MODEL, fact } from '../fw/model.mjs';
+import { BOARD } from '../fw/board.mjs';
 import { PORTS, FACTS } from '../fw/ports.mjs';
 import { SECTIONS_E143, BOOT_E143 } from '../fw/facts.mjs';
 import { bootLoads } from '../fw/sections.mjs';
@@ -38,25 +39,29 @@ import { hex8 } from '../util/hex.mjs';
 // The build's section loader (fact 'sections', src/fw/facts.mjs sectionLoader), or null where its rule reads none
 export const sectionsFact = () => fact('sections', SECTIONS_E143) ?? null;
 // The loaded-ranges mode (S-STALERAM): env.loaded 'on', 'off' or 'auto' (absent: auto, on for patched firmware,
-// env.patch, the overlay summary --patch and --main both give, on a body whose section loader and reset head copies
-// the rule reads (E143, E146, E147), else off). Returns null when off, else what the boot loads of env.rom (src/fw/sections.mjs bootLoads: read from the image
-// in use, a patched end word's value included). 'on' on a body without the rule throws.
+// env.patch, the overlay summary --patch and --main both give, on a body whose section loader the rule reads (E143,
+// E146, E147; since 2026-12-23 E125, E130, E133, E137, E140 and E142 too), else off). Returns null when off, else what
+// the boot loads of env.rom (src/fw/sections.mjs bootLoads: read from the image in use, a patched end word's value
+// included). 'on' on a body without the rule throws.
 export function loadedRanges(env) {
   const mode = env.loaded ?? 'auto';
   if (!['on', 'off', 'auto'].includes(mode)) throw new ValueError(`loaded ${mode}: on, off or auto`);
-  const f = sectionsFact(), known = f !== null && f.head !== null;
+  const f = sectionsFact(), known = f !== null;
   if (mode === 'off' || (mode === 'auto' && (!env.patch || !known))) return null;
-  if (!known) throw new ValueError(`--loaded on: ${f === null ? 'this build holds no section loader the rule reads' : 'the reset head copies of this build (the flash-copy family\'s) are not read'} (src/fw/facts.mjs sectionLoader), so what its boot loads is not known`);
-  return bootLoads(env.rom, IMAGE_BASE, f);
+  if (!known) throw new ValueError(`--loaded on: this build holds no section loader the rule reads (src/fw/facts.mjs sectionLoader), so what its boot loads is not known`);
+  return bootLoads(env.rom, IMAGE_BASE, f, IMAGE_END);
 }
 
 // The --sec-ready watch for an env (src/lab/secready.mjs SecReadyAudit): the overlay's changed bytes in the sections
-// read from env.rom; refused (ValueError) without an overlay or on a body whose section loader or stage word the
-// lab does not read
+// read from env.rom; refused (ValueError) without an overlay, on a body whose section loader or stage word the lab does
+// not read, and on the flash-copy family's (E125, E130, E133, E137, E140, E142): the audit's load tiers are the waits
+// of E143's start tasks (src/lab/secready.mjs), and that family's boot task copies its sections in another order (E142
+// 1, 7, 2, 3, 4, 5, 6, 8, 9, D) with the steps posted from module code, whose waits are not read
 export function secReadyWatch(env) {
   if (!env.patchRanges) throw new ValueError('--sec-ready: no patch overlay (--patch or --main) to watch');
   const f = sectionsFact(), stage = f === null ? null : fact('boot', BOOT_E143)?.stage ?? null;
-  if (f === null || f.head === null || stage === null) throw new ValueError('--sec-ready: this build holds no section loader and stage word the lab reads (src/fw/facts.mjs sectionLoader, bootState): E143, E146 and E147');
+  if (f !== null && BOARD.reset_head === 'flash-copy') throw new ValueError(`--sec-ready: the order ${MODEL}'s start tasks wait for its sections in is not read (src/lab/secready.mjs's tiers are E143's, E146's and E147's)`);
+  if (f === null || stage === null) throw new ValueError('--sec-ready: this build holds no section loader and stage word the lab reads (src/fw/facts.mjs sectionLoader, bootState): E143, E146 and E147');
   return new SecReadyAudit(secLayout(env.rom, IMAGE_BASE, f, stage), env.patchRanges);
 }
 
@@ -173,12 +178,15 @@ export function startSecReady(fw, stock) {
 // checked), base the block's run-time address: [{at, len, n, end, word}] for a gap's piece, its run-time address and
 // length, its section, that section's loaded end and the end word that holds it; [{at, len, unshown, lo, hi, copy}]
 // for a piece not shown loaded, unshown the range's kind (bootLoads: 'head', 'stored'), lo and hi the range, copy the
-// site of the head copy whose end bounds it (or null). Gaps' pieces first, each class in address order.
+// site of the head copy whose end bounds it (or null). Gaps' pieces first, each class in address order. A changed byte
+// the reset head copies to RAM elsewhere (loads.out: the flash-copy family's .data) is loaded, at the copy's address,
+// and is left out.
 export function unloadedRuns(changed, loads, base = IMAGE_BASE) {
   if (!loads) return null;
   const out = [], not = [];
-  for (const [off, len] of changed) {
-    const lo = (base >>> 0) + off, hi = lo + len;
+  let pieces = changed.map(([off, len]) => [(base >>> 0) + off, (base >>> 0) + off + len]);
+  for (const c of loads.out ?? []) pieces = pieces.flatMap(([lo, hi]) => [[lo, Math.min(hi, c.lo)], [Math.max(lo, c.hi), hi]].filter(([a, b]) => a < b));
+  for (const [lo, hi] of pieces) {
     for (const g of loads.gaps) {
       const a = Math.max(lo, g.lo), b = Math.min(hi, g.hi);
       if (a < b) out.push({ at: hex8(a), len: b - a, n: g.n, end: hex8(g.end), word: hex8(g.word) });

@@ -20,7 +20,7 @@
 //                  pattern the test knows), counted here by the lab's PNG conversion
 //                  (A-VSCHIST-6); they reach CapPlh's four buffers and the GUI draws them as four panels of bars in
 //                  GUI layer 1, white, red, green and blue, each bar ceil(bin * 78 / 32) rows high; the detail view's
-//                  frame is refused for the highlight unit's area alone (HIAREA1-3, FEATURE_UNOBSERVED): the next stop
+//                  frame composes, with its highlight warning on (test_hilight.mjs)
 //   histEvfSession  the EVF switch under the running histogram (docs/hle-gaps/4.2.md 4.2.7, docs/hle-gaps/4.3.md 4.3.6, docs/hle-gaps/4.3.md 4.3.10): the lab's
 //                  DISPLAY cmd 2 OPEN of the EVF made with a run on (the open of the lab's own switch, camapp 1 and
 //                  2's, and camapp 3's until its switch became the firmware's own): the run that is on ends on the
@@ -52,11 +52,11 @@ const LIVE = { full: 0x00940320, spot: 0x01F20064, hist2: 0x00100112, hist3: { f
 // descriptor and the two series): x, y, width, height at +4, the series at +12 (the full area's) and +16 (the
 // spot's), the scale at +20, the bin count at +24, the two bin limits at +26 / +28 and the colours at +31..+34
 const DRAW_REQ = 0xA33EB558, DRAW_SERIES = [0xA33EB58C, 0xA33EB78C], OSD_STRIDE = 1664;
-// playback (X: INFO's request, CapPlh::execute 0x50be03c2): 32 bins, clip 32, the detail view's picture 474 x 316 at
-// {24, 62} of the window, HIST3[15:0] = 2 * (256 << 15 / (474 * 316)) = 112; CapPlh's buffers of kinds 1..4 (Y, R,
+// playback (X: INFO's request, CapPlh::execute 0x50be03c2): 32 bins, clip 32, the detail view's 4:3 picture (H-PICSIZE)
+// 450 x 338 at {36, 51} of the window, HIST3[15:0] = 2 * (256 << 15 / (450 * 338)) = 110; CapPlh's buffers of kinds 1..4 (Y, R,
 // G, B: 0x50be033a); the four panels of the detail view in GUI layer 1 (X): bars of 11 pixels every 10 from x 555,
 // the panels' bottom rows, 78 rows a panel
-const PLAY = { hist2: 0x00100110, hist3: 0x00200070, bins: 32, area: [24, 62, 474, 316], buffers: [0x62B1205C, 0x62B11E5C, 0x62B11C5C, 0x62B11A5C] };
+const PLAY = { hist2: 0x00100110, hist3: 0x0020006E, bins: 32, area: [36, 51, 450, 338], buffers: [0x62B1205C, 0x62B11E5C, 0x62B11C5C, 0x62B11A5C] };
 const PANEL = { x: 555, pitch: 10, bottoms: [129, 215, 301, 387], rows: 78 };
 const GUI_DISP_DETAIL = '0x050b';
 // the opened word and the histogram's run word (vsc spec section 13), the ISR's error log
@@ -262,14 +262,11 @@ export async function histInfoSession() {
       const hue = rgb.map(([r, g, b]) => (Math.min(r, g, b) > 200 ? 'white' : r > g && r > b ? 'red' : g > r && g > b ? 'green' : b > r && b > g ? 'blue' : '?'));
       ok(heights.every((h, p) => same(h, tall[p])) && same(hue, ['white', 'red', 'green', 'blue']),
         `${tag}: the GUI's four panels of bars follow the bins (${heights.map((h, p) => same(h, tall[p]))}; e.g. B's bars ${heights[3].join(' ')}), drawn ${hue.join(', ')} (palette indices ${colours.map(h8)}: ${JSON.stringify(rgb)})`);
-      // the detail view's frame, the next stop (X), outside the unit: refused for the highlight unit's area HIAREA1-3
-      // alone (written at PLAY by 0x501e1c14 / 0x501e1c47 / 0x501e1c51, in A13's never-written class):
-      // FEATURE_UNOBSERVED at each of the three and at nothing else
+      // the detail view's frame composes, its highlight warning on (A-HILIGHT-2, test_hilight.mjs; until 4.2.10 it was
+      // refused for the unit's registers)
       let frame = null;
       try { frame = Array.isArray(s.frame()[2]) ? 'composes' : 'no frame'; } catch (e) { frame = e.message; }
-      const refusals = [...frame.matchAll(/"(\w+) pc 0x[0-9a-f]+ ch (\d) off 0x([0-9a-f]{4}) /g)].map((m) => `${m[1]} ${m[2]} ${m[3]}`);
-      ok(/^composite FEATURE_UNOBSERVED: /.test(frame) && same(refusals, ['048c', '0490', '0494'].map((o) => `FEATURE_UNOBSERVED ${TFT} ${o}`)),
-        `${tag}: the detail view's frame is refused for HIAREA1-3 alone (${refusals.join(', ')}): ${frame.slice(0, 300)}`);
+      ok(frame === 'composes' && pl.stand_ins_in_use().includes('A-HILIGHT-2'), `${tag}: the detail view's frame composes with the highlight unit on: ${frame.slice(0, 300)}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 700)}`); }
     try { pl?.close_session(); } catch { /* the session stopped */ }
   }

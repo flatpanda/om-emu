@@ -22,9 +22,11 @@ import { show } from '../util/show.mjs';
 import { pack, unpack, unpackFrom, bytesHex } from '../util/bytes.mjs';
 import { hex, hexDigits as fx, hex8 as h8, hex4 as h4 } from '../util/hex.mjs';
 import { Tally } from '../util/tally.mjs';
-import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, objectNameId } from '../fw/facts.mjs';
+import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, exposureParams, EXPOSURE_PARAMS_E143, objectNameId, NVRAM_E143 } from '../fw/facts.mjs';
 import { bootLoads } from '../fw/sections.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
+import { resetWatch } from './verdicts.mjs';
+import { nmiReport } from './nmi.mjs';
 // an om1.scpu command line on stderr (src/dev/scpu.mjs): its value, pc and count
 const SCPU_COMMAND = /^om-emu: scpu command 0x([0-9a-f]+) pc 0x([0-9a-f]+) #([0-9]+)(?: |$)/;
 
@@ -94,6 +96,13 @@ export function settingsChainOf(rom) {
   if (ON_LAB_MODEL && JSON.stringify(chain) !== JSON.stringify(SETTINGS_CHAIN_E143)) throw new MenuError(`settingsChain: E143's chain read as ${show(chain)}, not ${show(SETTINGS_CHAIN_E143)}`);
   return chain ?? null;
 }
+// the exposure module's parameter init, the boot's next call after that chain (E143's 0x502d03a7 at 0x501e9067;
+// docs/hle-gaps/4.3.md 4.3.76), read from the body's image by src/fw/facts.mjs exposureParams; null where it reads none
+export function exposureParamsOf(rom) {
+  const f = exposureParams(rom);
+  if (ON_LAB_MODEL && JSON.stringify(f) !== JSON.stringify(EXPOSURE_PARAMS_E143)) throw new MenuError(`exposureParams: E143's init read as ${show(f)}, not ${show(EXPOSURE_PARAMS_E143)}`);
+  return f ?? null;
+}
 export const API_SET = A(0x50AC4AFE), API_WRITE = A(0x50B4F28B);
 const DESC_LOOKUP = A(0x503DA999), CUSTOM_LOOKUP = A(0x503C681F);
 export const KEY_SELECTORS = new Map([[A(0x503C589B), 64], [A(0x503C58B9), 141]]);
@@ -105,7 +114,7 @@ export const DIAL_COUNTERS = A(0xA32DAAB4), SCPU = 0x98E00000;
 // the SCPU's clock counter word (src/fw/board.mjs scpu.clock: E143's 0xe8, the E144 family's 0x98)
 export const SCPU_CLOCK = SCPU + BOARD.scpu.clock[0];
 export const K_CFLUSH = A(0x5004E68A), K_CFLUSH_RETURN = A(0x5004086A);
-const K_CRT_134D = A(0x3FFE134D);
+const K_CRT_134D = A(0x3FFE134D), CLOCK_START = A(0x5005A6CB), CLOCK_SET = 42;
 // K-CRT-134D: the C-runtime window call K_CRT_134D, which the lab does not map, is `mov (SCPU_CLOCK),d0; retf`
 // (docs/om1-cores-spec.md 8; the E144 family's window reads its own clock word, src/fw/board.mjs scpu): it reads
 // the SCPU counter, and the hook reads the same word. E143 calls it once,
@@ -134,19 +143,19 @@ export const REGISTRY_PRINTS = ['FlD.', 'BlD.', 'ElD.', 'MlD.'];
 // mirrors from NAND before it (0x5000941f -> 0x5003e0a1), which the lab does not run. A save (0x5003f5dd) writes the
 // store through 0x5003d9da(d0 size, d1 0x10100, a0 source, a1 mirror), or posts it to the flash task (0x5003d95c, the
 // callback a stack argument, which the task calls with the write's result: 0x5003d8eb); 0x5003d9da programs the NAND
-// (controller 0x98d01800) and reads the page back into the mirror (D)
-const nv = (k, dflt) => (MODEL_INFO.nvram && k in MODEL_INFO.nvram ? MODEL_INFO.nvram[k] : dflt);
-const NAND_WRITE = A(0x5003D9DA), NAND_POST = nv('nand_post', A(0x5003D95C)), STORE_SAVE_CFLUSH_RETURN = nv('cflush_return', A(0x5003F67E)), NAND_WRITE_OP = nv('nand_write_op', 0x10100);
-const STORE_SIZES = nv('store_sizes', { M: 0x40000, E: 0x30000 });
-const STORE_MIRRORS = { M: [A(0xA36FD280), STORE_SIZES.M], E: [A(0xA377D280), STORE_SIZES.E] };
-// the replace-info state 0x5003e4da leaves for a NAND whose M log has no replaced area (the pointer pair and the
-// empty page it points to, D)
-const REPLACE_INFO = nv('replace_info', [[A(0xA32A9788), A(0xA3212700)], [A(0xA32A978C), A(0xA3212704)], [A(0xA3212700), 0]]);
-const DB_PRINTS = nv('db_prints', ['ES.', 'MS.', 'damage_info uninitialized!']);
-const DB_PRINTS_RESTORED = nv('db_prints_restored', []);
+// (controller 0x98d01800) and reads the page back into the mirror (D). The write's op, the post (null: the build's save
+// has no such branch), the save's cache-flush return (null: it flushes none), the mirrors with their sizes, the B
+// store's format and words, the replace-info state 0x5003e4da leaves for a NAND whose M log has no replaced area (the
+// pointer pair and the empty page it points to; none on a build without it) and whether the DB init saves restored
+// stores too are read from each build (src/fw/facts.mjs nvramStores; null where the port does not place its functions)
+const NV = fact('nvram', NVRAM_E143) ?? null;
+const STORE_SAVE = A(0x5003F5DD), NAND_WRITE = A(0x5003D9DA), NAND_POST = NV?.post ?? null, STORE_SAVE_CFLUSH_RETURN = NV?.cflush_return ?? null;
+const STORE_MIRRORS = NV?.mirrors ?? {}, REPLACE_INFO = NV?.replace_info ?? [];
+// the DB init's save marks: E and M, and the damage check's print where the build has the check
+const DB_PRINTS = ['ES.', 'MS.', ...(NV?.damage_check ? ['damage_info uninitialized!'] : [])];
 // the SCPU words the camera keeps across power-off: the clock signature 0x00 (bits 7..2 = 42 once a clock set was
 // verified, 0x5005a59e) and the B store (E143: 0x08..0x3c, 14 words; E118: 0x04..0x3c, 15 words)
-export const B_WORDS = nv('b_words', Array.from({ length: 14 }, (_, i) => 0x08 + 4 * i));
+export const B_WORDS = Array.from({ length: NV?.b.words ?? 0 }, (_, i) => NV.b.at + 4 * i), B_FORMAT = NV?.b.format ?? null;
 const SCPU_BACKED = [0x00, ...B_WORDS];
 // The B store has no NAND mirror: its 56 bytes (the registry bootstrap's `mov 56,d0` at 0x50040ba4) are the SCPU
 // window's words 0x08..0x3c. The bootstrap's B load 0x5003f578 reads them (0x5003f918 -> 0x5004e4de, word i at
@@ -156,25 +165,21 @@ const SCPU_BACKED = [0x00, ...B_WORDS];
 // template ('BlD.', 0x601151be; D). The save 0x5003f5a2 counts at +4 (0x5003f8a6), sets the check u16 at +2
 // (0x5003f87c) and writes the words out (0x5003f930 -> 0x5004e4c9; D); the native power-off saves it (X: the words
 // zero after the start, an image after the power lever's off), a menu close does not. The format is the body's own
-// (fact nvram.b_format: E146's and E147's are 0x000a too, E118's 0x0009, src/fw/models.mjs)
+// (B_FORMAT: 0x000a on most, E118's 0x0009, E129's 0x000c, E145's 0x000d)
 export function backupImageValid(words, format) {
   if (words.length !== B_WORDS.length) return false;
   let sum = 0;
   for (const w of words) sum += (w & 0xFFFF) + (w >>> 16);
   return (words[0] & 0xFFFF) === (format & 0xFF) && (sum & 0xFFFF) === 0;
 }
-// Why S-NVRAM cannot run on this model, or null: one of its code sites (the NAND write, the flash task's post, the
-// save's cache-flush return) or the stores' mirrors and the replace-info words has no place in the build
-// (src/fw/model.mjs A). X 2026-11-08: two sessions on a fresh file restore M and E on E143, E146 and E147; on the
-// other bodies the flash task's post 0x5003d95c is not placed. The hosts keep no state there and say why
-// (host/nvram.mjs, web/worker.mjs)
+// Why S-NVRAM cannot run on this model, or null: one of the functions the stores' facts are read at has no place in the
+// build (src/fw/model.mjs A). The hosts keep no state there and say why (host/nvram.mjs, web/worker.mjs). Every ported
+// body has them all (docs/model-survey.md finding 173)
 export function nvramUnsupported() {
-  const sites = [['the NAND write', NAND_WRITE],
-    ...(NAND_POST !== null ? [['the flash task\'s post', NAND_POST]] : []),
-    ...(STORE_SAVE_CFLUSH_RETURN !== null ? [['the save\'s cache-flush return', STORE_SAVE_CFLUSH_RETURN]] : []),
-    ...Object.entries(STORE_MIRRORS).map(([k, [a]]) => [`store ${k}'s mirror`, a]), ...REPLACE_INFO.map(([a]) => ['the replace-info words', a])];
-  const missing = sites.filter(([, a]) => isUnmapped(a)).map(([what]) => what);
-  return missing.length ? `S-NVRAM's sites are not placed in ${MODEL_INFO.name}'s build (${[...new Set(missing)].join(', ')})` : null;
+  const missing = [['the registry bootstrap', REGISTRY_INIT], ['the store save', STORE_SAVE], ['the NAND write', NAND_WRITE], ['the DB init', SETTINGS_DB_INIT]]
+    .filter(([, a]) => isUnmapped(a)).map(([what]) => what);
+  if (missing.length) return `S-NVRAM's sites are not placed in ${MODEL_INFO.name}'s build (${missing.join(', ')})`;
+  return NV === null ? `S-NVRAM: the settings stores' form is not read in ${MODEL_INFO.name}'s build (src/fw/facts.mjs nvramStores)` : null;
 }
 // the SCPU's date requests (Sctime, through 0x5005cd17): 0x01 sets it (0x5012c7d9), 0x81 gets it (0x5012c88d), in
 // 9 bytes {u16 year, month, day, hour, minute, second, u16 status} (D); the sub-CPU's RTC keeps it (src/lab/scpudev.mjs
@@ -358,6 +363,8 @@ export class MenuLab extends T.TextDisplayLab {
   // ---- bring-up, step 1 (inside OsdLab's init): K-native
   native_init() {
     this.state_names = state_names(this.image);
+    resetWatch(this);
+    if (this.sim.env.cpuFaults === 'report') this.fault_report = (r) => nmiReport(this, r);
     this.nk = new K.NativeKernel(this);
     this.nk.boot();
     this.kernel.go_native(this.nk.intc);
@@ -903,6 +910,17 @@ export class MenuLab extends T.TextDisplayLab {
     if (si.d0 !== 0 || si.prints.length || si.errlog.length || objects.includes(0)) {
       throw new MenuError(`${chain ? `settings init chain ${h8(chain.entry)}` : `H-STOREINIT ${h8(ps.init)}`}: d0 ${si.d0}, prints ${show(si.prints)}, errlog ${show(si.errlog)}, object words ${h8(ps.objects)}: ${objects.map(h8).join(' ')}`);
     }
+    // The exposure module's parameter init, natively in its place between the two (E143 0x501e9067, D): it gives the
+    // shutter limiter the getter of its parameters. Without it the limiter read a mode of 0 and no dial B, so the
+    // settings store's rules left MODE_SHUTTER at its timed value in B, where the limits hold BULB, TIME or COMPOSITE
+    // alone (MODE_RECENTLY_DIAL_B_SHUTTER's), and no mode had a shutter range (X, docs/hle-gaps/4.3.md 4.3.76)
+    const ep = exposureParamsOf(this.env.rom);
+    if (ep !== null) {
+      const r = this.native(ep.init, null, `exposure parameter init ${h8(ep.init)}`), kept = this.sim.u32(ep.word);
+      if (r.prints.length || r.errlog.length || kept !== ep.getter) {
+        throw new MenuError(`exposure parameter init ${h8(ep.init)}: prints ${show(r.prints)}, errlog ${show(r.errlog)}, getter word ${h8(ep.word)} ${h8(kept)}, not ${h8(ep.getter)}`);
+      }
+    }
     const db = this.native(SETTINGS_DB_INIT, null, 'settings-DB init 0x503c5473');
     if (nvram) this.nvram_clock();
     else if (this.store_log.flash_save.length !== 1) {
@@ -911,13 +929,14 @@ export class MenuLab extends T.TextDisplayLab {
     // S-NVRAM: the blank path's saves of E and M run natively and print their marks; the flash save calls the damage
     // check 0x50003d04, which prints and returns while the boot's init 0x50003cf9 (not run by the lab) has not set
     // (0x97f00264) (D)
-    const dbPrints = nvram ? (loaded.has('M') ? DB_PRINTS_RESTORED : DB_PRINTS) : [];
+    const dbPrints = nvram && (!loaded.has('M') || NV.restore_saves) ? DB_PRINTS : [];
     // A model whose SCPU keeps no backup words (SCPU_BACKUP false) keeps its backup store B in flash: where its DB
     // reset writes a setting B holds, the write saves B natively and the store save prints its mark "BS." (E144 and
     // E145, through their resets' clock-settings write, X; E143 sends the same write to the SCPU, silently). Whether a
     // reset makes that write is the body's (E142's reset calls a bare retf in its place, D; E137 and E140 print
     // nothing, X), so that one mark is allowed besides the expected prints.
-    const backupSave = !nvram && !SCPU_BACKUP && JSON.stringify(db.prints) === JSON.stringify(['BS.']);
+    // With S-NVRAM the mark comes before E's and M's (X: E144, E145, E129 and E132 print it, the others not).
+    const backupSave = !SCPU_BACKUP && !loaded?.has('M') && JSON.stringify(db.prints) === JSON.stringify(['BS.', ...dbPrints]);
     // the logs a step expects (display.mjs EXPECTED_ERRLOG) are expected here too: a body whose settings getter reads a
     // device state logs that slot's fill on first read (E140)
     const dbErrlog = db.errlog.filter(([c]) => !D.EXPECTED_ERRLOG.has(parseInt(c, 16)));
@@ -952,13 +971,13 @@ export class MenuLab extends T.TextDisplayLab {
   // are CPU 1's and do not run. So the bits are those of the sections in order up to the first whose constructors the
   // lab has not run (all of them ok): 0x7f where run_static_ctors ran, 0x1f where it did not; section 8's bit and
   // those after it stay clear (their steps follow section 8's on the camera). Elsewhere the stage step is another form
-  // (E129's, docs/model-survey.md), read for stage 1 alone: bit 0. So too on the flash-copy family's loader (fact
-  // sections.head null: E125, E130, E133, E137, E140, E142): there the boot calls the per-section step from other
+  // (E129's, docs/model-survey.md), read for stage 1 alone: bit 0. So too on the flash-copy family's loader (board
+  // fact reset_head: E125, E130, E133, E137, E140, E142): there the boot calls the per-section step from other
   // places (stage 1's from the boot task, the others' from module code; E142's addresses in src/fw/facts.mjs
   // sectionLoader, D) and the lab reads neither their order nor their constructor blocks
   stage_bits() {
     const f = sectionsFact();
-    if (f === null || f.head === null) return 1;
+    if (f === null || BOARD.reset_head === 'flash-copy') return 1;
     const tables = fact('ctors', CTORS_E143), ran = new Set([tables[0][0], ...this.ctor_tables_ran()]);
     let bits = 0;
     for (const s of bootLoads(this.env.rom, IMAGE_BASE, f).sections) {
@@ -1035,17 +1054,27 @@ export class MenuLab extends T.TextDisplayLab {
     if (out.size) for (const [a, v] of REPLACE_INFO) this.sim.word(a, v);
     // (SCPU words through CPU stores: the debugger's writes do not reach a device)
     if (saved.scpu) for (const off of SCPU_BACKED) if (saved.scpu[off] !== undefined) this.cpu_store(SCPU + off, saved.scpu[off] >>> 0);
-    if (backupImageValid(B_WORDS.map((off) => this.sim.u32(SCPU + off)), fact('nvram.b_format', 0x000A)) && this.mutant !== 'nvram-b-unread') out.add('B');
+    if (backupImageValid(B_WORDS.map((off) => this.sim.u32(SCPU + off)), B_FORMAT) && this.mutant !== 'nvram-b-unread') out.add('B');
     this.store_log.nvram.loaded = [...out];
     return out;
   }
   // S-NVRAM's clock: the SCPU counter (SCPU_CLOCK) at the sub-CPU's date (seconds since 1970-01-01, 0x5012bf86): the
   // host's local time plus the offset the camera's last clock setting left, as the camera's backed-up clock would read
   // after power-off (the boot's date read, which the lab does not run, would set it from the sub-CPU's date when its
-  // status is 0; S-NVRAM sets it whatever the status, so a kept camera starts without the date prompt)
+  // status is 0; S-NVRAM sets it whatever the status, so a kept camera starts without the date prompt). With it goes
+  // the signature a verified clock set leaves in word 0 (bits 7..2 = 42: E143 0x5005a59e's test, E137's set 0x5004d6ab
+  // -> 0x50043190, D): on a blank camera the DB init has left it on E143, E144, E139, E134, E145 and E129, not on
+  // E148, E137, E142, E140, E125, E133, E130, E132, E118, E122 and E120 (X), and the application's clock getter sets a
+  // clock without it back to 0 (E137 0x5004d3ce -> 0x5004d3ac, D; reached, X). And where the lab does not run the power
+  // manager (MODELS power_native), its init's first call: the keeper of the clock at the start (E143 0x50044c83 ->
+  // 0x5005a6cb, E137 0x5003e1be -> 0x5004d521, D), which the operating-time count of the later bodies subtracts at a
+  // clock set (E137 0x5004d531: a NAND record the lab does not have; its counter stands still there, so the count finds
+  // no time gone and leaves the NAND alone, D)
   nvram_clock() {
-    const t = this.scpu_memory.seconds() >>> 0;
+    const t = this.scpu_memory.seconds() >>> 0, sig = this.sim.u32(SCPU);
     this.cpu_store(SCPU_CLOCK, t);
+    if (((sig >>> 2) & 63) !== CLOCK_SET) this.cpu_store(SCPU, ((sig & ~0xFC) | CLOCK_SET << 2) >>> 0);
+    if (!MODEL_INFO.power_native) this.native(CLOCK_START, null, `the clock at the start ${h8(CLOCK_START)}`);
     this.store_log.nvram.clock = t;
   }
   // S-NVRAM's save: the store image goes to its mirror (the NAND write's read-back) and to the host; a posted save
@@ -1053,7 +1082,7 @@ export class MenuLab extends T.TextDisplayLab {
   _s_nand_write(hle, r, posted) {
     const size = r.d0 >>> 0, dst = r.a1 >>> 0;
     const name = Object.keys(STORE_MIRRORS).find((k) => STORE_MIRRORS[k][0] === dst);
-    if (!name || (r.d1 >>> 0) !== NAND_WRITE_OP || size !== STORE_MIRRORS[name][1]) {
+    if (!name || (r.d1 >>> 0) !== NV.write_op || size !== STORE_MIRRORS[name][1]) {
       throw new MenuError(`S-NVRAM: NAND write d0 0x${size.toString(16)} d1 0x${(r.d1 >>> 0).toString(16)} to ${h8(dst)} from ${where(r.mdr)}: not a store save`);
     }
     const cb = posted ? this.stack_args(r, 1)[0] : 0;

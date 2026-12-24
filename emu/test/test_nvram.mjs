@@ -14,15 +14,24 @@
 //                  power lever's native power-off saves the B store into the SCPU words the file keeps; the next start
 //                  on that file restores M, E and B ('BlR.') and reaches the same screen, on E143 with a setting kept;
 //                  controls: a broken B image starts with 'BlD.', and the mutant nvram-b-unread stops at the check
+//   nvramBodySession  in the lab, on the process's model (bin/test.mjs: the later bodies in children): on a fresh file
+//                  the bootstrap builds every store; a setting changed (32, on every body's list) is back in the next
+//                  session on the same file, whose bootstrap restores M and E ('MlR.', 'ElR.'): saved as the menu
+//                  closes where the build has E143's menu-close save, at the power lever's off on the others (B too);
+//                  the lever's off with nothing changed saves nothing and closes; at the lever's off while a movie is
+//                  recorded the application saves nothing (X), and the step's record, the session's stderr and the
+//                  player's status say that the change is lost;
+//                  controls: the file as it was before that save (nothing written since) restores M and E without the
+//                  setting, and a document that names no model is refused
 //   nvramHost     bin/play.mjs (HOME a fresh directory): by default the state is kept in ~/.om-emu/nvram-E143.json
 //                  and the startup line names it; a setting changed and the menu visited, the second session restores
 //                  M and E and the first one's settings (the STORE digest); --replay of the first session's session.json, and of its session.jsonl,
 //                  repeats it frame for frame from the recorded state without touching the file, and without the
 //                  record it does not (negative control); --nvram off and OM_EMU_NVRAM=off give a blank camera and
 //                  leave the file; OM_EMU_NVRAM=FILE keeps it there; E146 keeps its own file, refuses E143's, and
-//                  E143's stays as it was; E144, whose build lacks S-NVRAM's sites, runs blank by default and refuses
-//                  --nvram on
-//   node emu/test/test_nvram.mjs [units|lab|power|host]    (power: OM_EMU_MODEL=E146, E147 or E118 for those bodies)
+//                  E143's stays as it was; so does E144
+//   node emu/test/test_nvram.mjs [units|lab|power|body|host]    (power: OM_EMU_MODEL=E146, E147 or E118 for those
+//                  bodies; body: OM_EMU_MODEL=any other body)
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -72,7 +81,7 @@ export async function nvramUnits() {
   const throwsLike = (f, re) => { try { f(); return false; } catch (e) { return re.test(e.message); } };
   ok(throwsLike(() => D.nvramDecode({ ...j, model: 'E999' }, 'x'), /the state of a E999/), 'a document of another model refused');
   ok(throwsLike(() => D.nvramDecode({ M: 'abc' }, 'x'), /store M is not base64/), 'a store that is not base64 refused');
-  ok(D.nvramDecode({ M: j.M }, 'x').M.length === 30, 'a document without a model (older files) is taken');
+  ok(D.nvramDecode({ M: j.M }, 'x').M.length === 30, 'a document without a model (older files, on E143, E146 and E147) is taken');
   // the record: a fake host whose document another writer changes between two sessions
   let hostDoc = null, t = 1000;
   const host = { file: 'f', doc: () => hostDoc, load: () => D.nvramDecode(hostDoc, 'f'), save: (n, d) => { hostDoc = D.nvramSave(hostDoc, n, d); },
@@ -169,7 +178,7 @@ export async function nvramPowerSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL, ON_LAB_MODEL, fact } = await import('../src/fw/model.mjs');
-  const { B_WORDS, backupImageValid } = await import('../src/lab/menu.mjs');
+  const { B_WORDS, B_FORMAT, backupImageValid } = await import('../src/lab/menu.mjs');
   const out = path.join(J, `out/test-nvram-power-${MODEL}`);
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
@@ -198,7 +207,7 @@ export async function nvramPowerSession() {
   ok(poweredOff && pl.session === null, `the power lever's off runs the native power-off: ${JSON.stringify(rec?.power_off?.frames ?? rec?.state_after)}`);
   const kept = JSON.parse(fs.readFileSync(file, 'utf8'));
   const words = B_WORDS.map((o) => kept.scpu?.[o]);
-  ok(words.every((w) => Number.isInteger(w)) && backupImageValid(words, fact('nvram.b_format', 0x000A)), `the file keeps the B image the power-off saved: ${JSON.stringify(kept.scpu)}`);
+  ok(words.every((w) => Number.isInteger(w)) && backupImageValid(words, B_FORMAT), `the file keeps the B image the power-off saved: ${JSON.stringify(kept.scpu)}`);
   pl = open(file);
   ok(loaded(pl) === '["M","E","B"]' && prints(pl) === '["FlD.","BlR.","ElR.","MlR."]', `the next start restores M, E and B: loaded ${loaded(pl)}, prints ${prints(pl)}`);
   ok(pl.session.lab.state() === gui, `the restored camera reaches the first start's screen: GUI 0x${pl.session.lab.state().toString(16)}, want 0x${gui.toString(16)}`);
@@ -216,6 +225,84 @@ export async function nvramPowerSession() {
   let err = null;
   try { open(file, 'nvram-b-unread'); } catch (e) { err = e; }
   ok(/registry bootstrap: prints \["FlD\.", "BlR\.", "ElR\.", "MlR\."\]/.test(err?.message ?? ''), `the mutant nvram-b-unread stops at the bootstrap's check: ${err?.message?.slice(0, 200) ?? 'no error'}`);
+  return { checks, bad };
+}
+
+// A body besides the E143 family, on the model this process runs (OM_EMU_MODEL): the lab part of nvramSessions, the
+// setting's save where the body makes it
+const BODY_SID = 32;                            // keys 0, 60, 180, 300 on each (X), its default 60
+export async function nvramBodySession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL, A, isUnmapped } = await import('../src/fw/model.mjs');
+  const { nvramDecode } = await import('../src/lab/nvramdoc.mjs');
+  const out = path.join(J, `out/test-nvram-body-${MODEL}`);
+  fs.rmSync(out, { recursive: true, force: true });
+  fs.mkdirSync(out, { recursive: true });
+  const file = path.join(out, 'nvram.json'), before = path.join(out, 'before.json');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { fileNvram } = await import('../host/nvram.mjs');
+  const base = await labBase();
+  const open = (f) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: path.join(out, 'o'), no_wait_on_error: true }, { ...base, nvram: fileNvram(f) });
+    pl.open_session();
+    pl.session.idle_slice(pl.session.lab.lab_time() + 1500e6);
+    return pl;
+  };
+  const prints = (s) => s.lab.store_log.phases.find((p) => p.label.startsWith('registry bootstrap')).prints;
+  const press = (s, k) => { s.key(k, 'down'); s.camapp.pump(); s.idle_slice(s.lab.lab_time() + 150e6); s.key(k, 'up'); s.camapp.pump(); s.idle_slice(s.lab.lab_time() + 1200e6); };
+  // the menu-close save, by its call's return, which the port places only where the build has the call
+  const atClose = !isUnmapped(A(0x503F01A4));
+  let pl = open(file), s = pl.session;
+  const gui = s.lab.state(), was = s.get(BODY_SID), value = s.lab.descriptor(BODY_SID).keys.find((k) => k !== was);
+  ok(s.lab.store_log.nvram.loaded.length === 0 && prints(s).join() === 'FlD.,BlD.,ElD.,MlD.', `a fresh file: loaded ${s.lab.store_log.nvram.loaded}, prints ${prints(s)}`);
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  ok(doc.model === MODEL && !!doc.M && !!doc.E, `the blank store's saves reach the file, which names ${doc.model}`);
+  fs.copyFileSync(file, before);
+  s.set(BODY_SID, value);
+  const n0 = s.lab.store_log.nvram.saves.length;
+  press(s, 'menu');
+  const menu = s.lab.state();
+  press(s, 'menu');
+  const closed = s.lab.store_log.nvram.saves.slice(n0);
+  ok(menu !== gui && s.lab.state() === gui, `the menu opens and closes: GUI 0x${gui.toString(16)}, 0x${menu.toString(16)}, 0x${s.lab.state().toString(16)}`);
+  ok(closed.some((x) => x.store === 'M' && x.posted) === atClose, `the menu's close ${atClose ? 'saves M' : 'saves nothing'}: ${JSON.stringify(closed)}`);
+  if (!atClose) {
+    const rec = pl.power('off');
+    ok(rec?.power_save?.saved === true && pl.session === null, `the power lever's off saves M before the session closes: ${JSON.stringify(rec?.power_save)}`);
+  } else pl.close_session();
+  pl = open(file); s = pl.session;
+  const p2 = prints(s), l2 = s.lab.store_log.nvram.loaded;
+  ok(p2.includes('MlR.') && p2.includes('ElR.') && l2.includes('M') && l2.includes('E') && (atClose || p2.includes('BlR.')), `the next session restores M and E${atClose ? '' : ' and B'}: loaded ${l2}, prints ${p2}`);
+  ok(s.get(BODY_SID) === value, `setting ${BODY_SID} kept: ${s.get(BODY_SID)}, want ${value} (${was} before)`);
+  ok(s.lab.state() === gui, `the restored camera reaches the first start's screen: GUI 0x${s.lab.state().toString(16)}, want 0x${gui.toString(16)}`);
+  // the lever's off with nothing changed: the application's save writes nothing, and the session closes at its call
+  // (E134's application makes none here, src/lab/play.mjs power_save_arm)
+  const clean = pl.power('off')?.power_save;
+  ok(!!clean && clean.saved === false && (clean.called !== null) === (MODEL !== 'E134') && pl.session === null, `the lever's off with nothing changed: ${JSON.stringify(clean)}`);
+  // the lever's off while a movie is recorded: no save, said so (host/session.mjs); the next session has the old value
+  const lines = [], { openSession } = await import('../host/session.mjs');
+  const rs = await openSession({ settle: 1500, nvram: path.join(out, 'rec.json'), out: path.join(out, 'rec'), say: (l) => lines.push(l) });
+  try {
+    const steps = [`SET:${BODY_SID}=${value}`, 's1', 'rec', 'wait:2500'].map((t) => rs.step(t)), rolling = rs.player.session.camapp.recording !== null;
+    const off = rs.step('power:off'), status = rs.player.status_doc.settings_not_saved, said = off.power_save?.not_saved ?? '';
+    ok(steps.every((x) => x.ok) && rolling && off.ok && off.power_save.saved === false && /a movie was being recorded/.test(said) && status === said && lines.includes(`power:off: ${said}`),
+      `the lever's off while a movie is recorded says that nothing was saved: recording ${rolling}, ${JSON.stringify(off.power_save)}, status ${status}, stderr ${lines.slice(-1)}`);
+    rs.step('restart');
+    const now = rs.step(`GET:${BODY_SID}`).setting?.value;
+    ok(now === was && rs.player.status_doc.settings_not_saved === undefined, `the next session has the setting as it was: ${now}, want ${was}; ${rs.player.status_doc.settings_not_saved}`);
+  } finally { rs.close(); }
+  // control 1: the file as it was before the save
+  pl = open(before); s = pl.session;
+  ok(prints(s).includes('MlR.') && s.get(BODY_SID) === was, `without the save the setting is not kept: prints ${prints(s)}, ${BODY_SID} = ${s.get(BODY_SID)}, want ${was}`);
+  pl.close_session();
+  // control 2: a document without a model (only E143, E146 and E147 wrote one)
+  const { model: _, ...unnamed } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  let err = null;
+  try { nvramDecode(unnamed, 'x'); } catch (e) { err = e; }
+  ok(/names no model/.test(err?.message ?? ''), `a document without a model refused: ${err?.message ?? 'taken'}`);
   return { checks, bad };
 }
 
@@ -320,7 +407,7 @@ export async function nvramHost() {
   ok(fs.existsSync(other), 'OM_EMU_NVRAM=FILE written');
   ok(bytes(file) === afterSecond, 'the opt-outs and another file leave the default file as it was');
 
-  // 5. per model: E146 keeps its own file; E143's refused there; E144 has no S-NVRAM sites
+  // 5. per model: E146 and E144 keep their own files; E143's refused on both
   const f146 = path.join(home, '.om-emu/nvram-E146.json');
   pl = await open('e146', ['--model', 'E146']);
   try {
@@ -328,25 +415,26 @@ export async function nvramHost() {
     await visit(pl);
   } finally { await pl.close(); }
   ok(fs.existsSync(f146) && JSON.parse(fs.readFileSync(f146, 'utf8')).model === 'E146' && bytes(file) === afterSecond, 'E146 writes its own file, E143\'s stays as it was');
-  const node = (args) => spawnSync(process.execPath, [path.join(J, 'bin/play.mjs'), '--no-browser', '--idle', 'off', '--out', path.join(out, 'refused'), ...args],
+  const node = (args) => spawnSync(process.execPath, [path.join(J, 'bin/play.mjs'), '--no-browser', '--card', 'off', '--idle', 'off', '--out', path.join(out, 'refused'), ...args],
     { cwd: REPO, env, encoding: 'utf8', timeout: 120000 });
   let r = node(['--model', 'E146', '--nvram', file]);
   ok(r.status === 1 && r.stderr.includes('the state of a E143, not of this E146') && !/play: http/.test(r.stdout), `E143's file on E146 refused: rc ${r.status} ${r.stderr.slice(0, 300)}`);
-  r = node(['--model', 'E144', '--nvram', 'on']);
-  ok(r.status === 1 && /--nvram on: S-NVRAM's sites are not placed in OM-5's build/.test(r.stderr), `--nvram on on E144 refused: rc ${r.status} ${r.stderr.slice(0, 300)}`);
+  r = node(['--model', 'E144', '--nvram', file]);
+  ok(r.status === 1 && r.stderr.includes('the state of a E143, not of this E144'), `E143's file on E144 refused: rc ${r.status} ${r.stderr.slice(0, 300)}`);
+  const f144 = path.join(home, '.om-emu/nvram-E144.json');
   pl = await open('e144', ['--model', 'E144']);
   try {
-    ok(/^play: settings not kept on E144: S-NVRAM's sites are not placed/.test(lineOf(pl)) && used(await pl.status()) === 'S-SETSAVE', `E144 by default: ${lineOf(pl)}`);
+    ok(lineOf(pl).includes(f144) && used(await pl.status()) === 'S-NVRAM', `E144's line: ${lineOf(pl)}`);
   } finally { await pl.close(); }
-  ok(!fs.existsSync(path.join(home, '.om-emu/nvram-E144.json')), 'E144 writes no file');
+  ok(fs.existsSync(f144) && JSON.parse(fs.readFileSync(f144, 'utf8')).model === 'E144' && bytes(file) === afterSecond, 'E144 writes its own file, E143\'s stays as it was');
   return { checks, bad };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
   let failed = 0;
-  for (const [name, f] of [['units', nvramUnits], ['lab', nvramSessions], ['power', nvramPowerSession], ['host', nvramHost]]) {
-    if (which !== 'all' && which !== name) continue;
+  for (const [name, f] of [['units', nvramUnits], ['lab', nvramSessions], ['power', nvramPowerSession], ['body', nvramBodySession], ['host', nvramHost]]) {
+    if (which !== name && (which !== 'all' || name === 'body')) continue;
     const r = await f();
     console.log(`S-NVRAM ${name}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

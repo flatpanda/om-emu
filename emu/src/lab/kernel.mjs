@@ -33,7 +33,7 @@ export const SVC = {
 export const E_OK = 0, E_QOVR = -43, E_TMOUT = -50, E_CTX = -25;
 export const TTS = { 1: 'RUN', 2: 'RDY', 4: 'WAI', 8: 'SUS', 0xC: 'WAS', 0x10: 'DMT' };
 export const TCB_STATE = 12, TCB_ID = 16, TCB_SP = 24;
-const TCB_TMO_NODE = 28;
+const TCB_PRI = 8, TCB_TMO_NODE = 28;
 export const TCB_CTSK = 68;
 
 class Idle extends Error {}           // _Idle: control flow out of kernel init
@@ -147,6 +147,8 @@ export class NativeKernel {
   tcb(tid) { return this.hle.sim.u32(this.kcb(204) + 4 * ((tid & 0xFFF) - 1)); }
   state(tid) { return u16(this.hle.sim.read(this.tcb(tid) + TCB_STATE, 2), 0); }
   entry(tid) { const p = this.tcb(tid); return p ? disasm_of(this.hle.sim.u32(p + TCB_CTSK + 8)) : null; }
+  // the task's priority now (chg_pri changes it), where priority() is the one it was created with
+  current_priority(tid) { return u16(this.hle.sim.read(this.tcb(tid) + TCB_PRI, 2), 0); }
   priority(tid) { return u16(this.hle.sim.read(this.tcb(tid) + TCB_CTSK + 12, 2), 0); }
   tasks() {
     const out = new Map(), sim = this.hle.sim;
@@ -215,6 +217,7 @@ export class LabTask {
     // frame in the kernel, in a settle (after its interrupt sources) and where nothing else made a task ready, that runs
     // lab time to the next device event and returns true (false: no such wait); null without the DISPLAY task
     this.idle_time = null;
+    this.wait_ended = null;       // called at the end of each settle and elapse_until (src/lab/appwait.mjs), or null
   }
   tcb(tid) { return this.nk.tcb(tid); }
   state(tid) { return this.nk.state(tid); }
@@ -403,6 +406,7 @@ export class LabTask {
     try { [rc] = this.nk.svc('twai_sem', { d0: this.settle_sem, d1: 0xFFFFFFFF }, null, limit); }
     finally { this.on_idle = previous; this.settling = false; this._settle_current = null; this._wait_end(); }
     if (rc !== E_OK) throw new FirmwareError(`settle: twai_sem = ${rc}`);
+    this.wait_ended?.();
     this.settle_log.push(log);
     return log;
   }
@@ -429,6 +433,7 @@ export class LabTask {
     try { [rc] = this.nk.svc('twai_sem', { d0: this.settle_sem, d1: 0xFFFFFFFF }, null, limit); }
     finally { this.on_idle = previous; this.settling = false; this._settle_current = null; this._wait_end(); }
     if (rc !== E_OK) throw new FirmwareError(`elapse: twai_sem = ${rc}`);
+    this.wait_ended?.();
     this.elapse_log.push([target, log]);
     return log;
   }

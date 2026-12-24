@@ -46,6 +46,9 @@
 //                   both play slots free after the last release; without a release (the firmware's own) two plays
 //                   hold both slots and a third gets none and plays the ring on with no cmd 3 and no stop; and a
 //                   session with --audio off has no port and does not list them
+//                   The 24-bit 96 kHz formats (docs/hle-gaps/4.5.md 4.5.5): the units take the driver's 24-bit
+//                   templates in RX and TX, 2304 bytes in 4 ms, and refuse a 24-bit word paired with a 16-bit one; the
+//                   session plays a 96 kHz 24-bit WAV through the copy task, its samples' upper 16 bits out in order
 //   node emu/test/test_audiohw.mjs [--session]
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
@@ -62,6 +65,9 @@ const FMT04 = 0x0010201f, FMT30 = 0x40;
 // the RX configuration AUD_MAIN's RX open writes on the mode dial's Movie (X, test_moviedial.mjs): +0x04 with the common
 // configuration's bits and bit 25, +0x0c = 0x40 (the template 0x60dbf334's bytes)
 const RFMT04 = 0x0200201f, RFMT0C = 0x40;
+// the 24-bit 96 kHz ones: RX's words as the same open writes them with MODE_AUDIO_QUALITY at 1 (X, test_moviedial.mjs
+// movieHiresSession), TX's by the template 0x60dbf2f4 (D), and the driver's period for them (0x50aab293, 0x50aab2f0, D)
+const RFMT04_24 = 0x1200201f, RFMT0C_24 = 0x50, FMT04_24 = 0x0090201f, FMT30_24 = 0x50, SLOT24 = 2304;
 
 function portTests(ok) {
   {
@@ -161,6 +167,22 @@ function portTests(ok) {
   wr(TX_STATUS, dst); const irqs = p.stats.irqs;
   clock.advance(td + 8 * PERIOD_NS, true);
   ok(!line() && p.stats.irqs === irqs && p.take().length === 0, 'after the empty slot no further interrupt and no sound');
+  // the 24-bit 96 kHz templates: 2304 bytes in 4 ms; the 24-bit +0x04 with the 16-bit +0x30 is no template of the driver's
+  for (const [f30, name] of [[FMT30_24, 's24 stereo 96 kHz'], [0x10, 's24 stereo 96 kHz (direct)']]) {
+    wr(CTRL, 0x11); wr(TX_STATUS, 0x3f); wr(TX_FMT_A, FMT04_24); wr(TX_CTRL, f30);
+    wr(TX_ADDR[0], A0 >>> 4); wr(TX_LEN[0], SLOT24); wr(TX_ADDR[1], 0); wr(TX_LEN[1], 0); wr(TX_STATUS, ARM[0] | ARM[1]); wr(TX_CTRL, f30 | 4); wr(TX_STATUS, S_READY);
+    const t = clock.t;
+    wr(CTRL, 0x31);
+    clock.advance(t + PERIOD_NS - 1, true);
+    const early = p.take().length;
+    clock.advance(t + PERIOD_NS, true);
+    const b = p.take();
+    ok(p.format?.name === name && early === 0 && b.length === 1 && b[0].bytes.length === SLOT24 && b[0].rate === 96000 && b[0].width === 3 && same(b[0].bytes, big.subarray(0, SLOT24)),
+      `the 24-bit template ${name}: 2304 bytes in 4 ms (${p.format?.name}, ${early} early, ${b.map((x) => [x.bytes.length, x.rate, x.width])})`);
+  }
+  wr(CTRL, 0x11); wr(TX_STATUS, 0x3f); wr(TX_CTRL, FMT30 | 4); wr(TX_STATUS, ARM[0]);
+  ok(throwsAs(() => wr(CTRL, 0x31), BUS), 'the 24-bit +0x04 with the 16-bit +0x30 is a bus error');
+  wr(TX_FMT_A, FMT04); wr(TX_STATUS, 0x3f);
   wr(CTRL, 0x11);
   p.scaWrite(0x08, 0x3e0, 4, false); p.scaWrite(0x3b0, 1, 4, false);
   ok(p.scaRead(0x08, 4, false) === 0x3e0 && p.scaRead(0x3b0, 4, false) === 1 && !intc.line[BOARD.audio.sca_irq], 'the SCA page keeps its init\'s writes; its IRQ stays low');
@@ -180,7 +202,7 @@ function chipTests(ok) {
 function sinkTests(ok) {
   const blocks = [];
   const port = { take: () => blocks.splice(0) };
-  const block = (t, v) => ({ t_ns: t, rate: 48000, channels: 2, bytes: new Uint8Array(new Int16Array(384).fill(v).buffer) });
+  const block = (t, v) => ({ t_ns: t, rate: 48000, channels: 2, width: 2, bytes: new Uint8Array(new Int16Array(384).fill(v).buffer) });
   const out = new AudioOut(), hw = new AudioHw({ lab: { sim: { m: { devices: { audio: port } } } }, audio: out });
   blocks.push(block(0, 1), block(PERIOD_NS, 2), block(3 * PERIOD_NS, 3));
   hw.drain();
@@ -191,6 +213,10 @@ function sinkTests(ok) {
   blocks.push(block(0, 1));
   quiet.drain();
   ok(quiet.unplayed === 192 && quiet.events === 0, 'without an audio output nothing is emitted, the frames are counted');
+  blocks.push({ t_ns: 0, rate: 96000, channels: 2, width: 3, bytes: Uint8Array.of(0xff, 0x34, 0x12, 0x01, 0x00, 0x80, 0x80, 0xff, 0xff, 0x00, 0xff, 0x7f) });
+  hw.drain();
+  const e24 = out.take();
+  ok(e24?.length === 1 && e24[0].rate === 96000 && e24[0].frames === 2 && JSON.stringify([...e24[0].samples]) === '[4660,-32768,-1,32767]', `a 24-bit slot goes out as its samples' upper 16 bits: ${JSON.stringify(e24?.map((e) => [e.rate, e.frames, [...e.samples]]))}`);
 }
 
 // RX (A-AUDIO-2): the RX open's words, a start, the slots recorded as silence, the ISR's write-back and re-arm
@@ -268,9 +294,21 @@ function rxTests(ok) {
   wr(RX_ADDR[0], A >>> 4); wr(RX_ADDR[1], B >>> 4); wr(RX_STATUS, RX_ARM[0] | RX_ARM[1]);
   wr(RX_CTRL, 0x20 | 4);
   ok(throwsAs(() => wr(CTRL, 0x51), BUS), 'an RX start with another RX configuration (+0x0c bits 3..6) is a bus error');
-  wr(RX_CTRL, RFMT0C | 4); wr(RX_FMT_A, 0x1200201f);
-  ok(throwsAs(() => wr(CTRL, 0x51), BUS), 'an RX start with another RX configuration (+0x04 bits 25..29 = 0x09, the 24-bit template 0x60dbf34c\'s) is a bus error');
-  wr(RX_FMT_A, RFMT04);
+  for (const [f04, f0c, what] of [[RFMT04_24, RFMT0C, 'the 24-bit +0x04 with the 16-bit +0x0c'], [RFMT04, RFMT0C_24, 'the 16-bit +0x04 with the 24-bit +0x0c'], [0x2200201f, RFMT0C, '+0x04 bits 25..29 = 0x11']]) {
+    wr(RX_FMT_A, f04); wr(RX_CTRL, f0c | 4);
+    ok(throwsAs(() => wr(CTRL, 0x51), BUS), `an RX start with ${what} is a bus error`);
+  }
+  // the 24-bit template 0x60dbf34c: 96 kHz, 3 bytes a sample, the driver's 2304-byte period in 4 ms
+  m.dbgWrite(A, new Uint8Array(2 * SLOT24).fill(0x5a));
+  wr(RX_FMT_A, RFMT04_24); wr(RX_CTRL, RFMT0C_24 | 4); wr(RX_ADDR[1], (A + SLOT24) >>> 4); wr(RX_LEN[0], SLOT24); wr(RX_LEN[1], SLOT24); wr(RX_STATUS, RX_ARM[0] | RX_ARM[1]);
+  const t5 = clock.t;
+  wr(CTRL, 0x51);
+  clock.advance(t5 + PERIOD_NS - 1, true);
+  const early = rd(RX_STATUS);
+  clock.advance(t5 + PERIOD_NS, true);
+  ok(p.rxFormat?.rate === 96000 && p.rxFormat.bytes === 3 && early === 0 && rd(RX_STATUS) === R_DONE[0] && m.dbgRead(A, SLOT24).every((v) => v === 0) && m.dbgRead(A + SLOT24, SLOT24).every((v) => v === 0x5a),
+    `the 24-bit RX template records 2304 bytes in 4 ms (${p.rxFormat?.name}, status 0x${early.toString(16)} then 0x${rd(RX_STATUS).toString(16)})`);
+  wr(CTRL, 0x11); wr(RX_STATUS, 0xf); wr(RX_FMT_A, RFMT04); wr(RX_CTRL, RFMT0C | 4); wr(RX_ADDR[1], B >>> 4); wr(RX_LEN[0], SLOT); wr(RX_LEN[1], SLOT);
   for (const [what, fn] of [['an RX arm outside memory', () => { wr(RX_ADDR[0], 0x01000000); wr(RX_STATUS, RX_ARM[0]); }], ['another +0x20 bit', () => wr(RX_STATUS, 0x10)],
     ['a halfword +0x20 write', () => wr(RX_STATUS, 0, 2)]]) ok(throwsAs(fn, BUS), `${what} is a bus error`);
 }
@@ -378,6 +416,15 @@ const WAV_AT = 0xA4000040;                 // UI_OUT's sound buffer 0xa4000000 (
 const SEQ = { 0x50AAC292: 'aud_seq_play', 0x50AAC5A2: 'play start', 0x50AA8D9B: 'TX open', 0x50AAD28A: 'flag 0xed', 0x50AA8E9A: 'TX start' };
 const DTQ_POST = 0x50A644AE, COPY_MEMCPY = 0x50AA7439, GAIN = 0x50AA8A63, ISR = 0x50AA90E2, PERIOD_CB = 0x50AAD2A0, COPY_CMD3 = 0x50AA79E6;
 
+// a 96 kHz 24-bit stereo WAV of `frames` frames, and its samples' upper 16 bits
+function labWav24(frames) {
+  const data = new Uint8Array(frames * 6), pcm = new Int16Array(frames * 2);
+  for (let i = 0; i < 2 * frames; i++) { const v = Math.round(2000000 * Math.sin(2 * Math.PI * (i & 1 ? 1500 : 1000) * (i >> 1) / 96000)); data[3 * i] = v; data[3 * i + 1] = v >> 8; data[3 * i + 2] = v >> 16; pcm[i] = v >> 8; }
+  const wav = new Uint8Array(44 + data.length), dv = new DataView(wav.buffer);
+  wav.set(labWav(0).wav); wav.set(data, 44);
+  dv.setUint32(4, 36 + data.length, true); dv.setUint32(24, 96000, true); dv.setUint32(28, 96000 * 6, true); dv.setUint16(32, 6, true); dv.setUint16(34, 24, true); dv.setUint32(40, data.length, true);
+  return { wav, pcm };
+}
 // a 48 kHz 16-bit stereo WAV of `frames` frames: two tones, lab-made
 export function labWav(frames) {
   const pcm = new Int16Array(frames * 2);
@@ -521,6 +568,16 @@ export async function audioHwSession() {
   }
   const rel = release(3);
   ok(rel.every((x) => x >= 0) && slotsUsed() === 0 && slotFree().every(Boolean), `the last release frees both play slots: count ${slotsUsed()}, free ${JSON.stringify(slotFree())}`);
+  // a 96 kHz 24-bit WAV of the same length: the driver's 24-bit template and its 2304-byte periods
+  {
+    const w24 = labWav24(2 * FRAMES);
+    sim.write(WAV_AT, w24.wav); sim.write(DESC + 8, new Uint8Array(new Uint32Array([w24.wav.length]).buffer));
+    const b0 = port.stats.bytes, p = playOnce('24-bit', true), r = release('24-bit');
+    ok(p.r.every((x) => x === 0) && r.every((x) => x >= 0) && port.status().format === 's24 stereo 96 kHz' && p.slots === FRAMES / 192 && port.stats.bytes - b0 === p.slots * SLOT24 && p.stops === 1 && p.under === 0 && p.idle,
+      `a 96 kHz 24-bit WAV plays in ${p.slots} slots of ${(port.stats.bytes - b0) / p.slots} bytes, one stop, no underrun: ${JSON.stringify(port.status())}`);
+    ok(p.got.length === w24.pcm.length && p.got.every((v, i) => v === w24.pcm[i]), `its samples' upper 16 bits come out in order: ${p.got.length} of ${w24.pcm.length}`);
+    sim.write(WAV_AT, wav); sim.write(DESC + 8, new Uint8Array(new Uint32Array([wav.length]).buffer));
+  }
   // without the release (the firmware's own, X): each cmd 0x41 takes a slot, and the third finds both held;
   // aud_seq_play then returns 0 with no slot (0x50aac463), the play start runs the port anyway and nothing ends it
   const leak = [playOnce('leak 1', true), playOnce('leak 2', false)];

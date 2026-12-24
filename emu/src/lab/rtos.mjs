@@ -40,7 +40,7 @@ export class Kernel {
   _sync_native() {
     if (this.intc !== null) {
       const log = this.intc.sync();
-      this._delivered.push(...log.slice(this._native_seen));
+      for (let i = this._native_seen; i < log.length; i++) this._delivered.push(log[i]);   // (a spread's length is bounded)
       this._native_seen = log.length;
     }
   }

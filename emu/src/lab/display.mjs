@@ -6,6 +6,7 @@
 // write_png / write_outputs need zlib and a file system: checks/lib/png.mjs (node), handed to src as env.writeOutputs.
 // Addresses are disassembly notation (0x50000000 + body offset) unless marked run-time.
 import { A, MODEL, MODEL_INFO, IMAGE_BASE, fact, refuseUnmapped } from '../fw/model.mjs';
+import { areaOn } from './lvarea.mjs';
 import { BOARD } from '../fw/board.mjs';
 import * as IRQ from './irq.mjs';
 import { OsdLab, OSD_DEFAULTS } from './osd.mjs';
@@ -32,7 +33,7 @@ export const VSC_OUTBLOCK = LATER ? null : 0x9BB98000;
 export const OUTPUT = 0x89000000, DEBUG = 0x89800000, DOORBELL = 0x89810000, STUB = 0x89900000, DOORBELL_STUB = A(0xA2100400);
 export const CMD_ADVANCE = 1, CMD_RUN_TO_FRAME = 2, CMD_COMPOSE = 3, CMD_CLEAR = 4, CMD_RUN_TO_EVENT = 5;
 export const DBG_ERR_TOTAL = 0x08, DBG_NOTE_TOTAL = 0x0C, DBG_T = 0x10, DBG_LAST_RESULT = 0x1C, DBG_ARG0 = 0x20;
-export const DBG_EVENT_SOURCES = 0x30, DBG_HIST_ZERO_READS = 0x34, DBG_HIST_ASSUMED = 0x38, DBG_HIST_KEPT_READS = 0x3C, DBG_CHAN = 0x40, DBG_HDR = 0x100, DBG_LEVEL_ASSUMED = 0x140, DBG_PLANE = 0x180, DBG_ERR_RING = 0x400, DBG_NOTE_RING = 0x1000;
+export const DBG_EVENT_SOURCES = 0x30, DBG_HIST_ZERO_READS = 0x34, DBG_HIST_ASSUMED = 0x38, DBG_HIST_KEPT_READS = 0x3C, DBG_CHAN = 0x40, DBG_HDR = 0x100, DBG_LEVEL_ASSUMED = 0x140, DBG_HILIGHT_OFF = 0x144, DBG_HILIGHT_ON = 0x148, DBG_PLANE = 0x180, DBG_ERR_RING = 0x400, DBG_NOTE_RING = 0x1000;
 export const CH_ASSUME = 0x38, CH_VIEW = 0x39, DBG_FLAGS = 0x4000, DBG_FLAGS_SIZE = 0x1400, ERR_SLOTS = 64, NOTE_SLOTS = 512;
 export const ERRORS = ['NONE', 'REG_UNKNOWN', 'WIDTH', 'MIRROR_WRITE', 'MIRROR_LIVE', 'RO_WRITE', 'DEBUG_CPU_WRITE',
   'DOORBELL', 'NOT_LATCHED', 'FIELD_MODE', 'WINDOW', 'MIX_UNOBSERVED', 'PLANC_UNOBSERVED', 'FMT_UNMODELLED',
@@ -63,9 +64,11 @@ export function deviceMask(device) {
   if (mask === null) throw new FirmwareError(`${device}: this body's through permit, IMG fit and palette request take no device mask (E143's THROUGH_PERMIT, IMG_FIT and PALETTE_RESEND have no counterpart of that form here; src/lab/display.mjs DEVICE)`);
   return mask;
 }
+// the VSC channel of a device's composite and attach, channel 0 for 'hdmi' (which DEVICE, the panels' table, has not)
+const channelOf = (device) => (device === 'hdmi' ? HDMI_CHANNEL : lookup(DEVICE, device).channel);
 export const PERIODS_US = [16683, 20000, 10000, 8341];
 // E143's HDMI channel and its format table's period and vertical-total getters (docs/hle-gaps/4.9.md 4.9; D)
-export const HDMI_CHANNEL = 0, HDMI_MASK = 0xFF000004, HDMI_PERIOD_FN = A(0x501D5996), HDMI_VTOTAL_FN = A(0x501D5A67);
+export const HDMI_CHANNEL = 0, HDMI_MASK = 0xFF000004, HDMI_TYPE = 4, HDMI_PERIOD_FN = A(0x501D5996), HDMI_VTOTAL_FN = A(0x501D5A67);
 // a getter's form: `and 0xff000000,d0; lsr 24,d0; mul 80,d0; add table,d0; mov d0,a0; mov (field,a0),d0` (fc e0 00 00 00
 // ff, f8 c4 18, f9 14 50, fc c0 imm32, f1 e0, f8 00 field), the period's field 4, the vertical total's 40 (E143; E146
 // 0x501dba41 / 0x501dbb12, E147 0x501e339e / 0x501e346f, the same form, D)
@@ -167,11 +170,18 @@ export const MM_BANK_TABLE = A(0x606DC498), MM_BANKS = 0x77;
 // ---- live view through the firmware's own API (M7)
 export const TH_API = A(0x501C3F4D), THROUGH_PERMIT = A(0x501C40D0), PERMIT_WORD = A(0xA32DB3A8), OPENED_WORD = A(0xA32DB39C);
 export const IMG_STATE = A(0xA32DB480), CTRL_FIELD_BYTE = A(0xA32DDD3C), CMM_STATE_BYTE = A(0xA32DDB81), MM_ADDRESS = A(0x50534DD1);
+// the state's bytes per channel, what the request has less than E143's before its coordinates and whether they name the
+// element's size (fact display.through, src/fw/facts.mjs throughApi; without it E143's)
+const THROUGH = fact('display.through', null) ?? { stride: 3112, cut: 0, area: true };
+export const IMG_STATE_STRIDE = THROUGH.stride;
 export const BUS_WINDOW = A(0x50036DA4), BUS_RESTORE = A(0x50036D95), BUS_WINDOW_REG = 0x98100058, BUS_SEGMENT = 0x08000000;
 export const LV_BANK_TABLE = A(0x602C2D61);
-export const LV_BANKS = new Map([[0x0A, [0x98D4D800, 0x16F0800, 5]], [0x18, [0x98D4D800, 0x16F0800, 5]],
-  [0x0E, [0x95F6C800, 0x16F0800, 2]], [0x75, [0xEE087500, 0x16F0800, 5]]]);   // table order 0a, 18, 0e, 75
-export const LV_FROM_AREA = [5568, 2160];
+// MM's live-view banks, bank -> [base, size, count]: 0x0A the body's own (board fact lv_bank, src/fw/facts.mjs lvBank);
+// the other three E143's (the table LV_BANK_TABLE, order 0a, 18, 0e, 75; E146's and E147's are not read), which only
+// checks/check_liveview.mjs uses
+export const LV_BANKS = new Map([[0x0A, [BOARD.lv_bank.base, BOARD.lv_bank.size, BOARD.lv_bank.count]],
+  ...(BOARD.vsc.kind === 1 ? [[0x18, [0x98D4D800, 0x16F0800, 5]], [0x0E, [0x95F6C800, 0x16F0800, 2]], [0x75, [0xEE087500, 0x16F0800, 5]]] : [])]);
+export const LV_FROM_AREA = BOARD.lv_bank.area;
 export const LV_STRIDE = 2 * LV_FROM_AREA[0];
 // S-K3IMG (kind 3, the E118 family): the lab's own live-view buffer in the scene bank's element, which the lab's IMG1
 // attach (DisplayLab.live_view_k3) shows: 1920 x 1080 YC422 rows, so the scene's 1620 x 1080 fits from x 0, y 0
@@ -179,10 +189,12 @@ const LV_FROM_AREA_K3 = [1920, 1080], LV_STRIDE_K3 = 2 * LV_FROM_AREA_K3[0];
 export const TH_REQUEST_SIZE = 224;
 export const MM_UNALLOCATED = new Map([[0x08010004, 'MM handle -> address: bank element not allocated in the lab (observed, not decoded)'],
   [0x08010005, 'MM handle -> address: bank element not allocated in the lab (observed, not decoded)']]);
-export const A19_BIT = 4, A20_BIT = 8, A_VSCHIST3_BIT = 16, A_EVFLEVEL_BIT = 32;
+export const A19_BIT = 4, A20_BIT = 8, A_VSCHIST3_BIT = 16, A_EVFLEVEL_BIT = 32, A_HILIGHT_OFF_BIT = 64, A_HILIGHT_ON_BIT = 128;
 export const OPT_IN = { A15: 'CTRL3 = 0x41, as left by the live-view setup (0x501e04b7(ch, 0) ORs 0x40 into the v1.9 value 1 in progressive scan), does not change the composite of the latched bank',
   A19: 'IMG3 with format 2 and PLANC 0x1000, 0x1100 or 0x1074 (bit 12, the format setter\'s per-pixel alpha bit, with the level field at 0, at A7\'s full 128 or at 58, the EVF face layer\'s transmittance 70 that api_disp 0x503e69b8 sets under camapp 3; the face/AF frame plane CPU 3\'s DISP_FRAME draws, A(0x501dcb1a) setup) is rows of 8-bit indices, nearest-neighbour scaled by its resize steps (output pixel i of row j takes source column floor(i * sh / 4096) of source row floor(j * sv / uv): one per pixel on the TFT, each twice on the EVF, sh = sv = 2048); index 0 leaves the pixel below, 1..7 replace it with the YCbCr word at +0xD00 + 4 * index (Cr << 16 | Cb << 8 | Y, as the channel setup A(0x501db1b4) converts the frame colours of A(0x51016e3e)); +0xD00..+0xD1C then do not change the composite otherwise',
-  A20: 'HILIGHT1 (+0x5D0) written 0 shows what HILIGHT1 unwritten shows (A13): highlight and zebra off; its setters only read-modify-write bit 0 and bits 0x330 (D)',
+  A20: 'HILIGHT1 (+0x5D0) written 0 shows what HILIGHT1 unwritten shows (A13): highlight and shadow off; its setters only read-modify-write bit 0 (the layer) and bits 0x330 (the two modes) (D)',
+  'A-HILIGHT-1': 'the highlight unit\'s registers HIAREA1-3, HIBC and HILIGHT2-4 leave the composite unchanged while HILIGHT1 is written 0, the highlight\'s and the shadow\'s mode off: DISPLAY cmd 7 writes them before cmd 8 sets a mode, and the end, cmd 8 with both modes off, leaves them written (D: A(0x501e1ac2), A(0x501e1b8f)); that the chip looks at none of them then is I',
+  'A-HILIGHT-2': 'the highlight unit on (HILIGHT1 [9:8] the highlight\'s and [5:4] the shadow\'s mode: 1 steady, 2 blinking), its registers in the forms of their writers: inside HIAREA the IMG1 pixels whose Y is at or above the highlight\'s level (HILIGHT2 [15:8], 192 + the byte / 4) show HILIGHT3\'s colour and those at or below the shadow\'s ([7:0] / 4) HILIGHT4\'s, under the planes above; a blinking mode shows them for HIBC frames of the channel\'s count and not for the next HIBC (D: the modes, the levels, the colours, the period; I: Y as the level compared, the whole replacement, the layer 0 as IMG1, the blink\'s phase)',
   'A-VSCHIST-3': 'the histogram unit\'s registers (HIST1, HISTAREA1-3, HIST2, HIST3) written in the forms of their only writers (the set-up A(0x501e127f), A(0x501e1488), the start A(0x501e14a4)) leave the mixer output unchanged: the unit is a measurement the CPU reads back (bins at +0x4000) and the histogram shown is drawn by CPU 2 into a GUI layer from them (D, X); that the unit adds nothing to the output is I',
   'A-EVFLEVEL-1': 'on the EVF (channel 1) an OSD plane whose PLANC is 2 x a level below 128 of the EVF level table A(0x602ae4b4) (126 .. 38: the brightness steps\' OSD levels, 101 at +-0 and 89 the menu\'s dim among them) shows its palette colours scaled toward black by level / 128, each pixel still blended by its own tra: the level is the OSD\'s own brightness, not its opacity (I: only the EVF\'s brightness path writes it, trading it against the panel\'s byte; the TFT\'s brightness writes none; DISPLAY cmd 5 / 6 name the IMG field a transmittance); any other level, plane or channel stays PLANC_UNOBSERVED' };
 // ASSUMPTIONS and STAND_INS_M8: the texts write_outputs records (checks/lib/png.mjs)
@@ -199,7 +211,7 @@ export const ASSUMPTIONS = {
   "A10": "frame period from the firmware period word; OlyTaSS argument in ms",
   "A11": "O1BC..O3BC/IMG2BC/IMG3BC = 0x10F (the TFT/EVF open value) does not change the mixer output",
   "A12": "channel 2 IMG1 vertical step RSZ4 is in 1/8192 (all other planes and channels 1/4096)",
-  "A13": "registers the model does not read do not change the mixer output in the state the v1.9 TFT/EVF paths leave them in: CTRL2/CTRL3, SRAM1/SRAM3, VIDEOAREA3, HDLY, LPF at their v1.9 values, and the 245 registers those paths never write (AREA3, HIST/PEAK/HIAREA, HIBC, COLMAT, HILIGHT, PEAK2-14, TEST1, CMM, ZEBRA, 8MSK, NV*, YCEXT, OSDTAEN, MONDMA, CTRL1, ...) unwritten (FEATURE_UNOBSERVED otherwise); the 142 registers they write with values not checked are listed in spec section 7",
+  "A13": "registers the model does not read do not change the mixer output in the state the v1.9 TFT/EVF paths leave them in: CTRL2/CTRL3, SRAM1/SRAM3, VIDEOAREA3, HDLY, LPF at their v1.9 values, and the 245 registers those paths never write (AREA3, HIST/PEAK/HIAREA, HIBC, COLMAT, HILIGHT, PEAK2-14, TEST1, CMM, ZEBRA, 8MSK, NV*, YCEXT, OSDTAEN, MONDMA, CTRL1, ...) unwritten (FEATURE_UNOBSERVED otherwise; IMG2AREA3 = 0 under progressive scan passes, the copy 0x501e2484 makes of the unwritten IMG1AREA3); the 142 registers they write with values not checked are listed in spec section 7",
   "A14": "the composite is the mixer output before YGAIN/KNEE/ROT/RGBCNV/CRM/GAM/YCCNV/SETUP/YCCLIP/YCLPF (placed after the mixer by register order only); EVF programs non-identity KNEE/ROT",
   "A16": "VSC and OSD-engine DMA addresses are bus addresses in one flat space (om1.bus): bus 0xa0000000 + n = DRAM offset n (the CPU uncached view), the live-view bank ranges of table 0x602c2d61 are memory, any other bus address is DMA_RANGE",
   "A17": "CPU 0xb8000000..0xbfffffff shows bus segment (byte 3 of 0x98100058) << 27; bytes 0..2 only 14 15 16; reset 0x17161514 (the value 0x50036d95 restores)",
@@ -215,9 +227,30 @@ export const IMG_EDGE_REASONS = new Map([[1, 'plane not attached by a recorded a
   [2, 'steps, area, DMA address/stride/bursts, start position or format changed since the attach'],
   [3, 'a fetched column/row (second tap at the last column/row included) lies past the loaded frame'],
   [4, 'latched address/stride do not map onto the loaded frame']]);
-export const IMG_STEP_REGS = ['IMG1RSZ1', 'IMG1RSZ2', 'IMG1RSZ4', 'IMG1AREA1', 'IMG1AREA2', 'IMG1DMASADR', 'IMG1DMALD', 'IMG1DMABN', 'IMGDMASPOS', 'IMG1FMT'];
+// (kind 2: the same words under its names, with AREA3 the plane's height, a byte address in DMA9, the stride and the
+// bursts in 64 bytes in DMA15 and DMA21, the start position in DMA27 and the format and level in IMGPLANE1;
+// src/dev/vsccompose2.mjs 'IMG plane p in format 0')
+export const IMG_STEP_REGS = GEN2 ? ['RSZ1', 'RSZ2', 'RSZ4', 'AREA1', 'AREA3', 'DMA9', 'DMA15', 'DMA21', 'DMA27', 'IMGPLANE1', 'AREA2']
+  : ['IMG1RSZ1', 'IMG1RSZ2', 'IMG1RSZ4', 'IMG1AREA1', 'IMG1AREA2', 'IMG1DMASADR', 'IMG1DMALD', 'IMG1DMABN', 'IMGDMASPOS', 'IMG1FMT'];
 export const LV_SCALED = { tft: [[1620, 1080], [900, 600], [0, 0]], evf: [[1620, 1080], [1600, 1066], [0, 67]] };
-export const LV_SCALED_CROP = [1984, 540];
+// The scene's place in the bank's element: its middle, x to the nearest 64 pixels (E143 [1984, 540]; [1280, 540] in 4128 x
+// 2160, [128, 0] in 1920 x 1080)
+export const LV_SCALED_CROP = [64 * Math.round((LV_FROM_AREA[0] - LV_SCALED.tft[0][0]) / 128), (LV_FROM_AREA[1] - LV_SCALED.tft[0][1]) / 2];
+
+// A request's bytes in a build's layout {cut, area}: `cut` bytes less than E143's before the coordinates, and from_area not
+// among them where `area` is false (the bytes before the coordinates and the two fields after are 0 in every request
+// the lab makes there)
+export function packThRequest(q, { cut, area }) {
+  const r = new Uint8Array(TH_REQUEST_SIZE), at = 40 - cut, after = area ? at : at - 4;
+  r.set(pack('<IIIII', q.device_type >>> 0, q.address, q.c_address, q.layer_format, q.resize), 0);
+  r.set([q.lut_onoff, q.prm_pic_mode, q.input_color_space, q.output_color_space, q.output_bit_width], 21);
+  r.set(pack('<4H', ...q.from_coordinate, ...q.from_area), at);
+  r.set(pack('<6H', ...q.from_target, ...q.to_target, ...q.to_coordinate), after + 8);
+  r.set(pack('<5H', ...q.fit_coordinate, ...q.fit_size), after + 20);
+  r.set(pack('<Ih', q.egpk_exec, q.egpk_sv), after + 32);
+  r.set(pack('<IB', q.zebra_prm, q.drange_ptn), 216);
+  return r;
+}
 
 // The 224-byte request of the through-image API 0x501c3f4d (ThRequest: fields in this order,
 // pack, rec_view, scaled, replace(); shown as its fields in this order).
@@ -238,16 +271,7 @@ export class ThRequest {
   // a copy with the fields of f replaced: the constructor validates f's keys and copies every array field
   replace(f) { return new ThRequest(this.device_type, this.address, { ...this.toJSON(), ...f }); }
   toJSON() { return Object.fromEntries(TH_FIELDS.map((k) => [k, this[k]])); }
-  pack() {
-    const r = new Uint8Array(TH_REQUEST_SIZE);
-    r.set(pack('<IIIII', this.device_type >>> 0, this.address, this.c_address, this.layer_format, this.resize), 0);
-    r.set([this.lut_onoff, this.prm_pic_mode, this.input_color_space, this.output_color_space, this.output_bit_width], 21);
-    r.set(pack('<10H', ...this.from_coordinate, ...this.from_area, ...this.from_target, ...this.to_target, ...this.to_coordinate), 40);
-    r.set(pack('<5H', ...this.fit_coordinate, ...this.fit_size), 60);
-    r.set(pack('<Ih', this.egpk_exec, this.egpk_sv), 72);
-    r.set(pack('<IB', this.zebra_prm, this.drange_ptn), 216);
-    return r;
-  }
+  pack() { return packThRequest(this, THROUGH); }
   // rec_misc 0x5054c1ad's request (centre, size, aspect code; E = 0xFFFE)
   static rec_view(mask, address, centre, size, aspect, area = LV_FROM_AREA) {
     const E = 0xFFFE, [cx, cy] = centre, [w, h] = size;
@@ -388,6 +412,10 @@ export class VscDebug {
   hist_assumed() { return this.u32(DBG_HIST_ASSUMED); }
   // the composites that drew an EVF OSD plane at a level of its table (A-EVFLEVEL-1, src/dev/vsccompose.mjs)
   level_assumed() { return this.u32(DBG_LEVEL_ASSUMED); }
+  // the composites with the highlight unit set up and off (A-HILIGHT-1, src/dev/vsccompose.mjs)
+  hilight_off() { return this.u32(DBG_HILIGHT_OFF); }
+  // the composites with the unit on, drawn (A-HILIGHT-2)
+  hilight_on() { return this.u32(DBG_HILIGHT_ON); }
   irq_line(c) { return this.u32(DBG_CHAN + 0x40 * c + 0x10); }
   set_line_ns(c, value) { this.sim.word(DEBUG + DBG_CHAN + 0x40 * c + 0x14, value); }
   // kind 2: the line time of the channel's EVF bank (SYNC8; set_line_ns gives the SYNC2 bank's); the channel runs from
@@ -1238,9 +1266,10 @@ export class DisplayLab extends OsdLab {
   // Read (data null) or write `rows` rows of n bytes at bus base + r * stride, mapping the window once per 128 MiB
   // segment with the firmware's own functions.
   bus_rows(base, stride, n, rows, data = null) {
-    // kind 3: the MM element's address is DRAM in the bus space itself, with no window to map (the kind-3 bodies place no
-    // BUS_WINDOW, docs/hle-gaps/4.9.md 4.9.4); the rows go through the bus device
-    if (K3) {
+    // kinds 2 and 3: no BUS_WINDOW to map the element with (the kind-3 bodies place none, docs/hle-gaps/4.9.md 4.9.4; the
+    // E144 family has no function that sets the window alone, src/fw/overrides-E144.mjs 0x50036da4): the rows go through
+    // the bus device
+    if (LATER) {
       const bus = this.sim.m.devices.bus;
       if (!bus.span(base, (rows - 1) * stride + n)) throw new FirmwareError(`bus_rows: ${h8(base)} is not in the bus's memory`);
       if (data !== null) { data.forEach((row, r) => bus.write(base + r * stride, row)); return []; }
@@ -1304,12 +1333,14 @@ export class DisplayLab extends OsdLab {
     this.img = { width, height, base, stride, sha256: this._sha(rows), bus: true, bank, element, crop: [x, y], address, loaded_ns: this.lab_time() };
     return address;
   }
+  // The device's through permit as 0x501c41a5 reads it: (0xa32db3a8 & mask) != 0 (not kind 3's, which takes no mask)
+  through_permitted(device) { return !!(this.sim.u32(PERMIT_WORD) & deviceMask(device)); }
   // Native 0x501c40d0(d0 = mask, d1 = on): the through permit the TH API checks (0x501c41a5).
   // Kind 3: none (null); its permit takes no device mask (DEVICE's note) and the lab's IMG1 attach (live_view_k3) does not
   // go through the TH API that checks it.
   through_permit(device, on) {
     if (K3) return null;
-    const mask = deviceMask(device);
+    const mask = device === 'hdmi' ? HDMI_TYPE : deviceMask(device);
     this.step(`through permit 0x501c40d0(mask ${mask}, ${on})`, () => this.call(THROUGH_PERMIT, { d0: mask, d1: on }));
     const word = this.sim.u32(PERMIT_WORD);
     if (!!(word & mask) !== !!on) throw new FirmwareError(`through permit ${h8(PERMIT_WORD)} = 0x${word.toString(16)} after 0x501c40d0(${mask}, ${on})`);
@@ -1356,11 +1387,16 @@ export class DisplayLab extends OsdLab {
   // Native call of the through-image API 0x501c3f4d with `request` (ThRequest) in harness memory; records the attach
   // for the A6 guard when the firmware stored this request's start address as the channel's img[0]. Returns the
   // registers it changed in both banks.
-  live_view(device, request, allow_errors = [], allow_errlog = []) {
-    const c = lookup(DEVICE, device).channel;
+  // nested: called while the DISPLAY task or another lab call runs (play.mjs hist_message): on the free nested-run slot, and
+  // not as a step of its own, so what it logs is the running step's
+  live_view(device, request, allow_errors = [], allow_errlog = [], nested = false) {
+    const c = channelOf(device);
+    if (nested && this.call_depth && this.depth >= TASK_STACKS.length) throw new IndexError('live_view: no free nested-run slot');
+    const slot = nested && this.call_depth ? [TASK_CALLERS[this.depth], TASK_STACKS[this.depth]] : null;
     const before = [this.vsc.bank(c), this.vsc.bank(c, true)];
     const address = this.alloc(request.pack(), 16);
-    this.step(`live-view API 0x501c3f4d (TH) on ${device}`, () => this.call(TH_API, { a0: address }, null, null, 20000), allow_errors, allow_errlog);
+    const send = () => this.call(TH_API, { a0: address }, null, null, 20000, null, slot);
+    if (nested) send(); else this.step(`live-view API 0x501c3f4d (TH) on ${device}`, send, allow_errors, allow_errlog);
     const after = [this.vsc.bank(c), this.vsc.bank(c, true)];
     const changed = before.map((b, i) => {
       const out = new Map();
@@ -1369,12 +1405,29 @@ export class DisplayLab extends OsdLab {
     });
     const [x, y] = request.from_coordinate;
     const start = (request.address + y * 2 * request.from_area[0] + 2 * (x & ~1)) >>> 0;
-    const img0 = this.sim.u32(IMG_STATE + 3112 * c);
+    const img0 = this.sim.u32(IMG_STATE + IMG_STATE_STRIDE * c);
     if (img0 === start && request.address) {
       this.img_attach.set(c, { regs: this.img_steps(c), src: [...request.from_target], base: start, stride: 2 * request.from_area[0], path: 'TH', frame: this._frame_rect() });
       this.img_path = 'level 4: live-view API 0x501c3f4d';
     }
     return { written: changed[0], mirror: changed[1], img0, request: address, start };
+  }
+  // The scaled request's source, size and place on the device's panel (H-REQ): LV_SCALED on kind 1. On kind 2 the panels
+  // differ per body (720 x 480, 1024 x 768; 1440 x 480 on E145, 960 x 480 on E129 and E132, whose pixels are not square),
+  // so the largest picture of the source's aspect in the channel's view (AREA22 and AREA24, as its open wrote them),
+  // centred, in even pixels. A panel pixel's shape is its OSD planes' steps, the canvas's pixels it covers each way (I:
+  // the GUI draws its canvas in square pixels)
+  lv_scaled(device) {
+    const fixed = lookup(LV_SCALED, device), [src] = fixed;
+    return GEN2 ? [src, ...this.panel_fit(device, src)] : fixed;
+  }
+  // [size, at] of a picture's aspect ratio, src [w, h], on the whole display: the largest rectangle, even, in the middle
+  panel_fit(device, src) {
+    if (!GEN2) { const { size, at } = areaOn({ size: src }, MODEL_INFO.panels[device]); return [size, at]; }
+    const base = VSC_CHANNEL[lookup(DEVICE, device).channel], vw = this.sim.u32(base + 0x0F8) & 0xFFFF, vh = this.sim.u32(base + 0x100) & 0xFFFF;
+    const [sh, sv] = this.vsc.osd_steps(lookup(DEVICE, device).channel) ?? [1, 1], aspect = (src[0] * sv) / (src[1] * sh);
+    const w = Math.min(vw, Math.floor(vh * aspect) & ~1), h = Math.min(vh, Math.floor(vw / aspect) & ~1);
+    return [[w, h], [(vw - w) >> 1, (vh - h) >> 1]];
   }
   _frame_rect() {
     if (!this.img) return null;
@@ -1421,7 +1474,8 @@ export class DisplayLab extends OsdLab {
     if ((rsz1 & 1) || ((rsz1 & 0x10) && rsz4 !== unit)) return null;
     const at = sadr * 16, stride = (dmald >>> 3) * 128;
     // the newest decode and the newest frame fill that hold IMG1's address: the newer of the two wrote it last
-    const fd = frames.findLast((f) => at >= f.dst && at < f.dst + f.dst_height * f.pitch);
+    // (a column of theirs: the scene's crop lies in a decode's rows, right of its columns, X: 4.9.9)
+    const fd = frames.findLast((f) => at >= f.dst && at < f.dst + f.dst_height * f.pitch && (at - f.dst) % f.pitch < 2 * f.dst_width);
     const fills = this.img_filled ? this.img_filled() : [];
     const ff = fills.findLast((f) => f.mode === 5 && at >= f.dst && at < f.dst + f.rows * f.pitch && (at - f.dst) % f.pitch < f.bytes);
     if (fd && !(ff && ff.t_ns > fd.t_ns)) return fd.pitch === stride ? { regs, src: [fd.dst_width, fd.dst_height], base: fd.dst, stride: fd.pitch, path: 'decode' } : null;
@@ -1432,7 +1486,7 @@ export class DisplayLab extends OsdLab {
     return { regs, src: [ff.bytes >> 1, ff.rows], base: ff.dst, stride: ff.pitch, path: 'fill' };
   }
   img_steps(c, mirror = false) {
-    const flags = this.vsc.flags(c, mirror ? 'm' : 'w'), base = VSC_CHANNEL[c] + (mirror ? 0x2000 : 0);
+    const flags = this.vsc.flags(c, mirror ? 'm' : 'w'), base = VSC_CHANNEL[c] + (mirror ? (GEN2 ? 0x400 : 0x2000) : 0);
     return IMG_STEP_REGS.map((n) => { const off = this.vsc.offsets.get(n); return flags[off >> 2] ? this.sim.u32(base + off) : null; });
   }
   // The TH attach's source = from_target at the crop origin, clipped to the loaded frame; null when the crop origin
@@ -1470,7 +1524,7 @@ export class DisplayLab extends OsdLab {
   }
   // H-RESEND: the display manager's own palette request after the switch, natively (the switch writes zeros into the
   // new channel's palettes, and GPISetPalette with unchanged colours sets no dirty byte).
-  resend_palettes(device) {
+  resend_palettes(device, ret = RESEND_SEND_RETURN) {
     const mask = deviceMask(device), kind = lookup(RESEND_KIND, device);
     const param = this.alloc(pack('<III', 1, 1, 1), 16);
     const async0 = this.sim.read(DISPIF_ASYNC, 1)[0];
@@ -1480,9 +1534,9 @@ export class DisplayLab extends OsdLab {
     const sends = this.display_sends.slice(n0);
     const want = pack('<IBBB', mask, 1, 1, 1);
     const got = sends.map(([cmd, data, ret]) => [cmd, data.subarray(0, 7), ret]);
-    const same = got.length === 1 && got[0][0] === 4 && got[0][2] === RESEND_SEND_RETURN && got[0][1].length === want.length && got[0][1].every((b, i) => b === want[i]);
+    const same = got.length === 1 && got[0][0] === 4 && got[0][2] === ret && got[0][1].length === want.length && got[0][1].every((b, i) => b === want[i]);
     const problems = [];
-    if (!same) problems.push(`DISPLAY sends ${show(got.map(([c, d, r]) => [c, bytesHex(d), hex(r)]))}, expected cmd 4 ${bytesHex(want)} returning to ${h8(RESEND_SEND_RETURN)}`);
+    if (!same) problems.push(`DISPLAY sends ${show(got.map(([c, d, r]) => [c, bytesHex(d), hex(r)]))}, expected cmd 4 ${bytesHex(want)} returning to ${h8(ret)}`);
     // with K-DISPTASK (src/lab/disptask.mjs) the synchronous send is the kernel's: its own post (0x5002e40c) and the
     // DISPLAY task's reply to its queue (0x501c490c) are two native OlyQeWr, and the task took the one cmd 4 (D, 4.1.9)
     const posts = this.qewr_posts() - q0 - (dt ? 2 * sends.length : 0);
@@ -1492,10 +1546,11 @@ export class DisplayLab extends OsdLab {
     if (problems.length) throw new FirmwareError(`H-RESEND on ${device}: ` + problems.join('; '));
     return sends;
   }
-  // Opt-in assumptions in the VSC model's debug window: A15, A19, A20, A-VSCHIST-3 and A-EVFLEVEL-1 (which acts on
-  // channel 1 alone).
+  // Opt-in assumptions in the VSC model's debug window: A15, A19, A20, A-VSCHIST-3, A-EVFLEVEL-1 (which acts on
+  // channel 1 alone), A-HILIGHT-1 and A-HILIGHT-2.
   assume(name, on, channels = [1, 2]) {
-    const bit = { A15: 1, A19: A19_BIT, A20: A20_BIT, 'A-VSCHIST-3': A_VSCHIST3_BIT, 'A-EVFLEVEL-1': A_EVFLEVEL_BIT }[name];
+    const bit = { A15: 1, A19: A19_BIT, A20: A20_BIT, 'A-VSCHIST-3': A_VSCHIST3_BIT, 'A-EVFLEVEL-1': A_EVFLEVEL_BIT,
+      'A-HILIGHT-1': A_HILIGHT_OFF_BIT, 'A-HILIGHT-2': A_HILIGHT_ON_BIT }[name];
     if (bit === undefined) throw new ValueError(`unknown opt-in assumption ${name}`);
     for (const c of channels) this.vsc.set_assume(c, (this.vsc.assumed(c) & ~bit) | (on ? bit : 0));
     if (on) this.assumptions_in_use.add(name);
@@ -1528,8 +1583,8 @@ export class DisplayLab extends OsdLab {
         let sadr, dmald;
         [rsz1, rsz2, rsz4, area1, area2, sadr, dmald] = regs;
         const spos = (regs[8] ?? 0) & 0xFF;                            // A18 start, as the model
-        const start = spos || ((sadr * 16) % 128) ? Math.floor(sadr * 16 / 128) * 128 + 2 * spos : sadr * 16;
-        offset = start - fit.base; stride = (dmald >>> 3) * 128;
+        const start = GEN2 ? sadr : spos || ((sadr * 16) % 128) ? Math.floor(sadr * 16 / 128) * 128 + 2 * spos : sadr * 16;
+        offset = start - fit.base; stride = GEN2 ? dmald * 64 : (dmald >>> 3) * 128;
         if (offset < 0 || stride !== fit.stride || (offset % stride) % 2) reason = 4;
       }
       if (!reason) {
@@ -1559,7 +1614,7 @@ export class DisplayLab extends OsdLab {
   }
   _compose(device, next_frame, raw) {
     if (device === 'hdmi' && !this.line_ns?.has('hdmi')) throw new ValueError('compose hdmi: the HDMI channel is not running (the firmware has not opened the HDMI device)');
-    const c = device === 'hdmi' ? HDMI_CHANNEL : lookup(DEVICE, device).channel;
+    const c = channelOf(device);
     if (next_frame) {
       this.step(`next frame on ${device} (harness: composite = frame after the next boundary)`, () => {
         this.run_to_frame(c, `compose ${device}`);

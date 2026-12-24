@@ -63,10 +63,11 @@ The encoding is the long-known Olympus `oly_fw_manip` scheme (community tool wit
 `http://xdel.ru/downloads/olympus-firmware/oly_fw_tools.zip`). It is neither compression nor encryption:
 
 - A file is a run of blocks `<head:32><body:len><tail:32>` that tiles the whole file.
-- Head and tail (little-endian, packed): `0x00` u16 type, ASCII `OE` / `OM` / `OA` / `OL`; `0x02` u16 model, a
-  big-endian nibble pair (OM-1 `14 30`, OM-1 Mark II `14 60`, OM-5 `14 40`); `0x04` u32 pad; `0x08` u32 load address;
-  `0x0C` u32 body length; `0x10` u16 version, BCD (`0x1900` is v1.9); `0x12` u16 pad; `0x14` u16 flags; `0x16` 6 pad
-  bytes; `0x1C` u32 checksum (0 in the head, minus the sum in the tail).
+- Head and tail (little-endian, packed; the same first 28 bytes, which the readers check since 2026-12-23): `0x00` u16
+  type, ASCII `OE` / `OM` / `OA` / `OL`; `0x02` u16 model, a big-endian nibble pair (OM-1 `14 30`, OM-1 Mark II `14 60`,
+  OM-5 `14 40`); `0x04` u32 pad; `0x08` u32 load address; `0x0C` u32 body length; `0x10` u16 version, BCD (`0x1900` is
+  v1.9); `0x12` u16 pad; `0x14` u16 flags; `0x16` 6 pad bytes (the word at `0x18` is a creation date, a Unix time, in
+  the sub-CPU's blocks and two of E109's, else 0); `0x1C` u32 checksum (0 in the head, minus the sum in the tail).
 - Flags: `0x0000` code, plain; `0x0100` code, scrambled; `0x0101` languages, strings and fonts; `0x0102` images;
   `0x0103` the camera's sounds, in the TG-7's update only (E145, load `0x471a0000`: an index of 16-byte entries
   `{address, size, 0, 0}` after the head, then RIFF WAVE files, PCM, 2 channels, 48 kHz, 16 bits, 512-aligned, X;
@@ -78,6 +79,9 @@ The encoding is the long-known Olympus `oly_fw_manip` scheme (community tool wit
   `PERM = [1,3,0,2, 6,4,7,5, 11,10,9,8, 13,14,12,15]`. An unaligned tail is kept as it is. There is no S-box and no
   key.
 - Checksum: the sum of the u32 little-endian words over the head, the descrambled body and the tail is 0.
+- The camera's updater checks, in this order: the length, the first 20 bytes of head against tail, the sum, the type's
+  first letter and the model (the Mark II also takes the OM-1's); not the version, the load address (where it writes the
+  block) or which blocks are there (X on E143, `analysis/oly-fw-analysis/README.md` 9).
 - Main code load address: head field `0x08`, `0x50000000` on the OM-1 and the OM-1 Mark II. The run-time base the
   code's pointers assume is a different matter (`0x60021020` on E143; `docs/model-survey.md`).
 
@@ -122,7 +126,8 @@ Writing firmware to a camera can brick it.
   `oly_http.py`) through a hosts redirect of `fw01` / `dl01.olympus-imaging.com`; (c) jove's USB SCSI protocol
   (`oly_scsi.py`, SCSI opcodes `0xc0`-`0xc4`, write opcode `0x9119`).
 - `tools/om1_nd128.py` builds a version- and hash-locked research candidate from the OM-1 v1.9 `.BIN`
-  ([ND128 investigation](../analysis/nd128/README.md)). Its block checksums pass; it has not been tried on a camera.
+  ([ND128 investigation](../analysis/nd128/README.md)). Its block checksums pass and E143's own validation code accepts
+  it in the lab; it has not been tried on a camera, and must not be (the note).
 - All public decoders and addresses come from the earlier MN103 generation (E-M5 to Pen-F, 2012-2018). The old
   load-anchor trick (`": This command list"`, the next DWORD, then `"init\0init "`) does not apply to the OM-1; use
   head field `0x08`.

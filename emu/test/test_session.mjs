@@ -172,6 +172,11 @@ export function sessionUnits() {
     ['break:PC[,PC...]', 'break:0x50436558', 'break'], ['break:mem:ADDR:LEN[:r|w|rw]', 'break:mem:0x10:4', 'break'], ['break:off', 'break:off', 'break'], ['until resume', 'resume', 'resume'], ['core:N', 'core:2', 'core'],
     ['card:out', 'card:out', 'card'], ['card:in', 'card:in', 'card'], ['card:out:2', 'card:out:2', 'card'], ['card:in:2', 'card:in:2', 'card'],
     ['tilt:roll=R[,pitch=P]', 'tilt:roll=52', 'tilt'],
+    ['touch:X,Y[:MS]', 'touch:35,465', 'touch'], ['touch:X,Y-X2,Y2[:MS]', 'touch:1,2-3,4:500', 'touch'], ['touch:down:X,Y', 'touch:down:1,2', 'touch'], ['touch:move:X,Y', 'touch:move:1,2', 'touch'], ['touch:up:X,Y', 'touch:up:1,2', 'touch'],
+    ['scene:on', 'scene:on', 'scene'], ['scene:off', 'scene:off', 'scene'], ['scene:KEY=VALUE[,KEY=VALUE]', 'scene:preset=moving,ev=3', 'scene'], ['preset=moving', 'scene:preset=moving', 'scene'], ['ev=3', 'scene:ev=3', 'scene'],
+    ['shutter_s=1/125', 'scene:shutter_s=1/125', 'scene'], ['af_point=X/Y', 'scene:af_point=0.5/0.5', 'scene'], ['layer.0.speed=2', 'scene:layer.0.speed=2', 'scene'],
+    ['usb:plug', 'usb:plug', 'cable'], ['usb:unplug', 'usb:unplug', 'cable'], ['hdmi:plug', 'hdmi:plug', 'cable'], ['hdmi:unplug', 'hdmi:unplug', 'cable'],
+    ['shot:hdmi:FILE.png', 'shot:hdmi:h.png', 'shot'], ['card:in:2:size=GIB', 'card:in:2:size=64', 'card'],
   ];
   const flat = head.replace(/\n\/\/ ?/g, ' ');       // the header's lines joined: a form may run over a line's end
   for (const [form, example, kind] of FORMS) {

@@ -1,13 +1,21 @@
 // bin/test.mjs's blocks and its child processes, for bin/test-all.mjs's shards:
 //   spawnPool   spawnSync's result as a promise, at most OM_TEST_JOBS children of this process at once (default 8),
 //               each with an OM_CHECK_OUT of its own (a temporary directory removed after), so that two bodies' runs
-//               of one test module never share a check output directory
+//               of one test module never share a check output directory; timeout: SIGTERM after so many ms
 //   blockNames  the names of bin/test.mjs's blocks, in file order: each block is `if (take("name")) {` at the
 //               start of a line, its name unique
 //   assign      the blocks of each of n shards: a greedy bin-packing (the longest first, onto the shard with the
 //               least so far) by the times of test/blocktimes.json, BLOCK_TIME_DEFAULT seconds for a block not in it
 //   shardGate   take(name) for bin/test.mjs: true when the block runs here (always without --shard i/n); under
-//               --shard a marker line before each block it runs, and end() writes the end marker before the summary
+//               --shard a marker line before each block it runs, and end() writes the end marker before the summary;
+//               --only TEXT runs only the blocks whose name holds TEXT, and says how many others there are
+//   notRun      a part of a block that this machine cannot run (no checkout, no .BIN, no Chrome), as one marked line
+//               `   NOT RUN <name> -- <why>`; never: true for what nobody can supply (a build never published),
+//               `   NEVER RUN ...`. A test module run as a child prints the same line: spawnPool finds it in the
+//               child's standard output, whether or not the block prints the rest of it
+//   verdict     the last lines: the ledger of what did not run, by block and reason, then `all passed`,
+//               `all passed; k not run` or `FAILED (n)`; under --strict-skips each NOT RUN counts as a failure (a
+//               NEVER RUN does not: no machine could pass)
 // Under OM_TEST_BLOCK_TIMES=path, each block's wall time is appended to path as "name<TAB>seconds" (the table's
 // source: bin/test-all.mjs --write-times).
 import fs from 'node:fs';
@@ -20,20 +28,68 @@ export const BLOCK_TIME_DEFAULT = 30;
 export const MARK = '\x1eom-emu-test ';
 export const TIMES_FILE = new URL('./blocktimes.json', import.meta.url);
 
+// ---- what did not run
+const SEP = ' -- ', MARKED = /^ {3}(NOT|NEVER) RUN (.+?) -- (.+)$/gm;
+const flat = (s) => String(s).replace(/\s+/g, ' ').trim();
+const ledger = [], heard = [];                 // this process's rows {block, name, why, never}; the children's, not yet printed
+let block = null;                              // the block that runs (shardGate take)
+const has = (rows, r) => rows.some((x) => x.block === r.block && x.name === r.name && x.why === r.why);
+export function notRun(name, why, { never = false } = {}) {
+  const r = { block, name: flat(name), why: flat(why), never };
+  if (has(ledger, r)) return;
+  ledger.push(r);
+  console.log(`   ${never ? 'NEVER' : 'NOT'} RUN ${r.name}${SEP}${r.why}`);
+}
+// the marked lines of a text, as rows of the block named (each once)
+export function notRunIn(text, of = null) {
+  const rows = [];
+  for (const m of text.matchAll(MARKED)) {
+    const r = { block: of, name: m[2], why: m[3], never: m[1] === 'NEVER' };
+    if (!has(rows, r)) rows.push(r);
+  }
+  return rows;
+}
+export const isNotRun = (line) => /^\s*(NOT|NEVER) RUN .+ -- /.test(line);
+const hear = () => { for (const r of heard.splice(0)) notRun(r.name, r.why, r); };
+export function ledgerLines(rows) {
+  const out = [];
+  for (const [never, head] of [[false, 'not run'], [true, 'never run, on any machine']]) {
+    const of = rows.filter((r) => r.never === never), groups = new Map();
+    if (!of.length) continue;
+    out.push(`${head} (${of.length}):`);
+    for (const r of of) {
+      const k = JSON.stringify([r.block, r.why]);
+      if (!groups.has(k)) groups.set(k, { ...r, names: [] });
+      groups.get(k).names.push(r.name);
+    }
+    for (const g of groups.values()) out.push(`   ${g.block ?? 'outside the blocks'}: ${g.names.join(', ')}${SEP}${g.why}`);
+  }
+  return out;
+}
+// The last lines of a run with bad failures, printed; the exit status. rows: test-all's, read from its shards' blocks
+// (a shard prints no ledger: quiet)
+export function verdict(bad, { rows = ledger, strict = false, quiet = false } = {}) {
+  const n = rows.filter((r) => !r.never).length, total = bad + (strict ? n : 0);
+  if (!quiet) ledgerLines(rows).forEach((l) => console.log(l));
+  if (strict && n) console.log(`--strict-skips: ${n} not run, counted as failures`);
+  console.log(total ? `FAILED (${total})` : n ? `all passed; ${n} not run` : 'all passed');
+  return total ? 1 : 0;
+}
+
 let running = 0;
 const waiting = [];
-export async function spawnPool(cmd, args, { env = process.env, cwd } = {}) {
+export async function spawnPool(cmd, args, { env = process.env, cwd, timeout } = {}) {
   if (running < JOBS) running++;
   else await new Promise((go) => waiting.push(go));            // the slot is handed over by the child that ends
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-testpool-'));
   try {
     return await new Promise((done) => {
-      const c = spawn(cmd, args, { env: { ...env, OM_CHECK_OUT: out }, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+      const c = spawn(cmd, args, { env: { ...env, OM_CHECK_OUT: out }, cwd, timeout, stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '', stderr = '';
       c.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
       c.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
       c.on('error', (error) => done({ status: null, signal: null, stdout, stderr: stderr + String(error), error }));
-      c.on('close', (status, signal) => done({ status, signal, stdout, stderr }));
+      c.on('close', (status, signal) => { heard.push(...notRunIn(stdout)); done({ status, signal, stdout, stderr }); });
     });
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
@@ -76,17 +132,23 @@ export function parseShard(argv) {
 export function shardGate(file, argv = process.argv) {
   const shard = parseShard(argv);
   const names = blockNames(fs.readFileSync(file, 'utf8'));
-  const mine = shard ? new Set(assign(names, shard.n).shards[shard.i - 1]) : null;
+  const only = argv.includes('--only') ? argv[argv.indexOf('--only') + 1] : null;
+  if (only !== null && (shard || !names.some((x) => x.includes(only)))) throw new Error(`--only ${only}: ${shard ? 'not with --shard' : 'no block of that name'}`);
+  const mine = shard ? new Set(assign(names, shard.n).shards[shard.i - 1])
+    : only !== null ? new Set(names.flatMap((x, i) => (x.includes(only) ? [i] : []))) : null;
   const timesOut = process.env.OM_TEST_BLOCK_TIMES || null;
   if (timesOut) fs.writeFileSync(timesOut, '');
   const seen = [];
   let open = null;
   const close = () => {
+    hear();
+    block = null;
     if (open && timesOut) fs.appendFileSync(timesOut, `${open.name}\t${((performance.now() - open.t) / 1000).toFixed(1)}\n`);
     open = null;
   };
   return {
     shard,
+    notRun,
     take(name) {
       close();
       const k = seen.length;
@@ -94,6 +156,7 @@ export function shardGate(file, argv = process.argv) {
       if (mine && !mine.has(k)) return false;
       if (shard) process.stdout.write(`${MARK}block ${k}\n`);
       open = { name, t: performance.now() };
+      block = name;
       return true;
     },
     // the blocks' own consistency, as failures: the names are unique and every one was reached, in order
@@ -103,6 +166,7 @@ export function shardGate(file, argv = process.argv) {
       const dup = names.filter((x, i) => names.indexOf(x) !== i);
       if (dup.length) bad.push(`blocks named twice: ${[...new Set(dup)].join(', ')}`);
       if (seen.length !== names.length || seen.some((x, i) => x !== names[i])) bad.push(`blocks reached ${seen.length} of ${names.length} (the take("...") lines of bin/test.mjs)`);
+      if (only !== null && mine.size < names.length) notRun(`${names.length - mine.size} other blocks`, `--only ${only}`);
       if (shard) process.stdout.write(`${MARK}end\n`);
       return bad;
     },

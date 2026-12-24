@@ -7,17 +7,17 @@
 //                   whether strict or not (emu/FIDELITY-NOTES.md 3.1). Strict adds the site record, so the stop shows
 //                   in the same list as the other classes. caduceus-ep7's camera crashed on one (0x601e356c, E142)
 //   image-store     a store into the main code block's run-time span [IMAGE_BASE, IMAGE_END), either DRAM view: the
-//                   loaded code image (a gap the boot does not load included, named so). caduceus-ep7's camera crashed
+//                   loaded code image (a gap the boot does not load included, named so), less the padding at its end
+//                   that the build uses as RAM (the E118 family, strictRanges). caduceus-ep7's camera crashed
 //                   on a byte store into section 3's range (their test 7a); their sweep of E142's absolute stores
 //                   found none into the image (their report)
 //   cave-store      a store into a range the patch made the boot load: a section's range from its stock end to the
 //                   end its end word holds in the patched image, where the patch raised that word (caduceus-om3's
 //                   section 6 on E147, 0xf5800 bytes, their report). Known with the stock image at hand
 //                   (env.stockRom) whenever the build's section end words are read: from bootLoads in the loaded-ranges
-//                   mode (E143, E146, E147), or directly from fact sections.ends on the flash-copy family (E125, E130,
-//                   E133, E137, E140, E142) and when --loaded is off. There the patch keeps its own variables, so these
-//                   stores are one finding per range (ownRanges, the sites counted) and never take a stock-range
-//                   image-store's place under the cap
+//                   mode, or directly from fact sections.ends when --loaded is off. There the patch keeps its own
+//                   variables, so these stores are one finding per range (ownRanges, the sites counted) and never take
+//                   a stock-range image-store's place under the cap
 //   init-read       a load from the source of a boot copy of image data to another address (src/fw/board.mjs preload:
 //                   the E144 family's reset head copies, E142 among them; the lab makes them at the load, src/fw/
 //                   expand.mjs relocate, so every CPU load of a source comes after its copy). caduceus-ep7's issue #48:
@@ -33,15 +33,16 @@
 //   cache-stale-read      a cached load of bytes a CPU uncached store changed behind the line the cache holds
 //   cache-lost-write      a dirty line's write-back (an eviction, K-CFLUSH) over bytes a CPU uncached store changed
 //   cache-uncached-stale  an uncached load of bytes a cached store changed that only the cache holds yet
-// Stock firmware's own sites of these classes are data (src/fw/strict-allow.mjs STRICT_ALLOW, built from stock
-// sessions): a site in its model's list is counted as allowed, not reported, unless its instruction lies on bytes a
-// patch overlay changed (src/lab/patchaudit.mjs PatchRanges.code). Everything is CPU accesses (src/core/mem.mjs
-// setStrict): the lab's own reads and writes (stand-ins, the debugger, DMA) never report.
+// Stock firmware's own sites of these classes are an allowlist (src/fw/strict-allow.mjs: stockRules, read from the
+// stock image by rule, and STRICT_ALLOW, by hand from stock sessions): a site in it is counted as allowed, not
+// reported, unless its instruction lies on bytes a patch overlay changed (src/lab/patchaudit.mjs PatchRanges.code).
+// Everything is CPU accesses (src/core/mem.mjs setStrict): the lab's own reads and writes (stand-ins, the debugger,
+// DMA) never report.
 import { ctx } from '../core/mem.mjs';
 import { SECTIONS_E143 } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { DataCache } from '../core/dcache.mjs';
-import { STRICT_ALLOW } from '../fw/strict-allow.mjs';
+import { STRICT_ALLOW, stockRules } from '../fw/strict-allow.mjs';
 import { PatchRanges } from './patchaudit.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';
@@ -69,23 +70,31 @@ export function strictCache(opt, environ = {}) {
 
 // The ranges of a run (cached-view run-time addresses, [lo, hi)): stores, the block's span; reads, each preload row's
 // source ({lo, hi, cls: 'init-read', dst}) and, with loads (src/lab/sim.mjs loadedRanges' result, or null), its gaps
-// and unshown ranges ({lo, hi, cls: 'unloaded-read', range})
-export function strictRanges({ base, end, preload = [], loads = null }) {
+// and unshown ranges ({lo, hi, cls: 'unloaded-read', range}).
+// The span ends where the build's RAM starts: at the lowest address the reset head copies image data to (a preload
+// row's), where that lies inside the block's file. So it does on the E118 family alone: the first row, the boot's own
+// `.data`, goes to 0x61150fe0 on E118 and E120 and to 0x61170fe0 on E122 (the word loop at 0x50000126, 0x5000010b, D),
+// inside the 0xFF padding that fills the file from its last loaded byte (0x6113f800, 0x6115f200) to 0x61480fe0 (X, a
+// scan of the three blocks), and .bss follows it, written from the boot's first instructions on (E118 0x6120a540.., X).
+// A patch's bytes past that point (changed, the overlay's [offset, length]) stay in the span
+export function strictRanges({ base, end, preload = [], loads = null, changed = null }) {
   const reads = preload.map(([file, len, dst]) => ({ lo: base + file, hi: base + file + len, cls: 'init-read', dst }));
   for (const g of [...(loads?.gaps ?? []), ...(loads?.unshown ?? [])]) {
     reads.push({ lo: g.lo, hi: g.hi, cls: 'unloaded-read', range: g.kind ? `not shown loaded (${g.kind})` : `past section ${g.n}'s loaded end ${h8(g.end)}` });
   }
-  reads.sort((a, b) => a.lo - b.lo);
-  return { stores: [{ lo: base >>> 0, hi: end >>> 0 }], reads, gaps: loads ? [...loads.gaps, ...(loads.unshown ?? [])] : [] };
+  reads.sort((a, b) => (a.cls === b.cls ? a.lo - b.lo : a.cls === 'init-read' ? -1 : 1));   // a copy's source lies in a gap (E142's in section 1's): init-read names it
+  const ram = Math.min(end, ...preload.map(([, , dst]) => dst).filter((dst) => dst > base));
+  const stores = [{ lo: base >>> 0, hi: ram >>> 0 }];
+  for (const [off, len] of changed ?? []) if (base + off + len > ram && base + off < end) stores.push({ lo: Math.max(ram, base + off), hi: Math.min(end, base + off + len) });
+  return { stores, reads, gaps: loads ? [...loads.gaps, ...(loads.unshown ?? [])] : [] };
 }
 
 // The ranges a patch made the boot load (cave-store): loads, the patched image's (src/fw/sections.mjs bootLoads, or
-// null), stock the stock run-time image (or null), base its run-time address; where loads is null (the flash-copy
-// family, whose reset head copies are not read so bootLoads does not run: E125, E130, E133, E137, E140, E142, or
-// --loaded off), rom (the patched image) and ends (the section end words' run-time addresses, fact sections.ends,
-// section 1 first) give the same check directly. Each section whose end word holds a higher end in the patched image
-// than in the stock one gives [stock end, patched end) ({lo, hi, n, word, stock}); [] without stock or without
-// either loads or (rom and ends).
+// null), stock the stock run-time image (or null), base its run-time address; where loads is null (--loaded off), rom
+// (the patched image) and ends (the section end words' run-time addresses, fact sections.ends, section 1 first) give
+// the same check directly. Each section whose end word holds a higher end in the patched image than in the stock one
+// gives [stock end, patched end) ({lo, hi, n, word, stock}); [] without stock or without either loads or (rom and
+// ends).
 export function ownRanges(loads, stock, base, rom = null, ends = null) {
   if (!stock) return [];
   const out = [];
@@ -109,13 +118,20 @@ export function ownRanges(loads, stock, base, rom = null, ends = null) {
   return out;
 }
 
-// The first of a model's allowlist entries ({kind, at: [lo, hi) code notation, addr: [lo, hi) run-time, why}; at or
-// addr absent: any) matching a site (kind, its code-notation pc, its run-time address in the cached view), or null
+// The first of a model's allowlist entries ({kind, at: [lo, hi) code notation, addr: [lo, hi) run-time or addrs:
+// several such, sorted, why}; at or addr absent: any) matching a site (kind, its code-notation pc, its run-time address
+// in the cached view), or null
+const inSorted = (list, a) => {
+  let lo = 0, hi = list.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid][1] <= a) lo = mid + 1; else hi = mid; }   // the first that ends past a
+  return lo < list.length && list[lo][0] <= a;
+};
 export function allowed(list, kind, at, addr) {
   for (const e of list ?? []) {
     if (e.kind !== kind) continue;
     if (e.at && (at < e.at[0] || at >= e.at[1])) continue;
     if (e.addr && (addr < e.addr[0] || addr >= e.addr[1])) continue;
+    if (e.addrs && !inSorted(e.addrs, addr)) continue;
     return e;
   }
   return null;
@@ -125,8 +141,9 @@ export function allowed(list, kind, at, addr) {
 // for OM_STRICT=1 when the host passes none). arm() for each machine gives src/core/mem.mjs setStrict's config.
 export class StrictLog {
   // cache: the data-cache model's options ({kib, ways}, src/core/dcache.mjs; true: its defaults), or null: none
-  constructor({ model, allow = STRICT_ALLOW, max = STRICT_SITES_MAX, cache = null } = {}) {
-    this.model = model; this.allow = allow[model] ?? []; this.max = max;
+  // allow: another allowlist by model than STRICT_ALLOW with the image's rules (stockRules, added by arm)
+  constructor({ model, allow = null, max = STRICT_SITES_MAX, cache = null } = {}) {
+    this.model = model; this.rules = allow === null; this.hand = (allow ?? STRICT_ALLOW)[model] ?? []; this.allow = this.hand; this.max = max;
     this.cacheOpts = cache === true ? {} : cache; this.cache = null;
     this.sites = new Map();          // `${kind}:${pc}` -> site record
     this.allowedCounts = new Map();  // allowlist entry -> accesses
@@ -138,10 +155,11 @@ export class StrictLog {
   // rom: the run-time image in use, base / end the block's span, preload the board's rows, loads the loaded-ranges
   // mode's ranges (or null), patchRanges the overlay's changed [offset, length] (or null), stock the stock run-time
   // image (or null: no cave-store range), ends optional section end-word addresses when loads is null (default:
-  // fact sections.ends for this.model, so flash-copy-family bodies get cave-store without bootLoads), dram the cached
+  // fact sections.ends for this.model), dram the cached
   // DRAM view's size (the data-cache model's range from 0x60000000). Each machine gets a new cache model, empty
   arm({ rom, base, end, preload = [], loads = null, patchRanges = null, stock = null, ends = null, dram = 0 }) {
-    const r = strictRanges({ base, end, preload, loads });
+    const r = strictRanges({ base, end, preload, loads, changed: patchRanges });
+    if (this.rules) this.allow = [...this.hand, ...stockRules(stock ?? rom)];
     const b = base >>> 0;
     this.r = { ...r, base: b, end: end >>> 0, patch: patchRanges ? new PatchRanges(patchRanges, rom, base) : null,
       own: patchRanges ? ownRanges(loads, stock, b, rom, ends ?? sectionEndsFor(this.model)) : [] };
@@ -222,7 +240,7 @@ export class StrictLog {
   // pc), disasm (its code notation), addr (the address accessed), ...}
   doc() {
     const span = (r) => (r ? `${h8(r[0])}..${h8(r[1])}` : 'any');
-    const allowedList = [...this.allowedCounts].map(([e, n]) => ({ kind: e.kind, at: span(e.at), addr: span(e.addr), why: e.why, n }));
+    const allowedList = [...this.allowedCounts].map(([e, n]) => ({ kind: e.kind, at: span(e.at), addr: span(e.addrs ? [e.addrs[0][0], e.addrs[e.addrs.length - 1][1]] : e.addr), why: e.why, n }));
     return { model: this.model, findings: [...this.sites.values()].map((s) => (s.class === 'cave-store' ? this.caveDoc(s) : (({ addrs, ...x }) => (addrs.length > 1 ? { ...x, addrs } : x))(s))), allowed: allowedList, dropped: this.dropped,
       ...(this.cache ? { cache: { kib: this.cache.kib, ways: this.cache.ways, line: 16, ...this.cache.counts } } : {}) };
   }

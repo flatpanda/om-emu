@@ -22,6 +22,21 @@ export function showSources(s, get = $) {
   get('card-source').textContent = pictureSource(used);
 }
 
+// The Card panel's USB and second-slot rows from GET /api/ports (src/lab/player.mjs ports; null: not read yet, {error}:
+// not readable): each row's text, and which of its controls can be used; live: the session takes inputs. A body
+// without the port or the slot gives the lab's reason. card2.size: Put in makes a new card, of the size chosen
+export function portRows(d, live) {
+  const none = { plug: false, unplug: false, remove: false, insert: false, size: false };
+  if (!d || d.error) { const text = d ? `not read: ${d.error}` : ''; return { usb: { ...none, text }, card2: { ...none, text } }; }
+  const on = live && d.session, { usb, card2: c } = d;
+  const had = !c.refused && c.kind !== null;
+  return {
+    usb: usb.refused ? { ...none, text: usb.refused } : { ...none, plug: on && usb.cable === 'out', unplug: on && usb.cable === 'in',
+      text: usb.cable === null ? 'no session' : `cable ${usb.cable} (S-USBCABLE: the level at the sub-CPU's pin; no host answers behind it)` },
+    card2: c.refused ? { ...none, text: c.refused } : { ...none, remove: on && c.present, insert: on && !c.present, size: on && !had,
+      text: [had ? (c.present ? 'in the slot' : 'out of the slot') : 'the slot is empty; Put in puts a new blank card in', had ? `a ${+(c.sectors / 2097152).toFixed(2)} GiB ${c.kind} card` : '', had && c.file ? `kept in ${c.file}` : ''].filter(Boolean).join(' · ') },
+  };
+}
 // The Card panel: open it, wait for the initial read (refs/volume.mjs), exercise Read the card and Take out / Put in
 // (leaving the card back in the slot), and restore the panel and tab state.
 export async function cardPanelSteps(step, env) {
@@ -82,6 +97,24 @@ export async function cardPanelSteps(step, env) {
   const cEnd = getCard();
   step('Card panel: state restored', getEl('cardpanel').open === wasOpen && activeTab === prevTab && !!(cEnd && cEnd.slot && cEnd.slot.present),
     { open: getEl('cardpanel').open, wasOpen, activeTab, prevTab, present: cEnd?.slot?.present ?? null });
+}
+
+// What a saved session holds (Save session; src/lab/sessionfile.mjs makes the file), the line under the buttons
+export const SAVE_NOTE = 'Save session writes a file for a report: every input to the camera with its time, the start options, the lens and the camera model and firmware version; '
+  + 'the camera\'s kept settings as they were when the session began, with anything entered in its menus, and this computer\'s date and time then; '
+  + 'a patch\'s file name and digests, not the patch. It holds no pictures and no other card files, no firmware, and no paths or account names of this computer. Nothing is sent: the file goes to your downloads.';
+// The name of a saved file: kind-MODEL-YYYYMMDD-HHMMSS.ext, in local time
+export function saveName(kind, model, ext, d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${kind}-${model}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${ext}`;
+}
+// The line after a save: the file, how to play it back, and what the replay will not show
+export function savedText(doc, name) {
+  const n = doc.inputs.filter((e) => e.input.type !== 'internal').length;
+  return `Saved ${name}: ${n} input${n === 1 ? '' : 's'}. To play it back: ${doc.replay.replace('FILE', name)}`
+    + (doc.phase === 'error' ? '. The session stopped with an error: the input it stopped at is not in the log, so describe it in the report' : '')
+    + (doc.card && !doc.card.blank ? '. The card was not blank when the session began and its files are not in the file' : '')
+    + (doc.inputs_dropped ? `. The first ${doc.inputs_dropped} inputs are no longer kept, so it cannot be played back` : '');
 }
 
 // The Shutter control's options, [label, seconds]
@@ -222,6 +255,50 @@ export function createHoldLatch({ getControl, onDown, onUp, onNote, onUpdate }) 
     },
   };
 }
+
+// ---- Who gets a key: the page's focused control or the camera ----------------------------------------------------------
+// The camera's shortcuts are the page's own keys (Enter OK, Space the shutter, the arrows the pad), so a focused control
+// keeps the keys it uses itself and no others, as pure functions that test/test_webkeys.mjs checks without a browser.
+// What a focused element is to the keyboard (null: none that takes keys). An input type not named here counts as text.
+const INPUT_KINDS = { range: 'range', checkbox: 'check', radio: 'check', file: 'press', button: 'press', submit: 'press', reset: 'press', image: 'press', color: 'press' };
+export function focusKind(el) {
+  const tag = el?.tagName;
+  if (tag === 'INPUT') return INPUT_KINDS[el.type] ?? 'text';
+  if (tag === 'TEXTAREA' || el?.isContentEditable) return 'text';
+  if (tag === 'SELECT') return 'select';
+  if (tag === 'BUTTON' || tag === 'SUMMARY') return 'press';
+  return tag === 'A' && el.href ? 'link' : null;
+}
+// The owner of the key k (createPlayerUI's keyName): 'page' or 'camera'. A text field keeps every key; a slider and a menu
+// the keys that move their value. The keys that press a control (and a menu's letters, which pick an entry) are its own
+// only when the keyboard brought the focus there (byKey, createFocusOrigin): a mouse leaves the focus on the button it
+// clicked or the menu it picked from, and Space is then still the shutter. A menu that is open has every key.
+const VALUE_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
+const PRESS_KEYS = { press: ['Enter', 'Space'], select: ['Enter', 'Space'], check: ['Space'], link: ['Enter'] };
+export function keyOwner({ kind = null, byKey = false, open = false }, k) {
+  const plain = k.startsWith('Shift+') ? k.slice(6) : k;
+  if (kind === 'text' || (kind === 'select' && open)) return 'page';
+  if ((kind === 'range' || kind === 'select') && VALUE_KEYS.has(plain)) return 'page';
+  if (byKey && (PRESS_KEYS[kind]?.includes(k) || (kind === 'select' && plain.length === 1))) return 'page';
+  return 'camera';
+}
+// Whether the keyboard (or a screen reader, which moves the focus with no pointer) brought the focus where it is. Not
+// :focus-visible: Chrome turns that on for a button the mouse clicked at the next key pressed, whatever the key (X), so
+// M and then Space would press the button. leave() is the window losing the focus: coming back gives it to the same
+// element, with the origin it had.
+export function createFocusOrigin() {
+  let pointer = false, el = null, keyed = false, away = false;
+  return {
+    pointerdown() { pointer = true; keyed = false; },
+    keydown() { pointer = false; },
+    focusin(target) { if (!away || target !== el || pointer) keyed = !pointer; el = target; away = false; },
+    leave() { away = true; },
+    byKey: () => keyed,
+  };
+}
+// A camera button's accessible name: the control's name, after the word on the button where the name lacks it (voice
+// control asks for what it reads: "Hinge"). A glyph (●, ▲, ½) is no word.
+export const buttonLabel = (name, text) => (/[a-z]{2}/i.test(text) && !name.toLowerCase().includes(text.toLowerCase()) ? `${text}: ${name}` : name);
 
 // The scene inputs that rebuild a session's scene in a new session after a lens change (it restarts the play server,
 // and a new session has no scene). start_mm: the new lens's shortest focal length, where a lens change leaves the zoom.
@@ -440,11 +517,22 @@ export function createPlayerUI(host) {
     onNote: (msg) => note(msg),
     onUpdate: updateHoldUI,
   });
+  // The focus: where it came from (createFocusOrigin), whether a menu is open (a browser without :open: never), and giving
+  // it up, which a press on the monitor or on a camera button does (their pointerdown is prevented, and with it the
+  // browser's own move of the focus off a slider)
+  const focusOrigin = createFocusOrigin();
+  addEventListener('pointerdown', () => focusOrigin.pointerdown(), true);
+  addEventListener('keydown', () => focusOrigin.keydown(), true);
+  addEventListener('focusin', (e) => focusOrigin.focusin(e.target));
+  const menuOpen = (el) => { try { return el.matches(':open'); } catch (_) { return false; } };
+  const dropFocus = () => { const el = document.activeElement; if (el && el !== document.body) el.blur(); };
   addEventListener('keydown', (e) => {
-    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
+    const kind = focusKind(e.target), k = keyName(e), at = { kind, byKey: focusOrigin.byKey(), open: kind === 'select' && menuOpen(e.target) };
+    if (kind === 'text' || at.open) return;
     if (e.code === 'Escape' && (latch.isArmed() || latch.latchedIds().length > 0)) { e.preventDefault(); latch.releaseAll(); return; }
-    const k = keyName(e);
     if (e.ctrlKey || e.metaKey) return;
+    if (keyOwner(at, k) === 'page') { if (e.repeat && k === 'Enter') e.preventDefault(); return; }   // (Enter held down clicks a button again and again)
+    if (k === 'Escape' && kind) { dropFocus(); return; }       // the keyboard's way back to the camera's keys
     if (DIALKEYS[k]) { e.preventDefault(); if (!e.repeat) send({ type: 'dial', id: DIALKEYS[k][0], detents: DIALKEYS[k][1] }); return; }
     if (k === 'PageUp' || k === 'PageDown') { e.preventDefault(); if (!e.repeat) modeStep(k === 'PageUp' ? 1 : -1); return; }
     const id = KEYMAP[k];
@@ -468,6 +556,7 @@ export function createPlayerUI(host) {
     }
   });
   addEventListener('blur', () => {
+    focusOrigin.leave();
     for (const k of held) { const id = KEYMAP[k]; if (id && !latch.isLatched(id)) { press(id, false); control(id, 'up'); } }
     held.clear();
     for (const f of heldPointers.values()) f({});
@@ -519,12 +608,16 @@ export function createPlayerUI(host) {
       b.classList.add(c.status === 'wired' ? 'wired' : c.status === 'decoded' ? 'decoded' : 'none');
       const holdHint = isHoldableControl(c) ? ' — Shift+click or right-click to hold down' : '';
       b.title = `${c.name} [${c.key || 'click'}] — ${c.status}${c.reason ? ': ' + c.reason : ''}${c.note ? ' (' + c.note + ')' : ''}${holdHint}`;
+      b.setAttribute('aria-label', c.kind === 'power' ? c.name : buttonLabel(c.name, b.textContent.trim()));   // (power: ON and OFF are its aria-pressed)
       if (c.key && c.key.length <= 9 && !b.querySelector('kbd')) { const k = document.createElement('kbd'); k.textContent = c.key.replace('Arrow', '').replace('Shift+', '⇧'); b.appendChild(k); }
       holdButton(b, c.id);
     });
     if ($('holdmode')) $('holdmode').onclick = () => latch.toggleButton();
     document.querySelectorAll('[data-dial]').forEach((d) => {
-      d.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => send({ type: 'dial', id: d.dataset.dial, detents: +b.dataset.d })));
+      d.querySelectorAll('button').forEach((b) => {
+        b.setAttribute('aria-label', `${d.dataset.dial} dial ${+b.dataset.d > 0 ? 'next' : 'previous'}`);
+        b.addEventListener('click', () => send({ type: 'dial', id: d.dataset.dial, detents: +b.dataset.d }));
+      });
       d.addEventListener('wheel', (e) => { e.preventDefault(); send({ type: 'dial', id: d.dataset.dial, detents: e.deltaY > 0 ? 1 : -1 }); }, { passive: false });
     });
     document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => modeStep(+b.dataset.mode)));
@@ -536,10 +629,25 @@ export function createPlayerUI(host) {
   // when capture is not available, so no 'down' is left without its 'up'. Shift+click, right-click or "Hold button"
   // latches holdable keys down across pointerup so dials can be turned while the key stays held.
   const heldPointers = new Map();     // pointerId -> release
+  // A click no pointer made (detail 0: Enter or Space on the focused button, a screen reader, voice control,
+  // element.click()) has no pointerdown: it is a press of PULSE ms, one at a time.
+  const PULSE = 150;
+  function clickPulse(b, down, up) {
+    let on = false;
+    b.addEventListener('click', (e) => {
+      if (e.detail !== 0 || on || down(e) === false) return;
+      on = true;
+      setTimeout(() => { on = false; up(); }, PULSE);
+    });
+  }
   function holdButton(b, id) {
     b.addEventListener('contextmenu', (e) => e.preventDefault());
+    clickPulse(b, (e) => {
+      if (latch.pointerDown(id, { shiftKey: e.shiftKey }) === 'handled') return false;
+      press(id, true); control(id, 'down');
+    }, () => { if (!latch.isLatched(id)) { press(id, false); control(id, 'up'); } });
     b.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
+      e.preventDefault(); dropFocus();
       const mode = latch.pointerDown(id, { shiftKey: !!e.shiftKey, button: e.button ?? 0 });
       if (mode === 'handled') return;
       capture(b, e);
@@ -560,6 +668,8 @@ export function createPlayerUI(host) {
              y: Math.max(0, Math.min(599, Math.round((e.clientY - r.top) / r.height * 600))) };
   }
   cv.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.ctrlKey) return;             // a finger or the left button; Ctrl+click is macOS's right click
+    dropFocus();
     if (STATUS.device !== 'tft') { note('touch: the touch panel is the rear monitor; the page sends touches while the TFT is shown'); return; }
     e.preventDefault(); capture(cv, e); touching = true; send({ type: 'touch', action: 'down', ...pos(e) });
   });
@@ -699,13 +809,14 @@ export function createPlayerUI(host) {
       (s.tp_mask != null ? ` · touch gestures the GUI enabled: ${(s.tp_gestures || []).join(' ') || 'none'} (0x${s.tp_mask.toString(16)})` +
         ((s.tp_mask & 16) ? '' : ' — set when the shooting screen was built on the EVF; it is rebuilt on the next switch back or MENU twice') : '');
     $('powerbtn').textContent = s.phase === 'off' ? 'OFF' : 'ON';
+    $('powerbtn').setAttribute('aria-pressed', String(s.phase !== 'off'));
     $('pause').textContent = s.idle === 'off' ? 'Resume time' : 'Pause time';
     $('eyecup').textContent = s.device === 'evf' ? 'EVF (shown)' : 'EVF';
     document.querySelectorAll('[data-ctl="eye"]').forEach((b) => b.classList.toggle('on', s.device === 'evf'));
     const ov = $('ovl'), mod = host.getModel ? host.getModel() : null;
     if (s.phase === 'starting' || s.phase === 'off' || s.phase === 'stopped' || s.phase === 'error') { latch.resetLocal(); sentDown.clear(); }
     if (s.phase === 'starting') { ov.textContent = 'starting the lab… (3-5 s)'; $('screen').classList.add('show-ovl'); }
-    else if (s.phase === 'off') { ov.textContent = 'power off (H-POWER)\npress O or the power button to start a new session'; $('screen').classList.add('show-ovl'); }
+    else if (s.phase === 'off') { ov.textContent = `power off (H-POWER)\npress O or the power button to start a new session${s.settings_not_saved ? `\n${s.settings_not_saved}` : ''}`; $('screen').classList.add('show-ovl'); }
     else if (s.phase === 'stopped') { $('screen').classList.add('show-ovl'); }
     else if (s.phase === 'error') { ov.textContent = `lab error on ${mod ? mod.label : 'this model'}: its session stopped (see below)\nRestart starts a new session; the model menu above switches to another body`; $('screen').classList.add('show-ovl'); }
     else $('screen').classList.remove('show-ovl');
@@ -781,13 +892,14 @@ export function createPlayerUI(host) {
   const zoomKey = (dir) => (MOUNT?.builtin ? Object.values(BYID).find((c) => c.zoom === dir)?.id : undefined);
   const lever = (dir, on) => { const id = zoomKey(dir); if (id) control(id, on ? 'down' : 'up'); else sceneSend({ zoom_drive: on ? dir : 0 }, true); };
   document.querySelectorAll('[data-zoom]').forEach((b) => {
+    const dir = Number(b.dataset.zoom);
     b.addEventListener('contextmenu', (e) => e.preventDefault());
+    clickPulse(b, () => { focalWant = null; b.classList.add('down'); lever(dir, true); }, () => { b.classList.remove('down'); lever(dir, false); });
     b.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
+      e.preventDefault(); dropFocus();
       if ((e.button ?? 0) !== 0 || heldPointers.has(e.pointerId)) return;
       capture(b, e);
       focalWant = null;
-      const dir = Number(b.dataset.zoom);
       b.classList.add('down'); lever(dir, true);
       heldPointers.set(e.pointerId, () => { b.classList.remove('down'); lever(dir, false); });
     });
@@ -916,6 +1028,7 @@ export function createPlayerUI(host) {
   // ---- the card, the HDMI port and the session's options (GET /api/session, /api/card, /api/card/file, /api/card/image) --
   const UNPLUG_WHY = 'the cable comes out: the transmitter flags the change (A-HDMI-1) and the firmware reports the disconnect to UI_IN natively; on E143 the HDMI output stays open (nothing in the lab switches back)';
   const CARD_THUMBS = 24;             // thumbnails drawn per read of the card, the newest files first
+  let PORTS = null, portsLive = false, portBusy = false;
   let SESSION = null, CARD = null, cardImages = null, cardReading = null, cardAgain = false;
   // a card's capacity from its sectors (the slot's), as 'N GiB' (sectors of 512 bytes)
   const cardGiB = (sectors) => `${+(sectors / 2097152).toFixed(2)} GiB`;
@@ -940,8 +1053,8 @@ export function createPlayerUI(host) {
     if (SESSION.hdmi !== 'on') text = `no HDMI port in this session: ${host.hdmiHow}`;
     else if (!port) text = LIVE.has(s.phase) ? `no HDMI port on ${mod && mod.model ? mod.model : 'this body'} in the lab (src/fw/models.mjs hdmi)` : `no session (${s.phase})`;
     else text = `cable ${port.cable} · DDC reads ${port.ddc_reads} · the driver's EDID state ${port.edid_state}` + (port.open ? ` · the HDMI output open (format ${port.open.format}, ${port.open.vtotal} lines of ${port.open.line_ns} ns; S-OUTDEV)` : '') + (port.cable === 'in' ? ` · Unplug: ${UNPLUG_WHY}` : '');
-    plug.disabled = !port || port.cable === 'in' || !LIVE.has(s.phase);
-    un.disabled = !port || port.cable !== 'in' || !LIVE.has(s.phase);
+    const cable = port && LIVE.has(s.phase) ? port.cable : null;
+    offer([['hdmi-plug', cable !== null && cable !== 'in'], ['hdmi-unplug', cable === 'in']]);
     plug.title = port ? 'S-HDMISINK: a 1080p60 sink with the lab\'s EDID on the port; the firmware takes the hot-plug interrupt and reads the EDID over the DDC itself' : text;
     un.title = port ? UNPLUG_WHY : text;
     $('hdmi-state').textContent = text;
@@ -949,15 +1062,55 @@ export function createPlayerUI(host) {
     const rot = SESSION.rotate === 'on';
     $('tilt-roll').min = rot ? -180 : -45; $('tilt-roll').max = rot ? 180 : 45;
     $('tilt-pitch').min = rot ? -90 : -45; $('tilt-pitch').max = rot ? 90 : 45;
+    showPortRows(s);
     showCardButtons(s);
     // a new picture on the card (S-RECFILE): read it again while the panel is open
     const n = s.camapp ? s.camapp.card_images : null;
     if ($('cardpanel').open && n != null && n !== cardImages) { cardImages = n; cardRefresh(); }
   }
+  // One row's buttons, [id, whether it can be pressed now]. Chrome moves the focus off a button that is disabled, to the
+  // body, where the next Space is the shutter: with the focus from the keyboard, it goes to the row's other button, or
+  // where that is off too (an input under way, no session) the button stays focusable, its presses ignored (onPress)
+  function offer(row) {
+    for (const [id, on] of row) if (on) { $(id).disabled = false; $(id).removeAttribute('aria-disabled'); }
+    for (const [id, on] of row) {
+      if (on) continue;
+      const b = $(id), keep = b === document.activeElement && focusOrigin.byKey(), other = keep && row.find(([, x]) => x);
+      if (keep && !other) { b.setAttribute('aria-disabled', 'true'); continue; }
+      if (other) $(other[0]).focus();
+      b.disabled = true;
+      b.removeAttribute('aria-disabled');
+    }
+  }
+  const onPress = (id, fn) => { $(id).onclick = () => { if ($(id).getAttribute('aria-disabled') !== 'true') fn(); }; };
+  // the USB and second-slot rows; read when the panel opens, after their inputs, and again when a session starts to run
+  // with the panel open (a restart starts with the cable out)
+  function showPortRows(s) {
+    const live = LIVE.has(s.phase), rows = portRows(PORTS, live);
+    if (live && !portsLive && $('cardpanel').open) portsRefresh();
+    portsLive = live;
+    offer([['usb-plug', rows.usb.plug && !portBusy], ['usb-unplug', rows.usb.unplug && !portBusy]]);
+    offer([['card2-remove', rows.card2.remove && !portBusy], ['card2-insert', rows.card2.insert && !portBusy]]);
+    $('card2-size').disabled = !rows.card2.size || portBusy;
+    $('usb-state').textContent = rows.usb.text; $('card2-state').textContent = rows.card2.text;
+  }
+  async function portsRefresh() {
+    try {
+      const r = await host.cardApi('/api/ports'), d = await r.json();
+      PORTS = r.status === 200 ? d : { error: d.error || `status ${r.status}` };
+    } catch (e) { PORTS = { error: e.message }; }
+    showPortRows(STATUS);
+  }
+  async function portInput(inp) {
+    portBusy = true; showPortRows(STATUS);
+    const res = await sendWait(inp);
+    portBusy = false;
+    if (res && res.error) note('refused: ' + res.error);
+    await portsRefresh();
+  }
   function showCardButtons(s) {
     const slot = CARD && CARD.slot, live = LIVE.has(s.phase);
-    $('card-remove').disabled = !(slot && slot.session && slot.present && live);
-    $('card-insert').disabled = !(slot && slot.session && !slot.present && live);
+    offer([['card-remove', !!(slot && slot.session && slot.present && live)], ['card-insert', !!(slot && slot.session && !slot.present && live)]]);
   }
   // GET /api/card: the card's document, then the list and the thumbnails; one read at a time (a call meanwhile reads
   // again after it)
@@ -1016,29 +1169,56 @@ export function createPlayerUI(host) {
     try {
       const r = await host.cardApi(`/api/card/file?path=${encodeURIComponent(path)}`);
       if (r.status !== 200) { note(`card ${path}: ${(await r.json()).error}`); return; }
-      const url = URL.createObjectURL(await r.blob()), a = document.createElement('a');
-      a.href = url; a.download = path.split('/').pop();
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      download(await r.blob(), path.split('/').pop());
     } catch (e) { note(`card ${path}: ${e.message}`); }
   }
+  // a blob to the browser's downloads
+  function download(blob, name) {
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  // ---- the session and the screen as files (GET /api/session-log: made between the lab's steps, the session goes on)
+  $('save-note').textContent = SAVE_NOTE;
+  onPress('save-session', async () => {
+    const say = (t) => { $('save-state').textContent = t; };
+    offer([['save-session', false]]);
+    say('saving the session…');
+    try {
+      const r = await host.api('/api/session-log'), blob = await r.blob(), d = JSON.parse(await blob.text());
+      if (r.status !== 200) { say(`the session was not saved: ${d.error}`); return; }
+      const name = saveName('session', d.model, 'json');
+      download(blob, name);
+      say(savedText(d, name));
+    } catch (e) { say(`the session was not saved: ${e.message}`); } finally { offer([['save-session', true]]); }
+  });
+  $('save-screen').onclick = () => {
+    if (!frameSeq) { $('save-state').textContent = 'no screen to save yet'; return; }
+    const name = saveName('screen', host.getModel()?.model ?? 'camera', 'png');
+    cv.toBlob((b) => { if (b) download(b, name); $('save-state').textContent = b ? `Saved ${name}: ${cv.width} x ${cv.height}` : 'the screen was not saved'; }, 'image/png');
+  };
   // the card input (S-MEDIA), then the card read again; the lab's refusal (another body, a busy media layer) is noted
   async function cardInput(action) {
-    $('card-remove').disabled = $('card-insert').disabled = true;
+    offer([['card-remove', false], ['card-insert', false]]);
     const res = await sendWait({ type: 'card', action });
     if (res && res.error) note('refused: ' + res.error);
     await cardRefresh();
   }
-  $('hdmi-plug').onclick = () => send({ type: 'hdmi', action: 'plug' });
-  $('hdmi-unplug').onclick = () => send({ type: 'hdmi', action: 'unplug' });       // the transmitter's side A-HDMI-1
-  $('card-remove').onclick = () => cardInput('remove');
-  $('card-insert').onclick = () => cardInput('insert');
+  onPress('hdmi-plug', () => send({ type: 'hdmi', action: 'plug' }));
+  onPress('hdmi-unplug', () => send({ type: 'hdmi', action: 'unplug' }));       // the transmitter's side A-HDMI-1
+  onPress('usb-plug', () => portInput({ type: 'usb', action: 'plug' }));
+  onPress('usb-unplug', () => portInput({ type: 'usb', action: 'unplug' }));
+  onPress('card2-remove', () => portInput({ type: 'card', action: 'remove', slot: 2 }));
+  onPress('card2-insert', () => portInput({ type: 'card', action: 'insert', slot: 2, ...(portRows(PORTS, true).card2.size ? { size: Number($('card2-size').value) } : {}) }));
+  onPress('card-remove', () => cardInput('remove'));
+  onPress('card-insert', () => cardInput('insert'));
   $('card-read').onclick = () => cardRefresh();
   for (const id of ['tilt-roll', 'tilt-pitch']) {
     $(id).addEventListener('input', () => { $(id + '-v').textContent = $(id).value + '°'; });
     $(id).addEventListener('change', () => send({ type: 'tilt', roll: Number($('tilt-roll').value), pitch: Number($('tilt-pitch').value) }));
   }
-  $('cardpanel').addEventListener('toggle', () => { if ($('cardpanel').open) { loadSession(); cardRefresh(); } });
+  $('cardpanel').addEventListener('toggle', () => { if ($('cardpanel').open) { loadSession(); cardRefresh(); portsRefresh(); } });
 
   function logEvent(t) { const el = $('eventlog'); el.textContent = (t + '\n' + el.textContent).slice(0, 40000); }
   function logRecord(r) {
@@ -1071,7 +1251,7 @@ export function createPlayerUI(host) {
       const gui = c.gui.map((i, k) => i == null ? '' : `${['on', 'long', 'off'][k]} ${i} <code>${esc(c.gui_names[k])}</code>`).filter(Boolean).join('<br>');
       return `<tr><td><b>${esc(c.key)}</b></td><td>${esc(c.name)}</td><td class="st-${c.status}">${c.status}</td><td>${ui}</td><td>${gui || '–'}</td><td>${esc(c.reason || c.note || '')}</td></tr>`;
     }).join('');
-    $('tab-keys').innerHTML = `<p class="note">Keys go through the firmware's own key decoder UI_IN (task 84) natively, and the firmware's camera application turns the decoded EV into the GUI's input itself. Dials: [ ] (main), , . (sub), mouse wheel; each detent goes through the firmware's counter writer and UI_IN's dial step. To hold a button while turning a dial (e.g. Fn2 + dial on the E-M5 II): hold its keyboard key, or Shift+click / right-click the button (or click "Hold button") to latch it down, turn the Main or Sub dial, then click it again or press Esc to release. Multi-selector: Shift + arrows, Shift + Home / PageUp / End / PageDown for the diagonals, Shift + Enter to press (the press and the directions go through UI_IN's joystick decoder; the camera application's own query names the direction). Mode dial: PageUp / PageDown (or the arrows under it) turn it one position, wrapping (whether the body's dial stops at its ends is not known); a click on a position turns it there. Each position's name is the firmware's (UI_IN's dial table and the build's names of its codes: S, M, B, C1..C4, Movie, P, A in entry order on the OM-1). The dial starts at P, the mode the camera starts in; turned, the camera application changes its mode (its settings and the shooting screen's mode: P, A, S, M, B, P with C1..C4, the movie screen).</p>
+    $('tab-keys').innerHTML = `<p class="note">Keys go through the firmware's own key decoder UI_IN (task 84) natively, and the firmware's camera application turns the decoded EV into the GUI's input itself. Dials: [ ] (main), , . (sub), mouse wheel; each detent goes through the firmware's counter writer and UI_IN's dial step. To hold a button while turning a dial (e.g. Fn2 + dial on the E-M5 II): hold its keyboard key, or Shift+click / right-click the button (or click "Hold button") to latch it down, turn the Main or Sub dial, then click it again or press Esc to release. A slider or a menu of the page that has the focus keeps the keys that move it (the arrows, Home, End, PageUp, PageDown) and leaves the rest to the camera; a press on the monitor or on a camera button gives those back too, and so does Esc. Tab goes through the page's buttons: on one reached that way Enter and Space press it (after a mouse click they stay OK and the shutter). Multi-selector: Shift + arrows, Shift + Home / PageUp / End / PageDown for the diagonals, Shift + Enter to press (the press and the directions go through UI_IN's joystick decoder; the camera application's own query names the direction). Mode dial: PageUp / PageDown (or the arrows under it) turn it one position, wrapping (whether the body's dial stops at its ends is not known); a click on a position turns it there. Each position's name is the firmware's (UI_IN's dial table and the build's names of its codes: S, M, B, C1..C4, Movie, P, A in entry order on the OM-1). The dial starts at P, the mode the camera starts in; turned, the camera application changes its mode (its settings and the shooting screen's mode: P, A, S, M, B, P with C1..C4, the movie screen).</p>
       <table><tr><th>Key</th><th>Control</th><th>Status</th><th>UI_IN (group.byte.bit, code, EV)</th><th>GUI (sendEvent index, message)</th><th>Note</th></tr>${rows}</table>`;
     const fw = fwKeyControls(controls);
     $('tab-fw').innerHTML = `<p class="note">Every other entry of UI_IN groups 0-4. Pressing one pushes its bit natively (group 4 through the firmware's own group-4 producer 0x5014d537); the decoded code shows in the status line. The CEC keys have a GUI index by name; the monitor joint 0x2403 and headphone 0x1711 switches go to 208 / 209 by explicit rows; LLPSW 0x121c and HDMI 0x0501 go through the switch table's pick (0x50424f9a, native) to 66 / 67 and 121. The others (grey) are decoded only: no EV name, or no GUI message for it.</p><div class="fw">` +

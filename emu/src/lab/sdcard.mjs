@@ -226,8 +226,8 @@ export function cardFromImage(bytes) {
 }
 
 // A card kept in memory between sessions (src/lab/player.mjs: a player's power cycle keeps the card in the slot):
-// env.card's {open(), save(card)}, the browser player's and node's without OM_EMU_CARD; sectors: its capacity (the
-// default card's when null; node's OM_EMU_CARD_SIZE)
+// env.card's {open(), save(card)}, a host's without a kept card (src/lab/cardkeep.mjs: --card off, card=0); sectors:
+// its capacity (the default card's when null; node's OM_EMU_CARD_SIZE)
 export function memoryCard({ sectors = null } = {}) {
   let card = null;
   return { open: () => (card ??= new SdCard(sectors === null ? {} : { sectors })), save: (c) => { card = c; } };

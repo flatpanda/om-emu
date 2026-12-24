@@ -7,20 +7,26 @@
 // damaged cache never boots a lab, and so is a manifest whose digests are not the model's (src/fw/labfw.mjs: a cache
 // written before that check existed).
 // One directory per model (src/fw/model.mjs MODEL), so each body's firmware stays cached beside the others. The
-// camera's kept settings (S-NVRAM, on by default) live beside it in a directory of their own (loadNvram, storeNvram).
+// camera's kept settings (S-NVRAM, on by default) live beside it in a directory of their own (loadNvram, storeNvram),
+// and so does the kept card (loadCard, storeCard).
 // A browser without OPFS (no navigator.storage.getDirectory: WebKitGTK as it ships, node's worker threads) keeps
 // nothing: unsupported() names why, info() and loadNvram() find nothing, clear() and clearNvram() have nothing to
 // remove, and store() and storeNvram() throw that reason, as they throw any failure of a browser whose OPFS is there but
 // refuses (WebKitGTK 2.54 with its Storage API switched on: getDirectory rejects with UnknownError in an automation
 // session, createSyncAccessHandle with NotSupportedError outside one; docs/model-survey.md finding 78). The Worker then
 // runs from the .BIN alone.
-import { checkFirmware, checkNand } from '../src/fw/labfw.mjs';
-import { MODEL } from '../src/fw/model.mjs';
+import { checkFirmware } from '../src/fw/labfw.mjs';
+import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 
 export const DIR = `firmware-${MODEL}`;
 export const FILES = { rom: 'rom.bin', res: 'res.bin', nand: 'nand.bin', manifest: 'manifest.json' };
 // 2: the NAND extract added (a cache of version 1 has none: it is not used, and the .BIN is asked for again)
 export const VERSION = 2;
+// Whether a manifest's cache is one this page boots from: its version, and its NAND extract's digest the model's of now
+// (MODELS res_nand.extract_sha256). A cache made before the extract kept what it keeps now is not used: the cache holds
+// no other block of the NAND to make it again from, so the .BIN is asked for as at a first visit, and store() puts the
+// new extract in its place.
+const current = (m) => m?.version === VERSION && (m.nand?.sha256 ?? null) === (MODEL_INFO.res_nand?.extract_sha256 ?? null);
 // The directories of the cache before it was named by model alone (E143's was om1-firmware, another model's
 // om1-firmware-<code>): one whose manifest has this model's digests is moved to DIR the first time DIR is missing, so
 // the rename neither asks for the .BIN again nor strands its blocks in OPFS; one with another body's is left to it.
@@ -84,20 +90,20 @@ export async function store(rom, res, meta, createHash, sha = {}, nand = null) {
   await put(d, FILES.manifest, new TextEncoder().encode(JSON.stringify(manifest)));
   return manifest;
 }
-// The manifest, or null when nothing is cached.
+// The manifest, or null when nothing is cached that this page boots from (current).
 export async function info() {
   try {
     const d = await dir(false);
     const m = JSON.parse(new TextDecoder().decode(await get(d, FILES.manifest)));
-    return m.version === VERSION ? m : null;
+    return current(m) ? m : null;
   } catch { return null; }
 }
-// {rom, res, nand, manifest} from the cache, verified, or null when nothing (or an old version) is cached. nand: the
-// NAND extract's bytes (null on a body without one), its digest the model's (src/fw/labfw.mjs checkNand).
+// {rom, res, nand, manifest} from the cache, verified, or null when nothing (or an older cache, info) is cached. nand:
+// the NAND extract's bytes (null on a body without one), its digest the model's (current).
 export async function load(createHash) {
   const m = await info();
   if (!m) return null;
-  try { checkFirmware(m.rom?.sha256, m.res?.sha256); checkNand(m.nand?.sha256 ?? null); } catch (e) { await clear(); throw new Error(`OPFS cache: ${e.message} (cleared)`); }
+  try { checkFirmware(m.rom?.sha256, m.res?.sha256); } catch (e) { await clear(); throw new Error(`OPFS cache: ${e.message} (cleared)`); }
   const d = await dir(false);
   const rom = await get(d, FILES.rom), res = await get(d, FILES.res), nand = m.nand ? await get(d, FILES.nand) : null;
   for (const [k, b] of [['rom', rom], ['res', res], ...(nand ? [['nand', nand]] : [])]) {
@@ -152,4 +158,68 @@ export async function clearNvram() {
     try { await r.removeEntry(name, { recursive: true }); gone.push(name); } catch { /* gone meanwhile */ }
   }
   return gone;
+}
+
+// The kept card of the browser player (src/lab/cardkeep.mjs, as host/card.mjs keeps bin/play.mjs's in a file): a
+// directory of its own per model and patched build, as the settings'. A save never writes over the card before it: the
+// new image goes to the free one of two names, then its manifest (its save's number, length and sha256), then the old
+// pair is removed, so a tab closed at any point leaves a whole card. An image with no manifest is a save that did not
+// end: it is not read, and the next save writes over it.
+export const CARD_DIR = `card-${MODEL}`;
+export const cardDir = (build = null) => (build ? `${CARD_DIR}-${build.slice(0, 8)}` : CARD_DIR);
+const OWN_CARD = new RegExp(`^${CARD_DIR}(-[0-9a-f]{8})?$`);
+const SLOTS = ['a', 'b'], cardFile = (s) => `card-${s}.omsd`, cardManifest = (s) => `card-${s}.json`;
+const sha256 = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
+const absent = (e) => { if (e?.name !== 'NotFoundError') throw e; };
+
+// {bytes, slot, save}: the newest whole save in dir, or null when none is kept; one that does not match its manifest
+// is an error that names it, and nothing is removed
+export async function loadCard(dir = CARD_DIR) {
+  if (unsupported()) return null;
+  let d, best = null, broken = null;
+  try { d = await (await root()).getDirectoryHandle(dir); } catch (e) { absent(e); return null; }
+  for (const slot of SLOTS) {
+    let text;
+    try { text = new TextDecoder().decode(await get(d, cardManifest(slot))); } catch (e) { absent(e); continue; }
+    try {
+      const m = JSON.parse(text);
+      if (!Number.isInteger(m.save)) throw new Error('no save number');
+      if (best === null || m.save > best.m.save) best = { slot, m };
+    } catch (e) { broken = `OPFS ${dir}/${cardManifest(slot)}: ${e.message}`; }
+  }
+  if (best === null) { if (broken) throw new Error(`the kept card ${broken}`); return null; }
+  const where = `OPFS ${dir}/${cardFile(best.slot)}`;
+  let bytes;
+  try { bytes = await get(d, cardFile(best.slot)); } catch (e) { absent(e); throw new Error(`the kept card ${where} is missing`); }
+  if (bytes.length !== best.m.len || await sha256(bytes) !== best.m.sha256) throw new Error(`the kept card ${where} is damaged: it does not match its manifest`);
+  return { bytes, slot: best.slot, save: best.m.save };
+}
+// Keep a card's image in dir; last: what loadCard or the last storeCard returned (null: none kept). Returns the new one
+export async function storeCard(bytes, last, dir = CARD_DIR) {
+  const d = await (await root()).getDirectoryHandle(dir, { create: true });
+  const slot = last?.slot === 'a' ? 'b' : 'a', save = (last?.save ?? 0) + 1;
+  const drop = async (name) => { try { await d.removeEntry(name); } catch (e) { absent(e); } };
+  await drop(cardManifest(slot));
+  await put(d, cardFile(slot), bytes);
+  await put(d, cardManifest(slot), new TextEncoder().encode(JSON.stringify({ version: 1, save, len: bytes.length, sha256: await sha256(bytes) })));
+  if (last) { await drop(cardManifest(last.slot)); await drop(cardFile(last.slot)); }
+  return { slot, save };
+}
+// Forget this model's kept cards, the stock build's and every patched build's; returns the directories removed
+export async function clearCard() {
+  if (unsupported()) return [];
+  const r = await root(), names = [];
+  for await (const name of r.keys()) if (OWN_CARD.test(name)) names.push(name);
+  for (const name of names.sort()) try { await r.removeEntry(name, { recursive: true }); } catch (e) { absent(e); }
+  return names;
+}
+// One tab to a kept card: two that start from the same one would each save its own pictures over the other's. The
+// Worker holds a Web Lock while its player runs, which the browser drops with the Worker; ms: how long to wait for one
+// (a reload's old Worker may still be going). Returns {release()}, or {why} it is not held.
+export async function holdCard(dir = CARD_DIR, ms = 3000) {
+  if (typeof navigator.locks?.request !== 'function') return { why: 'this browser has no Web Locks, which keep two tabs from writing the same card' };
+  return new Promise((resolve) => {
+    navigator.locks.request(`om-emu ${dir}`, { signal: AbortSignal.timeout(ms) }, () => new Promise((release) => { resolve({ release }); }))
+      .catch((e) => resolve({ why: ['TimeoutError', 'AbortError'].includes(e?.name) ? `another tab runs with it (OPFS ${dir})` : String(e?.message ?? e) }));
+  });
 }

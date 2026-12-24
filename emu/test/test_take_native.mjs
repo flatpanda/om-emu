@@ -805,8 +805,8 @@ export async function nativeControl() {
   }
   // --take auto, the default since 2026-12-04 (4.1.32): native on E143 under control camapp 3 with S-TAKEPIC and CPUs
   // 1, 2 and 3 native; stand-in where one of them is not (here CPU 3: the route's TAKE_FUNC sends to FACE_FD on it). On
-  // E146 and E147 (4.1.34) native under camapp 3 with CPUs 2 and 3 native (CPU 1 is E143's alone), their defaults
-  // since 2026-12-05 (4.1.41), so native by default there too
+  // E146 and E147 (4.1.34) native under camapp 3 with CPUs 2 and 3 native (the rule does not ask for CPU 1, native
+  // there too since 2026-12-23), their defaults since 2026-12-05 (4.1.41), so native by default there too
   const autos = [[{}, 'native'], [{ cpu3: 'stand-in' }, 'stand-in'], ...(ON_LAB_MODEL ? [] : [[{ cpu2: undefined, cpu3: undefined }, 'native'], [{ camapp: undefined, cpu2: undefined, cpu3: undefined }, 'native']])];
   for (const [extra, want] of autos) {
     tag = `the default session (no --take${extra.cpu3 ? ', --cpu3 stand-in' : ''}${'cpu2' in extra ? ', the body\'s default CPUs' : ''}${'camapp' in extra ? ' and camapp' : ''})`;

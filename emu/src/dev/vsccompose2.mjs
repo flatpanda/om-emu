@@ -21,10 +21,23 @@
 //                  per-pixel alpha, the low 9 bits the level (0x301100; IMG1's 0x100 is format 0, YC). Format 3 is a
 //                  32-bit word a pixel: byte 0 alpha (0 transparent .. 255 opaque, not premultiplied: colour stays
 //                  above alpha where alpha is low, X in the camera's buffer), bytes 1..3 B, G, R; drawn through the
-//                  firmware's integer BT.601 and blended over what is below. Format 0 (live view) and a scaled plane
-//                  are refused (FMT_UNMODELLED, RSZ_UNMODELLED; I for the split of the control word), and so is a level
-//                  other than 0 (not drawn, PLANC_ZERO) and 0x100 (PLANC_UNOBSERVED, as kind 1's PLANC: Color
-//                  Creator writes 0x100, X; what the chip does with another level is ?)
+//                  firmware's integer BT.601 and blended over what is below. A scaled plane in format 3, another format
+//                  than 0 and 3 are refused (RSZ_UNMODELLED, FMT_UNMODELLED; I for the split of the control word), and
+//                  so is a level other than 0 (not drawn, PLANC_ZERO) and 0x100 (PLANC_UNOBSERVED, as kind 1's PLANC:
+//                  Color Creator writes 0x100, X; what the chip does with another level is ?)
+//   IMG plane p in format 0 (the live view; X: the words E144's own TH API, its place of E143's 0x501c3f4d, writes for
+//                  1620 x 1080 of a 1920 x 1080 element onto 720 x 480: DMA9 the start, DMA21 0x33, RSZ1 0x11, RSZ2
+//                  0x2407, RSZ4 0x23f8, over the open's DMA15 0x3c, DMA27 0 and IMGPLANE1 0x100). Two bytes a pixel
+//                  (the setter 0x500237b0 takes stride, x and burst as 2 x the width / 64, D) as Y0 Cb Y1 Cr (A8, I).
+//                  The scaler's words are laid out as the OSD planes' and hold E143's IMG forms: RSZ2 = ((sw << 12) -
+//                  4097) / (dw - 1) (0x50187fa3), RSZ4 = 4 ceil((sh - 1) 1024 / dh) (0x5018804e), D; sampled as E143's
+//                  IMG planes, two-tap linear both ways (A6, I: RSZ2's form ends just short of the last source column,
+//                  so its second tap is that column). DMA21 + p counts the row's 64-byte bursts and DMA27's byte p
+//                  the start's pixels past a 64-byte boundary ((address & 63) / 2, five bits, 0x50023a5c..0x50023ae3,
+//                  D): a row the bursts do not cover is refused (DMABN_SHORT), and so is a start off the boundary
+//                  (SPOS_UNMODELLED: whether the chip adds the two is ?) and a control word with bits beside format and
+//                  level (FMT_UNMODELLED). Kind 3 takes the same path without the burst words, which its attach
+//                  (S-K3IMG) does not write
 //   palette q      128 words at +0x800 + 0x800 q, the second bank +0x200 when bit 4 of OSD14 / OSD16 / OSD18 is set
 //                  (the writer 0x50023685 fills the other bank, the commit 0x50187eda flips the bit, D); a word is
 //                  tra << 24 | Cr << 16 | Cb << 8 | Y with tra 0..31 as on E143 (X); a word with
@@ -88,7 +101,7 @@ import { BOARD } from '../fw/board.mjs';
 import { E, NOTE, D, CH, OUTPUT_SIZE, STORE_BASE, chanDbg } from './vscdefs.mjs';
 import { blendLut, imgRow, osdCol } from './vsccompose.mjs';
 
-const R = { DMA7: 0x030, DMA9: 0x038, DMA12: 0x044, DMA15: 0x050, DMA18: 0x05C, AREA1: 0x0A4, AREA10: 0x0C8,
+const R = { DMA7: 0x030, DMA9: 0x038, DMA12: 0x044, DMA15: 0x050, DMA18: 0x05C, DMA21: 0x068, DMAPOS: 0x080, AREA1: 0x0A4, AREA10: 0x0C8,
   AREA22: 0x0F8, AREA23: 0x0FC, AREA24: 0x100,
   BG1: 0x190, IMGCTL: 0x194, OSD1: 0x1A4, OSD7: 0x2E0, RSZ: [0x104, 0x118, 0x130, 0x148, 0x160, 0x178] };
 const HDR = { CHANNEL: 0, WIDTH: 1, HEIGHT: 2, FRAME: 3, ERRORS: 4, PAL_UNWRITTEN: 5, SKIPPED: 6, DRAWN: 7, OX: 8, OY: 9,
@@ -109,7 +122,7 @@ const ORDER_STACK = new Map(ORDER_CODES.map((top, k) => [k, top.map((q) => P_OSD
 // (the pixel bits that index it; null: a pixel of entries or more is not drawn); stack, OSD1's values and the OSD
 // planes each puts from the bottom up (the order codes on both kinds)
 const KINDS = {
-  2: { mix: [[0x1B0, 0x111111]], rszZero: [8, 16, 20], stack: ORDER_STACK,
+  2: { mix: [[0x1B0, 0x111111]], burst: true, rszZero: [8, 16, 20], stack: ORDER_STACK,
     palette: (q) => ({ sel: 0x364 + 8 * q, bit: 0x10, banks: [0x800 + 0x800 * q, 0xA00 + 0x800 * q], entries: 128, mask: 0x7F }) },
   3: { mix: [[0x1B0, 0x111], [0x1B4, 0x11]], rszZero: [8], stack: ORDER_STACK,
     palette: (q) => (q === 2 ? { sel: 0x1B8, bit: 0x10, banks: [0x800, 0xA00], entries: 128, mask: 0x7F }
@@ -119,6 +132,10 @@ const K = KINDS[BOARD.vsc.kind] ?? null;
 // kind 3: whether the build sets the level words (a build that names none draws its planes at the full level)
 const LEVELS = BOARD.vsc.kind !== 3 || BOARD.vsc.levels;
 const FULL_LEVEL = 0x100;
+// a format-0 row's YC word and the next row's, g / 4096 of the way (as vsccompose.mjs imgRows mixes them)
+const mixRows = (a, b, g) => ((a & 0xFF) * (4096 - g) + (b & 0xFF) * g + 2048) >> 12
+  | (((a >>> 8 & 0xFF) * (4096 - g) + (b >>> 8 & 0xFF) * g + 2048) >> 12) << 8
+  | (((a >>> 16 & 0xFF) * (4096 - g) + (b >>> 16 & 0xFF) * g + 2048) >> 12) << 16;
 
 export function compose2(v, c) {
   const ch = v.ch[c], m = ch.m, mf = v.mFlags(c), t = v.clock.t, out = v.out;
@@ -167,9 +184,8 @@ export function compose2(v, c) {
           (w2 = need(a1 + 4)) === null || (w3 = need(a1 + 8)) === null || (ctl = need(ctlOff)) === null) return E.UNWRITTEN;
       rsz = mw(R.RSZ[p]) ? m[R.RSZ[p] / 4] : 0;
       const fmt = (ctl >>> 20) & 0xF;
-      // format 0 (YC422, scaled by RSZ bits 0x01 / 0x10) on kind 3 only: the lab's own live-view attach writes it there
-      // (src/lab/display.mjs live_view_k3, S-K3IMG; docs/hle-gaps/4.9.md 4.9.4); kind 2 keeps refusing it
-      const yc = fmt === 0 && BOARD.vsc.kind === 3;
+      // format 0 (YC422, scaled by RSZ bits 0x01 / 0x10; the head's 'IMG plane p in format 0')
+      const yc = fmt === 0 && !(ctl & ~0x1FF);
       if (fmt !== 3 && !yc) { cerror(E.FMT_UNMODELLED, ctlOff, ctl, p, 0, 0); return E.FMT_UNMODELLED; }
       if (fmt === 3 && rsz) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], rsz, p, 0, 0); return E.RSZ_UNMODELLED; }
       const level = LEVELS ? (ctl & 0x1FF) : FULL_LEVEL;
@@ -195,16 +211,27 @@ export function compose2(v, c) {
         const S = new Int32Array(pw), F = new Int32Array(pw);
         for (let i = 0; i < pw; i++) { const pos = i * sh; S[i] = pos >>> 12; F[i] = pos & 4095; }
         const needBytes = 4 * (((S[pw - 1] + (F[pw - 1] ? 1 : 0)) >>> 1) + 1);
-        const lastRow = Math.floor((ph - 1) * sv / 4096);
+        const lastRow = Math.ceil((ph - 1) * sv / 4096);                // the second tap's row included
+        if (K.burst) {
+          const pos = need(R.DMAPOS), bursts = need(R.DMA21 + 4 * p);
+          if (pos === null || bursts === null) return E.UNWRITTEN;
+          if ((pos >>> 8 * p & 0x1F) || base % 64) { cerror(E.SPOS_UNMODELLED, R.DMAPOS, pos, base, p, 0); return E.SPOS_UNMODELLED; }
+          if (bursts * 64 < needBytes) { cerror(E.DMABN_SHORT, R.DMA21 + 4 * p, bursts, needBytes, p, 0); return E.DMABN_SHORT; }
+        }
         if (!stride || stride < needBytes || !v.bus.span(base, lastRow * stride + needBytes)) {
           cerror(E.DMA_RANGE, R.DMA9 + 4 * p, base, stride, p, 0); return E.DMA_RANGE;
         }
         v.dset(info, 0x100);
         [x0, y0, pw, ph, base, stride, 0].forEach((x, i) => v.dset(info + 4 + 4 * i, x));
-        const row = new Uint8Array(needBytes);
+        const row = new Uint8Array(needBytes), below = new Uint32Array(pw);
         for (let j = 0; j < ph; j++) {
-          v.bus.read((base + Math.floor(j * sv / 4096) * stride) >>> 0, row, 0, needBytes);
-          imgRow(row, pw, S, F, out.subarray((y0 + j) * vw + x0));
+          const vpos = j * sv, r = Math.floor(vpos / 4096), g = vpos % 4096, o = out.subarray((y0 + j) * vw + x0, (y0 + j) * vw + x0 + pw);
+          v.bus.read((base + r * stride) >>> 0, row, 0, needBytes);
+          imgRow(row, pw, S, F, o);
+          if (!g) continue;
+          v.bus.read((base + (r + 1) * stride) >>> 0, row, 0, needBytes);
+          imgRow(row, pw, S, F, below);
+          for (let i = 0; i < pw; i++) o[i] = mixRows(o[i], below[i], g);
         }
         return 0;
       }

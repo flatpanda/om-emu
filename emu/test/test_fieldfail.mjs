@@ -31,6 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { notRun } from './testrun.mjs';
 import { CASES as OM3_CASES, CAPABILITIES as FRAME_CAPABILITIES, RELEASE_URL as FRAME_RELEASE_URL } from './fieldfail-cases.mjs';
 import { CASES as EP7_E139_CASES, capabilityPresent as ep7CapabilityPresent } from './fieldfail-cases-ep7-e139.mjs';
 
@@ -77,11 +78,14 @@ export const CASES = [...OM3_CASES, ...EP7_E139_CASES.map(adaptExtCase)];
 
 // ---- what a run saw -----------------------------------------------------------------------------------------------
 // A failed step's error text (and its token) -> its kind: the CPU's trap by its reason ('pc0', 'illegal', 'bus-error'
-// (an unmapped access), 'misaligned', 'undefined', 'hang', else 'trap'), 'unloaded-code' (S-STALERAM: code the boot does not load), 'patched-hook' (the hook rule), 'hang' (a
-// budget ran out), 'expect' (a failed expect: token), 'refused' (an input the lab did not take), else 'error'
+// (an unmapped access), 'misaligned', 'undefined', 'hang', else 'trap'), 'firmware-reset' (the firmware asked for the
+// camera's reset, src/lab/verdicts.mjs), 'unloaded-code' (S-STALERAM: code the boot does not load), 'patched-hook' (the
+// hook rule), 'hang' (a budget ran out, or the camera application blocked for good, src/lab/appwait.mjs), 'expect' (a failed expect: token), 'refused' (an input the lab did not take), else 'error'
 export function classifyError(msg, token = '') {
   const m = String(msg ?? '');
   if (/^expect:/.test(token)) return 'expect';
+  if (/the firmware asked for a reset of the camera/.test(m)) return 'firmware-reset';
+  if (/^the camera application is blocked: /.test(m)) return 'hang';
   if (/runs code the boot does not load|UnloadedCode/.test(m)) return 'unloaded-code';
   if (/lab hook .* on bytes the patch overlay changed|PatchHooked/.test(m)) return 'patched-hook';
   if (/more than \d+ stub calls|insn-limit|fault=7\b|instruction limit/.test(m)) return 'hang';
@@ -122,6 +126,7 @@ export function firedDetectors(obs, caps = CAPABILITIES) {
   if (f && f.kind !== 'expect' && f.kind !== 'refused') out['lab-error'] = `${f.kind} at step ${f.step} (${f.token}): ${f.message.split('\n')[0].slice(0, 200)}`;
   const gui = obs.steps.find((s) => !s.ok && s.kind === 'expect' && /^expect:gui/.test(s.token));
   if (gui) out['gui-not-reached'] = `${gui.token} at gui ${gui.gui}`;
+  if (f?.kind === 'firmware-reset') out['firmware-reset'] = out['lab-error'];
   if (f?.kind === 'hang') out.hang = out['lab-error'];
   else if (gui) out.hang = out['gui-not-reached'];
   if (obs.audit && (obs.audit.hooks > 0 || obs.audit.unloaded > 0)) out.audit = `patch audit: ${obs.audit.hooks ?? 0} hook(s) on patched bytes, ${obs.audit.unloaded ?? 0} unloaded run(s)`;
@@ -309,10 +314,13 @@ export function fieldfailUnits() {
   const t = tester(), { ok } = t;
   // the classifier, on the lab's own messages (shapes as host/session.mjs and src/lab/hle.mjs print them)
   const trapMsg = 'NavError: S-CAMAPP CA_MAIN: stopped at 0x00008940 (disasm 0xeffe7920) fault=3: om-emu: scpu\nom-emu: MN10300 trap reason=3 pc=0x00008940 address=0x00000001';
+  const RESET_MSG = 'FirmwareError: the firmware asked for a reset of the camera: it set the sub-CPU\'s watchdog to 1 s from 0x6005dc7d (disasm 0x5003cc5d)';
   const kinds = [[trapMsg, 'misaligned'], ['stopped at 0x60aa0000 (disasm 0x50a7efe0) fault=2: om-emu: MN10300 trap reason=2 pc=0x60aa0000 address=0xe0000000', 'bus-error'], ['FirmwareError: stopped at 0x00000000 (disasm 0x00000000) fault=3: x', 'pc0'], ['stopped at 0x6012abcd (disasm 0x5001) fault=1: om-emu: MN10300 trap reason=1 pc=0x6012abcd address=0x6012abcd', 'illegal'], ['stopped at 0x6012abcd (disasm 0x5001) fault=9: no trap line', 'trap'],
     ['--patch: runs code the boot does not load: 0x60f49800..0x6103f000 lies past section 6\'s loaded end', 'unloaded-code'],
     ['error: lab hook malloc reached at 0x50002fdc (disasm 0x50002fdc), on bytes the patch overlay changed (body 0x00002fdd+1)', 'patched-hook'],
     ['FirmwareError: more than 200000 stub calls', 'hang'],
+    [RESET_MSG, 'firmware-reset'],
+    ['the camera application is blocked: the event task (task 147) has waited for the data queue 0x5d without a timeout for 5.0 s of lab time', 'hang'],
     ['Front upper button: not wired (0x1226 is not in E147\'s UI_IN tables)', 'refused'], ['KeyError: 7', 'error']];
   for (const [m, k] of kinds) ok(classifyError(m) === k, `classifyError(${JSON.stringify(m.slice(0, 50))}): ${classifyError(m)}, want ${k}`);
   ok(classifyError('GUI "SS_COMMON/ID_ST_CA_REQ_DISP", want one containing "MENU"', 'expect:gui~MENU') === 'expect', 'classifyError: a failed expect by its token');
@@ -322,6 +330,8 @@ export function fieldfailUnits() {
   ok(Object.keys(firedDetectors(obs())).length === 0, 'firedDetectors: a clean run fires nothing');
   const trapped = firedDetectors(obs(failedAt('misaligned', trapMsg)));
   ok(Object.keys(trapped).join() === 'lab-error' && /^misaligned at step 0 \(open\)/.test(trapped['lab-error']), `firedDetectors: a trap at the open: ${JSON.stringify(trapped)}`);
+  const reset = firedDetectors(obs(failedAt('firmware-reset', RESET_MSG, 'wait:2000')));
+  ok(Object.keys(reset).sort().join() === 'firmware-reset,lab-error' && !trapped['firmware-reset'], `firedDetectors: the firmware's reset request, not a trap: ${JSON.stringify(reset)}`);
   const hung = firedDetectors(obs(failedAt('hang', 'more than 200000 stub calls', 's1')));
   ok(hung['lab-error'] && hung.hang, `firedDetectors: a hang: ${JSON.stringify(hung)}`);
   const gui = firedDetectors(obs({ ok: false, failed: { step: 4, token: 'expect:gui~MENU', kind: 'expect', message: 'expect:gui~MENU: ...' }, steps: [{ token: 'expect:gui~MENU', ok: false, kind: 'expect', gui: 'SS_COMMON/ID_ST_BLACK_SCREEN' }] }));
@@ -483,6 +493,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`field-failure corpus: ${s.results.length} case(s): ${n('caught')} caught, ${n('missed')} missed, ${n('xfail')} xfail, ${n('skip')} skip${n('fixed-fails') ? `, ${n('fixed-fails')} fixed-fails` : ''}${n('crash') ? `, ${n('crash')} crash` : ''}`);
     s.notes.forEach((x) => console.log('   note:', x));
     s.bad.forEach((x) => console.log('  ', x));
+    for (const r of s.results) if (r.verdict === 'skip') notRun(r.id, r.why, { never: CASES.find((c) => c.id === r.id).bad.kind === 'unpublished' });
     fail += s.bad.length;
   }
   process.exit(fail ? 1 : 0);

@@ -212,6 +212,17 @@ async function vscHistCompose(createMachine, V) {
     const c = u.compose(), e = c.errs.filter(([k]) => k === V.E.FEATURE_UNOBSERVED).map(([, o]) => o);
     ok(c.status === V.E.FEATURE_UNOBSERVED && same(e, [HIST[n]]), `${n} 0x${x.toString(16)} stays FEATURE_UNOBSERVED (${c.status}, ${e.map((o) => o.toString(16))})`);
   }
+  // IMG2AREA3 (A13, vsccompose.mjs): the 0 of 0x501e2484's copy passes under progressive scan and changes nothing; any
+  // other value is refused, and so is a 0 there in field mode (SYNC1 bit 24 clear), as the composite is
+  const z = fresh();
+  z.reg(0x440, 0);
+  const zero = z.compose();
+  ok(zero.status === 0 && !zero.errs.length && same(zero.words, base.words), `IMG2AREA3 0 leaves the composite: ${zero.status} ${JSON.stringify(zero.errs)}`);
+  z.reg(0x440, 0x12C);
+  const other = z.compose();
+  ok(other.status === V.E.FEATURE_UNOBSERVED && same(other.errs.map(([, o]) => o), [0x440]), `IMG2AREA3 0x12c refused: ${other.status} ${JSON.stringify(other.errs)}`);
+  z.reg(0x440, 0); z.reg(0x720, 0);
+  ok(z.compose().status !== 0, 'IMG2AREA3 0 in field mode composes nothing');
   // HISTAREA3 without HISTAREA2 written: not the set-up's form (it writes both)
   const u = fresh();
   u.reg(HIST.HISTAREA3, 0x10F); u.assume(true);

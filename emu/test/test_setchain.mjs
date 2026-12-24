@@ -75,9 +75,10 @@ export function setchainUnits() {
   ok(e && /2 chains call the property store's init 0x50001200, at 0x50000100, 0x50000800; want one/.test(e.message), `synthetic: two chains refused: ${e?.message}`);
   // every unpacked body
   let seen = 0;
+  const not_run = t.not_run = [];
   for (const [code, m] of Object.entries(MODELS)) {
     const file = path.join(REPO, romPath(m));
-    if (!fs.existsSync(file)) continue;
+    if (!fs.existsSync(file)) { not_run.push([`the chain on ${code}`, 'its main block is not unpacked']); continue; }
     seen++;
     const img = expandImage(new Uint8Array(fs.readFileSync(file)), { base: m.image_base, preload: [] });
     const ps = propStore(img), chain = ps && settingsChain(img, ps.init);

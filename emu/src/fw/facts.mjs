@@ -9304,11 +9304,38 @@ export function mdetFacts(img, at) {
   };
 }
 
+// The size of a cell's record in getIndexInfo's answer (fact 'play.index', src/lab/camapp.mjs S-PLAYSEQ;
+// docs/hle-gaps/4.8.md 4.8.47): OlyHfwOpePlyIxp::getIndexInfo sends the synchronous request 386 (`mov 386,d0; mov
+// a0,a1; call`, E143 0x50b6b960) and hands the response block to convertIndexInfo (`mov a0,d0; mov d3,a0; mov a3,a1;
+// call`, 0x50b6b984), whose loop steps the GUI's records and then the block's by a factor each, `udfu01 84,d0` and
+// `udfu01 76,d2`, before it calls the record's converter (0x50b6c699..0x50b6c6a6); E139 and E144 `udfu01 72,d0` and
+// `asl 6,d2` (E139 0x508a5bc3..0x508a5bd0). The factor nearest the call is the block's. D on the 19 bodies: 68 on the
+// E118 family, E125, E129, E130, E132, E133, E134, E137, E140, E142 and E145, 64 on E139 and E144, 76 on E143, E146,
+// E147 and E148; the fields the lab writes lie at the same offsets in all three. Throws on none or two such senders, or
+// a loop without two factors before the call.
+const INDEX_ASK = [0x2c, 0x82, 0x01, 0x91], INDEX_CONVERT = [0xf1, 0xd0, 0xf1, 0xec, 0x9d], INDEX_SPAN = 0x40, INDEX_WALK = 100;
+export function indexRecord(img) {
+  const found = [];
+  for (let o = img.indexOf(INDEX_ASK[0]); o >= 0; o = img.indexOf(INDEX_ASK[0], o + 1)) {
+    if (!bytesAt(img, o, INDEX_ASK) || !callAt(img, o + INDEX_ASK.length)) continue;
+    for (let p = o; p < o + INDEX_SPAN; p++) if (bytesAt(img, p, INDEX_CONVERT) && callAt(img, p + INDEX_CONVERT.length)) found.push(callAt(img, p + INDEX_CONVERT.length).to);
+  }
+  if (found.length !== 1) throw new Error(`indexRecord: ${found.length} senders of request 386 hand its answer to a converter, want 1`);
+  const by = [];
+  for (let k = 0, p = found[0]; k < INDEX_WALK && !isRet(img, p); k++) {
+    const scale = dialScale(img, p), c = callAt(img, p);
+    if (scale) by.push(scale.by);
+    if (c && by.length) { if (by.length === 2) return by[1]; break; }
+    p += scale?.len ?? c?.len ?? insnLength(img[p], img[p + 1]);
+  }
+  throw new Error(`indexRecord: the converter ${h8(0x50000000 + found[0])} steps its records by ${by.length} factors before their call, want 2`);
+}
+
 // What the rules that read code relative to an E143 function read from one body (src/fw/ports.mjs FACTS[code], with
 // readFacts'; bin/port.mjs): img its run-time image, at(address) the build's address of an E143 one (the port's
 // placement; null: not placed). Returns {app: {module9_readers, module9_switch, module9_outline, module9_pair}},
 // {connect_state: {at}}, {state_log: {regs}}, {gui_states: {parents}}, {dispq: {sends, loop, start, replies, resend}},
-// {play: {wrappers, still}}, {text: {lang_setting}}, {ae: {init, regions, table, rows (the row form's only)}}, {frame_period: {tft,
+// {play: {wrappers, still, index}}, {text: {lang_setting}}, {ae: {init, regions, table, rows (the row form's only)}}, {frame_period: {tft,
 // evf}}, {rtos: {init_task, ta_wu, tsnd_sites}}, {store: {db_save, app_saves}}, {nvram: {write_op,
 // post, cflush_return, mirrors, b, replace_info, restore_saves, damage_check}}, {hw_timer: {ptr} or {table}}, {crt:
 // {clock_read}}, {touch_args: {write_len, read_len, read_addr}}, {dial: {select, select_end, table_ptr, table0, init}}, {ui_in: {task,
@@ -9375,7 +9402,7 @@ export function readPlacedFacts({ img, at }) {
   if (Object.keys(dispq).length) facts.dispq = dispq;
   // (no wrappers where the getter is not placed: then bin/port.mjs places none of E143's, placedRulePlaces)
   const convert = stillConverter(img, at), still = convert !== null ? stillFields(img, convert) : null;
-  facts.play = { wrappers: component !== null ? componentWrappers(img, component) : [], ...(convert !== null && { still: still && { convert, ...still } }) };
+  facts.play = { wrappers: component !== null ? componentWrappers(img, component) : [], ...(convert !== null && { still: still && { convert, ...still } }), index: { record: indexRecord(img) } };
   if (loader !== null) facts.text = { lang_setting: langSetting(img, loader) };
   const rows = aeRows(img);
   if (interp !== null && rows) throw new Error(`readPlacedFacts: the AE interpolation is placed at ${h8(interp)} and aeRows finds a row form at ${h8(rows.init)}`);

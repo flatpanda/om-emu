@@ -1438,6 +1438,14 @@ export class DisplayLab extends OsdLab {
     const w = Math.min(vw, Math.floor(vh * aspect) & ~1), h = Math.min(vh, Math.floor(vw / aspect) & ~1);
     return [[w, h], [(vw - w) >> 1, (vh - h) >> 1]];
   }
+  // The display as a play view's grid is laid out on it: {size: its pixels, step: the canvas's pixels one covers each way}.
+  // Kind 1: the panels' table, square. The others: the channel's view and its OSD planes' steps, as panel_fit reads them
+  // (X: the GUI's index cells reach x 1301 on E145, whose view is 1440 x 480, and x 653 on E118 and E130, 720 x 480)
+  panel_view(device) {
+    if (!GEN2 && !K3) return { size: MODEL_INFO.panels[device], step: [1, 1] };
+    const c = lookup(DEVICE, device).channel, base = VSC_CHANNEL[c];
+    return { size: [this.sim.u32(base + 0x0F8) & 0xFFFF, this.sim.u32(base + 0x100) & 0xFFFF], step: this.vsc.osd_steps(c) ?? [1, 1] };
+  }
   _frame_rect() {
     if (!this.img) return null;
     if (this.img.bus) return [this.img.address, ...this.img.crop, this.img.width, this.img.height];

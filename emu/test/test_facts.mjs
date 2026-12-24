@@ -1440,6 +1440,11 @@ const STILL_FOUND = { E143: { convert: 0x50ACC981, focal: { at: 148, size: 4 }, 
   E144: { convert: 0x5084C88B, focal: { at: 144, size: 4 }, iso: { at: 98, size: 2 } },
   E134: { convert: 0x5082C25E, focal: { at: 144, size: 4 }, iso: { at: 98, size: 2 } },
   E132: { convert: 0x5068B037, focal: { at: 136, size: 4 }, iso: { at: 90, size: 2 } } };
+// The index view's record size (play.index; src/fw/facts.mjs indexRecord, docs/hle-gaps/4.8.md 4.8.47), D: the factor
+// nearest the converter's call in convertIndexInfo's loop (E143 `udfu01 76,d2` at 0x50b6c69f, E139 `asl 6,d2` at
+// 0x508a5bc9), read by hand on E143, E139 and E118 and by the rule on the others
+const INDEX_FOUND = { E118: 68, E120: 68, E122: 68, E125: 68, E129: 68, E130: 68, E132: 68, E133: 68, E134: 68, E137: 68, E139: 64, E140: 68, E142: 68,
+  E143: 76, E144: 64, E145: 68, E146: 76, E147: 76, E148: 76 };
 const TOUCH_INT_FOUND = { E120: { wait: 0x502D9B0C, poll: 0x502D9B4C, word: 0x61879784 },
   E122: { wait: 0x5030C426, poll: 0x5030C466, word: 0x6189F508 }, E144: { wait: 0x5018A924, poll: 0x5018A972, word: 0x620C662C },
   E125: { wait: 0x5022D4D4, poll: 0x5022D514, word: 0x62241158 }, E118: { wait: 0x502E3FFD, poll: 0x502E4764, word: 0x6187B7E4 },
@@ -2526,6 +2531,7 @@ export function factsTests() {
     if (PORTS[code] && placed?.api_object) ok(PORTS[code][0x603613B0] === placed.api_object.word, `${code}: A() of the API object word ${hx(PORTS[code][0x603613B0])}, the rule's ${hx(placed.api_object)}`);
     if (PORTS[code] && placed?.gui_devices) ok(PORTS[code][0x62B3DC94] === placed.gui_devices.devices, `${code}: A() of the GUI's device records ${hx(PORTS[code][0x62B3DC94])}, the rule's ${hx(placed.gui_devices)}`);
     if (Object.hasOwn(STILL_FOUND, code) && (code === 'E143' || PORTS[code])) ok(same(placed?.play?.still, STILL_FOUND[code]), `${code}: play.still ${hx(placed?.play?.still ?? placed)}, found ${hx(STILL_FOUND[code])}`);
+    if (code === 'E143' || PORTS[code]) ok(placed?.play?.index?.record === INDEX_FOUND[code], `${code}: play.index ${hx(placed?.play?.index ?? placed)}, found ${INDEX_FOUND[code]}`);
     if (Object.hasOwn(TAKE_FOUND, code)) ok(got.menu?.take === TAKE_FOUND[code], `${code}: menu.take ${hx(got.menu ?? got)}, found ${hx(TAKE_FOUND[code] ?? 'none')}`);
     if (Object.hasOwn(CALLER_FOUND, code)) ok(got.menu?.caller === CALLER_FOUND[code], `${code}: menu.caller ${hx(got.menu ?? got)}, found ${hx(CALLER_FOUND[code])}`);
     // every body with a take has its caller where its port places E143's (the rule's place)

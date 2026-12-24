@@ -479,6 +479,22 @@ if (take("playback's index view (E143)")) {
   [...r.bad, ...c.bad].forEach((x) => console.log('  ', x));
   bad += r.bad.length + c.bad.length;
 }
+// the index view and the calendar where the play module does not run natively (test_playold.mjs, docs/hle-gaps/4.8.md
+// 4.8.47; S-PLAYSEQ): the pages' units, then three pictures, the index view, its cursor, the calendar and back on E143
+// under camapp 1 (its states and footers against camapp 3's) and on the bodies of OLD_BODIES, each in a process of its
+// own, with the control that ends request 26 as before
+if (take("the index view without the native play module")) {
+  const { playIndexUnits, playOldSession, playOldControl } = await import('../test/test_playold.mjs');
+  const OLD_BODIES = ['E144', 'E139', 'E118', 'E122', 'E130', 'E145'];
+  const othersRun = Promise.all(OLD_BODIES.map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_playold.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  const u = playIndexUnits(), r = await playOldSession(), c = await playOldControl(), others = await othersRun;
+  console.log(`the index view without the native play module: the units ${u.checks - u.bad.length}/${u.checks}; E143 ${r.checks - r.bad.length}/${r.checks}, the control ${c.checks - c.bad.length}/${c.checks}; ${others.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...u.bad, ...r.bad, ...c.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + r.bad.length + c.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // the picture of a release is the scene at that release (test_livepic.mjs, docs/hle-gaps/4.3.md 4.3.69): three presets, a
 // touch release and the self-timer, each file the frame of its own scene; its size by the image aspect and playback's
 // Trim and Aspect of it; camapp 1's view of it. E146, E147, E144 and E118 (the last two camapp 1's alone) each in a

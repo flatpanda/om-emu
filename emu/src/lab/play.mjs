@@ -377,6 +377,7 @@ export const rotateOn = (v) => { const r = v ?? 'auto'; return r === 'on' || (r 
 // insertion's requests take about 0.8 s of lab time, logsec's 740 ms wait after the card switch's change included,
 // X), then CARD_MS more for the application's redraw
 const CARD_MS = 300;
+const INDEX_GREY = 0x0B;   // S-PLAYVIEW's index view: the luma between the pictures (scene_playindex)
 const JS_EV = [369, 370, 371, 372, 373, 374, 375, 376, 377];
 export const OLYQEWR = A(0x5002C151);
 const TSND_DTQ = A(0x50016578);
@@ -4771,6 +4772,30 @@ export class PlaySession extends N.NavSession {
     if (!same) this.lv_request(g);
     this.playview_hold = true;
   }
+  // S-PLAYVIEW's index view (S-PLAYSEQ's requests 26, 29 and 31): the page's pictures, each as scene_playview's frame,
+  // fitted into its cell of the GUI's request (cells: [{x, y, w, h, picture: {size, view}}], in the display's pixels, X:
+  // the GUI draws its cursor's frame on the same rectangles), over the grey E143's native module fills the plane with
+  // (Y 0x0b, X). Where the plane shows a part of the display only (playview_geometry's kind 3), the pictures' parts in it
+  scene_playindex(cells) {
+    const sc = this.scene, lv = this.lv;
+    if (sc === null || !sc.liveview || lv === null) return;
+    const { size: [pw, ph], step: [sx, sy] } = this.lab.panel_view(lv.device);
+    const g = this.playview_geometry([pw * sx, ph * sy]), same = deepEqual(g, lv.geometry);
+    const [, , rows] = this.black_frame([pw, ph]), page = rows.map((r) => r.map((v, k) => (k & 1 ? v : INDEX_GREY)));
+    for (const { x, y, w, h, picture: { size: [iw, ih], view } } of cells) {
+      const k = iw && ih ? Math.min(w * sx / iw, h * sy / ih) : 0;                    // in the canvas's square pixels
+      const fw = k ? 2 * Math.round(iw * k / sx / 2) : w & ~1, fh = k ? Math.round(ih * k / sy) : h;
+      const [, , cell] = this.picture_frame(view, [fw, fh]), x0 = (x + ((w - fw) >> 1)) & ~1, y0 = y + ((h - fh) >> 1);
+      if (x0 < 0 || y0 < 0 || x0 + fw > pw || y0 + fh > ph) throw new FirmwareError(`S-PLAYVIEW: the index view's cell ${w} x ${h} at (${x}, ${y}) is not on the ${pw} x ${ph} display`);
+      cell.forEach((r, n) => page[y0 + n].set(r, 2 * x0));
+    }
+    const { size: [w, h], at: [x, y] } = g;
+    // (kind 3: S-K3IMG puts the plane's frame on the whole view, whatever the geometry says)
+    const part = D.K3 || g !== lv.geometry ? [pw, ph, page] : [w, h, page.slice(y, y + h).map((r) => r.subarray(2 * x, 2 * (x + w)))];
+    this.lv_load(this.fit_frame(part, g, true), null, same ? null : g);
+    if (!same) this.lv_request(g);
+    this.playview_hold = true;
+  }
   // H-REQ's geometry for a picture held (S-PLAYVIEW). The live view's own where the TH API may not be asked (kind 3; the
   // through permit off): the picture is fitted into that
   playview_geometry([w, h]) {
@@ -4779,15 +4804,15 @@ export class PlaySession extends N.NavSession {
     return { frame, crop, src, size, at };
   }
   // a frame of any size (YC422 rows) in the live-view bank's, as large as fits in the part a request shows of it (the
-  // geometry's crop), its samples the nearest, black around
-  fit_frame([w, h, rows], { crop: [cx, cy], src: [sw, sh] }) {
-    const [W, H, black] = this.black_frame(), k = Math.min(sw / w, sh / h);
+  // geometry's crop), its samples the nearest, black around; stretch: over all of that part, whatever its shape
+  fit_frame([w, h, rows], { crop: [cx, cy], src: [sw, sh] }, stretch = false) {
+    const [W, H, black] = this.black_frame(), k = Math.min(sw / w, sh / h), kx = stretch ? sw / w : k, ky = stretch ? sh / h : k;
     if (w === W && h === H && sw === W && sh === H) return [w, h, rows];
-    const fw = 2 * Math.round(w * k / 2), fh = Math.round(h * k), x0 = cx + ((sw - fw) >> 2 << 1), y0 = cy + ((sh - fh) >> 1);
-    const at = Array.from({ length: fw }, (_, x) => Math.min(w - 1, Math.floor((x + 0.5) / k)));
+    const fw = 2 * Math.round(w * kx / 2), fh = Math.round(h * ky), x0 = cx + ((sw - fw) >> 2 << 1), y0 = cy + ((sh - fh) >> 1);
+    const at = Array.from({ length: fw }, (_, x) => Math.min(w - 1, Math.floor((x + 0.5) / kx)));
     return [W, H, black.map((b, y) => {
       if (y < y0 || y >= y0 + fh) return b;
-      const from = rows[Math.min(h - 1, Math.floor((y - y0 + 0.5) / k))], out = b.slice();
+      const from = rows[Math.min(h - 1, Math.floor((y - y0 + 0.5) / ky))], out = b.slice();
       for (let x = 0; x < fw; x++) {
         out[2 * (x0 + x)] = from[2 * at[x]];
         out[2 * (x0 + x) + 1] = from[2 * (at[x] & ~1) + 1 + 2 * (x & 1)];

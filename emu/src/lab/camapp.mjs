@@ -213,9 +213,10 @@ import { ShutterSound, shutterModeSite } from './shuttersnd.mjs';
 import { TakeProbe, THR_TAKEOVER, STILL_STEP_MS, answerQueue } from './take.mjs';
 import { dispsyncFacts, observeDispsync, releaseDispsync } from './dispsync.mjs';
 import { PlayModule } from './playmod.mjs';
+import * as PI from './playindex.mjs';
 import { A, MODEL, ON_LAB_MODEL, MODEL_INFO, IMAGE_BASE, knob, fact, isUnmapped } from '../fw/model.mjs';
 import * as K from './kernel.mjs';
-import { RECVIEW_E143, CBS_E143, RELEASE_E143, TOUCH_SHOOT_E143, LENS_ZOOM_TABLE_E143, LENS_FOCUS_E143, LENS_DRIVER_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, CARD_DETECT_E143, STILL_E143, DCF_COUNTS_E143, ERASE_E143, objectNameId, PC_PD_NAME, TAKE_REQUESTS_E143, TAKE_COMPLETE_E143, MOVIE_FRAMES_E143, MOVIE_LEFT_E143, MOVIE_RATE_CODES, AF_RESULT_E143, HALF_AF_E143, TAKE_FREE_E143, SOUND_LEVEL_E143, valueAt } from '../fw/facts.mjs';
+import { RECVIEW_E143, CBS_E143, RELEASE_E143, TOUCH_SHOOT_E143, LENS_ZOOM_TABLE_E143, LENS_FOCUS_E143, LENS_DRIVER_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, CARD_DETECT_E143, STILL_E143, INDEX_RECORD_E143, DCF_COUNTS_E143, ERASE_E143, objectNameId, PC_PD_NAME, TAKE_REQUESTS_E143, TAKE_COMPLETE_E143, MOVIE_FRAMES_E143, MOVIE_LEFT_E143, MOVIE_RATE_CODES, AF_RESULT_E143, HALF_AF_E143, TAKE_FREE_E143, SOUND_LEVEL_E143, valueAt } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { C3dStandIn } from './c3d.mjs';
 import { DISP_FRAME_START } from './cpu3.mjs';
@@ -931,7 +932,7 @@ const DCF_COUNTS_SLOT = 52;                              // the table's bytes a 
 // one's (0x50b7118d) CBC_PLAY_SINGLE_FRAME / CBS_FINISH_DRAW for id 8 (startSingleFrame); the GUI's callback handlers
 // turn them into EVT_GUI_END_PLAY_SINGLE_READY (0x5123bd97) and EVT_GUI_END_PLAY_SINGLE_DISPLAY (0x5123bdd2). A
 // synchronous request's id is set at 0x50ad4166 (OlyHfwOpePlyComSyncRsb): 1 is endPlayService (0x50acf764).
-const RSB_EXECUTE = A(0x50AD26FB), RSB_REQUEST = 236, RSB_HEAD = 256, SYNC_REQUEST = A(0x50AD4166), NOTIFY_DONE = 2;
+const RSB_EXECUTE = A(0x50AD26FB), RSB_REQUEST = 236, RSB_HEAD = 256, SYNC_REQUEST = A(0x50AD4166), SYNC_REQUEST_AT = 188, NOTIFY_DONE = 2;
 const PLAY_START = 0, PLAY_SINGLE_FRAME = 8, PLAY_MOVE = 9, SYNC_PLAY_END = 1, SYNC_GET_NUMBER = 5, SYNC_CAN_MOVE = 344;
 const SYNC_RESPONSE = A(0x60360C88), SYNC_RESPONSE_GET = A(0x50AD46B4), RSB_RESULT = A(0x60360C64);
 const MOVE_LEFT = 3, MOVE_RIGHT = 4, MOVE_RESULT = 1;
@@ -939,6 +940,11 @@ const MOVE_LEFT = 3, MOVE_RIGHT = 4, MOVE_RESULT = 1;
 // move is refused while it is not 0): the play single component's start_single_move_current sets it to 0 when the move completes
 // (0x50c299f6).
 const MOVE_STATE = A(0x60362A7C);
+// S-PLAYSEQ's index view (docs/hle-gaps/4.8.md 4.8.47; its requests, their layouts and the page's moves in
+// playindex.mjs): request 26 ends by the notify's kind 3 with CBS_FINISH_DRAW as its stack argument, where every other
+// one's kind 2 left the GUI in ID_ST_INDEX_PREPARE for good, every key dead (X: the mutant index-kind2, which ends it as
+// the others, in test/test_playold.mjs' control on its bodies; the native module's own call, X on E143)
+const indexRecord = () => fact('play.index', { record: INDEX_RECORD_E143 }).record;
 // S-PLAYCOMP: OlyHfwOpePlyCom's calls into the current play component (Cmp_PlayComponentBase, found through the camera
 // base's mode, 0x50d7570b), which the HLS components create when they run; without them the lookup reads a null
 // pointer. The wrappers, by the component method each calls (names from the methods' logs).
@@ -1235,10 +1241,10 @@ export const CAMAPP_STAND_INS = {
   "S-TAKEFREE": "(with S-TAKEPIC, E143, E146 and E147; docs/hle-gaps/4.1.md 4.1.19, 4.1.21: on E146 and E147 the request's offsets and the event are src/fw/facts.mjs takeFree's reads, their packets' HandleTarget at +100 and flag at +196) REC_IMAGE's take-free module event 0x040800f0 for the application's still record request: after 791 the application asks REC_EXEC_MAIN for command 16 (API 0x200d6), which S-MODACK answers with its status; REC_MAIN would copy the request's parameter block +8 into the packet's HandleTarget and +86 into its +220 (0x50539c50.., 0x5053a339, 0x50539d1a), and REC_IMAGE, after the image of that packet, publishes 0x040800f0 with HandleTarget through the module event post 0x50025095 where Free and +220 are set (0x505421a8..0x50542219; D). The lab recorded the picture at the capture's end, before that request, on a packet whose +220 is 0, so REC_IMAGE published nothing (X); for a request whose +8 names a shot S-TAKEPIC recorded and answered and whose +86 is not 0 (1 in the session, X), the lab publishes the same event through 0x50025095 before S-MODACK's reply. CapRec's observer for the code (0x50bf4e35) notifies its subject, on which the record controller's CmpSts_ObserverNotifyTakeFree builds TakeFree (788, the shot at +28) for the controller ahead of 787 and 786, and the application frees the shot through api_rec's free natively at the next S1 (CapBuf_TakeBuff's call 0x50b875c4; X). That REC_IMAGE's event comes as the request is taken is I: on the camera it follows REC_IMAGE's image of the request's packet, before REC_FILE's record and REC_MAIN's reply",
   "S-AFRESULT": "(with S-TAKEPIC, E143, E146 and E147; docs/hle-gaps/4.1.md 4.1.18, 4.1.21, 4.1.24: on E146 and E147 the codes are src/fw/facts.mjs afResult's reads, and the focus-mode test's ids src/fw/facts.mjs halfAf's) TAKE_FOCUS's AF result at a half press: the function the AF library calls back with its result (0x509ad97d, registered through 0x508c1735) publishes the module event 0x04040024 (in focus) or 0x04040025 (not) with parameter 0 through the system's publish 0x50025088, then hands the result to TAKE_MAIN through TAKE_FOCUS's result callback 0x509ad948, before RdyFcsRdy2's take-ready event (D). The AF library and FCS do not run in the lab, so where S-TAKERDY finishes a take-ready and S1 runs an AF (the sequence's own focus-mode test, HALF_AF) the lab calls that publish with the code S-SCENE's live view gives (in focus unless nothing focusable is under the AF point, S-RELSEQ's old END_FOCUS rule; I), after S-MODACK's reply and before S-TAKERDY's event. Com_EvSenderManager maps the codes to CapAFL_Notify_OK (781) and CapAFL_Notify_NG (780); the sequence's READY (phase 102) takes them and sends END_FOCUS (TRA 1321) itself (0x50c8fa57 / 0x50c8f7c0 -> 0x50cad03e), whose parameter is the sequence's precedence-take flag (19 of its flag set 0x62b1c72c, set only by sendPrecedenceTakeCommand's QUICK_AF -> QUICK), 0 on a half press (D, X). S-RELSEQ then posts no focus callback at S1 (X). Its AF state (E143 while UI_OUT runs, H-UIOUTSTART; docs/hle-gaps/4.3.md 4.3.34): from an in-focus result's publish to S1 up the AF module's state getter 0x509b06f6 answers indicator 1, as S-AFLOCK answers it under camapp 1 (natively it writes zeros: TAKE_FOCUS's module init and the AF library do not run, so its ready byte and the AF's record are not set; the time is I); the GUI's handler of END_FOCUS's event on this route then plays the AF beep natively, isFocus, the take status and the afSound flag's re-arm at S1 up all native (X); with a not-in-focus result, or none, the getter runs natively and nothing plays",
   "S-CARD": "a card in the SD slot. With the file system native (a body that runs it, src/fw/models.mjs card_fs; storage.mjs) the card is S-SDCARD's, which the firmware formats and mounts itself at the insertion, and S-CARD keeps only the HLS media mount state (0x60360bfc, 0x60360c08) at 8 and, since 2026-11-11, the first slot's media status (0x60360bec, placed on each body by its setter's SD store, src/fw/facts.mjs mediaStatus) at 0xf000, OK, as the HLS media manager would set them on the file layer's mount (the status stayed the image's 0, NO_MOUNT, before: the restriction table's erase mode, which wants OK or a protect status, kept E143's Delete from opening its dialog, docs/model-survey.md finding 138); since 2026-11-14 a session can start with the first slot empty (the card holder's out: host/session.mjs --no-card, or a card left out of the slot at the last power-off), and then the boot sends the card no insertion request and S-CARD sets that status to NOT_PRESENT, 0x1001, as the firmware's own media manager leaves an empty slot's (X: the second slot's under control camapp 3; S-MEDIA keeps the status at a removal and an insertion, media.mjs), and its record of each picture taken (S-RELSEQ's END_SHOOTING_PICTURE: its release, S-SCENE's scene, the clock and the lens at the capture), whose file S-RECFILE writes (on E143, E146, E147, the E118 family and the E144 family but E145 and E132 REC_FILE natively, from the packet of REC_IMAGE's own task on E143, E146 and E147 and from S-RECIMAGE's on the E144 and E118 families: rec.mjs). Where REC's recorder records the file (S-RECFILE's DCF steps) or REC_FILE does, the firmware's own DCF database counts it in the same session: the media API's image count (0x503feea4) and each picture's folder and number in playback are the database's (its fnode by index), S-CARD's image list retired; elsewhere the pictures are S-CARD's list, of folder 100 numbered from 1, the image count answering their number for type 1, and the database learns of each file at the next mount. The firmware answers the remaining shots and the movie time from the card. While the card is out of the slot (media.mjs S-MEDIA) the image count is 0; a format from the menu (S-MDACTRL) clears the records. On the other bodies the card has no file system: the card driver's detect state of the first slot is 2, inserted (src/fw/facts.mjs cardDetect), set before the application starts; the remaining-shots module query 0x50419164 answers 999 less the images; the movie time query 0x5042da58 answers a time left of 1:00:00 less the time recorded so far, and the current recording's time; a DCF remain count that tests only the drive status's error bits (MODEL_INFO.dcf_mount_test) is given the mount test E143's count makes, so it returns as not mounted. An image is its number, its exposure and S-SCENE's scene at the capture. On E143 and E146, whose second card slot the lab models (docs/hle-gaps/4.8.md 4.8.12; since 2026-11-22 E139, E134 and E125 too, whose save mode and slot are the settings their remaining-shots query reads and whose record controller is not read, so E143's controller's rule is taken there, I: 4.8.17): where no media manager runs S-CARD also mounts a card in the second slot (the manager's own request, the DCF numbering mount of drive 1) and sets the slots' media flags (15261 and 15262) by the manager's slot update's rule, 1 for a mounted slot (or a card with no file system) and 0 for an empty one (the flag alone, not the update's other work); and a picture goes to the card the firmware's save settings name, as the HLS record controller picks it: the save slot (setting 1130) in the save modes 0 and 1 (setting 1129), no picture where that slot has no mounted card; in Dual Same (4 and 5) both mounted cards, the packet's Media 0 and Media2 1 with the mode, which REC_FILE's own double-slot record writes on both (docs/hle-gaps/4.8.md 4.8.14), or with the arrow up (5) the one mounted card; Dual Independent (2 and 3) the same on E143 where the shot record's two slots' image settings are alike (one image on both cards, docs/hle-gaps/4.8.md 4.8.20), a stop where they differ (REC_IMAGE's second image, not read); 2 and 4 with one card stop the session",
-  "S-PLAYSEQ": "the play module's notifications: each asynchronous HLS play request (OlyHfwOpePlyComAsyncRsb::execute 0x50ad26fb) is finished after the step by its notify function (0x50ad2bc2) with the request's id and kind 2, as the module would: startPlayService (0) makes PlyCom's callback post CBS_END and the GUI leave ID_ST_PREPARE, startSingleFrame (8) and moveCurrent (9) make the single-frame callback post CBS_FINISH_DRAW and the GUI show the image. While a request's transaction runs (S-TRAACK) the module's answer is written: canMoveCurrent (sync 344) can move whenever there are two images or more (they wrap around), moveCurrent's result is 1 and the image shown moves (direction 3 left, 4 right). Where PlyCom asks the play module rather than a component (the E118 family always), getNumber (sync 5) is answered with the image's index, file number and folder, getStillInfo (sync 3) with the picture's own record: the date the camera's clock gave at the capture (the family's default while its clock is not set: 2016-01-01 00:00 on E122, 2015-01-01 on E118 and E120), its file's JPEG size, the release's exposure and the lens's focal length at the capture; getHistogram (sync 7) is answered empty (the lab decodes no picture), getImageType (sync 2) with a still's type, 1, the type E143's component gives the DCF file type of the lab's pictures (docs/model-survey.md finding 108), isProtect (303) with the shown picture's attribute, bit 0 (finding 155), and isRecording (304), getSelectPicNumber (306) and getShortMovieAlbumNo (501), which read the same response word, with 0 (finding 109); any other synchronous request is logged as not answered, its response left as the last answer left it. That every request finishes at once, with result 0 and no other data, is an inference from the callbacks (I). PlaySingleFrame::eraseCurrent (21) is performed with the firmware's own calls (H-OBJDEL) where the rule reads them and the DCF database holds the pictures, and then finished as the others: the single-frame callback posts CBS_ERASE_CURRENT, the GUI asks for the single frame again, and S-PLAYSEQ shows the picture that took the erased one's index, the last where it was the last, none (the GUI's No Picture) where none is left (findings 137 to 139); for a protected picture, and on a body without those calls or whose database learns of the files only at a mount, it is refused. The other requests that erase from the card (the single frame's erase all 23, PlyCom::erase 301, PlaySelect::eraseCurrent 510, the light box's eraseCurrent 395 and erase 396, the index playback's eraseAlbum 497; the same ids on the 19 bodies, D) are refused at their execute, and the synchronous PlayRecord::erase (265) at its request: their component paths are not read, and finishing one would keep the file (finding 110). The requests that save an edit's file (EditResize::save 120, EditTrimming 131, EditColor 142, EditRedEyeAdjust 164, EditShadowAdjust 173, EditBeautyAdjust 186, EditAspect 281, EditRaw::save 284, EditImageOverlay 331, EditRaw's saveCurrentModeEdit 404, saveCustomEdit 408 and saveArtBktEdit 456, PlyMov::saveEditMovie 477, the same ids on the 19 bodies; EditMovie::save's 533 and 535 on E134, E125, E130, E145, E133, E129 and E132; D) are refused at their execute too: the lab runs no edit, and until 2026-11-11 one was finished as a success with no file written (finding 141)",
+  "S-PLAYSEQ": "the play module's notifications: each asynchronous HLS play request (OlyHfwOpePlyComAsyncRsb::execute 0x50ad26fb) is finished after the step by its notify function (0x50ad2bc2) with the request's id and kind 2, as the module would: startPlayService (0) makes PlyCom's callback post CBS_END and the GUI leave ID_ST_PREPARE, startSingleFrame (8) and moveCurrent (9) make the single-frame callback post CBS_FINISH_DRAW and the GUI show the image; startIndex (26) alone ends as the native module ends it, by kind 3 with CBS_FINISH_DRAW as the notify's argument (kind 2 left the GUI in ID_ST_INDEX_PREPARE for good; docs/hle-gaps/4.8.md 4.8.47). While a request's transaction runs (S-TRAACK) the module's answer is written: canMoveCurrent (sync 344) can move whenever there are two images or more (they wrap around), moveCurrent's result is 1 and the image shown moves (direction 3 left, 4 right). Where PlyCom asks the play module rather than a component (the E118 family always), getNumber (sync 5) is answered with the image's index, file number and folder, getStillInfo (sync 3) with the picture's own record: the date the camera's clock gave at the capture (the family's default while its clock is not set: 2016-01-01 00:00 on E122, 2015-01-01 on E118 and E120), its file's JPEG size, the release's exposure and the lens's focal length at the capture; getHistogram (sync 7) is answered empty (the lab decodes no picture), getImageType (sync 2) with a still's type, 1, the type E143's component gives the DCF file type of the lab's pictures (docs/model-survey.md finding 108), isProtect (303) with the shown picture's attribute, bit 0 (finding 155), and isRecording (304), getSelectPicNumber (306) and getShortMovieAlbumNo (501), which read the same response word, with 0 (finding 109). In the index view getIndexInfo (386), getCurrentInfo (28), canMoveCurrent (335), moveCurrent (31) and moveCurrentDirect (374), and in the calendar its requests 316 to 320 and 410, are answered from the card's list, the cells of the GUI's own request and the page and cursor rules seen on E143's native module; any other synchronous request is logged as not answered, its response left as the last answer left it. That every request finishes at once, with result 0 and no other data, is an inference from the callbacks (I). PlaySingleFrame::eraseCurrent (21) is performed with the firmware's own calls (H-OBJDEL) where the rule reads them and the DCF database holds the pictures, and then finished as the others: the single-frame callback posts CBS_ERASE_CURRENT, the GUI asks for the single frame again, and S-PLAYSEQ shows the picture that took the erased one's index, the last where it was the last, none (the GUI's No Picture) where none is left (findings 137 to 139); for a protected picture, and on a body without those calls or whose database learns of the files only at a mount, it is refused. The other requests that erase from the card (the single frame's erase all 23, PlyCom::erase 301, PlaySelect::eraseCurrent 510, the light box's eraseCurrent 395 and erase 396, the index playback's eraseAlbum 497; the same ids on the 19 bodies, D) are refused at their execute, and the synchronous PlayRecord::erase (265) at its request: their component paths are not read, and finishing one would keep the file (finding 110). The requests that save an edit's file (EditResize::save 120, EditTrimming 131, EditColor 142, EditRedEyeAdjust 164, EditShadowAdjust 173, EditBeautyAdjust 186, EditAspect 281, EditRaw::save 284, EditImageOverlay 331, EditRaw's saveCurrentModeEdit 404, saveCustomEdit 408 and saveArtBktEdit 456, PlyMov::saveEditMovie 477, the same ids on the 19 bodies; EditMovie::save's 533 and 535 on E134, E125, E130, E145, E133, E129 and E132; D) are refused at their execute too: the lab runs no edit, and until 2026-11-11 one was finished as a success with no file written (finding 141)",
   "H-OBJDEL": "(S-PLAYSEQ's eraseCurrent, on a body whose calls the rule reads, src/fw/facts.mjs pictureErase: all 19 bodies) the erase the play component makes, by the firmware's own calls in its order (E143's CmpPls_PlaySingleComponent::erase_current_start_enter 0x50c2c35f and the select execute's delete step 0x50c3492b, D), each made from the lab's task: the media API's attribute of the picture shown (0x503fdcb1: the fnode's byte +89, bit 0 the DCF edit's lock), for which the component answers 0xf000003a and erases nothing (the lab refuses it: how that answer reaches the GUI is not read), then the picture file API's object delete (0x503fd974: drive, the picture's index, the whole object), which posts FILECLBK the DCF edit's object delete (code 0x21, DCFED_OBJ_DEL) with the API's reply queue. FILECLBK runs it natively (0x50872887): dosfile's FILE_DELETE_FILE marks the directory entry deleted and frees the cluster chain in the FAT and FSInfo, the folder is removed where it is left empty, and the DCF database's delete mount takes the picture out of its lists, its counts and its numbering; the application's event task takes the reply. A reply status other than 0 stops the session (the component's error path is not read). The lab then follows the component's update after the reply (0x50bc09e6): the pictures are the database's again and the image shown keeps its index or takes the count. Not run: the component's progress notifications, its album test (Get_Album_Num, the short-movie albums 100 to 165), a RAW + JPEG object's part by the setting 139 (the lab's pictures are JPEG alone), and the delete step's other calls before the object delete (its gate, whose answer other than 0 takes another path, the access slot's set and the media access lamp's start; docs/model-survey.md finding 137, D, not read further)",
   "S-PLAYCOMP": "the play component's answers (Cmp_PlayComponentBase, which only the HLS components create; OlyHfwOpePlyCom's wrappers 0x50acf156..0x50acf356 are answered in its place) for the image S-PLAYSEQ shows, the newest: getNumber its index, file number and folder 100, getStillInfo the picture's own record as S-PLAYSEQ's answer holds it (the date the camera's clock gave at the capture, its JPEG's size, its exposure time, f-number, bias and ISO from S-SCENE at the capture, 1/125 s alone without it, and the lens's focal length at the capture), get_img_type a still's type, 1 (as S-PLAYSEQ's getImageType, docs/model-survey.md finding 108; 0 before 2026-11-10), isProtect the picture's attribute bit 0, the DCF edit's lock, as the play start read it (finding 139; 0 before 2026-11-11), no recording; a move's completion clears the single-move state (0x60362a7c), as the component's start_single_move_current does. The other wrappers answer 0, each logged (I)",
-  "S-PLAYVIEW": "(with S-SCENE's live view) while the GUI shows a card image, from startSingleFrame's finish to endPlayService (sync request 1) or the erase of the last picture (H-OBJDEL; then as at a play start with none, I), the live-view plane holds the frame S-SCENE renders again from the scene kept with the image, at the file's own size, fitted to the whole display by H-REQ's request, whatever area the live view has there, between black bars where the file's aspect ratio is not the display's (black for an image taken without it); from the service's end the live view's own request again: the camera would decode the file onto its image plane, which the lab does not have (I: same plane, same scaling as S-RECVIEW)",
+  "S-PLAYVIEW": "(with S-SCENE's live view) while the GUI shows a card image, from startSingleFrame's finish to endPlayService (sync request 1) or the erase of the last picture (H-OBJDEL; then as at a play start with none, I), the live-view plane holds the frame S-SCENE renders again from the scene kept with the image, at the file's own size, fitted to the whole display by H-REQ's request, whatever area the live view has there, between black bars where the file's aspect ratio is not the display's (black for an image taken without it); from the service's end the live view's own request again. In the index view and the calendar the same frames stand small in the cells of the GUI's request, over the grey of E143's native page (which of a day's pictures the calendar's cell shows is an inference, the first; on a display whose plane shows a part of it, the cells' parts in it): the camera would decode the file onto its image plane, which the lab does not have (I: same plane, same scaling as S-RECVIEW)",
   "S-DISPFRAME": "CPU 3's task DISP_FRAME on the lab CPU: its start (the frame colour table 0x51016eb1, the data pointers of the three settings objects its draws read), the TFT and EVF channels' eight face-plane colours converted from that table as the channel setup does (0x501db1b4), the TFT frame-state byte 0xa32ddaf6 at 0 (the value of a display setup with the configuration word 0xFACE, I), and one turn of its loop, natively, for each post to its flag (ring [3][0], function 0x5002587a); its 1 ms sleeps while it waits for the frame plane's buffer swap (0x5100d398..) run on the display clock (A10), so the VSC latches the new address at a frame boundary. It draws the AF frames, the focus indicator and S-SUBJECT's subject frames into its 8-bit plane (VSC IMG3, format 2); the composite shows the plane under the A19 opt-in",
   "H-DFTASK": "(the clamp-form bodies whose frame plane has an AF upload: E144, E139, E134, E137, E142, E140, E133, E125, E130) DISP_FRAME, there a task of CPU 0's own table (E144 0x31, entry 0x50ca0879), started at the camera application's start as the boot starts it: its module init and OlyTaSt of its id word, both read at the boot's own call sites (E144 0x5019007b, 0x50190082). It then runs natively in the kernel, woken by each S-AFOSD upload. It draws nothing yet: its draw asks the TAKE module's through permit (E144 0x50172776) and the display's through-image state (0x506060ef), and the frame plane's enable (0x50187a8a) asks the live view's plane, IMG1, to be on; the lab has no live view on these bodies' VSC, and on E142, E140, E133 and E130 its lens state also says no lens (docs/model-survey.md finding 166)",
   "S-RECVIEW": "(with S-SCENE's live view) from START_RECVIEW to END_RECVIEW (S-RELSEQ's; on S-TAKEPIC's native route, E143, E146 and E147, from the sequence's own REQUEST_DISPLAY_RECVIEW, CBS id 294, to its own END_RECVIEW, docs/hle-gaps/4.1.md 4.1.19) the live-view plane holds the frame S-SCENE rendered at the capture (S2 down; on S-TAKEPIC's native route the capture's start; the exposure in use) instead of the live scene. On S-TAKEPIC's native route the rec view has a plane of its own over that one, IMG2 (docs/hle-gaps/4.1.md 4.1.53): the application fills its buffer and asks REC for the image in it (REC_EXEC_MAIN command 19 of Mode 0x2001, or 0x2002 for a multiple exposure's first frame), and the lab, which does not run REC_VIEW, puts the picture as it was recorded there, reduced to the size and at the place the request gives, before S-MODACK's reply (black for a picture taken without the live view); an ART bracket's images (Mode 0x2006) and an HDR merge's (in its own request, command 16) are not drawn, and the view stays as the application filled it, black; the camera develops that image from the sensor's data (D: the request and its destination; I: that it is the picture at that size, which the lab takes from its own drawn picture)",
@@ -1433,6 +1439,8 @@ export class CamApp {
     this.play_pending = [];    // S-PLAYSEQ: play requests to finish after the step
     this.play_cur = null;      // S-PLAYCOMP: the index of the image shown (in play_list)
     this.play_exec = null;     // S-PLAYSEQ: the play request whose transaction runs next
+    this.play_index = null;    // S-PLAYSEQ: the index view's page (playindex.mjs IndexPage) while the view is open
+    this.play_calendar = null; // S-PLAYSEQ: the calendar's page (CalendarPage; cells: the GUI's) while it is open
     this.rsb_head = null;      // S-PLAYSEQ: the copy of a freed RSB's head the notify gets (play_execute)
     this.erased = 0;           // H-OBJDEL: the pictures erased
     this.tra_deleted = 0;      // S-TRAACK: the requests deleted after their exec
@@ -2518,7 +2526,7 @@ export class CamApp {
     }, 'S-CARD (mount test)');
     // S-PLAYSEQ and S-PLAYCOMP: not with the play module native, whose tasks and the components answer (playmod.mjs)
     if (!this.play_native) lab.observe(RSB_EXECUTE, (l, r) => this.play_execute(r.a0 >>> 0, r.mdr >>> 0), 'S-PLAYSEQ');
-    if (!this.play_native) lab.observe(SYNC_REQUEST, (l, r) => this.play_sync(r.d0 >>> 0, r.mdr >>> 0), 'S-PLAYSEQ (sync)');
+    if (!this.play_native) lab.observe(SYNC_REQUEST, (l, r) => this.play_sync(r.d0 >>> 0, r.mdr >>> 0, r.a0 >>> 0), 'S-PLAYSEQ (sync)');
     const wrappers = fact('play.wrappers', Object.values(PLAY_COMPONENT).map((entry) => ({ entry }))).map((w) => w.entry);
     const named = new Map(Object.entries(PLAY_COMPONENT).filter(([, at]) => !isUnmapped(at)).map(([name, at]) => [at, name]));
     for (const [at, name] of named) if (!wrappers.includes(at)) throw new FirmwareError(`S-PLAYCOMP: ${name} placed at ${h8(at)}, not a wrapper of the component getter (fact play.wrappers)`);
@@ -2922,23 +2930,31 @@ export class CamApp {
     const s = this.s, lab = s.lab;
     if (p.end) {
       this.log.push(['play', 'endPlayService']);
-      this.play_cur = null;
+      this.play_cur = this.play_index = this.play_calendar = null;
       s.scene_playview?.(null);                                                     // S-PLAYVIEW
       return;
     }
+    if (p.calendar) { this.calendar_view(); return; }
     if (p.id === PLAY_START) {
       this.play_list = this.card_list();
       this.play_cur = this.play_list.length ? this.play_list.length - 1 : null;
       lab.call(SYNC_RESPONSE_GET, null, null, null, 2000000);                      // the response block, as its first reader makes it
     }
     if (p.erase) this.play_erase(p);                                              // H-OBJDEL
+    if (p.grid) this.index_open(p.grid);
+    if (p.days) this.calendar_open(p.days);
+    if (p.id === PLAY_SINGLE_FRAME) this.play_index = null;
     this.log.push(['play', `request ${p.id} finished`]);
     if (p.id === PLAY_MOVE) lab.sim.write(MOVE_STATE, pack('<H', 0));             // S-PLAYCOMP: the move completes
-    const result = lab.alloc(new Uint8Array(4), 4), rsb = p.head ? (this.rsb_head ??= lab.alloc(p.head, 4)) : p.rsb;
+    // the result: 4 bytes, but for moveCurrent, whose +12 (the page changed) its callback reads (0x50b6c748), its data
+    const result = lab.alloc(p.data ?? new Uint8Array(4), 4), rsb = p.head ? (this.rsb_head ??= lab.alloc(p.head, 4)) : p.rsb;
     if (p.head) lab.sim.write(rsb, p.head);
-    lab.sim.write(SP + 4, new Uint8Array(4));                                       // the notify's stack argument
-    lab.calls(disasm(p.notify), { a0: result, a1: rsb, d0: p.id, d1: NOTIFY_DONE }, undefined, undefined, 50000000);
+    const post = p.id === PI.INDEX_START && s.opts.mutant !== 'index-kind2' ? PI.CBS_FINISH_DRAW : 0;
+    lab.sim.write(SP + 4, pack('<I', post));                                        // the notify's stack argument
+    lab.calls(disasm(p.notify), { a0: result, a1: rsb, d0: p.id, d1: post ? PI.NOTIFY_POST : NOTIFY_DONE }, undefined, undefined, 50000000);
     s.settle(`S-PLAYSEQ ${p.id}`);
+    if (p.grid || p.page) this.index_view();                                        // S-PLAYVIEW's cells
+    if (p.days) this.calendar_view();
     if ((p.id === PLAY_SINGLE_FRAME || p.id === PLAY_MOVE) && this.play_cur !== null) {
       const im = this.shown();
       s.scene_playview?.(this.views.get(im.release) ?? false, im.size);
@@ -2954,6 +2970,12 @@ export class CamApp {
     const kind = playRequestKind(p.id, this.erase_unnative());
     if (kind?.refuse) throw new FirmwareError(`S-PLAYSEQ: ${kind.refuse} (from ${where(from)})`);
     if (kind?.erase) p.erase = true;
+    if (p.id === PI.CAL_START) {
+      const [count] = unpack('<H', sim.read(req + PI.CAL_COUNT_AT, 2));
+      if (count > PI.CAL_CELLS) throw new FirmwareError(`S-PLAYSEQ: the calendar's start has ${count} cells, more than its ${PI.CAL_CELLS}`);
+      p.days = PI.readCells(sim.read(req + 16, 8 * PI.CAL_CELLS), count);
+    }
+    if (p.id === PI.INDEX_START || p.id === PI.INDEX_NUMBER) p.grid = PI.readGrid(sim.read(req + 16, PI.GRID_BYTES));
     // the transaction frees the RSB before the lab finishes the request (X). In blocks of the firmware heap's sizes
     // (MODEL_INFO.heap_blocks) an object of another size may take its block by then, the response block at a play start
     // for one (X): the notify gets a copy of the RSB's head as it is here, which is all it reads (up to +252, D)
@@ -2962,12 +2984,12 @@ export class CamApp {
     this.play_exec = p;
   }
   // S-PLAYSEQ: a synchronous play request where its id is set (from: the setter's return address)
-  play_sync(id, from) {
+  play_sync(id, from, rsb) {
     if (SYNC_ERASE.has(id)) {
       throw new FirmwareError(`S-PLAYSEQ: synchronous play request ${id} (${SYNC_ERASE.get(id)}) from ${where(from)} erases from the card; its component path is not read, and answering it would keep the file (docs/model-survey.md findings 110 and 137)`);
     }
     if (id === SYNC_PLAY_END) this.play_pending.push({ end: true });
-    this.play_exec = { sync: id };
+    this.play_exec = { sync: id, rsb };
   }
   // H-OBJDEL: whether eraseCurrent runs natively: the build's erase calls read (fact 'erase') and the pictures in the
   // firmware's DCF database (dcf_db), whose index the calls take; erase_unnative: why not, or null
@@ -3024,6 +3046,7 @@ export class CamApp {
   // bars (X: the E118 family's INFO after getNumber's index at +4).
   play_answer(p) {
     const lab = this.s.lab, n = this.play_list.length;
+    if (this.index_answer(p) || this.calendar_answer(p)) return;
     if (p.sync === SYNC_GET_NUMBER) {
       const res = lab.sim.u32(SYNC_RESPONSE) >>> 0, img = this.shown();
       if (!res) throw new FirmwareError('S-PLAYSEQ: getNumber before the response block exists');
@@ -3063,6 +3086,91 @@ export class CamApp {
     } else if (p.sync !== undefined && p.sync !== SYNC_PLAY_END) {                 // its response left as it is
       this.log.push(['play', `sync request ${p.sync}: not answered`]);
     }
+  }
+  // S-PLAYSEQ's index view (playindex.mjs has the requests' layouts, D, and the page's moves, X): the page opened with
+  // the grid of the GUI's request, at the image shown
+  index_open(grid) {
+    const n = this.play_list.length;
+    this.play_index = new PI.IndexPage(grid);
+    if (this.play_cur !== null) this.play_index.open(n, this.play_cur);
+    this.log.push(['play', `index view: ${grid.rows} x ${grid.cols} cells, image ${this.play_cur === null ? '-' : this.play_cur + 1} of ${n}, the page from ${this.play_index.first + 1}`]);
+  }
+  // The view's requests answered as the module answers them: canMoveCurrent (335), moveCurrent (31: its data in the
+  // waiting result, as play_answer's 9), moveCurrentDirect (374), getCurrentInfo (28), getIndexInfo (386). True where it
+  // answered. Throws on a move the module was not seen to make (one 335 refuses; a touch on a cell with no picture)
+  index_answer(p) {
+    const id = p.sync ?? p.id, ix = this.play_index, n = this.play_list.length;
+    if (!(p.sync !== undefined ? [PI.SYNC_CURRENT, PI.SYNC_CAN, PI.SYNC_DIRECT, PI.SYNC_INFO] : [PI.INDEX_MOVE]).includes(id) || ix === null || this.play_cur === null) return false;
+    const sim = this.s.lab.sim, u32 = (a) => sim.u32(a) >>> 0, res = u32(SYNC_RESPONSE), at = ix.position(this.play_cur);
+    if (p.sync !== undefined && !res) throw new FirmwareError(`S-PLAYSEQ: the index view's request ${id} before the response block exists`);
+    const param = p.sync === undefined ? p.param : u32(u32(p.rsb + SYNC_REQUEST_AT) + 16) & 0xFFFF;   // u16
+    if (id === PI.SYNC_CURRENT) sim.write(res + 8, pack('<IIHH', 1, 1, at, at));
+    else if (id === PI.SYNC_INFO) sim.write(res, PI.indexInfo(ix, ix.images(n).map((i) => this.index_cell(i)), indexRecord()));
+    else if (id === PI.SYNC_DIRECT) {
+      const to = ix.at(n, param);
+      if (to === null) throw new FirmwareError(`S-PLAYSEQ: moveCurrentDirect to the index view's position ${param}, which holds no picture (${n} pictures, the page from ${ix.first + 1})`);
+      this.play_cur = to;
+      sim.write(res, pack('<I', 0));
+    } else {
+      const to = ix.move(n, this.play_cur, param), paged = to !== null && to.first !== ix.first ? 1 : 0;
+      if (id === PI.SYNC_CAN) { sim.write(res + 8, pack('<II', to ? 1 : 0, paged)); return true; }
+      if (to === null) throw new FirmwareError(`S-PLAYSEQ: the index view's moveCurrent ${param} from image ${this.play_cur + 1} of ${n}, which canMoveCurrent refuses`);
+      this.play_cur = to.image; ix.first = to.first; p.page = paged === 1;
+      p.data = pack('<IHHII', 0, ix.position(to.image), 0, MOVE_RESULT, paged);
+      const wait = u32(RSB_RESULT);
+      if (wait) sim.write(u32(wait + 8), p.data);
+      this.log.push(['play', `index view: moveCurrent ${param}: image ${to.image + 1} of ${n}, position ${ix.position(to.image)}${paged ? `, the page from ${ix.first + 1}` : ''}`]);
+    }
+    return true;
+  }
+  // The calendar (playindex.mjs CalendarPage): opened at the image shown, by the dates of the pictures' files (their
+  // directory entries'; S-CARD's clock without the DCF database). The end with a day chosen (410 with 1) shows its first
+  // picture, which the GUI's next view request starts at (X)
+  calendar_open(cells) {
+    const dates = this.play_list.map((p) => p.date ?? p.clock?.date.slice(0, 3) ?? null);
+    this.play_calendar = Object.assign(new PI.CalendarPage(dates, this.play_cur ?? 0), { cells });
+    this.log.push(['play', `calendar: ${cells.length} cells, ${this.play_calendar.date(this.play_calendar.position).join('-')}`]);
+  }
+  calendar_answer({ sync: id, rsb }) {
+    const cal = this.play_calendar;
+    if (cal === null || ![PI.SYNC_CAL_RANGE, PI.SYNC_CAL_CURSOR, PI.SYNC_CAL_PRESENCE, PI.SYNC_CAL_MOVE, PI.SYNC_CAL_END].includes(id)) return false;
+    const sim = this.s.lab.sim, u32 = (a) => sim.u32(a) >>> 0, res = u32(SYNC_RESPONSE), prm = u32(rsb + SYNC_REQUEST_AT) + 16;
+    if (!res) throw new FirmwareError(`S-PLAYSEQ: the calendar's request ${id} before the response block exists`);
+    const u16 = (at) => u32(prm + at) & 0xFFFF, day = ([y, m, d]) => pack('<HBB', y, m, d);
+    if (id === PI.SYNC_CAL_RANGE) {
+      sim.write(res + 8, day(cal.date(cal.start))); sim.write(res + 16, day(cal.date(0)));
+      sim.write(res + 20, pack('<HH', cal.start, cal.end));
+    } else if (id === PI.SYNC_CAL_CURSOR) sim.write(res + 24, pack('<H', cal.position));
+    else if (id === PI.SYNC_CAL_PRESENCE) sim.write(res + 28, pack('<I', cal.image(u16(PI.CAL.presence)) === null ? 0 : 1));
+    else if (id === PI.SYNC_CAL_MOVE) {
+      const turned = cal.move(u16(PI.CAL.control), u16(PI.CAL.position));
+      sim.write(res + 26, pack('<H', cal.position)); sim.write(res + 32, pack('<I', turned ? 1 : 0));
+      if (turned) this.play_pending.push({ calendar: true });
+      this.log.push(['play', `calendar: moveCursor ${u16(PI.CAL.control)}: ${cal.date(cal.position).join('-')}`]);
+    } else {
+      const to = u16(0) === 1 ? cal.image(cal.position) : null;
+      if (u16(0) === 1 && to === null) throw new FirmwareError(`S-PLAYSEQ: the calendar's end chooses ${cal.date(cal.position).join('-')}, a day with no picture`);
+      if (to !== null) this.play_cur = to;
+      this.play_calendar = null;
+      this.log.push(['play', `calendar: end${to === null ? '' : `, image ${to + 1} of ${this.play_list.length}`}`]);
+    }
+    return true;
+  }
+  // S-PLAYVIEW's calendar: in each day's cell its first picture (I: which of a day's pictures the module draws)
+  calendar_view() {
+    const cal = this.play_calendar;
+    if (cal) this.s.scene_playindex?.(cal.cells.map((c, k) => ({ ...c, picture: this.index_cell(cal.image(k)) })).filter((c) => c.picture));
+  }
+  // a cell's picture (its index in play_list; null: none) as getIndexInfo gives it: its type, attribute and size
+  index_cell(i) {
+    if (i === null) return null;
+    const p = this.play_list[i], im = this.images.find((x) => x.folder === p.folder && x.number === p.number) ?? p;
+    return { type: IMAGE_TYPE_STILL, protect: (p.attr ?? 0) & ATTR_PROTECT, size: im.size ?? [0, 0], view: this.views.get(im.release) ?? false };
+  }
+  // S-PLAYVIEW's index view: the page's pictures in the cells of the GUI's own request (play.mjs scene_playindex)
+  index_view() {
+    const ix = this.play_index;
+    if (ix) this.s.scene_playindex?.(ix.images(this.play_list.length).map((i, k) => ({ ...ix.cells[k], picture: this.index_cell(i) })).filter((c) => c.picture));
   }
   // S-CARD: S-SCENE's view of the capture (its scene, time and exposure) at the S2 down of a release of S-RELSEQ's (on
   // S-TAKEPIC's native route takepic_start takes it)

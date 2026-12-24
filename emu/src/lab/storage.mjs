@@ -181,7 +181,7 @@ const REQUEST_TAG = 0x4C41 << 16, REQUEUE = 0xFFF0;
 const REC = {
   block: 64, chain: 116, entry: 100, folder: 'xxx', drive: 2, folder_name: 4, stamp: [16, 20], flags: 32, fnode: 24,
   // (+89 the fnode's attribute: bit 0 the DCF edit's lock, 0x50872e87, read by the media API's attribute 0x503fdd28)
-  f: { dnode: 8, name: 12, ext: 20, number: 38, cluster: 44, size: 48, flags: 86, kind: 88, attr: 89 },
+  f: { dnode: 8, name: 12, ext: 20, number: 38, cluster: 44, size: 48, stamp: 52, flags: 86, kind: 88, attr: 89 },
   d: { name: 8, number: 22, cluster: 28, place: 32 },
   // the reservation's modes: 2 first, then 0 where it finds no cluster (0x5087e21a, from 0x5054a9e3); the entry's
   // flag of a JPEG recorded in mode 2 (fnode +86 bit 2, 0x5054ad8a)
@@ -190,6 +190,8 @@ const REC = {
 const SECTORS = (bytes) => Math.ceil(bytes / SECTOR);   // 0x50880d1c's 512-byte form (the port state's +168 0, X)
 // the FAT time stamp of a clock record {u16 year, month, day, hour, minute, second} (0x5012ba46)
 const fatStamp = ([y, mo, d, h, mi, s]) => ((y - 1980) << 25 | mo << 21 | d << 16 | h << 11 | mi << 5 | s >> 1) >>> 0;
+// ... and a stamp's day [year, month, day]
+const fatDay = (v) => [1980 + (v >>> 25), v >>> 21 & 15, v >>> 16 & 31];
 const CLOCK_RECORD = 10, CLOCK_STATUS = 8;
 
 export class Storage {
@@ -499,8 +501,9 @@ export class Storage {
     this.log.push([label, `${drive === DRIVE ? '' : `drive ${drive}: `}detect state ${lab.sim.read(this.f.detect + 2 * drive, 2)[0]} after ${ms} ms`]);
   }
   // A picture of the DCF database by its index (from 1): {folder, number, attr, fnode} from its fnode (attr: its byte
-  // +89, whose bit 0 is the DCF edit's lock, the picture's protection) and its folder's dnode, or null where the DCF
-  // process answers none
+  // +89, whose bit 0 is the DCF edit's lock, the picture's protection; date: the day of its directory entry's stamp,
+  // +52, X: E143 and E144 with stamps of six days, +56 the same) and its folder's dnode, or null where the DCF process
+  // answers none
   fnode(index, who = 'S-CARD', drive = DRIVE) {
     const lab = this.lab, sim = lab.sim, prm = lab.alloc(new Uint8Array(16), 4);
     sim.write(prm, pack('<HHI', DCF_FNODE, drive, index));
@@ -509,7 +512,7 @@ export class Storage {
     const fn = status === 0 ? sim.u32(prm + DCF_FNODE_AT) >>> 0 : 0, dn = fn ? sim.u32(fn + REC.f.dnode) >>> 0 : 0;
     if (!dn) return null;
     const u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
-    return { folder: u16(dn + REC.d.number), number: u16(fn + REC.f.number), attr: sim.read(fn + REC.f.attr, 1)[0], fnode: fn };
+    return { folder: u16(dn + REC.d.number), number: u16(fn + REC.f.number), attr: sim.read(fn + REC.f.attr, 1)[0], fnode: fn, date: fatDay(sim.u32(fn + REC.f.stamp) >>> 0) };
   }
   // The DCF numbering mount: the next folder and file (S-RECFILE's names)
   renumber(who, drive = DRIVE) {

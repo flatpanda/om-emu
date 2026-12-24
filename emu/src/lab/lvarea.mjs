@@ -40,6 +40,26 @@ export function sensorCrop([w, h], [fw, fh] = SENSOR_FRAME) {
   return [[((fw - cw) >> 1) & ~1, ((fh - ch) >> 1) & ~1], [cw, ch]];
 }
 
+// A crop of the frame for an output that is larger than it: [[x, y], [width, height]], the size nearest the crop's whose
+// samples all lie in it. The firmware's step (X: the registers after H-REQ at 1438 to 1920, 1440 to 1620 and to 1600,
+// 1080 to 1200, 810 to 900 columns, 960 and 809 to 1080, 1080 to 1200 rows; the rows also in checks/check_liveview.mjs) is
+// src * 4096 / dst where that is whole, else (src - 1) * 4096 / (dst - 1) rounded down for the columns, which stays
+// inside, and (src - 1) * 4096 / dst rounded up for the rows. A whole one, as at 1440 x 810 to 1920 x 1080 (0xc00), takes
+// the last pixel's second tap from past the source, A6's unknown (display.mjs img_edge). The width stays even
+export function tapsInside(at, src, dst, frame = SENSOR_FRAME) {
+  const inside = (m, d, rows) => {
+    const step = (m * 4096) % d === 0 ? (m * 4096) / d : rows ? Math.ceil(((m - 1) * 4096) / d) : Math.floor(((m - 1) * 4096) / (d - 1));
+    const last = Math.ceil(((d - 1) * step) / 4096);
+    return (rows ? last : last | 1) < m;
+  };
+  const out = src.map((n, i) => {
+    if (n >= dst[i]) return n;
+    for (let k = 0; k <= n / 50; k += i === 0 ? 2 : 1) for (const m of [n - k, n + k]) if (m <= frame[i] && inside(m, dst[i], i === 1)) return m;
+    throw new FirmwareError(`H-REQ: no source near ${n} of ${frame[i]} keeps the samples of ${dst[i]} output pixels in it`);
+  });
+  return [at.map((p, i) => Math.max(0, Math.min(frame[i] - out[i], p - ((out[i] - src[i]) >> 1))) & ~1), out];
+}
+
 // The same area on a panel of pw x ph that is not the application's display: with the HDMI output open lvArea answers
 // for that one (hdmilv.mjs; X, E143 and E147: 1440 x 1080 at (240, 0)). As the firmware's fit on a whole display: the
 // largest, both sides even, in the middle, x even (4:3 on 900 x 600: 800 x 600 at (50, 0), as with no cable)

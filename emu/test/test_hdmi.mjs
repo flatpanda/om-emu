@@ -554,7 +554,7 @@ async function liveBody(ok) {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL } = await import('../src/fw/model.mjs');
   const { IMG_STATE, PERMIT_WORD } = await import('../src/lab/display.mjs');
-  const { VIEW } = await import('../src/lab/hdmilv.mjs');
+  const { VIEW } = await import('../src/lab/hdmilv.mjs'), { areaFns } = await import('../src/lab/lvarea.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const open = (mutant) => {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: 'auto', hdmi: 'on', x_mutant: mutant }, env);
@@ -632,6 +632,21 @@ async function liveBody(ok) {
   const second = look(pl);
   ok(live(second), `${MODEL}: a second plug: ${text(second)}`);
   pl.close_session();
+
+  // the aspect ratios whose view is larger than the scene's part (16:9 1920 x 1080, 3:2 1620 x 1080), and back: each
+  // written before a shot, after which the application's histogram asks for the new area (play.mjs hist_message)
+  const as = open(), sa = as.session, ASPECT = areaFns(sa.lab.image).aspect;
+  as.run_input({ type: 'scene', change: { preset: 'static', liveview: true } });
+  plug(as);
+  for (const [name, code, size] of [['16:9', 3, [1920, 1080]], ['3:2', 2, [1620, 1080]], ['1:1', 4, [1080, 1080]], ['4:3', 1, [1440, 1080]]]) {
+    sa.set(ASPECT, code);
+    idle(as, 300);
+    key(as, 's2');
+    idle(as, 2500);
+    const c = look(as), g = sa.hdmi_view.sent.size;
+    ok(good(c) && (c.drawn & 1) && JSON.stringify(g) === JSON.stringify(size), `${MODEL}: Image Aspect ${name} on channel 0: ${g}, ${c.status} ${JSON.stringify(c.errors)}, drawn ${c.drawn}`);
+  }
+  as.close_session();
 
   const cl = open('hdmi-no-view');
   cl.run_input({ type: 'scene', change: { preset: 'static', liveview: true } });

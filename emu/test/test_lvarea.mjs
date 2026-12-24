@@ -20,7 +20,7 @@ export async function lvAreaUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { sensorCrop } = await import('../src/lab/lvarea.mjs');
+  const { sensorCrop, tapsInside } = await import('../src/lab/lvarea.mjs');
   const { liveArea } = await import('../src/fw/facts.mjs');
   for (const [name, size, want] of [
     ['4:3', [800, 600], [[0, 0], [1440, 1080]]], ['4:3, 1:1 on E147', [1024, 768], [[0, 0], [1440, 1080]]],
@@ -28,6 +28,14 @@ export async function lvAreaUnits() {
     ['1:1', [600, 600], [[180, 0], [1080, 1080]]], ['3:4', [450, 600], [[314, 0], [810, 1080]]]]) {
     const got = sensorCrop(size);
     ok(J(got) === J(want), `the sensor's crop at ${name}: ${J(got)}, want ${J(want)}`);
+  }
+  // the last output pixel's second tap inside the source: 16:9 on the HDMI output, 4 / 3 exactly, takes two columns and a
+  // row less; 810 to 900 (the EVF at style 3, rows of 16:9 and columns of 3:4) is no whole step and inside as it is
+  for (const [at, src, dst, want] of [[[0, 134], [1440, 810], [1920, 1080], [[0, 134], [1438, 809]]], [[0, 60], [1440, 960], [1620, 1080], [[0, 60], [1440, 960]]],
+    [[0, 0], [1440, 1080], [1440, 1080], [[0, 0], [1440, 1080]]], [[0, 134], [1440, 810], [900, 506], [[0, 134], [1440, 810]]],
+    [[0, 134], [1440, 810], [1600, 900], [[0, 134], [1440, 810]]], [[314, 0], [810, 1080], [900, 1200], [[314, 0], [810, 1080]]]]) {
+    const got = tapsInside(at, src, dst);
+    ok(J(got) === J(want), `the source of ${dst} from ${src} at ${at}: ${J(got)}, want ${J(want)}`);
   }
   ok(liveArea(new Uint8Array(4096)) === undefined, 'no view getter: no rule');
   const view = [0xcf, 0xf0, 0xf8, 0xfe, 0x88, 0xf1, 0xe7, 0x47, 0x18, 0x83, 0x92, 0xdd, 0, 0, 0, 0, 0, 0, 0xa0, 0x00, 0xc8];

@@ -17,7 +17,7 @@
 // dropped. The mutant hdmi-no-view sends nothing (test/test_hdmi.mjs hdmiLiveSession's control).
 import { ThRequest, HDMI_CHANNEL, HDMI_MASK, HDMI_TYPE, OPENED_WORD, PERMIT_WORD, IMG_STATE, IMG_STATE_STRIDE }
   from './display.mjs';
-import { lvArea, sensorCrop } from './lvarea.mjs';
+import { lvArea, sensorCrop, tapsInside } from './lvarea.mjs';
 import { FirmwareError } from './hle.mjs';
 import { deepEqual } from '../util/equal.mjs';
 import { hex8 } from '../util/hex.mjs';
@@ -45,7 +45,7 @@ export class HdmiView {
   // the request's geometry now: the rectangle of the output and the middle part of the frame with its aspect ratio
   geometry() {
     const { s, frame } = this, view = (s.lv_native() ? s.hist_area(HDMI_TYPE) ?? lvArea(s.lab, 'hdmi') : null) ?? VIEW;
-    const [[x, y], src] = sensorCrop(view.size, frame.size);
+    const [part, size] = sensorCrop(view.size, frame.size), [[x, y], src] = tapsInside(part, size, view.size, frame.size);
     return { crop: [frame.at[0] + x, frame.at[1] + y], src, size: view.size, at: view.at };
   }
   // Called at a step's end (CamApp.pump), where the harness may call the firmware

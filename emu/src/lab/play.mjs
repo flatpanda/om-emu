@@ -4387,7 +4387,7 @@ export class PlaySession extends N.NavSession {
     // S-TAKEOVER scope (camapp.mjs CMP_MODULE9_READERS: none is read at a switch, X; docs/hle-gaps/4.3.md 4.3.6)
     const may = new Set([MM.TAKEOVER_READERS[0], ...CA_MODULE9_READERS,
       ...(this.opts.mutant === 'no-switch-readers' ? [] : MODULE9_BODY_READERS),   // the mutant: test/test_eyeswitch.mjs's control
-      ...(this.camapp?.native_tra ? MODULE9_SECOND_READS : [])]);
+      ...(this.camapp?.native_tra || this.takeover_ended ? MODULE9_SECOND_READS : [])]);   // (state 0: also after S-TAKEOVEREND)
     if (reads.some((x) => !may.has(x))) problems.push(`module 9 read from ${show(reads.map(hex))}`);
     const tp_mask = this.tp_mask_check(tp_watch, problems);
     if (problems.length && !['no-connect', 'tft-loutput-1'].includes(this.opts.mutant)) throw new PlayError(`SWITCH:${want}: ` + problems.join('; '));

@@ -731,6 +731,7 @@ export class Player {
     if (this.session?.camapp?.aflock_fed) used.push('S-AFLOCK');                             // an AF lock fed (E143)
     if (this.session?.camapp?.standby_answers || this.session?.camapp?.end_answers) used.push('S-SEQSTANDBY');   // the standby gate answered (E143), endShootingService's (E142's kind)
     if (this.session?.camapp?.movarea_answers) used.push('S-MOVAREA');                       // the area a touch may name answered (control camapp 1 and 2)
+    if (this.session?.camapp?.sound_answers) used.push('S-SNDLEVEL');                        // a sound level readout's end notified
     if (this.session?.camapp?.defer?.holds) used.push('H-DEFERHOLD');                        // an event the application defers held between passes
     if (this.session?.camapp?.modpost_taken) used.push('S-MODPOST');                         // a direct module post taken (E143)
     if (this.session?.camapp?.takerdy_events) used.push('S-TAKERDY');                        // a take-ready finished (E143, camapp 3)

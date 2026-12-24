@@ -7973,6 +7973,40 @@ export function touchShoot(img) {
     gesture: { tra: told[0].id, kind: k === undefined ? null : img[k + 3] } };
 }
 
+// The sound component's level readout (fact 'sound_level', src/lab/camapp.mjs S-SNDLEVEL; docs/model-survey.md finding
+// 179), E143's addresses, D unless tagged:
+// - end: the function that notifies its end (0x50b8398e; no arguments): the category registry's notify 0x50ab8390 with
+//   category 96 twice and 302, CBS_END_SOUND_LEVEL: `clr d0; mov d0,(4,sp); mov 96,d0; mov d0,d1; mov 302,a1; call`
+//   after the call of the registry's getter. 303, ABORT, has a function of its own beside it
+// - request: the id of the request that asks for a readout, which the component sends itself again after it: the step
+//   (0x50ce60ae) calls the readout (0x50b8365d, which calls end within SOUND_READ_SPAN bytes), tests its answer
+//   (`cmp 0,d0; beq`) and builds the request (0x50ac0021: a call, `mov imm32,d0; mov d0,(a0); mov ID,d0;
+//   movhu d0,(4,a0)`), the application's too
+// X, the images of all 19 bodies: one of each. Returns undefined where no function notifies the end; throws for two
+// of either or a step without the request
+const SOUND_READ_SPAN = 0x50, SOUND_STEP_SPAN = 0x60;
+const SOUND_END = [0x00, 0x42, 0x04, 0x80, 0x60, 0x81, 0x25, 0x2e, 0x01];
+export function soundLevel(img) {
+  const rule = 'soundLevel', n = null, D = (o) => h8(0x50000000 + o), ends = [], ids = new Map();
+  for (let o = img.indexOf(0xdd); o >= 0 && o + 23 <= img.length; o = img.indexOf(0xdd, o + 1)) {
+    if (bytesAt(img, o + 7, SOUND_END) && callAt(img, o + 16)) ends.push(o);
+  }
+  if (!ends.length) return undefined;
+  if (ends.length > 1) throw new Error(`${rule}: ${ends.length} functions notify the sound level's end (${ends.map(D)}), want one`);
+  const [end] = ends, reads = callsTo(img, end);
+  for (const c of callsWhere(img, (to) => reads.some((r) => r >= to && r < to + SOUND_READ_SPAN))) {
+    if (!bytesAt(img, c.at + c.len, [0xa0, 0x00, 0xc8])) continue;
+    for (let p = c.at + c.len; p < c.at + SOUND_STEP_SPAN; p += insnLength(img[p], img[p + 1])) {
+      const make = callAt(img, p), base = make && callAt(img, make.to);
+      if (!base || !bytesAt(img, make.to + base.len, [0xfc, 0xcc, n, n, n, n, 0x60, 0x2c, n, n, 0xf8, 0x70, 0x04])) continue;
+      const at = make.to + base.len + 8;
+      ids.set(img[at] | img[at + 1] << 8, c.at);
+    }
+  }
+  if (ids.size !== 1) throw new Error(`${rule}: ${ids.size} requests of the readout's step (${[...ids].map(([id, at]) => `${id} at ${D(at)}`).join('; ')}), want one`);
+  return { request: [...ids.keys()][0], end: 0x50000000 + end };
+}
+
 // RECORDING_MOVIE's function direct id (fact 'func_movie', src/lab/camapp.mjs S-RELSEQ, whose observer at funcDirect's
 // start takes it as the recording): the id of its row in the function name table, rows of three words {id, 2, name}
 // after a row {0, 0, "NONE"} (E143 0x612c303c, its row 27 at 0x612c3180; the ids rise but need not be the row's index:
@@ -9458,7 +9492,7 @@ export function readPlacedFacts({ img, at }) {
 // {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
 // {board: {tp_int}, touch_pin: {callback, gio_slots}}, {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
-// {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {touch_shoot: {exec, area: {tra, fn, object, alloc}, gesture: {tra, kind}}}, {broker: {init}}, {card: {shots_query, detect, movie_rate}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
+// {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {touch_shoot: {exec, area: {tra, fn, object, alloc}, gesture: {tra, kind}}}, {sound_level: {request, end}}, {broker: {init}}, {card: {shots_query, detect, movie_rate}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
 // banks, kind3}}, {recview: {word, standby}}, {cbs: {NAME: code}}, {mode_dial: {table, names}}, {prop_store: {init,
 // objects}}, {mm_init} and {ctors: [[table, count]]} (no memories, take, GUI task, handlers, task init, timer sleep, face colour, timer,
 // dial, touch, touch_api, shooting, func_direct, boot, dpc, sio, power_off, cbs or prop_store part where its rule reads
@@ -9521,6 +9555,8 @@ export function readFacts({ img, family, resLoad }) {
   if (second !== undefined) facts.movie_second = second;
   const touchShot = touchShoot(img);
   if (touchShot !== undefined) facts.touch_shoot = touchShot;
+  const sound = soundLevel(img);
+  if (sound !== undefined) facts.sound_level = sound;
   facts.broker = { init: brokerInit(img) };
   facts.card = { shots_query: shotsQuery(img), detect: cardDetect(img), movie_rate: movieRate(img) };
   facts.boot = bootState(img);

@@ -2053,6 +2053,24 @@ if (take("the first shot of a session")) {
   [...units.bad, ...got.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += units.bad.length + got.filter(([, rc]) => rc !== 0).length;
 }
+// the menu's Recording Volume page (S-SNDLEVEL, docs/model-survey.md finding 179): opened, changed, kept and left, and
+// the readout's end taken away as the control: the E142 and E130 pairs, the TG-7 and E139's menu, a process each
+if (take("the Recording Volume page")) {
+  const { RECVOLUME_BODIES } = await import('../test/test_recvolume.mjs');
+  const { spawn } = await import('node:child_process');
+  const one = (m) => new Promise((done) => {
+    const c = spawn(process.execPath, [new URL('../test/test_recvolume.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
+    c.on('close', (rc) => done([m, rc, out.trim().split('\n')]));
+  });
+  const got = [], queue = [...RECVOLUME_BODIES];
+  await Promise.all(Array.from({ length: JOBS }, async () => { while (queue.length) got.push(await one(queue.shift())); }));
+  got.sort((x, y) => RECVOLUME_BODIES.indexOf(x[0]) - RECVOLUME_BODIES.indexOf(y[0]));
+  console.log(`the Recording Volume page: ${got.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  got.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
+  bad += got.filter(([, rc]) => rc !== 0).length;
+}
 // the playback menu's Erase All (S-MDACTRL's erase all with the picture file API's own call, the DCF edit's ALL_DELETE
 // in FILECLBK): three pictures, one locked by the DCF edit, Erase All through the menu, the card read back by the
 // independent FAT reader, the locked one kept; unlocked, all gone; Save's command refused: E143 here, E146, E147 and

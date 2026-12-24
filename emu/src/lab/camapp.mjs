@@ -213,7 +213,7 @@ import { dispsyncFacts, observeDispsync, releaseDispsync } from './dispsync.mjs'
 import { PlayModule } from './playmod.mjs';
 import { A, MODEL, ON_LAB_MODEL, MODEL_INFO, IMAGE_BASE, knob, fact, isUnmapped } from '../fw/model.mjs';
 import * as K from './kernel.mjs';
-import { RECVIEW_E143, CBS_E143, RELEASE_E143, TOUCH_SHOOT_E143, LENS_ZOOM_TABLE_E143, LENS_FOCUS_E143, LENS_DRIVER_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, CARD_DETECT_E143, STILL_E143, DCF_COUNTS_E143, ERASE_E143, objectNameId, PC_PD_NAME, TAKE_REQUESTS_E143, TAKE_COMPLETE_E143, MOVIE_FRAMES_E143, MOVIE_LEFT_E143, MOVIE_RATE_CODES, AF_RESULT_E143, HALF_AF_E143, TAKE_FREE_E143, valueAt } from '../fw/facts.mjs';
+import { RECVIEW_E143, CBS_E143, RELEASE_E143, TOUCH_SHOOT_E143, LENS_ZOOM_TABLE_E143, LENS_FOCUS_E143, LENS_DRIVER_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, CARD_DETECT_E143, STILL_E143, DCF_COUNTS_E143, ERASE_E143, objectNameId, PC_PD_NAME, TAKE_REQUESTS_E143, TAKE_COMPLETE_E143, MOVIE_FRAMES_E143, MOVIE_LEFT_E143, MOVIE_RATE_CODES, AF_RESULT_E143, HALF_AF_E143, TAKE_FREE_E143, SOUND_LEVEL_E143, valueAt } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { C3dStandIn } from './c3d.mjs';
 import { DISP_FRAME_START } from './cpu3.mjs';
@@ -260,6 +260,8 @@ import { driveIds, DRIVE_NORMAL, DRIVE_SELF, DRIVE_CUSTOM, MODE_RECVIEW, MODE_SH
 //              play component the HLS components would create (PLAY_COMPONENT); S-PLAYVIEW (play.mjs) shows the image;
 //              the synchronous getNumber (5) and getStillInfo (3) are answered from the image shown where PlyCom asks no
 //              component, the histogram (7) as empty
+//   S-SNDLEVEL (control camapp 1) the sound component's end of a level readout, which the Recording Volume page waits
+//              for (SOUND_LEVEL's comment)
 //   S-LENS     (unless the lens runs natively, the default on E143, E146 and E147: src/lab/lens.mjs and S-LENSMCU,
 //              docs/hle-gaps/4.4.md 4.4.2, 4.4.3; OM_EMU_LENS=stand-in takes S-LENS there) a lens on the mount, the
 //              M.Zuiko 12-40mm F2.8 PRO or the lens asked for (OM_EMU_LENS_MODEL, one of src/lab/lenses.mjs's 76
@@ -850,6 +852,16 @@ export class DeferHold {
     return [0, param];
   }
 }
+// S-SNDLEVEL (control camapp 1; fact 'sound_level', src/fw/facts.mjs soundLevel; docs/model-survey.md finding 179; D
+// unless tagged). The menu's Recording Volume page asks the sound API for the microphone's level (user 22 of category
+// 96), which registers the GUI's callback and sends the sound component a request (TRA 671 on E143), and then defers
+// every message until that callback's event, EVT_REFRESH_MIC_LEVEL_BAR (0x9c01). The component reads the level, notifies
+// the readout's end (302, CBS_END_SOUND_LEVEL) and sends itself the request again. No component runs under control
+// camapp 1, S-TRAACK's exec answers the request alone, and the page's first deferred key ran to the lab's storm guard
+// (X). The stand-in calls the component's own notification after the step for each request the application sent; the
+// page then takes its event as on E143 (X), where the notification came 73 and 104 ms after the request (X, control
+// camapp 3). The level itself is the sound driver's, which has measured nothing: the bars show no sound
+const SOUND_LEVEL = fact('sound_level', SOUND_LEVEL_E143);
 const MOVIE_PHASE = { START_READY_MOVIE: 113, END_READY_MOVIE: 114, START_SHOOTING_MOVIE: 115, START_RECORDING_MOVIE: 115,
   STOP_SHOOTING_MOVIE: 117, END_RECORDING_MOVIE: null };
 // S-RELSEQ's rec view and self timer (docs/hle-gaps/4.3.md 4.3.83): the application's cancelRecview and abortSelfTimer,
@@ -1223,6 +1235,7 @@ export const CAMAPP_STAND_INS = {
   "S-AFOSD": "the AF module's OSD upload (upload_af_info 0x508c8554 -> 0x500257ce) at S-RELSEQ's END_FOCUS (on S-AFRESULT's native route, at its AF result, by the same in-focus decision): in focus, indicator 1 and one frame at the AF target (centre 400, 300, 60 x 60 in DISP_FRAME's coordinates, I); not in focus, indicator 9 and no frame (I); at the S1 release, none; where S1 runs no AF (E143: MF or the half-press AF off, S-RELSEQ) no upload at all (I). A build whose frame plane has no AF upload (E145, the TG-7: modes 1 and 2 only, src/fw/facts.mjs framePlane) is given none: no code of its image stores the plane's mode-3 frames (X, a byte scan), so the camera's AF draws none there either (I)",
   "S-AFLOCK": "(E143, while UI_OUT runs: H-UIOUTSTART) the AF lock as the shooting sequence, the take capability and the AF module would hold it, fed from S-RELSEQ's focus callbacks: S1 down sets the still sequence's READY bit (2) of the shared take status's word 0 and END_FOCUS(OK) its READY_FINISH bit (4), both through the status's own setter 0x50ab61ee (which bit is which state: D, the sequence parts' READY and READY_FINISH entries call the setters of 2 and 4), and the take information's isFocus (0x62af6e28) as CapTre_TakeReady::notifyAFOK stores it; while the lock holds the AF module's state getter 0x509b06f6 answers indicator 1, S-AFOSD's in-focus code (natively it answers 0: the module is not initialised in the lab); S1 up clears the two bits through the status's clear 0x50ab52ad and isFocus. The application's getCondition then sees the lock, and its changedFocus plays the AF beep natively through playAfSound, the sound control's playTarget and api_sound to UI_OUT's sound request (X: sound 0, volume 60, the settings id 18 the Setup item 1037 sets too; with the audio hardware it sounds, S-SOUNDRES's lab-made beep). The GUI plays it once per lock until its own afSound flag is cleared again: S-AFLOCK posts the AF lock's callback CBS_AF_LOCK (155) through S-RELSEQ's post, 1 after END_FOCUS(OK) and 0 at S1 up, and the application turns 0 into GUI event 0x0300002d, whose handlers clear the flag (D), so each half press in focus beeps once (X); that the camera's sequence posts it so is I (the shooting reactive's AF lock case posts CBS_AF_LOCK with 1 or 0, D; when the AF module raises it is not traced). Where S1 runs no AF (MF or the half-press AF off, S-RELSEQ) S1 down sets READY's and READY_FINISH's bits at once and nothing else: no isFocus, the getter native, no CBS_AF_LOCK, so no beep (X: control camapp 3's own sequence with TAKE native reaches READY_FINISH in S1's step in MF, the word 0x00100007, isFocus 0; docs/hle-gaps/4.3.md 4.3.8). Not installed under control camapp 2 (the HLS components run there)",
   "H-DEFERHOLD": "(control camapp 1) an event the application's state table defers by posting it to itself again (E143's 0x5108b904, called after each pass of its main loop with the pass's next event) is held after 100 passes in a row with nothing between, and given back after the next pass that took another message, so that lab time and S-RELSEQ's callbacks, which wait for every task to rest, go on; on the camera the modules' notifications arrive while the application spins (I). Without it the first S2 of the TG-7 (E145) ran to the settle's limit; docs/model-survey.md findings 22, 179",
+  "S-SNDLEVEL": "(control camapp 1) the sound component's end of a microphone level readout: after the step in which the application sent the component's level request (E143's TRA 671; src/fw/facts.mjs soundLevel) the component's own notification (E143 0x50b8398e: category 96, CBS_END_SOUND_LEVEL) is called natively, with which the menu's Recording Volume page draws and takes keys. The component does not run there, and the page deferred every key without it. On E143 with the components native it comes 73 to 104 ms after the request (X). The level bars show the sound driver's rest value: no sound is measured; docs/model-survey.md finding 179",
   "S-SEQSTANDBY": "(on E137, E142, E140, E145, E133, E130, E129 and E132, control camapp 1: the shooting sequence's standby at OlyHfwOpeShoot::endShootingService's gate, src/fw/facts.mjs shootingEnd, docs/model-survey.md finding 171. Their shooting phase is a word the sequence's parts write, 1 in standby, and the end returns 0xf0000058 and leaves the service running unless it is 1 (D); no part runs under control camapp 1, so it stays 0 and PLAY's end was refused (X). The gate's own call of the query is answered 1 while the word is 0 and no release is under way: no shutter stage held, no END_SHOOTING_PICTURE pending, no recording) (E143, control camapp 1, the default until 2026-12-03 and --camapp 1 since (docs/hle-gaps/4.3.md 4.3.30), where no sequence controller exists; not under control camapp 2 or 3) the sequence parts' standby at OlyHfwOpeShoot's gate 0x50ab5f6f, which answers 1 only where the shooting phase query 0x50ab57e9 answers 101 (D). The HLS components' sequence parts answer 101 at the shooting screen and with the menu, the Super Control Panel or playback open, and 102 from S1 on (X: control camapp 3); without them the query answers 100 for good, so both forms of Shooting::setFocusModeChange (0x50adfbc3, 0x50adfb2a) returned 0xf0000058 and MODE_AF_CHANGE (535) was never written: the Fn lever's focus function (the factory lever function, the menu's mode2) was dead (X). The stand-in answers the gate's own call of the query (return 0x50ab5f74; the query's other call sites, 223 by a byte scan, are left alone) with 101 while the controller word (0x6035f024) is 0 and S-RELSEQ's release sequence is at rest: no shutter stage held, no callback of a release pending, no recording (I: that the camera's sequence is back in standby when the rec view ends). The lever then writes 535, 0 at API_LEVER_SW_1 and 1 at API_LEVER_SW_2, and the shooting screen shows S-AF or MF as under control camapp 3 (X: the same frames). The gate's third caller, OlyHfwLowApiWrap::getShutterSpeedLimit (0x50ac4792, with the mode dial at M or B), takes its standby branch too, as under control camapp 3 (X; docs/hle-gaps/4.3.md 4.3.8)",
   "S-SUBJECT": "(on a body where MDET_DL does not run natively: none today, E143, E146 and E147 run it; with S-SCENE's live view, while the camera's subject-detection setting names a kind) the subject detection CPU 3's MDET would run: S-SCENE's subjects of that kind (the rider stands for motorsports) written into MDET's frame table as list records (four corners each, through DISP_FRAME's own transform taken back, so they land on the subject as the panel shows it), the getter's aspect pair and active byte set, the frame mode's subject bit added (I) and UP_FACE posted (0x50025747); DISP_FRAME reads the table through FACE's and MDET's getters and draws the frames natively (subject.mjs; docs/om1-subject-spec.md 5.1, 5.5)",
   "S-TAKEMDET": "(E143, with S-SCENE's live view, while the camera's subject-detection setting names a kind) the requests TAKE and take_mov would make to MDET, which do not run in the lab: before the first, TAKE's registration of its LAF status-change callback (0x506d98ed through mdet_laf_dl_set_status_change_callback 0x506e68b4, as TAKE's start does at 0x506d8109), then mdet_dl_start(kind), mdet_dl_change_mode(kind) at a change of kind and mdet_dl_end at OFF, and one mdet_dl_offer_yc_data per S-SCENE frame step with the record {frame number, buffer id, 640 x 480, still, no digital zoom, DISP_FRAME's aspect code}, each natively from the lab task (LAF maps the offer's aspect code to the frame getter's aspect pair natively); the buffer id names a 640 x 480 YC buffer the stand-in takes from S-HEAP (not written: nothing reads its pixels), whose lock, address and release the YC buffer manager is answered for. TAKE's callback, when LAF's tracking status changes, posts TAKE its message 81, which stays in TAKE's queue: TAKE does not run. Its handler would hand take_mov the LAF mode bit of MDET's tracking (0x10, from TAKE's tracking sources), whose rise starts LAF's PDT / TRC side through TAKE_MOV's start and makes take_mov ask LAF for a chase cycle after its EMS1 run on every live-view frame; those frames come from the image pipeline's live-view sequencer, which does not run, and LAF started without them stops writing MDET's frame table (X), so the message is not served in a session (test_mdet.mjs serves it: the start and the end run natively). The LAF parameters and the chase requests are not made. On TAKE's native route (--take native) TAKE_FUNC makes TAKE's part itself (the callback's registration at its start, mdet_dl_start, change_mode and end, the frame mode's subject bit) and S-TAKEMDET makes the offers alone, at the kind TAKE's requests name (observed at their entries), while MDET's request slot is free and LAF is started; TAKE's own calls of take_mov's mode setter (its handler of message 81, its live-view rebuilds) go on with the tracking sources' bits (0x10, 0x100, 0x200, 0x400) cleared, for the reason above (X: with them MDET's frames stop; the mutants takemdet-requests and takemdet-laf, test_cpu3.mjs) (mdet.mjs; docs/om1-subject-spec.md 5.3, 5.7, 5.8, 5.9; docs/hle-gaps/4.1.md 4.1.32)",
@@ -1426,6 +1439,8 @@ export class CamApp {
     this.end_answers = 0;      // S-SEQSTANDBY: endShootingService's gate answered with the standby so far
     this.end_refusals = 0;     // ... and left to the firmware's refusal
     this.defer = null;         // H-DEFERHOLD: DeferHold (control camapp 1)
+    this.sound_due = 0;        // S-SNDLEVEL: the level requests to answer at the next tick, and
+    this.sound_answers = 0;    // the readouts' ends notified so far
     this.service_starts = 0;   // S-RELSEQ: the shooting service's starts so far (SHOOTING_START)
     this.s1_af = null;         // S-RELSEQ: whether the release's S1 held ran an AF (HALF_AF); null with none held
     this.components = !!session.opts.camapp_components;   // S-BOOTDONE / S-CPU3: the HLS components run (control camapp 2)
@@ -2411,6 +2426,7 @@ export class CamApp {
         if (device !== OUTPUT_HDMI) throw new FirmwareError(`S-OUTDEV: TRA ${TRA_OUTPUT_DEVICE} from ${where(r.mdr)} asks for output device ${device}: only the HDMI output (${OUTPUT_HDMI}) is stood in`);
         this.outdev.push([device, second, third]);
       }
+      if (b && SOUND_LEVEL && !this.native_tra && !this.components && (b[0] | (b[1] << 8)) === SOUND_LEVEL.request) this.sound_due += 1;   // S-SNDLEVEL
       if (this.play_exec !== null) this.play_answer(this.play_exec);                // S-PLAYSEQ
       this.play_exec = null;
       if (this.native_tra && req && !TRAACK_KEPT.has(b[0] | (b[1] << 8))) { this.tra_through(b[0] | (b[1] << 8), r); return; }   // camapp 3
@@ -3709,6 +3725,19 @@ export class CamApp {
       this.pump();
     }
   }
+  // S-SNDLEVEL: the ends of the readouts asked for before this tick
+  sound_level() {
+    const due = this.s.opts.mutant === 'no-sndlevel' ? 0 : this.sound_due;
+    this.sound_due = 0;
+    for (let i = 0; i < due; i++) {
+      this.sound_answers += 1;
+      this.delivered += 1;
+      this.log.push(['sound', 'the level readout\'s end']);
+      this.s.lab.call(SOUND_LEVEL.end, null, null, null, 5000000);
+      this.s.settle('S-SNDLEVEL');
+      this.pump();
+    }
+  }
   // After lab time passed (an idle slice, a step): the replies, and every timed post that is due; then, on a body whose
   // chains sleep (src/lab/play.mjs chain_sleeps: E146, E147), H-CHAINREST through the chains those started.
   tick() {
@@ -3733,6 +3762,7 @@ export class CamApp {
       this.recview_play = false;
       this.post('REQUEST_PLAY');
     }
+    this.sound_level();
     this.boot_done();
     this.drain_cpu3();
     // S-TAKEPIC's native route: a take-picture request held outside a shutter key's step, whose capture has not

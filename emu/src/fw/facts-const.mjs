@@ -33,6 +33,7 @@ export const CBS_E143 = { START_FOCUS: 213, END_FOCUS: 214, START_SHOOTING_PICTU
 // S-RELSEQ's rec view and self timer (fact 'release', src/fw/facts.mjs releaseCalls): the application's cancelRecview at
 // its opening trace, the word its getSelfTimerCount reads, and the camera application's abort of the timer
 export const RELEASE_E143 = { cancel_recview: 0x50AD6A15, self_timer: 0x6035EF3E, abort_timer: 0x5107BBD2 };
+export const SOUND_LEVEL_E143 = { request: 671, end: 0x50B8398E };
 export const MODE_DIAL_E143 = { table: 0x602243A0, names: [[1, 'P'], [2, 'A'], [3, 'S'], [4, 'M'], [10, 'MOVIE'], [53, 'MY_MODE1'],
   [54, 'MY_MODE2'], [55, 'MY_MODE3'], [56, 'MY_MODE4'], [62, 'B']] };
 export const PIC_SIZES_E143 = 0x50E56170;

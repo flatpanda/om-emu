@@ -1120,6 +1120,16 @@ const TOUCH_SHOOT_FOUND = {
   E122: [16456, 0x507815B7, 0x61603C30, 0x5092FA58, 16452, null],
   E120: [16456, 0x5073D0B3, 0x615E38FC, 0x508E96D0, 16452, null],
 };
+// The sound component's level request and its readout's end (sound_level; src/fw/facts.mjs soundLevel): E143's and
+// E142's as read in their code by hand (D: 0x50b8398e, the id at 0x50ac002d; 0x5080dd03, 0x50753f0d), the others' as
+// the rule gave them; the page run on eleven ported bodies (X; test_recvolume.mjs, docs/model-survey.md finding 179)
+const SOUND_LEVEL_FOUND = {
+  E118: [13530, 0x5075337C], E120: [13530, 0x506FF68F], E122: [13530, 0x50743BF3], E125: [13530, 0x50849E69],
+  E129: [13530, 0x50730664], E130: [13530, 0x507A6D28], E132: [13530, 0x50732842], E133: [13530, 0x50798950],
+  E134: [13530, 0x508D5B27], E137: [669, 0x5085F956], E139: [671, 0x508BC1C3], E140: [671, 0x50806E34],
+  E142: [671, 0x5080DD03], E143: [671, 0x50B8398E], E144: [671, 0x50902FD4], E145: [673, 0x50764AA0],
+  E146: [671, 0x50B90D53], E147: [671, 0x50B9CBB2], E148: [671, 0x509036BC],
+};
 // The recording's seconds (movie_second; src/fw/facts.mjs movieSecond) on every ported body but E143, E146 and E147:
 // E144's as read in its code by hand (D, 2026-12-23, docs/hle-gaps/4.3.md 4.3.77), the others' as the rule gave them,
 // each callback run in a recording (X, test_movieid.mjs movieCounterSession)
@@ -2380,6 +2390,7 @@ export function factsTests() {
     ok(RELEASE_FOUND[code] ? same(got.release, RELEASE_FOUND[code]) : !!got.release, `${code}: release ${hx(got.release ?? got)}, found ${hx(RELEASE_FOUND[code] ?? 'any')}`);
     if (Object.hasOwn(DIRECT_FOUND, code)) ok(same(got.func_direct, DIRECT_FOUND[code]), `${code}: func_direct ${hx(got.func_direct ?? got)}, found ${hx(DIRECT_FOUND[code] ?? 'none')}`);
     if (Object.hasOwn(MOVIE_FOUND, code)) ok(got.func_movie === MOVIE_FOUND[code], `${code}: func_movie ${hx(got.func_movie ?? got)}, found ${MOVIE_FOUND[code]}`);
+    if (SOUND_LEVEL_FOUND[code]) ok(same(got.sound_level && [got.sound_level.request, got.sound_level.end], SOUND_LEVEL_FOUND[code]), `${code}: sound_level ${hx(got.sound_level ?? got)}, found ${hx(SOUND_LEVEL_FOUND[code])}`);
     if (code === 'E143' || PORTS[code]) ok(same(got.movie_second, MOVIE_SECOND_FOUND[code]), `${code}: movie_second ${hx(got.movie_second ?? got)}, found ${hx(MOVIE_SECOND_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) {
       const t = got.touch_shoot, exec = code === 'E143' ? TOUCH_SHOOT_E143.exec : PORTS[code][TOUCH_SHOOT_E143.exec];

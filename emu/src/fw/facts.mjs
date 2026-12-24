@@ -5811,9 +5811,11 @@ export function recImage(img, kcb, rec) {
 // - sv: the record's Sv (+28866, 0x503f35bf), from which REC_IMAGE makes the ISO; TAKE fills it from its own state
 // Its shared objects' init, the imgpro unit's init and S-JPEGENC's points are recFile's version's: null (REC_FILE waits
 // on its queue alone, the header clear asks no image engine, and rec_jpeg_make_image is stood in as a whole). Returns
-// the parts, or undefined where no static task calls rec_bracket_entry or its loop or REC_FILE's opens otherwise (E145,
-// E129 and E132, whose REC_FILE inlines its start and finish, and the other bodies); throws where a part of it is not
-// found in its shape or is found twice.
+// the parts, or undefined where the trace table is not found (E134, E137, E125: recTraceScan) or one of the two loops
+// opens otherwise: REC_FILE's on E145, E129 and E132 (it inlines its start and finish; REC_IMAGE's, E145 0x503d0a8e,
+// E129 0x503a99c4, E132 0x503ad5e8, has this opening), REC_IMAGE's on E142 (0x503c5d37), E140 (0x503d2bb4), E130
+// (0x503d9cf9), E133 (0x503ce195) and the E118 family (E122 0x50510a9f); throws where a part of it is not found in its
+// shape or is found twice.
 const REC_BRACKET_Q = [0xfa, null, null, null, 0xa0, 0x00, 0xc9, null, 0xfa, null, null, null, 0xa0, 0x00, 0xc9, null,
   0xfa, null, null, null, 0xa0, 0x01, 0xc8];
 const REC_ISO_LESS = [0xfa, 0x66, null, null, 0xfa, 0x62, null, null, 0xf1, 0x01, 0xf0, 0x74];

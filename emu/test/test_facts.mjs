@@ -50,10 +50,10 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { accelerometer, modeDial, pictureErase, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
+import { accelerometer, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
 import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
-  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
+  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recImageQueue, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, REC_REQUEST_E143, recRequest, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
@@ -1607,6 +1607,17 @@ const ERASE_FOUND = { E143: ERASE_E143, E144: { object_delete: 0x502DFAA5, attri
   E147: { object_delete: 0x50407991, attribute: 0x50407CCE, erase_all: 0x50407B13, unlock_all: 0x504092A8, rating_erase: 0x5040C651 },
   E118: { object_delete: 0x502BABDD, attribute: 0x502BAD05, erase_all: 0x502BAC7C, unlock_all: 0x502BB4F6, rating_erase: null },
   E120: { object_delete: 0x502AF026, attribute: 0x502AF15C, erase_all: 0x502AF0CC, unlock_all: 0x502AF9F1, rating_erase: null } };
+// The same API's lock and share state of one picture (picture_edit; src/fw/facts.mjs pictureEdit), as read in the
+// disassembly: E143's calls also X (its own Protect and Share Order make them, 0x50c34c6d and 0x50c35711), E118's and
+// E120's by the names, of whose two share functions the first is the picture's; the share order's size setting where the
+// states are three (0x201, 0x301, 0x101), D
+const EDIT_FOUND = { E143: PICTURE_EDIT_E143, E144: { lock: 0x502DFEC9, share_set: 0x502E2BAF, share_get: 0x502E2DEB, share_size: 1860 },
+  E139: { lock: 0x502DD1DC, share_set: 0x502DFE74, share_get: 0x502E00B0, share_size: 1859 },
+  E147: { lock: 0x50407DB4, share_set: 0x5040AA8B, share_get: 0x5040ACC7, share_size: 1885 },
+  E130: { lock: 0x502D7914, share_set: 0x502DAF47, share_get: 0x502DB19D, share_size: null },
+  E122: { lock: 0x502D74F7, share_set: 0x502D9531, share_get: 0x502D96FA, share_size: null },
+  E118: { lock: 0x502BAD39, share_set: 0x502BBF9F, share_get: 0x502BC09C, share_size: null },
+  E120: { lock: 0x502AF216, share_set: 0x502B0552, share_get: 0x502B0664, share_size: null } };
 // The SD card's HLS media status word (media_status; src/fw/facts.mjs mediaStatus), as read (D: the setter's medium 4
 // store, E144 0x5084940a, E137 0x507b72ef, E130 0x506ff7fd, E122 0x506a75e9; the map had E137's, E130's and E122's 8
 // bytes low, on the second slot's word)
@@ -1630,7 +1641,7 @@ const E143_FACTS = {
   func_direct: { run: 0x51068E37, id: { sp: 28 } }, func_movie: MOVIE_FOUND.E143, touch_shoot: TOUCH_SHOOT_E143,
   sound_level: { request: 671, end: 0x50B8398E },
   broker: { init: 0x502A48B6 }, card: { shots_query: SHOTS_FOUND.E143, detect: { table: DETECT_FOUND.E143[0], drives: DETECT_FOUND.E143[1] }, movie_rate: null, slots: SLOTS_FOUND.E143 },
-  boot: { key: 0xA32DAB30, stage: 0xA32DF1F4 }, sections: SECTIONS_E143, mm_init: null, dpc: { init: 0x50050279 }, adc: AD_E143, sio: SIO_E143, storage: STORAGE_E143, recorder: RECORDER_E143, dcf: { counts: DCF_COUNTS_E143 }, erase: ERASE_E143, media_status: MEDIA_STATUS_E143, mount_state: MOUNT_STATE_E143, power_off: { usb_disconnect: 0x510617BD }, gui: E143_GUI, recview: RECVIEW_FOUND.E143, touch_int: null,
+  boot: { key: 0xA32DAB30, stage: 0xA32DF1F4 }, sections: SECTIONS_E143, mm_init: null, dpc: { init: 0x50050279 }, adc: AD_E143, sio: SIO_E143, storage: STORAGE_E143, recorder: RECORDER_E143, dcf: { counts: DCF_COUNTS_E143 }, erase: ERASE_E143, picture_edit: PICTURE_EDIT_E143, media_status: MEDIA_STATUS_E143, mount_state: MOUNT_STATE_E143, power_off: { usb_disconnect: 0x510617BD }, gui: E143_GUI, recview: RECVIEW_FOUND.E143, touch_int: null,
   cbs: CBS_FOUND.E143, mode_dial: MODE_DIAL_FOUND.E143, prop_store: PROP_STORE_FOUND.E143, ctors: CTORS_E143,
   hdmi: { calib: null }, strobe_charge: STROBE_CHARGE_FOUND.E143, pic_sizes: PIC_SIZES_FOUND.E143,
 };
@@ -1902,6 +1913,16 @@ export function factsTests() {
         ok(e === null, `E118 control: no api_picfile_Erase_Object, erase ${hx(e)}`);
         ok(/API Erase_Object\) has no `mov 33,d0`/.test(c), `E118 control: the code 33 changed: ${hx(c)}`);
       }
+    }
+    if (Object.hasOwn(EDIT_FOUND, code)) ok(same(got.picture_edit, EDIT_FOUND[code]), `${code}: picture_edit ${hx(got.picture_edit === undefined ? got : got.picture_edit)}, found ${hx(EDIT_FOUND[code])}`);
+    // control: the component's choice of the state by the size (0x50c3bff4, `mov 513,d1`) with another state is refused
+    if (code === 'E143') {
+      const b = new Uint8Array(img);
+      ok(b[0xC3BFF4] === 0x2D && b[0xC3BFF5] === 0x01, `E143 control: the choice's bytes ${hx(b[0xC3BFF4])} ${hx(b[0xC3BFF5])}`);
+      b[0xC3BFF5] = 0x02;
+      let e = null;
+      try { pictureEdit(b); } catch (x) { e = x.message; }
+      ok(/has sizes and the component chooses none/.test(e ?? ''), `E143 control: another state in the choice: ${e}`);
     }
     if (Object.hasOwn(MEDIA_STATUS_FOUND, code)) ok(got.media_status === MEDIA_STATUS_FOUND[code], `${code}: media_status ${hx(got.media_status ?? got)}, found ${hx(MEDIA_STATUS_FOUND[code])}`);
     // the port places E143's media status word at the rule's (bin/port.mjs, how 'status-setter')

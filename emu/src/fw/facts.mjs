@@ -5226,17 +5226,24 @@ export function dcfCounts(img) {
 // Returns {object_delete, attribute, erase_all, unlock_all, rating_erase}, or null where neither the first two ids nor
 // their names are loaded; throws for an id or a name loaded twice, a load with no call target before it, or a function
 // without its code or its read within API_BODY bytes of whole instructions.
-const API_OBJECT_DELETE = 0x7000F, API_ATTRIBUTE = 0x70012, API_ERASE_ALL = 0x70010, API_UNLOCK_ALL = 0x70025, API_RATING_ERASE = 0x7004E, API_ENTRY = 0x20, API_BODY = 0x200;
-const API_NAMES = new Map([[API_OBJECT_DELETE, 'Erase_Object'], [API_ATTRIBUTE, 'Get_AttrObject'], [API_ERASE_ALL, 'EraseAll_Object'], [API_UNLOCK_ALL, 'LockAll_Object']]);
-const DCFED_OBJ_DEL = 0x21, DCFED_OBJ_UNLOCK = 0x24, DCFED_ALL_DELETE = 0x25, FNODE_ATTR = 89;
+const API_OBJECT_DELETE = 0x7000F, API_ATTRIBUTE = 0x70012, API_ERASE_ALL = 0x70010, API_UNLOCK_ALL = 0x70025, API_RATING_ERASE = 0x7004E,
+  API_LOCK = 0x70013, API_SHARE_SET = 0x70036, API_SHARE_GET = 0x70038, API_ENTRY = 0x20, API_BODY = 0x200;
+const API_NAMES = new Map([[API_OBJECT_DELETE, 'Erase_Object'], [API_ATTRIBUTE, 'Get_AttrObject'], [API_ERASE_ALL, 'EraseAll_Object'], [API_UNLOCK_ALL, 'LockAll_Object'],
+  [API_LOCK, 'Lock_Object'], [API_SHARE_SET, 'ChangeSelect_ShareObject'], [API_SHARE_GET, 'Get_ShareObject']]);
+const DCFED_OBJ_DEL = 0x21, DCFED_OBJ_UNLOCK = 0x24, DCFED_ALL_DELETE = 0x25, FNODE_ATTR = 89, FNODE_FLAGS = 86;
 const LOCK_OR_UNLOCK = [0x85, DCFED_OBJ_UNLOCK - 1, 0xca, 0x04, 0x85, DCFED_OBJ_UNLOCK];   // mov 35,d1; bra; mov 36,d1
-export function pictureErase(img) {
-  const rule = 'pictureErase', D = (o) => h8(0x50000000 + o);
+// The functions of the picture file API by their ids (pictureErase's comment): {named: whether the build traces with
+// the names, fn(id, what, has): the function's address, null where its id or name is not loaded; has(q): the code it
+// must hold, at offset q}
+function pictureApi(img, rule) {
+  const D = (o) => h8(0x50000000 + o);
   const idLoad = (id) => oneAt(img, [0xfc, 0xcc, ...le32(id)], rule, `loads of the API id 0x${id.toString(16)} in d0`);
   const nameLoad = (id) => {
     if (!API_NAMES.has(id)) return null;
     const { base } = imageBase(img), name = `api_picfile_${API_NAMES.get(id)}`;
-    const at = findString(img, name, { nul: true, after: true }).flatMap((o) => loadsOf(img, (base + o) >>> 0));
+    let at = findString(img, name, { nul: true, after: true }).flatMap((o) => loadsOf(img, (base + o) >>> 0));
+    // (the share state's change of one picture and that of a selection trace with one name: the first is the picture's)
+    if (id === API_SHARE_SET && at.length === 2) at = [Math.min(...at)];
     if (at.length > 1) throw new Error(`${rule}: ${at.length} loads of ${name} (${at.map(D).join(', ')}), want one`);
     return at.length ? at[0] : null;
   };
@@ -5254,12 +5261,55 @@ export function pictureErase(img) {
     for (let q = entry; q < entry + API_BODY; q += insnLength(img[q], img[q + 1])) if (has(q)) return 0x50000000 + entry;
     throw new Error(`${rule}: the function at ${D(entry)} (API ${named ? API_NAMES.get(id) : `id 0x${id.toString(16)}`}) has no ${what} within 0x${API_BODY.toString(16)} bytes`);
   };
+  return { named, fn };
+}
+export function pictureErase(img) {
+  const { named, fn } = pictureApi(img, 'pictureErase');
   const del = fn(API_OBJECT_DELETE, "`mov 33,d0` (the DCF edit's object delete)", (q) => img[q] === 0x80 && img[q + 1] === DCFED_OBJ_DEL);
   const attr = fn(API_ATTRIBUTE, "`movbu (89,aN),dM` (the fnode's attribute)", (q) => img[q] === 0xf8 && (img[q + 1] & 0xf0) === 0x40 && img[q + 2] === FNODE_ATTR);
   const all = fn(API_ERASE_ALL, "`mov 37,d0` (the DCF edit's ALL_DELETE)", (q) => img[q] === 0x80 && img[q + 1] === DCFED_ALL_DELETE);
   const unlock = fn(API_UNLOCK_ALL, "`mov 36,d0` (the DCF edit's OBJ_UNLOCK)", (q) => (img[q] === 0x80 && img[q + 1] === DCFED_OBJ_UNLOCK) || (named && bytesAt(img, q, LOCK_OR_UNLOCK)));
   const rating = fn(API_RATING_ERASE, "`mov 37,d0` (the DCF edit's ALL_DELETE)", (q) => img[q] === 0x80 && img[q + 1] === DCFED_ALL_DELETE);
   return del === null || attr === null ? null : { object_delete: del, attribute: attr, erase_all: all, unlock_all: unlock, rating_erase: rating };
+}
+// The picture file API's calls behind the wizard's Protect and Share Order (fact 'picture_edit', src/lab/camapp.mjs
+// H-PLAYEDIT), each by its id or its name as the erase calls above:
+// - lock (id 0x70013, E143 0x503fdd97: d0 drive, d1 the picture's index, a0 1 to lock, else unlock) builds the DCF
+//   edit's request for the index's fnode: +2 the drive, +4 the fnode, +12 the option 0x10000, FILECLBK's code 35 (0x23,
+//   OBJ_LOCK) for a0 1, else 36 (0x24, OBJ_UNLOCK: `mov 36,d0`, 0x503fded7), posted with the API's reply queue; it
+//   returns the token. D, X: E143's own Protect under control camapp 3 calls it (0x50c34c6d);
+// - share_set (id 0x70036, E143 0x50400a78: d0 drive, d1 the index, a0 the state) changes the share state of one
+//   picture. Two generations: E143, E146, E147, E144, E148 and E139 have a state for each image size, 0 none, 0x201,
+//   0x301 and 0x101 (`cmp 0,d3; beq; cmp 513,d3`, 0x50400ada), the others 0 and 1 (E122 0x502d95aa, E130; D). It
+//   answers 0, or 1 where it changed nothing (0x50400ad2, 0x50400b23);
+// - share_get (id 0x70038, E143 0x50400cb4: d0 drive, d1 the index) answers the state from the fnode's flags (+86:
+//   `mov 86,a3`, 0x50400d0c; the older form's bit 0x100, E130 0x502db20f).
+// share_size: the setting whose value picks the state a mark sets, on the bodies with the sizes: 0 0x201, 1 0x301, 2
+// 0x101 (the component's own choice, E143 0x50c3bfdb..: `mov ID,d0; call; cmp 1,d3; beq; cmp 2,d3; beq; cmp 0,d3; beq;
+// bra; exthu d0; mov 513,d1; cmp 0,d0; beq; mov 769,d1; cmp 1,d0; beq; mov 257,d1; cmp 2,d0`; X: one on each of the six
+// images, none on the other 13, a byte scan), else null.
+// On E118 and E120 the selection's share function traces with the same name as the single picture's (E118 0x502bbfa6
+// and 0x502bc038, D): the first is the picture's.
+// Returns {lock, share_set, share_get, share_size}; throws where a call is not read, or where the two signs of the
+// sizes disagree.
+const SHARE_STATES = [0x201, 0x301, 0x101];
+const SHARE_CHOICE = [0x2c, null, null, 0xdd, null, null, null, null, null, null, 0xaf, 0x01, 0xc8, null, 0xaf, 0x02, 0xc8, null, 0xaf, 0x00, 0xc8, null, 0xca, null, 0x1c,
+  0x2d, 0x01, 0x02, 0xa0, 0x00, 0xc8, null, 0x2d, 0x01, 0x03, 0xa0, 0x01, 0xc8, null, 0x2d, 0x01, 0x01, 0xa0, 0x02, 0xc8];
+export function pictureEdit(img) {
+  const rule = 'pictureEdit', { fn } = pictureApi(img, rule), same = (b) => (b >> 2 & 3) === (b & 3);   // same: `op imm,Rn`'s byte
+  let sized = false;
+  const lock = fn(API_LOCK, "`mov 36,dN` (the DCF edit's OBJ_UNLOCK)", (q) => (img[q] & 0xf0) === 0x80 && same(img[q]) && img[q + 1] === DCFED_OBJ_UNLOCK);
+  const share_set = fn(API_SHARE_SET, 'test of the states', (q) => {
+    if ((img[q] & 0xf0) !== 0xa0 || !same(img[q]) || img[q + 1] !== 0 || img[q + 2] !== 0xc8) return false;           // cmp 0,dN; beq
+    sized = img[q + 4] === 0xfa && (img[q + 5] & 0xfc) === 0xc8 && (img[q + 6] | img[q + 7] << 8) === SHARE_STATES[0];   // cmp 513,dN
+    return sized || ((img[q + 4] & 0xf0) === 0xa0 && !same(img[q + 4])) || (same(img[q + 4]) && img[q + 5] === 1);       // cmp 1
+  });
+  const share_get = fn(API_SHARE_GET, "read of the fnode's flags (+86)", (q) => (img[q] === 0xf8 && (img[q + 1] & 0xf0) === 0x60 && img[q + 2] === FNODE_FLAGS)
+    || ((img[q] & 0xf0) === 0x90 && same(img[q]) && img[q + 1] === FNODE_FLAGS));
+  if (lock === null || share_set === null || share_get === null) throw new Error(`${rule}: no call of the API's ${lock === null ? 'lock' : 'share state'}`);
+  const at = oneAt(img, SHARE_CHOICE, rule, 'choices of the share state by the size');
+  if ((at !== null) !== sized) throw new Error(`${rule}: the API's share state ${sized ? 'has' : 'has no'} sizes and the component ${at === null ? 'chooses none' : 'chooses one'}`);
+  return { lock, share_set, share_get, share_size: at === null ? null : img[at + 1] | img[at + 2] << 8 };
 }
 // The HLS media layer's status word of the SD card in the first slot (fact 'media_status', and through bin/port.mjs
 // the place of E143's MEDIA_STATUS_E143; src/lab/camapp.mjs S-CARD's CARD_STATUS; docs/model-survey.md finding 138).
@@ -9653,6 +9703,7 @@ export function readFacts({ img, family, resLoad }) {
   facts.recorder = recorder(img);
   facts.dcf = { counts: dcfCounts(img) };
   facts.erase = pictureErase(img);
+  facts.picture_edit = pictureEdit(img);
   facts.media_status = mediaStatus(img);
   facts.mount_state = mountState(img);
   const usbOff = usbPowerOff(img);

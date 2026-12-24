@@ -139,6 +139,7 @@ export const MEDIA_LIB = { mount: { unmounted: 0, mounted: 8, rec_end: 2, end: 8
 export const RECORDER_E143 = { time: 0x5012B7CD };
 export const DCF_COUNTS_E143 = 0xA33AA5B4;
 export const ERASE_E143 = { object_delete: 0x503FD974, attribute: 0x503FDCB1, erase_all: 0x503FDAF6, unlock_all: 0x503FF28B, rating_erase: 0x5040263E };
+export const PICTURE_EDIT_E143 = { lock: 0x503FDD97, share_set: 0x50400A78, share_get: 0x50400CB4, share_size: 1857 };
 export const MEDIA_STATUS_E143 = 0x60360BEC;
 export const MOUNT_STATE_E143 = 0x60360BFC;
 export const REC_FILE_E143 = {

@@ -160,14 +160,16 @@ export async function pictureEditSession() {
   try {
     idle(1500);
     run({ type: 'scene', change: { liveview: true, preset: 'chart' } }); idle(300);
+    press('info');     // out of the histogram's view: the aspect is written below, and its area follows by keys alone (4.9.8)
     s.set(IMAGE_ASPECT, WIDE); idle(300); shot();
     s.set(IMAGE_ASPECT, 1); idle(300); shot();
     let f = files();
     ok(sizes(f) === '1536x864 1600x1200' && pl.stand_ins_in_use().includes('H-PICSIZE'), `${MODEL}: the pictures at the image aspects 16:9 and 4:3: ${sizes(f)}`);
-    // the field: the live view's own frame (1620 x 1080) of the same scene, the sides cut at 4:3, the top and bottom at 16:9
-    const live = ca.images.map((im) => { const v = ca.views.get(im.release), [w, h, rows] = s.picture_frame(v, [1620, 1080]); return { width: w, height: h, components: [{ width: w, samples: Uint8Array.from({ length: w * h }, (_, i) => rows[Math.floor(i / w)][2 * (i % w)]) }] }; });
-    const wide = against(f[0], live[0], 0, 84.375, 1620 / 1536), four = against(f[1], live[1], 90, 0, 0.9), off = against(f[1], live[1], 0, 0, 0.9);
-    ok(Math.max(wide, four) < NEAR && off > FAR * four, `${MODEL}: against the live view's frame: 16:9 ${wide.toFixed(2)}, 4:3 ${four.toFixed(2)}, the control 4:3 from its left edge ${off.toFixed(2)}`);
+    // the field: the live view's own frame (the 4:3 sensor, 1440 x 1080) of the same scene, whole at 4:3, the top and
+    // bottom cut at 16:9
+    const live = ca.images.map((im) => { const v = ca.views.get(im.release), [w, h, rows] = s.picture_frame(v, s.lv_frame()); return { width: w, height: h, components: [{ width: w, samples: Uint8Array.from({ length: w * h }, (_, i) => rows[Math.floor(i / w)][2 * (i % w)]) }] }; });
+    const wide = against(f[0], live[0], 0, 135, 1440 / 1536), four = against(f[1], live[1], 0, 0, 0.9), off = against(f[1], live[1], 90, 0, 0.9);
+    ok(Math.max(wide, four) < NEAR && off > FAR * four, `${MODEL}: against the live view's frame: 16:9 ${wide.toFixed(2)}, 4:3 ${four.toFixed(2)}, the control 4:3 from 90 pixels right ${off.toFixed(2)}`);
     const source = f[1];
     press('play', 1500);
     // PLAY's view: the 4:3 picture between bars, 800 x 600 at x 50 of the panel's 900 x 600, by its bytes in the view

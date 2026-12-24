@@ -7,7 +7,8 @@
 // plane: IMG format 2, an 8-bit index into the eight YCbCr words at +0xD00..+0xD1C, index 0 transparent (drawFace);
 // with the A-IMGARGB-1 opt-in IMG2 in format 3, 32 bits a pixel with its own alpha (argbRow, drawArgb);
 // with the A-VSCHIST-3 opt-in the histogram unit's registers in their writers' form (histForm); with the A-EVFLEVEL-1
-// opt-in the EVF's OSD planes at a level of its level table (evfLevelWord); with A-HILIGHT-1 and A-HILIGHT-2 the
+// opt-in the EVF's OSD planes at a level of its level table (evfLevelWord); with A-EVFFIELDS-1 the EVF's two-field scan
+// (scanForm, Compose.lines); with A-HILIGHT-1 and A-HILIGHT-2 the
 // highlight and shadow unit, off and on (hilightForm, hilightRow). histMeasure: the
 // histogram unit's bins of a frame, counted from the IMG plane the unit's source field names, sampled as drawImg
 // samples it (imgRows).
@@ -64,6 +65,28 @@ function regClassOf(off) {
 // view on, docs/hle-gaps/4.9.md 4.9.9), and with them IMG1AREA3, never written, which reads 0. The register is field
 // mode's: its setters write it only with SYNC1 bit 24 clear (0x501dfdba..0x501dfe27, D)
 const IMG2AREA3 = 0x440, PROGRESSIVE = 1 << 24;
+// A-EVFFIELDS-1 (opt-in, bit 0 of CH_ASSUME2, bit 8 of the header's ASSUMED; docs/hle-gaps/4.2.md 4.2.14): the EVF's
+// two-field scan, which EVF Frame Rate High opens it in. D and X, against the progressive scan: SYNC1 bit 24 clear,
+// SYNC2 and SYNC4 the two fields' lines (657 and 658 for 1315; E147 409 and 410 for 819), each area's height and its y
+// inside the window halved (VIDEOAREA2, IMGn and OSDn AREA2; 0x501dfd65, 0x501dfeb4, 0x501dfc18), AREA3 the second
+// field's first line (0x501dfe0b, 0x501dff33), and the DMA address, stride and vertical steps as they were. I: each
+// field shows every other row of the progressive picture, the first the even ones, so a plane's row is 2 i + field, and
+// the picture of the two is the progressive one (steps left as they were show the whole source in half the lines only
+// if a field takes two of them a line). Any other form, AREA3 not AREA2's y among them, stays FIELD_MODE
+const A_FIELDS_BIT = 256, VIDEOAREA3 = 0x428, BC_FIELDS = 0x11F;
+// The registers a change of the scan leaves otherwise than an open does, taken to change nothing under the opt-in, in
+// either scan (D, 0x501e298b): CTRL2 1, CTRL3 8 and VLFRM 0x1110 (0x501e29dd, 0x501e2bc7), CTRL2 and CTRL3 with the bits
+// 0x501e04b7 ORs in (0x40, or 0xc0 in two fields); a plane's AREA3, which the progressive setters do not write, so that a
+// two-field scan's stays; and, with HILIGHT1 never written (its reset 0 is both modes off), HIAREA1-3 0 and HIBC (X)
+const AREA3_REGS = new Set([0x434, 0x440, 0x44C, 0x458, 0x464, 0x470]), VLFRM = 0x02C;
+const fieldsFeature = (off, x, lit) => {
+  if (HI_OFFS.has(off)) return !lit && (off === HI.HIBC ? !(x & ~0xFF) : off !== HILIGHT1 && off <= HI.HIAREA3 && x === 0);
+  if (off === VLFRM) return x === 0x1110;
+  const set = x & ~0xC0;
+  return off === 0x004 ? set === 1 : off === 0x008 && (set === 1 || set === 8);
+};
+// the opt-ins of channel c, both bytes
+const optIns = (v, c) => v.dbg[chanDbg(c, CH.ASSUME)] | v.dbg[chanDbg(c, CH.ASSUME2)] << 8;
 const P_IMG1 = 0, P_IMG2 = 1, P_IMG3 = 2, P_OSD1 = 3, PLANES = 6;
 const UNAPPLIED = BOARD.vsc.unapplied;
 // The highlight and shadow unit (docs/hle-gaps/4.2.md 4.2.10; D, E143's addresses): the window HIAREA1 {x, width},
@@ -146,12 +169,12 @@ export function evfLevelWord(word, level) {
   const cb = 128 + ((((word >>> 8) & 0xFF) - 128) * level + 64 >> 7), cr = 128 + ((((word >>> 16) & 0xFF) - 128) * level + 64 >> 7);
   return ((word & 0xFF000000) | cr << 16 | cb << 8 | y) >>> 0;
 }
-// A-IMGLEVEL-1 (opt-in, bit 8 of the channel's assumptions: CH_ASSUME_HIGH's bit 0; docs/hle-gaps/4.3.md 4.3.80): IMG2
+// A-IMGLEVEL-1 (opt-in, bit 1 of CH_ASSUME2, bit 9 of the header's ASSUMED; docs/hle-gaps/4.3.md 4.3.80): IMG2
 // with a PLANC of 2 x a level 1..127 is blended over the planes below it, (a L + b (128 - L) + 64) >> 7 per component.
 // The level is 128 - the image request's img_trans, a transmittance by its name (DISPLAY cmds 5 and 6, D; their
 // addresses are in 4.3.80, as the port would vote with them). Multiple Exposure's overlay of the last frame on the live
 // view writes 39 (PLANC 0x4e, X). The curve is I. IMG1, IMG3, an odd PLANC and one above 0x100 stay PLANC_UNOBSERVED
-const A_IMGLEVEL_BIT = 256;
+const A_IMGLEVEL_BIT = 512;
 export function levelBlend(a, b, level) {
   const k = 128 - level, f = (n) => ((a >>> n & 0xFF) * level + (b >>> n & 0xFF) * k + 64 >> 7) << n;
   return (f(0) | f(8) | f(16)) >>> 0;
@@ -161,8 +184,8 @@ const HIST_OFFS = new Set(Object.values(HIST));
 // HIST2's fields the set-up writes in progressive scan: the bin count's code [1:0], the clip and scale enables (bits 4,
 // 8), the source plane [17:16] and bit 20, which it always sets (0x501e12cb); the component [25:24], which 0x501e1488
 // stores (its mask ~0x03000000; 0 from the live start 0x501d6e01, the playback kind - 1 = 0..3 from 0x501d6fd8, D).
-// Bit 12 (two-field scan) is outside the form
-const HIST2_FIELDS = 0x3030113, HIST2_ALWAYS = 0x100000;
+// Bit 12 (two-field scan) is in the form in that scan alone (hist2Always)
+const HIST2_FIELDS = 0x3030113, HIST2_ALWAYS = 0x100000, HIST2_TWO = 0x1000;
 // histMeasure (below): the bin counts HIST2[1:0] codes (0x501e12b1..cb: 3 for 256, 2 for 128, 1 for 64, else 0; the
 // request's count is clamped to 32..128, 0x501d6aa6..cb, so 3 is never written and 0 is 32 in every request read, D
 // for the codes, X for INFO's 32, I for the unit's count at code 0), and why a run's bins are not known (the
@@ -321,6 +344,7 @@ class Compose {
   constructor(v, c) {
     this.v = v; this.c = c; this.m = v.ch[c].m; this.mf = v.mFlags(c); this.out = v.out;
     this.ox = 0; this.oy = 0; this.vw = 0; this.vh = 0; this.errors = 0; this.palUnwritten = 0; this.face = false; this.argb = false;
+    this.fieldsOn = !!(optIns(v, c) & A_FIELDS_BIT); this.lines = 1;     // A-EVFFIELDS-1; 2 in two fields (scanForm)
     this.evfLevel = false; this.levelPlanes = 0;    // A-EVFLEVEL-1: the opt-in on this channel, the planes it drew
     // quiet (histMeasure): the geometry's errors and notes are counted and returned, not recorded: the unit's
     // measurement is no composite, and its refusal is recorded once, at the read of its bins
@@ -339,23 +363,39 @@ class Compose {
     if (!this.mw(off / 4)) { if (!this.quiet) this.v.note(NOTE.COMPOSE_RESET, this.c, off, 0); return 0; }
     return this.m[off / 4];
   }
+  // The latched scan: true with lines 1 (progressive) or, under A-EVFFIELDS-1, 2 (two fields: rows of the picture per
+  // line of an area register); false for any other form
+  scanForm(sync1, sync4) {
+    const progressive = !!(sync1 & PROGRESSIVE), second = (sync4 & 0x7FFF) !== 0;
+    this.lines = 1;
+    if (progressive && !second) return true;
+    if (progressive || !second || !this.fieldsOn || !this.mw(R.VIDEOAREA2 / 4) || !this.mw(VIDEOAREA3 / 4)) return false;
+    this.lines = 2;
+    return this.m[VIDEOAREA3 / 4] === this.m[R.VIDEOAREA2 / 4] >>> 16;
+  }
   // A-VSCHIST-3: the latched histogram register off in its writers' form (D, docs/om1-vsc-spec.md section 13): HIST1 0
   // (the set-up's & ~0xf, 0x501e142b / 0x501e145e) or 1 (the start, 0x501e14c8); HIST2 HIST2_ALWAYS with the fields
   // HIST2_FIELDS, the source plane 0..2 (0x501e130c..53 searches three); HIST3 any (the clip [31:16], 0x501e141b, and
   // twice the scale [15:0], 0x501e144e); HISTAREA1 / HISTAREA2 a non-empty area inside the window (x << 16 | width,
-  // y << 16 | height from the window's start, 0x501e1396 / 0x501e13f6); HISTAREA3 HISTAREA2's y (0x501e13c6)
+  // y << 16 | height from the window's start, 0x501e1396 / 0x501e13f6); HISTAREA3 HISTAREA2's y (0x501e13c6).
+  // With A-EVFFIELDS-1 a set-up made in the other scan is in its own: HIST2 bit 12 tells which it was, and its area,
+  // in that scan's lines, is taken as it is (X: playback's histogram, then EVF Frame Rate back to Normal)
   histForm(off) {
-    const x = this.m[off / 4];
+    const x = this.m[off / 4], h2 = this.m[HIST.HIST2 / 4], other = this.fieldsOn && !!this.mw(HIST.HIST2 / 4) &&
+      !!(h2 & HIST2_TWO) !== (this.lines === 2);
     switch (off) {
       case HIST.HIST1: return x === 0 || x === 1;
-      case HIST.HIST2: return ((x & ~HIST2_FIELDS) >>> 0) === HIST2_ALWAYS && ((x >>> 16) & 3) !== 3;
+      case HIST.HIST2: return ((x & ~HIST2_FIELDS) >>> 0) === (other ? this.hist2Always() ^ HIST2_TWO : this.hist2Always()) && ((x >>> 16) & 3) !== 3;
       case HIST.HIST3: return true;
       case HIST.HISTAREA1: return (x & 0xFFFF) > 0 && x >>> 16 >= this.ox && (x >>> 16) + (x & 0xFFFF) <= this.ox + this.vw;
-      case HIST.HISTAREA2: return (x & 0xFFFF) > 0 && x >>> 16 >= this.oy && (x >>> 16) + (x & 0xFFFF) <= this.oy + this.vh;
+      case HIST.HISTAREA2:
+        return (x & 0xFFFF) > 0 && (other || (x >>> 16 >= this.oy && ((x >>> 16) - this.oy + (x & 0xFFFF)) * this.lines <= this.vh));
       case HIST.HISTAREA3: return !!this.mw(HIST.HISTAREA2 / 4) && x === this.m[HIST.HISTAREA2 / 4] >>> 16;
       default: return false;
     }
   }
+  // HIST2's bits the set-up always writes: with bit 12 in a two-field scan (0x501e12e3)
+  hist2Always() { return this.lines === 2 ? HIST2_ALWAYS | HIST2_TWO : HIST2_ALWAYS; }
   // A-HILIGHT-2: the latched highlight unit on and in its writers' forms, as { high, low, highColour, lowColour, x0, y0,
   // x1, y1 } (a level is null where its mode is off or its blink hides it in this frame; the window in output pixels),
   // else null: HILIGHT1 modes 0..2, not both 0, on the layer 0 (playback's start writes 0, 0x50ac4b4a; the live
@@ -368,8 +408,8 @@ class Compose {
     const m = (off) => this.m[off / 4], modes = m(HI.HILIGHT1), high = modes >>> 8 & 3, low = modes >>> 4 & 3, levels = m(HI.HILIGHT2);
     const a1 = m(HI.HIAREA1), a2 = m(HI.HIAREA2), half = m(HI.HIBC), delay = m(HI_DELAY);
     if (a1 >>> 16 > HI_X_MASK || (delay !== 0 && delay !== HI_LEAD)) return null;
-    const x0 = ((a1 >>> 16) + HI_LEAD - delay & HI_X_MASK) - this.ox, y0 = (a2 >>> 16) - this.oy;
-    const x1 = x0 + (a1 & 0xFFFF), y1 = y0 + (a2 & 0xFFFF);
+    const x0 = ((a1 >>> 16) + HI_LEAD - delay & HI_X_MASK) - this.ox, y0 = ((a2 >>> 16) - this.oy) * this.lines;
+    const x1 = x0 + (a1 & 0xFFFF), y1 = y0 + (a2 & 0xFFFF) * this.lines;
     if ((modes & ~0x330) || !modes || high === 3 || low === 3 || (levels & ~0xFCFC) || m(HI.HILIGHT3) >>> 24 || m(HI.HILIGHT4) >>> 24) return null;
     if (x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0 || x1 > this.vw || y1 > this.vh || m(HI.HIAREA3) !== a2 >>> 16) return null;
     if (half & ~0xFF || (!half && (high === 2 || low === 2))) return null;
@@ -398,12 +438,16 @@ class Compose {
         (ld = this.need(ldOff)) === null || (bn = this.need(bnOff)) === null || (planc = this.need(plancOff)) === null ||
         (rsz1 = this.need(rsz)) === null) return E.UNWRITTEN;
     const xs = area1 >>> 16, ys = area2 >>> 16;
-    pl.w = area1 & 0xFFFF; pl.h = area2 & 0xFFFF;
-    if (xs < this.ox || ys < this.oy || !pl.w || !pl.h || xs - this.ox + pl.w > this.vw || ys - this.oy + pl.h > this.vh) {
+    pl.w = area1 & 0xFFFF; pl.h = (area2 & 0xFFFF) * this.lines; pl.y0 = (ys - this.oy) * this.lines;
+    if (this.lines === 2 && this.need(a1off + 8) !== ys) {    // the second field's first line: the setters write one y
+      this.cerror(E.FIELD_MODE, a1off + 8, this.m[a1off / 4 + 2], ys, p, 0);
+      return E.FIELD_MODE;
+    }
+    if (xs < this.ox || ys < this.oy || !pl.w || !pl.h || xs - this.ox + pl.w > this.vw || pl.y0 + pl.h > this.vh) {
       this.cerror(E.WINDOW, a1off, area1, area2, ((this.ox << 16) | this.vw) >>> 0, ((this.oy << 16) | this.vh) >>> 0);
       return E.WINDOW;
     }
-    pl.x0 = xs - this.ox; pl.y0 = ys - this.oy;
+    pl.x0 = xs - this.ox;
     if (planc === 0) { this.cnote(NOTE.PLANC_ZERO, plancOff, p); return PLANE_NOT_DRAWN; }
     pl.fmt = 0;
     if (p === P_IMG3 && this.face && FACE_PLANCS.includes(planc)) {   // A19 (opt-in): the face/AF frame plane
@@ -460,7 +504,8 @@ class Compose {
     if (p !== P_IMG1) {
       const bcoff = osd ? R.O1BC + 4 * q : R.IMG2BC + 4 * (p - P_IMG2), bc = this.need(bcoff);
       if (bc === null) return E.UNWRITTEN;
-      if (bc !== BC_V19) { this.cerror(E.PEAK_BC, bcoff, bc, p, 0, 0); return E.PEAK_BC; }
+      // ([7:0] a blink's half period in vertical periods, 0x501e195f: 15 of 16683 us, 31 of 8341 us)
+      if (bc !== BC_V19 && !(this.fieldsOn && bc === BC_FIELDS)) { this.cerror(E.PEAK_BC, bcoff, bc, p, 0, 0); return E.PEAK_BC; }
     }
     const hpos = (pl.w - 1) * pl.sh, vpos = (pl.h - 1) * pl.sv;
     let lastCol = Math.floor(hpos / 4096), lastRow = udiv(vpos, pl.uv), bytes;
@@ -562,11 +607,12 @@ export function compose(v, c) {
     const sync1 = k.need(R.SYNC1);
     if (sync1 === null) { status = E.UNWRITTEN; break run; }
     const sync4 = k.zeroReg(R.SYNC4);
-    if (!(sync1 & (1 << 24)) || (sync4 & 0x7FFF)) { k.cerror(E.FIELD_MODE, R.SYNC1, sync1, sync4, 0, 0); status = E.FIELD_MODE; break run; }
+    if (!k.scanForm(sync1, sync4)) { k.cerror(E.FIELD_MODE, R.SYNC1, sync1, sync4, 0, 0); status = E.FIELD_MODE; break run; }
     let va1, va2, bg, dmaen;
     if ((va1 = k.need(R.VIDEOAREA1)) === null || (va2 = k.need(R.VIDEOAREA2)) === null || (bg = k.need(R.BG)) === null ||
         (dmaen = k.need(R.DMAEN)) === null) { status = E.UNWRITTEN; break run; }
-    k.ox = va1 >>> 16; k.vw = va1 & 0xFFFF; k.oy = va2 >>> 16; k.vh = va2 & 0xFFFF;
+    k.ox = va1 >>> 16; k.vw = va1 & 0xFFFF; k.oy = va2 >>> 16; k.vh = (va2 & 0xFFFF) * k.lines;
+    if (k.lines === 2) hdr[HDR.ASSUMED] |= A_FIELDS_BIT;
     if (!k.vw || !k.vh || k.vw * k.vh * 4 > OUTPUT_SIZE) { k.cerror(E.WINDOW, R.VIDEOAREA1, va1, va2, 0, 0); status = E.WINDOW; break run; }
     if (bg >>> 24) { k.cerror(E.BG_FIELD, R.BG, bg, 0, 0, 0); status = E.BG_FIELD; break run; }
     if (dmaen & ~0x3F) { k.cerror(E.DMA_FIELD, R.DMAEN, dmaen, 0, 0, 0); status = E.DMA_FIELD; break run; }
@@ -639,16 +685,22 @@ export function compose(v, c) {
       }
       if (off === IMG2AREA3 && k.mw(w) && k.m[w] === 0 && (k.m[R.SYNC1 / 4] & PROGRESSIVE)) continue;
       if (want === UNW ? k.mw(w) : (!k.mw(w) || k.m[w] !== want)) {
+        if (k.fieldsOn && k.mw(w) && (off === VIDEOAREA3 ? k.lines === 2 : AREA3_REGS.has(off) || fieldsFeature(off, k.m[w], k.mw(HILIGHT1 / 4)))) {
+          hdr[HDR.ASSUMED] |= A_FIELDS_BIT;                          // A-EVFFIELDS-1 (scanForm holds VIDEOAREA3)
+          v.noteRecord(NOTE.ASSUMED, c, off, k.m[w]);
+          continue;
+        }
         k.cerror(E.FEATURE_UNOBSERVED, off, k.m[w], k.mw(w), want, 0);
         status = E.FEATURE_UNOBSERVED;
       }
     }
+    if (hdr[HDR.ASSUMED] & A_FIELDS_BIT) v.dset(D.FIELDS_ASSUMED, v.dget(D.FIELDS_ASSUMED) + 1);
     if (hdr[HDR.ASSUMED] & A_VSCHIST3_BIT) v.dset(D.HIST_ASSUMED, v.dget(D.HIST_ASSUMED) + 1);
     if (hdr[HDR.ASSUMED] & A_HILIGHT_OFF_BIT) v.dset(D.HILIGHT_OFF, v.dget(D.HILIGHT_OFF) + 1);
     if (hdr[HDR.ASSUMED] & A_HILIGHT_ON_BIT) v.dset(D.HILIGHT_ON, v.dget(D.HILIGHT_ON) + 1);
     k.face = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A19_BIT);
     k.evfLevel = c === EVF_CHANNEL && !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_EVFLEVEL_BIT);
-    k.imgLevel = !!(v.dbg[chanDbg(c, CH.ASSUME_HIGH)] << 8 & A_IMGLEVEL_BIT);
+    k.imgLevel = !!(optIns(v, c) & A_IMGLEVEL_BIT);
     if (k.face) { hdr[HDR.ASSUMED] |= A19_BIT; v.noteRecord(NOTE.ASSUMED, c, FACE_FIRST, FACE_FMT); }
     else for (let off = FACE_FIRST; off <= FACE_LAST; off += 4) {
       if (k.mw(off / 4)) { k.cerror(E.FEATURE_UNOBSERVED, off, k.m[off / 4], 1, UNW, 0); status = E.FEATURE_UNOBSERVED; }
@@ -758,11 +810,13 @@ export function imgPlane(v, c) {
 // which no code says: the selected plane's pixels as its resizer puts them on the output inside the area (the area is
 // in output pixels and the scale divides by its size in them), their component (histComponent, A-VSCHIST-6), value v
 // in bin v * count >> 8, each bin count * HIST3[15:0] >> 17 where the scale is on (so the bins of a full area sum to
-// about N) and then clipped.
+// about N) and then clipped. In a two-field scan (A-EVFFIELDS-1) the set-up halves the area's y and height
+// (0x501e1398, 0x501e13c8) but the scale is still N over the whole height (X, E147: 85 for 1024 x 768), so the unit is
+// taken to count the rows of both fields (I)
 // Returns { kind: 'none' } where the source plane's DMAEN bit is clear (the unit has no source: A-VSCHIST-2 and
 // A-VSCHIST-5, vsc.mjs), { kind: 'bins', n, bins, comp } or { kind: 'unknown', why, a0, a1 } (HIST_WHY: a register
-// outside its writers' form or never written, two-field scan, a plane the compositor does not draw as YC 4:2:2, an
-// area not inside the plane, a count that does not fit a bin). Records no error and no note.
+// outside its writers' form or never written, two-field scan without A-EVFFIELDS-1, a plane the compositor does not
+// draw as YC 4:2:2, an area not inside the plane, a count that does not fit a bin). Records no error and no note.
 export function histMeasure(v, c) {
   const k = new Compose(v, c), m = k.m;
   k.quiet = true;
@@ -773,12 +827,13 @@ export function histMeasure(v, c) {
   for (const off of [HIST.HIST2, HIST.HISTAREA1, HIST.HISTAREA2, HIST.HISTAREA3, R.SYNC1, R.VIDEOAREA1, R.VIDEOAREA2]) {
     if (!k.mw(off / 4)) return unknown(HIST_WHY.UNWRITTEN, off);
   }
-  if (((h2 & ~HIST2_FIELDS) >>> 0) !== HIST2_ALWAYS || (h2 & 3) === 3) return unknown(HIST_WHY.FORM, HIST.HIST2, h2);
+  const scan = k.scanForm(m[R.SYNC1 / 4], k.zeroReg(R.SYNC4));
+  if (((h2 & ~HIST2_FIELDS) >>> 0) !== k.hist2Always() || (h2 & 3) === 3) return unknown(HIST_WHY.FORM, HIST.HIST2, h2);
   const h3 = m[HIST.HIST3 / 4], scaled = !!(h2 & 0x100), clipped = !!(h2 & 0x10);
   if ((scaled || clipped) && !k.mw(HIST.HIST3 / 4)) return unknown(HIST_WHY.UNWRITTEN, HIST.HIST3);
-  if (!(m[R.SYNC1 / 4] & (1 << 24)) || (k.zeroReg(R.SYNC4) & 0x7FFF)) return unknown(HIST_WHY.FIELD_MODE, R.SYNC1, m[R.SYNC1 / 4]);
+  if (!scan) return unknown(HIST_WHY.FIELD_MODE, R.SYNC1, m[R.SYNC1 / 4]);
   const va1 = m[R.VIDEOAREA1 / 4], va2 = m[R.VIDEOAREA2 / 4];
-  k.ox = va1 >>> 16; k.vw = va1 & 0xFFFF; k.oy = va2 >>> 16; k.vh = va2 & 0xFFFF;
+  k.ox = va1 >>> 16; k.vw = va1 & 0xFFFF; k.oy = va2 >>> 16; k.vh = (va2 & 0xFFFF) * k.lines;
   if (!k.vw || !k.vh) return unknown(HIST_WHY.WINDOW, va1, va2);
   k.face = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A19_BIT);
   k.argb = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_IMGARGB_BIT);
@@ -787,7 +842,7 @@ export function histMeasure(v, c) {
   if (code === PLANE_NOT_DRAWN || (!code && pl.fmt !== 0)) return unknown(HIST_WHY.PLANE_KIND, src, code);
   if (code) return unknown(HIST_WHY.PLANE, src, code);
   const a1 = m[HIST.HISTAREA1 / 4], a2 = m[HIST.HISTAREA2 / 4];
-  const ax = (a1 >>> 16) - k.ox - pl.x0, aw = a1 & 0xFFFF, ay = (a2 >>> 16) - k.oy - pl.y0, ah = a2 & 0xFFFF;
+  const ax = (a1 >>> 16) - k.ox - pl.x0, aw = a1 & 0xFFFF, ay = ((a2 >>> 16) - k.oy) * k.lines - pl.y0, ah = (a2 & 0xFFFF) * k.lines;
   if (m[HIST.HISTAREA3 / 4] !== a2 >>> 16) return unknown(HIST_WHY.FORM, HIST.HISTAREA3, m[HIST.HISTAREA3 / 4]);
   if (!aw || !ah || ax < 0 || ay < 0 || ax + aw > pl.w || ay + ah > pl.h) return unknown(HIST_WHY.AREA, a1, a2);
   const n = HIST_BIN_COUNTS[h2 & 3], comp = (h2 >>> 24) & 3;

@@ -4910,7 +4910,8 @@ export class PlaySession extends N.NavSession {
   lv_area_kept() { return deepEqual(this.lv_area(), this.lv.area); }
   lv_area() {
     const { w } = this.lab.sim.m.devices.vsc.ch[lookup(D.DEVICE, this.lv.device).channel];
-    return ['IMG1AREA1', 'IMG1AREA2'].map((n) => w[this.lab.vsc.offsets.get(n) / 4] >>> 0);
+    const reg = (n) => w[this.lab.vsc.offsets.get(n) / 4] >>> 0;
+    return [reg('IMG1AREA1'), this.lab.frame_area2(reg('IMG1AREA2'), reg)];
   }
   // whether the channel's img[0] holds the request's frame
   lv_held() { return this.lab.sim.u32(D.IMG_STATE + D.IMG_STATE_STRIDE * lookup(D.DEVICE, this.lv.device).channel) === this.lv.start; }

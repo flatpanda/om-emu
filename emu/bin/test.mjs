@@ -665,6 +665,21 @@ if (take("the plane the GPU draws")) {
     if (r.status !== 0) bad += 1;
   }
 }
+// the EVF's two-field scan (EVF Frame Rate High) in a composite, and its screens against Normal's on E143, E146 and E147,
+// each in a process of its own (test_evffields.mjs, docs/hle-gaps/4.2.md 4.2.14)
+if (take("the EVF's two-field scan")) {
+  const { evfFieldsUnits } = await import('../test/test_evffields.mjs');
+  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_evffields.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const fu = await evfFieldsUnits();
+  console.log(`the EVF's two-field scan: ${fu.checks - fu.bad.length}/${fu.checks}`);
+  fu.bad.forEach((x) => console.log('  ', x));
+  bad += fu.bad.length;
+  for (const [m, run] of runs) {
+    const r = await run;
+    console.log(`${m}: ${r.stdout.trim() || r.stderr.trim().slice(0, 400)}`);
+    if (r.status !== 0) bad += 1;
+  }
+}
 // the imgpro unit's model (S-IMGPRO) on a bare machine; the firmware's driver on it runs in camapp 3 above
 if (take("the imgpro unit (S-IMGPRO)")) {
   const { imgproUnits } = await import('../test/test_imgpro.mjs');

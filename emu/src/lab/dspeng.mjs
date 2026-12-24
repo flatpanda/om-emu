@@ -1,4 +1,5 @@
-// The image engine's request path with CPU 1 native (E143; src/dev/dspeng.mjs S-DSPENG; docs/hle-gaps/4.6.md 4.6.26).
+// The image engine's request path with CPU 1 native (E143, E146, E147; src/dev/dspeng.mjs S-DSPENG;
+// docs/hle-gaps/4.6.md 4.6.26, addresses E143's).
 // What asks for it (D, X): at S2 of a sequential or a bracket the AF module on CPU 0 (0x5091405e) posts an AF record
 // to CPU 1 (0x5090fe35), whose task FCS_IP_2NDCPU_SUB builds the parameters (0x50946e3c) and submits DSP job 1
 // (0x504262f0 at 0x50947252) with the completion 0x5094748f. The task DSP1 starts the engine (0x5042746d), its

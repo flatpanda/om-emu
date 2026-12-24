@@ -20,11 +20,9 @@ const SHOOTING = 0x0108, LLPSW = 0x121C, MASK_LENS = 1 << 20;
 const WRITER = 0x5014BAE6, RAW_GET = 0x503EE3BF, TOUCH_MASK = 0x603660B4, LENS_POWER = 0x502C091E;
 const CODES = { main: 0x02031902, sub: 0x02031903 };
 const ALL = ['P', 'S', 'A', 'M', 'iAUTO'];
-// the modes the dials are turned at: null, the start's P without a turn of the mode dial, on E140, E130 and E120, whose
-// application takes no input after such a turn in the lab, and on E118, whose dial positions have no names; the Fn
-// lever's position (E125, E118: at the start's the dials change the settings 6 and 9 at P)
+// the Fn lever's position (E125, E118: at the start's the dials change the settings 6 and 9 at P)
 const BODIES = { E144: {}, E148: {}, E139: {}, E134: {}, E137: {}, E142: {}, E133: {}, E122: {}, E125: { lever: 1 },
-  E140: { modes: [null] }, E130: { modes: [null] }, E120: { modes: [null] }, E118: { modes: [null], lever: 1 } };
+  E140: {}, E130: {}, E120: {}, E118: { lever: 1 } };
 // what each dial's "+" detent writes at P: [setting, value]: MODE_EXPREV (2) and MODE_PROGRAM_SHIFT (86). E133 has the
 // main dial alone; E122's compensation is its own dial's, and both its dials shift the program
 const P_SETS = { sub: [2, -85], main: [86, 85] };
@@ -34,8 +32,6 @@ const P_SETS_OF = { E133: { main: [2, -85] }, E122: { sub: [86, -85], main: [86,
 const MOVES = { P: { sub: [1, 1], main: [1, 1] }, S: { sub: [0, 1], main: [1, 1] }, A: { sub: [1, 0], main: [1, 1] },
   M: { sub: [0, 1], main: [1, 0] } };
 const MOVES_OF = { E122: { ...MOVES, S: { sub: [1, 1], main: [1, 1] }, A: { sub: [1, 1], main: [1, 1] } } };
-// E125's MENU on the control panel stops the lab with either switch level: its keys after the touch are MENU's alone
-const NO_PANEL = ['E125'];
 const STRIDE28 = ['E125', 'E118', 'E122', 'E120'], RELEASED = ['E118', 'E122', 'E120'];
 export const DIAL_BODIES = Object.keys(BODIES);
 export const dialCases = (m) => ['body', ...(RELEASED.includes(m) ? [] : ['unlocked']), ...(STRIDE28.includes(m) ? ['stride'] : [])];
@@ -53,10 +49,13 @@ async function session(mutant) {
   const s = pl.session, lab = s.lab, idle = (ms) => { s.camapp.pump(); s.idle_slice(lab.lab_time() + ms * 1e6); }, power = { entered: 0 };
   if (!isUnmapped(A(LENS_POWER))) lab.observe(A(LENS_POWER), () => { power.entered++; }, 'T-LENSPOWER');
   const slots = dialSlots(lab.image), size = slots.stride * slots.rows.length;
-  // (past the clock's warning of the start; a turn of the mode dial shows the screen 0x0109 on E142 and E133, which
-  // takes the first detent and leaves its count: wait it out)
+  // (a turn of the mode dial shows the screen 0x0109 on E142 and E133, which takes the first detent and leaves its count:
+  // wait it out)
   const shooting = () => { for (let i = 0; i < 10 && lab.state() !== SHOOTING; i++) idle(1000); return lab.state() === SHOOTING; };
+  // S1 leaves the clock's warning of the start, during which E142 loses a detent at some lab times (X: at 4.75 to 5 and 9
+  // to 10 s after the start, and at 5.9 to 6.1 s with the DISPLAY task as a kernel task; none after S1)
   idle(6000);
+  for (const d of ['down', 'up']) { s.key('s1', d); idle(500); }
   if (BODIES[MODEL].lever !== undefined) { s.switch_input('lever', BODIES[MODEL].lever); idle(1500); }
   const words = () => { const b = lab.sim.read(slots.base, size); return Array.from({ length: size / 2 }, (_, i) => b[2 * i] | b[2 * i + 1] << 8); };
   return { pl, s, lab, idle, slots, power, shooting, MODEL,
@@ -65,7 +64,7 @@ async function session(mutant) {
     plan: () => { const { tv, av, sv } = s.camapp.expose(); return [tv, av, sv]; },
     raw: (id) => lab.call(A(RAW_GET), { d0: id }, null, null, 200000).d0 | 0,
     has: (m) => MODE_DIAL.names.some((n) => n.label === m),
-    mode: (m) => { if (m !== null) { s.switch_input('mode_dial', MODE_DIAL.names.findIndex((n) => n.label === m)); idle(1500); } return shooting(); },
+    mode: (m) => { s.switch_input('mode_dial', MODE_DIAL.names.findIndex((n) => n.label === m)); idle(1500); return shooting(); },
     dial: (w, n) => { const r = s.dial_input(w, n); idle(500); return { codes: r.uiin.map((x) => x.code), unread: r.dial_unread, word: Number(r.dial.word) }; },
     key: (k) => { s.key(k, 'down'); idle(100); s.key(k, 'up'); idle(1200); return lab.state(); },
     // the counter writer called for a "+" or "-" detent: the u16s of all the slots it changed, [address, before, after]
@@ -82,7 +81,7 @@ const same = (a, b) => J(a) === J(b);
 const CASES = {
   async body(ok) {
     const { pl, s, lab, idle, slots, power, dials, llpsw, mask, plan, raw, mode, has, dial, key, write, MODEL } = await session();
-    const used = () => pl.stand_ins_in_use(), { modes = ALL } = BODIES[MODEL];
+    const used = () => pl.stand_ins_in_use();
     ok(s.lens === null && s.slens_locked && s.app_touch && used().includes('S-LENS') && !used().includes('S-TOUCHMAP'), `S-LENS locked on the mount, no touch stand-in: ${used().filter((x) => /LENS|TOUCHMAP/.test(x))}`);
     ok(llpsw() === 1 && !(mask() & MASK_LENS), `LLPSW released (its bit 1: ${llpsw()}), the touch inhibit mask ${hx(mask())} without bit 20`);
     ok(dials.length === (MODEL === 'E133' ? 1 : 2), `the dials wired: ${dials}`);
@@ -94,9 +93,9 @@ const CASES = {
       }
       ok(lab.sim.u32(at) === 0, `${w}: the counter words ${hx(at)} read by the GUI: ${hx(lab.sim.u32(at))}`);
     }
-    for (const m of modes) {
-      if (m !== null && !has(m)) continue;
-      const name = m ?? 'P', on = mode(m), p0 = plan();
+    for (const name of ALL) {
+      if (!has(name)) continue;
+      const on = mode(name), p0 = plan();
       ok(on, `${name}: the shooting screen: 0x${lab.state().toString(16)}`);
       for (const w of dials) {
         const [id, value] = name === 'P' ? (P_SETS_OF[MODEL] ?? P_SETS)[w] : [], v0 = id && raw(id);
@@ -107,13 +106,15 @@ const CASES = {
         if (id) ok(v1 === v0 + value && raw(id) === v0, `${name}, ${w}+1 -1: setting ${id} by ${value} and back: ${v0}, ${v1}, ${raw(id)}`);
       }
     }
-    mode(modes[0]);
+    // (the last dial below, at P: after a turn of the mode dial E120's main one shifts no program while the pop-up strobe
+    // is raised, as the lab starts it; with the strobe's switch 0x1215 closed it does, X)
+    mode(ALL[0]);
     s.touch('down', 450, 250); idle(100); s.touch('up', 450, 250); idle(900);
-    if (!NO_PANEL.includes(MODEL)) ok(key('ok') !== SHOOTING, `OK after a touch opens the control panel: 0x${lab.state().toString(16)}`);
+    ok(key('ok') !== SHOOTING, `OK after a touch opens the control panel: 0x${lab.state().toString(16)}`);
     ok(key('menu') !== SHOOTING, `MENU: 0x${lab.state().toString(16)}`);
     for (let i = 0; i < 2 && lab.state() !== SHOOTING; i++) key('menu');
     ok(lab.state() === SHOOTING, `MENU again, back to shooting: 0x${lab.state().toString(16)}`);
-    const w = dials[0], p0 = plan(), r = dial(w, 1), p1 = plan();
+    const w = dials.at(-1), p0 = plan(), r = dial(w, 1), p1 = plan();
     ok(r.unread === null && !same(p1, p0), `a dial still moves the plan after the touch: ${J([p0, p1])}`);
     const shots = () => s.camapp.images.length, t0 = shots();
     for (const [k, d] of [['s1', 'down'], ['s2', 'down'], ['s2', 'up'], ['s1', 'up']]) { s.key(k, d); idle(800); }

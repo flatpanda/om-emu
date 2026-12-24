@@ -2037,7 +2037,7 @@ if (take("still / movie switch")) {
   [...sm.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += sm.bad.length + (r.status === 0 ? 0 : 1);
 }
-// the mode dial's names and start position on E118 and E120 (test_dialnames.mjs), each in a process of its own: E118's
+// the mode dial's names and start position on E118 and E120 (test_dialnames.mjs), each in a process of its own: the
 // names against the firmware's own mode guide at each position
 if (take("mode dial names")) {
   const bodies = ['E118', 'E120'], rs = await Promise.all(bodies.map((m) => spawnPool(process.execPath, [new URL('../test/test_dialnames.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })));

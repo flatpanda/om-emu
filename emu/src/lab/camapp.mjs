@@ -190,6 +190,7 @@ import { hex, hex8 as h8 } from '../util/hex.mjs';
 import * as SC from './scene.mjs';
 import { lensOf, stepOf, apertures, focalOf, varies } from './lenses.mjs';
 import { jpegOfFrame } from './jpeg.mjs';
+import { COMBINE, sourceGain } from './multiexp.mjs';
 import { HlsMedia, MEDIA_NO_MOUNT, MEDIA_NOT_PRESENT, MEDIA_OK } from './media.mjs';
 import { SubjectFrames } from './subject.mjs';
 import { MdetDl } from './mdet.mjs';
@@ -1246,6 +1247,8 @@ export class CamApp {
     this.takepic_series = [];        // command 12's shots, {q, w, id, ..., captured, release}, till their replies
     this.takepic_merge = new Map();  // the shots answered as an HDR merge's frames, without a picture, with their releases
     this.takepic_merges = 0;         // the merges recorded
+    this.multi_shots = new Map();    // S-MULTIEXP: a multiple exposure's frames without a picture yet, shot -> {release, gain}
+    this.multi_target = null;        // and the combination asked for, {id, sources: its frames' entries}
     this.takepic_due_shot = null;    // the shot of the capture that is due; the one whose picture is being recorded
     this.takepic_picture = null;
     this.takepic_replies = 0;
@@ -1986,6 +1989,46 @@ export class CamApp {
   }
   // the application's record request whose picture is being recorded (rec.mjs record), null for a still's
   takepic_request() { return this.takepic_picture?.request ?? null; }
+  // S-MULTIEXP: Multiple Exposure's still record requests (multiexp.mjs; docs/hle-gaps/4.3.md 4.3.80), of take_free's
+  // form (q the queue, w the four words). Mode 4098 names the combination's target and its sources, noted; Mode 4097 of
+  // the target, or of a frame on its own, asks for the file: {shot, multi: {id, frames}} for multi_record, which pump
+  // runs before S-TAKEFREE's event and the reply. Else null, and take_free's rule holds
+  multi_request(q, w, queues = apiQueues()) {
+    const F = takeFree();
+    if (!this.takepic_on || !F || queues[F.queue] !== q || (w[2] >>> 0) !== F.command) return null;
+    const sim = this.s.lab.sim, p = w[3] >>> 0, shot = sim.u32(p + F.handle_at) >>> 0, b = sim.read(p + COMBINE.mode_at, 2), mode = b[0] | b[1] << 8;
+    const what = `${this.queue_name(q)} cmd ${w[2]} token ${h8(w[1])}`;
+    if (mode === COMBINE.mode) {
+      const n = sim.u32(p + COMBINE.count_at) >>> 0, ids = Array.from({ length: Math.min(n, COMBINE.max) }, (_, k) => sim.u32(p + F.handle_at + 4 * (k + 1)) >>> 0);
+      const from = `the combination of the ${n} shots ${ids.join(', ')} into the shot ${shot} (${what}, Mode ${mode})`;
+      const unknown = ids.filter((id) => !this.multi_shots.has(id));
+      if (n < 1 || n > COMBINE.max || unknown.length) throw new FirmwareError(`S-MULTIEXP: ${from}: ${unknown.length ? `the shot ${unknown.join(', ')} is no frame of a multiple exposure the lab captured (Overlay takes one from a RAW file, setting 268)` : `1 to ${COMBINE.max} sources are read`}: not modelled, no picture is written`);
+      this.multi_target = { id: shot, frames: ids.map((id) => this.multi_shots.get(id)) };
+      for (const id of ids) this.multi_shots.delete(id);
+      this.log.push(['takerdy', `S-MULTIEXP: ${from}: noted, its file at the request for it`]);
+      return null;
+    }
+    if (mode !== COMBINE.still) return null;
+    const m = this.multi_target?.id === shot ? this.multi_target : this.multi_shots.has(shot) ? { id: shot, frames: [this.multi_shots.get(shot)] } : null;
+    if (m === null) return null;
+    if (m === this.multi_target) this.multi_target = null; else this.multi_shots.delete(shot);
+    return { shot, multi: m };
+  }
+  // S-MULTIEXP: the picture multi_request asked for: a frame's own, or the combination's, whose view is the frames'
+  // with their gains (play.mjs picture_frame, A-MULTIEXP-1) and takes the last frame's place in the kept views.
+  // Whether it was recorded (not without a card)
+  multi_record({ id, frames }) {
+    const release = frames.at(-1).release;
+    if (frames.length > 1) {
+      const views = frames.map((f) => ({ view: this.views.get(f.release) ?? null, gain: f.gain })), last = views.findLast((v) => v.view);
+      if (last) this.views.set(release, { ...last.view, combine: views });
+      this.s.storage.rec.multi_combined();
+    }
+    const shot = this.takepic_picture = { id };
+    this.log.push(['takerdy', `S-MULTIEXP: the file of the shot ${id}, ${frames.length > 1 ? `the releases ${frames.map((f) => f.release).join(', ')} added with the gains ${frames.map((f) => f.gain).join(', ')} (2048: 1.0)` : 'a multiple exposure\'s frame on its own'}`]);
+    try { this.record_picture(release); } finally { this.takepic_picture = null; }
+    return !!shot.used;
+  }
   // S-RELSEQ / S-AFRESULT: whether the AF finds focus now: not where S-SCENE's live view has nothing focusable under
   // its AF point
   focus_ok() {
@@ -2189,7 +2232,7 @@ export class CamApp {
       const q = r.d0 & 0xFFFF;
       if (disasm(r.mdr) === API_SEND_RETURN && this.module_queues.has(q)) {
         const p = lab.sim.u32(r.a0 >>> 0), w = [0, 1, 2, 3].map((k) => lab.sim.u32(p + 4 * k));
-        const then = this.take_ready(q, w), before = this.take_free(q, w);         // S-TAKERDY, S-TAKEFREE
+        const then = this.take_ready(q, w), before = this.multi_request(q, w) ?? this.take_free(q, w);   // S-TAKERDY, S-MULTIEXP, S-TAKEFREE
         if (then !== 'take') this.acks.push({ q, w, ...(then ? { then } : {}), ...(before ? { before } : {}) });
         h.finish(r, { d0: 0 });                                                    // taken: not left in the queue
         return;
@@ -2446,7 +2489,7 @@ export class CamApp {
         if (++n > 200) throw new FirmwareError(`S-MODACK: more than 200 module requests in one step (${this.acks.length} pending)`);
         const { q, w, then, before, sync } = this.acks.shift();
         if (before?.merge) this.takepic_merge_picture(before.merge);               // HDR1, HDR2: REC's one file first
-        else if (before) {                                                         // S-TAKEFREE: REC_IMAGE's event first
+        else if (before && (!before.multi || this.multi_record(before.multi))) {   // S-TAKEFREE: REC_IMAGE's event first
           const F = takeFree();
           this.takefree_events += 1;
           this.log.push(['takefree', `REC_IMAGE's take-free event ${h8(F.event)} for shot ${before.shot} (the still record request of token ${h8(w[1])}, S-TAKEFREE)`]);
@@ -3115,9 +3158,14 @@ export class CamApp {
     // HDR1's and HDR2's frames are the merge's sources, not pictures (rec.mjs merge_frame): the application asks REC
     // for no file of one (X: no REC_EXEC_MAIN 16 a frame, as a bracketing series' frames each have), so none is
     // recorded here but one for all at the merge's request (takepic_merge_picture)
+    const multi = this.s.storage?.rec?.multi_frame(held.id) ?? null;
     if (held.series && this.s.storage?.rec?.merge_frame(held.id)) {
       this.log.push(['takerdy', `the shot ${held.id} is a frame of an HDR merge (the record's kind 11): no picture of its own (S-TAKEPIC)`]);
       this.takepic_merge.set(held.id, held.release);
+      held.used = true;
+    } else if (multi) {                                                            // S-MULTIEXP: a file when asked for
+      this.log.push(['takerdy', `the shot ${held.id} is a frame of a multiple exposure of ${multi.frames} (its record): no picture at the reply (S-MULTIEXP)`]);
+      this.multi_shots.set(held.id, { release: held.release ?? this.release, gain: sourceGain(multi) });
       held.used = true;
     } else {
       this.takepic_picture = held;
@@ -3127,7 +3175,7 @@ export class CamApp {
     if (held === this.takepic_held) this.takepic_held = null;
     else this.takepic_series.splice(this.takepic_series.indexOf(held), 1);
     this.takepic_replies += 1;
-    if (!this.takepic_merge.has(held.id)) this.takepic_shots?.add(held.id);        // S-TAKEFREE's shot
+    if (!this.takepic_merge.has(held.id) && !multi) this.takepic_shots?.add(held.id);   // S-TAKEFREE's shot
     this.take.reply(q, words);
   }
   at(delay_ns, name, param = 0) { this.timed.push([this.s.lab.lab_time() + delay_ns, name, param]); this.timed.sort((a, b) => a[0] - b[0]); }

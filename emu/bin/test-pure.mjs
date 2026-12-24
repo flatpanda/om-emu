@@ -101,6 +101,7 @@ import { purity } from '../test/test_pure.mjs';
 import { cache } from '../test/test_regress.mjs';
 import { shaTests, bodyTests, driverTests, resultBoxTests, pageTests, cardTests, setnamesBinTests } from '../test/test_web.mjs';
 import { sceneUnits, renderUnits } from '../test/test_scene.mjs';
+import { multiUnits } from '../test/test_multiexp.mjs';
 import { composeUnits, movedUnits } from '../test/test_composefast.mjs';
 import { factsTests } from '../test/test_facts.mjs';
 import { argsTests } from '../test/test_args.mjs';
@@ -250,6 +251,7 @@ report('Card panel and session options (web/cardfiles.mjs, the card routes, web/
 report('the browser player\'s setting names from block 2 (web/setnames.mjs) on synthetic containers', await setnamesBinTests());
 report('the published site\'s files and the player\'s download command (bin/site.mjs, src/fw/updater.mjs)', siteTests());
 report('scene stand-in (S-SCENE)', sceneUnits());
+report('Multiple Exposure\'s gains and combination (S-MULTIEXP, A-MULTIEXP-1)', multiUnits());
 report('scene stand-in: renderFrame\'s bytes against its plain form (test/scene_ref.mjs)', renderUnits());
 report('the live view\'s plane in a composite against its old form (vsccompose.mjs imgRow, imgRows)', composeUnits());
 report('the frames a moving scene publishes (Player.scene_moved, PlaySession.scene_covered)', movedUnits());

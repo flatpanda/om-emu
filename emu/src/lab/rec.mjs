@@ -331,6 +331,7 @@ import { geometry as rawGeometry, rawFrame, thumbGeometry, rawThumb } from './ra
 import { hex8 as h8 } from '../util/hex.mjs';
 import { insnLength } from '../core/cpu.mjs';
 import { decodeJpeg, jpegOfFrame } from './jpeg.mjs';
+import { gainFields } from './multiexp.mjs';
 
 class RecError extends FirmwareError {}
 
@@ -866,6 +867,19 @@ export class RecFile {
     const record = lab.call(this.shot.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0;
     return !!record && lab.sim.read(record + T.mode, 1)[0] === KIND_MERGE;
   }
+  // the shot id's part in a multiple exposure as TAKE's fill left it in its record: {frames: the frames set (2 and more
+  // with the mode on), auto: 1 with Auto Gain}, at the offsets REC's combine step reads (multiexp.mjs gainFields,
+  // docs/hle-gaps/4.3.md 4.3.80); null where the mode is off or no rule reads the record
+  multi_frame(id) {
+    if (!this.shot) return null;
+    const lab = this.lab, F = (this.multi_at ??= gainFields(lab.image));
+    if (F.skip) return null;
+    const record = lab.call(this.shot.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0;
+    const frames = record ? lab.sim.read(record + F.frames, 1)[0] : 0;
+    return frames >= 2 ? { frames, auto: lab.sim.read(record + F.auto, 1)[0] } : null;
+  }
+  // a combination of frames recorded (camapp.mjs multi_record)
+  multi_combined() { for (const n of ['S-MULTIEXP', 'A-MULTIEXP-1']) this.ran.add(n); }
   // RAW and RAW + JPEG on this body (RECRAW_E143): {cic_init, orf_result, orf: orfResult's reading}, or {skip: the
   // reason}
   raw_facts() {
@@ -1677,7 +1691,7 @@ export class RecFile {
 // (docs/hle-gaps/4.3.md 4.3.55, 4.3.67)
 export const REC_STAND_INS = ['H-PICSIZE', 'H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
   'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'A-HDRMERGE-1', 'S-RECIMAGE', 'S-JPEGENC',
-  'H-CICINIT', 'S-CIC', 'A-CIC-1'];
+  'H-CICINIT', 'S-CIC', 'A-CIC-1', 'S-MULTIEXP', 'A-MULTIEXP-1'];
 // The ones that ran (src/lab/player.mjs's list); before: those of the player's earlier sessions, whose pictures the
 // card still holds (a power cycle)
 export function recStandIns(rec, before = new Set()) {

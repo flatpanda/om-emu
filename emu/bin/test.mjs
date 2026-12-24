@@ -760,6 +760,17 @@ if (take("Multiple Exposure in play")) {
   [...parts.flatMap((r) => r.bad), ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += parts.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, rc]) => rc !== 0).length;
 }
+// the ART bracket (test_artbkt.mjs, docs/hle-gaps/4.3.md 4.3.80): one shot, one record request of Mode 4106, a file in
+// each picture mode of TAKE's list; the bracket off (one file) the control; E146 and E147 each in a process of its own
+if (take("the ART bracket in play")) {
+  const { artUnits, bracketSession, controlSession } = await import('../test/test_artbkt.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_artbkt.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const parts = [artUnits(), await bracketSession(), await controlSession()];
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)]; }));
+  console.log(`the ART bracket in play: the units, three modes on, the bracket off ${parts.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...parts.flatMap((r) => r.bad), ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += parts.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, rc]) => rc !== 0).length;
+}
 // Focus BKT on TAKE_MAIN's still states (test_focusbkt.mjs, docs/hle-gaps/4.3.md 4.3.74): BC_EXEC command 25 with token
 // 62 answered, the next picture's still request, REC_EXEC_MAIN's command 19, then three pictures at three focus
 // positions of the lens and a series that ends at the far end of its range (docs/hle-gaps/4.4.md 4.4.15); the mutants

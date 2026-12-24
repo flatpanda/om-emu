@@ -332,6 +332,7 @@ import { hex8 as h8 } from '../util/hex.mjs';
 import { insnLength } from '../core/cpu.mjs';
 import { decodeJpeg, jpegOfFrame } from './jpeg.mjs';
 import { gainFields } from './multiexp.mjs';
+import { ART_MODE, artList, artModes } from './artbkt.mjs';
 
 class RecError extends FirmwareError {}
 
@@ -878,6 +879,15 @@ export class RecFile {
     const frames = record ? lab.sim.read(record + F.frames, 1)[0] : 0;
     return frames >= 2 ? { frames, auto: lab.sim.read(record + F.auto, 1)[0] } : null;
   }
+  // the ART bracket's picture modes in the shot id's record (artbkt.mjs, docs/hle-gaps/4.3.md 4.3.80), none where the
+  // bracket is off or no rule reads the record
+  art_modes(id) {
+    if (!this.shot || !this.image) return [];
+    const lab = this.lab, F = (this.art_at ??= artList(lab.image));
+    if (F.skip) return [];
+    const record = lab.call(this.shot.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0;
+    return record ? artModes((a, n) => lab.sim.read(a, n), record + F.list, F) : [];
+  }
   // a combination of frames recorded (camapp.mjs multi_record)
   multi_combined() { for (const n of ['S-MULTIEXP', 'A-MULTIEXP-1']) this.ran.add(n); }
   // RAW and RAW + JPEG on this body (RECRAW_E143): {cic_init, orf_result, orf: orfResult's reading}, or {skip: the
@@ -1222,7 +1232,7 @@ export class RecFile {
     }
     const pk = lab.alloc(new Uint8Array(R.packet.size), 4);
     const put = (field, fmt, v) => sim.write(pk + P[field], pack(fmt, v));
-    put('pExifParam', '<I', x); put('HandleTarget', '<I', shot ? shot.id : SHOT); put('Mode', '<H', STILL); put('Media', '<H', media);
+    put('pExifParam', '<I', x); put('HandleTarget', '<I', shot ? shot.id : SHOT); put('Mode', '<H', this.picture_mode ?? STILL); put('Media', '<H', media);
     if (this.image) put('Command', '<I', STILL_COMMAND);
     // (RecordMediaMode: the fact's where the version's dump names it; a mode other than 0 on a version without it, or
     // a second Media there, is refused)
@@ -1244,7 +1254,8 @@ export class RecFile {
       this.request_packet(pk, request, shot, media, media2, mode);
       this.ran.add('A-HDRMERGE-1');
     }
-    const frames = this.image ? this.frames(x) : 1;
+    if (this.picture_mode === ART_MODE && (type !== TYPE_JPEG || second)) throw new RecError(`${who}: the ART bracket with the file type ${type}${second ? ' and a second image for the second slot' : ''}: only JPEG files are read (docs/hle-gaps/4.3.md 4.3.80)`);
+    const frames = !this.image ? 1 : this.picture_mode === ART_MODE ? artModes((a, n) => sim.read(a, n), x + this.art_at.list, this.art_at).length : this.frames(x);
     const { header, size, size2 = size } = this.image ? this.image_native(pk, stream, take, exposure, shot, second, !!wb, type, frames) : this.image_lab(pk, stream);
     if (raw) this.images[this.images.length - 1].raw = raw;
     if (wb) this.images[this.images.length - 1].wb = wb;

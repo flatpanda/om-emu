@@ -191,6 +191,7 @@ import * as SC from './scene.mjs';
 import { lensOf, stepOf, apertures, focalOf, varies } from './lenses.mjs';
 import { jpegOfFrame } from './jpeg.mjs';
 import { COMBINE, sourceGain } from './multiexp.mjs';
+import { ART_MODE } from './artbkt.mjs';
 import { HlsMedia, MEDIA_NO_MOUNT, MEDIA_NOT_PRESENT, MEDIA_OK } from './media.mjs';
 import { SubjectFrames } from './subject.mjs';
 import { MdetDl } from './mdet.mjs';
@@ -2009,16 +2010,18 @@ export class CamApp {
       this.log.push(['takerdy', `S-MULTIEXP: ${from}: noted, its file at the request for it`]);
       return null;
     }
-    if (mode !== COMBINE.still) return null;
+    if (mode !== COMBINE.still && mode !== ART_MODE) return null;
     const m = this.multi_target?.id === shot ? this.multi_target : this.multi_shots.has(shot) ? { id: shot, frames: [this.multi_shots.get(shot)] } : null;
     if (m === null) return null;
+    if (mode === ART_MODE) m.mode = mode;                                          // the ART bracket (artbkt.mjs): a file a mode
     if (m === this.multi_target) this.multi_target = null; else this.multi_shots.delete(shot);
     return { shot, multi: m };
   }
   // S-MULTIEXP: the picture multi_request asked for: a frame's own, or the combination's, whose view is the frames'
   // with their gains (play.mjs picture_frame, A-MULTIEXP-1) and takes the last frame's place in the kept views.
   // Whether it was recorded (not without a card)
-  multi_record({ id, frames }) {
+  // mode: the ART bracket's request, whose Mode REC_IMAGE counts the files by
+  multi_record({ id, frames, mode = null }) {
     const release = frames.at(-1).release;
     if (frames.length > 1) {
       const views = frames.map((f) => ({ view: this.views.get(f.release) ?? null, gain: f.gain })), last = views.findLast((v) => v.view);
@@ -2026,8 +2029,9 @@ export class CamApp {
       this.s.storage.rec.multi_combined();
     }
     const shot = this.takepic_picture = { id };
-    this.log.push(['takerdy', `S-MULTIEXP: the file of the shot ${id}, ${frames.length > 1 ? `the releases ${frames.map((f) => f.release).join(', ')} added with the gains ${frames.map((f) => f.gain).join(', ')} (2048: 1.0)` : 'a multiple exposure\'s frame on its own'}`]);
-    try { this.record_picture(release); } finally { this.takepic_picture = null; }
+    this.log.push(['takerdy', `${mode === ART_MODE ? 'S-TAKEPIC: the files' : 'S-MULTIEXP: the file'} of the shot ${id}, ${frames.length > 1 ? `the releases ${frames.map((f) => f.release).join(', ')} added with the gains ${frames.map((f) => f.gain).join(', ')} (2048: 1.0)` : mode === ART_MODE ? 'an ART bracket' : 'a multiple exposure\'s frame on its own'}`]);
+    if (mode !== null) this.s.storage.rec.picture_mode = mode;
+    try { this.record_picture(release); } finally { this.takepic_picture = null; if (mode !== null) this.s.storage.rec.picture_mode = null; }
     return !!shot.used;
   }
   // S-RELSEQ / S-AFRESULT: whether the AF finds focus now: not where S-SCENE's live view has nothing focusable under
@@ -3160,10 +3164,14 @@ export class CamApp {
     // HDR1's and HDR2's frames are the merge's sources, not pictures (rec.mjs merge_frame): the application asks REC
     // for no file of one (X: no REC_EXEC_MAIN 16 a frame, as a bracketing series' frames each have), so none is
     // recorded here but one for all at the merge's request (takepic_merge_picture)
-    const multi = this.s.storage?.rec?.multi_frame(held.id) ?? null;
+    const multi = this.s.storage?.rec?.multi_frame(held.id) ?? null, art = this.s.storage?.rec?.art_modes(held.id).length ?? 0;
     if (held.series && this.s.storage?.rec?.merge_frame(held.id)) {
       this.log.push(['takerdy', `the shot ${held.id} is a frame of an HDR merge (the record's kind 11): no picture of its own (S-TAKEPIC)`]);
       this.takepic_merge.set(held.id, held.release);
+      held.used = true;
+    } else if (art) {                                                              // the ART bracket: its files when asked for
+      this.log.push(['takerdy', `the shot ${held.id} has an ART bracket of ${art} modes in its record: its files at the application's request`]);
+      this.multi_shots.set(held.id, { release: held.release ?? this.release, gain: null });
       held.used = true;
     } else if (multi) {                                                            // S-MULTIEXP: a file when asked for
       this.log.push(['takerdy', `the shot ${held.id} is a frame of a multiple exposure of ${multi.frames} (its record): no picture at the reply (S-MULTIEXP)`]);
@@ -3177,7 +3185,7 @@ export class CamApp {
     if (held === this.takepic_held) this.takepic_held = null;
     else this.takepic_series.splice(this.takepic_series.indexOf(held), 1);
     this.takepic_replies += 1;
-    if (!this.takepic_merge.has(held.id) && !multi) this.takepic_shots?.add(held.id);   // S-TAKEFREE's shot
+    if (!this.takepic_merge.has(held.id) && !multi && !art) this.takepic_shots?.add(held.id);   // S-TAKEFREE's shot
     this.take.reply(q, words);
   }
   at(delay_ns, name, param = 0) { this.timed.push([this.s.lab.lab_time() + delay_ns, name, param]); this.timed.sort((a, b) => a[0] - b[0]); }

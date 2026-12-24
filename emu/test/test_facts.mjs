@@ -51,7 +51,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { accelerometer, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
-import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
+import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recImageQueue, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
@@ -1518,6 +1518,17 @@ const TOUCH_REGS_FOUND = { E118: { fn: 0x502E4EEE, table: 0x615DE290, count: 10,
 // The property store's module init and its object words (prop_store; src/fw/facts.mjs propStore): E143's (D: the
 // settings init chain 0x503dae30 calls 0x503ee2d6 at 0x503dae75; its pointer stores 0x503ee375..0x503ee39b) and E122's
 // (D: 0x502cf141, its pointer stores from 0x502cf1d3); the rule finds one on each of the 18 unpacked bodies (X)
+// The live view's histogram (shoot_hist; src/fw/facts.mjs shootHistogram), as read (D: the event at getHistogramData's
+// make of its transaction, E143 0x50ada57e; `off` in the display drivers, E143 0x501d712d; the box's code in
+// OSD_DRAW_CPU2, E143 0x51015e30). E118, E120 and E122 have no `off`, the bodies whose GUI draws the box itself no osd
+const osdFound = (queue_word, check, draw, done, series = 68, masks = 60) => ({ queue_word, check, draw, done, series, masks });
+const SHOOT_HIST_FOUND = { E143: SHOOT_HIST_E143,
+  E144: { event: 948, off: 64, osd: osdFound(0x60041BF6, 0x50CA9E1F, 0x50CA9F89, 0x50CAA079) },
+  E139: { event: 948, off: 64, osd: osdFound(0x600419E0, 0x50C57614, 0x50C5777E, 0x50C5786E) },
+  E148: { event: 945, off: 64, osd: osdFound(0x60041C10, 0x50CA92A2, 0x50CA940C, 0x50CA94FC) },
+  E125: { event: 16410, off: 64, osd: osdFound(0x600413D6, 0x50BDA971, 0x50BDAADB, 0x50BDABCB, 52, 56) },
+  E145: { event: 953, off: 64, osd: null }, E137: { event: 943, off: 64, osd: null }, E129: { event: 16410, off: 64, osd: null },
+  E118: { event: 16410, off: null, osd: null }, E120: { event: 16410, off: null, osd: null }, E122: { event: 16410, off: null, osd: null } };
 // H-PICSIZE's size list (docs/hle-gaps/4.3.md 4.3.69), found by a byte scan of each image
 const PIC_SIZES_FOUND = { E143: PIC_SIZES_E143, E146: 0x50E695D0, E147: 0x50E76C88, E118: 0x509C7C44 };
 const PROP_STORE_FOUND = { E143: PROP_STORE_E143, E122: { init: 0x502CF141, objects: 0x61896ED4 } };
@@ -1644,6 +1655,7 @@ const E143_FACTS = {
   boot: { key: 0xA32DAB30, stage: 0xA32DF1F4 }, sections: SECTIONS_E143, mm_init: null, dpc: { init: 0x50050279 }, adc: AD_E143, sio: SIO_E143, storage: STORAGE_E143, recorder: RECORDER_E143, dcf: { counts: DCF_COUNTS_E143 }, erase: ERASE_E143, picture_edit: PICTURE_EDIT_E143, media_status: MEDIA_STATUS_E143, mount_state: MOUNT_STATE_E143, power_off: { usb_disconnect: 0x510617BD }, gui: E143_GUI, recview: RECVIEW_FOUND.E143, touch_int: null,
   cbs: CBS_FOUND.E143, mode_dial: MODE_DIAL_FOUND.E143, prop_store: PROP_STORE_FOUND.E143, ctors: CTORS_E143,
   hdmi: { calib: null }, strobe_charge: STROBE_CHARGE_FOUND.E143, pic_sizes: PIC_SIZES_FOUND.E143,
+  shoot_hist: SHOOT_HIST_E143,
 };
 
 // The setting-name table in block 2 (src/fw/setnames.mjs nameTable): {offset in the body, count of MODE_ names}, as a
@@ -2382,6 +2394,7 @@ export function factsTests() {
     }
     ok(typeof got.prop_store?.init === 'number' && (!PROP_STORE_FOUND[code] || same(got.prop_store, PROP_STORE_FOUND[code])), `${code}: prop_store ${hx(got.prop_store ?? got)}, found ${hx(PROP_STORE_FOUND[code] ?? 'one')}`);
     ok(typeof got.pic_sizes === 'number' && got.pic_sizes === (PIC_SIZES_FOUND[code] ?? got.pic_sizes) && (code === 'E143' || FACTS[code].pic_sizes === got.pic_sizes), `${code}: pic_sizes ${hx(got.pic_sizes)}, found ${hx(PIC_SIZES_FOUND[code] ?? 'one')}, the ports' ${hx(FACTS[code]?.pic_sizes)}`);
+    ok(got.shoot_hist?.event > 0 && (!SHOOT_HIST_FOUND[code] || same(got.shoot_hist, SHOOT_HIST_FOUND[code])), `${code}: shoot_hist ${JSON.stringify(got.shoot_hist)}, found ${JSON.stringify(SHOOT_HIST_FOUND[code] ?? 'one')}`);
     // the constructor tables as found, and where the port places E143's three the lab runs (the memory managers' and
     // modules 6 and 7), the rule's first three; every table ended by 0xFFFFFFFF after its count
     if (CTORS_FOUND[code]) ok(same(got.ctors, CTORS_FOUND[code]), `${code}: ctors ${hx(got.ctors ?? got)}, found ${hx(CTORS_FOUND[code])}`);

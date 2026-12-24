@@ -9427,6 +9427,60 @@ export function indexRecord(img) {
   throw new Error(`indexRecord: the converter ${h8(0x50000000 + found[0])} steps its records by ${by.length} factors before their call, want 2`);
 }
 
+// The live view's histogram as the GUI asks for it and draws it (fact 'shoot_hist', src/lab/livehist.mjs;
+// docs/hle-gaps/4.2.md 4.2.15). D, E143:
+// - event: the id of the transaction OlyHfwOpeShoot::getHistogramData (0x50ada57e) sends: after its trace "...
+//   start" (loaded at 0x50ada5e6) the one call within 0x60 bytes whose callee stores an id, `mov ID,d0; movhu
+//   d0,(4,a0)` (0x50ac0be0, called at 0x50ada62e: 944). The callee keeps the caller's struct at +32 and a kind, 0 here,
+//   at +36. X on the 19 expanded images: one trace, one load, one such call on each; ids 16410, 943, 944, 945, 948, 953.
+// - off: bin 5's count where the driver finds IMG1 off after a run and writes the bins itself: a clear of the bins,
+//   then `mov 64,d0; mov d0,(20,An)` (0x501d714b..54). One such place on every body but E118, E120 and E122, which have
+//   none (null).
+// - osd: OSD_DRAW_CPU2's command 1, the histogram's columns, in the task's loop (0x51015f1d): draw, the first
+//   instruction after the request's check, up to the load of the plane's mask byte (34,request) (0x51015f9a; the
+//   request at (16,sp), the two mask bytes at sp + 104, the two series' pointers at sp + 108); series and masks, the
+//   slots of the frame the task keeps those two addresses in, read back before the columns, `mov d1,(20,sp); mov
+//   (68,sp),a2; mov (60,sp),a1` (0x5101603d; 52 and 56 on E125); check, the call right
+//   before it (0x51015e30); queue_word, the id of the queue the loop receives on (0x60043698); done, `clr d2; mov
+//   (72,sp),d0; exthu d2` after the columns (0x5101608a). On E125, E134, E139, E143, E144, E146, E147 and E148; null on
+//   the others, which have no such code (their GUI draws the columns itself, E122 0x50cf0e76).
+// What fills the caller's struct on the camera: CapHis_HistogramFacade::getHistogramData (E143 0x50bb708f, E122
+// 0x5076db53), from the bins of the areas CapHis asks the driver for (E143 0x50bb6092, E122 0x5076cd2f; the getter of
+// the second area's place E143 0x5041613e, E122 0x502eafd3). Another view's call sends the kind 1 (E143 0x50adb3e7).
+// Throws where a part is not found, or not once.
+const HIST_TRACE = 'OlyHfwOpeShoot::getHistogramData start', HIST_EVENT_SPAN = 0x60, HIST_CTOR_SPAN = 0x20;
+const HIST_OSD_DRAW = [0x5c, 0x10, 0xf0, 0x00, 0xf0, 0x04, 0x5c, 0x10, 0xf8, 0x40, 0x22, 0xf8, 0x92, 0x68, 0xf8, 0x20, 0x10, 0x43, 0x6c, 0x5c, 0x10, 0xf8, 0x20, 0x0c, 0x43, 0x70];
+const HIST_OSD_CHECK = [0x42, 0x10, 0xf1, 0xe0], HIST_OSD_DONE = [0x08, 0x58, 0x48, 0x1e, 0xa0, 0x00];
+const HIST_OSD_SLOTS = [0x46, 0x14, 0x5e, null, 0x5d, null];
+const HIST_OSD_HEAD = 0x70, HIST_OSD_CHECKED = 0x30, HIST_OSD_BODY = 0x140;
+export function shootHistogram(img) {
+  const rule = 'shootHistogram', { base } = imageBase(img), D = (o) => h8(0x50000000 + o);
+  const one = (list, what) => { if (list.length !== 1) throw new Error(`${rule}: ${list.length} ${what} (${list.map(String).join(', ')}), want one`); return list[0]; };
+  const load = one(findString(img, HIST_TRACE).flatMap((o) => loadsOf(img, base + o)), `loads of "${HIST_TRACE}"`);
+  const ids = [];
+  for (let q = load + 6; q < load + HIST_EVENT_SPAN; q++) {
+    const c = callAt(img, q);
+    if (!c || c.to < 0 || c.to >= img.length) continue;
+    for (let k = c.to; k < c.to + HIST_CTOR_SPAN; k++) if (bytesAt(img, k, [0x2c, null, null, 0xf8, 0x70, 0x04])) ids.push(img[k + 1] | img[k + 2] << 8);
+  }
+  const event = one(ids, `event ids after ${D(load)}`);
+  const offs = [];
+  for (let o = img.indexOf(0x80); o >= 0; o = img.indexOf(0x80, o + 1)) {
+    if (bytesAt(img, o, [0x80, null, 0xf8, null, 0x14]) && (img[o + 3] & 0xfc) === 0x10 && bytesAt(img, o - 10, [0xf1, 0xd9, 0x55]) && callAt(img, o - 7)?.len === 7) offs.push(img[o + 1]);
+  }
+  const off = offs.length ? one(offs, 'counts written for IMG1 off') : null;
+  const at = oneAt(img, HIST_OSD_DRAW, rule, 'histogram draws');
+  if (at === null) return { event, off, osd: null };
+  const words = halfLoads(img.subarray(at - HIST_OSD_HEAD, at), null).map((p) => u32(img, at - HIST_OSD_HEAD + p + 2));
+  const chk = oneAt(img, HIST_OSD_CHECK, rule, 'request checks', at - HIST_OSD_CHECKED, at), check = chk === null ? null : callAt(img, chk + HIST_OSD_CHECK.length);
+  const done = oneAt(img, HIST_OSD_DONE, rule, 'ends of the histogram draw', at, at + HIST_OSD_BODY);
+  if (!check || done === null) throw new Error(`${rule}: the draw at ${D(at)} has no ${done === null ? 'end' : 'check before it'}`);
+  const slots = oneAt(img, HIST_OSD_SLOTS, rule, 'reads of the two slots', at, done);
+  if (slots === null) throw new Error(`${rule}: the draw at ${D(at)} reads no slots of its series and masks`);
+  return { event, off, osd: { queue_word: one(words, 'queue words'), check: 0x50000000 + check.to, draw: 0x50000000 + at, done: 0x50000000 + done,
+    series: img[slots + 3], masks: img[slots + 5] } };
+}
+
 // What the rules that read code relative to an E143 function read from one body (src/fw/ports.mjs FACTS[code], with
 // readFacts'; bin/port.mjs): img its run-time image, at(address) the build's address of an E143 one (the port's
 // placement; null: not placed). Returns {app: {module9_readers, module9_switch, module9_outline, module9_pair}},
@@ -9726,6 +9780,7 @@ export function readFacts({ img, family, resLoad }) {
   facts.hdmi = { calib: hdmiCalib(img) };
   facts.strobe_charge = strobeCharge(img);
   facts.pic_sizes = picSizes(img);
+  facts.shoot_hist = shootHistogram(img);
   return facts;
 }
 

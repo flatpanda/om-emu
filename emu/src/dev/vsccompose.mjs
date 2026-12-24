@@ -608,6 +608,39 @@ export function compose(v, c) {
   return status;
 }
 
+// A histogram's counts and bins (A-VSCHIST-4), for the unit's model below and for the stand-ins that answer where no
+// unit runs (src/lab/livehist.mjs, playhist.mjs). histTally: the pixels x0 .. x1 - 1 of a row of YC words, their
+// component comp (histComponent) of value v counted in bin v * n >> 8 of the n counts. histCounts: those of the plane
+// pl (imgRows' {w, sh, sv, uv, base, stride}) in the area [x, y, w, h] of its output. histBins: each count * factor >>
+// 17 (null: not scaled) and at most clip (null: not clipped). histFactor: the factor the drivers set for a sum of
+// total over an area, twice s = total << 16 / (w * h), s at most 8190
+export function histTally(counts, row, x0, x1, comp) {
+  const shift = 8 - Math.log2(counts.length);
+  if (comp === 0) for (let i = x0; i < x1; i++) counts[(row[i] & 0xFF) >>> shift]++;
+  else for (let i = x0; i < x1; i++) counts[histComponent(row[i], comp) >>> shift]++;
+}
+export function histCounts(bus, pl, [x, y, w, h], comp, n) {
+  const counts = new Uint32Array(n);
+  imgRows(bus, pl, y, y + h, (j, row) => histTally(counts, row, x, x + w, comp));
+  return counts;
+}
+export const histBins = (counts, factor, clip) =>
+  Array.from(counts, (n) => Math.min(factor === null ? n : Math.floor(n * factor / 131072), clip ?? Infinity));
+const HIST_SCALE_MAX = 8190;
+export const histFactor = (total, w, h) => 2 * Math.min(HIST_SCALE_MAX, Math.floor(total * 65536 / (w * h)));
+// IMG1 as channel c shows it from its latched bank (kind 1): {vw, vh, x0, y0, w, h, base, stride, sh, sv, uv}, the
+// view's size and the plane's place in it; null with IMG1 off or not a YC 4:2:2 plane the compositor draws. Records
+// no error and no note
+export function imgPlane(v, c) {
+  const k = new Compose(v, c), m = k.m;
+  k.quiet = true;
+  if (!v.ch[c].latched || !(m[R.DMAEN / 4] & 0x20) || !k.mw(R.VIDEOAREA1 / 4) || !k.mw(R.VIDEOAREA2 / 4)) return null;
+  const va1 = m[R.VIDEOAREA1 / 4], va2 = m[R.VIDEOAREA2 / 4];
+  k.ox = va1 >>> 16; k.vw = va1 & 0xFFFF; k.oy = va2 >>> 16; k.vh = va2 & 0xFFFF;
+  const pl = { p: P_IMG1, x0: 0, y0: 0, w: 0, h: 0, base: 0, stride: 0, burst: 0, sh: 0, sv: 0, uv: 0, sposBytes: 0 };
+  return k.planeGeometry(pl) || pl.fmt !== 0 ? null : { ...pl, vw: k.vw, vh: k.vh };
+}
+
 // The histogram unit's bins of the frame channel c shows from its latched bank (kind 1; docs/om1-vsc-spec.md section
 // 13). The caller (vsc.mjs boundary) asks at the measured frame's end, before the next bank is latched: the registers
 // are those the frame was scanned with, the source rows what memory holds then. D: the driver programs a bin count
@@ -649,16 +682,9 @@ export function histMeasure(v, c) {
   const ax = (a1 >>> 16) - k.ox - pl.x0, aw = a1 & 0xFFFF, ay = (a2 >>> 16) - k.oy - pl.y0, ah = a2 & 0xFFFF;
   if (m[HIST.HISTAREA3 / 4] !== a2 >>> 16) return unknown(HIST_WHY.FORM, HIST.HISTAREA3, m[HIST.HISTAREA3 / 4]);
   if (!aw || !ah || ax < 0 || ay < 0 || ax + aw > pl.w || ay + ah > pl.h) return unknown(HIST_WHY.AREA, a1, a2);
-  const n = HIST_BIN_COUNTS[h2 & 3], counts = new Uint32Array(n), shift = 8 - Math.log2(n), comp = (h2 >>> 24) & 3;
-  k.imgRows(pl, ay, ay + ah, comp === 0
-    ? (j, row) => { for (let i = ax; i < ax + aw; i++) counts[(row[i] & 0xFF) >>> shift]++; }
-    : (j, row) => { for (let i = ax; i < ax + aw; i++) counts[histComponent(row[i], comp) >>> shift]++; });
-  const bins = new Uint16Array(n), factor = h3 & 0xFFFF, clip = h3 >>> 16;
-  for (let b = 0; b < n; b++) {
-    let x = scaled ? Math.floor(counts[b] * factor / 131072) : counts[b];
-    if (clipped && x > clip) x = clip;
-    if (x > 0xFFFF) return unknown(HIST_WHY.OVERFLOW, b, x);
-    bins[b] = x;
-  }
+  const n = HIST_BIN_COUNTS[h2 & 3], comp = (h2 >>> 24) & 3;
+  const bins = histBins(histCounts(v.bus, pl, [ax, ay, aw, ah], comp, n), scaled ? h3 & 0xFFFF : null, clipped ? h3 >>> 16 : null);
+  const over = bins.findIndex((x) => x > 0xFFFF);
+  if (over >= 0) return unknown(HIST_WHY.OVERFLOW, over, bins[over]);
   return { kind: 'bins', n, bins, comp };
 }

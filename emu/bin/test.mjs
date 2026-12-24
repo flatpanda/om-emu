@@ -1713,6 +1713,24 @@ if (take("live view on the kind-3 VSC")) {
   fails.forEach((x) => console.log('  ', x));
   bad += ku.bad.length;
 }
+// the live view's histogram where S-TRAACK answers for the application (test_livehist.mjs; docs/hle-gaps/4.2.md 4.2.15):
+// its units here, the kind-3 bodies, the kind-2 ones of each way of drawing the box and E143 in a process each, and
+// E143's bins against those of control camapp 3
+if (take("live view's histogram")) {
+  const { livehistUnits } = await import('../test/test_livehist.mjs');
+  const file = new URL('../test/test_livehist.mjs', import.meta.url).pathname;
+  const runs = [...['E122', 'E118', 'E120', 'E144', 'E139', 'E145', 'E129', 'E132', 'E143'].map((m) => [m, '--session']), ['E143', '--native']]
+    .map(([m, part]) => [`${m}${part === '--native' ? ' against camapp 3' : ''}`, spawnPool(process.execPath, [file, part], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const lu = await livehistUnits(), out = [], fails = [...lu.bad];
+  for (const [m, run] of runs) {
+    const r = await run;
+    out.push(`${m} ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { bad += 1; fails.push(...(r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)); }
+  }
+  console.log(`live view's histogram: units ${lu.checks - lu.bad.length}/${lu.checks}; ${out.join(', ')}`);
+  fails.forEach((x) => console.log('  ', x));
+  bad += lu.bad.length;
+}
 // the live view on the kind-2 VSC through the body's own TH API (test_k2lv.mjs; docs/model-survey.md finding 169): its
 // units here, a body of each bank, request layout and panel in a process of its own (E144 and E148 on the EVF too)
 if (take("live view on the kind-2 VSC")) {

@@ -137,6 +137,21 @@ const mixRows = (a, b, g) => ((a & 0xFF) * (4096 - g) + (b & 0xFF) * g + 2048) >
   | (((a >>> 8 & 0xFF) * (4096 - g) + (b >>> 8 & 0xFF) * g + 2048) >> 12) << 8
   | (((a >>> 16 & 0xFF) * (4096 - g) + (b >>> 16 & 0xFF) * g + 2048) >> 12) << 16;
 
+// IMG1 as channel c shows it from its latched bank (kinds 2 and 3), as vsccompose.mjs's imgPlane gives it: a plane in
+// format 0 inside the view at the full level. on: whether DMA7 must have it on (kind 3's own GUI redraws take it off
+// and the lab puts it back at the next composite, src/lab/play.mjs scene_frame)
+export function imgPlane2(v, c, on = true) {
+  const m = v.ch[c].m, mf = v.mFlags(c), mw = (off) => v.dbg[mf + off / 4], at = (off) => m[off / 4];
+  const [a1, rsz] = [R.AREA1, R.RSZ[0]];
+  if (!v.ch[c].latched || ![R.AREA22, R.AREA23, R.AREA24, R.DMA7, R.DMA9, R.DMA15, a1, a1 + 4, a1 + 8, R.IMGCTL].every(mw)) return null;
+  const ctl = at(R.IMGCTL), k = mw(rsz) ? at(rsz) : 0;
+  if ((on && !(at(R.DMA7) & 0x20)) || ctl & ~0x1FF || (LEVELS && ctl !== FULL_LEVEL)) return null;
+  const vw = at(R.AREA22) & 0xFFFF, vh = at(R.AREA24) & 0xFFFF, w = at(a1) & 0xFFFF, h = at(a1 + 8) & 0xFFFF;
+  const x0 = (at(a1) >>> 16) - (at(R.AREA22) >>> 16), y0 = (at(a1 + 4) >>> 16) - (at(R.AREA23) >>> 16);
+  if (x0 < 0 || y0 < 0 || !w || !h || x0 + w > vw || y0 + h > vh) return null;
+  return { vw, vh, x0, y0, w, h, base: at(R.DMA9), stride: at(R.DMA15) * 64, sh: k & 1 ? at(rsz + 4) : 4096, sv: k & 0x10 ? at(rsz + 12) : 4096, uv: 4096 };
+}
+
 export function compose2(v, c) {
   const ch = v.ch[c], m = ch.m, mf = v.mFlags(c), t = v.clock.t, out = v.out;
   const hdr = new Uint32Array(16);

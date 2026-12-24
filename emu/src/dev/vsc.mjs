@@ -12,8 +12,8 @@ import { CLOCK_NONE } from './timer.mjs';
 import { IRQ_VSC } from './intc.mjs';
 import { vscTables } from './vscregs.mjs';
 import { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, chanDbg, udiv } from './vscdefs.mjs';
-import { compose, histMeasure, hilightBlink } from './vsccompose.mjs';
-import { compose2 } from './vsccompose2.mjs';
+import { compose, histMeasure, hilightBlink, imgPlane } from './vsccompose.mjs';
+import { compose2, imgPlane2 } from './vsccompose2.mjs';
 import { hex8, hexU32 as hex } from '../util/hex.mjs';
 
 export { E, NOTE, D, CH, chanDbg };
@@ -258,6 +258,9 @@ export class Vsc {
   imgLevelAssumed() { return this.dget(D.IMG_LEVEL); }
   // channel c's blink: true or false as its frame shows the unit's colours, null where nothing blinks (kind 1 alone)
   hilightBlink(c) { return LATER ? null : hilightBlink(this, c); }
+  // channel c's IMG1 as its latched bank shows it, for a count of its picture (vsccompose.mjs imgPlane; on: kinds 2 and
+  // 3, whether it must be on), null where there is none
+  img1(c, on = true) { return LATER ? imgPlane2(this, c, on) : imgPlane(this, c); }
   // the last ended run's bins on channel c as the unit holds them (the lab's view, no read counted): null where no
   // run ended since the last began, else { source, bins } (source false: none, its bins 0) or { why: [code, a0, a1] }
   histBins(c) {

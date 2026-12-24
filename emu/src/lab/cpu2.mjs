@@ -313,10 +313,10 @@ export class Cpu2 {
     }
   }
   // OSD_DRAW_CPU2's queue: under control camapp 3 the GUI's drawHistogram send goes to it natively; under camapp 1
-  // and 2 it stays S-MODACK's (E_OK, nothing drawn): there nothing writes the bins the request points at
-  // (getHistogramData answered by S-TRAACK), which keep 0xdeadbeef, the fill the task creation 0x5002cbe7..0x5002cbf8
-  // writes into a new task's stack (X), and OSD_DRAW_CPU2 would draw columns of that height. Core 2's stops record each
-  // request it takes and its reply.
+  // and 2 it stays S-MODACK's, which draws it with this task's own code on the GUI's time (livehist.mjs): the bins the
+  // request points at are S-TRAACK's answer. Where nothing answers getHistogramData they keep 0xdeadbeef, the fill the
+  // task creation 0x5002cbe7..0x5002cbf8 writes into a new task's stack (X), and nothing is drawn. Core 2's stops
+  // record each request it takes and its reply.
   osd_route() {
     const lab = this.lab, b = lab.sim.read(OSD_QUEUE_WORD, 2), q = b[0] | b[1] << 8;
     this.osd = { queue: q, routed: !!this.s.opts.camapp_native_tra, sent: 0, taken: [], replies: [], taken_n: 0, replies_n: 0 };   // taken, replies: the last ones (PlaySession.trim)

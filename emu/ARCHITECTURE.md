@@ -82,18 +82,19 @@ the bodies and the command, on
 - an address given to `A()` from a test, a check, a host, a page or `src/fw/facts-const.mjs` that `src/` does not name
   too, by literal or by constant, unless `OUTSIDE` lists it for that file (six tests, whose sessions run on E143 only);
 - `A()` of a constant that is `A()`'s answer already, also through a short form such as `D(v)`: a second translation;
-- a `KEPT` address of the code that `REVIEWED` does not list for that body with its reason.
+- a `KEPT` address of the code that `REVIEWED` does not list for that body with its reason;
+- a row of `REVIEWED` for an address that has a place on the body, or that the code of `src/` no longer names.
 
 A child process then takes `A()` through its cases on E147 and imports every module of `src/lab`, `src/dev` and
 `src/debug` there. The controls plant each case in a copy of the sources or the tables. An offset from an address goes
 outside `A()`: `src/lab/cpu1.mjs` `AVMDL` translates the first of the 21 AVMDL id words and adds the slot's index, as
 `0x51669f7c` does (D), the 21 halfwords holding consecutive ids on all 19 bodies (X, their images).
 
-**Kept variables.** `REVIEWED` lists 84 addresses. 39 are right as they are: patterns and register values, the A53's
-windows, the lab's own IMG region, and on E146 and E147 the lab's scratch and HLS heap. The other 45 are E143 variables
-without a place on some body, with the constant that names each and the bodies. Ten of them do not go through `A()`
-(`resnand.mjs` `TABLES`, `MOVLEFT_E143`); code that uses one of the rest there uses E143's address, for example
-`LENS_STATE` `0xa32ca5f4` and the lens record's words (written, E129, E132, E145) or `EYE_WORD` `0xa32c1f44` (E129,
+**Kept variables.** `REVIEWED` lists 76 addresses. 38 are right as they are: patterns and register values, the A53's
+windows, the lab's own IMG region, and on E146 and E147 the lab's scratch and HLS heap. The other 38 are E143 variables
+without a place on some body, with the constant that names each and the bodies. Seven of them do not go through `A()`
+(`resnand.mjs` `TABLES`); code that uses one of the rest there uses E143's address, for example `LENS_STATE`
+`0xa32ca5f4` and the lens record's words (written, E129, E132, E145) or `EYE_WORD` `0xa32c1f44` (E129,
 E132, E133, E142, E145).
 
 **Open**

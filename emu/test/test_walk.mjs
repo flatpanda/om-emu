@@ -28,7 +28,8 @@ export const GATE = ['--seed', '1', '--legs', '1', '--first', '1', '--steps', '1
 export const FUNCTION_BODIES = ['E143', 'E146', 'E147'], FUNCTION_PARTS = 3;
 // the least number of functions each button's list holds on the three bodies (X): a sweep that tried fewer is no sweep
 export const FUNCTIONS_MIN = 40;
-export const MENU_PAGES = { E143: 0, E146: 0, E147: 0, E148: 0 };
+// a page of the menu with few rows, one of which changes a setting (X), and no stop
+export const MENU_PAGES = { E143: 27, E146: 20, E147: 20, E148: 20 };
 
 const tester = () => {
   const t = { checks: 0, bad: [] };
@@ -110,7 +111,7 @@ export async function walkUnits() {
     t.ok(Object.hasOwn(MODELS, k.model) && FINDINGS.includes(k.kind) && !!k.text && !!k.owner, `the table: ${what} (${k.owner}): no such body or kind, or no text or owner`);
     t.ok(Array.isArray(k.script) && k.script.length > 0 && k.script.every(parses), `the table: ${what}: its script ${JSON.stringify(k.script)}`);
     t.ok(signature(`NavError: ${k.text}`) === k.text, `the table: ${what}: the text holds what a signature leaves out`);
-    t.ok(STOPS.filter((x) => x.model === k.model && x.kind === k.kind && x.text.includes(k.text)).length === 1, `the table: ${what}: another row holds its text`);
+    t.ok(STOPS.filter((x) => x.model === k.model && x.script.join(' ') === k.script.join(' ')).length === 1, `the table: ${what}: another row has its script`);
   }
   return t;
 }

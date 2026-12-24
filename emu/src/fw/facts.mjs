@@ -6351,10 +6351,11 @@ export function takeComplete(img, at) {
 //   'speed' (E147 0x50451069): K is `call V; movhu d0,(20,sp); call` the rate getter `; extbu d0; movhu d0,(22,sp);
 //   movhu (20,sp),d0; mov 100,a3; cmp 0,d0; mov 6,d3; bne; jmp E` and E `mov a3,d0; exthu d0; ret`: the kind is
 //   100 where V answers 0, else the table below; V is a getter of that form, kinds its words
-// - speed (kind_form 'speed' alone; docs/hle-gaps/4.3.md 4.3.64): at, where the set-up stores the request's +14 in the
-//   copy (`movhu (14,a2),d0; movhu d0,(L,sp)`, L - B); kinds, a [V's answer, K's answer per MOVIE_RATE_CODES] row for
-//   each of V's answers 1..240 K's table names (movieSpeeds below). The count's increment (the place of
-//   MOVIE_INCREMENT_E143) must be the one that gives 1 for every kind but 100
+// - speed (docs/hle-gaps/4.3.md 4.3.64, 4.3.82): at, where the set-up stores the request's +14 in the copy (`movhu
+//   (14,a2),d0; movhu d0,(L,sp)`, L - B); under kind_form 'getter' words, V's word per mode (E143 0x5044d649, a getter
+//   of the kind getter's form on the same P and modes); under 'speed' kinds, a [V's answer, K's answer per
+//   MOVIE_RATE_CODES] row for each of V's answers 1..240 K's table names (movieSpeeds below). The count's increment
+//   (the place of MOVIE_INCREMENT_E143) must be the one that gives 1 for every kind but 100
 // - the rate codes: the movie time query's conversion (MOVIE_RATE_CODES_E143) compares MOVIE_RATE_CODES in their
 //   order (`cmp CODE,d1; beq`), and its rate table's accessor (MOVIE_RATE_TABLE_E143, `mov imm32,a0; retf`) holds
 //   MOVIE_RATES (the lab's frame rates for the codes, MOVFRAMES_E143 fps, are those)
@@ -6460,22 +6461,32 @@ export function movieFrames(img, at) {
     return hits[0];
   };
   const K = stored(0x08), V = stored(0x0e);
-  let kind, kindForm, speed = null;
-  if (bytesAt(img, K, [0xfc, 0xa0])) { kind = getter(K, [0xf0, 0x60], 'the kind getter'); kindForm = 'getter'; } else {
+  const inc = site(MOVIE_INCREMENT_E143, 'the count\'s increment');
+  if (!bytesAt(img, inc, [0x95, 0x08, 0xf1, 0x71, 0xf8, 0x41, 0x08, 0x85, 0x01, 0xf8, 0x92, 0x04, 0x00, 0xf8, 0x92, 0x0c, 0xf8, 0x68, 0x06, 0xaa, 0x64, 0xc9]) ||
+    !bytesAt(img, inc + 21 + img[inc + 22], [0x84, 0x14, 0xdf])) throw new Error(`${rule}: the count's increment at ${D(inc)} does not give 1 for every kind but 100`);
+  const speedAt = store([0xf8, 0x62, 0x0e, 0xfa, 0x93, null, null], '+14 (movhu (14,a2),d0; movhu d0,(L,sp))');
+  const recorded = getter(V, [0xf0, 0x60], 'the request\'s +14 getter');
+  const sameModes = (g, what) => {
+    if (rate.ptr !== g.ptr || rate.words.map(([m]) => m).join() !== g.words.map(([m]) => m).join()) {
+      throw new Error(`${rule}: the rate getter reads ${h8(rate.ptr)} for the modes ${rate.words.map(([m]) => m)}, ${what} ${h8(g.ptr)} for ${g.words.map(([m]) => m)}`);
+    }
+  };
+  sameModes(recorded, 'the request\'s +14\'s');
+  let kind, kindForm, speed;
+  if (bytesAt(img, K, [0xfc, 0xa0])) {
+    kind = getter(K, [0xf0, 0x60], 'the kind getter');
+    kindForm = 'getter';
+    sameModes(kind, 'the kind\'s');
+    speed = { at: speedAt, words: recorded.words };
+  } else {
     const c1 = callAt(img, K), c2 = c1 && callAt(img, K + c1.len + 3), o = K + (c1?.len ?? 0) + 3 + (c2?.len ?? 0);
     const form = c1 && c2 && c1.to === V && c2.to === rateAt && bytesAt(img, K + c1.len, [0xf8, 0x93, 0x14]) &&
       bytesAt(img, o, [0x14, 0xf8, 0x93, 0x16, 0xf8, 0xbc, 0x14, 0x9f, 0x64, 0xa0, 0x00, 0x8f, 0x06, 0xc9, 0x05, 0xcc]);
     const end = form ? o + 15 + (u16(o + 16) << 16 >> 16) : -1;
     if (!form || !bytesAt(img, end, [0xf1, 0xdc, 0x1c, 0xdf])) throw new Error(`${rule}: the request's kind ${D(K)} is neither a getter nor 100 where ${D(V)} answers 0`);
-    kind = getter(V, [0xf0, 0x60], 'the request\'s +14 getter');
+    kind = recorded;
     kindForm = 'speed';
-    const inc = site(MOVIE_INCREMENT_E143, 'the count\'s increment');
-    if (!bytesAt(img, inc, [0x95, 0x08, 0xf1, 0x71, 0xf8, 0x41, 0x08, 0x85, 0x01, 0xf8, 0x92, 0x04, 0x00, 0xf8, 0x92, 0x0c, 0xf8, 0x68, 0x06, 0xaa, 0x64, 0xc9]) ||
-      !bytesAt(img, inc + 21 + img[inc + 22], [0x84, 0x14, 0xdf])) throw new Error(`${rule}: the count's increment at ${D(inc)} does not give 1 for every kind but 100`);
-    speed = { at: store([0xf8, 0x62, 0x0e, 0xfa, 0x93, null, null], '+14 (movhu (14,a2),d0; movhu d0,(L,sp))'), kinds: movieSpeeds(img, o + 18, base, rule) };
-  }
-  if (rate.ptr !== kind.ptr || rate.words.map(([m]) => m).join() !== kind.words.map(([m]) => m).join()) {
-    throw new Error(`${rule}: the rate getter reads ${h8(rate.ptr)} for the modes ${rate.words.map(([m]) => m)}, the kind's ${h8(kind.ptr)} for ${kind.words.map(([m]) => m)}`);
+    speed = { at: speedAt, kinds: movieSpeeds(img, o + 18, base, rule) };
   }
   // the query's rate codes and its rate table
   const conv = site(MOVIE_RATE_CODES_E143, 'the movie time query\'s rate code conversion');
@@ -6496,7 +6507,7 @@ export function movieFrames(img, at) {
   const s1 = callAt(img, started - 17), s2 = callAt(img, stop);
   if (!s1 || !s2 || s1.to !== s2.to) throw new Error(`${rule}: api_movie's start calls ${s1 ? D(s1.to) : 'nothing'}, its stop ${s2 ? D(s2.to) : 'nothing'}`);
   return { copy, size, copy_out: 0x50000000 + out, code_at: codeAt, frames_at: framesAt, mode_ptr: rate.ptr, rates: rate.words, kinds: kind.words,
-    kind_form: kindForm, ...(speed ? { speed } : {}), started: 0x50000000 + started, stop: 0x50000000 + stop };
+    kind_form: kindForm, speed, started: 0x50000000 + started, stop: 0x50000000 + stop };
 }
 
 // The movie's time left counted down while recording as S-MOVLEFT runs it (fact 'movie_left', src/lab/camapp.mjs
@@ -6514,7 +6525,14 @@ export function movieFrames(img, at) {
 //   (K,sp),d0; mov d0,(G,sp)`) and which one caller of the copy's reader hands the copy's +rec_at (`movbu
 //   (rec_at,aN),d0`, on E143 a `mov (n,sp),a0` more, then the call)
 // - rec: the recording byte's setter (MOVIE_REC_SET_E143) takes 0, 1 and 3; its callers pass one constant but 0
+// - file_to: the words' third store is the movie file writer's (E143 0x5045a933, docs/hle-gaps/4.3.md 4.3.82): it takes
+//   the seconds of a recording the callback keeps out of (`cmp 3,d0; beq` on the same mode byte), and only where the
+//   file's recorded rate (the request's +14) passes `movhu (W,sp),d0; cmp N,d0` and a `beq` (N 0: E143, E146) or a
+//   `ble` (E147, 60): file_to is N, the highest such rate. It must do what the callback does: load and store the same
+//   words by the same functions, 1 off each, and call the same three functions after the store (the second word's
+//   keeper, the log, the display event)
 // Throws where a site is not placed or not its form
+const MOVIE_FILE_MODE = 0x12e, MOVIE_FILE_RATE = 0x11b, MOVIE_FILE_LOAD = 0x21;      // (before the step's store: E143 0x5045a805, 0x5045a818, 0x5045a912)
 const MOVIE_RECORD_SECOND = 56, MOVIE_REMAIN_SPAN = 0x900, MOVIE_REMAIN_CALL_SPAN = 0x40;   // (E143: the store 0x660 bytes into the computation, its call 0x2c after the reader's)
 export function movieLeft(img, at, frames) {
   const rule = 'movieLeft', { base } = imageBase(img), D = (o) => h8(0x50000000 + o), n = null;
@@ -6575,7 +6593,17 @@ export function movieLeft(img, at, frames) {
   for (let o = calc; o < gate; o++) if (bytesAt(img, o, [0xf8, 0xb8, kept, 0x42, word])) passed++;
   if (kept === null || passed !== 1) throw new Error(`${rule}: the remain computation ${D(calc)} does not test its d0 at ${D(gate - 9)}`);
   if (sets.size !== 1) throw new Error(`${rule}: the recording byte's setter ${D(setter)} is called with ${[...sets]}, want one constant but 0`);
-  return { rec_at: recs[0], rec: [...sets][0], second: 0x50000000 + second, record, words };
+  // the file writer's step
+  const files = stores.filter((o) => o !== gate && o !== second + 44);
+  if (files.length !== 1) throw new Error(`${rule}: the words' stores but the callback's and the poll's are at ${files.map(D)}, want one`);
+  const step = files[0], after = (o) => { const to = []; for (let p = o; p < o + 0x30 && to.length < 3; p++) { const c = callAt(img, p); if (c) { to.push(c.to); p += c.len - 1; } } return to.join(); };
+  if (!bytesAt(img, step - MOVIE_FILE_MODE, [0xf8, 0xb8, n, 0xa0, 0x03, 0xc8, 0x05]) || !bytesAt(img, step - MOVIE_FILE_RATE, [0xf8, 0xbc, n, 0xa0, n, n, 0x05, 0xcc])
+    || ![0xc8, 0xc3].includes(img[step - MOVIE_FILE_RATE + 5]) || (img[step - MOVIE_FILE_RATE + 5] === 0xc8 && img[step - MOVIE_FILE_RATE + 4] !== 0)) {
+    throw new Error(`${rule}: the movie file's step before ${D(step)} does not test the mode 3 and the recorded rate`);
+  }
+  if (callAt(img, step - MOVIE_FILE_LOAD)?.to !== load.to || !bytesAt(img, step - MOVIE_FILE_LOAD + 5, [0xfa, 0xb4, n, n, 0x85, 0x01, 0xf1, 0x04, 0xfa, 0x91, n, n, 0xfa, 0xb5, n, n, 0x80, 0x01, 0xf1, 0x01, 0xfa, 0x95])
+    || after(step + 5) !== after(second + 44 + store.len)) throw new Error(`${rule}: the movie file's step at ${D(step)} does not take its second as the callback at ${D(second)}`);
+  return { rec_at: recs[0], rec: [...sets][0], second: 0x50000000 + second, record, words, file_to: img[step - MOVIE_FILE_RATE + 4] };
 }
 
 // TAKE_FOCUS's AF result as S-AFRESULT publishes it (fact 'af_result', src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.18,

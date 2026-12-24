@@ -1139,7 +1139,7 @@ if (take("the movie's 96 kHz 24-bit audio input")) {
 }
 // REC at the still / movie switch's S&Q on E147's default (test_moviedial.mjs movieSqSession; docs/hle-gaps/4.3.md
 // 4.3.64), in a process of its own: refused with the creative dial off its centre; at the centre the sets 60 / 30,
-// 15 / 30 and 120 / 60 counted at the recorded rate and stopped, then the standard movie; the control no-movframes
+// 15 / 30 and 120 / 60 counted at the recorded rate and stopped, the time left with them, then the standard movie; the control no-movframes
 if (take("REC at S&Q (E147 default)")) {
   const r = await spawnPool(process.execPath, [new URL('../test/test_moviedial.mjs', import.meta.url).pathname, 'sq'], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
   const lines = (r.stdout + r.stderr).trim().split('\n');
@@ -1187,6 +1187,18 @@ if (take("the movie's time left while recording (E143 default)")) {
     console.log(`the movie's time left while recording (${m} default): ${lines[0]}`);
     if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
   }
+}
+// REC in the high-speed set FHD 120/60p chosen by keys on E143 and E146 (test_moviedial.mjs movieHighSpeedSession;
+// docs/hle-gaps/4.3.md 4.3.82): two clip seconds per lab second and the time left less them by the query's own variant;
+// the controls: no-movframes, and a kind that is not the mode's speed refused. E146 in a process of its own
+if (take("REC at FHD 120/60p (E143, E146 default)")) {
+  const { movieHighSpeedSession } = await import('../test/test_moviedial.mjs');
+  const other = spawnPool(process.execPath, [new URL('../test/test_moviedial.mjs', import.meta.url).pathname, 'hs'], { env: { ...process.env, OM_EMU_MODEL: 'E146' } });
+  const hs = await movieHighSpeedSession(), r = await other, lines = (r.stdout + r.stderr).trim().split('\n');
+  console.log(`REC at FHD 120/60p (E143 default): ${hs.checks - hs.bad.length}/${hs.checks}; E146: ${lines[0]}`);
+  hs.bad.forEach((x) => console.log('  ', x));
+  bad += hs.bad.length;
+  if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
 }
 // what S-MOVFRAMES stands for (test_moviedial.mjs movieFramePathSession; docs/hle-gaps/4.3.md 4.3.51): recording on
 // E143's default, the through request 7's event slots never run (no notifier, no slot +4 or +12 of TAKE_MOV's record,

@@ -222,7 +222,7 @@ import * as PI from './playindex.mjs';
 import { zoomLimit, zoomTo, zoomMove, zoomWindow, squareView, zoomFrame, enlargeRecord } from './playzoom.mjs';
 import { A, MODEL, ON_LAB_MODEL, MODEL_INFO, IMAGE_BASE, knob, fact, isUnmapped } from '../fw/model.mjs';
 import * as K from './kernel.mjs';
-import { RECVIEW_E143, ZOOM_STEPS_E143, ENLARGE_STATUS_E143, CBS_E143, RELEASE_E143, TOUCH_SHOOT_E143, LENS_ZOOM_TABLE_E143, LENS_FOCUS_E143, LENS_DRIVER_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, CARD_DETECT_E143, STILL_E143, INDEX_RECORD_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, objectNameId, PC_PD_NAME, TAKE_REQUESTS_E143, TAKE_COMPLETE_E143, MOVIE_FRAMES_E143, MOVIE_LEFT_E143, MOVIE_RATE_CODES, AF_RESULT_E143, HALF_AF_E143, TAKE_FREE_E143, SOUND_LEVEL_E143, outputDeviceRequest, fixedOutput, valueAt } from '../fw/facts.mjs';
+import { RECVIEW_E143, ZOOM_STEPS_E143, ENLARGE_STATUS_E143, CBS_E143, RELEASE_E143, TOUCH_SHOOT_E143, LENS_ZOOM_TABLE_E143, LENS_FOCUS_E143, LENS_DRIVER_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, CARD_DETECT_E143, STILL_E143, INDEX_RECORD_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, objectNameId, PC_PD_NAME, TAKE_REQUESTS_E143, TAKE_COMPLETE_E143, MOVIE_FRAMES_E143, MOVIE_LEFT_E143, MOVIE_RATE_CODES, MOVIE_RATES, AF_RESULT_E143, HALF_AF_E143, TAKE_FREE_E143, SOUND_LEVEL_E143, outputDeviceRequest, fixedOutput, valueAt } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { C3dStandIn } from './c3d.mjs';
 import { DISP_FRAME_START } from './cpu3.mjs';
@@ -259,10 +259,11 @@ import { driveIds, DRIVE_NORMAL, DRIVE_SELF, DRIVE_CUSTOM, MODE_RECVIEW, MODE_SH
 //   S-MOVFRAMES (E143, E146, E147; control camapp 3 with the file system native) TAKE_MOV's take job's frame count in
 //              the movie module's copy during a recording, which the image pipeline's live-view sequencer's frames
 //              drive on the camera and which does not run here (MOVFRAMES_E143, fact movie_frames on E146 and E147;
-//              docs/hle-gaps/4.3.md 4.3.47, 4.3.53, 4.3.64)
-//   S-MOVLEFT (E143, E146, E147; with S-MOVFRAMES at kind 100) the recording byte in that copy and the audio driver's
-//              once-a-second callback of a recording, whose native code takes a second off the movie's time left
-//              (MOVLEFT_E143, fact movie_left on E146 and E147; 4.3.65, 4.3.77); on every other ported body, with the
+//              docs/hle-gaps/4.3.md 4.3.47, 4.3.53, 4.3.64, 4.3.82)
+//   S-MOVLEFT (E143, E146, E147; with S-MOVFRAMES) the recording byte in that copy and the audio driver's once-a-second
+//              callback of a recording, whose native code takes a second off the movie's time left, or the movie
+//              file's step that does it in its place (MOVLEFT_E143, fact movie_left on E146 and E147; 4.3.65, 4.3.77,
+//              4.3.82); on every other ported body, with the
 //              file system native, that body's callback of S-RELSEQ's recording, which also adds the second to the
 //              recorded time (fact movie_second, 4.3.77)
 //   S-PLAYSEQ  the play module's notifications of the HLS play requests (see RSB_EXECUTE); S-PLAYCOMP answers for the
@@ -521,7 +522,8 @@ export const TAKERDY_E143 = { queue: 'TAKE_EXEC', ready: 0, ready_kind: 0, kind_
 // at each job; 0x5044c310 gives +10: 1 unless the request's +8, the kind, is 100, and at kind 100 a quotient of the
 // rate's and the frame record's parameters, at least 1), +720 the request's +12, the movie module's rate for its mode
 // (0x5044d53e: the mode byte at *mode_ptr picks the mode's word in rates, which points at the code; the kind at the
-// mode's word in kinds, 0x5044d5f0, is the request's +8: 100 in modes 1, 2, 3, 4 and 7, 50 in mode 8, X). code_at,
+// mode's word in kinds, 0x5044d5f0, is the request's +8: 100 in modes 1, 2, 3, 4 and 7, 50 in mode 8, X; its word in
+// speed.words, 0x5044d649, the request's +14, is the recorded rate, 120 in mode 8, else 0, X; 4.3.82). code_at,
 // frames_at: +720 and +724. started: api_movie's start after its post of TAKE_FUNC 30 (0x503f1ab8; the API sender
 // 0x503eb960; the lab does not stop at 0x503f1aac..0x503f1ab6 after its return, X, why is not read); stop: api_movie's
 // stop at its post of TAKE_FUNC 31 (0x503f1b80). On E146 and E147 all but fps are the rule's reads (fact
@@ -536,7 +538,9 @@ export const MOVFRAMES_E143 = { ...MOVIE_FRAMES_E143, fps: { 23: 24000 / 1001, 2
 // the audio record's callback (the record's +56, 0x504319a4; the audio driver 0x50aad4d4 calls it each time the samples
 // taken in reach one second's), which returns without a store where the record's mode byte (0xa32e22ac) is 3;
 // 0x5045a933, from the video's frames, takes the seconds only in mode 3 (a kind other than 100, a speed, or the
-// request's +10 at 106: 0x50431262). record: the audio record the driver passes back; rec: the value the movie module's
+// request's +10 at 106: 0x50431262), and there only at a recorded rate (the request's +14) up to file_to (0x5045a81b;
+// E146's 0 too, E147 60, 0x5045d90b): above it the query's variant for such a rate takes the clip's seconds off itself
+// (+4, 0x5045af01; docs/hle-gaps/4.3.md 4.3.82). record: the audio record the driver passes back; rec: the value the movie module's
 // recording start gives the byte (0x50460915, 0x504651ae: 3). words: the remain words; 0x50431c01 takes 1 off without a
 // test for 0, so at 0 no more seconds are taken (the camera's movie module ends the recording by then, I; the lab's
 // runs on). On E146 and E147 all five are the rule's reads (fact 'movie_left', src/fw/facts.mjs movieLeft: rec_at +743,
@@ -555,8 +559,9 @@ export const movFrames = () => {
   const f = ON_LAB_MODEL ? MOVIE_FRAMES_E143 : valueAt(FACTS[MODEL] ?? {}, 'movie_frames') ?? null;
   return f ? { ...f, fps: MOVFRAMES_E143.fps } : null;
 };
-// S-MOVFRAMES under kind_form 'speed' (E147; docs/hle-gaps/4.3.md 4.3.64): the frames a recording's take jobs count per
-// second, {kind, fps}, from the mode's rate code and its +14 word. A +14 of 0 is the standard movie: kind 100, the
+// S-MOVFRAMES (E147, docs/hle-gaps/4.3.md 4.3.64; E143 and E146, 4.3.82): the frames a recording's take jobs count per
+// second, {kind, fps}, from the mode's rate code, its +14 word and, under kind_form 'getter' (E143, E146), its kind
+// word (under 'speed' the kind is the table's). A +14 of 0 is the standard movie: kind 100, the
 // code's rate. Another is the S&Q set's REC_FRAME_RATE v (X), the rate the live view is started at (0x503ae8cf, the
 // dump's movie_rec_framerate, X); the request's kind is then the table's playback speed in percent, and a kind other
 // than 100 counts one frame per take job (0x5044ff78, D), so v frames a second (I: a job per live-view frame at that
@@ -564,16 +569,22 @@ export const movFrames = () => {
 // other 100s stand where the set has no such pair (60 at code 50, 100 at 30, ...): nothing says what is counted there,
 // so a kind that is not the speed of its pair is refused, as is a v or a code the kind function only logs. At kind 100
 // with v the code's own rate the count is the standard movie's
-export function movieSpeedOf(M, code, v) {
+export function movieSpeedOf(M, code, v, word = 100) {
   const at = `the movie module's rate code ${code} with +14 ${v}`;
   if (!(code in M.fps)) throw new FirmwareError(`S-MOVFRAMES: ${at}: a code the movie time query does not convert`);
-  if (v === 0) return { kind: 100, fps: M.fps[code] };
-  const row = M.speed.kinds.find(([w]) => w === v);
-  if (!row) throw new FirmwareError(`S-MOVFRAMES: ${at}: none of the ${M.speed.kinds.map(([w]) => w)} the request's kind function has a kind for`);
-  const kind = row[1][MOVIE_RATE_CODES.indexOf(code)], fps = v * 1000 / 1001, want = 100 * M.fps[code] / fps;
+  if (v === 0) {
+    if (word !== 100) throw new FirmwareError(`S-MOVFRAMES: ${at}: the kind ${word}, not 100: its take jobs count one frame each (0x5044c310) at a rate not read`);
+    return { kind: 100, fps: M.fps[code] };
+  }
+  const row = M.speed.kinds?.find(([w]) => w === v);
+  if (M.speed.kinds && !row) throw new FirmwareError(`S-MOVFRAMES: ${at}: none of the ${M.speed.kinds.map(([w]) => w)} the request's kind function has a kind for`);
+  const kind = row ? row[1][MOVIE_RATE_CODES.indexOf(code)] : word, fps = v * 1000 / 1001, want = 100 * M.fps[code] / fps;
   if (Math.abs(kind - want) >= 1) throw new FirmwareError(`S-MOVFRAMES: ${at}: the kind ${kind} is not the pair's speed (${want.toFixed(1)}%), what its take jobs count is not read`);
   return { kind, fps: kind === 100 ? M.fps[code] : fps };
 }
+// the clip's whole seconds in n frames, as the movie file's step and the query count them: n * 100000 over the rate
+// table's double x 100000, whole (0x5045a868..0x5045a8b2, D)
+const clipSeconds = (code, n) => Math.floor(n * 100000 / Math.floor(MOVIE_RATES[MOVIE_RATE_CODES.indexOf(code)] * 100000));
 // S-TAKECMPL: TAKE's take-complete module event, posted by StlEnd2's deferred function (0x503b41e1..0x503b41ef) to the
 // queue word Standby's command 11 keeps from the packet's +4 (0x503b7901..0x503b790c); 12 bytes {u16 0, event, 0}.
 // E143's; on E146 and E147 the event and the packet's offset are the rule's reads at the places of both sites (fact
@@ -1372,8 +1383,8 @@ export const CAMAPP_STAND_INS = {
   "A-SCPUM4-1": "(OM_EMU_SCPU=native) the sub-CPU's time runs in step with lab time: before it takes an input of the MN's (a pin, a transfer) it runs up to the lab time of that input, and at the MN's idle points up to the lab's now; each input also opens an answer window of 50 ms of its own time (0.5 s after its power-on or reset) in which it runs on at the idle points while lab time stands still, stopping at each change of its link lines, which reach the MN one per idle point (A-SCPUDEV-1's order); a transfer's bytes pass its SPI2 at the link's clock, eight bit times of its own each, in zero lab time. The windows let it boot and answer while the MN waits on it in zero lab time and stay short of its command manager's 1000-tick monitor",
   "A-SCPUM4-2": "(OM_EMU_SCPU=native) a link line the sub-CPU does not drive (its pin not an output, an open-drain 1, the reset held) reads as S-SCPUDEV's lines while its reset is held: pin 102 low, the message line high; what the board makes of a released pin is ?",
   "A-SCPUM4-3": "(OM_EMU_SCPU=native) MN pin 107 high holds the sub-CPU's NRST low, S-SCPUDEV's polarity: a pin reset of the STM32L4 that keeps its backup domain (the RTC, the backup registers) and its SRAM; the sub-CPU is powered on at the link's start with a blank backup domain (the camera's has run since its battery went in, ?)",
-  "S-MOVFRAMES": "(E143, E146, E147; control camapp 3 with the file system native; docs/hle-gaps/4.3.md 4.3.47, 4.3.53; on E146 and E147 the copy, its fields and the sites are the rule movieFrames' reads, their copy 760 bytes with the rate code at +752 and the frames at +756; E147's kind 100 where the mode's +14 word is 0, else (S&Q, 4.3.64) the playback speed its kind function 0x50451069 reads by that word and the rate code (D), the frames then counted at the word's rate, the S&Q set's REC_FRAME_RATE (I), and the word written at the copy's +748; a pair whose kind is not its speed an error) TAKE_MOV's take job's frame count in the movie module's copy (0xa32ed128) during a recording. The GUI polls getTime every 200 ms and, from START_SHOOTING_MOVIE to STOP_SHOOTING_MOVIE, shows api_movie's recorded time, which the movie time query takes from the copy as its +724 over the frame rate its +720 names (4.3.46, D, X). On the camera the copy is the set-up of the take job TAKE_MOV runs for each live-view frame the image pipeline's sequencer delivers to the callbacks of TAKE_MOV's live-view record (0x506da817 posts the job and sets TAKE_MOV's flag bit 1, 0x506e43fe; 0x506daeb6 updates the movie module's request), and the request's +28, which becomes +724, counts the frames from the first job with the movie module's recording byte set, 1 a job unless the request's +8, the kind, is 100, and at 100 a quotient of the rate's and the frame record's parameters, at least 1 (0x5044e808, 0x5044c310; D). Neither the sequencer's frames nor the movie module's recording run in the lab, so the copy stayed at 0 and the counter at 00:00. From api_movie's start (its post of TAKE_FUNC 30) to its stop (its post of TAKE_FUNC 31) the stand-in writes, whenever the copy is read (its one reader, 0x5045c4bb), +720 the movie module's rate code for its mode (the rate getter 0x5044d53e's reads) and +724 the frames at that rate in the lab time since the start, and after the stop the count at the stop; a new recording counts from 0 again, as the request's reset does (0x5042e03b, D). Its assumptions: that frames are counted from the start's post of TAKE_FUNC 30 to the stop's post of TAKE_FUNC 31 (I: on the camera from the first frame with the recording byte set, after the movie start's work, to the last), the frames counted adding up to the movie's rate per second at its kind 100 (I: the request's increment at kind 100 is a quotient of the rate's and the sequencer's frame record's parameters, not read; kind 100 read as normal speed, the lab's modes 1, 2, 3, 4 and 7, X), and that the copy's other fields (+711, +712, +716, +718) do not matter for the time shown (X: the control of 4.3.46 wrote +720 and +724 alone). A mode the getter does not read, a rate code the query does not convert, or a kind other than 100 (mode 8's 50) is an error (FirmwareError). The mutant no-movframes (a test's control) leaves the copy at 0. What it stands for (docs/hle-gaps/4.3.md 4.3.51, D, X): the through request 7's event slots (0x500, 0x600, 0xb00, 0xd00), whose bit 1 (but 0xd00's) reaches TAKE_MOV's record's +12 and bit 2 its +4 through the wrapper record 0x62a416d4, are never called while recording (cam.c's notifier 0x50155e66 does not run: S-TAKECAM accepts the request with no frame); with two 0x500 frames called by hand the take job and the set-up run natively and the copy gets +720, but +724 stays 0 because the frame record's +8 (the descriptor whose +89 gives TAKE_MOV's movie record +352) is 0, and the count also needs the movie module's recording byte, whose setters are MVR's (0x50460dc7, MVR_MOVIE's states) and do not run (TAKE_FUNC 30's MOV_COMMAND 16 is S-TAKEREQ's). So three producers stand behind it, not one",
-  "S-MOVLEFT": "(every ported body: E143, E146, E147 with S-MOVFRAMES at kind 100, the others at the end here; docs/hle-gaps/4.3.md 4.3.65, 4.3.77; on E146 and E147 the recording byte's offset, the callback, its record and the words are the rule movieLeft's reads; E147's S&Q at another kind keeps out, its seconds being the video's file step's) the movie's time left going down while recording. The GUI's countdown draws the movie module's remain words (0xa32ed404, 0xa32ed408). Each poll's DCF remain computes them from the card's free space and stores them only while the recording byte in the movie module's copy (+711) is 0 (0x50448d73, D); while recording the movie module takes 1 off both each second: in the lab's modes in the audio record's once-a-second callback 0x50431c01 (its store 0x50431c2d), which the audio driver calls each time one second's samples are in (0x50aad4d4, D), and where the audio record's mode byte 0xa32e22ac is 3 (a kind other than 100, a speed, or the request's +10 at 106) in the video's frame step (0x5045a933, D). Neither MVR, which sets the recording byte (0x5044be0f) and starts the audio record (0x50431262), nor a sound input runs in the lab, so each poll stored the standby's value and the countdown stayed (X). From S-MOVFRAMES' start to its stop the stand-in writes the copy's +711 as 3, the value MVR's recording start sets (D), when the copy is read, and calls 0x50431c01 natively at each whole second of lab time since the start; the store, the display event it publishes and the GUI's redraw are the firmware's. After the stop +711 is 0 again and the next poll computes from the card, which holds no movie file in the lab, so the time left returns to the standby's (X). Its assumptions (I): that the audio record starts with S-MOVFRAMES' count, that the request's +10 is not 106 (which would give the other writer; who writes it is not read), and that no second is taken once a word is 0 (0x50431c01 does not test for it; on the camera the movie module ends the recording by then, in the lab it runs on with [00:00]). On the other ported bodies, with the file system native, the movie module keeps the recorded time itself (fact movie_second; E144's addresses, D): the movie time query reads a word in 1/600 s (0xa269ad90), to which the audio record's once-a-second callback (0x5031308e) adds 600, taking 1 off the time left beside it, and which one function puts to 0 (0x503249a9). Neither runs in the lab, so the recording screen's counter stood at REC 00:00 (X). From S-RELSEQ's START_SHOOTING_MOVIE to its STOP_SHOOTING_MOVIE the stand-in puts the word to 0, sets the recording byte (0xa269ad70), which holds the poll's store of the time left back, to 1 and at the end to 0, as the recorder does, and calls the callback natively at each whole second of lab time. Its assumptions (I): that the audio record starts with S-RELSEQ's recording, and that 1 is the byte's value while recording, of the recorder's 1, 2, 3 and 4 (the poll tests it for 0 alone, D). The time left these bodies draw is the card's, which no movie file fills in the lab: it stands. The mutant no-movleft (a test's control) leaves both alone, on the other bodies no-movframes too",
+  "S-MOVFRAMES": "(E143, E146, E147; control camapp 3 with the file system native; docs/hle-gaps/4.3.md 4.3.47, 4.3.53; on E146 and E147 the copy, its fields and the sites are the rule movieFrames' reads, their copy 760 bytes with the rate code at +752 and the frames at +756; E147's kind 100 where the mode's +14 word is 0, else (S&Q, 4.3.64) the playback speed its kind function 0x50451069 reads by that word and the rate code (D), the frames then counted at the word's rate, the S&Q set's REC_FRAME_RATE (I), and the word written at the copy's +748; a pair whose kind is not its speed an error; on E143 and E146 (4.3.82) the mode's +14 word, 120 in mode 8, is the recorded rate too, its kind 50 the word 0x5044d5f0 reads, written at the copy's +716 (E146's +748)) TAKE_MOV's take job's frame count in the movie module's copy (0xa32ed128) during a recording. The GUI polls getTime every 200 ms and, from START_SHOOTING_MOVIE to STOP_SHOOTING_MOVIE, shows api_movie's recorded time, which the movie time query takes from the copy as its +724 over the frame rate its +720 names (4.3.46, D, X). On the camera the copy is the set-up of the take job TAKE_MOV runs for each live-view frame the image pipeline's sequencer delivers to the callbacks of TAKE_MOV's live-view record (0x506da817 posts the job and sets TAKE_MOV's flag bit 1, 0x506e43fe; 0x506daeb6 updates the movie module's request), and the request's +28, which becomes +724, counts the frames from the first job with the movie module's recording byte set, 1 a job unless the request's +8, the kind, is 100, and at 100 a quotient of the rate's and the frame record's parameters, at least 1 (0x5044e808, 0x5044c310; D). Neither the sequencer's frames nor the movie module's recording run in the lab, so the copy stayed at 0 and the counter at 00:00. From api_movie's start (its post of TAKE_FUNC 30) to its stop (its post of TAKE_FUNC 31) the stand-in writes, whenever the copy is read (its one reader, 0x5045c4bb), +720 the movie module's rate code for its mode (the rate getter 0x5044d53e's reads) and +724 the frames at that rate in the lab time since the start, and after the stop the count at the stop; a new recording counts from 0 again, as the request's reset does (0x5042e03b, D). Its assumptions: that frames are counted from the start's post of TAKE_FUNC 30 to the stop's post of TAKE_FUNC 31 (I: on the camera from the first frame with the recording byte set, after the movie start's work, to the last), the frames counted adding up to the movie's rate per second at its kind 100 (I: the request's increment at kind 100 is a quotient of the rate's and the sequencer's frame record's parameters, not read; kind 100 read as normal speed, the lab's modes 1, 2, 3, 4 and 7, X; at another kind one a take job, so the recorded rate's per second, I), and that the copy's other fields (+711, +712, +718) do not matter for the time shown (X: the control of 4.3.46 wrote +720 and +724 alone). A mode the getter does not read, a rate code the query does not convert, or a kind that is not its rates' speed (other than 100 with no recorded rate, or not 100 times the rate played over the rate recorded) is an error (FirmwareError). The mutant no-movframes (a test's control) leaves the copy at 0. What it stands for (docs/hle-gaps/4.3.md 4.3.51, D, X): the through request 7's event slots (0x500, 0x600, 0xb00, 0xd00), whose bit 1 (but 0xd00's) reaches TAKE_MOV's record's +12 and bit 2 its +4 through the wrapper record 0x62a416d4, are never called while recording (cam.c's notifier 0x50155e66 does not run: S-TAKECAM accepts the request with no frame); with two 0x500 frames called by hand the take job and the set-up run natively and the copy gets +720, but +724 stays 0 because the frame record's +8 (the descriptor whose +89 gives TAKE_MOV's movie record +352) is 0, and the count also needs the movie module's recording byte, whose setters are MVR's (0x50460dc7, MVR_MOVIE's states) and do not run (TAKE_FUNC 30's MOV_COMMAND 16 is S-TAKEREQ's). So three producers stand behind it, not one",
+  "S-MOVLEFT": "(every ported body: E143, E146, E147 with S-MOVFRAMES, the others at the end here; docs/hle-gaps/4.3.md 4.3.65, 4.3.77, 4.3.82; on E146 and E147 the recording byte's offset, the callback, its record and the words are the rule movieLeft's reads) the movie's time left going down while recording. The GUI's countdown draws the movie module's remain words (0xa32ed404, 0xa32ed408). Each poll's DCF remain computes them from the card's free space and stores them only while the recording byte in the movie module's copy (+711) is 0 (0x50448d73, D); while recording the movie module takes 1 off both each second: in the lab's modes in the audio record's once-a-second callback 0x50431c01 (its store 0x50431c2d), which the audio driver calls each time one second's samples are in (0x50aad4d4, D), and where the audio record's mode byte 0xa32e22ac is 3 (a kind other than 100, a speed, or the request's +10 at 106) in the movie file's step (0x5045a933, D), one at each whole second of the clip's frames, and there only at a recorded rate up to a bound the rule reads (0 on E143 and E146, 60 on E147: 0x5045a81b); at a higher one, mode 8's 120, neither writer takes one: the movie time query takes the recorded clip's seconds off the second word itself (0x5045af01, D). Neither MVR, which sets the recording byte (0x5044be0f) and starts the audio record (0x50431262), nor a sound input runs in the lab, so each poll stored the standby's value and the countdown stayed (X). From S-MOVFRAMES' start to its stop the stand-in writes the copy's +711 as 3, the value MVR's recording start sets (D), when the copy is read, and calls 0x50431c01 natively at each whole second of lab time since the start, or, at E147's S&Q rates up to 60, at each whole second of the clip's frames in the file step's place (whose take is the callback's own code, the rule compares them), and in mode 8 not at all; the store, the display event it publishes and the GUI's redraw are the firmware's. After the stop +711 is 0 again and the next poll computes from the card, which holds no movie file in the lab, so the time left returns to the standby's (X). Its assumptions (I): that the audio record starts with S-MOVFRAMES' count, that the request's +10 is not 106 (which would give the other writer; who writes it is not read), and that no second is taken once a word is 0 (0x50431c01 does not test for it; on the camera the movie module ends the recording by then, in the lab it runs on with [00:00]). On the other ported bodies, with the file system native, the movie module keeps the recorded time itself (fact movie_second; E144's addresses, D): the movie time query reads a word in 1/600 s (0xa269ad90), to which the audio record's once-a-second callback (0x5031308e) adds 600, taking 1 off the time left beside it, and which one function puts to 0 (0x503249a9). Neither runs in the lab, so the recording screen's counter stood at REC 00:00 (X). From S-RELSEQ's START_SHOOTING_MOVIE to its STOP_SHOOTING_MOVIE the stand-in puts the word to 0, sets the recording byte (0xa269ad70), which holds the poll's store of the time left back, to 1 and at the end to 0, as the recorder does, and calls the callback natively at each whole second of lab time. Its assumptions (I): that the audio record starts with S-RELSEQ's recording, and that 1 is the byte's value while recording, of the recorder's 1, 2, 3 and 4 (the poll tests it for 0 alone, D). The time left these bodies draw is the card's, which no movie file fills in the lab: it stands. The mutant no-movleft (a test's control) leaves both alone, on the other bodies no-movframes too",
   "S-LONGTIMER": "the system timer module's long timers (1000 ms and more, set through api_system.c 0x5041fd71 / 0x5041fd0d by the HLS timer service): when one is due in lab time the module's event 0x03010000 | number is published, as the module would",
   "S-BOOTDONE": "the HLS components' boot completion: the camera base (Cab_CameraBase) and the still-shooting category wait in their state 3 for event 415, which the application's HighLevel init sends as TRA 415 through the transaction exec (X), and S-TRAACK answers at the exec; S-BOOTDONE dispatches 415 to each waiting there, and 420 (the shooting mode) to the camera base waiting in its state 11, so the shoot mode, the category and Cmp_ShootingComponent are created and run on the OXF main thread (HIGHLEVEL_MAIN, started by S-CAMAPP). The component's sub-CPU status read (0x5012b8b7) returns 0. Not installed under control camapp 3, where the transaction path runs natively and the application's own TRA 415 and the mode change's 420 bring the camera base to its state 13 and the category to its state 11 (X)",
   "S-HISTEND": "(control camapp 3) the VSC histogram's end in DISPLAY cmd 15's wait: the shooting component starts the VSC's histogram on the TFT channel (0x501e14a4: INTEN1 bit 8, HIST1 = 1; X), a run every 50 ms, each ended by the VSC model (A-VSCHIST-1), its interrupt taken natively and its done callback (0x501d71e1) run by task 16 (X). DISPLAY cmd 15 (0x501d709f), which the menu sends inside a display run, waits up to 50 ms for the flag only that callback sets (D); in a display run lab time stands still, so the lab clock runs a frame at a time to the run's end (at most two frames) and the wait then runs natively and returns E_OK (X). The camera's DISPLAY task waits the same time for the same end (I)",
@@ -1495,6 +1506,7 @@ export class CamApp {
     this.movframes = null;     // S-MOVFRAMES: { code, t0 lab ns, stopped lab ns or null } of the last recording, or null
     this.movsecond = null;     // S-MOVLEFT on the bodies of movie_second: { fn, time, t0 lab ns, seconds } of the last recording
     this.movleft_seconds = 0;  // S-MOVLEFT: the audio record's once-a-second callbacks run so far
+    this.movleft_byte = false; // S-MOVLEFT: whether it has written the copy's recording byte
     this.movframes_writes = 0; // S-MOVFRAMES: the copy's writes so far (the player lists the stand-in once one was)
     this.funcs = [];           // function direct ids the application started in the step
     this.movarea_answers = 0;  // S-MOVAREA: the areas answered so far (the player lists the stand-in once one was)
@@ -2689,13 +2701,12 @@ export class CamApp {
     if (M && native && this.components && this.s.opts.mutant !== 'no-movframes') {
       lab.observe(M.started, (l) => {
         const mode = lab.sim.read(lab.sim.u32(M.mode_ptr) >>> 0, 1)[0], rw = M.rates.find(([m]) => m === mode), kw = M.kinds.find(([m]) => m === mode);
+        const u16 = (p) => { const b = lab.sim.read(lab.sim.u32(p) >>> 0, 2); return b[0] | b[1] << 8; };
         if (!rw || !kw) throw new FirmwareError(`S-MOVFRAMES: the movie module's mode ${mode} is none of ${M.rates.map(([m]) => m)} (its rate getter, E143's 0x5044d53e, answers 0)`);
         const code = lab.sim.read(lab.sim.u32(rw[1]) >>> 0, 1)[0];
-        // (kind_form 'speed', E147: kinds' word is the request's +14, the kind a table's by it and the rate code)
-        const kb = lab.sim.read(lab.sim.u32(kw[1]) >>> 0, 2), kv = kb[0] | kb[1] << 8, rec = M.speed ? kv : 0;
-        const { kind, fps } = M.speed ? movieSpeedOf(M, code, kv) : { kind: kv, fps: M.fps[code] };
-        if (!(code in M.fps)) throw new FirmwareError(`S-MOVFRAMES: the movie module's rate code ${code} (mode ${mode}) is none the movie time query converts`);
-        if (!M.speed && kind !== 100) throw new FirmwareError(`S-MOVFRAMES: the movie module's kind ${kind} (mode ${mode}), not 100: its take jobs count one frame each (0x5044c310) at a rate not read`);
+        // (rec: the request's +14; kind_form 'speed', E147: kinds' word is that, the kind a table's by it and the rate code)
+        const kv = u16(kw[1]), rec = M.speed.words ? u16(M.speed.words.find(([m]) => m === mode)[1]) : kv;
+        const { kind, fps } = movieSpeedOf(M, code, rec, M.speed.words ? kv : undefined);
         if (!this.movframes) copyOut();                                          // the copy's reader hooked from the first count on
         this.movframes = { code, kind, rec, fps, t0: l.lab_time(), stopped: null, seconds: 0 };
         this.log.push(['movie', `S-MOVFRAMES: the recording's frames counted from lab ${l.lab_time()} ns, api_movie's start's post of TAKE_FUNC 30, at rate code ${code} (mode ${mode}, kind ${kind}${rec ? `, recorded at ${rec}` : ''})`]);
@@ -2704,11 +2715,11 @@ export class CamApp {
       const copyOut = () => lab.observe(M.copy_out, (l) => {
         const m = this.movframes;
         if (!m) return;
-        const frames = Math.floor(((m.stopped ?? l.lab_time()) - m.t0) / 1e9 * m.fps);
+        const frames = this.movie_frames();
         l.sim.write(M.copy + M.code_at, Uint8Array.of(m.code));
         l.sim.write(M.copy + M.frames_at, pack('<I', frames));
-        if (M.speed) l.sim.write(M.copy + M.speed.at, pack('<H', m.rec));        // the set-up's copy of +14: from 100 on the query's other variant
-        if (this.movleft()) l.sim.write(M.copy + L.rec_at, Uint8Array.of(m.stopped === null ? L.rec : 0));
+        l.sim.write(M.copy + M.speed.at, pack('<H', m.rec));                     // the set-up's copy of +14: the query's other variant where not 0 (E147: from 100 on)
+        if (this.movleft()) { l.sim.write(M.copy + L.rec_at, Uint8Array.of(m.stopped === null ? L.rec : 0)); this.movleft_byte = true; }
         this.movframes_writes += 1;
       }, 'S-MOVFRAMES');
     }
@@ -4154,10 +4165,20 @@ export class CamApp {
     }
     this.funcs = [];
   }
-  // S-MOVLEFT (MOVLEFT_E143's comment): whether it stands in, and the callbacks due by now. At kind 100 alone: at
-  // another (E147's S&Q) MVR's start gives the audio record's mode byte 3 (0x5043af4c..0x5043af61, D), so the seconds
-  // are the video's file step's to take (0x5045da23, E143's 0x5045a933), whose count is not read
-  movleft() { return this.movframes?.kind === 100 && movLeft() !== null && this.s.opts.mutant !== 'no-movleft'; }
+  // S-MOVFRAMES: the frames counted by now, or by the stop
+  movie_frames() { const m = this.movframes; return Math.floor(((m.stopped ?? this.s.lab.lab_time()) - m.t0) / 1e9 * m.fps); }
+  // S-MOVLEFT (MOVLEFT_E143's comment): whether it stands in, and the seconds due by now. At the standard movie they are
+  // the audio record's callback's. At a kind other than 100 or a recorded rate MVR's start gives the audio record's mode
+  // byte 3 (0x50431268..0x50431284, E147 0x5043af4c..0x5043af61, D), so the callback keeps out: up to the rate file_to
+  // the movie file's step (0x5045a933, E147 0x5045da23) takes one off at each whole second of the clip's frames, by the
+  // callback's own instructions (the rule movieLeft compares them), so the callback runs for it (the lab's mode byte is
+  // 0, MVR's start not run); above file_to neither does, the query's variant takes the clip's seconds off
+  movleft() { return !!this.movframes && movLeft() !== null && this.s.opts.mutant !== 'no-movleft'; }
+  movleft_due() {
+    const m = this.movframes, L = movLeft();
+    if (m.kind === 100 && m.rec === 0) return Math.floor((this.s.lab.lab_time() - m.t0) / 1e9);
+    return m.rec <= L.file_to ? clipSeconds(m.code, this.movie_frames()) : 0;
+  }
   // On the bodies of the fact movie_second (movSecond's comment) the recording is S-RELSEQ's, from its
   // START_SHOOTING_MOVIE on: its start puts the recorded time to 0, as the firmware's one reset does (E144 0x503249a9,
   // its store 0x50324a2d, D; the movie module's, which does not run), and sets the recording byte, its end clears it,
@@ -4181,7 +4202,7 @@ export class CamApp {
   movleft_run() {
     this.movsecond_run();
     const m = this.movframes, lab = this.s.lab, L = movLeft();
-    while (this.movleft() && m.stopped === null && m.t0 + (m.seconds + 1) * 1e9 <= lab.lab_time()) {
+    while (this.movleft() && m.stopped === null && m.seconds < this.movleft_due()) {
       m.seconds += 1;
       if (L.words.some((a) => lab.sim.u32(a) === 0)) continue;
       this.movleft_seconds += 1;

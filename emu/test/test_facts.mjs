@@ -802,7 +802,7 @@ const MOVIE_FRAMES_FOUND = {
   E146: { copy: 0xA32E9AC4, size: 760, copy_out: 0x50450EBF, code_at: 752, frames_at: 756, mode_ptr: 0xA32E8CFC,
     rates: [[1, 0xA32E8D8C], [2, 0xA32E8D90], [3, 0xA32E8D94], [4, 0xA32E8D98], [7, 0xA32E8D9C], [8, 0xA32E8DA0]],
     kinds: [[1, 0xA32E8DBC], [2, 0xA32E8DC0], [3, 0xA32E8DC4], [4, 0xA32E8DC8], [7, 0xA32E8DCC], [8, 0xA32E8DD0]],
-    kind_form: 'getter', started: 0x503EDCE5, stop: 0x503EDDAD },
+    kind_form: 'getter', speed: { at: 748, words: [[1, 0xA32E8DD4], [2, 0xA32E8DD8], [3, 0xA32E8DDC], [4, 0xA32E8DE0], [7, 0xA32E8DE4], [8, 0xA32E8DE8]] }, started: 0x503EDCE5, stop: 0x503EDDAD },
   E147: { copy: 0xA32E8AF0, size: 760, copy_out: 0x5045F5E6, code_at: 752, frames_at: 756, mode_ptr: 0xA32E7FA4,
     rates: [[1, 0xA32E8034], [2, 0xA32E8038], [3, 0xA32E803C], [4, 0xA32E8040], [9, 0xA32E8044], [10, 0xA32E8048], [7, 0xA32E804C], [8, 0xA32E8050]],
     kinds: [[1, 0xA32E8094], [2, 0xA32E8098], [3, 0xA32E809C], [4, 0xA32E80A0], [9, 0xA32E80A4], [10, 0xA32E80A8], [7, 0xA32E80AC], [8, 0xA32E80B0]],
@@ -813,10 +813,12 @@ const MOVIE_FRAMES_FOUND = {
 // 4.3.77): the callback E146 0x5042d7f0 / E147 0x5043bafd loads through 0x50450ed2 / 0x5045f5f9 and stores through
 // 0x50450eb0 / 0x5045f5d7 (the words); its address goes to 0xa32e247c / 0xa32e173c (0x5042d558, 0x5043b864), the
 // record's +56; the set-up stores the request's +11 at (751,sp), the copy's +743, which 0x50429aa4 / 0x50437da9 hand
-// to the remain computation 0x5043f422 / 0x5044d83b; the setter 0x50441ad2 / 0x5044ff37 is called with 3 and 0
+// to the remain computation 0x5043f422 / 0x5044d83b; the setter 0x50441ad2 / 0x5044ff37 is called with 3 and 0; the
+// file writer's step (4.3.82) lets a recorded rate of 0 through (E143 0x5045a81b `cmp 0,d0; beq`, E146's the same), on
+// E147 60 (0x5045d90b `cmp 60,d0; ble`)
 const MOVIE_LEFT_FOUND = { E143: MOVIE_LEFT_E143,
-  E146: { rec_at: 743, rec: 3, second: 0x5042D7F0, record: 0xA32E2444, words: [0xA32E9DC0, 0xA32E9DC4] },
-  E147: { rec_at: 743, rec: 3, second: 0x5043BAFD, record: 0xA32E1704, words: [0xA32E8DEC, 0xA32E8DF0] } };
+  E146: { rec_at: 743, rec: 3, second: 0x5042D7F0, record: 0xA32E2444, words: [0xA32E9DC0, 0xA32E9DC4], file_to: 0 },
+  E147: { rec_at: 743, rec: 3, second: 0x5043BAFD, record: 0xA32E1704, words: [0xA32E8DEC, 0xA32E8DF0], file_to: 60 } };
 // MDET_DL and the subject frames (subject, mdet; src/fw/facts.mjs mdetFacts; docs/hle-gaps/4.6.md 4.6.31): E143's rule
 // gives the MODELS entry back (but subject.face_mode, which nothing reads), E146's and E147's parts that differ from it
 // or that the map does not give as found (D; X: the session of test_mdetmk2.mjs runs on them)
@@ -2261,7 +2263,8 @@ export function factsTests() {
     if (code === 'E143' || PORTS[code]) ok(same(placed?.movie_left, MOVIE_LEFT_FOUND[code]), `${code}: movie_left ${hx(placed?.movie_left ?? placed)}, found ${hx(MOVIE_LEFT_FOUND[code] ?? 'none')}`);
     // and refuses a form it does not know: E143's image with the callback testing the mode 2 (0x50431c0e: cmp 3,d0),
     // with its address stored 4 bytes on (0x504319aa), with the remain query handing on the copy's +710 (0x5042db24) and
-    // with a recording start setting 1 (0x504651ac: mov 3,d0)
+    // with a recording start setting 1 (0x504651ac: mov 3,d0), and with the movie file's step testing the recorded rate 1
+    // (0x5045a81b: cmp 0,d0; beq)
     if (code === 'E143' && placed?.movie_left) {
       const refused = (o, v, re) => {
         const m = run.slice();
@@ -2269,8 +2272,9 @@ export function factsTests() {
         try { movieLeft(m, at, placed.movie_frames); return 'read'; } catch (e) { return re.test(e.message) || e.message; }
       };
       const got = [refused(0x50431c0f, 2, /callback at 0x50431c01 does not take 1 off two words/), refused(0x504319ac, 0xfc, /no user of the audio record hands on 0xa32e22c4/),
-        refused(0x5042db26, 0xc6, /is handed the copy's \+710, the set-up stores the recording byte at \+711/), refused(0x504651ad, 1, /setter 0x5044be0f is called with (3,1|1,3), want one/)];
-      ok(got.every((r) => r === true), `movieLeft: the callback's other mode, its slot elsewhere, the copy's other byte and a second recording value refused: ${got.join(', ')}`);
+        refused(0x5042db26, 0xc6, /is handed the copy's \+710, the set-up stores the recording byte at \+711/), refused(0x504651ad, 1, /setter 0x5044be0f is called with (3,1|1,3), want one/),
+        refused(0x5045a81c, 1, /movie file's step before 0x5045a933 does not test the mode 3 and the recorded rate/)];
+      ok(got.every((r) => r === true), `movieLeft: the callback's other mode, its slot elsewhere, the copy's other byte, a second recording value and the file step's other rate refused: ${got.join(', ')}`);
     }
     // TAKE's exposure for a still's record (take_exposure, src/fw/facts.mjs takeExposure) where recFile reads: E143's
     // equals the values S-EXIFPRM uses there; E146's and E147's as found (docs/hle-gaps/4.3.md 4.3.13)

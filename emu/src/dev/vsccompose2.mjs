@@ -99,7 +99,7 @@
 // bodies it is I.
 import { BOARD } from '../fw/board.mjs';
 import { E, NOTE, D, CH, OUTPUT_SIZE, STORE_BASE, chanDbg } from './vscdefs.mjs';
-import { OSD, drawOsdPlane, imgRows, osdClass, osdCol } from './vsccompose.mjs';
+import { OSD, argbRow, drawOsdPlane, imgRows, osdClass, osdCol } from './vsccompose.mjs';
 
 const R = { DMA7: 0x030, DMA9: 0x038, DMA12: 0x044, DMA15: 0x050, DMA18: 0x05C, DMA21: 0x068, DMAPOS: 0x080, AREA1: 0x0A4, AREA10: 0x0C8,
   AREA22: 0x0F8, AREA23: 0x0FC, AREA24: 0x100,
@@ -243,21 +243,7 @@ export function compose2(v, c) {
       const row = new Uint8Array(4 * pw);
       for (let j = 0; j < ph; j++) {
         v.bus.read((base + j * stride) >>> 0, row, 0, 4 * pw);
-        const d0 = (y0 + j) * vw + x0;
-        for (let i = 0; i < pw; i++) {
-          const a = perPixel ? row[4 * i] : 255;
-          if (!a) continue;
-          const b = row[4 * i + 1], g = row[4 * i + 2], r = row[4 * i + 3];
-          const y = ((19595 * r + 38470 * g + 7471 * b) >> 16) & 0xFF;
-          const cb = (((-11056 * r - 21712 * g + (b << 15)) >> 16) + 128) & 0xFF;
-          const cr = ((((r << 15) - 27440 * g - 5328 * b) >> 16) + 128) & 0xFF;
-          const dst = out[d0 + i];
-          if (a === 255) { out[d0 + i] = cr << 16 | cb << 8 | y; continue; }
-          const k = 255 - a;
-          out[d0 + i] = (((cr * a + ((dst >>> 16) & 0xFF) * k + 127) / 255) | 0) << 16 |
-            (((cb * a + ((dst >>> 8) & 0xFF) * k + 127) / 255) | 0) << 8 |
-            (((y * a + (dst & 0xFF) * k + 127) / 255) | 0);
-        }
+        argbRow(row, pw, perPixel, out, (y0 + j) * vw + x0);
       }
       return 0;
     };

@@ -5,6 +5,7 @@
 // (8-bit index, nearest sampling, palette bank by OSDCP2, linear blend in tra / 31) and the IMG planes (format 0: YC
 // 4:2:2 Y0 Cb Y1 Cr, two-tap linear, opaque; imgRow, imgRows, drawImg), and with the A19 opt-in the face/AF frame
 // plane: IMG format 2, an 8-bit index into the eight YCbCr words at +0xD00..+0xD1C, index 0 transparent (drawFace);
+// with the A-IMGARGB-1 opt-in IMG2 in format 3, 32 bits a pixel with its own alpha (argbRow, drawArgb);
 // with the A-VSCHIST-3 opt-in the histogram unit's registers in their writers' form (histForm); with the A-EVFLEVEL-1
 // opt-in the EVF's OSD planes at a level of its level table (evfLevelWord); with A-HILIGHT-1 and A-HILIGHT-2 the
 // highlight and shadow unit, off and on (hilightForm, hilightRow). histMeasure: the
@@ -108,8 +109,17 @@ export function hilightBlink(v, c) {
 // 128 - 70 (0x501db0f0..0x501db10a; docs/hle-gaps/4.3.md 4.3.41). What the level does to a bit-12 plane is ? (A19
 // draws all three alike)
 export const FACE_PLANCS = [0x1000, 0x1100, 0x1074];
-const A15_BIT = 1, A19_BIT = 4, A20_BIT = 8, FACE_FMT = 2, FACE_COLOURS = 8;
+const A15_BIT = 1, A_IMGARGB_BIT = 2, A19_BIT = 4, A20_BIT = 8, FACE_FMT = 2, FACE_COLOURS = 8;
 const PLANE_NOT_DRAWN = 0x1000;
+// A-IMGARGB-1 (opt-in, CH_ASSUME bit 1; docs/hle-gaps/4.2.md 4.2.14): IMG2 in format 3, which the format setter's names
+// call R8G8B8a8 (0x501e1e95, dump 0x501cf852, D), with PLANC 0x1100, the setter's per-pixel alpha bit at the full level:
+// the plane the GUI has C3D's GPU draw into (E146's and E147's Live GND, 800 x 600, stride 3200; E147's colour wheel,
+// 900 x 600; X). I: a pixel's bytes are alpha, B, G, R, as kind 2's drawn buffer holds them (vsccompose2.mjs, X), its
+// colour goes through the firmware's BT.601 and is blended by alpha / 255 over the planes below. Drawn at 1:1 alone:
+// how the scaler mixes pixels that have an alpha is ?, so a scaled plane (Live GND's on the EVF, 800 x 600 onto
+// 1024 x 768, X) is accepted while every pixel in it has alpha 0, which shows nothing under any mixing, and refused
+// with the first other one
+const IMG2_PLANC = R.IMG_PLANC + 4, ARGB_FMT = 3, ARGB_PLANC = 0x1100;
 // A-VSCHIST-3 (opt-in, CH_ASSUME bit 4; docs/om1-vsc-spec.md section 13): the histogram unit's six registers, written
 // in the forms of their only writers (the set-up 0x501e127f, 0x501e1488 and the start 0x501e14a4, D), leave the mixer
 // output unchanged. The unit is a measurement the CPU reads back (bins at +0x4000, 0x501e150e) and the histogram the
@@ -185,6 +195,23 @@ export function blend(src, dst, tra) {
   const L = blendLut(), t = tra << 16;
   return (L[t | (src & 0xFF) << 8 | (dst & 0xFF)] | L[t | (src >>> 8 & 0xFF) << 8 | (dst >>> 8 & 0xFF)] << 8
     | L[t | (src >>> 16 & 0xFF) << 8 | (dst >>> 16 & 0xFF)] << 16) >>> 0;
+}
+// argbRow: w pixels of 4 bytes [alpha, B, G, R] over the YC words of out from at on, through the firmware's BT.601; a pixel
+// of alpha 0 leaves the word below, perPixel false takes every pixel as opaque (kind 2's planes without the alpha bit)
+export function argbRow(row, w, perPixel, out, at) {
+  for (let i = 0; i < w; i++) {
+    const a = perPixel ? row[4 * i] : 255;
+    if (!a) continue;
+    const b = row[4 * i + 1], g = row[4 * i + 2], r = row[4 * i + 3];
+    const y = ((19595 * r + 38470 * g + 7471 * b) >> 16) & 0xFF;
+    const cb = (((-11056 * r - 21712 * g + (b << 15)) >> 16) + 128) & 0xFF;
+    const cr = ((((r << 15) - 27440 * g - 5328 * b) >> 16) + 128) & 0xFF;
+    if (a === 255) { out[at + i] = cr << 16 | cb << 8 | y; continue; }
+    const dst = out[at + i], k = 255 - a;
+    out[at + i] = (((cr * a + ((dst >>> 16) & 0xFF) * k + 127) / 255) | 0) << 16 |
+      (((cb * a + ((dst >>> 8) & 0xFF) * k + 127) / 255) | 0) << 8 |
+      (((y * a + (dst & 0xFF) * k + 127) / 255) | 0);
+  }
 }
 export const osdCol = (i, sh) => Math.floor((i * sh + 2048) / 4096);
 // What a source byte of an OSD plane does to the pixel under it, by its palette word: tra 0 leaves it (blend: (31 b +
@@ -293,7 +320,7 @@ export function imgRows(bus, pl, j0, j1, put) {
 class Compose {
   constructor(v, c) {
     this.v = v; this.c = c; this.m = v.ch[c].m; this.mf = v.mFlags(c); this.out = v.out;
-    this.ox = 0; this.oy = 0; this.vw = 0; this.vh = 0; this.errors = 0; this.palUnwritten = 0; this.face = false;
+    this.ox = 0; this.oy = 0; this.vw = 0; this.vh = 0; this.errors = 0; this.palUnwritten = 0; this.face = false; this.argb = false;
     this.evfLevel = false; this.levelPlanes = 0;    // A-EVFLEVEL-1: the opt-in on this channel, the planes it drew
     // quiet (histMeasure): the geometry's errors and notes are counted and returned, not recorded: the unit's
     // measurement is no composite, and its refusal is recorded once, at the read of its bins
@@ -384,6 +411,11 @@ class Compose {
       if (fmt === null) return E.UNWRITTEN;
       if (fmt !== FACE_FMT) { this.cerror(E.FMT_UNMODELLED, R.IMG_FMT + 4 * q, fmt, p, 0, 0); return E.FMT_UNMODELLED; }
       pl.fmt = FACE_FMT;
+    } else if (p === P_IMG2 && this.argb && planc === ARGB_PLANC) {   // A-IMGARGB-1 (opt-in): the plane C3D draws into
+      const fmt = this.need(R.IMG_FMT + 4 * q);
+      if (fmt === null) return E.UNWRITTEN;
+      if (fmt !== ARGB_FMT) { this.cerror(E.FMT_UNMODELLED, R.IMG_FMT + 4 * q, fmt, p, 0, 0); return E.FMT_UNMODELLED; }
+      pl.fmt = ARGB_FMT;
     } else if (osd && this.evfLevel && EVF_PLANCS.has(planc)) {      // A-EVFLEVEL-1 (opt-in): the EVF's OSD level
       pl.level = planc >>> 1;
     } else {
@@ -399,7 +431,7 @@ class Compose {
     const sposOff = osd ? R.OSDDMASPOS : R.IMGDMASPOS;
     const spos = (this.zeroReg(sposOff) >>> (8 * q)) & 0xFF;
     const addr = (sadr << 4) >>> 0, sbytes = spos * (osd ? 1 : 2);
-    if (pl.fmt === FACE_FMT && (spos || (addr & 0x7F))) { this.cerror(E.SPOS_UNMODELLED, sposOff, spos, addr, p, 0); return E.SPOS_UNMODELLED; }
+    if (pl.fmt !== 0 && (spos || (addr & 0x7F))) { this.cerror(E.SPOS_UNMODELLED, sposOff, spos, addr, p, 0); return E.SPOS_UNMODELLED; }
     if (spos || (addr & 0x7F)) {
       if ((addr & 0x70) !== (sbytes & 0x70) || sbytes >= 128 || (!osd && (spos & 1))) {
         this.cerror(E.SPOS_UNMODELLED, sposOff, spos, addr, p, 0);
@@ -436,7 +468,8 @@ class Compose {
     else if (pl.fmt === FACE_FMT) {                                // A19: the indices nearest-neighbour scaled
       if (pl.sh > 4096 || pl.sv > pl.uv) { this.cerror(E.RSZ_UNMODELLED, rsz, pl.sh, pl.sv, p, 0); return E.RSZ_UNMODELLED; }
       bytes = lastCol + 1;
-    } else {
+    } else if (pl.fmt === ARGB_FMT) bytes = 4 * (lastCol + 1);
+    else {
       lastCol += (hpos % 4096) ? 1 : 0;
       lastRow += (vpos % pl.uv) ? 1 : 0;
       bytes = 4 * (Math.floor(lastCol / 2) + 1);
@@ -459,6 +492,20 @@ class Compose {
       out.set(row, at);
       if (u) this.hilightRow(u, pl, j, out.subarray(at, at + pl.w));   // (in the output: imgRows takes its row again)
     });
+  }
+  // A-IMGARGB-1: the plane at 1:1 through argbRow (true); a scaled one is not drawn while it is transparent throughout
+  // (false), else refused (null)
+  drawArgb(pl) {
+    const scaled = pl.sh !== 4096 || pl.sv !== pl.uv, cols = Math.floor((pl.w - 1) * pl.sh / 4096) + 1;
+    const rows = Math.floor((pl.h - 1) * pl.sv / pl.uv) + 1, row = new Uint8Array(4 * cols);
+    for (let j = 0; j < rows; j++) {
+      this.v.bus.read((pl.base + j * pl.stride) >>> 0, row, 0, row.length);
+      if (!scaled) { argbRow(row, pl.w, true, this.out, (pl.y0 + j) * this.vw + pl.x0); continue; }
+      for (let i = 0; i < row.length; i += 4) {
+        if (row[i]) { this.cerror(E.RSZ_UNMODELLED, R.IMG2RSZ1, pl.sh, pl.sv, pl.p, row[i]); return null; }
+      }
+    }
+    return !scaled;
   }
   // A19: rows of 8-bit indices; output pixel (i, j) takes source column floor(i * sh / 4096) of source row
   // floor(j * sv / uv) (nearest neighbour: an index is not interpolated; unscaled on the TFT, twice the size on the
@@ -606,6 +653,7 @@ export function compose(v, c) {
     else for (let off = FACE_FIRST; off <= FACE_LAST; off += 4) {
       if (k.mw(off / 4)) { k.cerror(E.FEATURE_UNOBSERVED, off, k.m[off / 4], 1, UNW, 0); status = E.FEATURE_UNOBSERVED; }
     }
+    k.argb = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_IMGARGB_BIT);
     if (status) break run;
     {
       let fmt1, fmt2;
@@ -641,6 +689,14 @@ export function compose(v, c) {
         if (pl.level) { k.levelPlanes++; k.cnote(NOTE.ASSUMED, R.OSD_PLANC + 4 * (pl.p - P_OSD1), pl.level << 1); }
       }
       else if (pl.fmt === FACE_FMT) k.drawFace(pl);
+      else if (pl.fmt === ARGB_FMT) {                                // A-IMGARGB-1: counted for the player's list
+        const drawn = k.drawArgb(pl);
+        if (drawn === null) { v.dset(info, E.RSZ_UNMODELLED); hdr[HDR.SKIPPED] |= 1 << pl.p; continue; }
+        hdr[HDR.ASSUMED] |= A_IMGARGB_BIT;
+        v.noteRecord(NOTE.ASSUMED, c, IMG2_PLANC, ARGB_PLANC);
+        v.dset(D.ARGB_ASSUMED, v.dget(D.ARGB_ASSUMED) + 1);
+        if (!drawn) { v.dset(info, 0x101); continue; }
+      }
       else {
         k.drawImg(pl);
         if (pl.level) { k.imgLevelDrawn = true; k.cnote(NOTE.ASSUMED, R.IMG_PLANC + 4 * pl.p, pl.level << 1); }
@@ -725,6 +781,7 @@ export function histMeasure(v, c) {
   k.ox = va1 >>> 16; k.vw = va1 & 0xFFFF; k.oy = va2 >>> 16; k.vh = va2 & 0xFFFF;
   if (!k.vw || !k.vh) return unknown(HIST_WHY.WINDOW, va1, va2);
   k.face = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A19_BIT);
+  k.argb = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_IMGARGB_BIT);
   const pl = { p: src, x0: 0, y0: 0, w: 0, h: 0, base: 0, stride: 0, burst: 0, sh: 0, sv: 0, uv: 0, sposBytes: 0 };
   const code = k.planeGeometry(pl);
   if (code === PLANE_NOT_DRAWN || (!code && pl.fmt !== 0)) return unknown(HIST_WHY.PLANE_KIND, src, code);

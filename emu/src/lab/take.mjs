@@ -604,6 +604,7 @@ const UHS_PACKET = { 0x300: 16, 0x400: 20, 0x500: 24, 0x600: 28, 0x700: 32, 0xA0
 const UHS_MASKS = { 0x200: [1], 0x300: [3], 0x400: [3], 0x500: [3], 0x600: [3], 0x700: [3], 0xA00: [3], 0xB00: [3, 0x63], 0xC00: [3, 0x13] };
 const UHS_BLOCKS = { at: 4, bits: 0xC0 };
 const UHS_AE_NS = 1800e6;                    // (a frame of the lab takes up to about 140 ms, X)
+const ISEQ_HALF_ND = 4;            // ISEQ_MAIN's message for Live GND's composition (pixshift_merge)
 // the 0xb00 slot's start case: mov (PACKET,a0),d1; exthu d0; add RESULT,d1; mov d1,a1 (PACKET at byte 2, RESULT at 6..7)
 const UHS_SLOT_AT = 21, UHS_SLOT = [0xf8, 0x04, null, 0x1c, 0xfa, 0xc1, null, null, 0xf1, 0xe5];
 // the frames' spacing in the lab (I): not the packet's rate, since a picture takes the lab about 36 ms of its own time
@@ -1431,9 +1432,13 @@ export class TakeProbe {
     } });
     this.log.push(['series', `REC's pre-process request (mode 0x2001) made; REC_PREPRO_STLNML's answer after the step (S-RECPREPRO)`]);
   }
-  // High Res Shot: TAKE_MAIN's send to queue q (w its words): the merge's own request ends the session by name
+  // High Res Shot: TAKE_MAIN's send to queue q (w its words): the merge's own request ends the session by name. A Live
+  // GND shot (E146, E147) is asked with the same command 18 and hands its frame to ISEQ_MAIN too, with word 0 = 4, the
+  // firmware's "half ND" (iseq_main_half_nd_send_msg, D; X), where the pixel-shift merge's is 2 (docs/hle-gaps/4.2.md 4.2.14)
   pixshift_merge(q, w, from) {
-    if (this.name(q) === 'ISEQ_MAIN') throw new TakeError(`High Res Shot: TAKE_MAIN hands a frame to the pixel-shift merge (ISEQ_MAIN, queue 0x${q.toString(16)}, [${w.map(h8).join(' ')}] from ${h8(from)}), which the lab does not run: no picture is written (docs/hle-gaps/4.3.md 4.3.75)`);
+    if (this.name(q) !== 'ISEQ_MAIN') return;
+    const [what, job, where] = w[0] === ISEQ_HALF_ND ? ['Live GND', 'the composition of its exposures', '4.2.md 4.2.14'] : ['High Res Shot', 'the pixel-shift merge', '4.3.md 4.3.75'];
+    throw new TakeError(`${what}: TAKE_MAIN hands a frame to ${job} (ISEQ_MAIN, queue 0x${q.toString(16)}, [${w.map(h8).join(' ')}] from ${h8(from)}), which the lab does not run: no picture is written (docs/hle-gaps/${where})`);
   }
   // S-TAKEBC: BC's API (a0 the record) from STILL.bc_from's call (StlRdy2's 7, the capture slot's 23): not run; after
   // the step (23: as the slot returns) its completion (+4) with the status 0 and the record. Anything else natively

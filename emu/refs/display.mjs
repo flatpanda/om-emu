@@ -41,8 +41,9 @@ export const FEATURES = new Map([['CTRL2', [0x1C0, 0x1C0]], ['CTRL3', [1, 1]], [
   ['VIDEOAREA3', [0x29, 0x08]],
   ...PLANES.map((p, i) => [`${p}HDLY`, [[0x2E, 0x2E, 0x2E, 0x2E, 0x30, 0x32][i], [0x2E, 0x2E, 0x2E, 0x2E, 0x30, 0x32][i]]]),
   ['MIXHDLY', [0x2E, 0x2E]], ['IMG1LPF', [0x100, 0x100]], ...[3, 4, 5, 6].map((n) => [`LPF${n}`, [0x100, 0x100]])]);
-// Opt-in assumptions (spec section 7): A15 also accepts CTRL3 = 0x41.
-export const OPT_IN_FEATURES = { A15: new Map([['CTRL3', 0x41]]) };
+// Opt-in assumptions (spec section 7): A15 also accepts CTRL3 = 0x41; A-IMGARGB-1 (docs/hle-gaps/4.2.md 4.2.14)
+// changes no register's accepted value, it adds a plane format to IMG2 (reference()).
+export const OPT_IN_FEATURES = { A15: new Map([['CTRL3', 0x41]]), 'A-IMGARGB-1': new Map() };
 
 // Registers that must stay unwritten (A13): the names minus the three other classes (names: any iterable of names).
 export function unwritten_class(names) {
@@ -108,11 +109,13 @@ export function reference(c, m, pal, palWritten, fetch, order = PLANES, trace = 
       if (x0 < 0 || y0 < 0 || x0 + w > width || y0 + h > height) throw new Skip('outside the window');
       const planc = need(`${plane}PLANC`);
       if (planc === 0) continue;                       // A7: PLANC 0, the plane is not drawn
-      if (planc !== 0x100) throw new Skip('PLANC');
-      if (!osd && need(`${plane}FMT`) !== 0) throw new Skip('format');
+      const rgba = plane === 'IMG2' && planc === 0x1100 && assume.includes('A-IMGARGB-1');
+      if (planc !== 0x100 && !rgba) throw new Skip('PLANC');
+      if (!osd && need(`${plane}FMT`) !== (rgba ? 3 : 0)) throw new Skip('format');
       const address = need(`${plane}DMASADR`) * 16, ld = need(`${plane}DMALD`), bn = need(`${plane}DMABN`);
       const spos = Math.floor((get(osd ? 'OSDDMASPOS' : 'IMGDMASPOS') ?? 0) / 2 ** (8 * n)) & 0xFF;
       if (address >= 2 ** 32) throw new Skip('DMA fields');
+      if (rgba && (spos || address % 128)) throw new Skip('SPOS');
       // A18: the fetch starts SPOS pixels into the 128-byte burst that holds the address
       const sbytes = spos * (osd ? 1 : 2);
       if (spos || address % 128) {
@@ -128,6 +131,24 @@ export function reference(c, m, pal, palWritten, fetch, order = PLANES, trace = 
       const sv = rsz1 & 0x10 ? need(`${plane}RSZ4`) : unit;
       if ((plane === 'IMG1' || plane === 'IMG2') && ((get('PEAK1') ?? 0) & 0x11)) throw new Skip('PEAK1');
       if (plane !== 'IMG1' && need(osd ? `O${n + 1}BC` : `${plane}BC`) !== 0x10F) throw new Skip('BC');
+      if (rgba) {
+        // A-IMGARGB-1: a pixel is the bytes alpha, blue, green, red; out = (colour * alpha + under * (255 - alpha)) / 255 to
+        // the nearest, per component; a plane off 1:1 is defined only where all of it is transparent, and shows nothing
+        const exact = sh === 4096 && sv === unit, across = Math.floor((w - 1) * sh / 4096) + 1, down = Math.floor((h - 1) * sv / unit) + 1;
+        if (4 * across > burst) throw new Skip('DMABN');
+        const lines = Array.from({ length: down }, (_, j) => fetch(base + j * stride, 4 * across));
+        if (!exact && lines.some((l) => l.some((v, k) => k % 4 === 0 && v !== 0))) throw new Skip('RSZ');
+        if (!exact) continue;
+        lines.forEach((l, j) => {
+          for (let i = 0; i < w; i++) {
+            const [alpha, blue, green, red] = l.slice(4 * i, 4 * i + 4), at = (y0 + j) * width + x0 + i;
+            const top = bt601(red, green, blue), under = [0, 8, 16].map((sft) => (out[at] >>> sft) & 255);
+            out[at] = [0, 1, 2].reduce((word, k) => word | Math.round((top[k] * alpha + under[k] * (255 - alpha)) / 255) << (8 * k), 0);
+          }
+        });
+        drawn.push(plane);
+        continue;
+      }
       if (osd) {
         if (osdcp2 === null || (osdcp2 & ~0x111)) throw new Skip('OSDCP2');
         const bank = 256 * (2 * n + ((osdcp2 >>> (4 * n)) & 1));

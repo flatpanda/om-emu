@@ -192,12 +192,13 @@ const LV_FROM_AREA_K3 = [1920, 1080], LV_STRIDE_K3 = 2 * LV_FROM_AREA_K3[0];
 export const TH_REQUEST_SIZE = 224;
 export const MM_UNALLOCATED = new Map([[0x08010004, 'MM handle -> address: bank element not allocated in the lab (observed, not decoded)'],
   [0x08010005, 'MM handle -> address: bank element not allocated in the lab (observed, not decoded)']]);
-export const A19_BIT = 4, A20_BIT = 8, A_VSCHIST3_BIT = 16, A_EVFLEVEL_BIT = 32, A_HILIGHT_OFF_BIT = 64, A_HILIGHT_ON_BIT = 128, A_IMGLEVEL_BIT = 256;
+export const A19_BIT = 4, A20_BIT = 8, A_VSCHIST3_BIT = 16, A_EVFLEVEL_BIT = 32, A_HILIGHT_OFF_BIT = 64, A_HILIGHT_ON_BIT = 128, A_IMGLEVEL_BIT = 256, A_IMGARGB_BIT = 2;
 export const OPT_IN = { A15: 'CTRL3 = 0x41, as left by the live-view setup (0x501e04b7(ch, 0) ORs 0x40 into the v1.9 value 1 in progressive scan), does not change the composite of the latched bank',
   A19: 'IMG3 with format 2 and PLANC 0x1000, 0x1100 or 0x1074 (bit 12, the format setter\'s per-pixel alpha bit, with the level field at 0, at A7\'s full 128 or at 58, the EVF face layer\'s transmittance 70 that api_disp 0x503e69b8 sets under camapp 3; the face/AF frame plane CPU 3\'s DISP_FRAME draws, A(0x501dcb1a) setup) is rows of 8-bit indices, nearest-neighbour scaled by its resize steps (output pixel i of row j takes source column floor(i * sh / 4096) of source row floor(j * sv / uv): one per pixel on the TFT, each twice on the EVF, sh = sv = 2048); index 0 leaves the pixel below, 1..7 replace it with the YCbCr word at +0xD00 + 4 * index (Cr << 16 | Cb << 8 | Y, as the channel setup A(0x501db1b4) converts the frame colours of A(0x51016e3e)); +0xD00..+0xD1C then do not change the composite otherwise',
   A20: 'HILIGHT1 (+0x5D0) written 0 shows what HILIGHT1 unwritten shows (A13): highlight and shadow off; its setters only read-modify-write bit 0 (the layer) and bits 0x330 (the two modes) (D)',
   'A-HILIGHT-1': 'the highlight unit\'s registers HIAREA1-3, HIBC and HILIGHT2-4 leave the composite unchanged while HILIGHT1 is written 0, the highlight\'s and the shadow\'s mode off: DISPLAY cmd 7 writes them before cmd 8 sets a mode, and the end, cmd 8 with both modes off, leaves them written (D: A(0x501e1ac2), A(0x501e1b8f)); that the chip looks at none of them then is I',
   'A-HILIGHT-2': 'the highlight unit on (HILIGHT1 [9:8] the highlight\'s and [5:4] the shadow\'s mode: 1 steady, 2 blinking), its registers in the forms of their writers: inside HIAREA the IMG1 pixels whose Y is at or above the highlight\'s level (HILIGHT2 [15:8], 192 + the byte / 4) show HILIGHT3\'s colour and those at or below the shadow\'s ([7:0] / 4) HILIGHT4\'s, under the planes above; a blinking mode shows them for HIBC frames of the channel\'s count and not for the next HIBC (D: the modes, the levels, the colours, the period; I: Y as the level compared, the whole replacement, the layer 0 as IMG1, the blink\'s phase)',
+  'A-IMGARGB-1': 'IMG2 with format 3 (R8G8B8a8) and PLANC 0x1100 (the per-pixel alpha bit at the full level) is rows of 4-byte pixels alpha, B, G, R, each colour through the full-range BT.601 of the palettes and blended by alpha / 255 over the planes below, at 1:1; a scaled plane shows nothing while every pixel of it has alpha 0, and is refused otherwise (I: the byte order, kind 2\'s, and the blend)',
   'A-IMGLEVEL-1': 'IMG2 at a PLANC of 2 x a level 1..127 is blended over the planes below it by level / 128 (D: the level is 128 - the image request\'s img_trans; I: the curve); any other PLANC but 0x100 stays PLANC_UNOBSERVED',
   'A-VSCHIST-3': 'the histogram unit\'s registers (HIST1, HISTAREA1-3, HIST2, HIST3) written in the forms of their only writers (the set-up A(0x501e127f), A(0x501e1488), the start A(0x501e14a4)) leave the mixer output unchanged: the unit is a measurement the CPU reads back (bins at +0x4000) and the histogram shown is drawn by CPU 2 into a GUI layer from them (D, X); that the unit adds nothing to the output is I',
   'A-EVFLEVEL-1': 'on the EVF (channel 1) an OSD plane whose PLANC is 2 x a level below 128 of the EVF level table A(0x602ae4b4) (126 .. 38: the brightness steps\' OSD levels, 101 at +-0 and 89 the menu\'s dim among them) shows its palette colours scaled toward black by level / 128, each pixel still blended by its own tra: the level is the OSD\'s own brightness, not its opacity (I: only the EVF\'s brightness path writes it, trading it against the panel\'s byte; the TFT\'s brightness writes none; DISPLAY cmd 5 / 6 name the IMG field a transmittance); any other level, plane or channel stays PLANC_UNOBSERVED' };
@@ -1585,10 +1586,11 @@ export class DisplayLab extends OsdLab {
     return sends;
   }
   // Opt-in assumptions in the VSC model's debug window: A15, A19, A20, A-VSCHIST-3, A-EVFLEVEL-1 (which acts on
-  // channel 1 alone), A-HILIGHT-1, A-HILIGHT-2 and A-IMGLEVEL-1.
+  // channel 1 alone), A-HILIGHT-1, A-HILIGHT-2, A-IMGLEVEL-1 and A-IMGARGB-1.
   assume(name, on, channels = [1, 2]) {
     const bit = { A15: 1, A19: A19_BIT, A20: A20_BIT, 'A-VSCHIST-3': A_VSCHIST3_BIT, 'A-EVFLEVEL-1': A_EVFLEVEL_BIT,
-      'A-HILIGHT-1': A_HILIGHT_OFF_BIT, 'A-HILIGHT-2': A_HILIGHT_ON_BIT, 'A-IMGLEVEL-1': A_IMGLEVEL_BIT }[name];
+      'A-HILIGHT-1': A_HILIGHT_OFF_BIT, 'A-HILIGHT-2': A_HILIGHT_ON_BIT, 'A-IMGLEVEL-1': A_IMGLEVEL_BIT,
+      'A-IMGARGB-1': A_IMGARGB_BIT }[name];
     if (bit === undefined) throw new ValueError(`unknown opt-in assumption ${name}`);
     for (const c of channels) this.vsc.set_assume(c, (this.vsc.assumed(c) & ~bit) | (on ? bit : 0));
     if (on) this.assumptions_in_use.add(name);

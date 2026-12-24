@@ -256,6 +256,8 @@ export class Vsc {
   hilightOn() { return this.dget(D.HILIGHT_ON); }
   // the composites that drew IMG2 at a level below 128 (A-IMGLEVEL-1)
   imgLevelAssumed() { return this.dget(D.IMG_LEVEL); }
+  // the composites with IMG2 as the plane C3D draws into (A-IMGARGB-1, vsccompose.mjs)
+  argbAssumed() { return this.dget(D.ARGB_ASSUMED); }
   // channel c's blink: true or false as its frame shows the unit's colours, null where nothing blinks (kind 1 alone)
   hilightBlink(c) { return LATER ? null : hilightBlink(this, c); }
   // channel c's IMG1 as its latched bank shows it, for a count of its picture (vsccompose.mjs imgPlane; on: kinds 2 and

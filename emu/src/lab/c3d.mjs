@@ -13,6 +13,19 @@
 // Creator session of flatpanda/om-emu#17). The stand-in is set up on every body with a C3D queue; that another
 // body's commands 5..7 mean the same is I. The wheel's colours and geometry are the lab's own, not the firmware's
 // OpenVG drawing (I: close to the camera's screen by eye, not by pixel).
+//
+// S-C3DREQ: the same queue on the OM-1's board (VSC kind 1: E143, E146, E147), whose requests S-MODACK answers with
+// nothing drawn. The commands are 0 START, 1 UPDATE and 2 END (3 UPDATE_POST, 4 END_POST), a request's first word
+// points at {kind u8, .., the parameter's address at +4}, and the kinds are the firmware's own list of draw kinds
+// (C3D_KINDS; D: c3d_debug.c's two name tables, X: the function key of Live GND sends START, UPDATE and END of kind
+// 9, docs/hle-gaps/4.2.md 4.2.14). The GUI shows the buffer as IMG2 (A-IMGARGB-1, src/dev/vsccompose.mjs) and the
+// lab leaves it as the session has it: nothing writes it, and its bytes read 0 (X), transparent, the live view under
+// it.
+import { BOARD } from '../fw/board.mjs';
+
+export const C3D_KINDS = ['PART_COLOR', 'COLOR_CREATOR', 'COLOR_CREATOR2', 'MONOCHROME_CREATOR', 'SHADING_CONTROL',
+  'ART_FILTER', 'TOUGH_GEAR', 'SCN_TOP', 'SELECT_SHOOTING', 'LIVE_GND', 'PROFILE_SELECT'];
+const START = 0;
 
 const W = 256, H = 256, CX = 128, CY = 128;
 const R_IN = 60, R_OUT = 112;
@@ -102,6 +115,15 @@ export class C3dStandIn {
     this.backBuf = 0;
     this.draws = 0;
     this.last = null;
+    this.undrawn = [];               // S-C3DREQ: the kinds started, by name, each once
+  }
+
+  // S-C3DREQ: a request's draw kind by name where it is a START on the OM-1's board, else null
+  started(cmd, a0) {
+    if (BOARD.vsc.kind !== 1 || cmd !== START || !a0) return null;
+    const kind = this.sim.read(this.sim.u32(a0 >>> 0) >>> 0, 1)[0], name = C3D_KINDS[kind] ?? `kind ${kind}`;
+    if (!this.undrawn.includes(name)) this.undrawn.push(name);
+    return name;
   }
 
   // Handle a synchronous send to the C3D module queue (cmd 5 = start, cmd 6 = update, cmd 7 = end).

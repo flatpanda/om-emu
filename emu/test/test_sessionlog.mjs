@@ -263,7 +263,8 @@ export async function sessionlogBrowser(host) {
     await input({ type: 'scene', change: { liveview: false } });
     await input({ type: 'scene', change: { liveview: true } });
     await sleep(3000);
-    const files = () => fs.readdirSync(dl).filter((f) => !f.endsWith('.crdownload'));
+    // (Chrome first makes an empty file of the final name, and renames the finished download over it)
+    const files = () => fs.readdirSync(dl).filter((f) => !f.endsWith('.crdownload') && fs.statSync(path.join(dl, f), { throwIfNoEntry: false })?.size > 0);
     const save = async (id, ext) => {
       const had = new Set(files());
       await until(`!document.getElementById('${id}').disabled`, id);

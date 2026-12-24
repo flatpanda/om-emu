@@ -378,7 +378,7 @@ export async function cardkeepBrowser() {
     ok(await until(`window.__seen.some((m) => m.stage === 'card-cleared' && m.dirs.length === 1)`, 20000), 'Forget the kept card');
     await go(null);
     ok(await running() === true && pictures(await card()).length === 0, 'then the card is blank');
-  } finally { c.cleanup(); fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { c.cleanup(); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
   return R;
 }
 

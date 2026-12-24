@@ -58,7 +58,7 @@ const { server, served, base: BASE } = await serveSite(SITE, PREFIX);
 // ---- Chrome, as webgate starts it (host/chrome.mjs: own process group, fresh profile, killed and removed at the end)
 const { send, listeners, ws, cleanup } = await startChrome({ chrome: CHROME, prof: PROF, name: 'sitegate', onCleanup: () => {
   server.close();
-  if (argv.includes('--keep')) console.log(`kept ${TMP}`); else fs.rmSync(TMP, { recursive: true, force: true });
+  if (argv.includes('--keep')) console.log(`kept ${TMP}`); else fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 } });
 log(`Chrome ${(await send('Browser.getVersion')).product}, site ${BASE}`);
 

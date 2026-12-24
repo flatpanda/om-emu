@@ -195,10 +195,10 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 const TMP = fs.mkdtempSync(path.join(TMP_ROOT, 'webgate-')), PROF = path.join(TMP, 'chrome');
 fs.mkdirSync(PROF);
 // Chrome (host/chrome.mjs) in its own process group, killed with the server stopped and the profile removed however
-// the gate ends
+// the gate ends (tried again where one of its processes, not gone yet, still writes there: ENOTEMPTY)
 const { chrome, send, listeners, ws, cleanup } = await startChrome({ chrome: CHROME, prof: PROF, name: 'webgate', onCleanup: () => {
   server.close();
-  if (!argv.includes('--keep')) fs.rmSync(TMP, { recursive: true, force: true });
+  if (!argv.includes('--keep')) fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 } });
 const version = await send('Browser.getVersion');
 log(`Chrome ${version.product}, origin ${ORIGIN}`);

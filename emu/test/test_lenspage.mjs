@@ -360,7 +360,7 @@ export async function lenspageBrowser() {
   child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
   const prof = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'lenspage-'));
   let c = null;
-  const stop = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch (_) { /* gone */ } c?.cleanup(); fs.rmSync(prof, { recursive: true, force: true }); };
+  const stop = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch (_) { /* gone */ } c?.cleanup(); fs.rmSync(prof, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); };
   try {
     let url = null;
     for (let i = 0; i < 120 && !url; i++) { await sleep(500); url = /play: (http:\/\/127\.0\.0\.1:\d+\/\?t=[\w-]+)/.exec(log)?.[1] ?? null; }

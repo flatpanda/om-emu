@@ -685,6 +685,7 @@ export class Player {
     if (this.session?.lab?.sim?.m?.devices?.timer2) used.push('A-TMR2');                    // the E118 family's second timer unit
     // the image sensor stand-in's live view: through the TH API (H-REQ), or on the kind-3 VSC the lab's IMG1 attach
     if (this.scene_used) used.push('S-SCENE', ...(this.session?.lab?.img_path?.includes('S-K3IMG') ? ['S-K3IMG'] : ['H-REQ']));
+    if (this.session?.zoom_driven) used.push('S-ZOOMDRV');                                  // the zoom lever of a power zoom held
     if (this.session?.eye_word_writes) used.push('S-EYEWORD');                             // no eye-state setter placed: the eye state written by the lab
     if (this.session?.dpc_init && !this.session?.lens) used.push('H-DPCINIT', 'A-DPC-1');  // the deferred calls' init at the bring-up (the lens's below)
     if (this.session?.lab?.queue_bind) used.push('H-QUEUEBIND');                            // the queue bind tables' init (display.mjs boot_time)
@@ -1242,7 +1243,7 @@ export class Player {
     if (this.pace.length > 200) this.pace.shift();            // the last 200
     this.slices += 1;
     if (this.slices % TRIM_EVERY === 0) s.trim(this.trim_keep);
-    if (this.slices % 10 === 0) this.publish_status();
+    if (this.slices % 10 === 0 || s.zoom_drive) this.publish_status();   // (each slice of a zoom: the page's slider follows)
   }
   // After lab work: touch gestures to the GUI, a new frame if something drew.
   // S-SCENE's live view changed since the last published frame (its scene, or a moving layer's 1/15 s step): the frame

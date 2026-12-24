@@ -3173,7 +3173,7 @@ function lensRecordGetter(img) {
 }
 
 // The built-in lens's focal length now, as a still's Exif takes it (fact 'lens.focal'; src/lab/camapp.mjs lens_focal,
-// S-ZOOMNO): {getter, zoom?: {word, init}}, null where the rule reads none (the 16 bodies with a lens mount, X). The
+// S-ZOOMNO, S-ZOOMDRV): {getter, table: {first, row}, zoom?: {word, init}, position?: {word, table}}, null where the rule reads none (the 16 bodies with a lens mount, X). The
 // EXIF set stores FocalLength from one call, `call G,[],4; mov (8,sp),a0; add F,a0; mov d0,(a0); mov 100,d0; mov
 // d0,(4,a0)`, F the EXIF tag table's FocalLength (0x920a) offset in its parameter block: G answers the focal length in
 // hundredths of a mm (D: E145 G 0x500f4e9d at 0x502edd6c, F 4184; E129 0x500e476b at 0x502d9732 and E132 0x500e470e at
@@ -3185,8 +3185,14 @@ function lensRecordGetter(img) {
 // 0x6058365c (E132 0x605836bc), its column by setting 17649; zoom gives Z and the function that stores 1 there first,
 // `mov 1,d0; movbu d0,(Z)` at a call's target (E129 0x500e5a69, E132 0x500e5a0c, D: the lens module's variable init,
 // which the lens init calls, E129 0x500e41af and E132 0x500e4152, the boot's calls at 0x50022c6c and 0x50022d28 after
-// its trace "1_p"). E145's G loads no byte in that form (a one-call wrapper): no zoom. Throws where two stores of the
-// form are found, or two such inits.
+// its trace "1_p"). E145's G loads no byte in that form (a one-call wrapper): no zoom, but position, the position word and
+// the table of the zoom numbers' positions (21 halfwords), read along its calls: G's first call (0x500f4943), that
+// function's first (0x500e95f3), which opens `movhu (P),d0; call N`, and N's `mov T,a0`. table gives where the focal
+// lengths themselves are, a u32 a zoom number, first the zoom number 1's and row the bytes to the next: the lookup's last
+// arm, the one no value of setting 17649 picks (the camera's own lens, column 0), `mul R,dn; add T,dn; mov dn,a0; mov
+// (D,a0),d0` right before its return, first = T + D + R (E145 0x500f4993 in 0x500f4943, E129 0x500e47c1, E132
+// 0x500e4764, D). The values are the firmware's: the lab reads them there when a session starts (play.mjs builtinSteps).
+// Throws where two stores of the form are found, or two such inits, or where the lookup does not end in that arm.
 export function builtinFocal(img) {
   const u16 = (o) => img[o] | img[o + 1] << 8, dtTag = [];
   for (let o = img.indexOf(0x32); o >= 0; o = img.indexOf(0x32, o + 1)) if (bytesAt(img, o, [0x32, 0x01, 0x02, 0x00, 20, 0, 0, 0])) dtTag.push(o);
@@ -3203,12 +3209,30 @@ export function builtinFocal(img) {
   if (!sites.length) return null;
   const g = sites[0].to;
   let word;
+  // the lookup's last arm: `mul R,dn; add T,dn; mov dn,a0; mov (D,a0),d0`, then at most one instruction and the return
+  const focalTable = (fn) => {
+    let p = fn;
+    while (p >= 0 && p < fn + 0x100 && !isRet(img, p)) {
+      const n = img[p + 1] & 3;
+      if (bytesAt(img, p, [0xf9, n, null, 0xfc, 0xc0 | n, null, null, null, null, 0xf1, 0xe0 | n << 2, 0xf8, 0x00, null])) {
+        const end = p + 14, after = isRet(img, end) ? end : end + insnLength(img[end], img[end + 1]), row = img[p + 2];
+        if (isRet(img, after)) return { first: (u32(img, p + 5) + (img[p + 13] << 24 >> 24) + row) >>> 0, row };
+      }
+      p += insnLength(img[p], img[p + 1]);
+    }
+    throw new Error(`builtinFocal: the zoom table's lookup ${h8(0x50000000 + fn)} does not end in a read of its first column`);
+  };
   for (let p = g; p < g + 0x100 && !isRet(img, p) && word === undefined; p += insnLength(img[p], img[p + 1])) if (img[p] === 0xfc && img[p + 1] === 0xa8) word = u32(img, p + 2);
-  if (word === undefined) return { getter: 0x50000000 + g };
+  if (word === undefined) {
+    const lookup = callAt(img, g)?.to ?? -1, at = callAt(img, lookup)?.to ?? -1, count = at >= 0 && bytesAt(img, at, [0xfc, 0xac]) ? callAt(img, at + 6)?.to ?? -1 : -1;
+    let table;
+    for (let p = count; count >= 0 && p < count + 0x20 && !isRet(img, p) && table === undefined; p += insnLength(img[p], img[p + 1])) if (img[p] === 0xfc && img[p + 1] === 0xd0) table = u32(img, p + 2);
+    return { getter: 0x50000000 + g, table: focalTable(lookup), ...(table !== undefined && { position: { word: u32(img, at + 2), table } }) };
+  }
   const set = [0x80, 0x01, 0xfc, 0x82, ...le32(word)], inits = [];
   for (let o = img.indexOf(0x80); o >= 0; o = img.indexOf(0x80, o + 1)) if (bytesAt(img, o, set) && callsTo(img, o).length) inits.push(o);
   if (inits.length > 1) throw new Error(`builtinFocal: ${inits.length} called functions that open storing 1 at the zoom byte ${h8(word)}, want one`);
-  return { getter: 0x50000000 + g, ...(inits.length && { zoom: { word, init: 0x50000000 + inits[0] } }) };
+  return { getter: 0x50000000 + g, table: focalTable(g), ...(inits.length && { zoom: { word, init: 0x50000000 + inits[0] } }) };
 }
 
 // How a still's Exif gets its exposure and its focal length where the EXIF set does not run whole (fact 'exif_shot',

@@ -84,7 +84,7 @@ async function openPage(url) {
 }
 // the lens on the mount (src/lab/lenses.mjs): the start option's menu, the address, the session's and the scene panel's
 const LENS_KEY = 'olympus-12-50-3.5-6.3';
-const LENS = `(() => { const q = (id) => document.getElementById(id); return { menu: q('opt-lensmodel').value, query: new URLSearchParams(location.search).get('lens_model'),
+const LENS = `(() => { const q = (id) => document.getElementById(id); return { menu: q('opt-lensmodel').value, fixed: q('opt-lensmodel').disabled, query: new URLSearchParams(location.search).get('lens_model'),
   mount: window.__playPage?.status?.lens_mount?.key ?? null, hidden: q('sc-lens').hidden, line: q('sc-lens').textContent, min: q('sc-focal').min, max: q('sc-focal').max }; })()`;
 const READY = `!!window.__playPage && document.readyState === 'complete'`;
 const SHOOTING = `(() => { const p = window.__playPage, s = p && p.status, d = p && p.drawn; return s && d && s.phase === 'running' && s.gui === '0x0108' && d.seq >= 1 ? { gui: s.gui, gui_name: s.gui_name, seq: d.seq, lab_s: s.lab_ns / 1e9, fwstatus: document.getElementById('fwstatus').textContent } : null; })()`;
@@ -129,8 +129,8 @@ else {
   if (!st) fail(`the dropped .BIN did not start the player to the shooting screen: ${await drop.ev(`document.getElementById('fwstatus').textContent`)}`);
   else log(`player (idle off) from a drop: shooting screen ${st.gui} ${st.gui_name}, frame ${st.seq}, ${Math.round(performance.now() - t0)} ms after the drop; ${st.fwstatus}`);
   const l = st && await drop.until(`(() => { const l = ${LENS}; return l.mount && !l.hidden ? l : null; })()`, 10000);
-  if (st && !(l?.mount === LENS_KEY && l.query === LENS_KEY && l.min === '12' && l.max === '50' && l.line.includes('12-50mm F3.5-6.3 EZ'))) fail(`the Lens option's 12-50: ${JSON.stringify(l ?? await drop.ev(LENS))}`);
-  else if (st) log(`the Lens option: ${l.mount} on the mount, the zoom ${l.min}..${l.max} mm, ?lens_model=${l.query}`);
+  if (st && !(l?.mount === LENS_KEY && l.query === LENS_KEY && l.fixed && l.min === '12' && l.max === '50' && l.line.includes('12-50mm F3.5-6.3 EZ'))) fail(`the Lens option's 12-50: ${JSON.stringify(l ?? await drop.ev(LENS))}`);
+  else if (st) log(`the Lens option: ${l.mount} on the mount, the zoom ${l.min}..${l.max} mm, ?lens_model=${l.query}, the menu fixed for the session`);
   await drop.shot('player-drop');
 }
 await drop.close();

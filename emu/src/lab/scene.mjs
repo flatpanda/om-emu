@@ -22,6 +22,7 @@
 import { stepOf } from './lenses.mjs';
 
 const SENSOR_MM = [17.4, 13.0];                  // Four Thirds image area (17.4 x 13.0 mm)
+const sensorOf = (scene) => scene.lens.mount?.sensor_mm ?? SENSOR_MM;   // (a built-in lens's body: its own)
 const MIN_FOCUS_M = 0.25;
 export const LIVE_VIEW_SHUTTER = [1 / 8000, 1 / 30];    // the auto exposure's shutter range for the live view
 
@@ -66,8 +67,9 @@ export function defaultScene() {
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // The lens on the mount (lenses.mjs: key, name, zoom steps, widest f-number per step and whether it is estimated,
 // narrowest, the source of the widest f-numbers), kept on the scene's lens as `mount` with the step the focal length
-// is at, the aperture asked for and the focal length it was asked at. A scene with none (no lens asked for, or a body
-// with a built-in lens) keeps its free focal length and aperture. The focal length is held to the lens's range. As on
+// is at, the aperture asked for and the focal length it was asked at. A scene with none (no lens asked for) keeps its
+// free focal length and aperture. The focal length is held to the lens's range; a built-in lens (BUILTIN_LENSES), whose
+// zoom stops at its steps only, takes the step nearest it, and its body's sensor size comes with it. As on
 // the camera (an OM-5 II with the Lumix 12-60 F3.5-5.6, by the user): the aperture asked for is a value the camera
 // keeps, never wider than the lens allows where it is asked (at 60 mm nothing wider than F5.6 can be chosen), and the
 // aperture in use is that value held to the step's widest and the lens's narrowest. So F3.5 asked at 12 mm follows the
@@ -78,8 +80,8 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // as asked at its focal length.
 export function mountLens(scene, lens) {
   const s = structuredClone(scene);
-  s.lens.mount = lens === null ? null : { key: lens.key, name: lens.name, zoom: [...lens.zoom], wide: [...lens.wide], est: [...lens.est], narrow: lens.narrow, source: lens.source, step_mm: null,
-    set_aperture: null, set_focal_mm: null };
+  s.lens.mount = lens === null ? null : { key: lens.key, name: lens.name, zoom: [...lens.zoom], wide: [...lens.wide], est: [...lens.est], narrow: lens.narrow, source: lens.source, power: lens.power,
+    ...(lens.builtin ? { builtin: true, sensor_mm: [...lens.sensor_mm] } : {}), step_mm: null, set_aperture: null, set_focal_mm: null };
   return mountFollow(s, s.lens.aperture);
 }
 // (asked: the aperture a change asks for, or undefined)
@@ -89,10 +91,23 @@ function mountFollow(s, asked) {
   s.lens.focal_mm = clamp(s.lens.focal_mm, m.zoom[0], m.zoom.at(-1));
   const z = stepOf(m, s.lens.focal_mm);
   m.step_mm = m.zoom[z];
+  if (m.builtin) s.lens.focal_mm = m.step_mm;
   s.lens.max_aperture = m.wide[z]; s.lens.min_aperture = m.narrow;
   if (asked !== undefined) { m.set_aperture = clamp(asked, m.wide[z], m.narrow); m.set_focal_mm = s.lens.focal_mm; }
   s.lens.aperture = clamp(m.set_aperture ?? s.lens.aperture, s.lens.max_aperture, s.lens.min_aperture);
   return s;
+}
+// The scene a session starts with: the lens asked for on its mount, or the body's built-in lens at its wide end, or neither
+export function startScene(lens) {
+  const s = defaultScene();
+  if (!lens) return s;
+  if (lens.builtin) s.lens.focal_mm = lens.zoom[0];
+  return mountLens(s, lens);
+}
+// The scene with its mounted lens at focal_mm, as S-ZOOMDRV moves it (play.mjs zoom_tick): a new scene, so that the one a
+// step has recorded keeps its focal length
+export function zoomTo(scene, focal_mm) {
+  return mountFollow({ ...scene, lens: { ...scene.lens, focal_mm, mount: { ...scene.lens.mount } }, exposure: { ...scene.exposure } });
 }
 const num = (v, lo, hi, what) => {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new RangeError(`scene: ${what} ${JSON.stringify(v)}: a number from ${lo} to ${hi}`);
@@ -395,7 +410,7 @@ export function renderFrame(scene, width, height, t_s, frame, scale = 2) {
   const w = Math.ceil(width / scale), h = Math.ceil(height / scale);
   const { R, G, B } = buffers(w, h);
   const { focal_mm: f } = scene.lens, exp = exposureOf(scene), lens = { ...scene.lens, aperture: exp.aperture };
-  const mmPerPx = SENSOR_MM[0] / w;
+  const mmPerPx = sensorOf(scene)[0] / w;
   scene.layers.forEach((layer, n) => {
     const z = layer.depth_m, shift = layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s;
     // world metres per pixel at this layer's distance (pinhole projection)
@@ -475,7 +490,7 @@ const exactMean = (i0, i1, gain, n0, n1, of) => clamp(Math.round((Math.fround(ex
 export function focusAt(scene, t_s = 0, aspect = 2 / 3) {
   const [fx, fy] = scene.af_point, px = new Float64Array(4);
   for (const layer of [...scene.layers].reverse()) {
-    const width = SENSOR_MM[0] * layer.depth_m / scene.lens.focal_mm;      // the frame's width on this layer, m
+    const width = sensorOf(scene)[0] * layer.depth_m / scene.lens.focal_mm;      // the frame's width on this layer, m
     let X = (fx - 0.5) * width - (layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s);
     const span = width * 1.25;
     if (layer.speed) X = ((X % span) + span * 1.5) % span - span / 2;
@@ -506,7 +521,7 @@ export function subjectsAt(scene, t_s = 0, aspect = 2 / 3) {
   for (const layer of scene.layers) {
     const sub = SUBJECTS[layer.pattern];
     if (!sub) continue;
-    const width = SENSOR_MM[0] * layer.depth_m / scene.lens.focal_mm, height = width * aspect;   // the frame on this layer, m
+    const width = sensorOf(scene)[0] * layer.depth_m / scene.lens.focal_mm, height = width * aspect;   // the frame on this layer, m
     const shift = layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s, span = width * 1.25;
     // the pattern at X shows at frame X + shift + k span for the k that wrap it into view (k = 0 for a still layer)
     const ks = layer.speed ? [-1, 0, 1].map((d) => Math.round(-shift / span) + d) : [0];

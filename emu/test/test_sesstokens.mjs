@@ -38,6 +38,7 @@ export function sessTokenUnits() {
     ['touch:down:1,2', [at('down', 1, 2)]], ['touch:move:3,4', [at('move', 3, 4)]], ['touch:up:5,6', [at('up', 5, 6)]],
     ['scene:on', [{ type: 'scene', change: { liveview: true } }]], ['scene:off', [{ type: 'scene', change: { liveview: false } }]],
     ['scene:preset=moving,liveview=1,ev=-2.5', [{ type: 'scene', change: { preset: 'moving', liveview: true, ev: -2.5 } }]],
+    ['scene:zoom_drive=-1', [{ type: 'scene', change: { zoom_drive: -1 } }]],
     ['scene:shutter_s=1/125,af_point=0.25/0.5', [{ type: 'scene', change: { shutter_s: 1 / 125, af_point: [0.25, 0.5] } }]],
     ['scene:layer.1.depth_m=3,layer.1.speed=-2', [{ type: 'scene', change: { layer: { index: 1, depth_m: 3, speed: -2 } } }]],
     ['usb:plug', [{ type: 'usb', action: 'plug' }]], ['usb:unplug', [{ type: 'usb', action: 'unplug' }]],
@@ -81,7 +82,7 @@ export async function sessTokenSession() {
   const refusal = async (tokens, more = {}) => { try { (await openSession({ tokens, say: () => {}, ...more })).close(); return null; } catch (e) { return e; } };
   try {
     // refused before the boot (openSession throws)
-    for (const [tokens, re, more] of [[['scene:nope=1'], /unknown field "nope"/], [['scene:preset=nope'], /preset "nope": one of/], [['scene:preset=moving', 'scene:layer.9.speed=1'], /layer index 9/],
+    for (const [tokens, re, more] of [[['scene:nope=1'], /unknown field "nope"/], [['scene:zoom_drive=2'], /zoom_drive 2/], [['scene:preset=nope'], /preset "nope": one of/], [['scene:preset=moving', 'scene:layer.9.speed=1'], /layer index 9/],
       [['scene:ev=99'], /ev 99/], [['touch:5000,1'], /is off .*'s panel/], [['touch:1,1-1,5000'], /is off .*'s panel/], [['hdmi:plug'], /no HDMI port without --hdmi on/], [['shot:hdmi:a.png'], /no HDMI port without --hdmi on/],
       [['card:in:2:size=1'], slot2 ? /not an SDHC or SDXC capacity/ : /one card slot/], ...(slot2 ? [] : [[['card:in:2'], /one card slot/]]), [[], /--hdmi maybe: off or on/, { hdmi: 'maybe' }]]) {
       const e = await refusal(tokens, more);

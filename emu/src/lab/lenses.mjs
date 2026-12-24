@@ -29,7 +29,9 @@
 //   ends;
 // - steps: the zoom steps' focal lengths where they are given and not derived: the 12-40's, the default lens, are those
 //   the lab had before the catalogue, so that a session without a lens option is the same (25 mm, S-SCENE's default, is
-//   one).
+//   one);
+// - power: whether the zoom is a motor's, run by a lever on the lens (POWER_ZOOMS, below the table), which S-ZOOMDRV
+//   stands for (zoomdrv.mjs).
 // From these: zoom, the zoom steps' focal lengths in mm (L_ZMENCdiv steps, at most 32: every focal length a point
 // names, the ends, and between them steps about 15 % apart; a prime has one); wide, the widest f-number at each step;
 // est, whether that value is estimated: a step a point covers has the source's value, est false; a step between two
@@ -172,6 +174,10 @@ function wideAt(points, edges, f) {
   const n = na * (nb / na) ** (Math.log(f / fa) / Math.log(fb / fa));
   return [Math.round(n * 100) / 100, true];
 }
+// the power zooms: the 12-50's and the Lumix PZ lenses' lever, the 14-42 EZ's ring, which only commands its motor (the
+// makers' specifications)
+const POWER_ZOOMS = new Set(['olympus-12-50-3.5-6.3', 'olympus-14-42-3.5-5.6-ez', 'panasonic-14-42-3.5-5.6-pz', 'panasonic-45-175-4-5.6-pz']);
+
 function lens([key, brand, name, record, [make, model], points, narrow, source, steps]) {
   const edges = edgesOf(points), zoom = steps ?? stepsOf(points, edges), at = zoom.map((f) => wideAt(points, edges, f));
   if (zoom.length > MAX_ZOOM_STEPS) throw new RangeError(`the lens ${key}: ${zoom.length} zoom steps, at most ${MAX_ZOOM_STEPS}`);
@@ -179,8 +185,28 @@ function lens([key, brand, name, record, [make, model], points, narrow, source, 
   return Object.freeze({
     key, brand, name, record, id: Object.freeze([make, 0x00, model, 0x10, 0x00, 0x00]),
     zoom: Object.freeze(zoom), wide: Object.freeze(at.map((a) => a[0])), est: Object.freeze(at.map((a) => a[1])),
-    narrow, source, estimated: at.some((a) => a[1]),
+    narrow, source, estimated: at.some((a) => a[1]), power: POWER_ZOOMS.has(key),
   });
+}
+
+// The built-in lens of the bodies without a mount (the TG-5, its industrial version and the TG-7), described apart from
+// the catalogue: no other body can have it, and no lens option takes it. The three have the same: 4.5-18 mm (25-100 mm in
+// 35 mm terms), F2.0 to F4.9 (the maker's specification; between the ends estimated), the narrowest F18 at the tele end
+// (F8 at the wide end, not kept), a 1/2.3-inch sensor of 6.17 x 4.55 mm. Its zoom steps are the firmware's own, one a
+// zoom number from 1 on, and are not kept here: a session reads them from the user's firmware at its start (play.mjs
+// builtinSteps, in the table its focal length getter reads: fact lens.focal, src/fw/facts.mjs builtinFocal) and
+// builtinLens makes the lens of them, in hundredths of a mm. test/test_zoom.mjs asks the getter for them one by one.
+export const BUILTIN_LENSES = Object.freeze({
+  E129: Object.freeze(['builtin-tg-5', 'TG-5 4.5-18mm F2.0-4.9']),
+  E132: Object.freeze(['builtin-tg-5-industrial', 'TG-5 4.5-18mm F2.0-4.9']),
+  E145: Object.freeze(['builtin-tg-7', 'TG-7 4.5-18mm F2.0-4.9']),
+});
+export const BUILTIN_RANGE = Object.freeze([450, 1800]);        // hundredths of a mm (the maker's 4.5-18 mm)
+export function builtinLens(model, focal) {
+  const [key, name] = BUILTIN_LENSES[model], [wide, tele] = BUILTIN_RANGE;
+  if (focal[0] !== wide || focal.at(-1) !== tele || focal.some((f, i) => i > 0 && !(f > focal[i - 1]))) throw new RangeError(`the lens ${key}: zoom steps ${focal.join(', ')}, want them rising from ${wide} to ${tele}`);
+  return Object.freeze({ ...lens([key, 'Olympus / OM System', name, name, [0, 0], [[wide / 100, 2], [tele / 100, 4.9]], 18, 'maker specification', focal.map((f) => f / 100)]),
+    power: true, builtin: true, sensor_mm: Object.freeze([6.17, 4.55]) });
 }
 
 export const LENSES = Object.freeze(Object.fromEntries(TABLE.map((row) => [row[0], lens(row)])));

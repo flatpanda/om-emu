@@ -3260,8 +3260,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    S-ZOOMNO stands in for its first store: the byte is 1 before the application starts, and G answers 450 on both (X).
    The lab moves no zoom (the zoom lever and ZOOM_MAIN are not run), so every picture is at the wide end. INFO's record
    then carries 45 (tenths of a mm) on the three, and `test/test_playinfo.mjs` holds 4.5 mm there (BUILTIN_FOCAL_MM)
-   where it held 0. The picture's Exif FocalLength on the three is G's since 2026-12-23 (finding 175). Open: a zoom
-   other than the wide end; the column's setting 17649 (the converter lens).
+    where it held 0. The picture's Exif FocalLength on the three is G's since 2026-12-23 (finding 175). A zoom other
+    than the wide end: finding 168. Open: the column's setting 17649 (the converter lens).
 159. **The picture file API's erase all, by the rule** (2026-11-16, `src/fw/facts.mjs` pictureErase, fact
    `erase.erase_all`; `src/lab/media.mjs` S-MDACTRL's erase all; hle-gaps/4.8.md 4.8.15). Answers findings 129's, 142's and
    154's "All Erase, not driven" for the bodies whose HLS function component runs the media control. E143's
@@ -3579,6 +3579,33 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    connect without S-TAKEOVER: its vt+20 fails the same way and the connect state stays 255 (X, E144 and E137).
    `--evf-layout` posts E143's index 131, which on the shifted event maps is another message; the ported bodies no
    longer need the option.
+168. **The TG-5's and TG-7's zoom: the lens, the two zoom keys, the step the firmware reads** (2026-12-23,
+   `src/lab/lenses.mjs` BUILTIN_LENSES, `src/lab/zoomdrv.mjs` S-ZOOMDRV, `src/lab/camapp.mjs` builtin_zoom,
+   `src/fw/facts.mjs` builtinFocal; `test/test_zoom.mjs`). Answers finding 158's open item on a zoom other than the wide
+   end, on E145, E129 and E132.
+   - *The keys (D for the codes and names; X for the presses).* UI_IN's group 1 byte 0 bit 4 is `0x000a`,
+     EV_PRESS_ZOOMUP_KEY (T), and bit 5 `0x000b`, EV_PRESS_ZOOMDOWN_KEY (W), the code that is AF-ON on E143. The pages
+     named the second "AF-ON" and had no button for the first; both are now W and T of the page's zoom control. A press
+     goes through UI_IN as before.
+   - *What moves the lens (A).* The zoom task ZOOM_MAIN is not run. While a key is held on a screen the camera shoots
+     from, S-ZOOMDRV moves the scene's focal length through the 21 zoom steps, 2 s from end to end (assumed). At the
+     date prompt, in the menu and in playback only the firmware has the key.
+   - *Where the firmware reads the step.* builtin_zoom writes it where the focal length getter of finding 158 looks:
+     the TG-5's zoom number byte, 1 to 21, or the TG-7's position word, with the step's position from the firmware's
+     own table (the rule now gives both addresses, D: `0x61c67b3e` and `0x601b1f38`, along the getter's calls
+     `0x500f4943`, `0x500e95f3`, `0x500f1bea`). The getter, run natively, answers each of the lens's 21
+     focal lengths on the three (X), so a picture's record and INFO carry the zoom's: 18 mm at the tele end (X).
+   - *Where the lab gets the zoom steps.* From the user's firmware, when a session starts (`src/lab/play.mjs`
+     builtinSteps): the repository keeps only where the table is, which the rule now gives as well, `table` {first, row}
+     (D: the last arm of the getter's lookup, E145 `0x500f4993`, E129 `0x500e47c1`, E132 `0x500e4764`).
+   - *The lens on the page.* 4.5-18 mm, F2.0 and F4.9 at the ends (the maker's specification; the steps between are
+     estimated), on a sensor of 6.17 x 4.55 mm. A scene starts at 4.5 mm, where it was a free 25 mm.
+   - *With findings 169 and 175 (X).* The exposure plan follows the zoom: at EV 8 its Av is 530, 712, 877, 1036 and 1198
+     at steps 1, 6, 11, 16 and 21 on E145, E129's within 1 of them. With the scene's live view on, the picture zooms with
+     the keys, and the firmware's own screen shows x1.0 and F2.0 at the wide end, x1.9 and F3.1 with T held for 0.9 s,
+     x4.0 and F4.9 at the tele end (E129; E145 the last two, its clock prompt was up at the first).
+   **Open.** ZOOM_MAIN itself and its speed. The page's read-out names the plan's aperture by third stops: at the tele end
+   f/5 where the camera shows F4.9.
 169. **The live view on the kind-2 VSC: MM's bank by rule, the body's own TH API, and IMG1 as scaled YC** (2026-12-23,
    `src/fw/facts.mjs` lvBank and throughApi, `src/lab/display.mjs` lv_scaled and packThRequest,
    `src/dev/vsccompose2.mjs` "IMG plane p in format 0"; `test/test_k2lv.mjs`). Answers the first two steps of finding

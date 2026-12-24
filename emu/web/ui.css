@@ -12,6 +12,40 @@ h1 select { font: 13px system-ui, sans-serif; background: var(--panel); color: v
             border-radius: 6px; padding: 3px 6px; }
 h1 .refused { color: var(--err); }
 .wrap { max-width: 1320px; margin: 0 auto; }
+/* the zoom control: the lens's, so above the camera's body and not in it, at its right end. In play.html it floats after
+   the header's two lists: on their line where it fits, else on the next, right of the firmware's name; the lists never
+   give way to it. Its width is fixed: the focal length's digits move nothing */
+.head { display: flow-root; margin: 0 0 8px; }
+.head h1 { display: inline; line-height: 34px; word-spacing: 8px; }
+/* (inline-block: whole beside the control or whole under it) */
+.head small { display: inline-block; color: var(--dim); font-size: 13px; line-height: 26px; margin-right: 12px; }
+.head .refused { color: var(--err); }
+.lensbar { display: grid; grid-template-columns: 52px auto 1fr auto 52px; align-items: center; width: 340px; max-width: 100%;
+           float: right; margin: 4px 0 0 12px; padding: 5px 14px 6px; border: 2px solid var(--wired); border-radius: 18px;
+           background: linear-gradient(#323539, var(--body)); }
+.lensbar .lbl { grid-column: 1 / 4; grid-row: 1; }
+.lensbar output { grid-column: 3; grid-row: 1; justify-self: center; padding-left: 24px; font: 600 13px ui-monospace, monospace; }
+.lensbar .tag { grid-column: 3 / 6; grid-row: 1; justify-self: end; color: var(--decoded); font-size: 11px; }
+.lensbar .end { color: var(--dim); font: 11px/1.25 ui-monospace, monospace; white-space: nowrap; }
+.lensbar .end b { display: block; color: var(--text); font-weight: 600; }
+.lensbar #lens-tele { text-align: right; }
+.lensbar .end, .lensbar input { grid-row: 2; }
+.lensbar #lens-wide { grid-column: 1; }
+.lensbar #lens-tele { grid-column: 5; }
+.lensbar .b { grid-row: 2; min-width: 0; padding: 3px 9px; }
+.lensbar #zoom-w { grid-column: 2; margin-right: 8px; }
+.lensbar #zoom-t { grid-column: 4; margin-left: 8px; }
+.lensbar input { grid-column: 3; min-width: 0; margin: 0; accent-color: var(--wired); cursor: pointer; }
+.lensbar input:disabled { opacity: .4; cursor: not-allowed; }
+/* too narrow for the two lists on one line: the camera's list with its firmware beside it, or under it where it does not
+   fit, then the lens's list and its zoom */
+@media (max-width: 880px) {
+  .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+  .head h1 { display: contents; }
+  .head > div { order: 1; max-width: 100%; }
+  .head #lens { order: 2; max-width: 100%; }
+  .head .lensbar { order: 3; margin-left: auto; }
+}
 /* camera body */
 .cam { background: linear-gradient(#323539, var(--body)); border-radius: 28px 28px 18px 18px; padding: 14px 18px 18px;
        box-shadow: 0 8px 30px #0008, inset 0 1px 0 #ffffff14; }

@@ -460,6 +460,7 @@ export async function openSession(o = {}) {
   const { LENS_MOUNT } = await import('../src/lab/camapp.mjs');
   const { applySceneChange, defaultScene, mountLens } = await import('../src/lab/scene.mjs');
   const { lensOf } = await import('../src/lab/lenses.mjs');
+  const { ZOOM_DIRS } = await import('../src/lab/zoomdrv.mjs');
   const { HAS_TOUCH } = await import('../src/lab/display.mjs');
   const { BODY_ALIASES } = await import('../src/lab/playui.mjs');
   const { STORAGE } = await import('../src/lab/storage.mjs');
@@ -562,7 +563,8 @@ export async function openSession(o = {}) {
   for (const st of planned) {
     if (st.kind === 'restart' || st.kind === 'power') sc = null;
     if (st.kind !== 'scene') continue;
-    const { liveview: _, ...change } = st.change;
+    const { liveview: _, zoom_drive = 0, ...change } = st.change;
+    if (!ZOOM_DIRS.includes(zoom_drive)) throw new TokenError(`${st.text}: scene: zoom_drive ${JSON.stringify(zoom_drive)}: 1 (tele), -1 (wide) or 0 (stop)`);
     try { sc = applySceneChange(sc ?? newScene(), change); } catch (e) { if (e instanceof RangeError) throw new TokenError(`${st.text}: ${e.message}`); throw e; }
   }
   const pairs = (list, what) => (list ?? []).map((item) => {

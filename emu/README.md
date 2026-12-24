@@ -261,6 +261,15 @@ Labs' reviews, a user's own Lumix 12-60 F3.5-5.6 and M.Zuiko 150-600), else the 
 interpolated between, which the panel marks "(estimated)". The camera's exposure plan follows them: on E118 at EV 7 the
 12-50 opens to F3.5 at 12 mm, F5.1 at 25 mm and F6.3 at 50 mm, the ISO making up the difference.
 
+The zoom control above the camera, at its right end, is the lens's own and not a control of the body: a slider between
+the lens's shortest and longest focal lengths, with its widest aperture under each. It is a second view of the scene
+panel's focal length, so a move of either shows on both, and the first move starts the scene as the panel's does. A
+prime has one focal length and its control is off. With no lens asked for the slider runs over the scene's free range,
+8 to 150 mm, with no apertures. A power zoom (the 12-50 EZ, the 14-42 EZ, the Lumix PZ 14-42 and PZ 45-175) also has its
+lever, W and T at the slider's ends: the lens zooms while one is held, 2 s from end to end (S-ZOOMDRV; the speed is
+assumed). On the TG-5 and TG-7 W and T are the camera's own zoom keys: the firmware gets each press, and the built-in
+lens zooms from the shooting screens only, not at the date prompt a session may start with, in the menu or in playback.
+
 With a lens asked for, the aperture control works as the camera's:
 
 - In the scene's auto the exposure is the camera's plan, whatever the camera's mode, so the control is off on 'auto' and
@@ -270,8 +279,10 @@ With a lens asked for, the aperture control works as the camera's:
   use, in the read-out, is that value held to the lens's widest at each focal length: F3.5 chosen at 12 mm follows the
   widest, F5.6 chosen at 60 mm stays F5.6 back at 12 mm.
 
-A body with a built-in lens (the TG-5, TG-7) has no mount: the option does nothing there. In auto, with a lens asked for
-or not, the panel writes the shutter time and the ISO as the camera's screen does (1/250, not 1/259).
+A body with a built-in lens (the TG-5, TG-7) has no mount: the option does nothing there, and the page has that lens,
+4.5-18 mm at the firmware's own 21 zoom steps, starting at the wide end. Its widest apertures are the maker's, F2.0 and
+F4.9, estimated between. The zoom shows in the scene's live view, on the camera's screen (x1.0 to x4.0), in its exposure
+and in a picture's focal length (`docs/model-survey.md` finding 168). In auto, with a lens asked for or not, the panel writes the shutter time and the ISO as the camera's screen does (1/250, not 1/259).
 
 **The camera application.** Every play session runs the firmware's camera application (CA_MAIN) natively (S-CAMAPP,
 `src/lab/camapp.mjs`, `docs/om1-shutter-spec.md` section 7). It takes the GUI from power-on to its own screen (on the
@@ -1643,7 +1654,7 @@ token's start comments out the rest of the line.
 | `touch:X,Y[:MS]` | a tap at the pixel of the display shown: down, MS (150) ms, up, then the settle; a long MS is a long press. The record's `gestures` are the ones HFW made of it (E143: `PRESS`, `CLICK`; after 1200 ms `PRESS`, `LIFTOFF`) |
 | `touch:X,Y-X2,Y2[:MS]` | a drag: down, a move every 50 ms along the line for MS (300) ms, up, then the settle |
 | `touch:down:X,Y`, `touch:move:X,Y`, `touch:up:X,Y` | one edge or move, with no lab time of its own |
-| `scene:on`, `scene:off`, `scene:KEY=VALUE[,KEY=VALUE]` | the scene before the lens (S-SCENE), the page's scene panel: its live view on or off, and its fields (`preset=moving`, `ev=3`, `shutter_s=1/125`, `af_point=X/Y`, `layer.0.speed=2`, `liveview=1`). A `shot:` after `scene:on` is the live view |
+| `scene:on`, `scene:off`, `scene:KEY=VALUE[,KEY=VALUE]` | the scene before the lens (S-SCENE), the page's scene panel: its live view on or off, and its fields (`preset=moving`, `ev=3`, `shutter_s=1/125`, `af_point=X/Y`, `layer.0.speed=2`, `liveview=1`); `zoom_drive=1`, `-1` and `0` press a power zoom's lever toward T or W and let it go. A `shot:` after `scene:on` is the live view |
 | `usb:plug`, `usb:unplug` | the USB cable (S-USBCABLE; E143, E146, E147). A session starts with it out |
 | `hdmi:plug`, `hdmi:unplug` | the HDMI cable (`--hdmi on`) |
 | `wait:MS`, and play's own tokens `WAIT:MS`, `WAIT_UNTIL:NS`, `EV:...`, `SET:id=v`, `GET:id`, `CLOCK:...`, `XCALL:...`, `WINDOWS[:...]`, `OPEN`, `CLOSE`, `INTC`, `VSC`, `B2`, `EYE`, `STORE` | lab time; play's tokens as play takes them (EV, SET, CLOCK, XCALL, OPEN and CLOSE are harness inputs a camera cannot get: the summary lists them) |
@@ -2083,6 +2094,7 @@ firmware the run warns and skips that rule. `--explain N` prints what each firmw
 | `node emu/test/test_tools.mjs [--units] [--session]` | also in both suites above: the scripted session's stack captures, dumps, breaks at hooked pcs, calls at a breakpoint's stop, `--a15`, `--device` and `--osd-errors`: the tokens, the route's stack words and the machine's CPU context firmware-free; through `bin/session.mjs` on E143 (and E118 for `--osd-errors`), and on E147 with `OM_EMU_MODEL=E147` (Scripted sessions) | the firmware for `--session` (E143's and E118's; E147's) |
 | `node emu/test/test_orient.mjs [--session]` (`OM_EMU_MODEL=E146` for that body) | in `bin/test.mjs` (E146 in a process of its own): the session's `tilt:` token; takepic's store of PER_ROTATE's getter and the EXIF set's read of it by their bytes on E143, E146 and E147; S2 at roll 52 and -52 by default (PER_ROTATE: Orientation 8 and 6) and with `--rotate off` (1) | the firmware (E143's; E146's) |
 | `node emu/test/test_nocard.mjs [--units] [--session]` | also in both suites above (E147 in a process of its own): the session's `card:out` / `card:in` tokens; a start with the first slot empty (no insertion request, the media status word NOT_PRESENT, "No Card" on the shooting screen), the card put in (OK) and taken out (NOT_PRESENT, the screen the card-less start's), a power cycle with the slot still empty, and `--no-card` through `host/session.mjs` with no poke, its logs' `card_out` record and `--replay` of a session that started card-less (control: the record dropped, the card in); `OM_EMU_MODEL` picks the body | the firmware for `--session` |
+| `node emu/test/test_zoom.mjs [--units] [--session] [--manual] [--builtin] [--native]` | also in `bin/test.mjs`, its units in `bin/test-pure.mjs`: the zoom motor S-ZOOMDRV: the four power zooms, the motor's run, the built-in lens on made-up steps; on E118 the 12-50's lever held, let go, run to either end, stopped by a focal length set by hand, and refused with the 12-40; on E145, E129 and E132 the camera's zoom keys, the firmware's focal length getter at each of the 21 steps, a picture's focal length, the exposure plan and the live view at either end; on E143 the plan after a zoom of the native lens; each session's log replayed | nothing for the units; the firmware for the sessions |
 | `node emu/test/test_webkeys.mjs [--units] [--browser]` | the units also in both suites above: who gets a key (`web/ui.mjs` `keyOwner`, every kind of control, the focus from the mouse and from the keyboard), where the focus came from, every button's name on both pages (control: the glyph buttons, nameless in the markup). `--browser`, also in `bin/test.mjs`: the node player on E143 in headless Chrome with real key and mouse events, what the page posts: a slider's keys and a click on the monitor and on INFO giving them back, a menu, Tab to MENU and Enter, Tab to Pause and Space, Pause clicked and then Space (the shutter), Esc, a held Enter, `element.click()`, the names Chrome computes, the monitor's right, Ctrl and left click, and the page's `?selftest=1` | the units: nothing; `--browser`: the E143 firmware and Chrome |
 | `node emu/test/test_sessionlog.mjs [--units] [--browser play\|web]` | also in `bin/test.mjs`, its units in `bin/test-pure.mjs`: a session saved as a file (`src/lab/sessionfile.mjs`): the options in it, what it discloses, the refusals, `/api/session-log`, both pages' buttons; on E143 in headless Chrome, from play.html and from index.html, a session with the menu, the ISO, the live view and S2 saved with the button while it runs, and `play.mjs --replay` of it ending on the page's frame, refused on E146 | nothing for `--units`; Chrome and the firmware (index.html: the `.BIN` from `$OM_BIN`, `$OM_FW_DIR` or `fw/`) |
 | `node emu/test/test_cardkeep.mjs [--host] [--browser]` (`OM_EMU_MODEL`, E143 by default) | the units also in both suites above: the kept card's policy, with a save cut after each of its OPFS calls; in `bin/test.mjs` too, `--host`: a picture, the server killed, a second picture and a lens change at once, a restart that finds both; `--browser`: a picture and a reload of the page in Chrome; controls: `--card off`, `OM_EMU_CARD=off`, `card=0` and a replay are blank and leave the file (`docs/hle-gaps/4.8.md` 4.8.44) | nothing for the units; the body's firmware; Chrome for `--browser` |

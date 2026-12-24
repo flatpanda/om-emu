@@ -1669,6 +1669,17 @@ if (take("the page's lens part")) {
   [...pu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += pu.bad.length + (r.status === 0 ? 0 : 1);
 }
+// the zoom motor (test_zoom.mjs): its units here; E118 with the 12-50 and with the 12-40, and the TG-7 and TG-5 with their
+// built-in lens and zoom keys, E143 with the 12-50 on the native lens, a process each
+if (take("the zoom motor")) {
+  const { zoomUnits, SESSIONS } = await import('../test/test_zoom.mjs');
+  const rRuns = Promise.all(SESSIONS.map(([flag, model, lens = '']) =>
+    spawnPool(process.execPath, [new URL('../test/test_zoom.mjs', import.meta.url).pathname, flag], { env: { ...process.env, OM_EMU_MODEL: model, OM_EMU_LENS_MODEL: lens } })));
+  const zu = await zoomUnits(), runs = await rRuns, failed = runs.filter((r) => r.status !== 0);
+  console.log(`the zoom motor: units ${zu.checks - zu.bad.length}/${zu.checks}; E118, E145, E129, E132, E143 ${failed.length ? 'FAILED' : 'ok'}`);
+  [...zu.bad, ...failed.flatMap((r) => (r.stdout + r.stderr).trim().split('\n').map((l) => l.trim()))].forEach((x) => console.log('  ', x));
+  bad += zu.bad.length + failed.length;
+}
 // who gets a key on the page, the focused control or the camera (test_webkeys.mjs): its units here, and the node player on
 // E143 with its page in Chrome, real keys and clicks and the page's own self-test, in a process of its own
 if (take("the page's keys")) {

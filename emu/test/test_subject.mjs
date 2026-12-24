@@ -45,7 +45,7 @@ import { transformOf, toMdet, corners } from '../src/lab/subject.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
 // the rider alone, held still at its preset's distance (8 m), in focus
-const riderScene = (speed = 0) => {
+export const riderScene = (speed = 0) => {
   const s = SC.applySceneChange(SC.defaultScene(), { preset: 'moving', layer: { index: 1, speed } });
   s.layers = s.layers.filter((l) => l.pattern === 'rider');
   return s;
@@ -70,7 +70,7 @@ const MONITOR_POSITION = 0x6035e87c, FRAME_MODE = 0xa3209010, FRAME_MIRROR = 0x8
 // S-SCENE's boxes (fractions of its 4:3 frame) on output dev's panel, where H-REQ's request shows the frame: the
 // application's own 4:3 area (src/lab/lvarea.mjs; X, test/test_lvarea.mjs)
 const AREA = { tft: [[800, 600], [50, 0]], evf: [[1440, 1080], [80, 4]] };
-const onPanel = (box, dev) => box.map((u, i) => AREA[dev][1][i % 2] + u * AREA[dev][0][i % 2]);
+export const onPanel = (box, dev) => box.map((u, i) => AREA[dev][1][i % 2] + u * AREA[dev][0][i % 2]);
 const mirrored = (b) => [PANEL_W - b[2], b[1], PANEL_W - b[0], b[3]];
 
 // The bounding box [x0, y0, x1, y1] (pixels, x1 / y1 exclusive) of the rider renderFrame draws: its pixels brighter
@@ -138,7 +138,7 @@ function edgeCover(png, box, rgb, tol = 4, clip = [50, 0, 850, 600]) {
   return edgeCoverBy(is, box, tol, clip);
 }
 // The same over a predicate is(x, y): the pixel is the frame's
-function edgeCoverBy(is, box, tol = 4, clip = [50, 0, 850, 600]) {
+export function edgeCoverBy(is, box, tol = 4, clip = [50, 0, 850, 600]) {
   const b = [Math.max(box[0], clip[0]), Math.max(box[1], clip[1]), Math.min(box[2], clip[2]), Math.min(box[3], clip[3])].map(Math.round);
   const band = (fixed, along, vertical) => {
     let hit = 0, n = 0;

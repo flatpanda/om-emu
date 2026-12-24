@@ -55,7 +55,7 @@ import { PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_
 import { imageBase, funcMovie, movieSecond, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
-  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, MOVIE_LEFT_E143, movieLeft, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
+  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
 import { imageView, ImageRangeError } from '../src/fw/image.mjs';
@@ -763,6 +763,18 @@ const MOVIE_FRAMES_FOUND = {
 const MOVIE_LEFT_FOUND = { E143: MOVIE_LEFT_E143,
   E146: { rec_at: 743, rec: 3, second: 0x5042D7F0, record: 0xA32E2444, words: [0xA32E9DC0, 0xA32E9DC4] },
   E147: { rec_at: 743, rec: 3, second: 0x5043BAFD, record: 0xA32E1704, words: [0xA32E8DEC, 0xA32E8DF0] } };
+// MDET_DL and the subject frames (subject, mdet; src/fw/facts.mjs mdetFacts; docs/hle-gaps/4.6.md 4.6.31): E143's rule
+// gives the MODELS entry back (but subject.face_mode, which nothing reads), E146's and E147's parts that differ from it
+// or that the map does not give as found (D; X: the session of test_mdetmk2.mjs runs on them)
+const MDET_PARTS = (S, M) => ({ setting: S.setting, table: S.table, active: S.active, aspect: S.aspect, kinds: M.kinds, start: M.api.start, end: M.api.end, offer: M.api.offer, record: M.record,
+  fn: M.post.fn, slot: M.post.slot, result: M.result, mask: M.take.mask, laf_sources: M.take.laf_sources, callback: M.dml.callback, done: M.dml_done[0], writer: M.table_writer });
+const MDET_FOUND = {
+  E146: { setting: 0x1E71, table: { main: [0xA33B0141, 0xA33B0142], part: [0xA33B015A, 0xA33B015C], count: 0xA33B0174, list: 0xA33B0176, max: 8, size: 24 }, active: 0xA33B0284, aspect: [0xA33A8875, 0xA33A8876],
+    kinds: 6, start: 0x50814F58, end: 0x50815056, offer: 0x50815294, record: { size: 112, buff_id: 4, w: 6, h: 8, movie: 13, zoom: 32, aspect: 34, tail: [[108, 0x62A6C390, 1], [109, 0x62A6C4C6, null]] },
+    fn: 0x50818609, slot: 0xA33A5CC4, result: { word: 0xA33A6CA4, records: 0xA33A6CA8, count: 8, size: 42, body: 2, parts: [12, 22, 32] }, mask: 0x550, laf_sources: 0x510, callback: 0x5081DFD3, done: 0x6004370E, writer: 0x508494F7 },
+  E147: { setting: 0x1E71, table: { main: [0xA33AC395, 0xA33AC396], part: [0xA33AC3AE, 0xA33AC3B0], count: 0xA33AC3C8, list: 0xA33AC3CA, max: 8, size: 24 }, active: 0xA33AC4D8, aspect: [0xA33A4A01, 0xA33A4A02],
+    kinds: 6, start: 0x5081F18F, end: 0x5081F28D, offer: 0x5081F4CB, record: { size: 112, buff_id: 4, w: 6, h: 8, movie: 13, zoom: 32, aspect: 34, tail: [[108, 0x62A6A0E4, 1], [109, 0x62A6A21A, null]] },
+    fn: 0x508208DE, slot: 0xA33A1C18, result: { word: 0xA33A2BF8, records: 0xA33A2BFC, count: 8, size: 42, body: 2, parts: [12, 22, 32] }, mask: 0x550, laf_sources: 0x510, callback: 0x508254BA, done: 0x60043680, writer: 0x50851AF4 } };
 // TAKE's exposure for a still's record (take_exposure; src/fw/facts.mjs takeExposure) where recFile reads: E143's as
 // S-EXIFPRM gives it, E146's and E147's as read in their code by hand (D, 2026-11-14: StlRdy1's call of the ring's
 // getter E146 0x503bb6f1 / E147 0x503c597f, `udfu01 96,d0`, and of the fill with the record alone, E146 0x503bfe9c /
@@ -2044,6 +2056,35 @@ export function factsTests() {
         : [refused(0x5045107e, 0x65, /the request's kind 0x50451069 is neither a getter nor 100 where 0x50451166 answers 0/),
           refused(0x50451153, 0x0e, /the kind function's answer at 0x50451150 is not a halfword of 12-byte rows/), refused(0x5044ff8c, 0x63, /the count's increment at 0x5044ff78 does not give 1 for every kind but 100/)];
       ok(got.every((r) => r === true), `movieFrames (${code}): ${code === 'E143' ? 'the set-up\'s +28 read elsewhere and the start\'s other post' : 'the kind function\'s other answer, its rows and the increment\'s kind'} refused: ${got.join(', ')}`);
+    }
+    // MDET_DL and the subject frames (subject, mdet; src/fw/facts.mjs mdetFacts) on the same bodies
+    if (code === 'E143' && placed?.mdet) {
+      const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+      const { face_mode, ...subject } = MODELS.E143.subject;
+      ok(same(sorted(placed.subject), sorted(subject)) && same(sorted(placed.mdet), sorted(MODELS.E143.mdet)), `E143: mdetFacts gives the MODELS entry back: ${hx(placed.subject)} ${hx(placed.mdet)}`);
+      // and refuses a form it does not know: the setting's read into another register's test, the poster's caller of
+      // kind 1 handing it another kind, and the offer's record copied without its loop
+      const refused = (o, v, re) => {
+        const m = run.slice();
+        m[o - 0x50000000] = v;
+        try { mdetFacts(m, at); return 'read'; } catch (e) { return re.test(e.message) || e.message; }
+      };
+      const setting = refused(MDET_E143.setting, 0x2d, /TAKE's read of the setting at .* is not E143's form/), post = refused(MDET_E143.post_fn, 0xfd, /the poster's post at .* is not E143's form/);
+      let loop = MDET_E143.api.offer - 0x50000000;
+      while (!(run[loop] === 0x85 && run[loop + 2] === 0xdb)) loop++;
+      const copy = refused(0x50000000 + loop, 0x84, /no copy of the offer's record/);
+      ok(setting === true && post === true && copy === true, `mdetFacts: the setting's other read, another post and the record's other copy refused: ${setting}, ${post}, ${copy}`);
+    } else if (PORTS[code]) {
+      ok(MDET_FOUND[code] ? placed?.mdet && placed.subject && same(MDET_PARTS(placed.subject, placed.mdet), MDET_FOUND[code]) : !placed?.mdet && !placed?.subject,
+        `${code}: subject and mdet ${placed?.mdet ? hx(MDET_PARTS(placed.subject, placed.mdet)) : 'none'}, found ${hx(MDET_FOUND[code] ?? 'none')}`);
+    }
+    // E147's packer with +108's compare another value (0x503ae436: cmp 1,d1 -> cmp 2,d1)
+    if (code === 'E147' && placed?.mdet) {
+      const m = run.slice();
+      m[0x3ae437] = 2;
+      let got = 'read';
+      try { mdetFacts(m, at); } catch (e) { got = /the packer's end at 0x503ae426 is not E143's form/.test(e.message) || e.message; }
+      ok(got === true, `mdetFacts (E147): the record's packer with another compare refused: ${got}`);
     }
     // the movie's time left counted down (movie_left, src/fw/facts.mjs movieLeft) on the same bodies, none on the others
     if (code === 'E143' || PORTS[code]) ok(same(placed?.movie_left, MOVIE_LEFT_FOUND[code]), `${code}: movie_left ${hx(placed?.movie_left ?? placed)}, found ${hx(MOVIE_LEFT_FOUND[code] ?? 'none')}`);

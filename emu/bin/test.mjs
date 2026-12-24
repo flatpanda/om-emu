@@ -2118,6 +2118,17 @@ if (take("MDET_DL with S-DML, S-PDT and S-EMS1")) {
   [...du.bad, ...pu.bad, ...eu.bad, ...ms.bad].forEach((x) => console.log('  ', x));
   bad += du.bad.length + pu.bad.length + eu.bad.length + ms.bad.length;
 }
+// subject detection on E146 and E147 (docs/hle-gaps/4.6.md 4.6.31), each in a process of its own: the panel's dial and
+// a button through every kind and OFF, the frame on the rider, S1, S2 and MENU after it; the control, MDET not started
+if (take("subject detection on E146 and E147")) {
+  const rs = await Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_mdetmk2.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  console.log(`subject detection on E146 and E147: ${rs.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  rs.filter(([, rc]) => rc !== 0).forEach(([m, , lines]) => lines.forEach((l) => console.log(`   ${m}: ${l.trim()}`)));
+  bad += rs.filter(([, rc]) => rc !== 0).length;
+}
 // the A53's ISC node-4 service (S-A53ISC, not wired) against the exchanges recorded in the QEMU oracle
 if (take("the A53's ISC node-4 service (S-A53ISC)")) {
   const { a53iscUnits } = await import('../test/test_a53isc.mjs');

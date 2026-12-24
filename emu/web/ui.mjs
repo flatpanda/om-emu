@@ -988,8 +988,8 @@ export function createPlayerUI(host) {
     if (SESSION.hdmi !== 'on') text = `no HDMI port in this session: ${host.hdmiHow}`;
     else if (!port) text = LIVE.has(s.phase) ? `no HDMI port on ${mod && mod.model ? mod.model : 'this body'} in the lab (src/fw/models.mjs hdmi)` : `no session (${s.phase})`;
     else text = `cable ${port.cable} · DDC reads ${port.ddc_reads} · the driver's EDID state ${port.edid_state}` + (port.open ? ` · the HDMI output open (format ${port.open.format}, ${port.open.vtotal} lines of ${port.open.line_ns} ns; S-OUTDEV)` : '') + (port.cable === 'in' ? ` · Unplug: ${UNPLUG_WHY}` : '');
-    plug.disabled = !port || port.cable === 'in' || !LIVE.has(s.phase);
-    un.disabled = !port || port.cable !== 'in' || !LIVE.has(s.phase);
+    const cable = port && LIVE.has(s.phase) ? port.cable : null;
+    offer([['hdmi-plug', cable !== null && cable !== 'in'], ['hdmi-unplug', cable === 'in']]);
     plug.title = port ? 'S-HDMISINK: a 1080p60 sink with the lab\'s EDID on the port; the firmware takes the hot-plug interrupt and reads the EDID over the DDC itself' : text;
     un.title = port ? UNPLUG_WHY : text;
     $('hdmi-state').textContent = text;
@@ -1003,13 +1003,30 @@ export function createPlayerUI(host) {
     const n = s.camapp ? s.camapp.card_images : null;
     if ($('cardpanel').open && n != null && n !== cardImages) { cardImages = n; cardRefresh(); }
   }
+  // One row's buttons, [id, whether it can be pressed now]. Chrome moves the focus off a button that is disabled, to the
+  // body, where the next Space is the shutter: with the focus from the keyboard, it goes to the row's other button, or
+  // where that is off too (an input under way, no session) the button stays focusable, its presses ignored (onPress)
+  function offer(row) {
+    for (const [id, on] of row) if (on) { $(id).disabled = false; $(id).removeAttribute('aria-disabled'); }
+    for (const [id, on] of row) {
+      if (on) continue;
+      const b = $(id), keep = b === document.activeElement && focusOrigin.byKey(), other = keep && row.find(([, x]) => x);
+      if (keep && !other) { b.setAttribute('aria-disabled', 'true'); continue; }
+      if (other) $(other[0]).focus();
+      b.disabled = true;
+      b.removeAttribute('aria-disabled');
+    }
+  }
+  const onPress = (id, fn) => { $(id).onclick = () => { if ($(id).getAttribute('aria-disabled') !== 'true') fn(); }; };
   // the USB and second-slot rows; read when the panel opens, after their inputs, and again when a session starts to run
   // with the panel open (a restart starts with the cable out)
   function showPortRows(s) {
     const live = LIVE.has(s.phase), rows = portRows(PORTS, live);
     if (live && !portsLive && $('cardpanel').open) portsRefresh();
     portsLive = live;
-    for (const [id, on] of [['usb-plug', rows.usb.plug], ['usb-unplug', rows.usb.unplug], ['card2-remove', rows.card2.remove], ['card2-insert', rows.card2.insert], ['card2-size', rows.card2.size]]) $(id).disabled = !on || portBusy;
+    offer([['usb-plug', rows.usb.plug && !portBusy], ['usb-unplug', rows.usb.unplug && !portBusy]]);
+    offer([['card2-remove', rows.card2.remove && !portBusy], ['card2-insert', rows.card2.insert && !portBusy]]);
+    $('card2-size').disabled = !rows.card2.size || portBusy;
     $('usb-state').textContent = rows.usb.text; $('card2-state').textContent = rows.card2.text;
   }
   async function portsRefresh() {
@@ -1028,8 +1045,7 @@ export function createPlayerUI(host) {
   }
   function showCardButtons(s) {
     const slot = CARD && CARD.slot, live = LIVE.has(s.phase);
-    $('card-remove').disabled = !(slot && slot.session && slot.present && live);
-    $('card-insert').disabled = !(slot && slot.session && !slot.present && live);
+    offer([['card-remove', !!(slot && slot.session && slot.present && live)], ['card-insert', !!(slot && slot.session && !slot.present && live)]]);
   }
   // GET /api/card: the card's document, then the list and the thumbnails; one read at a time (a call meanwhile reads
   // again after it)
@@ -1100,9 +1116,9 @@ export function createPlayerUI(host) {
   }
   // ---- the session and the screen as files (GET /api/session-log: made between the lab's steps, the session goes on)
   $('save-note').textContent = SAVE_NOTE;
-  $('save-session').onclick = async () => {
+  onPress('save-session', async () => {
     const say = (t) => { $('save-state').textContent = t; };
-    $('save-session').disabled = true;
+    offer([['save-session', false]]);
     say('saving the session…');
     try {
       const r = await host.api('/api/session-log'), blob = await r.blob(), d = JSON.parse(await blob.text());
@@ -1110,8 +1126,8 @@ export function createPlayerUI(host) {
       const name = saveName('session', d.model, 'json');
       download(blob, name);
       say(savedText(d, name));
-    } catch (e) { say(`the session was not saved: ${e.message}`); } finally { $('save-session').disabled = false; }
-  };
+    } catch (e) { say(`the session was not saved: ${e.message}`); } finally { offer([['save-session', true]]); }
+  });
   $('save-screen').onclick = () => {
     if (!frameSeq) { $('save-state').textContent = 'no screen to save yet'; return; }
     const name = saveName('screen', host.getModel()?.model ?? 'camera', 'png');
@@ -1119,19 +1135,19 @@ export function createPlayerUI(host) {
   };
   // the card input (S-MEDIA), then the card read again; the lab's refusal (another body, a busy media layer) is noted
   async function cardInput(action) {
-    $('card-remove').disabled = $('card-insert').disabled = true;
+    offer([['card-remove', false], ['card-insert', false]]);
     const res = await sendWait({ type: 'card', action });
     if (res && res.error) note('refused: ' + res.error);
     await cardRefresh();
   }
-  $('hdmi-plug').onclick = () => send({ type: 'hdmi', action: 'plug' });
-  $('hdmi-unplug').onclick = () => send({ type: 'hdmi', action: 'unplug' });       // the transmitter's side A-HDMI-1
-  $('usb-plug').onclick = () => portInput({ type: 'usb', action: 'plug' });
-  $('usb-unplug').onclick = () => portInput({ type: 'usb', action: 'unplug' });
-  $('card2-remove').onclick = () => portInput({ type: 'card', action: 'remove', slot: 2 });
-  $('card2-insert').onclick = () => portInput({ type: 'card', action: 'insert', slot: 2, ...(portRows(PORTS, true).card2.size ? { size: Number($('card2-size').value) } : {}) });
-  $('card-remove').onclick = () => cardInput('remove');
-  $('card-insert').onclick = () => cardInput('insert');
+  onPress('hdmi-plug', () => send({ type: 'hdmi', action: 'plug' }));
+  onPress('hdmi-unplug', () => send({ type: 'hdmi', action: 'unplug' }));       // the transmitter's side A-HDMI-1
+  onPress('usb-plug', () => portInput({ type: 'usb', action: 'plug' }));
+  onPress('usb-unplug', () => portInput({ type: 'usb', action: 'unplug' }));
+  onPress('card2-remove', () => portInput({ type: 'card', action: 'remove', slot: 2 }));
+  onPress('card2-insert', () => portInput({ type: 'card', action: 'insert', slot: 2, ...(portRows(PORTS, true).card2.size ? { size: Number($('card2-size').value) } : {}) }));
+  onPress('card-remove', () => cardInput('remove'));
+  onPress('card-insert', () => cardInput('insert'));
   $('card-read').onclick = () => cardRefresh();
   for (const id of ['tilt-roll', 'tilt-pitch']) {
     $(id).addEventListener('input', () => { $(id + '-v').textContent = $(id).value + '°'; });

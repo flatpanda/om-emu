@@ -9,8 +9,8 @@
 //   webkeysBrowser (firmware E143 and Chrome): the node player with its page in headless Chrome, driven with real key and
 //     mouse events, what the page posts read at its fetch: a slider's keys and a click on the monitor and on INFO giving
 //     them back (control: without that click the arrow stays the slider's); a menu open, and shut again; Tab to MENU and Enter; Tab
-//     to Pause and Space; Pause clicked with the mouse, then M and Space (the shutter, where :focus-visible says button);
-//     Escape; a held Enter; element.click() and Shift+Space on MENU; the accessible names Chrome computes; the monitor's
+//     to Pause and Space; Tab to Save session and to the USB cable's buttons and Space, which keep the
+//     focus; Pause clicked with the mouse, then M and Space (the shutter, where :focus-visible says button); Escape; a held Enter; element.click() and Shift+Space on MENU; the accessible names Chrome computes; the monitor's
 //     right, Ctrl and left click; then the page's own ?selftest=1
 //   node emu/test/test_webkeys.mjs [--units] [--browser]
 import fs from 'node:fs';
@@ -205,6 +205,34 @@ export async function webkeysBrowser() {
     ok(await p.ev(`document.getElementById('scene').open`) && !(await sent()).length, 'Enter on the Scene summary opens it and sends nothing');
     await tap('Escape'); await tap('Enter');
     is(await sent(), press('ok'), 'Escape, then Enter is OK');
+    await settled();
+
+    // buttons that work for a while, or that their own press turns off: the focus stays in the row, not on the body
+    // (where Space is the shutter)
+    ok(await tabTo('save-session'), 'Tab reaches Save session');
+    await tap('Space'); await tap('Space');
+    await p.ev(`new Promise((r) => { const e = document.getElementById('save-state'), t = setInterval(() => { if (!/^saving/.test(e.textContent)) { clearInterval(t); r(e.textContent); } }, 50); })`);
+    ok(await focused() === 'save-session', `Save session keeps the focus: ${await focused()}`);
+    await tap('Space');
+    is(await sent(), [], 'Space on Save session, while it works and after');
+    await p.ev(`document.getElementById('cardpanel').open = true; 0`);
+    const usb = (id) => p.ev(`new Promise((r) => { const e = document.getElementById('${id}'), t0 = Date.now(), t = setInterval(() => { if ((!e.disabled && e.getAttribute('aria-disabled') !== 'true') || Date.now() - t0 > 30000) { clearInterval(t); r(document.activeElement.id || document.activeElement.tagName); } }, 50); })`);
+    await usb('usb-plug');
+    ok(await tabTo('usb-plug'), 'Tab reaches USB Plug in');
+    await tap('Space'); await tap('Space');
+    const at1 = await usb('usb-unplug');
+    is(await sent(), ['usb plug'], 'Space on Plug in, and again while it works');
+    ok(at1 === 'usb-unplug', `the focus goes to Unplug: ${at1}`);
+    await tap('Space');
+    const at2 = await usb('usb-plug');
+    is(await sent(), ['usb unplug'], 'Space there');
+    ok(at2 === 'usb-plug', `and back to Plug in: ${at2}`);
+    await settled();
+    await click('#usb-plug'); await usb('usb-unplug'); await sent();
+    await tap('Space');
+    is(await sent(), press('s2'), 'control: Plug in clicked with the mouse, then Space is the shutter');
+    await click('#usb-unplug'); await usb('usb-plug'); await sent();
+    await p.ev(`document.getElementById('cardpanel').open = false; 0`);
     await settled();
 
     // the mouse on a page button: Space stays the shutter, also after another key

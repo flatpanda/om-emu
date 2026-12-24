@@ -1874,19 +1874,20 @@ if (take("the eye switch on the E144 family")) {
   fails.forEach((x) => console.log('  ', x));
   bad += eu.bad.length;
 }
-// the eye sensor / LV switch in playback (test_eyeplay.mjs; docs/hle-gaps/4.9.md 4.9.10): each body with
-// an EVF in a process of its own
-if (take("the eye switch in playback")) {
-  const { EYEPLAY_BODIES } = await import('../test/test_eyeplay.mjs');
+// the eye sensor / LV switch in playback and while recording (test_eyeplay.mjs; docs/hle-gaps/4.9.md 4.9.10): its units
+// here, each body with an EVF in a process of its own
+if (take("the eye switch in playback and REC")) {
+  const { eyeplayUnits, EYEPLAY_BODIES } = await import('../test/test_eyeplay.mjs');
   const runs = EYEPLAY_BODIES.map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_eyeplay.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
-  const out = [], fails = [];
+  const eu = await eyeplayUnits(), out = [], fails = [...eu.bad];
   for (const [m, run] of runs) {
     const r = await run;
     out.push(`${m} ${r.status === 0 ? 'ok' : 'FAILED'}`);
     if (r.status !== 0) { bad += 1; fails.push(...(r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)); }
   }
-  console.log(`the eye switch in playback: ${out.join(', ')}`);
+  console.log(`the eye switch in playback and REC: units ${eu.checks - eu.bad.length}/${eu.checks}; ${out.join(', ')}`);
   fails.forEach((x) => console.log('  ', x));
+  bad += eu.bad.length;
 }
 // S-LENS's attach and valid flags in the body's own words (test_lensflags.mjs; docs/hle-gaps/4.4.md 4.4.8): its units
 // here, E118, E120 and E122 each in a process of its own

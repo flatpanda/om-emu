@@ -28,7 +28,7 @@ import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
 import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, heapBlocks, caTouchEvent } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
-import { TAKE_FILLS_E143, valueAt } from '../fw/facts-const.mjs';
+import { GUI_TOUCH_E143, TAKE_FILLS_E143, valueAt } from '../fw/facts-const.mjs';
 import * as D from './display.mjs';
 import * as IRQ from './irq.mjs';
 import * as K from './kernel.mjs';
@@ -51,7 +51,7 @@ import { SettingsIds } from './settings_ids.mjs';
 import * as SC from './scene.mjs';
 import * as LV from './lvarea.mjs';
 import { combineFrames } from './multiexp.mjs';
-import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_LEGACY_SCP } from './camapp.mjs';
+import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue } from './camapp.mjs';
 import { MecCount, STATE_WRITE } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
@@ -403,15 +403,15 @@ export const TP_OPEN = A(0x501E40DA), TP_MASK = A(0x501E41D1);
 // touchQueue, which also places TP_FLAG), none on a build without a touch task
 const TOUCH_QUEUE = isUnmapped(TOUCH_TASK) ? null : fact('touch_task', TOUCH_TASK_QUEUE_E143);
 const HFW_CALLBACK = A(0x50B76E60), TP_MASK_ALL = 0x11F1;
-// A-TPMASK-1's mask of the rebuilt TFT shooting screen: E143's TP_MASK_ALL, or the body's own (src/fw/models.mjs
-// tp_mask_shooting: E118's 0x1f1, which has no 0x1000 gesture; the evidence there)
-const TP_MASK_SHOOTING = MODEL_INFO.tp_mask_shooting ?? TP_MASK_ALL;
+// A-TPMASK-1's mask of the rebuilt TFT screen: the GUI's screen object and its table of screen records, whose eight
+// gesture flags HFW's mask builder (0x50b76b93) turns into these bits (src/fw/facts.mjs guiTouch)
+const GUI_TOUCH = fact('gui_touch', GUI_TOUCH_E143), SCREEN_FLAG_BITS = [0x10, 0x80, 0x1, 0x20, 0x100, 0x40, 0, 0x1000];
 // the switch's module 9 readers beyond E143's, where the body has them (src/fw/facts.mjs switchReaders: the two methods
 // that ask module 9 for 2 or 4 after a status, which E143's ask no module 9)
 const MODULE9_BODY_READERS = fact('app.module9_switch', []);
 // A-TPMASK-1 (docs/hle-gaps/4.4.md 4.4.4): the camera application's touch module's start sets every gesture flag but
 // FLICK (0x1f1) through the same HFW mask builder the GUI's screen build uses (0x11f1)
-const TP_MASK_START = 0x01F1;
+const TP_MASK_START = 0x01F1, SCREEN_LIVE_VIEW = 1;           // and the GUI's screen index of the live view
 export const TP_MASK_WORD = A(0x62A3EBC0);
 const TP_FLAG = A(0x6004306C), OLYEVST = A(0x5002BD01);
 // A-TPINT (docs/hle-gaps/4.4.md 4.4.6): the touch panel controller's INT on GIO pin 110 (board tp_int,
@@ -4031,18 +4031,19 @@ export class PlaySession extends N.NavSession {
     if (slices) this.yield_rests += 1;
     return { ns: lab.lab_time() - t0, slices, tasks };
   }
-  // A-TPMASK-1 (docs/hle-gaps/4.4.md 4.4.4): a switch to the TFT from the shooting screen must leave the driver's
-  // gesture mask (TP_MASK_WORD) at the GUI's 0x11f1. Two firmware tasks set it in the switch's re-entry, each through
-  // TP_MASK followed by the driver's dly_tsk(1): the GUI's screen build (0x11f1) and the application's touch module's
-  // start, 0x1f1 twice a tick or two apart (E146 0x5106b79b and 0x5106b868 from 0x5106c147's sequence). Which writes
-  // last is the tasks' timing at a shared tick (the higher-priority GUI first); the camera's order is not known. The
-  // watch records each TP_MASK call of the step (its mask value and the current task); tp_mask_check takes 0x11f1, or
-  // 0x1f1 only where the record shows a 0x11f1 write and after it only 0x1f1 writes from another task. It also takes
-  // 0x1f1 where the TFT's screen is the Super Control Panel, not the live view: getOutputDisplay answers LEGACY_SCP
-  // (MODE_LV_STATE 0 at the normal position, after |o| or a custom mode's recall), where the GUI builds the SCP and
-  // writes no 0x11f1, as at |o|'s own change to the SCP, which leaves 0x1f1 with no switch (X, E143; flatpanda/om-emu
-  // issue 14, docs/hle-gaps/4.7.md 4.7.48); the function is called only then. Returns null where the check does not
-  // apply (touch off, not to the TFT, not from the shooting screen) or the mask is 0x11f1
+  // A-TPMASK-1 (docs/hle-gaps/4.4.md 4.4.4): a switch to the TFT from the shooting state must leave the driver's
+  // gesture mask (TP_MASK_WORD) at the GUI's for the screen that is up. Two firmware tasks set it in the switch's
+  // re-entry, each through TP_MASK followed by the driver's dly_tsk(1): the GUI's screen build and the application's
+  // touch module's start, 0x1f1 twice a tick or two apart (E146 0x5106b79b and 0x5106b868 from 0x5106c147's sequence).
+  // Which writes last is the tasks' timing at a shared tick (the higher-priority GUI first); the camera's order is not
+  // known. The watch records each TP_MASK call of the step (its mask value and the current task); tp_mask_check takes
+  // the screen's own mask (screen_mask), or 0x1f1 only where the record shows a write of the screen's and after it only
+  // 0x1f1 writes from another task. The screen's own is 0x11f1 on the live view (E118 0x1f1), and 0x1f1 on the Super
+  // Control Panel (after |o| or a custom mode's recall; flatpanda/om-emu issue 14, docs/hle-gaps/4.7.md 4.7.48) and
+  // while a movie is recorded (E118 0x1b1, where the switch ends on the race's 0x1f1; docs/hle-gaps/4.9.md 4.9.10), with
+  // or without a switch. Returns null where the check does
+  // not apply (touch off, not to the TFT, not from the shooting state) or the mask is the live view's; for another
+  // screen's own mask {screen, mask, writes}, for the race {mask, writes}
   tp_mask_watch(want, state0) {
     const lab = this.lab;
     if (!(this.touch_on && want === 'tft' && state0 === STATE_SHOOTING)) return null;
@@ -4060,19 +4061,26 @@ export class PlaySession extends N.NavSession {
     lab.observe(MODULE9_SEQUENCE_READER, (l, r) => read.push(this.opts.mutant === 'sequence-reader-2' ? MM.TAKEOVER_STATE : r.d0 >>> 0), 'obs-module9-sequence');
     return { read, stop: () => lab.hooks.delete(runtime(MODULE9_SEQUENCE_READER)) };
   }
+  // The gesture mask of the GUI's screen up, as the GUI's gesture set for a screen (0x5126dcec) builds it on the TFT: the
+  // eight flags of the screen's record (its getter 0x5125f139: table[halfword at the screen object's +12]), the pointer
+  // at the record's +12, through HFW's mask builder (src/fw/facts.mjs guiTouch). Returns {screen, mask}, or null where
+  // the GUI has no screen object
+  screen_mask() {
+    const u32 = (a) => this.lab.sim.u32(a >>> 0) >>> 0;
+    const object = u32(GUI_TOUCH.screen);
+    if (object === 0) return null;
+    const screen = u32(object + 12) & 0xFFFF, flags = u32(u32(GUI_TOUCH.table + 4 * screen) + 12);
+    return { screen, mask: SCREEN_FLAG_BITS.reduce((m, bit, k) => (u32(flags + 4 * k) === 1 ? m | bit : m), 0) };
+  }
   tp_mask_check(watch, problems) {
     if (watch === null) return null;
     watch.stop();
-    const mask = this.lab.sim.u32(TP_MASK_WORD) >>> 0, log = watch.log;
-    if (mask === TP_MASK_SHOOTING) return null;
-    const g = log.map(([v]) => v).lastIndexOf(TP_MASK_SHOOTING), after = g < 0 ? [] : log.slice(g + 1);
-    if (mask === TP_MASK_START && after.length && after.every(([v, t]) => v === TP_MASK_START && t !== log[g][1])) {
-      return { mask: h8(mask), writes: log.map(([v, t]) => [h8(v), h8(t)]) };
-    }
-    if (mask === TP_MASK_START && this.monitor_normal && this.lab.call(OUTPUT_DISPLAY, null, null, null, 2000000).d0 >>> 0 === OUTPUT_LEGACY_SCP) {
-      return { mask: h8(mask), writes: log.map(([v, t]) => [h8(v), h8(t)]), scp: true };
-    }
-    problems.push(`TFT shooting screen rebuilt with gesture mask 0x${mask.toString(16)} (TP_MASK writes ${show(log.map(([v, t]) => `${h8(v)} by ${h8(t)}`))})`);
+    const mask = this.lab.sim.u32(TP_MASK_WORD) >>> 0, log = watch.log, up = this.screen_mask();
+    const writes = log.map(([v, t]) => [h8(v), h8(t)]);
+    if (up !== null && mask === up.mask) return up.screen === SCREEN_LIVE_VIEW ? null : { screen: up.screen, mask: h8(mask), writes };
+    const g = up === null ? -1 : log.map(([v]) => v).lastIndexOf(up.mask), after = g < 0 ? [] : log.slice(g + 1);
+    if (mask === TP_MASK_START && after.length && after.every(([v, t]) => v === TP_MASK_START && t !== log[g][1])) return { mask: h8(mask), writes };
+    problems.push(`TFT shooting screen rebuilt with gesture mask 0x${mask.toString(16)}, not ${up === null ? 'any screen\'s (no screen up)' : `the 0x${up.mask.toString(16)} of the GUI's screen ${up.screen}`} (TP_MASK writes ${show(writes.map(([v, t]) => `${v} by ${t}`))})`);
     return null;
   }
   // SWITCH (M10B): DISPLAY cmd 2 OPEN of want, H-RESEND, H-EYESTATE, H-CONNECT 131 with the sender's lOutput, then the
@@ -4198,7 +4206,7 @@ export class PlaySession extends N.NavSession {
     const rec = { cause, connect: info, layout_before: layout0, layout_after: layout, module9_reads: reads.map(h8), eye, engine, problems,
       panels_on_connect: on_connect, ctrl3, resend: sends.map(([c, d, r]) => [c, bytesHex(d), h8(r)]),
       ...(chain.slices ? { chain_rest: chain } : {}), ...(recview ? { from_recview: true } : {}), ...(prompt ? { prompt_ended: true } : {}), ...(returned ? { app_return: true } : {}),
-      ...(tp_mask ? { [tp_mask.scp ? 'tp_mask_scp' : 'tp_mask_race']: tp_mask } : {}) };
+      ...(tp_mask ? { [tp_mask.screen ? 'tp_mask_screen' : 'tp_mask_race']: tp_mask } : {}) };
     const indices = [this.connect_index()];
     return this.end(`${cause} -> SWITCH:${want}`, 'display', indices, [], { device: want, switch: rec, state_from: h4(state0) });
   }
@@ -4296,7 +4304,7 @@ export class PlaySession extends N.NavSession {
     if (!states.length || states[states.length - 1] !== lookup(CONNECT_STATE, want)) problems.push(`SetConnectState ${show(states)}, expected ${lookup(CONNECT_STATE, want)}`);
     if (layout.connect !== lookup(CONNECT_STATE, want)) problems.push(`connect state ${show(layout.connect)}, expected ${lookup(CONNECT_STATE, want)}`);
     const tp_mask = this.tp_mask_check(tp_watch, problems);
-    if (tp_mask) base[tp_mask.scp ? 'tp_mask_scp' : 'tp_mask_race'] = tp_mask;
+    if (tp_mask) base[tp_mask.screen ? 'tp_mask_screen' : 'tp_mask_race'] = tp_mask;
     if (problems.length) throw new PlayError(`SWITCH:${want} (the firmware's own, control camapp 3): ` + problems.join('; ') + `; trace ${show(shown)}`);
     lab.device = want;
     this.switches += 1;

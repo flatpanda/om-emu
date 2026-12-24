@@ -54,21 +54,23 @@ export async function dispswitchSession() {
   const frameOf = (pl) => { try { const [w, h] = pl.session.frame('boundary', true); return `${w}x${h}`; } catch (e) { return `error: ${e.message.split('\n')[0]}`; } };
   const size = (d) => MODEL_INFO.panels[d].join('x');
 
-  // ---- A-TPMASK-1 (play.mjs tp_mask_check): after a switch to the TFT from the shooting screen the gesture mask is the
-  // GUI's 0x11f1, or the touch module's start's 0x1f1 only where that start wrote after the GUI's 0x11f1 and from
-  // another task (E146 from the TFT under H-TASKPSW, through bin/session.mjs below); not 0x1f1 with no GUI write
-  // before it, not 0x1f1 after a 0x11f1 of the same task, not any other mask
+  // ---- A-TPMASK-1 (play.mjs tp_mask_check): after a switch to the TFT from the shooting state the gesture mask is the
+  // one of the GUI's screen up (its record's flags: here screen 1's 0x11f1 and screen 31's 0x1f1), or the touch
+  // module's start's 0x1f1 only where that start wrote after the GUI's 0x11f1 and from another task (E146 from the TFT
+  // under H-TASKPSW, through bin/session.mjs below); not 0x1f1 with no GUI write before it, not 0x1f1 after a 0x11f1
+  // of the same task, not any other mask, not the live view's while screen 31 is up, not any with no screen up
   {
     const { PlaySession } = await import('../src/lab/play.mjs');
-    const rule = (mask, log) => {
-      const problems = [], fake = { lab: { sim: { u32: () => mask } } };
+    const rule = (mask, log, screen = 1, own = 0x11F1) => {
+      const problems = [], fake = { lab: { sim: { u32: () => mask } }, screen_mask: () => (screen === null ? null : { screen, mask: own }) };
       const r = PlaySession.prototype.tp_mask_check.call(fake, { log, stop: () => {} }, problems);
-      return problems.length ? 'refused' : r ? 'race' : 'ok';
+      return problems.length ? 'refused' : r ? (r.screen ? `screen ${r.screen}` : 'race') : 'ok';
     };
     const GUI = 0x62f0f820, APP = 0x62f0f6b8;
     const got = [rule(0x11F1, [[0x1F1, APP], [0x11F1, GUI]]), rule(0x1F1, [[0x1F1, APP], [0x11F1, GUI], [0x1F1, APP]]),
-      rule(0x1F1, [[0x1F1, APP], [0x1F1, APP]]), rule(0x1F1, [[0x11F1, GUI], [0x1F1, GUI]]), rule(0x40, [[0x11F1, GUI], [0x40, APP]])];
-    ok(JSON.stringify(got) === JSON.stringify(['ok', 'race', 'refused', 'refused', 'refused']), `A-TPMASK-1's rule: ${JSON.stringify(got)}`);
+      rule(0x1F1, [[0x1F1, APP], [0x1F1, APP]]), rule(0x1F1, [[0x11F1, GUI], [0x1F1, GUI]]), rule(0x40, [[0x11F1, GUI], [0x40, APP]]),
+      rule(0x1F1, [[0x1F1, GUI], [0x1F1, APP]], 31, 0x1F1), rule(0x11F1, [[0x1F1, GUI], [0x11F1, GUI]], 31, 0x1F1), rule(0x1F1, [[0x1F1, GUI]], null)];
+    ok(JSON.stringify(got) === JSON.stringify(['ok', 'race', 'refused', 'refused', 'refused', 'screen 31', 'refused', 'refused']), `A-TPMASK-1's rule: ${JSON.stringify(got)}`);
   }
 
   // ---- LV in S2's rec view (every body): the GUI's rec view screen shows no panel (0) until END_RECVIEW; the

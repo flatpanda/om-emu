@@ -1602,12 +1602,6 @@ export const MODELS = {
     // state 0x0108 panel 206, where E143's is 324 (X: ShowPanelEx(206) at the start, the frame's orange clock and Y/M/D,
     // then panel 10 about 3 s of lab time on; docs/hle-gaps/4.9.md 4.9.5)
     date_prompt_panel: 206,
-    // A-TPMASK-1 (src/lab/play.mjs tp_mask_check): the TFT shooting screen's (0x0108 panel 10) gesture mask is 0x1f1,
-    // E143's TP_MASK_START, not E143's 0x11f1: the word (0x62a3ebc0's counterpart) reads 0x1f1 on panel 10 once the
-    // start's panel 206 (0x11f1, about 2 s of lab time) has gone, and after every rebuild over a switch back to the TFT,
-    // written by TP_MASK from the GUI task (X: a Player session; docs/hle-gaps/4.9.md 4.9.4). E118's
-    // alone: E122's and E120's word reads E143's 0x11f1 there (X, 4.9.5)
-    tp_mask_shooting: 0x01F1,
     // through E122 (port_via): the family's reference, whose overrides it takes over (the evidence at E122's entry)
     port_via: 'E122',
     // as E122's (src/fw/models.mjs E122, the evidence there): the reset path's early driver inits, the table walk

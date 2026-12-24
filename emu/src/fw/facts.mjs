@@ -7,7 +7,8 @@ import { insnLength } from '../core/cpu.mjs';
 import {
   RESET_HEAD, BASE_PAGE_OFFSET, cached, alias, HEAD_COPY_MODE, FLASH_VIEW, RES_TABLES_SPAN, RES_SUB_SPAN,
   INDEX_READ, LOADER_SPAN, GUI_TAKE_E143, GUICALLER_E143, GUI_TASK_E143, STATE_LOG_E143, STATE_TABLE_E143,
-  SET_CONNECT_E143, MODULE9_OUTLINE_E143, MODULE9_PAIR_E143, PALETTE_RESEND_E143, DISPLAY_SYNC_SEND_E143, SYNC_SEND_E143, RESEND_RETURN_E143,
+  SET_CONNECT_E143, GUI_TOUCH_SET_E143, GUI_SCREEN_RECORD_E143,
+  MODULE9_OUTLINE_E143, MODULE9_PAIR_E143, PALETTE_RESEND_E143, DISPLAY_SYNC_SEND_E143, SYNC_SEND_E143, RESEND_RETURN_E143,
   MENU_STATE_NAMES, ICON_RETURN_E143, ICON_TABLE_E143, ICON_AUX_E143, API_OBJECT_E143, GUI_DEVICES_E143,
   GPI_TEXT_CALLBACK_E143, DISPLAY_TASK_INIT_E143, THROUGH_E143, OLYQEWR_E143, VSC_LEVEL_WORDS, CBS_E143, ERRLOG_E143,
   HANDLER_TABLE_E143, IPI_DESC_E143, IPI_REGS_E143, IPI_POST_E143,
@@ -8391,6 +8392,30 @@ export function switchReaders(img, readers) {
   return hits;
 }
 
+// The gestures of the GUI's screen up (fact 'gui_touch', src/lab/play.mjs tp_mask_check): the word that holds the GUI's
+// screen object and the table of the screens' records, read at the port's places of E143's gesture set for a screen
+// (GUI_TOUCH_SET_E143 0x5126dcec; docs/model-survey.md finding 115) and of the getter it calls (GUI_SCREEN_RECORD_E143
+// 0x5125f139). With the touch setting at 1 the set takes, on the TFT, the eight flags at the record's +12 of the screen
+// object's record, table[halfword at the object's +12], and gives them to HFW's mask builder (E143 0x50b76b93: flags 0
+// to 5 are the mask's 0x10, 0x80, 1, 0x20, 0x100 and 0x40, flag 7 0x1000, flag 6 none; the same on all 19 images). It
+// tests the object just before the getter's call: `mov (word),a0; cmp 0,a0; bne; ret` or, on E118, `beq` (D). Returns
+// {screen, table}; throws where the getter or the set is not of that form.
+const SCREEN_GETTER_HEAD = [0xf8, 0x60, 0x0c, 0xfc, 0xdc], SCREEN_GETTER_TAIL = [0x54, 0xf3, 0x80, 0xde, 0x00, 0x00];
+const TOUCH_SET_SPAN = 0xC0;
+export function guiTouch(img, set, getter) {
+  const g = getter - 0x50000000, from = set - 0x50000000, words = [];
+  if (!bytesAt(img, g, SCREEN_GETTER_HEAD) || !bytesAt(img, g + 9, SCREEN_GETTER_TAIL)) throw new Error(`guiTouch: ${h8(getter)} is not the getter of a screen's record`);
+  for (let p = from; p < from + TOUCH_SET_SPAN; p += insnLength(img[p], img[p + 1])) {
+    const c = callAt(img, p);
+    if (!c || 0x50000000 + c.to !== getter) continue;
+    for (const [n, tail] of [[13, [0xb0, 0x00, 0xc9, 0x05, 0xdf]], [10, [0xb0, 0x00, 0xc8]]]) {
+      if (bytesAt(img, p - n, [0xfc, 0xa0]) && bytesAt(img, p - n + 6, tail)) words.push(u32(img, p - n + 2));
+    }
+  }
+  if (words.length !== 1) throw new Error(`guiTouch: ${words.length} calls of ${h8(getter)} with the screen object in ${h8(set)}, want one`);
+  return { screen: words[0], table: u32(img, g + 5) };
+}
+
 // The application's two tests that read module 9 a second time after `cmp 2,d0; beq` (`mov 9,d0; call MODULE_STATE_GET;
 // cmp 2,d0; beq; mov 9,d0; call; cmp K,d0`), told apart by what follows, each the place of an E143 address through
 // bin/port.mjs. ChangeOutline's (fact 'app.module9_outline', E143's 0x50abcfd7, src/lab/menu.mjs TAKEOVER_READERS):
@@ -9557,7 +9582,7 @@ export function shootHistogram(img) {
 // What the rules that read code relative to an E143 function read from one body (src/fw/ports.mjs FACTS[code], with
 // readFacts'; bin/port.mjs): img its run-time image, at(address) the build's address of an E143 one (the port's
 // placement; null: not placed). Returns {app: {module9_readers, module9_switch, module9_outline, module9_pair}},
-// {connect_state: {at}}, {state_log: {regs}}, {gui_states: {parents}}, {dispq: {sends, loop, start, replies, resend}},
+// {connect_state: {at}}, {gui_touch: {screen, table}} (guiTouch, none where a place is missing), {state_log: {regs}}, {gui_states: {parents}}, {dispq: {sends, loop, start, replies, resend}},
 // {play: {wrappers, still, index}}, {text: {lang_setting}}, {ae: {init, regions, table, rows (the row form's only)}}, {frame_period: {tft,
 // evf}}, {rtos: {init_task, ta_wu, tsnd_sites}}, {store: {db_save, app_saves}}, {nvram: {write_op,
 // post, cflush_return, mirrors, b, replace_info, restore_saves, damage_check}}, {hw_timer: {ptr} or {table}}, {crt:
@@ -9606,6 +9631,8 @@ export function readPlacedFacts({ img, at }) {
   }
   const setConnect = at(SET_CONNECT_E143);
   if (setConnect !== null) facts.connect_state = { at: connectStateAt(img, setConnect) };
+  const touchSet = [GUI_TOUCH_SET_E143, GUI_SCREEN_RECORD_E143].map(at);
+  if (!touchSet.includes(null)) facts.gui_touch = guiTouch(img, ...touchSet);
   const stateRegs = stateLogFn !== null ? stateLog(img, stateLogFn) : undefined;
   if (stateRegs !== undefined) facts.state_log = { regs: stateRegs };
   const stateTable = at(STATE_TABLE_E143), parents = stateTable !== null ? stateTableBound(img, stateTable) : undefined;

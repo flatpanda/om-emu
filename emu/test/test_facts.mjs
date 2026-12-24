@@ -1596,6 +1596,10 @@ const STATE_LOG_FOUND = { E143: ['a0', 'a1'], E139: ['d1', 'a0'], E122: ['d1', '
 // hand before the rule), undefined where the build has no such test; the palette request's send (dispq.resend;
 // resendReturn; X: the return H-RESEND saw in a session on each body with an EVF)
 const CONNECT_AT_FOUND = { E143: 16, E118: 12, E122: 12, E120: 12, E142: 16, E129: 20 };
+// the GUI's screen object and its table of screen records (gui_touch; src/fw/facts.mjs guiTouch; D: E143's gesture set
+// 0x5126dcec loads the object at 0x5126dd4a and its getter 0x5125f139 holds the table; E144 0x50f32385 and 0x50f25476;
+// E118, whose set has the other form, 0x50ce58a8 and 0x50cdacc2)
+const GUI_TOUCH_FOUND = { E143: { screen: 0x60375B3C, table: 0x615AB914 }, E144: { screen: 0x61E5FB28, table: 0x61324048 }, E118: { screen: 0x615F7D68, table: 0x60FB4280 } };
 const SWITCH_READERS_FOUND = { E143: [], E146: [], E148: [], E144: [0x5083CB8F, 0x5083CF7C], E139: [0x507F849C, 0x507F8876],
   E134: [0x5081CC06, 0x5081CFFF], E125: [0x5079509A, 0x50795461], E137: [0x507AB606, 0x507AB9AC], E140: [0x507516BD, 0x50751A63],
   E130: [0x506F39BD, 0x506F3D63], E118: [0x506AD8ED, 0x506ADC1B], E122: [0x5069C251, 0x5069C57F], E120: [0x5065A751, 0x5065AA7F] };
@@ -1944,6 +1948,7 @@ export function factsTests() {
     if (got.mount_state !== undefined && PORTS[code]) ok(PORTS[code][MOUNT_STATE_E143] === got.mount_state, `${code}: A() of the mount state ${hx(PORTS[code][MOUNT_STATE_E143])}, the rule's ${hx(got.mount_state)}`);
     if (STATE_LOG_FOUND[code]) ok(same(placed?.state_log?.regs, STATE_LOG_FOUND[code]), `${code}: state_log ${hx(placed?.state_log ?? placed)}, found ${hx(STATE_LOG_FOUND[code])}`);
     if (CONNECT_AT_FOUND[code]) ok(placed?.connect_state?.at === CONNECT_AT_FOUND[code], `${code}: connect_state ${hx(placed?.connect_state ?? placed)}, found ${CONNECT_AT_FOUND[code]}`);
+    if (GUI_TOUCH_FOUND[code]) ok(same(placed?.gui_touch, GUI_TOUCH_FOUND[code]), `${code}: gui_touch ${hx(placed?.gui_touch ?? placed)}, found ${hx(GUI_TOUCH_FOUND[code])}`);
     if (SWITCH_READERS_FOUND[code]) ok(same(placed?.app?.module9_switch, SWITCH_READERS_FOUND[code]), `${code}: app.module9_switch ${hx(placed?.app?.module9_switch ?? placed)}, found ${hx(SWITCH_READERS_FOUND[code])}`);
     // each also the port's place of its E143 address (bin/port.mjs, how 'module9-pair' and 'sync-send')
     for (const [what, got9, found, e143] of [['app.module9_outline', placed?.app?.module9_outline, OUTLINE_FOUND, 0x50ABCFD7],

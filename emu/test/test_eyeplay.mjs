@@ -1,16 +1,46 @@
-// The display switch in playback (docs/hle-gaps/4.9.md 4.9.10; src/lab/play.mjs live_switch, native_switch, connect).
+// The display switch in playback, while recording and at the clock prompt (docs/hle-gaps/4.9.md 4.9.10;
+// src/lab/play.mjs live_switch, native_switch, connect and tp_mask_check, src/fw/facts.mjs guiTouch).
+//   eyeplayUnits    guiTouch on small images (both forms of the set, one call wanted, the getter's form); the fact on
+//                   every body; the masks its table gives on the user's firmware are the session's part
 //   eyeplaySession  one body with an EVF (OM_EMU_MODEL), a card with two pictures taken in the session:
 //     playback      PLAY, the eye to the EVF, LEFT, RIGHT, the eye back, INFO, LV, LV, PLAY: the same playback screen on
 //                   the other display and, back on the TFT, the frame it had there. On E118 the application itself ends
 //                   playback at the eye (its monitor position's rule): the shooting screen on the EVF, and PLAY again
 //                   there. Controls: sequence-reader-2 on E143, play-rpc-refused and play-unfinished on
 //                   the other bodies, app-return-unheld on E118
-//   node emu/test/test_eyeplay.mjs      (OM_EMU_MODEL=E144 ... for another body's session)
+//     recording     REC (E143 and E146: at the dial's Movie), the eye twice, LV twice, REC, PLAY: the recording runs on,
+//                   and the GUI's recording screen and its gesture mask are those of REC with no switch. Control: a mask
+//                   that is not the screen's stops the switch
+//   node emu/test/test_eyeplay.mjs [--units|--session]      (OM_EMU_MODEL=E144 ... for another body's session)
 const J = JSON.stringify;
 export const EYEPLAY_BODIES = ['E143', 'E146', 'E147', 'E148', 'E144', 'E139', 'E134', 'E137', 'E125', 'E140', 'E130', 'E122', 'E120', 'E118'];
 const NATIVE = ['E143', 'E146', 'E147'];
 // the bodies whose application ends playback at the eye sensor's event (docs/hle-gaps/4.9.md 4.9.10)
 const ENDS_PLAYBACK = ['E118'];
+
+export async function eyeplayUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const thrown = (f) => { try { f(); return null; } catch (e) { return e.message; } };
+  const { guiTouch } = await import('../src/fw/facts.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  const B = 0x50000000, SET = B + 0x100, GET = B + 0x400, WORD = 0x61112220, TABLE = 0x61333440;
+  const le = (v) => [v & 0xff, v >>> 8 & 0xff, v >>> 16 & 0xff, v >>> 24 & 0xff];
+  const call = (at, to) => [0xdd, ...le(to - B - at), 0xff, 0x00, 0x00];
+  const image = (...parts) => { const b = new Uint8Array(0x600).fill(0xcb); for (const [at, bytes] of parts) b.set(bytes, at); return b; };
+  const getter = [0x400, [0xf8, 0x60, 0x0c, 0xfc, 0xdc, ...le(TABLE), 0x54, 0xf3, 0x80, 0xde, 0x00, 0x00]];
+  const early = [0x110, [0xfc, 0xa0, ...le(WORD), 0xb0, 0x00, 0xc9, 0x05, 0xdf, 0xf0, 0x20, ...call(0x11d, GET)]];
+  const skip = [0x110, [0xfc, 0xa0, ...le(WORD), 0xb0, 0x00, 0xc8, 0x25, ...call(0x11a, GET)]];
+  const want = J({ screen: WORD, table: TABLE });
+  ok(J(guiTouch(image(getter, early), SET, GET)) === want, 'the set that returns with no screen object');
+  ok(J(guiTouch(image(getter, skip), SET, GET)) === want, 'and the one that skips to its end (E118)');
+  ok(/0 calls of/.test(thrown(() => guiTouch(image(getter), SET, GET)) ?? ''), 'a set with no call of the getter is refused');
+  ok(/2 calls of/.test(thrown(() => guiTouch(image(getter, early, [0x140, [...early[1].slice(0, 13), ...call(0x14d, GET)]]), SET, GET)) ?? ''), 'and one with two');
+  ok(/not the getter/.test(thrown(() => guiTouch(image(early), SET, GET)) ?? ''), 'and a getter of another form');
+  for (const m of EYEPLAY_BODIES.filter((x) => FACTS[x])) ok(Number.isInteger(FACTS[m].gui_touch?.screen) && Number.isInteger(FACTS[m].gui_touch?.table), `${m}: the fact gui_touch: ${J(FACTS[m].gui_touch)}`);
+  return { checks, bad };
+}
 
 async function open(more = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -75,6 +105,55 @@ const PLAY_CONTROLS = (m) => (m === 'E143' ? [['sequence-reader-2', /module 9 re
   : ENDS_PLAYBACK.includes(m) ? [['app-return-unheld', /re-entry landed on GUI state 0x0108 panel 10, not the screen the switch left \(0x0608 panel 33\)/]]
     : [['play-rpc-refused', /RPC/], ['play-unfinished', /re-entry landed on GUI state 0x0106 /]]);
 
+// REC at P is High Res Shot on E143 and E146 (their MODE_CUSTOM_SW_2's default): there the dial goes to Movie first
+const AT_MOVIE = ['E143', 'E146'];
+async function recording(ok, MODEL, panels) {
+  const movie = AT_MOVIE.includes(MODEL);
+  const ready = (o) => {
+    o.idle(1000); o.press('s1');
+    if (!movie) return;
+    o.pl.run_input({ type: 'switch', id: 'mode_dial', value: o.s.status().mode_dial_positions.findIndex((p) => p.name === 'MOVIE') });
+    o.idle(2500);
+  };
+  // a recording runs: S-RELSEQ's recording time, or S-MOVFRAMES counting (control camapp 3)
+  const rolling = (o) => { const ca = o.s.camapp; return ca.status().recording_s !== null || (ca.movframes != null && ca.movframes.stopped === null); };
+  // the gesture mask word and the screen's own, read as the switch's check reads them
+  const { TP_MASK_WORD } = await import('../src/lab/play.mjs');
+  const o = await open(), at = [];
+  const here = () => ({ ...o.look(), sha: undefined, mask: o.lab.sim.u32(TP_MASK_WORD) >>> 0, own: o.s.screen_mask(), rolling: rolling(o) });
+  const err = message(() => {
+    const step = (name, f) => { const r = f(); at.push([name, { ...here(), ...(r?.tp_mask_race && { race: r.tp_mask_race.writes.map(([v]) => parseInt(v, 16)) }) }]); };
+    ready(o);
+    step('shooting', () => {});
+    step('rec', () => o.press('rec'));
+    step('evf', () => o.eye(1));
+    step('tft', () => o.eye(0));
+    step('lv', o.lv);
+    step('lv lv', o.lv);
+    step('stop', () => o.press('rec'));
+    step('play', () => o.press('play'));
+  });
+  const s = Object.fromEntries(at), all = err ?? J(at), dev = (l, d) => l?.device === d && J(l.size) === J(panels[d]);
+  const on = (l) => l !== undefined && l.own?.screen === s.rec?.own?.screen && l.state === s.rec.state && l.panel === s.rec.panel && l.rolling;
+  ok(err === null && s.shooting.own.screen === (movie ? 3 : 1) && s.shooting.mask === s.shooting.own.mask && s.rec.mask === s.rec.own.mask, `${MODEL}: with no switch the mask is the screen's, live view and REC: ${all}`);
+  ok(!s.shooting?.rolling && s.rec?.rolling, `${MODEL}: REC starts a recording: ${all}`);
+  ok(dev(s.evf, 'evf') && on(s.evf) && dev(s.lv, 'evf') && on(s.lv), `${MODEL}: the recording runs on, its screen on the EVF, by the eye and by LV: ${all}`);
+  ok(['tft', 'lv lv'].every((k) => dev(s[k], 'tft') && on(s[k]) && (s[k].mask === s.rec.mask || (s[k].mask === 0x1f1 && s[k].race?.includes(s.rec.mask)))),
+    `${MODEL}: and on the TFT again, with the mask REC set, or the touch module's start after it (A-TPMASK-1's race: E118): ${all}`);
+  ok(s.stop !== undefined && J(s.stop) === J(s.shooting), `${MODEL}: REC ends the recording, on the screen before it: ${all}`);
+  ok(s.play !== undefined && s.play.state !== 0x0108, `${MODEL}: and PLAY is taken: ${all}`);
+  close(o);
+  const c = await open();
+  const m = message(() => {
+    ready(c); c.press('rec'); c.eye(1);
+    const check = c.s.tp_mask_check.bind(c.s);
+    c.s.tp_mask_check = (w, p) => { c.lab.sim.write(TP_MASK_WORD, Uint8Array.of(0x40, 0, 0, 0)); return check(w, p); };
+    c.eye(0);
+  });
+  ok(/rebuilt with gesture mask 0x40, not the 0x[0-9a-f]+ of the GUI's screen/.test(m ?? ''), `${MODEL}: another mask stops the switch: ${m}`);
+  close(c);
+}
+
 export async function eyeplaySession() {
   const bad = [];
   let checks = 0;
@@ -88,12 +167,24 @@ export async function eyeplaySession() {
     ok(stop.test(m ?? ''), `${MODEL}, the mutant ${mutant}: the switch in playback stops: ${m}`);
     close(o);
   }
+  await recording(ok, MODEL, MODEL_INFO.panels);
   return { checks, bad };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const s = await eyeplaySession();
-  console.log(`the display switch in playback: ${s.checks - s.bad.length}/${s.checks}`);
-  s.bad.forEach((x) => console.log('  ', x));
-  process.exitCode = s.bad.length ? 1 : 0;
+  const argv = process.argv.slice(2), all = !argv.includes('--units') && !argv.includes('--session');
+  let n = 0;
+  if (all || argv.includes('--units')) {
+    const u = await eyeplayUnits();
+    console.log(`the GUI's screen gestures: ${u.checks - u.bad.length}/${u.checks}`);
+    u.bad.forEach((x) => console.log('  ', x));
+    n += u.bad.length;
+  }
+  if (all || argv.includes('--session')) {
+    const s = await eyeplaySession();
+    console.log(`the display switch in playback and while recording: ${s.checks - s.bad.length}/${s.checks}`);
+    s.bad.forEach((x) => console.log('  ', x));
+    n += s.bad.length;
+  }
+  process.exitCode = n ? 1 : 0;
 }

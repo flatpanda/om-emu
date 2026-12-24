@@ -33,8 +33,7 @@ export async function k3lvUnits() {
   ok(J(at) === J([...K3].sort()), `the connect state is at +12 on the E118 family alone: ${J(at)}`);
   const m9 = ['E118', 'E122', 'E120', 'E146', 'E147'].map((k) => FACTS[k].app?.module9_switch);
   ok(J(m9) === J([[0x506AD8ED, 0x506ADC1B], [0x5069C251, 0x5069C57F], [0x5065A751, 0x5065AA7F], [], []]), `the switch's two module-9 reads on the family, none on E146 and E147: ${J(m9)}`);
-  const masks = giving(Object.fromEntries(Object.entries(MODELS).map(([k, m]) => [k, m.tp_mask_shooting])));
-  ok(J(masks) === J({ E118: 0x1F1 }), `only E118 gives tp_mask_shooting, 0x1f1: ${J(masks)}`);
+  ok(Object.values(MODELS).every((m) => m.tp_mask_shooting === undefined), 'no hand value of the shooting screen\'s gesture mask is left (the fact gui_touch, test/test_eyeplay.mjs)');
   const prompts = giving(Object.fromEntries(Object.entries(MODELS).map(([k, m]) => [k, m.date_prompt_panel])));
   const P206 = [...K3, 'E144', 'E139', 'E134', 'E137', 'E125', 'E140', 'E130', 'E142', 'E133'].sort();
   ok(J(Object.keys(prompts).filter((m) => prompts[m] === 206).sort()) === J(P206) && prompts.E148 === 324 && ['E145', 'E129', 'E132'].every((m) => prompts[m] === null) && Object.keys(prompts).length === P206.length + 4,

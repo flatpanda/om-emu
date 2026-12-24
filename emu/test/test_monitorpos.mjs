@@ -42,7 +42,7 @@
 //   monitorPosScpSwitch the TFT's Super Control Panel through LV to the EVF and back (issue 14's third report;
 //                      docs/hle-gaps/4.7.md 4.7.48): from the dial's C1 (MODE_LV_STATE 0 from C1's bank) and from |o|
 //                      at P, getOutputDisplay LEGACY_SCP, the switches pass with the gesture mask 0x1f1 taken as the
-//                      SCP's (the switch record's tp_mask_scp). Control: |o|'s own change to the SCP, no switch, leaves
+//                      SCP's (the switch record's tp_mask_screen). Control: |o|'s own change to the SCP, no switch, leaves
 //                      0x1f1 and its change back 0x11f1 (the firmware's masks for the two screens)
 //   node emu/test/test_monitorpos.mjs [units|session|reset|lvkey|modedial|scpswitch]
 // The Shooting module's monitor word on each body (play.mjs MONITOR_POSITION through the port: E143 0x6035e87c, E146
@@ -434,7 +434,7 @@ async function scpRun(tokens, reads) {
         const res = pl.pop_result(seq);
         if (res?.error) throw new Error(`${MODEL} ${token}: ${res.error}`);
         const sw = JSON.stringify(res ?? {});
-        if (sw.includes('tp_mask_scp')) notes.push('scp');
+        if (sw.includes('tp_mask_screen')) notes.push('scp');
         if (sw.includes('tp_mask_race')) notes.push('race');
       }
     };

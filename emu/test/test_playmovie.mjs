@@ -120,9 +120,10 @@ export function movieUnits() {
 // the play module's calls of the player's API and their returns (disassembly notation; E143 0x518b8c58, 0x518b8c6f,
 // 0x518b8c78): the instruction after each; the record it gets (d3 at the second) and where its fields lie (X: read
 // back from the files here): width, height, fps, the length in 1/600 s, the time code in seconds and frames
-const RETURNS = { E143: [0x518b8c5f, 0x518b8c76, 0x518b8c7f], E146: [0x518c772f, 0x518c7746, 0x518c774f], E147: [0x518cf614, 0x518cf62b, 0x518cf634] };
-const RECORD = { width: 2, height: 4, fps: 10, length: 16, timecode: 292 };
-const NONE = 'SS_PLAY_SINGLE/ID_ST_NO_PICTURE', MOVIE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE_MOVIE';
+export const RETURNS = { E143: [0x518b8c5f, 0x518b8c76, 0x518b8c7f], E146: [0x518c772f, 0x518c7746, 0x518c774f], E147: [0x518cf614, 0x518cf62b, 0x518cf634] };
+export const RECORD = { width: 2, height: 4, fps: 10, length: 16, timecode: 292 };
+const NONE = 'SS_PLAY_SINGLE/ID_ST_NO_PICTURE';
+export const MOVIE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE_MOVIE';
 
 async function openCard(files, extra = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');

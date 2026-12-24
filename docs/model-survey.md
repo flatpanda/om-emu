@@ -3599,7 +3599,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
 
      Five elements each. The board fact `lv_bank` carries it. The bus backs the bank where neither E143's ranges nor the
      DRAM hold it (`0xdec39800`, `0xfaaf7400`; A16's assumption, as for E143's banks). The scene goes to the element's
-     middle, x to 64 pixels ([1984, 540], [1280, 540], [128, 0]).
+     middle, x to 64 pixels ([1984, 540], [1280, 540], [128, 0]), on E139, E140, E142, E144 and E148 up to 30 pixels
+     further left, so that the crop's first pixel is on a 64-byte boundary at every aspect ratio (1:1 and 3:4 stopped
+     with SPOS_UNMODELLED before, X).
    - *The TH API.* It opens `mov a0,a3; mov (a3),d3; cmp 0,d3; beq; btst -256,d3; beq` on the 13 kind-2 bodies and on no
      other (X). The map had it 29 bytes early on E145, E129 and E132, at a getter that returns (D: E145 `0x5016348c`
      where the API is `0x501634a9`), and the display state it fills unplaced on E134 (`0xa28babe8`) and E145
@@ -3675,6 +3677,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    *The eye word.* E140 and E130 place no eye-state setter (E143 `0x50050efd`). S-EYEWORD, until now the E118 family's,
    is used wherever the setter is unplaced. Their eye driver stores the state and publishes the module event
    `0x02022301` as E122's does (D: E140 `0x5004869b`, `0x500486c2`; E130 `0x50047983`, `0x500479aa`).
+   The application reads the word back through its getter at PLAY on the EVF (E140 `0x5004847f` from `0x502ebc73`, E130
+   `0x50047766` from `0x50300c16`, X; E122's getter `0x5006277e`, D).
    *The clock prompt.* The start's clock prompt is GUI state `0x0108` panel 206 on E144, E139, E134, E137, E125, E140,
    E130, E142 and E133, as on the E118 family, and 324 on E148, as on E143 (`date_prompt_panel`, by hand: no rule for
    it was found). E145, E129 and E132 start on their date and time setting (`0x1103` panel 232) and have none.
@@ -3787,7 +3791,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    `[0x1215, 1]` in play.mjs IDLE_SWITCH_STATES would close it, and would change those three starts and take the wedge
    out of the control there. Not done; no UI token moves the switch. (3) After PLAY on E140's dial position 2 (code 61)
    the live view comes back without its shutter, aperture and ISO readouts until MENU is opened and closed, with the
-   task and without; not read. (4) `bin/session.mjs` reported ok with CA_MAIN held.
+   task and without; not read.
 173. **The camera's kept state (S-NVRAM) on every ported body: the settings stores' form by rule, and the save at the
    lever's off** (2026-12-23, `src/fw/facts.mjs` nvramStores, `src/lab/menu.mjs`, `src/lab/nvramdoc.mjs`,
    `src/lab/play.mjs` power_save_arm and power_save_wait; `test/test_nvram.mjs body`, `test/test_facts.mjs`). S-NVRAM
@@ -3828,7 +3832,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      (E143 `0x503eee94`), at most 5 s of lab time on. The call comes in the lever's step on most bodies, 60 ms later on
      E137, and about 3.4 s later on E145, E129 and E132 when their warning screen comes first. With nothing changed the
      call writes nothing and still ends the wait: running on past it stopped ten bodies in parts the lab does not have
-     (E130 `0x5004cabf`, E144 `0x5004da5b`). A session without S-NVRAM closes as before.
+     (E130 `0x5004cabf`, E144 `0x5004da5b`). A session without S-NVRAM closes as before. While a movie is being recorded
+     the application makes no save at the lever's off (X, five bodies watched): that session's changes are lost, and the
+     step record, `bin/session.mjs`'s stderr and the page say so.
    - *E142.* Its power-off also reaches the save of its 1 MiB state block (`0x50003994`, called at `0x502d8a63`, D),
      which is skipped as E144's is (`cflush_returns`, `block_save`).
    - *One body's settings on another.* A document names its model and another body refuses it, as before. One that names
@@ -4033,10 +4039,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    `test/test_moviestop.mjs` (the touch event on 19 bodies; REC, REC, PLAY, PLAY and the menu after on E133 and E145;
    control the mutant cafwd-35, which leaves E133 on the black screen). Both have a block in `bin/test.mjs`.
 
-   **Golden.** No scenario was run. `golden.json`'s sessions are E143's, E146's, E147's and E134's; none is expected to
-   move: E125 alone changes its heap, and with the native lens (the default on E143, E146 and E147) the forward was
-   native before. A session on those three with `OM_EMU_LENS=stand-in` and a touch now runs it natively, where frames
-   after a tap were the same on E143 and E147 (X).
+   **Golden.** No scenario was run. `golden.json`'s sessions are E143's; `power`'s move in output alone, as the stand-in
+   list no longer names S-CAFWD (X). E125 alone changes its heap, and with the native lens (the default on E143, E146
+   and E147) the forward was native before. A session on those three with `OM_EMU_LENS=stand-in` and a touch now runs it
+   natively, where frames after a tap were the same on E143 and E147 (X).
 
    **Open.**
    - S-HEAP with the firmware's block sizes on every body. It is closer to the camera, and moves every heap address.

@@ -258,6 +258,6 @@ What modelling each other core would take (I unless marked):
 5. **Hardware meaning of the per-core registers:** `0x98d00140..148`, the `0x988003xx`/`0x988004xx` bits (shared with the CA53 start), bank `+0x810`/`+0x814`/IRQ 325, `+0x514`/`+0x884`/`+0x900`, and `0x98100000 + X`.
 6. **What places the image head** at run-time `0x60021020` before reset, and what the flash driver's `0x50000020 + offset` addresses refer to.
 7. **Object types 3..5** in the name table (`*_RECEIVE`, `MPF*`, `TAKE_UTIL_INTR_Q`, OSDDRAW_CPU2): OlyQeRd's cross-core path is kind 2 trcv_mbf, so type 5 is probably message buffers (I); the type-3 table has a duplicate index (`0x1004`), so the type numbering past 2 is unreliable. The audio dtq `0x2001` is a raw kernel dtq (`0x500150fc`, `0x50010e06`); its name is ?.
-8. **What DSP0-2 is** (CPU 1 service `0x5042670a`, error base 0x3d01xxxx) and what the A53 runs in production.
+8. **What DSP0-2 is** (CPU 1 service `0x5042670a`, error base 0x3d01xxxx): its driver and the AF's job 1 are read (hle-gaps/4.6.md 4.6.26), the other 17 jobs not; and what the A53 runs in production.
 9. **Sender core of most sys_callrequest sites:** the posting functions are library code; the static object-id table plus each caller's task would settle it per site. CREQ callers above `0x51400000` were not scanned.
 10. **Local RAM window size** and whether CPUs 1..3's early stack overlaps live window code; whether each overlay segment's post-load hook runs on the core that uses it; who calls `0x5002d355` (CPU 2's proxy priority 27).

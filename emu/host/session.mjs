@@ -973,7 +973,7 @@ export async function openSession(o = {}) {
       } else {
         let last = null;
         if (st.kind === 'card-put') st = { ...st, files: [putFile(st)] };
-        const t0 = pl.session?.lab?.lab_time() ?? 0;
+        const t0 = pl.session?.lab?.lab_time() ?? 0, dropped0 = pl.session?.lab?.store_log?.dropped_saves?.length ?? 0;
         for (const inp of playerInputs(stepInputs(st, settle))) {
           const before = pl.dropped.toObject(), res = apply(inp);
           last = res;
@@ -1007,6 +1007,12 @@ export async function openSession(o = {}) {
         if (last?.record?.sleep) {                 // the camera's own sleep (--sleep on): the session is over
           rec.sleep = last.record.sleep;
           say(`${st.text}: the camera switched itself off (${rec.sleep.how}); restart or a key wakes it as a new session`);
+        }
+        // a store the firmware saved at once with --nvram off (S-SETSAVE, src/lab/menu.mjs _s_nand_write): not kept
+        const lost = (pl.session?.lab?.store_log?.dropped_saves ?? []).slice(dropped0);
+        if (lost.length) {
+          rec.settings_dropped = lost.map((x) => x.store);
+          say(`${st.text}: the camera saved its settings (store ${rec.settings_dropped.join(', ')}), which this run does not keep (--nvram off, S-SETSAVE; --nvram FILE keeps them)`);
         }
         if (st.kind === 'token' && HARNESS_TOKEN.test(st.token)) harness.push({ step: rec.step, token: st.token });
         if (st.kind === 'card-put' && rec.ok) rec.put = last.record.cardput.files;

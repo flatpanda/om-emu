@@ -331,7 +331,7 @@ export class MenuLab extends T.TextDisplayLab {
     this.lv_state = null;                            // H-LVSTATE: [id, value] (a play session's lab_created, src/lab/play.mjs MODE_LV_STATE)
     this.lv_state_written = null;
     this.prop_sites = [...PROP_GUI_SITES, ...(store === 'native' ? STORE_PROP_SITES : []), ...(MODEL_INFO.prop_sites ?? [])];
-    this.store_log = { phases: [], persist: [], scpu_waits: [], scpu_requests: [], scpu_replies: [], scpu_frames: [], cflush: new Map(), crt134d: [], flash_save: [], dial: null };
+    this.store_log = { phases: [], persist: [], scpu_waits: [], scpu_requests: [], scpu_replies: [], scpu_frames: [], cflush: new Map(), crt134d: [], flash_save: [], dropped_saves: [], dial: null };
     this.patch_flushes = [];            // H-PATCHFLUSH: the return addresses (disassembly notation) of a patch's own cache flushes
     this.key_mode_wanted = opts.key_mode ?? 'refuse';
     this.settings_log = [];
@@ -358,12 +358,12 @@ export class MenuLab extends T.TextDisplayLab {
     this.phase = 'init';
     this.stub_hits = new Tally();
     this.persist_ids = persist_ids(new M.Image(this.image));
+    this.event_slot = eventSlot(this.image, SET_EVENT);   // GESetEvent's event: 28 above its sp, E148 32 (D)
     super.preinit({ ...opts, kernel: 'native' });
   }
   // ---- hook helpers
   on_stub(name) {
     super.on_stub(name);
-    this.event_slot = eventSlot(this.image, SET_EVENT);   // GESetEvent's event: 28 above its sp, E148 32 (D)
     if (!name.startsWith('obs-')) this.stub_hits.add([this.phase, name, this.in_display_run() ? 'display' : 'gui']);
   }
   // Let the hooked instruction at r.pc run natively once (a step ignores breakpoints).
@@ -869,7 +869,13 @@ export class MenuLab extends T.TextDisplayLab {
     if (nvram) {                                      // S-NVRAM: the stores' saves run natively down to the NAND write
       this.hook(NAND_WRITE, (h, r) => this._s_nand_write(h, r, false), 'S-NVRAM');
       if (NAND_POST !== null) this.hook(NAND_POST, (h, r) => this._s_nand_write(h, r, true), 'S-NVRAM (flash task)');
-    } else this.hook(FLASH_SAVE, (h, r) => this._s_flash_save(h, r), 'S-FLASHSAVE');
+    } else {
+      this.hook(FLASH_SAVE, (h, r) => this._s_flash_save(h, r), 'S-FLASHSAVE');
+      if (nvramUnsupported() === null) {              // S-SETSAVE: a store the firmware saves at once, not kept
+        this.hook(NAND_WRITE, (h, r) => this._s_nand_write(h, r, false), 'S-SETSAVE (store)');
+        if (NAND_POST !== null) this.hook(NAND_POST, (h, r) => this._s_nand_write(h, r, true), 'S-SETSAVE (store, flash task)');
+      }
+    }
     // the sub-CPU's memory: S-NVRAM's, kept in its file, its date the host's local time at the session's start
     // advancing with lab time, else a blank one whose date advances with lab time (a session stays hermetic)
     this.scpu_memory = nvram ? new ScpuMemory(() => hostT0 + Math.floor((this.lab_time() - labT0) / 1e9), { clock_offset: saved?.clock_offset ?? 0, clock_status: saved?.clock_status ?? 0, words: saved?.scpu_words ?? {} }, (st) => nvram.saveScpuMemory(st))
@@ -1114,20 +1120,30 @@ export class MenuLab extends T.TextDisplayLab {
   }
   // S-NVRAM's save: the store image goes to its mirror (the NAND write's read-back) and to the host; a posted save
   // calls its callback with the write's result as the flash task does. Only a write of a listed store is modelled.
+  // Without a kept state (S-SETSAVE) the write is answered the same and its image goes to the mirror alone, which the
+  // session's next save compares the store with (0x5003f61b, D): the save is lost with the session, listed in
+  // store_log.dropped_saves and handed to save_dropped (src/lab/camapp.mjs). Another write than a store's runs natively
+  // there, as before, into the flash controller the lab does not have
   _s_nand_write(hle, r, posted) {
     const size = r.d0 >>> 0, dst = r.a1 >>> 0;
     const name = Object.keys(STORE_MIRRORS).find((k) => STORE_MIRRORS[k][0] === dst);
+    if (!name && !this.env.nvram) { this.passthrough(r); return; }
     if (!name || (r.d1 >>> 0) !== NV.write_op || size !== STORE_MIRRORS[name][1]) {
       throw new MenuError(`S-NVRAM: NAND write d0 0x${size.toString(16)} d1 0x${(r.d1 >>> 0).toString(16)} to ${h8(dst)} from ${where(r.mdr)}: not a store save`);
     }
     const cb = posted ? this.stack_args(r, 1)[0] : 0;
     const img = this.sim.read(r.a0 >>> 0, size).slice();
     this.sim.write(dst, img);
-    const nvram = this.env.nvram, scpu = {};
-    nvram.save(name, img);
-    for (const off of SCPU_BACKED) scpu[off] = this.sim.u32(SCPU + off);
-    nvram.saveScpu(scpu);
-    this.store_log.nvram.saves.push({ store: name, from: where(r.mdr), posted });
+    const nvram = this.env.nvram ?? null, scpu = {}, save = { store: name, from: where(r.mdr), posted };
+    if (nvram) {
+      nvram.save(name, img);
+      for (const off of SCPU_BACKED) scpu[off] = this.sim.u32(SCPU + off);
+      nvram.saveScpu(scpu);
+      this.store_log.nvram.saves.push(save);
+    } else {
+      this.store_log.dropped_saves.push(save);
+      this.save_dropped?.(save);
+    }
     if (cb) hle.finish_after(r, disasm(cb), { d0: 0 }); else hle.finish(r, { d0: 0 });
   }
   scpu_registers() {
@@ -1151,9 +1167,12 @@ export class MenuLab extends T.TextDisplayLab {
   // stock caller's code is there and it is the patch's own flush, not a stock flow the lab has not read; a stock call
   // followed by a patched instruction (a hook placed right after it) stays refused (H-PATCHFLUSH, listed in
   // patch_flushes by its return address)
+  // The store save's flush (E143 0x5003f677, before its NAND write) is answered with and without a kept state: the
+  // firmware saves a store at once from some menu actions too (Reset Wi-Fi Settings, E148's Pixel Mapping), and the write
+  // after it has its answer in both (the mutant cflush-kept-only: with one alone, the lab before 2026-12-24)
   _k_cflush(hle, r) {
-    const k = disasm(r.mdr);
-    if (k !== K_CFLUSH_RETURN && !knob('cflush_returns', []).includes(k) && !(this.env.nvram && STORE_SAVE_CFLUSH_RETURN !== null && k === STORE_SAVE_CFLUSH_RETURN)) {
+    const k = disasm(r.mdr), saves = k === STORE_SAVE_CFLUSH_RETURN && (this.env.nvram || this.mutant !== 'cflush-kept-only');
+    if (k !== K_CFLUSH_RETURN && !knob('cflush_returns', []).includes(k) && !saves) {
       const patched = this.patch && this.patch.code(r.mdr) !== null && this.patch.hit((((r.mdr >>> 0) - this.patch.base) | 0) - 1, 1) !== null;
       if (!patched) throw new MenuError(`K-CFLUSH: 0x5004e68a called from ${where(r.mdr)}; only 0x50040863 (return ${h8(K_CFLUSH_RETURN)}) is listed`);
       if (!this.patch_flushes.includes(k)) this.patch_flushes.push(k);

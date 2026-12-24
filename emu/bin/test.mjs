@@ -306,6 +306,14 @@ if (take("live view compose and publish")) {
   [...cu.bad, ...mu.bad, ...ms.bad].forEach((x) => console.log('  ', x));
   bad += cu.bad.length + mu.bad.length + ms.bad.length;
 }
+// the OSD planes of every compositor kind against the form they had until 2026-12-24, on random planes, without firmware
+if (take("the OSD planes' composite")) {
+  const { osdPlaneUnits } = await import('../test/test_osdplane.mjs');
+  const r = osdPlaneUnits();
+  console.log(`the OSD planes' composite: against the old form ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // the lab's audio output and S-SHUTTERSND: the channel and the clicks, then one open and one close click per S2 in
 // play at the default drive and none at silent single (TAKE's shutter mode 2); the AF beep end to end: each half press in focus one beep on the host's audio output, S-SOUNDRES's samples
 // (H-UIOUTSTART, S-AFLOCK under --camapp 1, the audio hardware), none with the beep Off or without S-AFLOCK; and on the

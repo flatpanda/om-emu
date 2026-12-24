@@ -126,6 +126,7 @@ import { verdictUnits, waitUnits } from '../test/test_verdicts.mjs';
 import { hdmiUnits } from '../test/test_hdmi.mjs';
 import { vsc3Units } from '../test/test_vsc3.mjs';
 import { vsc2ImgUnits } from '../test/test_vsc2img.mjs';
+import { osdPlaneUnits } from '../test/test_osdplane.mjs';
 import { accUnits } from '../test/test_acc.mjs';
 import { storageUnits } from '../test/test_storage.mjs';
 import { subjectUnits } from '../test/test_subject.mjs';
@@ -270,6 +271,7 @@ report('Multiple Exposure\'s gains and combination (S-MULTIEXP, A-MULTIEXP-1)', 
 report('the ART bracket\'s list of modes (src/lab/artbkt.mjs)', artUnits());
 report('scene stand-in: renderFrame\'s bytes against its plain form (test/scene_ref.mjs)', renderUnits());
 report('the live view\'s plane in a composite against its old form (vsccompose.mjs imgRow, imgRows)', composeUnits());
+report('the OSD planes in a composite against their old form on the boards of E143, E137, E122 and E118, the debugger\'s word read, the bus\'s watch (test_osdplane.mjs)', osdPlaneUnits());
 report('the frames a moving scene publishes (Player.scene_moved, PlaySession.scene_covered)', movedUnits());
 report('the rec view\'s picture: its reduction, its place, the request (S-RECVIEW)', await recviewUnits());
 report('audio output and the shutter sound (src/lab/audio.mjs, S-SHUTTERSND)', await audioUnits());

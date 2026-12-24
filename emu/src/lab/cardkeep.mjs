@@ -1,8 +1,9 @@
 // The first slot's card kept between a player's runs (env.card, src/lab/storage.mjs), for both hosts: host/card.mjs
 // keeps it in a file, web/worker.mjs in the browser's OPFS (web/opfs.mjs). A kept card is the user's pictures, so what
 // becomes the kept one is always a card at rest: no write for QUIET_NS of lab time, FILECLBK waiting, the media layer
-// quiet and the recorder's tasks waiting (Storage.settled); a session that ends in the middle of a write leaves the
-// kept card as it was. It is saved while the session runs, not only at its end, because a closed tab, a reload or a
+// quiet and the recorder's tasks waiting (Storage.settled); with lab time paused no write can come until it goes on,
+// and a card at rest is saved after STILL_MS of the host's time; a session that ends in the middle of a write leaves
+// the kept card as it was. It is saved while the session runs, not only at its end, because a closed tab, a reload or a
 // killed server gives no notice. Pure JS.
 //
 // The card object lives as long as the player, as memoryCard's does (src/lab/sdcard.mjs): a power cycle or a session
@@ -10,6 +11,7 @@
 import { cardImage } from './sdcard.mjs';
 
 export const QUIET_NS = 1e9;          // H: lab time without a write before the card is saved
+export const STILL_MS = 1000;         // H: or, with lab time standing still (the player paused), the time it has stood
 // H: each save writes the whole card, on the lab's thread, so the next one waits REST times as long as the last took
 // (a large card costs at most about 5% of the time), and RETRY_MS after one that failed
 export const REST = 20, RETRY_MS = 10000;
@@ -17,7 +19,7 @@ export const REST = 20, RETRY_MS = 10000;
 // card: the SdCard, as loaded or new; place: {file (its name for the user), put(bytes)}, put a write that is whole or
 // not at all: undefined once done, or a promise; note(text): a line for the user; now(): ms.
 export function keptCard({ card, place, note = () => {}, now = () => performance.now() }) {
-  let seen = -1, since = 0, next = 0, writing = null, queued = null, torn = false, told = null;
+  let seen = -1, since = 0, last = 0, still = 0, next = 0, writing = null, queued = null, torn = false, told = null;
   const tell = (text) => { if (text !== told) note(told = text); };
   const ended = (t0, error) => {
     if (error === null) { told = null; next = now() + REST * (now() - t0); return; }
@@ -58,9 +60,10 @@ export function keptCard({ card, place, note = () => {}, now = () => performance
     tick(st) {
       if (!card.dirty || writing !== null) return;
       if (st === null) { if (!torn && now() >= next) save(); return; }      // a save that failed, tried again
-      const t = st.lab.lab_time();
-      if (card.writes !== seen || t < since) { seen = card.writes; since = t; return; }
-      if (t - since >= QUIET_NS && now() >= next && st.settled()) save();
+      const t = st.lab.lab_time(), wall = now();
+      if (t !== last) { last = t; still = wall; }
+      if (card.writes !== seen || t < since) { seen = card.writes; since = t; still = wall; return; }
+      if ((t - since >= QUIET_NS || wall - still >= STILL_MS) && now() >= next && st.settled()) save();
     },
     // the write in flight and the one behind it (a promise), or null
     pending() { return writing; },

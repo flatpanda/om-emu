@@ -1,7 +1,7 @@
 // The kept card (src/lab/cardkeep.mjs, host/card.mjs, web/opfs.mjs; docs/hle-gaps/4.8.md 4.8.44): the players keep the
 // card in the first slot between runs, one per model, and never lose or overwrite what is on it by themselves.
-//   cardkeepUnits   (pure) when a card is saved (at rest only; controls: during a write, too soon after one, a write of
-//                   the store in flight), a failed save tried again, a session that ends in the middle of a write;
+//   cardkeepUnits   (pure) when a card is saved (at rest only, also with lab time paused; controls: during a write, too
+//                   soon after one, a write of the store in flight), a failed save tried again, a session that ends in the middle of a write;
 //                   bin/play.mjs's choice (--card over OM_EMU_CARD over the default); the file: a damaged one, one of
 //                   another size and one with no volume refused and left alone, one changed by something else not
 //                   overwritten, one player to a file; the browser's OPFS store: a save cut at each of its steps
@@ -20,7 +20,7 @@ import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { MODEL } from '../src/fw/model.mjs';
 import { SdCard, SECTOR, cardImage, cardFromImage } from '../src/lab/sdcard.mjs';
-import { keptCard, QUIET_NS, RETRY_MS } from '../src/lab/cardkeep.mjs';
+import { keptCard, QUIET_NS, RETRY_MS, STILL_MS } from '../src/lab/cardkeep.mjs';
 import { cardChoice, cardDefault, openKeptCard, holdCard } from '../host/card.mjs';
 import { replayCardKept } from '../src/lab/player.mjs';
 import * as OPFS from '../web/opfs.mjs';
@@ -70,6 +70,18 @@ export async function cardkeepUnits() {
     ok(r.saved.length === 1, 'control: the torn card is not saved after that session');
     r.t.ns = 0; r.step(0); r.step(QUIET_NS);
     ok(r.saved.length === 2 && r.k.open() === r.card, 'the next session saves it once at rest');
+  }
+  {
+    // the player paused: lab time stands still, and only the host's goes on
+    const r = rig(), idle = (ms) => { r.t.ms += ms; r.step(0); };
+    r.t.ns = 5e9; r.card.writeSector(5, sector(1)); r.step(0); idle(STILL_MS - 1);
+    ok(r.saved.length === 0, 'paused, control: not saved before STILL_MS');
+    r.t.rest = false; idle(1); idle(10 * STILL_MS);
+    ok(r.saved.length === 0, 'paused in the middle of a write, control: not saved');
+    r.t.rest = true; r.step(1); r.step(0); idle(STILL_MS - 1);
+    ok(r.saved.length === 0, 'control: lab time that moved starts the wait again');
+    idle(1);
+    ok(r.saved.length === 1 && !r.card.dirty, `paused at rest: saved after STILL_MS: ${r.saved.length}`);
   }
   {
     let fail = true;
@@ -267,6 +279,14 @@ export async function cardkeepHost() {
     await withPlay(pl, async (p) => { ok(pictures(await card(p)).length === 2, `after a restart of the server: ${J(pictures(await card(p)))}`); });
     log = path.join(pl.out, 'session.json');
     ok(JSON.parse(fs.readFileSync(log, 'utf8')).card_kept?.stored > 0, 'session.json records that the start was not blank');
+    // a third picture with lab time paused (--idle off): kept although no lab time passes after it
+    await withPlay(await open('paused', ['--idle', 'off']), async (p) => {
+      await shot(p);
+      const at = (await p.status()).lab_ns, end = Date.now() + 20000;
+      while (Date.now() < end && bytes().equals(kept)) await sleep(200);
+      const c = bytes().equals(kept) ? null : cardFromImage(new Uint8Array(bytes())), name = pictures(await card(p)).at(-1)[0];
+      ok(c && (await import('../refs/volume.mjs')).openVolume((l, n) => c.read(l, n)).find(name) && (await p.status()).lab_ns === at, `paused: the file has ${name} with no lab time gone by: ${!!c}, ${(await p.status()).lab_ns - at} ns`);
+    });
     // 4. the controls: a blank card, the file untouched
     const at = bytes();
     for (const [tag, args, e] of [['off-flag', ['--card', 'off'], env], ['off-env', [], { ...env, OM_EMU_CARD: 'off' }], ['replay', ['--replay', log], env]]) {

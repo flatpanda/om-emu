@@ -538,6 +538,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       if (mtime !== null) { mtime.sync(); mtime.publish(); }
       account();
     },
+    // whether this is still the page's machine: a newer createMachine() or an abort ends it, and every call throws then
+    current: () => gen === generation,
     dbgRead(a, n) {
       live();
       const out = mem.dbgRead(a, n);

@@ -3276,7 +3276,7 @@ export class PlaySession extends N.NavSession {
   gate_open() { return this.lab.sim.u32(B7_GATE) === 0; }
   // the camera application's monitor position (MONITOR_POSITION above), null on a body with no monitor switch
   // and on a killed lab (whose reads raise: the Player's stand-ins ask outside status()'s guard)
-  monitor_position() { return monitorNormalStart() && !this.lab.sim.killed() ? this.lab.sim.u32(MONITOR_POSITION) & 15 : null; }
+  monitor_position() { return monitorNormalStart() && !this.lab.sim.gone() ? this.lab.sim.u32(MONITOR_POSITION) & 15 : null; }
   // whether the application takes the EVF at the monitor's position now (S-OUTDISP, src/lab/camapp.mjs): at a normal
   // start, not rotated and, on a body whose monitor tilts, not lifted (evfRefused's positions, src/fw/facts.mjs)
   monitor_takes_evf() {

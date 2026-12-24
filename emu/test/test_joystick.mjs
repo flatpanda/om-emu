@@ -6,9 +6,10 @@
 //                    SCPU block from its .BIN: the digest MODELS gives and the command table's 0xa1 handler
 //   joystickSession  E134 or E139: at the start one 0xa1 frame and the decoder's word set; from the shooting screen at S1
 //                    js_left twice, js_up and js_right move the AF target's green box exactly as the arrows do on the
-//                    same body (the arrows' own session), js_press takes it back; on E134 vjs_left posts 0x02021236 and
+//                    same body (the arrows' own session), js_press takes it back; js_left moves it left (right until
+//                    2026-12-24, at the monitor's selfie position: docs/model-survey.md finding 180); on E134 vjs_left posts 0x02021236 and
 //                    the application's vertical lock drops it (setting 15266 = 1), and with 15266 at 0 (written in the property
-//                    store) vjs_left moves the box up and vjs_up left (the grip's axes, camera held upright),
+//                    store) vjs_left moves the box up and vjs_up right (the grip's axes, camera held upright),
 //                    vjs_ok back; on E139 the vjs_ rows are not wired. The control no-jsinit (the init left out): the
 //                    rows post nothing and the screen stays
 //   node emu/test/test_joystick.mjs [units|session]          (OM_EMU_MODEL=E134 or E139)
@@ -124,7 +125,7 @@ export async function joystickSession() {
     try { k = b.press('left', 'left', 'up', 'right'); } finally { b.pl.close_session(); }
     ok(r.every((x) => x.box) && js(r.slice(0, 4).map((x) => x.box)) === js(k.map((x) => x.box)) && new Set(r.slice(0, 4).map((x) => js(x.box))).size === 4,
       `${MODEL}: the AF target after js_left x2, js_up, js_right ${js(r.map((x) => x.box))}, the arrows ${js(k.map((x) => x.box))}`);
-    ok(r[4].box && r[4].box[0] < r[0].box[0] && r[4].box[1] === r[0].box[1], `${MODEL}: js_press takes the AF target back: ${js(r[4].box)}`);
+    ok(r[4].box && r[0].box[0] < r[4].box[0] && r[4].box[1] === r[0].box[1], `${MODEL}: js_press takes the AF target back: ${js(r[4].box)}`);
   } finally { a.pl.close_session(); }
   if (MODEL === 'E139') {
     const vjs = [...BY_ID.values()].filter((c) => c.id.startsWith('vjs_'));
@@ -137,7 +138,7 @@ export async function joystickSession() {
       v.lab.call(PROP_SET, { d0: LOCK_LEVER, d1: 0 }, null, null, 200000);
       const u = v.press('vjs_left', 'vjs_left', 'vjs_up', 'vjs_ok');
       ok(js(u[3].codes) === js([0x02001237, 0x02011237]) && u.every((x) => x.box) && u[1].box[1] < u[0].box[1] && u[1].box[0] === u[0].box[0]
-        && u[2].box[0] < u[1].box[0] && u[2].box[1] === u[1].box[1] && u[3].box[1] > u[2].box[1], `E134: unlocked, vjs_left x2, vjs_up, vjs_ok: ${js(u)}`);
+        && u[2].box[0] > u[1].box[0] && u[2].box[1] === u[1].box[1] && u[3].box[1] > u[2].box[1], `E134: unlocked, vjs_left x2, vjs_up, vjs_ok: ${js(u)}`);
     } finally { v.pl.close_session(); }
   }
   const m = await session('no-jsinit');

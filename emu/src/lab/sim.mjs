@@ -92,6 +92,7 @@ export class Simulator {
     if (this.killed()) throw new RuntimeError('lab killed from outside (SIGUSR2)');
   }
   killed() { return this.env.labKills !== undefined && this.env.labKills() !== this.kills; }
+  gone() { return this.killed() || !this.m.current(); }   // no read answers any more: killed, or a newer lab's machine took its place
   close() {
     if (this.stats !== null && this.ran && !this.closed) this._probe();
     this.closed = true;

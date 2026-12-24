@@ -2277,8 +2277,10 @@ export class CamApp {
     lab.assume('A-HILIGHT-2', true, [0, 1, 2]);                                    // and on
     // the GUI's background draw natively: the shooting component answers its TRA 992 (play.mjs S-BGDRAW; the mutant
     // bgdraw-stand-in keeps the stand-in, test/test_lvmenu.mjs's control). It does with S-TAKEPIC on, as control camapp
-    // 3 always has it; in a test's session without, it refuses each one and the GUI's paint would stay held (X)
-    lab.bgdraw_native = this.native_tra && this.takepic_on && this.s.opts.mutant !== 'bgdraw-stand-in';
+    // 3 always has it; in a test's session without, it refuses each one and the GUI's paint would stay held (X). Under
+    // --take stand-in the stand-in stays: with the draw native there the lever-on power-off after a USB unplug stopped
+    // between startShutDown and the sequence's check of the power switch (X, test/test_usbcable.mjs; why is ?)
+    lab.bgdraw_native = this.native_tra && this.takepic_on && this.take_native && this.s.opts.mutant !== 'bgdraw-stand-in';
     lab.observe(AUTO_THROUGH, (l, r) => this.s.scene_through?.((r.d0 >>> 0) !== 0), 'S-THROUGH');
     lab.hook(OUTPUT_DISPLAY, (h, r) => {
       if (this.s.device !== 'evf' || (this.s.monitor_normal && lab.sim.read(EYE_WORD, 1)[0] === EYE_AT_FINDER)) { lab.passthrough(r); return; }

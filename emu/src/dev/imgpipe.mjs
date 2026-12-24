@@ -83,7 +83,13 @@
 //           Y Cr a pixel pair (as the fill composes its word for 3074, 0x50490c89..a4); +0x8ac bits 16..3 the pitch
 //           in units of 64 pixels (0x5047ef83..b0). The low nibble 7 for the image format 3079 (0x5047ed32..54;
 //           docs/hle-gaps/4.3.md 4.3.42): a luma plane of a byte a pixel at +0xb560 and a chroma plane at +0xb574 with
-//           half its rows at the same pitch, +0x8ac in units of 128 pixels (0x5047efb4..f7), A-IMGPIPE-7
+//           half its rows at the same pitch, +0x8ac in units of 128 pixels (0x5047efb4..f7), A-IMGPIPE-7. The low nibble
+//           1 for the image format 3076 (0x5047ed5a -> 0x5047ee70..7a; docs/hle-gaps/4.8.md 4.8.45): the luma plane alone,
+//           A-IMGPIPE-22, +0x8ac in units of the page's +0x8c0's entry of the table 0x6065b000 (0x5047ef6d..0x5047ef9f),
+//           0 for 128 pixels (X: 640 x 480 at 640, E143's picture for its face search, play_img_make_face_pic_format
+//           0x518b31ce, whose bytes go to the FACE task, 0x518af95b). The packing gives it no second address: +0xb574 is
+//           written 0 (X). I: that the unit writes the luma as for 3079 and no byte more. An x, a turn, another +0x8c0
+//           and a second address (none seen) are refused
 //   +0xb588 the destination's x in pixels of its row (the request's destination +16, 0x5047f26d..71; y goes into
 //           +0xb560 as rows): A-IMGPIPE-9 (docs/hle-gaps/4.1.md 4.1.51; X: 24 for INFO's detail view, and 54, 212 and
 //           370 for the index view's three thumbnails, which go to one +0xb560, the x of their cells in the plane,
@@ -325,6 +331,18 @@
 //   come, I). The two ends come together RUN_NS after the go (I, from the driver: IRQ 302's handler gives the length,
 //   phase 8, and phase 12, the resizer's end on IRQ 288, ends the wait that reads it; in mode 2 the first handler's
 //   +0x108 = 4 raises IRQ 288 too, whose handler clears the resizer's enable, so that end must be there by then)
+// JPEG Edit's Shadow Adj (docs/hle-gaps/4.8.md 4.8.45) is refused by its name at its first program. 0x5048f96d, called by
+// the play module alone (0x518b3660), is a local tone correction of five requests (D):
+//   1  kind 3, stage 0xf019: the picture's means over blocks of 8, 16 or 32 pixels (by its longer side, 0x5048faa5..b3)
+//      as the image format 4101, four bytes a pixel (X: masks A 0x80201, B 0x101001, C 0, the reduction unit's codes 15
+//      and 15 at +0xf00, +0x8b8 0x1000004; 1600 x 1200 to 100 x 75)
+//   2  kind 3, stage 0xf001: those scaled to 40 x 30 (X, past the refusal in a probe: A 0x80301, the input code 2)
+//   3  the first again with blocks of 4, 8, 16 or 32 (0x5048fc6d..87; X: codes 7 and 7, 200 x 150)
+//   4  kind 5, stage 0xf001: from the two, two maps of the image format 14336 (0x5048fe66..0x5048ff17), by a unit of its
+//      own at 0x9c500000 (its start 0x5050c1cc, IRQ 298), which the lab has no model of: its tables and a table of 1024
+//      words go in (0x5050c319) and what it computes from them is not in the firmware's code
+//   5  kind 3, stage 0xf001: the picture into the destination with the two maps (0x5048ff43..0x5048ffe8)
+// The first three are scales the model could do but for 4101's component order (?), and nothing would show them.
 // A width other than 4, an unaligned access, an address outside the map, a read of a word the driver does not read,
 // a write of a block word the decode does not write, a debugger write and a start while a run is in progress are
 // UNKNOWN (a bus error, printed for a CPU access). Built by the machine on a board that gives imgpipe
@@ -476,6 +494,11 @@ export const C420 = { side: 0x3a10, rows: 0x3a14 };
 // 0x5047ed32..0x5047ed54), a luma plane of a byte a pixel from +0xb560 << 4 and a chroma plane of half its rows from
 // +0xb574 << 4 at the same pitch, +0x8ac bits 16..3 in units of 128 pixels (0x5047efb4..0x5047eff7); A-IMGPIPE-7
 const FORMAT_3079 = 7, DST2 = 0xb574, PITCH_BYTES = 128;
+// the image format 3076 (docs/hle-gaps/4.8.md 4.8.45): the low nibble 1 (class 3 subtype 4, 0x5047ed5a -> 0x5047ee70), the
+// luma plane alone, its pitch unit by the page's subtype word +0x8c0 (0x5047ef6d, the table 0x6065b000), 0 for 128
+const FORMAT_LUMA = 1, LUMA_KIND = 0x8c0;
+// the image format 4101's low nibble (class 4 subtype 5, 0x5047ee58), which only Shadow Adj's programs ask for (above)
+const FORMAT_4101 = 4;
 // the output's direction and its mirror bit (above; 4.8.41): the source's quarter turn clockwise, counterclockwise and
 // its half turn. Not in P: the set-up writes the whole page, and a bare 0 is the straight output
 export const TURN = { dir: 0x8c4, mirror: 0x8b4 };
@@ -590,6 +613,7 @@ export class ImgPipe {
     this.runs = 0; this.touched = false;
     this.direct_runs = 0; this.memory_runs = 0; this.full_runs = 0;   // the direct and the memory program's runs (A-IMGPIPE-3, A-IMGPIPE-4), those without the map (A-IMGPIPE-6)
     this.planar_runs = 0;              // the runs into the image format 3079's two planes (A-IMGPIPE-7)
+    this.luma_runs = 0;                // the runs into the image format 3076's one plane (A-IMGPIPE-22)
     this.reduced_runs = 0;             // the decodes through the reduction unit (A-IMGPIPE-8)
     this.partial_runs = 0;             // the runs through it whose source is not a whole number of its blocks (A-IMGPIPE-15)
     this.work_runs = 0;                // the view decodes whose picture went to the work buffer too (A-IMGPIPE-14)
@@ -842,6 +866,10 @@ export class ImgPipe {
     if (this.encoding && this.encodeMasks()) return this.startEncode(value);
     if (this.encoding && this.scaledMasks()) return this.startEncode(value, true);
     const r = (o) => this.r(o), bad = [];
+    if (value === 0 && r(0x004) === MEM_A[0] && r(0x014) === MEM_B[1] && r(0x01c) === 0 && (r(P.format) & 0x10f) === FORMAT_4101) {
+      const size = (v) => `${v & 0xffff} x ${v >>> 16}`;
+      return `JPEG Edit's Shadow Adj, the local tone correction 0x5048f96d: its block means of the ${size(r(P.src_size))} picture (the stage 0xf019, codes ${hex8(r(PRE.codes))}) into the image format 4101, +0x8b8 ${hex8(r(P.format))}, at ${hex8(r(P.dst) << 4)}: the unit at 0x9c500000 that makes its gain maps from them is not modelled`;
+    }
     for (const [off, want] of GO.slice(0, -1)) if (!this.written.has(off) || r(off) !== want) bad.push(`+0x${off.toString(16)} ${hex8(r(off))}`);
     if (value !== GO.at(-1)[1] || bad.length) return `the go's words ${bad.join(', ')} and ${hex8(value)}: only the decode's go is modelled`;
     if (!this.started) return 'a go without the codec\'s start: only the decode is modelled';
@@ -1003,12 +1031,14 @@ export class ImgPipe {
   // a direction (dir; `rounded`: A-IMGPIPE-17) dst is the turned rectangle's first row, found back from the corner
   output(dw, dh) {
     const r = (o) => this.r(o), fmt = r(P.format) & 0x10f;
-    if (fmt !== FORMAT_3074 && fmt !== FORMAT_3079) return `the output's format word ${hex8(r(P.format))}: only the image formats 3074 and 3079 are modelled`;
+    if (fmt !== FORMAT_3074 && fmt !== FORMAT_3079 && fmt !== FORMAT_LUMA) return `the output's format word ${hex8(r(P.format))}: only the image formats 3074, 3076 and 3079 are modelled`;
+    const luma = fmt === FORMAT_LUMA, named = fmt === FORMAT_3074 ? '' : ` in the image format ${luma ? 3076 : 3079}`;
+    if (luma && (!this.written.has(LUMA_KIND) || r(LUMA_KIND) !== 0 || !this.written.has(DST2) || r(DST2) !== 0)) return `the luma plane's words +0x8c0 ${hex8(r(LUMA_KIND))}, +0xb574 ${hex8(r(DST2))}: only the image format 3076's 0 and 0 are modelled`;
     // A-IMGPIPE-9: the row starts x pixels on
     const x = r(P.dst_x);
-    if (x >>> 16 || (x & 1) || (x && fmt !== FORMAT_3074)) return `the destination's x ${hex8(x)}${fmt === FORMAT_3074 ? '' : ' in the image format 3079'}: only an even pixel of the image format 3074's rows is modelled`;
+    if (x >>> 16 || (x & 1) || (x && fmt !== FORMAT_3074)) return `the destination's x ${hex8(x)}${named}: only an even pixel of the image format 3074's rows is modelled`;
     const dir = r(TURN.dir), pitch = ((r(P.pitch) >>> 3) & 0x3fff) * PITCH_BYTES, bytes = dw * 2;
-    if (dir > HALF || r(TURN.mirror) !== 0 || (dir && fmt !== FORMAT_3074)) return `the output's direction ${hex8(dir)} and mirror ${hex8(r(TURN.mirror))}${fmt === FORMAT_3074 ? '' : ' in the image format 3079'}: only the turns 0 to 3 of the image format 3074 are modelled`;
+    if (dir > HALF || r(TURN.mirror) !== 0 || (dir && fmt !== FORMAT_3074)) return `the output's direction ${hex8(dir)} and mirror ${hex8(r(TURN.mirror))}${named}: only the turns 0 to 3 of the image format 3074 are modelled`;
     if (dir) {
       const [tw, th] = dir === HALF ? [dw, dh] : [dh, dw], end = dir === CW ? tw : dir === HALF ? x + tw : 0;
       const dst = (r(P.dst) << 4) - (dir === CW ? 0 : (th - 1) * pitch) - (end >> 4) * 32 + 2 * x >>> 0, used = 2 * tw;
@@ -1018,12 +1048,13 @@ export class ImgPipe {
       return { dw, dh, dst, pitch, bytes, x, dir, rounded: (end & 15) !== 0 || (dir === HALF && x !== 0) };
     }
     const dst = ((r(P.dst) << 4) + 2 * x) >>> 0;
-    // the bytes a row of a plane takes: 3074's pairs, 3079's luma (and its chroma's Cb Cr pairs) a byte a pixel
-    const used = fmt === FORMAT_3079 ? dw : bytes;
+    // the bytes a row of a plane takes: 3074's pairs, 3076's and 3079's luma (and 3079's chroma's Cb Cr pairs) a byte a pixel
+    const used = fmt === FORMAT_3074 ? bytes : dw;
     const fits = (a, rows) => { const last = a + (rows - 1) * pitch; return this.bus.span(a, used) && this.bus.span(last, used) && this.bus.span(a, last + used - a); };
     if (pitch < used + 2 * x) return `rows of ${used} bytes${x ? ` from pixel ${x}` : ''} at a pitch of ${pitch}`;
     if (!fits(dst, dh)) return `the destination's ${dh} rows of ${used} bytes from ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
     if (fmt === FORMAT_3074) return { dw, dh, dst, pitch, bytes, x };
+    if (luma) return { dw, dh, dst, pitch, bytes, luma };
     if (!this.written.has(DST2)) return 'the image format 3079\'s chroma plane +0xb574 not written since the last run';
     const c = { dst: (r(DST2) << 4) >>> 0, rows: (dh + 1) >> 1 };
     if (!fits(c.dst, c.rows)) return `the chroma plane's ${c.rows} rows of ${used} bytes from ${hex8(c.dst)} (pitch ${pitch}) are not on the bus's memory`;
@@ -1033,7 +1064,7 @@ export class ImgPipe {
   // The run's writes for the resampled 3074 rows `out` (bytes a row): as they are for 3074, or turned (the record's
   // dst_width and dst_height are then the picture's as it lies in memory); for 3079 the luma plane
   // and the chroma plane, A-IMGPIPE-7 (I): each chroma row the Cb Cr pairs of the destination's even row (Cb first, as
-  // in 3074's pairs)
+  // in 3074's pairs); for 3076 the luma plane alone (A-IMGPIPE-22)
   pend(rec, out, map) {
     if (map.x) { rec.dst_x = map.x; this.offset_runs += 1; }
     if (map.dir) {
@@ -1044,9 +1075,16 @@ export class ImgPipe {
       this.pending = { rec, out: t.out, row: 2 * t.w };
       return;
     }
-    if (!map.c) { this.pending = { rec, out, row: map.bytes }; return; }
-    const { dw, dh, bytes, c } = map, y = new Uint8Array(dw * dh), uv = new Uint8Array(dw * c.rows);
+    if (!map.c && !map.luma) { this.pending = { rec, out, row: map.bytes }; return; }
+    const { dw, dh, bytes, c } = map, y = new Uint8Array(dw * dh);
     for (let j = 0; j < dh; j++) for (let x = 0; x < dw; x++) y[j * dw + x] = out[j * bytes + 2 * x];
+    if (map.luma) {
+      rec.format = 3076;
+      this.luma_runs += 1;
+      this.pending = { rec, out: y, row: dw };
+      return;
+    }
+    const uv = new Uint8Array(dw * c.rows);
     for (let j = 0; j < c.rows; j++) for (let x = 0; x < dw; x += 2) {
       const o = 2 * j * bytes + 2 * x;
       uv[j * dw + x] = out[o + 1]; uv[j * dw + x + 1] = out[o + 3];

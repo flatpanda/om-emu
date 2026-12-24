@@ -46,7 +46,9 @@
 //   prefilter, the enlarged view's, 4.8.40), and
 //   also into the image format 3079's two planes (E146's and E147's face detection, docs/hle-gaps/4.3.md 4.3.42: the
 //   luma a byte a pixel, the chroma plane's rows the even rows' Cb Cr pairs, nothing beside either) and its refusals
-//   (the chroma plane's address not written, the planes overlapping), and with its output turned (docs/hle-gaps/4.8.md
+//   (the chroma plane's address not written, the planes overlapping), into the image format 3076's one plane (E143's
+//   picture for its face search, docs/hle-gaps/4.8.md 4.8.45: the luma, nothing beside it) and its refusals, Shadow
+//   Adj's first program refused by its name, and with its output turned (docs/hle-gaps/4.8.md
 //   4.8.41: +0x8c4 1 to 3, scaled and without the map, against the test's own turns, and the refusals); S-PIPETEX's texture program (E147's Grainy Film
 //   texture build, docs/hle-gaps/4.3.md 4.3.49): a run with no pixel written and the memory program's end, and its
 //   refusals (the stages' page under another mask A, the memory program's input code, another destination size, a
@@ -345,7 +347,7 @@ export function imgpipeUnits() {
     ['the 4:2:0 mode without its other words', /the 4:2:0 decode's words/, { [P.mode]: 0, [P.codec]: 0x20000 }],
     ['a crop', /a crop is not modelled/, { [P.src]: (WORK >>> 4) + 8 }],
     ['a rotation', /cross terms/, { [P.axy]: 0x100 }],
-    ['the image format 3330', /only the image formats 3074 and 3079/, { [P.format]: 0x1000102 }],
+    ['the image format 3330', /only the image formats 3074, 3076 and 3079/, { [P.format]: 0x1000102 }],
     ['a work buffer on the lab\'s DRAM', /work buffer .* on the lab's DRAM/, { [P.work]: 0xA0200000 >>> 4, [P.src]: 0xA0200000 >>> 4 }],
     ['a destination off the bus\'s memory', /not on the bus's memory/, { [P.dst]: 0x90000000 >>> 4 }],
     ['taps that do not make 128', /do not make 128/, { [P.pfx]: 0x220045, [P.pfx_b]: 0x220045 }],
@@ -876,7 +878,7 @@ export function imgpipeUnits() {
     ['the three pairs apart', /chroma control/, { tone: TONE.bw, over: { 0x10d4: TONE.sepia } }], ['a pair of no whole 8-bit value', /chroma control/, { tone: 0x02010200 }],
     ['a matrix whose rows do not make 128', /rows do not add up/, { m: [130, 0, 0, 0, 128, 0, 0, 0, 128] }], ['a matrix with a tone', /together with the chroma control/, { tone: TONE.sepia, m: PLUS5 }],
     ['a scale', /a scale is not modelled/, { over: { [P.dst_size]: CH << 16 | (CW - 2), [P.dst_last]: (CH - 1) << 16 | (CW - 3) } }], ['a word left unwritten', /colour program's \+0x10c8 not written/, { skip: [0x10c8] }],
-    ['the image format of Shadow Adj', /format word 0x01000001/, { over: { [P.format]: 0x1000001 } }]]) {
+    ['the image format 4101', /format word 0x01000004/, { over: { [P.format]: 0x1000004 } }]]) {
     colour(q);
     ok(refused(re, mgo), `the colour program: ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
   }
@@ -1127,6 +1129,40 @@ export function imgpipeUnits() {
   ok(refused(/chroma plane \+0xb574 not written/, mgo), `the image format 3079: a go without its chroma plane's address is refused: ${said.slice(said.indexOf('('))}`);
   pmem({ [P.format]: 0x1000007, [P.pitch]: (ypitch / 128) << 3, 0xb574: (MDST + ypitch * 8) >>> 4 });
   ok(refused(/overlaps the luma plane/, mgo), `the image format 3079: a chroma plane inside the luma plane is refused: ${said.slice(said.indexOf('('))}`);
+  // the same program into the image format 3076 (+0x8b8 0x1000001; docs/hle-gaps/4.8.md 4.8.45): the luma plane alone at
+  // MDST, rows of 128 bytes, with +0x8c0 and +0xb574 0 as the set-up writes them (X). Controls: nothing else of the
+  // buffer is written, the bytes differ from the 3074 rows' (which have the chroma between), and the refusals
+  const LUMA = { [P.format]: 0x1000001, [P.pitch]: (ypitch / 128) << 3, 0x8c0: 0, 0xb574: 0 };
+  {
+    bus.write(MDST - 32, fsent2);
+    const lumas = u.luma_runs, planars = u.planar_runs;
+    t0 = clock.t;
+    pmem(LUMA); mgo(); clock.advance(t0 + RUN_NS);
+    const got = mem(MDST - 32, fsent2.length), last = u.last();
+    let wrong = 0, spilled = 0, apart = 0;
+    for (let i = 0; i < got.length; i++) {
+      const o = i - 32, y = Math.floor(o / ypitch), x = o - y * ypitch;
+      if (o < 0 || y >= pdh || x >= pdw) { if (got[i] !== 0x5a) spilled++; continue; }
+      if (got[i] !== pe.out[2 * (y * pdw + x)]) wrong++;
+      if (got[i] !== pe.out[2 * y * pdw + x]) apart++;
+    }
+    ok(wrong === 0 && spilled === 0 && apart > 0 && last.format === 3076 && last.dst === MDST && last.dst2 === undefined && last.pitch === ypitch && u.luma_runs === lumas + 1 && u.planar_runs === planars && rd(0x120) === 0x100000,
+      `the memory program into the image format 3076: the luma of the test's own computation (${wrong} bytes differ, ${apart} from the 3074 rows'), nothing beside it (${spilled} bytes)`);
+    ack(); end();
+  }
+  for (const [name, re, over] of [['a destination\'s x', /destination's x 0x00000008 in the image format 3076/, { [P.dst_x]: 8 }], ['a turn', /in the image format 3076: only the turns/, { [TURN.dir]: 2 }],
+    ['another subtype word +0x8c0', /luma plane's words \+0x8c0 0x00000001/, { 0x8c0: 1 }], ['a second address', /\+0xb574 0x098d4d80/, { 0xb574: MDST >>> 4 }], ['a pitch narrower than the row', /at a pitch of 0/, { [P.pitch]: 0 }]]) {
+    pmem({ ...LUMA, [TURN.dir]: 0, ...over });
+    ok(refused(re, mgo), `the image format 3076: ${name} is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+  }
+  wr(TURN.dir, 0);
+  // Shadow Adj's first program (4.8.45; X: the memory program without the prefilter, the reduction unit by 16 and 16,
+  // the image format 4101): refused by its name; the same masks into 3074 are not taken for it
+  for (const [name, re, format] of [['into the image format 4101 is refused as Shadow Adj', /JPEG Edit's Shadow Adj.*codes 0x00000f0f.*0x01000004.*0x9c500000/, 0x1000004], ['into 3074 is refused as an unknown go', /only the decode's go is modelled/, 0x1000002]]) {
+    pmem({ 0xf00: 0xf0f, [P.format]: format });
+    wr(0x004, 0x80201); wr(0x014, 0x101001);
+    ok(refused(re, mgo), `the reduction by 16 and 16 without the prefilter ${name}: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+  }
   // the memory program through the reduction unit (mask B 0x101001; docs/hle-gaps/4.3.md 4.3.62), as an edit's save
   // makes its thumbnail: the 160 x 96 picture reduced by 2 and 2, then scaled to 36 x 20. Control: a computation
   // without the averaging differs

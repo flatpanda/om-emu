@@ -562,6 +562,9 @@ export const movTimecode = () => (ON_LAB_MODEL ? MOVIE_TIMECODE_E143 : valueAt(F
 export const movLeft = () => (ON_LAB_MODEL ? MOVLEFT_E143 : valueAt(FACTS[MODEL] ?? {}, 'movie_left') ?? null);
 // S-MOVFILE (E143, E146, E147; docs/hle-gaps/4.3.md 4.3.81): the recorder's sites and words on E143 and the other two's
 // by the rule (fact 'movie_file', src/fw/facts.mjs movieFile, which has the evidence); null where the rule reads none.
+// The rule's sites, named here so that the port places them: the opening 0x5052ef51, the drive's store 0x5052d06f, the
+// stop's least frames 0x5052d47a, the settings' list 0x504648aa, the time code's copy 0x5044f290, the drop frame byte's
+// getter 0x5044d6ad.
 // MOV_SIZES: the picture's size by the code of the movie mode's size setting (the rule's settings.size), as the movie
 // module gives its thumbnail source them (the ladder 0x504430d2; D on E143, the same codes on the other two, I)
 const movFileFacts = () => (ON_LAB_MODEL ? MOVIE_FILE_E143 : valueAt(FACTS[MODEL] ?? {}, 'movie_file') ?? null);

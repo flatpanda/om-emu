@@ -140,12 +140,13 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // tasks [word, name] (the first, its wake-up, posts the reply), OlyTaStCpu and the wake-up's reply. A body without it
 // runs --audio auto as off and refuses --audio on
 //
-// `ui_out`: UI_OUT, the module of the camera's lamps (and on E143 its operation sounds), where the lab runs it
+// `ui_out`: UI_OUT, the module of the camera's lamps, its operation sounds and its sound input, where the lab runs it
 // (src/lab/play.mjs H-UIOUTSTART: E134, whose file layer asks it for the card's access lamp; E143, whose AF beep is a
-// request to it): init, its init's entry, and task, its static task's entry. A body without it does not run UI_OUT
+// request to it; E146 and E147, as E143). Its init and its static task are read by src/fw/facts.mjs uiOutStart (fact
+// ui_out_start). A body without it does not run UI_OUT
 // `serv_main`: SERV_MAIN, the AF module's event service, where the lab runs it (src/lab/play.mjs H-SERVSTART: E143,
-// E146 and E147, whose camapp 3 posts the AF module's events to it at every shot): init and task as ui_out's. A body
-// without it does not run SERV_MAIN
+// E146 and E147, whose camapp 3 posts the AF module's events to it at every shot): init, its init's entry, and task,
+// its static task's entry. A body without it does not run SERV_MAIN
 // `lens_native`: the lens on the mount runs natively, the default (src/lab/lens.mjs with S-LENSMCU; OM_EMU_LENS=stand-in
 // takes S-LENS; docs/hle-gaps/4.4.md 4.4.2), on a body whose card's file system runs too; the driver's addresses are read
 // by src/fw/facts.mjs lensDriver (fact lens_driver). A body without it has S-LENS (src/lab/camapp.mjs), locked on the
@@ -277,7 +278,7 @@ export const MODELS = {
     // with {u16 status, word 1, word 3} to the queue in its word 0 (0x5014f6aa..0x5014f736), S-MODACK's layout; a
     // message of kind 2 is a sound request (0x5014f7e0). The sound API 0x5041ee45 the AF beep reaches sends to the
     // first (docs/hle-gaps/4.5.md 4.5)
-    ui_out: { init: 0x5014F4E9, task: 0x5014F56C },
+    ui_out: true,
     // SERV_MAIN, the AF module's event service (src/lab/play.mjs H-SERVSTART; docs/hle-gaps/4.3.md 4.3.31; D unless
     // tagged): the boot calls its init 0x509b2281 after its checkpoint "3_e" (0x501e9aa4; the init clears the eight
     // subscriber slots 0x62af2350.. and their count, the byte 0x62af2370), then starts the task whose id is the
@@ -586,6 +587,9 @@ export const MODELS = {
     // halfword 0x60042d94 (0x501f00a8..0x501f00af). The post 0x509cacd5 is called only by the AF module's event post
     // (0x5041b98b), the command post 0x509cad1e only by the adjustment module's subscription (0x5181a720)
     serv_main: { init: 0x509CAB41, task: 0x509CAB5F },
+    // UI_OUT, the lamps' and the operation sounds' module (src/lab/play.mjs H-UIOUTSTART; docs/hle-gaps/4.5.md 4.5.6):
+    // E143's, its init 0x5015324a and its task 0x501532cd (39)
+    ui_out: true,
     g4set: G4SET_UNCHECKED,
     // the lens on the mount natively, the default (src/lab/lens.mjs; docs/hle-gaps/4.4.md 4.4.3): its driver is E143's
     // but for addresses, the debug log's line numbers and the order of a few instructions (X: its serial layer, init
@@ -913,6 +917,9 @@ export const MODELS = {
     // halfword 0x60042d14 (0x501f7e78..0x501f7e7f). The post 0x509cfa26 is called only by the AF module's event post
     // (0x50429ae0), the command post 0x509cfa6f only by the adjustment module's subscription (0x51824673)
     serv_main: { init: 0x509CF892, task: 0x509CF8B0 },
+    // UI_OUT, the lamps' and the operation sounds' module (src/lab/play.mjs H-UIOUTSTART; docs/hle-gaps/4.5.md 4.5.6):
+    // E143's, its init 0x5015a6c7 and its task 0x5015a74a (39)
+    ui_out: true,
     // E143's board (src/fw/board.mjs) but for the flash library, which E147 runs from its image head linked at
     // 0x3FFDEFE0 (memcpy/memset, the core-id getter: d32 calls from flash into it, X); the compositor leaves the
     // register blocks VSC_UNAPPLIED unapplied. The play banks (src/fw/board.mjs play_banks): MM's bank 0x5a at
@@ -1143,7 +1150,7 @@ export const MODELS = {
     // 0x5010caa2 reads) sends a 44-byte message to the queue of the halfword 0x6004192e (117), which the init sets up
     // (0x5010cb61), with no timeout (0x50030432(queue, -1) at 0x5010c35f). X: with the init and the task run, the task
     // waits, and a session's 72 lamp requests to the shooting screen, S2 and PLAY all complete
-    ui_out: { init: 0x5010CB57, task: 0x5010CBDA },
+    ui_out: true,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card), since UI_OUT runs: E134's file
     // layer asks for the card's access lamp around its accesses (0x5066dea4: lamp 6, 0xffff and 500 to start, 0 to
     // stop, I: a blink of 500 ms; from the file layer's 0x50648255, 0x506483cf, 0x5064840c, 0x50648540, 0x50648562 and

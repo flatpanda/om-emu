@@ -2197,6 +2197,30 @@ function touchStart(img, kcb, task, taSt) {
   return found[0];
 }
 
+// UI_OUT's start in the boot (fact 'ui_out_start', src/lab/play.mjs H-UIOUTSTART, on the bodies whose MODELS entry
+// starts it: ui_out), read at the port's places of E143's CPU 0 kcb (KCB0_E143) and OlyTaSt (OLYTAST_E143): the boot
+// calls the module's init, starts its task at once and names the start, `call init; movhu (word),d0; exth d0; call
+// OlyTaSt; mov <"UI_OUT">,a0` (E143 0x501e8f31..0x501e8f46, E134 0x50180afd..0x50180b12, D), touchStart's form with the
+// name behind it; the word holds the static task's id, whose row (taskRows) has the entry. E143's init 0x5014f4e9 and
+// task 0x5014f56c (38), E134's 0x5010cb57 and 0x5010cbda (41, D), E146's 0x5015324a and 0x501532cd, E147's 0x5015a6c7
+// and 0x5015a74a (39, X). Returns {init, task} (disassembly notation), undefined where no such start is; throws for
+// two, and for a word that names no one static task.
+const UI_OUT_NAME = 'UI_OUT';
+function uiOutStart(img, kcb, taSt) {
+  const rule = 'uiOutStart', { base } = imageBase(img);
+  const found = findString(img, UI_OUT_NAME, { nul: true }).flatMap((o) => loadsOf(img, base + o)).map((p) => p - PLAY_START_NAME)
+    .filter((p) => img[p + PLAY_START_NAME + 1] === 0xdc && bytesAt(img, p, PLAY_START) && 0x50000000 + callAt(img, p + 7).to === taSt);
+  if (!found.length) return undefined;
+  if (found.length > 1) throw new Error(`${rule}: ${found.length} starts named ${UI_OUT_NAME} (${found.map((p) => h8(0x50000000 + p)).join(', ')}), want one`);
+  const p = found[0], word = u32(img, p + 2), at = word - base, D = h8(0x50000000 + p);
+  const init = [callAt(img, p - 7), callAt(img, p - 5)].find((c, k) => c?.len === 7 - 2 * k);
+  if (!init) throw new Error(`${rule}: no call before the start ${D}`);
+  if (at < 0 || at + 2 > img.length) throw new Error(`${rule}: the id word ${h8(word)} of the start ${D} is not in the image`);
+  const id = img[at] | img[at + 1] << 8, rows = taskRows(img, kcb, rule).filter((r) => r.id === id);
+  if (rows.length !== 1) throw new Error(`${rule}: ${rows.length} static tasks of the id ${id} at ${h8(word)}, want one`);
+  return { init: 0x50000000 + init.to, task: rows[0].entry };
+}
+
 // The touch task's command queue (fact 'touch_task', src/lab/play.mjs S-TPSEND, and through bin/port.mjs the place of
 // E143's touch flag word TP_FLAG_E143 0x6004306c, play.mjs TP_FLAG), read at the port's places of E143's touch task
 // (TOUCH_TASK_E143), OlyEvWt (OLYEVWT_E143 0x5002bdd8) and OlyQeRd (OLYQERD_E143): the task's loop waits on its event
@@ -9813,7 +9837,7 @@ export function shootHistogram(img) {
 // evf}}, {rtos: {init_task, ta_wu, tsnd_sites}}, {store: {db_save, app_saves}}, {nvram: {write_op,
 // post, cflush_return, mirrors, b, replace_info, restore_saves, damage_check}}, {hw_timer: {ptr} or {table}}, {crt:
 // {clock_read}}, {touch_args: {write_len, read_len, read_addr}}, {dial: {select, select_end, table_ptr, table0, init}}, {ui_in: {task,
-// forward}}, {touch_start: {init, id_word}}, {touch_mask: {word}},
+// forward}}, {touch_start: {init, id_word}}, {ui_out_start: {init, task}}, {touch_mask: {word}},
 // {touch_regs}, {frame_mode: {set}}, {frame_plane: {mode, uploads}}, {prop: {device, evf_code}} and
 // {lens_driver: {module_init, cache_init, task_vars, tasks, exec_queue, flags, cache_area}} and {rec_file: {exif, init,
 // task, packet, jpeg, contexts, clock_set}}, {movie_frames, movie_left, movie_timecode} (with rec_file), {api: {table, count, queues, pc_pd}} (no api part where the API sender's
@@ -9919,6 +9943,8 @@ export function readPlacedFacts({ img, at }) {
   if (acc !== undefined) facts.acc = acc;
   const tpStart = kcb !== null && tpTask !== null && taSt !== null ? touchStart(img, kcb, tpTask, taSt) : undefined;
   if (tpStart !== undefined) facts.touch_start = tpStart;
+  const uiOut = kcb !== null && taSt !== null ? uiOutStart(img, kcb, taSt) : undefined;
+  if (uiOut !== undefined) facts.ui_out_start = uiOut;
   const hasTouch = touchDriver(img);
   const tpMask = hasTouch ? at(TP_MASK_E143) : null;
   if (tpMask !== null) facts.touch_mask = { word: touchMask(img, tpMask) };

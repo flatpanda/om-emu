@@ -188,10 +188,11 @@
 //   S-SHUTTERSND (a host that plays sound: PlaySession.audio, src/lab/audio.mjs) the mechanical shutter's sound,
 //              which on the camera is the mechanism's, synthesized (src/lab/shuttersnd.mjs): an open click at each
 //              release's START_EXPOSE and a close click at its END_EXPOSE's due time, the shutter time in use later
-//   S-AFLOCK   (E143, while UI_OUT runs: H-UIOUTSTART) the AF lock as the shooting sequence, the take capability and
-//              the AF module would hold it, fed from S-RELSEQ's focus callbacks (see TAKE_STATUS_SET): S1 down sets
-//              the still sequence's READY bit in the shared take status, END_FOCUS(OK) its READY_FINISH bit and the
-//              take information's isFocus, and the AF module's state getter answers indicator 1; S1 up clears them.
+//   S-AFLOCK   (E143, E146, E147, while UI_OUT runs: H-UIOUTSTART) the AF lock as the shooting sequence, the take
+//              capability and the AF module would hold it, fed from S-RELSEQ's focus callbacks (see TAKE_STATUS_SET):
+//              S1 down sets the still sequence's READY bit in the shared take status, END_FOCUS(OK) its READY_FINISH bit
+//              and the take information's isFocus, and the AF module's state getter answers indicator 1; S1 up clears
+//              them.
 //              Where S1 runs no AF (HALF_AF's comment) READY_FINISH's bit follows READY's at once, with no isFocus,
 //              no indicator and no AF lock callback.
 //              It also posts the AF lock's callback, CBS_AF_LOCK(1) after END_FOCUS(OK) and CBS_AF_LOCK(0) at S1 up,
@@ -1284,12 +1285,23 @@ const INDICATOR_FOCUS = 1, INDICATOR_NO_FOCUS = 9;
 //   with the module's state flag (0xa33d955c) 0, the lab's, the getter writes zeros (0x509b06f6..0x509b0711). While
 //   the AF lock holds, S-AFLOCK answers the getter with {1, 0, 0}: in focus, S-AFOSD's indicator (that the getter's
 //   record and the OSD upload's share the code 1 is I); otherwise it runs natively
-// The take status's and the getter's addresses are E143's (not ported): S-AFLOCK runs on E143 only, and only while
-// UI_OUT runs, so the beep's request has a reader (H-UIOUTSTART)
+// S-AFLOCK runs where UI_OUT runs, so the beep's request has a reader (H-UIOUTSTART), and the port places the take
+// status's functions and word and the getter with E143's opening (af_getter): E143, E146 and E147 (docs/hle-gaps/4.5.md
+// 4.5.6; the take information's isFocus is 0x128 past the take status's word 0 on all three, D)
 const TAKE_STATUS_SET = A(0x50AB61EE), TAKE_STATUS_CLEAR = A(0x50AB52AD), TAKE_STATUS_GET = A(0x50AB5716);
 const TAKE_IS_FOCUS = A(0x62AF6E28), AF_STATE_GET = A(0x509B06F6);
-// S-AFRESULT's AF state, the AF beep on S-TAKEPIC's native route (E143 while UI_OUT runs; docs/hle-gaps/4.3.md
-// 4.3.34; D unless tagged). There the sequence posts END_FOCUS itself, and the application's callback switch turns it
+// the getter's opening on E143 (0x509b06f6..0x509b0713): `movbu (READY),d0; mov a0,a2; cmp 0,d0; bne; cmp 0,a0; bne;
+// ret`, then with READY 0 three zero u16 to the caller's record, `clr d0; movhu d0,(a2); movhu d0,(2,a2); movhu
+// d0,(4,a2); ret`: the record {indicator, u16, u16} whose form the two stand-ins answer. E146's (0x509c946b) and E147's
+// (0x509ce1d5) are the same bytes but READY's address (D)
+export const AF_GETTER_HEAD = [0xFC, 0xA8, null, null, null, null, 0x92, 0xA0, 0x00, 0xC9, 0x15, 0xB0, 0x00, 0xC9, 0x05,
+  0xDF, 0xF0, 0x1C, 0x00, 0xF0, 0x72, 0xF8, 0x72, 0x02, 0xF8, 0x72, 0x04, 0xDF, 0xF0, 0x1C];
+// whether the build's getter is placed and is E143's form (read(address, n): the image's bytes there)
+export const af_getter = (at, read) => !isUnmapped(at)
+  && [...read(runtime(at), AF_GETTER_HEAD.length)].every((b, i) => AF_GETTER_HEAD[i] === null || b === AF_GETTER_HEAD[i]);
+// S-AFRESULT's AF state, the AF beep on S-TAKEPIC's native route (E143, E146 and E147, while UI_OUT runs and the
+// getter is E143's form, af_getter; docs/hle-gaps/4.3.md 4.3.34, 4.5.md 4.5.6; D unless tagged, addresses E143's).
+// There the sequence posts END_FOCUS itself, and the application's callback switch turns it
 // into the same GUI event 0x03000030 (its table 0x613062e0 holds the ids less 2: 212 -> 0x51082356), which in the
 // GUI's state on this route goes to 0x51052b6f (X; under camapp 1 to changedFocus 0x5105260c): the same test as
 // changedFocus's (getCondition, then isFocus 1, the indicator 1 and no rec view, 0x51052c37..0x51052c4c) before
@@ -1372,7 +1384,7 @@ export const CAMAPP_STAND_INS = {
   "S-RECVIEW": "(with S-SCENE's live view) from START_RECVIEW to END_RECVIEW (S-RELSEQ's; on S-TAKEPIC's native route, E143, E146 and E147, from the sequence's own REQUEST_DISPLAY_RECVIEW, CBS id 294, to its own END_RECVIEW, docs/hle-gaps/4.1.md 4.1.19) the live-view plane holds the frame S-SCENE rendered at the capture (S2 down; on S-TAKEPIC's native route the capture's start; the exposure in use) instead of the live scene. On S-TAKEPIC's native route the rec view has a plane of its own over that one, IMG2 (docs/hle-gaps/4.1.md 4.1.53): the application fills its buffer and asks REC for the image in it (REC_EXEC_MAIN command 19 of Mode 0x2001, or 0x2002 for a multiple exposure's first frame), and the lab, which does not run REC_VIEW, puts the picture as it was recorded there, reduced to the size and at the place the request gives, before S-MODACK's reply (black for a picture taken without the live view); an ART bracket's images (Mode 0x2006) and an HDR merge's (in its own request, command 16) are not drawn, and the view stays as the application filled it, black; the camera develops that image from the sensor's data (D: the request and its destination; I: that it is the picture at that size, which the lab takes from its own drawn picture)",
   "S-TAKEFRAME": "the frame display mode the TAKE module sets for the live view (0x5039f583 -> 0x500256d9): 4, the AF frames and the indicator (the mask TAKE requests in S-AF is I); on E143, where MDET_DL runs natively, with 1 added (TAKE's request 1, the subject frames DISP_FRAME draws from MDET's frame table) while S-TAKEMDET has subject detection started and the live scene is shown, and taken away otherwise (I: TAKE's live-view request sets that bit unless one of its conditions clears it, which are not read in a running camera, docs/om1-subject-spec.md 5.1 and U10). On the clamp form of the frame plane (the E144 family, fact frame_plane) 3, the one number its AF upload acts in and its own TAKE module asks for (E144 0x5028a982, D); E143's 4 is no number that set keeps (stored as 0, docs/model-survey.md finding 165)",
   "S-AFOSD": "the AF module's OSD upload (upload_af_info 0x508c8554 -> 0x500257ce) at S-RELSEQ's END_FOCUS (on S-AFRESULT's native route, at its AF result, by the same in-focus decision): in focus, indicator 1 and one frame at the AF target (centre 400, 300, 60 x 60 in DISP_FRAME's coordinates, I); not in focus, indicator 9 and no frame (I); at the S1 release, none; where S1 runs no AF (E143: MF or the half-press AF off, S-RELSEQ) no upload at all (I). A build whose frame plane has no AF upload (E145, the TG-7: modes 1 and 2 only, src/fw/facts.mjs framePlane) is given none: no code of its image stores the plane's mode-3 frames (X, a byte scan), so the camera's AF draws none there either (I)",
-  "S-AFLOCK": "(E143, while UI_OUT runs: H-UIOUTSTART) the AF lock as the shooting sequence, the take capability and the AF module would hold it, fed from S-RELSEQ's focus callbacks: S1 down sets the still sequence's READY bit (2) of the shared take status's word 0 and END_FOCUS(OK) its READY_FINISH bit (4), both through the status's own setter 0x50ab61ee (which bit is which state: D, the sequence parts' READY and READY_FINISH entries call the setters of 2 and 4), and the take information's isFocus (0x62af6e28) as CapTre_TakeReady::notifyAFOK stores it; while the lock holds the AF module's state getter 0x509b06f6 answers indicator 1, S-AFOSD's in-focus code (natively it answers 0: the module is not initialised in the lab); S1 up clears the two bits through the status's clear 0x50ab52ad and isFocus. The application's getCondition then sees the lock, and its changedFocus plays the AF beep natively through playAfSound, the sound control's playTarget and api_sound to UI_OUT's sound request (X: sound 0, volume 60, the settings id 18 the Setup item 1037 sets too; with the audio hardware it sounds, S-SOUNDRES's lab-made beep). The GUI plays it once per lock until its own afSound flag is cleared again: S-AFLOCK posts the AF lock's callback CBS_AF_LOCK (155) through S-RELSEQ's post, 1 after END_FOCUS(OK) and 0 at S1 up, and the application turns 0 into GUI event 0x0300002d, whose handlers clear the flag (D), so each half press in focus beeps once (X); that the camera's sequence posts it so is I (the shooting reactive's AF lock case posts CBS_AF_LOCK with 1 or 0, D; when the AF module raises it is not traced). Where S1 runs no AF (MF or the half-press AF off, S-RELSEQ) S1 down sets READY's and READY_FINISH's bits at once and nothing else: no isFocus, the getter native, no CBS_AF_LOCK, so no beep (X: control camapp 3's own sequence with TAKE native reaches READY_FINISH in S1's step in MF, the word 0x00100007, isFocus 0; docs/hle-gaps/4.3.md 4.3.8). Not installed under control camapp 2 (the HLS components run there)",
+  "S-AFLOCK": "(E143, E146 and E147, while UI_OUT runs: H-UIOUTSTART; the addresses E143's, the others the port's) the AF lock as the shooting sequence, the take capability and the AF module would hold it, fed from S-RELSEQ's focus callbacks: S1 down sets the still sequence's READY bit (2) of the shared take status's word 0 and END_FOCUS(OK) its READY_FINISH bit (4), both through the status's own setter 0x50ab61ee (which bit is which state: D, the sequence parts' READY and READY_FINISH entries call the setters of 2 and 4), and the take information's isFocus (0x62af6e28) as CapTre_TakeReady::notifyAFOK stores it; while the lock holds the AF module's state getter 0x509b06f6 answers indicator 1, S-AFOSD's in-focus code (natively it answers 0: the module is not initialised in the lab); S1 up clears the two bits through the status's clear 0x50ab52ad and isFocus. The application's getCondition then sees the lock, and its changedFocus plays the AF beep natively through playAfSound, the sound control's playTarget and api_sound to UI_OUT's sound request (X: sound 0, volume 60, the settings id 18 the Setup item 1037 sets too; with the audio hardware it sounds, S-SOUNDRES's lab-made beep). The GUI plays it once per lock until its own afSound flag is cleared again: S-AFLOCK posts the AF lock's callback CBS_AF_LOCK (155) through S-RELSEQ's post, 1 after END_FOCUS(OK) and 0 at S1 up, and the application turns 0 into GUI event 0x0300002d, whose handlers clear the flag (D), so each half press in focus beeps once (X); that the camera's sequence posts it so is I (the shooting reactive's AF lock case posts CBS_AF_LOCK with 1 or 0, D; when the AF module raises it is not traced). Where S1 runs no AF (MF or the half-press AF off, S-RELSEQ) S1 down sets READY's and READY_FINISH's bits at once and nothing else: no isFocus, the getter native, no CBS_AF_LOCK, so no beep (X: control camapp 3's own sequence with TAKE native reaches READY_FINISH in S1's step in MF, the word 0x00100007, isFocus 0; docs/hle-gaps/4.3.md 4.3.8). Not installed under control camapp 2 (the HLS components run there)",
   "H-DEFERHOLD": "(control camapp 1) an event the application's state table defers by posting it to itself again (E143's 0x5108b904, called after each pass of its main loop with the pass's next event) is held after 100 passes in a row with nothing between, and given back after the next pass that took another message, so that lab time and S-RELSEQ's callbacks, which wait for every task to rest, go on; on the camera the modules' notifications arrive while the application spins (I). Without it the first S2 of the TG-7 (E145) ran to the settle's limit; docs/model-survey.md findings 22, 179",
   "S-SNDLEVEL": "(control camapp 1) the sound component's end of a microphone level readout: after the step in which the application sent the component's level request (E143's TRA 671; src/fw/facts.mjs soundLevel) the component's own notification (E143 0x50b8398e: category 96, CBS_END_SOUND_LEVEL) is called natively, with which the menu's Recording Volume page draws and takes keys. The component does not run there, and the page deferred every key without it. On E143 with the components native it comes 73 to 104 ms after the request (X). The level bars show the sound driver's rest value: no sound is measured; docs/model-survey.md finding 179",
   "S-SEQSTANDBY": "(on E137, E142, E140, E145, E133, E130, E129 and E132, control camapp 1: the shooting sequence's standby at OlyHfwOpeShoot::endShootingService's gate, src/fw/facts.mjs shootingEnd, docs/model-survey.md finding 171. Their shooting phase is a word the sequence's parts write, 1 in standby, and the end returns 0xf0000058 and leaves the service running unless it is 1 (D); no part runs under control camapp 1, so it stays 0 and PLAY's end was refused (X). The gate's own call of the query is answered 1 while the word is 0 and no release is under way: no shutter stage held, no END_SHOOTING_PICTURE pending, no recording) (E143, control camapp 1, the default until 2026-12-03 and --camapp 1 since (docs/hle-gaps/4.3.md 4.3.30), where no sequence controller exists; not under control camapp 2 or 3) the sequence parts' standby at OlyHfwOpeShoot's gate 0x50ab5f6f, which answers 1 only where the shooting phase query 0x50ab57e9 answers 101 (D). The HLS components' sequence parts answer 101 at the shooting screen and with the menu, the Super Control Panel or playback open, and 102 from S1 on (X: control camapp 3); without them the query answers 100 for good, so both forms of Shooting::setFocusModeChange (0x50adfbc3, 0x50adfb2a) returned 0xf0000058 and MODE_AF_CHANGE (535) was never written: the Fn lever's focus function (the factory lever function, the menu's mode2) was dead (X). The stand-in answers the gate's own call of the query (return 0x50ab5f74; the query's other call sites, 223 by a byte scan, are left alone) with 101 while the controller word (0x6035f024) is 0 and S-RELSEQ's release sequence is at rest: no shutter stage held, no callback of a release pending, no recording (I: that the camera's sequence is back in standby when the rec view ends). The lever then writes 535, 0 at API_LEVER_SW_1 and 1 at API_LEVER_SW_2, and the shooting screen shows S-AF or MF as under control camapp 3 (X: the same frames). The gate's third caller, OlyHfwLowApiWrap::getShutterSpeedLimit (0x50ac4792, with the mode dial at M or B), takes its standby branch too, as under control camapp 3 (X; docs/hle-gaps/4.3.md 4.3.8)",
@@ -1527,7 +1539,7 @@ export class CamApp {
     // in the current key step ({ok}; null: none), on which S-RELSEQ leaves S1 to the native sequence
     this.afresult_events = 0;
     this.afresult_step = null;
-    // S-AFRESULT's AF state (AF_STATE_GET's comment, E143 with UI_OUT running): installed; whether an in-focus result
+    // S-AFRESULT's AF state (AF_STATE_GET's comment, with UI_OUT running): installed; whether an in-focus result
     // holds (from its publish to S1 up), and the getter's answers given so far
     this.afstate = false;
     this.afstate_focus = false;
@@ -1591,7 +1603,7 @@ export class CamApp {
     this.calib_answered = 0;   // A-HDMICAL: the predicate's reads of the calibration word answered
     this.outdev_prop = undefined;   // S-OUTDEV: the output-device property CapIod writes in the event (null: none yet)
     this.prop_follow = false;       // control camapp 3: S-PROP follows the property's writes (install; set below)
-    this.aflock = false;       // S-AFLOCK: installed (E143 with UI_OUT running); af_stage: null, 'ready' (S1 down),
+    this.aflock = false;       // S-AFLOCK: installed (with UI_OUT running); af_stage: null, 'ready' (S1 down),
     this.af_stage = null;      // 'focus' (the AF lock holds); aflock_fed: the END_FOCUS(OK)s fed so far (the player
     this.aflock_fed = 0;       // lists the stand-in once one was); 'finish': READY_FINISH with no AF (HALF_AF)
     this.standby_answers = 0;  // S-SEQSTANDBY: the gate's queries answered 101 so far
@@ -2494,7 +2506,7 @@ export class CamApp {
     const fileq = this.s.storage ? this.s.storage.f.fileclbk.queue : null;
     if (fileq !== null) this.module_queues.delete(fileq);
     // with UI_OUT run (H-UIOUTSTART, play.mjs) its task answers the requests to its second queue, UI_OUT_EXEC, itself
-    // (src/fw/models.mjs ui_out: E143 0x5014f6aa..0x5014f736, E134's init links its counterpart the same way)
+    // (src/fw/models.mjs ui_out: E143 0x5014f6aa..0x5014f736; the other bodies' inits link theirs the same way)
     const uioutq = this.s.ui_out_tid ? apiQueues().UI_OUT_EXEC : null;
     if (uioutq !== null) this.module_queues.delete(uioutq);
     // with --audio on AUD_MAIN takes its queue AUD_EXEC natively, synchronous sends included (src/lab/audiohw.mjs
@@ -2561,14 +2573,16 @@ export class CamApp {
       if (lab.hooks.get(runtime(e))?.[1] !== 'S-RPC') throw new FirmwareError(`camapp 3: ${h8(e)} is not S-RPC's hook`);
       lab.hooks.delete(runtime(e));
     }
-    if (ON_LAB_MODEL && uioutq !== null && !this.components) {                    // S-AFLOCK (TAKE_STATUS_SET's comment)
+    const getter = uioutq !== null && af_getter(AF_STATE_GET, (at, n) => lab.sim.read(at, n));
+    const take_status = [TAKE_STATUS_SET, TAKE_STATUS_CLEAR, TAKE_STATUS_GET, TAKE_IS_FOCUS].every((a) => !isUnmapped(a));
+    if (getter && !this.components && take_status) {                               // S-AFLOCK (TAKE_STATUS_SET's comment)
       this.aflock = true;
       lab.hook(AF_STATE_GET, (h, r) => {                                           // the AF module's state getter
         if (this.af_stage !== 'focus' || !(r.a0 >>> 0)) { lab.passthrough(r); return; }
         lab.sim.write(r.a0 >>> 0, pack('<HHH', AF_INDICATOR_FOCUS, 0, 0));
         h.finish(r);
       }, 'S-AFLOCK');
-    } else if (ON_LAB_MODEL && uioutq !== null && this.takepic_on && afResult()) {  // S-AFRESULT's AF state (AF_STATE_GET's comment)
+    } else if (getter && this.takepic_on && afResult()) {  // S-AFRESULT's AF state (AF_STATE_GET's comment)
       this.afstate = true;
       lab.hook(AF_STATE_GET, (h, r) => {
         if (!this.afstate_focus || !(r.a0 >>> 0)) { lab.passthrough(r); return; }

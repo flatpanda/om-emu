@@ -29,7 +29,7 @@ import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
 import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, lvStateSetting, evfRefused, heapBlocks, caTouchEvent, callAt } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
-import { GUI_TOUCH_E143, TAKE_FILLS_E143, valueAt } from '../fw/facts-const.mjs';
+import { GUI_TOUCH_E143, TAKE_FILLS_E143, UI_OUT_START_E143, valueAt } from '../fw/facts-const.mjs';
 import * as D from './display.mjs';
 import * as IRQ from './irq.mjs';
 import * as K from './kernel.mjs';
@@ -2471,16 +2471,17 @@ export class PlaySession extends N.NavSession {
   power_task_bring_up() {
     this.power_tid = powerTaskStart(this.lab, (label) => this.settle(label), PlayError);
   }
-  // H-UIOUTSTART: UI_OUT, the module of the camera's lamps (MODELS ui_out: E134, E143), which the boot starts (its
-  // init, then act_tsk of its static task) and the lab, ending the init task, did not: its init natively at the
-  // bring-up, then its task started and settled to its wait on its queue, which takes the lamps' requests (a send
-  // without a timeout). E134's file layer asks it for the card's access lamp at each access, so with nobody reading
-  // the queue it filled and the file module's task blocked in a send (X: S-RECFILE's first fopen, 53 sends;
-  // docs/hle-gaps/4.8.md 4.8.7). E143's UI_OUT also plays the operation sounds: the AF beep's request reaches it
-  // (S-AFLOCK, camapp.mjs), and its second queue, UI_OUT_EXEC, which it answers itself, leaves S-MODACK's queues
+  // H-UIOUTSTART: UI_OUT, the module of the camera's lamps (MODELS ui_out: E134, E143, E146, E147), which the boot
+  // starts (its init, then act_tsk of its static task, src/fw/facts.mjs uiOutStart) and the lab, ending the init task,
+  // did not: its init natively at the bring-up, then its task started and settled to its wait on its queue, which takes
+  // the lamps' requests (a send without a timeout). E134's file layer asks it for the card's access lamp at each access,
+  // so with nobody reading the queue it filled and the file module's task blocked in a send (X: S-RECFILE's first fopen,
+  // 53 sends; docs/hle-gaps/4.8.md 4.8.7). E143's, E146's and E147's UI_OUT also plays the operation sounds: the AF beep's
+  // request reaches it (S-AFLOCK, S-AFRESULT, camapp.mjs), and opens the movie's sound input (its op 4 at Movie,
+  // docs/hle-gaps/4.5.md 4.5.6); its second queue, UI_OUT_EXEC, which it answers itself, leaves S-MODACK's queues
   // (camapp.mjs install)
   ui_out_bring_up() {
-    const lab = this.lab, { init, task } = MODEL_INFO.ui_out;
+    const lab = this.lab, { init, task } = fact('ui_out_start', UI_OUT_START_E143);
     const ids = [...lab.nk.tasks()].filter(([, [e]]) => e === task).map(([t]) => t);
     if (ids.length !== 1 || lab.nk.state(ids[0]) !== 0x10) throw new PlayError(`H-UIOUTSTART: static tasks with entry ${h8(task)}: ${show(ids)}, not one dormant`);
     lab.call(init, null, null, null, 2000000);

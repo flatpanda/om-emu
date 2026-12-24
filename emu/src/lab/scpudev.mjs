@@ -139,6 +139,15 @@
 // while the flag is set goes to the MN as the message 0x22 with the same bytes (E134 0x8011c02, E139 0x800d368), the
 // raw producer of the MN's 0x1234..0x1237 (its handler E134 0x5010971d); the model posts none: the lab's rows enter
 // at UI_IN's code entry (H-JSINJECT). A body whose image has no joystick entry in SCPU_IMAGES has its 0xa1 refused.
+// The GIO write (docs/hle-gaps/4.5.md 4.5.6, D both ends): 0x02 {port, value} drives a pin by its number in the image's
+// GIO table (E147's 0x8005e7c, 52 rows; the handler 0x800c511 -> 0x800c332, which sets the pin's output bit where value
+// is not 0 and clears it where it is, and answers nothing: a write). The sender seen is E147's audio driver at the
+// start of a sound input (0x50ac38de..0x50ac38ea, through the MN's GIO write 0x50053ea4 of a pin of type 1): port 50,
+// PH1, level 0 (X). E143's and E146's drivers write that port where the board byte is 6 or more and a pin of the body
+// expander below, the lab's (S-IOEXP, 4.1.25). The pin's level is kept and nothing else follows (X: the image's own
+// firmware on the M4 machine drives PH1 low after it, and the session goes on the same); what the pin drives is ?
+// (I, from its writer: a switch of the audio input). Another port, and a body whose image has no gio entry in
+// SCPU_IMAGES, is refused.
 import { FirmwareError } from './hle.mjs';
 import { bytesHex } from '../util/bytes.mjs';
 
@@ -166,12 +175,14 @@ const SOURCE_SLOTS = ['body', 'PBH'], SOURCE_UNKNOWN = 0xff;
 // and the battery information's 0x11: E143's, which E146 carries too, and E147's. battery: the 0x11's handler and the
 // battery task; sources: the 0x14's handler, message 11's, the manager's object (its slots, 10 bytes each) and pbh,
 // what a changed inserted byte calls to bring the grip up, null where that function is empty. The multi-selectors'
-// 0xa1: E134's and E139's. joystick: its handler and how many selectors it answers for, a byte each
+// 0xa1: E134's and E139's. joystick: its handler and how many selectors it answers for, a byte each. gio: the 0x02's
+// handler and the ports whose writes are known to end at the pin
 export const SCPU_IMAGES = new Map([
   ['2d930ac588014c250391d6af3a49fe7372852fc5eafbac5d2ac73df04be94807', { body: 'E143',
     battery: { handler: 0x80150a5, task: 0x8019a2d }, sources: { handler: 0x8015345, message: 0x801a4d2, slots: 0x2000a7c8, pbh: 0x801acb0 } }],
   ['9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377', { body: 'E147',
-    battery: { handler: 0x8014349, task: 0x80185b1 }, sources: { handler: 0x80145e9, message: 0x80256c4, slots: 0x2000a67c, pbh: null } }],
+    battery: { handler: 0x8014349, task: 0x80185b1 }, sources: { handler: 0x80145e9, message: 0x80256c4, slots: 0x2000a67c, pbh: null },
+    gio: { handler: 0x800c511, ports: { 50: 'PH1' } } }],
   ['dbe849ba727d546f2cb56f3d3b05a3d8d046090caf8a7375328a3510f7d473f0', { body: 'E134', joystick: { handler: 0x801195a, selectors: 2 } }],
   ['0f0f90933d52df1e7fccc410b5b3f3a34ebfcebd385c94a4f960d599b43a0d09', { body: 'E139', joystick: { handler: 0x800d0fc, selectors: 1 } }],
 ]);
@@ -316,6 +327,7 @@ export class ScpuDev {
     this.scanReport = false;                 // the scan's report enabled (by a 0x88 read)
     this.selectors = Array(this.image?.joystick?.selectors ?? 0).fill(JOYSTICK_REST);   // the multi-selectors' bytes
     this.sources = blankSources();           // the power manager's two slots: the two bytes it keeps of each
+    this.gio = {};                           // the output pins the MN's 0x02 drove, by name: 0 or 1
     this.log = [];                           // the sub-CPU's own events: messages, power states (text)
   }
   // ---- the model's inputs on the sub-CPU's side (an LLE's own tasks make these)
@@ -406,6 +418,7 @@ export class ScpuDev {
     this.inbox = []; this.slot = null; this.queue = [];
     this.dropping = false; this.power = POWER_STATES[0]; this.offArg = 0; this.scanReport = false;
     this.sources = blankSources();           // I: the manager's object is loaded again at the start (its values X)
+    this.gio = {};
     this.drive('ready', 0);
     this.drive('message', 1);                // I: an input while the reset is held, as PC3
   }
@@ -589,7 +602,7 @@ export class ScpuDev {
   size(cmd, data, n, name) { if (data.length !== n) this.fail(`${name} (${hx(cmd)}) with ${data.length} data bytes: its senders send ${n}`); }
   unknown(cmd, data) {
     const h = HANDLERS.get(cmd);
-    return this.fail(`command ${hx(cmd)} (data ${bytesHex(data)}): not modelled (${h ? `the sub-CPU's handler ${hx(h, 7)}; ` : 'no handler in the sub-CPU\'s table; '}only 0x85, 0x01 / 0x81, 0x06 / 0x86, 0x88, 0x82 of the scan's ports${this.image?.sources ? ', 0x12 {5}, 0x14 and 0x11 of slot 0' : ' and 0x12 {5}'}${this.quiet.size ? ` and the body's quiet ${[...this.quiet].map((c) => hx(c)).join(', ')}` : ''} are${this.selectors.length ? ', and 0xa1' : ''})`);
+    return this.fail(`command ${hx(cmd)} (data ${bytesHex(data)}): not modelled (${h ? `the sub-CPU's handler ${hx(h, 7)}; ` : 'no handler in the sub-CPU\'s table; '}only 0x85, 0x01 / 0x81, 0x06 / 0x86, 0x88, 0x82 of the scan's ports${this.image?.sources ? ', 0x12 {5}, 0x14 and 0x11 of slot 0' : ' and 0x12 {5}'}${this.quiet.size ? ` and the body's quiet ${[...this.quiet].map((c) => hx(c)).join(', ')}` : ''} are${this.selectors.length ? ', and 0xa1' : ''}${this.image?.gio ? `, and 0x02 of port ${Object.keys(this.image.gio.ports).join(', ')}` : ''})`);
   }
   // the register a word request {index, ..., byte} names, refused unless the body uses it
   word(data) {
@@ -608,6 +621,14 @@ export class ScpuDev {
       return;
     }
     if (cmd === BAT_INFO) return this.batteryInfo(data);
+    if (cmd === GIO_WRITE && this.image?.gio) {                             // {port, value} (0x800c511 -> 0x800c332)
+      this.size(cmd, data, 2, 'GIO write');
+      const pin = this.image.gio.ports[data[0]];
+      if (pin === undefined) this.fail(`GIO write of port ${data[0]} = ${data[1]}: only the ports ${Object.entries(this.image.gio.ports).map(([n, p]) => `${n} ${p}`).join(', ')} are known to end at their pin (docs/hle-gaps/4.5.md 4.5.6)`);
+      this.gio[pin] = data[1] ? 1 : 0;
+      this.log.push(`GIO write: port ${data[0]} ${pin} ${this.gio[pin]}`);
+      return;
+    }
     if (this.quiet.has(cmd)) return;
     this.unknown(cmd, data);
   }

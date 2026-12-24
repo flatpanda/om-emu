@@ -51,13 +51,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { accelerometer, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
-import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143 } from '../src/fw/facts-const.mjs';
+import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143, UI_OUT_START_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recImageQueue, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, REC_REQUEST_E143, recRequest, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, MOVIE_TIMECODE_E143, movieTimecode, MOVIE_FILE_E143, movieFile, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
+import { af_getter } from '../src/lab/camapp.mjs';
 import { imageView, ImageRangeError } from '../src/fw/image.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
 import { FAMILIES, UNKNOWN, mergeBoard, boardOf } from '../src/fw/board.mjs';
@@ -278,6 +279,15 @@ const TOUCH_START_FOUND = {
   E143: { init: 0x501E3DCA, id_word: 0x60042DCC }, E134: { init: 0x50217D43, id_word: 0x6004145E },
   E125: { init: 0x5022D065, id_word: 0x60040CAA },
 };
+// UI_OUT's init and static task (ui_out_start; src/fw/facts.mjs uiOutStart): E143's and E134's as src/fw/models.mjs gave
+// them by hand before the rule (D), E146's and E147's as read (D: the same start in the boot; docs/hle-gaps/4.5.md 4.5.6)
+const UI_OUT_FOUND = {
+  E143: UI_OUT_START_E143, E134: { init: 0x5010CB57, task: 0x5010CBDA },
+  E146: { init: 0x5015324A, task: 0x501532CD }, E147: { init: 0x5015A6C7, task: 0x5015A74A },
+};
+// the AF module's state getter with E143's opening (src/lab/camapp.mjs af_getter, S-AFLOCK and S-AFRESULT's AF state),
+// at the port's place; E134's place holds another form, which is refused
+const AF_GETTER = 0x509B06F6, AF_GETTER_FOUND = { E143: true, E146: true, E147: true, E134: false };
 // The power manager's start and the power-off (power.off; src/fw/facts.mjs powerOff): E143's as src/fw/models.mjs gave
 // them by hand before the rule (POWER_OFF_E143, D; the task by its static id word now, not its entry), E146's and
 // E147's as read by hand (D, 2026-10-29: E146 the starter's call 0x500241a1 and id word 0x60042d62, the sequence's
@@ -1843,7 +1853,7 @@ export function factsTests() {
   // `carry` and the stand-ins that are a body's own by
   // nature (src/fw/knobs.mjs: return_stubs, call_skips, vsync_alias_flags), ui_out, the lamps' module, which the lab
   // runs where the card's file system is native and needs it (E134; E125, ported through it, keeps S-CARD's card) and
-  // where the AF beep asks it for its sound (E143), serv_main, the AF module's event service, which the lab runs where
+  // where the AF beep asks it for its sound and Movie for its sound input (E143, E146, E147), serv_main, the AF module's event service, which the lab runs where
   // camapp 3 posts to it at every shot and it was seen to drain them (E143, E146, E147; docs/hle-gaps/4.3.md 4.3.31,
   // 4.3.42),
   // res_nand, the resource loader's NAND areas, which lie elsewhere in each body's NAND (E146's and E147's sound index
@@ -2086,6 +2096,12 @@ export function factsTests() {
     // the touch task's start, and the port's places of E143's touch init and id word at the rule's (how 'task-start')
     const tps = placed?.touch_start;
     if (TOUCH_START_FOUND[code] && (code === 'E143' || PORTS[code])) ok(same(tps, TOUCH_START_FOUND[code]), `${code}: touch_start ${hx(tps ?? placed)}, found ${hx(TOUCH_START_FOUND[code])}`);
+    if (UI_OUT_FOUND[code] && (code === 'E143' || PORTS[code])) ok(same(placed?.ui_out_start, UI_OUT_FOUND[code]), `${code}: ui_out_start ${hx(placed?.ui_out_start ?? placed)}, found ${hx(UI_OUT_FOUND[code])}`);
+    if (MODELS[code].ui_out) ok(placed?.ui_out_start !== undefined, `${code}: MODELS ui_out without the rule's ui_out_start`);
+    if (AF_GETTER_FOUND[code] !== undefined) {
+      const g = code === 'E143' ? AF_GETTER : PORTS[code][AF_GETTER], o = g - 0x50000000, byte = (d) => af_getter(g + d, (a, n) => img.subarray(o + d, o + d + n));
+      ok(byte(0) === AF_GETTER_FOUND[code] && byte(1) === false, `${code}: af_getter at ${hx(g)} ${byte(0)} (${AF_GETTER_FOUND[code]}), one byte later ${byte(1)}`);
+    }
     if (tps !== undefined && PORTS[code]) ok((PORTS[code][0x501E3DCA] ?? 0x501E3DCA) === tps.init && (PORTS[code][0x60042DCC] ?? 0x60042DCC) === tps.id_word, `${code}: A() of the touch init and id word ${hx([PORTS[code][0x501E3DCA], PORTS[code][0x60042DCC]])}, the rule's ${hx(tps)}`);
     // the touch task's queue, and the port's place of E143's touch flag word at the rule's flag (how 'touch-wait')
     const tq = placed?.touch_task;

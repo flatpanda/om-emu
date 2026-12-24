@@ -339,9 +339,14 @@ if (take("audio output and the shutter sound")) {
     const r = await spawnPool(process.execPath, [new URL('../test/test_audio.mjs', import.meta.url).pathname, '--shutter'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
+  // the AF beep and the not-in-focus result on E146's and E147's default path (docs/hle-gaps/4.5.md 4.5.6)
+  const beepRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_audio.mjs', import.meta.url).pathname, '--beep'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [`${m} AF beep`, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
   const au = await audioUnits(), as = await audioSession(), ab = await afBeepSession(), an = await afBeepNativeSession(), ag = await afNotInFocusSession();
-  const others = await othersRun;
-  console.log(`audio output and the shutter sound: units ${au.checks - au.bad.length}/${au.checks}; S-SHUTTERSND in play ${as.checks - as.bad.length}/${as.checks}; the AF beep end to end ${ab.checks - ab.bad.length}/${ab.checks}, on the default path ${an.checks - an.bad.length}/${an.checks}, not in focus ${ag.checks - ag.bad.length}/${ag.checks}; S-SHUTTERSND ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  const others = [...await othersRun, ...await beepRun];
+  console.log(`audio output and the shutter sound: units ${au.checks - au.bad.length}/${au.checks}; S-SHUTTERSND in play ${as.checks - as.bad.length}/${as.checks}; the AF beep end to end ${ab.checks - ab.bad.length}/${ab.checks}, on the default path ${an.checks - an.bad.length}/${an.checks}, not in focus ${ag.checks - ag.bad.length}/${ag.checks}; S-SHUTTERSND and the AF beep ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
   [...au.bad, ...as.bad, ...ab.bad, ...an.bad, ...ag.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += au.bad.length + as.bad.length + ab.bad.length + an.bad.length + ag.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }

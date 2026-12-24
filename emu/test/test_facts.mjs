@@ -361,9 +361,10 @@ const TOUCH_QUEUE_FOUND = {
 // name tables (E142 0x60a6c7f4, D)
 const CBS_FOUND = { E143: CBS_E143, ...Object.fromEntries(['E142', 'E140', 'E133'].map((m) => [m, { ...CBS_E143, END_SHOOTING_PICTURE: 369 }])) };
 // The release's places in the application (release; src/fw/facts.mjs releaseCalls): cancelRecview as a run meets it at
-// MENU in a rec view, and the self timer's count halfword as getSelfTimerCount reads it (X, docs/hle-gaps/4.3.md 4.3.83)
-const RELEASE_FOUND = { E143: RELEASE_E143, E144: { cancel_recview: 0x50855B41, self_timer: 0x61E416FE }, E130: { cancel_recview: 0x5070A930, self_timer: 0x6239818A },
-  E118: { cancel_recview: 0x506C0C8F, self_timer: 0x615DED62 } };
+// MENU in a rec view, the self timer's count halfword as getSelfTimerCount reads it, and the camera application's
+// abortSelfTimer as a run meets it at MENU in a self timer (X, docs/hle-gaps/4.3.md 4.3.83)
+const RELEASE_FOUND = { E143: RELEASE_E143, E144: { cancel_recview: 0x50855B41, self_timer: 0x61E416FE, abort_timer: 0x50D0A0B8 }, E130: { cancel_recview: 0x5070A930, self_timer: 0x6239818A, abort_timer: 0x50C331B8 },
+  E118: { cancel_recview: 0x506C0C8F, self_timer: 0x615DED62, abort_timer: 0x50B8053F } };
 // The lens record's zoom table (lens_record.zoom_table; src/fw/facts.mjs lensZoomTable): E143's as the lab gave it
 // (src/lab/camapp.mjs S-LENS, the focal-length read's `add 1164,a0` at 0x5012998f, D), E140's and E130's (their
 // interpolations' index, E140 0x500d9660 `add 1156,a2`, D)

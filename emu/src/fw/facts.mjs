@@ -3832,9 +3832,13 @@ export function shootingService(img) {
 // with, the time left in ms: the one call before the load of the result's trace, `call F; mov d0,d2; mov <name>,d0`
 // (E143 0x50adcf0b..0x50adcf13), of a getter `movhu (W),d0; retf` (fc ac W, de 00 00; E143 0x50ab57d7, W 0x6035ef3e;
 // E144 0x50834e71, W 0x61e416fe; D). Each trace is held once and loaded once on each of the 19 expanded images (X, a
-// byte scan). Returns {cancel_recview (disassembly notation), self_timer (run-time)}; undefined where neither trace is
-// held; throws for a trace held or loaded twice, one alone, or another form before the result's trace.
+// byte scan). abort_timer: the camera application's own abort of a running timer, which MENU and OK call (X on E143,
+// E144, E130 and E118): the one load of the name "abortSelfTimer" into a2 that a method's call follows, `mov <name>,a2;
+// mov a2,a0; call; mov (a0),a1; mov (n,a1),a1` (E143 0x5107bbd2, E144 0x50d0a0b8; D). Returns {cancel_recview,
+// abort_timer (disassembly notation), self_timer (run-time)}; undefined where neither trace is held; throws for a
+// trace held or loaded twice, one alone, or another form at one of them.
 const RELEASE_TRACE = { cancel_recview: 'OlyHfwOpeShoot::cancelRecview start', self_timer: '[FWK]getSelfTimerCount ret %d' };
+const RELEASE_ABORT = 'abortSelfTimer', RELEASE_ABORT_CALL = [0x20, 0x0c, 0xf0, 0x04, 0xfa, 0x25];
 export function releaseCalls(img) {
   const { base } = imageBase(img), site = {};
   for (const [k, name] of Object.entries(RELEASE_TRACE)) {
@@ -3851,7 +3855,10 @@ export function releaseCalls(img) {
   if (img[o - 1] !== 0x82 || !c || !bytesAt(img, c.to, [0xfc, 0xac]) || !bytesAt(img, c.to + 6, [0xde, 0, 0])) {
     throw new Error(`releaseCalls: no 'call F; mov d0,d2' of a halfword getter before ${h8(0x50000000 + o)}`);
   }
-  return { cancel_recview: 0x50000000 + site.cancel_recview, self_timer: u32(img, c.to + 2) };
+  const abort = findString(img, RELEASE_ABORT, { nul: true }).flatMap((at) => loadsOf(img, base + at))
+    .filter((p) => bytesAt(img, p, [0xfc, 0xde]) && bytesAt(img, p + 6, [0x98, 0xdd]) && bytesAt(img, p + 12, RELEASE_ABORT_CALL));
+  if (abort.length !== 1) throw new Error(`releaseCalls: "${RELEASE_ABORT}" loaded ${abort.length} times before a method's call, want one`);
+  return { cancel_recview: 0x50000000 + site.cancel_recview, self_timer: u32(img, c.to + 2), abort_timer: 0x50000000 + abort[0] };
 }
 
 // The standby gate of OlyHfwOpeShoot::endShootingService on the bodies whose shooting phase is a word (fact

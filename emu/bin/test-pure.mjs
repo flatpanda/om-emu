@@ -327,7 +327,7 @@ report('S-DISPQ\'s queue: posts in an open DISPLAY run kept for the outermost ru
 report('K-DISPTASK\'s option: auto by default, task, lab, refusals (src/lab/disptask.mjs)', await disptaskUnits());
 report('S-HEAP\'s fill option: off, a hex word, refusals (src/lab/play.mjs heapFill)', heapFillUnits());
 report('S-RELSEQ\'s S1 by the focus mode (HALF_AF) and S-SEQSTANDBY\'s rest test (src/lab/camapp.mjs)', await fnLeverUnits());
-report('S-RELSEQ\'s release by the settings: the rec view (src/lab/camapp.mjs, src/lab/drive.mjs)', await relseqUnits());
+report('S-RELSEQ\'s release by the settings: the rec view, the self timer (src/lab/camapp.mjs, src/lab/drive.mjs)', await relseqUnits());
 report('the camera front end\'s control plane: the second init\'s program, A-CAMFE-1 / 2, SSG1\'s command unit (A-CAMFE-3 / 4), refusals (S-CAMFE)', camFeUnits());
 report('the lens serial controller, deferred-call triggers and the lens (S-LENSMCU)', lensUnits());
 report('the lens\'s focus group (S-LENSMCU, A-LENSMCU-4)', focusLensUnit());

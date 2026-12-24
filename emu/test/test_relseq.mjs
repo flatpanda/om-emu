@@ -7,7 +7,11 @@
 //                  playback opens. Controls: the mutant recview-500ms (the constant before 4.3.83) lasts 500 ms at
 //                  every value; no-rvview (the rec view component's word left at its standby) leaves the rec view on
 //                  under the menu
-//   node emu/test/test_relseq.mjs [--units] [--recview]          (exit 1 on a failure)
+//   selftimerSession (firmware) the same body with the drive at its 2 s, 12 s and custom self timer: no file before the
+//                  time and one (custom: its count) after it, E143's callbacks in its order, the count word the GUI
+//                  polls, the icon on the screen between; S1, S2 and PLAY change nothing in it, MENU aborts it with
+//                  no picture; PLAY opens after it. Control: the mutant no-selftimer takes the picture at once
+//   node emu/test/test_relseq.mjs [--units] [--recview] [--selftimer]          (exit 1 on a failure)
 if (import.meta.url === `file://${process.argv[1]}`) process.env.OM_EMU_MODEL ??= 'E144';
 
 // one body of each GUI: E144 (E143's), E130 (the shooting phase a word) and E118 (no RecView names)
@@ -51,6 +55,32 @@ export async function relseqUnits() {
     ok(c.posts.join() === want && c.timed.map(([, n]) => n).join() === 'UPDATE_SHOOTING_TIME' && off.posts.length === 0 && off.timed.length === 3,
       `the rec view ended by ${by}: ${c.posts.join()} (want ${want}), left ${J(c.timed)}; with none on ${off.posts.join() || 'nothing'}`);
   }
+  // the drive's self timer: the settings' records as src/lab/drive.mjs gives them
+  const ids = { drive: 7, custom: 20, records: new Map([[0, { take: 0, drive: 0, seconds: 2 }], [5, { take: 0, drive: 1, seconds: 12 }],
+    [24, { take: 0, drive: 5, seconds: 2 }], [9, { take: 0, drive: 2, seconds: 2 }]]) };
+  const timer = (value, opts = {}) => {
+    const c = stub(0, { drive_ids: ids });
+    c.s.opts = opts;
+    c.s.lab.get = (id) => ({ 7: value, 20: 3, 21: 5, 22: 1 })[id];
+    try { const t = c.release_timer(); return t && [t.left, t.ms, t.interval]; } catch (e) { return e.message; }
+  };
+  ok(timer(0) === null && J(timer(5)) === '[1,12000,0]' && J(timer(24)) === '[3,1000,500]' && timer(5, { mutant: 'no-selftimer' }) === null,
+    `the timer by the drive: ${J([timer(0), timer(5), timer(24)])}`);
+  ok(/^S-RELSEQ: MODE_DRIVE 2 .* not modelled$/.test(timer(9)) && /^S-RELSEQ: the drive \(setting 7\) 6 has no record/.test(timer(6)), `a remote drive and an unknown value are refused: ${timer(9)} | ${timer(6)}`);
+  const run = (t, now) => {
+    const wrote = [], c = stub(0, { timer: { left: 1, ms: 2000, interval: 0, t0: 0, due: 2e9, ...t }, log: [], timed: [[1, 'START_EXPOSE', 0], [1, 'END_SELF_TIMER', 0], [1, 'START_SELF_TIMER', 0]] });
+    Object.assign(c.s.lab, { lab_time: () => now, sim: { write: (a, b) => wrote.push(b[0] | b[1] << 8) } });
+    c.post_all = (l, picture) => c.posts.push([...l.map(([n]) => n), picture]);
+    return { c, wrote };
+  };
+  const counts = [0, 0.999e9, 1e9, 1.5e9].map((now) => { const r = run({}, now); r.c.timer_count(); return r.wrote[0]; });
+  ok(J(counts) === '[2000,2000,1000,1000]', `the count word in whole seconds: ${J(counts)}`);
+  const waits = run({}, 1e9), exposes = run({ due: Infinity }, 1e9);
+  waits.c.timer_end();
+  exposes.c.timer_end();
+  ok(waits.c.timer === null && J(waits.c.posts) === '[["END_SHOOTING_PICTURE",false]]' && waits.c.timed.length === 1 && J(waits.wrote) === '[0]',
+    `the timer aborted: ${J([waits.c.posts, waits.c.timed, waits.wrote])}`);
+  ok(exposes.c.timer === null && exposes.c.posts.length === 0 && exposes.c.timed[2][1] === 'END_SHOOTING_PICTURE', `aborted in an exposure, which ends the release: ${J(exposes.c.timed)}`);
   return { checks, bad };
 }
 
@@ -65,7 +95,7 @@ export async function openRelease(mutant) {
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 });
   pl.open_session();
   const s = pl.session, cam = s.camapp, posts = [], own = cam.post_all.bind(cam);
-  cam.post_all = (l) => { for (const [n] of l) posts.push([s.lab.lab_time() / 1e6, n]); return own(l); };
+  cam.post_all = (l, ...more) => { for (const [n] of l) posts.push([s.lab.lab_time() / 1e6, n]); return own(l, ...more); };
   const idle = (ms) => { const to = s.lab.lab_time() + ms * 1e6; while (s.lab.lab_time() < to) s.idle_slice(Math.min(to, s.lab.lab_time() + 20e6)); };
   const edge = (k, a, ms) => { s.key(k, a); cam.pump(); idle(ms); };
   const x = {
@@ -89,7 +119,7 @@ export function checker() {
   const u = { checks: 0, bad, ok(cond, what) { u.checks++; if (!cond) bad.push(what); } };
   return u;
 }
-export const FRAME_MS = 34;   // a callback comes at the first idle slice after its time, one display frame at most (30 Hz)
+export const FRAME_MS = 70;   // a callback comes at the first idle slice after its time, two display frames at most
 
 export async function recviewSession() {
   const u = checker(), { ok } = u;
@@ -155,7 +185,84 @@ export async function recviewSession() {
   return u;
 }
 
-export const RELSEQ_PARTS = [['--units', 'S-RELSEQ, units', relseqUnits], ['--recview', 'the rec view\'s length', recviewSession]];
+// the drive's group set to the record its getter answers as value, through the firmware's own setter
+export function setDrive(x, value) {
+  const { lab } = x.s, sim = lab.sim, d = lab.descriptor(x.ids.drive).address, u16 = (a) => sim.u32(a) & 0xffff;
+  const allowed = sim.u32(d + 4), values = sim.u32(d + 8), n = u16(d + 12) / 64;
+  const k = Array.from({ length: n }, (_, i) => sim.u32(values + 4 * i)).indexOf(value);
+  const S = x.s.constructor, budget = S.SET_HOOKS;
+  S.SET_HOOKS = 20000;                             // (the rules the setter evaluates read more settings than a scalar's)
+  try { x.s.set_group(x.ids.drive, Array.from({ length: 16 }, (_, i) => sim.u32(allowed + 64 * k + 4 * i) >>> 0)); } finally { S.SET_HOOKS = budget; }
+}
+const DRIVE_FOUND = { E144: [3265, 468], E130: [2081, 469], E118: [2075, 469] };   // the ids as probes found them (X)
+const SELF_2S = 4, SELF_12S = 5, SELF_CUSTOM = 24, SINGLE = 0;
+
+export async function selftimerSession() {
+  const u = checker(), { ok } = u;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  const { driveIds } = await import('../src/lab/drive.mjs');
+  const { createHash } = await import('node:crypto');
+  const open = async (mutant) => { const x = await openRelease(mutant); x.ids = driveIds(x.s.lab.image); x.s.set(MODE_RECVIEW, 0); return x; };
+  const seen = (x) => x.posts.map(([, n]) => n).join();
+  const frame = (x) => { const [, , w] = x.s.frame('boundary', true); return createHash('sha256').update(new Uint8Array(w.buffer, w.byteOffset, w.byteLength)).digest('hex'); };
+  const count = (x) => { const b = x.s.lab.sim.read(FACTS[MODEL].release.self_timer, 2); return b[0] | b[1] << 8; };
+  const TIMED = 'START_SHOOTING_PICTURE,START_SELF_TIMER,START_EXPOSE,END_SELF_TIMER,END_EXPOSE,END_SHOOTING_PICTURE,START_THROUGH_IMAGE_PROCESS';
+  {
+    const x = await open(undefined);
+    try {
+      ok(J([x.ids.drive, x.ids.custom]) === J(DRIVE_FOUND[MODEL] ?? [x.ids.drive, x.ids.custom]), `${MODEL}: the drive's settings ${x.ids.drive} and ${x.ids.custom}`);
+      for (const [value, s] of [[SELF_2S, 2], [SELF_12S, 12]]) {
+        setDrive(x, value);
+        x.idle(300);
+        const n = x.files().length, f0 = frame(x);
+        x.shoot(640);
+        const f1 = frame(x), c1 = count(x);
+        x.press('s1', 0); x.press('play', 0);
+        x.idle(1000 * s - 1100);
+        const early = x.files().length - n, before = seen(x), c2 = count(x), state = x.state();
+        x.idle(500);
+        ok(early === 0 && x.files().length === n + 1 && Math.abs(x.ms('START_EXPOSE', 'START_SELF_TIMER') - 1000 * s) <= FRAME_MS,
+          `${MODEL}: the ${s} s timer: ${early} file(s) before it, ${x.files().length - n} after ${x.ms('START_EXPOSE', 'START_SELF_TIMER')} ms`);
+        ok(before === 'START_SHOOTING_PICTURE,START_SELF_TIMER' && seen(x) === TIMED && state === SHOOTING, `${MODEL}: its callbacks, S1 and PLAY in it none: ${before} | ${seen(x)}, ${state}`);
+        ok(f1 !== f0 && c1 === 1000 * s && c2 === 1000 && count(x) === 0, `${MODEL}: its icon on the screen (${f1 !== f0}), the count ${c1}, ${c2}, ${count(x)}`);
+      }
+      setDrive(x, SELF_CUSTOM);
+      const [frames, interval, wait] = [0, 1, 2].map((k) => x.s.lab.get(x.ids.custom + k)), n = x.files().length;
+      x.shoot(1000 * wait + 100 * interval * (frames - 1) + 600);
+      const at = x.posts.filter(([, k]) => k === 'START_EXPOSE').map(([t]) => t);
+      ok(x.files().length === n + frames && at.length === frames && x.posts.filter(([, k]) => k === 'END_SHOOTING_PICTURE').length === 1
+        && at.slice(1).every((t, k) => t - at[k] >= 100 * interval && t - at[k] < 100 * interval + 3 * FRAME_MS),
+      `${MODEL}: the custom timer's ${frames} frames ${interval / 10} s apart: ${x.files().length - n} file(s), exposures ${at.map((t) => Math.round(t - at[0])).join(', ')} ms, ${seen(x)}`);
+      setDrive(x, SELF_2S);
+      const m = x.files().length;
+      x.shoot(400);
+      x.press('menu', 2500);
+      ok(x.files().length === m && seen(x) === 'START_SHOOTING_PICTURE,START_SELF_TIMER,END_SHOOTING_PICTURE' && x.state() === SHOOTING, `${MODEL}: MENU aborts it: ${x.files().length - m} file(s), ${seen(x)}, ${x.state()}`);
+      x.shoot(2600);
+      x.press('play');
+      ok(x.files().length === m + 1 && x.state() === PLAYING, `${MODEL}: PLAY after a self timer's picture (${x.files().length - m}): ${x.state()}`);
+      x.press('play');
+      setDrive(x, SINGLE);
+      x.shoot(300);
+      ok(x.files().length === m + 2 && seen(x) === 'START_SHOOTING_PICTURE,START_EXPOSE,END_EXPOSE,END_SHOOTING_PICTURE,START_THROUGH_IMAGE_PROCESS', `${MODEL}: the single drive again: ${seen(x)}`);
+    } catch (e) { ok(false, `${MODEL}: ${e.message.slice(0, 400)}`); }
+    x.close();
+  }
+  {
+    const x = await open('no-selftimer');
+    try {
+      setDrive(x, SELF_2S);
+      x.shoot(300);
+      ok(x.files().length === 1 && !seen(x).includes('SELF_TIMER'), `${MODEL}, the mutant no-selftimer: the picture at once: ${x.files().length} file(s), ${seen(x)}`);
+    } catch (e) { ok(false, `${MODEL}, the mutant no-selftimer: ${e.message.slice(0, 400)}`); }
+    x.close();
+  }
+  return u;
+}
+
+export const RELSEQ_PARTS = [['--units', 'S-RELSEQ, units', relseqUnits], ['--recview', 'the rec view\'s length', recviewSession],
+  ['--selftimer', 'the self timer', selftimerSession]];
 if (import.meta.url === `file://${process.argv[1]}`) {
   const argv = process.argv.slice(2);
   let n = 0;

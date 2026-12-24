@@ -4607,6 +4607,7 @@ export class PlaySession extends N.NavSession {
       // is after this press (50 ms on E143, X; the self-timer's delay) or has none (a touch release), and a press that
       // takes no picture takes no scene
       if (this.camapp?.relseq_retired()) return null;
+      if (this.camapp && this.camapp.timer !== null) return null;   // S-RELSEQ's self timer: at its own exposure
       const view = this.scene_capture();
       this.camapp?.card_view(view);                // S-CARD: the scene the image keeps, for S-PLAYVIEW
       return { capture: view.capture };

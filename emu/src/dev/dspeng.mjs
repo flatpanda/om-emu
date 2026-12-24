@@ -44,7 +44,8 @@ export class DspEngine {
     for (let c = 0; c < CHANNELS; c++) intc.drive(this.cfg.irq + c);
     addRegion({ base: cfg.base, size: CHANNELS * SPAN, kind: K_MMIO, name: 'om1.dspeng',
       dev: { read: (a, w, dbg) => this.read(a - cfg.base, w, dbg), write: (a, v, w, dbg) => this.write(a - cfg.base, v, w, dbg) } });
-    clock.add({ next: () => Math.min(...this.ch.map((c) => c.due)), fire: (at) => this.complete(at) });
+    this.due = Infinity;               // the first end of the channels' runs (settle): the clock asks at every step
+    clock.add({ next: () => this.due, fire: (at) => this.complete(at) });
   }
   // the program at a DRAM address may run with no output from now on
   allow(program, name) { this.allowed.set(program >>> 0, name); }
@@ -52,6 +53,7 @@ export class DspEngine {
     if (!dbg) this.m.stderr(`om-emu: om1.dspeng UNKNOWN ${kind} ${hex8(this.cfg.base + off)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}${why ? ` (${why})` : ''}`);
     throw BUS;
   }
+  settle() { this.due = Math.min(...this.ch.map((c) => c.due)); }
   update(c) { const e = this.ch[c]; this.intc.setLine(this.cfg.irq + c, (e.status & e.enable) !== 0); }
   read(at, size, dbg) {
     const e = this.ch[Math.floor(at / SPAN)], off = at % SPAN, w = off - WINDOW;
@@ -71,7 +73,7 @@ export class DspEngine {
     if (off === CTL && value === GO) {
       const why = this.start(c);
       if (why) return this.unknown('write', at, size, value, dbg, why);
-    } else if (off === CTL && value === ABORT) { e.due = Infinity; e.pending = null; }
+    } else if (off === CTL && value === ABORT) { e.due = Infinity; e.pending = null; this.settle(); }
     e.regs.set(off, value);
   }
   // a channel's go, or the reason it is refused
@@ -82,6 +84,7 @@ export class DspEngine {
     this.runs += 1;
     e.pending = { n: this.runs, ch: c, t_ns: this.clock.t, program, name };
     e.due = this.clock.t + RUN_NS;
+    this.settle();
     return null;
   }
   // the lab clock: the runs due end, no byte written
@@ -96,5 +99,6 @@ export class DspEngine {
       e.status = (e.status | S_END) >>> 0;
       this.update(c);
     }
+    this.settle();
   }
 }

@@ -50,6 +50,12 @@ export function dspengUnits() {
   clock.advance(t0 + RUN_NS, false);
   ok(rd(0x54) === 1 && irq(1) && !irq(0) && !irq(2) && u.log[0].ch === 1 && u.log[0].program === PROGRAM, `the end: status bit 0 and IRQ 308 (${rd(0x54)}, ${JSON.stringify(u.log)})`);
   ok(rd(0x91e0) === 0x11223344, 'the parameters are as written');
+  // runs on two channels end each at its own time, and an abort leaves the other's
+  { const go0 = (ch) => { u.write(ch * 0x800000 + 0x10, PROGRAM, 4, false); u.write(ch * 0x800000, 16, 4, false); }, t1 = clock.t;
+    go0(0); clock.advance(t1 + 1000, false); go0(2);
+    const both = u.due; clock.advance(t1 + RUN_NS, false);
+    const one = [u.ch[0].status, u.ch[2].status, u.due]; u.write(2 * 0x800000, 8192, 4, false);
+    ok(both === t1 + RUN_NS && one.join() === `1,0,${t1 + 1000 + RUN_NS}` && u.due === Infinity, `two channels' runs: the first end ${both - t1}, then ${one}, none after the abort (${u.due})`); }
   wr(0x50, 0);
   ok(!irq(1) && rd(0x54) === 1, 'the enable cleared lowers the line, not the status');
   wr(0x50, 1); wr(0x54, 3);
@@ -59,7 +65,7 @@ export function dspengUnits() {
   ok(rd(0x54) === 1 && !irq(1), 'with no enable a run ends with its status alone (the timeout\'s read)');
   wr(0x54, 3); start(PROGRAM); wr(0, 8192);
   clock.advance(clock.t + 2 * RUN_NS, false);
-  ok(rd(0x54) === 0 && !irq(1) && u.log.length === 2, 'an aborted run ends with no status');
+  ok(rd(0x54) === 0 && !irq(1) && u.log.length === 3, 'an aborted run ends with no status');
   ok(refused(() => wr(0x20, 0)) && refused(() => rd(0x7ffc)) && refused(() => rd(0xc000)) && refused(() => wr(0x10, 0, 2)) && refused(() => u.write(CH, 2, 4, true)), 'an unknown offset, a halfword and a debugger write are refused');
   const form = [0xFC, 0xCC, 0x80, 0xDE, 0x0B, 0xA5, 0xF8, 0x10, 0x10];
   ok(setterProgram(Uint8Array.from([0, ...form, 0])) === PROGRAM && setterProgram(Uint8Array.from([...form, ...form])) === null && setterProgram(Uint8Array.from(form.slice(1))) === null, 'a setter\'s program: one of the form, not two, not none');

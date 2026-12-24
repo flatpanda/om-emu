@@ -99,7 +99,7 @@
 // bodies it is I.
 import { BOARD } from '../fw/board.mjs';
 import { E, NOTE, D, CH, OUTPUT_SIZE, STORE_BASE, chanDbg } from './vscdefs.mjs';
-import { blendLut, imgRow, osdCol } from './vsccompose.mjs';
+import { OSD, drawOsdPlane, imgRows, osdClass, osdCol } from './vsccompose.mjs';
 
 const R = { DMA7: 0x030, DMA9: 0x038, DMA12: 0x044, DMA15: 0x050, DMA18: 0x05C, DMA21: 0x068, DMAPOS: 0x080, AREA1: 0x0A4, AREA10: 0x0C8,
   AREA22: 0x0F8, AREA23: 0x0FC, AREA24: 0x100,
@@ -132,10 +132,6 @@ const K = KINDS[BOARD.vsc.kind] ?? null;
 // kind 3: whether the build sets the level words (a build that names none draws its planes at the full level)
 const LEVELS = BOARD.vsc.kind !== 3 || BOARD.vsc.levels;
 const FULL_LEVEL = 0x100;
-// a format-0 row's YC word and the next row's, g / 4096 of the way (as vsccompose.mjs imgRows mixes them)
-const mixRows = (a, b, g) => ((a & 0xFF) * (4096 - g) + (b & 0xFF) * g + 2048) >> 12
-  | (((a >>> 8 & 0xFF) * (4096 - g) + (b >>> 8 & 0xFF) * g + 2048) >> 12) << 8
-  | (((a >>> 16 & 0xFF) * (4096 - g) + (b >>> 16 & 0xFF) * g + 2048) >> 12) << 16;
 
 // IMG1 as channel c shows it from its latched bank (kinds 2 and 3), as vsccompose.mjs's imgPlane gives it: a plane in
 // format 0 inside the view at the full level. on: whether DMA7 must have it on (kind 3's own GUI redraws take it off
@@ -190,7 +186,6 @@ export function compose2(v, c) {
     if (view !== 0x3F) v.noteRecord(NOTE.VIEW, c, 0, view);
     hdr[HDR.WIDTH] = vw; hdr[HDR.HEIGHT] = vh; hdr[HDR.OX] = ox; hdr[HDR.OY] = oy;
     out.fill(bg, 0, vw * vh);
-    const L = blendLut();
     // IMG plane p (kinds 2 and 3) in format 3 at 1:1 (the head's 'IMG plane p'); a code other than 0 skips the plane
     const drawImg2 = (p, info) => {
       let base, ld, w1, w2, w3, ctl, rsz;
@@ -223,9 +218,7 @@ export function compose2(v, c) {
           if ((rsz & 1 && (sh = need(R.RSZ[p] + 4)) === null) || (rsz & 0x10 && (sv = need(R.RSZ[p] + 12)) === null)) return E.UNWRITTEN;
           if (!sh || !sv || ((sh | sv) >>> 16)) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], sh, sv, p, 0); return E.RSZ_UNMODELLED; }
         }
-        const S = new Int32Array(pw), F = new Int32Array(pw);
-        for (let i = 0; i < pw; i++) { const pos = i * sh; S[i] = pos >>> 12; F[i] = pos & 4095; }
-        const needBytes = 4 * (((S[pw - 1] + (F[pw - 1] ? 1 : 0)) >>> 1) + 1);
+        const needBytes = 4 * ((Math.ceil((pw - 1) * sh / 4096) >>> 1) + 1);     // (the second tap's column included)
         const lastRow = Math.ceil((ph - 1) * sv / 4096);                // the second tap's row included
         if (K.burst) {
           const pos = need(R.DMAPOS), bursts = need(R.DMA21 + 4 * p);
@@ -238,16 +231,7 @@ export function compose2(v, c) {
         }
         v.dset(info, 0x100);
         [x0, y0, pw, ph, base, stride, 0].forEach((x, i) => v.dset(info + 4 + 4 * i, x));
-        const row = new Uint8Array(needBytes), below = new Uint32Array(pw);
-        for (let j = 0; j < ph; j++) {
-          const vpos = j * sv, r = Math.floor(vpos / 4096), g = vpos % 4096, o = out.subarray((y0 + j) * vw + x0, (y0 + j) * vw + x0 + pw);
-          v.bus.read((base + r * stride) >>> 0, row, 0, needBytes);
-          imgRow(row, pw, S, F, o);
-          if (!g) continue;
-          v.bus.read((base + (r + 1) * stride) >>> 0, row, 0, needBytes);
-          imgRow(row, pw, S, F, below);
-          for (let i = 0; i < pw; i++) o[i] = mixRows(o[i], below[i], g);
-        }
+        imgRows(v.bus, { base, stride, w: pw, sh, sv, uv: 4096 }, 0, ph, (j, row) => out.set(row, (y0 + j) * vw + x0));
         return 0;
       }
       if (!stride || stride < 4 * pw || !v.bus.span(base, (ph - 1) * stride + 4 * pw)) {
@@ -311,35 +295,25 @@ export function compose2(v, c) {
         if (!sh || !sv || ((sh | sv) >>> 16)) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], sh, sv, p, 0); v.dset(info, E.RSZ_UNMODELLED); hdr[HDR.SKIPPED] |= 1 << p; continue; }
       }
       if (sel & ~P.bit) { cerror(E.OSDCP2_FIELD, P.sel, sel, p, 0, 0); v.dset(info, E.OSDCP2_FIELD); hdr[HDR.SKIPPED] |= 1 << p; continue; }
-      const cols = new Int32Array(pw);
-      for (let i = 0; i < pw; i++) cols[i] = osdCol(i, sh);
-      const sw = cols[pw - 1] + 1, lastRow = Math.floor((ph - 1) * sv / 4096);
+      const sw = osdCol(pw - 1, sh) + 1, lastRow = Math.floor((ph - 1) * sv / 4096);
       if (!stride || !v.bus.span(base, lastRow * stride + sw)) { cerror(E.DMA_RANGE, R.DMA12 + 4 * q, base, stride, p, 0); v.dset(info, E.DMA_RANGE); hdr[HDR.SKIPPED] |= 1 << p; continue; }
       // the shown bank: its first word's index in the channel's storage and in its palette flags
       const bankOff = P.banks[sel & P.bit ? 1 : 0], first = (bankOff - STORE_BASE) / 4;
       const x0 = xs - ox, y0 = ys - oy, pal = ch.store, pf = v.palFlags(c) + first;
       v.dset(info, 0x100);
       [x0, y0, pw, ph, base, stride, BOARD.vsc.base + BOARD.vsc.stride * c + bankOff].forEach((x, i) => v.dset(info + 4 + 4 * i, x));
-      const row = new Uint8Array(sw);
-      let unwritten = 0, firstUnwritten = 0, outside = 0, firstOutside = 0, field = 0, firstField = 0;
-      for (let j = 0; j < ph; j++) {
-        v.bus.read((base + Math.floor(j * sv / 4096) * stride) >>> 0, row, 0, sw);
-        const d0 = (y0 + j) * vw + x0;
-        for (let i = 0; i < pw; i++) {
-          let idx = row[cols[i]];
-          if (P.mask !== null) idx &= P.mask;
-          else if (idx >= P.entries) { if (!outside++) firstOutside = idx; continue; }
-          if (!v.dbg[pf + idx]) { if (!unwritten++) firstUnwritten = idx; continue; }
-          const word = pal[first + idx];
-          if (word >>> 29) { if (!field++) firstField = word; continue; }  // bits above tra: refused as on E143
-          const tr = ((word >>> 24) & 0x1F) << 16, dst = out[d0 + i];
-          out[d0 + i] = L[tr | (word & 0xFF) << 8 | (dst & 0xFF)] | L[tr | (word >>> 8 & 0xFF) << 8 | (dst >>> 8 & 0xFF)] << 8
-            | L[tr | (word >>> 16 & 0xFF) << 8 | (dst >>> 16 & 0xFF)] << 16;
-        }
+      const words = new Uint32Array(256), cls = new Uint8Array(256), entry = (x) => (P.mask !== null ? x & P.mask : x);
+      for (let x = 0; x < 256; x++) {
+        if (entry(x) >= P.entries) { cls[x] = OSD.OUTSIDE; continue; }
+        const written = v.dbg[pf + entry(x)];                              // (nothing written yet: no storage either)
+        if (written) words[x] = pal[first + entry(x)];
+        cls[x] = osdClass(words[x], written);                              // (bits above tra: refused as on E143)
       }
-      if (unwritten) { cerror(E.PAL_UNWRITTEN, bankOff, unwritten, p, firstUnwritten, 0); palUnwritten = (palUnwritten + unwritten) >>> 0; }
-      if (outside) cerror(E.PAL_FIELD, bankOff, outside, p, firstOutside, 0);
-      if (field) cerror(E.PAL_FIELD, bankOff, field, p, firstField, 0);
+      const { count, first: at } = drawOsdPlane(v.bus, out, vw, { w: pw, h: ph, x0, y0, base, stride, sh, sv, uv: 4096 }, words, cls);
+      const unwritten = count[OSD.UNWRITTEN], outside = count[OSD.OUTSIDE], field = count[OSD.FIELD];
+      if (unwritten) { cerror(E.PAL_UNWRITTEN, bankOff, unwritten, p, entry(at[OSD.UNWRITTEN]), 0); palUnwritten = (palUnwritten + unwritten) >>> 0; }
+      if (outside) cerror(E.PAL_FIELD, bankOff, outside, p, at[OSD.OUTSIDE], 0);
+      if (field) cerror(E.PAL_FIELD, bankOff, field, p, words[at[OSD.FIELD]], 0);
       hdr[HDR.DRAWN] |= 1 << p;
     }
   }

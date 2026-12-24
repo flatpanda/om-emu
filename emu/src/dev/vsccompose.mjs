@@ -13,6 +13,7 @@
 import { MODEL_INFO } from '../fw/model.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, chanDbg, udiv } from './vscdefs.mjs';
+import { sameWords } from '../util/bytes.mjs';
 
 const R = { INTEN1: 0x00C, INTST1: 0x010, DMAEN: 0x060, IMG_DMASADR: 0x390, OSD_DMASADR: 0x39C, IMG_DMALD: 0x3A8,
   OSD_DMALD: 0x3B4, IMG_DMABN: 0x3C0, OSD_DMABN: 0x3CC, IMGDMASPOS: 0x3D8, OSDDMASPOS: 0x3DC, IMG_FMT: 0x400,
@@ -186,6 +187,58 @@ export function blend(src, dst, tra) {
     | L[t | (src >>> 16 & 0xFF) << 8 | (dst >>> 16 & 0xFF)] << 16) >>> 0;
 }
 export const osdCol = (i, sh) => Math.floor((i * sh + 2048) / 4096);
+// What a source byte of an OSD plane does to the pixel under it, by its palette word: tra 0 leaves it (blend: (31 b +
+// 15) / 31 is b), tra 31 replaces it, else blend; the last three are not drawn and are counted: a word never written, a
+// word with bits 31..29 set, a byte past the palette (kind 3)
+export const OSD = { CLEAR: 0, SOLID: 1, BLEND: 2, UNWRITTEN: 3, FIELD: 4, OUTSIDE: 5 };
+export function osdClass(word, written) {
+  if (!written) return OSD.UNWRITTEN;
+  if (word >>> 29) return OSD.FIELD;
+  const tra = word >>> 24;
+  return tra === 0 ? OSD.CLEAR : tra === 31 ? OSD.SOLID : OSD.BLEND;
+}
+// drawOsdPlane: the plane pl (its area w x h at (x0, y0), source base and stride, steps sh, sv / uv) of 8-bit pixels
+// mixed into out, vw words a row: output pixel (i, j) takes the byte at column osdCol(i, sh) of row j * sv / uv, whose
+// palette word is words[byte] and whose class (osdClass) is cls[byte]. Returns the output pixels of each class not drawn
+// (count) and the byte of the first one (first). Most of a plane is one transparent byte: where a row begins with one,
+// only the pixels from the first other byte to the last are looked at.
+export function drawOsdPlane(bus, out, vw, pl, words, cls) {
+  const { w, h, x0, y0, base, stride, sh, sv, uv } = pl, L = blendLut(), count = new Uint32Array(6), first = new Uint8Array(6);
+  const cols = new Int32Array(w);
+  for (let i = 0; i < w; i++) cols[i] = osdCol(i, sh);
+  const n = cols[w - 1] + 1, quads = new Uint32Array(n + 3 >>> 2), row = new Uint8Array(quads.buffer);
+  const from = new Int32Array(n + 1);                 // the first output pixel at source column s or after it
+  for (let i = 0, s = 0; i < w; i++) while (s <= cols[i]) from[s++] = i;
+  from[n] = w;
+  let held = -1, i0 = 0, i1 = w;                      // the source row in row, its output pixels to look at
+  for (let j = 0; j < h; j++) {
+    const r = udiv(j * sv, uv) % 4294967296;
+    if (r !== held) {
+      bus.read((base + r * stride) >>> 0, row, 0, n);
+      held = r; i0 = 0; i1 = w;
+      const fill = row[0];
+      if (cls[fill] === OSD.CLEAR) {
+        const quad = Math.imul(fill, 0x01010101) >>> 0;
+        let a = 0, b = quads.length;
+        row.fill(fill, n);
+        while (a < b && quads[a] === quad) a++;
+        while (b > a && quads[b - 1] === quad) b--;
+        i0 = a === b ? w : from[4 * a]; i1 = a === b ? w : from[Math.min(n, 4 * b)];
+      }
+    }
+    for (let i = i0, d = (y0 + j) * vw + x0 + i0; i < i1; i++, d++) {
+      const x = row[cols[i]], c = cls[x];
+      if (c === OSD.CLEAR) continue;
+      const word = words[x];
+      if (c === OSD.SOLID) { out[d] = word & 0xFFFFFF; continue; }
+      if (c !== OSD.BLEND) { if (!count[c]++) first[c] = x; continue; }
+      const t = word >>> 24 << 16, dst = out[d];
+      out[d] = L[t | (word & 0xFF) << 8 | (dst & 0xFF)] | L[t | (word >>> 8 & 0xFF) << 8 | (dst >>> 8 & 0xFF)] << 8
+        | L[t | (word >>> 16 & 0xFF) << 8 | (dst >>> 16 & 0xFF)] << 16;
+    }
+  }
+  return { count, first };
+}
 // imgRow: a row b of YC 4:2:2 bytes (Y of pixel x at byte 2x, Cb and Cr of its pair at 4 (x >> 1) + 1 and + 3) as w
 // words Cr << 16 | Cb << 8 | Y: output pixel i from source column s = i * sh >> 12 and the fraction f = i * sh & 4095
 // (S and F precomputed per plane), two taps when f != 0: (a * (4096 - f) + b * f + 2048) >> 12 per component
@@ -202,26 +255,34 @@ export function imgRow(b, w, S, F, out) {
 // imgRows: the plane's output rows j0 .. j1 - 1 as YC words (Cr << 16 | Cb << 8 | Y), put(j, row) for each (row is
 // reused): per output row j, source row r = j * sv / uv with remainder g; row r through imgRow, and for g != 0 row
 // r + 1 too, mixed per component (a * (uv - g) + c * g + uv / 2) / uv. uv is 4096 or 8192 (planeGeometry), so every
-// sum stays below 2^22. A row r + 1 that is the next output row's r is not taken again.
+// sum stays below 2^22. A row r + 1 that is the next output row's r is not taken again, and of two source rows with the
+// same bytes (S-SCENE's come in pairs) one is scaled, and their mix is the row itself.
 export function imgRows(bus, pl, j0, j1, put) {
   const { w, sh, sv, uv } = pl, hpos = (w - 1) * sh;
   const last = Math.floor(hpos / 4096) + ((hpos % 4096) ? 1 : 0);
-  const b = new Uint8Array(4 * (Math.floor(last / 2) + 1)), mix = new Uint32Array(w);
+  const quads = Math.floor(last / 2) + 1, mix = new Uint32Array(w);
   const S = new Int32Array(w), F = new Int32Array(w);
   for (let i = 0; i < w; i++) { const pos = i * sh; S[i] = Math.floor(pos / 4096); F[i] = pos % 4096; }
   const half = uv / 2, shift = uv === 8192 ? 13 : 12;
-  // the two source rows held, by number
-  let top = new Uint32Array(w), bot = new Uint32Array(w), rTop = -1, rBot = -1;
-  const take = (r, out) => { bus.read((pl.base + r * pl.stride) >>> 0, b, 0, b.length); imgRow(b, w, S, F, out); };
+  // the two source rows held, by number, scaled (words) and as read (bytes, quads); same: their bytes are equal
+  const held = () => { const q = new Uint32Array(quads); return { r: -1, words: new Uint32Array(w), quads: q, bytes: new Uint8Array(q.buffer) }; };
+  let top = held(), bot = held(), same = false;
+  const take = (r, to, other) => {
+    bus.read((pl.base + r * pl.stride) >>> 0, to.bytes, 0, to.bytes.length);
+    to.r = r;
+    same = other.r >= 0 && sameWords(to.quads, other.quads, quads);
+    if (same) to.words.set(other.words); else imgRow(to.bytes, w, S, F, to.words);
+  };
   for (let j = j0; j < j1; j++) {
     const vpos = j * sv, r = Math.floor(vpos / uv), g = vpos % uv;
-    if (r === rBot) { [top, bot] = [bot, top]; [rTop, rBot] = [rBot, rTop]; }
-    if (r !== rTop) { take(r, top); rTop = r; }
-    if (g === 0) { put(j, top); continue; }
-    if (r + 1 !== rBot) { take(r + 1, bot); rBot = r + 1; }
-    const k = uv - g;
+    if (r === bot.r) [top, bot] = [bot, top];
+    if (r !== top.r) take(r, top, bot);
+    if (g === 0) { put(j, top.words); continue; }
+    if (r + 1 !== bot.r) take(r + 1, bot, top);
+    if (same) { put(j, top.words); continue; }        // (a uv + uv / 2) / uv is a
+    const k = uv - g, A = top.words, C = bot.words;
     for (let i = 0; i < w; i++) {
-      const a = top[i], c = bot[i];
+      const a = A[i], c = C[i];
       mix[i] = ((a & 0xFF) * k + (c & 0xFF) * g + half >> shift) | ((a >>> 8 & 0xFF) * k + (c >>> 8 & 0xFF) * g + half >> shift) << 8
         | ((a >>> 16 & 0xFF) * k + (c >>> 16 & 0xFF) * g + half >> shift) << 16;
     }
@@ -404,12 +465,14 @@ class Compose {
   // EVF, sh = sv = 2048); index 0 leaves the pixel, 1..7 replace it with the YCbCr word at +0xD00 + 4 * index of the
   // latched bank; an index of 8 or more, or an unwritten word, is an error.
   drawFace(pl) {
-    const cols = Math.floor((pl.w - 1) * pl.sh / 4096) + 1, row = new Uint8Array(cols), out = this.out, base = FACE_FIRST / 4;
+    const cols = Math.floor((pl.w - 1) * pl.sh / 4096) + 1, out = this.out, base = FACE_FIRST / 4;
+    const quads = new Uint32Array(cols + 3 >>> 2), row = new Uint8Array(quads.buffer), none = new Uint32Array(quads.length);
     const S = new Int32Array(pl.w);
     for (let i = 0; i < pl.w; i++) S[i] = Math.floor(i * pl.sh / 4096);
     let bad = 0, firstBad = 0;
     for (let j = 0; j < pl.h; j++) {
       this.v.bus.read((pl.base + Math.floor(j * pl.sv / pl.uv) * pl.stride) >>> 0, row, 0, cols);
+      if (sameWords(quads, none, quads.length)) continue;           // (most rows are empty)
       const d0 = (pl.y0 + j) * this.vw + pl.x0;
       for (let i = 0; i < pl.w; i++) {
         const idx = row[S[i]];
@@ -423,32 +486,20 @@ class Compose {
   drawOsd(pl, osdcp2) {
     const v = this.v, ch = v.ch[this.c], q = pl.p - P_OSD1;
     const bank = (0x800 * q + (((osdcp2 >>> (4 * q)) & 1) ? 0x400 : 0)) / 4, pal = ch.pal, pf = v.palFlags(this.c) + bank;
-    let unwritten = 0, field = 0, firstUnwritten = 0, firstField = 0;
-    const xmax = osdCol(pl.w - 1, pl.sh) + 1, row = new Uint8Array(xmax);
-    const cols = new Int32Array(pl.w);
-    for (let i = 0; i < pl.w; i++) cols[i] = osdCol(i, pl.sh);
     v.dset(D.PLANE + 32 * pl.p + 28, PAL_BASE + 4 * bank);
-    const L = blendLut(), out = this.out, flags = v.dbg, level = pl.level;
-    for (let j = 0; j < pl.h; j++) {
-      const sy = udiv(j * pl.sv, pl.uv) % 4294967296;
-      v.bus.read((pl.base + sy * pl.stride) >>> 0, row, 0, xmax);
-      const d0 = (pl.y0 + j) * this.vw + pl.x0;
-      for (let i = 0; i < pl.w; i++) {
-        const idx = row[cols[i]];
-        let word = pal[bank + idx];
-        if (!flags[pf + idx]) { if (!unwritten++) firstUnwritten = idx; continue; }
-        if (word >>> 29) { if (!field++) firstField = word; continue; }
-        if (level) word = evfLevelWord(word, level);                // A-EVFLEVEL-1
-        const t = ((word >>> 24) & 0x1F) << 16, dst = out[d0 + i];
-        out[d0 + i] = L[t | (word & 0xFF) << 8 | (dst & 0xFF)] | L[t | (word >>> 8 & 0xFF) << 8 | (dst >>> 8 & 0xFF)] << 8
-          | L[t | (word >>> 16 & 0xFF) << 8 | (dst >>> 16 & 0xFF)] << 16;
-      }
+    const words = new Uint32Array(256), cls = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) {
+      const word = pal[bank + i];
+      cls[i] = osdClass(word, v.dbg[pf + i]);
+      words[i] = pl.level ? evfLevelWord(word, pl.level) : word;    // A-EVFLEVEL-1 (the tra byte stays)
     }
+    const { count, first } = drawOsdPlane(v.bus, this.out, this.vw, pl, words, cls);
+    const unwritten = count[OSD.UNWRITTEN], field = count[OSD.FIELD];
     if (unwritten) {
-      this.cerror(E.PAL_UNWRITTEN, PAL_BASE + 4 * bank, unwritten, pl.p, firstUnwritten, 0);
+      this.cerror(E.PAL_UNWRITTEN, PAL_BASE + 4 * bank, unwritten, pl.p, first[OSD.UNWRITTEN], 0);
       this.palUnwritten = (this.palUnwritten + unwritten) >>> 0;
     }
-    if (field) this.cerror(E.PAL_FIELD, PAL_BASE + 4 * bank, field, pl.p, firstField, 0);
+    if (field) this.cerror(E.PAL_FIELD, PAL_BASE + 4 * bank, field, pl.p, pal[bank + first[OSD.FIELD]], 0);
   }
 }
 

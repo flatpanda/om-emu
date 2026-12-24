@@ -603,6 +603,20 @@ if (take("pictures put on the running card")) {
   [...u.bad, ...a.bad, ...c.bad, ...r.bad, ...others.flatMap(([m, , , lines]) => lines.map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += u.bad.length + a.bad.length + c.bad.length + r.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// a movie file in playback (test_playmovie.mjs, H-MOVPSTART, docs/hle-gaps/4.8.md 4.8.46): the movie player's own
+// parser reads a file built by the test, PLAY shows its thumbnail and length; E146 and E147 in a child process each
+if (take("a movie file in playback (E143, E146, E147)")) {
+  const { movieUnits, playMovieSession, playMovieControl } = await import('../test/test_playmovie.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_playmovie.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const rows = [movieUnits(), await playMovieSession(), await playMovieControl()];
+  console.log(`a movie file in playback (E143): the built file, in play, the control ${rows.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}`);
+  rows.flatMap((r) => r.bad).forEach((x) => { console.log('  ', x); bad += 1; });
+  for (const [m, run] of runs) {
+    const r = await run;
+    process.stdout.write(`${m}: ${r.stdout}${r.status === 0 ? '' : r.stderr.slice(-2000)}`);
+    if (r.status !== 0) bad += 1;
+  }
+}
 // PLAY and INFO of a file above the loader's 0x40000 bytes on E143 (test_playmod.mjs playPartsSession, H-TESTFRAME,
 // docs/hle-gaps/4.1.md 4.1.51): the stream's limit, the codec's stop at it and the go on with the rest
 if (take("the play module's stream in parts (E143)")) {

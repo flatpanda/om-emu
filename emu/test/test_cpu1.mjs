@@ -285,8 +285,7 @@ export async function cpu1Session() {
     // callers call it, 0x50002ee7; add 4,sp; rets), so the firmware's print runs natively on core 1: its task-context path
     // puts the line in CPU 1's buffer (0x50002dbf), DBG_MESSAGE_CPU1 forwards it to CPU 0's, DBG_OUT takes it and
     // H-DBGOUT records it. The line lies in RAM (>= 0xa0000000), which the print sends as it is (0x50002d7d). The print
-    // comes 2 s after the open, with no input: after the shoot above core 1 spins in its cross-CPU wait 0x50017bdd while
-    // CPU 0, at its idle point, holds DBG_OUT's wake in its pending list (docs/hle-gaps/4.6.md 4.6.19 Open)
+    // comes 2 s after the open, with no input
     const pl = new Player(args, env);
     try {
       pl.open_session();
@@ -304,6 +303,17 @@ export async function cpu1Session() {
       ok(before === 0 && (creq.d0 | 0) === 0 && JSON.stringify(dbgPrints()) === JSON.stringify([line]) && JSON.stringify(c1.dbg_lines.map(([t]) => t)) === JSON.stringify([line])
         && !c1.status().parked && (k1.state(B.dbgMsg) & 0xF) === 4 && (k0.state(B.dbgOut) & 0xF) === 4,
         `a print on CPU 1 reaches the lab's prints through DBG_MESSAGE_CPU1 and DBG_OUT (before ${before}, CREQ ${creq.d0 | 0}, prints ${JSON.stringify(dbgPrints())}, states ${k1.state(B.dbgMsg)} / ${k0.state(B.dbgOut)})`);
+      // the same on CPU 2 (4.8.46, H-CPU0SERVE): DBG_MESSAGE_CPU1, woken from CPU 2, meets a TCB in CPU 0's pending list
+      // in its cross-CPU wait and goes on once CPU 0 has served it (before it: the idle step's turn limit)
+      const served = lab.cpu0_serves ?? 0;
+      let err = '';
+      try {
+        lab.call(A(0x50036120), { d0: 2, a0: tramp, a1: at }, null, [0xF0, 0x38], 200000);
+        s.settle('test: a print on CPU 2');
+        for (let i = 0; i < 3; i++) { s.idle_slice(lab.lab_time() + 10e6); s.frame(); }
+      } catch (e) { err = e.message.slice(0, 400); }
+      ok(!err && JSON.stringify(dbgPrints()) === JSON.stringify([line, line]) && lab.cpu0_serves > served && pl.stand_ins_in_use().includes('H-CPU0SERVE'),
+        `a print on CPU 2 follows (prints ${JSON.stringify(dbgPrints())}, CPU 0 served ${served} -> ${lab.cpu0_serves}) ${err}`);
     } catch (e) { bad.push(`a print on CPU 1: ${e.message.slice(0, 600)}`); }
     pl.close_session();
   }

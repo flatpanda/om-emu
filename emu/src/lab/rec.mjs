@@ -265,10 +265,11 @@
 //               keeps the image in an image record (E146 and E147, not the E144 family) the record first: REC_IMAGE's
 //               own init of it on a record the lab allocates. On the E118 family the packet is REC_IMAGE's for a
 //               still as far as REC_FILE and rec_jpeg_exec read it (Mode 4097, HandleTarget 1, pExifParam, Media 0,
-//               FileType 1 as a halfword, the extension table's `JPG`; ImgAspect 1; on E118 RecordDevice 1, the card;
-//               NoRecord, Free and Dst 0, I: what REC_IMAGE's rec_bracket_update gives Free is not read), and with
-//               Free 0 and Dst 0 REC_FILE replies to the packet's ObjResponse, which no requester owns in the lab
-//               (ObjResponse 0): the reply is taken at REC's reply and answered as sent, as S-RECREQ takes E143's
+//               FileType 1 as a halfword, the extension table's `JPG`; ImgAspect the shot's aspect; on E118
+//               RecordDevice 1, the card; NoRecord, Free and Dst 0, I: what REC_IMAGE's rec_bracket_update gives Free
+//               is not read), and with Free 0 and Dst 0 REC_FILE replies to the packet's ObjResponse, which no
+//               requester owns in the lab (ObjResponse 0): the reply is taken at REC's reply and answered as sent, as
+//               S-RECREQ takes E143's
 //   H-PICSIZE   the lab's picture has the firmware's own size for a picture of 1600 x 1200 at the shot's aspect, not
 //               the request's 5184 x 3888 (RecFile.picture_size; docs/hle-gaps/4.3.md 4.3.69)
 //   S-JPEGENC   the image pipeline's work inside rec_jpeg_exec, where the lab has no image pipeline: the JPEG encode
@@ -426,9 +427,6 @@ const SHOT = 1;              // HandleTarget: TAKE's shot id (I: the lab's one s
 // first buffer by it (16: 240 MiB); with the clear's 0 that size is 0, for which MM's bank allocation asks more blocks
 // than the bank has and retries without end (X on E147 at COLOR; docs/hle-gaps/4.3.md 4.3.12)
 const STILL_COMMAND = 16;
-// ImgAspect, S-RECIMAGE's: 1, which E143's aspect setting 12417 holds in the lab's store and its
-// maker notes give as 4:3 (X, exiftool); where REC_IMAGE runs natively it sets it from the record's aspect (S-EXIFPRM)
-const ASPECT = 1;
 const JFIF_APP0 = 0xE0;
 // REC_FILE's file context and its DCF block (src/lab/storage.mjs REC for the fnode's and dnode's fields): the same on
 // E146 and E147 (D: rec_file_record stores the context's +78 and +52 as E143's does; X: their files' fnodes and
@@ -563,6 +561,25 @@ export function mmRetry(img) {
   if (!at(take, MM_TAKE)) return { skip: `the pool's take ${h8(0x50000000 + take)} has another form` };
   if (find(MM_RET, asks[0], asks[0] + MM_SPAN).length !== 1) return { skip: `the allocation at ${h8(0x50000000 + p)} does not return from a frame of ${MM_FRAME.ret} bytes` };
   return { mode: word(p + 2), sleep: (0x50000000 + asks[0] + MM_ASK_SLEEP) >>> 0 };
+}
+// The shot's aspect where REC_IMAGE does not run natively (S-RECIMAGE's bodies; docs/model-survey.md finding 178),
+// read from the body's code: TAKE's shot-record fill copies the setting 12417 (MODE_ASPECT_RATIO's value: 1 4:3, 2 3:2,
+// 3 16:9, 4 1:1, 9 3:4) to the record's byte the packet's ImgAspect is made from, in one form on the 16 (D): `mov
+// 12417,d0; mov 0,a0; clr d1; call SETTINGS; mov d2,a0 (or d3); movbu d0,(AT,a0); mov 37297,d0`, the next setting's
+// read. Returns {id, at: AT, settings: the disassembly address of the read it calls, which on E144 and E148 is the one
+// for the id's type, its low 4 bits}, or {skip: why} where the image has not this form exactly once (E143, E146 and
+// E147 have another: recImageFacts' take)
+const ASPECT_ID = 12417, ASPECT_FORM = [0x2C, ASPECT_ID & 0xFF, ASPECT_ID >> 8, 0x90, 0x00, 0x04, 0xDD, null, null, null, null, null,
+  null, 0xF1, null, 0xFA, 0x50, null, null, 0xFC, 0xCC, 0xB1, 0x91, 0x00, 0x00];
+const ASPECT_CALL = 6, ASPECT_MOV = 14, ASPECT_AT = 17;
+export function aspectFill(img) {
+  const hits = [];
+  for (let p = img.indexOf(ASPECT_FORM[0]); p >= 0; p = img.indexOf(ASPECT_FORM[0], p + 1)) {
+    if (ASPECT_FORM.every((v, k) => v === null || img[p + k] === v) && (img[p + ASPECT_MOV] === 0xE8 || img[p + ASPECT_MOV] === 0xEC)) hits.push(p);
+  }
+  if (hits.length !== 1) return { skip: `${hits.length} copies of the setting ${ASPECT_ID} to the shot's record in TAKE's form, want 1` };
+  const [p] = hits, c = p + ASPECT_CALL, rel = img[c + 1] | img[c + 2] << 8 | img[c + 3] << 16 | img[c + 4] << 24;
+  return { id: ASPECT_ID, at: img[p + ASPECT_AT] | img[p + ASPECT_AT + 1] << 8, settings: (0x50000000 + c + rel) >>> 0 };
 }
 // S-JPEGENC's part of rec_ImgPro_Jpeg_Result (docs/hle-gaps/4.3.md 4.3.58), read from the body's code (D, E143
 // 0x50542ce1, E146 0x5051ff9a, E147 0x5052f089): the function opens `mov a0,(P,sp)` (packet: P, the packet's frame
@@ -713,7 +730,8 @@ const recFacts = () => fact('rec_file', REC_FILE_E143);
 // height}, ended by 128). A size of that table is what playback's edits look a picture up by (E143 0x50be6345, D), and
 // its sides are whole MCUs (16 x 8), as the colour edits' check wants them (0x518a6ae1). The aspect: where REC_IMAGE
 // runs natively the setting TAKE's fill copies to the shot's record (recImageFacts take, the entry ASPECT_FILL;
-// MODE_ASPECT_RATIO), elsewhere S-RECIMAGE's ASPECT. An aspect without a size (10, 17:9) is refused
+// MODE_ASPECT_RATIO), elsewhere the same setting by TAKE's own copy of it (aspectFill). An aspect without a size (10,
+// 17:9) is refused
 const ASPECT_FILL = 5, SIZES_END = 128;
 
 export class RecFile {
@@ -756,6 +774,7 @@ export class RecFile {
     this.fills = this.exposure && this.shot ? fact('take_fills', TAKE_FILLS_E143) : null;
     this.kind_at = null;           // merge_frame's rule (thumbGeometry's reading)
     this.request_packets = 0;      // the packets REC_MAIN's own function built (request_packet)
+    this.aspect_at = undefined;    // aspectFill's reading (aspect(): at first use, where S-RECIMAGE stays)
     this.raw = undefined;          // S-RAWFRAME's geometry with H-SHOTALLOC's shot (raw_geometry(): read at first use)
     // H-RECWB with S-RAWTHUMB, and the parameter set natively (with S-RAWFRAME: wb_geometry()) (the session's
     // env.rec_wb, else OM_EMU_REC_WB: 'on' by default since 2026-12-14, 'off' the opt-out, src/lab/play.mjs rec_wb)
@@ -1171,11 +1190,20 @@ export class RecFile {
     const t = sim.read(x + X.time, 10);
     return { x, clock: { date: [t[0] | t[1] << 8, t[2], t[3], t[4], t[5], t[6]], status: t[8] | t[9] << 8 }, date: this.text(x + D.original, 20), take, exposure };
   }
+  // The shot's aspect: the setting TAKE's fill copies to the shot's record, read as it reads it (REC_IMAGE natively:
+  // the rule's entry; S-RECIMAGE: aspectFill's)
+  aspect() {
+    const I = this.image;
+    if (!I && this.aspect_at === undefined) {
+      this.aspect_at = aspectFill(this.lab.image);
+      if (this.aspect_at.skip) throw new RecError(`S-RECIMAGE: the shot's aspect is not read on this body: ${this.aspect_at.skip}`);
+    }
+    const [id, settings] = I ? [I.take[ASPECT_FILL][0], I.settings] : [this.aspect_at.id, this.aspect_at.settings];
+    return this.lab.call(settings, { d0: id, d1: 0, a0: 0 }, null, null, 2000000).d0 & 0xFF;
+  }
   // H-PICSIZE: [width, height] of the picture the next record is given
   picture_size() {
-    const lab = this.lab, id = this.image?.take[ASPECT_FILL][0];
-    const aspect = id === undefined ? ASPECT
-      : lab.call(this.image.settings, { d0: id, d1: 0, a0: 0 }, null, null, 2000000).d0 & 0xFF;
+    const lab = this.lab, aspect = this.aspect();
     for (let at = runtime(fact('pic_sizes', PIC_SIZES_E143)), a; (a = lab.sim.u32(at) >>> 0) !== SIZES_END; at += 8) {
       if (a !== aspect) continue;
       const wh = lab.sim.u32(at + 4) >>> 0;
@@ -1693,7 +1721,10 @@ export class RecFile {
   image_lab(pk, stream) {
     const lab = this.lab, sim = lab.sim, R = this.R, J = R.jpeg, I = J.image, P = R.packet.fields, who = 'S-RECIMAGE';
     this.ran.add('S-RECIMAGE');
-    sim.write(pk + P.ImgAspect, Uint8Array.of(ASPECT));
+    // (the aspect as TAKE's fill leaves it in the shot's record, and the packet's from it)
+    const aspect = this.aspect();
+    sim.write((sim.u32(pk + P.pExifParam) >>> 0) + this.aspect_at.at, Uint8Array.of(aspect));
+    sim.write(pk + P.ImgAspect, Uint8Array.of(aspect));
     // REC_IMAGE's image record where the body keeps the image's address and size there (E146 and E147, which run
     // REC_IMAGE natively; none on the E144 family): REC_IMAGE's own init of it, which clears it and points the packet
     // at it

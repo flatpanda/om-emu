@@ -4,21 +4,32 @@
 //               with status bit 3 alone, no byte written, IRQ 280 high under the enable; the status is write 1 to
 //               clear; refused: a second start in a run, a start with a parameter missing, the decoder, an unknown
 //               offset, a halfword and a debugger write
-//   rawSession  (E143) MODE_QUALITY and MODE_RAW set as a group to RAW, then to HQ + RAW, a picture each. The files
-//               read back from the card (refs/volume.mjs) by this file's own TIFF reader: P1010001.ORF alone, then
-//               P1010002.JPG and P1010002.ORF. An .ORF has the firmware's header (IIRO, Make, Model), its strip where
-//               StripOffsets and StripByteCounts say, up to the file's end, holding S-RAWFRAME's frame byte for byte
-//               (the border the firmware fills, rec_raw_fill_garbage_area, is 0 in the frame too), and the uncompressed
-//               form's tags (rec_raw_cic_error's); the embedded preview decodes. The JPEGs decode. After the RAW
-//               picture alone S-JPEGENC (the .ORF's preview) is listed and the picture's sentence says the .ORF
+//   orfForm     (E143, E146, E147, the image alone) rec_ImgPro_Orf_Result's destination records as orfResult
+//               (src/lab/rec.mjs) reads them, against this file's values for each body, and that they are Jpeg_Result's
+//               (jpegResultTail). Controls: the base's add made another instruction, and a second one before the
+//               51200-byte copy, are refused by name
+//   rawSession  (the same bodies) MODE_QUALITY and MODE_RAW set as a group to RAW, then to HQ + RAW, a picture each. The
+//               files read back from the card (refs/volume.mjs) by this file's own TIFF reader: P1010001.ORF alone, then
+//               P1010002.JPG and P1010002.ORF. An .ORF has the firmware's header (IIRO, Make, the body's Model), its
+//               strip where StripOffsets and StripByteCounts say, up to the file's end, holding S-RAWFRAME's frame byte
+//               for byte (the border the firmware fills, rec_raw_fill_garbage_area, is 0 in the frame too), and the
+//               uncompressed form's tags (rec_raw_cic_error's); the embedded preview decodes. The JPEGs decode. After
+//               the RAW picture alone S-JPEGENC (the .ORF's preview) is listed and the picture's sentence says the .ORF
 //               Controls: a frame shifted by one byte does not compare equal; the setting back to HQ alone gives one
 //               .JPG and no codec run
-//   node emu/test/test_raw.mjs [--units] [--session]
+//   rawPlay     (the same bodies, control camapp 3) a RAW picture, then PLAY: the play module's one decode takes the
+//               .ORF's preview, the bytes the maker note names, and the GUI shows the picture (ID_ST_DISP_SIMPLE).
+//               Control: the file's bytes from its start are not what it decodes
+//   node emu/test/test_raw.mjs [--units] [--form] [--session] [--play]
 import { createMachine } from '../src/machine.mjs';
 import { RUN_NS } from '../src/dev/cic.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
+import { MODEL } from '../src/fw/model.mjs';
+
+// the .ORF's Model on each body (test_storage.mjs EXIF_BODY's)
+const MODELS = { E143: 'OM-1', E146: 'OM-1MarkII', E147: 'OM-3' };
 
 const tester = () => { const bad = []; let checks = 0; return { bad, ok: (c, what) => { checks++; if (!c) bad.push(what); }, get checks() { return checks; } }; };
 
@@ -61,7 +72,37 @@ export function ifd(b, off, base = 0) {
   }
   return out;
 }
+// where the preview is that the maker note's CameraSettings (0x2020) names: {at, n} in the file
+const preview = (b) => {
+  const i0 = ifd(b, new DataView(b.buffer, b.byteOffset).getUint32(4, true)), mn = ifd(b, i0[0x8769].v)[0x927c].at, m = ifd(b, mn + 16, mn), cs = ifd(b, mn + m[0x2020].v, mn);
+  return { at: mn + cs[0x101].v, n: cs[0x102].v };
+};
 const str = (b, e) => e ? String.fromCharCode(...b.subarray(e.at, e.at + e.n)).replace(/\0.*$/s, '').trim() : null;
+
+// rec_ImgPro_Orf_Result (D) on each body: its address, and orfResult's reading of it
+const REST = { preview: 52224, room: 53140, room_ctx: 55 };
+const FORMS = {
+  E143: [0x50542E9E, { prev: 304, thumb: 305, record: null, base: 6688, size: 56, len: 36, ...REST }],
+  E146: [0x5052015B, { prev: 42, thumb: 43, record: 180, base: 7444, size: 68, len: 48, ...REST }],
+  E147: [0x5052F24A, { prev: 42, thumb: 43, record: 180, base: 7444, size: 68, len: 48, ...REST }],
+};
+export async function orfForm() {
+  const t = tester(), { ok } = t;
+  const { loadImage } = await import('../checks/lib/env.mjs');
+  const { A, fact } = await import('../src/fw/model.mjs');
+  const { orfResult, jpegResultTail } = await import('../src/lab/rec.mjs');
+  const { REC_IMAGE_E143 } = await import('../src/fw/facts-const.mjs');
+  const img = loadImage(), [at, want] = FORMS[MODEL], got = orfResult(img, at), T = jpegResultTail(img, fact('rec_image', REC_IMAGE_E143).encode.result);
+  ok(A(FORMS.E143[0]) === at && JSON.stringify(got) === JSON.stringify(want), `${MODEL}: rec_ImgPro_Orf_Result ${at.toString(16)} (the port's ${A(FORMS.E143[0])?.toString(16)}) reads ${JSON.stringify(got)}`);
+  ok(got.base === T.base && got.size === T.size && got.len === T.len && got.thumb === T.thumb, `${MODEL}: the records are Jpeg_Result's: ${JSON.stringify(T)}`);
+  const o = at - 0x50000000, add = [0xfa, 0xd2, want.base & 255, want.base >> 8], find = (b) => { for (let p = o; p < o + 0x100; p++) if (b.every((v, i) => img[p + i] === v)) return p; return -1; };
+  const p = find(add), q = find([0xfa, 0xc0, 0xff, 0x01]);
+  const none = img.slice(); none[p + 1] = 0xc2;                                        // add B,d2
+  const two = img.slice(); two.set(add, q);                                            // a second add B,a2 (over add 511,d0)
+  const r0 = orfResult(none, at), r2 = orfResult(two, at);
+  ok(p > 0 && q > p && /0 adds/.test(r0.skip) && /2 adds/.test(r2.skip), `(control) no add to a2: ${JSON.stringify(r0)}; two: ${JSON.stringify(r2)}`);
+  return t;
+}
 
 export async function rawSession() {
   const t = tester(), { ok } = t;
@@ -89,7 +130,7 @@ export async function rawSession() {
       if (!b) { ok(false, `${name} is not on the card`); return null; }
       const i0 = ifd(b, new DataView(b.buffer, b.byteOffset).getUint32(4, true)), ex = i0[0x8769] ? ifd(b, i0[0x8769].v) : {}, mn = ex[0x927c];
       if (process.env.RAW_DUMP) for (const [w, x] of [['ifd0', i0], ['exif', ex]]) for (const [k, e] of Object.entries(x)) console.log(name, w, (+k).toString(16), JSON.stringify(e), e.type === 2 ? str(b, e) : '');
-      ok(String.fromCharCode(...b.subarray(0, 4)) === 'IIRO' && str(b, i0[0x10f]) === 'OM Digital Solutions' && str(b, i0[0x110]) === 'OM-1' && mn && str(b, { at: mn.at, n: 10 }) === 'OM SYSTEM',
+      ok(String.fromCharCode(...b.subarray(0, 4)) === 'IIRO' && str(b, i0[0x10f]) === 'OM Digital Solutions' && str(b, i0[0x110]) === MODELS[MODEL] && mn && str(b, { at: mn.at, n: 10 }) === 'OM SYSTEM',
         `${name}: the firmware's header (${String.fromCharCode(...b.subarray(0, 4))}, ${str(b, i0[0x10f])}, ${str(b, i0[0x110])}, the maker note ${mn && str(b, { at: mn.at, n: 10 })})`);
       const at = i0[0x111]?.v, n = i0[0x117]?.v, strip = b.subarray(at, at + n), same = (x) => Buffer.compare(Buffer.from(x.buffer, x.byteOffset, x.length), Buffer.from(frame.buffer, frame.byteOffset, frame.length)) === 0;
       ok(n === 33549312 && n === frame.length && at + n === b.length, `${name}: one strip of ${n} bytes at ${at} to the file's end ${b.length} (the frame's ${frame.length})`);
@@ -132,10 +173,38 @@ export async function rawSession() {
   return t;
 }
 
+export async function rawPlay() {
+  const t = tester(), { ok } = t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '3' },
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 });
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, ca = s.camapp, pm = ca.play_native;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const key = (k, d) => { s.key(k, d); ca.pump(); };
+    idle(2000);
+    s.set_group(10, [4, 1]); idle(300);
+    key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(2000);
+    const path = ca.images.at(-1)?.file?.path, v = openVolume((lba, n) => s.storage.card.read(lba, n)), e = path && v.find(path.slice(3).replaceAll('\\', '/'));
+    ok(pm && /P1010001\.ORF$/.test(path ?? '') && e, `${MODEL}: the picture ${path}, the play module natively ${!!pm}`);
+    const b = v.data(e).subarray(0, e.size), pv = preview(b);
+    key('play', 'down'); idle(100); key('play', 'up'); idle(900);
+    const run = pm.unit.last() ?? {}, got = new Uint8Array(run.bytes ?? 0), eq = (x) => x.length === got.length && got.every((c, i) => c === x[i]);
+    lab.sim.m.devices.bus.read(run.stream, got, 0, got.length);
+    ok(s.status().gui_name === 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE' && pm.unit.runs === 1, `${MODEL}: PLAY shows ${s.status().gui_name} after ${pm.unit.runs} decodes`);
+    ok(got.length > 0 && eq(b.subarray(pv.at, pv.at + pv.n)), `${MODEL}: the decode's ${got.length} bytes are the .ORF's preview, ${pv.n} at ${pv.at}`);
+    ok(!eq(b.subarray(0, got.length)), `${MODEL}: (control) they are not the file's first bytes`);
+  } catch (e) { ok(false, `the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`); } finally { try { pl.close_session(); } catch { /* closed */ } }
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const all = !process.argv.includes('--units') && !process.argv.includes('--session'), rs = [];
-  if (all || process.argv.includes('--units')) rs.push(['the RAW codec\'s units', cicUnits()]);
-  if (all || process.argv.includes('--session')) rs.push(['RAW and RAW + JPEG on the card', await rawSession()]);
+  const PARTS = [['--units', 'the RAW codec\'s units', cicUnits], ['--form', 'rec_ImgPro_Orf_Result\'s records', orfForm], ['--session', 'RAW and RAW + JPEG on the card', rawSession], ['--play', 'PLAY of a RAW picture', rawPlay]];
+  const all = !PARTS.some(([o]) => process.argv.includes(o)), rs = [];
+  for (const [o, n, f] of PARTS) if (all || process.argv.includes(o)) rs.push([n, await f()]);
   for (const [n, r] of rs) { console.log(`${n}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); }
   process.exit(rs.some(([, r]) => r.bad.length) ? 1 : 0);
 }

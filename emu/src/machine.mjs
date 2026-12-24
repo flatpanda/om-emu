@@ -30,6 +30,7 @@ import { Imgpro } from './dev/imgpro.mjs';
 import { ImgPipe } from './dev/imgpipe.mjs';
 import { Imgpro11 } from './dev/imgpro11.mjs';
 import { Cic } from './dev/cic.mjs';
+import { DspEngine } from './dev/dspeng.mjs';
 import { DpcTriggers } from './dev/dpc.mjs';
 import { Timer2 } from './dev/timer2.mjs';
 import { Adc } from './dev/adc.mjs';
@@ -182,7 +183,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     read: (a, w, dbg) => { const off = a - ISC; if (w !== 1 || (off % ISC_STRIDE)) unknown('isc', 'read', ISC, off, w, 0, dbg); return isc[off / ISC_STRIDE]; },
     write: (a, v, w, dbg) => { const off = a - ISC; if (w !== 1 || (off % ISC_STRIDE)) unknown('isc', 'write', ISC, off, w, v, dbg); isc[off / ISC_STRIDE] = v; } } });
   const lclock = new Clock();
-  const bus = new Bus(m, boardKnows('play_banks') ? BOARD.play_banks : null, boardKnows('edit_pool') ? BOARD.edit_pool : null);
+  const bus = new Bus(m, boardKnows('play_banks') ? BOARD.play_banks : null, boardKnows('edit_pool') ? BOARD.edit_pool : null, BOARD.lv_bank);
   bus.onRemap = windowRemapped;                // the decode slots of window pcs, the main-loop return (interp.mjs)
   const intc = new Intc(m);
   const scpu = new Scpu(m, lclock, intc, SCPU_DOORBELL);
@@ -233,14 +234,20 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const imgpro12 = boardKnows('imgpro12') ? new Imgpro11(m, lclock, intc, BOARD.imgpro12, 12) : null;
   // the RAW codec at 0x9be80000, on a board that gives it (src/dev/cic.mjs; passive until the firmware writes it)
   const cic = boardKnows('cic') ? new Cic(m, lclock, intc, BOARD.cic) : null;
+  // the image engine's three channels at 0x9d000000, on a board that gives them (src/dev/dspeng.mjs; passive until the
+  // firmware writes them), after the RAW codec
+  const dspeng = boardKnows('dspeng') ? new DspEngine(m, lclock, intc, BOARD.dspeng) : null;
   const stub = new Stub(m);
   // the E118 family's second timer unit, on a board that gives it (src/dev/timer2.mjs; passive until the firmware starts
   // a channel), before the A/D converter among the lab clock's sources; it reads clock 19's divider words from the stub as the CPU would
   const stubWord = (a) => { try { return stub.read(a, 4, true); } catch (e) { if (e === BUS) return null; throw e; } };
   const timer2 = boardKnows('timer2') ? new Timer2(m, lclock, intc, BOARD.timer2, stubWord, sched) : null;
   // the A/D converter, on a board that gives it (src/dev/adc.mjs; passive until the firmware starts a conversion),
-  // after the second timer unit: the last of the lab clock's sources
+  // after the second timer unit
   const adc = boardKnows('adc') ? new Adc(m, lclock, intc, BOARD.adc) : null;
+  // the SCPU's alarm channels, on a board that gives them (src/dev/scpu.mjs; passive until the firmware starts one),
+  // after the A/D converter among the lab clock's sources
+  scpu.connectAlarms();
   // the dial encoder block, on a board that gives it (src/dev/encoder.mjs; passive until the firmware writes it; no
   // clock source: a count moves only when the lab turns a channel)
   const encoder = boardKnows('encoder') ? new Encoder(m, intc, BOARD.encoder) : null;
@@ -335,7 +342,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     cores,
     devices: { intc, timer, engine, vsc, bus, stub, scpu, clock: lclock, ...(hdmiPort ? { hdmi: hdmiPort } : {}), ...(audioPort ? { audio: audioPort } : {}), ...(linkPins ? { linkpins: linkPins } : {}), ...(gioKeys ? { gio_keys: gioKeys } : {}),
       ...(lensSsc ? { lens: lensSsc } : {}), ...(mecUnit ? { mec: mecUnit } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
-      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(imgpro12 ? { imgpro12 } : {}), ...(cic ? { cic } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}), ...(encoder ? { encoder } : {}),
+      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(imgpro12 ? { imgpro12 } : {}), ...(cic ? { cic } : {}), ...(dspeng ? { dspeng } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}), ...(encoder ? { encoder } : {}),
       ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}), ...(coreWake ? { corewake: coreWake } : {}) },
     // the time option's state: {nsPerInsn, quantum, cores (the rule), retired (the instructions the machine counted
     // by the rule), ns (the lab time they took), slices, t (the lab time), events (the scheduler's events fired),

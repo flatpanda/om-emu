@@ -101,8 +101,9 @@ as a flat little-endian image at base `0x50000000`.
 3. **GPS proof of concept:** trace `getGpsLocationState` from the menu / SDK actuator through the call graph to
    recover its exact body before writing the additive accessor.
 4. **Before any flashing:** prove the whole unpack, patch, repack and checksum loop on a no-op change (patch a byte,
-   rescramble, check the tail sum32 is 0, confirm the camera accepts it) before a real feature patch. Flashing can
-   brick the camera.
+   rescramble, check the tail sum32 is 0, E143's own validation accepts it in the lab since 2026-12-23,
+   `analysis/oly-fw-analysis/README.md` 9; confirm a camera installs it) before a real feature patch. Flashing can brick
+   the camera.
 
 ## Reproduce
 

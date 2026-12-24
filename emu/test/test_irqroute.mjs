@@ -87,7 +87,7 @@ function e143Body() {
 // The table against the bytes: returns {checks, bad, skipped}
 export function irqRouteFirmware({ body = e143Body(), sites = INTC_SITES_E143 } = {}) {
   const t = tester(), { ok } = t;
-  if (!body) return Object.assign(t, { skipped: 'E143 main block not unpacked' });
+  if (!body) return Object.assign(t, { skipped: 'E143 main block not unpacked', not_run: [['the interrupt routes against E143\'s bytes', 'E143 main block not unpacked']] });
   const calls = new Map();
   for (const [e, want] of sites) {
     const got = intcCalls(body, e, SITE_ENDS_E143.get(e));
@@ -148,7 +148,7 @@ export function irqRouteFirmware({ body = e143Body(), sites = INTC_SITES_E143 } 
     // E143 (X 2026-12-01): three call sites lie outside the static map (0x50122300 and 0x502c0e79, own-core attaches of
     // IRQs 60 and 14; 0x507f9127, MDET's IRQ 279 on CPU 3); none of them is a routed IRQ
     ok(unmapped <= 3, `INTC calls outside fwmap's functions: ${unmapped}`);
-  }
+  } else t.not_run = [['the INTC calls outside the route table, by function', 'no emu/out/fwmap/E143/static/functions.json (node emu/bin/fwmap.mjs static)']];
   return t;
 }
 

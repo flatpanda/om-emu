@@ -70,9 +70,16 @@ export const FAMILIES = {
     // (0x5004e501, from 0x5014e4d6, where a boot key 0x01000003 becomes 0x01000006 when the word holds 0x01000006) and
     // clears it (0x5004e4f3(0), 0x5014e4f4), and its key list copy writes 0x01000006 there (0x5014e864), D; it starts
     // at 0 (I: what the word holds across a power-off is not read). E146's and E147's readers are not read
+    // timers: the two alarm channels, their status word and the IRQ they drive, which the SCPU init attaches after 320
+    // (0x5004de9e..a9, handler 0x5004e243; the words of the set, start, stop, count and handler functions
+    // 0x5004e03e..0x5004e334, D; E146 and E147 name the same words as often, D; docs/hle-gaps/4.7.md 4.7.56)
     scpu: {
       command: 0xf4, clock: [0xe8, 0xec], ticks: true, storage: [[0x00, 0x04], [0x08, 0x3c], [0x90, 0x90], [0x9c, 0x9c]],
       events: { pending: 0x98, ports: 0xa0, count: 7, irq: 320, message: 3 },
+      timers: {
+        irq: 321, status: 0x94,
+        channels: [{ compare: 0xbc, count: 0xc0, ctl: 0xc4, done: 0xc8 }, { compare: 0xcc, count: 0xd0, ctl: 0xd4, done: 0xd8 }],
+      },
     },
     // The MN's GIO pins of the sub-CPU link (src/dev/linkpins.mjs, src/lab/scpulink.mjs; docs/om1-scpu-spec.md 3.1):
     // PER_SCPU's pin numbers (ready 102: its edge callbacks 0x5005c989 / 0x5005c9dc; request 103: 0x5005b72d(103, 0);
@@ -157,6 +164,11 @@ export const FAMILIES = {
     // with the handler 0x51017197 at level 5 on CPUs 0..3 and each start enables. E143's (D); E146 and E147 sit on the
     // same board, their drivers not read; passive until a start
     cic: { base: 0x9BE80000, irq: 280 },
+    // the image engine's three channels at 0x9d000000 + (ch << 23) (src/dev/dspeng.mjs, S-DSPENG; docs/hle-gaps/4.6.md
+    // 4.6.26): the driver 0x504273f4..0x504275fb and the setters of the table 0x60625e48, and IRQs 307..309, which the
+    // init 0x5042615c attaches at level 4 on CPUs 0..3 and each start routes to the requesting core. E143's (D);
+    // passive until a request
+    dspeng: { base: 0x9D000000, irq: 307 },
     // the image library's pipeline block and the JPEG codec (src/dev/imgpipe.mjs, S-IMGPIPE; docs/hle-gaps/4.8.md 4.8.13):
     // the words the play module's view decode writes (the units' set-up 0x5048134d, the go 0x504814d2, the end
     // 0x504814ef, the codec's start 0x5050a2ba) and IRQ 288, which the library's init attaches with the handler
@@ -221,6 +233,9 @@ export const FAMILIES = {
     // which rule of src/fw/facts.mjs reads the bodies' dram_size: 'mm-bank0' (mmBank0, mmDramSize); the other families
     // none ('gui': dramSize, the end of the GUI's first OSD bank)
     dram_rule: 'mm-bank0',
+    // the live view's bank (MM's 0x0a: src/dev/bus.mjs, src/lab/display.mjs): five elements of 5568 x 2160 YC422 pixels
+    // (the pool construction 0x50533dc1, D; src/fw/facts.mjs lvBank, which reads the same on E146 and E147)
+    lv_bank: { base: 0x98D4D800, size: 0x16F0800, count: 5, area: [5568, 2160] },
     // the flash library's run-time window: null (E143 runs it from its image) or {base, size, image: [file offset,
     // length, at]} (RAM holding that part of the main block at base + at)
     library: null,
@@ -320,10 +335,10 @@ export const FAMILIES = {
     // the HDMI port and the lens mount: not read on this family; the deferred-call triggers per body, read by
     // src/fw/facts.mjs (deferredCalls: the six words 0x9b800030..0x9b800044 and IRQs 29..34 on every body of the family)
     hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN,
-    imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, cic: UNKNOWN, imgpipe: UNKNOWN,
+    imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, cic: UNKNOWN, dspeng: UNKNOWN, imgpipe: UNKNOWN,
     // per body, read by src/fw/facts.mjs (coreByte; resetHead's library and preload rows; vectorPage: 0x6003xxxx on
     // E144, 0x6041xxxx on the 0x60400020 bodies, X; dramSize: 256 MiB on E144, 512 MiB on the 0x60400020 bodies, X)
-    core_byte: UNKNOWN, library: UNKNOWN, preload: UNKNOWN, vector_page: UNKNOWN, dram_size: UNKNOWN,
+    core_byte: UNKNOWN, library: UNKNOWN, preload: UNKNOWN, vector_page: UNKNOWN, dram_size: UNKNOWN, lv_bank: UNKNOWN,
     // E143's scratch DRAM is dense E144 .bss (thousands of references in 0x620B..0x621B and 0x6231..0x6236): the
     // lab's scratch is a lab region outside the DRAM. The bodies at E144's base and at 0x60020020 load E143's scratch
     // DRAM as densely, the four at 0x60400020 (E133, E130, E129, E132) hardly at all (X: a census of `fc xx imm32`),
@@ -450,8 +465,8 @@ export const FAMILIES = {
     // and IRQs 30..33 on all three, in the stub page 0x9b800000 before 2026-10-30)
     // tp_int: read per body by src/fw/facts.mjs touchIntPin (docs/hle-gaps/4.4.md 4.4.7)
     scpu_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN,
-    imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, cic: UNKNOWN, imgpipe: UNKNOWN,
-    core_byte: UNKNOWN, library: UNKNOWN, preload: UNKNOWN, vector_page: UNKNOWN, dram_size: UNKNOWN,
+    imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, cic: UNKNOWN, dspeng: UNKNOWN, imgpipe: UNKNOWN,
+    core_byte: UNKNOWN, library: UNKNOWN, preload: UNKNOWN, vector_page: UNKNOWN, dram_size: UNKNOWN, lv_bank: UNKNOWN,
     // E143's scratch DRAM holds E122's icons record (the loader's destination 0xa1fa6c00, 0x730a00 bytes decoded: X,
     // src/fw/facts.mjs resLoader and resources.mjs record): the lab's scratch is E144's lab region, which E118, E120
     // and E122 load no more of than E143 and E144 do (a few stray `fc xx imm32` matches per 64 KiB, X: a census)

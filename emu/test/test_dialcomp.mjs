@@ -16,9 +16,9 @@
 //                     with the Player's dial_writer: H-DIALSTEP listed, no encoder path, SUB+1 calls the writer once
 //                     and neither the handler nor the reader, with the same -85, and SUB-1 the start's readout.
 //                     Then a session with
-//                     S-LENS (control camapp 1; camapp 3 with S-LENS stops in TAKE's probe): LLPSW stays pressed,
-//                     the check's first condition answers 0 and no dial turn reaches setSetting (the drop 4.7.28
-//                     names)
+//                     S-LENS not locked on the mount (the mutant slens-unlocked, control camapp 1): LLPSW stays
+//                     pressed, the check's first condition answers 0 and no dial turn reaches setSetting (the drop
+//                     4.7.28 names)
 //   dialSignModes     the sign and the dials at A, S and M (4.7.34): the factory dial test's table 0x6196c028 names
 //                     0x02031902 (main) RearDial and 0x02031903 (sub) FrontDial and wants a positive count for CW, a
 //                     negative for CCW; the count UI_IN's getter 0x5014ba1c answers is the "-" word less the "+" word
@@ -64,7 +64,7 @@ const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 // writer H-DIALSTEP calls, each counted per detent
 const ENC_ISR = 0x5005A021, ENC_READER = 0x5014BD60, DIAL_WRITER = 0x5014BAE6;
 
-async function session(lensOption, camapp, out, writer = false) {
+async function session(lensOption, camapp, out, writer = false, mutant = null) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -72,7 +72,7 @@ async function session(lensOption, camapp, out, writer = false) {
   fs.rmSync(out, { recursive: true, force: true });
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })),
     wallClock: () => performance.now() / 1000, nvram: fileNvram(path.join(out, 'nvram.json')), lens: lensOption };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(camapp ? { camapp } : {}) }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(camapp ? { camapp } : {}), ...(mutant ? { x_mutant: mutant } : {}) }, env);
   pl.dial_writer = writer;
   pl.open_session();
   const s = pl.session, lab = s.lab;
@@ -166,8 +166,8 @@ export async function dialCompSessions() {
     pl.close_session?.();
   }
   {
-    // S-LENS: the lens lock pin switch is not released in the idle image, so the application refuses the dial turn
-    const { pl, s, lab, sets, llpsw, raw, dial } = await session('stand-in', 1, path.join(J, 'out/test-dialcomp-slens'));
+    // S-LENS, unlocked: the lens lock pin switch is not released in the idle image, so the application refuses the dial turn
+    const { pl, s, lab, sets, llpsw, raw, dial } = await session('stand-in', 1, path.join(J, 'out/test-dialcomp-slens'), false, 'slens-unlocked');
     ok(lab.state() === SHOOTING && !s.lens && pl.stand_ins_in_use().includes('S-LENS'), `S-LENS session: GUI 0x${lab.state().toString(16)}, S-LENS ${pl.stand_ins_in_use().includes('S-LENS')}`);
     dial('sub', 1);
     ok(show(llpsw) === '[0]', `S-LENS, SUB+1: getKeyState(30) answers pressed (0): ${show(llpsw)}`);

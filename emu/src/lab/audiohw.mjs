@@ -46,6 +46,8 @@
 // The sink: after each step and idle slice the session hands the port's played slots (src/dev/audio.mjs take()) to its
 // audio output as events of source 'native', consecutive slots merged into one event (at most AUDIO_MAX_S each), at the
 // lab time each slot started playing; with no audio output (a host that plays no sound) they are counted and dropped.
+// The output takes 16-bit samples (src/lab/audio.mjs): a 24-bit slot's (3 bytes each, low byte first) go out as their
+// upper 16 bits, the low 8 dropped.
 import { A, MODEL_INFO, refuseUnmapped } from '../fw/model.mjs';
 import { FirmwareError, runtime, where } from './hle.mjs';
 import * as K from './kernel.mjs';
@@ -57,6 +59,14 @@ import { CodecLink } from './wm8946.mjs';
 import { bootFacts } from './menu.mjs';
 
 class AudioHwError extends FirmwareError {}
+
+// a played slot's samples as the output's 16-bit ones (width: bytes a sample, 2 or 3)
+function samples16(b, width) {
+  if (width === 2) return new Int16Array(b.buffer, b.byteOffset, b.length >> 1);
+  const out = new Int16Array(b.length / 3);
+  for (let i = 0; i < out.length; i++) out[i] = b[3 * i + 1] | b[3 * i + 2] << 8;
+  return out;
+}
 
 export const NATIVE_SOURCE = 'native';
 // AUD_MAIN's entry 0x50a62a05 and its id word 0x60042dca (USTART3's OlyTaSt at 0x501e950b); the id words of the CPU 0
@@ -213,17 +223,17 @@ export class AudioHw {
       if (run === null) return;
       const samples = new Int16Array(run.frames * run.channels);
       let at = 0;
-      for (const b of run.parts) { samples.set(new Int16Array(b.buffer, b.byteOffset, b.length >> 1), at); at += b.length >> 1; }
+      for (const p of run.parts) { samples.set(p, at); at += p.length; }
       this.frames += run.frames;
       if (out) { out.emit({ t_lab_ns: run.t_ns, rate: run.rate, channels: run.channels, samples, source: NATIVE_SOURCE }); this.events += 1; } else this.unplayed += run.frames;
       run = null;
     };
     for (const b of blocks) {
-      const frames = b.bytes.length / (2 * b.channels);
+      const part = samples16(b.bytes, b.width), frames = part.length / b.channels;
       const end = run && run.t_ns + Math.round(run.frames * 1e9 / run.rate);
       if (run && (b.t_ns !== end || b.rate !== run.rate || b.channels !== run.channels || run.frames + frames > run.rate * AUDIO_MAX_S)) flush();
       if (run === null) run = { t_ns: b.t_ns, rate: b.rate, channels: b.channels, frames: 0, parts: [] };
-      run.parts.push(b.bytes); run.frames += frames;
+      run.parts.push(part); run.frames += frames;
     }
     flush();
     return blocks.length;

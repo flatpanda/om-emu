@@ -27,8 +27,10 @@ export class Bus {
   // play: the board's play_banks [first, end) (src/fw/board.mjs; MM's banks 0x5a and 0x22, which the play module's
   // image programs use: docs/hle-gaps/4.3.md 4.3.38), rounded out to 4 KiB, or null; pool: its
   // edit_pool [first, end), the work buffers of the play module's edits (4.3.62), whole pages below the live-view
-  // banks, or null
-  constructor(machine = null, play = null, pool = null) {
+  // banks, or null; bank: its lv_bank {base, size, count}, MM's live-view bank 0x0a, backed where the ranges above do not
+  // hold it (the E144 family's at 0xdec39800 or 0xfaaf7400, src/fw/facts.mjs lvBank; the others' lies in E143's ranges
+  // or the DRAM), or null
+  constructor(machine = null, play = null, pool = null, bank = null) {
     this.m = machine;
     this.winreg = WINREG_RESET;
     this.base = [BUS_DRAM, LV[0][0], LV[1][0]];
@@ -41,6 +43,11 @@ export class Bus {
     if (pool) {
       if (!(pool[0] < pool[1] && pool[1] <= LV[0][0] && pool[0] % PAGE4K === 0 && pool[1] % PAGE4K === 0)) throw new Error(`om1.bus: the edit pool ${pool.map((x) => '0x' + hex8Digits(x)).join('..')} is not whole pages below the live-view banks`);
       this.base.push(pool[0]); this.size.push(pool[1] - pool[0]);
+    }
+    if (bank && !this.span(bank.base, bank.size * bank.count)) {
+      const lo = Math.floor(bank.base / PAGE4K) * PAGE4K, hi = Math.ceil((bank.base + bank.size * bank.count) / PAGE4K) * PAGE4K;
+      if (!(lo >= BUS_DRAM + DRAM_SIZE && hi <= 2 ** 32)) throw new Error(`om1.bus: the live-view bank 0x${hex8Digits(bank.base)} is not above the bus DRAM`);
+      this.base.push(lo); this.size.push(hi - lo);
     }
     this.lvPages = new Map();                 // 4 KiB page number -> Uint8Array
     this.onRemap = null;                      // the machine's: (segment) after every remap

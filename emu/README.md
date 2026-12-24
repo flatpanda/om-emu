@@ -13,18 +13,18 @@ is in [ARCHITECTURE.md](ARCHITECTURE.md) and the known departures from the hardw
 - The model's firmware, which is never stored in this repository: `node emu/bin/fetch-fw.mjs [--model CODE]` downloads
   the `.BIN` from the vendor's updater API, checks it against `BLOBS.sha256`, unpacks the main code block and the
   resource block into `unpacked/<code>/` and checks both against `src/fw/models.mjs` (for the OM-1, about 240 MB
-  downloaded, 90 MB kept). On E143 it also writes there the extract of the NAND blocks the play bring-up loads the
-  resource tables from (`<bin>.nand.bin`, 3.4 MB, checked against its MODELS digest; `checks/lib/env.mjs` loadNand,
-  `src/lab/resnand.mjs`). The player does this itself on first use; a checkout unpacked before the extract existed
-  makes it with one more `fetch-fw.mjs` run, which reads the `.BIN` from `fw/` (or `$OM_FW_DIR`, `$OM_BIN`, `--bin`)
-  or downloads it again. Until then the tools that check the unpacked blocks without fetching (`nav.mjs`, which reads
-  no NAND itself, among them) refuse E143 as lacking its blocks.
+  downloaded, 90 MB kept). On E143, E146 and E147 it also writes there the extract of the NAND blocks the play bring-up
+  loads the resource tables from (`<bin>.nand2.bin`, 5.8 MB on E143, checked against its MODELS digest;
+  `checks/lib/env.mjs` loadNand, `src/lab/resnand.mjs`). The player does this itself on first use; a checkout with no
+  extract, or an older one, makes it at the next start where the `.BIN` is in `fw/` (or `$OM_FW_DIR`, `$OM_BIN`);
+  without the `.BIN`, `fetch-fw.mjs` downloads it again, and until then the tools that never download refuse the body.
+  The tests do not make it: run `fetch-fw.mjs --model CODE` first.
 - For the debug API's `--disasm` only: `tools/mn10300-objdump` (or `$OM_OBJDUMP`; the build recipe is in `BLOBS.md`).
-- For `bin/webgate.mjs`: the `.BIN` (`$OM_BIN`, or `$OM_FW_DIR` holding it) and Chrome: `--chrome PATH`, else the
-  first found of `/usr/bin/google-chrome-stable`, `/usr/bin/google-chrome`, `/usr/bin/chromium`,
+- For `bin/webgate.mjs`: the `.BIN` (`$OM_BIN`, or `$OM_FW_DIR` holding it) and Chrome: `--chrome PATH`, else
+  `$OM_CHROME`, else the first found of `/usr/bin/google-chrome-stable`, `/usr/bin/google-chrome`, `/usr/bin/chromium`,
   `/usr/bin/chromium-browser` and the macOS Chrome and Chromium apps in `/Applications` (tested with Chrome
-  155.0.8059.39 on Linux and 155.0.8059.85 on macOS). The browser player itself needs a browser with module Workers; with
-  OPFS it also keeps the firmware and the settings (without it, it runs from the `.BIN` at each start).
+  155.0.8059.39 on Linux and 155.0.8059.85 on macOS). The browser player itself needs a browser with module Workers;
+  with OPFS it also keeps the firmware, the settings and the card (without it, it runs from the `.BIN` at each start).
 - For `bin/browsergate.mjs`: the `.BIN`s as for webgate, and on Linux Firefox with geckodriver and WebKitGTK's
   MiniBrowser with `WebKitWebDriver` and Xvfb (tested 2026-11-02 in an Arch Linux ARM VM: Firefox 159.0, geckodriver
   0.37.1, WebKitGTK 2.54.2; on Arch, `pacman -S firefox geckodriver webkitgtk-6.0 xorg-server-xvfb`).
@@ -56,8 +56,8 @@ On first use the player provisions the model's firmware (`host/firmware.mjs`): i
 `fw/old/` (or `$OM_FW_DIR`, or `$OM_BIN` when that file is the model's `.BIN`), else downloads it (the API serves only
 each body's latest release), and verifies and unpacks it as `fetch-fw.mjs` does (`--check` only reports whether the
 blocks are the model's). `npm run play` in `emu/` does the same as `play.sh`. Ctrl+C stops it; the session log is in
-`emu/out/play/<model>/<time>/session.json`. A browser-only variant, with the lab in a Worker and no server, is under
-"The browser player".
+`emu/out/play/<model>/<time>/session.json`; the page's Save session writes one while the session runs (A session as a
+file, below). A browser-only variant, with the lab in a Worker and no server, is under "The browser player".
 
 **The camera's kept state (S-NVRAM).** The player keeps the camera's non-volatile state between sessions, as the camera
 does across a power-off: the settings stores M and E as the firmware saves them (the menu's close, the power-off), the
@@ -65,42 +65,92 @@ SCPU window's backed-up words (among them the store B, which the power lever's o
 restores) and the sub-CPU's memory (its RTC and backup registers). A camera whose clock was set starts on its shooting
 screen with the last session's settings, not at the date prompt. The physical controls keep their positions across the
 power-off too: a power-on after the power lever's off (the page's power lever, `{"type": "control", "op": "power"}`,
-`bin/session.mjs`'s `restart` after `power:off`) starts the mode dial, the creative dial and the still / movie switch
-(E147) and the Fn lever (E143) where the closing session left them, before the start reads them, and the status names
-them (`carried`, e.g. `{"mode_dial": 8, "lever": 1}`; X, `test/test_cdial.mjs`); a restart, a `camapp` control and every
-first start are fresh, at the idle positions. `bin/session.mjs` opens a new session log per `restart`, so a log whose
-first session started from carried positions records them (`session.json`'s `carried`, and `session.carried.json` beside
-`session.jsonl`), and its `--replay` starts the controls there again (X, `test/test_cdial.mjs` on E147, with the record
-dropped as the control). A session that starts with the first card slot empty (`--no-card`, or a `card:out` before
-`power:off`) records it the same way (`session.json`'s `card_out`, `session.card.json`), and its `--replay` starts with
-the slot empty (X, `test/test_nocard.mjs` on E143 and E147, the record dropped as the control). Other switches (the
-monitor, `rotate`) start at their idle levels after any power-on. `bin/play.mjs` keeps one JSON file per model,
-`~/.om-emu/nvram-<model>.json` (`nvram-E143.json`, `nvram-E146.json`, ...), and its startup line names the file in use.
-`--nvram off` (or `OM_EMU_NVRAM=off`) runs a blank camera at each start and leaves the file alone; `--nvram FILE` (or
-`OM_EMU_NVRAM=FILE`) keeps the state in FILE instead; `--nvram` wins over `OM_EMU_NVRAM`. Delete the file to start from
-a blank camera again. A file names its model and another model's is refused at start (exit 1), and so is a file that
-does not parse. The state is kept where the build places S-NVRAM's sites, E143, E146, E147 and E118 (X: two sessions on
-a fresh file restore M and E on each, and M, E and B after a power lever's off, `test_nvram.mjs power`); on the other
-bodies the player runs blank and its line says why (the flash task's post `0x5003d95c` has no place in their builds),
-and `--nvram on` or a file is refused there. `OM_EMU_SCPU=native` runs blank by default as well (the sub-CPU's own
-backup domain is not kept), and refuses a kept state asked for. The browser player keeps the same document in OPFS by
-default (`nvram=0` for a blank camera; "Forget the kept settings" removes it; "The browser player").
+`bin/session.mjs`'s `restart` after `power:off`) starts the mode dial, the creative dial (E147, E122), the still / movie
+switch (E147), the compensation dial (E122) and the Fn lever (E143) where the closing session left them, before the
+start reads them, and the status names them (`carried`, e.g. `{"mode_dial": 8, "lever": 1}`; X, `test/test_cdial.mjs`);
+a restart, a `camapp` control and every first start are fresh, at the idle positions. `bin/session.mjs` opens a new
+session log per `restart`, so a log whose first session started from carried positions records them (`session.json`'s
+`carried`, and `session.carried.json` beside `session.jsonl`), and its `--replay` starts the controls there again (X,
+`test/test_cdial.mjs` on E147, with the record dropped as the control). A session that starts with the first card slot
+empty (`--no-card`, or a `card:out` before `power:off`) records it the same way (`session.json`'s `card_out`,
+`session.card.json`), and its `--replay` starts with the slot empty (X, `test/test_nocard.mjs` on E143 and E147, the
+record dropped as the control). Other switches (the monitor, `rotate`) start at their idle levels after any power-on.
+`bin/play.mjs` keeps one JSON file per model, `~/.om-emu/nvram-<model>.json` (`nvram-E143.json`, `nvram-E146.json`,
+...), and its startup line names the file in use. `--nvram off` (or `OM_EMU_NVRAM=off`) runs a blank camera at each
+start and leaves the file alone; `--nvram FILE` (or `OM_EMU_NVRAM=FILE`) keeps the state in FILE instead; `--nvram` wins
+over `OM_EMU_NVRAM`. Delete the file to start from a blank camera again. A file names its model and another model's is
+refused at start (exit 1), and so is a file that does not parse. The state is kept on every ported body (X:
+`test_nvram.mjs power` on E143, E146, E147 and E118, `body` on the 16 outside the E143 family). A changed setting is
+saved as the menu closes on E143, E146, E147, E144, E148, E139 and E134, and at the power lever's off on E137, E142,
+E140, E125, E145, E133, E130, E129, E132, E118, E122 and E120, as their firmware does: on those, end a session with the
+lever, or its changes are lost. While a movie is being recorded they make no save at the lever's off either (X, five
+bodies watched): the step record, `bin/session.mjs`'s stderr and the page say so. A file that names no model (written
+before 2026-11-08) is taken on E143, E146 and E147 only. `OM_EMU_SCPU=native` runs blank by default as well (the
+sub-CPU's own backup domain is not kept), and refuses a kept state asked for. The browser player keeps the same document
+in OPFS by default (`nvram=0` for a blank camera; "Forget the kept settings" removes it; "The browser player").
 
-The camera's clock in a session with the kept state is the host's local time, read once as the session starts, plus
-the offset the camera's own clock setting left, and then advances with lab time (src/lab/menu.mjs store_init), so a
-session is a function of its starting state, that one clock read and its inputs. `session.json` records both for
-every session of the run (its `nvram`: `{start, sessions: [{clock, doc?}]}`, the state when the run began and each
-session's clock, with a session's document only where the file was not what this run's own saves left, another
-writer or a deletion between sessions; `src/lab/nvramdoc.mjs`), and writes the same record to `session.nvram.json`
-beside `session.jsonl` as each session starts. `--replay` of such a log starts every session from the recorded state
-and clock, held in memory: it repeats the session frame for frame, and never reads or writes the kept file; a
-`session.jsonl` takes the record from the `session.nvram.json` beside it. A log without the record (a session without
-the kept state, or a log from before it was recorded) replays as a blank camera, whatever the kept file holds, and
-`--nvram` with `--replay` is refused. The tools and tests run blank: `checks/lib/playhttp.mjs` and
-`test/test_host.mjs` start `bin/play.mjs` with `--nvram off` unless a test names `--nvram` (or replays a log),
-`bin/nav.mjs`, `bin/debug.mjs`, golden and modelcheck give the lab no kept state, webgate's pages and sitegate's
-dropped page ask for `nvram=0`, and the pages sitegate and browsergate open through the landing page's link run the
-default in the fresh browser profile each run makes.
+The camera's clock in a session with the kept state is the host's local time, read once as the session starts, plus the
+offset the camera's own clock setting left, and then advances with lab time (src/lab/menu.mjs store_init), so a session
+is a function of its starting state, that one clock read and its inputs. `session.json` records both for every session
+of the run (its `nvram`: `{start, sessions: [{clock, doc?}]}`, the state when the run began and each session's clock,
+with a session's document only where the file was not what this run's own saves left, another writer or a deletion
+between sessions; `src/lab/nvramdoc.mjs`), and writes the same record to `session.nvram.json` beside `session.jsonl` as
+each session starts. `--replay` of such a log starts every session from the recorded state and clock, held in memory: it
+repeats the session's inputs at their lab times and ends on its last frame (what it does not repeat: A session as a
+file, below), and never reads or writes the kept file; a `session.jsonl` takes the record from the `session.nvram.json`
+beside it. A log without the record (a session without the kept state, or a log from before it was recorded) replays as
+a blank camera, whatever the kept file holds, and `--nvram` with `--replay` is refused. The tools and tests run blank:
+`checks/lib/playhttp.mjs` and `test/test_host.mjs` start `bin/play.mjs` with `--nvram off` unless a test names `--nvram`
+(or replays a log), `bin/nav.mjs`, `bin/debug.mjs`, golden and modelcheck give the lab no kept state, webgate's pages
+and sitegate's dropped page ask for `nvram=0`, and the pages sitegate and browsergate open through the landing page's
+link run the default in the fresh browser profile each run makes.
+
+**The kept card.** The card in the first slot is kept the same way, one per model: `~/.om-emu/card-<model>.omsd` on node
+(a patched build's own beside it), OPFS in the browser. It is saved while the session runs, about a second of lab time
+after the last write (of real time while lab time is paused), so a lens change, a stopped or killed server and a page
+reload keep the pictures. `--card off` (or `OM_EMU_CARD=off`, `?card=0`) starts with a blank card, `--card FILE` (or
+`OM_EMU_CARD=FILE`) keeps it elsewhere. A damaged file or a card of another size is refused, never replaced; a second
+player on the same card starts with a blank one and says so. A model switch that the new model's kept card or settings
+would stop is refused with the reason. `--replay` always starts blank. `bin/session.mjs`, `bin/nav.mjs` and the MCP
+server keep no card unless given a file (`docs/hle-gaps/4.8.md` 4.8.44).
+
+**A session as a file.** "Save session" on either player's page writes the session so far to the downloads as
+`session-<model>-<time>.json`, while it runs on, and `node emu/bin/play.mjs --model CODE --replay FILE` plays it back
+(the file's `replay` field and the line under the monitor give the command with its options). "Save screen" writes the
+canvas as a PNG at its own size.
+
+The file is `session.json`'s document (`src/lab/player.mjs` session_doc) reduced to what `src/lab/sessionfile.mjs`
+lists: the camera model and firmware release, the start options (`SAVED_ARGS`), the lens asked for, the stand-ins in
+use, each input with its lab time and record, the camera's kept state as the run began and each session's clock
+(S-NVRAM: the kept settings, with anything entered in the camera's menus, and this computer's local time), carried dial
+positions, a patch's file names and digests, and each card's capacity and whether it was blank. It holds no path, page
+id, page clock, error text or environment value, and the page says so beside the buttons. A new field of `session.json`
+or a new option stays out of the file until it is listed there; the unit test fails on an option that is neither listed
+nor named as the host's own. The lab's switches that come from the environment alone or are not among the session's args
+(`OM_EMU_SCPU`, `OM_EMU_DISPLAY`, `OM_USB_IDLE`, `OM_HEAP_FILL`, `--cpu-faults`, `--strict`) are not in the file, and a
+replay does not check them.
+
+`GET /api/session-log` (`?timeout=S`, 60) gives the same document on both hosts: 409 after the session stopped for good,
+504 with no answer in time (a session halted by the debug route). It is a `{"type": "sessionlog"}` input run between
+ticks outside the log, as a card's files are, and takes nothing from the session. The document's last entry, `{"type":
+"internal", "what": "saved"}`, stands at the lab time at which the frame then shown was asked for, so a replay runs on
+past the last input and ends on that frame.
+
+`--replay` refuses, exit 1 before the server starts, a log of another model or firmware release (both named, with the
+`--model` to give), a log whose first inputs were trimmed from memory (the Player keeps the last 20,000), and a saved
+session under other options than its own (each named; `--idle` is the replay's own). A `session.json` from before these
+fields and a `session.jsonl` are not checked. The replay's cards are blank ones of the log's capacities. A card's
+contents are not in the log: where the card was not blank, the document's `card.note` says so and play prints it.
+
+What a replay does not repeat (X, 2026-12-23, E143):
+
+- The noise of a moving scene. `play.mjs` scene_render seeds it with the number of frames rendered so far, and a replay
+  may render fewer, so its last frame can differ. A still scene replays exactly. (Seeding by the 1/15 s step would move
+  every recorded frame of a moving scene.)
+- The frame logged with an input, on a screen still on its way in: the replay may publish a later one there. The inputs'
+  lab times and the last frame are equal.
+- An input the session stopped at with an error: it throws before it is logged. The page's line after such a save asks
+  for it to be described in the report.
 
 **What is not the camera (the Stand-ins tab).** The page's Stand-ins tab has a row for every label a session can
 report in use, and marks the ones the running session reports (`stand_ins` in the status). Its rows are `GET
@@ -112,6 +162,23 @@ first table alone, and 76 of the 219 labels a session can report had no row, S-S
 (X); `test/test_standins.mjs` now fails when a label a session can report, or one a session of E143 or E147 does
 report, has no row.
 
+**The page's keyboard.** Every shortcut is a key of the page itself: Enter is OK, Space the shutter, the arrows the pad,
+the letters the buttons (the Keys tab lists them, and each button shows its own). A control of the page that has the
+focus keeps only the keys it uses (`web/ui.mjs` `keyOwner`): a slider the arrows, Home, End, PageUp and PageDown, a menu
+the same (every key while it is open), a text field all of them. The rest go to the camera, so M opens the menu with a
+scene slider just moved. A press on the monitor or on a camera button takes the focus off the control and gives its keys
+back; Esc does the same from the keyboard (with a button held down by "Hold button", the first Esc releases that).
+
+Without a mouse, Tab goes through the page's controls. On a button, a panel's heading or a tab reached that way Enter
+and Space press it, and Shift+Space holds a camera button down as Shift+click does; a menu then also takes its letters.
+After a mouse click on a page button they stay OK and the shutter. The page tracks where the focus came from itself
+(`createFocusOrigin`): Chrome's `:focus-visible` turns true for a clicked button at the next key, whatever the key (X,
+headless Chrome 159), so Space after a click on Pause time and an M would have resumed the time in place of taking a
+picture. A click no pointer made (a screen reader, voice control, `element.click()`) presses a camera button for 150 ms,
+and every button has an accessible name: the control's name, after the word on the button where the name lacks it
+("Hinge: Monitor open / closed"). The monitor takes the left button or a finger; a right click, or Ctrl+click on macOS,
+is the browser's.
+
 **The live view.** The page's "Scene and image sensor" panel turns on S-SCENE, a stand-in for the image sensor
 (`src/lab/scene.mjs`, `docs/om1-shutter-spec.md`). It renders a synthetic scene (static, moving or a test chart; three
 layers at their own distances and speeds) through a thin lens on a Four Thirds sensor (focal length, aperture, focus
@@ -122,41 +189,46 @@ layer under the AF point, S2 records a capture with the exposure in use and REC 
 the stand-in's, because the camera modules that would run AF, the release and the movie recording do not run in the
 lab. Its inputs are session-log inputs, so `--replay` repeats them.
 
-**What a picture is.** Each picture the lab shows says what it is where it is shown (`src/lab/sources.mjs`, one
-table for the pages and the scripted session). Under the status bar: "What this picture is: the lab's TFT frame: the
-VSC model's composite of the planes the firmware programmed, not a capture of a panel", then whether S-SCENE's live view
-has been on in the session; once it has, what the image plane holds (the live view, and the frame held for the rec view
-and playback) is S-SCENE's, its drawn scene or black (the live view turned off again or stopped, a played picture taken
+**What a picture is.** Each picture the lab shows says what it is where it is shown (`src/lab/sources.mjs`, one table
+for the pages and the scripted session). Under the status bar: "What this picture is: the lab's TFT frame: the VSC
+model's composite of the planes the firmware programmed, not a capture of a panel", then whether S-SCENE's live view has
+been on in the session; once it has, what the image plane holds (the live view, and the frame held for the rec view and
+playback) is S-SCENE's, its drawn scene or black (the live view turned off again or stopped, a played picture taken
 without it), not a sensor image and not the camera's development. Once a picture was taken, the Card panel's note says
-what it is: the firmware's own file header (its Exif by the route that ran: TAKE_MAIN's own fills,
-TAKE's fills run by the lab, H-TAKEFILLS, or S-EXIFPRM's inputs) followed by the lab's JPEG (S-JPEGENC), or S-RECFILE's
-whole file with no EXIF, and for a RAW picture its .ORF; either way the pixels are S-SCENE's frame at the capture with
-each 8 x 8 block its mean, black without the live view. A scripted session's `shot:` record carries the frame's sentence
-as `source`. These restate the stand-ins' rows at the picture; nothing drawn changes, and `GET /api/screens` and the
-status are as before.
+what it is: the firmware's own file header (its Exif by the route that ran: TAKE_MAIN's own fills, TAKE's fills run by
+the lab, H-TAKEFILLS, or S-EXIFPRM's inputs) followed by the lab's JPEG (S-JPEGENC), or S-RECFILE's whole file with no
+EXIF, and for a RAW picture its .ORF; either way the pixels are S-SCENE's frame at the capture, at H-PICSIZE's size
+(1600 x 1200 at 4:3), with each 8 x 8 block its mean, black without the live view. A scripted session's `shot:` record
+carries the frame's sentence as `source`. These restate the stand-ins' rows at the picture; nothing drawn changes, and
+`GET /api/screens` and the status are as before.
 
-**The card, the HDMI port, the tilt and the session's options.** The page's panel of that name (both players)
-reaches the run-time inputs below from the page. The session line says what the session was started with
-(`GET /api/session`): the HDMI port, the lens (natively with S-LENSMCU, the default on E143, E146 and E147, or
-S-LENS) and the lens asked for, if any, the settings (S-NVRAM or S-SETSAVE) and where the card is kept, with the size
-asked for a new one. These are fixed for a session: on node by `--hdmi on`, `--nvram` and `OM_EMU_LENS`,
-`OM_EMU_LENS_MODEL`, `OM_EMU_NVRAM`, `OM_EMU_CARD` and `OM_EMU_CARD_SIZE` in the server's environment, in the browser by
-the start options above the camera (`?hdmi=on`, `?lens=stand-in`, the Lens menu's `?lens_model=KEY`, `?nvram=0`, and the
-Card menu's `?card_size=GiB`: 64 or 128 GiB, an SDXC card). HDMI: Plug in sends
-`{"type": "hdmi", "action": "plug"}` in a session with the port (the
-cable, the DDC reads, the driver's EDID state and, once the firmware opened it, the HDMI output's format and timing from
-the status), and is disabled with the reason without one; Unplug sends the unplug (A-HDMI-1). Card: Take out and Put in
-are the card inputs (S-MEDIA, the HLS media side of E143, E146, E147, the E118 family and the E144 family), and the
-list is the card's files read with the independent FAT and exFAT readers (`refs/volume.mjs` picks `refs/fat.mjs` or
-`refs/exfat.mjs` by the boot sector; `web/cardfiles.mjs`) between the lab's steps, not through the firmware, in or out of the slot and
-while the camera is off, with the card's kind and capacity (`GET /api/card`; a volume the readers do not read, a blank
-card, shows its reason): per file its size and date, a thumbnail and a viewer for a JPEG
-decoded by `refs/jpeg.mjs` (`GET /api/card/image?path=P&max=N`: PNG from the node server, RGBA from the Worker), and a
-download (`GET /api/card/file?path=P`). Each read is a `{"type": "cardfiles"}` input on the session's queue, run
-between ticks outside the session log, as the debug route's inputs are (`src/lab/player.mjs` card_files). Tilt: roll
-and pitch sliders send the tilt input (S-ACCSAMPLE, E143 and E146). The scene panel shows subject detection's frames
-(from MDET's table on E143) from the status; the scene takes no subjects of its own at run time (they are its patterns', the moving
-scene's rider), so the panel has no control for them: the camera's setting 1682 chooses the kind.
+**The card, the HDMI port, the USB cable, the tilt and the session's options.** The page's panel of that name (both
+players) reaches the run-time inputs below from the page. The session line says what the session was started with (`GET
+/api/session`): the HDMI port, the lens (natively with S-LENSMCU, the default on E143, E146 and E147, or S-LENS) and the
+lens asked for, if any, the settings (S-NVRAM or S-SETSAVE) and where the card is kept, with the size asked for a new
+one. These are fixed for a session: on node by `--hdmi on`, `--nvram`, `--card` and `OM_EMU_LENS`, `OM_EMU_LENS_MODEL`,
+`OM_EMU_NVRAM`, `OM_EMU_CARD` and `OM_EMU_CARD_SIZE` in the server's environment, in the browser by the start options
+above the camera (`?hdmi=on`, `?lens=stand-in`, the Lens menu's `?lens_model=KEY`, `?nvram=0`, `?card=0`, and the Card
+menu's `?card_size=GiB`: 64 or 128 GiB, an SDXC card). HDMI: Plug in sends `{"type": "hdmi", "action": "plug"}` in a
+session with the port (the cable, the DDC reads, the driver's EDID state and, once the firmware opened it, the HDMI
+output's format and timing from the status), and is disabled with the reason without one; Unplug sends the unplug
+(A-HDMI-1). USB: Plug in and Unplug send `{"type": "usb"}` (S-USBCABLE). Card: Take out and Put in are the card inputs
+(S-MEDIA, the HLS media side of E143, E146, E147, the E118 family and the E144 family), and the list is the card's files
+read with the independent FAT and exFAT readers (`refs/volume.mjs` picks `refs/fat.mjs` or `refs/exfat.mjs` by the boot
+sector; `web/cardfiles.mjs`) between the lab's steps, not through the firmware, in or out of the slot and while the
+camera is off, with the card's kind and capacity (`GET /api/card`; a volume the readers do not read, a blank card, shows
+its reason): per file its size and date, a thumbnail and a viewer for a JPEG decoded by `refs/jpeg.mjs` (`GET
+/api/card/image?path=P&max=N`: PNG from the node server, RGBA from the Worker), and a download (`GET
+/api/card/file?path=P`). Each read is a `{"type": "cardfiles"}` input on the session's queue, run between ticks outside
+the session log, as the debug route's inputs are (`src/lab/player.mjs` card_files). Card 2: Take out and Put in send the
+card input for the second slot; the first Put in makes a blank card of the size chosen, later ones put the same card
+back. The USB and Card 2 rows read `GET /api/ports` (`{session, usb: {cable} | {refused}, card2: {present, kind,
+sectors, file} | {refused}}`): a `{"type": "ports"}` input that runs no lab time and is not logged. A body without the
+port, or whose second slot is only known at the start, shows the lab's reason. The pages do not show the HDMI picture
+(`bin/session.mjs`'s `shot:hdmi:` writes it). Tilt: roll and pitch sliders send the tilt input (S-ACCSAMPLE, E143 and
+E146). The scene panel shows subject detection's frames (from MDET's table on E143) from the status; the scene takes no
+subjects of its own at run time (they are its patterns', the moving scene's rider), so the panel has no control for
+them: the camera's setting 1682 chooses the kind.
 
 **The lens on the mount.** With no lens asked for the lab mounts the M.Zuiko 12-40mm F2.8 PRO, as it always has, and the
 scene's focal length and aperture are free. The lens model option asks for a lens of `src/lab/lenses.mjs`, the main
@@ -208,28 +280,29 @@ information, S2 the capture display and the rec view. What runs below it is stoo
 
 - the firmware's PER_SCPU runs natively against a model of the sub-CPU at the far end of its link (S-SCPUDEV,
   `src/lab/scpudev.mjs`, over PER_SIO's channel S-SIO2 and the GIO pins 102 / 103 / 107, `src/lab/scpulink.mjs`,
-  `src/dev/linkpins.mjs`; E143, E146, E147, E139 and E134): the start's reset pulse and
-  `0x85 {2}` handshake and the store init's requests are frames on the link, the sub-CPU's RTC and backup words are
-  kept for the session, and the SCPU clock ticks with lab time. On E143, E146 and E147
-  the power lever, the Fn lever and S1 are the SCPU interface's port levels (H-SCPUPORT): IRQ 320, its handler and
-  UI_IN's callback run natively; the lab attaches the IRQ and registers the callback in place of the inits that would
-  (H-SCPUIRQ, H-UIINPORT). On E143, E146 and E147 the power manager (PWR_MAIN) starts natively at the bring-up
-  (H-PWRSTART; on E143 and E146 its IO expanders' requests are answered at their tasks' seam, S-IOEXP; E147 has none),
-  and the lever's off runs the firmware's own power-off from the HFW's shutDown (S-SHUTDOWN, in place of the HLS
-  component that would call it) through the sub-CPU's `0x85 {1}` to the SCPU window's last write, where the session
-  ends (H-POWER; `src/lab/power.mjs`, at the addresses `src/fw/facts.mjs` powerOff reads; `docs/hle-gaps/4.7.md` 4.7.4);
-  with the USB cable in under control camapp 3 the firmware makes no power-off and the session is kept
-  (`docs/hle-gaps/4.3.md` 4.3.32); elsewhere the off closes the session at once.
-- With `--hdmi on` (E143, E146, E147; off by default) the HDMI port is modelled: the transmitter's registers, its
-  DDC and IRQ 239, and the hot-plug GIO pin with its IRQ 109 (`src/dev/hdmi.mjs`). The input `{"type": "hdmi",
-  "action": "plug"}` puts a lab sink on it (S-HDMISINK: a 1080p60 EDID with a CTA-861 block composed for the lab,
+  `src/dev/linkpins.mjs`; E143, E146, E147, E139 and E134): the start's reset pulse and `0x85 {2}` handshake and the
+  store init's requests are frames on the link, the sub-CPU's RTC and backup words are kept for the session, and the
+  SCPU clock ticks with lab time. On E143, E146 and E147 the power lever, the Fn lever and S1 are the SCPU interface's
+  port levels (H-SCPUPORT): IRQ 320, its handler and UI_IN's callback run natively; the lab attaches the IRQ and
+  registers the callback in place of the inits that would (H-SCPUIRQ, H-UIINPORT). On E143, E146 and E147 the power
+  manager (PWR_MAIN) starts natively at the bring-up (H-PWRSTART; on E143 and E146 its IO expanders' requests are
+  answered at their tasks' seam, S-IOEXP; E147 has none), and the lever's off runs the firmware's own power-off from the
+  HFW's shutDown (S-SHUTDOWN, in place of the HLS component that would call it) through the sub-CPU's `0x85 {1}` to the
+  SCPU window's last write, where the session ends (H-POWER; `src/lab/power.mjs`, at the addresses `src/fw/facts.mjs`
+  powerOff reads; `docs/hle-gaps/4.7.md` 4.7.4); with the USB cable in under control camapp 3 the firmware makes no
+  power-off and the session is kept (`docs/hle-gaps/4.3.md` 4.3.32); elsewhere the off closes the session at once, or,
+  with S-NVRAM, when the application has called its settings save (at most 5 s of lab time on).
+- With `--hdmi on` (E143, E146, E147; off by default) the HDMI port is modelled: the transmitter's registers, its DDC
+  and IRQ 239, and the hot-plug GIO pin with its IRQ 109 (`src/dev/hdmi.mjs`). The input `{"type": "hdmi", "action":
+  "plug"}` puts a lab sink on it (S-HDMISINK: a 1080p60 EDID with a CTA-861 block composed for the lab,
   `src/lab/edid.mjs`), and the firmware takes the pin's interrupt, starts the transmitter, reads and parses the EDID
   over the DDC and reports the connection to UI_IN natively; the lab only frees the GIO interrupt slots the pin's
   registration needs, as the GIO init that does not run would (H-GIOSLOTS). The camera application then asks for the
   HDMI output (TRA 588), and on E143 the lab does its component's part (S-OUTDEV): the IO-device capability opens the
   HDMI device natively, the transmitter's open (its PHY, SCDC write and update) and VSC channel 0 at 1080p59.94 run
-  natively, and `DisplayLab.compose('hdmi')` composes channel 0 (its window; the GUI draws nothing there yet). The
-  unplug (A-HDMI-1) runs natively down to the disconnect report; nothing switches back. The `fw_0501` switch is
+  natively, and `DisplayLab.compose('hdmi')` composes channel 0: under control camapp 3 the GUI, and S-SCENE's live view
+  under it (`src/lab/hdmilv.mjs`, `docs/hle-gaps/4.9.md` 4.9.9). The unplug (A-HDMI-1) runs natively and returns to the
+  TFT there; under camapp 1 the GUI draws nothing on channel 0 and nothing switches back. The `fw_0501` switch is
   refused: the firmware drives it (`docs/hle-gaps/4.9.md` 4.9).
 - On E143, E146 and E147 the accelerometer is stood in at its sample cache (`src/lab/acc.mjs`): the ACC module init
   and PER_SLOPE's init run natively at the bring-up (H-ACCINIT, H-SLOPEINIT), the sensor's register file answers the
@@ -258,13 +331,13 @@ information, S2 the capture display and the rec view. What runs below it is stoo
   S-RELSEQ's START_EXPOSE and a close click with the charge at END_EXPOSE, the shutter time in use later (S-SCENE's,
   else 1/125 s). On the camera that sound is the mechanism's, not the firmware's (the stock firmware plays nothing at a
   release and the electronic shutter is silent), so the lab synthesizes it, from seeded noise and a few resonators: no
-  audio asset. Which drive settings select the electronic shutter is not decoded, so every release sounds. The clicks
-  go out on the lab's audio output (`src/lab/audio.mjs`): a session emits PCM events (lab time, rate, channels,
-  16-bit samples, source) only where its host plays sound (`env.onAudio`: the node server's lab thread and the
-  browser player's Worker), the Player hands them over after each tick, and both pages play them with WebAudio
-  through `GET /api/audio?after=N` (a long poll; the browser's page answers it from the Worker's messages). A page
-  plays sound (and polls for it) once a key press or a click on it has started its audio context; its Sound button
-  mutes it. A `--replay`'s sound is dropped, and the gates, golden, the checks and `nav.mjs` emit none.
+  audio asset. A release at a silent drive makes no click (TAKE's shutter mode 2). The clicks go out on the lab's audio
+  output (`src/lab/audio.mjs`): a session emits PCM events (lab time, rate, channels, 16-bit samples, source) only where
+  its host plays sound (`env.onAudio`: the node server's lab thread and the browser player's Worker), the Player hands
+  them over after each tick, and both pages play them with WebAudio through `GET /api/audio?after=N` (a long poll; the
+  browser's page answers it from the Worker's messages). A page plays sound (and polls for it) once a key press or a
+  click on it has started its audio context; its Sound button mutes it. A `--replay`'s sound is dropped, and the gates,
+  golden, the checks and `nav.mjs` emit none.
 - On E143 the resource API's tables are the firmware's own (`src/lab/resnand.mjs`, `docs/hle-gaps/4.5.md` 4.5): the play
   bring-up runs USTART_L's resource loader natively (H-RESINIT), and S-RESNAND serves its NAND reads from the update's
   blocks at their load addresses (from the extract the hosts keep: node in `unpacked/<code>/`, `checks/lib/env.mjs`
@@ -294,99 +367,103 @@ information, S2 the capture display and the rec view. What runs below it is stoo
   the SD host's registers S-SDHOST, its NAND area S-FSNAND, the album manager S-ALBM), the card's insertion as the file
   module's requests (S-CARD): the firmware formats a blank card itself (FAT32, `OM SYSTEM`) and mounts it, and counts
   the remaining shots and the movie time from it. Each picture taken is also written to the card as
-  `C:\DCIM\100OMSYS\P1010001.JPG` and on (S-RECFILE: a JPEG of S-SCENE's frame at the capture, each 8 x 8 block its
-  mean), recorded as REC_FILE's recorder records a file: its requests to the file module, each run natively, so the
-  firmware's DCF database counts the picture at once and playback shows the database's pictures (`docs/hle-gaps/4.8.md`
-  4.8.9; on E146, E147, E144 and E148 too, the other bodies with a native card through the file module's own file
-  requests). On E143, E146, E147 and the E144 family REC_FILE's own task records it
-  (`src/lab/rec.mjs`, `docs/hle-gaps/4.8.md` 4.8.10): the packet REC_IMAGE posts it, with the file's header (Exif with the
-  Make, Model, dates and maker notes, XMP) built by REC_IMAGE's header maker natively from the shot's EXIF parameters
-  (S-EXIFPRM) and the lab's JPEG after it (S-JPEGENC). On E143, E146 and E147 the EXIF set, TAKE's per-shot fill of
-  those parameters, runs natively too, after IMG_PRECON's init (H-RECPRECON; `docs/hle-gaps/4.3.md` 4.3.11), so a patch that
-  hooks it runs at S2. Before it S-EXIFPRM gives the shot's record TAKE's exposure as TAKE's still states make it (its
-  exposure record filled natively from the settings the exposure plan publishes, TAKE_EXPOSE's shutter range, takepic's
-  copy; `src/fw/facts.mjs` takeExposure, `docs/hle-gaps/4.3.md` 4.3.13): ExposureTime is the plan's shutter for the
-  default scene, 1/250 s on E143 and 1/200 s on E146 and E147 (theirs from the start since their start reaches the
-  shooting screen, below); ISO (25) is not filled yet (its source is read, `docs/hle-gaps/4.3.md` 4.3.13). On the same
-  three bodies the picture's shot is first
-  allocated in TAKE's shot table as the application's take buffer is (H-SHOTALLOC: api_rec's allocation natively, and
-  its free once the file is recorded; `src/fw/facts.mjs` takeShot, `docs/hle-gaps/4.3.md` 4.3.13): the EXIF parameters are
-  that shot's record, and REC's image parameters find the shot's Bayer and thumbnail buffers, which hold no sensor
-  image. Since 2026-11-16 TAKE's own fills write that record before S-EXIFPRM's remainder (H-TAKEFILLS: the Rdy
-  states' mode bytes, StlRdy1's record on TAKE's ring, the shot-record fill, StlTake's capture fill with the clock
-  read, the key and the fill after it; `src/fw/facts.mjs` takeFills, `docs/hle-gaps/4.3.md` 4.3.13; the file's
+  `C:\DCIM\100OMSYS\P1010001.JPG` and on (S-RECFILE: a JPEG of S-SCENE's frame at the capture, 1600 x 1200 at the image
+  aspect 4:3, H-PICSIZE, each 8 x 8 block its mean), recorded as REC_FILE's recorder records a file: its requests to the
+  file module, each run natively, so the firmware's DCF database counts the picture at once and playback shows the
+  database's pictures (`docs/hle-gaps/4.8.md` 4.8.9; on E146, E147, E144 and E148 too, the other bodies with a native
+  card through the file module's own file requests). On E143, E146, E147 and the E144 family REC_FILE's own task records
+  it (`src/lab/rec.mjs`, `docs/hle-gaps/4.8.md` 4.8.10): the packet REC_IMAGE posts it, with the file's header (Exif
+  with the Make, Model, dates and maker notes, XMP) built by REC_IMAGE's header maker natively from the shot's EXIF
+  parameters (S-EXIFPRM) and the lab's JPEG after it (S-JPEGENC). On E143, E146 and E147 the EXIF set, TAKE's per-shot
+  fill of those parameters, runs natively too, after IMG_PRECON's init (H-RECPRECON; `docs/hle-gaps/4.3.md` 4.3.11), so
+  a patch that hooks it runs at S2. Before it S-EXIFPRM gives the shot's record TAKE's exposure as TAKE's still states
+  make it (its exposure record filled natively from the settings the exposure plan publishes, TAKE_EXPOSE's shutter
+  range, takepic's copy; `src/fw/facts.mjs` takeExposure, `docs/hle-gaps/4.3.md` 4.3.13): ExposureTime is the plan's
+  shutter for the default scene, 1/250 s on E143 and 1/200 s on E146 and E147 (theirs from the start since their start
+  reaches the shooting screen, below); ISO (25) is not filled yet (its source is read, `docs/hle-gaps/4.3.md` 4.3.13).
+  On the 16 other bodies ExposureTime, FNumber, ISO and FocalLength are the plan's and the lens's by the EXIF set's own
+  conversions (`src/fw/facts.mjs` exifShot, `docs/model-survey.md` finding 175). On the same three bodies the picture's
+  shot is first allocated in TAKE's shot table as the application's take buffer is (H-SHOTALLOC: api_rec's allocation
+  natively, and its free once the file is recorded; `src/fw/facts.mjs` takeShot, `docs/hle-gaps/4.3.md` 4.3.13): the
+  EXIF parameters are that shot's record, and REC's image parameters find the shot's Bayer and thumbnail buffers, which
+  hold no sensor image. Since 2026-11-16 TAKE's own fills write that record before S-EXIFPRM's remainder (H-TAKEFILLS:
+  the Rdy states' mode bytes, StlRdy1's record on TAKE's ring, the shot-record fill, StlTake's capture fill with the
+  clock read, the key and the fill after it; `src/fw/facts.mjs` takeFills, `docs/hle-gaps/4.3.md` 4.3.13; the file's
   DigitalZoomRatio is the fill's 100/100), and since 2026-11-17 takepic, the lens fill and TAKE's third fill with the
   EXIF set too, takepic's AF maker-note fill stood in by S-AFMKNT (the crop areas the full frame, the AF fields the
   template's; TAKE_FOCUS and the AF library do not run): the file's FNumber is the plan's Av (f/5.6 on E143, f/6.3 on
-  E146 and E147), its FocalLength 12 mm and its lens fields S-LENSMCU's 12-40mm F2.8 PRO. REC_IMAGE's own task takes the packet (H-RECIMAGE,
-  `docs/hle-gaps/4.3.md` 4.3.3; on E146 and E147 since 2026-11-10 at the addresses a rule reads, 4.3.5), which S-RECREQ
-  posts to it as REC_PREPRO would (on E146 and E147 REC_RAWNR), the header clear's fill runs natively on the imgpro unit
-  and S-JPEGENC stands in for the encode only (since 2026-11-11 for the parameter set's call, the run and Jpeg_Result,
-  the rest of the encode native, `docs/hle-gaps/4.3.md` 4.3.9); since 2026-11-14 the packet carries the still's Command 16
-  and the shot record the picture mode, so the image library's create takes the constructor the camera takes (on E147 at
-  COLOR, MONO and ART the one whose set-up Caduceus' `.hook_su` hooks, `docs/hle-gaps/4.3.md` 4.3.12); on the E144 family
-  S-RECIMAGE runs REC_IMAGE's part in a lab call, where rec_jpeg_exec asks no fill. On the E118 family, whose REC is an
-  older version, REC_FILE's own task records the file too since 2026-11-11 (`src/fw/facts.mjs` recFileFrame,
-  `docs/model-survey.md` findings 143 to 148): S-RECIMAGE runs rec_jpeg_exec with the family's own header maker in a lab
-  call and takes REC_FILE's reply. Card Formatting from the menu formats it: the menu's Yes reaches the file module
-  through api_media's own format call (S-MDACTRL, `src/lab/media.mjs`, `docs/hle-gaps/4.8.md` 4.8.3, in place of the HLS
-  function component), its progress bar runs and the application returns to the menu. The input `{"type": "card",
-  "action": "remove"}` takes the card out of the slot while the camera runs and `"insert"` puts it back: the card switch
-  changes as a body's does and UI_IN decodes it natively, S-MEDIA (in place of the HLS media manager) has the firmware
-  unmount and mount it again, and the shooting screen drops the card's counts and shows them again; the first slot's
-  media status word follows (NOT_PRESENT out, OK in). The slot stays as the last session left it, so a power-on after a
-  removal starts with the slot empty: the boot mounts nothing and the shooting screen shows "No Card" (`bin/session.mjs
-  --no-card` starts so; `docs/hle-gaps/4.8.md` 4.8.3). On E143 and E146 the lab has the body's two card slots
-  (`docs/hle-gaps/4.8.md` 4.8.12): the second is empty unless `OM_EMU_CARD2=FILE` (or `OM_EMU_CARD2_SIZE=GiB`) gives it a
-  card of its own or the input `{"type": "card", "action": "insert", "slot": 2}` puts a blank one in; each slot's
-  card-detect pin and card switch follow its card, the firmware mounts each card from its own port, and S2's picture
-  goes to the card the firmware's save settings name (the save slot; in Dual Same both cards, through REC_FILE's own
-  double-slot record; Auto Switch moves the save slot off a full card; Dual Independent stops the session: 4.8.14).
-  E139, E134 and E125 have the two slots too, the second card given at the start only (4.8.17); E134's second slot is
-  its slave ASIC's, whose file side S-SASICFILE answers (`src/lab/sasicfile.mjs`, 4.8.31), and there the second card
-  must have the first slot's card's capacity. The
-  card stays in the slot across a player's power cycles; `OM_EMU_CARD=FILE` keeps it between sessions (`host/card.mjs`),
-  and the host puts files on that card and takes them off between sessions with `bin/card.mjs`, or before the first
-  session's mount with `--card-put` (The card's files, below). `OM_EMU_CARD_SIZE=GiB` (the browser player's Card start
-  option) gives a new card another capacity, above 32 GiB an SDXC card, which the firmware formats exFAT
-  (`docs/hle-gaps/4.8.md` 4.8.6; `refs/exfat.mjs` reads it back), and formats exFAT again from the menu; the card out and in
-  mounts it again. E146, E147, E144, E139, E137, E142, E140, E125, E130, E133, E145, E129, E132, E134 and the E118
-  family's E122, E118 and E120 run the same file system on the same card (their seams read from their firmware by
+  E146 and E147), its FocalLength 12 mm and its lens fields S-LENSMCU's 12-40mm F2.8 PRO. REC_IMAGE's own task takes the
+  packet (H-RECIMAGE, `docs/hle-gaps/4.3.md` 4.3.3; on E146 and E147 since 2026-11-10 at the addresses a rule reads,
+  4.3.5), which S-RECREQ posts to it as REC_PREPRO would (on E146 and E147 REC_RAWNR), the header clear's fill runs
+  natively on the imgpro unit and S-JPEGENC stands in for the encode only (since 2026-11-11 for the parameter set's
+  call, the run and Jpeg_Result, the rest of the encode native, `docs/hle-gaps/4.3.md` 4.3.9); since 2026-11-14 the
+  packet carries the still's Command 16 and the shot record the picture mode, so the image library's create takes the
+  constructor the camera takes (on E147 at COLOR, MONO and ART the one whose set-up Caduceus' `.hook_su` hooks,
+  `docs/hle-gaps/4.3.md` 4.3.12); on the E144 family S-RECIMAGE runs REC_IMAGE's part in a lab call, where rec_jpeg_exec
+  asks no fill. On the E118 family, whose REC is an older version, REC_FILE's own task records the file too since
+  2026-11-11 (`src/fw/facts.mjs` recFileFrame, `docs/model-survey.md` findings 143 to 148): S-RECIMAGE runs
+  rec_jpeg_exec with the family's own header maker in a lab call and takes REC_FILE's reply. Card Formatting from the
+  menu formats it: the menu's Yes reaches the file module through api_media's own format call (S-MDACTRL,
+  `src/lab/media.mjs`, `docs/hle-gaps/4.8.md` 4.8.3, in place of the HLS function component), its progress bar runs and
+  the application returns to the menu. The input `{"type": "card", "action": "remove"}` takes the card out of the slot
+  while the camera runs and `"insert"` puts it back: the card switch changes as a body's does and UI_IN decodes it
+  natively, S-MEDIA (in place of the HLS media manager) has the firmware unmount and mount it again, and the shooting
+  screen drops the card's counts and shows them again; the first slot's media status word follows (NOT_PRESENT out, OK
+  in). The slot stays as the last session left it, so a power-on after a removal starts with the slot empty: the boot
+  mounts nothing and the shooting screen shows "No Card" (`bin/session.mjs --no-card` starts so; `docs/hle-gaps/4.8.md`
+  4.8.3). On E143 and E146 the lab has the body's two card slots (`docs/hle-gaps/4.8.md` 4.8.12): the second is empty
+  unless `OM_EMU_CARD2=FILE` (or `OM_EMU_CARD2_SIZE=GiB`) gives it a card of its own or the input `{"type": "card",
+  "action": "insert", "slot": 2}` puts a blank one in; each slot's card-detect pin and card switch follow its card, the
+  firmware mounts each card from its own port, and S2's picture goes to the card the firmware's save settings name (the
+  save slot; in Dual Same both cards, through REC_FILE's own double-slot record; Auto Switch moves the save slot off a
+  full card; Dual Independent stops the session: 4.8.14). E139, E134 and E125 have the two slots too, the second card
+  given at the start only (4.8.17); E134's second slot is its slave ASIC's, whose file side S-SASICFILE answers
+  (`src/lab/sasicfile.mjs`, 4.8.31), and there the second card must have the first slot's card's capacity. The card
+  stays in the slot across a player's power cycles, and the players keep it between runs (The kept card, above;
+  `host/card.mjs`), and the host puts files on that card and takes them off between sessions with `bin/card.mjs`, or
+  before the first session's mount with `--card-put` (The card's files, below). `OM_EMU_CARD_SIZE=GiB` (the browser
+  player's Card start option) gives a new card another capacity, above 32 GiB an SDXC card, which the firmware formats
+  exFAT (`docs/hle-gaps/4.8.md` 4.8.6; `refs/exfat.mjs` reads it back), and formats exFAT again from the menu; the card
+  out and in mounts it again. E146, E147, E144, E139, E137, E142, E140, E125, E130, E133, E145, E129, E132, E134 and the
+  E118 family's E122, E118 and E120 run the same file system on the same card (their seams read from their firmware by
   `src/fw/facts.mjs` fileSystem; on the E144 family the SD driver's request for the card's supply is answered,
   S-SDPOWER; on E134 its lamps' module UI_OUT runs, H-UIOUTSTART, since its file layer asks it for the card's access
   lamp; on E118 the SD driver's request to the sub-CPU for a card line is answered, S-SDSWITCH, and its movie record
   time's division by the frame rate, 0 before a movie take on the camera too, is the MN103's DIVU by 0, which the
   lenient default completes with A-CPU-DIV0, `docs/model-survey.md` findings 50, 51, 59): a blank card formatted and
   mounted, the counts from it, each picture's file written (the movie time left on E144, E139, E137 and E125 is an
-  orange `0:00:00`: the blank settings
-  store's movie mode, UHD 4K at 60p, is one they cannot record, `docs/hle-gaps/4.8.md` 4.8.5; E134's query answers 0 for the
-  same reason); the menu's Card Formatting and the card input run on E143, E146, E147 and E148 (`docs/hle-gaps/4.8.md`
-  4.8.7, `docs/model-survey.md` findings 149 and 150) and on the E118 family and E144, E139, E134, E137, E142, E140,
-  E125, E130, E133, E145, E129 and E132, whose application runs the media control itself: Card Setup's Format with the
-  camera base's part of its end stood in (S-MDAEND, `src/lab/media.mjs`) and the card out and in through S-MEDIA
-  (`docs/model-survey.md` findings 124 to 129, 151, 152 and 157). With a 64 GiB SDXC card (`modelcheck.mjs
-  --card-size 64`) each of them formats it exFAT; all but E144 run on, and E144 stops at the camera application's start
-  on its own divide by zero (its movie parameters, with that movie mode and an exFAT card, divide by a size the rate
-  table did not give; the hardware's result is undefined, so emu stops there: `docs/hle-gaps/4.8.md` 4.8.7). A body without
-  the native file system (none of the 19 today, `src/fw/models.mjs` card_fs) would keep a card with no file system
-  (S-CARD: the HLS mount state, every picture taken kept as an image of folder 100, a remaining-shots answer of 999 less
-  the images to the application's getAvailableShootCount, the first slot's card detect state at inserted and a movie
-  time left of an hour less what has been recorded). The system timer module's long timers run out (S-LONGTIMER), and a
-  lens is on the mount. On E143, E146 and E147 it is there natively (since 2026-10-29 the default): the lens tasks, the
-  lens driver and its serial driver LENS_SSC run against a model of the lens serial controller (`src/dev/lensssc.mjs`),
-  S-LENSMCU (`src/lab/lensmcu.mjs`) answers its frames as the 12-40mm F2.8 PRO, the zoom ring and the lens lock pin
-  switch fw_121c reach the driver, and on E143 the camera application, which learns of the lens from the lens module,
-  forwards the touches to the GUI itself (`docs/hle-gaps/4.4.md` 4.4.2; E146's and E147's driver addresses are read by
-  `src/fw/facts.mjs` lensDriver, 4.4.3, and since 2026-11-14 their touch panel runs and their application forwards
-  the touches too, 4.4.4). `OM_EMU_LENS=stand-in` (the page's `?lens=stand-in`) takes S-LENS instead, and
-  the other bodies always have it: an attach flag, a lens-ready byte and a 12-40mm F2.8 PRO record, so the screen shows
-  S-AF and the AF target; the application then counts no lens attached for its touch path, which S-TOUCHMAP and S-CAFWD
-  stand in for. A touch reaches the driver through S-TPREG, which answers the controller the driver reads: E143's at
-  slave `0x70`, and since 2026-11-02 the E144 family's at `0x48` (`src/lab/touchpanel.mjs`; `docs/model-survey.md`
-  finding 75), since 2026-11-10 the E118 family's too (findings 84 to 89), where a tap on the touch mode icon or in the
-  super control panel reaches the GUI as on E143. E146 and E147 have E143's controller and run their touch task since
-  2026-11-14 (`docs/hle-gaps/4.4.md` 4.4.4): their driver's close waits for the touch task before its release, so
-  with `--touch off` their display switch stops at its re-entry check, and the error says to run with the touch on.
+  orange `0:00:00`: the blank settings store's movie mode, UHD 4K at 60p, is one they cannot record,
+  `docs/hle-gaps/4.8.md` 4.8.5; E134's query answers 0 for the same reason); the menu's Card Formatting and the card
+  input run on E143, E146, E147 and E148 (`docs/hle-gaps/4.8.md` 4.8.7, `docs/model-survey.md` findings 149 and
+  150) and on the E118 family and E144, E139, E134, E137, E142, E140, E125, E130, E133, E145, E129 and E132, whose
+  application runs the media control itself: Card Setup's Format with the camera base's part of its end stood in
+  (S-MDAEND, `src/lab/media.mjs`) and the card out and in through S-MEDIA (`docs/model-survey.md` findings 124 to 129,
+  151, 152 and 157). With a 64 GiB SDXC card (`modelcheck.mjs --card-size 64`) each of them formats it exFAT; all but
+  E144 run on, and E144 stops at the camera application's start on its own divide by zero (its movie parameters, with
+  that movie mode and an exFAT card, divide by a size the rate table did not give; the hardware's result is undefined,
+  so emu stops there: `docs/hle-gaps/4.8.md` 4.8.7). A body without the native file system (none of the 19 today,
+  `src/fw/models.mjs` card_fs) would keep a card with no file system (S-CARD: the HLS mount state, every picture taken
+  kept as an image of folder 100, a remaining-shots answer of 999 less the images to the application's
+  getAvailableShootCount, the first slot's card detect state at inserted and a movie time left of an hour less what has
+  been recorded). The system timer module's long timers run out (S-LONGTIMER), and a lens is on the mount. On E143, E146
+  and E147 it is there natively (since 2026-10-29 the default): the lens tasks, the lens driver and its serial driver
+  LENS_SSC run against a model of the lens serial controller (`src/dev/lensssc.mjs`), S-LENSMCU (`src/lab/lensmcu.mjs`)
+  answers its frames as the 12-40mm F2.8 PRO, the zoom ring and the lens lock pin switch fw_121c reach the driver, and
+  on E143 the camera application, which learns of the lens from the lens module, forwards the touches to the GUI itself
+  (`docs/hle-gaps/4.4.md` 4.4.2; E146's and E147's driver addresses are read by `src/fw/facts.mjs` lensDriver, 4.4.3,
+  and since 2026-11-14 their touch panel runs and their application forwards the touches too, 4.4.4).
+  `OM_EMU_LENS=stand-in` (the page's `?lens=stand-in`) takes S-LENS instead, and the other bodies always have it: an
+  attach flag, a lens-ready byte and a 12-40mm F2.8 PRO record, so the screen shows S-AF and the AF target; that lens is
+  locked on the mount (its lens lock switch reads released), so the application takes the dials and forwards the touches
+  itself, as with the native lens (`docs/hle-gaps/4.7.md` 4.7.57, `docs/hle-gaps/4.4.md` 4.4.14). With the switch left
+  pressed (the mutant `slens-unlocked`) it refuses the dials and counts no lens attached for its touch path, which
+  S-TOUCHMAP then stands in for. A touch reaches the driver through S-TPREG, which answers the controller the driver
+  reads: E143's at slave `0x70`, and since 2026-11-02 the E144 family's at `0x48` (`src/lab/touchpanel.mjs`;
+  `docs/model-survey.md` finding 75), since 2026-11-10 the E118 family's too (findings 84 to 89), where a tap on the
+  touch mode icon or in the super control panel reaches the GUI as on E143. E146 and E147 have E143's controller and run
+  their touch task since 2026-11-14 (`docs/hle-gaps/4.4.md` 4.4.4): their driver's close waits for the touch task before
+  its release, so with `--touch off` their display switch stops at its re-entry check, and the error says to run with
+  the touch on.
 - On E146 and E147 the application's start and a display switch end with lab time run on while the GUI task or one of
   the application's event tasks sleeps (H-CHAINREST, at most 200 ms in 1 ms slices): their touch driver sleeps 1 ms
   each time it wakes the controller, and a step that ended at its settle ended before the screen was built. So their
@@ -423,55 +500,61 @@ information, S2 the capture display and the rec view. What runs below it is stoo
   S-SUBJECT (`src/lab/subject.mjs`) would write the table itself (none today; spec 5.1).
 - With the control op camapp at 2 a new session runs the HLS components too (off otherwise: the GUI then shows its
   shooting panel over a black image area): S-CAMAPP starts the OXF main thread (task 57 HIGHLEVEL_MAIN), S-BOOTDONE
-  sends the camera base and the still-shooting category the events the modules' start would bring, so the shoot mode
-  and Cmp_ShootingComponent are created natively, and S-CPU3 takes their remote calls to CPU 3 off the ring.
-  With the control op camapp at 3 (E143) the components run with their transaction path native as well: the OXF main
-  thread starts before the HighLevel init, S-TRAACK and S-RPC let every transaction reach the components, which
-  answer them (the application's own TRA 415 and the mode change's 420 boot them, so no S-BOOTDONE; the HDMI plug's
-  TRA 588 is theirs, so no S-OUTDEV), and the VSC's histogram unit, which they start, ends each run natively
-  (A-VSCHIST-1 and A-VSCHIST-2; S-HISTEND runs the lab clock to the end in DISPLAY cmd 15's wait, `docs/hle-gaps/4.2.md`
-  4.2.1), its bins counted from the plane it measures (A-VSCHIST-4 to A-VSCHIST-6, 4.2.7): with S-SCENE's live view
-  the shooting screen's histogram follows the scene (drawn by OSD_DRAW_CPU2 with `--cpu2 native`).
-  The menu and playback (No Picture) run past udf07 and the imgpro unit `0x9c600000`: its model computes the fills
-  (S-IMGPRO, A-IMGPRO-1; `src/dev/imgpro.mjs`) and kind 13's rectangle copy (A-IMGPRO-2, the index view's,
-  `docs/hle-gaps/4.8.md` 4.8.37), H-IMGPROINIT attaches its IRQ and S-STAGE9 sets the image
-  stage the play buffer waits for (`docs/hle-gaps/4.3.md` 4.3.1). The TFT composes with the histogram's registers under
-  the opt-in A-VSCHIST-3 (`docs/hle-gaps/4.2.md` 4.2.4). Since 2026-12-03 it is E143's default (`--camapp auto`,
-  the players' and `bin/session.mjs`'s default, and the browser player's: control camapp 3 on E143, and on E146 and
-  E147 since 2026-12-05 (`docs/hle-gaps/4.1.md` 4.1.41), 1 on every other body; `src/lab/camapp.mjs` CAMAPP_DEFAULT), with the play module native and S-TAKEPIC on, so a release is the
-  native sequence's from S1 to its standby (S-TAKERDY, S-AFRESULT, S-TAKEPIC, S-TAKECMPL, S-TAKEFREE, and
-  S-THRTAKEOVER for the first S1 after the start) and S-RELSEQ, S-TRAACK, S-AFLOCK and S-SEQSTANDBY are not in use
-  there; `--camapp 1` (or control camapp 1) keeps camapp 1's session for comparison, and a `--replay` of a
-  session.json that names another camapp is refused (a log of play before that day names 1). Golden's Player
-  scenarios run to their end under it; the end states that differ from camapp 1's are read to their causes in
-  `docs/hle-gaps/4.3.md` 4.3.24 to 4.3.30. Its LV and
-  eye-sensor switch is the firmware's own output change (the application stops the histogram and sends the GUI 131,
-  the GUI's output change sends TRA 588, CapIod opens the device; no OPEN, H-RESEND or H-CONNECT of the lab's), after
-  which the EVF's OSD planes are at level 101 (PLANC `0xca`), drawn under camapp 3's A-EVFLEVEL-1 (the level as the
-  OSD's own brightness, I; `docs/hle-gaps/4.3.md` 4.3.29). The AF module's event service SERV_MAIN runs from the
-  bring-up (H-SERVSTART, 4.3.31; on E146 and E147 too, 4.3.42), so a session takes more than four full shots (eight
-  checked; before it, the fifth stopped on its full queue). The mode dial's Movie runs on it with the audio port's RX recording silence (A-AUDIO-2, `docs/hle-gaps/4.1.md` 4.1.26; before, it stopped at the RX open, 4.1.25); a movie recording on the route is not read. With the
-  Player's `camapp_play_native` (auto: on with camapp 3 where the body's rules read the play module) the play module runs natively too (H-PLAYSTART, `src/lab/playmod.mjs`;
-  S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW not installed): PLAY loads and parses the picture and shows its view, decoded
-  by the firmware's own request on the model of the image library's pipeline block and JPEG codec (S-IMGPIPE,
-  `src/dev/imgpipe.mjs`: the lab's baseline decoder, the scaling under A-IMGPIPE-2, the time A-IMGPIPE-1), the lab's
-  stream carrying the firmware's own Huffman tables (A-JPEGDHT-1); a request with a pre-reduction (INFO's detail view)
-  runs on the block's reduction unit, its samples averaged per block under A-IMGPIPE-8 (`docs/hle-gaps/4.1.md` 4.1.45),
-  at the request's x (A-IMGPIPE-9), and a file above 256 KB is decoded in the parts the play module loads (A-IMGPIPE-10,
-  4.1.51), and that view draws its four histograms (Y, R, G, B) from the VSC unit's bins over the decoded view; on
-  E143 its frame is refused for the highlight unit's area (`docs/hle-gaps/4.8.md` 4.8.11, `docs/hle-gaps/4.2.md` 4.2.7,
-  4.8.13). JPEG Edit's Resize saves a new file, encoded on the same block (A-IMGPIPE-11 to -13, `docs/hle-gaps/4.3.md`
-  4.3.62).
-- The mode dial shows each position by the firmware's name for it: UI_IN's dial table gives the position's mode code
-  and the build names the codes (fact `mode_dial`, `src/fw/facts.mjs` modeDial), so E143's positions 0..9 are S, M,
-  B, C1..C4 (MY_MODE1..4), Movie, P and A (`docs/om1-input-spec.md` section 2). A session starts with the dial at P,
-  the mode its start takes from the store. The application takes each change and the settings store changes mode
-  natively, so the shooting screen shows the position's mode: P, A, S, M and B with their exposure readouts, P marked
-  C1..C4 (the custom banks, on the blank store P with RAW), the movie screen at Movie; OK and the menus work away from
-  P too. This needs the store's own module init, which the lab runs between the registry bootstrap and the DB init
-  (H-STOREINIT; without it a change committed 0 into most settings, `docs/om1-settings-spec.md` section 2.2). The
-  page's arrows and PageUp / PageDown step the dial, wrapping (the body's ends are not known); a click on its ring picks
-  a position.
+  sends the camera base and the still-shooting category the events the modules' start would bring, so the shoot mode and
+  Cmp_ShootingComponent are created natively, and S-CPU3 takes their remote calls to CPU 3 off the ring. With the
+  control op camapp at 3 (E143) the components run with their transaction path native as well: the OXF main thread
+  starts before the HighLevel init, S-TRAACK and S-RPC let every transaction reach the components, which answer them
+  (the application's own TRA 415 and the mode change's 420 boot them, so no S-BOOTDONE; the HDMI plug's TRA 588 is
+  theirs, so no S-OUTDEV), and the VSC's histogram unit, which they start, ends each run natively (A-VSCHIST-1 and
+  A-VSCHIST-2; S-HISTEND runs the lab clock to the end in DISPLAY cmd 15's wait, `docs/hle-gaps/4.2.md` 4.2.1), its bins
+  counted from the plane it measures (A-VSCHIST-4 to A-VSCHIST-6, 4.2.7): with S-SCENE's live view the shooting screen's
+  histogram follows the scene (drawn by OSD_DRAW_CPU2 with `--cpu2 native`). The menu and playback (No Picture) run past
+  udf07 and the imgpro unit `0x9c600000`: its model computes the fills (S-IMGPRO, A-IMGPRO-1; `src/dev/imgpro.mjs`) and
+  kind 13's rectangle copy (A-IMGPRO-2, the index view's, `docs/hle-gaps/4.8.md` 4.8.37), H-IMGPROINIT attaches its IRQ
+  and S-STAGE9 sets the image stage the play buffer waits for (`docs/hle-gaps/4.3.md` 4.3.1). The TFT composes with the
+  histogram's registers under the opt-in A-VSCHIST-3 (`docs/hle-gaps/4.2.md` 4.2.4). Since 2026-12-03 it is E143's
+  default (`--camapp auto`, the players' and `bin/session.mjs`'s default, and the browser player's: control camapp 3 on
+  E143, and on E146 and E147 since 2026-12-05 (`docs/hle-gaps/4.1.md` 4.1.41), 1 on every other body;
+  `src/lab/camapp.mjs` CAMAPP_DEFAULT), with the play module native and S-TAKEPIC on, so a release is the native
+  sequence's from S1 to its standby (S-TAKERDY, S-AFRESULT, S-TAKEPIC, S-TAKECMPL, S-TAKEFREE, and S-THRTAKEOVER for the
+  first S1 after the start) and S-RELSEQ, S-TRAACK, S-AFLOCK and S-SEQSTANDBY are not in use there; `--camapp 1` (or
+  control camapp 1) keeps camapp 1's session for comparison, and a `--replay` of a session.json that names another
+  camapp is refused (a log of play before that day names 1). Golden's Player scenarios run to their end under it; the
+  end states that differ from camapp 1's are read to their causes in `docs/hle-gaps/4.3.md` 4.3.24 to 4.3.30. Its LV and
+  eye-sensor switch is the firmware's own output change (the application stops the histogram and sends the GUI 131, the
+  GUI's output change sends TRA 588, CapIod opens the device; no OPEN, H-RESEND or H-CONNECT of the lab's), after which
+  the EVF's OSD planes are at level 101 (PLANC `0xca`), drawn under camapp 3's A-EVFLEVEL-1 (the level as the OSD's own
+  brightness, I; `docs/hle-gaps/4.3.md` 4.3.29). The AF module's event service SERV_MAIN runs from the bring-up
+  (H-SERVSTART, 4.3.31; on E146 and E147 too, 4.3.42), so a session takes more than four full shots (eight checked;
+  before it, the fifth stopped on its full queue). The mode dial's Movie runs on it with the audio port's RX recording
+  silence (A-AUDIO-2, `docs/hle-gaps/4.1.md` 4.1.26; before, it stopped at the RX open, 4.1.25); a movie recording on
+  the route is not read. With the Player's `camapp_play_native` (auto: on with camapp 3 where the body's rules read the
+  play module) the play module runs natively too (H-PLAYSTART, `src/lab/playmod.mjs`; S-PLAYSEQ, S-PLAYCOMP and
+  S-PLAYVIEW not installed): PLAY loads and parses the picture and shows its view, decoded by the firmware's own request
+  on the model of the image library's pipeline block and JPEG codec (S-IMGPIPE, `src/dev/imgpipe.mjs`: the lab's
+  baseline decoder, the scaling under A-IMGPIPE-2, the time A-IMGPIPE-1), the lab's stream carrying the firmware's own
+  Huffman tables (A-JPEGDHT-1); a request with a pre-reduction (INFO's detail view) runs on the block's reduction unit,
+  its samples averaged per block under A-IMGPIPE-8 (`docs/hle-gaps/4.1.md` 4.1.45), at the request's x (A-IMGPIPE-9),
+  and a file above 256 KB is decoded in the parts the play module loads (A-IMGPIPE-10, 4.1.51), and that view draws its
+  four histograms (Y, R, G, B) from the VSC unit's bins over the decoded view (`docs/hle-gaps/4.8.md` 4.8.11, 4.8.13,
+  `docs/hle-gaps/4.2.md` 4.2.7); its clipped areas blink orange and blue on E143, E146 and E147 (A-HILIGHT-2,
+  `docs/hle-gaps/4.2.md` 4.2.10). The main dial's enlarged view, its navigator and the arrows run on the same block from
+  the view decode's work buffer (A-IMGPIPE-14, A-IMGPIPE-15, `docs/hle-gaps/4.8.md` 4.8.40). JPEG Edit's Resize saves a
+  new file, encoded on the same block (A-IMGPIPE-11 to -13, `docs/hle-gaps/4.3.md` 4.3.62), and so do Trim and Aspect
+  (4.3.69) and Black & White, Sepia and Saturation where the picture's width is a multiple of 16 and its height of 8, as
+  the lab's 4:3 picture's are (A-IMGPIPE-18, A-IMGPIPE-19, `docs/hle-gaps/4.8.md` 4.8.42). The wizard's Rotate and a
+  picture with an Orientation are drawn turned by the block's output direction (A-IMGPIPE-16, -17, 4.8.41).
+- The mode dial shows each position by the firmware's name for it: UI_IN's dial table gives the position's mode code and
+  the build names the codes (fact `mode_dial`, `src/fw/facts.mjs` modeDial), so E143's positions 0..9 are S, M, B,
+  C1..C4 (MY_MODE1..4), Movie, P and A (`docs/om1-input-spec.md` section 2). A session starts with the dial at P, the
+  mode its start takes from the store. The application takes each change and the settings store changes mode natively,
+  so the shooting screen shows the position's mode: P, A, S, M and B with their exposure readouts, P marked C1..C4 (the
+  custom banks, on the blank store P with RAW), the movie screen at Movie; OK and the menus work away from P too. On the
+  bodies outside the E143 family a change may ask the strobe's charge task to charge and waits for it, so the lab starts
+  that task (H-STBCHARGE, `docs/model-survey.md` finding 172). The mode changes also need the store's own module init,
+  which the lab runs between the registry bootstrap and the DB init (H-STOREINIT; without it a change committed 0 into
+  most settings, `docs/om1-settings-spec.md` section 2.2). The page's arrows and PageUp / PageDown step the dial,
+  wrapping (the body's ends are not known); a click on its ring picks a position.
 - The OM-3's creative dial (E147; control `creative_dial`, the page's key Y) is UI_IN's position switch `0x1906`, one
   bit per position. `{"type": "switch", "id": "creative_dial", "value": K}` turns it to position K (0..4), `"step": N`
   turns it N positions on, wrapping, and a key press one on. Each turn sets the picture-mode family, setting 897
@@ -483,9 +566,15 @@ information, S2 the capture display and the rec view. What runs below it is stoo
   decimal digits: an empty or other value is refused, not taken as 0) starts it at K, which the start reads (position 3
   starts with 899). A power-on after the power lever's off starts it where it was turned (3 stays 3, family 899; the
   status's `carried`), as the kept state's paragraph above says; a restart starts it at 1 or K again. The status gives
-  the position (`creative_dial`) and the labels (`creative_dial_positions`). Other bodies have no such dial in the lab:
-  E143's tables lack the code, and the input is refused with that reason; E122's tables hold it, and there it is only
-  decoded (what each position selects is not read).
+  the position (`creative_dial`) and the labels (`creative_dial_positions`). The PEN-F (E122) has the dial too: its
+  positions are MONO, COLOR, NEUTRAL, ART and CRT and set setting 906 to 976, 910, 907, 908 and 909 (X,
+  `test/test_cdial.mjs`; `docs/model-survey.md` finding 174); a turn while one of their pages is open is acted on when
+  the page closes. On other bodies the tables lack the code, and the input is refused with that reason.
+- The PEN-F's exposure compensation dial (E122; control `comp_dial`) is UI_IN's position switch `0x1905` with 19
+  positions, +3.0 EV at 0 to -3.0 EV at 18 in thirds: `{"type": "switch", "id": "comp_dial", "value": K}`, `"step": N`,
+  or `switch:comp_dial=K` in `bin/session.mjs`. A session starts at 9, 0 EV; the status gives `comp_dial` and
+  `comp_dial_positions`, and a power-on after the power lever's off starts it where it was (X,
+  `test/test_compdial.mjs`).
 - The OM-3's still / movie switch (E147) is UI_IN's position switch `0x1909` on three bits. At its positions 0 and 1 the
   application reads its movie mode (setting 44, `MODE_MOVIE`, which E143 sets at the mode dial's Movie) and gives the
   shooting sequence no release keys; at 2 it reads stills. E147's sessions start it at 2 (`src/fw/models.mjs`
@@ -526,22 +615,24 @@ information, S2 the capture display and the rec view. What runs below it is stoo
   name) are wired on E134, whose joystick decoder has two multi-selectors, and refused with the reason elsewhere (E139's
   has one). They post their codes; at the start the application's vertical lock drops them (setting 15266 = 1, 4.7.49).
   On E134 and E139 `js_press` and `js_left` post theirs and move the AF target (H-JSINIT).
-- REC records with the mode dial at Movie (position 7) once the LLPSW firmware key is released (with the native lens
-  it reads released from the start: the lens is locked on the mount, and pressing it detaches the lens); while it
-  records, the GUI shows its movie recording screen (the card, a red REC mark with the recording's time, the time left
-  (going down on E143, S-MOVLEFT), the movie mode, shutter, aperture and a blinking ISO).
+- REC records with the mode dial at Movie (position 7) once the LLPSW firmware key is released (with the native lens it
+  reads released from the start: the lens is locked on the mount, and pressing it detaches the lens); while it records,
+  the GUI shows its movie recording screen (the card, a red REC mark with the recording's time, the time left (going
+  down on E143, E146 and E147, S-MOVLEFT), the movie mode, shutter, aperture and a blinking ISO).
 - OK opens the Super Control Panel, MENU the menu (the live view stops behind it, S-THROUGH; closing it skips the
   settings' flash save, S-SETSAVE; on every other ported body too since 2026-11-02, its pages navigated natively,
-  `docs/model-survey.md` findings 66 to 68), PLAY playback (the pictures taken, newest first, through S-PLAYSEQ, S-PLAYCOMP and
-  S-PLAYVIEW; left and right move between them, INFO shows the detail view, PLAY or S1 returns; "No Picture" before
-  any; since 2026-11-11 Delete erases the picture shown by the firmware's own attribute and object delete, H-OBJDEL,
-  on the bodies of `test/test_erase.mjs` ERASE_NATIVE, S-CARD setting the first slot's media status OK and
-  S-PLAYCOMP's isProtect answering the picture's lock, S-PLAYVIEW released after the last, `docs/model-survey.md`
-  findings 137 to 140; since 2026-11-16 on E143, E146, E147 and E148 the playback menu's Erase All erases every picture but the locked
-  ones through the media control's command 3, the picture file API's erase all and the DCF edit's ALL_DELETE,
-  S-MDACTRL's erase all, `test/test_eraseall.mjs`, `docs/hle-gaps/4.8.md` 4.8.15),
-  and LV or the eye sensor switches to the EVF with the application re-entering the screen (S-OUTDISP). The
-  application creates the GUI itself (H-GUIBYAPP), so the EVF shows its information and bottom bar in every frame.
+  `docs/model-survey.md` findings 66 to 68), PLAY playback (the pictures taken, newest first, through S-PLAYSEQ,
+  S-PLAYCOMP and S-PLAYVIEW; left and right move between them, INFO shows the detail view, PLAY or S1 returns; "No
+  Picture" before any; since 2026-11-11 Delete erases the picture shown by the firmware's own attribute and object
+  delete, H-OBJDEL, on the bodies of `test/test_erase.mjs` ERASE_NATIVE, S-CARD setting the first slot's media status OK
+  and S-PLAYCOMP's isProtect answering the picture's lock, S-PLAYVIEW released after the last, `docs/model-survey.md`
+  findings 137 to 140; S1 and S2 after playback take the next picture on all of them, S-SEQSTANDBY at
+  endShootingService's gate, `test/test_shotplay.mjs`, finding 171; since 2026-11-16 on E143, E146, E147 and E148 the
+  playback menu's Erase All erases every picture but the locked ones through the media control's command 3, the picture
+  file API's erase all and the DCF edit's ALL_DELETE, S-MDACTRL's erase all, `test/test_eraseall.mjs`,
+  `docs/hle-gaps/4.8.md` 4.8.15), and LV or the eye sensor switches to the EVF with the application re-entering the
+  screen (S-OUTDISP). The application creates the GUI itself (H-GUIBYAPP), so the EVF shows its information and bottom
+  bar in every frame.
 
 ## Run
 
@@ -610,11 +701,12 @@ node emu/bin/play.mjs --cpu3 native              # CPU 3 on a third core beside 
                                                  # S-CPU3, S-DISPFRAME and S-MDETDL): its kernel and idle loop,
                                                  # DISP_FRAME and MDET's tasks on it (docs/hle-gaps/4.6.md 4.6.13,
                                                  # 4.6.15)
-node emu/bin/play.mjs --cpu1 native              # CPU 1 on a further core beside CPU 2 and CPU 3 (default on E143
-                                                 # via --cpu1 auto when CPU 2 is native; --cpu1 stand-in leaves it
-                                                 # out): its kernel and idle loop, segment 8's step, its boot-stage
-                                                 # tasks, the A53's power manager (A53 off) and the AV middleware
-                                                 # init with its tasks waiting (docs/hle-gaps/4.6.md 4.6.16, 4.6.17)
+node emu/bin/play.mjs --cpu1 native              # CPU 1 on a further core beside CPU 2 and CPU 3 (default on E143,
+                                                 # E146 and E147 via --cpu1 auto when CPU 2 is native; --cpu1
+                                                 # stand-in leaves it out): its kernel and idle loop, segment 8's
+                                                 # step, its boot-stage tasks, the A53's power manager (A53 off)
+                                                 # and the AV middleware init with its tasks waiting
+                                                 # (docs/hle-gaps/4.6.md 4.6.16, 4.6.17, 4.6.27)
 node emu/bin/play.mjs --time lab                 # the lab clock alone; machine-owned time is the default since
                                                  # 2026-12-03 (src/dev/sched.mjs): every core's instructions move
                                                  # the lab clock, --insn-ns NS each (2 by default, A-INSNTIME); the
@@ -632,9 +724,9 @@ sh emu/play.sh --nvram off                       # a blank camera at each start 
                                                  # clock kept in ~/.om-emu/nvram-<model>.json are left alone
 OM_EMU_NVRAM=/tmp/cam.json sh emu/play.sh        # keep the settings and the clock in another file (S-NVRAM; the
                                                  # default is ~/.om-emu/nvram-<model>.json)
-OM_EMU_CARD=emu/out/card/E143.omsd sh emu/play.sh   # keep the card between sessions (E143): formatted once, the
-                                                 # pictures' files stay on it (src/lab/sdcard.mjs cardImage)
-OM_EMU_CARD_SIZE=64 sh emu/play.sh               # a blank 64 GiB SDXC card in place of the 8 GiB SDHC one, formatted
+OM_EMU_CARD=emu/out/card/E143.omsd sh emu/play.sh   # keep the card in another file (the default is
+                                                 # ~/.om-emu/card-<model>.omsd; --card off for a blank one)
+OM_EMU_CARD_SIZE=64 sh emu/play.sh --card off    # a blank 64 GiB SDXC card in place of the 8 GiB SDHC one, formatted
                                                  # exFAT by the firmware (docs/hle-gaps/4.8.md 4.8.6)
 OM_EMU_CARD2=emu/out/card/E143-2.omsd sh emu/play.sh   # a card in the second slot too (E143, E146), kept in a file
                                                  # of its own; without it the second slot is empty (4.8.12)
@@ -660,6 +752,7 @@ node emu/bin/modelcheck.mjs [MODEL ...]          # the ported models' smoke test
 node emu/bin/modelcheck.mjs --card-size 64       # the same with a blank 64 GiB SDXC card on each native card
 node emu/bin/modelcheck.mjs --patch FILE E147     # the same path on one model's patched firmware (implies --no-port)
 node emu/bin/port.mjs all                        # re-port every model after a change to the rules, src/lab or overrides
+node emu/test/test_portgate.mjs                  # which E143 addresses a port run is missing for, on which bodies (1 s)
 node emu/bin/port.mjs prune                      # the map cache (emu/out/port-cache, OM_PORT_CACHE) down to the newest
                                                  # OM_PORT_CACHE_KEEP (2) maps and memos of each name; port runs do the
                                                  # same for the names they write
@@ -1073,11 +1166,11 @@ value by the settings getter, run as `call` runs it (so also at a debug stop):
 
 The ids are per body (E143's 897 is `MODE_COLORTONE_DIAL_NEUTRAL`): a name is resolved in the run's body's table only,
 and one it lacks answers `BadRequest`; an id no name is known for answers with `name` null, and a name whose id the
-firmware's own list does not fix (`MODE_LANGUAGE`) is refused with that reason (4.6.24). The bodies whose block 2
-holds no such table (E120, E140, E142, E145) take ids only, and so does the browser
-player booted from its cache (below). Checked (X, `test/test_setnames.mjs`, on E143, E146 and E147): `MODE_MOVIE` is 44 and
-reads as `GET:44` does, on E147 the still / movie switch moves it with `MODE_ACTION_DIAL`, an unknown name and a
-malformed request are refused.
+firmware's own list does not fix (`MODE_LANGUAGE`) is refused with that reason (4.6.24); E130 and E133 hold no list, and
+their names have an id only where their own tables confirm it (4.6.28). The bodies whose block 2 holds no such table
+(E120, E140, E142, E145) take ids only, and so does the browser player booted from its cache (below). Checked (X,
+`test/test_setnames.mjs`, on E143, E146 and E147): `MODE_MOVIE` is 44 and reads as `GET:44` does, on E147 the still /
+movie switch moves it with `MODE_ACTION_DIAL`, an unknown name and a malformed request are refused.
 
 **Setting names in the browser player (2026-12-14).** The Worker reads block 2 from the `.BIN` the page was given, at
 the boot, after `src/fw/labfw.mjs` has checked the same file's main code block against the model's digest
@@ -1195,22 +1288,21 @@ out unnoticed. Every caduceus-om3 release from v0.16 to v0.40.2 is taken as publ
 `OM_CADUCEUS` names a checkout of theirs (Tests).
 
 A file may also be the release `edits.json` of caduceus-ep7 (cakelesscoder/caduceus-ep7, Apache-2.0: film-look patches
-for the PEN E-P7, E142 1.1, whose stock `.BIN` is the one om-emu pins): `{components: ["0x100", "0x101"], edits:
-[{kind, addr, expect, new, why?, source?}, ...], ...}`. `kind` is the container component an edit targets, by its
-block head's type (the `.OE.<type>.` of an unpacked block's name: `0x100` the main code block, `0x101` E142's resource
-block, its OSD data); `addr` is a run-time address of the main code block (its offset the address less the model's
-image base) or `"off:0x..."`, an offset into the component's body; `expect` and `new` are hex of one length. The
-`expect` bytes are the patches' old bytes, so every one is checked against the stock block and a mismatch is refused
-naming the edit and its address (`edits.json edit 0 (0x603537f0): old bytes differ ...`); an edit whose kind is not in
-`components`, a run-time address on another component than `0x100`, a component the lab does not load and an edit
-field besides the six are refused too. The file's other top-level fields (their builder's record: sources, labels,
-symbols, per-feature tables) are not read. Edits to the resource block patch the bytes the lab draws from, and the
-summary gives each patched block's count of changed runs (`ranges`) next to its patches; the audits keep reading the
-main block's runs. v0.34a is taken as published on E142: 531 edits (498 main, 33 OSD), 155353 bytes changed, the count
-its `build.json` gives (X, 2026-11-22). `test/test_ep7edits.mjs` checks it when the release's files are at
-`~/.om-emu/thirdparty/caduceus-ep7/v0.34a/` (`OM_THIRDPARTY` for another root; they publish no release asset, so the
-files come from the tag's `releases/v0.34a/` and are pinned by sha256 in the test; without them that part prints
-SKIPPED).
+for the PEN E-P7, E142 1.1, whose stock `.BIN` is the one om-emu pins): `{components: ["0x100", "0x101"], edits: [{kind,
+addr, expect, new, why?, source?}, ...], ...}`. `kind` is the container component an edit targets, by its block head's
+type (the `.OE.<type>.` of an unpacked block's name: `0x100` the main code block, `0x101` E142's resource block, its OSD
+data); `addr` is a run-time address of the main code block (its offset the address less the model's image base) or
+`"off:0x..."`, an offset into the component's body; `expect` and `new` are hex of one length. The `expect` bytes are the
+patches' old bytes, so every one is checked against the stock block and a mismatch is refused naming the edit and its
+address (`edits.json edit 0 (0x603537f0): old bytes differ ...`); an edit whose kind is not in `components`, a run-time
+address on another component than `0x100`, a component the lab does not load and an edit field besides the six are
+refused too. The file's other top-level fields (their builder's record: sources, labels, symbols, per-feature tables)
+are not read. Edits to the resource block patch the bytes the lab draws from, and the summary gives each patched block's
+count of changed runs (`ranges`) next to its patches; the audits keep reading the main block's runs. v0.34a is taken as
+published on E142: 531 edits (498 main, 33 OSD), 155353 bytes changed, the count its `build.json` gives (X, 2026-11-22).
+`test/test_ep7edits.mjs` checks it when the release's files are at `~/.om-emu/thirdparty/caduceus-ep7/v0.34a/`
+(`OM_THIRDPARTY` for another root; they publish no release asset, so the files come from the tag's `releases/v0.34a/`
+and are pinned by sha256 in the test; without them that part is NOT RUN).
 
 A file may also be an E-M1 III Mod Builder pack, the `builder/mods.json` of dfeldt91-blip/E-M1-Miii (third-party mods
 for the E-M1 Mark III on 1.6, which is the release the lab runs as E139; that repository has no licence, so only the
@@ -1252,13 +1344,14 @@ page shows it as a red line under the status bar; session.json has it as `patch`
 `args`, so a `--replay` of a patched session needs `--patch` again: without it play.mjs refuses the replay, exit 1
 before the server starts, rather than run its inputs on the stock blocks; a session.jsonl records no patch);
 debug.mjs's JSON has `patch`, and `--serve`'s `load` without an image loads the patched block (its response's `image`
-is `patched: FILE...`). A play server with `--patch` refuses a model switch, and debug.mjs takes `--patch` neither with
-`--image` nor with `--attach`. The player keeps a patched build's camera state apart from the stock one's: its default
-S-NVRAM file is `~/.om-emu/nvram-<model>-<the first 8 hex digits of the patched main block's sha256>.json`, and the
-start line says it is the patched build's own; `--nvram FILE` (or `OM_EMU_NVRAM`) is used as given. The browser
-player's Patch option does the same in OPFS: the patched build keeps its document under `nvram-<model>-<8 hex>`, not
-the stock `nvram-<model>` (`web/opfs.mjs nvramDir`; `GET /api/session`'s `nvram` names the directory and that it is
-the patched build's own), and "Forget the kept settings" removes the stock build's and every patched build's.
+is `patched: FILE...`). A play server with `--patch` or `--card-put` refuses a model switch, and debug.mjs takes
+`--patch` neither with `--image` nor with `--attach`. The player keeps a patched build's camera state apart from the
+stock one's: its default S-NVRAM file is `~/.om-emu/nvram-<model>-<the first 8 hex digits of the patched main block's
+sha256>.json`, and the start line says it is the patched build's own; `--nvram FILE` (or `OM_EMU_NVRAM`) is used as
+given. The browser player's Patch option does the same in OPFS: the patched build keeps its document under
+`nvram-<model>-<8 hex>`, not the stock `nvram-<model>` (`web/opfs.mjs nvramDir`; `GET /api/session`'s `nvram` names the
+directory and that it is the patched build's own), and "Forget the kept settings" removes the stock build's and every
+patched build's.
 
 The lab's ports, facts and hooks were written against the stock block, so a session on patched firmware checks where
 they meet the bytes the overlay changed (`src/lab/patchaudit.mjs`; for a code address "on patched bytes" means its
@@ -1311,24 +1404,24 @@ name a 32-bit word: the section loader's end words, `sections.ends`):
 The patch files are the user's: none is committed here, and the tests write their own (`test/test_patch.mjs`).
 
 A patched run also runs in the loaded-ranges mode by default (`--loaded auto|on|off` on the three tools; `auto` is on
-with `--patch` or `--main` on a body whose section loader `src/fw/facts.mjs` reads, E143, E146 and E147, and off otherwise; the
-browser's Patch option takes `auto`). The boot copies the main block to DRAM section by section, each only up to the
-value of its end word, plus the reset head's own copies; the lab maps the whole block. In this mode what the boot does
-not load holds `0xA5` (S-STALERAM, `emu/FIDELITY-NOTES.md` 4.8), and code run there stops the session with the section,
-its loaded end and its end word named (`FirmwareError: pc ... runs code the boot does not load: ...`), as on the camera
-such code runs on stale RAM. The ranges no copy the lab reads is shown to load are filled and guarded the same way,
-with their own words (`... runs code the boot is not shown to load (?): ...`, naming the head copy that bounds the
-range): the head's range from the end of its first copy to section 1's start (E147 `0x60129000..0x60134000`, where
-caduceus-om3's slider build once put its code) and the piece of section 1's gap up to an end the head stores and never
-loads (E147 `0x603a2bd4..0x603a3804`). The boot stage before the main block's, which puts the head below its first
-copy in place, is not read; stock firmware runs nothing and reads nothing there (`emu/FIDELITY-NOTES.md` 4.8). Raise the section's end word (it is the immediate of the end switch's case; E147's section
-6: `0x60045e9c`) in the same patch to load more; the lab reads the ends from the patched image. The flash view
-(`0x50000000 +` offset) keeps every patched byte. Each session also sets the section loader's copied mask, one bit per
-section (S-SECLOADED, `emu/FIDELITY-NOTES.md` 7.17), as the loader would after its copies: patched code that tests it
-(caduceus-om3's half-press gate; caduceus-ep7's SD loader on E142) needs no poke. That mask is set on E125, E130, E133,
-E137, E140 and E142 too, whose loader the lab reads but whose reset head copies it does not, so the loaded-ranges mode
-stays off there. Neither models the boot's order: every section is in place from the
-reset (7.18).
+with `--patch` or `--main` on a body whose section loader `src/fw/facts.mjs` reads, E143, E146, E147, E125, E130, E133,
+E137, E140 and E142, and off otherwise, `on` being refused by name there; the browser's Patch option takes `auto`). The
+boot copies the main block to DRAM section by section, each only up to the value of its end word, plus the reset head's
+own copies; the lab maps the whole block. In this mode what the boot does not load holds `0xA5` (S-STALERAM,
+`emu/FIDELITY-NOTES.md` 4.8), and code run there stops the session with the section, its loaded end and its end word
+named (`FirmwareError: pc ... runs code the boot does not load: ...`), as on the camera such code runs on stale RAM. The
+ranges no copy the lab reads is shown to load are filled and guarded the same way, with their own words (`... runs code
+the boot is not shown to load (?): ...`, naming the head copy that bounds the range): the head's range from the end of
+its first copy to section 1's start (E147 `0x60129000..0x60134000`, where caduceus-om3's slider build once put its code)
+and the piece of section 1's gap up to an end the head stores and never loads (E147 `0x603a2bd4..0x603a3804`). The boot
+stage before the main block's, which puts the head below its first copy in place, is not read; stock firmware runs
+nothing and reads nothing there (`emu/FIDELITY-NOTES.md` 4.8). Raise the section's end word (it is the immediate of the
+end switch's case; E147's section 6: `0x60045e9c`) in the same patch to load more; the lab reads the ends from the
+patched image. The flash view (`0x50000000 +` offset) keeps every patched byte. Each session also sets the section
+loader's copied mask, one bit per section (S-SECLOADED, `emu/FIDELITY-NOTES.md` 7.17), as the loader would after its
+copies: patched code that tests it (caduceus-om3's half-press gate; caduceus-ep7's SD loader on E142) needs no poke.
+That mask is set on all nine bodies of the loaded-ranges mode. Neither models the boot's order: every section is in
+place from the reset (7.18).
 
 `--sec-ready` (on `play.mjs`, `nav.mjs` and `session.mjs`, with `--patch` or `--main`, on E143, E146 and E147; off by
 default, and without it nothing changes) audits a patch against that order instead (`src/lab/secready.mjs`,
@@ -1398,15 +1491,13 @@ modified firmware and that the lab otherwise runs as asked (caduceus-ep7's safet
 
 Each site is a finding `{class, site, disasm, addr, ...}` (the class above, the accessing instruction's run-time pc and
 its code notation, the address, then the size, the value, MDR as `ret` and a count; `sec_ready`'s shape), listed in
-`findings` under `strict` in the session summary and the play status, beside
-`patch_audit`, and as one `strict:` line on stderr at the end of a scripted run. At most 256 sites are kept per class;
-more are counted as `dropped`. The run goes on after a report (but
-not after a misaligned access's fault). Stock firmware's own sites are counted as `allowed`, not listed: the
-allowlist `src/fw/strict-allow.mjs`, per model, measured from stock sessions on E143, E147 and E142 (in-place
-statics the reset head copies on E143 and E147, and one table setter on all three; `emu/FIDELITY-NOTES.md` 7.21). A
-site on bytes the patch changed is listed even when the allowlist names it. A stock site that no measured session
-reaches would be listed too, and on other bodies nothing is allowed. Off, the default, it costs nothing: no page
-leaves the memory's fast paths.
+`findings` under `strict` in the session summary and the play status, beside `patch_audit`, and as one `strict:` line on
+stderr at the end of a scripted run. At most 256 sites are kept per class; more are counted as `dropped`. The run goes
+on after a report (but not after a misaligned access's fault). Stock firmware's own sites are counted as `allowed`, not
+listed: the allowlist is read from the stock image by rule on every body (`src/fw/strict-allow.mjs`: the OSD palette
+setter, one menu page's list, the E143 family's in-place `.data`; `emu/FIDELITY-NOTES.md` 7.21). A site on bytes the
+patch changed is listed even when a rule names it. A stock site that no rule names and no measured session reaches would
+be listed too. Off, the default, it costs nothing: no page leaves the memory's fast paths.
 
 ### CPU strictness faults
 
@@ -1414,6 +1505,7 @@ leaves the memory's fast paths.
 node emu/bin/session.mjs --model E143 'wait:1500 s1'                       # lenient, the default: the summary's cpu_faults and a cpu-faults: line
 node emu/bin/play.mjs --cpu-faults strict                                   # stop at each, as before 2026-12-02
 node emu/bin/debug.mjs --entry ADDR --cpu-faults lenient                    # debug.mjs stays strict unless told
+node emu/bin/session.mjs --model E143 --cpu-faults report ...               # lenient, and a trap's error ends with the firmware's own NMI report
 ```
 
 Where the firmware reads an undefined flag, touches PSW inside its write window, sets a reserved PSW bit, divides by 0
@@ -1432,16 +1524,22 @@ the two memory-map cases): `bin/debug.mjs` and `bin/ustart.mjs`'s start probe de
 that test the faults pin it (check_isa's vectors, check_irq, check_perf's stepped runs and P10a, test_vectors,
 test_core's lockstep and bsch flags, and a few probes and controls whose record is a firmware stop).
 
+`--cpu-faults report` (`bin/session.mjs`, `bin/play.mjs`) is lenient, and where the CPU still stops at an unmapped or
+misaligned access or an unknown opcode the error ends with what the firmware's own NMI handler prints: the pc, the
+registers, the task and the error's class (S-NMIREPORT, `emu/FIDELITY-NOTES.md` 8.4).
+
 ## The card's files
 
 A modified firmware that reads files from the card (its settings, its tables) needs them there before it starts, and
-what it writes is read back after. `bin/card.mjs` does both on a saved card (`.omsd`, the file `OM_EMU_CARD` keeps):
+what it writes is read back after. `bin/card.mjs` does both on a saved card (`.omsd`: the player's kept card, or the
+file `--card` or `OM_EMU_CARD` names):
 
 ```sh
 node emu/bin/card.mjs new CARD.omsd [--model CODE] [--size GiB] [--force]   # a blank card the firmware formats
 node emu/bin/card.mjs ls CARD.omsd [PATH] [--recursive]
 node emu/bin/card.mjs get CARD.omsd OM3MOD/CADLOG.TXT log.txt              # LOCAL '-' for stdout
 node emu/bin/card.mjs put CARD.omsd looks.bin OM3MOD/LOOKS.BIN [--stamp now|YYYY-MM-DDTHH:MM:SS]
+node emu/bin/card.mjs put CARD.omsd photo.jpg DCIM/100OMSYS/P1010002.JPG --photo --stamp now   # a JPEG for playback
 node emu/bin/card.mjs mkdir CARD.omsd A/B
 node emu/bin/card.mjs rm CARD.omsd OM3MOD/DEBUG.TXT
 ```
@@ -1464,12 +1562,16 @@ card then as it was and no temporary file left); 2 a usage error. The readers co
 (ECMAScript's case-insensitive rule: no character folds into two, nor a non-ASCII one into ASCII), so `get` and `ls`
 of `straße.txt` do not find `STRASSE.TXT` either.
 
-`--card-put DOS/PATH=LOCAL` (repeatable) on `bin/play.mjs` puts LOCAL's bytes on the card `OM_EMU_CARD` keeps at the
-first session's start, before the firmware's insertion mounts it; the files are checked on a copy before the server
-starts (exit 1 with the reason: no `OM_EMU_CARD`, a blank or missing card, a name refused), and the card is saved with
-them when the session closes. Other node tools get the same from `src/lab/cardfs.mjs`: `withCardFiles(env.card, [{path,
-bytes}])` wraps a session's card so the files are put at its first open, and `cardPut(card, files)` puts them on a card
-object (`src/lab/sdcard.mjs`) directly.
+`--photo` writes the Exif header the camera's playback asks for before a plain JPEG (4:2:2 or 4:2:0, baseline, the
+standard Huffman tables; `jpegtran in.jpg > out.jpg` makes one of most others); a JPEG the camera would not show in full
+is refused (`host/photo.mjs`, `docs/hle-gaps/4.8.md` 4.8.43).
+
+`--card-put DOS/PATH=LOCAL` (repeatable) on `bin/play.mjs` puts LOCAL's bytes on the kept card (`--card`, `OM_EMU_CARD`,
+or the model's own) at the first session's start, before the firmware's insertion mounts it; the files are checked on a
+copy before the server starts (exit 1 with the reason: no kept card, a blank or missing card, a name refused), and the
+card is saved with them once at rest. Other node tools get the same from `src/lab/cardfs.mjs`: `withCardFiles(env.card,
+[{path, bytes}])` wraps a session's card so the files are put at its first open, and `cardPut(card, files)` puts them on
+a card object (`src/lab/sdcard.mjs`) directly.
 
 Checked (`test/test_cardfs.mjs`): the writer's volumes read back by `refs/` with their bytes and consistent by the
 readers' checks (`FatVolume.check`: the chains, no cluster taken twice or lost, the FAT's copies alike, FSInfo's free
@@ -1499,45 +1601,57 @@ node emu/bin/session.mjs --model E147 --patch patch.json --card card.omsd --card
 node emu/bin/session.mjs --main main.bin --loaded off ...      # --main, --loaded as play's (Patch overlays)
 ```
 
-Options: `--model`, `--patch FILE...` or `--main FILE`, `--loaded auto|on|off`, `--sec-ready`, `--creative-dial K`, `--held KEY`, `--a15 auto|off|on`
-(A15's guard: `auto`, the default, assumes A15 under play's bracket guard, `on` always, `off` never, so a composite that
-needs it is not published) and `--device tft|evf` (the display shown at the start; the `eye` and `lv` tokens and
-`switch:eye=1|0` switch it later) as on `bin/play.mjs`, and `--rotate auto|off|on` (PER_ROTATE natively, H-ROTINIT, auto by default: on where the body has it; the
-`tilt:roll=R[,pitch=P]` token tilts the body in degrees, play's tilt input). `--irq any` as on `bin/play.mjs` (the default and the only choice: interrupts at every instruction boundary PSW allows). `--time machine|lab` (`machine` by default since 2026-12-03; `lab` the lab clock alone): `machine` makes the
-machine own simulated time (`src/dev/sched.mjs`, `docs/om1-intc-timer-spec.md` section 6): every instruction of every
-core moves the lab clock by `--insn-ns NS` (2 by default, A-INSNTIME, not measured; A-CORETIME), the timer units and the
-other cores' wakes run on the device event scheduler (A-COREWAKE), and the summary's `time` gives the instructions
-counted (`per` core), their lab time, the events fired and the wakes; session.json's args record it, and play's
-`--replay` of such a log needs the same `--time` again (refused otherwise), and replays its inputs at exactly their logged lab times (H-LABWAIT). `--strict on|off` (absent: `OM_STRICT`) reports the strict
-classes (Patch overlays, Strict mode) under the summary's `strict`. `--osd-errors fail|report`: a step in which the OSD engine
-refused a picture fails (`fail`, the default on E143, E146 and E147) or only lists the refusals (`report`, the default
-on the other bodies, below). `--card FILE` is the card in the first slot, kept in FILE as play's `OM_EMU_CARD` keeps it:
-**the file is written back in place** at each session's end if the firmware wrote to it (copy it first to keep the
-original); without `--card` a blank card in memory that the firmware formats at the first start and that stays in the
-slot for the whole run. `--no-card` starts with the first slot empty (the card, `--card`'s or the blank one, out of the
-slot until `card:in`), a power-on without a card. `--card-put DOS/PATH=LOCAL` (repeatable, needs `--card`) puts files on
-that card before the first session mounts it, checked on a copy first as play's; `--card-get DOS/PATH=LOCAL`
-(repeatable) copies files off at the end. `--nvram off|FILE` is **off by default**, unlike play's: a scripted
-verification starts from a blank camera (S-SETSAVE) unless it names a file, where the camera's settings and clock are
-then kept between sessions and runs (S-NVRAM; a file of another model is refused). `--settle MS` (default 600) is the
-lab time after a press, a dial step or a switch. `--out DIR` gets each session's log (`session-N.json`, `.jsonl`,
-`.nvram.json`, `.card.json` when the first slot is empty at its start, `.carried.json` after `power:off`, the forms
-`--replay` reads), and the relative paths of the tokens resolve against it. `--script FILE` (repeatable) gives tokens
-before those of the command line. Each script line and each argument is split at white space; a double-quoted part keeps
-its spaces (`expect:exif:DCIM/100OMSYS/*.JPG:ImageDescription~"FILM 1"`), and `#` at a token's start comments out the
-rest of the line.
+Options: `--model`, `--patch FILE...` or `--main FILE`, `--loaded auto|on|off`, `--sec-ready`, `--creative-dial K`,
+`--held KEY`, `--a15 auto|off|on` (A15's guard: `auto`, the default, assumes A15 under play's bracket guard, `on`
+always, `off` never, so a composite that needs it is not published) and `--device tft|evf` (the display shown at the
+start; the `eye` and `lv` tokens and `switch:eye=1|0` switch it later; a body without an EVF, E142, E133, E145, E129 and
+E132, refuses all of them by name) as on `bin/play.mjs`, and `--rotate auto|off|on` (PER_ROTATE natively, H-ROTINIT,
+auto by default: on where the body has it; the `tilt:roll=R[,pitch=P]` token tilts the body in degrees, play's tilt
+input). `--hdmi off|on` (`off` by default, as on `bin/play.mjs`) gives the session the HDMI port of E143, E146 and E147,
+which the `hdmi:` and `shot:hdmi:` tokens need; on another body `--hdmi on` is a usage error. `--irq any` as on
+`bin/play.mjs` (the default and the only choice: interrupts at every instruction boundary PSW allows). `--time
+machine|lab` (`machine` by default since 2026-12-03; `lab` the lab clock alone): `machine` makes the machine own
+simulated time (`src/dev/sched.mjs`, `docs/om1-intc-timer-spec.md` section 6): every instruction of every core moves the
+lab clock by `--insn-ns NS` (2 by default, A-INSNTIME, not measured; A-CORETIME), the timer units and the other cores'
+wakes run on the device event scheduler (A-COREWAKE), and the summary's `time` gives the instructions counted (`per`
+core), their lab time, the events fired and the wakes; session.json's args record it, and play's `--replay` of such a
+log needs the same `--time` again (refused otherwise), and replays its inputs at exactly their logged lab times
+(H-LABWAIT). `--strict on|off` (absent: `OM_STRICT`) reports the strict classes (Patch overlays, Strict mode) under the
+summary's `strict`. `--osd-errors fail|report`: a step in which the OSD engine refused a picture fails (`fail`, the
+default) or only lists the refusals (`report`, below). `--card FILE` is the card in the first slot, kept in FILE as
+play's `OM_EMU_CARD` keeps it: **the file is written back in place** at each session's end if the firmware wrote to it
+(copy it first to keep the original); without `--card` a blank card in memory that the firmware formats at the first
+start and that stays in the slot for the whole run. `--no-card` starts with the first slot empty (the card, `--card`'s
+or the blank one, out of the slot until `card:in`), a power-on without a card. `--card-put DOS/PATH=LOCAL` (repeatable,
+needs `--card`) puts files on that card before the first session mounts it, checked on a copy first as play's;
+`--card-get DOS/PATH=LOCAL` (repeatable) copies files off at the end. `--nvram off|FILE` is **off by default**, unlike
+play's: a scripted verification starts from a blank camera (S-SETSAVE) unless it names a file, where the camera's
+settings and clock are then kept between sessions and runs (S-NVRAM; a file of another model is refused). `--settle MS`
+(default 600) is the lab time after a press, a dial step or a switch. `--out DIR` gets each session's log
+(`session-N.json`, `.jsonl`, `.nvram.json`, `.card.json` when the first slot is empty at its start, `.carried.json`
+after `power:off`, the forms `--replay` reads), and the relative paths of the tokens resolve against it. `--script FILE`
+(repeatable) gives tokens before those of the command line. Each script line and each argument is split at white space;
+a double-quoted part keeps its spaces (`expect:exif:DCIM/100OMSYS/*.JPG:ImageDescription~"FILM 1"`), and `#` at a
+token's start comments out the rest of the line.
 
 | Token | What it does |
 | --- | --- |
 | `KEY` (a control id: `s1`, `ok`, `menu`, `right`, `play`, ...) | a press: down, 150 ms, up, then the settle (a display control, `lv` or `eye`, switches the display at its down and has no up: its token is the down and the settle, and `KEY:down`, `KEY:up` and `hold:` of it are refused; until 2026-11-14 its token failed, the player dropping the up) (every wait of a step, these and `wait:MS`, goes to the player as `WAIT` inputs of at most 50 ms, the idle player's slice, below) |
 | `KEY:down`, `KEY:up`, `hold:KEY[:MS]` | one edge; or down, MS (2000) ms, up and the settle |
 | `DIAL:+N`, `DIAL:-N` (`main_dial`, `sub_dial`; where the body has them `grip2_main_dial`, `grip2_sub_dial` after `switch:fw_2003=0`, `grip1_sub_dial`, `vmain_dial`, `vsub_dial`) | N detents (1 to 8, the player's cap), then the settle; the step sends the player's dial id (the id without `_dial`) |
-| `switch:ID=V`, `switch:ID+N`, `switch:ID-N` | a switch or position switch set to V, or stepped N positions either way (`creative_dial`, `still_movie`, `mode_dial`, `lever`, ...) |
+| `switch:ID=V`, `switch:ID+N`, `switch:ID-N` | a switch or position switch set to V, or stepped N positions either way (`creative_dial`, `still_movie`, `comp_dial`, `mode_dial`, `lever`, ...) |
+| `touch:X,Y[:MS]` | a tap at the pixel of the display shown: down, MS (150) ms, up, then the settle; a long MS is a long press. The record's `gestures` are the ones HFW made of it (E143: `PRESS`, `CLICK`; after 1200 ms `PRESS`, `LIFTOFF`) |
+| `touch:X,Y-X2,Y2[:MS]` | a drag: down, a move every 50 ms along the line for MS (300) ms, up, then the settle |
+| `touch:down:X,Y`, `touch:move:X,Y`, `touch:up:X,Y` | one edge or move, with no lab time of its own |
+| `scene:on`, `scene:off`, `scene:KEY=VALUE[,KEY=VALUE]` | the scene before the lens (S-SCENE), the page's scene panel: its live view on or off, and its fields (`preset=moving`, `ev=3`, `shutter_s=1/125`, `af_point=X/Y`, `layer.0.speed=2`, `liveview=1`). A `shot:` after `scene:on` is the live view |
+| `usb:plug`, `usb:unplug` | the USB cable (S-USBCABLE; E143, E146, E147). A session starts with it out |
+| `hdmi:plug`, `hdmi:unplug` | the HDMI cable (`--hdmi on`) |
 | `wait:MS`, and play's own tokens `WAIT:MS`, `WAIT_UNTIL:NS`, `EV:...`, `SET:id=v`, `GET:id`, `CLOCK:...`, `XCALL:...`, `WINDOWS[:...]`, `OPEN`, `CLOSE`, `INTC`, `VSC`, `B2`, `EYE`, `STORE` | lab time; play's tokens as play takes them (EV, SET, CLOCK, XCALL, OPEN and CLOSE are harness inputs a camera cannot get: the summary lists them) |
 | `power:off` | the power lever off: the firmware's own power-off, which saves the kept state |
-| `card:out`, `card:in` (`card:out:2`, `card:in:2`; `:1` names the first slot) | the card taken out of the first slot (the second) while the camera runs, or put back: the player's card input (S-MEDIA); a later `restart` keeps the slot as it is, so after `card:out` it is a power-on without a card (its log records the empty slot, `card_out`, which `--replay` restores) |
+| `card:out`, `card:in` (`card:out:2`, `card:in:2`; `:1` names the first slot), `card:in:2:size=GIB` | the card taken out of the first slot (the second) while the camera runs, or put back: the player's card input (S-MEDIA); a later `restart` keeps the slot as it is, so after `card:out` it is a power-on without a card (its log records the empty slot, `card_out`, which `--replay` restores). `card:in:2:size=GIB` puts a new blank card of that size in the second slot when the slot has held none (`card:in:2` alone: 8 GiB) |
 | `restart[:card=FILE]` | a new session in this process on the same `--nvram` file and card (or the card FILE from now on, in the slot); after `power:off` the camera's power-on, the mode dial, creative dial, still / movie switch and (E143) Fn lever where they were (the record's `carried`); without `power:off` before it a battery pull, a fresh start at the idle positions |
 | `shot:FILE.png` | the last published frame of the display shown (`--device`, the eye sensor) as an RGB PNG, the pixels `GET /api/frame` gives; the record's `device` and `size` say which, and its `source` says in words what the picture is (the lab's composite; S-SCENE's drawn scene or black once its live view has been on, no live-view image before, never a sensor image) |
+| `shot:hdmi:FILE.png` | the HDMI output's picture, 1920 x 1080, composed from VSC channel 0 when asked for. It takes no lab time and changes nothing in the session. Fails with the cable out, before the firmware opened the output, or where A15's guard does not let the picture be composed (`--a15`) |
 | `setting:ID`, `setting:NAME` | a setting's value by the getter, with its id and the firmware's name for it (the debug route's `setting` op, The debug API): `setting:44`, `setting:MODE_MOVIE`; the record's `setting` is `{id, name, value, hex, value_name}`. A name is the body's own, read from its firmware; one the body lacks is a usage error before the boot. Play's `GET:` and `SET:` take a name too (`SET:MODE_SLEEP=60`), and their records carry `setting` `{id, name, value, value_name}` |
 | `read:ADDR:LEN`, `call:FN[:d0=..,a0=..,limit=N,space=..]` | the debug route's `read` and `call` ops (The debug API); the call's registers are `d0`..`d3` and `a0`..`a3`, `space=notation\|runtime` says how to read an address outside the image's two ranges; `entry=PC`, `stop=PC` (repeatable) and `frame=MASK/SIZE` make a call into the middle of a function or one that ends at a stop pc; `mdr=V` is `mdr` at the entry (a free `sp` needs the scratch: `call:@FILE`'s `sp`) |
 | `dump:ADDR:LEN:FILE` | LEN bytes (at most 64 MiB) from ADDR into FILE through the route's `read`, 64 KiB at a time; the record has `file`, `addr`, `len`, `sha256`, and for the ranges the boot does not load or is not shown to load under the loaded-ranges mode `unloaded` (`[{lo, hi, kind}]`) and `fill`: their bytes are S-STALERAM's fill, not anything a camera holds. A read that fails fails the step and writes no file |
@@ -1553,6 +1667,19 @@ rest of the line.
 | `break:PC[,PC...]`, `break:mem:ADDR:LEN[:r\|w\|rw]`, `break:off` | stop the firmware where it reaches a pc, or after an access to the range (the route's `break` and stopping `watch`); at a pc a lab hook holds, before the hook answers; CPU 0 only (`PC@1` to `PC@3` is a usage error); `off` disarms every stop |
 | `resume` | at a debug stop: let the firmware go on; its record carries the rest of the step that stopped |
 | `core:N` | native CPU 1, 2 or 3 as it stands (the debug route's `core`): the record's `core` is `{core, active, run, state, regs, status, tasks}`, `active: false` alone where the session stands that CPU in; changes nothing, and runs at a debug stop too |
+
+What the body does not have is a usage error before the boot (exit 2): a pixel off the panel, a body without touch, the
+port or the second slot, a size no card has, a scene field or value the scene refuses. The `scene:` tokens of a script
+are checked in order on a scene of their own by the function the player uses (`applySceneChange`), so
+`scene:layer.2.speed=1` is judged after the `scene:preset=` before it. What depends on the session's state fails the
+step instead (exit 1): a plug with the cable in already, a card into a slot that holds one. The records carry what the
+input left: `gestures`; `scene` `{liveview, preset}`; `usb` `{cable}`; `hdmi` (the status document's `hdmi`); `slot`
+`{slot, present}`.
+
+A step also fails where the firmware asks for the camera's reset, and where one of the camera application's tasks has
+waited 5 s of lab time for an answer that does not come (the record's `app_blocked`: task, name, on, own, since_ns,
+for_ns, return_addresses). A run that ends in such a wait goes on for up to 5 s of lab time to tell
+(`emu/FIDELITY-NOTES.md` 8.4).
 
 **Waits.** The camera application's stand-ins deliver at the end of each Player input (`FIDELITY-NOTES.md` 1.5): the
 DISPLAY and module replies (S-DISPQ, S-MODACK), S-BOOTDONE and the timed callbacks run in `src/lab/play.mjs`
@@ -1586,45 +1713,45 @@ composite's sha256, as the status and the session log give it), then the step's 
 `size`, `file` (card-get, shot), `exif` (exif), `expect` (its kind), `session`, `nvram` and `carried` (restart: the
 stores the new session restored, the controls' positions carried from `power:off` or null), `osd_errors` (the OSD
 engine's refusals in the step, `{NAME: count}`, such as `BMP_TOKEN`: the firmware goes on and that picture is not drawn;
-on E143, E146 and E147 the step fails, unless `--osd-errors report`: a verification should not pass a build whose
-picture the lab could not draw. No stock flow measured on those three has one: X, 2026-11-14, flows of INFO, the Super
-Control Panel, the menus, S1 and S2, playback and the mode dial, 123 steps each, and E147's Picture Mode and creative
-dial, 41 steps: no `osd_errors`. Stock sessions on E118, E120, E125, E129, E130, E132, E133, E137, E140, E142 and E145
-report BMP_LUT refusals at the open, INFO or the menu (X, 2026-11-14), so there the default is `report` and
-`--osd-errors fail` is the choice; the summary's `osd_errors_policy` names the policy in use), `device` (shot), the
-dump's fields (dump), `frame_error` (when the composite's error changes), `armed`, `hooked`, `hooked_breaks`, `hits`,
-`hits_dropped`, `hit_counts`, `stopped` and `resumed` (traces and stops: Traces, breakpoints and watchpoints, below),
-and on a failure `error`. The last line is the summary: `summary: true`, `ok`, `model`, `patch` (the patched line),
-`patch_audit` (`hooks`, `ported`, `unloaded`, `tasks`, as play's status; when no session finished its bring-up, the
-start's `unloaded` with `hooks` and `ported` null, not audited), `stand_ins` (every one any session of the run used),
-`pokes`, `harness_inputs`, `calls`, `card` (the listing at the end), `card_file`, `nvram`, `errors`, `steps`, `failed`
-(`{step, token, message}` or null), `traces` and `ended_at_stop` (below). The human lines go to stderr: the patched
-firmware and the patch audit at the start, the kept state, the card, and last `session.mjs: passed; ...` or
-`session.mjs: FAILED at step N (TOKEN): MESSAGE; ...`, which also says `POKED: n write(s) (...)` or `no poke`. Exit 0
-when every step passed; 1 for a firmware or lab error (a session that stops, an Unported path, a call that faults or
-runs out of budget; with the loaded-ranges mode on, a `call` into code the boot does not load or is not shown to load,
-refused before it runs, and a callee that reaches such code, which stops the session: `UnloadedCode`), an input the
-player refused or dropped, a failed expect, a local file a step cannot write (a `shot`, a `card-get`, a `--card-get`:
-`FILE: cannot write it (CODE)`), or an option refused (a patch, the nvram file, a `--card-put`, an `--out` it cannot
-make); 2 a usage error. A failure ends the run: no step after it runs, and nothing is retried or swallowed.
+the step fails, unless `--osd-errors report`: a verification should not pass a build whose picture the lab could not
+draw. Stock sessions meet none: 8,859 steps over the 19 bodies, X, 2026-12-23, playback's magnified and index views not
+among them; the summary's `osd_errors_policy` names the policy in use), `device` (shot), the dump's fields (dump),
+`frame_error` (when the composite's error changes), `armed`, `hooked`, `hooked_breaks`, `hits`, `hits_dropped`,
+`hit_counts`, `stopped` and `resumed` (traces and stops: Traces, breakpoints and watchpoints, below), and on a failure
+`error`. The last line is the summary: `summary: true`, `ok`, `model`, `patch` (the patched line), `patch_audit`
+(`hooks`, `ported`, `unloaded`, `tasks`, as play's status; when no session finished its bring-up, the start's `unloaded`
+with `hooks` and `ported` null, not audited), `stand_ins` (every one any session of the run used), `pokes`,
+`harness_inputs`, `calls`, `card` (the listing at the end), `card_file`, `nvram`, `errors`, `steps`, `failed` (`{step,
+token, message}` or null), `traces` and `ended_at_stop` (below). The human lines go to stderr: the patched firmware and
+the patch audit at the start, the kept state, the card, and last `session.mjs: passed; ...` or `session.mjs: FAILED at
+step N (TOKEN): MESSAGE; ...`, which also says `POKED: n write(s) (...)` or `no poke`. Exit 0 when every step passed; 1
+for a firmware or lab error (a session that stops, an Unported path, a call that faults or runs out of budget; with the
+loaded-ranges mode on, a `call` into code the boot does not load or is not shown to load, refused before it runs, and a
+callee that reaches such code, which stops the session: `UnloadedCode`), an input the player refused or dropped, a
+failed expect, a local file a step cannot write (a `shot`, a `card-get`, a `--card-get`: `FILE: cannot write it
+(CODE)`), or an option refused (a patch, the nvram file, a `--card-put`, an `--out` it cannot make); 2 a usage error. A
+failure ends the run: no step after it runs, and nothing is retried or swallowed.
 
 **The scripting contract.** Stable, for projects that script om-emu: the module `host/session.mjs` with
 `openSession(options)` (options `model`, `patch`, `main`, `card`, `noCard`, `cardPut`, `cardGet`, `nvram`, `loaded`,
-`creativeDial`, `a15`, `device`, `osdErrors`, `nand`, `settle`, `out`, `tokens`, `say`, `goOn`) and the session's `step(token)`,
-`run(tokens)`, `input(json)`, `status()`, `stopped()` (true when the camera cannot run on: a lab error, or a host error
-inside a call), `summary()` and `close()`; its errors `TokenError` (a usage error) and
-`SessionRefused`; the token grammar above; the fields of the step records and of the summary named above;
+`creativeDial`, `a15`, `device`, `hdmi` (`'off'` or `'on'`), `osdErrors`, `nand`, `settle`, `out`, `tokens`, `say`,
+`goOn`) and the session's `step(token)`, `run(tokens)`, `input(json)`, `status()`, `stopped()` (true when the camera
+cannot run on: a lab error, or a host error inside a call), `summary()` and `close()`; its errors `TokenError` (a usage
+error) and `SessionRefused`; the token grammar above; the fields of the step records and of the summary named above;
 `bin/session.mjs`'s options, output and exit status. `input(json)` takes what `POST /api/input` takes, and the summary
 lists what goes through it as it lists the tokens: a debug `write`, `setReg`, `setRegs` or a `call` with `mem` is a
 poke, a harness token (`EV:`, `SET:`, `CLOCK:`, `XCALL:`, `OPEN`, `CLOSE`) is in `harness_inputs` and a call that ran is
 in `calls`, the last two with `via: "input"`. A field may be added; one named here is not removed or changed in meaning
 without a note here. Notes: from 2026-11-14 a step with `osd_errors` fails on E143, E146 and E147 unless `osdErrors:
-'report'` (before, it only reported them; on the other bodies `report` stays the default); a `break:` at a pc a lab hook
-holds stops there (before, it was refused); `call:` runs at a breakpoint's stop (before, refused); a step's waits go in
-50 ms slices (Waits, above; before, one input each); from 2026-11-17 the tokens `setting:` and `expect:setting:`, a
-setting's name in `GET:` and `SET:`, and the records' `setting` field (a token that names a setting the body lacks is a
-usage error). Not part of the contract: the lab's internals (`src/`, `scenarios/`, the Player's other fields), the play
-status document beyond what the records copy from it, and the stand-in lists' contents, which follow the lab.
+'report'` (before, it only reported them), and from 2026-12-23 on every body; a `break:` at a pc a lab hook holds stops
+there (before, it was refused); `call:` runs at a breakpoint's stop (before, refused); a step's waits go in 50 ms slices
+(Waits, above; before, one input each); from 2026-11-17 the tokens `setting:` and `expect:setting:`, a setting's name in
+`GET:` and `SET:`, and the records' `setting` field (a token that names a setting the body lacks is a usage error); from
+2026-12-23 the tokens `touch:`, `scene:`, `usb:`, `hdmi:`, `shot:hdmi:` (so a file named `hdmi:...` can no longer be a
+`shot:` target) and `card:in:2:size=`, `card:out:2` or `card:in:2` on a body without the slot a usage error (before, a
+failed step), and a step fails at the firmware's reset request and at a blocked camera application (`app_blocked`). Not
+part of the contract: the lab's internals (`src/`, `scenarios/`, the Player's other fields), the play status document
+beyond what the records copy from it, and the stand-in lists' contents, which follow the lab.
 
 Checked (`test/test_session.mjs`): the grammar, every token's Player inputs, every expect against fakes with its
 negative control, the usage errors, and `bin/session.mjs`'s usage header against the grammar (every form the header
@@ -1694,20 +1821,20 @@ to the untraced one (control: 100 ms shorter told apart), its first hit's words 
 the same arrival; a dump across 64 KiB reads, a slice equal to a `read:`, and under `--loaded on` one across a gap with
 its `unloaded` range and the fill; a break at the S-HEAP malloc hook with a dump there and the run after `resume` the
 unstopped run's; a call at a breakpoint's stop (above) against the run without it, one reaching another hook
-(`CallHooked`), and calls at a continue's and a single step's watch stop against the runs without them; `--a15 off` publishing no frame and `on` one; `--device evf` and
-the eye sensor's switches with `shot:` taking each display's frame (EVF 1600 x 1200, TFT 900 x 600); `--osd-errors`
-failing a step with an engine refusal by default and only reporting it with `report`, and on E118, whose stock INFO
-meets BMP_LUT refusals, `report` as the default and `fail` failing the step; on E147 a 32-word capture at the EXIF fill
-site through S2, a call of the settings getter at a breakpoint there with the rest of the shot unchanged, and `--device
-evf`'s first shot from the EVF (1024 x 768). Until 2026-11-14 a live display switch failed its re-entry check on E146
-and E147 in either direction (`the re-entry landed on GUI state 0x0108 panel 0, not the screen the switch left (0x0108
-panel 10)`) and their start on the TFT published no frame before the first sliced wait; both were the lab's, the touch
-task not run and a settle that ended inside the touch driver's 1 ms sleeps (`docs/hle-gaps/4.4.md` 4.4.4). A script now
-switches with `eye`, `lv` or `switch:eye=V` on these bodies as on E143 and may take a `shot:` right after the open
-(X, `test/test_dispswitch.mjs`). Until 2026-11-16 a switch in S2's rec view (the 0.5 s of lab time from START_RECVIEW to
-END_RECVIEW, where the GUI shows no panel) stopped the session on every body (`the re-entry landed on GUI state 0x0108
-panel 10, not the screen the switch left (0x0108 panel 0)`); the application's re-entry builds the shooting screen
-there, which the switch now takes as its screen (`docs/om1-menu-spec.md` section 14; X, `test/test_dispswitch.mjs`).
+(`CallHooked`), and calls at a continue's and a single step's watch stop against the runs without them; `--a15 off`
+publishing no frame and `on` one; `--device evf` and the eye sensor's switches with `shot:` taking each display's frame
+(EVF 1600 x 1200, TFT 900 x 600); `--osd-errors` failing a step with an engine refusal by default and only reporting it
+with `report`, on E143 and on E118; on E147 a 32-word capture at the EXIF fill site through S2, a call of the settings
+getter at a breakpoint there with the rest of the shot unchanged, and `--device evf`'s first shot from the EVF (1024 x
+768). Until 2026-11-14 a live display switch failed its re-entry check on E146 and E147 in either direction (`the
+re-entry landed on GUI state 0x0108 panel 0, not the screen the switch left (0x0108 panel 10)`) and their start on the
+TFT published no frame before the first sliced wait; both were the lab's, the touch task not run and a settle that ended
+inside the touch driver's 1 ms sleeps (`docs/hle-gaps/4.4.md` 4.4.4). A script now switches with `eye`, `lv` or
+`switch:eye=V` on these bodies as on E143 and may take a `shot:` right after the open (X, `test/test_dispswitch.mjs`).
+Until 2026-11-16 a switch in S2's rec view (the 0.5 s of lab time from START_RECVIEW to END_RECVIEW, where the GUI shows
+no panel) stopped the session on every body (`the re-entry landed on GUI state 0x0108 panel 10, not the screen the
+switch left (0x0108 panel 0)`); the application's re-entry builds the shooting screen there, which the switch now takes
+as its screen (`docs/om1-menu-spec.md` section 14; X, `test/test_dispswitch.mjs`).
 
 **The still's stage builders.** `test/test_stages.mjs` calls the image library's stage list and its builders (the RGB
 gamma stage, the six-axis colour builder, the COLOR stage and its HSL builder, the luminance-LUT builder, the tone
@@ -1746,41 +1873,40 @@ failure, every failure in `errors`), and without `goOn` a run ends at its first 
 `web/index.html` is the player's page (`web/play.html`) running the lab in a module Worker (`web/worker.mjs`). Serve
 `emu/` from any static server on localhost (for example `python3 -m http.server -d emu 8000 --bind 127.0.0.1`), open
 `http://127.0.0.1:8000/` (the landing page, `emu/index.html`) or `http://127.0.0.1:8000/web/index.html`, and choose the
-camera's firmware file or drop it anywhere on the page (the page names it: E143's is
-`OLY_E_143_1900_0000_0000.BIN`). The Worker reads it block by block (`src/fw/olyfw.mjs`: the container walk,
-descramble and checksum), keeps the main code block and the part of the resource block the lab can read
-(`src/fw/resprefix.mjs`, 9.6 of 58 MiB) and, on E143, an extract of the NAND blocks the play bring-up loads the
-resource tables from (`src/fw/labfw.mjs` labNand: the heads, the indexes and the records of at most 64 KiB, 3.3 MiB,
-checked against its digest in `src/fw/models.mjs` res_nand), and caches all three in the browser's Origin Private File
-System, so a later visit starts with "Start from the cached firmware" (a cache made before the extract existed is not
+camera's firmware file or drop it anywhere on the page (the page names it: E143's is `OLY_E_143_1900_0000_0000.BIN`).
+The Worker reads it block by block (`src/fw/olyfw.mjs`: the container walk, descramble and checksum), keeps the main
+code block and the part of the resource block the lab can read (`src/fw/resprefix.mjs`, 9.6 of 58 MiB) and, on E143,
+E146 and E147, an extract of the NAND blocks the play bring-up loads the resource tables from (`src/fw/labfw.mjs`
+labNand: the heads, the indexes, the records of at most 64 KiB and Grainy Film's grain, 5.6 MiB on E143, checked against
+its digest in `src/fw/models.mjs` res_nand), and caches all three in the browser's Origin Private File System, so a
+later visit starts with "Start from the cached firmware" (a cache without the extract, or with an older one, is not
 used: the `.BIN` is asked for again). Nothing is uploaded.
 
 The query string takes the player's options (`?idle=off`, `device=evf`, `a15=on`, `touch=driver`, `start=menu`,
 `tab=7,5,1`, `debug_api=1`, `hdmi=on`, `audio=off`, ...); the default is `--idle wall`. The start options above the
 camera set four of them before the start and keep them in the query: the HDMI port (`hdmi=on`), the lens natively
 (`lens=native`, the Worker's `env.lens`), the settings kept in this browser (on by default, as `bin/play.mjs` keeps
-them; `nvram=0` when "Keep the settings" is unchecked, for a blank camera: S-NVRAM's document, as the node player's
-file holds it, in OPFS under `nvram-<model>` (a patched start under the build's own `nvram-<model>-<8 hex>`, "Patch
-overlays"), apart from the firmware; "Forget the kept settings" removes the stock build's and every patched build's; a body
-whose build lacks S-NVRAM's sites runs blank and the page says why; `web/nvram.mjs`) and the card's size
-(`card_size=GiB`, as `OM_EMU_CARD_SIZE`: the Card menu's 64 or 128 GiB
-SDXC card, in memory for the Worker's life; a size the card does not take fails the start with its reason). The page
-runs one model, E143 unless `?model=CODE` names another of `src/fw/models.mjs` (the page's model menu reloads it with
-that parameter): the Worker compares the main code block and the resource prefix with that model's sha256
-(`src/fw/labfw.mjs`) before it caches anything (one OPFS directory per model), so any other `.BIN` (a newer release, or
-another body's) is refused with a message that names the file the model needs, and the file input is offered again.
-The message also says what the refused file is (`src/fw/identify.mjs`, Patch overlays): another body's or another
-release's `.BIN`, a bare block, no container, or a `.BIN` with a changed main code block, for which it points to the
-Patch option (the page takes a patch file, not a modified `.BIN`); a file the browser cannot read keeps the reader's
-own error. With
-`debug_api=1`, the `WINDOWS` token is refused before it runs anything (its layers carry zlib's level-6 deflate, which
-the Worker does not have); `STORE` and the other tokens run as in `bin/play.mjs`. Quit ends the session; the page then
-stops polling and says so.
+them; `nvram=0` when "Keep the settings" is unchecked, for a blank camera: S-NVRAM's document, as the node player's file
+holds it, in OPFS under `nvram-<model>` (a patched start under the build's own `nvram-<model>-<8 hex>`, "Patch
+overlays"), apart from the firmware; "Forget the kept settings" removes the stock build's and every patched build's;
+every ported body keeps its settings; `web/nvram.mjs`) and the card's size (`card_size=GiB`, as `OM_EMU_CARD_SIZE`: the
+Card menu's 64 or 128 GiB SDXC card; a size the card does not take, or another than the kept card's, fails the start
+with its reason). The card is kept in OPFS under `card-<model>` unless `card=0`; "Forget the kept card" removes the
+stock build's and every patched build's. The page runs one model, E143 unless `?model=CODE` names another of
+`src/fw/models.mjs` (the page's model menu reloads it with that parameter): the Worker compares the main code block and
+the resource prefix with that model's sha256 (`src/fw/labfw.mjs`) before it caches anything (one OPFS directory per
+model), so any other `.BIN` (a newer release, or another body's) is refused with a message that names the file the model
+needs, and the file input is offered again. The message also says what the refused file is (`src/fw/identify.mjs`, Patch
+overlays): another body's or another release's `.BIN`, a bare block, no container, or a `.BIN` with a changed main code
+block, for which it points to the Patch option (the page takes a patch file, not a modified `.BIN`); a file the browser
+cannot read keeps the reader's own error. With `debug_api=1`, the `WINDOWS` token is refused before it runs anything
+(its layers carry zlib's level-6 deflate, which the Worker does not have); `STORE` and the other tokens run as in
+`bin/play.mjs`. Quit ends the session; the page then stops polling and says so.
 
 The Worker runs the Player as the server's lab thread does (`web/driver.mjs`: tick, then wait for a message, the pacing
 target or 20 ms) and answers the page's API calls with `src/lab/playapi.mjs`. The page swaps play.html's `fetch` for
 `web/page.mjs`, which answers the status and frame long polls from what the Worker pushes (every status, the newest
-frame as RGBA, the session log) and sends every other request to the Worker. The message protocol is in
+frame as RGBA, the session log's lines) and sends every other request to the Worker. The message protocol is in
 `web/worker.mjs`'s header. `web/gate.html` and `web/runner.mjs` are `bin/webgate.mjs`'s Worker-side runner.
 
 **Latency gates.** `test/test_pacing.mjs` gates the Player's own waits (the 20 ms queue wait, the `BEHIND_NS` re-anchor,
@@ -1826,33 +1952,36 @@ webgate drive Chrome over the DevTools protocol through `host/chrome.mjs` (node'
 **Other browsers.** `OM_FW_DIR=fw node emu/bin/browsergate.mjs` runs the same site in headless Firefox and in WebKit
 (WebKitGTK's MiniBrowser, the engine Safari is built on), driven over W3C WebDriver (`host/webdriver.mjs`, node's
 `fetch`, no npm packages): the landing page and its link, the `.BIN` by the file input to the shooting screen, the
-canvas read back equal to the RGBA the Worker sent, webgate's keys and touch (M, Down, M, a press on the monitor,
-Enter) each with its GUI state, a picture taken (S1, S2) and read in the Card panel (thumbnail and view), LV to the
-EVF and back (its 1600 x 1200 canvas read back as the TFT's), the pace at
-`--idle wall`, a second page from the OPFS cache, and E144 by `?model=E144` with its own `.BIN`. Firefox 159 runs all of
-it with no change to the page. WebKitGTK ships the Storage API off, so it has no `navigator.storage` and no OPFS: the page then
-runs from the `.BIN` alone (`web/opfs.mjs` `unsupported()`), says at the start that the firmware is not cached and why,
-offers no cache, and disables "Keep the settings"; a browser whose OPFS is there but refuses runs the same way with
-the error named. `--browser webkit-storage` switches WebKitGTK's Storage API, OPFS and access handles
-on, as Safari ships them: in WebKitGTK 2.54 its `getDirectory` rejects in an automation session (UnknownError) and its
-`createSyncAccessHandle` is not supported outside one, so Safari's own cache path is untested
-(`docs/model-survey.md` findings 77-79). Safari itself on macOS is driven by `safaridriver`, which its user must enable
-once (`safaridriver --enable`, an administrator's password, and Safari's Develop menu > Allow Remote Automation, with
-the Develop menu shown from Settings > Advanced); the gate has no Safari entry. Screenshots go to
-`emu/out/web/<browser>/`.
+canvas read back equal to the RGBA the Worker sent, webgate's keys and touch (M, Down, M, a press on the monitor, Enter)
+each with its GUI state, a picture taken (S1, S2) and read in the Card panel (thumbnail and view), LV to the EVF and
+back (its 1600 x 1200 canvas read back as the TFT's), the pace at `--idle wall`, a second page from the OPFS cache, and
+E144 by `?model=E144` with its own `.BIN`. Firefox 159 runs all of it with no change to the page. WebKitGTK ships the
+Storage API off, so it has no `navigator.storage` and no OPFS: the page then runs from the `.BIN` alone (`web/opfs.mjs`
+`unsupported()`), says at the start that the firmware is not cached and why, offers no cache, says that it keeps no
+settings and no card, and disables "Keep the settings"; a browser whose OPFS is there but refuses runs the same way with
+the error named. `--browser webkit-storage` switches WebKitGTK's Storage API, OPFS and access handles on, as Safari
+ships them: in WebKitGTK 2.54 its `getDirectory` rejects in an automation session (UnknownError) and its
+`createSyncAccessHandle` is not supported outside one, so Safari's own cache path is untested (`docs/model-survey.md`
+findings 77-79). Safari itself on macOS is driven by `safaridriver`, which its user must enable once (`safaridriver
+--enable`, an administrator's password, and Safari's Develop menu > Allow Remote Automation, with the Develop menu shown
+from Settings > Advanced); the gate has no Safari entry. Screenshots go to `emu/out/web/<browser>/`.
 
 ## Layout
 
 - `src/`: the machine and the harness, with no node APIs, so that it runs in a Web Worker. `core/` the CPU, the
   interpreter and the one machine buffer, and `core/m4/` the SCPU's Cortex-M4 core with its STM32L4 peripherals and
-  machine in `core/m4/periph/`; `dev/` the devices; `machine.mjs` the board and its gdbstub-equivalent API (with budgeted continues: `cont({budget})`, `resume`, `abort`); `lab/` the harness (the HLE layers, the native
-  kernel, display, text, menu, navigation, the play session, the Player, the camera application's stand-ins, the
-  scene and its subject frames (`subject.mjs`), the accelerometer's stand-in, and the card with the file system: `sdcard.mjs`, `storage.mjs`, `media.mjs`, `jpeg.mjs`, and the host's writer of the card's files `cardfs.mjs`); `fw/` the `.BIN` unpacker, the model table (`models.mjs`), the per-model address tables (`ports.mjs`, written
-  by `bin/port.mjs`), the cross-build map (`xmap.mjs`, `place.mjs`, and `portcache.mjs` for its cache), the firmware rules (`facts.mjs`) and the boards
-  (`board.mjs`); `debug/` the debug API; `trace/` the trace writer; `util/` sha256 for the Worker, bytes and hex text
-  (`bytes`, `hex`), counts (`tally`), value text and equality for messages and checks (`show`, `equal`), the numbers
-  of the lab's text inputs (`parse`) and the trace and digest JSON (`tracejson`). Values are plain JS values
-  throughout; the Player's HTTP API and session logs are plain JSON (`JSON.stringify` / `JSON.parse`).
+  machine in `core/m4/periph/`; `dev/` the devices; `machine.mjs` the board and its gdbstub-equivalent API (with
+  budgeted continues: `cont({budget})`, `resume`, `abort`); `lab/` the harness (the HLE layers, the native kernel,
+  display, text, menu, navigation, the play session, the Player, the camera application's stand-ins, the scene and its
+  subject frames (`subject.mjs`), the accelerometer's stand-in, and the card with the file system: `sdcard.mjs`,
+  `storage.mjs`, `media.mjs`, `jpeg.mjs`, and the host's writer of the card's files `cardfs.mjs`); `fw/` the `.BIN`
+  unpacker, the model table (`models.mjs`), the per-model address tables (`ports.mjs`, written by `bin/port.mjs`;
+  `portlits.mjs`, which literals the port sees), the cross-build map (`xmap.mjs`, `place.mjs`, and `portcache.mjs` for
+  its cache), the firmware rules (`facts.mjs`) and the boards (`board.mjs`); `debug/` the debug API; `trace/` the trace
+  writer; `util/` sha256 for the Worker, bytes and hex text (`bytes`, `hex`), counts (`tally`), value text and equality
+  for messages and checks (`show`, `equal`), the numbers of the lab's text inputs (`parse`) and the trace and digest
+  JSON (`tracejson`). Values are plain JS values throughout; the Player's HTTP API and session logs are plain JSON
+  (`JSON.stringify` / `JSON.parse`).
 - `refs/`: the checks' independent references (the menu reference with its raster and navigation rules, canExecute's
   restriction table `restrict.mjs`, the font, the settings tables, the OSD bitmap format, the MT19937 generator with
   CPython-compatible seeding (`mt19937`), the reference compositor and register formulas, the live-view formulas, the
@@ -1929,67 +2058,90 @@ firmware the run warns and skips that rule. `--explain N` prints what each firmw
 
 | Command | What it covers | Needs |
 |---|---|---|
-| `node emu/bin/test-pure.mjs` (`npm run test:fast`; `npm run test:pure` passes `--facts`, as CI does) | the ISA vectors on both engines, the core's two tiers in lockstep and its length tables, the pure sha256 and JSON parser, the debug API's argument checks, halt, trace filters and live-route units, the setting-name table's rule and lookups on synthetic blocks (`test/test_setnames.mjs`), the `call` op's argument checks and the exec trace's registers (`test/test_call.mjs`, with `bin/session.mjs`'s `call` token forms: `entry=`, `stop=`, `frame=`, `call:@FILE`) and its trace rules and edge cases (halfword device accesses, code on the lab stub, the bus window, code-fetch faults, a watch hit in an interrupt entry), the browser driver's pure parts, the scene model, the lens models and the page's lens part (`test/test_lensmodel.mjs`, `test/test_lenspage.mjs`), the lab's audio output (its events, queue and rings, `/api/audio` on the router and the browser page) and S-SHUTTERSND's clicks, the audio port's model, the sound IC's register file and the PCM sink (`test/test_audiohw.mjs`), the purity rule, the firmware rules when `--facts` is passed (each unpacked main block checked against its `MODELS` entry when present), the firmware map's units, the SCPU clock, port words, the link's pins and the sub-CPU's model (S-SCPUDEV), the HDMI port's device and sink, the accelerometer stand-in's sample, the SD card model (SDHC and SDXC), PER_SIO's served IIC transfers' segments and the TG-5's charger (S-SIOIIC, S-CHARGER), the FAT reader, the exFAT reader on a volume the test builds and the JPEG pair, the host's card writer on the FAT32 and exFAT volumes the tests build read back by those readers, their consistency checks and negative controls, and `bin/card.mjs` on a card the test makes (`test/test_cardfs.mjs`), the players' Card panel and session options (the card reader of `web/cardfiles.mjs` on a FAT16 volume and an exFAT volume the tests build, the card routes and `/api/session` on a headless Player, the node server's PNG of a picture, `web/nvram.mjs`, its OPFS directory per build on an OPFS in memory, `web/opfs.mjs`, and the page's `creative_dial`, `web/args.mjs`), the subject boxes and transform of `subject.mjs`, S-DML's register file, S-PDT's register file (`test/test_pdt.mjs`), S-EMS1's (`test/test_ems1.mjs`), the publication audit's rules on a throwaway repository, the patch overlays' rules on synthetic blocks (both patch shapes, digest-anchored runs and their refusals, `--main`'s runs), the lab's patch rules on a made-up image (the hook rule and a pass-through observer, the audit with a word fact's 4 bytes, the changed bytes in the gaps the boot does not load), a format that names an `Object.prototype` member refused, H-PATCHTASK in the kernel's task guard, H-PATCHFLUSH in the cache flush's caller guard, a patched build's default S-NVRAM file and the `--replay` check of a patched session (`test/test_patch.mjs`), the boot's section loader on a synthetic block: its rules, what the boot loads, the unloaded ranges in the machine (`test/test_sections.mjs`), the resource tables' NAND (the container's blocks at their load addresses, the browser's extract, the sound area's builder, S-RESNAND's layer; `test/test_resnand.mjs`), the scripted session's token grammar, each token's Player inputs, the expects against fakes with their negative controls and `bin/session.mjs`'s usage errors (`test/test_session.mjs`), the Cortex-M4 core's hand-written vectors and the differential vectors QEMU recorded for it, on both its tiers, and the two tiers in lockstep after every instruction with the decode cache's self-modifying-code cases and two mutants the lockstep must catch (`test/test_m4.mjs`, `test/fixtures/m4_vectors.json`), the SCPU's STM32L4 peripheral models one by one (`test/test_stm32l4.mjs`), and their flash programming, I2C slave and timer slave modes and the machine's low-power modes and flash programming on a synthetic image, and machine-owned time's units (`test/test_mtime.mjs`: the device event scheduler, the timer units on it, the instruction clock on a blank image) | node and git; runs on any checkout in a few seconds |
-| `node emu/bin/test.mjs` (`npm test`) | all of the above, plus the lens models in E118's exposure plan, the page's lens menu in Chrome and the camera's screens on E118 and E143 with a lens asked for against none (`test/test_lensmodel.mjs`, `test/test_lenspage.mjs`, `test/test_lensgui.mjs`), the OM-5 II's dials, choice screens and viewfinder (`test/test_e148.mjs`), the decode-cache regressions, the VSC register, class and blend tables, the replayer's argument binding, the check runner and the checks' controls, the debug API's units, its `call` op in an E143 play session (the settings getter by both its addresses, memcpy answered by the lab's hook with scratch and a restored write, the budget, a fault, the refusals, the registers as before, and the same inputs afterwards against a session that made no call: equal records, frame and memory pages, a write left in place told apart; with `--loaded on` a call into a gap or a range not shown loaded refused before it runs and a callee that reaches a gap stopping the session; calls into the middle of the getter and to stop pcs: at its callee, on a hooked pc before the hook answers and before the hook rule refuses it, at memcpy's hook, the entry at its inner CALL and at its `ret`, the budget with a stop, an entry or stop in a gap refused and a callee reached from an entry stopping the session; through `bin/session.mjs` on E143 and E147 the same with a `call:@FILE` request; and over `bin/debug.mjs --attach`), the firmware's setting names with the debug route's `setting` op and the session's setting tokens on E143, E146 and E147 (`test/test_setnames.mjs`), the browser player's parts and hosts (the Worker's card and session routes too, and a patched start's kept settings read from the build's own OPFS directory), the node host (the Card panel's routes over HTTP: a picture's file and PNG, the card out and back), the command-line tools, the scene, one open and one close click per S2 in play spaced by the shutter time (S-SHUTTERSND, `test/test_audio.mjs`), the audio hardware on E143: AUD_MAIN natively and AUD_EXEC's play of a lab-made WAV through the audio port's model, IRQ 43 every 4 ms, the samples out unchanged, repeated plays and their release (`test/test_audiohw.mjs`), H-RESINIT's tables natively from the NAND, the erased and a host's sound area, the firmware's type-2 write read back (`test/test_resnand.mjs`), the AF beep end to end on E143 (two half presses, each one beep on the host's audio output, sample for sample S-SOUNDRES's; none with the beep Off or without S-AFLOCK; S2's clicks beside it; on the default path the same through S-AFRESULT's AF state), the camera application (and S-HEAP's live blocks bounded over an idle with either lens), the power manager and the power-off on E143, E146 and E147, `--patch` on E143 through `debug.mjs`, `play.mjs` and `nav.mjs` with a patch file the test writes (the patched tail past section 10's end reading `0xA5` at run time, S-STALERAM; and the refusals: by all three of a file whose old bytes differ, an overlap and an unreadable file, by `debug.mjs` of a resource-block patch, by `play.mjs` of a patched session's `--replay` without `--patch`, and by the Worker of a patch whose old bytes differ or that the page could not read), `--main` with the patched block (and its refusals: with `--patch`, a block of another length), the audit on E143 and the hook rule (a byte of malloc's hooked instruction changed stops nav, the next byte does not; a settings read's return instruction moved behind a jmp under the pass-through observer there runs the stock steps, a byte of the read's hooked entry stops nav), an `om3-patch-2` file and its block as `--main` on E147 in a process of its own (debug.mjs, play.mjs with the build's own state file and the audit, modelcheck's refusals; `test/test_patch.mjs`), the boot's loaded ranges on E143 and E147 (`test/test_sections.mjs`: a call to a routine past section 6's end that stops the session in the loaded-ranges mode and runs with `--loaded off`, its end word raised or in the section's tail; a routine in each range not shown loaded stopped with its own words and listed apart at the start, one inside the head's first copy run; S-SECLOADED's copied mask on E143 and 0 without it), the hidden service screens with MENU held at power-on (`test/test_hidemode.mjs`), the boot's stage bits (`test/test_bootstage.mjs`: USTART_L2's copies, stage waits and posts and the per-section step's constructor blocks read from the E143, E146 and E147 blocks, with two altered copies as controls; the stage word `0x7f` after a play session's open on each, E146 and E147 in processes of their own, and `stage_bits` `0x3f` or `0x1f` with a constructor reported failed or none run), `--sec-ready`'s static pass and run-time watch on E143, E146 and E147 with their controls and `nav.mjs --sec-ready` on E143 (`test/test_secready.mjs`), an HDMI plug in play on E143, E146 and E147, check_level on E146, the card and the file system in play on E143 (a blank card formatted and mounted by the firmware, read back independently; the counts from the card; a picture's file written and found again; Card Formatting from the menu, read back; the playback menu's Erase All with a locked picture kept, read back, `test/test_eraseall.mjs`; the card taken out and put back; the same on E146, and but for the menu and the card input on E147, E144, E142 and E134, each in a process of its own; blank 64 and 128 GiB SDXC cards on E143 formatted and mounted by the firmware, read back by `refs/volume.mjs`, S2's file found, Card Formatting from the menu and the card out and in on the 64 GiB card, what the firmware chose, the lab times and the counts printed as notes; on E143, E146 and E147 the still path's coverage below S2, each landmark's runs in the shot pinned with the EXIF fill as the observers' control, `STILL_PATH`, `docs/hle-gaps/4.3.md` 4.3.12), the host's card writer in play on E143 and E147 (an 8 GiB FAT32 and a 64 GiB exFAT card: the firmware mounts a card the writer changed, numbers and counts the writer's picture, S2 leaves the writer's files intact, a card with a picture's clusters left free is reported and stops S2; `bin/card.mjs new`; `test/test_cardfs.mjs`), subject frames DISP_FRAME draws from MDET's own frame table on the scene's rider while subject detection is on (after MDET's seven offers; at 4:3, 16:9 and 3:4, moving, on the EVF, `--replay`) and S-SUBJECT's with the mdet facts taken away (`test/test_subject.mjs`), CPU 3's MDET_DL natively from mdet_dl_start to dml_start_callback at each kind with S-DML's register images against the firmware's tables, and MDET's own subject record for the scene's rider from S-DML's records, TAKE's message 81 taking take_mov's LAF mode up and down, LAF's start and end through PDT's and TRC's tasks, the firmware's PDT / TRC drivers on S-PDT and its EMS1 driver on S-EMS1 (`test/test_mdet.mjs`), the Cortex-M4 core on the SCPU image from reset to its first unmodelled access (on both tiers and in lockstep, and the console prompt and `help` at the same cycle on both), the SCPU image on the STM32L4 machine to its console prompt, console commands, its standby and the wake-up (and its path to the standby at 3.03 s without a Stop, Shutdown or flash operation), the firmware map and the regression net's controls, the creative dial and the positions a power cycle carries (`test/test_cdial.mjs`), E147's still / movie switch moved through its positions with the movie mode (setting 44) each gives, a power cycle on the kept state carrying it and a restart not, refused on E143 (`test/test_smswitch.mjs`), a still under `control camapp 3` on E143, E146 and E147 to TAKE's capture (S1 to phase 103 on S-TAKERDY's event, a full shot to 106, MENU taken or not; `test/test_c3take.mjs`, `docs/hle-gaps/4.1.md` 4.1.13), the scripted session through `bin/session.mjs` end to end on E143 and, with a synthetic `om3-patch-2` file, on E147 in a process of its own (a card file put and read back, the loaded mask, a call, S2's Exif, a shot, `power:off` and `restart` on the kept state, a write reported as a poke; a failed expect, an unloaded-gap patch in the audit; `wait:2000` and `wait:1500 wait:500` ending on the same screen, each wait within one slice of its lab time; `test/test_session.mjs`) and the power lever's off with the next start on the same kept state (`test/test_nvram.mjs power`) | the E143 firmware blocks (the SCPU block too; E146's and E147's for the HDMI plug, the card, the kept state's restart and the still under camapp 3, E147's for the card writer, the creative dial, the still / movie switch, the still set-up, the card-less start, the session's tools and the scripted session, E146's and E147's for the stage bits, the touch and the display switch, E118's for the session's OSD default, E146's for check_level, E144's, E142's and E134's for the card) and `golden.json`; with `OM_FW_DIR=fw` also the unpacker against `unpacked/E143` and the Worker in a node worker thread (without it those count as failures); with `OM_CADUCEUS` naming a caduceus-om3 checkout also the E147 sessions of `test_osdwrap`, `test_looks`, `test_lookhooks`, `test_lookcode`, `test_stillsetup --caduceus` and `test_caduceus` (without it each prints `SKIPPED (set OM_CADUCEUS to a caduceus-om3 checkout)` and passes) |
-| `node emu/bin/test-all.mjs [--jobs N] [--pool K]` (`npm run test:all`) | the same blocks and checks as `bin/test.mjs`, each block run exactly once, in N shards at once (`node emu/bin/test.mjs --shard i/N`, default N half the cores, at most 8; each shard's blocks by a greedy bin-packing over the block times in `test/blocktimes.json`, 30 s for a block not in it; `--write-times` rewrites the table from a passing run). The shards' output prints in `bin/test.mjs`'s block order and ends as it does: `all passed`, or `FAILED (k)` with k the sum of the shards' failures (a shard that ends without its summary counts as one), exit status 1 on a failure. A block's per-body children run K at once (`OM_TEST_JOBS`, default 4 here and 8 under plain `bin/test.mjs`), each with an `OM_CHECK_OUT` of its own; a block in `bin/test.mjs` is `if (take("name")) {` with a name unique in the file (`test/testrun.mjs`) | as `bin/test.mjs` |
+| `node emu/bin/test-pure.mjs` (`npm run test:fast`; `npm run test:pure` passes `--facts`, as CI does) | the ISA vectors on both engines, the core's two tiers in lockstep and its length tables, the pure sha256 and JSON parser, the debug API's argument checks, halt, trace filters and live-route units, the setting-name table's rule and lookups on synthetic blocks (`test/test_setnames.mjs`), the `call` op's argument checks and the exec trace's registers (`test/test_call.mjs`, with `bin/session.mjs`'s `call` token forms: `entry=`, `stop=`, `frame=`, `call:@FILE`) and its trace rules and edge cases (halfword device accesses, code on the lab stub, the bus window, code-fetch faults, a watch hit in an interrupt entry), the browser driver's pure parts, the scene model, the lens models and the page's lens part (`test/test_lensmodel.mjs`, `test/test_lenspage.mjs`), who gets a key on the page (`test/test_webkeys.mjs`), a session saved as a file (`test/test_sessionlog.mjs`), the kept card's policy (`test/test_cardkeep.mjs`), the Exif header put before a plain JPEG for playback (`test/test_playphoto.mjs`), the gate on the port's address tables (`test/test_portgate.mjs`), the lab's audio output (its events, queue and rings, `/api/audio` on the router and the browser page) and S-SHUTTERSND's clicks, the audio port's model, the sound IC's register file and the PCM sink (`test/test_audiohw.mjs`), the purity rule, the firmware rules when `--facts` is passed (each unpacked main block checked against its `MODELS` entry when present), the firmware map's units, the SCPU clock, port words, the link's pins and the sub-CPU's model (S-SCPUDEV), the HDMI port's device and sink, the accelerometer stand-in's sample, the SD card model (SDHC and SDXC), PER_SIO's served IIC transfers' segments and the TG-5's charger (S-SIOIIC, S-CHARGER), the FAT reader, the exFAT reader on a volume the test builds and the JPEG pair, the host's card writer on the FAT32 and exFAT volumes the tests build read back by those readers, their consistency checks and negative controls, and `bin/card.mjs` on a card the test makes (`test/test_cardfs.mjs`), the players' Card panel and session options (the card reader of `web/cardfiles.mjs` on a FAT16 volume and an exFAT volume the tests build, the card routes and `/api/session` on a headless Player, the node server's PNG of a picture, `web/nvram.mjs`, its OPFS directory per build on an OPFS in memory, `web/opfs.mjs`, and the page's `creative_dial`, `web/args.mjs`), the subject boxes and transform of `subject.mjs`, S-DML's register file, S-PDT's register file (`test/test_pdt.mjs`), S-EMS1's (`test/test_ems1.mjs`), the publication audit's rules on a throwaway repository, the patch overlays' rules on synthetic blocks (both patch shapes, digest-anchored runs and their refusals, `--main`'s runs), the lab's patch rules on a made-up image (the hook rule and a pass-through observer, the audit with a word fact's 4 bytes, the changed bytes in the gaps the boot does not load), a format that names an `Object.prototype` member refused, H-PATCHTASK in the kernel's task guard, H-PATCHFLUSH in the cache flush's caller guard, a patched build's default S-NVRAM file and the `--replay` check of a patched session (`test/test_patch.mjs`), the boot's section loader on a synthetic block: its rules, what the boot loads, the unloaded ranges in the machine (`test/test_sections.mjs`), the resource tables' NAND (the container's blocks at their load addresses, the browser's extract, the sound area's builder, S-RESNAND's layer; `test/test_resnand.mjs`), the scripted session's token grammar, each token's Player inputs, the expects against fakes with their negative controls and `bin/session.mjs`'s usage errors (`test/test_session.mjs`), the Cortex-M4 core's hand-written vectors and the differential vectors QEMU recorded for it, on both its tiers, and the two tiers in lockstep after every instruction with the decode cache's self-modifying-code cases and two mutants the lockstep must catch (`test/test_m4.mjs`, `test/fixtures/m4_vectors.json`), the SCPU's STM32L4 peripheral models one by one (`test/test_stm32l4.mjs`), and their flash programming, I2C slave and timer slave modes and the machine's low-power modes and flash programming on a synthetic image, and machine-owned time's units (`test/test_mtime.mjs`: the device event scheduler, the timer units on it, the instruction clock on a blank image) | node and git; runs on any checkout in a few seconds |
+| `node emu/bin/test.mjs` (`npm test`) | all of the above, plus the lens models in E118's exposure plan, the page's lens menu and its keyboard in Chrome and the camera's screens on E118 and E143 with a lens asked for against none (`test/test_lensmodel.mjs`, `test/test_lenspage.mjs`, `test/test_webkeys.mjs`, `test/test_lensgui.mjs`), the dials with S-LENS on the 13 bodies that have it (`test/test_dials.mjs`), the OM-5 II's choice screens and viewfinder (`test/test_e148.mjs`), the updater's own validation of a `.BIN` on E143, E146 and E147 (`test/test_fwcheck.mjs`), playback's colour edits (`test/test_coloredit.mjs`), the shooting service after playback on eight bodies (`test/test_shotplay.mjs`), the decode-cache regressions, the VSC register, class and blend tables, the replayer's argument binding, the check runner and the checks' controls, the debug API's units, its `call` op in an E143 play session (the settings getter by both its addresses, memcpy answered by the lab's hook with scratch and a restored write, the budget, a fault, the refusals, the registers as before, and the same inputs afterwards against a session that made no call: equal records, frame and memory pages, a write left in place told apart; with `--loaded on` a call into a gap or a range not shown loaded refused before it runs and a callee that reaches a gap stopping the session; calls into the middle of the getter and to stop pcs: at its callee, on a hooked pc before the hook answers and before the hook rule refuses it, at memcpy's hook, the entry at its inner CALL and at its `ret`, the budget with a stop, an entry or stop in a gap refused and a callee reached from an entry stopping the session; through `bin/session.mjs` on E143 and E147 the same with a `call:@FILE` request; and over `bin/debug.mjs --attach`), the firmware's setting names with the debug route's `setting` op and the session's setting tokens on E143, E146 and E147 (`test/test_setnames.mjs`), the browser player's parts and hosts (the Worker's card and session routes too, and a patched start's kept settings read from the build's own OPFS directory), the node host (the Card panel's routes over HTTP: a picture's file and PNG, the card out and back), the command-line tools, the scene, one open and one close click per S2 in play spaced by the shutter time (S-SHUTTERSND, `test/test_audio.mjs`), the audio hardware on E143: AUD_MAIN natively and AUD_EXEC's play of a lab-made WAV through the audio port's model, IRQ 43 every 4 ms, the samples out unchanged, repeated plays and their release (`test/test_audiohw.mjs`), H-RESINIT's tables natively from the NAND, the erased and a host's sound area, the firmware's type-2 write read back (`test/test_resnand.mjs`), the AF beep end to end on E143 (two half presses, each one beep on the host's audio output, sample for sample S-SOUNDRES's; none with the beep Off or without S-AFLOCK; S2's clicks beside it; on the default path the same through S-AFRESULT's AF state), the camera application (and S-HEAP's live blocks bounded over an idle with either lens), the power manager and the power-off on E143, E146 and E147, `--patch` on E143 through `debug.mjs`, `play.mjs` and `nav.mjs` with a patch file the test writes (the patched tail past section 10's end reading `0xA5` at run time, S-STALERAM; and the refusals: by all three of a file whose old bytes differ, an overlap and an unreadable file, by `debug.mjs` of a resource-block patch, by `play.mjs` of a patched session's `--replay` without `--patch`, and by the Worker of a patch whose old bytes differ or that the page could not read), `--main` with the patched block (and its refusals: with `--patch`, a block of another length), the audit on E143 and the hook rule (a byte of malloc's hooked instruction changed stops nav, the next byte does not; a settings read's return instruction moved behind a jmp under the pass-through observer there runs the stock steps, a byte of the read's hooked entry stops nav), an `om3-patch-2` file and its block as `--main` on E147 in a process of its own (debug.mjs, play.mjs with the build's own state file and the audit, modelcheck's refusals; `test/test_patch.mjs`), the boot's loaded ranges on E143 and E147 (`test/test_sections.mjs`: a call to a routine past section 6's end that stops the session in the loaded-ranges mode and runs with `--loaded off`, its end word raised or in the section's tail; a routine in each range not shown loaded stopped with its own words and listed apart at the start, one inside the head's first copy run; S-SECLOADED's copied mask on E143 and 0 without it; the loaded ranges read on E125, E130, E133, E137, E140 and E142, and a session with them on E142), the hidden service screens with MENU held at power-on (`test/test_hidemode.mjs`), the boot's stage bits (`test/test_bootstage.mjs`: USTART_L2's copies, stage waits and posts and the per-section step's constructor blocks read from the E143, E146 and E147 blocks, with two altered copies as controls; the stage word after a play session's open on each, `0x3ff` with CPU 1 native, the default, S-BOOTSTAGE's own `0x7f` in it, E146 and E147 in processes of their own, and `stage_bits` `0x3f` or `0x1f` with a constructor reported failed or none run), `--sec-ready`'s static pass and run-time watch on E143, E146 and E147 with their controls and `nav.mjs --sec-ready` on E143 (`test/test_secready.mjs`), an HDMI plug in play on E143, E146 and E147, check_level on E146, the card and the file system in play on E143 (a blank card formatted and mounted by the firmware, read back independently; the counts from the card; a picture's file written and found again; Card Formatting from the menu, read back; the playback menu's Erase All with a locked picture kept, read back, `test/test_eraseall.mjs`; the card taken out and put back; the same on E146, and but for the menu and the card input on E147, E144, E142 and E134, each in a process of its own; blank 64 and 128 GiB SDXC cards on E143 formatted and mounted by the firmware, read back by `refs/volume.mjs`, S2's file found, Card Formatting from the menu and the card out and in on the 64 GiB card, what the firmware chose, the lab times and the counts printed as notes; on E143, E146 and E147 the still path's coverage below S2, each landmark's runs in the shot pinned with the EXIF fill as the observers' control, `STILL_PATH`, `docs/hle-gaps/4.3.md` 4.3.12), the host's card writer in play on E143 and E147 (an 8 GiB FAT32 and a 64 GiB exFAT card: the firmware mounts a card the writer changed, numbers and counts the writer's picture, S2 leaves the writer's files intact, a card with a picture's clusters left free is reported and stops S2; `bin/card.mjs new`; `test/test_cardfs.mjs`), subject frames DISP_FRAME draws from MDET's own frame table on the scene's rider while subject detection is on (after MDET's seven offers; at 4:3, 16:9 and 3:4, moving, on the EVF, `--replay`) and S-SUBJECT's with the mdet facts taken away (`test/test_subject.mjs`), CPU 3's MDET_DL natively from mdet_dl_start to dml_start_callback at each kind with S-DML's register images against the firmware's tables, and MDET's own subject record for the scene's rider from S-DML's records, TAKE's message 81 taking take_mov's LAF mode up and down, LAF's start and end through PDT's and TRC's tasks, the firmware's PDT / TRC drivers on S-PDT and its EMS1 driver on S-EMS1 (`test/test_mdet.mjs`), the Cortex-M4 core on the SCPU image from reset to its first unmodelled access (on both tiers and in lockstep, and the console prompt and `help` at the same cycle on both), the SCPU image on the STM32L4 machine to its console prompt, console commands, its standby and the wake-up (and its path to the standby at 3.03 s without a Stop, Shutdown or flash operation), the firmware map and the regression net's controls, the creative dial and the positions a power cycle carries (`test/test_cdial.mjs`), E147's still / movie switch moved through its positions with the movie mode (setting 44) each gives, a power cycle on the kept state carrying it and a restart not, refused on E143 (`test/test_smswitch.mjs`), a still under `control camapp 3` on E143, E146 and E147 to TAKE's capture (S1 to phase 103 on S-TAKERDY's event, a full shot to 106, MENU taken or not; `test/test_c3take.mjs`, `docs/hle-gaps/4.1.md` 4.1.13), the scripted session through `bin/session.mjs` end to end on E143 and, with a synthetic `om3-patch-2` file, on E147 in a process of its own (a card file put and read back, the loaded mask, a call, S2's Exif, a shot, `power:off` and `restart` on the kept state, a write reported as a poke; a failed expect, an unloaded-gap patch in the audit; `wait:2000` and `wait:1500 wait:500` ending on the same screen, each wait within one slice of its lab time; `test/test_session.mjs`) and the power lever's off with the next start on the same kept state (`test/test_nvram.mjs power`), and a setting kept between sessions on ten later bodies (`test/test_nvram.mjs body`) | the E143 firmware blocks (the SCPU block too; E146's and E147's for the HDMI plug, the card, the kept state's restart and the still under camapp 3, E147's for the card writer, the creative dial, the still / movie switch, the still set-up, the card-less start, the session's tools and the scripted session, E146's and E147's for the stage bits, the touch and the display switch, E118's for the session's OSD policy, E146's for check_level, E144's, E142's and E134's for the card) and `golden.json`; with `OM_FW_DIR=fw` also the unpacker against `unpacked/E143` and the Worker in a node worker thread (without it those count as failures); with `OM_CADUCEUS` naming a caduceus-om3 checkout also the E147 sessions of `test_osdwrap`, `test_looks`, `test_lookhooks`, `test_lookcode`, `test_stillsetup --caduceus` and `test_caduceus` (without it each is NOT RUN and named in the last lines); `snapgate kernel-5c osd`, and with Chrome `webgate --quick` and `sitegate` (`test/test_gates.mjs`). `--strict-skips`: a part not run is a failure; `--only TEXT`: the blocks whose name holds TEXT |
+| `node emu/bin/test-all.mjs [--jobs N] [--pool K] [--strict-skips]` (`npm run test:all`) | the same blocks and checks as `bin/test.mjs`, each block run exactly once, in N shards at once (`node emu/bin/test.mjs --shard i/N`, default N half the cores, at most 8; each shard's blocks by a greedy bin-packing over the block times in `test/blocktimes.json`, 30 s for a block not in it; `--write-times` rewrites the table from a passing run). The shards' output prints in `bin/test.mjs`'s block order and ends as it does: the parts not run in any shard, then `all passed`, `all passed; j not run`, or `FAILED (k)` with k the sum of the shards' failures, with `--strict-skips` the parts not run too (a shard that ends without its summary counts as one), exit status 1 on a failure. A block's per-body children run K at once (`OM_TEST_JOBS`, default 4 here and 8 under plain `bin/test.mjs`), each with an `OM_CHECK_OUT` of its own; a block in `bin/test.mjs` is `if (take("name")) {` with a name unique in the file (`test/testrun.mjs`) | as `bin/test.mjs` |
+| `node emu/test/test_gates.mjs [--units] [--snap] [--web] [--site]` | also in both suites above, as two blocks: `snapgate.mjs kernel-5c osd`, with a machine whose restore leaves the devices alone as the control (snapgate must fail on it); and `webgate.mjs --quick` and `sitegate.mjs` in headless Chrome. Without the E143 `.BIN` or without Chrome the two Chrome gates are NOT RUN, never passed; a Chrome that does not start is a failure, and so is a gate still running after 420 s, reported with the last line it printed. About 14 s for the first block and 36 s for the second on an idle machine (X, 2026-12-23) | the E143 firmware; for the Chrome gates its `.BIN` and Chrome |
+| `node emu/test/test_ledger.mjs` | also in both suites above: the last lines of a run (What did not run, below) on made-up blocks, under `test.mjs`'s own gate and under `test-all.mjs --tests FILE` with two shards; controls: a run with nothing missing names nothing, and a failure still ends in `FAILED (n)` | nothing |
 | `node emu/bin/golden.mjs check` | every scenario, every lab of the traced check runs and every check run's output against `golden.json`: what the panels show, what the devices see and what the checks conclude must not change | the firmware |
 | `node emu/bin/checks.mjs [CHECK \| RUN ...]` | every run of `checks/runs.json`, judged on its exit status | the firmware |
 | `node emu/bin/checktrace.mjs RUN [--slice N]` | the labs one check run creates, traced (golden records them) | as checks.mjs |
 | `node emu/bin/bench.mjs SCENARIO --passes 5` | MIPS and cost per stop; exit 1 if a pass does not repeat pass 0 | the firmware |
 | `node emu/bin/playperf.mjs` | the play workload on the Player; also in `bin/test.mjs`: exit 1 unless its digest is the pinned one (`scenarios/session_replay.mjs` WORKLOAD_DIGEST) | the firmware |
-| `node emu/bin/snapgate.mjs kernel-5c osd shoot-tft` | snapshot detours leave the sessions and the end state unchanged; detours run three times from one snapshot trace identically, a short one and one of at least 10,000 instructions per session (99,205, 200,002 and 103,598 on these three, 2026-10-29) | the firmware |
-| `OM_FW_DIR=fw node emu/bin/sitegate.mjs` | the published site (`bin/site.mjs`) from a plain static server under `/om-emu/` in headless Chrome: the landing page and its link, the firmware panel, the `.BIN` by the file input and by a drop to the shooting screen, only GETs under the prefix, all answered; under a minute | the `.BIN`, Chrome |
+| `node emu/bin/snapgate.mjs kernel-5c osd shoot-tft` | snapshot detours leave the sessions and the end state unchanged; detours run three times from one snapshot trace identically, a short one and one of at least 10,000 instructions per session (99,205, 200,002 and 103,598 on these three, 2026-10-29); `kernel-5c osd` also in both suites above | the firmware |
+| `OM_FW_DIR=fw node emu/bin/sitegate.mjs` | the published site (`bin/site.mjs`) from a plain static server under `/om-emu/` in headless Chrome: the landing page and its link, the firmware panel, the `.BIN` by the file input and by a drop to the shooting screen, only GETs under the prefix, all answered; under a minute; also in both suites above where there is Chrome | the `.BIN`, Chrome |
 | `OM_FW_DIR=fw node emu/bin/browsergate.mjs [--browser firefox\|webkit\|webkit-storage]` | the published site under `/om-emu/` in headless Firefox and in WebKitGTK over WebDriver (all three by default): the landing page, the `.BIN` by the file input to the shooting screen, the canvas against the Worker's RGBA, keys and a touch, a picture in the Card panel, the EVF's canvas, the OPFS cache on a second page (or, where the browser keeps none, the page saying why), E144 by `?model=`, only GETs under the prefix; about 2 min | the E143 and E144 `.BIN`s; geckodriver and Firefox, WebKitWebDriver, MiniBrowser and Xvfb (Linux) |
-| `OM_FW_DIR=fw node emu/bin/webgate.mjs --rounds 4` | headless Chrome: the Worker against node and `bin/run.mjs`, the page (keys, touch, canvas, session log; the Card panel's read, Take out and Put in with a 64 GiB card picked by the Card start option, and the HDMI control without the port; the EVF layout's class and canvas size after LV to the EVF and back), no uploads; about 5 min | the `.BIN`, Chrome |
-| `node emu/bin/modelcheck.mjs` | the ported models marked `checked` in `src/fw/models.mjs` (E146, E147, E148, E144, E139, E134, E137, E142, E140, E125, E130, E133, E145, E129, E132, E122, E118, E120), or those named (E143, the reference, only named: no port step, its TFT frames from INFO refused for HIAREA1-3 and its EVF menu for PLANC `0xb2`, both held strictly, FRAME_XFAIL and MENU_EVF_XFAIL; `docs/hle-gaps/4.2.md` 4.2.9): start (E145 and E129: then MENU at the date and time setting, E132: the clock set there by UP and OK on each field, `START_PROMPT`), S1, S2, PLAY, INFO, PLAY on the TFT, and start, S1, S2 on the EVF of a body with one (the whole path on the E118 and E144 families', `EVF_PLAY`), then MENU, DOWN, MENU on both (the menu opened with the frame changed, DOWN moving in it, MENU back to the shooting state; on the EVF E143, E146 and E147 expected to fail, MENU_EVF_XFAIL, strictly); GUI states by name; after S2 a frame of more than one value, the shooting screen back after the rec view; after S1 the count probe: the screen must change with the remaining-shots query's answer (S-CARD's count, or on a body whose card is native the firmware's, replaced for one window by the probe's own answer of the query) and only there, on a body whose application asks for the count only when its shooting screen is redrawn (E118, E120, E122: `PROBE_REDRAW`) with the screen redrawn by INFO through its views before each window; on a body whose card is native the card check: mounted, the shots counted from it, each picture's file found again by `refs/volume.mjs` (FAT or exFAT) with its size (all pass; a body expected to fail it goes in PROBE_XFAIL with its reason, strictly: a pass of an expected failure fails the run); `--card-size GiB` puts a blank card of that size in the slot (with an SDXC card E144 is expected to stop, SDXC_XFAIL, as strictly) | the models' firmware |
+| `OM_FW_DIR=fw node emu/bin/webgate.mjs --rounds 4` | headless Chrome: the Worker against node and `bin/run.mjs`, the page (keys, touch, canvas, session log; the Card panel's read, Take out and Put in with a 64 GiB card picked by the Card start option, and the HDMI control without the port; the EVF layout's class and canvas size after LV to the EVF and back), no uploads; about 5 min; `--quick` also in both suites above where there is Chrome | the `.BIN`, Chrome |
+| `node emu/bin/modelcheck.mjs` | the ported models marked `checked` in `src/fw/models.mjs` (E146, E147, E148, E144, E139, E134, E137, E142, E140, E125, E130, E133, E145, E129, E132, E122, E118, E120), or those named (E143, the reference, only named: no port step; `docs/hle-gaps/4.2.md` 4.2.9, 4.2.10): start (E145 and E129: then MENU at the date and time setting, E132: the clock set there by UP and OK on each field, `START_PROMPT`), S1, S2, PLAY, INFO, PLAY on the TFT, and start, S1, S2 on the EVF of a body with one (the whole path on the bodies of `EVF_PLAY`: the E118, E144 and E143 families'), then MENU, DOWN, MENU on both (the menu opened with the frame changed, DOWN moving in it, MENU back to the shooting state; a body expected to fail this or a frame goes in MENU_EVF_XFAIL or FRAME_XFAIL, strictly: none today); GUI states by name; after S2 a frame of more than one value, the shooting screen back after the rec view; after S1 the count probe: the screen must change with the remaining-shots query's answer (S-CARD's count, or on a body whose card is native the firmware's, replaced for one window by the probe's own answer of the query) and only there, on a body whose application asks for the count only when its shooting screen is redrawn (E118, E120, E122: `PROBE_REDRAW`) with the screen redrawn by INFO through its views before each window; on a body whose card is native the card check: mounted, the shots counted from it, each picture's file found again by `refs/volume.mjs` (FAT or exFAT) with its size (all pass; a body expected to fail it goes in PROBE_XFAIL with its reason, strictly: a pass of an expected failure fails the run); `--card-size GiB` puts a blank card of that size in the slot (with an SDXC card E144 is expected to stop, SDXC_XFAIL, as strictly) | the models' firmware |
 | `node emu/test/test_scpum4.mjs [--session]` | also in both suites above: the bridge that puts the SCPU's own firmware behind the link, its clock (A-SCPUM4-1), the frame log rebuilt from the wire against S-SCPUDEV's own, the byte mover through SPI2 and DMA1 (pure); with `--session` a play session's start with S-SCPUDEV and with the SCPU's firmware (`OM_EMU_SCPU=native`), whose frame log, transfers and pin levels must equal S-SCPUDEV's (`OM_EMU_MODEL=E146` or `E147` for the others), and the bytes the image keeps for each `0x14` against S-SCPUDEV's | the body's firmware blocks and its SCPU block (or its .BIN) for `--session` |
-| `node emu/test/test_osdwrap.mjs [--units] [--session]` | also in both suites above: the OSD engine's format-0x0B runs across a row end (A-BMPWRAP, `FIDELITY-NOTES.md` 5.7) on a bare machine: drawn as one stream at the stride and counted, and refused (BMP_TOKEN, nothing drawn) past the last row, in format 0x02 and with set bits past a word's last token; with `OM_EMU_MODEL=E147 OM_CADUCEUS=DIR` their v0.29 release through `host/session.mjs` (the patch file, LOOKS.BIN put by `bin/card.mjs`): the HSL wheel's four guide pictures drawn with no step's `osd_errors` and A-BMPWRAP in the summary, not before the first INFO; control: the pages' 175 x 50 pictures poked with bits past a word's last token, refused and reported in `osd_errors` (skipped without `OM_CADUCEUS`) | the E147 firmware and a Caduceus for OM-3 checkout for `--session` |
+| `node emu/test/test_osdwrap.mjs [--units] [--session]` | also in both suites above: the OSD engine's format-0x0B runs across a row end (A-BMPWRAP, `FIDELITY-NOTES.md` 5.7) on a bare machine: drawn as one stream at the stride and counted, and refused (BMP_TOKEN, nothing drawn) past the last row, in format 0x02 and with set bits past a word's last token; with `OM_EMU_MODEL=E147 OM_CADUCEUS=DIR` their v0.29 release through `host/session.mjs` (the patch file, LOOKS.BIN put by `bin/card.mjs`): the HSL wheel's four guide pictures drawn with no step's `osd_errors` and A-BMPWRAP in the summary, not before the first INFO; control: the pages' 175 x 50 pictures poked with bits past a word's last token, refused and reported in `osd_errors` (NOT RUN without `OM_CADUCEUS`) | the E147 firmware and a Caduceus for OM-3 checkout for `--session` |
 | `node emu/test/test_hidemode.mjs [--session]` | also in `bin/test.mjs`: the hidden service screens on E143 (`docs/hle-gaps/4.6.md` 4.6.5): USTART5's MENU state step read by its instructions (`src/lab/play.mjs` startKeySite), a changed byte refused; with `--session` a session with `--held menu` (property 4519 at 0, Monitor Adjust's OK, INFO, OK to `SS_MENU_MAIN/ID_ST_HIDE_MODE`, the code's keys and RIGHT staying there, no poke) and the control without the hold (4519 at 1, OK back to the menu) | the E143 firmware |
-| `node emu/test/test_bootstage.mjs [--session]` (`OM_EMU_MODEL=E146` or `E147` for those bodies) | also in `bin/test.mjs`: the boot job S-BOOTSTAGE's bits follow, read from the body's block (USTART_L2's copies, stage waits and posts to CPU 0 and CPU 1, the per-section step's constructor blocks, each table in its section), with two altered copies as controls; with `--session` the stage word after a play session's open (`0x7f`) and `stage_bits`' controls (`docs/hle-gaps/4.6.md` 4.6.4) | the body's main block |
+| `node emu/test/test_bootstage.mjs [--session]` (`OM_EMU_MODEL=E146` or `E147` for those bodies) | also in `bin/test.mjs`: the boot job S-BOOTSTAGE's bits follow, read from the body's block (USTART_L2's copies, stage waits and posts to CPU 0 and CPU 1, the per-section step's constructor blocks, each table in its section), with two altered copies as controls; with `--session` the stage word after a play session's open (`0x3ff` with CPU 1 native, the default) and `stage_bits`' controls (`docs/hle-gaps/4.6.md` 4.6.4) | the body's main block |
 | `node emu/test/test_secready.mjs [--cli]` (`OM_EMU_MODEL=E146` or `E147` for those bodies) | also in `bin/test.mjs`: `--sec-ready`'s static pass on a made-up image (a hook's cave calling into a later tier reported; behind a stage word read, a stage test call or a patched gate routine not; the read moved by 8 bytes as the control; same tier, unreached cave, a rewritten displacement, `calls (a0)`) and the run-time watch's records; on the body's block the stage word, copied mask and stage test and wait read, a call to section 6 written over section 2 reported and one to section 4 not, a cave's jump to section 6 reported and not behind a stage word read, a lab's call of a patched `ret` in section 6 recorded and not with bit 5 set; with `--cli` (E143) `nav.mjs --sec-ready` refused without an overlay, its lines and session.json with one, and no `sec_ready` without the flag | the body's main block |
-| `node emu/test/test_setnames.mjs [--units] [--session]` (`OM_EMU_MODEL=E146`, `E147` or `E122` for those bodies) | also in `bin/test.mjs` (E146, E147 and E122 in processes of their own; the units in both suites): the firmware's setting-name table (`docs/om1-settings-spec.md` section 10) found by its form on synthetic blocks and refused without one, with two, with a run ending elsewhere, the older bodies' 72-byte form read by its ids, a name taken only where the descriptor DB's evidence around its id is for it, refused where a run is a step off or its form is broken, the 52-byte form's names past the first id range placed at the ids the firmware's own list gives (`docs/hle-gaps/4.6.md` 4.6.24), a value's own name, the lookups by id and name (an id past the table, an unknown name, a name cut to its record and given twice); in a session: `setting:MODE_MOVIE` and `setting:44` the same setting as `GET:44`, 897's name the body's (E122: `MODE_EXPOSE` 24, an id between its records with no name, `MODE_ACCESSORIES` refused by name at its unconfirmed 15130), `expect:setting:` and `SET:` by name, on E147 `MODE_MOVIE` and `MODE_ACTION_DIAL` moved by the still / movie switch, the live `setting` op's refusals, an unknown name a usage error before the boot. `test/test_facts.mjs` pins the table's offset and count on every body | the body's firmware (its `.BIN`, or block 2 unpacked) |
+| `node emu/test/test_setnames.mjs [--units] [--session] [--checked]` (`OM_EMU_MODEL=E146`, `E147` or `E122` for those bodies) | also in `bin/test.mjs` (E146, E147 and E122 in processes of their own; the units in both suites): the firmware's setting-name table (`docs/om1-settings-spec.md` section 10) found by its form on synthetic blocks and refused without one, with two, with a run ending elsewhere, the older bodies' 72-byte form read by its ids, a name taken only where the descriptor DB's evidence around its id is for it, refused where a run is a step off or its form is broken, the 52-byte form's names past the first id range placed at the ids the firmware's own list gives (`docs/hle-gaps/4.6.md` 4.6.24), a value's own name, the lookups by id and name (an id past the table, an unknown name, a name cut to its record and given twice); in a session: `setting:MODE_MOVIE` and `setting:44` the same setting as `GET:44`, 897's name the body's (E122: `MODE_EXPOSE` 24, an id between its records with no name, `MODE_ACCESSORIES` refused by name at its unconfirmed 15130), `expect:setting:` and `SET:` by name, on E147 `MODE_MOVIE` and `MODE_ACTION_DIAL` moved by the still / movie switch, the live `setting` op's refusals, an unknown name a usage error before the boot. `--checked`: the ids E130's and E133's own tables confirm, `MODE_LANGUAGE` at the loader's 1709, the same rule against the list on the seven bodies that have one (4.6.28). `test/test_facts.mjs` pins the table's offset and count on every body | the body's firmware (its `.BIN`, or block 2 unpacked) |
 | `node emu/test/test_trace.mjs [--units] [--session]` | also in both suites above: the scripted session's traces, breakpoints and watchpoints: the tokens, the machine's exec probes on a blank image and the live route's hit log; through `bin/session.mjs` on E143, and on E147 with `OM_EMU_MODEL=E147` (Scripted sessions) | the firmware for `--session` |
-| `node emu/test/test_tools.mjs [--units] [--session]` | also in both suites above: the scripted session's stack captures, dumps, breaks at hooked pcs, calls at a breakpoint's stop, `--a15`, `--device` and `--osd-errors`: the tokens, the route's stack words and the machine's CPU context firmware-free; through `bin/session.mjs` on E143 (and E118 for `--osd-errors`' default per body), and on E147 with `OM_EMU_MODEL=E147` (Scripted sessions) | the firmware for `--session` (E143's and E118's; E147's) |
+| `node emu/test/test_tools.mjs [--units] [--session]` | also in both suites above: the scripted session's stack captures, dumps, breaks at hooked pcs, calls at a breakpoint's stop, `--a15`, `--device` and `--osd-errors`: the tokens, the route's stack words and the machine's CPU context firmware-free; through `bin/session.mjs` on E143 (and E118 for `--osd-errors`), and on E147 with `OM_EMU_MODEL=E147` (Scripted sessions) | the firmware for `--session` (E143's and E118's; E147's) |
 | `node emu/test/test_orient.mjs [--session]` (`OM_EMU_MODEL=E146` for that body) | in `bin/test.mjs` (E146 in a process of its own): the session's `tilt:` token; takepic's store of PER_ROTATE's getter and the EXIF set's read of it by their bytes on E143, E146 and E147; S2 at roll 52 and -52 by default (PER_ROTATE: Orientation 8 and 6) and with `--rotate off` (1) | the firmware (E143's; E146's) |
 | `node emu/test/test_nocard.mjs [--units] [--session]` | also in both suites above (E147 in a process of its own): the session's `card:out` / `card:in` tokens; a start with the first slot empty (no insertion request, the media status word NOT_PRESENT, "No Card" on the shooting screen), the card put in (OK) and taken out (NOT_PRESENT, the screen the card-less start's), a power cycle with the slot still empty, and `--no-card` through `host/session.mjs` with no poke, its logs' `card_out` record and `--replay` of a session that started card-less (control: the record dropped, the card in); `OM_EMU_MODEL` picks the body | the firmware for `--session` |
+| `node emu/test/test_webkeys.mjs [--units] [--browser]` | the units also in both suites above: who gets a key (`web/ui.mjs` `keyOwner`, every kind of control, the focus from the mouse and from the keyboard), where the focus came from, every button's name on both pages (control: the glyph buttons, nameless in the markup). `--browser`, also in `bin/test.mjs`: the node player on E143 in headless Chrome with real key and mouse events, what the page posts: a slider's keys and a click on the monitor and on INFO giving them back, a menu, Tab to MENU and Enter, Tab to Pause and Space, Pause clicked and then Space (the shutter), Esc, a held Enter, `element.click()`, the names Chrome computes, the monitor's right, Ctrl and left click, and the page's `?selftest=1` | the units: nothing; `--browser`: the E143 firmware and Chrome |
+| `node emu/test/test_sessionlog.mjs [--units] [--browser play\|web]` | also in `bin/test.mjs`, its units in `bin/test-pure.mjs`: a session saved as a file (`src/lab/sessionfile.mjs`): the options in it, what it discloses, the refusals, `/api/session-log`, both pages' buttons; on E143 in headless Chrome, from play.html and from index.html, a session with the menu, the ISO, the live view and S2 saved with the button while it runs, and `play.mjs --replay` of it ending on the page's frame, refused on E146 | nothing for `--units`; Chrome and the firmware (index.html: the `.BIN` from `$OM_BIN`, `$OM_FW_DIR` or `fw/`) |
+| `node emu/test/test_cardkeep.mjs [--host] [--browser]` (`OM_EMU_MODEL`, E143 by default) | the units also in both suites above: the kept card's policy, with a save cut after each of its OPFS calls; in `bin/test.mjs` too, `--host`: a picture, the server killed, a second picture and a lens change at once, a restart that finds both; `--browser`: a picture and a reload of the page in Chrome; controls: `--card off`, `OM_EMU_CARD=off`, `card=0` and a replay are blank and leave the file (`docs/hle-gaps/4.8.md` 4.8.44) | nothing for the units; the body's firmware; Chrome for `--browser` |
+| `node emu/test/test_sesstokens.mjs [--units] [--session]` | also in both suites above (E147 in a process of its own): the session's `touch:`, `scene:`, `usb:`, `hdmi:`, `shot:hdmi:` and second-slot tokens, their refusals before the boot, `--replay` of the log, and the pages' USB and Card 2 rows | nothing for the units; the firmware for `--session` |
 | `node emu/test/test_mcp.mjs [--units] [--session]` | also in both suites above: the MCP server (`bin/mcp.mjs`): the handshake, the tool list against [docs/mcp.md](../docs/mcp.md), refused calls and arguments, the end of stdin; on E143 a camera through it: the boot's picture, keys, texts drawn, a step after a failed expect and after a refused control, `goOn` absent (the control: the next step refused), a lab error and the `restart` after it, a second start; settings and memory; a breakpoint held over several calls, with the same picture after it as in a run without | the units nothing, the rest E143 |
 | `node emu/test/test_smswitch.mjs` (`OM_EMU_MODEL=E147` for the OM-3) | also in `bin/test.mjs` (E147 in a process of its own): E147's still / movie switch as a player input (`still_movie`): its three positions and labels, the movie mode (setting 44) each gives after a move, a step and a key press, a position past the last refused, a power cycle on the kept state carrying it and a restart not, the carried record taken by `--replay`'s reader, `switch:still_movie=1` through `bin/session.mjs`; on E143 the input refused with its reason | the E147 firmware (E143's for the refusal) |
+| `node emu/test/test_compdial.mjs` (`OM_EMU_MODEL=E122` for the PEN-F) | also in `bin/test.mjs` (E122 in a process of its own): the compensation dial's 19 positions, setting 2 and the exposure plan at each, the start at 0 EV, a power cycle and a restart; started at position 1 it is +2.7 EV; on E143 the input refused | the E122 firmware (E143's for the refusal) |
+| `node emu/test/test_dialnames.mjs` (`OM_EMU_MODEL=E118` or `E120`) | also in `bin/test.mjs`, a process each: the mode dial's nine names and the start at P, each name against the mode guide the firmware draws at its position (control: the names moved one position on fit none) | the E118 and E120 firmware |
 | `node emu/test/test_shortcut.mjs` (`OM_EMU_MODEL=E142` for the E-P7) | also in `bin/test.mjs` (E142 in a process of its own): the E-P7's Shortcut button (`shortcut`, UI_IN key `0x1224`) wired at UI_IN's own entry, and a press after the start and a half press taking the GUI to the Colour Profile page (SS_MENU_LV/ID_ST_PROFILE_SELECT_MENU; control: not there before the press); on E143 the control not wired and a press refused with its reason | the E142 firmware (and E143's) |
-| `node emu/test/test_bodykeys.mjs` (`OM_EMU_MODEL=E134` for the E-M1X) | also in `bin/test.mjs` (E143 in its process, E134, E142, E130, E140, E133, E147, E144, E139, E125, E137, E148, E129, E145, E132, E118, E120 and E122 each in a process of its own): the rows `ael`, `BODY_KEYS` (`custom_key`, `custom11`, `custom12`, `vcustom1`..`vcustom5`, `zoom_up`, `grip2_ok`..`grip2_right`) and the `vjs_` rows refused on E143 with their reasons; on each body every pinned row's down and up post exactly its press and release codes through UI_IN's own forward, under the EV names `test_keyidle.mjs`' `BODY_KEY_EV` pins; on E134 and E139 `js_press` and `js_left`, on E134 `vjs_ok` and `vjs_left`, post their codes (`docs/hle-gaps/4.7.md` 4.7.29, 4.7.39, 4.7.49) |
+| `node emu/test/test_bodykeys.mjs` (`OM_EMU_MODEL=E134` for the E-M1X) | also in `bin/test.mjs` (E143 in its process, E134, E142, E130, E140, E133, E147, E144, E139, E125, E137, E148, E129, E145, E132, E118, E120 and E122 each in a process of its own): the rows `ael`, `BODY_KEYS` (`custom_key`, `custom11`, `custom12`, `vcustom1`..`vcustom5`, `zoom_up`, `grip2_ok`..`grip2_right`) and the `vjs_` rows refused on E143 with their reasons; on each body every pinned row's down and up post exactly its press and release codes through UI_IN's own forward, under the EV names `test_keyidle.mjs`' `BODY_KEY_EV` pins; on E134 and E139 `js_press` and `js_left`, on E134 `vjs_ok` and `vjs_left`, post their codes (`docs/hle-gaps/4.7.md` 4.7.29, 4.7.39, 4.7.49) | the body's firmware |
 | `node emu/test/test_joystick.mjs` (`OM_EMU_MODEL=E134` or `E139`) | also in `bin/test.mjs`: the joystick init's rule and controls, the sub-CPU's image, the AF target moved by the multi-selector as by the arrows, E134's second one locked and unlocked, the control `no-jsinit` (`docs/hle-gaps/4.7.md` 4.7.49) | the body's firmware |
 | `node emu/test/test_cpufaults.mjs [--session]` | the CPU's strictness faults as named assumptions (`src/core/cpufaults.mjs`; `emu/FIDELITY-NOTES.md` 3.2, 3.6). Without `--session` (firmware-free, also in both suites above): every assumption's case on `step()` and the interpreter in both modes (the fault in strict, the value and exactly that hit in lenient), a store into CPU 0's page `0x5000` and beyond it, a fetch through the bus window onto a live-view range, the interrupt entry's pushes with SP in the flash view, the lenient lockstep of the two tiers, the registry documented and its default lenient. With `--session` (also in `bin/test.mjs`): E143 from boot through S1, S2, the menu and playback under strict and lenient, every record equal and no hit; control: a call to muldiv with a divisor of 0 fails under strict and reports A-CPU-DIV0 in its step's record and the summary under lenient. About 40 s | the E143 firmware for `--session` |
+| `node emu/test/test_verdicts.mjs [units\|wait\|reset\|nmi\|blocked]` | also in `bin/test.mjs`: the firmware's reset request, its NMI report and a blocked camera application (`emu/FIDELITY-NOTES.md` 8.4); units and wait are firmware-free, the others take `OM_EMU_MODEL` | nothing for the units and wait; the body's firmware |
 | `node emu/test/test_mtime.mjs [--session]` | machine-owned time (`src/dev/sched.mjs`; `docs/om1-intc-timer-spec.md` section 6). Without `--session` (firmware-free, also in both suites above): the device event scheduler's order, replacement, cancel, same-instant and past-event rules; both timer units on it against their own pull sources (the same states, debug window included); on a blank image the clock unmoved without the option and moved by every instruction with it (pauses as one continue, register 15 rewritten between runs moving no time, a CPU store starting a channel at its own instruction's time, the expiry at the first instruction at or past it, snapshot and restore), H-RUNTOPAST and its control; with a second core every core's instructions counted ('all' against 'core0'), a timer expiry taken inside core 2's sliced turn (control: the turn not sliced), an IPI waking a halted core 2 at once (control: no wake events), snapshot and restore of the wake device. With them, the player's option (`Player.opts()` names `time` only when not `lab`, `insn_ns` only when given) and `replayTimeRefusal` (a session.json naming the other time refused, one naming none not checked). `--session` (also in `bin/test.mjs`): a scripted `--time machine` session's session.json replayed by `Player.run` with `--time machine` (the key inputs in order with the same GUI states, each at most 100 us after its logged lab time; the session's frames among the replay's; A-INSNTIME in use) and refused with `--time lab`; E143's open, S1 / S2, the menu and playback with `--time machine` (under `--irq any`), every step's GUI state and frame equal to the control's (without the option, no `time`), the summary's `time` (CPU 2's and CPU 3's instructions, wakes), its labels and H-IRQSTUB / H-IRQGATE | the E143 firmware for `--session` |
 | `node emu/test/test_genifa.mjs` | Genifa timers 537 and 554 and task 16's bit-1 path as they first fire in E143's default session (`--time machine`, `--irq any`; `docs/om1-kernel-spec.md` section 9.5), also in `bin/test.mjs`: one scripted session's traces (GenifaStart, the expiry check, the expiry switch's cases, GuiCallerImp, the clock row's handler, the Genifa ms clock's writes): 554 (200) started only on the menu's page 6 by the clock row's handler, its first expiry 200 Genifa ms after the start with EVT_REC_REFRESH restarting it, and lapsing after the page is left; 537 (500) under a held DOWN, its first expiry 500 Genifa ms after the start with EVT_GUI_ACTUATOR_KEY_REPEAT re-dispatching EVT_KEY_DOWN_ON and restarting it with 100, none under RIGHT held 400 ms or after the release; task 16's bit-1 path not run and its ring write indices 0 | the E143 firmware |
-| `[OM_EMU_MODEL=E146\|E147] node emu/test/test_disptask.mjs [--units \| --model]` | K-DISPTASK, the DISPLAY task as a kernel task (`OM_EMU_DISPLAY=auto`, the default since 2026-12-02: the task on E143, E146 and E147, the lab's runs on the other bodies; `lab` keeps S-DISPQ's runs, `task` asks for the task; `src/lab/disptask.mjs`, `docs/hle-gaps/4.1.md` 4.1.9). `--units` (firmware-free, also in both suites above): the option's default, values, auto's choice by body and refusal. Without it (also in `bin/test.mjs`), each scenario with the lab's runs and with the task, the frames compared: the start, S1, S2, PLAY, PLAY back, MENU, a row down, MENU back (the task took every DISPLAY message, the OPEN through H-DISPSEND, none on a harness stack, its vsync waits blocked in the kernel (K-DISPVSYNC, 4.1.20), it waits in its receive at the end; control: with the lab's runs it stays dormant); 4.1.9's race under control camapp 3 (cmd 15 and task 168's cmd 4 through its queue, each word 1 its sender's id); `--cpu3 native` with the live scene and S1 (core 3's cmd 6 taken from the queue, no S-DISPQ3); `--hdmi on` and the plug (the HDMI device open and channel 0's line time as with the lab's runs, set once at cmd 45's end on the task); control camapp 3 with `--hdmi on`, the plug and the unplug (channel 0's GUI composite, the TFT's frame after the unplug, the opened word, the line time, the GUI state and the errlog as with the lab's runs; the HDMI open on the task, A-HDMIDDCW, `docs/hle-gaps/4.1.md` 4.1.22). `--model` runs the default session, the HDMI plug and, with the task only, control camapp 3's HDMI plug and unplug (channel 0's planes and pixels, the TFT's GUI after, the errlog) on `OM_EMU_MODEL`'s body (E146 and E147 in `bin/test.mjs`) | the body's firmware |
+| `[OM_EMU_MODEL=...] node emu/test/test_disptask.mjs [--units \| --model]` | K-DISPTASK, the DISPLAY task as a kernel task (`OM_EMU_DISPLAY=auto`, the default since 2026-12-02: the task, on every body since 2026-12-23, 4.1.52; `lab` keeps S-DISPQ's runs, `task` asks for the task; `src/lab/disptask.mjs`, `docs/hle-gaps/4.1.md` 4.1.9). `--units` (firmware-free, also in both suites above): the option's default, values, auto's choice and refusal. Without it (also in `bin/test.mjs`), each scenario with the lab's runs and with the task, the frames compared: the start, S1, S2, PLAY, PLAY back, MENU, a row down, MENU back (the task took every DISPLAY message, the OPEN through H-DISPSEND, none on a harness stack, its vsync waits blocked in the kernel (K-DISPVSYNC, 4.1.20), it waits in its receive at the end; control: with the lab's runs it stays dormant); 4.1.9's race under control camapp 3 (cmd 15 and task 168's cmd 4 through its queue, each word 1 its sender's id); `--cpu3 native` with the live scene and S1 (core 3's cmd 6 taken from the queue, no S-DISPQ3); `--hdmi on` and the plug (the HDMI device open and channel 0's line time as with the lab's runs, set once at cmd 45's end on the task); control camapp 3 with `--hdmi on`, the plug and the unplug (channel 0's GUI composite, the TFT's frame after the unplug, the opened word, the line time, the GUI state and the errlog as with the lab's runs; the HDMI open on the task, A-HDMIDDCW, `docs/hle-gaps/4.1.md` 4.1.22). `--model` runs the default session on `OM_EMU_MODEL`'s body, an EVF start where it has one and the control with the message's buffer moved by 8; on E146 and E147 the HDMI plug and, with the task only, control camapp 3's HDMI plug and unplug (channel 0's planes and pixels, the TFT's GUI after, the errlog) (E146, E147, E144, E125, E145 and E122 in `bin/test.mjs`) | the body's firmware |
 | `node emu/test/test_mem.mjs` | also in both suites above: the memory map's rules at `addRegion` (`src/core/mem.mjs`): a RAM-like region whose physical offset is not its base's modulo 4 (its word view would not show its bytes' words), one outside the machine's physical space (stores were dropped, loads read nothing) and one that overlaps a mapped region (the fast path and the slow path took different regions) are each a `RangeError` and map nothing; the regions the rules allow (an offset inside a page, two views of one physical range, device registers side by side, a remapped page) and the machine's own map with the `cores` option and, where the body's board has them, the `hdmi` and `audio` options as controls (`OM_EMU_MODEL` picks the body: the map builds under the rules on all 19) | nothing |
+| `node emu/test/test_portgate.mjs` | also in `bin/test-pure.mjs` and `bin/test.mjs`: every E143 address in the code of `src/` is in the tables of all 18 ported bodies, what tests and hosts give `A()` too, `A()` refuses any other, and each kept address is reviewed, with no review left over ([ARCHITECTURE.md](ARCHITECTURE.md), "The port's address tables and their gate") | nothing |
 | `node emu/test/test_identify.mjs [--units] [--files] [--session]` (`OM_EMU_MODEL=E147` for the OM-3) | what a firmware file is and `--main` on a `.BIN` (Patch overlays). The units (pure, also in both suites above): made-up bodies and containers the test builds, every status with its reason, two bodies with main blocks of one length told apart by the head and the digest where a length-only gate takes either for the other, a failing reader answered, `--main`'s patches from a modified container with what is not applied and its refusals, a release's head and stock block cut or without the resource block answered `unknown`, the lab's gate naming a refused file and passing a reader's own error through unchanged. `--files` (in `bin/test.mjs`): every `MODELS` body's `.BIN` and unpacked block at hand is `stock` (a body without one is a counted skip). `--session` (in `bin/test.mjs` on E143, E147 in a process of its own): `--main` with the stock `.BIN` refused, with a `.BIN` the test makes from it (16 padding bytes changed, written under `~/.cache/om-emu-tmp` and removed) the bare block's records and the stock session's frames, the checksum note present or not, the gate's refusal of both, another body's `.BIN` refused by name | nothing for the units; the `.BIN`s in `fw/`, `fw/old/` or `$OM_FW_DIR` for the rest |
+| `node emu/test/test_fwcheck.mjs [--units] [--session] [--quick] [--bin FILE]` (`OM_EMU_MODEL=E146` or `E147` for those bodies) | also in `bin/test.mjs`: the camera's own validation of an update file, its updater's function run natively (`analysis/oly-fw-analysis/README.md` 9): one made-up file per check with the error it answers, the files it takes although a field is wrong, the vendor's `.BIN`, and on E143 the no-op repack, the ND128 candidate and mode 0 up to its first write; `--quick` without the whole files (22 s of CPU each), `--bin FILE` only the answer to that file: exit 0 only where the checks pass and the updater takes a block; an error code, an empty file, a file without a block it knows and one its code stops on exit 1 with the reason. It says nothing about the flash write or the boot | the body's firmware; its `.BIN` for the whole files (else NOT RUN) |
 | `node emu/test/test_strict_cave.mjs` | the strict mode's `cave-store` class on a synthetic block (firmware-free): the ranges a raised end word gives (a lowered or unchanged one, no loads, no stock image: none), the stores into it aggregated as one finding (sites, first and last, the stock sites, the span, a digest blind to the counts), a stock section's store and a gap's store kept per site as `image-store`, the cap per class, and the controls without an overlay or a stock image (also in `npm test`) | none |
-| `node emu/test/test_strict.mjs [--session]` | the strict mode (Patch overlays, Strict mode): the machine's strict ranges on a synthetic block (a store into the image span, a second one to the same page, through the uncached view, a load from a read range, misaligned loads and stores reported and still faulted; controls: outside the ranges, no strict option, `setStrict(null)`), the log's classes, sites, counts and cap, the allowlist by pc and by address and its controls (another pc, kind or address: reported), a site on patched bytes reported despite its entry, `strictOn` and the allowlist's shape; with `--session`, in `bin/session.mjs` children: the two stock sessions the allowlist was built from on E143, E147 and E142 with no new site and accesses allowed, then patched routines on E142 (issue #48's load of `0x6025aa98`: init-read; a byte store into section 3's range: image-store; a misaligned word load: misaligned, the call faulting) with their controls (the live copy's load, a .bss store) and on E143 a load past section 6's loaded end (unloaded-read) with one inside as control; about 2.5 min (also in `npm test`) | the E143, E147 and E142 firmware for `--session` |
+| `node emu/test/test_strict.mjs [--session]` | the strict mode (Patch overlays, Strict mode): the machine's strict ranges on a synthetic block (a store into the image span, a second one to the same page, through the uncached view, a load from a read range, misaligned loads and stores reported and still faulted; controls: outside the ranges, no strict option, `setStrict(null)`), the log's classes, sites, counts and cap, the allowlist by pc and by address and its controls (another pc, kind or address: reported), the rules that read it from an image (the palette setter, the menu page's list, the in-place `.data`) on synthetic blocks and on all 19 bodies' stock blocks, a site on patched bytes reported despite its entry, `strictOn` and the allowlist's shape; with `--session`, in `bin/session.mjs` children: the stock sessions on E143, E146, E147, E142 and E139 and the first of them on the 14 other bodies with no new site (the rules' accesses allowed; the E118 family needs none), a patched store into the image reported on E144, E118 and E134, on E134 also a patched store in the palette setter and a call of the stock setter past its palettes, then patched routines on E142 (issue #48's load of `0x6025aa98`: init-read; a byte store into section 3's range: image-store; a misaligned word load: misaligned, the call faulting) with their controls (the live copy's load, a .bss store) and on E143 a load past section 6's loaded end (unloaded-read) with one inside as control (also in `npm test`) | the bodies' firmware for `--session` |
 | `node emu/test/test_mods.mjs [--units] [--files] [--session]` (`OM_EMU_MODEL=E139` for `--session`) | E-M1-Miii `mods.json` packs, `--main`'s resource block and version-only containers (Patch overlays). The units (pure, also in both suites above): a made-up pack on made-up blocks whose expand turns a span into other bytes, its edits on the image and the resource block, `stock_sha256` read over the image (control: a digest over the block as stored is refused) and every refusal; `--main` on made-up containers taking the resource prefix's changes (control: without the stock resource block, as `debug.mjs`, refused), a change past the prefix counted, the release's stock main block under another version field `modified` and a changed one under it `other-version` (the control). `--files` (in `bin/test.mjs`): the pinned `mod-builder-1.19` pack against E139's blocks, each of its 15 mods with edits and no generator alone and all but the one that requires a generated mod at once (control: `scp_menu`'s digest over the block as stored differs). `--session` (in `bin/test.mjs` on E139 in a process of its own): `stack_any_lens` and `scp_menu` to the shooting screen with live view and their bytes at run time, the stock run's bytes there as the control; a `.BIN` with the version field rewritten to `0x1745`: alone refused with nothing to patch, with `mono_slots`' resource edits run to live view, with a main block change refused as another version (the control) | nothing for the units; E139's unpacked blocks, its `.BIN` and the pack in `~/.om-emu/thirdparty` (a counted skip without it) for the rest |
 | `node emu/test/test_irqany.mjs [--units]` | interrupt acceptance at any instruction boundary (the only model since 2026-12-14): the removed TB-layout model's refusal cases and a few more accepted where the one-instruction mode accepts, unsliced and in slices of 1 and 3, with A-ACCEPT's wait for undefined flags and H-IRQSTUB's wait in stub code (and its control without the range), `OM_MACHINE=acceptAny=0` and `--irq tb` refused; then an E143 session to the shooting screen, S1 and S2 (a picture on the card) on lab time and machine time: equal tokens, results, GUI states and frames, the gate open anywhere, CPU 0 acceptances inside the tasks, H-IRQSTUB reported and H-IRQGATE gone; control: the session without H-IRQSTUB takes interrupts in stub code (also in `bin/test.mjs`) | the E143 main block; the firmware for the session |
 | `node emu/test/test_standins.mjs [--units] [--session]` (`OM_EMU_MODEL=E147` for the OM-3) | the Stand-ins tab's rows (`GET /api/screens`): every label `stand_ins_in_use()` can return has a row with a text, read from its source's label literals and from each table it takes labels from (CPU 2's, the play module's, the sub-CPU's, PER_SIO's devices', the recorder's, every body's own), with the function's sources pinned so that a label pushed in another form fails the test; controls: a removed row, an empty text, the table the page had before; the rows the page had come first, in their order (pure, also in both suites above). `--session` (in `bin/test.mjs` on E143, E147 in a process of its own): the labels a session's summary reports each have a row | nothing for the units; the firmware for `--session` |
 | `node emu/test/test_sources.mjs [--units] [--session] [--routes]` (`OM_EMU_MODEL=E147` for the OM-3) | what a picture is, said at the picture (`src/lab/sources.mjs`): the frame's and a taken picture's sentences by the device, S-SCENE and the recorder's stand-ins, each stand-in they name with a row, both pages taking them from the module through `web/ui.mjs` showSources (run on made-up statuses), the play server serving the module, the sentence that named S-RECFILE for every body gone (pure, also in both suites above). `--session` (in `bin/test.mjs` on E143, E147 in a process of its own): a `shot:` record's `source` before and after a scene input turns S-SCENE's live view on, and with the live view off again (the sentence stays, the picture is no longer the live view's); `--routes` (in `bin/test.mjs` on E143 and E147): a picture on TAKE's native route and under `--take stand-in`, the recorder's stand-ins listed before and after it and its sentence (`docs/hle-gaps/4.3.md` 4.3.67) | nothing for the units; the firmware for `--session` |
+| `node emu/test/test_scene.mjs [--pure \| --bench]` | also in `bin/test.mjs`, its units in `bin/test-pure.mjs`: S-SCENE's model; renderFrame's bytes against digests of the renderer before 2026-12-23 and against its plain form (`test/scene_ref.mjs`); the live view in play with a `--replay`. `--bench` prints the CPU time of a frame both ways | nothing for `--pure` and `--bench`; the firmware |
+| `[OM_EMU_MODEL=M] node emu/test/test_composefast.mjs [--pure \| --bench]` | also in `bin/test.mjs`, its units in `bin/test-pure.mjs`: the live view's plane in a composite against its old form; the frames a moving scene publishes, none in the menu and in playback while nothing draws, with a `--replay`. `--bench` prints the CPU time of a plane both ways | nothing for `--pure` and `--bench`; the firmware |
 | `node emu/test/test_slice.mjs` | also in both suites above: the lab's call (`src/lab/hle.mjs` `HLE.call`, under the debug API's `call` op and the checks' session-less calls) on a synthetic block of hand-written functions, no firmware: the frame derived from the call sites (and refused where they differ or there is none), register arguments, a word written and one read back, three levels of calls back at the harness, the saved-register check, a store into the flash view (fault 2) and a loop (fault 7), with a wrong frame and another argument as controls. It also pins what this call is not: the map is the board's, so a store through a null pointer lands in the lab's low RAM and returns. There is no supported call without a session (the contract is `host/session.mjs`); a strict function slice, in which every access outside a declared job faults, would need a memory map of its own | nothing |
 | `node emu/test/test_dispswitch.mjs` (`OM_EMU_MODEL=E147` or `E146`) | also in `bin/test.mjs` (E146 and E147 each in a process of its own): the display switch and the TFT's frame at idle on the bodies whose touch driver's close waits for the touch task and sleeps in its wake (`docs/hle-gaps/4.4.md` 4.4.4): the session's touch wake as read from the image (`play.mjs` `chain_sleeps`: 1 ms on E146 and E147, none on E143; 4.4.5); through `bin/session.mjs`, a start on the TFT whose open ends on the shooting screen with a published frame (no key, no wait), one long play token `WAIT:4000` that keeps it, the eye sensor to the EVF and back with a shot (S1, S2) on each display, the LV button both ways, each `shot:` with its device and panel size, one picture per display on the card, H-CHAINREST listed and nothing poked; the same from a start on the EVF. Controls: with the touch task not run (`touch: 'off'`) the switch to the EVF fails its re-entry check and names the touch; without H-CHAINREST (the mutant `no-chain-rest`) the open ends on the power-on screen with no frame and the switch back to the TFT fails its re-entry check. On E143: the switch both ways with a shot on each, no lab time of H-CHAINREST's and the label not listed. On all three: LV 100 ms after S2, in its rec view (the GUI's panel 0), lands on the shooting screen (panel 10, `from_recview` in the switch record) and LV back after END_RECVIEW keeps it; control: the mutant `recview-unheld` fails that switch's re-entry check | the E146 or E147 firmware (E143's for its part) |
-| `node emu/test/test_waitslice.mjs [--session]` (`OM_EMU_MODEL=E146` or `E147`) | the units also in `bin/test-pure.mjs`, all of it in `bin/test.mjs` (E146 and E147 each in a process of its own): play's `WAIT:MS` in slices (`FIDELITY-NOTES.md` 1.5): the slice is the idle player's and `bin/session.mjs`'s 50 ms; on a fake lab a `WAIT:2000` runs 40 slices with the application's tick after each but the last, a `WAIT` of at most 50 ms one slice and no tick, slices measured from where the last ended, no tick before the application has started. With `--session`, Level Adjust's Adjust under control camapp 3 and then one `WAIT:2000`: the GUI back on the shooting screen at a tick inside the wait (before 1.5 s) and the wait ending within 10 ms of its target; on E143 a scripted session with the play tokens `WAIT:1500` and `WAIT:1000` replayed with its key inputs at their logged lab times, GUI states and frames. Controls: the mutant `wait-one-slice` runs the wait as one slice (back only at its end, 2052 ms, on the same frame; the replay's first S1 late); NavSession's own `WAIT:2000` is one slice with no tick. Also with `--session`, an input's settle in the same slices (PlaySession `input_wait`), one case per kind: the tilt's DISPLAY reply and the USB plug's and the card insert's long timers delivered at a tick inside the settle, the HDMI plug's output change at a tick inside the settle under camapp 3; the control, the mutant `input-one-slice`, delivers them at the settle's end. A replay of a session with idle slices (waitSliceReplay, `docs/hle-gaps/4.9.md` 4.9.6): every input at its logged lab time through the log's `idle_slices`; the control `replay-one-wait` | the body's firmware for `--session` |
+| `node emu/test/test_eyeswitch.mjs [--units] [--session]` (`OM_EMU_MODEL=E144`, `E139`, `E134`, `E137`, `E125`, `E140`, `E130`, or `E142`, `E133`, `E145`, `E129`, `E132`) | also in `bin/test.mjs` (each body in a process of its own): the eye sensor and LV switch on the E144 family's bodies both ways, from the shooting screen and through MENU and PLAY on the EVF, with the mutants resend-return, no-switch-readers and k3-connect-131 as controls; on the bodies without an EVF the refusal, the session running on (`docs/model-survey.md` finding 170) | the body's firmware |
+| `node emu/test/test_k2lv.mjs [--units] [--session]` (`OM_EMU_MODEL=` a kind-2 body) | also in `bin/test.mjs` (seven of the bodies, each in a process of its own): S-SCENE's live view through the body's own TH API on the kind-2 VSC; `OM_EMU_K2LV_EVF=1` adds a start on the EVF; control: the mutant th-no-request (`docs/model-survey.md` finding 169) | nothing for the units; the body's firmware |
+| `node emu/test/test_waitslice.mjs [--session]` (`OM_EMU_MODEL=E146` or `E147`) | the units also in `bin/test-pure.mjs`, all of it in `bin/test.mjs` (E146 and E147 each in a process of its own): play's `WAIT:MS` in slices (`FIDELITY-NOTES.md` 1.5): the slice is the idle player's and `bin/session.mjs`'s 50 ms; on a fake lab a `WAIT:2000` runs 40 slices with the application's tick after each but the last, a `WAIT` of at most 50 ms one slice and no tick, slices measured from where the last ended, no tick before the application has started. With `--session`, Level Adjust's Adjust under control camapp 3 and then one `WAIT:2000`: the GUI back on the shooting screen at a tick inside the wait (before 1.5 s) and the wait ending within 10 ms of its target; on E143 a scripted session with the play tokens `WAIT:1500` and `WAIT:1000` replayed with its key inputs at their logged lab times, GUI states and frames. Controls: the mutant `wait-one-slice` runs the wait as one slice (back only at its end, 2052 ms; the two frames, compared 500 ms after the wait's end, are the same; the replay's first S1 late); NavSession's own `WAIT:2000` is one slice with no tick. Also with `--session`, an input's settle in the same slices (PlaySession `input_wait`), one case per kind: the tilt's DISPLAY reply and the USB plug's and the card insert's long timers delivered at a tick inside the settle, the HDMI plug's output change at a tick inside the settle under camapp 3; the control, the mutant `input-one-slice`, delivers them at the settle's end. A replay of a session with idle slices (waitSliceReplay, `docs/hle-gaps/4.9.md` 4.9.6): every input at its logged lab time through the log's `idle_slices`; the control `replay-one-wait` | the body's firmware for `--session` |
 | `node emu/test/test_nav.mjs` (`OM_EMU_MODEL=E144` etc.) | also in `bin/test.mjs` (E143 there, the 18 bodies of `NAV_BODIES` each in a process of its own, four at a time): `bin/nav.mjs`'s session in time mode on the TFT (`docs/model-survey.md` finding 160): the GUI bring-up passes its checks, read per body by rules (`src/fw/facts.mjs` menuState, iconStores, apiObject, guiDevices); OPEN posts message `0x9624` at the build's index and reaches the state named SS_MENU/ID_ST_MENU (after a `WAIT:1000` where the open sleeps, E146, E147); its texts drawn; the frame changes at OPEN and DOWN, or strictly does not on `SYNC_HELD`'s bodies, whose GUI waits for the application's display sync; MENU, MENU close to `0x0104`. Control on a shifted event map: E143's index `0x87` posted as such does not open the menu; the Custom Menu's sub-tabs and `SUBTAB:n` (finding 167) | the body's firmware |
 | `node emu/test/test_navevf.mjs` (`OM_EMU_MODEL=E144` etc.) | also in `bin/test.mjs` ("nav evf"; E143 there, the nine bodies of `EVF_BODIES` each in a process of its own): nav's EVF connect after S-TAKEOVER, the menu in layout 0; controls without S-TAKEOVER and without the connect | the body's firmware |
 | `node emu/test/test_canexec.mjs [--units]` | also in `bin/test.mjs`: canExecute's restriction table (`refs/restrict.mjs`, `docs/om1-menu-spec.md` section 19) against the firmware's own answers for every row of tabs 1 to 7, before and after setting and camera state changes | the E143 firmware |
 | `node emu/test/test_coreinspect.mjs [--units]` | also in `bin/test.mjs` (the units in both suites): the native cores in the debug API (`core:N`, `trace:PC@N`, `docs/hle-gaps/4.6.md` 4.6.25): units on a blank image, then E143 with and without probes on cores 1, 2 and 3 | the E143 firmware for the session |
 | `node emu/test/test_ndinfo.mjs` | also in `bin/test.mjs`: the consumers of the live ND info at step 7 on E143 and E146, run by calls (`analysis/nd128/README.md`) | the E143 and E146 firmware |
 | `[OM_EMU_MODEL=E146\|E147] node emu/test/test_playindex.mjs` | also in `bin/test.mjs`: playback's index view under control camapp 3 (`docs/hle-gaps/4.8.md` 4.8.37): each cell the file's own thumbnail, the return to the single frame, the control with the synchronous send undone | the body's firmware |
+| `[OM_EMU_MODEL=E146\|E147] node emu/test/test_playzoom.mjs` | also in `bin/test.mjs` on E143: playback's enlarged view under control camapp 3 (`docs/hle-gaps/4.8.md` 4.8.40): two and three times, the arrows, the navigator and the way back against the test's own scale of the card's file; the control without the work buffer | the body's firmware |
+| `[OM_EMU_MODEL=E146\|E147] node emu/test/test_playrotate.mjs` | also in `bin/test.mjs` (E146 and E147 each in a process of its own): turned pictures in playback (`docs/hle-gaps/4.8.md` 4.8.41): the wizard's Rotate at five UPs, the view after OK, a second Rotate and a shot taken at roll 52, each frame against the file's samples turned by the test, the Orientation read by `refs/exif.mjs` | the body's firmware |
+| `[OM_EMU_MODEL=E146\|E147] node emu/test/test_playphoto.mjs [--session]` | the units also in `bin/test-pure.mjs`, all of it in `bin/test.mjs` on E143: the user's own photos in playback (`docs/hle-gaps/4.8.md` 4.8.43): the Exif header `bin/card.mjs put --photo` writes, read by the independent readers, and pictures the test generates shown by the firmware's play module | nothing for the units; the body's firmware |
+| `[OM_EMU_MODEL=E146\|E147] node emu/test/test_livepic.mjs` | also in `bin/test.mjs`: the picture of a release is its own scene (three presets, a touch release, the self-timer), its size by the image aspect, Trim and Aspect by keys, camapp 1's view of it (`docs/hle-gaps/4.3.md` 4.3.69); on another body the last alone | the body's firmware |
+| `node emu/test/test_hilight.mjs [--units] [--session] [--evf]` (`OM_EMU_MODEL=E146` or `E147`) | also in `bin/test.mjs` (the sessions on E143, E146 and E147, each in a process of its own): the highlight and shadow warning (`docs/hle-gaps/4.2.md` 4.2.10): the VSC unit's pixels against ones computed by hand, its blink and each register out of form (`--units`); the live view of a clipped chart, the playback detail view and a new frame at each step after it (`--session`); the detail view on the EVF (`--evf`) | the body's firmware blocks |
+| `node emu/test/test_lensstandin.mjs` (`OM_EMU_MODEL=E146` or `E147`) | also in `bin/test.mjs`: S-LENS on the native TAKE route (`OM_EMU_LENS=stand-in`) opens, shoots, plays back and opens the menu, its focus distance in the lens record, with the controls no-lensexec and no-lenslock (`docs/hle-gaps/4.4.md` 4.4.14) | the body's firmware |
 | `node emu/test/test_fwmap.mjs` | the coverage option off and on, the static map's determinism and headline, the labels' keys, `run.mjs` under `OM_COVERAGE` (also in both suites above) | the E143 main block for the second half |
 | `OM_EMU_MODEL=E147 OM_CADUCEUS=CHECKOUT node emu/test/test_looks.mjs [--units] [--session]` | a Caduceus film checked below the pixels (`analysis/caduceus-om3/README.md` 4.6): the LOOKS.BIN reader and its refusals and a film's expected values (pure, also in both suites above); with `--session` a caduceus-om3 release (`releases/$OM_CADUCEUS_RELEASE`, `v0.29` by default) as `--patch` on E147 through `host/session.mjs`, FILM 1, 2 and 3 picked in the Picture Mode list: COLOR 1's 18 settings by the settings getter and the hooked WB fine-tune and Sharpness reads (targets read from the patched image; both of the EXIF set's WB pairs, and a trace over S2 showing it reads keys 7401 and 7417, not 34041 and 38521) against the film's LOOKS.BIN record, the film's name in S2's ImageDescription, no poke; controls: the values before each pick, a film with its WB shift off. `bin/test.mjs` runs the session only when `OM_CADUCEUS` is set (about 20 s) | the E147 firmware and a caduceus-om3 checkout for `--session` |
-| `OM_EMU_MODEL=E147 [OM_CADUCEUS=CHECKOUT] node emu/test/test_stillsetup.mjs [--session] [--grain] [--caduceus]` | E147's still set-up (`docs/hle-gaps/4.3.md` 4.3.12): `--session` shoots once at each creative-dial position and checks the request's format word and flags at the create's stage-table fill, the constructor taken (MONO, COLOR and ART the one for bit 19 or byte +8 1 with the second step's stub and CreateParam's extension; position 2 and CRT the still constructor), MM's retry never entered and each file written; `--grain` (the `.BIN` in `fw/` or `$OM_FW_DIR`: the session reads the whole NAND from it, `nand: 'bin'`) sets the picture mode to Grainy Film through the firmware's settings write (E147 at ART; also on E143) and checks that S2 runs the stock texture build to its end (4 column requests on the pipeline block's texture program, S-PIPETEX, 2 band copies on the imgpro unit, S-PROCOPY, the object made ready and freed) and writes the picture, with the start's picture mode written back (no builder call) and the NAND extract (a stop at the resource `0x8001`'s read) as controls (`docs/hle-gaps/4.3.md` 4.3.49); `--caduceus` (needs `OM_CADUCEUS`) puts `releases/$OM_CADUCEUS_RELEASE` (`v0.29` by default) on as `--patch`, selects FILM 3 and checks that S2 at COLOR runs the release's `.hook_su` site and the stock set-up once each, their work-list hook's site and their set-up entry once each and the stock texture builder never (the shipped film has no Grain), with a decodable JPEG whose ImageDescription is the film's; then, in a second session whose `LOOKS.BIN` has FILM 3's Grain set to Med by the test, that the press stops at a breakpoint on the texture builder `0x504ac901`, reached from their code block after the work-list site and before the set-up with the still's resource manager and Grainy Film's key block, and that, let go (the whole NAND from the `.BIN`), the build succeeds, the stock set-up runs and S2's picture is FILM 3's (`docs/hle-gaps/4.3.md` 4.3.49; before, the build stopped the session at the pipeline unit's page `0x9c201000`); all three also in `npm test` |
+| `OM_EMU_MODEL=E147 [OM_CADUCEUS=CHECKOUT] node emu/test/test_stillsetup.mjs [--session] [--grain] [--grain-detent] [--caduceus]` | E147's still set-up (`docs/hle-gaps/4.3.md` 4.3.12): `--session` shoots once at each creative-dial position and checks the request's format word and flags at the create's stage-table fill, the constructor taken (MONO, COLOR and ART the one for bit 19 or byte +8 1 with the second step's stub and CreateParam's extension; position 2 and CRT the still constructor), MM's retry never entered and each file written; `--grain` (once with the whole NAND from the `.BIN` in `fw/` or `$OM_FW_DIR`, `nand: 'bin'`, once with the extract) sets the picture mode to Grainy Film through the firmware's settings write (E147 at ART; also on E143 and E146) and checks that S2 runs the stock texture build to its end (4 column requests on the pipeline block's texture program, S-PIPETEX, 2 band copies on the imgpro unit, S-PROCOPY, the object made ready and freed) and writes the picture, with the start's picture mode written back (no builder call) as the control (`docs/hle-gaps/4.3.md` 4.3.49); `--grain-detent`: Grainy Film by the camera's controls on the extract (`docs/hle-gaps/4.8.md` 4.8.43); `--caduceus` (needs `OM_CADUCEUS`) puts `releases/$OM_CADUCEUS_RELEASE` (`v0.29` by default) on as `--patch`, selects FILM 3 and checks that S2 at COLOR runs the release's `.hook_su` site and the stock set-up once each, their work-list hook's site and their set-up entry once each and the stock texture builder never (the shipped film has no Grain), with a decodable JPEG whose ImageDescription is the film's; then, in a second session whose `LOOKS.BIN` has FILM 3's Grain set to Med by the test, that the press stops at a breakpoint on the texture builder `0x504ac901`, reached from their code block after the work-list site and before the set-up with the still's resource manager and Grainy Film's key block, and that, let go (the whole NAND from the `.BIN`), the build succeeds, the stock set-up runs and S2's picture is FILM 3's (`docs/hle-gaps/4.3.md` 4.3.49; before, the build stopped the session at the pipeline unit's page `0x9c201000`); all four also in `npm test` | the body's firmware; its `.BIN` for `--grain` and `--caduceus`, and for the latter a caduceus-om3 checkout |
 | `[OM_EMU_MODEL=E146\|E147] node emu/test/test_takefills.mjs` | H-TAKEFILLS (`docs/hle-gaps/4.3.md` 4.3.13) on E143, E146 or E147: one session, a picture without TAKE's fills and one with them, the shot's record read at S-EXIFPRM's end and compared byte for byte (110 halfwords differ on each body, the clock and dates the same); takepic, the lens fill and the third fill once each with S-AFMKNT once and the crop areas the full frame; on E143 the key is the shot counter under TAKE's context's timer word, +38190 the AE setting, the frame count 0 then 1, the lens flag's bit 12 and the focal length from the lens fill, the white-balance mode from the settings; and S-AFMKNT's control: takepic run natively without it reaches its AF maker-note fill's `calls (a1)` with the word TAKE_FOCUS sets still 0; also in `npm test` on the three bodies | the body's firmware |
 | `[OM_EMU_MODEL=E146\|E147] node emu/test/test_shotalloc.mjs` | H-SHOTALLOC over 20 consecutive pictures (`docs/hle-gaps/4.3.md` 4.3.13) on E143, E146 or E147: before the first no entry of TAKE's shot table is in use; each picture's shot has its record and the buffers REC's sources look up, its entry is byte for byte the first picture's (the free gave the id and MM's handles back), the sources log no error and no entry stays in use; the 20 files are read back from the card with the firmware's header, the first and the last decoded; controls (X): without the free the entries pile up, without the allocation the sources log their refusals; by default (since 2026-12-14, 4.3.57) S-RAWTHUMB's thumbnail, REC_PREPRO's white-balance step natively with non-zero gains and the image library's parameter set natively with the status 0 (H-RECWB, 4.3.18), and with `--no-wb` (`OM_EMU_REC_WB=off`, the opt-out) none of them; also in `npm test` on the three bodies, by default and with `--no-wb` | the body's firmware |
-| `node emu/test/test_raw.mjs [--units] [--session]` | also in `bin/test.mjs`: RAW and RAW + JPEG on E143's card (`docs/hle-gaps/4.8.md` 4.8.36): S-CIC's register file; a session's RAW, RAW + JPEG and JPEG pictures read back from the card: the .ORF's header, its strip S-RAWFRAME's frame, its preview decoded | nothing for the units; the E143 firmware for `--session` |
+| `node emu/test/test_raw.mjs [--units] [--form] [--session] [--play]` | also in `bin/test.mjs`: RAW and RAW + JPEG on the card of E143, E146 and E147 (`OM_EMU_MODEL`; `docs/hle-gaps/4.8.md` 4.8.36, 4.8.39): S-CIC's register file; a session's RAW, RAW + JPEG and JPEG pictures read back from the card: the .ORF's header, its strip S-RAWFRAME's frame, its preview decoded; rec_ImgPro_Orf_Result's records as the code reads them; PLAY of a RAW picture from its preview | nothing for the units; the body's firmware for the rest |
+| `node emu/test/test_bracket.mjs` | also in `bin/test.mjs`, on E143, E146 and E147: the WB and ISO brackets (`docs/hle-gaps/4.3.md` 4.3.70): a file a frame, each one's Exif ISO and WhiteBalanceBracket, playback, the remaining count; on E143 also RAW + JPEG and two cards | the body's firmware |
+| `node emu/test/test_dspeng.mjs [--units] [--case NAME]` (`OM_EMU_MODEL=E146` or `E147`) | also in `bin/test.mjs`: the image engine's AF job at S2 of a sequential and an AE bracket on E143, E146 and E147 (`docs/hle-gaps/4.6.md` 4.6.26): S-DSPENG's register file; the request, its end through the firmware's handler and callbacks, the first picture and the stop by name after it; controls | nothing for the units; the body's firmware |
 | `node emu/test/test_imgpro11.mjs [--session]` | The image library's unit 11 at `0x9c400000` (S-IMGPRO11, H-WINDOW; `docs/hle-gaps/4.3.md` 4.3.20) and unit 12 at `0x9c480000` with the pipeline block's still mode (S-IMGPRO12, S-PIPESTILL; 4.3.23): unit 11's register file on a bare machine in the driver's order (the start pair, the end after A-IMGPRO11-1's 1 ms with no memory written, IRQ 296, the refusals), unit 12's likewise (949 words, IRQ 297) and the still mode's pages, read-backs, kept go and refusals; with `--session` the go's window code found on E143, E146 and E147 (with two controls), the firmware's own driver natively on the model after a picture (start, go through H-WINDOW, IRQ 296's handler, end), and the run's probe under `OM_EMU_REC_WB=run`, which runs unit 11, the still program and unit 12 natively and stops at the JPEG codec's encode select (`0x99900008`, `0x5050a2f2`) in unit 12's phase 5; the resizers' program copy read on E143, E146 and E147; with `OM_EMU_MODEL=E146` / `E147` `--session` runs the run's probe on that body instead (4.3.25: no unit 11, the still program without a kept go, unit 12, the same stop); also in `npm test` | E143's firmware (`--session`); E146's and E147's main blocks; E146's or E147's firmware (`--session` on that body) |
 | `OM_EMU_MODEL=E147 OM_CADUCEUS=CHECKOUT node emu/test/test_lookhooks.mjs [--units] [--session]` | a Caduceus film's development hooks checked on their outputs, without pixels (`analysis/caduceus-om3/README.md` 4.6): the reader of their source's `hl_lut` and `st_k` tables and the three expectations (hue and lightness records, the Blacks / Whites LUT remap, the split toning tables) on made-up inputs (pure, also in both suites above); with `--session` a caduceus-om3 release (`releases/$OM_CADUCEUS_RELEASE`, `v0.29` by default; the tables from `firmware/src/editor.s` at the release's tag, else the working tree's) as `--patch` on E147 through `host/session.mjs`'s `input()`, on the blank camera and after FILM 20, 1, 2 and 3 are picked in the Picture Mode list: the COLOR stage `0x504f7553` from its entry to where `hl_pp` jumps back (`0x504f75fa`) against the HSL builder `0x504f7361` called alone, the RGB gamma stage `0x504f5ab9` alone, and the stage list `0x504f8694` entered at the LUT builder's call `0x504f87b0` and stopped before the tone call `0x504f87b7` and at the stock tone step `0x504f7f84`, each on a job written into the call's scratch; the 12 HSL records, the LUT at O+3832 and the R, G and B tables against the film's LOOKS.BIN record by their source's definitions; controls: the blank camera gives every stock output, the expectation with hue / lightness, Blacks / Whites or the shadow / highlight colours swapped must not match, every film moves the records and the LUT and one film moves the tables and one does not; pokes only the calls' writes into their own scratch. `bin/test.mjs` runs the session only when `OM_CADUCEUS` is set (about 30 s) | the E147 firmware and a caduceus-om3 checkout for `--session` |
 | `OM_EMU_MODEL=E147 OM_CADUCEUS=CHECKOUT node emu/test/test_lookcode.mjs [--units] [--session]` | Caduceus' look code below the pixels, run by calls (`analysis/caduceus-om3/README.md` 4.6): a LOOKS.BIN with record bytes changed and its CRC recomputed, the readers of their source (the code block's entries, the texture gains by Grain, the halation call's frame, their heap block's layout, the halation numbers) and the halation pass's definition on frames the test draws (pure, also in both suites above); with `--session` a caduceus-om3 release (`releases/$OM_CADUCEUS_RELEASE`, `v0.29` by default; their numbers from `firmware/src/xblock.s`, `editor.ld` and `firmware/halation.py` at the release's tag, else the working tree's) as `--patch` on E147 through `host/session.mjs`'s `input()`, its LOOKS.BIN with FILM 1, 2 and 3's Grain set to Low, Med and High by the test (no shipped film sets Grain or Halation). Grain's camera route on the blank camera and after FILM 20, 1, 2, 3 and 4 are picked: the work-list builder `0x50497cd7` entered at their hook `0x50497d71` (a film without Grain keeps the job's key; one with Grain reaches the stock texture builder `0x504ac901` with the job's resource manager and Grainy Film's key block, and on a job that already holds a texture object picks the list by Grainy Film II's key), their set-up entry on a job holding a texture object, the request configuration's selector call `0x504745d1` at their hook (combiner 1, the stock attach's stage `0x0100` and the object's 19 words in the request) and the combiner set-up `0x504e3b0b` whole: combiner 1's register image with COLOR's chroma gains and the texture's gain and Y offset their table gives for the film's Grain; controls: without Grain the blank camera's default image, three rising gains, the default again after them, and the stock combiner 1 under Grainy Film II's key (gain 1024), which no level's image equals. Halation: their `hl_run`, found as the one call of its frame in their code block, on YCbYCr frames in the call's scratch at their buffer-record layout against their definition at the same level, byte for byte (a glowing frame at levels 1 and 5, a pitch wider than the row, a frame of four cell rows, a frame too bright, a dark one, levels 0 and 6); its cache flush is answered as the patch's own (H-PATCHFLUSH); the lab's limit as a control: a record whose bus address lies outside main DRAM is refused at the window mapper's own flush, a stock caller the lab does not list, and the session goes on; one in the bus window's present segment is read through the window's cached view and the call returns; pokes only the calls' writes into their own scratch (their code's own state bytes stay as the calls set them). `bin/test.mjs` runs the session only when `OM_CADUCEUS` is set (about 30 s) | the E147 firmware and a caduceus-om3 checkout for `--session` |
 | `OM_EMU_MODEL=E122\|E143\|E147 node emu/test/test_stages.mjs [--units] [--session] [--json] [--pin]` | the still's stage builders on stock firmware (Scripted sessions, The still's stage builders; `docs/hle-gaps/4.3.md` 4.3.12): the read-set bookkeeping, the pin comparison, the three bodies' tables and the pins that must agree between bodies (pure, also in both suites above); with `--session` each builder of the family called standalone through `host/session.mjs` on a job the test writes (A-STAGEJOB), its outputs and instruction count against `test/fixtures/stages.json`, every job byte it read either written by the test or on the pinned read-while-zero list, nothing touched outside the job, its stack and the image but the grain builder's pinned accesses, no hit dropped; controls: sharpness -2 moves the gain and +1 does not, the picture-mode keys give other six-axis sets and chroma words, one saturation step moves one record's word, a pinned byte the job leaves zero changes the YC block when set, a job field left out is a read the list does not have, the grain builder's counter survives the call's restore; `--json` prints the rows; `bin/test.mjs` runs the three bodies | the E122, E143 and E147 firmware for the sessions |
-| `OM_CADUCEUS=DIR OM_EMU_MODEL=E147 node emu/test/test_caduceus.mjs [--units] [--session]` | every caduceus-om3 release folder of the checkout DIR (`DIR/releases`, read, never fetched) against its pins (`test/fixtures/caduceus-releases.json`: each file's sha256, the reader's `main_sha256` before and after, and what its flow observed): a file that differs from its pin fails (upstream changed a published release), a folder with no pin is reported as unpinned and the others still run, and a checkout with none of the pinned folders fails (a wrong checkout or a changed layout); then each release's flow on E147 through `host/session.mjs` and `bin/card.mjs` (`OM_CADUCEUS_JOBS` at once, default 3): the session under the loaded-ranges mode with the pinned patch audit, their state word set by the half press, the Picture Mode page, the films' names and the selected film's title through the string getter, S2's photo code in the Exif (v0.27 on), the card's `OM3MOD` files, the selection after `power:off` and a restart (on a blank card from v0.29), and v0.29.1's films with no card (against v0.29); controls: v0.29 with section 6's end word put back to stock stops at the open naming section 6, and a pin with one digest character changed fails (a run without v0.29 says in a note that the section-6 control did not run). All 19 releases from v0.16 to v0.29.1 took about 3.5 min with 3 at once (24 to 35 s each, X 2026-11-13); all 27 to v0.30.3 take 35 to 54 s each (X 2026-11-17) and the 8 to v0.40.2 53 to 65 s each (X 2026-11-22; five pre-release folders upstream hold no `CURVES.BIN`, so their pins put v0.30.3's, the same bytes as their release assets; `DIR` may also be a folder of their release assets laid out as `DIR/releases/<tag>/`, as `analysis/caduceus-om3/README.md` section 9 ran it), and from v0.29.2 the pins also read their state word before the restart's half press (`early`, v0.30's films loaded at switch-on) and the copy of `CURVES.BIN` kept in store M (`curves`). The session part refuses another model than E147. Without `OM_CADUCEUS` one SKIPPED line (also in both suites above: the pin units in `test-pure.mjs`, the releases in `test.mjs`). To pin a new release: `OM_CADUCEUS=DIR OM_EMU_MODEL=E147 node emu/test/test_caduceus.mjs --pin v0.30 [--flow JSON]` prints its row (flow defaults: every `.BIN` of the folder on the card under `OM3MOD`, films when it has `LOOKS.BIN`); read it against the release's NOTES before adding it | the E147 firmware blocks; a caduceus-om3 checkout |
-| `node emu/test/test_ep7edits.mjs [--release]` | caduceus-ep7's `edits.json` (Patch overlays): the reader's rules on a made-up document and synthetic blocks (a run-time address and `off:` edits on the main block, an `off:` edit on the resource block, both blocks' changed ranges; refused: an expect byte that differs, the control, naming the address, and each malformed or unloadable edit), then in a process of its own on E142 each pinned release found under `~/.om-emu/thirdparty/caduceus-ep7/` (`OM_THIRDPARTY`): its files against their sha256 pins, `build.json`'s stock the E142 `.BIN` of `BLOBS.sha256`, its edit count and changed bytes the reader's, the patched blocks' sha256; controls: one main edit's and one OSD edit's first expect byte flipped, each refused naming the edit's address; then `bin/session.mjs --patch` to the shooting screen and MENU's menu, and the flipped file refused (exit 1) before any lab. About 7 s; a release whose files are absent prints SKIPPED and passes (also in `test.mjs`) | the E142 firmware blocks; the release's `edits.json` and `build.json` |
+| `OM_CADUCEUS=DIR OM_EMU_MODEL=E147 node emu/test/test_caduceus.mjs [--units] [--session]` | every caduceus-om3 release folder of the checkout DIR (`DIR/releases`, read, never fetched) against its pins (`test/fixtures/caduceus-releases.json`: each file's sha256, the reader's `main_sha256` before and after, and what its flow observed): a file that differs from its pin fails (upstream changed a published release), a folder with no pin is reported as unpinned and the others still run, and a checkout with none of the pinned folders fails (a wrong checkout or a changed layout); then each release's flow on E147 through `host/session.mjs` and `bin/card.mjs` (`OM_CADUCEUS_JOBS` at once, default 3): the session under the loaded-ranges mode with the pinned patch audit, their state word set by the half press, the Picture Mode page, the films' names and the selected film's title through the string getter, S2's photo code in the Exif (v0.27 on), the card's `OM3MOD` files, the selection after `power:off` and a restart (on a blank card from v0.29), and v0.29.1's films with no card (against v0.29); controls: v0.29 with section 6's end word put back to stock stops at the open naming section 6, and a pin with one digest character changed fails (a run without v0.29 names the section-6 control as NOT RUN, as it does each pinned release the checkout has not). All 19 releases from v0.16 to v0.29.1 took about 3.5 min with 3 at once (24 to 35 s each, X 2026-11-13); all 27 to v0.30.3 take 35 to 54 s each (X 2026-11-17) and the 8 to v0.40.2 53 to 65 s each (X 2026-11-22; five pre-release folders upstream hold no `CURVES.BIN`, so their pins put v0.30.3's, the same bytes as their release assets; `DIR` may also be a folder of their release assets laid out as `DIR/releases/<tag>/`, as `analysis/caduceus-om3/README.md` section 9 ran it), and from v0.29.2 the pins also read their state word before the restart's half press (`early`, v0.30's films loaded at switch-on) and the copy of `CURVES.BIN` kept in store M (`curves`). The session part refuses another model than E147. Without `OM_CADUCEUS` one NOT RUN line (also in both suites above: the pin units in `test-pure.mjs`, the releases in `test.mjs`). To pin a new release: `OM_CADUCEUS=DIR OM_EMU_MODEL=E147 node emu/test/test_caduceus.mjs --pin v0.30 [--flow JSON]` prints its row (flow defaults: every `.BIN` of the folder on the card under `OM3MOD`, films when it has `LOOKS.BIN`); read it against the release's NOTES before adding it | the E147 firmware blocks; a caduceus-om3 checkout |
+| `node emu/test/test_ep7edits.mjs [--release]` | caduceus-ep7's `edits.json` (Patch overlays): the reader's rules on a made-up document and synthetic blocks (a run-time address and `off:` edits on the main block, an `off:` edit on the resource block, both blocks' changed ranges; refused: an expect byte that differs, the control, naming the address, and each malformed or unloadable edit), then in a process of its own on E142 each pinned release found under `~/.om-emu/thirdparty/caduceus-ep7/` (`OM_THIRDPARTY`): its files against their sha256 pins, `build.json`'s stock the E142 `.BIN` of `BLOBS.sha256`, its edit count and changed bytes the reader's, the patched blocks' sha256; controls: one main edit's and one OSD edit's first expect byte flipped, each refused naming the edit's address; then `bin/session.mjs --patch` to the shooting screen and MENU's menu, and the flipped file refused (exit 1) before any lab. About 7 s; a release whose files are absent is NOT RUN (also in `test.mjs`) | the E142 firmware blocks; the release's `edits.json` and `build.json` |
 | `node emu/test/test_memprobe.mjs` | also in both suites above: the host memory probe `OM_HOST_MEM=FILE` (`host/memprobe.mjs`: a JSON line per forced-GC sample of the main isolate, once a second, and of the lab worker's, at most once a second from its loop; heap and external memory, the ArrayBuffers and Buffers) and its bound: the node host as `host/playcli.mjs` wires it (`PlayerProxy`, `PlayApi` with the PNG cache, the HTTP server) over a lab thread with the real `Player`, `PortQueue` and `host/labposts.mjs` (the messages `host/labworker.mjs` posts) and a stand-in session (`test/memlab.mjs`, no firmware); 200 cycles of a dial that draws a new 320x240 composite and a sound event, then the frame's PNG, `/api/audio` and a new 96 KiB `/api/card/file`; from the 80th cycle (the audio ring and the PNG cache full) each isolate's external memory (`extGrowth`) must grow less than 6 MiB over the 120 cycles after it (main 0, worker within 1 MiB, five runs, X 2026-12-13; the main isolate is sampled once its external memory settles, as a forced GC still counts for a turn of the loop the buffers of the requests just answered, 5 to 16 MiB); controls: a leak injected in the lab thread (every composite kept) and one on the main thread (every frame buffer kept) each pass 6 MiB on their own isolate (35 MiB, the 120 composites of 300 KiB) and only there. A real session's file is read with the same `extGrowth`. E143 under `bin/play.mjs --idle wall` (X 2026-12-13): over 455 s with 80 S2 shots, 159 Card panel reads (file and picture), 400 frames and 240 sound events the main isolate's external memory stayed between 41 and 94 MB with no trend (its timer samples do not wait for that settling, so the swing is likely those transient buffers, I), the worker's (the machine's memories) rose from 741 to about 750 MB, about the 6 MB of pictures written to the in-memory card (I); idle for 300 s both stayed flat (693 to 702 MB, 43 to 75 MB). No unbounded external memory was found, so nothing was changed for it. The worker's heap (2026-12-14): 80 to 155 MB over that session, and in `host/session.mjs` 115 to 130 MB between 400 and 800 one-second waits, where heap snapshots showed `DisplayTask.taken` and the native lens MCU's `frames`, CPU 2's `started`, `posts` and OSD `taken` / `replies` double (X, 2026-12-13). A walk of the session's objects (session.mjs, 150 and 300 one-second waits on E143, X) found those and the hot shoe's `transfers` growing without end (3,796 to 7,547 messages taken), outside `PlaySession.trim_lists` (D); the idle player also grows S-CAMAPP's `log` between inputs (about 10 entries a second at the shooting screen, X), which the next step's record takes. All seven are now in `trim_lists` (cut after the step records, as the other harness logs; their totals, `taken_n`, `frames_n`, `posts_n`, `transfers_n`, kept whole for the summaries, and the shoe's pending ends hold their transfers, not indices into the cut list). The trim check (`test/test_lab.mjs` trimTests) now walks the lab's models four levels below the session (E143, E146, E147 pass; its control: `lab.display_task.taken` seen growing and listed). On the firmware lab thread (the real Player's idle loop, a test wall clock, `--x-trim-keep` 100, 120 s of lab time after a 30 s warm-up, E143, X) the heap grew 1.05 MB with the trims and 2.47 MB with these seven left out, so the lists' share was about 12 KB a lab second. Most of the measured rise was elsewhere: the lab thread's `Player` kept its own copy of the last 500 `?sync=1` results although the node host's main thread keeps them (`env.onResult`, `host/proxy.mjs`), each Card panel read's file in base64 among them (about 128 KiB for a 96 KiB file; 159 reads in the session above, I). With `env.onResult` the Player now keeps none and answers its lab-error check from the last seq it answered; in this test's bound the worker's heap grew 15.2 MiB over the 120 cycles before and 0.1 MiB after (X), and the bound is pinned there (`HEAP_BOUND` 4 MiB; control: the session keeps 2,048 small objects a dial, 11.4 MiB, worker heap only). **Open**: no firmware session re-measured the 455 s run's heap after the change; the session log (20,000 entries, `src/lab/player.mjs` `log_input`) and the 2,000-entry harness logs stay as bounded as before, and their fill is part of any long session's first minutes of growth | none |
 
 What the tests compare with is emu's own data, and it is regression data, not a specification
@@ -1998,7 +2150,29 @@ checks' notes files and pinned results under `checks/fixtures/` come from emu's 
 (`test/fixtures/isa_vectors.json`) are recorded vectors, fixed data that no tool in this tree regenerates. The replayed
 scenarios' inputs (`scenarios/calls/`) are the other recorded data, replayed as inputs only. A checkout with the fetched
 firmware runs every command above but `webgate` and `sitegate`, which also need Chrome, and `browsergate`, which needs
-Firefox and WebKitGTK with their drivers.
+Firefox and WebKitGTK with their drivers. The suites run without Chrome too and name what that left out.
+
+**What did not run.** A part this machine cannot run (no `OM_CADUCEUS`, no Chrome, a `.BIN` or a release that is not
+here) prints `NOT RUN <part> -- <why>` in its block, and `bin/test.mjs` and `bin/test-all.mjs` list every such part
+again at the end, before the last line: `all passed`, `all passed; k not run` or `FAILED (n)`. `--strict-skips` counts
+each as a failure (exit 1). A part nobody can supply, such as a build that was never published, prints `NEVER RUN`: it
+is listed and never counted, as no machine could pass otherwise. `--only TEXT` runs the blocks whose name holds TEXT and
+names the others as not run. A missing input that already was a failure (the unpacker's `.BIN` under `OM_FW_DIR`) still
+is one.
+
+**The order wait.** `test_host.mjs` takes the best of 20 waits for the host, each beside a bare `Atomics.wait` of 2 ms
+in the same run, and allows 5 ms more than the bare one; the best on an `ArrayQueue` must be under 1 ms. The control
+`ordercontrol` makes the queue wait 50 ms, and then 8 ms, and must be found both times. Under load a single wait says
+nothing: of 3,000 at load 176 the bare one's p99 was 5.51 ms and its maximum 15.67 ms, the host's 4.99 and 30.27 ms (X,
+2026-12-23).
+
+**OSD engine refusals.** `--osd-errors fail` is the default on every body. A sweep with `--osd-errors report` met no
+refusal in 8,859 steps over the 19 bodies (275 to 570 each: INFO, the Super Control Panel, the menu's tabs and pages,
+playback with INFO's views, its menu and the erase, the dials and a random walk of the keys; the TFT on all, the EVF on
+17; X, 2026-12-23); the BMP_LUT refusals eleven bodies met on 2026-11-14 were for run-length bitmaps sent with no table,
+which are drawn since 2026-11-22. Playback's magnified view was not seen on any body, and the index view was entered on
+12 bodies with the frame unchanged, so neither is covered. `test_tools.mjs` injects a BMP_TOKEN refusal on E143 and on
+E118: the step fails by default and is only listed with `report`; stock INFO passes.
 
 An intended behaviour change updates a fixture only with a recorded reason and its evidence level (firmware code,
 manual, camera). `bin/golden.mjs record` asks for both (`--reason`, `--evidence`) and writes them into `golden.json`'s
@@ -2031,7 +2205,38 @@ v26.11.1. Medians of alternating runs unless noted; MIPS are instructions per se
 | 2026-12-05 | `bin/test.mjs`, the whole suite, 16 cores | 4966 s serial (before its per-body children ran in a pool); `bin/test-all.mjs` (8 shards, pool 4) 760 s and 745 s wall, load average up to 38-50 |
 | 2026-10-20 | `bin/port.mjs all`, 17 bodies with every map from the cache | 52 s and 3.4 GB in one process; 119 s as one run per body |
 | 2026-12-05 | `bin/port.mjs all` after a new lab literal (every direct map's seeds changed) | 288 s, the 18 direct maps built again from their searches' memos (3-9 s each) and the legs from the cache; 2233 s with every map built from scratch (load about 9) |
+| 2026-12-23 | one 1620 x 1080 frame of S-SCENE, CPU, the renderer until then and now in turn in one process (`test/test_scene.mjs --bench`; Apple arm64, 16 cores, load 100-400) | static 135 to 14 ms, moving 130 to 20 ms, race 70 to 16 ms, chart 97 to 14 ms (medians of several runs) |
+| 2026-12-23 | the live view's plane in a composite, CPU, the same way (`test/test_composefast.mjs --bench`) | TFT 900 x 600 13.2 to 6.1 ms, EVF 1600 x 1066 38.8 to 12.5 ms |
+| 2026-12-23 | CPU per lab second with the moving scene, E143, a headless Player in 50 ms slices, before and after | shooting screen on the TFT 4386 and 4570 to 1743 and 1725 ms, on the EVF 5393 and 5266 to 1981 and 1947 ms, menu open 948 and 920 to 428 and 436 ms |
 
-A real-time player needs at least 1.0 lab second per wall second; the slowest phase measured, the Super Control Panel,
-clears it about 2.3 times over unpaced on this host. Under load the figures drop: at a load of 3-6 the OSD session fell
-to 16-17 MIPS unpinned (2026-10-10).
+A real-time player needs at least 1.0 lab second per wall second; the slowest phase measured without a live view, the
+Super Control Panel, clears it about 2.3 times over unpaced on this host. Under load the figures drop: at a load of 3-6
+the OSD session fell to 16-17 MIPS unpinned (2026-10-10).
+
+The table's figures before 2026-12-23 leave the live view out. A moving scene is rendered and composed 15 times a lab
+second, and until that day this alone took more CPU than a lab second lasts. What it costs now is mostly the
+compositor's OSD planes and the interpreter; `renderFrame` is about a tenth. The figures of 2026-12-23 are CPU time on a
+machine under heavy load from other work (load average 100 to 400 on 16 cores), so the ratios carry over to another host
+and the milliseconds are high; the page's own frame rate was not measured in that load. The bytes are the same as
+before:
+
+- `src/lab/scene.mjs` renderFrame: a layer that stands still keeps its blurred planes until something it is drawn from
+  changes (its pattern, distance, the lens, the aperture in use, the size). A moving one is drawn and blurred only in
+  the box where its pattern can be opaque (`EXTENTS`) plus the blur's reach. Right of and below the box a running sum
+  keeps its rounding error as a constant, so there the planes go on as the box's last column and row; left of and above
+  it they are 0. The vertical blur keeps a sum per column and goes row by row. The transfer curve comes from a table of
+  4096 cells over sqrt(v); it is below the exact curve by less than 7e-5, and a value within 1e-4 of a rounding boundary
+  is taken through `Math.pow`.
+- `src/dev/vsccompose.mjs` imgRow, imgRows: one expression per pixel, shifts for the divisions (the vertical unit is
+  4096 or 8192), and a source row that the next output row needs again is not scaled twice.
+- `src/lab/player.mjs` scene_moved: a moving scene makes a frame every 1/15 s only where the live-view plane shows it.
+  `PlaySession.scene_covered` says what the plane shows in its place: a held capture or card image (S-RECVIEW,
+  S-PLAYVIEW), black (S-THROUGH), or on kind 1 IMG1 off or at another buffer (X, E143 at play's defaults: the rec view
+  clears DMAEN bit 0x20, 0x2f to 0x0f; playback points IMG1 at its page `0x98d4d800`, the scene's frame being at
+  `0x9930a980`). A frame is published when that begins, when it changes and when it ends.
+
+The controls: `test_scene.mjs` renderUnits holds nine digests of the old renderer's frames and compares some 320 frames
+with its plain form (`test/scene_ref.mjs`); with the rider's extent cut the comparison fails. `test_composefast.mjs`
+compares the plane with its old form at the live view's scaler steps and at random ones; a rounding constant of 2047
+fails, there and in `check_display`'s own reference. The largest single items left are the garbage collector (16 % of
+the moving phase's samples) and drawOsd (12 %).

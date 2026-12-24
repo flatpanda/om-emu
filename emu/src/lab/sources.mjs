@@ -38,6 +38,7 @@ export const SOURCES = {
   frame: {
     tft: { off: `${FRAME('TFT')}; ${SCENE_OFF}`, on: `${FRAME('TFT')}; ${SCENE_ON}` },
     evf: { off: `${FRAME('EVF')}; ${SCENE_OFF}`, on: `${FRAME('EVF')}; ${SCENE_ON}` },
+    hdmi: { off: `${FRAME('HDMI output\'s')}; ${SCENE_OFF}`, on: `${FRAME('HDMI output\'s')}; ${SCENE_ON}` },
   },
   picture: {
     take: header(EXIF.take), fills: header(EXIF.fills), exifprm: header(EXIF.exifprm),
@@ -45,9 +46,10 @@ export const SOURCES = {
   },
   raw: { take: rawHeader(EXIF.take), fills: rawHeader(EXIF.fills), exifprm: rawHeader(EXIF.exifprm) },
 };
-// The frame of a device ('tft' or 'evf'); scene: S-SCENE is among the session's stand-ins in use
+// The frame of a device ('tft' or 'evf', or 'hdmi', the HDMI output's channel, which takes S-SCENE's live view too:
+// src/lab/hdmilv.mjs); scene: S-SCENE is among the session's stand-ins in use
 export function frameSource(device, scene) {
-  if (device !== 'tft' && device !== 'evf') throw new RangeError(`frameSource: device ${JSON.stringify(device)}: tft or evf`);
+  if (!Object.hasOwn(SOURCES.frame, device ?? '')) throw new RangeError(`frameSource: device ${JSON.stringify(device)}: tft, evf or hdmi`);
   return SOURCES.frame[device][scene ? 'on' : 'off'];
 }
 // A picture the session took, by the stand-ins in use (the status's stand_ins): '' where neither the recorder's

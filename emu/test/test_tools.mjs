@@ -24,16 +24,17 @@
 //                 DISPLAY cmd 7 (OSD1-3 at level 101, PLANC 0xca, the level table's entry 7) and the application's
 //                 switch back to the EVF sets 101 again, so the frame is the start's after the round trip and
 //                 A-EVFLEVEL-1 is listed (docs/om1-vsc-spec.md section 9 item 3; on --take stand-in the start's
-//                 direct open left 128, docs/hle-gaps/4.1.md 4.1.32); the lv and eye tokens switch the display (eye:down refused); --osd-errors: a step whose engine refused a picture fails by default and only reports
-//                 with report (the refusal counted through the module API; test_osdwrap.mjs makes real ones); on
-//                 E118, the default is report and fail fails the step.
+//                 direct open left 128, docs/hle-gaps/4.1.md 4.1.32); the lv and eye tokens switch the display (eye:down refused); --osd-errors (osdPolicy):
+//                 a step whose engine refused a picture fails by default and only reports with report (the refusal
+//                 counted through the module API; test_osdwrap.mjs makes real ones), here and on E118 in a child
+//                 (--osd-policy), whose stock INFO passes under the default.
 //                 E147 (bin/test.mjs runs it in a child with OM_EMU_MODEL=E147): a 32-word stack capture at the
 //                 per-shot EXIF fill site through S2, untraced and traced equal; a call of E147's settings getter at
 //                 a breakpoint on the fill site (reached with S2 held on TAKE's native route, E147's default since
 //                 2026-12-05, docs/hle-gaps/4.1.md 4.1.41; in s2:down or the wait after it as the S2 step's end
 //                 falls, 4.7.md 4.7.30), the run after it (lab time, frame, the
 //                 JPEG's EXIF) the run without it; --device evf's first shot from the EVF
-//   node emu/test/test_tools.mjs [--units] [--session]         (OM_EMU_MODEL=E147 for the OM-3)
+//   node emu/test/test_tools.mjs [--units] [--session] [--osd-policy]   (OM_EMU_MODEL=E147 for the OM-3)
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -253,26 +254,30 @@ async function e143({ ok }, { T, step }) {
   ok(lv.rc === 0 && JSON.stringify(['shot:a.png', 'shot:b.png', 'shot:c.png'].map((x) => step(lv, x).device)) === '["evf","tft","evf"]' && ed.rc === 2 && /eye:down: eye switches the display at its press/.test(ed.err),
     `E143 lv and eye switch the display, eye:down refused: ${lv.last} ${JSON.stringify(['shot:a.png', 'shot:b.png', 'shot:c.png'].map((x) => step(lv, x).device))} | rc ${ed.rc} ${ed.last}`);
 
-  // --osd-errors: a refusal fails the step by default, report only lists it (the engine's count raised by hand here)
+  await osdPolicy({ ok }, 'E143');
+  // the same default on a body of another family (until 2026-12-23 report: E118's stock INFO met BMP_LUT refusals until
+  // 2026-11-22, when run-length bitmaps sent with no table were drawn, src/dev/engine.mjs; it now meets none, X)
+  const c = spawnSync(process.execPath, [new URL(import.meta.url).pathname, '--osd-policy'], { encoding: 'utf8', env: { ...process.env, OM_EMU_MODEL: 'E118' } });
+  ok(c.status === 0 && /^OSD policy \(E118\): 3\/3$/m.test(c.stdout), `E118's OSD policy: exit ${c.status} ${(c.stdout + c.stderr).slice(-600)}`);
+}
+
+// --osd-errors: a refusal fails the step by default, report only lists it (the engine's count raised by hand here); the
+// stock INFO before it passes
+async function osdPolicy({ ok }, model) {
+  const { openSession } = await import('../host/session.mjs');
   for (const policy of ['fail', 'report']) {
-    const m = await openSession({ model: 'E143', ...(policy === 'report' ? { osdErrors: 'report' } : {}) });
+    const m = await openSession({ model, ...(policy === 'report' ? { osdErrors: 'report' } : {}) });
     m.step('wait:300');
-    if (!m.player.session) { ok(false, `E143 --osd-errors ${policy}: no session after wait:300: ${m.first?.error ?? 'none'}`); m.close(); continue; }
+    if (!m.player.session) { ok(false, `${model} --osd-errors ${policy}: no session after wait:300: ${m.first?.error ?? 'none'}`); m.close(); continue; }
+    if (policy === 'fail') { const i = m.run(['wait:1200', 'info', 'wait:300']); ok(i.length === 3 && i.every((x) => x.ok && !('osd_errors' in x)), `${model} stock INFO under the default: ${JSON.stringify(i).slice(0, 400)}`); }
     const eng = m.player.session.lab.sim.m.devices.engine;
     eng.failures.BMP_TOKEN = (eng.failures.BMP_TOKEN ?? 0) + 1;
     const r = m.step('wait:100'), next = m.step('wait:100'), sm = m.close();
     if (policy === 'fail') {
       ok(!r.ok && JSON.stringify(r.osd_errors) === '{"BMP_TOKEN":1}' && /^the OSD engine refused 1 picture\(s\) \(BMP_TOKEN 1\), not drawn; --osd-errors report only reports them$/.test(r.error) && !next.ok && !sm.ok && sm.osd_errors_policy === 'fail',
-        `E143 an OSD refusal fails the step by default: ${JSON.stringify(r).slice(0, 300)} ${sm.ok}`);
-    } else ok(r.ok && JSON.stringify(r.osd_errors) === '{"BMP_TOKEN":1}' && next.ok && !('osd_errors' in next) && sm.ok && sm.osd_errors_policy === 'report', `E143 --osd-errors report: ${JSON.stringify(r).slice(0, 300)}`);
+        `${model} an OSD refusal fails the step by default: ${JSON.stringify(r).slice(0, 300)} ${sm.ok}`);
+    } else ok(r.ok && JSON.stringify(r.osd_errors) === '{"BMP_TOKEN":1}' && next.ok && !('osd_errors' in next) && sm.ok && sm.osd_errors_policy === 'report', `${model} --osd-errors report: ${JSON.stringify(r).slice(0, 300)}`);
   }
-  // the default per body (host/session.mjs OSD_FAIL_BODIES): report on E118, fail with --osd-errors fail (the summary
-  // names the policy; the refusal itself fails a step as on E143 above). E118's stock INFO met BMP_LUT refusals until
-  // 2026-11-22, when run-length bitmaps sent with no table were drawn (src/dev/engine.mjs); it now meets none, X, so
-  // both runs pass INFO
-  const r118 = cli(['--model', 'E118', 'wait:1500', 'info', 'wait:300']), f118 = cli(['--model', 'E118', '--osd-errors', 'fail', 'wait:1500', 'info', 'wait:300']);
-  ok(r118.rc === 0 && r118.sum?.osd_errors_policy === 'report' && !('osd_errors' in step(r118, 'info')) && f118.rc === 0 && f118.sum?.osd_errors_policy === 'fail',
-    `E118 the default report, --osd-errors fail: ${r118.last} ${JSON.stringify(step(r118, 'info').osd_errors)} | ${f118.last}`);
 }
 
 async function e147({ ok }, { T, step }) {
@@ -297,8 +302,15 @@ async function e147({ ok }, { T, step }) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const all = !process.argv.includes('--units') && !process.argv.includes('--session');
+  const all = !['--units', '--session', '--osd-policy'].some((x) => process.argv.includes(x));
   let fail = 0;
+  if (process.argv.includes('--osd-policy')) {
+    const t = tester(), { MODEL } = await import('../src/fw/model.mjs');
+    await osdPolicy(t, MODEL);
+    console.log(`OSD policy (${MODEL}): ${t.checks - t.bad.length}/${t.checks}`);
+    t.bad.forEach((x) => console.log('  ', x));
+    fail += t.bad.length;
+  }
   if (all || process.argv.includes('--units')) {
     const u = await toolsUnits();
     console.log(`session tools units: ${u.checks - u.bad.length}/${u.checks}`);

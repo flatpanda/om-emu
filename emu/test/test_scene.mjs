@@ -5,13 +5,20 @@
 //                      checked (a refused change names its field), a frame the same for the same lab time and frame
 //                      number and another for another time when a layer moves, the scene key (sceneKey) by value and
 //                      recomputed after touchScene
+//   renderUnits (pure) renderFrame's bytes: the digests of nine frames of the renderer it had until 2026-12-23, and the
+//                      bytes of that renderer's plain form (scene_ref.mjs) over every preset at many sizes, scales,
+//                      times, lenses and exposures, one of them full size; the control: with the rider's extent cut the
+//                      comparison fails
+//   sceneBench         (--bench) the CPU time of one 1620 x 1080 frame, plain form and renderFrame in turn
 //   sceneSession       bin/play.mjs with --a15 on: a scene input turns the live view on and the composite stays clean,
 //                      the frame changes; S1 focuses (AF ok), S2 records a capture, REC twice a clip; a bad change is refused; the
 //                      session log holds the accepted scene inputs, and --replay of it ends on the same frame
-//   node emu/test/test_scene.mjs [--pure]
+//   node emu/test/test_scene.mjs [--pure | --bench]
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import * as SC from '../src/lab/scene.mjs';
+import { renderFrame as plainFrame } from './scene_ref.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps * Math.max(1, Math.abs(b));
@@ -65,6 +72,70 @@ export function sceneUnits() {
   ok(SC.sceneKey(ks) === k1, 'touchScene with the same values: an equal key');
   ok(!JSON.stringify(ks).includes('"v"') && Object.keys(ks).join() === Object.keys(base).join(), 'the version is not on the scene object');
   return { checks, bad };
+}
+
+// 540 x 360 frames of the renderer before 2026-12-23 (master 018a6ae4): [preset, change, lab time, frame number, scale,
+// sha256 of the rows]. They also hold the patterns, which the plain form shares with renderFrame
+const FRAMES = [
+  ['static', {}, 1.5, 3, 2, 'f89805e73c27d428'],
+  ['static', { focal_mm: 60, aperture: 1.2, focus_m: 1.5 }, 0, 1, 2, '74891f4eaf29a320'],
+  ['moving', {}, 0.5, 4, 2, '442848c9c4c6d8c9'],
+  ['moving', { focus_m: 1.5, aperture: 1.2, ev: 3, mode: 'manual', shutter_s: 1 / 8 }, 2.2, 9, 1, '5e541903405d36fa'],
+  ['moving', { focal_mm: 12, ev: 4, iso: 6400 }, 7.9, 120, 3, '1f58a3ba5145ceff'],
+  ['race', {}, 1.1, 5, 2, '0a3a56d06f53fd97'],
+  ['race', { focal_mm: 150, focus_m: 14, ev: 7, mode: 'manual', shutter_s: 1 / 30 }, 0.3, 6, 1, 'c071d698e212aeca'],
+  ['chart', { focus_m: 1 }, 0, 2, 2, '03e24ec0e98aa76d'],
+  ['chart', { ev: 15, mode: 'manual' }, 0, 7, 1.5, 'a55b5aaf5cd86738'],
+];
+const PRESETS = ['static', 'moving', 'race', 'chart'];
+const sameRows = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2].length === b[2].length && a[2].every((r, y) => Buffer.compare(r, b[2][y]) === 0);
+
+export function renderUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const make = (preset, change = {}) => SC.applySceneChange(SC.defaultScene(), { preset, ...change });
+  for (const [preset, change, t, n, scale, want] of FRAMES) {
+    const h = createHash('sha256');
+    for (const r of SC.renderFrame(make(preset, change), 540, 360, t, n, scale)[2]) h.update(r);
+    const got = h.digest('hex').slice(0, 16);
+    ok(got === want, `${preset} ${JSON.stringify(change)} at ${t} s, frame ${n}, scale ${scale}: ${got}, pinned ${want}`);
+  }
+  // against the plain form: a fixed pseudo-random walk, each scene rendered at two times and frame numbers in a row (the
+  // second from the kept layers), the sizes changing under the kept buffers
+  let seed = 20261223;
+  const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) / 2 ** 24; };
+  const pick = (a) => a[Math.floor(rnd() * a.length)], geo = (lo, hi) => lo * (hi / lo) ** rnd();
+  const compare = (sc, w, h, t, n, scale) => sameRows(SC.renderFrame(sc, w, h, t, n, scale), plainFrame(sc, w, h, t, n, scale));
+  for (let i = 0; i < 160; i++) {
+    const all = { focal_mm: geo(7, 400), aperture: geo(1.2, 22), focus_m: geo(0.25, 1000), ev: -6 + 26 * rnd(), iso: geo(64, 102400), mode: pick(['auto', 'manual']), shutter_s: geo(1 / 32000, pick([0.2, 60])) };
+    let sc = make(PRESETS[i % 4], Object.fromEntries(Object.entries(all).filter(() => rnd() < 0.5)));
+    sc.layers.forEach((l, index) => { if (rnd() < 0.3) sc = SC.applySceneChange(sc, { layer: { index, speed: pick([0, 3, -20]), depth_m: pick([l.depth_m, geo(0.25, 100)]) } }); });
+    const [w, h] = pick([[162, 108], [160, 120], [121, 81], [324, 216], [7, 5]]), scale = pick([1, 1.5, 2, 3]);
+    for (const [t, n] of [[5 * rnd(), i], [1e4 * rnd(), i + 1]]) ok(compare(sc, w, h, t, n, scale), `not the plain form's bytes: ${w} x ${h}, scale ${scale}, ${t} s, frame ${n}, ${JSON.stringify(sc)}`);
+  }
+  ok(compare(make('moving'), 1620, 1080, 1 / 3, 5, 2), 'moving at 1620 x 1080: not the plain form\'s bytes');
+  // the control: without the rider's wheels in his extent the frames differ
+  const whole = SC.EXTENTS.rider;
+  try { SC.EXTENTS.rider = [[-0.91, -1.2, 0.91, 0.3], whole[1]]; ok(!compare(make('moving'), 324, 216, 0, 1, 1), 'the rider\'s extent cut, and the comparison still passes'); } finally { SC.EXTENTS.rider = whole; }
+  return { checks, bad };
+}
+
+// ms of CPU per 1620 x 1080 frame at 15 frames a second: the plain form and renderFrame in turn, the first four frames
+// of each not counted
+export function sceneBench(frames = 14) {
+  const cpu = () => { const c = process.cpuUsage(); return (c.user + c.system) / 1000; };
+  for (const preset of PRESETS) {
+    const sc = SC.applySceneChange(SC.defaultScene(), { preset }), ms = [0, 0];
+    for (let i = 0; i < frames; i++) {
+      for (const k of i % 2 ? [0, 1] : [1, 0]) {
+        const c = cpu();
+        [plainFrame, SC.renderFrame][k](sc, 1620, 1080, i / 15, i);
+        if (i >= 4) ms[k] += (cpu() - c) / (frames - 4);
+      }
+    }
+    console.log(`${preset}: plain ${ms[0].toFixed(1)} ms, renderFrame ${ms[1].toFixed(1)} ms of CPU a frame (${(ms[0] / ms[1]).toFixed(1)} x)`);
+  }
 }
 
 export async function sceneSession() {
@@ -121,7 +192,8 @@ export async function sceneSession() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const rs = [['scene units', sceneUnits()]];
+  if (process.argv.includes('--bench')) { sceneBench(); process.exit(0); }
+  const rs = [['scene units', sceneUnits()], ['renderFrame against its plain form', renderUnits()]];
   if (!process.argv.includes('--pure')) rs.push(['scene session', await sceneSession()]);
   for (const [n, r] of rs) { console.log(`${n}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); }
   process.exit(rs.some(([, r]) => r.bad.length) ? 1 : 0);

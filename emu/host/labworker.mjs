@@ -14,7 +14,7 @@ import { PortQueue, F_KILL } from './portqueue.mjs';
 import { stackOf } from '../checks/lib/errors.mjs';
 import { installChildTrace, tracedPlay } from '../checks/lib/childtrace.mjs';
 import { fileNvram } from './nvram.mjs';
-import { fileCard, secondCard } from './card.mjs';
+import { openKeptCard, secondCard } from './card.mjs';
 import { memoryCard, cardSectors } from '../src/lab/sdcard.mjs';
 import { withCardFiles } from '../src/lab/cardfs.mjs';
 import { debugHost } from './debughost.mjs';
@@ -22,7 +22,7 @@ import { createMemSampler } from './memprobe.mjs';
 import { labPosts } from './labposts.mjs';
 import { CARD_VIEW } from '../web/cardfiles.mjs';
 
-const { args: a, flags, port, out, argv, patches, nvram: nvramFile, cardFiles, loaded, secReady, cpuFaults } = workerData;
+const { args: a, flags, port, out, argv, patches, nvram: nvramFile, card: cardFile, cardFiles, loaded, secReady, cpuFaults } = workerData;
 const post = (m, transfer) => parentPort.postMessage(m, transfer);
 const wallClock = () => Number(process.hrtime.bigint()) / 1e9;    // monotonic seconds, one clock on every thread
 // an input as the main thread posted it: its JSON text plus seq and t_wall
@@ -39,6 +39,7 @@ function sink(name, text) {
 // thread, written when the loop ends (argv: the server's own command line, from the main thread)
 const trace = tracedPlay(argv) ? installChildTrace({ argv, install: false }) : null;
 const cardSize = process.env.OM_EMU_CARD_SIZE ? { sectors: cardSectors(process.env.OM_EMU_CARD_SIZE) } : {};
+const kept = cardFile ? openKeptCard(cardFile, { ...cardSize, note: (text) => post({ type: 'say', text: `play: ${text}` }) }) : null;
 // --patch or --main: the main thread's patches (host/playcli.mjs, verified there), applied to this thread's stock
 // blocks; the overlay's summary goes into the status and session.json (env.patch, src/lab/player.mjs), the bytes it
 // changed to the lab's patch rules (env.patchRanges, src/lab/patchaudit.mjs)
@@ -59,18 +60,19 @@ const env = {
   // the camera keeps its settings and clock between sessions in this file (menu.mjs S-NVRAM): the main thread's choice
   // (host/nvram.mjs nvramChoice: by default the model's file, --nvram / OM_EMU_NVRAM), null for a blank camera
   ...(nvramFile ? { nvram: fileNvram(nvramFile) } : {}),
-  // OM_EMU_CARD=FILE: the card in the first slot is kept between sessions in FILE (storage.mjs, host/card.mjs);
-  // OM_EMU_CARD_SIZE=GiB: a new card's capacity (8 by default; above 32 an SDXC card, sdcard.mjs), kept in memory
-  // for the player's life without OM_EMU_CARD
+  // the card in the first slot is kept between runs in this file (src/lab/cardkeep.mjs, host/card.mjs): the main
+  // thread's choice, which holds it (cardChoice, holdCard: by default the model's file, --card / OM_EMU_CARD), null
+  // for a blank card in memory for the player's life; OM_EMU_CARD_SIZE=GiB: a new card's capacity (8 by default;
+  // above 32 an SDXC card, sdcard.mjs)
   // --card-put (host/playcli.mjs, which checked them on a copy): the files put on that card at the first session's
   // open, before the firmware's insertion mounts it
-  ...(process.env.OM_EMU_CARD ? { card: cardFiles ? withCardFiles(fileCard(process.env.OM_EMU_CARD, cardSize), cardFiles) : fileCard(process.env.OM_EMU_CARD, cardSize) }
+  ...(kept ? { card: cardFiles ? withCardFiles(kept, cardFiles) : kept }
     : process.env.OM_EMU_CARD_SIZE ? { card: memoryCard(cardSize) } : {}),
   // OM_EMU_CARD2=FILE: a card in the second slot from the start, kept in FILE (a body whose second slot the lab
   // models, src/fw/models.mjs card_fs.second_slot; never the first slot's file: host/card.mjs secondCard);
   // OM_EMU_CARD2_SIZE=GiB: its capacity when new, and without OM_EMU_CARD2 a blank card in memory for the player's
   // life. Without either the second slot is empty until a card input puts a card in (src/lab/play.mjs card_input)
-  ...secondCard(process.env.OM_EMU_CARD2, process.env.OM_EMU_CARD2_SIZE, process.env.OM_EMU_CARD),
+  ...secondCard(process.env.OM_EMU_CARD2, process.env.OM_EMU_CARD2_SIZE, cardFile),
   // OM_EMU_SCPU=native: the sub-CPU's own firmware in S-SCPUDEV's place, on E143, E146 and E147 (menu.mjs scpu_native)
   ...scpuEnv(),
   cardView: CARD_VIEW,               // the Card panel's reads of the card's files (web/cardfiles.mjs, refs/fat.mjs)

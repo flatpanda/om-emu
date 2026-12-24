@@ -1,11 +1,18 @@
 // The CPU's strictness faults as named assumptions (emu/ARCHITECTURE.md C01, emu/FIDELITY-NOTES.md 3.2): every place
 // where step() (cpu.mjs) or an inline form (interp.mjs) stopped on something the ISA defines loosely or leaves
-// unspecified. Two modes, set per machine (createMachine's cpuFaults option):
+// unspecified. Three modes, set per machine (createMachine's cpuFaults option):
 //   - lenient (the default since 2026-12-02, FIDELITY 3.6): the instruction completes with the assumption's value, and
 //     the hit is counted (first and last pc);
 //   - strict: each such case is the fault it always was (code 6 for the base ISA, code 1 for the UDF float unit), so a
 //     reverse-engineering run stops where the firmware relies on an unspecified result (bin/debug.mjs and the checks
-//     that test the faults, check_isa's vectors among them, pin it).
+//     that test the faults, check_isa's vectors among them, pin it);
+//   - report: lenient, and where the CPU still stops (an unmapped access, a misaligned one, an unknown opcode: faults 2,
+//     3 and 1) the lab runs the firmware's own NMI handler for the failed step's text (src/lab/nmi.mjs S-NMIREPORT). D,
+//     E143: the vector 0x60030008 (0x5000efe8) jumps to 0x5000f0f4, which saves the registers to 0x50000030.. and the
+//     frame's PSW, pc and sp to 0x50000008, 0x5000000c and 0x50000004 and calls 0x500399ef: the sub-CPU's watchdog set
+//     to 1 s, the core, the pc, the PSW, the registers, the running task's id, (0x8900) and (0x8044), then the names of
+//     their bits (0x8900: 1 EXT_NMI, 2 WATCHDOG, 4 FATAL_SYSTEM_ERROR; under 4, 0x8044: 4 MISSA_ERROR, 8 UNIMP_ERROR,
+//     32 MEM_ERROR, 512 UNIMPEX_ERROR) and a branch to itself at 0x50039c14.
 // Evidence tags as in docs/README: D read from code or data, X executed, I inference, M the MN103 manual.
 // The hot paths do not pay for this: every call sits on the branch that used to throw.
 //
@@ -16,7 +23,7 @@
 // Counts are realm-wide (one machine per realm, F01) since the last resetCpuFaultHits(); a machine's creation does not
 // reset them, so a player's sessions add up. They are diagnostics: snapshots do not carry them.
 
-export const CPU_FAULT_MODES = ['strict', 'lenient'];
+export const CPU_FAULT_MODES = ['strict', 'lenient', 'report'];
 
 // The registry: id, the fault it replaces, the cases, the lenient value and its evidence.
 export const CPU_ASSUMPTIONS = [
@@ -66,17 +73,18 @@ export const A_UNDEF = 0, A_PSWDELAY = 1, A_PSWRSV = 2, A_DIV0 = 3, A_DIVOVF = 4
 export const A_FLASHRAM = 8, A_LVFETCH = 9;
 CPU_ASSUMPTIONS.forEach((a, k) => { a.k = k; });
 
-let LENIENT = true;
+let LENIENT = true, MODE = 'lenient';
 const N = CPU_ASSUMPTIONS.length;
 const HITS = new Float64Array(N), FIRST = new Int32Array(N), LAST = new Int32Array(N);
 
-// The mode from an option value: 'strict', 'lenient', or undefined / null (lenient, the default).
+// The mode from an option value: 'strict', 'lenient', 'report', or undefined / null (lenient, the default).
 export function cpuFaultMode(opt) {
   if (opt === undefined || opt === null) return 'lenient';
   if (!CPU_FAULT_MODES.includes(opt)) throw new Error(`cpu-faults ${opt}: one of ${CPU_FAULT_MODES.join(', ')}`);
   return opt;
 }
-export function setCpuFaults(mode) { LENIENT = cpuFaultMode(mode) === 'lenient'; }
+export function setCpuFaults(mode) { MODE = cpuFaultMode(mode); LENIENT = MODE !== 'strict'; }
+// 'lenient' or 'strict': what an unspecified case does (report is lenient there)
 export function cpuFaults() { return LENIENT ? 'lenient' : 'strict'; }
 export function resetCpuFaultHits() { HITS.fill(0); FIRST.fill(0); LAST.fill(0); }
 
@@ -101,7 +109,7 @@ export function cpuFaultsDoc() {
   const hits = {};
   const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
   for (let k = 0; k < N; k++) if (HITS[k]) hits[CPU_ASSUMPTIONS[k].id] = { count: HITS[k], first_pc: h8(FIRST[k]), last_pc: h8(LAST[k]) };
-  return { mode: cpuFaults(), hits };
+  return { mode: MODE, hits };
 }
 export function cpuFaultsLine(doc = cpuFaultsDoc()) {
   const e = Object.entries(doc.hits);

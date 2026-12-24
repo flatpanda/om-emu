@@ -58,7 +58,7 @@
 // resource block's prefix that differ from the stock one's.
 // Worker-safe: no node API; the hash comes in as an argument.
 import { base64Bytes, hexBytes } from '../util/bytes.mjs';
-import { walkBytes, decodeBlock } from './olyfw.mjs';
+import { walkBytes, decodeBlock, ContainerRefused } from './olyfw.mjs';
 import { hex8, hex4 } from '../util/hex.mjs';
 
 export class PatchRefused extends Error { get name() { return 'PatchRefused'; } }
@@ -452,7 +452,12 @@ export function mainFilePatches(stock, bytes, source, id, code, { res = null, la
     const blocks = walkBytes(bytes).blocks, rb = blocks.find((x) => x.typ === 'OE' && x.flags === RES_FLAGS && x.off === layout.resource.off);
     if (!rb) throw new PatchRefused(`${source}: ${id.reason}: no resource block at 0x${layout.resource.off.toString(16).padStart(8, '0')}, where the release has it`);
     other--;
-    const r = decodeBlock(bytes.subarray(rb.off, rb.off + 64 + rb.len), rb), n = Math.min(layout.resource.len, res.length);
+    let r;
+    try { r = decodeBlock(bytes.subarray(rb.off, rb.off + 64 + rb.len), rb); } catch (e) {
+      if (e instanceof ContainerRefused) throw new PatchRefused(`${source}: its resource ${e.message}`);
+      throw e;
+    }
+    const n = Math.min(layout.resource.len, res.length);
     if (r.data.length < n) throw new PatchRefused(`${source}: its resource block has ${r.data.length} bytes, fewer than the ${n} the lab reads`);
     resPatches = runsOf(res, r.data, source, 'resource', n);
     // past the prefix: compared where the caller holds the stock bytes (the node tools load the whole block)

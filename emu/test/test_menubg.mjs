@@ -63,6 +63,9 @@ export async function menuBackgroundSession() {
     lab.observe(LIB_CALL, (l, r) => { const src = l.sim.u32((r.a0 >>> 0) + 20); seen.job.push([src, l.sim.read(src, 1 << 16)]); }, 'obs-test-lib-job');
     lab.observe(SETUP_BRANCH, () => { seen.branch++; }, 'obs-test-setup-branch');
     const res = press(pl, [['key', 'menu']]);
+    // the request goes out 1 ms after the menu set-up's call; MENU's step runs on to it only while a DISPLAY command
+    // waits for a frame, which the start's phase decides (X; docs/hle-gaps/4.2.md 4.2.11): the menu's opening first
+    pl.session.idle_slice(lab.lab_time() + 200e6);
     const err = res.find((x) => x[1]);
     ok(seen.bg.length === 2 && seen.bg[0][0] === 'call' && seen.bg[0][1] === BACKGROUND && seen.bg[1][0] === BACKGROUND,
       `the menu's entry asks for display background 44 from 0x50ca4077 (${JSON.stringify(seen.bg)})`);

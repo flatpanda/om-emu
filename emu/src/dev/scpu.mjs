@@ -1,7 +1,8 @@
 // OM-1 SCPU (sub-CPU) interface 0x98e00000..0x98e000ff. Storage 0x00, 0x04 (UI_IN's key code word, src/fw/board.mjs), 0x08..0x3c; the clock 0xe8 / 0xec, which
 // ticks with the lab clock (below; on a board whose scpu.ticks is false, storage that stands still); command 0xf4 (a write is stored, counted and printed; a read returns 0, A-SCPU-1);
 // on a board with scpu.events (E143's), the event word 0x98 and the seven port words 0xa0..0xb8 (below), which drive
-// IRQ 320, and the lab's doorbell that sets the ports' input levels;
+// IRQ 320, and the lab's doorbell that sets the ports' input levels; on a board with scpu.timers, the two alarm
+// channels and their status word (below), which drive IRQ 321;
 // every other offset, width or alignment is UNKNOWN (bus error, printed for a CPU access). Debugger reads see the
 // storage of any aligned offset, and the clock, the event word and the ports as the CPU reads them.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
@@ -12,6 +13,7 @@ const SCPU_BASE = 0x98E00000;
 // the model's offsets (src/fw/board.mjs: E143's above; a later SCPU compacts its map, e.g. E144 command 0xa4, clock 0x98/0x9c)
 const { command: COMMAND, clock: [CLK0, CLK1], ticks: TICKS } = BOARD.scpu, RANGES = BOARD.scpu.storage;
 const EV = BOARD.scpu.events ?? null;
+const TM = BOARD.scpu.timers ?? null;
 // a board without the event and port model may give the word whose bit 31 is the sub-CPU's message line (scpu.message:
 // E139's and E134's port 3, 0x64, inside their storage), read as the line's level
 const MSG = EV ? null : BOARD.scpu.message ?? null;
@@ -41,6 +43,28 @@ export const SET_INPUTS = 1;
 // the sub-CPU's model sets through setMessage() (src/lab/scpulink.mjs); it starts high, released (I: the line is low
 // only while the sub-CPU has a message to post, D: docs/om1-scpu-spec.md 3.1), and a doorbell store with that port's
 // bit 0 is a bus error (the lab drives no level onto the line).
+//
+// The alarm channels (docs/hle-gaps/4.7.md 4.7.56; board scpu.timers {irq, status, channels: [{compare, count, ctl,
+// done}]}; E143's A at 0xbc..0xc8 and B at 0xcc..0xd8, status 0x94). D on E143, from the driver's functions:
+//   - the set 0x5004e03e (A) / 0x5004e083 (B) keeps the callback, writes the compare word and bit 2 of the control
+//     word from its argument (0 at every caller); the start 0x5004e0c8 / 0x5004e11e returns when the compare word is 0,
+//     else writes 1 to the done word, sets the channel's status bit and ORs 1 | argument << 1 into the control word
+//     (argument 1 from the interval API, so 3; 0 from the standby path 0x50044d97, so 1); the stop 0x5004e174 /
+//     0x5004e1a6 clears bits 1..0; 0x5004e1d8 / 0x5004e1e1 read the count word;
+//   - the IRQ 321 handler 0x5004e243 takes a channel as fired when its done word is nonzero or its status bit is set,
+//     then writes 1 to the done word, sets the status bit, clears the control bits 1..0 unless bit 2 is set, and calls
+//     the channel's callback.
+// So: the compare word is a time in whole seconds (D: 0x5041dc89 answers 0 once the alarm has fired and else the count,
+// which 0x50af6c4a takes 10 from, bounds at 86400 and multiplies by 1000; the interval of setting 480, whose default of
+// 1 s writes 1, X), the count word the seconds left, counting down (D: the same reader). The control bit 0 runs the
+// channel (I), bit 1 lets it interrupt (I: set for every alarm with a callback, clear for the one the camera sleeps
+// on), bit 2 keeps it running past an alarm (I: the handler's test). An alarm sets the done word and the status bit,
+// IRQ 321's line is high while either is, and a write of 1 clears a done word, a write of the bits the status word's
+// (I: the handler and the start write them so, and would run for ever otherwise).
+// A-SCPU-5: the first second is a whole one from the start (whether the camera's channel counts the clock's own second
+// ticks, and so fires up to 1 s early, is ?), and a stopped channel's count stands. What no caller the lab has reached
+// asks for is UNKNOWN: control bit 2, bit 0 without bit 1 or bit 1 without bit 0, a start at compare 0, a compare
+// written while the channel runs, a write to the count word, a value other than 1 in a done word.
 export class Scpu {
   constructor(machine, clock, intc = null, doorbell = null) {
     this.m = machine;
@@ -53,6 +77,10 @@ export class Scpu {
     this.message = 1;                    // the sub-CPU's message line (events.message), released
     this.pending = 0;
     this.config = new Uint32Array(EV ? EV.count : 0);   // the port setter's configuration words (A-SCPU-4)
+    // the alarm channels: due the lab time a running one fires at (null: not counting), left the seconds a stopped
+    // one's count holds, fired how many alarms it gave
+    this.alarms = (TM ? TM.channels : []).map(() => ({ compare: 0, ctl: 0, due: null, left: 0, done: 0, fired: 0 }));
+    this.alarmStatus = 0;
     addRegion({ base: SCPU_BASE, size: 0x100, kind: K_MMIO, name: 'om1.scpu',
       dev: { read: (a, w, dbg) => this.read(a - SCPU_BASE, w, dbg), write: (a, v, w, dbg) => this.write(a - SCPU_BASE, v, w, dbg) } });
     if (EV) {
@@ -61,6 +89,53 @@ export class Scpu {
       addRegion({ base: doorbell, size: 4, kind: K_MMIO, name: 'om1.lab-scpu-doorbell',
         dev: { read: (a, w, dbg) => this.labUnknown('read', a, w, 0, dbg), write: (a, v, w, dbg) => this.doorbell(a, v, w, dbg) } });
     }
+  }
+  // The alarms' source on the lab clock, added by the machine after the other devices' (src/machine.mjs: the sources
+  // keep their order, the RUN_TO_EVENT result's bits)
+  connectAlarms() {
+    if (!TM) return;
+    this.intc.drive(TM.irq);
+    this.clock.add({ next: () => this.alarmNext(), fire: (at) => this.alarmFire(at) });
+  }
+  alarmNext() {
+    let at = Infinity;
+    for (const c of this.alarms) if (c.due !== null && c.due < at) at = c.due;
+    return at;
+  }
+  alarmFire(at) {
+    this.alarms.forEach((c, n) => {
+      if (c.due !== at) return;
+      c.due = null; c.left = 0; c.done = 1; c.fired++;
+      this.alarmStatus |= 1 << n;
+    });
+    this.alarmLine();
+  }
+  alarmLine() { this.intc.setLine(TM.irq, this.alarmStatus !== 0 || this.alarms.some((c) => c.done !== 0)); }
+  // [channel, word name] an offset names, or null
+  alarmWord(off) {
+    if (TM) for (let n = 0; n < TM.channels.length; n++) for (const k in TM.channels[n]) if (TM.channels[n][k] === off) return [n, k];
+    return null;
+  }
+  alarmCount(c) { return c.due === null ? c.left : Math.ceil((c.due - this.clock.t) / NS); }
+  alarmWrite(n, word, off, value, size, dbg) {
+    const c = this.alarms[n], bad = (why) => this.unknown(`write (alarm ${'AB'[n]}: ${why})`, off, size, value, dbg);
+    if (dbg) return bad('a debugger cannot write it');
+    if (word === 'compare') {
+      if (c.due !== null) return bad('a new compare while it runs');
+      c.compare = value >>> 0;
+    } else if (word === 'done') {
+      if (value !== 1) return bad('done value');
+      c.done = 0;
+      this.alarmLine();
+    } else if (word === 'ctl') {
+      if (value !== 0 && value !== 3) return bad('control value');
+      if (value === 3 && c.ctl === 3 && c.due === null) return bad('a control write between its alarm and the handler');
+      if (value === 3 && c.ctl === 0) {
+        if (c.compare === 0) return bad('a start at compare 0');
+        c.due = this.clock.t + c.compare * NS;
+      } else if (value === 0 && c.due !== null) { c.left = this.alarmCount(c); c.due = null; }
+      c.ctl = value;
+    } else return bad('its count');
   }
   unknown(kind, off, size, value, dbg) {
     if (!dbg) this.m.stderr(`om-emu: scpu UNKNOWN ${kind} ${hex8(SCPU_BASE + off)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}`);
@@ -118,6 +193,9 @@ export class Scpu {
     if (TICKS && off === CLK0) return this.seconds();
     if (TICKS && off === CLK1) return this.phase();
     if (EV && off === EV.pending) return this.pending;
+    if (TM && off === TM.status) return this.alarmStatus;
+    const al = this.alarmWord(off);
+    if (al) { const c = this.alarms[al[0]]; return al[1] === 'count' ? this.alarmCount(c) : c[al[1]]; }
     if (off === MSG) return (this.message << 31) >>> 0;
     const k = this.port(off);
     if (k >= 0) return ((this.levels() >>> k) & 1) << 31 >>> 0;
@@ -143,6 +221,14 @@ export class Scpu {
       this.intc.setLine(EV.irq, this.pending !== 0);
       return;
     }
+    if (TM && off === TM.status) {
+      if (dbg || value >>> TM.channels.length) return this.unknown('write', off, size, value, dbg);
+      this.alarmStatus &= ~value;
+      this.alarmLine();
+      return;
+    }
+    const al = this.alarmWord(off);
+    if (al) return this.alarmWrite(al[0], al[1], off, value, size, dbg);
     if (this.port(off) >= 0 && !dbg) { this.config[this.port(off)] = value >>> 0; return; }   // A-SCPU-4
     if (this.port(off) >= 0 || off === MSG) return this.unknown('write', off, size, value, dbg);
     if (dbg || storage(off)) { this.reg[off >> 2] = value; return; }

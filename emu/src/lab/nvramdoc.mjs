@@ -1,8 +1,10 @@
 // S-NVRAM's document (src/lab/menu.mjs): the camera's non-volatile state as the hosts keep it (host/nvram.mjs in a file,
 // web/nvram.mjs in OPFS) and as a session log records it: {version: 1, model, M, E (the settings stores' flash images,
 // base64), scpu (the SCPU window's backed-up words by offset), clock_offset, clock_status, scpu_words (the sub-CPU's
-// memory, src/lab/scpudev.mjs ScpuMemory)}. A document names its model and is refused by another (one without a model,
-// written before the field existed, is taken and stamped at its next save). Pure: no host APIs.
+// memory, src/lab/scpudev.mjs ScpuMemory)}. A document names its model and is refused by another; one without a
+// model, written before the field existed, is taken and stamped at its next save on the bodies that kept a state then
+// (UNSTAMPED) and refused elsewhere: E144's M image has E143's size, so its size alone would not tell it. Pure: no host
+// APIs.
 //   recordNvram(nv)   the Player's wrapper of a host's S-NVRAM: the same calls, plus the record of what each session
 //                     started from (session.json's nvram, src/lab/player.mjs): {start, sessions: [{clock, doc?}]}, the
 //                     document when the run began and, per session, the host's clock read at its start and, only
@@ -14,6 +16,8 @@ import { bytesBase64, base64Bytes } from '../util/bytes.mjs';
 import { MODEL } from '../fw/model.mjs';
 import { ValueError } from './errors.mjs';
 
+// the bodies S-NVRAM ran on while a document did not name its model
+const UNSTAMPED = ['E143', 'E146', 'E147'];
 const copy = (j) => (j === null || j === undefined ? null : JSON.parse(JSON.stringify(j)));
 const isDict = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const fresh = (j) => j ?? { version: 1, model: MODEL };
@@ -25,6 +29,7 @@ export function nvramDecode(j, where) {
   if (j === null || j === undefined) return null;
   if (!isDict(j)) throw new ValueError(`S-NVRAM ${where}: not a JSON object`);
   if (j.model !== undefined && j.model !== MODEL) throw new ValueError(`S-NVRAM ${where}: the state of a ${j.model}, not of this ${MODEL}`);
+  if (j.model === undefined && !UNSTAMPED.includes(MODEL)) throw new ValueError(`S-NVRAM ${where}: names no model, as only ${UNSTAMPED.join(', ')} wrote it, not this ${MODEL}`);
   const bytes = (s, name) => {
     if (s === undefined || s === null) return null;
     const b = base64Bytes(s);

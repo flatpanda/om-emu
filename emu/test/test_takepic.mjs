@@ -119,7 +119,7 @@ export async function takePicUnits() {
   const tr = takeRequests(), q = TAKE_EXEC, packet = 0x1000, w = [6, 0xF0090000, TAKERDY_E143.take, packet];
   const stub = (on) => {
     const st = {
-      takerdy_on: true, takepic_on: on, takepic_held: null, takepic_replies: 0, take_requests: tr, takerdy_takes: [], log: [], acks: [], pumped: 0,
+      takerdy_on: true, takepic_on: on, takepic_held: null, takepic_replies: 0, takepic_merge: new Set(), take_requests: tr, takerdy_takes: [], log: [], acks: [], pumped: 0,
       s: { lab: { lab_time: () => 0, sim: { u32: (a) => (a === packet ? 0x00010001 : a === packet + 4 ? 6 : 0) } } },
       queue_name: (x) => `queue ${x}`, pump() { this.pumped += 1; },
     };
@@ -151,7 +151,7 @@ export async function takePicUnits() {
   const P16 = 0x2000, mem = new Map([[P16 + 8, 1], [P16 + 84, 1 << 16]]);
   const byte = (a) => ((mem.get(a & ~3) ?? 0) >>> (8 * (a & 3))) & 0xFF;
   const sfree = {
-    takepic_on: true, takepic_shots: new Set([1]), log: [], queue_name: (x) => `queue ${x}`,
+    takepic_on: true, takepic_shots: new Set([1]), takepic_merge: new Set(), log: [], queue_name: (x) => `queue ${x}`,
     s: { lab: { sim: { u32: (a) => mem.get(a) ?? 0, read: (a, n) => Uint8Array.from({ length: n }, (_, k) => byte(a + k)) } } },
   };
   sfree.take_free = CamApp.prototype.take_free;

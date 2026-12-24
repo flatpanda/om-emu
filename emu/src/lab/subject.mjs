@@ -29,20 +29,18 @@
 //     one of its conditions clears it (D), and when those hold in the lab is not read, so S-SUBJECT adds the bit while
 //     it shows frames and takes it away after (I).
 // The boxes: S-SCENE's subject boxes (scene.mjs subjectsAt, fractions of its frame) placed where the lab shows that
-// frame on the panel (display.mjs LV_SCALED: the TH request's scaled size and offset), then into DISP_FRAME's plane (the
+// frame on the panel (play.mjs lv_geometry: the TH request's crop, size and offset), then into DISP_FRAME's plane (the
 // TFT's plane is the panel's coordinates, the EVF's is drawn at twice its size: X, docs/om1-vsc-spec.md A19), clipped to
 // the transform's clip rectangle and taken back through the transform DISP_FRAME will use (read from its table with
 // the firmware's own index and row functions, D), so that DISP_FRAME's forward transform lands the frame on the subject
-// as the panel shows it. S-SCENE's 3:2 frame fills the panel, wider than the camera's 4:3 image area on it (the TFT's
-// x 50..850); a subject or the part of one outside that area is cut by the transform's clip (I: the camera's network
-// would not see it there).
+// as the panel shows it. The image fills the transform's clip rectangle (X, 4:3 on the TFT: x 50..850; lvarea.mjs), so
+// what the aspect ratio's crop leaves out is cut by the clip (I: the camera's network would not see it there).
 // When: after lab time passed (camapp.mjs tick), with the application started on its shooting screen and S-SCENE's
 // live view showing the live scene (not the menu's stopped through image, a rec view or a played image); the table is
 // written and posted when the boxes, the kind or the output change, at most every 1/15 s of lab time (S-SCENE's
 // frame step). The setting is read through the firmware's property read, as TAKE reads it (D).
 import { FirmwareError } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
-import { LV_SCALED } from './display.mjs';
 import * as SC from './scene.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
@@ -102,7 +100,7 @@ export class SubjectFrames {
     const sc = s.scene, { step: n, t } = s.scene_step();
     const kind = this.kind();
     if (!Object.hasOwn(KINDS, kind)) { if (this.key !== null) this.clear(`the setting is ${kind}`); return; }
-    const step = [kind, SC.sceneKey(sc, 'subject'), n, s.device];   // the scene's part recomputed only after a change
+    const step = [kind, SC.sceneKey(sc, 'subject'), n, s.device, s.lv?.geometry];   // the scene's part recomputed only after a change
     if (this.step !== null && step.every((v, i) => v === this.step[i])) return;
     this.step = step;
     const frames = this.frames(kind, t);
@@ -116,14 +114,15 @@ export class SubjectFrames {
   // boxes of their parts placed the same way ({name: box} per subject, a part with nothing inside the clip left out;
   // S-DML writes them, S-SUBJECT does not), and the aspect code DISP_FRAME computes for the frame
   frames(kind, t) {
-    const s = this.s, [src, size, off] = LV_SCALED[s.device], scale = PLANE_SCALE[s.device];
+    const s = this.s, { frame, crop, src, size, at } = s.lv?.device === s.device ? s.lv.geometry : s.lv_geometry(), scale = PLANE_SCALE[s.device];
     const aspect = this.call(this.f.aspect_code).d0 & 0xFF;
     const pair = this.f.aspect_pairs[aspect];
     if (!pair) throw new SubjectError(`S-SUBJECT: DISP_FRAME's aspect code ${aspect} has no pair in MDET's getter (0x5083a368..0x5083a3f8)`);
     const tr = this.transform(aspect);
-    const subjects = SC.subjectsAt(s.scene, t, src[1] / src[0]).filter((x) => x.subject === KINDS[kind]).sort((a, b) => b.area - a.area);
+    const subjects = SC.subjectsAt(s.scene, t, frame[1] / frame[0]).filter((x) => x.subject === KINDS[kind]).sort((a, b) => b.area - a.area);
     const boxes = [], parts = [];
-    const place = ([u0, v0, u1, v1]) => toMdet([off[0] + u0 * size[0], off[1] + v0 * size[1], off[0] + u1 * size[0], off[1] + v1 * size[1]].map((v) => v / scale), tr);
+    const on = (u, k) => at[k] + ((u * frame[k] - crop[k]) * size[k]) / src[k];       // a fraction of the frame, on the panel
+    const place = ([u0, v0, u1, v1]) => toMdet([on(u0, 0), on(v0, 1), on(u1, 0), on(v1, 1)].map((v) => v / scale), tr);
     for (const sub of subjects) {
       const m = place(sub.box);
       if (m === null || boxes.length >= this.f.table.max) continue;

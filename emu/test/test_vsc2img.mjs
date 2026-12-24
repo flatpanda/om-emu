@@ -4,9 +4,13 @@
 // enabled) and IMG2 (plane 1) at 16 x 8 near the area's corner, composited by compose2:
 //   format 3 with per-pixel alpha (bit 12): an opaque pixel drawn through the firmware's BT.601 (R, G, B each), alpha 0
 //     not drawn, alpha 128 blended over the background; without bit 12 every pixel opaque, its alpha byte ignored
-//   the refusals: format 0 (YC, live view; FMT_UNMODELLED), a scaled plane (RSZ_UNMODELLED), a level other than 0 and
-//     0x100 (PLANC_UNOBSERVED), each skipping the plane; a level 0 not drawn (PLANC_ZERO noted); a window off the area
-//     (WINDOW); an unwritten control word (UNWRITTEN)
+//   the refusals: format 0 with the alpha bit (FMT_UNMODELLED), a scaled plane in format 3 (RSZ_UNMODELLED), a level
+//     other than 0 and 0x100 (PLANC_UNOBSERVED), each skipping the plane; a level 0 not drawn (PLANC_ZERO noted); a
+//     window off the area (WINDOW); an unwritten control word (UNWRITTEN)
+//   format 0 (YC422, the live view) on IMG1: 1:1, and 32 x 16 onto 16 x 8 with the steps the firmware's setters give,
+//     against a two-tap reference of the test's own; refused with bursts that do not cover the row (DMABN_SHORT), a
+//     start position or a start off the 64-byte boundary (SPOS_UNMODELLED), a scaler bit or word beside the four
+//     (RSZ_UNMODELLED), a buffer past the bus's memory (DMA_RANGE)
 // The model is fixed when src/ is imported, so the cases run in a child: OM_EMU_MODEL=E137.
 //   node emu/test/test_vsc2img.mjs          (a child: OM_EMU_MODEL=E137 node emu/test/test_vsc2img.mjs --child)
 import { spawnSync } from 'node:child_process';
@@ -85,7 +89,7 @@ async function child() {
   }
   const refused = (what, r, code, off) => ok(r.skipped === 1 << 1 && !r.drawn && r.errors.some((e) => e.code === code && e.off === off) && r.pix(0) === BG,
     `${what}: skipped ${hex(r.skipped)} drawn ${hex(r.drawn)} ${JSON.stringify(r.errors)} ${hex(r.pix(0))}`);
-  refused('format 0 (YC)', run(0x001100), V.E.FMT_UNMODELLED, 0x198);
+  refused('format 0 with the alpha bit', run(0x001100), V.E.FMT_UNMODELLED, 0x198);
   refused('a scaled plane', run(0x301100, { rsz: 0x11 }), V.E.RSZ_UNMODELLED, 0x118);
   refused('level 0xcc', run(0x3011CC), V.E.PLANC_UNOBSERVED, 0x198);
   refused('level 0x1ff', run(0x3011FF), V.E.PLANC_UNOBSERVED, 0x198);
@@ -95,6 +99,49 @@ async function child() {
     const r = run(0x301000);
     ok(!r.drawn && !r.errors.length && r.notes.some((n) => n.kind === V.NOTE.PLANC_ZERO && n.off === 0x198) && r.pix(0) === BG, `level 0 not drawn, noted: ${JSON.stringify(r.notes)} ${JSON.stringify(r.errors)}`);
   }
+  // IMG1 in format 0: a 32 x 16 source of Y0 Cb Y1 Cr, each byte its own value; the words of `over` laid over the attach's
+  const SW = 32, SH = 16, YSTRIDE = 128;
+  const src = Uint8Array.from({ length: YSTRIDE * SH }, (_, k) => (37 * (k % YSTRIDE) + 91 * Math.floor(k / YSTRIDE) + 13 * (k & 3)) & 0xFF);
+  const at = (x, y, comp) => src[y * YSTRIDE + (comp === 0 ? 2 * x : 4 * (x >> 1) + (comp === 1 ? 1 : 3))];
+  const tap = (a, b, f) => Math.floor((a * (4096 - f) + b * f + 2048) / 4096);
+  const want = (i, j, sh, sv) => {
+    const x = Math.floor(i * sh / 4096), f = i * sh % 4096, y = Math.floor(j * sv / 4096), g = j * sv % 4096;
+    const row = (r, comp) => (f ? tap(at(x, r, comp), at(x + 1, r, comp), f) : at(x, r, comp));
+    return [0, 1, 2].reduce((w, comp) => w | (g ? tap(row(y, comp), row(y + 1, comp), g) : row(y, comp)) << 8 * comp, 0);
+  };
+  const runYc = (w, h, over = {}) => {
+    const m = createMachine({ rom: new Uint8Array(0x1000) }), v = m.devices.vsc, ch = v.ch[0], mf = v.mFlags(0);
+    m.dbgWrite(BUF, src);
+    const words = { 0x0F8: 0x1E02D0, 0x0FC: 0x80008, 0x100: 0x1E0, 0x190: BG, 0x1B0: 0x111111, 0x1A4: 3, 0x030: 0x20, 0x038: BUF, 0x050: YSTRIDE / 64,
+      0x068: 1, 0x080: 0, 0x0A4: 0x28 << 16 | w, 0x0A8: 0x0E000E, 0x0AC: h, 0x104: 0, 0x194: 0x100, ...over };
+    for (const [off, value] of Object.entries(words)) if (value !== null) { ch.m[off / 4] = value >>> 0; v.dbg[mf + off / 4] = 1; }
+    ch.latched = true;
+    const e0 = v.dget(V.D.ERR_TOTAL), status = compose2(v, 0), errors = [];
+    for (let k = e0; k < v.dget(V.D.ERR_TOTAL); k++) { const e = V.D.ERR_RING + 32 * (k % V.D.ERR_SLOTS); errors.push({ code: v.dget(e), off: v.dget(e + 12) }); }
+    return { status, drawn: v.dget(V.D.HDR + 28), skipped: v.dget(V.D.HDR + 24), errors, pix: (i, j) => v.out[(6 + j) * 720 + 10 + i] };
+  };
+  const drawn = (what, r, w, h, sh, sv) => {
+    const off = [];
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (r.pix(i, j) !== want(i, j, sh, sv)) off.push([i, j, hex(r.pix(i, j)), hex(want(i, j, sh, sv))]);
+    ok(r.status === 0 && r.drawn === 1 && !r.errors.length && !off.length && r.pix(-1, 0) === BG && r.pix(w, 0) === BG && r.pix(0, h) === BG,
+      `${what}: drawn ${hex(r.drawn)} ${JSON.stringify(r.errors)}, ${off.length} pixels off: ${JSON.stringify(off.slice(0, 3))}`);
+  };
+  drawn('format 0 at 1:1', runYc(SW, SH), SW, SH, 4096, 4096);
+  // the setters' forms (E144 0x50187fa3, 0x5018804e)
+  const RSZ2 = Math.floor(((SW << 12) - 4097) / 15), RSZ4 = 4 * Math.ceil((SH - 1) * 1024 / 8);
+  const SCALED = { 0x104: 0x11, 0x108: RSZ2, 0x10C: 0, 0x110: RSZ4 };
+  drawn('format 0 scaled', runYc(16, 8, SCALED), 16, 8, RSZ2, RSZ4);
+  const ycRefused = (what, over, code, off) => {
+    const r = runYc(16, 8, { ...SCALED, ...over });
+    ok(r.skipped === 1 && !r.drawn && r.errors.some((e) => e.code === code && e.off === off) && r.pix(0, 0) === BG, `format 0, ${what}: skipped ${hex(r.skipped)} drawn ${hex(r.drawn)} ${JSON.stringify(r.errors)}`);
+  };
+  ycRefused('no bursts', { 0x068: 0 }, V.E.DMABN_SHORT, 0x068);
+  ycRefused('the bursts unwritten', { 0x068: null }, V.E.UNWRITTEN, 0x068);
+  ycRefused('a start position', { 0x080: 4 }, V.E.SPOS_UNMODELLED, 0x080);
+  ycRefused('a start off the 64-byte boundary', { 0x038: BUF + 8 }, V.E.SPOS_UNMODELLED, 0x080);
+  ycRefused('another scaler bit', { 0x104: 0x13 }, V.E.RSZ_UNMODELLED, 0x104);
+  ycRefused('RSZ3 set', { 0x10C: 1 }, V.E.RSZ_UNMODELLED, 0x10C);
+  ycRefused('a buffer the bus does not hold', { 0x038: 0x10000000 }, V.E.DMA_RANGE, 0x038);
   return { checks, bad };
 }
 

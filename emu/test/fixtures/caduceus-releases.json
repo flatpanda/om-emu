@@ -782,7 +782,7 @@
     "open": "ok",
     "mask": "ff030000",
     "state": {
-     "before_s1": "0000",
+     "before_s1": "set",
      "after_s1": "set"
     },
     "picture_mode": "SS_MENU_LV/ID_ST_DIRECT_PICTUREMODE_ART",
@@ -867,7 +867,7 @@
     "open": "ok",
     "mask": "ff030000",
     "state": {
-     "before_s1": "0000",
+     "before_s1": "set",
      "after_s1": "set"
     },
     "picture_mode": "SS_MENU_LV/ID_ST_DIRECT_PICTUREMODE_ART",

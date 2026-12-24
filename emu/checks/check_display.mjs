@@ -657,7 +657,8 @@ function out_of_domain(lab) {
 }
 
 // Fresh TFT session, IMG attached, clean composite; REG_STORED stores, CTRL2 = 6, the CMM enable, every other
-// never-written register in chunks of 32.
+// never-written register in chunks of 32. IMG2AREA3 is the one of them a firmware path outside this check does write,
+// with 0 (0x501e2484, src/dev/vsccompose.mjs IMG2AREA3): 0 leaves the composite as it is, 1 is flagged as the others' 0.
 function register_classes(lab) {
   lab.start(); lab.set_gui_buffers(); lab.open('tft'); lab.palettes(); demo_gui(lab); lab.update();
   lab.load_img(test_card());
@@ -681,6 +682,9 @@ function register_classes(lab) {
   check(deepEqual(comp.errors.map((x) => [x.name, x.offset, x.value]), [['FEATURE_UNOBSERVED', 0x004, 6]]));
   lab.step('guest store CTRL2 = 0x1c0 (restore)', () => lab.cpu_store(base + off.get('CTRL2'), 0x1C0));
   clean();
+  const area3 = off.get('IMG2AREA3');
+  lab.step('guest store IMG2AREA3 = 0', () => lab.cpu_store(base + area3, 0));
+  check(wordsEq(clean().words, before.words), 'IMG2AREA3 = 0 changed the composite');
   const arg = lab.alloc(new Uint8Array([1, 0]), 4);
   lab.step('CMM enable 0x501e0e1f(2, &{1, 0})', () => lab.call(0x501E0E1F, { d0: 2, a0: arg }));
   check(lab.vsc.bank(2).get('CMMSET1') === 0x80000010, () => hex(lab.vsc.bank(2).get('CMMSET1') ?? 0));
@@ -689,7 +693,7 @@ function register_classes(lab) {
   const chunks = [[]];
   for (let i = 0; i < rest.length; i += 32) chunks.push(rest.slice(i, i + 32));
   for (const chunk of chunks) {
-    if (chunk.length) lab.step(`guest stores of 0 into 0x${hx(chunk[0]).padStart(3, '0')}..0x${hx(chunk.at(-1)).padStart(3, '0')}`, () => chunk.forEach((o) => lab.cpu_store(base + o, 0)));
+    if (chunk.length) lab.step(`guest stores of 0 (IMG2AREA3: 1) into 0x${hx(chunk[0]).padStart(3, '0')}..0x${hx(chunk.at(-1)).padStart(3, '0')}`, () => chunk.forEach((o) => lab.cpu_store(base + o, o === area3 ? 1 : 0)));
     for (const o of chunk) written.add(o);
     comp = lab.compose('tft');
     const want = sortNum(written), got = comp.errors.map((x) => x.offset);

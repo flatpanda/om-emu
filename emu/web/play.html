@@ -102,9 +102,13 @@
   <button class="tb" id="pause">Pause time</button>
   <button class="tb" id="quit">Quit</button>
   <button class="tb" id="sound" title="The lab's sound (S-SHUTTERSND: the mechanical shutter's, synthesized), played once a key or a click on this page has started it">Sound on</button>
+  <button class="tb" id="save-session" title="The session so far as one file (session-MODEL-TIME.json) that node emu/bin/play.mjs --replay plays back. It holds the camera's kept settings and clock too: see the line below">Save session</button>
+  <button class="tb" id="save-screen" title="The camera's screen as it is now, as a PNG of its own size">Save screen</button>
   <div class="legend"><span><i style="border-color:var(--wired)"></i>wired</span><span><i style="border-color:var(--decoded)"></i>decoded only</span>
     <span><i style="border-color:var(--none);border-style:dashed"></i>not wired</span></div>
 </div>
+<p class="note" id="save-note"></p>
+<p class="note" id="save-state" role="status"></p>
 <details class="scene" id="scene">
   <summary>Scene and image sensor (S-SCENE stand-in)</summary>
   <p class="note">The camera's sensor, image pipeline, AF and release are not modelled. This stand-in renders a synthetic scene
@@ -146,15 +150,22 @@
   <div class="read" id="sc-subject"></div>
 </details>
 <details class="scene ports" id="cardpanel">
-  <summary>Card, HDMI, tilt and the session's options</summary>
+  <summary>Card, HDMI, USB, tilt and the session's options</summary>
   <p class="note" id="sess-line">reading the session…</p>
   <div class="row"><span class="lbl">HDMI</span>
     <button class="tb" id="hdmi-plug" disabled>Plug in</button><button class="tb" id="hdmi-unplug" disabled>Unplug</button>
     <span class="note" id="hdmi-state"></span></div>
+  <div class="row"><span class="lbl">USB</span>
+    <button class="tb" id="usb-plug" disabled>Plug in</button><button class="tb" id="usb-unplug" disabled>Unplug</button>
+    <span class="note" id="usb-state"></span></div>
   <div class="row"><span class="lbl">Card</span>
     <button class="tb" id="card-remove" disabled>Take out</button><button class="tb" id="card-insert" disabled>Put in</button>
     <button class="tb" id="card-read">Read the card</button>
     <span class="note" id="card-state"></span></div>
+  <div class="row"><span class="lbl">Card 2</span>
+    <button class="tb" id="card2-remove" disabled>Take out</button><button class="tb" id="card2-insert" disabled>Put in</button>
+    <select id="card2-size" style="width:auto" title="the capacity of the new blank card the first Put in puts into the empty second slot" disabled><option value="8">8 GiB</option><option value="64">64 GiB</option><option value="128">128 GiB</option></select>
+    <span class="note" id="card2-state"></span></div>
   <div class="row"><span class="lbl">Tilt</span>
     <label class="note">roll <input type="range" id="tilt-roll" min="-45" max="45" step="1" value="0"> <output id="tilt-roll-v">0°</output></label>
     <label class="note">pitch <input type="range" id="tilt-pitch" min="-45" max="45" step="1" value="0"> <output id="tilt-pitch-v">0°</output></label>
@@ -202,7 +213,7 @@ const ui = createPlayerUI({
   },
   getModel: () => MODEL,
   hdmiHow: 'start the play server with --hdmi on (E143, E146, E147)',
-  sessionHow: 'These are fixed when the play server starts: --hdmi on, --rotate off, --nvram off|FILE, and OM_EMU_LENS=stand-in, OM_EMU_NVRAM=off|FILE and OM_EMU_CARD=FILE in its environment (emu/README.md "Run"; the settings are kept in ~/.om-emu/nvram-<model>.json by default).',
+  sessionHow: 'These are fixed when the play server starts: --hdmi on, --rotate off, --nvram off|FILE, --card off|FILE, and OM_EMU_LENS=stand-in, OM_EMU_NVRAM=off|FILE and OM_EMU_CARD=FILE in its environment (emu/README.md "Run"; by default the settings are kept in ~/.om-emu/nvram-<model>.json and the card in ~/.om-emu/card-<model>.omsd).',
   cardApi: (p) => fetch(p, { headers: H }),
   async drawCardImage(r, canvas) {
     const bm = await createImageBitmap(await r.blob());

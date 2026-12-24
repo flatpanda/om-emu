@@ -1,0 +1,396 @@
+// The kept card (src/lab/cardkeep.mjs, host/card.mjs, web/opfs.mjs; docs/hle-gaps/4.8.md 4.8.44): the players keep the
+// card in the first slot between runs, one per model, and never lose or overwrite what is on it by themselves.
+//   cardkeepUnits   (pure) when a card is saved (at rest only, also with lab time paused; controls: during a write, too
+//                   soon after one, a write of the store in flight), a failed save tried again, a session that ends in the middle of a write;
+//                   bin/play.mjs's choice (--card over OM_EMU_CARD over the default); the file: a damaged one, one of
+//                   another size and one with no volume refused and left alone, one changed by something else not
+//                   overwritten, one player to a file; the browser's OPFS store: a save cut at each of its steps
+//                   leaves a whole card, a damaged one is refused, two Workers never hold the same one
+//   cardkeepHost    (firmware) bin/play.mjs with HOME a fresh directory: a picture is on the card after a lens change,
+//                   after a server killed without notice and after a clean stop; a switch of model whose kept card or
+//                   settings the start would refuse is refused, the session going on; controls: --card off and a --replay
+//                   start blank and leave the file; a second player on the same file gets a blank card
+//   cardkeepBrowser (firmware and Chrome) web/index.html: a picture is on the card after a reload that gave no notice;
+//                   controls: card=0 is blank, another card_size is refused, 'Forget the kept card' leaves none
+//   node emu/test/test_cardkeep.mjs [--host] [--browser]      (OM_EMU_MODEL: the body, E143 by default)
+// Every file is under a scratch directory of the test's: the user's own ~/.om-emu is never read or written.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { spawnSync } from 'node:child_process';
+import { MODEL } from '../src/fw/model.mjs';
+import { SdCard, SECTOR, cardImage, cardFromImage } from '../src/lab/sdcard.mjs';
+import { keptCard, QUIET_NS, RETRY_MS, STILL_MS } from '../src/lab/cardkeep.mjs';
+import { cardChoice, cardDefault, openKeptCard, holdCard } from '../host/card.mjs';
+import { replayCardKept } from '../src/lab/player.mjs';
+import * as OPFS from '../web/opfs.mjs';
+import { FakeDir, FakeLocks, installFakeOpfs } from './fakeopfs.mjs';
+import { fat16Card } from './test_web.mjs';
+import { notRun } from './testrun.mjs';
+
+const EMU = path.dirname(path.dirname(new URL(import.meta.url).pathname));
+const J = (x) => JSON.stringify(x);
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const checker = () => { const r = { checks: 0, bad: [], notes: [] }; r.ok = (c, what) => { r.checks++; if (!c) r.bad.push(what); return !!c; }; return r; };
+const thrown = (fn) => { try { fn(); } catch (e) { return e.message; } return null; };
+const rejected = async (p) => { try { await p; } catch (e) { return e.message; } return null; };
+const sector = (v) => new Uint8Array(SECTOR).fill(v);
+
+export async function cardkeepUnits() {
+  const R = checker(), { ok } = R;
+  // ---- when a card is saved
+  const rig = (put) => {
+    const card = new SdCard(), saved = [], notes = [], t = { ms: 0, ns: 0, rest: true };
+    const place = { file: 'X', put: put ?? ((b) => { saved.push(b); }) };
+    const k = keptCard({ card, place, note: (x) => notes.push(x), now: () => t.ms });
+    const st = { lab: { lab_time: () => t.ns }, settled: () => t.rest };
+    return { card, saved, notes, t, k, st, step: (ns) => { t.ns += ns; k.tick(st); } };
+  };
+  {
+    const r = rig();
+    r.step(QUIET_NS); r.step(QUIET_NS);
+    ok(r.saved.length === 0, 'a card nothing wrote to is not saved');
+    r.card.writeSector(5, sector(1)); r.step(0); r.step(QUIET_NS - 1);
+    ok(r.saved.length === 0, 'control: not saved before QUIET_NS without a write');
+    r.card.writeSector(6, sector(2)); r.step(1); r.step(QUIET_NS - 1);
+    ok(r.saved.length === 0, 'control: a write starts the wait again');
+    r.t.rest = false; r.step(1);
+    ok(r.saved.length === 0, 'control: not saved while the card is not at rest');
+    r.t.rest = true; r.step(0);
+    ok(r.saved.length === 1 && cardFromImage(r.saved[0]).data.size === 2 && !r.card.dirty, `saved once at rest: ${r.saved.length}`);
+    r.step(QUIET_NS);
+    ok(r.saved.length === 1, 'not saved again without a write');
+    // a new session's clock starts again: the wait does too
+    r.card.writeSector(7, sector(3)); r.step(0); r.t.ns = 0; r.step(0);
+    ok(r.saved.length === 1, 'a new session\'s lab clock does not count as the wait');
+    r.k.unsettled();
+    ok(r.card.dirty && /ended while the card was being written: X keeps/.test(r.notes.at(-1)), `a session ended in a write: ${r.notes.at(-1)}`);
+    r.k.tick(null);
+    ok(r.saved.length === 1, 'control: the torn card is not saved after that session');
+    r.t.ns = 0; r.step(0); r.step(QUIET_NS);
+    ok(r.saved.length === 2 && r.k.open() === r.card, 'the next session saves it once at rest');
+  }
+  {
+    // the player paused: lab time stands still, and only the host's goes on
+    const r = rig(), idle = (ms) => { r.t.ms += ms; r.step(0); };
+    r.t.ns = 5e9; r.card.writeSector(5, sector(1)); r.step(0); idle(STILL_MS - 1);
+    ok(r.saved.length === 0, 'paused, control: not saved before STILL_MS');
+    r.t.rest = false; idle(1); idle(10 * STILL_MS);
+    ok(r.saved.length === 0, 'paused in the middle of a write, control: not saved');
+    r.t.rest = true; r.step(1); r.step(0); idle(STILL_MS - 1);
+    ok(r.saved.length === 0, 'control: lab time that moved starts the wait again');
+    idle(1);
+    ok(r.saved.length === 1 && !r.card.dirty, `paused at rest: saved after STILL_MS: ${r.saved.length}`);
+  }
+  {
+    let fail = true;
+    const r = rig(() => { if (fail) throw new Error('disk full'); });
+    r.card.writeSector(5, sector(1)); r.step(0); r.step(QUIET_NS);
+    ok(r.card.dirty && r.notes.length === 1 && r.notes[0] === 'the card was not kept in X: disk full', `a failed save: ${J(r.notes)}`);
+    r.step(QUIET_NS); ok(r.notes.length === 1 && r.card.dirty, 'not tried again at once');
+    fail = false; r.t.ms += RETRY_MS; r.k.tick(null);
+    ok(!r.card.dirty, 'tried again later, also with no session');
+  }
+  {
+    const doors = [], puts = [];
+    const r = rig((b) => new Promise((go) => { puts.push(b); doors.push(go); }));
+    r.card.writeSector(5, sector(1)); r.k.save(); r.card.writeSector(6, sector(2)); r.k.save(); r.card.writeSector(7, sector(3));
+    ok(puts.length === 1 && r.k.pending() !== null, 'one asynchronous write at a time');
+    doors[0](); await sleep(1); doors[1](); while (r.k.pending()) await r.k.pending();
+    ok(puts.length === 2 && cardFromImage(puts[1]).data.size === 2, 'the second holds the card as it was when it was saved, not as it is when it is written');
+  }
+  // ---- bin/play.mjs's choice
+  const C = (o) => cardChoice({ arg: null, env: null, model: 'E143', ...o }), home = path.join(os.homedir(), '.om-emu');
+  ok(C({}).file === path.join(home, 'card-E143.omsd') && !C({}).explicit && C({}).line.startsWith(`play: card kept in ${C({}).file} `), `the default: ${J(C({}))}`);
+  ok(C({ build: 'ab'.repeat(32) }).file === path.join(home, 'card-E143-abababab.omsd') && cardDefault('E118') !== cardDefault('E143'), 'a patched build and each model have their own');
+  ok(C({ arg: 'off', env: '/x' }).file === null && C({ env: 'off' }).file === null && C({ env: '/x/y' }).file === '/x/y' && C({ arg: 'on', env: 'off' }).file === cardDefault('E143') && C({ arg: '/z', env: '/x' }).file === '/z', '--card over OM_EMU_CARD over the default');
+  ok(/--card: on, off or a file/.test(C({ arg: '' }).refuse), '--card with nothing');
+  ok(C({ replay: true }).file === null && C({ replay: true, env: '/x' }).file === null && C({ replay: true, env: '/x' }).envIgnored && /--replay/.test(C({ replay: true, arg: '/x' }).refuse) && !C({ replay: true, arg: 'off' }).refuse, '--replay never has a kept card');
+  ok(C({ native: false }).file === null && !C({ native: false }).refuse && C({ native: false, arg: 'on' }).refuse, 'a body without the card file system');
+  ok(replayCardKept('s.json', J({ card_kept: { sectors: 8, stored: 3 } }))?.stored === 3 && replayCardKept('s.json', J({ inputs: [] })) === null
+    && replayCardKept('a/session.jsonl', '', (p) => (p === 'a/session.card.json' ? J({ out: false, kept: { sectors: 8, stored: 3 } }) : null))?.stored === 3, 'a log\'s record of a kept card');
+  // ---- the file
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-cardkeep-'));
+  try {
+    const file = path.join(tmp, 'sub/card.omsd'), { card: fat } = fat16Card(), image = cardImage(fat), notes = [];
+    const k = openKeptCard(file, { note: (x) => notes.push(x) });
+    ok(!fs.existsSync(file) && k.open().data.size === 0, 'no file yet: a blank card, nothing written');
+    for (const [s, b] of fat.data) k.open().writeSector(s, b);
+    k.save();
+    ok(same(new Uint8Array(fs.readFileSync(file)), image) && fs.readdirSync(path.dirname(file)).length === 1, 'saved whole, nothing left beside it');
+    ok(same(cardImage(openKeptCard(file).open()), image) && openKeptCard(file, { sectors: fat.sectors }).open().sectors === fat.sectors, 'read back');
+    const refused = (what, bytes, re, o = {}) => {
+      fs.writeFileSync(file, bytes);
+      const why = thrown(() => openKeptCard(file, o));
+      ok(why !== null && why.includes(file) && re.test(why) && same(new Uint8Array(fs.readFileSync(file)), bytes), `${what}: ${why}`);
+    };
+    refused('another size refused', image, /is a card of 8 GiB, and the size asked for is 64 GiB/, { sectors: 64 * 2097152 });
+    refused('a cut file refused', image.subarray(0, image.length - 7), /is damaged/);
+    refused('an empty file refused', new Uint8Array(0), /is damaged/);
+    const odd = new SdCard(); odd.writeSector(0, sector(0x41));
+    refused('a card with no volume refused (the firmware would format it)', cardImage(odd), /no file system that can be read/);
+    // changed by something else since this player read it: left as it is, the card goes on beside it
+    fs.writeFileSync(file, image);
+    const p = openKeptCard(file, { note: (x) => notes.push(x) }), other = cardImage(new SdCard());
+    p.open().writeSector(fat.sectors - 1, sector(9)); p.save();
+    ok(fs.readdirSync(path.dirname(file)).length === 1, 'control: this player\'s own file is replaced');
+    fs.writeFileSync(file, other);
+    p.open().writeSector(fat.sectors - 2, sector(9)); p.save();
+    const beside = path.join(path.dirname(file), 'card-2.omsd');
+    ok(same(new Uint8Array(fs.readFileSync(file)), other) && fs.existsSync(beside) && p.file === beside && /left as it is/.test(notes.at(-1)), `a changed file is not overwritten: ${notes.at(-1)}`);
+    // a write that fails leaves the file and no part of a new one
+    const dir = path.dirname(file), before = fs.readFileSync(beside);
+    fs.chmodSync(dir, 0o500);
+    p.open().writeSector(fat.sectors - 3, sector(9)); p.save();
+    fs.chmodSync(dir, 0o700);
+    if (process.getuid?.() !== 0) ok(p.open().dirty && same(fs.readFileSync(beside), before) && fs.readdirSync(dir).length === 2, `a failed write: ${notes.at(-1)}`);
+    // one player to a file
+    const lock = `${file}.lock`, h = holdCard(file);
+    ok(h.release && holdCard(file).release && fs.readFileSync(lock, 'utf8') === String(process.pid), 'held, and again by the same process (a restart keeps it)');
+    h.release(); ok(!fs.existsSync(lock), 'released');
+    fs.writeFileSync(lock, String(process.ppid)); ok(holdCard(file).pid === process.ppid, 'another running process holds it');
+    fs.utimesSync(lock, 1, 1); ok(holdCard(file).release, 'a lock from before the machine\'s start is taken over');
+    const gone = spawnSync(process.execPath, ['-e', '']).pid;
+    fs.writeFileSync(lock, String(gone)); ok(holdCard(file).release && fs.readFileSync(lock, 'utf8') === String(process.pid), 'a lock whose process is gone is taken over');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  // ---- the browser's store, on an OPFS in memory
+  const root = new FakeDir().seed({ [`firmware-${MODEL}/manifest.json`]: '{}', 'card-E999/card-a.json': '{}' }), restore = installFakeOpfs(root, new FakeLocks());
+  const awake = setInterval(() => {}, 1000);           // (node's AbortSignal.timeout does not keep the process alive)
+  try {
+    const A = new Uint8Array([1, 2, 3]), B = new Uint8Array([4, 5, 6, 7]), D = OPFS.CARD_DIR, files = () => [...(root.entries.get(D)?.entries.keys() ?? [])].sort().join();
+    ok(await OPFS.loadCard() === null && !root.entries.has(D), 'none kept: null, nothing made');
+    const a = await OPFS.storeCard(A, null), la = await OPFS.loadCard();
+    ok(same(la.bytes, A) && la.slot === a.slot && files() === 'card-a.json,card-a.omsd', `the first save: ${files()}`);
+    // the second save cut after each of its OPFS calls: the card is the first or the second, whole
+    const seen = [];
+    for (let cut = 0; cut < 40; cut++) {
+      const d = root.entries.get(D), keep = new Map([...d.entries].map(([n, f]) => [n, f.bytes]));
+      let left = cut, ended = true;
+      const wrapped = ['getFileHandle', 'removeEntry'], orig = wrapped.map((n) => d[n]);
+      wrapped.forEach((n, i) => { d[n] = function (...x) { if (left-- <= 0) throw new Error('the tab is gone'); return orig[i].apply(this, x); }; });
+      try { await OPFS.storeCard(B, la); } catch { ended = false; }
+      wrapped.forEach((n) => { delete d[n]; });
+      const now = await OPFS.loadCard();
+      seen.push(same(now?.bytes ?? [], A) ? 'A' : same(now?.bytes ?? [], B) ? 'B' : `? ${J(now)}`);
+      if (ended) break;
+      d.entries.clear();
+      for (const [n, b] of keep) (await d.getFileHandle(n, { create: true })).bytes = b;
+    }
+    ok(/^A+B+$/.test(seen.join('')) && files() === 'card-b.json,card-b.omsd', `a save cut at each step: ${seen.join('')}; then ${files()}`);
+    // the control: an image written over the kept one in place, cut in the middle, is refused, not taken as a card
+    root.entries.get(D).entries.get('card-b.omsd').bytes = B.slice(0, 2);
+    const why = await rejected(OPFS.loadCard());
+    ok(why?.includes(`OPFS ${D}/card-b.omsd is damaged`) && files() === 'card-b.json,card-b.omsd', `a damaged one refused and left: ${why}`);
+    const pdir = OPFS.cardDir('cd'.repeat(32));
+    await OPFS.storeCard(A, null, pdir);
+    ok(pdir === `${D}-cdcdcdcd` && J(await OPFS.clearCard()) === J([D, pdir]) && root.entries.has(`firmware-${MODEL}`) && root.entries.has('card-E999') && await OPFS.loadCard() === null, 'forgotten: this model\'s, the patched builds\' too, nothing else');
+    const h1 = await OPFS.holdCard(D, 50), h2 = await OPFS.holdCard(D, 50), h3 = await OPFS.holdCard(pdir, 50);
+    ok(h1.release && /another tab/.test(h2.why ?? '') && h3.release, `one tab to a card: ${J([h1, h2, h3])}`);
+    h1.release(); await sleep(1);
+    ok((await OPFS.holdCard(D, 50)).release, 'free again once released');
+  } finally { clearInterval(awake); restore(); }
+  return R;
+}
+
+// ---- the player's inputs, over send(input) -> the result's error or null
+const SHOT = [{ type: 'scene', change: { liveview: true } }, { type: 'token', token: 'WAIT:100' }, { type: 'key', id: 's1', action: 'down' }, { type: 'key', id: 's2', action: 'down' },
+  { type: 'token', token: 'WAIT:700' }, { type: 'key', id: 's2', action: 'up' }, { type: 'key', id: 's1', action: 'up' }];
+const pictures = (doc) => (doc.files ?? []).filter((f) => !f.dir && /^DCIM\//.test(f.path)).map((f) => [f.path, f.size]);
+
+// The insertion formats a card the firmware finds no file system on; a kept card with something on it is left alone, the
+// session stopped with its file's name (the control: the same card given by a host that does not keep it is formatted)
+async function guard({ ok }) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  for (const kept of [true, false]) {
+    const card = new SdCard(), puts = [];
+    card.data.set(0, sector(0x41)); card.data.set(9000000, sector(0x42));
+    const host = kept ? keptCard({ card, place: { file: 'KEPT', put: (b) => { puts.push(b); } } }) : { open: () => card, save() {} };
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true },
+      { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: host });
+    let why = null;
+    try { pl.open_session(); } catch (e) { why = e.message; } finally { try { pl.close_session(); } catch { /* closed */ } }
+    const there = card.data.size === 2 && card.data.get(0)?.[0] === 0x41;
+    if (kept) ok(/the kept card KEPT/.test(why ?? '') && there && puts.length === 0, `a kept card the firmware would format is left alone: ${why?.slice(0, 200)}, ${card.data.size} sectors, ${puts.length} saves`);
+    else ok(why === null && !there, `control: a card not kept is formatted: ${why}, ${card.data.size} sectors`);
+  }
+}
+
+export async function cardkeepHost() {
+  const R = checker(), { ok } = R, scratch = path.join(EMU, `out/test-cardkeep-${MODEL}-${process.pid}`), home = path.join(scratch, 'home');
+  fs.rmSync(scratch, { recursive: true, force: true });
+  fs.mkdirSync(home, { recursive: true });
+  process.env.OM_CHECK_OUT = scratch;
+  const { Play } = await import('../checks/lib/playhttp.mjs');
+  const env = { ...process.env, HOME: home, OM_EMU_MODEL: MODEL };
+  for (const k of ['OM_EMU_CARD', 'OM_EMU_CARD_SIZE', 'OM_EMU_CARD2', 'OM_EMU_CARD2_SIZE']) delete env[k];
+  const file = path.join(home, `.om-emu/card-${MODEL}.omsd`), bytes = () => (fs.existsSync(file) ? fs.readFileSync(file) : Buffer.alloc(0));
+  const open = (tag, args = [], e = env) => Play.open(tag, args, { env: e, cardFromEnv: true });
+  // a session with --out refuses a lens change: this one's logs go to the default place, removed at the end
+  class NoOut extends Play { start(cmd) { const i = cmd.indexOf('--out'); super.start([...cmd.slice(0, i), ...cmd.slice(i + 2)]); } }
+  const card = (pl) => pl.get('/api/card');
+  const shot = async (pl) => { for (const i of SHOT) await pl.input(i); };
+  const lineOf = (pl) => pl.lines.find((l) => /^play: card /.test(l)) ?? null;
+  const withPlay = async (pl, fn) => { try { return await fn(pl); } finally { await pl.close(); } };
+  let first, second, log;
+  try {
+    await guard(R);
+    // 1. a picture, saved while the session runs; a server killed without notice
+    let pl = await open('first');
+    try {
+      ok(lineOf(pl)?.startsWith(`play: card kept in ${file} `) && (await pl.get('/api/session')).card === file, `the default's line: ${lineOf(pl)}`);
+      await shot(pl);
+      first = pictures(await card(pl));
+      ok(first.length === 1, `a picture: ${J(first)}`);
+      const end = Date.now() + 60000;
+      let v = null;
+      while (Date.now() < end) {
+        if (bytes().length) { const c = cardFromImage(new Uint8Array(bytes())); v = (await import('../refs/volume.mjs')).openVolume((l, n) => c.read(l, n)); if (v.find(first[0][0])) break; }
+        await sleep(200);
+      }
+      ok(v?.find(first[0]?.[0]) && v.check().length === 0, `the running session kept it, the volume whole: ${J(v?.check())}`);
+    } finally { pl.signal('SIGKILL'); await pl.exited; }
+    // 2. it is there; a second picture, and at once a lens change (the server restarts itself) where the body has a mount
+    let two = null;
+    await withPlay(two = await NoOut.open('second', [], { env, cardFromEnv: true }), async (p) => {
+      ok(J(pictures(await card(p))) === J(first), `after a kill: ${J(pictures(await card(p)))}`);
+      // another player on the same file meanwhile: a blank card, the file asked for by name refused
+      await withPlay(await open('other'), async (q) => ok(/is in use by another player/.test(lineOf(q)) && pictures(await card(q)).length === 0, `a second player: ${lineOf(q)}`));
+      const named = spawnSync(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--no-browser', '--card', file, '--out', path.join(scratch, 'named')], { env, encoding: 'utf8', timeout: 120000 });
+      ok(named.status === 1 && /is in use by another player/.test(named.stderr), `and by name: ${named.status} ${named.stderr.slice(0, 200)}`);
+      await shot(p);
+      const lens = await p.get('/api/lens');
+      if (lens.mount === false) { R.notes.push(`${MODEL}: no lens mount, the lens change left out`); return; }
+      const n0 = p.lines.length, r = JSON.parse(Buffer.from((await p.req('POST', '/api/lens', { lens: 'olympus-12-50-3.5-6.3' }))[2]).toString());
+      ok(r.switching === true, `the lens change: ${J(r)}`);
+      const end = Date.now() + 90000;
+      while (Date.now() < end && !p.lines.slice(n0).some((l) => l === 'Ctrl+C to quit')) await sleep(100);
+      await p.wait_phase((s) => s.phase === 'running', 120);
+      second = pictures(await card(p));
+      ok(second.length === 2 && J(second[0]) === J(first[0]), `after the lens change: ${J(second)}`);
+    });
+    for (const l of two.lines) { const m = /^play: stopped; session log (.*)\/session\.json$/.exec(l); if (m) fs.rmSync(m[1], { recursive: true, force: true }); }
+    // (a switch of model: refused while this session runs where the other model's start would refuse what it keeps, or
+    // with --card-put; then taken, and the card of the model left is free)
+    const next = MODEL === 'E146' ? 'E147' : 'E146', keeps = (n) => path.join(home, `.om-emu/${n}`), local = path.join(scratch, 'x.bin');
+    const ask = async (p) => { const r = await p.req('POST', '/api/model', { model: next }); return [r[0], Buffer.from(r[2]).toString()]; };
+    const nvramToo = { env, cardFromEnv: true, nvramFromEnv: true }, sw = await NoOut.open('switch', [], nvramToo);
+    await withPlay(sw, async (p) => {
+      for (const [name, why] of [[`card-${next}.omsd`, /is damaged/], [`nvram-${next}.json`, /S-NVRAM /]]) {
+        fs.writeFileSync(keeps(name), 'not one of the lab\'s files');
+        const [status, text] = await ask(p);
+        ok(status === 409 && why.test(text) && text.includes(name) && (await p.status()).phase === 'running', `a switch to ${next} with a broken ${name}: ${status} ${text.slice(0, 300)}`);
+        fs.rmSync(keeps(name));
+      }
+      const n0 = p.lines.length, [status, text] = await ask(p), end = Date.now() + 90000;
+      while (Date.now() < end && !p.lines.slice(n0).some((l) => l === 'Ctrl+C to quit')) await sleep(100);
+      await p.wait_phase((s) => s.phase === 'running', 120);
+      ok(status === 200 && (await p.get('/api/session')).card === keeps(`card-${next}.omsd`) && !fs.existsSync(`${file}.lock`), `the switch with neither: ${status} ${text.slice(0, 200)}, ${file}.lock ${fs.existsSync(`${file}.lock`)}`);
+    });
+    fs.writeFileSync(local, 'x');
+    const put = await NoOut.open('switch-put', ['--card-put', `X.BIN=${local}`], { env, cardFromEnv: true });
+    await withPlay(put, async (p) => { const [status, text] = await ask(p); ok(status === 409 && /--card-put cannot switch/.test(text), `a switch with --card-put: ${status} ${text.slice(0, 200)}`); });
+    for (const l of [...sw.lines, ...put.lines]) { const m = /^play: stopped; session log (.*)\/session\.json$/.exec(l); if (m) fs.rmSync(m[1], { recursive: true, force: true }); }
+    // 3. after a clean stop, and with no lock left
+    ok(!fs.existsSync(`${file}.lock`), 'a clean stop leaves no lock');
+    const kept = bytes();
+    pl = await open('third', ['--idle', 'off']);
+    await withPlay(pl, async (p) => { ok(pictures(await card(p)).length === 2, `after a restart of the server: ${J(pictures(await card(p)))}`); });
+    log = path.join(pl.out, 'session.json');
+    ok(JSON.parse(fs.readFileSync(log, 'utf8')).card_kept?.stored > 0, 'session.json records that the start was not blank');
+    // a third picture with lab time paused (--idle off): kept although no lab time passes after it
+    await withPlay(await open('paused', ['--idle', 'off']), async (p) => {
+      await shot(p);
+      const at = (await p.status()).lab_ns, end = Date.now() + 20000;
+      while (Date.now() < end && bytes().equals(kept)) await sleep(200);
+      const c = bytes().equals(kept) ? null : cardFromImage(new Uint8Array(bytes())), name = pictures(await card(p)).at(-1)[0];
+      ok(c && (await import('../refs/volume.mjs')).openVolume((l, n) => c.read(l, n)).find(name) && (await p.status()).lab_ns === at, `paused: the file has ${name} with no lab time gone by: ${!!c}, ${(await p.status()).lab_ns - at} ns`);
+    });
+    // 4. the controls: a blank card, the file untouched
+    const at = bytes();
+    for (const [tag, args, e] of [['off-flag', ['--card', 'off'], env], ['off-env', [], { ...env, OM_EMU_CARD: 'off' }], ['replay', ['--replay', log], env]]) {
+      await withPlay(await open(tag, args, e), async (p) => {
+        ok(pictures(await card(p)).length === 0 && (await p.get('/api/session')).card === null, `${tag}: a blank card: ${J(pictures(await card(p)))}`);
+        if (tag === 'replay') ok(p.lines.some((l) => /^play: --replay: a blank card at each start: the log's first session started with a kept card/.test(l)), `the replay's line: ${p.lines.join(' | ')}`);
+      });
+    }
+    ok(kept.length > 0 && at.equals(bytes()), 'the controls left the file as it was');
+    // 5. refused before the server starts, the file untouched
+    const run = (e) => spawnSync(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--no-browser', '--out', path.join(scratch, 'refused')], { env: { ...env, ...e }, encoding: 'utf8', timeout: 120000 });
+    let r = run({ OM_EMU_CARD_SIZE: '64' });
+    ok(r.status === 1 && r.stderr.includes(file) && /size asked for is 64 GiB/.test(r.stderr) && !/play: http/.test(r.stdout), `another size: ${r.status} ${r.stderr.slice(0, 300)}`);
+    fs.writeFileSync(file, at.subarray(0, at.length - 100));
+    r = run({});
+    ok(r.status === 1 && r.stderr.includes(`${file} is damaged`) && bytes().length === at.length - 100, `a damaged file: ${r.status} ${r.stderr.slice(0, 300)}`);
+  } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+  return R;
+}
+
+export async function cardkeepBrowser() {
+  const R = checker(), { ok } = R;
+  const { startChrome, openPage, defaultChrome, NO_CHROME } = await import('../host/chrome.mjs');
+  const { fwPaths } = await import('./test_unpack.mjs');
+  const exe = defaultChrome(), bin = process.env.OM_BIN ?? fwPaths().bin;
+  if (!exe || !bin || !fs.existsSync(bin)) { R.not_run = !exe ? NO_CHROME : `no .BIN (${bin}; set OM_BIN or OM_FW_DIR)`; return R; }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-cardkeep-')), prof = path.join(tmp, 'chrome');
+  fs.mkdirSync(prof);
+  const TYPES = { '.html': 'text/html', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
+  const server = http.createServer((q, s) => {
+    const p = path.normalize(path.join(EMU, decodeURIComponent(new URL(q.url, 'http://x').pathname)));
+    if (!p.startsWith(EMU + path.sep) || !fs.existsSync(p) || !fs.statSync(p).isFile()) { s.writeHead(404).end(); return; }
+    s.writeHead(200, { 'Content-Type': TYPES[path.extname(p)] ?? 'application/octet-stream' }).end(fs.readFileSync(p));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const c = await startChrome({ chrome: exe, prof, name: 'test_cardkeep', onCleanup: () => server.close() });
+  try {
+    const url = (q) => `http://127.0.0.1:${server.address().port}/web/index.html?model=${MODEL}&debug_api=1&nvram=0${q}`;
+    const page = await openPage(c, url(''), { waitLoad: true });
+    const until = async (x, ms = 120000) => { const end = Date.now() + ms; for (;;) { const v = await page.ev(x).catch(() => null); if (v) return v; if (Date.now() > end) return null; await sleep(200); } };
+    const ready = () => until(`!!window.__player?.worker && document.getElementById('fwstatus').textContent !== '' && (() => { if (!window.__seen) { window.__seen = []; const f = window.__player.onEvent; window.__player.onEvent = (m) => { if (m.type === 'progress' || m.type === 'boot-failed') window.__seen.push({ type: m.type, stage: m.stage, save: m.save, message: m.message, dirs: m.dirs }); return f(m); }; } return true; })()`);
+    const go = async (q) => { if (q !== null) { await page.S('Page.navigate', { url: url(q) }); await sleep(300); } await ready(); await until(`!document.getElementById('fwcache').disabled`, 20000); await page.ev(`document.getElementById('fwcache').click(), true`); };
+    const running = () => until(`window.__playPage?.status?.phase === 'running' || window.__seen.find((m) => m.type === 'boot-failed')?.message`);
+    const card = () => page.ev(`(async () => (await window.__player.api('/api/card')).json())()`, 120000);
+    await ready();
+    const { root } = await page.S('DOM.getDocument'), { nodeId } = await page.S('DOM.querySelector', { nodeId: root.nodeId, selector: '#fwfile' });
+    await page.S('DOM.setFileInputFiles', { files: [fs.realpathSync(bin)], nodeId });
+    const r0 = await running();
+    if (!ok(r0 === true, `the first start: ${r0}`)) return R;
+    for (const i of SHOT) { const e = await page.ev(`(async () => { const d = await (await window.__player.api('/api/input?sync=1', ${J(i)})).json(); return d.error ?? d.result?.error ?? null; })()`, 120000); if (e) throw new Error(`${J(i)}: ${e}`); }
+    const first = pictures(await card()), n = await page.ev(`window.__seen.filter((m) => m.stage === 'card-kept').length`);
+    ok(first.length === 1, `a picture: ${J(first)}`);
+    ok(await until(`window.__seen.filter((m) => m.stage === 'card-kept').length > ${n}`, 60000), 'the running session kept the card');
+    const sess = await page.ev(`(async () => (await window.__player.api('/api/session')).json())()`);
+    ok(sess.card === `this browser (OPFS card-${MODEL})`, `GET /api/session's card: ${sess.card}`);
+    await go('');                                       // the page navigates: its Worker is gone without a quit
+    ok(await running() === true && J(pictures(await card())) === J(first), `after a reload without notice: ${J(pictures(await card()))}`);
+    await go('&card_size=64');
+    const why = await running();
+    ok(/kept card OPFS card-\w+ is a card of 8 GiB, and the size asked for is 64 GiB/.test(why), `another size refused: ${why}`);
+    await go('&card=0');
+    ok(await running() === true && pictures(await card()).length === 0, `control: card=0 is blank: ${J(pictures(await card()))}`);
+    await go('');
+    ok(await running() === true && J(pictures(await card())) === J(first), 'the refusal and card=0 left the kept card');
+    await page.S('Page.navigate', { url: url('') }); await sleep(300); await ready();
+    await page.ev(`window.confirm = () => true, document.getElementById('cardclear').click(), true`);
+    ok(await until(`window.__seen.some((m) => m.stage === 'card-cleared' && m.dirs.length === 1)`, 20000), 'Forget the kept card');
+    await go(null);
+    ok(await running() === true && pictures(await card()).length === 0, 'then the card is blank');
+  } finally { c.cleanup(); fs.rmSync(tmp, { recursive: true, force: true }); }
+  return R;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const parts = [['units', cardkeepUnits, true], ['host', cardkeepHost, process.argv.includes('--host')], ['browser', cardkeepBrowser, process.argv.includes('--browser')]];
+  for (const [name, fn, on] of parts) {
+    if (!on) continue;
+    const r = await fn();
+    console.log(`kept card (${MODEL}), ${name}: ${r.checks - r.bad.length}/${r.checks}`);
+    if (r.not_run) notRun(`the kept card, ${name} (${MODEL})`, r.not_run);
+    r.notes.forEach((x) => console.log('   note:', x));
+    r.bad.forEach((x) => console.log('  ', x));
+    if (r.bad.length) process.exitCode = 1;
+  }
+}

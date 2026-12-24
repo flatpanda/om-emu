@@ -6,7 +6,9 @@
 //              level in bit 31, the message port the sub-CPU's line (high at first), a level change either way sets
 //              the port's event bit and raises IRQ 320, a write clears the bits it names, a doorbell store pulling the
 //              message port low and an event bit past the ports are bus errors, a port write keeps its configuration
-//              word without an effect (A-SCPU-4); the link's pins: the
+//              word without an effect (A-SCPU-4); the alarm channels: set, start, the count down in whole seconds, the
+//              alarm on IRQ 321 and its acknowledge as the firmware's handler makes it, a second alarm, a stop before
+//              one, the two channels apart, the refused values (4.7.56); the link's pins: the
 //              ready pin's level in bit 4, the outputs' stores reach the far end once per change, the status holds the
 //              bit of the level the pin has (A-LINKPINS-1), a write clears only a bit whose level has gone, IRQ 119
 //              follows status & enable, a store to the input, an output store other than 0 or 1 and a status bit
@@ -111,6 +113,71 @@ function portTests(ok) {
   ok(throwsAs(() => wr(ev.pending, 1 << ev.count), BUS), 'an event bit past the ports is a bus error');
   ok(throwsAs(() => bell(0x3c), BUS) && throwsAs(() => bell((SET_INPUTS << 24 | 1 << ev.count) >>> 0), BUS), 'a doorbell store other than the command is a bus error');
   ok(scpu.read(ev.pending, 4, true) === 0 && throwsAs(() => scpu.write(ev.pending, 4, 4, true), BUS), 'a debugger reads the events and cannot clear them');
+}
+
+// The alarm channels as the firmware's functions drive them (E143 0x5004e03e..0x5004e334; docs/hle-gaps/4.7.md 4.7.56)
+function alarmTests(ok) {
+  const tm = BOARD.scpu.timers;
+  if (!tm) return;
+  const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 });
+  const { scpu, intc, clock } = m.devices, [, B] = tm.channels, SEC = 1e9;
+  const rd = (o) => scpu.read(o, 4, false), wr = (o, v) => scpu.write(o, v, 4, false), line = () => intc.line[tm.irq];
+  const set = (c, s) => { wr(c.compare, s); wr(c.ctl, rd(c.ctl) & ~4); };
+  const start = (c, n) => { wr(c.done, 1); wr(tm.status, rd(tm.status) | 1 << n); wr(c.ctl, rd(c.ctl) | 3); };
+  const ack = (c, n) => { wr(c.done, 1); wr(tm.status, rd(tm.status) | 1 << n); if (!(rd(c.ctl) & 4)) wr(c.ctl, rd(c.ctl) & ~3); };
+  const stop = (c) => wr(c.ctl, rd(c.ctl) & ~3);
+  const words = (c) => [rd(c.done), rd(tm.status), rd(c.ctl), rd(c.count), line()].join(' ');
+  for (const [n, c] of tm.channels.entries()) {
+    const bit = 1 << n, t0 = clock.t, name = 'AB'[n];
+    ok(words(c) === '0 0 0 0 0', `alarm ${name}: at rest: ${words(c)}`);
+    set(c, 3);
+    clock.advance(t0 + 5 * SEC);
+    ok(words(c) === '0 0 0 0 0', `alarm ${name}: set and not started, no alarm: ${words(c)}`);
+    start(c, n);
+    ok(words(c) === '0 0 3 3 0', `alarm ${name}: started, 3 s left: ${words(c)}`);
+    clock.advance(t0 + 6.5 * SEC);
+    ok(words(c) === '0 0 3 2 0', `alarm ${name}: 1.5 s on, 2 s left: ${words(c)}`);
+    clock.advance(t0 + 8 * SEC - 1);
+    ok(line() === 0, `alarm ${name}: 1 ns before its time, no interrupt`);
+    clock.advance(t0 + 8 * SEC);
+    ok(words(c) === `1 ${bit} 3 0 1`, `alarm ${name}: at 3 s the done word, the status bit and IRQ ${tm.irq}: ${words(c)}`);
+    clock.advance(t0 + 20 * SEC);
+    ok(words(c) === `1 ${bit} 3 0 1` && scpu.alarms[n].fired === 1, `alarm ${name}: not acknowledged it stands, and gives no second: ${words(c)}, fired ${scpu.alarms[n].fired}`);
+    ok(throwsAs(() => wr(c.ctl, 3), BUS), `alarm ${name}: a restart before the handler is a bus error`);
+    wr(c.done, 1);
+    ok(line() === 1, `alarm ${name}: the status bit alone holds the line`);
+    ack(c, n);
+    ok(words(c) === '0 0 0 0 0', `alarm ${name}: acknowledged and stopped: ${words(c)}`);
+    clock.advance(t0 + 30 * SEC);
+    ok(scpu.alarms[n].fired === 1 && line() === 0, `alarm ${name}: one shot`);
+    set(c, 1); start(c, n);
+    clock.advance(t0 + 31 * SEC);
+    ok(scpu.alarms[n].fired === 2 && line() === 1, `alarm ${name}: set again, a second one`);
+    ack(c, n);
+    set(c, 4); start(c, n);
+    clock.advance(t0 + 32.25 * SEC);
+    stop(c);
+    clock.advance(t0 + 40 * SEC);
+    ok(words(c) === '0 0 0 3 0' && scpu.alarms[n].fired === 2, `alarm ${name}: stopped, no alarm, its count stands: ${words(c)}`);
+    set(c, 0);
+    ok(throwsAs(() => wr(c.ctl, 3), BUS), `alarm ${name}: a start at compare 0 is a bus error`);
+    ok([1, 2, 4, 7].every((v) => throwsAs(() => wr(c.ctl, v), BUS)) && throwsAs(() => wr(c.count, 1), BUS) && throwsAs(() => wr(c.done, 0), BUS), `alarm ${name}: the other control values, a count write and a 0 to the done word are bus errors`);
+    set(c, 2); start(c, n);
+    ok(throwsAs(() => wr(c.compare, 1), BUS), `alarm ${name}: a new compare while it runs is a bus error`);
+    ok(scpu.read(c.count, 4, true) === 2 && throwsAs(() => scpu.write(c.compare, 1, 4, true), BUS), `alarm ${name}: a debugger reads the words and cannot write them`);
+    stop(c); clock.advance(t0 + 60 * SEC);
+    wr(c.done, 1);
+    while (rd(c.count)) { set(c, 1); start(c, n); clock.advance(clock.t + SEC); ack(c, n); }
+  }
+  const [A] = tm.channels;
+  set(A, 1); start(A, 0); set(B, 2); start(B, 1);
+  clock.advance(clock.t + SEC);
+  ok(rd(tm.status) === 1 && rd(A.done) === 1 && rd(B.done) === 0 && rd(B.count) === 1, 'the two channels run apart');
+  ack(A, 0);
+  ok(line() === 0, 'A acknowledged: the line drops while B counts');
+  clock.advance(clock.t + SEC);
+  ok(rd(tm.status) === 2 && line() === 1, 'then B gives its own');
+  ok(throwsAs(() => wr(tm.status, 4), BUS), 'a status bit past the channels is a bus error');
 }
 
 function pinTests(ok) {
@@ -439,6 +506,7 @@ export function scpuUnits() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   clockTests(ok);
   portTests(ok);
+  alarmTests(ok);
   pinTests(ok);
   memoryTests(ok);
   devTests(ok);

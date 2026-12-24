@@ -276,8 +276,9 @@ function mdetOnCore3(pl, ok, NativeKernel) {
   ok(got.length === 1 && got[0].sbj_kind === 6 && JSON.stringify(got[0].body) === JSON.stringify(want) && st.laf.candidates[0] === 1 && st.laf.tracking === 1,
     `MDET: the rider reported (sbj_kind 6, the body ${JSON.stringify(want)}), LAF's candidate in the AF area: ${JSON.stringify(got)} ${JSON.stringify(st.laf)}`);
   idle(70);
-  const sub = s.camapp.status().subject;
-  ok(sub?.source === 'mdet' && sub.frames === 1 && JSON.stringify(sub.boxes) === JSON.stringify([m.boxes[0]]) && sub.writes > 0 && sub.t !== null,
+  // the box as S-DML's record gives it: the centre and the even sizes (mdet.mjs records)
+  const sub = s.camapp.status().subject, b = m.boxes[0], w2 = b && (b[2] - b[0]) >> 1, h2 = b && (b[3] - b[1]) >> 1, cx = b && (b[0] + b[2]) >> 1, cy = b && (b[1] + b[3]) >> 1;
+  ok(b && sub?.source === 'mdet' && sub.frames === 1 && JSON.stringify(sub.boxes) === JSON.stringify([[cx - w2, cy - h2, cx + w2, cy + h2]]) && sub.writes > 0 && sub.t !== null,
     `MDET: its frame table holds the rider's box, written by its writer on core 3: ${JSON.stringify(sub ?? null)}`);
   const resets = () => PDT_RESETS.map((o) => pdt.read(o, 4, true));
   let stop = null;

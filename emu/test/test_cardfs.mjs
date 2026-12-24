@@ -473,7 +473,7 @@ export async function cardfsSession() {
     // blank card, and a malformed item as a usage error
     const local = path.join(tmp, 'looks.bin'), blank = path.join(tmp, 'blank.omsd'), PLAY = new URL('../bin/play.mjs', import.meta.url).pathname;
     fs.writeFileSync(local, host.subarray(0, 1632)); fs.writeFileSync(blank, cardImage(new SdCard()));
-    const play = (args, env = {}) => spawnSync(process.execPath, [PLAY, '--no-browser', '--nvram', 'off', '--out', path.join(tmp, 'refused'), ...args], { encoding: 'utf8', timeout: 120000, env: { ...process.env, OM_EMU_CARD: '', ...env } });
+    const play = (args, env = {}) => spawnSync(process.execPath, [PLAY, '--no-browser', '--nvram', 'off', '--out', path.join(tmp, 'refused'), ...args], { encoding: 'utf8', timeout: 120000, env: { ...process.env, OM_EMU_CARD: 'off', ...env } });
     const item = `OM3MOD/LOOKS.BIN=${local}`, noCard = play(['--card-put', item]), onBlank = play(['--card-put', item], { OM_EMU_CARD: blank }), malformed = play(['--card-put', 'OM3MOD/LOOKS.BIN'], { OM_EMU_CARD: file });
     ok(noCard.status === 1 && /^play\.mjs: --card-put needs the card kept in a file, OM_EMU_CARD=FILE/.test(noCard.stderr) && onBlank.status === 1 && /--card-put refused: .*the card is blank/.test(onBlank.stderr)
       && malformed.status === 2 && /--card-put OM3MOD\/LOOKS\.BIN: DOS\/PATH=LOCAL/.test(malformed.stderr) && !/play: http/.test(noCard.stdout + onBlank.stdout + malformed.stdout),

@@ -75,6 +75,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LENSES, lensOf, stepOf } from '../src/lab/lenses.mjs';
 import * as SC from '../src/lab/scene.mjs';
+import { notRun } from './testrun.mjs';
 import { sceneCarry, focalSlider, nearestStep, lensText, apMenu, apLabel, sceneAperture, apBeforeScene, apInUse, cameraFnumber, cameraShutter, cameraIso, shutterSync, shutterInUse, isoSync, isoInUse, formatSessionText, STOPS, AP_DEFAULT, AP_AUTO } from '../web/ui.mjs';
 
 const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -349,11 +350,11 @@ export function lenspageUnits() {
 // ---- the node player and its page in Chrome ----------------------------------------------------------------------------
 export async function lenspageBrowser() {
   const t = tester(), { ok } = t, notes = [];
-  const { startChrome, openPage, defaultChrome } = await import('../host/chrome.mjs');
+  const { startChrome, openPage, defaultChrome, NO_CHROME } = await import('../host/chrome.mjs');
   const chrome = defaultChrome();
-  if (!chrome) { ok(false, 'no Chrome or Chromium in the usual places (host/chrome.mjs CHROME_PATHS)'); return { ...t, notes }; }
+  if (!chrome) return { ...t, notes, not_run: NO_CHROME };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--model', 'E118', '--lens', '150-600', '--no-browser', '--nvram', 'off'],
+  const child = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--model', 'E118', '--lens', '150-600', '--no-browser', '--nvram', 'off', '--card', 'off'],
     { env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   let log = '';
   child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
@@ -455,6 +456,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`the page's lens change in Chrome (E118): ${b.checks - b.bad.length}/${b.checks}`);
     b.notes.forEach((x) => console.log('   note:', x));
     b.bad.forEach((x) => console.log('  ', x));
+    if (b.not_run) notRun('the lens page on E118 in Chrome', b.not_run);
     n += b.bad.length;
   }
   process.exitCode = n ? 1 : 0;

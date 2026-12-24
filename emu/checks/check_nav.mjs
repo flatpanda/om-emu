@@ -1001,12 +1001,12 @@ export async function check(mode = 'default', write_notes = false) {
   group('1 device: om1.scpu 32-bit storage at 0x00/0x04/0x08/0x3c (0x04 the key code word of UI_IN on the E143 family board), the clock 0xe8/0xec ticks with the lab clock (0xec takes 0 only), 0xf4 stores and counts a command and reads 0, byte accesses and offsets 0x80/0xf0/0xf8 are bus errors printed as scpu UNKNOWN', p1,
     !(mode === 'quick' && MUTANT), 'not in a mutant run');
 
-  // ---- 2. store init
+  // ---- 2. store init (its phases: the registry, the settings chain, the exposure parameter init, the settings DB)
   let p2 = [];
   for (const run of runs) {
     const s = run.store;
     if (!eq(!!s, true)) { p2.push(`${run.name}: no store record`); continue; }
-    if (!eq(!!(deepEqual(s.phases.map((x) => x[2]), [MM.REGISTRY_PRINTS, [], []]) && !s.phases.some((x) => x[3].length)), true)) p2.push(`${run.name}: store phases ${show(s.phases)}`);
+    if (!eq(!!(deepEqual(s.phases.map((x) => x[2]), [MM.REGISTRY_PRINTS, [], [], []]) && !s.phases.some((x) => x[3].length)), true)) p2.push(`${run.name}: store phases ${show(s.phases)}`);
     if (!eq(!!(deepEqual(sortStr(s.waits.map((w) => w.flag)), ['0xf5', '0xf6', '0xf7']) && s.waits.every((w) => w.rc === 0)
       && deepEqual(s.requests.map((q) => q.request.slice(0, 2)), ['06', '01', '86'])), true)) p2.push(`${run.name}: S-SCPU requests ${show(s.requests)}, waits ${show(s.waits)}`);
     if (!eq([s.crt, s.flash, s.cflush], [['0x5005a6d2'], ['0x503c5537'], new Map([[MM.K_CFLUSH_RETURN, 4]])])) p2.push(`${run.name}: K-CRT-134D ${show(s.crt)}, S-FLASHSAVE ${show(s.flash)}, K-CFLUSH ${show(s.cflush)}`);

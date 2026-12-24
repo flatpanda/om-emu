@@ -8,7 +8,7 @@
 // is dropped once the names are read, and the OPFS cache holds no block 2 (a boot from the cache has no names; the
 // Worker says why). Throws SettingNameError where the .BIN has no block 2, its checksum is not 0 or the block holds no
 // table. Worker-safe: the reader is labFirmware's, read(offset, length) -> Uint8Array | Promise<Uint8Array>.
-import { descramble, sum32 } from '../src/fw/olyfw.mjs';
+import { descramble, sum32, endsDiffer, endsText } from '../src/fw/olyfw.mjs';
 import { bodyNames, SettingNameError, NAMES_BLOCK_FLAGS } from '../src/fw/setnames.mjs';
 import { hexDigits as hex } from '../src/util/hex.mjs';
 
@@ -24,7 +24,9 @@ export async function readBlock2(read, blocks, source = 'the .BIN') {
     const n = Math.min(CHUNK, b.len - p), src = await read(b.off + 32 + p, n);
     if (b.flags !== 0) descramble(src, body.subarray(p, p + n)); else body.set(src, p);
   }
-  const total = (sum32(await read(b.off, 32)) + sum32(body) + sum32(await read(b.off + 32 + b.len, 32))) >>> 0;
+  const head = await read(b.off, 32), tail = await read(b.off + 32 + b.len, 32), at = endsDiffer(head, tail);
+  if (at >= 0) throw new SettingNameError(`${source}: ${endsText(b, at)}`);
+  const total = (sum32(head) + sum32(body) + sum32(tail)) >>> 0;
   if (total !== 0) throw new SettingNameError(`${source}: block 2 at 0x${hex(b.off, 8)}: checksum total 0x${hex(total, 8)}, not 0 (a damaged or altered .BIN)`);
   return body;
 }

@@ -1013,7 +1013,7 @@ export class MenuLab extends T.TextDisplayLab {
   // lab has not run (all of them ok): 0x7f where run_static_ctors ran, 0x1f where it did not; section 8's bit and
   // those after it stay clear (their steps follow section 8's on the camera). Elsewhere the stage step is another form
   // (E129's, docs/model-survey.md), read for stage 1 alone: bit 0. So too on the flash-copy family's loader (board
-  // fact reset_head: E125, E130, E133, E137, E140, E142): there the boot calls the per-section step from other
+  // fact reset_head: every body but E143, E146 and E147 that has a loader): there the boot calls the per-section step from other
   // places (stage 1's from the boot task, the others' from module code; E142's addresses in src/fw/facts.mjs
   // sectionLoader, D) and the lab reads neither their order nor their constructor blocks
   stage_bits() {
@@ -1037,7 +1037,7 @@ export class MenuLab extends T.TextDisplayLab {
   // (USTART_L2; on the flash-copy family the boot task's calls, src/fw/facts.mjs sectionLoader), which the lab does
   // not run (docs/hle-gaps/4.6.md 4.6.3): the lab's image is in place from the machine's creation, every section of it
   // (S-STALERAM leaves out only what lies past a section's end). The count is the image's own, the cases of its end
-  // switch (patched firmware's as it is: 10 on E143, E146, E147 and E137, 9 on E125, E130, E133, E140 and E142). On
+  // switch (patched firmware's as it is: 10 on E143, E146, E147, E137, E139, E144, E148 and E134, 9 on the others). On
   // E143, E146 and E147 no stock instruction reads the word (X); on the flash-copy family the per-section step waits
   // for its bit (D), a step the lab does not run either. Code a patch adds may read it (caduceus-om3's half-press
   // gate tests it for every section, their editor.s pr_gate; caduceus-ep7's SD loader tests E142's nine bits before
@@ -1046,7 +1046,7 @@ export class MenuLab extends T.TextDisplayLab {
   // in lab_created): the stand-in left out, a negative control
   sections_loaded() {
     const f = sectionsFact();
-    if (f === null || this.no_secloaded) return;     // a build without the loader the rule reads (E144, E139, E118 ...)
+    if (f === null || this.no_secloaded) return;     // a build without the loader the rule reads (the E118 family)
     const count = sectionEnds(this.env.rom, IMAGE_BASE, f.switch, 'S-SECLOADED').length, word = this.sim.u32(f.copied);
     if (word !== 0) throw new MenuError(`S-SECLOADED: the copied mask ${h8(f.copied)} holds ${h8(word)} before the store's start`);
     this.sim.write(f.copied, pack('<I', (2 ** count - 1) >>> 0));

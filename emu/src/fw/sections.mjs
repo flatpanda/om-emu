@@ -15,7 +15,11 @@ export const POISON = 0xA5;
 
 // bootLoads(img, base, f, end): {count, copied, sections: [{n, start, end, word, src}], head: [{at, start, end}], out:
 // [{at, lo, hi, dst}], ends: [{at, word, end}], gaps: [{lo, hi, n, end, word}], unshown: [{lo, hi, kind, copy, ...}]},
-// run-time addresses (cached view). sections: the table's rows with the end each end word holds in img; head: the reset
+// run-time addresses (cached view). sections: the table's rows with the end each end word holds in img; a section the
+// loader expands instead (f.packed; its row's third word 1) has no end word in use (word null, packed true) and is
+// loaded to dest + its container's raw size, which img, the expanded image, no longer holds: on the three bodies that
+// is the next section's start (X: test/test_sections.mjs, the stored blocks' containers), taken here for any image,
+// so a rebuilt container of a smaller raw size would have a tail this does not see. head: the reset
 // head's copies; out: the bytes the head copies from flash to an address outside the block (the flash-copy family's
 // .data pieces, dst their RAM: headCopies), [lo, hi) their own run-time addresses, which stay unloaded, in section 1's
 // gap (X: on the six bodies every byte of a gap that is not 0xFF lies in one of them); ends: the end words the head
@@ -42,8 +46,14 @@ export function bootLoads(img, base, f, end = base + img.length) {
   const sections = words.map((word, i) => {
     const row = at(f.table) + SECTION_ROW * i, start = u32(img, row), src = u32(img, row + 4), to = u32(img, at(word));
     const file = src - hc.flash;
+    // the row's third word: the destination again on the bodies whose loader reads it there (their dest is this one);
+    // on the bodies whose loader expands sections, 1 for those; E143's, E146's and E147's rows 6 and 7 hold 1 too, and
+    // their loader copies them as the others (D)
+    const third = u32(img, row + 8), packed = f.packed?.includes(i + 1) ?? false;
+    if (third > 1 ? third !== start || packed : f.packed && (third === 1) !== packed) throw new Error(`bootLoads: section ${i + 1} (table row ${h8(f.table + SECTION_ROW * i)}) holds ${h8(third)} at +8: neither its start ${h8(start)} nor the flag of a section the loader ${packed ? 'expands' : 'copies'}`);
     if (start !== base + file) throw new Error(`bootLoads: section ${i + 1} (table row ${h8(f.table + SECTION_ROW * i)}) copies block offset ${h8(file)} to ${h8(start)}, not in place (${h8(base + file)})`);
     if (to < start || to > end) throw new Error(`bootLoads: section ${i + 1}'s end word ${h8(word)} holds ${h8(to)}, outside ${h8(start)}..${h8(end)}`);
+    if (packed) return { n: i + 1, start, end: words[i + 1] === undefined ? end : u32(img, row + SECTION_ROW), word: null, src, packed };
     return { n: i + 1, start, end: to, word, src };
   });
   for (let i = 1; i < sections.length; i++) {

@@ -1442,11 +1442,11 @@ if (take("caduceus-ep7 edits.json")) {
   [...u.bad, ...(r.status === 0 ? [] : lines.filter((l) => l.startsWith('   ') && !isNotRun(l)).map((l) => `E142: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += u.bad.length + (r.status === 0 ? 0 : 1);
 }
-// the boot's section loader (src/fw/sections.mjs, S-SECLOADED, S-STALERAM): the units, then E143 here and E147 in a
-// process of its own (the model is fixed when the lab is imported)
+// the boot's section loader (src/fw/sections.mjs, S-SECLOADED, S-STALERAM): the units, then E143 here and E147,
+// E142 and E139 each in a process of its own (the model is fixed when the lab is imported)
 if (take("section loader")) {
   const { sectionsUnits, sectionsSession } = await import('../test/test_sections.mjs');
-  const others = ['E147', 'E142'].map((m) => spawnPool(process.execPath, [new URL('../test/test_sections.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } }).then((r) => ({ m, r })));
+  const others = ['E147', 'E142', 'E139'].map((m) => spawnPool(process.execPath, [new URL('../test/test_sections.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } }).then((r) => ({ m, r })));
   const su = await sectionsUnits(), ss = await sectionsSession();
   console.log(`section loader: units ${su.checks - su.bad.length}/${su.checks}; on E143 ${ss.checks - ss.bad.length}/${ss.checks}`);
   [...su.bad, ...ss.bad].forEach((x) => console.log('  ', x));

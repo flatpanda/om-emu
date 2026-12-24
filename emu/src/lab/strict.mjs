@@ -47,7 +47,11 @@ import { PatchRanges } from './patchaudit.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';
 
-const sectionEndsFor = (model) => (model === 'E143' ? SECTIONS_E143 : FACTS[model]?.sections)?.ends ?? null;
+// (0, no address, for a section the loader expands: its end word bounds no load, src/fw/facts.mjs sectionLoader)
+const sectionEndsFor = (model) => {
+  const f = model === 'E143' ? SECTIONS_E143 : FACTS[model]?.sections;
+  return f?.ends.map((e, i) => (f.packed?.includes(i + 1) ? 0 : e)) ?? null;
+};
 
 const CODE = 0x50000000;
 // the classes a finding names (its `class`)
@@ -100,6 +104,7 @@ export function ownRanges(loads, stock, base, rom = null, ends = null) {
   const out = [];
   if (loads) {
     for (const s of loads.sections ?? []) {
+      if (s.packed) continue;                          // expanded, not loaded up to an end word
       const o = s.word - base;
       if (o < 0 || o + 4 > stock.length) continue;
       const was = u32(stock, o);

@@ -4780,30 +4780,68 @@ export function bootState(img) {
 // module code, 0x50170df8..0x50171bae; COPIED is named by those two functions alone, X: a byte scan; D). Their END lacks
 // the leading `clr d1` on E130 and E133 (0x50022879, 0x500229bf: a case out of range returns d0 as it came, D), the
 // switch's only other form. X, a byte scan of the 18 expanded images: E125, E130, E133, E137, E140 and E142 hold this
-// form, E143, E146 and E147 the first, the 9 others neither. Their reset head's copies are headCopies' second form
-// (since 2026-12-23; head was null there before), so what the boot loads (bootLoads, the loaded-ranges mode) is read
-// for both; --sec-ready is not theirs: it needs the order their start tasks wait in, which is E143's alone.
+// form, E143, E146 and E147 the first. Their reset head's copies are headCopies' second form (since 2026-12-23; head
+// was null there before), so what the boot loads (bootLoads, the loaded-ranges mode) is read for both; --sec-ready is
+// not theirs: it needs the order their start tasks wait in, which is E143's alone.
+// Three more forms since 2026-12-24, all with the flash-copy head, one loader on each body (X, the byte scan; D):
+// - E139 0x500255b7, E144 0x5002533c and E148 0x500253f8 compare the section with 6 and 7 first and take those two on
+//   another way (E139 0x500255c4..ef): expand(dest, source) 0x5003a218 copies the source's first 2048 bytes to dest,
+//   reads the packed size at +16 of them (the olycompress head, src/fw/expand.mjs), copies the packed part to a work
+//   buffer and gives the decompressor's registers source + 32, dest, the packed size and the raw size at +20
+//   (0x8ff00b80..8c, 0x5003a30b..a325). END is not called there: the loaded end is dest + the raw size, whatever the end
+//   word holds (E139 section 6: END 0x60c62000, loaded to 0x60c6c000). packed lists the two sections, and only here;
+// - E134 0x50022605 returns at once where bit n - 1 of a third word (0xa28bd8fc) is set, and ORs COPIED from a kept
+//   mask. That word is a second loader's, 0x5002269d, called for section 6 alone (0x50022751), which copies the same
+//   row up to the same END through another routine and sets the same COPIED bit (0x5002273e);
+// - E145 0x500221b1, E129 0x50022ec0 and E132 0x50022f7c write a trace code first, then go as the flash-copy form.
+// COPIED is named by these loaders and by the per-section step's wait alone (E139 0x50025677, E144 0x500253fc, E148
+// 0x500254b8, E134 0x50022763, E145 0x5002224e, E129 0x50022f59, E132 0x50023015; X, a scan for the word in both views).
+// The E118 family (E118, E120, E122) holds no end switch and no stage test, so no form and no fact.
 // Returns {loader, switch (disassembly notation), table, copied, ends: [the run-time address of each case's immediate,
-// section 1 first], head: [the call sites of the reset head's copies into the block, headCopies]}, or null where the
-// build holds no such loader; throws for two, or for a switch or case of another form.
+// section 1 first], head: [the call sites of the reset head's copies into the block, headCopies]}, with packed: [the
+// sections expanded, not copied] on the bodies whose loader has them, or null where the build holds no such loader;
+// throws for two, or for a switch or case of another form.
 const SECTION_LOAD = [0xf1, 0xe3, 0x8f, 0xff, 0xe3, 0xcd, null, null, 0x00, 0x00, 0x82, 0x8c, 0x14, 0xf9, 0x14, 0x0c, 0xf1, 0xe2, 0xfc, 0xd2];
 const SECTION_LOAD_FC = [0x42, 0x04, 0x83, 0x2b, 0xff, 0xcd, null, null, 0x00, 0x00, 0x82, 0x8c, 0x14, 0xf9, 0x14, 0x0c, 0xf1, 0xe3, 0xfc, 0xd3];
+const _ = null, CALL_D = [0xdd, _, _, _, _, 0x80, 0x04];      // call d32,[d2],4 (the address mapper)
+const SECTION_LOAD_PACKED = [0x42, 0x04, 0x83, 0x2b, 0xff, 0xa0, _, 0xc8, 0x06, 0xa0, _, 0xc9, 0x2f, 0x8c, 0x14, 0xf9, 0x14, 0x0c, 0xf1, 0xe3, 0xfc, 0xd3, _, _, _, _,
+  0x73, ...CALL_D, 0xf1, 0xe2, 0xf8, 0x03, 0x04, ...CALL_D, 0xf1, 0xe1, 0x98, 0xdd, _, _, _, _, 0xf0, 0x24, 0xca, _,
+  0xcd, _, _, 0x00, 0x00, 0x82, 0x8c, 0x14, 0xf9, 0x14, 0x0c, 0xf1, 0xe3, 0xfc, 0xd3, _, _, _, _, 0x73];
+const SECTION_LOAD_ONCE = [0x42, 0x04, 0x82, 0x2a, 0xff, 0x88, 0x14, 0x8f, 0x01, 0xf2, 0x93, 0x4e, 0x08, 0xfc, 0xa4, _, _, _, _, 0xf2, 0x0c, 0xc8, 0x05, 0xdf, 0xf0, 0x1c, 0x58, 0x04,
+  0xcd, _, _, 0x00, 0x00, 0x83, 0x16, 0xf9, 0x16, 0x0c, 0xf1, 0xeb, 0xfc, 0xd3, _, _, _, _, 0xf8, 0x03, 0x08];
+const SECTION_LOAD_TRACED = [0x42, 0x04, 0x83, 0x2b, 0xff, 0x2c, 0x8d, 0x00, 0xdd, _, _, _, _, 0x80, _, 0x58, 0x04,
+  0xcd, _, _, 0x00, 0x00, 0x82, 0x8c, 0x14, 0xf9, 0x14, 0x0c, 0xf1, 0xe3, 0xfc, 0xd3, _, _, _, _, 0xf8, 0x03, 0x08];
+// the loader's forms: {pat, call, table: the offsets of the call of END and of the table's address, packed: those of
+// the section numbers its expanding branch compares with, and the table's address there}
+const SECTION_FORMS = [
+  { what: "E143's form", pat: SECTION_LOAD, call: 5, table: 20 },
+  { what: 'the flash-copy family\'s form', pat: SECTION_LOAD_FC, call: 5, table: 20 },
+  { what: "E139's form", pat: SECTION_LOAD_PACKED, call: 58, table: 73, packed: [6, 10], packedTable: 22 },
+  { what: "E134's form", pat: SECTION_LOAD_ONCE, call: 28, table: 42 },
+  { what: "E145's form", pat: SECTION_LOAD_TRACED, call: 17, table: 32 },
+];
+const SECTION_MASK_KEPT = [0xfc, 0xa4, _, _, _, _, 0x59, 0x08, 0xf2, 0x14, 0xfc, 0x81];   // mov (W),d0; mov (8,sp),d1; or d1,d0; mov d0,(W) (E134)
 const SECTION_MASK = [0x17, 0x80, 0x01, 0xf2, 0x9c, 0xfc, 0xa5, null, null, null, null, 0xf2, 0x14, 0xfc, 0x81];
 const SECTION_SWITCH_BARE = SECTION_SWITCH.slice(1);    // the same without the leading clr d1 (E130, E133)
-const SECTION_SPAN = 0x80;     // load_section's mask store after its head (E143 0x50024e6b -> 0x50024ec9, D)
+const SECTION_SPAN = 0xc0;     // load_section's mask store after its head (E143 0x50024e6b -> 0x50024ec9, E139 0x500255b7 -> 0x50025659, D)
 export function sectionLoader(img) {
-  const a = oneAt(img, SECTION_LOAD, 'sectionLoader', 'section loads'), b = oneAt(img, SECTION_LOAD_FC, 'sectionLoader', 'section loads (the flash-copy family\'s form)');
-  if (a !== null && b !== null) throw new Error(`sectionLoader: section loads of both forms, at ${h8(0x50000000 + a)} and ${h8(0x50000000 + b)}`);
-  const at = a ?? b;
-  if (at === null) return null;
+  const held = SECTION_FORMS.map((form) => ({ form, at: oneAt(img, form.pat, 'sectionLoader', `section loads (${form.what})`) })).filter((x) => x.at !== null);
+  if (held.length > 1) throw new Error(`sectionLoader: section loads of ${held.length} forms, at ${held.map((x) => h8(0x50000000 + x.at)).join(' and ')}`);
+  if (!held.length) return null;
+  const [{ form, at }] = held;
   const { base } = imageBase(img);
   let mask = null;
-  for (let q = at; q < at + SECTION_SPAN && mask === null; q++) if (bytesAt(img, q, SECTION_MASK) && u32(img, q + 7) === u32(img, q + 15)) mask = u32(img, q + 7);
-  if (mask === null) throw new Error(`sectionLoader: no 'mov (W),d1; or d1,d0; mov d0,(W)' within 0x${SECTION_SPAN.toString(16)} bytes of load_section ${h8(0x50000000 + at)}`);
-  const sw = callAt(img, at + 5).to;
+  for (let q = at; q < at + SECTION_SPAN && mask === null; q++) {
+    if (bytesAt(img, q, SECTION_MASK) && u32(img, q + 7) === u32(img, q + 15)) mask = u32(img, q + 7);
+    else if (bytesAt(img, q, SECTION_MASK_KEPT) && u32(img, q + 2) === u32(img, q + 12)) mask = u32(img, q + 2);
+  }
+  if (mask === null) throw new Error(`sectionLoader: no 'mov (W),Dn; or d1,d0; mov d0,(W)' within 0x${SECTION_SPAN.toString(16)} bytes of load_section ${h8(0x50000000 + at)}`);
+  const sw = callAt(img, at + form.call).to, table = u32(img, at + form.table);
   const ends = sectionEnds(img, base, 0x50000000 + sw, 'sectionLoader');
+  const packed = form.packed?.map((o) => img[at + o]);
+  if (packed && (u32(img, at + form.packedTable) !== table || packed.some((n) => n < 1 || n > ends.length))) throw new Error(`sectionLoader: the expanding branch of ${h8(0x50000000 + at)} reads ${h8(u32(img, at + form.packedTable))} for sections ${packed}, the copying one ${h8(table)} of ${ends.length}`);
   const head = headCopies(img).copies.map((c) => c.at);
-  return { loader: 0x50000000 + at, switch: 0x50000000 + sw, table: u32(img, at + 20), copied: mask, ends, head };
+  return { loader: 0x50000000 + at, switch: 0x50000000 + sw, table, copied: mask, ends, head, ...(packed ? { packed } : {}) };
 }
 // The run-time addresses of the end switch's case immediates (sectionLoader) at sw (disassembly notation), read from img
 // (run-time base `base`); also src/fw/sections.mjs's check of an image in use. Throws for another form.

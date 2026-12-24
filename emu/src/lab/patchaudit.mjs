@@ -44,9 +44,10 @@ import { hex8 } from '../util/hex.mjs';
 export const sectionsFact = () => fact('sections', SECTIONS_E143) ?? null;
 // The loaded-ranges mode (S-STALERAM): env.loaded 'on', 'off' or 'auto' (absent: auto, on for patched firmware,
 // env.patch, the overlay summary --patch and --main both give, on a body whose section loader the rule reads (E143,
-// E146, E147; since 2026-12-23 E125, E130, E133, E137, E140 and E142 too), else off). Returns null when off, else what
-// the boot loads of env.rom (src/fw/sections.mjs bootLoads: read from the image in use, a patched end word's value
-// included). 'on' on a body without the rule throws.
+// E146, E147; since 2026-12-23 E125, E130, E133, E137, E140 and E142, since 2026-12-24 E139, E144, E148, E134, E145,
+// E129 and E132 too: all but the E118 family), else off). Returns null when off, else what the boot loads of env.rom
+// (src/fw/sections.mjs bootLoads: read from the image in use, a patched end word's value included). 'on' on a body
+// without the rule throws.
 export function loadedRanges(env) {
   const mode = env.loaded ?? 'auto';
   if (!['on', 'off', 'auto'].includes(mode)) throw new ValueError(`loaded ${mode}: on, off or auto`);
@@ -58,7 +59,7 @@ export function loadedRanges(env) {
 
 // The --sec-ready watch for an env (src/lab/secready.mjs SecReadyAudit): the overlay's changed bytes in the sections
 // read from env.rom; refused (ValueError) without an overlay, on a body whose section loader or stage word the lab does
-// not read, and on the flash-copy family's (E125, E130, E133, E137, E140, E142): the audit's load tiers are the waits
+// not read, and on the flash-copy family's (board fact reset_head): the audit's load tiers are the waits
 // of E143's start tasks (src/lab/secready.mjs), and that family's boot task copies its sections in another order (E142
 // 1, 7, 2, 3, 4, 5, 6, 8, 9, D) with the steps posted from module code, whose waits are not read
 export function secReadyWatch(env) {

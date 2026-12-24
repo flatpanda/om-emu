@@ -2037,6 +2037,22 @@ if (take("the touch shutter under camapp 1")) {
   [...units.bad, ...got.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += units.bad.length + got.filter(([, rc]) => rc !== 0).length;
 }
+// the first shot of a session on the TGs (H-DEFERHOLD, docs/model-survey.md finding 179): S2 alone, inside a held S1 and
+// after OK as the first keys, one file each, and PLAY shows it; the hold taken away as the control: E145 and E129
+if (take("the first shot of a session")) {
+  const { firstshotUnits, FIRSTSHOT_BODIES } = await import('../test/test_firstshot.mjs');
+  const { spawn } = await import('node:child_process');
+  const one = (m) => new Promise((done) => {
+    const c = spawn(process.execPath, [new URL('../test/test_firstshot.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
+    c.on('close', (rc) => done([m, rc, out.trim().split('\n')]));
+  });
+  const units = await firstshotUnits(), got = await Promise.all(FIRSTSHOT_BODIES.map(one));
+  console.log(`the first shot of a session: units ${units.checks - units.bad.length}/${units.checks}; ${got.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...units.bad, ...got.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += units.bad.length + got.filter(([, rc]) => rc !== 0).length;
+}
 // the playback menu's Erase All (S-MDACTRL's erase all with the picture file API's own call, the DCF edit's ALL_DELETE
 // in FILECLBK): three pictures, one locked by the DCF edit, Erase All through the menu, the card read back by the
 // independent FAT reader, the locked one kept; unlocked, all gone; Save's command refused: E143 here, E146, E147 and

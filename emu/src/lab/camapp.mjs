@@ -178,6 +178,8 @@
 //              and the AF mode follows the Fn lever. On E137, E142, E140, E145, E133, E130, E129 and E132 (control
 //              camapp 1) the same standby at endShootingService's gate (SHOOTING_END_GATE's comment), without which
 //              PLAY left the shooting service running and its start was not entered again
+//   H-DEFERHOLD (S-RELSEQ's bodies) an event the application defers by posting it to itself again is held between two
+//              of its passes, so lab time and S-RELSEQ's next callbacks go on (EVENT_AGAIN's comment)
 //   S-SHUTTERSND (a host that plays sound: PlaySession.audio, src/lab/audio.mjs) the mechanical shutter's sound,
 //              which on the camera is the mechanism's, synthesized (src/lab/shuttersnd.mjs): an open click at each
 //              release's START_EXPOSE and a close click at its END_EXPOSE's due time, the shutter time in use later
@@ -817,6 +819,37 @@ const SHOOTING_START = A(0x50AE1124), SHOOTING_END = A(0x50AD7E8A);
 // END_SHOOTING_PICTURE, with which S-RELSEQ starts it, at its standby (E143, control camapp 3; I here). Otherwise the
 // firmware's refusal stands, and the service runs on.
 const SHOOTING_END_GATE = ON_LAB_MODEL ? null : valueAt(FACTS[MODEL] ?? {}, 'shooting_end') ?? null;
+// H-DEFERHOLD (control camapp 1; docs/model-survey.md findings 22 and 179; D unless tagged). A state table of the
+// application answers an event it cannot take yet with the event itself as the pass's next event (E145's action
+// 0x50c06881 puts 0x04000013 there), and after each pass the main loop posts that one to its own queue by EVENT_AGAIN
+// (d0 the event, 0 for none; d1 its parameter; a0 the queue's object). The event then comes round behind the messages
+// that arrived meanwhile until another state takes it: a release's ShootingStill until END_SHOOTING_PICTURE. On the
+// camera the modules' notifications arrive while it spins (I). In the lab they are S-RELSEQ's, posted after a settle
+// that waits for every task to rest: E145's first S2 brought the GUI's event 19 within START_SHOOTING_PICTURE's
+// settle, which then ran 5240 passes of 54 us to its limit (X). So the event that comes DEFER_PASSES times in a row
+// from one caller with nothing between is held at its next post, and given back to EVENT_AGAIN after the next pass that
+// has no event of its own: behind the message that pass took, where the spin would have it. A deferral that ends by
+// itself is left alone
+const EVENT_AGAIN = A(0x5108B904), DEFER_PASSES = 100;
+export class DeferHold {
+  constructor() { this.last = null; this.passes = 0; this.held = null; this.holds = 0; }
+  // One call of EVENT_AGAIN: the event and parameter to go on with ([0, d1]: none)
+  post(from, event, param) {
+    const h = this.held;
+    if (event === 0) {
+      if (h === null || h.from !== from) return [event, param];
+      this.held = this.last = null;
+      return [h.event, h.param];
+    }
+    const l = this.last;
+    if (l === null || l.from !== from || l.event !== event || l.param !== param) { this.last = { from, event, param }; this.passes = 1; return [event, param]; }
+    this.passes += 1;
+    if (this.passes <= DEFER_PASSES || h !== null) return [event, param];
+    this.held = l;
+    this.holds += 1;
+    return [0, param];
+  }
+}
 const MOVIE_PHASE = { START_READY_MOVIE: 113, END_READY_MOVIE: 114, START_SHOOTING_MOVIE: 115, START_RECORDING_MOVIE: 115,
   STOP_SHOOTING_MOVIE: 117, END_RECORDING_MOVIE: null };
 // S-RELSEQ's rec view and self timer (docs/hle-gaps/4.3.md 4.3.83): the application's cancelRecview and abortSelfTimer,
@@ -1189,6 +1222,7 @@ export const CAMAPP_STAND_INS = {
   "S-TAKEFRAME": "the frame display mode the TAKE module sets for the live view (0x5039f583 -> 0x500256d9): 4, the AF frames and the indicator (the mask TAKE requests in S-AF is I); on E143, where MDET_DL runs natively, with 1 added (TAKE's request 1, the subject frames DISP_FRAME draws from MDET's frame table) while S-TAKEMDET has subject detection started and the live scene is shown, and taken away otherwise (I: TAKE's live-view request sets that bit unless one of its conditions clears it, which are not read in a running camera, docs/om1-subject-spec.md 5.1 and U10). On the clamp form of the frame plane (the E144 family, fact frame_plane) 3, the one number its AF upload acts in and its own TAKE module asks for (E144 0x5028a982, D); E143's 4 is no number that set keeps (stored as 0, docs/model-survey.md finding 165)",
   "S-AFOSD": "the AF module's OSD upload (upload_af_info 0x508c8554 -> 0x500257ce) at S-RELSEQ's END_FOCUS (on S-AFRESULT's native route, at its AF result, by the same in-focus decision): in focus, indicator 1 and one frame at the AF target (centre 400, 300, 60 x 60 in DISP_FRAME's coordinates, I); not in focus, indicator 9 and no frame (I); at the S1 release, none; where S1 runs no AF (E143: MF or the half-press AF off, S-RELSEQ) no upload at all (I). A build whose frame plane has no AF upload (E145, the TG-7: modes 1 and 2 only, src/fw/facts.mjs framePlane) is given none: no code of its image stores the plane's mode-3 frames (X, a byte scan), so the camera's AF draws none there either (I)",
   "S-AFLOCK": "(E143, while UI_OUT runs: H-UIOUTSTART) the AF lock as the shooting sequence, the take capability and the AF module would hold it, fed from S-RELSEQ's focus callbacks: S1 down sets the still sequence's READY bit (2) of the shared take status's word 0 and END_FOCUS(OK) its READY_FINISH bit (4), both through the status's own setter 0x50ab61ee (which bit is which state: D, the sequence parts' READY and READY_FINISH entries call the setters of 2 and 4), and the take information's isFocus (0x62af6e28) as CapTre_TakeReady::notifyAFOK stores it; while the lock holds the AF module's state getter 0x509b06f6 answers indicator 1, S-AFOSD's in-focus code (natively it answers 0: the module is not initialised in the lab); S1 up clears the two bits through the status's clear 0x50ab52ad and isFocus. The application's getCondition then sees the lock, and its changedFocus plays the AF beep natively through playAfSound, the sound control's playTarget and api_sound to UI_OUT's sound request (X: sound 0, volume 60, the settings id 18 the Setup item 1037 sets too; with the audio hardware it sounds, S-SOUNDRES's lab-made beep). The GUI plays it once per lock until its own afSound flag is cleared again: S-AFLOCK posts the AF lock's callback CBS_AF_LOCK (155) through S-RELSEQ's post, 1 after END_FOCUS(OK) and 0 at S1 up, and the application turns 0 into GUI event 0x0300002d, whose handlers clear the flag (D), so each half press in focus beeps once (X); that the camera's sequence posts it so is I (the shooting reactive's AF lock case posts CBS_AF_LOCK with 1 or 0, D; when the AF module raises it is not traced). Where S1 runs no AF (MF or the half-press AF off, S-RELSEQ) S1 down sets READY's and READY_FINISH's bits at once and nothing else: no isFocus, the getter native, no CBS_AF_LOCK, so no beep (X: control camapp 3's own sequence with TAKE native reaches READY_FINISH in S1's step in MF, the word 0x00100007, isFocus 0; docs/hle-gaps/4.3.md 4.3.8). Not installed under control camapp 2 (the HLS components run there)",
+  "H-DEFERHOLD": "(control camapp 1) an event the application's state table defers by posting it to itself again (E143's 0x5108b904, called after each pass of its main loop with the pass's next event) is held after 100 passes in a row with nothing between, and given back after the next pass that took another message, so that lab time and S-RELSEQ's callbacks, which wait for every task to rest, go on; on the camera the modules' notifications arrive while the application spins (I). Without it the first S2 of the TG-7 (E145) ran to the settle's limit; docs/model-survey.md findings 22, 179",
   "S-SEQSTANDBY": "(on E137, E142, E140, E145, E133, E130, E129 and E132, control camapp 1: the shooting sequence's standby at OlyHfwOpeShoot::endShootingService's gate, src/fw/facts.mjs shootingEnd, docs/model-survey.md finding 171. Their shooting phase is a word the sequence's parts write, 1 in standby, and the end returns 0xf0000058 and leaves the service running unless it is 1 (D); no part runs under control camapp 1, so it stays 0 and PLAY's end was refused (X). The gate's own call of the query is answered 1 while the word is 0 and no release is under way: no shutter stage held, no END_SHOOTING_PICTURE pending, no recording) (E143, control camapp 1, the default until 2026-12-03 and --camapp 1 since (docs/hle-gaps/4.3.md 4.3.30), where no sequence controller exists; not under control camapp 2 or 3) the sequence parts' standby at OlyHfwOpeShoot's gate 0x50ab5f6f, which answers 1 only where the shooting phase query 0x50ab57e9 answers 101 (D). The HLS components' sequence parts answer 101 at the shooting screen and with the menu, the Super Control Panel or playback open, and 102 from S1 on (X: control camapp 3); without them the query answers 100 for good, so both forms of Shooting::setFocusModeChange (0x50adfbc3, 0x50adfb2a) returned 0xf0000058 and MODE_AF_CHANGE (535) was never written: the Fn lever's focus function (the factory lever function, the menu's mode2) was dead (X). The stand-in answers the gate's own call of the query (return 0x50ab5f74; the query's other call sites, 223 by a byte scan, are left alone) with 101 while the controller word (0x6035f024) is 0 and S-RELSEQ's release sequence is at rest: no shutter stage held, no callback of a release pending, no recording (I: that the camera's sequence is back in standby when the rec view ends). The lever then writes 535, 0 at API_LEVER_SW_1 and 1 at API_LEVER_SW_2, and the shooting screen shows S-AF or MF as under control camapp 3 (X: the same frames). The gate's third caller, OlyHfwLowApiWrap::getShutterSpeedLimit (0x50ac4792, with the mode dial at M or B), takes its standby branch too, as under control camapp 3 (X; docs/hle-gaps/4.3.md 4.3.8)",
   "S-SUBJECT": "(on a body where MDET_DL does not run natively: none today, E143, E146 and E147 run it; with S-SCENE's live view, while the camera's subject-detection setting names a kind) the subject detection CPU 3's MDET would run: S-SCENE's subjects of that kind (the rider stands for motorsports) written into MDET's frame table as list records (four corners each, through DISP_FRAME's own transform taken back, so they land on the subject as the panel shows it), the getter's aspect pair and active byte set, the frame mode's subject bit added (I) and UP_FACE posted (0x50025747); DISP_FRAME reads the table through FACE's and MDET's getters and draws the frames natively (subject.mjs; docs/om1-subject-spec.md 5.1, 5.5)",
   "S-TAKEMDET": "(E143, with S-SCENE's live view, while the camera's subject-detection setting names a kind) the requests TAKE and take_mov would make to MDET, which do not run in the lab: before the first, TAKE's registration of its LAF status-change callback (0x506d98ed through mdet_laf_dl_set_status_change_callback 0x506e68b4, as TAKE's start does at 0x506d8109), then mdet_dl_start(kind), mdet_dl_change_mode(kind) at a change of kind and mdet_dl_end at OFF, and one mdet_dl_offer_yc_data per S-SCENE frame step with the record {frame number, buffer id, 640 x 480, still, no digital zoom, DISP_FRAME's aspect code}, each natively from the lab task (LAF maps the offer's aspect code to the frame getter's aspect pair natively); the buffer id names a 640 x 480 YC buffer the stand-in takes from S-HEAP (not written: nothing reads its pixels), whose lock, address and release the YC buffer manager is answered for. TAKE's callback, when LAF's tracking status changes, posts TAKE its message 81, which stays in TAKE's queue: TAKE does not run. Its handler would hand take_mov the LAF mode bit of MDET's tracking (0x10, from TAKE's tracking sources), whose rise starts LAF's PDT / TRC side through TAKE_MOV's start and makes take_mov ask LAF for a chase cycle after its EMS1 run on every live-view frame; those frames come from the image pipeline's live-view sequencer, which does not run, and LAF started without them stops writing MDET's frame table (X), so the message is not served in a session (test_mdet.mjs serves it: the start and the end run natively). The LAF parameters and the chase requests are not made. On TAKE's native route (--take native) TAKE_FUNC makes TAKE's part itself (the callback's registration at its start, mdet_dl_start, change_mode and end, the frame mode's subject bit) and S-TAKEMDET makes the offers alone, at the kind TAKE's requests name (observed at their entries), while MDET's request slot is free and LAF is started; TAKE's own calls of take_mov's mode setter (its handler of message 81, its live-view rebuilds) go on with the tracking sources' bits (0x10, 0x100, 0x200, 0x400) cleared, for the reason above (X: with them MDET's frames stop; the mutants takemdet-requests and takemdet-laf, test_cpu3.mjs) (mdet.mjs; docs/om1-subject-spec.md 5.3, 5.7, 5.8, 5.9; docs/hle-gaps/4.1.md 4.1.32)",
@@ -1391,6 +1425,7 @@ export class CamApp {
     this.standby_answers = 0;  // S-SEQSTANDBY: the gate's queries answered 101 so far
     this.end_answers = 0;      // S-SEQSTANDBY: endShootingService's gate answered with the standby so far
     this.end_refusals = 0;     // ... and left to the firmware's refusal
+    this.defer = null;         // H-DEFERHOLD: DeferHold (control camapp 1)
     this.service_starts = 0;   // S-RELSEQ: the shooting service's starts so far (SHOOTING_START)
     this.s1_af = null;         // S-RELSEQ: whether the release's S1 held ran an AF (HALF_AF); null with none held
     this.components = !!session.opts.camapp_components;   // S-BOOTDONE / S-CPU3: the HLS components run (control camapp 2)
@@ -2531,6 +2566,16 @@ export class CamApp {
       this.log.push(['setsave', `block save from ${where(r.mdr)} skipped`]);
       h.finish(r, { d0: 0 });
     }, 'S-SETSAVE (block)');
+    if (!this.native_tra && !this.components && this.s.opts.mutant !== 'no-deferhold') {
+      this.defer = new DeferHold();
+      lab.hook(EVENT_AGAIN, (h, r) => {
+        const from = r.mdr >>> 0, event = r.d0 >>> 0, param = r.d1 >>> 0, [d0, d1] = this.defer.post(from, event, param);
+        if (d0 === event && d1 === param) { lab.passthrough(r); return; }
+        this.log.push(['defer', `event ${h8(event || d0)} ${event ? 'held after' : 'given back to'} ${where(from)}`]);
+        lab.sim.set_registers({ ...r, d0, d1 });
+        lab.passthrough(r);
+      }, 'H-DEFERHOLD');
+    }
     const end = this.components ? null : SHOOTING_END_GATE;
     if (end && end.query !== PHASE_QUERY) throw new FirmwareError(`S-SEQSTANDBY: endShootingService's gate calls ${h8(end.query)}, not the phase query ${h8(PHASE_QUERY)}`);
     lab.hook(PHASE_QUERY, (h, r) => {

@@ -4231,6 +4231,47 @@ export function liveArea(img) {
     aspect: img[ids[0] + 5] | img[ids[0] + 6] << 8, finder: img[menu[0] + 1] | img[menu[0] + 2] << 8 };
 }
 
+// The part of the sensor the live view shows (src/lab/lvarea.mjs lvWindow; docs/hle-gaps/4.2.md 4.2.12; D, the addresses
+// E143's): magnify's area. Undefined where an image lacks a form; a form found twice throws.
+// magnify, four forms:
+// - store: the capture driver keeps what the application's setMagnifyAfFrame hands it (0x50418dab -> 0x503a04da ->
+//   0x50599836): `movbu d2,(ON); movhu d3,(X); mov a2,d0; movhu d0,(Y); mov a3,d0; movhu d0,(RATE); ret` (0x50599874; ON
+//   0x62abdb38, X, Y and RATE the halfwords at +2, +4, +6: 18 of 19 images, E120 none);
+// - unit: that driver's conversion of X and Y into the sensor's pixels (0x50572c7c): X * 5184 / 200 + 2592 and Y * 3888 /
+//   200 + 1944, that is the area's middle in half percents of the whole frame from its middle: a `mov 200,dn` with the
+//   products `udf00 W` and `udf00 H` (W : H 4 : 3) within 40 bytes;
+// - shown: the word the LiveViewZoomController sets to 1 once it gave the through image its rate (setZoomImage 0x50c82d45:
+//   `exthu d2; mov 1,d0; call SET; mov 1403,d0; mov d2,d1; call`, 0x50c82df1; SET 0x50ab5f9a `mov d0,(WORD); retf`) and to
+//   0 where the area's frame alone is shown (0x50c82e98) or magnify ends (0x50c82d1a). The store does not tell the two
+//   apart: it is on from the first press.
+// Returns {magnify: {on, x, y, rate, unit: 200, shown}} (run-time addresses of the words)
+const ZOOM_STORE = [0xfc, 0x8a, null, null, null, null, 0xfc, 0x8f, null, null, null, null, 0xf1, 0xd8, 0xfc, 0x83, null, null, null, null,
+  0xf1, 0xdc, 0xfc, 0x83, null, null, null, null, 0xdf, 0xf0];
+const ZOOM_SHOWN = [0x1e, 0x80, 0x01, 0xdd, null, null, null, null, 0x00, 0x00, 0x2c, null, null, 0x89, 0xdd];
+const ZOOM_UNIT = 200;
+export function liveZoom(img) {
+  const rule = 'liveZoom', D = (o) => h8(0x50000000 + o);
+  // the one place of a form, looked for by the byte at `by`; undefined for none
+  const one = (what, pat, by, also = () => true) => {
+    const out = [];
+    for (let p = img.indexOf(pat[by], by); p >= 0; p = img.indexOf(pat[by], p + 1)) if (bytesAt(img, p - by, pat) && also(p - by)) out.push(p - by);
+    if (out.length > 1) throw new Error(`${rule}: ${out.length} places of the form ${what} (${out.map(D)}), want one`);
+    return out[0];
+  };
+  const store = one('store', ZOOM_STORE, 13, (o) => [8, 16, 24].every((k, i) => u32(img, o + k) === u32(img, o + 2) + 2 * (i + 1)));
+  // the products `udf00 imm16,dn` within 40 bytes of the divisor
+  const products = (o) => { const out = []; for (let p = o - 40; p < o + 40; p++) if (img[p] === 0xfb && img[p + 1] < 4 && p + 4 <= img.length) out.push(img[p + 2] | img[p + 3] << 8); return out; };
+  const unit = [0x2c, 0x2d, 0x2e, 0x2f].map((op) => one('unit', [op, ZOOM_UNIT, 0x00], 1,
+    (o) => { const n = products(o); return n.some((w) => w > 1024 && w % 4 === 0 && n.includes(w / 4 * 3)); })).filter((o) => o !== undefined);
+  if (unit.length > 1) throw new Error(`${rule}: ${unit.length} places of the form unit (${unit.map(D)}), want one`);
+  const shown = one('shown', ZOOM_SHOWN, 13), set = shown === undefined ? null : callAt(img, shown + 3).to;
+  if (set !== null && !(img[set] === 0xfc && img[set + 1] === 0x81 && img[set + 6] === 0xde)) throw new Error(`${rule}: ${D(set)}, called at ${D(shown + 3)}, does not store one word`);
+  return {
+    magnify: store === undefined || !unit.length || set === null ? undefined
+      : { on: u32(img, store + 2), x: u32(img, store + 8), y: u32(img, store + 16), rate: u32(img, store + 24), unit: ZOOM_UNIT, shown: u32(img, set + 2) },
+  };
+}
+
 // The other calls of the boot's stage 0_3..0_l, next to the queue bind tables' init (H-STAGE0, src/lab/display.mjs
 // boot_time; docs/hle-gaps/4.6.md 4.6.22). The stage is a row of marks, `mov MARK,a0; call LOG` with MARK the run-time
 // address of a string of its own ("0_3", "0_5", "0_7", "0_9", "0_c", "0_j", "0_k", "QIS", "QIE", "0_l"), each followed

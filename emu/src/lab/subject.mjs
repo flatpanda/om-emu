@@ -42,6 +42,7 @@
 import { FirmwareError } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import * as SC from './scene.mjs';
+import { inWindow } from './lvarea.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 class SubjectError extends FirmwareError {}
@@ -110,7 +111,7 @@ export class SubjectFrames {
     const sc = s.scene, { step: n, t } = s.scene_step();
     const kind = this.kind();
     if (!Object.hasOwn(KINDS, kind)) { if (this.key !== null) this.clear(`the setting is ${kind}`); return; }
-    const step = [kind, SC.sceneKey(sc, 'subject'), n, s.device, s.lv?.geometry];   // the scene's part recomputed only after a change
+    const step = [kind, SC.sceneKey(sc, 'subject'), n, s.device, s.lv?.geometry, JSON.stringify(s.lv_window())];   // the scene's part recomputed only after a change
     if (this.step !== null && step.every((v, i) => v === this.step[i])) return;
     this.step = step;
     const frames = this.frames(kind, t);
@@ -132,7 +133,11 @@ export class SubjectFrames {
     const subjects = SC.subjectsAt(s.scene, t, frame[1] / frame[0]).filter((x) => x.subject === KINDS[kind]).sort((a, b) => b.area - a.area);
     const boxes = [], parts = [];
     const on = (u, k) => at[k] + ((u * frame[k] - crop[k]) * size[k]) / src[k];       // a fraction of the frame, on the panel
-    const place = ([u0, v0, u1, v1]) => toMdet([on(u0, 0), on(v0, 1), on(u1, 0), on(v1, 1)].map((v) => v / scale), tr);
+    const window = s.lv_window();                                                     // (magnified: of the part it shows)
+    const place = (box) => {
+      const b = inWindow(box, window);
+      return b && toMdet([on(b[0], 0), on(b[1], 1), on(b[2], 0), on(b[3], 1)].map((v) => v / scale), tr);
+    };
     for (const sub of subjects) {
       const m = place(sub.box);
       if (m === null || boxes.length >= this.f.table.max) continue;

@@ -1831,6 +1831,21 @@ if (take("the live view's area")) {
   fails.forEach((x) => console.log('  ', x));
   bad += lu.bad.length;
 }
+// the part of the sensor the live view shows (test_lvloupe.mjs, A-LVZOOM; docs/hle-gaps/4.2.md 4.2.12): its units here,
+// E143, E146 and E147 each in a process of its own
+if (take("the live view's magnified part")) {
+  const { lvLoupeUnits } = await import('../test/test_lvloupe.mjs');
+  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_lvloupe.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const lu = await lvLoupeUnits(), out = [], fails = [...lu.bad];
+  for (const [m, run] of runs) {
+    const r = await run;
+    out.push(`${m} ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { bad += 1; fails.push(...(r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)); }
+  }
+  console.log(`the live view's magnified part: units ${lu.checks - lu.bad.length}/${lu.checks}; ${out.join(', ')}`);
+  fails.forEach((x) => console.log('  ', x));
+  bad += lu.bad.length;
+}
 // the eye sensor / LV switch on the E144 family's bodies (test_eyeswitch.mjs; docs/model-survey.md finding 170): its
 // units here, each body with an EVF and each that refuses it (no EVF) in a process of its own
 if (take("the eye switch on the E144 family")) {

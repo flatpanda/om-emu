@@ -128,10 +128,10 @@ export function renderUnits() {
   // the live view's frames, in one buffer: each has its own bytes, and one of another size gets a new buffer
   const kept = SC.frameBuffer(324, 216), sc = make('moving');
   for (const t of [0, 0.4, 0.8]) {
-    const f = SC.renderFrame(sc, 324, 216, t, 1 + 10 * t, 2, SC.frameBuffer(324, 216, 2, kept));
+    const f = SC.renderFrame(sc, 324, 216, t, 1 + 10 * t, 2, null, SC.frameBuffer(324, 216, 2, kept));
     ok(f[2][0].buffer === kept.buffer && sameRows(f, plainFrame(sc, 324, 216, t, 1 + 10 * t, 2)), `a frame at ${t} s in the kept buffer: not the plain form's bytes`);
   }
-  const before = kept.slice(), other = SC.renderFrame(sc, 162, 108, 0, 1, 2, kept);
+  const before = kept.slice(), other = SC.renderFrame(sc, 162, 108, 0, 1, 2, null, kept);
   ok(other[2][0].buffer !== kept.buffer && Buffer.compare(before, kept) === 0 && sameRows(other, plainFrame(sc, 162, 108, 0, 1, 2)), 'a frame of another size is written into the kept buffer');
   // the control: without the rider's wheels in his extent the frames differ
   const whole = SC.EXTENTS.rider;

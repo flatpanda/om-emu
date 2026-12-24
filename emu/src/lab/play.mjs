@@ -1892,6 +1892,7 @@ export class PlaySession extends N.NavSession {
     this.scene = null;             // S-SCENE, once a scene input turns the live view on
     this.zoom_drive = null;        // S-ZOOMDRV while the zoom lever is held: { dir, from_ns, from_mm } (zoomdrv.mjs)
     this.zoom_driven = false;      // S-ZOOMDRV ran in this session
+    this.lv_zoomed = false;        // A-LVZOOM: the live view showed a part of the sensor's frame (lvarea.mjs)
     this.zoom_replan = null;       // the lab time a native lens has told the camera its new zoom step by (zoom_tick)
     this.lv = null;                // the live view's attach: { device, address, start, geometry, area (its registers), key, step }
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
@@ -4599,7 +4600,7 @@ export class PlaySession extends N.NavSession {
     const t = this.lab.lab_time() / 1e9;
     if (cid === 's1' && this.camapp?.s1_af === false) return { af: sc.af, focus_m: sc.lens.focus_m, half_af: false };
     if (cid === 's1') {
-      const [w, h] = this.lv_frame(), z = SC.focusAt(sc, t, h / w);
+      const [w, h] = this.lv_frame(), z = SC.focusAt(sc, t, h / w, this.lv_window());
       if (z === null) sc.af = 'ng';
       else { sc.lens.focus_m = z; sc.af = 'ok'; SC.touchScene(sc); }
       return { af: sc.af, focus_m: sc.lens.focus_m };
@@ -4634,15 +4635,19 @@ export class PlaySession extends N.NavSession {
     const cap = { n: sc.captures.length + 1, lab_ns, shutter_s: e.shutter_s, aperture: e.aperture, iso: e.iso, ev_offset: +e.ev_offset.toFixed(2), focus_m: sc.lens.focus_m, af: sc.af };
     sc.captures.push(cap);
     const view = { scene: structuredClone({ ...sc, captures: [], clips: [] }), t: lab_ns / 1e9, frame_no: noise ?? this.scene.frame_no + 1, capture: cap };
-    this.capture_frame = this.scene_render(lab_ns / 1e9, sc);
+    this.capture_frame = this.scene_render(lab_ns / 1e9, sc, null);              // (the picture is not magnified)
     return view;
   }
-  // into: a buffer for the rows (SC.frameBuffer), else the frame has one of its own
-  scene_render(t_s = this.lab.lab_time() / 1e9, sc = this.scene, into = null) {
+  // window: the part of the frame drawn (lvarea.mjs), by default the live view's now; into: a buffer for the rows
+  // (SC.frameBuffer), else the frame has one of its own
+  scene_render(t_s = this.lab.lab_time() / 1e9, sc = this.scene, window = this.lv_window(), into = null) {
     const src = this.lv_frame();
     this.scene.frame_no += 1;
-    return SC.renderFrame(sc, src[0], src[1], t_s, this.scene.frame_no, undefined, into);
+    return SC.renderFrame(sc, src[0], src[1], t_s, this.scene.frame_no, 2, window, into);
   }
+  // The part of the sensor the live view shows now (magnify: lvarea.mjs), null for all of it. It reads memory alone. The
+  // mutant lv-unzoomed shows all of it always, as the lab did before (test/test_lvloupe.mjs's control)
+  lv_window() { return this.opts.mutant === 'lv-unzoomed' ? null : LV.magnifyWindow(this.lab.sim, LV.zoomFns(this.lab.image).magnify); }
   // The size of S-SCENE's live-view frame: the whole 4:3 sensor, which the firmware's own area places (lvarea.mjs);
   // under the mutant lv-scaled the lab's 3:2 frame (LV_SCALED)
   lv_frame() { return this.lv_native() ? LV.SENSOR_FRAME : D.LV_SCALED[this.device][0]; }
@@ -4684,12 +4689,13 @@ export class PlaySession extends N.NavSession {
       return;
     }
     const { step, t } = this.scene_step();
-    const key = SC.sceneKey(sc);                   // the scene's fields (recomputed only after a change) and the step
-    if (key === lv.key && step === lv.step) return;
-    lv.key = key; lv.step = step;
+    const key = SC.sceneKey(sc), window = this.lv_window();   // the scene's fields (recomputed only after a change), the step
+    if (key === lv.key && step === lv.step && deepEqual(window, lv.window)) return;
+    lv.key = key; lv.step = step; lv.window = window;
+    if (window !== null) this.lv_zoomed = true;
     // each of these frames is in the bank before the next is rendered, so they share one buffer
     this.lv_bytes = SC.frameBuffer(...this.lv_frame(), undefined, this.lv_bytes);
-    this.lv_load(this.scene_render(t, sc, this.lv_bytes), direct);
+    this.lv_load(this.scene_render(t, sc, window, this.lv_bytes), direct);
   }
   // What the live-view plane shows in place of the scene, in words, or null while it shows the scene: a capture or a card
   // image held (S-RECVIEW, S-PLAYVIEW; the frame's sha), black (S-THROUGH), or, on kind 1, IMG1 off or at another buffer
@@ -4979,7 +4985,7 @@ export class PlaySession extends N.NavSession {
     lab.through_permit(dev, 1);
     const frame = this.through_off ? this.black_frame() : this.recview_hold ? this.capture_frame : this.scene_render(), g = this.lv_geometry();
     const address = this.lv_load(frame, null, g);
-    this.lv = { device: dev, address, start: null, geometry: null, area: null, key: this.through_off ? 'through off' : null, step: null };
+    this.lv = { device: dev, address, start: null, geometry: null, area: null, key: this.through_off ? 'through off' : null, step: null, window: null };
     this.lv_request(g);
     // a write of the aspect ratio or of the EVF's style (the super control panel's too, which stops no through image):
     // H-REQ's request due again, sent where the area changed (through_resend); I: the camera's next frame has the new area

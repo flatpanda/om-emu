@@ -22,7 +22,7 @@
 // rectangle is in panel pixels, which are not square on E145 (1440 x 480) and on E129 and E132 (960 x 480): the view
 // getter also gives the shape of the view, 3:2 there (X), and the fit reckons with it (1:1 is 960 x 480 and 640 x 480,
 // X). lvArea's `pixel` is the width of a pixel by its height from the two (docs/hle-gaps/4.2.md 4.2.13)
-import { liveArea } from '../fw/facts.mjs';
+import { liveArea, liveZoom } from '../fw/facts.mjs';
 import { FirmwareError, runtime } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 
@@ -34,9 +34,32 @@ const AT = { aspect: 260, component: 280, object: 288, vtable: 292, kind: 320, a
   corners: 344 }, SIZE = 424;
 const LIVE_KIND = 17;                       // CapHis's word 0x62b07cb8 for the live view (0x50bb60ac)
 
-const rules = new WeakMap(), scratch = new WeakMap();
+const rules = new WeakMap(), zooms = new WeakMap(), scratch = new WeakMap();
 // the body's functions (facts.mjs liveArea), undefined for an image without them; read once per block
 export function areaFns(img) { if (!rules.has(img)) rules.set(img, liveArea(img)); return rules.get(img); }
+
+// S-SCENE's window: the part of the sensor's frame the live view shows, drawn over the whole of it (scene.mjs renderFrame),
+// so that H-REQ's request, IMG1's rectangle and the histogram's area stay as they are (docs/hle-gaps/4.2.md 4.2.12; D
+// unless tagged): {at: [u, v], part}, the middle in fractions of the frame and the share of its sides; null: all of it.
+// Read from memory alone, since the histogram's unit asks for a frame inside a device event.
+//
+// Magnify (the words: facts.mjs liveZoom, with the addresses): the application hands the capture driver the area, its
+// middle x, y in 1/200 of the whole frame from the frame's middle and the rate in percent, and that driver takes the area
+// out of the sensor's 5184 x 3888: 1728, 1032, 736, 514 and 364 pixels wide at the rates 300 to 1400 (X), 5184 over the
+// rate within 2 %. A-LVZOOM: the through image shows that area over its whole rectangle, enlarged by the rate itself.
+// The word `shown` tells the magnified picture from the first press, which only draws the area's frame.
+export function zoomFns(img) { if (!zooms.has(img)) zooms.set(img, liveZoom(img)); return zooms.get(img); }
+export function magnifyWindow(sim, m) {
+  if (m === undefined || !sim.u32(m.shown) || !sim.read(m.on, 1)[0]) return null;
+  const b = sim.read(m.x, 6), s16 = (o) => (b[o] | b[o + 1] << 8) << 16 >> 16, rate = s16(4);
+  return rate > 100 ? { at: [0.5 + s16(0) / m.unit, 0.5 + s16(2) / m.unit], part: 100 / rate } : null;
+}
+// a box [u0, v0, u1, v1] of the frame as the window shows it, clipped to it; null where nothing of it shows
+export function inWindow(box, window) {
+  if (window === null) return box;
+  const b = box.map((c, i) => Math.min(1, Math.max(0, 0.5 + (c - window.at[i & 1]) / window.part)));
+  return b[2] > b[0] && b[3] > b[1] ? b : null;
+}
 
 // the largest part of the sensor's frame with the ratio of w x h, in its middle: [[x, y], [width, height]], all even
 export function sensorCrop([w, h], [fw, fh] = SENSOR_FRAME) {

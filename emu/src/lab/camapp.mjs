@@ -2323,7 +2323,7 @@ export class CamApp {
   // its AF point
   focus_ok() {
     const sc = this.s.scene;
-    return !(sc !== null && sc.liveview && SC.focusAt(sc, this.s.lab.lab_time() / 1e9) === null);
+    return !(sc !== null && sc.liveview && SC.focusAt(sc, this.s.lab.lab_time() / 1e9, undefined, this.s.lv_window?.() ?? null) === null);
   }
   // S-AFRESULT (AFRESULT_E143's comment): TAKE_FOCUS's AF result for the take-ready S-TAKERDY finishes, published
   // through the system's publish as 0x509ad97d publishes it, where S1 runs an AF: where the sequence posted START_FOCUS

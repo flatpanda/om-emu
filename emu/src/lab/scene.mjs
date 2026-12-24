@@ -326,12 +326,14 @@ function buffers(w, h) {
 // on as the box's last column and row: a running sum past the last opaque pixel keeps its rounding error, a constant
 // (often 0), and so does all that is blurred from it. So the blur of the box with its edges repeated is the blur of the
 // whole frame, bit for bit. The bottom layer (whole: true) takes the whole frame.
-function drawLayer(layer, whole, w, h, mPerPx, shift, blurR, smearR) {
+// [ox, oy, part]: the middle of the picture on the layer's plane (m) and the share of the frame's width it shows
+// (renderFrame's window); a blurred thing that lies outside the window by less than its blur leaves no halo in it.
+function drawLayer(layer, whole, w, h, mPerPx, shift, blurR, smearR, [ox, oy, part]) {
   const { planes, line } = buf, pat = PATTERNS[layer.pattern], px = new Float64Array(4);
   // wrap moving layers so they keep crossing the frame
-  const span = w * mPerPx * 1.25;
+  const span = w * mPerPx / part * 1.25;
   for (let x = 0; x < w; x++) {
-    let X = (x - w / 2) * mPerPx - shift;
+    let X = (x - w / 2) * mPerPx + ox - shift;
     if (layer.speed) X = ((X % span) + span * 1.5) % span - span / 2;
     line[x] = X;
   }
@@ -341,8 +343,8 @@ function drawLayer(layer, whole, w, h, mPerPx, shift, blurR, smearR) {
     let xa = 0, xb = w, ya = 0, yb = h;
     while (xa < w && !(line[xa] >= X0 && line[xa] <= X1)) xa++;
     while (xb > xa && !(line[xb - 1] >= X0 && line[xb - 1] <= X1)) xb--;
-    while (ya < h && (h / 2 - ya) * mPerPx > Y1) ya++;
-    while (yb > ya && (h / 2 - (yb - 1)) * mPerPx < Y0) yb--;
+    while (ya < h && (h / 2 - ya) * mPerPx + oy > Y1) ya++;
+    while (yb > ya && (h / 2 - (yb - 1)) * mPerPx + oy < Y0) yb--;
     if (xa >= xb || ya >= yb) continue;
     boxes.push([xa, ya, xb, yb]);
     x0 = Math.min(x0, xa); y0 = Math.min(y0, ya); x1 = Math.max(x1, xb); y1 = Math.max(y1, yb);
@@ -355,7 +357,7 @@ function drawLayer(layer, whole, w, h, mPerPx, shift, blurR, smearR) {
   for (const p of [lr, lg, lb, la]) p.fill(0, 0, cw * ch);
   for (const [xa, ya, xb, yb] of boxes) {
     for (let y = ya; y < yb; y++) {
-      const Y = (h / 2 - y) * mPerPx, o = (y - y0) * cw - x0;
+      const Y = (h / 2 - y) * mPerPx + oy, o = (y - y0) * cw - x0;
       for (let x = xa; x < xb; x++) {
         pat(line[x], Y, px);
         const a = px[3], i = o + x;
@@ -408,26 +410,32 @@ const gammaTable = () => Float64Array.from({ length: GAMMA_N + 2 }, (_, i) => 25
 // The rows are parts of one buffer, and output rows drawn from one rendered row are the same array. into: a buffer
 // (frameBuffer) for them, whose earlier frame is then gone; else a new one.
 // The bytes are those of the plain form of this (test/scene_ref.mjs, which test_scene.mjs compares it with).
-export function renderFrame(scene, width, height, t_s, frame, scale = 2, into = null) {
-  const exp = composite(scene, Math.ceil(width / scale), Math.ceil(height / scale), t_s);
+// window: the part of the frame to draw, { at: [u, v], part } (its middle in fractions of the frame, v down; its width
+// and height as a share of the frame's), drawn at the full width x height, blur and smear enlarged with it (lvarea.mjs
+// lvWindow: magnify, the Digital Tele-converter); null: all of it.
+export function renderFrame(scene, width, height, t_s, frame, scale = 2, window = null, into = null) {
+  const exp = composite(scene, Math.ceil(width / scale), Math.ceil(height / scale), t_s, window);
   return [width, height, develop(exp, frame, width, height, scale, frameBuffer(width, height, scale, into))];
 }
-// The scene's layers at lab time t_s into the buffers' linear R, G, B (w x h); returns the exposure they take
-function composite(scene, w, h, t_s) {
+// The scene's layers at lab time t_s, or the window of them, into the buffers' linear R, G, B (w x h); returns the
+// exposure they take
+function composite(scene, w, h, t_s, window = null) {
   const { R, G, B } = buffers(w, h);
   const { focal_mm: f } = scene.lens, exp = exposureOf(scene), lens = { ...scene.lens, aperture: exp.aperture };
-  const mmPerPx = sensorOf(scene)[0] / w;
+  const { at: [u, v], part } = window ?? { at: [0.5, 0.5], part: 1 };
+  const mmPerPx = sensorOf(scene)[0] * part / w;
   scene.layers.forEach((layer, n) => {
     const z = layer.depth_m, shift = layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s;
     // world metres per pixel at this layer's distance (pinhole projection)
     const mPerPx = mmPerPx * z / f;
     const blurPx = cocMm(lens, z) / mmPerPx / 2;
     const smearPx = Math.abs(layer.speed * exp.shutter_s) / mPerPx;
-    const key = layer.speed ? null : [layer.pattern, w, h, mPerPx, shift, blurPx, n === 0].join();
+    const origin = [(u - 0.5) * (w / part) * mPerPx, (0.5 - v) * (h / part) * mPerPx, part];
+    const key = layer.speed ? null : [layer.pattern, w, h, mPerPx, shift, blurPx, n === 0, ...origin].join();
     let drawn;
     if (key !== null && still[n]?.key === key) drawn = still[n].drawn;
     else {
-      drawn = drawLayer(layer, n === 0, w, h, mPerPx, shift, blurPx / Math.sqrt(3), smearPx / 2);
+      drawn = drawLayer(layer, n === 0, w, h, mPerPx, shift, blurPx / Math.sqrt(3), smearPx / 2, origin);
       if (key !== null && drawn) drawn.planes = drawn.planes.map((p) => p.slice(0, drawn.cw * drawn.ch));
       still[n] = key === null ? null : { key, drawn };
     }
@@ -523,9 +531,10 @@ const exactMean = (i0, i1, gain, n0, n1, of) => clamp(Math.round((Math.fround(ex
 
 // The S1 stand-in's focus at lab time t_s: the nearest opaque layer under the AF point (its distance), or null when
 // nothing is there closer than infinity that the lens can focus on (nearer than the minimum focus distance). aspect:
-// the rendered frame's height over its width.
-export function focusAt(scene, t_s = 0, aspect = 2 / 3) {
-  const [fx, fy] = scene.af_point, px = new Float64Array(4);
+// the rendered frame's height over its width. window: renderFrame's; the AF point is a fraction of what it shows.
+export function focusAt(scene, t_s = 0, aspect = 2 / 3, window = null) {
+  const [fx, fy] = window === null ? scene.af_point : scene.af_point.map((c, i) => window.at[i] + (c - 0.5) * window.part);
+  const px = new Float64Array(4);
   for (const layer of [...scene.layers].reverse()) {
     const width = sensorOf(scene)[0] * layer.depth_m / scene.lens.focal_mm;      // the frame's width on this layer, m
     let X = (fx - 0.5) * width - (layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s);

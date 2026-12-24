@@ -50,8 +50,8 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { modeDial, pictureErase, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
-import { PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
+import { accelerometer, modeDial, pictureErase, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
+import { ACC_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
@@ -315,6 +315,36 @@ const POWER_LATER_FOUND = {
   E146: { handler: 0x50044C96, early: 0x50045ADE, late: 0x50045B84, a: 0xA32BFB58, c: 0xA32BFB59 },
   E147: { handler: 0x50044C15, early: 0x50045A13, late: 0x50045A40, a: 0xA32BFB58, c: 0xA32BFB59 },
 };
+// The accelerometer's module, PER_SLOPE and PER_ROTATE (acc; src/fw/facts.mjs accelerometer): E143's as the lab gives
+// them, E146's and E147's as they were given by hand before the rule (D: docs/hle-gaps/4.7.md 4.7.3), E148's as read by
+// hand (D: the probe 0x50043efa, channel 10, 4.4.18). None on a body whose image has no such probe
+const ACC_FOUND = {
+  E143: ACC_E143,
+  E146: { init: 0x5004999E, device: 0x500499A5, ptrs: [0x6298D750, 0x6298D754], main: 0x50049BB3, probed: 0x6298D7B0,
+    reg: { open: 0x5004E3F3, read: 0x5004E5D9, write: 0x5004E5EF, close: 0x5004E5CE },
+    dev: [6, 107], who_am_i: [0x0F, 0x6A], setup: [[0x10, 0x10], [0x0D, 0x01]], cycle_ms: 80,
+    copy: 0x50049EF2, correct: 0x5004A0CD, words: [0x6298D7CE, 0x6298D7D6], counter: 0x6034D9D4, refs: 0x6034D9B0, axes: 0x6034E2C4,
+    slope: { init: 0x500615E7, main: 0x50061652, get: 0x50061436 },
+    rotate: { init: 0x5005BB0E, main: 0x5005BC00, get: 0x5005BBD7, pose: 0xA32C64F8, index: 0xA32C64F4, publish: 0x50025153, event: 0x04020310 },
+    pool: { get: 0x5000314D, put: 0x50003157, bytes: 16512 } },
+  E147: { init: 0x50049416, device: 0x5004941D, ptrs: [0x6298D750, 0x6298D754], main: 0x50049640, probed: 0x6298D7B0,
+    reg: { open: 0x5004E19F, read: 0x5004E385, write: 0x5004E39B, close: 0x5004E37A },
+    dev: [6, 107], who_am_i: [0x0F, 0x70], setup: [[0x10, 0x03], [0x0D, 0x01]], cycle_ms: 30,
+    copy: 0x500499A1, correct: 0x50049B74, words: [0x6298D7CE, 0x6298D7D6], counter: 0x603579D4, refs: 0x603579B0, axes: 0x60357E74,
+    slope: { init: 0x5005C730, main: 0x5005C79B, get: 0x5005C57F },
+    rotate: { init: 0x50056CF8, main: 0x50056DEA, get: 0x50056DC1, pose: 0xA32C5690, index: 0xA32C568C, publish: 0x500250D2, event: 0x04020310 },
+    pool: { get: 0x50003136, put: 0x50003140, bytes: 16512 } },
+  E148: { init: 0x50043BA1, device: 0x50043BA8, ptrs: [0x61ED204C, 0x61ED2050], main: 0x50043DCB, probed: 0x61ED20AC,
+    reg: { open: 0x50047C39, read: 0x50047E1F, write: 0x50047E35, close: 0x50047E14 },
+    dev: [10, 107], who_am_i: [0x0F, 0x70], setup: [[0x10, 0x03], [0x0D, 0x01]], cycle_ms: 30,
+    copy: 0x50044126, correct: 0x500442F5, words: [0x61ED20CA, 0x61ED20D2], counter: 0x619E2634, refs: 0x619E2610, axes: 0x619E2944,
+    slope: { init: 0x50053F0F, main: 0x50053F7A, get: 0x50053D5E },
+    rotate: { init: 0x50051046, main: 0x50051138, get: 0x5005110F, pose: 0xA26CD1EC, index: 0xA26CD1E8, publish: 0x50025604, event: 0x04020310 },
+    pool: { get: 0x500028E6, put: 0x500028F0, bytes: 16448 } },
+  ...Object.fromEntries(['E134', 'E125', 'E145', 'E133', 'E130', 'E129', 'E132', 'E118', 'E122', 'E120'].map((m) => [m, undefined])),
+};
+// the bodies whose probe reads another sensor's or channel's (acc.dev, acc.who_am_i): the rule's, X
+const ACC_DEV = { E144: [10, 0x6A], E139: [9, 0x6A], E137: [10, 0x6A], E142: [9, 0x6A], E140: [10, 0x6A] };
 // The touch task's command queue (touch_task; src/fw/facts.mjs touchQueue): E143's as the lab gives it
 // (src/fw/facts.mjs TOUCH_TASK_QUEUE_E143: the flag its loop waits on at 0x501e3ef2, the queue it receives from at
 // 0x501e4053, bit 8 tested at 0x501e4038, D), E134's (0x50217e68, 0x50217eb2, D) and E130's, whose flag is not the
@@ -1701,11 +1731,12 @@ export function factsTests() {
   // where the rule reads the body's own REC version (src/fw/facts.mjs recFile, recFileQueue, recFileInline: fact
   // rec_file) and its S2 was seen to record so: E142's REC_FILE runs natively by recFileQueue, E130's and E133's,
   // which port through it, by recFileInline, E145's by recFileQueue's inlined form and E129's and E132's, which port
-  // through it, by recFileInline (docs/model-survey.md findings 123, 131 to 136, 156), and engine, the image engine's
+  // through it, by recFileInline (docs/model-survey.md findings 123, 131 to 136, 156), acc_native, given where the
+  // rule finds the accelerometer's probe and Level Adjust was seen to run (fact acc), and engine, the image engine's
   // job facts, read in each body's own firmware where they were checked (E137, host/dspjob.mjs)
   const OWN = new Set(['name', 'bin', 'version', 'res_block', 'rom_len', 'rom_sha256', 'image_base', 'res_len', 'res_sha256',
     'scpu_sha256', 'panels', 'card_fs', 'board', 'port_via', 'overrides', 'carry', 'checked', 'return_stubs', 'call_skips',
-    'vsync_alias_flags', 'ui_out', 'serv_main', 'res_nand', 'rec_native', 'engine', ...Object.keys(KNOBS)]);
+    'vsync_alias_flags', 'ui_out', 'serv_main', 'res_nand', 'rec_native', 'acc_native', 'engine', ...Object.keys(KNOBS)]);
   for (const [code, m] of Object.entries(MODELS)) {
     if (!m.port_via) continue;
     const open = Object.keys(MODELS[m.port_via]).filter((k) => !OWN.has(k) && !Object.hasOwn(m, k) && !Object.hasOwn(FACTS[code] ?? {}, k));
@@ -1938,6 +1969,17 @@ export function factsTests() {
     // the power-off's facts, where the rule reads them
     if (code in POWER_SEQ_FOUND && (code === 'E143' || PORTS[code])) ok(same(placed?.power?.off, POWER_SEQ_FOUND[code]), `${code}: power.off ${hx(placed?.power ?? placed)}, found ${hx(POWER_SEQ_FOUND[code])}`);
     if (code in POWER_SEQ_FOUND && (code === 'E143' || PORTS[code])) ok(same(placed?.power?.later, POWER_LATER_FOUND[code]), `${code}: power.later ${hx(placed?.power ?? placed)}, found ${hx(POWER_LATER_FOUND[code] ?? 'none')}`);
+    if (Object.hasOwn(ACC_FOUND, code) && (code === 'E143' || PORTS[code])) ok(same(placed?.acc, ACC_FOUND[code]), `${code}: acc ${hx(placed?.acc ?? placed)}, found ${hx(ACC_FOUND[code] ?? 'none')}`);
+    if (ACC_DEV[code] && PORTS[code]) ok(same([placed?.acc?.dev[0], placed?.acc?.who_am_i[1]], ACC_DEV[code]), `${code}: acc ${hx(placed?.acc ?? placed)}, want the probe's ${hx(ACC_DEV[code])}`);
+    // the rule finds none without the probe's WHO_AM_I read, and refuses a second probe
+    if (code === 'E148' && PORTS[code]) {
+      const at = 0x43EFA, kcb = PORTS[code][KCB0_E143] ?? KCB0_E143, no = img.slice(), two = img.slice();
+      no[at + 1] ^= 1;
+      two.copyWithin(two.length - 0x200, at, at + 0x40);
+      let said = '';
+      try { accelerometer(two, kcb); } catch (e) { said = e.message; }
+      ok(accelerometer(no, kcb) === undefined && /2 probes/.test(said), `E148: acc without a probe ${hx(accelerometer(no, kcb) ?? 'none')}, with two: ${said || 'taken'}`);
+    }
     if (LENS_TABLE_FOUND[code] && (code === 'E143' || PORTS[code])) ok(placed?.lens_record?.zoom_table === LENS_TABLE_FOUND[code], `${code}: lens_record ${hx(placed?.lens_record ?? placed)}, found ${LENS_TABLE_FOUND[code]}`);
     // the lens driver, and the port's places of E143's lens flags and LENS_EXEC's queue word (the map's, which S-LENS and
     // the camera application's module queues use) at the rule's

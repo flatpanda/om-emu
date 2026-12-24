@@ -175,7 +175,7 @@
   <div class="row"><span class="lbl">Tilt</span>
     <label class="note">roll <input type="range" id="tilt-roll" min="-45" max="45" step="1" value="0"> <output id="tilt-roll-v">0°</output></label>
     <label class="note">pitch <input type="range" id="tilt-pitch" min="-45" max="45" step="1" value="0"> <output id="tilt-pitch-v">0°</output></label>
-    <span class="note">the tilt input: the accelerometer's sample (S-ACCSAMPLE; E143, E146, E147), which the level gauge follows; which way each sign turns the camera is not known (A-ACC-3). All the way round with PER_ROTATE (the default, H-ROTINIT), which turns the gauge for portrait; within 45 degrees with rotate off</span></div>
+    <span class="note">the tilt input: the accelerometer's sample (S-ACCSAMPLE; E143, E146, E147, E148, E144, E139, E137, E142, E140), which the level gauge follows; which way each sign turns the camera is not known (A-ACC-3). All the way round with PER_ROTATE (the default, H-ROTINIT), which turns the gauge for portrait; within 45 degrees with rotate off</span></div>
   <p class="note">Take out and Put in are the card inputs (S-MEDIA: the card switch changes as a body's does, UI_IN decodes it
   and the firmware unmounts and mounts the card; E143). The list is the card's sectors read between the lab's steps with
   the independent FAT and exFAT readers (refs/fat.mjs, refs/exfat.mjs: refs/volume.mjs picks one by the card's boot

@@ -38,12 +38,13 @@ import { parseArgs } from './lib/args.mjs';
 import { eq } from './lib/eq.mjs';
 import { Player } from '../src/lab/player.mjs';
 import { PLAYER_PARSER } from '../scenarios/session_replay.mjs';
-import { MODEL, MODEL_INFO, A } from '../src/fw/model.mjs';
+import { MODEL, A } from '../src/fw/model.mjs';
 import { STATE_SHOOTING } from '../src/lab/play.mjs';
 import { words_to_rgb } from '../src/lab/display.mjs';
-import { bodyReading, sensorOf } from '../src/lab/acc.mjs';
+import { bodyReading, sensorOf, accOf } from '../src/lab/acc.mjs';
 import { show } from '../src/util/show.mjs';
 
+const ACC = accOf();   // this body's accelerometer
 // the readers the check calls natively (D): the raw and the corrected cache's accessors ({x, y, z} to a0, the counter
 // in d0); the data-object read 0x500417da (E143) and the user pose kinds x, y, z, temperature (0x4eba.. , index =
 // pose) that Level Adjust's Adjust writes
@@ -123,7 +124,7 @@ function gauge_pixels(s, boxes) { s.wait(200); return frame_pixels(s, boxes); }
 function l1() {
   const g = new Group('L1 probe');
   withPlayer(null, (pl, s, lab) => {
-    const f = MODEL_INFO.acc, acc = s.acc;
+    const f = ACC, acc = s.acc;
     g.eq('S-ACCREG: the probe\'s accesses', acc.reg_log, [['open', ...f.dev], ['read', ...f.who_am_i], ...f.setup.map(([k, v]) => ['write', k, v]), ['close', f.dev[0]]]);
     g.eq('the probe\'s success halfword', [...lab.sim.read(f.probed, 2)], [1, 0]);
     g.true('ACC_MAIN waits in its cycle', lab.nk.timed_waiters().includes(acc.main_tid), show(lab.nk.timed_waiters()));
@@ -145,7 +146,7 @@ function l2(mutant = null) {
     const [, c0] = cache(lab, 'raw');
     s.wait(1000);
     const [raw, c1] = cache(lab, 'raw'), [corrected, c2] = cache(lab, 'corrected');
-    const [lo, hi] = COUNTS[MODEL_INFO.acc.cycle_ms ?? 80];
+    const [lo, hi] = COUNTS[ACC.cycle_ms ?? 80];
     g.true(`the counter moves once per ACC_MAIN cycle over 1 s (${lo} to ${hi})`, c1 - c0 >= lo && c1 - c0 <= hi, `${c0} -> ${c1}`);
     g.eq('the raw cache is the level sample', raw, [0, -16384, 0]);
     g.eq('the corrected cache equals the raw one (blank factory data)', [corrected, c2], [raw, c1]);
@@ -200,7 +201,7 @@ function l4(mutant = null) {
       if (back === null && s.gui_busy() === null) back = Math.round((lab.lab_time() - t0) / 1e6);
     }
     g.true('the GUI is at its message receive again', s.gui_busy() === null, s.gui_busy() ?? '');
-    const cycle = MODEL_INFO.acc.cycle_ms ?? 80;     // the sampling waits for 12 counter moves: more than 10 cycles
+    const cycle = ACC.cycle_ms ?? 80;     // the sampling waits for 12 counter moves: more than 10 cycles
     g.true(`it is back within 2 s, after the sampling's 12 samples (more than 10 of ACC_MAIN's ${cycle} ms cycles)`, back !== null && back > 10 * cycle && back < 2000, `back at ${back} ms`);
     g.eq('the GUI is back on the shooting screen', lab.state(), STATE_SHOOTING);
     const user = USER_POSE.map((k) => (lab.call(STORE_READ, { d0: k, d1: 0, a0: 0 }, null, null, 20000).d0 << 16) >> 16);
@@ -218,7 +219,7 @@ function r1(mutant = null) {
     g.true('--rotate off: a tilt of 50 degrees is refused (A-ACC-2)', refused !== null && /A-ACC-2/.test(refused), show(refused));
   }, { rotate: 'off' });
   withPlayer(mutant, (pl, s, lab) => {
-    const r = MODEL_INFO.acc.rotate, events = [];
+    const r = ACC.rotate, events = [];
     lab.observe(r.publish, (l, regs) => { if ((regs.d0 >>> 0) === r.event) events.push(l.sim.u32(r.index)); }, 'obs-rotate-event');
     g.true('H-ROTINIT is listed', pl.stand_ins_in_use().includes('H-ROTINIT'));
     g.eq('the start: level, index 1, EXIF 1', s.acc.status().rotation, { pose: 0, index: 1, exif: 1 });
@@ -280,7 +281,7 @@ function runGroup(name, mutant = null) {
 function main(argv) {
   const a = parseArgs('check_level.mjs', argv, [{ opt: '--mutants', type: 'flag' }, { opt: '--only', type: 'str' }]);
   const t0 = performance.now(), secs = () => Math.round((performance.now() - t0) / 1000);
-  if (!MODEL_INFO.acc || !READERS[MODEL]) a.error(`${MODEL}: no accelerometer in the lab (src/fw/models.mjs acc) or no readers here`);
+  if (!ACC || !READERS[MODEL]) a.error(`${MODEL}: no accelerometer in the lab (src/fw/models.mjs acc_native) or no readers here`);
   const names = a.only ? a.only.split(',') : DEFAULT;
   const unknown = names.filter((n) => !Object.hasOwn(GROUPS, n));
   // the default groups only, as before R1 and R2 (the header lists those)

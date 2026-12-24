@@ -12,7 +12,7 @@ import { SET_INPUTS } from '../dev/scpu.mjs';
 import { PLUG, UNPLUG, EDID, W_EDID_LEN, W_CABLE, W_DDC_READS, W_SCDC_WRITES } from '../dev/hdmi.mjs';
 import { sinkEdid } from './edid.mjs';
 import { HdmiView } from './hdmilv.mjs';
-import { Accelerometer } from './acc.mjs';
+import { Accelerometer, accOf } from './acc.mjs';
 import { Storage, STORAGE, SECOND } from './storage.mjs';
 import { SdCard, cardSectors } from './sdcard.mjs';
 import { NativeLens, lockLens } from './lens.mjs';
@@ -371,8 +371,8 @@ export const TILT_MS = 250;
 // turns the orientation changed 40 to 160 ms after the input and the gauge's body followed 50 to 230 ms after it; a
 // 250 ms wait once read the old body)
 export const ROTATE_TILT_MS = 500;
-// --rotate's value (off, on, auto; absent: auto) as whether PER_ROTATE runs: auto on a body whose fact acc gives rotate
-export const rotateOn = (v) => { const r = v ?? 'auto'; return r === 'on' || (r === 'auto' && !!MODEL_INFO.acc?.rotate); };
+// --rotate's value (off, on, auto; absent: auto) as whether PER_ROTATE runs: auto on a body with acc_native
+export const rotateOn = (v) => { const r = v ?? 'auto'; return r === 'on' || (r === 'auto' && !!accOf()?.rotate); };
 // a card input's wait (src/lab/media.mjs S-MEDIA, src/lab/storage.mjs): the card's change runs in the step (the
 // insertion's requests take about 0.8 s of lab time, logsec's 740 ms wait after the card switch's change included,
 // X), then CARD_MS more for the application's redraw
@@ -1269,9 +1269,9 @@ export class PlayLab extends N.NavLab {
     this.hook(HLE.MALLOC, (h, r) => this._s_malloc(h, r), 'S-HEAP malloc');
     this.hook(HLE.FREE, (h, r) => this._s_free(h, r), 'S-HEAP free');
     // the heap's block get and release of one pool, which code calls without malloc (Level Adjust's sampling loop,
-    // MODEL_INFO.heap_pool): from S-HEAP as well, since the pool's memory is S-HEAP's (X: natively the get hands out the
+    // src/lab/acc.mjs accOf): from S-HEAP as well, since the pool's memory is S-HEAP's (X: natively the get hands out the
     // pool's first block, which S-HEAP has already given out)
-    const pool = MODEL_INFO.heap_pool;
+    const pool = accOf()?.pool;
     if (pool) {
       this.hook(pool.get, (h, r) => this._s_malloc(h, { ...r, d0: pool.bytes }, r), 'S-HEAP pool get');
       this.hook(pool.put, (h, r) => this._s_free(h, r), 'S-HEAP pool release');
@@ -1693,12 +1693,12 @@ export class PlaySession extends N.NavSession {
       env = { ...env, machine: { ...(env.machine ?? {}), hdmi: true } };
       k.hdmi = true;
     }
-    // PER_ROTATE natively (a body whose fact acc gives rotate: E143, E146, E147; src/lab/acc.mjs H-ROTINIT). auto, the
+    // PER_ROTATE natively (a body with acc_native; src/lab/acc.mjs H-ROTINIT). auto, the
     // default since 2026-11-23, is on for those bodies and off for the others; off keeps the orientation at 0
     // (A-ACC-2's range)
     const rotate = opts.rotate ?? 'auto';
     if (!['off', 'on', 'auto'].includes(rotate)) throw new ValueError(`rotate ${show(rotate)}: off, on or auto`);
-    if (rotate === 'on' && !MODEL_INFO.acc?.rotate) throw new ValueError(`--rotate on: ${MODEL} has no PER_ROTATE in the lab (src/fw/models.mjs acc.rotate)`);
+    if (rotate === 'on' && !accOf()?.rotate) throw new ValueError(`--rotate on: ${MODEL} has no PER_ROTATE in the lab (src/fw/models.mjs acc_native)`);
     // CPU 2 natively (--cpu2 auto|stand-in|native; native E143's default, and E146's and E147's since 2026-12-05,
     // docs/hle-gaps/4.1.md 4.1.34, 4.1.41; src/lab/cpu2.mjs, src/core/cores.mjs): the machine gets a second core; auto
     // (the default) is native on E143_FAMILY and stand-in elsewhere. The data-cache model (--strict cache,
@@ -1911,7 +1911,7 @@ export class PlaySession extends N.NavSession {
     this.cpu1 = null;              // --cpu1 native (cpu1.mjs): CPU 1 on a further core, from the bring-up on
     // the session's sound for the host (audio.mjs): only where the host plays it (env.onAudio, the players' pages)
     this.audio = typeof env.onAudio === 'function' ? new AudioOut() : null;
-    this.acc = null;               // the accelerometer (acc.mjs) on a body that gives it (models.mjs acc)
+    this.acc = null;               // the accelerometer (acc.mjs) on a body that runs it (models.mjs acc_native)
     this.storage = null;           // the card and the file system (storage.mjs) on a body that runs them (models.mjs card_fs)
     this.resnand = null;           // H-RESINIT, S-RESNAND (resnand.mjs) on a body that gives res_nand, with the host's NAND
     this.ioexp = null;             // S-IOEXP and the power manager (power.mjs) on a body that gives power_native (IO
@@ -2154,7 +2154,7 @@ export class PlaySession extends N.NavSession {
     if (this.cpu3_native) this.cpu3_bring_up();          // --cpu3 native: core 3 the same, after core 2
     if (this.cpu1_native) this.cpu1_bring_up();          // --cpu1 native: core 1 the same, after cores 2 and 3
     if (o.mutant !== 'no-aeinit') this.aeinit_bring_up();   // without it the interpolation's div fault comes back
-    if (MODEL_INFO.acc) this.acc_bring_up();
+    if (accOf()) this.acc_bring_up();
     if (MODEL_INFO.ui_out) this.ui_out_bring_up();         // before the file layer (E134) and the application (E143)
     // H-SERVSTART, as USTART3 before FILECLBK (3_e, 3_o); the mutant no-servstart leaves it out (camapp 3's fifth shot stops)
     if (MODEL_INFO.serv_main && o.mutant !== 'no-servstart') this.serv_bring_up();
@@ -2925,7 +2925,7 @@ export class PlaySession extends N.NavSession {
   // application's start, X); with PER_ROTATE (--rotate auto or on) also its init (H-ROTINIT); the settle runs ACC_MAIN's probe, whose
   // accesses are then checked
   acc_bring_up() {
-    this.acc = new Accelerometer(this.lab, MODEL_INFO.acc, this.opts.mutant, rotateOn(this.opts.rotate));
+    this.acc = new Accelerometer(this.lab, accOf(), this.opts.mutant, rotateOn(this.opts.rotate));
     this.acc.bring_up();
     this.settle('H-ACCINIT');
     const why = this.acc.probe_problem();
@@ -3714,7 +3714,7 @@ export class PlaySession extends N.NavSession {
   // its next cycle; the step waits TILT_MS of lab time (ROTATE_TILT_MS with --rotate on) and records the sample, the
   // orientation with --rotate on and what the gauge's getter reads then
   tilt_input(roll, pitch) {
-    if (this.acc === null) throw new ValueError(`tilt: ${MODEL} has no accelerometer in the lab (src/fw/models.mjs acc)`);
+    if (this.acc === null) throw new ValueError(`tilt: ${MODEL} has no accelerometer in the lab (src/fw/models.mjs acc_native)`);
     this.acc.set(roll, pitch);
     const lab = this.lab, tag = `tilt ${roll} ${pitch}`;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);

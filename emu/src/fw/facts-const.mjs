@@ -56,6 +56,15 @@ export const POWER_OFF_E143 = {
 };
 export const POWER_OFF_LIB = { ioexp_write: 1, ioexp_held: 2 };
 export const POWER_LATER_E143 = { handler: 0x5004408F, early: 0x50044ED7, late: 0x50044F7D, a: 0xA32BFB58, c: 0xA32BFB59 };
+export const ACC_E143 = {
+  init: 0x50048CAD, device: 0x50048CB4, ptrs: [0x62963F58, 0x62963F5C], main: 0x50048EC2, probed: 0x62963FB8,
+  reg: { open: 0x5004C971, read: 0x5004CB57, write: 0x5004CB6D, close: 0x5004CB4C },
+  dev: [6, 107], who_am_i: [0x0F, 0x6A], setup: [[0x10, 0x10], [0x0D, 0x01]], cycle_ms: 80,
+  copy: 0x50049201, correct: 0x500493DC, words: [0x62963FD6, 0x62963FDE], counter: 0x6034D9D4, refs: 0x6034D9B0, axes: 0x6034E170,
+  slope: { init: 0x5005FB31, main: 0x5005FB9C, get: 0x5005F982 },
+  rotate: { init: 0x5005A08C, main: 0x5005A17E, get: 0x5005A155, pose: 0xA32C64F8, index: 0xA32C64F4, publish: 0x50025088, event: 0x04020310 },
+  pool: { get: 0x5000314C, put: 0x50003156, bytes: 16512 },
+};
 export const TOUCH_INIT_E143 = 0x501E3DCA, TOUCH_TASK_E143 = 0x501E3EAC, TOUCH_TASK_ID_E143 = 0x60042DCC, OLYTAST_E143 = 0x5002C546;
 export const OLYEVWT_E143 = 0x5002BDD8, TP_FLAG_E143 = 0x6004306C;
 export const OLYTASS_E143 = 0x5002C6E5;

@@ -1540,6 +1540,17 @@ if (take("accelerometer")) {
   [...au.bad, ...runs.flatMap(([n, r]) => (r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `${n}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += au.bad.length + runs.filter(([, r]) => r.status !== 0).length;
 }
+// Level Adjust and the gauge on the bodies check_level does not know (test_acc.mjs accSession, docs/hle-gaps/4.4.md
+// 4.4.18), each in a process of its own
+if (take("the accelerometer on the other bodies")) {
+  const runs = await Promise.all(['E148', 'E144', 'E139', 'E137', 'E142', 'E140'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_acc.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  console.log(`the accelerometer on the other bodies: ${runs.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  runs.filter(([, rc]) => rc !== 0).forEach(([m, , lines]) => lines.forEach((l) => console.log('  ', `${m}: ${l.trim()}`)));
+  bad += runs.filter(([, rc]) => rc !== 0).length;
+}
 // the picture's orientation tag (test_orient.mjs): the tilt token, the sites on E143, E146 and E147 by their bytes,
 // then S2 in portrait with the default --rotate (PER_ROTATE) and the control with --rotate off on E143 here, E146 and
 // E147 each in a process of its own

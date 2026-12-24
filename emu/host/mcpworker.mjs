@@ -3,20 +3,22 @@
 // while a step runs. Every message in is {id, cmd, args}, every message out {id, ok, result | error}.
 // The camera is driven through the session's tokens only. What is read beside them: the Player's status document and
 // panel list, and the texts the firmware draws, by an observer at DrawText (src/lab/text.mjs), which changes nothing.
-// Node-only (host/).
+// At a breakpoint the calls after it are served inside the held step (atStop below). Node-only (host/).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parentPort } from 'node:worker_threads';
+import { parentPort, workerData } from 'node:worker_threads';
 import { openSession, parseToken } from './session.mjs';
 import { provision } from './firmware.mjs';
 import { nvramDefault } from './nvram.mjs';
+import { PortQueue } from './portqueue.mjs';
 import { settingNames } from './setnames.mjs';
 import { MODEL, MODEL_INFO, ON_LAB_MODEL, isUnmapped } from '../src/fw/model.mjs';
 import { PORTS } from '../src/fw/ports.mjs';
 import { CONTROLS } from '../src/lab/play.mjs';
 import { BODY_ALIASES, BODY_CONTROLS } from '../src/lab/playui.mjs';
 import { DRAW_TEXT } from '../src/lab/text.mjs';
+import { notationOf } from '../src/debug/live.mjs';
 import { addr } from '../src/debug/protocol.mjs';
 import { hex8 } from '../src/util/hex.mjs';
 
@@ -45,6 +47,11 @@ function watchText() {
   }, 'obs-mcp-text');
 }
 
+// the debug stop the firmware is held at, its pc as it is now (om_debug step moves it)
+function paused() {
+  const { stop } = debugOp('state');
+  return { kind: stop.stop, pc: hex8(notationOf(Number(stop.regs.pc))), step: held.step, token: held.token, ...(held.stopped.watch ? { watch: held.stopped.watch } : {}), ...(stop.hook ? { hook: stop.hook } : {}) };
+}
 function status() {
   if (!sess) return { running: false };
   const pl = sess.player, st = pl?.status_doc ?? {}, lab = pl?.session?.lab ?? null, sum = sess.summary();
@@ -52,7 +59,7 @@ function status() {
     running: true, model: MODEL, name: MODEL_INFO.name, phase: pl?.phase ?? null, stopped: sess.stopped(), gui: lab ? st.gui_name ?? null : null,
     device: st.device ?? null, lab_ns: lab?.lab_time() ?? null, frame: pl?.frame?.[3] ?? null,
     panels: lab ? lab.panels.slice(-PANELS_MAX).map(([, p]) => p) : [], drawn_text: lab ? [...texts.keys()] : [],
-    nvram: st.nvram ?? null, patch: sum.patch, errors: sum.errors,
+    ...(held ? { paused: paused() } : {}), nvram: st.nvram ?? null, patch: sum.patch, errors: sum.errors,
   };
 }
 
@@ -68,7 +75,7 @@ async function start(a) {
   // no download here, as bin/session.mjs
   if (await provision('mcp.mjs', { make: false })) throw new Error(`${MODEL}'s firmware is not here: node emu/bin/fetch-fw.mjs --model ${MODEL}`);
   const notes = [];
-  sess = await openSession({ model: MODEL, goOn: true, say: (line) => notes.push(line),
+  sess = await openSession({ model: MODEL, goOn: true, atStop, say: (line) => notes.push(line),
     nvram: a.nvram === 'default' ? nvramDefault(MODEL) : a.nvram ?? 'off',
     ...(a.patch ? { patch: a.patch } : {}), ...(a.main ? { main: a.main } : {}), ...(a.card ? { card: a.card } : {}),
     ...(a.card_put ? { cardPut: a.card_put } : {}), ...(a.device ? { device: a.device } : {}), ...(a.lang ? { lang: a.lang } : {}),
@@ -81,24 +88,66 @@ async function start(a) {
   return { ok, status: status(), notes, ...(ok && a.screenshot ? { screenshot: screenshot() } : {}) };
 }
 
-// the tokens in order until one fails; what stops them (a refused token, a failed expect, a lab error) is in the result,
-// and the next call goes on from there (openSession's goOn)
-function step(a) {
+// om_step. The batch: the call whose tokens run now, answered when they are done, when one fails (openSession's goOn: the
+// next call goes on from there) or when the firmware meets a breakpoint. The live debug route then holds the firmware
+// inside the tick of that token (src/debug/live.mjs stopped(); openSession's atStop), so this thread stays in here:
+// atStop answers the call, takes the next ones off the port as they come (PortQueue, which blocks) and serves them at
+// the stop, until one's tokens reach resume. The tokens after that resume run where the held one was started.
+let batch = null, held = null, closing = null;
+const reply = (id, f) => {
+  let m;
+  try { m = { id, ok: true, result: f() }; } catch (e) { m = { id, ok: false, error: e?.message ?? String(e) }; }
+  parentPort.postMessage(m);
+};
+function begin(id, a) {
   need();
   for (const t of a.tokens) parseToken(t);       // the grammar first: a mistyped token runs nothing
-  const steps = [];
-  let error = null, i = 0;
-  while (error === null && i < a.tokens.length) {
-    const t = a.tokens[i++];
+  batch = { id, a, i: 0, steps: [], error: null };
+}
+function record(rec) {
+  batch.steps.push(rec);
+  watchText();
+  if (!rec.ok) batch.error = `step ${rec.step} (${rec.token}): ${rec.error}`;
+}
+// the batch's tokens; true at a resume with the firmware held
+function runBatch() {
+  while (batch && batch.error === null && batch.i < batch.a.tokens.length) {
+    const t = batch.a.tokens[batch.i++];
+    if (t === 'resume' && held) return true;
     try {
-      const rec = sess.step(t);
-      steps.push(rec);
-      watchText();
-      if (!rec.ok) error = `step ${rec.step} (${rec.token}): ${rec.error}`;
-    } catch (e) { error = `${t}: ${e.message}`; }      // a usage error, such as a control the model does not have
+      const rec = sess.step(t);                  // a stop in here answers this batch; the record is then the later resume's
+      if (closing !== null) return false;
+      record(rec);
+    } catch (e) {
+      if (!batch) throw e;
+      batch.error = `${t}: ${e.message}`;         // a usage error, such as a control the model does not have
+    }
   }
+  return false;
+}
+function finish() {
+  const { id, a, i, steps } = batch;
+  let { error } = batch;
+  batch = null;
   if (error && sess.stopped()) error += '; the camera has stopped: a restart token starts it again, or om_start another';
-  return { ok: error === null, ...(error ? { error, not_run: a.tokens.slice(i) } : {}), steps, status: status(), ...(a.screenshot && !error ? { screenshot: screenshot() } : {}) };
+  const left = a.tokens.slice(i);
+  reply(id, () => ({ ok: error === null, ...(error ? { error } : {}), ...(left.length ? { not_run: left } : {}), steps, status: status(), ...(a.screenshot && !error ? { screenshot: screenshot() } : {}) }));
+}
+function atStop(rec) {
+  held = rec;
+  try {
+    record(rec);
+    finish();
+    for (;;) {
+      const m = queue.get(3600);
+      if (m === null) continue;
+      if (m.cmd === 'stop') { closing = m.id; return null; }
+      if (m.cmd !== 'step') { reply(m.id, () => COMMANDS[m.cmd](m.args)); continue; }
+      try { begin(m.id, m.args); } catch (e) { reply(m.id, () => { throw e; }); continue; }
+      if (runBatch()) return 'resume';
+      finish();
+    }
+  } finally { held = null; }
 }
 
 // the wired controls by the ids the tokens take, with the body's own names and aliases for them (E118's fn2 is exp)
@@ -160,6 +209,15 @@ function port(a) {
   }) };
 }
 
+// the live route's and the protocol's ops, but those the session's own tokens do (they keep what is armed over a restart)
+const BY_TOKEN = { break: 'break:PC', breakpoints: 'break:', watch: 'break:mem: or trace:mem:', watchpoints: 'break:mem:', probe: 'trace:PC', hits: 'trace:PC', watchLog: 'trace:mem:', detach: 'break:off and trace:off',
+  cont: 'resume', resume: 'resume', halt: 'break:PC', call: 'call:FN', read: 'read:ADDR:LEN', write: 'write:ADDR=HEX', setting: 'setting:ID' };
+function debug(a) {
+  if (Object.hasOwn(BY_TOKEN, a.op)) throw new Error(`${a.op}: use om_step's token ${BY_TOKEN[a.op]}`);
+  const r = debugOp(a.op, a.args);
+  return { ...(r.regs?.pc ? { pc: hex8(notationOf(Number(r.regs.pc))) } : {}), ...r };      // pc in the disassembly's notation, regs as run
+}
+
 function stop() {
   const sum = sess?.close() ?? null;
   sess = null;
@@ -167,10 +225,15 @@ function stop() {
   return { stopped: true, ...(sum ? { ok: sum.ok, errors: sum.errors, steps: sum.steps, nvram: sum.nvram, card: sum.card_file } : {}) };
 }
 
-const COMMANDS = { start, step, keys, setting, mem, port, stop, status: () => ({ ...status(), ...(sess ? { stand_ins: sess.summary().stand_ins } : {}) }), screenshot: (a) => screenshot(a.file) };
+const COMMANDS = { start, keys, setting, mem, port, debug, stop, status: () => ({ ...status(), ...(sess ? { stand_ins: sess.summary().stand_ins } : {}) }), screenshot: (a) => screenshot(a.file) };
+const queue = new PortQueue(parentPort, workerData.flags, (m) => m);
 parentPort.on('message', async ({ id, cmd, args }) => {
   try {
-    parentPort.postMessage({ id, ok: true, result: await COMMANDS[cmd](args) });
-  } catch (e) { parentPort.postMessage({ id, ok: false, error: e?.message ?? String(e) }); }
+    if (cmd !== 'step') { parentPort.postMessage({ id, ok: true, result: await COMMANDS[cmd](args) }); return; }
+    begin(id, args);
+    runBatch();
+    if (closing === null) finish();
+    else { const c = closing; closing = null; reply(c, stop); }
+  } catch (e) { parentPort.postMessage({ id: batch?.id ?? id, ok: false, error: e?.message ?? String(e) }); batch = null; }
 });
 parentPort.postMessage({ ready: true });

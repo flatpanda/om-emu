@@ -34,6 +34,7 @@ the server's rights: the card, settings and picture files a call names, and the 
 | `om_keys` | the keys, dials and switches of the running model, with the body's own names for them |
 | `om_setting` | reads a setting by id or name, writes it with `value`, or lists those whose name holds `query` |
 | `om_mem` | reads `length` bytes at `address`, or writes `hex` there |
+| `om_debug` | registers, single steps, stack, tasks and the live debug route's other ops |
 | `om_port` | the running model's address for each E143 address the lab uses |
 | `om_stop` | closes the camera and writes its card and settings files |
 
@@ -68,4 +69,24 @@ What to know when reading the answers:
 - **A write is yours, not the firmware's.** `om_setting` with a `value` skips the checks of the camera's menus, and
   `om_mem` with `hex` changes memory under the running firmware: what the camera does afterwards may be something it
   never does. The names of settings are read from the model's `.BIN`; without it, use the ids.
-- `break:` needs its following tokens in the same script, so it is refused here; `trace:` works.
+
+## The debugger
+
+A breakpoint is a token, and the call that meets it returns with the firmware held there (`status.paused`). It stays
+held between the calls, for as long as you like, until a `resume`:
+
+1. `om_step` with `["break:0x510a568c", "menu"]`: arms it and presses MENU. The answer's last step has `stopped` with the
+   registers; tokens after it are in `not_run`.
+2. Look: `om_debug` for the registers (`regs`), single steps (`step`, with `{"n": 4}`), the `stack` and the `tasks`;
+   `om_mem`, `om_setting` and `om_screenshot`. `om_step` takes the tokens that need no time to pass (`read:`, `call:`,
+   `expect:`, `trace:`, `break:`), and refuses a key.
+3. `om_step` with `["resume"]` runs to the next stop or to the end of the step that was held; `["break:off", "resume"]`
+   runs on without stops.
+
+`break:mem:ADDR:LEN:w` stops at a write to memory, and `trace:PC` or `trace:mem:ADDR:LEN` records the hits in the later
+steps without stopping. What is armed stays armed over a `restart`. The ops of `om_debug` are the live debug route's
+(`emu/README.md`, "The debug API"), and their fields go in `args`. Its `disasm` needs `tools/mn10300-objdump`.
+
+A code address is taken in the disassembly's notation (`0x5.......`) or as run, and comes back in the notation as `pc`; in
+`regs` it is as run. A single step does not run at an address that a hook of the lab holds (`harness` is true, `hook`
+names it): `resume` from there.

@@ -22,7 +22,9 @@
 //                   --out it cannot make and a shot it cannot write exit 1 with the reason on one line, a control the
 //                   model lacks is a usage error; main_dial:+1 and sub_dial:-1 each run and change the frame; the
 //                   module API's input(): a harness token (SET:) and a call sent through it are listed in the summary
-//                   (harness_inputs, calls, via 'input'), a read and a call that fails (over its budget) are not. E147
+//                   (harness_inputs, calls, via 'input'), a read and a call that fails (over its budget) are not;
+//                   switch:power=0 and power end the session as power:off does, a key after them fails; --frame-errors: a
+//                   refused composite is counted and the shot of the older frame marked; with fail both fail. E147
 //                   (bin/test.mjs runs it in a child with OM_EMU_MODEL=E147): a synthetic om3-patch-2 file the test
 //                   writes (16 bytes of the main block's 0xFF padding at 0x107f00, in the tail of the reset head's
 //                   first copy, loaded, never run) as --patch: the patched and audit start lines, S-SECLOADED and
@@ -323,6 +325,43 @@ async function e143({ ok }, { T, newCard, step, sameFile, hello }) {
     `E143 input(): a harness token listed: ${JSON.stringify(set.record ?? set).slice(0, 160)} | ${JSON.stringify(ms.harness_inputs)}`);
   ok(rd.debug?.ok === true && over.debug?.ok === false && JSON.stringify(ms.calls) === '[{"step":2,"fn":"0x503c49ab","via":"input"}]' && ms.pokes.length === 0,
     `E143 input(): the call listed, the read and the failed call not: ${JSON.stringify(ms.calls)} ${JSON.stringify(ms.pokes)} | ${JSON.stringify(over.debug).slice(0, 160)}`);
+  await refusedFrames({ ok }, T, openSession);
+}
+
+// --frame-errors: a composite of the display that is refused (here by the test, in the session's frame()) is counted in
+// its step's record with its error, and in the summary, and a shot of the older frame is marked (report, the default);
+// under fail both steps fail. Controls: the same steps without a refusal carry no field of it, and a shot after the next
+// drawn frame is not marked
+async function refusedFrames({ ok }, T, openSession) {
+  const { PlayError } = await import('../src/lab/play.mjs');
+  const WHY = 'composite FIELD_MODE: ["the test\'s"]';
+  const fields = (r) => ['frames_refused', 'frame_error', 'stale'].filter((k) => k in r);
+  for (const policy of ['fail', 'report']) {
+    const m = await openSession({ model: 'E143', out: T(`refused-${policy}`), ...(policy === 'fail' ? { frameErrors: 'fail' } : {}) });     // report: the default
+    const clean = m.run(['wait:1500', 'info', 'shot:a.png']);
+    ok(m.first.ok && clean.length === 3 && [m.first, ...clean].every((x) => x.ok && !fields(x).length) && JSON.stringify(m.summary().frame_errors) === `{"policy":"${policy}","refused":0,"first":null,"stale_shots":[]}`,
+      `E143 --frame-errors ${policy}, no refusal: ${JSON.stringify(clean).slice(0, 300)} ${JSON.stringify(m.summary().frame_errors)}`);
+    const s = m.player.session;
+    if (!s) { ok(false, `E143 --frame-errors ${policy}: no session`); m.close(); continue; }
+    s.frame = () => { throw new PlayError(WHY); };
+    const r = m.step('info'), shot = m.step('shot:b.png');
+    ok(r.frames_refused >= 1 && r.frame_error === WHY && r.frame === clean[2].frame, `E143 --frame-errors ${policy}, the refused step: ${JSON.stringify(r)}`);
+    if (policy === 'fail') {
+      const sum = m.close();
+      ok(!r.ok && r.error.includes(`refused, the frame is an older one: ${WHY}; --frame-errors report only reports them`) && !shot.ok && !sum.ok && sum.failed.step === r.step && sum.frame_errors.refused === r.frames_refused,
+        `E143 a refused composite fails its step: ${JSON.stringify(r).slice(0, 300)} ${JSON.stringify(sum.failed)}`);
+      continue;
+    }
+    ok(r.ok && shot.ok && shot.stale === WHY && shot.sha16 === undefined && fs.readFileSync(T('refused-report', 'b.png')).equals(fs.readFileSync(T('refused-report', 'a.png'))), `E143 --frame-errors report, a shot of the older frame: ${JSON.stringify(shot)}`);
+    // a refusal the same step's next composite makes good: counted, its error said, and the frame a new one
+    delete s.frame;
+    let once = 1;
+    s.frame = function (...a) { if (once-- > 0) throw new PlayError(WHY); delete this.frame; return this.frame(...a); };
+    const t = m.step('info'), good = m.step('shot:c.png'), sum = m.close();
+    ok(t.ok && t.frames_refused === 1 && t.frame_error === WHY && t.frame !== r.frame && good.ok && !fields(good).length, `E143 --frame-errors report, one refusal inside a step: ${JSON.stringify(t)} ${JSON.stringify(good)}`);
+    ok(sum.ok && sum.frame_errors.refused === r.frames_refused + 1 && sum.frame_errors.first?.step === r.step && sum.frame_errors.first.error === WHY && JSON.stringify(sum.frame_errors.stale_shots) === JSON.stringify([{ step: shot.step, file: T('refused-report', 'b.png') }]),
+      `E143 --frame-errors report, the summary: ${JSON.stringify(sum.frame_errors)}`);
+  }
 }
 
 async function e147({ ok }, { T, newCard, step, sameFile, hello }) {

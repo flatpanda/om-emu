@@ -128,7 +128,7 @@ export async function toolsUnits() {
   dbg.close();
 
   // bin/session.mjs's usage errors (exit 2 before any lab)
-  for (const [args, re] of [[['--a15', 'x'], /--a15/], [['--device', 'lcd'], /--device/], [['--osd-errors', 'x'], /--osd-errors/], [['dump:0x10:0:a.bin'], /the length "0"/], [['break:0x10:stack=2'], /stack=N is trace's/]]) {
+  for (const [args, re] of [[['--a15', 'x'], /--a15/], [['--device', 'lcd'], /--device/], [['--osd-errors', 'x'], /--osd-errors/], [['--frame-errors', 'x'], /--frame-errors/], [['dump:0x10:0:a.bin'], /the length "0"/], [['break:0x10:stack=2'], /stack=N is trace's/]]) {
     const r = spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8' });
     ok(r.status === 2 && re.test(r.stderr) && !r.stdout, `${args.join(' ')}: exit ${r.status} ${r.stderr.slice(0, 160)}`);
   }

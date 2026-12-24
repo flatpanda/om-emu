@@ -475,6 +475,7 @@ export class Player {
     this.out = a.out;
     this.slices = 0;
     this.frame_error = null;
+    this.frames_refused = { count: 0, first: null };      // the composites refused since take_frames_refused()
     this.input_error = null;
     this.idle_taken = new Map();
     this.trim_keep = a.x_trim_keep || 2000;
@@ -902,6 +903,8 @@ export class Player {
       if (!(e instanceof PlayError)) throw e;
       this.blink_published = s.hilight_blink?.() ?? null;
       this.frame_error = cut(e.message, 600);
+      this.frames_refused.count += 1;
+      this.frames_refused.first ??= this.frame_error;
       return null;
     }
     this.frame_error = null;
@@ -913,6 +916,13 @@ export class Player {
     if (this.env.onFrame) this.env.onFrame(w, h, pixels, { seq: this.frame_seq, device: s.device, lab_ns: this.frame[2], sha16: sha });
     this.box.notifyAll();
     return sha;
+  }
+  // The composites publish_frame() was refused since the last call: {count, first: the first one's error, or null}. One
+  // may be refused and the next drawn, which frame_error, the last one's, does not show
+  take_frames_refused() {
+    const r = this.frames_refused;
+    this.frames_refused = { count: 0, first: null };
+    return r;
   }
   // The session's sound since the last call (src/lab/audio.mjs), numbered and handed to the host in one batch: after
   // every tick and as a session closes. Nothing to do (no host that plays sound, or nothing emitted) costs one test.

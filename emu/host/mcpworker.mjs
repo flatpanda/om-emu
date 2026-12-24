@@ -68,7 +68,8 @@ function screenshot(file) {
   const target = file ? path.resolve(file) : path.join(tmp, 'frame.png');
   const rec = need().step(`shot:${target}`);
   if (!rec.ok) throw new Error(rec.error);
-  return { ...(file ? { file: target } : {}), size: rec.size, device: rec.device, source: rec.source, gui: rec.gui, png: fs.readFileSync(target).toString('base64') };
+  // stale: an older frame, the display's composite was refused (openSession's frameErrors)
+  return { ...(rec.stale ? { stale: rec.stale } : {}), ...(file ? { file: target } : {}), size: rec.size, device: rec.device, source: rec.source, gui: rec.gui, png: fs.readFileSync(target).toString('base64') };
 }
 
 async function start(a) {

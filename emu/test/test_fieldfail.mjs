@@ -100,7 +100,7 @@ export function classifyError(msg, token = '') {
   return 'error';
 }
 
-const KNOWN_SUMMARY = new Set(['summary', 'ok', 'model', 'osd_errors_policy', 'patch', 'patch_audit', 'stand_ins', 'pokes', 'harness_inputs', 'calls', 'card', 'card_file', 'nvram', 'errors', 'steps', 'failed', 'traces', 'ended_at_stop', 'strict', 'cpu_faults']);
+const KNOWN_SUMMARY = new Set(['summary', 'ok', 'model', 'osd_errors_policy', 'frame_errors', 'patch', 'patch_audit', 'stand_ins', 'pokes', 'harness_inputs', 'calls', 'card', 'card_file', 'nvram', 'errors', 'steps', 'failed', 'traces', 'ended_at_stop', 'strict', 'cpu_faults']);
 const KNOWN_AUDIT = new Set(['hooks', 'ported', 'unloaded', 'tasks', 'sec_ready']);
 const nonEmpty = (v) => v !== null && v !== undefined && v !== false && v !== 0 && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
 // A session's close summary and records -> the observation the detectors read (the child prints it). findings: the

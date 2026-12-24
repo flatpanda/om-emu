@@ -32,7 +32,9 @@
 //   the device event scheduler; src/dev/sched.mjs, A-INSNTIME, A-CORETIME, H-LABWAIT; the summary's time) | 'lab' (the
 //   lab clock moves only by the lab's doorbells), lang CODE (play's --lang; default 'en', validated against the model's supported
 //   languages and kept across restart), osdErrors 'fail' (the default: a step with an OSD engine refusal fails) | 'report'
-//   (the step's record only lists it), nand 'extract' (the default: unpacked/<code>'s NAND extract, whose records stop
+//   (the step's record only lists it), frameErrors 'report' (the default: a step with a refused composite, and
+//   a shot: of the older frame that is left, only say so, and the summary counts them) | 'fail' (they fail), nand 'extract'
+//   (the default: unpacked/<code>'s NAND extract, whose records stop
 //   at 64 KiB but for the images and Grainy Film's grain, src/fw/nand.mjs) | 'bin' (the whole NAND read from the model's
 //   .BIN, checks/lib/env.mjs loadNandBin: a record the extract does not keep),
 //   out DIR (session-N.json logs; relative paths of the tokens resolve
@@ -623,7 +625,7 @@ export async function openSession(o = {}) {
   const puts = pairs(o.cardPut, '--card-put'), gets = pairs(o.cardGet, '--card-get');
   // play's --a15 and --device: the A15 guard's mode (auto: under play's bracket guard) and the device shown at the start
   // (the eye sensor's or LV's switch tokens change it later; shot: takes the shown device's frame)
-  const a15Arg = o.a15 ?? 'auto', rotateArg = o.rotate ?? 'auto', deviceArg = o.device ?? 'tft', langArg = validateLang(o.lang), osdPolicy = o.osdErrors ?? 'fail';
+  const a15Arg = o.a15 ?? 'auto', rotateArg = o.rotate ?? 'auto', deviceArg = o.device ?? 'tft', langArg = validateLang(o.lang), osdPolicy = o.osdErrors ?? 'fail', framePolicy = o.frameErrors ?? 'report';
   let cpuFaultsArg;
   try { cpuFaultsArg = cpuFaultMode(o.cpuFaults); } catch (e) { throw new TokenError(`--${e.message}`); }
   resetCpuFaultHits();                          // the run's hits, over every session (cpu_faults in the summary)
@@ -666,6 +668,7 @@ export async function openSession(o = {}) {
   if (insnNs !== null && (timeArg !== 'machine' || !Number.isInteger(insnNs) || insnNs < 1)) throw new TokenError(`--insn-ns ${insnNs}: a positive integer of ns, with --time machine`);
   const timeOpt = timeArg === 'machine' ? { nsPerInsn: insnNs ?? INSN_NS_DEFAULT } : null;
   if (!['fail', 'report'].includes(osdPolicy)) throw new TokenError(`--osd-errors ${osdPolicy}: fail or report`);
+  if (!['fail', 'report'].includes(framePolicy)) throw new TokenError(`--frame-errors ${framePolicy}: fail or report`);
   if (!['auto', 'off', 'on'].includes(a15Arg)) throw new TokenError(`--a15 ${a15Arg}: auto, off or on`);
   if (!['auto', 'off', 'on'].includes(rotateArg)) throw new TokenError(`--rotate ${rotateArg}: auto, off or on`);
   if (!['tft', 'evf'].includes(deviceArg)) throw new TokenError(`--device ${deviceArg}: tft or evf`);
@@ -782,6 +785,23 @@ export async function openSession(o = {}) {
     rec.osd_errors = osd;
     const n = Object.values(osd).reduce((x, y) => x + y, 0);
     if (osdPolicy === 'fail' && rec.ok) fail(rec, `the OSD engine refused ${n} picture(s) (${Object.entries(osd).map(([k, v]) => `${k} ${v}`).join(', ')}), not drawn; --osd-errors report only reports them`);
+  };
+  // the display's composites refused since the last record (src/lab/player.mjs publish_frame: the frame stays the last
+  // one drawn, the other display's even after a switch). The record: frames_refused, how many, and frame_error, the
+  // error that stands after the step, once when it changes, or the first one of a step whose last composite was drawn.
+  // --frame-errors report (the default): the records, the summary and the last line say so; fail: the step fails, as with
+  // the OSD engine's refusals. Not the default, since stock screens have refused ones: SCN's and ART's selection in the
+  // viewfinder of E125, E130 and E140 (RSZ_UNMODELLED, X)
+  const frameRefused = { policy: framePolicy, refused: 0, first: null, stale_shots: [] };
+  const frameFail = (rec) => {
+    const { count = 0, first = null } = pl?.take_frames_refused() ?? {}, now = pl?.frame_error ?? null;
+    if (now !== null ? now !== lastFrameError : count) rec.frame_error = now ?? first;
+    lastFrameError = now;
+    if (!count) return;
+    rec.frames_refused = count;
+    frameRefused.refused += count;
+    frameRefused.first ??= { step: rec.step, token: rec.token, error: first };
+    if (framePolicy === 'fail' && rec.ok) fail(rec, `${count} composite(s) of the display refused${now !== null ? ', the frame is an older one' : ''}: ${first}; --frame-errors report only reports them`);
   };
   const note = () => {                             // what the run used, kept across sessions
     if (!pl) return;
@@ -949,6 +969,11 @@ export async function openSession(o = {}) {
         rec.size = [frame.w, frame.h];
         rec.device = frame.device;
         rec.source = frameSource(frame.device, !!pl.scene_used);     // what the picture is, in words (src/lab/sources.mjs)
+        if (pl.frame_error) {                      // the display's composite is refused: this is the last one drawn before
+          rec.stale = pl.frame_error;
+          frameRefused.stale_shots.push({ step: rec.step, file });
+          if (framePolicy === 'fail') fail(rec, `the picture is an older frame, the display's composite was refused: ${pl.frame_error}; --frame-errors report only reports it`);
+        }
       } else if (st.kind === 'dump') dump(st, rec);
       else if (st.kind === 'card-ls') rec.card = listing();
       else if (st.kind === 'card-get') {
@@ -1081,8 +1106,7 @@ export async function openSession(o = {}) {
       rec.nvram = st2.nvram ?? null;          // the stores the new session restored (S-NVRAM)
       rec.carried = st2.carried ?? null;      // the controls' positions carried from power:off (null: a fresh start)
     }
-    if (pl?.frame_error && pl.frame_error !== lastFrameError) rec.frame_error = pl.frame_error;     // once, when it changes
-    lastFrameError = pl?.frame_error ?? null;
+    frameFail(rec);
     const osd = osdErrors();
     if (osd) osdFail(rec, osd);
     drain(rec);
@@ -1187,6 +1211,7 @@ export async function openSession(o = {}) {
       session: sessionNo, ...(pl?.status_doc?.nvram ? { nvram: pl.status_doc.nvram } : {}) });
     stepFaults(rec);
     stepPlay(rec);
+    frameFail(rec);
     const osd = osdErrors();
     if (osd) osdFail(rec, osd);
     note();
@@ -1195,7 +1220,7 @@ export async function openSession(o = {}) {
   const summary = () => {
     let cardRows = null;
     if (STORAGE) { try { cardRows = listing(); } catch (e) { if (BUG(e)) throw e; cardRows = { error: e.message }; } }
-    return { summary: true, ok: failed === null, model: MODEL, osd_errors_policy: osdPolicy, patch: fw ? patchLine(fw.summary) : null, patch_audit: audit ?? startAudit, stand_ins: [...standins], pokes, harness_inputs: harness, calls,
+    return { summary: true, ok: failed === null, model: MODEL, osd_errors_policy: osdPolicy, frame_errors: { ...frameRefused, stale_shots: [...frameRefused.stale_shots] }, patch: fw ? patchLine(fw.summary) : null, patch_audit: audit ?? startAudit, stand_ins: [...standins], pokes, harness_inputs: harness, calls,
       card: cardRows, card_file: cardFile, nvram: nv.file, errors: [...errors], steps: records.length, failed, ...(strictLog ? { strict: strictLog.doc() } : {}),
       ...(cpuFaultsArg !== 'strict' ? { cpu_faults: cpuFaultsDoc() } : {}),
       ...(Object.keys(playTotals).length ? { play_unanswered: { ...playTotals } } : {}),
@@ -1248,6 +1273,7 @@ export async function openSession(o = {}) {
       if (failed === null) {
         const b = appBlocked(true), rec = records.at(-1);
         if (b !== null) { rec.app_blocked = b; fail(rec, blockedText(b)); }
+        frameFail(rec);                            // (what input() or the wait above ran since the last record)
       }
       note();
       const s = summary();

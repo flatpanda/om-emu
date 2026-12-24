@@ -222,6 +222,7 @@ import { queueIds } from '../fw/facts.mjs';
 import { pack } from '../util/bytes.mjs';
 import { OLYQEWR, EXPECTED_ERRLOG } from './display.mjs';
 import { HotShoe } from './shoe.mjs';
+import { apexExposure } from './scene.mjs';
 import { CPU2_TASKS } from './cpu2.mjs';
 import { CamFe } from '../dev/camfe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -378,12 +379,13 @@ const STILL = {
   // where TAKE's context +3122 is 3, as in an HDR series: another mask throws
   end_readout: { from: A(0x503B9040), type: 5, events: [[0x100, 0x20], [0x100, 0x100], [0x100, 0x400], 'completion'] },
   // the exposure record the capture request's +4 names (docs/hle-gaps/4.3.md 4.3.76; D): its Tv +6 (0x8000 an exposure
-  // held open: BULB and TIME, which the plan gives the same code; 0x8001 Live Composite's), the bulb limit +28 in ms
+  // held open: BULB and TIME, which the plan gives the same code; 0x8001 Live Composite's), its Av +10 and Sv +14 (each
+  // frame of an HDR series its own, the ISO of the seventh among them; X, against the files' Exif), the bulb limit +28 in ms
   // (setting object 39586's minutes, 0x503b8938..0x503b895e), the time exposed +68 in ms, which takepic copies into
   // the shot's record +38212 (0x503bcf0e) and the EXIF set divides into ExposureTime (0x5042c3a6), and the running
   // time +72 in ms, which the tokens of the events below read (0x503b2792, 0x503b28ea, 0x503b2950). The driver that
   // writes +68 and +72 on the camera does not run in the lab: S-TAKEPIC writes both (I)
-  exposure: { tv: 6, open: -32768, composite: -32767, limit: 28, exposed: 68, running: 72 },
+  exposure: { tv: 6, av: 10, sv: 14, open: -32768, composite: -32767, limit: 28, exposed: 68, running: 72 },
   // an exposure held open: TAKE_EXEC's commands 15 and 16 (0x503b241d) and 14 (0x503b661c) make the synchronous request
   // 7 of these packet types; the running time's event (token 25, which posts the application the time at each 500 ms)
   stop: { 2: 'the exposure\'s end', 3: 'the exposure\'s end, the shot given up' }, open_step: [0x100, 0x4000],
@@ -1032,13 +1034,13 @@ export class TakeProbe {
     if (id !== 7 || type !== spec.type || !cb) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's ${kind} request ${id} at ${h8(q)} from ${h8(from)} has the packet type ${type} and the completion ${h8(cb && disasm(cb))}: not the request 7 of type ${spec.type} read`);
     const rq = { kind, q, cb, t_ns: lab.lab_time() }, count = lab.sim.read(pk + 12, 4);
     if (kind === 'capture') {
-      const x = S.exposure, rec = lab.sim.u32(q + 4) >>> 0, t = lab.sim.read(rec + x.tv, 2), tv = ((t[0] | t[1] << 8) << 16) >> 16;
+      const x = S.exposure, rec = lab.sim.u32(q + 4) >>> 0, s16 = (at) => { const t = lab.sim.read(rec + at, 2); return ((t[0] | t[1] << 8) << 16) >> 16; }, tv = s16(x.tv);
       if (tv === x.composite) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's capture request at ${h8(q)} is Live Composite's (Tv 0x8001): its frames and their merging are not modelled`);
       rq.rec = rec;
       if (tv === x.open) rq.open = { limit_ms: lab.sim.u32(rec + x.limit) >>> 0 };
       if (rq.open && !rq.open.limit_ms) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's capture request at ${h8(q)} holds the exposure open with no bulb limit in ${h8(rec)} +${x.limit}`);
       if (count[0] === 1 && count[2] === 1) rq.dark = S.dark;
-      if (rq.dark && !rq.open) rq.shutter_s = 2 ** (-tv / 256);                    // a long time of M or S: the record's
+      if (!rq.open) rq.exposure = apexExposure(tv, s16(x.av), s16(x.sv));
     }
     // (an event with a pending bit only where TAKE_MAIN waits on it; the mutant no-rsevent never sends the capture's
     // 0x400, the lab until 4.3.71)

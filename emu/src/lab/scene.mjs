@@ -159,6 +159,9 @@ export function exposureOf(scene) {
   return { shutter_s: t, aperture: N, iso, exposure, ev_offset: ev, clipped: ev < -2 ? 'under' : ev > 2 ? 'over' : null };
 }
 
+// An exposure from the camera's APEX codes (Tv and Sv in 1/256, Av in 1/256 of a step of F^2): { shutter_s, aperture, iso }
+export const apexExposure = (tv, av, sv) => ({ shutter_s: 2 ** (-tv / 256), aperture: 2 ** (av / 512), iso: 3.125 * 2 ** (sv / 256) });
+
 // The shutter time that puts mid-grey at mid-grey at an aperture and ISO, held to the live view's range
 export const meteredShutter = (scene, N, iso) => clamp(N * N / (2 ** scene.ev * iso / 100), ...LIVE_VIEW_SHUTTER);
 

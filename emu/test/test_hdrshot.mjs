@@ -17,6 +17,7 @@ import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { settingNames } from '../host/setnames.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { readExif } from '../refs/exif.mjs';
+import { decodeJpeg } from '../refs/jpeg.mjs';
 
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };       // (test_take_native.mjs's)
 const MAIN_STATE = A(0x62A3F018), MAIN_STATES = A(0x605BFBC8);
@@ -55,10 +56,13 @@ function press(x, hold) {
   return null;
 }
 const commands = (take) => take.requests.filter((r) => r.dir === 'in' && r.task === 'TAKE_MAIN' && r.queue === 'TAKE_EXEC').map((r) => r.command);
-// each picture's Exif ExposureTime in seconds and FNumber, [t, N], from its file on the card
-function exposures(x) {
+// each picture's file on the card: its Exif ExposureTime in seconds and FNumber, [t, N], and its mean luma
+function files(x) {
   const card = x.s.storage.card, v = openVolume((lba, n) => card.read(lba, n));
-  return x.ca.images.map((im) => { const e = v.find(im.file.path.replace(/^C:\\/, '').replaceAll('\\', '/')), x = readExif(v.data(e))?.exif; return [EXPOSURE_TIME, F_NUMBER].map((k) => { const q = x?.get(k); return q ? q[0] / q[1] : null; }); });
+  return x.ca.images.map((im) => {
+    const b = v.data(v.find(im.file.path.replace(/^C:\\/, '').replaceAll('\\', '/'))), exif = readExif(b)?.exif, y = decodeJpeg(b).components[0].samples;
+    return { e: [EXPOSURE_TIME, F_NUMBER].map((k) => { const q = exif?.get(k); return q ? q[0] / q[1] : null; }), luma: y.reduce((s, v) => s + v, 0) / y.length };
+  });
 }
 
 export async function seriesSession() {
@@ -71,14 +75,19 @@ export async function seriesSession() {
     let x = null;
     try {
       x = await open(value);
+      x.pl.run_input({ type: 'scene', change: { liveview: true } });
+      x.idle(300);
       const { pl, ca, take, state } = x, stop = press(x, 1200), c = commands(take);
       ok(stop === null, `${tag}: the session goes on: ${(stop ?? '').slice(0, 300)}`);
       ok(c.filter((v) => v === 11).length === 1 && c.filter((v) => v === 12).length === n - 1, `${tag}: TAKE_MAIN takes command 11 and ${n - 1} commands 12: ${c}`);
       ok(take.next_caps.length === n - 1 && take.prepros === n, `${tag}: HsContRdy's request 7 ${n - 1} times (S-STLCAP), REC's pre-process answered ${n} times (S-RECPREPRO): ${take.next_caps.length} ${take.prepros}`);
       ok(ca.takepic_replies === n && ca.images.length === n && ca.takepic_series.length === 0 && ca.takepic_held === null, `${tag}: a reply and a picture a frame, no request left open: ${ca.takepic_replies} ${ca.images.length} ${ca.takepic_series.length}`);
       // the whole exposure t / N^2: at the dial's P the program gives the step to both, half in each (X)
-      const e = exposures(x), of = ([t, N]) => t / (N * N), ev = e.map((v) => Math.log2(of(e[0]) / of(v)));
+      const shot = files(x), e = shot.map((f) => f.e), luma = shot.map((f) => f.luma), of = ([t, N]) => t / (N * N), ev = e.map((v) => Math.log2(of(e[0]) / of(v)));
       ok(ev.length === n && ev.every((v, k) => Math.abs(v - stops[k]) < 0.2), `${tag}: the files' Exif exposures at ${stops.join(', ')} EV from the first: ${e.map(([t, N]) => `${t?.toPrecision(3)} s F${N}`).join(', ')}; ${ev.map((v) => v.toFixed(2)).join(' ')}`);
+      // and the pictures: the less exposure a frame has, the darker its file
+      const dark = stops.map((v, k) => [v, luma[k]]).sort((a, b) => a[0] - b[0]).map(([, l]) => l);
+      ok(dark.length === n && dark.every((l, k) => k === 0 || l < dark[k - 1] - 10), `${tag}: the files' mean luma falls with the exposure (EV ${stops}): ${luma.map((l) => l?.toFixed(1)).join(' ')}`);
       ok(new Set(e.map(([t]) => t)).size === n, `${tag}: ${n} exposure times: ${e.map(([t]) => t?.toPrecision(3)).join(' ')}`);
       ok(state() === 'Idle', `${tag}: TAKE_MAIN back in Idle after HsContEnd and the releases: ${state()}`);
       const used = pl.stand_ins_in_use();

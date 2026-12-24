@@ -4537,21 +4537,22 @@ export class PlaySession extends N.NavSession {
   }
   // S-SCENE's capture now, with the exposure in use: recorded, its frame held for the rec view (S-RECVIEW), and the view
   // S-CARD keeps with the picture; null without the live view. noise: the seed of the picture's noise, else the count of
-  // the frames rendered so far
-  scene_capture(noise = null) {
-    const sc = this.scene;
-    if (sc === null || !sc.liveview) return null;
+  // the frames rendered so far. camera: the exposure the picture is taken with, else S-EXPOSE's plan (a scene whose
+  // exposure is set by hand keeps its own)
+  scene_capture(noise = null, camera = null) {
+    if (this.scene === null || !this.scene.liveview) return null;
+    const sc = camera ? { ...this.scene, exposure: { ...this.scene.exposure, camera } } : this.scene;
     const e = SC.exposureOf(sc), lab_ns = this.lab.lab_time();
     const cap = { n: sc.captures.length + 1, lab_ns, shutter_s: e.shutter_s, aperture: e.aperture, iso: e.iso, ev_offset: +e.ev_offset.toFixed(2), focus_m: sc.lens.focus_m, af: sc.af };
     sc.captures.push(cap);
-    const view = { scene: structuredClone({ ...sc, captures: [], clips: [] }), t: lab_ns / 1e9, frame_no: noise ?? sc.frame_no + 1, capture: cap };
-    this.capture_frame = this.scene_render();
+    const view = { scene: structuredClone({ ...sc, captures: [], clips: [] }), t: lab_ns / 1e9, frame_no: noise ?? this.scene.frame_no + 1, capture: cap };
+    this.capture_frame = this.scene_render(lab_ns / 1e9, sc);
     return view;
   }
-  scene_render(t_s = this.lab.lab_time() / 1e9) {
-    const sc = this.scene, src = this.lv_frame();
-    sc.frame_no += 1;
-    return SC.renderFrame(sc, src[0], src[1], t_s, sc.frame_no);
+  scene_render(t_s = this.lab.lab_time() / 1e9, sc = this.scene) {
+    const src = this.lv_frame();
+    this.scene.frame_no += 1;
+    return SC.renderFrame(sc, src[0], src[1], t_s, this.scene.frame_no);
   }
   // The size of S-SCENE's live-view frame: the whole 4:3 sensor where the firmware's own area places it (lvarea.mjs), else
   // the lab's 3:2 frame (LV_SCALED: a body without that rule, or the mutant lv-scaled)

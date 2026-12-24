@@ -2018,10 +2018,12 @@ if (take("the WB and ISO brackets (E143, E146, E147)")) {
   }
 }
 // the image engine's job at S2 of a sequential and of an AE bracket (test_dspeng.mjs; docs/hle-gaps/4.6.md 4.6.26): the
-// AF second stage's request from CPU 1, its end through the firmware's handler and callbacks, the stop after it; the
-// controls: a single picture asks for none, no unit, no second end of the capture
-if (take("the image engine's AF job at S2 of a sequential (E143)")) {
-  const runs = ['sequential', 'bracket', 'single', 'no-device', 'no-second-end'].map((c) => [c, spawnPool(process.execPath, [new URL('../test/test_dspeng.mjs', import.meta.url).pathname, '--case', c], { env: { ...process.env, OM_EMU_MODEL: 'E143' } })]);
+// AF second stage's request from CPU 1, its end through the firmware's handler and callbacks, the first frame's picture
+// and the stop at the series' end, drive 11 on E146 and E147 too; the controls: a single picture asks for none, no unit,
+// no second end of the capture
+if (take("the image engine's AF job at S2 of a sequential (E143, E146, E147)")) {
+  const cases = [...['sequential', 'bracket', 'single', 'no-device', 'no-second-end'].map((c) => ['E143', c]), ['E146', 'sequential'], ['E147', 'sequential']];
+  const runs = cases.map(([m, c]) => [`${m} ${c}`, spawnPool(process.execPath, [new URL('../test/test_dspeng.mjs', import.meta.url).pathname, '--case', c], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   for (const [c, run] of runs) {
     const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
     console.log(lines.find((l) => /^the image engine, /.test(l)) ?? `the image engine, ${c}: FAILED`);

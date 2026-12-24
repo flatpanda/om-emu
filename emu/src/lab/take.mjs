@@ -351,10 +351,15 @@ const STILL = {
   // the packet's +4 is 1 or, at rs_flg 1, 0x40 (0x503b9383), and its program for a mechanical still has 0x400 in the
   // readout's steps (0x60359714), the electronic one's in the capture's (0x6035ad24), after 0x40000 (D; E146 and E147
   // the same tables). The other one sent as well logs 0x25002003 (X)
-  capture: { from: A(0x503B89F7), type: 1, events: [[0xB00, 1], [0x100, 0x20], [0x100, 0x2000], [0x100, 0x40000], [0x100, 0x400, [2, 0x8]], [0xB00, 2], [0x500, 2], [0x600, 2], [0x700, 2], [0xC00, 2], 'completion'] },
+  // Bit 0x80000 the same way: its token 32 clears word 0's 0x10 (0x503b8a55, 0x503b26b0), which a sequential's capture
+  // sets and StlEnd2 waits on before the next frame; a single's does neither (X)
+  capture: { from: A(0x503B89F7), type: 1, events: [[0xB00, 1], [0x100, 0x20], [0x100, 0x2000], [0x100, 0x10000, 'kind'], [0x100, 0x40000], [0x100, 0x80000, [0, 0x10]], [0x100, 0x400, [2, 0x8]], [0xB00, 2], [0x500, 2], [0x600, 2], [0x700, 2], [0xC00, 2], 'completion'] },
   // the capture's one more event where its packet has a second output (docs/hle-gaps/4.6.md 4.6.26): StlTake sets bit 3
   // of the wait byte where the packet's words +12 and +16 are both not 0 (0x503b89ce..0x503b89dd; 0xcf in a sequential
   // or a bracket, X), and only the slot 0x300's bit 2 clears it, as the other ends then posting token 30 at 0 (0x503b8dfc)
+  // the still kinds (UHS_E143.mode) of a sequential, for which bit 0x10000 is asked (0x503b8ab4): no token, the firmware
+  // decides there whether a further frame comes (0x62a4b6cc 1: StlTake goes to ContAf, else to StlEnd1, 0x503b2f41)
+  sequential: [1, 2],
   capture_second: { wait: A(0x62A4AF7A), bit: 8, event: [0x300, 2], before: 0x500 },
   readout: { from: A(0x503B8F7B), type: 6, events: [[0x100, 0x100], [0x100, 0x400, [0, 0x80]], 'completion'] },
   // the same request at the end of a burst (HsContEnd, 0x62a4af8a 4: readout_kind): that state waits on token 35 (word
@@ -403,6 +408,9 @@ const STILL = {
   darksub: A(0x503BDD9C),
   afinfo: A(0x509B08F0), af_area: [0, 0, 1, 1],   // (S-AFMKNT's areas, rec.mjs AF_AREA)
 };
+// TAKE_MAIN's state ContEnd: a sequential's or an AE bracket's end, from ContAf and ContWait, where the first frame waits for the next one's
+// conditions (0x503b7865, polled by token 91; X: they do not come true)
+const CONT_END = 24;
 const STILL_LIVE_TAKE = 16;   // TAKE_MAIN's state StlLiveTake (0x605bfbc8's names, D)
 // the running time's steps the token 25 and 26 handlers post (0x503b28ed.., 0x503b2958..)
 export const STILL_STEP_MS = 500;
@@ -993,6 +1001,10 @@ export class TakeProbe {
       h.finish(r, { d0: 0 });
       return true;
     }
+    if (kind === 'end_readout') {
+      const st = lab.sim.read(TAKE_MAIN_E143.state, 2);
+      if ((st[0] | st[1] << 8) === CONT_END) throw new TakeError(`S-TAKEPIC: a sequential's end (or an AE bracket's; TAKE_MAIN's ContEnd, its readout ${h8(q)} from ${h8(from)}): its frames after the first are not modelled: TAKE_MAIN waited in ContAf (0x503b7865) and took no other (docs/hle-gaps/4.6.md 4.6.26)`);
+    }
     const spec = S[kind];
     if (kind === 'after') {
       if (id !== spec[from].id || !cb) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's request ${id} at ${h8(q)} from ${h8(from)} has the completion ${h8(cb && disasm(cb))}: not the request ${spec[from].id} read (${spec[from].what})`);
@@ -1014,7 +1026,8 @@ export class TakeProbe {
     }
     // (an event with a pending bit only where TAKE_MAIN waits on it; the mutant no-rsevent never sends the capture's
     // 0x400, the lab until 4.3.71)
-    const waits = ([word, bit]) => (lab.sim.u32(TAKE_MAIN_E143.state + TAKE_MAIN_E143.pending + 4 * word) & bit) !== 0 && !(kind === 'capture' && this.s.opts.mutant === 'no-rsevent');
+    const waits = (e) => e === 'kind' ? S.sequential.includes(lab.sim.read(UHS_E143.mode, 1)[0]) : wait_bit(e);
+    const wait_bit = ([word, bit]) => (lab.sim.u32(TAKE_MAIN_E143.state + TAKE_MAIN_E143.pending + 4 * word) & bit) !== 0 && !(kind === 'capture' && this.s.opts.mutant === 'no-rsevent');
     rq.events = (rq.dark ? rq.dark.exposure : spec.events).filter((e) => e === 'completion' || !e[2] || waits(e[2]));
     for (const e of [...rq.events, ...(rq.dark ? [...rq.dark.frame, rq.dark.step] : []), ...(rq.open ? [S.open_step] : [])]) {
       if (e === 'completion') continue;

@@ -8,18 +8,22 @@
 //   CASES        (E143) one session each, --case NAME:
 //     sequential   drive 11 (group 3265), one press held: the job's request record as CPU 1 built it, its parameters in
 //                  the engine's window, one run, its completion through the firmware's interrupt handler and callback
-//                  on CPU 1 and the AF module's callback on CPU 0; TAKE_MAIN goes on to the next stop, its own record
-//                  request to REC_EXEC_MAIN (command 19, sent at 0x503c1655), which the lab does not model
+//                  on CPU 1 and the AF module's callback on CPU 0; TAKE_MAIN goes on through its own record request
+//                  (4.3.73) to the first frame's picture; the session stops by name at the sequential's end
+//                  (ContEnd), as the frames after it are not modelled
 //     bracket      the AE bracket (group 475 value 4), the same job and the same stop
 //     single       (control) a single picture asks for no job: no init, no run, no stand-in listed, one .JPG
 //     no-device    (control) sequential without the board's unit: CPU 1's fault at 0x9d800004
 //     no-second-end (control) sequential without the capture's second end: TAKE_MAIN waits, with no stop and no picture
-//   node emu/test/test_dspeng.mjs [--units] [--case NAME]
+//   dspengBody   (E146 and E147, whose CPU 1 is native too, 4.6.27) drive 11: the init's checks pass on the body's own
+//                addresses, one run of job 1's program ends through the firmware's handler, one picture, the same stop
+//   node emu/test/test_dspeng.mjs [--units] [--case NAME]      (OM_EMU_MODEL=E146 or E147: dspengBody)
 import { createMachine } from '../src/machine.mjs';
 import { RUN_NS } from '../src/dev/dspeng.mjs';
 import { setterProgram } from '../src/lab/dspeng.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
+import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
 const tester = () => { const bad = []; let checks = 0; return { bad, ok: (c, what) => { checks++; if (!c) bad.push(what); }, get checks() { return checks; } }; };
 const hex = (v) => '0x' + (v >>> 0).toString(16);
@@ -64,6 +68,8 @@ export function dspengUnits() {
 
 const DRIVE = 3265, AEBKT = 475;
 export const CASES = { sequential: { set: [DRIVE, 11] }, bracket: { set: [AEBKT, 4] }, single: {}, 'no-device': { set: [DRIVE, 11] }, 'no-second-end': { set: [DRIVE, 11], mutant: 'no-second-end' } };
+
+const SERIES_END = /^S-TAKEPIC: a sequential's end \(or an AE bracket's; TAKE_MAIN's ContEnd/;
 
 export async function dspengSession(name) {
   const t = tester(), { ok } = t, c = CASES[name], job = name === 'sequential' || name === 'bracket' || c.mutant;
@@ -119,7 +125,7 @@ export async function dspengSession(name) {
     }
     if (name === 'single') {
       ok(stop === null && jobs.length === 0 && u.runs === 0 && !u.touched && used() === '' && jpgs().length === 1, `(control) a single picture: ${jobs.length} jobs, the stand-ins "${used()}", ${jpgs().length} .JPG, ${stop ?? 'no stop'}`);
-      ok(!still?.events, '(control) and its capture has no second end');
+      ok(still && !still.events.some((e) => e[0] === 0x300), '(control) and its capture has no second end');
       return t;
     }
     const j = jobs[0];
@@ -139,10 +145,31 @@ export async function dspengSession(name) {
       return t;
     }
     ok(still?.events?.some((e) => e[0] === 0x300), 'the capture request gave its second end');
-    ok(/TAKE_MAIN sends to REC_EXEC_MAIN \(queue 0x47\) \[0x00000063 0x00000047 0x00000013 .*from 0x503c1655/.test(stop ?? ''), `the next stop, TAKE_MAIN's own record request: ${stop?.slice(0, 300)}`);
+ok(SERIES_END.test(stop ?? '') && jpgs().length === 1, `one picture, then the stop at the sequential's end: ${jpgs()}, ${stop?.slice(0, 300)}`);
   } catch (e) {
     ok(false, `the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`);
   } finally { try { pl.close_session(); } catch { /* closed */ } }
+  return t;
+}
+
+export async function dspengBody() {
+  const t = tester(), { ok } = t;
+  const { openSession } = await import('../host/session.mjs');
+  let x = null;
+  try {
+    x = await openSession({ settle: 600 });
+    const s = x.player.session, lab = s.lab, sim = lab.sim, u = sim.m.devices.dspeng, d = lab.descriptor(DRIVE), b = sim.read(d.address + 12, 4), elem = b[2] | b[3] << 8;
+    const at = Array.from({ length: (b[0] | b[1] << 8) / elem }, (_, k) => sim.u32((sim.u32(d.address + 8) >>> 0) + 4 * k) >>> 0).indexOf(11);
+    s.constructor.SET_HOOKS = 1e6;
+    s.set_group(DRIVE, Array.from({ length: elem / 4 }, (_, k) => sim.u32((sim.u32(d.address + 4) >>> 0) + elem * at + 4 * k) >>> 0));
+    let stop = null;
+    for (const c of ['wait:500', 's1:down', 'wait:600', 's2:down', 'wait:600', 's2:up', 's1:up', 'wait:1500']) { const r = x.step(c); if (!r.ok) { stop = String(r.error?.message ?? r.error); break; } }
+    ok(u.runs === 1 && u.log[0]?.ch === 1 && s.cpu1.dsp.ready && u.log[0]?.program === s.cpu1.dsp.program, `${MODEL}: one run of job 1's program ${hex(u.log[0]?.program ?? 0)} (its setter's ${hex(s.cpu1.dsp.program ?? 0)}): ${u.runs}`);
+    ok(s.cpu1.dsp.loads.map((v) => v[0]).join() === '0,1,10', `${MODEL}: the init's loads ${JSON.stringify(s.cpu1.dsp.loads)}`);
+    ok(u.ch[1].status === 0 && u.ch[1].enable === 0, `${MODEL}: the firmware's handler took the interrupt`);
+    ok(SERIES_END.test(stop?.replace(/^\w*Error: /, '') ?? '') && s.camapp.images.length === 1, `${MODEL}: one picture, then the stop at the sequential's end: ${s.camapp.images.length}, ${stop?.slice(0, 300)}`);
+  } catch (e) { ok(false, `${MODEL}: the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`); }
+  finally { try { x?.close(); } catch { /* closed */ } }
   return t;
 }
 
@@ -150,7 +177,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const at = process.argv.indexOf('--case'), only = at > 0 ? process.argv[at + 1] : null, units = process.argv.includes('--units'), rs = [];
   if (only && !CASES[only]) { console.error(`no case ${only}: ${Object.keys(CASES).join(' ')}`); process.exit(2); }
   if (!only) rs.push(['the image engine\'s units', dspengUnits()]);
-  if (!units) for (const n of only ? [only] : Object.keys(CASES).filter((x) => x !== 'no-device').concat('no-device')) rs.push([`the image engine, ${n}`, await dspengSession(n)]);
+  if (!units && !ON_LAB_MODEL) rs.push([`the image engine, drive 11 on ${MODEL}`, await dspengBody()]);
+  else if (!units) for (const n of only ? [only] : Object.keys(CASES).filter((x) => x !== 'no-device').concat('no-device')) rs.push([`the image engine, ${n}`, await dspengSession(n)]);
   for (const [n, r] of rs) { console.log(`${n}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); }
   process.exit(rs.some(([, r]) => r.bad.length) ? 1 : 0);
 }

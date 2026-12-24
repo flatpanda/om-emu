@@ -143,12 +143,12 @@ export class PlayApi {
     this.tables = opts.tables;               // play.mjs Tables of the image (/api/controls)
     this.frameRgba = opts.frameRgba ?? null;
     this.waiters = [];                       // [predicate, resolve, timer]
-    this.raw = null;                         // the newest composite: {w, h, raw (a copy), meta}
+    this.raw = null;                         // the newest composite: {w, h, raw, meta}
     this.timeScale = opts.timeScale ?? 1;    // the long polls' 25 s (a test shortens it)
     this._controls = null;
   }
   // ---- host hooks
-  onFrame(w, h, raw, meta) { this.raw = { w, h, raw: raw.slice(), meta }; }
+  onFrame(w, h, raw, meta) { this.raw = { w, h, raw, meta }; }
   notify() {
     const keep = [];
     for (const x of this.waiters) {

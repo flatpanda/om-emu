@@ -405,10 +405,12 @@ const gammaTable = () => Float64Array.from({ length: GAMMA_N + 2 }, (_, i) => 25
 // floats (premultiplied composite of the layers), then expose, add noise, apply the transfer curve and return
 // [width, height, rows] with rows of YCbCr 4:2:2 bytes (Y0 Cb Y1 Cr), the live-view bank's format.
 // scale: the frame is rendered at width/scale x height/scale and each pixel repeated (the live view's cost).
+// The rows are parts of one buffer, and output rows drawn from one rendered row are the same array. into: a buffer
+// (frameBuffer) for them, whose earlier frame is then gone; else a new one.
 // The bytes are those of the plain form of this (test/scene_ref.mjs, which test_scene.mjs compares it with).
-export function renderFrame(scene, width, height, t_s, frame, scale = 2) {
+export function renderFrame(scene, width, height, t_s, frame, scale = 2, into = null) {
   const exp = composite(scene, Math.ceil(width / scale), Math.ceil(height / scale), t_s);
-  return [width, height, develop(exp, frame, width, height, scale)];
+  return [width, height, develop(exp, frame, width, height, scale, frameBuffer(width, height, scale, into))];
 }
 // The scene's layers at lab time t_s into the buffers' linear R, G, B (w x h); returns the exposure they take
 function composite(scene, w, h, t_s) {
@@ -460,21 +462,26 @@ export function mergeFrame(views, width, height, frame, scale = 2) {
     const c = mean / weight[i], r = sum[0][i] * c, v = sum[1][i] * c, b = sum[2][i] * c, m = Math.max(r, v, b), k = (1 + m / (M * M)) / (1 + m);
     R[i] = r * k; G[i] = v * k; B[i] = b * k;
   }
-  return [width, height, develop({ ...exps[0], exposure: 1 }, frame, width, height, scale)];
+  return [width, height, develop({ ...exps[0], exposure: 1 }, frame, width, height, scale, frameBuffer(width, height, scale))];
+}
+// the buffer of a width x height frame's rows: kept, where it is one of that size, else a new one
+export function frameBuffer(width, height, scale = 2, kept = null) {
+  const bytes = 2 * width * Math.ceil(height / scale);
+  return kept?.length === bytes ? kept : new Uint8Array(bytes);
 }
 // The composite's exposure, noise, transfer curve (gamma 1/2.2) and full-range BT.601, a row at a time: the output rows.
 const luma = (r, g, b) => clamp(Math.round(0.299 * r + 0.587 * g + 0.114 * b), 0, 255);
 const cbOf = (r, g, b) => 128 - 0.168736 * r - 0.331264 * g + 0.5 * b, crOf = (r, g, b) => 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
 const exact = (i, gain, n, of) => of(enc(buf.R[i] * gain + n), enc(buf.G[i] * gain + n), enc(buf.B[i] * gain + n));
-function develop(exp, frame, width, height, scale) {
+function develop(exp, frame, width, height, scale, bytes) {
   const { w, h, R, G, B, noise } = buf, T = gamma ??= gammaTable(), near = GAMMA_ERR, far = 1 - GAMMA_ERR;
   const sigma = 0.002 + 0.004 * Math.sqrt(exp.iso / 100), gain = exp.exposure;
   const Yp = new Uint8Array(w), Cb = new Float64Array(w), Cr = new Float64Array(w);
   const col = Int32Array.from({ length: width + 1 }, (_, x) => Math.min(w - 1, Math.floor(x / scale)));
-  const rows = [];
+  const rows = [], paired = scale === 2 && width % 2 === 0;       // paired: the two pixels of an output pair are one
   let seed = (frame * 2654435761) | 0 || 1;           // xorshift32, three draws a pixel
   for (let sy = 0, y = 0; sy < h; sy++) {
-    const o = sy * w;
+    const o = sy * w, row = bytes.subarray(2 * width * sy, 2 * width * (sy + 1));
     for (let x = 0; x < w; x++) {
       seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
       let sum = seed >>> 0;
@@ -492,25 +499,23 @@ function develop(exp, frame, width, height, scale) {
       const g = jg >= GAMMA_LOW || sg === 0 ? T[jg] + (T[jg + 1] - T[jg]) * (sg - jg) : enc(vg);
       const b = jb >= GAMMA_LOW || sb === 0 ? T[jb] + (T[jb + 1] - T[jb]) * (sb - jb) : enc(vb);
       const l = 0.299 * r + 0.587 * g + 0.114 * b + 0.5, li = l | 0, lf = l - li;
-      Yp[x] = lf > near && lf < far ? li : exact(i, gain, n, luma);
-      Cb[x] = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-      Cr[x] = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+      const luminance = lf > near && lf < far ? li : exact(i, gain, n, luma);
+      const u = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b, v = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+      if (!paired) { Yp[x] = luminance; Cb[x] = u; Cr[x] = v; continue; }
+      const cb = u + 0.5, bi = cb | 0, bf = cb - bi, cr = v + 0.5, ri = cr | 0, rf = cr - ri;
+      row[4 * x] = row[4 * x + 2] = luminance;
+      row[4 * x + 1] = bf > near && bf < far ? bi : exactMean(i, i, gain, n, n, cbOf);
+      row[4 * x + 3] = rf > near && rf < far ? ri : exactMean(i, i, gain, n, n, crOf);
     }
-    // the output rows of this one: the first drawn, the others its copies
-    let first = null;
-    for (; y < height && Math.min(h - 1, Math.floor(y / scale)) === sy; y++) {
-      if (first !== null) { rows.push(first.slice()); continue; }
-      const row = first = new Uint8Array(2 * width);
-      for (let x = 0; x < width; x += 2) {
-        const x0 = col[x], x1 = col[x + 1];
-        const cb = (Cb[x0] + Cb[x1]) / 2 + 0.5, bi = cb | 0, bf = cb - bi, cr = (Cr[x0] + Cr[x1]) / 2 + 0.5, ri = cr | 0, rf = cr - ri;
-        row[2 * x] = Yp[x0];
-        row[2 * x + 1] = bf > near && bf < far ? bi : exactMean(o + x0, o + x1, gain, noise[x0], noise[x1], cbOf);
-        row[2 * x + 2] = Yp[x1];
-        row[2 * x + 3] = rf > near && rf < far ? ri : exactMean(o + x0, o + x1, gain, noise[x0], noise[x1], crOf);
-      }
-      rows.push(row);
+    if (!paired) for (let x = 0; x < width; x += 2) {
+      const x0 = col[x], x1 = col[x + 1];
+      const cb = (Cb[x0] + Cb[x1]) / 2 + 0.5, bi = cb | 0, bf = cb - bi, cr = (Cr[x0] + Cr[x1]) / 2 + 0.5, ri = cr | 0, rf = cr - ri;
+      row[2 * x] = Yp[x0];
+      row[2 * x + 1] = bf > near && bf < far ? bi : exactMean(o + x0, o + x1, gain, noise[x0], noise[x1], cbOf);
+      row[2 * x + 2] = Yp[x1];
+      row[2 * x + 3] = rf > near && rf < far ? ri : exactMean(o + x0, o + x1, gain, noise[x0], noise[x1], crOf);
     }
+    for (; y < height && Math.min(h - 1, Math.floor(y / scale)) === sy; y++) rows.push(row);     // its output rows
   }
   return rows;
 }

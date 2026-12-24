@@ -15,7 +15,7 @@
 // beside it: a missing one throws an error whose code is 'ENOENT', replayNvramRecord, replayCarried, replayCardOut), and for a host that publishes (the browser player):
 // onStatus(doc) after
 // every published status, onFrame(w, h, raw, meta) after every published frame (raw: the composite's little-endian
-// words, valid only during the call; meta {seq, device, lab_ns, sha16}), and asyncHost (true: an input that overtook its
+// words, the host's to keep, one array per frame; meta {seq, device, lab_ns, sha16}), and asyncHost (true: an input that overtook its
 // page's order makes a blocking next_input return null instead of polling until the deadline, so the host's own wait
 // lets the missing input arrive), and refuseUnported (true: a debug token whose implementation throws
 // Unported before it ran anything, WINDOWS on a host without env.deflate, is answered as a refused input, the session

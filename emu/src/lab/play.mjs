@@ -1897,6 +1897,7 @@ export class PlaySession extends N.NavSession {
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
     this.through_restart = false;  // S-THROUGH: the application restarted it, H-REQ's request due again (through_resend)
     this.app_hist = { live: false, size: null, at: null, on: false, mask: 0 };   // the application's histogram (hist_message)
+    this.lv_bytes = null;                // the buffer of the live scene's frames (scene_frame)
     this.lv_origin = D.LV_SCALED_CROP;   // where the scene's frame lies in the bank's element (lv_load)
     this.lv_area_due = false;      // the aspect ratio or the EVF's style written: IMG1's area to be looked at (through_resend)
     this.lv_watched = false;       // the aspect ratio's and the EVF style's writes observed (scene_attach)
@@ -4636,10 +4637,11 @@ export class PlaySession extends N.NavSession {
     this.capture_frame = this.scene_render(lab_ns / 1e9, sc);
     return view;
   }
-  scene_render(t_s = this.lab.lab_time() / 1e9, sc = this.scene) {
+  // into: a buffer for the rows (SC.frameBuffer), else the frame has one of its own
+  scene_render(t_s = this.lab.lab_time() / 1e9, sc = this.scene, into = null) {
     const src = this.lv_frame();
     this.scene.frame_no += 1;
-    return SC.renderFrame(sc, src[0], src[1], t_s, this.scene.frame_no);
+    return SC.renderFrame(sc, src[0], src[1], t_s, this.scene.frame_no, undefined, into);
   }
   // The size of S-SCENE's live-view frame: the whole 4:3 sensor where the firmware's own area places it (lvarea.mjs), else
   // the lab's 3:2 frame (LV_SCALED: a body without that rule, or the mutant lv-scaled)
@@ -4685,7 +4687,9 @@ export class PlaySession extends N.NavSession {
     const key = SC.sceneKey(sc);                   // the scene's fields (recomputed only after a change) and the step
     if (key === lv.key && step === lv.step) return;
     lv.key = key; lv.step = step;
-    this.lv_load(this.scene_render(t), direct);
+    // each of these frames is in the bank before the next is rendered, so they share one buffer
+    this.lv_bytes = SC.frameBuffer(...this.lv_frame(), undefined, this.lv_bytes);
+    this.lv_load(this.scene_render(t, sc, this.lv_bytes), direct);
   }
   // What the live-view plane shows in place of the scene, in words, or null while it shows the scene: a capture or a card
   // image held (S-RECVIEW, S-PLAYVIEW; the frame's sha), black (S-THROUGH), or, on kind 1, IMG1 off or at another buffer

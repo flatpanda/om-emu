@@ -7,8 +7,9 @@
 //                      recomputed after touchScene
 //   renderUnits (pure) renderFrame's bytes: the digests of nine frames of the renderer it had until 2026-12-23, and the
 //                      bytes of that renderer's plain form (scene_ref.mjs) over every preset at many sizes, scales,
-//                      times, lenses and exposures, one of them full size; the control: with the rider's extent cut the
-//                      comparison fails
+//                      times, lenses and exposures, one of them full size; frames rendered one after another into one
+//                      buffer (frameBuffer), a buffer of another size left alone; the control: with the rider's extent
+//                      cut the comparison fails
 //   sceneBench         (--bench) the CPU time of one 1620 x 1080 frame, plain form and renderFrame in turn
 //   sceneSession       bin/play.mjs with --a15 on: a scene input turns the live view on and the composite stays clean,
 //                      the frame changes; S1 focuses (AF ok), S2 records a capture, REC twice a clip; a bad change is refused; the
@@ -124,6 +125,14 @@ export function renderUnits() {
     for (const [t, n] of [[5 * rnd(), i], [1e4 * rnd(), i + 1]]) ok(compare(sc, w, h, t, n, scale), `not the plain form's bytes: ${w} x ${h}, scale ${scale}, ${t} s, frame ${n}, ${JSON.stringify(sc)}`);
   }
   ok(compare(make('moving'), 1620, 1080, 1 / 3, 5, 2), 'moving at 1620 x 1080: not the plain form\'s bytes');
+  // the live view's frames, in one buffer: each has its own bytes, and one of another size gets a new buffer
+  const kept = SC.frameBuffer(324, 216), sc = make('moving');
+  for (const t of [0, 0.4, 0.8]) {
+    const f = SC.renderFrame(sc, 324, 216, t, 1 + 10 * t, 2, SC.frameBuffer(324, 216, 2, kept));
+    ok(f[2][0].buffer === kept.buffer && sameRows(f, plainFrame(sc, 324, 216, t, 1 + 10 * t, 2)), `a frame at ${t} s in the kept buffer: not the plain form's bytes`);
+  }
+  const before = kept.slice(), other = SC.renderFrame(sc, 162, 108, 0, 1, 2, kept);
+  ok(other[2][0].buffer !== kept.buffer && Buffer.compare(before, kept) === 0 && sameRows(other, plainFrame(sc, 162, 108, 0, 1, 2)), 'a frame of another size is written into the kept buffer');
   // the control: without the rider's wheels in his extent the frames differ
   const whole = SC.EXTENTS.rider;
   try { SC.EXTENTS.rider = [[-0.91, -1.2, 0.91, 0.3], whole[1]]; ok(!compare(make('moving'), 324, 216, 0, 1, 1), 'the rider\'s extent cut, and the comparison still passes'); } finally { SC.EXTENTS.rider = whole; }

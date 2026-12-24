@@ -479,6 +479,7 @@ export class Player {
     this.opened = false;             // a session was opened (the first one's start is the log's)
     this.patch_tasks = new Set();
     this.rec_ran = new Set();        // the recorder's stand-ins that ran in the closed sessions (rec.mjs): the card keeps their pictures
+    this.closed_stand_ins = null;    // the last closed session's stand_ins_in_use()
     this.scene_used = false;         // a scene input turned S-SCENE's live view on in any session (stays: S-SCENE in use)
     this.scene_published = null;     // the session's S-SCENE state at its last published frame (scene_moved)
     this.scene_published_step = 0;   // the moving layers' 1/15 s step at that frame
@@ -573,6 +574,7 @@ export class Player {
       this.publish_audio();
       this.a15_frames_closed += this.session.a15_frames;
       for (const n of this.session.storage?.rec?.ran ?? []) this.rec_ran.add(n);
+      this.closed_stand_ins = this.stand_ins_in_use();
       try { this.session.close(); } finally { this.session = null; this.app_wait = null; }
     }
     this.scene_published = null;                       // the next session's scene is its own
@@ -649,7 +651,10 @@ export class Player {
   // whether the body takes H-JSINJECT (UI_IN's code entry branches on the multi-selector's codes: play.mjs
   // uiin_inject_codes, apply_uiin_layout; E147's and most older builds' do not, docs/hle-gaps/4.7.md 4.7.33)
   js_wired() { return [...BY_ID.values()].some((c) => c.kind === 'inject' && c.status !== 'not-wired'); }
+  // the open session's; with none open the last one's, as it was at its close: what a step that then failed had used
+  // stays in its summary (most rows below are read from the session)
   stand_ins_in_use() {
+    if (this.session === null && this.closed_stand_ins !== null) return [...this.closed_stand_ins];
     const a = this.a;
     const used = [this.session?.uiin_init ? 'H-UIININIT' : 'H-UIINRING', 'H-UIIN', 'S-KEYBITS', 'H-G4SET', ...(this.session?.encoder ? ['H-ENCINIT', 'A-ENC-1'] : ['H-DIALSTEP']), ...(this.js_wired() ? ['H-JSINJECT'] : []), 'SWITCH', 'H-POWER', 'S-HEAP',
       'S-TAKEOVER', 'H-CONNECT', 'H-EYESTATE', 'H-IPIINIT', 'A-IPI', ...(this.session?.cpu2 ? CPU2_STAND_INS : ['S-CPU2']),

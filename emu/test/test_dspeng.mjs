@@ -168,6 +168,9 @@ export async function dspengBody() {
     ok(s.cpu1.dsp.loads.map((v) => v[0]).join() === '0,1,10', `${MODEL}: the init's loads ${JSON.stringify(s.cpu1.dsp.loads)}`);
     ok(u.ch[1].status === 0 && u.ch[1].enable === 0, `${MODEL}: the firmware's handler took the interrupt`);
     ok(SERIES_END.test(stop?.replace(/^\w*Error: /, '') ?? '') && s.camapp.images.length === 1, `${MODEL}: one picture, then the stop at the sequential's end: ${s.camapp.images.length}, ${stop?.slice(0, 300)}`);
+    // the step that first used the engine is the one that failed, and its session is closed by now
+    const listed = x.summary().stand_ins;
+    ok(['S-DSPENG', 'A-DSPENG-1', 'H-DSPINIT', 'S-DSPLOAD'].every((n) => listed.includes(n)) && !listed.includes('S-CPU2'), `${MODEL}: the failed session's summary lists what it used, not a session's that never ran: ${listed.filter((n) => /DSP|CPU2/.test(n))}`);
   } catch (e) { ok(false, `${MODEL}: the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`); }
   finally { try { x?.close(); } catch { /* closed */ } }
   return t;
